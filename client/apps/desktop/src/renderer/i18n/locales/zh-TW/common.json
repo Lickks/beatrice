@@ -7175,6 +7175,9 @@
         "manual": "手動排序",
         "priority": "優先級"
       },
+      "filterSortByTip": {
+        "priority": "有未讀或等你處理的排在最前，然後是執行中的，其餘按時間"
+      },
       "filterStatusHeading": "狀態",
       "filterAgentHeading": "Agent",
       "filterLastActivityHeading": "最近活躍",
