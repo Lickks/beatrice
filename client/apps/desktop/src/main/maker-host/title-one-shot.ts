@@ -87,6 +87,19 @@ export interface TitleTarget {
   upstream: string;
 }
 
+/**
+ * 标题 oneShot 的内部诊断结果。自动起名仍通过 `generateTitleViaProvider()` 消费
+ * string / null 兼容口径；手动 AI 重命名使用本结果区分可操作的失败原因。
+ */
+export type TitleOneShotResult =
+  /** `output: 'text'` 时 title 承载的是自由文本正文(提交信息生成)。 */
+  | { status: 'ok'; title: string }
+  | { status: 'unsupported-provider' }
+  | { status: 'failed' };
+
+/** 当前实现具备完整凭证与 wire 契约的供应商；目标暂不可用不等于供应商不受支持。 */
+const TITLE_ONE_SHOT_PROVIDER_IDS = new Set(['anthropic', 'openai', 'xd']);
+
 /** 注入点 —— 便于单测(mock fetch / 伪造凭证 / 伪造 provider)。缺省均返回 null(回落启发式)。 */
 export interface TitleOneShotDeps {
   fetchImpl?: FetchImpl;
@@ -380,8 +393,8 @@ export function parseResponsesSse(raw: string): string {
 }
 
 /**
- * 标题 oneShot 主入口:解析本会话 provider → titleModel → 单次 HTTP 起标题。
- * 任何环节失败(无 titleModel / 凭证缺失 / HTTP 错 / 空响应 / 超时)→ 返回 null,调用方回落启发式。
+ * 标题 oneShot 诊断入口:解析本会话 provider → titleModel → 单次 HTTP 起标题。
+ * 仅区分“当前供应商不支持”与通用失败，供手动 AI 重命名给出可操作提示。
  * 全程不打印 token(只记 providerId / model / wire / 耗时)。
  */
 export interface OneShotRequest {
@@ -407,10 +420,10 @@ export function generateOneShotText(
   return generateTitleViaProvider({ ...args, output: 'text' }, deps);
 }
 
-export async function generateTitleViaProvider(
+export async function generateTitleViaProviderResult(
   args: OneShotRequest,
   deps: TitleOneShotDeps = {},
-): Promise<string | null> {
+): Promise<TitleOneShotResult> {
   const maxTokens = args.maxTokens ?? TITLE_MAX_TOKENS;
   const outputMode = args.output ?? 'title';
   // 默认走吃系统代理的 undici fetch:上游可能是境外端点(catalog routing.upstream)。
@@ -442,13 +455,20 @@ export async function generateTitleViaProvider(
 
   if (!providerId) {
     log.debug('title oneShot skipped: no connected provider', { agentKind: args.agentKind });
-    return null;
+    return { status: 'failed' };
   }
 
   const target = buildTitleTarget(providerId);
   if (!target) {
-    log.debug('title oneShot skipped: no title target', { providerId, agentKind: args.agentKind });
-    return null;
+    const status = TITLE_ONE_SHOT_PROVIDER_IDS.has(providerId)
+      ? 'failed'
+      : 'unsupported-provider';
+    log.debug('title oneShot skipped: no title target', {
+      providerId,
+      agentKind: args.agentKind,
+      status,
+    });
+    return { status };
   }
   // 标题模型这份拷贝被用户停用 → 跳过(回落启发式起名)。rail 条目带 buildRegistry
   // 烘焙的 disabled 标志。查找必须跨该供应商的**所有 agent** 清单(findCatalogModel,
@@ -466,7 +486,7 @@ export async function generateTitleViaProvider(
       model: target.model,
       reason: initialUnavailableReason,
     });
-    return null;
+    return { status: 'failed' };
   }
 
   const startedAt = Date.now();
@@ -522,9 +542,11 @@ export async function generateTitleViaProvider(
         const oauth = await readAnthropicOAuth();
         if (!oauth?.accessToken) {
           log.debug('title oneShot skipped: no anthropic OAuth', { providerId });
-          return null;
+          return { status: 'failed' };
         }
-        if (!canDispatchNow('after-credential-refresh')) return null;
+        if (!canDispatchNow('after-credential-refresh')) {
+          return { status: 'failed' };
+        }
         text = await fetchAnthropicTitle(
           target.upstream,
           target.model,
@@ -540,9 +562,11 @@ export async function generateTitleViaProvider(
         const creds = readCodexCreds();
         if (!creds) {
           log.debug('title oneShot skipped: no codex creds', { providerId });
-          return null;
+          return { status: 'failed' };
         }
-        if (!canDispatchNow('after-credential-read')) return null;
+        if (!canDispatchNow('after-credential-read')) {
+          return { status: 'failed' };
+        }
         text = await fetchCodexTitle(
           target.upstream,
           target.model,
@@ -558,9 +582,11 @@ export async function generateTitleViaProvider(
         const key = readGatewayKey();
         if (!key) {
           log.debug('title oneShot skipped: no gateway key', { providerId });
-          return null;
+          return { status: 'failed' };
         }
-        if (!canDispatchNow('after-credential-read')) return null;
+        if (!canDispatchNow('after-credential-read')) {
+          return { status: 'failed' };
+        }
         text = await fetchGatewayTitle(
           target.upstream,
           target.model,
@@ -581,7 +607,7 @@ export async function generateTitleViaProvider(
       const body = text.trim().slice(0, ONESHOT_TEXT_MAX_CHARS);
       if (!body) {
         log.warn('oneShot returned empty text', { providerId, model: target.model, wire: target.wire });
-        return null;
+        return { status: 'failed' };
       }
       log.info('oneShot text done', {
         providerId,
@@ -589,7 +615,7 @@ export async function generateTitleViaProvider(
         wire: target.wire,
         elapsedMs: Date.now() - startedAt,
       });
-      return body;
+      return { status: 'ok', title: body };
     }
     const normalized = validateTitleOutput(text, TITLE_OUTPUT_MAX_CHARS);
     const title = normalized ? Array.from(normalized).slice(0, 40).join('') : null;
@@ -600,7 +626,7 @@ export async function generateTitleViaProvider(
         wire: target.wire,
         elapsedMs: Date.now() - startedAt,
       });
-      return null;
+      return { status: 'failed' };
     }
     log.info('title oneShot done', {
       providerId,
@@ -609,18 +635,30 @@ export async function generateTitleViaProvider(
       elapsedMs: Date.now() - startedAt,
       chars: Array.from(title).length,
     });
-    return title;
+    return { status: 'ok', title };
   } catch (err) {
-    log.warn('title oneShot failed (swallowed)', {
+    log.warn('title oneShot failed', {
       providerId,
       model: target.model,
       wire: target.wire,
       elapsedMs: Date.now() - startedAt,
       error: err instanceof Error ? err.message : String(err),
     });
-    return null;
+    return { status: 'failed' };
   } finally {
     clearTimeout(timeout);
     args.signal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+/**
+ * 自动起名的兼容入口：失败继续折叠为 null，让既有调用方回落启发式标题。
+ * 手动重命名需要失败语义时应调用 `generateTitleViaProviderResult()`。
+ */
+export async function generateTitleViaProvider(
+  args: OneShotRequest,
+  deps: TitleOneShotDeps = {},
+): Promise<string | null> {
+  const result = await generateTitleViaProviderResult(args, deps);
+  return result.status === 'ok' ? result.title : null;
 }
