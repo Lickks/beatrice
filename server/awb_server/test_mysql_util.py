@@ -15,12 +15,15 @@ _lock = threading.Lock()
 
 
 def mysql_from_env(*, database: str | None = None) -> MysqlConfig:
+    # Prefer AWB_MYSQL_TEST_DATABASE so smokes never wipe the live lab DB (`awb`).
     base = MysqlConfig.from_parts(
         host=os.environ.get("AWB_MYSQL_HOST", "127.0.0.1"),
         port=int(os.environ.get("AWB_MYSQL_PORT", "3306")),
         user=os.environ.get("AWB_MYSQL_USER", "awb"),
         password=os.environ.get("AWB_MYSQL_PASSWORD", "awbpass"),
-        database=os.environ.get("AWB_MYSQL_DATABASE", "awb"),
+        database=os.environ.get("AWB_MYSQL_TEST_DATABASE")
+        or os.environ.get("AWB_MYSQL_DATABASE")
+        or "awb_smoke",
         dsn=os.environ.get("AWB_MYSQL_DSN"),
     )
     if database:
