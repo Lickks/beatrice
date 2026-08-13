@@ -144,6 +144,36 @@ def fs_mkdir(root: Path, rel: str) -> dict[str, Any]:
     return {"path": rel, "created": True}
 
 
+def fs_rename(root: Path, from_rel: str, to_rel: str) -> dict[str, Any]:
+    """Rename or move one workspace entry without overwriting another entry."""
+    source = resolve_under(root, from_rel)
+    target = resolve_under(root, to_rel)
+    resolved_root = root.resolve()
+    if source == resolved_root or target == resolved_root:
+        raise FsError("cannot rename workspace root", "fs_path_invalid")
+    if not source.exists():
+        raise FsError("source path not found", "fs_not_found")
+    if target.exists():
+        raise FsError("target path already exists", "fs_target_exists")
+    if not target.parent.exists():
+        raise FsError("target parent not found", "fs_not_found")
+    if not target.parent.is_dir():
+        raise FsError("target parent is not a directory", "fs_not_dir")
+    try:
+        source.rename(target)
+    except OSError as e:
+        raise FsError("failed to rename path", "fs_rename_failed") from e
+    stat = target.stat()
+    is_dir = target.is_dir()
+    return {
+        "path": to_rel,
+        "type": "dir" if is_dir else "file",
+        "size": 0 if is_dir else int(stat.st_size),
+        "mtime": int(stat.st_mtime),
+        "renamed": True,
+    }
+
+
 def fs_delete(root: Path, rel: str) -> dict[str, Any]:
     target = resolve_under(root, rel)
     if target == root.resolve():

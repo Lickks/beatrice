@@ -40,6 +40,7 @@ class RpcRouter:
             "fs_write": self.fs_write,
             "fs_write_bytes": self.fs_write_bytes,
             "fs_mkdir": self.fs_mkdir,
+            "fs_rename": self.fs_rename,
             "fs_delete": self.fs_delete,
             "session_list": self.session_list,
             "session_create": self.session_create,
@@ -213,6 +214,20 @@ class RpcRouter:
             return fsmod.fs_mkdir(root, rel)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+
+    def fs_rename(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        from_rel = str(params.get("from_path") or params.get("from") or "")
+        to_rel = str(params.get("to_path") or params.get("to") or "")
+        if not from_rel or not to_rel:
+            raise RpcError("from_path and to_path required", "bad_params")
+        try:
+            return fsmod.fs_rename(root, from_rel, to_rel)
+        except fsmod.FsError as e:
+            status = 409 if e.code == "fs_target_exists" else 400
+            if e.code == "fs_not_found":
+                status = 404
+            raise RpcError(e.message, e.code, status) from e
 
     def fs_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)

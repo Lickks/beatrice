@@ -26,6 +26,7 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `fs_write` | operator | `workspace`, `path`, `content` | `{ path, size, written }` |
 | `fs_write_bytes` | operator | `workspace`, `path`, `content_base64` | `{ path, size, written }` (max 50MiB) |
 | `fs_mkdir` | operator | `workspace`, `path` | `{ path, created }` |
+| `fs_rename` | operator | `workspace`, `from_path`, `to_path` | `{ path, type, size, mtime, renamed }` |
 | `fs_delete` | operator | `workspace`, `path` | `{ path, deleted }` |
 | `admin_operator_list` | admin | — | `{ operators: [...] }` |
 | `session_list` | operator | — | `{ sessions: [...] }` |
