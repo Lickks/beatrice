@@ -136,12 +136,28 @@ class CcMgrHost:
         log_file = self.log_path(operator_id)
         log_handle = log_file.open("a", encoding="utf-8")
         log.info("spawning cc-mgr daemon", {"operator": operator_id, "socket": str(sock)})
+        # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
+        # match the daemon's own defaults when unset: 30min idle, max 8 live.
+        child_env = os.environ.copy()
+        if "CC_MGR_SESSION_IDLE_MS" not in child_env:
+            child_env["CC_MGR_SESSION_IDLE_MS"] = os.environ.get(
+                "AWB_CC_MGR_SESSION_IDLE_MS", str(30 * 60 * 1000)
+            )
+        if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
+            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = os.environ.get(
+                "AWB_CC_MGR_MAX_LIVE_SESSIONS", "8"
+            )
+        if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
+            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = os.environ.get(
+                "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS", str(60 * 1000)
+            )
         try:
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
+                env=child_env,
             )
         except Exception as e:
             log_handle.close()
