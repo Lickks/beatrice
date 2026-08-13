@@ -336,16 +336,238 @@ OS 隔离解决的是**跨用户**边界。
 
 ---
 
-## 9. 部署形态
+## 9. 管理员控制面与责任边界
 
-### 9.1 主路径：systemd 多用户 + 特权 supervisor
+系统账号隔离不能只写成运行时能力，还必须明确：**宿主机管理员准备什么、AWB 自动完成什么、日常从哪里管理、失败时谁负责恢复。**
+
+管理入口分为两层：
+
+| 管理层 | 入口 | 适用范围 |
+|---|---|---|
+| **宿主机管理** | root/sudo、systemd、Docker、系统包管理器 | 首次部署、系统依赖、能力授权、磁盘/网络/备份 |
+| **AWB 控制面** | `awbctl`（主入口）+ admin API（观察/应急） | Operator、Token、OS 绑定、凭证、隔离状态、进程与审计 |
+
+普通 Operator 不接触 Linux 密码、sudo 或 SSH；仍只拿 Cindy 连接包。Linux 用户是内部执行身份，不是交付给用户的登录账号。
+
+### 9.1 责任矩阵
+
+| 事项 | AWB 程序自动做 | 管理员必须决定/手动做 |
+|---|---|---|
+| 安装依赖 | `doctor` 检查并给出缺项 | 安装 Python、Claude CLI、tmux、bwrap/systemd、ACL 工具 |
+| 创建 Operator | 写 DB、建 personal_root、生成目录 | 指定账号名、显示名、隔离模式 |
+| 创建 Linux 用户 | `awbctl --os-user` 调用受控 provisioner，`useradd`、分配 uid/gid | 授权 AWB 使用 provisioner；决定 uid 段、命名前缀、保留策略 |
+| 目录权限 | 自动 mkdir/chown/chmod/ACL，验证属主 | 选择数据盘、挂载参数、备份账号权限 |
+| Claude HOME | 自动创建 `home/.claude`，运行时注入 HOME/XDG | 决定哪些配置、plugin、skill 是用户级或项目级 |
+| Claude 凭证 | 受限落盘、按策略注入，不写日志 | 选择公司共享通道、per-op key 或 seat；提供合法凭证 |
+| Token | 签发、哈希保存、吊销、导出连接包 | 将连接包安全交给对应人员；决定轮换时机 |
+| 会话/进程 | per-uid 启动、interrupt、orphan reap | 处理异常资源占用、宿主机容量与并发策略 |
+| 隔离验证 | `operator doctor` + OS smoke | 审阅结果；不通过时不得对外宣称硬隔离 |
+| 审计 | 写操作员、动作、进程、降级事件（脱敏） | 设定留存周期、日志归档与访问权限 |
+| 备份恢复 | 提供一致性检查、导出/恢复辅助命令 | 配置真实备份系统、加密、异机恢复演练 |
+| 升级 | schema migration、兼容检查、逐账号 doctor | 备份、维护窗口、批准升级/回滚 |
+
+原则：**程序负责可重复、可校验的机械动作；管理员负责宿主机信任、凭证合法性、容量、备份和策略选择。**
+
+### 9.2 首次部署：管理员只做一次的宿主机准备
+
+管理员需要完成：
+
+1. 准备受支持的 Linux 主机和专用数据盘，例如 `/var/lib/awb`。
+2. 安装系统级只读 Claude CLI、tmux、Python；启用硬沙箱时安装 bwrap 或确认 systemd-run 能力。
+3. 创建 AWB supervisor 服务身份、`awb-ops` 管理组和预留 uid/gid 段。
+4. 配置 systemd capability 或受限 sudoers/provisioner，使 AWB 只能执行规定的 useradd/chown/runuser/tmux 操作。
+5. 配置 HTTPS 反向代理、防火墙、Server admin token、数据盘备份和日志归档。
+6. 选择全局凭证策略：公司 API/gateway（`inherit`）或强制 per-operator。
+7. 运行全局检查与双用户隔离 smoke，全部通过后开放服务。
+
+计划中的程序交付应提供：
+
+```bash
+sudo awbctl system doctor
+sudo awbctl system bootstrap --data-dir /var/lib/awb --uid-range 30000:39999
+sudo awbctl system verify-isolation
+```
+
+这些命令负责检测/创建确定性资源；**不自动安装系统包、不自动购买/登录 Claude 账号、不自动改防火墙或云安全组。**
+
+`system bootstrap` 必须幂等：重复执行只修复缺失资源，不重写已存在 uid、不覆盖凭证、不重新签发 Token。
+
+### 9.3 开通一个账号：管理员工作流
+
+推荐唯一入口：
+
+```bash
+sudo awbctl operator create alice \
+  --display-name Alice \
+  --os-user \
+  --isolation os_user_sandbox \
+  --credential-mode inherit
+
+sudo awbctl operator doctor alice
+awbctl token issue --operator alice --profile --server-url https://awb.example.com
+```
+
+程序应自动完成：
+
+1. 在事务中创建 Operator 行并保留可回滚状态。
+2. 创建 `awb_alice`，分配保留 uid/gid，禁止密码登录。
+3. 创建 home/workspaces/secrets/state，设置属主、mode 与 ACL。
+4. 初始化最小 Claude 用户目录，但不复制其他用户的 `~/.claude`。
+5. 写入 Operator ↔ unix identity 绑定并执行 doctor。
+6. 仅在 doctor 通过后允许签发生产连接包；失败则标记 `provisioning_failed`，不静默退回共享 uid。
+
+管理员只需要决定：显示名、隔离等级、凭证模式、初始配额/模型策略，并安全交付连接包。
+
+### 9.4 Claude 配置、plugin 与 skill 如何管理
+
+管理范围必须分层，避免管理员把所有内容塞进系统全局目录：
+
+| 配置层 | 位置 | 管理者 | 适用内容 |
+|---|---|---|---|
+| 平台基线 | AWB 只读模板/策略目录 | 管理员 | 组织必装插件、统一安全策略、允许列表 |
+| 用户级 | `<personal_root>/home/.claude/` | 管理员通过 awbctl；可授权 Operator 通过受控 API | 个人 plugin、skill、command、偏好 |
+| 项目级 | `<workspace>/.claude/` | Operator | 仅该项目使用的 skill/command |
+
+计划中的管理命令：
+
+```bash
+awbctl config show --operator alice
+awbctl config set --operator alice --file alice-settings.json
+awbctl skill list --operator alice --scope user
+awbctl skill install --operator alice --source ./skills/code-review
+awbctl skill remove --operator alice code-review
+awbctl plugin list --operator alice
+awbctl plugin install --operator alice <approved-plugin>
+awbctl plugin remove --operator alice <plugin>
+```
+
+程序负责：以目标 uid 写入、校验来源/结构、原子替换、记录审计、失败回滚、刷新 skill cache。管理员负责：批准来源、版本和组织基线。
+
+禁止管理员手工 `cp -r /root/.claude` 到用户 HOME；这会复制登录态、设备状态和不该共享的 secrets。跨账号分发 skill/plugin 必须走模板或 awbctl，只复制明确允许的配置项。
+
+### 9.5 凭证管理
+
+#### 共享公司通道（默认）
+
+管理员在 Server 受限配置中设置公司 API/gateway 凭证；AWB 仅把 allowlist 中的 `ANTHROPIC_*` 注入 turn。Operator HOME 不保存全局 key。
+
+#### Per-operator
+
+```bash
+sudo awbctl credential set --operator alice --stdin --mode operator_file
+sudo awbctl credential test --operator alice
+sudo awbctl credential rotate --operator alice --stdin
+sudo awbctl credential clear --operator alice
+```
+
+要求：
+
+- stdin/文件描述符输入，不把 secret 放命令行参数或 shell history。
+- 文件 `0600`，audit 只记 fingerprint/版本，不记明文。
+- rotate 原子切换；旧凭证可设置短暂回滚窗口。
+- 凭证失败只影响该 Operator，不自动回退到个人/共享登录态，除非管理员明确修改策略。
+
+### 9.6 日常管理
+
+管理员日常使用 `awbctl`，不直接进 SQLite、不手工改目录属主：
+
+```bash
+awbctl operator list --with-isolation
+awbctl operator show alice
+awbctl operator doctor alice
+awbctl session list --operator alice
+awbctl process list --operator alice
+awbctl audit list --operator alice --since 24h
+awbctl quota show --operator alice
+```
+
+建议状态模型：
+
+| 状态 | 能否登录/发 Turn | 用途 |
+|---|---|---|
+| `provisioning` | 否 | OS 用户和目录正在创建 |
+| `active` | 是 | 正常 |
+| `suspended` | 否 | 临时停用；保留数据 |
+| `isolation_degraded` | 默认否 | doctor/运行时发现隔离降级，等待管理员处理 |
+| `deprovisioning` | 否 | 正在回收 |
+| `archived` | 否 | 数据归档，系统用户锁定/删除 |
+
+隔离降级应 fail closed：生产模式下不能因为 runuser/bwrap 失败而退回 Server 共享 uid 继续执行。
+
+### 9.7 停用、离职与删除
+
+标准流程：
+
+```bash
+awbctl operator suspend alice --reason "offboarding"
+awbctl token revoke-all --operator alice
+awbctl session interrupt-all --operator alice
+sudo awbctl operator archive alice --export /backup/awb/alice-YYYYMMDD.tar.zst
+sudo awbctl operator deprovision-os alice --keep-data
+```
+
+程序负责：先拒绝新 Turn、吊销 token、停止进程/tmux、做一致性检查、生成 manifest/checksum、锁系统用户。管理员负责确认数据保留期和最终销毁。
+
+删除必须是独立二阶段操作：`archive` 后经过保留期，再 `purge --confirm <operator-id>`；不得把「停用」实现成即时删 HOME。
+
+### 9.8 巡检、告警与审计
+
+程序应周期巡检：
+
+- DB 中 uid/gid 与 `/etc/passwd` 是否一致。
+- personal_root/HOME/workspace 属主和 mode 是否漂移。
+- tmux/Claude 进程实际 uid 是否匹配 Operator。
+- sandbox backend 是否仍可用。
+- 是否出现跨 personal_root 的拒绝访问、异常绝对路径或降级事件。
+- secrets 权限、Token 吊销、孤儿进程和磁盘配额。
+
+管理员需要配置告警出口与阈值：磁盘、并发、凭证失败、隔离降级、重复启动失败、异常审计量。
+
+关键 audit 事件：
+
+`operator.provisioned`、`operator.suspended`、`unix_identity.changed`、`credential.rotated`、`isolation.degraded`、`turn.spawned(uid=...)`、`cross_root.denied`、`operator.archived`。
+
+### 9.9 备份与恢复
+
+备份必须同时覆盖：
+
+1. SQLite（事务一致快照）。
+2. `operators/<op>/` 数据树（保留 uid/gid 或记录映射 manifest）。
+3. 审计日志。
+4. 加密后的 per-op secrets（若启用；可单独密钥管理）。
+5. 平台配置和组织级 skill/plugin 模板。
+
+恢复流程不能盲目按旧 uid 写回：先恢复 Operator 元数据，再通过 provisioner 重建/映射系统用户，最后按 manifest 修复属主并执行 doctor + OS isolation smoke。
+
+管理员至少每季度做一次异机恢复演练；程序提供 `backup verify` / `restore doctor`，但不会替代真实备份基础设施。
+
+### 9.10 管理界面范围
+
+首版以 **awbctl 为权威管理面**：可审计、易自动化、适合 root/sudo 边界。现有 admin HTTP API 继续承担进程观察与应急，不直接暴露 `useradd`、凭证明文或任意 shell。
+
+后续可做 Admin Web/UI，但只调用受控管理 API，并至少具备：
+
+- Operator 列表、状态、隔离健康、uid/HOME 展示。
+- 开通/停用/归档审批流。
+- Token 元数据与吊销（不回显旧明文）。
+- skill/plugin 清单与来源。
+- 凭证状态/fingerprint（不显示 secret）。
+- 会话/进程、配额、审计、告警。
+
+Admin UI 不是本完全体的前置依赖；**CLI + admin API + audit** 必须先完整。
+
+---
+
+## 10. 部署形态
+
+### 10.1 主路径：systemd 多用户 + 特权 supervisor
 
 - Server 不再以「无特权单业务用户」假设跑全部 Claude。
 - 使用具备最小 capability 集的 supervisor（`CAP_SETUID` / `SETGID` / `KILL` 等，具体以实现与安全评审为准）。
 - `awbctl operator create --os-user` 纳入上机手册。
 - 适合与现网「Linux + tmux + Claude CLI」产品路径一致。
 
-### 9.2 Lab 路径：单容器多 uid（强化现有 Docker，而非假隔离）
+### 10.2 Lab 路径：单容器多 uid（强化现有 Docker，而非假隔离）
 
 - 镜像内可建多个 `awb_*` 用户。
 - **禁止** entrypoint `chown -R awb:awb /data` 破坏多属主。
@@ -354,12 +576,12 @@ OS 隔离解决的是**跨用户**边界。
 
 说明：当前 compose 单 `awb` + 共享 `ANTHROPIC_*` **不能**宣称 OS 隔离；本计划落地前 lab 仍只证明引擎链路。
 
-### 9.3 后续可选 Shape B（非本文必达）
+### 10.3 后续可选 Shape B（非本文必达）
 
 - 一 Operator 一容器 / userns。
 - 更强，但要动网关与元数据面，超出「系统账号完全体」主路径。
 
-### 9.4 Windows
+### 10.4 Windows
 
 - 强制 `isolation_enabled=false`
 - 保留 demo / 本机开发
@@ -367,7 +589,7 @@ OS 隔离解决的是**跨用户**边界。
 
 ---
 
-## 10. 凭证策略与官方封号关系
+## 11. 凭证策略与官方封号关系
 
 这两件事正交，文档必须写清，避免实现时误宣传。
 
@@ -386,7 +608,7 @@ OS 隔离解决的是**跨用户**边界。
 
 ---
 
-## 11. 客户端影响
+## 12. 客户端影响
 
 | 项 | 结论 |
 |---|---|
@@ -398,13 +620,13 @@ OS 隔离解决的是**跨用户**边界。
 
 ---
 
-## 12. 测试与验收
+## 13. 测试与验收
 
-### 12.1 保留
+### 13.1 保留
 
 - `smoke_fs` / `smoke_awb_alice_bob` / hardening / 现有 turn·stream 合同
 
-### 12.2 新增（Linux）
+### 13.2 新增（Linux）
 
 `scripts/smoke_awb_os_isolation.py` → `SMOKE_AWB_OS_ISOLATION_OK`
 
@@ -420,7 +642,7 @@ OS 隔离解决的是**跨用户**边界。
 
 Docker lab：双用户实跑纳入 `smoke_awb_tmux_docker` 升级版或独立脚本。
 
-### 12.3 完成定义（DoD）
+### 13.3 完成定义（DoD）
 
 1. provision-os 后 alice/bob 为不同 Linux uid
 2. Turn 中 Claude/tmux 进程 uid 正确
@@ -432,7 +654,7 @@ Docker lab：双用户实跑纳入 `smoke_awb_tmux_docker` 升级版或独立脚
 
 ---
 
-## 13. 实施分期（同一完全体的施工顺序）
+## 14. 实施分期（同一完全体的施工顺序）
 
 > 分期只为施工与 commit 粒度；**不以 Phase I 冒充完全体交付**。
 
@@ -471,7 +693,7 @@ Docker lab：双用户实跑纳入 `smoke_awb_tmux_docker` 升级版或独立脚
 
 ---
 
-## 14. 风险与缓解
+## 15. 风险与缓解
 
 | 风险 | 缓解 |
 |---|---|
@@ -485,15 +707,15 @@ Docker lab：双用户实跑纳入 `smoke_awb_tmux_docker` 升级版或独立脚
 
 ---
 
-## 15. 文档交付与后续动作
+## 16. 文档交付与后续动作
 
-### 15.1 本文定位
+### 16.1 本文定位
 
 - 本文是**设计/实施计划文档**，本身**不包含代码改动**。
 - 实施前建议另补正式 ADR：`docs/adr/0004-operator-os-user-isolation.md`（决策记录版，可从本文压缩）。
 - 实施时应回写：`plan-cindy-primary.md` Phase 5 OS 条目、`CONTEXT.md` 术语（Execution Identity / Operator Home）、`runbook-server.md` 操作步骤。
 
-### 15.2 建议术语（写入 CONTEXT 时）
+### 16.2 建议术语（写入 CONTEXT 时）
 
 **Execution Identity**  
 Operator 在服务器上运行 Claude/tmux 时使用的 Linux 用户身份。  
@@ -505,7 +727,7 @@ _Avoid_: 共享 server 进程 HOME
 
 ---
 
-## 16. 总结
+## 17. 总结
 
 | 问题 | 答案 |
 |---|---|
