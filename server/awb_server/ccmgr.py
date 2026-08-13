@@ -127,6 +127,11 @@ class CcMgrHost:
             str(sock),
             "--log-file",
             str(self.log_path(operator_id)),
+            # AWB-hosted mode: the daemon inherits ANTHROPIC_* from the Server
+            # container env (authoritative gateway config). The desktop never
+            # holds the gateway key, so cc-mgr must NOT strip inherited env
+            # (SSH path keeps the default strip behavior).
+            "--no-strip-env",
         ]
         log_file = self.log_path(operator_id)
         log_handle = log_file.open("a", encoding="utf-8")

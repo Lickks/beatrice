@@ -241,6 +241,12 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "source": catalog["source"],
         "gateway_base": catalog.get("gateway_base"),
         "error": catalog.get("error"),
+        # Path of the `claude` shim inside the AWB Server container. The desktop's
+        # AWB remoteCcQueryFactory passes it to the cc-mgr daemon as
+        # pathToClaudeCodeExecutable (bundled SDK can't self-locate its native
+        # CLI on a different platform). Default: npm global bin symlink (`which
+        # claude`), which the SDK's native-binary resolver accepts.
+        "claude_bin": os.environ.get("AWB_CLAUDE_BIN") or "/usr/bin/claude",
         # AWB does not support session agent switch yet. Plan mode is supported as a
         # one-shot turn permission override (`permission-mode=plan` on turn_start).
         "supportsSessionAgentSwitch": False,
