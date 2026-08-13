@@ -59,7 +59,38 @@ class TurnRuntime:
         self._tmux_ready: set[str] = set()
 
     def _claude_bin(self) -> str:
-        return os.environ.get("AWB_CLAUDE_BIN") or os.environ.get("CLAUDE_BIN") or "claude"
+        """Configured binary name or path (env / default)."""
+        return (
+            os.environ.get("AWB_CLAUDE_BIN")
+            or os.environ.get("CLAUDE_BIN")
+            or "claude"
+        )
+
+    def _resolve_claude_bin(self) -> str | None:
+        """Resolve claude executable to an absolute path CreateProcess can spawn.
+
+        On Windows, ``subprocess.Popen(['claude', ...])`` does **not** apply
+        ``PATHEXT`` the way the shell does. ``shutil.which('claude')`` may return
+        ``...\\claude.CMD`` while bare ``claude`` still raises FileNotFoundError.
+        Always prefer the absolute path from which (or an explicit absolute env).
+        """
+        configured = (self._claude_bin() or "claude").strip() or "claude"
+        # Explicit path (absolute or containing a separator): use if it exists.
+        if os.path.isabs(configured) or os.path.sep in configured or (
+            os.path.altsep and os.path.altsep in configured
+        ):
+            if os.path.isfile(configured):
+                return configured
+        found = shutil.which(configured)
+        if found:
+            return found
+        # Windows: bare name may only resolve via .cmd/.bat; try common suffixes.
+        if os.name == "nt" and not os.path.splitext(configured)[1]:
+            for ext in (".cmd", ".CMD", ".bat", ".BAT", ".exe", ".EXE"):
+                found = shutil.which(configured + ext)
+                if found:
+                    return found
+        return None
 
     def _output_format(self) -> str:
         # stream-json = true streaming; text kept as escape hatch
@@ -75,7 +106,7 @@ class TurnRuntime:
     def _resolve_mode(self) -> str:
         if self.engine_mode in ("demo", "claude", "claude-tmux"):
             return self.engine_mode
-        claude = shutil.which(self._claude_bin())
+        claude = self._resolve_claude_bin()
         if tmux_available() and claude:
             return "claude-tmux"
         if claude:
@@ -285,7 +316,8 @@ class TurnRuntime:
         return out
 
     def _build_claude_cmd(self, session: dict[str, Any], turn: dict[str, Any]) -> list[str]:
-        bin_name = self._claude_bin()
+        # Prefer absolute path so Windows CreateProcess can spawn .cmd wrappers.
+        bin_name = self._resolve_claude_bin() or self._claude_bin()
         permission_mode = (
             str(turn.get("permission_mode") or "").strip()
             or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
@@ -474,7 +506,13 @@ class TurnRuntime:
                 bufsize=1,
             )
         except FileNotFoundError as e:
-            raise RuntimeError(f"{self._claude_bin()} CLI not found") from e
+            resolved = self._resolve_claude_bin()
+            hint = resolved or self._claude_bin()
+            raise RuntimeError(
+                f"{hint} CLI not found "
+                f"(configured={self._claude_bin()!r}; "
+                f"on Windows set AWB_CLAUDE_BIN to the full path of claude.cmd)"
+            ) from e
 
         self.procs.register(tid, sid, proc)
         acc = StreamAccumulator()
