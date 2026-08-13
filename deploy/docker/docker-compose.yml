@@ -31,6 +31,13 @@ services:
       AWB_CC_MGR_ENABLED: "true"
       AWB_CLAUDE_PERMISSION_MODE: ${AWB_CLAUDE_PERMISSION_MODE:-bypassPermissions}
       CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1"
+      # Lab MySQL runs as a sibling container / host publish; inside the server
+      # container 127.0.0.1 is NOT MySQL. Default to Docker Desktop host gateway.
+      AWB_MYSQL_HOST: ${AWB_MYSQL_HOST:-host.docker.internal}
+      AWB_MYSQL_PORT: ${AWB_MYSQL_PORT:-3306}
+      AWB_MYSQL_USER: ${AWB_MYSQL_USER:-awb}
+      AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
+      AWB_MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:-awb}
       # Claude Code → your Anthropic-compatible gateway
       # Values come from env_file (.env.lab); do not blank them here.
       ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:?set in .env.lab}
