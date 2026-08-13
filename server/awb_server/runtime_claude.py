@@ -1,0 +1,505 @@
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from .events import Event, EventBus
+from .process_registry import ProcessRegistry
+from .store import Operator, Store
+from .stream_parse import StreamAccumulator
+from .tmux_launcher import TmuxError, TmuxLauncher, tmux_available
+
+Emit = Callable[[Event], None]
+
+
+class TurnRuntime:
+    """
+    Engine runtime for a single turn.
+
+    Modes (AWB_ENGINE / engine_mode):
+    - demo: deterministic file ops (no claude/tmux)
+    - claude: direct `claude` CLI subprocess (no tmux)
+    - claude-tmux: **product Linux path** — long-lived tmux session per AWB session;
+      each turn runs claude (or AWB_CLAUDE_BIN) *inside* that tmux (agentim-style)
+    - auto: prefer claude-tmux if tmux+claude, else claude, else demo
+
+    Streaming:
+    - Product/default CLI path uses `--output-format stream-json` and emits
+      SSE `text` deltas as lines arrive (true incremental UI).
+    - Core multi-tenant model is unchanged: operator → AWB session → tmux session
+      → Claude conversation (resume_id), one carrier per desktop/AWB session.
+    """
+
+    def __init__(
+        self,
+        store: Store,
+        bus: EventBus,
+        *,
+        engine_mode: str | None = None,
+        process_registry: ProcessRegistry | None = None,
+        tmux_launcher: TmuxLauncher | None = None,
+    ) -> None:
+        self.store = store
+        self.bus = bus
+        self.procs = process_registry or ProcessRegistry()
+        self.tmux = tmux_launcher or TmuxLauncher()
+        env_mode = (engine_mode or os.environ.get("AWB_ENGINE") or "auto").lower()
+        self.engine_mode = env_mode
+        self._interrupt: dict[str, threading.Event] = {}
+        self._approval_wait: dict[str, threading.Event] = {}
+        self._approval_result: dict[str, str] = {}
+        self._lock = threading.Lock()
+        # awb session id → tmux ensured
+        self._tmux_ready: set[str] = set()
+
+    def _claude_bin(self) -> str:
+        return os.environ.get("AWB_CLAUDE_BIN") or os.environ.get("CLAUDE_BIN") or "claude"
+
+    def _output_format(self) -> str:
+        # stream-json = true streaming; text kept as escape hatch
+        return (os.environ.get("AWB_CLAUDE_OUTPUT_FORMAT") or "stream-json").strip() or "stream-json"
+
+    def _include_partial(self) -> bool:
+        # partial deltas when supported by CLI; default on for stream-json
+        raw = os.environ.get("AWB_CLAUDE_INCLUDE_PARTIAL")
+        if raw is None:
+            return self._output_format() == "stream-json"
+        return raw.strip() not in ("0", "false", "no", "off")
+
+    def _resolve_mode(self) -> str:
+        if self.engine_mode in ("demo", "claude", "claude-tmux"):
+            return self.engine_mode
+        claude = shutil.which(self._claude_bin())
+        if tmux_available() and claude:
+            return "claude-tmux"
+        if claude:
+            return "claude"
+        if tmux_available() and os.environ.get("AWB_ALLOW_TMUX_DEMO") == "1":
+            return "claude-tmux"
+        return "demo"
+
+    def start_turn(
+        self,
+        operator: Operator,
+        session: dict[str, Any],
+        turn: dict[str, Any],
+    ) -> None:
+        """Fire-and-forget worker thread."""
+        stop = threading.Event()
+        with self._lock:
+            self._interrupt[turn["id"]] = stop
+
+        t = threading.Thread(
+            target=self._run_turn,
+            args=(operator, session, turn, stop),
+            name=f"turn-{turn['id']}",
+            daemon=True,
+        )
+        t.start()
+
+    def interrupt(self, turn_id: str) -> bool:
+        with self._lock:
+            ev = self._interrupt.get(turn_id)
+        if not ev:
+            return self.procs.kill_turn(turn_id)
+        ev.set()
+        self.procs.kill_turn(turn_id)
+        return True
+
+    def resolve_approval(self, approval_id: str, decision: str) -> None:
+        with self._lock:
+            self._approval_result[approval_id] = decision
+            ev = self._approval_wait.get(approval_id)
+        if ev:
+            ev.set()
+
+    def wait_approval(self, approval_id: str, timeout: float = 120.0) -> str:
+        ev = threading.Event()
+        with self._lock:
+            self._approval_wait[approval_id] = ev
+        ok = ev.wait(timeout=timeout)
+        with self._lock:
+            decision = self._approval_result.pop(approval_id, "deny")
+            self._approval_wait.pop(approval_id, None)
+        if not ok:
+            return "timeout"
+        return decision
+
+    def ensure_tmux_session(self, session: dict[str, Any]) -> dict[str, Any]:
+        """Ensure long-lived tmux session for this AWB session (product carrier)."""
+        sid = session["id"]
+        cwd = Path(session["workspace_path"])
+        info = self.tmux.ensure_session(awb_session_id=sid, cwd=cwd)
+        with self._lock:
+            self._tmux_ready.add(sid)
+        return {
+            "tmux_session": info.name,
+            "cwd": info.cwd,
+            "log_path": info.log_path,
+            "exists": info.exists,
+        }
+
+    def kill_tmux_session(self, awb_session_id: str) -> bool:
+        with self._lock:
+            self._tmux_ready.discard(awb_session_id)
+        return self.tmux.kill_session(awb_session_id)
+
+    def _emit(
+        self,
+        session_id: str,
+        turn_id: str,
+        etype: str,
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        self.bus.publish(
+            Event(type=etype, session_id=session_id, turn_id=turn_id, data=data or {})
+        )
+
+    def _run_turn(
+        self,
+        operator: Operator,
+        session: dict[str, Any],
+        turn: dict[str, Any],
+        stop: threading.Event,
+    ) -> None:
+        sid = session["id"]
+        tid = turn["id"]
+        cwd = Path(session["workspace_path"])
+        mode = self._resolve_mode()
+        self._emit(sid, tid, "turn_started", {"mode": mode, "input": turn["input_text"]})
+        try:
+            if stop.is_set():
+                raise InterruptedError("interrupted")
+            if mode == "claude-tmux":
+                output, resume = self._run_claude_tmux(cwd, session, turn, stop)
+            elif mode == "claude":
+                output, resume = self._run_claude(cwd, session, turn, stop)
+            else:
+                output = self._run_demo(operator, session, turn, stop)
+                resume = session.get("resume_id") or f"resume_{uuid.uuid4().hex[:12]}"
+            if stop.is_set():
+                raise InterruptedError("interrupted")
+            if not resume:
+                resume = session.get("resume_id") or f"resume_{uuid.uuid4().hex[:12]}"
+            self.store.update_session(sid, resume_id=str(resume), status="idle")
+            self.store.finish_turn(
+                tid, status="done", output_text=output, session_id=sid
+            )
+            self._emit(sid, tid, "done", {"output": output, "resume_id": resume})
+        except InterruptedError:
+            self.store.finish_turn(
+                tid, status="interrupted", output_text="", session_id=sid
+            )
+            self._emit(sid, tid, "error", {"error": "interrupted", "code": "interrupted"})
+        except TmuxError as e:
+            self.store.finish_turn(
+                tid, status="error", output_text="", error=str(e), session_id=sid
+            )
+            self._emit(sid, tid, "error", {"error": str(e), "code": e.code})
+        except Exception as e:
+            self.store.finish_turn(
+                tid, status="error", output_text="", error=str(e), session_id=sid
+            )
+            self._emit(sid, tid, "error", {"error": str(e)})
+        finally:
+            with self._lock:
+                self._interrupt.pop(tid, None)
+
+    def _run_demo(
+        self,
+        operator: Operator,
+        session: dict[str, Any],
+        turn: dict[str, Any],
+        stop: threading.Event,
+    ) -> str:
+        text = turn["input_text"]
+        sid = session["id"]
+        tid = turn["id"]
+        cwd = Path(session["workspace_path"])
+        cwd.mkdir(parents=True, exist_ok=True)
+
+        m_appr = re.search(
+            r"APPROVE\s+tool=(\S+)(?:\s+detail=(.+))?$",
+            text,
+            re.MULTILINE,
+        )
+        if m_appr:
+            tool = m_appr.group(1)
+            detail = (m_appr.group(2) or "").strip()
+            ap = self.store.create_approval(tid, sid, tool, detail)
+            self._emit(
+                sid,
+                tid,
+                "approval",
+                {
+                    "approval_id": ap["id"],
+                    "tool_name": tool,
+                    "detail": detail,
+                    "status": "pending",
+                },
+            )
+            decision = self.wait_approval(ap["id"], timeout=60.0)
+            if decision != "approve":
+                msg = f"tool {tool} denied (decision={decision})"
+                self._emit(sid, tid, "text", {"text": msg, "delta": True})
+                return msg
+            self._emit(sid, tid, "text", {"text": f"tool {tool} approved; continuing", "delta": True})
+
+        m_write = re.search(
+            r"WRITE\s+(\S+)\s*<<<\s*\n(.*?)\n>>>",
+            text,
+            re.DOTALL,
+        )
+        if m_write:
+            rel = m_write.group(1).strip()
+            content = m_write.group(2)
+            if ".." in rel or rel.startswith("/") or rel.startswith("\\"):
+                raise ValueError("demo write path invalid")
+            target = (cwd / rel).resolve()
+            target.relative_to(cwd.resolve())
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self._emit(
+                sid,
+                tid,
+                "tool",
+                {"name": "Write", "path": rel, "bytes": len(content.encode("utf-8"))},
+            )
+            target.write_text(content, encoding="utf-8")
+            out = f"Wrote {rel} ({len(content)} chars) [demo engine]"
+            self._emit(sid, tid, "text", {"text": out, "delta": True})
+            return out
+
+        note = cwd / "awb_turn_notes.md"
+        line = f"- turn {tid}: {text[:200]}\n"
+        self._emit(sid, tid, "tool", {"name": "Write", "path": "awb_turn_notes.md"})
+        with note.open("a", encoding="utf-8") as f:
+            f.write(line)
+        out = f"[demo] recorded note; input_len={len(text)}; resume={session.get('resume_id') or 'new'}"
+        self._emit(sid, tid, "text", {"text": out, "delta": True})
+        return out
+
+    def _build_claude_cmd(self, session: dict[str, Any], turn: dict[str, Any]) -> list[str]:
+        bin_name = self._claude_bin()
+        permission_mode = (
+            str(turn.get("permission_mode") or "").strip()
+            or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
+        )
+        model = (
+            str(turn.get("model") or "").strip()
+            or os.environ.get("ANTHROPIC_MODEL")
+            or os.environ.get("AWB_CLAUDE_MODEL")
+        )
+        out_fmt = self._output_format()
+        cmd = [
+            bin_name,
+            "-p",
+            turn["input_text"],
+            "--output-format",
+            out_fmt,
+            "--permission-mode",
+            permission_mode,
+        ]
+        # Print-mode stream-json often only emits a final result unless verbose.
+        # Partial messages (when supported) give true token deltas.
+        if out_fmt == "stream-json":
+            verbose = (os.environ.get("AWB_CLAUDE_VERBOSE") or "1").strip().lower()
+            if verbose not in ("0", "false", "no", "off"):
+                cmd.append("--verbose")
+            if self._include_partial():
+                cmd.append("--include-partial-messages")
+        if model:
+            cmd.extend(["--model", model])
+        resume = session.get("resume_id")
+        if resume and not str(resume).startswith("resume_"):
+            cmd.extend(["--resume", str(resume)])
+        return cmd
+
+    def _handle_stream_pieces(
+        self,
+        sid: str,
+        tid: str,
+        acc: StreamAccumulator,
+        line: str,
+    ) -> None:
+        for piece in acc.feed_line(line):
+            if piece.text_delta:
+                self._emit(sid, tid, "text", {"text": piece.text_delta, "delta": True})
+            if piece.tool:
+                self._emit(
+                    sid,
+                    tid,
+                    "tool",
+                    {
+                        "name": piece.tool.get("name") or "tool",
+                        "id": piece.tool.get("id"),
+                        "input": piece.tool.get("input") or {},
+                    },
+                )
+            if piece.error:
+                # non-terminal until process exits; surface as text for visibility
+                self._emit(sid, tid, "text", {"text": f"[claude error] {piece.error}", "delta": True})
+
+    def _run_claude_tmux(
+        self,
+        cwd: Path,
+        session: dict[str, Any],
+        turn: dict[str, Any],
+        stop: threading.Event,
+    ) -> tuple[str, str | None]:
+        """Product path: long-lived tmux session; turn runs claude inside it with live stream."""
+        sid = session["id"]
+        tid = turn["id"]
+        cwd.mkdir(parents=True, exist_ok=True)
+
+        info = self.tmux.ensure_session(awb_session_id=sid, cwd=cwd)
+        self._emit(
+            sid,
+            tid,
+            "tool",
+            {
+                "name": "tmux_session",
+                "tmux": info.name,
+                "cwd": info.cwd,
+                "log_path": info.log_path,
+            },
+        )
+
+        cmd = self._build_claude_cmd(session, turn)
+        permission_mode = (
+            str(turn.get("permission_mode") or "").strip()
+            or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
+        )
+        model = (
+            str(turn.get("model") or "").strip()
+            or os.environ.get("ANTHROPIC_MODEL")
+            or os.environ.get("AWB_CLAUDE_MODEL")
+        )
+        self._emit(
+            sid,
+            tid,
+            "tool",
+            {
+                "name": "claude_in_tmux",
+                "cmd": cmd[:6],
+                "tmux": info.name,
+                "model": model,
+                "permission_mode": permission_mode,
+                "output_format": self._output_format(),
+            },
+        )
+
+        acc = StreamAccumulator()
+
+        def stopped() -> bool:
+            return stop.is_set()
+
+        def on_line(line: str) -> None:
+            if stop.is_set():
+                return
+            self._handle_stream_pieces(sid, tid, acc, line)
+
+        try:
+            raw = self.tmux.run_turn_command(
+                awb_session_id=sid,
+                cwd=cwd,
+                command=cmd,
+                stop_flag=stopped,
+                timeout_sec=float(os.environ.get("AWB_TMUX_TURN_TIMEOUT", "180")),
+                on_line=on_line,
+                line_buffered=True,
+            )
+        except TmuxError:
+            raise
+        except Exception as e:
+            raise TmuxError(str(e), "tmux_turn_failed") from e
+
+        # If stream parser got nothing useful, fall back to raw file text once.
+        output = acc.text
+        if not output:
+            for line in (raw or "").splitlines():
+                if line.strip():
+                    self._handle_stream_pieces(sid, tid, acc, line)
+            output = acc.text or (raw or "").strip()
+        if not output:
+            output = "(empty claude-tmux output)"
+        if acc.last_error and not acc.text:
+            raise RuntimeError(acc.last_error)
+        return output, acc.session_id
+
+    def _run_claude(
+        self,
+        cwd: Path,
+        session: dict[str, Any],
+        turn: dict[str, Any],
+        stop: threading.Event,
+    ) -> tuple[str, str | None]:
+        """Direct Claude CLI (no tmux) — fallback / Windows. Streams stdout lines."""
+        sid = session["id"]
+        tid = turn["id"]
+        cmd = self._build_claude_cmd(session, turn)
+        model = (
+            str(turn.get("model") or "").strip()
+            or os.environ.get("ANTHROPIC_MODEL")
+            or os.environ.get("AWB_CLAUDE_MODEL")
+        )
+        permission_mode = (
+            str(turn.get("permission_mode") or "").strip()
+            or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
+        )
+        self._emit(
+            sid,
+            tid,
+            "tool",
+            {
+                "name": "claude_cli",
+                "cmd": cmd[:6],
+                "model": model,
+                "permission_mode": permission_mode,
+                "output_format": self._output_format(),
+            },
+        )
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(cwd),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except FileNotFoundError as e:
+            raise RuntimeError(f"{self._claude_bin()} CLI not found") from e
+
+        self.procs.register(tid, sid, proc)
+        acc = StreamAccumulator()
+        try:
+            assert proc.stdout is not None
+            while True:
+                if stop.is_set():
+                    proc.kill()
+                    raise InterruptedError("interrupted")
+                line = proc.stdout.readline()
+                if not line and proc.poll() is not None:
+                    break
+                if line:
+                    self._handle_stream_pieces(sid, tid, acc, line.rstrip("\n"))
+            err = ""
+            if proc.stderr:
+                err = proc.stderr.read() or ""
+            if proc.returncode not in (0, None):
+                if acc.text:
+                    # partial success with non-zero — still return streamed text
+                    return acc.text, acc.session_id
+                raise RuntimeError(f"claude exit {proc.returncode}: {err[:500]}")
+            output = acc.text or "(empty claude output)"
+            if acc.last_error and not acc.text:
+                raise RuntimeError(acc.last_error)
+            return output, acc.session_id
+        finally:
+            self.procs.unregister(tid)

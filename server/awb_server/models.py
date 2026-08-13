@@ -1,0 +1,233 @@
+"""Gateway model discovery for AWB Server.
+
+Fetches OpenAI-compatible ``/v1/models`` from ANTHROPIC_BASE_URL (lab gateway)
+and falls back to configured ANTHROPIC_MODEL when the probe fails.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from typing import Any
+from urllib.parse import urljoin
+
+
+CLAUDE_PERMISSION_MODES: list[dict[str, str]] = [
+    {
+        "id": "ask",
+        "display_name": "Ask permissions",
+        "description": "Always ask before making changes",
+    },
+    {
+        "id": "acceptEdits",
+        "display_name": "Auto accept edits",
+        "description": "Automatically accept all file edits",
+    },
+    {
+        "id": "auto",
+        "display_name": "Auto",
+        "description": "Auto-approve safe in-workspace actions; ask before out-of-workspace or risky ones",
+    },
+    {
+        "id": "bypassPermissions",
+        "display_name": "Bypass permissions",
+        "description": "Accepts all permissions",
+    },
+]
+
+CLAUDE_EFFORTS: list[dict[str, str]] = [
+    {"id": "low", "display_name": "Low"},
+    {"id": "medium", "display_name": "Medium"},
+    {"id": "high", "display_name": "High"},
+]
+
+
+def _gateway_base() -> str:
+    return (os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/")
+
+
+def _gateway_key() -> str:
+    return (
+        os.environ.get("ANTHROPIC_API_KEY")
+        or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+        or ""
+    ).strip()
+
+
+def _default_model_id() -> str:
+    return (
+        os.environ.get("ANTHROPIC_MODEL")
+        or os.environ.get("AWB_CLAUDE_MODEL")
+        or "deepseek-v4-flash"
+    ).strip() or "deepseek-v4-flash"
+
+
+def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, str):
+        mid = raw.strip()
+        if not mid:
+            return None
+        return {
+            "id": mid,
+            "name": mid,
+            "display_name": mid,
+            "context_window": 128_000,
+            "mode": "chat",
+        }
+    if not isinstance(raw, dict):
+        return None
+    mid = str(raw.get("id") or raw.get("model") or raw.get("name") or "").strip()
+    if not mid:
+        return None
+    name = str(raw.get("name") or raw.get("display_name") or mid).strip() or mid
+    ctx = raw.get("context_window") or raw.get("context_length") or raw.get("max_model_len")
+    try:
+        context_window = int(ctx) if ctx is not None else 128_000
+    except (TypeError, ValueError):
+        context_window = 128_000
+    if context_window <= 0:
+        context_window = 128_000
+    mode = str(raw.get("mode") or raw.get("type") or "chat").strip() or "chat"
+    return {
+        "id": mid,
+        "name": name,
+        "display_name": name,
+        "context_window": context_window,
+        "mode": mode,
+    }
+
+
+def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]], str | None]:
+    base = _gateway_base()
+    if not base:
+        return [], "ANTHROPIC_BASE_URL not set"
+    url = urljoin(base + "/", "v1/models")
+    headers = {"Accept": "application/json"}
+    key = _gateway_key()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+        headers["x-api-key"] = key
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        return [], f"gateway HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001 — probe must never crash RPC
+        return [], f"gateway probe failed: {e}"
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return [], "gateway returned non-JSON"
+    items: list[Any]
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, list):
+            items = data
+        elif isinstance(payload.get("models"), list):
+            items = payload["models"]
+        else:
+            items = []
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        items = []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in items:
+        entry = _normalize_model_entry(raw)
+        if not entry or entry["id"] in seen:
+            continue
+        seen.add(entry["id"])
+        out.append(entry)
+    return out, None
+
+
+def list_models() -> dict[str, Any]:
+    """RPC/HTTP payload: models + default + source."""
+    default_id = _default_model_id()
+    models, err = _fetch_gateway_models()
+    source = "gateway"
+    if not models:
+        models = [
+            {
+                "id": default_id,
+                "name": default_id,
+                "display_name": default_id,
+                "context_window": 128_000,
+                "mode": "chat",
+            }
+        ]
+        source = "fallback"
+    # Ensure default is present and first when possible.
+    ids = {m["id"] for m in models}
+    if default_id not in ids:
+        models.insert(
+            0,
+            {
+                "id": default_id,
+                "name": default_id,
+                "display_name": default_id,
+                "context_window": 128_000,
+                "mode": "chat",
+            },
+        )
+    else:
+        models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
+    return {
+        "models": models,
+        "default_model": default_id,
+        "source": source,
+        "gateway_base": _gateway_base() or None,
+        "error": err,
+        "permission_modes": CLAUDE_PERMISSION_MODES,
+        "effort_levels": CLAUDE_EFFORTS,
+        "engine": "claude",
+    }
+
+
+def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
+    """Claude-oriented capabilities for desktop PermissionSelector / ModelSelector."""
+    catalog = list_models()
+    available = [
+        {
+            "id": m["id"],
+            "displayName": m.get("display_name") or m["name"],
+            "contextWindow": int(m.get("context_window") or 128_000),
+            "efforts": ["low", "medium", "high"],
+            "defaultEffort": "medium",
+            "mode": m.get("mode") or "chat",
+            "group": "china" if "deepseek" in m["id"].lower() else "ungrouped",
+            "supportsFastMode": False,
+        }
+        for m in catalog["models"]
+    ]
+    return {
+        "agent": agent,
+        "availableModels": available,
+        "hasFastMode": False,
+        "effortLevels": [
+            {"id": e["id"], "displayName": e["display_name"]} for e in CLAUDE_EFFORTS
+        ],
+        "permissionModes": [
+            {
+                "id": p["id"],
+                "displayName": p["display_name"],
+                "description": p.get("description"),
+            }
+            for p in CLAUDE_PERMISSION_MODES
+        ],
+        "defaultModel": catalog["default_model"],
+        "source": catalog["source"],
+        "gateway_base": catalog.get("gateway_base"),
+        "error": catalog.get("error"),
+        # AWB does not support session agent switch / plan mode UI yet.
+        "supportsSessionAgentSwitch": False,
+        "supportsSessionAgentSwitchCas": False,
+        "planMode": {"supported": False, "reason": "not-implemented"},
+        "fork": {"supported": False, "reason": "not-implemented"},
+        "rewind": {"supported": False, "reason": "not-implemented"},
+        "manualCompact": {"supported": False, "reason": "not-implemented"},
+    }

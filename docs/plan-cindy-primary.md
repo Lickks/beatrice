@@ -274,54 +274,79 @@ HTTP 辅助：
 
 ### Phase 0 — 文档与仓（0.5 天）
 
-- [ ] 本计划 + ADR-0002/0003 + CONTEXT 对齐（应用协议，非 SSH）  
-- [ ] 开独立 git 仓（或重置现仓），目录骨架 `server/` `control/` `client/` `docs/`  
-- [ ] 归档旧 Codexia ui/gateway 为非主路径  
+- [x] 本计划 + ADR-0002/0003 + CONTEXT 对齐（应用协议，非 SSH）  
+- [x] 开独立 git 仓（或重置现仓），目录骨架 `server/` `control/` `client/` `docs/`  
+- [x] 归档旧 Codexia ui/gateway 为非主路径  
 
 **完成**：README 只描述 Cindy + AWB Server；无「SSH 主路径」「编 codexia-web」作为 MVP。
 
 ### Phase 1 — Server 最小闭环（2–3 天）
 
-- [ ] `awbctl operator create` + `token issue` + 预建 Personal Root  
-- [ ] Server：`/health` `whoami` `fs_list/fs_read` `workspace_*`  
-- [ ] curl/httpie smoke：token A 读不到 B 的 root  
-- [ ] 无 Cindy 也能验收隔离  
+- [x] `awbctl operator create` + `token issue` + 预建 Personal Root  
+- [x] Server：`/health` `whoami` `fs_list/fs_read` `workspace_*`  
+- [x] curl/httpie smoke：token A 读不到 B 的 root（`server/smoke_fs.py`）  
+- [x] 无 Cindy 也能验收隔离  
 
 **完成**：`SMOKE_FS_OK`。
 
 ### Phase 2 — Claude Turn Runtime（2–4 天）
 
-- [ ] `session_create` + `turn_start`  
-- [ ] 服务器调用 Claude Code（CLI 或 Agent SDK，先选一条跑通）  
-- [ ] 事件流：output / tool / done / error  
-- [ ] resume id 写入并二次 turn 续聊  
-- [ ] 审批最小闭环（能挡一条危险工具再放行）  
+- [x] `session_create` + `turn_start`  
+- [x] 服务器调用 Claude Code（CLI；无 CLI 时 `AWB_ENGINE=demo` 跑通同契约）  
+- [x] 事件流：output / tool / done / error（`GET /events` / `/stream`）  
+- [x] resume id 写入并二次 turn 续聊  
+- [x] 审批最小闭环（`APPROVE` + `approval_resolve`）  
 
-**完成**：无桌面 UI，用脚本完成「发 turn → 远端改文件 → 再 fs_read 看到」。
+**完成**：无桌面 UI，用脚本完成「发 turn → 远端改文件 → 再 fs_read 看到」。`python server/smoke_turn.py` → `SMOKE_TURN_OK`。
 
 ### Phase 3 — Cindy fork 接线（3–5 天）
 
-- [ ] clone Cindy → `client/`，pin，`awb/primary`  
-- [ ] 本机 desktop 跑通 Skip 云  
-- [ ] 实现 AWB Remote Provider（C3–C6）  
-- [ ] 设置页导入连接包  
-- [ ] 端到端：Cindy 里发消息 → 服务器 Claude → 文件树刷新  
+- [x] clone Cindy → `client/`，pin，`awb/primary`  
+- [x] 新增 `@cindy/awb-remote`（HTTP/SSE client + 单测骨架）；runbook-client  
+- [x] desktop main：`awb/` store + IPC（import/clear/test/rpc）；preload `electronAPI.awb`  
+- [x] 设置页「远程控制」顶部：`AwbServerSection` 导入连接包（**不走 SSH**）  
+- [x] main `sessionBridge` + IPC：`workspace/session/turn/fs` + `smoke-turn-write`  
+- [x] **聊天发送深接线**：`maker:send` 在 `remoteHostId==='awb'` 时走 `sendViaAwb` → Server `session_create`/`turn_start` + SSE → `maker:event`  
+- [x] **文件树深接线**：`file-browser` list/read/stat/write 在 `remoteHostId==='awb'` 时走 Server `fs_*`  
+- [x] 设置页「打开 AWB 工作区会话」→ `sessionService.create({ remoteHostId:'awb', workingDir:'awb://default' })`  
+- [x] 契约 smoke：`node scripts/smoke_awb_chat_fs_contract.mjs` → `SMOKE_AWB_CHAT_FS_OK`  
+- [x] 审批闭环：SSE `approval` → `maker:interaction-request` → UI permission → `resolveInteraction` → `approval_resolve`（`approvalBridge.ts`）  
+- [x] Alice/Bob 双人隔离验收脚本：`python scripts/smoke_awb_alice_bob.py` → `SMOKE_AWB_DUAL_OK`  
+- [x] 审批 approve/deny 契约：`node scripts/smoke_awb_approval_contract.mjs` → `SMOKE_AWB_APPROVAL_OK`  
+- [x] Phase 4 C1/C2/C7 产品默认裁剪（`awbProductMode` + `SMOKE_AWB_PRODUCT_MODE_OK`）  
+- [x] Electron 依赖与启动：pnpm install + ensure-deps Electron ABI + `localDb.ensureReady.ok`（见 `docs/runbook-electron-dual.md`）  
+- [x] 桌面路径双人协议 e2e：`node scripts/e2e_desktop_dual_http.mjs` → `E2E_DESKTOP_DUAL_HTTP_OK`  
+- [ ] GUI 人工双人点验（窗口已可进 local；清单 `docs/runbook-dual-acceptance.md`）  
 
-**完成**：Alice 桌面真干活；Bob token 隔离。
+**完成（代码+自动化验收）**：P0–P4 主路径（含产品裁剪）+ 双人/审批 smoke。  
+**待人工**：装桌面包后按 `docs/runbook-dual-acceptance.md` 点一遍 UI。  
+
 
 ### Phase 4 — 产品裁剪与发版（2–3 天）
 
-- [ ] C1/C2/C7 裁剪  
-- [ ] `awbctl client-profile`  
-- [ ] systemd + runbook  
-- [ ] 双人验收脚本  
+- [x] C1/C2/C7 裁剪（`awbProductMode` 默认 ON）  
+  - C1：signed-out 时 `maybeEnterAwbLocalMode` 进 local，云登录非硬门  
+  - C2：新建会话 vendor 隐藏 `codex`/`pi`，默认 Claude（`cc`）  
+  - C7：设置页隐藏 `im-bot`/`billing`；IM/billing visibility 强制关  
+  - 关闭：`AWB_PRODUCT_MODE=0`  
+  - smoke：`node scripts/smoke_awb_product_mode.mjs` → `SMOKE_AWB_PRODUCT_MODE_OK`  
+- [x] `awbctl client-profile`（`token issue --profile` / `client-profile`）  
+- [x] systemd 样例 + runbook（`deploy/systemd`、`docs/runbook-server.md`、`docs/runbook-client.md`、`docs/runbook-dual-acceptance.md`）  
+- [x] 双人验收脚本（`scripts/smoke_awb_alice_bob.py` → `SMOKE_AWB_DUAL_OK`）  
+- [x] Electron 启动与 ABI 修复文档化（`docs/runbook-electron-dual.md`）  
+- [ ] GUI 人工双人点验（连接包 `data/*-profile.json`）  
 
 ### Phase 5 — 硬化（随后）
 
-- [ ] 速率限制、审计日志、token 吊销即时生效  
-- [ ] per-operator 系统用户 / 目录 ACL  
-- [ ] 孤儿 Claude 进程回收  
-- [ ] 可选 `/term`  
+- [x] 速率限制（`rate_limit.py`，默认 120/min/op；`AWB_RATE_LIMIT_*`）  
+- [x] 审计日志（`data/audit.jsonl`，RPC/限流/reap）  
+- [x] token 吊销即时生效（DB `revoked_at` + 进程内 denylist）  
+- [x] 孤儿 Claude 进程回收（`process_registry` + 后台 reap + `/admin/reap`）  
+- [x] smoke：`python scripts/smoke_awb_hardening.py` → `SMOKE_AWB_HARDENING_OK`  
+- [x] **Linux 产品载体**：`tmux` 会话挂 shell，turn 在 tmux 内跑 **真 Claude Code CLI**（`AWB_ENGINE=claude-tmux`）  
+- [x] Docker lab：`deploy/docker` + 真实网关 env + `SMOKE_AWB_TMUX_DOCKER_OK`  
+- [ ] per-operator 系统用户 / 目录 ACL（OS 级；后续）  
+- [ ] 可选 `/term`（tmux attach WS；carrier 已有）  
 - [ ] 上游 Cindy rebase 节奏  
 
 ---
@@ -334,6 +359,22 @@ HTTP 辅助：
 4. 全程 **不需要** 用户配置 SSH 密钥到产品里  
 5. 默认无群聊、无 Cindy 云登录硬依赖、无 Codex 主路径  
 6. runbook：装客户端、发 token、吊销、看 Server 日志  
+
+### 8.1 自动化覆盖（当前）
+
+| 标准 | 自动化证据 |
+|---|---|
+| 1 Alice/Bob root+token | `smoke_awb_alice_bob.py` |
+| 2 Turn 改文件 | `smoke_turn.py` / `smoke_awb_chat_fs_contract.mjs`（demo engine） |
+| 3 Bob 隔离 | `smoke_awb_alice_bob.py` |
+| 4 非 SSH | 产品路径 `remoteHostId=awb` + Token/HTTP；无 SSH 依赖 |
+| 5 云/Codex/IM 默认裁剪 | `awbProductMode` 默认 ON：local 优先、藏 codex/pi、藏 im-bot/billing（`SMOKE_AWB_PRODUCT_MODE_OK`） |
+| 6 runbook | `docs/runbook-*.md` + `deploy/systemd` |
+| 7 Server=tmux+Claude | Docker lab：`claude-tmux` + 真 CLI + 网关；`SMOKE_AWB_TMUX_DOCKER_OK` |
+
+一键：`bash scripts/smoke_mvp_all.sh` 或 `pwsh scripts/smoke_mvp_all.ps1` → `SMOKE_MVP_ALL_OK`  
+
+真机 UI（标准 2 的桌面点击）见 `docs/runbook-dual-acceptance.md`，需人工装客户端。  
 
 ---
 
@@ -362,14 +403,15 @@ HTTP 辅助：
 
 ---
 
-## 11. 立即下一步（待你下令动手）
+## 11. 立即下一步
 
-1. 开新 git 仓 / 重置目录骨架  
-2. 写 ADR-0003（应用协议非 SSH）并刷新 CONTEXT  
-3. 实现 Phase 1 Server + awbctl smoke  
-4. 再 clone Cindy 做 Phase 3  
+1. ~~开新 git 仓 / 重置目录骨架~~  
+2. ~~写 ADR-0003（应用协议非 SSH）并刷新 CONTEXT~~  
+3. ~~实现 Phase 1 Server + awbctl smoke~~（`python server/smoke_fs.py`）  
+4. ~~Phase 2：Claude Turn Runtime~~（`python server/smoke_turn.py`）  
+5. **Phase 3**：Cindy fork AWB Remote Provider 接线（`client/` 已 pin `awb/primary`）  
 
-**当前指令约束**：你未下令写代码前，只维护计划与决策文档。
+**当前指令约束**：已下令执行；按 Phase 顺序推进。
 
 ---
 

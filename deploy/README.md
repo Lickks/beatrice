@@ -1,3 +1,6 @@
 # deploy/
 
-systemd / config 样例。待实现。
+- `config.example.toml` — copy to `config.toml`
+- `systemd/awb-server.service` — Linux unit sample
+
+See `docs/runbook-server.md`.

@@ -1,0 +1,417 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+from . import fs as fsmod
+from . import models as modelsmod
+from .auth import AuthContext, require_admin, require_operator
+from .runtime_claude import TurnRuntime
+from .store import Store
+
+
+class RpcError(Exception):
+    def __init__(self, message: str, code: str = "rpc_error", http_status: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.http_status = http_status
+
+
+def _params(params: Any) -> dict[str, Any]:
+    if params is None:
+        return {}
+    if not isinstance(params, dict):
+        raise RpcError("params must be object", "bad_params")
+    return params
+
+
+class RpcRouter:
+    def __init__(self, store: Store, runtime: TurnRuntime | None = None) -> None:
+        self.store = store
+        self.runtime = runtime
+        self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
+            "whoami": self.whoami,
+            "workspace_list": self.workspace_list,
+            "workspace_create": self.workspace_create,
+            "workspace_get": self.workspace_get,
+            "fs_list": self.fs_list,
+            "fs_read": self.fs_read,
+            "fs_write": self.fs_write,
+            "fs_write_bytes": self.fs_write_bytes,
+            "fs_mkdir": self.fs_mkdir,
+            "fs_delete": self.fs_delete,
+            "session_list": self.session_list,
+            "session_create": self.session_create,
+            "session_get": self.session_get,
+            "turn_start": self.turn_start,
+            "turn_get": self.turn_get,
+            "turn_interrupt": self.turn_interrupt,
+            "approval_resolve": self.approval_resolve,
+            "session_tmux_ensure": self.session_tmux_ensure,
+            "session_tmux_info": self.session_tmux_info,
+            "session_tmux_kill": self.session_tmux_kill,
+            "admin_operator_list": self.admin_operator_list,
+            "admin_tmux_list": self.admin_tmux_list,
+            "model_list": self.model_list,
+            "agent_capabilities": self.agent_capabilities,
+        }
+
+    def set_runtime(self, runtime: TurnRuntime) -> None:
+        self.runtime = runtime
+
+    def dispatch(self, ctx: AuthContext, method: str, params: Any) -> Any:
+        handler = self._methods.get(method)
+        if not handler:
+            raise RpcError(f"unknown method {method}", "unknown_method", 400)
+        return handler(ctx, _params(params))
+
+    # --- models / capabilities (gateway probe) ---
+
+    def model_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        return modelsmod.list_models()
+
+    def agent_capabilities(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        agent = str(params.get("agent") or params.get("agent_kind") or "claude-code").strip()
+        if not agent:
+            agent = "claude-code"
+        return modelsmod.agent_capabilities(agent)
+
+    # --- identity ---
+
+    def whoami(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        if ctx.kind == "admin":
+            return {"kind": "admin", "role": "admin"}
+        require_operator(ctx)
+        op = ctx.operator
+        assert op is not None
+        return {
+            "kind": "operator",
+            "operator_id": op.id,
+            "name": op.name,
+            "display_name": op.display_name,
+            "personal_root": op.personal_root,
+        }
+
+    # --- workspace ---
+
+    def workspace_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        items = self.store.list_workspaces(ctx.operator)
+        return {
+            "workspaces": [
+                {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+                for w in items
+            ]
+        }
+
+    def workspace_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            w = self.store.create_workspace(ctx.operator, name)
+        except ValueError as e:
+            raise RpcError(str(e), "workspace_error") from e
+        return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+
+    def workspace_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        key = str(params.get("name") or params.get("id") or "").strip()
+        if not key:
+            raise RpcError("name or id required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+
+    # --- fs ---
+
+    def _workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ws_key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        if not ws_key:
+            raise RpcError("workspace required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, ws_key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        root = Path(w.path).resolve()
+        personal = Path(ctx.operator.personal_root).resolve()
+        try:
+            root.relative_to(personal)
+        except ValueError as e:
+            raise RpcError("workspace outside personal root", "fs_path_escape") from e
+        return root
+
+    def fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        try:
+            return fsmod.fs_list(root, rel)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        if not rel:
+            raise RpcError("path required", "bad_params")
+        try:
+            return fsmod.fs_read(root, rel)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        if "content" not in params:
+            raise RpcError("content required", "bad_params")
+        content = params.get("content")
+        if not isinstance(content, str):
+            raise RpcError("content must be string", "bad_params")
+        try:
+            return fsmod.fs_write(root, rel, content)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_write_bytes(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Write base64-encoded binary content into workspace path."""
+        import base64
+
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        if not rel:
+            raise RpcError("path required", "bad_params")
+        b64 = params.get("content_base64")
+        if b64 is None:
+            b64 = params.get("content")
+        if not isinstance(b64, str):
+            raise RpcError("content_base64 required (base64 string)", "bad_params")
+        try:
+            data = base64.b64decode(b64, validate=False)
+        except Exception as e:
+            raise RpcError("invalid base64 content", "bad_params") from e
+        # soft cap: 50 MiB decoded (multipart upload preferred for larger)
+        if len(data) > 50 * 1024 * 1024:
+            raise RpcError("file too large for fs_write_bytes (max 50MiB)", "fs_too_large", 413)
+        try:
+            return fsmod.fs_write_bytes(root, rel, data)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_mkdir(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        try:
+            return fsmod.fs_mkdir(root, rel)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        try:
+            return fsmod.fs_delete(root, rel)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    # --- sessions / turns ---
+
+    def session_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        return {"sessions": self.store.list_sessions(ctx.operator)}
+
+    def session_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ws_key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        if not ws_key:
+            raise RpcError("workspace required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, ws_key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        title = str(params.get("title") or "")
+        engine = str(params.get("engine") or "claude")
+        try:
+            return self.store.create_session(ctx.operator, w, title=title, engine=engine)
+        except ValueError as e:
+            raise RpcError(str(e), "session_error") from e
+
+    def session_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        s = self.store.get_session(ctx.operator, sid)
+        if not s:
+            raise RpcError("session not found", "not_found", 404)
+        return s
+
+    def turn_start(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        sid = str(params.get("session_id") or "").strip()
+        message = params.get("message")
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        if not isinstance(message, str) or not message.strip():
+            raise RpcError("message required", "bad_params")
+        sess = self.store.get_session(ctx.operator, sid)
+        if not sess:
+            raise RpcError("session not found", "not_found", 404)
+        if sess.get("status") == "running":
+            raise RpcError("session already has a running turn", "turn_busy")
+        try:
+            turn = self.store.create_turn(ctx.operator, sid, message)
+        except ValueError as e:
+            raise RpcError(str(e), "turn_error") from e
+        # Optional per-turn overrides from desktop session prefs.
+        model = str(params.get("model") or "").strip() or None
+        permission_mode = str(
+            params.get("permission_mode") or params.get("permissionMode") or ""
+        ).strip() or None
+        if model:
+            turn["model"] = model
+        if permission_mode:
+            turn["permission_mode"] = permission_mode
+        # refresh session for workspace_path
+        sess = self.store.get_session(ctx.operator, sid)
+        assert sess is not None
+        self.runtime.start_turn(ctx.operator, sess, turn)
+        return {
+            "turn_id": turn["id"],
+            "session_id": sid,
+            "status": turn["status"],
+            "created_at": turn["created_at"],
+            "model": turn.get("model"),
+            "permission_mode": turn.get("permission_mode"),
+        }
+
+    def turn_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        tid = str(params.get("turn_id") or params.get("id") or "").strip()
+        if not tid:
+            raise RpcError("turn_id required", "bad_params")
+        t = self.store.get_turn(ctx.operator, tid)
+        if not t:
+            raise RpcError("turn not found", "not_found", 404)
+        return t
+
+    def turn_interrupt(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        tid = str(params.get("turn_id") or "").strip()
+        if not tid:
+            raise RpcError("turn_id required", "bad_params")
+        t = self.store.get_turn(ctx.operator, tid)
+        if not t:
+            raise RpcError("turn not found", "not_found", 404)
+        ok = self.runtime.interrupt(tid)
+        return {"turn_id": tid, "interrupt_signaled": ok}
+
+    def approval_resolve(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        aid = str(params.get("approval_id") or "").strip()
+        decision = str(params.get("decision") or "").strip()
+        if not aid:
+            raise RpcError("approval_id required", "bad_params")
+        if decision not in ("approve", "deny"):
+            raise RpcError("decision must be approve|deny", "bad_params")
+        try:
+            ap = self.store.resolve_approval(aid, ctx.operator, decision)
+        except ValueError as e:
+            raise RpcError(str(e), "approval_error") from e
+        if not ap:
+            raise RpcError("approval not found", "not_found", 404)
+        self.runtime.resolve_approval(aid, decision)
+        return ap
+
+    def session_tmux_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Ensure long-lived tmux carrier for this AWB session (Linux product path)."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        sess = self.store.get_session(ctx.operator, sid)
+        if not sess:
+            raise RpcError("session not found", "not_found", 404)
+        try:
+            return self.runtime.ensure_tmux_session(sess)
+        except Exception as e:
+            raise RpcError(str(e), getattr(e, "code", "tmux_error")) from e
+
+    def session_tmux_info(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        sess = self.store.get_session(ctx.operator, sid)
+        if not sess:
+            raise RpcError("session not found", "not_found", 404)
+        info = self.runtime.tmux.info(sid)
+        return {
+            "session_id": sid,
+            "tmux_session": info.name,
+            "exists": info.exists,
+            "log_path": info.log_path,
+        }
+
+    def session_tmux_kill(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        sess = self.store.get_session(ctx.operator, sid)
+        if not sess:
+            raise RpcError("session not found", "not_found", 404)
+        ok = self.runtime.kill_tmux_session(sid)
+        return {"session_id": sid, "killed": ok}
+
+    def admin_tmux_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        return {"sessions": self.runtime.tmux.list_awb_sessions()}
+
+    def admin_operator_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        ops = self.store.list_operators()
+        return {
+            "operators": [
+                {
+                    "id": o.id,
+                    "name": o.name,
+                    "display_name": o.display_name,
+                    "personal_root": o.personal_root,
+                    "created_at": o.created_at,
+                    "active": o.active,
+                }
+                for o in ops
+            ]
+        }

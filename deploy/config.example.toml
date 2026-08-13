@@ -1,0 +1,7 @@
+# Copy to deploy/config.toml or pass --config / path via AWB_CONFIG
+
+[server]
+host = "127.0.0.1"
+port = 8788
+data_dir = "./data"
+admin_token = "admin-dev-token-change-me"
