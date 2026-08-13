@@ -10,7 +10,7 @@ from typing import Any
 
 
 # High-frequency stream types: keep live subscribers, but do not bloat replay history.
-_EPHEMERAL_TYPES = frozenset({"text"})
+_EPHEMERAL_TYPES = frozenset({"text", "usage"})
 
 
 @dataclass

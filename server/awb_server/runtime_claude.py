@@ -208,12 +208,13 @@ class TurnRuntime:
             if stop.is_set():
                 raise InterruptedError("interrupted")
             if mode == "claude-tmux":
-                output, resume = self._run_claude_tmux(cwd, session, turn, stop)
+                output, resume, usage = self._run_claude_tmux(cwd, session, turn, stop)
             elif mode == "claude":
-                output, resume = self._run_claude(cwd, session, turn, stop)
+                output, resume, usage = self._run_claude(cwd, session, turn, stop)
             else:
                 output = self._run_demo(operator, session, turn, stop)
                 resume = session.get("resume_id") or f"resume_{uuid.uuid4().hex[:12]}"
+                usage = None
             if stop.is_set():
                 raise InterruptedError("interrupted")
             if not resume:
@@ -222,7 +223,10 @@ class TurnRuntime:
             self.store.finish_turn(
                 tid, status="done", output_text=output, session_id=sid
             )
-            self._emit(sid, tid, "done", {"output": output, "resume_id": resume})
+            done_data: dict[str, Any] = {"output": output, "resume_id": resume}
+            if usage:
+                done_data["usage"] = usage
+            self._emit(sid, tid, "done", done_data)
         except InterruptedError:
             self.store.finish_turn(
                 tid, status="interrupted", output_text="", session_id=sid
@@ -366,16 +370,48 @@ class TurnRuntime:
                 self._emit(
                     sid,
                     tid,
-                    "tool",
+                    "tool_update" if piece.tool.get("update") else "tool",
                     {
                         "name": piece.tool.get("name") or "tool",
                         "id": piece.tool.get("id"),
                         "input": piece.tool.get("input") or {},
                     },
                 )
+            if piece.tool_result:
+                self._emit(
+                    sid,
+                    tid,
+                    "tool_result",
+                    {
+                        "tool_use_id": piece.tool_result.get("tool_use_id") or "",
+                        "content": piece.tool_result.get("content") or "",
+                        "is_error": bool(piece.tool_result.get("is_error")),
+                    },
+                )
             if piece.error:
                 # non-terminal until process exits; surface as text for visibility
                 self._emit(sid, tid, "text", {"text": f"[claude error] {piece.error}", "delta": True})
+            if piece.usage:
+                # Live per-API-call usage: desktop updates tokenUsage / contextTokens
+                # while the turn is still streaming (mirrors local message_delta path).
+                self._emit(sid, tid, "usage", {"usage": piece.usage})
+
+    def _usage_summary(self, acc: StreamAccumulator) -> dict[str, Any] | None:
+        """Collapse the final `result` usage into the done event payload.
+
+        `usage` = per-turn aggregate (each AWB turn is a fresh `claude -p`
+        subprocess, so result.usage is NOT session-cumulative); `total_cost_usd`
+        = subprocess-cumulative cost; `model_usage` = per-model tokens/cost +
+        contextWindow. Client mirrors the local claude-code chain semantics.
+        """
+        summary: dict[str, Any] = {}
+        if acc.result_usage:
+            summary["usage"] = acc.result_usage
+        if acc.total_cost_usd is not None:
+            summary["total_cost_usd"] = acc.total_cost_usd
+        if acc.model_usage:
+            summary["model_usage"] = acc.model_usage
+        return summary if summary else None
 
     def _run_claude_tmux(
         self,
@@ -383,7 +419,7 @@ class TurnRuntime:
         session: dict[str, Any],
         turn: dict[str, Any],
         stop: threading.Event,
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, dict[str, Any] | None]:
         """Product path: long-lived tmux session; turn runs claude inside it with live stream."""
         sid = session["id"]
         tid = turn["id"]
@@ -462,7 +498,7 @@ class TurnRuntime:
             output = "(empty claude-tmux output)"
         if acc.last_error and not acc.text:
             raise RuntimeError(acc.last_error)
-        return output, acc.session_id
+        return output, acc.session_id, self._usage_summary(acc)
 
     def _run_claude(
         self,
@@ -470,7 +506,7 @@ class TurnRuntime:
         session: dict[str, Any],
         turn: dict[str, Any],
         stop: threading.Event,
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, dict[str, Any] | None]:
         """Direct Claude CLI (no tmux) — fallback / Windows. Streams stdout lines."""
         sid = session["id"]
         tid = turn["id"]
@@ -533,11 +569,11 @@ class TurnRuntime:
             if proc.returncode not in (0, None):
                 if acc.text:
                     # partial success with non-zero — still return streamed text
-                    return acc.text, acc.session_id
+                    return acc.text, acc.session_id, self._usage_summary(acc)
                 raise RuntimeError(f"claude exit {proc.returncode}: {err[:500]}")
             output = acc.text or "(empty claude output)"
             if acc.last_error and not acc.text:
                 raise RuntimeError(acc.last_error)
-            return output, acc.session_id
+            return output, acc.session_id, self._usage_summary(acc)
         finally:
             self.procs.unregister(tid)

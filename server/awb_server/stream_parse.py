@@ -23,10 +23,20 @@ from typing import Any
 class StreamPiece:
     text_delta: str = ""
     tool: dict[str, Any] | None = None
+    tool_result: dict[str, Any] | None = None
     session_id: str | None = None
     final_text: str | None = None
     error: str | None = None
     raw_type: str | None = None
+    # Live per-API-call usage (message_start / message_delta): input/output/cache
+    # token deltas. Forwarded to the client as SSE `usage` events so the desktop
+    # can update tokenUsage / contextTokens while a turn is still streaming.
+    usage: dict[str, Any] | None = None
+    # Final result aggregate (from `result`): authoritative turn-end usage,
+    # cumulative subprocess cost and per-model usage (incl. contextWindow).
+    result_usage: dict[str, Any] | None = None
+    total_cost_usd: float | None = None
+    model_usage: dict[str, Any] | None = None
 
 
 @dataclass
@@ -35,11 +45,18 @@ class StreamAccumulator:
 
     text_parts: list[str] = field(default_factory=list)
     emitted_assistant_snapshots: set[str] = field(default_factory=set)
+    emitted_tool_ids: set[str] = field(default_factory=set)
+    emitted_tool_fingerprints: set[str] = field(default_factory=set)
+    pending_tools: dict[str, dict[str, Any]] = field(default_factory=dict)
     session_id: str | None = None
     final_text: str | None = None
     last_error: str | None = None
     saw_json: bool = False
     saw_partial_text: bool = False
+    # Final `result` aggregate (authoritative turn-end usage) + subprocess cost.
+    result_usage: dict[str, Any] | None = None
+    total_cost_usd: float | None = None
+    model_usage: dict[str, Any] | None = None
 
     @property
     def text(self) -> str:
@@ -121,6 +138,13 @@ class StreamAccumulator:
             # ignore thinking_delta for assistant bubble (keeps UI clean)
             if dty in ("thinking_delta", "signature_delta"):
                 return out
+            if dty in ("input_json_delta", "tool_input_delta"):
+                partial_json = delta.get("partial_json") or delta.get("text")
+                block_id = str(obj.get("index") if obj.get("index") is not None else "")
+                if isinstance(partial_json, str) and block_id in self.pending_tools:
+                    current = str(self.pending_tools[block_id].get("partial_json") or "")
+                    self.pending_tools[block_id]["partial_json"] = current + partial_json
+                return out
 
         if etype in ("content_block_delta", "message_delta"):
             t = obj.get("text")
@@ -128,6 +152,11 @@ class StreamAccumulator:
                 self.saw_partial_text = True
                 self.text_parts.append(t)
                 out.append(StreamPiece(text_delta=t, session_id=sid, raw_type=etype))
+            # Claude Code streams per-API-call usage on message_delta (same shape
+            # as the SDK): use it for the live token/context counter on the client.
+            usage = obj.get("usage")
+            if isinstance(usage, dict) and usage:
+                out.append(StreamPiece(usage=_pick_usage(usage), session_id=sid, raw_type=etype))
             return out
 
         if etype == "content_block_start":
@@ -135,17 +164,25 @@ class StreamAccumulator:
             if isinstance(block, dict):
                 bty = str(block.get("type") or "")
                 if bty in ("tool_use", "tool_call", "function_call", "server_tool_use"):
-                    out.append(
-                        StreamPiece(
-                            tool={
-                                "name": block.get("name") or block.get("tool_name") or "tool",
-                                "id": block.get("id") or block.get("tool_use_id"),
-                                "input": block.get("input") or block.get("arguments") or {},
-                            },
-                            session_id=sid,
-                            raw_type="tool_use",
+                    tool = {
+                        "name": block.get("name") or block.get("tool_name") or "tool",
+                        "id": block.get("id") or block.get("tool_use_id"),
+                        "input": block.get("input") or block.get("arguments") or {},
+                    }
+                    index_key = str(obj.get("index") if obj.get("index") is not None else "")
+                    if index_key:
+                        # Claude streams tool input as later input_json_delta frames.
+                        # Delay UI emission until content_block_stop so the row is
+                        # created once with its real arguments.
+                        self.pending_tools[index_key] = {**tool, "partial_json": ""}
+                    elif self._mark_tool_once(tool):
+                        out.append(
+                            StreamPiece(
+                                tool=tool,
+                                session_id=sid,
+                                raw_type="tool_use",
+                            )
                         )
-                    )
             return out
 
         # Full assistant message snapshot (non-partial / end of block)
@@ -176,7 +213,8 @@ class StreamAccumulator:
                         pass
                     self.emitted_assistant_snapshots.add(joined)
             for tool in tools:
-                out.append(StreamPiece(tool=tool, session_id=sid, raw_type="tool_use"))
+                if self._mark_tool_once(tool):
+                    out.append(StreamPiece(tool=tool, session_id=sid, raw_type="tool_use"))
             return out
 
         if etype in ("tool_use", "tool_call"):
@@ -185,10 +223,95 @@ class StreamAccumulator:
                 "id": obj.get("id") or obj.get("tool_use_id"),
                 "input": obj.get("input") or obj.get("arguments") or {},
             }
-            out.append(StreamPiece(tool=tool, session_id=sid, raw_type=etype))
+            if self._mark_tool_once(tool):
+                out.append(StreamPiece(tool=tool, session_id=sid, raw_type=etype))
             return out
 
-        if etype in ("tool_result", "user", "content_block_stop", "message_stop", "message_start"):
+        if etype == "tool_result":
+            tool_use_id = obj.get("tool_use_id") or obj.get("toolUseId")
+            content = obj.get("content")
+            if isinstance(content, list):
+                content = "\n".join(
+                    str(block.get("text") or "")
+                    for block in content
+                    if isinstance(block, dict) and block.get("text")
+                )
+            if not isinstance(content, str):
+                content = str(obj.get("result") or obj.get("output") or "")
+            out.append(
+                StreamPiece(
+                    tool_result={
+                        "tool_use_id": str(tool_use_id or ""),
+                        "content": content,
+                        "is_error": bool(obj.get("is_error") or obj.get("isError")),
+                    },
+                    session_id=sid,
+                    raw_type=etype,
+                )
+            )
+            return out
+
+        if etype == "content_block_stop":
+            index_key = str(obj.get("index") if obj.get("index") is not None else "")
+            pending = self.pending_tools.pop(index_key, None)
+            if pending:
+                raw_json = str(pending.pop("partial_json", "") or "")
+                if raw_json:
+                    try:
+                        pending["input"] = json.loads(raw_json)
+                    except json.JSONDecodeError:
+                        pending["input"] = {"raw": raw_json}
+                if self._mark_tool_once(pending):
+                    out.append(
+                        StreamPiece(
+                            tool=pending,
+                            session_id=sid,
+                            raw_type="tool_use",
+                        )
+                    )
+            return out
+
+        if etype == "user":
+            msg = obj.get("message") if isinstance(obj.get("message"), dict) else obj
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list):
+                for block in content:
+                    if not isinstance(block, dict) or block.get("type") != "tool_result":
+                        continue
+                    result_content = block.get("content")
+                    if isinstance(result_content, list):
+                        result_content = "\n".join(
+                            str(item.get("text") or "")
+                            for item in result_content
+                            if isinstance(item, dict) and item.get("text")
+                        )
+                    if not isinstance(result_content, str):
+                        result_content = str(result_content or "")
+                    out.append(
+                        StreamPiece(
+                            tool_result={
+                                "tool_use_id": str(block.get("tool_use_id") or ""),
+                                "content": result_content,
+                                "is_error": bool(block.get("is_error")),
+                            },
+                            session_id=sid,
+                            raw_type="tool_result",
+                        )
+                    )
+            return out
+
+        if etype == "message_start":
+            # message_start often carries input_tokens (esp. via proxy gateways) —
+            # use as a live usage baseline alongside message_delta deltas.
+            usage = obj.get("usage")
+            if not isinstance(usage, dict):
+                msg = obj.get("message")
+                usage = msg.get("usage") if isinstance(msg, dict) else None
+            if isinstance(usage, dict) and usage:
+                out.append(StreamPiece(usage=_pick_usage(usage), session_id=sid, raw_type=etype))
+            return out
+
+        if etype == "message_stop":
             return out
 
         if etype in ("result", "final", "completion"):
@@ -197,6 +320,17 @@ class StreamAccumulator:
                 result_text = obj.get("text") if isinstance(obj.get("text"), str) else None
             if isinstance(result_text, str):
                 self.final_text = result_text
+            # Authoritative turn-end usage: aggregate input/output/cache tokens,
+            # subprocess-cumulative cost and per-model usage (incl. contextWindow).
+            usage = obj.get("usage")
+            if isinstance(usage, dict) and usage:
+                self.result_usage = _pick_usage(usage)
+            cost = obj.get("total_cost_usd")
+            if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                self.total_cost_usd = float(cost)
+            model_usage = obj.get("modelUsage") or obj.get("model_usage")
+            if isinstance(model_usage, dict) and model_usage:
+                self.model_usage = model_usage
             if self.final_text and not self.text_parts:
                 self.text_parts.append(self.final_text)
                 out.append(
@@ -205,6 +339,9 @@ class StreamAccumulator:
                         final_text=self.final_text,
                         session_id=sid or self.session_id,
                         raw_type=etype,
+                        result_usage=self.result_usage,
+                        total_cost_usd=self.total_cost_usd,
+                        model_usage=self.model_usage,
                     )
                 )
             else:
@@ -213,6 +350,9 @@ class StreamAccumulator:
                         final_text=self.final_text,
                         session_id=sid or self.session_id,
                         raw_type=etype,
+                        result_usage=self.result_usage,
+                        total_cost_usd=self.total_cost_usd,
+                        model_usage=self.model_usage,
                     )
                 )
             err = obj.get("error") or obj.get("is_error")
@@ -236,7 +376,55 @@ class StreamAccumulator:
                     self.text_parts.append(val)
                     out.append(StreamPiece(text_delta=val, session_id=sid, raw_type=etype or "unknown"))
                     break
-        return out
+            return out
+
+    def _mark_tool_once(self, tool: dict[str, Any]) -> bool:
+        tool_id = str(tool.get("id") or "").strip()
+        if tool_id:
+            if tool_id in self.emitted_tool_ids:
+                return False
+            self.emitted_tool_ids.add(tool_id)
+            return True
+        try:
+            fingerprint = json.dumps(
+                {
+                    "name": tool.get("name") or "tool",
+                    "input": tool.get("input") or {},
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            )
+        except Exception:
+            fingerprint = repr(tool)
+        if fingerprint in self.emitted_tool_fingerprints:
+            return False
+        self.emitted_tool_fingerprints.add(fingerprint)
+        return True
+
+
+def _pick_usage(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize Claude usage dict to the snake_case numeric fields the client needs.
+
+    Accepts both snake_case (Anthropic wire) and camelCase variants so SDK-shaped
+    and CLI-shaped usage both map. Unknown keys are dropped.
+    """
+    out: dict[str, Any] = {}
+    for out_key, candidates in {
+        "input_tokens": ("input_tokens", "inputTokens"),
+        "output_tokens": ("output_tokens", "outputTokens"),
+        "cache_read_input_tokens": ("cache_read_input_tokens", "cacheReadInputTokens"),
+        "cache_creation_input_tokens": ("cache_creation_input_tokens", "cacheCreationInputTokens"),
+        "cache_read": ("cache_read",),
+        "cache_creation": ("cache_creation",),
+        "total_tokens": ("total_tokens", "totalTokens"),
+    }.items():
+        for c in candidates:
+            v = raw.get(c)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[out_key] = v
+                break
+    return out
 
 
 def _pick_session_id(obj: dict[str, Any]) -> str | None:
