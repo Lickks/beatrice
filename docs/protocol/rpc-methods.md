@@ -47,7 +47,6 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `admin_claim_list` | admin | `operator?` | 领取码元数据 |
 | `admin_claim_revoke` | admin | `claim_id` | 作废未领取码 |
 | `admin_audit_list` | admin | `limit?`, `offset?`, `action?`, `actor?` | 审计事件 |
-| `admin_tmux_list` | admin | — | tmux AWB sessions |
 | `session_list` | operator | — | `{ sessions: [...] }` |
 | `session_create` | operator | `workspace`, `title?`, `engine?` | session object |
 | `session_get` | operator | `session_id` | session object |

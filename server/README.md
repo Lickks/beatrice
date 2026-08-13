@@ -21,8 +21,9 @@ python smoke_stream.py     # SMOKE_STREAM_OK (fake claude stream-json → multi 
 ## Streaming
 
 - Default CLI format: `AWB_CLAUDE_OUTPUT_FORMAT=stream-json` (override `text` to disable).
-- `claude` / `claude-tmux` tail stdout and emit SSE `text` deltas live.
-- Multi-tenant model unchanged: each AWB session → long-lived tmux session → one Claude conversation (`resume_id`).
+- Direct `claude` mode tails stdout and emits SSE `text` deltas live.
+- Product chat is original-path **cc-mgr** (desktop `remoteCcQueryFactory`), not TurnRuntime/tmux.
+- TurnRuntime remains for `demo` / direct-claude helpers (e.g. `session_compact`).
 
 ## Layout
 
@@ -33,10 +34,10 @@ awb_server/
   store.py           SQLite operators/tokens/workspaces/sessions/turns
   fs.py              path sandbox under Personal Root / workspace
   rpc.py             whoami / workspace_* / fs_* / session_* / turn_* / approval_*
-  runtime_claude.py  demo + claude/claude-tmux (stream-json)
+  runtime_claude.py  demo + direct claude (stream-json); no tmux carrier
   stream_parse.py    stream-json NDJSON → text/tool pieces
   events.py          in-process SSE bus (text deltas ephemeral)
-  tmux_launcher.py   per-session tmux carrier + live out-file tail
+  ccmgr.py           cc-mgr host (product Claude path)
   config.py          TOML + env
 ```
 

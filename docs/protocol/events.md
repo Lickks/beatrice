@@ -32,7 +32,7 @@ Media type: `text/event-stream`
 
 ### Streaming semantics
 
-- Product engines (`claude`, `claude-tmux`) use Claude CLI `--output-format stream-json` and emit **many** `text` events as tokens/partials arrive.
+- Direct-claude engine uses Claude CLI `--output-format stream-json` and emits **many** `text` events as tokens/partials arrive. Product chat is original-path cc-mgr (not TurnRuntime).
 - `text` events are **deltas** (append). Clients must not re-append `done.output` if deltas were already applied.
 - `done.output` is the authoritative full text for persistence / late joiners with zero deltas.
 - Server EventBus keeps boundary events (`turn_started` / `tool` / `approval` / `done` / `error`) in replay history; high-frequency `text` deltas are live-only (not replayed) to avoid token flood.

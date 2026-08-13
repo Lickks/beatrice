@@ -62,9 +62,6 @@ class RpcRouter:
             "turn_get": self.turn_get,
             "turn_interrupt": self.turn_interrupt,
             "approval_resolve": self.approval_resolve,
-            "session_tmux_ensure": self.session_tmux_ensure,
-            "session_tmux_info": self.session_tmux_info,
-            "session_tmux_kill": self.session_tmux_kill,
             "admin_stats": self.admin_stats,
             "admin_operator_list": self.admin_operator_list,
             "admin_operator_create": self.admin_operator_create,
@@ -84,7 +81,6 @@ class RpcRouter:
             "admin_claim_list": self.admin_claim_list,
             "admin_claim_revoke": self.admin_claim_revoke,
             "admin_audit_list": self.admin_audit_list,
-            "admin_tmux_list": self.admin_tmux_list,
             "model_list": self.model_list,
             "agent_capabilities": self.agent_capabilities,
             "ccmgr_status": self.ccmgr_status,
@@ -477,62 +473,6 @@ class RpcRouter:
             raise RpcError("approval not found", "not_found", 404)
         self.runtime.resolve_approval(aid, decision)
         return ap
-
-    def session_tmux_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Ensure long-lived tmux carrier for this AWB session (Linux product path)."""
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        sid = str(params.get("session_id") or params.get("id") or "").strip()
-        if not sid:
-            raise RpcError("session_id required", "bad_params")
-        sess = self.store.get_session(ctx.operator, sid)
-        if not sess:
-            raise RpcError("session not found", "not_found", 404)
-        try:
-            return self.runtime.ensure_tmux_session(sess)
-        except Exception as e:
-            raise RpcError(str(e), getattr(e, "code", "tmux_error")) from e
-
-    def session_tmux_info(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        sid = str(params.get("session_id") or params.get("id") or "").strip()
-        if not sid:
-            raise RpcError("session_id required", "bad_params")
-        sess = self.store.get_session(ctx.operator, sid)
-        if not sess:
-            raise RpcError("session not found", "not_found", 404)
-        info = self.runtime.tmux.info(sid)
-        return {
-            "session_id": sid,
-            "tmux_session": info.name,
-            "exists": info.exists,
-            "log_path": info.log_path,
-        }
-
-    def session_tmux_kill(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        sid = str(params.get("session_id") or params.get("id") or "").strip()
-        if not sid:
-            raise RpcError("session_id required", "bad_params")
-        sess = self.store.get_session(ctx.operator, sid)
-        if not sess:
-            raise RpcError("session not found", "not_found", 404)
-        ok = self.runtime.kill_tmux_session(sid)
-        return {"session_id": sid, "killed": ok}
-
-    def admin_tmux_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        return {"sessions": self.runtime.tmux.list_awb_sessions()}
 
     def admin_stats(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

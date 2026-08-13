@@ -12,7 +12,6 @@ from .events import Event, EventBus
 from .process_registry import ProcessRegistry
 from .store import Operator, Store
 from .stream_parse import StreamAccumulator
-from .tmux_launcher import TmuxError, TmuxLauncher, tmux_available
 
 Emit = Callable[[Event], None]
 
@@ -20,9 +19,9 @@ Emit = Callable[[Event], None]
 def _looks_like_stream_json_dump(text: str) -> bool:
     """True when text is Claude stream-json NDJSON, not user-facing assistant prose.
 
-    Compact-only turns often leave ``acc.text`` empty; the tmux raw fallback used to
-    return the entire NDJSON transcript and the desktop painted it as a bubble.
-    Local claude-code never does that — only ``compact_boundary`` is visible.
+    Compact-only turns often leave ``acc.text`` empty; raw stream-json dumps must
+    not be painted as assistant bubbles. Local claude-code only surfaces
+    ``compact_boundary`` for control frames.
     """
     s = (text or "").strip()
     if not s or not s.startswith("{"):
@@ -71,22 +70,20 @@ def normalize_claude_resume_id(resume: Any) -> str | None:
 
 class TurnRuntime:
     """
-    Engine runtime for a single turn.
+    Engine runtime for a single turn (non-product path).
+
+    Product chat is original-path cc-mgr (desktop remoteCcQueryFactory), not
+    TurnRuntime. This class remains for demo / direct-claude helpers such as
+    ``session_compact`` and admin tooling.
 
     Modes (AWB_ENGINE / engine_mode):
-    - demo: deterministic file ops (no claude/tmux) — **default** after full
-      original-path migration (product chat is cc-mgr, not TurnRuntime)
-    - claude: direct `claude` CLI subprocess (no tmux) — LEGACY / compact fallback
-    - claude-tmux: long-lived tmux session per AWB session; each turn runs claude
-      inside tmux — **LEGACY only** (AWB_LEGACY_SEND / rollback), not the product
-      chat carrier
-    - auto: prefer claude-tmux if tmux+claude, else claude, else demo
+    - demo: deterministic file ops (no claude) — **default**
+    - claude: direct `claude` CLI subprocess — compact / lab fallback
+    - auto: prefer claude if available, else demo
+    - claude-tmux: accepted but mapped to claude (tmux carrier removed)
 
     Streaming:
-    - Product/default CLI path uses `--output-format stream-json` and emits
-      SSE `text` deltas as lines arrive (true incremental UI).
-    - Core multi-tenant model is unchanged: operator → AWB session → tmux session
-      → Claude conversation (resume_id), one carrier per desktop/AWB session.
+    - CLI path uses `--output-format stream-json` and emits SSE `text` deltas.
     """
 
     def __init__(
@@ -96,13 +93,14 @@ class TurnRuntime:
         *,
         engine_mode: str | None = None,
         process_registry: ProcessRegistry | None = None,
-        tmux_launcher: TmuxLauncher | None = None,
     ) -> None:
         self.store = store
         self.bus = bus
         self.procs = process_registry or ProcessRegistry()
-        self.tmux = tmux_launcher or TmuxLauncher()
         env_mode = (engine_mode or os.environ.get("AWB_ENGINE") or "auto").lower()
+        # tmux carrier deleted; treat historical claude-tmux as direct claude.
+        if env_mode == "claude-tmux":
+            env_mode = "claude"
         self.engine_mode = env_mode
         self._interrupt: dict[str, threading.Event] = {}
         self._approval_wait: dict[str, threading.Event] = {}
@@ -110,8 +108,6 @@ class TurnRuntime:
         # turn_id → last compact_boundary payload (not stored on the turn row).
         self._turn_compact_boundary: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
-        # awb session id → tmux ensured
-        self._tmux_ready: set[str] = set()
 
     def _claude_bin(self) -> str:
         """Configured binary name or path (env / default)."""
@@ -173,15 +169,11 @@ class TurnRuntime:
         return raw.strip() not in ("0", "false", "no", "off")
 
     def _resolve_mode(self) -> str:
-        if self.engine_mode in ("demo", "claude", "claude-tmux"):
+        if self.engine_mode in ("demo", "claude"):
             return self.engine_mode
         claude = self._resolve_claude_bin()
-        if tmux_available() and claude:
-            return "claude-tmux"
         if claude:
             return "claude"
-        if tmux_available() and os.environ.get("AWB_ALLOW_TMUX_DEMO") == "1":
-            return "claude-tmux"
         return "demo"
 
     def start_turn(
@@ -342,25 +334,6 @@ class TurnRuntime:
             return "timeout"
         return decision
 
-    def ensure_tmux_session(self, session: dict[str, Any]) -> dict[str, Any]:
-        """Ensure long-lived tmux session for this AWB session (product carrier)."""
-        sid = session["id"]
-        cwd = Path(session["workspace_path"])
-        info = self.tmux.ensure_session(awb_session_id=sid, cwd=cwd)
-        with self._lock:
-            self._tmux_ready.add(sid)
-        return {
-            "tmux_session": info.name,
-            "cwd": info.cwd,
-            "log_path": info.log_path,
-            "exists": info.exists,
-        }
-
-    def kill_tmux_session(self, awb_session_id: str) -> bool:
-        with self._lock:
-            self._tmux_ready.discard(awb_session_id)
-        return self.tmux.kill_session(awb_session_id)
-
     def _emit(
         self,
         session_id: str,
@@ -387,9 +360,7 @@ class TurnRuntime:
         try:
             if stop.is_set():
                 raise InterruptedError("interrupted")
-            if mode == "claude-tmux":
-                output, resume, usage = self._run_claude_tmux(cwd, session, turn, stop)
-            elif mode == "claude":
+            if mode == "claude":
                 output, resume, usage = self._run_claude(cwd, session, turn, stop)
             else:
                 output = self._run_demo(operator, session, turn, stop)
@@ -644,115 +615,6 @@ class TurnRuntime:
             summary["duration_ms"] = acc.duration_ms
         return summary if summary else None
 
-    def _run_claude_tmux(
-        self,
-        cwd: Path,
-        session: dict[str, Any],
-        turn: dict[str, Any],
-        stop: threading.Event,
-    ) -> tuple[str, str | None, dict[str, Any] | None]:
-        """Product path: long-lived tmux session; turn runs claude inside it with live stream."""
-        sid = session["id"]
-        tid = turn["id"]
-        cwd.mkdir(parents=True, exist_ok=True)
-
-        info = self.tmux.ensure_session(awb_session_id=sid, cwd=cwd)
-        self._emit(
-            sid,
-            tid,
-            "tool",
-            {
-                "name": "tmux_session",
-                "tmux": info.name,
-                "cwd": info.cwd,
-                "log_path": info.log_path,
-            },
-        )
-
-        cmd = self._build_claude_cmd(session, turn)
-        permission_mode = (
-            str(turn.get("permission_mode") or "").strip()
-            or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
-        )
-        model = (
-            str(turn.get("model") or "").strip()
-            or os.environ.get("ANTHROPIC_MODEL")
-            or os.environ.get("AWB_CLAUDE_MODEL")
-        )
-        self._emit(
-            sid,
-            tid,
-            "tool",
-            {
-                "name": "claude_in_tmux",
-                "cmd": cmd[:6],
-                "tmux": info.name,
-                "model": model,
-                "permission_mode": permission_mode,
-                "output_format": self._output_format(),
-            },
-        )
-
-        acc = StreamAccumulator()
-
-        def stopped() -> bool:
-            return stop.is_set()
-
-        def on_line(line: str) -> None:
-            if stop.is_set():
-                return
-            self._handle_stream_pieces(sid, tid, acc, line)
-
-        try:
-            # Plan turns often spend several minutes exploring before producing the
-            # final plan. Give them a longer default while preserving the ordinary
-            # turn timeout and both environment overrides.
-            timeout_env = (
-                "AWB_TMUX_PLAN_TURN_TIMEOUT"
-                if turn.get("plan_mode")
-                else "AWB_TMUX_TURN_TIMEOUT"
-            )
-            timeout_default = "900" if turn.get("plan_mode") else "180"
-            raw = self.tmux.run_turn_command(
-                awb_session_id=sid,
-                cwd=cwd,
-                command=cmd,
-                stop_flag=stopped,
-                timeout_sec=float(os.environ.get(timeout_env, timeout_default)),
-                on_line=on_line,
-                line_buffered=True,
-            )
-        except TmuxError:
-            raise
-        except Exception as e:
-            raise TmuxError(str(e), "tmux_turn_failed") from e
-
-        # If stream parser got nothing useful, fall back to raw file text once —
-        # but never for compact-only / control-frame streams. Dumping NDJSON into
-        # output_text is what painted the "手动压缩" bubble as raw JSON in Cindy.
-        is_compact = str(turn.get("control") or "") == "compact"
-        output = acc.text
-        if not output and not is_compact and not acc.last_compact_boundary:
-            for line in (raw or "").splitlines():
-                if line.strip():
-                    self._handle_stream_pieces(sid, tid, acc, line)
-            output = acc.text
-            # If re-parse still has no assistant text, do NOT use raw NDJSON.
-            if not output and (acc.last_compact_boundary or _looks_like_stream_json_dump(raw or "")):
-                output = ""
-            elif not output:
-                # Plain-text CLI mode may still write non-JSON stdout.
-                fallback = (raw or "").strip()
-                output = "" if _looks_like_stream_json_dump(fallback) else fallback
-        if not output:
-            if is_compact or acc.last_compact_boundary:
-                output = ""
-            else:
-                output = "(empty claude-tmux output)"
-        if acc.last_error and not acc.text and not acc.last_compact_boundary:
-            raise RuntimeError(acc.last_error)
-        return output, acc.session_id, self._usage_summary(acc)
-
     def _run_claude(
         self,
         cwd: Path,
@@ -760,7 +622,7 @@ class TurnRuntime:
         turn: dict[str, Any],
         stop: threading.Event,
     ) -> tuple[str, str | None, dict[str, Any] | None]:
-        """Direct Claude CLI (no tmux) — fallback / Windows. Streams stdout lines."""
+        """Direct Claude CLI subprocess. Streams stdout lines."""
         sid = session["id"]
         tid = turn["id"]
         cmd = self._build_claude_cmd(session, turn)
