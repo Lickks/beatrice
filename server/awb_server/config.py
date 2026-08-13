@@ -23,6 +23,10 @@ class Settings:
     rate_limit_window_sec: float = 60.0
     orphan_max_age_sec: float = 3600.0
     orphan_reap_interval_sec: float = 60.0
+    # cc-mgr (Node Claude SDK) hosting — original remote Claude path.
+    cc_mgr_bundle: Path | None = None
+    cc_mgr_node: str = "node"
+    cc_mgr_enabled: bool = True
 
     @property
     def sqlite_path(self) -> Path:
@@ -35,6 +39,14 @@ class Settings:
     @property
     def audit_path(self) -> Path:
         return self.data_dir / "audit.jsonl"
+
+    @property
+    def cc_mgr_dir(self) -> Path:
+        return self.data_dir / "ccmgr"
+
+    @property
+    def cc_mgr_log_dir(self) -> Path:
+        return self.data_dir / "ccmgr-logs"
 
 
 def load_settings(
@@ -113,5 +125,32 @@ def load_settings(
     db = os.environ.get("AWB_DB") or cfg.get("db_path")
     if db:
         s.db_path = Path(db)
+
+    def parse_bool_opt(value: object, *, name: str, default: bool) -> bool:
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "yes", "on"}:
+                return True
+            if normalized in {"0", "false", "no", "off"}:
+                return False
+        raise ValueError(f"{name} must be a boolean (true/false, yes/no, on/off, or 1/0)")
+
+    cc_mgr_bundle_raw = os.environ.get("AWB_CC_MGR_BUNDLE") or cfg.get("cc_mgr_bundle")
+    if cc_mgr_bundle_raw:
+        s.cc_mgr_bundle = Path(str(cc_mgr_bundle_raw))
+    s.cc_mgr_node = str(
+        os.environ.get("AWB_CC_MGR_NODE") or cfg.get("cc_mgr_node") or s.cc_mgr_node
+    )
+    s.cc_mgr_enabled = parse_bool_opt(
+        os.environ.get("AWB_CC_MGR_ENABLED") or cfg.get("cc_mgr_enabled"),
+        name="AWB_CC_MGR_ENABLED/cc_mgr_enabled",
+        default=s.cc_mgr_enabled,
+    )
     s.data_dir = s.data_dir.expanduser().resolve()
     return s

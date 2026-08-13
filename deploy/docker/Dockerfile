@@ -41,6 +41,13 @@ WORKDIR /opt/awb
 COPY server/requirements.txt /opt/awb/server/requirements.txt
 RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
 
+# Original remote Claude path: cc-mgr daemon (Node Claude SDK). The bundle is
+# prebuilt by `pnpm --filter @cindy/maker-cc-manager run bundle` (also run by
+# desktop build-remote-bundles.mjs). It bundles the SDK, so the image only needs
+# node + the Claude CLI (both already installed above).
+COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
+RUN node /opt/awb/cc-mgr/cc-mgr.mjs --version
+
 COPY server/awb_server /opt/awb/server/awb_server
 COPY control /opt/awb/control
 COPY deploy/docker/entrypoint.sh /entrypoint.sh

@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import fs as fsmod
 from .audit import AuditLog
 from .auth import AuthContext, auth_dependency, authenticate, extract_bearer
+from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings, load_settings
 from .events import EventBus
 from .process_registry import ProcessRegistry
@@ -37,7 +38,8 @@ def create_app(settings: Settings) -> FastAPI:
     bus = EventBus()
     procs = ProcessRegistry()
     runtime = TurnRuntime(store, bus, process_registry=procs)
-    router = RpcRouter(store, runtime)
+    ccmgr = CcMgrHost(settings)
+    router = RpcRouter(store, runtime, ccmgr=ccmgr)
     audit = AuditLog(settings.audit_path)
     limiter = RateLimiter(
         max_calls=settings.rate_limit_max,
@@ -54,6 +56,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.audit = audit
     app.state.limiter = limiter
     app.state.procs = procs
+    app.state.ccmgr = ccmgr
 
     def _actor(ctx: AuthContext) -> str:
         if ctx.kind == "admin":
@@ -107,12 +110,17 @@ def create_app(settings: Settings) -> FastAPI:
 
         asyncio.create_task(_orphan_loop())
 
+    @app.on_event("shutdown")
+    async def _shutdown() -> None:
+        ccmgr.stop_all()
+
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "service": "awb-server",
             "alive_processes": len(procs.list_alive()),
+            "ccmgr": ccmgr.status(),
         }
 
     @app.post("/rpc")
@@ -413,6 +421,47 @@ def create_app(settings: Settings) -> FastAPI:
         ctx: AuthContext = Depends(auth_dependency),
     ) -> StreamingResponse:
         return await _sse_for_session(ctx, session_id)
+
+    @app.websocket("/cc-mgr")
+    async def cc_mgr_ws(websocket: WebSocket) -> None:
+        """WebSocket bridge to the operator's cc-mgr daemon.
+
+        Desktop-side `RpcClient` connects here (instead of SSH `nc -U`) and talks
+        the same NDJSON protocol to the cc-mgr daemon. Auth mirrors the SSE
+        endpoints: `Authorization: Bearer <token>` header or `?token=` query.
+        """
+        authorization: str | None = websocket.headers.get("authorization")
+        token_q = websocket.query_params.get("token")
+        auth_header = authorization
+        if not auth_header and token_q:
+            auth_header = f"Bearer {token_q}"
+        try:
+            ctx = authenticate(store, settings.admin_token, auth_header)
+        except HTTPException as e:
+            await websocket.accept()
+            await websocket.send_json({"error": "unauthorized", "code": "auth_required"})
+            await websocket.close(code=4401)
+            return
+        if ctx.kind != "operator" or ctx.operator is None:
+            await websocket.accept()
+            await websocket.send_json({"error": "operator token required", "code": "auth_operator_required"})
+            await websocket.close(code=4403)
+            return
+        try:
+            await ccmgr.bridge_websocket(websocket, ctx.operator.id)
+        except CcMgrError as e:
+            try:
+                await websocket.send_json({"error": e.args[0] if e.args else str(e), "code": e.code})
+                await websocket.close(code=4410)
+            except Exception:
+                pass
+        except WebSocketDisconnect:
+            pass
+        except Exception:  # pragma: no cover
+            try:
+                await websocket.close(code=4411)
+            except Exception:
+                pass
 
     return app
 

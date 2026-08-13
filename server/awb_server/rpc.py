@@ -6,6 +6,7 @@ from typing import Any, Callable
 from . import fs as fsmod
 from . import models as modelsmod
 from .auth import AuthContext, require_admin, require_operator
+from .ccmgr import CcMgrError, CcMgrHost
 from .runtime_claude import TurnRuntime
 from .store import Store
 
@@ -27,9 +28,15 @@ def _params(params: Any) -> dict[str, Any]:
 
 
 class RpcRouter:
-    def __init__(self, store: Store, runtime: TurnRuntime | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        runtime: TurnRuntime | None = None,
+        ccmgr: CcMgrHost | None = None,
+    ) -> None:
         self.store = store
         self.runtime = runtime
+        self.ccmgr = ccmgr
         self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
             "whoami": self.whoami,
             "workspace_list": self.workspace_list,
@@ -58,10 +65,15 @@ class RpcRouter:
             "admin_tmux_list": self.admin_tmux_list,
             "model_list": self.model_list,
             "agent_capabilities": self.agent_capabilities,
+            "ccmgr_status": self.ccmgr_status,
+            "ccmgr_ensure": self.ccmgr_ensure,
         }
 
     def set_runtime(self, runtime: TurnRuntime) -> None:
         self.runtime = runtime
+
+    def set_ccmgr(self, ccmgr: CcMgrHost) -> None:
+        self.ccmgr = ccmgr
 
     def dispatch(self, ctx: AuthContext, method: str, params: Any) -> Any:
         handler = self._methods.get(method)
@@ -486,4 +498,30 @@ class RpcRouter:
                 }
                 for o in ops
             ]
+        }
+
+    def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        if not self.ccmgr:
+            raise RpcError("cc-mgr not configured", "ccmgr_unavailable", 500)
+        return self.ccmgr.status()
+
+    def ccmgr_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.ccmgr:
+            raise RpcError("cc-mgr not configured", "ccmgr_unavailable", 500)
+        if not self.ccmgr.enabled:
+            raise RpcError(
+                "cc-mgr disabled (bundle missing or unix sockets unavailable)",
+                "ccmgr_disabled",
+            )
+        try:
+            sock = self.ccmgr.ensure_daemon(ctx.operator.id)
+        except CcMgrError as e:
+            raise RpcError(str(e), e.code, 500) from e
+        return {
+            "operator": ctx.operator.id,
+            "socket": str(sock),
+            "status": self.ccmgr.status(),
         }
