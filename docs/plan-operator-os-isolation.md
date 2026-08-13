@@ -10,14 +10,14 @@
 Cindy Access Token
   → AWB Operator alice
   → Linux 用户 awb_alice
-  → 独立 HOME / ~/.claude / workspace / tmux / Claude 进程
+  → 独立 HOME / ~/.claude / workspace / Claude 进程
 ```
 
 Alice 和 Bob：
 
 - 文件目录互相不可读。
 - Claude 配置、登录状态、plugin、skill 互不共享。
-- Claude 和 tmux 使用不同 uid 运行。
+- Claude / cc-mgr 子进程使用不同 uid 运行。
 - 产品登录仍使用连接包和 Access Token，不开放 Linux 密码或 SSH。
 
 说明：系统账号隔离解决服务器内部的数据边界；是否共享 Anthropic 账号、API Key 或 Team seat 是另一项凭证策略。
@@ -34,7 +34,7 @@ sudo ./awb-admin install
 
 安装向导自动完成：
 
-1. 检查 Linux 版本、磁盘、Python、Claude CLI、tmux、systemd 和沙箱能力。
+1. 检查 Linux 版本、磁盘、Python、Claude CLI、Node、systemd 和沙箱能力。
 2. 安装或提示确认所需系统依赖。
 3. 创建 AWB supervisor、管理组、数据目录和 systemd 服务。
 4. 生成最小权限的 sudoers/capability 配置。
@@ -121,7 +121,7 @@ sudo awb-admin credential rotate alice
 | 程序自动完成 | 管理员只需决定 |
 |---|---|
 | 系统检查、用户创建、目录和权限 | 账号名、显示名 |
-| Claude/tmux 按目标 uid 启动 | 使用共享还是独立凭证 |
+| Claude/cc-mgr 按目标 uid 启动 | 使用共享还是独立凭证 |
 | HOME、配置、skill/plugin 隔离 | 允许安装哪些 plugin/skill |
 | Token、连接包、隔离测试 | 把连接包交给谁 |
 | 巡检、告警、进程回收 | 磁盘、并发和保留策略 |
@@ -140,7 +140,7 @@ sudo awb-admin credential rotate alice
 1. Token 解析出 Operator。
 2. 查询对应 `unix_user`、uid/gid 和 HOME。
 3. 仅注入允许的环境变量和该用户的凭证。
-4. 以该 uid 启动独立 tmux 和 Claude。
+4. 以该 uid 启动独立 Claude / cc-mgr 子进程。
 5. 可用时通过 bwrap/systemd-run 只暴露该用户 HOME、workspace 和必要系统目录。
 6. 沙箱或降权失败时拒绝执行并告警，不能退回共享 Server uid。
 
@@ -169,7 +169,7 @@ sudo awb-admin operator archive alice
 
 1. 拒绝新 Turn。
 2. 吊销全部 Token。
-3. 停止 Claude 和 tmux。
+3. 停止 Claude / cc-mgr 相关进程。
 4. 生成带 checksum 的归档。
 5. 锁定 Linux 用户并保留数据。
 
@@ -186,7 +186,7 @@ sudo awb-admin doctor alice
 
 - DB 与 Linux uid/gid 是否一致。
 - HOME、workspace、secrets 权限是否正确。
-- Claude/tmux 实际 uid 是否正确。
+- Claude/cc-mgr 实际 uid 是否正确。
 - Alice 是否无法读取 Bob 的目录。
 - 用户级配置、skill/plugin 是否串号。
 - 沙箱、凭证、磁盘、孤儿进程和备份状态。
@@ -204,7 +204,7 @@ sudo awb-admin doctor alice
 需要改造：
 
 - `store.py`：Operator 增加 unix identity 和状态字段。
-- `runtime_claude.py` / `tmux_launcher.py`：per-uid 启动。
+- `runtime_claude.py` / `ccmgr.py`：per-uid 启动。
 - 新增 isolation/provisioner 管理模块。
 - `awbctl`：统一 `awb-admin` 命令和管理 API。
 - `fs.py`：用户级 skill 和 secrets 禁止访问。
@@ -235,4 +235,4 @@ sudo ./awb-admin install
 sudo awb-admin operator create alice --display-name Alice
 ```
 
-其余用户创建、Linux 权限、HOME、Claude 配置目录、tmux、连接包、隔离测试和巡检均由程序自动完成；常见管理可在 Admin Web 页面处理。
+其余用户创建、Linux 权限、HOME、Claude 配置目录、连接包、隔离测试和巡检均由程序自动完成；常见管理可在 Admin Web 页面处理。

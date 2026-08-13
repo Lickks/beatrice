@@ -1,3 +1,6 @@
+> **历史参考**：第三方 agentim 架构逆向笔记，**不是** AWB 现行产品路径。
+> AWB 产品聊天 carrier 为 **cc-mgr**（Node Claude SDK），无终端复用层。
+
 # agentim broker — 自研实现（FastAPI + MySQL）
 
 按真实 agentim 总线面板的**功能契约**从零复刻的后端，前端直接用原版 `/ui` 单文件（`ui/index.html`）。
@@ -115,9 +118,9 @@ broker/
 | `workspace_abandon` / `delete` / `gc` | 回收 |
 | `workspace_open` | 仍可用，但普通用户不必调 |
 
-## agent 承载：tmux + codex
+## agent 承载：宿主会话 + codex
 
-- **Linux**：`tmux new-session` + codex，`/term` attach
+- **Linux**：`host session new` + codex，`/term` attach
 - **Windows**：`codex exec --json` 后台进程，日志进工作区 `_agent.log`
 
 ## 目录（补充）
@@ -163,9 +166,9 @@ python diff_remote_local.py   --remote http://10.0.9.218:8787   --local  http://
 |---|---|---|
 | 启用/唤醒 | `agent_lifecycle action=wake/enable` | 起进程；写 `session_id`；enable 同时交回 takeover |
 | 换会话 rotate | `action=rotate` | 停旧起新 session |
-| 停用/退休 | `disable/retire` | 杀进程/tmux |
+| 停用/退休 | `disable/retire` | 杀进程/session-shell |
 | 网页读写接管 | `action=takeover` + `/term?rw=1` | 写 `taken_over_by`；rw 门禁认持有者 |
-| 网页终端只读 | `/term` | Linux `tmux attach -r`；Windows 进 cwd shell |
+| 网页终端只读 | `/term` | Linux `host session attach (read-only)`；Windows 进 cwd shell |
 | 会话 id / session_list | `session_list` | 扫 `.agentim/sessions/*.json` |
 
 演示账号：
@@ -191,7 +194,7 @@ python main.py --host 127.0.0.1 --port 8790 --admin-token admin-demo-token-1234
 
 本地实现：
 - `auth.authenticate_ws` 认 `?session=`/`?token=`
-- `runtime.AgentRuntime` 真起停进程（Linux tmux / Windows shell）
+- `runtime.AgentRuntime` 真起停进程（Linux 宿主会话 / Windows shell）
 - `list` 恒吐 `session_id/carrier_mode/taken_over_by`
 - 演示 agent：`host-demo`（owner=marcus）
 
@@ -207,7 +210,7 @@ python main.py --host 127.0.0.1 --port 8790 --admin-token admin-demo-token-1234
 根因与修复：
 1. **网页终端曾打开 cmd 而不是 codex**  
    - 现：`AgentRuntime` 用 ConPTY/`pywinpty` 拉起交互式 `codex`；`/term` 多路复用同一 PTY  
-   - Linux：tmux 内跑 codex，`/term` = `tmux attach`
+   - Linux：宿主会话内跑 codex，`/term` = `host session attach`
 2. **rotate 后 UI 会话 id 不刷新**  
    - 后端：rotate 必换新 `session_id`，`list` 立即返回  
    - 前端补丁 `ui/session-host-patch.js`：lifecycle 成功后 `refreshMeta` + 重建右栏，轮询也更新 `.persist-idline code`

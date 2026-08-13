@@ -1,8 +1,7 @@
-# Lab: AWB Server on Linux with tmux + real Claude Code CLI + MySQL
+# Lab: AWB Server on Linux — original-path cc-mgr + Claude Code CLI + MySQL
 # Secrets: deploy/docker/.env.lab (gitignored via .env.*)
 #
 #   docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
-#   python scripts/smoke_awb_tmux_docker.py
 # Admin UI: http://127.0.0.1:8788/admin/  (Bearer AWB_ADMIN_TOKEN)
 
 services:
@@ -30,8 +29,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
-    image: awb-server-tmux:lab
-    container_name: awb-server-tmux
+    image: awb-server:lab
+    container_name: awb-server
     depends_on:
       mysql:
         condition: service_healthy
@@ -40,9 +39,7 @@ services:
     env_file:
       - .env.lab
     environment:
-      # Chat turns use original-path cc-mgr (Node SDK). TurnRuntime engine is only
-      # for LEGACY_SEND / session_compact fallback — prefer demo to avoid implying
-      # tmux is the product carrier. Set AWB_ENGINE=claude-tmux only for rollback.
+      # Product chat = original-path cc-mgr (Node SDK). TurnRuntime is demo/helper only.
       AWB_ENGINE: ${AWB_ENGINE:-demo}
       AWB_CLAUDE_BIN: claude
       AWB_CLAUDE_OUTPUT_FORMAT: ${AWB_CLAUDE_OUTPUT_FORMAT:-stream-json}
@@ -51,9 +48,6 @@ services:
       AWB_ADMIN_TOKEN: ${AWB_ADMIN_TOKEN:-admin-docker-token}
       AWB_RATE_LIMIT_ENABLED: ${AWB_RATE_LIMIT_ENABLED:-true}
       AWB_DATA_DIR: /data
-      AWB_TMUX_LOG_DIR: /var/log/awb-tmux
-      AWB_TMUX_TURN_TIMEOUT: ${AWB_TMUX_TURN_TIMEOUT:-180}
-      AWB_TMUX_PLAN_TURN_TIMEOUT: ${AWB_TMUX_PLAN_TURN_TIMEOUT:-900}
       AWB_CC_MGR_BUNDLE: /opt/awb/cc-mgr/cc-mgr.mjs
       AWB_CC_MGR_ENABLED: "true"
       # Live Claude sessions in cc-mgr: hang up after idle, cap concurrent per operator.
@@ -78,7 +72,6 @@ services:
       ANTHROPIC_DEFAULT_OPUS_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
     volumes:
       - awb-data:/data
-      - awb-tmux-logs:/var/log/awb-tmux
     working_dir: /opt/awb
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
@@ -92,5 +85,4 @@ services:
 
 volumes:
   awb-data:
-  awb-tmux-logs:
   awb-mysql:

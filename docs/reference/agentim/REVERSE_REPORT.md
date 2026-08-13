@@ -1,3 +1,6 @@
+> **历史参考**：第三方 agentim 架构逆向笔记，**不是** AWB 现行产品路径。
+> AWB 产品聊天 carrier 为 **cc-mgr**（Node Claude SDK），无终端复用层。
+
 # agentim 总线面板 逆向报告（http://10.0.9.218:8787/ui）
 
 目标：`http://10.0.9.218:8787/ui` — "agentim 总线面板"，一个 agent 总线/通信与托管面板。
@@ -33,7 +36,7 @@ UI 源码 SHA256：`7eb3f80de2ffccafe1b5871745a302b7289d71282e080b342ff67c8a0ff7
 
 - **Go 工程**：前端注释多处直接引用 `internal/server/auth.go`（错误码 `codeAuth*`）、`ADR-007/009/010/011/013/014/017/018/019/022/024/028/030/033/034`。
 - 宿主：`server`，内网 `10.0.9.218`，broker 与 agent 工作目录同机（fs 报错"该会话目录不在 broker 本机"用于区分跨机）。
-- agent 运行方式：`agentim host` 宿主守护 + tmux 会话（ADR-018 `new-session -s <名>`）+ Claude Code（工作区 `.claude/settings.json` 有 `PreToolUse` → `agentim guard` hook）。
+- agent 运行方式：`agentim host` 宿主守护 + 宿主会话（ADR-018 `new-session -s <名>`）+ Claude Code（工作区 `.claude/settings.json` 有 `PreToolUse` → `agentim guard` hook）。
 - CLI 子命令：`agentim attach`（只读观察）、`agentim takeover`（读写接管）、`agentim host`、`agentim guard`、`agentim send`、`agentim recv-file`。
 
 ## 3. HTTP 端点面
@@ -46,7 +49,7 @@ UI 源码 SHA256：`7eb3f80de2ffccafe1b5871745a302b7289d71282e080b342ff67c8a0ff7
 | `/fs/file` `?name=&path=` | GET | 下载工作树单文件 | 401/403（限 owner/admin） |
 | `/fs/zip` `?name=&path=` | GET | 打包下载工作树 | 401/403（限 owner/admin） |
 | `/files/<id>` | GET | 文件仓下载（内容哈希寻址，ID 白名单校验） | 404/非法ID |
-| `/term` | WS | 网页终端（tmux attach，只读/`?rw=1` 读写） | 403（需 admin 或 agent owner） |
+| `/term` | WS | 网页终端（host session attach，只读/`?rw=1` 读写） | 403（需 admin 或 agent owner） |
 | `/health` | GET | `{"status":"ok"}` | 200 |
 | 其余路径 | — | /debug /metrics /pprof /.git /proc/* 等全部 404 | 404 |
 

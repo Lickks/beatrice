@@ -1,3 +1,6 @@
+> **历史参考**：第三方 agentim 架构逆向笔记，**不是** AWB 现行产品路径。
+> AWB 产品聊天 carrier 为 **cc-mgr**（Node Claude SDK），无终端复用层。
+
 # Agent Workbench
 
 小团队共享的远程 Agent 工作台：多人通过 Linux 共享服务器上的本程序，各自使用独立的 Claude Code 会话进行开发。

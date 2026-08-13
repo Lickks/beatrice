@@ -80,7 +80,6 @@ class TurnRuntime:
     - demo: deterministic file ops (no claude) — **default**
     - claude: direct `claude` CLI subprocess — compact / lab fallback
     - auto: prefer claude if available, else demo
-    - claude-tmux: accepted but mapped to claude (tmux carrier removed)
 
     Streaming:
     - CLI path uses `--output-format stream-json` and emits SSE `text` deltas.
@@ -98,9 +97,6 @@ class TurnRuntime:
         self.bus = bus
         self.procs = process_registry or ProcessRegistry()
         env_mode = (engine_mode or os.environ.get("AWB_ENGINE") or "auto").lower()
-        # tmux carrier deleted; treat historical claude-tmux as direct claude.
-        if env_mode == "claude-tmux":
-            env_mode = "claude"
         self.engine_mode = env_mode
         self._interrupt: dict[str, threading.Event] = {}
         self._approval_wait: dict[str, threading.Event] = {}
@@ -402,11 +398,6 @@ class TurnRuntime:
                 tid, status="interrupted", output_text="", session_id=sid
             )
             self._emit(sid, tid, "error", {"error": "interrupted", "code": "interrupted"})
-        except TmuxError as e:
-            self.store.finish_turn(
-                tid, status="error", output_text="", error=str(e), session_id=sid
-            )
-            self._emit(sid, tid, "error", {"error": str(e), "code": e.code})
         except Exception as e:
             self.store.finish_turn(
                 tid, status="error", output_text="", error=str(e), session_id=sid

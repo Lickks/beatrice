@@ -1,5 +1,4 @@
 # AWB Server on Linux: original-path cc-mgr + Claude Code CLI + Admin UI
-# (tmux remains installed for LEGACY_SEND / compact fallback only)
 # Build: docker compose -f deploy/docker/docker-compose.yml build
 #
 # Admin SPA: build on host first if needed:
@@ -9,21 +8,20 @@ FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
-    # Product chat is cc-mgr; TurnRuntime default is demo (not tmux carrier).
+    # Product chat is cc-mgr; TurnRuntime default is demo.
     AWB_ENGINE=demo \
     AWB_CLAUDE_BIN=/usr/local/bin/claude \
-    AWB_TMUX_LOG_DIR=/var/log/awb-tmux \
     AWB_DATA_DIR=/data \
     # Gateway model name is not a stock Claude model id — allow unknown window.
     CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-         tmux bash ca-certificates curl git procps gosu \
+         bash ca-certificates curl git procps gosu \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /var/log/awb-tmux /data /opt/awb \
+    && mkdir -p /data /opt/awb \
     && useradd -m -u 1000 -s /bin/bash awb \
-    && chown -R awb:awb /data /var/log/awb-tmux /opt/awb
+    && chown -R awb:awb /data /opt/awb
 
 # Node 22 LTS — use NodeSource if reachable; else Debian nodejs (may be older)
 RUN set -eux; \

@@ -28,7 +28,7 @@ _, tok=st.issue_token("alice","live-check")
 print(tok, end="")
 """
     out = subprocess.check_output(
-        ["docker", "exec", "awb-server-tmux", "python", "-c", code],
+        ["docker", "exec", "awb-server", "python", "-c", code],
         text=True,
     )
     return out.strip()

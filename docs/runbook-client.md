@@ -44,7 +44,7 @@ const file = await client.fsRead('demo', 'a.txt');
 | C3 | Settings import client-profile | **done** — `AwbServerSection` on remote-control tab |
 | C3 | Main `awb/` store + IPC + preload | **done** — `main/awb/*`, `electronAPI.awb` |
 | C4 | File browser → `fs_*` when AWB active | **done** — `remoteHostId==='awb'` → `awbListDir/Read/Write/Stat` |
-| C5 | Session/turn → Server | **done** — `maker:send` → `sendViaAwb` + SSE → `maker:event` |
+| C5 | Session/turn → Server | **done** — `maker:send` → live maker Session → cc-mgr |
 | C6 | Approval UI | **done** — SSE → `approvalBridge` → permission 面板 → `approval_resolve` |
 
 ### How to use (desktop)

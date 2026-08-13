@@ -1,18 +1,16 @@
-# Docker lab — AWB Server + tmux + **real Claude Code**
+# Docker lab — AWB Server + **cc-mgr** + Claude Code
 
-Product Linux shape (agentim-style carrier):
+Product Linux shape:
 
 ```text
 Cindy / curl  --Token-->  AWB Server (Linux container)
                               │
-                              ├─ session → tmux new-session -s awb-<sess> -c <workspace>
-                              └─ turn    → send-keys inside tmux:
-                                           claude -p "..." --output-format stream-json
-                                           (stdout tailed live → SSE text deltas)
-                                           (ANTHROPIC_BASE_URL → your gateway)
+                              ├─ product chat → cc-mgr (Node Claude SDK WebSocket)
+                              └─ helpers      → TurnRuntime demo / direct claude
+                                                 (session_compact 等，非产品 carrier)
 
-Multi-user model (unchanged):
-  each AWB session ⇔ one long-lived tmux session ⇔ one Claude conversation (resume_id)
+Multi-user model:
+  each AWB session ⇔ one Claude conversation (resume_id via cc-mgr / Server row)
 ```
 
 ## Secrets
@@ -33,28 +31,21 @@ docker compose -f deploy/docker/docker-compose.yml ps
 curl -s http://127.0.0.1:8788/health
 ```
 
-## Smoke
-
-```bash
-python scripts/smoke_awb_tmux_docker.py
-# SMOKE_AWB_TMUX_DOCKER_OK
-```
-
 ## Inspect
 
 ```bash
-docker exec -it awb-server-tmux tmux ls
-docker exec -it awb-server-tmux claude --version
-docker exec -it awb-server-tmux env | grep ANTHROPIC
-docker exec -it awb-server-tmux tmux capture-pane -t awb-sess_xxx -p | tail
+docker exec -it awb-server claude --version
+docker exec -it awb-server env | grep ANTHROPIC
+docker exec -it awb-server curl -fsS http://127.0.0.1:8788/health
 ```
 
 ## Env
 
 | var | meaning |
 |---|---|
-| `AWB_ENGINE=claude-tmux` | product carrier |
-| `ANTHROPIC_BASE_URL` | e.g. `http://10.0.9.221:3000` (gateway root; Claude Code appends `/v1/...`) |
+| `AWB_ENGINE=demo` | TurnRuntime helper default（产品聊天走 cc-mgr） |
+| `AWB_CC_MGR_ENABLED=true` | 启动 cc-mgr daemon |
+| `ANTHROPIC_BASE_URL` | e.g. `http://10.0.9.221:3000`（gateway root；Claude Code 会拼 `/v1/...`） |
 | `ANTHROPIC_API_KEY` | gateway key |
 | `ANTHROPIC_MODEL` | e.g. `deepseek-v4-flash` |
 

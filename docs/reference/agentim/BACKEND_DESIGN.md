@@ -1,3 +1,6 @@
+> **历史参考**：第三方 agentim 架构逆向笔记，**不是** AWB 现行产品路径。
+> AWB 产品聊天 carrier 为 **cc-mgr**（Node Claude SDK），无终端复用层。
+
 # agentim broker 后端实现推断与自研设计
 
 > 依据：完整前端源码（`agentim-ui-app.js`，定义了全部 API 契约）+ 对 10.0.9.218:8787 的实测行为（错误码、数据结构、权限模型）。
@@ -15,12 +18,12 @@ agentim broker（Go 单二进制，前端注释指向 internal/server/auth.go、
 │   ├── GET  /fs/file   （owner/admin）下载工作树单文件
 │   ├── GET  /fs/zip    （owner/admin）打包下载工作树
 │   ├── GET  /files/<id> 文件仓下载（内容哈希寻址，ID 白名单）
-│   ├── WS   /term      网页终端：tmux attach（只读 / ?rw=1 读写）
+│   ├── WS   /term      网页终端：host session attach（只读 / ?rw=1 读写）
 │   └── GET  /health    {"status":"ok"}
 │
 ├── internal/store    状态持久化（账号/会话/身份/密钥/房间/消息/看板/任务/审计）
 ├── internal/launcher  launcher 守护：接收 [spawn-request] 孵化 agent
-└── 宿主侧             agentim host CLI：tmux new-session -s <名> + claude（Claude Code）
+└── 宿主侧             agentim host CLI：host session new -s <名> + claude（Claude Code）
 ```
 
 ## 2. 数据模型（从前端字段反推）
@@ -176,10 +179,10 @@ RPC：`workspace_open|list|get|status|commit|merge|abandon|delete|gc`
 
 ## 6. /term 与 agent 托管
 
-- agent 由 launcher 孵化：`deliver` 一条 `[spawn-request]`（名字/任务/目录/加群/model/模式/owner 字段）给 launcher，launcher 在宿主起 tmux：`tmux new-session -s <名>` + `claude`。
-- `/term` WS：`tmux attach -t <名>`（只读/读写由 `rw=1` 区分；只读端 disableStdin）。门禁：admin 或该 agent 的 owner。
+- agent 由 launcher 孵化：`deliver` 一条 `[spawn-request]`（名字/任务/目录/加群/model/模式/owner 字段）给 launcher，launcher 在宿主起 宿主会话：`host session new -s <名>` + `claude`。
+- `/term` WS：`host session attach -t <名>`（只读/读写由 `rw=1` 区分；只读端 disableStdin）。门禁：admin 或该 agent 的 owner。
 - 生命周期：`agent_lifecycle {agent, action}` → launcherd 代为执行（rotate/退休/停用/唤醒）。
-- 跨机：broker 只 attach 本机 tmux（`该会话目录不在 broker 本机` 同源逻辑）。
+- 跨机：broker 只 attach 本机宿主会话（`该会话目录不在 broker 本机` 同源逻辑）。
 
 ## 7. 错误码约定（实测）
 
@@ -199,6 +202,6 @@ RPC：`workspace_open|list|get|status|commit|merge|abandon|delete|gc`
 - 房间/私信/已读/未读
 - fs 安全模型（穿越拦截/二进制拒绝/同群只读）
 - /files 内容哈希文件仓 + /fs/upload
-- /term WebSocket（本机 PTY，Linux 下 tmux attach 适配）
-- launcher 孵化（codex/tmux）
+- /term WebSocket（本机 PTY，Linux 下 host session attach 适配）
+- launcher 孵化（codex/session-shell）
 - 内嵌真实 /ui 前端，直接可用

@@ -27,7 +27,7 @@
 Linux broker（同机）
     ├── 账号与会话状态
     ├── 工作树 fs（锁在会话 cwd）
-    ├── launcher / runtime 起 agent（tmux + claude/codex）
+    ├── launcher / runtime 起 agent（cc-mgr + claude/codex）
     └── 消息/房间/群聊 …
 ```
 
@@ -306,7 +306,8 @@ HTTP 辅助：
 - [x] desktop main：`awb/` store + IPC（import/clear/test/rpc）；preload `electronAPI.awb`  
 - [x] 设置页「远程控制」顶部：`AwbServerSection` 导入连接包（**不走 SSH**）  
 - [x] main `sessionBridge` + IPC：`workspace/session/turn/fs` + `smoke-turn-write`  
-- [x] **聊天发送深接线**：`maker:send` 在 `remoteHostId==='awb'` 时走 `sendViaAwb` → Server `session_create`/`turn_start` + SSE → `maker:event`  
+- [x] **聊天发送深接线**：`maker:send` 在 `remoteHostId==='awb'` 时走 live maker Session → `remoteCcQueryFactory` → cc-mgr  
+ 
 - [x] **文件树深接线**：`file-browser` list/read/stat/write 在 `remoteHostId==='awb'` 时走 Server `fs_*`  
 - [x] 设置页「打开 AWB 工作区会话」→ `sessionService.create({ remoteHostId:'awb', workingDir:'awb://default' })`  
 - [x] 契约 smoke：`node scripts/smoke_awb_chat_fs_contract.mjs` → `SMOKE_AWB_CHAT_FS_OK`  
@@ -343,11 +344,11 @@ HTTP 辅助：
 - [x] token 吊销即时生效（DB `revoked_at` + 进程内 denylist）  
 - [x] 孤儿 Claude 进程回收（`process_registry` + 后台 reap + `/admin/reap`）  
 - [x] smoke：`python scripts/smoke_awb_hardening.py` → `SMOKE_AWB_HARDENING_OK`  
-- [x] **Linux 产品载体**：`tmux` 会话挂 shell，turn 在 tmux 内跑 **真 Claude Code CLI**（`AWB_ENGINE=claude-tmux`）  
-- [x] Docker lab：`deploy/docker` + 真实网关 env + `SMOKE_AWB_TMUX_DOCKER_OK`  
+- [x] **Linux 产品载体**：original-path **cc-mgr**（Node Claude SDK）承载产品聊天  
+- [x] Docker lab：`deploy/docker` + 真实网关 env + health/cc-mgr  
 - [ ] per-operator 系统用户 / 目录 ACL（OS 级；后续）  
-- [ ] 可选 `/term`（tmux attach WS；carrier 已有）  
 - [ ] 上游 Cindy rebase 节奏  
+ 
 
 ---
 
@@ -370,7 +371,7 @@ HTTP 辅助：
 | 4 非 SSH | 产品路径 `remoteHostId=awb` + Token/HTTP；无 SSH 依赖 |
 | 5 云/Codex/IM 默认裁剪 | `awbProductMode` 默认 ON：local 优先、藏 codex/pi、藏 im-bot/billing（`SMOKE_AWB_PRODUCT_MODE_OK`） |
 | 6 runbook | `docs/runbook-*.md` + `deploy/systemd` |
-| 7 Server=tmux+Claude | Docker lab：`claude-tmux` + 真 CLI + 网关；`SMOKE_AWB_TMUX_DOCKER_OK` |
+| 7 Server=cc-mgr+Claude | Docker lab：cc-mgr + 真 CLI + 网关；health/ccmgr_status |
 
 一键：`bash scripts/smoke_mvp_all.sh` 或 `pwsh scripts/smoke_mvp_all.ps1` → `SMOKE_MVP_ALL_OK`  
 
