@@ -46,6 +46,7 @@ class RpcRouter:
             "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
+            "session_compact": self.session_compact,
             "turn_start": self.turn_start,
             "turn_get": self.turn_get,
             "turn_interrupt": self.turn_interrupt,
@@ -271,6 +272,36 @@ class RpcRouter:
         if not s:
             raise RpcError("session not found", "not_found", 404)
         return s
+
+    def session_compact(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Compact the Claude transcript bound to an AWB session (real resume required)."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.runtime:
+            raise RpcError("runtime not configured", "runtime_missing", 500)
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        sess = self.store.get_session(ctx.operator, sid)
+        if not sess:
+            raise RpcError("session not found", "not_found", 404)
+        instructions = params.get("instructions")
+        if instructions is not None and not isinstance(instructions, str):
+            raise RpcError("instructions must be a string", "bad_params")
+        model = str(params.get("model") or "").strip() or None
+        permission_mode = str(
+            params.get("permission_mode") or params.get("permissionMode") or ""
+        ).strip() or None
+        result = self.runtime.compact_session(
+            ctx.operator,
+            sess,
+            instructions=instructions if isinstance(instructions, str) else None,
+            model=model,
+            permission_mode=permission_mode,
+        )
+        if result.get("code") == "turn_busy":
+            raise RpcError(str(result.get("error") or "turn busy"), "turn_busy", 409)
+        return result
 
     def skill_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """List Claude project skills/commands under workspace `.claude/`."""

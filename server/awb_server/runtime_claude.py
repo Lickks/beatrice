@@ -5,7 +5,6 @@ import re
 import shutil
 import subprocess
 import threading
-import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -16,6 +15,29 @@ from .stream_parse import StreamAccumulator
 from .tmux_launcher import TmuxError, TmuxLauncher, tmux_available
 
 Emit = Callable[[Event], None]
+
+
+def is_real_claude_resume_id(resume: Any) -> bool:
+    """True only for a real Claude CLI session id (never invent / never store fakes).
+
+    Historical AWB code wrote synthetic ``resume_<hex>`` placeholders when the CLI
+    did not report a session_id. Those values are not valid ``--resume`` targets
+    and must never be persisted or applied.
+    """
+    if not isinstance(resume, str):
+        return False
+    s = resume.strip()
+    if not s:
+        return False
+    if s.startswith("resume_"):
+        return False
+    return True
+
+
+def normalize_claude_resume_id(resume: Any) -> str | None:
+    if not is_real_claude_resume_id(resume):
+        return None
+    return str(resume).strip()
 
 
 class TurnRuntime:
@@ -148,6 +170,110 @@ class TurnRuntime:
         )
         t.start()
 
+    def compact_session(
+        self,
+        operator: Operator,
+        session: dict[str, Any],
+        *,
+        instructions: str | None = None,
+        model: str | None = None,
+        permission_mode: str | None = None,
+    ) -> dict[str, Any]:
+        """Compact the Claude conversation bound to this AWB session.
+
+        Requires a real Claude ``resume_id``. Runs ``claude -p /compact`` with
+        ``--resume`` so the CLI summarizes the same transcript the multi-turn
+        path has been continuing — not a fresh empty session.
+        """
+        sid = session["id"]
+        resume = normalize_claude_resume_id(session.get("resume_id"))
+        if not resume:
+            return {
+                "ok": False,
+                "noop": True,
+                "code": "no_resume",
+                "error": "No Claude resume_id on this AWB session; cannot compact",
+                "resume_id": None,
+                "session_id": sid,
+            }
+        if session.get("status") == "running":
+            return {
+                "ok": False,
+                "noop": False,
+                "code": "turn_busy",
+                "error": "session already has a running turn",
+                "resume_id": resume,
+                "session_id": sid,
+            }
+
+        prompt = "/compact"
+        extra = (instructions or "").strip()
+        if extra:
+            prompt = f"/compact {extra}"
+
+        turn = self.store.create_turn(operator, sid, prompt)
+        tid = turn["id"]
+        if model:
+            turn["model"] = model
+        if permission_mode:
+            turn["permission_mode"] = permission_mode
+        turn["control"] = "compact"
+
+        # Refresh session row (workspace_path) after create_turn may touch status.
+        sess = self.store.get_session(operator, sid) or session
+        sess = dict(sess)
+        sess["resume_id"] = resume
+
+        stop = threading.Event()
+        with self._lock:
+            self._interrupt[tid] = stop
+        try:
+            self._run_turn(operator, sess, turn, stop)
+        finally:
+            with self._lock:
+                self._interrupt.pop(tid, None)
+
+        finished = self.store.get_turn(operator, tid) or {}
+        refreshed = self.store.get_session(operator, sid) or sess
+        new_resume = normalize_claude_resume_id(refreshed.get("resume_id")) or resume
+        status = str(finished.get("status") or "")
+        output = str(finished.get("output_text") or "")
+        err = finished.get("error")
+        # Claude prints this when the resumed transcript has nothing compactable.
+        lower = output.lower()
+        if "no messages to compact" in lower:
+            return {
+                "ok": True,
+                "noop": True,
+                "code": "no_messages",
+                "error": None,
+                "output": output,
+                "resume_id": new_resume,
+                "session_id": sid,
+                "turn_id": tid,
+            }
+        if status == "error" or err:
+            return {
+                "ok": False,
+                "noop": False,
+                "code": "compact_failed",
+                "error": str(err or output or "compact failed"),
+                "output": output,
+                "resume_id": new_resume,
+                "session_id": sid,
+                "turn_id": tid,
+            }
+        return {
+            "ok": True,
+            "noop": False,
+            "code": "compacted",
+            "error": None,
+            "output": output,
+            "resume_id": new_resume,
+            "session_id": sid,
+            "turn_id": tid,
+        }
+
     def interrupt(self, turn_id: str) -> bool:
         with self._lock:
             ev = self._interrupt.get(turn_id)
@@ -227,13 +353,20 @@ class TurnRuntime:
                 output, resume, usage = self._run_claude(cwd, session, turn, stop)
             else:
                 output = self._run_demo(operator, session, turn, stop)
-                resume = session.get("resume_id") or f"resume_{uuid.uuid4().hex[:12]}"
+                # Demo never invents a Claude resume id; keep a real one if present.
+                resume = normalize_claude_resume_id(session.get("resume_id"))
                 usage = None
             if stop.is_set():
                 raise InterruptedError("interrupted")
-            if not resume:
-                resume = session.get("resume_id") or f"resume_{uuid.uuid4().hex[:12]}"
-            self.store.update_session(sid, resume_id=str(resume), status="idle")
+            # Only persist real Claude CLI session ids. Never invent resume_* fakes —
+            # those break multi-turn continuity and make /compact see an empty session.
+            resume = normalize_claude_resume_id(resume) or normalize_claude_resume_id(
+                session.get("resume_id")
+            )
+            if resume:
+                self.store.update_session(sid, resume_id=resume, status="idle")
+            else:
+                self.store.update_session(sid, status="idle")
             self.store.finish_turn(
                 tid, status="done", output_text=output, session_id=sid
             )
@@ -378,9 +511,9 @@ class TurnRuntime:
                 cmd.append("--include-partial-messages")
         if sdk_model:
             cmd.extend(["--model", sdk_model])
-        resume = session.get("resume_id")
-        if resume and not str(resume).startswith("resume_"):
-            cmd.extend(["--resume", str(resume)])
+        resume = normalize_claude_resume_id(session.get("resume_id"))
+        if resume:
+            cmd.extend(["--resume", resume])
         return cmd
 
     def _handle_stream_pieces(

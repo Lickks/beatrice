@@ -248,5 +248,9 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
         "rewind": {"supported": False, "reason": "not-implemented"},
-        "manualCompact": {"supported": False, "reason": "not-implemented"},
+        # Manual compact is supported when the AWB session has a real Claude
+        # resume_id (session continuity). Desktop gates the button on this flag
+        # and calls session_compact RPC rather than sending a bare /compact turn
+        # into a possibly-new empty CLI session.
+        "manualCompact": {"supported": True},
     }
