@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from . import fs as fsmod
 from . import models as modelsmod
+from .admin_service import AdminService
 from .auth import AuthContext, require_admin, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
 from .runtime_claude import TurnRuntime
@@ -33,10 +34,12 @@ class RpcRouter:
         store: Store,
         runtime: TurnRuntime | None = None,
         ccmgr: CcMgrHost | None = None,
+        admin: AdminService | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
         self.ccmgr = ccmgr
+        self.admin = admin or AdminService(store)
         self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
             "whoami": self.whoami,
             "workspace_list": self.workspace_list,
@@ -53,6 +56,7 @@ class RpcRouter:
             "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
+            "session_set_resume": self.session_set_resume,
             "session_compact": self.session_compact,
             "turn_start": self.turn_start,
             "turn_get": self.turn_get,
@@ -61,7 +65,22 @@ class RpcRouter:
             "session_tmux_ensure": self.session_tmux_ensure,
             "session_tmux_info": self.session_tmux_info,
             "session_tmux_kill": self.session_tmux_kill,
+            "admin_stats": self.admin_stats,
             "admin_operator_list": self.admin_operator_list,
+            "admin_operator_create": self.admin_operator_create,
+            "admin_operator_get": self.admin_operator_get,
+            "admin_operator_update": self.admin_operator_update,
+            "admin_operator_set_active": self.admin_operator_set_active,
+            "admin_token_list": self.admin_token_list,
+            "admin_token_issue": self.admin_token_issue,
+            "admin_token_revoke": self.admin_token_revoke,
+            "admin_token_revoke_all": self.admin_token_revoke_all,
+            "admin_workspace_list": self.admin_workspace_list,
+            "admin_workspace_create": self.admin_workspace_create,
+            "admin_session_list": self.admin_session_list,
+            "admin_claim_list": self.admin_claim_list,
+            "admin_claim_revoke": self.admin_claim_revoke,
+            "admin_audit_list": self.admin_audit_list,
             "admin_tmux_list": self.admin_tmux_list,
             "model_list": self.model_list,
             "agent_capabilities": self.agent_capabilities,
@@ -285,6 +304,35 @@ class RpcRouter:
             raise RpcError("session not found", "not_found", 404)
         return s
 
+    def session_set_resume(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Bind a real Claude SDK session uuid onto an AWB session row.
+
+        Desktop original-path (cc-mgr / remote SDK) learns the Claude resume id
+        from SDK ``session_id`` events. Compact / multi-turn continuity on the
+        Server still key off ``sessions.resume_id`` — push it here so
+        ``session_compact`` and future Server-side resume stay aligned.
+        """
+        from .runtime_claude import normalize_claude_resume_id
+
+        require_operator(ctx)
+        assert ctx.operator is not None
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        resume = normalize_claude_resume_id(
+            params.get("resume_id") or params.get("resumeId") or params.get("sdk_session_id")
+        )
+        if not resume:
+            raise RpcError("real Claude resume_id required", "bad_params")
+        s = self.store.get_session(ctx.operator, sid)
+        if not s:
+            raise RpcError("session not found", "not_found", 404)
+        prev = normalize_claude_resume_id(s.get("resume_id"))
+        if prev == resume:
+            return {"id": sid, "resume_id": resume, "updated": False}
+        self.store.update_session(sid, resume_id=resume)
+        return {"id": sid, "resume_id": resume, "updated": True}
+
     def session_compact(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Compact the Claude transcript bound to an AWB session (real resume required)."""
         require_operator(ctx)
@@ -483,21 +531,163 @@ class RpcRouter:
             raise RpcError("runtime not configured", "runtime_missing", 500)
         return {"sessions": self.runtime.tmux.list_awb_sessions()}
 
+    def admin_stats(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.stats()
+
     def admin_operator_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
-        ops = self.store.list_operators()
+        return {"operators": self.admin.list_operators()}
+
+    def admin_operator_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        display_name = params.get("display_name")
+        create_default = params.get("create_default_workspace", True)
+        if isinstance(create_default, str):
+            create_default = create_default.strip().lower() not in ("0", "false", "no")
+        try:
+            return self.admin.create_operator(
+                name,
+                str(display_name) if display_name is not None else None,
+                create_default_workspace=bool(create_default),
+            )
+        except ValueError as e:
+            raise RpcError(str(e), "operator_exists" if "exists" in str(e) else "bad_params") from e
+
+    def admin_operator_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        op = self.admin.get_operator(name)
+        if not op:
+            raise RpcError("operator not found", "not_found", 404)
+        return op
+
+    def admin_operator_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        display_name = str(params.get("display_name") or "").strip()
+        if not name or not display_name:
+            raise RpcError("name and display_name required", "bad_params")
+        op = self.admin.update_operator(name, display_name=display_name)
+        if not op:
+            raise RpcError("operator not found", "not_found", 404)
+        return op
+
+    def admin_operator_set_active(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name or "active" not in params:
+            raise RpcError("name and active required", "bad_params")
+        active = params.get("active")
+        if isinstance(active, str):
+            active = active.strip().lower() in ("1", "true", "yes", "on")
+        op = self.admin.set_active(name, bool(active))
+        if not op:
+            raise RpcError("operator not found", "not_found", 404)
+        return op
+
+    def admin_token_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        op = params.get("operator")
+        return {"tokens": self.store.list_tokens(str(op) if op else None)}
+
+    def admin_token_issue(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        operator = str(params.get("operator") or "").strip()
+        if not operator:
+            raise RpcError("operator required", "bad_params")
+        label = str(params.get("label") or "")
+        server_url = params.get("server_url")
+        with_claim = params.get("with_claim", True)
+        if isinstance(with_claim, str):
+            with_claim = with_claim.strip().lower() not in ("0", "false", "no")
+        ttl = int(params.get("claim_ttl_hours") or 72)
+        try:
+            return self.admin.issue_token_pack(
+                operator,
+                label=label,
+                server_url=str(server_url) if server_url else None,
+                with_claim=bool(with_claim),
+                claim_ttl_hours=ttl,
+            )
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+    def admin_token_revoke(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        token_id = str(params.get("token_id") or params.get("id") or "").strip()
+        if not token_id:
+            raise RpcError("token_id required", "bad_params")
+        ok = self.admin.revoke_token(token_id)
+        if not ok:
+            raise RpcError("token not found or already revoked", "not_found", 404)
+        return {"revoked": True, "token_id": token_id}
+
+    def admin_token_revoke_all(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        operator = str(params.get("operator") or "").strip()
+        if not operator:
+            raise RpcError("operator required", "bad_params")
+        n = self.admin.revoke_all_tokens(operator)
+        return {"revoked": n, "operator": operator}
+
+    def admin_workspace_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        op = params.get("operator")
+        return {"workspaces": self.store.list_workspaces_all(str(op) if op else None)}
+
+    def admin_workspace_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        operator = str(params.get("operator") or "").strip()
+        name = str(params.get("name") or "").strip()
+        if not operator or not name:
+            raise RpcError("operator and name required", "bad_params")
+        try:
+            return self.admin.create_workspace(operator, name)
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+    def admin_session_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        op = params.get("operator")
+        return {"sessions": self.store.list_sessions_all(str(op) if op else None)}
+
+    def admin_claim_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        op = params.get("operator")
+        return {"claims": self.store.list_claims(str(op) if op else None)}
+
+    def admin_claim_revoke(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        claim_id = str(params.get("claim_id") or params.get("id") or "").strip()
+        if not claim_id:
+            raise RpcError("claim_id required", "bad_params")
+        ok = self.store.revoke_claim(claim_id)
+        if not ok:
+            raise RpcError("claim not found or already closed", "not_found", 404)
+        self.store.audit_write(
+            "admin_claim_revoke", actor="admin", detail={"claim_id": claim_id}
+        )
+        return {"revoked": True, "claim_id": claim_id}
+
+    def admin_audit_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        limit = int(params.get("limit") or 100)
+        offset = int(params.get("offset") or 0)
+        action = params.get("action")
+        actor = params.get("actor")
         return {
-            "operators": [
-                {
-                    "id": o.id,
-                    "name": o.name,
-                    "display_name": o.display_name,
-                    "personal_root": o.personal_root,
-                    "created_at": o.created_at,
-                    "active": o.active,
-                }
-                for o in ops
-            ]
+            "events": self.store.audit_list(
+                limit=limit,
+                offset=offset,
+                action=str(action) if action else None,
+                actor=str(actor) if actor else None,
+            )
         }
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
