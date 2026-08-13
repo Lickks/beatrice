@@ -2,52 +2,105 @@
 
 > 状态：设计计划，未实施
 > 日期：2026-08-13
-> 目标：每个 AWB Operator 使用独立 Linux 用户运行 Claude Code，隔离文件、HOME、配置、plugin、skill 和进程。
+> 依据：当前产品使用一个 Claude 个人订阅；产品主链路为每个 Operator 一个 cc-mgr daemon；每人最多 8 个活跃会话的限制已经实现。
 
-## 1. 最终效果
+## 1. 目标
+
+每个 AWB Operator 使用独立 Linux 用户运行自己的 cc-mgr 和 Claude 子进程，隔离：
+
+- workspace 文件
+- HOME 和 Claude 本地配置
+- 用户级 plugin、skill、command
+- cc-mgr socket、日志和进程
+
+产品身份和执行链路保持不变：
 
 ```text
 Cindy Access Token
-  → AWB Operator alice
-  → Linux 用户 awb_alice
-  → 独立 HOME / ~/.claude / workspace / Claude 进程
+  → AWB Operator
+  → 该 Operator 的 cc-mgr daemon
+  → Claude Agent SDK / Claude Code
 ```
 
-Alice 和 Bob：
+增加系统隔离后：
 
-- 文件目录互相不可读。
-- Claude 配置、登录状态、plugin、skill 互不共享。
-- Claude / cc-mgr 子进程使用不同 uid 运行。
-- 产品登录仍使用连接包和 Access Token，不开放 Linux 密码或 SSH。
+```text
+Operator alice → Linux 用户 awb_alice → 独立 HOME/workspace/cc-mgr
+Operator bob   → Linux 用户 awb_bob   → 独立 HOME/workspace/cc-mgr
+```
 
-说明：系统账号隔离解决服务器内部的数据边界；是否共享 Anthropic 账号、API Key 或 Team seat 是另一项凭证策略。
+## 2. 当前订阅模型
 
-## 2. 管理员只操作一个入口
+项目当前只有**一个 Claude 个人订阅**。因此采用：
 
-提供统一管理工具 `awb-admin`。它可以是 `awbctl admin` 的封装，也可以提供配套 Web 管理页，但底层只使用同一套受控管理 API。
+```text
+一个 Claude 服务端账号 / 订阅 / 认证域
+  ├─ Operator alice 的 cc-mgr
+  ├─ Operator bob 的 cc-mgr
+  └─ 其他 Operator 的 cc-mgr
+```
 
-管理员首次安装只执行：
+多个 Linux 用户只代表多个本地执行身份，不代表多个 Claude 订阅账号。
+
+明确约束：
+
+- 所有 Operator 共用同一个 Claude 账号、订阅额度和官方风控主体。
+- 不为每个 Linux 用户重复执行 Claude 登录。
+- 不复制完整 `~/.claude` 认证目录到多个 HOME。
+- 共享认证由 AWB 平台统一管理，在 cc-mgr 启动时受控注入。
+- Operator HOME 只保存该人的配置、plugin、skill 和工作状态，不保存可独立扩散的共享订阅凭证。
+
+系统账号隔离解决服务器内部的数据边界，不能把一个个人订阅变成多个官方用户。
+
+## 3. 会话并发保持现状
+
+当前已经实现：
+
+```text
+AWB_CC_MGR_MAX_LIVE_SESSIONS=8
+```
+
+即每个 Operator 最多 8 个活跃会话。计划保持这一行为：
+
+- 不新增全局并发上限。
+- 不新增全局单通道队列。
+- 不改变 cc-mgr 的会话回收策略。
+- Admin 页面继续按 Operator 展示活跃会话和用量。
+
+系统账号隔离只改变进程 uid、HOME、目录和权限，不改变现有每人 8 会话的产品规则。
+
+## 4. 管理员只操作一个入口
+
+提供统一工具 `awb-admin`，常见管理同时放进现有 Admin Web 页面。CLI 和 Web 使用同一套管理 API。
+
+首次安装：
 
 ```bash
 sudo ./awb-admin install
 ```
 
-安装向导自动完成：
+程序自动完成：
 
-1. 检查 Linux 版本、磁盘、Python、Claude CLI、Node、systemd 和沙箱能力。
-2. 安装或提示确认所需系统依赖。
-3. 创建 AWB supervisor、管理组、数据目录和 systemd 服务。
-4. 生成最小权限的 sudoers/capability 配置。
-5. 配置目录权限、日志轮转和默认备份目录。
-6. 询问 Claude 凭证模式并安全保存配置。
-7. 启动 Server，创建两个临时用户执行隔离测试。
-8. 测试通过后删除临时用户并输出管理地址和健康状态。
+1. 检查 Linux、Python、Node、Claude、systemd 和沙箱能力。
+2. 创建 AWB supervisor、管理组、数据目录和服务。
+3. 生成受限的系统用户供给权限。
+4. 配置日志、目录权限和默认备份路径。
+5. 配置一次共享 Claude 认证。
+6. 启动 Server，创建临时 Operator 验证跨用户隔离。
+7. 输出 Admin 页面地址和健康状态。
 
-安装命令必须幂等。重复执行只检查和修复缺失项，不覆盖凭证、不改变已有 uid、不重新签发 Token。
+管理员只需手动完成：
 
-## 3. 日常管理
+- 提供并维护当前个人订阅的有效认证。
+- 配置域名、HTTPS、防火墙和外部备份位置。
+- 决定允许安装哪些 plugin/skill。
+- 决定磁盘、审计和数据保留策略。
 
-### 3.1 创建用户
+安装命令必须幂等，不覆盖认证、不更改已有 uid、不重新签发 Token。
+
+## 5. 创建 Operator
+
+管理员执行：
 
 ```bash
 sudo awb-admin operator create alice --display-name Alice
@@ -55,17 +108,29 @@ sudo awb-admin operator create alice --display-name Alice
 
 程序自动完成：
 
-- 创建 AWB Operator 和 Linux 用户 `awb_alice`。
-- 创建独立 HOME、workspace、secrets 和状态目录。
-- 设置 uid/gid、属主、`0700` 权限和 ACL。
-- 初始化最小 Claude 配置目录。
-- 执行隔离检查。
-- 创建默认 workspace。
-- 签发连接包并显示保存位置。
+1. 创建 AWB Operator。
+2. 创建 Linux 用户 `awb_alice`。
+3. 创建独立 HOME、workspace、state 和 cc-mgr 目录。
+4. 设置 uid/gid、属主和目录权限。
+5. 初始化不含共享认证的 Claude 配置目录。
+6. 创建默认 workspace。
+7. 启动该用户的 cc-mgr 健康检查。
+8. 验证跨 Operator 文件不可读。
+9. 签发 Cindy 连接包。
 
-管理员只需要输入账号名和显示名。
+管理员只输入账号名和显示名，不手工执行 `useradd`、`chown` 或复制配置目录。
 
-### 3.2 管理配置、skill 和 plugin
+## 6. 配置、plugin 和 skill
+
+按三层管理：
+
+| 层级 | 位置 | 内容 |
+|---|---|---|
+| 平台级 | AWB 只读模板目录 | 组织统一策略和允许列表 |
+| 用户级 | Operator HOME 下的 Claude 配置目录 | 该用户的 plugin、skill、command、偏好 |
+| 项目级 | workspace 的 `.claude/` | 该项目专用 skill/command |
+
+管理命令：
 
 ```bash
 sudo awb-admin operator configure alice
@@ -73,92 +138,78 @@ sudo awb-admin skill install alice ./skills/code-review
 sudo awb-admin plugin install alice <approved-plugin>
 ```
 
-配置向导负责：
+程序负责以目标 uid 写入、校验来源、备份旧配置、失败回滚和刷新缓存。
 
-- 编辑该用户自己的 Claude 配置。
-- 安装、升级或删除用户级 skill/plugin。
-- 校验来源和文件结构。
-- 自动备份旧配置，失败时回滚。
-- 以目标 Linux uid 写入，避免权限漂移。
+禁止把 Server、root 或其他 Operator 的整个 Claude HOME 复制给新用户。共享订阅认证与用户配置必须分开管理。
 
-项目级 skill 仍由 Operator 放在 workspace 的 `.claude/` 中。
+## 7. 共享认证管理
 
-### 3.3 凭证
-
-默认支持两种模式：
-
-| 模式 | 用途 |
-|---|---|
-| 公司共享通道 | Server 注入合规的公司 API/gateway 凭证 |
-| 用户独立凭证 | 每个 Operator 使用自己的 API Key 或 seat |
+共享个人订阅只有一份平台级认证配置：
 
 ```bash
-sudo awb-admin credential set alice
-sudo awb-admin credential test alice
-sudo awb-admin credential rotate alice
+sudo awb-admin claude-auth setup
+sudo awb-admin claude-auth status
+sudo awb-admin claude-auth refresh
+sudo awb-admin claude-auth clear
 ```
 
-工具通过交互式输入读取 secret，不把凭证放入命令参数、shell history、日志或审计正文。
+要求：
 
-## 4. 管理页面
+- 认证只配置一次，不按 Operator 重复登录。
+- cc-mgr 启动时从受控平台配置获取认证。
+- 认证不出现在连接包、命令参数、shell history、普通日志或 audit 明文中。
+- Admin 页面只展示登录状态、脱敏账号标识、到期状态和最近验证时间。
+- 认证失效时统一告警；不能自动切换到其他账号或隐藏重试。
 
-提供简洁的 Admin Web 页面，完成常见工作：
+实现方式应根据当前 Claude 接入确定：
 
-- Operator 创建、停用、恢复、归档。
-- 隔离健康状态、uid、HOME、磁盘和进程状态。
-- Token 签发和吊销；旧 Token 不回显明文。
-- skill/plugin 列表、安装和升级。
-- 凭证模式和 fingerprint；不显示 secret。
-- 会话中断、孤儿进程回收、配额和审计查询。
-- 一键 doctor、备份和恢复验证。
+- 当前网关/API 环境：继续由 Server 环境 allowlist 注入 `ANTHROPIC_*`。
+- 若改为 Claude Code 本地订阅登录：使用一个平台认证目录，由 provisioner 以只读或受控方式提供给 cc-mgr，不复制到 Operator HOME。
 
-涉及 `useradd`、权限修改和凭证写入的动作，由本机受限 provisioner 执行。Web Server 不获得任意 root shell。
+## 8. 运行时改造
 
-命令行和 Web 页面使用同一管理 API，避免两套行为不一致。
+当前 `CcMgrHost` 已经按 Operator 创建 daemon、socket 和会话注册表，但所有 daemon 仍继承 Server 的 uid、HOME 和完整环境。
 
-## 5. 程序自动做与管理员决定的边界
+需要改为：
 
-| 程序自动完成 | 管理员只需决定 |
-|---|---|
-| 系统检查、用户创建、目录和权限 | 账号名、显示名 |
-| Claude/cc-mgr 按目标 uid 启动 | 使用共享还是独立凭证 |
-| HOME、配置、skill/plugin 隔离 | 允许安装哪些 plugin/skill |
-| Token、连接包、隔离测试 | 把连接包交给谁 |
-| 巡检、告警、进程回收 | 磁盘、并发和保留策略 |
-| 备份校验、归档清单 | 备份位置和最终删除时间 |
+1. Token 解析得到 Operator。
+2. 查询对应 Linux uid/gid、HOME 和 workspace。
+3. 构造环境变量 allowlist，并注入同一份平台认证。
+4. 以该 Operator 的 uid 启动 cc-mgr daemon。
+5. cc-mgr 产生的 Claude 子进程继续继承该 Operator uid 和 HOME。
+6. socket、日志和状态文件放在该 Operator 的 `state/` 下。
+7. 可用时通过 bwrap/systemd-run 只暴露其 HOME、workspace 和必要系统文件。
+8. 降权或沙箱失败时拒绝执行并告警，不能退回共享 Server uid。
 
-程序无法替管理员完成的事项：
-
-- 购买或分配 Anthropic API、Team、Enterprise 凭证。
-- 配置云厂商安全组、域名、证书和企业备份系统，除非明确接入对应平台。
-- 决定组织的数据保留、审计和 plugin 允许策略。
-
-## 6. 运行时要求
-
-每次 Turn：
-
-1. Token 解析出 Operator。
-2. 查询对应 `unix_user`、uid/gid 和 HOME。
-3. 仅注入允许的环境变量和该用户的凭证。
-4. 以该 uid 启动独立 Claude / cc-mgr 子进程。
-5. 可用时通过 bwrap/systemd-run 只暴露该用户 HOME、workspace 和必要系统目录。
-6. 沙箱或降权失败时拒绝执行并告警，不能退回共享 Server uid。
-
-目录结构：
+目录：
 
 ```text
 /data/operators/alice/
-  home/.claude/
+  home/                 # 用户配置，不含共享认证副本
   workspaces/
-  secrets/
   state/
+    cc-mgr.sock
+    cc-mgr.log
 ```
 
-普通文件走现有路径沙箱和 Linux 权限双重检查；`secrets/` 永远不能通过普通文件 API 下载。
+普通文件继续经过现有 AWB 路径沙箱和 Linux 权限双重保护。
 
-## 7. 停用与离职
+## 9. Admin Web 页面
 
-管理员执行：
+在现有 Admin 页面增加：
+
+- Operator 创建、停用、恢复、归档。
+- Linux uid、HOME、隔离健康状态。
+- cc-mgr daemon 状态、进程 uid、socket 和日志摘要。
+- 当前每人最多 8 个活跃会话的使用情况。
+- Token 签发和吊销。
+- 用户级 skill/plugin 管理。
+- 共享 Claude 认证状态；不显示凭证明文。
+- 一键 doctor、进程回收、备份验证和审计查询。
+
+涉及 `useradd`、权限和认证写入的动作由本机受限 provisioner 执行。Admin Web 不能获得任意 root shell。
+
+## 10. 停用和归档
 
 ```bash
 sudo awb-admin operator suspend alice
@@ -167,15 +218,15 @@ sudo awb-admin operator archive alice
 
 程序自动：
 
-1. 拒绝新 Turn。
-2. 吊销全部 Token。
-3. 停止 Claude / cc-mgr 相关进程。
-4. 生成带 checksum 的归档。
+1. 拒绝该 Operator 新建会话。
+2. 吊销其 AWB Token。
+3. 停止该 Operator 的 cc-mgr 和 Claude 子进程。
+4. 生成 workspace、HOME 配置和审计清单的归档及 checksum。
 5. 锁定 Linux 用户并保留数据。
 
-删除必须另行确认并经过保留期，停用不能直接删除 HOME。
+停用某个 Operator不应清除或刷新平台共享 Claude 认证，也不能影响其他 Operator。
 
-## 8. 自动巡检与验收
+## 11. 自动巡检与验收
 
 ```bash
 sudo awb-admin doctor
@@ -184,55 +235,70 @@ sudo awb-admin doctor alice
 
 自动检查：
 
-- DB 与 Linux uid/gid 是否一致。
-- HOME、workspace、secrets 权限是否正确。
-- Claude/cc-mgr 实际 uid 是否正确。
-- Alice 是否无法读取 Bob 的目录。
-- 用户级配置、skill/plugin 是否串号。
-- 沙箱、凭证、磁盘、孤儿进程和备份状态。
+- Operator 与 Linux uid/gid 映射。
+- HOME、workspace、socket 和日志属主。
+- cc-mgr/Claude 子进程实际 uid。
+- Alice 无法读取 Bob 的目录。
+- 用户级配置、plugin 和 skill 不串号。
+- 所有 daemon 使用同一个平台认证域，而不是重复复制认证目录。
+- 每个 Operator 的活跃会话上限仍为 8。
+- 沙箱、磁盘、孤儿进程、认证状态和备份状态。
 
 验收必须证明：
 
-1. 两个 Operator 使用不同 uid。
-2. 跨账号直接读文件被 Linux 拒绝。
-3. Claude 配置和用户级 skill/plugin 互不可见。
-4. Turn 进程属于正确账号。
-5. 降权失败时系统关闭执行，而不是退回共享 uid。
+1. 不同 Operator 使用不同 Linux uid。
+2. 跨账号读文件被 Linux 拒绝。
+3. 用户配置、plugin、skill 互不可见。
+4. cc-mgr 和 Claude 子进程属于正确 uid。
+5. 共享认证只有一个平台来源。
+6. 现有每人最多 8 个活跃会话限制保持有效。
+7. 隔离失败时 fail closed，不退回共享 uid。
 
-## 9. 实施范围
+## 12. 实施范围
 
 需要改造：
 
-- `store.py`：Operator 增加 unix identity 和状态字段。
-- `runtime_claude.py` / `ccmgr.py`：per-uid 启动。
-- 新增 isolation/provisioner 管理模块。
-- `awbctl`：统一 `awb-admin` 命令和管理 API。
-- `fs.py`：用户级 skill 和 secrets 禁止访问。
-- systemd / Docker：supervisor、多 uid、禁止全局 chown。
-- 新增 Admin Web 页面。
+- `store.py`：Operator 增加 unix identity 和隔离状态。
+- `ccmgr.py`：per-uid、per-HOME 启动，环境 allowlist，per-op socket/log。
+- `runtime_claude.py`：保留 demo/helper；涉及真实子进程时遵循相同 uid 规则。
+- 新增 isolation/provisioner 和统一 `awb-admin`。
+- `fs.py`：用户级 skill 读取与跨 HOME 防护。
+- systemd/Docker：supervisor、多 uid、禁止启动时全局 `chown -R awb:awb /data`。
+- 扩展现有 Admin Web 页面，不另造第二套后台。
 - 新增 Linux 双用户隔离 smoke。
 
-客户端聊天、文件和审批协议保持不变。
+不改：
 
-## 10. 封号风险说明
+- Cindy 聊天、文件和审批协议。
+- 每 Operator 一个 cc-mgr daemon 的当前结构。
+- 每人最多 8 个活跃会话限制。
+- 当前模型用量上报链路。
 
-创建多个 Linux 用户本身不会导致 Claude 封号。
+## 13. 个人订阅风险
 
-但 Linux 用户不能把一个个人订阅变成多个合法独立账号。若多人共享个人登录态、异常并发调用或转售服务，仍可能触发官方限制。
+创建多个 Linux 用户本身不会把一个订阅变成多个账号，也不会天然规避官方风控。
 
-建议：
+当前模式仍然是：多人或多个 Operator 共用同一个个人订阅、共享额度和同一服务端身份。系统隔离只承诺服务器文件、配置和进程互不可见。
 
-- 企业内部使用合规 API、Team 或 Enterprise 通道。
-- 需要独立计费和责任追踪时使用 per-operator key/seat。
-- 系统账号隔离只承诺服务器数据和配置互不可见，不承诺规避官方风控。
+需要明确接受：
 
-## 11. 完成定义
+- 任一 Operator 的使用都会消耗同一订阅额度。
+- 认证失效或账号受限会影响全部 Operator。
+- 多人共享个人订阅可能存在服务条款和风控风险。
+- AWB 不提供账号池、自动切号或规避风控机制。
 
-完成后，管理员的正常工作应收敛为：
+若后续要求独立额度和正式多人身份，应迁移到独立订阅或 Team/Enterprise seat；这不影响本计划的数据隔离结构。
+
+## 14. 完成定义
+
+管理员正常工作收敛为：
 
 ```bash
 sudo ./awb-admin install
+sudo awb-admin claude-auth setup
 sudo awb-admin operator create alice --display-name Alice
 ```
 
-其余用户创建、Linux 权限、HOME、Claude 配置目录、连接包、隔离测试和巡检均由程序自动完成；常见管理可在 Admin Web 页面处理。
+其余 Linux 用户、HOME、权限、cc-mgr、连接包、隔离验证和巡检由程序自动完成。
+
+计划实施后应达到：**一个共享个人订阅认证域、多个隔离的 Linux 执行身份、每 Operator 一个 cc-mgr daemon、每人最多 8 个活跃会话。**
