@@ -1,0 +1,124 @@
+import { useEffect, useState } from "react";
+import { rpc } from "../api";
+
+type Props = { token: string; operator: string };
+
+function fmt(n: number) {
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + "M";
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + "k";
+  return String(n);
+}
+
+export default function UsagePanel({ token, operator }: Props) {
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await rpc(token, "admin_operator_usage", { operator, days });
+        if (!cancelled) setData(r);
+      } catch (e: any) {
+        if (!cancelled) setErr(e.message || String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, operator, days]);
+
+  if (err) return <p className="err">{err}</p>;
+  if (!data) return <p className="muted">加载用量…</p>;
+
+  const t = data.totals || {};
+  const daily: any[] = data.daily || [];
+  const maxBar = Math.max(1, ...daily.map((d) => d.total_tokens || 0));
+
+  return (
+    <div>
+      <div className="row" style={{ marginBottom: "0.75rem" }}>
+        <span className="muted">归属：Operator <b>{operator}</b>（按连接包鉴权，不是电脑用户名）</span>
+        <label>
+          天数
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            <option value={7}>近 7 天</option>
+            <option value={30}>近 30 天</option>
+            <option value={90}>近 90 天</option>
+          </select>
+        </label>
+      </div>
+      <div className="cards">
+        <div className="card">
+          <div className="n">{fmt(t.total_tokens || 0)}</div>
+          <div className="l">总 tokens</div>
+        </div>
+        <div className="card">
+          <div className="n">{fmt(t.input_tokens || 0)}</div>
+          <div className="l">input</div>
+        </div>
+        <div className="card">
+          <div className="n">{fmt(t.output_tokens || 0)}</div>
+          <div className="l">output</div>
+        </div>
+        <div className="card">
+          <div className="n">${Number(t.total_cost_usd || 0).toFixed(4)}</div>
+          <div className="l">cost (USD)</div>
+        </div>
+        <div className="card">
+          <div className="n">{t.turns || 0}</div>
+          <div className="l">turns</div>
+        </div>
+        <div className="card">
+          <div className="n">{t.turns_with_usage || 0}</div>
+          <div className="l">有用量记录</div>
+        </div>
+      </div>
+
+      <h3>按日趋势</h3>
+      <div className="usage-bars">
+        {daily.map((d) => {
+          const h = Math.round(((d.total_tokens || 0) / maxBar) * 100);
+          return (
+            <div className="usage-bar" key={d.day} title={`${d.day}: ${d.total_tokens} tokens`}>
+              <div className="usage-bar-fill" style={{ height: `${Math.max(h, d.total_tokens ? 2 : 0)}%` }} />
+              <div className="usage-bar-label">{d.day.slice(5)}</div>
+            </div>
+          );
+        })}
+      </div>
+      {!(t.turns_with_usage > 0) && (
+        <p className="muted">
+          尚无模型用量落库。真 Claude CLI turn 结束后会写入；demo 引擎通常为 0。
+        </p>
+      )}
+
+      <h3>最近 turns</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>状态</th>
+            <th>模型</th>
+            <th>input</th>
+            <th>output</th>
+            <th>cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(data.recent_turns || []).map((r: any) => (
+            <tr key={r.id}>
+              <td>{r.created_at}</td>
+              <td>{r.status}</td>
+              <td>{r.model || "—"}</td>
+              <td>{r.input_tokens ?? "—"}</td>
+              <td>{r.output_tokens ?? "—"}</td>
+              <td>{r.total_cost_usd != null ? `$${Number(r.total_cost_usd).toFixed(4)}` : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

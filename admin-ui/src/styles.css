@@ -107,3 +107,39 @@ pre.pack {
 .tabs { display: flex; gap: .5rem; margin: .75rem 0; }
 .tabs button { background: #314155; }
 .tabs button.on { background: var(--accent); }
+.usage-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 140px;
+  padding: .5rem 0 1.5rem;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.usage-bar {
+  flex: 1 0 10px;
+  min-width: 8px;
+  max-width: 28px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  position: relative;
+}
+.usage-bar-fill {
+  width: 100%;
+  background: linear-gradient(180deg, #5aa2ff, #2b6cb0);
+  border-radius: 3px 3px 0 0;
+  min-height: 0;
+}
+.usage-bar-label {
+  position: absolute;
+  bottom: -1.2rem;
+  font-size: 9px;
+  color: var(--muted);
+  transform: rotate(-45deg);
+  transform-origin: top left;
+  white-space: nowrap;
+}
+

@@ -8,18 +8,21 @@ export default function PacksPage() {
   const [rows, setRows] = useState<any[]>([]);
   const [ops, setOps] = useState<any[]>([]);
   const [operator, setOperator] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
 
   const load = async () => {
     if (!token) return;
-    const [c, o] = await Promise.all([
+    const [c, o, info] = await Promise.all([
       rpc<{ claims: any[] }>(token, "admin_claim_list"),
       rpc<{ operators: any[] }>(token, "admin_operator_list"),
+      rpc<{ public_base_url: string }>(token, "admin_public_base_url"),
     ]);
     setRows(c.claims || []);
     setOps(o.operators || []);
     if (!operator && o.operators?.[0]) setOperator(o.operators[0].name);
+    if (!serverUrl) setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
   };
 
   useEffect(() => {
@@ -33,6 +36,23 @@ export default function PacksPage() {
         operator,
         label: "pack-center",
         with_claim: true,
+        server_url: serverUrl.trim() || undefined,
+      });
+      setPack(p);
+      await load();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const rotate = async () => {
+    if (!token || !operator) return;
+    if (!confirm(`轮换 ${operator}？将吊销全部旧 token 并签发新包。`)) return;
+    try {
+      const p = await rpc(token, "admin_token_rotate", {
+        operator,
+        with_claim: true,
+        server_url: serverUrl.trim() || undefined,
       });
       setPack(p);
       await load();
@@ -57,20 +77,34 @@ export default function PacksPage() {
   return (
     <div>
       <h2>连接包 / 领取码</h2>
-      <div className="panel row">
-        <label>
-          为账号签发
-          <select value={operator} onChange={(e) => setOperator(e.target.value)}>
-            {ops.map((o) => (
-              <option key={o.id} value={o.name}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button onClick={issue} disabled={!operator}>
-          签发连接包 + 领取码
-        </button>
+      <div className="panel">
+        <div className="row">
+          <label>
+            账号
+            <select value={operator} onChange={(e) => setOperator(e.target.value)}>
+              {ops.map((o) => (
+                <option key={o.id} value={o.name}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ flex: 1, minWidth: 240 }}>
+            server_url
+            <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
+          </label>
+          <button onClick={issue} disabled={!operator}>
+            签发
+          </button>
+          <button className="danger" onClick={rotate} disabled={!operator}>
+            轮换
+          </button>
+        </div>
+        {serverUrl && (
+          <p className="muted" style={{ marginTop: ".5rem" }}>
+            预览：包内 server_url = <code>{serverUrl.replace(/\/$/, "")}</code>
+          </p>
+        )}
       </div>
       {err && <p className="err">{err}</p>}
       <table>

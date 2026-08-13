@@ -138,6 +138,74 @@ def main() -> int:
             events = r.json()["result"]["events"]
             assert any(e["action"] == "admin_operator_create" for e in events)
 
+            # re-enable alice for rotate/usage
+            r = _rpc(
+                client,
+                admin,
+                "admin_operator_set_active",
+                {"name": "alice", "active": True},
+            )
+            assert r.status_code == 200, r.text
+
+            r = _rpc(client, admin, "admin_public_base_url", {})
+            assert r.status_code == 200, r.text
+            assert "public_base_url" in r.json()["result"]
+
+            # rotate: revoke all + new pack
+            r = _rpc(
+                client,
+                admin,
+                "admin_token_rotate",
+                {
+                    "operator": "alice",
+                    "with_claim": True,
+                    "server_url": "http://test.local:8788",
+                },
+            )
+            assert r.status_code == 200, r.text
+            rot = r.json()["result"]
+            assert rot["access_token"].startswith("awb_")
+            assert rot["client_profile"]["server_url"] == "http://test.local:8788"
+            assert "revoked_count" in rot
+            # old tok2 invalid; new works
+            r = _rpc(client, tok2, "whoami", {})
+            assert r.status_code == 401, r.text
+            r = _rpc(client, rot["access_token"], "whoami", {})
+            assert r.status_code == 200, r.text
+
+            # usage API (empty but shaped)
+            r = _rpc(client, admin, "admin_operator_usage", {"operator": "alice", "days": 7})
+            assert r.status_code == 200, r.text
+            usage = r.json()["result"]
+            assert usage["operator"] == "alice"
+            assert "totals" in usage and "daily" in usage
+            assert len(usage["daily"]) == 7
+
+            # seed a fake usage row via store for aggregation check
+            store = app.state.store
+            op = store.get_operator_by_name("alice")
+            assert op is not None
+            ws = store.list_workspaces(op)[0]
+            sess = store.create_session(op, ws, title="usage-smoke")
+            turn = store.create_turn(op, sess["id"], "hi")
+            store.finish_turn(
+                turn["id"],
+                status="done",
+                output_text="ok",
+                session_id=sess["id"],
+                usage={
+                    "usage": {"input_tokens": 100, "output_tokens": 20},
+                    "total_cost_usd": 0.01,
+                    "model": "smoke-model",
+                },
+            )
+            r = _rpc(client, admin, "admin_operator_usage", {"operator": "alice", "days": 7})
+            assert r.status_code == 200, r.text
+            usage2 = r.json()["result"]
+            assert usage2["totals"]["input_tokens"] >= 100
+            assert usage2["totals"]["output_tokens"] >= 20
+            assert usage2["totals"]["turns_with_usage"] >= 1
+
             # admin SPA placeholder or built
             r = client.get("/admin/")
             assert r.status_code == 200, r.text

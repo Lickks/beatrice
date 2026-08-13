@@ -175,6 +175,40 @@ class AdminService:
         )
         return n
 
+    def rotate_pack(
+        self,
+        operator_name: str,
+        *,
+        label: str = "rotate",
+        server_url: str | None = None,
+        with_claim: bool = True,
+        claim_ttl_hours: int = 72,
+    ) -> dict[str, Any]:
+        """Revoke all tokens for operator then issue a fresh connection pack."""
+        revoked = self.revoke_all_tokens(operator_name)
+        pack = self.issue_token_pack(
+            operator_name,
+            label=label or "rotate",
+            server_url=server_url,
+            with_claim=with_claim,
+            claim_ttl_hours=claim_ttl_hours,
+        )
+        pack["revoked_count"] = revoked
+        self.store.audit_write(
+            "admin_token_rotate",
+            actor="admin",
+            detail={"operator": operator_name, "revoked": revoked, "token_id": pack.get("token_id")},
+        )
+        return pack
+
+    def operator_usage(
+        self, operator_name: str, *, days: int = 30
+    ) -> dict[str, Any] | None:
+        return self.store.operator_usage(operator_name, days=days)
+
+    def public_base_url_info(self) -> dict[str, Any]:
+        return {"public_base_url": self.public_base_url or "http://127.0.0.1:8788"}
+
     def create_workspace(self, operator_name: str, name: str) -> dict[str, Any]:
         op = self.store.get_operator_by_name(operator_name)
         if not op:

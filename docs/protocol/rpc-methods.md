@@ -38,6 +38,9 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `admin_token_issue` | admin | `operator`, `label?`, `server_url?`, `with_claim?`, `claim_ttl_hours?` | plaintext **一次** + `client_profile` + optional `claim` |
 | `admin_token_revoke` | admin | `token_id` | `{ revoked: true }` |
 | `admin_token_revoke_all` | admin | `operator` | `{ revoked: n }` |
+| `admin_token_rotate` | admin | `operator`, `server_url?`, `with_claim?` | 吊销全部旧 token + 新连接包（明文一次） |
+| `admin_operator_usage` | admin | `operator`, `days?` | 按人模型用量 totals + daily 趋势 + recent turns |
+| `admin_public_base_url` | admin | — | 默认写入连接包的 `public_base_url` |
 | `admin_workspace_list` | admin | `operator?` | 跨人 workspace |
 | `admin_workspace_create` | admin | `operator`, `name` | 代建 workspace |
 | `admin_session_list` | admin | `operator?` | 跨人 session |

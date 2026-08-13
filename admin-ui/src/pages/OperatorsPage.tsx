@@ -11,6 +11,7 @@ export default function OperatorsPage() {
   const [displayName, setDisplayName] = useState("");
   const [defaultWs, setDefaultWs] = useState(true);
   const [issuePack, setIssuePack] = useState(true);
+  const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
 
@@ -21,7 +22,16 @@ export default function OperatorsPage() {
   };
 
   useEffect(() => {
-    load().catch((e) => setErr(e.message));
+    if (!token) return;
+    (async () => {
+      try {
+        const info = await rpc<{ public_base_url: string }>(token, "admin_public_base_url");
+        setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
+        await load();
+      } catch (e: any) {
+        setErr(e.message);
+      }
+    })();
   }, [token]);
 
   const onCreate = async (e: FormEvent) => {
@@ -39,6 +49,7 @@ export default function OperatorsPage() {
           operator: name.trim(),
           label: "initial",
           with_claim: true,
+          server_url: serverUrl.trim() || undefined,
         });
         setPack(p);
       }
@@ -53,26 +64,49 @@ export default function OperatorsPage() {
   return (
     <div>
       <h2>账号</h2>
+      <p className="muted">建号、发包、停用。连接包只给管理员签发，用户只在 Cindy 导入。</p>
       <div className="panel">
         <h3>创建 Operator</h3>
-        <form onSubmit={onCreate} className="row">
-          <label>
-            名称
-            <input value={name} onChange={(e) => setName(e.target.value)} required />
-          </label>
-          <label>
-            显示名
-            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </label>
-          <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
-            <input type="checkbox" checked={defaultWs} onChange={(e) => setDefaultWs(e.target.checked)} />
-            默认 workspace
-          </label>
-          <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
-            <input type="checkbox" checked={issuePack} onChange={(e) => setIssuePack(e.target.checked)} />
-            立即签发连接包
-          </label>
-          <button type="submit">创建</button>
+        <form onSubmit={onCreate}>
+          <div className="row">
+            <label>
+              名称
+              <input value={name} onChange={(e) => setName(e.target.value)} required />
+            </label>
+            <label>
+              显示名
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+            </label>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
+              <input type="checkbox" checked={defaultWs} onChange={(e) => setDefaultWs(e.target.checked)} />
+              默认 workspace
+            </label>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
+              <input type="checkbox" checked={issuePack} onChange={(e) => setIssuePack(e.target.checked)} />
+              立即签发连接包
+            </label>
+          </div>
+          {issuePack && (
+            <div className="row" style={{ marginTop: ".75rem" }}>
+              <label style={{ flex: 1, minWidth: 280 }}>
+                写入连接包的 server_url（发给别人时不要用错地址）
+                <input
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                  placeholder="http://host:8788"
+                  style={{ width: "100%" }}
+                />
+              </label>
+            </div>
+          )}
+          {issuePack && serverUrl && (
+            <p className="muted" style={{ marginTop: ".5rem" }}>
+              预览：对方将连接 <code>{serverUrl.replace(/\/$/, "")}</code>
+            </p>
+          )}
+          <div className="row" style={{ marginTop: ".75rem" }}>
+            <button type="submit">创建</button>
+          </div>
         </form>
         {err && <p className="err">{err}</p>}
       </div>

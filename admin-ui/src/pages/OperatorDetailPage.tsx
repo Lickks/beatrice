@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import PackModal from "../components/PackModal";
+import UsagePanel from "../components/UsagePanel";
 
 export default function OperatorDetailPage() {
   const { name = "" } = useParams();
@@ -10,9 +11,10 @@ export default function OperatorDetailPage() {
   const [op, setOp] = useState<any>(null);
   const [displayName, setDisplayName] = useState("");
   const [wsName, setWsName] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
-  const [tab, setTab] = useState<"tokens" | "ws" | "sess">("tokens");
+  const [tab, setTab] = useState<"usage" | "tokens" | "ws" | "sess">("usage");
 
   const load = async () => {
     if (!token || !name) return;
@@ -22,7 +24,16 @@ export default function OperatorDetailPage() {
   };
 
   useEffect(() => {
-    load().catch((e) => setErr(e.message));
+    if (!token) return;
+    (async () => {
+      try {
+        const info = await rpc<{ public_base_url: string }>(token, "admin_public_base_url");
+        setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
+        await load();
+      } catch (e: any) {
+        setErr(e.message);
+      }
+    })();
   }, [token, name]);
 
   if (!op) return <p className="muted">加载中… {err && <span className="err">{err}</span>}</p>;
@@ -55,6 +66,24 @@ export default function OperatorDetailPage() {
         operator: name,
         label: "admin-ui",
         with_claim: true,
+        server_url: serverUrl.trim() || undefined,
+      });
+      setPack(p);
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const rotate = async () => {
+    if (!token) return;
+    if (!confirm(`轮换 ${name} 的连接包？\n将吊销全部旧 token 并签发新包（只显示一次）。`)) return;
+    try {
+      const p = await rpc(token, "admin_token_rotate", {
+        operator: name,
+        label: "rotate",
+        with_claim: true,
+        server_url: serverUrl.trim() || undefined,
       });
       setPack(p);
       await load();
@@ -85,7 +114,7 @@ export default function OperatorDetailPage() {
   return (
     <div>
       <p>
-        <Link to="/operators">← 账号列表</Link>
+        <Link to="/">← 账号列表</Link>
       </p>
       <h2>
         {op.name} <span className="muted">({op.active ? "启用" : "停用"})</span>
@@ -101,14 +130,27 @@ export default function OperatorDetailPage() {
           <button type="button" className={op.active ? "danger" : "secondary"} onClick={toggleActive}>
             {op.active ? "停用账号" : "启用账号"}
           </button>
+        </form>
+        <div className="row" style={{ marginTop: ".75rem" }}>
+          <label style={{ flex: 1, minWidth: 260 }}>
+            连接包 server_url
+            <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
+          </label>
           <button type="button" onClick={issue}>
             签发连接包
           </button>
-        </form>
+          <button type="button" className="danger" onClick={rotate}>
+            轮换连接包
+          </button>
+        </div>
         <p className="muted">Personal Root: {op.personal_root}</p>
+        <p className="muted">停用 = 该账号全部 token 立刻 401。轮换 = 吊销全部旧 token 并签发新包。</p>
       </div>
 
       <div className="tabs">
+        <button className={tab === "usage" ? "on" : ""} onClick={() => setTab("usage")}>
+          用量
+        </button>
         <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
           Token
         </button>
@@ -119,6 +161,8 @@ export default function OperatorDetailPage() {
           会话
         </button>
       </div>
+
+      {tab === "usage" && token && <UsagePanel token={token} operator={name} />}
 
       {tab === "tokens" && (
         <table>

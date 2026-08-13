@@ -413,7 +413,11 @@ class TurnRuntime:
             if str(turn.get("control") or "") == "compact" and not (output or "").strip():
                 output = ""
             self.store.finish_turn(
-                tid, status="done", output_text=output, session_id=sid
+                tid,
+                status="done",
+                output_text=output,
+                session_id=sid,
+                usage=usage if isinstance(usage, dict) else None,
             )
             done_data: dict[str, Any] = {"output": output, "resume_id": resume}
             if usage:

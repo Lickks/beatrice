@@ -246,8 +246,15 @@ class Store:
                 error TEXT NULL,
                 created_at VARCHAR(32) NOT NULL,
                 finished_at VARCHAR(32) NULL,
+                input_tokens BIGINT NULL,
+                output_tokens BIGINT NULL,
+                cache_read_tokens BIGINT NULL,
+                cache_creation_tokens BIGINT NULL,
+                total_cost_usd DOUBLE NULL,
+                model VARCHAR(128) NULL,
                 KEY idx_turn_sess (session_id),
                 KEY idx_turn_op (operator_id),
+                KEY idx_turn_op_created (operator_id, created_at),
                 CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
                 CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -305,6 +312,42 @@ class Store:
             with conn.cursor() as cur:
                 for stmt in ddl:
                     cur.execute(stmt)
+        self._migrate_turns_usage_columns()
+
+    def _migrate_turns_usage_columns(self) -> None:
+        """Add usage columns on existing DBs created before usage tracking."""
+        cols = {
+            "input_tokens": "BIGINT NULL",
+            "output_tokens": "BIGINT NULL",
+            "cache_read_tokens": "BIGINT NULL",
+            "cache_creation_tokens": "BIGINT NULL",
+            "total_cost_usd": "DOUBLE NULL",
+            "model": "VARCHAR(128) NULL",
+        }
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'turns'",
+                    (self.mysql.database,),
+                )
+                existing = {r["COLUMN_NAME"] for r in cur.fetchall()}
+                for name, decl in cols.items():
+                    if name not in existing:
+                        cur.execute(f"ALTER TABLE turns ADD COLUMN {name} {decl}")
+                # index for per-operator day aggregates (ignore if exists)
+                cur.execute(
+                    "SELECT INDEX_NAME FROM information_schema.STATISTICS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'turns' AND INDEX_NAME = 'idx_turn_op_created'",
+                    (self.mysql.database,),
+                )
+                if not cur.fetchone():
+                    try:
+                        cur.execute(
+                            "CREATE INDEX idx_turn_op_created ON turns (operator_id, created_at)"
+                        )
+                    except Exception:
+                        pass
 
     # --- operators ---
 
@@ -740,14 +783,30 @@ class Store:
         output_text: str = "",
         error: str | None = None,
         session_id: str | None = None,
+        usage: dict[str, Any] | None = None,
     ) -> None:
         now = _now()
+        u = self._normalize_usage(usage)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE turns SET status = %s, output_text = %s, error = %s, finished_at = %s "
+                    "UPDATE turns SET status = %s, output_text = %s, error = %s, finished_at = %s, "
+                    "input_tokens = %s, output_tokens = %s, cache_read_tokens = %s, "
+                    "cache_creation_tokens = %s, total_cost_usd = %s, model = %s "
                     "WHERE id = %s",
-                    (status, output_text, error, now, turn_id),
+                    (
+                        status,
+                        output_text,
+                        error,
+                        now,
+                        u["input_tokens"],
+                        u["output_tokens"],
+                        u["cache_read_tokens"],
+                        u["cache_creation_tokens"],
+                        u["total_cost_usd"],
+                        u["model"],
+                        turn_id,
+                    ),
                 )
                 if session_id:
                     sess_status = "idle" if status in ("done", "error", "interrupted") else status
@@ -755,6 +814,166 @@ class Store:
                         "UPDATE sessions SET status = %s, updated_at = %s WHERE id = %s",
                         (sess_status, now, session_id),
                     )
+
+    @staticmethod
+    def _normalize_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
+        """Extract persistable fields from runtime done-payload usage summary."""
+        out: dict[str, Any] = {
+            "input_tokens": None,
+            "output_tokens": None,
+            "cache_read_tokens": None,
+            "cache_creation_tokens": None,
+            "total_cost_usd": None,
+            "model": None,
+        }
+        if not usage or not isinstance(usage, dict):
+            return out
+
+        def _num(v: Any) -> int | None:
+            if isinstance(v, bool):
+                return None
+            if isinstance(v, (int, float)):
+                return int(v)
+            return None
+
+        def _float(v: Any) -> float | None:
+            if isinstance(v, bool):
+                return None
+            if isinstance(v, (int, float)):
+                return float(v)
+            return None
+
+        inner = usage.get("usage") if isinstance(usage.get("usage"), dict) else usage
+        if not isinstance(inner, dict):
+            inner = {}
+        out["input_tokens"] = _num(inner.get("input_tokens")) or _num(inner.get("inputTokens"))
+        out["output_tokens"] = _num(inner.get("output_tokens")) or _num(inner.get("outputTokens"))
+        out["cache_read_tokens"] = _num(inner.get("cache_read_input_tokens")) or _num(
+            inner.get("cacheReadInputTokens")
+        )
+        out["cache_creation_tokens"] = _num(inner.get("cache_creation_input_tokens")) or _num(
+            inner.get("cacheCreationInputTokens")
+        )
+        out["total_cost_usd"] = _float(usage.get("total_cost_usd"))
+        if out["total_cost_usd"] is None:
+            out["total_cost_usd"] = _float(usage.get("totalCostUsd"))
+
+        model = usage.get("model")
+        if not model and isinstance(usage.get("model_usage"), dict):
+            # pick first model key if present
+            keys = list(usage["model_usage"].keys())
+            if keys:
+                model = keys[0]
+        if not model and isinstance(usage.get("modelUsage"), dict):
+            keys = list(usage["modelUsage"].keys())
+            if keys:
+                model = keys[0]
+        if isinstance(model, str) and model.strip():
+            out["model"] = model.strip()[:128]
+        return out
+
+    def operator_usage(
+        self,
+        operator_name: str,
+        *,
+        days: int = 30,
+        recent_limit: int = 20,
+    ) -> dict[str, Any] | None:
+        """Per-operator model token usage: totals + daily series + recent turns."""
+        op = self.get_operator_by_name(operator_name)
+        if not op:
+            return None
+        days = max(1, min(int(days), 90))
+        recent_limit = max(1, min(int(recent_limit), 100))
+        since = time.strftime(
+            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400)
+        )
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns, "
+                    "SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
+                    "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS turns_with_usage "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s",
+                    (op.id, since),
+                )
+                totals = dict(cur.fetchone() or {})
+                cur.execute(
+                    "SELECT LEFT(created_at, 10) AS day, "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s "
+                    "GROUP BY LEFT(created_at, 10) ORDER BY day",
+                    (op.id, since),
+                )
+                daily_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT id, session_id, status, created_at, finished_at, "
+                    "input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+                    "total_cost_usd, model "
+                    "FROM turns WHERE operator_id = %s ORDER BY created_at DESC LIMIT %s",
+                    (op.id, recent_limit),
+                )
+                recent = [dict(r) for r in cur.fetchall()]
+
+        # fill missing days with zeros for stable charts
+        day_map = {r["day"]: r for r in daily_rows if r.get("day")}
+        series: list[dict[str, Any]] = []
+        now_ts = time.time()
+        for i in range(days - 1, -1, -1):
+            d = time.strftime("%Y-%m-%d", time.gmtime(now_ts - i * 86400))
+            row = day_map.get(d) or {
+                "day": d,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_cost_usd": 0,
+                "turns": 0,
+            }
+            series.append(
+                {
+                    "day": d,
+                    "input_tokens": int(row.get("input_tokens") or 0),
+                    "output_tokens": int(row.get("output_tokens") or 0),
+                    "total_tokens": int(row.get("input_tokens") or 0)
+                    + int(row.get("output_tokens") or 0),
+                    "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                    "turns": int(row.get("turns") or 0),
+                }
+            )
+
+        def _i(v: Any) -> int:
+            try:
+                return int(v or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        tin = _i(totals.get("input_tokens"))
+        tout = _i(totals.get("output_tokens"))
+        return {
+            "operator": op.name,
+            "days": days,
+            "since": since,
+            "totals": {
+                "input_tokens": tin,
+                "output_tokens": tout,
+                "total_tokens": tin + tout,
+                "cache_read_tokens": _i(totals.get("cache_read_tokens")),
+                "cache_creation_tokens": _i(totals.get("cache_creation_tokens")),
+                "total_cost_usd": float(totals.get("total_cost_usd") or 0),
+                "turns": _i(totals.get("turns")),
+                "turns_with_usage": _i(totals.get("turns_with_usage")),
+            },
+            "daily": series,
+            "recent_turns": recent,
+        }
 
     def create_approval(
         self,
