@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 
 import {
   GHOST_MANIFEST_FILE,
   ghostIconMimeType,
+  isValidGhostId,
   validateGhostManifest,
   type GhostManifest,
 } from '../../shared/ghost.js';
@@ -127,6 +129,84 @@ interface ProvisioningState {
   removed: string[];
   /** 由播种装上的 id 台账 —— 受众不再命中时只回收台账内的,用户手动装的不动。 */
   seeded: string[];
+}
+
+interface ProvisioningStateRead {
+  state: ProvisioningState;
+  readable: boolean;
+}
+
+/** Managed roots must not traverse a symlink/junction in any path segment. */
+function isRealDirectoryPath(absPath: string, allowMissingLeaf = false): boolean {
+  const resolved = path.resolve(absPath);
+  const parsed = path.parse(resolved);
+  let current = parsed.root;
+  const segments = path.relative(parsed.root, resolved).split(path.sep).filter(Boolean);
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if (
+        allowMissingLeaf &&
+        index === segments.length - 1 &&
+        (err as NodeJS.ErrnoException).code === 'ENOENT'
+      ) {
+        return true;
+      }
+      return false;
+    }
+    if (stat.isSymbolicLink()) {
+      if (!isExternalTempAncestor(current, resolved)) return false;
+      try {
+        if (!fs.statSync(current).isDirectory()) return false;
+      } catch {
+        return false;
+      }
+      continue;
+    }
+    if (!stat.isDirectory()) return false;
+  }
+  return true;
+}
+
+/**
+ * macOS exposes the temporary directory through a system alias (`/var` →
+ * `/private/var`).  That alias is outside the caller-controlled directory and
+ * is safe to traverse; links at or below the temporary root remain rejected.
+ */
+function isExternalTempAncestor(segment: string, target: string): boolean {
+  const tempRoot = path.resolve(os.tmpdir());
+  const targetRel = path.relative(tempRoot, target);
+  if (targetRel.startsWith(`..${path.sep}`) || path.isAbsolute(targetRel)) return false;
+  try {
+    const realSegment = fs.realpathSync.native(segment);
+    const realTempRoot = fs.realpathSync.native(tempRoot);
+    const tempRel = path.relative(realSegment, realTempRoot);
+    return tempRel !== '' && !tempRel.startsWith(`..${path.sep}`) && !path.isAbsolute(tempRel);
+  } catch {
+    return false;
+  }
+}
+
+/** Verify that an approval source is the exact, link-free bundled seed directory for an id. */
+export function isTrustedBuiltinSeedSource(
+  seedRootDirs: string[],
+  id: string,
+  sourceDir: string,
+): boolean {
+  if (!isValidGhostId(id)) return false;
+  const resolvedSource = path.resolve(sourceDir);
+  return seedRootDirs.some((root) => {
+    const resolvedRoot = path.resolve(root);
+    const expectedSource = path.join(resolvedRoot, id);
+    return (
+      resolvedSource === expectedSource &&
+      isRealDirectoryPath(resolvedRoot) &&
+      isRealDirectoryPath(expectedSource)
+    );
+  });
 }
 
 /** 列出多个种子根下的意识 id 并集(去重排序)。根缺失/为空按无种子处理。 */

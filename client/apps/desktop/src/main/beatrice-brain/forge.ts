@@ -15,6 +15,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { promisify } from 'node:util';
 
 import JSZip from 'jszip';
 
@@ -31,6 +33,73 @@ import { GHOST_MANIFEST_MAX_BYTES, readBoundedFileNoFollow } from '../utils/read
 import { validateGhostLocaleResourcesInDirectory } from './ghostLocaleFiles.js';
 import { GHOST_SIGNATURE_FILE } from './ghostSignature.js';
 import { checkSkillMdConsistency } from './skillSlot.js';
+
+/**
+ * `fs.promises.realpath` 没有 native 变体,promisify 一次(scaffold/pack 的受管根
+ * 与 workdir 门都靠它拿到规范路径再比对)。
+ */
+const realpathNative = promisify(fs.realpath.native);
+
+/**
+ * 解析已存在祖先的真身、保留尚不存在的尾段,让受管根在首次落盘前就可比对。
+ */
+async function resolveThroughExistingAncestor(inputPath: string): Promise<string> {
+  let cursor = path.resolve(inputPath);
+  const tail: string[] = [];
+  while (true) {
+    try {
+      const real = await realpathNative(cursor);
+      return path.join(real, ...tail);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return path.resolve(inputPath);
+      tail.unshift(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+/**
+ * 逐段确认一个已存在目录路径没有 symlink / junction 祖先。
+ *
+ * 不能用 `realpath(path) === path` 判断：Windows 的 8.3 短路径会被 realpath
+ * 展开成长路径，二者文本不同但每一段仍都是普通目录。逐段 lstat 才能既放行
+ * 这种合法别名，又继续拒绝真正的 reparse-point 祖先。
+ */
+async function pathHasLinkSegment(inputPath: string): Promise<boolean> {
+  const resolved = path.resolve(inputPath);
+  const root = path.parse(resolved).root;
+  let current = root;
+  const relative = path.relative(root, resolved);
+  for (const segment of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    const stat = await fs.promises.lstat(current);
+    if (!stat.isSymbolicLink()) continue;
+    // macOS exposes os.tmpdir() under `/var` while realpath resolves it to
+    // `/private/var`. This system alias is safe; links created below the temp
+    // root remain rejected by the ordinary segment check.
+    const tempRoot = path.resolve(os.tmpdir());
+    const targetRel = path.relative(tempRoot, resolved);
+    if (targetRel.startsWith(`..${path.sep}`) || path.isAbsolute(targetRel)) return true;
+    try {
+      const realSegment = await realpathNative(current);
+      const realTempRoot = await realpathNative(tempRoot);
+      const tempRel = path.relative(realSegment, realTempRoot);
+      if (
+        tempRel === '' ||
+        tempRel.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(tempRel) ||
+        !(await fs.promises.stat(current)).isDirectory()
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** 与 GhostManager 装入侧同一量级的上限(打包侧提前拦,fail fast)。 */
 const MAX_BASIC_FILES = 256;
