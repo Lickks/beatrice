@@ -223,10 +223,11 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "source": catalog["source"],
         "gateway_base": catalog.get("gateway_base"),
         "error": catalog.get("error"),
-        # AWB does not support session agent switch / plan mode UI yet.
+        # AWB does not support session agent switch yet. Plan mode is supported as a
+        # one-shot turn permission override (`permission-mode=plan` on turn_start).
         "supportsSessionAgentSwitch": False,
         "supportsSessionAgentSwitchCas": False,
-        "planMode": {"supported": False, "reason": "not-implemented"},
+        "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
         "rewind": {"supported": False, "reason": "not-implemented"},
         "manualCompact": {"supported": False, "reason": "not-implemented"},

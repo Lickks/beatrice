@@ -322,10 +322,14 @@ class TurnRuntime:
     def _build_claude_cmd(self, session: dict[str, Any], turn: dict[str, Any]) -> list[str]:
         # Prefer absolute path so Windows CreateProcess can spawn .cmd wrappers.
         bin_name = self._resolve_claude_bin() or self._claude_bin()
-        permission_mode = (
-            str(turn.get("permission_mode") or "").strip()
-            or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
-        )
+        # Plan mode (Cindy one-shot) maps to Claude Code permission-mode=plan.
+        if turn.get("plan_mode"):
+            permission_mode = "plan"
+        else:
+            permission_mode = (
+                str(turn.get("permission_mode") or "").strip()
+                or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
+            )
         model = (
             str(turn.get("model") or "").strip()
             or os.environ.get("ANTHROPIC_MODEL")

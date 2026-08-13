@@ -42,6 +42,7 @@ class RpcRouter:
             "fs_mkdir": self.fs_mkdir,
             "fs_rename": self.fs_rename,
             "fs_delete": self.fs_delete,
+            "skill_list": self.skill_list,
             "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
@@ -271,6 +272,16 @@ class RpcRouter:
             raise RpcError("session not found", "not_found", 404)
         return s
 
+    def skill_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """List Claude project skills/commands under workspace `.claude/`."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._workspace_root(ctx, params)
+        try:
+            return fsmod.list_claude_skills(root)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
     def turn_start(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
@@ -296,10 +307,24 @@ class RpcRouter:
         permission_mode = str(
             params.get("permission_mode") or params.get("permissionMode") or ""
         ).strip() or None
+        plan_mode_raw = params.get("plan_mode")
+        if plan_mode_raw is None:
+            plan_mode_raw = params.get("planMode")
+        plan_mode = False
+        if isinstance(plan_mode_raw, bool):
+            plan_mode = plan_mode_raw
+        elif isinstance(plan_mode_raw, (int, float)):
+            plan_mode = bool(plan_mode_raw)
+        elif isinstance(plan_mode_raw, str):
+            plan_mode = plan_mode_raw.strip().lower() in ("1", "true", "yes", "on")
         if model:
             turn["model"] = model
         if permission_mode:
             turn["permission_mode"] = permission_mode
+        if plan_mode:
+            # Claude Code print-mode plan turn: permission-mode=plan for this turn only.
+            turn["plan_mode"] = True
+            turn["permission_mode"] = "plan"
         # refresh session for workspace_path
         sess = self.store.get_session(ctx.operator, sid)
         assert sess is not None
@@ -311,6 +336,7 @@ class RpcRouter:
             "created_at": turn["created_at"],
             "model": turn.get("model"),
             "permission_mode": turn.get("permission_mode"),
+            "plan_mode": bool(turn.get("plan_mode")),
         }
 
     def turn_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

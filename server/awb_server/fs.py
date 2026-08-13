@@ -78,6 +78,138 @@ def fs_list(root: Path, rel: str = "") -> dict[str, Any]:
                     "mtime": int(st.st_mtime),
                 }
             )
+
+
+def _read_frontmatter_description(text: str, max_len: int = 200) -> str | None:
+    """Best-effort YAML frontmatter / first-line description for skill/command md."""
+    if not text:
+        return None
+    raw = text.lstrip("\ufeff")
+    if raw.startswith("---"):
+        lines = raw.splitlines()
+        if lines and lines[0].strip() == "---":
+            end_idx = None
+            for i in range(1, len(lines)):
+                if lines[i].strip() == "---":
+                    end_idx = i
+                    break
+            if end_idx is not None:
+                for line in lines[1:end_idx]:
+                    if ":" not in line:
+                        continue
+                    key, _, value = line.partition(":")
+                    if key.strip().lower() != "description":
+                        continue
+                    desc = value.strip().strip("\"'")
+                    if desc in ("|", ">", ">-", "|-", ">+", "|+"):
+                        # block scalar: take next non-empty indented lines
+                        block: list[str] = []
+                        # find this line index in fm slice
+                        # simpler: collect remaining fm lines that look like content
+                        continue
+                    if desc:
+                        return desc[:max_len]
+                # body first non-empty after frontmatter
+                for line in lines[end_idx + 1 :]:
+                    s = line.strip()
+                    if s and not s.startswith("#"):
+                        return s[:max_len]
+                return None
+    for line in raw.splitlines():
+        s = line.strip()
+        if s and not s.startswith("#"):
+            return s[:max_len]
+    return None
+
+
+def _scan_command_files(commands_dir: Path, scope: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not commands_dir.is_dir():
+        return out
+    try:
+        names = sorted(os.listdir(commands_dir), key=lambda n: n.lower())
+    except OSError:
+        return out
+    for name in names:
+        if not name.endswith(".md") or name.startswith("."):
+            continue
+        path = commands_dir / name
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        out.append(
+            {
+                "name": name[: -len(".md")],
+                "description": _read_frontmatter_description(text),
+                "source": "user",
+                "scope": scope,
+                "path": str(path.as_posix()),
+                "kind": "command",
+            }
+        )
+    return out
+
+
+def _scan_skill_dirs(skills_dir: Path, scope: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not skills_dir.is_dir():
+        return out
+    try:
+        names = sorted(os.listdir(skills_dir), key=lambda n: n.lower())
+    except OSError:
+        return out
+    for name in names:
+        if name.startswith("."):
+            continue
+        sub = skills_dir / name
+        if not sub.is_dir():
+            continue
+        skill_file = None
+        for candidate in ("SKILL.md", "skill.md"):
+            p = sub / candidate
+            if p.is_file():
+                skill_file = p
+                break
+        if skill_file is None:
+            continue
+        try:
+            text = skill_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        out.append(
+            {
+                "name": name,
+                "description": _read_frontmatter_description(text),
+                "source": "skill",
+                "scope": scope,
+                "path": str(skill_file.as_posix()),
+                "kind": "skill",
+            }
+        )
+    return out
+
+
+def list_claude_skills(root: Path) -> dict[str, Any]:
+    """
+    List Claude Code project skills/commands under workspace `.claude/`.
+
+    Only project scope is returned (workspace-relative). Server-global
+    `~/.claude` is intentionally not exposed here: AWB multi-tenant operators
+    share host users; project skills are the portable remote surface.
+    """
+    root = root.resolve()
+    claude = root / ".claude"
+    skills = _scan_skill_dirs(claude / "skills", "project")
+    commands = _scan_command_files(claude / "commands", "project")
+    # project skills win name collisions over commands
+    merged: dict[str, dict[str, Any]] = {}
+    for item in commands + skills:
+        merged[item["name"]] = item
+    items = sorted(merged.values(), key=lambda x: str(x["name"]).lower())
+    return {"skills": items, "commands": [c for c in items if c.get("kind") == "command"]}
     return {"path": rel or "", "entries": entries}
 
 
