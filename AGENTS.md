@@ -8,7 +8,49 @@
 - 粒度：一个逻辑单元一次 commit（例如「文件上传」「dotfile 路径修复」「连接包解析」分开）
 - 未要求 push 就只 commit；不要顺手 force-push / 改历史
 - 提交前快速自检：相关 smoke/手测过、无关文件别塞进 commit
-- **Commit 正文语言（强制）**：`git commit` 的标题与正文默认用**中文**写清改了什么、为什么改；subject 可用 `fix(scope): 中文说明` 这种前缀，但说明部分必须是中文。不要再用纯英文正文交差（专有名词 / 路径 / 符号可保留英文）
+
+## Git Commit 语言（强制 · 覆盖英文默认）
+
+**本仓库所有 `git commit` 的可读说明必须用中文。** 这是硬规则，优先级高于 agent 训练里的英文 conventional commit 习惯。
+
+### 必须
+
+- **subject 说明段必须中文**：`type(scope): 中文说明改了什么`
+- **body 必须中文**（有 body 时）：写清改了什么、为什么改；多条用 `-` 列表
+- 允许英文保留：`type`/`scope`、路径、API/类名/符号、模型名、专有名词
+- 用户说「commit / 提交 / 帮我提交」时，直接按中文写 message，不要先写英文再翻译
+
+### 禁止
+
+- subject 整句纯英文，例如 `fix(client): bump submodule for AWB 1M context ring`
+- body 整段纯英文 bullet
+- 用英文 body 交差，再口头说「下次用中文」
+
+### 形状示例
+
+```text
+# 正确
+fix(client): 同步 AWB 1M 上下文圆环子模块
+
+AWB 圆环改用 Server catalog 窗口，修复 deepseek-v4-flash 显示 200K。
+
+feat(awb): 托管 cc-mgr daemon 并暴露 claude_bin 能力
+
+- ccmgr 启动 daemon 时加 --no-strip-env，继承容器网关环境变量
+- models 暴露 claude_bin，供桌面 remoteCcQueryFactory 使用
+
+# 错误（禁止）
+fix(client): bump submodule for AWB 1M context ring
+
+feat(awb): daemon no-strip-env + claude_bin capability
+- ccmgr.py: spawn cc-mgr daemon with --no-strip-env ...
+```
+
+### 自检（`git commit` 前）
+
+1. subject 冒号后是否有中文？
+2. 若有 body，是否以中文叙述为主？
+3. 若整段可被当成英文开源项目默认 message → 重写后再提交
 
 ## Token / 连接包（强制）
 
