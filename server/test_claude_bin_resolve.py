@@ -17,12 +17,12 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.events import EventBus  # noqa: E402
 from awb_server.runtime_claude import TurnRuntime  # noqa: E402
-from awb_server.store import Store  # noqa: E402
+from awb_server.test_mysql_util import store_for_test  # noqa: E402
 
 
 def _runtime() -> TurnRuntime:
     tmp = Path(tempfile.mkdtemp(prefix="awb-bin-"))
-    store = Store(tmp / "t.sqlite3", tmp / "ops")
+    store = store_for_test(tmp / "ops")
     return TurnRuntime(store, EventBus(), engine_mode="claude")
 
 

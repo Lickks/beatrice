@@ -47,7 +47,7 @@ Claude Code（服务器进程）。
 _Avoid_: 默认 Codex, 在客户端重写 Agent 大脑
 
 **Control Plane**:  
-`awbctl`：建 Operator、发/吊销 Token、预建 Personal Root、导出 client-profile。
+`awbctl` + **Admin Web**（`/admin/`）：建 Operator、发/吊销 Token、连接包/领取码、代建 Workspace、审计；元数据在 **MySQL**，文件树在 Personal Root。
 
 **Remote Transport**:  
 HTTPS/WSS 上的 RPC、fs、事件流。  

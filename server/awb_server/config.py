@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from .store import MysqlConfig
 
 try:
     import tomllib  # py311+
@@ -16,7 +18,13 @@ class Settings:
     port: int = 8788
     data_dir: Path = Path("./data")
     admin_token: str = "admin-dev-token-change-me"
-    db_path: Path | None = None
+    # MySQL
+    mysql_host: str = "127.0.0.1"
+    mysql_port: int = 3306
+    mysql_user: str = "awb"
+    mysql_password: str = "awbpass"
+    mysql_database: str = "awb"
+    mysql_dsn: str | None = None
     # Phase 5 hardening
     rate_limit_enabled: bool = True
     rate_limit_max: int = 120
@@ -27,10 +35,8 @@ class Settings:
     cc_mgr_bundle: Path | None = None
     cc_mgr_node: str = "node"
     cc_mgr_enabled: bool = True
-
-    @property
-    def sqlite_path(self) -> Path:
-        return self.db_path or (self.data_dir / "awb.sqlite3")
+    # public URL for connection packs / claim links (optional)
+    public_base_url: str | None = None
 
     @property
     def operators_root(self) -> Path:
@@ -38,6 +44,7 @@ class Settings:
 
     @property
     def audit_path(self) -> Path:
+        # legacy JSONL path kept for migration scripts only
         return self.data_dir / "audit.jsonl"
 
     @property
@@ -47,6 +54,16 @@ class Settings:
     @property
     def cc_mgr_log_dir(self) -> Path:
         return self.data_dir / "ccmgr-logs"
+
+    def mysql_config(self) -> MysqlConfig:
+        return MysqlConfig.from_parts(
+            host=self.mysql_host,
+            port=self.mysql_port,
+            user=self.mysql_user,
+            password=self.mysql_password,
+            database=self.mysql_database,
+            dsn=self.mysql_dsn,
+        )
 
 
 def load_settings(
@@ -122,9 +139,28 @@ def load_settings(
             or Settings.orphan_reap_interval_sec
         ),
     )
-    db = os.environ.get("AWB_DB") or cfg.get("db_path")
-    if db:
-        s.db_path = Path(db)
+
+    # MySQL
+    s.mysql_host = str(
+        os.environ.get("AWB_MYSQL_HOST") or cfg.get("mysql_host") or s.mysql_host
+    )
+    s.mysql_port = int(
+        os.environ.get("AWB_MYSQL_PORT") or cfg.get("mysql_port") or s.mysql_port
+    )
+    s.mysql_user = str(
+        os.environ.get("AWB_MYSQL_USER") or cfg.get("mysql_user") or s.mysql_user
+    )
+    s.mysql_password = str(
+        os.environ.get("AWB_MYSQL_PASSWORD")
+        if os.environ.get("AWB_MYSQL_PASSWORD") is not None
+        else cfg.get("mysql_password", s.mysql_password)
+    )
+    s.mysql_database = str(
+        os.environ.get("AWB_MYSQL_DATABASE") or cfg.get("mysql_database") or s.mysql_database
+    )
+    dsn = os.environ.get("AWB_MYSQL_DSN") or cfg.get("mysql_dsn")
+    if dsn:
+        s.mysql_dsn = str(dsn)
 
     def parse_bool_opt(value: object, *, name: str, default: bool) -> bool:
         if value is None:
@@ -152,5 +188,9 @@ def load_settings(
         name="AWB_CC_MGR_ENABLED/cc_mgr_enabled",
         default=s.cc_mgr_enabled,
     )
+    pub = os.environ.get("AWB_PUBLIC_BASE_URL") or cfg.get("public_base_url")
+    if pub:
+        s.public_base_url = str(pub).rstrip("/")
+
     s.data_dir = s.data_dir.expanduser().resolve()
     return s

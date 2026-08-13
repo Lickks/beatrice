@@ -65,17 +65,19 @@ python control/awbctl.py --data-dir ./data token revoke --token-id tok_...
 
 ## Logs / data
 
-- SQLite: `$data_dir/awb.sqlite3`
+- **MySQL**：账号 / token / workspace 元数据 / session / turn / claims / audit_events  
+  （`AWB_MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` 或 `AWB_MYSQL_DSN`）
 - Files: `$data_dir/operators/<name>/workspaces/<ws>/`
-- Audit JSONL: `$data_dir/audit.jsonl`
+- Audit：主存 MySQL `audit_events`；仍可选镜像 `$data_dir/audit.jsonl`
+- Admin Web：`http://host:8788/admin/`（见 [`runbook-admin-web.md`](runbook-admin-web.md)）
 
 ## Hardening (Phase 5)
 
 | 能力 | 说明 |
 |---|---|
 | 限流 | 默认开启，每 operator 120 req / 60s；超限 HTTP 429 `rate_limited`。设置 `AWB_RATE_LIMIT_ENABLED=false`（或 TOML `rate_limit_enabled = false`）可关闭限流，认证与 token 吊销仍生效 |
-| 审计 | 每次 RPC / 限流 / orphan reap 追加 `audit.jsonl` |
-| 即时吊销 | `awbctl token revoke` 后 denylist + DB；下一请求 401 |
+| 审计 | RPC / 限流 / orphan reap / 管理动作写入 MySQL `audit_events`（并镜像 JSONL） |
+| 即时吊销 | `awbctl token revoke` / Admin Web 吊销后 denylist + DB；下一请求 401 |
 | 孤儿进程 | 后台按 `orphan_max_age_sec` 杀未结束 Claude CLI；admin：`GET /admin/processes`、`POST /admin/reap` |
 
 ```bash

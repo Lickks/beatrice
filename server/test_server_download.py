@@ -8,8 +8,9 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from awb_server.config import Settings, load_settings
+from awb_server.config import load_settings
 from awb_server.main import create_app
+from awb_server.test_mysql_util import settings_for_test
 
 
 class SettingsBoolTests(unittest.TestCase):
@@ -40,12 +41,7 @@ class SettingsBoolTests(unittest.TestCase):
 class DownloadTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory(prefix="awb-download-test-")
-        settings = Settings(
-            data_dir=Path(self.tempdir.name),
-            admin_token="admin-test",
-            rate_limit_enabled=False,
-            rate_limit_max=1,
-        )
+        settings = settings_for_test(Path(self.tempdir.name), admin_token="admin-test")
         self.app = create_app(settings)
         self.store = self.app.state.store
         self.store.create_operator("alice", "Alice")

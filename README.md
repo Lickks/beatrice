@@ -7,7 +7,7 @@
 | 桌面客户端 | [Cindy](https://github.com/makecindy/cindy) fork |
 | 远程 | **应用协议**（HTTP/WS + Access Token），对齐历史 agentim，**不是 SSH 主路径** |
 | 引擎 | 服务器上的 Claude Code |
-| 供给 | `awbctl`：Operator / Token / Personal Root |
+| 供给 | Admin Web `/admin/` + `awbctl`：Operator / Token / 连接包；元数据 **MySQL** |
 
 ## 文档
 
@@ -36,9 +36,12 @@ deploy/
 - Phase 5：限流 / 审计 / 即时吊销 / 孤儿进程回收 — **smoke 完成**；OS ACL、`/term`、上游 rebase 后续  
 
 ```bash
+# MySQL 8 需可用（默认 127.0.0.1 / awb / awbpass / awb）
+export AWB_MYSQL_HOST=127.0.0.1 AWB_MYSQL_USER=awb AWB_MYSQL_PASSWORD=awbpass AWB_MYSQL_DATABASE=awb
 pip install -r server/requirements.txt
 python server/smoke_fs.py                      # SMOKE_FS_OK
 python server/smoke_turn.py                    # SMOKE_TURN_OK
+python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
 node scripts/smoke_awb_profile_http.mjs        # SMOKE_AWB_PROFILE_OK
 node scripts/smoke_awb_bridge_logic.mjs        # SMOKE_AWB_BRIDGE_OK
 node scripts/smoke_awb_chat_fs_contract.mjs    # SMOKE_AWB_CHAT_FS_OK
@@ -48,6 +51,7 @@ node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 python scripts/smoke_awb_hardening.py          # SMOKE_AWB_HARDENING_OK
 python control/awbctl.py --data-dir ./data operator create alice
 cd server && python -m awb_server --data-dir ../data --port 8788
+# Admin: http://127.0.0.1:8788/admin/
 ```
 
 产品模式默认 **ON**（`AWB_PRODUCT_MODE=0` 关闭）。  

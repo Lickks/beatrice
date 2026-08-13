@@ -16,7 +16,6 @@ Prints SMOKE_AWB_DUAL_OK
 from __future__ import annotations
 
 import shutil
-import sqlite3
 import sys
 import tempfile
 import time
@@ -26,9 +25,9 @@ _SERVER = Path(__file__).resolve().parents[1] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.config import Settings
 from awb_server.main import create_app
 from awb_server.store import Store
+from awb_server.test_mysql_util import settings_for_test
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -64,12 +63,7 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-dual-"))
     try:
-        settings = Settings(
-            host="127.0.0.1",
-            port=0,
-            data_dir=tmp,
-            admin_token="admin-dual-token",
-        )
+        settings = settings_for_test(tmp, admin_token="admin-dual-token")
         app = create_app(settings)
         store: Store = app.state.store
         store.create_operator("alice", "Alice")
@@ -154,15 +148,9 @@ def main() -> int:
             appr_id = None
             deadline = time.time() + 5
             while time.time() < deadline and not appr_id:
-                conn = sqlite3.connect(settings.sqlite_path)
-                conn.row_factory = sqlite3.Row
-                row = conn.execute(
-                    "SELECT id FROM approvals WHERE turn_id = ? AND status = 'pending'",
-                    (turn_id,),
-                ).fetchone()
-                conn.close()
-                if row:
-                    appr_id = row["id"]
+                rows = store.list_pending_approvals_for_turn(turn_id)
+                if rows:
+                    appr_id = rows[0]["id"]
                     break
                 time.sleep(0.05)
             assert appr_id, "approval not created"

@@ -28,7 +28,23 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `fs_mkdir` | operator | `workspace`, `path` | `{ path, created }` |
 | `fs_rename` | operator | `workspace`, `from_path`, `to_path` | `{ path, type, size, mtime, renamed }` |
 | `fs_delete` | operator | `workspace`, `path` | `{ path, deleted }` |
-| `admin_operator_list` | admin | — | `{ operators: [...] }` |
+| `admin_stats` | admin | — | dashboard counters |
+| `admin_operator_list` | admin | — | `{ operators: [...] }`（含 token/workspace/session 计数） |
+| `admin_operator_create` | admin | `name`, `display_name?`, `create_default_workspace?` | operator + optional default workspace |
+| `admin_operator_get` | admin | `name` \| `id` | 详情（tokens/workspaces/sessions） |
+| `admin_operator_update` | admin | `name`, `display_name` | 更新显示名 |
+| `admin_operator_set_active` | admin | `name`, `active` | 启用/停用 |
+| `admin_token_list` | admin | `operator?` | token 元数据（无明文） |
+| `admin_token_issue` | admin | `operator`, `label?`, `server_url?`, `with_claim?`, `claim_ttl_hours?` | plaintext **一次** + `client_profile` + optional `claim` |
+| `admin_token_revoke` | admin | `token_id` | `{ revoked: true }` |
+| `admin_token_revoke_all` | admin | `operator` | `{ revoked: n }` |
+| `admin_workspace_list` | admin | `operator?` | 跨人 workspace |
+| `admin_workspace_create` | admin | `operator`, `name` | 代建 workspace |
+| `admin_session_list` | admin | `operator?` | 跨人 session |
+| `admin_claim_list` | admin | `operator?` | 领取码元数据 |
+| `admin_claim_revoke` | admin | `claim_id` | 作废未领取码 |
+| `admin_audit_list` | admin | `limit?`, `offset?`, `action?`, `actor?` | 审计事件 |
+| `admin_tmux_list` | admin | — | tmux AWB sessions |
 | `session_list` | operator | — | `{ sessions: [...] }` |
 | `session_create` | operator | `workspace`, `title?`, `engine?` | session object |
 | `session_get` | operator | `session_id` | session object |
@@ -59,3 +75,8 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `GET /whoami` | same as RPC whoami |
 | `POST /fs/upload` | multipart: `workspace`, `path`, `file` → write binary into workspace (max 100MiB) |
 | `GET /fs/download` | authenticated query: `workspace`, `path` → streamed binary file with `Content-Length` and attachment filename |
+| `GET /admin/` | Admin SPA（React 构建产物） |
+| `GET /admin/processes` | admin：进程列表 |
+| `POST /admin/reap` | admin：强制回收登记进程 |
+| `GET /claim/{code}` | 公开领取页（HTML） |
+| `POST /claim/{code}/redeem` | 一次性 redeem → `{ client_profile }` |

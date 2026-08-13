@@ -1,4 +1,5 @@
 fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 python-multipart>=0.0.9
+PyMySQL>=1.1.0
 tomli>=2.0.1; python_version < "3.11"

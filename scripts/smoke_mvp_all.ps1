@@ -18,5 +18,6 @@ Run-Step "approval contract" "node scripts/smoke_awb_approval_contract.mjs"
 Run-Step "alice/bob dual" "python scripts/smoke_awb_alice_bob.py"
 Run-Step "product mode C1/C2/C7" "node scripts/smoke_awb_product_mode.mjs"
 Run-Step "phase5 hardening" "python scripts/smoke_awb_hardening.py"
+Run-Step "admin api" "python scripts/smoke_admin_api.py"
 
 Write-Host "SMOKE_MVP_ALL_OK"

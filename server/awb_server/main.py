@@ -8,7 +8,8 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import fs as fsmod
@@ -34,13 +35,20 @@ class RpcBody(BaseModel):
 
 def create_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    store = Store(settings.sqlite_path, settings.operators_root)
+    store = Store(settings.mysql_config(), settings.operators_root)
     bus = EventBus()
     procs = ProcessRegistry()
     runtime = TurnRuntime(store, bus, process_registry=procs)
     ccmgr = CcMgrHost(settings)
-    router = RpcRouter(store, runtime, ccmgr=ccmgr)
-    audit = AuditLog(settings.audit_path)
+    from .admin_service import AdminService
+
+    admin_svc = AdminService(
+        store,
+        public_base_url=settings.public_base_url
+        or f"http://{settings.host}:{settings.port}",
+    )
+    router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
+    audit = AuditLog(settings.audit_path, store=store)
     limiter = RateLimiter(
         max_calls=settings.rate_limit_max,
         window_sec=settings.rate_limit_window_sec,
@@ -54,6 +62,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.bus = bus
     app.state.runtime = runtime
     app.state.audit = audit
+    app.state.admin = admin_svc
     app.state.limiter = limiter
     app.state.procs = procs
     app.state.ccmgr = ccmgr
@@ -374,6 +383,133 @@ def create_app(settings: Settings) -> FastAPI:
         # max_age_sec=0 reaps everything alive; use carefully
         audit.write("admin_reap", actor="admin", detail={"count": len(reaped), "items": reaped})
         return {"reaped": reaped}
+
+    # --- one-time connection pack claim (public) ---
+    @app.get("/claim/{code}")
+    def claim_get(code: str, format: str | None = Query(default=None)) -> Any:
+        # Preview only: do not redeem on GET unless format=json&redeem=1 handled via POST
+        # GET shows a small HTML page; actual redeem is POST.
+        want_json = (format or "").lower() == "json"
+        if want_json:
+            return JSONResponse(
+                {
+                    "code": code,
+                    "hint": "POST /claim/{code}/redeem to redeem once",
+                }
+            )
+        html = f"""<!doctype html>
+<html><head><meta charset="utf-8"/><title>AWB 连接包领取</title>
+<style>
+body{{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}
+button{{padding:.6rem 1rem;font-size:1rem;cursor:pointer}}
+pre{{background:#111;color:#eee;padding:1rem;overflow:auto;border-radius:8px}}
+.err{{color:#b00020}}
+</style></head>
+<body>
+<h1>连接包领取</h1>
+<p>一次性领取。领取后链接失效。</p>
+<button id="btn">领取连接包</button>
+<pre id="out" hidden></pre>
+<p id="err" class="err"></p>
+<script>
+document.getElementById('btn').onclick = async () => {{
+  const err = document.getElementById('err');
+  const out = document.getElementById('out');
+  err.textContent = '';
+  out.hidden = true;
+  try {{
+    const r = await fetch('/claim/{code}/redeem', {{ method: 'POST' }});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    out.textContent = JSON.stringify(j.client_profile || j, null, 2);
+    out.hidden = false;
+  }} catch (e) {{
+    err.textContent = String(e.message || e);
+  }}
+}};
+</script>
+</body></html>"""
+        return HTMLResponse(html)
+
+    @app.post("/claim/{code}/redeem")
+    def claim_redeem(code: str, request: Request) -> dict[str, Any]:
+        # light IP rate limit via existing limiter key
+        client = request.client.host if request.client else "anon"
+        if settings.rate_limit_enabled and not limiter.allow(f"claim:{client}"):
+            raise HTTPException(
+                status_code=429,
+                detail={"error": "rate limited", "code": "rate_limited"},
+            )
+        payload = store.redeem_claim(code)
+        if not payload:
+            store.audit_write(
+                "admin_claim_redeem",
+                actor=client,
+                detail={"ok": False, "code_prefix": code[:6]},
+                ok=False,
+                code="claim_invalid",
+            )
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "claim invalid, expired, or already redeemed",
+                    "code": "claim_invalid",
+                },
+            )
+        store.audit_write(
+            "admin_claim_redeem",
+            actor=client,
+            detail={"ok": True, "operator": payload.get("operator")},
+        )
+        return {"client_profile": payload, "redeemed": True}
+
+    # --- Admin SPA (must not steal /admin/processes|/admin/reap) ---
+    static_admin = Path(__file__).resolve().parent / "static" / "admin"
+    if static_admin.is_dir():
+        assets = static_admin / "assets"
+        if assets.is_dir():
+            app.mount(
+                "/admin/assets",
+                StaticFiles(directory=str(assets)),
+                name="admin-assets",
+            )
+
+        @app.get("/admin")
+        @app.get("/admin/")
+        def admin_index() -> FileResponse:
+            index = static_admin / "index.html"
+            if not index.is_file():
+                raise HTTPException(status_code=404, detail="admin ui not built")
+            return FileResponse(index)
+
+        @app.get("/admin/{path:path}")
+        def admin_spa(path: str) -> FileResponse:
+            # reserved API paths already registered above
+            if path in ("processes", "reap") or path.startswith("assets/"):
+                raise HTTPException(status_code=404, detail="not found")
+            candidate = (static_admin / path).resolve()
+            try:
+                candidate.relative_to(static_admin.resolve())
+            except ValueError as e:
+                raise HTTPException(status_code=404, detail="not found") from e
+            if candidate.is_file():
+                return FileResponse(candidate)
+            index = static_admin / "index.html"
+            if not index.is_file():
+                raise HTTPException(status_code=404, detail="admin ui not built")
+            return FileResponse(index)
+    else:
+        @app.get("/admin")
+        @app.get("/admin/")
+        def admin_placeholder() -> HTMLResponse:
+            return HTMLResponse(
+                "<!doctype html><meta charset=utf-8><title>AWB Admin</title>"
+                "<body style='font-family:system-ui;padding:2rem'>"
+                "<h1>AWB Admin</h1>"
+                "<p>Admin UI 尚未构建。API 可用：POST /rpc admin_*</p>"
+                "<p>构建：<code>cd admin-ui && npm install && npm run build</code></p>"
+                "</body>"
+            )
 
     async def _sse_for_session(ctx: AuthContext, session_id: str) -> StreamingResponse:
         if ctx.kind != "operator" or ctx.operator is None:

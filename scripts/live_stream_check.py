@@ -21,7 +21,7 @@ sys.path.insert(0,"/opt/awb/server")
 from awb_server.store import Store
 from awb_server.config import Settings
 s=Settings(data_dir=Path("/data"), admin_token="admin-docker-token")
-st=Store(s.sqlite_path, s.data_dir)
+st=Store(s.mysql_config(), s.operators_root)
 if st.get_operator_by_name("alice") is None:
     st.create_operator("alice","Alice")
 _, tok=st.issue_token("alice","live-check")

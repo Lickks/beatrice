@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
-import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlparse
+
+import pymysql
+from pymysql.cursors import DictCursor
+from pymysql.err import IntegrityError, OperationalError
 
 
 def _now() -> str:
@@ -27,6 +32,77 @@ def new_token() -> str:
 def new_id(prefix: str = "") -> str:
     body = uuid.uuid4().hex[:16]
     return f"{prefix}{body}" if prefix else body
+
+
+def new_claim_code() -> str:
+    # short-ish redeem code for /claim/<code>
+    return secrets.token_urlsafe(18)
+
+
+@dataclass
+class MysqlConfig:
+    host: str = "127.0.0.1"
+    port: int = 3306
+    user: str = "awb"
+    password: str = "awbpass"
+    database: str = "awb"
+    charset: str = "utf8mb4"
+
+    @classmethod
+    def from_parts(
+        cls,
+        *,
+        host: str | None = None,
+        port: int | None = None,
+        user: str | None = None,
+        password: str | None = None,
+        database: str | None = None,
+        dsn: str | None = None,
+    ) -> "MysqlConfig":
+        cfg = cls()
+        if dsn:
+            # mysql://user:pass@host:port/db  or mysql+pymysql://...
+            raw = dsn
+            if raw.startswith("mysql+pymysql://"):
+                raw = "mysql://" + raw[len("mysql+pymysql://") :]
+            elif raw.startswith("mysql://"):
+                pass
+            else:
+                raw = "mysql://" + raw
+            u = urlparse(raw)
+            if u.hostname:
+                cfg.host = u.hostname
+            if u.port:
+                cfg.port = int(u.port)
+            if u.username:
+                cfg.user = u.username
+            if u.password is not None:
+                cfg.password = u.password
+            if u.path and u.path.strip("/"):
+                cfg.database = u.path.strip("/").split("/")[0]
+        if host:
+            cfg.host = host
+        if port is not None:
+            cfg.port = int(port)
+        if user:
+            cfg.user = user
+        if password is not None:
+            cfg.password = password
+        if database:
+            cfg.database = database
+        return cfg
+
+    def connect_kwargs(self, *, database: str | None = None) -> dict[str, Any]:
+        return {
+            "host": self.host,
+            "port": self.port,
+            "user": self.user,
+            "password": self.password,
+            "database": self.database if database is None else database,
+            "charset": self.charset,
+            "cursorclass": DictCursor,
+            "autocommit": False,
+        }
 
 
 @dataclass
@@ -56,20 +132,43 @@ class AuthContext:
 
 
 class Store:
-    def __init__(self, db_path: Path, operators_root: Path) -> None:
-        self.db_path = Path(db_path)
+    """MySQL-backed metadata store. File trees live under operators_root."""
+
+    def __init__(self, mysql: MysqlConfig, operators_root: Path) -> None:
+        self.mysql = mysql
         self.operators_root = Path(operators_root)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.operators_root.mkdir(parents=True, exist_ok=True)
         # Instant revoke denylist (hash → rejected without relying on stale reads)
         self._denied_hashes: set[str] = set()
+        self._ensure_database()
         self._init_schema()
 
+    def _ensure_database(self) -> None:
+        """Create database if missing (connect without default schema)."""
+        kwargs = self.mysql.connect_kwargs(database="")
+        # empty database name: connect to server only
+        kwargs.pop("database", None)
+        for attempt in range(30):
+            try:
+                conn = pymysql.connect(**kwargs)
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            f"CREATE DATABASE IF NOT EXISTS `{self.mysql.database}` "
+                            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                        )
+                    conn.commit()
+                finally:
+                    conn.close()
+                return
+            except OperationalError:
+                if attempt >= 29:
+                    raise
+                time.sleep(1.0)
+
     @contextmanager
-    def _conn(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+    def _conn(self) -> Iterator[pymysql.Connection]:
+        conn = pymysql.connect(**self.mysql.connect_kwargs())
         try:
             yield conn
             conn.commit()
@@ -80,78 +179,132 @@ class Store:
             conn.close()
 
     def _init_schema(self) -> None:
+        ddl = [
+            """
+            CREATE TABLE IF NOT EXISTS operators (
+                id VARCHAR(64) PRIMARY KEY,
+                name VARCHAR(128) NOT NULL,
+                display_name VARCHAR(256) NOT NULL,
+                personal_root TEXT NOT NULL,
+                created_at VARCHAR(32) NOT NULL,
+                active TINYINT(1) NOT NULL DEFAULT 1,
+                UNIQUE KEY uq_operators_name (name)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS tokens (
+                id VARCHAR(64) PRIMARY KEY,
+                operator_id VARCHAR(64) NOT NULL,
+                token_hash VARCHAR(64) NOT NULL,
+                label VARCHAR(256) NULL,
+                created_at VARCHAR(32) NOT NULL,
+                revoked_at VARCHAR(32) NULL,
+                last_used_at VARCHAR(32) NULL,
+                UNIQUE KEY uq_tokens_hash (token_hash),
+                KEY idx_tokens_hash (token_hash),
+                KEY idx_tokens_op (operator_id),
+                CONSTRAINT fk_tokens_op FOREIGN KEY (operator_id) REFERENCES operators(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS workspaces (
+                id VARCHAR(64) PRIMARY KEY,
+                operator_id VARCHAR(64) NOT NULL,
+                name VARCHAR(128) NOT NULL,
+                path TEXT NOT NULL,
+                created_at VARCHAR(32) NOT NULL,
+                UNIQUE KEY uq_ws_op_name (operator_id, name),
+                KEY idx_ws_op (operator_id),
+                CONSTRAINT fk_ws_op FOREIGN KEY (operator_id) REFERENCES operators(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                id VARCHAR(64) PRIMARY KEY,
+                operator_id VARCHAR(64) NOT NULL,
+                workspace_id VARCHAR(64) NOT NULL,
+                title VARCHAR(512) NOT NULL DEFAULT '',
+                engine VARCHAR(64) NOT NULL DEFAULT 'claude',
+                resume_id VARCHAR(256) NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'idle',
+                created_at VARCHAR(32) NOT NULL,
+                updated_at VARCHAR(32) NOT NULL,
+                KEY idx_sess_op (operator_id),
+                KEY idx_sess_ws (workspace_id),
+                CONSTRAINT fk_sess_op FOREIGN KEY (operator_id) REFERENCES operators(id),
+                CONSTRAINT fk_sess_ws FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS turns (
+                id VARCHAR(64) PRIMARY KEY,
+                session_id VARCHAR(64) NOT NULL,
+                operator_id VARCHAR(64) NOT NULL,
+                status VARCHAR(32) NOT NULL,
+                input_text MEDIUMTEXT NOT NULL,
+                output_text MEDIUMTEXT NOT NULL,
+                error TEXT NULL,
+                created_at VARCHAR(32) NOT NULL,
+                finished_at VARCHAR(32) NULL,
+                KEY idx_turn_sess (session_id),
+                KEY idx_turn_op (operator_id),
+                CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
+                CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS approvals (
+                id VARCHAR(64) PRIMARY KEY,
+                turn_id VARCHAR(64) NOT NULL,
+                session_id VARCHAR(64) NOT NULL,
+                tool_name VARCHAR(256) NOT NULL,
+                detail TEXT NOT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'pending',
+                created_at VARCHAR(32) NOT NULL,
+                resolved_at VARCHAR(32) NULL,
+                KEY idx_appr_turn (turn_id),
+                KEY idx_appr_sess (session_id),
+                CONSTRAINT fk_appr_turn FOREIGN KEY (turn_id) REFERENCES turns(id),
+                CONSTRAINT fk_appr_sess FOREIGN KEY (session_id) REFERENCES sessions(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS claims (
+                id VARCHAR(64) PRIMARY KEY,
+                code_hash VARCHAR(64) NOT NULL,
+                operator_id VARCHAR(64) NOT NULL,
+                token_id VARCHAR(64) NULL,
+                label VARCHAR(256) NULL,
+                payload_json MEDIUMTEXT NULL,
+                expires_at VARCHAR(32) NOT NULL,
+                redeemed_at VARCHAR(32) NULL,
+                revoked_at VARCHAR(32) NULL,
+                created_at VARCHAR(32) NOT NULL,
+                UNIQUE KEY uq_claims_code (code_hash),
+                KEY idx_claims_op (operator_id),
+                CONSTRAINT fk_claims_op FOREIGN KEY (operator_id) REFERENCES operators(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS audit_events (
+                id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                ts VARCHAR(32) NOT NULL,
+                action VARCHAR(128) NOT NULL,
+                actor VARCHAR(128) NULL,
+                method VARCHAR(128) NULL,
+                ok TINYINT(1) NOT NULL DEFAULT 1,
+                code VARCHAR(64) NULL,
+                detail_json MEDIUMTEXT NULL,
+                KEY idx_audit_ts (ts),
+                KEY idx_audit_action (action),
+                KEY idx_audit_actor (actor)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+        ]
         with self._conn() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS operators (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE,
-                    display_name TEXT NOT NULL,
-                    personal_root TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 1
-                );
-
-                CREATE TABLE IF NOT EXISTS tokens (
-                    id TEXT PRIMARY KEY,
-                    operator_id TEXT NOT NULL REFERENCES operators(id),
-                    token_hash TEXT NOT NULL UNIQUE,
-                    label TEXT,
-                    created_at TEXT NOT NULL,
-                    revoked_at TEXT,
-                    last_used_at TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS workspaces (
-                    id TEXT PRIMARY KEY,
-                    operator_id TEXT NOT NULL REFERENCES operators(id),
-                    name TEXT NOT NULL,
-                    path TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    UNIQUE(operator_id, name)
-                );
-
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    operator_id TEXT NOT NULL REFERENCES operators(id),
-                    workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-                    title TEXT NOT NULL DEFAULT '',
-                    engine TEXT NOT NULL DEFAULT 'claude',
-                    resume_id TEXT,
-                    status TEXT NOT NULL DEFAULT 'idle',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS turns (
-                    id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL REFERENCES sessions(id),
-                    operator_id TEXT NOT NULL REFERENCES operators(id),
-                    status TEXT NOT NULL,
-                    input_text TEXT NOT NULL,
-                    output_text TEXT NOT NULL DEFAULT '',
-                    error TEXT,
-                    created_at TEXT NOT NULL,
-                    finished_at TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS approvals (
-                    id TEXT PRIMARY KEY,
-                    turn_id TEXT NOT NULL REFERENCES turns(id),
-                    session_id TEXT NOT NULL REFERENCES sessions(id),
-                    tool_name TEXT NOT NULL,
-                    detail TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    created_at TEXT NOT NULL,
-                    resolved_at TEXT
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_tokens_hash ON tokens(token_hash);
-                CREATE INDEX IF NOT EXISTS idx_ws_op ON workspaces(operator_id);
-                CREATE INDEX IF NOT EXISTS idx_sess_op ON sessions(operator_id);
-                CREATE INDEX IF NOT EXISTS idx_turn_sess ON turns(session_id);
-                """
-            )
+            with conn.cursor() as cur:
+                for stmt in ddl:
+                    cur.execute(stmt)
 
     # --- operators ---
 
@@ -166,39 +319,72 @@ class Store:
         dn = (display_name or name).strip() or name
         created = _now()
         with self._conn() as conn:
-            try:
-                conn.execute(
-                    "INSERT INTO operators(id, name, display_name, personal_root, created_at, active) "
-                    "VALUES(?,?,?,?,?,1)",
-                    (op_id, name, dn, str(root), created),
-                )
-            except sqlite3.IntegrityError as e:
-                raise ValueError(f"operator already exists: {name}") from e
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(
+                        "INSERT INTO operators(id, name, display_name, personal_root, created_at, active) "
+                        "VALUES(%s,%s,%s,%s,%s,1)",
+                        (op_id, name, dn, str(root), created),
+                    )
+                except IntegrityError as e:
+                    raise ValueError(f"operator already exists: {name}") from e
         return Operator(op_id, name, dn, str(root), created, True)
 
     def get_operator_by_name(self, name: str) -> Operator | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM operators WHERE name = ?", (name,)
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM operators WHERE name = %s", (name,))
+                row = cur.fetchone()
         return self._row_operator(row) if row else None
 
     def get_operator(self, op_id: str) -> Operator | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM operators WHERE id = ?", (op_id,)
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM operators WHERE id = %s", (op_id,))
+                row = cur.fetchone()
         return self._row_operator(row) if row else None
 
     def list_operators(self) -> list[Operator]:
         with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM operators ORDER BY name"
-            ).fetchall()
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM operators ORDER BY name")
+                rows = cur.fetchall()
         return [self._row_operator(r) for r in rows]
 
+    def update_operator(
+        self,
+        name_or_id: str,
+        *,
+        display_name: str | None = None,
+    ) -> Operator | None:
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        if display_name is None:
+            return op
+        dn = display_name.strip() or op.display_name
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET display_name = %s WHERE id = %s",
+                    (dn, op.id),
+                )
+        return self.get_operator(op.id)
+
+    def set_operator_active(self, name_or_id: str, active: bool) -> Operator | None:
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET active = %s WHERE id = %s",
+                    (1 if active else 0, op.id),
+                )
+        return self.get_operator(op.id)
+
     @staticmethod
-    def _row_operator(row: sqlite3.Row) -> Operator:
+    def _row_operator(row: dict[str, Any]) -> Operator:
         return Operator(
             id=row["id"],
             name=row["name"],
@@ -225,28 +411,29 @@ class Store:
         plain = new_token()
         tid = new_id("tok_")
         with self._conn() as conn:
-            conn.execute(
-                "INSERT INTO tokens(id, operator_id, token_hash, label, created_at) "
-                "VALUES(?,?,?,?,?)",
-                (tid, op.id, hash_token(plain), label or "", _now()),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO tokens(id, operator_id, token_hash, label, created_at) "
+                    "VALUES(%s,%s,%s,%s,%s)",
+                    (tid, op.id, hash_token(plain), label or "", _now()),
+                )
         return tid, plain
 
     def revoke_token(self, token_id: str) -> bool:
-        # Load hash first so we can mark denylist for immediate rejection
-        # even if a concurrent request already resolved the row.
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT token_hash FROM tokens WHERE id = ? AND revoked_at IS NULL",
-                (token_id,),
-            ).fetchone()
-            if not row:
-                return False
-            cur = conn.execute(
-                "UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
-                (_now(), token_id),
-            )
-            ok = cur.rowcount > 0
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT token_hash FROM tokens WHERE id = %s AND revoked_at IS NULL",
+                    (token_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return False
+                cur.execute(
+                    "UPDATE tokens SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
+                    (_now(), token_id),
+                )
+                ok = cur.rowcount > 0
         if ok:
             self._deny_token_hash(row["token_hash"])
         return ok
@@ -254,14 +441,36 @@ class Store:
     def revoke_token_by_hash(self, plain: str) -> bool:
         h = hash_token(plain)
         with self._conn() as conn:
-            cur = conn.execute(
-                "UPDATE tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
-                (_now(), h),
-            )
-            ok = cur.rowcount > 0
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE tokens SET revoked_at = %s WHERE token_hash = %s AND revoked_at IS NULL",
+                    (_now(), h),
+                )
+                ok = cur.rowcount > 0
         if ok:
             self._deny_token_hash(h)
         return ok
+
+    def revoke_all_tokens(self, operator_name: str) -> int:
+        op = self.get_operator_by_name(operator_name)
+        if not op:
+            return 0
+        now = _now()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT token_hash FROM tokens WHERE operator_id = %s AND revoked_at IS NULL",
+                    (op.id,),
+                )
+                rows = cur.fetchall()
+                cur.execute(
+                    "UPDATE tokens SET revoked_at = %s WHERE operator_id = %s AND revoked_at IS NULL",
+                    (now, op.id),
+                )
+                n = cur.rowcount
+        for r in rows:
+            self._deny_token_hash(r["token_hash"])
+        return int(n or 0)
 
     def _deny_token_hash(self, token_hash: str) -> None:
         self._denied_hashes.add(token_hash)
@@ -276,11 +485,13 @@ class Store:
         )
         args: tuple = ()
         if operator_name:
-            q += " WHERE o.name = ?"
+            q += " WHERE o.name = %s"
             args = (operator_name,)
         q += " ORDER BY t.created_at DESC"
         with self._conn() as conn:
-            rows = conn.execute(q, args).fetchall()
+            with conn.cursor() as cur:
+                cur.execute(q, args)
+                rows = cur.fetchall()
         return [dict(r) for r in rows]
 
     def resolve_access_token(self, plain: str) -> AuthContext | None:
@@ -288,23 +499,26 @@ class Store:
         if h in self._denied_hashes:
             return None
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT t.id AS token_id, t.revoked_at, o.* "
-                "FROM tokens t JOIN operators o ON o.id = t.operator_id "
-                "WHERE t.token_hash = ?",
-                (h,),
-            ).fetchone()
-            if not row:
-                return None
-            if row["revoked_at"]:
-                self._denied_hashes.add(h)
-                return None
-            if not row["active"]:
-                return None
-            conn.execute(
-                "UPDATE tokens SET last_used_at = ? WHERE id = ?",
-                (_now(), row["token_id"]),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT t.id AS token_id, t.revoked_at, o.id, o.name, o.display_name, "
+                    "o.personal_root, o.created_at, o.active "
+                    "FROM tokens t JOIN operators o ON o.id = t.operator_id "
+                    "WHERE t.token_hash = %s",
+                    (h,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                if row["revoked_at"]:
+                    self._denied_hashes.add(h)
+                    return None
+                if not row["active"]:
+                    return None
+                cur.execute(
+                    "UPDATE tokens SET last_used_at = %s WHERE id = %s",
+                    (_now(), row["token_id"]),
+                )
         op = Operator(
             id=row["id"],
             name=row["name"],
@@ -323,7 +537,6 @@ class Store:
             raise ValueError("invalid workspace name")
         root = self.ensure_personal_root(operator)
         ws_path = (root / "workspaces" / name).resolve()
-        # must stay under personal root
         try:
             ws_path.relative_to(root)
         except ValueError as e:
@@ -332,33 +545,54 @@ class Store:
         ws_id = new_id("ws_")
         created = _now()
         with self._conn() as conn:
-            try:
-                conn.execute(
-                    "INSERT INTO workspaces(id, operator_id, name, path, created_at) "
-                    "VALUES(?,?,?,?,?)",
-                    (ws_id, operator.id, name, str(ws_path), created),
-                )
-            except sqlite3.IntegrityError as e:
-                raise ValueError(f"workspace already exists: {name}") from e
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(
+                        "INSERT INTO workspaces(id, operator_id, name, path, created_at) "
+                        "VALUES(%s,%s,%s,%s,%s)",
+                        (ws_id, operator.id, name, str(ws_path), created),
+                    )
+                except IntegrityError as e:
+                    raise ValueError(f"workspace already exists: {name}") from e
         return Workspace(ws_id, operator.id, name, str(ws_path), created)
 
     def list_workspaces(self, operator: Operator) -> list[Workspace]:
         with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM workspaces WHERE operator_id = ? ORDER BY name",
-                (operator.id,),
-            ).fetchall()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM workspaces WHERE operator_id = %s ORDER BY name",
+                    (operator.id,),
+                )
+                rows = cur.fetchall()
         return [
             Workspace(r["id"], r["operator_id"], r["name"], r["path"], r["created_at"])
             for r in rows
         ]
 
+    def list_workspaces_all(self, operator_name: str | None = None) -> list[dict[str, Any]]:
+        q = (
+            "SELECT w.*, o.name AS operator FROM workspaces w "
+            "JOIN operators o ON o.id = w.operator_id"
+        )
+        args: tuple = ()
+        if operator_name:
+            q += " WHERE o.name = %s"
+            args = (operator_name,)
+        q += " ORDER BY o.name, w.name"
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, args)
+                rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
     def get_workspace(self, operator: Operator, name_or_id: str) -> Workspace | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM workspaces WHERE operator_id = ? AND (name = ? OR id = ?)",
-                (operator.id, name_or_id, name_or_id),
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM workspaces WHERE operator_id = %s AND (name = %s OR id = %s)",
+                    (operator.id, name_or_id, name_or_id),
+                )
+                row = cur.fetchone()
         if not row:
             return None
         return Workspace(
@@ -367,9 +601,9 @@ class Store:
 
     def get_workspace_by_id(self, workspace_id: str) -> Workspace | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM workspaces WHERE id = ?", (workspace_id,)
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM workspaces WHERE id = %s", (workspace_id,))
+                row = cur.fetchone()
         if not row:
             return None
         return Workspace(
@@ -390,31 +624,54 @@ class Store:
         sid = new_id("sess_")
         now = _now()
         with self._conn() as conn:
-            conn.execute(
-                "INSERT INTO sessions(id, operator_id, workspace_id, title, engine, "
-                "resume_id, status, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (sid, operator.id, workspace.id, title or "", engine, None, "idle", now, now),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO sessions(id, operator_id, workspace_id, title, engine, "
+                    "resume_id, status, created_at, updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (sid, operator.id, workspace.id, title or "", engine, None, "idle", now, now),
+                )
         return self.get_session(operator, sid)  # type: ignore[return-value]
 
     def list_sessions(self, operator: Operator) -> list[dict[str, Any]]:
         with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path "
-                "FROM sessions s JOIN workspaces w ON w.id = s.workspace_id "
-                "WHERE s.operator_id = ? ORDER BY s.updated_at DESC",
-                (operator.id,),
-            ).fetchall()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path "
+                    "FROM sessions s JOIN workspaces w ON w.id = s.workspace_id "
+                    "WHERE s.operator_id = %s ORDER BY s.updated_at DESC",
+                    (operator.id,),
+                )
+                rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+    def list_sessions_all(self, operator_name: str | None = None) -> list[dict[str, Any]]:
+        q = (
+            "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path, o.name AS operator "
+            "FROM sessions s "
+            "JOIN workspaces w ON w.id = s.workspace_id "
+            "JOIN operators o ON o.id = s.operator_id"
+        )
+        args: tuple = ()
+        if operator_name:
+            q += " WHERE o.name = %s"
+            args = (operator_name,)
+        q += " ORDER BY s.updated_at DESC"
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, args)
+                rows = cur.fetchall()
         return [dict(r) for r in rows]
 
     def get_session(self, operator: Operator, session_id: str) -> dict[str, Any] | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path "
-                "FROM sessions s JOIN workspaces w ON w.id = s.workspace_id "
-                "WHERE s.operator_id = ? AND s.id = ?",
-                (operator.id, session_id),
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path "
+                    "FROM sessions s JOIN workspaces w ON w.id = s.workspace_id "
+                    "WHERE s.operator_id = %s AND s.id = %s",
+                    (operator.id, session_id),
+                )
+                row = cur.fetchone()
         return dict(row) if row else None
 
     def update_session(
@@ -425,23 +682,24 @@ class Store:
         status: str | None = None,
         title: str | None = None,
     ) -> None:
-        fields: list[str] = ["updated_at = ?"]
+        fields: list[str] = ["updated_at = %s"]
         args: list[Any] = [_now()]
         if resume_id is not None:
-            fields.append("resume_id = ?")
+            fields.append("resume_id = %s")
             args.append(resume_id)
         if status is not None:
-            fields.append("status = ?")
+            fields.append("status = %s")
             args.append(status)
         if title is not None:
-            fields.append("title = ?")
+            fields.append("title = %s")
             args.append(title)
         args.append(session_id)
         with self._conn() as conn:
-            conn.execute(
-                f"UPDATE sessions SET {', '.join(fields)} WHERE id = ?",
-                tuple(args),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"UPDATE sessions SET {', '.join(fields)} WHERE id = %s",
+                    tuple(args),
+                )
 
     def create_turn(
         self, operator: Operator, session_id: str, input_text: str
@@ -452,23 +710,26 @@ class Store:
         tid = new_id("turn_")
         now = _now()
         with self._conn() as conn:
-            conn.execute(
-                "INSERT INTO turns(id, session_id, operator_id, status, input_text, "
-                "output_text, error, created_at, finished_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (tid, session_id, operator.id, "running", input_text, "", None, now, None),
-            )
-            conn.execute(
-                "UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?",
-                ("running", now, session_id),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO turns(id, session_id, operator_id, status, input_text, "
+                    "output_text, error, created_at, finished_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (tid, session_id, operator.id, "running", input_text, "", None, now, None),
+                )
+                cur.execute(
+                    "UPDATE sessions SET status = %s, updated_at = %s WHERE id = %s",
+                    ("running", now, session_id),
+                )
         return self.get_turn(operator, tid)  # type: ignore[return-value]
 
     def get_turn(self, operator: Operator, turn_id: str) -> dict[str, Any] | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM turns WHERE id = ? AND operator_id = ?",
-                (turn_id, operator.id),
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM turns WHERE id = %s AND operator_id = %s",
+                    (turn_id, operator.id),
+                )
+                row = cur.fetchone()
         return dict(row) if row else None
 
     def finish_turn(
@@ -482,17 +743,18 @@ class Store:
     ) -> None:
         now = _now()
         with self._conn() as conn:
-            conn.execute(
-                "UPDATE turns SET status = ?, output_text = ?, error = ?, finished_at = ? "
-                "WHERE id = ?",
-                (status, output_text, error, now, turn_id),
-            )
-            if session_id:
-                sess_status = "idle" if status in ("done", "error", "interrupted") else status
-                conn.execute(
-                    "UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?",
-                    (sess_status, now, session_id),
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE turns SET status = %s, output_text = %s, error = %s, finished_at = %s "
+                    "WHERE id = %s",
+                    (status, output_text, error, now, turn_id),
                 )
+                if session_id:
+                    sess_status = "idle" if status in ("done", "error", "interrupted") else status
+                    cur.execute(
+                        "UPDATE sessions SET status = %s, updated_at = %s WHERE id = %s",
+                        (sess_status, now, session_id),
+                    )
 
     def create_approval(
         self,
@@ -504,22 +766,26 @@ class Store:
         aid = new_id("appr_")
         now = _now()
         with self._conn() as conn:
-            conn.execute(
-                "INSERT INTO approvals(id, turn_id, session_id, tool_name, detail, "
-                "status, created_at, resolved_at) VALUES(?,?,?,?,?,?,?,?)",
-                (aid, turn_id, session_id, tool_name, detail, "pending", now, None),
-            )
-            row = conn.execute("SELECT * FROM approvals WHERE id = ?", (aid,)).fetchone()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO approvals(id, turn_id, session_id, tool_name, detail, "
+                    "status, created_at, resolved_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (aid, turn_id, session_id, tool_name, detail, "pending", now, None),
+                )
+                cur.execute("SELECT * FROM approvals WHERE id = %s", (aid,))
+                row = cur.fetchone()
         return dict(row)
 
     def get_approval(self, approval_id: str, operator: Operator) -> dict[str, Any] | None:
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT a.* FROM approvals a "
-                "JOIN sessions s ON s.id = a.session_id "
-                "WHERE a.id = ? AND s.operator_id = ?",
-                (approval_id, operator.id),
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT a.* FROM approvals a "
+                    "JOIN sessions s ON s.id = a.session_id "
+                    "WHERE a.id = %s AND s.operator_id = %s",
+                    (approval_id, operator.id),
+                )
+                row = cur.fetchone()
         return dict(row) if row else None
 
     def resolve_approval(
@@ -535,8 +801,286 @@ class Store:
         status = "approved" if decision == "approve" else "denied"
         now = _now()
         with self._conn() as conn:
-            conn.execute(
-                "UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ?",
-                (status, now, approval_id),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE approvals SET status = %s, resolved_at = %s WHERE id = %s",
+                    (status, now, approval_id),
+                )
         return self.get_approval(approval_id, operator)
+
+    def list_pending_approvals_for_turn(self, turn_id: str) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM approvals WHERE turn_id = %s AND status = 'pending' "
+                    "ORDER BY created_at",
+                    (turn_id,),
+                )
+                rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+    # --- claims (one-time connection packs) ---
+
+    def create_claim(
+        self,
+        *,
+        operator: Operator,
+        token_id: str | None,
+        payload: dict[str, Any],
+        ttl_hours: int = 72,
+        label: str = "",
+    ) -> tuple[str, str, dict[str, Any]]:
+        """Returns (claim_id, plaintext_code, meta). Payload stored until redeem."""
+        code = new_claim_code()
+        cid = new_id("clm_")
+        created = _now()
+        expires_ts = time.time() + max(1, int(ttl_hours)) * 3600
+        expires_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires_ts))
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO claims(id, code_hash, operator_id, token_id, label, "
+                    "payload_json, expires_at, redeemed_at, revoked_at, created_at) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,NULL,NULL,%s)",
+                    (
+                        cid,
+                        hash_token(code),
+                        operator.id,
+                        token_id,
+                        label or "",
+                        json.dumps(payload, ensure_ascii=False),
+                        expires_at,
+                        created,
+                    ),
+                )
+        meta = {
+            "id": cid,
+            "operator": operator.name,
+            "token_id": token_id,
+            "label": label or "",
+            "expires_at": expires_at,
+            "created_at": created,
+            "redeemed_at": None,
+            "revoked_at": None,
+        }
+        return cid, code, meta
+
+    def list_claims(self, operator_name: str | None = None) -> list[dict[str, Any]]:
+        q = (
+            "SELECT c.id, c.token_id, c.label, c.expires_at, c.redeemed_at, c.revoked_at, "
+            "c.created_at, o.name AS operator, "
+            "(c.payload_json IS NOT NULL) AS has_payload "
+            "FROM claims c JOIN operators o ON o.id = c.operator_id"
+        )
+        args: tuple = ()
+        if operator_name:
+            q += " WHERE o.name = %s"
+            args = (operator_name,)
+        q += " ORDER BY c.created_at DESC"
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, args)
+                rows = cur.fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["has_payload"] = bool(d.get("has_payload"))
+            out.append(d)
+        return out
+
+    def revoke_claim(self, claim_id: str) -> bool:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE claims SET revoked_at = %s, payload_json = NULL "
+                    "WHERE id = %s AND revoked_at IS NULL AND redeemed_at IS NULL",
+                    (_now(), claim_id),
+                )
+                return cur.rowcount > 0
+
+    def redeem_claim(self, plain_code: str) -> dict[str, Any] | None:
+        """One-shot redeem. Returns payload dict or None if invalid/used/expired."""
+        h = hash_token(plain_code.strip())
+        now = _now()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT c.*, o.name AS operator_name, o.display_name "
+                    "FROM claims c JOIN operators o ON o.id = c.operator_id "
+                    "WHERE c.code_hash = %s",
+                    (h,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                if row["revoked_at"] or row["redeemed_at"] or not row["payload_json"]:
+                    return None
+                if row["expires_at"] < now:
+                    cur.execute(
+                        "UPDATE claims SET payload_json = NULL WHERE id = %s",
+                        (row["id"],),
+                    )
+                    return None
+                try:
+                    payload = json.loads(row["payload_json"])
+                except json.JSONDecodeError:
+                    return None
+                cur.execute(
+                    "UPDATE claims SET redeemed_at = %s, payload_json = NULL WHERE id = %s "
+                    "AND redeemed_at IS NULL AND revoked_at IS NULL",
+                    (now, row["id"]),
+                )
+                if cur.rowcount <= 0:
+                    return None
+        return payload if isinstance(payload, dict) else None
+
+    # --- stats / audit ---
+
+    def admin_stats(self) -> dict[str, Any]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) AS n FROM operators")
+                op_total = int(cur.fetchone()["n"])
+                cur.execute("SELECT COUNT(*) AS n FROM operators WHERE active = 1")
+                op_active = int(cur.fetchone()["n"])
+                cur.execute("SELECT COUNT(*) AS n FROM tokens WHERE revoked_at IS NULL")
+                tok_active = int(cur.fetchone()["n"])
+                cur.execute("SELECT COUNT(*) AS n FROM tokens WHERE revoked_at IS NOT NULL")
+                tok_revoked = int(cur.fetchone()["n"])
+                cur.execute("SELECT COUNT(*) AS n FROM workspaces")
+                ws_total = int(cur.fetchone()["n"])
+                cur.execute("SELECT COUNT(*) AS n FROM sessions")
+                sess_total = int(cur.fetchone()["n"])
+                cur.execute(
+                    "SELECT COUNT(*) AS n FROM sessions WHERE status = 'running'"
+                )
+                sess_running = int(cur.fetchone()["n"])
+                # last 24h turns by string compare on ISO UTC works for fixed format
+                since = time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400)
+                )
+                cur.execute(
+                    "SELECT COUNT(*) AS n FROM turns WHERE created_at >= %s", (since,)
+                )
+                turns_24h = int(cur.fetchone()["n"])
+                cur.execute(
+                    "SELECT COUNT(*) AS n FROM claims WHERE redeemed_at IS NULL "
+                    "AND revoked_at IS NULL AND payload_json IS NOT NULL AND expires_at >= %s",
+                    (_now(),),
+                )
+                claims_open = int(cur.fetchone()["n"])
+        return {
+            "operators_total": op_total,
+            "operators_active": op_active,
+            "tokens_active": tok_active,
+            "tokens_revoked": tok_revoked,
+            "workspaces_total": ws_total,
+            "sessions_total": sess_total,
+            "sessions_running": sess_running,
+            "turns_24h": turns_24h,
+            "claims_open": claims_open,
+        }
+
+    def operator_counts(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT o.id, o.name, o.display_name, o.personal_root, o.created_at, o.active,
+                      (SELECT COUNT(*) FROM tokens t
+                         WHERE t.operator_id = o.id AND t.revoked_at IS NULL) AS tokens_active,
+                      (SELECT COUNT(*) FROM workspaces w WHERE w.operator_id = o.id) AS workspaces,
+                      (SELECT COUNT(*) FROM sessions s WHERE s.operator_id = o.id) AS sessions
+                    FROM operators o
+                    ORDER BY o.name
+                    """
+                )
+                rows = cur.fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["active"] = bool(d["active"])
+            out.append(d)
+        return out
+
+    def audit_write(
+        self,
+        action: str,
+        *,
+        actor: str | None = None,
+        method: str | None = None,
+        detail: dict[str, Any] | None = None,
+        ok: bool = True,
+        code: str | None = None,
+    ) -> None:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO audit_events(ts, action, actor, method, ok, code, detail_json) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        _now(),
+                        action,
+                        actor,
+                        method,
+                        1 if ok else 0,
+                        code,
+                        json.dumps(detail or {}, ensure_ascii=False),
+                    ),
+                )
+
+    def audit_list(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        action: str | None = None,
+        actor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
+        q = "SELECT id, ts, action, actor, method, ok, code, detail_json FROM audit_events WHERE 1=1"
+        args: list[Any] = []
+        if action:
+            q += " AND action = %s"
+            args.append(action)
+        if actor:
+            q += " AND actor = %s"
+            args.append(actor)
+        q += " ORDER BY id DESC LIMIT %s OFFSET %s"
+        args.extend([limit, offset])
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, tuple(args))
+                rows = cur.fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["ok"] = bool(d.get("ok"))
+            try:
+                d["detail"] = json.loads(d.pop("detail_json") or "{}")
+            except json.JSONDecodeError:
+                d["detail"] = {}
+                d.pop("detail_json", None)
+            out.append(d)
+        return out
+
+    def wipe_all_tables(self) -> None:
+        """Test helper: truncate all app tables."""
+        tables = [
+            "approvals",
+            "turns",
+            "sessions",
+            "claims",
+            "tokens",
+            "workspaces",
+            "operators",
+            "audit_events",
+        ]
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SET FOREIGN_KEY_CHECKS=0")
+                for t in tables:
+                    cur.execute(f"TRUNCATE TABLE `{t}`")
+                cur.execute("SET FOREIGN_KEY_CHECKS=1")
+        self.clear_deny_cache()

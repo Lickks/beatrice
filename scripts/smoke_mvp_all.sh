@@ -31,4 +31,7 @@ node scripts/smoke_awb_product_mode.mjs
 echo "==> phase5 hardening"
 python scripts/smoke_awb_hardening.py
 
+echo "==> admin api"
+python scripts/smoke_admin_api.py
+
 echo "SMOKE_MVP_ALL_OK"

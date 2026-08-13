@@ -18,20 +18,25 @@ from awb_server.config import load_settings  # noqa: E402
 from awb_server.store import Store  # noqa: E402
 
 
-def _store_from_args(args: argparse.Namespace) -> Store:
+def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
     settings = load_settings(
         getattr(args, "config", None),
         data_dir=getattr(args, "data_dir", None),
         admin_token=getattr(args, "admin_token", None),
     )
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    return Store(settings.sqlite_path, settings.operators_root), settings
+    return Store(settings.mysql_config(), settings.operators_root), settings
 
 
 def cmd_operator_create(args: argparse.Namespace) -> int:
     store, _ = _store_from_args(args)
     try:
         op = store.create_operator(args.name, args.display_name)
+        if getattr(args, "default_workspace", True):
+            try:
+                store.create_workspace(op, "default")
+            except ValueError:
+                pass
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -85,6 +90,22 @@ def cmd_operator_ensure_root(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_operator_set_active(args: argparse.Namespace) -> int:
+    store, _ = _store_from_args(args)
+    op = store.set_operator_active(args.name, bool(args.active))
+    if not op:
+        print(f"error: unknown operator {args.name}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(
+            {"name": op.name, "active": op.active},
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 def cmd_token_issue(args: argparse.Namespace) -> int:
     store, settings = _store_from_args(args)
     try:
@@ -103,7 +124,9 @@ def cmd_token_issue(args: argparse.Namespace) -> int:
     if args.profile:
         op = store.get_operator_by_name(args.operator)
         out["client_profile"] = {
-            "server_url": args.server_url or f"http://{settings.host}:{settings.port}",
+            "server_url": args.server_url
+            or settings.public_base_url
+            or f"http://{settings.host}:{settings.port}",
             "access_token": plain,
             "operator": args.operator,
             "display_name": op.display_name if op else args.operator,
@@ -152,7 +175,9 @@ def cmd_client_profile(args: argparse.Namespace) -> int:
         )
         return 1
     profile = {
-        "server_url": args.server_url or f"http://{settings.host}:{settings.port}",
+        "server_url": args.server_url
+        or settings.public_base_url
+        or f"http://{settings.host}:{settings.port}",
         "access_token": args.token,
         "operator": op.name,
         "display_name": op.display_name,
@@ -184,7 +209,7 @@ def cmd_workspace_create(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="awbctl", description="Agent Workbench control plane")
     p.add_argument("--config", default=None, help="TOML config")
-    p.add_argument("--data-dir", default=None, help="data directory (sqlite + operators/)")
+    p.add_argument("--data-dir", default=None, help="data directory (operators/ file tree)")
     p.add_argument("--admin-token", default=None, help="unused for local ctl; reserved")
 
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -196,7 +221,13 @@ def build_parser() -> argparse.ArgumentParser:
     c = op_sub.add_parser("create", help="create operator + personal root")
     c.add_argument("name")
     c.add_argument("--display-name", default=None)
-    c.set_defaults(func=cmd_operator_create)
+    c.add_argument(
+        "--no-default-workspace",
+        dest="default_workspace",
+        action="store_false",
+        help="do not create default workspace",
+    )
+    c.set_defaults(func=cmd_operator_create, default_workspace=True)
 
     c = op_sub.add_parser("list", help="list operators")
     c.set_defaults(func=cmd_operator_list)
@@ -204,6 +235,11 @@ def build_parser() -> argparse.ArgumentParser:
     c = op_sub.add_parser("ensure-root", help="ensure personal root dirs exist")
     c.add_argument("name")
     c.set_defaults(func=cmd_operator_ensure_root)
+
+    c = op_sub.add_parser("set-active", help="enable/disable operator")
+    c.add_argument("name")
+    c.add_argument("--active", type=int, choices=(0, 1), required=True)
+    c.set_defaults(func=cmd_operator_set_active)
 
     # token
     tok = sub.add_parser("token", help="manage access tokens")

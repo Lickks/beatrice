@@ -17,11 +17,11 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 from awb_server.audit import AuditLog
-from awb_server.config import Settings
 from awb_server.main import create_app
 from awb_server.process_registry import ProcessRegistry
 from awb_server.rate_limit import RateLimiter
 from awb_server.store import Store
+from awb_server.test_mysql_util import settings_for_test
 
 
 def main() -> int:
@@ -68,14 +68,10 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-hard-"))
     try:
-        settings = Settings(
-            host="127.0.0.1",
-            port=0,
-            data_dir=tmp,
-            admin_token="admin-hard-token",
-            rate_limit_max=5,
-            rate_limit_window_sec=60.0,
-        )
+        settings = settings_for_test(tmp, admin_token="admin-hard-token")
+        settings.rate_limit_enabled = True
+        settings.rate_limit_max = 5
+        settings.rate_limit_window_sec = 60.0
         app = create_app(settings)
         store: Store = app.state.store
         store.create_operator("alice", "Alice")

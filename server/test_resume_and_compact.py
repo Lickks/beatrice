@@ -18,12 +18,12 @@ from awb_server.runtime_claude import (  # noqa: E402
     is_real_claude_resume_id,
     normalize_claude_resume_id,
 )
-from awb_server.store import Store  # noqa: E402
+from awb_server.test_mysql_util import store_for_test  # noqa: E402
 
 
 def _runtime(engine_mode: str = "claude") -> TurnRuntime:
     tmp = Path(tempfile.mkdtemp(prefix="awb-resume-"))
-    store = Store(tmp / "t.sqlite3", tmp / "ops")
+    store = store_for_test(tmp / "ops")
     return TurnRuntime(store, EventBus(), engine_mode=engine_mode)
 
 

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from awb_server import fs as fsmod
 from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext, Store
+from awb_server.test_mysql_util import store_for_test
 
 
 class FsRenameTests(unittest.TestCase):
@@ -60,7 +61,7 @@ class FsRenameRpcTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        self.store = Store(base / "awb.sqlite3", base / "operators")
+        self.store = store_for_test(base / "operators")
         self.operator = self.store.create_operator("alice")
         self.workspace = self.store.create_workspace(self.operator, "project")
         self.ctx = AuthContext(kind="operator", operator=self.operator, token_id="test")

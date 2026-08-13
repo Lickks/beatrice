@@ -15,9 +15,9 @@ _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.config import Settings
 from awb_server.main import create_app
 from awb_server.store import Store
+from awb_server.test_mysql_util import settings_for_test
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -38,12 +38,7 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-smoke-"))
     try:
-        settings = Settings(
-            host="127.0.0.1",
-            port=0,
-            data_dir=tmp,
-            admin_token="admin-smoke-token",
-        )
+        settings = settings_for_test(tmp, admin_token="admin-smoke-token")
         app = create_app(settings)
         store: Store = app.state.store
 

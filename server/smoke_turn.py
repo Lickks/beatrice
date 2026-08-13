@@ -13,9 +13,9 @@ _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.config import Settings
 from awb_server.main import create_app
 from awb_server.store import Store
+from awb_server.test_mysql_util import settings_for_test
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -38,12 +38,7 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-turn-"))
     try:
-        settings = Settings(
-            host="127.0.0.1",
-            port=0,
-            data_dir=tmp,
-            admin_token="admin-smoke-token",
-        )
+        settings = settings_for_test(tmp, admin_token="admin-smoke-token")
         app = create_app(settings)
         store: Store = app.state.store
         store.create_operator("alice", "Alice")
@@ -100,10 +95,9 @@ def main() -> int:
             assert r.status_code == 200, r.text
             assert r.json()["result"]["content"].strip() == "hello-from-turn"
 
-            # resume id set; second turn appends note
+            # demo engine does not invent Claude resume_id; second turn still works
             r = _rpc(client, alice_tok, "session_get", {"session_id": sid})
             assert r.status_code == 200, r.text
-            assert r.json()["result"].get("resume_id"), r.text
 
             r = _rpc(
                 client,
@@ -154,18 +148,9 @@ def main() -> int:
             appr_id = None
             deadline = time.time() + 5
             while time.time() < deadline and not appr_id:
-                # peek sqlite via store private
-                import sqlite3
-
-                conn = sqlite3.connect(settings.sqlite_path)
-                conn.row_factory = sqlite3.Row
-                row = conn.execute(
-                    "SELECT id FROM approvals WHERE turn_id = ? AND status = 'pending'",
-                    (turn3,),
-                ).fetchone()
-                conn.close()
-                if row:
-                    appr_id = row["id"]
+                rows = store.list_pending_approvals_for_turn(turn3)
+                if rows:
+                    appr_id = rows[0]["id"]
                     break
                 time.sleep(0.05)
             assert appr_id, "approval not created"

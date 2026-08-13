@@ -24,10 +24,10 @@ _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.config import Settings
 from awb_server.events import Event, EventBus
 from awb_server.runtime_claude import TurnRuntime
 from awb_server.store import Store
+from awb_server.test_mysql_util import settings_for_test
 
 
 def _write_fake_claude(path: Path) -> None:
@@ -122,13 +122,8 @@ def main() -> int:
 
         data = tmp / "data"
         data.mkdir(parents=True, exist_ok=True)
-        settings = Settings(
-            host="127.0.0.1",
-            port=0,
-            data_dir=data,
-            admin_token="admin-stream-token",
-        )
-        store = Store(settings.sqlite_path, settings.data_dir)
+        settings = settings_for_test(data, admin_token="admin-stream-token")
+        store = Store(settings.mysql_config(), settings.operators_root)
         store.create_operator("alice", "Alice")
         op = store.get_operator_by_name("alice")
         assert op is not None
