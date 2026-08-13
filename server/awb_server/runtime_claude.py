@@ -66,6 +66,20 @@ class TurnRuntime:
             or "claude"
         )
 
+    def _sdk_model_string(self, model: str) -> str:
+        """Append Claude Code's `[1m]` window hint for 1M-context models.
+
+        Claude Code treats unknown models as 200K; the suffix tells it the real
+        window so compaction math and modelUsage.contextWindow line up with the
+        model catalog (KNOWN_CONTEXT_WINDOWS). Gateway routes the suffixed id.
+        """
+        from .models import KNOWN_CONTEXT_WINDOWS
+
+        window = KNOWN_CONTEXT_WINDOWS.get(model)
+        if window and window >= 1_000_000:
+            return f"{model}[1m]"
+        return model
+
     def _resolve_claude_bin(self) -> str | None:
         """Resolve claude executable to an absolute path CreateProcess can spawn.
 
@@ -338,6 +352,12 @@ class TurnRuntime:
             or os.environ.get("ANTHROPIC_MODEL")
             or os.environ.get("AWB_CLAUDE_MODEL")
         )
+        # Claude Code window hint: for models with a 1M+ context (see
+        # models.KNOWN_CONTEXT_WINDOWS), append the `[1m]` suffix so the CLI's
+        # compaction accounting and modelUsage.contextWindow use the real 1M
+        # window instead of the 200K unknown-model default. Mirrors the desktop
+        # local path's toSdkModelString. The gateway routes the suffixed id.
+        sdk_model = self._sdk_model_string(model) if model else model
         out_fmt = self._output_format()
         cmd = [
             bin_name,
@@ -356,8 +376,8 @@ class TurnRuntime:
                 cmd.append("--verbose")
             if self._include_partial():
                 cmd.append("--include-partial-messages")
-        if model:
-            cmd.extend(["--model", model])
+        if sdk_model:
+            cmd.extend(["--model", sdk_model])
         resume = session.get("resume_id")
         if resume and not str(resume).startswith("resume_"):
             cmd.extend(["--resume", str(resume)])
@@ -372,29 +392,43 @@ class TurnRuntime:
     ) -> None:
         for piece in acc.feed_line(line):
             if piece.text_delta:
-                self._emit(sid, tid, "text", {"text": piece.text_delta, "delta": True})
+                payload: dict[str, Any] = {"text": piece.text_delta, "delta": True}
+                if piece.agent_meta:
+                    payload["agent_meta"] = piece.agent_meta
+                self._emit(sid, tid, "text", payload)
             if piece.tool:
+                payload = {
+                    "name": piece.tool.get("name") or "tool",
+                    "id": piece.tool.get("id"),
+                    "input": piece.tool.get("input") or {},
+                }
+                if piece.tool.get("parent_tool_use_id"):
+                    payload["parent_tool_use_id"] = piece.tool.get("parent_tool_use_id")
+                if piece.agent_meta:
+                    payload["agent_meta"] = piece.agent_meta
                 self._emit(
                     sid,
                     tid,
                     "tool_update" if piece.tool.get("update") else "tool",
-                    {
-                        "name": piece.tool.get("name") or "tool",
-                        "id": piece.tool.get("id"),
-                        "input": piece.tool.get("input") or {},
-                    },
+                    payload,
                 )
             if piece.tool_result:
-                self._emit(
-                    sid,
-                    tid,
-                    "tool_result",
-                    {
-                        "tool_use_id": piece.tool_result.get("tool_use_id") or "",
-                        "content": piece.tool_result.get("content") or "",
-                        "is_error": bool(piece.tool_result.get("is_error")),
-                    },
-                )
+                payload = {
+                    "tool_use_id": piece.tool_result.get("tool_use_id") or "",
+                    "content": piece.tool_result.get("content") or "",
+                    "is_error": bool(piece.tool_result.get("is_error")),
+                }
+                if piece.agent_meta:
+                    payload["agent_meta"] = piece.agent_meta
+                self._emit(sid, tid, "tool_result", payload)
+            if piece.thinking:
+                # stages: start / delta / final / redacted — desktop maker:event thinking
+                payload = dict(piece.thinking)
+                if piece.agent_meta:
+                    payload["agent_meta"] = piece.agent_meta
+                self._emit(sid, tid, "thinking", payload)
+            if piece.agent_task:
+                self._emit(sid, tid, "agent_task_update", dict(piece.agent_task))
             if piece.error:
                 # non-terminal until process exits; surface as text for visibility
                 self._emit(sid, tid, "text", {"text": f"[claude error] {piece.error}", "delta": True})
