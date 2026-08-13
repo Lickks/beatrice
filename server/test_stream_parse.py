@@ -313,6 +313,85 @@ def test_system_task_started() -> None:
     assert tasks[0]["title"] == "Scout repo"
 
 
+def test_compact_boundary_system_frame() -> None:
+    """Local translator parity: compact_boundary is structured, not chat text."""
+    acc = StreamAccumulator()
+    pieces = acc.feed_line(
+        json.dumps(
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "uuid": "boundary-uuid-1",
+                "session_id": "sess-compact",
+                "compact_metadata": {
+                    "trigger": "manual",
+                    "pre_tokens": 167547,
+                    "post_tokens": 8142,
+                    "duration_ms": 3471,
+                    "preserved_segment": {"head_uuid": "h1", "anchor_uuid": "a1"},
+                },
+            }
+        )
+    )
+    boundaries = [p.compact_boundary for p in pieces if p.compact_boundary]
+    assert len(boundaries) == 1
+    b = boundaries[0]
+    assert b["boundary_id"] == "boundary-uuid-1"
+    assert b["trigger"] == "manual"
+    assert b["pre_tokens"] == 167547
+    assert b["post_tokens"] == 8142
+    assert b["duration_ms"] == 3471
+    assert acc.last_compact_boundary == b
+    # Control frames must not become assistant text.
+    assert acc.text == ""
+
+
+def test_compact_status_and_result_are_not_text() -> None:
+    acc = StreamAccumulator()
+    for line in [
+        {"type": "system", "subtype": "status", "status": "compacting", "session_id": "s1"},
+        {
+            "type": "system",
+            "subtype": "status",
+            "status": None,
+            "compact_result": "success",
+            "session_id": "s1",
+        },
+        {
+            "type": "system",
+            "subtype": "init",
+            "cwd": "/data/operators/alice/workspaces/default",
+            "session_id": "s1",
+            "tools": ["Bash"],
+        },
+        {
+            "type": "result",
+            "subtype": "success",
+            "result": "",
+            "is_error": False,
+            "session_id": "s1",
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        },
+    ]:
+        acc.feed_line(json.dumps(line))
+    assert acc.text == ""
+    assert acc.last_compact_boundary is None
+
+
+def test_looks_like_stream_json_dump() -> None:
+    from awb_server.runtime_claude import _looks_like_stream_json_dump
+
+    dump = (
+        '{"type":"system","subtype":"status","status":"compacting"}\n'
+        '{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":1}}\n'
+        '{"type":"result","result":"","subtype":"success"}'
+    )
+    assert _looks_like_stream_json_dump(dump) is True
+    assert _looks_like_stream_json_dump('{"type":"system","subtype":"compact_boundary"}') is True
+    assert _looks_like_stream_json_dump("压缩完成，上下文已缩短。") is False
+    assert _looks_like_stream_json_dump("") is False
+
+
 def main() -> int:
     test_partial_deltas()
     test_assistant_snapshot_once()
@@ -325,6 +404,9 @@ def main() -> int:
     test_thinking_final_from_assistant()
     test_parent_tool_use_id_on_tool()
     test_system_task_started()
+    test_compact_boundary_system_frame()
+    test_compact_status_and_result_are_not_text()
+    test_looks_like_stream_json_dump()
     print("STREAM_PARSE_OK")
     return 0
 

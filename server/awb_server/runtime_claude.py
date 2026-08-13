@@ -17,6 +17,35 @@ from .tmux_launcher import TmuxError, TmuxLauncher, tmux_available
 Emit = Callable[[Event], None]
 
 
+def _looks_like_stream_json_dump(text: str) -> bool:
+    """True when text is Claude stream-json NDJSON, not user-facing assistant prose.
+
+    Compact-only turns often leave ``acc.text`` empty; the tmux raw fallback used to
+    return the entire NDJSON transcript and the desktop painted it as a bubble.
+    Local claude-code never does that — only ``compact_boundary`` is visible.
+    """
+    s = (text or "").strip()
+    if not s or not s.startswith("{"):
+        return False
+    # Multi-object dump (one JSON object per line, common stream-json shape).
+    if "\n{" in s or s.count('{"type"') >= 2 or s.count('"type":') >= 2:
+        return True
+    # Single control/result frame.
+    markers = (
+        '"type":"system"',
+        '"type": "system"',
+        '"type":"result"',
+        '"type": "result"',
+        '"subtype":"compact_boundary"',
+        '"subtype": "compact_boundary"',
+        '"subtype":"compact_result"',
+        '"subtype": "compact_result"',
+        '"compact_metadata"',
+        '"compactMetadata"',
+    )
+    return any(m in s for m in markers)
+
+
 def is_real_claude_resume_id(resume: Any) -> bool:
     """True only for a real Claude CLI session id (never invent / never store fakes).
 
@@ -76,6 +105,8 @@ class TurnRuntime:
         self._interrupt: dict[str, threading.Event] = {}
         self._approval_wait: dict[str, threading.Event] = {}
         self._approval_result: dict[str, str] = {}
+        # turn_id → last compact_boundary payload (not stored on the turn row).
+        self._turn_compact_boundary: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         # awb session id → tmux ensured
         self._tmux_ready: set[str] = set()
@@ -237,41 +268,48 @@ class TurnRuntime:
         refreshed = self.store.get_session(operator, sid) or sess
         new_resume = normalize_claude_resume_id(refreshed.get("resume_id")) or resume
         status = str(finished.get("status") or "")
-        output = str(finished.get("output_text") or "")
+        raw_output = str(finished.get("output_text") or "")
         err = finished.get("error")
-        # Claude prints this when the resumed transcript has nothing compactable.
-        lower = output.lower()
-        if "no messages to compact" in lower:
+        with self._lock:
+            compact_boundary = self._turn_compact_boundary.pop(tid, None)
+        # Detect "no messages" on the raw payload before scrubbing NDJSON dumps.
+        lower_raw = raw_output.lower()
+        if "no messages to compact" in lower_raw:
             return {
                 "ok": True,
                 "noop": True,
                 "code": "no_messages",
                 "error": None,
-                "output": output,
+                "output": "",
                 "resume_id": new_resume,
                 "session_id": sid,
                 "turn_id": tid,
+                "compact_boundary": compact_boundary,
             }
         if status == "error" or err:
             return {
                 "ok": False,
                 "noop": False,
                 "code": "compact_failed",
-                "error": str(err or output or "compact failed"),
-                "output": output,
+                "error": str(err or "compact failed"),
+                "output": "",
                 "resume_id": new_resume,
                 "session_id": sid,
                 "turn_id": tid,
+                "compact_boundary": compact_boundary,
             }
         return {
             "ok": True,
             "noop": False,
             "code": "compacted",
             "error": None,
-            "output": output,
+            # Local silent compact: only compact_boundary is user-visible. Never
+            # return stream-json / control-frame dumps as assistant text.
+            "output": "",
             "resume_id": new_resume,
             "session_id": sid,
             "turn_id": tid,
+            "compact_boundary": compact_boundary,
         }
 
     def interrupt(self, turn_id: str) -> bool:
@@ -367,6 +405,11 @@ class TurnRuntime:
                 self.store.update_session(sid, resume_id=resume, status="idle")
             else:
                 self.store.update_session(sid, status="idle")
+            # Last line of defense: never persist stream-json NDJSON as assistant text.
+            if _looks_like_stream_json_dump(output):
+                output = ""
+            if str(turn.get("control") or "") == "compact" and not (output or "").strip():
+                output = ""
             self.store.finish_turn(
                 tid, status="done", output_text=output, session_id=sid
             )
@@ -562,6 +605,12 @@ class TurnRuntime:
                 self._emit(sid, tid, "thinking", payload)
             if piece.agent_task:
                 self._emit(sid, tid, "agent_task_update", dict(piece.agent_task))
+            if piece.compact_boundary:
+                boundary = dict(piece.compact_boundary)
+                with self._lock:
+                    self._turn_compact_boundary[tid] = boundary
+                # Same shape as maker-core compact_boundary (local silent compact).
+                self._emit(sid, tid, "compact_boundary", boundary)
             if piece.error:
                 # non-terminal until process exits; surface as text for visibility
                 self._emit(sid, tid, "text", {"text": f"[claude error] {piece.error}", "delta": True})
@@ -672,16 +721,29 @@ class TurnRuntime:
         except Exception as e:
             raise TmuxError(str(e), "tmux_turn_failed") from e
 
-        # If stream parser got nothing useful, fall back to raw file text once.
+        # If stream parser got nothing useful, fall back to raw file text once —
+        # but never for compact-only / control-frame streams. Dumping NDJSON into
+        # output_text is what painted the "手动压缩" bubble as raw JSON in Cindy.
+        is_compact = str(turn.get("control") or "") == "compact"
         output = acc.text
-        if not output:
+        if not output and not is_compact and not acc.last_compact_boundary:
             for line in (raw or "").splitlines():
                 if line.strip():
                     self._handle_stream_pieces(sid, tid, acc, line)
-            output = acc.text or (raw or "").strip()
+            output = acc.text
+            # If re-parse still has no assistant text, do NOT use raw NDJSON.
+            if not output and (acc.last_compact_boundary or _looks_like_stream_json_dump(raw or "")):
+                output = ""
+            elif not output:
+                # Plain-text CLI mode may still write non-JSON stdout.
+                fallback = (raw or "").strip()
+                output = "" if _looks_like_stream_json_dump(fallback) else fallback
         if not output:
-            output = "(empty claude-tmux output)"
-        if acc.last_error and not acc.text:
+            if is_compact or acc.last_compact_boundary:
+                output = ""
+            else:
+                output = "(empty claude-tmux output)"
+        if acc.last_error and not acc.text and not acc.last_compact_boundary:
             raise RuntimeError(acc.last_error)
         return output, acc.session_id, self._usage_summary(acc)
 
@@ -751,13 +813,24 @@ class TurnRuntime:
             err = ""
             if proc.stderr:
                 err = proc.stderr.read() or ""
+            is_compact = str(turn.get("control") or "") == "compact"
             if proc.returncode not in (0, None):
                 if acc.text:
                     # partial success with non-zero — still return streamed text
                     return acc.text, acc.session_id, self._usage_summary(acc)
+                if is_compact or acc.last_compact_boundary:
+                    # Compact-only success can still exit non-zero on some CLI builds
+                    # after writing compact_boundary; treat as empty prose.
+                    return "", acc.session_id, self._usage_summary(acc)
                 raise RuntimeError(f"claude exit {proc.returncode}: {err[:500]}")
-            output = acc.text or "(empty claude output)"
-            if acc.last_error and not acc.text:
+            if acc.text:
+                output = acc.text
+            elif is_compact or acc.last_compact_boundary:
+                # Local silent compact: no assistant bubble.
+                output = ""
+            else:
+                output = "(empty claude output)"
+            if acc.last_error and not acc.text and not acc.last_compact_boundary:
                 raise RuntimeError(acc.last_error)
             return output, acc.session_id, self._usage_summary(acc)
         finally:

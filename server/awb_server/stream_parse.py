@@ -9,6 +9,7 @@ claude-code translator coverage:
 - thinking start/delta/final/redacted
 - parent_tool_use_id / model agentMeta for subagent filtering
 - system task_* → agent_task_update pieces
+- system compact_boundary → structured compact_boundary piece (not chat text)
 - usage / result aggregates
 """
 
@@ -27,6 +28,8 @@ class StreamPiece:
     tool_result: dict[str, Any] | None = None
     thinking: dict[str, Any] | None = None
     agent_task: dict[str, Any] | None = None
+    # Local claude-code translator parity: system subtype=compact_boundary.
+    compact_boundary: dict[str, Any] | None = None
     agent_meta: dict[str, Any] | None = None
     session_id: str | None = None
     final_text: str | None = None
@@ -65,6 +68,9 @@ class StreamAccumulator:
     stream_model_by_parent: dict[str, str] = field(default_factory=dict)
     # task_id → parent tool_use_id (for task_progress frames that omit it).
     task_parent_by_id: dict[str, str] = field(default_factory=dict)
+    # Latest compact_boundary payload (local translator parity). Compact-only turns
+    # often have no assistant text; callers must not fall back to raw NDJSON.
+    last_compact_boundary: dict[str, Any] | None = None
 
     @property
     def text(self) -> str:
@@ -720,6 +726,42 @@ class StreamAccumulator:
     def _feed_system(self, obj: dict[str, Any], sid: str | None) -> list[StreamPiece]:
         """Map system/task frames → agent_task pieces (local translator parity)."""
         subtype = str(obj.get("subtype") or "")
+        if subtype == "compact_boundary":
+            # Mirror maker-core claude-code translator handleSystem(compact_boundary):
+            # only the structured boundary is user-visible; never dump the raw frame.
+            meta = obj.get("compact_metadata")
+            if not isinstance(meta, dict):
+                meta = obj.get("compactMetadata") if isinstance(obj.get("compactMetadata"), dict) else {}
+            boundary_id = obj.get("uuid") or obj.get("id") or meta.get("boundary_id")
+            trigger = meta.get("trigger") if isinstance(meta.get("trigger"), str) else "auto"
+            pre_tokens = meta.get("pre_tokens")
+            if not isinstance(pre_tokens, (int, float)):
+                pre_tokens = meta.get("preTokens")
+            post_tokens = meta.get("post_tokens")
+            if not isinstance(post_tokens, (int, float)):
+                post_tokens = meta.get("postTokens")
+            duration_ms = meta.get("duration_ms")
+            if not isinstance(duration_ms, (int, float)):
+                duration_ms = meta.get("durationMs")
+            boundary: dict[str, Any] = {
+                "trigger": trigger or "auto",
+                "pre_tokens": int(pre_tokens) if isinstance(pre_tokens, (int, float)) else 0,
+                "post_tokens": int(post_tokens) if isinstance(post_tokens, (int, float)) else 0,
+                "duration_ms": int(duration_ms) if isinstance(duration_ms, (int, float)) else 0,
+            }
+            if isinstance(boundary_id, str) and boundary_id.strip():
+                boundary["boundary_id"] = boundary_id.strip()
+            preserved = meta.get("preserved_segment") or meta.get("preservedSegment")
+            if isinstance(preserved, dict) and preserved:
+                boundary["preserved_segment"] = preserved
+            self.last_compact_boundary = dict(boundary)
+            return [
+                StreamPiece(
+                    compact_boundary=boundary,
+                    session_id=sid or self.session_id,
+                    raw_type="compact_boundary",
+                )
+            ]
         if subtype in (
             "task_started",
             "task_progress",
@@ -736,7 +778,8 @@ class StreamAccumulator:
                     )
                 ]
             return []
-        # status thinking/compacting → no agent_task, but may help status UI later
+        # status thinking/compacting/init/compact_result → control frames only.
+        # Local translator also drops these from chat text.
         return []
 
     def _mark_tool_once(self, tool: dict[str, Any]) -> bool:
