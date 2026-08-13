@@ -57,6 +57,7 @@ class StreamAccumulator:
     result_usage: dict[str, Any] | None = None
     total_cost_usd: float | None = None
     model_usage: dict[str, Any] | None = None
+    duration_ms: float | None = None
 
     @property
     def text(self) -> str:
@@ -331,6 +332,9 @@ class StreamAccumulator:
             model_usage = obj.get("modelUsage") or obj.get("model_usage")
             if isinstance(model_usage, dict) and model_usage:
                 self.model_usage = model_usage
+            dur = obj.get("duration_ms")
+            if isinstance(dur, (int, float)) and not isinstance(dur, bool):
+                self.duration_ms = float(dur)
             if self.final_text and not self.text_parts:
                 self.text_parts.append(self.final_text)
                 out.append(

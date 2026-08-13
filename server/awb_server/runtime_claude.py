@@ -418,6 +418,8 @@ class TurnRuntime:
             summary["total_cost_usd"] = acc.total_cost_usd
         if acc.model_usage:
             summary["model_usage"] = acc.model_usage
+        if acc.duration_ms is not None:
+            summary["duration_ms"] = acc.duration_ms
         return summary if summary else None
 
     def _run_claude_tmux(
