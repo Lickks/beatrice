@@ -64,6 +64,20 @@ def _default_model_id() -> str:
     ).strip() or "deepseek-v4-flash"
 
 
+# Known context windows for models the gateway does NOT report (its /v1/models
+# probe has no context_window / max_model_len field). The desktop catalog and
+# the context ring take this as authoritative. Operator-configured truth.
+KNOWN_CONTEXT_WINDOWS: dict[str, int] = {
+    "deepseek-v4-flash": 1_000_000,
+}
+
+DEFAULT_CONTEXT_WINDOW = 128_000
+
+
+def _known_context_window(model_id: str) -> int | None:
+    return KNOWN_CONTEXT_WINDOWS.get(model_id)
+
+
 def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, str):
         mid = raw.strip()
@@ -73,7 +87,7 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
             "id": mid,
             "name": mid,
             "display_name": mid,
-            "context_window": 128_000,
+            "context_window": _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW,
             "mode": "chat",
         }
     if not isinstance(raw, dict):
@@ -84,11 +98,15 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     name = str(raw.get("name") or raw.get("display_name") or mid).strip() or mid
     ctx = raw.get("context_window") or raw.get("context_length") or raw.get("max_model_len")
     try:
-        context_window = int(ctx) if ctx is not None else 128_000
+        # Prefer the gateway-reported window when present; otherwise fall back to
+        # the known-window table, then the default.
+        context_window = (
+            int(ctx) if ctx is not None else _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW
+        )
     except (TypeError, ValueError):
-        context_window = 128_000
+        context_window = _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW
     if context_window <= 0:
-        context_window = 128_000
+        context_window = _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW
     mode = str(raw.get("mode") or raw.get("type") or "chat").strip() or "chat"
     return {
         "id": mid,
@@ -156,7 +174,7 @@ def list_models() -> dict[str, Any]:
                 "id": default_id,
                 "name": default_id,
                 "display_name": default_id,
-                "context_window": 128_000,
+                "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
                 "mode": "chat",
             }
         ]
@@ -170,7 +188,7 @@ def list_models() -> dict[str, Any]:
                 "id": default_id,
                 "name": default_id,
                 "display_name": default_id,
-                "context_window": 128_000,
+                "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
                 "mode": "chat",
             },
         )

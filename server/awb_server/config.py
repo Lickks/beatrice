@@ -18,6 +18,7 @@ class Settings:
     admin_token: str = "admin-dev-token-change-me"
     db_path: Path | None = None
     # Phase 5 hardening
+    rate_limit_enabled: bool = True
     rate_limit_max: int = 120
     rate_limit_window_sec: float = 60.0
     orphan_max_age_sec: float = 3600.0
@@ -54,6 +55,23 @@ def load_settings(
             server = raw.get("server", raw)
             cfg.update(server)
 
+    def parse_bool(value: object, *, name: str) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "yes", "on"}:
+                return True
+            if normalized in {"0", "false", "no", "off"}:
+                return False
+        raise ValueError(f"{name} must be a boolean (true/false, yes/no, on/off, or 1/0)")
+
+    rate_limit_enabled_raw = os.environ.get("AWB_RATE_LIMIT_ENABLED")
+    if rate_limit_enabled_raw is None:
+        rate_limit_enabled_raw = cfg.get("rate_limit_enabled", Settings.rate_limit_enabled)
+
     s = Settings(
         host=str(host or os.environ.get("AWB_HOST") or cfg.get("host") or Settings.host),
         port=int(port or os.environ.get("AWB_PORT") or cfg.get("port") or Settings.port),
@@ -68,6 +86,10 @@ def load_settings(
             or os.environ.get("AWB_ADMIN_TOKEN")
             or cfg.get("admin_token")
             or Settings.admin_token
+        ),
+        rate_limit_enabled=parse_bool(
+            rate_limit_enabled_raw,
+            name="AWB_RATE_LIMIT_ENABLED/rate_limit_enabled",
         ),
         rate_limit_max=int(
             os.environ.get("AWB_RATE_LIMIT_MAX") or cfg.get("rate_limit_max") or Settings.rate_limit_max

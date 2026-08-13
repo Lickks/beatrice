@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -69,6 +71,17 @@ def create_app(settings: Settings) -> FastAPI:
         client = request.client.host if request.client else "anon"
         return f"ip:{client}"
 
+    def _rate_allowed(request: Request, ctx: AuthContext) -> bool:
+        return not settings.rate_limit_enabled or limiter.allow(_rate_key(request, ctx))
+
+    def _download_disposition(filename: str) -> str:
+        ascii_name = "".join(
+            ch if 32 <= ord(ch) < 127 and ch not in {'"', "\\", ";"} else "_"
+            for ch in filename
+        ) or "download"
+        encoded = quote(filename, safe="")
+        return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
+
     @app.on_event("startup")
     async def _startup() -> None:
         bus.bind_loop(asyncio.get_running_loop())
@@ -108,8 +121,7 @@ def create_app(settings: Settings) -> FastAPI:
         payload: RpcBody,
         ctx: AuthContext = Depends(auth_dependency),
     ) -> Any:
-        key = _rate_key(request, ctx)
-        if not limiter.allow(key):
+        if not _rate_allowed(request, ctx):
             audit.write(
                 "rate_limited",
                 actor=_actor(ctx),
@@ -189,8 +201,7 @@ def create_app(settings: Settings) -> FastAPI:
           - path: relative path under workspace (e.g. notes/a.pdf)
           - file: binary body
         """
-        key = _rate_key(request, ctx)
-        if not limiter.allow(key):
+        if not _rate_allowed(request, ctx):
             audit.write(
                 "rate_limited",
                 actor=_actor(ctx),
@@ -272,6 +283,67 @@ def create_app(settings: Settings) -> FastAPI:
             return JSONResponse(
                 status_code=500,
                 content={"error": str(e), "code": "internal"},
+            )
+
+    @app.get("/fs/download")
+    def fs_download(
+        request: Request,
+        workspace: str = Query(...),
+        path: str = Query(...),
+        ctx: AuthContext = Depends(auth_dependency),
+    ) -> Any:
+        if not _rate_allowed(request, ctx):
+            audit.write(
+                "rate_limited",
+                actor=_actor(ctx),
+                method="fs_download",
+                ok=False,
+                code="rate_limited",
+            )
+            return JSONResponse(
+                status_code=429,
+                content={"error": "rate limit exceeded", "code": "rate_limited"},
+            )
+        try:
+            root = router._workspace_root(ctx, {"workspace": workspace})
+            if not path or path in (".", "/"):
+                raise fsmod.FsError("path required (relative file path)", "fs_path_invalid")
+            target = fsmod.resolve_under(root, path)
+            if not target.exists():
+                raise fsmod.FsError("path not found", "fs_not_found")
+            if not target.is_file():
+                raise fsmod.FsError("not a file", "fs_not_file")
+            size = target.stat().st_size
+
+            def iter_file(file_path: Path):
+                with file_path.open("rb") as stream:
+                    while chunk := stream.read(1024 * 1024):
+                        yield chunk
+
+            audit.write(
+                "fs_download",
+                actor=_actor(ctx),
+                method="fs_download",
+                ok=True,
+                detail={"workspace": workspace, "path": path, "size": size},
+            )
+            return StreamingResponse(
+                iter_file(target),
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Length": str(size),
+                    "Content-Disposition": _download_disposition(target.name),
+                },
+            )
+        except RpcError as e:
+            return JSONResponse(
+                status_code=e.http_status if e.http_status >= 400 else 400,
+                content={"error": e.message, "code": e.code},
+            )
+        except fsmod.FsError as e:
+            return JSONResponse(
+                status_code=404 if e.code == "fs_not_found" else 400,
+                content={"error": e.message, "code": e.code},
             )
 
     @app.get("/admin/processes")

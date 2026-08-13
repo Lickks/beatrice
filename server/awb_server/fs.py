@@ -78,6 +78,7 @@ def fs_list(root: Path, rel: str = "") -> dict[str, Any]:
                     "mtime": int(st.st_mtime),
                 }
             )
+    return {"path": rel or "", "entries": entries}
 
 
 def _read_frontmatter_description(text: str, max_len: int = 200) -> str | None:
@@ -210,7 +211,6 @@ def list_claude_skills(root: Path) -> dict[str, Any]:
         merged[item["name"]] = item
     items = sorted(merged.values(), key=lambda x: str(x["name"]).lower())
     return {"skills": items, "commands": [c for c in items if c.get("kind") == "command"]}
-    return {"path": rel or "", "entries": entries}
 
 
 def fs_read(

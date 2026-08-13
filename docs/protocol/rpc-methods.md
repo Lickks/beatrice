@@ -58,3 +58,4 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `GET /health` | no auth |
 | `GET /whoami` | same as RPC whoami |
 | `POST /fs/upload` | multipart: `workspace`, `path`, `file` → write binary into workspace (max 100MiB) |
+| `GET /fs/download` | authenticated query: `workspace`, `path` → streamed binary file with `Content-Length` and attachment filename |
