@@ -1,17 +1,9 @@
 # AWB Server on Linux: tmux carrier + real Claude Code CLI + Admin UI
 # Build: docker compose -f deploy/docker/docker-compose.yml build
-
-# --- Admin UI build ---
-FROM node:22-bookworm AS admin-build
-WORKDIR /src/admin-ui
-ARG NPM_REGISTRY=https://registry.npmmirror.com
-COPY admin-ui/package.json admin-ui/package-lock.json* ./
-RUN npm config set registry "$NPM_REGISTRY" \
-    && npm install
-COPY admin-ui/ ./
-RUN npm run build
-
-# --- Runtime ---
+#
+# Admin SPA: build on host first if needed:
+#   cd admin-ui && npm ci && npm run build
+# (outputs into server/awb_server/static/admin)
 FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -61,14 +53,14 @@ COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 RUN node /opt/awb/cc-mgr/cc-mgr.mjs --version
 
 COPY server/awb_server /opt/awb/server/awb_server
-COPY --from=admin-build /src/server/awb_server/static/admin /opt/awb/server/awb_server/static/admin
 COPY control /opt/awb/control
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \
     && chown -R awb:awb /opt/awb \
-    && python -c "import sys; sys.path.insert(0,'/opt/awb/server'); import awb_server"
+    && python -c "import sys; sys.path.insert(0,'/opt/awb/server'); import awb_server" \
+    && test -f /opt/awb/server/awb_server/static/admin/index.html
 
 ENV PYTHONPATH=/opt/awb/server
 EXPOSE 8788
