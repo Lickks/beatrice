@@ -40,7 +40,10 @@ services:
     env_file:
       - .env.lab
     environment:
-      AWB_ENGINE: claude-tmux
+      # Chat turns use original-path cc-mgr (Node SDK). TurnRuntime engine is only
+      # for LEGACY_SEND / session_compact fallback — prefer demo to avoid implying
+      # tmux is the product carrier. Set AWB_ENGINE=claude-tmux only for rollback.
+      AWB_ENGINE: ${AWB_ENGINE:-demo}
       AWB_CLAUDE_BIN: claude
       AWB_CLAUDE_OUTPUT_FORMAT: ${AWB_CLAUDE_OUTPUT_FORMAT:-stream-json}
       AWB_CLAUDE_INCLUDE_PARTIAL: ${AWB_CLAUDE_INCLUDE_PARTIAL:-1}

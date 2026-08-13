@@ -74,10 +74,12 @@ class TurnRuntime:
     Engine runtime for a single turn.
 
     Modes (AWB_ENGINE / engine_mode):
-    - demo: deterministic file ops (no claude/tmux)
-    - claude: direct `claude` CLI subprocess (no tmux)
-    - claude-tmux: **product Linux path** — long-lived tmux session per AWB session;
-      each turn runs claude (or AWB_CLAUDE_BIN) *inside* that tmux (agentim-style)
+    - demo: deterministic file ops (no claude/tmux) — **default** after full
+      original-path migration (product chat is cc-mgr, not TurnRuntime)
+    - claude: direct `claude` CLI subprocess (no tmux) — LEGACY / compact fallback
+    - claude-tmux: long-lived tmux session per AWB session; each turn runs claude
+      inside tmux — **LEGACY only** (AWB_LEGACY_SEND / rollback), not the product
+      chat carrier
     - auto: prefer claude-tmux if tmux+claude, else claude, else demo
 
     Streaming:

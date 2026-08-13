@@ -2,7 +2,9 @@
 set -euo pipefail
 
 export AWB_DATA_DIR="${AWB_DATA_DIR:-/data}"
-export AWB_ENGINE="${AWB_ENGINE:-claude-tmux}"
+# Product chat is original-path cc-mgr. TurnRuntime default is demo (not tmux
+# product carrier). Override AWB_ENGINE=claude-tmux only for LEGACY print-mode.
+export AWB_ENGINE="${AWB_ENGINE:-demo}"
 export AWB_CLAUDE_BIN="${AWB_CLAUDE_BIN:-claude}"
 export AWB_CLAUDE_OUTPUT_FORMAT="${AWB_CLAUDE_OUTPUT_FORMAT:-stream-json}"
 export AWB_CLAUDE_INCLUDE_PARTIAL="${AWB_CLAUDE_INCLUDE_PARTIAL:-1}"

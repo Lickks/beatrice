@@ -1,4 +1,5 @@
-# AWB Server on Linux: tmux carrier + real Claude Code CLI + Admin UI
+# AWB Server on Linux: original-path cc-mgr + Claude Code CLI + Admin UI
+# (tmux remains installed for LEGACY_SEND / compact fallback only)
 # Build: docker compose -f deploy/docker/docker-compose.yml build
 #
 # Admin SPA: build on host first if needed:
@@ -8,7 +9,8 @@ FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
-    AWB_ENGINE=claude-tmux \
+    # Product chat is cc-mgr; TurnRuntime default is demo (not tmux carrier).
+    AWB_ENGINE=demo \
     AWB_CLAUDE_BIN=/usr/local/bin/claude \
     AWB_TMUX_LOG_DIR=/var/log/awb-tmux \
     AWB_DATA_DIR=/data \
