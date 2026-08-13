@@ -56,6 +56,25 @@ def _gateway_key() -> str:
     ).strip()
 
 
+def _resolve_absolute(env_name: str, default: str) -> str | None:
+    """Resolve a (possibly bare) command name to its absolute path.
+
+    The desktop's AWB remoteCcQueryFactory forwards this as
+    pathToClaudeCodeExecutable; the SDK requires an absolute path (it rejects a
+    bare command name). Falls back to shutil.which() when the value is not
+    already absolute.
+    """
+    import shutil
+
+    raw = (os.environ.get(env_name) or "").strip() or default
+    if not raw:
+        return None
+    if os.path.isabs(raw):
+        return raw
+    resolved = shutil.which(raw)
+    return resolved or None
+
+
 def _default_model_id() -> str:
     return (
         os.environ.get("ANTHROPIC_MODEL")
@@ -244,9 +263,12 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         # Path of the `claude` shim inside the AWB Server container. The desktop's
         # AWB remoteCcQueryFactory passes it to the cc-mgr daemon as
         # pathToClaudeCodeExecutable (bundled SDK can't self-locate its native
-        # CLI on a different platform). Default: npm global bin symlink (`which
-        # claude`), which the SDK's native-binary resolver accepts.
-        "claude_bin": os.environ.get("AWB_CLAUDE_BIN") or "/usr/bin/claude",
+        # CLI on a different platform). Always absolute: the SDK rejects a bare
+        # command name. AWB_CLAUDE_BIN may be a bare name (entrypoint default
+        # "claude"), so resolve it via which().
+        "claude_bin": (
+            _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"
+        ),
         # AWB does not support session agent switch yet. Plan mode is supported as a
         # one-shot turn permission override (`permission-mode=plan` on turn_start).
         "supportsSessionAgentSwitch": False,
