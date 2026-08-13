@@ -194,20 +194,142 @@ sudo awb-admin claude-auth clear
 
 普通文件继续经过现有 AWB 路径沙箱和 Linux 权限双重保护。
 
-## 9. Admin Web 页面
+## 9. 管理端改造
 
-在现有 Admin 页面增加：
+管理端不是新做一套后台，而是扩展当前已经存在的 Admin Web、`AdminService` 和 `admin_*` RPC。
 
-- Operator 创建、停用、恢复、归档。
-- Linux uid、HOME、隔离健康状态。
-- cc-mgr daemon 状态、进程 uid、socket 和日志摘要。
-- 当前每人最多 8 个活跃会话的使用情况。
-- Token 签发和吊销。
-- 用户级 skill/plugin 管理。
-- 共享 Claude 认证状态；不显示凭证明文。
-- 一键 doctor、进程回收、备份验证和审计查询。
+### 9.1 当前已经具备
 
-涉及 `useradd`、权限和认证写入的动作由本机受限 provisioner 执行。Admin Web 不能获得任意 root shell。
+当前 Admin Web 已有：
+
+- Operator 创建、显示名修改、启用/停用。
+- Token 签发、吊销、全部轮换、连接包和领取码。
+- 默认 workspace 创建和列表。
+- 会话列表。
+- 按 Operator 的模型用量与趋势。
+- 审计查询。
+- Server 进程列表和 orphan reap API。
+
+这些能力保留，不重复开发。
+
+### 9.2 本次必须新增
+
+#### 系统概览页
+
+展示：
+
+- 共享 Claude 认证状态、脱敏账号标识和最近验证时间。
+- cc-mgr 总数、运行数、异常数。
+- Operator 隔离健康汇总。
+- 磁盘、孤儿进程、最近隔离告警。
+- 当前会话策略：每 Operator 最多 8 个活跃会话。
+
+操作：
+
+- `验证 Claude 认证`
+- `运行全局 Doctor`
+- `回收孤儿进程`
+- `查看隔离告警`
+
+#### 创建 Operator 弹窗
+
+保留名称、显示名、默认 workspace、立即签发连接包；新增：
+
+- `创建 Linux 隔离用户`，生产环境默认勾选且不可静默关闭。
+- 隔离模式：`os_user` / `os_user_sandbox`。
+- 初始化组织级 skill/plugin 模板。
+
+点击创建后，后端必须串行执行：
+
+```text
+建 Operator
+→ 建 Linux 用户
+→ 建 HOME/workspace/state
+→ 设置属主和权限
+→ 初始化 cc-mgr 目录
+→ 执行隔离 Doctor
+→ 建默认 workspace
+→ 签发连接包
+```
+
+任一步失败，页面显示失败步骤和可重试动作；不能建完数据库记录却假装账号可用。
+
+#### Operator 详情页
+
+在现有“用量 / Token / 工作区 / 会话”基础上新增三个 Tab：
+
+**隔离**
+
+- Linux 用户、uid/gid、HOME。
+- personal_root 权限和实际属主。
+- cc-mgr PID、实际 uid、socket、日志位置和状态。
+- 最近 Doctor 结果。
+- 操作：`运行 Doctor`、`修复权限`、`重启 cc-mgr`。
+
+**配置与扩展**
+
+- 用户级 Claude 配置摘要。
+- 用户级 skill/plugin/command 列表、来源和版本。
+- 操作：安装、升级、停用、卸载、恢复上个版本。
+- 项目级内容只展示 workspace 归属，不混入用户级配置。
+
+**生命周期**
+
+- 状态：`provisioning / active / suspended / isolation_degraded / archived`。
+- 操作：停用、恢复、归档、下载归档清单。
+- 删除必须在归档后单独二次确认，不能直接删除 HOME。
+
+#### 会话与进程
+
+现有会话列表增加：
+
+- 是否活跃、对应 cc-mgr PID、Linux uid、开始时间和最后活动时间。
+- 当前活跃数，例如 `5 / 8`。
+- 单会话中断、Operator 全部会话中断、重启 daemon。
+
+只展示和操作现有每人 8 会话策略，不增加全局并发限制。
+
+#### 共享认证页
+
+因为当前只有一个个人订阅，管理端只提供**平台级**认证页，不提供 per-operator 登录按钮：
+
+- 显示已配置/失效、脱敏账号、最近验证时间。
+- 操作：配置、验证、刷新、清除共享认证。
+- 修改认证时明确提示会影响全部 Operator。
+- 不显示 credential 明文，不将其写入 audit 详情。
+
+### 9.3 需要新增的后端管理能力
+
+在现有 `AdminService` 和 `admin_*` RPC 中新增：
+
+| RPC | 用途 |
+|---|---|
+| `admin_system_status` | 认证、隔离、cc-mgr、磁盘和告警汇总 |
+| `admin_operator_provision` | 创建/修复 Linux 用户与目录 |
+| `admin_operator_isolation` | 返回 uid/HOME/权限/Doctor 状态 |
+| `admin_operator_doctor` | 执行单账号隔离检查 |
+| `admin_operator_repair` | 幂等修复属主和权限 |
+| `admin_operator_suspend` / `resume` | 停用/恢复并处理 daemon |
+| `admin_operator_archive` | 归档 HOME/workspace 和 manifest |
+| `admin_ccmgr_status` / `restart` | 管理 Operator daemon |
+| `admin_extension_list/install/remove` | 管理用户级 skill/plugin |
+| `admin_claude_auth_status/verify/update/clear` | 管理唯一共享认证 |
+
+涉及 `useradd`、chown 和认证文件写入的操作由受限本机 provisioner 执行；Admin Web 只能调用固定动作，不能获得任意 root shell。
+
+### 9.4 管理端完成定义
+
+管理员应能只通过 Admin Web 完成：
+
+1. 创建 Operator 并自动完成 Linux 隔离供给。
+2. 获取连接包。
+3. 查看 uid/HOME/cc-mgr/活跃会话 `n / 8`。
+4. 管理用户级 skill/plugin。
+5. 验证唯一共享 Claude 认证。
+6. 停用、恢复、归档账号。
+7. 运行 Doctor 并看到失败步骤和修复结果。
+
+CLI `awb-admin` 与 Web 必须复用同一个 `AdminService`，不能形成两套行为。
 
 ## 10. 停用和归档
 
