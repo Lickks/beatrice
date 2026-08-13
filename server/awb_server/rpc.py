@@ -61,6 +61,7 @@ class RpcRouter:
             "turn_start": self.turn_start,
             "turn_get": self.turn_get,
             "turn_interrupt": self.turn_interrupt,
+            "usage_report": self.usage_report,
             "approval_resolve": self.approval_resolve,
             "admin_stats": self.admin_stats,
             "admin_operator_list": self.admin_operator_list,
@@ -453,6 +454,78 @@ class RpcRouter:
             raise RpcError("turn not found", "not_found", 404)
         ok = self.runtime.interrupt(tid)
         return {"turn_id": tid, "interrupt_signaled": ok}
+
+    def usage_report(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Operator reports one product turn's model usage (cc-mgr / desktop path)."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+
+        def _int(v: Any) -> int:
+            try:
+                n = int(v or 0)
+                return n if n >= 0 else 0
+            except (TypeError, ValueError):
+                return 0
+
+        def _float(v: Any) -> float | None:
+            if v is None or v == "":
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        usage = params.get("usage") if isinstance(params.get("usage"), dict) else params
+        input_tokens = _int(
+            usage.get("input_tokens")
+            if isinstance(usage, dict)
+            else None
+        ) or _int(usage.get("inputTokens") if isinstance(usage, dict) else None)
+        output_tokens = _int(
+            usage.get("output_tokens") if isinstance(usage, dict) else None
+        ) or _int(usage.get("outputTokens") if isinstance(usage, dict) else None)
+        cache_read = _int(
+            usage.get("cache_read_input_tokens") if isinstance(usage, dict) else None
+        ) or _int(usage.get("cacheReadInputTokens") if isinstance(usage, dict) else None)
+        cache_create = _int(
+            usage.get("cache_creation_input_tokens") if isinstance(usage, dict) else None
+        ) or _int(
+            usage.get("cacheCreationInputTokens") if isinstance(usage, dict) else None
+        )
+        cost = _float(params.get("total_cost_usd"))
+        if cost is None and isinstance(usage, dict):
+            cost = _float(usage.get("total_cost_usd")) or _float(usage.get("costUsd"))
+        model = params.get("model") or (usage.get("model") if isinstance(usage, dict) else None)
+        if isinstance(model, str):
+            model = model.strip()[:128] or None
+        else:
+            model = None
+        session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
+        desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
+        source = str(params.get("source") or "cc-mgr").strip() or "cc-mgr"
+
+        if (
+            input_tokens == 0
+            and output_tokens == 0
+            and cache_read == 0
+            and cache_create == 0
+            and cost is None
+        ):
+            return {"recorded": False, "reason": "empty_usage"}
+
+        row = self.store.record_usage(
+            ctx.operator,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read,
+            cache_creation_tokens=cache_create,
+            total_cost_usd=cost,
+            model=model,
+            session_id=session_id,
+            source=source,
+            desktop_session_id=desktop_session_id,
+        )
+        return {"recorded": True, **row}
 
     def approval_resolve(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

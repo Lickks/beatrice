@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import threading
-import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
     from .store import Store
+
+_TZ = ZoneInfo("Asia/Shanghai")
 
 
 class AuditLog:
@@ -46,7 +49,7 @@ class AuditLog:
                 # fall through to JSONL so audit is never totally lost
                 pass
         rec = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "ts": datetime.now(_TZ).isoformat(timespec="seconds"),
             "action": action,
             "actor": actor,
             "method": method,

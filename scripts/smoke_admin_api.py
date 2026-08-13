@@ -206,6 +206,32 @@ def main() -> int:
             assert usage2["totals"]["output_tokens"] >= 20
             assert usage2["totals"]["turns_with_usage"] >= 1
 
+            # operator usage_report (cc-mgr path)
+            r = _rpc(
+                client,
+                rot["access_token"],
+                "usage_report",
+                {
+                    "desktop_session_id": "desktop-sess-smoke",
+                    "source": "cc-mgr",
+                    "model": "smoke-model",
+                    "total_cost_usd": 0.02,
+                    "usage": {"input_tokens": 50, "output_tokens": 10},
+                },
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["result"]["recorded"] is True
+            r = _rpc(client, admin, "admin_operator_usage", {"operator": "alice", "days": 7})
+            assert r.status_code == 200, r.text
+            usage3 = r.json()["result"]
+            assert usage3["totals"]["input_tokens"] >= 150
+
+            # timestamps should be Asia/Shanghai (+08:00), not bare Z
+            r = _rpc(client, admin, "admin_operator_list", {})
+            assert r.status_code == 200, r.text
+            created = r.json()["result"]["operators"][0]["created_at"]
+            assert "+08:00" in created or created.endswith("+08:00"), created
+
             # admin SPA placeholder or built
             r = client.get("/admin/")
             assert r.status_code == 200, r.text

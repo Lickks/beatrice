@@ -7,17 +7,31 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import pymysql
 from pymysql.cursors import DictCursor
 from pymysql.err import IntegrityError, OperationalError
 
+# Product timezone for admin/ops display (China).
+_TZ = ZoneInfo("Asia/Shanghai")
+
 
 def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    """Local wall clock in Asia/Shanghai with explicit offset (+08:00)."""
+    return datetime.now(_TZ).isoformat(timespec="seconds")
+
+
+def _today() -> str:
+    return datetime.now(_TZ).date().isoformat()
+
+
+def _days_ago_iso(days: int) -> str:
+    return (datetime.now(_TZ) - timedelta(days=max(0, days))).isoformat(timespec="seconds")
 
 
 def hash_token(token: str) -> str:
@@ -872,6 +886,93 @@ class Store:
             out["model"] = model.strip()[:128]
         return out
 
+    def record_usage(
+        self,
+        operator: Operator,
+        *,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        cache_read_tokens: int = 0,
+        cache_creation_tokens: int = 0,
+        total_cost_usd: float | None = None,
+        model: str | None = None,
+        session_id: str | None = None,
+        source: str = "cc-mgr",
+        desktop_session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Record one product turn's model usage for an operator (cc-mgr path).
+
+        Creates a lightweight turns row so admin aggregation keeps working even when
+        chat does not go through legacy turn_start/finish_turn.
+        """
+        # Prefer binding to an existing AWB session when provided; else create a
+        # synthetic workspace/session bucket for usage-only accounting.
+        ws_list = self.list_workspaces(operator)
+        if not ws_list:
+            ws = self.create_workspace(operator, "default")
+        else:
+            ws = ws_list[0]
+
+        sess_id = (session_id or "").strip() or None
+        if sess_id:
+            sess = self.get_session(operator, sess_id)
+            if not sess:
+                sess_id = None
+        if not sess_id:
+            title = "usage"
+            if desktop_session_id:
+                title = f"usage:{desktop_session_id[:48]}"
+            # Reuse open usage session for this desktop id when possible
+            if desktop_session_id:
+                for s in self.list_sessions(operator):
+                    if str(s.get("title") or "") == title:
+                        sess_id = s["id"]
+                        break
+            if not sess_id:
+                sess = self.create_session(operator, ws, title=title, engine=source or "cc-mgr")
+                sess_id = sess["id"]
+
+        tid = new_id("turn_")
+        now = _now()
+        note = f"[usage_report source={source}]"
+        if desktop_session_id:
+            note += f" desktop_session={desktop_session_id}"
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO turns(id, session_id, operator_id, status, input_text, "
+                    "output_text, error, created_at, finished_at, input_tokens, output_tokens, "
+                    "cache_read_tokens, cache_creation_tokens, total_cost_usd, model) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        tid,
+                        sess_id,
+                        operator.id,
+                        "done",
+                        note,
+                        "",
+                        None,
+                        now,
+                        now,
+                        int(input_tokens or 0),
+                        int(output_tokens or 0),
+                        int(cache_read_tokens or 0),
+                        int(cache_creation_tokens or 0),
+                        float(total_cost_usd) if total_cost_usd is not None else None,
+                        (model or None),
+                    ),
+                )
+        return {
+            "turn_id": tid,
+            "session_id": sess_id,
+            "operator": operator.name,
+            "input_tokens": int(input_tokens or 0),
+            "output_tokens": int(output_tokens or 0),
+            "total_cost_usd": float(total_cost_usd) if total_cost_usd is not None else None,
+            "model": model,
+            "created_at": now,
+        }
+
     def operator_usage(
         self,
         operator_name: str,
@@ -885,9 +986,7 @@ class Store:
             return None
         days = max(1, min(int(days), 90))
         recent_limit = max(1, min(int(recent_limit), 100))
-        since = time.strftime(
-            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400)
-        )
+        since = _days_ago_iso(days)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -924,12 +1023,12 @@ class Store:
                 )
                 recent = [dict(r) for r in cur.fetchall()]
 
-        # fill missing days with zeros for stable charts
+        # fill missing days with zeros for stable charts (Asia/Shanghai calendar days)
         day_map = {r["day"]: r for r in daily_rows if r.get("day")}
         series: list[dict[str, Any]] = []
-        now_ts = time.time()
+        today = datetime.now(_TZ).date()
         for i in range(days - 1, -1, -1):
-            d = time.strftime("%Y-%m-%d", time.gmtime(now_ts - i * 86400))
+            d = (today - timedelta(days=i)).isoformat()
             row = day_map.get(d) or {
                 "day": d,
                 "input_tokens": 0,
@@ -1053,8 +1152,9 @@ class Store:
         code = new_claim_code()
         cid = new_id("clm_")
         created = _now()
-        expires_ts = time.time() + max(1, int(ttl_hours)) * 3600
-        expires_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires_ts))
+        expires_at = (
+            datetime.now(_TZ) + timedelta(hours=max(1, int(ttl_hours)))
+        ).isoformat(timespec="seconds")
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -1174,10 +1274,8 @@ class Store:
                     "SELECT COUNT(*) AS n FROM sessions WHERE status = 'running'"
                 )
                 sess_running = int(cur.fetchone()["n"])
-                # last 24h turns by string compare on ISO UTC works for fixed format
-                since = time.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400)
-                )
+                # last 24h turns by string compare on ISO local timestamps
+                since = _days_ago_iso(1)
                 cur.execute(
                     "SELECT COUNT(*) AS n FROM turns WHERE created_at >= %s", (since,)
                 )
