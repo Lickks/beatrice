@@ -403,19 +403,102 @@ function hasMentionText(existingText: string, block: { path: string; kind?: 'fil
   return existingText.includes(rawMentionText(block)) || existingText.includes(quotedMentionText(block));
 }
 
+type ClaudeImageMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+
+type ClaudeSdkContentBlock =
+  | {
+      type: 'image';
+      source: {
+        type: 'base64';
+        media_type: ClaudeImageMediaType;
+        data: string;
+      };
+    }
+  | { type: 'text'; text: string };
+
+interface ClaudeInputImageResizer {
+  process(absPath: string): Promise<string>;
+  validateBuffer(data: Buffer): Promise<boolean>;
+}
+
+const CLAUDE_INLINE_IMAGE_MAX_ENCODED_BYTES = 5 * 1024 * 1024;
+
+function base64EncodedByteLength(rawByteLength: number): number {
+  return Math.ceil(rawByteLength / 3) * 4;
+}
+
+function detectClaudeImageMediaType(data: Buffer): ClaudeImageMediaType | null {
+  if (
+    data.length >= 8
+    && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return 'image/png';
+  }
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (data.length >= 6) {
+    const signature = data.toString('ascii', 0, 6);
+    if (signature === 'GIF87a' || signature === 'GIF89a') return 'image/gif';
+  }
+  if (
+    data.length >= 12
+    && data.toString('ascii', 0, 4) === 'RIFF'
+    && data.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+async function toClaudeImageBlock(
+  imagePath: string,
+  validateBuffer: (data: Buffer) => Promise<boolean>,
+): Promise<ClaudeSdkContentBlock | null> {
+  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+  try {
+    handle = await fs.open(imagePath, 'r');
+    const stat = await handle.stat();
+    if (
+      !stat.isFile()
+      || stat.size <= 0
+      || base64EncodedByteLength(stat.size) > CLAUDE_INLINE_IMAGE_MAX_ENCODED_BYTES
+    ) {
+      return null;
+    }
+    const data = await handle.readFile();
+    if (
+      data.length === 0
+      || base64EncodedByteLength(data.length) > CLAUDE_INLINE_IMAGE_MAX_ENCODED_BYTES
+    ) return null;
+    const mediaType = detectClaudeImageMediaType(data);
+    if (!mediaType) return null;
+    if (!(await validateBuffer(data))) return null;
+    const encodedData = data.toString('base64');
+    return {
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: mediaType,
+        data: encodedData,
+      },
+    };
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
 /**
  * 把 maker-core 的 UserMessage content 装配成 Claude SDK 接受的形式。
- *
- * Async 而非 sync —— image block 的 absPath 会先经过 image-resizer 透明替换为
- * 缩好的缓存副本路径(命中走缓存近乎 0ms, miss 后台 sharp 处理 ~200-500ms),
- * 再以 @"resizedAbsPath" 形态注入到 prefix。Claude SDK 后续读 mention 引用的
- * 就是缩好的文件, 显著节省 vision token。
- *
- * 失败 (sharp 不可用 / 文件不存在 / GIF / 超时) 安全降级回原 path, 不阻塞 send。
+ * 图片按需压缩后统一发送为原生 image block；无法安全内联时回退为原有路径引用。
  */
 export async function toClaudeSdkContent(
   content: UserMessage['content'],
-): Promise<string | Array<{ type: string; [k: string]: unknown }>> {
+  imageResizer: ClaudeInputImageResizer = getDefaultImageResizer(),
+  readImagePathsLocally = true,
+): Promise<string | ClaudeSdkContentBlock[]> {
   if (typeof content === 'string') return content;
 
   const textParts = content
@@ -424,18 +507,32 @@ export async function toClaudeSdkContent(
   const existingText = textParts.join('\n');
   const refs: string[] = [];
 
-  // 先把所有 image block 的 path 收集出来批量 resize (并发由 resizer 内部 semaphore 控)。
-  // 同 turn 多张图能并发处理, 不需要在这里串行 await。
-  const resizer = getDefaultImageResizer();
-  const imagePathPromises = new Map<number, Promise<string>>();
+  const imageBlockPromises = new Map<
+    number,
+    Promise<{ block: ClaudeSdkContentBlock | null; finalPath: string }>
+  >();
   content.forEach((block, idx) => {
-    if (block.type === 'image') {
-      imagePathPromises.set(idx, resizer.process(block.path));
+    if (block.type === 'image' && readImagePathsLocally) {
+      imageBlockPromises.set(
+        idx,
+        imageResizer.process(block.path).then(async (finalPath) => {
+          return {
+            block: await toClaudeImageBlock(
+              finalPath,
+              (data) => imageResizer.validateBuffer(data),
+            ),
+            finalPath,
+          };
+        }),
+      );
     }
   });
-  const resizedPaths = new Map<number, string>();
-  for (const [idx, p] of imagePathPromises) {
-    resizedPaths.set(idx, await p);
+  const resolvedImages = new Map<
+    number,
+    { block: ClaudeSdkContentBlock | null; finalPath: string }
+  >();
+  for (const [idx, promise] of imageBlockPromises) {
+    resolvedImages.set(idx, await promise);
   }
 
   content.forEach((block, idx) => {
@@ -444,7 +541,9 @@ export async function toClaudeSdkContent(
     if (block.type === 'mention') {
       mentionBlock = { path: block.path, kind: block.kind };
     } else if (block.type === 'image') {
-      mentionBlock = { path: resizedPaths.get(idx) ?? block.path, kind: 'file' as const };
+      const resolvedImage = resolvedImages.get(idx);
+      if (resolvedImage?.block) return;
+      mentionBlock = { path: resolvedImage?.finalPath ?? block.path, kind: 'file' as const };
     } else {
       mentionBlock = { path: block.path, kind: 'file' as const };
     }
@@ -455,7 +554,9 @@ export async function toClaudeSdkContent(
 
   const prefix = refs.length > 0 ? `${refs.join(' ')} ` : '';
   const text = `${prefix}${textParts.join('\n')}`.trim();
-  return text || prefix.trim();
+  const imageBlocks = [...resolvedImages.values()].flatMap(({ block }) => (block ? [block] : []));
+  if (imageBlocks.length === 0) return text || prefix.trim();
+  return text ? [...imageBlocks, { type: 'text', text }] : imageBlocks;
 }
 
 function userMessageTextForCapabilityRouting(content: UserMessage['content']): string {
@@ -1332,7 +1433,7 @@ export class ClaudeCodeAgent extends BaseAgent {
     // checkpoint snapshot 的 messageId (cli.js:7086382), rewind preview 反查同款 uuid。
     type SdkUserInput = {
       type: 'user';
-      message: { role: 'user'; content: string | Array<{ type: string; [k: string]: unknown }> };
+      message: { role: 'user'; content: string | ClaudeSdkContentBlock[] };
       parent_tool_use_id: null;
       uuid?: string;
     };
@@ -4949,6 +5050,95 @@ export class ClaudeCodeAgent extends BaseAgent {
         releaseCancellationRebuildGate?.();
       }
     }
+    // **Remote attachment guard**: 远端 session 的 cc 进程跑在 SSH/AWB host 上。
+    // 只拦「控制端本机路径」；已 stage 的工作区相对路径、远端绝对路径
+    // （/data/operators/...、/home/... 远端 home、uploads/...）一律放行。
+    // converted 是 toClaudeSdkContent 的产物：图片被内联成原生 base64 image block 时
+    // 转换结果里不再出现它的路径引用，此时远端根本不需要读这个文件，不告警。
+    const warnIfRemoteDesktopAttachment = (
+      content: UserMessage['content'],
+      converted: string | ClaudeSdkContentBlock[],
+    ): void => {
+      if (!opts.remoteHostId || !Array.isArray(content)) return;
+      const convertedText = typeof converted === 'string'
+        ? converted
+        : converted.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
+      const looksControllerLocalPath = (p: unknown): boolean => {
+        if (typeof p !== 'string' || !p.trim()) return false;
+        const s = p.trim().replace(/\\/g, '/');
+        // Managed media / clipboard / file URL on the controller.
+        if (
+          s.startsWith('cindy-media://') ||
+          s.startsWith('xdt-image://') ||
+          s.startsWith('xdt-file://') ||
+          s.startsWith('xdt-video://') ||
+          s.startsWith('clipboard://') ||
+          s.startsWith('file://')
+        ) {
+          return true;
+        }
+        // Windows drive / UNC — always controller-local for our remote hosts.
+        if (/^[a-zA-Z]:\//.test(s) || s.startsWith('//')) return true;
+        // Workspace-relative paths already staged for the remote agent.
+        if (!s.startsWith('/')) return false;
+        // Known remote roots (AWB / typical Linux remote workspaces).
+        if (
+          s.startsWith('/data/operators/') ||
+          s.startsWith('/data/') ||
+          s.startsWith('/workspace/') ||
+          s.startsWith('/workspaces/') ||
+          s.startsWith('/home/') ||
+          s.startsWith('/root/') ||
+          s.startsWith('/opt/') ||
+          s.startsWith('/srv/') ||
+          s.startsWith('/var/lib/') ||
+          s.startsWith('/mnt/') ||
+          s.startsWith('/media/')
+        ) {
+          return false;
+        }
+        // Controller desktop temp / media store materializations.
+        if (
+          s.startsWith('/Users/') ||
+          s.startsWith('/var/folders/') ||
+          s.startsWith('/private/var/folders/') ||
+          s.startsWith('/tmp/cindy-') ||
+          s.includes('/cindy-attachments/') ||
+          s.includes('/cindy-media/') ||
+          s.includes('/AppData/') ||
+          s.includes('/BeatriceGlobal/') ||
+          s.includes('/Cindy/')
+        ) {
+          return true;
+        }
+        // Other absolute paths: do not hard-fail (could be remote).
+        return false;
+      };
+      const hasInaccessibleLocalAttachment = content.some((block) => {
+        if (block.type !== 'image' && block.type !== 'file' && block.type !== 'mention') {
+          return false;
+        }
+        const path = (block as { path?: unknown }).path;
+        // 图片已内联成 base64 image block → 远端不再需要这个路径。
+        if (block.type === 'image' && typeof path === 'string' && !convertedText.includes(path)) {
+          return false;
+        }
+        return looksControllerLocalPath(path);
+      });
+      if (!hasInaccessibleLocalAttachment) return;
+      log.warn('cc remote: local file/image attachment not accessible on remote session', {
+        sessionId: opts.sessionId,
+        hostId: opts.remoteHostId,
+      });
+      eventQueue.push({
+        type: 'error',
+        data: {
+          message: '[REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED] Local file/image attachments are not accessible on remote sessions. Paste content directly instead.',
+          isTerminal: false,
+        },
+        source: 'claude-code',
+      });
+    };
     const handle: AgentSessionHandle = {
       get id() { return sdkSessionId ?? '<pending>'; },
       agentKind: 'claude-code',
@@ -5268,84 +5458,20 @@ export class ClaudeCodeAgent extends BaseAgent {
               reviewReadGrants,
             );
           }
-          const content = await toClaudeSdkContent(message.content);
+          // SSH 图片路径属于远端主机，不能在桌面端压缩或读取；保留路径引用交给远端 SDK。
+          // AWB 会话的附件由控制端本机持有(上传前就在桌面上),恒为远端却必须内联,
+          // 否则永远走不到 base64 image block 分支。
+          const content = await toClaudeSdkContent(
+            message.content,
+            undefined,
+            !opts.remoteHostId || awbRemote,
+          );
           if (sendOpts?.signal?.aborted) {
             throw new Error('Claude send cancelled before acceptance');
           }
-          // **Remote attachment guard**: 远端 session 的 cc 进程跑在 SSH/AWB host 上。
-          // 只拦「控制端本机路径」；已 stage 的工作区相对路径、远端绝对路径
-          // （/data/operators/...、/home/... 远端 home、uploads/...）一律放行。
-          if (opts.remoteHostId && Array.isArray(message.content)) {
-            const looksControllerLocalPath = (p: unknown): boolean => {
-              if (typeof p !== 'string' || !p.trim()) return false;
-              const s = p.trim().replace(/\\/g, '/');
-              // Managed media / clipboard / file URL on the controller.
-              if (
-                s.startsWith('cindy-media://') ||
-                s.startsWith('xdt-image://') ||
-                s.startsWith('xdt-file://') ||
-                s.startsWith('xdt-video://') ||
-                s.startsWith('clipboard://') ||
-                s.startsWith('file://')
-              ) {
-                return true;
-              }
-              // Windows drive / UNC — always controller-local for our remote hosts.
-              if (/^[a-zA-Z]:\//.test(s) || s.startsWith('//')) return true;
-              // Workspace-relative paths already staged for the remote agent.
-              if (!s.startsWith('/')) return false;
-              // Known remote roots (AWB / typical Linux remote workspaces).
-              if (
-                s.startsWith('/data/operators/') ||
-                s.startsWith('/data/') ||
-                s.startsWith('/workspace/') ||
-                s.startsWith('/workspaces/') ||
-                s.startsWith('/home/') ||
-                s.startsWith('/root/') ||
-                s.startsWith('/opt/') ||
-                s.startsWith('/srv/') ||
-                s.startsWith('/var/lib/') ||
-                s.startsWith('/mnt/') ||
-                s.startsWith('/media/')
-              ) {
-                return false;
-              }
-              // Controller desktop temp / media store materializations.
-              if (
-                s.startsWith('/Users/') ||
-                s.startsWith('/var/folders/') ||
-                s.startsWith('/private/var/folders/') ||
-                s.startsWith('/tmp/cindy-') ||
-                s.includes('/cindy-attachments/') ||
-                s.includes('/cindy-media/') ||
-                s.includes('/AppData/') ||
-                s.includes('/BeatriceGlobal/') ||
-                s.includes('/Cindy/')
-              ) {
-                return true;
-              }
-              // Other absolute paths: do not hard-fail (could be remote).
-              return false;
-            };
-            const hasInaccessibleLocalAttachment = message.content.some((b) => {
-              if (b.type !== 'image' && b.type !== 'file' && b.type !== 'mention') return false;
-              return looksControllerLocalPath((b as { path?: unknown }).path);
-            });
-            if (hasInaccessibleLocalAttachment) {
-              log.warn('cc remote: local file/image attachment not accessible on remote session', {
-                sessionId: opts.sessionId,
-                hostId: opts.remoteHostId,
-              });
-              eventQueue.push({
-                type: 'error',
-                data: {
-                  message: '[REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED] Local file/image attachments are not accessible on remote sessions. Paste content directly instead.',
-                  isTerminal: false,
-                },
-                source: 'claude-code',
-              });
-            }
-          }
+          // **Remote attachment guard**: 见 warnIfRemoteDesktopAttachment —— 只拦控制端本机
+          // 路径,已内联成 base64 image block 的图片和远端可读的路径都放行。
+          warnIfRemoteDesktopAttachment(message.content, content);
           // Claude Code streaming-input 协议要求 message 包装层,漏掉会 exit code 1。
           // sendOpts.messageUuid 注入到 SDK input.uuid — SDK 透传当作 file checkpoint
           // snapshot 的 messageId, rewind preview 拿同款 uuid 调 rewindFiles dryRun。
@@ -5415,7 +5541,12 @@ export class ClaudeCodeAgent extends BaseAgent {
             reviewReadGrants,
           );
         }
-        const content = await toClaudeSdkContent(message.content);
+        // steer 与 send 保持同一来源边界：SSH 图片路径只由远端 SDK 读取,AWB 一律内联。
+        const content = await toClaudeSdkContent(
+          message.content,
+          undefined,
+          !opts.remoteHostId || awbRemote,
+        );
         if (sendOpts?.signal?.aborted) {
           throw new Error('Claude steer cancelled before acceptance');
         }
@@ -5425,6 +5556,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           // keeps the original queue/composer content and lets the user retry.
           throw new Error('No active Claude turn to steer');
         }
+        warnIfRemoteDesktopAttachment(message.content, content);
         // Same-turn steering deliberately does NOT call beginTurn(), reset the
         // tool-loop guard, or emit a new running status. Those are turn-start
         // side effects; doing them here would corrupt usage attribution and make
