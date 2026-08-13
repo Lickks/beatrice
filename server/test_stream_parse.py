@@ -165,21 +165,25 @@ def test_stream_event_wrapper() -> None:
             }
         )
         pieces.extend(acc.feed_line(line))
-    # thinking should not pollute assistant text
-    pieces.extend(
-        acc.feed_line(
-            json.dumps(
-                {
-                    "type": "stream_event",
-                    "event": {
-                        "type": "content_block_delta",
-                        "delta": {"type": "thinking_delta", "thinking": "secret"},
-                    },
-                }
-            )
+    # thinking must not pollute assistant text, but should emit thinking pieces
+    think_pieces = acc.feed_line(
+        json.dumps(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "thinking_delta", "thinking": "secret"},
+                },
+            }
         )
     )
+    pieces.extend(think_pieces)
     assert "".join(p.text_delta for p in pieces) == "流式OK"
+    assert any(p.thinking and p.thinking.get("stage") == "start" for p in think_pieces)
+    assert any(
+        p.thinking and p.thinking.get("stage") == "delta" and p.thinking.get("text") == "secret"
+        for p in think_pieces
+    )
     assert acc.session_id == "sess_wrap"
     assert acc.saw_partial_text is True
     # later assistant snapshot should not re-emit
@@ -194,6 +198,121 @@ def test_stream_event_wrapper() -> None:
     assert sum(1 for p in p2 if p.text_delta) == 0
 
 
+def test_thinking_final_from_assistant() -> None:
+    acc = StreamAccumulator()
+    pieces = acc.feed_line(
+        json.dumps(
+            {
+                "type": "assistant",
+                "uuid": "msg-1",
+                "message": {
+                    "id": "msg-1",
+                    "model": "claude-sonnet",
+                    "content": [
+                        {"type": "thinking", "thinking": "plan first"},
+                        {"type": "text", "text": "hello"},
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_1",
+                            "name": "Read",
+                            "input": {"file_path": "/a"},
+                        },
+                    ],
+                },
+                "session_id": "s_th",
+            }
+        )
+    )
+    assert any(
+        p.thinking and p.thinking.get("stage") == "final" and p.thinking.get("text") == "plan first"
+        for p in pieces
+    )
+    assert any(p.text_delta == "hello" for p in pieces)
+    tools = [p.tool for p in pieces if p.tool]
+    assert tools and tools[0]["name"] == "Read"
+    metas = [p.agent_meta for p in pieces if p.agent_meta]
+    assert any(m and m.get("model") == "claude-sonnet" for m in metas)
+
+
+def test_parent_tool_use_id_on_tool() -> None:
+    acc = StreamAccumulator()
+    pieces = acc.feed_line(
+        json.dumps(
+            {
+                "type": "stream_event",
+                "parent_tool_use_id": "parent_agent_1",
+                "event": {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {
+                        "type": "tool_use",
+                        "id": "child_tool_1",
+                        "name": "Bash",
+                        "input": {},
+                    },
+                },
+            }
+        )
+    )
+    pieces.extend(
+        acc.feed_line(
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "parent_tool_use_id": "parent_agent_1",
+                    "event": {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": '{"command":"ls"}',
+                        },
+                    },
+                }
+            )
+        )
+    )
+    pieces.extend(
+        acc.feed_line(
+            json.dumps(
+                {
+                    "type": "stream_event",
+                    "parent_tool_use_id": "parent_agent_1",
+                    "event": {"type": "content_block_stop", "index": 0},
+                }
+            )
+        )
+    )
+    tools = [p for p in pieces if p.tool]
+    assert len(tools) == 1
+    assert tools[0].tool["parent_tool_use_id"] == "parent_agent_1"
+    assert tools[0].agent_meta and tools[0].agent_meta.get("parentUuid") == "parent_agent_1"
+    assert tools[0].tool["input"]["command"] == "ls"
+
+
+def test_system_task_started() -> None:
+    acc = StreamAccumulator()
+    pieces = acc.feed_line(
+        json.dumps(
+            {
+                "type": "system",
+                "subtype": "task_started",
+                "task_id": "t1",
+                "tool_use_id": "agent_tool_1",
+                "description": "Scout repo",
+                "prompt": "find bugs",
+                "task_type": "local_agent",
+            }
+        )
+    )
+    tasks = [p.agent_task for p in pieces if p.agent_task]
+    assert len(tasks) == 1
+    assert tasks[0]["taskId"] == "t1"
+    assert tasks[0]["parentToolUseId"] == "agent_tool_1"
+    assert tasks[0]["status"] == "running"
+    assert tasks[0]["title"] == "Scout repo"
+
+
 def main() -> int:
     test_partial_deltas()
     test_assistant_snapshot_once()
@@ -203,6 +322,9 @@ def main() -> int:
     test_live_usage_from_message_start()
     test_plain_fallback()
     test_stream_event_wrapper()
+    test_thinking_final_from_assistant()
+    test_parent_tool_use_id_on_tool()
+    test_system_task_started()
     print("STREAM_PARSE_OK")
     return 0
 
