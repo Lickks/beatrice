@@ -225,7 +225,10 @@ class TurnRuntime:
             )
             done_data: dict[str, Any] = {"output": output, "resume_id": resume}
             if usage:
-                done_data["usage"] = usage
+                # Flatten the usage summary into the done payload so the client
+                # reads result.usage / total_cost_usd / model_usage at the top
+                # level (mirrors the local claude-code `done` event shape).
+                done_data.update(usage)
             self._emit(sid, tid, "done", done_data)
         except InterruptedError:
             self.store.finish_turn(
