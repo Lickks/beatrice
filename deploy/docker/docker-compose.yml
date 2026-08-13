@@ -26,6 +26,7 @@ services:
       AWB_DATA_DIR: /data
       AWB_TMUX_LOG_DIR: /var/log/awb-tmux
       AWB_TMUX_TURN_TIMEOUT: ${AWB_TMUX_TURN_TIMEOUT:-180}
+      AWB_TMUX_PLAN_TURN_TIMEOUT: ${AWB_TMUX_PLAN_TURN_TIMEOUT:-900}
       AWB_CLAUDE_PERMISSION_MODE: ${AWB_CLAUDE_PERMISSION_MODE:-bypassPermissions}
       CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1"
       # Claude Code → your Anthropic-compatible gateway

@@ -649,12 +649,21 @@ class TurnRuntime:
             self._handle_stream_pieces(sid, tid, acc, line)
 
         try:
+            # Plan turns often spend several minutes exploring before producing the
+            # final plan. Give them a longer default while preserving the ordinary
+            # turn timeout and both environment overrides.
+            timeout_env = (
+                "AWB_TMUX_PLAN_TURN_TIMEOUT"
+                if turn.get("plan_mode")
+                else "AWB_TMUX_TURN_TIMEOUT"
+            )
+            timeout_default = "900" if turn.get("plan_mode") else "180"
             raw = self.tmux.run_turn_command(
                 awb_session_id=sid,
                 cwd=cwd,
                 command=cmd,
                 stop_flag=stopped,
-                timeout_sec=float(os.environ.get("AWB_TMUX_TURN_TIMEOUT", "180")),
+                timeout_sec=float(os.environ.get(timeout_env, timeout_default)),
                 on_line=on_line,
                 line_buffered=True,
             )
