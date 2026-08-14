@@ -78,11 +78,22 @@ def _reject_special_file(target: Path, *, op: str = "access") -> None:
         raise FsError(f"special files are not allowed ({op})", "fs_special_file")
 
 
-def fs_extract_archive(root: Path, rel: str, *, max_bytes: int = 50 * 1024 * 1024) -> dict[str, Any]:
+def fs_extract_archive(
+    root: Path,
+    rel: str,
+    *,
+    dest_prefix: str = "",
+    delete_archive: bool = False,
+    max_bytes: int = 100 * 1024 * 1024,
+) -> dict[str, Any]:
     """Safely extract a zip archive into the workspace.
 
     Guards against zip-slip, absolute paths and symlink entries escaping the
     workspace root. Returns per-entry write results.
+
+    ``dest_prefix`` optionally nests every archive entry under a workspace-relative
+    directory (used by folder upload: zip entries are relative to the folder root,
+    while the browser destination may be ``docs/MyProject``).
     """
     target = resolve_under(root, rel)
     if not target.is_file():
@@ -92,26 +103,42 @@ def fs_extract_archive(root: Path, rel: str, *, max_bytes: int = 50 * 1024 * 102
     size = target.stat().st_size
     if size > max_bytes:
         raise FsError(f"archive too large ({size} > {max_bytes})", "fs_too_large")
+
+    prefix = (dest_prefix or "").replace("\\", "/").strip().strip("/")
+    if prefix:
+        # Validate prefix itself cannot escape.
+        resolve_under(root, prefix)
+
     dest_root = root.resolve()
     written: list[dict[str, Any]] = []
     try:
         with zipfile.ZipFile(target) as zf:
             for info in zf.infolist():
                 # Normalize and reject traversal / absolute entries.
-                name = info.filename.replace("\\", "/")
-                if name.startswith("/") or ":" in name.split("/")[0]:
+                # Absolute check must happen before stripping leading slashes.
+                raw_name = info.filename.replace("\\", "/")
+                if not raw_name or raw_name == "/":
+                    continue
+                if raw_name.startswith("/") or ":" in raw_name.split("/")[0]:
                     raise FsError("archive contains absolute path", "fs_archive_traversal")
+                # Directory markers often end with '/'; keep path without trailing slash
+                # for join, but remember kind via is_dir().
+                is_dir_entry = info.is_dir() or raw_name.endswith("/")
+                name = raw_name.strip("/")
+                if not name:
+                    continue
                 parts = PurePosixPath(name).parts
                 if any(p in ("..", "") for p in parts):
                     raise FsError("archive contains traversal path", "fs_archive_traversal")
-                out_path = (dest_root / name).resolve()
+                out_rel = f"{prefix}/{name}" if prefix else name
+                out_path = (dest_root / out_rel).resolve()
                 try:
                     out_path.relative_to(dest_root)
                 except ValueError as e:
                     raise FsError("archive entry escapes workspace", "fs_archive_traversal") from e
-                if info.is_dir():
+                if is_dir_entry:
                     out_path.mkdir(parents=True, exist_ok=True)
-                    written.append({"path": name, "kind": "dir"})
+                    written.append({"path": out_rel, "kind": "dir"})
                     continue
                 if stat.S_ISLNK(info.external_attr >> 16):
                     raise FsError("archive symlinks are not allowed", "fs_archive_symlink")
@@ -122,10 +149,24 @@ def fs_extract_archive(root: Path, rel: str, *, max_bytes: int = 50 * 1024 * 102
                         if not chunk:
                             break
                         dst.write(chunk)
-                written.append({"path": name, "kind": "file", "size": info.file_size})
+                written.append({"path": out_rel, "kind": "file", "size": info.file_size})
     except zipfile.BadZipFile as e:
         raise FsError("invalid zip archive", "fs_archive_invalid") from e
-    return {"archive": rel, "extracted": len(written), "entries": written}
+
+    if delete_archive:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            # Extraction already succeeded; leftover temp zip is non-fatal.
+            pass
+
+    return {
+        "archive": rel,
+        "dest_prefix": prefix,
+        "extracted": len(written),
+        "entries": written,
+        "deleted_archive": bool(delete_archive),
+    }
 
 
 def fs_list(root: Path, rel: str = "") -> dict[str, Any]:

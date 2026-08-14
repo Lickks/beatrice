@@ -52,6 +52,7 @@ class RpcRouter:
             "fs_mkdir": self.fs_mkdir,
             "fs_rename": self.fs_rename,
             "fs_delete": self.fs_delete,
+            "fs_extract_archive": self.fs_extract_archive,
             "skill_list": self.skill_list,
             "session_list": self.session_list,
             "session_create": self.session_create,
@@ -281,6 +282,27 @@ class RpcRouter:
             return fsmod.fs_delete(root, rel)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+
+    def fs_extract_archive(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Extract a workspace-relative .zip into the workspace (optionally under dest_prefix)."""
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or params.get("archive") or "").strip()
+        if not rel:
+            raise RpcError("path required (workspace-relative .zip)", "bad_params")
+        dest_prefix = str(params.get("dest_prefix") or params.get("dest") or "").strip()
+        delete_archive = bool(params.get("delete_archive") or params.get("delete") or False)
+        try:
+            return fsmod.fs_extract_archive(
+                root,
+                rel,
+                dest_prefix=dest_prefix,
+                delete_archive=delete_archive,
+            )
+        except fsmod.FsError as e:
+            status = 413 if e.code == "fs_too_large" else 400
+            if e.code == "fs_not_found":
+                status = 404
+            raise RpcError(e.message, e.code, status) from e
 
     # --- sessions / turns ---
 

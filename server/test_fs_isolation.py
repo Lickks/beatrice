@@ -128,6 +128,30 @@ def test_zip_normal_extract_ok(tmp_path: Path) -> None:
     assert (root / "b.txt").read_text(encoding="utf-8") == "yo"
 
 
+def test_zip_extract_with_dest_prefix_and_delete(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / ".awb-upload-tmp" / "pack.zip"
+    archive.parent.mkdir(parents=True)
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("nested/a.txt", "hi")
+        zf.writestr("b.txt", "yo")
+        zf.writestr("empty/", "")
+    res = fs_extract_archive(
+        root,
+        ".awb-upload-tmp/pack.zip",
+        dest_prefix="docs/MyFolder",
+        delete_archive=True,
+    )
+    assert res["extracted"] >= 2
+    assert res["dest_prefix"] == "docs/MyFolder"
+    assert res["deleted_archive"] is True
+    assert (root / "docs" / "MyFolder" / "nested" / "a.txt").read_text(encoding="utf-8") == "hi"
+    assert (root / "docs" / "MyFolder" / "b.txt").read_text(encoding="utf-8") == "yo"
+    assert (root / "docs" / "MyFolder" / "empty").is_dir()
+    assert not archive.exists()
+
+
 def main() -> int:
     import tempfile
 
@@ -140,6 +164,7 @@ def main() -> int:
         test_zip_slip_rejected(base / "t5")
         test_zip_absolute_rejected(base / "t6")
         test_zip_normal_extract_ok(base / "t7")
+        test_zip_extract_with_dest_prefix_and_delete(base / "t8")
     print("FS_ISOLATION_OK")
     return 0
 
