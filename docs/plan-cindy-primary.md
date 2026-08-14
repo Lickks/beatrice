@@ -1,14 +1,17 @@
 # Agent Workbench — Cindy 底座 + 应用层远程执行计划
 
-> 状态：当前主计划  
+> 状态：**历史主计划**（能力已大体落地；现行运维看 README / runbook）  
 > 日期：2026-08-12（第二版，纠正远程模型）  
 > 取代：第一版「Cindy + SSH 远程工作区」草案；Codexia / CloudCLI 双轨仍作废  
+>
+> **品牌更正（2026-08-14）**：文中「Cindy」多指 **开源 monorepo 底座** 与 fork 工程。  
+> 对用户交付的桌面客户端产品名是 **Beatrice**。现行术语见 [`CONTEXT.md`](CONTEXT.md)。
 
 ---
 
 ## 0. 一句话
 
-**桌面用 Cindy fork；远程用 agentim 同构的应用服务器（HTTP/WS + Access Token），在 Linux 上管 Personal Root 与 Claude Code。**  
+**桌面用 Cindy fork（产品品牌 Beatrice）；远程用 agentim 同构的应用服务器（HTTP/WS + Access Token），在 Linux 上管 Personal Root 与 Claude Code。**  
 正式入口不是 SSH，不是网页 IM 总线。
 
 ---
