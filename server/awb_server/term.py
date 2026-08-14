@@ -29,6 +29,7 @@ import signal
 import struct
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -61,7 +62,9 @@ _SHELL_ALLOWLIST = (
     "/usr/bin/sh",
 )
 _DEFAULT_SHELL = "/bin/bash"
-_MAX_SESSIONS_PER_OPERATOR = 1
+# Per-operator interactive shells. Beyond the cap, TermHost closes the
+# least-recently-active session (LRU), matching cc-mgr live-session policy.
+_MAX_SESSIONS_PER_OPERATOR = 3
 _READ_CHUNK = 64 * 1024
 
 # Names we never want discoverable via PATH inside interactive shells.
@@ -379,6 +382,11 @@ class TermSession:
     lock: threading.Lock = field(default_factory=threading.Lock)
     # Optional temp files owned by this session (e.g. bashrc outside personal_root).
     cleanup_paths: list[str] = field(default_factory=list)
+    # Epoch seconds of last stdin/stdout/resize activity (LRU victim ranking).
+    last_activity_at: float = field(default_factory=time.time)
+
+    def touch(self) -> None:
+        self.last_activity_at = time.time()
 
     def resize(self, cols: int, rows: int) -> None:
         cols = max(1, min(int(cols), 500))
@@ -392,6 +400,7 @@ class TermSession:
                 log.debug("term resize ioctl failed: %s", e)
             self.cols = cols
             self.rows = rows
+            self.touch()
 
     def write(self, data: bytes) -> None:
         with self.lock:
@@ -406,6 +415,8 @@ class TermSession:
                         continue
                     raise
                 view = view[n:]
+            if data:
+                self.touch()
 
     def close(self) -> None:
         with self.lock:
@@ -462,18 +473,43 @@ class TermHost:
             s.close()
 
     def _register(self, session: TermSession) -> None:
+        """Register ``session``; LRU-close older shells past the per-operator cap.
+
+        Closing victims is done outside the host lock so ``session.close()`` never
+        races with concurrent register/unregister under the same lock.
+        """
+        victims: list[TermSession] = []
         with self._lock:
             existing = [
                 s
                 for s in self._sessions.values()
                 if s.operator_id == session.operator_id and not s.closed
             ]
-            if len(existing) >= _MAX_SESSIONS_PER_OPERATOR:
-                raise TermError(
-                    "operator already has an active terminal session",
-                    "term_busy",
-                )
+            overflow = len(existing) + 1 - _MAX_SESSIONS_PER_OPERATOR
+            if overflow > 0:
+                existing.sort(key=lambda s: s.last_activity_at)
+                victims = existing[:overflow]
+                for victim in victims:
+                    self._sessions.pop(str(victim.master_fd), None)
             self._sessions[str(session.master_fd)] = session
+            session.touch()
+
+        for victim in victims:
+            log.info(
+                "term LRU evict op=%s workspace=%s pid=%s last_activity=%.3f",
+                victim.operator_id,
+                victim.workspace,
+                victim.pid,
+                victim.last_activity_at,
+            )
+            try:
+                victim.close()
+            except Exception:
+                log.exception(
+                    "term LRU close failed op=%s pid=%s",
+                    victim.operator_id,
+                    victim.pid,
+                )
 
     def _unregister(self, session: TermSession) -> None:
         with self._lock:
@@ -747,6 +783,7 @@ class TermHost:
                     if chunk == b"":
                         await asyncio.sleep(0.02)
                         continue
+                    session.touch()
                     try:
                         await websocket.send_bytes(chunk)
                     except Exception:

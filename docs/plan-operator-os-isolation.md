@@ -2,7 +2,7 @@
 
 > 状态：**已实施**（Docker lab 验证通过；实施细节见下方“落地状态”）
 > 日期：2026-08-13
-> 当前事实：一个 Claude 个人订阅；每 Operator 一个 cc-mgr daemon；每人最多 8 个活跃会话。
+> 当前事实：一个 Claude 个人订阅；每 Operator 一个 cc-mgr daemon；每人最多 5 个活跃会话。
 > 落地模型：Server 以 root 运行（容器内），AWB 自动创建 per-operator Linux 用户（useradd）、chown 目录树、以该 uid setuid spawn cc-mgr/claude；管理员无需手动建用户。
 
 ## 1. 目标与边界
@@ -31,10 +31,10 @@
 已有策略保持不变：
 
 ```text
-AWB_CC_MGR_MAX_LIVE_SESSIONS=8
+AWB_CC_MGR_MAX_LIVE_SESSIONS=5
 ```
 
-即每个 Operator 最多 8 个活跃会话。本计划不增加全局并发上限或全局队列。
+即每个 Operator 最多 5 个活跃会话。本计划不增加全局并发上限或全局队列。
 
 ## 3. 文件隔离不变量
 
@@ -233,7 +233,7 @@ https://<server>/admin/
 - Operator 隔离健康汇总
 - 文件权限漂移、socket 异常和隔离告警
 - 磁盘、孤儿进程和备份状态
-- 会话规则：每 Operator 最多 8 个活跃会话
+- 会话规则：每 Operator 最多 5 个活跃会话
 
 操作：
 
@@ -362,7 +362,7 @@ https://<server>/admin/
 - Alice/Bob 各自文件读写正常。
 - 各自 cc-mgr 和 Claude 子进程 uid 正确。
 - 各自 session/resume/approval 正常。
-- 每人最多 8 个活跃会话仍有效。
+- 每人最多 5 个活跃会话仍有效。
 - 共享认证仍只有一个平台来源。
 
 任一隔离负例失败，Operator 状态变为 `isolation_degraded` 并禁止新 Turn，直到管理员修复并重新通过 Doctor。
@@ -386,7 +386,7 @@ https://<server>/admin/
 
 - Beatrice（Cindy fork）聊天、文件和审批协议
 - 每 Operator 一个 cc-mgr daemon
-- 每人最多 8 个活跃会话
+- 每人最多 5 个活跃会话
 - 当前用量上报链路
 - 一个共享个人订阅认证域
 
@@ -403,7 +403,7 @@ https://<server>/admin/
 7. 隔离失败 fail closed，不能退回共享 uid。
 8. Web 管理端可以创建、检查、修复、停用和归档隔离账号。
 9. 所有攻击负例（含代理攻击负例）和现有回归测试通过。
-10. 每人最多 8 个活跃会话保持不变。
+10. 每人最多 5 个活跃会话保持不变。
 11. Claude 子进程环境不含数据库、admin 或任何控制面凭证；共享数据源对 Claude 不可达。
 12. `awb_*` 用户无任何提权能力，Claude 无法通过 sudo/setuid 提升权限。
 

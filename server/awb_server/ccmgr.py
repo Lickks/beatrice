@@ -134,11 +134,11 @@ class CcMgrHost:
             extra=extra,
         )
         # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
-        # match the daemon's own defaults when unset: 30min idle, max 8 live.
+        # match the daemon's own defaults when unset: 30min idle, max 5 live.
         if "CC_MGR_SESSION_IDLE_MS" not in child_env:
             child_env["CC_MGR_SESSION_IDLE_MS"] = "1800000"
         if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
-            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = "8"
+            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = "5"
         if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
             child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = "60000"
         return child_env

@@ -11,6 +11,9 @@ from awb_server.store import Operator, Workspace
 from awb_server.isolation import build_bwrap_command
 from awb_server.term import (
     TermError,
+    TermHost,
+    TermSession,
+    _MAX_SESSIONS_PER_OPERATOR,
     _is_control_json,
     filter_term_path,
     pick_shell,
@@ -166,6 +169,67 @@ class TermHelpersTest(unittest.TestCase):
             bind_i = argv.index("--bind")
             null_i = argv.index("/dev/null")
             self.assertGreater(null_i, bind_i)
+
+
+class TermHostLruTest(unittest.TestCase):
+    def test_max_sessions_default_is_three(self) -> None:
+        self.assertEqual(_MAX_SESSIONS_PER_OPERATOR, 3)
+
+    def test_register_evicts_least_recently_active(self) -> None:
+        host = TermHost(settings=MagicMock(), store=MagicMock())
+        closed: list[int] = []
+
+        def make_session(fd: int) -> TermSession:
+            s = TermSession(
+                operator_id="op_test",
+                workspace="default",
+                master_fd=fd,
+                pid=1000 + fd,
+                proc=None,
+                cols=80,
+                rows=24,
+            )
+
+            def _close() -> None:
+                if s.closed:
+                    return
+                s.closed = True
+                closed.append(fd)
+
+            s.close = _close  # type: ignore[method-assign]
+            return s
+
+        # Register then pin activity timestamps (register itself calls touch()).
+        s1 = make_session(11)
+        s2 = make_session(12)
+        s3 = make_session(13)
+        host._register(s1)
+        host._register(s2)
+        host._register(s3)
+        s1.last_activity_at = 1.0
+        s2.last_activity_at = 2.0
+        s3.last_activity_at = 3.0
+        self.assertEqual(len(host._sessions), 3)
+        self.assertEqual(closed, [])
+
+        # 4th shell: s1 is LRU victim.
+        s4 = make_session(14)
+        host._register(s4)
+        s4.last_activity_at = 4.0
+        self.assertEqual(closed, [11])
+        self.assertNotIn("11", host._sessions)
+        self.assertIn("14", host._sessions)
+        self.assertEqual(len(host._sessions), 3)
+
+        # Keep s2 hot so s3 (next-oldest) is reclaimed next.
+        s2.last_activity_at = 10.0
+        s5 = make_session(15)
+        host._register(s5)
+        self.assertEqual(closed, [11, 13])
+        self.assertNotIn("13", host._sessions)
+        self.assertIn("12", host._sessions)
+        self.assertIn("15", host._sessions)
+        self.assertEqual(len(host._sessions), 3)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@
 ```text
 所有 Operator 共用一个 Claude 个人订阅 / 官方账号身份 / 额度池
 每 Operator 一个 cc-mgr daemon
-每 Operator 最多 8 个活跃会话
+每 Operator 最多 5 个活跃会话
 ```
 
 共享的是 **平台认证域**，不是共享 `~/.claude` 用户态目录。

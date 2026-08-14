@@ -131,7 +131,7 @@ def test_daemon_env_drops_server_secrets() -> None:
             # explicit AWB_* session policy is remapped to CC_MGR_* and allowed
             assert env["CC_MGR_SESSION_IDLE_MS"] == "12345"
             # defaults still applied when not set
-            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "8"
+            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "5"
             assert env["CC_MGR_IDLE_REAP_INTERVAL_MS"] == "60000"
         finally:
             if saved is None:
@@ -150,7 +150,7 @@ def test_daemon_env_off_mode_uses_shared_prefix() -> None:
         host = make_host(root, bundle=root / "cc-mgr.mjs")
         env = host._build_daemon_env(None, "alice")
         assert env["USER"].startswith("awb_")
-        assert env.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
+        assert env.get("CC_MGR_MAX_LIVE_SESSIONS") == "5"
 
 
 def main() -> int:
