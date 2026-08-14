@@ -172,14 +172,17 @@ def test_build_bwrap_command_shape() -> None:
         )
         assert argv[0] == "bwrap"
         assert "--" in argv
-        assert argv[argv.index("--") + 1 :] == ["echo", "hi"]
+        # After first --: setpriv drop, then real command.
+        after = argv[argv.index("--") + 1 :]
+        assert after[0] == "setpriv"
+        assert "--reuid=30001" in after
+        assert "--regid=30001" in after
+        assert after[-2:] == ["echo", "hi"]
         assert "--bind" in argv
         bind_idx = argv.index("--bind")
         assert argv[bind_idx + 1] == str(root.resolve())
         assert argv[bind_idx + 2] == str(root.resolve())
-        assert "--uid" in argv and "30001" in argv
-        assert "--gid" in argv and "30001" in argv
-        assert "--unshare-user" in argv
+        assert "--unshare-user" not in argv
         # Must not expose the whole /data tree as a bind source.
         joined = " ".join(argv)
         assert "--bind /data /data" not in joined

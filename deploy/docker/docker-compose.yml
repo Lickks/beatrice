@@ -88,6 +88,13 @@ services:
       timeout: 5s
       retries: 18
       start_period: 40s
+    # bwrap (os_user_sandbox) needs mount/user namespaces. Default Docker
+    # seccomp blocks clone/unshare; SYS_ADMIN alone is not enough on Desktop.
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
     # Keep image lean for low-RAM hosts
     mem_limit: 1536m
     cpus: 2.0

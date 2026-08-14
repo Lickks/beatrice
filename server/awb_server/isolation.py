@@ -225,17 +225,16 @@ def build_bwrap_command(
             "isolation_sandbox_cwd_escape",
         ) from e
 
+    # Mount/pid sandbox as root, then drop to the operator with setpriv.
+    # Avoid --unshare-user/--uid: nested userns remaps break DAC on the real
+    # personal_root (chdir Permission denied). Docker lab still needs
+    # SYS_ADMIN + seccomp=unconfined for bwrap mount namespaces.
+    # setpriv presence is checked at spawn time (Windows unit tests only shape argv).
+
     args: list[str] = [
         "bwrap",
         "--die-with-parent",
         "--new-session",
-        # Root supervisor: user ns + uid/gid maps the sandbox identity to the
-        # operator without keeping the child as container root.
-        "--unshare-user",
-        "--uid",
-        str(uid),
-        "--gid",
-        str(gid),
         "--unshare-pid",
         "--unshare-ipc",
         "--unshare-uts",
@@ -258,6 +257,8 @@ def build_bwrap_command(
         "/etc",
         "--dir",
         "/opt",
+        "--dir",
+        "/opt/awb",
         "--dir",
         "/data",
         "--dir",
@@ -307,19 +308,17 @@ def build_bwrap_command(
     # Writable personal tree (home / workspaces / state / sockets).
     args.extend(["--bind", str(personal), str(personal)])
 
-    # Pass through env via bwrap --setenv so --clearenv does not drop allowlist.
-    # Caller still supplies env= to Popen; we also re-apply critical identity keys
-    # after clearenv inside the wrapper by letting Popen env fill the process
-    # environment *before* exec — but bwrap --clearenv wipes that. So we must
-    # inject env entries as --setenv. Handled by caller via env_pairs, or here
-    # we leave env to be applied by a small approach: do NOT use --clearenv's
-    # full wipe of Popen env... Actually bwrap clears the environment it sees
-    # at start of sandbox setup from the already-exec'd image. Popen `env=` sets
-    # the environment of the bwrap process; --clearenv then clears for the
-    # child. So inject every env key as --setenv.
-    # (Caller passes env separately; see spawn_as_operator.)
-
+    # Drop privileges inside the sandbox (keeps real host uids for DAC).
     args.append("--")
+    args.extend(
+        [
+            "setpriv",
+            f"--reuid={uid}",
+            f"--regid={gid}",
+            "--clear-groups",
+            "--",
+        ]
+    )
     args.extend(cmd)
     return args
 
@@ -393,15 +392,19 @@ def spawn_as_operator(
     final_cmd = list(cmd)
     use_bwrap = sandbox == "bwrap"
     if use_bwrap:
+        if not shutil.which("setpriv"):
+            raise IsolationError(
+                "setpriv not found (util-linux required for bwrap uid drop)",
+                "isolation_sandbox_missing_setpriv",
+            )
         final_cmd = _bwrap_with_env(
             build_bwrap_command(
                 op, cmd, cwd=cwd, uid=target_uid, gid=target_gid
             ),
             env,
         )
-        # bwrap itself starts as root (to set up namespaces + setuid inside),
-        # then drops via --setuid/--setgid. Do not double-setuid the outer
-        # process or bwrap cannot configure the sandbox.
+        # bwrap runs as root to set up the mount namespace, then setpriv drops
+        # to the operator uid inside. Do not preexec setuid the outer process.
         return subprocess.Popen(
             final_cmd,
             cwd=str(cwd),
@@ -683,9 +686,12 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
             _check("sandbox_backend", sb == "bwrap", f"backend={sb}")
             bwrap_path = shutil.which("bwrap")
             _check("bwrap_present", bool(bwrap_path), bwrap_path or "missing")
+            setpriv_path = shutil.which("setpriv")
+            _check("setpriv_present", bool(setpriv_path), setpriv_path or "missing")
         except IsolationError as e:
             _check("sandbox_backend", False, f"{e.code}: {e.message}")
             _check("bwrap_present", bool(shutil.which("bwrap")), "required")
+            _check("setpriv_present", bool(shutil.which("setpriv")), "required")
     else:
         sb = _choose_sandbox_backend(settings, required=False)
         _check("sandbox_backend", True, f"backend={sb} (optional for mode={op.isolation_mode})")

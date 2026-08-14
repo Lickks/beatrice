@@ -128,7 +128,7 @@ assert "SERVER_BLOCKED" in text, text
 assert "PROFILE_BLOCKED" in text, text
 assert "PEER_BLOCKED" in text, text
 assert "USR_OK" in text, text
-print("OK: bwrap blocks /opt/awb/server, profiles, peers; keeps personal_root + /usr")
+print("OK: bwrap+setpriv blocks /opt/awb/server, profiles, peers; keeps personal_root + /usr")
 EOF
 
 echo
