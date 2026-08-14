@@ -247,6 +247,108 @@ def fs_list(root: Path, rel: str = "") -> dict[str, Any]:
     return {"path": rel or "", "entries": entries}
 
 
+# Match desktop AWB @ scanner ignore set (fsBridge AWB_SCAN_IGNORE_DIRS).
+FS_TREE_IGNORE_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "target",
+        "build",
+        "dist",
+        "out",
+        ".next",
+        ".turbo",
+        ".vite",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+        ".cache",
+        "coverage",
+    }
+)
+
+FS_TREE_MAX_ITEMS = 2000
+FS_TREE_MAX_DEPTH = 12
+
+
+def fs_tree(
+    root: Path,
+    *,
+    rel: str = "",
+    cap: int = FS_TREE_MAX_ITEMS,
+    max_depth: int = FS_TREE_MAX_DEPTH,
+) -> dict[str, Any]:
+    """One-shot BFS listing for desktop @ / RSB (avoids N× fs_list RTT).
+
+    Returns flattened ``items`` with ``type`` ``file``|``dir`` and posix
+    ``relPath``. Dot dirs/files are skipped except ``.claude``.
+    """
+    start = resolve_under(root, rel or "")
+    if not start.exists():
+        raise FsError("path not found", "fs_not_found")
+    if not start.is_dir():
+        raise FsError("not a directory", "fs_not_dir")
+
+    max_items = max(0, min(int(cap or FS_TREE_MAX_ITEMS), FS_TREE_MAX_ITEMS))
+    depth_limit = max(0, min(int(max_depth or FS_TREE_MAX_DEPTH), FS_TREE_MAX_DEPTH))
+    if max_items == 0:
+        return {"path": rel or "", "items": [], "truncated": True}
+
+    base = start.resolve()
+    items: list[dict[str, str]] = []
+    truncated = False
+    # queue: (abs_dir, rel_posix, depth)
+    start_rel = (rel or "").replace("\\", "/").strip("/")
+    queue: list[tuple[Path, str, int]] = [(base, start_rel, 0)]
+
+    while queue and len(items) < max_items:
+        cur_abs, cur_rel, depth = queue.pop(0)
+        try:
+            entries = sorted(os.scandir(cur_abs), key=lambda e: e.name.lower())
+        except OSError:
+            continue
+        for ent in entries:
+            if len(items) >= max_items:
+                truncated = True
+                break
+            name = ent.name
+            if name.startswith(".") and name != ".claude":
+                continue
+            child_rel = f"{cur_rel}/{name}" if cur_rel else name
+            try:
+                is_dir = ent.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                if name in FS_TREE_IGNORE_DIRS:
+                    continue
+                items.append({"type": "dir", "name": name, "relPath": child_rel})
+                if depth < depth_limit:
+                    try:
+                        child_abs = Path(ent.path).resolve()
+                        child_abs.relative_to(base)
+                    except (OSError, ValueError):
+                        continue
+                    queue.append((child_abs, child_rel, depth + 1))
+                else:
+                    truncated = True
+            else:
+                try:
+                    if ent.is_symlink():
+                        continue
+                except OSError:
+                    continue
+                items.append({"type": "file", "name": name, "relPath": child_rel})
+
+    if len(items) >= max_items and queue:
+        truncated = True
+    return {"path": rel or "", "items": items, "truncated": truncated}
+
+
 def _read_frontmatter_description(text: str, max_len: int = 200) -> str | None:
     """Best-effort YAML frontmatter / first-line description for skill/command md."""
     if not text:

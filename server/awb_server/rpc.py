@@ -46,6 +46,7 @@ class RpcRouter:
             "workspace_create": self.workspace_create,
             "workspace_get": self.workspace_get,
             "fs_list": self.fs_list,
+            "fs_tree": self.fs_tree,
             "fs_read": self.fs_read,
             "fs_write": self.fs_write,
             "fs_write_bytes": self.fs_write_bytes,
@@ -205,6 +206,26 @@ class RpcRouter:
             return fsmod.fs_list(root, rel)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+
+    def fs_tree(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One-shot workspace walk for desktop @ / finder (cap + ignore)."""
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        cap = params.get("cap")
+        max_depth = params.get("max_depth")
+        try:
+            return fsmod.fs_tree(
+                root,
+                rel=rel,
+                cap=int(cap) if cap is not None else fsmod.FS_TREE_MAX_ITEMS,
+                max_depth=int(max_depth)
+                if max_depth is not None
+                else fsmod.FS_TREE_MAX_DEPTH,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid cap/max_depth", "bad_params") from e
 
     def fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
