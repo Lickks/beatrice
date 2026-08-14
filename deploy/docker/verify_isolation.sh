@@ -1,0 +1,83 @@
+#!/bin/bash
+# In-container OS isolation verification for the AWB Docker lab.
+# Run inside awb-server container (or via docker run --entrypoint bash).
+set -euo pipefail
+
+echo "== 1. create per-operator Linux users =="
+useradd -m -s /bin/bash -u 30001 awb_dock_alice 2>/dev/null || true
+useradd -m -s /bin/bash -u 30002 awb_dock_bob 2>/dev/null || true
+
+echo "== 2. per-operator data trees with 0700 owners =="
+mkdir -p /data/isolation/operators/alice/home /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
+         /data/isolation/operators/bob/home /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
+chown -R awb_dock_alice:awb_dock_alice /data/isolation/operators/alice
+chown -R awb_dock_bob:awb_dock_bob /data/isolation/operators/bob
+chmod 700 /data/isolation/operators/alice /data/isolation/operators/bob
+chmod 700 /data/isolation/operators/alice/home /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
+        /data/isolation/operators/bob/home /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
+
+echo "== 3. bob writes a secret, alice (as uid) must not read it =="
+echo "bob-top-secret" > /data/isolation/operators/bob/workspaces/secret.txt
+chown awb_dock_bob:awb_dock_bob /data/isolation/operators/bob/workspaces/secret.txt
+chmod 600 /data/isolation/operators/bob/workspaces/secret.txt
+if su awb_dock_alice -s /bin/bash -c "cat /data/isolation/operators/bob/workspaces/secret.txt" >/dev/null 2>&1; then
+  echo "FAIL: alice read bob secret via DAC"; exit 1
+fi
+echo "OK: DAC blocks alice -> bob file"
+
+echo "== 4. spawn_as_operator drops uid + stamps HOME =="
+PYTHONPATH=/opt/awb/server python - <<'EOF'
+from awb_server.isolation import spawn_as_operator, build_child_env
+from awb_server.config import Settings
+from awb_server.store import Operator
+from pathlib import Path
+import os
+
+s = Settings(data_dir=Path("/data"), isolation_enabled=True, isolation_default_mode="os_user")
+op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
+    isolation_mode="os_user", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    home_dir="/data/isolation/operators/alice/home", created_unix=True)
+env = build_child_env(s, unix_user="awb_dock_alice", home_dir=Path("/data/isolation/operators/alice/home"))
+p = spawn_as_operator(s, op_a, ["sh","-c","id > /data/isolation/operators/alice/home/id.txt && echo HOME=$HOME >> /data/isolation/operators/alice/home/id.txt"], cwd=Path("/data/isolation/operators/alice"), env=env)
+p.wait(timeout=10)
+data = Path("/data/isolation/operators/alice/home/id.txt").read_text()
+assert "uid=30001" in data, f"uid not dropped: {data}"
+assert "HOME=/data/isolation/operators/alice/home" in data, f"HOME not stamped: {data}"
+st = os.stat("/data/isolation/operators/alice/home/id.txt")
+assert st.st_uid == 30001, f"file owner {st.st_uid} != 30001"
+print("OK: spawn uid=30001, HOME stamped, file owner correct")
+EOF
+
+echo "== 5. env allowlist drops DB/admin secrets =="
+PYTHONPATH=/opt/awb/server python - <<'EOF'
+import os
+from awb_server.isolation import build_child_env
+from awb_server.config import Settings
+from pathlib import Path
+os.environ["AWB_MYSQL_PASSWORD"]="super-secret-db-pass"
+os.environ["AWB_ADMIN_TOKEN"]="admin-token-secret"
+s = Settings(data_dir=Path("/data"), isolation_enabled=True)
+env = build_child_env(s, unix_user="awb_dock_alice", home_dir=Path("/data/isolation/operators/alice/home"))
+assert "AWB_MYSQL_PASSWORD" not in env and "super-secret-db-pass" not in env.values()
+assert "AWB_ADMIN_TOKEN" not in env and "admin-token-secret" not in env.values()
+print("OK: child env carries no DB/admin secrets")
+EOF
+
+echo "== 6. doctor_operator on real provisioned identity =="
+PYTHONPATH=/opt/awb/server python - <<'EOF'
+from awb_server.isolation import doctor_operator
+from awb_server.config import Settings
+from awb_server.store import Operator
+from pathlib import Path
+s = Settings(data_dir=Path("/data"), isolation_enabled=True, isolation_default_mode="os_user")
+op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
+    isolation_mode="os_user", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    home_dir="/data/isolation/operators/alice/home", created_unix=True)
+doc = doctor_operator(op_a, s)
+print("doctor:", {c["name"]: c["ok"] for c in doc["checks"]}, "all_ok=", doc["ok"])
+assert doc["ok"] is True, "doctor should pass for provisioned identity"
+print("OK: doctor all green")
+EOF
+
+echo
+echo "CONTAINER_OS_ISOLATION_OK"
