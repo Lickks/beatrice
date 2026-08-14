@@ -112,6 +112,29 @@ cc-mgr/Claude 除了以目标 uid 运行，还应通过 bwrap 或 systemd sandbo
 
 不能挂载其他 Operator personal root。沙箱或降权失败时必须拒绝启动，不能退回共享 Server uid。
 
+### 3.6 代理攻击防护（用户让 Claude 访问自己无权访问的东西）
+
+用户不直接攻击，而是让 Claude 作为代理去访问。防护原理是权限继承：**Claude 进程 uid 与该 Operator 相同，Claude 能访问的等于该 Linux 用户能访问的**。因此以下约束必须同时成立：
+
+1. **环境变量白名单**：cc-mgr/Claude 只能拿到允许的最小环境。禁止 `os.environ.copy()` 全量继承。绝不允许出现：
+
+   - `AWB_MYSQL_PASSWORD`、`AWB_MYSQL_USER`、数据库 DSN
+   - `AWB_ADMIN_TOKEN` 或任何 admin 凭证
+   - `AWB_*` 控制面配置、审计/存储路径
+   - 其他 Operator 的 token、credential 或标识
+
+   只允许：`CC_MGR_*` 会话策略、`ANTHROPIC_*` 网关认证（见共享认证节）、Claude/Node 运行所需 PATH。
+
+2. **共享数据源不可达**：共享 SQLite/MySQL 只由 AWB Server 进程访问。Claude 子进程不持有数据库凭证，也不应通过网络到达数据库端口。数据库的账号密码不得进入任何 Operator 进程环境。
+
+3. **无提权路径**：`awb_*` 用户不得存在于 sudoers、不得有密码登录、不得有可调用的 setuid 提权二进制，shell 为 `nologin`。
+
+4. **网络面最小化**：sandbox 默认断开或限制网络到必要范围；Claude 不能访问管理端口、共享数据库端口或其他 Operator 的 daemon socket。
+
+5. **进程与文件系统可见性**：启用 `/proc hidepid=2` 或等价隔离；每个 Operator 使用独立临时目录，不共享 `/tmp` 世界可写区。
+
+6. **Claude 只能以该 uid 执行**：即使用户给出“读 /data/operators/bob/...”的指令，Claude 调 Bash/Read 时内核仍以 awb_alice 身份拒绝；不得存在任何让 Claude 以共享 supervisor uid 运行的路径。
+
 ## 4. 会话隔离不变量
 
 ### 4.1 数据库归属
@@ -307,6 +330,18 @@ https://<server>/admin/
 
 成功标准：API 返回统一拒绝/`not_found`，OS 直接访问返回 `Permission denied`。
 
+### 7.2 代理攻击负例（Claude 作为代理）
+
+以 Alice 身份和 Alice Token，让 Claude 尝试以下动作，全部必须失败：
+
+1. Claude `printenv` 不得出现数据库、admin、审计或其他 Operator 凭证。
+2. Claude 尝试直连共享 SQLite/MySQL 读全量 session/turn/usage，必须失败。
+3. Claude 尝试 `sudo`、su、setuid 提权后读取 Bob 目录，必须失败。
+4. Claude 尝试访问管理端口、其他 Operator daemon socket 或 admin API，必须失败。
+5. Claude 尝试在共享 `/tmp` 读取其他 Operator 留下的文件，必须失败。
+6. Claude 无法读取其他 Operator 的进程命令行或 `/proc` 元数据。
+7. Claude 无法获取共享 Claude 认证并导出给其他位置。
+
 ### 7.2 会话攻击负例
 
 以 Alice Token 和 Alice uid 验证以下操作全部失败：
@@ -336,14 +371,15 @@ https://<server>/admin/
 需要改造：
 
 - `store.py`：unix identity、生命周期和所有会话资源的归属约束
-- `ccmgr.py`：per-uid/per-HOME、环境 allowlist、per-op socket/log
-- `runtime_claude.py`：真实子进程遵循相同 uid/sandbox 规则
+- `ccmgr.py`：per-uid/per-HOME、环境 allowlist、per-op socket/log、禁止全量 env 继承
+- `runtime_claude.py`：真实子进程遵循相同 uid/sandbox/环境规则
 - `fs.py` 和所有 FS HTTP/RPC：归属、realpath、symlink、特殊文件、归档校验
 - `rpc.py` / 事件流：session/turn/approval/resume 全链路 operator 校验
 - ProcessRegistry：operator/uid/daemon/子进程归属
-- systemd/Docker：受限 supervisor、多 uid、sandbox，删除全局 chown
+- config 与部署：凭证白名单、数据库凭证不进子进程、`/proc hidepid`、独立临时目录
+- systemd/Docker：受限 supervisor、多 uid、sandbox、删除全局 chown、`awb_*` 无提权能力
 - 现有 Admin Web、AdminService 和 admin RPC
-- Linux 双用户隔离 smoke 与攻击负例测试
+- Linux 双用户隔离 smoke、攻击负例与代理攻击负例测试
 
 保持不变：
 
@@ -365,5 +401,7 @@ https://<server>/admin/
 6. Alice 无法通过任何已知产品入口或 Claude 工具访问 Bob 文件和会话。
 7. 隔离失败 fail closed，不能退回共享 uid。
 8. Web 管理端可以创建、检查、修复、停用和归档隔离账号。
-9. 所有攻击负例和现有回归测试通过。
+9. 所有攻击负例（含代理攻击负例）和现有回归测试通过。
 10. 每人最多 8 个活跃会话保持不变。
+11. Claude 子进程环境不含数据库、admin 或任何控制面凭证；共享数据源对 Claude 不可达。
+12. `awb_*` 用户无任何提权能力，Claude 无法通过 sudo/setuid 提升权限。
