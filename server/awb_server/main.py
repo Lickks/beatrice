@@ -420,7 +420,12 @@ document.getElementById('btn').onclick = async () => {{
             index = static_admin / "index.html"
             if not index.is_file():
                 raise HTTPException(status_code=404, detail="admin ui not built")
-            return FileResponse(index)
+            # index.html 不能缓存：它引用的 hashed 资产名每次构建都变，
+            # 缓存旧 index 会指向旧 JS/CSS（部署后用户看到旧界面）。
+            return FileResponse(
+                index,
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
 
         @app.get("/admin/{path:path}")
         def admin_spa(path: str) -> FileResponse:
@@ -437,7 +442,10 @@ document.getElementById('btn').onclick = async () => {{
             index = static_admin / "index.html"
             if not index.is_file():
                 raise HTTPException(status_code=404, detail="admin ui not built")
-            return FileResponse(index)
+            return FileResponse(
+                index,
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
     else:
         @app.get("/admin")
         @app.get("/admin/")
