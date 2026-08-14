@@ -4869,7 +4869,10 @@
         "localOnly": "메시지별 정확한 변경 사항은 아직 원격 작업에서 사용할 수 없습니다.",
         "partialNotice": "이 메시지에는 정확히 추적할 수 없는 명령 또는 도구 쓰기가 포함되어 있습니다. 아래에는 캡처된 일부만 표시되며 완전한 패치가 아닙니다.",
         "emptyTitle": "기록된 변경 사항 없음",
-        "emptyDesc": "이 메시지에 저장된 패치에는 표시할 수 있는 파일 변경 사항이 없습니다."
+        "emptyDesc": "이 메시지에 저장된 패치에는 표시할 수 있는 파일 변경 사항이 없습니다.",
+        "crossSessionSwitchDisabled": "이 리뷰는 협업 세션에 속합니다. 소스 전환은 해당 세션 안에서만 사용할 수 있습니다.",
+        "previewUnavailable": "이 메시지는 과거 변경 사항을 기록하므로 현재 디스크의 파일 내용을 안정적으로 미리 볼 수 없습니다.",
+        "snapshotPatchUnavailable": "과거 변경 스냅샷에서는 현재 worktree용 git apply 명령을 만들 수 없습니다."
       },
       "fileCount_one": "{{count}}개 파일",
       "fileCount_other": "{{count}}개 파일",
@@ -4978,6 +4981,7 @@
         "in-progress": "git 작업 진행 중",
         "agent-running": "에이전트 실행 중",
         "disabled": "리뷰를 사용할 수 없음",
+        "historical-snapshot": "과거 변경 스냅샷은 읽기 전용입니다",
         "remote-device": "원격 기기 세션은 보기 전용입니다",
         "remote-ssh": "SSH 워크스페이스 검토는 보기 전용입니다"
       },
