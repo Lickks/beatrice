@@ -54,6 +54,7 @@ class RpcRouter:
             "fs_delete": self.fs_delete,
             "fs_extract_archive": self.fs_extract_archive,
             "skill_list": self.skill_list,
+            "skill_install": self.skill_install,
             "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
@@ -407,13 +408,109 @@ class RpcRouter:
             raise RpcError(str(result.get("error") or "turn busy"), "turn_busy", 409)
         return result
 
-    def skill_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """List Claude project skills/commands under workspace `.claude/`."""
+    def _operator_home(self, ctx: AuthContext) -> Path:
+        """Operator personal HOME (skills default install target)."""
         require_operator(ctx)
         assert ctx.operator is not None
-        root = self._workspace_root(ctx, params)
+        op = ctx.operator
+        if op.home_dir:
+            return Path(op.home_dir).expanduser().resolve()
+        return (Path(op.personal_root).resolve() / "home")
+
+    def _optional_workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path | None:
+        """Workspace root when ``workspace`` is provided; None otherwise."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ws_key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        if not ws_key:
+            return None
+        return self._workspace_root(ctx, params)
+
+    def skill_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """List operator personal (+ optional workspace) Claude skills/commands.
+
+        Default scope is **user** (``$HOME/.claude/{skills,commands}`` under the
+        operator personal root). Pass ``scopes: ["user","project"]`` and a
+        ``workspace`` to also include workspace project skills. Project wins on
+        name collision (same as local palette-scanner).
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        raw_scopes = params.get("scopes")
+        scopes: list[str] | None
+        if raw_scopes is None:
+            # Default: personal always; add project when workspace is present.
+            ws_hint = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+            scopes = ["user", "project"] if ws_hint else ["user"]
+        elif isinstance(raw_scopes, str):
+            scopes = [raw_scopes]
+        elif isinstance(raw_scopes, (list, tuple)):
+            scopes = [str(s) for s in raw_scopes]
+        else:
+            raise RpcError("scopes must be string or string[]", "bad_params")
+
+        workspace_root: Path | None = None
+        if any(str(s).strip().lower() in ("project", "workspace") for s in scopes):
+            workspace_root = self._optional_workspace_root(ctx, params)
+            # Workspace missing but project requested: still return personal.
+            if workspace_root is None and "user" not in {
+                str(s).strip().lower() for s in scopes
+            }:
+                scopes = ["user", *scopes]
+
         try:
-            return fsmod.list_claude_skills(root)
+            return fsmod.list_claude_skills(
+                workspace_root,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                scopes=scopes,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_install(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Install a skill into operator personal HOME by default.
+
+        params:
+          - skill_md (required): full SKILL.md text
+          - name?: override folder/name (else frontmatter name)
+          - scope?: ``user`` (default) | ``project``
+          - workspace?: required when scope=project
+          - overwrite?: bool (default false)
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        skill_md = params.get("skill_md") or params.get("content")
+        if not isinstance(skill_md, str) or not skill_md.strip():
+            raise RpcError("skill_md required", "bad_params")
+        scope = str(params.get("scope") or "user").strip().lower() or "user"
+        name = params.get("name")
+        overwrite = bool(params.get("overwrite") or False)
+        workspace_root: Path | None = None
+        if scope in ("project", "workspace"):
+            workspace_root = self._optional_workspace_root(ctx, params)
+            if workspace_root is None:
+                raise RpcError("workspace required for project scope", "bad_params")
+        uid, gid = self._owner_ids(ctx)
+        try:
+            # Ensure personal skill dirs exist before write.
+            fsmod.ensure_claude_skill_dirs(
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                owner_uid=uid,
+                owner_gid=gid,
+            )
+            return fsmod.install_claude_skill(
+                name=str(name).strip() if name else None,
+                skill_md=skill_md,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                workspace_root=workspace_root,
+                scope=scope,
+                overwrite=overwrite,
+                owner_uid=uid,
+                owner_gid=gid,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 

@@ -1,41 +1,180 @@
-"""Unit tests for workspace Claude skill/command listing."""
+"""Unit tests for operator personal + workspace Claude skill/command listing."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from awb_server.fs import list_claude_skills
+import pytest
+
+from awb_server.fs import (
+    FsError,
+    ensure_claude_skill_dirs,
+    install_claude_skill,
+    list_claude_skills,
+)
 
 
-def test_list_claude_skills_project_scope(tmp_path: Path) -> None:
-    skills = tmp_path / ".claude" / "skills" / "demo-skill"
-    skills.mkdir(parents=True)
-    (skills / "SKILL.md").write_text(
-        "---\ndescription: Demo skill for tests\n---\n\n# Demo\n",
+def _write_skill(root: Path, name: str, description: str) -> None:
+    skill_dir = root / ".claude" / "skills" / name
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n",
         encoding="utf-8",
     )
-    commands = tmp_path / ".claude" / "commands"
+
+
+def test_list_claude_skills_default_user_scope(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    personal = tmp_path
+    (personal / "home").mkdir()
+    _write_skill(home, "personal-skill", "Personal skill for tests")
+    commands = home / ".claude" / "commands"
     commands.mkdir(parents=True)
     (commands / "hello.md").write_text(
         "---\ndescription: Hello command\n---\n\nSay hi\n",
         encoding="utf-8",
     )
-    # noise
-    (tmp_path / ".claude" / "skills" / "empty").mkdir(parents=True)
-    (tmp_path / "README.md").write_text("x", encoding="utf-8")
 
-    res = list_claude_skills(tmp_path)
+    res = list_claude_skills(
+        None,
+        personal_root=personal,
+        home_dir=home,
+    )
     names = {s["name"]: s for s in res["skills"]}
-    assert "demo-skill" in names
-    assert names["demo-skill"]["source"] == "skill"
-    assert names["demo-skill"]["scope"] == "project"
-    assert "Demo skill" in (names["demo-skill"].get("description") or "")
+    assert res["default_scope"] == "user"
+    assert "user" in res["scopes"]
+    assert "personal-skill" in names
+    assert names["personal-skill"]["scope"] == "user"
+    assert names["personal-skill"]["source"] == "skill"
+    assert "Personal skill" in (names["personal-skill"].get("description") or "")
     assert "hello" in names
-    assert names["hello"]["source"] == "user"
+    assert names["hello"]["scope"] == "user"
     assert names["hello"]["kind"] == "command"
 
 
-def test_list_claude_skills_empty_workspace(tmp_path: Path) -> None:
-    res = list_claude_skills(tmp_path)
+def test_list_claude_skills_project_overrides_user(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    ws = personal / "workspaces" / "demo"
+    ws.mkdir(parents=True)
+
+    _write_skill(home, "shared", "From personal")
+    _write_skill(ws, "shared", "From workspace")
+    _write_skill(ws, "ws-only", "Workspace only")
+
+    res = list_claude_skills(
+        ws,
+        personal_root=personal,
+        home_dir=home,
+        scopes=["user", "project"],
+    )
+    names = {s["name"]: s for s in res["skills"]}
+    assert names["shared"]["scope"] == "project"
+    assert "From workspace" in (names["shared"].get("description") or "")
+    assert names["ws-only"]["scope"] == "project"
+
+
+def test_list_claude_skills_user_only_ignores_workspace(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    ws = personal / "workspaces" / "demo"
+    ws.mkdir(parents=True)
+    _write_skill(home, "personal-only", "P")
+    _write_skill(ws, "ws-hidden", "W")
+
+    res = list_claude_skills(
+        ws,
+        personal_root=personal,
+        home_dir=home,
+        scopes=["user"],
+    )
+    names = {s["name"] for s in res["skills"]}
+    assert "personal-only" in names
+    assert "ws-hidden" not in names
+
+
+def test_list_claude_skills_empty(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    res = list_claude_skills(None, personal_root=personal, home_dir=home)
     assert res["skills"] == []
     assert res["commands"] == []
+
+
+def test_list_claude_skills_agents_layout(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    agents = home / ".agents" / "skills" / "agents-skill"
+    agents.mkdir(parents=True)
+    (agents / "SKILL.md").write_text(
+        "---\ndescription: Agents layout skill\n---\n\nbody\n",
+        encoding="utf-8",
+    )
+    res = list_claude_skills(None, personal_root=personal, home_dir=home)
+    names = {s["name"]: s for s in res["skills"]}
+    assert "agents-skill" in names
+    assert names["agents-skill"]["scope"] == "user"
+
+
+def test_install_claude_skill_defaults_to_user(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    body = "---\nname: demo-install\ndescription: Installed skill\n---\n\n# Demo\n"
+    out = install_claude_skill(
+        skill_md=body,
+        personal_root=personal,
+        home_dir=home,
+    )
+    assert out["installed"] is True
+    assert out["scope"] == "user"
+    assert out["name"] == "demo-install"
+    dest = home / ".claude" / "skills" / "demo-install" / "SKILL.md"
+    assert dest.is_file()
+    assert "Installed skill" in dest.read_text(encoding="utf-8")
+
+    listed = list_claude_skills(None, personal_root=personal, home_dir=home)
+    assert any(s["name"] == "demo-install" for s in listed["skills"])
+
+
+def test_install_claude_skill_rejects_duplicate(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    body = "---\nname: once\ndescription: d\n---\n\nx\n"
+    install_claude_skill(skill_md=body, personal_root=personal, home_dir=home)
+    with pytest.raises(FsError) as ei:
+        install_claude_skill(skill_md=body, personal_root=personal, home_dir=home)
+    assert ei.value.code == "skill_exists"
+
+
+def test_install_claude_skill_project_scope(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    ws = personal / "workspaces" / "demo"
+    ws.mkdir(parents=True)
+    body = "---\nname: proj-skill\ndescription: Project install\n---\n\n# P\n"
+    out = install_claude_skill(
+        skill_md=body,
+        personal_root=personal,
+        home_dir=home,
+        workspace_root=ws,
+        scope="project",
+    )
+    assert out["scope"] == "project"
+    dest = ws / ".claude" / "skills" / "proj-skill" / "SKILL.md"
+    assert dest.is_file()
+
+
+def test_ensure_claude_skill_dirs(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    out = ensure_claude_skill_dirs(personal_root=personal, home_dir=home)
+    assert (home / ".claude" / "skills").is_dir()
+    assert (home / ".claude" / "commands").is_dir()
+    assert out["home"].endswith("home")

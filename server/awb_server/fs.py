@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -358,24 +359,230 @@ def _scan_skill_dirs(skills_dir: Path, scope: str) -> list[dict[str, Any]]:
     return out
 
 
-def list_claude_skills(root: Path) -> dict[str, Any]:
-    """
-    List Claude Code project skills/commands under workspace `.claude/`.
+def _operator_home_dir(personal_root: Path | None, home_dir: Path | None = None) -> Path | None:
+    """Resolve operator HOME used for personal Claude skills (not host $HOME)."""
+    if home_dir is not None:
+        try:
+            return Path(home_dir).expanduser().resolve()
+        except OSError:
+            return Path(home_dir).expanduser()
+    if personal_root is None:
+        return None
+    try:
+        return (Path(personal_root).resolve() / "home")
+    except OSError:
+        return Path(personal_root) / "home"
 
-    Only project scope is returned (workspace-relative). Server-global
-    `~/.claude` is intentionally not exposed here: AWB multi-tenant operators
-    share host users; project skills are the portable remote surface.
+
+def _normalize_skill_scopes(scopes: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Default: personal (user) first. Optional project when workspace is provided."""
+    if not scopes:
+        return ["user"]
+    out: list[str] = []
+    for raw in scopes:
+        s = str(raw or "").strip().lower()
+        if s in ("user", "global", "personal", "home"):
+            token = "user"
+        elif s in ("project", "workspace"):
+            token = "project"
+        else:
+            continue
+        if token not in out:
+            out.append(token)
+    return out or ["user"]
+
+
+def list_claude_skills(
+    workspace_root: Path | None = None,
+    *,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    scopes: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     """
-    root = root.resolve()
-    claude = root / ".claude"
-    skills = _scan_skill_dirs(claude / "skills", "project")
-    commands = _scan_command_files(claude / "commands", "project")
-    # project skills win name collisions over commands
+    List Claude Code skills/commands for an AWB operator.
+
+    Default install/list surface is **personal** (operator HOME)::
+
+        <personal_root>/home/.claude/{skills,commands}
+
+    Optional project scope (workspace)::
+
+        <workspace>/.claude/{skills,commands}
+
+    Scope values in results:
+      - ``user``   — operator personal (maps to Claude/desktop palette ``global``)
+      - ``project``— workspace
+
+    Merge order (later wins, matches local palette-scanner): user first, then
+    project overwrites same name. Within one scope, skills overwrite commands.
+    """
+    wanted = _normalize_skill_scopes(scopes)
+    # If caller only asked for project but forgot workspace, still try user so
+    # AWB sessions are never left with an empty personal catalog by accident.
+    if "project" in wanted and workspace_root is None and "user" not in wanted:
+        wanted = ["user", "project"]
+
+    home = _operator_home_dir(personal_root, home_dir)
+    discovered: list[dict[str, Any]] = []
+
+    if "user" in wanted and home is not None:
+        claude_home = home / ".claude"
+        # Personal skills: scan both Claude layout and shared agents layout.
+        discovered.extend(_scan_command_files(claude_home / "commands", "user"))
+        discovered.extend(_scan_skill_dirs(claude_home / "skills", "user"))
+        discovered.extend(_scan_skill_dirs(home / ".agents" / "skills", "user"))
+
+    if "project" in wanted and workspace_root is not None:
+        root = Path(workspace_root).resolve()
+        claude_ws = root / ".claude"
+        discovered.extend(_scan_command_files(claude_ws / "commands", "project"))
+        discovered.extend(_scan_skill_dirs(claude_ws / "skills", "project"))
+        discovered.extend(_scan_skill_dirs(root / ".agents" / "skills", "project"))
+
+    # Later entries win (project over user; skill over command within push order).
     merged: dict[str, dict[str, Any]] = {}
-    for item in commands + skills:
-        merged[item["name"]] = item
+    for item in discovered:
+        merged[str(item["name"])] = item
     items = sorted(merged.values(), key=lambda x: str(x["name"]).lower())
-    return {"skills": items, "commands": [c for c in items if c.get("kind") == "command"]}
+    return {
+        "skills": items,
+        "commands": [c for c in items if c.get("kind") == "command"],
+        "default_scope": "user",
+        "scopes": wanted,
+    }
+
+
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,199}$")
+
+
+def _validate_skill_name(name: str) -> str:
+    n = (name or "").strip().lower()
+    if not _SKILL_NAME_RE.match(n):
+        raise FsError(
+            "skill name must match ^[a-z0-9][a-z0-9-]{0,199}$",
+            "skill_name_invalid",
+        )
+    return n
+
+
+def _parse_skill_frontmatter_name(text: str) -> str | None:
+    raw = (text or "").lstrip("\ufeff")
+    if not raw.startswith("---"):
+        return None
+    lines = raw.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    end_idx = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx is None:
+        return None
+    for line in lines[1:end_idx]:
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if key.strip().lower() != "name":
+            continue
+        name = value.strip().strip("\"'")
+        return name or None
+    return None
+
+
+def install_claude_skill(
+    *,
+    name: str | None = None,
+    skill_md: str,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    workspace_root: Path | None = None,
+    scope: str = "user",
+    overwrite: bool = False,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    """
+    Install a skill package (SKILL.md body) into operator personal HOME by default.
+
+    Default scope ``user`` → ``$HOME/.claude/skills/<name>/SKILL.md``
+    Optional scope ``project`` → ``<workspace>/.claude/skills/<name>/SKILL.md``
+    """
+    scope_norm = str(scope or "user").strip().lower()
+    if scope_norm in ("global", "personal", "home"):
+        scope_norm = "user"
+    if scope_norm not in ("user", "project"):
+        raise FsError("scope must be user or project", "skill_scope_invalid")
+
+    body = skill_md if isinstance(skill_md, str) else str(skill_md or "")
+    if not body.strip():
+        raise FsError("skill_md required", "skill_md_required")
+
+    fm_name = _parse_skill_frontmatter_name(body)
+    raw_name = (name or fm_name or "").strip()
+    if not raw_name:
+        raise FsError("skill name required (param or frontmatter)", "skill_name_required")
+    skill_name = _validate_skill_name(raw_name)
+
+    if scope_norm == "user":
+        home = _operator_home_dir(personal_root, home_dir)
+        if home is None:
+            raise FsError("operator home not available", "skill_home_missing")
+        base = home / ".claude" / "skills"
+        scope_out = "user"
+    else:
+        if workspace_root is None:
+            raise FsError("workspace required for project scope", "skill_workspace_required")
+        base = Path(workspace_root).resolve() / ".claude" / "skills"
+        scope_out = "project"
+
+    dest_dir = base / skill_name
+    dest_file = dest_dir / "SKILL.md"
+    if dest_dir.exists() and not overwrite:
+        raise FsError(f"skill already exists: {skill_name}", "skill_exists")
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    # Ensure parents under .claude are operator-owned when uid known.
+    for p in (base.parent, base, dest_dir):
+        chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
+    dest_file.write_text(body, encoding="utf-8")
+    chown_path_to_operator(dest_file, uid=owner_uid, gid=owner_gid, mode=0o644)
+
+    return {
+        "name": skill_name,
+        "scope": scope_out,
+        "path": str(dest_file.as_posix()),
+        "installed": True,
+        "overwrite": bool(overwrite),
+    }
+
+
+def ensure_claude_skill_dirs(
+    *,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    """Pre-create personal Claude skill/command dirs under operator HOME."""
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    created: list[str] = []
+    for rel in (
+        ".claude",
+        ".claude/skills",
+        ".claude/commands",
+        ".agents",
+        ".agents/skills",
+    ):
+        p = home / rel
+        if not p.exists():
+            p.mkdir(parents=True, exist_ok=True)
+            created.append(str(p.as_posix()))
+        chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
+    return {"home": str(home.as_posix()), "created": created}
 
 
 def fs_read(

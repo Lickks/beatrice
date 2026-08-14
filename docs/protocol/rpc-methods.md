@@ -31,6 +31,8 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `fs_rename` | `workspace`, `from_path`, `to_path` | 重命名/移动 |
 | `fs_delete` | `workspace`, `path` | 删除 |
 | `fs_extract_archive` | `workspace`, `path`, `dest?` … | 解压 **zip**（防 zip-slip）；文件夹上传管道 |
+| `skill_list` | `workspace?`, `scopes?` (`user`\|`project`[]) | **默认个人技能**：扫 operator `$HOME/.claude/{skills,commands}`（+ `~/.agents/skills`）。有 `workspace` 时默认再叠 project。结果 `scope`: `user`\|`project`；同名 project 覆盖 user。`default_scope=user` |
+| `skill_install` | `skill_md`, `name?`, `scope?`=`user`, `workspace?`, `overwrite?` | **默认装到个人** `$HOME/.claude/skills/<name>/SKILL.md`；`scope=project` 时写工作区并要求 `workspace` |
 | `session_list` | — | `{ sessions: [...] }` |
 | `session_create` | `workspace`, `title?`, `engine?` | session |
 | `session_get` | `session_id` | session |

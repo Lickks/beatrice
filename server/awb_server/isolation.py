@@ -655,6 +655,10 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     # we pre-create the directory so ownership/mode are correct from the start
     # and doctor can verify the isolation surface.
     (root / "home" / ".claude").mkdir(parents=True, exist_ok=True)
+    # Personal skills default install surface (AWB `/` palette reads these).
+    (root / "home" / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
+    (root / "home" / ".claude" / "commands").mkdir(parents=True, exist_ok=True)
+    (root / "home" / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
     try:
         pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
         uid, gid = pwd_entry.pw_uid, pwd_entry.pw_gid
@@ -684,6 +688,15 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
         _chown(root / name, 0o700)
     _chown(root / "home" / "tmp", 0o700)
     _chown(root / "home" / ".claude", 0o700)
+    _chown(root / "home" / ".claude" / "skills", 0o700)
+    _chown(root / "home" / ".claude" / "commands", 0o700)
+    # Shared agents layout (optional personal skill root).
+    agents_root = root / "home" / ".agents"
+    agents_skills = agents_root / "skills"
+    if agents_root.is_dir():
+        _chown(agents_root, 0o700)
+    if agents_skills.is_dir():
+        _chown(agents_skills, 0o700)
     # operators/ parent: 0711 so peers cannot list names (no r), but can still
     # traverse into their own personal_root if they already know the path.
     try:
