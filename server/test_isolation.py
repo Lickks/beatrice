@@ -389,7 +389,6 @@ def test_harden_data_dir_modes() -> None:
         (data / "ccmgr-logs").mkdir()
         (data / "tmp").mkdir()
         (data / "alice-profile.json").write_text("{}", encoding="utf-8")
-        (data / "audit.jsonl").write_text("", encoding="utf-8")
         (data / "awb.sqlite3").write_bytes(b"")
         # Start world-readable so harden must actually tighten.
         for p in [
@@ -397,7 +396,6 @@ def test_harden_data_dir_modes() -> None:
             data / "operators",
             data / "ccmgr",
             data / "alice-profile.json",
-            data / "audit.jsonl",
             data / "awb.sqlite3",
         ]:
             try:
@@ -413,7 +411,6 @@ def test_harden_data_dir_modes() -> None:
         assert ((data / "operators").stat().st_mode & 0o777) == 0o711
         assert ((data / "ccmgr").stat().st_mode & 0o777) == 0o700
         assert ((data / "alice-profile.json").stat().st_mode & 0o777) == 0o600
-        assert ((data / "audit.jsonl").stat().st_mode & 0o777) == 0o600
         assert ((data / "awb.sqlite3").stat().st_mode & 0o777) == 0o600
         assert report["applied"]
 

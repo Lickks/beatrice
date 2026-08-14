@@ -111,16 +111,6 @@ class AdminService:
                         "path": existing.path,
                         "created_at": existing.created_at,
                     }
-        self.store.audit_write(
-            "admin_operator_create",
-            actor="admin",
-            detail={
-                "name": op.name,
-                "default_workspace": bool(ws),
-                "isolation_mode": op.isolation_mode,
-                "unix_user": op.unix_user,
-            },
-        )
         out: dict[str, Any] = {
             "id": op.id,
             "name": op.name,
@@ -162,20 +152,8 @@ class AdminService:
         try:
             ensure_os_tree(op, settings)
         except Exception as e:  # noqa: BLE001
-            self.store.audit_write(
-                "admin_operator_provision",
-                actor="admin",
-                detail={"name": op.name, "ok": False, "error": str(e)},
-                ok=False,
-            )
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
         doctor = doctor_operator(op, settings)
-        self.store.audit_write(
-            "admin_operator_provision",
-            actor="admin",
-            detail={"name": op.name, "ok": doctor.get("ok")},
-            ok=bool(doctor.get("ok")),
-        )
         return {"ok": doctor.get("ok"), "operator": op.name, "doctor": doctor}
 
     def operator_doctor(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
@@ -250,17 +228,6 @@ class AdminService:
             return {"ok": False, "code": "bad_params", "error": str(e)}
         if not updated:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
-        self.store.audit_write(
-            "admin_operator_set_isolation",
-            actor="admin",
-            detail={
-                "name": updated.name,
-                "isolation_mode": updated.isolation_mode,
-                "unix_user": updated.unix_user,
-                "unix_uid": updated.unix_uid,
-                "home_dir": updated.home_dir,
-            },
-        )
         return {
             "ok": True,
             "name": updated.name,
@@ -277,20 +244,12 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         stopped = self._stop_operator_runtime(op)
-        self.store.audit_write(
-            "admin_operator_suspend",
-            actor="admin",
-            detail={"name": op.name, "reason": reason, "stopped": stopped},
-        )
         return {"ok": True, "name": op.name, "lifecycle": op.lifecycle, "stopped": stopped}
 
     def resume_operator(self, name_or_id: str) -> dict[str, Any]:
         op = self.store.set_operator_lifecycle(name_or_id, "active")
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
-        self.store.audit_write(
-            "admin_operator_resume", actor="admin", detail={"name": op.name}
-        )
         return {"ok": True, "name": op.name, "lifecycle": op.lifecycle}
 
     def archive_operator(self, name_or_id: str) -> dict[str, Any]:
@@ -298,11 +257,6 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         stopped = self._stop_operator_runtime(op)
-        self.store.audit_write(
-            "admin_operator_archive",
-            actor="admin",
-            detail={"name": op.name, "stopped": stopped},
-        )
         return {"ok": True, "name": op.name, "lifecycle": op.lifecycle, "stopped": stopped}
 
     def list_operators(self) -> list[dict[str, Any]]:
@@ -345,11 +299,6 @@ class AdminService:
         op = self.store.update_operator(name_or_id, display_name=display_name)
         if not op:
             return None
-        self.store.audit_write(
-            "admin_operator_update",
-            actor="admin",
-            detail={"name": op.name, "display_name": op.display_name},
-        )
         return {
             "id": op.id,
             "name": op.name,
@@ -361,11 +310,6 @@ class AdminService:
         op = self.store.set_operator_active(name_or_id, active)
         if not op:
             return None
-        self.store.audit_write(
-            "admin_operator_set_active",
-            actor="admin",
-            detail={"name": op.name, "active": op.active},
-        )
         return {"name": op.name, "active": op.active}
 
     def issue_token_pack(
@@ -411,36 +355,13 @@ class AdminService:
                 "url": f"{base}/claim/{code}",
                 "expires_at": meta["expires_at"],
             }
-            self.store.audit_write(
-                "admin_claim_create",
-                actor="admin",
-                detail={"claim_id": cid, "operator": op.name, "token_id": tid},
-            )
-        self.store.audit_write(
-            "admin_token_issue",
-            actor="admin",
-            detail={"token_id": tid, "operator": op.name, "label": label or ""},
-        )
         return out
 
     def revoke_token(self, token_id: str) -> bool:
-        ok = self.store.revoke_token(token_id)
-        if ok:
-            self.store.audit_write(
-                "admin_token_revoke",
-                actor="admin",
-                detail={"token_id": token_id},
-            )
-        return ok
+        return self.store.revoke_token(token_id)
 
     def revoke_all_tokens(self, operator_name: str) -> int:
-        n = self.store.revoke_all_tokens(operator_name)
-        self.store.audit_write(
-            "admin_token_revoke_all",
-            actor="admin",
-            detail={"operator": operator_name, "count": n},
-        )
-        return n
+        return self.store.revoke_all_tokens(operator_name)
 
     def rotate_pack(
         self,
@@ -461,11 +382,6 @@ class AdminService:
             claim_ttl_hours=claim_ttl_hours,
         )
         pack["revoked_count"] = revoked
-        self.store.audit_write(
-            "admin_token_rotate",
-            actor="admin",
-            detail={"operator": operator_name, "revoked": revoked, "token_id": pack.get("token_id")},
-        )
         return pack
 
     def operator_usage(
@@ -481,11 +397,6 @@ class AdminService:
         if not op:
             raise ValueError(f"unknown operator: {operator_name}")
         w = self.store.create_workspace(op, name)
-        self.store.audit_write(
-            "admin_workspace_create",
-            actor="admin",
-            detail={"operator": op.name, "workspace": w.name},
-        )
         return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at, "operator": op.name}
 
     def stats(self) -> dict[str, Any]:
@@ -560,18 +471,6 @@ class AdminService:
             elif proxy_note == "unchanged":
                 proxy_note = "proxy_unavailable"
         st = engine_auth.status()
-        self.store.audit_write(
-            "admin_engine_auth_set",
-            actor="admin",
-            detail={
-                "from": prev,
-                "to": new_mode,
-                "ready": st.ready,
-                "status": st.status,
-                "daemons_stopped": restarted,
-                "proxy": proxy_note,
-            },
-        )
         out = st.to_public()
         out["daemons_stopped"] = restarted
         out["proxy"] = proxy_note
@@ -585,24 +484,13 @@ class AdminService:
     def claude_auth_update(self, oauth: Any) -> dict[str, Any]:
         from . import engine_auth
 
-        meta = engine_auth.save_oauth(oauth, actor="admin")
+        engine_auth.save_oauth(oauth, actor="admin")
         restarted = 0
         if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
             try:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
                 restarted = 0
-        self.store.audit_write(
-            "admin_claude_auth_update",
-            actor="admin",
-            detail={
-                "configured": True,
-                "has_refresh": meta.get("has_refresh"),
-                "token_fingerprint": meta.get("token_fingerprint"),
-                "subscription_type": meta.get("subscription_type"),
-                "daemons_stopped": restarted,
-            },
-        )
         st = engine_auth.status()
         out = st.to_public()
         out["daemons_stopped"] = restarted
@@ -649,18 +537,6 @@ class AdminService:
                     if new_proxy
                     else "proxy_unavailable"
                 )
-        self.store.audit_write(
-            "admin_claude_auth_sync_host",
-            actor="admin",
-            detail={
-                "configured": True,
-                "has_refresh": meta.get("has_refresh"),
-                "token_fingerprint": meta.get("token_fingerprint"),
-                "host_path": meta.get("host_path"),
-                "daemons_stopped": restarted,
-                "proxy": proxy_note,
-            },
-        )
         st = engine_auth.status()
         out = st.to_public()
         out["daemons_stopped"] = restarted
@@ -677,11 +553,6 @@ class AdminService:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
                 restarted = 0
-        self.store.audit_write(
-            "admin_claude_auth_clear",
-            actor="admin",
-            detail={"configured": False, "daemons_stopped": restarted},
-        )
         st = engine_auth.status()
         out = st.to_public()
         out["daemons_stopped"] = restarted

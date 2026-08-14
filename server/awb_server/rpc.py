@@ -88,7 +88,6 @@ class RpcRouter:
             "admin_session_list": self.admin_session_list,
             "admin_claim_list": self.admin_claim_list,
             "admin_claim_revoke": self.admin_claim_revoke,
-            "admin_audit_list": self.admin_audit_list,
             "admin_engine_auth_get": self.admin_engine_auth_get,
             "admin_engine_auth_set": self.admin_engine_auth_set,
             "admin_claude_auth_update": self.admin_claude_auth_update,
@@ -871,9 +870,6 @@ class RpcRouter:
         ok = self.store.revoke_claim(claim_id)
         if not ok:
             raise RpcError("claim not found or already closed", "not_found", 404)
-        self.store.audit_write(
-            "admin_claim_revoke", actor="admin", detail={"claim_id": claim_id}
-        )
         return {"revoked": True, "claim_id": claim_id}
 
     def admin_engine_auth_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
@@ -928,21 +924,6 @@ class RpcRouter:
     def admin_claude_auth_verify(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         return self.admin.claude_auth_verify()
-
-    def admin_audit_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        limit = int(params.get("limit") or 100)
-        offset = int(params.get("offset") or 0)
-        action = params.get("action")
-        actor = params.get("actor")
-        return {
-            "events": self.store.audit_list(
-                limit=limit,
-                offset=offset,
-                action=str(action) if action else None,
-                actor=str(actor) if actor else None,
-            )
-        }
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

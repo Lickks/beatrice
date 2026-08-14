@@ -364,7 +364,6 @@ def clear_oauth(*, actor: str = "admin") -> None:
         log.warning("clear subscription secret failed: %s", e)
     with _lock:
         _oauth_cache = None
-    _ = actor  # reserved for audit caller
 
 
 def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:

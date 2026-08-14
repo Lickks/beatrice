@@ -13,7 +13,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import fs as fsmod
-from .audit import AuditLog
 from .auth import AuthContext, auth_dependency, authenticate, extract_bearer
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings, load_settings
@@ -40,7 +39,7 @@ class RpcBody(BaseModel):
 
 def create_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    # Shared data dir must not be world-listable; profiles/audit/sqlite stay 0600.
+    # Shared data dir must not be world-listable; profiles/sqlite stay 0600.
     harden_data_dir(settings)
 
     store = Store(settings.mysql_config(), settings.operators_root)
@@ -94,7 +93,6 @@ def create_app(settings: Settings) -> FastAPI:
         process_registry=procs,
     )
     router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
-    audit = AuditLog(settings.audit_path, store=store)
     limiter = RateLimiter(
         max_calls=settings.rate_limit_max,
         window_sec=settings.rate_limit_window_sec,
@@ -107,19 +105,11 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.rpc = router
     app.state.bus = bus
     app.state.runtime = runtime
-    app.state.audit = audit
     app.state.admin = admin_svc
     app.state.limiter = limiter
     app.state.procs = procs
     app.state.ccmgr = ccmgr
     app.state.gateway_proxy = gateway_proxy
-
-    def _actor(ctx: AuthContext) -> str:
-        if ctx.kind == "admin":
-            return "admin"
-        if ctx.operator:
-            return ctx.operator.name
-        return "unknown"
 
     def _rate_key(request: Request, ctx: AuthContext) -> str:
         if ctx.kind == "admin":
@@ -149,20 +139,9 @@ def create_app(settings: Settings) -> FastAPI:
             while True:
                 await asyncio.sleep(max(5.0, settings.orphan_reap_interval_sec))
                 try:
-                    reaped = procs.reap_orphans(max_age_sec=settings.orphan_max_age_sec)
-                    if reaped:
-                        audit.write(
-                            "orphan_reap",
-                            actor="system",
-                            detail={"count": len(reaped), "items": reaped},
-                        )
-                except Exception as e:  # pragma: no cover
-                    audit.write(
-                        "orphan_reap_error",
-                        actor="system",
-                        ok=False,
-                        detail={"error": str(e)},
-                    )
+                    procs.reap_orphans(max_age_sec=settings.orphan_max_age_sec)
+                except Exception:  # pragma: no cover
+                    pass
 
         asyncio.create_task(_orphan_loop())
 
@@ -202,61 +181,22 @@ def create_app(settings: Settings) -> FastAPI:
         ctx: AuthContext = Depends(auth_dependency),
     ) -> Any:
         if not _rate_allowed(request, ctx):
-            audit.write(
-                "rate_limited",
-                actor=_actor(ctx),
-                method=payload.method,
-                ok=False,
-                code="rate_limited",
-            )
             return JSONResponse(
                 status_code=429,
                 content={"error": "rate limit exceeded", "code": "rate_limited"},
             )
         try:
             result = router.dispatch(ctx, payload.method, payload.params)
-            audit.write(
-                "rpc",
-                actor=_actor(ctx),
-                method=payload.method,
-                ok=True,
-                detail={"params_keys": sorted((payload.params or {}).keys())},
-            )
             return {"result": result}
         except HTTPException as e:
-            code = None
-            if isinstance(e.detail, dict):
-                code = e.detail.get("code")
-            audit.write(
-                "rpc",
-                actor=_actor(ctx),
-                method=payload.method,
-                ok=False,
-                code=str(code) if code else f"http_{e.status_code}",
-            )
             raise
         except RpcError as e:
             status = e.http_status if e.http_status >= 400 else 400
-            audit.write(
-                "rpc",
-                actor=_actor(ctx),
-                method=payload.method,
-                ok=False,
-                code=e.code,
-            )
             return JSONResponse(
                 status_code=status,
                 content={"error": e.message, "code": e.code},
             )
         except Exception as e:  # pragma: no cover
-            audit.write(
-                "rpc",
-                actor=_actor(ctx),
-                method=payload.method,
-                ok=False,
-                code="internal",
-                detail={"error": str(e)},
-            )
             return JSONResponse(
                 status_code=500,
                 content={"error": str(e), "code": "internal"},
@@ -282,13 +222,6 @@ def create_app(settings: Settings) -> FastAPI:
           - file: binary body
         """
         if not _rate_allowed(request, ctx):
-            audit.write(
-                "rate_limited",
-                actor=_actor(ctx),
-                method="fs_upload",
-                ok=False,
-                code="rate_limited",
-            )
             return JSONResponse(
                 status_code=429,
                 content={"error": "rate limit exceeded", "code": "rate_limited"},
@@ -316,35 +249,14 @@ def create_app(settings: Settings) -> FastAPI:
                 chunks.append(piece)
             data = b"".join(chunks)
             result = fsmod.fs_write_bytes(root, rel, data)
-            audit.write(
-                "fs_upload",
-                actor=_actor(ctx),
-                method="fs_upload",
-                ok=True,
-                detail={"workspace": workspace, "path": rel, "size": result.get("size")},
-            )
             return {"result": result}
         except RpcError as e:
             status = e.http_status if e.http_status >= 400 else 400
-            audit.write(
-                "fs_upload",
-                actor=_actor(ctx),
-                method="fs_upload",
-                ok=False,
-                code=e.code,
-            )
             return JSONResponse(
                 status_code=status,
                 content={"error": e.message, "code": e.code},
             )
         except fsmod.FsError as e:
-            audit.write(
-                "fs_upload",
-                actor=_actor(ctx),
-                method="fs_upload",
-                ok=False,
-                code=e.code,
-            )
             return JSONResponse(
                 status_code=400,
                 content={"error": e.message, "code": e.code},
@@ -352,14 +264,6 @@ def create_app(settings: Settings) -> FastAPI:
         except HTTPException:
             raise
         except Exception as e:  # pragma: no cover
-            audit.write(
-                "fs_upload",
-                actor=_actor(ctx),
-                method="fs_upload",
-                ok=False,
-                code="internal",
-                detail={"error": str(e)},
-            )
             return JSONResponse(
                 status_code=500,
                 content={"error": str(e), "code": "internal"},
@@ -373,13 +277,6 @@ def create_app(settings: Settings) -> FastAPI:
         ctx: AuthContext = Depends(auth_dependency),
     ) -> Any:
         if not _rate_allowed(request, ctx):
-            audit.write(
-                "rate_limited",
-                actor=_actor(ctx),
-                method="fs_download",
-                ok=False,
-                code="rate_limited",
-            )
             return JSONResponse(
                 status_code=429,
                 content={"error": "rate limit exceeded", "code": "rate_limited"},
@@ -400,13 +297,6 @@ def create_app(settings: Settings) -> FastAPI:
                     while chunk := stream.read(1024 * 1024):
                         yield chunk
 
-            audit.write(
-                "fs_download",
-                actor=_actor(ctx),
-                method="fs_download",
-                ok=True,
-                detail={"workspace": workspace, "path": path, "size": size},
-            )
             return StreamingResponse(
                 iter_file(target),
                 media_type="application/octet-stream",
@@ -444,7 +334,6 @@ def create_app(settings: Settings) -> FastAPI:
             )
         reaped = procs.reap_orphans(max_age_sec=0)  # force all tracked alive
         # max_age_sec=0 reaps everything alive; use carefully
-        audit.write("admin_reap", actor="admin", detail={"count": len(reaped), "items": reaped})
         return {"reaped": reaped}
 
     # --- one-time connection pack claim (public) ---
@@ -505,13 +394,6 @@ document.getElementById('btn').onclick = async () => {{
             )
         payload = store.redeem_claim(code)
         if not payload:
-            store.audit_write(
-                "admin_claim_redeem",
-                actor=client,
-                detail={"ok": False, "code_prefix": code[:6]},
-                ok=False,
-                code="claim_invalid",
-            )
             raise HTTPException(
                 status_code=404,
                 detail={
@@ -519,11 +401,6 @@ document.getElementById('btn').onclick = async () => {{
                     "code": "claim_invalid",
                 },
             )
-        store.audit_write(
-            "admin_claim_redeem",
-            actor=client,
-            detail={"ok": True, "operator": payload.get("operator")},
-        )
         return {"client_profile": payload, "redeemed": True}
 
     # --- Admin SPA (must not steal /admin/processes|/admin/reap) ---

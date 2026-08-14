@@ -133,11 +133,6 @@ def main() -> int:
             r = _rpc(client, tok2, "whoami", {})
             assert r.status_code == 401, r.text
 
-            r = _rpc(client, admin, "admin_audit_list", {"limit": 20})
-            assert r.status_code == 200, r.text
-            events = r.json()["result"]["events"]
-            assert any(e["action"] == "admin_operator_create" for e in events)
-
             # re-enable alice for rotate/usage
             r = _rpc(
                 client,

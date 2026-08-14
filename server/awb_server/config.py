@@ -77,11 +77,6 @@ class Settings:
         return self.data_dir / "operators"
 
     @property
-    def audit_path(self) -> Path:
-        # legacy JSONL path kept for migration scripts only
-        return self.data_dir / "audit.jsonl"
-
-    @property
     def cc_mgr_dir(self) -> Path:
         return self.data_dir / "ccmgr"
 

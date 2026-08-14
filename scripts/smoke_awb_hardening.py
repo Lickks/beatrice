@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 5 smoke: rate limit, audit log, instant revoke, process registry.
+"""Phase 5 smoke: rate limit, instant revoke, process registry.
 
 Prints SMOKE_AWB_HARDENING_OK
 """
@@ -16,7 +16,6 @@ _SERVER = Path(__file__).resolve().parents[1] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.audit import AuditLog
 from awb_server.main import create_app
 from awb_server.process_registry import ProcessRegistry
 from awb_server.rate_limit import RateLimiter
@@ -78,7 +77,7 @@ def main() -> int:
         _, tok = store.issue_token("alice", "hard")
 
         with TestClient(app) as client:
-            # audit + normal rpc
+            # normal rpc
             for _ in range(3):
                 r = client.post(
                     "/rpc",
@@ -86,11 +85,6 @@ def main() -> int:
                     json={"method": "whoami", "params": {}},
                 )
                 assert r.status_code == 200, r.text
-
-            audit_path = settings.audit_path
-            assert audit_path.is_file(), "audit.jsonl missing"
-            lines = [json.loads(x) for x in audit_path.read_text(encoding="utf-8").splitlines() if x.strip()]
-            assert any(x.get("method") == "whoami" and x.get("ok") is True for x in lines)
 
             # rate limit
             hit_429 = False
@@ -135,11 +129,6 @@ def main() -> int:
             )
             assert r.status_code == 200, r.text
             assert "processes" in r.json()
-
-        # audit helper direct
-        al = AuditLog(tmp / "a2.jsonl")
-        al.write("test", actor="t", ok=True)
-        assert (tmp / "a2.jsonl").is_file()
 
         print("SMOKE_AWB_HARDENING_OK")
         return 0

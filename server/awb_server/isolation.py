@@ -256,7 +256,7 @@ def build_bwrap_command(
 
     Intentional non-binds (deny by absence):
     - other operators under /data/operators/*
-    - /data control plane (profiles, audit, sqlite, ccmgr)
+    - /data control plane (profiles, sqlite, ccmgr)
     - /opt/awb/server and /opt/awb/control (supervisor code)
     """
     if not cmd:
@@ -501,7 +501,7 @@ def harden_data_dir(settings: Settings) -> dict[str, Any]:
     Target modes (best-effort; non-POSIX hosts no-op):
     - ``data_dir`` itself → ``0711`` (traverse known paths, no list)
     - ``data_dir/operators`` → ``0711``
-    - secrets (``*-profile.json``, ``audit.jsonl``, ``awb.sqlite3``, seed marker) → ``0600``
+    - secrets (``*-profile.json``, ``awb.sqlite3``, seed marker) → ``0600``
     - control dirs (``ccmgr``, ``ccmgr-logs``, ``tmp``) → ``0700``
 
     Returns a small report of applied paths for doctor/smoke. Never raises for
@@ -532,7 +532,7 @@ def harden_data_dir(settings: Settings) -> dict[str, Any]:
     if ops.is_dir():
         _chmod(ops, 0o711)
 
-    secret_names = ["audit.jsonl", "awb.sqlite3", ".seeded_operators"]
+    secret_names = ["awb.sqlite3", ".seeded_operators"]
     for name in secret_names:
         _chmod(data / name, 0o600)
     for profile in data.glob("*-profile.json"):
@@ -725,7 +725,7 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
                 mode_ok,
                 f"mode={oct(st.st_mode & 0o777)} (want no group/other r)",
             )
-            for secret_name in ("audit.jsonl", "awb.sqlite3"):
+            for secret_name in ("awb.sqlite3",):
                 sp = data / secret_name
                 if not sp.exists():
                     continue

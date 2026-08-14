@@ -324,21 +324,6 @@ class Store:
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
             """
-            CREATE TABLE IF NOT EXISTS audit_events (
-                id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                ts VARCHAR(32) NOT NULL,
-                action VARCHAR(128) NOT NULL,
-                actor VARCHAR(128) NULL,
-                method VARCHAR(128) NULL,
-                ok TINYINT(1) NOT NULL DEFAULT 1,
-                code VARCHAR(64) NULL,
-                detail_json MEDIUMTEXT NULL,
-                KEY idx_audit_ts (ts),
-                KEY idx_audit_action (action),
-                KEY idx_audit_actor (actor)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
             CREATE TABLE IF NOT EXISTS platform_settings (
                 setting_key VARCHAR(128) PRIMARY KEY,
                 value_json MEDIUMTEXT NOT NULL,
@@ -1497,7 +1482,7 @@ class Store:
                     return None
         return payload if isinstance(payload, dict) else None
 
-    # --- stats / audit ---
+    # --- stats ---
 
     def admin_stats(self) -> dict[str, Any]:
         with self._conn() as conn:
@@ -1630,68 +1615,6 @@ class Store:
                 )
                 return cur.rowcount > 0
 
-    def audit_write(
-        self,
-        action: str,
-        *,
-        actor: str | None = None,
-        method: str | None = None,
-        detail: dict[str, Any] | None = None,
-        ok: bool = True,
-        code: str | None = None,
-    ) -> None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO audit_events(ts, action, actor, method, ok, code, detail_json) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s)",
-                    (
-                        _now(),
-                        action,
-                        actor,
-                        method,
-                        1 if ok else 0,
-                        code,
-                        json.dumps(detail or {}, ensure_ascii=False),
-                    ),
-                )
-
-    def audit_list(
-        self,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-        action: str | None = None,
-        actor: str | None = None,
-    ) -> list[dict[str, Any]]:
-        limit = max(1, min(int(limit), 500))
-        offset = max(0, int(offset))
-        q = "SELECT id, ts, action, actor, method, ok, code, detail_json FROM audit_events WHERE 1=1"
-        args: list[Any] = []
-        if action:
-            q += " AND action = %s"
-            args.append(action)
-        if actor:
-            q += " AND actor = %s"
-            args.append(actor)
-        q += " ORDER BY id DESC LIMIT %s OFFSET %s"
-        args.extend([limit, offset])
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(q, tuple(args))
-                rows = cur.fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["ok"] = bool(d.get("ok"))
-            try:
-                d["detail"] = json.loads(d.pop("detail_json") or "{}")
-            except json.JSONDecodeError:
-                d["detail"] = {}
-                d.pop("detail_json", None)
-            out.append(d)
-        return out
-
     def wipe_all_tables(self) -> None:
         """Test helper: truncate all app tables."""
         tables = [
@@ -1702,7 +1625,6 @@ class Store:
             "tokens",
             "workspaces",
             "operators",
-            "audit_events",
         ]
         with self._conn() as conn:
             with conn.cursor() as cur:

@@ -41,5 +41,5 @@ awb_server/
   config.py          TOML + env
 ```
 
-Phase 1–5 (core): token/fs/session/turn + rate limit + audit + process reaper.
+Phase 1–5 (core): token/fs/session/turn + rate limit + process reaper.
 Cindy client wiring is under `client/apps/desktop` (AWB product mode default ON).
