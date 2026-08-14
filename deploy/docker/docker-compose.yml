@@ -56,12 +56,13 @@ services:
       AWB_CC_MGR_IDLE_REAP_INTERVAL_MS: ${AWB_CC_MGR_IDLE_REAP_INTERVAL_MS:-60000}
       AWB_CLAUDE_PERMISSION_MODE: ${AWB_CLAUDE_PERMISSION_MODE:-bypassPermissions}
       CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1"
-      # OS isolation: per-operator Linux users (uid isolation in the lab).
-      # Users are created by the admin on the host (sudo useradd -u 30001 awb_alice)
-      # then bound in Web admin / awbctl; AWB never runs useradd itself.
+      # OS isolation: per-operator Linux users. The server runs as root and
+      # auto-provisions these unix users (useradd) + chowns the operator tree;
+      # the admin does not need to create users manually.
       AWB_ISOLATION_ENABLED: ${AWB_ISOLATION_ENABLED:-true}
       AWB_ISOLATION_MODE: ${AWB_ISOLATION_MODE:-os_user}
       AWB_ISOLATION_USER_PREFIX: ${AWB_ISOLATION_USER_PREFIX:-awb_}
+      AWB_ISOLATION_USERS: ${AWB_ISOLATION_USERS:-alice:30001,bob:30002}
       AWB_MYSQL_HOST: mysql
       AWB_MYSQL_PORT: "3306"
       AWB_MYSQL_USER: ${AWB_MYSQL_USER:-awb}

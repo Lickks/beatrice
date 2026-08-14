@@ -22,10 +22,10 @@ RUN apt-get update \
     && mkdir -p /data /opt/awb \
     && useradd -m -u 1000 -s /bin/bash awb \
     && chown -R awb:awb /data /opt/awb \
-    # The unprivileged `awb` server spawns claude/cc-mgr as per-operator users
-    # via sudo (admin creates awb_* users). Grant sudoers rules for that only.
-    && echo 'awb ALL=(ALL) NOPASSWD: /usr/sbin/runuser, /usr/bin/sudo, /bin/su' > /etc/sudoers.d/awb-server \
-    && echo 'awb ALL=(awb_*) NOPASSWD: ALL' >> /etc/sudoers.d/awb-server \
+    # The server runs as root inside the container (auto-provisioning: useradd
+    # per-operator users, chown trees, setuid on spawn). sudo is kept only as a
+    # fallback spawn backend for constrained hosts.
+    && echo 'awb ALL=(awb_*) NOPASSWD: ALL' > /etc/sudoers.d/awb-server \
     && chmod 0440 /etc/sudoers.d/awb-server
 
 # Node 22 LTS — use NodeSource if reachable; else Debian nodejs (may be older)

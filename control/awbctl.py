@@ -33,52 +33,63 @@ def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
     return Store(settings.mysql_config(), settings.operators_root), settings
 
 
-def _resolve_unix_user(
-    unix_user: str | None, name: str, prefix: str
+def _ensure_unix_user(
+    unix_user: str | None, name: str, prefix: str, uid: int | None = None
 ) -> tuple[str | None, int | None, int | None]:
-    """Resolve a manually-created Linux user for an operator.
+    """Create (or bind) the per-operator Linux user automatically.
 
-    The admin creates the Linux user themselves (``useradd -m ...``); AWB only
-    binds to it and reads its uid/gid. Returns (unix_user, uid, gid) or
-    (None, None, None) when the user does not exist / non-POSIX.
+    The server runs as root (auto-provisioning model): useradd is performed
+    here when the user is missing. Returns (unix_user, uid, gid).
     """
     import os
 
     if os.name != "posix":
         return None, None, None
     import pwd  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
 
     user = unix_user or sanitize_unix_user(name, prefix)
     try:
         entry = pwd.getpwnam(user)
+        return user, entry.pw_uid, entry.pw_gid
     except KeyError:
-        return user, None, None  # admin must create it first
+        pass
+    cmd = ["useradd", "-m", "-s", "/usr/sbin/nologin"]
+    if uid is not None:
+        cmd += ["-u", str(uid)]
+    cmd.append(user)
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        try:
+            entry = pwd.getpwnam(user)  # may exist after group retry
+            return user, entry.pw_uid, entry.pw_gid
+        except KeyError as e:
+            raise RuntimeError(
+                f"useradd {user} failed: {proc.stderr.strip() or proc.returncode}"
+            ) from e
+    entry = pwd.getpwnam(user)
     return user, entry.pw_uid, entry.pw_gid
 
 
 def cmd_operator_create(args: argparse.Namespace) -> int:
     store, settings = _store_from_args(args)
     isolation_mode = getattr(args, "isolation_mode", None) or "off"
-    bind_unix = bool(getattr(args, "os_user", False))
+    create_unix = bool(getattr(args, "os_user", False))
     unix_user = getattr(args, "unix_user", None)
     unix_uid = getattr(args, "unix_uid", None)
     unix_gid = getattr(args, "unix_gid", None)
     home_dir = getattr(args, "home_dir", None)
-    if bind_unix:
+    if create_unix:
         isolation_mode = isolation_mode or settings.isolation_default_mode or "os_user"
         if isolation_mode != "off":
-            if unix_uid is None or unix_gid is None:
-                user, uid, gid = _resolve_unix_user(unix_user, args.name, settings.isolation_user_prefix)
-                if not unix_user:
-                    unix_user = user
-                if uid is None:
-                    print(
-                        f"error: unix user {user!r} does not exist; create it first "
-                        "(sudo useradd -m -u <uid> <user>) then re-run or bind in Web admin",
-                        file=sys.stderr,
-                    )
-                    return 1
-                unix_uid, unix_gid = uid, gid
+            try:
+                user, uid, gid = _ensure_unix_user(
+                    unix_user, args.name, settings.isolation_user_prefix, unix_uid
+                )
+            except RuntimeError as e:
+                print(f"error: {e}", file=sys.stderr)
+                return 1
+            unix_user, unix_uid, unix_gid = user, uid, gid
             if not home_dir:
                 root = (settings.operators_root / args.name).resolve()
                 home_dir = str(root / "home")
@@ -91,7 +102,7 @@ def cmd_operator_create(args: argparse.Namespace) -> int:
             unix_uid=unix_uid,
             unix_gid=unix_gid,
             home_dir=home_dir,
-            created_unix=bool(bind_unix),
+            created_unix=bool(create_unix),
         )
         if getattr(args, "default_workspace", True):
             try:

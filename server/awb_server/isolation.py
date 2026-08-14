@@ -134,16 +134,14 @@ def _choose_spawn_backend(settings: Settings) -> str:
         return backend
     if not is_posix():
         return "none"
-    # runuser/sudo are the preferred backends for a non-root server process:
-    # the server should NOT run as root. setuid requires euid==0 and a server
-    # running as root is discouraged; only use it as a last resort when the
-    # server really is root (single-tenant hosts).
+    # The server runs as root (auto-provisioning model): setuid is the primary
+    # backend. runuser/sudo remain fallbacks for constrained hosts.
+    if hasattr(os, "setuid"):
+        return "setuid"
     if shutil.which("runuser"):
         return "runuser"
     if shutil.which("sudo"):
         return "sudo"
-    if hasattr(os, "setuid"):
-        return "setuid"
     return "none"
 
 
@@ -210,18 +208,10 @@ def spawn_as_operator(
             preexec_fn=_drop,
         )
 
-    # runuser / sudo wrappers. The server runs as an unprivileged user, so
-    # runuser alone ("may not be used by non-root") and bare `sudo -u` both
-    # fail against our sudoers rules. The working shape is:
-    #   sudo -n runuser -u <user> -- <cmd>
-    # (sudoers grants `awb ALL=(ALL) NOPASSWD: /usr/sbin/runuser`).
+    # runuser / sudo wrappers (fallback for constrained hosts where the server
+    # cannot setuid — e.g. non-root with sudoers). Primary path is setuid above.
     if backend in ("runuser", "sudo"):
-        if shutil.which("sudo") and shutil.which("runuser"):
-            wrapper = ["sudo", "-n", "runuser", "-u", ident.unix_user, "--"]
-        elif backend == "sudo":
-            wrapper = ["sudo", "-u", ident.unix_user, "--"]
-        else:
-            wrapper = ["runuser", "-u", ident.unix_user, "--"]
+        wrapper = ["runuser", "-u", ident.unix_user, "--"] if backend == "runuser" else ["sudo", "-u", ident.unix_user, "--"]
         return subprocess.Popen(
             wrapper + cmd,
             cwd=str(cwd),
@@ -262,6 +252,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
         ) from None
 
     def _chown(path: Path) -> None:
+        # The server runs as root (auto-provisioning), so chown to the operator
+        # uid is a direct syscall. Non-root hosts fail closed.
         try:
             os.chown(path, uid, gid)
             path.chmod(0o700)
