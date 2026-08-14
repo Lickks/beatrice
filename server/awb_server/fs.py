@@ -14,6 +14,57 @@ class FsError(Exception):
         self.message = message
 
 
+def chown_path_to_operator(
+    path: Path,
+    *,
+    uid: int | None,
+    gid: int | None,
+    mode: int | None = None,
+) -> None:
+    """Best-effort chown/chmod so operator Claude (non-root) can write workspace files.
+
+    Server HTTP/RPC runs as root and historically created import uploads as root:root
+    644/755 — Claude under isolation then cannot write the workspace cwd and falls
+    back to $HOME/docs. Call after mkdir/write when operator uid/gid are known.
+    No-op when uid/gid missing or on non-POSIX / permission errors (log not required
+    here; callers treat ownership as best-effort hardening).
+    """
+    if uid is None or gid is None:
+        return
+    try:
+        os.chown(path, int(uid), int(gid))
+        if mode is not None:
+            path.chmod(mode)
+    except (AttributeError, NotImplementedError, OSError, TypeError, ValueError):
+        # Windows / unprivileged hosts: skip without failing the write.
+        return
+
+
+def chown_tree_to_operator(
+    root: Path,
+    *,
+    uid: int | None,
+    gid: int | None,
+) -> int:
+    """Recursively chown a workspace tree. Returns number of paths updated."""
+    if uid is None or gid is None or not root.exists():
+        return 0
+    n = 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(root):
+            p = Path(dirpath)
+            chown_path_to_operator(p, uid=uid, gid=gid)
+            n += 1
+            for name in filenames:
+                chown_path_to_operator(p / name, uid=uid, gid=gid)
+                n += 1
+            # keep walk stable if dirnames mutated elsewhere
+            _ = dirnames
+    except OSError:
+        return n
+    return n
+
+
 def _is_relative_safe(rel: str) -> bool:
     if rel is None:
         return False
@@ -360,19 +411,37 @@ def fs_read(
     }
 
 
-def fs_write(root: Path, rel: str, content: str, *, encoding: str = "utf-8") -> dict[str, Any]:
+def fs_write(
+    root: Path,
+    rel: str,
+    content: str,
+    *,
+    encoding: str = "utf-8",
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
     target = resolve_under(root, rel)
     if not rel or rel in (".", "/"):
         raise FsError("cannot write workspace root", "fs_path_invalid")
     if target.exists():
         _reject_special_file(target, op="write")
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Parent dirs created as root must still be writable by the operator Claude uid.
+    chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
     data = content.encode(encoding) if isinstance(content, str) else content
     target.write_bytes(data)
+    chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
     return {"path": rel, "size": len(data), "written": True}
 
 
-def fs_write_bytes(root: Path, rel: str, data: bytes) -> dict[str, Any]:
+def fs_write_bytes(
+    root: Path,
+    rel: str,
+    data: bytes,
+    *,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
     """Write raw bytes (binary upload path)."""
     target = resolve_under(root, rel)
     if not rel or rel in (".", "/"):
@@ -382,16 +451,41 @@ def fs_write_bytes(root: Path, rel: str, data: bytes) -> dict[str, Any]:
     if target.exists():
         _reject_special_file(target, op="write")
     target.parent.mkdir(parents=True, exist_ok=True)
+    chown_path_to_operator(target.parent, uid=owner_uid, gid=owner_gid)
     blob = bytes(data)
     target.write_bytes(blob)
+    chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
     return {"path": rel, "size": len(blob), "written": True}
 
 
-def fs_mkdir(root: Path, rel: str) -> dict[str, Any]:
+def fs_mkdir(
+    root: Path,
+    rel: str,
+    *,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
     target = resolve_under(root, rel)
     if not rel or rel in (".",):
         raise FsError("invalid mkdir path", "fs_path_invalid")
     target.mkdir(parents=True, exist_ok=True)
+    # Walk newly created parents under root and chown them.
+    try:
+        cur = target
+        root_r = root.resolve()
+        while True:
+            chown_path_to_operator(cur, uid=owner_uid, gid=owner_gid, mode=0o755)
+            if cur.resolve() == root_r or cur.parent == cur:
+                break
+            try:
+                cur.resolve().relative_to(root_r)
+            except ValueError:
+                break
+            if cur == root_r:
+                break
+            cur = cur.parent
+    except OSError:
+        pass
     return {"path": rel, "created": True}
 
 

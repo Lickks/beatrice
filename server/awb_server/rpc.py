@@ -215,6 +215,13 @@ class RpcRouter:
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
+    def _owner_ids(self, ctx: AuthContext) -> tuple[int | None, int | None]:
+        """Operator unix uid/gid so Claude (non-root) can write workspace files."""
+        op = ctx.operator
+        if op is None:
+            return None, None
+        return op.unix_uid, op.unix_gid
+
     def fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
@@ -223,8 +230,9 @@ class RpcRouter:
         content = params.get("content")
         if not isinstance(content, str):
             raise RpcError("content must be string", "bad_params")
+        uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_write(root, rel, content)
+            return fsmod.fs_write(root, rel, content, owner_uid=uid, owner_gid=gid)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -248,16 +256,18 @@ class RpcRouter:
         # soft cap: 50 MiB decoded (multipart upload preferred for larger)
         if len(data) > 50 * 1024 * 1024:
             raise RpcError("file too large for fs_write_bytes (max 50MiB)", "fs_too_large", 413)
+        uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_write_bytes(root, rel, data)
+            return fsmod.fs_write_bytes(root, rel, data, owner_uid=uid, owner_gid=gid)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
     def fs_mkdir(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
+        uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_mkdir(root, rel)
+            return fsmod.fs_mkdir(root, rel, owner_uid=uid, owner_gid=gid)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 

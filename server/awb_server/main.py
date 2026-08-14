@@ -248,7 +248,18 @@ def create_app(settings: Settings) -> FastAPI:
                     )
                 chunks.append(piece)
             data = b"".join(chunks)
-            result = fsmod.fs_write_bytes(root, rel, data)
+            # Import/upload runs as server root; chown so operator Claude can write cwd.
+            uid = ctx.operator.unix_uid if ctx.operator else None
+            gid = ctx.operator.unix_gid if ctx.operator else None
+            result = fsmod.fs_write_bytes(
+                root, rel, data, owner_uid=uid, owner_gid=gid
+            )
+            # Also ensure workspace root itself is operator-owned (create_workspace
+            # may have left it root:root before this fix).
+            try:
+                fsmod.chown_path_to_operator(root, uid=uid, gid=gid, mode=0o755)
+            except Exception:
+                pass
             return {"result": result}
         except RpcError as e:
             status = e.http_status if e.http_status >= 400 else 400

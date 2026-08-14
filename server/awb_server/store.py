@@ -815,6 +815,25 @@ class Store:
         except ValueError as e:
             raise ValueError("workspace path escapes personal root") from e
         ws_path.mkdir(parents=True, exist_ok=True)
+        # Isolation: Claude runs as operator uid. Workspace created by root server
+        # must be chowned so the agent can write README etc. under cwd (not $HOME/docs).
+        try:
+            from .fs import chown_path_to_operator
+
+            chown_path_to_operator(
+                ws_path,
+                uid=operator.unix_uid,
+                gid=operator.unix_gid,
+                mode=0o755,
+            )
+            chown_path_to_operator(
+                root / "workspaces",
+                uid=operator.unix_uid,
+                gid=operator.unix_gid,
+                mode=0o700,
+            )
+        except Exception:
+            pass
         ws_id = new_id("ws_")
         created = _now()
         with self._conn() as conn:
