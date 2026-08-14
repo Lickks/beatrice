@@ -573,6 +573,34 @@ class AdminService:
         out["daemons_stopped"] = restarted
         return out
 
+    def claude_auth_sync_host(self) -> dict[str, Any]:
+        """Pull Claude login from Server host ~/.claude into platform store."""
+        from . import engine_auth
+
+        meta = engine_auth.sync_from_host_login(actor="admin")
+        restarted = 0
+        if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+            try:
+                restarted = int(self.ccmgr.stop_all() or 0)
+            except Exception:  # noqa: BLE001
+                restarted = 0
+        self.store.audit_write(
+            "admin_claude_auth_sync_host",
+            actor="admin",
+            detail={
+                "configured": True,
+                "has_refresh": meta.get("has_refresh"),
+                "token_fingerprint": meta.get("token_fingerprint"),
+                "host_path": meta.get("host_path"),
+                "daemons_stopped": restarted,
+            },
+        )
+        st = engine_auth.status()
+        out = st.to_public()
+        out["daemons_stopped"] = restarted
+        out["synced"] = meta
+        return out
+
     def claude_auth_clear(self) -> dict[str, Any]:
         from . import engine_auth
 

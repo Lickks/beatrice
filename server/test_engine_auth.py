@@ -136,6 +136,60 @@ class EngineAuthTests(unittest.TestCase):
         self.assertTrue(default_id)
         self.assertTrue(any(m["id"].startswith("claude-") for m in models))
 
+    def test_auto_load_from_host_credentials(self) -> None:
+        host_dir = self.data_dir / "fake_home" / ".claude"
+        host_dir.mkdir(parents=True)
+        cred = host_dir / ".credentials.json"
+        cred.write_text(
+            json.dumps(
+                {
+                    "claudeAiOauth": {
+                        "accessToken": "host-access",
+                        "refreshToken": "host-refresh",
+                        "scopes": ["user:inference"],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        # Point HOME so host scan finds our fixture.
+        os.environ["HOME"] = str(self.data_dir / "fake_home")
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        # Remove platform secret so load falls through to host.
+        try:
+            engine_auth.secrets_path().unlink(missing_ok=True)  # type: ignore[call-arg]
+        except TypeError:
+            p = engine_auth.secrets_path()
+            if p.is_file():
+                p.unlink()
+        oauth = engine_auth.load_oauth(refresh_if_needed=False)
+        assert oauth is not None
+        self.assertEqual(oauth["accessToken"], "host-access")
+        # auto-sync should have written platform secret
+        self.assertTrue(engine_auth.secrets_path().is_file())
+
+    def test_sync_from_host_login(self) -> None:
+        host_dir = self.data_dir / "fake_home2" / ".claude"
+        host_dir.mkdir(parents=True)
+        (host_dir / ".credentials.json").write_text(
+            json.dumps(
+                {
+                    "claudeAiOauth": {
+                        "accessToken": "sync-at",
+                        "refreshToken": "sync-rt",
+                        "scopes": ["user:inference"],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ["HOME"] = str(self.data_dir / "fake_home2")
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        meta = engine_auth.sync_from_host_login(actor="admin")
+        self.assertTrue(meta["configured"])
+        self.assertEqual(meta.get("source"), "host_claude_login")
+        self.assertTrue(meta.get("has_refresh"))
+
 
 if __name__ == "__main__":
     unittest.main()

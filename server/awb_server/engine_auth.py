@@ -124,6 +124,87 @@ def secrets_path() -> Path:
     return _ensure_secrets_dir() / "claude_subscription.json"
 
 
+def claude_config_dirs() -> list[Path]:
+    """Candidate Claude Code config dirs on the Server host (same machine as CLI/SDK).
+
+    Order:
+    1. CLAUDE_CONFIG_DIR (explicit)
+    2. $HOME/.claude for current process (container often root → /root/.claude)
+    3. Common service homes (/home/awb, /root) so login under either user is found
+    """
+    out: list[Path] = []
+    seen: set[str] = set()
+
+    def add(p: Path | None) -> None:
+        if p is None:
+            return
+        try:
+            key = str(p.resolve())
+        except OSError:
+            key = str(p)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(p)
+
+    env_dir = (os.environ.get("CLAUDE_CONFIG_DIR") or "").strip()
+    if env_dir:
+        add(Path(env_dir))
+    home = (os.environ.get("HOME") or "").strip()
+    if home:
+        add(Path(home) / ".claude")
+    for base in ("/root", "/home/awb", "/home/claude"):
+        add(Path(base) / ".claude")
+    return out
+
+
+def host_credentials_candidates() -> list[Path]:
+    """Paths Claude Code may write after `claude auth login` on this host."""
+    paths: list[Path] = []
+    for d in claude_config_dirs():
+        paths.append(d / ".credentials.json")
+        paths.append(d / "credentials.json")
+    return paths
+
+
+def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | None]:
+    """Read claudeAiOauth from host Claude login store. No manual paste.
+
+    Returns (oauth, path, error).
+    """
+    tried: list[str] = []
+    for path in host_credentials_candidates():
+        tried.append(str(path))
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+            if not text:
+                continue
+            data = json.loads(text)
+        except (OSError, json.JSONDecodeError) as e:
+            log.warning("host claude credentials unreadable %s: %s", path, e)
+            continue
+        try:
+            oauth = _normalize_oauth(data)
+        except ValueError as e:
+            log.warning("host claude credentials invalid %s: %s", path, e)
+            continue
+        return oauth, path, None
+    return None, None, "no host Claude login found; tried: " + ", ".join(tried)
+
+
+def sync_from_host_login(*, actor: str = "admin") -> dict[str, Any]:
+    """Copy host Claude login (claudeAiOauth) into platform secret store."""
+    oauth, path, err = read_host_claude_oauth()
+    if not oauth:
+        raise ValueError(err or "host Claude login not found")
+    meta = save_oauth(oauth, actor=actor)
+    meta["source"] = "host_claude_login"
+    meta["host_path"] = str(path) if path else None
+    return meta
+
+
 def get_mode() -> str:
     raw = None
     if _store is not None:
@@ -207,26 +288,42 @@ def _normalize_oauth(raw: Any) -> dict[str, Any]:
 
 
 def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
+    """Load platform subscription oauth.
+
+    Resolution order:
+    1. In-memory cache / data/secrets/claude_subscription.json (platform copy)
+    2. Auto host Claude login: ~/.claude/.credentials.json (same machine as SDK)
+    """
     global _oauth_cache
     with _lock:
         if _oauth_cache is not None:
             oauth = dict(_oauth_cache)
         else:
             path = secrets_path()
-            if not path.is_file():
+            oauth = None
+            if path.is_file():
+                try:
+                    text = path.read_text(encoding="utf-8")
+                    data = json.loads(text)
+                    oauth = _normalize_oauth(data)
+                    _oauth_cache = dict(oauth)
+                except (OSError, json.JSONDecodeError, ValueError) as e:
+                    log.warning("read subscription secret failed: %s", e)
+                    oauth = None
+            if oauth is None:
+                # Auto-adopt host Claude CLI login — no Admin paste required.
+                host_oauth, host_path, _err = read_host_claude_oauth()
+                if host_oauth:
+                    try:
+                        save_oauth(host_oauth, actor="auto-host-sync")
+                        oauth = dict(_oauth_cache or host_oauth)
+                        log.info("auto-synced Claude login from %s", host_path)
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("auto-sync host login failed: %s", e)
+                        oauth = host_oauth
+                        _oauth_cache = dict(host_oauth)
+            if oauth is None:
                 return None
-            try:
-                text = path.read_text(encoding="utf-8")
-                data = json.loads(text)
-            except (OSError, json.JSONDecodeError) as e:
-                log.warning("read subscription secret failed: %s", e)
-                return None
-            try:
-                oauth = _normalize_oauth(data)
-            except ValueError as e:
-                log.warning("invalid subscription secret: %s", e)
-                return None
-            _oauth_cache = dict(oauth)
         if refresh_if_needed:
             oauth = _maybe_refresh(oauth)
         return oauth
@@ -413,6 +510,16 @@ def status() -> EngineAuthStatus:
 
     oauth = load_oauth(refresh_if_needed=True)
     meta = public_subscription_meta(oauth)
+    host_oauth, host_path, host_err = read_host_claude_oauth()
+    meta["host_login_available"] = bool(host_oauth)
+    meta["host_path"] = str(host_path) if host_path else None
+    if secrets_path().is_file() and meta.get("configured"):
+        meta["source"] = "platform_secret"
+    elif host_oauth:
+        meta["source"] = "host_claude_login"
+    else:
+        meta["source"] = None
+    meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]
     default_model = (
         os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL")
         or os.environ.get("ANTHROPIC_MODEL")
@@ -426,7 +533,11 @@ def status() -> EngineAuthStatus:
             gateway_base=None,
             default_model=default_model,
             subscription=meta,
-            error="Claude subscription credentials not configured",
+            error=(
+                "Server 主机尚未 Claude 订阅登录。"
+                "在容器/主机执行 claude 登录后点「同步本机登录」，或等待自动同步。"
+                + (f" ({host_err})" if host_err else "")
+            ),
         )
     return EngineAuthStatus(
         mode=mode,

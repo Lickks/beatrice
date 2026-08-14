@@ -91,6 +91,7 @@ class RpcRouter:
             "admin_engine_auth_get": self.admin_engine_auth_get,
             "admin_engine_auth_set": self.admin_engine_auth_set,
             "admin_claude_auth_update": self.admin_claude_auth_update,
+            "admin_claude_auth_sync_host": self.admin_claude_auth_sync_host,
             "admin_claude_auth_clear": self.admin_claude_auth_clear,
             "admin_claude_auth_verify": self.admin_claude_auth_verify,
             "model_list": self.model_list,
@@ -890,6 +891,13 @@ class RpcRouter:
             return self.admin.claude_auth_update(oauth)
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
+
+    def admin_claude_auth_sync_host(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        try:
+            return self.admin.claude_auth_sync_host()
+        except ValueError as e:
+            raise RpcError(str(e), "host_login_missing", 400) from e
 
     def admin_claude_auth_clear(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

@@ -24,6 +24,10 @@ type EngineAuthState = {
     scopes?: string[];
     subscription_type?: string | null;
     token_fingerprint?: string | null;
+    host_login_available?: boolean;
+    host_path?: string | null;
+    source?: string | null;
+    host_candidates?: string[];
   };
   catalog?: CatalogSummary;
   daemons_stopped?: number;
@@ -35,7 +39,6 @@ export default function SettingsPage() {
   const { token } = useAuth();
   const [state, setState] = useState<EngineAuthState | null>(null);
   const [mode, setMode] = useState("gateway");
-  const [oauthText, setOauthText] = useState("");
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,29 +85,19 @@ export default function SettingsPage() {
     }
   };
 
-  const onImportOauth = async (e: FormEvent) => {
-    e.preventDefault();
+  const onSyncHost = async () => {
     if (!token) return;
     setBusy(true);
     setErr("");
     setOk("");
     try {
-      const text = oauthText.trim();
-      if (!text) throw new Error("请粘贴 claudeAiOauth JSON 或 accessToken");
-      let payload: Record<string, unknown>;
-      if (text.startsWith("{")) {
-        payload = JSON.parse(text);
-      } else {
-        payload = { accessToken: text };
-      }
-      const r = await rpc<EngineAuthState>(token, "admin_claude_auth_update", {
-        oauth: payload,
-      });
+      const r = await rpc<any>(token, "admin_claude_auth_sync_host");
       setState(r);
-      setOauthText("");
+      const path = r.synced?.host_path || r.subscription?.host_path || "";
       setOk(
-        "订阅凭证已导入" +
-          (r.daemons_stopped ? `（已停 ${r.daemons_stopped} 个 daemon）` : "")
+        "已从 Server 主机 Claude 登录同步凭证" +
+          (path ? `（${path}）` : "") +
+          (r.daemons_stopped ? ` · 已停 ${r.daemons_stopped} 个 daemon` : "")
       );
       await load();
     } catch (ex: any) {
@@ -116,14 +109,15 @@ export default function SettingsPage() {
 
   const onClear = async () => {
     if (!token) return;
-    if (!confirm("确定清除平台共享的 Claude 订阅凭证？")) return;
+    if (!confirm("确定清除平台缓存的 Claude 订阅凭证？\n（主机 ~/.claude 登录本身不会删；下次会再自动同步）"))
+      return;
     setBusy(true);
     setErr("");
     setOk("");
     try {
       const r = await rpc<EngineAuthState>(token, "admin_claude_auth_clear");
       setState(r);
-      setOk("已清除订阅凭证");
+      setOk("已清除平台凭证缓存");
       await load();
     } catch (ex: any) {
       setErr(ex.message || String(ex));
@@ -155,9 +149,9 @@ export default function SettingsPage() {
     <div>
       <h2>设置</h2>
       <p className="muted">
-        平台引擎认证：开发期用 lab 网关，上线可切到<strong>共享 Claude 订阅</strong>
-        （全员共用一份凭证）。登录与凭证都在 <strong>Server 所在机器</strong>
-        （与 Claude SDK / Claude Code 同机），不是操作员本机 Cindy。
+        平台引擎认证：开发期用 lab 网关；上线切 <strong>claude_subscription</strong>。
+        订阅登录在 <strong>AWB Server 主机</strong>（与 Claude SDK / cc-mgr 同机）完成；
+        Server 会自动读取该机 <code>~/.claude/.credentials.json</code>，一般不用手贴 token。
       </p>
 
       {err && <p className="err">{err}</p>}
@@ -228,63 +222,49 @@ export default function SettingsPage() {
           </div>
         </form>
         <p className="muted" style={{ marginTop: ".75rem" }}>
-          切换模式会停止现有 cc-mgr daemon；下次会话自动按新模式拉起。网关凭证仍来自容器 env；订阅凭证在下方导入。
+          切换模式会停止现有 cc-mgr daemon；下次会话按新模式拉起。
         </p>
       </div>
 
       <div className="panel">
-        <h3>Claude 订阅凭证（平台共享）</h3>
+        <h3>Claude 订阅凭证（平台共享 · 自动同步）</h3>
         <p className="muted">
-          在 <strong>AWB Server 主机</strong>上完成 Claude 订阅登录（容器/主机里的{" "}
-          <code>claude</code> CLI，与 cc-mgr / Claude SDK 同环境），再把该机的{" "}
-          <code>claudeAiOauth</code>（access + refresh）导入此处。平台只给各 Operator
-          子进程注入 access，refresh 留在 Server 侧托管。不要在操作员本机 Cindy 登录来当平台凭证。
+          正确流程：在 Server 容器/主机执行 Claude 订阅登录（例如{" "}
+          <code>docker exec -it awb-server claude</code> 完成登录）→ 凭证落到该机{" "}
+          <code>~/.claude/.credentials.json</code> → 本页自动读取，或点下方同步。
+          不需要从本机 Cindy 复制 token。
         </p>
         {sub?.configured ? (
           <div className="row" style={{ marginBottom: ".75rem" }}>
             <span className="ok">已配置</span>
+            <span className="muted">source={sub.source || "—"}</span>
             <span className="muted">fp={sub.token_fingerprint}</span>
-            <span className="muted">
-              refresh={sub.has_refresh ? "有" : "无"}
-            </span>
+            <span className="muted">refresh={sub.has_refresh ? "有" : "无"}</span>
+            {sub.host_path && <span className="muted">host={sub.host_path}</span>}
             {sub.subscription_type && (
               <span className="muted">type={sub.subscription_type}</span>
             )}
-            <button type="button" className="danger" disabled={busy} onClick={onClear}>
-              清除凭证
-            </button>
           </div>
         ) : (
-          <p className="muted">未配置订阅凭证</p>
+          <p className="muted">
+            未配置 · 主机登录{sub?.host_login_available ? "已检测到" : "未检测到"}
+          </p>
         )}
-        <form onSubmit={onImportOauth}>
-          <label style={{ width: "100%" }}>
-            粘贴 JSON（推荐整包）或单独 accessToken
-            <textarea
-              value={oauthText}
-              onChange={(e) => setOauthText(e.target.value)}
-              rows={8}
-              disabled={busy}
-              placeholder={`{\n  "claudeAiOauth": {\n    "accessToken": "...",\n    "refreshToken": "...",\n    "expiresAt": 0,\n    "scopes": ["user:inference"]\n  }\n}`}
-              style={{
-                width: "100%",
-                marginTop: ".35rem",
-                background: "#0d1218",
-                border: "1px solid var(--border)",
-                color: "var(--text)",
-                borderRadius: 8,
-                padding: ".6rem",
-                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-                fontSize: ".85rem",
-              }}
-            />
-          </label>
-          <div className="row" style={{ marginTop: ".75rem" }}>
-            <button type="submit" disabled={busy || !oauthText.trim()}>
-              导入凭证
+        <div className="row">
+          <button type="button" disabled={busy} onClick={onSyncHost}>
+            同步本机 Claude 登录
+          </button>
+          {sub?.configured && (
+            <button type="button" className="danger" disabled={busy} onClick={onClear}>
+              清除平台缓存
             </button>
-          </div>
-        </form>
+          )}
+        </div>
+        {sub?.host_candidates && sub.host_candidates.length > 0 && (
+          <p className="muted" style={{ marginTop: ".75rem", wordBreak: "break-all" }}>
+            扫描路径：{sub.host_candidates.join(" · ")}
+          </p>
+        )}
       </div>
     </div>
   );
