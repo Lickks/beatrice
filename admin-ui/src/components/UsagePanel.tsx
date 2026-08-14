@@ -3,10 +3,21 @@ import { rpc } from "../api";
 
 type Props = { token: string; operator: string };
 
+/** 总 token 用中文量级：万 / 亿（不用 k/M） */
 function fmt(n: number) {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + "M";
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + "k";
-  return String(n);
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs >= 100_000_000) {
+    const s = (v / 100_000_000).toFixed(2).replace(/\.?0+$/, "");
+    return `${s}亿`;
+  }
+  if (abs >= 10_000) {
+    const s = (v / 10_000).toFixed(2).replace(/\.?0+$/, "");
+    return `${s}万`;
+  }
+  // 不足 1 万也统一落到「万」，避免卡片上出现纯数字或 k
+  const s = (v / 10_000).toFixed(2).replace(/\.?0+$/, "");
+  return `${s}万`;
 }
 
 export default function UsagePanel({ token, operator }: Props) {
@@ -81,7 +92,7 @@ export default function UsagePanel({ token, operator }: Props) {
         {daily.map((d) => {
           const h = Math.round(((d.total_tokens || 0) / maxBar) * 100);
           return (
-            <div className="usage-bar" key={d.day} title={`${d.day}: ${d.total_tokens} tokens`}>
+            <div className="usage-bar" key={d.day} title={`${d.day}: ${fmt(d.total_tokens || 0)} tokens`}>
               <div className="usage-bar-fill" style={{ height: `${Math.max(h, d.total_tokens ? 2 : 0)}%` }} />
               <div className="usage-bar-label">{d.day.slice(5)}</div>
             </div>
