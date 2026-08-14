@@ -8,11 +8,15 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock
 
 from awb_server.store import Operator, Workspace
+from awb_server.isolation import build_bwrap_command
 from awb_server.term import (
     TermError,
     _is_control_json,
+    filter_term_path,
     pick_shell,
     resolve_workspace_root,
+    strip_agent_env,
+    write_term_deny_bin,
 )
 
 
@@ -95,6 +99,64 @@ class TermHelpersTest(unittest.TestCase):
             with self.assertRaises(TermError) as ctx:
                 resolve_workspace_root(store, op, "nope")
             self.assertEqual(ctx.exception.code, "not_found")
+
+    def test_filter_term_path_drops_claude_dirs(self) -> None:
+        raw = "/usr/bin:/opt/claude/bin:/usr/local/bin:/home/x/.claude/bin"
+        filtered = filter_term_path(raw)
+        self.assertIn("/usr/bin", filtered)
+        self.assertIn("/usr/local/bin", filtered)
+        self.assertNotIn("claude", filtered.lower())
+
+    def test_strip_agent_env_removes_creds(self) -> None:
+        env = {
+            "PATH": "/usr/bin",
+            "HOME": "/tmp/home",
+            "ANTHROPIC_API_KEY": "sk-secret",
+            "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+            "CLAUDE_CODE_OAUTH_TOKEN": "oauth",
+            "CC_MGR_FOO": "1",
+            "TERM": "xterm-256color",
+        }
+        out = strip_agent_env(env)
+        self.assertEqual(out.get("PATH"), "/usr/bin")
+        self.assertEqual(out.get("TERM"), "xterm-256color")
+        self.assertNotIn("ANTHROPIC_API_KEY", out)
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", out)
+        self.assertNotIn("CC_MGR_FOO", out)
+
+    def test_deny_bin_stubs_exist(self) -> None:
+        with TemporaryDirectory() as td:
+            bin_dir = write_term_deny_bin(Path(td))
+            claude = bin_dir / "claude"
+            self.assertTrue(claude.is_file())
+            body = claude.read_text(encoding="utf-8")
+            self.assertIn("disabled in the interactive terminal", body)
+
+    def test_bwrap_term_mode_skips_ccmgr_and_hides_claude(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td) / "alice"
+            (root / "home").mkdir(parents=True)
+            ws = root / "workspaces" / "default"
+            ws.mkdir(parents=True)
+            # Fake claude binary to hide.
+            fake = Path(td) / "claude-bin"
+            fake.write_text("#!/bin/sh\necho real\n", encoding="utf-8")
+            op = _op(root)
+            op.isolation_mode = "os_user_sandbox"
+            argv = build_bwrap_command(
+                op,
+                ["/bin/bash", "-i"],
+                cwd=ws,
+                uid=30001,
+                gid=30001,
+                include_agent_tools=False,
+                hide_paths=[str(fake)],
+            )
+            joined = " ".join(argv)
+            self.assertNotIn("/opt/awb/cc-mgr", joined)
+            # hide_paths → /dev/null overlay onto resolved path
+            self.assertIn("/dev/null", joined)
+            self.assertIn(str(fake.resolve()), joined)
 
 
 if __name__ == "__main__":

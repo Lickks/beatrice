@@ -299,6 +299,8 @@ def build_bwrap_command(
     cwd: Path,
     uid: int,
     gid: int,
+    include_agent_tools: bool = True,
+    hide_paths: list[str] | None = None,
 ) -> list[str]:
     """Build ``bwrap`` argv: only personal_root is writable; minimal ro runtime.
 
@@ -306,6 +308,10 @@ def build_bwrap_command(
     - other operators under /data/operators/*
     - /data control plane (profiles, sqlite, ccmgr)
     - /opt/awb/server and /opt/awb/control (supervisor code)
+
+    ``include_agent_tools=False`` (interactive /term): do not bind cc-mgr /
+    extra Claude paths, and overlay any ``hide_paths`` with ``/dev/null`` so a
+    full ``/usr`` ro-bind cannot still expose ``claude`` for PATH lookup.
     """
     if not cmd:
         raise IsolationError("empty command for bwrap", "isolation_sandbox_empty_cmd")
@@ -399,15 +405,24 @@ def build_bwrap_command(
     ):
         _ro_bind_if_exists(args, host)
 
-    # Claude CLI + cc-mgr bundle only — never the Python server/control tree.
-    _ro_bind_if_exists(args, "/opt/awb/cc-mgr")
-    claude = shutil.which("claude")
-    if claude:
-        # Ensure the exact binary path is visible even if outside /usr/local.
-        _ro_bind_if_exists(args, claude)
-        # Some npm global installs live under /usr/lib/node_modules.
-        _ro_bind_if_exists(args, "/usr/lib/node_modules")
-        _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
+    if include_agent_tools:
+        # Claude CLI + cc-mgr bundle only — never the Python server/control tree.
+        _ro_bind_if_exists(args, "/opt/awb/cc-mgr")
+        claude = shutil.which("claude")
+        if claude:
+            # Ensure the exact binary path is visible even if outside /usr/local.
+            _ro_bind_if_exists(args, claude)
+            # Some npm global installs live under /usr/lib/node_modules.
+            _ro_bind_if_exists(args, "/usr/lib/node_modules")
+            _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
+    else:
+        # Interactive terminal: never mount the agent control plane.
+        # If claude still exists under the full /usr bind, mask it.
+        for raw in hide_paths or ():
+            p = Path(raw)
+            if p.is_file() or p.is_symlink():
+                # /dev/null overlay makes exec fail (not a valid ELF/script).
+                args.extend(["--ro-bind", "/dev/null", str(p.resolve())])
 
     # Writable personal tree (home / workspaces / state / sockets).
     args.extend(["--bind", str(personal), str(personal)])
@@ -437,6 +452,8 @@ def spawn_as_operator(
     stdout: Any = None,
     stderr: Any = None,
     stdin: Any = None,
+    include_agent_tools: bool = True,
+    hide_paths: list[str] | None = None,
 ) -> subprocess.Popen:
     """Spawn ``cmd`` as the operator's Linux identity.
 
@@ -446,6 +463,9 @@ def spawn_as_operator(
 
     When ``isolation_mode=os_user_sandbox``, wrap with bwrap so the child only
     sees personal_root (rw) plus a minimal read-only OS runtime.
+
+    ``include_agent_tools=False`` is for interactive /term shells: do not expose
+    cc-mgr / Claude CLI tooling inside the sandbox (see ``build_bwrap_command``).
     """
     ident = operator_identity(op, settings)
     if ident is None:
@@ -487,7 +507,13 @@ def spawn_as_operator(
         # (bwrap inherits it into the child) so secrets never appear in the
         # process cmdline (visible via /proc/<pid>/cmdline / `ps`).
         final_cmd = build_bwrap_command(
-            op, cmd, cwd=cwd, uid=target_uid, gid=target_gid
+            op,
+            cmd,
+            cwd=cwd,
+            uid=target_uid,
+            gid=target_gid,
+            include_agent_tools=include_agent_tools,
+            hide_paths=hide_paths,
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
         # to the operator uid inside. Do not preexec setuid the outer process.
