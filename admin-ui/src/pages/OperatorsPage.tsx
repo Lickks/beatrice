@@ -66,7 +66,7 @@ export default function OperatorsPage() {
         <div>
           <h1 className="page-title">账号</h1>
           <p className="page-desc">
-            建号即签发一个连接包（只显示一次）。需要换包时到账号详情「重新生成连接包」。
+            建号即签发一个连接包。之后可在账号详情随时查看 JSON；换包用「重新生成」。
           </p>
         </div>
         <button className="secondary" onClick={() => load().catch((e) => setErr(e.message))}>

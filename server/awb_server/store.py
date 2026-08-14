@@ -338,6 +338,19 @@ class Store:
                     cur.execute(stmt)
         self._migrate_turns_usage_columns()
         self._migrate_operator_isolation_columns()
+        self._migrate_token_profile_json()
+
+    def _migrate_token_profile_json(self) -> None:
+        """Persist client_profile on tokens so connection packs can be re-viewed."""
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'tokens' AND COLUMN_NAME = 'profile_json'",
+                    (self.mysql.database,),
+                )
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE tokens ADD COLUMN profile_json MEDIUMTEXT NULL")
 
     def _migrate_turns_usage_columns(self) -> None:
         """Add usage columns on existing DBs created before usage tracking."""
@@ -628,7 +641,7 @@ class Store:
     # --- tokens ---
 
     def issue_token(self, operator_name: str, label: str | None = None) -> tuple[str, str]:
-        """Returns (token_id, plaintext_token). Plaintext shown once."""
+        """Returns (token_id, plaintext_token). Call set_token_profile to store the pack."""
         op = self.get_operator_by_name(operator_name)
         if not op or not op.active:
             raise ValueError(f"unknown operator: {operator_name}")
@@ -643,6 +656,16 @@ class Store:
                     (tid, op.id, hash_token(plain), label or "", _now()),
                 )
         return tid, plain
+
+    def set_token_profile(self, token_id: str, profile: dict[str, Any]) -> None:
+        """Store flat client_profile JSON for re-view / re-download."""
+        payload = json.dumps(profile, ensure_ascii=False)
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE tokens SET profile_json = %s WHERE id = %s",
+                    (payload, token_id),
+                )
 
     def revoke_token(self, token_id: str) -> bool:
         with self._conn() as conn:
@@ -705,7 +728,8 @@ class Store:
 
     def list_tokens(self, operator_name: str | None = None) -> list[dict[str, Any]]:
         q = (
-            "SELECT t.id, t.label, t.created_at, t.revoked_at, t.last_used_at, o.name AS operator "
+            "SELECT t.id, t.label, t.created_at, t.revoked_at, t.last_used_at, t.profile_json, "
+            "o.name AS operator "
             "FROM tokens t JOIN operators o ON o.id = t.operator_id"
         )
         args: tuple = ()
@@ -717,7 +741,19 @@ class Store:
             with conn.cursor() as cur:
                 cur.execute(q, args)
                 rows = cur.fetchall()
-        return [dict(r) for r in rows]
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            raw = d.pop("profile_json", None)
+            if raw:
+                try:
+                    d["client_profile"] = json.loads(raw) if isinstance(raw, str) else raw
+                except (TypeError, json.JSONDecodeError):
+                    d["client_profile"] = None
+            else:
+                d["client_profile"] = None
+            out.append(d)
+        return out
 
     def resolve_access_token(self, plain: str) -> AuthContext | None:
         h = hash_token(plain)

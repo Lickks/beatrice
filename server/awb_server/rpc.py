@@ -78,6 +78,7 @@ class RpcRouter:
             "admin_operator_archive": self.admin_operator_archive,
             "admin_token_list": self.admin_token_list,
             "admin_token_issue": self.admin_token_issue,
+            "admin_connection_pack_get": self.admin_connection_pack_get,
             "admin_token_revoke": self.admin_token_revoke,
             "admin_token_revoke_all": self.admin_token_revoke_all,
             "admin_token_rotate": self.admin_token_rotate,
@@ -780,6 +781,17 @@ class RpcRouter:
             )
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
+
+    def admin_connection_pack_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Re-view the active connection pack for an operator (stored client_profile)."""
+        require_admin(ctx)
+        operator = str(params.get("operator") or params.get("name") or "").strip()
+        if not operator:
+            raise RpcError("operator required", "bad_params")
+        pack = self.admin.get_connection_pack(operator)
+        if not pack:
+            raise RpcError("no active connection pack", "not_found", 404)
+        return pack
 
     def admin_token_revoke(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

@@ -40,9 +40,9 @@ export default function PackModal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "1rem" }}>
           <div>
-            <h2>连接包（只显示一次）</h2>
+            <h2>连接包</h2>
             <p className="muted" style={{ margin: ".25rem 0 0" }}>
-              复制后直接粘贴到客户端导入即可。关闭后无法再查看明文 token。
+              复制后直接粘贴到客户端导入即可。可随时再次打开查看。
             </p>
           </div>
           <button className="icon-btn" onClick={onClose} title="关闭">

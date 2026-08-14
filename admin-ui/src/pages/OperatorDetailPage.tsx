@@ -76,10 +76,26 @@ export default function OperatorDetailPage() {
     }
   };
 
-  /** 一个账号默认只有一个连接包：重新生成 = 吊销旧 token 并签发新包（只弹一次）。 */
+  /** 查看已存档的连接包 JSON（可重复打开）。 */
+  const viewPack = async () => {
+    if (!token) return;
+    setErr("");
+    try {
+      const p = await rpc<any>(token, "admin_connection_pack_get", { operator: name });
+      if (p?.needs_regenerate || !p?.client_profile) {
+        setErr("当前 token 没有存档的连接包（升级前签发的）。点「重新生成连接包」一次后即可重复查看。");
+        return;
+      }
+      setPack(p);
+    } catch (ex: any) {
+      setErr(ex.message || String(ex));
+    }
+  };
+
+  /** 一个账号默认只有一个连接包：重新生成 = 吊销旧 token 并签发新包。 */
   const regeneratePack = async () => {
     if (!token) return;
-    if (!confirm(`重新生成 ${name} 的连接包？\n旧连接会立刻失效，新包只显示一次。`)) return;
+    if (!confirm(`重新生成 ${name} 的连接包？\n旧连接会立刻失效。`)) return;
     try {
       const p = await rpc(token, "admin_token_rotate", {
         operator: name,
@@ -239,20 +255,23 @@ export default function OperatorDetailPage() {
           <div className="panel">
             <h3>连接包</h3>
             <p className="muted">
-              一个账号默认只有一个连接包。创建时已自动签发；需要换包时点「重新生成」——旧连接立刻失效，新 JSON 只显示一次。
+              一个账号默认只有一个连接包。可随时「查看连接包」复制 JSON；只有换包时才点「重新生成」（旧连接立刻失效）。
             </p>
             <div className="row">
               <label style={{ flex: 1, minWidth: 260 }}>
-                server_url（写入连接包）
+                server_url（重新生成时写入连接包）
                 <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
               </label>
-              <button type="button" onClick={regeneratePack}>
-                重新生成连接包
+              <button type="button" onClick={viewPack}>
+                查看连接包
+              </button>
+              <button type="button" className="secondary" onClick={regeneratePack}>
+                重新生成
               </button>
             </div>
             {serverUrl && (
               <p className="muted" style={{ marginTop: ".5rem" }}>
-                包内 server_url = <code>{serverUrl.replace(/\/$/, "")}</code>
+                重新生成时 server_url = <code>{serverUrl.replace(/\/$/, "")}</code>
               </p>
             )}
           </div>

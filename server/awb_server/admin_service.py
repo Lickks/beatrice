@@ -333,13 +333,14 @@ class AdminService:
             "operator": op.name,
             "display_name": op.display_name,
         }
+        # Persist pack so admin UI can re-open the same JSON later.
+        self.store.set_token_profile(tid, profile)
         out: dict[str, Any] = {
             "token_id": tid,
             "access_token": plain,
             "operator": op.name,
             "label": label or "",
             "client_profile": profile,
-            "note": "store access_token securely; it will not be shown again",
         }
         if with_claim:
             cid, code, meta = self.store.create_claim(
@@ -356,6 +357,33 @@ class AdminService:
                 "expires_at": meta["expires_at"],
             }
         return out
+
+    def get_connection_pack(self, operator_name: str) -> dict[str, Any] | None:
+        """Return the active connection pack (client_profile) if stored."""
+        op = self.store.get_operator_by_name(operator_name)
+        if not op:
+            return None
+        active = [t for t in self.store.list_tokens(op.name) if not t.get("revoked_at")]
+        if not active:
+            return None
+        # list_tokens is newest-first
+        t = active[0]
+        profile = t.get("client_profile")
+        if not isinstance(profile, dict) or not profile.get("access_token"):
+            return {
+                "token_id": t.get("id"),
+                "operator": op.name,
+                "client_profile": None,
+                "needs_regenerate": True,
+            }
+        return {
+            "token_id": t.get("id"),
+            "access_token": profile.get("access_token"),
+            "operator": op.name,
+            "label": t.get("label") or "",
+            "client_profile": profile,
+            "needs_regenerate": False,
+        }
 
     def revoke_token(self, token_id: str) -> bool:
         return self.store.revoke_token(token_id)
