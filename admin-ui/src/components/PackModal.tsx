@@ -15,25 +15,23 @@ export default function PackModal({
   pack: Pack;
   onClose: () => void;
 }) {
-  // 扁平 client_profile：客户端导入用（AGENTS 约定 server_url + access_token + operator + display_name）
+  // 客户端直接导入用的扁平 profile：server_url + access_token + operator + display_name
   const profile = pack.client_profile || {
     access_token: pack.access_token,
     operator: pack.operator,
   };
-  const profileText = JSON.stringify(profile, null, 2);
-  // 完整连接包信封：token_id / access_token / operator / label / client_profile / claim / note
-  const fullText = JSON.stringify(pack, null, 2);
+  const text = JSON.stringify(profile, null, 2);
   const op = String((profile as any).operator || pack.operator || "operator");
 
   const copy = async (s: string) => {
     await navigator.clipboard.writeText(s);
   };
 
-  const download = (text: string, filename: string) => {
+  const download = () => {
     const blob = new Blob([text], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = filename;
+    a.download = `${op}-profile.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -45,7 +43,7 @@ export default function PackModal({
           <div>
             <h2>连接包（只显示一次）</h2>
             <p className="muted" style={{ margin: ".25rem 0 0" }}>
-              完整连接包 JSON 如下。关闭后无法再查看明文 token，请立即复制或下载。
+              复制后直接粘贴到客户端导入即可。关闭后无法再查看明文 token。
             </p>
           </div>
           <button className="icon-btn" onClick={onClose} title="关闭">
@@ -53,17 +51,14 @@ export default function PackModal({
           </button>
         </div>
         <pre className="pack" style={{ marginTop: ".9rem" }}>
-          {fullText}
+          {text}
         </pre>
         <div className="row" style={{ marginTop: ".9rem" }}>
-          <button onClick={() => copy(fullText)}>
+          <button onClick={() => copy(text)}>
             <IconCopy />
-            复制完整 JSON
+            复制 JSON
           </button>
-          <button className="secondary" onClick={() => copy(profileText)}>
-            复制 client_profile
-          </button>
-          <button className="secondary" onClick={() => download(fullText, `${op}-pack.json`)}>
+          <button className="secondary" onClick={download}>
             <IconDownload />
             下载 JSON
           </button>
