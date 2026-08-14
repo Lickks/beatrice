@@ -57,6 +57,7 @@ class CcMgrHost:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._procs: dict[str, subprocess.Popen] = {}
+        self._op_refs: dict[str, Operator] = {}
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ #
@@ -86,10 +87,17 @@ class CcMgrHost:
             )
         return bundle
 
-    def socket_path(self, operator_id: str) -> Path:
+    def socket_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        # Per-operator socket lives under the operator's own state tree so the
+        # daemon (running as the operator uid) can write it — never a shared
+        # supervisor-owned dir that would break os_user isolation.
+        if op is not None and op.home_dir:
+            return Path(op.home_dir).parent / "state" / "ccmgr" / f"{operator_id}.sock"
         return self._settings.cc_mgr_dir / f"{operator_id}.sock"
 
-    def log_path(self, operator_id: str) -> Path:
+    def log_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        if op is not None and op.home_dir:
+            return Path(op.home_dir).parent / "state" / "ccmgr" / f"{operator_id}.log"
         return self._settings.cc_mgr_log_dir / f"{operator_id}.log"
 
     # ------------------------------------------------------------------ #
@@ -150,12 +158,25 @@ class CcMgrHost:
             op = operator
         if not self.enabled:
             raise CcMgrError("cc-mgr hosting disabled", "ccmgr_disabled")
-        sock = self.socket_path(op_id)
+        sock = self.socket_path(op_id, op)
         if self._daemon_running(op_id):
             return sock
 
         self._settings.cc_mgr_dir.mkdir(parents=True, exist_ok=True)
         self._settings.cc_mgr_log_dir.mkdir(parents=True, exist_ok=True)
+        # Per-operator state dir for socket/log; chown to the operator so the
+        # os_user daemon can write it (EACCES otherwise on /data owned by awb).
+        sock_dir = sock.parent
+        sock_dir.mkdir(parents=True, exist_ok=True)
+        if op is not None and op.isolation_mode != "off" and op.unix_user:
+            import pwd  # noqa: PLC0415
+
+            try:
+                entry = pwd.getpwnam(op.unix_user)
+                os.chown(sock_dir, entry.pw_uid, entry.pw_gid)
+                sock_dir.chmod(0o700)
+            except (KeyError, PermissionError, OSError):
+                pass
         # Stale socket from a previous daemon crash — cc-mgr removes it on clean
         # start, but a hard-killed daemon leaves the file behind.
         try:
@@ -171,14 +192,14 @@ class CcMgrHost:
             "--socket",
             str(sock),
             "--log-file",
-            str(self.log_path(op_id)),
+            str(self.log_path(op_id, op)),
             # AWB-hosted mode: the daemon inherits ANTHROPIC_* from the Server
             # container env (authoritative gateway config). The desktop never
             # holds the gateway key, so cc-mgr must NOT strip inherited env
             # (SSH path keeps the default strip behavior).
             "--no-strip-env",
         ]
-        log_file = self.log_path(op_id)
+        log_file = self.log_path(op_id, op)
         log_handle = log_file.open("a", encoding="utf-8")
         log.info("spawning cc-mgr daemon", {"operator": op_id, "socket": str(sock)})
 
@@ -217,31 +238,35 @@ class CcMgrHost:
 
         with self._lock:
             self._procs[op_id] = proc
+            if op is not None:
+                self._op_refs[op_id] = op
 
         deadline = time.time() + _DAEMON_READY_TIMEOUT_SEC
         while time.time() < deadline:
             if proc.poll() is not None:
-                tail = self._tail_log(operator_id, 20)
+                tail = self._tail_log(op_id, 20)
                 with self._lock:
-                    self._procs.pop(operator_id, None)
+                    self._procs.pop(op_id, None)
                 raise CcMgrError(
                     f"cc-mgr daemon exited early (exit={proc.returncode}); log tail:\n{tail}",
                     "ccmgr_exited",
                 )
             if sock.exists():
-                log.info("cc-mgr daemon ready", {"operator": operator_id})
+                log.info("cc-mgr daemon ready", {"operator": op_id})
                 return sock
             time.sleep(_DAEMON_READY_POLL_SEC)
 
-        tail = self._tail_log(operator_id, 20)
-        self.stop_daemon(operator_id)
+        tail = self._tail_log(op_id, 20)
+        self.stop_daemon(op_id)
         raise CcMgrError(
             f"cc-mgr daemon did not become ready in {_DAEMON_READY_TIMEOUT_SEC}s; log tail:\n{tail}",
             "ccmgr_timeout",
         )
 
     def _tail_log(self, operator_id: str, lines: int = 20) -> str:
-        p = self.log_path(operator_id)
+        with self._lock:
+            op = self._op_refs.get(operator_id)
+        p = self.log_path(operator_id, op)
         try:
             if not p.is_file():
                 return "(no log)"
@@ -253,6 +278,7 @@ class CcMgrHost:
     def stop_daemon(self, operator_id: str) -> bool:
         with self._lock:
             proc = self._procs.pop(operator_id, None)
+            op = self._op_refs.pop(operator_id, None)
         if proc is None:
             return False
         log.info("stopping cc-mgr daemon", {"operator": operator_id})
@@ -267,7 +293,7 @@ class CcMgrHost:
                 except Exception:
                     pass
         try:
-            self.socket_path(operator_id).unlink()
+            self.socket_path(operator_id, op).unlink()
         except OSError:
             pass
         return True
@@ -290,7 +316,7 @@ class CcMgrHost:
                         "operator": operator_id,
                         "pid": proc.pid,
                         "alive": proc.poll() is None,
-                        "socket": str(self.socket_path(operator_id)),
+                        "socket": str(self.socket_path(operator_id, self._op_refs.get(operator_id))),
                     }
                 )
         return {"enabled": True, "daemons": daemons}

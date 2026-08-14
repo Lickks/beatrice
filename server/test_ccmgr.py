@@ -86,6 +86,21 @@ def test_socket_and_log_paths_scoped_by_operator() -> None:
         assert host.log_path("alice") == root / "ccmgr-logs" / "alice.log"
 
 
+def test_socket_path_per_operator_state_when_os_user() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root, bundle=root / "cc-mgr.mjs")
+        op = make_operator(
+            id="op_1",
+            home_dir=str(root / "operators" / "alice" / "home"),
+            isolation_mode="os_user",
+        )
+        sock = host.socket_path(op.id, op)
+        # os_user daemon socket lives under the operator's own state tree
+        assert str(sock) == str(root / "operators" / "alice" / "state" / "ccmgr" / "op_1.sock")
+        assert host.socket_path("alice") != sock  # legacy shared path differs
+
+
 def test_ensure_daemon_raises_when_disabled() -> None:
     with tempfile.TemporaryDirectory() as td:
         host = make_host(Path(td), bundle=None)
