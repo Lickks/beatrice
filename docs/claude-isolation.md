@@ -323,7 +323,7 @@ Admin 或 Operator 管理 skill / plugin / command 时：
 
 ### P2 — 硬化
 
-- bwrap / systemd 仅挂载本 HOME + workspace + 必要只读依赖
+- bwrap（`os_user_sandbox`）：仅 bind 本 `personal_root`（可写）+ 最小只读 `/usr`/`/lib`/证书/`/opt/awb/cc-mgr`；不挂其他 op、不挂 `/opt/awb/server`、不挂 `/data` 控制面
 - Claude 视角正/负例一键 Doctor
 - isolation_degraded 时禁止新 Turn
 

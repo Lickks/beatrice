@@ -145,6 +145,203 @@ def _choose_spawn_backend(settings: Settings) -> str:
     return "none"
 
 
+def _sandbox_requested(op: Operator, settings: Settings) -> bool:
+    """True when this operator spawn must run under a filesystem sandbox."""
+    mode = (op.isolation_mode or "").strip().lower()
+    return mode == "os_user_sandbox"
+
+
+def _choose_sandbox_backend(settings: Settings, *, required: bool) -> str:
+    """Resolve sandbox backend. When required, fail-closed if unavailable."""
+    backend = (settings.isolation_sandbox_backend or "auto").strip().lower()
+    if backend == "none":
+        if required:
+            raise IsolationError(
+                "os_user_sandbox requested but isolation_sandbox_backend=none",
+                "isolation_sandbox_disabled",
+            )
+        return "none"
+    if backend == "systemd-run":
+        # Reserved; not implemented yet — never silent-fallback when required.
+        if required:
+            raise IsolationError(
+                "systemd-run sandbox backend not implemented",
+                "isolation_sandbox_unimplemented",
+            )
+        return "none"
+    if backend in ("auto", "bwrap"):
+        if shutil.which("bwrap"):
+            return "bwrap"
+        if required or backend == "bwrap":
+            raise IsolationError(
+                "bwrap (bubblewrap) not found on PATH",
+                "isolation_sandbox_missing",
+            )
+        return "none"
+    if required:
+        raise IsolationError(
+            f"unknown isolation_sandbox_backend={backend!r}",
+            "isolation_sandbox_bad_backend",
+        )
+    return "none"
+
+
+def _ro_bind_if_exists(args: list[str], host_path: str, dest: str | None = None) -> None:
+    p = Path(host_path)
+    if p.exists():
+        args.extend(["--ro-bind", str(p), dest or str(p)])
+
+
+def build_bwrap_command(
+    op: Operator,
+    cmd: list[str],
+    *,
+    cwd: Path,
+    uid: int,
+    gid: int,
+) -> list[str]:
+    """Build ``bwrap`` argv: only personal_root is writable; minimal ro runtime.
+
+    Intentional non-binds (deny by absence):
+    - other operators under /data/operators/*
+    - /data control plane (profiles, audit, sqlite, ccmgr)
+    - /opt/awb/server and /opt/awb/control (supervisor code)
+    """
+    if not cmd:
+        raise IsolationError("empty command for bwrap", "isolation_sandbox_empty_cmd")
+
+    personal = Path(op.personal_root).resolve()
+    if not personal.is_dir():
+        raise IsolationError(
+            f"personal_root missing for sandbox: {personal}",
+            "isolation_sandbox_no_root",
+        )
+    work = Path(cwd).resolve()
+    try:
+        work.relative_to(personal)
+    except ValueError as e:
+        raise IsolationError(
+            f"cwd {work} is outside personal_root {personal}",
+            "isolation_sandbox_cwd_escape",
+        ) from e
+
+    args: list[str] = [
+        "bwrap",
+        "--die-with-parent",
+        "--new-session",
+        # Root supervisor: user ns + uid/gid maps the sandbox identity to the
+        # operator without keeping the child as container root.
+        "--unshare-user",
+        "--uid",
+        str(uid),
+        "--gid",
+        str(gid),
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--hostname",
+        f"awb-{op.name}"[:63] or "awb-op",
+        "--clearenv",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/var/tmp",
+        "--tmpfs",
+        "/run",
+        "--dir",
+        "/var",
+        "--dir",
+        "/etc",
+        "--dir",
+        "/opt",
+        "--dir",
+        "/data",
+        "--dir",
+        "/data/operators",
+        "--chdir",
+        str(work),
+    ]
+
+    # Minimal ro OS runtime (presence-checked for slim images / multi-arch).
+    for host in (
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/lib32",
+        "/usr/local",
+    ):
+        _ro_bind_if_exists(args, host)
+
+    for host in (
+        "/etc/resolv.conf",
+        "/etc/hosts",
+        "/etc/nsswitch.conf",
+        "/etc/passwd",
+        "/etc/group",
+        "/etc/ssl",
+        "/etc/ssl/certs",
+        "/etc/ca-certificates",
+        "/etc/localtime",
+        "/etc/timezone",
+        "/etc/protocols",
+        "/etc/services",
+    ):
+        _ro_bind_if_exists(args, host)
+
+    # Claude CLI + cc-mgr bundle only — never the Python server/control tree.
+    _ro_bind_if_exists(args, "/opt/awb/cc-mgr")
+    claude = shutil.which("claude")
+    if claude:
+        # Ensure the exact binary path is visible even if outside /usr/local.
+        _ro_bind_if_exists(args, claude)
+        # Some npm global installs live under /usr/lib/node_modules.
+        _ro_bind_if_exists(args, "/usr/lib/node_modules")
+        _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
+
+    # Writable personal tree (home / workspaces / state / sockets).
+    args.extend(["--bind", str(personal), str(personal)])
+
+    # Pass through env via bwrap --setenv so --clearenv does not drop allowlist.
+    # Caller still supplies env= to Popen; we also re-apply critical identity keys
+    # after clearenv inside the wrapper by letting Popen env fill the process
+    # environment *before* exec — but bwrap --clearenv wipes that. So we must
+    # inject env entries as --setenv. Handled by caller via env_pairs, or here
+    # we leave env to be applied by a small approach: do NOT use --clearenv's
+    # full wipe of Popen env... Actually bwrap clears the environment it sees
+    # at start of sandbox setup from the already-exec'd image. Popen `env=` sets
+    # the environment of the bwrap process; --clearenv then clears for the
+    # child. So inject every env key as --setenv.
+    # (Caller passes env separately; see spawn_as_operator.)
+
+    args.append("--")
+    args.extend(cmd)
+    return args
+
+
+def _bwrap_with_env(bwrap_cmd: list[str], env: dict[str, str]) -> list[str]:
+    """Insert ``--setenv K V`` before the ``--`` separator so clearenv is usable."""
+    try:
+        sep = bwrap_cmd.index("--")
+    except ValueError:
+        sep = len(bwrap_cmd)
+    head = list(bwrap_cmd[:sep])
+    tail = list(bwrap_cmd[sep:])
+    for key, value in env.items():
+        if value is None:
+            continue
+        # bwrap --setenv requires two args; skip empty keys.
+        if not key:
+            continue
+        head.extend(["--setenv", str(key), str(value)])
+    return head + tail
+
+
 def spawn_as_operator(
     settings: Settings,
     op: Operator,
@@ -161,6 +358,9 @@ def spawn_as_operator(
     Fail-closed: if the operator is provisioned for OS isolation but the host
     cannot drop privileges, raise instead of silently running as the server uid.
     When isolation is off, spawn as the current (server) user — demo/dev path.
+
+    When ``isolation_mode=os_user_sandbox``, wrap with bwrap so the child only
+    sees personal_root (rw) plus a minimal read-only OS runtime.
     """
     ident = operator_identity(op, settings)
     if ident is None:
@@ -187,6 +387,30 @@ def spawn_as_operator(
             "isolation_unix_user_missing",
         ) from None
 
+    sandbox_needed = _sandbox_requested(op, settings)
+    sandbox = _choose_sandbox_backend(settings, required=sandbox_needed)
+
+    final_cmd = list(cmd)
+    use_bwrap = sandbox == "bwrap"
+    if use_bwrap:
+        final_cmd = _bwrap_with_env(
+            build_bwrap_command(
+                op, cmd, cwd=cwd, uid=target_uid, gid=target_gid
+            ),
+            env,
+        )
+        # bwrap itself starts as root (to set up namespaces + setuid inside),
+        # then drops via --setuid/--setgid. Do not double-setuid the outer
+        # process or bwrap cannot configure the sandbox.
+        return subprocess.Popen(
+            final_cmd,
+            cwd=str(cwd),
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
     if backend == "setuid" and os.geteuid() == 0:
         def _drop() -> None:
             try:
@@ -199,7 +423,7 @@ def spawn_as_operator(
                 ) from e
 
         return subprocess.Popen(
-            cmd,
+            final_cmd,
             cwd=str(cwd),
             env=env,
             stdin=stdin,
@@ -211,9 +435,13 @@ def spawn_as_operator(
     # runuser / sudo wrappers (fallback for constrained hosts where the server
     # cannot setuid — e.g. non-root with sudoers). Primary path is setuid above.
     if backend in ("runuser", "sudo"):
-        wrapper = ["runuser", "-u", ident.unix_user, "--"] if backend == "runuser" else ["sudo", "-u", ident.unix_user, "--"]
+        wrapper = (
+            ["runuser", "-u", ident.unix_user, "--"]
+            if backend == "runuser"
+            else ["sudo", "-u", ident.unix_user, "--"]
+        )
         return subprocess.Popen(
-            wrapper + cmd,
+            wrapper + final_cmd,
             cwd=str(cwd),
             env=env,
             stdin=stdin,
@@ -447,6 +675,20 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
             _check("dir_data_root", False, "stat failed")
     backend = _choose_spawn_backend(settings)
     _check("spawn_backend", backend in ("setuid", "runuser", "sudo"), f"backend={backend}")
+
+    # Sandbox readiness: required for os_user_sandbox, optional otherwise.
+    if (op.isolation_mode or "").strip().lower() == "os_user_sandbox":
+        try:
+            sb = _choose_sandbox_backend(settings, required=True)
+            _check("sandbox_backend", sb == "bwrap", f"backend={sb}")
+            bwrap_path = shutil.which("bwrap")
+            _check("bwrap_present", bool(bwrap_path), bwrap_path or "missing")
+        except IsolationError as e:
+            _check("sandbox_backend", False, f"{e.code}: {e.message}")
+            _check("bwrap_present", bool(shutil.which("bwrap")), "required")
+    else:
+        sb = _choose_sandbox_backend(settings, required=False)
+        _check("sandbox_backend", True, f"backend={sb} (optional for mode={op.isolation_mode})")
 
     ok = all(c["ok"] for c in checks)
     return {

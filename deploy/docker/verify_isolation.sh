@@ -79,5 +79,57 @@ assert doc["ok"] is True, "doctor should pass for provisioned identity"
 print("OK: doctor all green")
 EOF
 
+echo "== 7. bwrap sandbox: only personal_root visible =="
+if ! command -v bwrap >/dev/null 2>&1; then
+  echo "FAIL: bwrap missing"; exit 1
+fi
+PYTHONPATH=/opt/awb/server python - <<'EOF'
+from awb_server.isolation import spawn_as_operator, build_child_env
+from awb_server.config import Settings
+from awb_server.store import Operator
+from pathlib import Path
+import os, subprocess
+
+s = Settings(
+    data_dir=Path("/data"),
+    isolation_enabled=True,
+    isolation_default_mode="os_user_sandbox",
+    isolation_sandbox_backend="bwrap",
+)
+root = Path("/data/isolation/operators/alice")
+op = Operator(
+    "op_alice", "alice", "Alice", str(root), "2026-01-01",
+    isolation_mode="os_user_sandbox",
+    unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    home_dir=str(root / "home"), created_unix=True,
+)
+env = build_child_env(s, unix_user="awb_dock_alice", home_dir=root / "home")
+script = r"""
+set +e
+echo UID=$(id -u)
+test -r /data/isolation/operators/alice/home && echo HOME_OK
+test -e /opt/awb/server && echo SERVER_LEAK || echo SERVER_BLOCKED
+test -e /data/alice-profile.json && echo PROFILE_LEAK || echo PROFILE_BLOCKED
+test -e /data/isolation/operators/bob && echo PEER_LEAK || echo PEER_BLOCKED
+test -r /usr/bin/id && echo USR_OK
+"""
+p = spawn_as_operator(
+    s, op, ["bash", "-c", script],
+    cwd=root, env=env,
+    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+)
+out = p.communicate(timeout=15)[0]
+text = out.decode("utf-8", "replace") if isinstance(out, (bytes, bytearray)) else str(out)
+print(text)
+assert p.returncode == 0, f"bwrap exit {p.returncode}: {text}"
+assert "UID=30001" in text, text
+assert "HOME_OK" in text, text
+assert "SERVER_BLOCKED" in text, text
+assert "PROFILE_BLOCKED" in text, text
+assert "PEER_BLOCKED" in text, text
+assert "USR_OK" in text, text
+print("OK: bwrap blocks /opt/awb/server, profiles, peers; keeps personal_root + /usr")
+EOF
+
 echo
 echo "CONTAINER_OS_ISOLATION_OK"

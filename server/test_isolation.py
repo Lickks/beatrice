@@ -13,6 +13,7 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.config import Settings  # noqa: E402
 from awb_server.isolation import (  # noqa: E402
+    build_bwrap_command,
     build_child_env,
     doctor_operator,
     harden_data_dir,
@@ -155,6 +156,44 @@ def test_doctor_missing_identity_fails() -> None:
         assert res["ok"] is False
 
 
+def test_build_bwrap_command_shape() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "alice"
+        (root / "home").mkdir(parents=True)
+        (root / "workspaces" / "default").mkdir(parents=True)
+        op = make_operator(
+            isolation_mode="os_user_sandbox",
+            personal_root=str(root),
+            home_dir=str(root / "home"),
+        )
+        cwd = root / "workspaces" / "default"
+        argv = build_bwrap_command(
+            op, ["echo", "hi"], cwd=cwd, uid=30001, gid=30001
+        )
+        assert argv[0] == "bwrap"
+        assert "--" in argv
+        assert argv[argv.index("--") + 1 :] == ["echo", "hi"]
+        assert "--bind" in argv
+        bind_idx = argv.index("--bind")
+        assert argv[bind_idx + 1] == str(root.resolve())
+        assert argv[bind_idx + 2] == str(root.resolve())
+        assert "--uid" in argv and "30001" in argv
+        assert "--gid" in argv and "30001" in argv
+        assert "--unshare-user" in argv
+        # Must not expose the whole /data tree as a bind source.
+        joined = " ".join(argv)
+        assert "--bind /data /data" not in joined
+        # cwd outside personal_root must fail closed
+        try:
+            build_bwrap_command(
+                op, ["true"], cwd=Path(td), uid=30001, gid=30001
+            )
+        except Exception as e:  # noqa: BLE001
+            assert getattr(e, "code", "") == "isolation_sandbox_cwd_escape"
+        else:
+            raise AssertionError("expected isolation_sandbox_cwd_escape")
+
+
 def test_harden_data_dir_modes() -> None:
     with tempfile.TemporaryDirectory() as td:
         data = Path(td)
@@ -200,6 +239,7 @@ def main() -> int:
     test_operator_identity_requires_provisioning()
     test_doctor_off_mode_ok()
     test_doctor_missing_identity_fails()
+    test_build_bwrap_command_shape()
     test_harden_data_dir_modes()
     print("ISOLATION_OK")
     return 0

@@ -428,21 +428,24 @@ https://<server>/admin/
 | Web 管理端隔离 Tab | ✅ 绑定/Doctor/修权限/生命周期 |
 | awbctl ensure-os（upsert） | ✅ 持久化数据卷可升级 |
 | smoke 总集 | ✅ `smoke_awb_os_isolation.py` 接入 `smoke_mvp_all.sh` |
+| `os_user_sandbox`（bwrap 硬沙箱） | ✅ spawn 包 bwrap：仅 personal_root 可写 + 最小只读 runtime；lab 默认开启 |
 
 关键文件：
 
-- `server/awb_server/isolation.py` — env 白名单 / identity / spawn / ensure_os_tree / harden_data_dir / doctor
+- `server/awb_server/isolation.py` — env 白名单 / identity / spawn / bwrap / ensure_os_tree / harden_data_dir / doctor
 - `server/awb_server/main.py` — 启动时 `harden_data_dir`
 - `server/awb_server/ccmgr.py` — per-op spawn + per-op socket/log
-- `server/awb_server/runtime_claude.py` — claude 子进程同 uid 规则
+- `server/awb_server/runtime_claude.py` — claude 子进程同 uid/sandbox 规则
 - `server/awb_server/admin_service.py` / `rpc.py` — 供给/Doctor/生命周期 RPC
 - `control/awbctl.py` — `--os-user` / `ensure-os` / `doctor`
-- `deploy/docker/entrypoint.sh` — root 自动供给 + 自动 useradd + data-dir 0711/0600/0700
+- `deploy/docker/entrypoint.sh` — root 自动供给 + 自动 useradd + data-dir 0711/0600/0700 + bwrap 检查
+- `deploy/docker/Dockerfile` — 安装 bubblewrap
 - `admin-ui/src/pages/OperatorDetailPage.tsx` — 隔离 Tab
 - `scripts/smoke_awb_os_isolation.py`、`deploy/docker/verify_isolation.sh`
 
 后续可选项（不在当前必达）：
 
-- `os_user_sandbox`（bwrap/systemd-run 硬沙箱）
+- `systemd-run` sandbox backend
 - per-operator 凭证（`operator_file` / `operator_env`）
 - Admin Web 全局概览页（当前为 per-operator 隔离 Tab）
+- 网络面最小化（当前保留网关访问，不 unshare-net）

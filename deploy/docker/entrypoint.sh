@@ -15,7 +15,8 @@ export PYTHONPATH="/opt/awb/server:${PYTHONPATH:-}"
 export CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT="${CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT:-1}"
 # OS isolation: per-operator Linux users (default ON in the Docker Linux lab).
 export AWB_ISOLATION_ENABLED="${AWB_ISOLATION_ENABLED:-true}"
-export AWB_ISOLATION_MODE="${AWB_ISOLATION_MODE:-os_user}"
+export AWB_ISOLATION_MODE="${AWB_ISOLATION_MODE:-os_user_sandbox}"
+export AWB_ISOLATION_SANDBOX="${AWB_ISOLATION_SANDBOX:-bwrap}"
 export AWB_ISOLATION_USER_PREFIX="${AWB_ISOLATION_USER_PREFIX:-awb_}"
 
 # MySQL (compose service name `mysql` by default)
@@ -48,7 +49,14 @@ if [[ -z "${ANTHROPIC_API_KEY}" || -z "${ANTHROPIC_BASE_URL}" ]]; then
 fi
 echo "[entrypoint] Claude gateway: $ANTHROPIC_BASE_URL model=$ANTHROPIC_MODEL key_len=${#ANTHROPIC_API_KEY}"
 echo "[entrypoint] MySQL ${AWB_MYSQL_USER}@${AWB_MYSQL_HOST}:${AWB_MYSQL_PORT}/${AWB_MYSQL_DATABASE}"
-echo "[entrypoint] OS isolation: enabled=${AWB_ISOLATION_ENABLED} mode=${AWB_ISOLATION_MODE}"
+echo "[entrypoint] OS isolation: enabled=${AWB_ISOLATION_ENABLED} mode=${AWB_ISOLATION_MODE} sandbox=${AWB_ISOLATION_SANDBOX}"
+if [[ "${AWB_ISOLATION_MODE}" == "os_user_sandbox" ]]; then
+  if ! command -v bwrap >/dev/null 2>&1; then
+    echo "[entrypoint] ERROR: AWB_ISOLATION_MODE=os_user_sandbox requires bwrap (bubblewrap)"
+    exit 1
+  fi
+  echo "[entrypoint] bwrap: $(command -v bwrap)"
+fi
 
 run_as_awb() {
   if command -v gosu >/dev/null 2>&1; then

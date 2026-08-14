@@ -17,7 +17,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-         bash ca-certificates curl git procps gosu sudo \
+         bash ca-certificates curl git procps gosu sudo bubblewrap \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data /opt/awb \
     && useradd -m -u 1000 -s /bin/bash awb \

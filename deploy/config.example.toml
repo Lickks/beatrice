@@ -28,6 +28,7 @@ mysql_database = "awb"
 # spawns claude/cc-mgr as that uid via setuid. The admin does not run useradd
 # manually. On Windows / non-POSIX hosts isolation is force-disabled.
 isolation_enabled = true
+# Docker lab uses os_user_sandbox + bwrap. Local/dev without bubblewrap: os_user.
 isolation_default_mode = "os_user"
 isolation_user_prefix = "awb_"
 isolation_spawn_backend = "auto"
