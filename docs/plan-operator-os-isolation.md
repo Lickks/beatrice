@@ -430,6 +430,7 @@ https://<server>/admin/
 | smoke 总集 | ✅ `smoke_awb_os_isolation.py` 接入 `smoke_mvp_all.sh` |
 | `os_user_sandbox`（bwrap 硬沙箱） | ✅ spawn 包 bwrap：仅 personal_root 可写 + 最小只读 runtime；lab 默认开启 |
 | per-op TMPDIR | ✅ `home/tmp` 0700 + 子进程 `TMPDIR=$HOME/tmp`（不落共享 /tmp） |
+| per-op `~/.claude` 载体 | ✅ `home/.claude` 0700 属主 op（skills/commands/plugins/settings 的隔离落点）+ doctor 检查 |
 | isolation_degraded 熔断 | ✅ doctor 失败自动置 degraded；turn/bridge 拒绝新 Turn；认证保留读数据 |
 
 关键文件：

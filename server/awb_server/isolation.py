@@ -515,6 +515,12 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     (root / "state" / "tmux-logs").mkdir(parents=True, exist_ok=True)
     # Per-op tmp for TMPDIR=$HOME/tmp (Claude temp/cache never shared /tmp).
     (root / "home" / "tmp").mkdir(parents=True, exist_ok=True)
+    # User-level Claude state carrier (docs/claude-isolation.md §4/§5.1):
+    # ~/.claude with skills/commands/plugins/settings/MCP/hooks/memory must live
+    # in the operator's own HOME. Claude initializes the contents on first run;
+    # we pre-create the directory so ownership/mode are correct from the start
+    # and doctor can verify the isolation surface.
+    (root / "home" / ".claude").mkdir(parents=True, exist_ok=True)
     try:
         pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
         uid, gid = pwd_entry.pw_uid, pwd_entry.pw_gid
@@ -543,6 +549,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     for name in ("home", "workspaces", "state"):
         _chown(root / name, 0o700)
     _chown(root / "home" / "tmp", 0o700)
+    _chown(root / "home" / ".claude", 0o700)
     # operators/ parent: 0711 so peers cannot list names (no r), but can still
     # traverse into their own personal_root if they already know the path.
     try:
@@ -635,6 +642,17 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
                 _check("dir_home_tmp", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
             except OSError:
                 _check("dir_home_tmp", False, "stat failed")
+        claude_dir = root / "home" / ".claude"
+        if not claude_dir.is_dir():
+            _check("dir_home_claude", False, "missing (user-level Claude state)")
+        else:
+            try:
+                st = claude_dir.stat()
+                owner_ok = st.st_uid == ident.unix_uid
+                mode_ok = (st.st_mode & 0o777) == 0o700
+                _check("dir_home_claude", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
+            except OSError:
+                _check("dir_home_claude", False, "stat failed")
         # operators parent should not be world-readable (name enumeration)
         try:
             ops_root = root.parent
