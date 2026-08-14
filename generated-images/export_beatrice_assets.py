@@ -366,12 +366,22 @@ def main():
     social.paste(char, (40, 0))
     save(social, "client/.github/assets/cindy-social-preview.png")
 
-    # ico
-    sizes = [16, 24, 32, 48, 64, 128, 256]
-    ico_images = [icon_master.resize((s, s), Image.Resampling.LANCZOS).convert("RGBA") for s in sizes]
-    ico_path = ROOT / "client/apps/desktop/resources/icon.ico"
-    ico_images[0].save(ico_path, format="ICO", sizes=[(s, s) for s in sizes], append_images=ico_images[1:])
-    print("saved ico", ico_path.relative_to(ROOT), ico_path.stat().st_size)
+    # Windows 任务栏/主窗图标：圆角必须画进资源本身。
+    # 禁止用 Pillow 直接写 icon.ico（会掉成单档 16x16 且无圆角）。
+    # 正式链路走 apps/desktop/scripts/generate-win-ico.mjs（16..256 多档 BMP + 圆角遮罩）。
+    import subprocess
+
+    win_ico_script = ROOT / "client/apps/desktop/scripts/generate-win-ico.mjs"
+    if win_ico_script.exists():
+        master_png = ROOT / "client/apps/desktop/resources/icon-master-1024.png"
+        print("running", win_ico_script.relative_to(ROOT))
+        subprocess.run(
+            ["node", str(win_ico_script), str(master_png)],
+            check=True,
+            cwd=str(ROOT / "client/apps/desktop"),
+        )
+    else:
+        print("WARN: generate-win-ico.mjs missing; skip rounded icon.ico")
 
     icns_path = ROOT / "client/apps/desktop/resources/icon.icns"
     try:
