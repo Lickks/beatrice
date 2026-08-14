@@ -38,7 +38,7 @@ def create_app(settings: Settings) -> FastAPI:
     store = Store(settings.mysql_config(), settings.operators_root)
     bus = EventBus()
     procs = ProcessRegistry()
-    runtime = TurnRuntime(store, bus, process_registry=procs)
+    runtime = TurnRuntime(store, bus, process_registry=procs, settings=settings)
     ccmgr = CcMgrHost(settings)
     from .admin_service import AdminService
 

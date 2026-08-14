@@ -8,7 +8,9 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from .config import Settings
 from .events import Event, EventBus
+from .isolation import build_child_env, operator_identity, spawn_as_operator
 from .process_registry import ProcessRegistry
 from .store import Operator, Store
 from .stream_parse import StreamAccumulator
@@ -103,10 +105,12 @@ class TurnRuntime:
         *,
         engine_mode: str | None = None,
         process_registry: ProcessRegistry | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self.store = store
         self.bus = bus
         self.procs = process_registry or ProcessRegistry()
+        self.settings = settings
         env_mode = (engine_mode or os.environ.get("AWB_ENGINE") or "auto").lower()
         self.engine_mode = env_mode
         self._interrupt: dict[str, threading.Event] = {}
@@ -368,7 +372,7 @@ class TurnRuntime:
             if stop.is_set():
                 raise InterruptedError("interrupted")
             if mode == "claude":
-                output, resume, usage = self._run_claude(cwd, session, turn, stop)
+                output, resume, usage = self._run_claude(operator, cwd, session, turn, stop)
             else:
                 output = self._run_demo(operator, session, turn, stop)
                 # Demo never invents a Claude resume id; keep a real one if present.
@@ -619,6 +623,7 @@ class TurnRuntime:
 
     def _run_claude(
         self,
+        operator: Operator,
         cwd: Path,
         session: dict[str, Any],
         turn: dict[str, Any],
@@ -649,15 +654,39 @@ class TurnRuntime:
                 "output_format": self._output_format(),
             },
         )
+        # Per-operator env: allowlist only. Never inherit AWB_MYSQL_*/ADMIN/control
+        # secrets (prompt-proxy exfiltration surface).
+        env = build_child_env(
+            self.settings or Settings(),
+            unix_user=operator.unix_user
+            if operator.isolation_mode != "off" and operator.unix_user
+            else "awb",
+            home_dir=Path(operator.home_dir)
+            if operator.isolation_mode != "off" and operator.home_dir
+            else Path.cwd(),
+        )
         try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(cwd),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
+            if self.settings is not None and operator.isolation_mode != "off":
+                proc = spawn_as_operator(
+                    self.settings,
+                    operator,
+                    cmd,
+                    cwd=cwd,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    stdin=subprocess.DEVNULL,
+                )
+            else:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(cwd),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
         except FileNotFoundError as e:
             resolved = self._resolve_claude_bin()
             hint = resolved or self._claude_bin()
