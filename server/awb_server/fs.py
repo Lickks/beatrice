@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+import stat
+import zipfile
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 
@@ -34,7 +36,12 @@ def _is_relative_safe(rel: str) -> bool:
 
 
 def resolve_under(root: Path, rel: str) -> Path:
-    """Resolve rel under root; raise FsError on escape."""
+    """Resolve rel under root; raise FsError on escape.
+
+    Follows symlinks (so a symlink pointing outside the workspace resolves to a
+    path outside root and is rejected by ``relative_to``). The resolved path is
+    returned — callers operate on the *real* target, never a dangling link.
+    """
     root = root.resolve()
     if not _is_relative_safe(rel):
         raise FsError("path must be relative and must not escape root", "fs_path_invalid")
@@ -53,6 +60,72 @@ def resolve_under(root: Path, rel: str) -> Path:
     except ValueError as e:
         raise FsError("path escapes personal root", "fs_path_escape") from e
     return target
+
+
+def _reject_special_file(target: Path, *, op: str = "access") -> None:
+    """Reject FIFOs, device nodes and sockets through the FS API.
+
+    Claude working inside a workspace must not be able to read/write special
+    files (which can block forever on FIFOs or expose host devices) through the
+    AWB file API. Symlinks are resolved by :func:`resolve_under` first.
+    """
+    try:
+        st = target.stat()
+    except OSError:
+        return
+    mode = st.st_mode
+    if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
+        raise FsError(f"special files are not allowed ({op})", "fs_special_file")
+
+
+def fs_extract_archive(root: Path, rel: str, *, max_bytes: int = 50 * 1024 * 1024) -> dict[str, Any]:
+    """Safely extract a zip archive into the workspace.
+
+    Guards against zip-slip, absolute paths and symlink entries escaping the
+    workspace root. Returns per-entry write results.
+    """
+    target = resolve_under(root, rel)
+    if not target.is_file():
+        raise FsError("archive not found", "fs_not_found")
+    if not rel.lower().endswith(".zip"):
+        raise FsError("only .zip archives are supported", "fs_archive_type")
+    size = target.stat().st_size
+    if size > max_bytes:
+        raise FsError(f"archive too large ({size} > {max_bytes})", "fs_too_large")
+    dest_root = root.resolve()
+    written: list[dict[str, Any]] = []
+    try:
+        with zipfile.ZipFile(target) as zf:
+            for info in zf.infolist():
+                # Normalize and reject traversal / absolute entries.
+                name = info.filename.replace("\\", "/")
+                if name.startswith("/") or ":" in name.split("/")[0]:
+                    raise FsError("archive contains absolute path", "fs_archive_traversal")
+                parts = PurePosixPath(name).parts
+                if any(p in ("..", "") for p in parts):
+                    raise FsError("archive contains traversal path", "fs_archive_traversal")
+                out_path = (dest_root / name).resolve()
+                try:
+                    out_path.relative_to(dest_root)
+                except ValueError as e:
+                    raise FsError("archive entry escapes workspace", "fs_archive_traversal") from e
+                if info.is_dir():
+                    out_path.mkdir(parents=True, exist_ok=True)
+                    written.append({"path": name, "kind": "dir"})
+                    continue
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise FsError("archive symlinks are not allowed", "fs_archive_symlink")
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(out_path, "wb") as dst:
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                written.append({"path": name, "kind": "file", "size": info.file_size})
+    except zipfile.BadZipFile as e:
+        raise FsError("invalid zip archive", "fs_archive_invalid") from e
+    return {"archive": rel, "extracted": len(written), "entries": written}
 
 
 def fs_list(root: Path, rel: str = "") -> dict[str, Any]:
@@ -223,6 +296,7 @@ def fs_read(
     target = resolve_under(root, rel)
     if not target.exists():
         raise FsError("path not found", "fs_not_found")
+    _reject_special_file(target, op="read")
     if not target.is_file():
         raise FsError("not a file", "fs_not_file")
     size = target.stat().st_size
@@ -249,6 +323,8 @@ def fs_write(root: Path, rel: str, content: str, *, encoding: str = "utf-8") -> 
     target = resolve_under(root, rel)
     if not rel or rel in (".", "/"):
         raise FsError("cannot write workspace root", "fs_path_invalid")
+    if target.exists():
+        _reject_special_file(target, op="write")
     target.parent.mkdir(parents=True, exist_ok=True)
     data = content.encode(encoding) if isinstance(content, str) else content
     target.write_bytes(data)
@@ -262,6 +338,8 @@ def fs_write_bytes(root: Path, rel: str, data: bytes) -> dict[str, Any]:
         raise FsError("cannot write workspace root", "fs_path_invalid")
     if not isinstance(data, (bytes, bytearray)):
         raise FsError("content must be bytes", "fs_bad_content")
+    if target.exists():
+        _reject_special_file(target, op="write")
     target.parent.mkdir(parents=True, exist_ok=True)
     blob = bytes(data)
     target.write_bytes(blob)
@@ -291,6 +369,8 @@ def fs_rename(root: Path, from_rel: str, to_rel: str) -> dict[str, Any]:
         raise FsError("target parent not found", "fs_not_found")
     if not target.parent.is_dir():
         raise FsError("target parent is not a directory", "fs_not_dir")
+    if source.exists():
+        _reject_special_file(source, op="rename")
     try:
         source.rename(target)
     except OSError as e:
@@ -312,6 +392,7 @@ def fs_delete(root: Path, rel: str) -> dict[str, Any]:
         raise FsError("cannot delete workspace root", "fs_path_invalid")
     if not target.exists():
         raise FsError("path not found", "fs_not_found")
+    _reject_special_file(target, op="delete")
     if target.is_dir():
         # only empty dirs in MVP
         try:
