@@ -1538,6 +1538,8 @@ class Store:
                 cur.execute(
                     """
                     SELECT o.id, o.name, o.display_name, o.personal_root, o.created_at, o.active,
+                      o.isolation_mode, o.unix_user, o.unix_uid, o.unix_gid, o.home_dir,
+                      o.lifecycle, o.credential_mode, o.created_unix,
                       (SELECT COUNT(*) FROM tokens t
                          WHERE t.operator_id = o.id AND t.revoked_at IS NULL) AS tokens_active,
                       (SELECT COUNT(*) FROM workspaces w WHERE w.operator_id = o.id) AS workspaces,
@@ -1551,6 +1553,9 @@ class Store:
         for r in rows:
             d = dict(r)
             d["active"] = bool(d["active"])
+            d["created_unix"] = bool(d.get("created_unix"))
+            d["isolation_mode"] = d.get("isolation_mode") or "off"
+            d["lifecycle"] = d.get("lifecycle") or "active"
             out.append(d)
         return out
 

@@ -11,6 +11,7 @@ export default function OperatorsPage() {
   const [displayName, setDisplayName] = useState("");
   const [defaultWs, setDefaultWs] = useState(true);
   const [issuePack, setIssuePack] = useState(true);
+  const [createOsUser, setCreateOsUser] = useState(true);
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
@@ -43,6 +44,7 @@ export default function OperatorsPage() {
         name: name.trim(),
         display_name: displayName.trim() || name.trim(),
         create_default_workspace: defaultWs,
+        create_unix_user: createOsUser,
       });
       if (issuePack) {
         const p = await rpc(token, "admin_token_issue", {
@@ -85,6 +87,10 @@ export default function OperatorsPage() {
               <input type="checkbox" checked={issuePack} onChange={(e) => setIssuePack(e.target.checked)} />
               立即签发连接包
             </label>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
+              <input type="checkbox" checked={createOsUser} onChange={(e) => setCreateOsUser(e.target.checked)} />
+              Linux 隔离用户
+            </label>
           </div>
           {issuePack && (
             <div className="row" style={{ marginTop: ".75rem" }}>
@@ -116,6 +122,7 @@ export default function OperatorsPage() {
             <th>名称</th>
             <th>显示名</th>
             <th>状态</th>
+            <th>隔离</th>
             <th>Token</th>
             <th>工作区</th>
             <th>会话</th>
@@ -130,6 +137,17 @@ export default function OperatorsPage() {
               </td>
               <td>{o.display_name}</td>
               <td>{o.active ? "启用" : "停用"}</td>
+              <td>
+                {o.isolation_mode === "off" ? (
+                  <span className="muted">未隔离</span>
+                ) : (
+                  <span>
+                    {o.isolation_mode}
+                    {o.unix_user ? ` · ${o.unix_user}(${o.unix_uid ?? "?"})` : ""}
+                    {o.lifecycle !== "active" ? ` · ${o.lifecycle}` : ""}
+                  </span>
+                )}
+              </td>
               <td>{o.tokens_active}</td>
               <td>{o.workspaces}</td>
               <td>{o.sessions}</td>

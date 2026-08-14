@@ -22,10 +22,30 @@ class AdminService:
         *,
         public_base_url: str | None = None,
         settings: Settings | None = None,
+        ccmgr: Any | None = None,
+        process_registry: Any | None = None,
     ) -> None:
         self.store = store
         self.settings = settings or Settings()
         self.public_base_url = (public_base_url or "").rstrip("/") or None
+        self.ccmgr = ccmgr
+        self.procs = process_registry
+
+    def _stop_operator_runtime(self, op: Operator) -> dict[str, Any]:
+        """Stop the operator's live processes + cc-mgr daemon.
+
+        Called on suspend/archive so a deactivated operator cannot keep running
+        turns (burning subscription quota) or leave orphaned processes.
+        """
+        stopped: dict[str, Any] = {"killed_turns": 0, "ccmgr_daemon": False}
+        if self.procs is not None:
+            stopped["killed_turns"] = self.procs.kill_operator(op.id)
+        if self.ccmgr is not None:
+            try:
+                stopped["ccmgr_daemon"] = self.ccmgr.stop_daemon(op.id)
+            except Exception:  # noqa: BLE001
+                stopped["ccmgr_daemon"] = False
+        return stopped
 
     def create_operator(
         self,
@@ -244,12 +264,13 @@ class AdminService:
         op = self.store.set_operator_lifecycle(name_or_id, "suspended")
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
+        stopped = self._stop_operator_runtime(op)
         self.store.audit_write(
             "admin_operator_suspend",
             actor="admin",
-            detail={"name": op.name, "reason": reason},
+            detail={"name": op.name, "reason": reason, "stopped": stopped},
         )
-        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle}
+        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle, "stopped": stopped}
 
     def resume_operator(self, name_or_id: str) -> dict[str, Any]:
         op = self.store.set_operator_lifecycle(name_or_id, "active")
@@ -264,10 +285,13 @@ class AdminService:
         op = self.store.set_operator_lifecycle(name_or_id, "archived")
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
+        stopped = self._stop_operator_runtime(op)
         self.store.audit_write(
-            "admin_operator_archive", actor="admin", detail={"name": op.name}
+            "admin_operator_archive",
+            actor="admin",
+            detail={"name": op.name, "stopped": stopped},
         )
-        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle}
+        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle, "stopped": stopped}
 
     def list_operators(self) -> list[dict[str, Any]]:
         return self.store.operator_counts()

@@ -81,9 +81,11 @@ def test_lifecycle_blocks_auth() -> None:
         svc.create_operator("alice", "Alice")
         tid, plain = store.issue_token("alice", "t")
         assert store.resolve_access_token(plain) is not None
-        # suspend → token 401 + lifecycle suspended + active false
+        # suspend → token 401 + lifecycle suspended + active false + runtime stopped
         res = svc.suspend_operator("alice")
         assert res["ok"] is True
+        assert "stopped" in res  # killed_turns + ccmgr_daemon keys
+        assert set(res["stopped"].keys()) == {"killed_turns", "ccmgr_daemon"}
         assert store.resolve_access_token(plain) is None
         op = store.get_operator_by_name("alice")
         assert op is not None and op.lifecycle == "suspended" and op.active is False
@@ -165,6 +167,21 @@ def test_provision_missing_unix_user_flagged() -> None:
         assert doc["ok"] is False
 
 
+def test_operator_list_carries_isolation_fields() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp)
+        svc.create_operator("alice", "Alice", create_unix_user=True, unix_uid=30001, unix_gid=30001, home_dir=str(tmp / "h"))
+        rows = svc.list_operators()
+        assert len(rows) >= 1
+        alice = next(r for r in rows if r["name"] == "alice")
+        assert "isolation_mode" in alice
+        assert "unix_user" in alice
+        assert "lifecycle" in alice
+        # on non-POSIX create degrades to off; fields still present
+        assert alice["isolation_mode"] in ("off", "os_user", "os_user_sandbox")
+
+
 def main() -> int:
     test_create_operator_off_default()
     test_create_operator_os_user_mode()
@@ -172,6 +189,7 @@ def main() -> int:
     test_archive_blocks_auth()
     test_doctor_off_mode()
     test_set_isolation_bind_unix_user()
+    test_operator_list_carries_isolation_fields()
     test_provision_missing_unix_user_flagged()
     print("ADMIN_ISOLATION_OK")
     return 0
