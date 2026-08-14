@@ -330,7 +330,7 @@ class RpcRouter:
         prev = normalize_claude_resume_id(s.get("resume_id"))
         if prev == resume:
             return {"id": sid, "resume_id": resume, "updated": False}
-        self.store.update_session(sid, resume_id=resume)
+        self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)
         return {"id": sid, "resume_id": resume, "updated": True}
 
     def session_compact(self, ctx: AuthContext, params: dict[str, Any]) -> Any:

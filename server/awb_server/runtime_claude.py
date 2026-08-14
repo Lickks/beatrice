@@ -386,9 +386,11 @@ class TurnRuntime:
                 session.get("resume_id")
             )
             if resume:
-                self.store.update_session(sid, resume_id=resume, status="idle")
+                self.store.update_session(
+                    sid, resume_id=resume, status="idle", operator_id=operator.id
+                )
             else:
-                self.store.update_session(sid, status="idle")
+                self.store.update_session(sid, status="idle", operator_id=operator.id)
             # Last line of defense: never persist stream-json NDJSON as assistant text.
             if _looks_like_stream_json_dump(output):
                 output = ""
@@ -400,6 +402,7 @@ class TurnRuntime:
                 output_text=output,
                 session_id=sid,
                 usage=usage if isinstance(usage, dict) else None,
+                operator_id=operator.id,
             )
             done_data: dict[str, Any] = {"output": output, "resume_id": resume}
             if usage:
@@ -410,12 +413,21 @@ class TurnRuntime:
             self._emit(sid, tid, "done", done_data)
         except InterruptedError:
             self.store.finish_turn(
-                tid, status="interrupted", output_text="", session_id=sid
+                tid,
+                status="interrupted",
+                output_text="",
+                session_id=sid,
+                operator_id=operator.id,
             )
             self._emit(sid, tid, "error", {"error": "interrupted", "code": "interrupted"})
         except Exception as e:
             self.store.finish_turn(
-                tid, status="error", output_text="", error=str(e), session_id=sid
+                tid,
+                status="error",
+                output_text="",
+                error=str(e),
+                session_id=sid,
+                operator_id=operator.id,
             )
             self._emit(sid, tid, "error", {"error": str(e)})
         finally:

@@ -923,7 +923,11 @@ class Store:
         resume_id: str | None = None,
         status: str | None = None,
         title: str | None = None,
+        operator_id: str | None = None,
     ) -> None:
+        """Update a session row. Pass ``operator_id`` to scope the update to one
+        operator (defense-in-depth: a bare session_id must never mutate another
+        tenant's session even if a caller forgets an ownership check)."""
         fields: list[str] = ["updated_at = %s"]
         args: list[Any] = [_now()]
         if resume_id is not None:
@@ -935,11 +939,15 @@ class Store:
         if title is not None:
             fields.append("title = %s")
             args.append(title)
+        where = "WHERE id = %s"
         args.append(session_id)
+        if operator_id is not None:
+            where += " AND operator_id = %s"
+            args.append(operator_id)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"UPDATE sessions SET {', '.join(fields)} WHERE id = %s",
+                    f"UPDATE sessions SET {', '.join(fields)} {where}",
                     tuple(args),
                 )
 
@@ -983,16 +991,22 @@ class Store:
         error: str | None = None,
         session_id: str | None = None,
         usage: dict[str, Any] | None = None,
+        operator_id: str | None = None,
     ) -> None:
         now = _now()
         u = self._normalize_usage(usage)
+        where = "WHERE id = %s"
+        args: list[Any] = [turn_id]
+        if operator_id is not None:
+            where += " AND operator_id = %s"
+            args.append(operator_id)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE turns SET status = %s, output_text = %s, error = %s, finished_at = %s, "
                     "input_tokens = %s, output_tokens = %s, cache_read_tokens = %s, "
                     "cache_creation_tokens = %s, total_cost_usd = %s, model = %s "
-                    "WHERE id = %s",
+                    + where,
                     (
                         status,
                         output_text,
@@ -1004,14 +1018,19 @@ class Store:
                         u["cache_creation_tokens"],
                         u["total_cost_usd"],
                         u["model"],
-                        turn_id,
+                        *args,
                     ),
                 )
                 if session_id:
                     sess_status = "idle" if status in ("done", "error", "interrupted") else status
+                    sess_where = "WHERE id = %s"
+                    sess_args: list[Any] = [sess_status, now, session_id]
+                    if operator_id is not None:
+                        sess_where += " AND operator_id = %s"
+                        sess_args.append(operator_id)
                     cur.execute(
-                        "UPDATE sessions SET status = %s, updated_at = %s WHERE id = %s",
-                        (sess_status, now, session_id),
+                        f"UPDATE sessions SET status = %s, updated_at = %s {sess_where}",
+                        tuple(sess_args),
                     )
 
     @staticmethod
