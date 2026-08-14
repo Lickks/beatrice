@@ -88,6 +88,10 @@ def _default_model_id() -> str:
 # the context ring take this as authoritative. Operator-configured truth.
 KNOWN_CONTEXT_WINDOWS: dict[str, int] = {
     "deepseek-v4-flash": 1_000_000,
+    "claude-opus-4-6": 200_000,
+    "claude-sonnet-4-6": 200_000,
+    "claude-sonnet-4-5": 200_000,
+    "claude-haiku-4-5": 200_000,
 }
 
 DEFAULT_CONTEXT_WINDOW = 128_000
@@ -183,7 +187,30 @@ def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]
 
 
 def list_models() -> dict[str, Any]:
-    """RPC/HTTP payload: models + default + source."""
+    """RPC/HTTP payload: models + default + source.
+
+    Branch on platform engine_auth mode:
+    - gateway: probe ANTHROPIC_BASE_URL/v1/models (lab)
+    - claude_subscription: static official Claude catalog
+    """
+    from . import engine_auth
+
+    mode = engine_auth.get_mode()
+    if mode == engine_auth.MODE_SUBSCRIPTION:
+        models, default_id = engine_auth.subscription_model_catalog()
+        st = engine_auth.status()
+        return {
+            "models": models,
+            "default_model": default_id,
+            "source": "subscription" if st.ready else "subscription-unconfigured",
+            "gateway_base": None,
+            "error": st.error,
+            "permission_modes": CLAUDE_PERMISSION_MODES,
+            "effort_levels": CLAUDE_EFFORTS,
+            "engine": "claude",
+            "auth_mode": mode,
+        }
+
     default_id = _default_model_id()
     models, err = _fetch_gateway_models()
     source = "gateway"
@@ -222,6 +249,7 @@ def list_models() -> dict[str, Any]:
         "permission_modes": CLAUDE_PERMISSION_MODES,
         "effort_levels": CLAUDE_EFFORTS,
         "engine": "claude",
+        "auth_mode": mode,
     }
 
 

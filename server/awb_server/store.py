@@ -338,6 +338,14 @@ class Store:
                 KEY idx_audit_actor (actor)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
+            """
+            CREATE TABLE IF NOT EXISTS platform_settings (
+                setting_key VARCHAR(128) PRIMARY KEY,
+                value_json MEDIUMTEXT NOT NULL,
+                updated_at VARCHAR(32) NOT NULL,
+                updated_by VARCHAR(128) NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
         ]
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -1560,6 +1568,67 @@ class Store:
             d["lifecycle"] = d.get("lifecycle") or "active"
             out.append(d)
         return out
+
+    def get_platform_setting(self, key: str) -> Any | None:
+        """Return parsed JSON value for a platform setting, or None if missing."""
+        key = str(key or "").strip()
+        if not key:
+            return None
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT value_json FROM platform_settings WHERE setting_key = %s",
+                    (key,),
+                )
+                row = cur.fetchone()
+        if not row:
+            return None
+        raw = row.get("value_json")
+        if raw is None:
+            return None
+        if isinstance(raw, (dict, list)):
+            return raw
+        try:
+            return json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return raw
+
+    def set_platform_setting(
+        self,
+        key: str,
+        value: Any,
+        *,
+        updated_by: str | None = None,
+    ) -> None:
+        key = str(key or "").strip()
+        if not key:
+            raise ValueError("setting key required")
+        payload = json.dumps(value, ensure_ascii=False)
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO platform_settings(setting_key, value_json, updated_at, updated_by)
+                    VALUES(%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                      value_json = VALUES(value_json),
+                      updated_at = VALUES(updated_at),
+                      updated_by = VALUES(updated_by)
+                    """,
+                    (key, payload, _now(), updated_by),
+                )
+
+    def delete_platform_setting(self, key: str) -> bool:
+        key = str(key or "").strip()
+        if not key:
+            return False
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM platform_settings WHERE setting_key = %s",
+                    (key,),
+                )
+                return cur.rowcount > 0
 
     def audit_write(
         self,

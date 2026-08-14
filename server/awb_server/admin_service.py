@@ -476,3 +476,138 @@ class AdminService:
 
     def stats(self) -> dict[str, Any]:
         return self.store.admin_stats()
+
+    # ------------------------------------------------------------------ #
+    # Platform engine auth (gateway | claude_subscription)
+    # ------------------------------------------------------------------ #
+
+    def engine_auth_get(self) -> dict[str, Any]:
+        from . import engine_auth
+        from . import models as modelsmod
+
+        st = engine_auth.status()
+        out = st.to_public()
+        # Catalog summary for the admin UI (no secrets).
+        try:
+            catalog = modelsmod.list_models()
+            out["catalog"] = {
+                "source": catalog.get("source"),
+                "default_model": catalog.get("default_model"),
+                "model_count": len(catalog.get("models") or []),
+                "model_ids": [m.get("id") for m in (catalog.get("models") or [])[:20]],
+                "error": catalog.get("error"),
+            }
+        except Exception as e:  # noqa: BLE001
+            out["catalog"] = {"error": str(e)}
+        return out
+
+    def engine_auth_set(self, mode: str) -> dict[str, Any]:
+        from . import engine_auth
+
+        prev = engine_auth.get_mode()
+        new_mode = engine_auth.set_mode(mode, actor="admin")
+        restarted = 0
+        if self.ccmgr is not None and prev != new_mode:
+            try:
+                restarted = int(self.ccmgr.stop_all() or 0)
+            except Exception:  # noqa: BLE001
+                restarted = 0
+        st = engine_auth.status()
+        self.store.audit_write(
+            "admin_engine_auth_set",
+            actor="admin",
+            detail={
+                "from": prev,
+                "to": new_mode,
+                "ready": st.ready,
+                "status": st.status,
+                "daemons_stopped": restarted,
+            },
+        )
+        out = st.to_public()
+        out["daemons_stopped"] = restarted
+        out["note"] = (
+            "cc-mgr daemons stopped; next operator activity will respawn with the new auth mode"
+            if restarted
+            else "mode updated"
+        )
+        return out
+
+    def claude_auth_update(self, oauth: Any) -> dict[str, Any]:
+        from . import engine_auth
+
+        meta = engine_auth.save_oauth(oauth, actor="admin")
+        restarted = 0
+        if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+            try:
+                restarted = int(self.ccmgr.stop_all() or 0)
+            except Exception:  # noqa: BLE001
+                restarted = 0
+        self.store.audit_write(
+            "admin_claude_auth_update",
+            actor="admin",
+            detail={
+                "configured": True,
+                "has_refresh": meta.get("has_refresh"),
+                "token_fingerprint": meta.get("token_fingerprint"),
+                "subscription_type": meta.get("subscription_type"),
+                "daemons_stopped": restarted,
+            },
+        )
+        st = engine_auth.status()
+        out = st.to_public()
+        out["daemons_stopped"] = restarted
+        return out
+
+    def claude_auth_clear(self) -> dict[str, Any]:
+        from . import engine_auth
+
+        engine_auth.clear_oauth(actor="admin")
+        restarted = 0
+        if self.ccmgr is not None and engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+            try:
+                restarted = int(self.ccmgr.stop_all() or 0)
+            except Exception:  # noqa: BLE001
+                restarted = 0
+        self.store.audit_write(
+            "admin_claude_auth_clear",
+            actor="admin",
+            detail={"configured": False, "daemons_stopped": restarted},
+        )
+        st = engine_auth.status()
+        out = st.to_public()
+        out["daemons_stopped"] = restarted
+        return out
+
+    def claude_auth_verify(self) -> dict[str, Any]:
+        """Best-effort credential check (no secret echo)."""
+        from . import engine_auth
+
+        st = engine_auth.status()
+        result: dict[str, Any] = st.to_public()
+        if st.mode == engine_auth.MODE_GATEWAY:
+            result["verify"] = {
+                "ok": st.ready,
+                "kind": "gateway_env",
+                "detail": "gateway base+key present" if st.ready else st.error,
+            }
+            return result
+        oauth = engine_auth.load_oauth(refresh_if_needed=True)
+        if not oauth:
+            result["verify"] = {
+                "ok": False,
+                "kind": "subscription",
+                "detail": "no credentials",
+            }
+            return result
+        # Presence + optional refresh is enough for phase-1 verify.
+        result["verify"] = {
+            "ok": True,
+            "kind": "subscription",
+            "detail": "credentials loaded"
+            + (" (refresh available)" if oauth.get("refreshToken") else " (access only)"),
+            "token_fingerprint": engine_auth.public_subscription_meta(oauth).get(
+                "token_fingerprint"
+            ),
+        }
+        return result

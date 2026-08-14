@@ -6,6 +6,7 @@ import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import PacksPage from "./pages/PacksPage";
 import AuditPage from "./pages/AuditPage";
+import SettingsPage from "./pages/SettingsPage";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -18,6 +19,7 @@ function Shell({ children }: { children: ReactNode }) {
             账号
           </NavLink>
           <NavLink to="/packs">连接包</NavLink>
+          <NavLink to="/settings">设置</NavLink>
           <NavLink to="/audit">审计</NavLink>
         </nav>
         <div style={{ marginTop: "2rem" }}>
@@ -74,6 +76,14 @@ export default function App() {
         element={
           <Private>
             <AuditPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <Private>
+            <SettingsPage />
           </Private>
         }
       />

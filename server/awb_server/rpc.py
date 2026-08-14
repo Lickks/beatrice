@@ -88,6 +88,11 @@ class RpcRouter:
             "admin_claim_list": self.admin_claim_list,
             "admin_claim_revoke": self.admin_claim_revoke,
             "admin_audit_list": self.admin_audit_list,
+            "admin_engine_auth_get": self.admin_engine_auth_get,
+            "admin_engine_auth_set": self.admin_engine_auth_set,
+            "admin_claude_auth_update": self.admin_claude_auth_update,
+            "admin_claude_auth_clear": self.admin_claude_auth_clear,
+            "admin_claude_auth_verify": self.admin_claude_auth_verify,
             "model_list": self.model_list,
             "agent_capabilities": self.agent_capabilities,
             "ccmgr_status": self.ccmgr_status,
@@ -841,6 +846,52 @@ class RpcRouter:
             "admin_claim_revoke", actor="admin", detail={"claim_id": claim_id}
         )
         return {"revoked": True, "claim_id": claim_id}
+
+    def admin_engine_auth_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.engine_auth_get()
+
+    def admin_engine_auth_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        mode = str(params.get("mode") or "").strip()
+        if not mode:
+            raise RpcError("mode required", "bad_params")
+        try:
+            return self.admin.engine_auth_set(mode)
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+    def admin_claude_auth_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        # Accept: { oauth: {...} } | { claudeAiOauth: {...} } | bare token fields
+        oauth = params.get("oauth")
+        if oauth is None and "claudeAiOauth" in params:
+            oauth = {"claudeAiOauth": params.get("claudeAiOauth")}
+        if oauth is None and params.get("accessToken"):
+            oauth = params
+        if oauth is None and params.get("access_token"):
+            oauth = params
+        if oauth is None:
+            # Whole params might be the desktop credentials blob.
+            if any(k in params for k in ("accessToken", "refreshToken", "claudeAiOauth")):
+                oauth = params
+        if oauth is None:
+            raise RpcError(
+                "oauth payload required (claudeAiOauth or accessToken)",
+                "bad_params",
+            )
+        try:
+            return self.admin.claude_auth_update(oauth)
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+    def admin_claude_auth_clear(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.claude_auth_clear()
+
+    def admin_claude_auth_verify(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.claude_auth_verify()
 
     def admin_audit_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

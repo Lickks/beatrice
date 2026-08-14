@@ -58,6 +58,10 @@ def create_app(settings: Settings) -> FastAPI:
         set_gateway_proxy(gateway_proxy)
 
     store = Store(settings.mysql_config(), settings.operators_root)
+    # Platform engine auth (gateway | claude_subscription) — runtime switchable.
+    from . import engine_auth
+
+    engine_auth.configure(store=store, data_dir=settings.data_dir)
     bus = EventBus()
     procs = ProcessRegistry()
     runtime = TurnRuntime(store, bus, process_registry=procs, settings=settings)

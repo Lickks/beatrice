@@ -1,0 +1,141 @@
+"""Unit tests for platform engine_auth (gateway | claude_subscription)."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock
+
+from awb_server import engine_auth
+
+
+class EngineAuthTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmpdir.name)
+        self.store = MagicMock()
+        self.store.get_platform_setting.return_value = None
+        engine_auth.configure(store=self.store, data_dir=self.data_dir)
+        # reset module cache
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        self._env_bak = {
+            k: os.environ.get(k)
+            for k in (
+                "ANTHROPIC_BASE_URL",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_MODEL",
+            )
+        }
+
+    def tearDown(self) -> None:
+        for k, v in self._env_bak.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        self._tmpdir.cleanup()
+
+    def test_default_mode_gateway(self) -> None:
+        self.assertEqual(engine_auth.get_mode(), engine_auth.MODE_GATEWAY)
+
+    def test_set_mode_persists(self) -> None:
+        engine_auth.set_mode(engine_auth.MODE_SUBSCRIPTION, actor="admin")
+        self.store.set_platform_setting.assert_called()
+        args = self.store.set_platform_setting.call_args
+        self.assertEqual(args[0][0], engine_auth.SETTING_MODE_KEY)
+        self.assertEqual(args[0][1]["mode"], engine_auth.MODE_SUBSCRIPTION)
+
+    def test_normalize_desktop_blob(self) -> None:
+        oauth = engine_auth._normalize_oauth(  # type: ignore[attr-defined]
+            {
+                "claudeAiOauth": {
+                    "accessToken": "at-1",
+                    "refreshToken": "rt-1",
+                    "expiresAt": 9_999_999_999_999,
+                    "scopes": ["user:inference"],
+                }
+            }
+        )
+        self.assertEqual(oauth["accessToken"], "at-1")
+        self.assertEqual(oauth["refreshToken"], "rt-1")
+        self.assertIn("user:inference", oauth["scopes"])
+
+    def test_save_and_load_oauth_no_secret_in_meta(self) -> None:
+        meta = engine_auth.save_oauth(
+            {
+                "accessToken": "secret-access-token-xyz",
+                "refreshToken": "secret-refresh",
+                "scopes": ["user:inference"],
+            },
+            actor="admin",
+        )
+        self.assertTrue(meta["configured"])
+        self.assertTrue(meta["has_refresh"])
+        self.assertNotIn("secret-access", json.dumps(meta))
+        self.assertIsNotNone(meta["token_fingerprint"])
+
+        loaded = engine_auth.load_oauth(refresh_if_needed=False)
+        assert loaded is not None
+        self.assertEqual(loaded["accessToken"], "secret-access-token-xyz")
+
+        # file mode 0600 best-effort
+        path = engine_auth.secrets_path()
+        self.assertTrue(path.is_file())
+
+    def test_spawn_env_no_refresh(self) -> None:
+        env = engine_auth.oauth_spawn_env(
+            {
+                "accessToken": "at",
+                "refreshToken": "rt-should-not-appear",
+                "scopes": ["user:inference", "user:profile"],
+                "subscriptionType": "max",
+            }
+        )
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "at")
+        self.assertIn("user:inference", env["CLAUDE_CODE_OAUTH_SCOPES"])
+        self.assertEqual(env["CLAUDE_CODE_SUBSCRIPTION_TYPE"], "max")
+        self.assertNotIn("rt-should-not-appear", json.dumps(env))
+
+    def test_finalize_child_env_subscription(self) -> None:
+        self.store.get_platform_setting.return_value = {
+            "mode": engine_auth.MODE_SUBSCRIPTION
+        }
+        engine_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt"})
+        env = {
+            "ANTHROPIC_BASE_URL": "http://gateway:3000",
+            "ANTHROPIC_API_KEY": "sk-lab",
+            "ANTHROPIC_MODEL": "deepseek-v4-flash",
+            "PATH": "/usr/bin",
+        }
+        out = engine_auth.finalize_child_env(dict(env))
+        self.assertEqual(out.get("CLAUDE_CODE_OAUTH_TOKEN"), "at-live")
+        self.assertNotIn("ANTHROPIC_API_KEY", out)
+        self.assertNotIn("ANTHROPIC_BASE_URL", out)
+        # model routing may remain / be defaulted
+        self.assertTrue(out.get("ANTHROPIC_MODEL"))
+
+    def test_finalize_child_env_gateway_strips_oauth(self) -> None:
+        self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_GATEWAY}
+        env = {
+            "ANTHROPIC_API_KEY": "sk",
+            "CLAUDE_CODE_OAUTH_TOKEN": "stale",
+            "PATH": "/usr/bin",
+        }
+        out = engine_auth.finalize_child_env(dict(env))
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", out)
+        self.assertEqual(out.get("ANTHROPIC_API_KEY"), "sk")
+
+    def test_subscription_catalog(self) -> None:
+        models, default_id = engine_auth.subscription_model_catalog()
+        self.assertTrue(models)
+        self.assertTrue(default_id)
+        self.assertTrue(any(m["id"].startswith("claude-") for m in models))
+
+
+if __name__ == "__main__":
+    unittest.main()
