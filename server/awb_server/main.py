@@ -46,6 +46,7 @@ def create_app(settings: Settings) -> FastAPI:
         store,
         public_base_url=settings.public_base_url
         or f"http://{settings.host}:{settings.port}",
+        settings=settings,
     )
     router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
     audit = AuditLog(settings.audit_path, store=store)

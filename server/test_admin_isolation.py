@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""MySQL-backed tests for admin operator isolation provisioning + lifecycle.
+
+Requires MySQL (same env as other store tests). Wipes tables under lock.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+_SERVER = Path(__file__).resolve().parent
+if str(_SERVER) not in sys.path:
+    sys.path.insert(0, str(_SERVER))
+
+from awb_server.admin_service import AdminService  # noqa: E402
+from awb_server.config import Settings  # noqa: E402
+from awb_server.store import Store  # noqa: E402
+from awb_server.test_mysql_util import mysql_from_env, settings_for_test, wait_mysql  # noqa: E402
+
+_lock = threading.Lock()
+
+
+def _service(tmp: Path, *, isolation_default: str = "off") -> tuple[AdminService, Store, Settings]:
+    settings = settings_for_test(tmp, admin_token="admin-test-token")
+    settings.isolation_default_mode = isolation_default
+    settings.isolation_enabled = True
+    with _lock:
+        store = Store(settings.mysql_config(), tmp / "operators")
+        store.wipe_all_tables()
+    svc = AdminService(store, settings=settings)
+    return svc, store, settings
+
+
+def test_create_operator_off_default() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp, isolation_default="off")
+        res = svc.create_operator("alice", "Alice")
+        assert res["isolation_mode"] == "off"
+        op = store.get_operator_by_name("alice")
+        assert op is not None and op.isolation_mode == "off"
+
+
+def test_create_operator_os_user_mode() -> None:
+    import os
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, settings = _service(tmp, isolation_default="os_user")
+        res = svc.create_operator(
+            "alice",
+            "Alice",
+            create_unix_user=True,
+            unix_uid=30001,
+            unix_gid=30001,
+            home_dir=str(tmp / "homes" / "alice"),
+        )
+        if os.name != "posix":
+            # Non-POSIX dev host: OS isolation is force-degraded to off; never
+            # pretend a Windows box has per-operator Linux users.
+            assert res["isolation_mode"] == "off"
+            assert res["unix_user"] is None
+            return
+        assert res["isolation_mode"] == "os_user"
+        assert res["unix_user"] == "awb_alice"
+        op = store.get_operator_by_name("alice")
+        assert op is not None
+        assert op.isolation_mode == "os_user"
+        assert op.unix_user == "awb_alice"
+        assert op.unix_uid == 30001
+        assert op.created_unix is True
+
+
+def test_lifecycle_blocks_auth() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp)
+        svc.create_operator("alice", "Alice")
+        tid, plain = store.issue_token("alice", "t")
+        assert store.resolve_access_token(plain) is not None
+        # suspend → token 401 + lifecycle suspended + active false
+        res = svc.suspend_operator("alice")
+        assert res["ok"] is True
+        assert store.resolve_access_token(plain) is None
+        op = store.get_operator_by_name("alice")
+        assert op is not None and op.lifecycle == "suspended" and op.active is False
+        # resume re-enables the operator but prior tokens stay revoked (suspend
+        # revokes all); a freshly issued token authenticates again.
+        svc.resume_operator("alice")
+        op = store.get_operator_by_name("alice")
+        assert op is not None and op.lifecycle == "active" and op.active is True
+        assert store.resolve_access_token(plain) is None  # old token stays revoked
+        tid2, plain2 = store.issue_token("alice", "t2")
+        assert store.resolve_access_token(plain2) is not None
+
+
+def test_archive_blocks_auth() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp)
+        svc.create_operator("bob", "Bob")
+        tid, plain = store.issue_token("bob", "t")
+        svc.archive_operator("bob")
+        assert store.resolve_access_token(plain) is None
+        op = store.get_operator_by_name("bob")
+        assert op is not None and op.lifecycle == "archived"
+
+
+def test_doctor_off_mode() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp)
+        svc.create_operator("alice", "Alice")
+        doc = svc.operator_doctor("alice")
+        assert doc["ok"] is True
+        assert doc["mode"] == "off"
+
+
+def test_provision_missing_unix_user_flagged() -> None:
+    import os
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, settings = _service(tmp, isolation_default="os_user")
+        if os.name != "posix":
+            # Non-POSIX: create_operator force-degrades to off (never pretend a
+            # Windows host is OS-isolated); nothing to provision.
+            return
+        svc.create_operator(
+            "alice",
+            "Alice",
+            create_unix_user=True,
+            unix_uid=999999,
+            unix_gid=999999,
+            home_dir=str(tmp / "homes" / "alice"),
+        )
+        doc = svc.operator_doctor("alice")
+        # unix user does not exist on host → doctor fails
+        assert doc["ok"] is False
+
+
+def main() -> int:
+    test_create_operator_off_default()
+    test_create_operator_os_user_mode()
+    test_lifecycle_blocks_auth()
+    test_archive_blocks_auth()
+    test_doctor_off_mode()
+    test_provision_missing_unix_user_flagged()
+    print("ADMIN_ISOLATION_OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

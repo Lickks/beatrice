@@ -69,6 +69,11 @@ class RpcRouter:
             "admin_operator_get": self.admin_operator_get,
             "admin_operator_update": self.admin_operator_update,
             "admin_operator_set_active": self.admin_operator_set_active,
+            "admin_operator_provision": self.admin_operator_provision,
+            "admin_operator_doctor": self.admin_operator_doctor,
+            "admin_operator_suspend": self.admin_operator_suspend,
+            "admin_operator_resume": self.admin_operator_resume,
+            "admin_operator_archive": self.admin_operator_archive,
             "admin_token_list": self.admin_token_list,
             "admin_token_issue": self.admin_token_issue,
             "admin_token_revoke": self.admin_token_revoke,
@@ -576,14 +581,68 @@ class RpcRouter:
         create_default = params.get("create_default_workspace", True)
         if isinstance(create_default, str):
             create_default = create_default.strip().lower() not in ("0", "false", "no")
+        create_unix = params.get("create_unix_user", False)
+        if isinstance(create_unix, str):
+            create_unix = create_unix.strip().lower() in ("1", "true", "yes", "on")
         try:
             return self.admin.create_operator(
                 name,
                 str(display_name) if display_name is not None else None,
                 create_default_workspace=bool(create_default),
+                isolation_mode=params.get("isolation_mode"),
+                unix_user=params.get("unix_user"),
+                unix_uid=params.get("unix_uid"),
+                unix_gid=params.get("unix_gid"),
+                home_dir=params.get("home_dir"),
+                credential_mode=params.get("credential_mode"),
+                create_unix_user=bool(create_unix),
             )
         except ValueError as e:
             raise RpcError(str(e), "operator_exists" if "exists" in str(e) else "bad_params") from e
+
+    def admin_operator_provision(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        return self.admin.provision_operator(name)
+
+    def admin_operator_doctor(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        return self.admin.operator_doctor(name)
+
+    def admin_operator_suspend(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        res = self.admin.suspend_operator(name, reason=str(params.get("reason") or ""))
+        if not res.get("ok"):
+            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
+        return res
+
+    def admin_operator_resume(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        res = self.admin.resume_operator(name)
+        if not res.get("ok"):
+            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
+        return res
+
+    def admin_operator_archive(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        res = self.admin.archive_operator(name)
+        if not res.get("ok"):
+            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
+        return res
 
     def admin_operator_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

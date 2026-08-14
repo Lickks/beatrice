@@ -2,14 +2,28 @@ from __future__ import annotations
 
 from typing import Any
 
+from .config import Settings
+from .isolation import (
+    doctor_operator,
+    ensure_os_tree,
+    operator_identity,
+    sanitize_unix_user,
+)
 from .store import Operator, Store
 
 
 class AdminService:
     """Single orchestration layer for admin mutations (Web + future remote ctl)."""
 
-    def __init__(self, store: Store, *, public_base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        *,
+        public_base_url: str | None = None,
+        settings: Settings | None = None,
+    ) -> None:
         self.store = store
+        self.settings = settings or Settings()
         self.public_base_url = (public_base_url or "").rstrip("/") or None
 
     def create_operator(
@@ -18,8 +32,48 @@ class AdminService:
         display_name: str | None = None,
         *,
         create_default_workspace: bool = True,
+        isolation_mode: str | None = None,
+        unix_user: str | None = None,
+        unix_uid: int | None = None,
+        unix_gid: int | None = None,
+        home_dir: str | None = None,
+        credential_mode: str | None = None,
+        create_unix_user: bool = False,
     ) -> dict[str, Any]:
-        op = self.store.create_operator(name, display_name)
+        mode = (isolation_mode or self.settings.isolation_default_mode).strip().lower()
+        if mode not in ("off", "os_user", "os_user_sandbox"):
+            mode = "off"
+        cred = (credential_mode or self.settings.credential_default_mode).strip().lower()
+        if cred not in ("inherit", "operator_file", "operator_env"):
+            cred = "inherit"
+        # OS isolation is a no-op on non-POSIX hosts: keep the operator usable in
+        # dev/demo but never pretend it is OS-isolated.
+        if mode != "off":
+            import os
+
+            if os.name != "posix":
+                mode = "off"
+        op_unix_user = unix_user
+        op_home = home_dir
+        op_uid = unix_uid
+        op_gid = unix_gid
+        created_unix = False
+        if mode != "off" and create_unix_user:
+            op_unix_user = unix_user or sanitize_unix_user(name, self.settings.isolation_user_prefix)
+            # create_operator persists metadata; actual useradd happens in
+            # provision_operator (needs root). Store the intended identity now.
+            created_unix = True
+        op = self.store.create_operator(
+            name,
+            display_name,
+            isolation_mode=mode,
+            unix_user=op_unix_user,
+            unix_uid=op_uid,
+            unix_gid=op_gid,
+            home_dir=op_home,
+            credential_mode=cred,
+            created_unix=created_unix,
+        )
         ws = None
         if create_default_workspace:
             try:
@@ -37,7 +91,12 @@ class AdminService:
         self.store.audit_write(
             "admin_operator_create",
             actor="admin",
-            detail={"name": op.name, "default_workspace": bool(ws)},
+            detail={
+                "name": op.name,
+                "default_workspace": bool(ws),
+                "isolation_mode": op.isolation_mode,
+                "unix_user": op.unix_user,
+            },
         )
         return {
             "id": op.id,
@@ -47,7 +106,79 @@ class AdminService:
             "created_at": op.created_at,
             "active": op.active,
             "default_workspace": ws,
+            "isolation_mode": op.isolation_mode,
+            "unix_user": op.unix_user,
+            "unix_uid": op.unix_uid,
+            "unix_gid": op.unix_gid,
+            "home_dir": op.home_dir,
+            "credential_mode": op.credential_mode,
+            "lifecycle": op.lifecycle,
         }
+
+    def provision_operator(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
+        """Create/fix the operator OS tree (home/workspaces/state owners+modes).
+
+        Runs the POSIX tree provisioning (chown 0700) and returns doctor output.
+        Actual ``useradd`` (creating the Linux user + uid) is out of process and
+        must be done by a privileged provisioner; this validates the result.
+        """
+        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        settings = settings or self.settings
+        try:
+            ensure_os_tree(op, settings)
+        except Exception as e:  # noqa: BLE001
+            self.store.audit_write(
+                "admin_operator_provision",
+                actor="admin",
+                detail={"name": op.name, "ok": False, "error": str(e)},
+                ok=False,
+            )
+            return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
+        doctor = doctor_operator(op, settings)
+        self.store.audit_write(
+            "admin_operator_provision",
+            actor="admin",
+            detail={"name": op.name, "ok": doctor.get("ok")},
+            ok=bool(doctor.get("ok")),
+        )
+        return {"ok": doctor.get("ok"), "operator": op.name, "doctor": doctor}
+
+    def operator_doctor(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
+        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        return doctor_operator(op, settings or self.settings)
+
+    def suspend_operator(self, name_or_id: str, *, reason: str = "") -> dict[str, Any]:
+        op = self.store.set_operator_lifecycle(name_or_id, "suspended")
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        self.store.audit_write(
+            "admin_operator_suspend",
+            actor="admin",
+            detail={"name": op.name, "reason": reason},
+        )
+        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle}
+
+    def resume_operator(self, name_or_id: str) -> dict[str, Any]:
+        op = self.store.set_operator_lifecycle(name_or_id, "active")
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        self.store.audit_write(
+            "admin_operator_resume", actor="admin", detail={"name": op.name}
+        )
+        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle}
+
+    def archive_operator(self, name_or_id: str) -> dict[str, Any]:
+        op = self.store.set_operator_lifecycle(name_or_id, "archived")
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        self.store.audit_write(
+            "admin_operator_archive", actor="admin", detail={"name": op.name}
+        )
+        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle}
 
     def list_operators(self) -> list[dict[str, Any]]:
         return self.store.operator_counts()
