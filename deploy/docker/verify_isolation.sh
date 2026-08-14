@@ -8,13 +8,13 @@ useradd -m -s /bin/bash -u 30001 awb_dock_alice 2>/dev/null || true
 useradd -m -s /bin/bash -u 30002 awb_dock_bob 2>/dev/null || true
 
 echo "== 2. per-operator data trees with 0700 owners =="
-mkdir -p /data/isolation/operators/alice/home /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
-         /data/isolation/operators/bob/home /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
+mkdir -p /data/isolation/operators/alice/home/tmp /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
+         /data/isolation/operators/bob/home/tmp /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
 chown -R awb_dock_alice:awb_dock_alice /data/isolation/operators/alice
 chown -R awb_dock_bob:awb_dock_bob /data/isolation/operators/bob
 chmod 700 /data/isolation/operators/alice /data/isolation/operators/bob
-chmod 700 /data/isolation/operators/alice/home /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
-        /data/isolation/operators/bob/home /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
+chmod 700 /data/isolation/operators/alice/home /data/isolation/operators/alice/home/tmp /data/isolation/operators/alice/workspaces /data/isolation/operators/alice/state \
+        /data/isolation/operators/bob/home /data/isolation/operators/bob/home/tmp /data/isolation/operators/bob/workspaces /data/isolation/operators/bob/state
 
 echo "== 3. bob writes a secret, alice (as uid) must not read it =="
 echo "bob-top-secret" > /data/isolation/operators/bob/workspaces/secret.txt

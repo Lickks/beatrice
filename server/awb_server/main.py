@@ -589,6 +589,18 @@ document.getElementById('btn').onclick = async () => {{
             await websocket.send_json({"error": "operator token required", "code": "auth_operator_required"})
             await websocket.close(code=4403)
             return
+        # Circuit breaker (docs/claude-isolation.md §9): degraded ⇒ no chat until
+        # admin doctor passes and reactivates the operator.
+        if (ctx.operator.lifecycle or "").strip().lower() == "isolation_degraded":
+            await websocket.accept()
+            await websocket.send_json(
+                {
+                    "error": "operator isolation degraded; run admin doctor to repair",
+                    "code": "isolation_degraded",
+                }
+            )
+            await websocket.close(code=4403)
+            return
         try:
             await ccmgr.bridge_websocket(websocket, ctx.operator)
         except CcMgrError as e:

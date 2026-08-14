@@ -384,6 +384,14 @@ class RpcRouter:
         assert ctx.operator is not None
         if not self.runtime:
             raise RpcError("runtime not configured", "runtime_missing", 500)
+        # Circuit breaker (docs/claude-isolation.md §9): isolation degraded ⇒ no
+        # new turns until an admin doctor passes and reactivates the operator.
+        if (ctx.operator.lifecycle or "").strip().lower() == "isolation_degraded":
+            raise RpcError(
+                "operator isolation degraded; run admin doctor to repair",
+                "isolation_degraded",
+                403,
+            )
         sid = str(params.get("session_id") or "").strip()
         message = params.get("message")
         if not sid:
@@ -613,7 +621,22 @@ class RpcRouter:
         name = str(params.get("name") or params.get("id") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
-        return self.admin.operator_doctor(name)
+        res = self.admin.operator_doctor(name)
+        if isinstance(res, dict):
+            # Auto-degrade: any isolation negative ⇒ block new turns until fixed.
+            # Keep the operator authenticatable (they may still view their data);
+            # the turn_start / bridge guards enforce the "no new turn" part.
+            mode = str(res.get("mode") or "off").strip().lower()
+            if not res.get("ok") and mode != "off":
+                op = self.store.set_operator_lifecycle(name, "isolation_degraded")
+                if op:
+                    self.store.set_operator_active(name, True)
+                    res["lifecycle"] = op.lifecycle
+            elif res.get("ok"):
+                op = self.store.get_operator_by_name(name) or self.store.get_operator(name)
+                if op:
+                    res["lifecycle"] = op.lifecycle
+        return res
 
     def admin_operator_set_isolation(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

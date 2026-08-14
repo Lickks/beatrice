@@ -140,6 +140,45 @@ def main() -> int:
                     "AWB_ADMIN_TOKEN" not in env and "admin-smoke-token" not in env.values(),
                 )
 
+                # --- 5: isolation_degraded circuit breaker ---
+                # Create directly via store (bypasses admin posix degrade) so the
+                # operator carries isolation_mode=os_user; doctor must fail and the
+                # admin doctor RPC must auto-degrade lifecycle, blocking new turns.
+                store.create_operator(
+                    "zed",
+                    "Zed",
+                    isolation_mode="os_user",
+                    unix_user="awb_zed_nonexistent",
+                    unix_uid=999999,
+                    unix_gid=999999,
+                    home_dir=str(tmp / "zed-home"),
+                )
+                zed_doc = rpc(settings.admin_token, "admin_operator_doctor", {"name": "zed"})
+                _check(
+                    "doctor auto-degrades lifecycle",
+                    zed_doc.get("lifecycle") == "isolation_degraded",
+                    str(zed_doc),
+                )
+                op_zed = store.get_operator_by_name("zed")
+                _check(
+                    "lifecycle persisted as isolation_degraded",
+                    op_zed is not None and op_zed.lifecycle == "isolation_degraded",
+                )
+                _tid_zed, zed_tok = store.issue_token("zed", "smoke-degraded")
+                res = rpc(zed_tok, "turn_start", {"session_id": "any", "message": "hi"})
+                _check(
+                    "degraded operator blocked from new turns",
+                    res.get("code") == "isolation_degraded",
+                    str(res),
+                )
+                # Healthy operator is NOT auto-degraded by doctor.
+                alice_doc = rpc(settings.admin_token, "admin_operator_doctor", {"name": "alice"})
+                _check(
+                    "healthy operator stays active",
+                    alice_doc.get("ok") is True and alice_doc.get("lifecycle") in ("active", None),
+                    str(alice_doc),
+                )
+
         finally:
             os.environ.pop("AWB_MYSQL_PASSWORD", None)
             os.environ.pop("AWB_ADMIN_TOKEN", None)

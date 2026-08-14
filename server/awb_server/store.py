@@ -747,7 +747,9 @@ class Store:
                 if row["revoked_at"]:
                     self._denied_hashes.add(h)
                     return None
-                if not row["active"] or row["lifecycle"] != "active":
+                # isolation_degraded operators may still authenticate (view own
+                # files/sessions); new turns are blocked at the RPC/bridge guards.
+                if not row["active"] or row["lifecycle"] not in ("active", "isolation_degraded"):
                     return None
                 cur.execute(
                     "UPDATE tokens SET last_used_at = %s WHERE id = %s",

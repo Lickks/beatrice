@@ -125,6 +125,9 @@ def build_child_env(
     out["HOME"] = str(home_dir)
     out["USER"] = unix_user
     out["LOGNAME"] = unix_user
+    # Per-op TMPDIR: temp/cache must land under the operator's own tree, never
+    # the world-writable shared /tmp (docs/claude-isolation.md §5.2/§7).
+    out["TMPDIR"] = str(home_dir / "tmp")
     return out
 
 
@@ -524,6 +527,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     for name in ("home", "workspaces", "state"):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "state" / "tmux-logs").mkdir(parents=True, exist_ok=True)
+    # Per-op tmp for TMPDIR=$HOME/tmp (Claude temp/cache never shared /tmp).
+    (root / "home" / "tmp").mkdir(parents=True, exist_ok=True)
     try:
         pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
         uid, gid = pwd_entry.pw_uid, pwd_entry.pw_gid
@@ -551,6 +556,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     _chown(root, 0o700)
     for name in ("home", "workspaces", "state"):
         _chown(root / name, 0o700)
+    _chown(root / "home" / "tmp", 0o700)
     # operators/ parent: 0711 so peers cannot list names (no r), but can still
     # traverse into their own personal_root if they already know the path.
     try:
@@ -632,6 +638,17 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
                 _check(f"dir_{sub}", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
             except OSError:
                 _check(f"dir_{sub}", False, "stat failed")
+        tmp = root / "home" / "tmp"
+        if not tmp.is_dir():
+            _check("dir_home_tmp", False, "missing (TMPDIR target)")
+        else:
+            try:
+                st = tmp.stat()
+                owner_ok = st.st_uid == ident.unix_uid
+                mode_ok = (st.st_mode & 0o777) == 0o700
+                _check("dir_home_tmp", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
+            except OSError:
+                _check("dir_home_tmp", False, "stat failed")
         # operators parent should not be world-readable (name enumeration)
         try:
             ops_root = root.parent

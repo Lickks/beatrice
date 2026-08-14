@@ -86,6 +86,8 @@ def test_build_child_env_drops_secrets() -> None:
     assert out["HOME"] == str(home)
     assert out["USER"] == "awb_alice"
     assert out["LOGNAME"] == "awb_alice"
+    # per-op tmp for TMPDIR (never shared /tmp)
+    assert out["TMPDIR"] == str(home / "tmp")
     # gateway credentials allowed
     assert out["ANTHROPIC_API_KEY"] == "sk-shared-gateway"
     # secrets must never pass through
