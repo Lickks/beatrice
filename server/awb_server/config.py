@@ -37,6 +37,34 @@ class Settings:
     cc_mgr_enabled: bool = True
     # public URL for connection packs / claim links (optional)
     public_base_url: str | None = None
+    # OS isolation (per-operator Linux users). Windows dev keeps isolation off.
+    isolation_enabled: bool = True
+    isolation_default_mode: str = "os_user"  # off | os_user | os_user_sandbox
+    isolation_user_prefix: str = "awb_"
+    isolation_spawn_backend: str = "auto"  # auto | setuid | runuser | sudo | none
+    isolation_sandbox_backend: str = "auto"  # auto | none | bwrap | systemd-run
+    isolation_uid_min: int | None = None
+    isolation_uid_max: int | None = None
+    credential_default_mode: str = "inherit"  # inherit | operator_file | operator_env
+    # Env allowlist for cc-mgr/Claude children. AWB control-plane secrets
+    # (MYSQL/ADMIN/AWB_*) must never leak into operator processes.
+    isolation_env_allowlist: tuple[str, ...] = (
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TERM",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        "TMPDIR",
+        "NODE_OPTIONS",
+        "CC_MGR_SESSION_IDLE_MS",
+        "CC_MGR_MAX_LIVE_SESSIONS",
+        "CC_MGR_IDLE_REAP_INTERVAL_MS",
+    )
+    isolation_env_anthropic_prefix: bool = True  # allow ANTHROPIC_* gateway creds
 
     @property
     def operators_root(self) -> Path:
@@ -191,6 +219,68 @@ def load_settings(
     pub = os.environ.get("AWB_PUBLIC_BASE_URL") or cfg.get("public_base_url")
     if pub:
         s.public_base_url = str(pub).rstrip("/")
+
+    # OS isolation settings (default off on Windows, on elsewhere).
+    s.isolation_enabled = parse_bool_opt(
+        os.environ.get("AWB_ISOLATION_ENABLED") or cfg.get("isolation_enabled"),
+        name="AWB_ISOLATION_ENABLED/isolation_enabled",
+        default=(os.name == "posix" and Settings.isolation_enabled),
+    )
+    s.isolation_default_mode = str(
+        os.environ.get("AWB_ISOLATION_MODE")
+        or cfg.get("isolation_default_mode")
+        or s.isolation_default_mode
+    ).strip().lower()
+    if s.isolation_default_mode not in ("off", "os_user", "os_user_sandbox"):
+        s.isolation_default_mode = "os_user"
+    s.isolation_user_prefix = str(
+        os.environ.get("AWB_ISOLATION_USER_PREFIX")
+        or cfg.get("isolation_user_prefix")
+        or s.isolation_user_prefix
+    ).strip() or "awb_"
+    s.isolation_spawn_backend = str(
+        os.environ.get("AWB_ISOLATION_SPAWN")
+        or cfg.get("isolation_spawn_backend")
+        or s.isolation_spawn_backend
+    ).strip().lower()
+    if s.isolation_spawn_backend not in ("auto", "setuid", "runuser", "sudo", "none"):
+        s.isolation_spawn_backend = "auto"
+    s.isolation_sandbox_backend = str(
+        os.environ.get("AWB_ISOLATION_SANDBOX")
+        or cfg.get("isolation_sandbox_backend")
+        or s.isolation_sandbox_backend
+    ).strip().lower()
+    if s.isolation_sandbox_backend not in ("auto", "none", "bwrap", "systemd-run"):
+        s.isolation_sandbox_backend = "auto"
+    for env_name, attr, cast in (
+        ("AWB_ISOLATION_UID_MIN", "isolation_uid_min", int),
+        ("AWB_ISOLATION_UID_MAX", "isolation_uid_max", int),
+    ):
+        raw = os.environ.get(env_name) or cfg.get(attr)
+        if raw is not None:
+            try:
+                setattr(s, attr, cast(raw))
+            except (TypeError, ValueError):
+                pass
+    s.credential_default_mode = str(
+        os.environ.get("AWB_CREDENTIAL_MODE")
+        or cfg.get("credential_default_mode")
+        or s.credential_default_mode
+    ).strip().lower()
+    if s.credential_default_mode not in ("inherit", "operator_file", "operator_env"):
+        s.credential_default_mode = "inherit"
+    allowlist = os.environ.get("AWB_ISOLATION_ENV_ALLOWLIST") or cfg.get(
+        "isolation_env_allowlist"
+    )
+    if isinstance(allowlist, list):
+        s.isolation_env_allowlist = tuple(str(x) for x in allowlist if str(x).strip())
+    elif isinstance(allowlist, str):
+        s.isolation_env_allowlist = tuple(x.strip() for x in allowlist.split(",") if x.strip())
+    s.isolation_env_anthropic_prefix = parse_bool_opt(
+        os.environ.get("AWB_ISOLATION_ENV_ANTHROPIC") or cfg.get("isolation_env_anthropic_prefix"),
+        name="AWB_ISOLATION_ENV_ANTHROPIC/isolation_env_anthropic_prefix",
+        default=s.isolation_env_anthropic_prefix,
+    )
 
     s.data_dir = s.data_dir.expanduser().resolve()
     return s

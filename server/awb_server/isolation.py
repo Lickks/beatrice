@@ -1,0 +1,341 @@
+"""OS isolation for per-operator execution identities.
+
+Responsible for:
+- building the env allowlist for cc-mgr/Claude children (never inherit the
+  full server env: DB credentials, admin tokens and control-plane config must
+  not leak into operator processes);
+- resolving/validating an Operator's Linux identity (unix_user/uid/gid/home);
+- provisioning the operator directory tree with correct owner/mode (POSIX);
+- spawning a command as the operator's uid with graceful degradation when the
+  host lacks setuid/runuser capability (fail-closed to an error, never a
+  silent shared-uid fallback).
+
+On Windows / non-POSIX hosts isolation is disabled by policy: operators run in
+demo/dev mode only and OS-level checks are skipped.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+if sys.platform != "win32":
+    import pwd  # noqa: F401  (POSIX only)
+
+from .config import Settings
+from .store import Operator
+
+# Keys that always go through to operator children, plus per-key overrides.
+# Everything else in the server env is dropped. AWB control-plane secrets
+# (AWB_MYSQL_*, AWB_ADMIN_TOKEN, AWB_*) are intentionally absent.
+_FORBIDDEN_PREFIXES = ("AWB_", "MYSQL_", "ANTHROPIC_AUTH_TOKEN_CACHE_")
+_FORBIDDEN_KEYS = {"MYSQL_DSN", "AWB_ADMIN_TOKEN", "AWB_CONFIG"}
+
+
+@dataclass
+class IsolationError(RuntimeError):
+    message: str
+    code: str = "isolation_error"
+
+    def __init__(self, message: str, code: str = "isolation_error") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+@dataclass
+class OperatorIdentity:
+    unix_user: str
+    unix_uid: int
+    unix_gid: int
+    home_dir: Path
+
+
+def is_posix() -> bool:
+    return os.name == "posix"
+
+
+def sanitize_unix_user(operator_name: str, prefix: str = "awb_") -> str:
+    """Map an operator name to a safe Linux user name: awb_ + [a-z0-9_]{1,24}."""
+    base = re.sub(r"[^a-zA-Z0-9_]", "_", operator_name.strip()).lower()
+    base = base.strip("_") or "op"
+    if len(base) > 24:
+        base = base[:24].rstrip("_")
+    return f"{prefix}{base}"
+
+
+def operator_identity(op: Operator, settings: Settings | None = None) -> OperatorIdentity | None:
+    """Resolve the operator's Linux identity, or None when isolation is off."""
+    mode = op.isolation_mode or "off"
+    if mode == "off":
+        return None
+    if not is_posix():
+        raise IsolationError("OS isolation requires POSIX host", "isolation_not_posix")
+    if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
+        raise IsolationError(
+            f"operator {op.name} has no unix identity (provision-os missing)",
+            "isolation_not_provisioned",
+        )
+    home = Path(op.home_dir) if op.home_dir else Path(op.personal_root) / "home"
+    return OperatorIdentity(
+        unix_user=op.unix_user,
+        unix_uid=int(op.unix_uid),
+        unix_gid=int(op.unix_gid),
+        home_dir=home,
+    )
+
+
+def build_child_env(
+    settings: Settings,
+    *,
+    unix_user: str,
+    home_dir: Path,
+    extra: dict[str, str] | None = None,
+    source: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build the env for a cc-mgr/Claude child from an allowlist.
+
+    Only keys on ``settings.isolation_env_allowlist`` plus optional
+    ``ANTHROPIC_*`` gateway credentials (when enabled) pass through. Anything
+    else in the server env is dropped — this is the fix for the previous
+    ``os.environ.copy()`` that leaked DB/admin secrets into operator processes.
+    """
+    src = source if source is not None else os.environ
+    allow = set(settings.isolation_env_allowlist or ())
+    allow.add("PATH")
+    out: dict[str, str] = {}
+    for key in allow:
+        if key in src and src[key] is not None:
+            out[key] = src[key]
+    if settings.isolation_env_anthropic_prefix:
+        for key, value in src.items():
+            if key.startswith("ANTHROPIC_") and not key.startswith(_FORBIDDEN_PREFIXES):
+                out[key] = value
+    if extra:
+        for key, value in extra.items():
+            if value is not None:
+                out[key] = value
+    # Always stamp identity — never inherit the supervisor's HOME/USER.
+    out["HOME"] = str(home_dir)
+    out["USER"] = unix_user
+    out["LOGNAME"] = unix_user
+    return out
+
+
+def _choose_spawn_backend(settings: Settings) -> str:
+    backend = settings.isolation_spawn_backend or "auto"
+    if backend != "auto":
+        return backend
+    if not is_posix():
+        return "none"
+    if hasattr(os, "setuid"):
+        return "setuid"
+    if shutil.which("runuser"):
+        return "runuser"
+    if shutil.which("sudo"):
+        return "sudo"
+    return "none"
+
+
+def spawn_as_operator(
+    settings: Settings,
+    op: Operator,
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    stdout: Any = None,
+    stderr: Any = None,
+    stdin: Any = None,
+) -> subprocess.Popen:
+    """Spawn ``cmd`` as the operator's Linux identity.
+
+    Fail-closed: if the operator is provisioned for OS isolation but the host
+    cannot drop privileges, raise instead of silently running as the server uid.
+    When isolation is off, spawn as the current (server) user — demo/dev path.
+    """
+    ident = operator_identity(op, settings)
+    if ident is None:
+        return subprocess.Popen(
+            cmd, cwd=str(cwd), env=env, stdin=stdin, stdout=stdout, stderr=stderr
+        )
+
+    backend = _choose_spawn_backend(settings)
+    if backend in ("none",):
+        raise IsolationError(
+            "OS isolation requested but no spawn backend (setuid/runuser/sudo) available",
+            "isolation_no_spawn_backend",
+        )
+
+    # Prefer direct fork with setuid when we have the privilege and the target
+    # uid actually exists on the host.
+    try:
+        pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
+        target_uid = pwd_entry.pw_uid
+        target_gid = pwd_entry.pw_gid
+    except KeyError:
+        raise IsolationError(
+            f"unix user {ident.unix_user!r} does not exist on host",
+            "isolation_unix_user_missing",
+        ) from None
+
+    if backend == "setuid" and os.geteuid() == 0:
+        def _drop() -> None:
+            try:
+                os.setgid(target_gid)
+                os.setuid(target_uid)
+                os.environ.update(env)
+            except OSError as e:  # pragma: no cover - host dependent
+                raise IsolationError(
+                    f"setuid to {ident.unix_user} failed: {e}", "isolation_setuid_failed"
+                ) from e
+
+        return subprocess.Popen(
+            cmd,
+            cwd=str(cwd),
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            preexec_fn=_drop,
+        )
+
+    # runuser / sudo wrappers (works when the server runs as a privileged user).
+    if backend in ("runuser", "sudo"):
+        wrapper = ["runuser", "-u", ident.unix_user, "--"] if backend == "runuser" else ["sudo", "-u", ident.unix_user, "--"]
+        return subprocess.Popen(
+            wrapper + cmd,
+            cwd=str(cwd),
+            env=env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    raise IsolationError(
+        f"unsupported spawn backend: {backend}", "isolation_bad_backend"
+    )
+
+
+def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
+    """Create/validate the operator directory tree with per-op owner + mode.
+
+    Creates ``home``, ``workspaces``, ``state`` under ``personal_root`` and, on
+    POSIX, chowns them to the operator's uid/gid (mode 0700/0600). Returns the
+    resolved identity (or None when isolation is off); raises when provisioning
+    is incomplete.
+    """
+    ident = operator_identity(op, settings)
+    if ident is None:
+        return None
+
+    root = Path(op.personal_root).resolve()
+    for name in ("home", "workspaces", "state"):
+        (root / name).mkdir(parents=True, exist_ok=True)
+    (root / "state" / "tmux-logs").mkdir(parents=True, exist_ok=True)
+    try:
+        pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
+        uid, gid = pwd_entry.pw_uid, pwd_entry.pw_gid
+    except KeyError:
+        raise IsolationError(
+            f"unix user {ident.unix_user!r} does not exist on host",
+            "isolation_unix_user_missing",
+        ) from None
+
+    def _chown(path: Path) -> None:
+        try:
+            os.chown(path, uid, gid)
+            path.chmod(0o700)
+        except PermissionError:  # pragma: no cover - host dependent
+            raise IsolationError(
+                f"cannot chown {path} to {ident.unix_user} (server not privileged?)",
+                "isolation_chown_failed",
+            ) from None
+
+    for name in ("home", "workspaces", "state"):
+        _chown(root / name)
+    return ident
+
+
+def resolve_identity_for(op: Operator, settings: Settings) -> OperatorIdentity | None:
+    """Best-effort identity resolution for doctor/status display.
+
+    Unlike :func:`operator_identity`, this tolerates a missing OS user (returns
+    None with the problem reported through :func:`doctor_operator`).
+    """
+    if op.isolation_mode == "off" or not is_posix():
+        return None
+    if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
+        return None
+    home = Path(op.home_dir) if op.home_dir else Path(op.personal_root) / "home"
+    return OperatorIdentity(op.unix_user, int(op.unix_uid), int(op.unix_gid), home)
+
+
+def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
+    """Run isolation checks for one operator; used by admin doctor + smoke."""
+    checks: list[dict[str, Any]] = []
+    if op.isolation_mode == "off":
+        return {"mode": "off", "ok": True, "checks": [], "identity": None}
+    if not is_posix():
+        return {
+            "mode": op.isolation_mode,
+            "ok": False,
+            "checks": [{"name": "posix", "ok": False, "detail": "non-POSIX host"}],
+            "identity": None,
+        }
+
+    def _check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": ok, "detail": detail})
+
+    ident = resolve_identity_for(op, settings)
+    if ident is None:
+        _check("identity", False, "missing unix_user/uid/gid/home (provision-os)")
+    else:
+        try:
+            pwd.getpwnam(ident.unix_user)  # noqa: F821
+            _check("unix_user_exists", True, ident.unix_user)
+        except KeyError:
+            _check("unix_user_exists", False, f"user {ident.unix_user} not on host")
+            ident = None
+
+    root = Path(op.personal_root).resolve()
+    if ident is not None:
+        for sub in ("home", "workspaces", "state"):
+            p = root / sub
+            if not p.is_dir():
+                _check(f"dir_{sub}", False, "missing")
+                continue
+            try:
+                st = p.stat()
+                owner_ok = st.st_uid == ident.unix_uid
+                mode_ok = (st.st_mode & 0o777) == 0o700
+                _check(f"dir_{sub}", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
+            except OSError:
+                _check(f"dir_{sub}", False, "stat failed")
+    backend = _choose_spawn_backend(settings)
+    _check("spawn_backend", backend in ("setuid", "runuser", "sudo"), f"backend={backend}")
+
+    ok = all(c["ok"] for c in checks)
+    return {
+        "mode": op.isolation_mode,
+        "ok": ok,
+        "checks": checks,
+        "identity": _identity_dict(ident),
+    }
+
+
+def _identity_dict(ident: OperatorIdentity | None) -> dict[str, Any] | None:
+    if ident is None:
+        return None
+    return {
+        "unix_user": ident.unix_user,
+        "unix_uid": ident.unix_uid,
+        "unix_gid": ident.unix_gid,
+        "home_dir": str(ident.home_dir),
+    }

@@ -127,6 +127,14 @@ class Operator:
     personal_root: str
     created_at: str
     active: bool = True
+    isolation_mode: str = "off"  # off | os_user | os_user_sandbox
+    unix_user: str | None = None
+    unix_uid: int | None = None
+    unix_gid: int | None = None
+    home_dir: str | None = None
+    credential_mode: str = "inherit"  # inherit | operator_file | operator_env
+    lifecycle: str = "active"  # provisioning | active | suspended | isolation_degraded | archived
+    created_unix: bool = False
 
 
 @dataclass
@@ -202,6 +210,15 @@ class Store:
                 personal_root TEXT NOT NULL,
                 created_at VARCHAR(32) NOT NULL,
                 active TINYINT(1) NOT NULL DEFAULT 1,
+                isolation_mode VARCHAR(32) NOT NULL DEFAULT 'off',
+                unix_user VARCHAR(128) NULL,
+                unix_uid BIGINT NULL,
+                unix_gid BIGINT NULL,
+                home_dir TEXT NULL,
+                credential_mode VARCHAR(32) NOT NULL DEFAULT 'inherit',
+                lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
+                created_unix TINYINT(1) NOT NULL DEFAULT 0,
+                updated_at VARCHAR(32) NULL,
                 UNIQUE KEY uq_operators_name (name)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
@@ -327,6 +344,7 @@ class Store:
                 for stmt in ddl:
                     cur.execute(stmt)
         self._migrate_turns_usage_columns()
+        self._migrate_operator_isolation_columns()
 
     def _migrate_turns_usage_columns(self) -> None:
         """Add usage columns on existing DBs created before usage tracking."""
@@ -363,12 +381,54 @@ class Store:
                     except Exception:
                         pass
 
+    def _migrate_operator_isolation_columns(self) -> None:
+        """Add isolation/lifecycle columns on DBs created before OS isolation."""
+        cols = {
+            "isolation_mode": "VARCHAR(32) NOT NULL DEFAULT 'off'",
+            "unix_user": "VARCHAR(128) NULL",
+            "unix_uid": "BIGINT NULL",
+            "unix_gid": "BIGINT NULL",
+            "home_dir": "TEXT NULL",
+            "credential_mode": "VARCHAR(32) NOT NULL DEFAULT 'inherit'",
+            "lifecycle": "VARCHAR(32) NOT NULL DEFAULT 'active'",
+            "created_unix": "TINYINT(1) NOT NULL DEFAULT 0",
+            "updated_at": "VARCHAR(32) NULL",
+        }
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators'",
+                    (self.mysql.database,),
+                )
+                existing = {r["COLUMN_NAME"] for r in cur.fetchall()}
+                for name, decl in cols.items():
+                    if name not in existing:
+                        cur.execute(f"ALTER TABLE operators ADD COLUMN {name} {decl}")
+
     # --- operators ---
 
-    def create_operator(self, name: str, display_name: str | None = None) -> Operator:
+    def create_operator(
+        self,
+        name: str,
+        display_name: str | None = None,
+        *,
+        isolation_mode: str = "off",
+        unix_user: str | None = None,
+        unix_uid: int | None = None,
+        unix_gid: int | None = None,
+        home_dir: str | None = None,
+        credential_mode: str = "inherit",
+        lifecycle: str = "active",
+        created_unix: bool = False,
+    ) -> Operator:
         name = name.strip()
         if not name or "/" in name or "\\" in name or ".." in name:
             raise ValueError("invalid operator name")
+        if isolation_mode not in ("off", "os_user", "os_user_sandbox"):
+            raise ValueError("invalid isolation_mode")
+        if credential_mode not in ("inherit", "operator_file", "operator_env"):
+            raise ValueError("invalid credential_mode")
         op_id = new_id("op_")
         root = (self.operators_root / name).resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -379,13 +439,44 @@ class Store:
             with conn.cursor() as cur:
                 try:
                     cur.execute(
-                        "INSERT INTO operators(id, name, display_name, personal_root, created_at, active) "
-                        "VALUES(%s,%s,%s,%s,%s,1)",
-                        (op_id, name, dn, str(root), created),
+                        "INSERT INTO operators(id, name, display_name, personal_root, created_at, "
+                        "active, isolation_mode, unix_user, unix_uid, unix_gid, home_dir, "
+                        "credential_mode, lifecycle, created_unix) "
+                        "VALUES(%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (
+                            op_id,
+                            name,
+                            dn,
+                            str(root),
+                            created,
+                            isolation_mode,
+                            unix_user,
+                            unix_uid,
+                            unix_gid,
+                            home_dir,
+                            credential_mode,
+                            lifecycle,
+                            1 if created_unix else 0,
+                        ),
                     )
                 except IntegrityError as e:
                     raise ValueError(f"operator already exists: {name}") from e
-        return Operator(op_id, name, dn, str(root), created, True)
+        return Operator(
+            op_id,
+            name,
+            dn,
+            str(root),
+            created,
+            True,
+            isolation_mode,
+            unix_user,
+            unix_uid,
+            unix_gid,
+            home_dir,
+            credential_mode,
+            lifecycle,
+            created_unix,
+        )
 
     def get_operator_by_name(self, name: str) -> Operator | None:
         with self._conn() as conn:
@@ -440,6 +531,82 @@ class Store:
                 )
         return self.get_operator(op.id)
 
+    def set_operator_lifecycle(self, name_or_id: str, lifecycle: str) -> Operator | None:
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        lifecycle = lifecycle.strip().lower()
+        allowed = {
+            "provisioning",
+            "active",
+            "suspended",
+            "isolation_degraded",
+            "archived",
+        }
+        if lifecycle not in allowed:
+            raise ValueError(f"invalid lifecycle: {lifecycle}")
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET lifecycle = %s, updated_at = %s WHERE id = %s",
+                    (lifecycle, _now(), op.id),
+                )
+                # suspended/archived operators cannot authenticate
+                active = 1 if lifecycle == "active" else 0
+                cur.execute(
+                    "UPDATE operators SET active = %s WHERE id = %s",
+                    (active, op.id),
+                )
+                cur.execute(
+                    "SELECT token_hash FROM tokens "
+                    "WHERE operator_id = %s AND revoked_at IS NULL",
+                    (op.id,),
+                )
+                rows = cur.fetchall()
+                cur.execute(
+                    "UPDATE tokens SET revoked_at = %s "
+                    "WHERE operator_id = %s AND revoked_at IS NULL",
+                    (_now(), op.id),
+                )
+        for r in rows:
+            self._deny_token_hash(r["token_hash"])
+        return self.get_operator(op.id)
+
+    def set_operator_isolation(
+        self,
+        name_or_id: str,
+        *,
+        isolation_mode: str,
+        unix_user: str | None,
+        unix_uid: int | None,
+        unix_gid: int | None,
+        home_dir: str | None,
+        created_unix: bool,
+    ) -> Operator | None:
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        if isolation_mode not in ("off", "os_user", "os_user_sandbox"):
+            raise ValueError("invalid isolation_mode")
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET isolation_mode = %s, unix_user = %s, unix_uid = %s, "
+                    "unix_gid = %s, home_dir = %s, created_unix = %s, updated_at = %s "
+                    "WHERE id = %s",
+                    (
+                        isolation_mode,
+                        unix_user,
+                        unix_uid,
+                        unix_gid,
+                        home_dir,
+                        1 if created_unix else 0,
+                        _now(),
+                        op.id,
+                    ),
+                )
+        return self.get_operator(op.id)
+
     @staticmethod
     def _row_operator(row: dict[str, Any]) -> Operator:
         return Operator(
@@ -449,6 +616,14 @@ class Store:
             personal_root=row["personal_root"],
             created_at=row["created_at"],
             active=bool(row["active"]),
+            isolation_mode=str(row.get("isolation_mode") or "off"),
+            unix_user=row.get("unix_user"),
+            unix_uid=row.get("unix_uid"),
+            unix_gid=row.get("unix_gid"),
+            home_dir=row.get("home_dir"),
+            credential_mode=str(row.get("credential_mode") or "inherit"),
+            lifecycle=str(row.get("lifecycle") or "active"),
+            created_unix=bool(row.get("created_unix")),
         )
 
     def ensure_personal_root(self, op: Operator) -> Path:
@@ -559,7 +734,9 @@ class Store:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT t.id AS token_id, t.revoked_at, o.id, o.name, o.display_name, "
-                    "o.personal_root, o.created_at, o.active "
+                    "o.personal_root, o.created_at, o.active, o.isolation_mode, "
+                    "o.unix_user, o.unix_uid, o.unix_gid, o.home_dir, o.credential_mode, "
+                    "o.lifecycle, o.created_unix "
                     "FROM tokens t JOIN operators o ON o.id = t.operator_id "
                     "WHERE t.token_hash = %s",
                     (h,),
@@ -570,7 +747,7 @@ class Store:
                 if row["revoked_at"]:
                     self._denied_hashes.add(h)
                     return None
-                if not row["active"]:
+                if not row["active"] or row["lifecycle"] != "active":
                     return None
                 cur.execute(
                     "UPDATE tokens SET last_used_at = %s WHERE id = %s",
@@ -583,6 +760,14 @@ class Store:
             personal_root=row["personal_root"],
             created_at=row["created_at"],
             active=bool(row["active"]),
+            isolation_mode=str(row.get("isolation_mode") or "off"),
+            unix_user=row.get("unix_user"),
+            unix_uid=row.get("unix_uid"),
+            unix_gid=row.get("unix_gid"),
+            home_dir=row.get("home_dir"),
+            credential_mode=str(row.get("credential_mode") or "inherit"),
+            lifecycle=str(row.get("lifecycle") or "active"),
+            created_unix=bool(row.get("created_unix")),
         )
         return AuthContext(kind="operator", operator=op, token_id=row["token_id"])
 

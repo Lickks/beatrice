@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Unit tests for OS isolation helpers (env allowlist, identity, fail-closed)."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+_SERVER = Path(__file__).resolve().parent
+if str(_SERVER) not in sys.path:
+    sys.path.insert(0, str(_SERVER))
+
+from awb_server.config import Settings  # noqa: E402
+from awb_server.isolation import (  # noqa: E402
+    build_child_env,
+    doctor_operator,
+    is_posix,
+    operator_identity,
+    sanitize_unix_user,
+)
+from awb_server.store import Operator  # noqa: E402
+
+
+def make_settings(**kwargs) -> Settings:
+    defaults = dict(
+        data_dir=Path(tempfile.gettempdir()) / "awb-iso-test",
+        isolation_enabled=True,
+        isolation_default_mode="os_user",
+    )
+    defaults.update(kwargs)
+    return Settings(**defaults)
+
+
+def make_operator(**kwargs) -> Operator:
+    defaults = dict(
+        id="op_1",
+        name="alice",
+        display_name="Alice",
+        personal_root="/data/operators/alice",
+        created_at="2026-01-01T00:00:00+08:00",
+        active=True,
+        isolation_mode="os_user",
+        unix_user="awb_alice",
+        unix_uid=30001,
+        unix_gid=30001,
+        home_dir="/data/operators/alice/home",
+        credential_mode="inherit",
+        lifecycle="active",
+        created_unix=True,
+    )
+    defaults.update(kwargs)
+    return Operator(**defaults)
+
+
+def test_sanitize_unix_user() -> None:
+    assert sanitize_unix_user("alice") == "awb_alice"
+    assert sanitize_unix_user("Alice Bob!") == "awb_alice_bob"
+    assert sanitize_unix_user("a" * 40) == "awb_" + "a" * 24
+    assert sanitize_unix_user("...") == "awb_op"
+
+
+def test_build_child_env_drops_secrets() -> None:
+    settings = make_settings()
+    home = Path("/data/operators/alice/home")
+    source = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/root",
+        "USER": "root",
+        "ANTHROPIC_API_KEY": "sk-shared-gateway",
+        "ANTHROPIC_BASE_URL": "http://gateway:8080",
+        "AWB_MYSQL_PASSWORD": "super-secret-db-pass",
+        "AWB_MYSQL_USER": "awb",
+        "AWB_ADMIN_TOKEN": "admin-token-secret",
+        "AWB_CONFIG": "/etc/awb.toml",
+        "CC_MGR_SESSION_IDLE_MS": "1800000",
+        "CC_MGR_MAX_LIVE_SESSIONS": "8",
+        "OTHER_RANDOM": "leak",
+    }
+    out = build_child_env(
+        settings, unix_user="awb_alice", home_dir=home, source=source
+    )
+    # identity stamped
+    assert out["HOME"] == str(home)
+    assert out["USER"] == "awb_alice"
+    assert out["LOGNAME"] == "awb_alice"
+    # gateway credentials allowed
+    assert out["ANTHROPIC_API_KEY"] == "sk-shared-gateway"
+    # secrets must never pass through
+    assert "AWB_MYSQL_PASSWORD" not in out
+    assert "AWB_MYSQL_USER" not in out
+    assert "AWB_ADMIN_TOKEN" not in out
+    assert "AWB_CONFIG" not in out
+    assert "OTHER_RANDOM" not in out
+    # explicitly-whitelisted session policy vars pass through
+    assert out.get("CC_MGR_SESSION_IDLE_MS") == "1800000"
+    assert out.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
+
+
+def test_build_child_env_disables_anthropic_keepalive() -> None:
+    settings = make_settings(isolation_env_anthropic_prefix=False)
+    source = {"PATH": "/bin", "ANTHROPIC_API_KEY": "secret", "HOME": "/root"}
+    out = build_child_env(
+        settings, unix_user="awb_alice", home_dir=Path("/h"), source=source
+    )
+    assert "ANTHROPIC_API_KEY" not in out
+    assert out["HOME"] == str(Path("/h"))
+
+
+def test_operator_identity_off() -> None:
+    op = make_operator(isolation_mode="off")
+    settings = make_settings()
+    assert operator_identity(op, settings) is None
+
+
+def test_operator_identity_requires_provisioning() -> None:
+    op = make_operator(unix_user=None, unix_uid=None, unix_gid=None)
+    settings = make_settings()
+    if is_posix():
+        try:
+            operator_identity(op, settings)
+        except Exception as e:  # noqa: BLE001
+            assert getattr(e, "code", "") == "isolation_not_provisioned"
+        else:
+            raise AssertionError("expected isolation_not_provisioned")
+    else:
+        # fail-closed: os_user requested on non-POSIX host must raise, not fall
+        # back to a shared-uid identity.
+        try:
+            operator_identity(op, settings)
+        except Exception as e:  # noqa: BLE001
+            assert getattr(e, "code", "") == "isolation_not_posix"
+        else:
+            raise AssertionError("expected isolation_not_posix")
+
+
+def test_doctor_off_mode_ok() -> None:
+    op = make_operator(isolation_mode="off")
+    settings = make_settings()
+    res = doctor_operator(op, settings)
+    assert res["mode"] == "off"
+    assert res["ok"] is True
+
+
+def test_doctor_missing_identity_fails() -> None:
+    op = make_operator(unix_user=None, unix_uid=None, unix_gid=None)
+    settings = make_settings()
+    res = doctor_operator(op, settings)
+    if is_posix():
+        assert res["ok"] is False
+        names = [c["name"] for c in res["checks"]]
+        assert "identity" in names
+    else:
+        assert res["ok"] is False
+
+
+def main() -> int:
+    test_sanitize_unix_user()
+    test_build_child_env_drops_secrets()
+    test_build_child_env_disables_anthropic_keepalive()
+    test_operator_identity_off()
+    test_operator_identity_requires_provisioning()
+    test_doctor_off_mode_ok()
+    test_doctor_missing_identity_fails()
+    print("ISOLATION_OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
