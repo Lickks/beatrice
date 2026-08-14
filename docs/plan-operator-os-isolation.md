@@ -1,8 +1,9 @@
-# Operator 文件与会话完全隔离计划
+# Operator 文件与会话完全隔离
 
-> 状态：设计计划，未实施
+> 状态：**已实施**（Docker lab 验证通过；实施细节见下方“落地状态”）
 > 日期：2026-08-13
 > 当前事实：一个 Claude 个人订阅；每 Operator 一个 cc-mgr daemon；每人最多 8 个活跃会话。
+> 落地模型：Server 以 root 运行（容器内），AWB 自动创建 per-operator Linux 用户（useradd）、chown 目录树、以该 uid setuid spawn cc-mgr/claude；管理员无需手动建用户。
 
 ## 1. 目标与边界
 
@@ -405,3 +406,40 @@ https://<server>/admin/
 10. 每人最多 8 个活跃会话保持不变。
 11. Claude 子进程环境不含数据库、admin 或任何控制面凭证；共享数据源对 Claude 不可达。
 12. `awb_*` 用户无任何提权能力，Claude 无法通过 sudo/setuid 提升权限。
+
+---
+
+## 落地状态（2026-08-14）
+
+以下实现已完成并在 Docker lab 实测通过：
+
+| 能力 | 状态 |
+|---|---|
+| per-operator Linux uid（自动 useradd） | ✅ alice→awb_alice(30001)、bob→awb_bob(30002) |
+| 目录 0700 + 属主 chown（root 自动） | ✅ home/workspaces/state 属主=op uid |
+| spawn 降权（setuid） | ✅ cc-mgr daemon 以 awb_alice 运行 |
+| env 白名单（无 DB/admin 凭证） | ✅ printenv 负例通过 |
+| cc-mgr socket 走 per-op state 树 | ✅ `state/ccmgr/<op>.sock` 属主=op |
+| 跨租户 DAC（bob 读 alice 拒绝） | ✅ 内核 Permission denied |
+| API 层 operator_id 全链路 | ✅ session/turn/approval/resume |
+| fs 加固（symlink/特殊文件/zip-slip） | ✅ |
+| Web 管理端隔离 Tab | ✅ 绑定/Doctor/修权限/生命周期 |
+| awbctl ensure-os（upsert） | ✅ 持久化数据卷可升级 |
+| smoke 总集 | ✅ `smoke_awb_os_isolation.py` 接入 `smoke_mvp_all.sh` |
+
+关键文件：
+
+- `server/awb_server/isolation.py` — env 白名单 / identity / spawn / ensure_os_tree / doctor
+- `server/awb_server/ccmgr.py` — per-op spawn + per-op socket/log
+- `server/awb_server/runtime_claude.py` — claude 子进程同 uid 规则
+- `server/awb_server/admin_service.py` / `rpc.py` — 供给/Doctor/生命周期 RPC
+- `control/awbctl.py` — `--os-user` / `ensure-os` / `doctor`
+- `deploy/docker/entrypoint.sh` — root 自动供给 + 自动 useradd
+- `admin-ui/src/pages/OperatorDetailPage.tsx` — 隔离 Tab
+- `scripts/smoke_awb_os_isolation.py`、`deploy/docker/verify_isolation.sh`
+
+后续可选项（不在当前必达）：
+
+- `os_user_sandbox`（bwrap/systemd-run 硬沙箱）
+- per-operator 凭证（`operator_file` / `operator_env`）
+- Admin Web 全局概览页（当前为 per-operator 隔离 Tab）

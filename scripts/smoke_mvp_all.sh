@@ -34,4 +34,7 @@ python scripts/smoke_awb_hardening.py
 echo "==> admin api"
 python scripts/smoke_admin_api.py
 
+echo "==> os isolation (cross-tenant negatives)"
+python scripts/smoke_awb_os_isolation.py
+
 echo "SMOKE_MVP_ALL_OK"
