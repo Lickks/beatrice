@@ -50,7 +50,9 @@ export default function UsagePanel({ token, operator }: Props) {
   return (
     <div>
       <div className="row" style={{ marginBottom: "0.75rem" }}>
-        <span className="muted">归属：Operator <b>{operator}</b>（按连接包鉴权，不是电脑用户名）</span>
+        <span className="muted">
+          归属：Operator <b>{operator}</b>（按连接包鉴权，不是电脑用户名）
+        </span>
         <label>
           天数
           <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
@@ -87,7 +89,9 @@ export default function UsagePanel({ token, operator }: Props) {
         </div>
       </div>
 
-      <h3>按日趋势</h3>
+      <h3 style={{ fontSize: "14px", color: "var(--text-strong)", margin: "1.2rem 0 .6rem" }}>
+        按日趋势
+      </h3>
       <div className="usage-bars">
         {daily.map((d) => {
           const h = Math.round(((d.total_tokens || 0) / maxBar) * 100);
@@ -105,31 +109,42 @@ export default function UsagePanel({ token, operator }: Props) {
         </p>
       )}
 
-      <h3>最近 turns</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>时间</th>
-            <th>状态</th>
-            <th>模型</th>
-            <th>input</th>
-            <th>output</th>
-            <th>cost</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(data.recent_turns || []).map((r: any) => (
-            <tr key={r.id}>
-              <td>{r.created_at}</td>
-              <td>{r.status}</td>
-              <td>{r.model || "—"}</td>
-              <td>{r.input_tokens ?? "—"}</td>
-              <td>{r.output_tokens ?? "—"}</td>
-              <td>{r.total_cost_usd != null ? `$${Number(r.total_cost_usd).toFixed(4)}` : "—"}</td>
+      <h3 style={{ fontSize: "14px", color: "var(--text-strong)", margin: "1.2rem 0 .6rem" }}>
+        最近 turns
+      </h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>状态</th>
+              <th>模型</th>
+              <th>input</th>
+              <th>output</th>
+              <th>cost</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {(data.recent_turns || []).map((r: any) => (
+              <tr key={r.id}>
+                <td className="muted">{r.created_at}</td>
+                <td>{r.status}</td>
+                <td className="mono">{r.model || "—"}</td>
+                <td>{r.input_tokens ?? "—"}</td>
+                <td>{r.output_tokens ?? "—"}</td>
+                <td>{r.total_cost_usd != null ? `$${Number(r.total_cost_usd).toFixed(4)}` : "—"}</td>
+              </tr>
+            ))}
+            {!(data.recent_turns || []).length && (
+              <tr>
+                <td colSpan={6}>
+                  <div className="empty">暂无 turn 记录</div>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

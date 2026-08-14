@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import PackModal from "../components/PackModal";
+import { IconPlus, IconRefresh } from "../icons";
 
 export default function OperatorsPage() {
   const { token } = useAuth();
@@ -61,27 +62,37 @@ export default function OperatorsPage() {
 
   return (
     <div>
-      <h2>账号</h2>
-      <p className="muted">
-        建号即绑定连接包：创建后立即签发一次（只显示一次）。后续签发 / 轮换 / 领取码都在账号详情里处理，不单独拆「连接包」页。
-      </p>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">账号</h1>
+          <p className="page-desc">
+            建号即绑定连接包：创建后立即签发一次（只显示一次）。后续签发 / 轮换 / 领取码都在账号详情里处理，不单独拆「连接包」页。
+          </p>
+        </div>
+        <button className="secondary" onClick={() => load().catch((e) => setErr(e.message))}>
+          <IconRefresh />
+          刷新
+        </button>
+      </div>
+      {err && <p className="err">{err}</p>}
+
       <div className="panel">
         <h3>创建 Operator</h3>
         <form onSubmit={onCreate}>
           <div className="row">
             <label>
               名称
-              <input value={name} onChange={(e) => setName(e.target.value)} required />
+              <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="alice" />
             </label>
             <label>
               显示名
-              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
             </label>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
               <input type="checkbox" checked={defaultWs} onChange={(e) => setDefaultWs(e.target.checked)} />
               默认 workspace
             </label>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
               <input type="checkbox" checked={createOsUser} onChange={(e) => setCreateOsUser(e.target.checked)} />
               Linux 隔离用户
             </label>
@@ -102,52 +113,72 @@ export default function OperatorsPage() {
               预览：对方将连接 <code>{serverUrl.replace(/\/$/, "")}</code> · 创建后自动弹出连接包
             </p>
           )}
-          <div className="row" style={{ marginTop: ".75rem" }}>
-            <button type="submit">创建并签发连接包</button>
+          <div className="row" style={{ marginTop: ".85rem" }}>
+            <button type="submit">
+              <IconPlus />
+              创建并签发连接包
+            </button>
           </div>
         </form>
-        {err && <p className="err">{err}</p>}
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>名称</th>
-            <th>显示名</th>
-            <th>状态</th>
-            <th>隔离</th>
-            <th>Token</th>
-            <th>工作区</th>
-            <th>会话</th>
-            <th>创建时间</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((o) => (
-            <tr key={o.id}>
-              <td>
-                <Link to={`/operators/${encodeURIComponent(o.name)}`}>{o.name}</Link>
-              </td>
-              <td>{o.display_name}</td>
-              <td>{o.active ? "启用" : "停用"}</td>
-              <td>
-                {o.isolation_mode === "off" ? (
-                  <span className="muted">未隔离</span>
-                ) : (
-                  <span>
-                    {o.isolation_mode}
-                    {o.unix_user ? ` · ${o.unix_user}(${o.unix_uid ?? "?"})` : ""}
-                    {o.lifecycle !== "active" ? ` · ${o.lifecycle}` : ""}
-                  </span>
-                )}
-              </td>
-              <td>{o.tokens_active}</td>
-              <td>{o.workspaces}</td>
-              <td>{o.sessions}</td>
-              <td>{o.created_at}</td>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>显示名</th>
+              <th>状态</th>
+              <th>隔离</th>
+              <th>Token</th>
+              <th>工作区</th>
+              <th>会话</th>
+              <th>创建时间</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((o) => (
+              <tr key={o.id}>
+                <td>
+                  <Link className="link" to={`/operators/${encodeURIComponent(o.name)}`}>
+                    {o.name}
+                  </Link>
+                </td>
+                <td>{o.display_name}</td>
+                <td>
+                  {o.active ? (
+                    <span className="badge ok">启用</span>
+                  ) : (
+                    <span className="badge neutral">停用</span>
+                  )}
+                </td>
+                <td>
+                  {o.isolation_mode === "off" ? (
+                    <span className="faint">未隔离</span>
+                  ) : (
+                    <span className="muted">
+                      {o.isolation_mode}
+                      {o.unix_user ? ` · ${o.unix_user}(${o.unix_uid ?? "?"})` : ""}
+                      {o.lifecycle !== "active" ? ` · ${o.lifecycle}` : ""}
+                    </span>
+                  )}
+                </td>
+                <td className="mono">{o.tokens_active}</td>
+                <td>{o.workspaces}</td>
+                <td>{o.sessions}</td>
+                <td className="muted">{o.created_at}</td>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr>
+                <td colSpan={8}>
+                  <div className="empty">暂无 Operator，用上方表单创建第一个。</div>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
       {pack && <PackModal pack={pack} onClose={() => setPack(null)} />}
     </div>
   );

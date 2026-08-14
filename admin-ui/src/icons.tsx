@@ -1,0 +1,135 @@
+// 零依赖内联 SVG 图标（stroke 当前颜色，随文本色切换亮/暗主题）。
+// 与客户端一致：图标用中性灰度语义，不引入品牌蓝等「着色」。
+import type { SVGProps } from "react";
+
+type P = SVGProps<SVGSVGElement>;
+
+const base = (props: P): P => ({
+  viewBox: "0 0 24 24",
+  width: 16,
+  height: 16,
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.8,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": true,
+  ...props,
+});
+
+export function IconUsers(props: P) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="9" cy="8" r="3.25" />
+      <path d="M3.5 19.5c.7-3 2.9-4.75 5.5-4.75s4.8 1.75 5.5 4.75" />
+      <path d="M15.5 5.2a3.25 3.25 0 0 1 0 5.9" />
+      <path d="M17.6 14.9c1.7.7 2.7 2.2 3.1 4.6" />
+    </svg>
+  );
+}
+
+export function IconSettings(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" />
+      <path d="M19.1 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.3 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2.6 1.5l.3 2.5h4l.3-2.5a7.6 7.6 0 0 0 2.6-1.5l2.4 1 2-3.4-2-1.6Z" />
+    </svg>
+  );
+}
+
+export function IconAudit(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 3 4.5 6v5.2c0 4.4 3.2 8.4 7.5 9.8 4.3-1.4 7.5-5.4 7.5-9.8V6L12 3Z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+export function IconLogout(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H9" />
+      <path d="m15.5 8 4 4-4 4" />
+      <path d="M19.5 12h-10" />
+    </svg>
+  );
+}
+
+export function IconPlus(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+export function IconRefresh(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <path d="M20 5v6h-6" />
+    </svg>
+  );
+}
+
+export function IconCopy(props: P) {
+  return (
+    <svg {...base(props)}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+export function IconDownload(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 4v11" />
+      <path d="m7 11 5 5 5-5" />
+      <path d="M4 20h16" />
+    </svg>
+  );
+}
+
+export function IconClose(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+export function IconBack(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M15 5l-7 7 7 7" />
+    </svg>
+  );
+}
+
+export function IconBrand(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4L12 2.8Z" />
+      <path d="M12 8v8" />
+      <path d="M9 11.5c1.5-1.2 4.5-1.2 6 0" />
+    </svg>
+  );
+}
+
+export function IconCheck(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+export function IconX(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}

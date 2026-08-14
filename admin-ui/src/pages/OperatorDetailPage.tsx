@@ -4,12 +4,18 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import PackModal from "../components/PackModal";
 import UsagePanel from "../components/UsagePanel";
+import { IconBack, IconCheck, IconRefresh, IconX } from "../icons";
 
-function claimStatus(c: any): string {
-  if (c.revoked_at) return "已作废";
-  if (c.redeemed_at) return "已领取";
-  if (!c.has_payload) return "已关闭";
-  return "待领取";
+function claimStatus(c: any): { text: string; cls: string } {
+  if (c.revoked_at) return { text: "已作废", cls: "neutral" };
+  if (c.redeemed_at) return { text: "已领取", cls: "ok" };
+  if (!c.has_payload) return { text: "已关闭", cls: "neutral" };
+  return { text: "待领取", cls: "warn" };
+}
+
+function tokenStatus(t: any): { text: string; cls: string } {
+  if (t.revoked_at) return { text: "已吊销", cls: "danger" };
+  return { text: "有效", cls: "ok" };
 }
 
 export default function OperatorDetailPage() {
@@ -46,7 +52,15 @@ export default function OperatorDetailPage() {
     })();
   }, [token, name]);
 
-  if (!op) return <p className="muted">加载中… {err && <span className="err">{err}</span>}</p>;
+  if (!op) {
+    return (
+      <div>
+        <p className="muted">
+          加载中… {err && <span className="err">{err}</span>}
+        </p>
+      </div>
+    );
+  }
 
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
@@ -192,13 +206,31 @@ export default function OperatorDetailPage() {
 
   return (
     <div>
-      <p>
-        <Link to="/">← 账号列表</Link>
+      <p style={{ marginTop: 0 }}>
+        <Link className="link" to="/">
+          <IconBack />
+          <span style={{ marginLeft: ".3rem" }}>账号列表</span>
+        </Link>
       </p>
-      <h2>
-        {op.name} <span className="muted">({op.active ? "启用" : "停用"})</span>
-      </h2>
+      <div className="page-head" style={{ marginBottom: ".9rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: ".6rem", flexWrap: "wrap" }}>
+          <h1 className="page-title">{op.name}</h1>
+          {op.active ? (
+            <span className="badge ok">启用</span>
+          ) : (
+            <span className="badge neutral">停用</span>
+          )}
+          {op.lifecycle && op.lifecycle !== "active" && (
+            <span className="badge warn">{op.lifecycle}</span>
+          )}
+        </div>
+        <button className="secondary" onClick={() => load().catch((e) => setErr(e.message))}>
+          <IconRefresh />
+          刷新
+        </button>
+      </div>
       {err && <p className="err">{err}</p>}
+
       <div className="panel">
         <form className="row" onSubmit={saveName}>
           <label>
@@ -211,9 +243,11 @@ export default function OperatorDetailPage() {
           </button>
         </form>
         <p className="muted" style={{ marginTop: ".75rem" }}>
-          Personal Root: {op.personal_root}
+          Personal Root: <code>{op.personal_root}</code>
         </p>
-        <p className="muted">停用 = 该账号全部 token 立刻 401。连接包与 Token 绑定本账号，见下方「连接包」页签。</p>
+        <p className="muted">
+          停用 = 该账号全部 token 立刻 401。连接包与 Token 绑定本账号，见下方「连接包」页签。
+        </p>
       </div>
 
       <div className="tabs">
@@ -260,83 +294,97 @@ export default function OperatorDetailPage() {
             )}
           </div>
 
-          <h3>Token</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>标签</th>
-                <th>创建</th>
-                <th>最近使用</th>
-                <th>状态</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {(op.tokens || []).map((t: any) => (
-                <tr key={t.id}>
-                  <td>{t.id}</td>
-                  <td>{t.label}</td>
-                  <td>{t.created_at}</td>
-                  <td>{t.last_used_at || "—"}</td>
-                  <td>{t.revoked_at ? "已吊销" : "有效"}</td>
-                  <td>
-                    {!t.revoked_at && (
-                      <button className="danger" onClick={() => revoke(t.id)}>
-                        吊销
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!(op.tokens || []).length && (
+          <h3 style={{ margin: "1.1rem 0 .5rem", fontSize: "14px", color: "var(--text-strong)" }}>Token</h3>
+          <div className="table-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={6} className="muted">
-                    暂无 token
-                  </td>
+                  <th>ID</th>
+                  <th>标签</th>
+                  <th>创建</th>
+                  <th>最近使用</th>
+                  <th>状态</th>
+                  <th />
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(op.tokens || []).map((t: any) => {
+                  const st = tokenStatus(t);
+                  return (
+                    <tr key={t.id}>
+                      <td className="mono">{t.id}</td>
+                      <td>{t.label}</td>
+                      <td className="muted">{t.created_at}</td>
+                      <td className="muted">{t.last_used_at || "—"}</td>
+                      <td>
+                        <span className={`badge ${st.cls}`}>{st.text}</span>
+                      </td>
+                      <td>
+                        {!t.revoked_at && (
+                          <button className="danger sm" onClick={() => revoke(t.id)}>
+                            吊销
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!(op.tokens || []).length && (
+                  <tr>
+                    <td colSpan={6}>
+                      <div className="empty">暂无 token</div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
-          <h3 style={{ marginTop: "1.25rem" }}>领取码</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>标签</th>
-                <th>状态</th>
-                <th>过期</th>
-                <th>创建</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {(op.claims || []).map((c: any) => (
-                <tr key={c.id}>
-                  <td>{c.id}</td>
-                  <td>{c.label}</td>
-                  <td>{claimStatus(c)}</td>
-                  <td>{c.expires_at}</td>
-                  <td>{c.created_at}</td>
-                  <td>
-                    {!c.redeemed_at && !c.revoked_at && c.has_payload && (
-                      <button className="danger" onClick={() => revokeClaim(c.id)}>
-                        作废
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!(op.claims || []).length && (
+          <h3 style={{ margin: "1.1rem 0 .5rem", fontSize: "14px", color: "var(--text-strong)" }}>领取码</h3>
+          <div className="table-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={6} className="muted">
-                    暂无领取码
-                  </td>
+                  <th>ID</th>
+                  <th>标签</th>
+                  <th>状态</th>
+                  <th>过期</th>
+                  <th>创建</th>
+                  <th />
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(op.claims || []).map((c: any) => {
+                  const st = claimStatus(c);
+                  return (
+                    <tr key={c.id}>
+                      <td className="mono">{c.id}</td>
+                      <td>{c.label}</td>
+                      <td>
+                        <span className={`badge ${st.cls}`}>{st.text}</span>
+                      </td>
+                      <td className="muted">{c.expires_at}</td>
+                      <td className="muted">{c.created_at}</td>
+                      <td>
+                        {!c.redeemed_at && !c.revoked_at && c.has_payload && (
+                          <button className="danger sm" onClick={() => revokeClaim(c.id)}>
+                            作废
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!(op.claims || []).length && (
+                  <tr>
+                    <td colSpan={6}>
+                      <div className="empty">暂无领取码</div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -351,20 +399,30 @@ export default function OperatorDetailPage() {
               {op.lifecycle ? ` · 状态 ${op.lifecycle}` : ""}
             </p>
             {op.doctor && (
-              <p className={op.doctor.ok ? "" : "err"}>
-                Doctor: {op.doctor.ok ? "全部通过 ✓" : "存在失败项 ✗"}
+              <div className="panel" style={{ margin: ".6rem 0 0", boxShadow: "none" }}>
+                {op.doctor.ok ? (
+                  <p className="ok" style={{ margin: 0 }}>
+                    <IconCheck />
+                    <span style={{ marginLeft: ".35rem" }}>Doctor：全部通过</span>
+                  </p>
+                ) : (
+                  <p className="err" style={{ margin: 0 }}>
+                    <IconX />
+                    <span style={{ marginLeft: ".35rem" }}>Doctor：存在失败项</span>
+                  </p>
+                )}
                 {!op.doctor.ok && (
-                  <ul style={{ marginTop: ".5rem" }}>
+                  <ul style={{ margin: ".6rem 0 0", paddingLeft: "1.2rem", fontSize: "13px" }}>
                     {(op.doctor.checks || []).map((c: any) => (
-                      <li key={c.name}>
+                      <li key={c.name} style={{ color: c.ok ? "var(--text)" : "var(--danger)", marginBottom: ".2rem" }}>
                         {c.name}: {c.ok ? "✓" : `✗ ${c.detail || ""}`}
                       </li>
                     ))}
                   </ul>
                 )}
-              </p>
+              </div>
             )}
-            <form className="row" onSubmit={bindIsolation}>
+            <form className="row" onSubmit={bindIsolation} style={{ marginTop: ".75rem" }}>
               <label>
                 Linux 用户名（如 awb_alice）
                 <input
@@ -385,7 +443,7 @@ export default function OperatorDetailPage() {
               <button type="button" onClick={runDoctor} disabled={isoBusy}>
                 运行 Doctor
               </button>
-              <button type="button" onClick={runProvision} disabled={isoBusy}>
+              <button type="button" className="secondary" onClick={runProvision} disabled={isoBusy}>
                 修复目录权限
               </button>
             </div>
@@ -417,61 +475,85 @@ export default function OperatorDetailPage() {
 
       {tab === "ws" && (
         <>
-          <form className="row" onSubmit={createWs} style={{ marginBottom: "1rem" }}>
+          <form className="row" onSubmit={createWs} style={{ margin: ".75rem 0 1rem" }}>
             <label>
               新工作区名
-              <input value={wsName} onChange={(e) => setWsName(e.target.value)} required />
+              <input value={wsName} onChange={(e) => setWsName(e.target.value)} required placeholder="default" />
             </label>
             <button type="submit">代建</button>
           </form>
-          <table>
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>路径</th>
-                <th>创建</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(op.workspaces || []).map((w: any) => (
-                <tr key={w.id}>
-                  <td>{w.name}</td>
-                  <td className="muted">{w.path}</td>
-                  <td>{w.created_at}</td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>路径</th>
+                  <th>创建</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(op.workspaces || []).map((w: any) => (
+                  <tr key={w.id}>
+                    <td>{w.name}</td>
+                    <td className="muted mono">{w.path}</td>
+                    <td className="muted">{w.created_at}</td>
+                  </tr>
+                ))}
+                {!(op.workspaces || []).length && (
+                  <tr>
+                    <td colSpan={3}>
+                      <div className="empty">暂无工作区</div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 
       {tab === "sess" && (
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>标题</th>
-              <th>Claude 会话</th>
-              <th>工作区</th>
-              <th>状态</th>
-              <th>更新</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(op.sessions || []).map((s: any) => (
-              <tr key={s.id}>
-                <td>{s.id}</td>
-                <td>{s.title}</td>
-                <td className="muted" style={{ fontFamily: "monospace", fontSize: 12 }}>
-                  {s.resume_id || "—"}
-                </td>
-                <td>{s.workspace_name}</td>
-                <td>{s.status}</td>
-                <td>{s.updated_at}</td>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>标题</th>
+                <th>Claude 会话</th>
+                <th>工作区</th>
+                <th>状态</th>
+                <th>更新</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(op.sessions || []).map((s: any) => (
+                <tr key={s.id}>
+                  <td className="mono">{s.id}</td>
+                  <td>{s.title}</td>
+                  <td className="muted mono">{s.resume_id || "—"}</td>
+                  <td>{s.workspace_name}</td>
+                  <td>
+                    {s.status === "running" ? (
+                      <span className="badge warn">运行中</span>
+                    ) : s.status === "completed" || s.status === "idle" ? (
+                      <span className="badge ok">{s.status}</span>
+                    ) : (
+                      <span className="badge neutral">{s.status}</span>
+                    )}
+                  </td>
+                  <td className="muted">{s.updated_at}</td>
+                </tr>
+              ))}
+              {!(op.sessions || []).length && (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="empty">暂无会话</div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {pack && <PackModal pack={pack} onClose={() => setPack(null)} />}

@@ -1,3 +1,5 @@
+import { IconClose, IconCopy, IconDownload } from "../icons";
+
 type Pack = {
   access_token?: string;
   client_profile?: Record<string, unknown>;
@@ -35,12 +37,27 @@ export default function PackModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>连接包（只显示一次）</h2>
-        <p className="muted">关闭后无法再查看明文 token，请立即复制或下载。</p>
-        <pre className="pack">{text}</pre>
-        <div className="row">
-          <button onClick={() => copy(text)}>复制 JSON</button>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "1rem" }}>
+          <div>
+            <h2>连接包（只显示一次）</h2>
+            <p className="muted" style={{ margin: ".25rem 0 0" }}>
+              关闭后无法再查看明文 token，请立即复制或下载。
+            </p>
+          </div>
+          <button className="icon-btn" onClick={onClose} title="关闭">
+            <IconClose />
+          </button>
+        </div>
+        <pre className="pack" style={{ marginTop: ".9rem" }}>
+          {text}
+        </pre>
+        <div className="row" style={{ marginTop: ".9rem" }}>
+          <button onClick={() => copy(text)}>
+            <IconCopy />
+            复制 JSON
+          </button>
           <button className="secondary" onClick={download}>
+            <IconDownload />
             下载 JSON
           </button>
           {pack.claim?.url && (

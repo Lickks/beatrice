@@ -147,12 +147,16 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <h2>设置</h2>
-      <p className="muted">
-        平台引擎认证：开发期用 lab 网关；上线切 <strong>claude_subscription</strong>。
-        订阅登录在 <strong>AWB Server 主机</strong>（与 Claude SDK / cc-mgr 同机）完成；
-        Server 会自动读取该机 <code>~/.claude/.credentials.json</code>，一般不用手贴 token。
-      </p>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">设置</h1>
+          <p className="page-desc">
+            平台引擎认证：开发期用 lab 网关；上线切 <strong>claude_subscription</strong>。
+            订阅登录在 <strong>AWB Server 主机</strong>（与 Claude SDK / cc-mgr 同机）完成；
+            Server 会自动读取该机 <code>~/.claude/.credentials.json</code>，一般不用手贴 token。
+          </p>
+        </div>
+      </div>
 
       {err && <p className="err">{err}</p>}
       {ok && <p className="ok">{ok}</p>}
@@ -162,32 +166,32 @@ export default function SettingsPage() {
         {!state ? (
           <p className="muted">加载中…</p>
         ) : (
-          <div className="row" style={{ gap: "1.5rem" }}>
+          <div className="row" style={{ gap: "2rem" }}>
             <div>
               <div className="muted">模式</div>
-              <div>
-                <strong>{state.mode}</strong>{" "}
+              <div style={{ display: "flex", alignItems: "center", gap: ".5rem", marginTop: ".2rem" }}>
+                <strong>{state.mode}</strong>
                 {state.ready ? (
-                  <span className="ok">ready</span>
+                  <span className="badge ok">ready</span>
                 ) : (
-                  <span className="err">{state.status}</span>
+                  <span className="badge danger">{state.status || "error"}</span>
                 )}
               </div>
             </div>
             <div>
               <div className="muted">默认模型</div>
-              <div>{state.default_model || "—"}</div>
+              <div style={{ marginTop: ".2rem" }}>{state.default_model || "—"}</div>
             </div>
             <div>
               <div className="muted">模型目录</div>
-              <div>
+              <div style={{ marginTop: ".2rem" }}>
                 {state.catalog?.source || "—"} · {state.catalog?.model_count ?? 0} 个
               </div>
             </div>
             {state.gateway_base && (
               <div>
                 <div className="muted">网关</div>
-                <div>{state.gateway_base}</div>
+                <div style={{ marginTop: ".2rem" }}>{state.gateway_base}</div>
               </div>
             )}
             {state.error && <div className="err">{state.error}</div>}
@@ -235,8 +239,8 @@ export default function SettingsPage() {
           不需要从本机 Cindy 复制 token。
         </p>
         {sub?.configured ? (
-          <div className="row" style={{ marginBottom: ".75rem" }}>
-            <span className="ok">已配置</span>
+          <div className="row" style={{ marginBottom: ".85rem", gap: "1rem" }}>
+            <span className="badge ok">已配置</span>
             <span className="muted">source={sub.source || "—"}</span>
             <span className="muted">fp={sub.token_fingerprint}</span>
             <span className="muted">refresh={sub.has_refresh ? "有" : "无"}</span>
@@ -246,7 +250,7 @@ export default function SettingsPage() {
             )}
           </div>
         ) : (
-          <p className="muted">
+          <p className="muted" style={{ marginBottom: ".85rem" }}>
             未配置 · 主机登录{sub?.host_login_available ? "已检测到" : "未检测到"}
           </p>
         )}

@@ -6,23 +6,42 @@ import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import AuditPage from "./pages/AuditPage";
 import SettingsPage from "./pages/SettingsPage";
+import { IconAudit, IconBrand, IconLogout, IconSettings, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
   return (
     <div className="layout">
       <aside className="side">
-        <h1>AWB Admin</h1>
+        <div className="brand">
+          <span className="brand-mark">
+            <IconBrand />
+          </span>
+          <span>
+            <div className="brand-title">AWB 管理端</div>
+            <div className="brand-sub">Agent Workbench</div>
+          </span>
+        </div>
+        <div className="nav-label">管理</div>
         <nav>
           <NavLink to="/" end>
+            <IconUsers />
             账号
           </NavLink>
-          <NavLink to="/settings">设置</NavLink>
-          <NavLink to="/audit">审计</NavLink>
+          <NavLink to="/settings">
+            <IconSettings />
+            设置
+          </NavLink>
+          <NavLink to="/audit">
+            <IconAudit />
+            审计
+          </NavLink>
         </nav>
-        <div style={{ marginTop: "2rem" }}>
-          <button className="secondary" onClick={logout}>
-            退出
+        <div className="side-foot">
+          <div className="who">已登录 · Admin</div>
+          <button className="logout-btn" onClick={logout}>
+            <IconLogout />
+            退出登录
           </button>
         </div>
       </aside>
