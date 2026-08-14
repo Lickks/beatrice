@@ -772,7 +772,7 @@ class RpcRouter:
                 "ccmgr_disabled",
             )
         try:
-            sock = self.ccmgr.ensure_daemon(ctx.operator.id)
+            sock = self.ccmgr.ensure_daemon(ctx.operator)
         except CcMgrError as e:
             raise RpcError(str(e), e.code, 500) from e
         return {

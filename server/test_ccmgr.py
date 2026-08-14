@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.ccmgr import CcMgrHost  # noqa: E402
 from awb_server.config import Settings  # noqa: E402
+from awb_server.store import Operator  # noqa: E402
 
 
 def make_host(data_dir: Path, *, bundle: Path | None = None, enabled: bool = True) -> CcMgrHost:
@@ -23,6 +25,27 @@ def make_host(data_dir: Path, *, bundle: Path | None = None, enabled: bool = Tru
         cc_mgr_enabled=enabled,
     )
     return CcMgrHost(settings)
+
+
+def make_operator(**kwargs) -> Operator:
+    defaults = dict(
+        id="op_1",
+        name="alice",
+        display_name="Alice",
+        personal_root="/data/operators/alice",
+        created_at="2026-01-01T00:00:00+08:00",
+        active=True,
+        isolation_mode="os_user",
+        unix_user="awb_alice",
+        unix_uid=30001,
+        unix_gid=30001,
+        home_dir="/data/operators/alice/home",
+        credential_mode="inherit",
+        lifecycle="active",
+        created_unix=True,
+    )
+    defaults.update(kwargs)
+    return Operator(**defaults)
 
 
 def test_disabled_when_no_bundle() -> None:
@@ -74,12 +97,55 @@ def test_ensure_daemon_raises_when_disabled() -> None:
             raise AssertionError("expected ccmgr_disabled")
 
 
+def test_daemon_env_drops_server_secrets() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root, bundle=root / "cc-mgr.mjs")
+        saved = os.environ.get("AWB_MYSQL_PASSWORD")
+        os.environ["AWB_MYSQL_PASSWORD"] = "super-secret-db-pass"
+        os.environ["AWB_ADMIN_TOKEN"] = "admin-token-secret"
+        os.environ["AWB_CC_MGR_SESSION_IDLE_MS"] = "12345"
+        try:
+            op = make_operator()
+            env = host._build_daemon_env(op, op.id)
+            assert "AWB_MYSQL_PASSWORD" not in env
+            assert "AWB_ADMIN_TOKEN" not in env
+            assert "AWB_MYSQL_USER" not in env
+            # operator identity stamped
+            assert env["USER"] == "awb_alice"
+            # explicit AWB_* session policy is remapped to CC_MGR_* and allowed
+            assert env["CC_MGR_SESSION_IDLE_MS"] == "12345"
+            # defaults still applied when not set
+            assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "8"
+            assert env["CC_MGR_IDLE_REAP_INTERVAL_MS"] == "60000"
+        finally:
+            if saved is None:
+                os.environ.pop("AWB_MYSQL_PASSWORD", None)
+                os.environ.pop("AWB_ADMIN_TOKEN", None)
+                os.environ.pop("AWB_CC_MGR_SESSION_IDLE_MS", None)
+            else:
+                os.environ["AWB_MYSQL_PASSWORD"] = saved
+                os.environ.pop("AWB_ADMIN_TOKEN", None)
+                os.environ.pop("AWB_CC_MGR_SESSION_IDLE_MS", None)
+
+
+def test_daemon_env_off_mode_uses_shared_prefix() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root, bundle=root / "cc-mgr.mjs")
+        env = host._build_daemon_env(None, "alice")
+        assert env["USER"].startswith("awb_")
+        assert env.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
+
+
 def main() -> int:
     test_disabled_when_no_bundle()
     test_disabled_when_explicitly_off()
     test_enabled_when_bundle_present_and_unix_sockets()
     test_socket_and_log_paths_scoped_by_operator()
     test_ensure_daemon_raises_when_disabled()
+    test_daemon_env_drops_server_secrets()
+    test_daemon_env_off_mode_uses_shared_prefix()
     print("CCMGR_OK")
     return 0
 

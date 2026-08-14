@@ -584,7 +584,7 @@ document.getElementById('btn').onclick = async () => {{
             await websocket.close(code=4403)
             return
         try:
-            await ccmgr.bridge_websocket(websocket, ctx.operator.id)
+            await ccmgr.bridge_websocket(websocket, ctx.operator)
         except CcMgrError as e:
             try:
                 await websocket.send_json({"error": e.args[0] if e.args else str(e), "code": e.code})

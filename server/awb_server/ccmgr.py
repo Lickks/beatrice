@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .config import Settings
+from .isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
+from .store import Operator
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -101,12 +103,55 @@ class CcMgrHost:
             return False
         return self.socket_path(operator_id).exists()
 
-    def ensure_daemon(self, operator_id: str) -> Path:
-        """Idempotently start the operator's cc-mgr daemon; return socket path."""
+    def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
+        """Allowlisted env for a cc-mgr daemon (never the full server env).
+
+        Only allowlisted keys + ANTHROPIC_* gateway creds + CC_MGR_* session
+        policy pass through; AWB_MYSQL_*/AWB_ADMIN_TOKEN/control-plane config
+        are dropped so Claude-side `printenv` cannot exfiltrate them.
+        """
+        extra: dict[str, str] = {}
+        for var in (
+            "CC_MGR_SESSION_IDLE_MS",
+            "CC_MGR_MAX_LIVE_SESSIONS",
+            "CC_MGR_IDLE_REAP_INTERVAL_MS",
+        ):
+            server_var = f"AWB_{var}"
+            if os.environ.get(server_var):
+                extra[var] = os.environ[server_var]
+        child_env = build_child_env(
+            self._settings,
+            unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
+            home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
+            extra=extra,
+        )
+        # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
+        # match the daemon's own defaults when unset: 30min idle, max 8 live.
+        if "CC_MGR_SESSION_IDLE_MS" not in child_env:
+            child_env["CC_MGR_SESSION_IDLE_MS"] = "1800000"
+        if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
+            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = "8"
+        if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
+            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = "60000"
+        return child_env
+
+    def ensure_daemon(self, operator: Operator | str) -> Path:
+        """Idempotently start the operator's cc-mgr daemon; return socket path.
+
+        Accepts either an ``Operator`` (product path: per-uid identity + env
+        allowlist) or a bare operator id string (status/legacy path, runs as the
+        server user with allowlisted env).
+        """
+        if isinstance(operator, str):
+            op_id = operator
+            op = None
+        else:
+            op_id = operator.id
+            op = operator
         if not self.enabled:
             raise CcMgrError("cc-mgr hosting disabled", "ccmgr_disabled")
-        sock = self.socket_path(operator_id)
-        if self._daemon_running(operator_id):
+        sock = self.socket_path(op_id)
+        if self._daemon_running(op_id):
             return sock
 
         self._settings.cc_mgr_dir.mkdir(parents=True, exist_ok=True)
@@ -126,45 +171,52 @@ class CcMgrHost:
             "--socket",
             str(sock),
             "--log-file",
-            str(self.log_path(operator_id)),
+            str(self.log_path(op_id)),
             # AWB-hosted mode: the daemon inherits ANTHROPIC_* from the Server
             # container env (authoritative gateway config). The desktop never
             # holds the gateway key, so cc-mgr must NOT strip inherited env
             # (SSH path keeps the default strip behavior).
             "--no-strip-env",
         ]
-        log_file = self.log_path(operator_id)
+        log_file = self.log_path(op_id)
         log_handle = log_file.open("a", encoding="utf-8")
-        log.info("spawning cc-mgr daemon", {"operator": operator_id, "socket": str(sock)})
-        # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
-        # match the daemon's own defaults when unset: 30min idle, max 8 live.
-        child_env = os.environ.copy()
-        if "CC_MGR_SESSION_IDLE_MS" not in child_env:
-            child_env["CC_MGR_SESSION_IDLE_MS"] = os.environ.get(
-                "AWB_CC_MGR_SESSION_IDLE_MS", str(30 * 60 * 1000)
-            )
-        if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
-            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = os.environ.get(
-                "AWB_CC_MGR_MAX_LIVE_SESSIONS", "8"
-            )
-        if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
-            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = os.environ.get(
-                "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS", str(60 * 1000)
-            )
+        log.info("spawning cc-mgr daemon", {"operator": op_id, "socket": str(sock)})
+
+        # Per-operator HOME + allowlisted env. Never inherit the server env
+        # wholesale: AWB_MYSQL_*/AWB_ADMIN_TOKEN and control-plane config must
+        # not leak into the cc-mgr/Claude process (prompt-proxy exfiltration).
+        if op is not None and op.isolation_mode != "off":
+            ensure_os_tree(op, self._settings)
+        child_env = self._build_daemon_env(op, op_id)
+
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                env=child_env,
-            )
+            if op is not None and op.isolation_mode != "off":
+                proc = spawn_as_operator(
+                    self._settings,
+                    op,
+                    cmd,
+                    cwd=Path(op.personal_root),
+                    env=child_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                )
+            else:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    env=child_env,
+                )
         except Exception as e:
             log_handle.close()
+            if isinstance(e, CcMgrError):
+                raise
             raise CcMgrError(f"failed to spawn cc-mgr daemon: {e}", "ccmgr_spawn_failed") from e
 
         with self._lock:
-            self._procs[operator_id] = proc
+            self._procs[op_id] = proc
 
         deadline = time.time() + _DAEMON_READY_TIMEOUT_SEC
         while time.time() < deadline:
@@ -247,14 +299,14 @@ class CcMgrHost:
     # WebSocket bridge
     # ------------------------------------------------------------------ #
 
-    async def bridge_websocket(self, websocket: WebSocket, operator_id: str) -> None:
+    async def bridge_websocket(self, websocket: WebSocket, operator: Operator) -> None:
         """Pipe bytes between a client WebSocket and the operator's cc-mgr socket.
 
         The daemon speaks NDJSON RPC; this bridge is transport-only (no framing
         knowledge), so `RpcClient` on the desktop talks to the daemon exactly as
         it does over the SSH `nc -U` bridge.
         """
-        sock = self.ensure_daemon(operator_id)
+        sock = self.ensure_daemon(operator)
         await websocket.accept()
 
         # asyncio unix-socket reader/writer.
