@@ -14,3 +14,23 @@ mysql_user = "awb"
 mysql_password = "awbpass"
 mysql_database = "awb"
 # mysql_dsn = "mysql+pymysql://awb:awbpass@127.0.0.1:3306/awb"
+
+# OS isolation: per-operator Linux users (uid/HOME/config isolation).
+#   isolation_enabled      master switch (Windows dev keeps false)
+#   isolation_default_mode off | os_user | os_user_sandbox
+#   isolation_user_prefix  e.g. "awb_"
+#   isolation_spawn_backend auto | setuid | runuser | sudo | none
+#   isolation_sandbox_backend auto | none | bwrap | systemd-run
+#   credential_default_mode inherit | operator_file | operator_env
+#
+# Linux users are created by the ADMIN (never by AWB):
+#   sudo useradd -m -s /usr/sbin/nologin -u 30001 awb_alice
+# then bound to an operator in the Web admin or via `awbctl operator create --os-user`.
+# The server process spawns claude/cc-mgr as those users via runuser/sudo, so it
+# must have sudoers rules (see deploy/docker/Dockerfile / runbook-server).
+isolation_enabled = true
+isolation_default_mode = "os_user"
+isolation_user_prefix = "awb_"
+isolation_spawn_backend = "auto"
+isolation_sandbox_backend = "auto"
+credential_default_mode = "inherit"

@@ -17,11 +17,16 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-         bash ca-certificates curl git procps gosu \
+         bash ca-certificates curl git procps gosu sudo \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data /opt/awb \
     && useradd -m -u 1000 -s /bin/bash awb \
-    && chown -R awb:awb /data /opt/awb
+    && chown -R awb:awb /data /opt/awb \
+    # The unprivileged `awb` server spawns claude/cc-mgr as per-operator users
+    # via sudo (admin creates awb_* users). Grant sudoers rules for that only.
+    && echo 'awb ALL=(ALL) NOPASSWD: /usr/sbin/runuser, /usr/bin/sudo, /bin/su' > /etc/sudoers.d/awb-server \
+    && echo 'awb ALL=(awb_*) NOPASSWD: ALL' >> /etc/sudoers.d/awb-server \
+    && chmod 0440 /etc/sudoers.d/awb-server
 
 # Node 22 LTS — use NodeSource if reachable; else Debian nodejs (may be older)
 RUN set -eux; \

@@ -13,6 +13,10 @@ export AWB_CC_MGR_BUNDLE="${AWB_CC_MGR_BUNDLE:-/opt/awb/cc-mgr/cc-mgr.mjs}"
 export AWB_CC_MGR_ENABLED="${AWB_CC_MGR_ENABLED:-true}"
 export PYTHONPATH="/opt/awb/server:${PYTHONPATH:-}"
 export CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT="${CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT:-1}"
+# OS isolation: per-operator Linux users (default ON in the Docker Linux lab).
+export AWB_ISOLATION_ENABLED="${AWB_ISOLATION_ENABLED:-true}"
+export AWB_ISOLATION_MODE="${AWB_ISOLATION_MODE:-os_user}"
+export AWB_ISOLATION_USER_PREFIX="${AWB_ISOLATION_USER_PREFIX:-awb_}"
 
 # MySQL (compose service name `mysql` by default)
 export AWB_MYSQL_HOST="${AWB_MYSQL_HOST:-mysql}"
@@ -33,7 +37,9 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL="${ANTHROPIC_DEFAULT_OPUS_MODEL:-$ANTHROPIC_
 export ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-$ANTHROPIC_API_KEY}"
 
 mkdir -p "$AWB_DATA_DIR"
-chown -R awb:awb "$AWB_DATA_DIR" || true
+# NOTE: we intentionally do NOT `chown -R awb:awb` here. With OS isolation each
+# operator's tree is owned by its own uid (provisioned below / by awbctl). Only
+# the data dir root + SQLite/audit files stay with the supervisor user.
 
 if [[ -z "${ANTHROPIC_API_KEY}" || -z "${ANTHROPIC_BASE_URL}" ]]; then
   echo "[entrypoint] ERROR: ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY are required for real Claude Code"
@@ -42,6 +48,7 @@ if [[ -z "${ANTHROPIC_API_KEY}" || -z "${ANTHROPIC_BASE_URL}" ]]; then
 fi
 echo "[entrypoint] Claude gateway: $ANTHROPIC_BASE_URL model=$ANTHROPIC_MODEL key_len=${#ANTHROPIC_API_KEY}"
 echo "[entrypoint] MySQL ${AWB_MYSQL_USER}@${AWB_MYSQL_HOST}:${AWB_MYSQL_PORT}/${AWB_MYSQL_DATABASE}"
+echo "[entrypoint] OS isolation: enabled=${AWB_ISOLATION_ENABLED} mode=${AWB_ISOLATION_MODE}"
 
 run_as_awb() {
   if command -v gosu >/dev/null 2>&1; then
@@ -50,6 +57,16 @@ run_as_awb() {
     su -s /bin/bash awb -c "$*"
   fi
 }
+
+# Per-operator Linux users are created by the ADMIN on the host, not by this
+# script (AWB never runs useradd for you). To enable uid isolation:
+#   sudo useradd -m -s /usr/sbin/nologin -u 30001 awb_alice
+#   sudo useradd -m -s /usr/sbin/nologin -u 30002 awb_bob
+# Then bind them to AWB operators in the Web admin (or via awbctl --os-user).
+# The server also needs sudoers rules to spawn claude/cc-mgr as those users:
+#   echo 'awb ALL=(awb_alice,awb_bob) NOPASSWD: ALL' > /etc/sudoers.d/awb
+echo "[entrypoint] OS isolation: enabled=${AWB_ISOLATION_ENABLED} mode=${AWB_ISOLATION_MODE}"
+echo "[entrypoint] create unix users manually, e.g. 'sudo useradd -m -u 30001 awb_alice'"
 
 # Wait for MySQL
 for i in $(seq 1 60); do
@@ -69,7 +86,9 @@ PY
   sleep 2
 done
 
-# Seed lab operators once (marker file under data dir)
+# Seed lab operators once (marker file under data dir). Operators are created
+# without --os-user; the admin binds unix users in Web admin / awbctl later so
+# the lab keeps working even before any Linux user exists.
 SEED_MARK="$AWB_DATA_DIR/.seeded_operators"
 if [[ ! -f "$SEED_MARK" ]]; then
   run_as_awb python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" operator create alice --display-name Alice || true
@@ -89,7 +108,9 @@ if ! command -v "${AWB_CLAUDE_BIN}" >/dev/null 2>&1; then
 fi
 run_as_awb "${AWB_CLAUDE_BIN}" --version || true
 
-# Drop privileges for the long-running server + child claude/cc-mgr
+# Run the server as the unprivileged `awb` user. OS isolation spawns claude/
+# cc-mgr children via runuser/sudo as the operator uid (sudoers rules above);
+# the server itself never runs as root.
 exec gosu awb python -m awb_server \
   --host 0.0.0.0 \
   --port "${AWB_PORT:-8788}" \

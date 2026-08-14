@@ -15,6 +15,11 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 from awb_server.config import load_settings  # noqa: E402
+from awb_server.isolation import (  # noqa: E402
+    doctor_operator,
+    ensure_os_tree,
+    sanitize_unix_user,
+)
 from awb_server.store import Store  # noqa: E402
 
 
@@ -28,10 +33,66 @@ def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
     return Store(settings.mysql_config(), settings.operators_root), settings
 
 
-def cmd_operator_create(args: argparse.Namespace) -> int:
-    store, _ = _store_from_args(args)
+def _resolve_unix_user(
+    unix_user: str | None, name: str, prefix: str
+) -> tuple[str | None, int | None, int | None]:
+    """Resolve a manually-created Linux user for an operator.
+
+    The admin creates the Linux user themselves (``useradd -m ...``); AWB only
+    binds to it and reads its uid/gid. Returns (unix_user, uid, gid) or
+    (None, None, None) when the user does not exist / non-POSIX.
+    """
+    import os
+
+    if os.name != "posix":
+        return None, None, None
+    import pwd  # noqa: PLC0415
+
+    user = unix_user or sanitize_unix_user(name, prefix)
     try:
-        op = store.create_operator(args.name, args.display_name)
+        entry = pwd.getpwnam(user)
+    except KeyError:
+        return user, None, None  # admin must create it first
+    return user, entry.pw_uid, entry.pw_gid
+
+
+def cmd_operator_create(args: argparse.Namespace) -> int:
+    store, settings = _store_from_args(args)
+    isolation_mode = getattr(args, "isolation_mode", None) or "off"
+    bind_unix = bool(getattr(args, "os_user", False))
+    unix_user = getattr(args, "unix_user", None)
+    unix_uid = getattr(args, "unix_uid", None)
+    unix_gid = getattr(args, "unix_gid", None)
+    home_dir = getattr(args, "home_dir", None)
+    if bind_unix:
+        isolation_mode = isolation_mode or settings.isolation_default_mode or "os_user"
+        if isolation_mode != "off":
+            if unix_uid is None or unix_gid is None:
+                user, uid, gid = _resolve_unix_user(unix_user, args.name, settings.isolation_user_prefix)
+                if not unix_user:
+                    unix_user = user
+                if uid is None:
+                    print(
+                        f"error: unix user {user!r} does not exist; create it first "
+                        "(sudo useradd -m -u <uid> <user>) then re-run or bind in Web admin",
+                        file=sys.stderr,
+                    )
+                    return 1
+                unix_uid, unix_gid = uid, gid
+            if not home_dir:
+                root = (settings.operators_root / args.name).resolve()
+                home_dir = str(root / "home")
+    try:
+        op = store.create_operator(
+            args.name,
+            args.display_name,
+            isolation_mode=isolation_mode,
+            unix_user=unix_user,
+            unix_uid=unix_uid,
+            unix_gid=unix_gid,
+            home_dir=home_dir,
+            created_unix=bool(bind_unix),
+        )
         if getattr(args, "default_workspace", True):
             try:
                 store.create_workspace(op, "default")
@@ -40,6 +101,11 @@ def cmd_operator_create(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if isolation_mode != "off" and unix_user and unix_uid is not None:
+        try:
+            ensure_os_tree(op, settings)
+        except Exception as e:  # noqa: BLE001
+            print(f"warning: os tree provisioning failed: {e}", file=sys.stderr)
     print(
         json.dumps(
             {
@@ -48,12 +114,54 @@ def cmd_operator_create(args: argparse.Namespace) -> int:
                 "display_name": op.display_name,
                 "personal_root": op.personal_root,
                 "created_at": op.created_at,
+                "isolation_mode": op.isolation_mode,
+                "unix_user": op.unix_user,
+                "unix_uid": op.unix_uid,
+                "unix_gid": op.unix_gid,
+                "home_dir": op.home_dir,
+                "lifecycle": op.lifecycle,
             },
             indent=2,
             ensure_ascii=False,
         )
     )
     return 0
+
+
+def cmd_operator_provision_os(args: argparse.Namespace) -> int:
+    store, settings = _store_from_args(args)
+    op = store.get_operator_by_name(args.name)
+    if not op:
+        print(f"error: unknown operator {args.name}", file=sys.stderr)
+        return 1
+    if op.isolation_mode == "off":
+        print(f"error: operator {args.name} is not os-user isolated", file=sys.stderr)
+        return 1
+    try:
+        ensure_os_tree(op, settings)
+        doc = doctor_operator(op, settings)
+    except Exception as e:  # noqa: BLE001
+        print(f"error: provision failed: {e}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(
+            {"name": op.name, "isolation_mode": op.isolation_mode, "doctor": doc},
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0 if doc.get("ok") else 1
+
+
+def cmd_operator_doctor(args: argparse.Namespace) -> int:
+    store, settings = _store_from_args(args)
+    op = store.get_operator_by_name(args.name)
+    if not op:
+        print(f"error: unknown operator {args.name}", file=sys.stderr)
+        return 1
+    doc = doctor_operator(op, settings)
+    print(json.dumps(doc, indent=2, ensure_ascii=False))
+    return 0 if doc.get("ok") else 1
 
 
 def cmd_operator_list(args: argparse.Namespace) -> int:
@@ -227,6 +335,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="do not create default workspace",
     )
+    c.add_argument("--os-user", action="store_true", help="create a Linux user (uid isolation)")
+    c.add_argument("--isolation-mode", default=None, choices=("off", "os_user", "os_user_sandbox"))
+    c.add_argument("--unix-user", default=None, help="Linux username (default awb_<name>)")
+    c.add_argument("--unix-uid", type=int, default=None)
+    c.add_argument("--unix-gid", type=int, default=None)
+    c.add_argument("--home-dir", default=None)
     c.set_defaults(func=cmd_operator_create, default_workspace=True)
 
     c = op_sub.add_parser("list", help="list operators")
@@ -240,6 +354,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("name")
     c.add_argument("--active", type=int, choices=(0, 1), required=True)
     c.set_defaults(func=cmd_operator_set_active)
+
+    c = op_sub.add_parser("provision-os", help="create/fix the operator OS tree + doctor")
+    c.add_argument("name")
+    c.set_defaults(func=cmd_operator_provision_os)
+
+    c = op_sub.add_parser("doctor", help="run OS isolation checks for one operator")
+    c.add_argument("name")
+    c.set_defaults(func=cmd_operator_doctor)
 
     # token
     tok = sub.add_parser("token", help="manage access tokens")

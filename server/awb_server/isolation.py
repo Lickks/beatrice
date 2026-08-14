@@ -134,12 +134,16 @@ def _choose_spawn_backend(settings: Settings) -> str:
         return backend
     if not is_posix():
         return "none"
-    if hasattr(os, "setuid"):
-        return "setuid"
+    # runuser/sudo are the preferred backends for a non-root server process:
+    # the server should NOT run as root. setuid requires euid==0 and a server
+    # running as root is discouraged; only use it as a last resort when the
+    # server really is root (single-tenant hosts).
     if shutil.which("runuser"):
         return "runuser"
     if shutil.which("sudo"):
         return "sudo"
+    if hasattr(os, "setuid"):
+        return "setuid"
     return "none"
 
 
