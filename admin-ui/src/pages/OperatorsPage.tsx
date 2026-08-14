@@ -66,7 +66,7 @@ export default function OperatorsPage() {
         <div>
           <h1 className="page-title">账号</h1>
           <p className="page-desc">
-            建号即绑定连接包：创建后立即签发一次（只显示一次）。后续签发 / 轮换 / 领取码都在账号详情里处理，不单独拆「连接包」页。
+            建号即签发一个连接包（只显示一次）。需要换包时到账号详情「重新生成连接包」。
           </p>
         </div>
         <button className="secondary" onClick={() => load().catch((e) => setErr(e.message))}>

@@ -131,9 +131,9 @@ class AdminService:
         if issue_connection_pack:
             pack = self.issue_token_pack(
                 op.name,
-                label="initial",
+                label="connection-pack",
                 server_url=server_url,
-                with_claim=True,
+                with_claim=False,
             )
             out["connection_pack"] = pack
         return out
@@ -318,7 +318,7 @@ class AdminService:
         *,
         label: str = "",
         server_url: str | None = None,
-        with_claim: bool = True,
+        with_claim: bool = False,
         claim_ttl_hours: int = 72,
     ) -> dict[str, Any]:
         tid, plain = self.store.issue_token(operator_name, label)
@@ -369,7 +369,7 @@ class AdminService:
         *,
         label: str = "rotate",
         server_url: str | None = None,
-        with_claim: bool = True,
+        with_claim: bool = False,
         claim_ttl_hours: int = 72,
     ) -> dict[str, Any]:
         """Revoke all tokens for operator then issue a fresh connection pack."""

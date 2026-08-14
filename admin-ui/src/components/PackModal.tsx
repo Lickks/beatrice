@@ -3,7 +3,6 @@ import { IconClose, IconCopy, IconDownload } from "../icons";
 type Pack = {
   access_token?: string;
   client_profile?: Record<string, unknown>;
-  claim?: { code: string; url: string; expires_at?: string };
   token_id?: string;
   operator?: string;
 };
@@ -62,21 +61,10 @@ export default function PackModal({
             <IconDownload />
             下载 JSON
           </button>
-          {pack.claim?.url && (
-            <button className="secondary" onClick={() => copy(pack.claim!.url)}>
-              复制领取链接
-            </button>
-          )}
           <button className="secondary" onClick={onClose}>
             关闭
           </button>
         </div>
-        {pack.claim && (
-          <p className="muted" style={{ marginTop: "0.75rem" }}>
-            领取链接：{pack.claim.url}
-            {pack.claim.expires_at ? ` · 过期 ${pack.claim.expires_at}` : ""}
-          </p>
-        )}
       </div>
     </div>
   );

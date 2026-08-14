@@ -766,7 +766,7 @@ class RpcRouter:
             raise RpcError("operator required", "bad_params")
         label = str(params.get("label") or "")
         server_url = params.get("server_url")
-        with_claim = params.get("with_claim", True)
+        with_claim = params.get("with_claim", False)
         if isinstance(with_claim, str):
             with_claim = with_claim.strip().lower() not in ("0", "false", "no")
         ttl = int(params.get("claim_ttl_hours") or 72)
@@ -806,7 +806,7 @@ class RpcRouter:
             raise RpcError("operator required", "bad_params")
         label = str(params.get("label") or "rotate")
         server_url = params.get("server_url")
-        with_claim = params.get("with_claim", True)
+        with_claim = params.get("with_claim", False)
         if isinstance(with_claim, str):
             with_claim = with_claim.strip().lower() not in ("0", "false", "no")
         ttl = int(params.get("claim_ttl_hours") or 72)

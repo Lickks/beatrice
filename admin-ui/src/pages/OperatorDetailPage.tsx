@@ -6,13 +6,6 @@ import PackModal from "../components/PackModal";
 import UsagePanel from "../components/UsagePanel";
 import { IconBack, IconCheck, IconRefresh, IconX } from "../icons";
 
-function claimStatus(c: any): { text: string; cls: string } {
-  if (c.revoked_at) return { text: "已作废", cls: "neutral" };
-  if (c.redeemed_at) return { text: "已领取", cls: "ok" };
-  if (!c.has_payload) return { text: "已关闭", cls: "neutral" };
-  return { text: "待领取", cls: "warn" };
-}
-
 function tokenStatus(t: any): { text: string; cls: string } {
   if (t.revoked_at) return { text: "已吊销", cls: "danger" };
   return { text: "有效", cls: "ok" };
@@ -83,30 +76,15 @@ export default function OperatorDetailPage() {
     }
   };
 
-  const issue = async () => {
+  /** 一个账号默认只有一个连接包：重新生成 = 吊销旧 token 并签发新包（只弹一次）。 */
+  const regeneratePack = async () => {
     if (!token) return;
-    try {
-      const p = await rpc(token, "admin_token_issue", {
-        operator: name,
-        label: "admin-ui",
-        with_claim: true,
-        server_url: serverUrl.trim() || undefined,
-      });
-      setPack(p);
-      await load();
-    } catch (ex: any) {
-      setErr(ex.message);
-    }
-  };
-
-  const rotate = async () => {
-    if (!token) return;
-    if (!confirm(`轮换 ${name} 的连接包？\n将吊销全部旧 token 并签发新包（只显示一次）。`)) return;
+    if (!confirm(`重新生成 ${name} 的连接包？\n旧连接会立刻失效，新包只显示一次。`)) return;
     try {
       const p = await rpc(token, "admin_token_rotate", {
         operator: name,
-        label: "rotate",
-        with_claim: true,
+        label: "connection-pack",
+        with_claim: false,
         server_url: serverUrl.trim() || undefined,
       });
       setPack(p);
@@ -114,20 +92,6 @@ export default function OperatorDetailPage() {
     } catch (ex: any) {
       setErr(ex.message);
     }
-  };
-
-  const revoke = async (tokenId: string) => {
-    if (!token) return;
-    if (!confirm(`吊销 ${tokenId}？`)) return;
-    await rpc(token, "admin_token_revoke", { token_id: tokenId });
-    await load();
-  };
-
-  const revokeClaim = async (claimId: string) => {
-    if (!token) return;
-    if (!confirm("作废该领取码？")) return;
-    await rpc(token, "admin_claim_revoke", { claim_id: claimId });
-    await load();
   };
 
   const createWs = async (e: FormEvent) => {
@@ -273,20 +237,17 @@ export default function OperatorDetailPage() {
       {tab === "pack" && (
         <div>
           <div className="panel">
-            <h3>连接包（绑定本账号）</h3>
+            <h3>连接包</h3>
             <p className="muted">
-              创建账号时已自动签发过一次。这里可补发或轮换。明文 token 只在弹窗出现一次，关闭后无法再看。
+              一个账号默认只有一个连接包。创建时已自动签发；需要换包时点「重新生成」——旧连接立刻失效，新 JSON 只显示一次。
             </p>
             <div className="row">
               <label style={{ flex: 1, minWidth: 260 }}>
-                server_url
+                server_url（写入连接包）
                 <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
               </label>
-              <button type="button" onClick={issue}>
-                再签发
-              </button>
-              <button type="button" className="danger" onClick={rotate}>
-                轮换（吊销旧 token）
+              <button type="button" onClick={regeneratePack}>
+                重新生成连接包
               </button>
             </div>
             {serverUrl && (
@@ -296,91 +257,37 @@ export default function OperatorDetailPage() {
             )}
           </div>
 
-          <h3 style={{ margin: "1.1rem 0 .5rem", fontSize: "14px", color: "var(--text-strong)" }}>Token</h3>
+          <h3 style={{ margin: "1.1rem 0 .5rem", fontSize: "14px", color: "var(--text-strong)" }}>当前 Token</h3>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>标签</th>
                   <th>创建</th>
                   <th>最近使用</th>
                   <th>状态</th>
-                  <th />
                 </tr>
               </thead>
               <tbody>
-                {(op.tokens || []).map((t: any) => {
-                  const st = tokenStatus(t);
-                  return (
-                    <tr key={t.id}>
-                      <td className="mono">{t.id}</td>
-                      <td>{t.label}</td>
-                      <td className="muted">{t.created_at}</td>
-                      <td className="muted">{t.last_used_at || "—"}</td>
-                      <td>
-                        <span className={`badge ${st.cls}`}>{st.text}</span>
-                      </td>
-                      <td>
-                        {!t.revoked_at && (
-                          <button className="danger sm" onClick={() => revoke(t.id)}>
-                            吊销
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-                {!(op.tokens || []).length && (
+                {(op.tokens || [])
+                  .filter((t: any) => !t.revoked_at)
+                  .map((t: any) => {
+                    const st = tokenStatus(t);
+                    return (
+                      <tr key={t.id}>
+                        <td className="mono">{t.id}</td>
+                        <td className="muted">{t.created_at}</td>
+                        <td className="muted">{t.last_used_at || "—"}</td>
+                        <td>
+                          <span className={`badge ${st.cls}`}>{st.text}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                {!(op.tokens || []).some((t: any) => !t.revoked_at) && (
                   <tr>
-                    <td colSpan={6}>
-                      <div className="empty">暂无 token</div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <h3 style={{ margin: "1.1rem 0 .5rem", fontSize: "14px", color: "var(--text-strong)" }}>领取码</h3>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>标签</th>
-                  <th>状态</th>
-                  <th>过期</th>
-                  <th>创建</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {(op.claims || []).map((c: any) => {
-                  const st = claimStatus(c);
-                  return (
-                    <tr key={c.id}>
-                      <td className="mono">{c.id}</td>
-                      <td>{c.label}</td>
-                      <td>
-                        <span className={`badge ${st.cls}`}>{st.text}</span>
-                      </td>
-                      <td className="muted">{c.expires_at}</td>
-                      <td className="muted">{c.created_at}</td>
-                      <td>
-                        {!c.redeemed_at && !c.revoked_at && c.has_payload && (
-                          <button className="danger sm" onClick={() => revokeClaim(c.id)}>
-                            作废
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-                {!(op.claims || []).length && (
-                  <tr>
-                    <td colSpan={6}>
-                      <div className="empty">暂无领取码</div>
+                    <td colSpan={4}>
+                      <div className="empty">暂无有效 token，点上方「重新生成连接包」</div>
                     </td>
                   </tr>
                 )}
