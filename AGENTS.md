@@ -1,6 +1,23 @@
 # Agent Workbench (Beatrice + AWB) — 工作区约定
 
-> 桌面产品名：**Beatrice**。开源底座 / `client/` monorepo：**Cindy** fork。
+> 桌面产品名：**Beatrice**。开源底座 monorepo 目录：**`beatrice/`**（Cindy fork / git submodule）。
+
+## 仓库地图（先认路）
+
+| 路径 | 职责 | 改这里时注意 |
+|---|---|---|
+| `beatrice/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork） | 改 main/preload/IPC 后**必须重启**客户端；包名多 `@cindy/*` |
+| `beatrice/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、导入连接包 UI |
+| `beatrice/packages/awb-remote/` | 桌面 ↔ Server 协议客户端 | 连接包解析、RPC/SSE |
+| `server/awb_server/` | Workbench Server | token、fs、session、cc-mgr、隔离、Admin API |
+| `admin-ui/` | Admin Web 源码 | `npm run build` 进 `server/awb_server/static/admin` |
+| `control/` | `awbctl` CLI | 与 Server 共用 MySQL + `data/operators/` |
+| `deploy/` | Docker lab / 生产底稿 / TOML / systemd | lab ≠ 生产 env |
+| `docs/` | 术语、runbook、协议、ADR | 行为以代码为准，文档随后对齐 |
+| `scripts/` | 仓库级 smoke / e2e | `smoke_mvp_all` 是总闸 |
+| `data/` | 本地运行数据（gitignore） | 勿把真实 token 提交进 git |
+
+**命名：** 对用户说 Beatrice；路径/包里的 Cindy 是上游与工程标识。旧路径 `client/` 已更名为 `beatrice/`。
 
 ## 完成即提交（强制）
 
@@ -71,14 +88,14 @@ feat(awb): daemon no-strip-env + claude_bin capability
 
 **每次改完 desktop / main / renderer / preload / AWB 相关代码后，必须主动重启 Beatrice 客户端，不要等用户再说「重启」。**
 
-- 范围：`client/apps/desktop/**`、`client/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
+- 范围：`beatrice/apps/desktop/**`、`beatrice/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
 - 步骤：
   1. `taskkill //F //IM electron.exe //T`（已打产物时再加 `//IM Beatrice.exe`；必要时清 `electron-forge start` 相关 node 进程）
-  2. 在 `client` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
+  2. 在 `beatrice` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
   3. 等日志出现 `Maker initialized` / `registering maker:* IPC handlers` 后再让用户验收
 - 原因：HMR 对 main/preload/IPC 注册不可靠；用户多次因未重启踩到「No handler registered」和模型选择器假状态
 - Server（Docker 8788）仅在 server 代码变更时 rebuild；纯桌面 UI 改动不必动 Docker
-- 若出现 `Cannot find module './chatTransport-xxxx.js'`：先杀 Electron，清 `client/apps/desktop/.vite`，再完整 `pnpm dev`，不要半热更硬撑
+- 若出现 `Cannot find module './chatTransport-xxxx.js'`：先杀 Electron，清 `beatrice/apps/desktop/.vite`，再完整 `pnpm dev`，不要半热更硬撑
 - 对用户口头称呼用 **Beatrice**；仓库路径/包名里的 Cindy 是上游标识
 
 ## AWB 会话注意

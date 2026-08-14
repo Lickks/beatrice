@@ -2,7 +2,7 @@
 
 AWB 文档入口。实现以仓库代码为准；本目录只收术语、协议、runbook 与 ADR。
 
-**命名**：用户侧桌面客户端 = **Beatrice**；开源底座 / monorepo = **Cindy**（`client/`）。
+**命名**：用户侧桌面客户端 = **Beatrice**；开源底座 / monorepo = **Cindy**（`beatrice/`）。
 
 ## 先读
 
@@ -12,7 +12,7 @@ AWB 文档入口。实现以仓库代码为准；本目录只收术语、协议�
 | [runbook-deploy-production.md](runbook-deploy-production.md) | **正式上线** |
 | [runbook-server.md](runbook-server.md) | 本机/服务器跑 Server、隔离、限流 |
 | [runbook-admin-web.md](runbook-admin-web.md) | 建号、连接包、Admin 日常 |
-| [runbook-client.md](runbook-client.md) | Beatrice 客户端与产品模式 |
+| [runbook-beatrice.md](runbook-beatrice.md) | Beatrice 客户端与产品模式 |
 
 ## 协议与隔离
 

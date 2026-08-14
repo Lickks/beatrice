@@ -137,7 +137,7 @@ agent-workbench/                 # 独立 git 仓
       rpc-methods.md             # 方法清单与鉴权等级
       events.md                  # 流式事件
     runbook-server.md
-    runbook-client.md
+    runbook-beatrice.md
   server/                        # Workbench Server（建议 Python 先，可后迁 Go）
     awb_server/
       main.py
@@ -150,7 +150,7 @@ agent-workbench/                 # 独立 git 仓
     pyproject.toml / requirements.txt
   control/
     awbctl.py                    # operator create, token issue/revoke, root ensure
-  client/                        # Cindy monorepo fork（nested git）
+  beatrice/                      # Beatrice 桌面（Cindy monorepo fork / nested git）
     # branch awb/primary
     # 补丁：远程 transport → AWB Server；裁剪云/IM/Codex
   deploy/
@@ -278,7 +278,7 @@ HTTP 辅助：
 ### Phase 0 — 文档与仓（0.5 天）
 
 - [x] 本计划 + ADR-0002/0003 + CONTEXT 对齐（应用协议，非 SSH）  
-- [x] 开独立 git 仓（或重置现仓），目录骨架 `server/` `control/` `client/` `docs/`  
+- [x] 开独立 git 仓（或重置现仓），目录骨架 `server/` `control/` `beatrice/` `docs/`  
 - [x] 归档旧 Codexia ui/gateway 为非主路径  
 
 **完成**：README 只描述 Cindy + AWB Server；无「SSH 主路径」「编 codexia-web」作为 MVP。
@@ -304,8 +304,8 @@ HTTP 辅助：
 
 ### Phase 3 — Cindy fork 接线（3–5 天）
 
-- [x] clone Cindy → `client/`，pin，`awb/primary`  
-- [x] 新增 `@cindy/awb-remote`（HTTP/SSE client + 单测骨架）；runbook-client  
+- [x] clone Cindy → `beatrice/`，pin，`awb/primary`  
+- [x] 新增 `@cindy/awb-remote`（HTTP/SSE client + 单测骨架）；runbook-beatrice  
 - [x] desktop main：`awb/` store + IPC（import/clear/test/rpc）；preload `electronAPI.awb`  
 - [x] 设置页「远程控制」顶部：`AwbServerSection` 导入连接包（**不走 SSH**）  
 - [x] main `sessionBridge` + IPC：`workspace/session/turn/fs` + `smoke-turn-write`  
@@ -335,7 +335,7 @@ HTTP 辅助：
   - 关闭：`AWB_PRODUCT_MODE=0`  
   - smoke：`node scripts/smoke_awb_product_mode.mjs` → `SMOKE_AWB_PRODUCT_MODE_OK`  
 - [x] `awbctl client-profile`（`token issue --profile` / `client-profile`）  
-- [x] systemd 样例 + runbook（`deploy/systemd`、`docs/runbook-server.md`、`docs/runbook-client.md`、`docs/runbook-dual-acceptance.md`）  
+- [x] systemd 样例 + runbook（`deploy/systemd`、`docs/runbook-server.md`、`docs/runbook-beatrice.md`、`docs/runbook-dual-acceptance.md`）  
 - [x] 双人验收脚本（`scripts/smoke_awb_alice_bob.py` → `SMOKE_AWB_DUAL_OK`）  
 - [x] Electron 启动与 ABI 修复文档化（`docs/runbook-electron-dual.md`）  
 - [ ] GUI 人工双人点验（连接包 `data/*-profile.json`）  
@@ -413,7 +413,7 @@ HTTP 辅助：
 2. ~~写 ADR-0003（应用协议非 SSH）并刷新 CONTEXT~~  
 3. ~~实现 Phase 1 Server + awbctl smoke~~（`python server/smoke_fs.py`）  
 4. ~~Phase 2：Claude Turn Runtime~~（`python server/smoke_turn.py`）  
-5. **Phase 3**：Cindy fork AWB Remote Provider 接线（`client/` 已 pin `awb/primary`）  
+5. **Phase 3**：Cindy fork AWB Remote Provider 接线（`beatrice/` 已 pin `awb/primary`）  
 
 **当前指令约束**：已下令执行；按 Phase 顺序推进。
 

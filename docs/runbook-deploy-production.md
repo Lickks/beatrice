@@ -12,7 +12,7 @@
 - 开发 lab：`deploy/docker/README.md`
 - Server 细节：`docs/runbook-server.md`
 - Admin：`docs/runbook-admin-web.md`
-- 客户端：`docs/runbook-client.md`
+- 客户端：`docs/runbook-beatrice.md`
 - 隔离：`docs/claude-isolation.md`
 
 ---

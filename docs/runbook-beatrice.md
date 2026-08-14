@@ -1,14 +1,14 @@
 # Runbook — Beatrice 客户端（AWB 产品路径）
 
 > **Beatrice** = 产品桌面客户端。  
-> **Cindy** = 上游开源 monorepo / fork 底座（`client/`，包名多 `@cindy/*`）。
+> **Cindy** = 上游开源 monorepo / fork 底座（`beatrice/`，包名多 `@cindy/*`）。
 
 ## Pin
 
-- 嵌套仓：`client/` → 基于 [makecindy/cindy](https://github.com/makecindy/cindy) 的 fork  
+- 嵌套仓：`beatrice/` → 基于 [makecindy/cindy](https://github.com/makecindy/cindy) 的 fork  
 - 产品名：`Beatrice`（`apps/desktop` `productName`、`BRAND_NAME`）  
 - 工作分支习惯：`awb/primary`（以 submodule 实际指针为准）  
-- 远程包：`client/packages/awb-remote`（`@cindy/awb-remote`，包作用域仍是上游命名）
+- 远程包：`beatrice/packages/awb-remote`（`@cindy/awb-remote`，包作用域仍是上游命名）
 
 ## Product remote model (ADR-0003)
 
@@ -70,7 +70,7 @@ const file = await client.fsRead('demo', 'a.txt');
 ### 启动与重启
 
 ```bash
-cd client
+cd beatrice
 AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 ```
 
@@ -81,7 +81,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 taskkill //F //IM electron.exe //T
 # 若已打安装包/产物名：
 # taskkill //F //IM Beatrice.exe //T
-cd client
+cd beatrice
 AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 # 等到 Maker initialized / registering maker:* IPC handlers
 ```
@@ -90,7 +90,7 @@ userData 目录（global 区常见）：`%APPDATA%\BeatriceGlobal\`（历史兼�
 
 ## Product mode（默认 ON）
 
-实现：`client/apps/desktop/src/shared/awbProductMode.ts`。
+实现：`beatrice/apps/desktop/src/shared/awbProductMode.ts`。
 
 | Flag | Effect |
 |---|---|
@@ -123,7 +123,7 @@ GUI 清单：[`runbook-dual-acceptance.md`](runbook-dual-acceptance.md)、[`runb
 ## Test package
 
 ```bash
-cd client
+cd beatrice
 pnpm --filter @cindy/awb-remote test
 ```
 

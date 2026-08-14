@@ -157,4 +157,4 @@ python scripts/smoke_awb_hardening.py   # SMOKE_AWB_HARDENING_OK
 
 - 正式上线：[`runbook-deploy-production.md`](runbook-deploy-production.md)
 - Admin：[`runbook-admin-web.md`](runbook-admin-web.md)
-- 客户端：[`runbook-client.md`](runbook-client.md)
+- 客户端：[`runbook-beatrice.md`](runbook-beatrice.md)

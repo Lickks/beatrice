@@ -16,7 +16,7 @@ _Avoid_: agentim 群聊总线, Cindy 官方云 SaaS, 手工 SSH 工作流
 _Avoid_: 对用户再叫「Cindy 客户端」；Cindy 仅指上游开源底座
 
 **Cindy**:  
-上游开源项目（[makecindy/cindy](https://github.com/makecindy/cindy)）与本仓 `client/` monorepo fork 来源。工程上仍见 `@cindy/*` 包名、部分 env/区域常量。  
+上游开源项目（[makecindy/cindy](https://github.com/makecindy/cindy)）与本仓 `beatrice/` monorepo fork 来源。工程上仍见 `@cindy/*` 包名、部分 env/区域常量。  
 _Avoid_: 把 Cindy 官方云 SaaS 当本产品主路径；把包名 `@cindy/*` 当成必须改成的产品名
 
 **Client**:  

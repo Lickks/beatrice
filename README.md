@@ -4,7 +4,7 @@
 
 | 层 | 选型 |
 |---|---|
-| 桌面客户端 | **Beatrice**（本产品名）— 基于开源 [Cindy](https://github.com/makecindy/cindy) 整仓 fork（`client/`），产品默认裁剪 |
+| 桌面客户端 | **Beatrice**（本产品名）— 基于开源 [Cindy](https://github.com/makecindy/cindy) 整仓 fork（`beatrice/`），产品默认裁剪 |
 | 远程 | **应用协议**（HTTP/WS + Access Token），对齐历史 agentim，**不是 SSH 主路径** |
 | 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
 | 供给 | Admin Web `/admin/` + `awbctl`：账号 / Token / 连接包 / 隔离；元数据 **MySQL** |
@@ -15,7 +15,7 @@
 | 名称 | 含义 |
 |---|---|
 | **Beatrice** | 对用户展示的桌面客户端 / 产品品牌（`productName`、`BRAND_NAME`） |
-| **Cindy** | 上游开源项目与 monorepo 底座；包名仍多 `@cindy/*`，代码路径 `client/` |
+| **Cindy** | 上游开源项目与 monorepo 底座；包名仍多 `@cindy/*`，代码路径 `beatrice/` |
 | **AWB / Workbench** | Server + Admin + 协议 + 供给；Beatrice 的远程工作台形态 |
 
 ## 架构
@@ -32,17 +32,61 @@ Beatrice 桌面 ──HTTPS/Token──► Nginx ──► AWB Server :8788
 - 产品会话：`remoteHostId === 'awb'`，模型目录来自 Server catalog
 - 文件树 / 上传下载 / 审批：走 Server `fs_*` / SSE，不走 SSH
 
-## 目录
+## 仓库目录结构
 
 ```text
-server/      # Workbench Server（FastAPI + MySQL + cc-mgr 托管）
-admin-ui/    # Admin Web 源码（构建进 server/awb_server/static/admin）
-control/     # awbctl CLI
-client/      # Beatrice 桌面（Cindy monorepo fork）
-docs/        # 术语、协议、runbook、ADR、隔离设计
-deploy/      # TOML / systemd / Docker lab 与生产底稿
-scripts/     # smoke / e2e
+agent-workbench-cindy/          # 本仓：AWB 服务端 + 供给 + Beatrice 客户端
+├── README.md                  # 产品总览、目录、快速开始、文档索引
+├── AGENTS.md                  # 给 coding agent / 协作者的工作区硬约定
+├── .gitmodules                # 子模块：beatrice → Cindy fork
+│
+├── beatrice/                  # 【桌面客户端】产品名 Beatrice（Cindy monorepo fork / git submodule）
+│   ├── apps/desktop/          # Electron 主进程 + preload + renderer
+│   ├── packages/              # monorepo 包（含 @cindy/awb-remote、maker-cc-manager 等）
+│   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
+│
+├── server/                    # 【Workbench Server】FastAPI 应用协议
+│   ├── awb_server/            # 鉴权 / fs / session / cc-mgr / isolation / Admin API
+│   ├── requirements.txt
+│   └── smoke_*.py / test_*.py # Server 单测与 smoke
+│
+├── admin-ui/                  # 【Admin Web】React 源码
+│   └── 构建产物 → server/awb_server/static/admin/   # 由 Server 挂 /admin/
+│
+├── control/                   # 【控制面 CLI】awbctl（建号 / token / workspace / doctor）
+│
+├── deploy/                    # 【部署底稿】
+│   ├── config.example.toml    # 裸机/systemd 配置样例
+│   ├── systemd/               # unit 样例
+│   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
+│
+├── docs/                      # 【文档】术语、协议、runbook、ADR、隔离设计
+│   ├── CONTEXT.md             # 术语表（Beatrice / Cindy / AWB）
+│   ├── runbook-*.md           # 运维与联调手册
+│   ├── protocol/              # RPC / 事件
+│   └── adr/                   # 架构决策
+│
+├── scripts/                   # 【仓库级 smoke / e2e】（不进 Docker 镜像业务路径）
+├── data/                      # 【本地运行数据】operators 文件树等（默认 gitignore）
+└── generated-images/          # 品牌/素材导出工作区（非运行时依赖）
 ```
+
+| 路径 | 干什么 | 谁在用 |
+|---|---|---|
+| `beatrice/` | 用户侧桌面客户端（导入连接包、聊天、文件树、审批） | 终端用户 / 桌面开发 |
+| `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
+| `admin-ui/` | 管理员建号、连接包、隔离 Doctor、用量 | 管理员 |
+| `control/` | 无 UI 时的 CLI 供给（与 Admin 同库） | 运维 / 自动化 |
+| `deploy/` | lab 与生产部署样例（Compose / TOML / systemd） | 运维 |
+| `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
+| `scripts/` | 一键 smoke、契约测试 | CI / 本地验收 |
+| `data/` | 本机/容器挂载的 Personal Root 与运行态 | 运行时 |
+
+**不要搞混：**
+
+- 目录叫 `beatrice/`，产品窗口也叫 **Beatrice**；上游开源项目仍叫 **Cindy**。
+- 包名 `@cindy/*` 是 monorepo 工程标识，**不是**要求用户改口叫 Cindy。
+- `admin-ui/` 是管理端；用户日常用的是 `beatrice/` 桌面，不是这个 Web。
 
 ## 能力现状（2026-08）
 
@@ -104,7 +148,7 @@ node scripts/e2e_desktop_dual_http.mjs         # E2E_DESKTOP_DUAL_HTTP_OK
 ### 启动 Beatrice 桌面
 
 ```bash
-cd client
+cd beatrice
 AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 # 进程/产物名：Beatrice；userData 常见 BeatriceGlobal（global 区）
 ```
@@ -119,7 +163,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | [`docs/runbook-deploy-production.md`](docs/runbook-deploy-production.md) | **正式上线** |
 | [`docs/runbook-server.md`](docs/runbook-server.md) | Server 安装 / 隔离 / 限流 |
 | [`docs/runbook-admin-web.md`](docs/runbook-admin-web.md) | Admin 建号与连接包 |
-| [`docs/runbook-client.md`](docs/runbook-client.md) | Beatrice 客户端接线 |
+| [`docs/runbook-beatrice.md`](docs/runbook-beatrice.md) | Beatrice 客户端接线 |
 | [`docs/claude-isolation.md`](docs/claude-isolation.md) | Claude 用户态隔离期望 |
 | [`docs/plan-operator-os-isolation.md`](docs/plan-operator-os-isolation.md) | OS 隔离落地说明 |
 | [`docs/protocol/rpc-methods.md`](docs/protocol/rpc-methods.md) | RPC 一览 |

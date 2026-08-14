@@ -5,7 +5,7 @@
 | 项 | 状态 |
 |---|---|
 | pnpm | 已启用（corepack → pnpm 10.33.2，满足 monorepo `>=10.7 <11`） |
-| `client` 依赖 | `pnpm install --no-frozen-lockfile` 完成 |
+| `beatrice` 依赖 | `pnpm install --no-frozen-lockfile` 完成 |
 | Electron binary | 有（v41.10.3，`node_modules/electron/dist/electron.exe`） |
 | better-sqlite3 Electron ABI | `node scripts/ensure-deps.mjs` 已生成 cache；`dev-local-env` 注入 `XDT_BETTER_SQLITE3_NATIVE_BINDING` |
 | 桌面启动 | **已进 local 模式**；`localDb.ensureReady.ok` / DbClient smoke OK |
@@ -22,7 +22,7 @@ This version of Node.js requires NODE_MODULE_VERSION 145
 修复：
 
 ```bash
-cd client
+cd beatrice
 node scripts/ensure-deps.mjs
 # dev 启动时 dev-local-env.mjs 会打印：
 # [dev-local-env] better-sqlite3 native binding → .../.xdt-electron-native/.../better_sqlite3.node
@@ -34,7 +34,7 @@ node scripts/ensure-deps.mjs
 taskkill /F /IM Beatrice.exe /IM electron.exe
 # userData：global 区常见 BeatriceGlobal；legacy 兼容仍可能有 CindyGlobal
 del %APPDATA%\BeatriceGlobal\*-local-v1.db*
-cd client && set AWB_PRODUCT_MODE=1 && pnpm --filter desktop run dev
+cd beatrice && set AWB_PRODUCT_MODE=1 && pnpm --filter desktop run dev
 ```
 
 ## 一键准备
@@ -45,7 +45,7 @@ corepack enable
 corepack prepare pnpm@10.33.2 --activate   # 与 monorepo packageManager 对齐
 
 # 2) 装 monorepo（awb-remote 包会改 lockfile）
-cd client
+cd beatrice
 pnpm install --no-frozen-lockfile
 node scripts/ensure-deps.mjs
 
@@ -58,7 +58,7 @@ python control/awbctl.py --data-dir ./data token issue --operator bob --profile 
 cd server && set AWB_ENGINE=demo && python -m awb_server --data-dir ../data --port 8788
 
 # 4) Beatrice 桌面
-cd ../client
+cd ../beatrice
 set AWB_PRODUCT_MODE=1
 pnpm --filter desktop run dev
 
