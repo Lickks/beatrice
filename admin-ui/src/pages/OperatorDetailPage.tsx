@@ -14,7 +14,11 @@ export default function OperatorDetailPage() {
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
-  const [tab, setTab] = useState<"usage" | "tokens" | "ws" | "sess">("usage");
+  const [tab, setTab] = useState<"usage" | "tokens" | "ws" | "sess" | "iso">("usage");
+  // isolation binding form
+  const [isoUser, setIsoUser] = useState("");
+  const [isoUid, setIsoUid] = useState("");
+  const [isoBusy, setIsoBusy] = useState(false);
 
   const load = async () => {
     if (!token || !name) return;
@@ -111,6 +115,70 @@ export default function OperatorDetailPage() {
     }
   };
 
+  // --- OS isolation actions ---
+
+  const bindIsolation = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setIsoBusy(true);
+    setErr("");
+    try {
+      await rpc(token, "admin_operator_set_isolation", {
+        name,
+        isolation_mode: "os_user",
+        unix_user: isoUser.trim() || undefined,
+        unix_uid: isoUid.trim() ? Number(isoUid.trim()) : undefined,
+      });
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      setIsoBusy(false);
+    }
+  };
+
+  const runDoctor = async () => {
+    if (!token) return;
+    setErr("");
+    try {
+      await rpc(token, "admin_operator_doctor", { name });
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const runProvision = async () => {
+    if (!token) return;
+    setIsoBusy(true);
+    setErr("");
+    try {
+      await rpc(token, "admin_operator_provision", { name });
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      setIsoBusy(false);
+    }
+  };
+
+  const setLifecycle = async (lifecycle: "suspended" | "active" | "archived") => {
+    if (!token) return;
+    const method =
+      lifecycle === "suspended"
+        ? "admin_operator_suspend"
+        : lifecycle === "archived"
+        ? "admin_operator_archive"
+        : "admin_operator_resume";
+    if (lifecycle !== "active" && !confirm(`${lifecycle === "suspended" ? "停用" : "归档"} ${name}？`)) return;
+    try {
+      await rpc(token, method, { name });
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
   return (
     <div>
       <p>
@@ -160,7 +228,83 @@ export default function OperatorDetailPage() {
         <button className={tab === "sess" ? "on" : ""} onClick={() => setTab("sess")}>
           会话
         </button>
+        <button className={tab === "iso" ? "on" : ""} onClick={() => setTab("iso")}>
+          隔离
+        </button>
       </div>
+
+      {tab === "iso" && (
+        <div>
+          <div className="panel">
+            <h3>Linux 用户隔离</h3>
+            <p className="muted">
+              当前模式：<b>{op.isolation_mode || "off"}</b>
+              {op.unix_user ? ` · unix 用户 ${op.unix_user} (uid ${op.unix_uid ?? "?"} / gid ${op.unix_gid ?? "?"})` : ""}
+              {op.home_dir ? ` · HOME ${op.home_dir}` : ""}
+              {op.lifecycle ? ` · 状态 ${op.lifecycle}` : ""}
+            </p>
+            {op.doctor && (
+              <p className={op.doctor.ok ? "" : "err"}>
+                Doctor: {op.doctor.ok ? "全部通过 ✓" : "存在失败项 ✗"}
+                {!op.doctor.ok && (
+                  <ul style={{ marginTop: ".5rem" }}>
+                    {(op.doctor.checks || []).map((c: any) => (
+                      <li key={c.name}>
+                        {c.name}: {c.ok ? "✓" : `✗ ${c.detail || ""}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </p>
+            )}
+            <form className="row" onSubmit={bindIsolation}>
+              <label>
+                Linux 用户名（如 awb_alice）
+                <input
+                  value={isoUser}
+                  onChange={(e) => setIsoUser(e.target.value)}
+                  placeholder={op.unix_user || "awb_" + name}
+                />
+              </label>
+              <label>
+                UID（可选）
+                <input value={isoUid} onChange={(e) => setIsoUid(e.target.value)} placeholder="30001" />
+              </label>
+              <button type="submit" disabled={isoBusy}>
+                {isoBusy ? "处理中…" : "绑定 os_user"}
+              </button>
+            </form>
+            <div className="row" style={{ marginTop: ".75rem" }}>
+              <button type="button" onClick={runDoctor} disabled={isoBusy}>
+                运行 Doctor
+              </button>
+              <button type="button" onClick={runProvision} disabled={isoBusy}>
+                修复目录权限
+              </button>
+            </div>
+          </div>
+          <div className="panel">
+            <h3>生命周期</h3>
+            <div className="row">
+              {op.lifecycle !== "suspended" && (
+                <button type="button" className="danger" onClick={() => setLifecycle("suspended")}>
+                  停用（吊销全部 token）
+                </button>
+              )}
+              {op.lifecycle === "suspended" && (
+                <button type="button" onClick={() => setLifecycle("active")}>
+                  恢复
+                </button>
+              )}
+              {op.lifecycle !== "archived" && (
+                <button type="button" className="danger" onClick={() => setLifecycle("archived")}>
+                  归档（不可登录）
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {tab === "usage" && token && <UsagePanel token={token} operator={name} />}
 

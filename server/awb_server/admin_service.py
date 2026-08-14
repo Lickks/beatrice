@@ -282,6 +282,7 @@ class AdminService:
             for w in self.store.list_workspaces(op)
         ]
         sessions = self.store.list_sessions(op)
+        doctor = doctor_operator(op, self.settings)
         return {
             "id": op.id,
             "name": op.name,
@@ -289,6 +290,14 @@ class AdminService:
             "personal_root": op.personal_root,
             "created_at": op.created_at,
             "active": op.active,
+            "lifecycle": op.lifecycle,
+            "isolation_mode": op.isolation_mode,
+            "unix_user": op.unix_user,
+            "unix_uid": op.unix_uid,
+            "unix_gid": op.unix_gid,
+            "home_dir": op.home_dir,
+            "credential_mode": op.credential_mode,
+            "doctor": doctor,
             "tokens": tokens,
             "workspaces": workspaces,
             "sessions": sessions[:50],
