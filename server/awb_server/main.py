@@ -18,6 +18,7 @@ from .auth import AuthContext, auth_dependency, authenticate, extract_bearer
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings, load_settings
 from .events import EventBus
+from .isolation import harden_data_dir
 from .process_registry import ProcessRegistry
 from .rate_limit import RateLimiter
 from .rpc import RpcError, RpcRouter
@@ -35,6 +36,8 @@ class RpcBody(BaseModel):
 
 def create_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    # Shared data dir must not be world-listable; profiles/audit/sqlite stay 0600.
+    harden_data_dir(settings)
     store = Store(settings.mysql_config(), settings.operators_root)
     bus = EventBus()
     procs = ProcessRegistry()

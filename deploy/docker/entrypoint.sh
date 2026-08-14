@@ -137,11 +137,25 @@ else
     operator ensure-os bob --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30002 || true
 fi
 
-# operators/ must not be world-readable, or peers can `ls` each other's names
-# even when personal_root is 0700. 0711 = owner rwx, others --x (traverse only).
+# Data-dir hardening: operator processes (os_user) must not enumerate or read
+# supervisor-owned secrets. 0711 = traverse known paths only (no list).
+# Profiles contain access_tokens; audit/sqlite are control-plane data.
+chmod 711 "$AWB_DATA_DIR" 2>/dev/null || true
 if [[ -d "$AWB_DATA_DIR/operators" ]]; then
   chmod 711 "$AWB_DATA_DIR/operators" || true
 fi
+for f in "$AWB_DATA_DIR"/*-profile.json "$AWB_DATA_DIR"/audit.jsonl "$AWB_DATA_DIR"/awb.sqlite3 "$AWB_DATA_DIR"/.seeded_operators; do
+  if [[ -e "$f" ]]; then
+    chmod 600 "$f" 2>/dev/null || true
+    chown root:root "$f" 2>/dev/null || true
+  fi
+done
+for d in ccmgr ccmgr-logs tmp; do
+  if [[ -d "$AWB_DATA_DIR/$d" ]]; then
+    chmod 700 "$AWB_DATA_DIR/$d" 2>/dev/null || true
+    chown root:root "$AWB_DATA_DIR/$d" 2>/dev/null || true
+  fi
+done
 
 if ! command -v "${AWB_CLAUDE_BIN}" >/dev/null 2>&1; then
   echo "[entrypoint] ERROR: claude binary not found: $AWB_CLAUDE_BIN"

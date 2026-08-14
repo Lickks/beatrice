@@ -124,10 +124,11 @@ per-operator HOME
 
 目录权限基线：
 
-- `home/`、`workspaces/`、`state/` → `0700`
-- 普通敏感文件 → `0600`
-- Operator 之间无组互读
-- 禁止把全部 Operator 放进可互读共享组后靠“自觉”隔离
+- `/data` 与 `/data/operators` → `0711`（可 traverse 已知路径，不可 `ls` 枚举）
+- `personal_root` 与 `home/`、`workspaces/`、`state/` → `0700`（属主 = op uid）
+- 控制面密钥/状态：`*-profile.json`、`audit.jsonl`、`awb.sqlite3` → `0600`
+- 控制面目录：`ccmgr/`、`ccmgr-logs/`、`tmp/` → `0700`
+- Operator 之间无组互读；禁止共享组“自觉”隔离
 
 ## 5. 隔离面：期望切法
 

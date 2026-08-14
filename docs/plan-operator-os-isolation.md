@@ -421,6 +421,8 @@ https://<server>/admin/
 | env 白名单（无 DB/admin 凭证） | ✅ printenv 负例通过 |
 | cc-mgr socket 走 per-op state 树 | ✅ `state/ccmgr/<op>.sock` 属主=op |
 | 跨租户 DAC（bob 读 alice 拒绝） | ✅ 内核 Permission denied |
+| 名称枚举防护 | ✅ operators/personal_root 0711/0700，bob 无法 `ls` 对端 |
+| 共享 data 控制面加固 | ✅ `/data` 0711；profile/audit/sqlite 0600；ccmgr/tmp 0700 |
 | API 层 operator_id 全链路 | ✅ session/turn/approval/resume |
 | fs 加固（symlink/特殊文件/zip-slip） | ✅ |
 | Web 管理端隔离 Tab | ✅ 绑定/Doctor/修权限/生命周期 |
@@ -429,12 +431,13 @@ https://<server>/admin/
 
 关键文件：
 
-- `server/awb_server/isolation.py` — env 白名单 / identity / spawn / ensure_os_tree / doctor
+- `server/awb_server/isolation.py` — env 白名单 / identity / spawn / ensure_os_tree / harden_data_dir / doctor
+- `server/awb_server/main.py` — 启动时 `harden_data_dir`
 - `server/awb_server/ccmgr.py` — per-op spawn + per-op socket/log
 - `server/awb_server/runtime_claude.py` — claude 子进程同 uid 规则
 - `server/awb_server/admin_service.py` / `rpc.py` — 供给/Doctor/生命周期 RPC
 - `control/awbctl.py` — `--os-user` / `ensure-os` / `doctor`
-- `deploy/docker/entrypoint.sh` — root 自动供给 + 自动 useradd
+- `deploy/docker/entrypoint.sh` — root 自动供给 + 自动 useradd + data-dir 0711/0600/0700
 - `admin-ui/src/pages/OperatorDetailPage.tsx` — 隔离 Tab
 - `scripts/smoke_awb_os_isolation.py`、`deploy/docker/verify_isolation.sh`
 

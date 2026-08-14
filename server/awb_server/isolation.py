@@ -226,6 +226,57 @@ def spawn_as_operator(
     )
 
 
+def harden_data_dir(settings: Settings) -> dict[str, Any]:
+    """Lock down the shared data dir so operator uids cannot enumerate/read control-plane paths.
+
+    Target modes (best-effort; non-POSIX hosts no-op):
+    - ``data_dir`` itself → ``0711`` (traverse known paths, no list)
+    - ``data_dir/operators`` → ``0711``
+    - secrets (``*-profile.json``, ``audit.jsonl``, ``awb.sqlite3``, seed marker) → ``0600``
+    - control dirs (``ccmgr``, ``ccmgr-logs``, ``tmp``) → ``0700``
+
+    Returns a small report of applied paths for doctor/smoke. Never raises for
+    individual chmod failures (volume may be missing some files at boot).
+    """
+    report: dict[str, Any] = {"applied": [], "errors": []}
+    if not is_posix():
+        report["skipped"] = "non-posix"
+        return report
+
+    data = Path(settings.data_dir).resolve()
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+    except OSError as e:  # pragma: no cover - host dependent
+        report["errors"].append(f"mkdir data_dir: {e}")
+        return report
+
+    def _chmod(path: Path, mode: int) -> None:
+        try:
+            if path.exists():
+                path.chmod(mode)
+                report["applied"].append(f"{path}:{oct(mode)}")
+        except OSError as e:
+            report["errors"].append(f"chmod {path}: {e}")
+
+    _chmod(data, 0o711)
+    ops = data / "operators"
+    if ops.is_dir():
+        _chmod(ops, 0o711)
+
+    secret_names = ["audit.jsonl", "awb.sqlite3", ".seeded_operators"]
+    for name in secret_names:
+        _chmod(data / name, 0o600)
+    for profile in data.glob("*-profile.json"):
+        _chmod(profile, 0o600)
+
+    for dname in ("ccmgr", "ccmgr-logs", "tmp"):
+        dpath = data / dname
+        if dpath.is_dir():
+            _chmod(dpath, 0o700)
+
+    return report
+
+
 def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     """Create/validate the operator directory tree with per-op owner + mode.
 
@@ -277,6 +328,9 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
             ops_root.chmod(0o711)
     except OSError:
         pass
+    # Also re-apply shared data-dir hardening (idempotent) so long-running
+    # volumes that pre-date this policy get locked on ensure-os / doctor-fix.
+    harden_data_dir(settings)
     return ident
 
 
@@ -360,6 +414,37 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
             )
         except OSError:
             _check("dir_operators_root", False, "stat failed")
+        # Shared data dir: no list for operator uids; secrets must not be world-readable.
+        try:
+            data = Path(settings.data_dir).resolve()
+            st = data.stat()
+            mode_ok = (st.st_mode & 0o044) == 0  # no group/other read
+            _check(
+                "dir_data_root",
+                mode_ok,
+                f"mode={oct(st.st_mode & 0o777)} (want no group/other r)",
+            )
+            for secret_name in ("audit.jsonl", "awb.sqlite3"):
+                sp = data / secret_name
+                if not sp.exists():
+                    continue
+                st = sp.stat()
+                mode_ok = (st.st_mode & 0o077) == 0  # owner-only
+                _check(
+                    f"secret_{secret_name}",
+                    mode_ok,
+                    f"mode={oct(st.st_mode & 0o777)} (want 0600)",
+                )
+            for profile in sorted(data.glob("*-profile.json")):
+                st = profile.stat()
+                mode_ok = (st.st_mode & 0o077) == 0
+                _check(
+                    f"secret_{profile.name}",
+                    mode_ok,
+                    f"mode={oct(st.st_mode & 0o777)} (want 0600)",
+                )
+        except OSError:
+            _check("dir_data_root", False, "stat failed")
     backend = _choose_spawn_backend(settings)
     _check("spawn_backend", backend in ("setuid", "runuser", "sudo"), f"backend={backend}")
 

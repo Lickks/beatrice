@@ -15,6 +15,7 @@ from awb_server.config import Settings  # noqa: E402
 from awb_server.isolation import (  # noqa: E402
     build_child_env,
     doctor_operator,
+    harden_data_dir,
     is_posix,
     operator_identity,
     sanitize_unix_user,
@@ -154,6 +155,43 @@ def test_doctor_missing_identity_fails() -> None:
         assert res["ok"] is False
 
 
+def test_harden_data_dir_modes() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        data = Path(td)
+        (data / "operators").mkdir()
+        (data / "ccmgr").mkdir()
+        (data / "ccmgr-logs").mkdir()
+        (data / "tmp").mkdir()
+        (data / "alice-profile.json").write_text("{}", encoding="utf-8")
+        (data / "audit.jsonl").write_text("", encoding="utf-8")
+        (data / "awb.sqlite3").write_bytes(b"")
+        # Start world-readable so harden must actually tighten.
+        for p in [
+            data,
+            data / "operators",
+            data / "ccmgr",
+            data / "alice-profile.json",
+            data / "audit.jsonl",
+            data / "awb.sqlite3",
+        ]:
+            try:
+                p.chmod(0o755 if p.is_dir() else 0o644)
+            except OSError:
+                pass
+        settings = make_settings(data_dir=data)
+        report = harden_data_dir(settings)
+        if not is_posix():
+            assert report.get("skipped") == "non-posix"
+            return
+        assert (data.stat().st_mode & 0o777) == 0o711
+        assert ((data / "operators").stat().st_mode & 0o777) == 0o711
+        assert ((data / "ccmgr").stat().st_mode & 0o777) == 0o700
+        assert ((data / "alice-profile.json").stat().st_mode & 0o777) == 0o600
+        assert ((data / "audit.jsonl").stat().st_mode & 0o777) == 0o600
+        assert ((data / "awb.sqlite3").stat().st_mode & 0o777) == 0o600
+        assert report["applied"]
+
+
 def main() -> int:
     test_sanitize_unix_user()
     test_build_child_env_drops_secrets()
@@ -162,6 +200,7 @@ def main() -> int:
     test_operator_identity_requires_provisioning()
     test_doctor_off_mode_ok()
     test_doctor_missing_identity_fails()
+    test_harden_data_dir_modes()
     print("ISOLATION_OK")
     return 0
 
