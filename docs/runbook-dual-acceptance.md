@@ -12,7 +12,8 @@ node scripts/smoke_awb_approval_contract.mjs   # SMOKE_AWB_APPROVAL_OK
 ## 真机 UI 清单（Desktop）
 
 > 自动化已覆盖隔离/审批契约（`SMOKE_AWB_DUAL_OK` / `SMOKE_AWB_APPROVAL_OK`）。  
-> 下列步骤需 **已安装/可启动的 Cindy desktop**（本仓 monorepo `pnpm install` + `pnpm --filter desktop dev` 或打包产物）。
+> 下列步骤需 **已安装/可启动的 Beatrice desktop**（`client/` monorepo：`pnpm install` + `pnpm --filter desktop dev` 或打包产物）。  
+> Beatrice = 产品客户端；Cindy = 上游开源底座。
 
 前置：
 
@@ -23,7 +24,8 @@ python control/awbctl.py --data-dir ./data operator create bob --display-name Bo
 python control/awbctl.py --data-dir ./data token issue --operator alice --profile --server-url http://127.0.0.1:8788
 python control/awbctl.py --data-dir ./data token issue --operator bob --profile --server-url http://127.0.0.1:8788
 cd server && python -m awb_server --data-dir ../data --port 8788
-# 另开终端：启动 Cindy desktop（awb/primary）
+# 另开终端：启动 Beatrice desktop
+# cd client && AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 # 产品模式默认 ON：应直接进 local，无云登录硬门；设置无 IM/计费；新建会话无 Codex/Pi 主入口
 # 关闭裁剪：AWB_PRODUCT_MODE=0
 ```

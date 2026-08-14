@@ -13,7 +13,7 @@
 | **正式上线** | [`docs/runbook-deploy-production.md`](../docs/runbook-deploy-production.md) |
 | Server 运维 / 隔离 / 限流 | [`docs/runbook-server.md`](../docs/runbook-server.md) |
 | Admin 建号与连接包 | [`docs/runbook-admin-web.md`](../docs/runbook-admin-web.md) |
-| 客户端 | [`docs/runbook-client.md`](../docs/runbook-client.md) |
+| Beatrice 客户端 | [`docs/runbook-client.md`](../docs/runbook-client.md) |
 | 本机 Docker lab | [`docker/README.md`](docker/README.md) |
 | 文档总索引 | [`docs/README.md`](../docs/README.md) |
 

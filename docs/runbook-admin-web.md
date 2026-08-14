@@ -61,7 +61,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
    - Linux 上：OS 用户 + chown（隔离开启时）
    - `default` 工作区
    - **签发一个连接包**
-4. 弹层展示 **扁平** `client_profile` JSON → 复制 / 下载发给用户
+4. 弹层展示 **扁平** `client_profile` JSON → 复制 / 下载发给用户（导入 **Beatrice** 客户端）
 
 ### 连接包（一账号一包）
 

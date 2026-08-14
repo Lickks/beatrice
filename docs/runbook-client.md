@@ -1,10 +1,14 @@
-# Runbook — Cindy client（AWB 产品路径）
+# Runbook — Beatrice 客户端（AWB 产品路径）
+
+> **Beatrice** = 产品桌面客户端。  
+> **Cindy** = 上游开源 monorepo / fork 底座（`client/`，包名多 `@cindy/*`）。
 
 ## Pin
 
-- 嵌套仓：`client/` → makecindy/cindy fork  
+- 嵌套仓：`client/` → 基于 [makecindy/cindy](https://github.com/makecindy/cindy) 的 fork  
+- 产品名：`Beatrice`（`apps/desktop` `productName`、`BRAND_NAME`）  
 - 工作分支习惯：`awb/primary`（以 submodule 实际指针为准）  
-- 远程包：`client/packages/awb-remote`（`@cindy/awb-remote`）
+- 远程包：`client/packages/awb-remote`（`@cindy/awb-remote`，包作用域仍是上游命名）
 
 ## Product remote model (ADR-0003)
 
@@ -57,22 +61,32 @@ const file = await client.fsRead('demo', 'a.txt');
 ### How to use (desktop)
 
 1. 启动 Server；Admin 建号拿连接包（或 `awbctl token issue --profile`）。
-2. 客户端：导入连接包 → 测试连接。
+2. **Beatrice**：导入连接包 → 测试连接。
 3. **打开 AWB 工作区会话** → `remoteHostId=awb`，`workingDir` 指向 Server workspace。
 4. 发消息走 Server/cc-mgr；侧栏文件树 `fs_list`；文件夹上传走 zip + `fs_extract_archive`。
 5. 切模型/权限：写本地 sessions + 下次 turn 透传；**不要**走 `maker.setModel` / `setPermissionMode` 当 AWB 主路径。
 6. 「清除连接」只清本地 profile，**不会**自动删会话列表里的 AWB 历史。
 
-### 改完客户端必须重启 Electron
-
-HMR 对 main/preload/IPC 不可靠。仓库约定见根目录 `AGENTS.md`：
+### 启动与重启
 
 ```bash
+cd client
+AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
+```
+
+改完 main / preload / IPC / AWB 相关代码后 **必须重启 Electron**（HMR 不可靠）：
+
+```bash
+# Windows 示例
 taskkill //F //IM electron.exe //T
+# 若已打安装包/产物名：
+# taskkill //F //IM Beatrice.exe //T
 cd client
 AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 # 等到 Maker initialized / registering maker:* IPC handlers
 ```
+
+userData 目录（global 区常见）：`%APPDATA%\BeatriceGlobal\`（历史兼容仍可能识别 `CindyGlobal` 等 legacy 路径）。
 
 ## Product mode（默认 ON）
 
@@ -80,7 +94,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 
 | Flag | Effect |
 |---|---|
-| C1 | 应用 session 为 `signed-out` 时自动 `enterLocalMode`（云登录不作硬门） |
+| C1 | 应用 session 为 `signed-out` 时自动 `enterLocalMode`（**不**依赖 Cindy/Beatrice 云登录硬门） |
 | C2 | 新会话 agent 切换隐藏 `codex` / `pi`（Claude 为主） |
 | C7 | Settings 隐藏 `im-bot` / `billing`；相关可见性函数返回 false |
 

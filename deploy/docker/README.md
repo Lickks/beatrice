@@ -5,7 +5,7 @@
 ## Shape
 
 ```text
-Cindy / curl  --Token-->  AWB Server (Linux container)
+Beatrice / curl  --Token-->  AWB Server (Linux container)
                               │
                               ├─ product chat → per-operator cc-mgr (Node Claude SDK)
                               ├─ helpers      → TurnRuntime demo / direct claude

@@ -38,7 +38,7 @@
 
 - AWB token 签发、DB schema、Admin Web 全量 RPC 设计
 - Docker / systemd 部署手册（只列 Claude 相关约束）
-- 客户端 Cindy 本机 UI 缓存（仅作互补约束）
+- 客户端 Beatrice 本机 UI 缓存（仅作互补约束；底座为 Cindy fork）
 
 ### 2.3 产品策略（期望保持）
 

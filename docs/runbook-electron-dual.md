@@ -10,7 +10,7 @@
 | better-sqlite3 Electron ABI | `node scripts/ensure-deps.mjs` 已生成 cache；`dev-local-env` 注入 `XDT_BETTER_SQLITE3_NATIVE_BINDING` |
 | 桌面启动 | **已进 local 模式**；`localDb.ensureReady.ok` / DbClient smoke OK |
 | 协议双人 | `node scripts/e2e_desktop_dual_http.mjs` → **E2E_DESKTOP_DUAL_HTTP_OK** |
-| GUI 点击双人 | 仍需人工在已启动的 Cindy 窗口按 [`runbook-dual-acceptance.md`](runbook-dual-acceptance.md) 点 |
+| GUI 点击双人 | 仍需人工在已启动的 **Beatrice** 窗口按 [`runbook-dual-acceptance.md`](runbook-dual-acceptance.md) 点 |
 
 ### 曾出现的 ABI 报错
 
@@ -31,9 +31,10 @@ node scripts/ensure-deps.mjs
 若仍弹窗：先杀进程再清半残库后重启：
 
 ```bash
-taskkill /F /IM Cindy.exe /IM electron.exe
-del %APPDATA%\CindyGlobal\cindy-local-v1.db*
-cd client && pnpm --filter desktop run dev
+taskkill /F /IM Beatrice.exe /IM electron.exe
+# userData：global 区常见 BeatriceGlobal；legacy 兼容仍可能有 CindyGlobal
+del %APPDATA%\BeatriceGlobal\*-local-v1.db*
+cd client && set AWB_PRODUCT_MODE=1 && pnpm --filter desktop run dev
 ```
 
 ## 一键准备
@@ -56,7 +57,7 @@ python control/awbctl.py --data-dir ./data token issue --operator alice --profil
 python control/awbctl.py --data-dir ./data token issue --operator bob --profile --server-url http://127.0.0.1:8788 > data/bob-profile.json
 cd server && set AWB_ENGINE=demo && python -m awb_server --data-dir ../data --port 8788
 
-# 4) 桌面
+# 4) Beatrice 桌面
 cd ../client
 set AWB_PRODUCT_MODE=1
 pnpm --filter desktop run dev

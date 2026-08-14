@@ -1,6 +1,6 @@
 # 正式上线部署手册（Workbench Server）
 
-面向：**要把 AWB 部署到真实 Linux 服务器，给真实用户用 Cindy 连接**。
+面向：**要把 AWB 部署到真实 Linux 服务器，给真实用户用 Beatrice 桌面客户端连接**。
 
 > **先分清两件事**  
 > - `deploy/docker` + `.env.lab` = **实验室 / 开发联调**，本机验证用。  
@@ -32,7 +32,7 @@
 ## 2. 架构（上线后长什么样）
 
 ```text
-用户 Cindy ──HTTPS──► Nginx/Caddy ──► awb-server:8788
+用户 Beatrice ──HTTPS──► Nginx/Caddy ──► awb-server:8788
                                          │
                                          ├─ MySQL（账号/token/会话元数据）
                                          ├─ /data/operators/<用户>/（文件与 HOME）
@@ -213,7 +213,7 @@ curl -sS https://awb.example.com/health
 }
 ```
 
-用户：Cindy 客户端 → 导入连接包 → 打开 AWB 工作区 → 发消息。
+用户：Beatrice 客户端 → 导入连接包 → 打开 AWB 工作区 → 发消息。
 
 > **一账号一包。** 可重复查看；只有要换凭证时才点「重新生成连接包」（旧 token 立刻 401）。  
 > 不要为运维方便批量 reissue。领取码 `/claim` 不是生产主路径。
@@ -226,7 +226,7 @@ curl -sS https://awb.example.com/health
 - [ ] Admin 能登录  
 - [ ] 新建账号成功，有连接包；服务器上存在  
       `/data/operators/<name>/home`、`workspaces/default`  
-- [ ] Cindy 导入后能发消息并收到回复  
+- [ ] Beatrice 导入连接包后能发消息并收到回复  
 - [ ] 让 Agent 写 `README.md`，文件在 **工作区根**  
       （`workspaces/<ws>/README.md`），不是 `$HOME/docs`  
 - [ ] 两个账号互不可读对方目录（隔离）  
@@ -330,7 +330,7 @@ curl -sS http://127.0.0.1:8788/health
 curl -sS https://awb.example.com/health
 
 # 6) 浏览器
-# https://awb.example.com/admin/  → 建账号 → 发连接包 → Cindy 导入验收
+# https://awb.example.com/admin/  → 建账号 → 发连接包 → Beatrice 导入验收
 ```
 
 ---

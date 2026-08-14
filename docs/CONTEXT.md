@@ -1,18 +1,26 @@
 # Agent Workbench — 术语
 
-小团队共享的远程 Agent 工作台：**桌面客户端（Cindy fork）** 通过 **应用层协议** 连接共享 Linux 上的 **Workbench Server**；Server 管理 Personal Root 与 **Claude Code** 进程。
+小团队共享的远程 Agent 工作台：**桌面客户端 Beatrice**（基于开源 **Cindy** fork）通过 **应用层协议** 连接共享 Linux 上的 **Workbench Server**；Server 管理 Personal Root 与 **Claude Code** 进程。
 
 > 远程形态对齐历史 agentim（HTTP/WS + 凭证），**不是** SSH 主路径。  
-> UI 底座：Cindy。旧 Codexia 路径废弃。
+> UI 底座：开源 Cindy monorepo；**产品品牌：Beatrice**。旧 Codexia 路径废弃。
 
 ## Language
 
 **Workbench / AWB**:  
-产品总称：Client + Server + Admin + 供给工具。  
+产品总称：Beatrice Client + Server + Admin + 供给工具。  
 _Avoid_: agentim 群聊总线, Cindy 官方云 SaaS, 手工 SSH 工作流
 
+**Beatrice**:  
+本产品的桌面客户端品牌与展示名（窗口标题、安装包 `productName`、`BRAND_NAME`、用户口头「客户端」）。  
+_Avoid_: 对用户再叫「Cindy 客户端」；Cindy 仅指上游开源底座
+
+**Cindy**:  
+上游开源项目（[makecindy/cindy](https://github.com/makecindy/cindy)）与本仓 `client/` monorepo fork 来源。工程上仍见 `@cindy/*` 包名、部分 env/区域常量。  
+_Avoid_: 把 Cindy 官方云 SaaS 当本产品主路径；把包名 `@cindy/*` 当成必须改成的产品名
+
 **Client**:  
-Cindy 桌面 fork；展示会话、文件树、审批；持 Access Token 调 Server。产品模式下隐藏 Codex/Pi 主入口与 IM/计费等云向能力。  
+Beatrice 桌面；展示会话、文件树、审批；持 Access Token 调 Server。产品模式下隐藏 Codex/Pi 主入口与 IM/计费等云向能力。  
 _Avoid_: 以本机默认当执行面, 以 SSH 终端当正式 UI
 
 **Workbench Server**:  
@@ -27,7 +35,7 @@ _Avoid_: 仅反向代理静态页, 仅 sshd
 _Avoid_: 自助注册门户（MVP）, 以 SSH 私钥当产品身份
 
 **Connection Pack / 连接包**:  
-发给用户导入客户端的扁平 JSON：`server_url` + `access_token` + `operator` + `display_name`。  
+发给用户导入 **Beatrice** 的扁平 JSON：`server_url` + `access_token` + `operator` + `display_name`。  
 产品语义：**一账号一包**；可在 Admin 重复查看；「重新生成」= 吊销旧 token 后签发新包。  
 _Avoid_: 把完整信封当唯一导入格式；无故 reissue 导致全员 401
 
@@ -55,7 +63,7 @@ Claude Code（服务器进程）。
 _Avoid_: 默认 Codex, 在客户端重写 Agent 大脑
 
 **cc-mgr**:  
-产品 Claude 路径：Server 为每个 Operator 托管 Node Claude SDK daemon（socket 在 `state/`），桌面 `remoteCcQueryFactory` 经 WS 对话。
+产品 Claude 路径：Server 为每个 Operator 托管 Node Claude SDK daemon（socket 在 `state/`），Beatrice `remoteCcQueryFactory` 经 WS 对话。
 
 **Control Plane**:  
 `awbctl` + **Admin Web**（`/admin/`）：建 Operator、发/吊销 Token、连接包、代建 Workspace、隔离 Doctor/修复、用量与设置。  
@@ -68,4 +76,4 @@ _Avoid_: 把「审计子系统 / audit_events」当作现行能力（已移除�
 
 **Remote Transport**:  
 HTTPS/WSS 上的 RPC、fs、事件流、cc-mgr WebSocket。  
-_Avoid_: 产品主路径 SSH, 依赖 Cindy 云后端
+_Avoid_: 产品主路径 SSH, 依赖 Cindy 官方云后端

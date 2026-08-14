@@ -384,7 +384,7 @@ https://<server>/admin/
 
 保持不变：
 
-- Cindy 聊天、文件和审批协议
+- Beatrice（Cindy fork）聊天、文件和审批协议
 - 每 Operator 一个 cc-mgr daemon
 - 每人最多 8 个活跃会话
 - 当前用量上报链路

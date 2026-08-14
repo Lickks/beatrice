@@ -31,7 +31,7 @@ python test_admin_isolation.py
 ## Streaming / product path
 
 - 默认 CLI 输出：`AWB_CLAUDE_OUTPUT_FORMAT=stream-json`（可改 `text`）
-- **产品聊天**：cc-mgr（桌面 `remoteCcQueryFactory` + Server 托管 daemon），不是 TurnRuntime
+- **产品聊天**：cc-mgr（Beatrice 桌面 `remoteCcQueryFactory` + Server 托管 daemon），不是 TurnRuntime
 - TurnRuntime 保留给 `demo` / 直连 claude 辅助（如 `session_compact`）
 
 ## Layout
