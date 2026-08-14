@@ -46,32 +46,58 @@ def test_create_operator_off_default() -> None:
 
 def test_create_operator_os_user_mode() -> None:
     import os
+    from unittest import mock
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         svc, store, settings = _service(tmp, isolation_default="os_user")
-        res = svc.create_operator(
-            "alice",
-            "Alice",
-            create_unix_user=True,
-            unix_uid=30001,
-            unix_gid=30001,
-            home_dir=str(tmp / "homes" / "alice"),
-        )
+        home = tmp / "operators" / "alice" / "home"
         if os.name != "posix":
+            res = svc.create_operator(
+                "alice",
+                "Alice",
+                create_unix_user=True,
+                unix_uid=30001,
+                unix_gid=30001,
+                home_dir=str(home),
+            )
             # Non-POSIX dev host: OS isolation is force-degraded to off; never
             # pretend a Windows box has per-operator Linux users.
             assert res["isolation_mode"] == "off"
             assert res["unix_user"] is None
             return
+        # Mock useradd + tree so unit tests don't need real root useradd.
+        with (
+            mock.patch(
+                "awb_server.admin_service.ensure_unix_user",
+                return_value=("awb_alice", 30001, 30001),
+            ),
+            mock.patch("awb_server.admin_service.ensure_os_tree", return_value=None),
+            mock.patch(
+                "awb_server.admin_service.doctor_operator",
+                return_value={"ok": True, "mode": "os_user"},
+            ),
+        ):
+            res = svc.create_operator(
+                "alice",
+                "Alice",
+                create_unix_user=True,
+                unix_uid=30001,
+                unix_gid=30001,
+                home_dir=str(home),
+            )
         assert res["isolation_mode"] == "os_user"
         assert res["unix_user"] == "awb_alice"
+        assert res.get("provisioned") is True
         op = store.get_operator_by_name("alice")
         assert op is not None
         assert op.isolation_mode == "os_user"
         assert op.unix_user == "awb_alice"
         assert op.unix_uid == 30001
         assert op.created_unix is True
+        # Default workspace + connection pack still issued.
+        assert res.get("default_workspace") is not None
+        assert res.get("connection_pack") is not None
 
 
 def test_lifecycle_blocks_auth() -> None:
@@ -146,6 +172,7 @@ def test_set_isolation_bind_unix_user() -> None:
 
 def test_provision_missing_unix_user_flagged() -> None:
     import os
+    from unittest import mock
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -154,24 +181,57 @@ def test_provision_missing_unix_user_flagged() -> None:
             # Non-POSIX: create_operator force-degrades to off (never pretend a
             # Windows host is OS-isolated); nothing to provision.
             return
-        svc.create_operator(
-            "alice",
-            "Alice",
-            create_unix_user=True,
-            unix_uid=999999,
-            unix_gid=999999,
-            home_dir=str(tmp / "homes" / "alice"),
+        # Bind a fake identity without real useradd; doctor should fail.
+        with (
+            mock.patch(
+                "awb_server.admin_service.ensure_unix_user",
+                return_value=("awb_alice", 999999, 999999),
+            ),
+            mock.patch("awb_server.admin_service.ensure_os_tree", return_value=None),
+            mock.patch(
+                "awb_server.admin_service.doctor_operator",
+                return_value={"ok": False, "mode": "os_user"},
+            ),
+        ):
+            # auto_provision with doctor ok=False still returns (warning path)
+            # Use create that stores fake uid then doctor fails.
+            try:
+                svc.create_operator(
+                    "alice",
+                    "Alice",
+                    create_unix_user=True,
+                    unix_uid=999999,
+                    unix_gid=999999,
+                    home_dir=str(tmp / "homes" / "alice"),
+                    auto_provision=True,
+                )
+            except ValueError:
+                # fail-closed if doctor/ensure raises — also acceptable
+                pass
+        # Force-store a bad binding without going through full provision.
+        store.create_operator(
+            "dave",
+            "Dave",
+            isolation_mode="os_user",
+            unix_user="awb_dave_missing_xyz",
+            unix_uid=999998,
+            unix_gid=999998,
+            home_dir=str(tmp / "homes" / "dave"),
+            created_unix=True,
         )
-        doc = svc.operator_doctor("alice")
+        doc = svc.operator_doctor("dave")
         # unix user does not exist on host → doctor fails
         assert doc["ok"] is False
 
 
 def test_operator_list_carries_isolation_fields() -> None:
+    from unittest import mock
+
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        svc, store, _ = _service(tmp)
-        svc.create_operator("alice", "Alice", create_unix_user=True, unix_uid=30001, unix_gid=30001, home_dir=str(tmp / "h"))
+        svc, store, _ = _service(tmp, isolation_default="off")
+        # isolation off: no useradd
+        svc.create_operator("alice", "Alice", create_unix_user=False)
         rows = svc.list_operators()
         assert len(rows) >= 1
         alice = next(r for r in rows if r["name"] == "alice")

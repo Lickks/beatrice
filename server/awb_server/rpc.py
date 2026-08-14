@@ -628,9 +628,16 @@ class RpcRouter:
         create_default = params.get("create_default_workspace", True)
         if isinstance(create_default, str):
             create_default = create_default.strip().lower() not in ("0", "false", "no")
-        create_unix = params.get("create_unix_user", False)
-        if isinstance(create_unix, str):
-            create_unix = create_unix.strip().lower() in ("1", "true", "yes", "on")
+        # Product default: auto OS user when isolation is on (None → service decides).
+        # Explicit false skips useradd (dev/tests only).
+        create_unix_raw = params.get("create_unix_user", None)
+        create_unix: bool | None
+        if create_unix_raw is None:
+            create_unix = None
+        elif isinstance(create_unix_raw, str):
+            create_unix = create_unix_raw.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            create_unix = bool(create_unix_raw)
         issue_pack = params.get("issue_connection_pack", params.get("issue_pack", True))
         if isinstance(issue_pack, str):
             issue_pack = issue_pack.strip().lower() not in ("0", "false", "no", "off")
@@ -646,12 +653,19 @@ class RpcRouter:
                 unix_gid=params.get("unix_gid"),
                 home_dir=params.get("home_dir"),
                 credential_mode=params.get("credential_mode"),
-                create_unix_user=bool(create_unix),
+                create_unix_user=create_unix,
                 issue_connection_pack=bool(issue_pack),
                 server_url=str(server_url).strip() if server_url else None,
+                auto_provision=True,
             )
         except ValueError as e:
-            raise RpcError(str(e), "operator_exists" if "exists" in str(e) else "bad_params") from e
+            msg = str(e)
+            code = "bad_params"
+            if "exists" in msg:
+                code = "operator_exists"
+            elif "useradd" in msg or "isolation_" in msg:
+                code = "isolation_provision_failed"
+            raise RpcError(msg, code) from e
 
     def admin_operator_provision(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

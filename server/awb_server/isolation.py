@@ -70,6 +70,54 @@ def sanitize_unix_user(operator_name: str, prefix: str = "awb_") -> str:
     return f"{prefix}{base}"
 
 
+def ensure_unix_user(
+    operator_name: str,
+    *,
+    prefix: str = "awb_",
+    unix_user: str | None = None,
+    unix_uid: int | None = None,
+) -> tuple[str, int, int]:
+    """Create or bind the per-operator Linux user. Returns (user, uid, gid).
+
+    Product path: admin create-account runs as root in the Docker lab and must
+    auto-provision the OS user so Claude can run with a real uid (not shared root).
+    If the user already exists, bind to its passwd entry.
+    """
+    if not is_posix():
+        raise IsolationError("OS isolation requires POSIX host", "isolation_not_posix")
+    import pwd  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    user = (unix_user or sanitize_unix_user(operator_name, prefix)).strip()
+    if not user:
+        raise IsolationError("empty unix user name", "isolation_unix_user_invalid")
+    try:
+        entry = pwd.getpwnam(user)
+        return user, int(entry.pw_uid), int(entry.pw_gid)
+    except KeyError:
+        pass
+
+    cmd = ["useradd", "-M", "-s", "/usr/sbin/nologin"]
+    # -M: do not create /home/<user> under the distro default; we own
+    # personal_root/home via ensure_os_tree instead.
+    if unix_uid is not None:
+        cmd += ["-u", str(int(unix_uid))]
+    cmd.append(user)
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        try:
+            entry = pwd.getpwnam(user)
+            return user, int(entry.pw_uid), int(entry.pw_gid)
+        except KeyError as e:
+            err = (proc.stderr or proc.stdout or "").strip() or str(proc.returncode)
+            raise IsolationError(
+                f"useradd {user!r} failed: {err}",
+                "isolation_useradd_failed",
+            ) from e
+    entry = pwd.getpwnam(user)
+    return user, int(entry.pw_uid), int(entry.pw_gid)
+
+
 def operator_identity(op: Operator, settings: Settings | None = None) -> OperatorIdentity | None:
     """Resolve the operator's Linux identity, or None when isolation is off."""
     mode = op.isolation_mode or "off"

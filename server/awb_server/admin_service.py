@@ -7,6 +7,7 @@ from .config import Settings
 from .isolation import (
     doctor_operator,
     ensure_os_tree,
+    ensure_unix_user,
     operator_identity,
     sanitize_unix_user,
 )
@@ -59,10 +60,24 @@ class AdminService:
         unix_gid: int | None = None,
         home_dir: str | None = None,
         credential_mode: str | None = None,
-        create_unix_user: bool = False,
+        create_unix_user: bool | None = None,
         issue_connection_pack: bool = True,
         server_url: str | None = None,
+        auto_provision: bool = True,
     ) -> dict[str, Any]:
+        """Create an operator account fully ready for product use.
+
+        Product contract (isolation on + POSIX + root server):
+          1. MySQL operators row
+          2. personal_root + workspaces/
+          3. Linux user (useradd) + uid/gid bound
+          4. ensure_os_tree (home/.claude/tmp, workspaces, state → 0700 op-owned)
+          5. default workspace ``default`` (op-owned)
+          6. connection pack (token + client_profile)
+
+        Fail closed on OS isolation hosts: half-provisioned accounts are not returned.
+        Non-POSIX / isolation off: skip OS user steps, still create root + default ws + pack.
+        """
         mode = (isolation_mode or self.settings.isolation_default_mode).strip().lower()
         if mode not in ("off", "os_user", "os_user_sandbox"):
             mode = "off"
@@ -76,16 +91,40 @@ class AdminService:
 
             if os.name != "posix":
                 mode = "off"
+
+        # Default: when isolation is on, always create/bind the OS user.
+        # Explicit create_unix_user=False allows tests/dev to skip useradd.
+        if create_unix_user is None:
+            create_unix_user = mode != "off"
+
         op_unix_user = unix_user
         op_home = home_dir
         op_uid = unix_uid
         op_gid = unix_gid
         created_unix = False
+        provision: dict[str, Any] | None = None
+
         if mode != "off" and create_unix_user:
-            op_unix_user = unix_user or sanitize_unix_user(name, self.settings.isolation_user_prefix)
-            # create_operator persists metadata; actual useradd happens in
-            # provision_operator (needs root). Store the intended identity now.
+            # Resolve / create Linux user BEFORE persisting so we never store a
+            # half-bound identity without a real passwd entry.
+            try:
+                user, uid, gid = ensure_unix_user(
+                    name,
+                    prefix=self.settings.isolation_user_prefix,
+                    unix_user=unix_user,
+                    unix_uid=unix_uid,
+                )
+            except Exception as e:  # noqa: BLE001
+                code = getattr(e, "code", "isolation_useradd_failed")
+                raise ValueError(f"{code}: {e}") from e
+            op_unix_user, op_uid, op_gid = user, uid, gid
+            if not op_home:
+                # Prefer personal_root/home (not distro /home/<user>); tree is
+                # owned via ensure_os_tree after the operators row exists.
+                root_preview = (self.settings.operators_root / name.strip()).resolve()
+                op_home = str(root_preview / "home")
             created_unix = True
+
         op = self.store.create_operator(
             name,
             display_name,
@@ -97,6 +136,23 @@ class AdminService:
             credential_mode=cred,
             created_unix=created_unix,
         )
+
+        # Full OS tree + ownership right after create (not a separate admin click).
+        if mode != "off" and auto_provision and op.unix_user and op.unix_uid is not None:
+            try:
+                ensure_os_tree(op, self.settings)
+                doctor = doctor_operator(op, self.settings)
+                provision = {"ok": doctor.get("ok"), "doctor": doctor}
+                if not doctor.get("ok"):
+                    # Soft note: account exists; caller sees doctor failures.
+                    provision["warning"] = "os tree provisioned but doctor reported issues"
+            except Exception as e:  # noqa: BLE001
+                # Fail closed for product isolation: do not hand out a pack that
+                # will write to $HOME/docs because workspaces are root-owned.
+                raise ValueError(
+                    f"isolation_provision_failed: {e}"
+                ) from e
+
         ws = None
         if create_default_workspace:
             try:
@@ -111,6 +167,32 @@ class AdminService:
                         "path": existing.path,
                         "created_at": existing.created_at,
                     }
+            # Re-chown workspace tree after create (upload path also chowns files).
+            if (
+                ws
+                and mode != "off"
+                and op.unix_uid is not None
+                and op.unix_gid is not None
+            ):
+                try:
+                    from .fs import chown_path_to_operator, chown_tree_to_operator
+
+                    chown_path_to_operator(
+                        Path(ws["path"]),
+                        uid=op.unix_uid,
+                        gid=op.unix_gid,
+                        mode=0o755,
+                    )
+                    chown_tree_to_operator(
+                        Path(ws["path"]),
+                        uid=op.unix_uid,
+                        gid=op.unix_gid,
+                    )
+                except Exception:
+                    pass
+
+        # Refresh operator row in case ensure_os_tree / store updated paths.
+        op = self.store.get_operator(op.id) or op
         out: dict[str, Any] = {
             "id": op.id,
             "name": op.name,
@@ -126,7 +208,19 @@ class AdminService:
             "home_dir": op.home_dir,
             "credential_mode": op.credential_mode,
             "lifecycle": op.lifecycle,
+            "created_unix": op.created_unix,
+            "provisioned": bool(
+                mode == "off"
+                or (
+                    op.unix_user
+                    and op.unix_uid is not None
+                    and provision is not None
+                    and provision.get("ok")
+                )
+            ),
         }
+        if provision is not None:
+            out["provision"] = provision
         # Connection pack is bound to the account: create ⇒ issue one pack by default.
         if issue_connection_pack:
             pack = self.issue_token_pack(
@@ -141,14 +235,39 @@ class AdminService:
     def provision_operator(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
         """Create/fix the operator OS tree (home/workspaces/state owners+modes).
 
-        Runs the POSIX tree provisioning (chown 0700) and returns doctor output.
-        Actual ``useradd`` (creating the Linux user + uid) is out of process and
-        must be done by a privileged provisioner; this validates the result.
+        Prefer create_operator(auto_provision=True) for new accounts. This remains
+        for re-fix / doctor-fix after host useradd or volume restore.
+        When unix identity is missing but isolation is on, attempts useradd first.
         """
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         settings = settings or self.settings
+        mode = (op.isolation_mode or "off").strip().lower()
+        if mode != "off" and (not op.unix_user or op.unix_uid is None or op.unix_gid is None):
+            try:
+                user, uid, gid = ensure_unix_user(
+                    op.name,
+                    prefix=settings.isolation_user_prefix,
+                    unix_user=op.unix_user,
+                    unix_uid=op.unix_uid,
+                )
+                home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
+                op = self.store.set_operator_isolation(
+                    op.id,
+                    isolation_mode=mode,
+                    unix_user=user,
+                    unix_uid=uid,
+                    unix_gid=gid,
+                    home_dir=home,
+                    created_unix=True,
+                ) or op
+            except Exception as e:  # noqa: BLE001
+                return {
+                    "ok": False,
+                    "code": getattr(e, "code", "isolation_useradd_failed"),
+                    "error": str(e),
+                }
         try:
             ensure_os_tree(op, settings)
         except Exception as e:  # noqa: BLE001
