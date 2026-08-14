@@ -210,9 +210,18 @@ def spawn_as_operator(
             preexec_fn=_drop,
         )
 
-    # runuser / sudo wrappers (works when the server runs as a privileged user).
+    # runuser / sudo wrappers. The server runs as an unprivileged user, so
+    # runuser alone ("may not be used by non-root") and bare `sudo -u` both
+    # fail against our sudoers rules. The working shape is:
+    #   sudo -n runuser -u <user> -- <cmd>
+    # (sudoers grants `awb ALL=(ALL) NOPASSWD: /usr/sbin/runuser`).
     if backend in ("runuser", "sudo"):
-        wrapper = ["runuser", "-u", ident.unix_user, "--"] if backend == "runuser" else ["sudo", "-u", ident.unix_user, "--"]
+        if shutil.which("sudo") and shutil.which("runuser"):
+            wrapper = ["sudo", "-n", "runuser", "-u", ident.unix_user, "--"]
+        elif backend == "sudo":
+            wrapper = ["sudo", "-u", ident.unix_user, "--"]
+        else:
+            wrapper = ["runuser", "-u", ident.unix_user, "--"]
         return subprocess.Popen(
             wrapper + cmd,
             cwd=str(cwd),

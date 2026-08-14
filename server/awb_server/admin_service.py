@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .config import Settings
@@ -150,6 +151,94 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         return doctor_operator(op, settings or self.settings)
+
+    def set_operator_isolation(
+        self,
+        name_or_id: str,
+        *,
+        isolation_mode: str | None = None,
+        unix_user: str | None = None,
+        unix_uid: int | None = None,
+        unix_gid: int | None = None,
+        home_dir: str | None = None,
+        created_unix: bool = False,
+    ) -> dict[str, Any]:
+        """Bind an admin-created Linux user to an operator (Web admin path).
+
+        The admin creates the unix user on the host first; this only records the
+        binding and (when provision requested) fixes the OS tree ownership. If
+        uid/gid are omitted we resolve them from the host's passwd.
+        """
+        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        mode = (isolation_mode or op.isolation_mode or "off").strip().lower()
+        if mode not in ("off", "os_user", "os_user_sandbox"):
+            mode = "off"
+        if mode != "off":
+            import os
+
+            if os.name != "posix":
+                # Explicit admin binding to an OS user cannot work on a non-POSIX
+                # host; fail closed instead of silently recording a fake identity.
+                return {
+                    "ok": False,
+                    "code": "isolation_not_posix",
+                    "error": "OS isolation requires a POSIX host",
+                }
+        user = unix_user or op.unix_user
+        uid, gid = unix_uid, unix_gid
+        if mode != "off" and user and (uid is None or gid is None):
+            import pwd  # noqa: PLC0415
+
+            try:
+                entry = pwd.getpwnam(user)
+                uid, gid = entry.pw_uid, entry.pw_gid
+            except KeyError:
+                return {
+                    "ok": False,
+                    "code": "unix_user_missing",
+                    "error": f"unix user {user!r} does not exist; create it first "
+                    "(sudo useradd -m -s /usr/sbin/nologin -u <uid> {user})",
+                }
+        home = home_dir or op.home_dir
+        if mode != "off" and not home:
+            home = str(Path(op.personal_root).resolve() / "home")
+        try:
+            updated = self.store.set_operator_isolation(
+                op.id,
+                isolation_mode=mode,
+                unix_user=user,
+                unix_uid=uid,
+                unix_gid=gid,
+                home_dir=home,
+                created_unix=created_unix,
+            )
+        except ValueError as e:
+            return {"ok": False, "code": "bad_params", "error": str(e)}
+        if not updated:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        self.store.audit_write(
+            "admin_operator_set_isolation",
+            actor="admin",
+            detail={
+                "name": updated.name,
+                "isolation_mode": updated.isolation_mode,
+                "unix_user": updated.unix_user,
+                "unix_uid": updated.unix_uid,
+                "home_dir": updated.home_dir,
+            },
+        )
+        return {
+            "ok": True,
+            "name": updated.name,
+            "isolation_mode": updated.isolation_mode,
+            "unix_user": updated.unix_user,
+            "unix_uid": updated.unix_uid,
+            "unix_gid": updated.unix_gid,
+            "home_dir": updated.home_dir,
+            "lifecycle": updated.lifecycle,
+        }
 
     def suspend_operator(self, name_or_id: str, *, reason: str = "") -> dict[str, Any]:
         op = self.store.set_operator_lifecycle(name_or_id, "suspended")

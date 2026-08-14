@@ -71,6 +71,7 @@ class RpcRouter:
             "admin_operator_set_active": self.admin_operator_set_active,
             "admin_operator_provision": self.admin_operator_provision,
             "admin_operator_doctor": self.admin_operator_doctor,
+            "admin_operator_set_isolation": self.admin_operator_set_isolation,
             "admin_operator_suspend": self.admin_operator_suspend,
             "admin_operator_resume": self.admin_operator_resume,
             "admin_operator_archive": self.admin_operator_archive,
@@ -613,6 +614,25 @@ class RpcRouter:
         if not name:
             raise RpcError("name required", "bad_params")
         return self.admin.operator_doctor(name)
+
+    def admin_operator_set_isolation(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        res = self.admin.set_operator_isolation(
+            name,
+            isolation_mode=params.get("isolation_mode"),
+            unix_user=params.get("unix_user"),
+            unix_uid=params.get("unix_uid"),
+            unix_gid=params.get("unix_gid"),
+            home_dir=params.get("home_dir"),
+            created_unix=bool(params.get("created_unix") or False),
+        )
+        if not res.get("ok"):
+            code = res.get("code") or "not_found"
+            raise RpcError(str(res.get("error") or "failed"), code, 404 if code == "not_found" else 400)
+        return res
 
     def admin_operator_suspend(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

@@ -119,6 +119,29 @@ def test_doctor_off_mode() -> None:
         assert doc["mode"] == "off"
 
 
+def test_set_isolation_bind_unix_user() -> None:
+    import os
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp)
+        svc.create_operator("carol", "Carol")
+        if os.name != "posix":
+            # non-POSIX: explicit OS-user binding fails closed
+            res = svc.set_operator_isolation(
+                "carol", isolation_mode="os_user", unix_user="awb_carol"
+            )
+            assert res["ok"] is False
+            assert res.get("code") == "isolation_not_posix"
+            return
+        # POSIX: user doesn't exist → fail with guidance
+        res = svc.set_operator_isolation(
+            "carol", isolation_mode="os_user", unix_user="awb_nonexistent_xyz"
+        )
+        assert res["ok"] is False
+        assert res.get("code") == "unix_user_missing"
+
+
 def test_provision_missing_unix_user_flagged() -> None:
     import os
 
@@ -148,6 +171,7 @@ def main() -> int:
     test_lifecycle_blocks_auth()
     test_archive_blocks_auth()
     test_doctor_off_mode()
+    test_set_isolation_bind_unix_user()
     test_provision_missing_unix_user_flagged()
     print("ADMIN_ISOLATION_OK")
     return 0
