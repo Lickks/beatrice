@@ -250,24 +250,26 @@ export default function OperatorDetailPage() {
         </p>
       </div>
 
-      <div className="tabs">
-        <button className={tab === "pack" ? "on" : ""} onClick={() => setTab("pack")}>
-          连接包
-        </button>
-        <button className={tab === "usage" ? "on" : ""} onClick={() => setTab("usage")}>
-          用量
-        </button>
-        <button className={tab === "ws" ? "on" : ""} onClick={() => setTab("ws")}>
-          工作区
-        </button>
-        <button className={tab === "sess" ? "on" : ""} onClick={() => setTab("sess")}>
-          会话
-        </button>
-        <button className={tab === "iso" ? "on" : ""} onClick={() => setTab("iso")}>
-          隔离
-        </button>
-      </div>
-
+      <div className="detail-layout">
+        <aside className="subnav">
+          <div className="subnav-label">账号详情</div>
+          <button className={tab === "pack" ? "on" : ""} onClick={() => setTab("pack")}>
+            连接包
+          </button>
+          <button className={tab === "usage" ? "on" : ""} onClick={() => setTab("usage")}>
+            用量
+          </button>
+          <button className={tab === "ws" ? "on" : ""} onClick={() => setTab("ws")}>
+            工作区
+          </button>
+          <button className={tab === "sess" ? "on" : ""} onClick={() => setTab("sess")}>
+            会话
+          </button>
+          <button className={tab === "iso" ? "on" : ""} onClick={() => setTab("iso")}>
+            隔离
+          </button>
+        </aside>
+        <section className="subnav-content">
       {tab === "pack" && (
         <div>
           <div className="panel">
@@ -555,6 +557,9 @@ export default function OperatorDetailPage() {
           </table>
         </div>
       )}
+
+        </section>
+      </div>
 
       {pack && <PackModal pack={pack} onClose={() => setPack(null)} />}
     </div>

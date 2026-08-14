@@ -76,6 +76,30 @@ export default function OperatorsPage() {
       </div>
       {err && <p className="err">{err}</p>}
 
+      {/* 顶部统计条：直接从列表聚合，不额外请求 */}
+      <div className="stats">
+        <div className="stat-chip">
+          <span className="stat-n">{rows.length}</span>
+          <span className="stat-l">账号</span>
+        </div>
+        <div className="stat-chip">
+          <span className="stat-n">{rows.filter((o) => o.active).length}</span>
+          <span className="stat-l">启用</span>
+        </div>
+        <div className="stat-chip">
+          <span className="stat-n">{rows.reduce((s, o) => s + (o.tokens_active || 0), 0)}</span>
+          <span className="stat-l">有效 Token</span>
+        </div>
+        <div className="stat-chip">
+          <span className="stat-n">{rows.reduce((s, o) => s + (o.workspaces || 0), 0)}</span>
+          <span className="stat-l">工作区</span>
+        </div>
+        <div className="stat-chip">
+          <span className="stat-n">{rows.reduce((s, o) => s + (o.sessions || 0), 0)}</span>
+          <span className="stat-l">会话</span>
+        </div>
+      </div>
+
       <div className="panel">
         <h3>创建 Operator</h3>
         <form onSubmit={onCreate}>

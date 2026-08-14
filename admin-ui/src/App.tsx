@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import LoginPage from "./pages/LoginPage";
+import DashboardPage from "./pages/DashboardPage";
 import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
-import AuditPage from "./pages/AuditPage";
 import SettingsPage from "./pages/SettingsPage";
-import { IconAudit, IconBrand, IconLogout, IconSettings, IconUsers } from "./icons";
+import { IconBrand, IconHome, IconLogout, IconSettings, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -25,16 +25,16 @@ function Shell({ children }: { children: ReactNode }) {
         <div className="nav-label">管理</div>
         <nav>
           <NavLink to="/" end>
+            <IconHome />
+            概览
+          </NavLink>
+          <NavLink to="/operators">
             <IconUsers />
             账号
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />
             设置
-          </NavLink>
-          <NavLink to="/audit">
-            <IconAudit />
-            审计
           </NavLink>
         </nav>
         <div className="side-foot">
@@ -64,11 +64,18 @@ export default function App() {
         path="/"
         element={
           <Private>
+            <DashboardPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/operators"
+        element={
+          <Private>
             <OperatorsPage />
           </Private>
         }
       />
-      <Route path="/operators" element={<Navigate to="/" replace />} />
       <Route
         path="/operators/:name"
         element={
@@ -77,8 +84,6 @@ export default function App() {
           </Private>
         }
       />
-      {/* 连接包已并入账号详情，旧入口重定向 */}
-      <Route path="/packs" element={<Navigate to="/" replace />} />
       <Route
         path="/settings"
         element={
@@ -87,17 +92,13 @@ export default function App() {
           </Private>
         }
       />
-      <Route
-        path="/audit"
-        element={
-          <Private>
-            <AuditPage />
-          </Private>
-        }
-      />
-      <Route path="/tokens" element={<Navigate to="/" replace />} />
-      <Route path="/sessions" element={<Navigate to="/" replace />} />
-      <Route path="/processes" element={<Navigate to="/" replace />} />
+      {/* 审计已并入「概览」页的最近操作区，旧入口重定向 */}
+      <Route path="/audit" element={<Navigate to="/" replace />} />
+      {/* 连接包已并入账号详情，旧入口重定向 */}
+      <Route path="/packs" element={<Navigate to="/operators" replace />} />
+      <Route path="/tokens" element={<Navigate to="/operators" replace />} />
+      <Route path="/sessions" element={<Navigate to="/operators" replace />} />
+      <Route path="/processes" element={<Navigate to="/operators" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

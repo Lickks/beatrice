@@ -331,13 +331,20 @@ a.link svg {
   padding: 1.6rem 2rem 4rem;
 }
 
+/* 页面头：sticky 顶栏，分隔内容区 */
 .page-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-  margin-bottom: 1.25rem;
+  padding: 1.1rem 0 0.9rem;
+  margin: -1.6rem 0 1rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
 
 .page-title {
@@ -735,44 +742,141 @@ strong {
   font-weight: 650;
 }
 
-/* ── 页签（pill 化）── */
-.tabs {
+/* ── 详情页两栏：左竖排子导航（客户端设置页式）+ 右内容 ── */
+.detail-layout {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.subnav {
+  position: sticky;
+  top: 1.5rem;
   display: flex;
-  gap: 4px;
-  margin: 1.1rem 0 0.9rem;
+  flex-direction: column;
+  gap: 2px;
   background: var(--panel-soft);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 4px;
-  width: fit-content;
-  max-width: 100%;
-  overflow-x: auto;
+  padding: 0.45rem;
 }
 
-.tabs button {
+.subnav-label {
+  padding: 0.35rem 0.6rem 0.45rem;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.3rem;
+}
+
+.subnav button {
   background: transparent;
-  color: var(--muted);
   border: 0;
   border-radius: 7px;
-  padding: 0.38rem 0.9rem;
+  color: var(--muted);
+  padding: 0.45rem 0.65rem;
+  font: inherit;
   font-size: 13px;
   font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast, 150ms) ease,
+    color var(--motion-fast, 150ms) ease;
 }
 
-.tabs button:hover:not(:disabled) {
-  background: var(--chip);
+.subnav button:hover {
+  background: var(--sidebar-hover);
   color: var(--text);
 }
 
-.tabs button.on {
+.subnav button.on {
   background: var(--accent);
   color: var(--accent-fg);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
 }
 
-.tabs button.on:hover:not(:disabled) {
-  background: var(--accent-hover);
-  color: var(--accent-fg);
+.subnav-content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.subnav-content h3 {
+  margin: 1.1rem 0 0.5rem;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-strong);
+}
+
+/* ── 统计条 ── */
+.stats {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin: 0.9rem 0 1rem;
+}
+
+.stat-chip {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.45rem 0.8rem;
+  box-shadow: var(--shadow-panel);
+}
+
+.stat-n {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-l {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ── 小节标题 ── */
+.section-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-strong);
+  margin: 1.2rem 0 0.5rem;
+}
+
+/* ── 概览快捷入口 ── */
+.quick-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin: 0 0 0.5rem;
+}
+
+.quick-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-strong);
+}
+
+.quick-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 0.15rem;
+}
+
+.btn.link-btn {
+  text-decoration: none;
 }
 
 /* ── 登录页 ── */
