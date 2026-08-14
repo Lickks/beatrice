@@ -27,6 +27,7 @@ from .rate_limit import RateLimiter
 from .rpc import RpcError, RpcRouter
 from .runtime_claude import TurnRuntime
 from .store import Store
+from .term import TermError, TermHost
 
 # Soft cap for multipart upload (bytes). Larger files should be chunked later.
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -82,6 +83,7 @@ def create_app(settings: Settings) -> FastAPI:
     procs = ProcessRegistry()
     runtime = TurnRuntime(store, bus, process_registry=procs, settings=settings)
     ccmgr = CcMgrHost(settings)
+    term_host = TermHost(settings, store)
     from .admin_service import AdminService
 
     admin_svc = AdminService(
@@ -109,6 +111,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.limiter = limiter
     app.state.procs = procs
     app.state.ccmgr = ccmgr
+    app.state.term = term_host
     app.state.gateway_proxy = gateway_proxy
 
     def _rate_key(request: Request, ctx: AuthContext) -> str:
@@ -147,6 +150,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:
+        term_host.stop_all()
         ccmgr.stop_all()
         if gateway_proxy is not None:
             try:
@@ -559,6 +563,86 @@ document.getElementById('btn').onclick = async () => {{
         except CcMgrError as e:
             try:
                 await websocket.send_json({"error": e.args[0] if e.args else str(e), "code": e.code})
+                await websocket.close(code=4410)
+            except Exception:
+                pass
+        except WebSocketDisconnect:
+            pass
+        except Exception:  # pragma: no cover
+            try:
+                await websocket.close(code=4411)
+            except Exception:
+                pass
+
+    @app.websocket("/term")
+    async def term_ws(websocket: WebSocket) -> None:
+        """Interactive PTY shell for an operator workspace.
+
+        Query: workspace (required), cols, rows.
+        Auth: Authorization Bearer or ?token= (same as /cc-mgr).
+        """
+        authorization: str | None = websocket.headers.get("authorization")
+        token_q = websocket.query_params.get("token")
+        auth_header = authorization
+        if not auth_header and token_q:
+            auth_header = f"Bearer {token_q}"
+        try:
+            ctx = authenticate(store, settings.admin_token, auth_header)
+        except HTTPException:
+            await websocket.accept()
+            await websocket.send_json({"error": "unauthorized", "code": "auth_required"})
+            await websocket.close(code=4401)
+            return
+        if ctx.kind != "operator" or ctx.operator is None:
+            await websocket.accept()
+            await websocket.send_json(
+                {"error": "operator token required", "code": "auth_operator_required"}
+            )
+            await websocket.close(code=4403)
+            return
+        if (ctx.operator.lifecycle or "").strip().lower() == "isolation_degraded":
+            await websocket.accept()
+            await websocket.send_json(
+                {
+                    "error": "operator isolation degraded; run admin doctor to repair",
+                    "code": "isolation_degraded",
+                }
+            )
+            await websocket.close(code=4403)
+            return
+
+        workspace = (websocket.query_params.get("workspace") or "").strip()
+        if not workspace:
+            await websocket.accept()
+            await websocket.send_json(
+                {"error": "workspace query required", "code": "bad_params"}
+            )
+            await websocket.close(code=4400)
+            return
+        try:
+            cols = int(websocket.query_params.get("cols") or 80)
+            rows = int(websocket.query_params.get("rows") or 24)
+        except ValueError:
+            cols, rows = 80, 24
+
+        try:
+            await term_host.bridge_websocket(
+                websocket,
+                ctx.operator,
+                workspace=workspace,
+                cols=cols,
+                rows=rows,
+            )
+        except TermError as e:
+            # open_session may fail before accept(); accept so client can read JSON.
+            try:
+                await websocket.accept()
+            except Exception:
+                pass
+            try:
+                await websocket.send_json(
+                    {"error": e.args[0] if e.args else str(e), "code": e.code}
+                )
                 await websocket.close(code=4410)
             except Exception:
                 pass
