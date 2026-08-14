@@ -185,6 +185,9 @@ def test_build_bwrap_command_shape() -> None:
         assert argv[bind_idx + 1] == str(root.resolve())
         assert argv[bind_idx + 2] == str(root.resolve())
         assert "--unshare-user" not in argv
+        # Secrets must never enter the cmdline: no --setenv / --clearenv (env
+        # is inherited from the wrapper so /proc/<pid>/cmdline stays clean).
+        assert "--setenv" not in argv and "--clearenv" not in argv
         # Must not expose the whole /data tree as a bind source.
         joined = " ".join(argv)
         assert "--bind /data /data" not in joined

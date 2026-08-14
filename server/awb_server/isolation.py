@@ -243,7 +243,11 @@ def build_bwrap_command(
         "--unshare-uts",
         "--hostname",
         f"awb-{op.name}"[:63] or "awb-op",
-        "--clearenv",
+        # No --clearenv: bwrap children inherit the wrapper's environment by
+        # default, and spawn_as_operator already starts bwrap with the allowlisted
+        # env via Popen env=. Injecting env with --setenv would put every key
+        # (incl. ANTHROPIC_API_KEY) into the process cmdline, visible through
+        # /proc/<pid>/cmdline and `ps` inside the sandbox.
         "--proc",
         "/proc",
         "--dev",
@@ -326,24 +330,6 @@ def build_bwrap_command(
     return args
 
 
-def _bwrap_with_env(bwrap_cmd: list[str], env: dict[str, str]) -> list[str]:
-    """Insert ``--setenv K V`` before the ``--`` separator so clearenv is usable."""
-    try:
-        sep = bwrap_cmd.index("--")
-    except ValueError:
-        sep = len(bwrap_cmd)
-    head = list(bwrap_cmd[:sep])
-    tail = list(bwrap_cmd[sep:])
-    for key, value in env.items():
-        if value is None:
-            continue
-        # bwrap --setenv requires two args; skip empty keys.
-        if not key:
-            continue
-        head.extend(["--setenv", str(key), str(value)])
-    return head + tail
-
-
 def spawn_as_operator(
     settings: Settings,
     op: Operator,
@@ -400,11 +386,11 @@ def spawn_as_operator(
                 "setpriv not found (util-linux required for bwrap uid drop)",
                 "isolation_sandbox_missing_setpriv",
             )
-        final_cmd = _bwrap_with_env(
-            build_bwrap_command(
-                op, cmd, cwd=cwd, uid=target_uid, gid=target_gid
-            ),
-            env,
+        # No --setenv injection: the allowlisted env is applied via Popen env=
+        # (bwrap inherits it into the child) so secrets never appear in the
+        # process cmdline (visible via /proc/<pid>/cmdline / `ps`).
+        final_cmd = build_bwrap_command(
+            op, cmd, cwd=cwd, uid=target_uid, gid=target_gid
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
         # to the operator uid inside. Do not preexec setuid the outer process.

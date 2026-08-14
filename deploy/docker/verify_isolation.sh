@@ -104,6 +104,12 @@ op = Operator(
     home_dir=str(root / "home"), created_unix=True,
 )
 env = build_child_env(s, unix_user="awb_dock_alice", home_dir=root / "home")
+mark = "sk-leakmark-9f3c"
+env["ANTHROPIC_API_KEY"] = mark
+env["LEAK_MARK"] = mark
+# Detection strings are referenced via $LEAK_MARK / $SRV_MARK only, so the test
+# script text itself never contains them (avoid self-match false positives).
+env["SRV_MARK"] = "python.*awb[_-]serv[e]r"
 script = r"""
 set +e
 echo UID=$(id -u)
@@ -112,6 +118,13 @@ test -e /opt/awb/server && echo SERVER_LEAK || echo SERVER_BLOCKED
 test -e /data/alice-profile.json && echo PROFILE_LEAK || echo PROFILE_BLOCKED
 test -e /data/isolation/operators/bob && echo PEER_LEAK || echo PEER_BLOCKED
 test -r /usr/bin/id && echo USR_OK
+echo "--- env must reach child, cmdline/ps must stay clean ---"
+printenv ANTHROPIC_API_KEY | grep -qaF "$LEAK_MARK" && echo KEY_OK || echo KEY_MISSING
+grep -qaF "$LEAK_MARK" /proc/1/cmdline 2>/dev/null && echo CMDLINE_LEAK || echo CMDLINE_CLEAN
+PSFILE=$(mktemp); ps aux > "$PSFILE" 2>/dev/null
+grep -qaF "$LEAK_MARK" "$PSFILE" && echo PS_LEAK || echo PS_CLEAN
+grep -qaE "$SRV_MARK" "$PSFILE" && echo SERVER_PROC_LEAK || echo SERVER_PROC_HIDDEN
+rm -f "$PSFILE"
 """
 p = spawn_as_operator(
     s, op, ["bash", "-c", script],
@@ -128,7 +141,11 @@ assert "SERVER_BLOCKED" in text, text
 assert "PROFILE_BLOCKED" in text, text
 assert "PEER_BLOCKED" in text, text
 assert "USR_OK" in text, text
-print("OK: bwrap+setpriv blocks /opt/awb/server, profiles, peers; keeps personal_root + /usr")
+assert "KEY_OK" in text, text
+assert "CMDLINE_CLEAN" in text, text
+assert "PS_CLEAN" in text, text
+assert "SERVER_PROC_HIDDEN" in text, text
+print("OK: env reaches child; cmdline/ps clean; server proc hidden; FS blocked")
 EOF
 
 echo
