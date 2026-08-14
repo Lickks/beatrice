@@ -14,6 +14,8 @@ class TrackedProcess:
     session_id: str
     started_at: float = field(default_factory=time.time)
     proc: subprocess.Popen | None = None
+    operator_id: str | None = None
+    unix_user: str | None = None
 
 
 class ProcessRegistry:
@@ -23,7 +25,15 @@ class ProcessRegistry:
         self._by_turn: dict[str, TrackedProcess] = {}
         self._lock = threading.Lock()
 
-    def register(self, turn_id: str, session_id: str, proc: subprocess.Popen) -> None:
+    def register(
+        self,
+        turn_id: str,
+        session_id: str,
+        proc: subprocess.Popen,
+        *,
+        operator_id: str | None = None,
+        unix_user: str | None = None,
+    ) -> None:
         if proc.pid is None:
             return
         with self._lock:
@@ -32,7 +42,23 @@ class ProcessRegistry:
                 turn_id=turn_id,
                 session_id=session_id,
                 proc=proc,
+                operator_id=operator_id,
+                unix_user=unix_user,
             )
+
+    def kill_operator(self, operator_id: str) -> int:
+        """Kill all live turns belonging to an operator (offboarding/suspend)."""
+        killed = 0
+        with self._lock:
+            turn_ids = [
+                turn_id
+                for turn_id, t in self._by_turn.items()
+                if t.operator_id == operator_id
+            ]
+        for turn_id in turn_ids:
+            if self.kill_turn(turn_id):
+                killed += 1
+        return killed
 
     def unregister(self, turn_id: str) -> None:
         with self._lock:
@@ -81,6 +107,8 @@ class ProcessRegistry:
                         "session_id": t.session_id,
                         "pid": t.pid,
                         "age_sec": int(age),
+                        "operator_id": t.operator_id,
+                        "unix_user": t.unix_user,
                     }
                 )
                 self.unregister(turn_id)
@@ -101,6 +129,8 @@ class ProcessRegistry:
                     "session_id": t.session_id,
                     "pid": t.pid,
                     "age_sec": int(now - t.started_at),
+                    "operator_id": t.operator_id,
+                    "unix_user": t.unix_user,
                 }
             )
         return out

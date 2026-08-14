@@ -696,7 +696,13 @@ class TurnRuntime:
                 f"on Windows set AWB_CLAUDE_BIN to the full path of claude.cmd)"
             ) from e
 
-        self.procs.register(tid, sid, proc)
+        self.procs.register(
+            tid,
+            sid,
+            proc,
+            operator_id=operator.id,
+            unix_user=operator.unix_user,
+        )
         acc = StreamAccumulator()
         try:
             assert proc.stdout is not None
