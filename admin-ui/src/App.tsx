@@ -4,7 +4,6 @@ import { useAuth } from "./auth";
 import LoginPage from "./pages/LoginPage";
 import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
-import PacksPage from "./pages/PacksPage";
 import AuditPage from "./pages/AuditPage";
 import SettingsPage from "./pages/SettingsPage";
 
@@ -18,7 +17,6 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/" end>
             账号
           </NavLink>
-          <NavLink to="/packs">连接包</NavLink>
           <NavLink to="/settings">设置</NavLink>
           <NavLink to="/audit">审计</NavLink>
         </nav>
@@ -51,10 +49,7 @@ export default function App() {
           </Private>
         }
       />
-      <Route
-        path="/operators"
-        element={<Navigate to="/" replace />}
-      />
+      <Route path="/operators" element={<Navigate to="/" replace />} />
       <Route
         path="/operators/:name"
         element={
@@ -63,11 +58,13 @@ export default function App() {
           </Private>
         }
       />
+      {/* 连接包已并入账号详情，旧入口重定向 */}
+      <Route path="/packs" element={<Navigate to="/" replace />} />
       <Route
-        path="/packs"
+        path="/settings"
         element={
           <Private>
-            <PacksPage />
+            <SettingsPage />
           </Private>
         }
       />
@@ -79,15 +76,6 @@ export default function App() {
           </Private>
         }
       />
-      <Route
-        path="/settings"
-        element={
-          <Private>
-            <SettingsPage />
-          </Private>
-        }
-      />
-      {/* old routes → keep from 404 */}
       <Route path="/tokens" element={<Navigate to="/" replace />} />
       <Route path="/sessions" element={<Navigate to="/" replace />} />
       <Route path="/processes" element={<Navigate to="/" replace />} />

@@ -598,6 +598,10 @@ class RpcRouter:
         create_unix = params.get("create_unix_user", False)
         if isinstance(create_unix, str):
             create_unix = create_unix.strip().lower() in ("1", "true", "yes", "on")
+        issue_pack = params.get("issue_connection_pack", params.get("issue_pack", True))
+        if isinstance(issue_pack, str):
+            issue_pack = issue_pack.strip().lower() not in ("0", "false", "no", "off")
+        server_url = params.get("server_url")
         try:
             return self.admin.create_operator(
                 name,
@@ -610,6 +614,8 @@ class RpcRouter:
                 home_dir=params.get("home_dir"),
                 credential_mode=params.get("credential_mode"),
                 create_unix_user=bool(create_unix),
+                issue_connection_pack=bool(issue_pack),
+                server_url=str(server_url).strip() if server_url else None,
             )
         except ValueError as e:
             raise RpcError(str(e), "operator_exists" if "exists" in str(e) else "bad_params") from e

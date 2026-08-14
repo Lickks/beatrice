@@ -60,6 +60,8 @@ class AdminService:
         home_dir: str | None = None,
         credential_mode: str | None = None,
         create_unix_user: bool = False,
+        issue_connection_pack: bool = True,
+        server_url: str | None = None,
     ) -> dict[str, Any]:
         mode = (isolation_mode or self.settings.isolation_default_mode).strip().lower()
         if mode not in ("off", "os_user", "os_user_sandbox"):
@@ -119,7 +121,7 @@ class AdminService:
                 "unix_user": op.unix_user,
             },
         )
-        return {
+        out: dict[str, Any] = {
             "id": op.id,
             "name": op.name,
             "display_name": op.display_name,
@@ -135,6 +137,16 @@ class AdminService:
             "credential_mode": op.credential_mode,
             "lifecycle": op.lifecycle,
         }
+        # Connection pack is bound to the account: create ⇒ issue one pack by default.
+        if issue_connection_pack:
+            pack = self.issue_token_pack(
+                op.name,
+                label="initial",
+                server_url=server_url,
+                with_claim=True,
+            )
+            out["connection_pack"] = pack
+        return out
 
     def provision_operator(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
         """Create/fix the operator OS tree (home/workspaces/state owners+modes).
@@ -301,6 +313,7 @@ class AdminService:
         if not op:
             return None
         tokens = self.store.list_tokens(op.name)
+        claims = self.store.list_claims(op.name)
         workspaces = [
             {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
             for w in self.store.list_workspaces(op)
@@ -323,6 +336,7 @@ class AdminService:
             "credential_mode": op.credential_mode,
             "doctor": doctor,
             "tokens": tokens,
+            "claims": claims,
             "workspaces": workspaces,
             "sessions": sessions[:50],
         }

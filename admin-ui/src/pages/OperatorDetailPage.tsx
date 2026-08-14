@@ -5,6 +5,13 @@ import { useAuth } from "../auth";
 import PackModal from "../components/PackModal";
 import UsagePanel from "../components/UsagePanel";
 
+function claimStatus(c: any): string {
+  if (c.revoked_at) return "已作废";
+  if (c.redeemed_at) return "已领取";
+  if (!c.has_payload) return "已关闭";
+  return "待领取";
+}
+
 export default function OperatorDetailPage() {
   const { name = "" } = useParams();
   const { token } = useAuth();
@@ -14,8 +21,7 @@ export default function OperatorDetailPage() {
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
-  const [tab, setTab] = useState<"usage" | "tokens" | "ws" | "sess" | "iso">("usage");
-  // isolation binding form
+  const [tab, setTab] = useState<"usage" | "pack" | "ws" | "sess" | "iso">("pack");
   const [isoUser, setIsoUser] = useState("");
   const [isoUid, setIsoUid] = useState("");
   const [isoBusy, setIsoBusy] = useState(false);
@@ -103,6 +109,13 @@ export default function OperatorDetailPage() {
     await load();
   };
 
+  const revokeClaim = async (claimId: string) => {
+    if (!token) return;
+    if (!confirm("作废该领取码？")) return;
+    await rpc(token, "admin_claim_revoke", { claim_id: claimId });
+    await load();
+  };
+
   const createWs = async (e: FormEvent) => {
     e.preventDefault();
     if (!token) return;
@@ -114,8 +127,6 @@ export default function OperatorDetailPage() {
       setErr(ex.message);
     }
   };
-
-  // --- OS isolation actions ---
 
   const bindIsolation = async (e: FormEvent) => {
     e.preventDefault();
@@ -168,8 +179,8 @@ export default function OperatorDetailPage() {
       lifecycle === "suspended"
         ? "admin_operator_suspend"
         : lifecycle === "archived"
-        ? "admin_operator_archive"
-        : "admin_operator_resume";
+          ? "admin_operator_archive"
+          : "admin_operator_resume";
     if (lifecycle !== "active" && !confirm(`${lifecycle === "suspended" ? "停用" : "归档"} ${name}？`)) return;
     try {
       await rpc(token, method, { name });
@@ -199,28 +210,18 @@ export default function OperatorDetailPage() {
             {op.active ? "停用账号" : "启用账号"}
           </button>
         </form>
-        <div className="row" style={{ marginTop: ".75rem" }}>
-          <label style={{ flex: 1, minWidth: 260 }}>
-            连接包 server_url
-            <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
-          </label>
-          <button type="button" onClick={issue}>
-            签发连接包
-          </button>
-          <button type="button" className="danger" onClick={rotate}>
-            轮换连接包
-          </button>
-        </div>
-        <p className="muted">Personal Root: {op.personal_root}</p>
-        <p className="muted">停用 = 该账号全部 token 立刻 401。轮换 = 吊销全部旧 token 并签发新包。</p>
+        <p className="muted" style={{ marginTop: ".75rem" }}>
+          Personal Root: {op.personal_root}
+        </p>
+        <p className="muted">停用 = 该账号全部 token 立刻 401。连接包与 Token 绑定本账号，见下方「连接包」页签。</p>
       </div>
 
       <div className="tabs">
+        <button className={tab === "pack" ? "on" : ""} onClick={() => setTab("pack")}>
+          连接包
+        </button>
         <button className={tab === "usage" ? "on" : ""} onClick={() => setTab("usage")}>
           用量
-        </button>
-        <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
-          Token
         </button>
         <button className={tab === "ws" ? "on" : ""} onClick={() => setTab("ws")}>
           工作区
@@ -232,6 +233,112 @@ export default function OperatorDetailPage() {
           隔离
         </button>
       </div>
+
+      {tab === "pack" && (
+        <div>
+          <div className="panel">
+            <h3>连接包（绑定本账号）</h3>
+            <p className="muted">
+              创建账号时已自动签发过一次。这里可补发或轮换。明文 token 只在弹窗出现一次，关闭后无法再看。
+            </p>
+            <div className="row">
+              <label style={{ flex: 1, minWidth: 260 }}>
+                server_url
+                <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
+              </label>
+              <button type="button" onClick={issue}>
+                再签发
+              </button>
+              <button type="button" className="danger" onClick={rotate}>
+                轮换（吊销旧 token）
+              </button>
+            </div>
+            {serverUrl && (
+              <p className="muted" style={{ marginTop: ".5rem" }}>
+                包内 server_url = <code>{serverUrl.replace(/\/$/, "")}</code>
+              </p>
+            )}
+          </div>
+
+          <h3>Token</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>标签</th>
+                <th>创建</th>
+                <th>最近使用</th>
+                <th>状态</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {(op.tokens || []).map((t: any) => (
+                <tr key={t.id}>
+                  <td>{t.id}</td>
+                  <td>{t.label}</td>
+                  <td>{t.created_at}</td>
+                  <td>{t.last_used_at || "—"}</td>
+                  <td>{t.revoked_at ? "已吊销" : "有效"}</td>
+                  <td>
+                    {!t.revoked_at && (
+                      <button className="danger" onClick={() => revoke(t.id)}>
+                        吊销
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!(op.tokens || []).length && (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    暂无 token
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+
+          <h3 style={{ marginTop: "1.25rem" }}>领取码</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>标签</th>
+                <th>状态</th>
+                <th>过期</th>
+                <th>创建</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {(op.claims || []).map((c: any) => (
+                <tr key={c.id}>
+                  <td>{c.id}</td>
+                  <td>{c.label}</td>
+                  <td>{claimStatus(c)}</td>
+                  <td>{c.expires_at}</td>
+                  <td>{c.created_at}</td>
+                  <td>
+                    {!c.redeemed_at && !c.revoked_at && c.has_payload && (
+                      <button className="danger" onClick={() => revokeClaim(c.id)}>
+                        作废
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!(op.claims || []).length && (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    暂无领取码
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {tab === "iso" && (
         <div>
@@ -307,39 +414,6 @@ export default function OperatorDetailPage() {
       )}
 
       {tab === "usage" && token && <UsagePanel token={token} operator={name} />}
-
-      {tab === "tokens" && (
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>标签</th>
-              <th>创建</th>
-              <th>最近使用</th>
-              <th>状态</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {(op.tokens || []).map((t: any) => (
-              <tr key={t.id}>
-                <td>{t.id}</td>
-                <td>{t.label}</td>
-                <td>{t.created_at}</td>
-                <td>{t.last_used_at || "—"}</td>
-                <td>{t.revoked_at ? "已吊销" : "有效"}</td>
-                <td>
-                  {!t.revoked_at && (
-                    <button className="danger" onClick={() => revoke(t.id)}>
-                      吊销
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
 
       {tab === "ws" && (
         <>

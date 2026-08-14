@@ -10,7 +10,6 @@ export default function OperatorsPage() {
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [defaultWs, setDefaultWs] = useState(true);
-  const [issuePack, setIssuePack] = useState(true);
   const [createOsUser, setCreateOsUser] = useState(true);
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
@@ -40,20 +39,17 @@ export default function OperatorsPage() {
     if (!token) return;
     setErr("");
     try {
-      await rpc(token, "admin_operator_create", {
+      // 创建账号默认绑定签发连接包（服务端 issue_connection_pack=true）。
+      const created = await rpc<any>(token, "admin_operator_create", {
         name: name.trim(),
         display_name: displayName.trim() || name.trim(),
         create_default_workspace: defaultWs,
         create_unix_user: createOsUser,
+        issue_connection_pack: true,
+        server_url: serverUrl.trim() || undefined,
       });
-      if (issuePack) {
-        const p = await rpc(token, "admin_token_issue", {
-          operator: name.trim(),
-          label: "initial",
-          with_claim: true,
-          server_url: serverUrl.trim() || undefined,
-        });
-        setPack(p);
+      if (created?.connection_pack) {
+        setPack(created.connection_pack);
       }
       setName("");
       setDisplayName("");
@@ -66,7 +62,9 @@ export default function OperatorsPage() {
   return (
     <div>
       <h2>账号</h2>
-      <p className="muted">建号、发包、停用。连接包只给管理员签发，用户只在 Cindy 导入。</p>
+      <p className="muted">
+        建号即绑定连接包：创建后立即签发一次（只显示一次）。后续签发 / 轮换 / 领取码都在账号详情里处理，不单独拆「连接包」页。
+      </p>
       <div className="panel">
         <h3>创建 Operator</h3>
         <form onSubmit={onCreate}>
@@ -84,34 +82,28 @@ export default function OperatorsPage() {
               默认 workspace
             </label>
             <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
-              <input type="checkbox" checked={issuePack} onChange={(e) => setIssuePack(e.target.checked)} />
-              立即签发连接包
-            </label>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".4rem" }}>
               <input type="checkbox" checked={createOsUser} onChange={(e) => setCreateOsUser(e.target.checked)} />
               Linux 隔离用户
             </label>
           </div>
-          {issuePack && (
-            <div className="row" style={{ marginTop: ".75rem" }}>
-              <label style={{ flex: 1, minWidth: 280 }}>
-                写入连接包的 server_url（发给别人时不要用错地址）
-                <input
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder="http://host:8788"
-                  style={{ width: "100%" }}
-                />
-              </label>
-            </div>
-          )}
-          {issuePack && serverUrl && (
+          <div className="row" style={{ marginTop: ".75rem" }}>
+            <label style={{ flex: 1, minWidth: 280 }}>
+              连接包 server_url（创建时写入，发给别人时不要用错地址）
+              <input
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+                placeholder="http://host:8788"
+                style={{ width: "100%" }}
+              />
+            </label>
+          </div>
+          {serverUrl && (
             <p className="muted" style={{ marginTop: ".5rem" }}>
-              预览：对方将连接 <code>{serverUrl.replace(/\/$/, "")}</code>
+              预览：对方将连接 <code>{serverUrl.replace(/\/$/, "")}</code> · 创建后自动弹出连接包
             </p>
           )}
           <div className="row" style={{ marginTop: ".75rem" }}>
-            <button type="submit">创建</button>
+            <button type="submit">创建并签发连接包</button>
           </div>
         </form>
         {err && <p className="err">{err}</p>}
