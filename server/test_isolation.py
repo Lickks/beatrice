@@ -20,6 +20,12 @@ from awb_server.isolation import (  # noqa: E402
     is_posix,
     operator_identity,
     sanitize_unix_user,
+    set_gateway_proxy,
+)
+from awb_server.gateway_proxy import (  # noqa: E402
+    OPERATOR_DUMMY_TOKEN,
+    GatewayProxy,
+    GatewayProxyConfig,
 )
 from awb_server.store import Operator  # noqa: E402
 
@@ -63,7 +69,8 @@ def test_sanitize_unix_user() -> None:
 
 
 def test_build_child_env_drops_secrets() -> None:
-    settings = make_settings()
+    set_gateway_proxy(None)  # no proxy: raw ANTHROPIC_* pass through (dev path)
+    settings = make_settings(isolation_gateway_proxy=False)
     home = Path("/data/operators/alice/home")
     source = {
         "PATH": "/usr/bin:/bin",
@@ -88,7 +95,7 @@ def test_build_child_env_drops_secrets() -> None:
     assert out["LOGNAME"] == "awb_alice"
     # per-op tmp for TMPDIR (never shared /tmp)
     assert out["TMPDIR"] == str(home / "tmp")
-    # gateway credentials allowed
+    # gateway credentials allowed when proxy is off
     assert out["ANTHROPIC_API_KEY"] == "sk-shared-gateway"
     # secrets must never pass through
     assert "AWB_MYSQL_PASSWORD" not in out
@@ -99,6 +106,104 @@ def test_build_child_env_drops_secrets() -> None:
     # explicitly-whitelisted session policy vars pass through
     assert out.get("CC_MGR_SESSION_IDLE_MS") == "1800000"
     assert out.get("CC_MGR_MAX_LIVE_SESSIONS") == "8"
+
+
+def test_build_child_env_proxy_strips_real_key() -> None:
+    """With a gateway proxy registered, the real key must not enter child env."""
+    # Fake proxy: no real bind needed for env-override unit test.
+    class _FakeProxy:
+        def child_env_overrides(self) -> dict[str, str]:
+            return {
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:19999",
+                "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+                "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
+            }
+
+    set_gateway_proxy(_FakeProxy())
+    try:
+        settings = make_settings(isolation_gateway_proxy=True)
+        home = Path("/data/operators/alice/home")
+        source = {
+            "PATH": "/bin",
+            "ANTHROPIC_API_KEY": "sk-REAL-MUST-NOT-LEAK",
+            "ANTHROPIC_AUTH_TOKEN": "sk-REAL-MUST-NOT-LEAK",
+            "ANTHROPIC_BASE_URL": "http://real-gateway:3000",
+            "ANTHROPIC_MODEL": "deepseek-v4-flash",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-v4-flash",
+        }
+        out = build_child_env(
+            settings, unix_user="awb_alice", home_dir=home, source=source
+        )
+        assert out["ANTHROPIC_API_KEY"] == OPERATOR_DUMMY_TOKEN
+        assert out["ANTHROPIC_AUTH_TOKEN"] == OPERATOR_DUMMY_TOKEN
+        assert out["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:19999"
+        assert "sk-REAL-MUST-NOT-LEAK" not in out.values()
+        # model routing preserved
+        assert out.get("ANTHROPIC_MODEL") == "deepseek-v4-flash"
+        assert out.get("ANTHROPIC_DEFAULT_SONNET_MODEL") == "deepseek-v4-flash"
+    finally:
+        set_gateway_proxy(None)
+
+
+def test_gateway_proxy_rewrites_auth_header() -> None:
+    """End-to-end: child-facing dummy token is rewritten to the real key upstream."""
+    import http.server
+    import socketserver
+    import threading
+    import urllib.request
+
+    captured: dict[str, str] = {}
+
+    class _Up(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            _ = self.rfile.read(length) if length else b""
+            captured["x-api-key"] = self.headers.get("x-api-key") or ""
+            captured["authorization"] = self.headers.get("Authorization") or ""
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:  # noqa: A003
+            return
+
+    up = socketserver.TCPServer(("127.0.0.1", 0), _Up)
+    up_port = up.server_address[1]
+    t = threading.Thread(target=up.serve_forever, daemon=True)
+    t.start()
+    try:
+        proxy = GatewayProxy(
+            GatewayProxyConfig(
+                upstream_base=f"http://127.0.0.1:{up_port}",
+                upstream_key="sk-REAL-UPSTREAM",
+                bind_host="127.0.0.1",
+                bind_port=0,
+            )
+        )
+        url = proxy.start()
+        req = urllib.request.Request(
+            url + "/v1/messages",
+            data=b'{"model":"x"}',
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": OPERATOR_DUMMY_TOKEN,  # what the child would send
+                "Authorization": f"Bearer {OPERATOR_DUMMY_TOKEN}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == b'{"ok":true}'
+        assert captured["x-api-key"] == "sk-REAL-UPSTREAM"
+        assert "sk-REAL-UPSTREAM" in captured["authorization"]
+        assert OPERATOR_DUMMY_TOKEN not in captured["x-api-key"]
+        proxy.stop()
+    finally:
+        up.shutdown()
+        up.server_close()
 
 
 def test_build_child_env_disables_anthropic_keepalive() -> None:
@@ -242,6 +347,8 @@ def test_harden_data_dir_modes() -> None:
 def main() -> int:
     test_sanitize_unix_user()
     test_build_child_env_drops_secrets()
+    test_build_child_env_proxy_strips_real_key()
+    test_gateway_proxy_rewrites_auth_header()
     test_build_child_env_disables_anthropic_keepalive()
     test_operator_identity_off()
     test_operator_identity_requires_provisioning()

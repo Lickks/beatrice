@@ -139,6 +139,16 @@ def main() -> int:
                     "daemon env drops admin token",
                     "AWB_ADMIN_TOKEN" not in env and "admin-smoke-token" not in env.values(),
                 )
+                # Gateway proxy: real shared key must never enter the daemon env.
+                # When the proxy is running, children only see the dummy token.
+                real_key = os.environ.get("ANTHROPIC_API_KEY") or ""
+                if real_key and real_key not in ("", "awb-proxy-token"):
+                    _check(
+                        "daemon env drops real gateway key",
+                        real_key not in env.values()
+                        and env.get("ANTHROPIC_API_KEY") != real_key,
+                        f"env_key={env.get('ANTHROPIC_API_KEY')!r}",
+                    )
 
                 # --- 5: isolation_degraded circuit breaker ---
                 # Create directly via store (bypasses admin posix degrade) so the

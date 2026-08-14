@@ -91,6 +91,21 @@ def operator_identity(op: Operator, settings: Settings | None = None) -> Operato
     )
 
 
+# Module-level proxy handle set by main.create_app when isolation_gateway_proxy
+# is on. build_child_env reads this to rewrite ANTHROPIC_* for children.
+_gateway_proxy: Any = None
+
+
+def set_gateway_proxy(proxy: Any) -> None:
+    """Register the supervisor-side gateway proxy (or None to disable rewrite)."""
+    global _gateway_proxy
+    _gateway_proxy = proxy
+
+
+def get_gateway_proxy() -> Any:
+    return _gateway_proxy
+
+
 def build_child_env(
     settings: Settings,
     *,
@@ -105,6 +120,10 @@ def build_child_env(
     ``ANTHROPIC_*`` gateway credentials (when enabled) pass through. Anything
     else in the server env is dropped — this is the fix for the previous
     ``os.environ.copy()`` that leaked DB/admin secrets into operator processes.
+
+    When a gateway proxy is registered (default under isolation), the real
+    ANTHROPIC_API_KEY never enters the child env: children get a dummy token
+    and the local proxy URL. The supervisor proxy injects the real key outbound.
     """
     src = source if source is not None else os.environ
     allow = set(settings.isolation_env_allowlist or ())
@@ -128,6 +147,29 @@ def build_child_env(
     # Per-op TMPDIR: temp/cache must land under the operator's own tree, never
     # the world-writable shared /tmp (docs/claude-isolation.md §5.2/§7).
     out["TMPDIR"] = str(home_dir / "tmp")
+
+    # Gateway proxy rewrite: strip the real key, point BASE_URL at the local
+    # proxy, inject a dummy token. Operator printenv /proc environ can no longer
+    # export the shared subscription key.
+    proxy = _gateway_proxy
+    if (
+        proxy is not None
+        and getattr(settings, "isolation_gateway_proxy", True)
+        and hasattr(proxy, "child_env_overrides")
+    ):
+        # Drop every ANTHROPIC_* first, then apply proxy overrides (and keep
+        # non-secret model routing vars from the original env if present).
+        model_keys = {
+            k: v
+            for k, v in list(out.items())
+            if k.startswith("ANTHROPIC_DEFAULT_") or k in ("ANTHROPIC_MODEL",)
+        }
+        for k in list(out.keys()):
+            if k.startswith("ANTHROPIC_"):
+                del out[k]
+        out.update(proxy.child_env_overrides())
+        # Preserve model name routing so Claude still picks the lab model.
+        out.update(model_keys)
     return out
 
 

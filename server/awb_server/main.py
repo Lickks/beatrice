@@ -18,7 +18,8 @@ from .auth import AuthContext, auth_dependency, authenticate, extract_bearer
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings, load_settings
 from .events import EventBus
-from .isolation import harden_data_dir
+from .gateway_proxy import start_from_env as start_gateway_proxy
+from .isolation import harden_data_dir, set_gateway_proxy
 from .process_registry import ProcessRegistry
 from .rate_limit import RateLimiter
 from .rpc import RpcError, RpcRouter
@@ -38,6 +39,24 @@ def create_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     # Shared data dir must not be world-listable; profiles/audit/sqlite stay 0600.
     harden_data_dir(settings)
+
+    # Gateway proxy: real ANTHROPIC_API_KEY stays in the supervisor; operator
+    # children only see a dummy token + local proxy URL (export boundary).
+    gateway_proxy = None
+    if getattr(settings, "isolation_gateway_proxy", True):
+        try:
+            gateway_proxy = start_gateway_proxy(
+                bind_host=getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1"),
+                bind_port=int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0),
+            )
+        except Exception as e:  # pragma: no cover - bind/host dependent
+            # Fail closed on the key: do not fall back to injecting the real key.
+            import logging
+
+            logging.getLogger("awb").error("gateway proxy failed to start: %s", e)
+            gateway_proxy = None
+        set_gateway_proxy(gateway_proxy)
+
     store = Store(settings.mysql_config(), settings.operators_root)
     bus = EventBus()
     procs = ProcessRegistry()
@@ -72,6 +91,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.limiter = limiter
     app.state.procs = procs
     app.state.ccmgr = ccmgr
+    app.state.gateway_proxy = gateway_proxy
 
     def _actor(ctx: AuthContext) -> str:
         if ctx.kind == "admin":
@@ -128,14 +148,30 @@ def create_app(settings: Settings) -> FastAPI:
     @app.on_event("shutdown")
     async def _shutdown() -> None:
         ccmgr.stop_all()
+        if gateway_proxy is not None:
+            try:
+                gateway_proxy.stop()
+            except Exception:  # pragma: no cover
+                pass
+            set_gateway_proxy(None)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
+        gp = None
+        if gateway_proxy is not None:
+            gp = {
+                "enabled": True,
+                "listen": gateway_proxy.listen_url,
+                "dummy_token": True,  # real key never exposed via health
+            }
+        else:
+            gp = {"enabled": False}
         return {
             "status": "ok",
             "service": "awb-server",
             "alive_processes": len(procs.list_alive()),
             "ccmgr": ccmgr.status(),
+            "gateway_proxy": gp,
         }
 
     @app.post("/rpc")

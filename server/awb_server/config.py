@@ -65,6 +65,12 @@ class Settings:
         "CC_MGR_IDLE_REAP_INTERVAL_MS",
     )
     isolation_env_anthropic_prefix: bool = True  # allow ANTHROPIC_* gateway creds
+    # When True (default), operator children do NOT receive the real gateway key.
+    # A local proxy injects the real key on the way out. Children only see a
+    # dummy token + proxy URL (docs/claude-isolation.md §6.4 export boundary).
+    isolation_gateway_proxy: bool = True
+    isolation_gateway_proxy_host: str = "127.0.0.1"
+    isolation_gateway_proxy_port: int = 0  # 0 = ephemeral
 
     @property
     def operators_root(self) -> Path:
@@ -281,6 +287,24 @@ def load_settings(
         name="AWB_ISOLATION_ENV_ANTHROPIC/isolation_env_anthropic_prefix",
         default=s.isolation_env_anthropic_prefix,
     )
+    s.isolation_gateway_proxy = parse_bool_opt(
+        os.environ.get("AWB_ISOLATION_GATEWAY_PROXY") or cfg.get("isolation_gateway_proxy"),
+        name="AWB_ISOLATION_GATEWAY_PROXY/isolation_gateway_proxy",
+        default=s.isolation_gateway_proxy,
+    )
+    s.isolation_gateway_proxy_host = str(
+        os.environ.get("AWB_ISOLATION_GATEWAY_PROXY_HOST")
+        or cfg.get("isolation_gateway_proxy_host")
+        or s.isolation_gateway_proxy_host
+    ).strip() or "127.0.0.1"
+    raw_port = os.environ.get("AWB_ISOLATION_GATEWAY_PROXY_PORT") or cfg.get(
+        "isolation_gateway_proxy_port"
+    )
+    if raw_port is not None:
+        try:
+            s.isolation_gateway_proxy_port = int(raw_port)
+        except (TypeError, ValueError):
+            pass
 
     s.data_dir = s.data_dir.expanduser().resolve()
     return s
