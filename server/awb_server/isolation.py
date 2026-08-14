@@ -251,20 +251,32 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
             "isolation_unix_user_missing",
         ) from None
 
-    def _chown(path: Path) -> None:
+    def _chown(path: Path, mode: int = 0o700) -> None:
         # The server runs as root (auto-provisioning), so chown to the operator
         # uid is a direct syscall. Non-root hosts fail closed.
         try:
             os.chown(path, uid, gid)
-            path.chmod(0o700)
+            path.chmod(mode)
         except PermissionError:  # pragma: no cover - host dependent
             raise IsolationError(
                 f"cannot chown {path} to {ident.unix_user} (server not privileged?)",
                 "isolation_chown_failed",
             ) from None
 
+    # personal_root itself must be 0700 owned by the operator — otherwise peers
+    # can `ls /data/operators/<name>` and enumerate home/state/workspaces even
+    # when the subdirs are 0700 (name-leak / reconnaissance).
+    _chown(root, 0o700)
     for name in ("home", "workspaces", "state"):
-        _chown(root / name)
+        _chown(root / name, 0o700)
+    # operators/ parent: 0711 so peers cannot list names (no r), but can still
+    # traverse into their own personal_root if they already know the path.
+    try:
+        ops_root = root.parent
+        if ops_root.name == "operators" or ops_root == Path(op.personal_root).parent.resolve():
+            ops_root.chmod(0o711)
+    except OSError:
+        pass
     return ident
 
 
@@ -311,6 +323,18 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
 
     root = Path(op.personal_root).resolve()
     if ident is not None:
+        # personal_root itself (name-leak surface if 0755)
+        try:
+            st = root.stat()
+            owner_ok = st.st_uid == ident.unix_uid
+            mode_ok = (st.st_mode & 0o777) == 0o700
+            _check(
+                "dir_personal_root",
+                owner_ok and mode_ok,
+                f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}",
+            )
+        except OSError:
+            _check("dir_personal_root", False, "stat failed")
         for sub in ("home", "workspaces", "state"):
             p = root / sub
             if not p.is_dir():
@@ -323,6 +347,19 @@ def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
                 _check(f"dir_{sub}", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
             except OSError:
                 _check(f"dir_{sub}", False, "stat failed")
+        # operators parent should not be world-readable (name enumeration)
+        try:
+            ops_root = root.parent
+            st = ops_root.stat()
+            # 0711 = no list for others, but traverse OK for own path
+            mode_ok = (st.st_mode & 0o044) == 0  # no group/other read
+            _check(
+                "dir_operators_root",
+                mode_ok,
+                f"mode={oct(st.st_mode & 0o777)} (want no group/other r)",
+            )
+        except OSError:
+            _check("dir_operators_root", False, "stat failed")
     backend = _choose_spawn_backend(settings)
     _check("spawn_backend", backend in ("setuid", "runuser", "sudo"), f"backend={backend}")
 

@@ -137,6 +137,12 @@ else
     operator ensure-os bob --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30002 || true
 fi
 
+# operators/ must not be world-readable, or peers can `ls` each other's names
+# even when personal_root is 0700. 0711 = owner rwx, others --x (traverse only).
+if [[ -d "$AWB_DATA_DIR/operators" ]]; then
+  chmod 711 "$AWB_DATA_DIR/operators" || true
+fi
+
 if ! command -v "${AWB_CLAUDE_BIN}" >/dev/null 2>&1; then
   echo "[entrypoint] ERROR: claude binary not found: $AWB_CLAUDE_BIN"
   exit 1
