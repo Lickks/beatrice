@@ -13,6 +13,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awb-bridge-'));
 const port = 18888 + Math.floor(Math.random() * 200);
+// Dedicated DB so this smoke never collides with others sharing `awb_smoke`.
+const dbName = process.env.AWB_MYSQL_TEST_DATABASE || `awb_smoke_${Date.now().toString(36)}${Math.floor(Math.random()*1e6).toString(36)}`;
+const smokeEnv = { ...process.env, AWB_MYSQL_DATABASE: dbName, AWB_MYSQL_TEST_DATABASE: dbName };
 
 function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -50,7 +53,8 @@ async function main() {
     'operator',
     'create',
     'alice',
-  ]);
+    '--no-default-workspace',
+  ], { env: smokeEnv });
   const issueOut = await run('python', [
     path.join(root, 'control', 'awbctl.py'),
     '--data-dir',
@@ -62,7 +66,7 @@ async function main() {
     '--profile',
     '--server-url',
     `http://127.0.0.1:${port}`,
-  ]);
+  ], { env: smokeEnv });
   const token = JSON.parse(issueOut).access_token;
   const base = `http://127.0.0.1:${port}`;
 
@@ -72,7 +76,7 @@ async function main() {
     {
       cwd: path.join(root, 'server'),
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, AWB_ENGINE: 'demo' },
+      env: { ...smokeEnv, AWB_ENGINE: 'demo' },
     },
   );
 

@@ -13,6 +13,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awb-profile-'));
 const port = 18788 + Math.floor(Math.random() * 200);
 const admin = 'admin-smoke-token';
+// Dedicated (unique per run) DB so this smoke never collides with others or
+// with a previous run's leftover operator rows.
+const profileDb =
+  process.env.AWB_MYSQL_TEST_DATABASE || `awb_smoke_profile_${Date.now().toString(36)}`;
+const profileEnv = {
+  ...process.env,
+  AWB_MYSQL_DATABASE: profileDb,
+  AWB_MYSQL_TEST_DATABASE: profileDb,
+};
 
 function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -48,7 +57,7 @@ async function main() {
     'alice',
     '--display-name',
     'Alice',
-  ]);
+  ], { env: profileEnv });
   const issueOut = await run('python', [
     path.join(root, 'control', 'awbctl.py'),
     '--data-dir',
@@ -60,7 +69,7 @@ async function main() {
     '--profile',
     '--server-url',
     `http://127.0.0.1:${port}`,
-  ]);
+  ], { env: profileEnv });
   const issue = JSON.parse(issueOut);
   const profile = parseProfile(JSON.stringify(issue.client_profile));
 
@@ -81,7 +90,7 @@ async function main() {
     {
       cwd: path.join(root, 'server'),
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, AWB_ENGINE: 'demo' },
+      env: { ...profileEnv, AWB_ENGINE: 'demo' },
     },
   );
 
