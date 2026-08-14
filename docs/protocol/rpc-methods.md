@@ -1,4 +1,4 @@
-# RPC methods (MVP Phase 1)
+# RPC methods
 
 `POST /rpc`  
 Body: `{ "method": "<name>", "params": { ... } }`  
@@ -6,78 +6,102 @@ Auth: `Authorization: Bearer <access_token|admin_token>`
 Success: `{ "result": ... }`  
 Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 
+以 `server/awb_server/rpc.py` 注册表为准；本表为运维/联调索引。
+
 ## Auth levels
 
 | Level | Who |
 |---|---|
-| operator | Access Token issued by `awbctl token issue` |
+| operator | Access Token（连接包 / `awbctl token issue`） |
 | admin | Server `admin_token` |
 
-## Methods
+## Operator methods
 
-| method | auth | params | result |
-|---|---|---|---|
-| `whoami` | operator / admin | — | identity object |
-| `workspace_list` | operator | — | `{ workspaces: [...] }` |
-| `workspace_create` | operator | `name` | workspace object |
-| `workspace_get` | operator | `name` or `id` | workspace object |
-| `fs_list` | operator | `workspace`, `path?` | `{ path, entries[] }` |
-| `fs_read` | operator | `workspace`, `path` | `{ path, size, encoding, content }` |
-| `fs_write` | operator | `workspace`, `path`, `content` | `{ path, size, written }` |
-| `fs_write_bytes` | operator | `workspace`, `path`, `content_base64` | `{ path, size, written }` (max 50MiB) |
-| `fs_mkdir` | operator | `workspace`, `path` | `{ path, created }` |
-| `fs_rename` | operator | `workspace`, `from_path`, `to_path` | `{ path, type, size, mtime, renamed }` |
-| `fs_delete` | operator | `workspace`, `path` | `{ path, deleted }` |
-| `admin_stats` | admin | — | dashboard counters |
-| `admin_operator_list` | admin | — | `{ operators: [...] }`（含 token/workspace/session 计数） |
-| `admin_operator_create` | admin | `name`, `display_name?`, `create_default_workspace?` | operator + optional default workspace |
-| `admin_operator_get` | admin | `name` \| `id` | 详情（tokens/workspaces/sessions） |
-| `admin_operator_update` | admin | `name`, `display_name` | 更新显示名 |
-| `admin_operator_set_active` | admin | `name`, `active` | 启用/停用 |
-| `admin_token_list` | admin | `operator?` | token 元数据（无明文） |
-| `admin_token_issue` | admin | `operator`, `label?`, `server_url?`, `with_claim?`, `claim_ttl_hours?` | plaintext **一次** + `client_profile` + optional `claim` |
-| `admin_token_revoke` | admin | `token_id` | `{ revoked: true }` |
-| `admin_token_revoke_all` | admin | `operator` | `{ revoked: n }` |
-| `admin_token_rotate` | admin | `operator`, `server_url?`, `with_claim?` | 吊销全部旧 token + 新连接包（明文一次） |
-| `admin_operator_usage` | admin | `operator`, `days?` | 按人模型用量 totals + daily 趋势 + recent turns |
-| `admin_public_base_url` | admin | — | 默认写入连接包的 `public_base_url` |
-| `admin_workspace_list` | admin | `operator?` | 跨人 workspace |
-| `admin_workspace_create` | admin | `operator`, `name` | 代建 workspace |
-| `admin_session_list` | admin | `operator?` | 跨人 session |
-| `admin_claim_list` | admin | `operator?` | 领取码元数据 |
-| `admin_claim_revoke` | admin | `claim_id` | 作废未领取码 |
-| `session_list` | operator | — | `{ sessions: [...] }` |
-| `session_create` | operator | `workspace`, `title?`, `engine?` | session object |
-| `session_get` | operator | `session_id` | session object |
-| `turn_start` | operator | `session_id`, `message` | `{ turn_id, session_id, status }` |
-| `turn_get` | operator | `turn_id` | turn object |
-| `turn_interrupt` | operator | `turn_id` | `{ interrupt_signaled }` |
-| `approval_resolve` | operator | `approval_id`, `decision` (`approve`\|`deny`) | approval object |
-| `model_list` | operator | — | `{ models[], default_model, source, permission_modes[], effort_levels[] }` |
-| `agent_capabilities` | operator | `agent?` (default `claude-code`) | Claude-shaped capabilities for desktop selectors |
+| method | params | result / notes |
+|---|---|---|
+| `whoami` | — | identity |
+| `workspace_list` | — | `{ workspaces: [...] }` |
+| `workspace_create` | `name` | workspace |
+| `workspace_get` | `name` \| `id` | workspace |
+| `fs_list` | `workspace`, `path?` | `{ path, entries[] }` |
+| `fs_read` | `workspace`, `path` | 文本读 |
+| `fs_write` | `workspace`, `path`, `content` | 写入；隔离主机 chown operator |
+| `fs_write_bytes` | `workspace`, `path`, `content_base64` | 二进制（max 50MiB） |
+| `fs_mkdir` | `workspace`, `path` | 建目录 |
+| `fs_rename` | `workspace`, `from_path`, `to_path` | 重命名/移动 |
+| `fs_delete` | `workspace`, `path` | 删除 |
+| `fs_extract_archive` | `workspace`, `path`, `dest?` … | 解压 **zip**（防 zip-slip）；文件夹上传管道 |
+| `session_list` | — | `{ sessions: [...] }` |
+| `session_create` | `workspace`, `title?`, `engine?` | session |
+| `session_get` | `session_id` | session |
+| `session_set_resume` | `session_id`, resume 相关 | 绑定/更新 resume |
+| `session_compact` | `session_id` … | 压缩/辅助（TurnRuntime 路径） |
+| `turn_start` | `session_id`, `message` | `{ turn_id, session_id, status }` |
+| `turn_get` | `turn_id` | turn |
+| `turn_interrupt` | `turn_id` | `{ interrupt_signaled }` |
+| `approval_resolve` | `approval_id`, `decision` (`approve`\|`deny`) | approval |
+| `model_list` | — | Server catalog：`models[]` / `default_model` / permission / effort |
+| `agent_capabilities` | `agent?`（默认 `claude-code`） | 桌面选择器用 Claude-shaped capabilities |
 
-### Runtime
+产品桌面聊天主路径是 **cc-mgr WebSocket**（`/cc-mgr`），不是反复手调 `turn_start`；`turn_*` 仍用于契约、demo 与部分辅助。
 
-- Env `AWB_ENGINE=demo|claude|auto`（默认 `auto`：有 `claude` CLI 用真引擎，否则 demo）
-- Demo 指令：`WRITE path <<<\n...\n>>>`；`APPROVE tool=X detail=...`
+## Admin methods
+
+| method | params | result / notes |
+|---|---|---|
+| `admin_stats` | — | 概览计数（含 `claims_open` 等） |
+| `admin_operator_list` | — | operators + 计数 |
+| `admin_operator_create` | `name`, `display_name?`, `create_default_workspace?`, `issue_connection_pack?`, isolation 相关… | 建号 + 默认同发连接包 + Linux 可 auto provision |
+| `admin_operator_get` | `name` \| `id` | 详情（tokens/workspaces/sessions/claims…） |
+| `admin_operator_update` | `name`, `display_name` | 显示名 |
+| `admin_operator_set_active` | `name`, `active` | 启用/停用（停用 → token 401） |
+| `admin_operator_provision` | `name`… | 补 OS 用户/目录树 |
+| `admin_operator_doctor` | `name`… | 隔离健康检查 |
+| `admin_operator_set_isolation` | `name`, `isolation_mode`, unix 字段… | 绑定隔离 |
+| `admin_operator_suspend` / `resume` / `archive` | `name`… | 生命周期 |
+| `admin_operator_usage` | `operator`, `days?` | 用量 totals + daily + recent turns |
+| `admin_token_list` | `operator?` | token 元数据 |
+| `admin_token_issue` | `operator`, `label?`, `server_url?`, `with_claim?`… | 签发；`client_profile` 存档可回看 |
+| `admin_connection_pack_get` | `operator` | **重复查看** 已存档扁平连接包 |
+| `admin_token_revoke` | `token_id` | 吊销 |
+| `admin_token_revoke_all` | `operator` | 吊销该账号全部 |
+| `admin_token_rotate` | `operator`, `server_url?`, `with_claim?` | 吊销全部 + 新连接包（Admin「重新生成」） |
+| `admin_public_base_url` | — | 默认写入连接包的 base URL |
+| `admin_workspace_list` | `operator?` | 跨人 workspace |
+| `admin_workspace_create` | `operator`, `name` | 代建 |
+| `admin_session_list` | `operator?` | 跨人 session |
+| `admin_claim_list` | `operator?` | 领取码元数据（非主路径 UI） |
+| `admin_claim_revoke` | `claim_id` | 作废未领码 |
+| `admin_engine_auth_get` / `set` | … | 引擎认证模式 |
+| `admin_claude_auth_update` / `sync_host` / `clear` / `verify` | … | Claude 订阅/主机登录同步 |
+
+> 无 `admin_audit_*`：审计子系统已移除。
+
+## Runtime
+
+- `AWB_ENGINE=demo|claude|auto`（默认 `auto`：有 `claude` CLI 用真引擎，否则 demo）
+- Demo：`WRITE path <<<\n...\n>>>`；`APPROVE tool=X detail=...`
+- 产品：`AWB_CC_MGR_ENABLED` + per-operator daemon
 
 ## Path rules
 
-- All `path` values are **relative** to the workspace directory
-- `..`, absolute paths, drive letters, UNC → `fs_path_invalid` / `fs_path_escape`
-- Default scope: **workspace** under the operator’s Personal Root
-- Operators cannot address another operator’s root
+- 所有 `path` **相对** workspace 目录
+- `..`、绝对路径、盘符、UNC → `fs_path_invalid` / `fs_path_escape`
+- 作用域：本 Operator Personal Root 下的 workspace
+- 不能寻址其他 Operator root；解压防 zip-slip
 
 ## HTTP helpers
 
 | path | notes |
 |---|---|
-| `GET /health` | no auth |
-| `GET /whoami` | same as RPC whoami |
-| `POST /fs/upload` | multipart: `workspace`, `path`, `file` → write binary into workspace (max 100MiB) |
-| `GET /fs/download` | authenticated query: `workspace`, `path` → streamed binary file with `Content-Length` and attachment filename |
-| `GET /admin/` | Admin SPA（React 构建产物） |
-| `GET /admin/processes` | admin：进程列表 |
-| `POST /admin/reap` | admin：强制回收登记进程 |
-| `GET /claim/{code}` | 公开领取页（HTML） |
+| `GET /health` | 无鉴权 |
+| `GET /whoami` | 同 RPC whoami |
+| `POST /fs/upload` | multipart：`workspace`, `path`, `file`（max 100MiB）；属主 chown operator |
+| `GET /fs/download` | query：`workspace`, `path` → 流式下载 |
+| `GET /events` / `GET /stream` | SSE |
+| `WebSocket /cc-mgr` | 产品 Claude 路径 |
+| `GET /admin/` | Admin SPA |
+| `GET /admin/processes` | 进程列表 |
+| `POST /admin/reap` | 强制回收 |
+| `GET /claim/{code}` | 公开领取页（可选） |
 | `POST /claim/{code}/redeem` | 一次性 redeem → `{ client_profile }` |

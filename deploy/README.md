@@ -1,17 +1,26 @@
 # deploy/
 
-- `config.example.toml` — copy to `config.toml`（裸机/systemd 用）
-- `systemd/awb-server.service` — Linux unit 样例
-- `docker/` — **开发 lab** 与生产可复用的 Compose 底稿（生产请用独立 `.env.prod`）
+| 路径 | 用途 |
+|---|---|
+| `config.example.toml` | 裸机/systemd：复制为 `config.toml` |
+| `systemd/awb-server.service` | Linux unit 样例 |
+| `docker/` | **lab** 与生产可复用的 Compose / Dockerfile / `verify_isolation.sh` |
 
 ## 文档
 
 | 场景 | 文档 |
 |---|---|
 | **正式上线** | [`docs/runbook-deploy-production.md`](../docs/runbook-deploy-production.md) |
-| Server 运维细节 | [`docs/runbook-server.md`](../docs/runbook-server.md) |
-| Admin 建号 | [`docs/runbook-admin-web.md`](../docs/runbook-admin-web.md) |
+| Server 运维 / 隔离 / 限流 | [`docs/runbook-server.md`](../docs/runbook-server.md) |
+| Admin 建号与连接包 | [`docs/runbook-admin-web.md`](../docs/runbook-admin-web.md) |
+| 客户端 | [`docs/runbook-client.md`](../docs/runbook-client.md) |
 | 本机 Docker lab | [`docker/README.md`](docker/README.md) |
+| 文档总索引 | [`docs/README.md`](../docs/README.md) |
 
-> lab：`docker compose ... --env-file deploy/docker/.env.lab up --build -d`  
-> 生产：换生产 env + HTTPS + 备份 + 验收，见上线手册。
+```bash
+# lab
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
+
+# 生产：独立 .env.prod + HTTPS + 备份 + Admin 建号验收
+# 见 docs/runbook-deploy-production.md
+```

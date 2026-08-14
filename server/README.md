@@ -1,45 +1,66 @@
 # server/
 
-Workbench Server — FastAPI application protocol (HTTP + Bearer token).
+Workbench Server — FastAPI application protocol（HTTP/WS + Bearer token）。
+
+元数据：**MySQL**。文件树：`data_dir/operators/<name>/`。
 
 ## Quick start
 
 ```bash
+export AWB_MYSQL_HOST=127.0.0.1 AWB_MYSQL_USER=awb AWB_MYSQL_PASSWORD=awbpass AWB_MYSQL_DATABASE=awb
 pip install -r requirements.txt
 python -m awb_server --data-dir ../data --port 8788
+# Admin SPA: http://127.0.0.1:8788/admin/
 ```
 
 ## Smoke
 
 ```bash
-python smoke_fs.py         # SMOKE_FS_OK
-python smoke_turn.py       # SMOKE_TURN_OK  (AWB_ENGINE=demo)
+python smoke_fs.py           # SMOKE_FS_OK
+python smoke_turn.py         # SMOKE_TURN_OK  (AWB_ENGINE=demo)
 python test_stream_parse.py  # STREAM_PARSE_OK
-python smoke_stream.py     # SMOKE_STREAM_OK (fake claude stream-json → multi text SSE)
+python smoke_stream.py       # fake claude stream-json → multi text SSE
+python test_isolation.py     # OS isolation unit
+python test_fs_isolation.py
+python test_admin_isolation.py
+# 仓库根：
+# python scripts/smoke_awb_os_isolation.py
+# python scripts/smoke_mvp_all.sh
 ```
 
-## Streaming
+## Streaming / product path
 
-- Default CLI format: `AWB_CLAUDE_OUTPUT_FORMAT=stream-json` (override `text` to disable).
-- Direct `claude` mode tails stdout and emits SSE `text` deltas live.
-- Product chat is original-path **cc-mgr** (desktop `remoteCcQueryFactory`), not TurnRuntime.
-- TurnRuntime remains for `demo` / direct-claude helpers (e.g. `session_compact`).
+- 默认 CLI 输出：`AWB_CLAUDE_OUTPUT_FORMAT=stream-json`（可改 `text`）
+- **产品聊天**：cc-mgr（桌面 `remoteCcQueryFactory` + Server 托管 daemon），不是 TurnRuntime
+- TurnRuntime 保留给 `demo` / 直连 claude 辅助（如 `session_compact`）
 
 ## Layout
 
 ```text
 awb_server/
-  main.py            FastAPI: /health /rpc /events /stream
-  auth.py            Bearer admin | operator token
-  store.py           SQLite operators/tokens/workspaces/sessions/turns
-  fs.py              path sandbox under Personal Root / workspace
-  rpc.py             whoami / workspace_* / fs_* / session_* / turn_* / approval_*
+  main.py            FastAPI: /health /rpc /events /stream /cc-mgr /admin /claim /fs/*
+  auth.py            Bearer admin | operator token（含吊销 denylist）
+  store.py           MySQL：operators/tokens/workspaces/sessions/turns/claims/...
+  admin_service.py   建号 + OS provision + 连接包签发/回看/轮换
+  fs.py              Personal Root / workspace 沙箱；zip 解压防 zip-slip
+  rpc.py             whoami / workspace_* / fs_* / session_* / turn_* / approval_* / admin_*
+  isolation.py       per-operator uid、ensure_os_tree、spawn、doctor
+  ccmgr.py           cc-mgr host（产品 Claude 路径）
   runtime_claude.py  demo + direct claude (stream-json)
   stream_parse.py    stream-json NDJSON → text/tool pieces
-  events.py          in-process SSE bus (text deltas ephemeral)
-  ccmgr.py           cc-mgr host (product Claude path)
+  events.py          in-process SSE bus
+  gateway_proxy.py   引擎网关本地代理（凭证不落 operator 环境）
+  engine_auth.py     订阅/网关认证模式
+  process_registry.py 进程登记与回收
+  rate_limit.py      每 operator 限流
   config.py          TOML + env
+  models.py          model_list / agent_capabilities catalog
+  static/admin/      Admin SPA 构建产物
 ```
 
-Phase 1–5 (core): token/fs/session/turn + rate limit + process reaper.
-Cindy client wiring is under `client/apps/desktop` (AWB product mode default ON).
+## 运维注意
+
+- 建号默认：目录树 +（Linux）OS 用户 + 连接包
+- 工作区写入/导入 chown 为 operator，避免 Claude 写到错误 HOME
+- 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
+- 细节 runbook：[`../docs/runbook-server.md`](../docs/runbook-server.md)

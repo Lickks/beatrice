@@ -197,11 +197,12 @@ curl -sS https://awb.example.com/health
 
 1. 浏览器打开：`https://awb.example.com/admin/`
 2. 用 `AWB_ADMIN_TOKEN` 登录
-3. **账号 → 创建**
-   - 默认会：Linux 用户 + 目录树 + `default` 工作区 + **连接包**
-4. 复制连接包 JSON 发给用户（或安全渠道下发）
+3. **概览 / 账号 → 创建**
+   - 默认会：Linux 用户 + 目录树 + `default` 工作区 + **一个连接包**
+4. 弹层复制 **扁平** JSON 发给用户（或安全渠道下发）
+5. 之后可在 **账号详情 → 连接包 → 查看连接包** 重复打开同一份（已存档）
 
-连接包形状：
+连接包形状（客户端直接导入）：
 
 ```json
 {
@@ -212,9 +213,10 @@ curl -sS https://awb.example.com/health
 }
 ```
 
-用户：Cindy 客户端 → 导入连接包 → 新建项目 / 打开工作区 → 发消息。
+用户：Cindy 客户端 → 导入连接包 → 打开 AWB 工作区 → 发消息。
 
-> 明文 token 只在签发时完整可见；丢了就在 Admin **重新生成/吊销**。
+> **一账号一包。** 可重复查看；只有要换凭证时才点「重新生成连接包」（旧 token 立刻 401）。  
+> 不要为运维方便批量 reissue。领取码 `/claim` 不是生产主路径。
 
 ---
 
@@ -267,9 +269,12 @@ docker run --rm -v awb-data:/data -v $(pwd):/backup alpine \
 | 看状态 | `docker compose ps` / `curl .../health` |
 | 看日志 | `docker logs -f awb-server` |
 | 更新版本 | `git pull` → `compose up --build -d` |
-| 新建用户 | Admin → 创建账号 → 发连接包 |
+| 新建用户 | Admin → 创建账号 → 复制连接包 |
+| 再看连接包 | 账号详情 → 查看连接包（可重复） |
+| 换包 / 泄露 | 账号详情 → 重新生成连接包（旧包失效） |
 | 人走了 | Admin 停用账号 / 吊销 token |
 | 磁盘满 | 清旧工作区、扩容数据盘 |
+| 隔离自检 | 账号详情 → 隔离 → Doctor；或容器 `verify_isolation.sh` |
 
 ---
 
@@ -279,9 +284,11 @@ docker run --rm -v awb-data:/data -v $(pwd):/backup alpine \
 |---|---|---|
 | 客户端连不上 | `server_url` 填了内网 IP / http | 改成用户可达的 `https://域名` 并重签连接包 |
 | 能聊不能写工作区 | 目录 root 属主 | 新版本建号/上传会 chown；旧数据需 `chown -R` 到对应用户 |
-| 401 | token 吊销/错包 | Admin 重签 |
+| 401 | token 吊销/错包/连错环境 | Admin 查看是否仍有效；必要时「重新生成」并让用户重导 |
 | bwrap 起不来 | 镜像缺 bwrap 或 Docker 安全策略过严 | 用项目 Dockerfile；保留 compose 里 sandbox 相关 cap（懂再改） |
+| Agent 文件写到奇怪目录 | 旧数据属主 root / HOME 错 | 新版本写入会 chown operator；旧树 `chown -R` 或 Doctor 修复 |
 | 直接用 `.env.lab` 上线 | 弱口令 + 开发网关 | **禁止** |
+| 找「审计」页 | 审计子系统已移除 | 不要部署旧 Admin 缓存；看用量/会话/进程即可 |
 
 ---
 
@@ -328,12 +335,12 @@ curl -sS https://awb.example.com/health
 
 ---
 
-## 12. 还需要我补的可选材料
+## 12. 可选补强文件
 
-若你下一步要「拷贝即用」的仓库文件，可再加：
+仓库若尚未提交，可按需自建（本手册第 3～4 节已给示例正文）：
 
 - `deploy/docker/.env.prod.example`
 - `deploy/docker/docker-compose.prod.override.yml`
 - `deploy/nginx/awb.conf.example`
 
-当前文档已足够按步骤上线；有域名/是否公网后，可把第 3～4 节改成你的最终填空版。
+有固定域名后，把 `AWB_PUBLIC_BASE_URL` 与 Nginx `server_name` 改成最终值即可上线。

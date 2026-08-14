@@ -1,69 +1,78 @@
-# Agent Workbench
+# Agent Workbench (AWB)
 
-多人共享 Linux 上的 Claude Code 工作台。
+小团队共享 Linux 上的 **Claude Code** 工作台：桌面客户端导入连接包，经应用协议连接 Server；Server 管理每人独立工作区与 Claude 进程。
 
 | 层 | 选型 |
 |---|---|
-| 桌面客户端 | [Cindy](https://github.com/makecindy/cindy) fork |
+| 桌面客户端 | [Cindy](https://github.com/makecindy/cindy) fork（`client/`，产品默认裁剪） |
 | 远程 | **应用协议**（HTTP/WS + Access Token），对齐历史 agentim，**不是 SSH 主路径** |
-| 引擎 | 服务器上的 Claude Code |
-| 供给 | Admin Web `/admin/` + `awbctl`：Operator / Token / 连接包；元数据 **MySQL** |
+| 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
+| 供给 | Admin Web `/admin/` + `awbctl`：账号 / Token / 连接包 / 隔离；元数据 **MySQL** |
+| 隔离 | 每 Operator 独立 Linux uid + HOME/workspace/state；可选 bwrap 沙箱 |
 
-## 文档
-
-- 现行计划：[`docs/plan-cindy-primary.md`](docs/plan-cindy-primary.md)  
-- 术语：[`docs/CONTEXT.md`](docs/CONTEXT.md)  
-- [ADR-0002 Cindy 底座](docs/adr/0002-cindy-primary-base.md)  
-- [ADR-0003 应用协议非 SSH](docs/adr/0003-app-protocol-not-ssh.md)
-
-## 目标目录
+## 架构
 
 ```text
-server/    # Workbench Server
-control/   # awbctl
-client/    # Cindy fork
-docs/
-deploy/
+Cindy 桌面 ──HTTPS/Token──► Nginx ──► AWB Server :8788
+                                         │
+                                         ├─ MySQL（账号 / token / 会话元数据）
+                                         ├─ /data/operators/<user>/（HOME + workspaces + state）
+                                         └─ per-operator cc-mgr + Claude Code
 ```
 
-## 状态
+- 连接包（扁平 JSON）：`server_url` + `access_token` + `operator` + `display_name`
+- 产品会话：`remoteHostId === 'awb'`，模型目录来自 Server catalog
+- 文件树 / 上传下载 / 审批：走 Server `fs_*` / SSE，不走 SSH
 
-- Phase 0：文档与仓骨架 — 完成  
-- Phase 1：Server + awbctl + FS/token 隔离 — 完成（`SMOKE_FS_OK`）  
-- Phase 2：session/turn + demo/Claude runtime + SSE — 完成（`SMOKE_TURN_OK`）  
-- Phase 3：Cindy AWB 连接 + 聊天/文件树/审批深接线 — **自动化验收绿**  
-- Phase 4：产品默认裁剪（Skip 云硬门 / 藏 Codex·Pi 主入口 / 藏 IM·计费）— **代码+smoke 完成**；真机 UI 点验见 runbook  
-- Phase 5：限流 / 审计 / 即时吊销 / 孤儿进程回收 — **smoke 完成**；OS ACL、`/term`、上游 rebase 后续  
+## 目录
+
+```text
+server/      # Workbench Server（FastAPI + MySQL + cc-mgr 托管）
+admin-ui/    # Admin Web 源码（构建进 server/awb_server/static/admin）
+control/     # awbctl CLI
+client/      # Cindy fork（submodule / nested）
+docs/        # 术语、协议、runbook、ADR、隔离设计
+deploy/      # TOML / systemd / Docker lab 与生产底稿
+scripts/     # smoke / e2e
+```
+
+## 能力现状（2026-08）
+
+| 能力 | 状态 |
+|---|---|
+| Token / Personal Root / workspace FS 沙箱 | 完成 |
+| session / turn / demo + Claude runtime / SSE | 完成 |
+| 产品聊天路径 cc-mgr + 桌面 AWB 接线 | 完成 |
+| Admin Web 建号 / 连接包 / 用量 / 设置 | 完成 |
+| **一账号一连接包**，可重复查看；换包=吊销旧 token | 完成 |
+| 建号自动 **OS 用户 + 目录树 provision**（Linux） | 完成 |
+| 限流 / 即时吊销 / 孤儿进程回收 | 完成 |
+| 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
+| 审计子系统（`audit_events` / 审计页） | **已移除** |
+| 正式上线手册（HTTPS / 备份 / 验收） | 完成 |
+
+## 快速开始（本机 lab）
 
 ```bash
 # MySQL 8 需可用（默认 127.0.0.1 / awb / awbpass / awb）
 export AWB_MYSQL_HOST=127.0.0.1 AWB_MYSQL_USER=awb AWB_MYSQL_PASSWORD=awbpass AWB_MYSQL_DATABASE=awb
+
 pip install -r server/requirements.txt
-python server/smoke_fs.py                      # SMOKE_FS_OK
-python server/smoke_turn.py                    # SMOKE_TURN_OK
-python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-node scripts/smoke_awb_profile_http.mjs        # SMOKE_AWB_PROFILE_OK
-node scripts/smoke_awb_bridge_logic.mjs        # SMOKE_AWB_BRIDGE_OK
-node scripts/smoke_awb_chat_fs_contract.mjs    # SMOKE_AWB_CHAT_FS_OK
-node scripts/smoke_awb_approval_contract.mjs   # SMOKE_AWB_APPROVAL_OK
-python scripts/smoke_awb_alice_bob.py          # SMOKE_AWB_DUAL_OK
-node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
-python scripts/smoke_awb_hardening.py          # SMOKE_AWB_HARDENING_OK
+
+# 推荐：Docker lab（含 MySQL + 隔离）
+cp deploy/docker/.env.lab.example deploy/docker/.env.lab
+# 编辑 ANTHROPIC_* / AWB_ADMIN_TOKEN
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
+
+# 或裸机
 python control/awbctl.py --data-dir ./data operator create alice
 cd server && python -m awb_server --data-dir ../data --port 8788
 # Admin: http://127.0.0.1:8788/admin/
 ```
 
-产品模式默认 **ON**（`AWB_PRODUCT_MODE=0` 关闭）。  
-Electron / ABI / 双人：[`docs/runbook-electron-dual.md`](docs/runbook-electron-dual.md)  
-GUI 点验清单：[`docs/runbook-dual-acceptance.md`](docs/runbook-dual-acceptance.md)  
+产品模式默认 **ON**（`AWB_PRODUCT_MODE=0` 关闭）。
 
-```bash
-# 桌面路径双人（对 live Server，无需点 UI）
-node scripts/e2e_desktop_dual_http.mjs   # E2E_DESKTOP_DUAL_HTTP_OK
-```
-
-一键自动化验收：
+### 自动化验收
 
 ```bash
 bash scripts/smoke_mvp_all.sh
@@ -71,4 +80,41 @@ bash scripts/smoke_mvp_all.sh
 # 期望最后一行: SMOKE_MVP_ALL_OK
 ```
 
-详见 [`docs/runbook-server.md`](docs/runbook-server.md)。
+分项 smoke（节选）：
+
+```bash
+python server/smoke_fs.py                      # SMOKE_FS_OK
+python server/smoke_turn.py                    # SMOKE_TURN_OK
+python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
+python scripts/smoke_awb_os_isolation.py       # 跨租户负例
+python scripts/smoke_awb_hardening.py          # 限流/吊销/回收
+node scripts/smoke_awb_profile_http.mjs        # SMOKE_AWB_PROFILE_OK
+node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
+node scripts/e2e_desktop_dual_http.mjs         # E2E_DESKTOP_DUAL_HTTP_OK
+```
+
+## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/CONTEXT.md`](docs/CONTEXT.md) | 术语 |
+| [`docs/runbook-deploy-production.md`](docs/runbook-deploy-production.md) | **正式上线** |
+| [`docs/runbook-server.md`](docs/runbook-server.md) | Server 安装 / 隔离 / 限流 |
+| [`docs/runbook-admin-web.md`](docs/runbook-admin-web.md) | Admin 建号与连接包 |
+| [`docs/runbook-client.md`](docs/runbook-client.md) | Cindy 客户端接线 |
+| [`docs/claude-isolation.md`](docs/claude-isolation.md) | Claude 用户态隔离期望 |
+| [`docs/plan-operator-os-isolation.md`](docs/plan-operator-os-isolation.md) | OS 隔离落地说明 |
+| [`docs/protocol/rpc-methods.md`](docs/protocol/rpc-methods.md) | RPC 一览 |
+| [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
+| [`docs/adr/0002-cindy-primary-base.md`](docs/adr/0002-cindy-primary-base.md) | ADR：Cindy 底座 |
+| [`docs/adr/0003-app-protocol-not-ssh.md`](docs/adr/0003-app-protocol-not-ssh.md) | ADR：应用协议非 SSH |
+
+规划底稿（历史）：[`docs/plan-cindy-primary.md`](docs/plan-cindy-primary.md)。
+
+## 运维速记
+
+- **不要**随意 reissue token；重启 Server ≠ 重签连接包（见 `AGENTS.md`）
+- 生产用独立 `.env.prod` + HTTPS，**禁止**直接搬 lab 弱口令
+- Admin 建号默认：Linux 用户 + 目录树 + `default` 工作区 + 连接包
+- 连接包可在账号详情 **重复查看**；「重新生成」会吊销旧 token
+- 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
