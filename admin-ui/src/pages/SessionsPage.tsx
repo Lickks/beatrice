@@ -24,6 +24,7 @@ export default function SessionsPage() {
             <th>ID</th>
             <th>Operator</th>
             <th>标题</th>
+            <th>Claude 会话</th>
             <th>工作区</th>
             <th>状态</th>
             <th>更新</th>
@@ -35,6 +36,9 @@ export default function SessionsPage() {
               <td>{s.id}</td>
               <td>{s.operator}</td>
               <td>{s.title}</td>
+              <td className="muted" style={{ fontFamily: "monospace", fontSize: 12 }}>
+                {s.resume_id || "—"}
+              </td>
               <td>{s.workspace_name}</td>
               <td>{s.status}</td>
               <td>{s.updated_at}</td>

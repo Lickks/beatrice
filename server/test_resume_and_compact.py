@@ -33,12 +33,50 @@ def test_fake_resume_prefix_rejected() -> None:
     assert is_real_claude_resume_id("") is False
     assert is_real_claude_resume_id(None) is False
     assert is_real_claude_resume_id("  ") is False
+    assert is_real_claude_resume_id("awb:sess_deadbeef") is False
+    assert is_real_claude_resume_id("<pending>") is False
+    assert is_real_claude_resume_id("usage:desktop-id") is False
+    assert is_real_claude_resume_id("new") is False
 
 
 def test_real_resume_accepted() -> None:
     rid = "01234567-89ab-cdef-0123-456789abcdef"
     assert is_real_claude_resume_id(rid) is True
     assert normalize_claude_resume_id(f"  {rid}  ") == rid
+
+
+def test_record_usage_persists_claude_resume() -> None:
+    tmp = Path(tempfile.mkdtemp(prefix="awb-usage-resume-"))
+    store = store_for_test(tmp / "ops")
+    op = store.create_operator("bob", "Bob")
+    store.create_workspace(op, "default")
+    rid = "11111111-2222-3333-4444-555555555555"
+    desktop = "c6288946-de25-4932-b187-a780a40e92ef"
+    row = store.record_usage(
+        op,
+        input_tokens=10,
+        output_tokens=3,
+        desktop_session_id=desktop,
+        resume_id=rid,
+        source="cc-mgr",
+    )
+    assert row["resume_id"] == rid
+    sess = store.get_session(op, row["session_id"])
+    assert sess is not None
+    assert sess["resume_id"] == rid
+    # second report reuses same usage bucket and keeps latest resume
+    rid2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    row2 = store.record_usage(
+        op,
+        input_tokens=1,
+        output_tokens=1,
+        desktop_session_id=desktop,
+        resume_id=rid2,
+    )
+    assert row2["session_id"] == row["session_id"]
+    sess2 = store.get_session(op, row2["session_id"])
+    assert sess2 is not None
+    assert sess2["resume_id"] == rid2
 
 
 def test_build_cmd_skips_fake_resume() -> None:

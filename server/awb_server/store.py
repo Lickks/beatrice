@@ -899,12 +899,18 @@ class Store:
         session_id: str | None = None,
         source: str = "cc-mgr",
         desktop_session_id: str | None = None,
+        resume_id: str | None = None,
     ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
         Creates a lightweight turns row so admin aggregation keeps working even when
         chat does not go through legacy turn_start/finish_turn.
+
+        When a real Claude ``resume_id`` (SDK session uuid) is provided, persist it on
+        the bound AWB session so admin can show the true Claude session.
         """
+        from .runtime_claude import normalize_claude_resume_id
+
         # Prefer binding to an existing AWB session when provided; else create a
         # synthetic workspace/session bucket for usage-only accounting.
         ws_list = self.list_workspaces(operator)
@@ -918,6 +924,17 @@ class Store:
             sess = self.get_session(operator, sess_id)
             if not sess:
                 sess_id = None
+
+        # Prefer the durable desktop→AWB session (title = desktop id) over the
+        # synthetic usage: bucket when desktop_session_id is known.
+        if not sess_id and desktop_session_id:
+            desktop_title = desktop_session_id[:48]
+            for s in self.list_sessions(operator):
+                title = str(s.get("title") or "")
+                if title == desktop_title or title == desktop_session_id:
+                    sess_id = s["id"]
+                    break
+
         if not sess_id:
             title = "usage"
             if desktop_session_id:
@@ -932,11 +949,23 @@ class Store:
                 sess = self.create_session(operator, ws, title=title, engine=source or "cc-mgr")
                 sess_id = sess["id"]
 
+        claude_resume = normalize_claude_resume_id(resume_id)
+        if claude_resume and sess_id:
+            # Keep admin / compact aligned with the live Claude transcript.
+            prev = None
+            bound = self.get_session(operator, sess_id)
+            if bound:
+                prev = normalize_claude_resume_id(bound.get("resume_id"))
+            if prev != claude_resume:
+                self.update_session(sess_id, resume_id=claude_resume)
+
         tid = new_id("turn_")
         now = _now()
         note = f"[usage_report source={source}]"
         if desktop_session_id:
             note += f" desktop_session={desktop_session_id}"
+        if claude_resume:
+            note += f" claude_session={claude_resume}"
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -970,6 +999,7 @@ class Store:
             "output_tokens": int(output_tokens or 0),
             "total_cost_usd": float(total_cost_usd) if total_cost_usd is not None else None,
             "model": model,
+            "resume_id": claude_resume,
             "created_at": now,
         }
 

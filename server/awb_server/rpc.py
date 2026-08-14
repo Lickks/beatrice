@@ -503,6 +503,17 @@ class RpcRouter:
         session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
         desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
         source = str(params.get("source") or "cc-mgr").strip() or "cc-mgr"
+        # Real Claude SDK session uuid (for admin + compact). Accept several aliases.
+        from .runtime_claude import normalize_claude_resume_id
+
+        resume_id = normalize_claude_resume_id(
+            params.get("resume_id")
+            or params.get("resumeId")
+            or params.get("sdk_session_id")
+            or params.get("sdkSessionId")
+            or params.get("claude_session_id")
+            or params.get("claudeSessionId")
+        )
 
         if (
             input_tokens == 0
@@ -524,6 +535,7 @@ class RpcRouter:
             session_id=session_id,
             source=source,
             desktop_session_id=desktop_session_id,
+            resume_id=resume_id,
         )
         return {"recorded": True, **row}
 

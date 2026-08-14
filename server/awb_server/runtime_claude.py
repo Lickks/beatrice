@@ -51,6 +51,11 @@ def is_real_claude_resume_id(resume: Any) -> bool:
     Historical AWB code wrote synthetic ``resume_<hex>`` placeholders when the CLI
     did not report a session_id. Those values are not valid ``--resume`` targets
     and must never be persisted or applied.
+
+    Also reject desktop bookkeeping markers:
+    - ``awb:<sess_...>`` (desktop→Server binding, not Claude)
+    - ``<pending>`` (SDK not yet filled)
+    - ``usage:...`` titles mistakenly reused as ids
     """
     if not isinstance(resume, str):
         return False
@@ -58,6 +63,12 @@ def is_real_claude_resume_id(resume: Any) -> bool:
     if not s:
         return False
     if s.startswith("resume_"):
+        return False
+    if s.startswith("awb:"):
+        return False
+    if s.startswith("usage:"):
+        return False
+    if s in ("<pending>", "pending", "new"):
         return False
     return True
 
