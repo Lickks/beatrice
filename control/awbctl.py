@@ -164,6 +164,91 @@ def cmd_operator_provision_os(args: argparse.Namespace) -> int:
     return 0 if doc.get("ok") else 1
 
 
+def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
+    """Upsert an operator's OS binding: create/update the Linux user + tree.
+
+    Used by the Docker entrypoint so re-running with a persisted data volume
+    upgrades existing operators to OS isolation instead of failing with
+    'already exists'.
+    """
+    store, settings = _store_from_args(args)
+    isolation_mode = (getattr(args, "isolation_mode", None) or "os_user").strip().lower()
+    if isolation_mode not in ("os_user", "os_user_sandbox"):
+        isolation_mode = "os_user"
+    try:
+        user, uid, gid = _ensure_unix_user(
+            getattr(args, "unix_user", None),
+            args.name,
+            settings.isolation_user_prefix,
+            getattr(args, "unix_uid", None),
+        )
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if user is None:
+        print(f"error: non-POSIX host cannot ensure OS isolation", file=sys.stderr)
+        return 1
+    root = (settings.operators_root / args.name).resolve()
+    home_dir = getattr(args, "home_dir", None) or str(root / "home")
+    op = store.get_operator_by_name(args.name)
+    if op is None:
+        try:
+            op = store.create_operator(
+                args.name,
+                args.display_name,
+                isolation_mode=isolation_mode,
+                unix_user=user,
+                unix_uid=uid,
+                unix_gid=gid,
+                home_dir=home_dir,
+                created_unix=True,
+            )
+            try:
+                store.create_workspace(op, "default")
+            except ValueError:
+                pass
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    else:
+        try:
+            updated = store.set_operator_isolation(
+                op.id,
+                isolation_mode=isolation_mode,
+                unix_user=user,
+                unix_uid=uid,
+                unix_gid=gid,
+                home_dir=home_dir,
+                created_unix=True,
+            )
+            op = updated or op
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    try:
+        ensure_os_tree(op, settings)
+        doc = doctor_operator(op, settings)
+    except Exception as e:  # noqa: BLE001
+        print(f"error: os tree provisioning failed: {e}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(
+            {
+                "name": op.name,
+                "isolation_mode": op.isolation_mode,
+                "unix_user": op.unix_user,
+                "unix_uid": op.unix_uid,
+                "unix_gid": op.unix_gid,
+                "home_dir": op.home_dir,
+                "doctor_ok": doc.get("ok"),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0 if doc.get("ok") else 1
+
+
 def cmd_operator_doctor(args: argparse.Namespace) -> int:
     store, settings = _store_from_args(args)
     op = store.get_operator_by_name(args.name)
@@ -369,6 +454,18 @@ def build_parser() -> argparse.ArgumentParser:
     c = op_sub.add_parser("provision-os", help="create/fix the operator OS tree + doctor")
     c.add_argument("name")
     c.set_defaults(func=cmd_operator_provision_os)
+
+    c = op_sub.add_parser(
+        "ensure-os",
+        help="upsert operator OS binding (create user + tree; updates existing)",
+    )
+    c.add_argument("name")
+    c.add_argument("--display-name", default=None)
+    c.add_argument("--isolation-mode", default=None, choices=("os_user", "os_user_sandbox"))
+    c.add_argument("--unix-user", default=None)
+    c.add_argument("--unix-uid", type=int, default=None)
+    c.add_argument("--home-dir", default=None)
+    c.set_defaults(func=cmd_operator_ensure_os)
 
     c = op_sub.add_parser("doctor", help="run OS isolation checks for one operator")
     c.add_argument("name")

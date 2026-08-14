@@ -61,13 +61,16 @@ run_as_awb() {
 # Auto-provision per-operator Linux users. The server runs as root (auto-
 # provisioning model), so AWB creates the unix users itself and the admin does
 # not need to run useradd. Env: AWB_ISOLATION_USERS="alice:30001,bob:30002"
+# (spec is operator-name:uid; the OS user gets the isolation prefix, e.g.
+# operator `alice` -> `awb_alice`).
 provision_os_users() {
   if [[ "${AWB_ISOLATION_ENABLED}" != "true" ]]; then
     echo "[entrypoint] OS isolation disabled; skipping unix user provisioning"
     return
   fi
   local spec="${AWB_ISOLATION_USERS:-alice:30001,bob:30002}"
-  local entry uid user
+  local prefix="${AWB_ISOLATION_USER_PREFIX:-awb_}"
+  local entry uid user unix_user
   IFS=',' read -ra entries <<< "$spec"
   for entry in "${entries[@]}"; do
     user="${entry%%:*}"
@@ -75,12 +78,13 @@ provision_os_users() {
     if [[ -z "$user" || "$uid" == "$user" ]]; then
       continue
     fi
-    if id "$user" >/dev/null 2>&1; then
-      echo "[entrypoint] unix user ${user} (uid ${uid}) already exists"
+    unix_user="${prefix}${user}"
+    if id "$unix_user" >/dev/null 2>&1; then
+      echo "[entrypoint] unix user ${unix_user} (uid ${uid}) already exists"
     else
-      useradd -m -s /usr/sbin/nologin -u "$uid" "$user" \
-        && echo "[entrypoint] created unix user ${user} (uid ${uid})" \
-        || echo "[entrypoint] WARN: useradd ${user} failed"
+      useradd -m -s /usr/sbin/nologin -u "$uid" "$unix_user" \
+        && echo "[entrypoint] created unix user ${unix_user} (uid ${uid})" \
+        || echo "[entrypoint] WARN: useradd ${unix_user} failed"
     fi
   done
 }
@@ -106,15 +110,17 @@ done
 provision_os_users
 
 # Seed lab operators once (marker file under data dir). Operators are created
-# with --os-user so AWB auto-creates the Linux user and chowns the OS tree.
+# with ensure-os so AWB auto-creates the Linux user + chowns the OS tree, and
+# re-running against a persisted data volume upgrades existing operators.
 SEED_MARK="$AWB_DATA_DIR/.seeded_operators"
 if [[ ! -f "$SEED_MARK" ]]; then
-  run_as_awb python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
-    operator create alice --display-name Alice \
-    --os-user --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30001 || true
-  run_as_awb python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
-    operator create bob --display-name Bob \
-    --os-user --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30002 || true
+  # ensure-os needs root (useradd + chown): run as the container root, not gosu awb.
+  python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
+    operator ensure-os alice --display-name Alice \
+    --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30001 || true
+  python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
+    operator ensure-os bob --display-name Bob \
+    --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30002 || true
   run_as_awb python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" token issue --operator alice --profile \
     --server-url "${AWB_PUBLIC_BASE_URL}" > "$AWB_DATA_DIR/alice-profile.json" || true
   run_as_awb python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" token issue --operator bob --profile \
@@ -122,6 +128,13 @@ if [[ ! -f "$SEED_MARK" ]]; then
   touch "$SEED_MARK"
   chown awb:awb "$AWB_DATA_DIR"/*.json "$SEED_MARK" 2>/dev/null || true
   echo "[entrypoint] seeded alice/bob under $AWB_DATA_DIR"
+else
+  # Data volume already seeded (possibly pre-isolation): ensure OS binding now.
+  echo "[entrypoint] existing seed marker; ensuring OS isolation bindings"
+  python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
+    operator ensure-os alice --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30001 || true
+  python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
+    operator ensure-os bob --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30002 || true
 fi
 
 if ! command -v "${AWB_CLAUDE_BIN}" >/dev/null 2>&1; then
