@@ -156,7 +156,8 @@ export default function SettingsPage() {
       <h2>设置</h2>
       <p className="muted">
         平台引擎认证：开发期用 lab 网关，上线可切到<strong>共享 Claude 订阅</strong>
-        （全员共用一份凭证）。凭证按 Cindy 原版 <code>claudeAiOauth</code> 形状导入。
+        （全员共用一份凭证）。登录与凭证都在 <strong>Server 所在机器</strong>
+        （与 Claude SDK / Claude Code 同机），不是操作员本机 Cindy。
       </p>
 
       {err && <p className="err">{err}</p>}
@@ -234,8 +235,10 @@ export default function SettingsPage() {
       <div className="panel">
         <h3>Claude 订阅凭证（平台共享）</h3>
         <p className="muted">
-          在 Cindy 桌面完成 Claude 订阅登录后，导出本机 <code>claudeAiOauth</code>
-          （含 accessToken + refreshToken），粘贴到这里。Server 只给子进程 access，refresh 由平台托管。
+          在 <strong>AWB Server 主机</strong>上完成 Claude 订阅登录（容器/主机里的{" "}
+          <code>claude</code> CLI，与 cc-mgr / Claude SDK 同环境），再把该机的{" "}
+          <code>claudeAiOauth</code>（access + refresh）导入此处。平台只给各 Operator
+          子进程注入 access，refresh 留在 Server 侧托管。不要在操作员本机 Cindy 登录来当平台凭证。
         </p>
         {sub?.configured ? (
           <div className="row" style={{ marginBottom: ".75rem" }}>

@@ -1,7 +1,10 @@
 """Platform engine auth: gateway (lab) vs shared Claude subscription.
 
-Mode is runtime-switchable from Admin Web. Subscription credentials are the
-same claudeAiOauth shape Cindy desktop uses (access + refresh + scopes).
+Mode is runtime-switchable from Admin Web. Subscription credentials use the
+same claudeAiOauth shape as Claude Code (access + refresh + scopes).
+
+Login and credential ownership are on the **AWB Server host** (same machine as
+Claude Code / Claude SDK / cc-mgr) — not each operator's local Cindy desktop.
 Children only receive CLAUDE_CODE_OAUTH_* access env (never the refresh token).
 """
 
