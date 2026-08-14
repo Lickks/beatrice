@@ -432,7 +432,8 @@ https://<server>/admin/
 | per-op TMPDIR | ✅ `home/tmp` 0700 + 子进程 `TMPDIR=$HOME/tmp`（不落共享 /tmp） |
 | per-op `~/.claude` 载体 | ✅ `home/.claude` 0700 属主 op（skills/commands/plugins/settings 的隔离落点）+ doctor 检查 |
 | isolation_degraded 熔断 | ✅ doctor 失败自动置 degraded；turn/bridge 拒绝新 Turn；认证保留读数据 |
-| 共享网关密钥不可导出 | ✅ 本地 gateway proxy：真实 key 只在 supervisor；子进程只见 dummy token + 本地 proxy URL |
+| 共享网关密钥不可导出 | ✅ 本地 auth proxy：真实 key 只在 supervisor；子进程只见 dummy token + 本地 proxy URL |
+| 共享订阅 access 不可导出 | ✅ 订阅模式同构 proxy：子进程无 `CLAUDE_CODE_OAUTH_TOKEN`；出站 Bearer 注入 live access；refresh 仅平台 |
 
 关键文件：
 

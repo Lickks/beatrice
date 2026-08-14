@@ -517,6 +517,8 @@ class AdminService:
 
     def engine_auth_set(self, mode: str) -> dict[str, Any]:
         from . import engine_auth
+        from . import gateway_proxy as gp
+        from .isolation import get_gateway_proxy, set_gateway_proxy
 
         prev = engine_auth.get_mode()
         new_mode = engine_auth.set_mode(mode, actor="admin")
@@ -526,6 +528,37 @@ class AdminService:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
                 restarted = 0
+        # Hot-swap auth proxy so the new mode does not leak the wrong credential
+        # shape into newly spawned children (gateway key vs OAuth access).
+        proxy_note = "unchanged"
+        if prev != new_mode and getattr(self.settings, "isolation_gateway_proxy", True):
+            old = get_gateway_proxy()
+            if old is not None:
+                try:
+                    old.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+            set_gateway_proxy(None)
+            bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
+            bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
+            new_proxy = None
+            try:
+                if new_mode == engine_auth.MODE_SUBSCRIPTION:
+                    new_proxy = gp.start_subscription_proxy(
+                        bind_host=bind_host, bind_port=bind_port
+                    )
+                else:
+                    new_proxy = gp.start_from_env(
+                        bind_host=bind_host, bind_port=bind_port
+                    )
+            except Exception as e:  # noqa: BLE001
+                proxy_note = f"proxy_restart_failed:{e}"
+                new_proxy = None
+            set_gateway_proxy(new_proxy)
+            if new_proxy is not None:
+                proxy_note = f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
+            elif proxy_note == "unchanged":
+                proxy_note = "proxy_unavailable"
         st = engine_auth.status()
         self.store.audit_write(
             "admin_engine_auth_set",
@@ -536,10 +569,12 @@ class AdminService:
                 "ready": st.ready,
                 "status": st.status,
                 "daemons_stopped": restarted,
+                "proxy": proxy_note,
             },
         )
         out = st.to_public()
         out["daemons_stopped"] = restarted
+        out["proxy"] = proxy_note
         out["note"] = (
             "cc-mgr daemons stopped; next operator activity will respawn with the new auth mode"
             if restarted
@@ -576,6 +611,8 @@ class AdminService:
     def claude_auth_sync_host(self) -> dict[str, Any]:
         """Pull Claude login from Server host ~/.claude into platform store."""
         from . import engine_auth
+        from . import gateway_proxy as gp
+        from .isolation import get_gateway_proxy, set_gateway_proxy
 
         meta = engine_auth.sync_from_host_login(actor="admin")
         restarted = 0
@@ -584,6 +621,34 @@ class AdminService:
                 restarted = int(self.ccmgr.stop_all() or 0)
             except Exception:  # noqa: BLE001
                 restarted = 0
+        # After first successful sync, ensure subscription auth proxy is up so
+        # children never receive the access token in env.
+        proxy_note = None
+        if (
+            engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION
+            and getattr(self.settings, "isolation_gateway_proxy", True)
+        ):
+            cur = get_gateway_proxy()
+            if cur is None or getattr(cur, "purpose", "") != "subscription":
+                if cur is not None:
+                    try:
+                        cur.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+                bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
+                bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
+                try:
+                    new_proxy = gp.start_subscription_proxy(
+                        bind_host=bind_host, bind_port=bind_port
+                    )
+                except Exception:  # noqa: BLE001
+                    new_proxy = None
+                set_gateway_proxy(new_proxy)
+                proxy_note = (
+                    f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
+                    if new_proxy
+                    else "proxy_unavailable"
+                )
         self.store.audit_write(
             "admin_claude_auth_sync_host",
             actor="admin",
@@ -593,6 +658,7 @@ class AdminService:
                 "token_fingerprint": meta.get("token_fingerprint"),
                 "host_path": meta.get("host_path"),
                 "daemons_stopped": restarted,
+                "proxy": proxy_note,
             },
         )
         st = engine_auth.status()

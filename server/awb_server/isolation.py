@@ -148,29 +148,17 @@ def build_child_env(
     # the world-writable shared /tmp (docs/claude-isolation.md §5.2/§7).
     out["TMPDIR"] = str(home_dir / "tmp")
 
-    # Platform engine auth mode decides whether gateway proxy rewrite applies.
-    # Subscription mode talks to Anthropic via CLAUDE_CODE_OAUTH_*; do not inject
-    # a dummy gateway key/proxy URL that would dual-auth Claude Code.
-    auth_mode = "gateway"
-    try:
-        from . import engine_auth as _engine_auth
-
-        auth_mode = _engine_auth.get_mode()
-    except Exception:
-        auth_mode = "gateway"
-
-    # Gateway proxy rewrite: strip the real key, point BASE_URL at the local
-    # proxy, inject a dummy token. Operator printenv /proc environ can no longer
-    # export the shared subscription key.
+    # Auth proxy rewrite (gateway lab key OR subscription OAuth):
+    # strip real ANTHROPIC_* secrets, point BASE_URL at local proxy, inject dummy.
+    # Operator printenv /proc environ cannot export real credentials.
+    # Subscription mode must also use the proxy so CLAUDE_CODE_OAUTH_TOKEN is not
+    # needed in the child (access injected only on outbound by the supervisor).
     proxy = _gateway_proxy
     if (
-        auth_mode != "claude_subscription"
-        and proxy is not None
+        proxy is not None
         and getattr(settings, "isolation_gateway_proxy", True)
         and hasattr(proxy, "child_env_overrides")
     ):
-        # Drop every ANTHROPIC_* first, then apply proxy overrides (and keep
-        # non-secret model routing vars from the original env if present).
         model_keys = {
             k: v
             for k, v in list(out.items())
@@ -180,9 +168,8 @@ def build_child_env(
             if k.startswith("ANTHROPIC_"):
                 del out[k]
         out.update(proxy.child_env_overrides())
-        # Preserve model name routing so Claude still picks the lab model.
         out.update(model_keys)
-    # Platform engine auth (gateway vs shared Claude subscription).
+    # Platform engine auth overlay (gateway vs subscription finalize).
     try:
         from . import engine_auth
 

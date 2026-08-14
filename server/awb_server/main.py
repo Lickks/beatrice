@@ -18,7 +18,10 @@ from .auth import AuthContext, auth_dependency, authenticate, extract_bearer
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings, load_settings
 from .events import EventBus
-from .gateway_proxy import start_from_env as start_gateway_proxy
+from .gateway_proxy import (
+    start_from_env as start_gateway_proxy,
+    start_subscription_proxy,
+)
 from .isolation import harden_data_dir, set_gateway_proxy
 from .process_registry import ProcessRegistry
 from .rate_limit import RateLimiter
@@ -40,28 +43,42 @@ def create_app(settings: Settings) -> FastAPI:
     # Shared data dir must not be world-listable; profiles/audit/sqlite stay 0600.
     harden_data_dir(settings)
 
-    # Gateway proxy: real ANTHROPIC_API_KEY stays in the supervisor; operator
-    # children only see a dummy token + local proxy URL (export boundary).
-    gateway_proxy = None
-    if getattr(settings, "isolation_gateway_proxy", True):
-        try:
-            gateway_proxy = start_gateway_proxy(
-                bind_host=getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1"),
-                bind_port=int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0),
-            )
-        except Exception as e:  # pragma: no cover - bind/host dependent
-            # Fail closed on the key: do not fall back to injecting the real key.
-            import logging
-
-            logging.getLogger("awb").error("gateway proxy failed to start: %s", e)
-            gateway_proxy = None
-        set_gateway_proxy(gateway_proxy)
-
     store = Store(settings.mysql_config(), settings.operators_root)
     # Platform engine auth (gateway | claude_subscription) — runtime switchable.
     from . import engine_auth
 
     engine_auth.configure(store=store, data_dir=settings.data_dir)
+
+    # Auth proxy: real credentials stay in the supervisor; operator children only
+    # see a dummy token + local proxy URL (export boundary).
+    # - gateway mode → lab ANTHROPIC_* key proxy
+    # - subscription mode → OAuth access injected only on outbound (no access in env)
+    gateway_proxy = None
+    if getattr(settings, "isolation_gateway_proxy", True):
+        bind_host = getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1")
+        bind_port = int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0)
+        try:
+            mode = engine_auth.get_mode()
+        except Exception:  # noqa: BLE001
+            mode = "gateway"
+        try:
+            if mode == engine_auth.MODE_SUBSCRIPTION:
+                gateway_proxy = start_subscription_proxy(
+                    bind_host=bind_host,
+                    bind_port=bind_port,
+                )
+            else:
+                gateway_proxy = start_gateway_proxy(
+                    bind_host=bind_host,
+                    bind_port=bind_port,
+                )
+        except Exception as e:  # pragma: no cover - bind/host dependent
+            # Fail closed on the credential: do not fall back to injecting real secrets.
+            import logging
+
+            logging.getLogger("awb").error("auth proxy failed to start: %s", e)
+            gateway_proxy = None
+        set_gateway_proxy(gateway_proxy)
     bus = EventBus()
     procs = ProcessRegistry()
     runtime = TurnRuntime(store, bus, process_registry=procs, settings=settings)

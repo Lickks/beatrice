@@ -101,7 +101,11 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(env["CLAUDE_CODE_SUBSCRIPTION_TYPE"], "max")
         self.assertNotIn("rt-should-not-appear", json.dumps(env))
 
-    def test_finalize_child_env_subscription(self) -> None:
+    def test_finalize_child_env_subscription_legacy_no_proxy(self) -> None:
+        """Without a subscription proxy, access is still injected (dev fallback)."""
+        from awb_server.isolation import set_gateway_proxy
+
+        set_gateway_proxy(None)
         self.store.get_platform_setting.return_value = {
             "mode": engine_auth.MODE_SUBSCRIPTION
         }
@@ -118,6 +122,55 @@ class EngineAuthTests(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_BASE_URL", out)
         # model routing may remain / be defaulted
         self.assertTrue(out.get("ANTHROPIC_MODEL"))
+        self.assertNotIn("rt", json.dumps(out))
+
+    def test_finalize_child_env_subscription_proxy_hides_access(self) -> None:
+        """With subscription auth proxy, child must not see real OAuth access."""
+        from awb_server.gateway_proxy import OPERATOR_DUMMY_TOKEN
+        from awb_server.isolation import set_gateway_proxy
+
+        class _SubProxy:
+            purpose = "subscription"
+
+            def child_env_overrides(self) -> dict[str, str]:
+                return {
+                    "ANTHROPIC_BASE_URL": "http://127.0.0.1:19998",
+                    "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+                    "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
+                }
+
+        set_gateway_proxy(_SubProxy())
+        try:
+            self.store.get_platform_setting.return_value = {
+                "mode": engine_auth.MODE_SUBSCRIPTION
+            }
+            engine_auth.save_oauth(
+                {
+                    "accessToken": "at-MUST-NOT-LEAK",
+                    "refreshToken": "rt-MUST-NOT-LEAK",
+                    "scopes": ["user:inference"],
+                    "subscriptionType": "max",
+                }
+            )
+            env = {
+                "ANTHROPIC_BASE_URL": "http://gateway:3000",
+                "ANTHROPIC_API_KEY": "sk-lab",
+                "ANTHROPIC_MODEL": "claude-sonnet-4-5",
+                "PATH": "/usr/bin",
+            }
+            # Simulate isolation rewrite first (as build_child_env does).
+            env.update(_SubProxy().child_env_overrides())
+            out = engine_auth.finalize_child_env(dict(env))
+            self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", out)
+            self.assertNotIn("at-MUST-NOT-LEAK", json.dumps(out))
+            self.assertNotIn("rt-MUST-NOT-LEAK", json.dumps(out))
+            self.assertEqual(out.get("ANTHROPIC_API_KEY"), OPERATOR_DUMMY_TOKEN)
+            self.assertEqual(out.get("ANTHROPIC_BASE_URL"), "http://127.0.0.1:19998")
+            self.assertIn("user:inference", out.get("CLAUDE_CODE_OAUTH_SCOPES", ""))
+            self.assertEqual(out.get("CLAUDE_CODE_SUBSCRIPTION_TYPE"), "max")
+            self.assertTrue(out.get("ANTHROPIC_MODEL"))
+        finally:
+            set_gateway_proxy(None)
 
     def test_finalize_child_env_gateway_strips_oauth(self) -> None:
         self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_GATEWAY}

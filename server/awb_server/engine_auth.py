@@ -390,8 +390,34 @@ def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def oauth_spawn_env(oauth: dict[str, Any]) -> dict[str, str]:
-    """Same shape as Cindy claudeOAuthSpawnEnv — access only, no refresh."""
+    """Env for a child that must hold the access token in-process.
+
+    Prefer :func:`oauth_proxy_child_env` under OS isolation so the real access
+    never appears in operator environ. This helper remains for desktop/host
+    paths and unit tests that intentionally inject access.
+    """
     env: dict[str, str] = {"CLAUDE_CODE_OAUTH_TOKEN": str(oauth["accessToken"])}
+    scopes = oauth.get("scopes") or []
+    if isinstance(scopes, list) and scopes:
+        env["CLAUDE_CODE_OAUTH_SCOPES"] = " ".join(str(s) for s in scopes if s)
+    if oauth.get("subscriptionType"):
+        env["CLAUDE_CODE_SUBSCRIPTION_TYPE"] = str(oauth["subscriptionType"])
+    if oauth.get("rateLimitTier"):
+        env["CLAUDE_CODE_RATE_LIMIT_TIER"] = str(oauth["rateLimitTier"])
+    return env
+
+
+def oauth_proxy_child_meta(oauth: dict[str, Any] | None = None) -> dict[str, str]:
+    """Non-secret subscription metadata safe to put in operator child env.
+
+    Does **not** include access or refresh. Used with the local auth proxy so
+    Claude Code takes the API-key path (dummy key + local BASE_URL) instead of
+    embedding CLAUDE_CODE_OAUTH_TOKEN in the child process.
+    """
+    oauth = oauth if oauth is not None else load_oauth(refresh_if_needed=True)
+    env: dict[str, str] = {}
+    if not oauth:
+        return env
     scopes = oauth.get("scopes") or []
     if isinstance(scopes, list) and scopes:
         env["CLAUDE_CODE_OAUTH_SCOPES"] = " ".join(str(s) for s in scopes if s)
@@ -552,9 +578,17 @@ def status() -> EngineAuthStatus:
 def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
     """Adjust child env for the active engine auth mode.
 
-    Gateway: leave ANTHROPIC_* (possibly proxy-rewritten) alone.
-    Subscription: inject CLAUDE_CODE_OAUTH_* and strip gateway secrets so Claude
-    Code does not dual-auth against a lab gateway.
+    Gateway: leave ANTHROPIC_* (possibly proxy-rewritten) alone; strip OAuth leftovers.
+
+    Subscription (preferred under isolation):
+      - Do **not** inject real CLAUDE_CODE_OAUTH_TOKEN into the child.
+      - Point ANTHROPIC_BASE_URL at the local auth proxy + dummy API key
+        (already applied by isolation.build_child_env when proxy is registered).
+      - Only non-secret subscription metadata may enter the child env.
+      - Real OAuth access is injected by the supervisor proxy on outbound requests.
+
+    Subscription fallback (no proxy registered): inject access-only env as before
+    so non-isolated / dev hosts still work (access remains visible to the child).
     """
     mode = get_mode()
     if mode != MODE_SUBSCRIPTION:
@@ -570,17 +604,65 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
         return env
 
     oauth = load_oauth(refresh_if_needed=True)
-    # Drop gateway credentials / proxy rewrites; subscription talks to Anthropic
-    # via Claude Code's OAuth path.
+    # Never leave a stale real access token from a previous injection.
+    env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+
+    from .gateway_proxy import OPERATOR_DUMMY_TOKEN
+
+    proxy = None
+    try:
+        from .isolation import get_gateway_proxy as _get_proxy
+
+        proxy = _get_proxy()
+    except Exception:  # noqa: BLE001
+        proxy = None
+
+    use_proxy = proxy is not None and getattr(proxy, "purpose", "") == "subscription"
+
+    if use_proxy:
+        # Isolation already applied child_env_overrides (local BASE_URL + dummy).
+        # Keep model routing; drop any real gateway secrets; no OAuth access env.
+        model_keep = {
+            k: v
+            for k, v in list(env.items())
+            if k == "ANTHROPIC_MODEL" or k.startswith("ANTHROPIC_DEFAULT_")
+        }
+        for k in list(env.keys()):
+            if k.startswith("ANTHROPIC_"):
+                del env[k]
+        env.update(proxy.child_env_overrides())
+        env.update(model_keep)
+        if oauth:
+            env.update(oauth_proxy_child_meta(oauth))
+            env.setdefault(
+                "ANTHROPIC_MODEL",
+                (
+                    os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL")
+                    or SUBSCRIPTION_DEFAULT_MODEL
+                ),
+            )
+        else:
+            for k in (
+                "CLAUDE_CODE_OAUTH_SCOPES",
+                "CLAUDE_CODE_SUBSCRIPTION_TYPE",
+                "CLAUDE_CODE_RATE_LIMIT_TIER",
+            ):
+                env.pop(k, None)
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        # Belt: dummy must be what children see.
+        env["ANTHROPIC_API_KEY"] = OPERATOR_DUMMY_TOKEN
+        env["ANTHROPIC_AUTH_TOKEN"] = OPERATOR_DUMMY_TOKEN
+        return env
+
+    # Fallback: no subscription proxy — inject access (legacy / dev). Access is
+    # visible to the operator process; refresh still never leaves the platform.
     for k in list(env.keys()):
         if k.startswith("ANTHROPIC_"):
-            # Keep only non-secret model routing aliases if operator set them.
             if k in ("ANTHROPIC_MODEL",) or k.startswith("ANTHROPIC_DEFAULT_"):
                 continue
             del env[k]
     if oauth:
         env.update(oauth_spawn_env(oauth))
-        # Default model for subscription if not set.
         env.setdefault(
             "ANTHROPIC_MODEL",
             (

@@ -1,17 +1,25 @@
-"""Local Anthropic-compatible gateway proxy for OS isolation.
+"""Local Anthropic-compatible auth proxy for OS isolation.
 
-Purpose: keep the real shared gateway API key out of operator processes
-(cc-mgr / Claude). Children only see:
+Purpose: keep real shared credentials out of operator processes (cc-mgr / Claude).
 
-  ANTHROPIC_BASE_URL=http://127.0.0.1:<proxy_port>
-  ANTHROPIC_API_KEY=<dummy opaque token>
+Two modes share the same proxy process:
 
-The proxy (running in the supervisor process) rewrites outbound requests to
-the real gateway and injects the real key. Reading /proc/<pid>/environ or
-printenv inside the operator sandbox therefore cannot export the real key.
+**Gateway (lab key)**
+  Children see:
+    ANTHROPIC_BASE_URL=http://127.0.0.1:<proxy_port>
+    ANTHROPIC_API_KEY=<dummy>
+  Proxy rewrites outbound requests to the lab gateway and injects the real key.
 
-This is the fix for the prompt-proxy / environ exfiltration surface documented
-in docs/claude-isolation.md §6.4 (shared auth must not be exportable).
+**Claude subscription (OAuth access)**
+  Children see the same dummy + local BASE_URL — **no** CLAUDE_CODE_OAUTH_TOKEN.
+  Claude Code then uses the API-key auth path against the local proxy.
+  Proxy rewrites to https://api.anthropic.com and injects:
+    Authorization: Bearer <live access token>
+  Access is loaded via key_provider (engine_auth.load_oauth), never put in child env.
+  Refresh stays on the platform only.
+
+Reading /proc/<pid>/environ or printenv inside the operator sandbox therefore
+cannot export the real key or the real OAuth access token.
 """
 
 from __future__ import annotations
@@ -22,23 +30,38 @@ import os
 import socket
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
 log = logging.getLogger("awb.gateway_proxy")
 
-# Opaque token operators see; never the real key. Only the proxy accepts it.
+# Opaque token operators see; never the real key/access. Only the proxy accepts it.
 OPERATOR_DUMMY_TOKEN = "awb-proxy-token"
+
+# Official Anthropic API (subscription / Claude Code default when not using a lab gateway).
+DEFAULT_ANTHROPIC_API = "https://api.anthropic.com"
+
+KeyProvider = Callable[[], str | None]
 
 
 @dataclass
 class GatewayProxyConfig:
-    upstream_base: str  # e.g. http://10.0.9.221:3000
-    upstream_key: str
+    upstream_base: str  # e.g. http://10.0.9.221:3000 or https://api.anthropic.com
+    # Static key (gateway mode). Ignored when key_provider is set and returns a value.
+    upstream_key: str = ""
+    # Dynamic credential (subscription mode): returns live OAuth access token.
+    key_provider: KeyProvider | None = None
+    # How to inject the credential toward upstream.
+    # "api_key"  → x-api-key + Authorization: Bearer <key>  (lab gateways)
+    # "bearer"   → Authorization: Bearer <access> only       (Anthropic OAuth)
+    auth_style: str = "api_key"
     bind_host: str = "127.0.0.1"
     bind_port: int = 0  # 0 = ephemeral
+    # Label for logs: "gateway" | "subscription"
+    purpose: str = "gateway"
 
 
 class _ProxyHandler(BaseHTTPRequestHandler):
@@ -46,7 +69,6 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     proxy_cfg: GatewayProxyConfig | None = None
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        # Quiet by default; upgrade to debug if needed.
         log.debug("proxy: " + fmt, *args)
 
     def _cfg(self) -> GatewayProxyConfig:
@@ -76,6 +98,31 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self._forward()
 
+    def _resolve_key(self, cfg: GatewayProxyConfig, *, force_refresh: bool = False) -> str | None:
+        if cfg.key_provider is not None:
+            try:
+                # Subscription provider may accept force_refresh via closure; call plain.
+                key = cfg.key_provider()
+            except TypeError:
+                key = cfg.key_provider()  # type: ignore[misc]
+            except Exception as e:  # noqa: BLE001
+                log.warning("proxy key_provider failed: %s", e)
+                return None
+            if isinstance(key, str) and key.strip():
+                return key.strip()
+            return None
+        k = (cfg.upstream_key or "").strip()
+        return k or None
+
+    def _apply_auth(self, headers: dict[str, str], cfg: GatewayProxyConfig, key: str) -> None:
+        style = (cfg.auth_style or "api_key").strip().lower()
+        if style == "bearer":
+            headers["Authorization"] = f"Bearer {key}"
+            # Do not set x-api-key for OAuth access — Anthropic expects Bearer.
+        else:
+            headers["x-api-key"] = key
+            headers["Authorization"] = f"Bearer {key}"
+
     def _forward(self) -> None:
         cfg = self._cfg()
         length = int(self.headers.get("Content-Length") or 0)
@@ -86,8 +133,6 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.send_error(502, "bad upstream")
             return
 
-        # Build hop headers: drop hop-by-hop + any client auth (operator dummy
-        # token must never reach the real gateway).
         hop = {
             "connection",
             "keep-alive",
@@ -112,12 +157,78 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             if lk in hop or lk in auth_drop:
                 continue
             headers[k] = v
-        # Inject the real key for the upstream gateway.
-        headers["x-api-key"] = cfg.upstream_key
-        headers["Authorization"] = f"Bearer {cfg.upstream_key}"
+
+        key = self._resolve_key(cfg)
+        if not key:
+            self.send_error(503, "upstream credential unavailable")
+            return
+        self._apply_auth(headers, cfg, key)
         headers["Host"] = upstream.netloc
 
         path = self.path or "/"
+        status, reason, resp_headers, stream = self._upstream_exchange(
+            upstream, path, body, headers
+        )
+        if stream is None:
+            return
+
+        # One retry on 401 when using dynamic OAuth (token may have just expired).
+        if status == 401 and cfg.key_provider is not None:
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+            # Force platform refresh by calling load_oauth(refresh_if_needed=True)
+            # again after a short nudge — provider already refreshes on skew.
+            key2 = self._resolve_key(cfg, force_refresh=True)
+            if key2 and key2 != key:
+                headers2 = {k: v for k, v in headers.items() if k.lower() not in auth_drop}
+                # re-copy non-auth from original request headers
+                headers2 = {}
+                for k, v in self.headers.items():
+                    lk = k.lower()
+                    if lk in hop or lk in auth_drop:
+                        continue
+                    headers2[k] = v
+                self._apply_auth(headers2, cfg, key2)
+                headers2["Host"] = upstream.netloc
+                status, reason, resp_headers, stream = self._upstream_exchange(
+                    upstream, path, body, headers2
+                )
+                if stream is None:
+                    return
+
+        try:
+            self.send_response(status, reason)
+            for k, v in resp_headers:
+                lk = k.lower()
+                if lk in hop:
+                    continue
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                while True:
+                    chunk = stream.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    try:
+                        self.wfile.flush()
+                    except Exception:  # noqa: BLE001
+                        break
+        finally:
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _upstream_exchange(
+        self,
+        upstream: Any,
+        path: str,
+        body: bytes,
+        headers: dict[str, str],
+    ) -> tuple[int, str, list[tuple[str, str]], Any | None]:
         conn: http.client.HTTPConnection | None = None
         try:
             if upstream.scheme == "https":
@@ -130,6 +241,21 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 )
             conn.request(self.command, path, body=body or None, headers=headers)
             resp = conn.getresponse()
+            # Attach conn to response so caller can close via resp.close() pattern.
+            resp._awb_conn = conn  # type: ignore[attr-defined]
+
+            def _close() -> None:
+                try:
+                    resp.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+            resp.close = _close  # type: ignore[method-assign]
+            return resp.status, resp.reason, list(resp.getheaders()), resp
         except Exception as e:  # noqa: BLE001
             log.warning("proxy upstream error: %s", e)
             self.send_error(502, f"upstream error: {e}")
@@ -138,47 +264,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                     conn.close()
                 except Exception:  # noqa: BLE001
                     pass
-            return
-
-        try:
-            self.send_response(resp.status, resp.reason)
-            # Stream responses (SSE / chunked chat). Do not buffer the full body —
-            # Claude streaming would hang until the whole turn finished.
-            has_length = False
-            for k, v in resp.getheaders():
-                lk = k.lower()
-                if lk in hop:
-                    continue
-                if lk == "content-length":
-                    has_length = True
-                self.send_header(k, v)
-            # Prefer chunked / identity passthrough; avoid rewriting length on streams.
-            if not has_length and "transfer-encoding" not in {
-                h[0].lower() for h in resp.getheaders()
-            }:
-                # Upstream closed without length; we'll stream until EOF.
-                pass
-            self.end_headers()
-            if self.command != "HEAD":
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    try:
-                        self.wfile.flush()
-                    except Exception:  # noqa: BLE001
-                        break
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
+            return 502, "Bad Gateway", [], None
 
 
 class GatewayProxy:
-    """Threading HTTP proxy that injects the real gateway key on the way out."""
+    """Threading HTTP proxy that injects real credentials on the way out."""
 
     def __init__(self, cfg: GatewayProxyConfig) -> None:
         self.cfg = cfg
@@ -194,6 +284,16 @@ class GatewayProxy:
     def listen_port(self) -> int:
         return self._listen_port
 
+    @property
+    def purpose(self) -> str:
+        return self.cfg.purpose
+
+    def reconfigure(self, **kwargs: Any) -> None:
+        """Hot-swap upstream/key_provider without rebinding the listen port."""
+        for k, v in kwargs.items():
+            if hasattr(self.cfg, k):
+                setattr(self.cfg, k, v)
+
     def start(self) -> str:
         """Bind and start the proxy thread. Returns the listen URL."""
         if self._server is not None:
@@ -204,16 +304,18 @@ class GatewayProxy:
             (_ProxyHandler,),
             {"proxy_cfg": self.cfg},
         )
-        # Allow address reuse so rapid restarts in lab don't fail.
         ThreadingHTTPServer.allow_reuse_address = True
         server = ThreadingHTTPServer((self.cfg.bind_host, self.cfg.bind_port), handler)
         self._server = server
         self._listen_port = int(server.server_address[1])
 
-        t = threading.Thread(target=server.serve_forever, name="awb-gateway-proxy", daemon=True)
+        t = threading.Thread(
+            target=server.serve_forever,
+            name=f"awb-auth-proxy-{self.cfg.purpose}",
+            daemon=True,
+        )
         t.start()
         self._thread = t
-        # Brief readiness wait (local bind is near-instant).
         deadline = time.time() + 2.0
         while time.time() < deadline:
             try:
@@ -222,11 +324,10 @@ class GatewayProxy:
             except OSError:
                 time.sleep(0.05)
         msg = (
-            f"gateway proxy listening on {self.listen_url} → {self.cfg.upstream_base} "
-            f"(real key not exposed to operators)"
+            f"auth proxy ({self.cfg.purpose}) listening on {self.listen_url} "
+            f"→ {self.cfg.upstream_base} (real credential not exposed to operators)"
         )
         log.info(msg)
-        # Also print so container logs always show it (uvicorn may not wire our logger).
         print(f"[awb] {msg}", flush=True)
         return self.listen_url
 
@@ -244,7 +345,12 @@ class GatewayProxy:
             self._thread = None
 
     def child_env_overrides(self) -> dict[str, str]:
-        """Env the operator child should see instead of the real key/base URL."""
+        """Env the operator child should see instead of real credentials.
+
+        Uses API-key shaped env (BASE_URL + dummy key) so Claude Code takes the
+        gateway/API path against the local proxy — not the in-process OAuth path
+        that would require CLAUDE_CODE_OAUTH_TOKEN in the child environ.
+        """
         return {
             "ANTHROPIC_BASE_URL": self.listen_url,
             "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
@@ -257,7 +363,7 @@ def start_from_env(
     bind_host: str = "127.0.0.1",
     bind_port: int = 0,
 ) -> GatewayProxy | None:
-    """Start a proxy from the supervisor's ANTHROPIC_* env. None if not configured."""
+    """Start a gateway-mode proxy from supervisor ANTHROPIC_* env."""
     base = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/")
     key = (
         os.environ.get("ANTHROPIC_API_KEY")
@@ -271,8 +377,53 @@ def start_from_env(
         GatewayProxyConfig(
             upstream_base=base,
             upstream_key=key,
+            auth_style="api_key",
             bind_host=bind_host,
             bind_port=bind_port,
+            purpose="gateway",
+        )
+    )
+    proxy.start()
+    return proxy
+
+
+def start_subscription_proxy(
+    *,
+    bind_host: str = "127.0.0.1",
+    bind_port: int = 0,
+    upstream_base: str | None = None,
+    key_provider: KeyProvider | None = None,
+) -> GatewayProxy | None:
+    """Start a subscription-mode proxy: OAuth access injected only on the way out."""
+    base = (upstream_base or os.environ.get("AWB_CLAUDE_API_BASE") or DEFAULT_ANTHROPIC_API).strip().rstrip("/")
+    if key_provider is None:
+        # Lazy import to avoid circular imports at module load.
+        from . import engine_auth
+
+        def _provider() -> str | None:
+            oauth = engine_auth.load_oauth(refresh_if_needed=True)
+            if not oauth:
+                return None
+            at = oauth.get("accessToken")
+            return str(at).strip() if isinstance(at, str) else None
+
+        key_provider = _provider
+
+    # Probe once so we fail early if no credentials.
+    probe = key_provider()
+    if not probe:
+        log.warning("subscription proxy skipped: no OAuth access token available")
+        return None
+
+    proxy = GatewayProxy(
+        GatewayProxyConfig(
+            upstream_base=base,
+            upstream_key="",
+            key_provider=key_provider,
+            auth_style="bearer",
+            bind_host=bind_host,
+            bind_port=bind_port,
+            purpose="subscription",
         )
     )
     proxy.start()
