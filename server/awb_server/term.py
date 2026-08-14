@@ -222,40 +222,81 @@ def strip_agent_env(env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def discover_claude_binaries() -> list[str]:
-    """Host paths of claude-like binaries to mask inside term sandboxes."""
+# Fixed host paths to mask in /term sandboxes (good-enough, not exhaustive).
+_FIXED_HIDE_PATHS = (
+    "/usr/local/bin/claude",
+    "/usr/bin/claude",
+    "/opt/awb/bin/claude",
+    "/usr/lib/node_modules/@anthropic-ai",
+    "/usr/local/lib/node_modules/@anthropic-ai",
+    "/opt/awb/cc-mgr",
+)
+
+
+def discover_term_hide_paths(operator: Operator | None = None) -> list[str]:
+    """Paths to mask inside interactive /term (binaries + agent socket dir).
+
+    Good-enough fortify: fixed list + which() hits + per-op state/ccmgr.
+    Not a full malware sandbox — blocks the easy absolute-path / socket reuse.
+    """
     found: list[str] = []
     seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        if not raw:
+            return
+        try:
+            p = Path(raw)
+            key = str(p.resolve()) if p.exists() else str(p)
+        except OSError:
+            key = raw
+        if key in seen:
+            return
+        seen.add(key)
+        found.append(key)
+
     for name in _BLOCKED_COMMAND_NAMES:
         try:
             hit = shutil.which(name)
         except Exception:
             hit = None
-        if not hit:
-            continue
-        try:
-            resolved = str(Path(hit).resolve())
-        except Exception:
-            resolved = hit
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        found.append(resolved)
-    # Common install locations even if not on current PATH.
-    for candidate in (
-        "/usr/local/bin/claude",
-        "/usr/bin/claude",
-        "/opt/awb/bin/claude",
-    ):
+        if hit:
+            _add(hit)
+            try:
+                _add(str(Path(hit).resolve()))
+            except OSError:
+                pass
+
+    for candidate in _FIXED_HIDE_PATHS:
         p = Path(candidate)
         if p.exists():
+            _add(candidate)
             try:
-                resolved = str(p.resolve())
-            except Exception:
-                resolved = str(p)
-            if resolved not in seen:
-                seen.add(resolved)
-                found.append(resolved)
+                _add(str(p.resolve()))
+            except OSError:
+                pass
+
+    # Cover common real binary next to the /usr/bin/claude symlink.
+    for extra in (
+        "/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude",
+        "/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+        "/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude",
+    ):
+        if Path(extra).exists():
+            _add(extra)
+
+    # Hide this operator's cc-mgr socket dir so term cannot talk to the agent.
+    if operator is not None:
+        try:
+            if operator.home_dir:
+                ccmgr_dir = Path(operator.home_dir).parent / "state" / "ccmgr"
+            else:
+                ccmgr_dir = Path(operator.personal_root) / "state" / "ccmgr"
+            if ccmgr_dir.exists():
+                _add(str(ccmgr_dir))
+        except Exception:
+            pass
+
     return found
 
 
@@ -531,7 +572,7 @@ class TermHost:
             else:
                 cmd = [shell, "-i"]
 
-            hide = discover_claude_binaries()
+            hide = discover_term_hide_paths(operator)
             if operator.isolation_mode != "off":
                 proc = spawn_as_operator(
                     self._settings,

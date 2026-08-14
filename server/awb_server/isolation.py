@@ -415,17 +415,28 @@ def build_bwrap_command(
             # Some npm global installs live under /usr/lib/node_modules.
             _ro_bind_if_exists(args, "/usr/lib/node_modules")
             _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
-    else:
-        # Interactive terminal: never mount the agent control plane.
-        # If claude still exists under the full /usr bind, mask it.
-        for raw in hide_paths or ():
-            p = Path(raw)
-            if p.is_file() or p.is_symlink():
-                # /dev/null overlay makes exec fail (not a valid ELF/script).
-                args.extend(["--ro-bind", "/dev/null", str(p.resolve())])
 
     # Writable personal tree (home / workspaces / state / sockets).
     args.extend(["--bind", str(personal), str(personal)])
+
+    if not include_agent_tools:
+        # Interactive /term: mask agent surfaces AFTER personal_root bind so the
+        # rw bind cannot re-expose sockets/binaries underneath.
+        # - file: /dev/null overlay → exec fails
+        # - dir:  empty tmpfs → hides cc-mgr sockets etc.
+        for raw in hide_paths or ():
+            p = Path(raw)
+            if not p.exists() and not p.is_symlink():
+                continue
+            try:
+                resolved = str(p.resolve())
+            except OSError:
+                resolved = str(p)
+            if p.is_dir():
+                args.extend(["--tmpfs", resolved])
+            else:
+                # File/symlink: /dev/null overlay → exec fails.
+                args.extend(["--ro-bind", "/dev/null", resolved])
 
     # Drop privileges inside the sandbox (keeps real host uids for DAC).
     args.append("--")

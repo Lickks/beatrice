@@ -138,11 +138,14 @@ class TermHelpersTest(unittest.TestCase):
             (root / "home").mkdir(parents=True)
             ws = root / "workspaces" / "default"
             ws.mkdir(parents=True)
+            ccmgr = root / "state" / "ccmgr"
+            ccmgr.mkdir(parents=True)
             # Fake claude binary to hide.
             fake = Path(td) / "claude-bin"
             fake.write_text("#!/bin/sh\necho real\n", encoding="utf-8")
             op = _op(root)
             op.isolation_mode = "os_user_sandbox"
+            op.home_dir = str(root / "home")
             argv = build_bwrap_command(
                 op,
                 ["/bin/bash", "-i"],
@@ -150,13 +153,19 @@ class TermHelpersTest(unittest.TestCase):
                 uid=30001,
                 gid=30001,
                 include_agent_tools=False,
-                hide_paths=[str(fake)],
+                hide_paths=[str(fake), str(ccmgr)],
             )
             joined = " ".join(argv)
             self.assertNotIn("/opt/awb/cc-mgr", joined)
-            # hide_paths → /dev/null overlay onto resolved path
+            # file hide → /dev/null; dir hide → tmpfs (after personal bind)
             self.assertIn("/dev/null", joined)
             self.assertIn(str(fake.resolve()), joined)
+            self.assertIn("--tmpfs", argv)
+            self.assertIn(str(ccmgr.resolve()), joined)
+            # hide overlays must come after personal_root bind
+            bind_i = argv.index("--bind")
+            null_i = argv.index("/dev/null")
+            self.assertGreater(null_i, bind_i)
 
 
 if __name__ == "__main__":
