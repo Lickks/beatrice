@@ -37,15 +37,6 @@ export function IconSettings(props: P) {
   );
 }
 
-export function IconAudit(props: P) {
-  return (
-    <svg {...base(props)}>
-      <path d="M12 3 4.5 6v5.2c0 4.4 3.2 8.4 7.5 9.8 4.3-1.4 7.5-5.4 7.5-9.8V6L12 3Z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
 export function IconHome(props: P) {
   return (
     <svg {...base(props)}>

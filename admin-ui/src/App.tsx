@@ -92,8 +92,6 @@ export default function App() {
           </Private>
         }
       />
-      {/* 审计已并入「概览」页的最近操作区，旧入口重定向 */}
-      <Route path="/audit" element={<Navigate to="/" replace />} />
       {/* 连接包已并入账号详情，旧入口重定向 */}
       <Route path="/packs" element={<Navigate to="/operators" replace />} />
       <Route path="/tokens" element={<Navigate to="/operators" replace />} />
