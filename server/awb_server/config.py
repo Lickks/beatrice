@@ -43,8 +43,8 @@ class Settings:
     isolation_user_prefix: str = "awb_"
     isolation_spawn_backend: str = "auto"  # auto | setuid | runuser | sudo | none
     isolation_sandbox_backend: str = "auto"  # auto | none | bwrap | systemd-run
-    isolation_uid_min: int | None = None
-    isolation_uid_max: int | None = None
+    isolation_uid_min: int | None = 30003
+    isolation_uid_max: int | None = 39999
     credential_default_mode: str = "inherit"  # inherit | operator_file | operator_env
     # Env allowlist for cc-mgr/Claude children. AWB control-plane secrets
     # (MYSQL/ADMIN/AWB_*) must never leak into operator processes.

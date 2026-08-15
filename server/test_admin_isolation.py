@@ -224,6 +224,113 @@ def test_provision_missing_unix_user_flagged() -> None:
         assert doc["ok"] is False
 
 
+def test_archive_clears_unix_binding() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp, isolation_default="off")
+        store.create_operator(
+            "smoke",
+            "Smoke",
+            isolation_mode="os_user_sandbox",
+            unix_user="awb_smoke",
+            unix_uid=30003,
+            unix_gid=30003,
+            created_unix=True,
+        )
+        assert 30003 in store.used_unix_uids()
+        res = svc.archive_operator("smoke")
+        assert res["ok"] is True
+        assert res["unix_uid"] is None
+        op = store.get_operator_by_name("smoke")
+        assert op is not None
+        assert op.lifecycle == "archived"
+        assert op.unix_uid is None
+        assert 30003 not in store.used_unix_uids()
+
+
+def test_set_isolation_rejects_duplicate_uid() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp, isolation_default="off")
+        store.create_operator(
+            "marcus",
+            "Marcus",
+            isolation_mode="os_user_sandbox",
+            unix_user="awb_marcus",
+            unix_uid=30003,
+            unix_gid=30003,
+            created_unix=True,
+        )
+        store.create_operator("smoke", "Smoke", isolation_mode="os_user_sandbox")
+        res = svc.set_operator_isolation(
+            "smoke",
+            isolation_mode="os_user_sandbox",
+            unix_user="awb_smoke",
+            unix_uid=30003,
+            unix_gid=30003,
+        )
+        assert res["ok"] is False
+        assert res.get("code") == "isolation_uid_conflict"
+
+
+def test_repair_duplicate_unix_uids_keeps_oldest() -> None:
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        svc, store, _ = _service(tmp, isolation_default="off")
+        store.drop_unix_uid_unique_index()
+        store.create_operator(
+            "smoke",
+            "Smoke",
+            isolation_mode="os_user_sandbox",
+            unix_user="awb_smoke",
+            unix_uid=30003,
+            unix_gid=30003,
+            created_unix=True,
+        )
+        store.create_operator(
+            "marcus",
+            "Marcus",
+            isolation_mode="os_user_sandbox",
+            unix_user="awb_marcus",
+            unix_uid=30003,
+            unix_gid=30003,
+            created_unix=True,
+        )
+        with store._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET created_at = %s WHERE name = %s",
+                    ("2026-08-14T17:09:09+08:00", "smoke"),
+                )
+                cur.execute(
+                    "UPDATE operators SET created_at = %s WHERE name = %s",
+                    ("2026-08-15T17:18:58+08:00", "marcus"),
+                )
+        with (
+            mock.patch(
+                "awb_server.admin_service.allocate_unix_uid",
+                return_value=30004,
+            ),
+            mock.patch(
+                "awb_server.admin_service.ensure_unix_user",
+                return_value=("awb_marcus", 30004, 30004),
+            ),
+            mock.patch("awb_server.admin_service.ensure_os_tree", return_value=None),
+        ):
+            res = svc.repair_duplicate_unix_uids()
+        assert res["ok"] is True
+        assert len(res["repaired"]) == 1
+        assert res["repaired"][0]["name"] == "marcus"
+        assert res["repaired"][0]["to_uid"] == 30004
+        smoke = store.get_operator_by_name("smoke")
+        marcus = store.get_operator_by_name("marcus")
+        assert smoke is not None and smoke.unix_uid == 30003
+        assert marcus is not None and marcus.unix_uid == 30004
+        assert store.used_unix_uids() == {30003, 30004}
+
+
 def test_operator_list_carries_isolation_fields() -> None:
     from unittest import mock
 
@@ -249,6 +356,9 @@ def main() -> int:
     test_archive_blocks_auth()
     test_doctor_off_mode()
     test_set_isolation_bind_unix_user()
+    test_archive_clears_unix_binding()
+    test_set_isolation_rejects_duplicate_uid()
+    test_repair_duplicate_unix_uids_keeps_oldest()
     test_operator_list_carries_isolation_fields()
     test_provision_missing_unix_user_flagged()
     print("ADMIN_ISOLATION_OK")

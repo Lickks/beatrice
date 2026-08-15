@@ -411,6 +411,83 @@ class Store:
                 for name, decl in cols.items():
                     if name not in existing:
                         cur.execute(f"ALTER TABLE operators ADD COLUMN {name} {decl}")
+        self._migrate_operator_unix_uid_unique()
+
+    def _migrate_operator_unix_uid_unique(self) -> None:
+        """Unique unix_uid among rows that still have a binding.
+
+        MySQL unique indexes allow multiple NULLs, so isolation-off / archived
+        rows that cleared the binding do not collide. Duplicate non-NULL values
+        (legacy collisions) skip the index until repaired.
+        """
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT INDEX_NAME FROM information_schema.STATISTICS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
+                    "AND INDEX_NAME = 'uq_operators_unix_uid'",
+                    (self.mysql.database,),
+                )
+                if cur.fetchone():
+                    return
+                cur.execute(
+                    "SELECT unix_uid, COUNT(*) AS n FROM operators "
+                    "WHERE unix_uid IS NOT NULL GROUP BY unix_uid HAVING n > 1"
+                )
+                if cur.fetchall():
+                    return
+                try:
+                    cur.execute(
+                        "CREATE UNIQUE INDEX uq_operators_unix_uid ON operators (unix_uid)"
+                    )
+                except Exception:
+                    pass
+
+    def ensure_unix_uid_unique_index(self) -> None:
+        """Retry unique-index creation after collisions have been repaired."""
+        self._migrate_operator_unix_uid_unique()
+
+    def drop_unix_uid_unique_index(self) -> None:
+        """Test helper: allow inserting a legacy colliding unix_uid."""
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute("DROP INDEX uq_operators_unix_uid ON operators")
+                except Exception:
+                    pass
+
+    def used_unix_uids(self, *, exclude_operator_id: str | None = None) -> set[int]:
+        """UIDs already bound in the operators table (any lifecycle, non-NULL)."""
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                if exclude_operator_id:
+                    cur.execute(
+                        "SELECT unix_uid FROM operators "
+                        "WHERE unix_uid IS NOT NULL AND id <> %s",
+                        (exclude_operator_id,),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT unix_uid FROM operators WHERE unix_uid IS NOT NULL"
+                    )
+                rows = cur.fetchall()
+        out: set[int] = set()
+        for row in rows:
+            uid = row.get("unix_uid") if isinstance(row, dict) else row[0]
+            if uid is None:
+                continue
+            out.add(int(uid))
+        return out
+
+    def find_operators_by_unix_uid(self, uid: int) -> list[Operator]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM operators WHERE unix_uid = %s ORDER BY created_at, name",
+                    (int(uid),),
+                )
+                rows = cur.fetchall()
+        return [self._row_operator(row) for row in rows]
 
     # --- operators ---
 

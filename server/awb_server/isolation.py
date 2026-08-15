@@ -61,6 +61,10 @@ def is_posix() -> bool:
     return os.name == "posix"
 
 
+DEFAULT_ISOLATION_UID_MIN = 30003
+DEFAULT_ISOLATION_UID_MAX = 39999
+
+
 def sanitize_unix_user(operator_name: str, prefix: str = "awb_") -> str:
     """Map an operator name to a safe Linux user name: awb_ + [a-z0-9_]{1,24}."""
     base = re.sub(r"[^a-zA-Z0-9_]", "_", operator_name.strip()).lower()
@@ -70,18 +74,74 @@ def sanitize_unix_user(operator_name: str, prefix: str = "awb_") -> str:
     return f"{prefix}{base}"
 
 
+def host_used_uids() -> set[int]:
+    """UIDs already present in the host passwd database."""
+    if not is_posix():
+        return set()
+    import pwd  # noqa: PLC0415
+
+    return {int(entry.pw_uid) for entry in pwd.getpwall()}
+
+
+def allocate_unix_uid(
+    *,
+    reserved: set[int] | None = None,
+    uid_min: int | None = None,
+    uid_max: int | None = None,
+) -> int:
+    """Pick the next unused isolation UID.
+
+    Skips both host passwd entries and caller-supplied reserved UIDs (typically
+    already bound in the operators table). Never relies on useradd's implicit
+    next-uid heuristic — that restarts at 30003 after a container recreate.
+    """
+    lo = int(uid_min) if uid_min is not None else DEFAULT_ISOLATION_UID_MIN
+    hi = int(uid_max) if uid_max is not None else DEFAULT_ISOLATION_UID_MAX
+    if lo < 1 or hi < lo:
+        raise IsolationError(
+            f"invalid isolation uid range [{lo}, {hi}]",
+            "isolation_uid_range_invalid",
+        )
+    used = host_used_uids()
+    if reserved:
+        used |= {int(uid) for uid in reserved}
+    for uid in range(lo, hi + 1):
+        if uid not in used:
+            return uid
+    raise IsolationError(
+        f"no free isolation uid in [{lo}, {hi}]",
+        "isolation_uid_exhausted",
+    )
+
+
+def _passwd_by_uid(uid: int):
+    if not is_posix():
+        return None
+    import pwd  # noqa: PLC0415
+
+    try:
+        return pwd.getpwuid(int(uid))
+    except KeyError:
+        return None
+
+
 def ensure_unix_user(
     operator_name: str,
     *,
     prefix: str = "awb_",
     unix_user: str | None = None,
     unix_uid: int | None = None,
+    reserved_uids: set[int] | None = None,
+    uid_min: int | None = None,
+    uid_max: int | None = None,
 ) -> tuple[str, int, int]:
     """Create or bind the per-operator Linux user. Returns (user, uid, gid).
 
     Product path: admin create-account runs as root in the Docker lab and must
     auto-provision the OS user so Claude can run with a real uid (not shared root).
-    If the user already exists, bind to its passwd entry.
+    If the user already exists, bind to its passwd entry only when the requested
+    uid is unset or matches. UIDs already reserved by another operator, or owned
+    by a different passwd name, fail closed instead of colliding.
     """
     if not is_posix():
         raise IsolationError("OS isolation requires POSIX host", "isolation_not_posix")
@@ -91,22 +151,60 @@ def ensure_unix_user(
     user = (unix_user or sanitize_unix_user(operator_name, prefix)).strip()
     if not user:
         raise IsolationError("empty unix user name", "isolation_unix_user_invalid")
+    reserved = {int(uid) for uid in (reserved_uids or ())}
+
     try:
         entry = pwd.getpwnam(user)
-        return user, int(entry.pw_uid), int(entry.pw_gid)
     except KeyError:
-        pass
+        entry = None
 
-    cmd = ["useradd", "-M", "-s", "/usr/sbin/nologin"]
+    if entry is not None:
+        existing_uid = int(entry.pw_uid)
+        if unix_uid is not None and int(unix_uid) != existing_uid:
+            raise IsolationError(
+                f"unix user {user!r} already has uid {existing_uid}, requested {int(unix_uid)}",
+                "isolation_uid_mismatch",
+            )
+        if existing_uid in reserved:
+            raise IsolationError(
+                f"unix user {user!r} uid {existing_uid} is already bound to another operator",
+                "isolation_uid_conflict",
+            )
+        return user, existing_uid, int(entry.pw_gid)
+
+    if unix_uid is None:
+        uid = allocate_unix_uid(reserved=reserved, uid_min=uid_min, uid_max=uid_max)
+    else:
+        uid = int(unix_uid)
+        if uid in reserved:
+            raise IsolationError(
+                f"uid {uid} is already bound to another operator",
+                "isolation_uid_conflict",
+            )
+        other = _passwd_by_uid(uid)
+        if other is not None and other.pw_name != user:
+            raise IsolationError(
+                f"uid {uid} already belongs to {other.pw_name!r}",
+                "isolation_uid_conflict",
+            )
+
+    cmd = ["useradd", "-M", "-s", "/usr/sbin/nologin", "-u", str(uid), user]
     # -M: do not create /home/<user> under the distro default; we own
     # personal_root/home via ensure_os_tree instead.
-    if unix_uid is not None:
-        cmd += ["-u", str(int(unix_uid))]
-    cmd.append(user)
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         try:
             entry = pwd.getpwnam(user)
+            if unix_uid is not None and int(entry.pw_uid) != int(unix_uid):
+                raise IsolationError(
+                    f"useradd {user!r} raced to uid {entry.pw_uid}, requested {int(unix_uid)}",
+                    "isolation_uid_mismatch",
+                )
+            if int(entry.pw_uid) in reserved:
+                raise IsolationError(
+                    f"unix user {user!r} uid {entry.pw_uid} is already bound to another operator",
+                    "isolation_uid_conflict",
+                )
             return user, int(entry.pw_uid), int(entry.pw_gid)
         except KeyError as e:
             err = (proc.stderr or proc.stdout or "").strip() or str(proc.returncode)
@@ -868,31 +966,73 @@ def resolve_identity_for(op: Operator, settings: Settings) -> OperatorIdentity |
     return OperatorIdentity(op.unix_user, int(op.unix_uid), int(op.unix_gid), home)
 
 
-def doctor_operator(op: Operator, settings: Settings) -> dict[str, Any]:
+def doctor_operator(
+    op: Operator,
+    settings: Settings,
+    *,
+    store: Any | None = None,
+) -> dict[str, Any]:
     """Run isolation checks for one operator; used by admin doctor + smoke."""
     checks: list[dict[str, Any]] = []
     if op.isolation_mode == "off":
         return {"mode": "off", "ok": True, "checks": [], "identity": None}
-    if not is_posix():
-        return {
-            "mode": op.isolation_mode,
-            "ok": False,
-            "checks": [{"name": "posix", "ok": False, "detail": "non-POSIX host"}],
-            "identity": None,
-        }
 
     def _check(name: str, ok: bool, detail: str = "") -> None:
         checks.append({"name": name, "ok": ok, "detail": detail})
+
+    # Metadata uniqueness is host-independent: two operators sharing a uid is a
+    # control-plane bug even on Windows / after a container recreate.
+    if store is not None and op.unix_uid is not None:
+        try:
+            peers = [
+                peer
+                for peer in store.find_operators_by_unix_uid(int(op.unix_uid))
+                if peer.id != op.id
+            ]
+        except Exception:  # noqa: BLE001
+            peers = []
+        _check(
+            "unix_uid_unique",
+            not peers,
+            (
+                f"uid {op.unix_uid} also bound to "
+                + ", ".join(peer.name for peer in peers)
+                if peers
+                else f"uid {op.unix_uid}"
+            ),
+        )
+
+    if not is_posix():
+        _check("posix", False, "non-POSIX host")
+        return {
+            "mode": op.isolation_mode,
+            "ok": all(c["ok"] for c in checks),
+            "checks": checks,
+            "identity": None,
+        }
 
     ident = resolve_identity_for(op, settings)
     if ident is None:
         _check("identity", False, "missing unix_user/uid/gid/home (provision-os)")
     else:
         try:
-            pwd.getpwnam(ident.unix_user)  # noqa: F821
+            host = pwd.getpwnam(ident.unix_user)  # noqa: F821
             _check("unix_user_exists", True, ident.unix_user)
+            host_uid = int(host.pw_uid)
+            _check(
+                "unix_uid_matches_passwd",
+                host_uid == ident.unix_uid,
+                f"passwd={host_uid} bound={ident.unix_uid}",
+            )
         except KeyError:
             _check("unix_user_exists", False, f"user {ident.unix_user} not on host")
+            other = _passwd_by_uid(ident.unix_uid)
+            if other is not None and other.pw_name != ident.unix_user:
+                _check(
+                    "unix_uid_unique_on_host",
+                    False,
+                    f"uid {ident.unix_uid} belongs to {other.pw_name}",
+                )
             ident = None
 
     root = Path(op.personal_root).resolve()

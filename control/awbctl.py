@@ -98,11 +98,18 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
     if isolation_mode not in ("os_user", "os_user_sandbox"):
         isolation_mode = "os_user_sandbox"
     try:
+        existing = store.get_operator_by_name(args.name)
+        reserved = store.used_unix_uids(
+            exclude_operator_id=existing.id if existing else None
+        )
         user, uid, gid = ensure_unix_user(
             args.name,
             prefix=settings.isolation_user_prefix,
             unix_user=getattr(args, "unix_user", None),
             unix_uid=getattr(args, "unix_uid", None),
+            reserved_uids=reserved,
+            uid_min=settings.isolation_uid_min,
+            uid_max=settings.isolation_uid_max,
         )
     except Exception as e:  # noqa: BLE001
         print(f"error: {e}", file=sys.stderr)

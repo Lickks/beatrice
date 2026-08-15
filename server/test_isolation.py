@@ -14,6 +14,8 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.config import Settings  # noqa: E402
 from awb_server.isolation import (  # noqa: E402
+    IsolationError,
+    allocate_unix_uid,
     build_bwrap_command,
     build_child_env,
     doctor_operator,
@@ -377,6 +379,36 @@ def test_doctor_off_mode_ok() -> None:
     assert res["ok"] is True
 
 
+def test_allocate_unix_uid_skips_reserved() -> None:
+    uid = allocate_unix_uid(reserved={30003, 30004}, uid_min=30003, uid_max=30010)
+    assert uid == 30005
+
+
+def test_allocate_unix_uid_exhausted() -> None:
+    try:
+        allocate_unix_uid(reserved={7, 8}, uid_min=7, uid_max=8)
+    except IsolationError as e:
+        assert e.code == "isolation_uid_exhausted"
+    else:
+        raise AssertionError("expected isolation_uid_exhausted")
+
+
+def test_doctor_reports_unix_uid_collision() -> None:
+    class _Store:
+        def find_operators_by_unix_uid(self, uid: int):
+            assert uid == 30003
+            return [
+                make_operator(id="op_1", name="marcus", unix_uid=30003),
+                make_operator(id="op_2", name="smoke_auto_8548", unix_uid=30003),
+            ]
+
+    op = make_operator(name="marcus", unix_uid=30003, unix_gid=30003)
+    res = doctor_operator(op, make_settings(), store=_Store())
+    collision = next(c for c in res["checks"] if c["name"] == "unix_uid_unique")
+    assert collision["ok"] is False
+    assert "smoke_auto_8548" in collision["detail"]
+
+
 def test_doctor_missing_identity_fails() -> None:
     op = make_operator(unix_user=None, unix_uid=None, unix_gid=None)
     settings = make_settings()
@@ -506,6 +538,9 @@ def main() -> int:
     test_operator_identity_off()
     test_operator_identity_requires_provisioning()
     test_doctor_off_mode_ok()
+    test_allocate_unix_uid_skips_reserved()
+    test_allocate_unix_uid_exhausted()
+    test_doctor_reports_unix_uid_collision()
     test_doctor_missing_identity_fails()
     test_build_bwrap_command_shape()
     test_harden_data_dir_modes()

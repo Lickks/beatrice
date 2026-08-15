@@ -31,6 +31,10 @@ isolation_enabled = true
 # Docker lab uses os_user_sandbox + bwrap. Local/dev without bubblewrap: os_user.
 isolation_default_mode = "os_user_sandbox"
 isolation_user_prefix = "awb_"
+# Server-allocated isolation UIDs. Lab seeds alice=30001 / bob=30002;
+# new operators start at 30003. Do not leave this to useradd's next-uid.
+isolation_uid_min = 30003
+isolation_uid_max = 39999
 isolation_spawn_backend = "auto"
 isolation_sandbox_backend = "auto"
 credential_default_mode = "inherit"

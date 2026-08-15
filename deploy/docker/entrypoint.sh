@@ -138,6 +138,8 @@ if [[ ! -f "$SEED_MARK" ]]; then
   echo "[entrypoint] seeded alice/bob under $AWB_DATA_DIR"
 else
   # Data volume already seeded (possibly pre-isolation): ensure OS binding now.
+  # alice/bob stay pinned to the lab UIDs; every other operator is recreated
+  # from the operators table when the Server starts (passwd is ephemeral).
   echo "[entrypoint] existing seed marker; ensuring OS isolation bindings"
   python /opt/awb/control/awbctl.py --data-dir "$AWB_DATA_DIR" \
     operator ensure-os alice --isolation-mode "${AWB_ISOLATION_MODE}" --unix-uid 30001 || true

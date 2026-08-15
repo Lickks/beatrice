@@ -5,11 +5,10 @@ from typing import Any
 
 from .config import Settings
 from .isolation import (
+    allocate_unix_uid,
     doctor_operator,
     ensure_os_tree,
     ensure_unix_user,
-    operator_identity,
-    sanitize_unix_user,
 )
 from .store import Operator, Store
 
@@ -118,6 +117,9 @@ class AdminService:
                     prefix=self.settings.isolation_user_prefix,
                     unix_user=unix_user,
                     unix_uid=unix_uid,
+                    reserved_uids=self.store.used_unix_uids(),
+                    uid_min=self.settings.isolation_uid_min,
+                    uid_max=self.settings.isolation_uid_max,
                 )
             except Exception as e:  # noqa: BLE001
                 code = getattr(e, "code", "isolation_useradd_failed")
@@ -146,7 +148,7 @@ class AdminService:
         if mode != "off" and auto_provision and op.unix_user and op.unix_uid is not None:
             try:
                 ensure_os_tree(op, self.settings)
-                doctor = doctor_operator(op, self.settings)
+                doctor = doctor_operator(op, self.settings, store=self.store)
                 provision = {"ok": doctor.get("ok"), "doctor": doctor}
                 if not doctor.get("ok"):
                     # Soft note: account exists; caller sees doctor failures.
@@ -256,6 +258,9 @@ class AdminService:
                     prefix=settings.isolation_user_prefix,
                     unix_user=op.unix_user,
                     unix_uid=op.unix_uid,
+                    reserved_uids=self.store.used_unix_uids(exclude_operator_id=op.id),
+                    uid_min=settings.isolation_uid_min,
+                    uid_max=settings.isolation_uid_max,
                 )
                 home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
                 op = self.store.set_operator_isolation(
@@ -277,14 +282,14 @@ class AdminService:
             ensure_os_tree(op, settings)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
-        doctor = doctor_operator(op, settings)
+        doctor = doctor_operator(op, settings, store=self.store)
         return {"ok": doctor.get("ok"), "operator": op.name, "doctor": doctor}
 
     def operator_doctor(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
-        return doctor_operator(op, settings or self.settings)
+        return doctor_operator(op, settings or self.settings, store=self.store)
 
     def set_operator_isolation(
         self,
@@ -309,6 +314,21 @@ class AdminService:
         mode = (isolation_mode or op.isolation_mode or "off").strip().lower()
         if mode not in ("off", "os_user", "os_user_sandbox"):
             mode = "off"
+        user = unix_user or op.unix_user
+        uid, gid = unix_uid, unix_gid
+        if mode != "off" and uid is not None:
+            peers = [
+                peer
+                for peer in self.store.find_operators_by_unix_uid(int(uid))
+                if peer.id != op.id
+            ]
+            if peers:
+                names = ", ".join(peer.name for peer in peers)
+                return {
+                    "ok": False,
+                    "code": "isolation_uid_conflict",
+                    "error": f"uid {int(uid)} is already bound to {names}",
+                }
         if mode != "off":
             import os
 
@@ -320,8 +340,6 @@ class AdminService:
                     "code": "isolation_not_posix",
                     "error": "OS isolation requires a POSIX host",
                 }
-        user = unix_user or op.unix_user
-        uid, gid = unix_uid, unix_gid
         if mode != "off" and user and (uid is None or gid is None):
             import pwd  # noqa: PLC0415
 
@@ -381,7 +399,195 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         stopped = self._stop_operator_runtime(op)
-        return {"ok": True, "name": op.name, "lifecycle": op.lifecycle, "stopped": stopped}
+        # Drop the Linux binding so the uid can be reused and the unique index
+        # stays valid. The on-disk tree is left in place for later cleanup.
+        if op.unix_uid is not None or op.unix_user:
+            cleared = self.store.set_operator_isolation(
+                op.id,
+                isolation_mode=op.isolation_mode,
+                unix_user=None,
+                unix_uid=None,
+                unix_gid=None,
+                home_dir=op.home_dir,
+                created_unix=False,
+            )
+            op = cleared or op
+        return {
+            "ok": True,
+            "name": op.name,
+            "lifecycle": op.lifecycle,
+            "unix_user": op.unix_user,
+            "unix_uid": op.unix_uid,
+            "stopped": stopped,
+        }
+
+    def rebind_operator_unix(
+        self,
+        name_or_id: str,
+        *,
+        unix_uid: int | None = None,
+    ) -> dict[str, Any]:
+        """Give an operator a fresh unused uid, create the Linux user, chown tree."""
+        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        mode = (op.isolation_mode or "off").strip().lower()
+        if mode == "off":
+            return {"ok": False, "code": "isolation_off", "error": "operator isolation is off"}
+        reserved = self.store.used_unix_uids(exclude_operator_id=op.id)
+        target_uid = unix_uid
+        if target_uid is None:
+            target_uid = allocate_unix_uid(
+                reserved=reserved,
+                uid_min=self.settings.isolation_uid_min,
+                uid_max=self.settings.isolation_uid_max,
+            )
+        try:
+            user, uid, gid = ensure_unix_user(
+                op.name,
+                prefix=self.settings.isolation_user_prefix,
+                unix_user=op.unix_user,
+                unix_uid=int(target_uid),
+                reserved_uids=reserved,
+                uid_min=self.settings.isolation_uid_min,
+                uid_max=self.settings.isolation_uid_max,
+            )
+        except Exception as e:  # noqa: BLE001
+            return {
+                "ok": False,
+                "code": getattr(e, "code", "isolation_useradd_failed"),
+                "error": str(e),
+            }
+        home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
+        updated = self.store.set_operator_isolation(
+            op.id,
+            isolation_mode=mode,
+            unix_user=user,
+            unix_uid=uid,
+            unix_gid=gid,
+            home_dir=home,
+            created_unix=True,
+        )
+        op = updated or op
+        try:
+            ensure_os_tree(op, self.settings)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
+        return {
+            "ok": True,
+            "name": op.name,
+            "unix_user": op.unix_user,
+            "unix_uid": op.unix_uid,
+            "unix_gid": op.unix_gid,
+            "previous_reserved": sorted(reserved),
+        }
+
+    def repair_duplicate_unix_uids(self) -> dict[str, Any]:
+        """Keep the oldest binding per colliding uid; reallocate the rest."""
+        by_uid: dict[int, list[Operator]] = {}
+        for op in self.store.list_operators():
+            if op.unix_uid is None:
+                continue
+            by_uid.setdefault(int(op.unix_uid), []).append(op)
+        repaired: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        for uid, ops in sorted(by_uid.items()):
+            if len(ops) < 2:
+                continue
+            ops.sort(key=lambda item: (item.created_at or "", item.name))
+            keep = ops[0]
+            for op in ops[1:]:
+                res = self.rebind_operator_unix(op.id)
+                item = {
+                    "name": op.name,
+                    "from_uid": uid,
+                    "keep": keep.name,
+                    "ok": bool(res.get("ok")),
+                    "to_uid": res.get("unix_uid"),
+                    "error": res.get("error"),
+                }
+                if res.get("ok"):
+                    repaired.append(item)
+                else:
+                    errors.append(item)
+        self.store.ensure_unix_uid_unique_index()
+        return {
+            "ok": not errors,
+            "repaired": repaired,
+            "errors": errors,
+        }
+
+    def reconcile_operator_unix_users(self) -> dict[str, Any]:
+        """Recreate missing Linux users from operators table bindings.
+
+        Container passwd is ephemeral; MySQL + /data persist. After a recreate
+        we must useradd every isolated operator, not just lab alice/bob.
+        """
+        import os
+
+        created: list[dict[str, Any]] = []
+        skipped: list[str] = []
+        errors: list[dict[str, Any]] = []
+        if os.name != "posix":
+            return {"ok": True, "created": created, "skipped": skipped, "errors": errors}
+        for op in self.store.list_operators():
+            mode = (op.isolation_mode or "off").strip().lower()
+            if mode == "off" or not op.unix_user or op.unix_uid is None:
+                skipped.append(op.name)
+                continue
+            if op.lifecycle == "archived":
+                skipped.append(op.name)
+                continue
+            reserved = self.store.used_unix_uids(exclude_operator_id=op.id)
+            try:
+                user, uid, gid = ensure_unix_user(
+                    op.name,
+                    prefix=self.settings.isolation_user_prefix,
+                    unix_user=op.unix_user,
+                    unix_uid=int(op.unix_uid),
+                    reserved_uids=reserved,
+                    uid_min=self.settings.isolation_uid_min,
+                    uid_max=self.settings.isolation_uid_max,
+                )
+            except Exception as e:  # noqa: BLE001
+                errors.append(
+                    {
+                        "name": op.name,
+                        "code": getattr(e, "code", "isolation_useradd_failed"),
+                        "error": str(e),
+                    }
+                )
+                continue
+            if uid != op.unix_uid or gid != op.unix_gid or user != op.unix_user:
+                home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
+                updated = self.store.set_operator_isolation(
+                    op.id,
+                    isolation_mode=mode,
+                    unix_user=user,
+                    unix_uid=uid,
+                    unix_gid=gid,
+                    home_dir=home,
+                    created_unix=True,
+                )
+                op = updated or op
+            try:
+                ensure_os_tree(op, self.settings)
+            except Exception as e:  # noqa: BLE001
+                errors.append(
+                    {
+                        "name": op.name,
+                        "code": getattr(e, "code", "isolation_error"),
+                        "error": str(e),
+                    }
+                )
+                continue
+            created.append({"name": op.name, "unix_user": user, "unix_uid": uid})
+        return {
+            "ok": not errors,
+            "created": created,
+            "skipped": skipped,
+            "errors": errors,
+        }
 
     def list_operators(self) -> list[dict[str, Any]]:
         return self.store.operator_counts()
@@ -397,7 +603,7 @@ class AdminService:
             for w in self.store.list_workspaces(op)
         ]
         sessions = self.store.list_sessions(op)
-        doctor = doctor_operator(op, self.settings)
+        doctor = doctor_operator(op, self.settings, store=self.store)
         return {
             "id": op.id,
             "name": op.name,

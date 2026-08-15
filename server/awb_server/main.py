@@ -99,6 +99,21 @@ def create_app(settings: Settings) -> FastAPI:
     )
     admin_svc.limiter = limiter
     platset.apply_live(settings=settings, limiter=limiter, admin=admin_svc)
+    try:
+        repair = admin_svc.repair_duplicate_unix_uids()
+        if repair.get("repaired") or repair.get("errors"):
+            import logging
+
+            logging.getLogger("awb").warning("unix uid repair: %s", repair)
+        reconcile = admin_svc.reconcile_operator_unix_users()
+        if not reconcile.get("ok") or reconcile.get("created"):
+            import logging
+
+            logging.getLogger("awb").info("unix user reconcile: %s", reconcile)
+    except Exception as e:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("awb").error("unix user reconcile failed: %s", e)
     router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
 
     app = FastAPI(title="Agent Workbench Server", version="0.1.0")
