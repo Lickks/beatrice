@@ -12,7 +12,6 @@ import zipfile
 
 from awb_server.fs import (
     FsError,
-    _is_plugin_backed_skill,
     ensure_claude_skill_dirs,
     install_claude_plugin_package,
     install_claude_skill,
@@ -294,10 +293,7 @@ def test_plugin_list_exports_commands_not_skills(tmp_path: Path) -> None:
     assert "personal-skill" in skill_names
     assert "plugin-skill" not in skill_names
     assert "plugin-cmd" not in skill_names
-    linked = home / ".claude" / "skills" / "plugin-skill"
-    assert linked.is_dir() or linked.is_symlink()
-    assert (linked / "SKILL.md").is_file()
-    assert _is_plugin_backed_skill(linked, home)
+    assert not (home / ".claude" / "skills" / "plugin-skill").exists()
 
 
 def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
@@ -390,8 +386,6 @@ def test_plugin_ledger_v2_array_and_personal_skill_wins(tmp_path: Path) -> None:
 
     listed = list_claude_plugins(personal_root=personal, home_dir=home)
     assert {c["name"] for c in listed["commands"]} == {"ponytail"}
-    linked = home / ".claude" / "skills" / "ponytail"
-    assert linked.exists()
     skills = list_claude_skills(None, personal_root=personal, home_dir=home)
     names = {s["name"]: s for s in skills["skills"]}
     assert "keep-me" in names
