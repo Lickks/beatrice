@@ -33,6 +33,16 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `fs_extract_archive` | `workspace`, `path`, `dest?` … | 解压 **zip**（防 zip-slip）；文件夹上传管道 |
 | `skill_list` | `workspace?`, `scopes?` (`user`\|`project`[]) | **默认个人技能**：扫 operator `$HOME/.claude/{skills,commands}`（+ `~/.agents/skills`）。有 `workspace` 时默认再叠 project。结果 `scope`: `user`\|`project`；同名 project 覆盖 user。`default_scope=user` |
 | `skill_install` | `skill_md`, `name?`, `scope?`=`user`, `workspace?`, `overwrite?` | **默认装到个人** `$HOME/.claude/skills/<name>/SKILL.md`；`scope=project` 时写工作区并要求 `workspace` |
+| `skill_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/skills/<name>/` |
+| `skill_uninstall` | `name` | 删除个人 skill 目录（`.claude` + `.agents`） |
+| `plugin_list` | — | 个人 `$HOME/.claude/plugins`（跳过 cache） |
+| `plugin_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/plugins/<name>/` |
+| `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
+| `skill_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/skills/<name>/`（需 SKILL.md） |
+| `skill_uninstall` | `name` | 删除个人 skill 目录（`.claude/skills` + `.agents/skills`） |
+| `plugin_list` | — | 扫个人 `$HOME/.claude/plugins`（跳过 cache/marketplaces） |
+| `plugin_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/plugins/<name>/`（需 plugin.json） |
+| `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
 | `session_list` | — | `{ sessions: [...] }` |
 | `session_create` | `workspace`, `title?`, `engine?` | session |
 | `session_get` | `session_id` | session |

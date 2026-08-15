@@ -196,17 +196,29 @@ def build_child_env(
     # the world-writable shared /tmp (docs/claude-isolation.md §5.2/§7).
     out["TMPDIR"] = str(home_dir / "tmp")
 
-    # Auth proxy rewrite (gateway lab key OR subscription OAuth):
-    # strip real ANTHROPIC_* secrets, point BASE_URL at local proxy, inject dummy.
-    # Operator printenv /proc environ cannot export real credentials.
-    # Subscription mode must also use the proxy so CLAUDE_CODE_OAUTH_TOKEN is not
-    # needed in the child (access injected only on outbound by the supervisor).
+    # Platform engine auth mode decides whether gateway proxy rewrite applies.
+    # Subscription mode talks to Anthropic via CLAUDE_CODE_OAUTH_*; do not inject
+    # a dummy gateway key/proxy URL that would dual-auth Claude Code.
+    auth_mode = "gateway"
+    try:
+        from . import engine_auth as _engine_auth
+
+        auth_mode = _engine_auth.get_mode()
+    except Exception:
+        auth_mode = "gateway"
+
+    # Gateway proxy rewrite: strip the real key, point BASE_URL at the local
+    # proxy, inject a dummy token. Operator printenv /proc environ can no longer
+    # export the shared gateway key. Subscription never uses this path.
     proxy = _gateway_proxy
     if (
-        proxy is not None
+        auth_mode != "claude_subscription"
+        and proxy is not None
         and getattr(settings, "isolation_gateway_proxy", True)
         and hasattr(proxy, "child_env_overrides")
     ):
+        # Drop every ANTHROPIC_* first, then apply proxy overrides (and keep
+        # non-secret model routing vars from the original env if present).
         model_keys = {
             k: v
             for k, v in list(out.items())
@@ -216,6 +228,7 @@ def build_child_env(
             if k.startswith("ANTHROPIC_"):
                 del out[k]
         out.update(proxy.child_env_overrides())
+        # Preserve model name routing so Claude still picks the lab model.
         out.update(model_keys)
     # Platform engine auth overlay (gateway vs subscription finalize).
     try:
@@ -223,8 +236,14 @@ def build_child_env(
 
         out = engine_auth.finalize_child_env(out)
     except Exception:
-        # Never block child spawn on optional auth overlay.
-        pass
+        # Gateway: never block child spawn on optional overlay.
+        # Subscription: fail closed — do not leave lab ANTHROPIC_* on the child.
+        if auth_mode == "claude_subscription":
+            for k in list(out.keys()):
+                if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_MODEL" and not k.startswith(
+                    "ANTHROPIC_DEFAULT_"
+                ):
+                    del out[k]
     return out
 
 
@@ -658,6 +677,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     # Personal skills default install surface (AWB `/` palette reads these).
     (root / "home" / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
     (root / "home" / ".claude" / "commands").mkdir(parents=True, exist_ok=True)
+    (root / "home" / ".claude" / "plugins").mkdir(parents=True, exist_ok=True)
     (root / "home" / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
     try:
         pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
@@ -690,6 +710,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     _chown(root / "home" / ".claude", 0o700)
     _chown(root / "home" / ".claude" / "skills", 0o700)
     _chown(root / "home" / ".claude" / "commands", 0o700)
+    _chown(root / "home" / ".claude" / "plugins", 0o700)
     # Shared agents layout (optional personal skill root).
     agents_root = root / "home" / ".agents"
     agents_skills = agents_root / "skills"

@@ -56,6 +56,11 @@ class RpcRouter:
             "fs_extract_archive": self.fs_extract_archive,
             "skill_list": self.skill_list,
             "skill_install": self.skill_install,
+            "skill_install_package": self.skill_install_package,
+            "skill_uninstall": self.skill_uninstall,
+            "plugin_list": self.plugin_list,
+            "plugin_install_package": self.plugin_install_package,
+            "plugin_uninstall": self.plugin_uninstall,
             "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
@@ -531,6 +536,94 @@ class RpcRouter:
                 overwrite=overwrite,
                 owner_uid=uid,
                 owner_gid=gid,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _personal_home_kwargs(self, ctx: AuthContext) -> dict[str, Any]:
+        assert ctx.operator is not None
+        uid, gid = self._owner_ids(ctx)
+        return {
+            "personal_root": Path(ctx.operator.personal_root),
+            "home_dir": Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            "owner_uid": uid,
+            "owner_gid": gid,
+        }
+
+    def skill_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Install a zip skill package into operator personal HOME."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        archive = params.get("archive_base64") or params.get("archive")
+        if not archive:
+            raise RpcError("archive_base64 required", "bad_params")
+        name = params.get("name")
+        overwrite = bool(params.get("overwrite") or False)
+        try:
+            return fsmod.install_claude_skill_package(
+                archive=archive if isinstance(archive, (bytes, str)) else str(archive),
+                name=str(name).strip() if name else None,
+                overwrite=overwrite,
+                **self._personal_home_kwargs(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return fsmod.uninstall_claude_skill(
+                name=name,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def plugin_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        try:
+            return fsmod.list_claude_plugins(
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def plugin_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        archive = params.get("archive_base64") or params.get("archive")
+        if not archive:
+            raise RpcError("archive_base64 required", "bad_params")
+        name = params.get("name")
+        overwrite = bool(params.get("overwrite") or False)
+        try:
+            return fsmod.install_claude_plugin_package(
+                archive=archive if isinstance(archive, (bytes, str)) else str(archive),
+                name=str(name).strip() if name else None,
+                overwrite=overwrite,
+                **self._personal_home_kwargs(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def plugin_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return fsmod.uninstall_claude_plugin(
+                name=name,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

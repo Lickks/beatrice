@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import io
 import os
 import re
+import shutil
 import stat
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -676,6 +678,7 @@ def ensure_claude_skill_dirs(
         ".claude",
         ".claude/skills",
         ".claude/commands",
+        ".claude/plugins",
         ".agents",
         ".agents/skills",
     ):
@@ -685,6 +688,383 @@ def ensure_claude_skill_dirs(
             created.append(str(p.as_posix()))
         chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
     return {"home": str(home.as_posix()), "created": created}
+
+
+_PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,199}$")
+_MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+_MAX_PACKAGE_UNCOMPRESSED = 80 * 1024 * 1024
+_MAX_PACKAGE_ENTRIES = 2_000
+_PLUGIN_SKIP_DIRS = frozenset({"cache", "marketplaces", "known_marketplaces"})
+
+
+def _validate_package_name(name: str, *, kind: str) -> str:
+    n = (name or "").strip().lower()
+    if not _PACKAGE_NAME_RE.match(n):
+        raise FsError(
+            f"{kind} name must match ^[a-z0-9][a-z0-9._-]{{0,199}}$",
+            f"{kind}_name_invalid",
+        )
+    return n
+
+
+def _decode_archive_bytes(archive: bytes | str) -> bytes:
+    if isinstance(archive, (bytes, bytearray)):
+        blob = bytes(archive)
+    elif isinstance(archive, str):
+        import base64
+
+        raw = archive.strip()
+        if raw.startswith("data:") and "," in raw:
+            raw = raw.split(",", 1)[1]
+        try:
+            blob = base64.b64decode(raw, validate=False)
+        except Exception as e:
+            raise FsError("invalid archive_base64", "package_archive_invalid") from e
+    else:
+        raise FsError("archive required", "package_archive_required")
+    if not blob:
+        raise FsError("archive empty", "package_archive_empty")
+    if len(blob) > _MAX_PACKAGE_BYTES:
+        raise FsError(
+            f"archive too large ({len(blob)} > {_MAX_PACKAGE_BYTES})",
+            "package_too_large",
+        )
+    return blob
+
+
+def _zip_package_root(names: list[str], marker_files: tuple[str, ...]) -> str:
+    """Return the common directory prefix that contains a marker file, or ''."""
+    markers_lower = {m.lower() for m in marker_files}
+    hits: list[str] = []
+    for raw in names:
+        name = raw.replace("\\", "/").strip("/")
+        if not name or name.endswith("/"):
+            continue
+        base = name.rsplit("/", 1)[-1].lower()
+        if base not in markers_lower:
+            continue
+        parent = name[: -len(base)].rstrip("/")
+        # plugin.json 常在 <pkg>/.claude-plugin/ 下；包根是上一级。
+        parts = [p for p in parent.split("/") if p]
+        if parts and parts[-1] in (".claude-plugin", ".claude"):
+            parts = parts[:-1]
+        hits.append("/".join(parts))
+    if not hits:
+        raise FsError("package missing required manifest", "package_manifest_missing")
+    # Prefer the shallowest marker.
+    hits.sort(key=lambda p: (p.count("/"), len(p)))
+    return hits[0]
+
+
+def _extract_zip_package(
+    blob: bytes,
+    dest_dir: Path,
+    *,
+    marker_files: tuple[str, ...],
+    owner_uid: int | None,
+    owner_gid: int | None,
+) -> list[str]:
+    dest_dir = dest_dir.resolve()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    uncompressed = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_PACKAGE_ENTRIES:
+                raise FsError("archive has too many entries", "package_too_many_entries")
+            names = [i.filename for i in infos]
+            root_prefix = _zip_package_root(names, marker_files)
+            root_prefix = root_prefix.strip("/")
+            for info in infos:
+                raw_name = info.filename.replace("\\", "/")
+                if not raw_name or raw_name == "/":
+                    continue
+                if raw_name.startswith("/") or ":" in raw_name.split("/")[0]:
+                    raise FsError("archive contains absolute path", "fs_archive_traversal")
+                is_dir = info.is_dir() or raw_name.endswith("/")
+                name = raw_name.strip("/")
+                if not name:
+                    continue
+                if root_prefix:
+                    if name == root_prefix:
+                        continue
+                    prefix = root_prefix + "/"
+                    if not name.startswith(prefix):
+                        continue
+                    name = name[len(prefix) :]
+                if not name:
+                    continue
+                parts = PurePosixPath(name).parts
+                if any(p in ("..", "") for p in parts):
+                    raise FsError("archive contains traversal path", "fs_archive_traversal")
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise FsError("archive symlinks are not allowed", "fs_archive_symlink")
+                out_path = (dest_dir / name).resolve()
+                try:
+                    out_path.relative_to(dest_dir)
+                except ValueError as e:
+                    raise FsError("archive entry escapes dest", "fs_archive_traversal") from e
+                if is_dir:
+                    out_path.mkdir(parents=True, exist_ok=True)
+                    chown_path_to_operator(out_path, uid=owner_uid, gid=owner_gid, mode=0o755)
+                    continue
+                uncompressed += max(int(info.file_size), 0)
+                if uncompressed > _MAX_PACKAGE_UNCOMPRESSED:
+                    raise FsError("uncompressed archive too large", "package_too_large")
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                chown_path_to_operator(out_path.parent, uid=owner_uid, gid=owner_gid, mode=0o755)
+                with zf.open(info) as src, open(out_path, "wb") as dst:
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                chown_path_to_operator(out_path, uid=owner_uid, gid=owner_gid, mode=0o644)
+                written.append(name)
+    except zipfile.BadZipFile as e:
+        raise FsError("invalid zip archive", "fs_archive_invalid") from e
+    if not written:
+        raise FsError("archive produced no files", "package_empty")
+    return written
+
+
+def _replace_dir(dest_dir: Path, *, overwrite: bool) -> None:
+    if dest_dir.exists():
+        if not overwrite:
+            raise FsError(f"already exists: {dest_dir.name}", "package_exists")
+        if dest_dir.is_dir():
+            shutil.rmtree(dest_dir)
+        else:
+            dest_dir.unlink()
+
+
+def install_claude_skill_package(
+    *,
+    archive: bytes | str,
+    name: str | None = None,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    overwrite: bool = False,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    """Install a zip skill package into operator personal ``~/.claude/skills/<name>/``."""
+    blob = _decode_archive_bytes(archive)
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    ensure_claude_skill_dirs(
+        personal_root=personal_root,
+        home_dir=home,
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
+    )
+    # Peek SKILL.md for name when caller omitted it.
+    skill_name = (name or "").strip()
+    if not skill_name:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            root = _zip_package_root(zf.namelist(), ("SKILL.md", "skill.md"))
+            md_rel = f"{root}/SKILL.md" if root else "SKILL.md"
+            alt = f"{root}/skill.md" if root else "skill.md"
+            md_name = md_rel if md_rel in zf.namelist() else alt
+            try:
+                text = zf.read(md_name).decode("utf-8", errors="replace")
+            except KeyError as e:
+                raise FsError("SKILL.md not found in archive", "package_manifest_missing") from e
+            skill_name = _parse_skill_frontmatter_name(text) or (root.rsplit("/", 1)[-1] if root else "")
+    skill_name = _validate_skill_name(skill_name)
+    dest = home / ".claude" / "skills" / skill_name
+    _replace_dir(dest, overwrite=overwrite)
+    files = _extract_zip_package(
+        blob,
+        dest,
+        marker_files=("SKILL.md", "skill.md"),
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
+    )
+    # Keep list_claude_skills dual-layout in sync.
+    agents_dest = home / ".agents" / "skills" / skill_name
+    try:
+        if agents_dest.exists() or agents_dest.is_symlink():
+            if agents_dest.is_symlink() or agents_dest.is_file():
+                agents_dest.unlink()
+            elif agents_dest.is_dir() and overwrite:
+                shutil.rmtree(agents_dest)
+        if not agents_dest.exists():
+            agents_dest.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(dest, agents_dest, target_is_directory=True)
+            chown_path_to_operator(agents_dest, uid=owner_uid, gid=owner_gid)
+    except OSError:
+        pass
+    return {
+        "name": skill_name,
+        "scope": "user",
+        "kind": "skill",
+        "path": str((dest / "SKILL.md").as_posix()),
+        "files": files,
+        "installed": True,
+        "overwrite": bool(overwrite),
+    }
+
+
+def uninstall_claude_skill(
+    *,
+    name: str,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+) -> dict[str, Any]:
+    skill_name = _validate_skill_name(name)
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    dests = [
+        home / ".claude" / "skills" / skill_name,
+        home / ".agents" / "skills" / skill_name,
+    ]
+    removed: list[str] = []
+    for dest in dests:
+        if not dest.exists() and not dest.is_symlink():
+            continue
+        if dest.is_symlink() or dest.is_file():
+            dest.unlink()
+        else:
+            shutil.rmtree(dest)
+        removed.append(str(dest.as_posix()))
+    if not removed:
+        raise FsError(f"skill not found: {skill_name}", "skill_not_found")
+    return {"name": skill_name, "removed": removed, "uninstalled": True}
+
+
+def list_claude_plugins(
+    *,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+) -> dict[str, Any]:
+    """List Claude-native plugins under operator ``$HOME/.claude/plugins``."""
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        return {"plugins": []}
+    root = home / ".claude" / "plugins"
+    if not root.is_dir():
+        return {"plugins": []}
+    items: list[dict[str, Any]] = []
+    try:
+        names = sorted(os.listdir(root), key=lambda n: n.lower())
+    except OSError:
+        return {"plugins": []}
+    for name in names:
+        if name.startswith(".") or name in _PLUGIN_SKIP_DIRS:
+            continue
+        sub = root / name
+        if not sub.is_dir():
+            continue
+        manifest = None
+        for candidate in (
+            sub / ".claude-plugin" / "plugin.json",
+            sub / "plugin.json",
+            sub / ".claude-plugin" / "marketplace.json",
+        ):
+            if candidate.is_file():
+                manifest = candidate
+                break
+        description = None
+        if manifest is not None:
+            try:
+                import json
+
+                data = json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(data, dict):
+                    description = str(data.get("description") or data.get("name") or "")[:300] or None
+            except (OSError, ValueError):
+                description = None
+        items.append(
+            {
+                "name": name,
+                "description": description,
+                "scope": "user",
+                "kind": "plugin",
+                "path": str(sub.as_posix()),
+                "manifest": str(manifest.as_posix()) if manifest else None,
+            }
+        )
+    return {"plugins": items, "default_scope": "user"}
+
+
+def install_claude_plugin_package(
+    *,
+    archive: bytes | str,
+    name: str | None = None,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    overwrite: bool = False,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    """Install a Claude-native plugin zip into ``$HOME/.claude/plugins/<name>/``."""
+    blob = _decode_archive_bytes(archive)
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    ensure_claude_skill_dirs(
+        personal_root=personal_root,
+        home_dir=home,
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
+    )
+    plugin_name = (name or "").strip()
+    if not plugin_name:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            root = _zip_package_root(
+                zf.namelist(),
+                ("plugin.json", "marketplace.json"),
+            )
+            plugin_name = root.rsplit("/", 1)[-1] if root else ""
+            # .claude-plugin/plugin.json → parent folder name
+            if plugin_name in (".claude-plugin",):
+                parent = root.rsplit("/", 1)[0] if "/" in root else ""
+                plugin_name = parent.rsplit("/", 1)[-1] if parent else ""
+    plugin_name = _validate_package_name(plugin_name, kind="plugin")
+    dest = home / ".claude" / "plugins" / plugin_name
+    _replace_dir(dest, overwrite=overwrite)
+    files = _extract_zip_package(
+        blob,
+        dest,
+        marker_files=("plugin.json", "marketplace.json"),
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
+    )
+    return {
+        "name": plugin_name,
+        "scope": "user",
+        "kind": "plugin",
+        "path": str(dest.as_posix()),
+        "files": files,
+        "installed": True,
+        "overwrite": bool(overwrite),
+    }
+
+
+def uninstall_claude_plugin(
+    *,
+    name: str,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+) -> dict[str, Any]:
+    plugin_name = _validate_package_name(name, kind="plugin")
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    dest = home / ".claude" / "plugins" / plugin_name
+    if plugin_name in _PLUGIN_SKIP_DIRS:
+        raise FsError("refusing to remove reserved plugin dir", "plugin_name_invalid")
+    if not dest.exists() and not dest.is_symlink():
+        raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    if dest.is_symlink() or dest.is_file():
+        dest.unlink()
+    else:
+        shutil.rmtree(dest)
+    return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 
 def fs_read(

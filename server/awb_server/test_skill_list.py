@@ -6,12 +6,29 @@ from pathlib import Path
 
 import pytest
 
+import io
+import json
+import zipfile
+
 from awb_server.fs import (
     FsError,
     ensure_claude_skill_dirs,
+    install_claude_plugin_package,
     install_claude_skill,
+    install_claude_skill_package,
+    list_claude_plugins,
     list_claude_skills,
+    uninstall_claude_plugin,
+    uninstall_claude_skill,
 )
+
+
+def _zip_bytes(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
 
 
 def _write_skill(root: Path, name: str, description: str) -> None:
@@ -177,4 +194,69 @@ def test_ensure_claude_skill_dirs(tmp_path: Path) -> None:
     out = ensure_claude_skill_dirs(personal_root=personal, home_dir=home)
     assert (home / ".claude" / "skills").is_dir()
     assert (home / ".claude" / "commands").is_dir()
+    assert (home / ".claude" / "plugins").is_dir()
     assert out["home"].endswith("home")
+
+
+def test_install_skill_package_and_uninstall(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "pack/SKILL.md": "---\nname: zip-skill\ndescription: From zip\n---\n\n# Z\n",
+            "pack/helper.py": "print('ok')\n",
+        }
+    )
+    out = install_claude_skill_package(
+        archive=blob,
+        personal_root=personal,
+        home_dir=home,
+    )
+    assert out["name"] == "zip-skill"
+    dest = home / ".claude" / "skills" / "zip-skill"
+    assert (dest / "SKILL.md").is_file()
+    assert (dest / "helper.py").is_file()
+    listed = list_claude_skills(None, personal_root=personal, home_dir=home)
+    assert any(s["name"] == "zip-skill" for s in listed["skills"])
+    gone = uninstall_claude_skill(name="zip-skill", personal_root=personal, home_dir=home)
+    assert gone["uninstalled"] is True
+    assert not dest.exists()
+
+
+def test_install_plugin_package_and_list(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "demo-plugin/.claude-plugin/plugin.json": json.dumps(
+                {"name": "demo-plugin", "description": "Demo CC plugin"}
+            ),
+            "demo-plugin/hooks/x.sh": "echo hi\n",
+        }
+    )
+    out = install_claude_plugin_package(
+        archive=blob,
+        personal_root=personal,
+        home_dir=home,
+    )
+    assert out["name"] == "demo-plugin"
+    dest = home / ".claude" / "plugins" / "demo-plugin"
+    assert (dest / ".claude-plugin" / "plugin.json").is_file()
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    names = {p["name"]: p for p in listed["plugins"]}
+    assert "demo-plugin" in names
+    uninstall_claude_plugin(name="demo-plugin", personal_root=personal, home_dir=home)
+    assert not dest.exists()
+
+
+def test_install_skill_package_rejects_duplicate(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes({"SKILL.md": "---\nname: once\ndescription: d\n---\n\nx\n"})
+    install_claude_skill_package(archive=blob, personal_root=personal, home_dir=home)
+    with pytest.raises(FsError) as ei:
+        install_claude_skill_package(archive=blob, personal_root=personal, home_dir=home)
+    assert ei.value.code == "package_exists"
