@@ -39,8 +39,12 @@ CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 REFRESH_SKEW_MS = 5 * 60 * 1000
 REFRESH_TIMEOUT_SEC = 10.0
 
-# Static catalog for subscription mode (official Claude ids). Gateway mode still
-# probes ANTHROPIC_BASE_URL/v1/models.
+ANTHROPIC_API_BASE = "https://api.anthropic.com"
+ANTHROPIC_VERSION = "2023-06-01"
+ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
+CATALOG_TTL_SEC = 300.0
+
+# Fallback only when official /v1/models is unreachable or OAuth is missing.
 SUBSCRIPTION_MODELS: list[dict[str, Any]] = [
     {
         "id": "claude-opus-4-6",
@@ -77,6 +81,10 @@ _lock = threading.RLock()
 _store: Any = None
 _data_dir: Path | None = None
 _oauth_cache: dict[str, Any] | None = None
+_catalog_cache: list[dict[str, Any]] | None = None
+_catalog_cache_at: float = 0.0
+_catalog_cache_source: str = "static"
+_catalog_last_source: str = "static"
 
 
 @dataclass
@@ -333,7 +341,7 @@ def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
 
 
 def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
-    global _oauth_cache
+    global _oauth_cache, _catalog_cache, _catalog_cache_at
     oauth = _normalize_oauth(raw)
     path = secrets_path()
     payload = {
@@ -354,11 +362,13 @@ def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
         pass
     with _lock:
         _oauth_cache = dict(oauth)
+        _catalog_cache = None
+        _catalog_cache_at = 0.0
     return public_subscription_meta(oauth)
 
 
 def clear_oauth(*, actor: str = "admin") -> None:
-    global _oauth_cache
+    global _oauth_cache, _catalog_cache, _catalog_cache_at
     path = secrets_path()
     try:
         if path.is_file():
@@ -367,6 +377,8 @@ def clear_oauth(*, actor: str = "admin") -> None:
         log.warning("clear subscription secret failed: %s", e)
     with _lock:
         _oauth_cache = None
+        _catalog_cache = None
+        _catalog_cache_at = 0.0
 
 
 def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
@@ -592,11 +604,146 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def subscription_model_catalog() -> tuple[list[dict[str, Any]], str]:
+def _normalize_claude_id(raw: str) -> str:
+    """Strip routing suffix and dated alias: claude-opus-4-8-20260401 → claude-opus-4-8."""
+    mid = str(raw or "").strip()
+    if not mid:
+        return ""
+    if mid.endswith("]"):
+        cut = mid.rfind("[")
+        if cut > 0:
+            mid = mid[:cut]
+    if len(mid) > 9 and mid[-9] == "-" and mid[-8:].isdigit() and mid[-8:].startswith("20"):
+        mid = mid[:-9]
+    return mid
+
+
+def _claude_context_window(model_id: str, explicit: int | None = None) -> int:
+    if explicit is not None and explicit > 0:
+        return explicit
+    from . import models as modelsmod
+
+    known = modelsmod._known_context_window(model_id)
+    if known:
+        return known
+    return 200_000 if "haiku" in model_id.lower() else 1_000_000
+
+
+def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("type") not in (None, "model"):
+            continue
+        mid = _normalize_claude_id(str(raw.get("id") or raw.get("model") or ""))
+        if not mid.startswith("claude") or mid in seen:
+            continue
+        seen.add(mid)
+        name = str(raw.get("display_name") or raw.get("name") or mid).strip() or mid
+        explicit = raw.get("max_input_tokens") or raw.get("context_window")
+        try:
+            ctx = int(explicit) if explicit is not None else None
+        except (TypeError, ValueError):
+            ctx = None
+        out.append(
+            {
+                "id": mid,
+                "name": name,
+                "display_name": name,
+                "context_window": _claude_context_window(mid, ctx),
+                "mode": "chat",
+            }
+        )
+    return out
+
+
+def _fetch_official_models(oauth: dict[str, Any], *, timeout_sec: float = 8.0) -> tuple[list[dict[str, Any]], str | None]:
+    token = str(oauth.get("accessToken") or "").strip()
+    if not token:
+        return [], "missing_oauth"
+    url: str | None = f"{ANTHROPIC_API_BASE}/v1/models?limit=1000"
+    items: list[Any] = []
+    for _page in range(5):
+        if not url:
+            break
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {token}",
+                "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_OAUTH_BETA,
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            return [], f"anthropic HTTP {e.code}"
+        except Exception as e:  # noqa: BLE001
+            return [], f"anthropic probe failed: {e}"
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            return [], "anthropic returned non-JSON"
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            return [], "anthropic payload shape unexpected"
+        items.extend(payload["data"])
+        if payload.get("has_more") and payload.get("last_id"):
+            url = (
+                f"{ANTHROPIC_API_BASE}/v1/models?limit=1000"
+                f"&after_id={payload['last_id']}"
+            )
+        else:
+            url = None
+    mapped = _map_official_models(items)
+    if not mapped:
+        return [], "anthropic catalog empty"
+    return mapped, None
+
+
+def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dict[str, Any]], str]:
+    """Official Anthropic catalog when OAuth works; static list only as fallback."""
+    global _catalog_cache, _catalog_cache_at, _catalog_cache_source, _catalog_last_source
     from . import platform_settings as ps
 
-    default_id = ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
-    models = [dict(m) for m in SUBSCRIPTION_MODELS]
+    default_id = _normalize_claude_id(
+        ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
+    ) or SUBSCRIPTION_DEFAULT_MODEL
+    now = time.monotonic()
+    models: list[dict[str, Any]] | None = None
+    source = "static"
+    with _lock:
+        if (
+            not force_refresh
+            and _catalog_cache
+            and now - _catalog_cache_at < CATALOG_TTL_SEC
+        ):
+            models = [dict(m) for m in _catalog_cache]
+            source = _catalog_cache_source
+    if models is None:
+        oauth = load_oauth(refresh_if_needed=True)
+        err: str | None = "missing_oauth"
+        live: list[dict[str, Any]] = []
+        if oauth:
+            live, err = _fetch_official_models(oauth)
+        if live:
+            models = live
+            source = "anthropic"
+            with _lock:
+                _catalog_cache = [dict(m) for m in live]
+                _catalog_cache_at = now
+                _catalog_cache_source = source
+        else:
+            if err:
+                log.warning("official subscription catalog unavailable: %s", err)
+            models = [dict(m) for m in SUBSCRIPTION_MODELS]
+            source = f"static:{err}" if err else "static"
+    with _lock:
+        _catalog_last_source = source
     ids = {m["id"] for m in models}
     if default_id not in ids:
         models.insert(
@@ -605,10 +752,23 @@ def subscription_model_catalog() -> tuple[list[dict[str, Any]], str]:
                 "id": default_id,
                 "name": default_id,
                 "display_name": default_id,
-                "context_window": 200_000,
+                "context_window": _claude_context_window(default_id),
                 "mode": "chat",
             },
         )
     else:
         models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
     return models, default_id
+
+
+def subscription_catalog_meta(*, force_refresh: bool = False) -> dict[str, Any]:
+    models, default_id = subscription_model_catalog(force_refresh=force_refresh)
+    with _lock:
+        source = _catalog_last_source
+    return {
+        "source": source,
+        "default_model": default_id,
+        "model_count": len(models),
+        "model_ids": [m.get("id") for m in models[:40]],
+        "models": models,
+    }

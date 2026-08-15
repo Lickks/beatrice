@@ -192,6 +192,59 @@ class EngineAuthTests(unittest.TestCase):
         self.assertTrue(default_id)
         self.assertTrue(any(m["id"].startswith("claude-") for m in models))
 
+    def test_normalize_dated_claude_id(self) -> None:
+        self.assertEqual(
+            engine_auth._normalize_claude_id("claude-opus-4-8-20260401"),
+            "claude-opus-4-8",
+        )
+        self.assertEqual(
+            engine_auth._normalize_claude_id("claude-fable-5[1m]"),
+            "claude-fable-5",
+        )
+
+    def test_map_official_models_dedupes_dated(self) -> None:
+        mapped = engine_auth._map_official_models(
+            [
+                {"id": "claude-opus-4-8-20260401", "display_name": "Claude Opus 4.8", "type": "model"},
+                {"id": "claude-opus-4-8", "display_name": "Claude Opus 4.8", "type": "model"},
+                {"id": "not-claude", "type": "model"},
+            ]
+        )
+        ids = [m["id"] for m in mapped]
+        self.assertEqual(ids, ["claude-opus-4-8"])
+        self.assertEqual(mapped[0]["display_name"], "Claude Opus 4.8")
+
+    def test_official_catalog_used_when_probe_works(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt"})
+        engine_auth._catalog_cache = None  # type: ignore[attr-defined]
+        engine_auth._catalog_cache_at = 0.0  # type: ignore[attr-defined]
+
+        def fake_fetch(oauth: dict, *, timeout_sec: float = 8.0):
+            self.assertEqual(oauth["accessToken"], "at-live")
+            return (
+                [
+                    {
+                        "id": "claude-opus-4-8",
+                        "name": "Claude Opus 4.8",
+                        "display_name": "Claude Opus 4.8",
+                        "context_window": 1_000_000,
+                        "mode": "chat",
+                    }
+                ],
+                None,
+            )
+
+        orig = engine_auth._fetch_official_models
+        engine_auth._fetch_official_models = fake_fetch  # type: ignore[assignment]
+        try:
+            models, default_id = engine_auth.subscription_model_catalog(force_refresh=True)
+            meta = engine_auth.subscription_catalog_meta()
+        finally:
+            engine_auth._fetch_official_models = orig  # type: ignore[assignment]
+        self.assertTrue(any(m["id"] == "claude-opus-4-8" for m in models))
+        self.assertTrue(default_id)
+        self.assertEqual(meta["source"], "anthropic")
+
     def test_auto_load_from_host_credentials(self) -> None:
         host_dir = self.data_dir / "fake_home" / ".claude"
         host_dir.mkdir(parents=True)

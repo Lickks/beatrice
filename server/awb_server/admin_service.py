@@ -776,7 +776,7 @@ class AdminService:
             "error": err,
         }
 
-    def platform_settings_get(self) -> dict[str, Any]:
+    def platform_settings_get(self, *, refresh_subscription: bool = False) -> dict[str, Any]:
         from . import engine_auth
         from . import models as modelsmod
         from . import platform_settings as platset
@@ -796,6 +796,12 @@ class AdminService:
             }
         except Exception as e:  # noqa: BLE001
             out["catalog"] = {"error": str(e), "models": [], "model_ids": []}
+        try:
+            out["subscription_catalog"] = engine_auth.subscription_catalog_meta(
+                force_refresh=refresh_subscription
+            )
+        except Exception as e:  # noqa: BLE001
+            out["subscription_catalog"] = {"error": str(e), "models": [], "model_ids": []}
         return out
 
     def platform_settings_set(self, patch: dict[str, Any]) -> dict[str, Any]:

@@ -189,18 +189,19 @@ def list_models() -> dict[str, Any]:
 
     Branch on platform engine_auth mode:
     - gateway: probe ANTHROPIC_BASE_URL/v1/models (lab)
-    - claude_subscription: static official Claude catalog
+    - claude_subscription: official api.anthropic.com/v1/models (static fallback)
     """
     from . import engine_auth
 
     mode = engine_auth.get_mode()
     if mode == engine_auth.MODE_SUBSCRIPTION:
         models, default_id = engine_auth.subscription_model_catalog()
+        meta = engine_auth.subscription_catalog_meta()
         st = engine_auth.status()
         return {
             "models": models,
             "default_model": default_id,
-            "source": "subscription" if st.ready else "subscription-unconfigured",
+            "source": meta.get("source") or ("subscription" if st.ready else "subscription-unconfigured"),
             "gateway_base": None,
             "error": st.error,
             "permission_modes": CLAUDE_PERMISSION_MODES,

@@ -1274,7 +1274,8 @@ class RpcRouter:
 
     def admin_platform_settings_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
-        return self.admin.platform_settings_get()
+        refresh = bool(params.get("refresh_subscription") or params.get("refresh"))
+        return self.admin.platform_settings_get(refresh_subscription=refresh)
 
     def admin_platform_settings_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

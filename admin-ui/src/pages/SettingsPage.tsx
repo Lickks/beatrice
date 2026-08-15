@@ -51,6 +51,7 @@ type PlatformSnapshot = {
     };
   };
   catalog?: CatalogSummary;
+  subscription_catalog?: CatalogSummary;
   changed?: string[];
   daemons_stopped?: number;
   probe?: { ok?: boolean; error?: string | null; model_count?: number } | null;
@@ -109,9 +110,11 @@ export default function SettingsPage() {
     setRlWin(String(r.rate_limit?.window_sec ?? 60));
   };
 
-  const load = async () => {
+  const load = async (refreshSubscription = false) => {
     if (!token) return;
-    const r = await rpc<PlatformSnapshot>(token, "admin_platform_settings_get");
+    const r = await rpc<PlatformSnapshot>(token, "admin_platform_settings_get", {
+      refresh_subscription: refreshSubscription,
+    });
     applySnapshot(r);
   };
 
@@ -132,6 +135,14 @@ export default function SettingsPage() {
     if (fromModels.length) return fromModels;
     return (state?.catalog?.model_ids || []).map((id) => ({ id }));
   }, [state]);
+
+  const subscriptionModels = useMemo<CatalogModel[]>(() => {
+    const fromModels = state?.subscription_catalog?.models || [];
+    if (fromModels.length) return fromModels;
+    const ids = state?.subscription_catalog?.model_ids || [];
+    if (ids.length) return ids.map((id) => ({ id }));
+    return subModel ? [{ id: subModel }] : [];
+  }, [state, subModel]);
 
   const onSetMode = async (e: FormEvent) => {
     e.preventDefault();
@@ -400,22 +411,33 @@ export default function SettingsPage() {
             <label>
               订阅默认模型
               <select value={subModel} onChange={(e) => setSubModel(e.target.value)} disabled={busy}>
-                {["claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-haiku-4-5"]
-                  .concat(subModel && !["claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-haiku-4-5"].includes(subModel) ? [subModel] : [])
-                  .map((id) => (
-                    <option key={id} value={id}>
-                      {id}
-                    </option>
-                  ))}
+                {subscriptionModels.map((m) => (
+                  <option key={m.id} value={m.id || ""}>
+                    {m.display_name && m.display_name !== m.id
+                      ? `${m.display_name} (${m.id})`
+                      : m.id}
+                  </option>
+                ))}
               </select>
             </label>
             <button type="submit" disabled={busy}>
               保存网关 / 模型
             </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => load(true).catch((e) => setErr(e.message || String(e)))}
+            >
+              刷新官方目录
+            </button>
           </div>
           <p className="muted" style={{ marginTop: ".65rem" }}>
             来源：网关 {src.gateway_base_url || "—"} · Key {src.gateway_api_key || "—"} · 模型{" "}
-            {src.gateway_default_model || "—"}。留空 Key 表示不改已有值。
+            {src.gateway_default_model || "—"}。订阅目录{" "}
+            {state?.subscription_catalog?.source || "—"} ·{" "}
+            {state?.subscription_catalog?.model_count ?? 0} 个（官方 /v1/models，失败才回落静态表）。
+            留空 Key 表示不改已有值。
           </p>
         </form>
       </div>
