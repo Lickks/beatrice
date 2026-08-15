@@ -1,6 +1,6 @@
 # Docker lab — AWB Server + **cc-mgr** + Claude Code
 
-本目录是 **开发 / 联调 lab**。正式上线见 [`../../docs/runbook-deploy-production.md`](../../docs/runbook-deploy-production.md)（独立 `.env.prod` + HTTPS + 备份）。
+本目录是 **开发 / 联调 lab**。正式上线见 [`../../docs/部署手册-生产上线.md`](../../docs/部署手册-生产上线.md)（独立 `.env.prod` + HTTPS + 备份）。
 
 ## Shape
 

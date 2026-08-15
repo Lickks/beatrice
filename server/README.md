@@ -63,4 +63,4 @@ awb_server/
 - 建号默认：目录树 +（Linux）OS 用户 + 连接包
 - 工作区写入/导入 chown 为 operator，避免 Claude 写到错误 HOME
 - 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
-- 细节 runbook：[`../docs/runbook-server.md`](../docs/runbook-server.md)
+- 细节 runbook：[`../docs/运维手册-Server.md`](../docs/运维手册-Server.md)

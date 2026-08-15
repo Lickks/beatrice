@@ -3,7 +3,7 @@
 `awbctl` — 控制面 CLI：operators / tokens / workspaces。  
 与 Server 共用 **同一 MySQL** + `data_dir/operators/` 文件树。
 
-日常管理优先用 **Admin Web**：`http://host:8788/admin/`（见 `docs/runbook-admin-web.md`）。
+日常管理优先用 **Admin Web**：`http://host:8788/admin/`（见 `docs/运维手册-Admin后台.md`）。
 
 ## 环境
 

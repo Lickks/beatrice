@@ -137,4 +137,4 @@ export AWB_MYSQL_HOST=127.0.0.1 AWB_MYSQL_USER=awb AWB_MYSQL_PASSWORD=awbpass AW
 python scripts/smoke_admin_api.py   # SMOKE_ADMIN_API_OK
 ```
 
-相关：[`runbook-server.md`](runbook-server.md)、[`runbook-deploy-production.md`](runbook-deploy-production.md)。
+相关：[`运维手册-Server.md`](运维手册-Server.md)、[`部署手册-生产上线.md`](部署手册-生产上线.md)。

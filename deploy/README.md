@@ -10,10 +10,10 @@
 
 | 场景 | 文档 |
 |---|---|
-| **正式上线** | [`docs/runbook-deploy-production.md`](../docs/runbook-deploy-production.md) |
-| Server 运维 / 隔离 / 限流 | [`docs/runbook-server.md`](../docs/runbook-server.md) |
-| Admin 建号与连接包 | [`docs/runbook-admin-web.md`](../docs/runbook-admin-web.md) |
-| Beatrice 客户端 | [`docs/runbook-beatrice.md`](../docs/runbook-beatrice.md) |
+| **正式上线** | [`docs/部署手册-生产上线.md`](../docs/部署手册-生产上线.md) |
+| Server 运维 / 隔离 / 限流 | [`docs/运维手册-Server.md`](../docs/运维手册-Server.md) |
+| Admin 建号与连接包 | [`docs/运维手册-Admin后台.md`](../docs/运维手册-Admin后台.md) |
+| Beatrice 客户端 | [`docs/使用手册-Beatrice客户端.md`](../docs/使用手册-Beatrice客户端.md) |
 | 本机 Docker lab | [`docker/README.md`](docker/README.md) |
 | 文档总索引 | [`docs/README.md`](../docs/README.md) |
 
@@ -22,5 +22,5 @@
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
 
 # 生产：独立 .env.prod + HTTPS + 备份 + Admin 建号验收
-# 见 docs/runbook-deploy-production.md
+# 见 docs/部署手册-生产上线.md
 ```

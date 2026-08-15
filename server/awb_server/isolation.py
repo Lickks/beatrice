@@ -193,7 +193,7 @@ def build_child_env(
     out["USER"] = unix_user
     out["LOGNAME"] = unix_user
     # Per-op TMPDIR: temp/cache must land under the operator's own tree, never
-    # the world-writable shared /tmp (docs/claude-isolation.md §5.2/§7).
+    # the world-writable shared /tmp (docs/隔离说明.md §5.2/§7).
     out["TMPDIR"] = str(home_dir / "tmp")
 
     # Platform engine auth mode decides whether gateway proxy rewrite applies.
@@ -790,7 +790,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     (root / "state" / "tmux-logs").mkdir(parents=True, exist_ok=True)
     # Per-op tmp for TMPDIR=$HOME/tmp (Claude temp/cache never shared /tmp).
     (root / "home" / "tmp").mkdir(parents=True, exist_ok=True)
-    # User-level Claude state carrier (docs/claude-isolation.md §4/§5.1):
+    # User-level Claude state carrier (docs/隔离说明.md §4/§5.1):
     # ~/.claude with skills/commands/plugins/settings/MCP/hooks/memory must live
     # in the operator's own HOME. Claude initializes the contents on first run;
     # we pre-create the directory so ownership/mode are correct from the start

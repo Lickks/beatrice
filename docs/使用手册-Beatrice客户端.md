@@ -118,8 +118,6 @@ node scripts/smoke_awb_approval_contract.mjs # SMOKE_AWB_APPROVAL_OK
 node scripts/e2e_desktop_dual_http.mjs       # E2E_DESKTOP_DUAL_HTTP_OK（对 live Server）
 ```
 
-GUI 清单：[`runbook-dual-acceptance.md`](runbook-dual-acceptance.md)、[`runbook-electron-dual.md`](runbook-electron-dual.md)。
-
 ## Test package
 
 ```bash

@@ -79,8 +79,9 @@ agent-workbench-cindy/          # 本仓：AWB 服务端 + 供给 + Beatrice 客
 │   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
 │
 ├── docs/                      # 【文档】术语、协议、runbook、ADR、隔离设计
-│   ├── CONTEXT.md             # 术语表（Beatrice / Cindy / AWB）
-│   ├── runbook-*.md           # 运维与联调手册
+│   ├── 术语表.md              # Beatrice / Cindy / AWB 术语
+│   ├── 部署手册-生产上线.md    # 正式上线
+│   ├── 运维手册-*.md           # Server / Admin / Beatrice
 │   ├── protocol/              # RPC / 事件
 │   └── adr/                   # 架构决策
 │
@@ -177,19 +178,16 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/CONTEXT.md`](docs/CONTEXT.md) | 术语（Beatrice / Cindy / AWB） |
-| [`docs/runbook-deploy-production.md`](docs/runbook-deploy-production.md) | **正式上线** |
-| [`docs/runbook-server.md`](docs/runbook-server.md) | Server 安装 / 隔离 / 限流 |
-| [`docs/runbook-admin-web.md`](docs/runbook-admin-web.md) | Admin 建号与连接包 |
-| [`docs/runbook-beatrice.md`](docs/runbook-beatrice.md) | Beatrice 客户端接线 |
-| [`docs/claude-isolation.md`](docs/claude-isolation.md) | Claude 用户态隔离期望 |
-| [`docs/plan-operator-os-isolation.md`](docs/plan-operator-os-isolation.md) | OS 隔离落地说明 |
-| [`docs/protocol/rpc-methods.md`](docs/protocol/rpc-methods.md) | RPC 一览 |
+| [`docs/术语表.md`](docs/术语表.md) | 术语（Beatrice / Cindy / AWB） |
+| [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md) | **正式上线** |
+| [`docs/运维手册-Server.md`](docs/运维手册-Server.md) | Server 安装 / 隔离 / 限流 |
+| [`docs/运维手册-Admin后台.md`](docs/运维手册-Admin后台.md) | Admin 建号与连接包 |
+| [`docs/使用手册-Beatrice客户端.md`](docs/使用手册-Beatrice客户端.md) | Beatrice 客户端接线 |
+| [`docs/隔离说明.md`](docs/隔离说明.md) | Claude 用户态隔离期望 |
+| [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
-| [`docs/adr/0002-cindy-primary-base.md`](docs/adr/0002-cindy-primary-base.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
-| [`docs/adr/0003-app-protocol-not-ssh.md`](docs/adr/0003-app-protocol-not-ssh.md) | ADR：应用协议非 SSH |
-
-规划底稿（历史）：[`docs/plan-cindy-primary.md`](docs/plan-cindy-primary.md)（文中「Cindy」多指底座仓；产品名已定为 Beatrice）。
+| [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
+| [`docs/adr/0003-应用协议非SSH.md`](docs/adr/0003-应用协议非SSH.md) | ADR：应用协议非 SSH |
 
 ## 运维速记
 

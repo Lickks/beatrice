@@ -31,7 +31,7 @@ cp deploy/config.example.toml deploy/config.toml
 
 ## Provision operators
 
-优先 **Admin Web**（见 [`runbook-admin-web.md`](runbook-admin-web.md)）。CLI：
+优先 **Admin Web**（见 [`运维手册-Admin后台.md`](运维手册-Admin后台.md)）。CLI：
 
 ```bash
 # from repo root
@@ -52,7 +52,7 @@ cd server
 python -m awb_server --data-dir ../data --admin-token 'your-admin' --port 8788
 ```
 
-Docker lab / 生产：见 [`../deploy/docker/README.md`](../deploy/docker/README.md)、[`runbook-deploy-production.md`](runbook-deploy-production.md)。
+Docker lab / 生产：见 [`../deploy/docker/README.md`](../deploy/docker/README.md)、[`部署手册-生产上线.md`](部署手册-生产上线.md)。
 
 ## Smoke
 
@@ -123,7 +123,7 @@ Web：`/admin/` → 账号详情 → **隔离**。
 
 Docker lab：`AWB_ISOLATION_USERS="alice:30001,bob:30002"` 可种子账号。
 
-隔离不变量（详见 [`plan-operator-os-isolation.md`](plan-operator-os-isolation.md)、[`claude-isolation.md`](claude-isolation.md)）：
+隔离不变量（详见 [`隔离说明.md`](隔离说明.md)）：
 
 - 不同 Operator 使用不同 Linux uid；目录 0700、属主为对应 uid
 - cc-mgr/claude 以 Operator uid spawn；socket/log 在 `state/`
@@ -155,6 +155,6 @@ python scripts/smoke_awb_hardening.py   # SMOKE_AWB_HARDENING_OK
 
 ## 相关
 
-- 正式上线：[`runbook-deploy-production.md`](runbook-deploy-production.md)
-- Admin：[`runbook-admin-web.md`](runbook-admin-web.md)
-- 客户端：[`runbook-beatrice.md`](runbook-beatrice.md)
+- 正式上线：[`部署手册-生产上线.md`](部署手册-生产上线.md)
+- Admin：[`运维手册-Admin后台.md`](运维手册-Admin后台.md)
+- 客户端：[`使用手册-Beatrice客户端.md`](使用手册-Beatrice客户端.md)

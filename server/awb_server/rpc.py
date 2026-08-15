@@ -10,6 +10,7 @@ from .auth import AuthContext, require_admin, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
 from .runtime_claude import TurnRuntime
 from .store import Store
+from . import worktree as worktree_mod
 
 
 class RpcError(Exception):
@@ -69,6 +70,11 @@ class RpcRouter:
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
             "session_compact": self.session_compact,
+            "worktree_detect": self.worktree_detect,
+            "worktree_branches": self.worktree_branches,
+            "worktree_suggest_name": self.worktree_suggest_name,
+            "worktree_create": self.worktree_create,
+            "worktree_remove": self.worktree_remove,
             "turn_start": self.turn_start,
             "turn_get": self.turn_get,
             "turn_interrupt": self.turn_interrupt,
@@ -423,6 +429,52 @@ class RpcRouter:
             raise RpcError("session not found", "not_found", 404)
         return s
 
+    # --- git worktree (Cindy-parity isolation inside a workspace) ---
+
+    def worktree_detect(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Probe the workspace root for git/worktree eligibility (DetectCwdResp)."""
+        root = self._workspace_root(ctx, params)
+        try:
+            return worktree_mod.detect(root)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_branches(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        try:
+            return worktree_mod.list_branches(root)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_suggest_name(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        try:
+            return {"name": worktree_mod.suggest_name(root)}
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Create a managed worktree ``<ws>/.cindy-worktrees/<name>`` (branch cindy/<name>)."""
+        root = self._workspace_root(ctx, params)
+        name = str(params.get("name") or "").strip()
+        source_branch = str(params.get("source_branch") or "").strip() or "HEAD"
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return worktree_mod.create(root, name, source_branch, uid=uid, gid=gid)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Remove a managed worktree directory; keep its cindy/<name> branch."""
+        root = self._workspace_root(ctx, params)
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return {"removed": worktree_mod.remove(root, name)}
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
     def session_set_resume(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Bind a real Claude SDK session uuid onto an AWB session row.
 
@@ -733,7 +785,7 @@ class RpcRouter:
         assert ctx.operator is not None
         if not self.runtime:
             raise RpcError("runtime not configured", "runtime_missing", 500)
-        # Circuit breaker (docs/claude-isolation.md §9): isolation degraded ⇒ no
+        # Circuit breaker (docs/隔离说明.md §9): isolation degraded ⇒ no
         # new turns until an admin doctor passes and reactivates the operator.
         if (ctx.operator.lifecycle or "").strip().lower() == "isolation_degraded":
             raise RpcError(
