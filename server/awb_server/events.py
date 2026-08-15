@@ -52,6 +52,17 @@ class EventBus:
         self._loop = loop
 
     def publish(self, event: Event) -> None:
+        from .secret_filter import collect_secret_values, redact_obj
+
+        secrets = collect_secret_values()
+        if secrets and event.data:
+            event = Event(
+                type=event.type,
+                session_id=event.session_id,
+                turn_id=event.turn_id,
+                data=redact_obj(event.data, secrets),
+                ts=event.ts,
+            )
         with self._lock:
             if event.type not in _EPHEMERAL_TYPES:
                 hist = self._history[event.session_id]

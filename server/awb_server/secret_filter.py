@@ -1,0 +1,137 @@
+"""Redact platform Claude / gateway credentials from operator-visible output.
+
+Subscription mode injects CLAUDE_CODE_OAUTH_TOKEN into the cc-mgr/Claude
+process so Claude Code can talk to api.anthropic.com. Operators must not be
+able to exfiltrate that value (or the lab gateway key) via Bash/printenv,
+tool results, or SSE. This module is value-based: it replaces known secret
+*contents*, not command names.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+from typing import Any
+
+REDACTED = "[redacted]"
+
+# Values of these env keys are treated as secrets when present.
+SECRET_ENV_KEYS: tuple[str, ...] = (
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "AWB_ADMIN_TOKEN",
+    "AWB_MYSQL_PASSWORD",
+    "MYSQL_PWD",
+    "MYSQL_PASSWORD",
+)
+
+# Never inherit these into operator tool children (Bash / env / printenv).
+TOOL_UNSET_KEYS: tuple[str, ...] = (
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_SCOPES",
+    "CLAUDE_CODE_SUBSCRIPTION_TYPE",
+    "CLAUDE_CODE_RATE_LIMIT_TIER",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+)
+
+_MIN_SECRET_LEN = 12
+_CACHE_TTL_SEC = 5.0
+_cached: tuple[tuple[str, ...], float] | None = None
+
+
+def _add(out: set[str], value: Any) -> None:
+    if not isinstance(value, str):
+        return
+    v = value.strip()
+    if len(v) >= _MIN_SECRET_LEN:
+        out.add(v)
+
+
+def collect_secret_values(extra: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Live secret strings to scrub (access + refresh + supervisor keys)."""
+    global _cached
+    use_cache = extra is None
+    if use_cache and _cached is not None:
+        values, ts = _cached
+        if time.monotonic() - ts < _CACHE_TTL_SEC:
+            return values
+    found: set[str] = set()
+    src = extra if extra is not None else {}
+    for key in SECRET_ENV_KEYS:
+        _add(found, src.get(key) or os.environ.get(key))
+    try:
+        from . import engine_auth
+
+        oauth = engine_auth.load_oauth(refresh_if_needed=False)
+    except Exception:  # noqa: BLE001
+        oauth = None
+    if isinstance(oauth, dict):
+        _add(found, oauth.get("accessToken"))
+        _add(found, oauth.get("refreshToken"))
+    values = tuple(sorted(found, key=len, reverse=True))
+    if use_cache:
+        _cached = (values, time.monotonic())
+    return values
+
+
+def _encodings(secret: str) -> list[str]:
+    variants = [secret]
+    try:
+        variants.append(base64.b64encode(secret.encode("utf-8")).decode("ascii"))
+    except Exception:  # noqa: BLE001
+        pass
+    return [v for v in variants if len(v) >= _MIN_SECRET_LEN]
+
+
+def redact_text(text: str, secrets: tuple[str, ...] | None = None) -> str:
+    if not text:
+        return text
+    if secrets is None:
+        secrets = collect_secret_values()
+    if not secrets:
+        return text
+    out = text
+    for secret in secrets:
+        for needle in _encodings(secret):
+            if needle and needle in out:
+                out = out.replace(needle, REDACTED)
+    return out
+
+
+def redact_obj(value: Any, secrets: tuple[str, ...] | None = None) -> Any:
+    """Deep-copy JSON-like data with secret substrings replaced."""
+    if secrets is None:
+        secrets = collect_secret_values()
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        return redact_text(value, secrets)
+    if isinstance(value, list):
+        return [redact_obj(v, secrets) for v in value]
+    if isinstance(value, tuple):
+        return tuple(redact_obj(v, secrets) for v in value)
+    if isinstance(value, dict):
+        return {k: redact_obj(v, secrets) for k, v in value.items()}
+    return value
+
+
+def redact_json_line(line: str, secrets: tuple[str, ...] | None = None) -> str:
+    """Redact one NDJSON line. Falls back to raw substring replace."""
+    if not line:
+        return line
+    if secrets is None:
+        secrets = collect_secret_values()
+    if not secrets:
+        return line
+    stripped = line.strip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            return redact_text(line, secrets)
+        return json.dumps(redact_obj(parsed, secrets), ensure_ascii=False)
+    return redact_text(line, secrets)

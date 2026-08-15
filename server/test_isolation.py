@@ -411,6 +411,20 @@ def test_build_bwrap_command_shape() -> None:
         assert "--reuid=30001" in after
         assert "--regid=30001" in after
         assert after[-2:] == ["echo", "hi"]
+        from awb_server.isolation import wrap_undumpable
+
+        if wrap_undumpable(["echo", "hi"]) != ["echo", "hi"]:
+            assert any(str(x).endswith("awb-undumpable.py") for x in after)
+        term_argv = build_bwrap_command(
+            op,
+            ["bash", "-l"],
+            cwd=cwd,
+            uid=30001,
+            gid=30001,
+            include_agent_tools=False,
+        )
+        term_after = term_argv[term_argv.index("--") + 1 :]
+        assert not any(str(x).endswith("awb-undumpable.py") for x in term_after)
         assert "--bind" in argv
         bind_idx = argv.index("--bind")
         assert argv[bind_idx + 1] == str(root.resolve())

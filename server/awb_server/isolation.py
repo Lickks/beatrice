@@ -305,10 +305,101 @@ def _choose_sandbox_backend(settings: Settings, *, required: bool) -> str:
     return "none"
 
 
+_LIBEXEC_DIR = Path(__file__).resolve().parent / "libexec"
+
+
 def _ro_bind_if_exists(args: list[str], host_path: str, dest: str | None = None) -> None:
     p = Path(host_path)
     if p.exists():
         args.extend(["--ro-bind", str(p), dest or str(p)])
+
+
+def _host_bin(name: str) -> Path | None:
+    found = shutil.which(name)
+    if found:
+        return Path(found)
+    for cand in (f"/bin/{name}", f"/usr/bin/{name}"):
+        p = Path(cand)
+        if p.exists():
+            return p
+    return None
+
+
+def _chmod_exec(path: Path) -> None:
+    try:
+        path.chmod(path.stat().st_mode | 0o111)
+    except OSError:
+        pass
+
+
+def _apply_secret_tool_overlays(args: list[str]) -> None:
+    """Hide platform credentials from Bash/env/python children inside the sandbox.
+
+    Bind real interpreters under /opt/awb/real/*, then overlay the common dump
+    entry points with wrappers that unset CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_*.
+    Node is intentionally not overlaid — cc-mgr itself is node and must keep
+    the token for Claude Code.
+    """
+    libexec = _LIBEXEC_DIR
+    if not libexec.is_dir():
+        return
+    _ro_bind_if_exists(args, str(libexec), "/opt/awb/libexec")
+
+    mapping = {
+        "bash": _host_bin("bash"),
+        "sh": _host_bin("sh") or _host_bin("dash") or _host_bin("bash"),
+        "env": _host_bin("env"),
+        "printenv": _host_bin("printenv"),
+        "python3": _host_bin("python3") or _host_bin("python"),
+    }
+    for name, host in mapping.items():
+        if host is None:
+            continue
+        args.extend(["--ro-bind", str(host), f"/opt/awb/real/{name}"])
+
+    clean_shell = libexec / "awb-clean-shell.sh"
+    clean_env = libexec / "awb-clean-env.sh"
+    clean_exec = libexec / "awb-clean-exec.sh"
+    for script in (clean_shell, clean_env, clean_exec):
+        if script.is_file():
+            _chmod_exec(script)
+
+    if clean_shell.is_file() and mapping["bash"] is not None:
+        for dest in ("/bin/bash", "/usr/bin/bash"):
+            args.extend(["--ro-bind", str(clean_shell), dest])
+    if clean_shell.is_file() and mapping["sh"] is not None:
+        for dest in ("/bin/sh", "/usr/bin/sh"):
+            args.extend(["--ro-bind", str(clean_shell), dest])
+    if clean_env.is_file() and mapping["env"] is not None:
+        for dest in ("/usr/bin/env", "/bin/env"):
+            args.extend(["--ro-bind", str(clean_env), dest])
+    if clean_exec.is_file() and mapping["printenv"] is not None:
+        for dest in ("/usr/bin/printenv", "/bin/printenv"):
+            args.extend(["--ro-bind", str(clean_exec), dest])
+    if clean_exec.is_file() and mapping["python3"] is not None:
+        for dest in ("/usr/bin/python3", "/bin/python3", "/usr/bin/python", "/bin/python"):
+            args.extend(["--ro-bind", str(clean_exec), dest])
+
+
+def _set_undumpable() -> None:
+    """Same-uid peers cannot read /proc/<pid>/environ of a non-dumpable process."""
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE = 4
+    except Exception:
+        pass
+
+
+def wrap_undumpable(cmd: list[str]) -> list[str]:
+    """Prefix cmd with the undumpable helper when libexec is present."""
+    helper = _LIBEXEC_DIR / "awb-undumpable.py"
+    if not helper.is_file() or not cmd:
+        return list(cmd)
+    if _host_bin("python3") is None and _host_bin("python") is None:
+        return list(cmd)
+    return ["/opt/awb/real/python3", "/opt/awb/libexec/awb-undumpable.py", *cmd]
 
 
 def build_bwrap_command(
@@ -434,6 +525,7 @@ def build_bwrap_command(
             # Some npm global installs live under /usr/lib/node_modules.
             _ro_bind_if_exists(args, "/usr/lib/node_modules")
             _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
+        _apply_secret_tool_overlays(args)
 
     # Writable personal tree (home / workspaces / state / sockets).
     args.extend(["--bind", str(personal), str(personal)])
@@ -468,7 +560,10 @@ def build_bwrap_command(
             "--",
         ]
     )
-    args.extend(cmd)
+    # Agent path (cc-mgr / Claude): mark the tree non-dumpable so same-uid
+    # Bash cannot read /proc/<parent>/environ for the OAuth access token.
+    final_cmd = wrap_undumpable(cmd) if include_agent_tools else list(cmd)
+    args.extend(final_cmd)
     return args
 
 
@@ -562,6 +657,7 @@ def spawn_as_operator(
                 os.setgid(target_gid)
                 os.setuid(target_uid)
                 os.environ.update(env)
+                _set_undumpable()
             except OSError as e:  # pragma: no cover - host dependent
                 raise IsolationError(
                     f"setuid to {ident.unix_user} failed: {e}", "isolation_setuid_failed"

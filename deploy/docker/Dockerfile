@@ -61,11 +61,11 @@ COPY server/awb_server /opt/awb/server/awb_server
 COPY control /opt/awb/control
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 
-RUN sed -i 's/\r$//' /entrypoint.sh \
-    && chmod +x /entrypoint.sh \
-    && chown -R awb:awb /opt/awb \
-    && python -c "import sys; sys.path.insert(0,'/opt/awb/server'); import awb_server" \
-    && test -f /opt/awb/server/awb_server/static/admin/index.html
+	RUN sed -i 's/\r$//' /entrypoint.sh /opt/awb/server/awb_server/libexec/* \
+	    && chmod +x /entrypoint.sh /opt/awb/server/awb_server/libexec/* \
+	    && chown -R awb:awb /opt/awb \
+	    && python -c "import sys; sys.path.insert(0,'/opt/awb/server'); import awb_server" \
+	    && test -f /opt/awb/server/awb_server/static/admin/index.html
 
 ENV PYTHONPATH=/opt/awb/server
 EXPOSE 8788

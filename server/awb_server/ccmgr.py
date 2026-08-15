@@ -39,6 +39,25 @@ _DAEMON_READY_POLL_SEC = 0.1
 _STOP_GRACE_SEC = 5.0
 
 
+def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
+    """Redact secret substrings in one NDJSON line (or leftover buffer)."""
+    if not chunk or not secrets:
+        return chunk
+    from .secret_filter import redact_json_line
+
+    nl = chunk.endswith(b"\n")
+    try:
+        text = chunk.decode("utf-8")
+    except UnicodeDecodeError:
+        text = chunk.decode("utf-8", errors="replace")
+    ended = text.endswith("\n")
+    body = text[:-1] if ended else text
+    out = redact_json_line(body, secrets)
+    if nl or ended:
+        out += "\n"
+    return out.encode("utf-8")
+
+
 class CcMgrError(RuntimeError):
     def __init__(self, message: str, code: str = "ccmgr_error") -> None:
         super().__init__(message)
@@ -361,12 +380,24 @@ class CcMgrHost:
                     pass
 
         async def socket_to_ws() -> None:
+            from .secret_filter import collect_secret_values
+
+            secrets = collect_secret_values()
+            buf = b""
             try:
                 while True:
                     chunk = await reader.read(64 * 1024)
                     if not chunk:
+                        if buf:
+                            await websocket.send_bytes(_redact_ndjson_bytes(buf, secrets))
                         break
-                    await websocket.send_bytes(chunk)
+                    buf += chunk
+                    while True:
+                        nl = buf.find(b"\n")
+                        if nl < 0:
+                            break
+                        line, buf = buf[: nl + 1], buf[nl + 1 :]
+                        await websocket.send_bytes(_redact_ndjson_bytes(line, secrets))
             except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:
