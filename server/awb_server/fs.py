@@ -496,7 +496,37 @@ def _scan_command_files(commands_dir: Path, scope: str) -> list[dict[str, Any]]:
     return out
 
 
-def _scan_skill_dirs(skills_dir: Path, scope: str) -> list[dict[str, Any]]:
+def _path_under(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+_PLUGIN_SKILL_MARKER = ".awb-plugin-export"
+
+
+def _is_plugin_backed_skill(path: Path, home: Path | None) -> bool:
+    """True when a personal skill entry is a plugin export link/copy."""
+    if (path / _PLUGIN_SKILL_MARKER).is_file() and not path.is_symlink():
+        return True
+    if home is None:
+        return False
+    plugins_root = home / ".claude" / "plugins"
+    try:
+        target = path.resolve()
+    except OSError:
+        return False
+    return _path_under(target, plugins_root)
+
+
+def _scan_skill_dirs(
+    skills_dir: Path,
+    scope: str,
+    *,
+    home: Path | None = None,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if not skills_dir.is_dir():
         return out
@@ -508,7 +538,9 @@ def _scan_skill_dirs(skills_dir: Path, scope: str) -> list[dict[str, Any]]:
         if name.startswith("."):
             continue
         sub = skills_dir / name
-        if not sub.is_dir():
+        if not sub.is_dir() and not sub.is_symlink():
+            continue
+        if _is_plugin_backed_skill(sub, home):
             continue
         skill_file = None
         for candidate in ("SKILL.md", "skill.md"):
@@ -602,12 +634,19 @@ def list_claude_skills(
     home = _operator_home_dir(personal_root, home_dir)
     discovered: list[dict[str, Any]] = []
 
+    if home is not None:
+        # Keep plugin-backed /name registrations current without mixing catalogs.
+        try:
+            list_claude_plugins(personal_root=personal_root, home_dir=home)
+        except FsError:
+            pass
+
     if "user" in wanted and home is not None:
         claude_home = home / ".claude"
         # Personal skills: scan both Claude layout and shared agents layout.
         discovered.extend(_scan_command_files(claude_home / "commands", "user"))
-        discovered.extend(_scan_skill_dirs(claude_home / "skills", "user"))
-        discovered.extend(_scan_skill_dirs(home / ".agents" / "skills", "user"))
+        discovered.extend(_scan_skill_dirs(claude_home / "skills", "user", home=home))
+        discovered.extend(_scan_skill_dirs(home / ".agents" / "skills", "user", home=home))
 
     if "project" in wanted and workspace_root is not None:
         root = Path(workspace_root).resolve()
@@ -1170,6 +1209,112 @@ def _scan_plugin_exports(plugin_root: Path, plugin_name: str) -> list[dict[str, 
     return sorted(merged.values(), key=lambda x: str(x["name"]).lower())
 
 
+def _plugin_skill_source_dir(item: dict[str, Any]) -> Path | None:
+    if str(item.get("kind") or "") != "skill":
+        return None
+    raw = str(item.get("path") or "").strip()
+    if not raw:
+        return None
+    skill_file = Path(raw)
+    parent = skill_file.parent if skill_file.name.lower() in {"skill.md"} else skill_file
+    if not parent.is_dir():
+        return None
+    return parent
+
+
+def _chown_like_parent(path: Path) -> None:
+    try:
+        st = path.parent.stat()
+        os.chown(path, st.st_uid, st.st_gid)
+    except (AttributeError, NotImplementedError, OSError):
+        return
+
+
+def _link_or_copy_skill(dest: Path, source: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or dest.is_file():
+        dest.unlink()
+    elif dest.is_dir():
+        shutil.rmtree(dest)
+    try:
+        dest.symlink_to(source, target_is_directory=True)
+        _chown_like_parent(dest)
+        return
+    except OSError:
+        pass
+    shutil.copytree(source, dest)
+    marker = dest / _PLUGIN_SKILL_MARKER
+    marker.write_text("plugin\n", encoding="utf-8")
+    _chown_like_parent(dest)
+
+
+def _sync_plugin_skill_links(
+    home: Path,
+    commands: list[dict[str, Any]],
+    *,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> None:
+    """Expose enabled plugin skills at ``$HOME/.claude/skills/<name>``.
+
+    Claude print/SDK only registers ``/name`` from personal/project skill dirs.
+    Plugin cache paths are not on that discovery chain. Linking lets ``/ponytail``
+    work the same way as a personal skill. ``list_claude_skills`` still skips
+    these plugin-backed entries so the two RPC catalogs stay separate.
+    """
+    skills_root = home / ".claude" / "skills"
+    skills_root.mkdir(parents=True, exist_ok=True)
+    wanted: dict[str, Path] = {}
+    for item in commands:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        source = _plugin_skill_source_dir(item)
+        if source is None:
+            continue
+        wanted[name] = source
+
+    try:
+        existing = list(skills_root.iterdir())
+    except OSError:
+        existing = []
+    for entry in existing:
+        if not _is_plugin_backed_skill(entry, home):
+            continue
+        target = wanted.get(entry.name)
+        if target is None:
+            try:
+                if entry.is_symlink() or entry.is_file():
+                    entry.unlink()
+                elif entry.is_dir():
+                    shutil.rmtree(entry)
+            except OSError:
+                continue
+            continue
+        try:
+            if entry.is_symlink() and entry.resolve() == target.resolve():
+                continue
+        except OSError:
+            pass
+        try:
+            _link_or_copy_skill(entry, target)
+        except OSError:
+            continue
+
+    for name, source in wanted.items():
+        dest = skills_root / name
+        if dest.exists() or dest.is_symlink():
+            if _is_plugin_backed_skill(dest, home):
+                continue
+            # Real personal skill wins; do not clobber.
+            continue
+        try:
+            _link_or_copy_skill(dest, source)
+            chown_path_to_operator(dest, uid=owner_uid, gid=owner_gid, mode=0o755)
+        except OSError:
+            continue
+
+
 def _parse_plugin_id(raw: str) -> tuple[str, str | None]:
     text = (raw or "").strip()
     if not text:
@@ -1222,6 +1367,12 @@ def _iter_installed_ledger(plugins_root: Path) -> list[dict[str, Any]]:
         for key, meta in raw.items():
             if isinstance(meta, dict):
                 entries.append((str(key), meta))
+            elif isinstance(meta, list):
+                picked = next(
+                    (item for item in reversed(meta) if isinstance(item, dict)),
+                    None,
+                )
+                entries.append((str(key), picked or {}))
             elif meta:
                 entries.append((str(key), {}))
     elif isinstance(raw, list):
@@ -1402,6 +1553,7 @@ def list_claude_plugins(
         for item in _scan_plugin_exports(plugin_root, str(plugin["name"])):
             seen_cmd[str(item["name"])] = item
     commands = sorted(seen_cmd.values(), key=lambda x: str(x["name"]).lower())
+    _sync_plugin_skill_links(home, commands)
     return {"plugins": plugins, "commands": commands, "default_scope": "user"}
 
 
@@ -1455,6 +1607,16 @@ def install_claude_plugin_package(
         )
     except OSError:
         pass
+    try:
+        listed = list_claude_plugins(personal_root=personal_root, home_dir=home)
+        _sync_plugin_skill_links(
+            home,
+            listed.get("commands") or [],
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
+        )
+    except FsError:
+        pass
     return {
         "name": plugin_name,
         "description": parsed["description"],
@@ -1486,6 +1648,11 @@ def uninstall_claude_plugin(
         dest.unlink()
     else:
         shutil.rmtree(dest)
+    try:
+        listed = list_claude_plugins(personal_root=personal_root, home_dir=home)
+        _sync_plugin_skill_links(home, listed.get("commands") or [])
+    except FsError:
+        pass
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 

@@ -12,6 +12,7 @@ import zipfile
 
 from awb_server.fs import (
     FsError,
+    _is_plugin_backed_skill,
     ensure_claude_skill_dirs,
     install_claude_plugin_package,
     install_claude_skill,
@@ -293,6 +294,10 @@ def test_plugin_list_exports_commands_not_skills(tmp_path: Path) -> None:
     assert "personal-skill" in skill_names
     assert "plugin-skill" not in skill_names
     assert "plugin-cmd" not in skill_names
+    linked = home / ".claude" / "skills" / "plugin-skill"
+    assert linked.is_dir() or linked.is_symlink()
+    assert (linked / "SKILL.md").is_file()
+    assert _is_plugin_backed_skill(linked, home)
 
 
 def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
@@ -342,6 +347,56 @@ def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
     disabled = list_claude_plugins(personal_root=personal, home_dir=home)
     assert disabled["plugins"][0]["enabled"] is False
     assert disabled["commands"] == []
+    assert not (home / ".claude" / "skills" / "review").exists()
+
+
+def test_plugin_ledger_v2_array_and_personal_skill_wins(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    cache = home / ".claude" / "plugins" / "cache" / "ponytail" / "ponytail" / "4.9.0"
+    (cache / "skills" / "ponytail").mkdir(parents=True)
+    (cache / ".claude-plugin").mkdir(parents=True)
+    (cache / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "ponytail", "description": "Ponytail plugin"}),
+        encoding="utf-8",
+    )
+    (cache / "skills" / "ponytail" / "SKILL.md").write_text(
+        "---\nname: ponytail\ndescription: From plugin\n---\n\n# Plugin\n",
+        encoding="utf-8",
+    )
+    (home / ".claude" / "plugins" / "installed_plugins.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "plugins": {
+                    "ponytail@ponytail": [
+                        {
+                            "scope": "user",
+                            "installPath": str(cache),
+                            "version": "4.9.0",
+                        }
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (home / ".claude").mkdir(parents=True, exist_ok=True)
+    (home / ".claude" / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"ponytail@ponytail": True}}),
+        encoding="utf-8",
+    )
+    _write_skill(home, "keep-me", "Personal wins")
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    assert {c["name"] for c in listed["commands"]} == {"ponytail"}
+    linked = home / ".claude" / "skills" / "ponytail"
+    assert linked.exists()
+    skills = list_claude_skills(None, personal_root=personal, home_dir=home)
+    names = {s["name"]: s for s in skills["skills"]}
+    assert "keep-me" in names
+    assert "ponytail" not in names
+    assert "Personal wins" in (names["keep-me"].get("description") or "")
 
 
 def test_read_personal_skill_file_and_list(tmp_path: Path) -> None:
