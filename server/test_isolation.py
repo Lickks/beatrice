@@ -421,6 +421,77 @@ def test_doctor_missing_identity_fails() -> None:
         assert res["ok"] is False
 
 
+def test_doctor_sandbox_shell_smoke_ok() -> None:
+    """sandbox_shell_exec passes when a probe command runs under the sandbox."""
+    import awb_server.isolation as iso
+
+    op = make_operator(
+        isolation_mode="os_user_sandbox",
+        personal_root=tempfile.gettempdir(),
+        home_dir=str(Path(tempfile.gettempdir()) / "home"),
+    )
+
+    class _Proc:
+        returncode = 0
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            return b"sandbox-ok\n", b""
+
+    orig = iso.spawn_as_operator
+    iso.spawn_as_operator = lambda *a, **k: _Proc()
+    try:
+        res = doctor_operator(op, make_settings())
+    finally:
+        iso.spawn_as_operator = orig
+    if is_posix():
+        smoke = next(c for c in res["checks"] if c["name"] == "sandbox_shell_exec")
+        assert smoke["ok"] is True, smoke
+
+
+def test_doctor_sandbox_shell_smoke_fails_on_exit() -> None:
+    """Non-zero probe exit (e.g. Permission denied) fails sandbox_shell_exec."""
+    import awb_server.isolation as iso
+
+    op = make_operator(
+        isolation_mode="os_user_sandbox",
+        personal_root=tempfile.gettempdir(),
+        home_dir=str(Path(tempfile.gettempdir()) / "home"),
+    )
+
+    class _Proc:
+        returncode = 1
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    orig = iso.spawn_as_operator
+    iso.spawn_as_operator = lambda *a, **k: _Proc()
+    try:
+        res = doctor_operator(op, make_settings())
+    finally:
+        iso.spawn_as_operator = orig
+    if is_posix():
+        smoke = next(c for c in res["checks"] if c["name"] == "sandbox_shell_exec")
+        assert smoke["ok"] is False, smoke
+
+
+def test_doctor_sandbox_shell_smoke_skipped_non_posix() -> None:
+    """Non-POSIX hosts skip the sandbox probe (no bwrap sandbox there)."""
+    import awb_server.isolation as iso
+
+    op = make_operator(isolation_mode="os_user_sandbox")
+    orig = iso.is_posix
+    iso.is_posix = lambda: False
+    try:
+        res = doctor_operator(op, make_settings())
+    finally:
+        iso.is_posix = orig
+    names = [c["name"] for c in res["checks"]]
+    assert "sandbox_shell_exec" not in names or all(
+        c["ok"] for c in res["checks"] if c["name"] == "sandbox_shell_exec"
+    )
+
+
 def test_build_bwrap_command_shape() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / "alice"
@@ -479,6 +550,33 @@ def test_build_bwrap_command_shape() -> None:
                 dest = Path(argv[i + 2])
                 if str(dest).startswith(("/bin/", "/usr/bin/")):
                     assert dest.exists(), f"overlay of missing path {dest}"
+        # Regression: every --ro-bind/--bind target whose parent dir does NOT
+        # exist on the host must be pre-declared with --dir. bwrap auto-creates
+        # a missing parent as 0700 root, which the dropped operator uid cannot
+        # traverse — every shell command dies with "exec: ... Permission
+        # denied" (AWB sandbox hit this when /opt/awb/real was added without
+        # --dir). Host paths (/usr, /etc/passwd, ...) are already mounted so
+        # their parents exist in the sandbox and need no declaration.
+        declared_dirs = {
+            argv[i + 1] for i, a in enumerate(argv) if a == "--dir" and i + 1 < len(argv)
+        }
+        for i, a in enumerate(argv):
+            if a not in ("--ro-bind", "--bind") or i + 2 >= len(argv):
+                continue
+            dest = argv[i + 2]
+            # In-sandbox Linux paths parse as strings; only judge host-exists
+            # for host-style absolute paths that Path() can stat natively.
+            if not dest.startswith("/"):
+                continue
+            parent = dest.rsplit("/", 1)[0]
+            if parent in ("", "/"):
+                continue
+            if Path(parent).exists():
+                continue
+            assert parent in declared_dirs, (
+                f"bind target {dest} parent {parent} lacks --dir declaration"
+            )
+        assert "/opt/awb/real" in declared_dirs, "sandbox real-interpreter dir must be --dir declared"
         # Must not expose the whole /data tree as a bind source.
         joined = " ".join(argv)
         assert "--bind /data /data" not in joined
@@ -542,6 +640,9 @@ def main() -> int:
     test_allocate_unix_uid_exhausted()
     test_doctor_reports_unix_uid_collision()
     test_doctor_missing_identity_fails()
+    test_doctor_sandbox_shell_smoke_ok()
+    test_doctor_sandbox_shell_smoke_fails_on_exit()
+    test_doctor_sandbox_shell_smoke_skipped_non_posix()
     test_build_bwrap_command_shape()
     test_harden_data_dir_modes()
     print("ISOLATION_OK")

@@ -167,6 +167,45 @@ for d in ccmgr ccmgr-logs tmp; do
   fi
 done
 
+# Sandbox fail-closed smoke: the operator sandbox must actually exec a shell
+# at the dropped uid before we serve traffic. Doctor only checks that
+# bwrap/setpriv exist; a broken bwrap argv (missing bind-parent --dir →
+# 0700 root, Permission denied) surfaces only on the first real turn as
+# "回复到一半停止 / 不理我". Fail fast at boot instead.
+sandbox_smoke() {
+  PYTHONPATH=/opt/awb/server python - <<'PY'
+import sys
+sys.path.insert(0, "/opt/awb/server")
+from awb_server.config import load_settings
+from awb_server.store import Store
+from awb_server.isolation import doctor_operator
+
+s = load_settings()
+store = Store(s.mysql_config(), s.operators_root)
+op = store.get_operator_by_name("alice") or store.get_operator_by_name("bob")
+if op is None:
+    print("[entrypoint] sandbox smoke: no seeded operator, skipping")
+    raise SystemExit(0)
+if (op.isolation_mode or "").strip().lower() != "os_user_sandbox":
+    print(f"[entrypoint] sandbox smoke: mode={op.isolation_mode}, skipping")
+    raise SystemExit(0)
+checks = doctor_operator(op, s, store=store).get("checks", [])
+for c in checks:
+    if c["name"] == "sandbox_shell_exec":
+        print(f"[entrypoint] sandbox smoke {op.name}: {'ok' if c['ok'] else 'FAIL'} - {c.get('detail')}")
+        raise SystemExit(0 if c["ok"] else 1)
+print("[entrypoint] sandbox smoke: doctor check missing (isolation off?)")
+raise SystemExit(0)
+PY
+}
+if [[ "${AWB_ISOLATION_MODE}" == "os_user_sandbox" ]]; then
+  echo "[entrypoint] running sandbox fail-closed smoke"
+  if ! sandbox_smoke; then
+    echo "[entrypoint] ERROR: operator sandbox cannot execute commands; refusing to start"
+    exit 1
+  fi
+fi
+
 if ! command -v "${AWB_CLAUDE_BIN}" >/dev/null 2>&1; then
   echo "[entrypoint] ERROR: claude binary not found: $AWB_CLAUDE_BIN"
   exit 1

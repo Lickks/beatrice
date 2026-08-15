@@ -216,6 +216,25 @@ def ensure_unix_user(
     return user, int(entry.pw_uid), int(entry.pw_gid)
 
 
+def remove_unix_user(user: str) -> bool:
+    """Remove a per-operator Linux user (``userdel``). Returns True when gone.
+
+    Non-POSIX hosts and missing passwd entries no-op (return False). The
+    operator's personal_root lives under ``data/operators`` (not /home), so
+    userdel never touches the workspace tree — the caller removes it itself.
+    """
+    if not is_posix():
+        return False
+    import pwd  # noqa: PLC0415
+
+    try:
+        pwd.getpwnam(user)
+    except KeyError:
+        return False
+    proc = subprocess.run(["userdel", user], capture_output=True, text=True)
+    return proc.returncode == 0
+
+
 def operator_identity(op: Operator, settings: Settings | None = None) -> OperatorIdentity | None:
     """Resolve the operator's Linux identity, or None when isolation is off."""
     mode = op.isolation_mode or "off"
@@ -430,6 +449,33 @@ def _chmod_exec(path: Path) -> None:
         pass
 
 
+def _declare_bind_parent_dirs(args: list[str], dests: list[str]) -> None:
+    """Pre-declare ``--dir`` for every bind target's parent path.
+
+    bwrap auto-creates a missing parent dir of a ``--ro-bind``/``--bind``
+    target as ``0700 root`` (drwx------). The child runs under setpriv with the
+    operator's uid, which cannot traverse a root-only directory — every shell
+    command then dies with ``exec: ... Permission denied`` before it can run
+    (regression hit on the AWB sandbox when /opt/awb/real was added for
+    credential overlays). An explicit ``--dir`` creates the same dir as
+    ``0755 root``, which the dropped uid can enter. Order matters: bwrap
+    applies flags in order, so declarations must precede the binds they cover;
+    callers pass dests before appending their ``--ro-bind``/``--bind``.
+
+    ``dests`` are in-sandbox Linux paths; parse them as strings so the host
+    platform's ``Path`` semantics (Windows drive/backslash) can't mangle them.
+    """
+    declared = {
+        args[i + 1] for i, flag in enumerate(args) if flag == "--dir" and i + 1 < len(args)
+    }
+    for dest in dests:
+        parent = dest.rsplit("/", 1)[0]
+        if parent in declared:
+            continue
+        args.extend(["--dir", parent])
+        declared.add(parent)
+
+
 def _apply_secret_tool_overlays(args: list[str]) -> None:
     """Hide platform credentials from Bash/env/python children inside the sandbox.
 
@@ -441,6 +487,7 @@ def _apply_secret_tool_overlays(args: list[str]) -> None:
     libexec = _LIBEXEC_DIR
     if not libexec.is_dir():
         return
+    _declare_bind_parent_dirs(args, ["/opt/awb/libexec", "/opt/awb/real/bash"])
     _ro_bind_if_exists(args, str(libexec), "/opt/awb/libexec")
 
     mapping = {
@@ -1167,6 +1214,11 @@ def doctor_operator(
             _check("sandbox_backend", False, f"{e.code}: {e.message}")
             _check("bwrap_present", bool(shutil.which("bwrap")), "required")
             _check("setpriv_present", bool(shutil.which("setpriv")), "required")
+        # 实际 spawn 一条命令验证降权 uid 在沙箱内能执行 shell —— 只检查 bwrap/
+        # setpriv 存在无法发现「bind 目标父目录漏建 → 所有命令 Permission denied」
+        # 这类回归（AWB 曾因漏建 /opt/awb/real 导致会话里 Bash 全挂、回复中断）。
+        smoke_ok, smoke_detail = _sandbox_shell_smoke(op, settings)
+        _check("sandbox_shell_exec", smoke_ok, smoke_detail)
     else:
         sb = _choose_sandbox_backend(settings, required=False)
         _check("sandbox_backend", True, f"backend={sb} (optional for mode={op.isolation_mode})")
@@ -1178,6 +1230,52 @@ def doctor_operator(
         "checks": checks,
         "identity": _identity_dict(ident),
     }
+
+
+def _sandbox_shell_smoke(op: Operator, settings: Settings) -> tuple[bool, str]:
+    """Spawn one real shell command inside the operator's bwrap sandbox.
+
+    Verifies the whole overlay chain actually works end to end at the dropped
+    operator uid: bwrap argv validity, ``--dir`` parent declarations, the
+    credential-clean wrapper at /bin/bash, and exec of the real interpreter
+    under /opt/awb/real. Doctor checks that bwrap/setpriv exist, but a broken
+    sandbox argv (missing bind parent dir → 0700 root, Permission denied)
+    would only surface on the first real turn — exactly the "回复到一半停止 /
+    不理我" symptom. Non-POSIX hosts skip (no sandbox there).
+    """
+    if not is_posix():
+        return True, "non-posix host (no sandbox)"
+    ident = resolve_identity_for(op, settings)
+    if ident is None:
+        return False, "missing unix identity"
+    root = Path(op.personal_root).resolve()
+    if not root.is_dir():
+        return False, f"personal_root missing: {root}"
+    env = build_child_env(
+        settings,
+        unix_user=ident.unix_user,
+        home_dir=ident.home_dir,
+    )
+    try:
+        proc = spawn_as_operator(
+            settings,
+            op,
+            ["/bin/bash", "-c", "echo sandbox-ok"],
+            cwd=root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+        )
+        out, _ = proc.communicate(timeout=15.0)
+    except Exception as e:  # noqa: BLE001
+        return False, f"spawn failed: {e}"
+    text = out.decode("utf-8", "replace") if isinstance(out, (bytes, bytearray)) else str(out)
+    if proc.returncode != 0:
+        return False, f"exit={proc.returncode} output={text.strip()[:200]!r}"
+    if "sandbox-ok" not in text:
+        return False, f"unexpected output: {text.strip()[:200]!r}"
+    return True, "sandbox shell exec ok"
 
 
 def _identity_dict(ident: OperatorIdentity | None) -> dict[str, Any] | None:
