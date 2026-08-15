@@ -4,7 +4,7 @@
 
 | 层 | 选型 |
 |---|---|
-| 桌面客户端 | **Beatrice**（本产品名）— 基于开源 [Cindy](https://github.com/makecindy/cindy) 整仓 fork（`beatrice/`），产品默认裁剪 |
+| 桌面客户端 | **Beatrice**（本产品名）— 基于开源 [Cindy](https://github.com/makecindy/cindy) **v0.1.44** 线整仓 fork（`beatrice/`），产品默认裁剪 |
 | 远程 | **应用协议**（HTTP/WS + Access Token），对齐历史 agentim，**不是 SSH 主路径** |
 | 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
 | 供给 | Admin Web `/admin/` + `awbctl`：账号 / Token / 连接包 / 隔离；元数据 **MySQL** |
@@ -17,6 +17,24 @@
 | **Beatrice** | 对用户展示的桌面客户端 / 产品品牌（`productName`、`BRAND_NAME`） |
 | **Cindy** | 上游开源项目与 monorepo 底座；包名仍多 `@cindy/*`，代码路径 `beatrice/` |
 | **AWB / Workbench** | Server + Admin + 协议 + 供给；Beatrice 的远程工作台形态 |
+
+### 底座版本（Cindy）
+
+桌面工程 `beatrice/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的 git submodule / fork，**不是**从零写的客户端。
+
+| 项 | 值 |
+|---|---|
+| 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
+| 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
+| fork 点（上游 `main`） | `764d0b942` · `v0.1.44-70-g764d0b942`（2026-08-12，Cindy `main` 比 tag 多 70 个提交） |
+| 当前子模块 | `7f6000c9c` · `v0.1.44-170-g7f6000c9c`（fork 点之上的 Beatrice / AWB 改动） |
+| 分支 | 子模块工作在 `awb/primary`；上游跟踪 `origin/main` |
+
+说明：
+
+- Cindy 另有一个更早的 `v1.0.0` tag（2026-07-25），**不是**本仓底座。当前线以 **v0.1.44** 为准。
+- 子模块 URL 仍指向 Cindy 上游仓；产品改动落在 `awb/primary`，不要默认当成能直接快进上游 `main`。
+- 核对命令：`git -C beatrice describe --tags --long`（应类似 `v0.1.44-*-g<sha>`）。
 
 ## 架构
 
