@@ -250,8 +250,98 @@ def test_install_plugin_package_and_list(tmp_path: Path) -> None:
     listed = list_claude_plugins(personal_root=personal, home_dir=home)
     names = {p["name"]: p for p in listed["plugins"]}
     assert "demo-plugin" in names
+    assert names["demo-plugin"]["enabled"] is True
+    assert listed["commands"] == []
+    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert settings["enabledPlugins"]["demo-plugin"] is True
     uninstall_claude_plugin(name="demo-plugin", personal_root=personal, home_dir=home)
     assert not dest.exists()
+
+
+def test_plugin_list_exports_commands_not_skills(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugin = home / ".claude" / "plugins" / "demo-plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / "skills" / "plugin-skill").mkdir(parents=True)
+    (plugin / "commands").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "demo-plugin", "description": "Demo CC plugin"}),
+        encoding="utf-8",
+    )
+    (plugin / "skills" / "plugin-skill" / "SKILL.md").write_text(
+        "---\nname: plugin-skill\ndescription: From plugin\n---\n\n# P\n",
+        encoding="utf-8",
+    )
+    (plugin / "commands" / "plugin-cmd.md").write_text(
+        "---\ndescription: Plugin command\n---\n\nDo it\n",
+        encoding="utf-8",
+    )
+    _write_skill(home, "personal-skill", "Stay on skill_list")
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    cmd_names = {c["name"]: c for c in listed["commands"]}
+    assert "plugin-skill" in cmd_names
+    assert "plugin-cmd" in cmd_names
+    assert cmd_names["plugin-skill"]["source"] == "plugin"
+    assert cmd_names["plugin-skill"]["plugin"] == "demo-plugin"
+    assert cmd_names["plugin-cmd"]["kind"] == "command"
+    assert "personal-skill" not in cmd_names
+
+    skills = list_claude_skills(None, personal_root=personal, home_dir=home)
+    skill_names = {s["name"] for s in skills["skills"]}
+    assert "personal-skill" in skill_names
+    assert "plugin-skill" not in skill_names
+    assert "plugin-cmd" not in skill_names
+
+
+def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    cache = home / ".claude" / "plugins" / "cache" / "ponytail" / "ponytail" / "4.9.0"
+    (cache / "skills" / "review").mkdir(parents=True)
+    (cache / ".claude-plugin").mkdir(parents=True)
+    (cache / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "ponytail", "description": "Ponytail plugin"}),
+        encoding="utf-8",
+    )
+    (cache / "skills" / "review" / "SKILL.md").write_text(
+        "---\nname: review\ndescription: Review from ponytail\n---\n\n# R\n",
+        encoding="utf-8",
+    )
+    (home / ".claude" / "plugins" / "installed_plugins.json").write_text(
+        json.dumps(
+            {
+                "plugins": {
+                    "ponytail@ponytail": {
+                        "version": "4.9.0",
+                        "installPath": str(cache),
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (home / ".claude").mkdir(parents=True, exist_ok=True)
+    (home / ".claude" / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"ponytail@ponytail": True}}),
+        encoding="utf-8",
+    )
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    names = {p["name"]: p for p in listed["plugins"]}
+    assert "ponytail" in names
+    assert names["ponytail"]["install"] == "ledger"
+    assert names["ponytail"]["enabled"] is True
+    assert {c["name"] for c in listed["commands"]} == {"review"}
+
+    (home / ".claude" / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}),
+        encoding="utf-8",
+    )
+    disabled = list_claude_plugins(personal_root=personal, home_dir=home)
+    assert disabled["plugins"][0]["enabled"] is False
+    assert disabled["commands"] == []
 
 
 def test_read_personal_skill_file_and_list(tmp_path: Path) -> None:

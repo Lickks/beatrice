@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import shutil
@@ -1064,59 +1065,344 @@ def uninstall_claude_skill(
     return {"name": skill_name, "removed": removed, "uninstalled": True}
 
 
+def _load_json_object(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _safe_plugin_child(root: Path, rel: str) -> Path | None:
+    text = (rel or "").replace("\\", "/").strip().lstrip("/")
+    if not text:
+        return None
+    parts = PurePosixPath(text).parts
+    if not parts or any(p in ("", "..") for p in parts):
+        return None
+    try:
+        root_r = root.resolve()
+        target = (root / text).resolve()
+        target.relative_to(root_r)
+    except (OSError, ValueError):
+        return None
+    return target
+
+
+def _find_plugin_manifest(root: Path) -> Path | None:
+    for candidate in (
+        root / ".claude-plugin" / "plugin.json",
+        root / "plugin.json",
+        root / ".claude-plugin" / "marketplace.json",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _plugin_manifest_fields(root: Path) -> tuple[Path | None, dict[str, Any]]:
+    manifest = _find_plugin_manifest(root)
+    if manifest is None:
+        return None, {}
+    data = _load_json_object(manifest) or {}
+    return manifest, data
+
+
+def _plugin_export_roots(plugin_root: Path, manifest: dict[str, Any]) -> list[tuple[str, Path]]:
+    """Return (kind, dir) pairs to scan: skill dirs and command dirs."""
+    roots: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+
+    def add(kind: str, rel: str) -> None:
+        child = _safe_plugin_child(plugin_root, rel)
+        if child is None:
+            return
+        key = f"{kind}:{child.as_posix()}"
+        if key in seen:
+            return
+        seen.add(key)
+        roots.append((kind, child))
+
+    # Defaults first; plugin.json skills/commands paths win on same export name.
+    for rel in ("skills", ".claude/skills"):
+        add("skills", rel)
+    for rel in ("commands", ".claude/commands"):
+        add("commands", rel)
+    skills_rel = manifest.get("skills")
+    commands_rel = manifest.get("commands")
+    if isinstance(skills_rel, str) and skills_rel.strip():
+        add("skills", skills_rel)
+    if isinstance(commands_rel, str) and commands_rel.strip():
+        add("commands", commands_rel)
+    return roots
+
+
+def _scan_plugin_exports(plugin_root: Path, plugin_name: str) -> list[dict[str, Any]]:
+    _manifest_path, manifest = _plugin_manifest_fields(plugin_root)
+    exported: list[dict[str, Any]] = []
+    for kind, directory in _plugin_export_roots(plugin_root, manifest):
+        if kind == "commands":
+            items = _scan_command_files(directory, "user")
+        else:
+            items = _scan_skill_dirs(directory, "user")
+        for item in items:
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            exported.append(
+                {
+                    "name": name,
+                    "description": item.get("description"),
+                    "source": "plugin",
+                    "scope": "user",
+                    "path": item.get("path"),
+                    "kind": item.get("kind") or ("command" if kind == "commands" else "skill"),
+                    "plugin": plugin_name,
+                    "runtime_command_name": name,
+                }
+            )
+    # Later dirs win on same export name inside one plugin (skill over command).
+    merged: dict[str, dict[str, Any]] = {}
+    for item in exported:
+        merged[str(item["name"])] = item
+    return sorted(merged.values(), key=lambda x: str(x["name"]).lower())
+
+
+def _parse_plugin_id(raw: str) -> tuple[str, str | None]:
+    text = (raw or "").strip()
+    if not text:
+        return "", None
+    if "@" in text:
+        name, _, marketplace = text.partition("@")
+        name = name.strip()
+        marketplace = marketplace.strip() or None
+        return name, marketplace
+    return text, None
+
+
+def _plugin_enabled(
+    settings: dict[str, Any] | None,
+    *,
+    plugin_name: str,
+    plugin_id: str | None = None,
+    marketplace: str | None = None,
+) -> bool:
+    if not settings:
+        return True
+    enabled = settings.get("enabledPlugins")
+    if not isinstance(enabled, dict) or not enabled:
+        return True
+    keys: list[str] = []
+    if plugin_id:
+        keys.append(plugin_id)
+    keys.append(plugin_name)
+    if marketplace:
+        keys.append(f"{plugin_name}@{marketplace}")
+    elif plugin_name:
+        keys.append(f"{plugin_name}@{plugin_name}")
+    found: bool | None = None
+    for key in keys:
+        if key in enabled:
+            found = bool(enabled[key])
+            break
+    return True if found is None else found
+
+
+def _iter_installed_ledger(plugins_root: Path) -> list[dict[str, Any]]:
+    data = _load_json_object(plugins_root / "installed_plugins.json")
+    if not data:
+        return []
+    raw = data.get("plugins")
+    if raw is None:
+        raw = data.get("installedPlugins")
+    entries: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(raw, dict):
+        for key, meta in raw.items():
+            if isinstance(meta, dict):
+                entries.append((str(key), meta))
+            elif meta:
+                entries.append((str(key), {}))
+    elif isinstance(raw, list):
+        for meta in raw:
+            if not isinstance(meta, dict):
+                continue
+            key = str(meta.get("id") or meta.get("plugin") or meta.get("name") or "").strip()
+            if key:
+                entries.append((key, meta))
+    out: list[dict[str, Any]] = []
+    for key, meta in entries:
+        name, marketplace = _parse_plugin_id(key)
+        if not name:
+            name = str(meta.get("name") or "").strip()
+        if not name:
+            continue
+        version = str(meta.get("version") or meta.get("installedVersion") or "").strip() or None
+        marketplace = marketplace or (
+            str(meta.get("marketplace") or meta.get("marketplaceName") or "").strip() or None
+        )
+        install = (
+            meta.get("installPath")
+            or meta.get("install_path")
+            or meta.get("path")
+            or meta.get("root")
+        )
+        install_path: Path | None = None
+        if isinstance(install, str) and install.strip():
+            candidate = Path(install.strip())
+            if candidate.is_dir():
+                install_path = candidate
+        if install_path is None and marketplace and version:
+            cached = plugins_root / "cache" / marketplace / name / version
+            if cached.is_dir():
+                install_path = cached
+        if install_path is None and marketplace:
+            cache_parent = plugins_root / "cache" / marketplace / name
+            if cache_parent.is_dir():
+                try:
+                    versions = sorted(
+                        (p for p in cache_parent.iterdir() if p.is_dir()),
+                        key=lambda p: p.name,
+                    )
+                except OSError:
+                    versions = []
+                if versions:
+                    install_path = versions[-1]
+                    if version is None:
+                        version = install_path.name
+        out.append(
+            {
+                "name": name,
+                "plugin_id": key if "@" in key else (f"{name}@{marketplace}" if marketplace else name),
+                "marketplace": marketplace,
+                "version": version,
+                "path": install_path,
+                "install": "ledger",
+            }
+        )
+    return out
+
+
+def _mark_plugin_enabled(
+    home: Path,
+    plugin_name: str,
+    *,
+    marketplace: str | None = None,
+) -> None:
+    settings_path = home / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    data = _load_json_object(settings_path) or {}
+    enabled = data.get("enabledPlugins")
+    if not isinstance(enabled, dict):
+        enabled = {}
+    key = f"{plugin_name}@{marketplace}" if marketplace else plugin_name
+    enabled[key] = True
+    if plugin_name not in enabled:
+        enabled[plugin_name] = True
+    data["enabledPlugins"] = enabled
+    settings_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
 def list_claude_plugins(
     *,
     personal_root: Path | None = None,
     home_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """List Claude-native plugins under operator ``$HOME/.claude/plugins``."""
+    """List Claude-native plugins and the slash commands they export.
+
+    ``plugins`` is the management catalog (directory import + official ledger).
+    ``commands`` is the ``/`` palette catalog: enabled plugins' skills/commands.
+    This is intentionally separate from ``list_claude_skills``.
+    """
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
-        return {"plugins": []}
+        return {"plugins": [], "commands": [], "default_scope": "user"}
     root = home / ".claude" / "plugins"
-    if not root.is_dir():
-        return {"plugins": []}
-    items: list[dict[str, Any]] = []
-    try:
-        names = sorted(os.listdir(root), key=lambda n: n.lower())
-    except OSError:
-        return {"plugins": []}
-    for name in names:
-        if name.startswith(".") or name in _PLUGIN_SKIP_DIRS:
-            continue
-        sub = root / name
-        if not sub.is_dir():
-            continue
-        manifest = None
-        for candidate in (
-            sub / ".claude-plugin" / "plugin.json",
-            sub / "plugin.json",
-            sub / ".claude-plugin" / "marketplace.json",
-        ):
-            if candidate.is_file():
-                manifest = candidate
-                break
-        description = None
-        if manifest is not None:
-            try:
-                import json
+    settings = _load_json_object(home / ".claude" / "settings.json")
+    by_name: dict[str, dict[str, Any]] = {}
 
-                data = json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
-                if isinstance(data, dict):
-                    description = str(data.get("description") or data.get("name") or "")[:300] or None
-            except (OSError, ValueError):
-                description = None
-        items.append(
-            {
+    if root.is_dir():
+        try:
+            names = sorted(os.listdir(root), key=lambda n: n.lower())
+        except OSError:
+            names = []
+        for name in names:
+            if name.startswith(".") or name in _PLUGIN_SKIP_DIRS:
+                continue
+            sub = root / name
+            if not sub.is_dir():
+                continue
+            manifest, fields = _plugin_manifest_fields(sub)
+            description = str(fields.get("description") or fields.get("name") or "").strip()[:300] or None
+            by_name[name] = {
                 "name": name,
                 "description": description,
                 "scope": "user",
                 "kind": "plugin",
                 "path": str(sub.as_posix()),
                 "manifest": str(manifest.as_posix()) if manifest else None,
+                "install": "directory",
+                "plugin_id": name,
+                "marketplace": None,
+                "version": str(fields.get("version") or "").strip() or None,
+                "enabled": _plugin_enabled(settings, plugin_name=name),
             }
+
+    for entry in _iter_installed_ledger(root):
+        name = str(entry["name"])
+        path: Path | None = entry.get("path")
+        manifest = None
+        fields: dict[str, Any] = {}
+        if path is not None:
+            manifest, fields = _plugin_manifest_fields(path)
+        current = by_name.get(name)
+        description = (
+            str(fields.get("description") or fields.get("name") or "").strip()[:300]
+            or (current.get("description") if current else None)
         )
-    return {"plugins": items, "default_scope": "user"}
+        plugin_id = str(entry.get("plugin_id") or name)
+        marketplace = entry.get("marketplace")
+        enabled = _plugin_enabled(
+            settings,
+            plugin_name=name,
+            plugin_id=plugin_id,
+            marketplace=str(marketplace) if marketplace else None,
+        )
+        item = {
+            "name": name,
+            "description": description,
+            "scope": "user",
+            "kind": "plugin",
+            "path": str(path.as_posix()) if path is not None else (current.get("path") if current else None),
+            "manifest": str(manifest.as_posix()) if manifest else (current.get("manifest") if current else None),
+            "install": "ledger",
+            "plugin_id": plugin_id,
+            "marketplace": marketplace,
+            "version": entry.get("version") or (current.get("version") if current else None),
+            "enabled": enabled,
+        }
+        by_name[name] = item
+
+    plugins = sorted(by_name.values(), key=lambda x: str(x["name"]).lower())
+    commands: list[dict[str, Any]] = []
+    seen_cmd: dict[str, dict[str, Any]] = {}
+    for plugin in plugins:
+        if not plugin.get("enabled"):
+            continue
+        raw_path = plugin.get("path")
+        if not raw_path:
+            continue
+        plugin_root = Path(str(raw_path))
+        if not plugin_root.is_dir():
+            continue
+        for item in _scan_plugin_exports(plugin_root, str(plugin["name"])):
+            seen_cmd[str(item["name"])] = item
+    commands = sorted(seen_cmd.values(), key=lambda x: str(x["name"]).lower())
+    return {"plugins": plugins, "commands": commands, "default_scope": "user"}
 
 
 def install_claude_plugin_package(
@@ -1159,6 +1445,16 @@ def install_claude_plugin_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
+    try:
+        _mark_plugin_enabled(home, plugin_name)
+        chown_path_to_operator(
+            home / ".claude" / "settings.json",
+            uid=owner_uid,
+            gid=owner_gid,
+            mode=0o644,
+        )
+    except OSError:
+        pass
     return {
         "name": plugin_name,
         "description": parsed["description"],

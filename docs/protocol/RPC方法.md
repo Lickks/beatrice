@@ -38,9 +38,8 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `skill_read` | `path`, `strip_frontmatter?` | 读个人 HOME 下 skill/command 文件 |
 | `skill_list_files` | `path` | 列个人 skill 目录一层 |
 | `skill_write` | `path`, `content` | 覆盖已存在的个人 skill 文件 |
-| `plugin_list` | — | 扫个人 `$HOME/.claude/plugins`（跳过 cache/marketplaces） |
+| `plugin_list` | — | **独立于 `skill_list`**。`plugins[]`：个人 `$HOME/.claude/plugins` 目录导入 + `installed_plugins.json` 账本。`commands[]`：已启用插件包内 `skills/`、`commands/` 导出，供 `/` 面板「插件」组。禁用或不在账本/目录里的不进 `commands` |
 | `plugin_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/plugins/<name>/`（需 plugin.json） |
-| `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
 | `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
 | `session_list` | — | `{ sessions: [...] }` |
 | `session_create` | `workspace`, `title?`, `engine?` | session |
