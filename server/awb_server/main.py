@@ -557,6 +557,9 @@ document.getElementById('btn').onclick = async () => {{
         try:
             await ccmgr.bridge_websocket(websocket, ctx.operator)
         except CcMgrError as e:
+            import logging
+
+            logging.getLogger("awb.ccmgr").error("cc-mgr bridge failed: %s", e)
             try:
                 await websocket.send_json({"error": e.args[0] if e.args else str(e), "code": e.code})
                 await websocket.close(code=4410)

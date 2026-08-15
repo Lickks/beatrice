@@ -433,6 +433,13 @@ def test_build_bwrap_command_shape() -> None:
         # Secrets must never enter the cmdline: no --setenv / --clearenv (env
         # is inherited from the wrapper so /proc/<pid>/cmdline stays clean).
         assert "--setenv" not in argv and "--clearenv" not in argv
+        # Overlay dests must already exist on the host. Binding a missing
+        # /usr/bin/python under a read-only /usr makes bwrap fail closed.
+        for i, a in enumerate(argv):
+            if a == "--ro-bind" and i + 2 < len(argv):
+                dest = Path(argv[i + 2])
+                if str(dest).startswith(("/bin/", "/usr/bin/")):
+                    assert dest.exists(), f"overlay of missing path {dest}"
         # Must not expose the whole /data tree as a bind source.
         joined = " ".join(argv)
         assert "--bind /data /data" not in joined

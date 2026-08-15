@@ -351,8 +351,10 @@ class CcMgrHost:
         knowledge), so `RpcClient` on the desktop talks to the daemon exactly as
         it does over the SSH `nc -U` bridge.
         """
-        sock = self.ensure_daemon(operator)
+        # Accept first so spawn failures become a WS close, not HTTP 500
+        # "ASGI callable returned without completing handshake".
         await websocket.accept()
+        sock = self.ensure_daemon(operator)
 
         # asyncio unix-socket reader/writer.
         reader, writer = await asyncio.open_unix_connection(str(sock))

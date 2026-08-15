@@ -350,7 +350,6 @@ def _apply_secret_tool_overlays(args: list[str]) -> None:
         "sh": _host_bin("sh") or _host_bin("dash") or _host_bin("bash"),
         "env": _host_bin("env"),
         "printenv": _host_bin("printenv"),
-        "python3": _host_bin("python3") or _host_bin("python"),
     }
     for name, host in mapping.items():
         if host is None:
@@ -364,21 +363,25 @@ def _apply_secret_tool_overlays(args: list[str]) -> None:
         if script.is_file():
             _chmod_exec(script)
 
+    def _overlay_existing(src: Path, dests: tuple[str, ...]) -> None:
+        # Overlay only paths that already exist. Binding a new name under a
+        # read-only /usr (e.g. missing /usr/bin/python) makes bwrap fail with
+        # "Can't create file ... Read-only file system" and the daemon never starts.
+        for dest in dests:
+            if Path(dest).exists():
+                args.extend(["--ro-bind", str(src), dest])
+
     if clean_shell.is_file() and mapping["bash"] is not None:
-        for dest in ("/bin/bash", "/usr/bin/bash"):
-            args.extend(["--ro-bind", str(clean_shell), dest])
+        _overlay_existing(clean_shell, ("/bin/bash", "/usr/bin/bash"))
     if clean_shell.is_file() and mapping["sh"] is not None:
-        for dest in ("/bin/sh", "/usr/bin/sh"):
-            args.extend(["--ro-bind", str(clean_shell), dest])
+        _overlay_existing(clean_shell, ("/bin/sh", "/usr/bin/sh"))
     if clean_env.is_file() and mapping["env"] is not None:
-        for dest in ("/usr/bin/env", "/bin/env"):
-            args.extend(["--ro-bind", str(clean_env), dest])
+        _overlay_existing(clean_env, ("/usr/bin/env", "/bin/env"))
     if clean_exec.is_file() and mapping["printenv"] is not None:
-        for dest in ("/usr/bin/printenv", "/bin/printenv"):
-            args.extend(["--ro-bind", str(clean_exec), dest])
-    if clean_exec.is_file() and mapping["python3"] is not None:
-        for dest in ("/usr/bin/python3", "/bin/python3", "/usr/bin/python", "/bin/python"):
-            args.extend(["--ro-bind", str(clean_exec), dest])
+        _overlay_existing(clean_exec, ("/usr/bin/printenv", "/bin/printenv"))
+    # Do not overlay python: relocating the interpreter breaks RPATH
+    # (libpython) and the cc-mgr daemon never starts. Bash/env/printenv
+    # cover the common dump path; EventBus still redacts leaked values.
 
 
 def _set_undumpable() -> None:
@@ -393,13 +396,16 @@ def _set_undumpable() -> None:
 
 
 def wrap_undumpable(cmd: list[str]) -> list[str]:
-    """Prefix cmd with the undumpable helper when libexec is present."""
+    """Prefix cmd with the undumpable helper using the *host* python path.
+
+    Must not relocate python3 (RPATH/libpython breaks). Invoke the real
+    interpreter in-place and the helper bound at /opt/awb/libexec.
+    """
     helper = _LIBEXEC_DIR / "awb-undumpable.py"
-    if not helper.is_file() or not cmd:
+    py = _host_bin("python3") or _host_bin("python")
+    if not helper.is_file() or py is None or not cmd:
         return list(cmd)
-    if _host_bin("python3") is None and _host_bin("python") is None:
-        return list(cmd)
-    return ["/opt/awb/real/python3", "/opt/awb/libexec/awb-undumpable.py", *cmd]
+    return [str(py), "/opt/awb/libexec/awb-undumpable.py", *cmd]
 
 
 def build_bwrap_command(
