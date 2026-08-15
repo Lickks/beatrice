@@ -24,19 +24,17 @@ export default function OperatorsPage() {
 
   useEffect(() => {
     if (!token) return;
-    (async () => {
+    void load().catch((e) => setErr(e.message));
+    void (async () => {
       try {
-        const info = await rpc<{ public_base_url: string }>(token, "admin_public_base_url");
+        const info = await rpc<{ public_base_url?: string; isolation_default_mode?: string }>(
+          token,
+          "admin_public_base_url"
+        );
         setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
-        try {
-          const plat = await rpc<any>(token, "admin_platform_settings_get");
-          if (plat?.isolation?.default_mode) setIsolationMode(plat.isolation.default_mode);
-        } catch {
-          /* keep default */
-        }
-        await load();
-      } catch (e: any) {
-        setErr(e.message);
+        if (info.isolation_default_mode) setIsolationMode(info.isolation_default_mode);
+      } catch {
+        /* 表单默认值失败不影响列表 */
       }
     })();
   }, [token]);

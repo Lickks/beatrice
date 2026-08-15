@@ -544,7 +544,10 @@ class AdminService:
     def public_base_url_info(self) -> dict[str, Any]:
         from . import platform_settings as platset
 
-        return {"public_base_url": platset.public_base_url() or self.public_base_url or "http://127.0.0.1:8788"}
+        return {
+            "public_base_url": platset.public_base_url() or self.public_base_url or "http://127.0.0.1:8788",
+            "isolation_default_mode": platset.isolation_default_mode(),
+        }
 
     def create_workspace(self, operator_name: str, name: str) -> dict[str, Any]:
         op = self.store.get_operator_by_name(operator_name)
