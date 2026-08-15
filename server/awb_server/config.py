@@ -71,6 +71,11 @@ class Settings:
     isolation_gateway_proxy: bool = True
     isolation_gateway_proxy_host: str = "127.0.0.1"
     isolation_gateway_proxy_port: int = 0  # 0 = ephemeral
+    # Personal workspace disk quota (per-operator sandbox). Bootstrap only:
+    # the MySQL platform_settings keys workspace.quota_enabled / workspace.quota_bytes
+    # take precedence when configured (admin UI). Default disabled = unlimited.
+    workspace_quota_enabled: bool = False
+    workspace_quota_bytes: int | None = None
 
     @property
     def operators_root(self) -> Path:
@@ -298,6 +303,21 @@ def load_settings(
     if raw_port is not None:
         try:
             s.isolation_gateway_proxy_port = int(raw_port)
+        except (TypeError, ValueError):
+            pass
+
+    # Personal workspace quota bootstrap (MySQL platform settings override this).
+    s.workspace_quota_enabled = parse_bool_opt(
+        os.environ.get("AWB_WORKSPACE_QUOTA_ENABLED") or cfg.get("workspace_quota_enabled"),
+        name="AWB_WORKSPACE_QUOTA_ENABLED/workspace_quota_enabled",
+        default=s.workspace_quota_enabled,
+    )
+    quota_bytes_raw = os.environ.get("AWB_WORKSPACE_QUOTA_BYTES") or cfg.get(
+        "workspace_quota_bytes"
+    )
+    if quota_bytes_raw is not None:
+        try:
+            s.workspace_quota_bytes = int(quota_bytes_raw)
         except (TypeError, ValueError):
             pass
 

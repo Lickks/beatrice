@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import fs as fsmod
+from . import quota as quota_mod
 from .auth import AuthContext, auth_dependency, authenticate, extract_bearer
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings, load_settings
@@ -267,6 +268,12 @@ def create_app(settings: Settings) -> FastAPI:
                         "fs_too_large",
                         413,
                     )
+                # L1: 工作区配额（个人沙箱总用量），累计超限直接断流。
+                if ctx.operator is not None:
+                    try:
+                        quota_mod.ensure_can_write(ctx.operator, settings, delta=total)
+                    except quota_mod.QuotaError as e:
+                        raise RpcError(e.message, e.code, 413) from e
                 chunks.append(piece)
             data = b"".join(chunks)
             # Import/upload runs as server root; chown so operator Claude can write cwd.
@@ -280,6 +287,8 @@ def create_app(settings: Settings) -> FastAPI:
                 owner_gid=gid,
                 personal_root=ctx.operator.personal_root if ctx.operator else None,
             )
+            if ctx.operator is not None:
+                quota_mod.invalidate(ctx.operator.personal_root)
             # Also ensure workspace root itself is operator-owned (create_workspace
             # may have left it root:root before this fix).
             try:

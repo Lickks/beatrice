@@ -38,6 +38,12 @@ type PlatformSnapshot = {
   rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
   isolation?: { default_mode?: string; modes?: string[] };
   upload?: { max_bytes?: number };
+  workspace?: {
+    quota_enabled?: boolean;
+    quota_bytes?: number;
+    quota_min_bytes?: number;
+    quota_max_bytes?: number;
+  };
   model_overrides?: Record<string, ModelOverrideEntry>;
   sources?: Record<string, string>;
   engine?: {
@@ -107,6 +113,8 @@ export default function SettingsPage() {
   const [rlMax, setRlMax] = useState("120");
   const [rlWin, setRlWin] = useState("60");
   const [uploadMaxMb, setUploadMaxMb] = useState("500");
+  const [wsQuotaOn, setWsQuotaOn] = useState(false);
+  const [wsQuotaMb, setWsQuotaMb] = useState("5120");
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
@@ -135,6 +143,10 @@ export default function SettingsPage() {
     setRlWin(String(r.rate_limit?.window_sec ?? 60));
     const uploadBytes = r.upload?.max_bytes ?? 500 * 1024 * 1024;
     setUploadMaxMb(String(Math.round(uploadBytes / (1024 * 1024))));
+    const ws = r.workspace || {};
+    setWsQuotaOn(ws.quota_enabled === true);
+    const wsBytes = ws.quota_bytes ?? 5 * 1024 * 1024 * 1024;
+    setWsQuotaMb(String(Math.round(wsBytes / (1024 * 1024))));
   };
 
   const load = async (refreshSubscription = false) => {
@@ -243,6 +255,8 @@ export default function SettingsPage() {
         rate_limit_max: Number(rlMax),
         rate_limit_window_sec: Number(rlWin),
         upload_max_bytes: Math.round(Number(uploadMaxMb) * 1024 * 1024),
+        workspace_quota_enabled: wsQuotaOn,
+        workspace_quota_bytes: Math.round(Number(wsQuotaMb) * 1024 * 1024),
       },
       true
     );
@@ -826,6 +840,30 @@ export default function SettingsPage() {
             </label>
             <span style={{ opacity: ".75", fontSize: ".9em" }}>
               作用于项目导入 / 文件浏览器上传 / 附件上传；修改后保存平台设置生效
+            </span>
+          </div>
+          <div className="row" style={{ marginTop: ".85rem" }}>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
+              <input
+                type="checkbox"
+                checked={wsQuotaOn}
+                onChange={(e) => setWsQuotaOn(e.target.checked)}
+              />
+              启用个人工作区磁盘配额
+            </label>
+            <label>
+              每账号默认配额（MB）
+              <input
+                type="number"
+                min={0}
+                max={1048576}
+                value={wsQuotaMb}
+                onChange={(e) => setWsQuotaMb(e.target.value)}
+                style={{ width: "7rem" }}
+              />
+            </label>
+            <span style={{ opacity: ".75", fontSize: ".9em" }}>
+              0 = 不限。超限后上传/写盘被拒、新会话无法启动，终端降为只读；每个账号可在「账号详情 → 工作区」单独覆盖
             </span>
           </div>
         </form>

@@ -61,9 +61,9 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 |---|---|---|
 | `admin_stats` | — | 概览计数（含 `claims_open` 等） |
 | `admin_operator_list` | — | operators + 计数 |
-| `admin_operator_create` | `name`, `display_name?`, `create_default_workspace?`, `issue_connection_pack?`, isolation 相关… | 建号 + 默认同发连接包 + Linux 可 auto provision |
+| `admin_operator_create` | `name`, `display_name?`, `create_default_workspace?`, `issue_connection_pack?`, isolation 相关…, `workspace_quota_bytes?` | 建号 + 默认同发连接包 + Linux 可 auto provision；配额覆盖（0=不限） |
 | `admin_operator_get` | `name` \| `id` | 详情（tokens/workspaces/sessions/claims…） |
-| `admin_operator_update` | `name`, `display_name` | 显示名 |
+| `admin_operator_update` | `name`, `display_name?`, `workspace_quota_bytes?` | 显示名 / 工作区配额覆盖（`null`=跟随全局，`0`=不限，>0=自定义 MB 数） |
 | `admin_operator_set_active` | `name`, `active` | 启用/停用（停用 → token 401） |
 | `admin_operator_provision` | `name`… | 补 OS 用户/目录树 |
 | `admin_operator_doctor` | `name`… | 隔离健康检查 |
@@ -116,3 +116,19 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `POST /admin/reap` | 强制回收 |
 | `GET /claim/{code}` | 公开领取页（可选） |
 | `POST /claim/{code}/redeem` | 一次性 redeem → `{ client_profile }` |
+
+## 个人工作区磁盘配额（workspace quota）
+
+沙箱 = `<data>/operators/<name>/`（`home` + `workspaces` + `state`）。配额统计整棵 personal_root，`os.walk` 累加（不跟符号链接），模块内缓存 60s；server 侧写盘/删除后立即失效。
+
+**配置**（默认**关闭**=不限，避免存量账号被卡）：
+- 全局：`platform_settings` 的 `workspace.quota_enabled` + `workspace.quota_bytes`（管理端「设置 → 平台」）；env/TOML 引导 `AWB_WORKSPACE_QUOTA_ENABLED` / `AWB_WORKSPACE_QUOTA_BYTES`。
+- 每账号覆盖：`operators.workspace_quota_bytes`（`admin_operator_update` 写）——`NULL` 跟随全局，`0` 不限，`>0` 自定义字节。
+- `admin_platform_settings_get` snapshot 的 `workspace` 段含 `quota_enabled` / `quota_bytes` / `quota_min_bytes` / `quota_max_bytes`。
+
+**三层拦截**：
+1. **L1 写前检查**：`fs_write` / `fs_write_bytes` / `fs_extract_archive` / `skill_*_package` / `worktree_create` 及 `POST /fs/upload` 流式累计，超限拒绝，错误码 `workspace_quota_exceeded`（HTTP 403 / 上传 413）。`fs_delete` / 写成功后刷新用量缓存。
+2. **L2 会话闸门**：`spawn_as_operator` 在配额超限时**拒绝启动 agent/cc-mgr 进程**（新 turn 起不来），错误码 `workspace_quota_exceeded`。
+3. **L3 只读冻结（Linux bwrap）**：交互 `/term` 超限时 `personal_root`（home/workspaces）以 `--ro-bind` 挂载，沙箱内写文件直接 EROFS；仍可读、可清理。Windows dev 无 bwrap，靠 L1/L2。
+
+`admin_operator_get` 返回 `workspace_quota_bytes`（原始覆盖）、`workspace_quota_enabled` / `workspace_quota_limit`（实际生效）、`workspace_usage_bytes` / `workspace_quota_used_percent`（当前用量）。

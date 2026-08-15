@@ -11,6 +11,18 @@ function tokenStatus(t: any): { text: string; cls: string } {
   return { text: "有效", cls: "ok" };
 }
 
+function fmtBytes(n?: number | null): string {
+  if (!n || n <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
+}
+
 type DetailTab = "pack" | "usage" | "ws" | "sess" | "iso";
 
 const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
@@ -34,12 +46,23 @@ export default function OperatorDetailPage() {
   const [isoUser, setIsoUser] = useState("");
   const [isoUid, setIsoUid] = useState("");
   const [isoBusy, setIsoBusy] = useState(false);
+  const [wsQuotaMode, setWsQuotaMode] = useState<"global" | "custom" | "unlimited">("global");
+  const [wsQuotaMb, setWsQuotaMb] = useState("");
 
   const load = async () => {
     if (!token || !name) return;
     const r = await rpc(token, "admin_operator_get", { name });
     setOp(r);
     setDisplayName(r.display_name || "");
+    const q = r.workspace_quota_bytes;
+    if (q === 0) {
+      setWsQuotaMode("unlimited");
+    } else if (q && q > 0) {
+      setWsQuotaMode("custom");
+      setWsQuotaMb(String(Math.round(q / (1024 * 1024))));
+    } else {
+      setWsQuotaMode("global");
+    }
   };
 
   useEffect(() => {
@@ -129,6 +152,30 @@ export default function OperatorDetailPage() {
       await load();
     } catch (ex: any) {
       setErr(ex.message);
+    }
+  };
+
+  const saveQuota = async () => {
+    if (!token) return;
+    setErr("");
+    let val: number | null;
+    if (wsQuotaMode === "unlimited") {
+      val = 0;
+    } else if (wsQuotaMode === "custom") {
+      const mb = Number(wsQuotaMb);
+      if (!Number.isFinite(mb) || mb <= 0) {
+        setErr("自定义配额必须是大于 0 的 MB 数");
+        return;
+      }
+      val = Math.round(mb * 1024 * 1024);
+    } else {
+      val = null; // 跟随全局默认
+    }
+    try {
+      await rpc(token, "admin_operator_update", { name, workspace_quota_bytes: val });
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message || String(ex));
     }
   };
 
@@ -416,6 +463,68 @@ export default function OperatorDetailPage() {
             </label>
             <button type="submit">代建</button>
           </form>
+          <div className="panel" style={{ marginBottom: "1rem" }}>
+            <h3>磁盘配额</h3>
+            <p className="muted">
+              当前用量 <b>{fmtBytes(op.workspace_usage_bytes)}</b>
+              {op.workspace_quota_limit
+                ? ` / ${fmtBytes(op.workspace_quota_limit)}（${op.workspace_quota_used_percent ?? 0}%）`
+                : "（未限配额）"}
+            </p>
+            {op.workspace_quota_limit ? (
+              <div
+                style={{
+                  height: 8,
+                  background: "rgba(128,128,128,.18)",
+                  borderRadius: 4,
+                  overflow: "hidden",
+                  margin: ".5rem 0 .85rem",
+                  maxWidth: 480,
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.min(100, op.workspace_quota_used_percent || 0)}%`,
+                    height: "100%",
+                    background:
+                      (op.workspace_quota_used_percent || 0) >= 90 ? "var(--danger)" : "var(--ok)",
+                    transition: "width .3s",
+                  }}
+                />
+              </div>
+            ) : null}
+            <div className="row">
+              <label>
+                账号配额
+                <select
+                  value={wsQuotaMode}
+                  onChange={(e) => setWsQuotaMode(e.target.value as "global" | "custom" | "unlimited")}
+                >
+                  <option value="global">跟随全局默认</option>
+                  <option value="custom">自定义</option>
+                  <option value="unlimited">不限</option>
+                </select>
+              </label>
+              {wsQuotaMode === "custom" && (
+                <label>
+                  配额大小（MB）
+                  <input
+                    type="number"
+                    min={1}
+                    value={wsQuotaMb}
+                    onChange={(e) => setWsQuotaMb(e.target.value)}
+                    style={{ width: "7rem" }}
+                  />
+                </label>
+              )}
+              <button type="button" onClick={saveQuota}>
+                保存配额
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: ".55rem" }}>
+              超限后：上传/写盘被拒、新会话无法启动；Linux 沙箱下终端降为只读以便清理。清出空间或调高配额后自动恢复。
+            </p>
+          </div>
           <div className="table-wrap">
             <table>
               <thead>

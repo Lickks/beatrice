@@ -135,6 +135,12 @@ class Operator:
     credential_mode: str = "inherit"  # inherit | operator_file | operator_env
     lifecycle: str = "active"  # provisioning | active | suspended | isolation_degraded | archived
     created_unix: bool = False
+    # 个人工作区配额覆盖（字节）：None=跟随全局, 0=不限, >0=自定义。
+    workspace_quota_bytes: int | None = None
+
+
+# 更新操作符：表示「未提供该字段」，区别于显式 None（清空为跟随全局）。
+UNCHANGED: Any = object()
 
 
 @dataclass
@@ -218,6 +224,7 @@ class Store:
                 credential_mode VARCHAR(32) NOT NULL DEFAULT 'inherit',
                 lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
                 created_unix TINYINT(1) NOT NULL DEFAULT 0,
+                workspace_quota_bytes BIGINT NULL,
                 updated_at VARCHAR(32) NULL,
                 UNIQUE KEY uq_operators_name (name)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -338,7 +345,23 @@ class Store:
                     cur.execute(stmt)
         self._migrate_turns_usage_columns()
         self._migrate_operator_isolation_columns()
+        self._migrate_workspace_quota_column()
         self._migrate_token_profile_json()
+
+    def _migrate_workspace_quota_column(self) -> None:
+        """Add per-operator workspace quota override on DBs created before quotas."""
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
+                    "AND COLUMN_NAME = 'workspace_quota_bytes'",
+                    (self.mysql.database,),
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        "ALTER TABLE operators ADD COLUMN workspace_quota_bytes BIGINT NULL"
+                    )
 
     def _migrate_token_profile_json(self) -> None:
         """Persist client_profile on tokens so connection packs can be re-viewed."""
@@ -504,6 +527,7 @@ class Store:
         credential_mode: str = "inherit",
         lifecycle: str = "active",
         created_unix: bool = False,
+        workspace_quota_bytes: int | None = None,
     ) -> Operator:
         name = name.strip()
         if not name or "/" in name or "\\" in name or ".." in name:
@@ -524,8 +548,8 @@ class Store:
                     cur.execute(
                         "INSERT INTO operators(id, name, display_name, personal_root, created_at, "
                         "active, isolation_mode, unix_user, unix_uid, unix_gid, home_dir, "
-                        "credential_mode, lifecycle, created_unix) "
-                        "VALUES(%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "credential_mode, lifecycle, created_unix, workspace_quota_bytes) "
+                        "VALUES(%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                         (
                             op_id,
                             name,
@@ -540,6 +564,7 @@ class Store:
                             credential_mode,
                             lifecycle,
                             1 if created_unix else 0,
+                            workspace_quota_bytes,
                         ),
                     )
                 except IntegrityError as e:
@@ -559,6 +584,7 @@ class Store:
             credential_mode,
             lifecycle,
             created_unix,
+            workspace_quota_bytes,
         )
 
     def get_operator_by_name(self, name: str) -> Operator | None:
@@ -587,18 +613,34 @@ class Store:
         name_or_id: str,
         *,
         display_name: str | None = None,
+        workspace_quota_bytes: int | None | object = UNCHANGED,
     ) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        if display_name is None:
+        sets: list[str] = []
+        vals: list[Any] = []
+        if display_name is not None:
+            dn = display_name.strip() or op.display_name
+            sets.append("display_name = %s")
+            vals.append(dn)
+        if workspace_quota_bytes is not UNCHANGED:
+            if workspace_quota_bytes is None:
+                quota: int | None = None
+            else:
+                quota = int(workspace_quota_bytes)
+            sets.append("workspace_quota_bytes = %s")
+            vals.append(quota)
+        if not sets:
             return op
-        dn = display_name.strip() or op.display_name
+        sets.append("updated_at = %s")
+        vals.append(_now())
+        vals.append(op.id)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE operators SET display_name = %s WHERE id = %s",
-                    (dn, op.id),
+                    f"UPDATE operators SET {', '.join(sets)} WHERE id = %s",
+                    tuple(vals),
                 )
         return self.get_operator(op.id)
 
@@ -692,6 +734,11 @@ class Store:
 
     @staticmethod
     def _row_operator(row: dict[str, Any]) -> Operator:
+        raw_quota = row.get("workspace_quota_bytes")
+        try:
+            quota = int(raw_quota) if raw_quota is not None else None
+        except (TypeError, ValueError):
+            quota = None
         return Operator(
             id=row["id"],
             name=row["name"],
@@ -707,6 +754,7 @@ class Store:
             credential_mode=str(row.get("credential_mode") or "inherit"),
             lifecycle=str(row.get("lifecycle") or "active"),
             created_unix=bool(row.get("created_unix")),
+            workspace_quota_bytes=quota,
         )
 
     def ensure_personal_root(self, op: Operator) -> Path:

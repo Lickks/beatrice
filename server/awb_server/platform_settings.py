@@ -31,6 +31,8 @@ KEY_RL_WINDOW = "rate_limit.window_sec"
 KEY_ISO_DEFAULT = "isolation.default_mode"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_MODEL_OVERRIDES = "models.overrides"
+KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
+KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
 
 PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
 ISOLATION_MODES = ("off", "os_user", "os_user_sandbox")
@@ -44,6 +46,11 @@ MODEL_CONTEXT_MAX = 10_000_000
 DEFAULT_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
 UPLOAD_MAX_BYTES_MIN = 1 * 1024 * 1024
 UPLOAD_MAX_BYTES_MAX = 10 * 1024 * 1024 * 1024
+
+# 个人工作区磁盘配额(每账号沙箱);默认关闭=不限。开启后未配置大小时取 5GiB。
+DEFAULT_WORKSPACE_QUOTA_BYTES = 5 * 1024 * 1024 * 1024
+WORKSPACE_QUOTA_BYTES_MIN = 256 * 1024 * 1024
+WORKSPACE_QUOTA_BYTES_MAX = 1024 * 1024 * 1024 * 1024
 
 _lock = threading.RLock()
 _store: Any = None
@@ -332,6 +339,55 @@ def upload_max_bytes() -> int:
     return DEFAULT_UPLOAD_MAX_BYTES
 
 
+def workspace_quota_enabled() -> bool:
+    """Global switch for per-account workspace disk quota. Default off = unlimited."""
+    raw = _unwrap(_read(KEY_WS_QUOTA_ENABLED))
+    if isinstance(raw, bool):
+        return raw
+    if raw is not None:
+        text = str(raw).strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off"):
+            return False
+    boot = _settings_attr("workspace_quota_enabled")
+    if boot is not None:
+        return bool(boot)
+    env = _env_str("AWB_WORKSPACE_QUOTA_ENABLED")
+    if env:
+        return env.lower() not in ("0", "false", "no", "off")
+    return False
+
+
+def workspace_quota_bytes() -> int:
+    """Global default per-account quota (bytes) when enabled. 0 = unlimited."""
+    raw = _unwrap(_read(KEY_WS_QUOTA_BYTES))
+    if raw is not None:
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            n = 0
+        if 0 <= n <= WORKSPACE_QUOTA_BYTES_MAX:
+            return n
+    boot = _settings_attr("workspace_quota_bytes")
+    if boot is not None:
+        try:
+            n = int(boot)
+        except (TypeError, ValueError):
+            n = 0
+        if 0 <= n <= WORKSPACE_QUOTA_BYTES_MAX:
+            return n
+    env = _env_str("AWB_WORKSPACE_QUOTA_BYTES")
+    if env:
+        try:
+            n = int(env)
+        except ValueError:
+            n = 0
+        if 0 <= n <= WORKSPACE_QUOTA_BYTES_MAX:
+            return n
+    return DEFAULT_WORKSPACE_QUOTA_BYTES
+
+
 def _source(key: str, env_present: bool) -> str:
     if _has_db(key):
         return "db"
@@ -484,6 +540,12 @@ def snapshot() -> dict[str, Any]:
         "upload": {
             "max_bytes": upload_max_bytes(),
         },
+        "workspace": {
+            "quota_enabled": workspace_quota_enabled(),
+            "quota_bytes": workspace_quota_bytes(),
+            "quota_min_bytes": WORKSPACE_QUOTA_BYTES_MIN,
+            "quota_max_bytes": WORKSPACE_QUOTA_BYTES_MAX,
+        },
         "model_overrides": model_overrides(),
         "sources": {
             "public_base_url": _source(
@@ -529,6 +591,20 @@ def snapshot() -> dict[str, Any]:
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
                 bool(_settings_attr("upload_max_bytes") or _env_str("AWB_UPLOAD_MAX_BYTES")),
+            ),
+            "workspace_quota_enabled": _source(
+                KEY_WS_QUOTA_ENABLED,
+                bool(
+                    _settings_attr("workspace_quota_enabled")
+                    or _env_str("AWB_WORKSPACE_QUOTA_ENABLED")
+                ),
+            ),
+            "workspace_quota_bytes": _source(
+                KEY_WS_QUOTA_BYTES,
+                bool(
+                    _settings_attr("workspace_quota_bytes")
+                    or _env_str("AWB_WORKSPACE_QUOTA_BYTES")
+                ),
             ),
             "model_overrides": "db" if _has_db(KEY_MODEL_OVERRIDES) else "default",
         },
@@ -642,6 +718,22 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         _write(KEY_UPLOAD_MAX, n, actor=actor)
         changed.append("upload_max_bytes")
 
+    if "workspace_quota_enabled" in patch and patch["workspace_quota_enabled"] is not None:
+        raw = patch["workspace_quota_enabled"]
+        if isinstance(raw, bool):
+            enabled = raw
+        else:
+            enabled = str(raw).strip().lower() not in ("0", "false", "no", "off")
+        _write(KEY_WS_QUOTA_ENABLED, enabled, actor=actor)
+        changed.append("workspace_quota_enabled")
+
+    if "workspace_quota_bytes" in patch and patch["workspace_quota_bytes"] is not None:
+        n = int(patch["workspace_quota_bytes"])
+        if n < 0 or n > WORKSPACE_QUOTA_BYTES_MAX:
+            raise ValueError(f"workspace_quota_bytes must be 0-{WORKSPACE_QUOTA_BYTES_MAX}")
+        _write(KEY_WS_QUOTA_BYTES, n, actor=actor)
+        changed.append("workspace_quota_bytes")
+
     if "model_overrides" in patch and patch["model_overrides"] is not None:
         raw = patch["model_overrides"]
         if not isinstance(raw, dict):
@@ -689,6 +781,8 @@ def apply_to_environ() -> None:
     os.environ["AWB_RATE_LIMIT_WINDOW_SEC"] = str(int(rate_limit_window_sec()))
     os.environ["AWB_ISOLATION_MODE"] = isolation_default_mode()
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
+    os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"
+    os.environ["AWB_WORKSPACE_QUOTA_BYTES"] = str(workspace_quota_bytes())
 
 
 def apply_live(*, settings: Any | None = None, limiter: Any | None = None, admin: Any | None = None) -> None:
@@ -701,6 +795,8 @@ def apply_live(*, settings: Any | None = None, limiter: Any | None = None, admin
         target.rate_limit_window_sec = rate_limit_window_sec()
         target.isolation_default_mode = isolation_default_mode()
         target.upload_max_bytes = upload_max_bytes()
+        target.workspace_quota_enabled = workspace_quota_enabled()
+        target.workspace_quota_bytes = workspace_quota_bytes()
     if limiter is not None:
         limiter.max_calls = rate_limit_max()
         limiter.window_sec = rate_limit_window_sec()

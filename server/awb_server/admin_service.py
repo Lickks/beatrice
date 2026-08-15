@@ -10,7 +10,7 @@ from .isolation import (
     ensure_os_tree,
     ensure_unix_user,
 )
-from .store import Operator, Store
+from .store import UNCHANGED, Operator, Store
 
 
 class AdminService:
@@ -64,6 +64,7 @@ class AdminService:
         issue_connection_pack: bool = True,
         server_url: str | None = None,
         auto_provision: bool = True,
+        workspace_quota_bytes: int | None = None,
     ) -> dict[str, Any]:
         """Create an operator account fully ready for product use.
 
@@ -142,6 +143,7 @@ class AdminService:
             home_dir=op_home,
             credential_mode=cred,
             created_unix=created_unix,
+            workspace_quota_bytes=workspace_quota_bytes,
         )
 
         # Full OS tree + ownership right after create (not a separate admin click).
@@ -604,6 +606,9 @@ class AdminService:
         ]
         sessions = self.store.list_sessions(op)
         doctor = doctor_operator(op, self.settings, store=self.store)
+        from . import quota as quota_mod
+
+        quota = quota_mod.quota_status(op, self.settings)
         return {
             "id": op.id,
             "name": op.name,
@@ -618,6 +623,11 @@ class AdminService:
             "unix_gid": op.unix_gid,
             "home_dir": op.home_dir,
             "credential_mode": op.credential_mode,
+            "workspace_quota_bytes": op.workspace_quota_bytes,
+            "workspace_quota_enabled": quota["workspace_quota_enabled"],
+            "workspace_quota_limit": quota["workspace_quota_limit"],
+            "workspace_usage_bytes": quota["workspace_usage_bytes"],
+            "workspace_quota_used_percent": quota["workspace_quota_used_percent"],
             "doctor": doctor,
             "tokens": tokens,
             "claims": claims,
@@ -625,8 +635,25 @@ class AdminService:
             "sessions": sessions[:50],
         }
 
-    def update_operator(self, name_or_id: str, *, display_name: str) -> dict[str, Any] | None:
-        op = self.store.update_operator(name_or_id, display_name=display_name)
+    def update_operator(
+        self,
+        name_or_id: str,
+        *,
+        display_name: str | None = None,
+        workspace_quota_bytes: int | None | object = UNCHANGED,
+    ) -> dict[str, Any] | None:
+        if workspace_quota_bytes is not UNCHANGED and workspace_quota_bytes is not None:
+            from .platform_settings import WORKSPACE_QUOTA_BYTES_MAX
+
+            n = int(workspace_quota_bytes)
+            if n < 0 or n > WORKSPACE_QUOTA_BYTES_MAX:
+                raise ValueError(f"workspace_quota_bytes must be 0-{WORKSPACE_QUOTA_BYTES_MAX}")
+            workspace_quota_bytes = n
+        op = self.store.update_operator(
+            name_or_id,
+            display_name=display_name,
+            workspace_quota_bytes=workspace_quota_bytes,
+        )
         if not op:
             return None
         return {
@@ -634,6 +661,7 @@ class AdminService:
             "name": op.name,
             "display_name": op.display_name,
             "active": op.active,
+            "workspace_quota_bytes": op.workspace_quota_bytes,
         }
 
     def set_active(self, name_or_id: str, active: bool) -> dict[str, Any] | None:

@@ -515,6 +515,7 @@ def build_bwrap_command(
     gid: int,
     include_agent_tools: bool = True,
     hide_paths: list[str] | None = None,
+    readonly_personal: bool = False,
 ) -> list[str]:
     """Build ``bwrap`` argv: only personal_root is writable; minimal ro runtime.
 
@@ -526,6 +527,10 @@ def build_bwrap_command(
     ``include_agent_tools=False`` (interactive /term): do not bind cc-mgr /
     extra Claude paths, and overlay any ``hide_paths`` with ``/dev/null`` so a
     full ``/usr`` ro-bind cannot still expose ``claude`` for PATH lookup.
+
+    ``readonly_personal=True`` mounts the operator tree read-only (quota hard
+    wall for /term when the workspace is over its disk quota): in-sandbox writes
+    fail with EROFS while reads / cleanup still work.
     """
     if not cmd:
         raise IsolationError("empty command for bwrap", "isolation_sandbox_empty_cmd")
@@ -633,7 +638,8 @@ def build_bwrap_command(
 
     if include_agent_tools:
         # Agent/daemon: whole personal_root (home / workspaces / state sockets).
-        args.extend(["--bind", str(personal), str(personal)])
+        bind_flag = "--ro-bind" if readonly_personal else "--bind"
+        args.extend([bind_flag, str(personal), str(personal)])
     else:
         # Interactive /term: do not bind state/. `--dir` makes personal_root exist
         # as an empty node, then only home/ + workspaces/ are mounted. Overlaying
@@ -643,7 +649,8 @@ def build_bwrap_command(
         for name in ("home", "workspaces"):
             src = personal / name
             if src.is_dir():
-                args.extend(["--bind", str(src), str(src)])
+                bind_flag = "--ro-bind" if readonly_personal else "--bind"
+                args.extend([bind_flag, str(src), str(src)])
 
     if not include_agent_tools:
         # Mask agent binaries AFTER user trees are bound.
@@ -715,7 +722,23 @@ def spawn_as_operator(
 
     ``include_agent_tools=False`` is for interactive /term shells: do not expose
     cc-mgr / Claude CLI tooling inside the sandbox (see ``build_bwrap_command``).
+
+    Personal workspace quota: over quota ⇒ refuse to start agent/cc-mgr
+    processes (L2 gate, covers new turns/daemons); interactive /term may still
+    start but the operator tree is mounted read-only (L3, EROFS on writes).
     """
+    # L2/L3: quota check before any process spawn. Works even when isolation is
+    # off (Windows dev): agent spawns are refused; term is allowed to clean up.
+    from . import quota as quota_mod
+
+    quota_over = quota_mod.over_quota(op, settings)
+    if include_agent_tools and quota_over:
+        raise IsolationError(
+            "个人工作区空间已满（配额用尽），请清理文件或联系管理员扩容",
+            "workspace_quota_exceeded",
+        )
+    readonly_personal = (not include_agent_tools) and quota_over
+
     ident = operator_identity(op, settings)
     if ident is None:
         return subprocess.Popen(
@@ -763,6 +786,7 @@ def spawn_as_operator(
             gid=target_gid,
             include_agent_tools=include_agent_tools,
             hide_paths=hide_paths,
+            readonly_personal=readonly_personal,
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
         # to the operator uid inside. Do not preexec setuid the outer process.

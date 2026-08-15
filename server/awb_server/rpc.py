@@ -9,7 +9,7 @@ from .admin_service import AdminService
 from .auth import AuthContext, require_admin, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
 from .runtime_claude import TurnRuntime
-from .store import Store
+from .store import UNCHANGED, Store
 from . import worktree as worktree_mod
 
 
@@ -276,6 +276,39 @@ class RpcRouter:
             return None, None
         return op.unix_uid, op.unix_gid
 
+    def _quota_check(self, ctx: AuthContext, delta: int = 0) -> None:
+        """L1 gate: reject writes that would push the personal workspace over quota."""
+        if ctx.operator is None:
+            return
+        from . import quota as quota_mod
+
+        try:
+            quota_mod.ensure_can_write(ctx.operator, self.admin.settings, delta=delta)
+        except quota_mod.QuotaError as e:
+            raise RpcError(e.message, e.code, 403) from e
+
+    def _quota_invalidate(self, ctx: AuthContext) -> None:
+        """Drop the cached usage after a server-side write/delete changes size."""
+        if ctx.operator is None:
+            return
+        from . import quota as quota_mod
+
+        quota_mod.invalidate(ctx.operator.personal_root)
+
+    @staticmethod
+    def _payload_delta(raw: Any) -> int:
+        """Approx decoded byte length of a base64 string / bytes payload."""
+        if isinstance(raw, (bytes, bytearray)):
+            return len(raw)
+        if isinstance(raw, str):
+            import base64
+
+            try:
+                return len(base64.b64decode(raw))
+            except Exception:
+                return len(raw)
+        return 0
+
     def fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
@@ -284,9 +317,10 @@ class RpcRouter:
         content = params.get("content")
         if not isinstance(content, str):
             raise RpcError("content must be string", "bad_params")
+        self._quota_check(ctx, len(content.encode("utf-8")))
         uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_write(
+            result = fsmod.fs_write(
                 root,
                 rel,
                 content,
@@ -296,6 +330,8 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def fs_write_bytes(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Write base64-encoded binary content into workspace path."""
@@ -317,9 +353,10 @@ class RpcRouter:
         # soft cap: 50 MiB decoded (multipart upload preferred for larger)
         if len(data) > 50 * 1024 * 1024:
             raise RpcError("file too large for fs_write_bytes (max 50MiB)", "fs_too_large", 413)
+        self._quota_check(ctx, len(data))
         uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_write_bytes(
+            result = fsmod.fs_write_bytes(
                 root,
                 rel,
                 data,
@@ -329,6 +366,8 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def fs_mkdir(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
@@ -368,13 +407,15 @@ class RpcRouter:
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
         try:
-            return fsmod.fs_delete(
+            result = fsmod.fs_delete(
                 root,
                 rel,
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def fs_extract_archive(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Extract a workspace-relative .zip into the workspace (optionally under dest_prefix)."""
@@ -384,8 +425,10 @@ class RpcRouter:
             raise RpcError("path required (workspace-relative .zip)", "bad_params")
         dest_prefix = str(params.get("dest_prefix") or params.get("dest") or "").strip()
         delete_archive = bool(params.get("delete_archive") or params.get("delete") or False)
+        # 解压体积不可预估：已超限直接拒绝，未超限由 L2/L3 兜底。
+        self._quota_check(ctx, 0)
         try:
-            return fsmod.fs_extract_archive(
+            result = fsmod.fs_extract_archive(
                 root,
                 rel,
                 dest_prefix=dest_prefix,
@@ -397,6 +440,8 @@ class RpcRouter:
             if e.code == "fs_not_found":
                 status = 404
             raise RpcError(e.message, e.code, status) from e
+        self._quota_invalidate(ctx)
+        return result
 
     # --- sessions / turns ---
 
@@ -461,11 +506,15 @@ class RpcRouter:
         root = self._workspace_root(ctx, params)
         name = str(params.get("name") or "").strip()
         source_branch = str(params.get("source_branch") or "").strip() or "HEAD"
+        # git worktree add 会全量 checkout：已超限直接拒绝，避免瞬间写爆配额。
+        self._quota_check(ctx, 0)
         uid, gid = self._owner_ids(ctx)
         try:
-            return worktree_mod.create(root, name, source_branch, uid=uid, gid=gid)
+            result = worktree_mod.create(root, name, source_branch, uid=uid, gid=gid)
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def worktree_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Remove a managed worktree directory; keep its cindy/<name> branch."""
@@ -662,8 +711,9 @@ class RpcRouter:
             raise RpcError("archive_base64 required", "bad_params")
         name = params.get("name")
         overwrite = bool(params.get("overwrite") or False)
+        self._quota_check(ctx, self._payload_delta(archive))
         try:
-            return fsmod.install_claude_skill_package(
+            result = fsmod.install_claude_skill_package(
                 archive=archive if isinstance(archive, (bytes, str)) else str(archive),
                 name=str(name).strip() if name else None,
                 overwrite=overwrite,
@@ -671,6 +721,8 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def skill_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
@@ -706,8 +758,9 @@ class RpcRouter:
             raise RpcError("archive_base64 required", "bad_params")
         name = params.get("name")
         overwrite = bool(params.get("overwrite") or False)
+        self._quota_check(ctx, self._payload_delta(archive))
         try:
-            return fsmod.install_claude_plugin_package(
+            result = fsmod.install_claude_plugin_package(
                 archive=archive if isinstance(archive, (bytes, str)) else str(archive),
                 name=str(name).strip() if name else None,
                 overwrite=overwrite,
@@ -715,6 +768,8 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def plugin_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
@@ -770,9 +825,10 @@ class RpcRouter:
             raise RpcError("path required", "bad_params")
         if "content" not in params or not isinstance(params.get("content"), str):
             raise RpcError("content required", "bad_params")
+        self._quota_check(ctx, len(params["content"].encode("utf-8")))
         uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.write_personal_skill_file(
+            result = fsmod.write_personal_skill_file(
                 path,
                 params["content"],
                 personal_root=Path(ctx.operator.personal_root),
@@ -782,6 +838,8 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
 
     def turn_start(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
@@ -1008,6 +1066,12 @@ class RpcRouter:
         if isinstance(issue_pack, str):
             issue_pack = issue_pack.strip().lower() not in ("0", "false", "no", "off")
         server_url = params.get("server_url")
+        ws_q = params.get("workspace_quota_bytes")
+        if ws_q is not None:
+            try:
+                ws_q = int(ws_q)
+            except (TypeError, ValueError):
+                raise RpcError("workspace_quota_bytes must be an int", "bad_params")
         try:
             return self.admin.create_operator(
                 name,
@@ -1023,6 +1087,7 @@ class RpcRouter:
                 issue_connection_pack=bool(issue_pack),
                 server_url=str(server_url).strip() if server_url else None,
                 auto_provision=True,
+                workspace_quota_bytes=ws_q,
             )
         except ValueError as e:
             msg = str(e)
@@ -1124,10 +1189,27 @@ class RpcRouter:
     def admin_operator_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         name = str(params.get("name") or params.get("id") or "").strip()
-        display_name = str(params.get("display_name") or "").strip()
-        if not name or not display_name:
-            raise RpcError("name and display_name required", "bad_params")
-        op = self.admin.update_operator(name, display_name=display_name)
+        if not name:
+            raise RpcError("name required", "bad_params")
+        display_name = params.get("display_name")
+        ws_q = params.get("workspace_quota_bytes", UNCHANGED)
+        if ws_q is not UNCHANGED and ws_q is not None:
+            try:
+                ws_q = int(ws_q)
+            except (TypeError, ValueError):
+                raise RpcError("workspace_quota_bytes must be an int", "bad_params")
+        if display_name is None and ws_q is UNCHANGED:
+            raise RpcError(
+                "display_name or workspace_quota_bytes required", "bad_params"
+            )
+        try:
+            op = self.admin.update_operator(
+                name,
+                display_name=str(display_name) if display_name is not None else None,
+                workspace_quota_bytes=ws_q,
+            )
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
         if not op:
             raise RpcError("operator not found", "not_found", 404)
         return op
