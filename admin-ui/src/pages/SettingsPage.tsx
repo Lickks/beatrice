@@ -72,6 +72,13 @@ const ISO_LABEL: Record<string, string> = {
   os_user_sandbox: "os_user_sandbox — 用户 + bwrap",
 };
 
+const TABS = [
+  { id: "overview", label: "总览" },
+  { id: "engine", label: "引擎" },
+  { id: "claude", label: "Claude 凭证" },
+  { id: "platform", label: "平台" },
+];
+
 export default function SettingsPage() {
   const { token } = useAuth();
   const [state, setState] = useState<PlatformSnapshot | null>(null);
@@ -93,6 +100,7 @@ export default function SettingsPage() {
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState(TABS[0].id);
 
   const applySnapshot = (r: PlatformSnapshot) => {
     setState(r);
@@ -299,6 +307,22 @@ export default function SettingsPage() {
       {err && <p className="err">{err}</p>}
       {ok && <p className="ok">{ok}</p>}
 
+      <nav className="tabs" role="tablist">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            className={"tab" + (tab === t.id ? " active" : "")}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "overview" && (
       <div className="panel">
         <h3>当前状态</h3>
         {!state ? (
@@ -345,7 +369,9 @@ export default function SettingsPage() {
           </p>
         )}
       </div>
+      )}
 
+      {tab === "engine" && (
       <div className="panel">
         <h3>引擎</h3>
         <form onSubmit={onSetMode}>
@@ -446,7 +472,9 @@ export default function SettingsPage() {
           </p>
         </form>
       </div>
+      )}
 
+      {tab === "claude" && (
       <div className="panel">
         <h3>Claude 订阅凭证（平台共享 · 自动同步）</h3>
         <p className="muted">
@@ -485,7 +513,9 @@ export default function SettingsPage() {
           </p>
         )}
       </div>
+      )}
 
+      {tab === "platform" && (
       <div className="panel">
         <h3>平台</h3>
         <form onSubmit={onSavePlatform}>
@@ -586,6 +616,7 @@ export default function SettingsPage() {
           </div>
         </form>
       </div>
+      )}
     </div>
   );
 }

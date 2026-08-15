@@ -381,6 +381,42 @@ p code {
   align-items: center;
 }
 
+/* ── Tabs（设置页分组导航）── */
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.9rem;
+}
+
+.tab {
+  appearance: none;
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  padding: 0.5rem 0.95rem;
+  margin-bottom: -1px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.tab:hover {
+  color: var(--text-strong);
+  background: var(--panel-hover);
+}
+
+.tab.active {
+  color: var(--text-strong);
+  border-bottom-color: var(--accent);
+}
+
 /* ── 面板 / 卡片 ── */
 .panel {
   background: var(--panel);
