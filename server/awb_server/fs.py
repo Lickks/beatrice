@@ -68,6 +68,28 @@ def chown_tree_to_operator(
     return n
 
 
+# Runtime dir under personal_root. Daemon/PTY 可写，用户文件 API / 个人目录不可见。
+OPERATOR_RUNTIME_DIR_NAME = "state"
+
+
+def operator_state_dir(personal_root: Path | str) -> Path:
+    return Path(personal_root).expanduser().resolve() / OPERATOR_RUNTIME_DIR_NAME
+
+
+def is_under_operator_state(target: Path | str, personal_root: Path | str) -> bool:
+    """True when target is personal_root/state or anything inside it."""
+    try:
+        Path(target).resolve().relative_to(operator_state_dir(personal_root))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def assert_not_operator_state(target: Path | str, personal_root: Path | str) -> None:
+    if is_under_operator_state(target, personal_root):
+        raise FsError("runtime state is not accessible", "fs_path_forbidden")
+
+
 def _is_relative_safe(rel: str) -> bool:
     if rel is None:
         return False
@@ -89,12 +111,19 @@ def _is_relative_safe(rel: str) -> bool:
     return True
 
 
-def resolve_under(root: Path, rel: str) -> Path:
+def resolve_under(
+    root: Path,
+    rel: str,
+    *,
+    personal_root: Path | str | None = None,
+) -> Path:
     """Resolve rel under root; raise FsError on escape.
 
     Follows symlinks (so a symlink pointing outside the workspace resolves to a
     path outside root and is rejected by ``relative_to``). The resolved path is
     returned — callers operate on the *real* target, never a dangling link.
+
+    ``personal_root`` 若给出，目标不得落在 ``<personal_root>/state``。
     """
     root = root.resolve()
     if not _is_relative_safe(rel):
@@ -113,6 +142,8 @@ def resolve_under(root: Path, rel: str) -> Path:
         target.relative_to(root)
     except ValueError as e:
         raise FsError("path escapes personal root", "fs_path_escape") from e
+    if personal_root is not None:
+        assert_not_operator_state(target, personal_root)
     return target
 
 
@@ -139,6 +170,7 @@ def fs_extract_archive(
     dest_prefix: str = "",
     delete_archive: bool = False,
     max_bytes: int = 100 * 1024 * 1024,
+    personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Safely extract a zip archive into the workspace.
 
@@ -149,7 +181,7 @@ def fs_extract_archive(
     directory (used by folder upload: zip entries are relative to the folder root,
     while the browser destination may be ``docs/MyProject``).
     """
-    target = resolve_under(root, rel)
+    target = resolve_under(root, rel, personal_root=personal_root)
     if not target.is_file():
         raise FsError("archive not found", "fs_not_found")
     if not rel.lower().endswith(".zip"):
@@ -161,7 +193,7 @@ def fs_extract_archive(
     prefix = (dest_prefix or "").replace("\\", "/").strip().strip("/")
     if prefix:
         # Validate prefix itself cannot escape.
-        resolve_under(root, prefix)
+        resolve_under(root, prefix, personal_root=personal_root)
 
     dest_root = root.resolve()
     written: list[dict[str, Any]] = []
@@ -223,8 +255,15 @@ def fs_extract_archive(
     }
 
 
-def fs_list(root: Path, rel: str = "") -> dict[str, Any]:
+def fs_list(
+    root: Path,
+    rel: str = "",
+    *,
+    personal_root: Path | str | None = None,
+) -> dict[str, Any]:
     target = resolve_under(root, rel or "")
+    if personal_root is not None:
+        assert_not_operator_state(target, personal_root)
     if not target.exists():
         raise FsError("path not found", "fs_not_found")
     if not target.is_dir():
@@ -238,6 +277,13 @@ def fs_list(root: Path, rel: str = "") -> dict[str, Any]:
                 is_link = ent.is_symlink()
             except OSError:
                 continue
+            if personal_root is not None:
+                try:
+                    child = Path(ent.path).resolve()
+                except OSError:
+                    child = Path(ent.path)
+                if is_under_operator_state(child, personal_root):
+                    continue
             entries.append(
                 {
                     "name": ent.name,
@@ -283,6 +329,7 @@ def fs_tree(
     rel: str = "",
     cap: int = FS_TREE_MAX_ITEMS,
     max_depth: int = FS_TREE_MAX_DEPTH,
+    personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """One-shot BFS listing for desktop @ / RSB (avoids N× fs_list RTT).
 
@@ -290,6 +337,8 @@ def fs_tree(
     ``relPath``. Dot dirs/files are skipped except ``.claude``.
     """
     start = resolve_under(root, rel or "")
+    if personal_root is not None:
+        assert_not_operator_state(start, personal_root)
     if not start.exists():
         raise FsError("path not found", "fs_not_found")
     if not start.is_dir():
@@ -320,6 +369,13 @@ def fs_tree(
             name = ent.name
             if name.startswith(".") and name != ".claude":
                 continue
+            if personal_root is not None:
+                try:
+                    child_abs_check = Path(ent.path).resolve()
+                except OSError:
+                    child_abs_check = Path(ent.path)
+                if is_under_operator_state(child_abs_check, personal_root):
+                    continue
             child_rel = f"{cur_rel}/{name}" if cur_rel else name
             try:
                 is_dir = ent.is_dir(follow_symlinks=False)
@@ -697,6 +753,63 @@ _MAX_PACKAGE_ENTRIES = 2_000
 _PLUGIN_SKIP_DIRS = frozenset({"cache", "marketplaces", "known_marketplaces"})
 
 
+def parse_plugin_manifest(text: str) -> dict[str, str]:
+    """Validate Claude plugin.json: object + non-empty name/description."""
+    import json
+
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise FsError(f"plugin.json 不是合法 JSON：{e}", "plugin_manifest_invalid") from e
+    if not isinstance(data, dict):
+        raise FsError("plugin.json 必须是对象", "plugin_manifest_invalid")
+    name = str(data.get("name") or "").strip()
+    description = str(data.get("description") or "").strip()
+    if not name or not description:
+        raise FsError(
+            "plugin.json 必须包含非空的 name 与 description",
+            "plugin_manifest_invalid",
+        )
+    name = _validate_package_name(name, kind="plugin")
+    return {"name": name, "description": description[:500]}
+
+
+def _plugin_manifest_from_zip(blob: bytes) -> dict[str, str]:
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        names = [n.replace("\\", "/") for n in zf.namelist()]
+        candidates = [
+            n
+            for n in names
+            if n.rstrip("/").split("/")[-1].lower() == "plugin.json"
+        ]
+        if not candidates:
+            raise FsError("package missing plugin.json", "package_manifest_missing")
+
+        def rank(path: str) -> tuple[int, int]:
+            parts = [p for p in path.split("/") if p]
+            prefer = 0 if len(parts) >= 2 and parts[-2] == ".claude-plugin" else 1
+            return (prefer, len(parts))
+
+        candidates.sort(key=rank)
+        chosen = candidates[0]
+        try:
+            text = zf.read(chosen).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise FsError("plugin.json 必须是 UTF-8", "plugin_manifest_invalid") from e
+        parsed = parse_plugin_manifest(text)
+        parts = [p for p in chosen.split("/") if p]
+        if len(parts) >= 2 and parts[-2] == ".claude-plugin":
+            folder = parts[-3] if len(parts) >= 3 else ""
+        else:
+            folder = parts[-2] if len(parts) >= 2 else ""
+        if folder and folder.lower() != parsed["name"].lower():
+            raise FsError(
+                f"plugin.json name {parsed['name']!r} 与目录名 {folder!r} 不一致",
+                "plugin_name_mismatch",
+            )
+        return parsed
+
+
 def _validate_package_name(name: str, *, kind: str) -> str:
     n = (name or "").strip().lower()
     if not _PACKAGE_NAME_RE.match(n):
@@ -1012,30 +1125,28 @@ def install_claude_plugin_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
-    plugin_name = (name or "").strip()
-    if not plugin_name:
-        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            root = _zip_package_root(
-                zf.namelist(),
-                ("plugin.json", "marketplace.json"),
+    parsed = _plugin_manifest_from_zip(blob)
+    plugin_name = parsed["name"]
+    override = (name or "").strip()
+    if override:
+        override = _validate_package_name(override, kind="plugin")
+        if override != plugin_name:
+            raise FsError(
+                f"name 参数 {override!r} 与 plugin.json name {plugin_name!r} 不一致",
+                "plugin_name_mismatch",
             )
-            plugin_name = root.rsplit("/", 1)[-1] if root else ""
-            # .claude-plugin/plugin.json → parent folder name
-            if plugin_name in (".claude-plugin",):
-                parent = root.rsplit("/", 1)[0] if "/" in root else ""
-                plugin_name = parent.rsplit("/", 1)[-1] if parent else ""
-    plugin_name = _validate_package_name(plugin_name, kind="plugin")
     dest = home / ".claude" / "plugins" / plugin_name
     _replace_dir(dest, overwrite=overwrite)
     files = _extract_zip_package(
         blob,
         dest,
-        marker_files=("plugin.json", "marketplace.json"),
+        marker_files=("plugin.json",),
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
     return {
         "name": plugin_name,
+        "description": parsed["description"],
         "scope": "user",
         "kind": "plugin",
         "path": str(dest.as_posix()),
@@ -1073,8 +1184,9 @@ def fs_read(
     *,
     max_bytes: int = 2 * 1024 * 1024,
     as_text: bool = True,
+    personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    target = resolve_under(root, rel)
+    target = resolve_under(root, rel, personal_root=personal_root)
     if not target.exists():
         raise FsError("path not found", "fs_not_found")
     _reject_special_file(target, op="read")
@@ -1108,8 +1220,9 @@ def fs_write(
     encoding: str = "utf-8",
     owner_uid: int | None = None,
     owner_gid: int | None = None,
+    personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    target = resolve_under(root, rel)
+    target = resolve_under(root, rel, personal_root=personal_root)
     if not rel or rel in (".", "/"):
         raise FsError("cannot write workspace root", "fs_path_invalid")
     if target.exists():
@@ -1130,9 +1243,10 @@ def fs_write_bytes(
     *,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
+    personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Write raw bytes (binary upload path)."""
-    target = resolve_under(root, rel)
+    target = resolve_under(root, rel, personal_root=personal_root)
     if not rel or rel in (".", "/"):
         raise FsError("cannot write workspace root", "fs_path_invalid")
     if not isinstance(data, (bytes, bytearray)):
@@ -1153,8 +1267,9 @@ def fs_mkdir(
     *,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
+    personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    target = resolve_under(root, rel)
+    target = resolve_under(root, rel, personal_root=personal_root)
     if not rel or rel in (".",):
         raise FsError("invalid mkdir path", "fs_path_invalid")
     target.mkdir(parents=True, exist_ok=True)
@@ -1178,10 +1293,16 @@ def fs_mkdir(
     return {"path": rel, "created": True}
 
 
-def fs_rename(root: Path, from_rel: str, to_rel: str) -> dict[str, Any]:
+def fs_rename(
+    root: Path,
+    from_rel: str,
+    to_rel: str,
+    *,
+    personal_root: Path | str | None = None,
+) -> dict[str, Any]:
     """Rename or move one workspace entry without overwriting another entry."""
-    source = resolve_under(root, from_rel)
-    target = resolve_under(root, to_rel)
+    source = resolve_under(root, from_rel, personal_root=personal_root)
+    target = resolve_under(root, to_rel, personal_root=personal_root)
     resolved_root = root.resolve()
     if source == resolved_root or target == resolved_root:
         raise FsError("cannot rename workspace root", "fs_path_invalid")
@@ -1210,8 +1331,13 @@ def fs_rename(root: Path, from_rel: str, to_rel: str) -> dict[str, Any]:
     }
 
 
-def fs_delete(root: Path, rel: str) -> dict[str, Any]:
-    target = resolve_under(root, rel)
+def fs_delete(
+    root: Path,
+    rel: str,
+    *,
+    personal_root: Path | str | None = None,
+) -> dict[str, Any]:
+    target = resolve_under(root, rel, personal_root=personal_root)
     if target == root.resolve():
         raise FsError("cannot delete workspace root", "fs_path_invalid")
     if not target.exists():

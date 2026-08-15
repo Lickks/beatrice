@@ -18,6 +18,7 @@ from awb_server.fs import (
     install_claude_skill_package,
     list_claude_plugins,
     list_claude_skills,
+    parse_plugin_manifest,
     uninstall_claude_plugin,
     uninstall_claude_skill,
 )
@@ -249,6 +250,31 @@ def test_install_plugin_package_and_list(tmp_path: Path) -> None:
     assert "demo-plugin" in names
     uninstall_claude_plugin(name="demo-plugin", personal_root=personal, home_dir=home)
     assert not dest.exists()
+
+
+def test_parse_plugin_manifest_requires_name_and_description() -> None:
+    with pytest.raises(FsError) as ei:
+        parse_plugin_manifest("{")
+    assert ei.value.code == "plugin_manifest_invalid"
+    with pytest.raises(FsError) as ei2:
+        parse_plugin_manifest(json.dumps({"name": "demo-plugin"}))
+    assert ei2.value.code == "plugin_manifest_invalid"
+
+
+def test_install_plugin_rejects_name_mismatch(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "other/.claude-plugin/plugin.json": json.dumps(
+                {"name": "demo-plugin", "description": "Demo"}
+            )
+        }
+    )
+    with pytest.raises(FsError) as ei:
+        install_claude_plugin_package(archive=blob, personal_root=personal, home_dir=home)
+    assert ei.value.code == "plugin_name_mismatch"
 
 
 def test_install_skill_package_rejects_duplicate(tmp_path: Path) -> None:
