@@ -471,19 +471,13 @@ def _request_refresh(current: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def status() -> EngineAuthStatus:
+    from . import platform_settings as ps
+
     mode = get_mode()
-    gateway_base = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/") or None
+    gateway_base = ps.gateway_base() or None
     if mode == MODE_GATEWAY:
-        key = (
-            os.environ.get("ANTHROPIC_API_KEY")
-            or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-            or ""
-        ).strip()
-        default_model = (
-            os.environ.get("ANTHROPIC_MODEL")
-            or os.environ.get("AWB_CLAUDE_MODEL")
-            or "deepseek-v4-flash"
-        ).strip()
+        key = ps.gateway_api_key()
+        default_model = ps.gateway_default_model()
         if not gateway_base:
             return EngineAuthStatus(
                 mode=mode,
@@ -522,11 +516,9 @@ def status() -> EngineAuthStatus:
     else:
         meta["source"] = None
     meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]
-    default_model = (
-        os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL")
-        or os.environ.get("ANTHROPIC_MODEL")
-        or SUBSCRIPTION_DEFAULT_MODEL
-    ).strip() or SUBSCRIPTION_DEFAULT_MODEL
+    from . import platform_settings as ps
+
+    default_model = ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
     if not meta["configured"]:
         return EngineAuthStatus(
             mode=mode,
@@ -583,12 +575,11 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
     if oauth:
         env.update(oauth_spawn_env(oauth))
         # Default model for subscription if not set.
+        from . import platform_settings as ps
+
         env.setdefault(
             "ANTHROPIC_MODEL",
-            (
-                os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL")
-                or SUBSCRIPTION_DEFAULT_MODEL
-            ),
+            ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL,
         )
     else:
         for k in (
@@ -602,10 +593,9 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
 
 
 def subscription_model_catalog() -> tuple[list[dict[str, Any]], str]:
-    default_id = (
-        os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL")
-        or SUBSCRIPTION_DEFAULT_MODEL
-    ).strip() or SUBSCRIPTION_DEFAULT_MODEL
+    from . import platform_settings as ps
+
+    default_id = ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
     models = [dict(m) for m in SUBSCRIPTION_MODELS]
     ids = {m["id"] for m in models}
     if default_id not in ids:

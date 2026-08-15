@@ -73,8 +73,8 @@ services:
       AWB_PUBLIC_BASE_URL: ${AWB_PUBLIC_BASE_URL:-http://127.0.0.1:8788}
       # Claude Code → your Anthropic-compatible gateway
       # Values come from env_file (.env.lab); do not blank them here.
-      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:?set in .env.lab}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set in .env.lab}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
       ANTHROPIC_DEFAULT_SONNET_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
       ANTHROPIC_DEFAULT_HAIKU_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}

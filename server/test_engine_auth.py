@@ -19,6 +19,9 @@ class EngineAuthTests(unittest.TestCase):
         self.store = MagicMock()
         self.store.get_platform_setting.return_value = None
         engine_auth.configure(store=self.store, data_dir=self.data_dir)
+        from awb_server import platform_settings as platset
+
+        platset.configure(store=self.store, settings=None)
         # reset module cache
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
         self._env_bak = {

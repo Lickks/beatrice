@@ -1,53 +1,118 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 
+type CatalogModel = { id?: string; display_name?: string; name?: string };
 type CatalogSummary = {
   source?: string;
   default_model?: string;
   model_count?: number;
   model_ids?: string[];
+  models?: CatalogModel[];
   error?: string | null;
 };
 
-type EngineAuthState = {
-  mode: string;
-  ready: boolean;
-  status: string;
-  gateway_base?: string | null;
-  default_model?: string | null;
-  error?: string | null;
-  subscription?: {
-    configured?: boolean;
-    has_refresh?: boolean;
-    expires_at?: number | null;
-    scopes?: string[];
-    subscription_type?: string | null;
-    token_fingerprint?: string | null;
-    host_login_available?: boolean;
-    host_path?: string | null;
-    source?: string | null;
-    host_candidates?: string[];
+type PlatformSnapshot = {
+  public_base_url?: string;
+  gateway?: {
+    base_url?: string | null;
+    api_key_configured?: boolean;
+    api_key_fingerprint?: string | null;
+    default_model?: string;
+  };
+  subscription?: { default_model?: string };
+  runtime?: { permission_mode?: string; permission_modes?: string[] };
+  ccmgr?: {
+    max_live_sessions?: number;
+    session_idle_ms?: number;
+    idle_reap_interval_ms?: number;
+  };
+  rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
+  isolation?: { default_mode?: string; modes?: string[] };
+  sources?: Record<string, string>;
+  engine?: {
+    mode?: string;
+    ready?: boolean;
+    status?: string;
+    error?: string | null;
+    default_model?: string | null;
+    gateway_base?: string | null;
+    subscription?: {
+      configured?: boolean;
+      has_refresh?: boolean;
+      expires_at?: number | null;
+      scopes?: string[];
+      subscription_type?: string | null;
+      token_fingerprint?: string | null;
+      host_login_available?: boolean;
+      host_path?: string | null;
+      source?: string | null;
+      host_candidates?: string[];
+    };
   };
   catalog?: CatalogSummary;
+  changed?: string[];
   daemons_stopped?: number;
+  probe?: { ok?: boolean; error?: string | null; model_count?: number } | null;
   note?: string;
-  modes?: string[];
+};
+
+const PERM_LABEL: Record<string, string> = {
+  ask: "ask — 每次都问",
+  acceptEdits: "acceptEdits — 自动接受编辑",
+  auto: "auto — 工作区内自动，出界再问",
+  bypassPermissions: "bypassPermissions — 全部放行（实验室）",
+};
+
+const ISO_LABEL: Record<string, string> = {
+  off: "off — 不隔离",
+  os_user: "os_user — Linux 用户隔离",
+  os_user_sandbox: "os_user_sandbox — 用户 + bwrap",
 };
 
 export default function SettingsPage() {
   const { token } = useAuth();
-  const [state, setState] = useState<EngineAuthState | null>(null);
+  const [state, setState] = useState<PlatformSnapshot | null>(null);
   const [mode, setMode] = useState("gateway");
+  const [publicUrl, setPublicUrl] = useState("");
+  const [gatewayUrl, setGatewayUrl] = useState("");
+  const [gatewayKey, setGatewayKey] = useState("");
+  const [gatewayModel, setGatewayModel] = useState("");
+  const [subModel, setSubModel] = useState("");
+  const [perm, setPerm] = useState("ask");
+  const [iso, setIso] = useState("os_user");
+  const [ccMax, setCcMax] = useState("5");
+  const [ccIdleMin, setCcIdleMin] = useState("30");
+  const [ccReapSec, setCcReapSec] = useState("60");
+  const [rlOn, setRlOn] = useState(true);
+  const [rlMax, setRlMax] = useState("120");
+  const [rlWin, setRlWin] = useState("60");
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const applySnapshot = (r: PlatformSnapshot) => {
+    setState(r);
+    setMode(r.engine?.mode || "gateway");
+    setPublicUrl(r.public_base_url || "");
+    setGatewayUrl(r.gateway?.base_url || "");
+    setGatewayKey("");
+    setGatewayModel(r.gateway?.default_model || "");
+    setSubModel(r.subscription?.default_model || "");
+    setPerm(r.runtime?.permission_mode || "ask");
+    setIso(r.isolation?.default_mode || "os_user");
+    setCcMax(String(r.ccmgr?.max_live_sessions ?? 5));
+    setCcIdleMin(String(Math.round((r.ccmgr?.session_idle_ms || 1_800_000) / 60_000)));
+    setCcReapSec(String(Math.round((r.ccmgr?.idle_reap_interval_ms || 60_000) / 1000)));
+    setRlOn(r.rate_limit?.enabled !== false);
+    setRlMax(String(r.rate_limit?.max ?? 120));
+    setRlWin(String(r.rate_limit?.window_sec ?? 60));
+  };
+
   const load = async () => {
     if (!token) return;
-    const r = await rpc<EngineAuthState>(token, "admin_engine_auth_get");
-    setState(r);
-    setMode(r.mode || "gateway");
+    const r = await rpc<PlatformSnapshot>(token, "admin_platform_settings_get");
+    applySnapshot(r);
   };
 
   useEffect(() => {
@@ -62,6 +127,12 @@ export default function SettingsPage() {
     })();
   }, [token]);
 
+  const catalogModels = useMemo<CatalogModel[]>(() => {
+    const fromModels = state?.catalog?.models || [];
+    if (fromModels.length) return fromModels;
+    return (state?.catalog?.model_ids || []).map((id) => ({ id }));
+  }, [state]);
+
   const onSetMode = async (e: FormEvent) => {
     e.preventDefault();
     if (!token) return;
@@ -69,9 +140,7 @@ export default function SettingsPage() {
     setErr("");
     setOk("");
     try {
-      const r = await rpc<EngineAuthState>(token, "admin_engine_auth_set", { mode });
-      setState(r);
-      setMode(r.mode || mode);
+      const r = await rpc<any>(token, "admin_engine_auth_set", { mode });
       setOk(
         r.note ||
           `已切换为 ${r.mode}` +
@@ -85,6 +154,61 @@ export default function SettingsPage() {
     }
   };
 
+  const savePlatform = async (patch: Record<string, unknown>, confirmBypass = false) => {
+    if (!token) return;
+    if (
+      confirmBypass &&
+      patch.permission_mode === "bypassPermissions" &&
+      state?.runtime?.permission_mode !== "bypassPermissions"
+    ) {
+      if (!confirm("bypassPermissions 会放行全部工具权限，确定作为平台默认？")) return;
+    }
+    setBusy(true);
+    setErr("");
+    setOk("");
+    try {
+      const r = await rpc<PlatformSnapshot>(token, "admin_platform_settings_set", patch);
+      applySnapshot(r);
+      setOk(r.note || "已保存");
+      if (r.probe && r.probe.ok === false && r.probe.error) {
+        setErr(`已保存，但网关探测失败：${r.probe.error}`);
+      }
+    } catch (ex: any) {
+      setErr(ex.message || String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onSaveEngine = (e: FormEvent) => {
+    e.preventDefault();
+    const patch: Record<string, unknown> = {
+      gateway_base_url: gatewayUrl.trim(),
+      gateway_default_model: gatewayModel.trim(),
+      subscription_default_model: subModel.trim(),
+    };
+    if (gatewayKey.trim()) patch.gateway_api_key = gatewayKey.trim();
+    void savePlatform(patch);
+  };
+
+  const onSavePlatform = (e: FormEvent) => {
+    e.preventDefault();
+    void savePlatform(
+      {
+        public_base_url: publicUrl.trim(),
+        permission_mode: perm,
+        isolation_default_mode: iso,
+        ccmgr_max_live_sessions: Number(ccMax),
+        ccmgr_session_idle_ms: Math.round(Number(ccIdleMin) * 60_000),
+        ccmgr_idle_reap_interval_ms: Math.round(Number(ccReapSec) * 1000),
+        rate_limit_enabled: rlOn,
+        rate_limit_max: Number(rlMax),
+        rate_limit_window_sec: Number(rlWin),
+      },
+      true
+    );
+  };
+
   const onSyncHost = async () => {
     if (!token) return;
     setBusy(true);
@@ -92,7 +216,6 @@ export default function SettingsPage() {
     setOk("");
     try {
       const r = await rpc<any>(token, "admin_claude_auth_sync_host");
-      setState(r);
       const path = r.synced?.host_path || r.subscription?.host_path || "";
       setOk(
         "已从 Server 主机 Claude 登录同步凭证" +
@@ -115,8 +238,7 @@ export default function SettingsPage() {
     setErr("");
     setOk("");
     try {
-      const r = await rpc<EngineAuthState>(token, "admin_claude_auth_clear");
-      setState(r);
+      await rpc(token, "admin_claude_auth_clear");
       setOk("已清除平台凭证缓存");
       await load();
     } catch (ex: any) {
@@ -133,7 +255,6 @@ export default function SettingsPage() {
     setOk("");
     try {
       const r = await rpc<any>(token, "admin_claude_auth_verify");
-      setState(r);
       const v = r.verify;
       setOk(v ? `${v.ok ? "校验通过" : "校验失败"}：${v.detail || v.kind}` : "已校验");
     } catch (ex: any) {
@@ -143,7 +264,9 @@ export default function SettingsPage() {
     }
   };
 
-  const sub = state?.subscription;
+  const engine = state?.engine;
+  const sub = engine?.subscription;
+  const src = state?.sources || {};
 
   return (
     <div>
@@ -151,10 +274,8 @@ export default function SettingsPage() {
         <div>
           <h1 className="page-title">设置</h1>
           <p className="page-desc">
-            平台引擎认证：开发期用 lab 网关；上线切 <strong>claude_subscription</strong>
-            （直连 Anthropic OAuth，不经本机/lab 网关）。
-            订阅登录在 <strong>AWB Server 主机</strong>（与 Claude SDK / cc-mgr 同机）完成；
-            Server 会自动读取该机 <code>~/.claude/.credentials.json</code>，一般不用手贴 token。
+            网关地址、Key、默认模型、对外 URL 和会话策略在这里改，写入数据库后立即生效，不必改 env / 重启容器。
+            Key 只写不回显。
           </p>
         </div>
       </div>
@@ -171,17 +292,17 @@ export default function SettingsPage() {
             <div>
               <div className="muted">模式</div>
               <div style={{ display: "flex", alignItems: "center", gap: ".5rem", marginTop: ".2rem" }}>
-                <strong>{state.mode}</strong>
-                {state.ready ? (
+                <strong>{engine?.mode}</strong>
+                {engine?.ready ? (
                   <span className="badge ok">ready</span>
                 ) : (
-                  <span className="badge danger">{state.status || "error"}</span>
+                  <span className="badge danger">{engine?.status || "error"}</span>
                 )}
               </div>
             </div>
             <div>
               <div className="muted">默认模型</div>
-              <div style={{ marginTop: ".2rem" }}>{state.default_model || "—"}</div>
+              <div style={{ marginTop: ".2rem" }}>{engine?.default_model || "—"}</div>
             </div>
             <div>
               <div className="muted">模型目录</div>
@@ -189,13 +310,17 @@ export default function SettingsPage() {
                 {state.catalog?.source || "—"} · {state.catalog?.model_count ?? 0} 个
               </div>
             </div>
-            {state.gateway_base && (
+            <div>
+              <div className="muted">对外地址</div>
+              <div style={{ marginTop: ".2rem" }}>{state.public_base_url || "—"}</div>
+            </div>
+            {state.gateway?.base_url && (
               <div>
                 <div className="muted">网关</div>
-                <div style={{ marginTop: ".2rem" }}>{state.gateway_base}</div>
+                <div style={{ marginTop: ".2rem" }}>{state.gateway.base_url}</div>
               </div>
             )}
-            {state.error && <div className="err">{state.error}</div>}
+            {engine?.error && <div className="err">{engine.error}</div>}
           </div>
         )}
         {state?.catalog?.model_ids && state.catalog.model_ids.length > 0 && (
@@ -206,16 +331,14 @@ export default function SettingsPage() {
       </div>
 
       <div className="panel">
-        <h3>切换模式</h3>
+        <h3>引擎</h3>
         <form onSubmit={onSetMode}>
           <div className="row">
             <label>
-              引擎认证
+              认证模式
               <select value={mode} onChange={(e) => setMode(e.target.value)} disabled={busy}>
-                <option value="gateway">gateway — 开发网关（ANTHROPIC_BASE_URL）</option>
-                <option value="claude_subscription">
-                  claude_subscription — 直连 Anthropic OAuth（不走网关）
-                </option>
+                <option value="gateway">gateway — 开发网关</option>
+                <option value="claude_subscription">claude_subscription — 直连 Anthropic OAuth</option>
               </select>
             </label>
             <button type="submit" disabled={busy}>
@@ -229,6 +352,72 @@ export default function SettingsPage() {
         <p className="muted" style={{ marginTop: ".75rem" }}>
           切换模式会停止现有 cc-mgr daemon；下次会话按新模式拉起。
         </p>
+
+        <form onSubmit={onSaveEngine} style={{ marginTop: "1.1rem" }}>
+          <div className="row">
+            <label style={{ flex: 1, minWidth: 280 }}>
+              网关 Base URL
+              <input
+                value={gatewayUrl}
+                onChange={(e) => setGatewayUrl(e.target.value)}
+                placeholder="http://10.0.9.221:3000"
+                style={{ width: "100%" }}
+              />
+            </label>
+            <label style={{ flex: 1, minWidth: 240 }}>
+              网关 API Key（只写，不回显）
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={gatewayKey}
+                onChange={(e) => setGatewayKey(e.target.value)}
+                placeholder={
+                  state?.gateway?.api_key_configured
+                    ? `已配置 · fp=${state.gateway.api_key_fingerprint || "—"}`
+                    : "未配置，粘贴后保存"
+                }
+                style={{ width: "100%" }}
+              />
+            </label>
+          </div>
+          <div className="row" style={{ marginTop: ".75rem" }}>
+            <label>
+              网关默认模型
+              <input
+                list="awb-gateway-models"
+                value={gatewayModel}
+                onChange={(e) => setGatewayModel(e.target.value)}
+                placeholder="deepseek-v4-flash"
+              />
+              <datalist id="awb-gateway-models">
+                {catalogModels.map((m) => (
+                  <option key={m.id} value={m.id || ""}>
+                    {m.display_name || m.name || m.id}
+                  </option>
+                ))}
+              </datalist>
+            </label>
+            <label>
+              订阅默认模型
+              <select value={subModel} onChange={(e) => setSubModel(e.target.value)} disabled={busy}>
+                {["claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-haiku-4-5"]
+                  .concat(subModel && !["claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-haiku-4-5"].includes(subModel) ? [subModel] : [])
+                  .map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <button type="submit" disabled={busy}>
+              保存网关 / 模型
+            </button>
+          </div>
+          <p className="muted" style={{ marginTop: ".65rem" }}>
+            来源：网关 {src.gateway_base_url || "—"} · Key {src.gateway_api_key || "—"} · 模型{" "}
+            {src.gateway_default_model || "—"}。留空 Key 表示不改已有值。
+          </p>
+        </form>
       </div>
 
       <div className="panel">
@@ -246,9 +435,7 @@ export default function SettingsPage() {
             <span className="muted">fp={sub.token_fingerprint}</span>
             <span className="muted">refresh={sub.has_refresh ? "有" : "无"}</span>
             {sub.host_path && <span className="muted">host={sub.host_path}</span>}
-            {sub.subscription_type && (
-              <span className="muted">type={sub.subscription_type}</span>
-            )}
+            {sub.subscription_type && <span className="muted">type={sub.subscription_type}</span>}
           </div>
         ) : (
           <p className="muted" style={{ marginBottom: ".85rem" }}>
@@ -270,6 +457,91 @@ export default function SettingsPage() {
             扫描路径：{sub.host_candidates.join(" · ")}
           </p>
         )}
+      </div>
+
+      <div className="panel">
+        <h3>平台</h3>
+        <form onSubmit={onSavePlatform}>
+          <div className="row">
+            <label style={{ flex: 1, minWidth: 280 }}>
+              对外访问地址 public_base_url
+              <input
+                value={publicUrl}
+                onChange={(e) => setPublicUrl(e.target.value)}
+                placeholder="https://awb.example.com"
+                style={{ width: "100%" }}
+              />
+            </label>
+          </div>
+          <p className="muted" style={{ marginTop: ".45rem" }}>
+            新签发连接包默认用这个地址。来源 {src.public_base_url || "—"}。
+          </p>
+          <div className="row" style={{ marginTop: ".85rem" }}>
+            <label>
+              默认权限模式
+              <select value={perm} onChange={(e) => setPerm(e.target.value)} disabled={busy}>
+                {(state?.runtime?.permission_modes || Object.keys(PERM_LABEL)).map((id) => (
+                  <option key={id} value={id}>
+                    {PERM_LABEL[id] || id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              新账号默认隔离
+              <select value={iso} onChange={(e) => setIso(e.target.value)} disabled={busy}>
+                {(state?.isolation?.modes || Object.keys(ISO_LABEL)).map((id) => (
+                  <option key={id} value={id}>
+                    {ISO_LABEL[id] || id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="row" style={{ marginTop: ".85rem" }}>
+            <label>
+              每账号并发会话
+              <input type="number" min={1} max={100} value={ccMax} onChange={(e) => setCcMax(e.target.value)} />
+            </label>
+            <label>
+              空闲挂断（分钟）
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={ccIdleMin}
+                onChange={(e) => setCcIdleMin(e.target.value)}
+              />
+            </label>
+            <label>
+              回收间隔（秒）
+              <input
+                type="number"
+                min={1}
+                max={3600}
+                value={ccReapSec}
+                onChange={(e) => setCcReapSec(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="row" style={{ marginTop: ".85rem" }}>
+            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
+              <input type="checkbox" checked={rlOn} onChange={(e) => setRlOn(e.target.checked)} />
+              启用 RPC 限流
+            </label>
+            <label>
+              窗口内最大请求
+              <input type="number" min={1} max={10000} value={rlMax} onChange={(e) => setRlMax(e.target.value)} />
+            </label>
+            <label>
+              窗口秒数
+              <input type="number" min={1} max={3600} value={rlWin} onChange={(e) => setRlWin(e.target.value)} />
+            </label>
+            <button type="submit" disabled={busy}>
+              保存平台设置
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -358,13 +358,19 @@ def start_from_env(
     bind_host: str = "127.0.0.1",
     bind_port: int = 0,
 ) -> GatewayProxy | None:
-    """Start a gateway-mode proxy from supervisor ANTHROPIC_* env."""
-    base = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/")
-    key = (
-        os.environ.get("ANTHROPIC_API_KEY")
-        or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-        or ""
-    ).strip()
+    """Start a gateway-mode proxy from platform settings / supervisor env."""
+    try:
+        from . import platform_settings as ps
+
+        base = ps.gateway_base()
+        key = ps.gateway_api_key()
+    except Exception:
+        base = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/")
+        key = (
+            os.environ.get("ANTHROPIC_API_KEY")
+            or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+            or ""
+        ).strip()
     if not base or not key:
         log.warning("gateway proxy skipped: ANTHROPIC_BASE_URL/API_KEY missing")
         return None

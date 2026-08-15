@@ -1,0 +1,130 @@
+"""Unit tests for runtime-overridable platform settings."""
+
+from __future__ import annotations
+
+import os
+import unittest
+from unittest.mock import MagicMock
+
+from awb_server import platform_settings as ps
+from awb_server.config import Settings
+from awb_server.rate_limit import RateLimiter
+
+
+class PlatformSettingsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = MagicMock()
+        self.db: dict[str, object] = {}
+        self.store.get_platform_setting.side_effect = lambda key: self.db.get(key)
+        self.store.set_platform_setting.side_effect = self._set
+        self.store.delete_platform_setting.side_effect = self._delete
+        self.settings = Settings(public_base_url="http://boot.local:8788")
+        self._env_bak = {
+            k: os.environ.get(k)
+            for k in (
+                "ANTHROPIC_BASE_URL",
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_MODEL",
+                "AWB_PUBLIC_BASE_URL",
+                "AWB_CLAUDE_PERMISSION_MODE",
+                "AWB_CC_MGR_MAX_LIVE_SESSIONS",
+                "AWB_ISOLATION_MODE",
+            )
+        }
+        os.environ["ANTHROPIC_BASE_URL"] = "http://env-gw:3000"
+        os.environ["ANTHROPIC_API_KEY"] = "sk-env"
+        os.environ["ANTHROPIC_MODEL"] = "env-model"
+        os.environ.pop("AWB_PUBLIC_BASE_URL", None)
+        ps.configure(store=self.store, settings=self.settings)
+
+    def tearDown(self) -> None:
+        for k, v in self._env_bak.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        ps.configure(store=None, settings=None)
+
+    def _set(self, key: str, value: object, updated_by: str | None = None) -> None:
+        self.db[key] = value
+
+    def _delete(self, key: str) -> bool:
+        return self.db.pop(key, None) is not None
+
+    def test_falls_back_to_env_and_settings(self) -> None:
+        self.assertEqual(ps.gateway_base(), "http://env-gw:3000")
+        self.assertEqual(ps.gateway_api_key(), "sk-env")
+        self.assertEqual(ps.gateway_default_model(), "env-model")
+        self.assertEqual(ps.public_base_url(), "http://boot.local:8788")
+
+    def test_db_overrides_env(self) -> None:
+        ps.apply_patch(
+            {
+                "public_base_url": "https://awb.example.com",
+                "gateway_base_url": "http://10.0.9.221:3000",
+                "gateway_api_key": "sk-db-secret",
+                "gateway_default_model": "deepseek-v4-flash",
+            },
+            actor="admin",
+        )
+        self.assertEqual(ps.public_base_url(), "https://awb.example.com")
+        self.assertEqual(ps.gateway_base(), "http://10.0.9.221:3000")
+        self.assertEqual(ps.gateway_api_key(), "sk-db-secret")
+        self.assertEqual(ps.gateway_default_model(), "deepseek-v4-flash")
+        snap = ps.snapshot()
+        self.assertNotIn("sk-db-secret", str(snap))
+        self.assertTrue(snap["gateway"]["api_key_configured"])
+        self.assertEqual(snap["sources"]["public_base_url"], "db")
+
+    def test_empty_key_does_not_wipe(self) -> None:
+        ps.apply_patch({"gateway_api_key": "sk-keep"}, actor="admin")
+        ps.apply_patch({"gateway_api_key": "   "}, actor="admin")
+        self.assertEqual(ps.gateway_api_key(), "sk-keep")
+
+    def test_rejects_bad_url_and_permission(self) -> None:
+        with self.assertRaises(ValueError):
+            ps.apply_patch({"public_base_url": "not-a-url"}, actor="admin")
+        with self.assertRaises(ValueError):
+            ps.apply_patch({"permission_mode": "yolo"}, actor="admin")
+        with self.assertRaises(ValueError):
+            ps.apply_patch({"isolation_default_mode": "root"}, actor="admin")
+
+    def test_apply_live_updates_limiter_and_admin(self) -> None:
+        limiter = RateLimiter(max_calls=10, window_sec=5)
+        admin = MagicMock()
+        ps.apply_patch(
+            {
+                "rate_limit_max": 40,
+                "rate_limit_window_sec": 20,
+                "public_base_url": "https://live.example",
+                "isolation_default_mode": "os_user_sandbox",
+            },
+            actor="admin",
+        )
+        ps.apply_live(settings=self.settings, limiter=limiter, admin=admin)
+        self.assertEqual(limiter.max_calls, 40)
+        self.assertEqual(limiter.window_sec, 20.0)
+        self.assertEqual(self.settings.public_base_url, "https://live.example")
+        self.assertEqual(self.settings.isolation_default_mode, "os_user_sandbox")
+        self.assertEqual(admin.public_base_url, "https://live.example")
+
+    def test_apply_to_environ_writes_resolved_values(self) -> None:
+        ps.apply_patch(
+            {
+                "gateway_base_url": "http://gw.internal:3000",
+                "gateway_default_model": "deepseek-v4-flash",
+                "permission_mode": "ask",
+                "ccmgr_max_live_sessions": 3,
+            },
+            actor="admin",
+        )
+        ps.apply_to_environ()
+        self.assertEqual(os.environ["ANTHROPIC_BASE_URL"], "http://gw.internal:3000")
+        self.assertEqual(os.environ["ANTHROPIC_MODEL"], "deepseek-v4-flash")
+        self.assertEqual(os.environ["AWB_CLAUDE_PERMISSION_MODE"], "ask")
+        self.assertEqual(os.environ["CC_MGR_MAX_LIVE_SESSIONS"], "3")
+
+
+if __name__ == "__main__":
+    unittest.main()

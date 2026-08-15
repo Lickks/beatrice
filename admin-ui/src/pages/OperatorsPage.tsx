@@ -12,6 +12,7 @@ export default function OperatorsPage() {
   const [displayName, setDisplayName] = useState("");
   const [defaultWs, setDefaultWs] = useState(true);
   const [createOsUser, setCreateOsUser] = useState(true);
+  const [isolationMode, setIsolationMode] = useState("os_user");
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
@@ -28,6 +29,12 @@ export default function OperatorsPage() {
       try {
         const info = await rpc<{ public_base_url: string }>(token, "admin_public_base_url");
         setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
+        try {
+          const plat = await rpc<any>(token, "admin_platform_settings_get");
+          if (plat?.isolation?.default_mode) setIsolationMode(plat.isolation.default_mode);
+        } catch {
+          /* keep default */
+        }
         await load();
       } catch (e: any) {
         setErr(e.message);
@@ -46,6 +53,7 @@ export default function OperatorsPage() {
         display_name: displayName.trim() || name.trim(),
         create_default_workspace: defaultWs,
         create_unix_user: createOsUser,
+        isolation_mode: isolationMode,
         issue_connection_pack: true,
         server_url: serverUrl.trim() || undefined,
       });
@@ -119,6 +127,14 @@ export default function OperatorsPage() {
             <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
               <input type="checkbox" checked={createOsUser} onChange={(e) => setCreateOsUser(e.target.checked)} />
               Linux 隔离用户
+            </label>
+            <label>
+              隔离模式
+              <select value={isolationMode} onChange={(e) => setIsolationMode(e.target.value)}>
+                <option value="off">off — 不隔离</option>
+                <option value="os_user">os_user — Linux 用户</option>
+                <option value="os_user_sandbox">os_user_sandbox — 用户 + bwrap</option>
+              </select>
             </label>
           </div>
           <div className="row" style={{ marginTop: ".75rem" }}>

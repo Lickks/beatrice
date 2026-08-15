@@ -43,11 +43,11 @@ mkdir -p "$AWB_DATA_DIR"
 # the data dir root + SQLite/audit files stay with the supervisor user.
 
 if [[ -z "${ANTHROPIC_API_KEY}" || -z "${ANTHROPIC_BASE_URL}" ]]; then
-  echo "[entrypoint] ERROR: ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY are required for real Claude Code"
-  echo "[entrypoint] got BASE_URL='${ANTHROPIC_BASE_URL}' KEY_len=${#ANTHROPIC_API_KEY}"
-  exit 1
+  echo "[entrypoint] WARN: ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY unset"
+  echo "[entrypoint] configure them in Admin /settings, or switch to claude_subscription"
+else
+  echo "[entrypoint] Claude gateway: $ANTHROPIC_BASE_URL model=$ANTHROPIC_MODEL key_len=${#ANTHROPIC_API_KEY}"
 fi
-echo "[entrypoint] Claude gateway: $ANTHROPIC_BASE_URL model=$ANTHROPIC_MODEL key_len=${#ANTHROPIC_API_KEY}"
 echo "[entrypoint] MySQL ${AWB_MYSQL_USER}@${AWB_MYSQL_HOST}:${AWB_MYSQL_PORT}/${AWB_MYSQL_DATABASE}"
 echo "[entrypoint] OS isolation: enabled=${AWB_ISOLATION_ENABLED} mode=${AWB_ISOLATION_MODE} sandbox=${AWB_ISOLATION_SANDBOX}"
 if [[ "${AWB_ISOLATION_MODE}" == "os_user_sandbox" ]]; then

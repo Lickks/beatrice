@@ -13,7 +13,7 @@
 | `/` | **概览** | 账号/Token/工作区/会话/24h turn 等计数 + 快捷入口 |
 | `/operators` | **账号** | 列表、创建账号 |
 | `/operators/:name` | **账号详情** | 左侧子导航：概要 / **连接包** / 隔离 / 工作区 / 用量 等 |
-| `/settings` | **设置** | 平台与引擎相关设置 |
+| `/settings` | **设置** | 引擎模式、网关 URL/Key、默认模型、对外 URL、权限/cc-mgr/限流/新账号隔离默认 |
 
 旧入口已重定向到账号：
 
@@ -99,7 +99,19 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 - 绑定 OS 用户、跑 **Doctor**、修复目录权限
 - 停用 / 恢复 / 归档
 
-Linux 生产：建号默认自动 provision；Windows 开发主机隔离强制 off。
+Linux 生产：建号默认自动 provision；Windows 开发主机隔离强制 off。建号表单可显式选 `off` / `os_user` / `os_user_sandbox`，默认值来自设置页。
+
+### 设置（平台配置）
+
+`/settings` 写入 MySQL `platform_settings`，覆盖 env / TOML，**不必重启容器**：
+
+| 区块 | 可改 |
+|---|---|
+| 引擎 | 模式、网关 Base URL、API Key（只写）、网关/订阅默认模型 |
+| 订阅 | 同步/清除主机 Claude 登录 |
+| 平台 | `public_base_url`、默认权限模式、新账号隔离默认、cc-mgr 并发/空闲、RPC 限流 |
+
+Key 不回显，只显示 fingerprint。改网关或 cc-mgr 策略会停现有 daemon，下次会话按新配置拉起。
 
 ### 人走 / 丢 token
 

@@ -45,15 +45,15 @@ CLAUDE_EFFORTS: list[dict[str, str]] = [
 
 
 def _gateway_base() -> str:
-    return (os.environ.get("ANTHROPIC_BASE_URL") or "").strip().rstrip("/")
+    from . import platform_settings as ps
+
+    return ps.gateway_base()
 
 
 def _gateway_key() -> str:
-    return (
-        os.environ.get("ANTHROPIC_API_KEY")
-        or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-        or ""
-    ).strip()
+    from . import platform_settings as ps
+
+    return ps.gateway_api_key()
 
 
 def _resolve_absolute(env_name: str, default: str) -> str | None:
@@ -76,11 +76,9 @@ def _resolve_absolute(env_name: str, default: str) -> str | None:
 
 
 def _default_model_id() -> str:
-    return (
-        os.environ.get("ANTHROPIC_MODEL")
-        or os.environ.get("AWB_CLAUDE_MODEL")
-        or "deepseek-v4-flash"
-    ).strip() or "deepseek-v4-flash"
+    from . import platform_settings as ps
+
+    return ps.gateway_default_model() or "deepseek-v4-flash"
 
 
 # Known context windows for models the gateway does NOT report (its /v1/models

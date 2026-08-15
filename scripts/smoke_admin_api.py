@@ -60,6 +60,30 @@ def main() -> int:
             stats = r.json()["result"]
             assert stats["operators_total"] >= 1
 
+            r = _rpc(client, admin, "admin_platform_settings_get", {})
+            assert r.status_code == 200, r.text
+            plat = r.json()["result"]
+            assert plat.get("public_base_url")
+            assert "sk-" not in str(plat.get("gateway") or {})
+            r = _rpc(
+                client,
+                admin,
+                "admin_platform_settings_set",
+                {
+                    "public_base_url": "https://awb.smoke.local",
+                    "permission_mode": "ask",
+                    "isolation_default_mode": "os_user",
+                    "rate_limit_enabled": False,
+                },
+            )
+            assert r.status_code == 200, r.text
+            saved = r.json()["result"]
+            assert saved["public_base_url"] == "https://awb.smoke.local"
+            assert saved["runtime"]["permission_mode"] == "ask"
+            assert "sk-" not in str(saved.get("gateway") or {})
+            r = _rpc(client, admin, "admin_public_base_url", {})
+            assert r.json()["result"]["public_base_url"] == "https://awb.smoke.local"
+
             r = _rpc(
                 client,
                 admin,

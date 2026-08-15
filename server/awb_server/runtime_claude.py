@@ -514,13 +514,17 @@ class TurnRuntime:
         if turn.get("plan_mode"):
             permission_mode = "plan"
         else:
+            from . import platform_settings as ps
+
             permission_mode = (
                 str(turn.get("permission_mode") or "").strip()
-                or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
+                or ps.permission_mode()
             )
+        from . import platform_settings as ps
+
         model = (
             str(turn.get("model") or "").strip()
-            or os.environ.get("ANTHROPIC_MODEL")
+            or ps.gateway_default_model()
             or os.environ.get("AWB_CLAUDE_MODEL")
         )
         # Claude Code window hint: for models with a 1M+ context (see
@@ -645,14 +649,16 @@ class TurnRuntime:
         sid = session["id"]
         tid = turn["id"]
         cmd = self._build_claude_cmd(session, turn)
+        from . import platform_settings as ps
+
         model = (
             str(turn.get("model") or "").strip()
-            or os.environ.get("ANTHROPIC_MODEL")
+            or ps.gateway_default_model()
             or os.environ.get("AWB_CLAUDE_MODEL")
         )
         permission_mode = (
             str(turn.get("permission_mode") or "").strip()
-            or os.environ.get("AWB_CLAUDE_PERMISSION_MODE", "bypassPermissions")
+            or ps.permission_mode()
         )
         self._emit(
             sid,

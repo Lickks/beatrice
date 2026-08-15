@@ -1680,6 +1680,7 @@ class Store:
             "tokens",
             "workspaces",
             "operators",
+            "platform_settings",
         ]
         with self._conn() as conn:
             with conn.cursor() as cur:

@@ -43,8 +43,12 @@ def create_app(settings: Settings) -> FastAPI:
     store = Store(settings.mysql_config(), settings.operators_root)
     # Platform engine auth (gateway | claude_subscription) — runtime switchable.
     from . import engine_auth
+    from . import platform_settings as platset
 
     engine_auth.configure(store=store, data_dir=settings.data_dir)
+    platset.configure(store=store, settings=settings)
+    platset.apply_to_environ()
+    platset.apply_live(settings=settings)
 
     # Gateway proxy: real ANTHROPIC_API_KEY stays in the supervisor; operator
     # children only see a dummy token + local proxy URL (export boundary).
@@ -77,17 +81,18 @@ def create_app(settings: Settings) -> FastAPI:
 
     admin_svc = AdminService(
         store,
-        public_base_url=settings.public_base_url
-        or f"http://{settings.host}:{settings.port}",
+        public_base_url=platset.public_base_url(),
         settings=settings,
         ccmgr=ccmgr,
         process_registry=procs,
     )
-    router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
     limiter = RateLimiter(
-        max_calls=settings.rate_limit_max,
-        window_sec=settings.rate_limit_window_sec,
+        max_calls=platset.rate_limit_max(),
+        window_sec=platset.rate_limit_window_sec(),
     )
+    admin_svc.limiter = limiter
+    platset.apply_live(settings=settings, limiter=limiter, admin=admin_svc)
+    router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
 
     app = FastAPI(title="Agent Workbench Server", version="0.1.0")
     app.state.settings = settings

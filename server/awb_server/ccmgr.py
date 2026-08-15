@@ -138,14 +138,21 @@ class CcMgrHost:
         are dropped so Claude-side `printenv` cannot exfiltrate them.
         """
         extra: dict[str, str] = {}
-        for var in (
-            "CC_MGR_SESSION_IDLE_MS",
-            "CC_MGR_MAX_LIVE_SESSIONS",
-            "CC_MGR_IDLE_REAP_INTERVAL_MS",
-        ):
-            server_var = f"AWB_{var}"
-            if os.environ.get(server_var):
-                extra[var] = os.environ[server_var]
+        try:
+            from . import platform_settings as ps
+
+            extra["CC_MGR_SESSION_IDLE_MS"] = str(ps.ccmgr_session_idle_ms())
+            extra["CC_MGR_MAX_LIVE_SESSIONS"] = str(ps.ccmgr_max_live_sessions())
+            extra["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ps.ccmgr_idle_reap_interval_ms())
+        except Exception:
+            for var in (
+                "CC_MGR_SESSION_IDLE_MS",
+                "CC_MGR_MAX_LIVE_SESSIONS",
+                "CC_MGR_IDLE_REAP_INTERVAL_MS",
+            ):
+                server_var = f"AWB_{var}"
+                if os.environ.get(server_var):
+                    extra[var] = os.environ[server_var]
         child_env = build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
@@ -155,11 +162,13 @@ class CcMgrHost:
         # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
         # match the daemon's own defaults when unset: 30min idle, max 5 live.
         if "CC_MGR_SESSION_IDLE_MS" not in child_env:
-            child_env["CC_MGR_SESSION_IDLE_MS"] = "1800000"
+            child_env["CC_MGR_SESSION_IDLE_MS"] = extra.get("CC_MGR_SESSION_IDLE_MS", "1800000")
         if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
-            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = "5"
+            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = extra.get("CC_MGR_MAX_LIVE_SESSIONS", "5")
         if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
-            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = "60000"
+            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = extra.get(
+                "CC_MGR_IDLE_REAP_INTERVAL_MS", "60000"
+            )
         return child_env
 
     def ensure_daemon(self, operator: Operator | str) -> Path:

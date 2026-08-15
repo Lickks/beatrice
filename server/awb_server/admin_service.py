@@ -31,6 +31,7 @@ class AdminService:
         self.public_base_url = (public_base_url or "").rstrip("/") or None
         self.ccmgr = ccmgr
         self.procs = process_registry
+        self.limiter = None
 
     def _stop_operator_runtime(self, op: Operator) -> dict[str, Any]:
         """Stop the operator's live processes + cc-mgr daemon.
@@ -78,7 +79,11 @@ class AdminService:
         Fail closed on OS isolation hosts: half-provisioned accounts are not returned.
         Non-POSIX / isolation off: skip OS user steps, still create root + default ws + pack.
         """
-        mode = (isolation_mode or self.settings.isolation_default_mode).strip().lower()
+        from . import platform_settings as platset
+
+        mode = (
+            isolation_mode or platset.isolation_default_mode() or self.settings.isolation_default_mode
+        ).strip().lower()
         if mode not in ("off", "os_user", "os_user_sandbox"):
             mode = "off"
         cred = (credential_mode or self.settings.credential_default_mode).strip().lower()
@@ -537,7 +542,9 @@ class AdminService:
         return self.store.operator_usage(operator_name, days=days)
 
     def public_base_url_info(self) -> dict[str, Any]:
-        return {"public_base_url": self.public_base_url or "http://127.0.0.1:8788"}
+        from . import platform_settings as platset
+
+        return {"public_base_url": platset.public_base_url() or self.public_base_url or "http://127.0.0.1:8788"}
 
     def create_workspace(self, operator_name: str, name: str) -> dict[str, Any]:
         op = self.store.get_operator_by_name(operator_name)
@@ -717,3 +724,126 @@ class AdminService:
             ),
         }
         return result
+
+    # ------------------------------------------------------------------ #
+    # Platform settings (public URL / gateway / model / policy)
+    # ------------------------------------------------------------------ #
+
+    def _restart_gateway_proxy(self) -> str:
+        from . import engine_auth
+        from . import gateway_proxy as gp
+        from .isolation import get_gateway_proxy, set_gateway_proxy
+
+        if not getattr(self.settings, "isolation_gateway_proxy", True):
+            return "proxy_disabled"
+        old = get_gateway_proxy()
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            set_gateway_proxy(None)
+        if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+            return "subscription_direct_oauth"
+        bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
+        bind_port = int(getattr(self.settings, "isolation_gateway_proxy_port", 0) or 0)
+        try:
+            new_proxy = gp.start_from_env(bind_host=bind_host, bind_port=bind_port)
+        except Exception as e:  # noqa: BLE001
+            set_gateway_proxy(None)
+            return f"proxy_restart_failed:{e}"
+        set_gateway_proxy(new_proxy)
+        if new_proxy is None:
+            return "proxy_unavailable"
+        return f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
+
+    def _stop_all_daemons(self) -> int:
+        if self.ccmgr is None:
+            return 0
+        try:
+            return int(self.ccmgr.stop_all() or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _probe_gateway(self) -> dict[str, Any]:
+        from . import models as modelsmod
+
+        models, err = modelsmod._fetch_gateway_models()
+        return {
+            "ok": bool(models) and not err,
+            "model_count": len(models or []),
+            "model_ids": [m.get("id") for m in (models or [])[:20]],
+            "error": err,
+        }
+
+    def platform_settings_get(self) -> dict[str, Any]:
+        from . import engine_auth
+        from . import models as modelsmod
+        from . import platform_settings as platset
+
+        out = platset.snapshot()
+        st = engine_auth.status()
+        out["engine"] = st.to_public()
+        try:
+            catalog = modelsmod.list_models()
+            out["catalog"] = {
+                "source": catalog.get("source"),
+                "default_model": catalog.get("default_model"),
+                "model_count": len(catalog.get("models") or []),
+                "model_ids": [m.get("id") for m in (catalog.get("models") or [])[:40]],
+                "models": catalog.get("models") or [],
+                "error": catalog.get("error"),
+            }
+        except Exception as e:  # noqa: BLE001
+            out["catalog"] = {"error": str(e), "models": [], "model_ids": []}
+        return out
+
+    def platform_settings_set(self, patch: dict[str, Any]) -> dict[str, Any]:
+        from . import platform_settings as platset
+
+        changed = platset.apply_patch(patch or {}, actor="admin")
+        platset.apply_to_environ()
+        platset.apply_live(settings=self.settings, limiter=self.limiter, admin=self)
+
+        gateway_touch = any(
+            k in changed
+            for k in ("gateway_base_url", "gateway_api_key", "gateway_default_model")
+        )
+        ccmgr_touch = any(
+            k in changed
+            for k in (
+                "ccmgr_max_live_sessions",
+                "ccmgr_session_idle_ms",
+                "ccmgr_idle_reap_interval_ms",
+            )
+        )
+        proxy_note = "unchanged"
+        if gateway_touch:
+            proxy_note = self._restart_gateway_proxy()
+        restarted = 0
+        if gateway_touch or ccmgr_touch:
+            restarted = self._stop_all_daemons()
+
+        out = self.platform_settings_get()
+        out["changed"] = changed
+        out["daemons_stopped"] = restarted
+        out["proxy"] = proxy_note
+        if gateway_touch or "gateway_base_url" in (patch or {}):
+            out["probe"] = self._probe_gateway()
+        else:
+            out["probe"] = None
+        bits = []
+        if changed:
+            bits.append("已保存 " + "、".join(changed))
+        else:
+            bits.append("没有需要写入的字段")
+        if restarted:
+            bits.append(f"已停 {restarted} 个 cc-mgr daemon")
+        probe = out.get("probe")
+        if isinstance(probe, dict):
+            if probe.get("ok"):
+                bits.append(f"网关探测成功（{probe.get('model_count') or 0} 个模型）")
+            elif probe.get("error"):
+                bits.append(f"网关探测失败：{probe.get('error')}")
+        out["note"] = " · ".join(bits)
+        return out

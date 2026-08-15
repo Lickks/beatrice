@@ -105,6 +105,8 @@ class RpcRouter:
             "admin_claude_auth_sync_host": self.admin_claude_auth_sync_host,
             "admin_claude_auth_clear": self.admin_claude_auth_clear,
             "admin_claude_auth_verify": self.admin_claude_auth_verify,
+            "admin_platform_settings_get": self.admin_platform_settings_get,
+            "admin_platform_settings_set": self.admin_platform_settings_set,
             "model_list": self.model_list,
             "agent_capabilities": self.agent_capabilities,
             "ccmgr_status": self.ccmgr_status,
@@ -1269,6 +1271,17 @@ class RpcRouter:
     def admin_claude_auth_verify(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         return self.admin.claude_auth_verify()
+
+    def admin_platform_settings_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.platform_settings_get()
+
+    def admin_platform_settings_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        try:
+            return self.admin.platform_settings_set(params)
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
