@@ -61,32 +61,31 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 |---|---|---|
 | `admin_stats` | — | 概览计数（含 `claims_open` 等） |
 | `admin_operator_list` | — | operators + 计数 |
-| `admin_operator_create` | `name`, `display_name?`, `create_default_workspace?`, `issue_connection_pack?`, isolation 相关…, `workspace_quota_bytes?` | 建号 + 默认同发连接包 + Linux 可 auto provision；配额覆盖（0=不限） |
-| `admin_operator_get` | `name` \| `id` | 详情（tokens/workspaces/sessions/claims…） |
+| `admin_operator_create` | `name`, `display_name?`, isolation 相关…, `workspace_quota_bytes?` | 建号 + 生成一次性初始密码（`initial_password` 只返回一次）+ Linux 可 auto provision；配额覆盖（0=不限）。不再默认签发连接包 |
+| `admin_operator_get` | `name` \| `id` | 详情（tokens/workspaces/sessions…） |
 | `admin_operator_update` | `name`, `display_name?`, `workspace_quota_bytes?` | 显示名 / 工作区配额覆盖（`null`=跟随全局，`0`=不限，>0=自定义 MB 数） |
 | `admin_operator_set_active` | `name`, `active` | 启用/停用（停用 → token 401） |
 | `admin_operator_provision` | `name`… | 补 OS 用户/目录树 |
 | `admin_operator_doctor` | `name`… | 隔离健康检查 |
 | `admin_operator_set_isolation` | `name`, `isolation_mode`, unix 字段… | 绑定隔离 |
 | `admin_operator_suspend` / `resume` / `archive` | `name`… | 生命周期 |
-| `admin_operator_delete` | `name` | **物理删除**（不可恢复）：停 runtime → 删全部 DB 行（usage/turns、sessions、workspaces、claims、tokens、operators）→ 删 `personal_root` 磁盘树 → `userdel`。Web 端二次确认并提示后果 |
+| `admin_operator_reset_password` | `name` | **重置密码**：生成新密码（`password` 只返回一次）+ 吊销该账号全部 token（旧会话 401） |
+| `admin_operator_delete` | `name` | **物理删除**（不可恢复）：停 runtime → 删全部 DB 行（usage/turns、sessions、workspaces、tokens、operators）→ 删 `personal_root` 磁盘树 → `userdel`。Web 端二次确认并提示后果 |
 | `admin_operator_usage` | `operator`, `days?` | 用量 totals + daily + recent turns |
 | `admin_token_list` | `operator?` | token 元数据 |
-| `admin_token_issue` | `operator`, `label?`, `server_url?`, `with_claim?`… | 签发；`client_profile` 存档可回看 |
-| `admin_connection_pack_get` | `operator` | **重复查看** 已存档扁平连接包 |
+| `admin_token_issue` | `operator`, `label?`, `server_url?` | 签发（自动化/脚本用）；`client_profile` 存档可回看 |
 | `admin_token_revoke` | `token_id` | 吊销 |
 | `admin_token_revoke_all` | `operator` | 吊销该账号全部 |
-| `admin_token_rotate` | `operator`, `server_url?`, `with_claim?` | 吊销全部 + 新连接包（Admin「重新生成」） |
-| `admin_public_base_url` | — | 默认写入连接包的 base URL |
+| `admin_token_rotate` | `operator`, `server_url?` | 吊销全部 + 新 token pack |
+| `admin_public_base_url` | — | 默认写入 token pack 的 base URL |
 | `admin_workspace_list` | `operator?` | 跨人 workspace |
 | `admin_workspace_create` | `operator`, `name` | 代建 |
 | `admin_session_list` | `operator?` | 跨人 session |
-| `admin_claim_list` | `operator?` | 领取码元数据（非主路径 UI） |
-| `admin_claim_revoke` | `claim_id` | 作废未领码 |
 | `admin_engine_auth_get` / `set` | … | 引擎认证模式 |
 | `admin_claude_auth_update` / `sync_host` / `clear` / `verify` | … | Claude 订阅/主机登录同步 |
 
-> 无 `admin_audit_*`：审计子系统已移除。
+> 无 `admin_audit_*`：审计子系统已移除。  
+> 连接包/领取码相关 RPC（`admin_connection_pack_get`、`admin_claim_list`、`admin_claim_revoke`）已随账号登录下线。
 
 ## Runtime
 
@@ -107,6 +106,8 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | path | notes |
 |---|---|
 | `GET /health` | 无鉴权 |
+| `POST /auth/login` | 账号登录：`{operator, password}` → `{access_token, operator, display_name}`（IP 级限流） |
+| `POST /auth/logout` | 吊销当前会话 token（Bearer，幂等） |
 | `GET /whoami` | 同 RPC whoami |
 | `POST /fs/upload` | multipart：`workspace`, `path`, `file`（max 100MiB）；属主 chown operator |
 | `GET /fs/download` | query：`workspace`, `path` → 流式下载 |
@@ -115,8 +116,6 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `GET /admin/` | Admin SPA |
 | `GET /admin/processes` | 进程列表 |
 | `POST /admin/reap` | 强制回收 |
-| `GET /claim/{code}` | 公开领取页（可选） |
-| `POST /claim/{code}/redeem` | 一次性 redeem → `{ client_profile }` |
 
 ## 个人工作区磁盘配额（workspace quota）
 

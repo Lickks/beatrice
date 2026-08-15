@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import PackModal from "../components/PackModal";
+import PasswordModal from "../components/PasswordModal";
 import { IconPlus, IconRefresh } from "../icons";
 
 export default function OperatorsPage() {
@@ -12,9 +12,8 @@ export default function OperatorsPage() {
   const [displayName, setDisplayName] = useState("");
   const [createOsUser, setCreateOsUser] = useState(true);
   const [isolationMode, setIsolationMode] = useState("os_user_sandbox");
-  const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
-  const [pack, setPack] = useState<any | null>(null);
+  const [passwordModal, setPasswordModal] = useState<{ operator: string; password: string } | null>(null);
 
   const load = async () => {
     if (!token) return;
@@ -27,11 +26,10 @@ export default function OperatorsPage() {
     void load().catch((e) => setErr(e.message));
     void (async () => {
       try {
-        const info = await rpc<{ public_base_url?: string; isolation_default_mode?: string }>(
+        const info = await rpc<{ isolation_default_mode?: string }>(
           token,
           "admin_public_base_url"
         );
-        setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
         if (info.isolation_default_mode) setIsolationMode(info.isolation_default_mode);
       } catch {
         /* 表单默认值失败不影响列表 */
@@ -44,19 +42,19 @@ export default function OperatorsPage() {
     if (!token) return;
     setErr("");
     try {
-      // 创建账号默认绑定签发连接包（服务端 issue_connection_pack=true）。
-      // 每个账号必带 default 工作区（产品对话模式依赖它），不接受关闭。
+      // 建号即生成一次性初始密码（系统生成，只显示这一次），用户凭账号密码登录桌面端。
       const created = await rpc<any>(token, "admin_operator_create", {
         name: name.trim(),
         display_name: displayName.trim() || name.trim(),
         create_default_workspace: true,
         create_unix_user: createOsUser,
         isolation_mode: isolationMode,
-        issue_connection_pack: true,
-        server_url: serverUrl.trim() || undefined,
       });
-      if (created?.connection_pack) {
-        setPack(created.connection_pack);
+      if (created?.initial_password) {
+        setPasswordModal({
+          operator: created.name || name.trim(),
+          password: created.initial_password,
+        });
       }
       setName("");
       setDisplayName("");
@@ -72,7 +70,7 @@ export default function OperatorsPage() {
         <div>
           <h1 className="page-title">账号</h1>
           <p className="page-desc">
-            建号即签发一个连接包。之后可在账号详情随时查看 JSON；换包用「重新生成」。
+            建号即生成一次性初始密码。用户凭账号 + 密码登录桌面端；忘记密码可在账号详情重置。
           </p>
         </div>
         <button className="secondary" onClick={() => load().catch((e) => setErr(e.message))}>
@@ -131,26 +129,10 @@ export default function OperatorsPage() {
               </select>
             </label>
           </div>
-          <div className="row" style={{ marginTop: ".75rem" }}>
-            <label style={{ flex: 1, minWidth: 280 }}>
-              连接包 server_url（创建时写入，发给别人时不要用错地址）
-              <input
-                value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="http://host:8788"
-                style={{ width: "100%" }}
-              />
-            </label>
-          </div>
-          {serverUrl && (
-            <p className="muted" style={{ marginTop: ".5rem" }}>
-              预览：对方将连接 <code>{serverUrl.replace(/\/$/, "")}</code> · 创建后自动弹出连接包
-            </p>
-          )}
           <div className="row" style={{ marginTop: ".85rem" }}>
             <button type="submit">
               <IconPlus />
-              创建并签发连接包
+              创建账号（生成初始密码）
             </button>
           </div>
         </form>
@@ -213,7 +195,13 @@ export default function OperatorsPage() {
           </tbody>
         </table>
       </div>
-      {pack && <PackModal pack={pack} onClose={() => setPack(null)} />}
+      {passwordModal && (
+        <PasswordModal
+          operator={passwordModal.operator}
+          password={passwordModal.password}
+          onClose={() => setPasswordModal(null)}
+        />
+      )}
     </div>
   );
 }

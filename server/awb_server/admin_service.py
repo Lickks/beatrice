@@ -10,7 +10,7 @@ from .isolation import (
     ensure_os_tree,
     ensure_unix_user,
 )
-from .store import UNCHANGED, Operator, Store
+from .store import UNCHANGED, Operator, Store, new_initial_password
 
 
 class AdminService:
@@ -61,7 +61,7 @@ class AdminService:
         home_dir: str | None = None,
         credential_mode: str | None = None,
         create_unix_user: bool | None = None,
-        issue_connection_pack: bool = True,
+        issue_connection_pack: bool = False,
         server_url: str | None = None,
         auto_provision: bool = True,
         workspace_quota_bytes: int | None = None,
@@ -69,15 +69,15 @@ class AdminService:
         """Create an operator account fully ready for product use.
 
         Product contract (isolation on + POSIX + root server):
-          1. MySQL operators row
+          1. MySQL operators row (+ 系统生成一次性初始密码，仅本次返回明文)
           2. personal_root + workspaces/
           3. Linux user (useradd) + uid/gid bound
           4. ensure_os_tree (home/.claude/tmp, workspaces, state → 0700 op-owned)
           5. default workspace ``default`` (op-owned)
-          6. connection pack (token + client_profile)
 
         Fail closed on OS isolation hosts: half-provisioned accounts are not returned.
-        Non-POSIX / isolation off: skip OS user steps, still create root + default ws + pack.
+        Non-POSIX / isolation off: skip OS user steps, still create root + default ws.
+        Connection pack issuance is opt-in (automation); product path is account login.
         """
         from . import platform_settings as platset
 
@@ -145,6 +145,9 @@ class AdminService:
             created_unix=created_unix,
             workspace_quota_bytes=workspace_quota_bytes,
         )
+        # 账号登录主路径：建号即生成一次性初始密码（明文只出现在本次返回值里）。
+        initial_password = new_initial_password()
+        self.store.set_operator_password(op.name, initial_password)
 
         # Full OS tree + ownership right after create (not a separate admin click).
         if mode != "off" and auto_provision and op.unix_user and op.unix_uid is not None:
@@ -227,10 +230,11 @@ class AdminService:
                     and provision.get("ok")
                 )
             ),
+            "initial_password": initial_password,
         }
         if provision is not None:
             out["provision"] = provision
-        # Connection pack is bound to the account: create ⇒ issue one pack by default.
+        # Connection pack is opt-in (automation); product path is account login.
         if issue_connection_pack:
             pack = self.issue_token_pack(
                 op.name,
@@ -644,7 +648,6 @@ class AdminService:
         if not op:
             return None
         tokens = self.store.list_tokens(op.name)
-        claims = self.store.list_claims(op.name)
         workspaces = [
             {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
             for w in self.store.list_workspaces(op)
@@ -721,8 +724,6 @@ class AdminService:
         *,
         label: str = "",
         server_url: str | None = None,
-        with_claim: bool = False,
-        claim_ttl_hours: int = 72,
     ) -> dict[str, Any]:
         tid, plain = self.store.issue_token(operator_name, label)
         op = self.store.get_operator_by_name(operator_name)
@@ -738,54 +739,32 @@ class AdminService:
         }
         # Persist pack so admin UI can re-open the same JSON later.
         self.store.set_token_profile(tid, profile)
-        out: dict[str, Any] = {
+        return {
             "token_id": tid,
             "access_token": plain,
             "operator": op.name,
             "label": label or "",
             "client_profile": profile,
         }
-        if with_claim:
-            cid, code, meta = self.store.create_claim(
-                operator=op,
-                token_id=tid,
-                payload=profile,
-                ttl_hours=claim_ttl_hours,
-                label=label or "connection-pack",
-            )
-            out["claim"] = {
-                "id": cid,
-                "code": code,
-                "url": f"{base}/claim/{code}",
-                "expires_at": meta["expires_at"],
-            }
-        return out
 
-    def get_connection_pack(self, operator_name: str) -> dict[str, Any] | None:
-        """Return the active connection pack (client_profile) if stored."""
-        op = self.store.get_operator_by_name(operator_name)
+    def reset_operator_password(self, name_or_id: str) -> dict[str, Any]:
+        """生成新密码并设置；联动吊销该账号全部 token（旧会话立即失效）。
+
+        忘记密码/两边都忘了的场景统一走这里：不依赖旧密码，生成新密码返回
+        明文一次（关闭后只能再次重置），并踢掉全部旧登录会话。
+        """
+        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
-            return None
-        active = [t for t in self.store.list_tokens(op.name) if not t.get("revoked_at")]
-        if not active:
-            return None
-        # list_tokens is newest-first
-        t = active[0]
-        profile = t.get("client_profile")
-        if not isinstance(profile, dict) or not profile.get("access_token"):
-            return {
-                "token_id": t.get("id"),
-                "operator": op.name,
-                "client_profile": None,
-                "needs_regenerate": True,
-            }
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        password = new_initial_password()
+        self.store.set_operator_password(op.name, password)
+        revoked = self.store.revoke_all_tokens(op.name)
         return {
-            "token_id": t.get("id"),
-            "access_token": profile.get("access_token"),
+            "ok": True,
             "operator": op.name,
-            "label": t.get("label") or "",
-            "client_profile": profile,
-            "needs_regenerate": False,
+            "display_name": op.display_name,
+            "password": password,
+            "revoked_tokens": revoked,
         }
 
     def revoke_token(self, token_id: str) -> bool:
@@ -800,17 +779,13 @@ class AdminService:
         *,
         label: str = "rotate",
         server_url: str | None = None,
-        with_claim: bool = False,
-        claim_ttl_hours: int = 72,
     ) -> dict[str, Any]:
-        """Revoke all tokens for operator then issue a fresh connection pack."""
+        """Revoke all tokens for operator then issue a fresh token pack."""
         revoked = self.revoke_all_tokens(operator_name)
         pack = self.issue_token_pack(
             operator_name,
             label=label or "rotate",
             server_url=server_url,
-            with_claim=with_claim,
-            claim_ttl_hours=claim_ttl_hours,
         )
         pack["revoked_count"] = revoked
         return pack

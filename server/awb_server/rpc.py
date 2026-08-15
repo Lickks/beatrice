@@ -62,6 +62,7 @@ class RpcRouter:
             "plugin_list": self.plugin_list,
             "plugin_install_package": self.plugin_install_package,
             "plugin_uninstall": self.plugin_uninstall,
+            "plugin_set_enabled": self.plugin_set_enabled,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -93,9 +94,9 @@ class RpcRouter:
             "admin_operator_resume": self.admin_operator_resume,
             "admin_operator_archive": self.admin_operator_archive,
             "admin_operator_delete": self.admin_operator_delete,
+            "admin_operator_reset_password": self.admin_operator_reset_password,
             "admin_token_list": self.admin_token_list,
             "admin_token_issue": self.admin_token_issue,
-            "admin_connection_pack_get": self.admin_connection_pack_get,
             "admin_token_revoke": self.admin_token_revoke,
             "admin_token_revoke_all": self.admin_token_revoke_all,
             "admin_token_rotate": self.admin_token_rotate,
@@ -104,8 +105,6 @@ class RpcRouter:
             "admin_workspace_list": self.admin_workspace_list,
             "admin_workspace_create": self.admin_workspace_create,
             "admin_session_list": self.admin_session_list,
-            "admin_claim_list": self.admin_claim_list,
-            "admin_claim_revoke": self.admin_claim_revoke,
             "admin_engine_auth_get": self.admin_engine_auth_get,
             "admin_engine_auth_set": self.admin_engine_auth_set,
             "admin_claude_auth_update": self.admin_claude_auth_update,
@@ -787,6 +786,22 @@ class RpcRouter:
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
+    def plugin_set_enabled(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return fsmod.set_claude_plugin_enabled(
+                name=name,
+                enabled=bool(params.get("enabled")),
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
     def skill_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1063,7 +1078,7 @@ class RpcRouter:
             create_unix = create_unix_raw.strip().lower() in ("1", "true", "yes", "on")
         else:
             create_unix = bool(create_unix_raw)
-        issue_pack = params.get("issue_connection_pack", params.get("issue_pack", True))
+        issue_pack = params.get("issue_connection_pack", params.get("issue_pack", False))
         if isinstance(issue_pack, str):
             issue_pack = issue_pack.strip().lower() not in ("0", "false", "no", "off")
         server_url = params.get("server_url")
@@ -1254,31 +1269,24 @@ class RpcRouter:
             raise RpcError("operator required", "bad_params")
         label = str(params.get("label") or "")
         server_url = params.get("server_url")
-        with_claim = params.get("with_claim", False)
-        if isinstance(with_claim, str):
-            with_claim = with_claim.strip().lower() not in ("0", "false", "no")
-        ttl = int(params.get("claim_ttl_hours") or 72)
         try:
             return self.admin.issue_token_pack(
                 operator,
                 label=label,
                 server_url=str(server_url) if server_url else None,
-                with_claim=bool(with_claim),
-                claim_ttl_hours=ttl,
             )
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
 
-    def admin_connection_pack_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Re-view the active connection pack for an operator (stored client_profile)."""
+    def admin_operator_reset_password(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
-        operator = str(params.get("operator") or params.get("name") or "").strip()
-        if not operator:
-            raise RpcError("operator required", "bad_params")
-        pack = self.admin.get_connection_pack(operator)
-        if not pack:
-            raise RpcError("no active connection pack", "not_found", 404)
-        return pack
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        res = self.admin.reset_operator_password(name)
+        if not res.get("ok"):
+            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
+        return res
 
     def admin_token_revoke(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
@@ -1305,17 +1313,11 @@ class RpcRouter:
             raise RpcError("operator required", "bad_params")
         label = str(params.get("label") or "rotate")
         server_url = params.get("server_url")
-        with_claim = params.get("with_claim", False)
-        if isinstance(with_claim, str):
-            with_claim = with_claim.strip().lower() not in ("0", "false", "no")
-        ttl = int(params.get("claim_ttl_hours") or 72)
         try:
             return self.admin.rotate_pack(
                 operator,
                 label=label,
                 server_url=str(server_url) if server_url else None,
-                with_claim=bool(with_claim),
-                claim_ttl_hours=ttl,
             )
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
@@ -1355,21 +1357,6 @@ class RpcRouter:
         require_admin(ctx)
         op = params.get("operator")
         return {"sessions": self.store.list_sessions_all(str(op) if op else None)}
-
-    def admin_claim_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        op = params.get("operator")
-        return {"claims": self.store.list_claims(str(op) if op else None)}
-
-    def admin_claim_revoke(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        claim_id = str(params.get("claim_id") or params.get("id") or "").strip()
-        if not claim_id:
-            raise RpcError("claim_id required", "bad_params")
-        ok = self.store.revoke_claim(claim_id)
-        if not ok:
-            raise RpcError("claim not found or already closed", "not_found", 404)
-        return {"revoked": True, "claim_id": claim_id}
 
     def admin_engine_auth_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

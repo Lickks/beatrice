@@ -233,6 +233,30 @@ def cmd_operator_set_active(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_operator_reset_password(args: argparse.Namespace) -> int:
+    """生成新密码（明文只打印一次），并吊销该账号全部 token（旧会话失效）。"""
+    store, _ = _store_from_args(args)
+    admin = AdminService(store, settings=_store_from_args(args)[1])
+    res = admin.reset_operator_password(args.name)
+    if not res.get("ok"):
+        print(f"error: {res.get('error') or 'unknown operator'}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(
+            {
+                "operator": res.get("operator"),
+                "display_name": res.get("display_name"),
+                "password": res.get("password"),
+                "revoked_tokens": res.get("revoked_tokens"),
+                "note": "password is shown once; copy it now",
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 def cmd_token_issue(args: argparse.Namespace) -> int:
     store, settings = _store_from_args(args)
     try:
@@ -370,10 +394,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip Linux useradd (dev only)",
     )
     c.add_argument(
-        "--no-pack",
+        "--pack",
         dest="issue_pack",
-        action="store_false",
-        help="do not issue a connection pack",
+        action="store_true",
+        help="also issue a connection pack (opt-in; product path is account login)",
     )
     c.add_argument("--server-url", default=None, help="public base URL baked into connection pack")
     c.add_argument("--isolation-mode", default=None, choices=("off", "os_user", "os_user_sandbox"))
@@ -381,7 +405,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--unix-uid", type=int, default=None)
     c.add_argument("--unix-gid", type=int, default=None)
     c.add_argument("--home-dir", default=None)
-    c.set_defaults(func=cmd_operator_create, default_workspace=True, issue_pack=True)
+    c.set_defaults(func=cmd_operator_create, default_workspace=True, issue_pack=False)
 
     c = op_sub.add_parser("list", help="list operators")
     c.set_defaults(func=cmd_operator_list)
@@ -394,6 +418,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("name")
     c.add_argument("--active", type=int, choices=(0, 1), required=True)
     c.set_defaults(func=cmd_operator_set_active)
+
+    c = op_sub.add_parser(
+        "reset-password",
+        help="reset operator password (plaintext once) + revoke all tokens",
+    )
+    c.add_argument("name")
+    c.set_defaults(func=cmd_operator_reset_password)
 
     c = op_sub.add_parser("provision-os", help="create/fix the operator OS tree + doctor")
     c.add_argument("name")

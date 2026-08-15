@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import secrets
 import time
@@ -51,6 +52,53 @@ def new_id(prefix: str = "") -> str:
 def new_claim_code() -> str:
     # short-ish redeem code for /claim/<code>
     return secrets.token_urlsafe(18)
+
+
+# ── 账号密码（scrypt 哈希，绝不落明文） ─────────────────────────────────────
+
+_SCRYPT_N = 2 ** 14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+
+
+def hash_password(plaintext: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(
+        plaintext.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32
+    )
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${dk.hex()}"
+
+
+# 登录校验的常量时间占位：账号不存在/无密码时也做一次同价 scrypt，避免
+# 「查得到账号 → 慢」的枚举侧信道。import 时算一次即可。
+_DUMMY_PASSWORD_HASH = hash_password("timing-equalizer")
+
+
+def verify_password_hash(stored: str, plaintext: str) -> bool:
+    try:
+        scheme, n_s, r_s, p_s, salt_hex, hash_hex = stored.split("$", 5)
+    except ValueError:
+        return False
+    if scheme != "scrypt":
+        return False
+    try:
+        n, r, p = int(n_s), int(r_s), int(p_s)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(hash_hex)
+    except ValueError:
+        return False
+    try:
+        dk = hashlib.scrypt(
+            plaintext.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected)
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(dk, expected)
+
+
+def new_initial_password() -> str:
+    """建号/重置时系统生成的一次性初始密码（~16 字符，只展示一次）。"""
+    return secrets.token_urlsafe(12)
 
 
 @dataclass
@@ -347,6 +395,7 @@ class Store:
         self._migrate_operator_isolation_columns()
         self._migrate_workspace_quota_column()
         self._migrate_token_profile_json()
+        self._migrate_operator_password_column()
 
     def _migrate_workspace_quota_column(self) -> None:
         """Add per-operator workspace quota override on DBs created before quotas."""
@@ -361,6 +410,21 @@ class Store:
                 if not cur.fetchone():
                     cur.execute(
                         "ALTER TABLE operators ADD COLUMN workspace_quota_bytes BIGINT NULL"
+                    )
+
+    def _migrate_operator_password_column(self) -> None:
+        """Add account-login password_hash on DBs created before password auth."""
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
+                    "AND COLUMN_NAME = 'password_hash'",
+                    (self.mysql.database,),
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        "ALTER TABLE operators ADD COLUMN password_hash VARCHAR(256) NULL"
                     )
 
     def _migrate_token_profile_json(self) -> None:
@@ -655,6 +719,46 @@ class Store:
                     (1 if active else 0, op.id),
                 )
         return self.get_operator(op.id)
+
+    # --- account password (account-login mode) ---
+
+    def set_operator_password(self, name_or_id: str, plaintext: str) -> bool:
+        """Hash + store a new password for an operator. Never stores plaintext."""
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return False
+        pw_hash = hash_password(plaintext)
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET password_hash = %s, updated_at = %s WHERE id = %s",
+                    (pw_hash, _now(), op.id),
+                )
+        return True
+
+    def verify_operator_password(self, name: str, password: str) -> Operator | None:
+        """Return the operator when the password matches and the account can log in.
+
+        Account missing / password unset / disabled still costs one scrypt verify
+        (dummy hash) so response timing does not leak which accounts exist.
+        """
+        op = self.get_operator_by_name(name)
+        if not op:
+            verify_password_hash(_DUMMY_PASSWORD_HASH, password)
+            return None
+        if not op.active or op.lifecycle not in ("active", "isolation_degraded"):
+            verify_password_hash(_DUMMY_PASSWORD_HASH, password)
+            return None
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT password_hash FROM operators WHERE id = %s", (op.id,)
+                )
+                row = cur.fetchone()
+        stored = row.get("password_hash") if row else None
+        if not stored or not verify_password_hash(str(stored), password):
+            return None
+        return op
 
     def set_operator_lifecycle(self, name_or_id: str, lifecycle: str) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)

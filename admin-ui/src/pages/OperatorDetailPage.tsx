@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import PackModal from "../components/PackModal";
+import PasswordModal from "../components/PasswordModal";
 import UsagePanel from "../components/UsagePanel";
 import { IconBack, IconCheck, IconRefresh, IconX } from "../icons";
 
@@ -23,10 +23,10 @@ function fmtBytes(n?: number | null): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 
-type DetailTab = "pack" | "usage" | "ws" | "sess" | "iso";
+type DetailTab = "password" | "usage" | "ws" | "sess" | "iso";
 
 const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
-  { id: "pack", label: "连接包" },
+  { id: "password", label: "密码 / 登录" },
   { id: "usage", label: "用量" },
   { id: "ws", label: "工作区" },
   { id: "sess", label: "会话" },
@@ -40,10 +40,9 @@ export default function OperatorDetailPage() {
   const [op, setOp] = useState<any>(null);
   const [displayName, setDisplayName] = useState("");
   const [wsName, setWsName] = useState("");
-  const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
-  const [pack, setPack] = useState<any | null>(null);
-  const [tab, setTab] = useState<DetailTab>("pack");
+  const [passwordModal, setPasswordModal] = useState<{ operator: string; password: string } | null>(null);
+  const [tab, setTab] = useState<DetailTab>("password");
   const [isoUser, setIsoUser] = useState("");
   const [isoUid, setIsoUid] = useState("");
   const [isoBusy, setIsoBusy] = useState(false);
@@ -70,8 +69,6 @@ export default function OperatorDetailPage() {
     if (!token) return;
     (async () => {
       try {
-        const info = await rpc<{ public_base_url: string }>(token, "admin_public_base_url");
-        setServerUrl(info.public_base_url || "http://127.0.0.1:8788");
         await load();
       } catch (e: any) {
         setErr(e.message);
@@ -110,37 +107,25 @@ export default function OperatorDetailPage() {
     }
   };
 
-  /** 查看已存档的连接包 JSON（可重复打开）。 */
-  const viewPack = async () => {
+  /** 重置密码：生成新密码（只显示一次）并吊销该账号全部 token（旧会话立即失效）。 */
+  const resetPassword = async () => {
     if (!token) return;
+    if (
+      !confirm(
+        `重置 ${name} 的密码？\n生成的新密码只会显示一次；该账号所有已登录会话（token）会立即失效，需要重新登录。`
+      )
+    ) {
+      return;
+    }
     setErr("");
     try {
-      const p = await rpc<any>(token, "admin_connection_pack_get", { operator: name });
-      if (p?.needs_regenerate || !p?.client_profile) {
-        setErr("当前 token 没有存档的连接包（升级前签发的）。点「重新生成连接包」一次后即可重复查看。");
-        return;
+      const res = await rpc<any>(token, "admin_operator_reset_password", { name });
+      if (res?.password) {
+        setPasswordModal({ operator: res.operator || name, password: res.password });
       }
-      setPack(p);
-    } catch (ex: any) {
-      setErr(ex.message || String(ex));
-    }
-  };
-
-  /** 一个账号默认只有一个连接包：重新生成 = 吊销旧 token 并签发新包。 */
-  const regeneratePack = async () => {
-    if (!token) return;
-    if (!confirm(`重新生成 ${name} 的连接包？\n旧连接会立刻失效。`)) return;
-    try {
-      const p = await rpc(token, "admin_token_rotate", {
-        operator: name,
-        label: "connection-pack",
-        with_claim: false,
-        server_url: serverUrl.trim() || undefined,
-      });
-      setPack(p);
       await load();
     } catch (ex: any) {
-      setErr(ex.message);
+      setErr(ex.message || String(ex));
     }
   };
 
@@ -248,7 +233,7 @@ export default function OperatorDetailPage() {
     const first = confirm(
       `删除账号 ${name} 将永久清除，不可恢复：\n\n` +
         `· 个人工作区全部文件（${op.personal_root}）\n` +
-        `· 全部连接包与 Token（客户端连接立即失效）\n` +
+        `· 全部 Token 与登录会话（客户端连接立即失效）\n` +
         `· 全部会话记录与用量（usage / turns）\n` +
         `· Linux 用户（${op.unix_user || "awb_" + name}）\n\n` +
         `请确认该账号没有需要保留的数据；需要留底请先「归档」。`
@@ -311,7 +296,7 @@ export default function OperatorDetailPage() {
           Personal Root: <code>{op.personal_root}</code>
         </p>
         <p className="muted">
-          停用 = 该账号全部 token 立刻 401。连接包与 Token 绑定本账号，见下方「连接包」页签。
+          停用 = 该账号全部 token 立刻 401，无法再登录。密码管理见下方「密码 / 登录」页签。
         </p>
       </div>
 
@@ -329,30 +314,19 @@ export default function OperatorDetailPage() {
           </button>
         ))}
       </nav>
-      {tab === "pack" && (
+      {tab === "password" && (
         <div>
           <div className="panel">
-            <h3>连接包</h3>
+            <h3>账号密码</h3>
             <p className="muted">
-              一个账号默认只有一个连接包。可随时「查看连接包」复制 JSON；只有换包时才点「重新生成」（旧连接立刻失效）。
+              用户凭账号 + 密码登录桌面端。密码只存哈希，管理员也无法查看；忘记密码直接「重置」——
+              系统生成新密码（只显示一次），并吊销该账号全部 token，所有旧会话立即失效。
             </p>
-            <div className="row">
-              <label style={{ flex: 1, minWidth: 260 }}>
-                server_url（重新生成时写入连接包）
-                <input value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} style={{ width: "100%" }} />
-              </label>
-              <button type="button" onClick={viewPack}>
-                查看连接包
-              </button>
-              <button type="button" className="secondary" onClick={regeneratePack}>
-                重新生成
+            <div className="row" style={{ marginTop: ".6rem" }}>
+              <button type="button" onClick={resetPassword}>
+                重置密码（生成新密码 + 吊销会话）
               </button>
             </div>
-            {serverUrl && (
-              <p className="muted" style={{ marginTop: ".5rem" }}>
-                重新生成时 server_url = <code>{serverUrl.replace(/\/$/, "")}</code>
-              </p>
-            )}
           </div>
 
           <h3 style={{ margin: "1.1rem 0 .5rem", fontSize: "14px", color: "var(--text-strong)" }}>当前 Token</h3>
@@ -385,7 +359,7 @@ export default function OperatorDetailPage() {
                 {!(op.tokens || []).some((t: any) => !t.revoked_at) && (
                   <tr>
                     <td colSpan={4}>
-                      <div className="empty">暂无有效 token，点上方「重新生成连接包」</div>
+                      <div className="empty">暂无有效 token（未登录 / 已全部吊销）</div>
                     </td>
                   </tr>
                 )}
@@ -485,7 +459,7 @@ export default function OperatorDetailPage() {
                 删除账号（永久清除 · 不可恢复）
               </button>
               <p className="muted" style={{ marginTop: ".45rem", maxWidth: 560 }}>
-                物理删除：个人工作区全部文件、连接包与 Token、会话与用量记录、Linux
+                物理删除：个人工作区全部文件、全部 Token 与登录会话、会话与用量记录、Linux
                 用户一并清除。需要留底请先「归档」。
               </p>
             </div>
@@ -640,7 +614,13 @@ export default function OperatorDetailPage() {
         </div>
       )}
 
-      {pack && <PackModal pack={pack} onClose={() => setPack(null)} />}
+      {passwordModal && (
+        <PasswordModal
+          operator={passwordModal.operator}
+          password={passwordModal.password}
+          onClose={() => setPasswordModal(null)}
+        />
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Admin API smoke: create op, issue pack+claim, redeem, revoke, disable.
+"""Admin API smoke: create op (initial password), login/logout, token issue/revoke, disable.
 
 Prints SMOKE_ADMIN_API_OK
 """
@@ -54,6 +54,10 @@ def main() -> int:
             body = r.json()["result"]
             assert body["name"] == "alice"
             assert body.get("default_workspace", {}).get("name") == "default"
+            # 建号即生成一次性初始密码（只显示这一次），不再签发连接包。
+            initial_password = body["initial_password"]
+            assert initial_password and len(initial_password) >= 12, r.text
+            assert "connection_pack" not in body, r.text
 
             r = _rpc(client, admin, "admin_stats", {})
             assert r.status_code == 200, r.text
@@ -91,7 +95,6 @@ def main() -> int:
                 {
                     "operator": "alice",
                     "label": "smoke",
-                    "with_claim": True,
                     "server_url": "http://test.local:8788",
                 },
             )
@@ -99,9 +102,6 @@ def main() -> int:
             pack = r.json()["result"]
             assert pack["access_token"].startswith("awb_")
             assert pack["client_profile"]["operator"] == "alice"
-            claim = pack["claim"]
-            assert claim["code"]
-            assert claim["url"].endswith(claim["code"])
 
             # operator can whoami
             op_tok = pack["access_token"]
@@ -113,15 +113,36 @@ def main() -> int:
             r = _rpc(client, op_tok, "admin_operator_list", {})
             assert r.status_code == 403, r.text
 
-            # redeem claim once
-            r = client.post(f"/claim/{claim['code']}/redeem")
+            # account login (product path): login -> whoami -> logout -> 401
+            r = client.post("/auth/login", json={"operator": "alice", "password": initial_password})
             assert r.status_code == 200, r.text
-            profile = r.json()["client_profile"]
-            assert profile["access_token"] == op_tok
+            login_tok = r.json()["access_token"]
+            assert login_tok.startswith("awb_")
+            r = _rpc(client, login_tok, "whoami", {})
+            assert r.status_code == 200, r.text
+            r = client.post("/auth/logout", headers={"Authorization": f"Bearer {login_tok}"})
+            assert r.status_code == 200, r.text
+            r = _rpc(client, login_tok, "whoami", {})
+            assert r.status_code == 401, r.text
 
-            # second redeem fails
-            r = client.post(f"/claim/{claim['code']}/redeem")
-            assert r.status_code == 404, r.text
+            # wrong password rejected
+            r = client.post("/auth/login", json={"operator": "alice", "password": "wrong"})
+            assert r.status_code == 401, r.text
+
+            # reset password: new password returned once + all old tokens revoked
+            r = _rpc(client, admin, "admin_operator_reset_password", {"name": "alice"})
+            assert r.status_code == 200, r.text
+            new_password = r.json()["result"]["password"]
+            assert new_password and new_password != initial_password
+            # old issued token now revoked
+            r = _rpc(client, op_tok, "whoami", {})
+            assert r.status_code == 401, r.text
+            # login with the new password works
+            r = client.post("/auth/login", json={"operator": "alice", "password": new_password})
+            assert r.status_code == 200, r.text
+            login_tok2 = r.json()["access_token"]
+            r = _rpc(client, login_tok2, "whoami", {})
+            assert r.status_code == 200, r.text
 
             # workspace create by admin
             r = _rpc(
@@ -132,10 +153,22 @@ def main() -> int:
             )
             assert r.status_code == 200, r.text
 
-            # revoke token
-            r = _rpc(client, admin, "admin_token_revoke", {"token_id": pack["token_id"]})
+            # revoke an active token explicitly (pack token was already revoked by
+            # the password reset above, so issue a fresh one for this check)
+            r = _rpc(
+                client,
+                admin,
+                "admin_token_issue",
+                {"operator": "alice", "label": "revoke-me"},
+            )
             assert r.status_code == 200, r.text
-            r = _rpc(client, op_tok, "whoami", {})
+            revoke_tok = r.json()["result"]["access_token"]
+            revoke_tid = r.json()["result"]["token_id"]
+            r = _rpc(client, revoke_tok, "whoami", {})
+            assert r.status_code == 200, r.text
+            r = _rpc(client, admin, "admin_token_revoke", {"token_id": revoke_tid})
+            assert r.status_code == 200, r.text
+            r = _rpc(client, revoke_tok, "whoami", {})
             assert r.status_code == 401, r.text
 
             # new token then disable operator
@@ -143,7 +176,7 @@ def main() -> int:
                 client,
                 admin,
                 "admin_token_issue",
-                {"operator": "alice", "with_claim": False},
+                {"operator": "alice"},
             )
             assert r.status_code == 200, r.text
             tok2 = r.json()["result"]["access_token"]
@@ -170,14 +203,13 @@ def main() -> int:
             assert r.status_code == 200, r.text
             assert "public_base_url" in r.json()["result"]
 
-            # rotate: revoke all + new pack
+            # rotate: revoke all + new token pack
             r = _rpc(
                 client,
                 admin,
                 "admin_token_rotate",
                 {
                     "operator": "alice",
-                    "with_claim": True,
                     "server_url": "http://test.local:8788",
                 },
             )

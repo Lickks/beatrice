@@ -43,6 +43,11 @@ class RpcBody(BaseModel):
     params: dict[str, Any] | None = Field(default=None)
 
 
+class LoginBody(BaseModel):
+    operator: str
+    password: str
+
+
 def create_app(settings: Settings) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     # Shared data dir must not be world-listable; profiles/sqlite stay 0600.
@@ -98,6 +103,8 @@ def create_app(settings: Settings) -> FastAPI:
         max_calls=platset.rate_limit_max(),
         window_sec=platset.rate_limit_window_sec(),
     )
+    # 登录端点独立限流：爆破面比普通 RPC 小得多（每 IP 每分钟 10 次）。
+    login_limiter = RateLimiter(max_calls=10, window_sec=60)
     admin_svc.limiter = limiter
     platset.apply_live(settings=settings, limiter=limiter, admin=admin_svc)
     try:
@@ -384,72 +391,41 @@ def create_app(settings: Settings) -> FastAPI:
         # max_age_sec=0 reaps everything alive; use carefully
         return {"reaped": reaped}
 
-    # --- one-time connection pack claim (public) ---
-    @app.get("/claim/{code}")
-    def claim_get(code: str, format: str | None = Query(default=None)) -> Any:
-        # Preview only: do not redeem on GET unless format=json&redeem=1 handled via POST
-        # GET shows a small HTML page; actual redeem is POST.
-        want_json = (format or "").lower() == "json"
-        if want_json:
-            return JSONResponse(
-                {
-                    "code": code,
-                    "hint": "POST /claim/{code}/redeem to redeem once",
-                }
-            )
-        html = f"""<!doctype html>
-<html><head><meta charset="utf-8"/><title>AWB 连接包领取</title>
-<style>
-body{{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}}
-button{{padding:.6rem 1rem;font-size:1rem;cursor:pointer}}
-pre{{background:#111;color:#eee;padding:1rem;overflow:auto;border-radius:8px}}
-.err{{color:#b00020}}
-</style></head>
-<body>
-<h1>连接包领取</h1>
-<p>一次性领取。领取后链接失效。</p>
-<button id="btn">领取连接包</button>
-<pre id="out" hidden></pre>
-<p id="err" class="err"></p>
-<script>
-document.getElementById('btn').onclick = async () => {{
-  const err = document.getElementById('err');
-  const out = document.getElementById('out');
-  err.textContent = '';
-  out.hidden = true;
-  try {{
-    const r = await fetch('/claim/{code}/redeem', {{ method: 'POST' }});
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || r.statusText);
-    out.textContent = JSON.stringify(j.client_profile || j, null, 2);
-    out.hidden = false;
-  }} catch (e) {{
-    err.textContent = String(e.message || e);
-  }}
-}};
-</script>
-</body></html>"""
-        return HTMLResponse(html)
-
-    @app.post("/claim/{code}/redeem")
-    def claim_redeem(code: str, request: Request) -> dict[str, Any]:
-        # light IP rate limit via existing limiter key
+    # --- account login (product path; replaces connection packs) ---
+    @app.post("/auth/login")
+    def auth_login(request: Request, body: LoginBody) -> dict[str, Any]:
         client = request.client.host if request.client else "anon"
-        if settings.rate_limit_enabled and not limiter.allow(f"claim:{client}"):
+        if settings.rate_limit_enabled and not login_limiter.allow(f"login:{client}"):
             raise HTTPException(
                 status_code=429,
-                detail={"error": "rate limited", "code": "rate_limited"},
-            )
-        payload = store.redeem_claim(code)
-        if not payload:
-            raise HTTPException(
-                status_code=404,
                 detail={
-                    "error": "claim invalid, expired, or already redeemed",
-                    "code": "claim_invalid",
+                    "error": "too many login attempts, slow down",
+                    "code": "login_rate_limited",
                 },
             )
-        return {"client_profile": payload, "redeemed": True}
+        op = store.verify_operator_password((body.operator or "").strip(), body.password or "")
+        if op is None:
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "error": "invalid operator or password",
+                    "code": "auth_invalid_credentials",
+                },
+            )
+        tid, plain = store.issue_token((body.operator or "").strip(), label="login")
+        return {
+            "token_id": tid,
+            "access_token": plain,
+            "operator": op.name,
+            "display_name": op.display_name,
+        }
+
+    @app.post("/auth/logout")
+    def auth_logout(ctx: AuthContext = Depends(auth_dependency)) -> dict[str, Any]:
+        # 吊销当前会话 token；token 缺失/已吊销也幂等返回 ok（本地照常清理）。
+        if ctx.kind == "operator" and ctx.token_id:
+            store.revoke_token(ctx.token_id)
+        return {"ok": True}
 
     # --- Admin SPA (must not steal /admin/processes|/admin/reap) ---
     static_admin = Path(__file__).resolve().parent / "static" / "admin"
