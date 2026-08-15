@@ -196,23 +196,25 @@ export default function OperatorDetailPage() {
 
   return (
     <div>
-      <p style={{ marginTop: 0 }}>
-        <Link className="link" to="/">
-          <IconBack />
-          <span style={{ marginLeft: ".3rem" }}>账号列表</span>
-        </Link>
-      </p>
-      <div className="page-head" style={{ marginBottom: ".9rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: ".6rem", flexWrap: "wrap" }}>
-          <h1 className="page-title">{op.name}</h1>
-          {op.active ? (
-            <span className="badge ok">启用</span>
-          ) : (
-            <span className="badge neutral">停用</span>
-          )}
-          {op.lifecycle && op.lifecycle !== "active" && (
-            <span className="badge warn">{op.lifecycle}</span>
-          )}
+      <div className="page-head">
+        <div>
+          <p className="page-crumb">
+            <Link className="link" to="/operators">
+              <IconBack />
+              <span style={{ marginLeft: ".3rem" }}>账号列表</span>
+            </Link>
+          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: ".6rem", flexWrap: "wrap" }}>
+            <h1 className="page-title">{op.name}</h1>
+            {op.active ? (
+              <span className="badge ok">启用</span>
+            ) : (
+              <span className="badge neutral">停用</span>
+            )}
+            {op.lifecycle && op.lifecycle !== "active" && (
+              <span className="badge warn">{op.lifecycle}</span>
+            )}
+          </div>
         </div>
         <button className="secondary" onClick={() => load().catch((e) => setErr(e.message))}>
           <IconRefresh />

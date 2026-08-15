@@ -347,6 +347,12 @@ a.link svg {
   border-bottom: 1px solid var(--border);
 }
 
+.page-crumb {
+  margin: 0 0 0.35rem;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .page-title {
   font-size: 20px;
   font-weight: 650;
