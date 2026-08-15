@@ -1178,6 +1178,130 @@ def uninstall_claude_plugin(
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
 
 
+_PERSONAL_SKILL_PREFIXES = (
+    ".claude/skills/",
+    ".claude/commands/",
+    ".agents/skills/",
+)
+
+
+def _resolve_personal_skill_path(
+    raw_path: str,
+    *,
+    personal_root: Path | None,
+    home_dir: Path | None,
+) -> Path:
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    home_r = home.resolve()
+    text = (raw_path or "").replace("\\", "/").strip()
+    if not text:
+        raise FsError("path required", "fs_path_invalid")
+    if text.startswith("/"):
+        target = Path(text)
+    else:
+        target = home / text.lstrip("./")
+    try:
+        target = target.resolve()
+        rel = target.relative_to(home_r).as_posix()
+    except (OSError, ValueError) as e:
+        raise FsError("path outside operator home", "fs_path_escape") from e
+    if rel.startswith("../") or rel == "..":
+        raise FsError("path outside operator home", "fs_path_escape")
+    allowed = any(rel == p.rstrip("/") or rel.startswith(p) for p in _PERSONAL_SKILL_PREFIXES)
+    if not allowed:
+        raise FsError("path is not a personal skill/command", "skill_path_denied")
+    return target
+
+
+def read_personal_skill_file(
+    raw_path: str,
+    *,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    max_bytes: int = 2 * 1024 * 1024,
+    strip_frontmatter: bool = False,
+) -> dict[str, Any]:
+    target = _resolve_personal_skill_path(
+        raw_path, personal_root=personal_root, home_dir=home_dir
+    )
+    if not target.exists():
+        raise FsError("path not found", "fs_not_found")
+    _reject_special_file(target, op="read")
+    if not target.is_file():
+        raise FsError("not a file", "fs_not_file")
+    size = target.stat().st_size
+    if size > max_bytes:
+        raise FsError(f"file too large ({size} > {max_bytes})", "fs_too_large")
+    text = target.read_text(encoding="utf-8", errors="replace")
+    if strip_frontmatter:
+        raw = text.lstrip("\ufeff")
+        if raw.startswith("---"):
+            lines = raw.splitlines()
+            end_idx = None
+            for i in range(1, len(lines)):
+                if lines[i].strip() == "---":
+                    end_idx = i
+                    break
+            if end_idx is not None:
+                text = "\n".join(lines[end_idx + 1 :]).lstrip("\n")
+    return {
+        "path": str(target.as_posix()),
+        "size": size,
+        "content": text,
+    }
+
+
+def list_personal_skill_dir(
+    raw_path: str,
+    *,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+) -> dict[str, Any]:
+    target = _resolve_personal_skill_path(
+        raw_path, personal_root=personal_root, home_dir=home_dir
+    )
+    if not target.exists():
+        raise FsError("path not found", "fs_not_found")
+    if not target.is_dir():
+        raise FsError("not a directory", "fs_not_dir")
+    entries: list[dict[str, Any]] = []
+    try:
+        names = sorted(os.listdir(target), key=lambda n: n.lower())
+    except OSError as e:
+        raise FsError("cannot list directory", "fs_error") from e
+    for name in names:
+        if name.startswith("."):
+            continue
+        p = target / name
+        kind = "dir" if p.is_dir() else "file"
+        entries.append({"name": name, "kind": kind})
+    entries.sort(key=lambda e: (0 if e["kind"] == "dir" else 1, str(e["name"]).lower()))
+    return {"path": str(target.as_posix()), "entries": entries}
+
+
+def write_personal_skill_file(
+    raw_path: str,
+    content: str,
+    *,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    target = _resolve_personal_skill_path(
+        raw_path, personal_root=personal_root, home_dir=home_dir
+    )
+    if not target.exists() or not target.is_file():
+        raise FsError("can only overwrite an existing skill file", "fs_not_file")
+    _reject_special_file(target, op="write")
+    data = content.encode("utf-8")
+    target.write_bytes(data)
+    chown_path_to_operator(target, uid=owner_uid, gid=owner_gid, mode=0o644)
+    return {"path": str(target.as_posix()), "size": len(data), "written": True}
+
+
 def fs_read(
     root: Path,
     rel: str,

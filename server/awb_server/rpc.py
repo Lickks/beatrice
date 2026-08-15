@@ -61,6 +61,9 @@ class RpcRouter:
             "plugin_list": self.plugin_list,
             "plugin_install_package": self.plugin_install_package,
             "plugin_uninstall": self.plugin_uninstall,
+            "skill_read": self.skill_read,
+            "skill_list_files": self.skill_list_files,
+            "skill_write": self.skill_write,
             "session_list": self.session_list,
             "session_create": self.session_create,
             "session_get": self.session_get,
@@ -667,6 +670,58 @@ class RpcRouter:
                 name=name,
                 personal_root=Path(ctx.operator.personal_root),
                 home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        if not path:
+            raise RpcError("path required", "bad_params")
+        try:
+            return fsmod.read_personal_skill_file(
+                path,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                strip_frontmatter=bool(params.get("strip_frontmatter")),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_list_files(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        if not path:
+            raise RpcError("path required", "bad_params")
+        try:
+            return fsmod.list_personal_skill_dir(
+                path,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        if not path:
+            raise RpcError("path required", "bad_params")
+        if "content" not in params or not isinstance(params.get("content"), str):
+            raise RpcError("content required", "bad_params")
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return fsmod.write_personal_skill_file(
+                path,
+                params["content"],
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                owner_uid=uid,
+                owner_gid=gid,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

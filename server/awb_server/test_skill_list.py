@@ -18,7 +18,9 @@ from awb_server.fs import (
     install_claude_skill_package,
     list_claude_plugins,
     list_claude_skills,
+    list_personal_skill_dir,
     parse_plugin_manifest,
+    read_personal_skill_file,
     uninstall_claude_plugin,
     uninstall_claude_skill,
 )
@@ -250,6 +252,37 @@ def test_install_plugin_package_and_list(tmp_path: Path) -> None:
     assert "demo-plugin" in names
     uninstall_claude_plugin(name="demo-plugin", personal_root=personal, home_dir=home)
     assert not dest.exists()
+
+
+def test_read_personal_skill_file_and_list(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    dest = home / ".claude" / "skills" / "grill-me"
+    dest.mkdir(parents=True)
+    (dest / "SKILL.md").write_text(
+        "---\nname: grill-me\ndescription: Grill\n---\n\n# Body\n",
+        encoding="utf-8",
+    )
+    (dest / "helper.py").write_text("print(1)\n", encoding="utf-8")
+    listed = list_personal_skill_dir(
+        str((dest).as_posix()),
+        personal_root=personal,
+        home_dir=home,
+    )
+    names = {e["name"] for e in listed["entries"]}
+    assert names == {"SKILL.md", "helper.py"}
+    body = read_personal_skill_file(
+        str((dest / "SKILL.md").as_posix()),
+        personal_root=personal,
+        home_dir=home,
+        strip_frontmatter=True,
+    )
+    assert "Grill" not in body["content"]
+    assert "# Body" in body["content"]
+    with pytest.raises(FsError) as ei:
+        read_personal_skill_file("/etc/passwd", personal_root=personal, home_dir=home)
+    assert ei.value.code in {"fs_path_escape", "skill_path_denied"}
 
 
 def test_parse_plugin_manifest_requires_name_and_description() -> None:
