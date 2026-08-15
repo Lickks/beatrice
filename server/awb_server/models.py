@@ -106,6 +106,48 @@ def _known_context_window(model_id: str) -> int | None:
     return KNOWN_CONTEXT_WINDOWS.get(model_id)
 
 
+def _override_for(model_id: str) -> dict[str, Any] | None:
+    """Admin-configured override entry for a model id, if any."""
+    from . import platform_settings as ps
+
+    return ps.model_overrides().get(model_id)
+
+
+def _effective_context_window(model_id: str, reported: Any = None) -> int:
+    """Resolve context window: admin override > gateway-reported > known > default."""
+    override = _override_for(model_id)
+    if override and override.get("context_window"):
+        return int(override["context_window"])
+    if reported is not None:
+        try:
+            ctx = int(reported)
+            if ctx > 0:
+                return ctx
+        except (TypeError, ValueError):
+            pass
+    return _known_context_window(model_id) or DEFAULT_CONTEXT_WINDOW
+
+
+def _effective_display_name(model_id: str, reported: str | None) -> str:
+    override = _override_for(model_id)
+    if override and override.get("display_name"):
+        return str(override["display_name"])
+    return reported or model_id
+
+
+def resolved_context_window(model_id: str) -> int | None:
+    """Context window authoritative for Claude Code runtime (`[1m]` suffix math).
+
+    Admin override wins; otherwise the known-window table. The gateway-reported
+    window is intentionally NOT consulted here: runtime lookup must be cheap and
+    deterministic (no /v1/models probe), and matches pre-override behavior.
+    """
+    override = _override_for(model_id)
+    if override and override.get("context_window"):
+        return int(override["context_window"])
+    return _known_context_window(model_id)
+
+
 def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, str):
         mid = raw.strip()
@@ -113,10 +155,11 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
             return None
         return {
             "id": mid,
-            "name": mid,
-            "display_name": mid,
-            "context_window": _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW,
+            "name": _effective_display_name(mid, mid),
+            "display_name": _effective_display_name(mid, mid),
+            "context_window": _effective_context_window(mid),
             "mode": "chat",
+            "override": bool(_override_for(mid)),
         }
     if not isinstance(raw, dict):
         return None
@@ -126,22 +169,21 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     name = str(raw.get("name") or raw.get("display_name") or mid).strip() or mid
     ctx = raw.get("context_window") or raw.get("context_length") or raw.get("max_model_len")
     try:
-        # Prefer the gateway-reported window when present; otherwise fall back to
-        # the known-window table, then the default.
-        context_window = (
-            int(ctx) if ctx is not None else _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW
-        )
+        # Prefer the admin override, then the gateway-reported window, then the
+        # known-window table, then the default.
+        context_window = _effective_context_window(mid, ctx)
     except (TypeError, ValueError):
-        context_window = _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW
+        context_window = _effective_context_window(mid)
     if context_window <= 0:
-        context_window = _known_context_window(mid) or DEFAULT_CONTEXT_WINDOW
+        context_window = _effective_context_window(mid)
     mode = str(raw.get("mode") or raw.get("type") or "chat").strip() or "chat"
     return {
         "id": mid,
-        "name": name,
-        "display_name": name,
+        "name": _effective_display_name(mid, name),
+        "display_name": _effective_display_name(mid, name),
         "context_window": context_window,
         "mode": mode,
+        "override": bool(_override_for(mid)),
     }
 
 
@@ -191,6 +233,29 @@ def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]
     return out, None
 
 
+def _manual_override_models() -> list[dict[str, Any]]:
+    """Entries for admin-configured models the gateway does NOT report."""
+    from . import platform_settings as ps
+
+    overrides = ps.model_overrides()
+    out: list[dict[str, Any]] = []
+    for mid, ov in overrides.items():
+        display = _effective_display_name(mid, None)
+        out.append(
+            {
+                "id": mid,
+                "name": display,
+                "display_name": display,
+                "context_window": ov.get("context_window")
+                or _known_context_window(mid)
+                or DEFAULT_CONTEXT_WINDOW,
+                "mode": "chat",
+                "override": True,
+            }
+        )
+    return out
+
+
 def list_models() -> dict[str, Any]:
     """RPC/HTTP payload: models + default + source.
 
@@ -228,6 +293,7 @@ def list_models() -> dict[str, Any]:
                 "display_name": default_id,
                 "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
                 "mode": "chat",
+                "override": bool(_override_for(default_id)),
             }
         ]
         source = "fallback"
@@ -242,10 +308,27 @@ def list_models() -> dict[str, Any]:
                 "display_name": default_id,
                 "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
                 "mode": "chat",
+                "override": bool(_override_for(default_id)),
             },
         )
-    else:
-        models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
+        ids.add(default_id)
+    # Admin-configured models the gateway does not report join the catalog too.
+    for entry in _manual_override_models():
+        if entry["id"] not in ids:
+            models.append(entry)
+            ids.add(entry["id"])
+    # Manual overrides must win over the gateway's own context_window / display_name.
+    for entry in models:
+        ov = _override_for(entry["id"])
+        if not ov:
+            continue
+        if ov.get("context_window"):
+            entry["context_window"] = int(ov["context_window"])
+        if ov.get("display_name"):
+            entry["display_name"] = str(ov["display_name"])
+            entry["name"] = str(ov["display_name"])
+        entry["override"] = True
+    models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
     return {
         "models": models,
         "default_model": default_id,

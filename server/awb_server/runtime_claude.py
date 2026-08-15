@@ -133,11 +133,12 @@ class TurnRuntime:
 
         Claude Code treats unknown models as 200K; the suffix tells it the real
         window so compaction math and modelUsage.contextWindow line up with the
-        model catalog (KNOWN_CONTEXT_WINDOWS). Gateway routes the suffixed id.
+        model catalog (admin override > KNOWN_CONTEXT_WINDOWS). Gateway routes
+        the suffixed id.
         """
-        from .models import KNOWN_CONTEXT_WINDOWS
+        from .models import resolved_context_window
 
-        window = KNOWN_CONTEXT_WINDOWS.get(model)
+        window = resolved_context_window(model)
         if window and window >= 1_000_000:
             return f"{model}[1m]"
         return model

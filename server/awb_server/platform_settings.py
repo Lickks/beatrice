@@ -30,10 +30,15 @@ KEY_RL_MAX = "rate_limit.max"
 KEY_RL_WINDOW = "rate_limit.window_sec"
 KEY_ISO_DEFAULT = "isolation.default_mode"
 KEY_UPLOAD_MAX = "upload.max_bytes"
+KEY_MODEL_OVERRIDES = "models.overrides"
 
 PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
 ISOLATION_MODES = ("off", "os_user", "os_user_sandbox")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+
+# 管理端可配置的模型上下文窗口范围（>= 1000，上限 10M）。
+MODEL_CONTEXT_MIN = 1_000
+MODEL_CONTEXT_MAX = 10_000_000
 
 # 上传/解压 zip 的默认体积上限(500MB);可在 Web 管理端平台设置里覆盖。
 DEFAULT_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
@@ -335,6 +340,113 @@ def _source(key: str, env_present: bool) -> str:
     return "default"
 
 
+def model_overrides() -> dict[str, dict[str, Any]]:
+    """Admin-configured per-model overrides: {model_id: {context_window?, display_name?}}."""
+    raw = _unwrap(_read(KEY_MODEL_OVERRIDES))
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for mid, val in raw.items():
+        mid = str(mid or "").strip()
+        if not mid or not isinstance(val, dict):
+            continue
+        entry: dict[str, Any] = {}
+        cw = val.get("context_window")
+        if cw is not None:
+            try:
+                cw = int(cw)
+            except (TypeError, ValueError):
+                cw = None
+            if cw is not None and MODEL_CONTEXT_MIN <= cw <= MODEL_CONTEXT_MAX:
+                entry["context_window"] = cw
+        dn = val.get("display_name")
+        if isinstance(dn, str) and dn.strip():
+            entry["display_name"] = dn.strip()
+        if entry:
+            out[mid] = entry
+    return out
+
+
+def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, Any]:
+    """Validate/normalize a single override entry from a patch."""
+    if not _MODEL_RE.match(model_id):
+        raise ValueError(f"model_override {model_id!r} must be a model id")
+    entry: dict[str, Any] = {}
+    cw = val.get("context_window")
+    if cw is not None:
+        try:
+            cw = int(cw)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"model_override {model_id!r} context_window must be an int") from e
+        if cw < MODEL_CONTEXT_MIN or cw > MODEL_CONTEXT_MAX:
+            raise ValueError(
+                f"model_override {model_id!r} context_window must be "
+                f"{MODEL_CONTEXT_MIN}-{MODEL_CONTEXT_MAX}"
+            )
+        entry["context_window"] = cw
+    dn = val.get("display_name")
+    if dn is not None:
+        dn = str(dn).strip()
+        if len(dn) > 128:
+            raise ValueError(f"model_override {model_id!r} display_name too long")
+        if dn:
+            entry["display_name"] = dn
+    return entry
+
+
+def _persist_model_overrides(overrides: dict[str, dict[str, Any]], *, actor: str) -> None:
+    if overrides:
+        _write(KEY_MODEL_OVERRIDES, overrides, actor=actor)
+    else:
+        _delete(KEY_MODEL_OVERRIDES)
+
+
+def set_model_override(
+    model_id: str,
+    *,
+    context_window: int | None = None,
+    display_name: str | None = None,
+    actor: str = "admin",
+) -> None:
+    """Upsert one model override. context_window may be None to keep existing."""
+    mid = _normalize_model(model_id, field="model_override.model_id")
+    if context_window is not None:
+        if context_window < MODEL_CONTEXT_MIN or context_window > MODEL_CONTEXT_MAX:
+            raise ValueError(
+                f"model_override.context_window must be {MODEL_CONTEXT_MIN}-{MODEL_CONTEXT_MAX}"
+            )
+    if display_name is not None:
+        display_name = str(display_name).strip()
+        if len(display_name) > 128:
+            raise ValueError("model_override.display_name too long")
+    overrides = model_overrides()
+    entry = dict(overrides.get(mid) or {})
+    if context_window is not None:
+        entry["context_window"] = context_window
+    if display_name is not None:
+        if display_name:
+            entry["display_name"] = display_name
+        else:
+            entry.pop("display_name", None)
+    if not entry:
+        overrides.pop(mid, None)
+    else:
+        overrides[mid] = entry
+    _persist_model_overrides(overrides, actor=actor)
+
+
+def delete_model_override(model_id: str, *, actor: str = "admin") -> bool:
+    mid = str(model_id or "").strip()
+    if not mid:
+        return False
+    overrides = model_overrides()
+    if mid not in overrides:
+        return False
+    overrides.pop(mid, None)
+    _persist_model_overrides(overrides, actor=actor)
+    return True
+
+
 def snapshot() -> dict[str, Any]:
     """Public admin payload. Never includes the gateway key."""
     key = gateway_api_key()
@@ -372,6 +484,7 @@ def snapshot() -> dict[str, Any]:
         "upload": {
             "max_bytes": upload_max_bytes(),
         },
+        "model_overrides": model_overrides(),
         "sources": {
             "public_base_url": _source(
                 KEY_PUBLIC_BASE_URL,
@@ -417,6 +530,7 @@ def snapshot() -> dict[str, Any]:
                 KEY_UPLOAD_MAX,
                 bool(_settings_attr("upload_max_bytes") or _env_str("AWB_UPLOAD_MAX_BYTES")),
             ),
+            "model_overrides": "db" if _has_db(KEY_MODEL_OVERRIDES) else "default",
         },
     }
 
@@ -527,6 +641,19 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             )
         _write(KEY_UPLOAD_MAX, n, actor=actor)
         changed.append("upload_max_bytes")
+
+    if "model_overrides" in patch and patch["model_overrides"] is not None:
+        raw = patch["model_overrides"]
+        if not isinstance(raw, dict):
+            raise ValueError("model_overrides must be an object of {model_id: {...}}")
+        normalized: dict[str, dict[str, Any]] = {}
+        for mid, val in raw.items():
+            mid = str(mid or "").strip()
+            if not mid or not isinstance(val, dict):
+                continue
+            normalized[mid] = _normalize_override_entry(mid, val)
+        _persist_model_overrides(normalized, actor=actor)
+        changed.append("model_overrides")
 
     return changed
 

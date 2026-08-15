@@ -2,7 +2,13 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 
-type CatalogModel = { id?: string; display_name?: string; name?: string };
+type CatalogModel = {
+  id?: string;
+  display_name?: string;
+  name?: string;
+  context_window?: number;
+  override?: boolean;
+};
 type CatalogSummary = {
   source?: string;
   default_model?: string;
@@ -11,6 +17,8 @@ type CatalogSummary = {
   models?: CatalogModel[];
   error?: string | null;
 };
+
+type ModelOverrideEntry = { context_window?: number; display_name?: string };
 
 type PlatformSnapshot = {
   public_base_url?: string;
@@ -30,6 +38,7 @@ type PlatformSnapshot = {
   rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
   isolation?: { default_mode?: string; modes?: string[] };
   upload?: { max_bytes?: number };
+  model_overrides?: Record<string, ModelOverrideEntry>;
   sources?: Record<string, string>;
   engine?: {
     mode?: string;
@@ -75,6 +84,7 @@ const ISO_LABEL: Record<string, string> = {
 const TABS = [
   { id: "overview", label: "总览" },
   { id: "engine", label: "引擎" },
+  { id: "models", label: "模型目录" },
   { id: "claude", label: "Claude 凭证" },
   { id: "platform", label: "平台" },
 ];
@@ -101,6 +111,11 @@ export default function SettingsPage() {
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState(TABS[0].id);
+  // 模型目录编辑表单：editModelId 为空表示「新增」，否则为正在编辑的模型 id
+  const [editModelId, setEditModelId] = useState("");
+  const [editCtx, setEditCtx] = useState("");
+  const [editDisplay, setEditDisplay] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const applySnapshot = (r: PlatformSnapshot) => {
     setState(r);
@@ -281,6 +296,73 @@ export default function SettingsPage() {
       const r = await rpc<any>(token, "admin_claude_auth_verify");
       const v = r.verify;
       setOk(v ? `${v.ok ? "校验通过" : "校验失败"}：${v.detail || v.kind}` : "已校验");
+    } catch (ex: any) {
+      setErr(ex.message || String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetModelForm = () => {
+    setEditModelId("");
+    setEditCtx("");
+    setEditDisplay("");
+    setEditingId(null);
+  };
+
+  const startEditModel = (m: CatalogModel) => {
+    const id = m.id || "";
+    setEditingId(id);
+    setEditModelId(id);
+    setEditCtx(m.context_window ? String(m.context_window) : "");
+    setEditDisplay(m.display_name && m.display_name !== id ? m.display_name : "");
+  };
+
+  const onSaveModelOverride = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    const modelId = editModelId.trim();
+    if (!modelId) {
+      setErr("模型 id 必填");
+      return;
+    }
+    const ctx = editCtx.trim();
+    if (!ctx || !Number.isFinite(Number(ctx)) || Number(ctx) <= 0) {
+      setErr("上下文窗口必须是正整数（token 数）");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    setOk("");
+    try {
+      const r = await rpc<PlatformSnapshot>(token, "admin_model_override_set", {
+        model_id: modelId,
+        context_window: Number(ctx),
+        display_name: editDisplay.trim() || null,
+      });
+      applySnapshot(r);
+      setOk(`已保存模型 ${modelId}（context window = ${Number(ctx).toLocaleString()}）`);
+      resetModelForm();
+    } catch (ex: any) {
+      setErr(ex.message || String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDeleteModelOverride = async (modelId: string) => {
+    if (!token) return;
+    if (!confirm(`确定删除模型 ${modelId} 的手动配置？`)) return;
+    setBusy(true);
+    setErr("");
+    setOk("");
+    try {
+      const r = await rpc<PlatformSnapshot>(token, "admin_model_override_delete", {
+        model_id: modelId,
+      });
+      applySnapshot(r);
+      setOk(`已删除模型 ${modelId} 的手动配置`);
+      resetModelForm();
     } catch (ex: any) {
       setErr(ex.message || String(ex));
     } finally {
@@ -469,6 +551,138 @@ export default function SettingsPage() {
             {state?.subscription_catalog?.source || "—"} ·{" "}
             {state?.subscription_catalog?.model_count ?? 0} 个（官方 /v1/models，失败才回落静态表）。
             留空 Key 表示不改已有值。
+          </p>
+        </form>
+      </div>
+      )}
+
+      {tab === "models" && (
+      <div className="panel">
+        <h3>模型目录</h3>
+        <p className="muted" style={{ marginBottom: ".5rem" }}>
+          网关模式下列表来自网关 <code>/v1/models</code>（来源{" "}
+          {state?.catalog?.source || "—"} · {state?.catalog?.model_count ?? 0} 个）。
+          可手动覆盖每个模型的上下文窗口 / 显示名，或添加网关未上报的模型 id。
+          配置写库后立即生效：桌面模型选择器、会话上下文环、以及 Claude Code
+          运行时的 <code>[1m]</code> 窗口后缀都按此值走。
+        </p>
+        {state?.catalog?.error && <p className="err">{state.catalog.error}</p>}
+
+        <div className="table-wrap" style={{ marginTop: ".6rem" }}>
+          <table>
+            <thead>
+              <tr>
+                <th>模型 id</th>
+                <th>显示名</th>
+                <th>上下文窗口</th>
+                <th>来源</th>
+                <th style={{ width: 130 }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {catalogModels.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    {state?.catalog ? "目录为空" : "加载中…"}
+                  </td>
+                </tr>
+              )}
+              {catalogModels.map((m) => {
+                const id = m.id || "";
+                const isEditing = editingId === id;
+                const overridden = m.override || Boolean(state?.model_overrides?.[id]);
+                return (
+                  <tr key={id}>
+                    <td style={{ fontWeight: 600 }}>{id}</td>
+                    <td>{m.display_name && m.display_name !== id ? m.display_name : "—"}</td>
+                    <td>
+                      {m.context_window ? Number(m.context_window).toLocaleString() : "—"}
+                      {overridden && <span className="badge ok" style={{ marginLeft: ".5rem" }}>已覆盖</span>}
+                    </td>
+                    <td className="muted">
+                      {overridden
+                        ? "手动配置"
+                        : state?.catalog?.source === "gateway"
+                          ? "网关"
+                          : state?.catalog?.source || "—"}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ marginRight: ".4rem" }}
+                        disabled={busy}
+                        onClick={() => startEditModel(m)}
+                      >
+                        {isEditing ? "编辑中…" : "编辑"}
+                      </button>
+                      {overridden && (
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={busy}
+                          onClick={() => onDeleteModelOverride(id)}
+                        >
+                          删除配置
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <form onSubmit={onSaveModelOverride} style={{ marginTop: "1rem" }}>
+          <h4 style={{ marginBottom: ".4rem" }}>
+            {editingId ? `编辑模型 ${editingId}` : "添加 / 覆盖模型"}
+          </h4>
+          <div className="row">
+            <label>
+              模型 id
+              <input
+                value={editModelId}
+                onChange={(e) => setEditModelId(e.target.value)}
+                disabled={Boolean(editingId)}
+                placeholder="deepseek-v4-flash / 任意网关可路由 id"
+                style={{ width: "15rem" }}
+              />
+            </label>
+            <label>
+              上下文窗口（token）
+              <input
+                type="number"
+                min={1000}
+                max={10000000}
+                value={editCtx}
+                onChange={(e) => setEditCtx(e.target.value)}
+                placeholder="1000000"
+                style={{ width: "9rem" }}
+              />
+            </label>
+            <label>
+              显示名（可选）
+              <input
+                value={editDisplay}
+                onChange={(e) => setEditDisplay(e.target.value)}
+                placeholder="DeepSeek V4 Flash"
+                style={{ width: "14rem" }}
+              />
+            </label>
+            <button type="submit" disabled={busy}>
+              {editingId ? "保存修改" : "保存"}
+            </button>
+            {editingId && (
+              <button type="button" className="secondary" disabled={busy} onClick={resetModelForm}>
+                取消
+              </button>
+            )}
+          </div>
+          <p className="muted" style={{ marginTop: ".55rem" }}>
+            上下文窗口会传导到 Claude Code 运行时：≥ 1,000,000 的模型自动追加{" "}
+            <code>[1m]</code> 后缀，compaction 与上下文环按实际窗口计算；未配置时沿用
+            已知表 / 网关上报值。
           </p>
         </form>
       </div>

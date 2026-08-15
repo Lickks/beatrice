@@ -1062,3 +1062,52 @@ class AdminService:
                 bits.append(f"网关探测失败：{probe.get('error')}")
         out["note"] = " · ".join(bits)
         return out
+
+    def model_overrides_get(self) -> dict[str, Any]:
+        from . import platform_settings as platset
+
+        out = self.platform_settings_get()
+        out["model_overrides"] = platset.model_overrides()
+        return out
+
+    def model_override_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        from . import platform_settings as platset
+
+        model_id = str(params.get("model_id") or params.get("id") or "").strip()
+        if not model_id:
+            raise ValueError("model_id required")
+        ctx_raw = params.get("context_window")
+        context_window = None
+        if ctx_raw is not None and str(ctx_raw).strip() != "":
+            try:
+                context_window = int(ctx_raw)
+            except (TypeError, ValueError) as e:
+                raise ValueError("context_window must be an int") from e
+        display_name = params.get("display_name")
+        display_name = str(display_name).strip() if display_name is not None else ""
+        if context_window is None and not display_name:
+            raise ValueError("context_window or display_name required")
+        platset.set_model_override(
+            model_id,
+            context_window=context_window,
+            display_name=display_name or None,
+            actor="admin",
+        )
+        out = self.platform_settings_get()
+        out["model_overrides"] = platset.model_overrides()
+        out["note"] = f"已保存模型 {model_id}"
+        return out
+
+    def model_override_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        from . import platform_settings as platset
+
+        model_id = str(params.get("model_id") or params.get("id") or "").strip()
+        if not model_id:
+            raise ValueError("model_id required")
+        removed = platset.delete_model_override(model_id, actor="admin")
+        out = self.platform_settings_get()
+        out["model_overrides"] = platset.model_overrides()
+        out["note"] = (
+            f"已删除模型 {model_id} 的手动配置" if removed else f"模型 {model_id} 无手动配置"
+        )
+        return out

@@ -113,6 +113,9 @@ class RpcRouter:
             "admin_claude_auth_verify": self.admin_claude_auth_verify,
             "admin_platform_settings_get": self.admin_platform_settings_get,
             "admin_platform_settings_set": self.admin_platform_settings_set,
+            "admin_model_overrides_get": self.admin_model_overrides_get,
+            "admin_model_override_set": self.admin_model_override_set,
+            "admin_model_override_delete": self.admin_model_override_delete,
             "model_list": self.model_list,
             "agent_capabilities": self.agent_capabilities,
             "ccmgr_status": self.ccmgr_status,
@@ -1333,6 +1336,24 @@ class RpcRouter:
         require_admin(ctx)
         try:
             return self.admin.platform_settings_set(params)
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+    def admin_model_overrides_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.model_overrides_get()
+
+    def admin_model_override_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        try:
+            return self.admin.model_override_set(_params(params))
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+
+    def admin_model_override_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        try:
+            return self.admin.model_override_delete(_params(params))
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
 
