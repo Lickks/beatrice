@@ -1069,7 +1069,14 @@ def list_claude_plugins(
     personal_root: Path | None = None,
     home_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """List Claude-native plugins under operator ``$HOME/.claude/plugins``."""
+    """List Claude-native plugins under operator ``$HOME/.claude/plugins``.
+
+    Official ``claude plugin install`` writes ``installed_plugins.json`` + cache
+    dirs (not a top-level folder). Manual zip install still lands as a sibling
+    directory. Merge both.
+    """
+    import json
+
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
         return {"plugins": []}
@@ -1077,16 +1084,65 @@ def list_claude_plugins(
     if not root.is_dir():
         return {"plugins": []}
     items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    ledger = root / "installed_plugins.json"
+    if ledger.is_file():
+        try:
+            data = json.loads(ledger.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            data = {}
+        plugins = data.get("plugins") if isinstance(data, dict) else None
+        if isinstance(plugins, dict):
+            for key, recs in plugins.items():
+                name = str(key).strip()
+                if not name or name in seen:
+                    continue
+                rec = recs[0] if isinstance(recs, list) and recs else {}
+                if not isinstance(rec, dict):
+                    rec = {}
+                install_path = str(rec.get("installPath") or "").strip()
+                description = None
+                manifest = None
+                if install_path:
+                    for candidate in (
+                        Path(install_path) / ".claude-plugin" / "plugin.json",
+                        Path(install_path) / "plugin.json",
+                    ):
+                        if candidate.is_file():
+                            manifest = candidate
+                            try:
+                                md = json.loads(candidate.read_text(encoding="utf-8", errors="replace"))
+                                if isinstance(md, dict):
+                                    description = str(md.get("description") or "")[:300] or None
+                            except (OSError, ValueError):
+                                pass
+                            break
+                seen.add(name)
+                items.append(
+                    {
+                        "name": name,
+                        "description": description,
+                        "scope": str(rec.get("scope") or "user"),
+                        "kind": "plugin",
+                        "path": install_path or None,
+                        "manifest": str(manifest.as_posix()) if manifest else None,
+                        "version": str(rec.get("version") or "") or None,
+                        "source": "claude-cli",
+                    }
+                )
+
     try:
         names = sorted(os.listdir(root), key=lambda n: n.lower())
     except OSError:
-        return {"plugins": []}
+        return {"plugins": items, "default_scope": "user"}
     for name in names:
-        if name.startswith(".") or name in _PLUGIN_SKIP_DIRS:
+        if name.startswith(".") or name in _PLUGIN_SKIP_DIRS or name in seen:
             continue
         sub = root / name
         if not sub.is_dir():
             continue
+        seen.add(name)
         manifest = None
         for candidate in (
             sub / ".claude-plugin" / "plugin.json",
