@@ -163,13 +163,26 @@ def _reject_special_file(target: Path, *, op: str = "access") -> None:
         raise FsError(f"special files are not allowed ({op})", "fs_special_file")
 
 
+def _default_archive_max_bytes() -> int:
+    """Admin-configurable upload cap; falls back to 500MB when settings are unavailable."""
+    try:
+        from . import platform_settings as platset
+
+        return platset.upload_max_bytes()
+    except Exception:  # noqa: BLE001 - settings not configured yet (tests/bootstrap)
+        return DEFAULT_ARCHIVE_MAX_BYTES
+
+
+DEFAULT_ARCHIVE_MAX_BYTES = 500 * 1024 * 1024
+
+
 def fs_extract_archive(
     root: Path,
     rel: str,
     *,
     dest_prefix: str = "",
     delete_archive: bool = False,
-    max_bytes: int = 100 * 1024 * 1024,
+    max_bytes: int | None = None,
     personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Safely extract a zip archive into the workspace.
@@ -181,6 +194,8 @@ def fs_extract_archive(
     directory (used by folder upload: zip entries are relative to the folder root,
     while the browser destination may be ``docs/MyProject``).
     """
+    if max_bytes is None:
+        max_bytes = _default_archive_max_bytes()
     target = resolve_under(root, rel, personal_root=personal_root)
     if not target.is_file():
         raise FsError("archive not found", "fs_not_found")

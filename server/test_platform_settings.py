@@ -90,6 +90,26 @@ class PlatformSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ps.apply_patch({"isolation_default_mode": "root"}, actor="admin")
 
+    def test_upload_max_bytes_default_and_db_override(self) -> None:
+        # 默认 500MB
+        self.assertEqual(ps.upload_max_bytes(), 500 * 1024 * 1024)
+        # DB 覆盖(Web 管理端保存)
+        ps.apply_patch({"upload_max_bytes": 200 * 1024 * 1024}, actor="admin")
+        self.assertEqual(ps.upload_max_bytes(), 200 * 1024 * 1024)
+        snap = ps.snapshot()
+        self.assertEqual(snap["upload"]["max_bytes"], 200 * 1024 * 1024)
+        self.assertEqual(snap["sources"]["upload_max_bytes"], "db")
+        # 越界拒绝
+        with self.assertRaises(ValueError):
+            ps.apply_patch({"upload_max_bytes": 0}, actor="admin")
+        with self.assertRaises(ValueError):
+            ps.apply_patch({"upload_max_bytes": 20 * 1024 * 1024 * 1024}, actor="admin")
+        # apply_to_environ 下发
+        ps.apply_to_environ()
+        self.assertEqual(
+            os.environ.get("AWB_UPLOAD_MAX_BYTES"), str(200 * 1024 * 1024)
+        )
+
     def test_apply_live_updates_limiter_and_admin(self) -> None:
         limiter = RateLimiter(max_calls=10, window_sec=5)
         admin = MagicMock()

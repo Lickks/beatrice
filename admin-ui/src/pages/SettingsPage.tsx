@@ -29,6 +29,7 @@ type PlatformSnapshot = {
   };
   rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
   isolation?: { default_mode?: string; modes?: string[] };
+  upload?: { max_bytes?: number };
   sources?: Record<string, string>;
   engine?: {
     mode?: string;
@@ -88,6 +89,7 @@ export default function SettingsPage() {
   const [rlOn, setRlOn] = useState(true);
   const [rlMax, setRlMax] = useState("120");
   const [rlWin, setRlWin] = useState("60");
+  const [uploadMaxMb, setUploadMaxMb] = useState("500");
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
@@ -108,6 +110,8 @@ export default function SettingsPage() {
     setRlOn(r.rate_limit?.enabled !== false);
     setRlMax(String(r.rate_limit?.max ?? 120));
     setRlWin(String(r.rate_limit?.window_sec ?? 60));
+    const uploadBytes = r.upload?.max_bytes ?? 500 * 1024 * 1024;
+    setUploadMaxMb(String(Math.round(uploadBytes / (1024 * 1024))));
   };
 
   const load = async (refreshSubscription = false) => {
@@ -215,6 +219,7 @@ export default function SettingsPage() {
         rate_limit_enabled: rlOn,
         rate_limit_max: Number(rlMax),
         rate_limit_window_sec: Number(rlWin),
+        upload_max_bytes: Math.round(Number(uploadMaxMb) * 1024 * 1024),
       },
       true
     );
@@ -562,6 +567,22 @@ export default function SettingsPage() {
             <button type="submit" disabled={busy}>
               保存平台设置
             </button>
+          </div>
+          <div className="row" style={{ marginTop: ".85rem" }}>
+            <label>
+              文件上传大小上限（MB）
+              <input
+                type="number"
+                min={1}
+                max={10240}
+                value={uploadMaxMb}
+                onChange={(e) => setUploadMaxMb(e.target.value)}
+                style={{ width: "7rem" }}
+              />
+            </label>
+            <span style={{ opacity: ".75", fontSize: ".9em" }}>
+              作用于项目导入 / 文件浏览器上传 / 附件上传；修改后保存平台设置生效
+            </span>
           </div>
         </form>
       </div>

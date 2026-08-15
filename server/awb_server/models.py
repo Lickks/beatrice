@@ -75,6 +75,13 @@ def _resolve_absolute(env_name: str, default: str) -> str | None:
     return resolved or None
 
 
+def _upload_max_bytes() -> int:
+    """Admin-configurable upload cap; falls back to 500MB."""
+    from . import platform_settings as ps
+
+    return ps.upload_max_bytes()
+
+
 def _default_model_id() -> str:
     from . import platform_settings as ps
 
@@ -296,6 +303,9 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "claude_bin": (
             _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"
         ),
+        # Admin-configurable single-file/archive upload cap (bytes). The desktop
+        # packs local folders into a zip and enforces this cap before upload.
+        "upload_max_bytes": _upload_max_bytes(),
         # AWB does not support session agent switch yet. Plan mode is supported as a
         # one-shot turn permission override (`permission-mode=plan` on turn_start).
         "supportsSessionAgentSwitch": False,

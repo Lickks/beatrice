@@ -29,10 +29,16 @@ KEY_RL_ENABLED = "rate_limit.enabled"
 KEY_RL_MAX = "rate_limit.max"
 KEY_RL_WINDOW = "rate_limit.window_sec"
 KEY_ISO_DEFAULT = "isolation.default_mode"
+KEY_UPLOAD_MAX = "upload.max_bytes"
 
 PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
 ISOLATION_MODES = ("off", "os_user", "os_user_sandbox")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+
+# 上传/解压 zip 的默认体积上限(500MB);可在 Web 管理端平台设置里覆盖。
+DEFAULT_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
+UPLOAD_MAX_BYTES_MIN = 1 * 1024 * 1024
+UPLOAD_MAX_BYTES_MAX = 10 * 1024 * 1024 * 1024
 
 _lock = threading.RLock()
 _store: Any = None
@@ -292,6 +298,35 @@ def isolation_default_mode() -> str:
     return "os_user_sandbox"
 
 
+def upload_max_bytes() -> int:
+    """Single-file / archive upload size cap (bytes), admin-configurable."""
+    raw = _unwrap(_read(KEY_UPLOAD_MAX))
+    if raw is not None:
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            n = 0
+        if UPLOAD_MAX_BYTES_MIN <= n <= UPLOAD_MAX_BYTES_MAX:
+            return n
+    boot = _settings_attr("upload_max_bytes")
+    if boot is not None:
+        try:
+            n = int(boot)
+        except (TypeError, ValueError):
+            n = 0
+        if UPLOAD_MAX_BYTES_MIN <= n <= UPLOAD_MAX_BYTES_MAX:
+            return n
+    env = _env_str("AWB_UPLOAD_MAX_BYTES")
+    if env:
+        try:
+            n = int(env)
+        except ValueError:
+            n = 0
+        if UPLOAD_MAX_BYTES_MIN <= n <= UPLOAD_MAX_BYTES_MAX:
+            return n
+    return DEFAULT_UPLOAD_MAX_BYTES
+
+
 def _source(key: str, env_present: bool) -> str:
     if _has_db(key):
         return "db"
@@ -334,6 +369,9 @@ def snapshot() -> dict[str, Any]:
             "default_mode": isolation_default_mode(),
             "modes": list(ISOLATION_MODES),
         },
+        "upload": {
+            "max_bytes": upload_max_bytes(),
+        },
         "sources": {
             "public_base_url": _source(
                 KEY_PUBLIC_BASE_URL,
@@ -374,6 +412,10 @@ def snapshot() -> dict[str, Any]:
             "isolation_default_mode": _source(
                 KEY_ISO_DEFAULT,
                 bool(_settings_attr("isolation_default_mode") or _env_str("AWB_ISOLATION_MODE")),
+            ),
+            "upload_max_bytes": _source(
+                KEY_UPLOAD_MAX,
+                bool(_settings_attr("upload_max_bytes") or _env_str("AWB_UPLOAD_MAX_BYTES")),
             ),
         },
     }
@@ -477,6 +519,15 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         _write(KEY_ISO_DEFAULT, mode, actor=actor)
         changed.append("isolation_default_mode")
 
+    if "upload_max_bytes" in patch and patch["upload_max_bytes"] is not None:
+        n = int(patch["upload_max_bytes"])
+        if n < UPLOAD_MAX_BYTES_MIN or n > UPLOAD_MAX_BYTES_MAX:
+            raise ValueError(
+                f"upload_max_bytes must be {UPLOAD_MAX_BYTES_MIN}-{UPLOAD_MAX_BYTES_MAX}"
+            )
+        _write(KEY_UPLOAD_MAX, n, actor=actor)
+        changed.append("upload_max_bytes")
+
     return changed
 
 
@@ -510,6 +561,7 @@ def apply_to_environ() -> None:
     os.environ["AWB_RATE_LIMIT_MAX"] = str(rate_limit_max())
     os.environ["AWB_RATE_LIMIT_WINDOW_SEC"] = str(int(rate_limit_window_sec()))
     os.environ["AWB_ISOLATION_MODE"] = isolation_default_mode()
+    os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
 
 
 def apply_live(*, settings: Any | None = None, limiter: Any | None = None, admin: Any | None = None) -> None:
@@ -521,6 +573,7 @@ def apply_live(*, settings: Any | None = None, limiter: Any | None = None, admin
         target.rate_limit_max = rate_limit_max()
         target.rate_limit_window_sec = rate_limit_window_sec()
         target.isolation_default_mode = isolation_default_mode()
+        target.upload_max_bytes = upload_max_bytes()
     if limiter is not None:
         limiter.max_calls = rate_limit_max()
         limiter.window_sec = rate_limit_window_sec()

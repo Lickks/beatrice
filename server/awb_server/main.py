@@ -26,8 +26,15 @@ from .runtime_claude import TurnRuntime
 from .store import Store
 from .term import TermError, TermHost
 
-# Soft cap for multipart upload (bytes). Larger files should be chunked later.
-_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+
+def _upload_max_bytes() -> int:
+    """Admin-configurable single-file upload cap; falls back to 500MB."""
+    try:
+        from . import platform_settings as platset
+
+        return platset.upload_max_bytes()
+    except Exception:  # noqa: BLE001 - settings not configured yet (tests/bootstrap)
+        return 500 * 1024 * 1024
 
 
 class RpcBody(BaseModel):
@@ -233,14 +240,15 @@ def create_app(settings: Settings) -> FastAPI:
             # stream into memory with cap (MVP; chunked later)
             chunks: list[bytes] = []
             total = 0
+            upload_max = _upload_max_bytes()
             while True:
                 piece = await file.read(1024 * 1024)
                 if not piece:
                     break
                 total += len(piece)
-                if total > _MAX_UPLOAD_BYTES:
+                if total > upload_max:
                     raise RpcError(
-                        f"file too large (max {_MAX_UPLOAD_BYTES} bytes)",
+                        f"file too large (max {upload_max} bytes)",
                         "fs_too_large",
                         413,
                     )
