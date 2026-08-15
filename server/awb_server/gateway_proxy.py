@@ -1,25 +1,20 @@
-"""Local Anthropic-compatible auth proxy for OS isolation.
+"""Local Anthropic-compatible gateway proxy for OS isolation.
 
-Purpose: keep real shared credentials out of operator processes (cc-mgr / Claude).
+Purpose: keep the real shared gateway API key out of operator processes
+(cc-mgr / Claude). Product path is **gateway mode only**.
 
-Two modes share the same proxy process:
+Children see:
+  ANTHROPIC_BASE_URL=http://127.0.0.1:<proxy_port>
+  ANTHROPIC_API_KEY=<dummy opaque token>
 
-**Gateway (lab key)**
-  Children see:
-    ANTHROPIC_BASE_URL=http://127.0.0.1:<proxy_port>
-    ANTHROPIC_API_KEY=<dummy>
-  Proxy rewrites outbound requests to the lab gateway and injects the real key.
+The proxy (running in the supervisor process) rewrites outbound requests to
+the real lab gateway and injects the real key. Reading /proc/<pid>/environ or
+printenv inside the operator sandbox therefore cannot export the real key.
 
-**Claude subscription (OAuth access)**
-  Children see the same dummy + local BASE_URL — **no** CLAUDE_CODE_OAUTH_TOKEN.
-  Claude Code then uses the API-key auth path against the local proxy.
-  Proxy rewrites to https://api.anthropic.com and injects:
-    Authorization: Bearer <live access token>
-  Access is loaded via key_provider (engine_auth.load_oauth), never put in child env.
-  Refresh stays on the platform only.
-
-Reading /proc/<pid>/environ or printenv inside the operator sandbox therefore
-cannot export the real key or the real OAuth access token.
+Claude subscription mode does **not** use this proxy: children receive
+CLAUDE_CODE_OAUTH_TOKEN and talk to api.anthropic.com directly.
+``start_subscription_proxy`` remains as unused lab leftover and is not
+started by create_app / Admin mode switch.
 """
 
 from __future__ import annotations

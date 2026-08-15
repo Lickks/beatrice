@@ -151,7 +151,8 @@ export default function SettingsPage() {
         <div>
           <h1 className="page-title">设置</h1>
           <p className="page-desc">
-            平台引擎认证：开发期用 lab 网关；上线切 <strong>claude_subscription</strong>。
+            平台引擎认证：开发期用 lab 网关；上线切 <strong>claude_subscription</strong>
+            （直连 Anthropic OAuth，不经本机/lab 网关）。
             订阅登录在 <strong>AWB Server 主机</strong>（与 Claude SDK / cc-mgr 同机）完成；
             Server 会自动读取该机 <code>~/.claude/.credentials.json</code>，一般不用手贴 token。
           </p>
@@ -213,7 +214,7 @@ export default function SettingsPage() {
               <select value={mode} onChange={(e) => setMode(e.target.value)} disabled={busy}>
                 <option value="gateway">gateway — 开发网关（ANTHROPIC_BASE_URL）</option>
                 <option value="claude_subscription">
-                  claude_subscription — 平台共享 Claude 订阅
+                  claude_subscription — 直连 Anthropic OAuth（不走网关）
                 </option>
               </select>
             </label>

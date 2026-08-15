@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -143,6 +144,57 @@ def test_build_child_env_proxy_strips_real_key() -> None:
         assert out.get("ANTHROPIC_DEFAULT_SONNET_MODEL") == "deepseek-v4-flash"
     finally:
         set_gateway_proxy(None)
+
+
+def test_build_child_env_subscription_skips_proxy() -> None:
+    """Subscription must not inherit dummy proxy BASE_URL / lab gateway key."""
+    from awb_server import engine_auth
+
+    class _FakeProxy:
+        purpose = "gateway"
+
+        def child_env_overrides(self) -> dict[str, str]:
+            return {
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:19999",
+                "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+                "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
+            }
+
+    prev_store = engine_auth._store  # type: ignore[attr-defined]
+    prev_data_dir = engine_auth._data_dir  # type: ignore[attr-defined]
+    prev_cache = engine_auth._oauth_cache  # type: ignore[attr-defined]
+    store = type("S", (), {})()
+    store.get_platform_setting = lambda *_a, **_k: {"mode": engine_auth.MODE_SUBSCRIPTION}
+    store.set_platform_setting = lambda *_a, **_k: None
+    tmp = Path(tempfile.mkdtemp(prefix="awb-iso-sub-"))
+    engine_auth.configure(store=store, data_dir=tmp)
+    engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+    engine_auth.save_oauth({"accessToken": "at-live", "refreshToken": "rt-hidden"})
+    set_gateway_proxy(_FakeProxy())
+    try:
+        settings = make_settings(isolation_gateway_proxy=True)
+        home = Path("/data/operators/alice/home")
+        source = {
+            "PATH": "/bin",
+            "ANTHROPIC_API_KEY": "sk-REAL-MUST-NOT-LEAK",
+            "ANTHROPIC_BASE_URL": "http://real-gateway:3000",
+            "ANTHROPIC_MODEL": "claude-sonnet-4-5",
+        }
+        out = build_child_env(
+            settings, unix_user="awb_alice", home_dir=home, source=source
+        )
+        assert out.get("CLAUDE_CODE_OAUTH_TOKEN") == "at-live"
+        assert "ANTHROPIC_API_KEY" not in out
+        assert "ANTHROPIC_BASE_URL" not in out
+        assert OPERATOR_DUMMY_TOKEN not in out.values()
+        assert "sk-REAL-MUST-NOT-LEAK" not in out.values()
+        assert "rt-hidden" not in json.dumps(out)
+        assert out.get("ANTHROPIC_MODEL") == "claude-sonnet-4-5"
+    finally:
+        set_gateway_proxy(None)
+        engine_auth._store = prev_store  # type: ignore[attr-defined]
+        engine_auth._data_dir = prev_data_dir  # type: ignore[attr-defined]
+        engine_auth._oauth_cache = prev_cache  # type: ignore[attr-defined]
 
 
 def test_gateway_proxy_rewrites_auth_header() -> None:
@@ -419,6 +471,7 @@ def main() -> int:
     test_sanitize_unix_user()
     test_build_child_env_drops_secrets()
     test_build_child_env_proxy_strips_real_key()
+    test_build_child_env_subscription_skips_proxy()
     test_gateway_proxy_rewrites_auth_header()
     test_subscription_proxy_injects_bearer_access_not_in_child()
     test_build_child_env_disables_anthropic_keepalive()
