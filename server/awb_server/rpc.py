@@ -202,13 +202,21 @@ class RpcRouter:
             root.relative_to(personal)
         except ValueError as e:
             raise RpcError("workspace outside personal root", "fs_path_escape") from e
+        try:
+            fsmod.assert_not_operator_state(root, personal)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
         return root
 
     def fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
         try:
-            return fsmod.fs_list(root, rel)
+            return fsmod.fs_list(
+                root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -226,6 +234,7 @@ class RpcRouter:
                 max_depth=int(max_depth)
                 if max_depth is not None
                 else fsmod.FS_TREE_MAX_DEPTH,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
@@ -238,7 +247,11 @@ class RpcRouter:
         if not rel:
             raise RpcError("path required", "bad_params")
         try:
-            return fsmod.fs_read(root, rel)
+            return fsmod.fs_read(
+                root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -259,7 +272,14 @@ class RpcRouter:
             raise RpcError("content must be string", "bad_params")
         uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_write(root, rel, content, owner_uid=uid, owner_gid=gid)
+            return fsmod.fs_write(
+                root,
+                rel,
+                content,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -285,7 +305,14 @@ class RpcRouter:
             raise RpcError("file too large for fs_write_bytes (max 50MiB)", "fs_too_large", 413)
         uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_write_bytes(root, rel, data, owner_uid=uid, owner_gid=gid)
+            return fsmod.fs_write_bytes(
+                root,
+                rel,
+                data,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -294,7 +321,13 @@ class RpcRouter:
         rel = str(params.get("path") or "")
         uid, gid = self._owner_ids(ctx)
         try:
-            return fsmod.fs_mkdir(root, rel, owner_uid=uid, owner_gid=gid)
+            return fsmod.fs_mkdir(
+                root,
+                rel,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -305,7 +338,12 @@ class RpcRouter:
         if not from_rel or not to_rel:
             raise RpcError("from_path and to_path required", "bad_params")
         try:
-            return fsmod.fs_rename(root, from_rel, to_rel)
+            return fsmod.fs_rename(
+                root,
+                from_rel,
+                to_rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             status = 409 if e.code == "fs_target_exists" else 400
             if e.code == "fs_not_found":
@@ -316,7 +354,11 @@ class RpcRouter:
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
         try:
-            return fsmod.fs_delete(root, rel)
+            return fsmod.fs_delete(
+                root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
@@ -334,6 +376,7 @@ class RpcRouter:
                 rel,
                 dest_prefix=dest_prefix,
                 delete_archive=delete_archive,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
             )
         except fsmod.FsError as e:
             status = 413 if e.code == "fs_too_large" else 400

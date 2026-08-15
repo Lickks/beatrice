@@ -245,7 +245,12 @@ def create_app(settings: Settings) -> FastAPI:
             uid = ctx.operator.unix_uid if ctx.operator else None
             gid = ctx.operator.unix_gid if ctx.operator else None
             result = fsmod.fs_write_bytes(
-                root, rel, data, owner_uid=uid, owner_gid=gid
+                root,
+                rel,
+                data,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=ctx.operator.personal_root if ctx.operator else None,
             )
             # Also ensure workspace root itself is operator-owned (create_workspace
             # may have left it root:root before this fix).
@@ -290,6 +295,8 @@ def create_app(settings: Settings) -> FastAPI:
             if not path or path in (".", "/"):
                 raise fsmod.FsError("path required (relative file path)", "fs_path_invalid")
             target = fsmod.resolve_under(root, path)
+            if ctx.operator is not None:
+                fsmod.assert_not_operator_state(target, ctx.operator.personal_root)
             if not target.exists():
                 raise fsmod.FsError("path not found", "fs_not_found")
             if not target.is_file():

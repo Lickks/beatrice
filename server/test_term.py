@@ -15,7 +15,9 @@ from awb_server.term import (
     TermSession,
     _MAX_SESSIONS_PER_OPERATOR,
     _is_control_json,
+    discover_term_hide_paths,
     filter_term_path,
+    operator_term_helper_dir,
     pick_shell,
     resolve_workspace_root,
     strip_agent_env,
@@ -103,6 +105,24 @@ class TermHelpersTest(unittest.TestCase):
                 resolve_workspace_root(store, op, "nope")
             self.assertEqual(ctx.exception.code, "not_found")
 
+    def test_resolve_workspace_rejects_state_dir(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            state = root / "state"
+            state.mkdir(parents=True)
+            op = _op(root)
+            store = MagicMock()
+            store.get_workspace.return_value = Workspace(
+                id="ws_1",
+                operator_id=op.id,
+                name="state",
+                path=str(state),
+                created_at="t",
+            )
+            with self.assertRaises(TermError) as ctx:
+                resolve_workspace_root(store, op, "state")
+            self.assertEqual(ctx.exception.code, "fs_path_forbidden")
+
     def test_filter_term_path_drops_claude_dirs(self) -> None:
         raw = "/usr/bin:/opt/claude/bin:/usr/local/bin:/home/x/.claude/bin"
         filtered = filter_term_path(raw)
@@ -141,14 +161,18 @@ class TermHelpersTest(unittest.TestCase):
             (root / "home").mkdir(parents=True)
             ws = root / "workspaces" / "default"
             ws.mkdir(parents=True)
-            ccmgr = root / "state" / "ccmgr"
-            ccmgr.mkdir(parents=True)
+            state = root / "state"
+            (state / "ccmgr").mkdir(parents=True)
             # Fake claude binary to hide.
             fake = Path(td) / "claude-bin"
             fake.write_text("#!/bin/sh\necho real\n", encoding="utf-8")
             op = _op(root)
             op.isolation_mode = "os_user_sandbox"
             op.home_dir = str(root / "home")
+            hidden = discover_term_hide_paths(op)
+            self.assertTrue(any(Path(p).resolve() == state.resolve() for p in hidden))
+            helper = operator_term_helper_dir(home_dir=Path(op.home_dir), operator=op)
+            self.assertTrue(str(helper).replace("\\", "/").endswith("/home/.awb/term"))
             argv = build_bwrap_command(
                 op,
                 ["/bin/bash", "-i"],
@@ -156,7 +180,7 @@ class TermHelpersTest(unittest.TestCase):
                 uid=30001,
                 gid=30001,
                 include_agent_tools=False,
-                hide_paths=[str(fake), str(ccmgr)],
+                hide_paths=[str(fake), str(state)],
             )
             joined = " ".join(argv)
             self.assertNotIn("/opt/awb/cc-mgr", joined)
@@ -164,7 +188,7 @@ class TermHelpersTest(unittest.TestCase):
             self.assertIn("/dev/null", joined)
             self.assertIn(str(fake.resolve()), joined)
             self.assertIn("--tmpfs", argv)
-            self.assertIn(str(ccmgr.resolve()), joined)
+            self.assertIn(str(state.resolve()), joined)
             # hide overlays must come after personal_root bind
             bind_i = argv.index("--bind")
             null_i = argv.index("/dev/null")

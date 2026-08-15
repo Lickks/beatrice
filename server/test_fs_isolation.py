@@ -14,11 +14,14 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.fs import (  # noqa: E402
     FsError,
+    assert_not_operator_state,
     fs_delete,
     fs_extract_archive,
+    fs_list,
     fs_read,
     fs_write,
     fs_write_bytes,
+    is_under_operator_state,
     resolve_under,
 )
 
@@ -152,6 +155,71 @@ def test_zip_extract_with_dest_prefix_and_delete(tmp_path: Path) -> None:
     assert not archive.exists()
 
 
+def test_operator_state_rejected(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    ws = personal / "workspaces" / "default"
+    state = personal / "state"
+    ws.mkdir(parents=True)
+    state.mkdir(parents=True)
+    (state / "ccmgr").mkdir()
+    (state / "secret.log").write_text("nope", encoding="utf-8")
+    (ws / "ok.txt").write_text("ok", encoding="utf-8")
+
+    assert is_under_operator_state(state, personal)
+    assert is_under_operator_state(state / "secret.log", personal)
+    assert not is_under_operator_state(ws / "ok.txt", personal)
+    _expect("fs_path_forbidden", lambda: assert_not_operator_state(state, personal))
+    _expect(
+        "fs_path_forbidden",
+        lambda: resolve_under(personal, "state/secret.log", personal_root=personal),
+    )
+    listed = fs_list(personal, "", personal_root=personal)
+    names = {e["name"] for e in listed["entries"]}
+    assert "state" not in names
+    assert "workspaces" in names
+    assert fs_read(ws, "ok.txt", personal_root=personal)["content"] == "ok"
+    _expect("fs_path_forbidden", lambda: fs_read(personal, "state/secret.log", personal_root=personal))
+    _expect("fs_path_forbidden", lambda: fs_write(personal, "state/x.txt", "x", personal_root=personal))
+    _expect("fs_path_forbidden", lambda: fs_delete(personal, "state/secret.log", personal_root=personal))
+
+
+def test_rpc_rejects_workspace_pointing_at_state() -> None:
+    import tempfile
+
+    from awb_server.rpc import RpcError, RpcRouter
+    from awb_server.store import AuthContext, Operator, Workspace
+
+    with tempfile.TemporaryDirectory() as td:
+        personal = Path(td) / "alice"
+        (personal / "state").mkdir(parents=True)
+
+        class _Store:
+            def get_workspace(self, operator, key):
+                return Workspace(
+                    id="ws_bad",
+                    operator_id=operator.id,
+                    name="state",
+                    path=str(Path(operator.personal_root) / "state"),
+                    created_at="t",
+                )
+
+        op = Operator(
+            id="op_1",
+            name="alice",
+            display_name="Alice",
+            personal_root=str(personal),
+            created_at="t",
+        )
+        router = RpcRouter(_Store())  # type: ignore[arg-type]
+        ctx = AuthContext(kind="operator", operator=op, token_id="tok")
+        try:
+            router._workspace_root(ctx, {"workspace": "state"})
+        except RpcError as e:
+            assert e.code == "fs_path_forbidden"
+        else:
+            raise AssertionError("expected fs_path_forbidden")
+
+
 def main() -> int:
     import tempfile
 
@@ -165,6 +233,8 @@ def main() -> int:
         test_zip_absolute_rejected(base / "t6")
         test_zip_normal_extract_ok(base / "t7")
         test_zip_extract_with_dest_prefix_and_delete(base / "t8")
+        test_operator_state_rejected(base / "t9")
+        test_rpc_rejects_workspace_pointing_at_state()
     print("FS_ISOLATION_OK")
     return 0
 

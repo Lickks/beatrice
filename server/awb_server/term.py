@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 
 from .config import Settings
+from .fs import FsError, assert_not_operator_state
 from .isolation import (
     IsolationError,
     build_child_env,
@@ -185,6 +186,10 @@ def resolve_workspace_root(store: Store, operator: Operator, workspace_key: str)
         root.relative_to(personal)
     except ValueError as e:
         raise TermError("workspace outside personal root", "fs_path_escape") from e
+    try:
+        assert_not_operator_state(root, personal)
+    except FsError as e:
+        raise TermError(e.message, e.code) from e
     if not root.is_dir():
         raise TermError(f"workspace path missing: {root}", "workspace_missing")
     return root
@@ -239,8 +244,9 @@ _FIXED_HIDE_PATHS = (
 def discover_term_hide_paths(operator: Operator | None = None) -> list[str]:
     """Paths to mask inside interactive /term (binaries + agent socket dir).
 
-    Good-enough fortify: fixed list + which() hits + per-op state/ccmgr.
+    Good-enough fortify: fixed list + which() hits + 整棵 per-op ``state/``.
     Not a full malware sandbox — blocks the easy absolute-path / socket reuse.
+    ``state/`` 是 daemon/PTY 运行时，交互终端不应 ``cd ../state`` 看到 sock/log。
     """
     found: list[str] = []
     seen: set[str] = set()
@@ -288,19 +294,24 @@ def discover_term_hide_paths(operator: Operator | None = None) -> list[str]:
         if Path(extra).exists():
             _add(extra)
 
-    # Hide this operator's cc-mgr socket dir so term cannot talk to the agent.
+    # Hide the whole runtime tree (ccmgr sock/log, term leftovers, tmux-logs).
     if operator is not None:
         try:
             if operator.home_dir:
-                ccmgr_dir = Path(operator.home_dir).parent / "state" / "ccmgr"
+                state_dir = Path(operator.home_dir).expanduser().resolve().parent / "state"
             else:
-                ccmgr_dir = Path(operator.personal_root) / "state" / "ccmgr"
-            if ccmgr_dir.exists():
-                _add(str(ccmgr_dir))
+                state_dir = Path(operator.personal_root).expanduser().resolve() / "state"
+            if state_dir.exists():
+                _add(str(state_dir))
         except Exception:
             pass
 
     return found
+
+
+def operator_term_helper_dir(*, home_dir: Path, operator: Operator | None = None) -> Path:
+    """bashrc / deny-bin 放 HOME，不放 state/ —— 终端会把整棵 state overlay 掉。"""
+    return Path(home_dir) / ".awb" / "term"
 
 
 def build_term_env(
@@ -554,18 +565,15 @@ class TermHost:
             if ident is not None
             else (os.environ.get("USER") or "awb")
         )
-        # bashrc + deny-bin under operator state when possible so sandbox can
-        # still read them (personal_root is bound rw).
+        # bashrc + deny-bin under $HOME/.awb/term. Must not live in state/:
+        # interactive /term overlays the whole state/ tree with tmpfs.
         cleanup_paths: list[str] = []
         bashrc_path: Path | None = None
         deny_bin: Path | None = None
         try:
-            if operator.home_dir:
-                state_dir = Path(operator.home_dir).parent / "state" / "term"
-            else:
-                state_dir = Path(operator.personal_root) / "state" / "term"
-            bashrc_path = write_term_bashrc(state_dir)
-            deny_bin = write_term_deny_bin(state_dir)
+            helper_dir = operator_term_helper_dir(home_dir=home, operator=operator)
+            bashrc_path = write_term_bashrc(helper_dir)
+            deny_bin = write_term_deny_bin(helper_dir)
         except OSError:
             # Fallback: temp file (may be invisible under bwrap — stub then
             # relies on PATH filter + binary hide).

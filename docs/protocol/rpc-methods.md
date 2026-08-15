@@ -101,6 +101,7 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 - `..`、绝对路径、盘符、UNC → `fs_path_invalid` / `fs_path_escape`
 - 作用域：本 Operator Personal Root 下的 workspace
 - 不能寻址其他 Operator root；解压防 zip-slip
+- `<personal_root>/state/` 是进程运行时（socket/日志），`fs_*` / 下载上传一律 `fs_path_forbidden`；交互 `/term` 会 overlay 整棵 `state/`
 
 ## HTTP helpers
 
