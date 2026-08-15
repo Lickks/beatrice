@@ -21,6 +21,7 @@ from awb_server.fs import (
     list_personal_skill_dir,
     parse_plugin_manifest,
     read_personal_skill_file,
+    set_claude_plugin_enabled,
     uninstall_claude_plugin,
     uninstall_claude_skill,
 )
@@ -344,6 +345,72 @@ def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
     assert disabled["plugins"][0]["enabled"] is False
     assert disabled["commands"] == []
     assert not (home / ".claude" / "skills" / "review").exists()
+
+
+def test_plugin_list_manifest_summary(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugin = home / ".claude" / "plugins" / "demo-plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps(
+            {
+                "name": "demo-plugin",
+                "description": "Demo CC plugin",
+                "version": "1.2.3",
+                "tools": [{"name": "search"}, {"name": "browse"}],
+                "hooks": {"PreToolUse": [], "PostToolUse": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    item = listed["plugins"][0]
+    assert item["version"] == "1.2.3"
+    assert item["manifest_summary"]["tools"] == ["browse", "search"]
+    assert item["manifest_summary"]["hooks"] == ["PostToolUse", "PreToolUse"]
+
+
+def test_plugin_set_enabled_toggles_settings(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugin = home / ".claude" / "plugins" / "demo-plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "demo-plugin", "description": "Demo CC plugin"}),
+        encoding="utf-8",
+    )
+
+    set_claude_plugin_enabled(
+        name="demo-plugin",
+        enabled=False,
+        personal_root=personal,
+        home_dir=home,
+    )
+    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert settings["enabledPlugins"]["demo-plugin"] is False
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    assert listed["plugins"][0]["enabled"] is False
+
+    set_claude_plugin_enabled(
+        name="demo-plugin",
+        enabled=True,
+        personal_root=personal,
+        home_dir=home,
+    )
+    settings = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert settings["enabledPlugins"]["demo-plugin"] is True
+    assert list_claude_plugins(personal_root=personal, home_dir=home)["plugins"][0]["enabled"] is True
+
+    with pytest.raises(FsError) as exc:
+        set_claude_plugin_enabled(
+            name="missing-plugin",
+            enabled=True,
+            personal_root=personal,
+            home_dir=home,
+        )
+    assert exc.value.code == "plugin_not_found"
 
 
 def test_plugin_ledger_v2_array_and_personal_skill_wins(tmp_path: Path) -> None:

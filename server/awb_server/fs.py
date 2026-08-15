@@ -1110,6 +1110,29 @@ def _plugin_manifest_fields(root: Path) -> tuple[Path | None, dict[str, Any]]:
     return manifest, data
 
 
+def _manifest_summary(manifest: dict[str, Any]) -> dict[str, list[str]]:
+    """Compact declaration surface of a Claude plugin manifest (detail views).
+
+    Slash commands/skills live in the ``commands`` catalog (dir scan); this
+    only carries what the manifest itself declares (SDK tools + event hooks).
+    """
+    tools: list[str] = []
+    raw_tools = manifest.get("tools")
+    if isinstance(raw_tools, list):
+        for item in raw_tools:
+            name = str(item.get("name") if isinstance(item, dict) else item).strip()
+            if name and name not in tools:
+                tools.append(name)
+    hooks: list[str] = []
+    raw_hooks = manifest.get("hooks")
+    if isinstance(raw_hooks, dict):
+        for event in raw_hooks:
+            name = str(event).strip()
+            if name and name not in hooks:
+                hooks.append(name)
+    return {"tools": sorted(tools), "hooks": sorted(hooks)}
+
+
 def _plugin_export_roots(plugin_root: Path, manifest: dict[str, Any]) -> list[tuple[str, Path]]:
     """Return (kind, dir) pairs to scan: skill dirs and command dirs."""
     roots: list[tuple[str, Path]] = []
@@ -1295,18 +1318,19 @@ def _mark_plugin_enabled(
     plugin_name: str,
     *,
     marketplace: str | None = None,
+    enabled: bool = True,
 ) -> None:
     settings_path = home / ".claude" / "settings.json"
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     data = _load_json_object(settings_path) or {}
-    enabled = data.get("enabledPlugins")
-    if not isinstance(enabled, dict):
-        enabled = {}
+    enabled_plugins = data.get("enabledPlugins")
+    if not isinstance(enabled_plugins, dict):
+        enabled_plugins = {}
     key = f"{plugin_name}@{marketplace}" if marketplace else plugin_name
-    enabled[key] = True
-    if plugin_name not in enabled:
-        enabled[plugin_name] = True
-    data["enabledPlugins"] = enabled
+    enabled_plugins[key] = bool(enabled)
+    if plugin_name not in enabled_plugins:
+        enabled_plugins[plugin_name] = bool(enabled)
+    data["enabledPlugins"] = enabled_plugins
     settings_path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -1351,6 +1375,7 @@ def list_claude_plugins(
                 "kind": "plugin",
                 "path": str(sub.as_posix()),
                 "manifest": str(manifest.as_posix()) if manifest else None,
+                "manifest_summary": _manifest_summary(fields),
                 "install": "directory",
                 "plugin_id": name,
                 "marketplace": None,
@@ -1378,6 +1403,9 @@ def list_claude_plugins(
             plugin_id=plugin_id,
             marketplace=str(marketplace) if marketplace else None,
         )
+        summary = _manifest_summary(fields)
+        if not any(summary.values()) and current is not None:
+            summary = current.get("manifest_summary") or summary
         item = {
             "name": name,
             "description": description,
@@ -1385,6 +1413,7 @@ def list_claude_plugins(
             "kind": "plugin",
             "path": str(path.as_posix()) if path is not None else (current.get("path") if current else None),
             "manifest": str(manifest.as_posix()) if manifest else (current.get("manifest") if current else None),
+            "manifest_summary": summary,
             "install": "ledger",
             "plugin_id": plugin_id,
             "marketplace": marketplace,
@@ -1493,6 +1522,36 @@ def uninstall_claude_plugin(
     else:
         shutil.rmtree(dest)
     return {"name": plugin_name, "removed": [str(dest.as_posix())], "uninstalled": True}
+
+
+def set_claude_plugin_enabled(
+    *,
+    name: str,
+    enabled: bool,
+    personal_root: Path | None = None,
+    home_dir: Path | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
+) -> dict[str, Any]:
+    """Toggle a Claude plugin's enabledPlugins entry in $HOME/.claude/settings.json."""
+    plugin_name = _validate_package_name(name, kind="plugin")
+    home = _operator_home_dir(personal_root, home_dir)
+    if home is None:
+        raise FsError("operator home not available", "skill_home_missing")
+    dest = home / ".claude" / "plugins" / plugin_name
+    if plugin_name in _PLUGIN_SKIP_DIRS or not dest.is_dir():
+        raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    try:
+        _mark_plugin_enabled(home, plugin_name, enabled=bool(enabled))
+        chown_path_to_operator(
+            home / ".claude" / "settings.json",
+            uid=owner_uid,
+            gid=owner_gid,
+            mode=0o644,
+        )
+    except OSError:
+        pass
+    return {"name": plugin_name, "enabled": bool(enabled)}
 
 
 _PERSONAL_SKILL_PREFIXES = (
