@@ -11,6 +11,16 @@ function tokenStatus(t: any): { text: string; cls: string } {
   return { text: "有效", cls: "ok" };
 }
 
+type DetailTab = "pack" | "usage" | "ws" | "sess" | "iso";
+
+const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
+  { id: "pack", label: "连接包" },
+  { id: "usage", label: "用量" },
+  { id: "ws", label: "工作区" },
+  { id: "sess", label: "会话" },
+  { id: "iso", label: "隔离" },
+];
+
 export default function OperatorDetailPage() {
   const { name = "" } = useParams();
   const { token } = useAuth();
@@ -20,7 +30,7 @@ export default function OperatorDetailPage() {
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
-  const [tab, setTab] = useState<"usage" | "pack" | "ws" | "sess" | "iso">("pack");
+  const [tab, setTab] = useState<DetailTab>("pack");
   const [isoUser, setIsoUser] = useState("");
   const [isoUid, setIsoUid] = useState("");
   const [isoBusy, setIsoBusy] = useState(false);
@@ -230,26 +240,20 @@ export default function OperatorDetailPage() {
         </p>
       </div>
 
-      <div className="detail-layout">
-        <aside className="subnav">
-          <div className="subnav-label">账号详情</div>
-          <button className={tab === "pack" ? "on" : ""} onClick={() => setTab("pack")}>
-            连接包
+      <nav className="tabs" role="tablist">
+        {DETAIL_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            className={"tab" + (tab === t.id ? " active" : "")}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
           </button>
-          <button className={tab === "usage" ? "on" : ""} onClick={() => setTab("usage")}>
-            用量
-          </button>
-          <button className={tab === "ws" ? "on" : ""} onClick={() => setTab("ws")}>
-            工作区
-          </button>
-          <button className={tab === "sess" ? "on" : ""} onClick={() => setTab("sess")}>
-            会话
-          </button>
-          <button className={tab === "iso" ? "on" : ""} onClick={() => setTab("iso")}>
-            隔离
-          </button>
-        </aside>
-        <section className="subnav-content">
+        ))}
+      </nav>
       {tab === "pack" && (
         <div>
           <div className="panel">
@@ -483,9 +487,6 @@ export default function OperatorDetailPage() {
           </table>
         </div>
       )}
-
-        </section>
-      </div>
 
       {pack && <PackModal pack={pack} onClose={() => setPack(null)} />}
     </div>
