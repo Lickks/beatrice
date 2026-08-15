@@ -285,40 +285,6 @@ def test_read_personal_skill_file_and_list(tmp_path: Path) -> None:
     assert ei.value.code in {"fs_path_escape", "skill_path_denied"}
 
 
-def test_list_plugins_reads_installed_plugins_ledger(tmp_path: Path) -> None:
-    personal = tmp_path / "op"
-    home = personal / "home"
-    cache = home / ".claude" / "plugins" / "cache" / "ponytail" / "ponytail" / "4.9.0"
-    cache.mkdir(parents=True)
-    (cache / ".claude-plugin").mkdir()
-    (cache / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": "ponytail", "description": "Ponytail plugin"}),
-        encoding="utf-8",
-    )
-    (home / ".claude" / "plugins" / "installed_plugins.json").write_text(
-        json.dumps(
-            {
-                "version": 2,
-                "plugins": {
-                    "ponytail@ponytail": [
-                        {
-                            "scope": "user",
-                            "installPath": str(cache),
-                            "version": "4.9.0",
-                        }
-                    ]
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    listed = list_claude_plugins(personal_root=personal, home_dir=home)
-    names = {p["name"]: p for p in listed["plugins"]}
-    assert "ponytail@ponytail" in names
-    assert names["ponytail@ponytail"]["source"] == "claude-cli"
-    assert "Ponytail" in (names["ponytail@ponytail"].get("description") or "")
-
-
 def test_parse_plugin_manifest_requires_name_and_description() -> None:
     with pytest.raises(FsError) as ei:
         parse_plugin_manifest("{")

@@ -40,8 +40,6 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `skill_write` | `path`, `content` | 覆盖已存在的个人 skill 文件 |
 | `plugin_list` | — | 扫个人 `$HOME/.claude/plugins`（跳过 cache/marketplaces） |
 | `plugin_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/plugins/<name>/`（需 plugin.json） |
-| `plugin_install_github` | `repo` (`owner/repo`), `plugin?` | 以 operator 身份跑 `claude plugin marketplace add` + `install` |
-| `plugin_uninstall` | `name` | 目录安装走删目录；`plugin@marketplace` 走 `claude plugin uninstall` |
 | `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
 | `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
 | `session_list` | — | `{ sessions: [...] }` |

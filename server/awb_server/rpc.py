@@ -10,7 +10,6 @@ from .auth import AuthContext, require_admin, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
 from .runtime_claude import TurnRuntime
 from .store import Store
-from . import plugin_cli
 from . import worktree as worktree_mod
 
 
@@ -62,7 +61,6 @@ class RpcRouter:
             "skill_uninstall": self.skill_uninstall,
             "plugin_list": self.plugin_list,
             "plugin_install_package": self.plugin_install_package,
-            "plugin_install_github": self.plugin_install_github,
             "plugin_uninstall": self.plugin_uninstall,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
@@ -715,37 +713,12 @@ class RpcRouter:
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
-    def plugin_install_github(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Install a Claude marketplace plugin via ``claude plugin`` as this operator."""
-        require_operator(ctx)
-        assert ctx.operator is not None
-        repo = str(params.get("repo") or params.get("marketplace") or "").strip()
-        if not repo:
-            raise RpcError("repo required (owner/repo)", "bad_params")
-        plugin_id = params.get("plugin") or params.get("plugin_id")
-        plugin_id_s = str(plugin_id).strip() if plugin_id else None
-        settings = self.admin.settings
-        try:
-            return plugin_cli.install_from_github(
-                ctx.operator, settings, repo, plugin_id_s
-            )
-        except plugin_cli.PluginCliError as e:
-            raise RpcError(e.message, e.code) from e
-
     def plugin_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
-        # Official CLI installs use plugin@marketplace — uninstall via claude plugin.
-        if "@" in name:
-            try:
-                return plugin_cli.run_claude_plugin(
-                    ctx.operator, self.admin.settings, ["uninstall", name]
-                )
-            except plugin_cli.PluginCliError as e:
-                raise RpcError(e.message, e.code) from e
         try:
             return fsmod.uninstall_claude_plugin(
                 name=name,
