@@ -81,7 +81,7 @@ export default function SettingsPage() {
   const [gatewayModel, setGatewayModel] = useState("");
   const [subModel, setSubModel] = useState("");
   const [perm, setPerm] = useState("ask");
-  const [iso, setIso] = useState("os_user");
+  const [iso, setIso] = useState("os_user_sandbox");
   const [ccMax, setCcMax] = useState("5");
   const [ccIdleMin, setCcIdleMin] = useState("30");
   const [ccReapSec, setCcReapSec] = useState("60");
@@ -101,7 +101,7 @@ export default function SettingsPage() {
     setGatewayModel(r.gateway?.default_model || "");
     setSubModel(r.subscription?.default_model || "");
     setPerm(r.runtime?.permission_mode || "ask");
-    setIso(r.isolation?.default_mode || "os_user");
+    setIso(r.isolation?.default_mode || "os_user_sandbox");
     setCcMax(String(r.ccmgr?.max_live_sessions ?? 5));
     setCcIdleMin(String(Math.round((r.ccmgr?.session_idle_ms || 1_800_000) / 60_000)));
     setCcReapSec(String(Math.round((r.ccmgr?.idle_reap_interval_ms || 60_000) / 1000)));

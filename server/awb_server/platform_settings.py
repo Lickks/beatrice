@@ -289,7 +289,7 @@ def isolation_default_mode() -> str:
     env = _env_str("AWB_ISOLATION_MODE").lower()
     if env in ISOLATION_MODES:
         return env
-    return "os_user"
+    return "os_user_sandbox"
 
 
 def _source(key: str, env_present: bool) -> str:

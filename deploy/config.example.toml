@@ -29,7 +29,7 @@ mysql_database = "awb"
 # manually. On Windows / non-POSIX hosts isolation is force-disabled.
 isolation_enabled = true
 # Docker lab uses os_user_sandbox + bwrap. Local/dev without bubblewrap: os_user.
-isolation_default_mode = "os_user"
+isolation_default_mode = "os_user_sandbox"
 isolation_user_prefix = "awb_"
 isolation_spawn_backend = "auto"
 isolation_sandbox_backend = "auto"

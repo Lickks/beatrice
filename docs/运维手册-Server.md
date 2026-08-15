@@ -116,7 +116,7 @@ Web：`/admin/` → 账号详情 → **隔离**。
 | 项 | 默认 | 说明 |
 |---|---|---|
 | `AWB_ISOLATION_ENABLED` | `true`（Linux） | 总开关；Windows 强制 off |
-| `AWB_ISOLATION_MODE` / `isolation_default_mode` | `os_user` | `off` / `os_user` / `os_user_sandbox` |
+| `AWB_ISOLATION_MODE` / `isolation_default_mode` | `os_user_sandbox` | `off` / `os_user` / `os_user_sandbox` |
 | `AWB_ISOLATION_USER_PREFIX` | `awb_` | Linux 用户名前缀 |
 | `AWB_ISOLATION_SPAWN` | `auto` | `setuid` / `runuser` / `sudo` / `none` |
 | sandbox | `auto` / bwrap | Docker lab 常用 `os_user_sandbox` + bwrap |

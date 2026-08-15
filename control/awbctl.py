@@ -39,7 +39,7 @@ def cmd_operator_create(args: argparse.Namespace) -> int:
     store, settings = _store_from_args(args)
     isolation_mode = getattr(args, "isolation_mode", None)
     if isolation_mode is None:
-        isolation_mode = settings.isolation_default_mode or "os_user"
+        isolation_mode = settings.isolation_default_mode or "os_user_sandbox"
     # --os-user is store_true; default product path auto-provisions when isolation on.
     # --no-os-user forces skip. If neither flag set, create_unix_user=None → service decides.
     if getattr(args, "force_os_user", False):
@@ -94,9 +94,9 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
     'already exists'.
     """
     store, settings = _store_from_args(args)
-    isolation_mode = (getattr(args, "isolation_mode", None) or "os_user").strip().lower()
+    isolation_mode = (getattr(args, "isolation_mode", None) or "os_user_sandbox").strip().lower()
     if isolation_mode not in ("os_user", "os_user_sandbox"):
-        isolation_mode = "os_user"
+        isolation_mode = "os_user_sandbox"
     try:
         user, uid, gid = ensure_unix_user(
             args.name,

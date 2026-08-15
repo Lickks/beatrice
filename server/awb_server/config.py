@@ -39,7 +39,7 @@ class Settings:
     public_base_url: str | None = None
     # OS isolation (per-operator Linux users). Windows dev keeps isolation off.
     isolation_enabled: bool = True
-    isolation_default_mode: str = "os_user"  # off | os_user | os_user_sandbox
+    isolation_default_mode: str = "os_user_sandbox"  # off | os_user | os_user_sandbox
     isolation_user_prefix: str = "awb_"
     isolation_spawn_backend: str = "auto"  # auto | setuid | runuser | sudo | none
     isolation_sandbox_backend: str = "auto"  # auto | none | bwrap | systemd-run
@@ -233,7 +233,7 @@ def load_settings(
         or s.isolation_default_mode
     ).strip().lower()
     if s.isolation_default_mode not in ("off", "os_user", "os_user_sandbox"):
-        s.isolation_default_mode = "os_user"
+        s.isolation_default_mode = "os_user_sandbox"
     s.isolation_user_prefix = str(
         os.environ.get("AWB_ISOLATION_USER_PREFIX")
         or cfg.get("isolation_user_prefix")

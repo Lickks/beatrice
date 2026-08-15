@@ -10,9 +10,8 @@ export default function OperatorsPage() {
   const [rows, setRows] = useState<any[]>([]);
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [defaultWs, setDefaultWs] = useState(true);
   const [createOsUser, setCreateOsUser] = useState(true);
-  const [isolationMode, setIsolationMode] = useState("os_user");
+  const [isolationMode, setIsolationMode] = useState("os_user_sandbox");
   const [serverUrl, setServerUrl] = useState("");
   const [err, setErr] = useState("");
   const [pack, setPack] = useState<any | null>(null);
@@ -48,10 +47,11 @@ export default function OperatorsPage() {
     setErr("");
     try {
       // 创建账号默认绑定签发连接包（服务端 issue_connection_pack=true）。
+      // 每个账号必带 default 工作区（产品对话模式依赖它），不接受关闭。
       const created = await rpc<any>(token, "admin_operator_create", {
         name: name.trim(),
         display_name: displayName.trim() || name.trim(),
-        create_default_workspace: defaultWs,
+        create_default_workspace: true,
         create_unix_user: createOsUser,
         isolation_mode: isolationMode,
         issue_connection_pack: true,
@@ -119,10 +119,6 @@ export default function OperatorsPage() {
             <label>
               显示名
               <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
-            </label>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
-              <input type="checkbox" checked={defaultWs} onChange={(e) => setDefaultWs(e.target.checked)} />
-              默认 workspace
             </label>
             <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
               <input type="checkbox" checked={createOsUser} onChange={(e) => setCreateOsUser(e.target.checked)} />
