@@ -533,27 +533,47 @@ def build_bwrap_command(
             _ro_bind_if_exists(args, "/usr/local/lib/node_modules")
         _apply_secret_tool_overlays(args)
 
-    # Writable personal tree (home / workspaces / state / sockets).
-    args.extend(["--bind", str(personal), str(personal)])
+    if include_agent_tools:
+        # Agent/daemon: whole personal_root (home / workspaces / state sockets).
+        args.extend(["--bind", str(personal), str(personal)])
+    else:
+        # Interactive /term: do not bind state/. `--dir` makes personal_root exist
+        # as an empty node, then only home/ + workspaces/ are mounted. Overlaying
+        # state/ with tmpfs would still leave a visible empty directory (`cd`
+        # succeeds, `ls` empty) — that is the hole the screenshot hit.
+        args.extend(["--dir", str(personal)])
+        for name in ("home", "workspaces"):
+            src = personal / name
+            if src.is_dir():
+                args.extend(["--bind", str(src), str(src)])
 
     if not include_agent_tools:
-        # Interactive /term: mask agent surfaces AFTER personal_root bind so the
-        # rw bind cannot re-expose sockets/binaries underneath.
+        # Mask agent binaries AFTER user trees are bound.
         # - file: /dev/null overlay → exec fails
-        # - dir:  empty tmpfs → hides cc-mgr sockets etc.
+        # - dir:  empty tmpfs (never use this for personal_root/state — it
+        #   recreates the directory name we just omitted)
+        state_dir = personal / "state"
+        try:
+            state_resolved = state_dir.resolve()
+        except OSError:
+            state_resolved = state_dir
         for raw in hide_paths or ():
             p = Path(raw)
             if not p.exists() and not p.is_symlink():
                 continue
             try:
-                resolved = str(p.resolve())
+                resolved = Path(raw).resolve()
             except OSError:
-                resolved = str(p)
+                resolved = p
+            try:
+                resolved.relative_to(state_resolved)
+                continue
+            except ValueError:
+                pass
             if p.is_dir():
-                args.extend(["--tmpfs", resolved])
+                args.extend(["--tmpfs", str(resolved)])
             else:
-                # File/symlink: /dev/null overlay → exec fails.
-                args.extend(["--ro-bind", "/dev/null", resolved])
+                args.extend(["--ro-bind", "/dev/null", str(resolved)])
 
     # Drop privileges inside the sandbox (keeps real host uids for DAC).
     args.append("--")

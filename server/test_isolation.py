@@ -429,6 +429,13 @@ def test_build_bwrap_command_shape() -> None:
         bind_idx = argv.index("--bind")
         assert argv[bind_idx + 1] == str(root.resolve())
         assert argv[bind_idx + 2] == str(root.resolve())
+        # /term must not bind the whole personal_root (that exposes state/).
+        term_joined = " ".join(term_argv)
+        assert f"--bind {root.resolve()} {root.resolve()}" not in term_joined
+        assert f"--bind {root.resolve() / 'home'} {root.resolve() / 'home'}" in term_joined
+        assert f"--bind {root.resolve() / 'workspaces'} {root.resolve() / 'workspaces'}" in term_joined
+        assert "--dir" in term_argv
+        assert str(root.resolve()) in term_argv
         assert "--unshare-user" not in argv
         # Secrets must never enter the cmdline: no --setenv / --clearenv (env
         # is inherited from the wrapper so /proc/<pid>/cmdline stays clean).

@@ -184,12 +184,12 @@ class TermHelpersTest(unittest.TestCase):
             )
             joined = " ".join(argv)
             self.assertNotIn("/opt/awb/cc-mgr", joined)
-            # file hide → /dev/null; dir hide → tmpfs (after personal bind)
             self.assertIn("/dev/null", joined)
             self.assertIn(str(fake.resolve()), joined)
-            self.assertIn("--tmpfs", argv)
-            self.assertIn(str(state.resolve()), joined)
-            # hide overlays must come after personal_root bind
+            # state/ must not be bound or tmpfs-recreated (empty dir is still visible).
+            self.assertNotIn(str(state.resolve()), joined)
+            self.assertIn(f"--bind {root.resolve() / 'home'}", joined)
+            self.assertIn(f"--bind {root.resolve() / 'workspaces'}", joined)
             bind_i = argv.index("--bind")
             null_i = argv.index("/dev/null")
             self.assertGreater(null_i, bind_i)
