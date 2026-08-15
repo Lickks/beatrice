@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import PackModal from "../components/PackModal";
@@ -36,6 +36,7 @@ const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
 export default function OperatorDetailPage() {
   const { name = "" } = useParams();
   const { token } = useAuth();
+  const navigate = useNavigate();
   const [op, setOp] = useState<any>(null);
   const [displayName, setDisplayName] = useState("");
   const [wsName, setWsName] = useState("");
@@ -238,6 +239,31 @@ export default function OperatorDetailPage() {
       await load();
     } catch (ex: any) {
       setErr(ex.message);
+    }
+  };
+
+  /** 物理删除账号：两层确认，第一层说明后果，第二层要求输入账号名。 */
+  const deleteOp = async () => {
+    if (!token) return;
+    const first = confirm(
+      `删除账号 ${name} 将永久清除，不可恢复：\n\n` +
+        `· 个人工作区全部文件（${op.personal_root}）\n` +
+        `· 全部连接包与 Token（客户端连接立即失效）\n` +
+        `· 全部会话记录与用量（usage / turns）\n` +
+        `· Linux 用户（${op.unix_user || "awb_" + name}）\n\n` +
+        `请确认该账号没有需要保留的数据；需要留底请先「归档」。`
+    );
+    if (!first) return;
+    const typed = prompt(`再次输入账号名 ${name} 确认永久删除（回车后立即执行，无法撤销）：`);
+    if (typed !== name) {
+      setErr("账号名不一致，已取消删除");
+      return;
+    }
+    try {
+      await rpc(token, "admin_operator_delete", { name });
+      navigate("/operators");
+    } catch (ex: any) {
+      setErr(ex.message || String(ex));
     }
   };
 
@@ -447,6 +473,21 @@ export default function OperatorDetailPage() {
                   归档（不可登录）
                 </button>
               )}
+            </div>
+            <div
+              style={{
+                marginTop: "1rem",
+                paddingTop: ".85rem",
+                borderTop: "1px solid rgba(128,128,128,.25)",
+              }}
+            >
+              <button type="button" className="danger" onClick={deleteOp}>
+                删除账号（永久清除 · 不可恢复）
+              </button>
+              <p className="muted" style={{ marginTop: ".45rem", maxWidth: 560 }}>
+                物理删除：个人工作区全部文件、连接包与 Token、会话与用量记录、Linux
+                用户一并清除。需要留底请先「归档」。
+              </p>
             </div>
           </div>
         </div>

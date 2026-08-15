@@ -69,6 +69,7 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `admin_operator_doctor` | `name`… | 隔离健康检查 |
 | `admin_operator_set_isolation` | `name`, `isolation_mode`, unix 字段… | 绑定隔离 |
 | `admin_operator_suspend` / `resume` / `archive` | `name`… | 生命周期 |
+| `admin_operator_delete` | `name` | **物理删除**（不可恢复）：停 runtime → 删全部 DB 行（usage/turns、sessions、workspaces、claims、tokens、operators）→ 删 `personal_root` 磁盘树 → `userdel`。Web 端二次确认并提示后果 |
 | `admin_operator_usage` | `operator`, `days?` | 用量 totals + daily + recent turns |
 | `admin_token_list` | `operator?` | token 元数据 |
 | `admin_token_issue` | `operator`, `label?`, `server_url?`, `with_claim?`… | 签发；`client_profile` 存档可回看 |

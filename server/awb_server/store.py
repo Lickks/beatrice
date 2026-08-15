@@ -697,6 +697,31 @@ class Store:
             self._deny_token_hash(r["token_hash"])
         return self.get_operator(op.id)
 
+    def delete_operator(self, name_or_id: str) -> Operator | None:
+        """物理删除一个 operator 的全部数据行（usage/turns、sessions、workspaces、claims、tokens、operators）。
+
+        调用方负责先停 runtime、再删 Linux 用户与 personal_root 目录。
+        已签发未使用的 token 一并加入即时 deny 名单，防止行删除瞬间仍可认证。
+        返回删除前的 Operator 行；不存在返回 None。
+        """
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT token_hash FROM tokens WHERE operator_id = %s", (op.id,))
+                hashes = [r["token_hash"] for r in cur.fetchall()]
+                # 子表先删（tokens/sessions/claims 均带 FK → operators，sessions 还 FK → workspaces）。
+                cur.execute("DELETE FROM turns WHERE operator_id = %s", (op.id,))
+                cur.execute("DELETE FROM sessions WHERE operator_id = %s", (op.id,))
+                cur.execute("DELETE FROM workspaces WHERE operator_id = %s", (op.id,))
+                cur.execute("DELETE FROM claims WHERE operator_id = %s", (op.id,))
+                cur.execute("DELETE FROM tokens WHERE operator_id = %s", (op.id,))
+                cur.execute("DELETE FROM operators WHERE id = %s", (op.id,))
+        for h in hashes:
+            self._deny_token_hash(h)
+        return op
+
     def set_operator_isolation(
         self,
         name_or_id: str,

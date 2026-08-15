@@ -92,6 +92,7 @@ class RpcRouter:
             "admin_operator_suspend": self.admin_operator_suspend,
             "admin_operator_resume": self.admin_operator_resume,
             "admin_operator_archive": self.admin_operator_archive,
+            "admin_operator_delete": self.admin_operator_delete,
             "admin_token_list": self.admin_token_list,
             "admin_token_issue": self.admin_token_issue,
             "admin_connection_pack_get": self.admin_connection_pack_get,
@@ -1172,6 +1173,20 @@ class RpcRouter:
         if not name:
             raise RpcError("name required", "bad_params")
         res = self.admin.archive_operator(name)
+        if not res.get("ok"):
+            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
+        return res
+
+    def admin_operator_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """物理删除账号（不可恢复）：工作区文件、连接包/token、会话与用量记录全删。
+
+        Web 端必须先二次确认并向管理员展示后果。
+        """
+        require_admin(ctx)
+        name = str(params.get("name") or params.get("id") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        res = self.admin.delete_operator(name)
         if not res.get("ok"):
             raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
         return res

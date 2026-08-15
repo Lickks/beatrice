@@ -423,6 +423,51 @@ class AdminService:
             "stopped": stopped,
         }
 
+    def delete_operator(self, name_or_id: str) -> dict[str, Any]:
+        """物理删除账号：停 runtime → 删 DB 行（含 usage）→ 删 personal_root → userdel。
+
+        不可恢复。Web 端必须先二次确认并展示后果（工作区文件、连接包/token、
+        会话与用量记录全部永久删除）。删除前先归档/导出需要保留的数据。
+        """
+        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
+        if not op:
+            return {"ok": False, "code": "not_found", "error": "operator not found"}
+        stopped = self._stop_operator_runtime(op)
+        deleted = self.store.delete_operator(op.id)
+        # 磁盘树：失败不抛（DB 已删），结果里报告，管理员可手动清理。
+        root = Path(op.personal_root).resolve()
+        removed_root = False
+        root_error = ""
+        if root.exists():
+            try:
+                import shutil
+
+                shutil.rmtree(root)
+                removed_root = True
+            except OSError as e:
+                root_error = str(e)
+        userdel_ok = False
+        userdel_error = ""
+        if op.unix_user:
+            try:
+                from .isolation import remove_unix_user
+
+                userdel_ok = remove_unix_user(op.unix_user)
+                if not userdel_ok:
+                    userdel_error = f"userdel {op.unix_user} 失败（用户不存在或非 POSIX）"
+            except Exception as e:  # noqa: BLE001
+                userdel_error = f"userdel {op.unix_user} 失败: {e}"
+        return {
+            "ok": True,
+            "name": op.name,
+            "deleted_operator_id": op.id,
+            "removed_personal_root": removed_root,
+            "personal_root_error": root_error or None,
+            "userdel_ok": userdel_ok,
+            "userdel_error": userdel_error or None,
+            "stopped": stopped,
+        }
+
     def rebind_operator_unix(
         self,
         name_or_id: str,
