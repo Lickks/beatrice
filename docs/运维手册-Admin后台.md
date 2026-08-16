@@ -93,11 +93,11 @@ Linux 生产：建号默认自动 provision；Windows 开发主机隔离强制 o
 
 | 区块 | 可改 |
 |---|---|
-| 引擎 | 模式、网关 Base URL、API Key（只写）、网关默认模型；订阅默认模型跟官方 `/v1/models`（OAuth），失败才回落静态表 |
+| 引擎 | 模式、网关 Base URL、API Key（管理端可回显）、网关默认模型；订阅默认模型跟官方 `/v1/models`（OAuth），失败才回落静态表 |
 | 订阅 | 同步/清除主机 Claude 登录 |
 | 平台 | `public_base_url`、默认权限模式、新账号隔离默认、cc-mgr 并发/空闲、RPC 限流 |
 
-Key 不回显，只显示 fingerprint。改网关或 cc-mgr 策略会停现有 daemon，下次会话按新配置拉起。
+Key 在设置页可回显、可复制。改网关或 cc-mgr 策略会停现有 daemon，下次会话按新配置拉起。
 
 ### 人走 / 丢 token
 

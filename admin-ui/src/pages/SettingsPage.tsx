@@ -26,6 +26,7 @@ type PlatformSnapshot = {
   public_base_url?: string;
   gateway?: {
     base_url?: string | null;
+    api_key?: string | null;
     api_key_configured?: boolean;
     api_key_fingerprint?: string | null;
     default_model?: string;
@@ -106,6 +107,7 @@ export default function SettingsPage() {
   const [publicUrl, setPublicUrl] = useState("");
   const [gatewayUrl, setGatewayUrl] = useState("");
   const [gatewayKey, setGatewayKey] = useState("");
+  const [showGatewayKey, setShowGatewayKey] = useState(false);
   const [gatewayModel, setGatewayModel] = useState("");
   const [subModel, setSubModel] = useState("");
   const [perm, setPerm] = useState("ask");
@@ -142,7 +144,7 @@ export default function SettingsPage() {
     setMode(r.engine?.mode || "gateway");
     setPublicUrl(r.public_base_url || "");
     setGatewayUrl(r.gateway?.base_url || "");
-    setGatewayKey("");
+    setGatewayKey(r.gateway?.api_key || "");
     setGatewayModel(r.gateway?.default_model || "");
     setSubModel(r.subscription?.default_model || "");
     setPerm(r.runtime?.permission_mode || "ask");
@@ -417,7 +419,7 @@ export default function SettingsPage() {
           <h1 className="page-title">设置</h1>
           <p className="page-desc">
             连接、模型、凭证、账号策略与存储策略在这里改，写入数据库后立即生效，不必改 env / 重启容器。
-            Key 只写不回显。
+            网关 API Key 可回显、可复制。
           </p>
         </div>
       </div>
@@ -529,19 +531,26 @@ export default function SettingsPage() {
                   />
                 </label>
                 <label style={{ flex: 1, minWidth: 240 }}>
-                  网关 API Key（只写，不回显）
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    value={gatewayKey}
-                    onChange={(e) => setGatewayKey(e.target.value)}
-                    placeholder={
-                      state?.gateway?.api_key_configured
-                        ? `已配置 · fp=${state.gateway.api_key_fingerprint || "—"}`
-                        : "未配置，粘贴后保存"
-                    }
-                    style={{ width: "100%" }}
-                  />
+                  网关 API Key
+                  <span style={{ display: "flex", gap: ".4rem", alignItems: "center" }}>
+                    <input
+                      type={showGatewayKey ? "text" : "password"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={gatewayKey}
+                      onChange={(e) => setGatewayKey(e.target.value)}
+                      placeholder="未配置，粘贴后保存"
+                      style={{ width: "100%" }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={!gatewayKey}
+                      onClick={() => setShowGatewayKey((v) => !v)}
+                    >
+                      {showGatewayKey ? "隐藏" : "显示"}
+                    </button>
+                  </span>
                 </label>
               </div>
               <div className="row" style={{ marginTop: ".75rem" }}>
@@ -590,7 +599,7 @@ export default function SettingsPage() {
                 {src.gateway_default_model || "—"}。订阅目录{" "}
                 {state?.subscription_catalog?.source || "—"} ·{" "}
                 {state?.subscription_catalog?.model_count ?? 0} 个（官方 /v1/models，失败才回落静态表）。
-                留空 Key 表示不改已有值。
+                已配置时会回显当前 Key；清空并保存表示不改已有值。
               </p>
             </form>
           </div>

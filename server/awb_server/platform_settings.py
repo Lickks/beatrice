@@ -1,7 +1,7 @@
 """Runtime-overridable platform settings.
 
 Resolution: MySQL ``platform_settings`` > env / TOML bootstrap.
-Gateway API key is write-only in public payloads (fingerprint only).
+Admin snapshot returns the gateway API key so the settings page can echo it.
 """
 
 from __future__ import annotations
@@ -504,7 +504,7 @@ def delete_model_override(model_id: str, *, actor: str = "admin") -> bool:
 
 
 def snapshot() -> dict[str, Any]:
-    """Public admin payload. Never includes the gateway key."""
+    """Admin payload. Includes the gateway key so the settings page can echo it."""
     key = gateway_api_key()
     key_in_db = _has_db(KEY_GATEWAY_KEY)
     key_in_env = bool(_env_str("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
@@ -512,6 +512,7 @@ def snapshot() -> dict[str, Any]:
         "public_base_url": public_base_url(),
         "gateway": {
             "base_url": gateway_base() or None,
+            "api_key": key or None,
             "api_key_configured": bool(key),
             "api_key_fingerprint": _fingerprint(key) if key else None,
             "default_model": gateway_default_model(),

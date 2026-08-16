@@ -73,7 +73,7 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertEqual(ps.gateway_api_key(), "sk-db-secret")
         self.assertEqual(ps.gateway_default_model(), "deepseek-v4-flash")
         snap = ps.snapshot()
-        self.assertNotIn("sk-db-secret", str(snap))
+        self.assertEqual(snap["gateway"]["api_key"], "sk-db-secret")
         self.assertTrue(snap["gateway"]["api_key_configured"])
         self.assertEqual(snap["sources"]["public_base_url"], "db")
 
