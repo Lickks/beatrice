@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 type CatalogModel = {
   id?: string;
@@ -87,12 +88,14 @@ const ISO_LABEL: Record<string, string> = {
   os_user_sandbox: "os_user_sandbox — 用户 + bwrap",
 };
 
+/** 按功能域分区：连接 / 模型 / 凭证 / 账号策略 / 安全与存储 */
 const TABS = [
   { id: "overview", label: "总览" },
-  { id: "engine", label: "引擎" },
+  { id: "connection", label: "连接" },
   { id: "models", label: "模型目录" },
   { id: "claude", label: "Claude 凭证" },
-  { id: "platform", label: "平台" },
+  { id: "policy", label: "账号策略" },
+  { id: "storage", label: "安全与存储" },
 ];
 
 export default function SettingsPage() {
@@ -124,6 +127,13 @@ export default function SettingsPage() {
   const [editCtx, setEditCtx] = useState("");
   const [editDisplay, setEditDisplay] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  // 统一确认弹窗（替换原生 confirm）：
+  //  - pendingPolicy：默认权限切到 bypassPermissions 时，等确认后再保存
+  //  - confirmClear：清除 Claude 凭证缓存
+  //  - confirmDeleteModel：删除模型手动配置
+  const [pendingPolicy, setPendingPolicy] = useState<Record<string, unknown> | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmDeleteModel, setConfirmDeleteModel] = useState<string | null>(null);
 
   const applySnapshot = (r: PlatformSnapshot) => {
     setState(r);
@@ -204,15 +214,8 @@ export default function SettingsPage() {
     }
   };
 
-  const savePlatform = async (patch: Record<string, unknown>, confirmBypass = false) => {
+  const savePlatform = async (patch: Record<string, unknown>) => {
     if (!token) return;
-    if (
-      confirmBypass &&
-      patch.permission_mode === "bypassPermissions" &&
-      state?.runtime?.permission_mode !== "bypassPermissions"
-    ) {
-      if (!confirm("bypassPermissions 会放行全部工具权限，确定作为平台默认？")) return;
-    }
     setBusy(true);
     setErr("");
     setOk("");
@@ -230,7 +233,7 @@ export default function SettingsPage() {
     }
   };
 
-  const onSaveEngine = (e: FormEvent) => {
+  const onSaveGateway = (e: FormEvent) => {
     e.preventDefault();
     const patch: Record<string, unknown> = {
       gateway_base_url: gatewayUrl.trim(),
@@ -241,25 +244,41 @@ export default function SettingsPage() {
     void savePlatform(patch);
   };
 
-  const onSavePlatform = (e: FormEvent) => {
+  const onSavePublicUrl = (e: FormEvent) => {
     e.preventDefault();
-    void savePlatform(
-      {
-        public_base_url: publicUrl.trim(),
-        permission_mode: perm,
-        isolation_default_mode: iso,
-        ccmgr_max_live_sessions: Number(ccMax),
-        ccmgr_session_idle_ms: Math.round(Number(ccIdleMin) * 60_000),
-        ccmgr_idle_reap_interval_ms: Math.round(Number(ccReapSec) * 1000),
-        rate_limit_enabled: rlOn,
-        rate_limit_max: Number(rlMax),
-        rate_limit_window_sec: Number(rlWin),
-        upload_max_bytes: Math.round(Number(uploadMaxMb) * 1024 * 1024),
-        workspace_quota_enabled: wsQuotaOn,
-        workspace_quota_bytes: Math.round(Number(wsQuotaMb) * 1024 * 1024),
-      },
-      true
-    );
+    void savePlatform({ public_base_url: publicUrl.trim() });
+  };
+
+  /** 账号策略：默认权限/隔离 + 会话调度。bypassPermissions 需弹窗确认后再落库。 */
+  const requestSavePolicy = (e: FormEvent) => {
+    e.preventDefault();
+    const patch: Record<string, unknown> = {
+      permission_mode: perm,
+      isolation_default_mode: iso,
+      ccmgr_max_live_sessions: Number(ccMax),
+      ccmgr_session_idle_ms: Math.round(Number(ccIdleMin) * 60_000),
+      ccmgr_idle_reap_interval_ms: Math.round(Number(ccReapSec) * 1000),
+    };
+    if (
+      perm === "bypassPermissions" &&
+      state?.runtime?.permission_mode !== "bypassPermissions"
+    ) {
+      setPendingPolicy(patch);
+      return;
+    }
+    void savePlatform(patch);
+  };
+
+  const onSaveStorage = (e: FormEvent) => {
+    e.preventDefault();
+    void savePlatform({
+      rate_limit_enabled: rlOn,
+      rate_limit_max: Number(rlMax),
+      rate_limit_window_sec: Number(rlWin),
+      upload_max_bytes: Math.round(Number(uploadMaxMb) * 1024 * 1024),
+      workspace_quota_enabled: wsQuotaOn,
+      workspace_quota_bytes: Math.round(Number(wsQuotaMb) * 1024 * 1024),
+    });
   };
 
   const onSyncHost = async () => {
@@ -283,10 +302,9 @@ export default function SettingsPage() {
     }
   };
 
-  const onClear = async () => {
+  const doClear = async () => {
     if (!token) return;
-    if (!confirm("确定清除平台缓存的 Claude 订阅凭证？\n（主机 ~/.claude 登录本身不会删；下次会再自动同步）"))
-      return;
+    setConfirmClear(false);
     setBusy(true);
     setErr("");
     setOk("");
@@ -364,9 +382,9 @@ export default function SettingsPage() {
     }
   };
 
-  const onDeleteModelOverride = async (modelId: string) => {
+  const doDeleteModelOverride = async (modelId: string) => {
     if (!token) return;
-    if (!confirm(`确定删除模型 ${modelId} 的手动配置？`)) return;
+    setConfirmDeleteModel(null);
     setBusy(true);
     setErr("");
     setOk("");
@@ -394,7 +412,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="page-title">设置</h1>
           <p className="page-desc">
-            网关地址、Key、默认模型、对外 URL 和会话策略在这里改，写入数据库后立即生效，不必改 env / 重启容器。
+            连接、模型、凭证、账号策略与存储策略在这里改，写入数据库后立即生效，不必改 env / 重启容器。
             Key 只写不回显。
           </p>
         </div>
@@ -419,456 +437,529 @@ export default function SettingsPage() {
       </nav>
 
       {tab === "overview" && (
-      <div className="panel">
-        <h3>当前状态</h3>
-        {!state ? (
-          <p className="muted">加载中…</p>
-        ) : (
-          <div className="row" style={{ gap: "2rem" }}>
-            <div>
-              <div className="muted">模式</div>
-              <div style={{ display: "flex", alignItems: "center", gap: ".5rem", marginTop: ".2rem" }}>
-                <strong>{engine?.mode}</strong>
-                {engine?.ready ? (
-                  <span className="badge ok">ready</span>
-                ) : (
-                  <span className="badge danger">{engine?.status || "error"}</span>
-                )}
-              </div>
-            </div>
-            <div>
-              <div className="muted">默认模型</div>
-              <div style={{ marginTop: ".2rem" }}>{engine?.default_model || "—"}</div>
-            </div>
-            <div>
-              <div className="muted">模型目录</div>
-              <div style={{ marginTop: ".2rem" }}>
-                {state.catalog?.source || "—"} · {state.catalog?.model_count ?? 0} 个
-              </div>
-            </div>
-            <div>
-              <div className="muted">对外地址</div>
-              <div style={{ marginTop: ".2rem" }}>{state.public_base_url || "—"}</div>
-            </div>
-            {state.gateway?.base_url && (
+        <div className="panel">
+          <h3>当前状态</h3>
+          {!state ? (
+            <p className="muted">加载中…</p>
+          ) : (
+            <div className="row" style={{ gap: "2rem" }}>
               <div>
-                <div className="muted">网关</div>
-                <div style={{ marginTop: ".2rem" }}>{state.gateway.base_url}</div>
+                <div className="muted">模式</div>
+                <div style={{ display: "flex", alignItems: "center", gap: ".5rem", marginTop: ".2rem" }}>
+                  <strong>{engine?.mode}</strong>
+                  {engine?.ready ? (
+                    <span className="badge ok">ready</span>
+                  ) : (
+                    <span className="badge danger">{engine?.status || "error"}</span>
+                  )}
+                </div>
               </div>
-            )}
-            {engine?.error && <div className="err">{engine.error}</div>}
-          </div>
-        )}
-        {state?.catalog?.model_ids && state.catalog.model_ids.length > 0 && (
-          <p className="muted" style={{ marginTop: ".75rem", wordBreak: "break-all" }}>
-            ids: {state.catalog.model_ids.join(", ")}
-          </p>
-        )}
-      </div>
+              <div>
+                <div className="muted">默认模型</div>
+                <div style={{ marginTop: ".2rem" }}>{engine?.default_model || "—"}</div>
+              </div>
+              <div>
+                <div className="muted">模型目录</div>
+                <div style={{ marginTop: ".2rem" }}>
+                  {state.catalog?.source || "—"} · {state.catalog?.model_count ?? 0} 个
+                </div>
+              </div>
+              <div>
+                <div className="muted">对外地址</div>
+                <div style={{ marginTop: ".2rem" }}>{state.public_base_url || "—"}</div>
+              </div>
+              {state.gateway?.base_url && (
+                <div>
+                  <div className="muted">网关</div>
+                  <div style={{ marginTop: ".2rem" }}>{state.gateway.base_url}</div>
+                </div>
+              )}
+              {engine?.error && <div className="err">{engine.error}</div>}
+            </div>
+          )}
+          {state?.catalog?.model_ids && state.catalog.model_ids.length > 0 && (
+            <p className="muted" style={{ marginTop: ".75rem", wordBreak: "break-all" }}>
+              ids: {state.catalog.model_ids.join(", ")}
+            </p>
+          )}
+        </div>
       )}
 
-      {tab === "engine" && (
-      <div className="panel">
-        <h3>引擎</h3>
-        <form onSubmit={onSetMode}>
-          <div className="row">
-            <label>
-              认证模式
-              <select value={mode} onChange={(e) => setMode(e.target.value)} disabled={busy}>
-                <option value="gateway">gateway — 开发网关</option>
-                <option value="claude_subscription">claude_subscription — 直连 Anthropic OAuth</option>
-              </select>
-            </label>
-            <button type="submit" disabled={busy}>
-              保存模式
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={onVerify}>
-              校验
-            </button>
+      {tab === "connection" && (
+        <>
+          <div className="panel">
+            <h3>认证模式</h3>
+            <form onSubmit={onSetMode}>
+              <div className="row">
+                <label>
+                  认证模式
+                  <select value={mode} onChange={(e) => setMode(e.target.value)} disabled={busy}>
+                    <option value="gateway">gateway — 开发网关</option>
+                    <option value="claude_subscription">claude_subscription — 直连 Anthropic OAuth</option>
+                  </select>
+                </label>
+                <button type="submit" disabled={busy}>
+                  保存模式
+                </button>
+                <button type="button" className="secondary" disabled={busy} onClick={onVerify}>
+                  校验
+                </button>
+              </div>
+            </form>
+            <p className="muted" style={{ marginTop: ".75rem" }}>
+              切换模式会停止现有 cc-mgr daemon；下次会话按新模式拉起。认证所需的订阅凭证见「Claude 凭证」页签。
+            </p>
           </div>
-        </form>
-        <p className="muted" style={{ marginTop: ".75rem" }}>
-          切换模式会停止现有 cc-mgr daemon；下次会话按新模式拉起。
-        </p>
 
-        <form onSubmit={onSaveEngine} style={{ marginTop: "1.1rem" }}>
-          <div className="row">
-            <label style={{ flex: 1, minWidth: 280 }}>
-              网关 Base URL
-              <input
-                value={gatewayUrl}
-                onChange={(e) => setGatewayUrl(e.target.value)}
-                placeholder="http://10.0.9.221:3000"
-                style={{ width: "100%" }}
-              />
-            </label>
-            <label style={{ flex: 1, minWidth: 240 }}>
-              网关 API Key（只写，不回显）
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={gatewayKey}
-                onChange={(e) => setGatewayKey(e.target.value)}
-                placeholder={
-                  state?.gateway?.api_key_configured
-                    ? `已配置 · fp=${state.gateway.api_key_fingerprint || "—"}`
-                    : "未配置，粘贴后保存"
-                }
-                style={{ width: "100%" }}
-              />
-            </label>
+          <div className="panel">
+            <h3>网关连接</h3>
+            <form onSubmit={onSaveGateway}>
+              <div className="row">
+                <label style={{ flex: 1, minWidth: 280 }}>
+                  网关 Base URL
+                  <input
+                    value={gatewayUrl}
+                    onChange={(e) => setGatewayUrl(e.target.value)}
+                    placeholder="http://10.0.9.221:3000"
+                    style={{ width: "100%" }}
+                  />
+                </label>
+                <label style={{ flex: 1, minWidth: 240 }}>
+                  网关 API Key（只写，不回显）
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={gatewayKey}
+                    onChange={(e) => setGatewayKey(e.target.value)}
+                    placeholder={
+                      state?.gateway?.api_key_configured
+                        ? `已配置 · fp=${state.gateway.api_key_fingerprint || "—"}`
+                        : "未配置，粘贴后保存"
+                    }
+                    style={{ width: "100%" }}
+                  />
+                </label>
+              </div>
+              <div className="row" style={{ marginTop: ".75rem" }}>
+                <label>
+                  网关默认模型
+                  <input
+                    list="awb-gateway-models"
+                    value={gatewayModel}
+                    onChange={(e) => setGatewayModel(e.target.value)}
+                    placeholder="deepseek-v4-flash"
+                  />
+                  <datalist id="awb-gateway-models">
+                    {catalogModels.map((m) => (
+                      <option key={m.id} value={m.id || ""}>
+                        {m.display_name || m.name || m.id}
+                      </option>
+                    ))}
+                  </datalist>
+                </label>
+                <label>
+                  订阅默认模型
+                  <select value={subModel} onChange={(e) => setSubModel(e.target.value)} disabled={busy}>
+                    {subscriptionModels.map((m) => (
+                      <option key={m.id} value={m.id || ""}>
+                        {m.display_name && m.display_name !== m.id
+                          ? `${m.display_name} (${m.id})`
+                          : m.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" disabled={busy}>
+                  保存网关 / 模型
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => load(true).catch((e) => setErr(e.message || String(e)))}
+                >
+                  刷新官方目录
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: ".65rem" }}>
+                来源：网关 {src.gateway_base_url || "—"} · Key {src.gateway_api_key || "—"} · 模型{" "}
+                {src.gateway_default_model || "—"}。订阅目录{" "}
+                {state?.subscription_catalog?.source || "—"} ·{" "}
+                {state?.subscription_catalog?.model_count ?? 0} 个（官方 /v1/models，失败才回落静态表）。
+                留空 Key 表示不改已有值。
+              </p>
+            </form>
           </div>
-          <div className="row" style={{ marginTop: ".75rem" }}>
-            <label>
-              网关默认模型
-              <input
-                list="awb-gateway-models"
-                value={gatewayModel}
-                onChange={(e) => setGatewayModel(e.target.value)}
-                placeholder="deepseek-v4-flash"
-              />
-              <datalist id="awb-gateway-models">
-                {catalogModels.map((m) => (
-                  <option key={m.id} value={m.id || ""}>
-                    {m.display_name || m.name || m.id}
-                  </option>
-                ))}
-              </datalist>
-            </label>
-            <label>
-              订阅默认模型
-              <select value={subModel} onChange={(e) => setSubModel(e.target.value)} disabled={busy}>
-                {subscriptionModels.map((m) => (
-                  <option key={m.id} value={m.id || ""}>
-                    {m.display_name && m.display_name !== m.id
-                      ? `${m.display_name} (${m.id})`
-                      : m.id}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="submit" disabled={busy}>
-              保存网关 / 模型
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => load(true).catch((e) => setErr(e.message || String(e)))}
-            >
-              刷新官方目录
-            </button>
+
+          <div className="panel">
+            <h3>对外访问地址</h3>
+            <form onSubmit={onSavePublicUrl}>
+              <div className="row">
+                <label style={{ flex: 1, minWidth: 280 }}>
+                  public_base_url
+                  <input
+                    value={publicUrl}
+                    onChange={(e) => setPublicUrl(e.target.value)}
+                    placeholder="https://awb.example.com"
+                    style={{ width: "100%" }}
+                  />
+                </label>
+                <button type="submit" disabled={busy}>
+                  保存地址
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: ".55rem" }}>
+                发给用户的登录信息、桌面端「服务器地址」用这个。来源 {src.public_base_url || "—"}。
+              </p>
+            </form>
           </div>
-          <p className="muted" style={{ marginTop: ".65rem" }}>
-            来源：网关 {src.gateway_base_url || "—"} · Key {src.gateway_api_key || "—"} · 模型{" "}
-            {src.gateway_default_model || "—"}。订阅目录{" "}
-            {state?.subscription_catalog?.source || "—"} ·{" "}
-            {state?.subscription_catalog?.model_count ?? 0} 个（官方 /v1/models，失败才回落静态表）。
-            留空 Key 表示不改已有值。
-          </p>
-        </form>
-      </div>
+        </>
       )}
 
       {tab === "models" && (
-      <div className="panel">
-        <h3>模型目录</h3>
-        <p className="muted" style={{ marginBottom: ".5rem" }}>
-          网关模式下列表来自网关 <code>/v1/models</code>（来源{" "}
-          {state?.catalog?.source || "—"} · {state?.catalog?.model_count ?? 0} 个）。
-          可手动覆盖每个模型的上下文窗口 / 显示名，或添加网关未上报的模型 id。
-          配置写库后立即生效：桌面模型选择器、会话上下文环、以及 Claude Code
-          运行时的 <code>[1m]</code> 窗口后缀都按此值走。
-        </p>
-        {state?.catalog?.error && <p className="err">{state.catalog.error}</p>}
+        <div className="panel">
+          <h3>模型目录</h3>
+          <p className="muted" style={{ marginBottom: ".5rem" }}>
+            网关模式下列表来自网关 <code>/v1/models</code>（来源{" "}
+            {state?.catalog?.source || "—"} · {state?.catalog?.model_count ?? 0} 个）。
+            可手动覆盖每个模型的上下文窗口 / 显示名，或添加网关未上报的模型 id。
+            配置写库后立即生效：桌面模型选择器、会话上下文环、以及 Claude Code
+            运行时的 <code>[1m]</code> 窗口后缀都按此值走。
+          </p>
+          {state?.catalog?.error && <p className="err">{state.catalog.error}</p>}
 
-        <div className="table-wrap" style={{ marginTop: ".6rem" }}>
-          <table>
-            <thead>
-              <tr>
-                <th>模型 id</th>
-                <th>显示名</th>
-                <th>上下文窗口</th>
-                <th>来源</th>
-                <th style={{ width: 130 }}>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {catalogModels.length === 0 && (
+          <div className="table-wrap" style={{ marginTop: ".6rem" }}>
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={5} className="muted">
-                    {state?.catalog ? "目录为空" : "加载中…"}
-                  </td>
+                  <th>模型 id</th>
+                  <th>显示名</th>
+                  <th>上下文窗口</th>
+                  <th>来源</th>
+                  <th style={{ width: 130 }}>操作</th>
                 </tr>
-              )}
-              {catalogModels.map((m) => {
-                const id = m.id || "";
-                const isEditing = editingId === id;
-                const overridden = m.override || Boolean(state?.model_overrides?.[id]);
-                return (
-                  <tr key={id}>
-                    <td style={{ fontWeight: 600 }}>{id}</td>
-                    <td>{m.display_name && m.display_name !== id ? m.display_name : "—"}</td>
-                    <td>
-                      {m.context_window ? Number(m.context_window).toLocaleString() : "—"}
-                      {overridden && <span className="badge ok" style={{ marginLeft: ".5rem" }}>已覆盖</span>}
-                    </td>
-                    <td className="muted">
-                      {overridden
-                        ? "手动配置"
-                        : state?.catalog?.source === "gateway"
-                          ? "网关"
-                          : state?.catalog?.source || "—"}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="secondary"
-                        style={{ marginRight: ".4rem" }}
-                        disabled={busy}
-                        onClick={() => startEditModel(m)}
-                      >
-                        {isEditing ? "编辑中…" : "编辑"}
-                      </button>
-                      {overridden && (
-                        <button
-                          type="button"
-                          className="danger"
-                          disabled={busy}
-                          onClick={() => onDeleteModelOverride(id)}
-                        >
-                          删除配置
-                        </button>
-                      )}
+              </thead>
+              <tbody>
+                {catalogModels.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="muted">
+                      {state?.catalog ? "目录为空" : "加载中…"}
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        <form onSubmit={onSaveModelOverride} style={{ marginTop: "1rem" }}>
-          <h4 style={{ marginBottom: ".4rem" }}>
-            {editingId ? `编辑模型 ${editingId}` : "添加 / 覆盖模型"}
-          </h4>
-          <div className="row">
-            <label>
-              模型 id
-              <input
-                value={editModelId}
-                onChange={(e) => setEditModelId(e.target.value)}
-                disabled={Boolean(editingId)}
-                placeholder="deepseek-v4-flash / 任意网关可路由 id"
-                style={{ width: "15rem" }}
-              />
-            </label>
-            <label>
-              上下文窗口（token）
-              <input
-                type="number"
-                min={1000}
-                max={10000000}
-                value={editCtx}
-                onChange={(e) => setEditCtx(e.target.value)}
-                placeholder="1000000"
-                style={{ width: "9rem" }}
-              />
-            </label>
-            <label>
-              显示名（可选）
-              <input
-                value={editDisplay}
-                onChange={(e) => setEditDisplay(e.target.value)}
-                placeholder="DeepSeek V4 Flash"
-                style={{ width: "14rem" }}
-              />
-            </label>
-            <button type="submit" disabled={busy}>
-              {editingId ? "保存修改" : "保存"}
-            </button>
-            {editingId && (
-              <button type="button" className="secondary" disabled={busy} onClick={resetModelForm}>
-                取消
-              </button>
-            )}
+                )}
+                {catalogModels.map((m) => {
+                  const id = m.id || "";
+                  const isEditing = editingId === id;
+                  const overridden = m.override || Boolean(state?.model_overrides?.[id]);
+                  return (
+                    <tr key={id}>
+                      <td style={{ fontWeight: 600 }}>{id}</td>
+                      <td>{m.display_name && m.display_name !== id ? m.display_name : "—"}</td>
+                      <td>
+                        {m.context_window ? Number(m.context_window).toLocaleString() : "—"}
+                        {overridden && <span className="badge ok" style={{ marginLeft: ".5rem" }}>已覆盖</span>}
+                      </td>
+                      <td className="muted">
+                        {overridden
+                          ? "手动配置"
+                          : state?.catalog?.source === "gateway"
+                            ? "网关"
+                            : state?.catalog?.source || "—"}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary"
+                          style={{ marginRight: ".4rem" }}
+                          disabled={busy}
+                          onClick={() => startEditModel(m)}
+                        >
+                          {isEditing ? "编辑中…" : "编辑"}
+                        </button>
+                        {overridden && (
+                          <button
+                            type="button"
+                            className="danger"
+                            disabled={busy}
+                            onClick={() => setConfirmDeleteModel(id)}
+                          >
+                            删除配置
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <p className="muted" style={{ marginTop: ".55rem" }}>
-            上下文窗口会传导到 Claude Code 运行时：≥ 1,000,000 的模型自动追加{" "}
-            <code>[1m]</code> 后缀，compaction 与上下文环按实际窗口计算；未配置时沿用
-            已知表 / 网关上报值。
-          </p>
-        </form>
-      </div>
+
+          <form onSubmit={onSaveModelOverride} style={{ marginTop: "1rem" }}>
+            <h4 style={{ marginBottom: ".4rem" }}>
+              {editingId ? `编辑模型 ${editingId}` : "添加 / 覆盖模型"}
+            </h4>
+            <div className="row">
+              <label>
+                模型 id
+                <input
+                  value={editModelId}
+                  onChange={(e) => setEditModelId(e.target.value)}
+                  disabled={Boolean(editingId)}
+                  placeholder="deepseek-v4-flash / 任意网关可路由 id"
+                  style={{ width: "15rem" }}
+                />
+              </label>
+              <label>
+                上下文窗口（token）
+                <input
+                  type="number"
+                  min={1000}
+                  max={10000000}
+                  value={editCtx}
+                  onChange={(e) => setEditCtx(e.target.value)}
+                  placeholder="1000000"
+                  style={{ width: "9rem" }}
+                />
+              </label>
+              <label>
+                显示名（可选）
+                <input
+                  value={editDisplay}
+                  onChange={(e) => setEditDisplay(e.target.value)}
+                  placeholder="DeepSeek V4 Flash"
+                  style={{ width: "14rem" }}
+                />
+              </label>
+              <button type="submit" disabled={busy}>
+                {editingId ? "保存修改" : "保存"}
+              </button>
+              {editingId && (
+                <button type="button" className="secondary" disabled={busy} onClick={resetModelForm}>
+                  取消
+                </button>
+              )}
+            </div>
+            <p className="muted" style={{ marginTop: ".55rem" }}>
+              上下文窗口会传导到 Claude Code 运行时：≥ 1,000,000 的模型自动追加{" "}
+              <code>[1m]</code> 后缀，compaction 与上下文环按实际窗口计算；未配置时沿用
+              已知表 / 网关上报值。
+            </p>
+          </form>
+        </div>
       )}
 
       {tab === "claude" && (
-      <div className="panel">
-        <h3>Claude 订阅凭证（平台共享 · 自动同步）</h3>
-        <p className="muted">
-          正确流程：在 Server 容器/主机执行 Claude 订阅登录（例如{" "}
-          <code>docker exec -it awb-server claude</code> 完成登录）→ 凭证落到该机{" "}
-          <code>~/.claude/.credentials.json</code> → 本页自动读取，或点下方同步。
-          不需要从本机 Cindy 复制 token。
-        </p>
-        {sub?.configured ? (
-          <div className="row" style={{ marginBottom: ".85rem", gap: "1rem" }}>
-            <span className="badge ok">已配置</span>
-            <span className="muted">source={sub.source || "—"}</span>
-            <span className="muted">fp={sub.token_fingerprint}</span>
-            <span className="muted">refresh={sub.has_refresh ? "有" : "无"}</span>
-            {sub.host_path && <span className="muted">host={sub.host_path}</span>}
-            {sub.subscription_type && <span className="muted">type={sub.subscription_type}</span>}
-          </div>
-        ) : (
-          <p className="muted" style={{ marginBottom: ".85rem" }}>
-            未配置 · 主机登录{sub?.host_login_available ? "已检测到" : "未检测到"}
+        <div className="panel">
+          <h3>Claude 订阅凭证（平台共享 · 自动同步）</h3>
+          <p className="muted">
+            正确流程：在 Server 容器/主机执行 Claude 订阅登录（例如{" "}
+            <code>docker exec -it awb-server claude</code> 完成登录）→ 凭证落到该机{" "}
+            <code>~/.claude/.credentials.json</code> → 本页自动读取，或点下方同步。
+            不需要从本机 Cindy 复制 token。
           </p>
-        )}
-        <div className="row">
-          <button type="button" disabled={busy} onClick={onSyncHost}>
-            同步本机 Claude 登录
-          </button>
-          {sub?.configured && (
-            <button type="button" className="danger" disabled={busy} onClick={onClear}>
-              清除平台缓存
+          {sub?.configured ? (
+            <div className="row" style={{ marginBottom: ".85rem", gap: "1rem" }}>
+              <span className="badge ok">已配置</span>
+              <span className="muted">source={sub.source || "—"}</span>
+              <span className="muted">fp={sub.token_fingerprint}</span>
+              <span className="muted">refresh={sub.has_refresh ? "有" : "无"}</span>
+              {sub.host_path && <span className="muted">host={sub.host_path}</span>}
+              {sub.subscription_type && <span className="muted">type={sub.subscription_type}</span>}
+            </div>
+          ) : (
+            <p className="muted" style={{ marginBottom: ".85rem" }}>
+              未配置 · 主机登录{sub?.host_login_available ? "已检测到" : "未检测到"}
+            </p>
+          )}
+          <div className="row">
+            <button type="button" disabled={busy} onClick={onSyncHost}>
+              同步本机 Claude 登录
             </button>
+            {sub?.configured && (
+              <button type="button" className="danger" disabled={busy} onClick={() => setConfirmClear(true)}>
+                清除平台缓存
+              </button>
+            )}
+          </div>
+          {sub?.host_candidates && sub.host_candidates.length > 0 && (
+            <p className="muted" style={{ marginTop: ".75rem", wordBreak: "break-all" }}>
+              扫描路径：{sub.host_candidates.join(" · ")}
+            </p>
           )}
         </div>
-        {sub?.host_candidates && sub.host_candidates.length > 0 && (
-          <p className="muted" style={{ marginTop: ".75rem", wordBreak: "break-all" }}>
-            扫描路径：{sub.host_candidates.join(" · ")}
-          </p>
-        )}
-      </div>
       )}
 
-      {tab === "platform" && (
-      <div className="panel">
-        <h3>平台</h3>
-        <form onSubmit={onSavePlatform}>
-          <div className="row">
-            <label style={{ flex: 1, minWidth: 280 }}>
-              对外访问地址 public_base_url
-              <input
-                value={publicUrl}
-                onChange={(e) => setPublicUrl(e.target.value)}
-                placeholder="https://awb.example.com"
-                style={{ width: "100%" }}
-              />
-            </label>
+      {tab === "policy" && (
+        <>
+          <div className="panel">
+            <h3>权限与隔离</h3>
+            <form onSubmit={requestSavePolicy}>
+              <div className="row">
+                <label>
+                  默认权限模式
+                  <select value={perm} onChange={(e) => setPerm(e.target.value)} disabled={busy}>
+                    {(state?.runtime?.permission_modes || Object.keys(PERM_LABEL)).map((id) => (
+                      <option key={id} value={id}>
+                        {PERM_LABEL[id] || id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  新账号默认隔离
+                  <select value={iso} onChange={(e) => setIso(e.target.value)} disabled={busy}>
+                    {(state?.isolation?.modes || Object.keys(ISO_LABEL)).map((id) => (
+                      <option key={id} value={id}>
+                        {ISO_LABEL[id] || id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="row" style={{ marginTop: ".85rem", borderTop: "1px solid rgba(128,128,128,.25)", paddingTop: ".85rem" }}>
+                <label>
+                  每账号并发会话
+                  <input type="number" min={1} max={100} value={ccMax} onChange={(e) => setCcMax(e.target.value)} />
+                </label>
+                <label>
+                  空闲挂断（分钟）
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={ccIdleMin}
+                    onChange={(e) => setCcIdleMin(e.target.value)}
+                  />
+                </label>
+                <label>
+                  回收间隔（秒）
+                  <input
+                    type="number"
+                    min={1}
+                    max={3600}
+                    value={ccReapSec}
+                    onChange={(e) => setCcReapSec(e.target.value)}
+                  />
+                </label>
+                <button type="submit" disabled={busy}>
+                  保存账号策略
+                </button>
+              </div>
+            </form>
           </div>
-          <p className="muted" style={{ marginTop: ".45rem" }}>
-            发给用户的登录信息、桌面端「服务器地址」用这个。来源 {src.public_base_url || "—"}。
-          </p>
-          <div className="row" style={{ marginTop: ".85rem" }}>
-            <label>
-              默认权限模式
-              <select value={perm} onChange={(e) => setPerm(e.target.value)} disabled={busy}>
-                {(state?.runtime?.permission_modes || Object.keys(PERM_LABEL)).map((id) => (
-                  <option key={id} value={id}>
-                    {PERM_LABEL[id] || id}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              新账号默认隔离
-              <select value={iso} onChange={(e) => setIso(e.target.value)} disabled={busy}>
-                {(state?.isolation?.modes || Object.keys(ISO_LABEL)).map((id) => (
-                  <option key={id} value={id}>
-                    {ISO_LABEL[id] || id}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="row" style={{ marginTop: ".85rem" }}>
-            <label>
-              每账号并发会话
-              <input type="number" min={1} max={100} value={ccMax} onChange={(e) => setCcMax(e.target.value)} />
-            </label>
-            <label>
-              空闲挂断（分钟）
-              <input
-                type="number"
-                min={1}
-                max={1440}
-                value={ccIdleMin}
-                onChange={(e) => setCcIdleMin(e.target.value)}
-              />
-            </label>
-            <label>
-              回收间隔（秒）
-              <input
-                type="number"
-                min={1}
-                max={3600}
-                value={ccReapSec}
-                onChange={(e) => setCcReapSec(e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="row" style={{ marginTop: ".85rem" }}>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
-              <input type="checkbox" checked={rlOn} onChange={(e) => setRlOn(e.target.checked)} />
-              启用 RPC 限流
-            </label>
-            <label>
-              窗口内最大请求
-              <input type="number" min={1} max={10000} value={rlMax} onChange={(e) => setRlMax(e.target.value)} />
-            </label>
-            <label>
-              窗口秒数
-              <input type="number" min={1} max={3600} value={rlWin} onChange={(e) => setRlWin(e.target.value)} />
-            </label>
-            <button type="submit" disabled={busy}>
-              保存平台设置
-            </button>
-          </div>
-          <div className="row" style={{ marginTop: ".85rem" }}>
-            <label>
-              文件上传大小上限（MB）
-              <input
-                type="number"
-                min={1}
-                max={10240}
-                value={uploadMaxMb}
-                onChange={(e) => setUploadMaxMb(e.target.value)}
-                style={{ width: "7rem" }}
-              />
-            </label>
-            <span style={{ opacity: ".75", fontSize: ".9em" }}>
-              作用于项目导入 / 文件浏览器上传 / 附件上传；修改后保存平台设置生效
-            </span>
-          </div>
-          <div className="row" style={{ marginTop: ".85rem" }}>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
-              <input
-                type="checkbox"
-                checked={wsQuotaOn}
-                onChange={(e) => setWsQuotaOn(e.target.checked)}
-              />
-              启用个人工作区磁盘配额
-            </label>
-            <label>
-              每账号默认配额（MB）
-              <input
-                type="number"
-                min={0}
-                max={1048576}
-                value={wsQuotaMb}
-                onChange={(e) => setWsQuotaMb(e.target.value)}
-                style={{ width: "7rem" }}
-              />
-            </label>
-            <span style={{ opacity: ".75", fontSize: ".9em" }}>
-              0 = 不限。超限后上传/写盘被拒、新会话无法启动，终端降为只读；每个账号可在「账号详情 → 工作区」单独覆盖
-            </span>
-          </div>
-        </form>
-      </div>
+        </>
       )}
+
+      {tab === "storage" && (
+        <>
+          <div className="panel">
+            <h3>请求限流</h3>
+            <form onSubmit={onSaveStorage}>
+              <div className="row">
+                <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
+                  <input type="checkbox" checked={rlOn} onChange={(e) => setRlOn(e.target.checked)} />
+                  启用 RPC 限流
+                </label>
+                <label>
+                  窗口内最大请求
+                  <input type="number" min={1} max={10000} value={rlMax} onChange={(e) => setRlMax(e.target.value)} />
+                </label>
+                <label>
+                  窗口秒数
+                  <input type="number" min={1} max={3600} value={rlWin} onChange={(e) => setRlWin(e.target.value)} />
+                </label>
+              </div>
+              <div className="row" style={{ marginTop: ".85rem", borderTop: "1px solid rgba(128,128,128,.25)", paddingTop: ".85rem" }}>
+                <label>
+                  文件上传大小上限（MB）
+                  <input
+                    type="number"
+                    min={1}
+                    max={10240}
+                    value={uploadMaxMb}
+                    onChange={(e) => setUploadMaxMb(e.target.value)}
+                    style={{ width: "7rem" }}
+                  />
+                </label>
+                <span style={{ opacity: ".75", fontSize: ".9em" }}>
+                  作用于项目导入 / 文件浏览器上传 / 附件上传
+                </span>
+              </div>
+              <div className="row" style={{ marginTop: ".85rem", borderTop: "1px solid rgba(128,128,128,.25)", paddingTop: ".85rem" }}>
+                <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={wsQuotaOn}
+                    onChange={(e) => setWsQuotaOn(e.target.checked)}
+                  />
+                  启用个人工作区磁盘配额
+                </label>
+                <label>
+                  每账号默认配额（MB）
+                  <input
+                    type="number"
+                    min={0}
+                    max={1048576}
+                    value={wsQuotaMb}
+                    onChange={(e) => setWsQuotaMb(e.target.value)}
+                    style={{ width: "7rem" }}
+                  />
+                </label>
+                <span style={{ opacity: ".75", fontSize: ".9em" }}>
+                  0 = 不限。超限后上传/写盘被拒、新会话无法启动，终端降为只读；每个账号可在「账号详情 → 工作区」单独覆盖
+                </span>
+              </div>
+              <div className="row" style={{ marginTop: ".85rem" }}>
+                <button type="submit" disabled={busy}>
+                  保存存储策略
+                </button>
+              </div>
+            </form>
+          </div>
+        </>
+      )}
+
+      {/* ── 统一确认弹窗（替换原生 confirm）── */}
+      <ConfirmDialog
+        open={pendingPolicy !== null}
+        title="切换默认权限为 bypassPermissions？"
+        body={<p className="muted">bypassPermissions 会放行全部工具权限，确定作为平台默认？</p>}
+        confirmLabel="确认切换"
+        danger
+        busy={busy}
+        onConfirm={() => {
+          const p = pendingPolicy;
+          setPendingPolicy(null);
+          if (p) void savePlatform(p);
+        }}
+        onCancel={() => setPendingPolicy(null)}
+      />
+      <ConfirmDialog
+        open={confirmClear}
+        title="清除平台缓存的 Claude 订阅凭证？"
+        body={
+          <p className="muted">
+            主机 ~/.claude 登录本身不会删；下次会话会自动重新同步。
+          </p>
+        }
+        confirmLabel="清除"
+        danger
+        busy={busy}
+        onConfirm={doClear}
+        onCancel={() => setConfirmClear(false)}
+      />
+      <ConfirmDialog
+        open={confirmDeleteModel !== null}
+        title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`}
+        body={<p className="muted">删除后恢复为网关上报 / 已知表的默认值。</p>}
+        confirmLabel="删除配置"
+        danger
+        busy={busy}
+        onConfirm={() => {
+          if (confirmDeleteModel) void doDeleteModelOverride(confirmDeleteModel);
+        }}
+        onCancel={() => setConfirmDeleteModel(null)}
+      />
     </div>
   );
 }

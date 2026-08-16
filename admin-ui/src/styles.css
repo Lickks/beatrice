@@ -949,6 +949,88 @@ strong {
   color: var(--text-strong);
 }
 
+/* ── 统一确认弹窗（替换原生 confirm / prompt）── */
+.confirm-dialog {
+  width: min(460px, 100%);
+  padding: 1.2rem 1.3rem 1.1rem;
+}
+
+.confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.confirm-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-strong);
+}
+
+.confirm-body {
+  margin-top: 0.6rem;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.confirm-body .muted {
+  margin: 0;
+}
+
+.confirm-body ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.confirm-input {
+  margin-top: 0.85rem;
+}
+
+.confirm-input input {
+  width: 100%;
+  font-size: 13.5px;
+  padding: 0.5rem 0.7rem;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.1rem;
+}
+
+/* ── 表单分区小节（创建表单 / 策略分组）── */
+.form-section {
+  padding: 0.85rem 0 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.form-section:first-child {
+  border-top: 0;
+  padding-top: 0.15rem;
+}
+
+.form-section-title {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 0.55rem;
+}
+
+/* ── 危险分区：高风险操作集中区域，淡红底 + 红边框 ── */
+.danger-zone {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.danger-zone h3 {
+  color: var(--danger);
+}
+
 pre.pack {
   background: var(--bg);
   border: 1px solid var(--border);

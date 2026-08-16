@@ -10,7 +10,6 @@ export default function OperatorsPage() {
   const [rows, setRows] = useState<any[]>([]);
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [createOsUser, setCreateOsUser] = useState(true);
   const [isolationMode, setIsolationMode] = useState("os_user_sandbox");
   const [err, setErr] = useState("");
   const [serverUrl, setServerUrl] = useState("");
@@ -49,7 +48,6 @@ export default function OperatorsPage() {
         name: name.trim(),
         display_name: displayName.trim() || name.trim(),
         create_default_workspace: true,
-        create_unix_user: createOsUser,
         isolation_mode: isolationMode,
       });
       if (created?.initial_password) {
@@ -109,19 +107,21 @@ export default function OperatorsPage() {
       <div className="panel">
         <h3>创建 Operator</h3>
         <form onSubmit={onCreate}>
-          <div className="row">
-            <label>
-              名称
-              <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="alice" />
-            </label>
-            <label>
-              显示名
-              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
-            </label>
-            <label style={{ flexDirection: "row", alignItems: "center", gap: ".45rem" }}>
-              <input type="checkbox" checked={createOsUser} onChange={(e) => setCreateOsUser(e.target.checked)} />
-              Linux 隔离用户
-            </label>
+          <div className="form-section">
+            <div className="form-section-title">账号</div>
+            <div className="row">
+              <label>
+                名称
+                <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="alice" />
+              </label>
+              <label>
+                显示名
+                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
+              </label>
+            </div>
+          </div>
+          <div className="form-section">
+            <div className="form-section-title">隔离</div>
             <label>
               隔离模式
               <select value={isolationMode} onChange={(e) => setIsolationMode(e.target.value)}>
@@ -130,6 +130,9 @@ export default function OperatorsPage() {
                 <option value="os_user_sandbox">os_user_sandbox — 用户 + bwrap</option>
               </select>
             </label>
+            <p className="muted" style={{ marginTop: ".5rem", maxWidth: 560 }}>
+              选 os_user / os_user_sandbox 时会自动创建对应 Linux 隔离用户（若不存在）。
+            </p>
           </div>
           <div className="row" style={{ marginTop: ".85rem" }}>
             <button type="submit">

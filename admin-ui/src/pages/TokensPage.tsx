@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 export default function TokensPage() {
   const { token } = useAuth();
   const [rows, setRows] = useState<any[]>([]);
   const [err, setErr] = useState("");
+  const [revoking, setRevoking] = useState<string | null>(null);
 
   const load = async () => {
     if (!token) return;
@@ -17,10 +19,15 @@ export default function TokensPage() {
     load().catch((e) => setErr(e.message));
   }, [token]);
 
-  const revoke = async (id: string) => {
-    if (!token || !confirm(`吊销 ${id}？`)) return;
-    await rpc(token, "admin_token_revoke", { token_id: id });
-    await load();
+  const doRevoke = async () => {
+    if (!token || !revoking) return;
+    try {
+      await rpc(token, "admin_token_revoke", { token_id: revoking });
+      setRevoking(null);
+      await load();
+    } catch (e: any) {
+      setErr(e.message);
+    }
   };
 
   return (
@@ -50,7 +57,7 @@ export default function TokensPage() {
               <td>{t.revoked_at ? "已吊销" : "有效"}</td>
               <td>
                 {!t.revoked_at && (
-                  <button className="danger" onClick={() => revoke(t.id)}>
+                  <button className="danger" onClick={() => setRevoking(t.id)}>
                     吊销
                   </button>
                 )}
@@ -59,6 +66,16 @@ export default function TokensPage() {
           ))}
         </tbody>
       </table>
+
+      <ConfirmDialog
+        open={revoking !== null}
+        title={`吊销 token ${revoking || ""}？`}
+        body={<p className="muted">吊销后该 token 立即失效，对应的客户端连接会断开。</p>}
+        confirmLabel="吊销"
+        danger
+        onConfirm={doRevoke}
+        onCancel={() => setRevoking(null)}
+      />
     </div>
   );
 }

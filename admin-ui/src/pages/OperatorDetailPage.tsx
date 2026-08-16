@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
+import ConfirmDialog from "../components/ConfirmDialog";
 import PasswordModal from "../components/PasswordModal";
 import UsagePanel from "../components/UsagePanel";
 import { IconBack, IconCheck, IconRefresh, IconX } from "../icons";
@@ -23,15 +24,23 @@ function fmtBytes(n?: number | null): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 
-type DetailTab = "password" | "usage" | "ws" | "sess" | "iso";
+type DetailTab = "password" | "ws" | "iso" | "lifecycle" | "usage" | "sess";
 
+/** 按功能域分区：配置（密码/工作区/隔离/生命周期）在前，数据（用量/会话）在后。 */
 const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
-  { id: "password", label: "密码 / 登录" },
-  { id: "usage", label: "用量" },
+  { id: "password", label: "密码与登录" },
   { id: "ws", label: "工作区" },
-  { id: "sess", label: "会话" },
   { id: "iso", label: "隔离" },
+  { id: "lifecycle", label: "生命周期" },
+  { id: "usage", label: "用量" },
+  { id: "sess", label: "会话" },
 ];
+
+type ConfirmState =
+  | { kind: "reset" }
+  | { kind: "lifecycle"; target: "suspended" | "archived" }
+  | { kind: "delete" }
+  | null;
 
 export default function OperatorDetailPage() {
   const { name = "" } = useParams();
@@ -49,6 +58,8 @@ export default function OperatorDetailPage() {
   const [isoBusy, setIsoBusy] = useState(false);
   const [wsQuotaMode, setWsQuotaMode] = useState<"global" | "custom" | "unlimited">("global");
   const [wsQuotaMb, setWsQuotaMb] = useState("");
+  const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = async () => {
     if (!token || !name) return;
@@ -100,26 +111,11 @@ export default function OperatorDetailPage() {
     }
   };
 
-  const toggleActive = async () => {
-    if (!token) return;
-    try {
-      await rpc(token, "admin_operator_set_active", { name, active: !op.active });
-      await load();
-    } catch (ex: any) {
-      setErr(ex.message);
-    }
-  };
-
   /** 重置密码：生成新密码（只显示一次）并吊销该账号全部 token（旧会话立即失效）。 */
-  const resetPassword = async () => {
+  const doResetPassword = async () => {
     if (!token) return;
-    if (
-      !confirm(
-        `重置 ${name} 的密码？\n生成的新密码只会显示一次；该账号所有已登录会话（token）会立即失效，需要重新登录。`
-      )
-    ) {
-      return;
-    }
+    setConfirm(null);
+    setBusy(true);
     setErr("");
     try {
       const res = await rpc<any>(token, "admin_operator_reset_password", { name });
@@ -129,6 +125,8 @@ export default function OperatorDetailPage() {
       await load();
     } catch (ex: any) {
       setErr(ex.message || String(ex));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -213,47 +211,54 @@ export default function OperatorDetailPage() {
     }
   };
 
-  const setLifecycle = async (lifecycle: "suspended" | "active" | "archived") => {
+  const doSetLifecycle = async (lifecycle: "suspended" | "archived") => {
     if (!token) return;
+    setConfirm(null);
+    setBusy(true);
+    setErr("");
     const method =
-      lifecycle === "suspended"
-        ? "admin_operator_suspend"
-        : lifecycle === "archived"
-          ? "admin_operator_archive"
-          : "admin_operator_resume";
-    if (lifecycle !== "active" && !confirm(`${lifecycle === "suspended" ? "停用" : "归档"} ${name}？`)) return;
+      lifecycle === "suspended" ? "admin_operator_suspend" : "admin_operator_archive";
     try {
       await rpc(token, method, { name });
       await load();
     } catch (ex: any) {
       setErr(ex.message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  /** 物理删除账号：两层确认，第一层说明后果，第二层要求输入账号名。 */
-  const deleteOp = async () => {
+  const resume = async () => {
     if (!token) return;
-    const first = confirm(
-      `删除账号 ${name} 将永久清除，不可恢复：\n\n` +
-        `· 个人工作区全部文件（${op.personal_root}）\n` +
-        `· 全部 Token 与登录会话（客户端连接立即失效）\n` +
-        `· 全部会话记录与用量（usage / turns）\n` +
-        `· Linux 用户（${op.unix_user || "awb_" + name}）\n\n` +
-        `请确认该账号没有需要保留的数据；需要留底请先「归档」。`
-    );
-    if (!first) return;
-    const typed = prompt(`再次输入账号名 ${name} 确认永久删除（回车后立即执行，无法撤销）：`);
-    if (typed !== name) {
-      setErr("账号名不一致，已取消删除");
-      return;
+    setBusy(true);
+    setErr("");
+    try {
+      await rpc(token, "admin_operator_resume", { name });
+      await load();
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      setBusy(false);
     }
+  };
+
+  /** 物理删除账号：弹窗说明后果，并要求输入账号名二次确认。 */
+  const doDelete = async () => {
+    if (!token) return;
+    setConfirm(null);
+    setBusy(true);
+    setErr("");
     try {
       await rpc(token, "admin_operator_delete", { name });
       navigate("/operators");
     } catch (ex: any) {
       setErr(ex.message || String(ex));
+    } finally {
+      setBusy(false);
     }
   };
+
+  const lifecycle = op.lifecycle || "active";
 
   return (
     <div>
@@ -272,8 +277,8 @@ export default function OperatorDetailPage() {
             ) : (
               <span className="badge neutral">停用</span>
             )}
-            {op.lifecycle && op.lifecycle !== "active" && (
-              <span className="badge warn">{op.lifecycle}</span>
+            {lifecycle && lifecycle !== "active" && (
+              <span className="badge warn">{lifecycle}</span>
             )}
           </div>
         </div>
@@ -284,22 +289,21 @@ export default function OperatorDetailPage() {
       </div>
       {err && <p className="err">{err}</p>}
 
+      {/* 账号信息卡：基本信息与显示名；状态开关统一走下方「生命周期」页签 */}
       <div className="panel">
+        <h3>账号信息</h3>
         <form className="row" onSubmit={saveName}>
           <label>
             显示名
             <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
           </label>
           <button type="submit">保存</button>
-          <button type="button" className={op.active ? "danger" : "secondary"} onClick={toggleActive}>
-            {op.active ? "停用账号" : "启用账号"}
-          </button>
         </form>
         <p className="muted" style={{ marginTop: ".75rem" }}>
           Personal Root: <code>{op.personal_root}</code>
         </p>
         <p className="muted">
-          停用 = 该账号全部 token 立刻 401，无法再登录。密码管理见下方「密码 / 登录」页签。
+          登录态（启用 / 停用）与归档、删除等状态操作见「生命周期」页签；密码见「密码与登录」页签。
         </p>
       </div>
 
@@ -317,6 +321,7 @@ export default function OperatorDetailPage() {
           </button>
         ))}
       </nav>
+
       {tab === "password" && (
         <div>
           <div className="panel">
@@ -326,7 +331,7 @@ export default function OperatorDetailPage() {
               系统生成新密码（只显示一次），并吊销该账号全部 token，所有旧会话立即失效。
             </p>
             <div className="row" style={{ marginTop: ".6rem" }}>
-              <button type="button" onClick={resetPassword}>
+              <button type="button" onClick={() => setConfirm({ kind: "reset" })}>
                 重置密码（生成新密码 + 吊销会话）
               </button>
             </div>
@@ -373,101 +378,113 @@ export default function OperatorDetailPage() {
       )}
 
       {tab === "iso" && (
-        <div>
-          <div className="panel">
-            <h3>Linux 用户隔离</h3>
-            <p className="muted">
-              当前模式：<b>{op.isolation_mode || "off"}</b>
-              {op.unix_user ? ` · unix 用户 ${op.unix_user} (uid ${op.unix_uid ?? "?"} / gid ${op.unix_gid ?? "?"})` : ""}
-              {op.home_dir ? ` · HOME ${op.home_dir}` : ""}
-              {op.lifecycle ? ` · 状态 ${op.lifecycle}` : ""}
-            </p>
-            {op.doctor && (
-              <div className="panel" style={{ margin: ".6rem 0 0", boxShadow: "none" }}>
-                {op.doctor.ok ? (
-                  <p className="ok" style={{ margin: 0 }}>
-                    <IconCheck />
-                    <span style={{ marginLeft: ".35rem" }}>Doctor：全部通过</span>
-                  </p>
-                ) : (
-                  <p className="err" style={{ margin: 0 }}>
-                    <IconX />
-                    <span style={{ marginLeft: ".35rem" }}>Doctor：存在失败项</span>
-                  </p>
-                )}
-                {!op.doctor.ok && (
-                  <ul style={{ margin: ".6rem 0 0", paddingLeft: "1.2rem", fontSize: "13px" }}>
-                    {(op.doctor.checks || []).map((c: any) => (
-                      <li key={c.name} style={{ color: c.ok ? "var(--text)" : "var(--danger)", marginBottom: ".2rem" }}>
-                        {c.name}: {c.ok ? "✓" : `✗ ${c.detail || ""}`}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            <form className="row" onSubmit={bindIsolation} style={{ marginTop: ".75rem" }}>
-              <label>
-                Linux 用户名（如 awb_alice）
-                <input
-                  value={isoUser}
-                  onChange={(e) => setIsoUser(e.target.value)}
-                  placeholder={op.unix_user || "awb_" + name}
-                />
-              </label>
-              <label>
-                UID（可选）
-                <input value={isoUid} onChange={(e) => setIsoUid(e.target.value)} placeholder="30001" />
-              </label>
-              <button type="submit" disabled={isoBusy}>
-                {isoBusy ? "处理中…" : "绑定 os_user"}
-              </button>
-            </form>
-            <div className="row" style={{ marginTop: ".75rem" }}>
-              <button type="button" onClick={runDoctor} disabled={isoBusy}>
-                运行 Doctor
-              </button>
-              <button type="button" className="secondary" onClick={runProvision} disabled={isoBusy}>
-                修复目录权限
-              </button>
+        <div className="panel">
+          <h3>Linux 用户隔离</h3>
+          <p className="muted">
+            当前模式：<b>{op.isolation_mode || "off"}</b>
+            {op.unix_user ? ` · unix 用户 ${op.unix_user} (uid ${op.unix_uid ?? "?"} / gid ${op.unix_gid ?? "?"})` : ""}
+            {op.home_dir ? ` · HOME ${op.home_dir}` : ""}
+            {lifecycle !== "active" ? ` · 状态 ${lifecycle}` : ""}
+          </p>
+          {op.doctor && (
+            <div className="panel" style={{ margin: ".6rem 0 0", boxShadow: "none" }}>
+              {op.doctor.ok ? (
+                <p className="ok" style={{ margin: 0 }}>
+                  <IconCheck />
+                  <span style={{ marginLeft: ".35rem" }}>Doctor：全部通过</span>
+                </p>
+              ) : (
+                <p className="err" style={{ margin: 0 }}>
+                  <IconX />
+                  <span style={{ marginLeft: ".35rem" }}>Doctor：存在失败项</span>
+                </p>
+              )}
+              {!op.doctor.ok && (
+                <ul style={{ margin: ".6rem 0 0", paddingLeft: "1.2rem", fontSize: "13px" }}>
+                  {(op.doctor.checks || []).map((c: any) => (
+                    <li key={c.name} style={{ color: c.ok ? "var(--text)" : "var(--danger)", marginBottom: ".2rem" }}>
+                      {c.name}: {c.ok ? "✓" : `✗ ${c.detail || ""}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
+          )}
+          <form className="row" onSubmit={bindIsolation} style={{ marginTop: ".75rem" }}>
+            <label>
+              Linux 用户名（如 awb_alice）
+              <input
+                value={isoUser}
+                onChange={(e) => setIsoUser(e.target.value)}
+                placeholder={op.unix_user || "awb_" + name}
+              />
+            </label>
+            <label>
+              UID（可选）
+              <input value={isoUid} onChange={(e) => setIsoUid(e.target.value)} placeholder="30001" />
+            </label>
+            <button type="submit" disabled={isoBusy}>
+              {isoBusy ? "处理中…" : "绑定 os_user"}
+            </button>
+          </form>
+          <div className="row" style={{ marginTop: ".75rem" }}>
+            <button type="button" onClick={runDoctor} disabled={isoBusy}>
+              运行 Doctor
+            </button>
+            <button type="button" className="secondary" onClick={runProvision} disabled={isoBusy}>
+              修复目录权限
+            </button>
           </div>
+        </div>
+      )}
+
+      {tab === "lifecycle" && (
+        <>
           <div className="panel">
-            <h3>生命周期</h3>
-            <div className="row">
-              {op.lifecycle !== "suspended" && (
-                <button type="button" className="danger" onClick={() => setLifecycle("suspended")}>
+            <h3>账号状态</h3>
+            <p className="muted">
+              当前状态：
+              {lifecycle === "suspended" ? (
+                <b> 停用</b>
+              ) : lifecycle === "archived" ? (
+                <b> 已归档</b>
+              ) : (
+                <b> 启用</b>
+              )}
+              {lifecycle === "suspended" && " — 该账号全部 token 已吊销、运行时已停止，无法登录。"}
+              {lifecycle === "archived" && " — 不可登录，Linux 用户绑定已解除，数据保留待清理。"}
+              {lifecycle === "active" && " — 可正常登录使用。"}
+            </p>
+            <div className="row" style={{ marginTop: ".6rem" }}>
+              {lifecycle !== "suspended" && (
+                <button type="button" className="danger" onClick={() => setConfirm({ kind: "lifecycle", target: "suspended" })}>
                   停用（吊销全部 token）
                 </button>
               )}
-              {op.lifecycle === "suspended" && (
-                <button type="button" onClick={() => setLifecycle("active")}>
-                  恢复
+              {lifecycle === "suspended" && (
+                <button type="button" onClick={resume} disabled={busy}>
+                  恢复启用
                 </button>
               )}
-              {op.lifecycle !== "archived" && (
-                <button type="button" className="danger" onClick={() => setLifecycle("archived")}>
+              {lifecycle !== "archived" && (
+                <button type="button" className="danger" onClick={() => setConfirm({ kind: "lifecycle", target: "archived" })}>
                   归档（不可登录）
                 </button>
               )}
             </div>
-            <div
-              style={{
-                marginTop: "1rem",
-                paddingTop: ".85rem",
-                borderTop: "1px solid rgba(128,128,128,.25)",
-              }}
-            >
-              <button type="button" className="danger" onClick={deleteOp}>
-                删除账号（永久清除 · 不可恢复）
-              </button>
-              <p className="muted" style={{ marginTop: ".45rem", maxWidth: 560 }}>
-                物理删除：个人工作区全部文件、全部 Token 与登录会话、会话与用量记录、Linux
-                用户一并清除。需要留底请先「归档」。
-              </p>
-            </div>
           </div>
-        </div>
+
+          <div className="panel danger-zone">
+            <h3>删除账号</h3>
+            <p className="muted" style={{ maxWidth: 560 }}>
+              物理删除：个人工作区全部文件、全部 Token 与登录会话、会话与用量记录、Linux
+              用户一并清除，不可恢复。需要留底请先「归档」。
+            </p>
+            <button type="button" className="danger" onClick={() => setConfirm({ kind: "delete" })}>
+              删除账号（永久清除 · 不可恢复）
+            </button>
+          </div>
+        </>
       )}
 
       {tab === "usage" && token && <UsagePanel token={token} operator={name} />}
@@ -616,6 +633,72 @@ export default function OperatorDetailPage() {
           </table>
         </div>
       )}
+
+      {/* ── 统一确认弹窗：替换全部原生 confirm / prompt ── */}
+      <ConfirmDialog
+        open={confirm?.kind === "reset"}
+        title={`重置 ${name} 的密码？`}
+        body={
+          <>
+            <p className="muted">生成的新密码只会显示一次，请立即复制发给用户。</p>
+            <p className="muted" style={{ margin: ".35rem 0 0" }}>
+              该账号所有已登录会话（token）会<strong>立即失效</strong>，需要重新登录。
+            </p>
+          </>
+        }
+        confirmLabel="重置密码"
+        busy={busy}
+        onConfirm={doResetPassword}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === "lifecycle"}
+        title={
+          confirm?.kind === "lifecycle" && confirm.target === "suspended"
+            ? `停用 ${name}？`
+            : `归档 ${name}？`
+        }
+        body={
+          confirm?.kind === "lifecycle" && confirm.target === "suspended" ? (
+            <p className="muted">该账号全部 token 立即失效，运行时停止，无法登录；可随时「恢复启用」。</p>
+          ) : (
+            <p className="muted">
+              归档后不可登录，Linux 用户绑定解除，数据保留在磁盘；需要留底时用归档而不是删除。
+            </p>
+          )
+        }
+        confirmLabel={confirm?.kind === "lifecycle" && confirm.target === "suspended" ? "停用" : "归档"}
+        danger
+        busy={busy}
+        onConfirm={() => confirm?.kind === "lifecycle" && doSetLifecycle(confirm.target)}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === "delete"}
+        title={`删除账号 ${name}`}
+        body={
+          <>
+            <p className="muted">此操作永久清除，不可恢复：</p>
+            <ul style={{ margin: ".4rem 0 0", paddingLeft: "1.2rem", fontSize: "13px", color: "var(--muted)" }}>
+              <li>个人工作区全部文件（{op.personal_root}）</li>
+              <li>全部 Token 与登录会话（客户端连接立即失效）</li>
+              <li>全部会话记录与用量（usage / turns）</li>
+              <li>Linux 用户（{op.unix_user || "awb_" + name}）</li>
+            </ul>
+            <p className="muted" style={{ margin: ".5rem 0 0" }}>
+              请确认该账号没有需要保留的数据；需要留底请先「归档」。
+            </p>
+          </>
+        }
+        confirmLabel="永久删除"
+        danger
+        busy={busy}
+        requiredInput={name}
+        inputLabel={`输入账号名 ${name} 以确认`}
+        inputPlaceholder={name}
+        onConfirm={doDelete}
+        onCancel={() => setConfirm(null)}
+      />
 
       {passwordModal && (
         <PasswordModal
