@@ -678,7 +678,6 @@ class AdminService:
             "workspace_quota_used_percent": quota["workspace_quota_used_percent"],
             "doctor": doctor,
             "tokens": tokens,
-            "claims": claims,
             "workspaces": workspaces,
             "sessions": sessions[:50],
         }
