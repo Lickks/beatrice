@@ -248,13 +248,9 @@ function StackedBars({
   );
   const zoomed = range === 7;
   const visible = zoomed ? series.slice(-7) : series;
-  const axisDays = new Set([1, 6, 11, 16, 17, 22, 27]);
   const axisLabels = zoomed
     ? visible
-    : visible.filter((p, i) => {
-        const n = Number(p.day.slice(8));
-        return axisDays.has(n) || i === 0 || i === visible.length - 1;
-      });
+    : visible.filter((_, i) => i === 0 || i === visible.length - 1 || i % 5 === 0);
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
@@ -263,14 +259,14 @@ function StackedBars({
       </h3>
       <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
         <div
+          key={range}
           className="grid h-44 items-end"
           style={{
             gridTemplateColumns: `repeat(${visible.length}, minmax(0, 1fr))`,
             columnGap: zoomed ? 18 : 6,
-            transition: 'column-gap 360ms ease',
           }}
         >
-          {visible.map((p) => {
+          {visible.map((p, index) => {
             const total = tokensOf(p);
             const segs = models
               .map((m) => ({
@@ -317,7 +313,8 @@ function StackedBars({
                     className="mt-auto w-full origin-bottom overflow-hidden rounded-sm"
                     style={{
                       height,
-                      animation: 'awbBarIn 380ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      transformOrigin: 'bottom',
+                      animation: `awbBarIn 520ms cubic-bezier(0.16, 1, 0.3, 1) ${index * 18}ms both`,
                     }}
                   >
                     <div className="flex h-full w-full flex-col-reverse">
@@ -473,7 +470,7 @@ function Donut({
 
 const BAR_IN_STYLE = `
 @keyframes awbBarIn {
-  from { transform: scaleY(0.35); opacity: 0.35; }
+  from { transform: scaleY(0); opacity: 0.2; }
   to { transform: scaleY(1); opacity: 1; }
 }
 `;
