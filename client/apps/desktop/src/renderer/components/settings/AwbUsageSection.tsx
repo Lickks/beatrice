@@ -247,33 +247,30 @@ function StackedBars({
     ...series.map((p) => tokensOf(p)),
   );
   const zoomed = range === 7;
+  const visible = zoomed ? series.slice(-7) : series;
   const axisDays = new Set([1, 6, 11, 16, 17, 22, 27]);
-  const axis30 = series.filter((p, i) => {
-    const n = Number(p.day.slice(8));
-    return axisDays.has(n) || i === 0 || i === series.length - 1;
-  });
-  const axis7 = series.slice(-7);
-  const count = Math.max(series.length, 1);
-  const trackPct = zoomed ? (count / 7) * 100 : 100;
-  const shiftPct = zoomed ? ((count - 7) / count) * 100 : 0;
+  const axisLabels = zoomed
+    ? visible
+    : visible.filter((p, i) => {
+        const n = Number(p.day.slice(8));
+        return axisDays.has(n) || i === 0 || i === visible.length - 1;
+      });
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
       <h3 className="text-13 font-medium text-[var(--text-primary)]">
         {t('awbUsage.trend.title')}
       </h3>
-      <div className="mt-3 overflow-hidden rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
+      <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
         <div
-          className="flex h-44 items-end will-change-transform"
+          className="grid h-44 items-end"
           style={{
-            width: `${trackPct}%`,
-            gap: zoomed ? 16 : 3,
-            transform: `translateX(-${shiftPct}%)`,
-            transition:
-              'width 520ms cubic-bezier(0.22, 1, 0.36, 1), transform 520ms cubic-bezier(0.22, 1, 0.36, 1), gap 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+            gridTemplateColumns: `repeat(${visible.length}, minmax(0, 1fr))`,
+            columnGap: zoomed ? 18 : 6,
+            transition: 'column-gap 360ms ease',
           }}
         >
-          {series.map((p) => {
+          {visible.map((p) => {
             const total = tokensOf(p);
             const segs = models
               .map((m) => ({
@@ -287,7 +284,7 @@ function StackedBars({
             if (leftover > 0) {
               segs.push({ model: 'other', color: '#6B7280', tokens: leftover });
             }
-            const height = Math.max(total > 0 ? 4 : 0, Math.round((total / max) * 160));
+            const height = Math.max(total > 0 ? 6 : 0, Math.round((total / max) * 160));
             return (
               <Tip
                 key={p.day}
@@ -315,50 +312,37 @@ function StackedBars({
                   </div>
                 }
               >
-                <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-end">
+                <div className="flex h-full w-full flex-col items-center justify-end">
                   <div
-                    className="mt-auto flex w-full flex-col-reverse overflow-hidden rounded-sm"
+                    className="mt-auto w-full origin-bottom overflow-hidden rounded-sm"
                     style={{
                       height,
-                      transition: 'height 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      animation: 'awbBarIn 380ms cubic-bezier(0.22, 1, 0.36, 1)',
                     }}
                   >
-                    {segs.map((s) => (
-                      <div
-                        key={s.model}
-                        style={{
-                          height: `${total > 0 ? (s.tokens / total) * 100 : 0}%`,
-                          background: s.color,
-                        }}
-                      />
-                    ))}
+                    <div className="flex h-full w-full flex-col-reverse">
+                      {segs.map((s) => (
+                        <div
+                          key={s.model}
+                          style={{
+                            height: `${total > 0 ? (s.tokens / total) * 100 : 0}%`,
+                            background: s.color,
+                          }}
+                        />
+                      ))}
+                    </div>
                   </div>
                 </div>
               </Tip>
             );
           })}
         </div>
-        <div className="relative mt-2 h-4">
-          <div
-            className="absolute inset-0 flex justify-between text-10 text-[var(--text-tertiary)] transition-opacity duration-300"
-            style={{ opacity: zoomed ? 0 : 1 }}
-          >
-            {axis30.map((p) => (
-              <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
-                {formatAxisDay(p.day, locale)}
-              </span>
-            ))}
-          </div>
-          <div
-            className="absolute inset-0 flex justify-between text-10 text-[var(--text-tertiary)] transition-opacity duration-300"
-            style={{ opacity: zoomed ? 1 : 0 }}
-          >
-            {axis7.map((p) => (
-              <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
-                {formatAxisDay(p.day, locale)}
-              </span>
-            ))}
-          </div>
+        <div className="mt-2 flex justify-between text-10 text-[var(--text-tertiary)]">
+          {axisLabels.map((p) => (
+            <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
+              {formatAxisDay(p.day, locale)}
+            </span>
+          ))}
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
@@ -487,6 +471,13 @@ function Donut({
   );
 }
 
+const BAR_IN_STYLE = `
+@keyframes awbBarIn {
+  from { transform: scaleY(0.35); opacity: 0.35; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+`;
+
 export function AwbUsageSection() {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -563,6 +554,7 @@ export function AwbUsageSection() {
 
   return (
     <div className="flex flex-col gap-5">
+      <style>{BAR_IN_STYLE}</style>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.03em] text-[var(--text-primary)]">
