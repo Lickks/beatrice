@@ -152,6 +152,19 @@ feat(awb): daemon no-strip-env + claude_bin capability
   - `Cannot find module './chatTransport-xxxx.js'`
 - 对用户口头称呼用 **Beatrice**；仓库路径/包名里的 Cindy 是上游标识
 
+## Server 重启（强制）
+
+**改完 Server 侧代码或 admin-ui 产物后，必须主动重启 Server，不要等用户说「重启」，更不要 build 完不重启就宣称完成。**
+
+- 范围：
+  1. `server/awb_server/**`（Python 代码、static 资源）
+  2. `admin-ui/` 改源码并 `npm run build` 后（产物写入 `server/awb_server/static/admin`）——**必须重启 Server，管理端页面才会加载新构建**；只 build 不重启 = 页面还是旧的
+- 重启步骤（按实际部署方式二选一）：
+  - Docker（8788）：`docker compose restart awb-server`；改过 Dockerfile/依赖时才 rebuild
+  - 本机裸跑：重启对应的 server 进程（systemd service 或手动启动的 python 进程）
+- 验证：重启后强刷管理端页面，确认新构建生效（静态资源 hash 变化）
+- 注意：重启 Server **不等于**要重签 token（见「Token / 连接包」条款）；客户端旧连接不受影响
+
 ## AWB 会话注意
 
 - AWB 会话 `remoteHostId === 'awb'`，模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
