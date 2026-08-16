@@ -9580,18 +9580,5 @@
         "downloads": "下载"
       }
     }
-  },
-  "awbUsage": {
-    "tooltip": {
-      "title": "AWB 用量（近 30 天）",
-      "turns": "轮次",
-      "today": "今日",
-      "input": "输入 tokens",
-      "output": "输出 tokens",
-      "cacheRead": "缓存读 tokens",
-      "cacheCreate": "缓存写 tokens",
-      "recent": "近期",
-      "unknownModel": "未知模型"
-    }
   }
 }

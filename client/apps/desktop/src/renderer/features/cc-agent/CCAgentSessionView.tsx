@@ -96,7 +96,6 @@ import { Tip } from '@/components/ui/tooltip';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useSilentEncryptedRetry } from '@/hooks/useSilentEncryptedRetry';
 import { TodaySpendChip } from '@/components/status/TodaySpendChip';
-import { AwbUsageChip } from '@/components/status/AwbUsageChip';
 import { RightSidebarToggle } from '@/components/layout/RightSidebarToggle';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { ChatDisplaySnapshotProvider } from '@/components/chat/ChatDisplaySnapshotContext';
@@ -4377,27 +4376,21 @@ export function CCAgentSessionView({
                       />
                     </Tip>
                   )}
-                  {/* AWB 会话：用量事实在 Server（usage_report 已上报），显示
-                      Server 用量 chip，替代本地订阅额度条。 */}
-                  {isAwbSession ? (
-                    <AwbUsageChip enabled />
-                  ) : (
-                    <TodaySpendChip
-                      vendorKey={normalizeDbAgentKind(displayAgentKind)}
-                      modelId={agentSwitchIntent?.model ?? session?.model ?? null}
-                      providerId={
-                        agentSwitchIntent
-                          ? agentSwitchIntent.providerId
-                          : (session?.providerId ?? null)
-                      }
-                      sessionId={sessionId}
-                      sessionInitialMoney={session?.totalMoney ?? null}
-                      sessionInitialCostUsd={session?.totalCostUsd ?? null}
-                      sessionInitialTokens={session?.totalTokenUsage ?? null}
-                      remoteHostId={session?.remoteHostId ?? null}
-                      deviceLinkDeviceId={remoteDeviceId ?? null}
-                    />
-                  )}
+                  <TodaySpendChip
+                    vendorKey={normalizeDbAgentKind(displayAgentKind)}
+                    modelId={agentSwitchIntent?.model ?? session?.model ?? null}
+                    providerId={
+                      agentSwitchIntent
+                        ? agentSwitchIntent.providerId
+                        : (session?.providerId ?? null)
+                    }
+                    sessionId={sessionId}
+                    sessionInitialMoney={session?.totalMoney ?? null}
+                    sessionInitialCostUsd={session?.totalCostUsd ?? null}
+                    sessionInitialTokens={session?.totalTokenUsage ?? null}
+                    remoteHostId={session?.remoteHostId ?? null}
+                    deviceLinkDeviceId={remoteDeviceId ?? null}
+                  />
                   <ContextCapacityRing
                     contextTokens={agentStatus.contextTokens}
                     model={agentSwitchIntent?.model ?? session?.model ?? ''}
