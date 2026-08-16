@@ -20,7 +20,8 @@ import {
 
 const HEATMAP_DAYS = 180;
 const HEAT_WEEKS = 40;
-const HEAT_GAP = 3;
+const HEAT_CELL = 10;
+const HEAT_GAP = 5;
 const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#22D3EE', '#FB7185'];
 const HEAT_LEVELS = ['#2A2A2E', '#3B4A5C', '#4A6F99', '#5B8FC4', '#7EB6E8'];
 
@@ -167,23 +168,19 @@ function Heatmap({
           <span>{t('awbUsage.heatmap.more')}</span>
         </div>
       </div>
-      <div
-        className="grid w-full"
-        style={{
-          gridTemplateColumns: `repeat(${HEAT_WEEKS}, minmax(0, 1fr))`,
-          gap: HEAT_GAP,
-        }}
-      >
+      <div className="flex w-full justify-between">
         {cols.map((col) => (
-          <div key={col[0]} className="grid grid-rows-7" style={{ gap: HEAT_GAP }}>
+          <div key={col[0]} className="flex shrink-0 flex-col gap-[5px]">
             {col.map((day) => {
               const future = day > today;
               const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
               const level = future ? 0 : levelOf(cell.tokens);
               const swatch = (
                 <span
-                  className="block aspect-square w-full rounded-[2px]"
+                  className="block rounded-[3px]"
                   style={{
+                    width: HEAT_CELL,
+                    height: HEAT_CELL,
                     background: future ? 'transparent' : HEAT_LEVELS[level],
                     opacity: future ? 0 : 1,
                   }}
@@ -283,15 +280,13 @@ function StackedBars({
                       })}
                     </div>
                     {segs.map((s) => (
-                      <div key={s.model} className="flex items-center justify-between gap-4 text-11">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-[2px]"
-                            style={{ background: s.color }}
-                          />
-                          <span className="truncate">{s.model}</span>
-                        </span>
-                        <span className="shrink-0 tabular-nums">
+                      <div key={s.model} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 text-11">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-[2px]"
+                          style={{ background: s.color }}
+                        />
+                        <span className="min-w-0 truncate">{s.model}</span>
+                        <span className="shrink-0 pl-3 text-right tabular-nums">
                           {formatInt(s.tokens)}
                         </span>
                       </div>
@@ -359,6 +354,33 @@ function StackedBars({
   );
 }
 
+function polar(cx: number, cy: number, r: number, deg: number): [number, number] {
+  const rad = ((deg - 90) * Math.PI) / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+}
+
+function donutSlice(
+  cx: number,
+  cy: number,
+  inner: number,
+  outer: number,
+  start: number,
+  end: number,
+): string {
+  const [x1, y1] = polar(cx, cy, outer, start);
+  const [x2, y2] = polar(cx, cy, outer, end);
+  const [x3, y3] = polar(cx, cy, inner, end);
+  const [x4, y4] = polar(cx, cy, inner, start);
+  const large = end - start > 180 ? 1 : 0;
+  return [
+    `M ${x1} ${y1}`,
+    `A ${outer} ${outer} 0 ${large} 1 ${x2} ${y2}`,
+    `L ${x3} ${y3}`,
+    `A ${inner} ${inner} 0 ${large} 0 ${x4} ${y4}`,
+    'Z',
+  ].join(' ');
+}
+
 function Donut({
   models,
   total,
@@ -371,53 +393,44 @@ function Donut({
   const { t } = useTranslation();
   const [hoverModel, setHoverModel] = useState<string | null>(null);
   const hovered = models.find((m) => m.model === hoverModel) ?? null;
-  const r = 42;
-  const c = 2 * Math.PI * r;
-  let offset = 0;
+  const gap = models.length > 1 ? 3.2 : 0;
+  const usable = Math.max(0, 360 - gap * models.length);
+  let cursor = 0;
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
       <h3 className="text-13 font-medium text-[var(--text-primary)]">
         {t('awbUsage.models.title')}
       </h3>
       <div className="mt-3 flex flex-col gap-5 sm:flex-row sm:items-center">
-        <div className="relative mx-auto h-[168px] w-[168px] shrink-0">
-          <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
-            <circle
-              cx="60"
-              cy="60"
-              r={r}
-              fill="none"
-              stroke="color-mix(in srgb, var(--text-primary) 8%, transparent)"
-              strokeWidth="16"
-            />
+        <div className="relative mx-auto h-[168px] w-[168px] shrink-0 overflow-visible">
+          <svg viewBox="0 0 120 120" className="h-full w-full overflow-visible">
             {models.map((m) => {
-              const len = (m.pct / 100) * c;
-              const dash = `${len} ${c - len}`;
-              const el = (
-                <circle
+              const sweep = (m.pct / 100) * usable;
+              const start = cursor + gap / 2;
+              const end = start + sweep;
+              cursor += sweep + gap;
+              return (
+                <path
                   key={m.model}
-                  cx="60"
-                  cy="60"
-                  r={r}
-                  fill="none"
-                  stroke={m.color}
-                  strokeWidth="16"
-                  strokeDasharray={dash}
-                  strokeDashoffset={-offset}
-                  strokeLinecap="butt"
+                  d={donutSlice(60, 60, 34, 50, start, end)}
+                  fill={m.color}
                   className="cursor-pointer"
                   onMouseEnter={() => setHoverModel(m.model)}
                   onMouseLeave={() => setHoverModel(null)}
                 />
               );
-              offset += len;
-              return el;
             })}
           </svg>
           {hovered ? (
-            <div className="pointer-events-none absolute left-[72%] top-3 z-10 rounded-lg border border-[var(--cmd-palette-border)] bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-[var(--tooltip-text)] shadow-lg">
-              <p className="whitespace-nowrap text-12 font-medium">{hovered.model}</p>
-              <p className="whitespace-nowrap text-11 text-[var(--text-tertiary)]">
+            <div className="pointer-events-none absolute left-[calc(100%+8px)] top-2 z-20 rounded-lg border border-[var(--cmd-palette-border)] bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-[var(--tooltip-text)] shadow-lg">
+              <p className="flex items-center gap-1.5 whitespace-nowrap text-12 font-medium">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-[2px]"
+                  style={{ background: hovered.color }}
+                />
+                {hovered.model}
+              </p>
+              <p className="whitespace-nowrap pl-[14px] text-11 text-[var(--text-tertiary)]">
                 {t('awbUsage.models.tip', {
                   tokens: formatZhTokens(hovered.tokens, locale),
                   pct: hovered.pct,
@@ -425,7 +438,7 @@ function Donut({
               </p>
             </div>
           ) : null}
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
             <p className="text-[22px] font-semibold tabular-nums leading-7 text-[var(--text-primary)]">
               {formatZhTokens(total, locale)}
             </p>
