@@ -41,6 +41,7 @@ export default function OperatorDetailPage() {
   const [displayName, setDisplayName] = useState("");
   const [wsName, setWsName] = useState("");
   const [err, setErr] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
   const [passwordModal, setPasswordModal] = useState<{ operator: string; password: string } | null>(null);
   const [tab, setTab] = useState<DetailTab>("password");
   const [isoUser, setIsoUser] = useState("");
@@ -69,6 +70,8 @@ export default function OperatorDetailPage() {
     if (!token) return;
     (async () => {
       try {
+        const info = await rpc<{ public_base_url?: string }>(token, "admin_public_base_url");
+        if (info.public_base_url) setServerUrl(info.public_base_url);
         await load();
       } catch (e: any) {
         setErr(e.message);
@@ -618,6 +621,7 @@ export default function OperatorDetailPage() {
         <PasswordModal
           operator={passwordModal.operator}
           password={passwordModal.password}
+          serverUrl={serverUrl}
           onClose={() => setPasswordModal(null)}
         />
       )}

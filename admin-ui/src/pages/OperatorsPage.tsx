@@ -13,6 +13,7 @@ export default function OperatorsPage() {
   const [createOsUser, setCreateOsUser] = useState(true);
   const [isolationMode, setIsolationMode] = useState("os_user_sandbox");
   const [err, setErr] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
   const [passwordModal, setPasswordModal] = useState<{ operator: string; password: string } | null>(null);
 
   const load = async () => {
@@ -26,11 +27,12 @@ export default function OperatorsPage() {
     void load().catch((e) => setErr(e.message));
     void (async () => {
       try {
-        const info = await rpc<{ isolation_default_mode?: string }>(
+        const info = await rpc<{ isolation_default_mode?: string; public_base_url?: string }>(
           token,
           "admin_public_base_url"
         );
         if (info.isolation_default_mode) setIsolationMode(info.isolation_default_mode);
+        if (info.public_base_url) setServerUrl(info.public_base_url);
       } catch {
         /* 表单默认值失败不影响列表 */
       }
@@ -199,6 +201,7 @@ export default function OperatorsPage() {
         <PasswordModal
           operator={passwordModal.operator}
           password={passwordModal.password}
+          serverUrl={serverUrl}
           onClose={() => setPasswordModal(null)}
         />
       )}
