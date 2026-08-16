@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
+import Modal from "../components/Modal";
 
 type CatalogModel = {
   id?: string;
@@ -127,6 +128,7 @@ export default function SettingsPage() {
   const [editCtx, setEditCtx] = useState("");
   const [editDisplay, setEditDisplay] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
   // 统一确认弹窗（替换原生 confirm）：
   //  - pendingPolicy：默认权限切到 bypassPermissions 时，等确认后再保存
   //  - confirmClear：清除 Claude 凭证缓存
@@ -340,6 +342,7 @@ export default function SettingsPage() {
     setEditCtx("");
     setEditDisplay("");
     setEditingId(null);
+    setModelOpen(false);
   };
 
   const startEditModel = (m: CatalogModel) => {
@@ -348,6 +351,7 @@ export default function SettingsPage() {
     setEditModelId(id);
     setEditCtx(m.context_window ? String(m.context_window) : "");
     setEditDisplay(m.display_name && m.display_name !== id ? m.display_name : "");
+    setModelOpen(true);
   };
 
   const onSaveModelOverride = async (e: FormEvent) => {
@@ -694,57 +698,16 @@ export default function SettingsPage() {
             </table>
           </div>
 
-          <form onSubmit={onSaveModelOverride} style={{ marginTop: "1rem" }}>
-            <h4 style={{ marginBottom: ".4rem" }}>
-              {editingId ? `编辑模型 ${editingId}` : "添加 / 覆盖模型"}
-            </h4>
-            <div className="row">
-              <label>
-                模型 id
-                <input
-                  value={editModelId}
-                  onChange={(e) => setEditModelId(e.target.value)}
-                  disabled={Boolean(editingId)}
-                  placeholder="deepseek-v4-flash / 任意网关可路由 id"
-                  style={{ width: "15rem" }}
-                />
-              </label>
-              <label>
-                上下文窗口（token）
-                <input
-                  type="number"
-                  min={1000}
-                  max={10000000}
-                  value={editCtx}
-                  onChange={(e) => setEditCtx(e.target.value)}
-                  placeholder="1000000"
-                  style={{ width: "9rem" }}
-                />
-              </label>
-              <label>
-                显示名（可选）
-                <input
-                  value={editDisplay}
-                  onChange={(e) => setEditDisplay(e.target.value)}
-                  placeholder="DeepSeek V4 Flash"
-                  style={{ width: "14rem" }}
-                />
-              </label>
-              <button type="submit" disabled={busy}>
-                {editingId ? "保存修改" : "保存"}
-              </button>
-              {editingId && (
-                <button type="button" className="secondary" disabled={busy} onClick={resetModelForm}>
-                  取消
-                </button>
-              )}
-            </div>
-            <p className="muted" style={{ marginTop: ".55rem" }}>
-              上下文窗口会传导到 Claude Code 运行时：≥ 1,000,000 的模型自动追加{" "}
-              <code>[1m]</code> 后缀，compaction 与上下文环按实际窗口计算；未配置时沿用
-              已知表 / 网关上报值。
-            </p>
-          </form>
+          <div className="row" style={{ marginTop: "1rem" }}>
+            <button type="button" onClick={() => setModelOpen(true)}>
+              添加 / 覆盖模型
+            </button>
+          </div>
+          <p className="muted" style={{ marginTop: ".55rem" }}>
+            上下文窗口会传导到 Claude Code 运行时：≥ 1,000,000 的模型自动追加{" "}
+            <code>[1m]</code> 后缀，compaction 与上下文环按实际窗口计算；未配置时沿用
+            已知表 / 网关上报值。
+          </p>
         </div>
       )}
 
@@ -918,6 +881,63 @@ export default function SettingsPage() {
           </div>
         </>
       )}
+
+      {/* ── 模型目录：添加 / 覆盖 弹窗 ── */}
+      <Modal
+        open={modelOpen}
+        title={editingId ? `编辑模型 ${editingId}` : "添加 / 覆盖模型"}
+        onClose={resetModelForm}
+        footer={
+          <>
+            <button type="button" className="secondary" onClick={resetModelForm} disabled={busy}>
+              取消
+            </button>
+            <button
+              type="submit"
+              form="model-override-form"
+              disabled={busy || !editModelId.trim() || !editCtx.trim()}
+            >
+              {busy ? "保存中…" : editingId ? "保存修改" : "保存"}
+            </button>
+          </>
+        }
+      >
+        <form id="model-override-form" onSubmit={onSaveModelOverride}>
+          <div className="row">
+            <label style={{ flex: 1, minWidth: 240 }}>
+              模型 id
+              <input
+                autoFocus
+                value={editModelId}
+                onChange={(e) => setEditModelId(e.target.value)}
+                disabled={Boolean(editingId)}
+                placeholder="deepseek-v4-flash / 任意网关可路由 id"
+              />
+            </label>
+            <label>
+              上下文窗口（token）
+              <input
+                type="number"
+                min={1000}
+                max={10000000}
+                value={editCtx}
+                onChange={(e) => setEditCtx(e.target.value)}
+                placeholder="1000000"
+                style={{ width: "9rem" }}
+              />
+            </label>
+            <label>
+              显示名（可选）
+              <input
+                value={editDisplay}
+                onChange={(e) => setEditDisplay(e.target.value)}
+                placeholder="DeepSeek V4 Flash"
+                style={{ width: "14rem" }}
+              />
+            </label>
+          </div>
+        </form>
+      </Modal>
 
       {/* ── 统一确认弹窗（替换原生 confirm）── */}
       <ConfirmDialog

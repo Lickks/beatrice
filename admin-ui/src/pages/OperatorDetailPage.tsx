@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
+import Modal from "../components/Modal";
 import PasswordModal from "../components/PasswordModal";
 import UsagePanel from "../components/UsagePanel";
 import { IconBack, IconCheck, IconRefresh, IconX } from "../icons";
@@ -60,6 +61,8 @@ export default function OperatorDetailPage() {
   const [wsQuotaMb, setWsQuotaMb] = useState("");
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [busy, setBusy] = useState(false);
+  const [wsOpen, setWsOpen] = useState(false);
+  const [wsBusy, setWsBusy] = useState(false);
 
   const load = async () => {
     if (!token || !name) return;
@@ -133,12 +136,17 @@ export default function OperatorDetailPage() {
   const createWs = async (e: FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    setWsBusy(true);
+    setErr("");
     try {
       await rpc(token, "admin_workspace_create", { operator: name, name: wsName.trim() });
       setWsName("");
+      setWsOpen(false);
       await load();
     } catch (ex: any) {
       setErr(ex.message);
+    } finally {
+      setWsBusy(false);
     }
   };
 
@@ -491,13 +499,11 @@ export default function OperatorDetailPage() {
 
       {tab === "ws" && (
         <>
-          <form className="row" onSubmit={createWs} style={{ margin: ".75rem 0 1rem" }}>
-            <label>
-              新工作区名
-              <input value={wsName} onChange={(e) => setWsName(e.target.value)} required placeholder="default" />
-            </label>
-            <button type="submit">代建</button>
-          </form>
+          <div className="row" style={{ margin: ".75rem 0 1rem" }}>
+            <button type="button" onClick={() => setWsOpen(true)}>
+              代建工作区
+            </button>
+          </div>
           <div className="panel" style={{ marginBottom: "1rem" }}>
             <h3>磁盘配额</h3>
             <p className="muted">
@@ -566,6 +572,7 @@ export default function OperatorDetailPage() {
                 <tr>
                   <th>名称</th>
                   <th>路径</th>
+                  <th>占用</th>
                   <th>创建</th>
                 </tr>
               </thead>
@@ -574,12 +581,13 @@ export default function OperatorDetailPage() {
                   <tr key={w.id}>
                     <td>{w.name}</td>
                     <td className="muted mono">{w.path}</td>
+                    <td>{fmtBytes(w.usage_bytes)}</td>
                     <td className="muted">{w.created_at}</td>
                   </tr>
                 ))}
                 {!(op.workspaces || []).length && (
                   <tr>
-                    <td colSpan={3}>
+                    <td colSpan={4}>
                       <div className="empty">暂无工作区</div>
                     </td>
                   </tr>
@@ -633,6 +641,38 @@ export default function OperatorDetailPage() {
           </table>
         </div>
       )}
+
+      <Modal
+        open={wsOpen}
+        title={`为 ${name} 代建工作区`}
+        onClose={() => setWsOpen(false)}
+        footer={
+          <>
+            <button type="button" className="secondary" onClick={() => setWsOpen(false)} disabled={wsBusy}>
+              取消
+            </button>
+            <button type="submit" form="create-ws-form" disabled={wsBusy || !wsName.trim()}>
+              {wsBusy ? "创建中…" : "创建"}
+            </button>
+          </>
+        }
+      >
+        <form id="create-ws-form" onSubmit={createWs}>
+          <label>
+            工作区名
+            <input
+              autoFocus
+              value={wsName}
+              onChange={(e) => setWsName(e.target.value)}
+              required
+              placeholder="default"
+            />
+          </label>
+          <p className="muted" style={{ marginTop: ".55rem" }}>
+            创建后自动挂到账号的 <code>workspaces/</code> 下，并归该账号 Linux 用户所有。
+          </p>
+        </form>
+      </Modal>
 
       {/* ── 统一确认弹窗：替换全部原生 confirm / prompt ── */}
       <ConfirmDialog

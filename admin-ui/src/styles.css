@@ -1001,6 +1001,16 @@ strong {
   margin-top: 1.1rem;
 }
 
+/* ── 通用表单弹窗（新建/创建类操作）── */
+.form-modal {
+  width: min(560px, 100%);
+  padding: 1.2rem 1.3rem 1.1rem;
+}
+
+.form-modal-body {
+  margin-top: 0.75rem;
+}
+
 /* ── 表单分区小节（创建表单 / 策略分组）── */
 .form-section {
   padding: 0.85rem 0 0.9rem;

@@ -644,17 +644,24 @@ class AdminService:
         return self.store.operator_counts()
 
     def get_operator(self, name_or_id: str) -> dict[str, Any] | None:
+        from . import quota as quota_mod
+
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return None
         tokens = self.store.list_tokens(op.name)
         workspaces = [
-            {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+            {
+                "id": w.id,
+                "name": w.name,
+                "path": w.path,
+                "created_at": w.created_at,
+                "usage_bytes": quota_mod.cached_usage(w.path) if w.path else 0,
+            }
             for w in self.store.list_workspaces(op)
         ]
         sessions = self.store.list_sessions(op)
         doctor = doctor_operator(op, self.settings, store=self.store)
-        from . import quota as quota_mod
 
         quota = quota_mod.quota_status(op, self.settings)
         return {

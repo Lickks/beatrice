@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
+import Modal from "../components/Modal";
 import PasswordModal from "../components/PasswordModal";
 import { IconPlus, IconRefresh } from "../icons";
 
@@ -14,6 +15,8 @@ export default function OperatorsPage() {
   const [err, setErr] = useState("");
   const [serverUrl, setServerUrl] = useState("");
   const [passwordModal, setPasswordModal] = useState<{ operator: string; password: string } | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
 
   const load = async () => {
     if (!token) return;
@@ -42,6 +45,7 @@ export default function OperatorsPage() {
     e.preventDefault();
     if (!token) return;
     setErr("");
+    setCreateBusy(true);
     try {
       // 建号即生成一次性初始密码（系统生成，只显示这一次），用户凭账号密码登录桌面端。
       const created = await rpc<any>(token, "admin_operator_create", {
@@ -58,9 +62,12 @@ export default function OperatorsPage() {
       }
       setName("");
       setDisplayName("");
+      setCreateOpen(false);
       await load();
     } catch (ex: any) {
       setErr(ex.message || String(ex));
+    } finally {
+      setCreateBusy(false);
     }
   };
 
@@ -104,43 +111,11 @@ export default function OperatorsPage() {
         </div>
       </div>
 
-      <div className="panel">
-        <h3>创建 Operator</h3>
-        <form onSubmit={onCreate}>
-          <div className="form-section">
-            <div className="form-section-title">账号</div>
-            <div className="row">
-              <label>
-                名称
-                <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="alice" />
-              </label>
-              <label>
-                显示名
-                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
-              </label>
-            </div>
-          </div>
-          <div className="form-section">
-            <div className="form-section-title">隔离</div>
-            <label>
-              隔离模式
-              <select value={isolationMode} onChange={(e) => setIsolationMode(e.target.value)}>
-                <option value="off">off — 不隔离</option>
-                <option value="os_user">os_user — Linux 用户</option>
-                <option value="os_user_sandbox">os_user_sandbox — 用户 + bwrap</option>
-              </select>
-            </label>
-            <p className="muted" style={{ marginTop: ".5rem", maxWidth: 560 }}>
-              选 os_user / os_user_sandbox 时会自动创建对应 Linux 隔离用户（若不存在）。
-            </p>
-          </div>
-          <div className="row" style={{ marginTop: ".85rem" }}>
-            <button type="submit">
-              <IconPlus />
-              创建账号（生成初始密码）
-            </button>
-          </div>
-        </form>
+      <div className="row" style={{ margin: ".9rem 0" }}>
+        <button onClick={() => setCreateOpen(true)}>
+          <IconPlus />
+          新建账号
+        </button>
       </div>
 
       <div className="table-wrap">
@@ -200,6 +175,58 @@ export default function OperatorsPage() {
           </tbody>
         </table>
       </div>
+      <Modal
+        open={createOpen}
+        title="新建账号"
+        onClose={() => setCreateOpen(false)}
+        footer={
+          <>
+            <button type="button" className="secondary" onClick={() => setCreateOpen(false)} disabled={createBusy}>
+              取消
+            </button>
+            <button type="submit" form="create-operator-form" disabled={createBusy || !name.trim()}>
+              {createBusy ? "创建中…" : "创建账号（生成初始密码）"}
+            </button>
+          </>
+        }
+      >
+        <form id="create-operator-form" onSubmit={onCreate}>
+          <div className="form-section">
+            <div className="form-section-title">账号</div>
+            <div className="row">
+              <label>
+                名称
+                <input
+                  autoFocus
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  placeholder="alice"
+                />
+              </label>
+              <label>
+                显示名
+                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
+              </label>
+            </div>
+          </div>
+          <div className="form-section">
+            <div className="form-section-title">隔离</div>
+            <label>
+              隔离模式
+              <select value={isolationMode} onChange={(e) => setIsolationMode(e.target.value)}>
+                <option value="off">off — 不隔离</option>
+                <option value="os_user">os_user — Linux 用户</option>
+                <option value="os_user_sandbox">os_user_sandbox — 用户 + bwrap</option>
+              </select>
+            </label>
+            <p className="muted" style={{ marginTop: ".5rem", maxWidth: 560 }}>
+              选 os_user / os_user_sandbox 时会自动创建对应 Linux 隔离用户（若不存在）。
+            </p>
+          </div>
+        </form>
+      </Modal>
+
       {passwordModal && (
         <PasswordModal
           operator={passwordModal.operator}
