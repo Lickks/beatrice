@@ -148,6 +148,21 @@ def test_zip_extract_chowns_tree_when_owner_given(tmp_path: Path, monkeypatch) -
     assert seen == [(root.resolve(), 30002, 30002)]
 
 
+def test_mark_plugin_enabled_chowns_settings(tmp_path: Path, monkeypatch) -> None:
+    from awb_server.fs import _mark_plugin_enabled
+
+    home = tmp_path / "home"
+    seen: list[tuple[Path, int | None, int | None]] = []
+
+    def _fake_chown(path, *, uid, gid, mode=None):
+        seen.append((Path(path), uid, gid))
+
+    monkeypatch.setattr("awb_server.fs.chown_path_to_operator", _fake_chown)
+    _mark_plugin_enabled(home, "demo-plugin", owner_uid=30001, owner_gid=30001)
+    assert (home / ".claude" / "settings.json").exists()
+    assert seen == [(home / ".claude" / "settings.json", 30001, 30001)]
+
+
 def test_zip_extract_with_dest_prefix_and_delete(tmp_path: Path) -> None:
     root = tmp_path / "ws"
     root.mkdir(parents=True)

@@ -1002,6 +1002,18 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     _chown(root / "home" / ".claude" / "skills", 0o700)
     _chown(root / "home" / ".claude" / "commands", 0o700)
     _chown(root / "home" / ".claude" / "plugins", 0o700)
+    # Workspace contents may pre-date OS isolation (imported by the root server
+    # before ensure-os). Re-chown so operator Claude can write cwd and git
+    # probes don't hit "dubious ownership". Best-effort; large trees are slow
+    # but this self-heals historical imports on every ensure-os / doctor.
+    try:
+        from .fs import chown_tree_to_operator
+
+        for child in (root / "workspaces").iterdir():
+            if child.is_dir():
+                chown_tree_to_operator(child, uid=uid, gid=gid)
+    except OSError:
+        pass
     # Shared agents layout (optional personal skill root).
     agents_root = root / "home" / ".agents"
     agents_skills = agents_root / "skills"

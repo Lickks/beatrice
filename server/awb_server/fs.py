@@ -1327,6 +1327,8 @@ def _mark_plugin_enabled(
     *,
     marketplace: str | None = None,
     enabled: bool = True,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
 ) -> None:
     settings_path = home / ".claude" / "settings.json"
     settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1343,6 +1345,9 @@ def _mark_plugin_enabled(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    # Server writes as root; keep settings.json operator-owned so Claude can
+    # read/update its own config under isolation.
+    chown_path_to_operator(settings_path, uid=owner_uid, gid=owner_gid, mode=0o644)
 
 
 def list_claude_plugins(
@@ -1489,12 +1494,11 @@ def install_claude_plugin_package(
         owner_gid=owner_gid,
     )
     try:
-        _mark_plugin_enabled(home, plugin_name)
-        chown_path_to_operator(
-            home / ".claude" / "settings.json",
-            uid=owner_uid,
-            gid=owner_gid,
-            mode=0o644,
+        _mark_plugin_enabled(
+            home,
+            plugin_name,
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
         )
     except OSError:
         pass
@@ -1550,12 +1554,12 @@ def set_claude_plugin_enabled(
     if plugin_name in _PLUGIN_SKIP_DIRS or not dest.is_dir():
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
     try:
-        _mark_plugin_enabled(home, plugin_name, enabled=bool(enabled))
-        chown_path_to_operator(
-            home / ".claude" / "settings.json",
-            uid=owner_uid,
-            gid=owner_gid,
-            mode=0o644,
+        _mark_plugin_enabled(
+            home,
+            plugin_name,
+            enabled=bool(enabled),
+            owner_uid=owner_uid,
+            owner_gid=owner_gid,
         )
     except OSError:
         pass
