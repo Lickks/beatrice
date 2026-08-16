@@ -246,12 +246,12 @@ function StackedBars({
   );
   const compact = series.length > 14;
   const axisDays = new Set([1, 6, 11, 16, 17, 22, 27]);
-  const shouldLabel = (day: string, index: number) => {
-    if (!compact) return true;
-    const n = Number(day.slice(8));
-    return axisDays.has(n) || index === 0 || index === series.length - 1;
-  };
-  const barGap = compact ? 'gap-[3px]' : 'gap-6';
+  const axisLabels = compact
+    ? series.filter((p, i) => {
+        const n = Number(p.day.slice(8));
+        return axisDays.has(n) || i === 0 || i === series.length - 1;
+      })
+    : series;
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
@@ -259,7 +259,12 @@ function StackedBars({
         {t('awbUsage.trend.title')}
       </h3>
       <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
-        <div className={cn('flex h-44 items-end', compact ? barGap : 'justify-between gap-4')}>
+        <div
+          className={cn(
+            'flex h-44 items-end transition-[gap] duration-500 ease-out',
+            compact ? 'gap-[3px]' : 'justify-between gap-4',
+          )}
+        >
           {series.map((p) => {
             const total = tokensOf(p);
             const segs = models
@@ -304,12 +309,12 @@ function StackedBars({
               >
                 <div
                   className={cn(
-                    'flex h-full flex-col items-center justify-end',
+                    'flex h-full flex-col items-center justify-end transition-[flex-basis,width,max-width] duration-500 ease-out',
                     compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
                   )}
                 >
                   <div
-                    className="mt-auto flex w-full flex-col-reverse overflow-hidden rounded-sm"
+                    className="mt-auto flex w-full flex-col-reverse overflow-hidden rounded-sm transition-[height] duration-500 ease-out"
                     style={{ height }}
                   >
                     {segs.map((s) => (
@@ -327,27 +332,12 @@ function StackedBars({
             );
           })}
         </div>
-        <div
-          className={cn(
-            'mt-2 flex text-10 text-[var(--text-tertiary)]',
-            compact ? 'justify-between' : 'justify-between gap-4',
-          )}
-        >
-          {series.map((p, i) =>
-            shouldLabel(p.day, i) ? (
-              <span
-                key={p.day}
-                className={cn(
-                  'truncate text-center tabular-nums',
-                  compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
-                )}
-              >
-                {formatAxisDay(p.day, locale)}
-              </span>
-            ) : (
-              <span key={p.day} className="min-w-0 flex-1" />
-            ),
-          )}
+        <div className="mt-2 flex justify-between text-10 text-[var(--text-tertiary)]">
+          {axisLabels.map((p) => (
+            <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
+              {formatAxisDay(p.day, locale)}
+            </span>
+          ))}
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
@@ -566,7 +556,7 @@ export function AwbUsageSection() {
               type="button"
               onClick={() => setRange(d)}
               className={cn(
-                'h-7 rounded-full px-3 text-11 font-medium transition-colors',
+                'h-7 rounded-full px-3 text-11 font-medium transition-colors duration-300',
                 range === d
                   ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
