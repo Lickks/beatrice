@@ -1,0 +1,206 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const awbUploadBytes = vi.hoisted(() => vi.fn());
+const getAwbClientOrThrow = vi.hoisted(() => vi.fn());
+const resolveCindy = vi.hoisted(() => vi.fn());
+const resolveXdt = vi.hoisted(() => vi.fn());
+const readFile = vi.hoisted(() => vi.fn());
+
+vi.mock('../../logger.js', () => ({
+  createLogger: () => ({
+    info: vi.fn(),
+    debug: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  }),
+}));
+
+vi.mock('../fsBridge.js', () => ({
+  awbUploadBytes,
+  AWB_UPLOAD_MAX_BYTES: 100 * 1024 * 1024,
+  getAwbUploadMaxBytes: vi.fn(async () => 100 * 1024 * 1024),
+  getAwbClientOrThrow,
+  parseAwbWorkdir: (w: string) => w.replace(/^awb:\/\//, '') || 'default',
+}));
+
+vi.mock('../../cindy-media/blobStore.js', () => ({
+  resolveSafe: resolveCindy,
+}));
+
+vi.mock('../../imageCacheStore.js', () => ({
+  resolveSafe: resolveXdt,
+}));
+
+vi.mock('node:fs', async () => {
+  const actual = await vi.importActual<typeof import('node:fs')>('node:fs');
+  return {
+    ...actual,
+    promises: {
+      ...actual.promises,
+      readFile,
+    },
+  };
+});
+
+import {
+  isControllerLocalAttachmentRef,
+  isWorkspaceRelativeAttachmentPath,
+  stageAwbLocalAttachments,
+} from '../stageAttachments.js';
+
+describe('isWorkspaceRelativeAttachmentPath', () => {
+  it('accepts uploads/ relative paths', () => {
+    expect(isWorkspaceRelativeAttachmentPath('uploads/a.png')).toBe(true);
+    expect(isWorkspaceRelativeAttachmentPath('docs/note.md')).toBe(true);
+  });
+
+  it('rejects absolute / scheme paths', () => {
+    expect(isWorkspaceRelativeAttachmentPath('C:/Users/x/a.png')).toBe(false);
+    expect(isWorkspaceRelativeAttachmentPath('/data/operators/bob/a.png')).toBe(false);
+    expect(isWorkspaceRelativeAttachmentPath('cindy-media://blobs/x.png')).toBe(false);
+    expect(isWorkspaceRelativeAttachmentPath('../escape.png')).toBe(false);
+  });
+});
+
+describe('isControllerLocalAttachmentRef', () => {
+  it('detects managed media and desktop abs paths', () => {
+    expect(isControllerLocalAttachmentRef('cindy-media://blobs/abc.png')).toBe(true);
+    expect(isControllerLocalAttachmentRef('xdt-image://sess/a.png')).toBe(true);
+    expect(
+      isControllerLocalAttachmentRef(
+        'C:\\Users\\marcus\\AppData\\Roaming\\BeatriceGlobal\\cindy-media\\blobs\\f7\\x.png',
+      ),
+    ).toBe(true);
+    expect(isControllerLocalAttachmentRef('/tmp/cindy-attachments/s/a.png')).toBe(true);
+    expect(isControllerLocalAttachmentRef('/Users/marcus/Desktop/a.png')).toBe(true);
+  });
+
+  it('does not flag workspace-relative or remote absolute paths', () => {
+    expect(isControllerLocalAttachmentRef('uploads/a.png')).toBe(false);
+    expect(
+      isControllerLocalAttachmentRef('/data/operators/alice/workspaces/default/uploads/a.png'),
+    ).toBe(false);
+    expect(isControllerLocalAttachmentRef('/home/awb_alice/docs/x.md')).toBe(false);
+  });
+});
+
+describe('stageAwbLocalAttachments', () => {
+  beforeEach(() => {
+    awbUploadBytes.mockReset();
+    getAwbClientOrThrow.mockReset();
+    resolveCindy.mockReset();
+    resolveXdt.mockReset();
+    readFile.mockReset();
+
+    getAwbClientOrThrow.mockReturnValue({
+      rpc: vi.fn().mockResolvedValue({ path: '/data/operators/bob/workspaces/agent-workbench' }),
+    });
+    awbUploadBytes.mockImplementation(async (_wd: string, relPath: string, data: Uint8Array) => ({
+      relPath,
+      size: data.byteLength,
+    }));
+  });
+
+  it('uploads cindy-media path and rewrites to remote abs path', async () => {
+    resolveCindy.mockReturnValue({
+      absPath: 'C:\\Users\\marcus\\AppData\\Roaming\\BeatriceGlobal\\cindy-media\\blobs\\f7\\x.png',
+      mimeType: 'image/png',
+      hash: 'f'.repeat(64),
+    });
+    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+
+    const result = await stageAwbLocalAttachments('awb://agent-workbench', {
+      type: 'user',
+      content: [
+        { type: 'text', text: '这张图片是什么内容' },
+        {
+          type: 'image',
+          path: 'cindy-media://blobs/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.png',
+          mimeType: 'image/png',
+          originalName: 'shot.png',
+        },
+      ],
+    });
+
+    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    const [workdir, relPath, bytes, name] = awbUploadBytes.mock.calls[0]!;
+    expect(workdir).toBe('awb://agent-workbench');
+    expect(relPath).toMatch(/^uploads\/.+_shot\.png$/);
+    expect(Buffer.from(bytes).toString()).toBe('PNGDATA');
+    expect(name).toBe('shot.png');
+
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const image = (result.content as Array<{ type: string; path?: string }>).find(
+      (b) => b.type === 'image',
+    );
+    expect(image?.path).toBe(
+      `/data/operators/bob/workspaces/agent-workbench/${relPath}`,
+    );
+  });
+
+  it('materializes base64 paste into workspace', async () => {
+    const result = await stageAwbLocalAttachments('awb://default', {
+      type: 'user',
+      content: [
+        {
+          type: 'image',
+          base64: Buffer.from('clip').toString('base64'),
+          mimeType: 'image/png',
+          originalName: 'clipboard-1.png',
+        },
+      ],
+    });
+
+    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const image = (result.content as Array<{ type: string; path?: string; base64?: string }>).find(
+      (b) => b.type === 'image',
+    );
+    expect(image?.base64).toBeUndefined();
+    expect(image?.path).toMatch(
+      /^\/data\/operators\/bob\/workspaces\/agent-workbench\/uploads\//,
+    );
+  });
+
+  it('promotes already-relative uploads path to remote abs without re-upload', async () => {
+    const result = await stageAwbLocalAttachments('awb://agent-workbench', {
+      type: 'user',
+      content: [{ type: 'file', path: 'uploads/note.md', mimeType: 'text/plain' }],
+    });
+
+    expect(awbUploadBytes).not.toHaveBeenCalled();
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const file = (result.content as Array<{ type: string; path?: string }>)[0];
+    expect(file?.path).toBe(
+      '/data/operators/bob/workspaces/agent-workbench/uploads/note.md',
+    );
+  });
+
+  it('throws when upload fails', async () => {
+    resolveCindy.mockReturnValue({
+      absPath: '/tmp/x.png',
+      mimeType: 'image/png',
+      hash: 'a'.repeat(64),
+    });
+    readFile.mockResolvedValue(Buffer.from('x'));
+    awbUploadBytes.mockRejectedValue(new Error('network down'));
+
+    await expect(
+      stageAwbLocalAttachments('awb://default', {
+        type: 'user',
+        content: [
+          {
+            type: 'image',
+            path: 'cindy-media://blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png',
+          },
+        ],
+      }),
+    ).rejects.toThrow(/附件上传到远程工作区失败/);
+  });
+});

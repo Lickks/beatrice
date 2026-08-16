@@ -1,0 +1,1223 @@
+/**
+ * Map AWB Server fs_* into file-browser DirEntry / FileReadResult shapes.
+ */
+
+import {
+  AWB_REMOTE_HOST_ID,
+  isAwbRemoteHostId,
+  parseAwbWorkdir,
+  parseAwbWorkdirParts,
+} from '../../shared/awbProfile.js';
+import { createLogger } from '../logger.js';
+import { AwbHttpClient } from './httpClient.js';
+import {
+  captureAwbProfileContext,
+  isAwbProfileContextCurrent,
+  readAwbProfile,
+  type AwbProfileContext,
+} from './store.js';
+
+export {
+  AWB_REMOTE_HOST_ID,
+  isAwbRemoteHostId,
+  parseAwbWorkdir,
+  parseAwbWorkdirParts,
+};
+
+const log = createLogger('awb/fsBridge');
+
+/**
+ * Workdir scope for AWB fs operations. A worktree session's logical workdir is
+ * `awb://<ws>/.cindy-worktrees/<name>` — the Server fs_* RPCs take a path
+ * relative to the *workspace* root, so every relative path must be prefixed
+ * with the worktree sub-path. Callers keep seeing worktree-relative paths.
+ */
+export interface AwbWorkdirScope {
+  workspace: string;
+  /** Worktree sub-path under the workspace root ('' for a plain workspace). */
+  rel: string;
+}
+
+export function awbWorkdirScope(workdir: string | null | undefined): AwbWorkdirScope {
+  return parseAwbWorkdirParts(workdir);
+}
+
+/** Prefix a caller-relative path for the Server RPC (workspace-root relative). */
+export function awbRpcPath(scope: AwbWorkdirScope, relPath: string): string {
+  const p = (relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  return scope.rel ? `${scope.rel}/${p}`.replace(/\/+$/, '') : p;
+}
+
+/** Strip the worktree prefix from a Server-returned path (for caller display). */
+export function awbDisplayPath(scope: AwbWorkdirScope, serverPath: string): string {
+  const p = (serverPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!scope.rel) return p;
+  if (p === scope.rel) return '';
+  const prefix = `${scope.rel}/`;
+  return p.startsWith(prefix) ? p.slice(prefix.length) : p;
+}
+
+export interface AwbDirEntry {
+  name: string;
+  relPath: string;
+  type: 'file' | 'directory';
+  size: number;
+  mtimeMs: number;
+}
+
+export interface AwbFileReadResult {
+  relPath: string;
+  content: string;
+  size: number;
+  mtimeMs: number;
+  truncated: boolean;
+}
+
+export function getAwbClientOrThrow(): AwbHttpClient {
+  const p = readAwbProfile();
+  if (!p) {
+    throw Object.assign(new Error('AWB profile not configured'), { code: 'AWB_NOT_CONFIGURED' });
+  }
+  return new AwbHttpClient(p.serverUrl, p.accessToken);
+}
+
+export interface BoundAwbFsContext extends AwbProfileContext {
+  client: AwbHttpClient;
+}
+
+export function captureBoundAwbFsContext(): BoundAwbFsContext {
+  const context = captureAwbProfileContext();
+  return {
+    ...context,
+    client: new AwbHttpClient(context.profile.serverUrl, context.profile.accessToken),
+  };
+}
+
+export function assertBoundAwbFsContextCurrent(context: Pick<AwbProfileContext, 'generation'>): void {
+  if (!isAwbProfileContextCurrent(context)) {
+    throw Object.assign(new Error('AWB profile changed during operation'), {
+      code: 'AWB_PROFILE_CHANGED',
+    });
+  }
+}
+
+function joinRel(parent: string, name: string): string {
+  const p = parent.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return p ? `${p}/${name}` : name;
+}
+
+export async function awbListDirWithContext(
+  context: BoundAwbFsContext,
+  workdir: string,
+  relPath = '',
+): Promise<AwbDirEntry[]> {
+  assertBoundAwbFsContextCurrent(context);
+  const scope = awbWorkdirScope(workdir);
+  const path = awbRpcPath(scope, relPath);
+  const res = await context.client.rpc<{
+    path?: string;
+    entries?: Array<{ name: string; type: string; size: number; mtime: number }>;
+  } | null>('fs_list', { workspace: scope.workspace, path });
+  // Defensive: empty_result is thrown by rpc(); still guard in case callers mock rpc.
+  const entries = Array.isArray(res?.entries) ? res!.entries! : [];
+  return entries
+    .filter((e) => e && e.name)
+    .map<AwbDirEntry>((e) => ({
+      name: e.name,
+      relPath: joinRel(relPath, e.name),
+      type: e.type === 'dir' || e.type === 'directory' ? 'directory' : 'file',
+      size: Number(e.size) || 0,
+      mtimeMs: (Number(e.mtime) || 0) * (Number(e.mtime) > 1e12 ? 1 : 1000),
+    }))
+    .sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+}
+
+export async function awbListDir(
+  workdir: string,
+  relPath = '',
+): Promise<AwbDirEntry[]> {
+  return awbListDirWithContext(captureBoundAwbFsContext(), workdir, relPath);
+}
+
+export async function awbReadFileWithContext(
+  context: BoundAwbFsContext,
+  workdir: string,
+  relPath: string,
+): Promise<AwbFileReadResult> {
+  assertBoundAwbFsContextCurrent(context);
+  const scope = awbWorkdirScope(workdir);
+  const path = awbRpcPath(scope, relPath);
+  const res = await context.client.rpc<{ path: string; content: string; size: number }>(
+    'fs_read',
+    { workspace: scope.workspace, path },
+  );
+  return {
+    relPath: awbDisplayPath(scope, res.path ?? path),
+    content: res.content ?? '',
+    size: Number(res.size) || (res.content ? res.content.length : 0),
+    mtimeMs: Date.now(),
+    truncated: false,
+  };
+}
+
+export async function awbReadFile(
+  workdir: string,
+  relPath: string,
+): Promise<AwbFileReadResult> {
+  return awbReadFileWithContext(captureBoundAwbFsContext(), workdir, relPath);
+}
+
+export async function awbWriteFile(
+  workdir: string,
+  relPath: string,
+  content: string,
+): Promise<void> {
+  const scope = awbWorkdirScope(workdir);
+  const client = getAwbClientOrThrow();
+  const path = awbRpcPath(scope, relPath);
+  await client.rpc('fs_write', { workspace: scope.workspace, path, content });
+}
+
+export async function awbDownloadFileWithContext(
+  context: BoundAwbFsContext,
+  workdir: string,
+  relPath: string,
+  onChunk: (chunk: Uint8Array) => Promise<void>,
+): Promise<void> {
+  assertBoundAwbFsContextCurrent(context);
+  const scope = awbWorkdirScope(workdir);
+  const path = awbRpcPath(scope, relPath);
+  const response = await context.client.fsDownload(scope.workspace, path);
+  assertBoundAwbFsContextCurrent(context);
+  const reader = response.body!.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      assertBoundAwbFsContextCurrent(context);
+      if (value?.byteLength) await onChunk(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function awbDownloadFile(
+  workdir: string,
+  relPath: string,
+  onChunk: (chunk: Uint8Array) => Promise<void>,
+): Promise<void> {
+  return awbDownloadFileWithContext(captureBoundAwbFsContext(), workdir, relPath, onChunk);
+}
+
+export function isAwbNotFoundError(error: unknown): boolean {
+  const candidate = error as { code?: unknown; status?: unknown } | null;
+  const code = typeof candidate?.code === 'string' ? candidate.code.toUpperCase() : '';
+  return candidate?.status === 404 || code === 'NOT_FOUND' || code === 'FS_NOT_FOUND';
+}
+
+/** Soft cap kept in sync with server multipart limit. */
+export const AWB_UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
+
+/**
+ * Server 上传上限的运行时值(Web 管理端可在平台设置里改 upload.max_bytes,
+ * 通过 agent_capabilities.upload_max_bytes 下发)。带进程内缓存, profile
+ * 切换/重连后刷新。取不到时回退本地默认(AWB_UPLOAD_MAX_BYTES)。
+ */
+let awbUploadMaxBytesCache: number | null = null;
+let awbUploadMaxBytesCacheKey: string | null = null;
+
+export function resetAwbUploadMaxBytesCache(): void {
+  awbUploadMaxBytesCache = null;
+  awbUploadMaxBytesCacheKey = null;
+}
+
+export async function getAwbUploadMaxBytes(): Promise<number> {
+  let profile;
+  try {
+    profile = readAwbProfile();
+  } catch {
+    // 非 Electron 环境(纯 Node 打包路径 / 单测): 无 AWB 配置, 回退本地默认。
+    return AWB_UPLOAD_MAX_BYTES;
+  }
+  if (!profile) return AWB_UPLOAD_MAX_BYTES;
+  const key = `${profile.serverUrl.trim()}\0${profile.operator.trim()}`;
+  if (awbUploadMaxBytesCache != null && awbUploadMaxBytesCacheKey === key) {
+    return awbUploadMaxBytesCache;
+  }
+  try {
+    const client = new AwbHttpClient(profile.serverUrl, profile.accessToken);
+    const caps = await client.rpc<{ upload_max_bytes?: unknown }>('agent_capabilities', {
+      agent: 'claude-code',
+    });
+    const raw = caps?.upload_max_bytes;
+    const n = typeof raw === 'number' ? raw : Number(raw);
+    if (Number.isFinite(n) && n > 0) {
+      awbUploadMaxBytesCache = Math.floor(n);
+      awbUploadMaxBytesCacheKey = key;
+      return awbUploadMaxBytesCache;
+    }
+  } catch (err) {
+    log.warn('[awb] agent_capabilities upload_max_bytes lookup failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  return AWB_UPLOAD_MAX_BYTES;
+}
+
+/**
+ * Upload local file bytes into AWB workspace (multipart /fs/upload).
+ */
+export async function awbUploadBytes(
+  workdir: string,
+  relPath: string,
+  data: Uint8Array,
+  filename?: string,
+): Promise<{ relPath: string; size: number }> {
+  const scope = awbWorkdirScope(workdir);
+  await awbEnsureWorkspaceNamed(scope.workspace);
+  const client = getAwbClientOrThrow();
+  const path = awbRpcPath(scope, relPath);
+  if (!path) {
+    throw Object.assign(new Error('upload path required'), { code: 'INVALID_PATH' });
+  }
+  const uploadMax = await getAwbUploadMaxBytes();
+  if (data.byteLength > uploadMax) {
+    throw Object.assign(
+      new Error(`file too large (max ${uploadMax} bytes)`),
+      { code: 'FS_TOO_LARGE' },
+    );
+  }
+  const name = filename || path.split('/').pop() || 'upload.bin';
+  const res = await client.fsUpload(scope.workspace, path, data, name);
+  return { relPath: awbDisplayPath(scope, res.path ?? path), size: Number(res.size) || data.byteLength };
+}
+
+export type AwbExtractArchiveResult = {
+  archive: string;
+  dest_prefix?: string;
+  extracted: number;
+  entries: Array<{ path: string; kind: string; size?: number }>;
+  deleted_archive?: boolean;
+};
+
+/**
+ * Extract a workspace-relative .zip (uploaded via /fs/upload) into the workspace.
+ * Prefer deleteArchive=true for temporary folder-upload packs.
+ */
+export async function awbExtractArchive(
+  workdir: string,
+  archiveRelPath: string,
+  opts?: { destPrefix?: string; deleteArchive?: boolean },
+): Promise<AwbExtractArchiveResult> {
+  const scope = awbWorkdirScope(workdir);
+  const client = getAwbClientOrThrow();
+  const path = awbRpcPath(scope, archiveRelPath);
+  if (!path) {
+    throw Object.assign(new Error('archive path required'), { code: 'INVALID_PATH' });
+  }
+  const destPrefix = awbRpcPath(scope, opts?.destPrefix || '').replace(/\/+$/, '');
+  return client.rpc<AwbExtractArchiveResult>('fs_extract_archive', {
+    workspace: scope.workspace,
+    path,
+    dest_prefix: destPrefix,
+    delete_archive: opts?.deleteArchive !== false,
+  });
+}
+
+export async function awbCreateFile(
+  workdir: string,
+  relPath: string,
+): Promise<{ relPath: string; type: 'file'; size: number; mtimeMs: number }> {
+  const path = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  await awbWriteFile(workdir, path, '');
+  return { relPath: path, type: 'file', size: 0, mtimeMs: Date.now() };
+}
+
+export async function awbCreateFolder(
+  workdir: string,
+  relPath: string,
+): Promise<{ relPath: string; type: 'directory'; size: number; mtimeMs: number }> {
+  const scope = awbWorkdirScope(workdir);
+  const client = getAwbClientOrThrow();
+  const path = awbRpcPath(scope, relPath);
+  await client.rpc('fs_mkdir', { workspace: scope.workspace, path });
+  return { relPath: awbDisplayPath(scope, path), type: 'directory', size: 0, mtimeMs: Date.now() };
+}
+
+export async function awbRenameEntry(
+  workdir: string,
+  fromRel: string,
+  toRel: string,
+): Promise<{ relPath: string; type: 'file' | 'directory'; size: number; mtimeMs: number }> {
+  const scope = awbWorkdirScope(workdir);
+  const client = getAwbClientOrThrow();
+  const fromPath = awbRpcPath(scope, fromRel);
+  const toPath = awbRpcPath(scope, toRel);
+  const result = await client.rpc<{
+    path: string;
+    type: string;
+    size: number;
+    mtime: number;
+  }>('fs_rename', { workspace: scope.workspace, from_path: fromPath, to_path: toPath });
+  const mtime = Number(result.mtime) || 0;
+  return {
+    relPath: awbDisplayPath(scope, result.path || toPath),
+    type: result.type === 'dir' || result.type === 'directory' ? 'directory' : 'file',
+    size: Number(result.size) || 0,
+    mtimeMs: mtime * (mtime > 1e12 ? 1 : 1000),
+  };
+}
+
+export async function awbDeleteEntry(workdir: string, relPath: string): Promise<void> {
+  const scope = awbWorkdirScope(workdir);
+  const client = getAwbClientOrThrow();
+  const path = awbRpcPath(scope, relPath);
+  await client.rpc('fs_delete', { workspace: scope.workspace, path });
+}
+
+export async function awbStatWithContext(
+  context: BoundAwbFsContext,
+  workdir: string,
+  relPath: string,
+): Promise<{ relPath: string; type: 'file' | 'directory'; size: number; mtimeMs: number }> {
+  assertBoundAwbFsContextCurrent(context);
+  const path = (relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!path) {
+    return { relPath: '', type: 'directory', size: 0, mtimeMs: Date.now() };
+  }
+  // list parent and find entry
+  const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  const name = path.includes('/') ? path.slice(path.lastIndexOf('/') + 1) : path;
+  const entries = await awbListDirWithContext(context, workdir, parent);
+  const hit = entries.find((e) => e.name === name);
+  if (!hit) {
+    // try read as file
+    try {
+      const f = await awbReadFileWithContext(context, workdir, path);
+      return { relPath: path, type: 'file', size: f.size, mtimeMs: f.mtimeMs };
+    } catch (error) {
+      if (!isAwbNotFoundError(error)) throw error;
+      throw Object.assign(new Error(`path not found: ${path}`), { code: 'NOT_FOUND' });
+    }
+  }
+  return {
+    relPath: path,
+    type: hit.type,
+    size: hit.size,
+    mtimeMs: hit.mtimeMs,
+  };
+}
+
+export async function awbStat(
+  workdir: string,
+  relPath: string,
+): Promise<{ relPath: string; type: 'file' | 'directory'; size: number; mtimeMs: number }> {
+  return awbStatWithContext(captureBoundAwbFsContext(), workdir, relPath);
+}
+
+/**
+ * Server `workspace_create` is not idempotent: existing names return
+ * HTTP 400 + `workspace already exists` (`workspace_error`).
+ * `@` scan / file-browser both call ensure before list; list↔create races
+ * (or a flaky workspace_list) used to kill the whole scan with "扫描失败".
+ */
+export function isAwbWorkspaceAlreadyExistsError(error: unknown): boolean {
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  const code = typeof candidate?.code === 'string' ? candidate.code : '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof candidate?.message === 'string'
+        ? candidate.message
+        : String(error ?? '');
+  if (/workspace already exists/i.test(message)) return true;
+  return code === 'workspace_error' && /already exists/i.test(message);
+}
+
+/** Testable ensure: inject rpc client. */
+export async function awbEnsureWorkspaceNamedWithClient(
+  client: Pick<AwbHttpClient, 'rpc'>,
+  name: string,
+): Promise<void> {
+  const workspace = name.trim();
+  if (!workspace) return;
+
+  let known = false;
+  try {
+    const listed = await client.rpc<{ workspaces?: Array<{ name?: string }> }>('workspace_list');
+    known =
+      Array.isArray(listed.workspaces) &&
+      listed.workspaces.some((w) => String(w?.name ?? '') === workspace);
+  } catch {
+    // list failed — still try create; already-exists is success below.
+  }
+  if (known) return;
+
+  try {
+    await client.rpc('workspace_create', { name: workspace });
+  } catch (error) {
+    if (isAwbWorkspaceAlreadyExistsError(error)) return;
+    throw error;
+  }
+}
+
+export async function awbEnsureWorkspaceNamed(name: string): Promise<void> {
+  return awbEnsureWorkspaceNamedWithClient(getAwbClientOrThrow(), name);
+}
+
+/** Match local palette-scanner / file finder ignore set for AWB BFS. */
+const AWB_SCAN_IGNORE_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.venv',
+  'venv',
+  'target',
+  'build',
+  'dist',
+  'out',
+  '.next',
+  '.turbo',
+  '.vite',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.tox',
+  '.cache',
+  'coverage',
+]);
+
+const AWB_SCAN_MAX_ITEMS = 2_000;
+const AWB_SCAN_MAX_DEPTH = 12;
+/** Parallel fs_list per BFS wave — sequential ~120ms/dir makes empty-@ feel multi-second. */
+const AWB_SCAN_LIST_CONCURRENCY = 8;
+/** Short TTL so reopen `@` / RSB doesn't re-walk the same tree every keystroke burst. */
+const AWB_SCAN_CACHE_TTL_MS = 30_000;
+
+type AwbScanCacheEntry = {
+  expiresAt: number;
+  value: AwbWorkspaceScanResult;
+};
+
+const awbScanResultCache = new Map<string, AwbScanCacheEntry>();
+
+function clampAwbScanCap(cap: number | undefined): number {
+  return Math.max(0, Math.min(cap ?? AWB_SCAN_MAX_ITEMS, AWB_SCAN_MAX_ITEMS));
+}
+
+function awbScanCacheKey(workdir: string, cap: number, query: string | undefined): string {
+  // Include the full logical workdir (workspace + worktree rel) so distinct
+  // worktrees under the same workspace never share a scan cache.
+  return `${workdir.trim()}\0${cap}\0${(query ?? '').trim().toLowerCase()}`;
+}
+
+/** Test/ops: drop in-memory `@` scan cache (profile switch, tests). */
+export function clearAwbScanResultCache(): void {
+  awbScanResultCache.clear();
+}
+
+async function mapPool<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      for (;;) {
+        const index = next;
+        next += 1;
+        if (index >= items.length) return;
+        results[index] = await mapper(items[index]!, index);
+      }
+    }),
+  );
+  return results;
+}
+
+function normalizeAwbScanQuery(query: string | undefined): string {
+  return query?.trim().toLowerCase() ?? '';
+}
+
+function awbFuzzyInOrder(hay: string, needle: string): boolean {
+  if (!needle) return true;
+  let i = 0;
+  for (const ch of hay) {
+    if (ch === needle[i]) i += 1;
+    if (i === needle.length) return true;
+  }
+  return false;
+}
+
+function matchesAwbScanQuery(name: string, relPath: string, query: string): boolean {
+  if (!query) return true;
+  const nameLower = name.toLowerCase();
+  const relLower = relPath.toLowerCase();
+  return (
+    nameLower.includes(query) ||
+    relLower.includes(query) ||
+    awbFuzzyInOrder(nameLower, query) ||
+    awbFuzzyInOrder(relLower, query)
+  );
+}
+
+/**
+ * Split a user `@` query into directory scope + trailing name filter.
+ *   ""           → { scopeDir: '', nameQuery: '' }
+ *   "src"        → { scopeDir: '', nameQuery: 'src' }
+ *   "src/"       → { scopeDir: 'src', nameQuery: '' }  // list children of src
+ *   "src/ut"     → { scopeDir: 'src', nameQuery: 'ut' }
+ *   "a/b/c.ts"   → { scopeDir: 'a/b', nameQuery: 'c.ts' }
+ */
+export function parseAwbScanQueryScope(query: string | undefined): {
+  scopeDir: string;
+  nameQuery: string;
+} {
+  const q = (query ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!q) return { scopeDir: '', nameQuery: '' };
+  const lastSlash = q.lastIndexOf('/');
+  if (lastSlash < 0) return { scopeDir: '', nameQuery: q };
+  const scopeDir = q.slice(0, lastSlash).replace(/\/+$/g, '');
+  const nameQuery = q.slice(lastSlash + 1);
+  return { scopeDir, nameQuery };
+}
+
+export interface AwbScanResourceItem {
+  type: 'file' | 'dir';
+  name: string;
+  relPath: string;
+}
+
+export interface AwbWorkspaceScanResult {
+  items: AwbScanResourceItem[];
+  truncated: boolean;
+}
+
+export interface AwbWorkspaceScanDeps {
+  listDir: (workdir: string, relPath?: string) => Promise<AwbDirEntry[]>;
+  ensureWorkspaceNamed?: (name: string) => Promise<void>;
+}
+
+/**
+ * Pure BFS over a listDir provider. Exported for unit tests without HTTP.
+ */
+export async function awbScanWorkspaceResourcesWithDeps(
+  workdir: string,
+  cap: number | undefined,
+  opts: { query?: string } | undefined,
+  deps: AwbWorkspaceScanDeps,
+): Promise<AwbWorkspaceScanResult> {
+  const max = clampAwbScanCap(cap);
+  if (max === 0) return { items: [], truncated: true };
+
+  if (deps.ensureWorkspaceNamed) {
+    try {
+      await deps.ensureWorkspaceNamed(parseAwbWorkdir(workdir));
+    } catch {
+      // Ensure is best-effort before BFS. Existing workspaces should already
+      // be listable; do not fail the whole `@` scan on ensure races/errors.
+    }
+  }
+
+  // Path-aware query: `@src/` lists children of src; `@src/util` filters under src.
+  const { scopeDir, nameQuery: rawNameQuery } = parseAwbScanQueryScope(opts?.query);
+  const nameQuery = normalizeAwbScanQuery(rawNameQuery);
+  // When scoped with empty nameQuery (`src/`), include every non-ignored child
+  // of that directory (and still BFS deeper for nested matches).
+  const listAllInScopeRoot = !!scopeDir && !nameQuery;
+  // Full-string query (no slash) still matches against full relPath for nested hits.
+  const fullQuery = scopeDir
+    ? nameQuery
+    : normalizeAwbScanQuery(opts?.query);
+
+  const items: AwbScanResourceItem[] = [];
+  const startRel = scopeDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  let frontier: Array<{ relPath: string; depth: number }> = [
+    { relPath: startRel, depth: 0 },
+  ];
+  let truncated = false;
+
+  // Wave-parallel BFS: list every directory in the current frontier concurrently
+  // (capped). Serial await-per-dir was ~N * RTT and made empty-`@` multi-second
+  // even on small workspaces.
+  while (frontier.length > 0 && items.length < max) {
+    const wave = frontier;
+    frontier = [];
+    const listed = await mapPool(wave, AWB_SCAN_LIST_CONCURRENCY, async (node) => {
+      try {
+        const entries = await deps.listDir(workdir, node.relPath);
+        return { node, entries, error: null as unknown };
+      } catch (error) {
+        return { node, entries: null as AwbDirEntry[] | null, error };
+      }
+    });
+
+    for (const row of listed) {
+      if (items.length >= max) {
+        truncated = true;
+        break;
+      }
+      if (row.error) {
+        if (isAwbNotFoundError(row.error)) continue;
+        throw row.error;
+      }
+      const entries = row.entries ?? [];
+      const { relPath: cur, depth } = row.node;
+
+      for (const ent of entries) {
+        if (items.length >= max) {
+          truncated = true;
+          break;
+        }
+        // Keep .claude (agents) like local scanner; hide other dot dirs/files.
+        if (ent.name.startsWith('.') && ent.name !== '.claude') continue;
+
+        const rel = (ent.relPath || joinRel(cur, ent.name)).replace(/\\/g, '/');
+        if (ent.type === 'directory') {
+          if (AWB_SCAN_IGNORE_DIRS.has(ent.name)) continue;
+          const isScopeRootChild = listAllInScopeRoot && depth === 0;
+          if (isScopeRootChild || matchesAwbScanQuery(ent.name, rel, fullQuery)) {
+            items.push({ type: 'dir', name: ent.name, relPath: rel });
+          }
+          // Always descend (subject to depth/cap) so nested files remain findable.
+          if (depth < AWB_SCAN_MAX_DEPTH) {
+            frontier.push({ relPath: rel, depth: depth + 1 });
+          } else {
+            truncated = true;
+          }
+        } else {
+          const isScopeRootChild = listAllInScopeRoot && depth === 0;
+          if (isScopeRootChild || matchesAwbScanQuery(ent.name, rel, fullQuery)) {
+            items.push({ type: 'file', name: ent.name, relPath: rel });
+          }
+        }
+      }
+    }
+  }
+
+  if (items.length >= max && frontier.length > 0) truncated = true;
+  return { items, truncated };
+}
+
+function filterAwbScanItems(
+  all: readonly AwbScanResourceItem[],
+  query: string | undefined,
+  cap: number,
+): AwbWorkspaceScanResult {
+  const { scopeDir, nameQuery: rawNameQuery } = parseAwbScanQueryScope(query);
+  const nameQuery = normalizeAwbScanQuery(rawNameQuery);
+  const listAllInScopeRoot = !!scopeDir && !nameQuery;
+  const fullQuery = scopeDir ? nameQuery : normalizeAwbScanQuery(query);
+  const items: AwbScanResourceItem[] = [];
+  for (const item of all) {
+    if (scopeDir) {
+      const prefix = scopeDir.endsWith('/') ? scopeDir : `${scopeDir}/`;
+      if (item.relPath !== scopeDir && !item.relPath.startsWith(prefix)) continue;
+    }
+    if (listAllInScopeRoot || matchesAwbScanQuery(item.name, item.relPath, fullQuery)) {
+      items.push(item);
+    }
+    if (items.length >= cap) break;
+  }
+  return { items, truncated: items.length >= cap };
+}
+
+/**
+ * Prefer Server `fs_tree` (one walk) when available; fall back to concurrent
+ * `fs_list` BFS for older Server builds.
+ *
+ * Always requests the unscoped tree when possible so one RTT fills the full
+ * cache; query filtering stays on the client.
+ */
+async function awbScanWorkspaceResourcesViaTree(
+  workdir: string,
+  cap: number,
+): Promise<AwbWorkspaceScanResult | null> {
+  try {
+    const scope = awbWorkdirScope(workdir);
+    await awbEnsureWorkspaceNamed(scope.workspace);
+    const client = getAwbClientOrThrow();
+    const res = await client.rpc<{
+      items?: Array<{ type?: string; name?: string; relPath?: string }>;
+      truncated?: boolean;
+    }>('fs_tree', {
+      workspace: scope.workspace,
+      path: scope.rel,
+      cap,
+      max_depth: AWB_SCAN_MAX_DEPTH,
+    });
+    const raw = Array.isArray(res.items) ? res.items : [];
+    const items: AwbScanResourceItem[] = [];
+    for (const row of raw) {
+      const name = String(row?.name ?? '').trim();
+      const relPath = awbDisplayPath(scope, String(row?.relPath ?? '').replace(/\\/g, '/'));
+      const type = row?.type === 'dir' || row?.type === 'directory' ? 'dir' : 'file';
+      if (!name || !relPath) continue;
+      items.push({ type, name, relPath });
+      if (items.length >= cap) break;
+    }
+    return {
+      items,
+      truncated: !!res.truncated || items.length >= cap,
+    };
+  } catch (error) {
+    // Older Server: method missing → fall back to fs_list BFS.
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    if (
+      code === 'method_not_found' ||
+      code === 'unknown_method' ||
+      /unknown method|method not found/i.test(message)
+    ) {
+      return null;
+    }
+    // not_found on workspace is real; rethrow so caller surfaces error.
+    throw error;
+  }
+}
+
+/**
+ * BFS walk AWB workspace for ChatInput `@` / `+` palette.
+ * Prefers Server `fs_tree` (one RTT); falls back to concurrent `fs_list` BFS.
+ */
+export async function awbScanWorkspaceResources(
+  workdir: string,
+  cap?: number,
+  opts?: { query?: string },
+): Promise<AwbWorkspaceScanResult> {
+  const max = clampAwbScanCap(cap);
+  // Empty cap: empty-`@` path — skip network entirely (UI does not list files).
+  if (max === 0) {
+    return { items: [], truncated: false };
+  }
+  const now = Date.now();
+  const fullKey = awbScanCacheKey(workdir, max, undefined);
+  const fullCached = awbScanResultCache.get(fullKey);
+  if (fullCached && fullCached.expiresAt > now) {
+    if (!opts?.query?.trim()) {
+      return {
+        items: fullCached.value.items.slice(),
+        truncated: fullCached.value.truncated,
+      };
+    }
+    const filtered = filterAwbScanItems(fullCached.value.items, opts.query, max);
+    return {
+      items: filtered.items,
+      truncated: fullCached.value.truncated || filtered.truncated,
+    };
+  }
+
+  const viaTree = await awbScanWorkspaceResourcesViaTree(workdir, max);
+  const fullTree =
+    viaTree ??
+    (await awbScanWorkspaceResourcesWithDeps(workdir, max, undefined, {
+      listDir: awbListDir,
+      ensureWorkspaceNamed: awbEnsureWorkspaceNamed,
+    }));
+  awbScanResultCache.set(fullKey, {
+    expiresAt: now + AWB_SCAN_CACHE_TTL_MS,
+    value: { items: fullTree.items.slice(), truncated: fullTree.truncated },
+  });
+  if (!opts?.query?.trim()) {
+    return {
+      items: fullTree.items.slice(),
+      truncated: fullTree.truncated,
+    };
+  }
+  const filtered = filterAwbScanItems(fullTree.items, opts.query, max);
+  return {
+    items: filtered.items,
+    truncated: fullTree.truncated || filtered.truncated,
+  };
+}
+
+/** Background warm of `@` scan cache (session open / workingDir bind). */
+export async function awbPrefetchWorkspaceScan(
+  workdir: string,
+  cap = AWB_SCAN_MAX_ITEMS,
+): Promise<void> {
+  const wd = workdir?.trim();
+  if (!wd || !wd.startsWith('awb://')) return;
+  try {
+    await awbScanWorkspaceResources(wd, cap);
+  } catch {
+    // Prefetch is best-effort; ignore profile/network blips.
+  }
+}
+
+/**
+ * Flattened file list for RSB / Cmd+P style finder over AWB workspace.
+ * Uses the same BFS as @-scan; returns POSIX rel paths of files only.
+ */
+export async function awbListAllFiles(
+  workdir: string,
+  cap?: number,
+): Promise<{ files: string[]; truncated: boolean; elapsedMs: number }> {
+  const started = Date.now();
+  const scanned = await awbScanWorkspaceResources(workdir, cap);
+  const files = scanned.items
+    .filter((item) => item.type === 'file')
+    .map((item) => item.relPath);
+  return {
+    files,
+    truncated: scanned.truncated,
+    elapsedMs: Date.now() - started,
+  };
+}
+
+export interface AwbRemoteSkill {
+  name: string;
+  description?: string;
+  /** 'user' for command md; 'skill' for SKILL.md folders — matches maker palette. */
+  source: 'user' | 'skill' | string;
+  /**
+   * Server uses `user` for operator personal HOME skills (default install target)
+   * and `project` for workspace skills. Desktop palette maps `user` → `global`.
+   */
+  scope: 'user' | 'project' | 'global' | string;
+  path?: string;
+  kind?: 'skill' | 'command' | string;
+}
+
+/**
+ * List Claude skills/commands from Server for AWB `/` palette.
+ *
+ * Default surface is **operator personal** (`$HOME/.claude/{skills,commands}`
+ * under personal_root). When `workdir` is `awb://…`, also include that
+ * workspace's project skills (project wins on name collision).
+ * Remote-only — never reads the controller's local `~/.claude`.
+ */
+export async function awbListSkills(workdir: string): Promise<AwbRemoteSkill[]> {
+  const workspace = parseAwbWorkdir(workdir);
+  await awbEnsureWorkspaceNamed(workspace);
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{
+    skills?: Array<Record<string, unknown>>;
+    commands?: Array<Record<string, unknown>>;
+    default_scope?: string;
+  }>('skill_list', {
+    workspace,
+    // Personal first; project optional overlay for this session workspace.
+    scopes: ['user', 'project'],
+  });
+  const raw = Array.isArray(res.skills) ? res.skills : [];
+  return raw
+    .map((item) => {
+      const name = String(item?.name ?? '').trim();
+      if (!name) return null;
+      const description =
+        typeof item.description === 'string' && item.description.trim()
+          ? item.description.trim()
+          : undefined;
+      const source = String(item.source ?? item.kind ?? 'skill');
+      // Server: user|project. Normalize aliases for palette consumers.
+      const scopeRaw = String(item.scope ?? 'user').toLowerCase();
+      const scope =
+        scopeRaw === 'project' || scopeRaw === 'workspace'
+          ? 'project'
+          : scopeRaw === 'global'
+            ? 'global'
+            : 'user';
+      const path = typeof item.path === 'string' ? item.path : undefined;
+      const kind = typeof item.kind === 'string' ? item.kind : undefined;
+      return {
+        name,
+        ...(description ? { description } : {}),
+        source,
+        scope,
+        ...(path ? { path } : {}),
+        ...(kind ? { kind } : {}),
+      } satisfies AwbRemoteSkill;
+    })
+    .filter((x): x is AwbRemoteSkill => !!x);
+}
+
+/**
+ * Install a skill into the operator's **personal** HOME by default (remote).
+ * scope=project requires an AWB workdir and writes under that workspace.
+ */
+export async function awbInstallSkill(opts: {
+  skillMd: string;
+  name?: string;
+  scope?: 'user' | 'project';
+  workdir?: string;
+  overwrite?: boolean;
+}): Promise<{ name: string; scope: string; path?: string; installed: boolean }> {
+  const client = getAwbClientOrThrow();
+  const scope = opts.scope ?? 'user';
+  const params: Record<string, unknown> = {
+    skill_md: opts.skillMd,
+    scope,
+    overwrite: Boolean(opts.overwrite),
+  };
+  if (opts.name?.trim()) params.name = opts.name.trim();
+  if (scope === 'project') {
+    if (!opts.workdir?.trim()) {
+      throw new Error('awbInstallSkill: workdir required for project scope');
+    }
+    const workspace = parseAwbWorkdir(opts.workdir);
+    await awbEnsureWorkspaceNamed(workspace);
+    params.workspace = workspace;
+  }
+  const res = await client.rpc<{
+    name?: string;
+    scope?: string;
+    path?: string;
+    installed?: boolean;
+  }>('skill_install', params);
+  return {
+    name: String(res.name ?? opts.name ?? '').trim(),
+    scope: String(res.scope ?? scope),
+    ...(typeof res.path === 'string' ? { path: res.path } : {}),
+    installed: Boolean(res.installed),
+  };
+}
+
+function toArchiveBase64(zipBytes: Uint8Array | Buffer): string {
+  return Buffer.from(zipBytes).toString('base64');
+}
+
+export async function awbInstallSkillPackage(opts: {
+  zipBytes: Uint8Array | Buffer;
+  name?: string;
+  overwrite?: boolean;
+}): Promise<{ name: string; path?: string; installed: boolean }> {
+  const client = getAwbClientOrThrow();
+  const params: Record<string, unknown> = {
+    archive_base64: toArchiveBase64(opts.zipBytes),
+    overwrite: Boolean(opts.overwrite),
+  };
+  if (opts.name?.trim()) params.name = opts.name.trim();
+  const res = await client.rpc<{
+    name?: string;
+    path?: string;
+    installed?: boolean;
+  }>('skill_install_package', params);
+  return {
+    name: String(res.name ?? opts.name ?? '').trim(),
+    ...(typeof res.path === 'string' ? { path: res.path } : {}),
+    installed: Boolean(res.installed),
+  };
+}
+
+export async function awbUninstallSkill(name: string): Promise<{ name: string; uninstalled: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ name?: string; uninstalled?: boolean }>('skill_uninstall', {
+    name,
+  });
+  return {
+    name: String(res.name ?? name).trim(),
+    uninstalled: Boolean(res.uninstalled),
+  };
+}
+
+export interface AwbRemotePlugin {
+  name: string;
+  description?: string;
+  path?: string;
+  manifest?: string;
+  manifestSummary?: { tools?: string[]; hooks?: string[] };
+  enabled?: boolean;
+  install?: string;
+  pluginId?: string;
+  marketplace?: string;
+  version?: string;
+}
+
+export interface AwbRemotePluginCommand {
+  name: string;
+  description?: string;
+  path?: string;
+  kind?: string;
+  plugin?: string;
+  runtimeCommandName?: string;
+}
+
+export interface AwbPluginListResult {
+  plugins: AwbRemotePlugin[];
+  commands: AwbRemotePluginCommand[];
+}
+
+function mapRemotePlugin(item: Record<string, unknown>): AwbRemotePlugin | null {
+  const name = String(item?.name ?? '').trim();
+  if (!name) return null;
+  const description =
+    typeof item.description === 'string' && item.description.trim()
+      ? item.description.trim()
+      : undefined;
+  const manifestSummary = mapRemoteManifestSummary(item.manifest_summary);
+  return {
+    name,
+    ...(description ? { description } : {}),
+    ...(typeof item.path === 'string' ? { path: item.path } : {}),
+    ...(typeof item.manifest === 'string' ? { manifest: item.manifest } : {}),
+    ...(manifestSummary ? { manifestSummary } : {}),
+    ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+    ...(typeof item.install === 'string' ? { install: item.install } : {}),
+    ...(typeof item.plugin_id === 'string' ? { pluginId: item.plugin_id } : {}),
+    ...(typeof item.marketplace === 'string' ? { marketplace: item.marketplace } : {}),
+    ...(typeof item.version === 'string' ? { version: item.version } : {}),
+  };
+}
+
+function mapRemoteManifestSummary(
+  raw: unknown,
+): AwbRemotePlugin['manifestSummary'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const pick = (key: string): string[] | undefined => {
+    const value = obj[key];
+    if (!Array.isArray(value)) return undefined;
+    const items = value
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .map((x) => x.trim());
+    return items.length > 0 ? items : undefined;
+  };
+  const tools = pick('tools');
+  const hooks = pick('hooks');
+  if (!tools && !hooks) return undefined;
+  return { ...(tools ? { tools } : {}), ...(hooks ? { hooks } : {}) };
+}
+
+function mapRemotePluginCommand(item: Record<string, unknown>): AwbRemotePluginCommand | null {
+  const name = String(item?.name ?? '').trim();
+  if (!name) return null;
+  const description =
+    typeof item.description === 'string' && item.description.trim()
+      ? item.description.trim()
+      : undefined;
+  const runtime =
+    typeof item.runtime_command_name === 'string' && item.runtime_command_name.trim()
+      ? item.runtime_command_name.trim()
+      : name;
+  return {
+    name,
+    ...(description ? { description } : {}),
+    ...(typeof item.path === 'string' ? { path: item.path } : {}),
+    ...(typeof item.kind === 'string' ? { kind: item.kind } : {}),
+    ...(typeof item.plugin === 'string' ? { plugin: item.plugin } : {}),
+    runtimeCommandName: runtime,
+  };
+}
+
+export async function awbListPlugins(): Promise<AwbPluginListResult> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{
+    plugins?: Array<Record<string, unknown>>;
+    commands?: Array<Record<string, unknown>>;
+  }>('plugin_list', {});
+  const plugins = (Array.isArray(res.plugins) ? res.plugins : [])
+    .map((item) => mapRemotePlugin(item))
+    .filter((x): x is AwbRemotePlugin => !!x);
+  const commands = (Array.isArray(res.commands) ? res.commands : [])
+    .map((item) => mapRemotePluginCommand(item))
+    .filter((x): x is AwbRemotePluginCommand => !!x);
+  return { plugins, commands };
+}
+
+export async function awbInstallPluginPackage(opts: {
+  zipBytes: Uint8Array | Buffer;
+  name?: string;
+  overwrite?: boolean;
+}): Promise<{ name: string; path?: string; installed: boolean }> {
+  const client = getAwbClientOrThrow();
+  const params: Record<string, unknown> = {
+    archive_base64: toArchiveBase64(opts.zipBytes),
+    overwrite: Boolean(opts.overwrite),
+  };
+  if (opts.name?.trim()) params.name = opts.name.trim();
+  const res = await client.rpc<{
+    name?: string;
+    path?: string;
+    installed?: boolean;
+  }>('plugin_install_package', params);
+  return {
+    name: String(res.name ?? opts.name ?? '').trim(),
+    ...(typeof res.path === 'string' ? { path: res.path } : {}),
+    installed: Boolean(res.installed),
+  };
+}
+
+export async function awbUninstallPlugin(name: string): Promise<{ name: string; uninstalled: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ name?: string; uninstalled?: boolean }>('plugin_uninstall', {
+    name,
+  });
+  return {
+    name: String(res.name ?? name).trim(),
+    uninstalled: Boolean(res.uninstalled),
+  };
+}
+
+export async function awbSetPluginEnabled(
+  name: string,
+  enabled: boolean,
+): Promise<{ name: string; enabled: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ name?: string; enabled?: boolean }>('plugin_set_enabled', {
+    name,
+    enabled: Boolean(enabled),
+  });
+  return {
+    name: String(res.name ?? name).trim(),
+    enabled: Boolean(res.enabled),
+  };
+}
+
+export function isAwbRemoteSkillPath(p: string | undefined | null): boolean {
+  const n = (p ?? '').replace(/\\/g, '/');
+  if (!n.startsWith('/')) return false;
+  return (
+    n.includes('/.claude/skills/') ||
+    n.includes('/.claude/commands/') ||
+    n.includes('/.agents/skills/')
+  );
+}
+
+export async function awbReadSkillFile(
+  remotePath: string,
+  opts?: { stripFrontmatter?: boolean },
+): Promise<{ content: string; path: string }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ content?: string; path?: string }>('skill_read', {
+    path: remotePath,
+    strip_frontmatter: Boolean(opts?.stripFrontmatter),
+  });
+  return {
+    content: typeof res.content === 'string' ? res.content : '',
+    path: typeof res.path === 'string' ? res.path : remotePath,
+  };
+}
+
+export async function awbListSkillFiles(
+  remotePath: string,
+): Promise<Array<{ name: string; kind: 'file' | 'dir' }>> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ entries?: Array<Record<string, unknown>> }>('skill_list_files', {
+    path: remotePath,
+  });
+  const raw = Array.isArray(res.entries) ? res.entries : [];
+  return raw
+    .map((item) => {
+      const name = String(item?.name ?? '').trim();
+      if (!name) return null;
+      const kind = item.kind === 'dir' ? 'dir' : 'file';
+      return { name, kind } as const;
+    })
+    .filter((x): x is { name: string; kind: 'file' | 'dir' } => !!x);
+}
+
+export async function awbWriteSkillFile(remotePath: string, content: string): Promise<void> {
+  const client = getAwbClientOrThrow();
+  await client.rpc('skill_write', { path: remotePath, content });
+}

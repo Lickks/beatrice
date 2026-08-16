@@ -1,0 +1,460 @@
+/**
+ * Stage controller-local attachment bytes into the AWB workspace before the
+ * remote Claude agent sees the user message.
+ *
+ * Why: normalizeUserMessage rewrites cindy-media:// / xdt-image:// / base64 into
+ * desktop absolute paths (Windows userData blob store). Folder @mentions also
+ * carry raw controller paths. The remote container cannot read those paths.
+ *
+ * Contract:
+ *   - Upload local-only image/file/mention blocks into workspace `uploads/`
+ *   - Directories are pack→upload→extract (same as file-browser AWB folder path)
+ *   - Rewrite block.path to a remote-absolute path when workspace_get works
+ *   - Leave already-remote / workspace-relative paths (optionally promote to abs)
+ *   - Fail the send if any local attachment cannot be staged (do not half-send)
+ */
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+
+import { createLogger } from '../logger.js';
+import * as cindyMediaBlobStore from '../cindy-media/blobStore.js';
+import * as imageCacheStore from '../imageCacheStore.js';
+import {
+  awbUploadBytes,
+  awbExtractArchive,
+  awbCreateFolder,
+  getAwbUploadMaxBytes,
+  getAwbClientOrThrow,
+  parseAwbWorkdir,
+} from './fsBridge.js';
+import {
+  packLocalFolderToZip,
+  awbTempArchiveRelPath,
+  FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+} from './folderZip.js';
+
+const log = createLogger('awb/stage-attachments');
+
+export const AWB_STAGED_UPLOAD_DIR = 'uploads';
+
+/** Best-effort Server absolute workspace root (for @path mentions on remote Claude). */
+async function resolveAwbWorkspaceAbsRoot(workdir: string): Promise<string | null> {
+  const workspace = parseAwbWorkdir(workdir);
+  try {
+    const client = getAwbClientOrThrow();
+    const got =
+      (await client.rpc<{ path?: string }>('workspace_get', { name: workspace })) ??
+      (await client.rpc<{ path?: string }>('workspace_get', { id: workspace }));
+    const p = typeof got?.path === 'string' ? got.path.trim() : '';
+    return p || null;
+  } catch (err) {
+    log.debug('workspace_get for staged abs path failed; using relative path', {
+      workspace,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+function toRemoteAgentPath(relPath: string, workspaceAbsRoot: string | null): string {
+  const rel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!workspaceAbsRoot) return rel;
+  const root = workspaceAbsRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+  return `${root}/${rel}`;
+}
+
+type AttachmentBlock = {
+  type?: unknown;
+  path?: unknown;
+  base64?: unknown;
+  mimeType?: unknown;
+  originalName?: unknown;
+  originalPath?: unknown;
+  name?: unknown;
+  kind?: unknown;
+  [k: string]: unknown;
+};
+
+type UserMessageShape =
+  | string
+  | {
+      type?: unknown;
+      content?: unknown;
+    };
+
+const EXT_BY_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'application/pdf': '.pdf',
+  'text/plain': '.txt',
+};
+
+/** image / file / mention — all can carry a path the remote agent must open. */
+function isAttachmentBlock(block: unknown): block is AttachmentBlock {
+  if (!block || typeof block !== 'object') return false;
+  const type = (block as AttachmentBlock).type;
+  return type === 'image' || type === 'file' || type === 'mention';
+}
+
+/** Paths that already live inside the remote workspace (composer upload path). */
+export function isWorkspaceRelativeAttachmentPath(p: string): boolean {
+  const s = p.trim().replace(/\\/g, '/');
+  if (!s) return false;
+  if (s.startsWith('~/')) return false;
+  if (s.startsWith('/') || s.startsWith('//')) return false;
+  if (/^[a-zA-Z]:\//.test(s)) return false;
+  if (s.includes('://')) return false;
+  // Reject `..` traversal — these are not safe workspace-relative refs.
+  if (s.split('/').some((seg) => seg === '..')) return false;
+  return true;
+}
+
+/** Known remote absolute roots (AWB / typical Linux remote workspaces). */
+export function isRemoteAbsoluteAttachmentPath(p: string): boolean {
+  const s = p.trim().replace(/\\/g, '/');
+  if (!s.startsWith('/')) return false;
+  return (
+    s.startsWith('/data/operators/') ||
+    s.startsWith('/data/') ||
+    s.startsWith('/workspace/') ||
+    s.startsWith('/workspaces/') ||
+    s.startsWith('/home/') ||
+    s.startsWith('/root/') ||
+    s.startsWith('/opt/') ||
+    s.startsWith('/srv/') ||
+    s.startsWith('/var/lib/') ||
+    s.startsWith('/mnt/') ||
+    s.startsWith('/media/')
+  );
+}
+
+/** Controller-local media refs / absolute paths that the remote agent cannot open. */
+export function isControllerLocalAttachmentRef(ref: string): boolean {
+  const s = ref.trim();
+  if (!s) return false;
+  if (s.startsWith('cindy-media://')) return true;
+  if (s.startsWith('xdt-image://') || s.startsWith('xdt-file://') || s.startsWith('xdt-video://')) {
+    return true;
+  }
+  if (s.startsWith('clipboard://')) return true;
+  if (s.startsWith('file://')) return true;
+  const norm = s.replace(/\\/g, '/');
+  if (/^[a-zA-Z]:\//.test(norm)) return true;
+  if (norm.startsWith('//')) return true; // UNC
+  // Already on the remote host — do not re-stage / re-read on the controller.
+  if (isRemoteAbsoluteAttachmentPath(norm)) return false;
+  // Controller desktop temp / media store materializations.
+  if (
+    norm.startsWith('/Users/') ||
+    norm.startsWith('/var/folders/') ||
+    norm.startsWith('/private/var/folders/') ||
+    norm.startsWith('/tmp/cindy-') ||
+    norm.includes('/cindy-attachments/') ||
+    norm.includes('/cindy-media/') ||
+    norm.includes('/AppData/') ||
+    norm.includes('/BeatriceGlobal/') ||
+    norm.includes('/Cindy/')
+  ) {
+    return true;
+  }
+  // Other unix absolute paths on a mac/linux controller (temp materializations).
+  // Only treat as local when they look like controller temp/home — not remote roots
+  // (already excluded above).
+  if (norm.startsWith('/tmp/') || norm.startsWith('/private/tmp/')) return true;
+  return false;
+}
+
+function sanitizeBasename(name: string): string {
+  const base = name.replace(/\\/g, '/').split('/').pop() || 'attachment.bin';
+  const cleaned = base.replace(/[^\w.\-()+@ ]+/g, '_').replace(/\s+/g, ' ').trim();
+  return cleaned.slice(0, 120) || 'attachment.bin';
+}
+
+function extFromMime(mimeType: string | undefined): string {
+  if (!mimeType) return '';
+  return EXT_BY_MIME[mimeType] ?? '';
+}
+
+function pickRemoteName(block: AttachmentBlock, fallbackExt: string): string {
+  const original =
+    (typeof block.originalName === 'string' && block.originalName) ||
+    (typeof block.name === 'string' && block.name) ||
+    (typeof block.path === 'string' && !String(block.path).includes('://')
+      ? path.basename(String(block.path))
+      : '') ||
+    '';
+  let name = sanitizeBasename(original || `attachment${fallbackExt || '.bin'}`);
+  if (!path.extname(name) && fallbackExt) name = `${name}${fallbackExt}`;
+  return name;
+}
+
+function localFsPathFromRef(ref: string): string | null {
+  if (!ref) return null;
+  if (ref.startsWith('file://')) {
+    return decodeURIComponent(ref.replace(/^file:\/\//, '').replace(/^\/([A-Za-z]:)/, '$1'));
+  }
+  if (ref.includes('://')) return null;
+  const norm = ref.replace(/\\/g, '/');
+  if (/^[a-zA-Z]:\//.test(norm) || norm.startsWith('//')) return ref;
+  if (isControllerLocalAttachmentRef(ref) && !ref.includes('://')) return ref;
+  return null;
+}
+
+async function resolveLocalBytes(
+  block: AttachmentBlock,
+): Promise<{ bytes: Uint8Array; mimeType?: string; name: string } | null> {
+  const mimeType = typeof block.mimeType === 'string' ? block.mimeType : undefined;
+  const fallbackExt = extFromMime(mimeType);
+
+  // 1) Inline base64 (F6 / uncached paste) — prefer before path so we don't need a local file.
+  if (typeof block.base64 === 'string' && block.base64) {
+    const bytes = Buffer.from(block.base64, 'base64');
+    return { bytes, mimeType, name: pickRemoteName(block, fallbackExt || '.bin') };
+  }
+
+  const rawPath = typeof block.path === 'string' ? block.path : '';
+  if (!rawPath) return null;
+
+  // 2) Managed media URLs → resolveSafe absolute path.
+  if (rawPath.startsWith('cindy-media://')) {
+    const resolved = cindyMediaBlobStore.resolveSafe(rawPath);
+    const bytes = await fs.readFile(resolved.absPath);
+    return {
+      bytes,
+      mimeType: mimeType ?? resolved.mimeType,
+      name: pickRemoteName(block, path.extname(resolved.absPath) || fallbackExt),
+    };
+  }
+  if (rawPath.startsWith('xdt-image://')) {
+    const resolved = imageCacheStore.resolveSafe(rawPath);
+    const bytes = await fs.readFile(resolved.absPath);
+    return {
+      bytes,
+      mimeType: mimeType ?? resolved.mimeType,
+      name: pickRemoteName(block, path.extname(resolved.absPath) || fallbackExt),
+    };
+  }
+
+  // 3) Plain absolute / temp path (normalizeUserMessage materialization / mention chips).
+  const fsPath = localFsPathFromRef(rawPath);
+  if (fsPath) {
+    const bytes = await fs.readFile(fsPath);
+    return {
+      bytes,
+      mimeType,
+      name: pickRemoteName(block, path.extname(fsPath) || fallbackExt),
+    };
+  }
+
+  return null;
+}
+
+function stagedRelPath(name: string): string {
+  const unique = `${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
+  return `${AWB_STAGED_UPLOAD_DIR}/${unique}_${sanitizeBasename(name)}`;
+}
+
+async function stageLocalDirectory(
+  workdir: string,
+  localDir: string,
+  displayName: string,
+): Promise<string> {
+  const base = sanitizeBasename(displayName || path.basename(localDir) || 'folder');
+  const destRel = stagedRelPath(base);
+  const packed = await packLocalFolderToZip(localDir, {
+    skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+  });
+  if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
+    await awbCreateFolder(workdir, destRel);
+    return destRel;
+  }
+  const archiveRel = awbTempArchiveRelPath(base);
+  await awbUploadBytes(workdir, archiveRel, packed.buffer, path.basename(archiveRel));
+  await awbExtractArchive(workdir, archiveRel, {
+    destPrefix: destRel,
+    deleteArchive: true,
+  });
+  try {
+    await awbCreateFolder(workdir, destRel);
+  } catch {
+    // parent may already exist from extract
+  }
+  return destRel;
+}
+
+/**
+ * Upload controller-local attachment blocks into the AWB workspace and rewrite
+ * their path to a path the remote agent can Read.
+ */
+export async function stageAwbLocalAttachments(
+  workdir: string,
+  message: UserMessageShape,
+): Promise<UserMessageShape> {
+  if (typeof message === 'string') return message;
+  if (!message || typeof message !== 'object') return message;
+  if (!Array.isArray(message.content)) return message;
+
+  const content = message.content as unknown[];
+  let changed = false;
+  const out: unknown[] = [];
+  // Resolve once per message: absolute Server path makes @"…" mentions robust
+  // even if Claude cwd drifts from the workspace root.
+  let workspaceAbsRoot: string | null | undefined;
+  // Resolve once per message: Server 上传上限(Web 管理端可配置 upload.max_bytes)。
+  const uploadMax = await getAwbUploadMaxBytes();
+
+  const ensureWorkspaceAbsRoot = async (): Promise<string | null> => {
+    if (workspaceAbsRoot !== undefined) return workspaceAbsRoot;
+    workspaceAbsRoot = await resolveAwbWorkspaceAbsRoot(workdir);
+    return workspaceAbsRoot;
+  };
+
+  for (const raw of content) {
+    if (!isAttachmentBlock(raw)) {
+      out.push(raw);
+      continue;
+    }
+
+    const block = { ...raw } as AttachmentBlock;
+    const pathStr = typeof block.path === 'string' ? block.path : '';
+    const hasBase64 = typeof block.base64 === 'string' && !!block.base64;
+
+    // Already a remote absolute path — leave alone.
+    if (pathStr && isRemoteAbsoluteAttachmentPath(pathStr) && !hasBase64) {
+      out.push(block);
+      continue;
+    }
+
+    // Already a workspace-relative path from composer upload — promote to abs
+    // remote path when possible so Claude Read/@mention works reliably.
+    if (pathStr && isWorkspaceRelativeAttachmentPath(pathStr) && !hasBase64) {
+      const root = await ensureWorkspaceAbsRoot();
+      const remotePath = toRemoteAgentPath(pathStr, root);
+      if (remotePath !== pathStr) {
+        block.path = remotePath;
+        changed = true;
+      }
+      out.push(block);
+      continue;
+    }
+
+    // Nothing local to stage (e.g. empty / unsupported).
+    const needsStage =
+      hasBase64 ||
+      (pathStr && isControllerLocalAttachmentRef(pathStr)) ||
+      (pathStr.startsWith('clipboard://') && hasBase64);
+
+    if (!needsStage) {
+      out.push(block);
+      continue;
+    }
+
+    // Directory mention / folder drop: pack → upload → extract.
+    const localPath = localFsPathFromRef(pathStr);
+    if (localPath && !hasBase64) {
+      try {
+        const st = await fs.stat(localPath);
+        if (st.isDirectory()) {
+          const displayName =
+            (typeof block.originalName === 'string' && block.originalName) ||
+            (typeof block.name === 'string' && block.name) ||
+            path.basename(localPath);
+          const relPath = await stageLocalDirectory(workdir, localPath, displayName);
+          const root = await ensureWorkspaceAbsRoot();
+          const remotePath = toRemoteAgentPath(relPath, root);
+          log.info('staged local directory into AWB workspace', {
+            localPath: localPath.slice(0, 160),
+            relPath,
+            remotePath,
+          });
+          block.path = remotePath;
+          if (typeof block.originalPath === 'string') delete block.originalPath;
+          // Keep mention kind=dir if present; file/image blocks become path refs.
+          changed = true;
+          out.push(block);
+          continue;
+        }
+      } catch (err) {
+        // Not a directory / unreadable — fall through to file byte staging.
+        log.debug('local path stat for dir stage failed; trying file stage', {
+          path: pathStr.slice(0, 120),
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    let resolved: { bytes: Uint8Array; mimeType?: string; name: string } | null;
+    try {
+      resolved = await resolveLocalBytes(block);
+    } catch (err) {
+      log.warn('AWB attachment resolve failed', {
+        path: pathStr.slice(0, 120),
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw Object.assign(
+        new Error(
+          `无法读取本地附件以上传到远程工作区：${err instanceof Error ? err.message : String(err)}`,
+        ),
+        { code: 'AWB_ATTACHMENT_STAGE_FAILED' },
+      );
+    }
+
+    if (!resolved) {
+      // Clipboard placeholder with no bytes — drop like normalizeUserMessage.
+      if (pathStr.startsWith('clipboard://')) {
+        log.warn('dropping clipboard placeholder without bytes for AWB stage');
+        changed = true;
+        continue;
+      }
+      out.push(block);
+      continue;
+    }
+
+    if (resolved.bytes.byteLength > uploadMax) {
+      throw Object.assign(
+        new Error(`附件过大，无法上传到远程工作区（max ${uploadMax} bytes）`),
+        { code: 'AWB_ATTACHMENT_TOO_LARGE' },
+      );
+    }
+
+    const relPath = stagedRelPath(resolved.name);
+    try {
+      await awbUploadBytes(workdir, relPath, resolved.bytes, resolved.name);
+    } catch (err) {
+      log.warn('AWB attachment upload failed', {
+        relPath,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw Object.assign(
+        new Error(
+          `附件上传到远程工作区失败：${err instanceof Error ? err.message : String(err)}`,
+        ),
+        { code: 'AWB_ATTACHMENT_STAGE_FAILED' },
+      );
+    }
+
+    const root = await ensureWorkspaceAbsRoot();
+    const remotePath = toRemoteAgentPath(relPath, root);
+    log.info('staged local attachment into AWB workspace', {
+      relPath,
+      remotePath,
+      bytes: resolved.bytes.byteLength,
+      mimeType: resolved.mimeType,
+      type: block.type,
+    });
+
+    block.path = remotePath;
+    if (resolved.mimeType && !block.mimeType) block.mimeType = resolved.mimeType;
+    delete block.base64;
+    // Never forward controller absolute originalPath to the remote agent.
+    if (typeof block.originalPath === 'string') delete block.originalPath;
+    changed = true;
+    out.push(block);
+  }
+
+  if (!changed) return message;
+  return { ...message, content: out };
+}

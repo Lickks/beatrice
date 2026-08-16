@@ -1,0 +1,92 @@
+import os from 'node:os';
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  app: { getPath: () => os.tmpdir() },
+}));
+vi.mock('../../awb/fsBridge.js', () => ({
+  awbStat: vi.fn(),
+  awbDownloadFile: vi.fn(),
+}));
+vi.mock('../remote-deps.js', () => ({ getRemoteFileBrowser: vi.fn() }));
+vi.mock('../../logger', () => ({
+  createLogger: () => ({ warn: vi.fn() }),
+}));
+
+const open = vi.hoisted(() => vi.fn());
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, promises: { ...actual.promises, open } };
+});
+
+import { serveAwbRemoteMedia, type AwbMediaDeps } from '../awb-media';
+
+function makeDeps(overrides: Partial<AwbMediaDeps> = {}): AwbMediaDeps {
+  return {
+    stat: vi.fn().mockResolvedValue({ relPath: 'media/a.png', type: 'file', size: 4, mtimeMs: 123 }),
+    downloadFile: vi.fn(async (_workdir, _relPath, onChunk) => {
+      await onChunk(new Uint8Array([1, 2, 3, 4]));
+    }),
+    fetchToCache: vi.fn(async (_id, executor) => {
+      await executor('/cache/a.png', () => undefined);
+      return '/cache/a.png';
+    }) as unknown as AwbMediaDeps['fetchToCache'],
+    cacheEndpointId: vi.fn(() => 'awb:profile-a'),
+    isContextCurrent: vi.fn(() => true),
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  open.mockResolvedValue({
+    write: vi.fn().mockResolvedValue(undefined),
+    close: vi.fn().mockResolvedValue(undefined),
+  });
+});
+
+describe('serveAwbRemoteMedia', () => {
+  const origin = { workdir: 'awb://default' };
+  const url = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fworkspaces%2Fdefault%2Fmedia%2Fa.png';
+
+  it('uses AWB HTTP fs adapter and the existing remote-file cache identity', async () => {
+    const deps = makeDeps();
+    const response = await serveAwbRemoteMedia(origin, url, null, deps);
+
+    expect(deps.stat).toHaveBeenCalledWith('awb://default', 'media/a.png');
+    expect(deps.fetchToCache).toHaveBeenCalledWith(
+      {
+        transport: 'ssh',
+        endpointId: 'awb:profile-a',
+        workdir: 'awb://default',
+        relPath: 'media/a.png',
+        size: 4,
+        mtimeMs: 123,
+      },
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(deps.downloadFile).toHaveBeenCalledWith('awb://default', 'media/a.png', expect.any(Function));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('accept-ranges')).toBe('bytes');
+  });
+
+  it('preserves cached-file range behavior', async () => {
+    const deps = makeDeps({
+      fetchToCache: vi.fn().mockResolvedValue('/cache/a.png') as AwbMediaDeps['fetchToCache'],
+    });
+    const response = await serveAwbRemoteMedia(origin, url, 'bytes=1-2', deps);
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-range')).toBe('bytes 1-2/4');
+    expect(response.headers.get('content-length')).toBe('2');
+  });
+
+  it('rejects paths outside the AWB workspace before HTTP access', async () => {
+    const deps = makeDeps();
+    const outside = 'xdt-file://local/?path=%2Fdata%2Foperators%2Falice%2Fworkspaces%2Fother%2Fa.png';
+    const response = await serveAwbRemoteMedia(origin, outside, null, deps);
+    expect(response.status).toBe(403);
+    expect(deps.stat).not.toHaveBeenCalled();
+  });
+});

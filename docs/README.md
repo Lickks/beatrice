@@ -2,7 +2,7 @@
 
 AWB 文档入口。实现以仓库代码为准；本目录只收术语、协议、runbook 与 ADR。
 
-**命名**：用户侧桌面客户端 = **Beatrice**；开源底座 / monorepo = **Cindy**（`beatrice/`）。
+**命名**：产品与仓库 = **Beatrice**；桌面代码在 `client/`；开源底座仍叫 **Cindy**。
 
 ## 先读
 

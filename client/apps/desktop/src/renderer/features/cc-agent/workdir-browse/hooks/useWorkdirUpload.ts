@@ -1,0 +1,185 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
+import { createLogger } from '@/lib/logger';
+import { toast } from '@/lib/toast';
+
+import type { UseFileTreeReturn } from './useFileTree';
+
+const log = createLogger('cc-agent.workdir-browse.upload');
+
+export interface WorkdirUploadProgress {
+  uploadId: string;
+  phase: 'preparing' | 'packing' | 'uploading' | 'extracting';
+  totalFiles: number;
+  totalBytes: number;
+  completedFiles: number;
+  completedBytes: number;
+  currentPath: string | null;
+  errors: Array<{ localPath: string; message: string }>;
+}
+
+interface UseWorkdirUploadOptions {
+  workdir: string;
+  remoteHostId?: string | null;
+  deviceId?: string | null;
+  tree: Pick<UseFileTreeReturn, 'refresh' | 'expandToPath'>;
+  onSelectFile?: (relPath: string) => void | Promise<void>;
+}
+
+function createUploadId(): string {
+  return globalThis.crypto?.randomUUID?.() ??
+    `upload_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Shared local-picker → workdir upload flow used by both file-browser surfaces. */
+export function useWorkdirUpload({
+  workdir,
+  remoteHostId = null,
+  deviceId = null,
+  tree,
+  onSelectFile,
+}: UseWorkdirUploadOptions) {
+  const { t } = useTranslation();
+  const [progress, setProgress] = useState<WorkdirUploadProgress | null>(null);
+  const activeUploadIdRef = useRef<string | null>(null);
+  const isUploading = progress !== null;
+
+  useEffect(() => window.electronAPI.fileBrowser.onUploadProgress((event) => {
+    if (event.uploadId !== activeUploadIdRef.current || event.workdir !== workdir) return;
+    setProgress(event);
+  }), [workdir]);
+
+  const reportFailure = useCallback(
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      toast.error(
+        t('ccAgent.workdirBrowse.uploadFailed', {
+          defaultValue: 'Upload failed: {{message}}',
+          message,
+        }),
+      );
+    },
+    [t],
+  );
+
+  const finishUpload = useCallback(
+    async (res: Awaited<ReturnType<typeof window.electronAPI.fileBrowser.uploadLocal>>) => {
+      if (!res.ok) {
+        reportFailure(res.message);
+        // Still refresh — partial mkdir / failed extract may have left markers.
+        await tree.refresh().catch(() => undefined);
+        return;
+      }
+      const uploadedCount = res.uploaded?.length ?? 0;
+      const errorCount = res.errors?.length ?? 0;
+      const emptyFolderOnly =
+        uploadedCount > 0 &&
+        (res.uploaded ?? []).every((item) => !item.size || item.size === 0);
+      if (uploadedCount > 0) {
+        toast.success(
+          emptyFolderOnly
+            ? t('ccAgent.workdirBrowse.uploadEmptyFolderOk', {
+                defaultValue: 'Uploaded empty folder',
+                count: uploadedCount,
+              })
+            : t('ccAgent.workdirBrowse.uploadOk', {
+                defaultValue: 'Uploaded {{count}} file(s)',
+                count: uploadedCount,
+              }),
+        );
+      } else if (errorCount === 0) {
+        toast.warning(
+          t('ccAgent.workdirBrowse.uploadEmpty', {
+            defaultValue: 'Nothing was uploaded',
+          }),
+        );
+      }
+      if (errorCount > 0) {
+        const firstErr = res.errors?.[0];
+        toast.warning(
+          t('ccAgent.workdirBrowse.uploadPartial', {
+            defaultValue:
+              firstErr?.message
+                ? `${errorCount} note(s): ${firstErr.message}`
+                : '{{count}} file(s) failed',
+            count: errorCount,
+            message: firstErr?.message ?? '',
+          }),
+        );
+      }
+      await tree.refresh();
+      const first = res.uploaded?.[0]?.relPath;
+      if (!first) return;
+      await tree.expandToPath(first);
+      if (!first.includes('/') || first.split('/').length <= 2) {
+        await onSelectFile?.(first);
+      }
+    },
+    [onSelectFile, reportFailure, t, tree],
+  );
+
+  const runUpload = useCallback(async (parentRel: string, localPaths: string[]) => {
+    if (activeUploadIdRef.current || localPaths.length === 0) return;
+    const uploadId = createUploadId();
+    activeUploadIdRef.current = uploadId;
+    setProgress({
+      uploadId,
+      phase: 'preparing',
+      totalFiles: 0,
+      totalBytes: 0,
+      completedFiles: 0,
+      completedBytes: 0,
+      currentPath: null,
+      errors: [],
+    });
+    try {
+      await finishUpload(await fileBrowserApiFor(deviceId).uploadLocal({
+        uploadId,
+        workdir,
+        remoteHostId,
+        destDir: parentRel,
+        localPaths,
+      }));
+    } catch (error) {
+      log.warn('upload failed', { error: String(error) });
+      reportFailure(error);
+    } finally {
+      if (activeUploadIdRef.current === uploadId) activeUploadIdRef.current = null;
+      setProgress((current) => current?.uploadId === uploadId ? null : current);
+    }
+  }, [deviceId, finishUpload, remoteHostId, reportFailure, workdir]);
+
+  const uploadFiles = useCallback(async (parentRel: string) => {
+    if (activeUploadIdRef.current) return;
+    const picked = await window.electronAPI.dialog.showOpenFile({ multiSelections: true });
+    if (!picked?.success || activeUploadIdRef.current) return;
+    const localPaths = Array.isArray(picked.paths) && picked.paths.length > 0
+      ? picked.paths
+      : picked.path ? [picked.path] : [];
+    await runUpload(parentRel, localPaths);
+  }, [runUpload]);
+
+  const uploadFolder = useCallback(async (parentRel: string) => {
+    if (activeUploadIdRef.current) return;
+    const picked = await window.electronAPI.dialog.showOpenDirectory({});
+    if (!picked?.success || !picked.path || activeUploadIdRef.current) return;
+    await runUpload(parentRel, [picked.path]);
+  }, [runUpload]);
+
+  /**
+   * 直接按本机绝对路径上传(拖拽落点用,不走文件选择 dialog)。
+   * 文件 / 文件夹都接受,单个或多个皆可;文件夹递归、AWB 走 zip 管线。
+   */
+  const uploadPaths = useCallback(
+    async (parentRel: string, localPaths: string[]) => {
+      const paths = Array.isArray(localPaths) ? localPaths.filter(Boolean) : [];
+      if (activeUploadIdRef.current || paths.length === 0) return;
+      await runUpload(parentRel, paths);
+    },
+    [runUpload],
+  );
+
+  return { uploadFiles, uploadFolder, uploadPaths, progress, isUploading };
+}

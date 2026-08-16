@@ -1,6 +1,6 @@
 /* ============================================================================
  * AWB Admin — 视觉体系移植自 Cindy 客户端 design system
- * (beatrice/apps/desktop/src/renderer/themes/colors.ts + styles/globals.css)
+ * (client/apps/desktop/src/renderer/themes/colors.ts + styles/globals.css)
  *
  * 核心原则（与客户端一致）：
  *  - 中性暖灰分层，不引入蓝色等「着色」主色；唯一色相 = 语义状态

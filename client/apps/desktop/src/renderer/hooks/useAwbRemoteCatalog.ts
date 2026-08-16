@@ -1,0 +1,160 @@
+/**
+ * useAwbRemoteCatalog — fetch Workbench Server model_list / agent_capabilities
+ * when the active session is bound to remoteHostId === 'awb'.
+ *
+ * Mirrors useDeviceProviders' cache+inflight pattern but talks AWB RPC, not device-link.
+ */
+
+import { useEffect, useState } from 'react';
+
+import {
+  fallbackAwbRemoteCatalog,
+  parseAwbRemoteCatalog,
+  type AwbRemoteCatalog,
+} from '../../shared/awbRemoteCatalog';
+import { isAwbRemoteHostId } from '../../shared/awbProfile';
+import { createLogger } from '@/lib/logger';
+
+const log = createLogger('useAwbRemoteCatalog');
+
+let cache: AwbRemoteCatalog | null = null;
+let inflight: Promise<AwbRemoteCatalog> | null = null;
+let gen = 0;
+const listeners = new Set<(event: AwbCatalogEvent) => void>();
+
+export type AwbCatalogEvent =
+  | { status: 'loading' }
+  | { status: 'ready'; catalog: AwbRemoteCatalog }
+  | { status: 'error'; error: string; catalog: AwbRemoteCatalog };
+
+function notify(event: AwbCatalogEvent): void {
+  for (const l of listeners) l(event);
+}
+
+async function fetchCatalog(): Promise<AwbRemoteCatalog> {
+  if (cache) return cache;
+  if (inflight) return inflight;
+  const startGen = gen;
+  const api = window.electronAPI?.awb;
+  if (!api?.rpc) {
+    const fb = fallbackAwbRemoteCatalog();
+    cache = fb;
+    return fb;
+  }
+  const p = (async () => {
+    try {
+      // Prefer agent_capabilities (camelCase models + permissionModes).
+      let result: unknown;
+      try {
+        const caps = await api.rpc('agent_capabilities', { agent: 'claude-code' });
+        result = (caps as { result?: unknown })?.result ?? caps;
+      } catch {
+        const list = await api.rpc('model_list', {});
+        result = (list as { result?: unknown })?.result ?? list;
+      }
+      const catalog = parseAwbRemoteCatalog(result);
+      if (startGen === gen) {
+        cache = catalog;
+        inflight = null;
+        notify({ status: 'ready', catalog });
+      }
+      return catalog;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      log.warn('AWB catalog fetch failed, using fallback', { err: msg });
+      const catalog = fallbackAwbRemoteCatalog();
+      if (startGen === gen) {
+        cache = catalog;
+        inflight = null;
+        notify({ status: 'error', error: msg, catalog });
+      }
+      return catalog;
+    }
+  })();
+  inflight = p;
+  notify({ status: 'loading' });
+  return p;
+}
+
+export function evictAwbRemoteCatalog(): void {
+  gen += 1;
+  cache = null;
+  inflight = null;
+}
+
+export function prefetchAwbRemoteCatalog(): void {
+  void fetchCatalog().catch(() => {
+    /* notified */
+  });
+}
+
+export interface UseAwbRemoteCatalogResult {
+  /** True when remoteHostId is AWB and catalog should drive selectors. */
+  active: boolean;
+  providers: AwbRemoteCatalog['providers'];
+  capabilities: AwbRemoteCatalog['capabilities'] | null;
+  defaultModel: string | null;
+  loading: boolean;
+  error: string | null;
+  source: string | null;
+}
+
+export function useAwbRemoteCatalog(
+  remoteHostId: string | null | undefined,
+): UseAwbRemoteCatalogResult {
+  const active = isAwbRemoteHostId(remoteHostId);
+  const [catalog, setCatalog] = useState<AwbRemoteCatalog | null>(() =>
+    active ? cache : null,
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!active) {
+      setCatalog(null);
+      setLoading(false);
+      setError(null);
+      return undefined;
+    }
+    const onEvent = (event: AwbCatalogEvent): void => {
+      if (event.status === 'loading') {
+        setLoading(true);
+        return;
+      }
+      if (event.status === 'error') {
+        setCatalog(event.catalog);
+        setLoading(false);
+        setError(event.error);
+        return;
+      }
+      setCatalog(event.catalog);
+      setLoading(false);
+      setError(null);
+    };
+    listeners.add(onEvent);
+    if (cache) {
+      setCatalog(cache);
+      setLoading(false);
+      setError(null);
+    } else {
+      setLoading(true);
+      void fetchCatalog().then((c) => {
+        setCatalog(c);
+        setLoading(false);
+      });
+    }
+    return () => {
+      listeners.delete(onEvent);
+    };
+  }, [active]);
+
+  return {
+    active,
+    providers: catalog?.providers ?? [],
+    capabilities: catalog?.capabilities ?? null,
+    defaultModel: catalog?.defaultModel ?? null,
+    loading,
+    error,
+    source: catalog?.source ?? null,
+  };
+}

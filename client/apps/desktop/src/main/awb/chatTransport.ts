@@ -1,0 +1,303 @@
+/**
+ * AWB session binding helpers (desktop sessionId ↔ Server session row).
+ *
+ * Product chat turns use original-path maker-core → remoteCcQueryFactory →
+ * cc-mgr. This module only binds desktop sessionId ↔ Server session row.
+ */
+
+import {
+  AWB_REMOTE_HOST_ID,
+  isAwbRemoteHostId,
+  parseAwbWorkdir,
+} from '../../shared/awbProfile.js';
+import { createLogger } from '../logger.js';
+import { AwbHttpClient, AwbHttpError } from './httpClient.js';
+import { awbEnsureWorkspaceNamed } from './fsBridge.js';
+import { readAwbProfile } from './store.js';
+
+const log = createLogger('awb/chat-transport');
+
+/**
+ * Durable desktop → AWB Server session binding.
+ * Stored in local sessions.sdkSessionId as `awb:<serverSessionId>`.
+ */
+const AWB_SDK_SESSION_PREFIX = 'awb:';
+
+/** desktop sessionId → server session id (process cache; DB is source of truth) */
+const sessionMap = new Map<string, string>();
+
+function encodeAwbSdkSessionId(awbSessionId: string): string {
+  return `${AWB_SDK_SESSION_PREFIX}${awbSessionId}`;
+}
+
+export function decodeAwbSdkSessionId(sdkSessionId: string | null | undefined): string | null {
+  if (typeof sdkSessionId !== 'string') return null;
+  const s = sdkSessionId.trim();
+  if (!s.startsWith(AWB_SDK_SESSION_PREFIX)) return null;
+  const id = s.slice(AWB_SDK_SESSION_PREFIX.length).trim();
+  return id || null;
+}
+
+async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
+  sdkSessionId: string | null;
+  awbSessionId: string | null;
+  workingDir: string | null;
+}> {
+  try {
+    const { getDbClient } = await import('../localDb/client/current.js');
+    const { sessions } = await import('../localDb/schema.js');
+    const { eq } = await import('drizzle-orm');
+    const rows = await getDbClient()
+      .drizzle.select({
+        sdkSessionId: sessions.sdkSessionId,
+        workingDir: sessions.workingDir,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, desktopSessionId))
+      .limit(1);
+    const row = rows[0];
+    const sdkSessionId =
+      typeof row?.sdkSessionId === 'string' && row.sdkSessionId.trim()
+        ? row.sdkSessionId.trim()
+        : null;
+    return {
+      sdkSessionId,
+      awbSessionId: decodeAwbSdkSessionId(sdkSessionId),
+      workingDir: typeof row?.workingDir === 'string' ? row.workingDir : null,
+    };
+  } catch (err) {
+    log.warn('read desktop AWB binding failed', {
+      desktopSessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return { sdkSessionId: null, awbSessionId: null, workingDir: null };
+  }
+}
+
+async function persistDesktopAwbBinding(
+  desktopSessionId: string,
+  awbSessionId: string,
+): Promise<void> {
+  const encoded = encodeAwbSdkSessionId(awbSessionId);
+  try {
+    const { getDbClient } = await import('../localDb/client/current.js');
+    const { sessions } = await import('../localDb/schema.js');
+    const { eq } = await import('drizzle-orm');
+    const { broadcastSessionPatched } = await import('../localDb/ipc/sessions.js');
+    await getDbClient()
+      .drizzle.update(sessions)
+      .set({ sdkSessionId: encoded, updatedAt: Date.now() })
+      .where(eq(sessions.id, desktopSessionId));
+    broadcastSessionPatched(desktopSessionId, { sdkSessionId: encoded });
+  } catch (err) {
+    log.warn('persist desktop AWB binding failed', {
+      desktopSessionId,
+      awbSessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+function client(): AwbHttpClient {
+  const p = readAwbProfile();
+  if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
+  return new AwbHttpClient(p.serverUrl, p.accessToken);
+}
+
+export function awbLogicalWorkspaceKey(
+  profile: { serverUrl: string; operator: string },
+  workdir: string | null | undefined,
+): string {
+  const server = profile.serverUrl.trim().replace(/\/+$/, '').toLocaleLowerCase('en-US');
+  const operator = profile.operator.trim().toLocaleLowerCase('en-US');
+  return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
+}
+
+/**
+ * Build a text prompt that appends workspace-relative attachment paths as `@path`.
+ * Kept for unit tests and any future Server-side text-only entrypoints.
+ */
+export function buildAwbTurnMessageText(message: unknown): string {
+  const extractUserText = (msg: unknown): string => {
+    if (typeof msg === 'string') return msg;
+    if (!msg || typeof msg !== 'object') return String(msg ?? '');
+    const m = msg as Record<string, unknown>;
+    if (typeof m.content === 'string') return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .map((block) => {
+          if (typeof block === 'string') return block;
+          if (
+            block &&
+            typeof block === 'object' &&
+            typeof (block as { text?: string }).text === 'string'
+          ) {
+            return (block as { text: string }).text;
+          }
+          return '';
+        })
+        .filter(Boolean)
+        .join('\n');
+    }
+    if (typeof m.text === 'string') return m.text;
+    try {
+      return JSON.stringify(msg);
+    } catch {
+      return String(msg);
+    }
+  };
+
+  const base = extractUserText(message).trim();
+  if (!message || typeof message !== 'object') return base;
+  const m = message as Record<string, unknown>;
+  const refs: string[] = [];
+  const seen = new Set<string>();
+
+  const pushPath = (raw: unknown) => {
+    if (typeof raw !== 'string') return;
+    const p = raw.trim().replace(/\\/g, '/');
+    if (!p) return;
+    if (/^[a-zA-Z]:\//.test(p) || p.startsWith('/') || p.includes('://')) return;
+    if (seen.has(p)) return;
+    seen.add(p);
+    refs.push(p);
+  };
+
+  if (Array.isArray(m.content)) {
+    for (const block of m.content) {
+      if (!block || typeof block !== 'object') continue;
+      const b = block as { type?: string; path?: string };
+      if (b.type === 'file' || b.type === 'image' || b.type === 'mention') {
+        pushPath(b.path);
+      }
+    }
+  }
+  if (Array.isArray(m.files)) {
+    for (const f of m.files) {
+      if (f && typeof f === 'object') {
+        pushPath((f as { path?: string }).path);
+      }
+    }
+  }
+
+  if (refs.length === 0) return base;
+  const attachmentBlock = [
+    'Attached workspace files (paths relative to the session workspace root):',
+    ...refs.map((p) => `- @${p}`),
+    'Use the Read tool (or equivalent) on these paths when needed.',
+  ].join('\n');
+  return base ? `${base}\n\n${attachmentBlock}` : attachmentBlock;
+}
+
+/**
+ * Resolve (or create) the durable AWB Server session for a desktop session.
+ *
+ * Continuity contract:
+ * 1. process map
+ * 2. local DB sdkSessionId (`awb:<id>`) + Server session_get
+ * 3. only then session_create (and persist the binding)
+ */
+export async function ensureAwbServerSession(
+  desktopSessionId: string,
+  workdir: string | null | undefined,
+): Promise<string> {
+  const workspace = parseAwbWorkdir(workdir || 'default');
+  await awbEnsureWorkspaceNamed(workspace);
+  const c = client();
+
+  const remember = async (awbSessionId: string, source: string): Promise<string> => {
+    sessionMap.set(desktopSessionId, awbSessionId);
+    await persistDesktopAwbBinding(desktopSessionId, awbSessionId);
+    log.info('mapped desktop session → AWB', {
+      desktopSessionId,
+      awbSessionId,
+      workspace,
+      source,
+    });
+    return awbSessionId;
+  };
+
+  const tryReuse = async (
+    awbSessionId: string,
+    source: string,
+  ): Promise<string | null> => {
+    try {
+      const sess = await c.rpc<{
+        id: string;
+        workspace_name?: string;
+      }>('session_get', { session_id: awbSessionId });
+      const name = String(sess.workspace_name || '').trim();
+      if (name && name !== workspace) {
+        log.warn('AWB session workspace mismatch; creating new binding', {
+          desktopSessionId,
+          awbSessionId,
+          expectedWorkspace: workspace,
+          actualWorkspace: name,
+          source,
+        });
+        return null;
+      }
+      return remember(sess.id || awbSessionId, source);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      log.warn('AWB session_get failed; will create if needed', {
+        desktopSessionId,
+        awbSessionId,
+        source,
+        code,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  };
+
+  const cached = sessionMap.get(desktopSessionId);
+  if (cached) {
+    const reused = await tryReuse(cached, 'memory');
+    if (reused) return reused;
+    sessionMap.delete(desktopSessionId);
+  }
+
+  const binding = await readDesktopAwbBinding(desktopSessionId);
+  if (binding.awbSessionId) {
+    const reused = await tryReuse(binding.awbSessionId, 'db');
+    if (reused) return reused;
+  }
+
+  const sess = await c.rpc<{ id: string }>('session_create', {
+    workspace,
+    title: desktopSessionId.slice(0, 48),
+  });
+  return remember(sess.id, binding.awbSessionId ? 'recreate-after-miss' : 'create');
+}
+
+/**
+ * Warm the desktop→AWB binding when a session is opened (not only on first send).
+ * Best-effort: failures must not block UI open.
+ */
+export async function attachAwbServerSession(
+  desktopSessionId: string,
+  workdir: string | null | undefined,
+): Promise<{ awbSessionId: string } | null> {
+  try {
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir);
+    return { awbSessionId };
+  } catch (err) {
+    log.warn('attachAwbServerSession failed', {
+      desktopSessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+/** Drop in-memory desktop→AWB maps (profile clear / session delete). */
+export async function clearAwbSessionMap(desktopSessionId?: string): Promise<void> {
+  if (desktopSessionId) {
+    sessionMap.delete(desktopSessionId);
+  } else {
+    sessionMap.clear();
+  }
+}
+
+export { AWB_REMOTE_HOST_ID, isAwbRemoteHostId };

@@ -11,7 +11,7 @@
 
 ## 决策
 
-1. **工程底座**：整仓 fork 开源 Cindy（`beatrice/` monorepo；包作用域仍多 `@cindy/*`）。  
+1. **工程底座**：fork 开源 Cindy 的桌面部分（本仓 `client/`；包作用域仍多 `@cindy/*`）。不包含 Android / iOS。  
 2. **产品品牌**：**Beatrice** — 用户可见名称、窗口标题、打包产物名以 Beatrice 为准。  
 3. **远程执行与多用户隔离不走** 上游默认 SSH remote 产品路径；见 ADR-0003。  
 4. 在 fork 上增加 **AWB Remote Provider**（Server URL + Access Token + fs/session/turn + cc-mgr）。  
@@ -23,7 +23,7 @@
 | 说 | 指 |
 |---|---|
 | Beatrice | 产品客户端（对用户、运维手册、验收） |
-| Cindy | 上游开源项目与本仓 `beatrice/` 来源；历史 ADR/计划文件名可保留 |
+| Cindy | 上游开源项目与本仓 `client/` 来源；历史 ADR/计划文件名可保留 |
 | `@cindy/*` | 工程包名，不要求改成 `@beatrice/*` 才算品牌完成 |
 
 ## 其它后果

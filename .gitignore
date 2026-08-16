@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .venv/
 node_modules/
-beatrice/node_modules/
+client/node_modules/
 admin-ui/node_modules/
 # built admin SPA (rebuild with: cd admin-ui && npm run build)
 server/awb_server/static/admin/assets/
@@ -12,3 +12,5 @@ data/
 .env
 .env.*
 !.env.example
+# 本产品不做 Android / iOS，移动端不入库
+client/apps/mobile/

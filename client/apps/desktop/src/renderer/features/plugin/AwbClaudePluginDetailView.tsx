@@ -1,0 +1,380 @@
+/**
+ * AWB 产品：Claude 原生插件的远程详情页。
+ *
+ * 数据来自 Server plugin_list 的 management catalog（plugins）与命令目录（commands），
+ * 全部已随列表返回，这里只做展示 + 启用/停用/卸载入口。
+ * 骨架复刻原版 Ghost/Market 详情页（PluginDetailTopBar + plugin-detail-frame）。
+ */
+import { Copy, Trash2, Wrench, Radio } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import { Switch } from '@/components/ui/switch';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+
+import { PluginDetailTopBar, usePluginDetailScrolled } from './PluginDetailTopBar';
+import './plugin-motion.css';
+
+export interface AwbDetailPlugin {
+  name: string;
+  description?: string;
+  path?: string;
+  manifest?: string;
+  manifestSummary?: { tools?: string[]; hooks?: string[] };
+  enabled?: boolean;
+  install?: string;
+  pluginId?: string;
+  marketplace?: string;
+  version?: string;
+}
+
+export interface AwbDetailPluginCommand {
+  name: string;
+  description?: string;
+  path?: string;
+  kind?: string;
+  plugin?: string;
+  runtimeCommandName?: string;
+}
+
+interface AwbClaudePluginDetailViewProps {
+  plugin: AwbDetailPlugin;
+  commands: AwbDetailPluginCommand[];
+  busy: boolean;
+  onBack: () => void;
+  onToggleEnabled: (name: string, enabled: boolean) => Promise<void>;
+  onUninstall: (name: string) => Promise<void>;
+}
+
+const DETAIL_SECTION_CLASS = 'mt-10';
+const DETAIL_SECTION_HEADING_CLASS =
+  'text-18 font-medium leading-[1.444] text-[var(--text-primary)]';
+const DETAIL_SECTION_CONTENT_CLASS = 'mt-5 max-w-[760px]';
+const DETAIL_SURFACE_CLASS =
+  'border border-[color-mix(in_srgb,var(--border-default)_72%,transparent)] bg-[color-mix(in_srgb,var(--surface-elevated)_82%,var(--surface))]';
+
+function DetailSectionHeader({ id, title }: { id: string; title: string }) {
+  return (
+    <div className="flex min-h-[26px] items-center justify-between gap-4">
+      <h2 id={id} className={DETAIL_SECTION_HEADING_CLASS}>
+        {title}
+      </h2>
+    </div>
+  );
+}
+
+function copyText(text: string, label: string) {
+  void navigator.clipboard.writeText(text).then(
+    () => toast.success(`已复制 ${label}`),
+    () => toast.error('复制失败'),
+  );
+}
+
+function installLabel(install: string | undefined): string {
+  if (install === 'ledger') return '台账安装';
+  if (install === 'directory') return '目录导入';
+  return install ?? '未知';
+}
+
+export function AwbClaudePluginDetailView({
+  plugin,
+  commands,
+  busy,
+  onBack,
+  onToggleEnabled,
+  onUninstall,
+}: AwbClaudePluginDetailViewProps) {
+  const { scrolled, onScroll } = usePluginDetailScrolled();
+  const enabled = plugin.enabled !== false;
+  const initial = plugin.name.trim().charAt(0).toUpperCase() || '?';
+  const sourceLabel = plugin.marketplace?.trim() || '远程个人';
+  const tools = plugin.manifestSummary?.tools ?? [];
+  const hooks = plugin.manifestSummary?.hooks ?? [];
+  const hasDeclaredSurface = tools.length > 0 || hooks.length > 0;
+
+  const facts: Array<{
+    key: string;
+    label: string;
+    value: string;
+    monospace?: boolean;
+    fullWidth?: boolean;
+    action?: ReactNode;
+  }> = [
+    ...(plugin.version
+      ? [
+          {
+            key: 'version',
+            label: '版本',
+            value: `v${plugin.version}`,
+          },
+        ]
+      : []),
+    {
+      key: 'install',
+      label: '安装方式',
+      value: installLabel(plugin.install),
+    },
+    {
+      key: 'source',
+      label: '来源',
+      value: sourceLabel,
+    },
+    ...(plugin.pluginId && plugin.pluginId !== plugin.name
+      ? [
+          {
+            key: 'identifier',
+            label: '插件 ID',
+            value: plugin.pluginId,
+            monospace: true,
+          },
+        ]
+      : []),
+    ...(plugin.path
+      ? [
+          {
+            key: 'location',
+            label: '安装路径',
+            value: plugin.path,
+            monospace: true,
+            fullWidth: true,
+            action: (
+              <button
+                type="button"
+                onClick={() => copyText(plugin.path ?? '', '安装路径')}
+                title="复制安装路径"
+                aria-label="复制安装路径"
+                className="grid size-7 shrink-0 place-items-center rounded-md text-[var(--text-tertiary)] transition-colors hover:bg-[var(--surface-hover-soft)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              >
+                <Copy size={14} aria-hidden="true" />
+              </button>
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <main
+      className="plugin-motion-root h-full min-h-0 w-full overflow-y-auto bg-[var(--surface)] [scrollbar-gutter:stable_both-edges]"
+      onScroll={onScroll}
+    >
+      <PluginDetailTopBar label="返回插件列表" onBack={onBack} scrolled={scrolled} />
+      <article className="plugin-detail-frame mx-auto w-full max-w-[824px] px-8 pb-16 pt-5 max-[760px]:px-6">
+        <header>
+          <div className="plugin-detail-hero grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3">
+            <div className="grid size-16 shrink-0 select-none place-items-center rounded-[16px] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-xl font-semibold text-[var(--text-secondary)]">
+              {initial}
+            </div>
+            <div className="min-w-0">
+              <h1 className="truncate text-28 font-medium leading-[1.214] text-[var(--text-primary)]">
+                {plugin.name}
+              </h1>
+              <div className="plugin-detail-metadata mt-2 flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden whitespace-nowrap text-13 leading-5 text-[var(--text-tertiary)]">
+                {plugin.version ? <span className="shrink-0">v{plugin.version}</span> : null}
+                {plugin.version ? <span aria-hidden="true">·</span> : null}
+                <span className="shrink-0">{sourceLabel}</span>
+                {plugin.install ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0">{installLabel(plugin.install)}</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="plugin-detail-actions flex shrink-0 flex-nowrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!busy) void onToggleEnabled(plugin.name, !enabled);
+                }}
+                disabled={busy}
+                aria-pressed={enabled}
+                aria-label={enabled ? `停用 ${plugin.name}` : `启用 ${plugin.name}`}
+                className={cn(
+                  'flex shrink-0 items-center gap-2 rounded-full py-1 pl-3 pr-1 transition-colors duration-150',
+                  'hover:bg-[var(--surface-hover-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                  'disabled:cursor-not-allowed disabled:opacity-60',
+                )}
+              >
+                <span
+                  className={cn(
+                    'text-12',
+                    enabled ? 'text-[var(--text-secondary)]' : 'text-[var(--text-tertiary)]',
+                  )}
+                >
+                  {enabled ? '已启用' : '已停用'}
+                </span>
+                <Switch
+                  checked={enabled}
+                  disabled={busy}
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  className="pointer-events-none"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!busy) void onUninstall(plugin.name);
+                }}
+                disabled={busy}
+                className={cn(
+                  'inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-default)] px-4 text-13 font-medium',
+                  'text-[var(--error-fg)] transition-[background-color,transform,opacity] duration-150',
+                  'hover:bg-[var(--error-bg)] active:scale-[0.98]',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                  'disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+                )}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                卸载
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <p className="text-14 leading-[1.571] text-[var(--text-secondary)]">
+              {plugin.description || '未提供描述。'}
+            </p>
+          </div>
+        </header>
+
+        <section className={DETAIL_SECTION_CLASS} aria-labelledby="awb-plugin-commands-title">
+          <DetailSectionHeader
+            id="awb-plugin-commands-title"
+            title={`导出的命令 (${commands.length})`}
+          />
+          <div className={cn(DETAIL_SECTION_CONTENT_CLASS)}>
+            {commands.length > 0 ? (
+              <div
+                className={cn(
+                  DETAIL_SURFACE_CLASS,
+                  'divide-y divide-[var(--border-default)] rounded-xl px-5',
+                )}
+              >
+                {commands.map((command) => (
+                  <div key={`${command.name}-${command.kind ?? ''}`} className="py-3.5">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-13 font-medium text-[var(--text-primary)]">
+                        {command.kind === 'command' ? `/${command.runtimeCommandName ?? command.name}` : command.name}
+                      </span>
+                      {command.kind ? (
+                        <span className="shrink-0 rounded-full bg-[var(--surface-chip)] px-2 py-0.5 text-11 text-[var(--text-tertiary)]">
+                          {command.kind === 'command' ? '命令' : '技能'}
+                        </span>
+                      ) : null}
+                    </div>
+                    {command.description ? (
+                      <p className="mt-1 text-13 leading-5 text-[var(--text-secondary)]">
+                        {command.description}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                className={cn(
+                  DETAIL_SURFACE_CLASS,
+                  'rounded-xl px-5 py-4 text-13 leading-5 text-[var(--text-secondary)]',
+                )}
+              >
+                {enabled ? '该插件未导出命令或技能。' : '插件已停用，命令不加载。'}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className={DETAIL_SECTION_CLASS} aria-labelledby="awb-plugin-surface-title">
+          <DetailSectionHeader id="awb-plugin-surface-title" title="声明面" />
+          <div className={cn(DETAIL_SECTION_CONTENT_CLASS)}>
+            {hasDeclaredSurface ? (
+              <div
+                className={cn(
+                  DETAIL_SURFACE_CLASS,
+                  'divide-y divide-[var(--border-default)] rounded-xl px-5',
+                )}
+              >
+                {tools.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 py-3.5">
+                    <Wrench
+                      size={14}
+                      className="shrink-0 text-[var(--text-tertiary)]"
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 text-13 text-[var(--text-tertiary)]">
+                      tools ({tools.length})
+                    </span>
+                    {tools.map((tool) => (
+                      <span
+                        key={tool}
+                        className="truncate rounded-full bg-[var(--surface-chip)] px-2.5 py-1 text-12 text-[var(--text-secondary)]"
+                      >
+                        {tool}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {hooks.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 py-3.5">
+                    <Radio
+                      size={14}
+                      className="shrink-0 text-[var(--text-tertiary)]"
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 text-13 text-[var(--text-tertiary)]">
+                      hooks ({hooks.length})
+                    </span>
+                    {hooks.map((hook) => (
+                      <span
+                        key={hook}
+                        className="truncate rounded-full bg-[var(--surface-chip)] px-2.5 py-1 text-12 text-[var(--text-secondary)]"
+                      >
+                        {hook}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div
+                className={cn(
+                  DETAIL_SURFACE_CLASS,
+                  'rounded-xl px-5 py-4 text-13 leading-5 text-[var(--text-secondary)]',
+                )}
+              >
+                manifest 未声明 tools / hooks。
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className={DETAIL_SECTION_CLASS} aria-labelledby="awb-plugin-details-title">
+          <DetailSectionHeader id="awb-plugin-details-title" title="详细信息" />
+          <div className={cn(DETAIL_SECTION_CONTENT_CLASS, 'grid grid-cols-3 gap-x-10 gap-y-7')}>
+            {facts.map((fact) => (
+              <div key={fact.key} className={cn('min-w-0', fact.fullWidth && 'col-span-full')}>
+                <p className="truncate text-13 leading-5 text-[var(--text-secondary)]">
+                  {fact.label}
+                </p>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      'min-w-0 truncate text-14 leading-5 text-[var(--text-primary)]',
+                      fact.monospace && 'font-mono text-13',
+                    )}
+                    title={fact.value}
+                  >
+                    {fact.value}
+                  </span>
+                  {fact.action}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </article>
+    </main>
+  );
+}

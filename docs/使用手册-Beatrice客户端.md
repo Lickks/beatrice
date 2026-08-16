@@ -1,14 +1,13 @@
 # Runbook — Beatrice 客户端（AWB 产品路径）
 
 > **Beatrice** = 产品桌面客户端。  
-> **Cindy** = 上游开源 monorepo / fork 底座（`beatrice/`，包名多 `@cindy/*`）。
+> **Cindy** = 上游开源桌面底座（本仓 `client/`，包名多 `@cindy/*`）。
 
 ## Pin
 
-- 嵌套仓：`beatrice/` → 基于 [makecindy/cindy](https://github.com/makecindy/cindy) 的 fork  
+- 桌面目录：`client/` → 基于 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork  
 - 产品名：`Beatrice`（`apps/desktop` `productName`、`BRAND_NAME`）  
-- 工作分支习惯：`awb/primary`（以 submodule 实际指针为准）  
-- 远程包：`beatrice/packages/awb-remote`（`@cindy/awb-remote`，包作用域仍是上游命名）
+- 远程包：`client/packages/awb-remote`（`@cindy/awb-remote`，包作用域仍是上游命名）
 
 ## Product remote model (ADR-0003)
 
@@ -87,7 +86,7 @@ userData 目录（global 区常见）：`%APPDATA%\BeatriceGlobal\`（历史兼�
 
 ## Product mode（默认 ON）
 
-实现：`beatrice/apps/desktop/src/shared/awbProductMode.ts`。
+实现：`client/apps/desktop/src/shared/awbProductMode.ts`。
 
 | Flag | Effect |
 |---|---|

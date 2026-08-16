@@ -1,0 +1,288 @@
+/**
+ * AWB interactive terminal client — WebSocket /term bridge.
+ *
+ * Implements a node-pty-compatible surface (write/resize/kill/onData/onExit)
+ * so PtyManager can treat AWB shells like local PTYs.
+ *
+ * Protocol (server/awb_server/term.py):
+ *   - binary/text → raw PTY I/O
+ *   - JSON text `{"type":"resize",...}` control frames
+ *   - server may send `{"type":"ready","pid":N}` / `{"type":"exit",...}`
+ */
+
+import type { IPty, IDisposable } from 'node-pty';
+
+import { createLogger } from '../logger.js';
+import { readAwbProfile } from './store.js';
+
+const log = createLogger('awb/term-bridge');
+
+const OPEN_TIMEOUT_MS = 20_000;
+
+export class AwbTermError extends Error {
+  readonly code: string;
+  constructor(message: string, code = 'awb_term_error') {
+    super(message);
+    this.name = 'AwbTermError';
+    this.code = code;
+  }
+}
+
+type DataListener = (data: string) => void;
+type ExitListener = (e: { exitCode: number; signal?: number }) => void;
+
+class Disposable implements IDisposable {
+  private disposed = false;
+  constructor(private readonly fn: () => void) {}
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    try {
+      this.fn();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export interface OpenAwbTermOptions {
+  workspace: string;
+  cols: number;
+  rows: number;
+}
+
+/** Minimal IPty used by PtyManager (write/resize/kill/onData/onExit/pid). */
+export type AwbTermPty = Pick<
+  IPty,
+  'pid' | 'cols' | 'rows' | 'process' | 'handleFlowControl' | 'write' | 'resize' | 'kill' | 'onData' | 'onExit'
+> & {
+  /** Close the underlying WebSocket without sending kill signals twice. */
+  disposeRemote(): void;
+};
+
+export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermPty> {
+  const profile = readAwbProfile();
+  if (!profile) {
+    throw new AwbTermError('AWB profile not configured', 'not_configured');
+  }
+  const workspace = opts.workspace.trim();
+  if (!workspace) {
+    throw new AwbTermError('workspace required for AWB terminal', 'bad_params');
+  }
+
+  const cols = Math.max(1, opts.cols || 80);
+  const rows = Math.max(1, opts.rows || 24);
+  const base = profile.serverUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
+  const qs = new URLSearchParams({
+    workspace,
+    cols: String(cols),
+    rows: String(rows),
+  });
+  const wsUrl = `${base}/term?${qs.toString()}`;
+
+  const { WebSocket } = await import('ws');
+  const ws = new WebSocket(wsUrl, {
+    headers: { Authorization: `Bearer ${profile.accessToken}` },
+  });
+
+  let pid = 0;
+  let currentCols = cols;
+  let currentRows = rows;
+  let closed = false;
+  const dataListeners = new Set<DataListener>();
+  const exitListeners = new Set<ExitListener>();
+
+  const emitData = (chunk: string) => {
+    for (const fn of dataListeners) {
+      try {
+        fn(chunk);
+      } catch {
+        /* ignore listener errors */
+      }
+    }
+  };
+
+  const emitExit = (exitCode: number, signal?: number) => {
+    if (closed) return;
+    closed = true;
+    for (const fn of exitListeners) {
+      try {
+        fn({ exitCode, signal });
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const ready = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new AwbTermError(`AWB term open timeout (${OPEN_TIMEOUT_MS}ms)`, 'bridge_timeout'));
+    }, OPEN_TIMEOUT_MS);
+
+    const fail = (err: Error) => {
+      clearTimeout(timer);
+      reject(err);
+    };
+
+    ws.on('open', () => {
+      // Wait for ready JSON or first data; either means the session is up.
+      // Server sends ready immediately after accept.
+    });
+
+    ws.on('message', (data, isBinary) => {
+      if (closed) return;
+      if (!isBinary) {
+        const text = typeof data === 'string' ? data : data.toString('utf8');
+        const trimmed = text.trim();
+        if (trimmed.startsWith('{')) {
+          try {
+            const obj = JSON.parse(trimmed) as {
+              type?: string;
+              pid?: number;
+              code?: number | string | null;
+              signal?: string | null;
+              error?: string;
+            };
+            if (obj && typeof obj.error === 'string') {
+              const errCode =
+                typeof obj.code === 'string' && obj.code ? obj.code : 'term_error';
+              fail(new AwbTermError(obj.error, errCode));
+              try {
+                ws.terminate();
+              } catch {
+                /* ignore */
+              }
+              return;
+            }
+            if (obj && typeof obj.type === 'string') {
+              if (obj.type === 'ready') {
+                if (typeof obj.pid === 'number') pid = obj.pid;
+                clearTimeout(timer);
+                resolve();
+                return;
+              }
+              if (obj.type === 'exit') {
+                clearTimeout(timer);
+                // If we never resolved ready, still resolve so caller can attach then exit.
+                resolve();
+                emitExit(typeof obj.code === 'number' ? obj.code : 0);
+                try {
+                  ws.close();
+                } catch {
+                  /* ignore */
+                }
+                return;
+              }
+            }
+          } catch {
+            // fall through as raw text
+          }
+        }
+        // Treat as PTY text output (and mark ready if not yet).
+        clearTimeout(timer);
+        resolve();
+        emitData(text);
+        return;
+      }
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      clearTimeout(timer);
+      resolve();
+      emitData(buf.toString('utf8'));
+    });
+
+    ws.on('error', (err) => {
+      fail(new AwbTermError(`AWB term bridge error: ${err.message}`, 'bridge_error'));
+    });
+
+    ws.on('close', () => {
+      clearTimeout(timer);
+      // If still pending open, reject; else emit exit.
+      emitExit(0);
+    });
+  });
+
+  try {
+    await ready;
+  } catch (err) {
+    try {
+      ws.terminate();
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+
+  log.info('awb term ready', { safe: { workspace, pid, cols: currentCols, rows: currentRows } });
+
+  const ptyLike: AwbTermPty = {
+    get pid() {
+      return pid;
+    },
+    get cols() {
+      return currentCols;
+    },
+    get rows() {
+      return currentRows;
+    },
+    get process() {
+      return 'awb-bash';
+    },
+    handleFlowControl: false,
+    write(data: string) {
+      if (closed || ws.readyState !== ws.OPEN) return;
+      try {
+        ws.send(data);
+      } catch (err) {
+        log.warn('awb term write failed', { sensitive: { error: err } });
+      }
+    },
+    resize(c: number, r: number) {
+      if (closed || ws.readyState !== ws.OPEN) return;
+      if (!Number.isFinite(c) || !Number.isFinite(r) || c < 1 || r < 1) return;
+      currentCols = c;
+      currentRows = r;
+      try {
+        ws.send(JSON.stringify({ type: 'resize', cols: c, rows: r }));
+      } catch (err) {
+        log.warn('awb term resize failed', { sensitive: { error: err } });
+      }
+    },
+    kill(_signal?: string) {
+      if (closed) return;
+      try {
+        ws.close();
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          /* ignore */
+        }
+      }
+      // emitExit sets closed=true; ws 'close' becomes a no-op after that.
+      emitExit(0);
+    },
+    onData(listener: DataListener): IDisposable {
+      dataListeners.add(listener);
+      return new Disposable(() => dataListeners.delete(listener));
+    },
+    onExit(listener: ExitListener): IDisposable {
+      exitListeners.add(listener);
+      return new Disposable(() => exitListeners.delete(listener));
+    },
+    disposeRemote() {
+      if (closed) return;
+      closed = true;
+      try {
+        ws.close();
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+  };
+
+  return ptyLike;
+}

@@ -21,39 +21,39 @@ function mustContain(file, needles) {
 }
 
 // wiring presence
-mustContain('beatrice/apps/desktop/src/shared/awbProductMode.ts', [
+mustContain('client/apps/desktop/src/shared/awbProductMode.ts', [
   'isAwbProductModeEnabled',
   'preferLocalMode',
   "hiddenVendors: ['codex', 'pi']",
   "hideSettingsTabs: ['im-bot', 'billing']",
 ]);
-mustContain('beatrice/apps/desktop/src/main/awb/productBootstrap.ts', [
+mustContain('client/apps/desktop/src/main/awb/productBootstrap.ts', [
   'maybeEnterAwbLocalMode',
   'preferLocalMode',
 ]);
-mustContain('beatrice/apps/desktop/src/main/bootstrap-electron.ts', [
+mustContain('client/apps/desktop/src/main/bootstrap-electron.ts', [
   'maybeEnterAwbLocalMode',
   'awb/productBootstrap',
 ]);
-mustContain('beatrice/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx', [
+mustContain('client/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx', [
   'awbHiddenVendors',
   'productHidden',
 ]);
-mustContain('beatrice/apps/desktop/src/renderer/components/settings/SettingsView.tsx', [
+mustContain('client/apps/desktop/src/renderer/components/settings/SettingsView.tsx', [
   'awbHiddenSettingsTabs',
   'productHiddenTabs',
 ]);
-mustContain('beatrice/apps/desktop/src/renderer/components/settings/imBotVisibility.ts', [
+mustContain('client/apps/desktop/src/renderer/components/settings/imBotVisibility.ts', [
   'isAwbProductModeEnabled',
   'awbImOff',
 ]);
-mustContain('beatrice/apps/desktop/src/renderer/components/settings/billingVisibility.ts', [
+mustContain('client/apps/desktop/src/renderer/components/settings/billingVisibility.ts', [
   'isAwbProductModeEnabled',
 ]);
 
 // runtime behavior via strip-types (file:// required on Windows)
 const moduleUrl = pathToFileURL(
-  path.join(root, 'beatrice/apps/desktop/src/shared/awbProductMode.ts'),
+  path.join(root, 'client/apps/desktop/src/shared/awbProductMode.ts'),
 ).href;
 const r = spawnSync(
   process.execPath,

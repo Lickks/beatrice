@@ -1,10 +1,10 @@
-# Agent Workbench (AWB)
+# Beatrice
 
-小团队共享 Linux 上的 **Claude Code** 工作台：桌面客户端 **Beatrice** 导入连接包，经应用协议连接 Server；Server 管理每人独立工作区与 Claude 进程。
+小团队共享 Linux 上的 **Claude Code** 工作台：桌面客户端 **Beatrice** 经应用协议连接 Server；Server 管理每人独立工作区与 Claude 进程。
 
 | 层 | 选型 |
 |---|---|
-| 桌面客户端 | **Beatrice**（本产品名）— 基于开源 [Cindy](https://github.com/makecindy/cindy) **v0.1.44** 线整仓 fork（`beatrice/`），产品默认裁剪 |
+| 桌面客户端 | **Beatrice** — 基于开源 [Cindy](https://github.com/makecindy/cindy) 桌面 fork（`client/`），产品默认裁剪，不含 Android / iOS |
 | 远程 | **应用协议**（HTTP/WS + Access Token），对齐历史 agentim，**不是 SSH 主路径** |
 | 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
 | 供给 | Admin Web `/admin/` + `awbctl`：账号 / Token / 连接包 / 隔离；元数据 **MySQL** |
@@ -15,26 +15,25 @@
 | 名称 | 含义 |
 |---|---|
 | **Beatrice** | 对用户展示的桌面客户端 / 产品品牌（`productName`、`BRAND_NAME`） |
-| **Cindy** | 上游开源项目与 monorepo 底座；包名仍多 `@cindy/*`，代码路径 `beatrice/` |
+| **Cindy** | 上游开源项目；包名仍多 `@cindy/*`，桌面代码在 `client/` |
 | **AWB / Workbench** | Server + Admin + 协议 + 供给；Beatrice 的远程工作台形态 |
 
 ### 底座版本（Cindy）
 
-桌面工程 `beatrice/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的 git submodule / fork，**不是**从零写的客户端。
+桌面工程 `client/` 来自 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork，**不是**从零写的客户端。本仓是单一仓库，不再用 git submodule。
 
 | 项 | 值 |
 |---|---|
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
-| fork 点（上游 `main`） | `764d0b942` · `v0.1.44-70-g764d0b942`（2026-08-12，Cindy `main` 比 tag 多 70 个提交） |
-| 当前子模块 | `7f6000c9c` · `v0.1.44-170-g7f6000c9c`（fork 点之上的 Beatrice / AWB 改动） |
-| 分支 | 子模块工作在 `awb/primary`；上游跟踪 `origin/main` |
+| fork 点（上游 `main`） | `764d0b942`（2026-08-12） |
+| 桌面目录 | `client/`（产品改动直接落在本仓） |
+| 不包含 | Cindy 的 Android / iOS（`apps/mobile` 不入库） |
 
 说明：
 
 - Cindy 另有一个更早的 `v1.0.0` tag（2026-07-25），**不是**本仓底座。当前线以 **v0.1.44** 为准。
-- 子模块 URL 仍指向 Cindy 上游仓；产品改动落在 `awb/primary`，不要默认当成能直接快进上游 `main`。
-- 核对命令：`git -C beatrice describe --tags --long`（应类似 `v0.1.44-*-g<sha>`）。
+- 上游更新按需挑选合入 `client/`，不要整仓快进 Cindy `main`。
 
 ## 架构
 
@@ -53,12 +52,11 @@ Beatrice 桌面 ──HTTPS/Token──► Nginx ──► AWB Server :8788
 ## 仓库目录结构
 
 ```text
-agent-workbench-cindy/          # 本仓：AWB 服务端 + 供给 + Beatrice 客户端
+beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── README.md                  # 产品总览、目录、快速开始、文档索引
 ├── AGENTS.md                  # 给 coding agent / 协作者的工作区硬约定
-├── .gitmodules                # 子模块：beatrice → Cindy fork
 │
-├── beatrice/                  # 【桌面客户端】产品名 Beatrice（Cindy monorepo fork / git submodule）
+├── client/                    # 【桌面客户端】Cindy 桌面 fork（不含 Android / iOS）
 │   ├── apps/desktop/          # Electron 主进程 + preload + renderer
 │   ├── packages/              # monorepo 包（含 @cindy/awb-remote、maker-cc-manager 等）
 │   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
@@ -92,7 +90,7 @@ agent-workbench-cindy/          # 本仓：AWB 服务端 + 供给 + Beatrice 客
 
 | 路径 | 干什么 | 谁在用 |
 |---|---|---|
-| `beatrice/` | 用户侧桌面客户端（导入连接包、聊天、文件树、审批） | 终端用户 / 桌面开发 |
+| `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
 | `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
 | `admin-ui/` | 管理员建号、连接包、隔离 Doctor、用量 | 管理员 |
 | `control/` | 无 UI 时的 CLI 供给（与 Admin 同库） | 运维 / 自动化 |
@@ -103,9 +101,9 @@ agent-workbench-cindy/          # 本仓：AWB 服务端 + 供给 + Beatrice 客
 
 **不要搞混：**
 
-- 目录叫 `beatrice/`，产品窗口也叫 **Beatrice**；上游开源项目仍叫 **Cindy**。
+- 产品窗口叫 **Beatrice**；桌面代码在 `client/`。上游开源项目仍叫 **Cindy**。
 - 包名 `@cindy/*` 是 monorepo 工程标识，**不是**要求用户改口叫 Cindy。
-- `admin-ui/` 是管理端；用户日常用的是 `beatrice/` 桌面，不是这个 Web。
+- `admin-ui/` 是管理端；用户日常用的是 `client/` 桌面，不是这个 Web。
 
 ## 能力现状（2026-08）
 

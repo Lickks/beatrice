@@ -1,14 +1,14 @@
 # Agent Workbench (Beatrice + AWB) — 工作区约定
 
-> 桌面产品名：**Beatrice**。开源底座 monorepo 目录：**`beatrice/`**（Cindy fork / git submodule）。
+> 产品名：**Beatrice**。桌面客户端目录：**`client/`**（Cindy 开源桌面 fork，不含 Android / iOS）。
 
 ## 仓库地图（先认路）
 
 | 路径 | 职责 | 改这里时注意 |
 |---|---|---|
-| `beatrice/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork） | 改 main/preload/IPC 后**必须重启**客户端；包名多 `@cindy/*` |
-| `beatrice/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、账号登录 UI |
-| `beatrice/packages/awb-remote/` | 桌面 ↔ Server 协议客户端 | 连接包解析、RPC/SSE |
+| `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork） | 改 main/preload/IPC 后**必须重启**客户端；包名多 `@cindy/*` |
+| `client/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、账号登录 UI |
+| `client/packages/awb-remote/` | 桌面 ↔ Server 协议客户端 | 连接包解析、RPC/SSE |
 | `server/awb_server/` | Workbench Server | token、fs、session、cc-mgr、隔离、Admin API |
 | `admin-ui/` | Admin Web 源码 | `npm run build` 进 `server/awb_server/static/admin` |
 | `control/` | `awbctl` CLI | 与 Server 共用 MySQL + `data/operators/` |
@@ -17,7 +17,7 @@
 | `scripts/` | 仓库级 smoke / e2e | `smoke_mvp_all` 是总闸 |
 | `data/` | 本地运行数据（gitignore） | 勿把真实 token 提交进 git |
 
-**命名：** 对用户说 Beatrice；路径/包里的 Cindy 是上游与工程标识。旧路径 `client/` 已更名为 `beatrice/`。
+**命名：** 对用户说 Beatrice；仓库名也是 Beatrice。桌面代码在 `client/`。路径/包里的 Cindy 是上游与工程标识。
 
 ## 先方案，后动手（强制）
 
@@ -135,13 +135,13 @@ feat(awb): daemon no-strip-env + claude_bin capability
 
 **每次改完 desktop / main / renderer / preload / AWB 相关代码后，必须主动重启 Beatrice 客户端，不要等用户再说「重启」。**
 
-- 范围：`beatrice/apps/desktop/**`、`beatrice/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
+- 范围：`client/apps/desktop/**`、`client/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
 - 步骤（缺一步都会再踩 Vite 旧 chunk）：
   1. `taskkill //F //IM electron.exe //T`（已打产物时再加 `//IM Beatrice.exe`；必要时清 `electron-forge start` 相关 node 进程）
   2. **每次重启都清 Vite 缓存**，不要等报错才清：
-     - `beatrice/apps/desktop/.vite`
-     - `beatrice/apps/desktop/node_modules/.vite`
-  3. 在 `beatrice` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
+     - `client/apps/desktop/.vite`
+     - `client/apps/desktop/node_modules/.vite`
+  3. 在 `client` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
   4. 等日志出现 `Maker initialized` / `registering maker:* IPC handlers` 后再让用户验收
 - 原因：HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏/控制台红字
 - Server（Docker 8788）仅在 server 代码变更时 rebuild；纯桌面 UI 改动不必动 Docker
