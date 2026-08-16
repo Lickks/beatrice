@@ -117,7 +117,8 @@ import { isDeviceLinkRemotePushCurrent } from '@/lib/remoteDataOwnerPushFence';
 import { canAccessBillingSettings } from '@/components/settings/billingVisibility';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
-import { isAwbRemoteHostId } from '@/../shared/awbProfile';
+import { isAwbWorkspacePath, useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
+import { isAwbRemoteHostId, parseAwbWorkdir } from '@/../shared/awbProfile';
 import { useAgentCapabilities, resolveManualCompactChannel } from '@/hooks/useAgentCapabilities';
 import { useLiveErrorSourceProvider } from '@/hooks/useLiveErrorSourceProvider';
 import { resolveFastSupported } from '@/lib/providerModels';
@@ -1440,6 +1441,13 @@ export function CCAgentSessionView({
   // 用它判定会与 realAgentKind 分流不一致);remoteDeviceId 让远程 pi 取被控端能力。
   const { capabilities: realSessionCaps } = useAgentCapabilities(realAgentKind, remoteDeviceId);
   const isAwbSession = isAwbRemoteHostId(session?.remoteHostId);
+  const awbProjects = useAwbWorkspaceProjects(isAwbSession);
+  const awbWorkspaceForeign = useMemo(() => {
+    if (!isAwbSession || !isAwbWorkspacePath(session?.workingDir)) return false;
+    if (awbProjects.status !== 'ready') return false;
+    const name = parseAwbWorkdir(session?.workingDir);
+    return !awbProjects.projects.some((p) => p.name === name);
+  }, [awbProjects.projects, awbProjects.status, isAwbSession, session?.workingDir]);
   // AWB original path shares claude-input with local Claude Code; do not
   // synthesize Server manualCompact for the ring channel.
   // Seed the in-memory ring window from AWB Server catalog as soon as it loads.
@@ -4237,7 +4245,11 @@ export function CCAgentSessionView({
                   isAgentBusy={isAgentBusy}
                   onStop={handleStopSession}
                   pendingQueue={pendingQueue}
-                  disabled={remoteHandoffPreparing || session?.source === 'review'}
+                  disabled={
+                    remoteHandoffPreparing ||
+                    session?.source === 'review' ||
+                    awbWorkspaceForeign
+                  }
                   settingsLocked={session?.source === 'review'}
                   queuePaused={queuePaused}
                   queueExpanded={queueExpanded}
@@ -4251,7 +4263,13 @@ export function CCAgentSessionView({
                   onQueueEditLock={setQueueEditLock}
                   steeringQueueClientIds={steeringQueueClientIds}
                   messages={messages}
-                  placeholder={t('ccAgent.layout.chatPlaceholder')}
+                  placeholder={
+                    awbWorkspaceForeign
+                      ? t('ccAgent.layout.awbForeignWorkspace', {
+                          defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
+                        })
+                      : t('ccAgent.layout.chatPlaceholder')
+                  }
                   folderPickerOpen={folderPickerOpen}
                   onFolderPickerOpenChange={handleFolderPickerOpenChange}
                   showFolderPicker={false}

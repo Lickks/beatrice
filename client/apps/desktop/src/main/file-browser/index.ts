@@ -595,7 +595,7 @@ export function registerFileBrowserIpc(): void {
     async (_event, args: ListDirArgs) => {
       if (isAwbRemoteHostId(args.remoteHostId)) {
         try {
-          await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir));
+          await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
           return await awbListDir(args.workdir, args.relPath ?? '');
         } catch (err) {
           log.warn('awb list-dir failed', { workdir: args.workdir, error: String(err) });

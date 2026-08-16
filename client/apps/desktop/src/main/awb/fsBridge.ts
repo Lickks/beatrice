@@ -278,7 +278,7 @@ export async function awbUploadBytes(
   filename?: string,
 ): Promise<{ relPath: string; size: number }> {
   const scope = awbWorkdirScope(workdir);
-  await awbEnsureWorkspaceNamed(scope.workspace);
+  await awbEnsureWorkspaceNamed(scope.workspace, { createIfMissing: false });
   const client = getAwbClientOrThrow();
   const path = awbRpcPath(scope, relPath);
   if (!path) {
@@ -438,13 +438,30 @@ export function isAwbWorkspaceAlreadyExistsError(error: unknown): boolean {
   return code === 'workspace_error' && /already exists/i.test(message);
 }
 
+export type AwbEnsureWorkspaceOptions = {
+  /** 默认 true。打开旧会话 / 续聊时必须 false，避免给新账号偷偷建同名工作区。 */
+  createIfMissing?: boolean;
+};
+
+export class AwbWorkspaceNotFoundError extends Error {
+  readonly code = 'AWB_WORKSPACE_NOT_FOUND';
+  readonly workspace: string;
+  constructor(workspace: string) {
+    super(`AWB workspace not found for current account: ${workspace}`);
+    this.name = 'AwbWorkspaceNotFoundError';
+    this.workspace = workspace;
+  }
+}
+
 /** Testable ensure: inject rpc client. */
 export async function awbEnsureWorkspaceNamedWithClient(
   client: Pick<AwbHttpClient, 'rpc'>,
   name: string,
+  options: AwbEnsureWorkspaceOptions = {},
 ): Promise<void> {
   const workspace = name.trim();
   if (!workspace) return;
+  const createIfMissing = options.createIfMissing !== false;
 
   let known = false;
   try {
@@ -453,9 +470,15 @@ export async function awbEnsureWorkspaceNamedWithClient(
       Array.isArray(listed.workspaces) &&
       listed.workspaces.some((w) => String(w?.name ?? '') === workspace);
   } catch {
+    if (!createIfMissing) {
+      throw new AwbWorkspaceNotFoundError(workspace);
+    }
     // list failed — still try create; already-exists is success below.
   }
   if (known) return;
+  if (!createIfMissing) {
+    throw new AwbWorkspaceNotFoundError(workspace);
+  }
 
   try {
     await client.rpc('workspace_create', { name: workspace });
@@ -465,8 +488,11 @@ export async function awbEnsureWorkspaceNamedWithClient(
   }
 }
 
-export async function awbEnsureWorkspaceNamed(name: string): Promise<void> {
-  return awbEnsureWorkspaceNamedWithClient(getAwbClientOrThrow(), name);
+export async function awbEnsureWorkspaceNamed(
+  name: string,
+  options: AwbEnsureWorkspaceOptions = {},
+): Promise<void> {
+  return awbEnsureWorkspaceNamedWithClient(getAwbClientOrThrow(), name, options);
 }
 
 /** Match local palette-scanner / file finder ignore set for AWB BFS. */
@@ -742,7 +768,7 @@ async function awbScanWorkspaceResourcesViaTree(
 ): Promise<AwbWorkspaceScanResult | null> {
   try {
     const scope = awbWorkdirScope(workdir);
-    await awbEnsureWorkspaceNamed(scope.workspace);
+    await awbEnsureWorkspaceNamed(scope.workspace, { createIfMissing: false });
     const client = getAwbClientOrThrow();
     const res = await client.rpc<{
       items?: Array<{ type?: string; name?: string; relPath?: string }>;
@@ -899,7 +925,7 @@ export interface AwbRemoteSkill {
  */
 export async function awbListSkills(workdir: string): Promise<AwbRemoteSkill[]> {
   const workspace = parseAwbWorkdir(workdir);
-  await awbEnsureWorkspaceNamed(workspace);
+  await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{
     skills?: Array<Record<string, unknown>>;
@@ -966,7 +992,7 @@ export async function awbInstallSkill(opts: {
       throw new Error('awbInstallSkill: workdir required for project scope');
     }
     const workspace = parseAwbWorkdir(opts.workdir);
-    await awbEnsureWorkspaceNamed(workspace);
+    await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
     params.workspace = workspace;
   }
   const res = await client.rpc<{

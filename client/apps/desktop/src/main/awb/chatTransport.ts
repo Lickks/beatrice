@@ -202,7 +202,8 @@ export async function ensureAwbServerSession(
   workdir: string | null | undefined,
 ): Promise<string> {
   const workspace = parseAwbWorkdir(workdir || 'default');
-  await awbEnsureWorkspaceNamed(workspace);
+  // 续聊 / 打开旧会话不得给当前账号新建同名工作区。
+  await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
   const c = client();
 
   const remember = async (awbSessionId: string, source: string): Promise<string> => {

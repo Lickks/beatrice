@@ -98,4 +98,18 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       message: 'invalid workspace name',
     });
   });
+
+  it('does not create when createIfMissing is false and workspace is absent', async () => {
+    const rpc = vi.fn(async (method: string) => {
+      if (method === 'workspace_list') return { workspaces: [{ name: 'default' }] };
+      throw new Error(`unexpected ${method}`);
+    });
+    await expect(
+      awbEnsureWorkspaceNamedWithClient({ rpc }, 'alice-only', { createIfMissing: false }),
+    ).rejects.toMatchObject({
+      code: 'AWB_WORKSPACE_NOT_FOUND',
+      workspace: 'alice-only',
+    });
+    expect(rpc).not.toHaveBeenCalledWith('workspace_create', expect.anything());
+  });
 });

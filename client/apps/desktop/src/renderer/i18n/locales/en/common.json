@@ -6956,7 +6956,8 @@
       "dialogueLabel": "Chat",
       "backToAutomations": "Back to Automations",
       "waitForReply": "Waiting for your reply in the document area…",
-      "modelSwitchedFastModeOff": "Model switched, Fast Mode disabled"
+      "modelSwitchedFastModeOff": "Model switched, Fast Mode disabled",
+      "awbForeignWorkspace": "This workspace isn't on the current account. You can read history, but you can't continue the chat."
     },
     "handoff": {
       "card": {

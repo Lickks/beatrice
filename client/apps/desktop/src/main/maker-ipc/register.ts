@@ -6897,7 +6897,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         };
         mutableCreateOpts.remoteHostId = remoteHostIdToEnsure;
         const ws = parseAwbWorkdir(mutableCreateOpts.workingDir || 'default');
-        await awbEnsureWorkspaceNamed(ws);
+        const openingExisting =
+          typeof sessionIdForLookup === 'string' && sessionIdForLookup.length > 0;
+        await awbEnsureWorkspaceNamed(ws, { createIfMissing: !openingExisting });
         if (!mutableCreateOpts.workingDir) {
           mutableCreateOpts.workingDir = `awb://${ws}`;
         } else if (!String(mutableCreateOpts.workingDir).startsWith('awb://')) {
@@ -6908,7 +6910,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         workingDirForAttach = mutableCreateOpts.workingDir;
       } else {
-        await awbEnsureWorkspaceNamed('default');
+        const openingExisting =
+          typeof sessionIdForLookup === 'string' && sessionIdForLookup.length > 0;
+        await awbEnsureWorkspaceNamed('default', { createIfMissing: !openingExisting });
         workingDirForAttach = 'awb://default';
       }
       // Always warm the desktop→AWB Server binding (`awb:<serverSessionId>` in
