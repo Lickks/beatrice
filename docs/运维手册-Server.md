@@ -86,7 +86,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ```bash
 python control/awbctl.py --data-dir ./data token list --operator alice
 python control/awbctl.py --data-dir ./data token revoke --token-id tok_...
-# 或 Admin：账号详情 → 重新生成连接包（吊销旧包）
+	# 或 Admin：账号详情 → 重置密码（吊销该账号全部会话）
 ```
 
 ## Logs / data
@@ -145,7 +145,7 @@ docker exec -it awb-server bash /opt/awb/deploy/docker/verify_isolation.sh
 | 能力 | 说明 |
 |---|---|
 | 限流 | 默认开启，每 operator 120 req / 60s；超限 HTTP 429 `rate_limited`。`AWB_RATE_LIMIT_ENABLED=false` 可关 |
-| 即时吊销 | `awbctl token revoke` / Admin 重新生成连接包后 denylist + DB；下一请求 401 |
+| 即时吊销 | `awbctl token revoke` / Admin 重置密码后 denylist + DB；下一请求 401 |
 | 孤儿进程 | 后台按 `orphan_max_age_sec` 杀未结束 Claude CLI；`GET /admin/processes`、`POST /admin/reap` |
 | 审计 | **已移除**（不再写 `audit_events` / 审计页） |
 

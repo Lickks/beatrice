@@ -759,7 +759,7 @@ export default function SettingsPage() {
             </label>
           </div>
           <p className="muted" style={{ marginTop: ".45rem" }}>
-            新签发连接包默认用这个地址。来源 {src.public_base_url || "—"}。
+            发给用户的登录信息、桌面端「服务器地址」用这个。来源 {src.public_base_url || "—"}。
           </p>
           <div className="row" style={{ marginTop: ".85rem" }}>
             <label>

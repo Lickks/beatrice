@@ -29,7 +29,6 @@ export default function DashboardPage() {
         ["会话", stats.sessions_total],
         ["运行中", stats.sessions_running],
         ["24h Turn", stats.turns_24h],
-        ["待领连接包", stats.claims_open],
       ]
     : [];
 
@@ -59,7 +58,7 @@ export default function DashboardPage() {
       <div className="panel quick-panel">
         <div>
           <div className="quick-title">快捷入口</div>
-          <div className="quick-desc">账号管理（建号、连接包、Token、隔离）与平台设置。</div>
+          <div className="quick-desc">账号管理（建号、重置密码、隔离）与平台设置。</div>
         </div>
         <div className="row" style={{ gap: ".5rem" }}>
           <Link className="btn secondary" to="/operators">

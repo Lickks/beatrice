@@ -7,7 +7,7 @@
 | 路径 | 职责 | 改这里时注意 |
 |---|---|---|
 | `beatrice/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork） | 改 main/preload/IPC 后**必须重启**客户端；包名多 `@cindy/*` |
-| `beatrice/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、导入连接包 UI |
+| `beatrice/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、账号登录 UI |
 | `beatrice/packages/awb-remote/` | 桌面 ↔ Server 协议客户端 | 连接包解析、RPC/SSE |
 | `server/awb_server/` | Workbench Server | token、fs、session、cc-mgr、隔离、Admin API |
 | `admin-ui/` | Admin Web 源码 | `npm run build` 进 `server/awb_server/static/admin` |

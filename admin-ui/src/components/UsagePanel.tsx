@@ -51,7 +51,7 @@ export default function UsagePanel({ token, operator }: Props) {
     <div>
       <div className="row" style={{ marginBottom: "0.75rem" }}>
         <span className="muted">
-          归属：Operator <b>{operator}</b>（按连接包鉴权，不是电脑用户名）
+          归属：Operator <b>{operator}</b>（按账号登录鉴权，不是电脑用户名）
         </span>
         <label>
           天数

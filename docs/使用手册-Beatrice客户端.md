@@ -14,7 +14,7 @@
 
 | Do | Don't |
 |---|---|
-| 导入连接包（`server_url` + `access_token` + …） | 把 SSH host/key 当主路径 |
+| 登录页填写服务器地址 + 账号 + 密码 | 把 SSH host/key 当主路径 |
 | `AwbClient` → `/rpc` + `/stream`；产品聊天走 **cc-mgr** | 把 turn 路由到 `maker-remote-ssh` |
 | 文件树走 `fs_*` / 上传下载 HTTP | 默认 remote-file-service over SSH |
 | AWB 会话 `remoteHostId === 'awb'` | 用本机空供应商目录挡发送/选模型 |
@@ -42,16 +42,13 @@ await client.waitTurn(turn.turn_id);
 const file = await client.fsRead('demo', 'a.txt');
 ```
 
-导入解析须同时支持：
-
-1. **扁平** `client_profile`（Admin 弹层默认）  
-2. `token issue --profile` 完整信封（内含 `client_profile`）
+产品登录走 `POST /auth/login`；桌面内部仍用登录换到的 access token 调 `/rpc`。
 
 ## Desktop wiring
 
 | ID | Work | Status |
 |---|---|---|
-| C3 | Settings 导入连接包 | **done** — 远程控制 / AWB 区 |
+| C3 | 产品登录页账号密码 | **done** — 管理端 operator |
 | C3 | Main `awb/` store + IPC + preload | **done** |
 | C4 | 文件浏览器 → `fs_*`（含上传/文件夹 zip 解压） | **done** |
 | C5 | 会话/聊天 → Server（cc-mgr） | **done** — `remoteHostId=awb` |
@@ -60,12 +57,12 @@ const file = await client.fsRead('demo', 'a.txt');
 
 ### How to use (desktop)
 
-1. 启动 Server；Admin 建号拿连接包（或 `awbctl token issue --profile`）。
-2. **Beatrice**：导入连接包 → 测试连接。
-3. **打开 AWB 工作区会话** → `remoteHostId=awb`，`workingDir` 指向 Server workspace。
+1. 启动 Server；Admin 建号，把弹窗里的服务器地址、账号、密码发给用户。
+2. **Beatrice** 登录页填写这三项登录。
+3. 登录后会话 `remoteHostId=awb`，`workingDir` 指向 Server workspace。
 4. 发消息走 Server/cc-mgr；侧栏文件树 `fs_list`；文件夹上传走 zip + `fs_extract_archive`。
 5. 切模型/权限：写本地 sessions + 下次 turn 透传；**不要**走 `maker.setModel` / `setPermissionMode` 当 AWB 主路径。
-6. 「清除连接」只清本地 profile，**不会**自动删会话列表里的 AWB 历史。
+6. 登出清本地会话，**不会**自动删会话列表里的 AWB 历史。
 
 ### 启动与重启
 

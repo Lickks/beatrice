@@ -92,7 +92,7 @@ export default function App() {
           </Private>
         }
       />
-      {/* 连接包已并入账号详情，旧入口重定向 */}
+      {/* 旧连接包/Token 独立页已下线，入口重定向到账号 */}
       <Route path="/packs" element={<Navigate to="/operators" replace />} />
       <Route path="/tokens" element={<Navigate to="/operators" replace />} />
       <Route path="/sessions" element={<Navigate to="/operators" replace />} />
