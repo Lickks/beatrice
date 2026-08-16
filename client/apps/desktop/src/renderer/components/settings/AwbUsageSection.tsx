@@ -47,9 +47,10 @@ function shiftDay(day: string, delta: number): string {
   return `${dt.getFullYear()}-${mm}-${dd}`;
 }
 
-function weekdaySun0(day: string): number {
+/** 周一=0 … 周日=6，热力图一列从上到下是一周。 */
+function weekdayMon0(day: string): number {
   const [y, m, d] = day.split('-').map(Number);
-  return new Date(y, (m ?? 1) - 1, d ?? 1).getDay();
+  return (new Date(y, (m ?? 1) - 1, d ?? 1).getDay() + 6) % 7;
 }
 
 function formatDayLabel(day: string, locale: string): string {
@@ -143,7 +144,7 @@ function Heatmap({
     return 4;
   };
 
-  const start = shiftDay(today, -((HEAT_WEEKS - 1) * 7 + weekdaySun0(today)));
+  const start = shiftDay(today, -((HEAT_WEEKS - 1) * 7 + weekdayMon0(today)));
   const cols: string[][] = [];
   let cursor = start;
   for (let c = 0; c < HEAT_WEEKS; c += 1) {
@@ -542,7 +543,12 @@ export function AwbUsageSection() {
     );
   }
 
-  const today = data.series.length ? data.series[data.series.length - 1].day : '';
+  const today = (() => {
+    const now = new Date();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${mm}-${dd}`;
+  })();
 
   return (
     <div className="flex flex-col gap-5">
