@@ -80,7 +80,9 @@ function main() {
   const errors = [];
 
   for (const file of CONTROLLED_SOURCE_FILES) {
-    const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    const full = path.join(REPO_ROOT, file);
+    if (!fs.existsSync(full)) continue;
+    const content = fs.readFileSync(full, 'utf8');
     for (const origin of findAbsoluteOrigins(content)) {
       if (!ALLOWED_NON_PRODUCTION_ORIGINS.has(origin)) {
         errors.push(`${file} 不允许包含生产 URL 字面量: ${origin}`);
@@ -88,22 +90,27 @@ function main() {
     }
   }
   for (const file of CONTROLLED_APP_CONFIG_FILES) {
-    const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    const full = path.join(REPO_ROOT, file);
+    if (!fs.existsSync(full)) continue;
+    const content = fs.readFileSync(full, 'utf8');
     if (/\bcli_[a-z0-9]{8,}\b/i.test(content)) {
       errors.push(`${file} 不允许包含飞书 App ID 字面量`);
     }
   }
 
-  try {
-    const eas = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'apps/mobile/eas.json'), 'utf8'));
-    for (const profileName of Object.keys(eas.build ?? {})) {
-      const env = resolveEasBuildProfileEnv(eas.build, profileName);
-      for (const key of EAS_ENDPOINT_ENV_KEYS) {
-        if (Object.hasOwn(env, key)) errors.push(`apps/mobile/eas.json build.${profileName} 不应提交 ${key}`);
+  const easPath = path.join(REPO_ROOT, 'apps/mobile/eas.json');
+  if (fs.existsSync(easPath)) {
+    try {
+      const eas = JSON.parse(fs.readFileSync(easPath, 'utf8'));
+      for (const profileName of Object.keys(eas.build ?? {})) {
+        const env = resolveEasBuildProfileEnv(eas.build, profileName);
+        for (const key of EAS_ENDPOINT_ENV_KEYS) {
+          if (Object.hasOwn(env, key)) errors.push(`apps/mobile/eas.json build.${profileName} 不应提交 ${key}`);
+        }
       }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
     }
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : String(error));
   }
 
   if (errors.length) {

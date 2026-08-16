@@ -28,7 +28,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12） |
 | 桌面目录 | `client/`（产品改动直接落在本仓） |
-| 不包含 | Cindy 的 Android / iOS（`apps/mobile` 不入库） |
+| 不包含 | Cindy 的 Android / iOS（已从本仓移除） |
 
 说明：
 

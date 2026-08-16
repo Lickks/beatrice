@@ -1,3 +1,7 @@
 packages:
-  - "apps/*"
+  - "apps/desktop"
+  - "apps/claude-code-bin"
+  - "apps/codex-bin"
+  - "apps/ripgrep-bin"
+  - "apps/android-platform-tools-bin"
   - "packages/*"
