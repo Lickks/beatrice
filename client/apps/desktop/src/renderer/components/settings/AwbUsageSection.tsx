@@ -166,16 +166,19 @@ function Heatmap({
           <span>{t('awbUsage.heatmap.more')}</span>
         </div>
       </div>
-      <div className="flex gap-[3px] overflow-x-auto pb-1">
+      <div
+        className="grid w-full gap-[3px]"
+        style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}
+      >
         {cols.map((col) => (
-          <div key={col[0]} className="flex flex-col gap-[3px]">
+          <div key={col[0]} className="grid grid-rows-7 gap-[3px]">
             {col.map((day) => {
               const future = day > today;
               const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
               const level = future ? 0 : levelOf(cell.tokens);
               const swatch = (
                 <span
-                  className="block h-[11px] w-[11px] rounded-[2px]"
+                  className="block aspect-square w-full rounded-[2px]"
                   style={{
                     background: future ? 'transparent' : HEAT_LEVELS[level],
                     opacity: future ? 0 : 1,
@@ -237,7 +240,9 @@ function StackedBars({
     1,
     ...series.map((p) => tokensOf(p)),
   );
-  const tickEvery = Math.max(1, Math.floor(series.length / 6));
+  const compact = series.length > 14;
+  const tickEvery = compact ? Math.max(1, Math.floor(series.length / 6)) : 1;
+  const barGap = compact ? 'gap-[3px]' : 'gap-6';
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
@@ -245,7 +250,7 @@ function StackedBars({
         {t('awbUsage.trend.title')}
       </h3>
       <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
-        <div className="flex h-44 items-end gap-[3px]">
+        <div className={cn('flex h-44 items-end', compact ? barGap : 'justify-between gap-4')}>
           {series.map((p) => {
             const total = tokensOf(p);
             const segs = models
@@ -277,7 +282,7 @@ function StackedBars({
                       <div key={s.model} className="flex items-center justify-between gap-4 text-11">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className="h-2 w-2 shrink-0 rounded-full"
+                            className="h-2 w-2 shrink-0 rounded-[2px]"
                             style={{ background: s.color }}
                           />
                           <span className="truncate">{s.model}</span>
@@ -290,9 +295,14 @@ function StackedBars({
                   </div>
                 }
               >
-                <div className="flex min-w-0 flex-1 flex-col justify-end">
+                <div
+                  className={cn(
+                    'flex flex-col items-center justify-end',
+                    compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
+                  )}
+                >
                   <div
-                    className="flex w-full flex-col-reverse overflow-hidden rounded-[2px]"
+                    className="flex w-full flex-col-reverse overflow-hidden rounded-sm"
                     style={{ height }}
                   >
                     {segs.map((s) => (
@@ -310,14 +320,25 @@ function StackedBars({
             );
           })}
         </div>
-        <div className="mt-2 flex justify-between text-10 text-[var(--text-tertiary)]">
+        <div
+          className={cn(
+            'mt-2 flex text-10 text-[var(--text-tertiary)]',
+            compact ? 'justify-between' : 'justify-between gap-4',
+          )}
+        >
           {series.map((p, i) =>
             i % tickEvery === 0 || i === series.length - 1 ? (
-              <span key={p.day} className="tabular-nums">
-                {p.day.slice(5).replace('-', '/')}
+              <span
+                key={p.day}
+                className={cn(
+                  'truncate text-center tabular-nums',
+                  compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
+                )}
+              >
+                {formatDayLabel(p.day, locale)}
               </span>
             ) : (
-              <span key={p.day} />
+              <span key={p.day} className="min-w-0 flex-1" />
             ),
           )}
         </div>
@@ -325,7 +346,7 @@ function StackedBars({
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
         {models.map((m) => (
           <div key={m.model} className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
+            <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: m.color }} />
             <span className="truncate">{m.model}</span>
           </div>
         ))}
@@ -412,7 +433,7 @@ function Donut({
             <div key={m.model} className="flex items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: m.color }} />
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ background: m.color }} />
                   <p className="truncate text-13 font-medium text-[var(--text-primary)]">{m.model}</p>
                 </div>
                 <p className="ml-[18px] mt-0.5 text-11 text-[var(--text-tertiary)]">
