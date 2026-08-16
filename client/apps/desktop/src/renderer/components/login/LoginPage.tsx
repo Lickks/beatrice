@@ -479,6 +479,96 @@ export function LoginPage() {
   const [awbError, setAwbError] = useState<string | null>(null);
   const [awbBusy, setAwbBusy] = useState(false);
   const [awbUrlInvalid, setAwbUrlInvalid] = useState(false);
+  /** 本地已有登录会话（token 在磁盘上），只是还没进主界面 / Server 暂时不可达。 */
+  const [awbHasSavedSession, setAwbHasSavedSession] = useState(false);
+  const [awbOffline, setAwbOffline] = useState(false);
+  const [awbRestoring, setAwbRestoring] = useState(awbProduct);
+  const awbRestoreAttemptedRef = useRef(false);
+
+  const isAwbAuthError = (message: string): boolean => {
+    const m = message.toLowerCase();
+    return (
+      m.includes('auth_invalid') ||
+      m.includes('unauthorized') ||
+      m.includes('401') ||
+      (m.includes('token') &&
+        (m.includes('invalid') || m.includes('expired') || m.includes('revoked')))
+    );
+  };
+
+  const enterAwbLocalSession = async () => {
+    if (localModePendingRef.current || !window.electronAPI?.authEnterLocal) return;
+    markLocalModeTransition(true);
+    try {
+      persistPrivacyConsent();
+      await window.electronAPI.authEnterLocal();
+      window.location.hash = '#/';
+    } finally {
+      markLocalModeTransition(false);
+    }
+  };
+
+  const restoreAwbSavedSession = async () => {
+    const api = window.electronAPI?.awb;
+    if (!api?.get) {
+      setAwbRestoring(false);
+      return;
+    }
+    try {
+      const snap = await api.get();
+      if (!snap?.configured || !snap.serverUrl || !snap.operator) {
+        setAwbHasSavedSession(false);
+        setAwbOffline(false);
+        setAwbRestoring(false);
+        return;
+      }
+      setAwbHasSavedSession(true);
+      setAwbServerUrl(snap.serverUrl);
+      setAwbOperator(snap.operator);
+      // 有本地 token 就先进主界面；Server 是否在线不决定登录态。
+      try {
+        const test = await api.testConnection();
+        if (!test.ok) {
+          const err = test.error ?? '';
+          if (isAwbAuthError(err)) {
+            setAwbOffline(false);
+            setAwbError(
+              t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }),
+            );
+            setAwbRestoring(false);
+            return;
+          }
+          setAwbOffline(true);
+          setAwbError(null);
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (isAwbAuthError(msg)) {
+          setAwbOffline(false);
+          setAwbError(
+            t('login.awb.sessionExpired', { defaultValue: '登录已失效，请重新输入密码' }),
+          );
+          setAwbRestoring(false);
+          return;
+        }
+        setAwbOffline(true);
+        setAwbError(null);
+      }
+      await enterAwbLocalSession();
+    } catch (e) {
+      log.warn('AWB saved session restore failed', e);
+    } finally {
+      setAwbRestoring(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!awbProduct || awbRestoreAttemptedRef.current) return;
+    awbRestoreAttemptedRef.current = true;
+    void restoreAwbSavedSession();
+    // 仅冷启动跑一次：预填已存账号并用本地 token 恢复会话。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awbProduct]);
 
   const awbLoginErrorMessage = (e: unknown): string => {
     const raw = e instanceof Error ? e.message : String(e);
@@ -524,15 +614,36 @@ export function LoginPage() {
 
   const renderAwbLogin = () => {
     if (!awbProduct) return null;
+    if (awbRestoring) {
+      return (
+        <LoginPanel testId="login-panel-awb-restoring">
+          <LoginTitleBlock
+            title={t('login.title')}
+            subtitle={t('login.awb.restoring', { defaultValue: '正在恢复上次登录…' })}
+            regionPill={regionPillKey ? t(regionPillKey) : undefined}
+          />
+          <LoginLoadingRing y={LOADING_RING.yPreparing} label={t('login.working')} />
+        </LoginPanel>
+      );
+    }
     const awbInputError = awbUrlInvalid || !!awbError;
+    const subtitle = awbOffline
+      ? t('login.awb.offlineSubtitle', {
+          defaultValue: '服务器暂时连不上。可以先进去，或等恢复后重试。',
+        })
+      : awbHasSavedSession
+        ? t('login.awb.savedSessionSubtitle', {
+            defaultValue: '已记住上次登录。服务器恢复后点继续即可，不必重输密码。',
+          })
+        : t('login.awb.subtitle', {
+            defaultValue: '输入服务器地址、账号和密码',
+          });
     return (
       <LoginPanel testId="login-panel-awb">
         <form onSubmit={submitAwbLogin} noValidate>
           <LoginTitleBlock
             title={t('login.title')}
-            subtitle={t('login.awb.subtitle', {
-              defaultValue: '输入服务器地址、账号和密码',
-            })}
+            subtitle={subtitle}
             regionPill={regionPillKey ? t(regionPillKey) : undefined}
           />
           <LoginInput
@@ -586,21 +697,47 @@ export function LoginPage() {
             placeholder={t('login.awb.passwordPlaceholder', { defaultValue: '密码' })}
             error={!!awbError}
           />
-          <LoginPrimaryButton
-            type="submit"
-            top={364}
-            disabled={!awbServerUrl.trim() || !awbOperator.trim() || !awbPassword}
-            loading={awbBusy}
-            testId="login-awb-submit"
-          >
-            {awbBusy ? t('login.working') : t('login.continue')}
-          </LoginPrimaryButton>
+          {awbHasSavedSession ? (
+            <LoginPrimaryButton
+              type="button"
+              top={364}
+              disabled={awbBusy || localModePending}
+              loading={awbBusy || localModePending}
+              testId="login-awb-resume"
+              onClick={() => {
+                setAwbBusy(true);
+                void restoreAwbSavedSession().finally(() => setAwbBusy(false));
+              }}
+            >
+              {awbBusy || localModePending
+                ? t('login.working')
+                : awbOffline
+                  ? t('login.awb.enterOffline', { defaultValue: '先进入客户端' })
+                  : t('login.continue')}
+            </LoginPrimaryButton>
+          ) : (
+            <LoginPrimaryButton
+              type="submit"
+              top={364}
+              disabled={!awbServerUrl.trim() || !awbOperator.trim() || !awbPassword}
+              loading={awbBusy}
+              testId="login-awb-submit"
+            >
+              {awbBusy ? t('login.working') : t('login.continue')}
+            </LoginPrimaryButton>
+          )}
           {awbUrlInvalid ? (
             <LoginErrorText top={448}>
               {t('login.awb.invalidServerUrl', { defaultValue: '请输入正确的服务器地址（http(s)://…）' })}
             </LoginErrorText>
           ) : awbError ? (
             <LoginErrorText top={448}>{awbError}</LoginErrorText>
+          ) : awbOffline ? (
+            <LoginErrorText top={448}>
+              {t('login.awb.offlineHint', {
+                defaultValue: '连不上服务器不会退出登录。恢复后即可继续使用。',
+              })}
+            </LoginErrorText>
           ) : null}
         </form>
       </LoginPanel>

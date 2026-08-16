@@ -4294,6 +4294,22 @@
       "INVALID_LOGIN_TICKET": "The sign-in session expired. Start again.",
       "INVALID_BIND_TICKET": "The verification session expired. Start again.",
       "REGION_MISMATCH": "The sign-in service region does not match this app."
+    },
+    "awb": {
+      "restoring": "Restoring your last session…",
+      "subtitle": "Enter server URL, account, and password",
+      "savedSessionSubtitle": "Last sign-in remembered. Continue when the server is back — no password needed.",
+      "offlineSubtitle": "Can't reach the server. You can still enter the app, or retry when it's back.",
+      "offlineHint": "A downed server does not sign you out. Retry after it comes back.",
+      "enterOffline": "Enter anyway",
+      "sessionExpired": "Session expired. Enter your password again.",
+      "serverUrlPlaceholder": "Server URL",
+      "operatorPlaceholder": "Account",
+      "passwordPlaceholder": "Password",
+      "invalidServerUrl": "Enter a valid server URL (http(s)://…)",
+      "invalidCredentials": "Incorrect account or password",
+      "rateLimited": "Too many attempts. Try again later.",
+      "bridgeUnavailable": "AWB bridge unavailable"
     }
   },
   "legacyMigration": {
@@ -9617,5 +9633,9 @@
       "title": "Recent turns",
       "unknownModel": "Unknown model"
     }
+  },
+  "awbOffline": {
+    "banner": "Can't reach the AWB server. You're still signed in — retry when it's back.",
+    "retry": "Retry"
   }
 }
