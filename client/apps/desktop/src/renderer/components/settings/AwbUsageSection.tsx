@@ -220,11 +220,13 @@ function StackedBars({
   dailyByModel,
   models,
   locale,
+  range,
 }: {
   series: AwbOperatorUsageSeriesPoint[];
   dailyByModel: AwbOperatorUsageDailyModelPoint[];
   models: { model: string; color: string }[];
   locale: string;
+  range: RangeDays;
 }) {
   const { t } = useTranslation();
   const byDayModel = useMemo(() => {
@@ -244,26 +246,32 @@ function StackedBars({
     1,
     ...series.map((p) => tokensOf(p)),
   );
-  const compact = series.length > 14;
+  const zoomed = range === 7;
   const axisDays = new Set([1, 6, 11, 16, 17, 22, 27]);
-  const axisLabels = compact
-    ? series.filter((p, i) => {
-        const n = Number(p.day.slice(8));
-        return axisDays.has(n) || i === 0 || i === series.length - 1;
-      })
-    : series;
+  const axis30 = series.filter((p, i) => {
+    const n = Number(p.day.slice(8));
+    return axisDays.has(n) || i === 0 || i === series.length - 1;
+  });
+  const axis7 = series.slice(-7);
+  const count = Math.max(series.length, 1);
+  const trackPct = zoomed ? (count / 7) * 100 : 100;
+  const shiftPct = zoomed ? ((count - 7) / count) * 100 : 0;
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
       <h3 className="text-13 font-medium text-[var(--text-primary)]">
         {t('awbUsage.trend.title')}
       </h3>
-      <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
+      <div className="mt-3 overflow-hidden rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
         <div
-          className={cn(
-            'flex h-44 items-end transition-[gap] duration-500 ease-out',
-            compact ? 'gap-[3px]' : 'justify-between gap-4',
-          )}
+          className="flex h-44 items-end will-change-transform"
+          style={{
+            width: `${trackPct}%`,
+            gap: zoomed ? 16 : 3,
+            transform: `translateX(-${shiftPct}%)`,
+            transition:
+              'width 520ms cubic-bezier(0.22, 1, 0.36, 1), transform 520ms cubic-bezier(0.22, 1, 0.36, 1), gap 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
         >
           {series.map((p) => {
             const total = tokensOf(p);
@@ -307,15 +315,13 @@ function StackedBars({
                   </div>
                 }
               >
-                <div
-                  className={cn(
-                    'flex h-full flex-col items-center justify-end transition-[flex-basis,width,max-width] duration-500 ease-out',
-                    compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
-                  )}
-                >
+                <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-end">
                   <div
-                    className="mt-auto flex w-full flex-col-reverse overflow-hidden rounded-sm transition-[height] duration-500 ease-out"
-                    style={{ height }}
+                    className="mt-auto flex w-full flex-col-reverse overflow-hidden rounded-sm"
+                    style={{
+                      height,
+                      transition: 'height 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
                   >
                     {segs.map((s) => (
                       <div
@@ -332,12 +338,27 @@ function StackedBars({
             );
           })}
         </div>
-        <div className="mt-2 flex justify-between text-10 text-[var(--text-tertiary)]">
-          {axisLabels.map((p) => (
-            <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
-              {formatAxisDay(p.day, locale)}
-            </span>
-          ))}
+        <div className="relative mt-2 h-4">
+          <div
+            className="absolute inset-0 flex justify-between text-10 text-[var(--text-tertiary)] transition-opacity duration-300"
+            style={{ opacity: zoomed ? 0 : 1 }}
+          >
+            {axis30.map((p) => (
+              <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
+                {formatAxisDay(p.day, locale)}
+              </span>
+            ))}
+          </div>
+          <div
+            className="absolute inset-0 flex justify-between text-10 text-[var(--text-tertiary)] transition-opacity duration-300"
+            style={{ opacity: zoomed ? 1 : 0 }}
+          >
+            {axis7.map((p) => (
+              <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
+                {formatAxisDay(p.day, locale)}
+              </span>
+            ))}
+          </div>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
@@ -608,10 +629,11 @@ export function AwbUsageSection() {
 
       <Heatmap series={data.series} today={today} locale={locale} />
       <StackedBars
-        series={windowed.series}
-        dailyByModel={windowed.dailyByModel}
+        series={data.series.slice(-30)}
+        dailyByModel={data.dailyByModel}
         models={windowed.models}
         locale={locale}
+        range={range}
       />
       <Donut models={windowed.models} total={windowed.totalTokens} locale={locale} />
 
