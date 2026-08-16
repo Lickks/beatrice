@@ -1728,6 +1728,21 @@ export function clearAwbOperatorIdentity(): void {
   notifyAuthListeners();
 }
 
+/**
+ * 产品模式：冷启动 / 会话已就绪路径的身份恢复。
+ * local 会话已持久化在 app-session.json 时，冷启动不会走 enterLocalMode
+ * （见 awb/productBootstrap），AWB operator 身份因此丢失 —— renderer 收
+ * 到 user:null，侧栏显示未登录、设置页退出按钮被 LogoutSection 隐藏。
+ * 这里补一次恢复并广播，让 renderer 拿到 awb: operator 身份。
+ * 幂等：profile 不存在 / 产品模式关闭时为无操作。
+ */
+export function restoreAwbOperatorIdentity(): AuthState {
+  tryRestoreAwbOperatorIdentity();
+  notifyRenderer();
+  notifyAuthListeners();
+  return snapshotAuthState();
+}
+
 /** Leave local mode without deleting its owner-scoped data. */
 export function exitLocalMode(): AuthState {
   if (getActiveAppSession().mode !== 'local') return snapshotAuthState();

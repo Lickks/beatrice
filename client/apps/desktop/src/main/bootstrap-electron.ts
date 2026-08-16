@@ -4295,17 +4295,21 @@ const registerIpcHandlers = () => {
   // enter local mode so cloud login is not a hard gate for Workbench.
   void import('./awb/productBootstrap.js')
     .then(({ maybeEnterAwbLocalMode }) =>
-      maybeEnterAwbLocalMode(async () => {
-        if (getActiveAppSession().mode === 'local') return authManager.getAuthState();
-        await authManager.waitForSessionInvalidation();
-        const releaseBoundary = beginAppSessionBoundary();
-        try {
-          await teardownAuthAccountBoundary('enter-local-mode');
-          return authManager.enterLocalMode();
-        } finally {
-          releaseBoundary();
-        }
-      }),
+      maybeEnterAwbLocalMode(
+        async () => {
+          if (getActiveAppSession().mode === 'local') return authManager.getAuthState();
+          await authManager.waitForSessionInvalidation();
+          const releaseBoundary = beginAppSessionBoundary();
+          try {
+            await teardownAuthAccountBoundary('enter-local-mode');
+            return authManager.enterLocalMode();
+          } finally {
+            releaseBoundary();
+          }
+        },
+        // local 会话已持久化时的身份恢复（不进 enterLocalMode 的分支）
+        () => authManager.restoreAwbOperatorIdentity(),
+      ),
     )
     .catch((err) => {
       createLogger('awb/product-bootstrap').warn('failed to schedule local bootstrap', {
