@@ -54,12 +54,14 @@ function weekdaySun0(day: string): number {
 
 function formatDayLabel(day: string, locale: string): string {
   const [y, m, d] = day.split('-').map(Number);
-  const date = new Date(y, (m ?? 1) - 1, d ?? 1);
-  try {
-    return new Intl.DateTimeFormat(locale, { month: 'long', day: 'numeric' }).format(date);
-  } catch {
-    return `${m}月${d}日`;
-  }
+  if (locale.toLowerCase().startsWith('zh')) return `${m}月${d}日`;
+  return `${m}/${d}`;
+}
+
+function formatAxisDay(day: string, locale: string): string {
+  const [, m, d] = day.split('-').map(Number);
+  if (locale.toLowerCase().startsWith('zh')) return `${m}月${d}日`;
+  return `${m}/${d}`;
 }
 
 function activeDays(series: AwbOperatorUsageSeriesPoint[]): number {
@@ -177,19 +179,16 @@ function Heatmap({
         {cols.map((col) => (
           <div key={col[0]} className="grid grid-rows-7 overflow-visible" style={{ gap: HEAT_GAP }}>
             {col.map((day) => {
-              const future = day > today;
               const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
-              const level = future ? 0 : levelOf(cell.tokens);
+              const level = levelOf(cell.tokens);
               const swatch = (
                 <span
                   className="block aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_rgba(255,255,255,0.55)]"
                   style={{
-                    background: future ? 'transparent' : HEAT_LEVELS[level],
-                    opacity: future ? 0 : 1,
+                    background: HEAT_LEVELS[level],
                   }}
                 />
               );
-              if (future) return <span key={day}>{swatch}</span>;
               return (
                 <Tip
                   key={day}
@@ -245,7 +244,12 @@ function StackedBars({
     ...series.map((p) => tokensOf(p)),
   );
   const compact = series.length > 14;
-  const tickEvery = compact ? Math.max(1, Math.floor(series.length / 6)) : 1;
+  const axisDays = new Set([1, 6, 11, 16, 17, 22, 27]);
+  const shouldLabel = (day: string, index: number) => {
+    if (!compact) return true;
+    const n = Number(day.slice(8));
+    return axisDays.has(n) || index === 0 || index === series.length - 1;
+  };
   const barGap = compact ? 'gap-[3px]' : 'gap-6';
 
   return (
@@ -329,7 +333,7 @@ function StackedBars({
           )}
         >
           {series.map((p, i) =>
-            i % tickEvery === 0 || i === series.length - 1 ? (
+            shouldLabel(p.day, i) ? (
               <span
                 key={p.day}
                 className={cn(
@@ -337,7 +341,7 @@ function StackedBars({
                   compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
                 )}
               >
-                {formatDayLabel(p.day, locale)}
+                {formatAxisDay(p.day, locale)}
               </span>
             ) : (
               <span key={p.day} className="min-w-0 flex-1" />
