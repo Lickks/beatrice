@@ -83,8 +83,8 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
       turns: num(totals.turns),
       turns_with_usage: num(totals.turns_with_usage),
     },
-    series: Array.isArray(r.series)
-      ? (r.series as unknown[]).flatMap((p) => {
+    series: Array.isArray(r.daily)
+      ? (r.daily as unknown[]).flatMap((p) => {
           if (!p || typeof p !== 'object') return [];
           const pt = p as Record<string, unknown>;
           const day = typeof pt.day === 'string' ? pt.day : '';
@@ -100,8 +100,8 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
           ];
         })
       : [],
-    recent: Array.isArray(r.recent)
-      ? (r.recent as unknown[]).flatMap((t) => {
+    recent: Array.isArray(r.recent_turns)
+      ? (r.recent_turns as unknown[]).flatMap((t) => {
           if (!t || typeof t !== 'object') return [];
           const turn = t as Record<string, unknown>;
           const id = typeof turn.id === 'string' ? turn.id : '';
