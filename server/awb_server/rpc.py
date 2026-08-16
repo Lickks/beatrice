@@ -80,6 +80,7 @@ class RpcRouter:
             "turn_get": self.turn_get,
             "turn_interrupt": self.turn_interrupt,
             "usage_report": self.usage_report,
+            "operator_usage": self.operator_usage,
             "approval_resolve": self.approval_resolve,
             "admin_stats": self.admin_stats,
             "admin_operator_list": self.admin_operator_list,
@@ -162,6 +163,22 @@ class RpcRouter:
             "display_name": op.display_name,
             "personal_root": op.personal_root,
         }
+
+    # --- usage ---
+
+    def operator_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Operator 查自己的模型用量（桌面端用量面板读回）。
+
+        admin_operator_usage 是管理员口径（可查任意 operator）；这里是
+        登录 operator 只读自己的汇总 + 日序列 + 近期 turn。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        days = int(params.get("days") or 30)
+        data = self.store.operator_usage(ctx.operator.name, days=days)
+        if not data:
+            raise RpcError("operator not found", "not_found", 404)
+        return data
 
     # --- workspace ---
 
@@ -427,6 +444,7 @@ class RpcRouter:
         delete_archive = bool(params.get("delete_archive") or params.get("delete") or False)
         # 解压体积不可预估：已超限直接拒绝，未超限由 L2/L3 兜底。
         self._quota_check(ctx, 0)
+        uid, gid = self._owner_ids(ctx)
         try:
             result = fsmod.fs_extract_archive(
                 root,
@@ -434,6 +452,8 @@ class RpcRouter:
                 dest_prefix=dest_prefix,
                 delete_archive=delete_archive,
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                owner_uid=uid,
+                owner_gid=gid,
             )
         except fsmod.FsError as e:
             status = 413 if e.code == "fs_too_large" else 400

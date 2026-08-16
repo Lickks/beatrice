@@ -185,6 +185,8 @@ def fs_extract_archive(
     delete_archive: bool = False,
     max_bytes: int | None = None,
     personal_root: Path | str | None = None,
+    owner_uid: int | None = None,
+    owner_gid: int | None = None,
 ) -> dict[str, Any]:
     """Safely extract a zip archive into the workspace.
 
@@ -261,6 +263,12 @@ def fs_extract_archive(
         except OSError:
             # Extraction already succeeded; leftover temp zip is non-fatal.
             pass
+
+    # Import/upload extract as root; isolation Claude runs as the operator.
+    # Leave mixed ownership and Git 2.35+ will also reject the workspace as
+    # "dubious ownership", hiding the create-page branch chip.
+    if written:
+        chown_tree_to_operator(dest_root, uid=owner_uid, gid=owner_gid)
 
     return {
         "archive": rel,

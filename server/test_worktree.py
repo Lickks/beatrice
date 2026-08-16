@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from awb_server.worktree import (
+    _git_subprocess_env,
     create,
     detect,
     list_branches,
@@ -44,6 +45,13 @@ def test_detect_git_repo(git_repo: Path) -> None:
     assert info["is_inside_worktree"] is False
     assert info["current_branch"] == "main"
     assert info["repo_root"] == str(git_repo.resolve())
+
+
+def test_git_env_sets_process_local_safe_directory() -> None:
+    env = _git_subprocess_env()
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert env["GIT_CONFIG_VALUE_0"] == "*"
 
 
 def test_detect_non_git(tmp_path: Path) -> None:

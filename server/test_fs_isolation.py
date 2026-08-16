@@ -131,6 +131,23 @@ def test_zip_normal_extract_ok(tmp_path: Path) -> None:
     assert (root / "b.txt").read_text(encoding="utf-8") == "yo"
 
 
+def test_zip_extract_chowns_tree_when_owner_given(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / "ok.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("dir/a.txt", "hi")
+    seen: list[tuple[Path, int | None, int | None]] = []
+
+    def _fake_chown(path, *, uid, gid):
+        seen.append((Path(path), uid, gid))
+        return 1
+
+    monkeypatch.setattr("awb_server.fs.chown_tree_to_operator", _fake_chown)
+    fs_extract_archive(root, "ok.zip", owner_uid=30002, owner_gid=30002)
+    assert seen == [(root.resolve(), 30002, 30002)]
+
+
 def test_zip_extract_with_dest_prefix_and_delete(tmp_path: Path) -> None:
     root = tmp_path / "ws"
     root.mkdir(parents=True)

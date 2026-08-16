@@ -55,6 +55,22 @@ class WorktreeError(Exception):
         self.message = message
 
 
+def _git_subprocess_env() -> dict[str, str]:
+    """Process-local git config so Server probes work on mixed-ownership imports.
+
+    Folder import extracts as root into an operator-owned workspace. Git 2.35+
+    then rejects ``rev-parse`` with ``dubious ownership``. Desktop retries via
+    ``safe.directory``; Server git only runs against already-resolved workspace
+    paths, so inject the same exception for this child process only — never
+    write the host global gitconfig.
+    """
+    env = os.environ.copy()
+    env["GIT_CONFIG_COUNT"] = "1"
+    env["GIT_CONFIG_KEY_0"] = "safe.directory"
+    env["GIT_CONFIG_VALUE_0"] = "*"
+    return env
+
+
 def _git(root: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
     """Run a git command inside the workspace. Raises WorktreeError on failure."""
     try:
@@ -64,6 +80,7 @@ def _git(root: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProce
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=_git_subprocess_env(),
         )
     except FileNotFoundError:
         raise WorktreeError("git 未安装", "git_not_installed") from None
