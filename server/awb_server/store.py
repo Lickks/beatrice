@@ -1522,7 +1522,7 @@ class Store:
         op = self.get_operator_by_name(operator_name)
         if not op:
             return None
-        days = max(1, min(int(days), 180))
+        days = max(1, min(int(days), 280))
         recent_limit = max(1, min(int(recent_limit), 100))
         since = _days_ago_iso(days)
         with self._conn() as conn:

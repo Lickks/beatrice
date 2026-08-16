@@ -18,10 +18,9 @@ import {
   type AwbOperatorUsageSeriesPoint,
 } from '@/hooks/useAwbOperatorUsage';
 
-const HEATMAP_DAYS = 180;
-const HEAT_WEEKS = 39;
-const HEAT_CELL = 10;
-const HEAT_GAP = 5;
+const HEATMAP_DAYS = 280;
+const HEAT_WEEKS = 40;
+const HEAT_GAP = 4;
 const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#22D3EE', '#FB7185'];
 const HEAT_LEVELS = ['#2A2A2E', '#3B4A5C', '#4A6F99', '#5B8FC4', '#7EB6E8'];
 
@@ -168,19 +167,23 @@ function Heatmap({
           <span>{t('awbUsage.heatmap.more')}</span>
         </div>
       </div>
-      <div className="flex w-full justify-between overflow-visible px-0.5 py-0.5">
+      <div
+        className="grid w-full overflow-visible"
+        style={{
+          gridTemplateColumns: `repeat(${HEAT_WEEKS}, minmax(0, 1fr))`,
+          gap: HEAT_GAP,
+        }}
+      >
         {cols.map((col) => (
-          <div key={col[0]} className="flex shrink-0 flex-col gap-[5px] overflow-visible">
+          <div key={col[0]} className="grid grid-rows-7 overflow-visible" style={{ gap: HEAT_GAP }}>
             {col.map((day) => {
               const future = day > today;
               const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
               const level = future ? 0 : levelOf(cell.tokens);
               const swatch = (
                 <span
-                  className="block rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_rgba(255,255,255,0.55)]"
+                  className="block aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_rgba(255,255,255,0.55)]"
                   style={{
-                    width: HEAT_CELL,
-                    height: HEAT_CELL,
                     background: future ? 'transparent' : HEAT_LEVELS[level],
                     opacity: future ? 0 : 1,
                   }}
@@ -345,7 +348,7 @@ function StackedBars({
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
         {models.map((m) => (
           <div key={m.model} className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
-            <span className="h-3 w-[2px] rounded-full" style={{ background: m.color }} />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
             <span className="truncate">{m.model}</span>
           </div>
         ))}
@@ -439,10 +442,10 @@ function Donut({
             </div>
           ) : null}
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <p className="text-[22px] font-semibold tabular-nums leading-7 text-[var(--text-primary)]">
+            <p className="text-[15px] font-semibold tabular-nums leading-5 text-[var(--text-primary)]">
               {formatZhTokens(total, locale)}
             </p>
-            <p className="text-11 text-[var(--text-tertiary)]">tokens</p>
+            <p className="text-[10px] text-[var(--text-tertiary)]">tokens</p>
           </div>
         </div>
         <div className="min-w-0 flex-1 divide-y divide-[var(--border-default)]">
@@ -450,7 +453,7 @@ function Donut({
             <div key={m.model} className="flex items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="h-3 w-[2px] shrink-0 rounded-full" style={{ background: m.color }} />
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: m.color }} />
                   <p className="truncate text-13 font-medium text-[var(--text-primary)]">{m.model}</p>
                 </div>
                 <p className="ml-[18px] mt-0.5 text-11 text-[var(--text-tertiary)]">
