@@ -290,7 +290,7 @@ function StackedBars({
                     {segs.map((s) => (
                       <div key={s.model} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 text-11">
                         <span
-                          className="h-3 w-[2px] shrink-0 rounded-full"
+                          className="h-3.5 w-[3px] shrink-0 rounded-full"
                           style={{ background: s.color }}
                         />
                         <span className="min-w-0 truncate">{s.model}</span>
@@ -304,12 +304,12 @@ function StackedBars({
               >
                 <div
                   className={cn(
-                    'flex flex-col items-center justify-end',
+                    'flex h-full flex-col items-center justify-end',
                     compact ? 'min-w-0 flex-1' : 'w-[52px] shrink-0',
                   )}
                 >
                   <div
-                    className="flex w-full flex-col-reverse overflow-hidden rounded-sm"
+                    className="mt-auto flex w-full flex-col-reverse overflow-hidden rounded-sm"
                     style={{ height }}
                   >
                     {segs.map((s) => (
@@ -430,10 +430,10 @@ function Donut({
             })}
           </svg>
           {hovered ? (
-            <div className="pointer-events-none absolute left-[calc(100%+8px)] top-2 z-20 rounded-lg border border-[var(--cmd-palette-border)] bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-[var(--tooltip-text)] shadow-lg">
+            <div className="pointer-events-none absolute left-1/2 top-[18%] z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[var(--cmd-palette-border)] bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-[var(--tooltip-text)] shadow-lg">
               <p className="flex items-center gap-1.5 whitespace-nowrap text-12 font-medium">
                 <span
-                  className="h-3 w-[2px] shrink-0 rounded-full"
+                  className="h-3.5 w-[3px] shrink-0 rounded-full"
                   style={{ background: hovered.color }}
                 />
                 {hovered.model}
