@@ -12,6 +12,7 @@ import { VoiceInputSection } from './VoiceInputSection';
 import { AppearanceSection } from './AppearanceSection';
 import { SubagentModelSection } from './SubagentModelSection';
 import { ProvidersSection } from './ProvidersSection';
+import { AwbModelCatalogSection } from './AwbModelCatalogSection';
 import { McpServersSection } from './McpServersSection';
 import { RemoteControlSection } from './RemoteControlSection';
 import { NotificationSection } from './NotificationSection';
@@ -460,7 +461,13 @@ export function SettingsView() {
                 aria-labelledby="settings-tab-providers"
               >
                 <section className="pb-[18px]" aria-label={t('settings.sections.providers')}>
-                  <ProvidersSection />
+                  {isAwbProductModeEnabled() ? (
+                    // AWB 产品模式：模型全部来自 Workbench Server，本机供应商配置无意义，
+                    // providers 页替换为 Server 模型目录只读视图。
+                    <AwbModelCatalogSection />
+                  ) : (
+                    <ProvidersSection />
+                  )}
                 </section>
               </div>
             )}

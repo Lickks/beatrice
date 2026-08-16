@@ -9,6 +9,7 @@ import { useUpdateStatus } from '@/hooks/useUpdateStatus';
 import { useUpdateBannerDismiss } from '@/hooks/useUpdateBannerDismiss';
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 import { shouldLabelRegion } from '../../../shared/regionCode';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { MobileDownloadDialog } from './MobileDownloadDialog';
 
 interface UserInfoSectionProps {
@@ -87,24 +88,28 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
     navigate('/settings?tab=remote-control&section=devices');
   };
 
-  const mobileDownloadEntry = (
-    <button
-      ref={mobileDownloadButtonRef}
-      type="button"
-      onClick={() => setMobileDownloadOpen(true)}
-      aria-label={t('sidebar.user.downloadMobile')}
-      className={cn(
-        'mobile-download-btn',
-        'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full',
-        !isCollapsed && 'mr-1',
-        'border border-[var(--sidebar-user-card-border)] bg-[var(--sidebar-user-card-bg)]',
-        'text-[var(--sidebar-user-card-text)] transition-colors hover:bg-sidebar-item-hover',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-      )}
-    >
-      <Smartphone className="h-3 w-3" aria-hidden="true" />
-    </button>
-  );
+  // AWB 产品模式没有移动端配套：下载手机版入口与设备弹窗整组隐藏
+  //（移动端已从本 fork 移除，AWB 下 remoteAvailable 也恒为 false）。
+  const mobileDownloadEntry = isAwbProductModeEnabled()
+    ? null
+    : (
+        <button
+          ref={mobileDownloadButtonRef}
+          type="button"
+          onClick={() => setMobileDownloadOpen(true)}
+          aria-label={t('sidebar.user.downloadMobile')}
+          className={cn(
+            'mobile-download-btn',
+            'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full',
+            !isCollapsed && 'mr-1',
+            'border border-[var(--sidebar-user-card-border)] bg-[var(--sidebar-user-card-bg)]',
+            'text-[var(--sidebar-user-card-text)] transition-colors hover:bg-sidebar-item-hover',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+          )}
+        >
+          <Smartphone className="h-3 w-3" aria-hidden="true" />
+        </button>
+      );
 
   if (isCollapsed) {
     return (
@@ -157,14 +162,16 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
           </button>
           {mobileDownloadEntry}
         </div>
-        <MobileDownloadDialog
-          open={mobileDownloadOpen}
-          onOpenChange={setMobileDownloadOpen}
-          remoteAvailable={remoteAvailable}
-          onOpenRemoteSettings={openRemoteSettings}
-          onOpenDevices={openLinkedDevices}
-          triggerRef={mobileDownloadButtonRef}
-        />
+        {!isAwbProductModeEnabled() && (
+          <MobileDownloadDialog
+            open={mobileDownloadOpen}
+            onOpenChange={setMobileDownloadOpen}
+            remoteAvailable={remoteAvailable}
+            onOpenRemoteSettings={openRemoteSettings}
+            onOpenDevices={openLinkedDevices}
+            triggerRef={mobileDownloadButtonRef}
+          />
+        )}
       </>
     );
   }
@@ -292,14 +299,16 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
         )}
       </div>
 
-      <MobileDownloadDialog
-        open={mobileDownloadOpen}
-        onOpenChange={setMobileDownloadOpen}
-        remoteAvailable={remoteAvailable}
-        onOpenRemoteSettings={openRemoteSettings}
-        onOpenDevices={openLinkedDevices}
-        triggerRef={mobileDownloadButtonRef}
-      />
+      {!isAwbProductModeEnabled() && (
+        <MobileDownloadDialog
+          open={mobileDownloadOpen}
+          onOpenChange={setMobileDownloadOpen}
+          remoteAvailable={remoteAvailable}
+          onOpenRemoteSettings={openRemoteSettings}
+          onOpenDevices={openLinkedDevices}
+          triggerRef={mobileDownloadButtonRef}
+        />
+      )}
     </div>
   );
 }
