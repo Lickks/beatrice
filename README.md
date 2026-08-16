@@ -26,14 +26,14 @@
 |---|---|
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
-| fork 点（上游 `main`） | `764d0b942`（2026-08-12） |
+| fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 桌面目录 | `client/`（产品改动直接落在本仓） |
 | 不包含 | Cindy 的 Android / iOS（已从本仓移除） |
 
 说明：
 
 - Cindy 另有一个更早的 `v1.0.0` tag（2026-07-25），**不是**本仓底座。当前线以 **v0.1.44** 为准。
-- 上游更新按需挑选合入 `client/`，不要整仓快进 Cindy `main`。
+- 上游更新**按需挑选**合入 `client/`，不要整仓快进 Cindy `main`。接入流程与基线更新记录见 [docs/Cindy上游接入手册.md](docs/Cindy上游接入手册.md)。
 
 ## 架构
 

@@ -13,6 +13,7 @@ AWB 文档入口。实现以仓库代码为准；本目录只收术语、协议�
 | [运维手册-Server.md](运维手册-Server.md) | 本机/服务器跑 Server、隔离、限流 |
 | [运维手册-Admin后台.md](运维手册-Admin后台.md) | 建号、重置密码、Admin 日常 |
 | [使用手册-Beatrice客户端.md](使用手册-Beatrice客户端.md) | Beatrice 客户端与产品模式 |
+| [Cindy上游接入手册.md](Cindy上游接入手册.md) | 接入 Cindy 新版本：流程 + 当前基线 + 四档筛选 |
 
 ## 协议与隔离
 
