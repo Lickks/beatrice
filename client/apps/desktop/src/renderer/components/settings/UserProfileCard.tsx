@@ -115,8 +115,18 @@ export function UserProfileCard() {
     }
   };
 
-  /** AWB 管理端 operator 身份：无服务端资料可编辑，隐藏铅笔；登出走原版 LogoutSection。 */
+  /** AWB 管理端 operator 身份：无服务端资料可编辑，隐藏铅笔；退出按钮落在卡片右侧。 */
   const isAwbOperatorIdentity = user.id.startsWith('awb:');
+
+  const handleAwbLogout = async () => {
+    try {
+      await window.electronAPI?.awb?.logout();
+      await exitLocalMode();
+      toast.success(t('settings.awb.loggedOut', { defaultValue: '已登出 Workbench Server' }));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   return (
     <div
@@ -126,42 +136,65 @@ export function UserProfileCard() {
         'border border-[var(--settings-profile-card-border)]',
       )}
     >
-      {/* Avatar — 52×52 pill;点击与右侧铅笔一样打开编辑弹窗 */}
-      <button
-        type="button"
-        onClick={() => setEditOpen(true)}
-        aria-label={t('settings.userProfile.edit.open')}
-        title={t('settings.userProfile.edit.open')}
-        className={cn(
-          'group relative h-[52px] w-[52px] shrink-0 cursor-pointer rounded-full',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
-        )}
-      >
-        {user.avatar && !avatarError ? (
-          <img
-            src={user.avatar}
-            alt={avatarAlt}
-            className={cn(
-              'h-[52px] w-[52px] rounded-full object-cover',
-              'transition-opacity group-hover:opacity-80',
-            )}
-            onError={() => setAvatarError(true)}
-          />
-        ) : (
-          <div
-            className={cn(
-              'flex h-[52px] w-[52px] items-center justify-center rounded-full',
-              'bg-[var(--settings-profile-avatar-bg)]',
-              // 无头像的首字母兜底加一圈细描边,与卡片边框同 token,避免圆盘悬空
-              'border border-[var(--settings-profile-card-border)]',
-              'text-18 font-medium text-[var(--settings-profile-avatar-text)]',
-              'transition-colors group-hover:bg-[var(--settings-profile-card-border)]',
-            )}
-          >
-            {initial}
-          </div>
-        )}
-      </button>
+      {/* Avatar — 52×52 pill;云账号点击打开编辑弹窗，AWB 无资料可编。 */}
+      {isAwbOperatorIdentity ? (
+        <div className="relative h-[52px] w-[52px] shrink-0 rounded-full">
+          {user.avatar && !avatarError ? (
+            <img
+              src={user.avatar}
+              alt={avatarAlt}
+              className="h-[52px] w-[52px] rounded-full object-cover"
+              onError={() => setAvatarError(true)}
+            />
+          ) : (
+            <div
+              className={cn(
+                'flex h-[52px] w-[52px] items-center justify-center rounded-full',
+                'bg-[var(--settings-profile-avatar-bg)]',
+                'border border-[var(--settings-profile-card-border)]',
+                'text-18 font-medium text-[var(--settings-profile-avatar-text)]',
+              )}
+            >
+              {initial}
+            </div>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setEditOpen(true)}
+          aria-label={t('settings.userProfile.edit.open')}
+          title={t('settings.userProfile.edit.open')}
+          className={cn(
+            'group relative h-[52px] w-[52px] shrink-0 cursor-pointer rounded-full',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
+          )}
+        >
+          {user.avatar && !avatarError ? (
+            <img
+              src={user.avatar}
+              alt={avatarAlt}
+              className={cn(
+                'h-[52px] w-[52px] rounded-full object-cover',
+                'transition-opacity group-hover:opacity-80',
+              )}
+              onError={() => setAvatarError(true)}
+            />
+          ) : (
+            <div
+              className={cn(
+                'flex h-[52px] w-[52px] items-center justify-center rounded-full',
+                'bg-[var(--settings-profile-avatar-bg)]',
+                'border border-[var(--settings-profile-card-border)]',
+                'text-18 font-medium text-[var(--settings-profile-avatar-text)]',
+                'transition-colors group-hover:bg-[var(--settings-profile-card-border)]',
+              )}
+            >
+              {initial}
+            </div>
+          )}
+        </button>
+      )}
 
       <div className="min-w-0 flex-1">
         <p className="min-w-0 truncate text-18 font-medium leading-[1.2] text-[var(--settings-profile-name)]">
@@ -214,8 +247,23 @@ export function UserProfileCard() {
         )}
       </div>
 
-      {/* 右上角：AWB 身份无服务端资料可编辑，隐藏铅笔（登出走原版 LogoutSection） */}
-      {!isAwbOperatorIdentity && (
+      {isAwbOperatorIdentity ? (
+        <button
+          type="button"
+          onClick={() => void handleAwbLogout()}
+          aria-label={t('settings.logout.aria')}
+          className={cn(
+            'flex h-[34px] shrink-0 items-center justify-center rounded-full px-3.5',
+            'border border-[var(--settings-logout-border)] bg-[var(--settings-logout-bg)]',
+            'text-12 font-medium text-[var(--settings-logout-text)]',
+            'hover:bg-[var(--settings-logout-hover-bg)]',
+            'transition-colors',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-soft)]',
+          )}
+        >
+          {t('settings.logout.button')}
+        </button>
+      ) : (
         <>
           <button
             type="button"
