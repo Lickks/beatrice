@@ -352,7 +352,7 @@ function StackedBars({
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
         {models.map((m) => (
           <div key={m.model} className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
+            <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: m.color }} />
             <span className="truncate">{m.model}</span>
           </div>
         ))}
@@ -457,7 +457,7 @@ function Donut({
             <div key={m.model} className="flex items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: m.color }} />
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: m.color }} />
                   <p className="truncate text-13 font-medium text-[var(--text-primary)]">{m.model}</p>
                 </div>
                 <p className="ml-[18px] mt-0.5 text-11 text-[var(--text-tertiary)]">
