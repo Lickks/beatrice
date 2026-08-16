@@ -60,7 +60,13 @@ import {
   loadDialogueGroupCollapsed,
   persistDialogueGroupCollapsed,
 } from '../../hooks/helpers/sidebarFilterCore';
-import { buildMainListEntries, type MainListEntry } from '../../lib/mainListModel';
+import {
+  advanceViewedPriorityHold,
+  buildMainListEntries,
+  holdViewedPriorityRank,
+  type MainListEntry,
+  type ViewedPriorityHoldState,
+} from '../../lib/mainListModel';
 import { buildSessionSourceLabelMap } from '../../lib/sessionSourceLabel';
 import {
   awbHideDialogueEntry,
@@ -102,6 +108,22 @@ const HEADER_HOVER_ACTION_CLASS = cn(
 
 const HEADER_ACTIONS_CLASS = cn('flex items-center gap-0.5 -mt-px', HEADER_HOVER_ACTION_CLASS);
 
+// 优先级排序的「看的时候钉住、离开后再落到已看过最前」是模块生命周期内的展示态,
+// 不落盘。放模块级而不是组件 ref:ProjectsSection 重挂(含 React Strict Mode
+// 双挂)不能丢掉正在看的档位,否则看的过程中会跳到其余档。
+export const viewedPriorityHold: ViewedPriorityHoldState = {
+  prevViewedId: undefined,
+  heldPriorityRanks: new Map(),
+  recentlyViewedAtMs: new Map(),
+};
+
+export function holdSidebarViewedPriority(
+  sessionId: string,
+  ctx: Parameters<typeof holdViewedPriorityRank>[2],
+): void {
+  holdViewedPriorityRank(viewedPriorityHold, sessionId, ctx);
+}
+
 export interface ProjectsSectionProps {
   unclassified: Session[];
   /** 已经按 filter.projects 过滤后、仅会被渲染的 Project 子集。 */
@@ -128,6 +150,11 @@ export interface ProjectsSectionProps {
   collapsed: Set<string>;
   isAllCollapsed: boolean;
   activeSessionId?: string;
+  /**
+   * 当前注视中的任务(files 路由下 activeSessionId 为空,回落到被浏览文件所属任务)。
+   * 优先级排序用它钉住打开时的档位,离开后再落到已看过最前。
+   */
+  viewedSessionId?: string;
   runningSessionIds: ReadonlySet<string>;
   /** /ctr 接管中的 sessionIds — SessionItem 用来切换左侧 icon */
   attachedSessionIds: ReadonlySet<string>;
@@ -181,6 +208,7 @@ export function ProjectsSection({
   collapsed,
   isAllCollapsed,
   activeSessionId,
+  viewedSessionId,
   runningSessionIds,
   attachedSessionIds,
   notifications,
@@ -269,6 +297,8 @@ export function ProjectsSection({
   const attentionKinds = useSessionAttentionKinds();
   const urgentSet = useSessionAttentionUrgencySet();
   const remoteActivityRevision = useRemoteSessionActivityRevision();
+  // 正在看的任务 id:files 路由下回落到被浏览文件所属任务。
+  const viewedIdForSort = viewedSessionId ?? activeSessionId;
   const collapsedAttentionToneFor = useCallback(
     (sessions: readonly Session[]) =>
       resolveCollapsedProjectAttentionTone({
@@ -292,33 +322,44 @@ export function ProjectsSection({
 
   // 混排模型(D 期):项目行 / 散排对话 / 对话组统一为顶层条目并按同一口径排序。
   // 这有意推翻旧「Dialogue 固定段在 Projects 之后」的裁决(mainListModel.ts 文件头)。
-  const mixedEntries = useMemo(
-    () =>
-      buildMainListEntries({
-        projects,
-        dialogues,
-        groupBy: filter.groupBy,
-        groupDialogue: filter.groupDialogue,
-        sortBy: filter.sortBy,
-        manualProjectOrder: filter.manualProjectOrder,
-        priorityContext: {
-          runningSessionIds,
-          attentionSessionIds: notifications,
-          waitingSessionIds,
-        },
-      }),
-    [
+  const mixedEntries = useMemo(() => {
+    const hold = advanceViewedPriorityHold(
+      viewedPriorityHold,
+      viewedIdForSort,
+      {
+        runningSessionIds,
+        attentionSessionIds: notifications,
+        waitingSessionIds,
+      },
+      Date.now(),
+    );
+    return buildMainListEntries({
       projects,
       dialogues,
-      filter.groupBy,
-      filter.groupDialogue,
-      filter.sortBy,
-      filter.manualProjectOrder,
-      runningSessionIds,
-      notifications,
-      waitingSessionIds,
-    ],
-  );
+      groupBy: filter.groupBy,
+      groupDialogue: filter.groupDialogue,
+      sortBy: filter.sortBy,
+      manualProjectOrder: filter.manualProjectOrder,
+      priorityContext: {
+        runningSessionIds,
+        attentionSessionIds: notifications,
+        waitingSessionIds,
+        heldPriorityRanks: hold.heldPriorityRanks,
+        recentlyViewedAtMs: hold.recentlyViewedAtMs,
+      },
+    });
+  }, [
+    projects,
+    dialogues,
+    filter.groupBy,
+    filter.groupDialogue,
+    filter.sortBy,
+    filter.manualProjectOrder,
+    runningSessionIds,
+    notifications,
+    waitingSessionIds,
+    viewedIdForSort,
+  ]);
 
   // 顶层条目折叠:最多显示 N 条,超出收起 + 「显示全部 N 项」。与会话同一套
   // 规则(getSessionListCollapseView):始终保留"有需关注会话"的条目、以及包含当前会话的
@@ -342,7 +383,7 @@ export function ProjectsSection({
     showAll: showAllProjects,
     disableCollapse: false,
     isFiltering: false,
-    isActiveEntry: (entry) => entrySessions(entry).some((s) => s.id === activeSessionId),
+    isActiveEntry: (entry) => entrySessions(entry).some((s) => s.id === viewedIdForSort),
     hasAttentionEntry: (entry) => entrySessions(entry).some((s) => notifications.has(s.id)),
   });
   // SortableList 拖拽仍只作用于项目行(手动排序收窄裁决,设计文档 §9.3):

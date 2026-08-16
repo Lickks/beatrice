@@ -106,4 +106,12 @@ describe('Projects sidebar section', () => {
     expect(projectsSectionSource).toContain('{!isSectionCollapsed && foldState !== null && (');
     expect(projectsSectionSource).toContain('isCollapsed={collapsed.has(project.projectKey)}');
   });
+
+  // 优先级排序「看的时候钉住档位、离开后再落到已看过最前」：本仓无设备分组层，
+  // 上游同名用例里校验设备分组源码文本的断言不适用，只保留钉住机制这三条。
+  it('holds the viewed task priority rank while it is being read', () => {
+    expect(projectsSectionSource).toContain('advanceViewedPriorityHold(');
+    expect(projectsSectionSource).toContain('holdViewedPriorityRank(');
+    expect(projectsSectionSource).toContain('viewedSessionId ?? activeSessionId');
+  });
 });
