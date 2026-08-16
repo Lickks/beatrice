@@ -4218,6 +4218,17 @@ export function CCAgentSessionView({
                   barWidth={inputWidth}
                 />
               ) : (
+                <>
+                {awbWorkspaceForeign ? (
+                  <div
+                    role="status"
+                    className="mb-2 rounded-xl border border-[var(--border-default)] bg-[var(--warning-bg-soft)] px-3 py-2 text-12 leading-5 text-[var(--text-secondary)]"
+                  >
+                    {t('ccAgent.layout.awbForeignWorkspace', {
+                      defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
+                    })}
+                  </div>
+                ) : null}
                 <ChatInput
                   onSend={handleSend}
                   onBeforeVoiceInputStart={handleBeforeVoiceInputStart}
@@ -4300,6 +4311,7 @@ export function CCAgentSessionView({
                   // 协同模式入口已从「+」菜单隐藏；Orca 运行时仍可由侧栏/工具链使用。
                   // 不再向 ChatInput 传 collaboration，避免菜单项出现。
                 />
+                </>
               )}
 
               {/* F-FP-5: workingDir — always rendered to prevent layout shift
