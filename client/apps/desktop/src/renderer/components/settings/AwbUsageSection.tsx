@@ -10,6 +10,7 @@ import { Flame, MessageSquare, RefreshCcw, Sparkles, CalendarDays, Users } from 
 import { cn } from '@/lib/utils';
 import { formatCompactTokens } from '@/lib/usageFormat';
 import { Spinner } from '@/components/ui/spinner';
+import { Tip } from '@/components/ui/tooltip';
 import {
   useAwbOperatorUsage,
   type AwbOperatorUsage,
@@ -47,6 +48,16 @@ function shiftDay(day: string, delta: number): string {
 function weekdaySun0(day: string): number {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(y, (m ?? 1) - 1, d ?? 1).getDay();
+}
+
+function formatDayLabel(day: string, locale: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y, (m ?? 1) - 1, d ?? 1);
+  try {
+    return new Intl.DateTimeFormat(locale, { month: 'long', day: 'numeric' }).format(date);
+  } catch {
+    return `${m}月${d}日`;
+  }
 }
 
 function activeDays(series: AwbOperatorUsageSeriesPoint[]): number {
@@ -105,13 +116,18 @@ function StatCard({
 function Heatmap({
   series,
   today,
+  locale,
 }: {
   series: AwbOperatorUsageSeriesPoint[];
   today: string;
+  locale: string;
 }) {
   const { t } = useTranslation();
-  const byDay = useMemo(() => new Map(series.map((p) => [p.day, tokensOf(p)])), [series]);
-  const values = [...byDay.values()].filter((v) => v > 0).sort((a, b) => a - b);
+  const byDay = useMemo(
+    () => new Map(series.map((p) => [p.day, { tokens: tokensOf(p), turns: p.turns }])),
+    [series],
+  );
+  const values = [...byDay.values()].map((v) => v.tokens).filter((v) => v > 0).sort((a, b) => a - b);
   const q = (p: number) =>
     values.length ? values[Math.min(values.length - 1, Math.floor(p * values.length))] : 0;
   const thresholds: [number, number, number] = [q(0.25), q(0.5), q(0.75)];
@@ -155,18 +171,34 @@ function Heatmap({
           <div key={col[0]} className="flex flex-col gap-[3px]">
             {col.map((day) => {
               const future = day > today;
-              const tokens = byDay.get(day) ?? 0;
-              const level = future ? 0 : levelOf(tokens);
-              return (
-                <div
-                  key={day}
-                  title={future ? undefined : `${day} · ${formatCompactTokens(tokens)}`}
-                  className="h-[11px] w-[11px] rounded-[2px]"
+              const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
+              const level = future ? 0 : levelOf(cell.tokens);
+              const swatch = (
+                <span
+                  className="block h-[11px] w-[11px] rounded-[2px]"
                   style={{
                     background: future ? 'transparent' : HEAT_LEVELS[level],
                     opacity: future ? 0 : 1,
                   }}
                 />
+              );
+              if (future) return <span key={day}>{swatch}</span>;
+              return (
+                <Tip
+                  key={day}
+                  delay={150}
+                  text={
+                    <span className="whitespace-nowrap">
+                      {t('awbUsage.heatmap.tip', {
+                        date: formatDayLabel(day, locale),
+                        tokens: formatZhTokens(cell.tokens, locale),
+                        turns: cell.turns,
+                      })}
+                    </span>
+                  }
+                >
+                  {swatch}
+                </Tip>
               );
             })}
           </div>
@@ -188,10 +220,6 @@ function StackedBars({
   locale: string;
 }) {
   const { t } = useTranslation();
-  const colorOf = useMemo(
-    () => new Map(models.map((m) => [m.model, m.color])),
-    [models],
-  );
   const byDayModel = useMemo(() => {
     const map = new Map<string, Map<string, number>>();
     for (const row of dailyByModel) {
@@ -234,26 +262,51 @@ function StackedBars({
             }
             const height = Math.max(total > 0 ? 4 : 0, Math.round((total / max) * 160));
             return (
-              <div
+              <Tip
                 key={p.day}
-                className="flex min-w-0 flex-1 flex-col justify-end"
-                title={`${p.day} · ${formatZhTokens(total, locale)}`}
+                delay={150}
+                text={
+                  <div className="flex min-w-[180px] flex-col gap-1.5">
+                    <div className="text-12 font-medium">
+                      {t('awbUsage.trend.tipHead', {
+                        date: formatDayLabel(p.day, locale),
+                        tokens: formatZhTokens(total, locale),
+                      })}
+                    </div>
+                    {segs.map((s) => (
+                      <div key={s.model} className="flex items-center justify-between gap-4 text-11">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ background: s.color }}
+                          />
+                          <span className="truncate">{s.model}</span>
+                        </span>
+                        <span className="shrink-0 tabular-nums">
+                          {formatInt(s.tokens)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                }
               >
-                <div
-                  className="flex w-full flex-col-reverse overflow-hidden rounded-[2px]"
-                  style={{ height }}
-                >
-                  {segs.map((s) => (
-                    <div
-                      key={s.model}
-                      style={{
-                        height: `${total > 0 ? (s.tokens / total) * 100 : 0}%`,
-                        background: s.color,
-                      }}
-                    />
-                  ))}
+                <div className="flex min-w-0 flex-1 flex-col justify-end">
+                  <div
+                    className="flex w-full flex-col-reverse overflow-hidden rounded-[2px]"
+                    style={{ height }}
+                  >
+                    {segs.map((s) => (
+                      <div
+                        key={s.model}
+                        style={{
+                          height: `${total > 0 ? (s.tokens / total) * 100 : 0}%`,
+                          background: s.color,
+                        }}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </div>
+              </Tip>
             );
           })}
         </div>
@@ -291,6 +344,8 @@ function Donut({
   locale: string;
 }) {
   const { t } = useTranslation();
+  const [hoverModel, setHoverModel] = useState<string | null>(null);
+  const hovered = models.find((m) => m.model === hoverModel) ?? null;
   const r = 42;
   const c = 2 * Math.PI * r;
   let offset = 0;
@@ -325,12 +380,26 @@ function Donut({
                   strokeDasharray={dash}
                   strokeDashoffset={-offset}
                   strokeLinecap="butt"
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoverModel(m.model)}
+                  onMouseLeave={() => setHoverModel(null)}
                 />
               );
               offset += len;
               return el;
             })}
           </svg>
+          {hovered ? (
+            <div className="pointer-events-none absolute left-[72%] top-3 z-10 rounded-lg border border-[var(--cmd-palette-border)] bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-[var(--tooltip-text)] shadow-lg">
+              <p className="whitespace-nowrap text-12 font-medium">{hovered.model}</p>
+              <p className="whitespace-nowrap text-11 text-[var(--text-tertiary)]">
+                {t('awbUsage.models.tip', {
+                  tokens: formatZhTokens(hovered.tokens, locale),
+                  pct: hovered.pct,
+                })}
+              </p>
+            </div>
+          ) : null}
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <p className="text-[22px] font-semibold tabular-nums leading-7 text-[var(--text-primary)]">
               {formatZhTokens(total, locale)}
@@ -496,7 +565,7 @@ export function AwbUsageSection() {
         />
       </div>
 
-      <Heatmap series={data.series} today={today} />
+      <Heatmap series={data.series} today={today} locale={locale} />
       <StackedBars
         series={windowed.series}
         dailyByModel={windowed.dailyByModel}

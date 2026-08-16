@@ -9648,13 +9648,16 @@
     "heatmap": {
       "title": "Activity heatmap",
       "less": "Less",
-      "more": "More"
+      "more": "More",
+      "tip": "{{date}}: {{tokens}} tokens · {{turns}} turns"
     },
     "trend": {
-      "title": "Daily token trend"
+      "title": "Daily token trend",
+      "tipHead": "{{date}} · {{tokens}} tokens"
     },
     "models": {
-      "title": "Model usage"
+      "title": "Model usage",
+      "tip": "{{tokens}} tokens  {{pct}}%"
     }
   },
   "awbOffline": {

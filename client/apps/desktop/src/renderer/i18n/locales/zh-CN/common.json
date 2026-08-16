@@ -9634,13 +9634,16 @@
     "heatmap": {
       "title": "活跃热力图",
       "less": "较少",
-      "more": "较多"
+      "more": "较多",
+      "tip": "{{date}}：{{tokens}} Tokens · {{turns}} 轮"
     },
     "trend": {
-      "title": "按天 Token 趋势"
+      "title": "按天 Token 趋势",
+      "tipHead": "{{date}} · {{tokens}} tokens"
     },
     "models": {
-      "title": "模型用量"
+      "title": "模型用量",
+      "tip": "{{tokens}} tokens　{{pct}}%"
     }
   },
   "awbOffline": {
