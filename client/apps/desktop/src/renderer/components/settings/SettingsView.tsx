@@ -44,7 +44,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { getLastWorkingDir, subscribeToLastWorkingDir } from '@/state/lastWorkingDir';
 import { BillingSettingsSection } from '@/features/billing/BillingPage';
 import { canAccessBillingSettings } from './billingVisibility';
-import { awbHiddenSettingsTabs } from '../../../shared/awbProductMode';
+import { AwbUsageSection } from './AwbUsageSection';
+import { awbHiddenSettingsTabs, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const DEFAULT_SETTINGS_MENU_WIDTH = 260;
 
@@ -366,10 +367,16 @@ export function SettingsView() {
                 aria-labelledby="settings-tab-billing"
               >
                 <section aria-label={t('settings.sections.billing')}>
-                  <BillingSettingsSection
-                    key={`billing:${dataOwnerId ?? 'none'}`}
-                    accountId={dataOwnerId}
-                  />
+                  {isAwbProductModeEnabled() ? (
+                    // AWB 产品模式：billing tab 展示登录 operator 的个人模型用量
+                    // （Server operator_usage），云计费面在 AWB 下无意义。
+                    <AwbUsageSection />
+                  ) : (
+                    <BillingSettingsSection
+                      key={`billing:${dataOwnerId ?? 'none'}`}
+                      accountId={dataOwnerId}
+                    />
+                  )}
                 </section>
               </div>
             )}

@@ -9594,5 +9594,28 @@
         "downloads": "Downloads"
       }
     }
+  },
+  "awbUsage": {
+    "refresh": "Refresh",
+    "unavailable": "Failed to load usage. Make sure you are connected to the AWB server.",
+    "notConfigured": "No AWB server configured, usage is unavailable.",
+    "empty": "No usage recorded in the last 30 days.",
+    "noCost": "—",
+    "summary": {
+      "title": "Usage summary (last 30 days)",
+      "tokens": "Total tokens",
+      "today": "Today",
+      "cost": "Cost",
+      "turns": "Turns",
+      "days": "Last {{count}} days"
+    },
+    "daily": {
+      "title": "Daily usage trend",
+      "description": "Daily token consumption (input + output); missing days count as zero."
+    },
+    "recent": {
+      "title": "Recent turns",
+      "unknownModel": "Unknown model"
+    }
   }
 }

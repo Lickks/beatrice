@@ -9580,5 +9580,28 @@
         "downloads": "下载"
       }
     }
+  },
+  "awbUsage": {
+    "refresh": "刷新",
+    "unavailable": "用量读取失败，请确认已连接 AWB Server。",
+    "notConfigured": "尚未配置 AWB Server，无法读取用量。",
+    "empty": "近 30 天还没有用量记录。",
+    "noCost": "—",
+    "summary": {
+      "title": "用量汇总（近 30 天）",
+      "tokens": "Token 累计",
+      "today": "今日",
+      "cost": "花费",
+      "turns": "轮次",
+      "days": "近 {{count}} 天"
+    },
+    "daily": {
+      "title": "每日用量趋势",
+      "description": "每日 token 消耗（输入 + 输出），缺失日期以零计。"
+    },
+    "recent": {
+      "title": "近期轮次",
+      "unknownModel": "未知模型"
+    }
   }
 }

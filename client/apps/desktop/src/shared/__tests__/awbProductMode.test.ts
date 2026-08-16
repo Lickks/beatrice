@@ -38,7 +38,7 @@ describe('awbProductMode', () => {
     expect(m.enabled).toBe(true);
     expect(m.preferLocalMode).toBe(true);
     expect(m.hiddenVendors).toEqual(['codex', 'pi']);
-    expect(m.hideSettingsTabs).toEqual(['im-bot', 'billing']);
+    expect(m.hideSettingsTabs).toEqual(['im-bot']);
     expect(m.defaultAgentKind).toBe('cc');
     expect(m.requireRemoteWorkspace).toBe(true);
     expect(m.hideDialogueEntry).toBe(false);

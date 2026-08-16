@@ -6,7 +6,9 @@ export type BillingSettingsIdentity = {
 };
 
 export function canAccessBillingSettings(identity: BillingSettingsIdentity): boolean {
-  // AWB product mode: no Cindy cloud billing surface (C7).
-  if (isAwbProductModeEnabled()) return false;
+  // AWB product mode: no Cindy cloud billing surface (C7), but the tab is
+  // repurposed to show the operator's personal model usage (AwbUsageSection),
+  // so it stays reachable.
+  if (isAwbProductModeEnabled()) return true;
   return identity.mode === 'cloud' && identity.membershipKind === 'personal';
 }
