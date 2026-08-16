@@ -3,7 +3,7 @@
  * 时间范围切换、6 张统计卡、活跃热力图、按天堆叠柱、模型环图。
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Flame, MessageSquare, RefreshCcw, Sparkles, CalendarDays, Users } from 'lucide-react';
 
@@ -19,7 +19,7 @@ import {
 } from '@/hooks/useAwbOperatorUsage';
 
 const HEATMAP_DAYS = 180;
-const HEAT_CELL = 11;
+const HEAT_WEEKS = 40;
 const HEAT_GAP = 3;
 const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#22D3EE', '#FB7185'];
 const HEAT_LEVELS = ['#2A2A2E', '#3B4A5C', '#4A6F99', '#5B8FC4', '#7EB6E8'];
@@ -125,8 +125,6 @@ function Heatmap({
   locale: string;
 }) {
   const { t } = useTranslation();
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [weekCount, setWeekCount] = useState(26);
   const byDay = useMemo(
     () => new Map(series.map((p) => [p.day, { tokens: tokensOf(p), turns: p.turns }])),
     [series],
@@ -143,24 +141,10 @@ function Heatmap({
     return 4;
   };
 
-  useEffect(() => {
-    const el = trackRef.current;
-    if (!el) return undefined;
-    const update = () => {
-      const width = el.clientWidth;
-      const cols = Math.max(12, Math.floor((width + HEAT_GAP) / (HEAT_CELL + HEAT_GAP)));
-      setWeekCount(cols);
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const start = shiftDay(today, -((weekCount - 1) * 7 + weekdaySun0(today)));
+  const start = shiftDay(today, -((HEAT_WEEKS - 1) * 7 + weekdaySun0(today)));
   const cols: string[][] = [];
   let cursor = start;
-  for (let c = 0; c < weekCount; c += 1) {
+  for (let c = 0; c < HEAT_WEEKS; c += 1) {
     const col: string[] = [];
     for (let r = 0; r < 7; r += 1) {
       col.push(cursor);
@@ -184,21 +168,22 @@ function Heatmap({
         </div>
       </div>
       <div
-        ref={trackRef}
-        className="flex w-full justify-start gap-[3px]"
+        className="grid w-full"
+        style={{
+          gridTemplateColumns: `repeat(${HEAT_WEEKS}, minmax(0, 1fr))`,
+          gap: HEAT_GAP,
+        }}
       >
         {cols.map((col) => (
-          <div key={col[0]} className="flex shrink-0 flex-col gap-[3px]">
+          <div key={col[0]} className="grid grid-rows-7" style={{ gap: HEAT_GAP }}>
             {col.map((day) => {
               const future = day > today;
               const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
               const level = future ? 0 : levelOf(cell.tokens);
               const swatch = (
                 <span
-                  className="block rounded-[2px]"
+                  className="block aspect-square w-full rounded-[2px]"
                   style={{
-                    width: HEAT_CELL,
-                    height: HEAT_CELL,
                     background: future ? 'transparent' : HEAT_LEVELS[level],
                     opacity: future ? 0 : 1,
                   }}
