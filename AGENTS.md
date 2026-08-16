@@ -136,13 +136,20 @@ feat(awb): daemon no-strip-env + claude_bin capability
 **每次改完 desktop / main / renderer / preload / AWB 相关代码后，必须主动重启 Beatrice 客户端，不要等用户再说「重启」。**
 
 - 范围：`beatrice/apps/desktop/**`、`beatrice/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
-- 步骤：
+- 步骤（缺一步都会再踩 Vite 旧 chunk）：
   1. `taskkill //F //IM electron.exe //T`（已打产物时再加 `//IM Beatrice.exe`；必要时清 `electron-forge start` 相关 node 进程）
-  2. 在 `beatrice` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
-  3. 等日志出现 `Maker initialized` / `registering maker:* IPC handlers` 后再让用户验收
-- 原因：HMR 对 main/preload/IPC 注册不可靠；用户多次因未重启踩到「No handler registered」和模型选择器假状态
+  2. **每次重启都清 Vite 缓存**，不要等报错才清：
+     - `beatrice/apps/desktop/.vite`
+     - `beatrice/apps/desktop/node_modules/.vite`
+  3. 在 `beatrice` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
+  4. 等日志出现 `Maker initialized` / `registering maker:* IPC handlers` 后再让用户验收
+- 原因：HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏/控制台红字
 - Server（Docker 8788）仅在 server 代码变更时 rebuild；纯桌面 UI 改动不必动 Docker
-- 若出现 `Cannot find module './chatTransport-xxxx.js'`：先杀 Electron，清 `beatrice/apps/desktop/.vite`，再完整 `pnpm dev`，不要半热更硬撑
+- 下列控制台报错 = 同一类 Vite 旧缓存，按上面步骤清缓存再完整 `pnpm dev`，不要半热更硬撑：
+  - `Failed to fetch dynamically imported module: .../App.tsx`
+  - `/@fs/C:/Document**/EDU.js` 或 `chunk-LGZAREDU.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）
+  - `The file does not exist at ".../node_modules/.vite/deps/chunk-*.js"`
+  - `Cannot find module './chatTransport-xxxx.js'`
 - 对用户口头称呼用 **Beatrice**；仓库路径/包名里的 Cindy 是上游标识
 
 ## AWB 会话注意
