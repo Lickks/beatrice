@@ -437,7 +437,21 @@
       "packJson": "Connection pack JSON",
       "copyPack": "Copy",
       "copiedPack": "Connection pack JSON copied",
-      "replaceHint": "Paste a new JSON below to replace the current pack"
+      "replaceHint": "Paste a new JSON below to replace the current pack",
+      "catalog": {
+        "title": "Model Catalog (Workbench Server)",
+        "description": "These models are provided by the Workbench Server and follow its model list. New sessions default to \"{{defaultModel}}\".",
+        "defaultBadge": "Default",
+        "source": "Source",
+        "loading": "Fetching model catalog…",
+        "loadFailed": "Failed to fetch the model catalog; showing the offline fallback. Make sure you are connected to the Workbench Server.",
+        "empty": "The Server returned no usable models.",
+        "modelColumn": "Model",
+        "contextColumn": "Context",
+        "modeColumn": "Mode",
+        "modeChat": "Chat",
+        "modeEdit": "Edit"
+      }
     },
     "appearance": {
       "title": "Appearance",
@@ -9615,23 +9629,32 @@
     "refresh": "Refresh",
     "unavailable": "Failed to load usage. Make sure you are connected to the AWB server.",
     "notConfigured": "No AWB server configured, usage is unavailable.",
-    "empty": "No usage recorded in the last 30 days.",
-    "noCost": "—",
-    "summary": {
-      "title": "Usage summary (last 30 days)",
-      "tokens": "Total tokens",
-      "today": "Today",
-      "cost": "Cost",
-      "turns": "Turns",
-      "days": "Last {{count}} days"
+    "empty": "No usage in the selected range.",
+    "page": {
+      "title": "Usage",
+      "rangeLabel": "Time range",
+      "last7": "Last 7 days",
+      "last30": "Last 30 days"
     },
-    "daily": {
-      "title": "Daily usage trend",
-      "description": "Daily token consumption (input + output); missing days count as zero."
+    "cards": {
+      "tokens": "Token usage",
+      "sessions": "Sessions",
+      "turns": "Messages",
+      "activeDays": "Active days",
+      "streak": "Current streak",
+      "topModel": "Top model",
+      "topShare": "{{pct}}% share"
     },
-    "recent": {
-      "title": "Recent turns",
-      "unknownModel": "Unknown model"
+    "heatmap": {
+      "title": "Activity heatmap",
+      "less": "Less",
+      "more": "More"
+    },
+    "trend": {
+      "title": "Daily token trend"
+    },
+    "models": {
+      "title": "Model usage"
     }
   },
   "awbOffline": {

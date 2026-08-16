@@ -1522,7 +1522,7 @@ class Store:
         op = self.get_operator_by_name(operator_name)
         if not op:
             return None
-        days = max(1, min(int(days), 90))
+        days = max(1, min(int(days), 180))
         recent_limit = max(1, min(int(recent_limit), 100))
         since = _days_ago_iso(days)
         with self._conn() as conn:
@@ -1535,6 +1535,7 @@ class Store:
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT session_id) AS sessions, "
                     "SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
                     "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS turns_with_usage "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s",
@@ -1546,12 +1547,38 @@ class Store:
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(output_tokens),0) AS output_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns "
+                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT session_id) AS sessions "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
                     "GROUP BY LEFT(created_at, 10) ORDER BY day",
                     (op.id, since),
                 )
                 daily_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT LEFT(created_at, 10) AS day, "
+                    "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s "
+                    "GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
+                    "ORDER BY day, model",
+                    (op.id, since),
+                )
+                daily_model_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s "
+                    "GROUP BY COALESCE(NULLIF(model, ''), 'unknown') "
+                    "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0)) DESC",
+                    (op.id, since),
+                )
+                model_rows = [dict(r) for r in cur.fetchall()]
                 cur.execute(
                     "SELECT id, session_id, status, created_at, finished_at, "
                     "input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
@@ -1583,6 +1610,7 @@ class Store:
                     + int(row.get("output_tokens") or 0),
                     "total_cost_usd": float(row.get("total_cost_usd") or 0),
                     "turns": int(row.get("turns") or 0),
+                    "sessions": int(row.get("sessions") or 0),
                 }
             )
 
@@ -1594,6 +1622,30 @@ class Store:
 
         tin = _i(totals.get("input_tokens"))
         tout = _i(totals.get("output_tokens"))
+        models = [
+            {
+                "model": str(r.get("model") or "unknown"),
+                "input_tokens": _i(r.get("input_tokens")),
+                "output_tokens": _i(r.get("output_tokens")),
+                "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                "turns": _i(r.get("turns")),
+            }
+            for r in model_rows
+        ]
+        daily_by_model = [
+            {
+                "day": str(r.get("day") or ""),
+                "model": str(r.get("model") or "unknown"),
+                "input_tokens": _i(r.get("input_tokens")),
+                "output_tokens": _i(r.get("output_tokens")),
+                "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                "turns": _i(r.get("turns")),
+            }
+            for r in daily_model_rows
+            if r.get("day")
+        ]
         return {
             "operator": op.name,
             "days": days,
@@ -1607,8 +1659,11 @@ class Store:
                 "total_cost_usd": float(totals.get("total_cost_usd") or 0),
                 "turns": _i(totals.get("turns")),
                 "turns_with_usage": _i(totals.get("turns_with_usage")),
+                "sessions": _i(totals.get("sessions")),
             },
             "daily": series,
+            "daily_by_model": daily_by_model,
+            "models": models,
             "recent_turns": recent,
         }
 

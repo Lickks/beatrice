@@ -1,112 +1,361 @@
 /**
- * AwbUsageSection — 设置页「用量和计费」tab 的 AWB 用户个人用量区块。
- *
- * 原版该 tab 是 Cindy 云计费（订阅/充值/订单），AWB 产品模式下无意义。
- * 这里在 AWB 模式下用该 tab 展示登录 operator 的个人模型用量（非会话口径）：
- *   - 汇总条：近 N 天 token 累计（input/output/cache）、花费、turn 数
- *   - 日趋势：每日 token 柱状条（近 30 天，缺失日补零）
- *   - 近期 turn：最近若干条 turn 的 token/花费/模型明细
- *
- * 数据来自 Server `operator_usage` RPC（每 turn 的 usage_report 已上报）。
- * 读取失败降级为空态提示，不挡其他设置项。
+ * AwbUsageSection — 设置页「用量和计费」tab，按 ZCode 使用统计页排布：
+ * 时间范围切换、6 张统计卡、活跃热力图、按天堆叠柱、模型环图。
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RefreshCcw } from 'lucide-react';
+import { Flame, MessageSquare, RefreshCcw, Sparkles, CalendarDays, Users } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { formatCompactTokens } from '@/lib/usageFormat';
 import { Spinner } from '@/components/ui/spinner';
-import { Tip } from '@/components/ui/tooltip';
 import {
   useAwbOperatorUsage,
   type AwbOperatorUsage,
+  type AwbOperatorUsageDailyModelPoint,
   type AwbOperatorUsageSeriesPoint,
 } from '@/hooks/useAwbOperatorUsage';
 
-const DAILY_BAR_MAX_WIDTH = 100;
+const HEATMAP_DAYS = 140;
+const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#22D3EE', '#FB7185'];
+const HEAT_LEVELS = ['#2A2A2E', '#3B4A5C', '#4A6F99', '#5B8FC4', '#7EB6E8'];
 
-function formatUsd(value: number): string {
-  return `$${value.toFixed(2)}`;
+type RangeDays = 7 | 30;
+
+function formatZhTokens(n: number, locale: string): string {
+  if (!locale.toLowerCase().startsWith('zh')) return formatCompactTokens(n);
+  const abs = Math.abs(n);
+  if (abs >= 100_000_000) return `${(n / 100_000_000).toFixed(1)}亿`;
+  if (abs >= 10_000) return `${(n / 10_000).toFixed(1)}万`;
+  return String(Math.round(n));
 }
 
-function formatDateTime(value: string | null, locale: string): string {
-  if (!value) return '—';
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return value;
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(timestamp);
-  } catch {
-    return value;
+function formatInt(n: number): string {
+  return new Intl.NumberFormat('en-US').format(Math.round(n));
+}
+
+function shiftDay(day: string, delta: number): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const dt = new Date(y, (m ?? 1) - 1, d ?? 1);
+  dt.setDate(dt.getDate() + delta);
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${dt.getFullYear()}-${mm}-${dd}`;
+}
+
+function weekdaySun0(day: string): number {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, (m ?? 1) - 1, d ?? 1).getDay();
+}
+
+function activeDays(series: AwbOperatorUsageSeriesPoint[]): number {
+  return series.filter((p) => p.turns > 0 || p.input_tokens + p.output_tokens > 0).length;
+}
+
+function currentStreak(series: AwbOperatorUsageSeriesPoint[]): number {
+  let streak = 0;
+  for (let i = series.length - 1; i >= 0; i -= 1) {
+    const p = series[i];
+    const on = p.turns > 0 || p.input_tokens + p.output_tokens > 0;
+    if (!on) break;
+    streak += 1;
   }
+  return streak;
 }
 
-/** 每日 token 总和（input + output），柱高按窗口最大值归一化。 */
-function dailyTokenMax(series: AwbOperatorUsageSeriesPoint[]): number {
-  let max = 0;
-  for (const p of series) {
-    const tokens = p.input_tokens + p.output_tokens;
-    if (tokens > max) max = tokens;
-  }
-  return max || 1;
+function tokensOf(p: { input_tokens: number; output_tokens: number }): number {
+  return p.input_tokens + p.output_tokens;
 }
 
-function SummaryTile({
+/** 网关路由后缀（如 [1m]）不参与分组，避免同一模型拆成两行。 */
+function displayModel(id: string): string {
+  return id.replace(/\[[^\]]*\]\s*$/, '') || id;
+}
+
+function StatCard({
+  icon,
   label,
   value,
   hint,
 }: {
+  icon: React.ReactNode;
   label: string;
   value: string;
   hint?: string;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1">
-      <p className="text-11 leading-4 text-[var(--text-tertiary)]">{label}</p>
-      <p className="truncate text-16 font-medium leading-6 tracking-[-0.01em] tabular-nums text-[var(--text-primary)]">
-        {value}
-      </p>
-      {hint ? (
-        <p className="truncate text-10 leading-4 text-[var(--text-tertiary)]">{hint}</p>
-      ) : null}
+    <div className="flex min-h-[92px] flex-col justify-between rounded-xl bg-[var(--surface-elevated)] px-4 py-3">
+      <div className="flex items-center gap-1.5 text-11 text-[var(--text-tertiary)]">
+        <span className="opacity-70">{icon}</span>
+        <span>{label}</span>
+      </div>
+      <div>
+        <p className="truncate text-[26px] font-semibold leading-8 tracking-[-0.03em] text-[var(--text-primary)] tabular-nums">
+          {value}
+        </p>
+        {hint ? (
+          <p className="mt-0.5 truncate text-11 leading-4 text-[var(--text-tertiary)]">{hint}</p>
+        ) : null}
+      </div>
     </div>
   );
 }
 
-function RecentTurnRow({
-  turn,
+function Heatmap({
+  series,
+  today,
+}: {
+  series: AwbOperatorUsageSeriesPoint[];
+  today: string;
+}) {
+  const { t } = useTranslation();
+  const byDay = useMemo(() => new Map(series.map((p) => [p.day, tokensOf(p)])), [series]);
+  const values = [...byDay.values()].filter((v) => v > 0).sort((a, b) => a - b);
+  const q = (p: number) =>
+    values.length ? values[Math.min(values.length - 1, Math.floor(p * values.length))] : 0;
+  const thresholds: [number, number, number] = [q(0.25), q(0.5), q(0.75)];
+  const levelOf = (n: number) => {
+    if (n <= 0) return 0;
+    if (n <= thresholds[0]) return 1;
+    if (n <= thresholds[1]) return 2;
+    if (n <= thresholds[2]) return 3;
+    return 4;
+  };
+
+  const start = shiftDay(today, -(HEATMAP_DAYS - 1));
+  const gridStart = shiftDay(start, -weekdaySun0(start));
+  const cols: string[][] = [];
+  let cursor = gridStart;
+  while (cursor <= today) {
+    const col: string[] = [];
+    for (let r = 0; r < 7; r += 1) {
+      col.push(cursor);
+      cursor = shiftDay(cursor, 1);
+    }
+    cols.push(col);
+  }
+
+  return (
+    <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="text-13 font-medium text-[var(--text-primary)]">
+          {t('awbUsage.heatmap.title')}
+        </h3>
+        <div className="flex items-center gap-1.5 text-10 text-[var(--text-tertiary)]">
+          <span>{t('awbUsage.heatmap.less')}</span>
+          {HEAT_LEVELS.map((c) => (
+            <span key={c} className="h-2.5 w-2.5 rounded-[2px]" style={{ background: c }} />
+          ))}
+          <span>{t('awbUsage.heatmap.more')}</span>
+        </div>
+      </div>
+      <div className="flex gap-[3px] overflow-x-auto pb-1">
+        {cols.map((col) => (
+          <div key={col[0]} className="flex flex-col gap-[3px]">
+            {col.map((day) => {
+              const future = day > today;
+              const tokens = byDay.get(day) ?? 0;
+              const level = future ? 0 : levelOf(tokens);
+              return (
+                <div
+                  key={day}
+                  title={future ? undefined : `${day} · ${formatCompactTokens(tokens)}`}
+                  className="h-[11px] w-[11px] rounded-[2px]"
+                  style={{
+                    background: future ? 'transparent' : HEAT_LEVELS[level],
+                    opacity: future ? 0 : 1,
+                  }}
+                />
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StackedBars({
+  series,
+  dailyByModel,
+  models,
   locale,
 }: {
-  turn: AwbOperatorUsage['recent'][number];
+  series: AwbOperatorUsageSeriesPoint[];
+  dailyByModel: AwbOperatorUsageDailyModelPoint[];
+  models: { model: string; color: string }[];
   locale: string;
 }) {
   const { t } = useTranslation();
-  const tokens =
-    (turn.input_tokens ?? 0) + (turn.output_tokens ?? 0) + (turn.cache_read_tokens ?? 0);
-  const cost = turn.total_cost_usd ? formatUsd(Number(turn.total_cost_usd)) : null;
+  const colorOf = useMemo(
+    () => new Map(models.map((m) => [m.model, m.color])),
+    [models],
+  );
+  const byDayModel = useMemo(() => {
+    const map = new Map<string, Map<string, number>>();
+    for (const row of dailyByModel) {
+      let inner = map.get(row.day);
+      if (!inner) {
+        inner = new Map();
+        map.set(row.day, inner);
+      }
+      const name = displayModel(row.model);
+      inner.set(name, (inner.get(name) ?? 0) + row.total_tokens);
+    }
+    return map;
+  }, [dailyByModel]);
+  const max = Math.max(
+    1,
+    ...series.map((p) => tokensOf(p)),
+  );
+  const tickEvery = Math.max(1, Math.floor(series.length / 6));
+
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3">
-      <div className="min-w-0">
-        <p className="truncate text-12 font-medium text-[var(--text-primary)]">
-          {turn.model ?? t('awbUsage.recent.unknownModel')}
-        </p>
-        <p className="mt-0.5 truncate text-10 text-[var(--text-tertiary)]">
-          {formatDateTime(turn.created_at, locale)}
-        </p>
+    <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
+      <h3 className="text-13 font-medium text-[var(--text-primary)]">
+        {t('awbUsage.trend.title')}
+      </h3>
+      <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
+        <div className="flex h-44 items-end gap-[3px]">
+          {series.map((p) => {
+            const total = tokensOf(p);
+            const segs = models
+              .map((m) => ({
+                model: m.model,
+                color: m.color,
+                tokens: byDayModel.get(p.day)?.get(m.model) ?? 0,
+              }))
+              .filter((s) => s.tokens > 0);
+            const leftover =
+              total - segs.reduce((sum, s) => sum + s.tokens, 0);
+            if (leftover > 0) {
+              segs.push({ model: 'other', color: '#6B7280', tokens: leftover });
+            }
+            const height = Math.max(total > 0 ? 4 : 0, Math.round((total / max) * 160));
+            return (
+              <div
+                key={p.day}
+                className="flex min-w-0 flex-1 flex-col justify-end"
+                title={`${p.day} · ${formatZhTokens(total, locale)}`}
+              >
+                <div
+                  className="flex w-full flex-col-reverse overflow-hidden rounded-[2px]"
+                  style={{ height }}
+                >
+                  {segs.map((s) => (
+                    <div
+                      key={s.model}
+                      style={{
+                        height: `${total > 0 ? (s.tokens / total) * 100 : 0}%`,
+                        background: s.color,
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-2 flex justify-between text-10 text-[var(--text-tertiary)]">
+          {series.map((p, i) =>
+            i % tickEvery === 0 || i === series.length - 1 ? (
+              <span key={p.day} className="tabular-nums">
+                {p.day.slice(5).replace('-', '/')}
+              </span>
+            ) : (
+              <span key={p.day} />
+            ),
+          )}
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
-        <span className="text-12 tabular-nums text-[var(--text-primary)]">
-          {formatCompactTokens(tokens)}
-        </span>
-        {cost ? (
-          <span className="text-11 tabular-nums text-[var(--text-tertiary)]">{cost}</span>
-        ) : null}
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+        {models.map((m) => (
+          <div key={m.model} className="flex items-center gap-2 text-12 text-[var(--text-secondary)]">
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
+            <span className="truncate">{m.model}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Donut({
+  models,
+  total,
+  locale,
+}: {
+  models: { model: string; tokens: number; color: string; pct: number }[];
+  total: number;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  const r = 42;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
+      <h3 className="text-13 font-medium text-[var(--text-primary)]">
+        {t('awbUsage.models.title')}
+      </h3>
+      <div className="mt-3 flex flex-col gap-5 sm:flex-row sm:items-center">
+        <div className="relative mx-auto h-[168px] w-[168px] shrink-0">
+          <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+            <circle
+              cx="60"
+              cy="60"
+              r={r}
+              fill="none"
+              stroke="color-mix(in srgb, var(--text-primary) 8%, transparent)"
+              strokeWidth="16"
+            />
+            {models.map((m) => {
+              const len = (m.pct / 100) * c;
+              const dash = `${len} ${c - len}`;
+              const el = (
+                <circle
+                  key={m.model}
+                  cx="60"
+                  cy="60"
+                  r={r}
+                  fill="none"
+                  stroke={m.color}
+                  strokeWidth="16"
+                  strokeDasharray={dash}
+                  strokeDashoffset={-offset}
+                  strokeLinecap="butt"
+                />
+              );
+              offset += len;
+              return el;
+            })}
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <p className="text-[22px] font-semibold tabular-nums leading-7 text-[var(--text-primary)]">
+              {formatZhTokens(total, locale)}
+            </p>
+            <p className="text-11 text-[var(--text-tertiary)]">tokens</p>
+          </div>
+        </div>
+        <div className="min-w-0 flex-1 divide-y divide-[var(--border-default)]">
+          {models.map((m) => (
+            <div key={m.model} className="flex items-center justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: m.color }} />
+                  <p className="truncate text-13 font-medium text-[var(--text-primary)]">{m.model}</p>
+                </div>
+                <p className="ml-[18px] mt-0.5 text-11 text-[var(--text-tertiary)]">
+                  {formatZhTokens(m.tokens, locale)} tokens
+                </p>
+              </div>
+              <span className="shrink-0 text-13 tabular-nums text-[var(--text-secondary)]">
+                {m.pct}%
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -115,13 +364,48 @@ function RecentTurnRow({
 export function AwbUsageSection() {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
-  const { data, status, error, refetch } = useAwbOperatorUsage(true, 30);
+  const [range, setRange] = useState<RangeDays>(30);
+  const { data, status, error, refetch } = useAwbOperatorUsage(true, HEATMAP_DAYS);
 
-  const dailyMax = useMemo(() => dailyTokenMax(data?.series ?? []), [data]);
+  const windowed = useMemo(() => {
+    if (!data) return null;
+    const series = data.series.slice(-range);
+    const days = new Set(series.map((p) => p.day));
+    const dailyByModel = data.dailyByModel.filter((p) => days.has(p.day));
+    const modelMap = new Map<string, number>();
+    for (const row of dailyByModel) {
+      const name = displayModel(row.model);
+      modelMap.set(name, (modelMap.get(name) ?? 0) + row.total_tokens);
+    }
+    const ranked = [...modelMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([model, tokens], i) => ({
+        model,
+        tokens,
+        color: MODEL_COLORS[i % MODEL_COLORS.length],
+      }));
+    const totalTokens = series.reduce((sum, p) => sum + tokensOf(p), 0);
+    const models = ranked.map((m) => ({
+      ...m,
+      pct: totalTokens > 0 ? Math.round((m.tokens / totalTokens) * 100) : 0,
+    }));
+    const top = models[0] ?? null;
+    return {
+      series,
+      dailyByModel,
+      models,
+      totalTokens,
+      top,
+      sessions: series.reduce((sum, p) => sum + p.sessions, 0),
+      turns: series.reduce((sum, p) => sum + p.turns, 0),
+      active: activeDays(series),
+      streak: currentStreak(data.series),
+    };
+  }, [data, range]);
 
   if (status === 'loading' && !data) {
     return (
-      <div className="flex min-h-[160px] items-center justify-center">
+      <div className="flex min-h-[240px] items-center justify-center">
         <Spinner size={18} />
       </div>
     );
@@ -129,135 +413,110 @@ export function AwbUsageSection() {
 
   if (status === 'error' && !data) {
     return (
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-5 py-6">
-        <p className="text-12 leading-5 text-[var(--text-secondary)]">
-          {t('awbUsage.unavailable')}
-        </p>
-        {error ? (
-          <p className="mt-1 truncate text-10 text-[var(--text-tertiary)]">{error}</p>
-        ) : null}
+      <div className="rounded-xl bg-[var(--surface-elevated)] px-5 py-6">
+        <p className="text-12 leading-5 text-[var(--text-secondary)]">{t('awbUsage.unavailable')}</p>
+        {error ? <p className="mt-1 truncate text-10 text-[var(--text-tertiary)]">{error}</p> : null}
       </div>
     );
   }
 
-  if (status === 'idle' || !data) {
+  if (status === 'idle' || !data || !windowed) {
     return (
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-5 py-6">
-        <p className="text-12 leading-5 text-[var(--text-secondary)]">
-          {t('awbUsage.notConfigured')}
-        </p>
+      <div className="rounded-xl bg-[var(--surface-elevated)] px-5 py-6">
+        <p className="text-12 leading-5 text-[var(--text-secondary)]">{t('awbUsage.notConfigured')}</p>
       </div>
     );
   }
 
-  const { totals, series, recent } = data;
-  const totalTokens = totals.input_tokens + totals.output_tokens;
-  const lastPoint = series.length > 0 ? series[series.length - 1] : null;
-  const todayTokens = lastPoint ? lastPoint.input_tokens + lastPoint.output_tokens : 0;
+  const today = data.series.length ? data.series[data.series.length - 1].day : '';
 
   return (
-    <div className="flex flex-col gap-8">
-      {/* 汇总条 */}
-      <section aria-label={t('awbUsage.summary.title')}>
-        <div className="flex items-center justify-between gap-4">
-          <h3 className="text-14 font-medium text-[var(--text-primary)]">
-            {t('awbUsage.summary.title')}
-          </h3>
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-11 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)]"
-          >
-            <RefreshCcw size={12} />
-            {t('awbUsage.refresh')}
-          </button>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.03em] text-[var(--text-primary)]">
+            {t('awbUsage.page.title')}
+          </h2>
+          <p className="mt-1 text-12 text-[var(--text-tertiary)]">{t('awbUsage.page.rangeLabel')}</p>
         </div>
-        <div className="mt-3 flex flex-wrap items-stretch gap-x-8 gap-y-4 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-5 py-4">
-          <SummaryTile
-            label={t('awbUsage.summary.tokens')}
-            value={formatCompactTokens(totalTokens)}
-            hint={t('awbUsage.summary.days', { count: 30 })}
-          />
-          <SummaryTile
-            label={t('awbUsage.summary.today')}
-            value={formatCompactTokens(todayTokens)}
-          />
-          <SummaryTile
-            label={t('awbUsage.summary.cost')}
-            value={
-              totals.total_cost_usd > 0 ? formatUsd(totals.total_cost_usd) : t('awbUsage.noCost')
-            }
-          />
-          <SummaryTile label={t('awbUsage.summary.turns')} value={String(totals.turns)} />
+        <div className="inline-flex rounded-full border border-[var(--border-default)] p-0.5">
+          {([7, 30] as const).map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setRange(d)}
+              className={cn(
+                'h-7 rounded-full px-3 text-11 font-medium transition-colors',
+                range === d
+                  ? 'bg-[var(--surface-chip)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
+              )}
+            >
+              {t(d === 7 ? 'awbUsage.page.last7' : 'awbUsage.page.last30')}
+            </button>
+          ))}
         </div>
-      </section>
+      </div>
 
-      {/* 日趋势 */}
-      {series.length > 0 && (
-        <section aria-label={t('awbUsage.daily.title')}>
-          <h3 className="text-14 font-medium text-[var(--text-primary)]">
-            {t('awbUsage.daily.title')}
-          </h3>
-          <p className="mt-1 text-12 leading-5 text-[var(--text-secondary)]">
-            {t('awbUsage.daily.description')}
-          </p>
-          <div className="mt-3 flex h-24 items-end gap-[3px] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-4 pb-3 pt-4">
-            {series.map((p) => {
-              const tokens = p.input_tokens + p.output_tokens;
-              const height = Math.max(2, Math.round((tokens / dailyMax) * 100));
-              return (
-                <Tip
-                  key={p.day}
-                  text={
-                    <div className="flex flex-col gap-0.5 p-1 text-11">
-                      <span>{p.day}</span>
-                      <span>
-                        {formatCompactTokens(tokens)}
-                        {p.total_cost_usd > 0
-                          ? ` · ${formatUsd(p.total_cost_usd)}`
-                          : ''}
-                      </span>
-                    </div>
-                  }
-                >
-                  <div
-                    className={cn(
-                      'min-w-0 flex-1 rounded-sm',
-                      tokens > 0 ? 'bg-[var(--text-primary)]' : 'bg-[var(--surface-chip)]',
-                    )}
-                    style={{ height: `${height}%` }}
-                    role="img"
-                    aria-label={`${p.day}: ${formatCompactTokens(tokens)}`}
-                  />
-                </Tip>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCard
+          icon={<Flame size={13} />}
+          label={t('awbUsage.cards.tokens')}
+          value={formatZhTokens(windowed.totalTokens, locale)}
+        />
+        <StatCard
+          icon={<Users size={13} />}
+          label={t('awbUsage.cards.sessions')}
+          value={formatInt(windowed.sessions)}
+        />
+        <StatCard
+          icon={<MessageSquare size={13} />}
+          label={t('awbUsage.cards.turns')}
+          value={formatInt(windowed.turns)}
+        />
+        <StatCard
+          icon={<CalendarDays size={13} />}
+          label={t('awbUsage.cards.activeDays')}
+          value={formatInt(windowed.active)}
+        />
+        <StatCard
+          icon={<CalendarDays size={13} />}
+          label={t('awbUsage.cards.streak')}
+          value={formatInt(windowed.streak)}
+        />
+        <StatCard
+          icon={<Sparkles size={13} />}
+          label={t('awbUsage.cards.topModel')}
+          value={windowed.top?.model ?? '—'}
+          hint={
+            windowed.top
+              ? t('awbUsage.cards.topShare', { pct: windowed.top.pct })
+              : undefined
+          }
+        />
+      </div>
 
-      {/* 近期 turn */}
-      {recent.length > 0 && (
-        <section aria-label={t('awbUsage.recent.title')}>
-          <h3 className="text-14 font-medium text-[var(--text-primary)]">
-            {t('awbUsage.recent.title')}
-          </h3>
-          <div className="mt-3 divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-            {recent.slice(0, 10).map((turn) => (
-              <RecentTurnRow key={turn.id} turn={turn} locale={locale} />
-            ))}
-          </div>
-        </section>
-      )}
+      <Heatmap series={data.series} today={today} />
+      <StackedBars
+        series={windowed.series}
+        dailyByModel={windowed.dailyByModel}
+        models={windowed.models}
+        locale={locale}
+      />
+      <Donut models={windowed.models} total={windowed.totalTokens} locale={locale} />
 
-      {/* 空态：无任何用量 */}
-      {series.length === 0 && recent.length === 0 && (
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-5 py-6">
-          <p className="text-12 leading-5 text-[var(--text-secondary)]">
-            {t('awbUsage.empty')}
-          </p>
-        </div>
-      )}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-12 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)]"
+        >
+          <RefreshCcw size={13} />
+          {t('awbUsage.refresh')}
+        </button>
+      </div>
     </div>
   );
 }
+
+export type { AwbOperatorUsage };

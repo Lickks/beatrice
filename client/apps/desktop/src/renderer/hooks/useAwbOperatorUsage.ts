@@ -1,13 +1,8 @@
 /**
  * useAwbOperatorUsage — 读回 AWB Server 的 operator 个人模型用量。
  *
- * Server 侧 `operator_usage` RPC（require_operator，登录 operator 只读自己）
- * 返回 { totals, series, recent }：30 天汇总 + 日序列（缺失日补零）+ 近期 turn。
- * 桌面端每 turn 的 usage_report 已推上去（main/awb/usageReport.ts），这里把
- * 汇总拉回来，展示在设置页「用量和计费」tab（用户个人口径，非会话口径）。
- *
- * rpc 返回经 preload 包成 { result }（main/awb/ipc.ts 的 awb:rpc handler），
- * 这里按 useAwbRemoteCatalog 同款范式解包：先取 result，取不到回退原始值。
+ * Server `operator_usage` 返回 totals / daily / daily_by_model / models / recent_turns。
+ * rpc 经 preload 包成 { result }，解包范式与 useAwbRemoteCatalog 一致。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -20,12 +15,33 @@ export type AwbOperatorUsageTotals = {
   total_cost_usd: number;
   turns: number;
   turns_with_usage: number;
+  sessions: number;
 };
 
 export type AwbOperatorUsageSeriesPoint = {
   day: string;
   input_tokens: number;
   output_tokens: number;
+  total_cost_usd: number;
+  turns: number;
+  sessions: number;
+};
+
+export type AwbOperatorUsageModelPoint = {
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  turns: number;
+};
+
+export type AwbOperatorUsageDailyModelPoint = {
+  day: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
   total_cost_usd: number;
   turns: number;
 };
@@ -47,6 +63,8 @@ export type AwbOperatorUsageRecentTurn = {
 export type AwbOperatorUsage = {
   totals: AwbOperatorUsageTotals;
   series: AwbOperatorUsageSeriesPoint[];
+  models: AwbOperatorUsageModelPoint[];
+  dailyByModel: AwbOperatorUsageDailyModelPoint[];
   recent: AwbOperatorUsageRecentTurn[];
 };
 
@@ -82,6 +100,7 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
       total_cost_usd: num(totals.total_cost_usd),
       turns: num(totals.turns),
       turns_with_usage: num(totals.turns_with_usage),
+      sessions: num(totals.sessions),
     },
     series: Array.isArray(r.daily)
       ? (r.daily as unknown[]).flatMap((p) => {
@@ -94,6 +113,44 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
               day,
               input_tokens: num(pt.input_tokens),
               output_tokens: num(pt.output_tokens),
+              total_cost_usd: num(pt.total_cost_usd),
+              turns: num(pt.turns),
+              sessions: num(pt.sessions),
+            },
+          ];
+        })
+      : [],
+    models: Array.isArray(r.models)
+      ? (r.models as unknown[]).flatMap((p) => {
+          if (!p || typeof p !== 'object') return [];
+          const pt = p as Record<string, unknown>;
+          const model = typeof pt.model === 'string' && pt.model ? pt.model : 'unknown';
+          return [
+            {
+              model,
+              input_tokens: num(pt.input_tokens),
+              output_tokens: num(pt.output_tokens),
+              total_tokens: num(pt.total_tokens) || num(pt.input_tokens) + num(pt.output_tokens),
+              total_cost_usd: num(pt.total_cost_usd),
+              turns: num(pt.turns),
+            },
+          ];
+        })
+      : [],
+    dailyByModel: Array.isArray(r.daily_by_model)
+      ? (r.daily_by_model as unknown[]).flatMap((p) => {
+          if (!p || typeof p !== 'object') return [];
+          const pt = p as Record<string, unknown>;
+          const day = typeof pt.day === 'string' ? pt.day : '';
+          if (!day) return [];
+          const model = typeof pt.model === 'string' && pt.model ? pt.model : 'unknown';
+          return [
+            {
+              day,
+              model,
+              input_tokens: num(pt.input_tokens),
+              output_tokens: num(pt.output_tokens),
+              total_tokens: num(pt.total_tokens) || num(pt.input_tokens) + num(pt.output_tokens),
               total_cost_usd: num(pt.total_cost_usd),
               turns: num(pt.turns),
             },
@@ -164,7 +221,6 @@ export function useAwbOperatorUsage(
           return;
         }
         const res = await api.rpc('operator_usage', { days });
-        // awb:rpc 返回 { result }；解包范式与 useAwbRemoteCatalog 一致。
         const raw = (res as { result?: unknown })?.result ?? res;
         if (cancelled || requestId !== requestIdRef.current) return;
         const data = parseAwbOperatorUsage(raw);

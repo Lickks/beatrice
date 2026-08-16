@@ -437,7 +437,21 @@
       "packJson": "连接包 JSON",
       "copyPack": "复制",
       "copiedPack": "已复制连接包 JSON",
-      "replaceHint": "下方粘贴新 JSON 可更换当前连接包"
+      "replaceHint": "下方粘贴新 JSON 可更换当前连接包",
+      "catalog": {
+        "title": "模型目录（Workbench Server）",
+        "description": "以下模型由 Workbench Server 下发，随 Server 的模型列表变化。新会话默认使用「{{defaultModel}}」。",
+        "defaultBadge": "默认",
+        "source": "来源",
+        "loading": "正在获取模型目录…",
+        "loadFailed": "获取模型目录失败，已显示离线兜底。请确认已连接 Workbench Server。",
+        "empty": "Server 未返回可用模型。",
+        "modelColumn": "模型",
+        "contextColumn": "上下文",
+        "modeColumn": "模式",
+        "modeChat": "对话",
+        "modeEdit": "编辑"
+      }
     },
     "appearance": {
       "title": "外观",
@@ -9601,23 +9615,32 @@
     "refresh": "刷新",
     "unavailable": "用量读取失败，请确认已连接 AWB Server。",
     "notConfigured": "尚未配置 AWB Server，无法读取用量。",
-    "empty": "近 30 天还没有用量记录。",
-    "noCost": "—",
-    "summary": {
-      "title": "用量汇总（近 30 天）",
-      "tokens": "Token 累计",
-      "today": "今日",
-      "cost": "花费",
-      "turns": "轮次",
-      "days": "近 {{count}} 天"
+    "empty": "所选时间范围内还没有用量记录。",
+    "page": {
+      "title": "使用统计",
+      "rangeLabel": "时间范围",
+      "last7": "最近 7 天",
+      "last30": "最近 30 天"
     },
-    "daily": {
-      "title": "每日用量趋势",
-      "description": "每日 token 消耗（输入 + 输出），缺失日期以零计。"
+    "cards": {
+      "tokens": "tokens 用量",
+      "sessions": "会话数量",
+      "turns": "消息数量",
+      "activeDays": "活跃天数",
+      "streak": "当前连续天数",
+      "topModel": "最常用模型",
+      "topShare": "占比 {{pct}}%"
     },
-    "recent": {
-      "title": "近期轮次",
-      "unknownModel": "未知模型"
+    "heatmap": {
+      "title": "活跃热力图",
+      "less": "较少",
+      "more": "较多"
+    },
+    "trend": {
+      "title": "按天 Token 趋势"
+    },
+    "models": {
+      "title": "模型用量"
     }
   },
   "awbOffline": {
