@@ -2,7 +2,6 @@ import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, Folder, MessageCircle, Timer, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@/lib/toast';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { agentKindToVendor } from '@/components/sidebar/VendorIcon';
@@ -147,36 +146,6 @@ export function ProjectChip({
       onChangeDestination?.('local');
       return;
     }
-    // 产品模式:浏览本机文件夹 = 上传成 AWB 工作区,任务只记 awb:// 远端路径。
-    if (isAwbProductModeEnabled() && source === 'browse') {
-      const awbApi = window.electronAPI?.awb;
-      if (!awbApi) {
-        toast.error(t('ccAgent.sidebar.awbBridgeUnavailable', { defaultValue: 'AWB 桥接不可用' }));
-        return;
-      }
-      void (async () => {
-        const importId = `sched-${Date.now().toString(36)}`;
-        const loadingToastId = toast.info(
-          t('ccAgent.sidebar.awbImporting', { defaultValue: '正在上传工作区到 AWB…' }),
-          { duration: 0 },
-        );
-        try {
-          const imported = await awbApi.importLocalFolderAsWorkspace({
-            localPath: path,
-            importId,
-          });
-          if (!imported.ok) throw new Error('import failed');
-          toast.dismiss(loadingToastId);
-          onChangeWorkspaceKind('project');
-          onChange(imported.workingDir);
-          onChangeDestination?.('local');
-        } catch (err) {
-          toast.dismiss(loadingToastId);
-          toast.error(err instanceof Error ? err.message : String(err));
-        }
-      })();
-      return;
-    }
     if (source !== 'project') addRecentFolder(path);
     onChangeWorkspaceKind('project');
     onChange(path);
@@ -189,6 +158,7 @@ export function ProjectChip({
       onOpenChange={(v) => !disabled && setOpen(v)}
       onSelect={handleSelect}
       projectOptions={projectOptions}
+      hideLocalWorkspaceActions={isAwbProductModeEnabled()}
       align="start"
       sideOffset={6}
       collisionPadding={16}

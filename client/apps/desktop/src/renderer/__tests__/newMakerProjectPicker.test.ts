@@ -123,6 +123,8 @@ describe('Shared create project picker', () => {
     expect(scheduleChipsSource).toContain('projectOptions={projectOptions}');
     expect(scheduleChipsSource).toContain("source === 'dialogue'");
     expect(scheduleChipsSource).toContain("getProjectPickerEmptyLabelKey('generic')");
+    expect(scheduleChipsSource).toContain('hideLocalWorkspaceActions={isAwbProductModeEnabled()}');
+    expect(scheduleChipsSource).not.toContain('importLocalFolderAsWorkspace');
   });
 
   it('keeps folder picker wheel scrolling inside the shared menu', () => {
