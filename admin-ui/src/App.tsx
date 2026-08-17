@@ -6,7 +6,8 @@ import DashboardPage from "./pages/DashboardPage";
 import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import SettingsPage from "./pages/SettingsPage";
-import { IconBrand, IconHome, IconLogout, IconSettings, IconUsers } from "./icons";
+import UsagePage from "./pages/UsagePage";
+import { IconBrand, IconHome, IconLogout, IconSettings, IconUsage, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -31,6 +32,10 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/operators">
             <IconUsers />
             账号
+          </NavLink>
+          <NavLink to="/usage">
+            <IconUsage />
+            用量
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />
@@ -89,6 +94,14 @@ export default function App() {
         element={
           <Private>
             <SettingsPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/usage"
+        element={
+          <Private>
+            <UsagePage />
           </Private>
         }
       />

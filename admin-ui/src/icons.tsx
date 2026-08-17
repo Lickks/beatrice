@@ -128,6 +128,17 @@ export function IconCheck(props: P) {
   );
 }
 
+export function IconUsage(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 20h16" />
+      <rect x="5.5" y="10.5" width="3.2" height="6.5" rx="0.8" />
+      <rect x="10.4" y="6.5" width="3.2" height="10.5" rx="0.8" />
+      <rect x="15.3" y="3.5" width="3.2" height="13.5" rx="0.8" />
+    </svg>
+  );
+}
+
 export function IconX(props: P) {
   return (
     <svg {...base(props)}>

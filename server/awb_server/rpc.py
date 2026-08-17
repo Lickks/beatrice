@@ -102,6 +102,7 @@ class RpcRouter:
             "admin_token_revoke_all": self.admin_token_revoke_all,
             "admin_token_rotate": self.admin_token_rotate,
             "admin_operator_usage": self.admin_operator_usage,
+            "admin_usage_overview": self.admin_usage_overview,
             "admin_public_base_url": self.admin_public_base_url,
             "admin_workspace_list": self.admin_workspace_list,
             "admin_workspace_create": self.admin_workspace_create,
@@ -1352,6 +1353,11 @@ class RpcRouter:
         if not data:
             raise RpcError("operator not found", "not_found", 404)
         return data
+
+    def admin_usage_overview(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        days = int(params.get("days") or 30)
+        return self.admin.usage_overview(days=days)
 
     def admin_public_base_url(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

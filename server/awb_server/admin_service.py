@@ -801,6 +801,9 @@ class AdminService:
     ) -> dict[str, Any] | None:
         return self.store.operator_usage(operator_name, days=days)
 
+    def usage_overview(self, *, days: int = 30) -> dict[str, Any]:
+        return self.store.usage_overview(days=days)
+
     def public_base_url_info(self) -> dict[str, Any]:
         from . import platform_settings as platset
 

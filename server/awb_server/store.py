@@ -1667,6 +1667,158 @@ class Store:
             "recent_turns": recent,
         }
 
+    def usage_overview(self, *, days: int = 30) -> dict[str, Any]:
+        """Global token usage across all operators: totals + daily + models + per-operator."""
+        days = max(1, min(int(days), 280))
+        since = _days_ago_iso(days)
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT session_id) AS sessions, "
+                    "COUNT(DISTINCT operator_id) AS operators, "
+                    "SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
+                    "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS turns_with_usage "
+                    "FROM turns WHERE created_at >= %s",
+                    (since,),
+                )
+                totals = dict(cur.fetchone() or {})
+                cur.execute(
+                    "SELECT LEFT(created_at, 10) AS day, "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT session_id) AS sessions "
+                    "FROM turns WHERE created_at >= %s "
+                    "GROUP BY LEFT(created_at, 10) ORDER BY day",
+                    (since,),
+                )
+                daily_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
+                    "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns "
+                    "FROM turns t WHERE t.created_at >= %s "
+                    "GROUP BY COALESCE(NULLIF(t.model, ''), 'unknown') "
+                    "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0)) DESC",
+                    (since,),
+                )
+                model_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    "SELECT COALESCE(o.name, CONCAT('op#', t.operator_id)) AS operator, "
+                    "t.operator_id, "
+                    "LEFT(t.created_at, 10) AS day, "
+                    "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns "
+                    "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
+                    "WHERE t.created_at >= %s "
+                    "GROUP BY t.operator_id, LEFT(t.created_at, 10) "
+                    "ORDER BY operator, day",
+                    (since,),
+                )
+                op_day_rows = [dict(r) for r in cur.fetchall()]
+
+        def _i(v: Any) -> int:
+            try:
+                return int(v or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        # global daily series with zero-filled calendar days
+        day_map = {r["day"]: r for r in daily_rows if r.get("day")}
+        today = datetime.now(_TZ).date()
+        daily: list[dict[str, Any]] = []
+        for i in range(days - 1, -1, -1):
+            d = (today - timedelta(days=i)).isoformat()
+            row = day_map.get(d) or {}
+            daily.append(
+                {
+                    "day": d,
+                    "input_tokens": _i(row.get("input_tokens")),
+                    "output_tokens": _i(row.get("output_tokens")),
+                    "total_tokens": _i(row.get("input_tokens")) + _i(row.get("output_tokens")),
+                    "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                    "turns": _i(row.get("turns")),
+                    "sessions": _i(row.get("sessions")),
+                }
+            )
+
+        # per-operator: aggregate over days + per-day series for mini trends
+        op_map: dict[str, dict[str, Any]] = {}
+        for r in op_day_rows:
+            name = str(r.get("operator") or "unknown")
+            if name not in op_map:
+                op_map[name] = {
+                    "operator": name,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "total_tokens": 0,
+                    "total_cost_usd": 0.0,
+                    "turns": 0,
+                    "daily": [],
+                }
+            entry = op_map[name]
+            entry["input_tokens"] += _i(r.get("input_tokens"))
+            entry["output_tokens"] += _i(r.get("output_tokens"))
+            entry["total_tokens"] += _i(r.get("input_tokens")) + _i(r.get("output_tokens"))
+            entry["total_cost_usd"] += float(r.get("total_cost_usd") or 0)
+            entry["turns"] += _i(r.get("turns"))
+            entry["daily"].append(
+                {
+                    "day": str(r.get("day") or ""),
+                    "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                    "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                }
+            )
+        per_operator = sorted(
+            op_map.values(), key=lambda e: e["total_tokens"], reverse=True
+        )
+
+        models = [
+            {
+                "model": str(r.get("model") or "unknown"),
+                "input_tokens": _i(r.get("input_tokens")),
+                "output_tokens": _i(r.get("output_tokens")),
+                "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                "turns": _i(r.get("turns")),
+            }
+            for r in model_rows
+        ]
+
+        tin = _i(totals.get("input_tokens"))
+        tout = _i(totals.get("output_tokens"))
+        return {
+            "days": days,
+            "since": since,
+            "totals": {
+                "input_tokens": tin,
+                "output_tokens": tout,
+                "total_tokens": tin + tout,
+                "cache_read_tokens": _i(totals.get("cache_read_tokens")),
+                "cache_creation_tokens": _i(totals.get("cache_creation_tokens")),
+                "total_cost_usd": float(totals.get("total_cost_usd") or 0),
+                "turns": _i(totals.get("turns")),
+                "turns_with_usage": _i(totals.get("turns_with_usage")),
+                "sessions": _i(totals.get("sessions")),
+                "operators": _i(totals.get("operators")),
+            },
+            "daily": daily,
+            "models": models,
+            "per_operator": per_operator,
+        }
+
     def create_approval(
         self,
         turn_id: str,

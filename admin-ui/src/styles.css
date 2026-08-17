@@ -1065,6 +1065,175 @@ pre.pack {
   overflow-x: auto;
 }
 
+/* ── 用量页：排行条 / 按账号卡片 / 天数切换 ── */
+.days-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.rank-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 180px) 1fr 64px;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  transition: background var(--motion-fast, 150ms) ease;
+}
+
+.rank-row:hover {
+  background: var(--panel-hover);
+}
+
+.rank-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-sub {
+  font-size: 11px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 0.1rem;
+}
+
+.rank-track {
+  height: 10px;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.rank-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--text) 0%, var(--muted) 100%);
+  transition: width 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rank-row:hover .rank-fill {
+  background: linear-gradient(90deg, var(--text-strong) 0%, var(--faint) 100%);
+}
+
+.rank-num {
+  text-align: right;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.rank-link {
+  text-decoration: none;
+  color: inherit;
+}
+
+.op-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.85rem;
+  margin: 1rem 0 1.4rem;
+}
+
+.op-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  text-decoration: none;
+  color: inherit;
+  box-shadow: var(--shadow-panel);
+  transition:
+    border-color var(--motion-fast, 150ms) ease,
+    transform var(--motion-fast, 150ms) ease;
+}
+
+.op-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.op-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.op-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.op-cost {
+  font-size: 12px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.op-nums .n {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.op-nums .l {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 0.1rem;
+}
+
+.op-mini {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 56px;
+  margin-top: 0.2rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.op-mini-bar {
+  flex: 1;
+  min-width: 2px;
+  background: linear-gradient(180deg, var(--text) 0%, var(--muted) 100%);
+  border-radius: 2px 2px 0 0;
+  transition: opacity var(--motion-fast, 150ms) ease;
+}
+
+.op-card:hover .op-mini-bar {
+  opacity: 0.75;
+}
+
+.op-foot {
+  font-size: 11.5px;
+  text-align: right;
+}
+
 .usage-bar {
   flex: 1 0 10px;
   min-width: 8px;
