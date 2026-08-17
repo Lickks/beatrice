@@ -796,9 +796,7 @@ describe('ModelSelector trigger variants', () => {
       });
       expect(screen.getByText('newChat.modelSelector.discovering')).toBeTruthy();
 
-      act(() => {
-        fireEvent.click(screen.getByRole('button', { name: /Current: Opus 4\.8/ }));
-      });
+      fireEvent.click(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
       expect(screen.queryByText('newChat.modelSelector.discovering')).toBeNull();
 
       act(() => {
@@ -2312,7 +2310,7 @@ describe('ModelSelector trigger variants', () => {
     expect(within(information).queryByRole('option')).toBeNull();
   });
 
-  it('keeps the picker open after selecting another model so effort can still be changed', () => {
+  it('dismisses the picker after selecting another model', () => {
     const onModelChange = vi.fn();
     const onDismiss = vi.fn();
 
@@ -2330,9 +2328,7 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.click(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
 
     expect(onModelChange).toHaveBeenCalledWith('claude-sonnet-4-6');
-    expect(onDismiss).not.toHaveBeenCalled();
-    expect(screen.getByRole('option', { name: /Opus 4\.8/ })).toBeTruthy();
-    expect(screen.getByRole('group', { name: /Sonnet 4\.6/ })).toBeTruthy();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it('opens the selected model configuration when the caller opts into click access', () => {
@@ -2357,7 +2353,7 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.click(within(options).getByRole('option', { name: 'low' }));
 
     expect(onEffortChange).toHaveBeenCalledWith('low');
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it('selects an inactive provider row after its effort preset is clicked', () => {
@@ -2399,7 +2395,7 @@ describe('ModelSelector trigger variants', () => {
 
     expect(setEffort).toHaveBeenCalledWith('claude-code', 'anthropic', 'claude-sonnet-4-6', 'high');
     expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(setEffort.mock.invocationCallOrder[0]).toBeLessThan(
       onProviderChange.mock.invocationCallOrder[0],
     );
@@ -2430,7 +2426,7 @@ describe('ModelSelector trigger variants', () => {
     fireEvent.click(within(options).getByRole('option', { name: 'high' }));
 
     expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'high');
-    expect(onDismiss).not.toHaveBeenCalled();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it('selects an inactive provider row after its Fast toggle is clicked', () => {
@@ -2484,7 +2480,7 @@ describe('ModelSelector trigger variants', () => {
 
       expect(setFast).toHaveBeenCalledWith('claude-code', 'anthropic', 'claude-sonnet-4-6', true);
       expect(onProviderChange).toHaveBeenCalledWith('anthropic', 'claude-sonnet-4-6', 'medium');
-      expect(onDismiss).not.toHaveBeenCalled();
+      expect(onDismiss).toHaveBeenCalledTimes(1);
       expect(setFast.mock.invocationCallOrder[0]).toBeLessThan(
         onProviderChange.mock.invocationCallOrder[0],
       );
@@ -2494,7 +2490,7 @@ describe('ModelSelector trigger variants', () => {
     }
   });
 
-  it('keeps the model picker open after an inactive row configuration selects that model', async () => {
+  it('closes the model picker after an inactive row configuration selects that model', async () => {
     const modelMemory = {
       getEffort: vi.fn(),
       setEffort: vi.fn(),
@@ -2528,10 +2524,8 @@ describe('ModelSelector trigger variants', () => {
     const options = screen.getByRole('group', { name: /Sonnet 4\.6/ });
     fireEvent.click(within(options).getByRole('option', { name: 'high' }));
 
-    expect(screen.getByRole('option', { name: /Sonnet 4\.6/ }).getAttribute('aria-selected')).toBe(
-      'true',
-    );
-    expect(screen.getByRole('option', { name: /Opus 4\.8/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /Sonnet 4\.6/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Opus 4\.8/ })).toBeNull();
   });
 
   it('locks an open remote picker while its configuration selection is in flight', async () => {
@@ -2574,22 +2568,13 @@ describe('ModelSelector trigger variants', () => {
     expect(
       screen.getByRole('button', { name: /Current: Opus 4\.8/ }).hasAttribute('disabled'),
     ).toBe(true);
-    const opusRow = screen.getByRole('option', { name: /Opus 4\.8/ });
-    expect(opusRow.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('option', { name: /Opus 4\.8/ })).toBeNull();
     expect(screen.queryByRole('group', { name: /Sonnet 4\.6/ })).toBeNull();
-    const searchInput = screen.getByRole('textbox', {
-      name: 'newChat.modelSelector.search.placeholderAll',
-    });
-    expect(searchInput.hasAttribute('disabled')).toBe(true);
-    expect(searchInput.className).toContain('cursor-not-allowed');
-    expect(searchInput.className).toContain('text-[var(--text-disabled)]');
-    expect(searchInput.className).toContain('placeholder:text-[var(--text-disabled-tertiary)]');
-    expect(searchInput.parentElement?.className).toContain('bg-[var(--surface-elevated-soft)]');
-
-    fireEvent.click(opusRow);
-    fireEvent.pointerEnter(opusRow);
-    expect(onProviderChange).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('group', { name: /Opus 4\.8/ })).toBeNull();
+    expect(
+      screen.queryByRole('textbox', {
+        name: 'newChat.modelSelector.search.placeholderAll',
+      }),
+    ).toBeNull();
   });
 
   it('keeps target-agent provider rows and effort memory configurable while browsing Codex', async () => {
@@ -2681,37 +2666,15 @@ describe('ModelSelector trigger variants', () => {
       expect(setEffort).toHaveBeenCalledWith('codex', 'zeta-codex', 'gpt-5.5', 'low');
       expect(confirmBrowseSwitch).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('codex', 'gpt-5.5', 'zeta-codex'));
-      expect(onDismiss).not.toHaveBeenCalled();
-      // 配置点击同时选中目标模型；确认门仍只在 Agent 分段切换。
+      expect(onDismiss).toHaveBeenCalledTimes(1);
       expect(confirmBrowseSwitch).toHaveBeenCalledTimes(1);
-
-      fireEvent.click(
-        within(screen.getByRole('group', { name: /GPT-5\.5/ })).getByRole('option', {
-          name: 'high',
-        }),
-      );
-      await act(async () => {
-        await Promise.resolve();
-      });
-      // 第一笔事务仍在途时，后一次配置也立即交给调用方；调用方会同步登记目标
-      // session 的 pending token，再由 session 级协调器保证同会话顺序。
-      expect(onSwitch).toHaveBeenCalledTimes(2);
-      expect(setEffort).toHaveBeenNthCalledWith(2, 'codex', 'zeta-codex', 'gpt-5.5', 'high');
+      expect(onSwitch).toHaveBeenCalledTimes(1);
 
       await act(async () => {
         releaseFirstSwitch();
         await firstSwitch;
       });
-      expect(observedSwitchEfforts).toEqual(['low', 'high']);
-
-      fireEvent.click(screen.getByRole('tab', { name: /Claude/ }));
-      await waitFor(() =>
-        expect(screen.getByRole('tab', { name: /Claude/ }).getAttribute('aria-selected')).toBe(
-          'true',
-        ),
-      );
-      // 返回当前引擎直接切分段，不重复确认。
-      expect(confirmBrowseSwitch).toHaveBeenCalledTimes(1);
+      expect(observedSwitchEfforts).toEqual(['low']);
     } finally {
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
     }

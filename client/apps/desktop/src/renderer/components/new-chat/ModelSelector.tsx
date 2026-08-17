@@ -1522,9 +1522,6 @@ function ModelSelectorContentView({
           .find((section) => section.provider.id === providerId)
           ?.models.find((m) => m.id === id)
       : flatModels?.find((m) => m.id === id);
-    const modelHasConfiguration =
-      !!selectedModel &&
-      (selectedModel.efforts.length > 0 || fastEditable(providerId, selectedModel));
     // Provider rows own their effort metadata.  Return the value rendered on the
     // clicked row so every caller (chat, scheduler, settings, worker) applies the
     // same provider/model/effort tuple instead of re-deriving it locally.
@@ -1532,8 +1529,11 @@ function ModelSelectorContentView({
       effortOverride ??
       (selectedModel ? (rowEffortOf(providerId, selectedModel) ?? '') : undefined);
     if (isSelectedRow(providerId, id)) {
+      const selectedModelHasConfiguration =
+        !!selectedModel &&
+        (selectedModel.efforts.length > 0 || fastEditable(providerId, selectedModel));
       const opensConfiguration =
-        selectedRowClickOpensConfiguration && configurationEnabled && modelHasConfiguration;
+        selectedRowClickOpensConfiguration && configurationEnabled && selectedModelHasConfiguration;
       // A selected row can be the effective fallback for a stale explicit
       // provider.  Repair that route before opening its configuration, but do
       // not persist the row's derived/default effort just by opening the card.
@@ -1564,13 +1564,7 @@ function ModelSelectorContentView({
     } else {
       onModelChange(id);
     }
-    // 切到另一行只换模型,不收主菜单:和点推理强度一样,方便继续比/改档。
-    // 配置卡跟到新行;整层仍由重选当前行、点 chip、点空白关闭。
-    if (configurationEnabled && modelHasConfiguration) {
-      setEditing({ providerId, modelId: id });
-      return;
-    }
-    closeOptionsPanel();
+    dismissAfterSelection();
   };
   // ── hover / focus 浮层目标 ───────────────────────────────────────────────
   const editingModel: RowModel | null = useMemo(() => {
@@ -1638,17 +1632,18 @@ function ModelSelectorContentView({
     if (interactionDisabled || !editing || !editingModel) return;
     if (editingIsActive) {
       onEffortChange(e);
-    } else {
-      // 非选中行:若入口提供模型记忆则同步预设；无论是否有记忆,都把本次明确点击的
-      // effort 直接交给选择事务,一次落定 model/provider/effort。Scheduler / 设置页因此
-      // 无需为了显示同一张配置卡而伪造或复制一套 effort 状态。
-      if (currentAgentKind && editing.providerId) {
-        modelMemory?.setEffort(currentAgentKind, editing.providerId, editingModel.id, e);
-      }
-      bump();
-      // 配置点击同时选中模型，但保留模型选择窗口，方便继续比较和调整。
-      handleRowSelect(editing.providerId, editingModel.id, false, e);
+      closeOptionsPanel();
+      onDismiss?.();
+      return;
     }
+    // 非选中行:若入口提供模型记忆则同步预设；无论是否有记忆,都把本次明确点击的
+    // effort 直接交给选择事务,一次落定 model/provider/effort。Scheduler / 设置页因此
+    // 无需为了显示同一张配置卡而伪造或复制一套 effort 状态。
+    if (currentAgentKind && editing.providerId) {
+      modelMemory?.setEffort(currentAgentKind, editing.providerId, editingModel.id, e);
+    }
+    bump();
+    handleRowSelect(editing.providerId, editingModel.id, true, e);
   };
   const handleEditFast = (enabled: boolean) => {
     if (interactionDisabled || !editing || !editingModel) return;
@@ -1656,15 +1651,17 @@ function ModelSelectorContentView({
       // 当前选中模型的 Fast 是会话实时状态,必须等 onFastModeChange 持久化成功后再由
       // ChatInput 同步草稿默认;这里不能预写 modelMemory,否则 device-link 远程失败会污染被控端草稿。
       void onFastModeChange?.(enabled);
-    } else {
-      // 非选中行:先写模型级全局预设,再选中这行。模型切换恢复 Fast 时会读到本次点击值。
-      // 来源参数用于 capability / device-link 写穿路由。
-      if (currentAgentKind && editing.providerId) {
-        modelMemory?.setFast(currentAgentKind, editing.providerId, editingModel.id, enabled);
-      }
-      // 配置点击同时选中模型，但保留模型选择窗口，方便继续比较和调整。
-      handleRowSelect(editing.providerId, editingModel.id, false);
+      bump();
+      closeOptionsPanel();
+      onDismiss?.();
+      return;
     }
+    // 非选中行:先写模型级全局预设,再选中这行。模型切换恢复 Fast 时会读到本次点击值。
+    // 来源参数用于 capability / device-link 写穿路由。
+    if (currentAgentKind && editing.providerId) {
+      modelMemory?.setFast(currentAgentKind, editing.providerId, editingModel.id, enabled);
+    }
+    handleRowSelect(editing.providerId, editingModel.id, true);
     bump();
   };
 
