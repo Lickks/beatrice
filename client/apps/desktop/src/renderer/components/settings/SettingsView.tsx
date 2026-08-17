@@ -411,10 +411,11 @@ export function SettingsView() {
                 <section className="pb-[18px]" aria-label={t('settings.sections.compaction')}>
                   <CompactionSection key={`compaction:${mode}:${dataOwnerId ?? 'none'}`} />
                 </section>
-                {/* RSB 默认终端 shell —— 改默认只影响新建 tab,已有 tab 不动 */}
-                <section className="pb-[18px]" aria-label={t('settings.sections.terminalShell')}>
-                  <TerminalShellSection />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section className="pb-[18px]" aria-label={t('settings.sections.terminalShell')}>
+                    <TerminalShellSection />
+                  </section>
+                )}
                 {/* 消息流链接/HTML 文件左键的默认打开位置(内置侧边栏 / 系统浏览器) */}
                 <section className="pb-[18px]" aria-label={t('settings.sections.linkOpen')}>
                   <LinkOpenSection />
