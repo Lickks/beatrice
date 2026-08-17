@@ -6938,6 +6938,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             const { attachAwbServerSession } = await import('../awb/chatTransport.js');
             await attachAwbServerSession(sessionIdForAttach, workingDirForAttach);
           } catch (err) {
+            // 换号 / 工作区失效的拦截点：Server 的 session_get 与 session_create
+            // 都是按 operator 隔离的存在性检查（sessions.workspace_id 外键 +
+            // JOIN workspaces），404 即工作区不存在或不属于当前账号。原来靠
+            // workspace_list 探测提前拦截并中断 send；去掉探测后由这里兜底。
+            // 404 必须向上抛（中断 send），不能吞掉 —— 否则消息会发往失效
+            // 工作区。网络等瞬时错误仍按原语义吞掉，不阻断聊天。
+            const code = (err as { code?: string })?.code;
+            const status = (err as { status?: number })?.status;
+            if (
+              status === 404 ||
+              code === 'not_found' ||
+              code === 'AWB_WORKSPACE_NOT_FOUND'
+            ) {
+              throw err;
+            }
             log.warn('AWB session attach on start failed (continuing)', {
               sessionId: sessionIdForAttach,
               err: err instanceof Error ? err.message : String(err),
@@ -10519,8 +10534,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throwIpcError('INVALID_PARAMS', 'sessionId required');
       }
 
-      // AWB is Server-backed (no maker-core agent). Never lazy-create via SSH/local
-      // for remoteHostId=awb — that path hits ensureRemoteHostReady → SSH_HOST_NOT_FOUND.
+      // AWB is a maker-core claude-code Session over /cc-mgr. Never lazy-create
+      // via SSH/local for remoteHostId=awb — that path hits ensureRemoteHostReady
+      // → SSH_HOST_NOT_FOUND. /context stays unsupported.
       {
         let remoteHostId: string | null | undefined =
           createOpts && typeof createOpts === 'object'
@@ -13180,8 +13196,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       throwIpcError('INVALID_PARAMS', 'sessionId + enabled required');
     }
     await assertReviewSettingsUnlocked(sessionId);
-    // AWB (and any pre-spawn session): no maker-core Session. Persist planModeEnabled
-    // so the next live Session / createOpts can arm plan_mode from DB. Do not no-op.
+    // Pre-spawn / no live Session: persist planModeEnabled only so the next
+    // cc-mgr spawn / createOpts can arm plan mode. If a live Session exists,
+    // also sess.setPlanMode. Do not no-op.
     const sess = maker.getSession(sessionId);
     if (sess) {
       await sess.setPlanMode(enabled);
