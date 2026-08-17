@@ -149,7 +149,10 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 侧栏资料卡 | 下载手机版 | `UserInfoSection` `mobileDownloadEntry = null` |
 | 被控横幅 | 「正在被某设备控制」 | `ControlledBanner` 产品模式直接 return null |
 | 新建对话 | Codex / Pi 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
+| 新建 / 添加远程 | device-link 对端设备目标 | `awbHideDeviceLinkEntry()`；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
+| 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
 | 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |
+| Skillhub 市场 | xd 组织内部市场 | `canAccessSkillhubMarket` 只认 xd org；AWB 身份是 personal |
 | 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
 
 ### 改这类东西时
