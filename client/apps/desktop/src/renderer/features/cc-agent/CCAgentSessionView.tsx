@@ -2673,7 +2673,9 @@ export function CCAgentSessionView({
             extraDirs: session.extraDirs ?? [],
             displayReasoning: 'summarized' as const,
             ...(session.remoteHostId ? { remoteHostId: session.remoteHostId } : {}),
-            ...(session.sdkSessionId ? { resumeSessionId: session.sdkSessionId } : {}),
+            ...(session.sdkSessionId && !isAwbRemoteHostId(session.remoteHostId)
+              ? { resumeSessionId: session.sdkSessionId }
+              : {}),
           }
         : undefined;
       const cardClientId = insertSystemCard('context', { usage: undefined });

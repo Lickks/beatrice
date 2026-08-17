@@ -10534,9 +10534,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throwIpcError('INVALID_PARAMS', 'sessionId required');
       }
 
-      // AWB is a maker-core claude-code Session over /cc-mgr. Never lazy-create
-      // via SSH/local for remoteHostId=awb — that path hits ensureRemoteHostReady
-      // → SSH_HOST_NOT_FOUND. /context stays unsupported.
+      // AWB is a maker-core claude-code Session over /cc-mgr. Query the live
+      // Session when present. Never lazy-create via SSH/local for remoteHostId=awb
+      // — that path hits ensureRemoteHostReady → SSH_HOST_NOT_FOUND.
       {
         let remoteHostId: string | null | undefined =
           createOpts && typeof createOpts === 'object'
@@ -10551,10 +10551,30 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
         if (isAwbRemoteHostId(remoteHostId)) {
-          throwIpcError(
-            'UNSUPPORTED_CAPABILITY',
-            'Context usage is not available for Agent Workbench Server sessions',
-          );
+          const live = maker.getSession(sessionId);
+          if (!live) {
+            throwIpcError(
+              'NOT_FOUND',
+              'Context usage needs a live AWB session — send a message first',
+            );
+          }
+          if (live.agentKind !== 'claude-code' && live.agentKind !== 'pi') {
+            throwIpcError(
+              'UNSUPPORTED_CAPABILITY',
+              `Agent ${live.agentKind} does not support context usage`,
+            );
+          }
+          try {
+            return await live.getContextUsage();
+          } catch (err) {
+            if (err instanceof Error && err.name === 'NotSupportedError') {
+              throwIpcError('UNSUPPORTED_CAPABILITY', err.message);
+            }
+            throwIpcError(
+              'INTERNAL',
+              err instanceof Error ? err.message : 'context usage query failed',
+            );
+          }
         }
       }
 

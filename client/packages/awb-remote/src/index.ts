@@ -16,4 +16,5 @@ export type {
   TurnStartResult,
   Whoami,
   Workspace,
+  WorkspaceExecResult,
 } from './types.js';

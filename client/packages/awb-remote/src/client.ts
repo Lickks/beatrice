@@ -9,6 +9,7 @@ import type {
   TurnStartResult,
   Whoami,
   Workspace,
+  WorkspaceExecResult,
 } from './types.js';
 
 export class AwbError extends Error {
@@ -140,6 +141,18 @@ export class AwbClient {
 
   workspaceCreate(name: string): Promise<Workspace> {
     return this.rpc('workspace_create', { name });
+  }
+
+  /**
+   * One-shot workspace shell for desktop /cmd.
+   * Isolation matches interactive /term (no Claude/gateway creds).
+   */
+  workspaceExec(
+    workspace: string,
+    cmd: string,
+    cwd = '',
+  ): Promise<WorkspaceExecResult> {
+    return this.rpc('workspace_exec', { workspace, cmd, cwd });
   }
 
   fsList(workspace: string, path = ''): Promise<{ path: string; entries: FsEntry[] }> {

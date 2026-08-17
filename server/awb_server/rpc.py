@@ -46,6 +46,7 @@ class RpcRouter:
             "workspace_list": self.workspace_list,
             "workspace_create": self.workspace_create,
             "workspace_get": self.workspace_get,
+            "workspace_exec": self.workspace_exec,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
             "fs_read": self.fs_read,
@@ -216,6 +217,25 @@ class RpcRouter:
         if not w:
             raise RpcError("workspace not found", "not_found", 404)
         return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+
+    def workspace_exec(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One-shot workspace shell for desktop /cmd. Isolation matches /term."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from .config import Settings
+        from .workspace_exec import run_workspace_command
+
+        cmd = str(params.get("cmd") or params.get("cmdLine") or params.get("command") or "")
+        rel = str(params.get("cwd") or params.get("path") or "")
+        settings = self.admin.settings if self.admin is not None else Settings()
+        root = self._workspace_root(ctx, params)
+        return run_workspace_command(
+            settings,
+            ctx.operator,
+            root,
+            cmd,
+            rel_cwd=rel,
+        )
 
     # --- fs ---
 

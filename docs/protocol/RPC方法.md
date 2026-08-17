@@ -23,6 +23,7 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `workspace_list` | — | `{ workspaces: [...] }` |
 | `workspace_create` | `name` | workspace |
 | `workspace_get` | `name` \| `id` | workspace |
+| `workspace_exec` | `workspace`, `cmd`, `cwd?` | 一次性 shell，给桌面 `/cmd`。cwd 相对工作区。隔离同 `/term`（不带 Claude/网关密钥）。30s / 64KB |
 | `fs_list` | `workspace`, `path?` | `{ path, entries[] }` |
 | `fs_read` | `workspace`, `path` | 文本读 |
 | `fs_write` | `workspace`, `path`, `content` | 写入；隔离主机 chown operator |

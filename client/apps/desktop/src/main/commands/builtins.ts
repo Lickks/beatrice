@@ -355,7 +355,7 @@ export function registerBuiltinDesktopCommands(
   registry.register({
     name: 'cmd',
     description:
-      'Run a shell command on this machine and show the output here. Cross-platform (uses cmd.exe on Windows, /bin/sh elsewhere). Example: /cmd ls -la',
+      'Run a shell command in the session working directory and show the output here. Local and device-link run on that machine; AWB sessions run once on the Server workspace (same isolation as Open Terminal). Example: /cmd ls -la',
     execute: async (ctx) => {
       const cmdLine = (ctx.args ?? '').trim();
       // 空参数 / 没工作目录 → 仍然 broadcast, 但 result 标记错误, renderer 用同一张卡渲染
@@ -413,6 +413,58 @@ export function registerBuiltinDesktopCommands(
               : err instanceof Error
                 ? err.message
                 : String(err),
+          };
+        }
+        broadcastDesktopCommand({ ...buildPayload('cmd', ctx), result });
+        return;
+      }
+      // AWB: workingDir is awb://<workspace>[/rel]. Never spawn locally against
+      // that logical path — run once on Server with /term isolation.
+      const awbWorkdir = (ctx.workingDir ?? '').trim();
+      if (awbWorkdir.startsWith('awb://')) {
+        const { parseAwbWorkdirParts } = await import('../../shared/awbProfile.js');
+        const { getAwbClientOrThrow } = await import('../awb/fsBridge.js');
+        const { workspace, rel } = parseAwbWorkdirParts(awbWorkdir);
+        log.info('/cmd awb exec ▶', { cmdLine, workspace, rel, sessionId: ctx.sessionId ?? '<none>' });
+        let result: CmdExecutionResult;
+        try {
+          const remote = await getAwbClientOrThrow().rpc<{
+            cmdLine?: string;
+            cwd?: string;
+            exitCode?: number;
+            stdout?: string;
+            stderr?: string;
+            elapsedMs?: number;
+            timedOut?: boolean;
+            spawnError?: string;
+          }>('workspace_exec', {
+            workspace,
+            cmd: cmdLine,
+            cwd: rel,
+          });
+          result = {
+            cmdLine: typeof remote.cmdLine === 'string' ? remote.cmdLine : cmdLine,
+            cwd: typeof remote.cwd === 'string' ? remote.cwd : awbWorkdir,
+            exitCode: typeof remote.exitCode === 'number' ? remote.exitCode : -1,
+            stdout: typeof remote.stdout === 'string' ? remote.stdout : '',
+            stderr: typeof remote.stderr === 'string' ? remote.stderr : '',
+            elapsedMs: typeof remote.elapsedMs === 'number' ? remote.elapsedMs : 0,
+            timedOut: remote.timedOut === true,
+            ...(typeof remote.spawnError === 'string' && remote.spawnError
+              ? { spawnError: remote.spawnError }
+              : {}),
+          };
+        } catch (err) {
+          log.warn('/cmd awb exec failed', err);
+          result = {
+            cmdLine,
+            cwd: awbWorkdir,
+            exitCode: -1,
+            stdout: '',
+            stderr: '',
+            elapsedMs: 0,
+            timedOut: false,
+            spawnError: err instanceof Error ? err.message : String(err),
           };
         }
         broadcastDesktopCommand({ ...buildPayload('cmd', ctx), result });

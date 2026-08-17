@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
   webContentsSend: vi.fn(),
+  awbRpc: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -24,6 +25,9 @@ vi.mock('electron', () => ({
 }));
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+}));
+vi.mock('../../awb/fsBridge.js', () => ({
+  getAwbClientOrThrow: () => ({ rpc: h.awbRpc }),
 }));
 
 import { DesktopCommandRegistry } from '../registry.js';
@@ -53,6 +57,7 @@ function makeHarness(overrides?: {
 
 beforeEach(() => {
   h.webContentsSend.mockClear();
+  h.awbRpc.mockReset();
 });
 
 describe('/goal 远程路由', () => {
@@ -177,5 +182,53 @@ describe('/cmd 远程路由', () => {
     const last = sentPayloads().at(-1) as { result?: { exitCode: number; spawnError?: string } };
     expect(last?.result?.exitCode).toBe(-1);
     expect(last?.result?.spawnError).toContain('DEVICE_LINK_DEVICE_OFFLINE');
+  });
+
+  it('awb:// 工作区走 workspace_exec，不本机 spawn、不走 device-link', async () => {
+    const remoteResult = {
+      cmdLine: 'ls -la',
+      cwd: '/data/operators/alice/workspaces/demo',
+      exitCode: 0,
+      stdout: 'ok',
+      stderr: '',
+      elapsedMs: 8,
+      timedOut: false,
+    };
+    h.awbRpc.mockResolvedValue(remoteResult);
+    const { registry, remoteInvoke } = makeHarness();
+    await registry.execute('cmd', {
+      sessionId: 'awb-1',
+      workingDir: 'awb://demo',
+      args: 'ls -la',
+    });
+    expect(remoteInvoke).not.toHaveBeenCalled();
+    expect(h.awbRpc).toHaveBeenCalledWith('workspace_exec', {
+      workspace: 'demo',
+      cmd: 'ls -la',
+      cwd: '',
+    });
+    expect(sentPayloads().at(-1)).toMatchObject({ command: 'cmd', result: remoteResult });
+  });
+
+  it('awb:// worktree 相对路径作为 cwd 传给 Server', async () => {
+    h.awbRpc.mockResolvedValue({
+      cmdLine: 'pwd',
+      cwd: '/data/operators/alice/workspaces/demo/.cindy-worktrees/t1',
+      exitCode: 0,
+      stdout: '/work',
+      stderr: '',
+      elapsedMs: 1,
+      timedOut: false,
+    });
+    const { registry } = makeHarness();
+    await registry.execute('cmd', {
+      workingDir: 'awb://demo/.cindy-worktrees/t1',
+      args: 'pwd',
+    });
+    expect(h.awbRpc).toHaveBeenCalledWith('workspace_exec', {
+      workspace: 'demo',
+      cmd: 'pwd',
+      cwd: '.cindy-worktrees/t1',
+    });
   });
 });

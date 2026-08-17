@@ -40,6 +40,18 @@ export interface Workspace {
   created_at: string;
 }
 
+/** Desktop /cmd card payload from Server workspace_exec. */
+export interface WorkspaceExecResult {
+  cmdLine: string;
+  cwd: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  elapsedMs: number;
+  timedOut: boolean;
+  spawnError?: string;
+}
+
 export interface FsEntry {
   name: string;
   type: 'file' | 'dir' | 'link';

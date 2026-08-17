@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from awb_server import fs as fsmod
+from awb_server.config import Settings
+from awb_server.rpc import RpcRouter
+from awb_server.store import AuthContext
+from awb_server.test_mysql_util import store_for_test
+from awb_server.workspace_exec import (
+    clip_output,
+    resolve_exec_cwd,
+    run_workspace_command,
+)
+
+
+class WorkspaceExecPureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.personal = Path(self.tmp.name)
+        self.root = self.personal / "workspaces" / "demo"
+        self.root.mkdir(parents=True)
+        (self.root / "sub").mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_resolve_empty_cwd_is_workspace_root(self) -> None:
+        self.assertEqual(resolve_exec_cwd(self.root, "", self.personal), self.root.resolve())
+        self.assertEqual(resolve_exec_cwd(self.root, ".", self.personal), self.root.resolve())
+
+    def test_resolve_relative_subdir(self) -> None:
+        self.assertEqual(
+            resolve_exec_cwd(self.root, "sub", self.personal),
+            (self.root / "sub").resolve(),
+        )
+
+    def test_reject_escape_and_state(self) -> None:
+        with self.assertRaises(fsmod.FsError):
+            resolve_exec_cwd(self.root, "../secret", self.personal)
+        state = self.personal / "state"
+        state.mkdir()
+        with self.assertRaises(fsmod.FsError):
+            resolve_exec_cwd(self.root, str(state), self.personal)
+
+    def test_clip_output_truncates(self) -> None:
+        text, truncated = clip_output(b"x" * (64 * 1024 + 10))
+        self.assertTrue(truncated)
+        self.assertIn("truncated", text)
+
+    def test_empty_command_usage(self) -> None:
+        op = type(
+            "Op",
+            (),
+            {
+                "isolation_mode": "off",
+                "personal_root": str(self.personal),
+                "home_dir": str(self.personal / "home"),
+                "unix_user": None,
+                "unix_uid": None,
+                "unix_gid": None,
+            },
+        )()
+        result = run_workspace_command(Settings(), op, self.root, "  ")
+        self.assertEqual(result["exitCode"], -1)
+        self.assertEqual(result["spawnError"], "empty command")
+
+
+class WorkspaceExecRpcTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.store = store_for_test(base / "operators")
+        self.operator = self.store.create_operator("alice")
+        self.workspace = self.store.create_workspace(self.operator, "project")
+        self.ctx = AuthContext(kind="operator", operator=self.operator, token_id="test")
+        self.router = RpcRouter(self.store)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_rpc_requires_operator(self) -> None:
+        with self.assertRaises(HTTPException) as raised:
+            self.router.dispatch(AuthContext(kind="admin"), "workspace_exec", {"workspace": "project"})
+        self.assertEqual(raised.exception.status_code, 403)
+
+    def test_rpc_empty_command(self) -> None:
+        result = self.router.dispatch(
+            self.ctx,
+            "workspace_exec",
+            {"workspace": "project", "cmd": ""},
+        )
+        self.assertEqual(result["exitCode"], -1)
+        self.assertEqual(result["spawnError"], "empty command")
+
+    def test_rpc_echo(self) -> None:
+        result = self.router.dispatch(
+            self.ctx,
+            "workspace_exec",
+            {"workspace": "project", "cmd": "echo hello-awb"},
+        )
+        self.assertEqual(result["exitCode"], 0)
+        self.assertFalse(result["timedOut"])
+        self.assertIn("hello-awb", result["stdout"])
