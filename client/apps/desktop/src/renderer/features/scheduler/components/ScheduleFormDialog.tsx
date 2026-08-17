@@ -17,6 +17,7 @@ import {
 import type { UtilityTextAttemptReason, UtilityTextFailure } from '../../../../shared/utilityTextResult';
 import { useFeishuBot } from '@/hooks/useFeishuBot';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
+import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 import { useWecomGroupNotificationSettings } from '@/hooks/useWecomGroupNotificationSettings';
 import type { Schedule, CreateScheduleInput, ScheduleTemplate, UpdateScheduleInput } from '@cindy/maker-scheduler';
 import { applyTemplateParams } from '@cindy/maker-scheduler/template-engine';
@@ -130,6 +131,7 @@ export function ScheduleFormDialog({
   requestedByGhostName = null,
 }: Props) {
   const { t } = useTranslation();
+  const awbProduct = isAwbProductModeEnabled();
   const formApi = useScheduleForm(initial);
   const { form, setField, setDestination, setRunMode, selectBoundSession, applyTemplateAgentFields, reset, toInput, validate } = formApi;
   const caps = useAgentCapabilities(form.agentKind);
@@ -381,6 +383,26 @@ export function ScheduleFormDialog({
     if (!open || !initialTemplate || isEdit || isProjectAutomationMode) return;
     applyTemplateToForm(initialTemplate);
   }, [open, initialTemplate, isEdit, isProjectAutomationMode, applyTemplateToForm]);
+
+  useEffect(() => {
+    if (!open || !awbProduct) return;
+    if ((form.executionMode ?? 'agent') === 'script') setField('executionMode', 'agent');
+    if (form.useWorktree) setField('useWorktree', false);
+    if (form.notifyFeishu) setField('notifyFeishu', false);
+    if (form.notifyWecomGroup) setField('notifyWecomGroup', false);
+    if (form.preRunHookEnabled) setField('preRunHookEnabled', false);
+    if (form.preRunHookCommand) setField('preRunHookCommand', '');
+  }, [
+    awbProduct,
+    form.executionMode,
+    form.notifyFeishu,
+    form.notifyWecomGroup,
+    form.preRunHookCommand,
+    form.preRunHookEnabled,
+    form.useWorktree,
+    open,
+    setField,
+  ]);
 
   useEffect(() => {
     if (!selectedTemplate || promptDirty) return;
@@ -678,7 +700,7 @@ export function ScheduleFormDialog({
             {/* 项目自动化(.cindy/automations/schedules.json)的 config schema 尚无
                 executionMode/scriptConfig 字段,展示切换器会让 script 配置被静默丢弃
                 ——该形态下隐藏,项目自动化对 script 模式的支持另行迭代。 */}
-            {!isProjectAutomationMode && (
+            {!awbProduct && !isProjectAutomationMode && (
             <div className="flex items-center gap-2.5">
               <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
                 {t('scheduler.editor.executionMode.label')}
@@ -923,7 +945,7 @@ export function ScheduleFormDialog({
                   </span>
                 </Tip>
               </div>
-              {feishuBotReady ? (
+              {!awbProduct && feishuBotReady ? (
                 <button
                   type="button"
                   role="checkbox"
@@ -959,7 +981,7 @@ export function ScheduleFormDialog({
                   </span>
                   {t('scheduler.editor.fields.finishSendToFeishu')}
                 </button>
-              ) : (
+              ) : !awbProduct ? (
                 <button
                   type="button"
                   onClick={goConfigFeishuBot}
@@ -973,7 +995,7 @@ export function ScheduleFormDialog({
                   {t('scheduler.editor.fields.configFeishu')}
                 </button>
               )}
-              {wecomGroupReady ? (
+              {!awbProduct && wecomGroupReady ? (
                 <button
                   type="button"
                   role="checkbox"
@@ -998,7 +1020,7 @@ export function ScheduleFormDialog({
                   </span>
                   {t('scheduler.editor.fields.finishSendToWecomGroup')}
                 </button>
-              ) : (
+              ) : !awbProduct ? (
                 <button
                   type="button"
                   onClick={goConfigWecomGroup}
@@ -1041,7 +1063,7 @@ export function ScheduleFormDialog({
             {/* 前置检查(Pre-run Hook):触发时先执行脚本,exit 0 放行 / exit 2 跳过本轮
                 (不启动 agent、零 token);报错 / 超时会阻止本轮并记录失败。
                 仅 agent 模式展示——script 模式任务本体就是脚本,再叠一层脚本闸门是套娃。 */}
-            {!isScriptMode && (
+            {!awbProduct && !isScriptMode && (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-13 leading-none text-[var(--settings-btn-secondary-text)]">
@@ -1393,7 +1415,7 @@ export function ScheduleFormDialog({
                         onChangeDestination={setDestination}
                       />
                     )}
-                    {!hideWorkspaceFields && form.workspaceKind === 'project' && (
+                    {!awbProduct && !hideWorkspaceFields && form.workspaceKind === 'project' && (
                       <>
                         <div className="w-0.5 shrink-0" aria-hidden />
                         <ScheduleSettingsButton

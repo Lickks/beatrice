@@ -69,6 +69,12 @@ import {
   shouldCloseSessionForCredentialSwitch,
 } from '../maker-host/codex-credential-switch.js';
 import { ensureDialogueWorkspaceDir } from '../localDb/dialogueWorkspace';
+import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile.js';
+import {
+  awbHiddenVendors,
+  isAwbProductModeEnabled,
+  resolveProductDialogueWorkingDir,
+} from '../../shared/awbProductMode.js';
 import { AcceptedCallbackDispatchCancelled } from '../maker-ipc/acceptedCallbackRunner.js';
 import {
   wireSessionToIpc,
@@ -513,6 +519,21 @@ export class MakerScheduleRunner implements ScheduleRunner {
     ctx: FireContext,
     holder: EphemeralSessionHolder,
   ): Promise<FireResult> {
+    if (isAwbProductModeEnabled()) {
+      const hidden = new Set(awbHiddenVendors());
+      const vendor = schedule.agentKind === 'claude-code' ? 'cc' : schedule.agentKind;
+      if (hidden.has(vendor as 'codex' | 'pi' | 'cc')) {
+        const errMsg = `AWB product mode does not run ${schedule.agentKind} schedules`;
+        await this.notifyFailureSilent(schedule, ctx, errMsg);
+        throw new Error(errMsg);
+      }
+      if ((schedule.executionMode ?? 'agent') === 'script') {
+        const errMsg = 'AWB product mode does not support local script schedules';
+        await this.notifyFailureSilent(schedule, ctx, errMsg);
+        throw new Error(errMsg);
+      }
+    }
+
     // 1. effort 白名单
     if (schedule.effort && !ALLOWED_EFFORT.has(schedule.effort)) {
       const errMsg = `invalid effort: ${schedule.effort}`;
@@ -524,7 +545,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 之前 —— 被拦截的轮次除了跑一个脚本什么都不做,零 token 零副作用。
     // exit 0 放行;exit 2 跳过(写留痕消息后返回 skipped,engine 落 'skipped' run);
     // 其它退出码 / 超时 / spawn 失败 fail-closed：持久化检查结果并阻止 agent。
-    if (schedule.preRunHook?.command?.trim()) {
+    if (
+      schedule.preRunHook?.command?.trim() &&
+      !(schedule.workingDir ?? '').trim().startsWith('awb://') &&
+      !isAwbProductModeEnabled()
+    ) {
       // cwd:heartbeat(绑定会话)任务以会话 meta.workDir 为**权威**(与步骤 3 的
       // workingDir 解析口径一致)—— schedule.workingDir 可能为空,也可能是"project
       // 任务后来改绑会话"留下的过期值,只作 meta 读不到时的回落。否则 hook 回落
@@ -729,7 +754,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
       (schedule.workspaceKind === 'dialogue' ||
         (!schedule.useWorktree && !(schedule.workingDir ?? '').trim()));
     if (isDialogueTarget) {
-      workingDir = ensureDialogueWorkspaceDir(sessionId, Date.now());
+      const productDialogueDir = resolveProductDialogueWorkingDir(null);
+      workingDir = productDialogueDir ?? ensureDialogueWorkspaceDir(sessionId, Date.now());
       this.deps.logger.info?.('[runner] allocated dialogue workspace', {
         scheduleId: schedule.id,
         sessionId,
@@ -745,7 +771,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
           this.deps.logger.warn?.('[runner] persist dialogue workspaceKind failed', err);
         }
       }
-    } else if (!isHeartbeat && schedule.useWorktree) {
+    } else if (
+      !isHeartbeat &&
+      schedule.useWorktree &&
+      !(typeof workingDir === 'string' && workingDir.trim().startsWith('awb://'))
+    ) {
       const wt = await resolveWorkingDir(schedule, sessionId);
       if (!wt.ok) {
         const errMsg = `worktree create failed: ${wt.error}`;

@@ -14,6 +14,7 @@ import {
 import { useDetectCwd } from '@/hooks/useWorktreeQueries';
 import { useAgentCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
 import { useProviders } from '@/hooks/useProviders';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { ModelIconMark, ModelSelectorContent } from '@/components/new-chat/ModelSelector';
 import { useModelDiscoveryPending } from '@/components/new-chat/useModelDiscoveryPending';
 import {
@@ -29,7 +30,11 @@ import {
   getProjectPickerDisplayName,
   getProjectPickerEmptyLabelKey,
 } from '@/hooks/useProjectPickerOptions';
-import { awbHiddenVendors, resolveProductDialogueWorkingDir } from '../../../../shared/awbProductMode';
+import {
+  awbHiddenVendors,
+  awbRequireRemoteWorkspace,
+  resolveProductDialogueWorkingDir,
+} from '../../../../shared/awbProductMode';
 import {
   configToCron,
   cronExprToIntervalMs,
@@ -153,6 +158,7 @@ export function ProjectChip({
       onOpenChange={(v) => !disabled && setOpen(v)}
       onSelect={handleSelect}
       projectOptions={projectOptions}
+      hideLocalWorkspaceActions={awbRequireRemoteWorkspace()}
       align="start"
       sideOffset={6}
       collisionPadding={16}
@@ -1109,10 +1115,12 @@ export function ModelEffortChip({
     [disabled, discovery],
   );
   const caps = useAgentCapabilities(agentKind);
+  const awbCatalog = useAwbRemoteCatalog();
   // 触发器(trigger)展示用:仍按 codex/ 折扣模型的 XD 网关来源可见性过滤,算出当前
   // 选中模型名。下拉内容本体改用聊天的 ModelSelectorContent(它内部按来源/api-key 自行
   // 过滤 + 分组),这里只为 trigger 文案保留最小化 model 解析。
-  const { providers } = useProviders();
+  const { providers: localProviders } = useProviders();
+  const providers = awbCatalog.active ? awbCatalog.providers : localProviders;
   const xdConnected = providers.some((p) => p.id === 'xd' && p.connected);
   const availableModels = caps.capabilities?.availableModels;
   const models = useMemo(
@@ -1224,6 +1232,12 @@ export function ModelEffortChip({
           fastMode={fastMode}
           onFastModeChange={onChangeFast}
           onDismiss={() => setOpenWithoutAutoRefresh(false)}
+          providersOverride={awbCatalog.active ? awbCatalog.providers : undefined}
+          capabilitiesOverride={
+            awbCatalog.active
+              ? (awbCatalog.capabilities as import('@/hooks/useAgentCapabilities').AgentCapabilities | null)
+              : undefined
+          }
           currentProviderId={providerId || null}
           onProviderChange={(pid, reconciledModelId, reconciledEffort) => {
             onChangeProviderId(pid && pid !== nativeDefault ? pid : '');

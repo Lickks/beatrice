@@ -13,6 +13,7 @@ import {
   type AwbRemoteCatalog,
 } from '../../shared/awbRemoteCatalog';
 import { isAwbRemoteHostId } from '../../shared/awbProfile';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('useAwbRemoteCatalog');
@@ -100,9 +101,9 @@ export interface UseAwbRemoteCatalogResult {
 }
 
 export function useAwbRemoteCatalog(
-  remoteHostId: string | null | undefined,
+  remoteHostId?: string | null,
 ): UseAwbRemoteCatalogResult {
-  const active = isAwbRemoteHostId(remoteHostId);
+  const active = remoteHostId === undefined ? isAwbProductModeEnabled() : isAwbRemoteHostId(remoteHostId);
   const [catalog, setCatalog] = useState<AwbRemoteCatalog | null>(() =>
     active ? cache : null,
   );

@@ -22,6 +22,8 @@ import {
   type ProviderView,
 } from '@cindy/model-providers';
 import type { SessionReference } from '../../../../shared/sessionReference';
+import { AWB_REMOTE_HOST_ID } from '../../../../shared/awbProfile';
+import { resolveProductDialogueWorkingDir } from '../../../../shared/awbProductMode';
 
 /** Effort 白名单 — 与 Phase 2 mapper enum 一致;UI 提交前的最后一道关卡。 */
 export const EFFORT_VALUES = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
@@ -525,22 +527,27 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     // 由工作区选择自动推导；旧任务编辑回填时保留原值。
     remoteHostId:
       form.remoteHostId?.trim() ||
-      (form.workspaceKind === 'project' && form.workingDir.trim().startsWith('awb://')
-        ? 'awb'
-        : undefined),
-    useWorktree: !isScript && form.workspaceKind === 'project' && form.useWorktree,
+      (form.workingDir.trim().startsWith('awb://') ? AWB_REMOTE_HOST_ID : undefined),
+    useWorktree:
+      !isScript &&
+      form.workspaceKind === 'project' &&
+      form.useWorktree &&
+      !resolveProductDialogueWorkingDir(null),
     persistentSession: !isScript && form.persistentSession,
     silentWhenIdle: !isScript && form.silentWhenIdle,
     targetSessionId: !isScript ? (form.targetSessionId.trim() || undefined) : undefined,
-    preRunHook: buildPreRunHook(form),
+    preRunHook: resolveProductDialogueWorkingDir(null) ? undefined : buildPreRunHook(form),
     notify: {
       desktop: form.notifyDesktop,
-      feishu: form.notifyFeishu,
-      wecomGroup: form.notifyWecomGroup === true,
+      feishu: resolveProductDialogueWorkingDir(null) ? false : form.notifyFeishu,
+      wecomGroup: resolveProductDialogueWorkingDir(null) ? false : form.notifyWecomGroup === true,
     },
   };
 
   if (isScript) {
+    if (resolveProductDialogueWorkingDir(null)) {
+      throw new Error('AWB product mode does not support local script schedules');
+    }
     base.workspaceKind = 'project';
     base.workingDir = form.workingDir.trim();
     base.useWorktree = false;
@@ -557,8 +564,16 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     base.effort = form.effort && isEffortValue(form.effort) ? form.effort : undefined;
     return base;
   }
-  if (form.workspaceKind === 'project') base.workingDir = form.workingDir.trim();
-  else base.useWorktree = false;
+  if (form.workspaceKind === 'project') {
+    base.workingDir = form.workingDir.trim();
+  } else {
+    const productDialogueDir = resolveProductDialogueWorkingDir(null);
+    if (productDialogueDir) {
+      base.workingDir = form.workingDir.trim() || productDialogueDir;
+      base.remoteHostId = base.remoteHostId || AWB_REMOTE_HOST_ID;
+    }
+    base.useWorktree = false;
+  }
   if (form.model.trim()) base.model = form.model.trim();
   if (form.providerId.trim()) base.providerId = form.providerId.trim();
   if (form.effort && isEffortValue(form.effort)) base.effort = form.effort;

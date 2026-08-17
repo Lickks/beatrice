@@ -17,6 +17,10 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
+beforeEach(() => {
+  process.env.AWB_PRODUCT_MODE = '0';
+});
+
 import { AcceptedCallbackDispatchCancelled } from '../../maker-ipc/acceptedCallbackRunner.js';
 
 import type { AgentEvent, Maker, Session, SessionSendResult } from '@cindy/maker-core';

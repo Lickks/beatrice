@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+beforeEach(() => {
+  process.env.AWB_PRODUCT_MODE = '0';
+});
 
 import type { AgentEvent, Session } from '@cindy/maker-core';
 import { backfillSessionMeta, runOneTurn } from '../runners/_shared';

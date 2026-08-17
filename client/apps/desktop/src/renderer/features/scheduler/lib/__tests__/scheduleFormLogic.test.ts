@@ -16,7 +16,7 @@
  * @vitest-environment node
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { ScheduleTemplate } from '@cindy/maker-scheduler';
 import type { ProviderView } from '@cindy/model-providers';
 
@@ -47,6 +47,10 @@ import {
   resolveScheduleTimingPresentation,
   switchScheduleTimingMode,
 } from '../cronCodexPreset';
+
+beforeEach(() => {
+  process.env.AWB_PRODUCT_MODE = '0';
+});
 
 const tapsvcProvider: ProviderView = {
   id: 'tapsvc',

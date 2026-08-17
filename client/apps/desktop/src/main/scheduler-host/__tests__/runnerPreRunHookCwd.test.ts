@@ -7,6 +7,10 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
+beforeEach(() => {
+  process.env.AWB_PRODUCT_MODE = '0';
+});
+
 import type { Maker } from '@cindy/maker-core';
 import type { FireContext, Logger, Notifier, Schedule } from '@cindy/maker-scheduler';
 

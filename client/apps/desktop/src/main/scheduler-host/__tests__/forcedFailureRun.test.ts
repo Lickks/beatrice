@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+beforeEach(() => {
+  process.env.AWB_PRODUCT_MODE = '0';
+});
 
 import type { ScheduleRun } from '@cindy/maker-scheduler';
 
