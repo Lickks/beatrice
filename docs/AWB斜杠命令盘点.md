@@ -16,9 +16,10 @@
 
 | 分类 | 命令 |
 |---|---|
-| 现在就能用 | `/help` `/clear` `/plan` `/jump-session`；`/workflows` 当本机面板开关；`/compact`（圆环更稳）；技能 / 插件 |
+| 现在就能用 | `/help` `/clear` `/plan` `/jump-session`；`/workflows` 当本机面板开关；`/compact`（手打和圆环都能压，圆环更稳）；技能 / 插件 |
 | 菜单有、AWB 基本坏 | `/cmd` `/context` `/review` `/learn` `/issue` |
-| 半可用，可改成真可用 | `/cmd` `/context` 斜杠 `/compact` `/goal` `/learn` `/review` `/issue` `/workflows`（若要看 Server 任务） |
+| 半可用，可改成真可用 | `/cmd` `/context` `/goal` `/learn` `/review` `/issue` `/workflows`（若要看 Server 任务） |
+| 能用，体验可再收 | 手打 `/compact`：已经打进同一条 live query，可改成走圆环那套静默控制回合，别当普通用户消息发出去 |
 
 `/help`、`/clear`、`/jump-session`、`/plan` 没有必要为 AWB 再造一轮。
 
@@ -69,7 +70,7 @@
 |---|---|---|
 | `/plan` | 开关计划模式。不进注册表，ChatInput 在 `planMode.supported === true` 时临时插入。选中后删掉输入框里的 `/plan`，只切模式。 | 不走 `executeDesktopCommand`。AWB Server 已声明 `planMode.supported=true`；切模式走 `maker.setPlanMode`（有 live Session 立即生效，未 spawn 只落库，下次 cc-mgr spawn / send 带上）。 |
 | `/help` | 弹出帮助卡，列出当前菜单里所有命令。 | 广播 → renderer `insertSystemCard('help')` |
-| `/clear` | 原地清空当前会话上下文，不新建、不切走。清桌面消息、队列、`cleared_at`、本地 `sdkSessionId`。 | 广播 → `clearSession()` → `INPUT_CLEAR_SESSION` |
+| `/clear` | 原地清空当前会话上下文，不新建、不切走。清桌面消息、队列、`cleared_at`，并把本地 `sdkSessionId` 置空（AWB 里这是 `awb:<serverId>` 绑定）。下次发送会 `session_create` 一条新的 Server session，桌面侧不会续上旧 Claude 上下文。不删 Server 上旧 session 行，也不清那边的 `resume_id`。 | 广播 → `clearSession()` → `INPUT_CLEAR_SESSION` |
 | `/cmd <命令>` | 在会话工作目录跑一条 shell。Windows `cmd.exe`，其它 `/bin/sh`。30s 超时，stdout/stderr 各 64KB。 | 有 `deviceId` 走设备互联 `desktop-cmd:run`；否则本机 `spawn`。AWB 没有 `deviceId`。 |
 | `/goal [条件]` | 给当前会话挂跨回合续跑目标。无参弹窗；`/goal clear\|stop\|off\|cancel\|reset\|none` 清除。 | 设备互联走对面；AWB 走本机 `GoalController`。恢复会话已认识 `remoteHostId=awb`。 |
 | `/issue [描述]` | 往当前会话塞「整理反馈并提交 GitHub issue」指令。真正提交靠本机 in-process 工具 `submit_github_issue`。从 Issue 页预填时会把工作区打回本机。 | 只回发起窗口 → `handleSend(issueAgent.command.instruction)` |
@@ -82,7 +83,7 @@
 
 | 命令 | 作用 | 执行路径 |
 |---|---|---|
-| `/compact [说明]` | 让 Claude 压缩历史。 | 当 prompt 前缀发给 live query。圆环走同一条 `claude-input`（`inputCoordinator` 把 `/compact` 打进 live query，不插用户气泡），比手打稳。`session_compact` 是 LEGACY TurnRuntime，不是产品圆环。 |
+| `/compact [说明]` | 让 Claude 压缩历史。手打和圆环都打进同一条 live cc-mgr query，不是两套后端。 | 手打：当普通用户消息发出去，聊天里看得见，可带说明。圆环：`inputCoordinator.compact()` 静默控制回合，不插用户气泡。`session_compact` 是 LEGACY TurnRuntime，不是产品圆环。 |
 | `/context` | 画上下文占用图（system / tools / messages / 空闲）。 | renderer 拦截后调 `GET_CONTEXT_USAGE`。AWB 这条 IPC **写死拒绝**。 |
 
 Codex / Pi 的 Agent 白名单是空的。AWB 产品模式只跑 Claude，所以菜单里能看到这两条。
@@ -108,11 +109,11 @@ IM 机器人那套 `/start` `/model` `/permission` 是另一块界面，跟聊�
 | 命令 | 原因 |
 |---|---|
 | `/help` | 纯本机 UI |
-| `/clear` | 清的是桌面会话；下一轮不会再拿旧 `sdkSessionId` 续聊 |
+| `/clear` | 清桌面上下文，并把本地 `sdkSessionId`（`awb:<serverId>`）置空；下次发送会新建 Server session，桌面侧不续旧 Claude 上下文。不删 Server 旧行，也不清那边的 `resume_id` |
 | `/plan` | Server `agent_capabilities.planMode.supported = true`；`maker.setPlanMode` 已接上。桌面 fallback catalog 默认 `false`，但活目录以 Server 为准，所以 AWB 会话里看得到 `/plan` |
 | `/jump-session` | 只跳本机侧栏 |
 | `/workflows` | 只开本机右侧栏；没有 workflow 数据时也只是空列表 |
-| `/compact` | 能进 AWB Claude。手打不如点圆环稳：圆环走 `claude-input`（静默把 `/compact` 打进 live cc-mgr query），不把这句话写进聊天 |
+| `/compact` | 手打和圆环都进同一条 live cc-mgr query。手打会在聊天里留一条用户消息，还可以带说明；圆环走静默控制回合，不插气泡。日常点圆环更稳 |
 | 技能 / 插件 | 列表和执行都在 Server / 容器 HOME |
 
 ### 菜单有，AWB 下基本是坏的
@@ -131,11 +132,11 @@ IM 机器人那套 `/start` `/model` `/permission` 是另一块界面，跟聊�
 |---|---|---|
 | `/cmd` | 执行面在本机，cwd 是逻辑路径 | Server RPC：在 operator 工作区真实路径里跑，超时/截断语义对齐现有 `runShellCommand`。设备互联已有 `desktop-cmd:run` 先例。 |
 | `/context` | 明确拒 AWB | Server 若能吐 token 分项（system / tools / messages / free），桌面那张占用卡可直接复用。圆环已经在用 Server catalog 的窗口大小，缺的是分项拆解。 |
-| `/compact` | 手打 `/compact` 当普通用户消息发出去，会进聊天记录；空 query / 新 resume 时可能打空 | 斜杠也改走圆环同一条 `claude-input`（静默控制回合），不要并进 LEGACY `session_compact` |
+| 手打 `/compact` | 已经打进同一条 live query，但当普通用户消息发出去：进聊天记录、计划模式开着时行为更含糊。空 query / 新 resume 时手打和圆环都可能打空 | 拦截斜杠，改走圆环那套 `inputCoordinator.compact()` 静默控制回合。不要并进 LEGACY `session_compact` |
 | `/goal` | 本机 GoalController 已能按 `remoteHostId=awb` 把会话拉起来，但目标状态、预算、续跑都还在桌面进程里 | 能用，断开会话/换机就丢。要做成产品能力，目标状态得进 Server，续跑也得在 Server 侧。 |
 | `/learn` | 整条管线都是 Cindy 本机 | 证据从 AWB 会话取，skill 写进 operator HOME，审查 diff 仍可留在桌面。 |
 | `/review` | `startReview` 默认开本机会话 | 评审会话也建成 `remoteHostId=awb`，cwd 用同一个 `awb://` 工作区，权限锁只读。 |
-| `/issue` | 提示词在 AWB，提交工具不在 AWB | 两条路：给 AWB 桥一条可序列化的提交 RPC（与「我的 Issue → 内网 GitLab」同一条线）；或者 `/issue` 在 AWB 下改走本机旁路会话，只负责交 issue。见 [AWB客户端冗余与改造盘点.md](AWB客户端冗余与改造盘点.md) 第 2 条。 |
+| `/issue` | 提示词在 AWB，提交工具不在 AWB | 两条路：给 AWB 桥一条可序列化的提交 RPC（内网 GitLab / 反馈通道）；或者 `/issue` 在 AWB 下改走本机旁路会话，只负责交 issue，不混进当前远程对话。 |
 | `/workflows` | UI 可用，数据取决于 AWB Claude 会不会打出 Workflow 子任务 | 若要「看 Server 上的后台任务」，得另接 Server 任务表，不能只扫本机 `taskUpdates`。 |
 
 ---
@@ -162,7 +163,7 @@ IM 机器人那套 `/start` `/model` `/permission` 是另一块界面，跟聊�
 | `review` | 会跑到本机，语义不对 |
 | `workflows` | 当面板开关能用 |
 
-Agent 组：`/compact` 能用但手打不如点圆环稳；`/context` 现在是硬拒绝。
+Agent 组：手打 `/compact` 能用，但会当普通消息发出去，不如点圆环稳；`/context` 现在是硬拒绝。
 
 ---
 
@@ -175,5 +176,5 @@ Agent 组：`/compact` 能用但手打不如点圆环稳；`/context` 现在是�
 ## 下一步（等拍板）
 
 1. **先藏**：AWB 会话里把 `/cmd` `/context` `/review` `/learn` `/issue` 从菜单拿掉或标不可用，避免点到假功能。
-2. **先改三条短路径**：`/cmd` → Server 工作区 RPC；`/context` → Server token 分项；斜杠 `/compact` 并进圆环的 `claude-input`。
+2. **先改三条短路径**：`/cmd` → Server 工作区 RPC；`/context` → Server token 分项；手打 `/compact` 拦截后走圆环那套静默压缩，不要当普通用户消息发出去。
 3. **后改产品能力**：`/goal` 状态上 Server；`/learn` 落到 operator HOME；`/review` 建成 AWB 只读会话；`/issue` 跟内网 GitLab 方案一起做。
