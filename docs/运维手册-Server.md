@@ -27,7 +27,9 @@ cp deploy/config.example.toml deploy/config.toml
 # edit admin_token, data_dir, host/port, mysql_*, isolation_*
 ```
 
-常用环境变量：`AWB_ADMIN_TOKEN`、`AWB_PUBLIC_BASE_URL`、`AWB_ENGINE`、`AWB_CC_MGR_ENABLED`、`ANTHROPIC_*`、`AWB_ISOLATION_*`、`AWB_RATE_LIMIT_*`。
+常用环境变量：`AWB_ADMIN_TOKEN`、`AWB_PUBLIC_BASE_URL`、`AWB_ENGINE`、`AWB_CC_MGR_ENABLED`、`ANTHROPIC_*`、`AWB_ISOLATION_*`、`AWB_RATE_LIMIT_*`、`AWB_GITLAB_BASE_URL`、`AWB_GITLAB_PROJECT_PATH`、`AWB_GITLAB_TOKEN`。
+
+GitLab 主仓反馈的日常配置走 Admin **设置 → 连接 → GitLab 反馈**（见 [`运维手册-Admin后台.md`](运维手册-Admin后台.md)）。env 只是库里没配时的兜底。迁内网改 `gitlab.base_url`（或对应 env），客户端不用动。
 
 ## Provision operators
 

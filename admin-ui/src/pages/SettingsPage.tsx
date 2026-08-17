@@ -687,7 +687,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="panel">
-            <h3>GitLab 反馈仓</h3>
+            <h3>GitLab 反馈（业务主仓）</h3>
             <form onSubmit={onSaveGitlab}>
               <div className="row">
                 <label style={{ flex: 1, minWidth: 280 }}>
@@ -704,7 +704,7 @@ export default function SettingsPage() {
                   <input
                     value={gitlabProject}
                     onChange={(e) => setGitlabProject(e.target.value)}
-                    placeholder="group/feedback"
+                    placeholder="group/repo"
                     style={{ width: "100%" }}
                   />
                 </label>
@@ -741,9 +741,9 @@ export default function SettingsPage() {
                 </button>
               </div>
               <p className="muted" style={{ marginTop: ".65rem" }}>
-                桌面 /issue 与「问题反馈」走这个仓。Bot 代提，operator 身份盖在 issue 上。
-                迁内网只改这里的地址，不用改代码。来源 {src.gitlab_base_url || "—"} · 项目{" "}
-                {src.gitlab_project_path || "—"} · Token {src.gitlab_token || "—"}。
+                桌面 /issue 与「问题反馈」打业务主仓。GitLab 项目 Bot 代提，operator
+                身份盖在 issue 上。迁内网只改地址，不用改代码。来源 {src.gitlab_base_url || "—"} ·
+                项目 {src.gitlab_project_path || "—"} · Token {src.gitlab_token || "—"}。
                 {state?.gitlab?.configured ? " 已就绪。" : " 三项都配齐后才可用。"}
               </p>
             </form>

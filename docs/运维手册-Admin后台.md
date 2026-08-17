@@ -13,7 +13,7 @@
 | `/` | **概览** | 账号/Token/工作区/会话/24h turn 等计数 + 快捷入口 |
 | `/operators` | **账号** | 列表、创建账号 |
 | `/operators/:name` | **账号详情** | 子导航：密码/登录、隔离、工作区、用量、会话 |
-| `/settings` | **设置** | 引擎模式、网关 URL/Key、默认模型、对外 URL、权限/cc-mgr/限流/新账号隔离默认 |
+| `/settings` | **设置** | 引擎模式、网关 URL/Key、默认模型、对外 URL、GitLab 主仓反馈、权限/cc-mgr/限流/新账号隔离默认 |
 
 旧入口已重定向到账号：
 
@@ -96,8 +96,43 @@ Linux 生产：建号默认自动 provision；Windows 开发主机隔离强制 o
 | 引擎 | 模式、网关 Base URL、API Key（管理端可回显）、网关默认模型；订阅默认模型跟官方 `/v1/models`（OAuth），失败才回落静态表 |
 | 订阅 | 同步/清除主机 Claude 登录 |
 | 平台 | `public_base_url`、默认权限模式、新账号隔离默认、cc-mgr 并发/空闲、RPC 限流 |
+| GitLab | 主仓地址、项目路径、Project Access Token（Bot 代提产品反馈） |
 
 Key 在设置页可回显、可复制。改网关或 cc-mgr 策略会停现有 daemon，下次会话按新配置拉起。
+
+### GitLab 主仓反馈（桌面 /issue 与「问题反馈」）
+
+产品反馈打 **业务主仓**，不是单独的反馈仓。全员共用一个项目 Bot：用户不用有 GitLab 账号。操作员身份盖在 issue 的 `awb-operator:<账号>` label 和正文头上。
+
+配置写 MySQL `platform_settings`（`gitlab.base_url` / `gitlab.project_path` / `gitlab.token`），也可被 env `AWB_GITLAB_BASE_URL`、`AWB_GITLAB_PROJECT_PATH`、`AWB_GITLAB_TOKEN` 兜底。迁内网只改地址（必要时改路径和 token），不用改代码、不用给每人开号。
+
+**1. 在 GitLab 建 Bot（只做一次）**
+
+1. 打开业务主仓（路径形如 `group/repo`）
+2. **Settings → Access Tokens → Add new token**
+3. 名称例如 `beatrice-feedback-bot`；Role **Developer**；Scopes 勾 **`api`**
+4. 创建后复制 token（只显示一次）。GitLab 会生成项目机器人用户，Beatrice **不会**再注册一个 Bot
+
+建议主仓里已有 `bug`、`feature` 两个 label。`awb-operator:<账号>` 第一次提单时 GitLab 一般会自动建。
+
+**2. 填进管理端**
+
+1. `/admin/` → **设置 → 连接 → GitLab 反馈**
+2. 三项：
+   - **GitLab 地址**：例如现在的公网 `https://gitlab.example.com`；迁内网改成内网地址
+   - **项目路径**：主仓 `group/repo`（不要 `.git`，不要完整 URL）
+   - **Project Access Token**：上一步的 token
+3. **保存 GitLab**。提示「已就绪」即可
+
+清空 token 框再保存 **不会**清掉已有 token。要换 token，贴新的再保存。
+
+**3. 验收**
+
+- 桌面左上角 ≡ → **问题反馈**：能刷列表（没有单是空引导，不是报错）
+- 对话 `/issue` → 确认提交：主仓出现一条，作者是项目 Bot，带 `awb-operator:<该账号>`
+- 点开一条：页内能看正文和评论
+
+三项没配齐时，桌面报 `GitLab feedback is not configured`。
 
 ### 人走 / 丢 token
 
