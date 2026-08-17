@@ -216,7 +216,7 @@ export function registerGitContextIpc(): void {
       }
     }
     if (remoteHostId) {
-      // Agent Workbench Server is HTTP/token, not SSH — never ensureRemoteHostReady('awb').
+      // Beatrice Server is HTTP/token, not SSH — never ensureRemoteHostReady('awb').
       try {
         const { isAwbRemoteHostId } = await import('../awb/fsBridge.js');
         if (isAwbRemoteHostId(remoteHostId)) {

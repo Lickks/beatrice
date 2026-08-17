@@ -29,7 +29,7 @@ interface PermissionSelectorProps {
   deviceId?: string;
   /**
    * AWB 等注入:覆盖 capabilities.permissionModes（优先于 useAgentCapabilities）。
-   * 用于 Workbench Server 下发 Claude 权限档列表。
+   * 用于 Beatrice Server 下发 Claude 权限档列表。
    */
   capabilitiesOverride?: {
     permissionModes?: PermissionModeDescriptor[];

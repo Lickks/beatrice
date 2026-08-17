@@ -946,7 +946,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             model: opts.model,
           });
     const authOptions = credentialMode ? { credentialMode } : undefined;
-    // Agent Workbench Server (remoteHostId='awb'): gateway auth lives on the AWB
+    // Beatrice Server (remoteHostId='awb'): gateway auth lives on the AWB
     // Server (cc-mgr daemon spawned with --no-strip-env inherits the container's
     // ANTHROPIC_*). The desktop holds no Claude credential for this session type
     // — auth is Server-side, so the desktop auth gate must not reject it.

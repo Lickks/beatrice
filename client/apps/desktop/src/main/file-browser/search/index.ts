@@ -109,7 +109,7 @@ export function registerSearchIpc(): void {
     if (isAwbRemoteHostId(args.remoteHostId)) {
       return {
         ok: false as const,
-        message: 'Search is not available for Agent Workbench Server workspaces yet',
+        message: 'Search is not available for Beatrice Server workspaces yet',
         code: 'AWB_SEARCH_UNSUPPORTED',
       };
     }

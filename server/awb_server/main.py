@@ -124,7 +124,7 @@ def create_app(settings: Settings) -> FastAPI:
         logging.getLogger("awb").error("unix user reconcile failed: %s", e)
     router = RpcRouter(store, runtime, ccmgr=ccmgr, admin=admin_svc)
 
-    app = FastAPI(title="Agent Workbench Server", version="0.1.0")
+    app = FastAPI(title="Beatrice Server", version="0.1.0")
     app.state.settings = settings
     app.state.store = store
     app.state.admin_token = settings.admin_token
@@ -670,7 +670,7 @@ def create_app(settings: Settings) -> FastAPI:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Agent Workbench Server")
+    p = argparse.ArgumentParser(description="Beatrice Server")
     p.add_argument("--config", default=None, help="TOML config path")
     p.add_argument("--host", default=None)
     p.add_argument("--port", type=int, default=None)

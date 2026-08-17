@@ -974,7 +974,7 @@ export function getMaker(): Maker {
         onOAuthRefresh,
         makerMemoryEnabled,
       }) => {
-        // Agent Workbench Server (remoteHostId='awb'): no SSH host. The original
+        // Beatrice Server (remoteHostId='awb'): no SSH host. The original
         // remote-Claude path still applies — the cc-mgr daemon is hosted by the
         // AWB Server, reached over the `/cc-mgr` WebSocket bridge (Phase 1).
         // Everything above the transport is the standard cc-mgr protocol:

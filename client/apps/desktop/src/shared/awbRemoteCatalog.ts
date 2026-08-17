@@ -157,7 +157,7 @@ export function buildAwbProviderView(
   }));
   return {
     id: AWB_PROVIDER_ID,
-    name: opts?.name || 'Workbench Server',
+    name: opts?.name || 'Beatrice Server',
     source: 'user',
     agents: ['claude-code'],
     auth: { method: 'managed' },

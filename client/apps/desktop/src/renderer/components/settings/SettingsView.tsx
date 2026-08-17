@@ -468,7 +468,7 @@ export function SettingsView() {
               >
                 <section className="pb-[18px]" aria-label={t('settings.sections.providers')}>
                   {isAwbProductModeEnabled() ? (
-                    // AWB 产品模式：模型全部来自 Workbench Server，本机供应商配置无意义，
+                    // AWB 产品模式：模型全部来自 Beatrice Server，本机供应商配置无意义，
                     // providers 页替换为 Server 模型目录只读视图。
                     <AwbModelCatalogSection />
                   ) : (

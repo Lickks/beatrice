@@ -29,5 +29,5 @@
 ## 其它后果
 
 - 获得桌面 UI 与 Claude 交互资产，避免从零画壳。  
-- 必须自研 Workbench Server（agentim 同构应用协议）。  
+- 必须自研 Beatrice Server（agentim 同构应用协议）。  
 - 接线成本集中在 transport / 产品裁剪 / 品牌标识，而非「配 SSH 就算远程」。  

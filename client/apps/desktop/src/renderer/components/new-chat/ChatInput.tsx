@@ -1510,7 +1510,7 @@ export function ChatInput({
   const isRemoteSession = !!remoteHostId;
   // isAwbSession / awbCatalog 已在 activeModel 之前计算(见上)。
   // device-link 远程会话:能力(模型 / fast / effort)从被控端读;本地会话 deviceLinkDeviceId undefined → 本地。
-  // AWB: 能力由 Workbench Server catalog 注入（见下方 activeAgentCapabilities 覆盖）。
+  // AWB: 能力由 Beatrice Server catalog 注入（见下方 activeAgentCapabilities 覆盖）。
   const ccCaps = useAgentCapabilities('claude-code', deviceLinkDeviceId);
   const codexCaps = useAgentCapabilities('codex', deviceLinkDeviceId);
   const piCaps = useAgentCapabilities('pi', deviceLinkDeviceId);

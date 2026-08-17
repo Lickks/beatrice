@@ -6890,7 +6890,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     }
     if (!remoteHostIdToEnsure) return;
 
-    // Agent Workbench Server (Token+HTTP) — not SSH. Skip pool/cc-manager install.
+    // Beatrice Server (Token+HTTP) — not SSH. Skip pool/cc-manager install.
     // Import lazily to keep SSH path free of circular deps at module load.
     const { isAwbRemoteHostId, awbEnsureWorkspaceNamed, parseAwbWorkdir } = await import('../awb/fsBridge.js');
     if (isAwbRemoteHostId(remoteHostIdToEnsure)) {

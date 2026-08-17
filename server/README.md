@@ -1,6 +1,6 @@
 # server/
 
-Workbench Server — FastAPI application protocol（HTTP/WS + Bearer token）。
+Beatrice Server — FastAPI application protocol（HTTP/WS + Bearer token）。
 
 元数据：**MySQL**。文件树：`data_dir/operators/<name>/`。
 

@@ -416,7 +416,7 @@ import {
   disposeRemoteSshPool,
   startAutoConnectHostsBackground,
 } from './remote-ssh';
-// AWB (Agent Workbench Server) — Token+HTTP remote; product path, not SSH.
+// AWB (Beatrice Server) — Token+HTTP remote; product path, not SSH.
 import { registerAwbIpc } from './awb';
 import {
   registerHookControlIpc,
@@ -4544,7 +4544,7 @@ const registerIpcHandlers = () => {
       // 暂未涉及 agent-on-remote / session 同步,后续 Phase B 扩展。
       // 注意: Workbench 产品主路径是 AWB Token+HTTP,不是 SSH。
       registerRemoteSshIpc();
-      // Agent Workbench Server 连接包 (server_url + access_token) — 与 SSH 无关。
+      // Beatrice Server 连接包 (server_url + access_token) — 与 SSH 无关。
       registerAwbIpc();
       // Phase D — 启动后台 autoConnect: 把 prefs 里 autoConnect=true 的 host
       // 提前连好, 用户进新建对话点远程项目时不用等。fire-and-forget, 失败仅

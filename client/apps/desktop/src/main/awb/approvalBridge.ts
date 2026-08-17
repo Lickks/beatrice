@@ -57,7 +57,7 @@ function client(): AwbHttpClient {
 
 /**
  * Push permission card to all renderers and wait for RESOLVE_INTERACTION.
- * Also forwards decision to Workbench Server approval_resolve.
+ * Also forwards decision to Beatrice Server approval_resolve.
  */
 export function requestAwbPermission(opts: {
   desktopSessionId: string;

@@ -56,7 +56,7 @@ export function resolveNewMakerDraftRightSidebar(
   const workdir = input.workingDir?.trim() || null;
   const remoteHostId = input.remoteHostId ?? null;
   const deviceLinkDeviceId = input.deviceLinkDeviceId ?? null;
-  // AWB 是 Workbench Server 逻辑远端：file-browser / terminal 已接 awb:// 与
+  // AWB 是 Beatrice Server 逻辑远端：file-browser / terminal 已接 awb:// 与
   // remoteHostId=awb，新建草稿页也应能打开右栏（不必先发消息建真实 session）。
   // SSH / device-link 草稿仍无可靠 session 映射与本机 PTY cwd，继续禁用。
   const isAwbDraft = isAwbRemoteHostId(remoteHostId);

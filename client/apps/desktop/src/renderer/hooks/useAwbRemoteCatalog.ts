@@ -1,5 +1,5 @@
 /**
- * useAwbRemoteCatalog — fetch Workbench Server model_list / agent_capabilities
+ * useAwbRemoteCatalog — fetch Beatrice Server model_list / agent_capabilities
  * when the active session is bound to remoteHostId === 'awb'.
  *
  * Mirrors useDeviceProviders' cache+inflight pattern but talks AWB RPC, not device-link.

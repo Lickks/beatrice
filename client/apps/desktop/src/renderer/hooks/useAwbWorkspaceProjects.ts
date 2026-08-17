@@ -1,7 +1,7 @@
 /**
  * useAwbWorkspaceProjects — product-mode project picker source.
  *
- * AWB workspaces live on Workbench Server (`workspace_list`) and are identified
+ * AWB workspaces live on Beatrice Server (`workspace_list`) and are identified
  * as `awb://<name>` + remoteHostId=`awb`. They are intentionally excluded from
  * local `recent_workdirs` (no host column yet), so the create-page project
  * dropdown must list them from Server instead of the local recent table.

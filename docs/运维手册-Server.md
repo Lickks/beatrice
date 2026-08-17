@@ -1,4 +1,4 @@
-# Runbook — Workbench Server
+# Runbook — Beatrice Server
 
 ## Install
 

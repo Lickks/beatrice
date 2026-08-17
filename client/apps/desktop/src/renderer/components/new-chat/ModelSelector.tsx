@@ -579,7 +579,7 @@ interface ModelSelectorProps {
   deviceId?: string;
   /**
    * AWB / 测试注入:覆盖供应商目录(优先于本机与 device-link)。
-   * 用于 Workbench Server 合成 ProviderView，避免本地空 catalog 挡住远程模型。
+   * 用于 Beatrice Server 合成 ProviderView，避免本地空 catalog 挡住远程模型。
    */
   providersOverride?: ProviderView[];
   /**

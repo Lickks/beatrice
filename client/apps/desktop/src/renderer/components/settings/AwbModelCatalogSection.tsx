@@ -1,7 +1,7 @@
 /**
  * AwbModelCatalogSection — 设置页「模型供应商」tab 的 AWB 产品模式视图。
  *
- * AWB 下模型全部由 Workbench Server 下发（合成 ProviderView，remoteHostId='awb'），
+ * AWB 下模型全部由 Beatrice Server 下发（合成 ProviderView，remoteHostId='awb'），
  * 本机供应商配置（OAuth / API key / 自定义供应商）对 AWB 会话没有作用，原版
  * ProvidersSection 整块在 AWB 下无意义。本组件直接用 useAwbRemoteCatalog('awb')
  * 拉 Server 的 model_list / agent_capabilities，只读展示模型目录。

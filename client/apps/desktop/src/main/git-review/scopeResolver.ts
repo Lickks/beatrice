@@ -160,7 +160,7 @@ export async function resolveReviewScope(
   }
 
   if (row.remoteHostId) {
-    // Agent Workbench Server (remoteHostId=awb) is HTTP/token, not SSH.
+    // Beatrice Server (remoteHostId=awb) is HTTP/token, not SSH.
     // Do not run SSH git probes or claim an absolute POSIX remote workdir.
     try {
       const { isAwbRemoteHostId } = await import('../awb/fsBridge.js');
@@ -169,7 +169,7 @@ export async function resolveReviewScope(
           workingDir: row.workingDir,
           worktreePath: row.worktreePath,
           disabledReason: 'remote-session',
-          disabledMessage: 'Git review is not available for Agent Workbench Server sessions yet',
+          disabledMessage: 'Git review is not available for Beatrice Server sessions yet',
           resolutionChain: [
             {
               source: 'remote',

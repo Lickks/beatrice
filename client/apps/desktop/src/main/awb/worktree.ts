@@ -1,5 +1,5 @@
 /**
- * AWB worktree adapter — git worktree lifecycle over Workbench Server RPC.
+ * AWB worktree adapter — git worktree lifecycle over Beatrice Server RPC.
  *
  * AWB workspaces live on the Server, so the desktop cannot run `git worktree
  * add` locally against `awb://…` logical paths. These helpers mirror the local

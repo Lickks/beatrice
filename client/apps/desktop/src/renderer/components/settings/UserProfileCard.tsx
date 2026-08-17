@@ -122,7 +122,7 @@ export function UserProfileCard() {
     try {
       await window.electronAPI?.awb?.logout();
       await exitLocalMode();
-      toast.success(t('settings.awb.loggedOut', { defaultValue: '已登出 Workbench Server' }));
+      toast.success(t('settings.awb.loggedOut', { defaultValue: '已登出 Beatrice Server' }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }

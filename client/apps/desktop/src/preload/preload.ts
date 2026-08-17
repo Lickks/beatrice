@@ -881,7 +881,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onChanged: fanOutAppearanceSettingsChanged,
   },
   /**
-   * Agent Workbench Server (账号登录 + HTTP/SSE). Product remote path — not SSH.
+   * Beatrice Server (账号登录 + HTTP/SSE). Product remote path — not SSH.
    * 登录换取 access_token；登出吊销会话并清本地 profile。
    */
   awb: {

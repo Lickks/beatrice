@@ -61,13 +61,13 @@ const REMOTE_AGENT = 'claude-code' as const;
 export async function resolveRemoteClaudeRoute(opts: {
   providerId?: string | null;
   model: string;
-  /** Session remote host id when known (`'awb'` = Agent Workbench Server). */
+  /** Session remote host id when known (`'awb'` = Beatrice Server). */
   remoteHostId?: string | null;
 }): Promise<RemoteClaudeRoute | null> {
   const providerId = opts.providerId?.trim() || null;
   const remoteHostId = opts.remoteHostId?.trim() || null;
 
-  // Agent Workbench Server: gateway config lives on the AWB Server container
+  // Beatrice Server: gateway config lives on the AWB Server container
   // (ANTHROPIC_*), NOT on this desktop. maker-core's remote branch has two guards
   // that assume a null route means "XD gateway path":
   //   - remoteEndpoint empty → REMOTE_GATEWAY_ENDPOINT_UNAVAILABLE

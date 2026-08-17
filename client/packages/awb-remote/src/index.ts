@@ -1,7 +1,7 @@
 /**
  * @cindy/awb-remote — Agent Workbench application-protocol client.
  *
- * Product remote path is Token + HTTP/SSE to Workbench Server, not SSH.
+ * Product remote path is Token + HTTP/SSE to Beatrice Server, not SSH.
  * Wire this from desktop main; do not route Operator traffic through maker-remote-ssh.
  */
 

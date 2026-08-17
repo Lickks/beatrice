@@ -61,7 +61,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   ├── packages/              # monorepo 包（含 @cindy/awb-remote、maker-cc-manager 等）
 │   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
 │
-├── server/                    # 【Workbench Server】FastAPI 应用协议
+├── server/                    # 【Beatrice Server】FastAPI 应用协议
 │   ├── awb_server/            # 鉴权 / fs / session / cc-mgr / isolation / Admin API
 │   ├── requirements.txt
 │   └── smoke_*.py / test_*.py # Server 单测与 smoke

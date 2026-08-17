@@ -1,10 +1,10 @@
 /**
- * AWB connection profile (Workbench Server — Token + HTTP, not SSH).
+ * AWB connection profile (Beatrice Server — Token + HTTP, not SSH).
  * Mirrors control/awbctl client-profile JSON.
  */
 
 /**
- * Synthetic remoteHostId for sessions bound to Workbench Server.
+ * Synthetic remoteHostId for sessions bound to Beatrice Server.
  * Must never collide with real SSH host aliases from ~/.ssh/config.
  */
 export const AWB_REMOTE_HOST_ID = 'awb';

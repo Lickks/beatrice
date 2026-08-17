@@ -25,7 +25,7 @@ export class AwbError extends Error {
 }
 
 /**
- * Thin HTTP client for Workbench Server.
+ * Thin HTTP client for Beatrice Server.
  * Zero Electron deps — usable from main or node scripts.
  */
 export class AwbClient {

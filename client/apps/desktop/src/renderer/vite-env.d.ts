@@ -1111,7 +1111,7 @@ interface ElectronAPI {
       callback: (settings: import('../shared/appearanceSettings').AppearanceSettings) => void,
     ) => () => void;
   };
-  /** Workbench Server profile（账号登录，Token+HTTP）。不是 SSH。 */
+  /** Beatrice Server profile（账号登录，Token+HTTP）。不是 SSH。 */
   awb: {
     get: () => Promise<import('../shared/awbProfile').AwbPublicSnapshot>;
     listPlugins: () => Promise<{
@@ -4213,7 +4213,7 @@ interface ElectronAPI {
         /** 附加只读引用目录列表 (绝对路径); main 端 mapper 会 JSON.stringify 后写库。 */
         extraDirs?: string[];
         /**
-         * Remote host alias. SSH host id, or synthetic `awb` for Workbench Server
+         * Remote host alias. SSH host id, or synthetic `awb` for Beatrice Server
          * (Token+HTTP product path — not SSH).
          */
         remoteHostId?: string | null;
