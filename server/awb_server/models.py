@@ -294,11 +294,13 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
 
 
 # Gateway model list TTL. The gateway probe is a full HTTP round-trip to
-# ANTHROPIC_BASE_URL and every session open triggers model_list + 
+# ANTHROPIC_BASE_URL and every session open triggers model_list +
 # agent_capabilities; without a cache the first message of a reconnected
-# session pays 2-5s for an unchanged model list. 30s is a safe window — the
-# list only changes on admin/gateway reconfiguration.
-_GATEWAY_MODELS_CACHE_TTL_SEC = 30.0
+# session pays 2-5s for an unchanged model list. 30s was too short: users
+# typically space messages >30s apart, so every message re-hit the gateway.
+# 5min keeps the list fresh (admin/gateway reconfig) while making the cache
+# actually useful across consecutive messages.
+_GATEWAY_MODELS_CACHE_TTL_SEC = 300.0
 # (monotonic timestamp, (models, error)); only successful probes are cached.
 _gateway_models_cache: tuple[float, tuple[list[dict[str, Any]], str | None]] | None = None
 
