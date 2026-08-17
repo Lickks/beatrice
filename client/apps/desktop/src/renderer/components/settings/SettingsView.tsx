@@ -324,23 +324,25 @@ export function SettingsView() {
                     内部按 EXPERIMENTAL_FEATURES 注册表渲染; admin-only 项对非 admin 用户
                     自动跳过。如果当前没有任何可见 feature, ExperimentalSection 自身返回 null,
                     section 容器仍占位 (空 padding) — 不显示空标题。 */}
-                <section
-                  id="settings-collaboration"
-                  className="py-[18px]"
-                  aria-label={t('settings.sections.collaboration')}
-                >
-                  <CollaborationSection />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section
+                    id="settings-collaboration"
+                    className="py-[18px]"
+                    aria-label={t('settings.sections.collaboration')}
+                  >
+                    <CollaborationSection />
+                  </section>
+                )}
 
-                {/* Section — Agent resource usage (命令并发/进程优先级/工具链限核)。
-                    与 Collaboration(worker 上限)相邻:同属"agent 吃多少机器资源"的治理面。 */}
-                <section
-                  id="settings-agent-resource"
-                  className="py-[18px]"
-                  aria-label={t('settings.sections.agentResource')}
-                >
-                  <AgentResourceSection />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section
+                    id="settings-agent-resource"
+                    className="py-[18px]"
+                    aria-label={t('settings.sections.agentResource')}
+                  >
+                    <AgentResourceSection />
+                  </section>
+                )}
 
                 {/* Section — Git safety savepoints (formal setting, not experimental). */}
                 <section className="py-[18px]" aria-label={t('settings.sections.gitSafety')}>
