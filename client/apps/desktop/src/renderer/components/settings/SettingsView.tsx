@@ -90,6 +90,7 @@ export function SettingsView() {
       return productHiddenTabs.has('im-bot') ? 'remote-control' : 'im-bot';
     }
     if (raw === 'im-bot' && productHiddenTabs.has('im-bot')) return 'remote-control';
+    if (raw === 'import' && productHiddenTabs.has('import')) return 'general';
     if (raw === 'billing' && (!canAccessBilling || productHiddenTabs.has('billing'))) return 'general';
     if (raw === 'agent-island' && !isMac) return 'general';
     return isSettingsTab(raw) ? raw : 'general';
