@@ -101,27 +101,11 @@ export async function syncAwbDirToLocal(
   }
 }
 
-/** 清理独立蒸馏工作区（best-effort；Server 暂无 workspace_delete，整树删空即可）。 */
+/** 蒸馏结束：删独立工作区账本行和磁盘。只对 learn-* 生效。 */
 export async function cleanupAwbLearnServerDir(_target: AwbLearnTarget, runId: string): Promise<void> {
   const workspace = awbLearnWorkspaceName(runId);
   const client = getAwbClientOrThrow();
-  const listed = await client
-    .rpc<{ items?: Array<{ type?: string; relPath?: string }> }>('fs_tree', {
-      workspace,
-      path: '',
-      cap: 2000,
-      max_depth: 8,
-    })
-    .catch(() => ({ items: [] as Array<{ type?: string; relPath?: string }> }));
-  const top = new Set<string>();
-  for (const item of listed.items ?? []) {
-    const rel = String(item?.relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!rel) continue;
-    top.add(rel.split('/')[0]!);
-  }
-  for (const name of top) {
-    await client.rpc('fs_delete', { workspace, path: name }).catch(() => undefined);
-  }
+  await client.rpc('workspace_delete', { name: workspace }).catch(() => undefined);
 }
 
 /** AWB 个人技能清单，给蒸馏 prompt 当「改 vs 加」依据。 */

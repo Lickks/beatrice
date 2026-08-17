@@ -12,6 +12,7 @@ from awb_server.review_evidence import (
     is_sensitive_path,
     parse_status_porcelain,
 )
+from awb_server.rpc import is_deletable_learn_workspace
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -110,3 +111,10 @@ def test_branch_evidence_when_clean(git_repo: Path) -> None:
     assert ev["branch"] is not None
     assert ev["branch"]["base_ref"] == "main"
     assert ev["branch"]["diffs"][0]["path"] == "topic.txt"
+
+
+def test_only_learn_workspaces_are_deletable() -> None:
+    assert is_deletable_learn_workspace("learn-a1b2c3d4e5f6") is True
+    assert is_deletable_learn_workspace("default") is False
+    assert is_deletable_learn_workspace("agentim-recon-3") is False
+    assert is_deletable_learn_workspace("") is False

@@ -22,7 +22,9 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `whoami` | — | identity |
 | `workspace_list` | — | `{ workspaces: [...] }` |
 | `workspace_create` | `name` | workspace |
+| `workspace_delete` | `name` \| `id` | 只删 `learn-*` 蒸馏临时工作区 |
 | `workspace_get` | `name` \| `id` | workspace |
+| `review_evidence` | `workspace`, `cwd?` | AWB `/review` 第一眼 git 证据（status+diff，脱敏） |
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 一次性 shell，给桌面 `/cmd`。cwd 相对工作区。隔离同 `/term`（不带 Claude/网关密钥）。30s / 64KB |
 | `fs_list` | `workspace`, `path?` | `{ path, entries[] }` |
 | `fs_read` | `workspace`, `path` | 文本读 |

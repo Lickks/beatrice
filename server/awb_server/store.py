@@ -1145,6 +1145,41 @@ class Store:
             row["id"], row["operator_id"], row["name"], row["path"], row["created_at"]
         )
 
+    def delete_workspace(self, operator: Operator, name_or_id: str) -> Workspace | None:
+        """删除一个工作区：先清挂在上面的 session，再删账本行和磁盘目录。
+
+        仅给蒸馏临时工作区这类可丢弃目录用。调用方负责限制可删范围。
+        """
+        w = self.get_workspace(operator, name_or_id)
+        if not w:
+            return None
+        if w.operator_id != operator.id:
+            raise ValueError("workspace not owned by operator")
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM sessions WHERE workspace_id = %s", (w.id,))
+                sess_ids = [r["id"] for r in cur.fetchall()]
+                if sess_ids:
+                    placeholders = ",".join(["%s"] * len(sess_ids))
+                    cur.execute(f"DELETE FROM turns WHERE session_id IN ({placeholders})", sess_ids)
+                    cur.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", sess_ids)
+                cur.execute(
+                    "DELETE FROM workspaces WHERE id = %s AND operator_id = %s",
+                    (w.id, operator.id),
+                )
+        ws_path = Path(w.path)
+        personal = Path(operator.personal_root).resolve()
+        try:
+            resolved = ws_path.resolve()
+            resolved.relative_to(personal)
+            if resolved.is_dir() and resolved.name == w.name:
+                import shutil
+
+                shutil.rmtree(resolved, ignore_errors=True)
+        except (OSError, ValueError):
+            pass
+        return w
+
     def get_workspace_by_id(self, workspace_id: str) -> Workspace | None:
         with self._conn() as conn:
             with conn.cursor() as cur:

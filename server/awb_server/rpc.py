@@ -21,6 +21,11 @@ class RpcError(Exception):
         self.http_status = http_status
 
 
+def is_deletable_learn_workspace(name: str) -> bool:
+    """蒸馏临时工作区才能删，用户项目不能走这条 RPC。"""
+    return bool(name) and name.startswith("learn-")
+
+
 def _params(params: Any) -> dict[str, Any]:
     if params is None:
         return {}
@@ -45,6 +50,7 @@ class RpcRouter:
             "whoami": self.whoami,
             "workspace_list": self.workspace_list,
             "workspace_create": self.workspace_create,
+            "workspace_delete": self.workspace_delete,
             "workspace_get": self.workspace_get,
             "workspace_exec": self.workspace_exec,
             "review_evidence": self.review_evidence,
@@ -207,6 +213,26 @@ class RpcRouter:
         except ValueError as e:
             raise RpcError(str(e), "workspace_error") from e
         return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+
+    def workspace_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """删除蒸馏临时工作区。只允许 ``learn-*``，防止误删用户项目。"""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        key = str(params.get("name") or params.get("id") or "").strip()
+        if not key:
+            raise RpcError("name or id required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        if not is_deletable_learn_workspace(w.name):
+            raise RpcError("only learn-* workspaces can be deleted", "forbidden", 403)
+        try:
+            deleted = self.store.delete_workspace(ctx.operator, w.id)
+        except ValueError as e:
+            raise RpcError(str(e), "workspace_error") from e
+        if not deleted:
+            raise RpcError("workspace not found", "not_found", 404)
+        return {"id": deleted.id, "name": deleted.name, "deleted": True}
 
     def workspace_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
