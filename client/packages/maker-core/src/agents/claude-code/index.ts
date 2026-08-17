@@ -898,10 +898,11 @@ export class ClaudeCodeAgent extends BaseAgent {
     const sid = opts.sessionId ?? '';
     const log = this.deps.logger.child(sid ? `s:${sid}/claude-code` : 'claude-code');
     const reviewMode = opts.reviewMode === true;
-    if (reviewMode && opts.remoteHostId) {
+    const awbRemote = opts.remoteHostId === 'awb';
+    if (reviewMode && opts.remoteHostId && !awbRemote) {
       throw new Error('Cindy Review currently supports local Claude Code sessions only');
     }
-    const reviewReadGrants = reviewMode
+    const reviewReadGrants = reviewMode && !awbRemote
       ? await buildReviewReadGrants(opts.workingDir, opts.reviewReadPaths ?? [])
       : [];
     // 开 debug 时让每个 session 的 cc 子进程写到各自 session 目录的 raw 文件 (host 注入
@@ -1381,6 +1382,15 @@ export class ClaudeCodeAgent extends BaseAgent {
       if (input.hook_event_name !== 'PreToolUse') return { continue: true };
       const pre = input as PreToolUseHookInput;
       const toolName = pre.tool_name;
+      if (awbRemote && isReadOnlyClaudeTool(toolName)) {
+        return {
+          continue: true,
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'allow',
+          },
+        };
+      }
       const updatedInput = isReadOnlyClaudeTool(toolName)
         ? await resolveReviewReadToolInput({
           toolName,
@@ -5129,7 +5139,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
         let userInputAccepted = false;
         try {
-          if (reviewMode) {
+          if (reviewMode && !awbRemote) {
             await assertReviewMessageContentPaths(
               message.content,
               opts.workingDir,
@@ -5276,7 +5286,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           logTitle: lastSendTitle,
         });
 
-        if (reviewMode) {
+        if (reviewMode && !awbRemote) {
           await assertReviewMessageContentPaths(
             message.content,
             opts.workingDir,
