@@ -7315,8 +7315,8 @@
       "treeMenu": {
         "newFile": "新規ファイル",
         "newFolder": "新規フォルダ",
-        "uploadFiles": "ファイルをアップロード…",
-        "uploadFolder": "フォルダをアップロード…",
+        "uploadFiles": "ファイルをアップロード",
+        "uploadFolder": "フォルダをアップロード",
         "download": "ダウンロード",
         "rename": "名前を変更",
         "openInFileBrowser": "ファイルブラウザで開く",

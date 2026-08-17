@@ -7372,8 +7372,8 @@
       "treeMenu": {
         "newFile": "New File",
         "newFolder": "New Folder",
-        "uploadFiles": "Upload Files…",
-        "uploadFolder": "Upload Folder…",
+        "uploadFiles": "Upload Files",
+        "uploadFolder": "Upload Folder",
         "download": "Download",
         "rename": "Rename",
         "openInFileBrowser": "Open in file browser",

@@ -7315,8 +7315,8 @@
       "treeMenu": {
         "newFile": "새 파일",
         "newFolder": "새 폴더",
-        "uploadFiles": "파일 업로드…",
-        "uploadFolder": "폴더 업로드…",
+        "uploadFiles": "파일 업로드",
+        "uploadFolder": "폴더 업로드",
         "download": "다운로드",
         "rename": "이름 변경",
         "openInFileBrowser": "파일 브라우저에서 열기",

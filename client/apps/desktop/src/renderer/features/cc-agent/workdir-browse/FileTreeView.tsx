@@ -721,7 +721,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   <Upload className="mr-2 h-3.5 w-3.5 shrink-0" />
                   <span className="relative top-px">
                     {t('ccAgent.workdirBrowse.treeMenu.uploadFiles', {
-                      defaultValue: 'Upload Files…',
+                      defaultValue: 'Upload Files',
                     })}
                   </span>
                 </DropdownMenuItem>
@@ -738,7 +738,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   <FolderPlus className="mr-2 h-3.5 w-3.5 shrink-0" />
                   <span className="relative top-px">
                     {t('ccAgent.workdirBrowse.treeMenu.uploadFolder', {
-                      defaultValue: 'Upload Folder…',
+                      defaultValue: 'Upload Folder',
                     })}
                   </span>
                 </DropdownMenuItem>

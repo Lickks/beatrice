@@ -7315,8 +7315,8 @@
       "treeMenu": {
         "newFile": "新建檔案",
         "newFolder": "新建資料夾",
-        "uploadFiles": "上傳檔案…",
-        "uploadFolder": "上傳資料夾…",
+        "uploadFiles": "上傳檔案",
+        "uploadFolder": "上傳資料夾",
         "download": "下載",
         "rename": "重新命名",
         "openInFileBrowser": "在檔案瀏覽器檢視",

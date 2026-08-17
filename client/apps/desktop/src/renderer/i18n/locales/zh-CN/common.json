@@ -7360,8 +7360,8 @@
       "treeMenu": {
         "newFile": "新建文件",
         "newFolder": "新建文件夹",
-        "uploadFiles": "上传文件…",
-        "uploadFolder": "上传文件夹…",
+        "uploadFiles": "上传文件",
+        "uploadFolder": "上传文件夹",
         "download": "下载",
         "rename": "重命名",
         "openInFileBrowser": "在文件浏览器查看",

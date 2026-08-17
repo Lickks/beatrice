@@ -902,7 +902,7 @@ export function WorkdirBrowseSidebar({
                     className="h-8 px-2.5 rounded-md text-13 text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
                   >
                     {t('ccAgent.workdirBrowse.treeMenu.uploadFiles', {
-                      defaultValue: 'Upload Files…',
+                      defaultValue: 'Upload Files',
                     })}
                   </DropdownMenuItem>
                   <DropdownMenuItem
@@ -911,7 +911,7 @@ export function WorkdirBrowseSidebar({
                     className="h-8 px-2.5 rounded-md text-13 text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
                   >
                     {t('ccAgent.workdirBrowse.treeMenu.uploadFolder', {
-                      defaultValue: 'Upload Folder…',
+                      defaultValue: 'Upload Folder',
                     })}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
