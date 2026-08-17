@@ -138,7 +138,7 @@ export interface LearnControllerDeps {
    * AWB 分支:按 run 解析已装 skill 目录(Server 上已装 skill 拉回本地缓存)。
    * 有 runId 时优先于此钩子,避免本机 run 把 Server skill 误当基线。
    */
-  resolveInstalledSkillDirsForRun?(name: string, runId: string): string[];
+  resolveInstalledSkillDirsForRun?(name: string, runId: string): Promise<string[]>;
   dirExists(dir: string): Promise<boolean>;
   readFileText(filePath: string): Promise<string | null>;
   /** 蒸馏 session 落一条干净的 user 消息(对话起点;完整 prompt 不落库,同 goal-host)。 */
@@ -235,7 +235,7 @@ export class LearnController {
   private async computeCombinedTargetFingerprint(name: string, runId?: string): Promise<string | null> {
     const parts: string[] = [];
     const dirs = runId && this.deps.resolveInstalledSkillDirsForRun
-      ? this.deps.resolveInstalledSkillDirsForRun(name, runId)
+      ? await this.deps.resolveInstalledSkillDirsForRun(name, runId)
       : (this.deps.resolveInstalledSkillDirs?.(name) ?? [this.deps.resolveInstalledSkillDir(name)]);
     for (const dir of dirs) {
       if (!(await this.deps.dirExists(dir))) continue;
@@ -387,7 +387,11 @@ export class LearnController {
 
     // fire-and-forget:startLearn 立即返回 runId,管线异步推进,状态经 broadcast 可见。
     void this.runPipeline(runId).catch(async (err) => {
-      this.deps.logger.error('[learn] pipeline failed', { runId, error: String(err) });
+      this.deps.logger.error('[learn] pipeline failed', {
+        runId,
+        error: String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
       const current = this.deps.store.get(runId);
       if (current && current.status !== 'failed' && current.status !== 'cancelled') {
         await this.fail(current, err instanceof Error ? err.message : String(err));
