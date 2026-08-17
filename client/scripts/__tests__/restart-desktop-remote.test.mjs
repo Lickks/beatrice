@@ -11,7 +11,13 @@ import {
 	commandUsesUserDataDir,
 	defaultIsolatedUserDataDir,
 	devEnvPrefix,
+	hasIsolationIntent,
+	isOfficialProductionUserDataDir,
 	isRepositoryDesktopDevProcess,
+	officialProductionUserDataDirs,
+	resolveRestartTargetUserDataDir,
+	sanitizeIsolationName,
+	canonicalizeUserDataDir,
 	formatDesktopStartupFailure,
 	inspectSharedUserDataRegion,
 	partitionDesktopDevProcesses,
@@ -107,33 +113,33 @@ test("restart kill scope only targets the checkout that runs the script", () => 
 test("userData conflict detection matches exact sandbox dirs only", () => {
 	const helper =
 		"/repo/cindy-pi-sandbox/node_modules/electron/dist/Electron Helper (Renderer).app/Contents/MacOS/Electron Helper (Renderer) " +
-		"--type=renderer --user-data-dir=/Users/dev/Library/Application Support/Cindy-dev-pi-latest --standard-schemes=xdt-image";
+		"--type=renderer --user-data-dir=/Users/dev/Library/Application Support/Beatrice-dev-pi-latest --standard-schemes=xdt-image";
 
 	// 精确同名沙箱命中(路径含空格,值后面跟空格+下一个 flag)。
 	assert.equal(
-		commandUsesUserDataDir(helper, "/Users/dev/Library/Application Support/Cindy-dev-pi-latest"),
+		commandUsesUserDataDir(helper, "/Users/dev/Library/Application Support/Beatrice-dev-pi-latest"),
 		true,
 	);
-	// 前缀同名不许误命中: Cindy-dev ≠ Cindy-dev-pi-latest, Cindy ≠ Cindy-dev-*。
+	// 前缀同名不许误命中: Beatrice-dev ≠ Beatrice-dev-pi-latest, Beatrice ≠ Beatrice-dev-*。
 	assert.equal(
-		commandUsesUserDataDir(helper, "/Users/dev/Library/Application Support/Cindy-dev"),
+		commandUsesUserDataDir(helper, "/Users/dev/Library/Application Support/Beatrice-dev"),
 		false,
 	);
 	assert.equal(
-		commandUsesUserDataDir(helper, "/Users/dev/Library/Application Support/Cindy"),
+		commandUsesUserDataDir(helper, "/Users/dev/Library/Application Support/Beatrice"),
 		false,
 	);
 	// 行尾结束与尾斜杠归一。
 	assert.equal(
 		commandUsesUserDataDir(
-			"electron --user-data-dir=/Users/dev/Library/Application Support/Cindy-dev-a",
-			"/Users/dev/Library/Application Support/Cindy-dev-a/",
+			"electron --user-data-dir=/Users/dev/Library/Application Support/Beatrice-dev-a",
+			"/Users/dev/Library/Application Support/Beatrice-dev-a/",
 		),
 		true,
 	);
 	// 完全无关的命令行不命中。
 	assert.equal(
-		commandUsesUserDataDir("node scripts/dev.mjs", "/Users/dev/Library/Application Support/Cindy-dev"),
+		commandUsesUserDataDir("node scripts/dev.mjs", "/Users/dev/Library/Application Support/Beatrice-dev"),
 		false,
 	);
 });
@@ -149,6 +155,88 @@ test("default isolated userData path is region-aware", () => {
 		assert.equal(path.basename(defaultIsolatedUserDataDir("", "global")), "BeatriceGlobal-dev2");
 		assert.equal(path.basename(defaultIsolatedUserDataDir("", "cn")), "Beatrice-dev2");
 		assert.equal(path.basename(defaultIsolatedUserDataDir("review", "dev")), "BeatriceDev-dev2-review");
+});
+
+test("hasIsolationIntent sees argv and ambient XDT_ISOLATED=1", () => {
+	assert.equal(hasIsolationIntent([]), false);
+	assert.equal(hasIsolationIntent(["--isolated"]), true);
+	assert.equal(hasIsolationIntent(["--isolated=review"]), true);
+	assert.equal(hasIsolationIntent([], { XDT_ISOLATED: "1" }), true);
+	assert.equal(hasIsolationIntent([], { XDT_ISOLATED: "0" }), false);
+});
+
+test("isOfficialProductionUserDataDir matches every official region profile", () => {
+	assert.equal(isOfficialProductionUserDataDir(productionUserDataDir("cn")), true);
+	assert.equal(isOfficialProductionUserDataDir(productionUserDataDir("global")), true);
+	assert.equal(isOfficialProductionUserDataDir(productionUserDataDir("dev")), true);
+	assert.equal(isOfficialProductionUserDataDir(defaultIsolatedUserDataDir("", "cn")), false);
+	assert.ok(officialProductionUserDataDirs().some((dir) => path.basename(dir) === "Beatrice"));
+	assert.ok(officialProductionUserDataDirs().some((dir) => path.basename(dir) === "BeatriceGlobal"));
+});
+
+test("isolated restart target pointing at the other region's official profile is refused", () => {
+	const cnFromGlobal = resolveRestartTargetUserDataDir({
+		envUserDataDir: productionUserDataDir("cn"),
+		isolatedArg: "--isolated",
+		selectedRegion: "global",
+	});
+	assert.equal(isOfficialProductionUserDataDir(cnFromGlobal), true);
+	const globalFromCn = resolveRestartTargetUserDataDir({
+		envUserDataDir: productionUserDataDir("global"),
+		isolatedArg: "--isolated",
+		selectedRegion: "cn",
+	});
+	assert.equal(isOfficialProductionUserDataDir(globalFromCn), true);
+});
+
+test("env-only XDT_ISOLATED=1 derives the default sandbox, not the official profile", () => {
+	const target = resolveRestartTargetUserDataDir({
+		isolatedEnv: "1",
+		selectedRegion: "cn",
+	});
+	assert.equal(target, defaultIsolatedUserDataDir("", "cn"));
+	assert.equal(isOfficialProductionUserDataDir(target), false);
+	const named = resolveRestartTargetUserDataDir({
+		isolatedEnv: "1",
+		isolatedName: "review",
+		selectedRegion: "global",
+	});
+	assert.equal(named, defaultIsolatedUserDataDir("review", "global"));
+});
+
+test("invalid env isolation name falls back to the default sandbox", () => {
+	assert.equal(sanitizeIsolationName("../Beatrice"), "");
+	assert.equal(sanitizeIsolationName("我的沙箱"), "");
+	const target = resolveRestartTargetUserDataDir({
+		isolatedEnv: "1",
+		isolatedName: "../Beatrice",
+		selectedRegion: "cn",
+	});
+	assert.equal(target, defaultIsolatedUserDataDir("", "cn"));
+	assert.equal(isOfficialProductionUserDataDir(target), false);
+});
+
+test("canonicalizeUserDataDir follows symlink parents when the leaf does not exist yet", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "cindy-canon-"));
+	const realParent = path.join(root, "real");
+	const linkParent = path.join(root, "link");
+	try {
+		fs.mkdirSync(realParent);
+		fs.symlinkSync(realParent, linkParent);
+		const viaLink = canonicalizeUserDataDir(path.join(linkParent, "Beatrice"));
+		const viaReal = canonicalizeUserDataDir(path.join(realParent, "Beatrice"));
+		assert.equal(viaLink, viaReal);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("isolated official-profile refuse happens before mkdir in the restart main flow", () => {
+	const source = fs.readFileSync(new URL("../restart-desktop-remote.mjs", import.meta.url), "utf8");
+	const refuseIdx = source.indexOf("isOfficialProductionUserDataDir(targetUserDataDir)");
+	const mkdirIdx = source.indexOf("fs.mkdirSync(process.env.XDT_USER_DATA_DIR");
+	assert.ok(refuseIdx > 0);
+	assert.ok(mkdirIdx > refuseIdx);
 });
 
 test("preserve-running only shares a target with live records from the same region", () => {
@@ -285,7 +373,7 @@ test("desktop restart rejects an unmerged migration before the kill step", () =>
 
 		assert.throws(
 			() => runDesktopRestart(["--wait-ready"], repo, (step) => calls.push(step)),
-			/Shared Cindy userData cannot run migration artifacts/,
+			/Shared Beatrice userData cannot run migration artifacts/,
 		);
 		assert.deepEqual(calls, []);
 	} finally {
@@ -403,17 +491,17 @@ test("structured startup failures keep their actionable reason", () => {
 		formatDesktopStartupFailure({
 			state: "failed",
 			code: "SINGLE_INSTANCE_OWNED",
-			message: "Another Cindy instance owns the primary slot.",
-			detail: { userDataDir: "/tmp/Cindy" },
+			message: "Another Beatrice instance owns the primary slot.",
+			detail: { userDataDir: "/tmp/Beatrice" },
 		}),
-		"[SINGLE_INSTANCE_OWNED] Another Cindy instance owns the primary slot. (userDataDir=/tmp/Cindy)",
+		"[SINGLE_INSTANCE_OWNED] Another Beatrice instance owns the primary slot. (userDataDir=/tmp/Beatrice)",
 	);
 });
 
 test("desktop whoami identifies multiple passive previews sharing one userData", () => {
 	const previewRoot = path.resolve("/repo/cindy-preview");
 	const previewRootTwo = path.resolve("/repo/cindy-preview-two");
-	const userData = path.resolve("/tmp/Cindy");
+	const userData = path.resolve("/tmp/Beatrice");
 	const worktrees = parseWorktreeEntries([
 		`worktree ${previewRoot}`,
 		"HEAD abc123",
@@ -493,7 +581,7 @@ test("desktop whoami prefers launch-time commit metadata over process inference"
 		mode: "unknown",
 		passive: false,
 		isolated: null,
-		userDataDir: "/tmp/Cindy",
+		userDataDir: "/tmp/Beatrice",
 		commit: null,
 		commitVerified: false,
 		source: "process-scan",
@@ -506,7 +594,7 @@ test("desktop whoami prefers launch-time commit metadata over process inference"
 		region: "global",
 		passive: true,
 		isolated: false,
-		userDataDir: "/tmp/Cindy",
+		userDataDir: "/tmp/Beatrice",
 		commit: "abc123",
 		startedAtMs: 1,
 		updatedAtMs: 2,

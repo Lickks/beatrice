@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyDesktopDevStartupConfig,
+  DESKTOP_DEV_REGIONS,
   desktopUserDataDirNameForRegion,
   resolveDesktopDevRegion,
 } from './shared/desktop-dev-region.mjs';
@@ -118,8 +119,8 @@ export function commandContainsPath(command, candidatePath) {
 
 /**
  * 判断进程命令行是否带 `--user-data-dir=<userDataDir>`(Electron helper 进程携带)。
- * 结束边界必须是行尾 / 空白 / 引号 / 斜杠 —— `Cindy-dev` 不得命中
- * `Cindy-dev-pi-latest` 这类前缀同名沙箱。路径本身可含空格(macOS 的
+ * 结束边界必须是行尾 / 空白 / 引号 / 斜杠 —— `Beatrice-dev` 不得命中
+ * `Beatrice-dev-pi-latest` 这类前缀同名沙箱。路径本身可含空格(macOS 的
  * "Application Support"),所以整段 needle 精确匹配、只对尾部做边界判定。
  */
 export function commandUsesUserDataDir(command, userDataDir) {
@@ -282,8 +283,8 @@ function hasRepositoryCheckoutPath(command, checkoutPaths = repositoryWorktreePa
   return checkoutPaths.some((checkoutPath) => commandContainsPath(command, checkoutPath));
 }
 
-// 沿 ppid 链向上找祖先里有没有 Cindy desktop dev 进程。
-// 用途：拦住"agent 跑在 Cindy desktop dev 进程内还调 restart"这种自杀场景——
+// 沿 ppid 链向上找祖先里有没有 Beatrice desktop dev 进程。
+// 用途：拦住"agent 跑在 Beatrice desktop dev 进程内还调 restart"这种自杀场景——
 // 一旦 taskkill /T 走到祖先 dev 进程，整棵树（包括正在跑的本脚本）都会被收掉，
 // 新 cmd 要么没机会起、要么撞上未释放的端口/文件锁，结果是看不懂的 ELIFECYCLE。
 // 检测到就直接 exit 1 + 清晰提示，让 agent 把控制权交回给开发者。
@@ -449,9 +450,104 @@ function userDataDirNamed(dirName) {
   return path.join(xdgConfig, dirName);
 }
 
+export function hasIsolationIntent(argv = [], env = process.env) {
+  return argv.some((arg) => arg === '--isolated' || arg.startsWith('--isolated='))
+    || env.XDT_ISOLATED === '1';
+}
+
+export function officialProductionUserDataDirs() {
+  return DESKTOP_DEV_REGIONS.map((region) => productionUserDataDir(region));
+}
+
+/** 与 devCliFlags ISOLATION_NAME_RE 一致：非法名字回落默认沙箱，不把路径段写进目录。 */
+export const ISOLATION_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+export function sanitizeIsolationName(raw) {
+  const name = typeof raw === 'string' ? raw.trim() : '';
+  return ISOLATION_NAME_RE.test(name) ? name : '';
+}
+
+function volumeIsCaseInsensitive(existingDir) {
+  let dir = existingDir;
+  for (;;) {
+    const parent = path.dirname(dir);
+    const atRoot = parent === dir;
+    if (!atRoot) {
+      try {
+        if (fs.statSync(parent).dev !== fs.statSync(dir).dev) return false;
+      } catch {
+        return false;
+      }
+    }
+    const name = path.basename(dir);
+    const flipped = name.replace(/[a-zA-Z]/g, (ch) => (
+      ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase()
+    ));
+    if (flipped !== name) {
+      try {
+        return fs.realpathSync.native(path.join(parent, flipped))
+          === fs.realpathSync.native(dir);
+      } catch {
+        return false;
+      }
+    }
+    if (atRoot) return false;
+    dir = parent;
+  }
+}
+
+export function canonicalizeUserDataDir(dir) {
+  const resolved = path.resolve(dir);
+  try {
+    const real = fs.realpathSync.native(resolved);
+    return volumeIsCaseInsensitive(real) ? real.toLowerCase() : real;
+  } catch {
+    // 叶子还不存在:沿最近存在祖先做 realpath,再按该卷语义接回剩余段。
+  }
+  let current = resolved;
+  const suffix = [];
+  for (;;) {
+    const parent = path.dirname(current);
+    suffix.unshift(path.basename(current));
+    if (parent === current) return resolved;
+    current = parent;
+    try {
+      const ancestorReal = fs.realpathSync.native(current);
+      const joined = path.join(ancestorReal, ...suffix);
+      return volumeIsCaseInsensitive(ancestorReal) ? joined.toLowerCase() : joined;
+    } catch {
+      // 继续上溯
+    }
+  }
+}
+
+export function isOfficialProductionUserDataDir(dir) {
+  const resolved = canonicalizeUserDataDir(dir);
+  return officialProductionUserDataDirs().some(
+    (official) => canonicalizeUserDataDir(official) === resolved,
+  );
+}
+
+export function resolveRestartTargetUserDataDir({
+  envUserDataDir,
+  isolatedArg,
+  isolatedEnv,
+  isolatedName,
+  selectedRegion,
+}) {
+  const isolationName = sanitizeIsolationName(
+    isolatedArg ? parseIsolationName(isolatedArg) : isolatedName,
+  );
+  const isolated = Boolean(isolatedArg) || isolatedEnv === '1';
+  return envUserDataDir
+    || (isolated
+      ? defaultIsolatedUserDataDir(isolationName, selectedRegion)
+      : productionUserDataDir(selectedRegion));
+}
+
 export function defaultIsolatedUserDataDir(isolationName, region = 'global') {
   // 目录纪元 v2(-dev2),与 devCliFlags.ts 的派生保持一字不差:#871 起隔离沙箱用
-  // CindyDev 钥匙串身份,旧 -dev 目录留给旧 checkout(#912 review)。
+  // BeatriceDev 钥匙串身份,旧 -dev 目录留给旧 checkout(#912 review)。
   const baseName = desktopUserDataDirNameForRegion(region);
   return userDataDirNamed(`${baseName}-dev2${isolationName ? `-${isolationName}` : ''}`);
 }
@@ -791,9 +887,9 @@ async function main() {
       '--preserve-running only supports remote mode: sharing remote login storage with a local auth server could invalidate the persisted credential',
     );
   }
-  if (preserveRunning && isolatedArg) {
+  if (preserveRunning && hasIsolationIntent(argv, process.env)) {
     throw new Error(
-      '--preserve-running reuses the current Cindy login via shared userData and cannot be combined with --isolated',
+      '--preserve-running reuses the current Beatrice login via shared userData and cannot be combined with --isolated or XDT_ISOLATED=1',
     );
   }
   if (startupConfig) {
@@ -807,7 +903,7 @@ async function main() {
     process.env.XDT_SCHEDULER_PASSIVE = '1';
     console.log(
       preserveRunning
-        ? '==> Preserve-running preview: existing Cindy processes stay alive; this instance shares login/data and will not auto-fire schedules.'
+        ? '==> Preserve-running preview: existing Beatrice processes stay alive; this instance shares login/data and will not auto-fire schedules.'
         : '==> Scheduler passive mode: this instance will not auto-fire schedules.',
     );
   }
@@ -822,7 +918,7 @@ async function main() {
     console.log(`==> Endpoint manifest: ${startupConfig.endpointManifestFile}`);
   }
   // --isolated[=<名字>]: dev 使用独立的 userData 目录(数据库/登录态/会话全部与
-  // 正式版隔离,首次要重新登录 Cindy 账号)。不带名字 = 当前区域默认沙箱;
+  // 正式版隔离,首次要重新登录 Beatrice 账号)。不带名字 = 当前区域默认沙箱;
   // 带名字 = 在区域沙箱名后追加 `-<名字>`,每个名字一条,可同时多开。
   // 实现:置 XDT_USER_DATA_DIR(主进程入口只在非 packaged 时应用,见
   // apps/desktop/src/main/index.ts),经 devEnvPrefix 白名单透传给 dev 进程。
@@ -853,14 +949,12 @@ async function main() {
       // 路径以默认身份打开造成双身份互写(#912 review P1)。
       process.env.XDT_USER_DATA_DIR_EPOCH = '1';
     }
-    fs.mkdirSync(process.env.XDT_USER_DATA_DIR, { recursive: true });
-    console.log(`==> Isolated dev user data${isolationName ? ` (sandbox "${isolationName}")` : ''}: ${process.env.XDT_USER_DATA_DIR}`);
   }
   if (startupConfig) ensureDesktopEnv();
 
   const devAncestor = findDevAncestor();
   if (devAncestor && !preserveRunning) {
-    console.error('==> Detected this script is running inside an Cindy desktop dev process tree:');
+    console.error('==> Detected this script is running inside an Beatrice desktop dev process tree:');
     console.error(`    ancestor pid ${devAncestor.pid}: ${devAncestor.command.slice(0, 180)}`);
     console.error('==> Refusing to restart from within. Killing the ancestor would terminate this');
     console.error('    script mid-flight and leave ports / file locks held by the dying process,');
@@ -877,7 +971,7 @@ async function main() {
       );
     }
     console.log(
-      `==> Current session is hosted by Cindy desktop dev pid ${devAncestor.pid}; preserving that process tree.`,
+      `==> Current session is hosted by Beatrice desktop dev pid ${devAncestor.pid}; preserving that process tree.`,
     );
   }
 
@@ -887,10 +981,33 @@ async function main() {
   // --isolated 名字,或用户自己停掉那个实例。preserve-running 不进此门 ——
   // 它的语义就是共享 userData 的被动预览。检测是尽力而为:靠 helper 进程命令行
   // 上的 --user-data-dir,对方实例刚启动还没起 helper 时可能漏检。
-  const targetUserDataDir = process.env.XDT_USER_DATA_DIR
-    || (isolatedArg
-      ? defaultIsolatedUserDataDir(parseIsolationName(isolatedArg), selectedRegion)
-      : productionUserDataDir(selectedRegion));
+  const targetUserDataDir = resolveRestartTargetUserDataDir({
+    envUserDataDir: process.env.XDT_USER_DATA_DIR,
+    isolatedArg,
+    isolatedEnv: process.env.XDT_ISOLATED,
+    isolatedName: process.env.XDT_ISOLATED_NAME,
+    selectedRegion,
+  });
+  if (
+    hasIsolationIntent(argv, process.env)
+    && isOfficialProductionUserDataDir(targetUserDataDir)
+  ) {
+    throw new Error(
+      `--isolated cannot use the official Beatrice profile (${targetUserDataDir}). ` +
+        'Omit XDT_USER_DATA_DIR, or point it at a sandbox directory.',
+    );
+  }
+  if (startupConfig && hasIsolationIntent(argv, process.env)) {
+    if (!process.env.XDT_USER_DATA_DIR) {
+      process.env.XDT_USER_DATA_DIR = targetUserDataDir;
+      process.env.XDT_USER_DATA_DIR_EPOCH = '1';
+    }
+    fs.mkdirSync(process.env.XDT_USER_DATA_DIR, { recursive: true });
+    const isolationName = isolatedArg
+      ? parseIsolationName(isolatedArg)
+      : (process.env.XDT_ISOLATED_NAME || '');
+    console.log(`==> Isolated dev user data${isolationName ? ` (sandbox "${isolationName}")` : ''}: ${process.env.XDT_USER_DATA_DIR}`);
+  }
   if (!preserveRunning) {
     const conflicts = listDesktopDevProcesses().filter(
       (proc) => !commandContainsPath(proc.command, rootDir)
@@ -929,17 +1046,17 @@ async function main() {
 
   if (!preserveRunning && !replaceRunningRoot && ownScope.preserved.length > 0) {
     console.log(
-      `==> Preserving ${ownScope.preserved.length} Cindy desktop dev process(es) from other checkouts; this restart only touches ${rootDir}.`,
+      `==> Preserving ${ownScope.preserved.length} Beatrice desktop dev process(es) from other checkouts; this restart only touches ${rootDir}.`,
     );
   }
 
   if (preserveRunning && !replaceRunningRoot) {
     console.log(
-      `==> Preserving ${allTargets.length} existing Cindy desktop dev process(es); the preview will start alongside them in passive mode.`,
+      `==> Preserving ${allTargets.length} existing Beatrice desktop dev process(es); the preview will start alongside them in passive mode.`,
     );
   } else if (replaceRunningRoot) {
     console.log(
-      `==> Preserving ${allTargets.length - targets.length} other Cindy desktop dev process(es); replacing only ${replaceRunningRoot}.`,
+      `==> Preserving ${allTargets.length - targets.length} other Beatrice desktop dev process(es); replacing only ${replaceRunningRoot}.`,
     );
     if (targets.length === 0) {
       console.log('==> No running desktop dev processes were found for the requested replacement root.');
@@ -978,9 +1095,9 @@ async function main() {
       closeDarwinTerminalTtys(darwinTerminalTtys);
     }
   } else if (targets.length === 0) {
-    console.log('==> No existing Cindy desktop dev processes found for this checkout.');
+    console.log('==> No existing Beatrice desktop dev processes found for this checkout.');
   } else {
-    console.log(`==> Stopping ${targets.length} existing Cindy desktop dev process(es) from this checkout...`);
+    console.log(`==> Stopping ${targets.length} existing Beatrice desktop dev process(es) from this checkout...`);
     for (const target of targets) {
       console.log(`    kill ${target.pid}: ${target.command.slice(0, 180)}`);
       killProcess(target.pid);
@@ -991,7 +1108,7 @@ async function main() {
     const matchesOwnRoot = (proc) => commandContainsPath(proc.command, rootDir);
     const remainingAfterTerm = await waitForDesktopDevProcessesToExit(gracefulTimeoutMs, matchesOwnRoot);
     if (remainingAfterTerm.length > 0) {
-      console.log(`==> Force stopping ${remainingAfterTerm.length} stubborn Cindy desktop dev process(es)...`);
+      console.log(`==> Force stopping ${remainingAfterTerm.length} stubborn Beatrice desktop dev process(es)...`);
       for (const target of remainingAfterTerm) {
         console.log(`    ${forceKillLabel} ${target.pid}: ${target.command.slice(0, 180)}`);
         forceKillProcess(target.pid);
@@ -1000,7 +1117,7 @@ async function main() {
 
     const remainingAfterForce = await waitForDesktopDevProcessesToExit(forceTimeoutMs, matchesOwnRoot);
     if (remainingAfterForce.length > 0) {
-      console.error(`==> Failed to stop ${remainingAfterForce.length} Cindy desktop dev process(es); aborting restart.`);
+      console.error(`==> Failed to stop ${remainingAfterForce.length} Beatrice desktop dev process(es); aborting restart.`);
       for (const target of remainingAfterForce) {
         console.error(`    still running ${target.pid}: ${target.command.slice(0, 180)}`);
       }

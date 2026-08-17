@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import {
+  isIsolatedIdentityOnProductionProfile,
   resolveDevCliFlags,
+  resolveDevProfileKind,
   resolveSingleInstanceLockUserDataDir,
   shouldEnforcePassiveMigrationCompatibility,
   shouldRequestSingleInstanceLock,
@@ -31,7 +33,8 @@ const base = {
   argv: ['electron', '.'] as readonly string[],
   isPackaged: false,
   envUserDataDir: undefined as string | undefined,
-  defaultUserDataDir: '/AppData/xdt-maker',
+  defaultUserDataDir: '/AppData/Beatrice',
+  appDataDir: '/AppData',
   envIsolated: undefined as string | undefined,
   envIsolationName: undefined as string | undefined,
   envUserDataDirEpoch: undefined as string | undefined,
@@ -45,6 +48,8 @@ describe('resolveDevCliFlags', () => {
     expect(resolveDevCliFlags(base)).toEqual({
       schedulerPassive: false,
       isolated: false,
+      profileKind: 'production-shared',
+      isolatedOnProductionProfile: false,
       userDataDirOverride: null,
       isolatedDirIsEpochDerived: false,
       needsIsolatedDeviceId: false,
@@ -53,6 +58,31 @@ describe('resolveDevCliFlags', () => {
       endpointsCdn: false,
     });
   });
+
+  it('原生自定义 userData 默认目录不是正式 profile', () => {
+    const flags = resolveDevCliFlags({
+      ...base,
+      defaultUserDataDir: '/tmp/custom-profile',
+    });
+    expect(flags.profileKind).toBe('custom');
+    expect(flags.isolatedOnProductionProfile).toBe(false);
+    expect(flags.userDataDirOverride).toBeNull();
+  });
+
+  it('原生 --user-data-dir 自定义默认 + XDT_USER_DATA_DIR 指向正式目录,仍判正式 profile',
+    () => {
+      const flags = resolveDevCliFlags({
+        ...base,
+        defaultUserDataDir: '/tmp/custom-profile',
+        appDataDir: '/AppData',
+        argv: [...base.argv, '--isolated'],
+        envUserDataDir: '/AppData/Beatrice',
+      });
+      expect(flags.profileKind).toBe('production-shared');
+      expect(flags.isolatedOnProductionProfile).toBe(true);
+      expect(flags.needsIsolatedDeviceId).toBe(true);
+    },
+  );
 
   it('--passive 只开被动,不动 userData / 设备标识', () => {
     const flags = resolveDevCliFlags({ ...base, argv: [...base.argv, '--passive'] });
@@ -71,25 +101,25 @@ describe('resolveDevCliFlags', () => {
     }
   });
 
-  it('CindyDev 纪元判定:派生路径与 env 传入同一路径命中,自定义目录不命中', () => {
+  it('BeatriceDev 纪元判定:派生路径与 env 传入同一路径命中,自定义目录不命中', () => {
     // 标准 restart 脚本流程经 env 传入与派生一字不差的路径 → 命中;用户显式指向
-    // 其它目录 → 不命中(不标记 CindyDev,防多启动形态双身份互踩)。
+    // 其它目录 → 不命中(不标记 BeatriceDev,防多启动形态双身份互踩)。
     const derived = resolveDevCliFlags({ ...base, argv: [...base.argv, '--isolated'] });
     expect(derived.isolatedDirIsEpochDerived).toBe(true);
     const viaEnvSame = resolveDevCliFlags({
       ...base,
       envIsolated: '1',
-      envUserDataDir: '/AppData/xdt-maker-dev2',
+      envUserDataDir: '/AppData/Beatrice-dev2',
       envUserDataDirEpoch: '1',
     });
     expect(viaEnvSame.isolatedDirIsEpochDerived).toBe(true);
     // 同一路径但没有可信纪元信号(人肉覆写 / 旧 checkout 形态)→ 观察模式:
-    // 旧代码不认标记、以默认身份打开同一显式路径,认领 CindyDev 会双身份互写
+    // 旧代码不认标记、以默认身份打开同一显式路径,认领 BeatriceDev 会双身份互写
     // (#912 review P1 第三十二轮)。
     const viaEnvUntrusted = resolveDevCliFlags({
       ...base,
       envIsolated: '1',
-      envUserDataDir: '/AppData/xdt-maker-dev2',
+      envUserDataDir: '/AppData/Beatrice-dev2',
     });
     expect(viaEnvUntrusted.isolatedDirIsEpochDerived).toBe(false);
     const custom = resolveDevCliFlags({
@@ -99,7 +129,7 @@ describe('resolveDevCliFlags', () => {
     });
     expect(custom.isolated).toBe(true);
     expect(custom.isolatedDirIsEpochDerived).toBe(false);
-    const notIsolated = resolveDevCliFlags({ ...base, envUserDataDir: '/AppData/xdt-maker-dev2' });
+    const notIsolated = resolveDevCliFlags({ ...base, envUserDataDir: '/AppData/Beatrice-dev2' });
     expect(notIsolated.isolatedDirIsEpochDerived).toBe(false);
   });
 
@@ -107,9 +137,9 @@ describe('resolveDevCliFlags', () => {
     // 字符串全等会把标准纪元目录的等价写法误判成"其它目录"→ 观察模式给空沙箱
     // 抢注默认身份标记,该沙箱永久回到共享 Beatrice 钥匙串。
     for (const dir of [
-      '/AppData/xdt-maker-dev2/',
-      '/AppData/./xdt-maker-dev2',
-      '/AppData/other/../xdt-maker-dev2',
+      '/AppData/Beatrice-dev2/',
+      '/AppData/./Beatrice-dev2',
+      '/AppData/other/../Beatrice-dev2',
     ]) {
       const flags = resolveDevCliFlags({
         ...base,
@@ -125,7 +155,7 @@ describe('resolveDevCliFlags', () => {
     const sibling = resolveDevCliFlags({
       ...base,
       envIsolated: '1',
-      envUserDataDir: '/AppData/xdt-maker-dev2-extra',
+      envUserDataDir: '/AppData/Beatrice-dev2-extra',
       envUserDataDirEpoch: '1',
     });
     expect(sibling.isolatedDirIsEpochDerived).toBe(false);
@@ -134,12 +164,12 @@ describe('resolveDevCliFlags', () => {
   it('大小写判定交给文件系统真值:不敏感卷收敛同一目录,敏感卷保持不同(#912 review 第二十/二十一轮)', () => {
     // 大小写不敏感卷(macOS 默认 APFS / NTFS):realpath 把等价写法收敛到磁盘真实
     // 大小写 → 命中;大小写敏感卷:仅大小写不同的是另一个真实目录,标成纪元目录
-    // 会让不认标记的旧 checkout 与 CindyDev 身份互写密文 → 必须不命中。
+    // 会让不认标记的旧 checkout 与 BeatriceDev 身份互写密文 → 必须不命中。
     const insensitiveVolume = (p: string) => p.toLowerCase();
     const hit = resolveDevCliFlags({
       ...base,
       envIsolated: '1',
-      envUserDataDir: '/AppData/XDT-Maker-DEV2',
+      envUserDataDir: '/AppData/BEATRICE-DEV2',
       envUserDataDirEpoch: '1',
       canonicalizePath: insensitiveVolume,
     });
@@ -148,7 +178,7 @@ describe('resolveDevCliFlags', () => {
     const miss = resolveDevCliFlags({
       ...base,
       envIsolated: '1',
-      envUserDataDir: '/AppData/XDT-Maker-DEV2',
+      envUserDataDir: '/AppData/BEATRICE-DEV2',
       envUserDataDirEpoch: '1',
       canonicalizePath: sensitiveVolume,
     });
@@ -158,7 +188,7 @@ describe('resolveDevCliFlags', () => {
     const unprobeable = resolveDevCliFlags({
       ...base,
       envIsolated: '1',
-      envUserDataDir: '/AppData/XDT-Maker-DEV2',
+      envUserDataDir: '/AppData/BEATRICE-DEV2',
       envUserDataDirEpoch: '1',
     });
     expect(unprobeable.isolatedDirIsEpochDerived).toBe(false);
@@ -247,7 +277,7 @@ describe('resolveDevCliFlags', () => {
 
   it('--isolated 默认沙箱:目录 <userData>-dev2,要求派生设备标识,无名字', () => {
     const flags = resolveDevCliFlags({ ...base, argv: [...base.argv, '--isolated'] });
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2');
     expect(flags.isolated).toBe(true);
     expect(flags.needsIsolatedDeviceId).toBe(true);
     expect(flags.isolationName).toBeNull();
@@ -255,7 +285,7 @@ describe('resolveDevCliFlags', () => {
 
   it('--isolated=<名字> 命名沙箱:目录 <userData>-dev2-<名字>,带出名字', () => {
     const flags = resolveDevCliFlags({ ...base, argv: [...base.argv, '--isolated=feature-a'] });
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2-feature-a');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2-feature-a');
     expect(flags.needsIsolatedDeviceId).toBe(true);
     expect(flags.isolationName).toBe('feature-a');
     expect(flags.invalidIsolationName).toBeNull();
@@ -263,7 +293,7 @@ describe('resolveDevCliFlags', () => {
 
   it('--isolated=<非法名字> 回落默认沙箱并带出非法名(不回落到不隔离)', () => {
     const bad = resolveDevCliFlags({ ...base, argv: [...base.argv, '--isolated=我的沙箱'] });
-    expect(bad.userDataDirOverride).toBe('/AppData/xdt-maker-dev2');
+    expect(bad.userDataDirOverride).toBe('/AppData/Beatrice-dev2');
     expect(bad.needsIsolatedDeviceId).toBe(true);
     expect(bad.isolationName).toBeNull();
     expect(bad.invalidIsolationName).toBe('我的沙箱');
@@ -273,19 +303,19 @@ describe('resolveDevCliFlags', () => {
       argv: [...base.argv, `--isolated=${'a'.repeat(33)}`],
     });
     expect(long.invalidIsolationName).toBe('a'.repeat(33));
-    expect(long.userDataDirOverride).toBe('/AppData/xdt-maker-dev2');
+    expect(long.userDataDirOverride).toBe('/AppData/Beatrice-dev2');
   });
 
   it('XDT_ISOLATED=1(restart 脚本默认沙箱路径)等价 --isolated', () => {
     const flags = resolveDevCliFlags({ ...base, envIsolated: '1' });
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2');
     expect(flags.needsIsolatedDeviceId).toBe(true);
     expect(flags.isolationName).toBeNull();
   });
 
   it('XDT_ISOLATED=1 + XDT_ISOLATED_NAME(restart 脚本命名沙箱路径)等价 --isolated=<名字>', () => {
     const flags = resolveDevCliFlags({ ...base, envIsolated: '1', envIsolationName: 'feature-b' });
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2-feature-b');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2-feature-b');
     expect(flags.isolationName).toBe('feature-b');
   });
 
@@ -293,11 +323,11 @@ describe('resolveDevCliFlags', () => {
     // argv 路径
     const viaArgv = resolveDevCliFlags({ ...base, argv: [...base.argv, '--isolated=1'] });
     expect(viaArgv.isolationName).toBe('1');
-    expect(viaArgv.userDataDirOverride).toBe('/AppData/xdt-maker-dev2-1');
+    expect(viaArgv.userDataDirOverride).toBe('/AppData/Beatrice-dev2-1');
     // restart env 路径:开关与名字分离,名字 '1' 原样生效
     const viaEnv = resolveDevCliFlags({ ...base, envIsolated: '1', envIsolationName: '1' });
     expect(viaEnv.isolationName).toBe('1');
-    expect(viaEnv.userDataDirOverride).toBe('/AppData/xdt-maker-dev2-1');
+    expect(viaEnv.userDataDirOverride).toBe('/AppData/Beatrice-dev2-1');
   });
 
   it('XDT_ISOLATED 开关严格等于 "1" 才生效("0"/"false"/名字串都视为关)', () => {
@@ -310,7 +340,7 @@ describe('resolveDevCliFlags', () => {
 
   it('env 名字非法时回落默认沙箱并带出非法名', () => {
     const flags = resolveDevCliFlags({ ...base, envIsolated: '1', envIsolationName: '我的沙箱' });
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2');
     expect(flags.invalidIsolationName).toBe('我的沙箱');
   });
 
@@ -330,7 +360,7 @@ describe('resolveDevCliFlags', () => {
       argv: [...base.argv, '--isolated'],
       envUserDataDir: '   ',
     });
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2');
   });
 
   it('显式 XDT_DEVICE_ID_OVERRIDE 时隔离模式不再派生设备标识', () => {
@@ -357,6 +387,46 @@ describe('resolveDevCliFlags', () => {
     });
     expect(flags.userDataDirOverride).toBe('/custom/sandbox');
     expect(flags.needsIsolatedDeviceId).toBe(true);
+    expect(flags.profileKind).toBe('custom');
+    expect(flags.isolatedOnProductionProfile).toBe(false);
+  });
+
+  it('--isolated + 正式 profile 目录判定为非法第三态', () => {
+    const flags = resolveDevCliFlags({
+      ...base,
+      argv: [...base.argv, '--isolated'],
+      envUserDataDir: '/AppData/Beatrice',
+    });
+    expect(flags.isolated).toBe(true);
+    expect(flags.needsIsolatedDeviceId).toBe(true);
+    expect(flags.profileKind).toBe('production-shared');
+    expect(flags.isolatedOnProductionProfile).toBe(true);
+    expect(flags.isolatedDirIsEpochDerived).toBe(false);
+  });
+
+  it('--isolated 指向另一地区正式目录也是非法第三态', () => {
+    const toCn = resolveDevCliFlags({
+      ...base,
+      argv: [...base.argv, '--isolated'],
+      envUserDataDir: '/AppData/Beatrice',
+    });
+    expect(toCn.profileKind).toBe('production-shared');
+    expect(toCn.isolatedOnProductionProfile).toBe(true);
+    expect(toCn.needsIsolatedDeviceId).toBe(true);
+
+    const toGlobal = resolveDevCliFlags({
+      ...base,
+      argv: [...base.argv, '--isolated'],
+      envUserDataDir: '/AppData/BeatriceGlobal',
+    });
+    expect(toGlobal.profileKind).toBe('production-shared');
+    expect(toGlobal.isolatedOnProductionProfile).toBe(true);
+  });
+
+  it('--isolated 默认沙箱是 isolated-sandbox,不是正式 profile', () => {
+    const flags = resolveDevCliFlags({ ...base, argv: [...base.argv, '--isolated'] });
+    expect(flags.profileKind).toBe('isolated-sandbox');
+    expect(flags.isolatedOnProductionProfile).toBe(false);
   });
 
   it('仅设 XDT_USER_DATA_DIR(无隔离意图)沿用原语义,不派生设备标识', () => {
@@ -378,6 +448,8 @@ describe('resolveDevCliFlags', () => {
     expect(flags).toEqual({
       schedulerPassive: false,
       isolated: false,
+      profileKind: 'production-shared',
+      isolatedOnProductionProfile: false,
       userDataDirOverride: null,
       isolatedDirIsEpochDerived: false,
       needsIsolatedDeviceId: false,
@@ -412,32 +484,83 @@ describe('resolveDevCliFlags', () => {
     });
     expect(flags.schedulerPassive).toBe(true);
     expect(flags.isolated).toBe(true);
-    expect(flags.userDataDirOverride).toBe('/AppData/xdt-maker-dev2-feature-a');
+    expect(flags.profileKind).toBe('isolated-sandbox');
+    expect(flags.userDataDirOverride).toBe('/AppData/Beatrice-dev2-feature-a');
     expect(flags.isolationName).toBe('feature-a');
   });
 });
 
+describe('resolveDevProfileKind / isIsolatedIdentityOnProductionProfile', () => {
+  it('正式目录一律是 production-shared,isolated 旗标不能把它变成沙箱', () => {
+    expect(
+      resolveDevProfileKind({
+        isolatedDirIsEpochDerived: false,
+        effectiveUserDataDir: '/AppData/Beatrice',
+        productionUserDataDir: '/AppData/Beatrice',
+      }),
+    ).toBe('production-shared');
+    expect(
+      isIsolatedIdentityOnProductionProfile({
+        isolated: true,
+        effectiveUserDataDir: '/AppData/Beatrice',
+        productionUserDataDir: '/AppData/Beatrice',
+      }),
+    ).toBe(true);
+  });
+
+  it('另一地区正式目录也算正式 profile,不能当成 custom', () => {
+    expect(
+      resolveDevProfileKind({
+        isolatedDirIsEpochDerived: false,
+        effectiveUserDataDir: '/AppData/Beatrice',
+        productionUserDataDir: '/AppData/BeatriceGlobal',
+      }),
+    ).toBe('production-shared');
+    expect(
+      resolveDevProfileKind({
+        isolatedDirIsEpochDerived: false,
+        effectiveUserDataDir: '/AppData/BeatriceGlobal',
+        productionUserDataDir: '/AppData/Beatrice',
+      }),
+    ).toBe('production-shared');
+    expect(
+      isIsolatedIdentityOnProductionProfile({
+        isolated: true,
+        effectiveUserDataDir: '/AppData/Beatrice',
+        productionUserDataDir: '/AppData/BeatriceGlobal',
+      }),
+    ).toBe(true);
+  });
+});
+
 describe('shouldEnforcePassiveMigrationCompatibility', () => {
-  it('只对共享 userData 的 passive dev 启用，isolated 与 packaged 不启用', () => {
+  it('对正式 profile 与非隔离 custom 的 passive 启用，沙箱 / packaged 不启用', () => {
     expect(
       shouldEnforcePassiveMigrationCompatibility({
         isPackaged: false,
         schedulerPassive: true,
-        isolated: false,
+        profileKind: 'production-shared',
       }),
     ).toBe(true);
     expect(
       shouldEnforcePassiveMigrationCompatibility({
         isPackaged: false,
         schedulerPassive: true,
-        isolated: true,
+        profileKind: 'custom',
+      }),
+    ).toBe(true);
+    expect(
+      shouldEnforcePassiveMigrationCompatibility({
+        isPackaged: false,
+        schedulerPassive: true,
+        profileKind: 'isolated-sandbox',
       }),
     ).toBe(false);
     expect(
       shouldEnforcePassiveMigrationCompatibility({
         isPackaged: true,
         schedulerPassive: true,
-        isolated: false,
+        profileKind: 'production-shared',
       }),
     ).toBe(false);
   });
