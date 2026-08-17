@@ -57,7 +57,7 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'cindy_feishu_bot::list_tools',
   'cindy_scheduler::list_tools',
   'cindy_ssh::list_tools',
-  'cindy_helper::list_tools',
+  'beatrice_helper::list_tools',
   'cindy_memory::list_tools',
   'cindy_contacts::list_tools',
   'cindy_slack::slack_status',
@@ -79,7 +79,7 @@ const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'cindy_slack',
   'cindy_scheduler',
   'cindy_memory',
-  'cindy_helper',
+  'beatrice_helper',
   'cindy_orca',
   // worker → lead 回报通道。执行边界在工具内部 fail-closed
   // (resolveWorkerLink 按 session ctx 校验 worker link 归属), 逐次弹窗只会

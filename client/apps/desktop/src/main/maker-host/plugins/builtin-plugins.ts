@@ -80,7 +80,7 @@ export type KnownProviderName =
   | 'cindy_ssh'
   | 'cindy_memory'
   | 'cindy_contacts'
-  | 'cindy_helper'
+  | 'beatrice_helper'
   | 'cindy_orca'
   | 'cindy_lsp';
 
@@ -110,7 +110,7 @@ export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
   cindy_ssh: 'ssh',
   cindy_memory: 'memory',
   cindy_contacts: 'contacts',
-  cindy_helper: 'xdt_helper',
+  beatrice_helper: 'xdt_helper',
   cindy_orca: 'collab',
   cindy_lsp: 'lsp',
 };

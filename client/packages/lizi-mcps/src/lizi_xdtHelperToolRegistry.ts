@@ -28,7 +28,7 @@ import { z } from 'zod';
  * 第三类 'control' 是改变 Cindy 状态的副作用工具(当前:set_current_session_title /
  * rename_sessions 改会话标题)。
  *
- * 第四类 'feedback' 是向 Cindy 官方提交反馈的工具 (submit_github_issue),
+ * 第四类 'feedback' 是向 Beatrice 官方提交反馈的工具 (submit_feedback),
  * 有副作用但提交前由 host 弹系统确认卡片把关。
  *
  * 第五类 'handoff' 是 session 间 handoff 原语 send_to_session(投递消息到一个已知

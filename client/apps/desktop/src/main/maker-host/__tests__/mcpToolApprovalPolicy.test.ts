@@ -17,7 +17,7 @@ describe('desktop Claude read-only allowlist', () => {
         'mcp__cindy__ghost_info',
         'mcp__cindy__ghost_forge_guide',
         'mcp__cindy_ios_simulator__list_tools',
-        'mcp__cindy_helper__list_tools',
+        'mcp__beatrice_helper__list_tools',
         'mcp__cindy_slack__slack_status',
       ]),
     );
@@ -33,7 +33,7 @@ describe('desktop Claude read-only allowlist', () => {
         'WebSearch',
         'WebFetch',
         'mcp__cindy__ghost_call',
-        'mcp__cindy_helper__call_tool',
+        'mcp__beatrice_helper__call_tool',
         'mcp__cindy_slack__slack_list_tools',
       ]),
     );
@@ -56,7 +56,7 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__cindy_feishu_bot__list_tools',
       'mcp__cindy_scheduler__list_tools',
       'mcp__cindy_ssh__list_tools',
-      'mcp__cindy_helper__list_tools',
+      'mcp__beatrice_helper__list_tools',
       'mcp__cindy_memory__list_tools',
       'mcp__cindy_contacts__list_tools',
       'mcp__cindy_slack__slack_status',
@@ -113,7 +113,7 @@ describe('desktop MCP approval policy', () => {
       'cindy_slack',
       'cindy_scheduler',
       'cindy_memory',
-      'cindy_helper',
+      'beatrice_helper',
       'cindy_orca',
       // worker → lead 回报通道:执行边界在工具内部 fail-closed, 逐次弹窗
       // 会让远端 daemon 等审批超时断链。

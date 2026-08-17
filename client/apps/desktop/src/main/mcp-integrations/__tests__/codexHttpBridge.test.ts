@@ -86,18 +86,18 @@ async function readAllRpcResponses(resp: Response): Promise<unknown[]> {
 describe('remote injection shared pure functions (R4 P3)', () => {
   // 这两个函数是 CC 注入 / Codex ensure / Codex drift 三条路径的唯一真源,
   // 间接测试出错时定位困难 — 这里直接锁 gate 组合与指纹敏感性。
-  const AVAILABLE = ['cindy_orca', 'orca_worker_bridge', 'cindy_memory', 'cindy_helper', 'cindy_ssh'];
+  const AVAILABLE = ['cindy_orca', 'orca_worker_bridge', 'cindy_memory', 'beatrice_helper', 'cindy_ssh'];
 
   it('selectRemoteInjectableServerNames: gate 组合与白名单过滤', () => {
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: true, memoryEnabled: true }))
-      .toEqual(['cindy_orca', 'orca_worker_bridge', 'cindy_memory', 'cindy_helper']);
+      .toEqual(['cindy_orca', 'orca_worker_bridge', 'cindy_memory', 'beatrice_helper']);
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: true, memoryEnabled: false }))
-      .toEqual(['cindy_orca', 'orca_worker_bridge', 'cindy_helper']);
+      .toEqual(['cindy_orca', 'orca_worker_bridge', 'beatrice_helper']);
     // collab 关 + memory 开 → memory + 常开 helper。
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: false, memoryEnabled: true }))
-      .toEqual(['cindy_memory', 'cindy_helper']);
+      .toEqual(['cindy_memory', 'beatrice_helper']);
     expect(selectRemoteInjectableServerNames(AVAILABLE, { collabEnabled: false, memoryEnabled: false }))
-      .toEqual(['cindy_helper']);
+      .toEqual(['beatrice_helper']);
     // cindy_ssh 等非白名单 server 任何 gate 组合下都不可选(上面四例已隐含,
     // 这里显式断言防未来放宽)。
     for (const collabEnabled of [true, false]) {

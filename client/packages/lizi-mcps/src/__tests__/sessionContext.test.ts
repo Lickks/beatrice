@@ -337,9 +337,9 @@ describe('dynamic lizi MCP session context', () => {
 
   it('fails closed when the authoritative accessor cannot resolve a session', async () => {
     const provider = createLiziMcpProviders({ xdtHelper: {} }).find(
-      (candidate) => candidate.name === 'cindy_helper',
+      (candidate) => candidate.name === 'beatrice_helper',
     );
-    if (!provider) throw new Error('cindy_helper provider missing');
+    if (!provider) throw new Error('beatrice_helper provider missing');
 
     const cfg = provider.toClaudeSdkConfig({
       agentKind: 'codex',
@@ -387,9 +387,9 @@ describe('dynamic lizi MCP session context', () => {
 
   it('keeps concurrent Claude Code and Codex helper calls on their own session ids', async () => {
     const provider = createLiziMcpProviders({ xdtHelper: {} }).find(
-      (candidate) => candidate.name === 'cindy_helper',
+      (candidate) => candidate.name === 'beatrice_helper',
     );
-    if (!provider) throw new Error('cindy_helper provider missing');
+    if (!provider) throw new Error('beatrice_helper provider missing');
 
     const claudeContext: LiziMcpSessionContext = {
       agentKind: 'claude-code' as const,
