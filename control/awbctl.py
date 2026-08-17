@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""awbctl — control plane for Agent Workbench (operators, tokens, roots, profiles)."""
+"""awbctl — control plane for Beatrice (operators, tokens, roots, profiles)."""
 
 from __future__ import annotations
 
@@ -358,7 +358,7 @@ def cmd_workspace_create(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="awbctl", description="Agent Workbench control plane")
+    p = argparse.ArgumentParser(prog="awbctl", description="Beatrice control plane")
     p.add_argument("--config", default=None, help="TOML config")
     p.add_argument("--data-dir", default=None, help="data directory (operators/ file tree)")
     p.add_argument("--admin-token", default=None, help="unused for local ctl; reserved")

@@ -20,7 +20,7 @@ function Shell({ children }: { children: ReactNode }) {
           </span>
           <span>
             <div className="brand-title">AWB 管理端</div>
-            <div className="brand-sub">Agent Workbench</div>
+            <div className="brand-sub">Beatrice</div>
           </span>
         </div>
         <div className="nav-label">管理</div>

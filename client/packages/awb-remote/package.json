@@ -2,7 +2,7 @@
   "name": "@cindy/awb-remote",
   "version": "0.0.0",
   "private": true,
-  "description": "Agent Workbench remote transport: HTTP/WS Access Token client for AWB Server (not SSH). Phase 3 provider foundation.",
+  "description": "Beatrice remote transport: HTTP/WS Access Token client for AWB Server (not SSH). Phase 3 provider foundation.",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

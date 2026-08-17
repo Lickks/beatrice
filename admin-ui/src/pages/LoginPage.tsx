@@ -35,7 +35,7 @@ export default function LoginPage() {
           </span>
           <span>
             <div className="brand-title">AWB 管理端</div>
-            <div className="brand-sub">Agent Workbench</div>
+            <div className="brand-sub">Beatrice</div>
           </span>
         </div>
         <h1>登录</h1>
