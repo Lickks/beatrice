@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from typing import Any
@@ -42,6 +43,105 @@ CLAUDE_EFFORTS: list[dict[str, str]] = [
     {"id": "medium", "display_name": "Medium"},
     {"id": "high", "display_name": "High"},
 ]
+
+# 全量合法档位（CLAUDE_EFFORTS 之外追加 xhigh / max —— Claude Code 支持、桌面端
+# maker-core 的 CLAUDE_EFFORTS 同款）。网关只上报子集时从这份表里取 displayName。
+EFFORT_LEVELS: dict[str, str] = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra High",
+    "max": "Max",
+}
+
+# 按模型 id 的启发式档位兜底（网关 capabilities 缺失时）。轻量模型(flash / lite /
+# mini / haiku / nano)给三段，其余按当代旗舰给五段 —— 与桌面端
+# model-discovery/anthropic 的 fallbackEffortBaseline 同策略。
+_LITE_MODEL_PATTERN = re.compile(r"(?:flash|lite|mini|haiku|nano)\b")
+HEURISTIC_FULL_EFFORTS: list[str] = ["low", "medium", "high", "xhigh", "max"]
+HEURISTIC_LITE_EFFORTS: list[str] = ["low", "medium", "high"]
+DEFAULT_EFFORT = "medium"
+
+
+def _heuristic_efforts(model_id: str) -> list[str]:
+    return HEURISTIC_LITE_EFFORTS if _LITE_MODEL_PATTERN.search(model_id) else HEURISTIC_FULL_EFFORTS
+
+
+def _efforts_from_gateway_entry(raw: Any) -> list[str] | None:
+    """Extract effort ids from a gateway model entry (Anthropic-compatible
+    ``capabilities.efforts`` / ``effort_levels``, else top-level fields)."""
+    caps = raw.get("capabilities")
+    if isinstance(caps, dict):
+        for key in ("efforts", "effort_levels"):
+            val = caps.get(key)
+            if isinstance(val, list):
+                return _valid_efforts(val)
+    for key in ("efforts", "effort_levels"):
+        val = raw.get(key)
+        if isinstance(val, list):
+            return _valid_efforts(val)
+    return None
+
+
+def _valid_efforts(raw: list[Any]) -> list[str]:
+    """Filter raw effort values to legal ids, de-duplicated, order-preserving."""
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str):
+            eid = item.strip()
+        elif isinstance(item, dict):
+            eid = str(item.get("id") or item.get("name") or "").strip()
+        else:
+            continue
+        if eid in EFFORT_LEVELS and eid not in out:
+            out.append(eid)
+    return out
+
+
+def _effective_efforts(model_id: str, reported: Any = None) -> list[str]:
+    """Resolve per-model effort levels: admin override > gateway-reported > heuristic."""
+    override = _override_for(model_id)
+    if override and override.get("efforts"):
+        return list(override["efforts"])
+    reported_efforts = _efforts_from_gateway_entry(reported) if isinstance(reported, dict) else None
+    if reported_efforts:
+        return reported_efforts
+    return _heuristic_efforts(model_id)
+
+
+def _effective_default_effort(model_id: str, efforts: list[str] | None = None) -> str:
+    """Resolve per-model default effort. Admin override wins; otherwise prefer
+    ``high`` when available (matches desktop pickDefaultEffort), else the last
+    (highest) legal level, else ``medium`` as a last resort."""
+    override = _override_for(model_id)
+    if override and override.get("default_effort"):
+        return str(override["default_effort"])
+    levels = efforts or _effective_efforts(model_id)
+    if "high" in levels:
+        return "high"
+    if levels:
+        return levels[-1]
+    return DEFAULT_EFFORT
+
+
+def _efforts_meta(override: dict[str, Any] | None, reported: Any) -> dict[str, Any]:
+    """Per-model effort metadata for catalog entries / agent_capabilities."""
+    override_efforts = override.get("efforts") if override else None
+    if override_efforts:
+        efforts = list(override_efforts)
+    else:
+        efforts = _efforts_from_gateway_entry(reported) if isinstance(reported, dict) else None
+        if not efforts:
+            mid = str((reported or {}).get("id") or "").strip() if isinstance(reported, dict) else ""
+            efforts = _heuristic_efforts(mid)
+    return {"efforts": efforts, "defaultEffort": _effective_default_effort(mid_for(reported), efforts)}
+
+
+def mid_for(reported: Any) -> str:
+    """Best-effort model id from a raw gateway entry (used by effort fallbacks)."""
+    if isinstance(reported, dict):
+        return str(reported.get("id") or reported.get("model") or reported.get("name") or "").strip()
+    return ""
 
 
 def _gateway_base() -> str:
@@ -158,6 +258,8 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
             "name": _effective_display_name(mid, mid),
             "display_name": _effective_display_name(mid, mid),
             "context_window": _effective_context_window(mid),
+            "efforts": _effective_efforts(mid, None),
+            "default_effort": _effective_default_effort(mid),
             "mode": "chat",
             "override": bool(_override_for(mid)),
         }
@@ -177,11 +279,14 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     if context_window <= 0:
         context_window = _effective_context_window(mid)
     mode = str(raw.get("mode") or raw.get("type") or "chat").strip() or "chat"
+    efforts = _effective_efforts(mid, raw)
     return {
         "id": mid,
         "name": _effective_display_name(mid, name),
         "display_name": _effective_display_name(mid, name),
         "context_window": context_window,
+        "efforts": efforts,
+        "default_effort": _effective_default_effort(mid, efforts),
         "mode": mode,
         "override": bool(_override_for(mid)),
     }
@@ -241,6 +346,7 @@ def _manual_override_models() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for mid, ov in overrides.items():
         display = _effective_display_name(mid, None)
+        efforts = list(ov["efforts"]) if ov.get("efforts") else _heuristic_efforts(mid)
         out.append(
             {
                 "id": mid,
@@ -249,6 +355,8 @@ def _manual_override_models() -> list[dict[str, Any]]:
                 "context_window": ov.get("context_window")
                 or _known_context_window(mid)
                 or DEFAULT_CONTEXT_WINDOW,
+                "efforts": efforts,
+                "default_effort": _effective_default_effort(mid, efforts),
                 "mode": "chat",
                 "override": True,
             }
@@ -286,12 +394,15 @@ def list_models() -> dict[str, Any]:
     models, err = _fetch_gateway_models()
     source = "gateway"
     if not models:
+        efforts = _effective_efforts(default_id, None)
         models = [
             {
                 "id": default_id,
                 "name": default_id,
                 "display_name": default_id,
                 "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
+                "efforts": efforts,
+                "default_effort": _effective_default_effort(default_id, efforts),
                 "mode": "chat",
                 "override": bool(_override_for(default_id)),
             }
@@ -300,6 +411,7 @@ def list_models() -> dict[str, Any]:
     # Ensure default is present and first when possible.
     ids = {m["id"] for m in models}
     if default_id not in ids:
+        efforts = _effective_efforts(default_id, None)
         models.insert(
             0,
             {
@@ -307,11 +419,22 @@ def list_models() -> dict[str, Any]:
                 "name": default_id,
                 "display_name": default_id,
                 "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
+                "efforts": efforts,
+                "default_effort": _effective_default_effort(default_id, efforts),
                 "mode": "chat",
                 "override": bool(_override_for(default_id)),
             },
         )
         ids.add(default_id)
+    # 兜底归一化：任何来源（网关 / 手工 / 默认插入）漏掉 effort 字段时补齐，
+    # 保证 list_models 输出永远带 per-model 档位。已带值的条目不动。
+    for entry in models:
+        if entry.get("efforts") is None:
+            entry["efforts"] = _effective_efforts(str(entry.get("id") or ""), None)
+        if entry.get("default_effort") is None:
+            entry["default_effort"] = _effective_default_effort(
+                str(entry.get("id") or ""), list(entry.get("efforts") or [])
+            )
     # Admin-configured models the gateway does not report join the catalog too.
     for entry in _manual_override_models():
         if entry["id"] not in ids:
@@ -327,6 +450,11 @@ def list_models() -> dict[str, Any]:
         if ov.get("display_name"):
             entry["display_name"] = str(ov["display_name"])
             entry["name"] = str(ov["display_name"])
+        if ov.get("efforts"):
+            entry["efforts"] = list(ov["efforts"])
+            entry["default_effort"] = _effective_default_effort(entry["id"], list(ov["efforts"]))
+        elif ov.get("default_effort"):
+            entry["default_effort"] = str(ov["default_effort"])
         entry["override"] = True
     models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
     return {
@@ -348,10 +476,10 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
     available = [
         {
             "id": m["id"],
-            "displayName": m.get("display_name") or m["name"],
+            "displayName": m.get("display_name") or m.get("name") or m["id"],
             "contextWindow": int(m.get("context_window") or 128_000),
-            "efforts": ["low", "medium", "high"],
-            "defaultEffort": "medium",
+            "efforts": m.get("efforts") or ["low", "medium", "high"],
+            "defaultEffort": m.get("default_effort") or "medium",
             "mode": m.get("mode") or "chat",
             "group": "china" if "deepseek" in m["id"].lower() else "ungrouped",
             "supportsFastMode": False,
@@ -363,8 +491,11 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "availableModels": available,
         "hasFastMode": False,
         "effortLevels": [
-            {"id": e["id"], "displayName": e["display_name"]} for e in CLAUDE_EFFORTS
-        ],
+            {"id": eid, "displayName": EFFORT_LEVELS[eid]}
+            for eid in EFFORT_LEVELS
+            if any(eid in (m.get("efforts") or []) for m in catalog["models"])
+        ]
+        or [{"id": e["id"], "displayName": e["display_name"]} for e in CLAUDE_EFFORTS],
         "permissionModes": [
             {
                 "id": p["id"],
@@ -389,16 +520,15 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         # Admin-configurable single-file/archive upload cap (bytes). The desktop
         # packs local folders into a zip and enforces this cap before upload.
         "upload_max_bytes": _upload_max_bytes(),
-        # AWB does not support session agent switch yet. Plan mode is supported as a
-        # one-shot turn permission override (`permission-mode=plan` on turn_start).
+        # AWB does not support session agent switch yet. Product plan mode is
+        # desktop maker.setPlanMode on the live cc-mgr Session (or persist until
+        # first spawn). turn_start permission-mode=plan is LEGACY TurnRuntime only.
         "supportsSessionAgentSwitch": False,
         "supportsSessionAgentSwitchCas": False,
         "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
         "rewind": {"supported": False, "reason": "not-implemented"},
-        # Manual compact is supported when the AWB session has a real Claude
-        # resume_id (session continuity). Desktop gates the button on this flag
-        # and calls session_compact RPC rather than sending a bare /compact turn
-        # into a possibly-new empty CLI session.
+        # Desktop ring / AWB Claude send /compact into the live cc-mgr query
+        # (claude-input). session_compact remains LEGACY TurnRuntime.
         "manualCompact": {"supported": True},
     }

@@ -224,7 +224,8 @@ export class AwbClient {
   }
 
   /**
-   * Compact the Claude transcript bound to an AWB session (requires real resume_id).
+   * LEGACY TurnRuntime session_compact. Product ring compact is desktop
+   * claude-input (/compact on the live cc-mgr query).
    */
   sessionCompact(
     sessionId: string,

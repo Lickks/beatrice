@@ -133,7 +133,7 @@ async function resolveAwbModelContextWindowsJson(): Promise<string | undefined> 
 /**
  * AWB Server is the plugin source of truth (operator HOME). Desktop never knows
  * the Server-side absolute paths, so ask Server for enabled plugin dirs and pass
- * them as SDK `plugins` (the print-mode equivalent of CLI `--plugin-dir`).
+ * them as SDK `plugins` (CLI `--plugin-dir`).
  */
 async function resolveAwbSdkPlugins(): Promise<Array<{ type: 'local'; path: string }>> {
   try {
@@ -249,7 +249,7 @@ export async function openAwbCcQueryFactory(opts: {
     cwd: realCwd,
     env: safeEnv,
     ...(modelForDaemon ? { model: modelForDaemon } : {}),
-    // SDK `plugins` (print-mode --plugin-dir) — enabled plugins must be passed
+    // SDK `plugins` (CLI --plugin-dir) — enabled plugins must be passed
     // explicitly; ~/.claude/plugins cache is not on the slash discovery chain.
     ...(sdkPlugins.length > 0
       ? {

@@ -32,7 +32,7 @@ python test_admin_isolation.py
 
 - 默认 CLI 输出：`AWB_CLAUDE_OUTPUT_FORMAT=stream-json`（可改 `text`）
 - **产品聊天**：cc-mgr（Beatrice 桌面 `remoteCcQueryFactory` + Server 托管 daemon），不是 TurnRuntime
-- TurnRuntime 保留给 `demo` / 直连 claude 辅助（如 `session_compact`）
+- TurnRuntime 保留给 `demo` / 直连 claude 辅助（`session_compact` 是 LEGACY，不是桌面圆环）
 
 ## Layout
 

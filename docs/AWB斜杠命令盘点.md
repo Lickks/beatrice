@@ -67,7 +67,7 @@
 
 | 命令 | 作用 | 执行路径 |
 |---|---|---|
-| `/plan` | 开关计划模式。不进注册表，ChatInput 在 `planMode.supported === true` 时临时插入。选中后删掉输入框里的 `/plan`，只切模式。 | 不走 `executeDesktopCommand`。AWB Server 已声明支持；下一轮 `turn_start` 带 `permission-mode=plan`。 |
+| `/plan` | 开关计划模式。不进注册表，ChatInput 在 `planMode.supported === true` 时临时插入。选中后删掉输入框里的 `/plan`，只切模式。 | 不走 `executeDesktopCommand`。AWB Server 已声明 `planMode.supported=true`；切模式走 `maker.setPlanMode`（有 live Session 立即生效，未 spawn 只落库，下次 cc-mgr spawn / send 带上）。 |
 | `/help` | 弹出帮助卡，列出当前菜单里所有命令。 | 广播 → renderer `insertSystemCard('help')` |
 | `/clear` | 原地清空当前会话上下文，不新建、不切走。清桌面消息、队列、`cleared_at`、本地 `sdkSessionId`。 | 广播 → `clearSession()` → `INPUT_CLEAR_SESSION` |
 | `/cmd <命令>` | 在会话工作目录跑一条 shell。Windows `cmd.exe`，其它 `/bin/sh`。30s 超时，stdout/stderr 各 64KB。 | 有 `deviceId` 走设备互联 `desktop-cmd:run`；否则本机 `spawn`。AWB 没有 `deviceId`。 |
@@ -82,7 +82,7 @@
 
 | 命令 | 作用 | 执行路径 |
 |---|---|---|
-| `/compact [说明]` | 让 Claude 压缩历史。 | 当 prompt 前缀发给 Agent。圆环压缩走另一条 `session_compact` / `claude-input`，更稳。 |
+| `/compact [说明]` | 让 Claude 压缩历史。 | 当 prompt 前缀发给 live query。圆环走同一条 `claude-input`（`inputCoordinator` 把 `/compact` 打进 live query，不插用户气泡），比手打稳。`session_compact` 是 LEGACY TurnRuntime，不是产品圆环。 |
 | `/context` | 画上下文占用图（system / tools / messages / 空闲）。 | renderer 拦截后调 `GET_CONTEXT_USAGE`。AWB 这条 IPC **写死拒绝**。 |
 
 Codex / Pi 的 Agent 白名单是空的。AWB 产品模式只跑 Claude，所以菜单里能看到这两条。
@@ -109,10 +109,10 @@ IM 机器人那套 `/start` `/model` `/permission` 是另一块界面，跟聊�
 |---|---|
 | `/help` | 纯本机 UI |
 | `/clear` | 清的是桌面会话；下一轮不会再拿旧 `sdkSessionId` 续聊 |
-| `/plan` | Server `agent_capabilities.planMode.supported = true`；回合级 `permission-mode=plan` 已接上。桌面 fallback catalog 默认 `false`，但活目录以 Server 为准，所以 AWB 会话里看得到 `/plan` |
+| `/plan` | Server `agent_capabilities.planMode.supported = true`；`maker.setPlanMode` 已接上。桌面 fallback catalog 默认 `false`，但活目录以 Server 为准，所以 AWB 会话里看得到 `/plan` |
 | `/jump-session` | 只跳本机侧栏 |
 | `/workflows` | 只开本机右侧栏；没有 workflow 数据时也只是空列表 |
-| `/compact` | 能进 AWB Claude。手打不如点圆环稳：圆环走 `session_compact`，不依赖「把 `/compact` 当普通一句话发出去」 |
+| `/compact` | 能进 AWB Claude。手打不如点圆环稳：圆环走 `claude-input`（静默把 `/compact` 打进 live cc-mgr query），不把这句话写进聊天 |
 | 技能 / 插件 | 列表和执行都在 Server / 容器 HOME |
 
 ### 菜单有，AWB 下基本是坏的
@@ -131,7 +131,7 @@ IM 机器人那套 `/start` `/model` `/permission` 是另一块界面，跟聊�
 |---|---|---|
 | `/cmd` | 执行面在本机，cwd 是逻辑路径 | Server RPC：在 operator 工作区真实路径里跑，超时/截断语义对齐现有 `runShellCommand`。设备互联已有 `desktop-cmd:run` 先例。 |
 | `/context` | 明确拒 AWB | Server 若能吐 token 分项（system / tools / messages / free），桌面那张占用卡可直接复用。圆环已经在用 Server catalog 的窗口大小，缺的是分项拆解。 |
-| `/compact` | 手打 `/compact` 当普通回合发出去，空 CLI / 新 resume 时可能打空 | 斜杠也改走现成的 `session_compact` RPC，和圆环同一条路。Server `agent_capabilities` 注释本来就建议这么做。 |
+| `/compact` | 手打 `/compact` 当普通用户消息发出去，会进聊天记录；空 query / 新 resume 时可能打空 | 斜杠也改走圆环同一条 `claude-input`（静默控制回合），不要并进 LEGACY `session_compact` |
 | `/goal` | 本机 GoalController 已能按 `remoteHostId=awb` 把会话拉起来，但目标状态、预算、续跑都还在桌面进程里 | 能用，断开会话/换机就丢。要做成产品能力，目标状态得进 Server，续跑也得在 Server 侧。 |
 | `/learn` | 整条管线都是 Cindy 本机 | 证据从 AWB 会话取，skill 写进 operator HOME，审查 diff 仍可留在桌面。 |
 | `/review` | `startReview` 默认开本机会话 | 评审会话也建成 `remoteHostId=awb`，cwd 用同一个 `awb://` 工作区，权限锁只读。 |
@@ -175,5 +175,5 @@ Agent 组：`/compact` 能用但手打不如点圆环稳；`/context` 现在是�
 ## 下一步（等拍板）
 
 1. **先藏**：AWB 会话里把 `/cmd` `/context` `/review` `/learn` `/issue` 从菜单拿掉或标不可用，避免点到假功能。
-2. **先改三条短路径**：`/cmd` → Server 工作区 RPC；`/context` → Server token 分项；斜杠 `/compact` 并进 `session_compact`。
+2. **先改三条短路径**：`/cmd` → Server 工作区 RPC；`/context` → Server token 分项；斜杠 `/compact` 并进圆环的 `claude-input`。
 3. **后改产品能力**：`/goal` 状态上 Server；`/learn` 落到 operator HOME；`/review` 建成 AWB 只读会话；`/issue` 跟内网 GitLab 方案一起做。

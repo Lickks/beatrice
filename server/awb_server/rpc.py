@@ -552,9 +552,9 @@ class RpcRouter:
         """Bind a real Claude SDK session uuid onto an AWB session row.
 
         Desktop original-path (cc-mgr / remote SDK) learns the Claude resume id
-        from SDK ``session_id`` events. Compact / multi-turn continuity on the
-        Server still key off ``sessions.resume_id`` — push it here so
-        ``session_compact`` and future Server-side resume stay aligned.
+        from SDK ``session_id`` events. Persist it here for Server-side resume
+        bookkeeping. Product ring compact is desktop claude-input, not this RPC;
+        ``session_compact`` remains LEGACY TurnRuntime.
         """
         from .runtime_claude import normalize_claude_resume_id
 
@@ -578,7 +578,7 @@ class RpcRouter:
         return {"id": sid, "resume_id": resume, "updated": True}
 
     def session_compact(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Compact the Claude transcript bound to an AWB session (real resume required)."""
+        """LEGACY TurnRuntime compact (real resume required). Product ring compact is desktop claude-input."""
         require_operator(ctx)
         assert ctx.operator is not None
         if not self.runtime:
@@ -926,7 +926,7 @@ class RpcRouter:
         if permission_mode:
             turn["permission_mode"] = permission_mode
         if plan_mode:
-            # Claude Code print-mode plan turn: permission-mode=plan for this turn only.
+            # LEGACY TurnRuntime plan turn: permission-mode=plan for this turn only.
             turn["plan_mode"] = True
             turn["permission_mode"] = "plan"
         # refresh session for workspace_path

@@ -79,7 +79,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:8788/rpc
 ```
 
-产品聊天主路径是 **cc-mgr**（Beatrice 桌面 AWB 会话），不是手工 `turn_start`；`turn_*` / demo 仍用于契约与辅助能力（如 `session_compact`）。
+产品聊天主路径是 **cc-mgr**（Beatrice 桌面 AWB 会话），不是手工 `turn_start`；`turn_*` / `session_compact` 是 LEGACY TurnRuntime，只用于契约与 demo。
 
 ## Revoke token
 

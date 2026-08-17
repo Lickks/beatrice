@@ -14,7 +14,7 @@
 | Do | Don't |
 |---|---|
 | 登录页填写服务器地址 + 账号 + 密码 | 把 SSH host/key 当主路径 |
-| `AwbClient` → `/rpc` + `/stream`；产品聊天走 **cc-mgr** | 把 turn 路由到 `maker-remote-ssh` |
+| `AwbClient` → `/rpc`（fs / catalog / session）；产品聊天走 **cc-mgr**（`/cc-mgr` WebSocket）。`/stream` 只服务 LEGACY `turn_*` | 把 turn 路由到 `maker-remote-ssh` |
 | 文件树走 `fs_*` / 上传下载 HTTP | 默认 remote-file-service over SSH |
 | AWB 会话 `remoteHostId === 'awb'` | 用本机空供应商目录挡发送/选模型 |
 
@@ -36,12 +36,13 @@ await client.health();
 const me = await client.whoami();
 await client.workspaceCreate('demo');
 const sess = await client.sessionCreate('demo', 'hi');
+// 下面 turnStart / waitTurn 是 LEGACY TurnRuntime 契约/demo，不是产品聊天。
 const turn = await client.turnStart(sess.id, 'WRITE a.txt <<<\nx\n>>>');
 await client.waitTurn(turn.turn_id);
 const file = await client.fsRead('demo', 'a.txt');
 ```
 
-产品登录走 `POST /auth/login`；桌面内部仍用登录换到的 access token 调 `/rpc`。
+产品登录走 `POST /auth/login`；桌面内部仍用登录换到的 access token 调 `/rpc`。产品聊天不走 `turnStart`。
 
 ## Desktop wiring
 
@@ -51,7 +52,7 @@ const file = await client.fsRead('demo', 'a.txt');
 | C3 | Main `awb/` store + IPC + preload | **done** |
 | C4 | 文件浏览器 → `fs_*`（含上传/文件夹 zip 解压） | **done** |
 | C5 | 会话/聊天 → Server（cc-mgr） | **done** — `remoteHostId=awb` |
-| C6 | Approval UI | **done** — SSE → permission → `approval_resolve` |
+| C6 | Approval UI | **done** — cc-mgr `canUseTool` reverse-RPC → maker-core InteractionRouter |
 | C1/C2/C7 | 产品默认裁剪 | **done** — 见下表 |
 
 ### How to use (desktop)
@@ -60,7 +61,7 @@ const file = await client.fsRead('demo', 'a.txt');
 2. **Beatrice** 登录页填写这三项登录。
 3. 登录后会话 `remoteHostId=awb`，`workingDir` 指向 Server workspace。
 4. 发消息走 Server/cc-mgr；侧栏文件树 `fs_list`；文件夹上传走 zip + `fs_extract_archive`。
-5. 切模型/权限：写本地 sessions + 下次 turn 透传；**不要**走 `maker.setModel` / `setPermissionMode` 当 AWB 主路径。
+5. 切模型：写本地 sessions，下次 cc-mgr spawn / send 带上，不要当主路径调 `maker.setModel`。切权限：有 live Session 走 `maker.setPermissionMode`；未 spawn 只落库。
 6. 登出清本地会话，**不会**自动删会话列表里的 AWB 历史。
 
 ### 启动与重启

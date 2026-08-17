@@ -216,11 +216,11 @@ class TurnRuntime:
         model: str | None = None,
         permission_mode: str | None = None,
     ) -> dict[str, Any]:
-        """Compact the Claude conversation bound to this AWB session.
+        """LEGACY TurnRuntime compact. Product ring compact is desktop claude-input.
 
         Requires a real Claude ``resume_id``. Runs ``claude -p /compact`` with
-        ``--resume`` so the CLI summarizes the same transcript the multi-turn
-        path has been continuing — not a fresh empty session.
+        ``--resume`` so the CLI summarizes the same TurnRuntime transcript —
+        not a fresh empty session, and not the product cc-mgr query.
         """
         sid = session["id"]
         resume = normalize_claude_resume_id(session.get("resume_id"))
@@ -622,7 +622,7 @@ class TurnRuntime:
     def _usage_summary(self, acc: StreamAccumulator) -> dict[str, Any] | None:
         """Collapse the final `result` usage into the done event payload.
 
-        `usage` = per-turn aggregate (each AWB turn is a fresh `claude -p`
+        `usage` = per-turn aggregate (each TurnRuntime turn is a fresh `claude -p`
         subprocess, so result.usage is NOT session-cumulative); `total_cost_usd`
         = subprocess-cumulative cost; `model_usage` = per-model tokens/cost +
         contextWindow. Client mirrors the local claude-code chain semantics.

@@ -5858,8 +5858,8 @@ export function ChatInput({
           // 切模型时 fast 恢复该 (供应商, 模型) 的记忆值(对齐 effort);模型不支持 → false。
           // 已创建会话会在成功切换后同步 New Maker 草稿默认,使下一次新建聊天复用本次选择。
           const restoredFast = resolveFast(newModelId, effectiveSourceId);
-          // AWB: 没有本地 maker 会话;只落 sessions 表,下一 turn_start 透传 model。
-          // 先乐观钉住 chip/trigger(pendingRemoteSwitch),再写库 + 父级 refresh。
+          // AWB 切模型不调 setModel；只落 sessions 表，下次 cc-mgr spawn / send
+          // 的 createOpts 带上。先乐观钉住 chip/trigger(pendingRemoteSwitch)，再写库 + 父级 refresh。
           if (isAwbSession) {
             const providerId = effectiveSourceId || AWB_PROVIDER_ID;
             setPendingRemoteSwitch({

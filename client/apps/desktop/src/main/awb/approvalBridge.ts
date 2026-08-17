@@ -1,9 +1,8 @@
 /**
- * AWB approval bridge: Server SSE `approval` / ExitPlanMode → maker:interaction-request UI
- * → RESOLVE_INTERACTION → Server `approval_resolve` (permission) or local plan_review resolve.
- *
- * Parallel to register.ts pendingInteractionResolvers, but for AWB sessions
- * that have no maker-core Session / InteractionRouter.
+ * LEGACY helper for TurnRuntime SSE approvals.
+ * Product AWB chat uses cc-mgr canUseTool reverse-RPC + maker-core InteractionRouter.
+ * requestAwbPermission / requestAwbPlanReview have no product-path producers;
+ * resolveAwbApproval is only a leftover resolver.
  */
 
 import { BrowserWindow } from 'electron';
@@ -122,9 +121,8 @@ export function requestAwbPermission(opts: {
 }
 
 /**
- * ExitPlanMode → plan_review card (same UI as local Claude canUseTool path).
- * No server approval_resolve: print-mode plan is a client-side review gate;
- * after allow we continue the turn stream (and optionally follow-up).
+ * LEGACY print-mode plan review (TurnRuntime SSE).
+ * Product plan cards come from cc-mgr ExitPlanMode on the live query.
  */
 export function requestAwbPlanReview(opts: {
   desktopSessionId: string;

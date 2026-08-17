@@ -1,6 +1,6 @@
 /**
- * Minimal AWB session/turn/fs bridge for main process.
- * Does not touch maker-remote-ssh. Full chat UI wiring is later.
+ * LEGACY TurnRuntime / smoke bridge (awb:turn-start, awb:smoke-turn-write).
+ * Product chat is maker-host/awb-cc.ts + Server /cc-mgr.
  */
 
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';

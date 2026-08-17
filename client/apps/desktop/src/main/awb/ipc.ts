@@ -279,7 +279,7 @@ export function registerAwbIpc(): void {
     },
   );
 
-  /** Dev/smoke helper: full turn→fs_read without chat UI. */
+  /** LEGACY TurnRuntime smoke: full turn→fs_read without chat UI. Not product chat. */
   ipcMain.handle('awb:smoke-turn-write', async (event) => {
     assertTrustedAppRendererEvent(event);
     try {

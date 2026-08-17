@@ -38,22 +38,22 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 | `skill_read` | `path`, `strip_frontmatter?` | 读个人 HOME 下 skill/command 文件 |
 | `skill_list_files` | `path` | 列个人 skill 目录一层 |
 | `skill_write` | `path`, `content` | 覆盖已存在的个人 skill 文件 |
-| `plugin_list` | — | **独立于 `skill_list`**。`plugins[]`：个人 `$HOME/.claude/plugins` 目录导入 + `installed_plugins.json` 账本。`commands[]`：已启用插件包内 `skills/`、`commands/` 导出，供 `/` 面板「插件」组。副作用：把已启用插件的 `SKILL.md` 链到 `$HOME/.claude/skills/<name>`，让 print 模式 `/name` 与个人 skill 同一条发现链；`skill_list` 仍过滤这些链接 |
+| `plugin_list` | — | **独立于 `skill_list`**。`plugins[]`：个人 `$HOME/.claude/plugins` 目录导入 + `installed_plugins.json` 账本。`commands[]`：已启用插件包内 `skills/`、`commands/` 导出，供 `/` 面板「插件」组。副作用：把已启用插件的 `SKILL.md` 链到 `$HOME/.claude/skills/<name>`，让 CLI / SDK 都能发现 `/name`；`skill_list` 仍过滤这些链接 |
 | `plugin_install_package` | `archive_base64`, `name?`, `overwrite?` | zip 整包装到个人 `$HOME/.claude/plugins/<name>/`（需 plugin.json） |
 | `plugin_uninstall` | `name` | 删除个人 Claude 插件目录 |
 | `session_list` | — | `{ sessions: [...] }` |
 | `session_create` | `workspace`, `title?`, `engine?` | session |
 | `session_get` | `session_id` | session |
 | `session_set_resume` | `session_id`, resume 相关 | 绑定/更新 resume |
-| `session_compact` | `session_id` … | 压缩/辅助（TurnRuntime 路径） |
-| `turn_start` | `session_id`, `message` | `{ turn_id, session_id, status }` |
+| `session_compact` | `session_id` … | **LEGACY** TurnRuntime 压缩；不是产品圆环 |
+| `turn_start` | `session_id`, `message` | **LEGACY** `{ turn_id, session_id, status }` |
 | `turn_get` | `turn_id` | turn |
 | `turn_interrupt` | `turn_id` | `{ interrupt_signaled }` |
 | `approval_resolve` | `approval_id`, `decision` (`approve`\|`deny`) | approval |
 | `model_list` | — | Server catalog：`models[]` / `default_model` / permission / effort |
 | `agent_capabilities` | `agent?`（默认 `claude-code`） | 桌面选择器用 Claude-shaped capabilities |
 
-产品桌面聊天主路径是 **cc-mgr WebSocket**（`/cc-mgr`），不是反复手调 `turn_start`；`turn_*` 仍用于契约、demo 与部分辅助。
+产品桌面聊天主路径是 **cc-mgr WebSocket**（`/cc-mgr`），不是反复手调 `turn_start`；`turn_*` / `session_compact` 是 LEGACY TurnRuntime，只用于契约、demo 与辅助。
 
 ## Admin methods
 

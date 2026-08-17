@@ -168,5 +168,6 @@ feat(awb): daemon no-strip-env + claude_bin capability
 ## AWB 会话注意
 
 - AWB 会话 `remoteHostId === 'awb'`，模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
-- 切模型/权限：只落本地 sessions 表 + 下一次 `turn_start` 透传，不要走 `maker.setModel` / `setPermissionMode`
+- 切模型：只落本地 sessions 表，下次 cc-mgr spawn / send 的 createOpts 带上，不要当 AWB 主路径去调 `maker.setModel`
+- 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效
 - 「清除连接」只清本地 profile，**不会**自动删会话列表里的 AWB 历史会话；需要删会话时手动删或另做产品能力
