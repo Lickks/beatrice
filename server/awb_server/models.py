@@ -172,8 +172,19 @@ def _resolve_absolute(env_name: str, default: str) -> str | None:
         return None
     if os.path.isabs(raw):
         return raw
+    # shutil.which() walks PATH every call; agent_capabilities runs it per
+    # session-open RPC and it was measurably slow/unstable inside uvicorn.
+    # Cache the resolved path — the binary location is static for a container.
+    key = (env_name, raw)
+    hit = _resolve_absolute_cache.get(key)
+    if hit is not None:
+        return hit or None
     resolved = shutil.which(raw)
+    _resolve_absolute_cache[key] = resolved or ""
     return resolved or None
+
+
+_resolve_absolute_cache: dict[tuple[str, str], str] = {}
 
 
 def _upload_max_bytes() -> int:
