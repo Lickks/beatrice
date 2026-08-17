@@ -959,7 +959,7 @@ export function ChatInput({
   topSlot,
   collaboration,
 }: ChatInputProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { preference: composerSendShortcutPreference } = useComposerSendShortcutPreference();
   const resolvedPlaceholder = placeholder ?? t('newChat.chatInput.defaultPlaceholder');
@@ -3190,7 +3190,7 @@ export function ChatInput({
         mergedCommands,
         planModeCommandAvailable && slashCommandsReady ? t('planMode.menuItem') : null,
       ),
-    [mergedCommands, planModeCommandAvailable, slashCommandsReady, t],
+    [mergedCommands, planModeCommandAvailable, slashCommandsReady, t, i18n.language],
   );
   const slashCommandLoadSeqRef = useRef(0);
   const piRuntimeRetryRef = useRef(0);
@@ -3258,8 +3258,8 @@ export function ChatInput({
   // Slash 指令与 $意识一致:doc 保持可逐字编辑的普通文本,完整命中当前 roster
   // 时才由 decoration 显示确认胶囊。异步 roster 刷新不进入 keystroke 热路径。
   useEffect(() => {
-    setSlashCommandRoster(editor, composerSlashCommands);
-  }, [editor, composerSlashCommands]);
+    setSlashCommandRoster(editor, composerSlashCommands, { force: true });
+  }, [editor, composerSlashCommands, i18n.language]);
   // 意识指令源($ 触发):复用窗口级已装意识快照,避免输入触发符时同步扫盘。
   // 目录级禁用同判:被禁用的意识不进 $ 菜单(与胶囊 / 发送期展开同源)。
   const isGhostSigil = trigger.kind === 'slash' && trigger.sigil === '$';

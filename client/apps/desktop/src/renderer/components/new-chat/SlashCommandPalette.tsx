@@ -21,6 +21,7 @@ import {
   filterSlashCommands,
   groupSlashCommands,
   isSlashCommandUnavailable,
+  localizeSlashCommandDescription,
   slashCommandSkillScopeLabel,
   type UnifiedCommand,
 } from '@/lib/slashCommands';
@@ -230,7 +231,7 @@ export function SlashCommandPalette({
               'text-[var(--cmd-palette-empty)]',
             )}
           >
-            No matching commands
+            {t('commandPalette.empty')}
           </div>
         ) : (
           groups.map((group) => {
@@ -329,7 +330,7 @@ export function SlashCommandPalette({
           <div className="mt-[8px] text-13 leading-[1.5] text-[var(--cmd-palette-tooltip-body)]">
             {isSlashCommandUnavailable(focusedCmd)
               ? t('commandPalette.projectSkillNotLoaded')
-              : focusedCmd.description}
+              : localizeSlashCommandDescription(focusedCmd, t)}
           </div>
         </div>,
         document.body,

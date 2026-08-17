@@ -6505,6 +6505,12 @@
           "freeSpace": "剩餘可用"
         }
       },
+      "help": {
+        "title": "可用命令",
+        "builtin": "內建命令",
+        "project": "專案命令",
+        "empty": "暫無可用命令。"
+      },
       "compact": {
         "savedTokens": "節省 {{tokens}} tokens",
         "manual": "手動壓縮",
@@ -8328,7 +8334,21 @@
     "groupAgent": "Agent",
     "metaPersonal": "個人",
     "metaProject": "工作區",
-    "metaPlugin": "外掛"
+    "metaPlugin": "外掛",
+    "empty": "沒有符合的命令",
+    "commands": {
+      "help": "顯示說明卡，列出目前所有可用命令和用法。",
+      "clear": "原地清空目前任務的對話，不新建、也不切走。任務仍留在側邊欄。",
+      "cmd": "在目前任務的工作目錄執行一條命令，並把輸出顯示在這裡。本機和裝置互聯在對應機器上執行；AWB 在 Server 工作區執行一次（隔離方式與「開啟終端」相同）。範例：/cmd ls -la",
+      "issue": "向 {{appName}} 團隊提交回饋。Agent 先幫你釐清細節，經你確認後再提交 GitHub Issue。用法：/issue [初始描述]",
+      "review": "另開一個無記憶、唯讀的評審任務，審閱目前任務。支援程式碼變更、檔案、文件和圖片。用法：/review [焦點或路徑]",
+      "goal": "設定自主目標。Agent 會跨多輪持續工作，直到達成、受阻或預算用盡。用法：/goal <條件>。用 /goal clear 清除。",
+      "learn": "從你描述的內容提煉出可重用技能，儲存前會以 diff 供你審閱。單獨 /learn 提煉目前對話；/learn hub:<slug> 從 SkillHub 學習。用法：/learn [hub:<slug>] [要學什麼]",
+      "workflows": "顯示本任務中正在執行的 workflow 進度（狀態、tokens），並開啟最近一張進度卡。",
+      "jump-session": "輸入 sessionId 後直接跳到該任務。",
+      "compact": "清空對話歷史，但在上下文中保留一份摘要。可選：/compact [說明]。",
+      "context": "用彩色網格展示目前上下文視窗用量，查看 tokens 花在哪裡（系統提示詞、工具、訊息、剩餘可用）。"
+    }
   },
   "skillhub": {
     "home": {

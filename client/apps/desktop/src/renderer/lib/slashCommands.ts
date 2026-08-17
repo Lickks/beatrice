@@ -44,6 +44,43 @@ export function slashCommandInvocationName(command: UnifiedCommand): string {
     : command.name;
 }
 
+type SlashCommandTranslate = (
+  key: string,
+  options?: { defaultValue?: string },
+) => string;
+
+function isLocalizableSlashCommand(command: {
+  kind?: string;
+  source?: string;
+}): boolean {
+  return (
+    command.kind === 'desktop'
+    || command.kind === 'agent-builtin'
+    || command.source === 'desktop'
+    || command.source === 'agent-builtin'
+  );
+}
+
+/**
+ * 自带命令说明走 locale；技能 / 插件 / 未知名回退 IPC 原文。
+ * `/plan` 没有 commands.plan key，继续用调用方塞进 description 的 planMode.menuItem。
+ */
+export function localizeSlashCommandDescription(
+  command: {
+    name?: string;
+    description?: string | null;
+    kind?: string;
+    source?: string;
+  },
+  t: SlashCommandTranslate,
+): string {
+  const fallback = typeof command.description === 'string' ? command.description : '';
+  if (!isLocalizableSlashCommand(command)) return fallback;
+  const name = typeof command.name === 'string' ? command.name.trim() : '';
+  if (!name) return fallback;
+  return t(`commandPalette.commands.${name}`, { defaultValue: fallback });
+}
+
 /**
  * Palette selection already inserts runtimeCommandName. Apply the same mapping
  * to a matching command that the user typed or pasted directly before send.

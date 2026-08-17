@@ -14,12 +14,15 @@ import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
-import type { UnifiedCommand } from '@/lib/slashCommands';
+import { i18n } from '@/i18n';
+import { localizeSlashCommandDescription, type UnifiedCommand } from '@/lib/slashCommands';
 
 const PLUGIN_KEY = new PluginKey<SlashCommandPluginState>('slashCommandDecoration');
 const META_KEY = 'slashCommandDecoration';
 
-export type SlashCommandRoster = ReadonlyArray<Pick<UnifiedCommand, 'name' | 'description'>>;
+export type SlashCommandRoster = ReadonlyArray<
+  Pick<UnifiedCommand, 'name' | 'description'> & Partial<Pick<UnifiedCommand, 'kind'>>
+>;
 
 interface SlashCommandPluginState {
   commands: SlashCommandRoster;
@@ -86,10 +89,11 @@ export function findSlashCommandMatches(
 function slashPillAttrs(
   command: Pick<UnifiedCommand, 'name' | 'description'>,
 ): Record<string, string> {
+  const description = localizeSlashCommandDescription(command, i18n.t.bind(i18n));
   return {
     class: 'slash-cmd-pill',
     'data-slash-command': command.name,
-    ...(command.description ? { title: command.description } : {}),
+    ...(description ? { title: description } : {}),
   };
 }
 
@@ -131,10 +135,14 @@ function migrateLegacySlashChips(state: EditorState): Transaction | null {
   return tr.setMeta('addToHistory', false);
 }
 
-export function setSlashCommandRoster(editor: Editor | null, commands: SlashCommandRoster): void {
+export function setSlashCommandRoster(
+  editor: Editor | null,
+  commands: SlashCommandRoster,
+  opts?: { force?: boolean },
+): void {
   if (!editor || editor.isDestroyed) return;
   const current = PLUGIN_KEY.getState(editor.state);
-  if (current && current.commands === commands) return;
+  if (!opts?.force && current && current.commands === commands) return;
   editor.view.dispatch(editor.state.tr.setMeta(META_KEY, commands));
 }
 

@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/spinner';
 import { LearnStatusCard } from '@/features/learn/LearnStatusCard';
+import { localizeSlashCommandDescription } from '@/lib/slashCommands';
 import {
   readReviewFailureCode,
   reviewFailureCodeFromLegacyError,
@@ -82,6 +83,7 @@ const codeClass = cn(
 );
 
 function HelpCard({ data }: { data?: Record<string, unknown> }) {
+  const { t } = useTranslation();
   const commands = (data?.commands as Array<{ name: string; description?: string; source: string }>) ?? [];
   const desktopCmds = commands.filter((c) => c.source === 'desktop');
   const agentBuiltinCmds = commands.filter((c) => c.source === 'agent-builtin');
@@ -92,7 +94,7 @@ function HelpCard({ data }: { data?: Record<string, unknown> }) {
       {items.map((c) => (
         <div key={c.name} className={rowClass}>
           <span className={codeClass}>/{c.name}</span>
-          <span className={descClass}>{c.description ?? ''}</span>
+          <span className={descClass}>{localizeSlashCommandDescription(c, t)}</span>
         </div>
       ))}
     </div>
@@ -100,22 +102,22 @@ function HelpCard({ data }: { data?: Record<string, unknown> }) {
 
   return (
     <div className={cardClass}>
-      <div className={titleClass}>Available Commands</div>
+      <div className={titleClass}>{t('chat.systemCard.help.title')}</div>
       {desktopCmds.length > 0 && renderCommandRows(desktopCmds)}
       {agentBuiltinCmds.length > 0 && (
         <>
-          <div className={cn(titleClass, desktopCmds.length > 0 && 'mt-3')}>Built-in Commands</div>
+          <div className={cn(titleClass, desktopCmds.length > 0 && 'mt-3')}>{t('chat.systemCard.help.builtin')}</div>
           {renderCommandRows(agentBuiltinCmds)}
         </>
       )}
       {projectCmds.length > 0 && (
         <>
-          <div className={cn(titleClass, (desktopCmds.length > 0 || agentBuiltinCmds.length > 0) && 'mt-3')}>Project Commands</div>
+          <div className={cn(titleClass, (desktopCmds.length > 0 || agentBuiltinCmds.length > 0) && 'mt-3')}>{t('chat.systemCard.help.project')}</div>
           {renderCommandRows(projectCmds)}
         </>
       )}
       {commands.length === 0 && (
-        <div className={labelClass}>No commands available.</div>
+        <div className={labelClass}>{t('chat.systemCard.help.empty')}</div>
       )}
     </div>
   );
