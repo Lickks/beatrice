@@ -240,4 +240,38 @@ describe('Session close lifecycle', () => {
     expect(session.getStatus()).toBe('closed');
     expect(close).toHaveBeenCalledTimes(2);
   });
+
+  it('falls back to the ring snapshot when getContextUsage times out', async () => {
+    const handle = {
+      id: 'thread-context',
+      agentKind: 'claude-code',
+      model: 'deepseek-v4-flash',
+      close: vi.fn(async () => undefined),
+      setInteractionResolver() {},
+      isTurnRunning: vi.fn(() => false),
+      getUsageSnapshot: () => ({
+        tokenUsage: 1200,
+        contextTokens: 54000,
+        contextWindow: 200000,
+        costUsd: 0,
+      }),
+      getContextUsage: vi.fn(async () => {
+        throw new Error('RPC query/getContextUsage timed out after 15000ms');
+      }),
+    } as unknown as AgentSessionHandle;
+    const session = new Session({
+      id: 'session-context-timeout',
+      agentKind: 'claude-code',
+      workDir: '/repo',
+      handle,
+      capabilities: {} as never,
+      logger: createLogger() as never,
+    });
+
+    await expect(session.getContextUsage()).resolves.toMatchObject({
+      totalTokens: 54000,
+      maxTokens: 200000,
+      model: 'deepseek-v4-flash',
+    });
+  });
 });

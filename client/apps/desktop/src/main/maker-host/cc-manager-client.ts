@@ -75,6 +75,7 @@ const DAEMON_READY_TIMEOUT_MS = 10_000;
  * 卡死 UI 显示 "connecting" 不可恢复。15s 兜底让 user-visible error 快速冒出来。
  */
 const RPC_REQUEST_TIMEOUT_MS = 15_000;
+const CONTEXT_USAGE_TIMEOUT_MS = 60_000;
 /**
  * SESSION_KILL 专用 timeout — daemon 侧 kill 会同步等 consume loop 退出
  * (10s 看门狗 + close() 升级后再等 5s grace, 见 maker-cc-manager
@@ -482,12 +483,14 @@ export async function openCcManagerSession(opts: {
             });
           },
           rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
+          contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
         })
       : await createRemoteQuery({
           client,
           sessionId: opts.sessionId,
           startParams: startParamsWithBinary,
           rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
+          contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
         });
 
     if (existing) {

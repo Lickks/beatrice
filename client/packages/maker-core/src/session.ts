@@ -128,6 +128,11 @@ function parseTurnStallMs(raw: string | undefined): number {
   return Math.floor(n);
 }
 
+function isContextUsageTimeout(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /timed out after \d+ms/i.test(msg) && /getContextUsage/i.test(msg);
+}
+
 export interface SessionOptions {
   id: string;
   /** 与 Agent MCP context 同源的本次内存实例代号；省略时由 Session 自铸。 */
@@ -768,7 +773,44 @@ export class Session {
     if (!this.handle.getContextUsage) {
       throw new NotSupportedError('contextUsage', { supported: false, reason: 'not-implemented' });
     }
-    return this.handle.getContextUsage();
+    const busyDeadline = Date.now() + 8_000;
+    while (this.isTurnRunning() && Date.now() < busyDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (!this.isTurnRunning()) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    try {
+      return await this.handle.getContextUsage();
+    } catch (err) {
+      if (!isContextUsageTimeout(err)) throw err;
+      const snap = this.getUsageSnapshot();
+      const used = Math.max(0, snap.contextTokens || snap.tokenUsage || 0);
+      const max = Math.max(used, snap.contextWindow || 0);
+      const free = Math.max(0, max - used);
+      this.logger.warn('getContextUsage timed out; using ring snapshot', {
+        sessionId: this.id,
+        used,
+        max,
+      });
+      return {
+        categories: [
+          { name: 'Messages', tokens: used, color: '' },
+          { name: 'Free space', tokens: free, color: '' },
+        ],
+        totalTokens: used,
+        maxTokens: max,
+        rawMaxTokens: max,
+        percentage: max > 0 ? Math.round((used / max) * 1000) / 10 : 0,
+        gridRows: [],
+        model: this.model || '',
+        memoryFiles: [],
+        mcpTools: [],
+        agents: [],
+        isAutoCompactEnabled: false,
+        apiUsage: null,
+      };
+    }
   }
 
   /**

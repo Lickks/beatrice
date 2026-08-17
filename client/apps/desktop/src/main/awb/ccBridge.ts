@@ -34,6 +34,8 @@ const log = createLogger('awb/cc-bridge');
 
 /** RPC request timeout — same as maker-host/cc-manager-client. */
 const RPC_REQUEST_TIMEOUT_MS = 15_000;
+/** Context breakdown is slower than send/interrupt; keep those at 15s. */
+const CONTEXT_USAGE_TIMEOUT_MS = 60_000;
 /** KILL timeout is wider (daemon drains the consume loop). */
 const KILL_RPC_TIMEOUT_MS = 30_000;
 /** WebSocket open + hello overall budget. */
@@ -287,12 +289,14 @@ export async function openAwbCcManagerSession(opts: {
           });
         },
         rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
+        contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
       })
     : await createRemoteQuery({
         client,
         sessionId: opts.sessionId,
         startParams: startParamsWithBinary,
         rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
+        contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
       });
 
   if (existing) {

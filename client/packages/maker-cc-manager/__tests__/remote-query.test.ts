@@ -194,6 +194,20 @@ describe('RemoteQuery', () => {
     await remote.close();
   });
 
+  it('getContextUsage uses a longer timeout than send/interrupt', async () => {
+    const remote = await createRemoteQuery({
+      client: ctx!.client,
+      sessionId: 's-context-timeout',
+      startParams: { cwd: '/w', model: 'm-context', env: {} },
+      rpcTimeoutMs: 15_000,
+      contextUsageTimeoutMs: 60_000,
+    });
+    await collect(remote, 1);
+    const usage = await remote.getContextUsage() as { totalTokens: number };
+    expect(usage.totalTokens).toBe(42);
+    await remote.close();
+  });
+
   it('close() ends iterator (consumer for-await sees done)', async () => {
     const remote = await createRemoteQuery({
       client: ctx!.client,

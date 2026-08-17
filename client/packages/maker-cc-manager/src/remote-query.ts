@@ -57,6 +57,12 @@ export interface CreateRemoteQueryOptions extends RemoteQueryOptions {
    * 顶层 RPC_REQUEST_TIMEOUT_MS 对齐。
    */
   rpcTimeoutMs?: number;
+  /**
+   * Timeout for query/getContextUsage only. That control request asks Claude
+   * to rebuild a full token breakdown and often exceeds the 15s send timeout.
+   * Default: 60_000. Send/interrupt stay on rpcTimeoutMs.
+   */
+  contextUsageTimeoutMs?: number;
   /** Called when the manager reports that ring-buffer replay lost events
    *  (mid-turn reattach 超出内存 buffer 容量)。jsonl recovery 会兜底, 仅用于日志。 */
   onReplayLossy?: (result: SessionAttachResult) => void;
@@ -109,6 +115,9 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   // 一致 (greptile P2 finding remote-query.ts:172)。daemon hang 时 send/control
   // 路径不会无限等。
   const rpcOpts = opts.rpcTimeoutMs !== undefined ? { timeoutMs: opts.rpcTimeoutMs } : {};
+  const contextUsageOpts = {
+    timeoutMs: opts.contextUsageTimeoutMs ?? 60_000,
+  };
 
   // Subscribe to notifications for this session BEFORE start/attach to avoid
   // racing the first event (init message arrives immediately after start).
@@ -222,7 +231,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
     return opts.client.request(METHODS.QUERY_GET_CONTEXT_USAGE, {
       sessionId: opts.sessionId,
-    }, rpcOpts);
+    }, contextUsageOpts);
   }
 
   async function interrupt(): Promise<void> {
