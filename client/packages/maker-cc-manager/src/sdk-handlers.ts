@@ -16,6 +16,7 @@ import {
   METHODS,
   NOTIFICATIONS,
   type ClientReplacedNotification,
+  type QueryContextUsageNotification,
   type QueryApplyFlagSettingsParams,
   type QueryCloseParams,
   type QueryEventNotification,
@@ -85,14 +86,16 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
    * registry.attach so the consume loop can call it on each SDK event.
    */
   function makeNotify(ctx: { socket: { write(s: string): boolean; destroyed: boolean } }): AttachedNotify {
-    return (kind: 'event' | 'closed' | 'replaced', payload: unknown): void => {
+    return (kind: 'event' | 'contextUsage' | 'closed' | 'replaced', payload: unknown): void => {
       if (ctx.socket.destroyed) return;
       const method =
         kind === 'event'
           ? NOTIFICATIONS.QUERY_EVENT
-          : kind === 'closed'
-            ? NOTIFICATIONS.SESSION_CLOSED
-            : NOTIFICATIONS.CLIENT_REPLACED;
+          : kind === 'contextUsage'
+            ? NOTIFICATIONS.QUERY_CONTEXT_USAGE
+            : kind === 'closed'
+              ? NOTIFICATIONS.SESSION_CLOSED
+              : NOTIFICATIONS.CLIENT_REPLACED;
       try {
         ctx.socket.write(
           encodeMessage({
@@ -100,6 +103,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
             method,
             params: payload as
               | QueryEventNotification
+              | QueryContextUsageNotification
               | SessionClosedNotification
               | ClientReplacedNotification,
           }),
@@ -292,6 +296,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         currentSeq: r.currentSeq,
         alive: r.alive,
         replayLossy: r.replayLossy,
+        ...(r.contextUsage ? { contextUsage: r.contextUsage } : {}),
       };
       return result;
     } catch (err) {

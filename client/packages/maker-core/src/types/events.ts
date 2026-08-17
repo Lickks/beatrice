@@ -11,6 +11,7 @@
 
 import type { WorkflowProgressEntry } from '@cindy/maker-shared/agent-task';
 import type { SubagentObservation } from '@cindy/maker-shared/subagent-observation';
+import type { ContextUsageData } from './context-usage.js';
 import type { PiRuntimeCapabilityManifest } from './pi-runtime-capabilities.js';
 
 export type AgentEventType =
@@ -22,6 +23,7 @@ export type AgentEventType =
   | 'agent_task_update'     // 子 agent / task 状态更新（Claude Code task_* + Codex collab agent）
   | 'image'                 // 模型查看 / 生成的图片 (codex 独有, claude SDK 不会发)
   | 'account_usage'         // vendor-specific 账号级用量 (codex rateLimits 等); data shape 由 emit 端自定, renderer 按 source/字段嗅探
+  | 'context_usage'         // Claude 结构化上下文快照；独立于 turn lifecycle
   | 'turn_diff'             // provider 对本轮工作区变更的累计 unified diff
   | 'interaction_request'   // 需要用户决策(permission / ask_user_question / plan_review)
   | 'interaction_dismissed' // pending interaction 被自动 resolve(如 setPermissionMode 切换)
@@ -31,6 +33,14 @@ export type AgentEventType =
   | 'session_id'            // SDK session id 回填
   | 'done'                  // 一轮 turn 完成
   | 'error';                // 错误（是否结束 turn 由 error data 的 isTerminal 显式表达）
+
+export interface ContextUsageEventData {
+  /** Monotonic within one agent runtime; consumers use it to reject late async snapshots. */
+  revision: number;
+  /** Observation time used to order snapshots across daemon/runtime restarts. */
+  updatedAt: string;
+  usage: ContextUsageData;
+}
 
 export interface TurnDiffEventData {
   /** Provider-owned turn identity. Same id updates replace, rather than append to, the prior diff. */

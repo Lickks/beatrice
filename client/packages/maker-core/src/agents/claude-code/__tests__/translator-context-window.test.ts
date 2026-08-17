@@ -1097,6 +1097,121 @@ describe('Claude Code translator context window', () => {
     expect(tracker.snapshot().contextTokens).toBe(300);
   });
 
+  it('translates remote context usage frames without changing turn lifecycle', async () => {
+    const tracker = new UsageTracker();
+    const queue = createAsyncQueue<AgentEvent>();
+    const onTurnEnd = vi.fn();
+    const usage = {
+      categories: [],
+      totalTokens: 120,
+      maxTokens: 1_000,
+      rawMaxTokens: 1_000,
+      percentage: 12,
+      gridRows: [],
+      model: 'claude-sonnet-4-5',
+      memoryFiles: [],
+      mcpTools: [],
+      agents: [],
+      isAutoCompactEnabled: true,
+      apiUsage: null,
+    };
+
+    translateSdkMessage(
+      { type: 'x-cindy-context-usage', data: usage },
+      queue,
+      {
+        rt: newRuntimeState(),
+        turn: createTurnState(),
+        log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+        getModel: () => 'claude-sonnet-4-5',
+        getEffort: () => 'high',
+        getPermissionMode: () => 'auto',
+        onSessionId: vi.fn(),
+        getSdkSessionId: () => undefined,
+        getLogTitle: () => undefined,
+        tracker,
+        onTurnEnd,
+      },
+    );
+
+    queue.end();
+    const events: AgentEvent[] = [];
+    for await (const event of queue) events.push(event);
+
+    expect(events).toEqual([{
+      type: 'context_usage',
+      data: {
+        revision: 1,
+        updatedAt: expect.any(String),
+        usage,
+      },
+      source: 'claude-code',
+    }]);
+    expect(onTurnEnd).not.toHaveBeenCalled();
+  });
+
+  it('includes live cache stats and preserves the completed turn bucket in Done', async () => {
+    const tracker = new UsageTracker();
+    const queue = createAsyncQueue<AgentEvent>();
+    const ctx = {
+      rt: newRuntimeState(),
+      turn: createTurnState(),
+      log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+      getModel: () => 'claude-sonnet-4-5',
+      getEffort: () => 'high' as const,
+      getPermissionMode: () => 'auto' as const,
+      onSessionId: vi.fn(),
+      getSdkSessionId: () => undefined,
+      getLogTitle: () => undefined,
+      tracker,
+    };
+
+    translateSdkMessage({
+      type: 'stream_event',
+      event: {
+        type: 'message_start',
+        message: {
+          model: 'claude-sonnet-4-5',
+          usage: { input_tokens: 10, cache_read_input_tokens: 90 },
+        },
+      },
+    }, queue, ctx);
+    translateSdkMessage({
+      type: 'stream_event',
+      event: { type: 'message_delta', usage: { output_tokens: 5 } },
+    }, queue, ctx);
+    translateSdkMessage({
+      type: 'result',
+      stop_reason: 'end_turn',
+      result: 'done',
+      total_cost_usd: 0,
+      usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 90 },
+      modelUsage: {
+        'claude-sonnet-4-5': {
+          inputTokens: 10,
+          outputTokens: 5,
+          costUSD: 0,
+          contextWindow: 200_000,
+        },
+      },
+    }, queue, ctx);
+
+    queue.end();
+    const events: AgentEvent[] = [];
+    for await (const event of queue) events.push(event);
+    const statuses = events.filter((event) => event.type === 'status');
+    const startStats = (statuses[0].data as { cacheStats: ReturnType<UsageTracker['getCacheStats']> }).cacheStats;
+    const deltaStats = (statuses[1].data as { cacheStats: ReturnType<UsageTracker['getCacheStats']> }).cacheStats;
+    const doneStats = (statuses.at(-1)?.data as { cacheStats: ReturnType<UsageTracker['getCacheStats']> }).cacheStats;
+
+    expect(startStats.turn).toMatchObject({ read: 90, uncachedInput: 10, apiCalls: 1 });
+    expect(deltaStats.turn.apiCalls).toBe(2);
+    expect(doneStats.turn).toMatchObject({ read: 90, uncachedInput: 10, apiCalls: 2 });
+    expect(doneStats.session).toEqual(doneStats.turn);
+    expect(tracker.getCacheStats().turn.apiCalls).toBe(0);
+    expect(tracker.getCacheStats().session.apiCalls).toBe(2);
+  });
+
   it('preserves compacted context tokens when final result usage arrives after compact_boundary', () => {
     const tracker = new UsageTracker();
     const queue = createAsyncQueue<AgentEvent>();

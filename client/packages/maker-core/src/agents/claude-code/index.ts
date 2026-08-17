@@ -4214,6 +4214,39 @@ export class ClaudeCodeAgent extends BaseAgent {
                 }
                 completeTranslatedTurnEnd();
               },
+              onTurnCompleteContextUsage: opts.remoteHostId
+                ? undefined
+                : () => {
+                    if (queuedBridgeTurns > 0) return;
+                    const getContextUsage = (currentQ as {
+                      getContextUsage?: () => Promise<unknown>;
+                    }).getContextUsage;
+                    if (typeof getContextUsage !== 'function') return;
+                    void Promise.resolve()
+                      .then(() => getContextUsage.call(currentQ))
+                      .then(
+                        (usage) => {
+                          if (!usage || typeof usage !== 'object' || closed) return;
+                          eventQueue.push({
+                            type: 'context_usage',
+                            data: {
+                              revision: ++runtimeState.contextUsageRevision,
+                              updatedAt: new Date().toISOString(),
+                              usage: {
+                                ...(usage as import('../../types/context-usage.js').ContextUsageData),
+                                cacheStats: usageTracker.getCacheStats(),
+                              },
+                            },
+                            source: 'claude-code',
+                          });
+                        },
+                        (error) => {
+                          log.debug('Claude context usage snapshot unavailable after turn', {
+                            error: String(error),
+                          });
+                        },
+                      );
+                  },
               onToolUseStart: (id: string, toolName?: unknown, input?: unknown) => {
                 pendingToolIds.add(id);
                 toolLoopGuard?.onToolUse(id, toolName, input);
@@ -5123,6 +5156,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           data: {
             status: turnStartPick.text,
             ...usageTracker.snapshot(),
+            cacheStats: usageTracker.getCacheStats(),
             isRunning: true,
           },
           source: 'claude-code',

@@ -62,6 +62,8 @@ export type {
   OAuthRefreshParams,
   OAuthRefreshResult,
   QueryEventNotification,
+  ContextUsageSnapshot,
+  QueryContextUsageNotification,
   SessionClosedNotification,
   ClientReplacedNotification,
   McpServerStdioConfig,

@@ -64,23 +64,23 @@ afterEach(() => {
 });
 
 describe('ContextCapacityHover', () => {
-  it('悬停后按需读取并展示紧凑分类面板', async () => {
-    const loadUsage = vi.fn(async () => usage);
+  it('悬停同步展示 store 快照且不发请求', () => {
+    const requestUsage = vi.fn();
     render(
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
         vendorKey="cc"
-        loadUsage={loadUsage}
+        contextUsage={usage}
+        cacheStats={usage.cacheStats ?? null}
       />,
     );
 
     fireEvent.mouseEnter(screen.getByRole('status'));
-    act(() => vi.advanceTimersByTime(250));
-    await act(async () => Promise.resolve());
+    act(() => vi.advanceTimersByTime(0));
 
     const card = screen.getByTestId('context-capacity-hover');
-    expect(loadUsage).toHaveBeenCalledTimes(1);
+    expect(requestUsage).not.toHaveBeenCalled();
     expect(within(card).getByText('上下文容量')).toBeTruthy();
     expect(within(card).getByText('100K / 1M (10%)')).toBeTruthy();
     expect(within(card).getByText('消息')).toBeTruthy();
@@ -96,6 +96,8 @@ describe('ContextCapacityHover', () => {
         contextTokens={25_800}
         contextWindow={1_000_000}
         vendorKey="cc"
+        contextUsage={null}
+        cacheStats={null}
         onCompact={onCompact}
       />,
     );
@@ -110,6 +112,8 @@ describe('ContextCapacityHover', () => {
         contextTokens={25_800}
         contextWindow={1_000_000}
         vendorKey="codex"
+        contextUsage={null}
+        cacheStats={null}
       />,
     );
 

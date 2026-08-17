@@ -75,6 +75,7 @@ vi.mock('@/lib/makerTransport', () => ({
   isRemoteSession: (sessionId: string) => sessionId.startsWith('remote-'),
 }));
 
+import type { ContextUsageData } from '@cindy/maker-core';
 import { EMPTY_SESSION_STATE, handleStreamEvent, makerChatStore } from '@/lib/makerChatStore';
 import type { SessionChatState } from '@/lib/makerChatStore';
 
@@ -373,6 +374,109 @@ describe('agent_task_update workflowProgress', () => {
     expect(entries?.[0]).toMatchObject({ type: 'workflow_agent', index: 0, label: 'ok' });
     expect(entries?.[0]?.lastToolSummary).toHaveLength(160);
     expect(entries?.[0]?.lastToolSummary?.endsWith('…')).toBe(true);
+  });
+});
+
+describe('makerChatStore context usage snapshots', () => {
+  const cacheStats = {
+    turn: { read: 90, create: 10, uncachedInput: 0, apiCalls: 1, hitRate: 0.9 },
+    session: { read: 996, create: 4, uncachedInput: 0, apiCalls: 8, hitRate: 0.996 },
+  };
+  const usage: ContextUsageData = {
+    categories: [{ name: 'Messages', tokens: 100_000, color: '#4da3ff' }],
+    totalTokens: 100_000,
+    maxTokens: 1_000_000,
+    rawMaxTokens: 1_000_000,
+    percentage: 10,
+    gridRows: [],
+    model: 'claude-opus-5[1m]',
+    memoryFiles: [],
+    mcpTools: [],
+    agents: [],
+    isAutoCompactEnabled: true,
+    apiUsage: null,
+    cacheStats,
+  };
+  const statusUpdate = (
+    sessionId: string,
+    extra: Partial<CCAgentStatusUpdate> = {},
+  ): CCAgentStatusUpdate => ({
+    sessionId,
+    status: 'Generating...',
+    tokenUsage: 12,
+    costUsd: 0.1,
+    contextTokens: 90_000,
+    contextWindow: 1_000_000,
+    isRunning: true,
+    ...extra,
+  });
+
+  it('接收新 revision 快照并拒绝旧快照覆盖', () => {
+    const sid = `context-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      makerChatStore.__applyContextUsageForTest(sid, {
+        revision: 2,
+        updatedAt: '2026-08-17T00:00:02.000Z',
+        usage,
+      });
+      makerChatStore.__applyContextUsageForTest(sid, {
+        revision: 1,
+        updatedAt: '2026-08-17T00:00:01.000Z',
+        usage: { ...usage, totalTokens: 1 },
+      });
+
+      const status = makerChatStore.getSnapshot(sid).agentStatus;
+      expect(status.contextTokens).toBe(100_000);
+      expect(status.contextWindow).toBe(1_000_000);
+      expect(status.contextUsage).toBe(usage);
+      expect(status.cacheStats).toEqual(cacheStats);
+    } finally {
+      makerChatStore.purgeSession(sid);
+    }
+  });
+
+  it('daemon 重启后接受更新时刻更晚的低 revision 快照', () => {
+    const sid = `context-restart-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      makerChatStore.__applyContextUsageForTest(sid, {
+        revision: 9,
+        updatedAt: '2026-08-17T00:00:01.000Z',
+        usage,
+      });
+      const restartedUsage = { ...usage, totalTokens: 120_000 };
+      makerChatStore.__applyContextUsageForTest(sid, {
+        revision: 1,
+        updatedAt: '2026-08-17T00:00:02.000Z',
+        usage: restartedUsage,
+      });
+
+      const state = makerChatStore.getSnapshot(sid);
+      expect(state.contextUsageRevision).toBe(1);
+      expect(state.contextUsageUpdatedAt).toBe('2026-08-17T00:00:02.000Z');
+      expect(state.agentStatus.contextUsage).toBe(restartedUsage);
+    } finally {
+      makerChatStore.purgeSession(sid);
+    }
+  });
+
+  it('普通 status 缺省 cacheStats 时保留，null 时清除', () => {
+    const sid = `cache-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      makerChatStore.__applyContextUsageForTest(sid, {
+        revision: 1,
+        updatedAt: '2026-08-17T00:00:01.000Z',
+        usage,
+      });
+      makerChatStore.__applyStatusUpdateForTest(sid, statusUpdate(sid));
+      expect(makerChatStore.getSnapshot(sid).agentStatus.cacheStats).toEqual(cacheStats);
+      expect(makerChatStore.getSnapshot(sid).agentStatus.contextUsage).toBe(usage);
+
+      makerChatStore.__applyStatusUpdateForTest(sid, statusUpdate(sid, { cacheStats: null }));
+      expect(makerChatStore.getSnapshot(sid).agentStatus.cacheStats).toBeNull();
+      expect(makerChatStore.getSnapshot(sid).agentStatus.contextUsage).toBe(usage);
+    } finally {
+      makerChatStore.purgeSession(sid);
+    }
   });
 });
 

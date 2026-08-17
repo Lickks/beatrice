@@ -40,7 +40,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.8' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.9' as const;
 
 export type RpcId = number;
 
@@ -122,6 +122,8 @@ export type MethodName = (typeof METHODS)[keyof typeof METHODS];
 export const NOTIFICATIONS = {
   /** SDK message event for a session. Carries seq for replay ordering. */
   QUERY_EVENT: 'query/event',
+  /** Authoritative SDK context usage observed after a completed turn. */
+  QUERY_CONTEXT_USAGE: 'query/contextUsage',
   /** A session has been closed (terminal). */
   SESSION_CLOSED: 'session/closed',
   /** Current attach has been replaced by another client (single-attach policy). */
@@ -284,6 +286,8 @@ export interface SessionAttachResult {
   alive: boolean;
   /** True when the retained ring buffer could not cover the requested sinceSeq. */
   replayLossy: boolean;
+  /** Latest authoritative SDK context usage, independent of event replay. */
+  contextUsage?: ContextUsageSnapshot;
 }
 
 export interface SessionListParams {
@@ -401,6 +405,22 @@ export interface QueryEventNotification {
   ts: string;
   /** SDKMessage verbatim (JSON-serializable per SDK design). */
   message: unknown;
+}
+
+export interface ContextUsageSnapshot {
+  /** Monotonic per-session revision assigned after a successful SDK query. */
+  revision: number;
+  /** Event seq of the turn result that triggered this observation. */
+  observedAfterSeq: number;
+  /** ISO timestamp when the manager received the SDK response. */
+  updatedAt: string;
+  /** SDK getContextUsage result, preserved verbatim. */
+  usage: unknown;
+}
+
+export interface QueryContextUsageNotification {
+  sessionId: string;
+  contextUsage: ContextUsageSnapshot;
 }
 
 export interface SessionClosedNotification {

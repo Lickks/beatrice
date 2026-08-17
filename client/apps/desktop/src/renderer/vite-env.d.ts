@@ -673,6 +673,7 @@ interface CCAgentStreamEvent {
     | 'tool_result'
     | 'tool_result_full'
     | 'agent_task_update'
+    | 'context_usage'
     | 'status'
     | 'done'
     | 'error'
@@ -769,6 +770,8 @@ interface CCAgentStatusUpdate {
   costUsd?: number;
   contextTokens: number;
   contextWindow: number;
+  /** Missing preserves, null clears, and a value replaces the cached session counters. */
+  cacheStats?: import('@cindy/maker-core').ContextUsageData['cacheStats'] | null;
   isRunning: boolean;
   /** Host-owned SDK boundary claim; a claimed `status(false)` is not product idle. */
   turnContinuationId?: number;

@@ -22,6 +22,8 @@
 import { createAsyncQueue } from './async-queue.js';
 import { NOTIFICATIONS, METHODS } from './protocol.js';
 import type {
+  ContextUsageSnapshot,
+  QueryContextUsageNotification,
   QueryEventNotification,
   QueryStartParams,
   QueryStartResult,
@@ -111,6 +113,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   const messageQueue = createAsyncQueue<{ seq: number; message: unknown }>();
   let closed = false;
+  let latestContextUsageRevision = 0;
   // round-14: 所有内部 RPC 走同款 timeout 兜底, 跟 cc-manager-client 顶层 RPC
   // 一致 (greptile P2 finding remote-query.ts:172)。daemon hang 时 send/control
   // 路径不会无限等。
@@ -126,6 +129,13 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
       const evt = n.params as QueryEventNotification;
       if (evt.sessionId === opts.sessionId) {
         messageQueue.push({ seq: evt.seq, message: evt.message });
+      }
+      return;
+    }
+    if (n.method === NOTIFICATIONS.QUERY_CONTEXT_USAGE) {
+      const evt = n.params as QueryContextUsageNotification;
+      if (evt.sessionId === opts.sessionId) {
+        enqueueContextUsage(evt.contextUsage);
       }
       return;
     }
@@ -166,6 +176,22 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     }
   });
 
+  function enqueueContextUsage(snapshot: ContextUsageSnapshot): void {
+    if (snapshot.revision <= latestContextUsageRevision) return;
+    latestContextUsageRevision = snapshot.revision;
+    messageQueue.push({
+      seq: snapshot.observedAfterSeq,
+      message: {
+        type: 'x-cindy-context-usage',
+        data: {
+          revision: snapshot.revision,
+          updatedAt: snapshot.updatedAt,
+          usage: snapshot.usage,
+        },
+      },
+    });
+  }
+
   // Perform start or attach.
   if (opts.startParams) {
     const params: QueryStartParams = {
@@ -179,6 +205,9 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
       ...(opts.attach.sinceSeq !== undefined ? { sinceSeq: opts.attach.sinceSeq } : {}),
     };
     const result = await opts.client.request<SessionAttachResult>(METHODS.SESSION_ATTACH, params, rpcOpts);
+    if (result.contextUsage) {
+      enqueueContextUsage(result.contextUsage);
+    }
     if (result.replayLossy) {
       closed = true;
       unsubscribe();

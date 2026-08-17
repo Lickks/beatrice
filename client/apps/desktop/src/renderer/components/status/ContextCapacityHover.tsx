@@ -6,14 +6,15 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
-const OPEN_DELAY_MS = 250;
+const OPEN_DELAY_MS = 0;
 const CLOSE_DELAY_MS = 180;
 
 interface ContextCapacityHoverProps {
   contextTokens: number;
   contextWindow: number;
   vendorKey: 'cc' | 'codex' | 'pi';
-  loadUsage?: () => Promise<ContextUsageData>;
+  contextUsage: ContextUsageData | null;
+  cacheStats: ContextUsageData['cacheStats'] | null;
   onCompact?: () => void;
 }
 
@@ -75,17 +76,14 @@ export function ContextCapacityHover({
   contextTokens,
   contextWindow,
   vendorKey,
-  loadUsage,
+  contextUsage,
+  cacheStats,
   onCompact,
 }: ContextCapacityHoverProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [usage, setUsage] = useState<ContextUsageData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const requestRef = useRef(0);
 
   const usedTokens = Math.min(Math.max(0, contextTokens), contextWindow || Infinity);
   const percentage = contextWindow > 0
@@ -105,31 +103,11 @@ export function ContextCapacityHover({
     }
   }, []);
 
-  const requestUsage = useCallback(() => {
-    if (!loadUsage || loading) return;
-    const requestId = ++requestRef.current;
-    setLoading(true);
-    setLoadFailed(false);
-    void loadUsage()
-      .then((nextUsage) => {
-        if (requestRef.current !== requestId) return;
-        setUsage(nextUsage);
-      })
-      .catch(() => {
-        if (requestRef.current !== requestId) return;
-        setLoadFailed(true);
-      })
-      .finally(() => {
-        if (requestRef.current === requestId) setLoading(false);
-      });
-  }, [loadUsage, loading]);
-
   const openNow = useCallback(() => {
     clearTimer(closeTimerRef);
     clearTimer(openTimerRef);
     setOpen(true);
-    requestUsage();
-  }, [clearTimer, requestUsage]);
+  }, [clearTimer]);
 
   const scheduleOpen = useCallback(() => {
     clearTimer(closeTimerRef);
@@ -147,15 +125,17 @@ export function ContextCapacityHover({
   useEffect(() => () => {
     clearTimer(openTimerRef);
     clearTimer(closeTimerRef);
-    requestRef.current += 1;
   }, [clearTimer]);
 
-  const categories = useMemo(() => usage ? buildCategories(usage) : [], [usage]);
+  const categories = useMemo(
+    () => (contextUsage ? buildCategories(contextUsage) : []),
+    [contextUsage],
+  );
   const categoryTotal = categories.reduce((sum, category) => sum + category.tokens, 0);
-  const cacheHitRate = usage?.cacheStats?.session.hitRate ?? null;
-  const displayUsed = usage ? finite(usage.totalTokens) : usedTokens;
-  const displayTotal = usage
-    ? finite(usage.rawMaxTokens) || finite(usage.maxTokens) || contextWindow
+  const cacheHitRate = cacheStats?.session.hitRate ?? null;
+  const displayUsed = contextUsage ? finite(contextUsage.totalTokens) : usedTokens;
+  const displayTotal = contextUsage
+    ? finite(contextUsage.rawMaxTokens) || finite(contextUsage.maxTokens) || contextWindow
     : contextWindow;
   const displayPercentage = displayTotal > 0 ? (displayUsed / displayTotal) * 100 : 0;
 
@@ -262,9 +242,7 @@ export function ContextCapacityHover({
         </div>
 
         <div className="mt-3 min-h-[22px]">
-          {loading ? (
-            <div className="text-12 text-white/45">{t('ccAgent.layout.contextRing.loading')}</div>
-          ) : categories.length > 0 ? (
+          {categories.length > 0 ? (
             <div className="space-y-2">
               {categories.map((category) => (
                 <div key={category.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-12">
@@ -280,11 +258,9 @@ export function ContextCapacityHover({
             </div>
           ) : (
             <div className="text-12 text-white/45">
-              {loadFailed
-                ? t('ccAgent.layout.contextRing.detailsUnavailable')
-                : vendorKey === 'codex'
-                  ? t('ccAgent.layout.contextRing.codexAutoHint')
-                  : t('ccAgent.layout.contextRing.detailsUnavailable')}
+              {vendorKey === 'codex'
+                ? t('ccAgent.layout.contextRing.codexAutoHint')
+                : t('ccAgent.layout.contextRing.detailsUnavailable')}
             </div>
           )}
         </div>

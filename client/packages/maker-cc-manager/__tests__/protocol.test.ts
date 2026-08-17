@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CC_MGR_BUNDLE_VERSION,
   PROTOCOL_VERSION,
   METHODS,
   NOTIFICATIONS,
@@ -21,6 +22,10 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
+  it('bumps the daemon bundle for authoritative context usage snapshots', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.9');
+  });
+
   it('METHODS has expected method names', () => {
     expect(METHODS.PROTOCOL_HELLO).toBe('protocol/hello');
     expect(METHODS.QUERY_START).toBe('query/start');
@@ -33,6 +38,7 @@ describe('protocol constants', () => {
 
   it('NOTIFICATIONS has expected notification names', () => {
     expect(NOTIFICATIONS.QUERY_EVENT).toBe('query/event');
+    expect(NOTIFICATIONS.QUERY_CONTEXT_USAGE).toBe('query/contextUsage');
     expect(NOTIFICATIONS.SESSION_CLOSED).toBe('session/closed');
     expect(NOTIFICATIONS.CLIENT_REPLACED).toBe('client/replaced');
   });

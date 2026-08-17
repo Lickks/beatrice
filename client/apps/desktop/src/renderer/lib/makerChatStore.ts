@@ -22,6 +22,7 @@
  */
 
 import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
+import type { ContextUsageData } from '@cindy/maker-core';
 import {
   getDataOwnerGeneration,
   isDataOwnerGenerationCurrent,
@@ -618,6 +619,10 @@ export interface AgentStatus {
   contextTokens: number;
   /** Context window size from SDK modelUsage (0 = not yet known). */
   contextWindow: number;
+  /** Latest structured context snapshot pushed by the agent event stream. */
+  contextUsage: ContextUsageData | null;
+  /** Latest cache counters; status updates may replace or explicitly clear them. */
+  cacheStats: NonNullable<ContextUsageData['cacheStats']> | null;
   isRunning: boolean;
   startedAt: number | null;
   /**
@@ -2241,6 +2246,10 @@ export interface SessionChatState {
    * 已取消的意图(ABA)。
    */
   agentSwitchIntentRev: number;
+  /** Last accepted context_usage revision within its runtime. */
+  contextUsageRevision: number;
+  /** Last accepted observation time; orders snapshots across runtime restarts. */
+  contextUsageUpdatedAt: string | null;
   /**
    * Remote codex target (P2): SSH host alias from `@cindy/maker-remote-ssh`
    * pool。null/undefined = 本地 session。ensureInitialMessages 从 DB
@@ -2555,6 +2564,8 @@ function createInitialState(): SessionChatState {
     agentKind: 'claude-code',
     agentSwitchIntent: null,
     agentSwitchIntentRev: 0,
+    contextUsageRevision: -1,
+    contextUsageUpdatedAt: null,
     remoteHostId: null,
     messages: [],
     taskUpdates: EMPTY_TASK_UPDATES,
@@ -2565,6 +2576,8 @@ function createInitialState(): SessionChatState {
       costUsd: 0,
       contextTokens: 0,
       contextWindow: 0,
+      contextUsage: null,
+      cacheStats: null,
       isRunning: false,
       startedAt: null,
     },
@@ -2622,6 +2635,8 @@ export const EMPTY_SESSION_STATE: SessionChatState = Object.freeze({
   agentKind: 'claude-code',
   agentSwitchIntent: null,
   agentSwitchIntentRev: 0,
+  contextUsageRevision: -1,
+  contextUsageUpdatedAt: null,
   remoteHostId: null,
   messages: [],
   taskUpdates: EMPTY_TASK_UPDATES,
@@ -2632,6 +2647,8 @@ export const EMPTY_SESSION_STATE: SessionChatState = Object.freeze({
     costUsd: 0,
     contextTokens: 0,
     contextWindow: 0,
+    contextUsage: null,
+    cacheStats: null,
     isRunning: false,
     startedAt: null,
   },
@@ -5395,6 +5412,7 @@ export function handleStreamEvent(
           ? {
               ...finalized.agentStatus,
               contextTokens: postTokens,
+              contextUsage: null,
             }
           : finalized.agentStatus;
       return {
@@ -5531,6 +5549,65 @@ function forceFinalizeOnSessionClosed(state: SessionChatState): SessionChatState
   };
 }
 
+function handleContextUsageUpdate(
+  state: SessionChatState,
+  data: unknown,
+): SessionChatState {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return state;
+  const snapshot = data as {
+    revision?: unknown;
+    updatedAt?: unknown;
+    usage?: unknown;
+  };
+  const updatedAtMs = typeof snapshot.updatedAt === 'string' ? Date.parse(snapshot.updatedAt) : NaN;
+  if (
+    typeof snapshot.revision !== 'number' ||
+    !Number.isSafeInteger(snapshot.revision) ||
+    snapshot.revision < 0 ||
+    typeof snapshot.updatedAt !== 'string' ||
+    !Number.isFinite(updatedAtMs) ||
+    !snapshot.usage ||
+    typeof snapshot.usage !== 'object' ||
+    Array.isArray(snapshot.usage)
+  ) {
+    return state;
+  }
+  const currentUpdatedAtMs = state.contextUsageUpdatedAt
+    ? Date.parse(state.contextUsageUpdatedAt)
+    : NaN;
+  if (
+    Number.isFinite(currentUpdatedAtMs) &&
+    (updatedAtMs < currentUpdatedAtMs ||
+      (updatedAtMs === currentUpdatedAtMs && snapshot.revision <= state.contextUsageRevision))
+  ) {
+    return state;
+  }
+
+  const usage = snapshot.usage as ContextUsageData;
+  const contextTokens =
+    typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens) && usage.totalTokens >= 0
+      ? usage.totalTokens
+      : state.agentStatus.contextTokens;
+  const rawWindow = usage.rawMaxTokens || usage.maxTokens;
+  const contextWindow =
+    typeof rawWindow === 'number' && Number.isFinite(rawWindow) && rawWindow > 0
+      ? rawWindow
+      : state.agentStatus.contextWindow;
+
+  return {
+    ...state,
+    contextUsageRevision: snapshot.revision,
+    contextUsageUpdatedAt: snapshot.updatedAt,
+    agentStatus: {
+      ...state.agentStatus,
+      contextTokens,
+      contextWindow,
+      contextUsage: usage,
+      cacheStats: usage.cacheStats ?? state.agentStatus.cacheStats,
+    },
+  };
+}
+
 function handleStatusUpdate(
   state: SessionChatState,
   update: CCAgentStatusUpdate,
@@ -5559,6 +5636,8 @@ function handleStatusUpdate(
         isRunning: update.isRunning,
         startedAt,
         sideTaskRunning: update.isRunning,
+        cacheStats:
+          update.cacheStats === undefined ? state.agentStatus.cacheStats : update.cacheStats,
       },
       isStreaming: update.isRunning
         ? true
@@ -5601,7 +5680,8 @@ function handleStatusUpdate(
       ? update.costUsd
       : state.agentStatus.costUsd;
 
-  // Context values are pushed by agentManager after each turn complete via getContextUsage().
+  const cacheStats =
+    update.cacheStats === undefined ? state.agentStatus.cacheStats : update.cacheStats;
 
   return {
     ...state,
@@ -5617,6 +5697,8 @@ function handleStatusUpdate(
       costUsd: cu,
       contextTokens: ct,
       contextWindow: cw,
+      contextUsage: state.agentStatus.contextUsage,
+      cacheStats,
       isRunning: update.isRunning,
       startedAt,
     },
@@ -6180,6 +6262,11 @@ function initGlobalListeners(): void {
       sessionService
         .update(sessionId, { sdkSessionId })
         .catch((err) => log.warn('Failed to persist sdkSessionId:', err));
+      return;
+    }
+
+    if (event.type === 'context_usage') {
+      setState(sessionId, (s) => handleContextUsageUpdate(s, event.data));
       return;
     }
 
@@ -12105,6 +12192,8 @@ function stopSession(
         costUsd: s.agentStatus.costUsd,
         contextTokens: s.agentStatus.contextTokens,
         contextWindow: s.agentStatus.contextWindow,
+        contextUsage: s.agentStatus.contextUsage,
+        cacheStats: s.agentStatus.cacheStats,
         isRunning: false,
         startedAt: null,
       },
@@ -12456,6 +12545,8 @@ async function clearSessionAfterGuardImpl(sessionId: string, clearedAt: string):
         costUsd: 0,
         contextTokens: 0,
         contextWindow: 0,
+        contextUsage: null,
+        cacheStats: null,
         isRunning: false,
         startedAt: null,
       },
@@ -13454,6 +13545,13 @@ function noteAgentSwitched(sessionId: string, agentKind: 'claude-code' | 'codex'
           agentKind,
           sdkSessionId: null,
           agentSwitchIntent: null,
+          agentStatus: {
+            ...s.agentStatus,
+            contextTokens: 0,
+            contextWindow: 0,
+            contextUsage: null,
+            cacheStats: null,
+          },
           // 意图被真实切换消费掉也是一次变更,在途读回据此作废。
           ...(s.agentSwitchIntent === null
             ? {}
@@ -13604,6 +13702,20 @@ function setSessionRuntime(
   });
 }
 
+function clearContextSnapshot(sessionId: string): void {
+  if (!sessionId) return;
+  setState(sessionId, (s) => ({
+    ...s,
+    agentStatus: {
+      ...s.agentStatus,
+      contextTokens: 0,
+      contextWindow: 0,
+      contextUsage: null,
+      cacheStats: null,
+    },
+  }));
+}
+
 function setContextWindow(sessionId: string, contextWindow: number | undefined): void {
   if (
     !sessionId ||
@@ -13667,6 +13779,13 @@ function mirrorSessionFields(
         ...s,
         agentKind: nextKind,
         sdkSessionId: null,
+        agentStatus: {
+          ...s.agentStatus,
+          contextTokens: 0,
+          contextWindow: 0,
+          contextUsage: null,
+          cacheStats: null,
+        },
         // 意图被真实切换消费 = 一次意图变更,推进修订号让在途读回作废。
         ...(intentApplied
           ? { agentSwitchIntent: null, agentSwitchIntentRev: s.agentSwitchIntentRev + 1 }
@@ -13778,6 +13897,7 @@ export const makerChatStore = {
   /** 会话所在端(被控端 / 另一窗口)的权威 pending 意图回流镜像;幂等,值等价即 no-op。 */
   mirrorAgentSwitchIntent,
   /** Update the displayed context window immediately after local model switches. */
+  clearContextSnapshot,
   setContextWindow,
   /** MEM-OPT-2: Mark a session view mounted; returns a disposer for unmount. */
   enterView,
@@ -13889,6 +14009,10 @@ export const makerChatStore = {
   __applyStreamEventForTest: (sessionId: string, event: CCAgentStreamEvent): void => {
     supersedeInputProjectionOnTerminalEvent(sessionId, event);
     setState(sessionId, (s) => handleStreamEvent(s, event));
+  },
+  /** Exposed for tests only: apply an authoritative context snapshot. */
+  __applyContextUsageForTest: (sessionId: string, data: unknown): void => {
+    setState(sessionId, (s) => handleContextUsageUpdate(s, data));
   },
   /** Exposed for tests only: 把 status update 打进真实 store。 */
   __applyStatusUpdateForTest: (sessionId: string, update: CCAgentStatusUpdate): void => {

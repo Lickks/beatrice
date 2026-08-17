@@ -15,6 +15,8 @@
  */
 
 import type {
+  ContextUsageSnapshot,
+  QueryContextUsageNotification,
   QueryEventNotification,
   QueryToolGuard,
   SessionClosedNotification,
@@ -218,6 +220,12 @@ interface SessionState {
   consumeLoopDone?: Promise<void>;
   /** Currently attached client's notify function; null when no client is attached. */
   attachedNotify: AttachedNotify | null;
+  /** Latest successful authoritative context usage observation. */
+  contextUsage: ContextUsageSnapshot | null;
+  /** Whether an SDK context usage observation is currently running. */
+  contextUsageInFlight: boolean;
+  /** Latest result seq seen while an observation is running. */
+  pendingContextUsageAfterSeq: number | null;
   /**
    * In-memory ring buffer of recent events for detach/reattach replay.
    * When over capacity, oldest entries are dropped (replay can't go back
@@ -236,8 +244,12 @@ interface SessionState {
  * overload mismatches. Callers narrow on `kind` to read `n` safely.
  */
 export type AttachedNotify = (
-  kind: 'event' | 'closed' | 'replaced',
-  n: QueryEventNotification | SessionClosedNotification | ClientReplacedNotification,
+  kind: 'event' | 'contextUsage' | 'closed' | 'replaced',
+  n:
+    | QueryEventNotification
+    | QueryContextUsageNotification
+    | SessionClosedNotification
+    | ClientReplacedNotification,
 ) => void;
 
 /* ============================== Registry ============================== */
@@ -586,6 +598,9 @@ export class SessionRegistry {
       toolGuardMcpServerNames: hostMcpServerNames,
       toolGuardHostMcpServerNames: hostMcpServerNames,
       attachedNotify: null,
+      contextUsage: null,
+      contextUsageInFlight: false,
+      pendingContextUsageAfterSeq: null,
       buffer: [],
       bufferCapacity: this.bufferCapacity,
       bufferFirstSeq: 1,
@@ -807,7 +822,13 @@ export class SessionRegistry {
     sessionId: string,
     notify: AttachedNotify,
     opts: { sinceSeq?: number } = {},
-  ): { currentSeq: number; alive: boolean; replayedCount: number; replayLossy: boolean } {
+  ): {
+    currentSeq: number;
+    alive: boolean;
+    replayedCount: number;
+    replayLossy: boolean;
+    contextUsage?: ContextUsageSnapshot;
+  } {
     const s = this.get(sessionId);
     if (s.attachedNotify && s.attachedNotify !== notify) {
       const replacedNotify = s.attachedNotify;
@@ -857,7 +878,13 @@ export class SessionRegistry {
         }
       }
     }
-    return { currentSeq: s.lastSeq, alive: s.alive, replayedCount, replayLossy };
+    return {
+      currentSeq: s.lastSeq,
+      alive: s.alive,
+      replayedCount,
+      replayLossy,
+      ...(s.contextUsage ? { contextUsage: s.contextUsage } : {}),
+    };
   }
 
   /**
@@ -958,6 +985,7 @@ export class SessionRegistry {
       // Keep the text until the next accepted input so any SDK-managed
       // continuation after the result retains the same explicit selection.
       session.toolGuardTurnActive = false;
+      this.scheduleContextUsageObservation(session, seq);
     }
 
     // Append to ring buffer for replay. Drop oldest when over capacity.
@@ -986,6 +1014,57 @@ export class SessionRegistry {
         });
       }
     }
+  }
+
+  private scheduleContextUsageObservation(session: SessionState, observedAfterSeq: number): void {
+    if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
+    if (!session.query.getContextUsage) return;
+    if (session.contextUsageInFlight) {
+      session.pendingContextUsageAfterSeq = observedAfterSeq;
+      return;
+    }
+
+    session.contextUsageInFlight = true;
+    void session.query.getContextUsage()
+      .then((usage) => {
+        if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
+        const contextUsage: ContextUsageSnapshot = {
+          revision: (session.contextUsage?.revision ?? 0) + 1,
+          observedAfterSeq,
+          updatedAt: new Date().toISOString(),
+          usage,
+        };
+        session.contextUsage = contextUsage;
+        if (session.attachedNotify) {
+          try {
+            session.attachedNotify('contextUsage', {
+              sessionId: session.sessionId,
+              contextUsage,
+            });
+          } catch (err) {
+            this.logger.warn('attachedNotify context usage threw', {
+              sessionId: session.sessionId,
+              revision: contextUsage.revision,
+              error: (err as Error).message,
+            });
+          }
+        }
+      })
+      .catch((err) => {
+        this.logger.warn('query.getContextUsage after result threw', {
+          sessionId: session.sessionId,
+          observedAfterSeq,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        session.contextUsageInFlight = false;
+        const pendingAfterSeq = session.pendingContextUsageAfterSeq;
+        session.pendingContextUsageAfterSeq = null;
+        if (pendingAfterSeq !== null) {
+          this.scheduleContextUsageObservation(session, pendingAfterSeq);
+        }
+      });
   }
 
   private async refreshToolGuardMcpServerNames(session: SessionState): Promise<void> {

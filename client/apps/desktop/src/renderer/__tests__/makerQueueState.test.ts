@@ -29,6 +29,8 @@ const agentStatus = (running = false): AgentStatus => ({
   costUsd: 0,
   contextTokens: 0,
   contextWindow: 0,
+  contextUsage: null,
+  cacheStats: null,
   isRunning: running,
   startedAt: running ? Date.now() : null,
 });
@@ -67,6 +69,8 @@ const state = (overrides: Partial<SessionChatState> = {}): SessionChatState => (
   agentKind: 'claude-code',
   agentSwitchIntent: null,
   agentSwitchIntentRev: 0,
+  contextUsageRevision: -1,
+  contextUsageUpdatedAt: null,
   remoteHostId: null,
   messages: [],
   isStreaming: false,

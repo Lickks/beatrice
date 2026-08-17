@@ -15,7 +15,13 @@
  * 跨 stream_event 兜底 (老链路 agentManager.ts:2214 同款)。
  */
 
-import type { AgentEvent, AgentTaskStatus, AgentTaskUsage, AgentTaskUpdateEventData } from '../../types/events.js';
+import type {
+  AgentEvent,
+  AgentTaskStatus,
+  AgentTaskUsage,
+  AgentTaskUpdateEventData,
+  ContextUsageEventData,
+} from '../../types/events.js';
 import { normalizeWorkflowProgressEntries } from '@cindy/maker-shared/agent-task';
 import {
   extractNonSecretErrorSignals,
@@ -143,6 +149,8 @@ export interface RuntimeState {
    * translator 在 handleResult 里按上一条 result 做 delta, 再把 per-turn usage 交给 UsageTracker。
    */
   lastResultUsageAggregate: ResultUsageAggregate | null;
+  /** Monotonic structured-context snapshot revision for remote frames and local async reads. */
+  contextUsageRevision: number;
 }
 
 export function newRuntimeState(): RuntimeState {
@@ -156,6 +164,7 @@ export function newRuntimeState(): RuntimeState {
     excludedSubagentTaskIds: new Set(),
     lastAssistantMeta: null,
     lastResultUsageAggregate: null,
+    contextUsageRevision: 0,
   };
 }
 
@@ -498,6 +507,8 @@ interface TranslateContext {
    * 缺省 = 不回调。
    */
   onCompactBoundary?: () => void;
+  /** Turn result 后异步抓取本地 Claude 结构化上下文；实现不得阻塞 result 翻译。 */
+  onTurnCompleteContextUsage?: () => void;
 }
 
 export function translateSdkMessage(
@@ -536,6 +547,33 @@ export function translateSdkMessage(
   };
 
   switch (msg.type) {
+    case 'x-cindy-context-usage': {
+      const rawData = msg.data;
+      if (rawData && typeof rawData === 'object') {
+        const data = rawData as Partial<ContextUsageEventData> & Record<string, unknown>;
+        const eventData: ContextUsageEventData =
+          typeof data.revision === 'number' &&
+          typeof data.updatedAt === 'string' &&
+          data.usage &&
+          typeof data.usage === 'object'
+            ? {
+                revision: data.revision,
+                updatedAt: data.updatedAt,
+                usage: data.usage as ContextUsageEventData['usage'],
+              }
+            : {
+                revision: ctx.rt.contextUsageRevision + 1,
+                updatedAt: new Date().toISOString(),
+                usage: rawData as ContextUsageEventData['usage'],
+              };
+        ctx.rt.contextUsageRevision = Math.max(ctx.rt.contextUsageRevision, eventData.revision);
+        queue.push({ type: 'context_usage', data: eventData, source: 'claude-code' });
+      } else {
+        ctx.log.warn('SDK ▷ malformed context usage frame');
+      }
+      return;
+    }
+
     case 'system': {
       handleSystem(msg, queue, ctx);
       return;
@@ -629,13 +667,13 @@ export function translateSdkMessage(
     }
 
     case 'tool_progress': {
+      const snap = ctx.tracker.snapshot();
       queue.push({
         type: 'status',
         data: {
           status: `${msg.tool_name ?? 'tool'} running...`,
-          tokenUsage: 0,
-          contextTokens: 0,
-          contextWindow: 0,
+          ...snap,
+          cacheStats: ctx.tracker.getCacheStats(),
           isRunning: true,
         },
         source: 'claude-code',
@@ -740,13 +778,13 @@ function handleSystem(
   }
   if (msg.subtype === 'status') {
     if (msg.status === 'compacting' || msg.status === 'thinking') {
+      const snap = ctx.tracker.snapshot();
       queue.push({
         type: 'status',
         data: {
           status: msg.status === 'compacting' ? 'Compacting...' : 'Thinking...',
-          tokenUsage: 0,
-          contextTokens: 0,
-          contextWindow: 0,
+          ...snap,
+          cacheStats: ctx.tracker.getCacheStats(),
           isRunning: true,
         },
         source: 'claude-code',
@@ -1316,6 +1354,7 @@ function handleStreamEvent(
         data: {
           status: 'Generating...',
           ...snap,
+          cacheStats: ctx.tracker.getCacheStats(),
           isRunning: true,
         },
         source: 'claude-code',
@@ -1364,6 +1403,7 @@ function handleStreamEvent(
       data: {
         status: 'Generating...',
         ...ctx.tracker.snapshot(),
+        cacheStats: ctx.tracker.getCacheStats(),
         isRunning: true,
       },
       source: 'claude-code',
@@ -1627,6 +1667,11 @@ function handleResult(
         }
       : undefined,
   );
+  const postTurnEndCacheStats = ctx.tracker.getCacheStats();
+  const endCacheStats = {
+    turn: preTurnEndCacheStats.turn,
+    session: postTurnEndCacheStats.session,
+  };
 
   // Maker Memory flush / auto-compact 观察 — turn end 时用 endTurn 后的最终
   // contextTokens/contextWindow 算 ratio,否则 result-only cache tokens 会晚一轮触发。
@@ -1866,6 +1911,7 @@ function handleResult(
     data: {
       status: 'Done',
       ...endSnapshot,
+      cacheStats: endCacheStats,
       isRunning: false,
     },
     source: 'claude-code',
@@ -1888,6 +1934,7 @@ function handleResult(
         : resultWithAssistantMessageId,
     source: 'claude-code',
   });
+  ctx.onTurnCompleteContextUsage?.();
   // reset turn 累积 (tracker 内部已经在 endTurn 里 reset 了 currentTurn,这里只清非 usage 状态)
   resetTurnState(ctx.turn);
   // turn 结束钩子 — agent 用来清 turnInFlight 标记 (rewind preview/commit 前置守卫读它)

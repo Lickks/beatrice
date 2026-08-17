@@ -13,7 +13,7 @@
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RpcClient } from '../src/client.js';
 import { ManagerServer } from '../src/server.js';
@@ -205,6 +205,100 @@ describe('RemoteQuery', () => {
     await collect(remote, 1);
     const usage = await remote.getContextUsage() as { totalTokens: number };
     expect(usage.totalTokens).toBe(42);
+    await remote.close();
+  });
+
+  it('hydrates attach context usage and deduplicates notifications by revision', async () => {
+    let onNotification: ((notification: { method: string; params: unknown }) => void) | undefined;
+    const request = vi.fn(async (method: string) => {
+      if (method === 'session/attach') {
+        return {
+          sessionId: 's-context-attach',
+          currentSeq: 7,
+          alive: true,
+          replayLossy: false,
+          contextUsage: {
+            revision: 2,
+            observedAfterSeq: 7,
+            updatedAt: '2026-08-17T00:00:00.000Z',
+            usage: { totalTokens: 42 },
+          },
+        };
+      }
+      return { ok: true };
+    });
+    const fakeClient = {
+      request,
+      subscribe(callback: typeof onNotification) {
+        onNotification = callback;
+        return () => undefined;
+      },
+      subscribeClose() {
+        return () => undefined;
+      },
+    } as unknown as RpcClient;
+
+    const remote = await createRemoteQuery({
+      client: fakeClient,
+      sessionId: 's-context-attach',
+      attach: {},
+    });
+    onNotification?.({
+      method: 'query/contextUsage',
+      params: {
+        sessionId: 's-context-attach',
+        contextUsage: {
+          revision: 2,
+          observedAfterSeq: 7,
+          updatedAt: '2026-08-17T00:00:01.000Z',
+          usage: { totalTokens: 99 },
+        },
+      },
+    });
+    onNotification?.({
+      method: 'query/contextUsage',
+      params: {
+        sessionId: 's-context-attach',
+        contextUsage: {
+          revision: 1,
+          observedAfterSeq: 3,
+          updatedAt: '2026-08-17T00:00:02.000Z',
+          usage: { totalTokens: 10 },
+        },
+      },
+    });
+    onNotification?.({
+      method: 'query/contextUsage',
+      params: {
+        sessionId: 's-context-attach',
+        contextUsage: {
+          revision: 3,
+          observedAfterSeq: 9,
+          updatedAt: '2026-08-17T00:00:03.000Z',
+          usage: { totalTokens: 50 },
+        },
+      },
+    });
+
+    const frames = await collect(remote, 2);
+    expect(frames).toEqual([
+      {
+        type: 'x-cindy-context-usage',
+        data: {
+          revision: 2,
+          updatedAt: '2026-08-17T00:00:00.000Z',
+          usage: { totalTokens: 42 },
+        },
+      },
+      {
+        type: 'x-cindy-context-usage',
+        data: {
+          revision: 3,
+          updatedAt: '2026-08-17T00:00:03.000Z',
+          usage: { totalTokens: 50 },
+        },
+      },
+    ]);
     await remote.close();
   });
 

@@ -161,6 +161,7 @@ import {
   buildCreateOptsForCurrentSession,
   decodeRemoteErrorMessage,
   makerChatStore,
+  type AgentStatus,
   type AgentTaskUpdate,
   type MessageDeliveryMode,
 } from '@/lib/makerChatStore';
@@ -2283,6 +2284,7 @@ export function CCAgentSessionView({
         : undefined;
       const m = getModelById(newModelId, remoteDeviceId);
       if (sessionId) {
+        makerChatStore.clearContextSnapshot(sessionId);
         makerChatStore.setContextWindow(sessionId, awbWindow ?? m?.contextWindow);
       }
       // fast 支持判定走统一 helper(per-provider,本地 + device-link 同口径);providerId 取该会话选中来源
@@ -4436,27 +4438,8 @@ export function CCAgentSessionView({
                     awbModels={
                       isAwbSession ? awbCatalog.capabilities?.availableModels : null
                     }
-                    loadUsage={
-                      sessionId && session?.workingDir && session.agentKind !== 'codex'
-                        ? () => makerApiFor(sessionId).getContextUsage(sessionId, {
-                            agentKind: session.agentKind === 'pi' ? 'pi' : 'claude-code',
-                            workingDir: session.workingDir!,
-                            model: session.model ?? undefined,
-                            orcaRole: session.orcaRole ?? null,
-                            effort: session.effort,
-                            fastMode,
-                            permissionMode: session.permissionMode,
-                            userPrompt: getUserPrompt(),
-                            ...(remoteDeviceId ? {} : { makerMemoryEnabled: getMakerMemoryEnabled() }),
-                            extraDirs: session.extraDirs ?? [],
-                            displayReasoning: 'summarized',
-                            ...(session.remoteHostId ? { remoteHostId: session.remoteHostId } : {}),
-                            ...(session.sdkSessionId && !isAwbRemoteHostId(session.remoteHostId)
-                              ? { resumeSessionId: session.sdkSessionId }
-                              : {}),
-                          })
-                        : undefined
-                    }
+                    contextUsage={agentStatus.contextUsage}
+                    cacheStats={agentStatus.cacheStats}
                     onCompact={
                       // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
                       // 其余声明 manualCompact.supported(当前仅 pi)走 compact-session 通道;
@@ -4970,7 +4953,8 @@ function ContextCapacityRing({
   sdkContextWindow,
   deviceId,
   awbModels,
-  loadUsage,
+  contextUsage,
+  cacheStats,
   onCompact,
 }: {
   contextTokens: number;
@@ -4982,8 +4966,10 @@ function ContextCapacityRing({
   deviceId?: string;
   /** AWB Server catalog models (1M windows for bare gateway ids). */
   awbModels?: ReadonlyArray<{ id: string; contextWindow: number }> | null;
-  /** 悬停时按需读取结构化上下文数据；不支持的 agent 留空并降级显示总量。 */
-  loadUsage?: () => ReturnType<ReturnType<typeof makerApiFor>['getContextUsage']>;
+  /** Latest pushed structured context snapshot. */
+  contextUsage: AgentStatus['contextUsage'];
+  /** Latest pushed cache counters, retained independently from structured details. */
+  cacheStats: AgentStatus['cacheStats'];
   /** 提供时圆环可点击 — 点击后(经用户确认)向 agent 发送 /compact 压缩上下文。 */
   onCompact?: () => void;
 }) {
@@ -4997,7 +4983,8 @@ function ContextCapacityRing({
       contextTokens={contextTokens}
       contextWindow={contextWindow}
       vendorKey={vendorKey}
-      loadUsage={loadUsage}
+      contextUsage={contextUsage}
+      cacheStats={cacheStats}
       onCompact={onCompact}
     />
   );
