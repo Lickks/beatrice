@@ -48,6 +48,13 @@ type PlatformSnapshot = {
   rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
   isolation?: { default_mode?: string; modes?: string[] };
   upload?: { max_bytes?: number };
+  gitlab?: {
+    base_url?: string | null;
+    project_path?: string | null;
+    token_configured?: boolean;
+    token_fingerprint?: string | null;
+    configured?: boolean;
+  };
   workspace?: {
     quota_enabled?: boolean;
     quota_bytes?: number;
@@ -138,6 +145,10 @@ export default function SettingsPage() {
   const [uploadMaxMb, setUploadMaxMb] = useState("500");
   const [wsQuotaOn, setWsQuotaOn] = useState(false);
   const [wsQuotaMb, setWsQuotaMb] = useState("5120");
+  const [gitlabUrl, setGitlabUrl] = useState("");
+  const [gitlabProject, setGitlabProject] = useState("");
+  const [gitlabToken, setGitlabToken] = useState("");
+  const [showGitlabToken, setShowGitlabToken] = useState(false);
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
@@ -181,6 +192,10 @@ export default function SettingsPage() {
     setWsQuotaOn(ws.quota_enabled === true);
     const wsBytes = ws.quota_bytes ?? 5 * 1024 * 1024 * 1024;
     setWsQuotaMb(String(Math.round(wsBytes / (1024 * 1024))));
+    setGitlabUrl(r.gitlab?.base_url || "");
+    setGitlabProject(r.gitlab?.project_path || "");
+    setGitlabToken("");
+    setShowGitlabToken(false);
   };
 
   const load = async (refreshSubscription = false) => {
@@ -271,6 +286,16 @@ export default function SettingsPage() {
   const onSavePublicUrl = (e: FormEvent) => {
     e.preventDefault();
     void savePlatform({ public_base_url: publicUrl.trim() });
+  };
+
+  const onSaveGitlab = (e: FormEvent) => {
+    e.preventDefault();
+    const patch: Record<string, unknown> = {
+      gitlab_base_url: gitlabUrl.trim(),
+      gitlab_project_path: gitlabProject.trim(),
+    };
+    if (gitlabToken.trim()) patch.gitlab_token = gitlabToken.trim();
+    void savePlatform(patch);
   };
 
   /** 账号策略：默认权限/隔离 + 会话调度。bypassPermissions 需弹窗确认后再落库。 */
@@ -657,6 +682,69 @@ export default function SettingsPage() {
               </div>
               <p className="muted" style={{ marginTop: ".55rem" }}>
                 发给用户的登录信息、桌面端「服务器地址」用这个。来源 {src.public_base_url || "—"}。
+              </p>
+            </form>
+          </div>
+
+          <div className="panel">
+            <h3>GitLab 反馈仓</h3>
+            <form onSubmit={onSaveGitlab}>
+              <div className="row">
+                <label style={{ flex: 1, minWidth: 280 }}>
+                  GitLab 地址
+                  <input
+                    value={gitlabUrl}
+                    onChange={(e) => setGitlabUrl(e.target.value)}
+                    placeholder="https://git.example.com"
+                    style={{ width: "100%" }}
+                  />
+                </label>
+                <label style={{ flex: 1, minWidth: 240 }}>
+                  项目路径
+                  <input
+                    value={gitlabProject}
+                    onChange={(e) => setGitlabProject(e.target.value)}
+                    placeholder="group/feedback"
+                    style={{ width: "100%" }}
+                  />
+                </label>
+              </div>
+              <div className="row" style={{ marginTop: ".75rem" }}>
+                <label style={{ flex: 1, minWidth: 280 }}>
+                  Project Access Token
+                  <span style={{ display: "flex", gap: ".4rem", alignItems: "center" }}>
+                    <input
+                      type={showGitlabToken ? "text" : "password"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={gitlabToken}
+                      onChange={(e) => setGitlabToken(e.target.value)}
+                      placeholder={
+                        state?.gitlab?.token_configured
+                          ? `已配置 ${state.gitlab.token_fingerprint || ""}`.trim()
+                          : "未配置，粘贴后保存"
+                      }
+                      style={{ width: "100%" }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={!gitlabToken}
+                      onClick={() => setShowGitlabToken((v) => !v)}
+                    >
+                      {showGitlabToken ? "隐藏" : "显示"}
+                    </button>
+                  </span>
+                </label>
+                <button type="submit" disabled={busy}>
+                  保存 GitLab
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: ".65rem" }}>
+                桌面 /issue 与「问题反馈」走这个仓。Bot 代提，operator 身份盖在 issue 上。
+                迁内网只改这里的地址，不用改代码。来源 {src.gitlab_base_url || "—"} · 项目{" "}
+                {src.gitlab_project_path || "—"} · Token {src.gitlab_token || "—"}。
+                {state?.gitlab?.configured ? " 已就绪。" : " 三项都配齐后才可用。"}
               </p>
             </form>
           </div>

@@ -26,6 +26,9 @@ vi.mock('@/components/layout/windowDrag', () => ({
   WINDOW_NO_DRAG_STYLE: {},
 }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('../../../../shared/awbProductMode', () => ({
+  isAwbProductModeEnabled: () => false,
+}));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) =>

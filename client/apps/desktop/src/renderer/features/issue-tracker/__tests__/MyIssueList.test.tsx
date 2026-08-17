@@ -86,6 +86,19 @@ describe('MyIssueList', () => {
     expect(screen.getByText(/#1061/).textContent).not.toContain('issueTracker.type.');
   });
 
+  it('传入 onOpenItem 时点行走页内详情而不是外链', () => {
+    const onOpenItem = vi.fn();
+    const openExternal = vi.fn();
+    (window as unknown as { electronAPI: { openExternal: typeof openExternal } }).electronAPI = {
+      openExternal,
+    };
+    const row = item();
+    render(<MyIssueList items={[row]} onOpenItem={onOpenItem} />);
+    fireEvent.click(screen.getByRole('button'));
+    expect(onOpenItem).toHaveBeenCalledWith(row);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
   it('点击整行走 openExternal 打开 GitHub', () => {
     const openExternal = vi.fn();
     (window as unknown as { electronAPI: { openExternal: typeof openExternal } }).electronAPI = {

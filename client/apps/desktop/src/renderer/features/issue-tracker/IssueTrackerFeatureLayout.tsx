@@ -22,15 +22,16 @@
  * 时左栏空白,详见 useRegisterCCAgentSidebar)。
  */
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Bug, ExternalLink, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import type { MyIssuesResult } from '@/../shared/myIssues';
+import type { AwbIssueDetail, MyIssueItem, MyIssuesResult } from '@/../shared/myIssues';
 import { cn } from '@/lib/utils';
 import { InvisibleWindowDragStrip } from '@/components/layout/windowDrag';
 import { useRegisterCCAgentSidebar } from '@/features/cc-agent/useRegisterCCAgentSidebar';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 import { MyIssueList } from './MyIssueList';
 import { useMyIssues } from './hooks/useMyIssues';
@@ -42,9 +43,14 @@ const GITHUB_ISSUES_URL = 'https://github.com/makecindy/cindy/issues';
 export function IssueTrackerFeatureLayout() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const awbProduct = isAwbProductModeEnabled();
   // 沿用 cc-agent 侧栏;冷启动直接进 /issues 时也能播种,不留空白左栏。
   useRegisterCCAgentSidebar();
   const { data, hasFreshData, loading, refreshing, error, refresh } = useMyIssues();
+  const [detailNumber, setDetailNumber] = useState<number | null>(null);
+  const [detail, setDetail] = useState<AwbIssueDetail | null>(null);
+  const [detailError, setDetailError] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const items = data?.items ?? [];
   const hasItems = items.length > 0;
@@ -54,6 +60,47 @@ export function IssueTrackerFeatureLayout() {
     prefillIssueCommandDraft();
     navigate('/cc-agent/new');
   }, [navigate]);
+
+  const openDetail = useCallback(async (item: MyIssueItem) => {
+    if (!awbProduct) {
+      if (item.url) void window.electronAPI.openExternal(item.url);
+      return;
+    }
+    setDetailNumber(item.number);
+    setDetail(null);
+    setDetailError(false);
+    setDetailLoading(true);
+    try {
+      const res = await window.electronAPI.awb.rpc('issue_get', { number: item.number });
+      const body = (res as { result?: Record<string, unknown> })?.result ?? {};
+      const mapped = body.item as MyIssueItem | undefined;
+      if (!mapped?.number) throw new Error('missing issue');
+      setDetail({
+        item: {
+          ...mapped,
+          description: typeof body.item === 'object' && body.item && 'description' in (body.item as object)
+            ? String((body.item as { description?: unknown }).description ?? '')
+            : '',
+        },
+        comments: Array.isArray(body.comments)
+          ? body.comments.map((note) => {
+              const row = note as Record<string, unknown>;
+              return {
+                id: typeof row.id === 'number' ? row.id : undefined,
+                body: typeof row.body === 'string' ? row.body : '',
+                createdAt: typeof row.createdAt === 'string' ? row.createdAt : null,
+                author: typeof row.author === 'string' ? row.author : 'gitlab',
+              };
+            })
+          : [],
+        webUrl: typeof body.web_url === 'string' ? body.web_url : mapped.url,
+      });
+    } catch {
+      setDetailError(true);
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [awbProduct]);
 
   return (
     <div className="relative flex h-full w-full flex-col bg-content-area">
@@ -89,10 +136,23 @@ export function IssueTrackerFeatureLayout() {
 
       {/* 「怎么提交」常驻在 header 下方、**滚动区之外**:issue 多的时候放列表末尾
           等于看不见。空态不渲染它 —— 那时 EmptyGuide 里已经有同一段说明。 */}
-      {hasItems ? <SubmitHintBar onStartIssueChat={startIssueChat} /> : null}
+      {hasItems && detailNumber === null ? (
+        <SubmitHintBar onStartIssueChat={startIssueChat} hideExternal={awbProduct} />
+      ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-2">
-        {error && !hasItems ? (
+        {detailNumber !== null ? (
+          <IssueDetailPane
+            loading={detailLoading}
+            error={detailError}
+            detail={detail}
+            onBack={() => {
+              setDetailNumber(null);
+              setDetail(null);
+              setDetailError(false);
+            }}
+          />
+        ) : error && !hasItems ? (
           // 整页错误态只留给「从来没加载成功过」;已经有数据时刷新失败不能把列表
           // 盖掉(useMyIssues 特意保留了旧 data),否则用户点一下刷新就丢失全部内容。
           <LoadFailed onRetry={refresh} busy={refreshing} />
@@ -100,12 +160,17 @@ export function IssueTrackerFeatureLayout() {
           <>
             {error ? <RefreshFailedNotice onRetry={refresh} busy={refreshing} /> : null}
             <Notices data={data} />
-            <MyIssueList items={items} />
+            <MyIssueList items={items} onOpenItem={awbProduct ? openDetail : undefined} />
           </>
         ) : (
           <>
             <Notices data={data} />
-            <EmptyGuide onStartIssueChat={startIssueChat} data={data} hasFreshData={hasFreshData} />
+            <EmptyGuide
+              onStartIssueChat={startIssueChat}
+              data={data}
+              hasFreshData={hasFreshData}
+              hideExternal={awbProduct}
+            />
           </>
         )}
       </div>
@@ -233,7 +298,74 @@ function LoadFailed({ onRetry, busy }: { onRetry: () => void; busy: boolean }) {
  * 它常驻占位,所以刻意压到最低存在感:11px 灰字 + 文字链,不用实心按钮
  * (那是空态的主 CTA)。
  */
-function SubmitHintBar({ onStartIssueChat }: { onStartIssueChat: () => void }) {
+function IssueDetailPane({
+  loading,
+  error,
+  detail,
+  onBack,
+}: {
+  loading: boolean;
+  error: boolean;
+  detail: AwbIssueDetail | null;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3 px-3 py-2">
+      <button
+        type="button"
+        onClick={onBack}
+        className="w-fit text-12 text-sidebar-muted underline-offset-2 hover:text-foreground hover:underline"
+      >
+        {t('issueTracker.detail.backToList')}
+      </button>
+      {loading ? (
+        <p className="text-13 text-sidebar-muted">{t('issueTracker.detail.loading')}</p>
+      ) : error || !detail ? (
+        <p className="text-13 text-foreground">{t('issueTracker.detail.errorTitle')}</p>
+      ) : (
+        <>
+          <h2 className="text-15 font-medium text-foreground">{detail.item.title}</h2>
+          <p className="text-12 text-sidebar-muted">
+            #{detail.item.number}
+            {detail.item.type ? ` · ${t(`issueTracker.type.${detail.item.type}`)}` : ''}
+          </p>
+          <div className="whitespace-pre-wrap text-13 leading-relaxed text-foreground">
+            {detail.item.description?.trim() || t('issueTracker.detail.noDescription')}
+          </div>
+          {detail.comments.length > 0 ? (
+            <div className="flex flex-col gap-2 border-t border-border pt-3">
+              {detail.comments.map((comment) => (
+                <div key={comment.id ?? `${comment.author}-${comment.createdAt}`} className="flex flex-col gap-1">
+                  <span className="text-11 text-sidebar-muted">{comment.author}</span>
+                  <span className="whitespace-pre-wrap text-13 text-foreground">{comment.body}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {detail.webUrl ? (
+            <button
+              type="button"
+              onClick={() => void window.electronAPI.openExternal(detail.webUrl)}
+              className="inline-flex w-fit items-center gap-1 text-12 text-sidebar-muted underline-offset-2 hover:text-foreground hover:underline"
+            >
+              {t('issueTracker.mine.openOnGitlab')}
+              <ExternalLink size={12} />
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function SubmitHintBar({
+  onStartIssueChat,
+  hideExternal = false,
+}: {
+  onStartIssueChat: () => void;
+  hideExternal?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <div
@@ -247,6 +379,7 @@ function SubmitHintBar({ onStartIssueChat }: { onStartIssueChat: () => void }) {
         <IssueCommandButton onClick={onStartIssueChat} />
         {t('issueAgent.redirect.descriptionAfter')}
       </p>
+      {hideExternal ? null : (
       <button
         type="button"
         onClick={() => window.electronAPI.openExternal(GITHUB_ISSUES_URL)}
@@ -258,6 +391,7 @@ function SubmitHintBar({ onStartIssueChat }: { onStartIssueChat: () => void }) {
         {t('issueAgent.redirect.cta')}
         <ExternalLink size={11} />
       </button>
+      )}
     </div>
   );
 }
@@ -275,10 +409,12 @@ function EmptyGuide({
   onStartIssueChat,
   data,
   hasFreshData,
+  hideExternal = false,
 }: {
   onStartIssueChat: () => void;
   data: MyIssuesResult | null;
   hasFreshData: boolean;
+  hideExternal?: boolean;
 }) {
   const { t } = useTranslation();
   // 这一轮还没查完(或数据来自落盘快照)时**整个标题不渲染**:引导正文与 CTA 无论有没有
@@ -304,6 +440,7 @@ function EmptyGuide({
         {t('issueAgent.redirect.descriptionAfter')}
       </p>
 
+      {hideExternal ? null : (
       <button
         type="button"
         onClick={() => window.electronAPI.openExternal(GITHUB_ISSUES_URL)}
@@ -316,6 +453,7 @@ function EmptyGuide({
         {t('issueAgent.redirect.cta')}
         <ExternalLink size={14} />
       </button>
+      )}
     </div>
   );
 }

@@ -16,6 +16,8 @@ import type {
   MyIssuesSnapshot,
 } from '../../shared/myIssues.js';
 import { getMyIssuesService, getMyIssuesSnapshot } from '../github-issue/myIssuesRuntime.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { getAwbHttpClientOrNull } from '../awb/ipc.js';
 import { isStaleAccountScopeError } from '../github-issue/myIssuesService.js';
 import { createLogger } from '../logger.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
@@ -44,6 +46,68 @@ export interface MyIssuesListDeps {
   list: (options: { force?: boolean }) => Promise<MyIssuesResult>;
 }
 
+function asIssueItem(raw: unknown): MyIssuesResult['items'][number] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const number = Number(item.number);
+  if (!Number.isInteger(number) || number < 1) return null;
+  const state = item.state === 'open' || item.state === 'closed' ? item.state : 'unknown';
+  const type = item.type === 'bug' || item.type === 'feature' ? item.type : null;
+  return {
+    number,
+    url: typeof item.url === 'string' ? item.url : '',
+    title: typeof item.title === 'string' ? item.title : `#${number}`,
+    type,
+    state,
+    createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : null,
+    commentCount: typeof item.commentCount === 'number' ? item.commentCount : null,
+    sources: ['awb-bot'],
+  };
+}
+
+async function listMyIssuesForCurrentMode(options: { force?: boolean }): Promise<MyIssuesResult> {
+  if (!isAwbProductModeEnabled()) {
+    return getMyIssuesService().list(options);
+  }
+  const client = getAwbHttpClientOrNull();
+  if (!client) {
+    return {
+      items: [],
+      githubEnhancement: null,
+      githubEnhancementFailed: false,
+      degraded: 'not-signed-in',
+      truncated: false,
+    };
+  }
+  try {
+    const listed = await client.rpc<{
+      items?: unknown[];
+      truncated?: boolean;
+    }>('issue_list', {});
+    const items = (listed?.items ?? [])
+      .map(asIssueItem)
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    return {
+      items,
+      githubEnhancement: null,
+      githubEnhancementFailed: false,
+      degraded: null,
+      truncated: listed?.truncated === true,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log.warn('awb issue_list failed', { detail: msg });
+    return {
+      items: [],
+      githubEnhancement: null,
+      githubEnhancementFailed: false,
+      degraded: 'fetch-failed',
+      truncated: false,
+    };
+  }
+}
+
 /**
  * 失败时**只回稳定错误码**。原始 Error.message 可能带 userData 绝对路径
  * (electron-store 初始化失败)或上游响应片段,不得跨 Main/Renderer 边界 ——
@@ -51,7 +115,7 @@ export interface MyIssuesListDeps {
  */
 export async function handleMyIssuesList(
   raw: unknown,
-  deps: MyIssuesListDeps = { list: (options) => getMyIssuesService().list(options) },
+  deps: MyIssuesListDeps = { list: listMyIssuesForCurrentMode },
 ): Promise<MyIssuesListResponse> {
   const force = !!(raw && typeof raw === 'object' && (raw as { force?: unknown }).force === true);
   try {

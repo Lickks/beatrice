@@ -46,7 +46,8 @@ export function initGithubIssueSubmit(bridge: IssueConfirmBridge): void {
 export async function submitGithubIssueForSession(
   req: SubmitIssueRequest,
 ): Promise<GithubIssueSubmitResult> {
-  if (!getAppCapabilities().canUseBeatriceAccountServices) {
+  const { isAwbProductModeEnabled } = await import('../../shared/awbProductMode.js');
+  if (!isAwbProductModeEnabled() && !getAppCapabilities().canUseBeatriceAccountServices) {
     return {
       ok: false,
       errorCode: 'AUTH_NOT_READY',
@@ -69,9 +70,39 @@ export async function submitGithubIssueForSession(
     {
       confirm: (sessionId, draft, env, submissionChoices, suggestedPublicName) =>
         bridge.request(sessionId, draft, env, submissionChoices, suggestedPublicName),
-      resolveSubmissionChoices: (workdir) =>
-        resolveGithubIssueSubmissionChoices(githubUserSubmitterDeps, workdir),
-      postIssue: (submissionIdentity, bodyFactory) => {
+      resolveSubmissionChoices: async (workdir) =>
+        isAwbProductModeEnabled()
+          ? { platform: { kind: 'platform', login: 'beatrice-bot' } }
+          : resolveGithubIssueSubmissionChoices(githubUserSubmitterDeps, workdir),
+      postIssue: async (submissionIdentity, bodyFactory) => {
+        if (isAwbProductModeEnabled()) {
+          const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
+          const client = getAwbHttpClientOrNull();
+          if (!client) {
+            throw new Error('AWB profile not configured');
+          }
+          const body = bodyFactory();
+          const created = await client.rpc<{
+            number?: number;
+            url?: string;
+            title?: string;
+          }>('issue_create', {
+            title: body.title,
+            body: body.description ?? '',
+            type: body.type,
+            public_name: body.userName,
+          });
+          const number = Number(created?.number);
+          if (!Number.isInteger(number) || number < 1) {
+            throw new Error('GitLab did not return an issue number');
+          }
+          return {
+            githubIssue: {
+              number,
+              url: typeof created.url === 'string' ? created.url : '',
+            },
+          };
+        }
         if (submissionIdentity.kind === 'github-user') {
           return postGithubIssueAsUser(githubUserSubmitterDeps, submissionIdentity, bodyFactory());
         }

@@ -33,10 +33,14 @@ KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_MODEL_OVERRIDES = "models.overrides"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
 KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
+KEY_GITLAB_BASE = "gitlab.base_url"
+KEY_GITLAB_PROJECT = "gitlab.project_path"
+KEY_GITLAB_TOKEN = "gitlab.token"
 
 PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
 ISOLATION_MODES = ("off", "os_user", "os_user_sandbox")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+_GITLAB_PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
 
 # Claude 系合法推理强度档（与桌面端 maker-core 的 CLAUDE_EFFORTS 对齐）。
 # 只声明合法 id 集合；per-model 实际档位由网关 capabilities / 启发式 / 管理员 override 决定。
@@ -392,6 +396,31 @@ def workspace_quota_bytes() -> int:
     return DEFAULT_WORKSPACE_QUOTA_BYTES
 
 
+def gitlab_base_url() -> str:
+    raw = _unwrap(_read(KEY_GITLAB_BASE))
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().rstrip("/")
+    return _env_str("AWB_GITLAB_BASE_URL").rstrip("/")
+
+
+def gitlab_project_path() -> str:
+    raw = _unwrap(_read(KEY_GITLAB_PROJECT))
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().strip("/")
+    return _env_str("AWB_GITLAB_PROJECT_PATH").strip().strip("/")
+
+
+def gitlab_token() -> str:
+    raw = _unwrap(_read(KEY_GITLAB_TOKEN))
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return _env_str("AWB_GITLAB_TOKEN")
+
+
+def gitlab_configured() -> bool:
+    return bool(gitlab_base_url() and gitlab_project_path() and gitlab_token())
+
+
 def _source(key: str, env_present: bool) -> str:
     if _has_db(key):
         return "db"
@@ -618,6 +647,13 @@ def snapshot() -> dict[str, Any]:
             "quota_min_bytes": WORKSPACE_QUOTA_BYTES_MIN,
             "quota_max_bytes": WORKSPACE_QUOTA_BYTES_MAX,
         },
+        "gitlab": {
+            "base_url": gitlab_base_url() or None,
+            "project_path": gitlab_project_path() or None,
+            "token_configured": bool(gitlab_token()),
+            "token_fingerprint": _fingerprint(gitlab_token()) if gitlab_token() else None,
+            "configured": gitlab_configured(),
+        },
         "model_overrides": model_overrides(),
         "sources": {
             "public_base_url": _source(
@@ -678,6 +714,13 @@ def snapshot() -> dict[str, Any]:
                     or _env_str("AWB_WORKSPACE_QUOTA_BYTES")
                 ),
             ),
+            "gitlab_base_url": _source(KEY_GITLAB_BASE, bool(_env_str("AWB_GITLAB_BASE_URL"))),
+            "gitlab_project_path": _source(
+                KEY_GITLAB_PROJECT, bool(_env_str("AWB_GITLAB_PROJECT_PATH"))
+            ),
+            "gitlab_token": "db"
+            if _has_db(KEY_GITLAB_TOKEN)
+            else ("env" if bool(_env_str("AWB_GITLAB_TOKEN")) else "missing"),
             "model_overrides": "db" if _has_db(KEY_MODEL_OVERRIDES) else "default",
         },
     }
@@ -798,6 +841,37 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             enabled = str(raw).strip().lower() not in ("0", "false", "no", "off")
         _write(KEY_WS_QUOTA_ENABLED, enabled, actor=actor)
         changed.append("workspace_quota_enabled")
+
+    if "gitlab_base_url" in patch and patch["gitlab_base_url"] is not None:
+        raw = str(patch["gitlab_base_url"]).strip()
+        if raw:
+            url = _normalize_url(raw, field="gitlab_base_url")
+            _write(KEY_GITLAB_BASE, url, actor=actor)
+        else:
+            _delete(KEY_GITLAB_BASE)
+        changed.append("gitlab_base_url")
+
+    if "gitlab_project_path" in patch and patch["gitlab_project_path"] is not None:
+        path = str(patch["gitlab_project_path"]).strip().strip("/")
+        if path:
+            if not _GITLAB_PROJECT_RE.match(path) or len(path) > 256:
+                raise ValueError("gitlab_project_path must look like group/project")
+            _write(KEY_GITLAB_PROJECT, path, actor=actor)
+        else:
+            _delete(KEY_GITLAB_PROJECT)
+        changed.append("gitlab_project_path")
+
+    if patch.get("clear_gitlab_token"):
+        _delete(KEY_GITLAB_TOKEN)
+        changed.append("gitlab_token")
+    else:
+        raw_gl = patch.get("gitlab_token")
+        if isinstance(raw_gl, str) and raw_gl.strip():
+            token = raw_gl.strip()
+            if len(token) > 4096:
+                raise ValueError("gitlab_token too long")
+            _write(KEY_GITLAB_TOKEN, token, actor=actor)
+            changed.append("gitlab_token")
 
     if "workspace_quota_bytes" in patch and patch["workspace_quota_bytes"] is not None:
         n = int(patch["workspace_quota_bytes"])

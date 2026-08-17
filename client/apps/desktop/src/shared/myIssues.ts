@@ -52,7 +52,18 @@ export function isMyIssueUrl(url: string, issueNumber: number): boolean {
   return parsed.pathname.replace(/\/+$/, '') === `/${owner}/${repo}/issues/${issueNumber}`;
 }
 
-export type MyIssueSource = 'github-account' | 'cindy-tool';
+export type MyIssueSource = 'github-account' | 'cindy-tool' | 'awb-bot';
+
+export interface AwbIssueDetail {
+  item: MyIssueItem & { description?: string };
+  comments: Array<{
+    id?: number;
+    body: string;
+    createdAt?: string | null;
+    author: string;
+  }>;
+  webUrl: string;
+}
 
 /** 拿不到实时状态时落在 'unknown',UI 只展示已知信息、不假装知道状态。 */
 export type MyIssueState = 'open' | 'closed' | 'unknown';

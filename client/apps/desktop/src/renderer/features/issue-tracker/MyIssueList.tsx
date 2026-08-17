@@ -16,19 +16,26 @@ import { cn } from '@/lib/utils';
 
 interface MyIssueListProps {
   items: MyIssueItem[];
+  onOpenItem?: (item: MyIssueItem) => void;
 }
 
-export function MyIssueList({ items }: MyIssueListProps) {
+export function MyIssueList({ items, onOpenItem }: MyIssueListProps) {
   return (
     <ul className="flex flex-col">
-      {items.map((item) => (
-        <MyIssueRow key={item.number} item={item} />
+      {items.map((row) => (
+        <MyIssueRow key={row.number} item={row} onOpenItem={onOpenItem} />
       ))}
     </ul>
   );
 }
 
-function MyIssueRow({ item }: { item: MyIssueItem }) {
+function MyIssueRow({
+  item,
+  onOpenItem,
+}: {
+  item: MyIssueItem;
+  onOpenItem?: (item: MyIssueItem) => void;
+}) {
   const { t, i18n } = useTranslation();
 
   const statusLabel =
@@ -43,9 +50,11 @@ function MyIssueRow({ item }: { item: MyIssueItem }) {
     statusLabel,
     item.type ? t(`issueTracker.type.${item.type}`) : null,
     ...item.sources.map((source) =>
-      source === 'cindy-tool'
-        ? t('issueTracker.mine.sourceCindy')
-        : t('issueTracker.mine.sourceGithub'),
+      source === 'awb-bot'
+        ? t('issueTracker.mine.sourceBeatrice')
+        : source === 'cindy-tool'
+          ? t('issueTracker.mine.sourceCindy')
+          : t('issueTracker.mine.sourceGithub'),
     ),
     formatDate(item.createdAt, i18n.language),
     // 显式判 null 而不是 falsy:0 是「已知 0 条」的有效值,不能和 null(未知)混为一谈。
@@ -60,8 +69,8 @@ function MyIssueRow({ item }: { item: MyIssueItem }) {
     <li>
       <button
         type="button"
-        onClick={() => window.electronAPI.openExternal(item.url)}
-        title={t('issueTracker.mine.openOnGithub')}
+        onClick={() => (onOpenItem ? onOpenItem(item) : window.electronAPI.openExternal(item.url))}
+        title={t(onOpenItem ? 'issueTracker.mine.openDetail' : 'issueTracker.mine.openOnGithub')}
         className={cn(
           'group flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left',
           'transition-colors hover:bg-sidebar-item-hover',
