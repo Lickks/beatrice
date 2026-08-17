@@ -17,6 +17,22 @@ export function isAwbRemoteHostId(id: string | null | undefined): boolean {
 }
 
 /**
+ * Claude `--resume` id only. Drops the desktop↔Server binding marker `awb:<sess>`
+ * and other non-uuid placeholders so idle recreate cannot feed a fake resume.
+ */
+export function claudeResumeSessionId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const s = value.trim();
+  if (!s) return undefined;
+  if (s === '<pending>' || s === 'pending' || s === 'new') return undefined;
+  if (s.startsWith('awb:')) return undefined;
+  if (s.startsWith('resume_')) return undefined;
+  if (s.startsWith('usage:')) return undefined;
+  if (s.startsWith('sess_')) return undefined;
+  return s;
+}
+
+/**
  * True only for an explicit default workspace name / `awb://default`.
  * Empty workdir is not default — `parseAwbWorkdir('')` falls back to the name
  * `"default"` for Server RPC, which must not leak into this predicate.

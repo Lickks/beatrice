@@ -599,8 +599,11 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // succeeds. It is not a reusable send target: route it through the
       // existing lazy bootstrap path so Maker.createSession() can retry close
       // and rebuild the handle before dispatching the message.
-      if (sess?.getStatus?.() === 'error') {
-        deps.log.info('send: error session requires recovery before dispatch', { sessionId });
+      if (sess?.getStatus?.() === 'error' || sess?.getStatus?.() === 'closed') {
+        deps.log.info('send: dead session requires recovery before dispatch', {
+          sessionId,
+          status: sess.getStatus?.(),
+        });
         sess = undefined;
       }
       if (sess?.isTurnRunning()) {

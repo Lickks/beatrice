@@ -584,7 +584,7 @@ import {
   materializeQueuedOssAttachmentsDeferred,
   materializeQueuedOssAttachments,
 } from './normalizeAttachments.js';
-import { isAwbRemoteHostId } from '../../shared/awbProfile.js';
+import { claudeResumeSessionId, isAwbRemoteHostId } from '../../shared/awbProfile.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
 import {
@@ -7862,7 +7862,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // 尤其 resumeSessionId 可能是**旧引擎**的原生会话 id——resume 会以错误引擎
       // 解释它)。lazy-create 时刻 DB 行是唯一真源,执行字段无条件对齐。
       co.model = row.model ?? undefined;
-      co.resumeSessionId = row.sdkSessionId ?? undefined;
+      co.resumeSessionId = claudeResumeSessionId(row.sdkSessionId);
       co.providerId = row.providerId;
       co.effort = (row.effort ?? undefined) as CreateOpts['effort'];
       co.fastMode = !!row.fastMode;
@@ -7883,6 +7883,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (!co.providerId || co.providerId === 'xd') {
           co.providerId = 'awb-server';
         }
+        const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+        co.resumeSessionId = await resolveAwbClaudeResumeId(
+          sessionId,
+          co.workingDir,
+          row.sdkSessionId,
+        );
       }
     } catch {
       // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。
@@ -10551,12 +10557,35 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
         if (isAwbRemoteHostId(remoteHostId)) {
-          const live = maker.getSession(sessionId);
+          let live = maker.getSession(sessionId);
+          if (live && (live.getStatus?.() === 'closed' || live.getStatus?.() === 'error')) {
+            live = undefined;
+          }
           if (!live) {
-            throwIpcError(
-              'NOT_FOUND',
-              'Context usage needs a live AWB session — send a message first',
-            );
+            if (!createOpts) {
+              throwIpcError(
+                'NOT_FOUND',
+                'Context usage needs a live AWB session — send a message first',
+              );
+            }
+            const co = buildCreateOptsWithStderr({ ...(createOpts as CreateOpts), id: sessionId });
+            await reconcileCreateOptsAgainstDb(sessionId, co);
+            if (co.agentKind !== 'claude-code' && co.agentKind !== 'pi') {
+              throwIpcError(
+                'UNSUPPORTED_CAPABILITY',
+                `Agent ${co.agentKind} does not support context usage`,
+              );
+            }
+            try {
+              await ensureRemoteReadyForSessionStart({ createOpts: co });
+              const boot = await bootstrapSession(co);
+              live = boot.session;
+            } catch (err) {
+              throwIpcError(
+                'INTERNAL',
+                err instanceof Error ? err.message : 'context usage lazy create failed',
+              );
+            }
           }
           if (live.agentKind !== 'claude-code' && live.agentKind !== 'pi') {
             throwIpcError(

@@ -7,6 +7,7 @@
 
 import {
   AWB_REMOTE_HOST_ID,
+  claudeResumeSessionId,
   isAwbRemoteHostId,
   parseAwbWorkdir,
 } from '../../shared/awbProfile.js';
@@ -294,6 +295,33 @@ export async function attachAwbServerSession(
       err: err instanceof Error ? err.message : String(err),
     });
     return null;
+  }
+}
+
+/**
+ * Claude `--resume` uuid for an AWB desktop session.
+ * Never returns the `awb:<serverId>` binding marker.
+ * Looks up Server sessions.resume_id after ensuring the desktop↔Server bind.
+ */
+export async function resolveAwbClaudeResumeId(
+  desktopSessionId: string,
+  workdir: string | null | undefined,
+  localSdkSessionId?: string | null,
+): Promise<string | undefined> {
+  const local = claudeResumeSessionId(localSdkSessionId);
+  if (local) return local;
+  try {
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir);
+    const sess = await client().rpc<{ resume_id?: string | null }>('session_get', {
+      session_id: awbSessionId,
+    });
+    return claudeResumeSessionId(sess?.resume_id);
+  } catch (err) {
+    log.warn('resolveAwbClaudeResumeId failed', {
+      desktopSessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return undefined;
   }
 }
 

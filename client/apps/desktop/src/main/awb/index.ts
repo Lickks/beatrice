@@ -68,6 +68,7 @@ export {
   attachAwbServerSession,
   clearAwbSessionMap,
   decodeAwbSdkSessionId,
+  resolveAwbClaudeResumeId,
   awbLogicalWorkspaceKey,
   buildAwbTurnMessageText,
   AWB_REMOTE_HOST_ID as AWB_REMOTE_HOST_ID_FROM_TRANSPORT,

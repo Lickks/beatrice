@@ -1,5 +1,6 @@
 import type { Session, SessionMeta } from '@cindy/maker-core';
 
+import { claudeResumeSessionId } from '../../shared/awbProfile.js';
 import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { markOrcaMcpHydratedIfNeeded } from '../maker-ipc/orcaMcpHydrationCache.js';
 import { preparePersistedOrcaSessionStart } from '../maker-ipc/orcaSessionStartOptions.js';
@@ -58,12 +59,15 @@ export async function restoreSessionForGoal(
     const providerId = row?.providerId ?? null;
     if (isAwbRemoteHostId(remoteHostId) || isAwbProviderId(providerId)) {
       try {
+        const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+        const workingDir = row?.workingDir ?? 'awb://default';
         const opts: MakerSessionCreateOpts = {
           id: sessionId,
           agentKind: 'claude-code',
-          workingDir: row?.workingDir ?? 'awb://default',
+          workingDir,
           remoteHostId: 'awb',
           providerId: providerId ?? 'awb-server',
+          resumeSessionId: await resolveAwbClaudeResumeId(sessionId, workingDir, null),
         };
         const session = await deps.maker.createSession(opts);
         (deps.wireSession ?? wireSessionToIpc)(session);
@@ -82,6 +86,15 @@ export async function restoreSessionForGoal(
 
   try {
     const row = await (deps.getSessionRow ?? getSessionRowSnapshot)(sessionId);
+    let resumeSessionId = claudeResumeSessionId(meta.sdkSessionId);
+    if (!resumeSessionId && isAwbRemoteHostId(meta.remoteHostId)) {
+      const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+      resumeSessionId = await resolveAwbClaudeResumeId(
+        sessionId,
+        meta.workDir,
+        meta.sdkSessionId,
+      );
+    }
     const opts: MakerSessionCreateOpts = {
       id: sessionId,
       agentKind: meta.agentKind,
@@ -90,13 +103,7 @@ export async function restoreSessionForGoal(
       effort: meta.effort,
       permissionMode: meta.permissionMode,
       fastMode: meta.fastMode,
-      // AWB: do not pass awb:<serverId> as Claude resume uuid.
-      resumeSessionId:
-        isAwbRemoteHostId(meta.remoteHostId) &&
-        typeof meta.sdkSessionId === 'string' &&
-        meta.sdkSessionId.startsWith('awb:')
-          ? undefined
-          : meta.sdkSessionId,
+      resumeSessionId,
       remoteHostId: meta.remoteHostId,
       // A persisted null explicitly selects the Beatrice default route for Pi;
       // only a missing row has no route value to pass through. Do not use

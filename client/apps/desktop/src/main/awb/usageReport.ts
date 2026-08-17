@@ -5,6 +5,7 @@
  * push usage after each claude-code done so admin_operator_usage has data.
  */
 
+import { claudeResumeSessionId } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
 import { readAwbProfile } from './store.js';
@@ -28,15 +29,7 @@ export type AwbUsageReportPayload = {
 
 /** True only for a Claude CLI / SDK session id we can store as resume_id. */
 export function isReportableClaudeSessionId(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const s = value.trim();
-  if (!s) return false;
-  if (s === '<pending>' || s === 'pending' || s === 'new') return false;
-  if (s.startsWith('awb:')) return false;
-  if (s.startsWith('resume_')) return false;
-  if (s.startsWith('usage:')) return false;
-  if (s.startsWith('sess_')) return false;
-  return true;
+  return claudeResumeSessionId(value) !== undefined;
 }
 
 /**

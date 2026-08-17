@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Session, SessionMeta } from '@cindy/maker-core';
 
+vi.mock('../../awb/chatTransport.js', () => ({
+  resolveAwbClaudeResumeId: vi.fn(async () => 'claude-resume-from-server'),
+}));
+
 import { restoreSessionForGoal, type RestoreGoalSessionDeps } from '../sessionRestore';
 
 const META: SessionMeta = {
@@ -171,6 +175,29 @@ describe('Goal dormant session restore', () => {
         id: 'awb-product',
         remoteHostId: 'awb',
         providerId: 'awb-server',
+        resumeSessionId: 'claude-resume-from-server',
+      }),
+    );
+  });
+
+  it('drops awb: binding markers from resumeSessionId', async () => {
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue({
+          ...META,
+          agentKind: 'claude-code',
+          remoteHostId: 'awb',
+          sdkSessionId: 'awb:sess_bound',
+          workDir: 'awb://ws',
+        }),
+        createSession: vi.fn().mockResolvedValue(fakeSession()),
+      },
+    });
+    await restoreSessionForGoal('session-1', deps);
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resumeSessionId: 'claude-resume-from-server',
       }),
     );
   });

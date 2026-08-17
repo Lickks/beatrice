@@ -30,6 +30,7 @@ import {
 } from '@/contexts/dataOwnerGeneration';
 import { isDataOwnerPushStamp } from '../../shared/dataOwnerPush';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion';
+import { claudeResumeSessionId } from '../../shared/awbProfile';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import {
   formatRemoteError,
@@ -10843,7 +10844,9 @@ export function buildCreateOptsForCurrentSession(
     ...(deviceLinkRemote ? {} : { makerMemoryEnabled: getMakerMemoryEnabled() }),
     ...(current.remoteHostId ? { remoteHostId: current.remoteHostId } : {}),
     ...(opts?.vendorOptions ? { vendorOptions: opts.vendorOptions } : {}),
-    ...(current.sdkSessionId ? { resumeSessionId: current.sdkSessionId } : {}),
+    ...(claudeResumeSessionId(current.sdkSessionId)
+      ? { resumeSessionId: claudeResumeSessionId(current.sdkSessionId) }
+      : {}),
   };
 }
 
@@ -13404,8 +13407,8 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
         fastMode: session.fastMode ?? state.fastMode,
         planMode: false,
         ...(session.providerId !== undefined ? { providerId: session.providerId } : {}),
-        ...((session.sdkSessionId ?? state.sdkSessionId)
-          ? { resumeSessionId: (session.sdkSessionId ?? state.sdkSessionId) as string }
+        ...(claudeResumeSessionId(session.sdkSessionId ?? state.sdkSessionId)
+          ? { resumeSessionId: claudeResumeSessionId(session.sdkSessionId ?? state.sdkSessionId) }
           : {}),
         // SSH remote 与本地同语义: Maker Memory 跟随控制端全局开关 (scope 由
         // maker-core 按 remoteHostId+workingDir 隔离), 这里不再强制关闭;
