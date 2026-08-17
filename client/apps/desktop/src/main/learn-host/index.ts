@@ -280,10 +280,6 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
           await cleanupAwbLearnServerDir(awbLearnTarget(originWorkdir.workDir), runId).catch(
             () => undefined,
           );
-          // 蒸馏会话是临时物，Server 工作区删了就该从侧栏消失。
-          if (run?.sessionId) {
-            await deps.maker.closeSession(run.sessionId).catch(() => undefined);
-          }
         }
         await cleanupStaging(runId);
       },
