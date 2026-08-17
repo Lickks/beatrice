@@ -386,20 +386,12 @@ export function ScheduleFormDialog({
 
   useEffect(() => {
     if (!open || !awbProduct) return;
-    if ((form.executionMode ?? 'agent') === 'script') setField('executionMode', 'agent');
-    if (form.useWorktree) setField('useWorktree', false);
     if (form.notifyFeishu) setField('notifyFeishu', false);
     if (form.notifyWecomGroup) setField('notifyWecomGroup', false);
-    if (form.preRunHookEnabled) setField('preRunHookEnabled', false);
-    if (form.preRunHookCommand) setField('preRunHookCommand', '');
   }, [
     awbProduct,
-    form.executionMode,
     form.notifyFeishu,
     form.notifyWecomGroup,
-    form.preRunHookCommand,
-    form.preRunHookEnabled,
-    form.useWorktree,
     open,
     setField,
   ]);

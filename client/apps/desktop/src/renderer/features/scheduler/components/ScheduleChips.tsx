@@ -1152,7 +1152,22 @@ export function ModelEffortChip({
   const { providers: localProviders } = useProviders();
   const providers = awbCatalog.active ? awbCatalog.providers : localProviders;
   const xdConnected = providers.some((p) => p.id === 'xd' && p.connected);
-  const availableModels = caps.capabilities?.availableModels;
+  // AWB 下 trigger 的模型源也必须来自 Server catalog，否则选中后 trigger 找不到
+  // current、永远显示 default。构造为 ModelDescriptor 让 trigger 解析与聊天同口径。
+  const availableModels = awbCatalog.active
+    ? (awbCatalog.capabilities?.availableModels ?? []).map(
+        (m): ModelDescriptor => ({
+          id: m.id,
+          displayName: m.displayName,
+          contextWindow: m.contextWindow,
+          efforts: m.efforts ?? [],
+          defaultEffort: m.defaultEffort ?? null,
+          mode: m.mode,
+          group: m.group,
+          supportsFastMode: m.supportsFastMode,
+        }),
+      )
+    : caps.capabilities?.availableModels;
   const models = useMemo(
     () =>
       (availableModels ?? []).filter(
