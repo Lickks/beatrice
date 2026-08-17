@@ -5673,6 +5673,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       try {
         const s = maker.listActiveSessions().find((x) => x.id === sessionId);
         if (s) {
+          // AWB 会话:wf 文件在 Server 容器 operator CLAUDE_CONFIG_DIR,走 RPC。
+          if (isAwbRemoteHostId(s.remoteHostId ?? null)) {
+            const { fetchAwbWorkflowProgress } = await import('../awb/chatTransport.js');
+            return await fetchAwbWorkflowProgress(sessionId, taskId, s.sdkSessionId);
+          }
           // SSH 远程工作区会话(s.remoteHostId):Claude CLI 跑在 SSH 远端主机,workflow
           // 记录文件写在**SSH 远端 HOME** 下 —— 用本机 os.homedir() 拼目录必落空,读远端
           // 文件需经 remote-file-service,暂不支持 → 返回 null,renderer 回退到 workflow 级
@@ -5708,7 +5713,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const row = rows[0];
         // sdkSessionId 允许为空:/clear 会把它置 null,但旧 wf 记录文件仍在,
         // reader 会跳过精确目录直接跨目录扫描(taskId 全局唯一)。
-        if (!row || row.remoteHostId || !row.workingDir) return null;
+        if (!row || !row.workingDir) return null;
+        if (isAwbRemoteHostId(row.remoteHostId)) {
+          const { fetchAwbWorkflowProgress } = await import('../awb/chatTransport.js');
+          return await fetchAwbWorkflowProgress(sessionId, taskId, row.sdkSessionId);
+        }
+        if (row.remoteHostId) return null;
         return await readWorkflowProgressForSession(
           os.homedir(),
           row.workingDir,

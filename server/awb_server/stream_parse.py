@@ -807,6 +807,64 @@ class StreamAccumulator:
         return True
 
 
+_WORKFLOW_PROGRESS_MAX_ENTRIES = 2000
+_WORKFLOW_PROGRESS_PREVIEW_MAX = 300
+_WORKFLOW_PROGRESS_SUMMARY_MAX = 160
+_WORKFLOW_PROGRESS_TEXT_MAX = 200
+_WORKFLOW_PROGRESS_STRING_FIELDS = (
+    ("title", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("label", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("phaseTitle", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("agentId", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("model", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("state", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("lastToolName", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("agentType", _WORKFLOW_PROGRESS_TEXT_MAX),
+    ("lastToolSummary", _WORKFLOW_PROGRESS_SUMMARY_MAX),
+    ("resultPreview", _WORKFLOW_PROGRESS_PREVIEW_MAX),
+    ("promptPreview", _WORKFLOW_PROGRESS_PREVIEW_MAX),
+    ("error", _WORKFLOW_PROGRESS_PREVIEW_MAX),
+)
+_WORKFLOW_PROGRESS_NUMBER_FIELDS = (
+    "phaseIndex",
+    "queuedAt",
+    "startedAt",
+    "lastProgressAt",
+    "attempt",
+)
+
+
+def _normalize_workflow_progress(raw: Any) -> list[dict[str, Any]] | None:
+    """Defensive narrow of CLI ``workflow_progress`` (same contract as desktop)."""
+    if not isinstance(raw, list):
+        return None
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if len(out) >= _WORKFLOW_PROGRESS_MAX_ENTRIES:
+            break
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind not in ("workflow_phase", "workflow_agent"):
+            continue
+        index = item.get("index")
+        if not isinstance(index, (int, float)) or isinstance(index, bool):
+            continue
+        entry: dict[str, Any] = {"type": kind, "index": index}
+        for key, max_len in _WORKFLOW_PROGRESS_STRING_FIELDS:
+            value = item.get(key)
+            if isinstance(value, str) and value:
+                entry[key] = value if len(value) <= max_len else f"{value[: max_len - 1]}…"
+        for key in _WORKFLOW_PROGRESS_NUMBER_FIELDS:
+            value = item.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                entry[key] = value
+        if isinstance(item.get("cached"), bool):
+            entry["cached"] = item["cached"]
+        out.append(entry)
+    return out or None
+
+
 def _to_agent_task_update(
     obj: dict[str, Any],
     task_parent_by_id: dict[str, str],
@@ -879,6 +937,9 @@ def _to_agent_task_update(
         update["workflowName"] = obj["workflow_name"]
     if isinstance(obj.get("last_tool_name"), str) and obj["last_tool_name"]:
         update["lastToolName"] = obj["last_tool_name"]
+    workflow_progress = _normalize_workflow_progress(obj.get("workflow_progress"))
+    if workflow_progress:
+        update["workflowProgress"] = workflow_progress
     usage = obj.get("usage")
     if isinstance(usage, dict):
         u: dict[str, Any] = {}

@@ -78,6 +78,7 @@ class RpcRouter:
             "session_create": self.session_create,
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
+            "workflow_progress_get": self.workflow_progress_get,
             "session_compact": self.session_compact,
             "worktree_detect": self.worktree_detect,
             "worktree_branches": self.worktree_branches,
@@ -621,6 +622,54 @@ class RpcRouter:
         if not s:
             raise RpcError("session not found", "not_found", 404)
         return s
+
+    def workflow_progress_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Read a Claude workflow ``wf_*.json`` from the operator Claude home.
+
+        Desktop ``/workflows`` and AgentTaskCard use this on AWB sessions
+        (``remoteHostId === 'awb'``) because the record lives in the container
+        ``CLAUDE_CONFIG_DIR``, not the operator's laptop ``~/.claude``.
+
+        Returns ``{"progress": <tree>|null}`` so the HTTP RPC envelope can
+        still carry a result when the file is missing (desktop then falls
+        back to the live event-stream card).
+        """
+        from .runtime_claude import normalize_claude_resume_id
+        from . import workflow_progress as wfprog
+
+        require_operator(ctx)
+        assert ctx.operator is not None
+        task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
+        if not task_id:
+            raise RpcError("task_id required", "bad_params")
+
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        working_dir = str(params.get("working_dir") or params.get("workingDir") or "").strip()
+        sdk_session_id = normalize_claude_resume_id(
+            params.get("sdk_session_id") or params.get("sdkSessionId")
+        )
+
+        if sid:
+            sess = self.store.get_session(ctx.operator, sid)
+            if not sess:
+                raise RpcError("session not found", "not_found", 404)
+            ws_path = str(sess.get("workspace_path") or "").strip()
+            if ws_path:
+                working_dir = ws_path
+            if not sdk_session_id:
+                sdk_session_id = normalize_claude_resume_id(sess.get("resume_id"))
+
+        config_dir = wfprog.resolve_claude_config_dir(ctx.operator.home_dir)
+        if config_dir is None or not working_dir:
+            return {"progress": None}
+        return {
+            "progress": wfprog.read_workflow_progress_for_session(
+                config_dir,
+                working_dir,
+                sdk_session_id,
+                task_id,
+            )
+        }
 
     # --- git worktree (Cindy-parity isolation inside a workspace) ---
 

@@ -12,6 +12,7 @@ import {
   parseAwbWorkdir,
 } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
+import type { WorkflowProgress } from '../../shared/workflow-progress.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { readAwbProfile } from './store.js';
 
@@ -405,6 +406,44 @@ export async function clearAwbServerResumeBindingForSession(
       desktopSessionId,
       err: err instanceof Error ? err.message : String(err),
     });
+  }
+}
+
+/**
+ * Read a workflow per-agent tree from AWB Server (`wf_*.json` in the
+ * operator Claude home). Best-effort: missing binding / missing file /
+ * RPC failure all return null so the UI can fall back to the live card.
+ */
+export async function fetchAwbWorkflowProgress(
+  desktopSessionId: string,
+  taskId: string,
+  liveSdkSessionId?: string | null,
+): Promise<WorkflowProgress | null> {
+  if (!taskId) return null;
+  try {
+    const cached = sessionMap.get(desktopSessionId);
+    const awbSessionId =
+      cached?.awbSessionId ?? (await readDesktopAwbBinding(desktopSessionId)).awbSessionId;
+    if (!awbSessionId) return null;
+    const sdkSessionId = claudeResumeSessionId(liveSdkSessionId);
+    const res = await client().rpc<{ progress?: WorkflowProgress | null }>(
+      'workflow_progress_get',
+      {
+        session_id: awbSessionId,
+        task_id: taskId,
+        ...(sdkSessionId ? { sdk_session_id: sdkSessionId } : {}),
+      },
+    );
+    const progress = res?.progress;
+    if (!progress || typeof progress !== 'object' || !progress.runId) return null;
+    return progress;
+  } catch (err) {
+    log.warn('fetchAwbWorkflowProgress failed', {
+      desktopSessionId,
+      taskId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
   }
 }
 

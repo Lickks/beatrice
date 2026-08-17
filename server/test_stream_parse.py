@@ -313,6 +313,43 @@ def test_system_task_started() -> None:
     assert tasks[0]["title"] == "Scout repo"
 
 
+def test_system_task_progress_forwards_workflow_progress() -> None:
+    acc = StreamAccumulator()
+    pieces = acc.feed_line(
+        json.dumps(
+            {
+                "type": "system",
+                "subtype": "task_progress",
+                "task_id": "wck6qx0q1",
+                "task_type": "local_workflow",
+                "workflow_name": "wf-probe",
+                "workflow_progress": [
+                    {"type": "workflow_phase", "index": 1, "title": "Write hello"},
+                    {
+                        "type": "workflow_agent",
+                        "index": 1,
+                        "label": "write-hello",
+                        "state": "done",
+                        "agentId": "a98c94102b1647911",
+                        "phaseTitle": "Write hello",
+                        "phaseIndex": 1,
+                    },
+                    {"type": "skip-me", "index": 9},
+                ],
+            }
+        )
+    )
+    tasks = [p.agent_task for p in pieces if p.agent_task]
+    assert len(tasks) == 1
+    tree = tasks[0]["workflowProgress"]
+    assert len(tree) == 2
+    assert tree[0]["type"] == "workflow_phase"
+    assert tree[0]["title"] == "Write hello"
+    assert tree[1]["type"] == "workflow_agent"
+    assert tree[1]["label"] == "write-hello"
+    assert tree[1]["agentId"] == "a98c94102b1647911"
+
+
 def test_compact_boundary_system_frame() -> None:
     """Local translator parity: compact_boundary is structured, not chat text."""
     acc = StreamAccumulator()
@@ -404,6 +441,7 @@ def main() -> int:
     test_thinking_final_from_assistant()
     test_parent_tool_use_id_on_tool()
     test_system_task_started()
+    test_system_task_progress_forwards_workflow_progress()
     test_compact_boundary_system_frame()
     test_compact_status_and_result_are_not_text()
     test_looks_like_stream_json_dump()
