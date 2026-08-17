@@ -56,6 +56,9 @@ type OpRow = {
 
 type Overview = {
   days: number;
+  start_date: string;
+  end_date: string;
+  granularity: "day" | "hour";
   totals: any;
   daily: DailyRow[];
   models: ModelRow[];
@@ -252,9 +255,11 @@ export default function UsagePage() {
 
           <div className="panel">
             <h3>
-              按日趋势
+              {data.granularity === "hour" ? "按小时趋势" : "按日趋势"}
               <span className="muted" style={{ fontWeight: 400, marginLeft: ".5rem", fontSize: "12px" }}>
-                近 {data.days} 天
+                {data.granularity === "hour"
+                  ? `${data.start_date} 每小时`
+                  : `近 ${data.days} 天`}
               </span>
             </h3>
             <div className="usage-bars">
@@ -272,7 +277,9 @@ export default function UsagePage() {
                       className="usage-bar-fill"
                       style={{ height: `${Math.max(h, d.total_tokens ? 2 : 0)}%` }}
                     />
-                    <div className="usage-bar-label">{d.day.slice(5)}</div>
+                    <div className="usage-bar-label">
+                      {data.granularity === "hour" ? `${d.day.slice(11)}时` : d.day.slice(5)}
+                    </div>
                   </div>
                 );
               })}
@@ -361,7 +368,7 @@ export default function UsagePage() {
                         <div
                           key={d.day}
                           className="op-mini-bar"
-                          title={`${d.day}：${fmtExact(d.total_tokens || 0)} tokens`}
+                          title={`${d.day}${data.granularity === "hour" ? "时" : ""}：${fmtExact(d.total_tokens || 0)} tokens`}
                           style={{
                             height: `${Math.max(d.total_tokens ? 12 : 2, Math.round(((d.total_tokens || 0) / m) * 100))}%`,
                           }}

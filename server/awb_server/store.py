@@ -1705,6 +1705,9 @@ class Store:
 
         since = start.isoformat()
         until = (end + timedelta(days=1)).isoformat()
+        # 单日区间按小时聚合（24 根柱），多日区间按天聚合
+        hourly = start == end
+        bucket = "LEFT(t.created_at, 13)" if hourly else "LEFT(t.created_at, 10)"
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -1724,14 +1727,14 @@ class Store:
                 )
                 totals = dict(cur.fetchone() or {})
                 cur.execute(
-                    "SELECT LEFT(created_at, 10) AS day, "
+                    f"SELECT {bucket} AS day, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(output_tokens),0) AS output_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns WHERE created_at >= %s AND created_at < %s "
-                    "GROUP BY LEFT(created_at, 10) ORDER BY day",
+                    "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
+                    f"GROUP BY {bucket} ORDER BY day",
                     (since, until),
                 )
                 daily_rows = [dict(r) for r in cur.fetchall()]
@@ -1748,16 +1751,16 @@ class Store:
                 )
                 model_rows = [dict(r) for r in cur.fetchall()]
                 cur.execute(
-                    "SELECT COALESCE(o.name, CONCAT('op#', t.operator_id)) AS operator, "
+                    f"SELECT COALESCE(o.name, CONCAT('op#', t.operator_id)) AS operator, "
                     "t.operator_id, "
-                    "LEFT(t.created_at, 10) AS day, "
+                    f"{bucket} AS day, "
                     "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
                     "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
                     "WHERE t.created_at >= %s AND t.created_at < %s "
-                    "GROUP BY t.operator_id, LEFT(t.created_at, 10) "
+                    f"GROUP BY t.operator_id, {bucket} "
                     "ORDER BY operator, day",
                     (since, until),
                 )
@@ -1769,23 +1772,39 @@ class Store:
             except (TypeError, ValueError):
                 return 0
 
-        # global daily series with zero-filled calendar days
+        # global daily series with zero-filled buckets (hours for single-day range)
         day_map = {r["day"]: r for r in daily_rows if r.get("day")}
         daily: list[dict[str, Any]] = []
-        for i in range(days - 1, -1, -1):
-            d = (end - timedelta(days=i)).isoformat()
-            row = day_map.get(d) or {}
-            daily.append(
-                {
-                    "day": d,
-                    "input_tokens": _i(row.get("input_tokens")),
-                    "output_tokens": _i(row.get("output_tokens")),
-                    "total_tokens": _i(row.get("input_tokens")) + _i(row.get("output_tokens")),
-                    "total_cost_usd": float(row.get("total_cost_usd") or 0),
-                    "turns": _i(row.get("turns")),
-                    "sessions": _i(row.get("sessions")),
-                }
-            )
+        if hourly:
+            for h in range(24):
+                d = f"{end.isoformat()} {h:02d}"
+                row = day_map.get(d) or {}
+                daily.append(
+                    {
+                        "day": d,
+                        "input_tokens": _i(row.get("input_tokens")),
+                        "output_tokens": _i(row.get("output_tokens")),
+                        "total_tokens": _i(row.get("input_tokens")) + _i(row.get("output_tokens")),
+                        "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                        "turns": _i(row.get("turns")),
+                        "sessions": _i(row.get("sessions")),
+                    }
+                )
+        else:
+            for i in range(days - 1, -1, -1):
+                d = (end - timedelta(days=i)).isoformat()
+                row = day_map.get(d) or {}
+                daily.append(
+                    {
+                        "day": d,
+                        "input_tokens": _i(row.get("input_tokens")),
+                        "output_tokens": _i(row.get("output_tokens")),
+                        "total_tokens": _i(row.get("input_tokens")) + _i(row.get("output_tokens")),
+                        "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                        "turns": _i(row.get("turns")),
+                        "sessions": _i(row.get("sessions")),
+                    }
+                )
 
         # per-operator: aggregate over days + per-day series for mini trends
         op_map: dict[str, dict[str, Any]] = {}
@@ -1837,6 +1856,7 @@ class Store:
             "since": since,
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
+            "granularity": "hour" if hourly else "day",
             "totals": {
                 "input_tokens": tin,
                 "output_tokens": tout,
