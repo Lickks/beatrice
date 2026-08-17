@@ -25,6 +25,7 @@ import {
   buildHookCommandForScriptFile,
   applyRunMode,
   buildScheduleInput,
+  buildScriptConfig,
   canSubmitSessionBinding,
   captureBinding,
   deriveRunMode,
@@ -787,6 +788,28 @@ describe('buildHookCommandForScriptFile(脚本文件 → 调用命令)', () => {
         platform: 'darwin',
       }),
     ).toBe("node '/Repo/check.mjs'");
+  });
+});
+
+describe('buildScriptConfig — AWB 强制清空协议能力', () => {
+  const scriptForm = (): ScheduleFormState =>
+    makeForm({
+      executionMode: 'script',
+      scriptCommand: 'python job.py',
+      scriptCapabilities: ['jira.read', 'sessions.dispatch'],
+    });
+
+  it('非产品模式保留勾选的能力', () => {
+    process.env.AWB_PRODUCT_MODE = '0';
+    expect(buildScriptConfig(scriptForm())?.capabilities).toEqual([
+      'jira.read',
+      'sessions.dispatch',
+    ]);
+  });
+
+  it('产品模式强制 capabilities=[]（无 Cindy Ghost / JSONL 协议）', () => {
+    process.env.AWB_PRODUCT_MODE = '1';
+    expect(buildScriptConfig(scriptForm())?.capabilities).toEqual([]);
   });
 });
 

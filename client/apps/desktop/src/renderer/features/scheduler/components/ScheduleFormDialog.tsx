@@ -388,10 +388,12 @@ export function ScheduleFormDialog({
     if (!open || !awbProduct) return;
     if (form.notifyFeishu) setField('notifyFeishu', false);
     if (form.notifyWecomGroup) setField('notifyWecomGroup', false);
+    if ((form.scriptCapabilities ?? []).length > 0) setField('scriptCapabilities', []);
   }, [
     awbProduct,
     form.notifyFeishu,
     form.notifyWecomGroup,
+    form.scriptCapabilities,
     open,
     setField,
   ]);
@@ -720,6 +722,7 @@ export function ScheduleFormDialog({
 
             {isScriptMode && (
               <div className="flex flex-col gap-3 rounded-xl border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] p-4">
+                {!awbProduct && (
                 <div className="flex gap-2 rounded-xl border border-[var(--settings-input-border)] bg-[var(--cmd-palette-bg)] p-3">
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cmd-palette-item-meta)]" aria-hidden="true" />
                   <div className="min-w-0 text-xs leading-[1.5] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
@@ -735,6 +738,7 @@ export function ScheduleFormDialog({
                     </details>
                   </div>
                 </div>
+                )}
                 <label className="text-xs text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
                   {t('scheduler.editor.script.command')}
                 </label>
@@ -770,13 +774,17 @@ export function ScheduleFormDialog({
                   placeholder={t('scheduler.editor.script.timeoutPlaceholder')}
                   className="h-10 rounded-full border border-[var(--settings-input-border)] bg-transparent px-4 text-sm text-[var(--settings-input-text)] outline-none"
                 />
-                <label className="text-xs text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
-                  {t('scheduler.editor.script.capabilitiesLabel')}
-                </label>
-                <ScriptCapabilityMultiSelect
-                  value={form.scriptCapabilities ?? []}
-                  onChange={(next) => setField('scriptCapabilities', next)}
-                />
+                {!awbProduct && (
+                  <>
+                    <label className="text-xs text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
+                      {t('scheduler.editor.script.capabilitiesLabel')}
+                    </label>
+                    <ScriptCapabilityMultiSelect
+                      value={form.scriptCapabilities ?? []}
+                      onChange={(next) => setField('scriptCapabilities', next)}
+                    />
+                  </>
+                )}
               </div>
             )}
 

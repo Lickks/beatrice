@@ -23,7 +23,7 @@ import {
 } from '@cindy/model-providers';
 import type { SessionReference } from '../../../../shared/sessionReference';
 import { AWB_DEFAULT_WORKDIR, AWB_REMOTE_HOST_ID } from '../../../../shared/awbProfile';
-import { awbRequireRemoteWorkspace } from '../../../../shared/awbProductMode';
+import { awbRequireRemoteWorkspace, isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 
 /** Effort 白名单 — 与 Phase 2 mapper enum 一致;UI 提交前的最后一道关卡。 */
 export const EFFORT_VALUES = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
@@ -492,9 +492,13 @@ export function buildScriptConfig(
 ): CreateScheduleInput['scriptConfig'] {
   if (form.executionMode !== 'script' || !form.scriptCommand?.trim()) return undefined;
   const timeoutMs = parseScriptTimeoutMs(form.scriptTimeoutSec ?? '');
+  // AWB 脚本走 Server workspace_exec，没有 Cindy Ghost / JSONL 能力协议。
+  const capabilities = isAwbProductModeEnabled()
+    ? []
+    : [...new Set(form.scriptCapabilities ?? [])];
   return {
     command: form.scriptCommand.trim(),
-    capabilities: [...new Set(form.scriptCapabilities ?? [])],
+    capabilities,
     ...(timeoutMs ? { timeoutMs } : {}),
   };
 }
