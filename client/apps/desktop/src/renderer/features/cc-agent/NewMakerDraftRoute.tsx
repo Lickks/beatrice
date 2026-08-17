@@ -4409,11 +4409,6 @@ export function NewMakerDraftRoute() {
     ],
   );
 
-  const handleBeforeVoiceInputStart = useCallback(async () => {
-    const { proceed } = await vendorAuthGate.checkAndConfirm('codex', { purpose: 'voice-input' });
-    return proceed;
-  }, [vendorAuthGate]);
-
   const handleQuickStart = useCallback(
     (labelKey: (typeof createAgentQuickStarts)[number]['labelKey']) => {
       const text = t(labelKey);
@@ -4669,7 +4664,6 @@ export function NewMakerDraftRoute() {
                 <div className="w-full">
                   <ChatInput
                     onSend={handleSend}
-                    onBeforeVoiceInputStart={handleBeforeVoiceInputStart}
                     externalDragOver={pageDragOver}
                     visualVariant="create-agent"
                     compactToolbar

@@ -1,14 +1,11 @@
 /**
  * ContactsSection — Settings → 个性化 下的「智能通讯录」小节。
  *
- * 形态(有意保持极简, 不占顶级导航): 开关与手动管理仍在主卡片；开启后
- * 常驻一个「让 AI 帮你管理通讯录」入口。这个入口不按空库状态隐藏：第一次
- * 可用于建库，后续继续处理补充、去重与待确认项。
+ * 形态(有意保持极简, 不占顶级导航): 开关与手动管理在主卡片。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import { BookUser, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
+import { BookUser, RefreshCw, ShieldCheck } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -21,17 +18,14 @@ import {
   type ContactsStats,
 } from '@/lib/contactsService';
 import { ContactsManagerDialog } from './ContactsManagerDialog';
-import { prefillContactsAiSessionDraft } from './startContactsAiSession';
 
 const log = createLogger('ContactsSection');
 
 export function ContactsSection() {
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
 
   const [enabled, setEnabled] = useState(false);
   const [togglePending, setTogglePending] = useState(false);
-  const [aiSessionPending, setAiSessionPending] = useState(false);
   const [stats, setStats] = useState<ContactsStats | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<ContactsDeviceSyncStatus | null>(null);
@@ -90,26 +84,6 @@ export function ContactsSection() {
     },
     [enabled, t],
   );
-
-  /** 常驻 AI 管理入口：先打开 contacts 插件，再预填普通新任务草稿。 */
-  const startAiSession = useCallback(async () => {
-    if (togglePending || aiSessionPending) return;
-    setAiSessionPending(true);
-    try {
-      const pluginState = await window.electronAPI.maker.plugins.getState('contacts');
-      if (!pluginState.effectiveEnabled) {
-        await window.electronAPI.maker.plugins.setEnabled('contacts', true);
-      }
-      prefillContactsAiSessionDraft(t('settings.contacts.guide.managementPrompt'));
-      setManagerOpen(false);
-      navigate('/cc-agent/new');
-    } catch (err) {
-      log.warn('plugins.setEnabled(contacts) before AI entry failed', err);
-      toast.error(t('settings.builtinTools.toast.toggleFailed'));
-    } finally {
-      setAiSessionPending(false);
-    }
-  }, [aiSessionPending, navigate, t, togglePending]);
 
   const statsLine =
     stats && (stats.people > 0 || stats.orgs > 0 || stats.groups > 0)
@@ -336,35 +310,6 @@ export function ContactsSection() {
         </div>
       </div>
 
-      {/* 唯一常驻入口：不按空库状态隐藏，空库可建库，非空库可继续补充与整理。 */}
-      {enabled && (
-        <div
-          className={cn(
-            'flex flex-col gap-2.5 rounded-xl px-4 py-3',
-            'bg-[var(--settings-input-bg)]',
-          )}
-        >
-          <p className="min-w-0 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-            {t('settings.contacts.guide.hint')}
-          </p>
-          <div>
-            <button
-              type="button"
-              onClick={() => void startAiSession()}
-              disabled={togglePending || aiSessionPending}
-              className={cn(
-                'flex shrink-0 select-none items-center gap-1.5 rounded-full px-6 py-2.5 text-13 font-medium transition-colors active:scale-[0.98]',
-                'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:opacity-90',
-                'disabled:cursor-not-allowed disabled:opacity-50',
-              )}
-            >
-              <Sparkles size={14} />
-              {t('settings.contacts.guide.cta')}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* 管理浮层仍可复用同一个预填入口。 */}
       <ContactsManagerDialog
         open={managerOpen}
@@ -373,7 +318,6 @@ export function ContactsSection() {
         syncPending={syncPending}
         syncSummary={syncSummary}
         onSyncNow={() => void handleSyncNow()}
-        {...(enabled ? { onAiOrganize: startAiSession } : {})}
       />
     </div>
   );

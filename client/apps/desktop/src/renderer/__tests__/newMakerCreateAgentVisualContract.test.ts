@@ -90,7 +90,6 @@ describe('NewMakerDraftRoute CREATE AGENT visual contract', () => {
 
     for (const invariant of [
       'onSend={handleSend}',
-      'onBeforeVoiceInputStart={handleBeforeVoiceInputStart}',
       'externalDragOver={pageDragOver}',
       'sessionId={undefined}',
       'initialWorkingDir={effectiveWorkingDir}',
@@ -300,9 +299,6 @@ describe('NewMakerDraftRoute CREATE AGENT visual contract', () => {
     expect(modelSelectorSource).toContain("? 'truncate'");
     expect(modelSelectorSource).toContain('<ChevronDown');
     expect(modelSelectorSource).toContain("'shrink-0'");
-    expect(chatInputSource).toContain(
-      "className={isCreateAgentVariant && !useNarrowToolbar ? 'ml-[7px]' : undefined}",
-    );
     // 本机会话可选附件,但远程或身份尚未回流的已建会话不能摄入控制端绝对路径。
     expect(chatInputSource).toContain('const localAttachmentPickerEnabled =');
     expect(chatInputSource).toContain('{localAttachmentPickerEnabled && (');

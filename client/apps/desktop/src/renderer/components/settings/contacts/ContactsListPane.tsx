@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Building2, Plus, Search, Sparkles, User } from 'lucide-react';
+import { Building2, Plus, Search, User } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { ContactGroupWithCount, ContactSummary } from '@/lib/contactsService';
@@ -27,8 +27,6 @@ interface Props {
   onSelect: (id: string) => void;
   onCreate: (displayName: string, kind: 'person' | 'org') => void;
   onLoadMore: () => void;
-  /** 空列表态的"让 AI 整理"引导入口(可选, 由管理浮层注入) */
-  onAiOrganize?: () => void;
 }
 
 export function ContactsListPane(props: Props) {
@@ -180,19 +178,6 @@ export function ContactsListPane(props: Props) {
             <p className="text-center text-12 text-[var(--settings-section-desc)]">
               {t(props.query ? 'settings.contacts.list.noResults' : 'settings.contacts.list.empty')}
             </p>
-            {!props.query && props.onAiOrganize && (
-              <button
-                type="button"
-                onClick={props.onAiOrganize}
-                className={cn(
-                  'flex h-[30px] items-center gap-1.5 rounded-lg px-3 text-13 font-medium transition-colors',
-                  'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:opacity-90',
-                )}
-              >
-                <Sparkles size={13} />
-                {t('settings.contacts.guide.cta')}
-              </button>
-            )}
           </div>
         ) : (
           <>

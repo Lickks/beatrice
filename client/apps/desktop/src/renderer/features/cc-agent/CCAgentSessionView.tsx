@@ -3101,11 +3101,6 @@ export function CCAgentSessionView({
     t,
   ]);
 
-  const handleBeforeVoiceInputStart = useCallback(async () => {
-    const { proceed } = await vendorAuthGate.checkAndConfirm('codex', { purpose: 'voice-input' });
-    return proceed;
-  }, [vendorAuthGate]);
-
   // M32: Retry — ErrorBanner 的 retryText 现在只是兼容展示值。真正的
   // recovery target 由 main coordinator 持有，避免把已发出的文本重新走普通
   // send 路径并排到队尾。
@@ -4233,7 +4228,6 @@ export function CCAgentSessionView({
                 ) : null}
                 <ChatInput
                   onSend={handleSend}
-                  onBeforeVoiceInputStart={handleBeforeVoiceInputStart}
                   sessionId={sessionId}
                   // session=null 是冷启动 / 直链 GET 尚未回流的合法首帧；显式传 null，
                   // 让 ChatInput 暂不显示 Agent 身份，不能跟随 displayAgentKind 的 cc 回退。

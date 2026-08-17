@@ -36,8 +36,6 @@ const PAGE_SIZE = 200;
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** "让 AI 整理"引导(空列表态展示): 由 ContactsSection 注入, 会关闭本浮层并跳新会话草稿 */
-  onAiOrganize?: () => void;
   syncStatus?: ContactsDeviceSyncStatus | null;
   syncPending?: boolean;
   syncSummary?: string;
@@ -47,7 +45,6 @@ interface Props {
 export function ContactsManagerDialog({
   open,
   onOpenChange,
-  onAiOrganize,
   syncStatus,
   syncPending = false,
   syncSummary,
@@ -344,7 +341,6 @@ export function ContactsManagerDialog({
               onSelect={setSelectedId}
               onCreate={handleCreate}
               onLoadMore={handleLoadMore}
-              {...(onAiOrganize ? { onAiOrganize } : {})}
             />
             <div className="min-w-0 flex-1 overflow-y-auto border-l border-[var(--settings-theme-card-border)]">
               <ContactDetailPane

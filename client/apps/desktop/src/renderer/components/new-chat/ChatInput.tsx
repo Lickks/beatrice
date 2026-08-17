@@ -50,11 +50,6 @@ import {
   hasFocusMovedToInteractiveElement,
   useComposerSendFocusRestore,
 } from './useComposerSendFocusRestore';
-import {
-  setVoiceInputDraftDecoration,
-  VoiceInputDraftDecoration,
-  type VoiceInputCaretState,
-} from './VoiceInputDraftDecoration';
 import { MentionDragCaretDecoration, setMentionDragCaret } from './MentionDragCaretDecoration';
 import {
   applyGhostCommandBackspace,
@@ -316,23 +311,6 @@ import {
 } from '@/lib/makerChatStore';
 // 切模型前的上下文容量预检(大窗口 → 小窗口护栏), 纯函数与 main 共用。
 import { assessModelSwitchContext } from '../../../shared/modelSwitchAssessment';
-import { useVoiceInput } from '@/voice-input/useVoiceInput';
-import { useVoiceInputSettings } from '@/hooks/useVoiceInputSettings';
-import { VoiceInputStatusNotice } from '@/voice-input/VoiceInputStatusNotice';
-import type { VoiceInputState } from '@cindy/voice-input-core';
-import {
-  playVoiceInputEndCue,
-  playVoiceInputStartCue,
-  prepareVoiceInputCues,
-} from '@/voice-input/startCue';
-import {
-  formatVoiceInputShortcut,
-  isVoiceInputShortcutMatch,
-  isVoiceInputShortcutRelease,
-  type VoiceInputShortcut,
-} from '@/voice-input/shortcut';
-import { VoiceInputPointerHintLayer } from '@/voice-input/VoiceInputPointerHintLayer';
-import { requestRendererMicrophonePermission } from '@/voice-input/startGuards';
 import { COMPOSER_MENTION_MIME, decodeComposerMentionPayload } from '@/lib/composerMentionDrag';
 import { appendMentionChip } from './mentionChipInsertion';
 // device-link 远程会话:设置变更不落本地 DB(会 404),改写远程内存层 + 运行时隧道。
@@ -365,9 +343,6 @@ const ComposerHardBreak = HardBreak.extend({
 // 自然宽度（permission + model + voice + send 等）估，实测可微调。
 const TOOLBAR_DENSE_MAX_WIDTH = 520;
 const TOOLBAR_COMPACT_MAX_WIDTH = 448;
-function isVoiceInputIdleLike(state: VoiceInputState): boolean {
-  return state === 'idle' || state === 'done' || state === 'error';
-}
 
 function isPointInsideElement(
   element: HTMLElement | null,
@@ -492,8 +467,6 @@ interface ChatInputProps {
   isAgentBusy?: boolean;
   /** Called when user clicks Stop button during streaming. */
   onStop?: () => void;
-  /** Gate before starting voice input; return false to keep the recorder closed. */
-  onBeforeVoiceInputStart?: () => boolean | Promise<boolean>;
   /**
    * F-QUEUE-DEFER: un-dispatched messages (rendered above the input by
    * `PendingQueuePanel`). Empty array hides the panel entirely.
@@ -744,30 +717,6 @@ function scrollCaretIntoView(editor: Editor, position?: number): void {
   }
 }
 
-function scrollVoiceInputDraftEndIntoView(editor: Editor): void {
-  if (editor.isDestroyed) return;
-  const view = editor.view;
-  const scroller = view.dom as HTMLElement;
-  if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return;
-  // The voice caret widget sits at the draft end, so it is the most precise
-  // anchor; fall back to the ghost-text span, then to the native caret.
-  const anchor =
-    scroller.querySelector<HTMLElement>('[data-voice-caret]') ??
-    scroller.querySelector<HTMLElement>('[data-voice-draft-inline="true"]');
-  if (!anchor) {
-    scrollCaretIntoView(editor);
-    return;
-  }
-  const draftBox = anchor.getBoundingClientRect();
-  const scrollerBox = scroller.getBoundingClientRect();
-  const PAD = 4;
-  if (draftBox.bottom > scrollerBox.bottom - PAD) {
-    scroller.scrollTop += draftBox.bottom - (scrollerBox.bottom - PAD);
-  } else if (draftBox.bottom < scrollerBox.top + PAD) {
-    scroller.scrollTop -= scrollerBox.top + PAD - draftBox.bottom;
-  }
-}
-
 /**
  * Is the editor document "empty" (no text and no chips)? Used to mimic the
  * textarea's `message.trim().length > 0` gate for the Send button.
@@ -966,7 +915,6 @@ export function ChatInput({
   isStreaming = false,
   isAgentBusy,
   onStop,
-  onBeforeVoiceInputStart,
   pendingQueue,
   queueExpanded = false,
   onQueueExpandedChange,
@@ -1164,7 +1112,7 @@ export function ChatInput({
   // newly published owner just because the raw session id is unchanged.
   const editorDataOwnerRef = useRef(getDataOwnerGeneration());
   // composer-draft-mount-race 修复 (issue #40):Tiptap 的 useEditor 在 mount 期间
-  // 会因为我们挂的 decoration 扩展 (CjkPunctDecoration / VoiceInputDraftDecoration)
+  // 会因为我们挂的 decoration 扩展 (CjkPunctDecoration)
   // 触发一次 onUpdate,这次 onUpdate 跑在 React 的 useEffect 之前(早 4ms 量级),
   // 拿到的是 editor 的初始空 doc,会把 composerDraftStore 里已有的真实草稿
   // 覆盖成空文档。等 storageKey-effect 跑 hydration 时,store 已经被刷成空了,
@@ -1919,7 +1867,6 @@ export function ChatInput({
       EmptyDocSelectionGuard,
       CjkPunctDecoration,
       ComposerListIndentDecoration,
-      VoiceInputDraftDecoration,
       MentionDragCaretDecoration,
       GhostCommandDecoration,
       SlashCommandDecoration,
@@ -2396,18 +2343,6 @@ export function ChatInput({
 
         event.preventDefault();
         if (enterIntent === 'queue' || enterIntent === 'steer') {
-          const isEditorEnterTarget =
-            event.target instanceof Node && view.dom.contains(event.target);
-          if (
-            voiceInputStateRef.current === 'listening' &&
-            voiceInputCanStopAndSendRef.current &&
-            isEditorEnterTarget &&
-            !isVoiceInputShortcutMatch(event, voiceShortcutRef.current)
-          ) {
-            event.stopPropagation();
-            void voiceInputStopAndSendRef.current(enterIntent);
-            return true;
-          }
           void dispatchSendRef.current(enterIntent);
           return true;
         }
@@ -2753,102 +2688,12 @@ export function ChatInput({
     setGhostCommandRoster(editor, ghostsForCommand);
   }, [editor, ghostsForCommand]);
 
-  const handleVoiceInputPermissionRequired = useCallback(async () => {
-    const confirmed = await confirmDialog({
-      title: t('newChat.chatInput.voiceInput.permissionDialog.title'),
-      description: t('newChat.chatInput.voiceInput.permissionDialog.description'),
-      confirmText: t('newChat.chatInput.voiceInput.permissionDialog.confirm'),
-      cancelText: t('newChat.chatInput.voiceInput.permissionDialog.cancel'),
-      autoFocusConfirm: true,
-    });
-    if (!confirmed) return;
-
-    const result = await requestRendererMicrophonePermission();
-    if (result.ok) return;
-
-    const settingsResult = await window.electronAPI.voiceInput.openMicrophoneSettings();
-    if (!settingsResult.ok) {
-      toast.error(settingsResult.error);
-    }
-  }, [confirmDialog, t]);
-
-  const voiceInputOptions = useMemo(
-    () => ({ onMicrophonePermissionRequired: handleVoiceInputPermissionRequired }),
-    [handleVoiceInputPermissionRequired],
-  );
-
-  const voiceInput = useVoiceInput(editor, disabled, messages, voiceInputOptions);
-  const composerMutationLocked = composerEditorLocked || voiceInput.isBusy;
-  composerMutationLockedRef.current = composerMutationLocked;
-  useEffect(() => {
-    editor?.setEditable(!composerMutationLocked);
-  }, [composerMutationLocked, editor]);
   const captureSendFocusForRestore = useComposerSendFocusRestore(
     editor,
-    composerMutationLocked,
+    composerEditorLocked,
     sendDispatchInFlight,
   );
-  const { settings: voiceInputSettings } = useVoiceInputSettings();
-  const voiceInputShortcutLabel = useMemo(
-    () => formatVoiceInputShortcut(voiceInputSettings.shortcut),
-    [voiceInputSettings.shortcut],
-  );
-  useEffect(() => {
-    if (voiceInputSettings.playInteractionSound) {
-      prepareVoiceInputCues();
-    }
-  }, [voiceInputSettings.playInteractionSound]);
-  const handleVoiceInputStart = useCallback(async () => {
-    const proceed = await onBeforeVoiceInputStart?.();
-    if (proceed === false) return;
-    if (voiceInputSettings.playInteractionSound) {
-      playVoiceInputStartCue();
-    }
-    await voiceInput.start();
-  }, [onBeforeVoiceInputStart, voiceInput.start, voiceInputSettings.playInteractionSound]);
-
-  const playVoiceInputEndCueNow = useCallback(() => {
-    if (!voiceInputSettings.playInteractionSound) return;
-    playVoiceInputEndCue();
-  }, [voiceInputSettings.playInteractionSound]);
-
-  const handleVoiceInputStop = useCallback(
-    async (options?: { waitForRefinement?: boolean }) => {
-      await voiceInput.stop({
-        onReadyForEndCue: playVoiceInputEndCueNow,
-        waitForRefinement: options?.waitForRefinement,
-      });
-    },
-    [voiceInput.stop, playVoiceInputEndCueNow],
-  );
-  const handleVoiceInputPlainStop = useCallback(
-    () => handleVoiceInputStop({ waitForRefinement: true }).catch(() => undefined),
-    [handleVoiceInputStop],
-  );
-  const handleVoiceInputStopWithRefinement = useCallback(
-    (options?: { waitForRefinement?: boolean }) =>
-      handleVoiceInputStop({ waitForRefinement: options?.waitForRefinement ?? true }).catch(
-        () => undefined,
-      ),
-    [handleVoiceInputStop],
-  );
-
-  const voiceShortcutRef = useRef(voiceInputSettings.shortcut);
-  const voiceInputStateRef = useRef(voiceInput.state);
-  const voiceInputStopRef = useRef(handleVoiceInputStopWithRefinement);
-  const voiceInputBusyRef = useRef(voiceInput.isBusy);
-  voiceInputBusyRef.current = voiceInput.isBusy;
-  const voiceInputCancelRef = useRef(voiceInput.cancel);
-  const voiceInputStopAndSendRef = useRef<
-    (deliveryMode?: MessageDeliveryMode) => void | Promise<void>
-  >(() => {});
-  const voiceInputStopAndSendPromiseRef = useRef<Promise<void> | null>(null);
-  const voiceInputCanStopAndSendRef = useRef(false);
   const composerCanSubmitRef = useRef(false);
-  const handleVoiceInputStartRef = useRef(handleVoiceInputStart);
-  // The voice lifecycle locks surrounding composer mutations while listening,
-  // but that must not disable the shortcut that stops the active recording.
-  // Keep this ref on the external composer lock only (disabled / send preflight).
   const disabledRef = useRef(composerEditorLocked);
   const disableAutofocusRef = useRef(disableAutofocus);
   const focusOnStorageKeyChangeRef = useRef(focusOnStorageKeyChange);
@@ -2859,64 +2704,21 @@ export function ChatInput({
   const storageKeyTransitionSeqRef = useRef(0);
   const storageKeyTransitionRecoveryRef = useRef<RemoteOptimisticTransitionCheckpoint | null>(null);
   const sendButtonRef = useRef<HTMLElement | null>(null);
-  const voiceShortcutPressRef = useRef<{
-    shortcut: VoiceInputShortcut;
-    longPress: boolean;
-    timer: number | null;
-  } | null>(null);
-  const voiceShortcutActionInFlightRef = useRef(false);
-  const voiceShortcutStopAfterStartRef = useRef(false);
-  const voiceShortcutStartedFromPressRef = useRef(false);
-  const voiceShortcutSuppressNextReleaseRef = useRef(false);
-  const localVoiceShortcutHandledAtRef = useRef(0);
-  const globalVoiceShortcutStartHandledAtRef = useRef(0);
-  const globalVoiceShortcutSuppressReleaseFromLocalRef = useRef(false);
 
   useEffect(() => {
-    voiceShortcutRef.current = voiceInputSettings.shortcut;
-  }, [voiceInputSettings.shortcut]);
-
-  useEffect(() => {
-    voiceInputStateRef.current = voiceInput.state;
-    voiceInputStopRef.current = handleVoiceInputStopWithRefinement;
-    voiceInputCancelRef.current = voiceInput.cancel;
-    handleVoiceInputStartRef.current = handleVoiceInputStart;
     disabledRef.current = composerEditorLocked;
     disableAutofocusRef.current = disableAutofocus;
     focusOnStorageKeyChangeRef.current = focusOnStorageKeyChange;
-  }, [
-    composerEditorLocked,
-    disableAutofocus,
-    focusOnStorageKeyChange,
-    handleVoiceInputStart,
-    handleVoiceInputStopWithRefinement,
-    voiceInput.cancel,
-    voiceInput.state,
-  ]);
+  }, [composerEditorLocked, disableAutofocus, focusOnStorageKeyChange]);
 
   useEffect(() => {
-    const clearPressTimer = () => {
-      const press = voiceShortcutPressRef.current;
-      if (!press?.timer) return;
-      window.clearTimeout(press.timer);
-      press.timer = null;
-    };
-
     const isComposerEnterTarget = (target: EventTarget | null) => {
       if (!(target instanceof Node)) return false;
       const editorElement = editorRef.current?.view.dom;
       return !!(editorElement?.contains(target) || sendButtonRef.current?.contains(target));
     };
-    const isVoiceInputEnterTarget = (target: EventTarget | null) => {
-      if (isComposerEnterTarget(target)) return true;
-      if (!target || target === document.body || target === document.documentElement) {
-        return true;
-      }
-      return false;
-    };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      const currentState = voiceInputStateRef.current;
       // 权限菜单 / 确认框是当前顶层交互面，应先消费 Esc；它们的 capture handler
       // 注册在 document 或组件层，晚于本 window capture handler 执行。
       if (
@@ -2927,20 +2729,6 @@ export function ChatInput({
         return;
       }
       const platform = window.electronAPI?.platform;
-      if (event.key === 'Escape' && !event.repeat && !event.isComposing) {
-        if (
-          currentState === 'listening' ||
-          currentState === 'submitting' ||
-          currentState === 'refining'
-        ) {
-          event.preventDefault();
-          clearPressTimer();
-          voiceShortcutPressRef.current = null;
-          void voiceInputCancelRef.current();
-          return;
-        }
-      }
-
       const enterIntent = resolveComposerEnterIntent(event, getComposerSendShortcutPreference(), {
         turnRunning: showStopButtonRef.current,
         platform,
@@ -2949,286 +2737,21 @@ export function ChatInput({
       if (
         isComposerEnterTarget(event.target) &&
         isModifiedEnter &&
-        (enterIntent === 'queue' || enterIntent === 'steer') &&
-        currentState !== 'listening'
+        (enterIntent === 'queue' || enterIntent === 'steer')
       ) {
         event.preventDefault();
         event.stopPropagation();
         if (panelBridgeRef.current?.captureKey(event)) return;
-        clearPressTimer();
-        voiceShortcutPressRef.current = null;
         void dispatchSendRef.current(enterIntent);
         return;
-      }
-
-      // This window capture listener runs before Tiptap's palette bridge. While
-      // listening, preserve the editor's normal priority: Enter first selects
-      // or dismisses the open palette instead of stopping voice and sending the
-      // unresolved slash query.
-      if (
-        currentState === 'listening' &&
-        isComposerEnterTarget(event.target) &&
-        (enterIntent === 'queue' || enterIntent === 'steer') &&
-        panelBridgeRef.current?.captureKey(event)
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-
-      if (
-        currentState === 'listening' &&
-        voiceInputCanStopAndSendRef.current &&
-        isVoiceInputEnterTarget(event.target) &&
-        (enterIntent === 'queue' || enterIntent === 'steer') &&
-        !isVoiceInputShortcutMatch(event, voiceShortcutRef.current)
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        clearPressTimer();
-        voiceShortcutPressRef.current = null;
-        void voiceInputStopAndSendRef.current(enterIntent);
-        return;
-      }
-
-      const shortcut = voiceShortcutRef.current;
-      if (!shortcut || event.repeat || event.isComposing) return;
-      if (!isVoiceInputShortcutMatch(event, shortcut)) return;
-      if (disabledRef.current || !editorRef.current || editorRef.current.isDestroyed) return;
-
-      if (isVoiceInputIdleLike(currentState) && !editorRef.current.isFocused) {
-        // Editor not focused: don't act on the shortcut here, but still
-        // consume the event so the matched key combo doesn't leak as a
-        // character into whatever other input is focused.
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      if (currentState === 'submitting' || currentState === 'refining') {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
-      if (
-        performance.now() - globalVoiceShortcutStartHandledAtRef.current <
-        VOICE_INPUT_SHORTCUT_DEDUPE_MS
-      ) {
-        return;
-      }
-      localVoiceShortcutHandledAtRef.current = performance.now();
-      if (voiceShortcutActionInFlightRef.current) return;
-      voiceShortcutActionInFlightRef.current = true;
-      window.setTimeout(() => {
-        voiceShortcutActionInFlightRef.current = false;
-      }, 120);
-
-      if (currentState === 'listening') {
-        if (voiceShortcutPressRef.current) return;
-        void voiceInputStopRef.current();
-        return;
-      }
-
-      if (voiceShortcutPressRef.current) return;
-      const press = {
-        shortcut,
-        longPress: false,
-        timer: null as number | null,
-      };
-      press.timer = window.setTimeout(() => {
-        press.longPress = true;
-        press.timer = null;
-      }, VOICE_INPUT_LONG_PRESS_MS);
-      voiceShortcutPressRef.current = press;
-      void handleVoiceInputStartRef.current();
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      const press = voiceShortcutPressRef.current;
-      const releaseCurrentPress = Boolean(
-        press && isVoiceInputShortcutRelease(event, press.shortcut),
-      );
-      if (!press || !releaseCurrentPress) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      clearPressTimer();
-      voiceShortcutPressRef.current = null;
-      if (press.longPress) {
-        void voiceInputStopRef.current();
-      }
-    };
-
-    const handleWindowBlur = () => {
-      const press = voiceShortcutPressRef.current;
-      if (!press) return;
-      clearPressTimer();
-      voiceShortcutPressRef.current = null;
-      if (press.longPress) {
-        void voiceInputStopRef.current();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('keyup', handleKeyUp, true);
-    window.addEventListener('blur', handleWindowBlur);
     return () => {
-      clearPressTimer();
-      voiceShortcutPressRef.current = null;
       window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('keyup', handleKeyUp, true);
-      window.removeEventListener('blur', handleWindowBlur);
     };
   }, []);
-
-  useEffect(() => {
-    return window.electronAPI.voiceInput.onGlobalShortcutTrigger((payload) => {
-      if (disabledRef.current || !editorRef.current || editorRef.current.isDestroyed) return;
-
-      const currentState = voiceInputStateRef.current;
-      if (isVoiceInputIdleLike(currentState) && !editorRef.current.isFocused) return;
-      if (payload?.id) {
-        window.electronAPI.voiceInput.claimGlobalShortcutTrigger(payload.id);
-      }
-      const phase = payload?.phase;
-      if (
-        (phase === 'tap' || phase === 'end') &&
-        globalVoiceShortcutSuppressReleaseFromLocalRef.current
-      ) {
-        globalVoiceShortcutSuppressReleaseFromLocalRef.current = false;
-        return;
-      }
-      if (
-        performance.now() - localVoiceShortcutHandledAtRef.current <
-        VOICE_INPUT_SHORTCUT_DEDUPE_MS
-      ) {
-        if (phase === 'start') {
-          globalVoiceShortcutSuppressReleaseFromLocalRef.current = true;
-        }
-        return;
-      }
-      if (phase === 'start') {
-        voiceShortcutSuppressNextReleaseRef.current = false;
-        globalVoiceShortcutStartHandledAtRef.current = performance.now();
-      }
-      if ((phase === 'tap' || phase === 'end') && voiceShortcutSuppressNextReleaseRef.current) {
-        voiceShortcutSuppressNextReleaseRef.current = false;
-        voiceShortcutStartedFromPressRef.current = false;
-        return;
-      }
-      if (currentState === 'submitting' || currentState === 'refining') return;
-
-      if (phase === 'tap') {
-        if (voiceShortcutStartedFromPressRef.current) {
-          voiceShortcutStartedFromPressRef.current = false;
-          return;
-        }
-        if (voiceShortcutActionInFlightRef.current) return;
-        if (currentState !== 'listening') return;
-        voiceShortcutActionInFlightRef.current = true;
-        voiceShortcutStopAfterStartRef.current = false;
-        void voiceInputStopRef.current().finally(() => {
-          window.setTimeout(() => {
-            voiceShortcutActionInFlightRef.current = false;
-          }, 120);
-        });
-        return;
-      }
-
-      if (phase === 'end') {
-        voiceShortcutStartedFromPressRef.current = false;
-        if (voiceShortcutActionInFlightRef.current) {
-          voiceShortcutStopAfterStartRef.current = true;
-          return;
-        }
-        if (currentState !== 'listening') return;
-        voiceShortcutActionInFlightRef.current = true;
-        voiceShortcutStopAfterStartRef.current = false;
-        void voiceInputStopRef.current().finally(() => {
-          window.setTimeout(() => {
-            voiceShortcutActionInFlightRef.current = false;
-          }, 120);
-        });
-        return;
-      }
-
-      if (phase === 'start' && !isVoiceInputIdleLike(currentState)) {
-        voiceShortcutStartedFromPressRef.current = false;
-        if (currentState === 'listening') {
-          voiceShortcutSuppressNextReleaseRef.current = true;
-          if (voiceShortcutActionInFlightRef.current) return;
-          voiceShortcutActionInFlightRef.current = true;
-          voiceShortcutStopAfterStartRef.current = false;
-          void voiceInputStopRef.current().finally(() => {
-            window.setTimeout(() => {
-              voiceShortcutActionInFlightRef.current = false;
-            }, 120);
-          });
-        }
-        return;
-      }
-
-      if (voiceShortcutActionInFlightRef.current) return;
-      voiceShortcutActionInFlightRef.current = true;
-      voiceShortcutStartedFromPressRef.current = phase === 'start';
-      const releaseInFlight = () => {
-        window.setTimeout(() => {
-          voiceShortcutActionInFlightRef.current = false;
-        }, 120);
-      };
-
-      if (currentState === 'listening') {
-        void voiceInputStopRef.current().finally(releaseInFlight);
-        return;
-      }
-
-      void handleVoiceInputStartRef
-        .current()
-        .then(() => {
-          if (!voiceShortcutStopAfterStartRef.current) return;
-          voiceShortcutStopAfterStartRef.current = false;
-          return voiceInputStopRef.current();
-        })
-        .catch(() => {
-          voiceShortcutStopAfterStartRef.current = false;
-        })
-        .finally(releaseInFlight);
-    });
-  }, []);
-
-  // While dictation holds the editor read-only the native caret disappears;
-  // the decoration renders a mic-shaped caret at the insertion point instead
-  // (listening = animated level bars, submitting/refining = spinner).
-  const voiceCaretState: VoiceInputCaretState | null = voiceInput.isListening
-    ? 'listening'
-    : voiceInput.isBusy
-      ? 'processing'
-      : null;
-
-  useEffect(() => {
-    setVoiceInputDraftDecoration(
-      editor,
-      voiceInput.draftText,
-      voiceInput.draftSource,
-      voiceInput.draftRange,
-      voiceCaretState,
-    );
-    // Caret-only (no draft text yet) must also stay visible: the insertion
-    // point can sit outside the viewport when the composer is scrolled.
-    if (voiceInput.draftText || voiceCaretState) {
-      requestAnimationFrame(() => {
-        if (editor) scrollVoiceInputDraftEndIntoView(editor);
-      });
-    }
-  }, [
-    editor,
-    voiceCaretState,
-    voiceInput.draftRange,
-    voiceInput.draftSource,
-    voiceInput.draftText,
-  ]);
 
   // Route changes such as Chat -> Settings unmount the composer immediately.
   // `onUpdate` is still the primary "instant save" path, but this cleanup
@@ -3298,9 +2821,7 @@ export function ChatInput({
         const draft = getComposerDraft(storageKey);
         // 判空同外部草稿订阅:草稿正文可能是「空文档 JSON」而不是 undefined。此时
         // 编辑器本来就是空的,setContent 只会原地重建 doc(replace(0, size)),把按
-        // 位置存活的状态(语音插入点、草稿装饰锚点)推到 block 边界上。此前把
-        // voiceInput.isBusy 放进依赖时,录音开始与结束各会重跑一次——新建对话页的
-        // 草稿键固定、常留着一份空正文,于是上屏文字前凭空多出一个空行。
+        // 位置存活的状态(草稿装饰锚点)推到 block 边界上。
         const draftDocument = draft?.text && tiptapDocHasContent(draft.text) ? draft.text : null;
         if (draftDocument && composerDocIsEmpty(editor.state.doc)) {
           isRestoringRef.current = true;
@@ -3395,27 +2916,6 @@ export function ChatInput({
         editor.commands.focus('end');
       });
     };
-
-    const pendingStopAndSend = voiceInputStopAndSendPromiseRef.current;
-    if (pendingStopAndSend || voiceInputBusyRef.current) {
-      void (async () => {
-        try {
-          if (pendingStopAndSend) {
-            await pendingStopAndSend;
-          } else {
-            await voiceInputStopRef.current({ waitForRefinement: true });
-          }
-        } finally {
-          if (isCurrentTransition()) {
-            saveCurrentEditorDraft();
-          }
-          restoreNextDraft();
-        }
-      })();
-      return () => {
-        cancelled = true;
-      };
-    }
 
     // storageKey actually changed — swap the editor's content.
     saveCurrentEditorDraft();
@@ -3938,7 +3438,7 @@ export function ChatInput({
       actions.push({
         id: 'attach-files',
         label: t('extraDirs.addFiles'),
-        disabled: composerMutationLocked,
+        disabled: composerEditorLocked,
         run: () => suggestionFileInputRef.current?.click(),
       });
     }
@@ -3946,7 +3446,7 @@ export function ChatInput({
       actions.push({
         id: 'new-goal',
         label: t('goal.newGoalMenuItem'),
-        disabled: composerMutationLocked,
+        disabled: composerEditorLocked,
         run: runNewGoalAction,
       });
     }
@@ -3955,7 +3455,7 @@ export function ChatInput({
         id: 'plan-mode',
         label: t('planMode.menuItem'),
         checked: planModeEntry.enabled,
-        disabled: composerMutationLocked,
+        disabled: composerEditorLocked,
         run: () => planModeEntry.onToggle(!planModeEntry.enabled),
       });
     }
@@ -3966,7 +3466,7 @@ export function ChatInput({
         id: 'collaboration',
         label: t('newChat.collaboration.modeLabel'),
         checked: collaboration.enabled,
-        disabled: composerMutationLocked || (policyDisabled && !retryable),
+        disabled: composerEditorLocked || (policyDisabled && !retryable),
         disabledReason: collaboration.disabledReason,
         run: () => {
           if (policyDisabled) {
@@ -3993,7 +3493,7 @@ export function ChatInput({
           currentExtraDirs.length >= MAX_EXTRA_DIRS
             ? t('extraDirs.atLimit', { max: MAX_EXTRA_DIRS })
             : t('extraDirs.add'),
-        disabled: composerMutationLocked || currentExtraDirs.length >= MAX_EXTRA_DIRS,
+        disabled: composerEditorLocked || currentExtraDirs.length >= MAX_EXTRA_DIRS,
         run: () => {
           void pickAndAddExtraDir({
             extraDirs: currentExtraDirs,
@@ -4013,7 +3513,7 @@ export function ChatInput({
     return actions;
   }, [
     collaboration,
-    composerMutationLocked,
+    composerEditorLocked,
     confirmDialog,
     extraDirs,
     inSessionGoalEnabled,
@@ -4501,7 +4001,7 @@ export function ChatInput({
       setSyntheticAtAnchor(null);
       return;
     }
-    if (!editor || editor.isDestroyed || composerMutationLocked) return;
+    if (!editor || editor.isDestroyed || composerEditorLocked) return;
     if (trigger.kind === 'slash') {
       setSuppressedSlashAt(trigger.from);
     } else if (trigger.kind === 'at') {
@@ -4511,7 +4011,7 @@ export function ChatInput({
     setAtFocus(0);
     editor.commands.focus();
   }, [
-    composerMutationLocked,
+    composerEditorLocked,
     editor,
     setSyntheticAtAnchor,
     trigger,
@@ -5213,48 +4713,10 @@ export function ChatInput({
 
   const handleClickSend = useCallback(
     async (deliveryMode: MessageDeliveryMode = 'queue') => {
-      if (voiceInput.isBusy) {
-        const currentCanSend = !isEditorEmpty(editor) || hasAttachments;
-        if (!voiceInput.isListening && !currentCanSend && voiceInput.draftText.trim().length === 0)
-          return;
-        if (voiceInputStopAndSendPromiseRef.current) {
-          await voiceInputStopAndSendPromiseRef.current;
-          return;
-        }
-        const stopAndSend = (async () => {
-          try {
-            await handleVoiceInputStop({ waitForRefinement: true });
-          } catch {
-            // Voice stop failures already surface through the voice input UI.
-            // Do not send the pre-existing draft/attachments when transcription
-            // failed after the user pressed Send.
-            return;
-          }
-          await dispatchSend(deliveryMode);
-        })().finally(() => {
-          if (voiceInputStopAndSendPromiseRef.current === stopAndSend) {
-            voiceInputStopAndSendPromiseRef.current = null;
-          }
-        });
-        voiceInputStopAndSendPromiseRef.current = stopAndSend;
-        await stopAndSend;
-        return;
-      }
       await dispatchSend(deliveryMode);
     },
-    [
-      dispatchSend,
-      editor,
-      handleVoiceInputStop,
-      hasAttachments,
-      voiceInput.draftText,
-      voiceInput.isBusy,
-      voiceInput.isListening,
-    ],
+    [dispatchSend],
   );
-  useEffect(() => {
-    voiceInputStopAndSendRef.current = handleClickSend;
-  }, [handleClickSend]);
 
   // ── Model / effort / permission / folder callbacks (unchanged) ─────
   // ---------------------------------------------------------------------------
@@ -6681,8 +6143,6 @@ export function ChatInput({
   const hasMessage = !isEditorEmpty(editor);
   renderSnapshotRef.current = composerRenderSnapshot(trigger, hasMessage);
   const canSend = hasMessage || hasAttachments || browserComments.length > 0;
-  const hasVoiceDraftText = voiceInput.draftText.trim().length > 0;
-  const [voiceReleaseToSendActive, setVoiceReleaseToSendActive] = useState(false);
   const sendButtonDisabled = Boolean(
     disabled ||
     // 空態:当前 agent 无已连接来源 → Send 禁用(设计 Q7NYAD「send 置灰」),引导用户先去连接来源。
@@ -6695,45 +6155,25 @@ export function ChatInput({
     // host 尚未完成切换意图登记时不能发送，否则 maker:send 可能先被旧引擎消费。
     agentSwitchInFlight ||
     sendDispatchInFlight ||
-    (!voiceInput.isListening && !canSend && !hasVoiceDraftText) ||
-    voiceInput.state === 'submitting' ||
-    voiceInput.state === 'refining',
+    (!canSend),
   );
-  // Send / Stop 双槽语义 (voice busy = voiceInput.isBusy = listening|submitting|refining,
-  // 判定为何用 isBusy 而不是 isListening 见下方第三段):
+  // Send / Stop 双槽语义:
   // - 主槽 (最右, 永远占位, sendButtonRef 钉在这里):
   //     · 发送瞬间 (inflight=true) → Stop  (Send 原位被替换, 不抖左侧 layout)
-  //     · streaming idle (无内容 且 无 voice busy) → Stop  (取代 Send 占主槽)
-  //     · 其它 (idle / streaming+canSend / voice busy) → Send
-  // - 次槽 (语音按钮左边, 即本组最左; 仅 streaming+(canSend||voice busy)+!inflight 时出现): Stop
+  //     · streaming idle (无内容) → Stop  (取代 Send 占主槽)
+  //     · 其它 (idle / streaming+canSend) → Send
+  // - 次槽 (主槽左侧; 仅 streaming+canSend+!inflight 时出现): Stop
   // 设计意图: Send 是最显眼的主行动按钮, 应当永远在最右; streaming idle 时由 Stop 顶替
   // Send 主槽 (原位替换, 不抖); streaming 中用户输入下一条要送入 PendingQueue 时, Send 回
   // 到主槽, Stop 退到次槽. sendDispatchInFlight 锁次槽, 避免 send 瞬间主槽 Send→Stop 切换
   // 的同帧再多出一个 Stop 把模型选择推一下又复位的 bug.
-  //
-  // 次槽必须在语音按钮**左边**, 不能夹在语音与 Send 之间 (2026-07-25): 本组右对齐, 语音
-  // 按钮永远紧邻主槽左侧, 于是它的右边缘恒等于「容器右 - 主槽宽 - gap」, 与是否 streaming /
-  // 是否有草稿 / 是否录音全部无关 —— 录音时计时胶囊只向左生长, 原来的麦克风命中点始终留在
-  // 按钮内, 用户可以"原地再点一下"停止录音. 若把 Stop 塞进语音与 Send 之间, 语音按钮会随
-  // Stop 的出现/消失整格横跳, 而它让出的位置正好被 Stop 占据, 原地再点一下就会误停任务.
-  //
-  // 槽位判定用 isBusy 而不是 isListening (2026-07-25): 停止录音的瞬间 state 就离开
-  // listening 进入 submitting/refining, 但转写文本要等润色完才落进草稿, 中间这一小段
-  // canSend 仍是 false —— 若按 isListening 判定, 这一帧会退化成"streaming idle", Stop 弹
-  // 回主槽、Send 消失, 等草稿落地再弹回来, 肉眼可见闪一下. isBusy 覆盖整个语音生命周期
-  // (listening + submitting + refining), 让槽位从开录到润色结束保持不变; 润色期间主槽是
-  // 禁用态 Send (见 sendButtonDisabled), 停止任务的能力由次槽 Stop 承担.
   const mainSlotIsStop =
-    showStopButton && (sendDispatchInFlight || (!canSend && !voiceInput.isBusy));
+    showStopButton && (sendDispatchInFlight || !canSend);
   const showSecondaryStop =
-    showStopButton && (canSend || voiceInput.isBusy) && !sendDispatchInFlight;
+    showStopButton && canSend && !sendDispatchInFlight;
   useEffect(() => {
-    voiceInputCanStopAndSendRef.current = !sendButtonDisabled;
     composerCanSubmitRef.current = !sendButtonDisabled;
   }, [sendButtonDisabled]);
-  const canReleaseVoiceToSend = Boolean(
-    !disabled && (voiceInput.isListening || canSend || hasVoiceDraftText),
-  );
   const folderBasename = workingDir ? workingDir.split(/[\\/]/).pop() : null;
 
   // F-QUEUE-DEFER: panel + input fuse into a single visual card when the
@@ -6768,7 +6208,7 @@ export function ChatInput({
         <div className="-mb-2 w-full">
           <PlanModeIndicator
             onExit={() => void onPlanModeChange?.(false)}
-            disabled={composerMutationLocked}
+            disabled={composerEditorLocked}
           />
         </div>
       )}
@@ -6779,9 +6219,8 @@ export function ChatInput({
           divs would overlap, and the later one in the DOM would hide the other.
           Stacked here (voice error on top, rejections below) so both stay
           visible when present simultaneously. */}
-      {(voiceInput.lastError || rejections.length > 0) && (
+      {rejections.length > 0 && (
         <div className="pointer-events-none absolute bottom-full left-0 right-0 z-20 mb-2 flex flex-col items-center gap-1 px-3">
-          {voiceInput.lastError && <VoiceInputStatusNotice message={voiceInput.lastError} />}
           {rejections.length > 0 && (
             <AttachmentRejectionStrip rejections={rejections} onDismiss={dismissRejection} />
           )}
@@ -6939,7 +6378,7 @@ export function ChatInput({
               e.stopPropagation();
               dragCounterRef.current = 0;
               setIsDragOver(false);
-              if (composerMutationLocked) return;
+              if (composerEditorLocked) return;
               onComposerDropHandled?.();
               // .cindy / .cshare 已被窗口级 capture 接管(装入 / 导入链路),
               // 这里只清理拖拽 UI 状态,不当附件消费。
@@ -7109,29 +6548,21 @@ export function ChatInput({
             {hasAttachments && (
               <ThumbnailStrip
                 attachments={attachments}
-                onRemove={composerMutationLocked ? () => undefined : removeFile}
-                onUpdate={composerMutationLocked ? () => undefined : updateFile}
+                onRemove={composerEditorLocked ? () => undefined : removeFile}
+                onUpdate={composerEditorLocked ? () => undefined : updateFile}
               />
             )}
 
             {/* Editor — 用负 margin 向右破出容器的 px-[11px],让 scrollbar 贴到圆角边;
              内层 ProseMirror 加 pr-[11px] 作为文字 gutter,视觉上文字宽度与原先一致。 */}
-            <VoiceInputPointerHintLayer
-              active={voiceInput.isBusy}
-              state={voiceInput.state}
-              className="w-full"
-            >
-              <EditorContent
-                editor={editor}
-                className={cn(
-                  'w-[calc(100%+11px)] -mr-[11px]',
-                  // Disabled gets the same visual cue as the old textarea
-                  composerMutationLocked && 'cursor-not-allowed opacity-60',
-                  voiceInput.isBusy && 'cursor-default',
-                )}
-                data-voice-draft-active={voiceInput.draftText ? 'true' : undefined}
-              />
-            </VoiceInputPointerHintLayer>
+            <EditorContent
+              editor={editor}
+              className={cn(
+                'w-[calc(100%+11px)] -mr-[11px]',
+                // Disabled gets the same visual cue as the old textarea
+                composerEditorLocked && 'cursor-not-allowed opacity-60',
+              )}
+            />
 
             {inSessionGoalEnabled && (
               <NewGoalDialog
@@ -7191,7 +6622,7 @@ export function ChatInput({
                     ref={suggestionFileInputRef}
                     type="file"
                     multiple
-                    disabled={composerMutationLocked}
+                    disabled={composerEditorLocked}
                     className="hidden"
                     onChange={(event) => {
                       const files = Array.from(event.currentTarget.files ?? []);
@@ -7233,7 +6664,7 @@ export function ChatInput({
                       maxHeight={paletteMaxHeight}
                     />
                   }
-                  disabled={composerMutationLocked}
+                  disabled={composerEditorLocked}
                   dense={effectiveDenseToolbar}
                   visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                 />
@@ -7363,22 +6794,6 @@ export function ChatInput({
                       visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                     />
                   )}
-                  <VoiceInputButton
-                    state={voiceInput.state}
-                    // The surrounding controls stay locked during voice input, but
-                    // this control must remain enabled so the recording can stop.
-                    disabled={composerEditorLocked || !editor}
-                    shortcutLabel={voiceInputShortcutLabel}
-                    onStart={handleVoiceInputStart}
-                    onStop={handleVoiceInputPlainStop}
-                    onStopAndSend={handleClickSend}
-                    sendTargetRef={sendButtonRef}
-                    canReleaseToSend={canReleaseVoiceToSend}
-                    releaseToSendActive={voiceReleaseToSendActive}
-                    onReleaseToSendChange={setVoiceReleaseToSendActive}
-                    visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
-                    className={isCreateAgentVariant && !useNarrowToolbar ? 'ml-[7px]' : undefined}
-                  />
                   <span ref={sendButtonRef} className="inline-flex rounded-full">
                     {mainSlotIsStop ? (
                       <SendButton
@@ -7390,26 +6805,21 @@ export function ChatInput({
                     ) : (
                       <Tip
                         text={
-                          voiceReleaseToSendActive
-                            ? t('newChat.chatInput.voiceInput.releaseToSend')
-                            : voiceInput.isListening && !sendButtonDisabled
-                              ? `${t('newChat.chatInput.voiceInput.finishAndSend')} · ${composerSendShortcutLabel}`
-                              : showStopButton
-                                ? composerSendShortcutPreference === 'modifier-enter'
-                                  ? t('newChat.sendButton.queueTooltipSendMode', {
-                                      shortcut: composerSendShortcutLabel,
-                                    })
-                                  : t('newChat.sendButton.queueTooltip', {
-                                      shortcut: steerShortcutLabel,
-                                    })
-                                : !sendButtonDisabled
-                                  ? `${t('newChat.sendButton.send')} · ${composerSendShortcutLabel}`
-                                  : selectedSourceDisconnected
-                                    ? t('newChat.sourceDisconnected.sendBlocked')
-                                    : null
+                          showStopButton
+                            ? composerSendShortcutPreference === 'modifier-enter'
+                              ? t('newChat.sendButton.queueTooltipSendMode', {
+                                  shortcut: composerSendShortcutLabel,
+                                })
+                              : t('newChat.sendButton.queueTooltip', {
+                                  shortcut: steerShortcutLabel,
+                                })
+                            : !sendButtonDisabled
+                              ? `${t('newChat.sendButton.send')} · ${composerSendShortcutLabel}`
+                              : selectedSourceDisconnected
+                                ? t('newChat.sourceDisconnected.sendBlocked')
+                                : null
                         }
                         side="top"
-                        forceOpen={voiceReleaseToSendActive}
                       >
                         {/* Tip 的 trigger 放在稳定 wrapper 上，而不是 button 本身。
                             disabled button 不会可靠地产生 hover/focus 事件；曾经因此让
@@ -7417,7 +6827,6 @@ export function ChatInput({
                         <span className="inline-flex rounded-full">
                           <SendButton
                             disabled={sendButtonDisabled}
-                            highlighted={voiceReleaseToSendActive}
                             visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                             ariaLabel={
                               showStopButton
@@ -7548,298 +6957,13 @@ export function ChatInput({
     </div>
   );
 }
-
-function VoiceInputButton({
-  state,
-  disabled,
-  shortcutLabel,
-  onStart,
-  onStop,
-  onStopAndSend,
-  sendTargetRef,
-  canReleaseToSend,
-  releaseToSendActive,
-  onReleaseToSendChange,
-  className,
-}: {
-  state: import('@cindy/voice-input-core').VoiceInputState;
-  disabled: boolean;
-  shortcutLabel: string;
-  onStart: () => Promise<void>;
-  onStop: () => Promise<void>;
-  onStopAndSend: () => Promise<void>;
-  sendTargetRef: RefObject<HTMLElement | null>;
-  canReleaseToSend: boolean;
-  releaseToSendActive: boolean;
-  onReleaseToSendChange: (active: boolean) => void;
-  visualVariant?: 'default' | 'create-agent';
-  className?: string;
-}) {
-  const { t } = useTranslation();
-  const [longPressActive, setLongPressActive] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  const pointerIdRef = useRef<number | null>(null);
-  const lastPointerPointRef = useRef<{ clientX: number; clientY: number } | null>(null);
-  const longPressStartedRef = useRef(false);
-  const pointerStartedRecordingRef = useRef(false);
-  const suppressNextClickRef = useRef(false);
-  const suppressClickTimerRef = useRef<number | null>(null);
-  const releaseToSendActiveRef = useRef(false);
-  const listening = state === 'listening';
-  const refining = state === 'refining';
-  const busy = state === 'submitting' || state === 'refining';
-  const activeRecording = listening || longPressActive;
-  const disabledOrBusy = disabled || (busy && !longPressActive);
-
-  // ── 录音态宽度形变 + 计时(DESIGN.md §14.4 窄变体,≤240ms)──
-  // 仅录音中展开(2026-07-22 用户定稿:展开必须承载信息,hover 展出「语音」
-  // 文案已移除):红点(呼吸,仅 opacity 动画挂 wrapper,规则 7)+ 计时。
-  // 会话内与新建对话框共用同一套(不再按 create-agent 分叉)。
-  // 计时数字 tabular-nums 等宽,配合"分钟位数变化才重新量宽",秒跳动不抖框。
-  const [recSeconds, setRecSeconds] = useState(0);
-  const pillLabelRef = useRef<HTMLSpanElement>(null);
-  const [pillWidth, setPillWidth] = useState<number | null>(null);
-  const expandable = true;
-  const expanded = expandable && activeRecording;
-  const minuteDigits = String(Math.floor(recSeconds / 60)).length;
-
-  useEffect(() => {
-    if (!activeRecording) return;
-    setRecSeconds(0);
-    const id = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [activeRecording]);
-
-  useLayoutEffect(() => {
-    if (!expandable) return;
-    if (!expanded) {
-      setPillWidth(null);
-      return;
-    }
-    // 28px 图标位 + 标签实测宽(含右 padding)+ 2px 余量
-    setPillWidth(28 + (pillLabelRef.current?.scrollWidth ?? 0) + 2);
-  }, [expandable, expanded, activeRecording, minuteDigits]);
-
-  const recTimeText = `${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, '0')}`;
-  // 宽度过渡走 inline transition(与 class transition-colors 合并声明,避免
-  // tailwind transition-property 工具类互相覆盖的顺序不确定性);reduced-motion 直切
-  const reduceMotion =
-    typeof window !== 'undefined' &&
-    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const pillTransition = reduceMotion
-    ? undefined
-    : 'width 240ms cubic-bezier(0.3, 0.9, 0.25, 1), background-color 150ms ease, color 150ms ease, border-color 150ms ease';
-  let label = t('newChat.chatInput.voiceInput.start');
-  if (longPressActive) {
-    label = t('newChat.chatInput.voiceInput.releaseToStop');
-  } else if (refining) {
-    label = t('newChat.chatInput.voiceInput.refining');
-  } else if (activeRecording) {
-    label = t('newChat.chatInput.voiceInput.stop');
-  }
-  const tooltipText =
-    shortcutLabel && !longPressActive && !refining ? `${label} · ${shortcutLabel}` : label;
-  const controlledTooltipOpen = refining
-    ? true
-    : longPressActive
-      ? !releaseToSendActive
-      : undefined;
-
-  const clearLongPressTimer = useCallback(() => {
-    if (timerRef.current === null) return;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = null;
-  }, []);
-
-  const clearSuppressClickTimer = useCallback(() => {
-    if (suppressClickTimerRef.current === null) return;
-    window.clearTimeout(suppressClickTimerRef.current);
-    suppressClickTimerRef.current = null;
-  }, []);
-
-  const clearSuppressNextClick = useCallback(() => {
-    clearSuppressClickTimer();
-    suppressNextClickRef.current = false;
-  }, [clearSuppressClickTimer]);
-
-  const armSuppressNextClick = useCallback(() => {
-    clearSuppressClickTimer();
-    suppressNextClickRef.current = true;
-    suppressClickTimerRef.current = window.setTimeout(() => {
-      suppressNextClickRef.current = false;
-      suppressClickTimerRef.current = null;
-    }, 250);
-  }, [clearSuppressClickTimer]);
-
-  const setReleaseToSendActive = useCallback(
-    (active: boolean) => {
-      if (releaseToSendActiveRef.current === active) return;
-      releaseToSendActiveRef.current = active;
-      onReleaseToSendChange(active);
-    },
-    [onReleaseToSendChange],
-  );
-
-  const updateReleaseToSendTarget = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>) => {
-      lastPointerPointRef.current = { clientX: event.clientX, clientY: event.clientY };
-      if (!longPressStartedRef.current) return;
-      setReleaseToSendActive(
-        canReleaseToSend &&
-          isPointInsideElement(sendTargetRef.current, event.clientX, event.clientY, 10),
-      );
-    },
-    [canReleaseToSend, sendTargetRef, setReleaseToSendActive],
-  );
-
-  useEffect(() => {
-    if (!longPressActive) {
-      setReleaseToSendActive(false);
-      return;
-    }
-    const point = lastPointerPointRef.current;
-    if (!point) return;
-    setReleaseToSendActive(
-      canReleaseToSend &&
-        isPointInsideElement(sendTargetRef.current, point.clientX, point.clientY, 10),
-    );
-  }, [canReleaseToSend, longPressActive, sendTargetRef, setReleaseToSendActive]);
-
-  const finishLongPress = useCallback(
-    (send: boolean, cancelStartedRecording = false) => {
-      clearLongPressTimer();
-      pointerIdRef.current = null;
-      const longPressStarted = longPressStartedRef.current;
-      longPressStartedRef.current = false;
-      const pointerStartedRecording = pointerStartedRecordingRef.current;
-      pointerStartedRecordingRef.current = false;
-      if (pointerStartedRecording) {
-        armSuppressNextClick();
-      }
-      if (!longPressStarted) {
-        if (cancelStartedRecording && pointerStartedRecording) {
-          void onStop();
-        }
-        return;
-      }
-      setLongPressActive(false);
-      setReleaseToSendActive(false);
-      void (send ? onStopAndSend() : onStop());
-    },
-    [armSuppressNextClick, clearLongPressTimer, onStop, onStopAndSend, setReleaseToSendActive],
-  );
-
-  useEffect(() => {
-    return () => {
-      clearLongPressTimer();
-      clearSuppressNextClick();
-      longPressStartedRef.current = false;
-      pointerStartedRecordingRef.current = false;
-      setReleaseToSendActive(false);
-    };
-  }, [clearLongPressTimer, clearSuppressNextClick, setReleaseToSendActive]);
-
-  return (
-    <Tip text={tooltipText} side="top" controlledOpen={controlledTooltipOpen}>
-      <button
-        type="button"
-        className={cn(
-          'flex shrink-0 items-center rounded-full',
-          // 语音按钮:常驻外框 + 录音展开(红点+计时)。会话内与新建对话框共用同一套
-          // (2026-07-22 用户定稿:裸态只用于 +/权限/模型;语音/发送常驻框,create-agent 不再分叉)。
-          // 宽度由 inline style 驱动,标签溢出裁剪。
-          'h-[30px] justify-start overflow-hidden p-0',
-          'bg-[var(--composer-pill-bg,#FCFCFC)] dark:bg-[var(--composer-pill-bg,#393838)] border border-[var(--border-default)] text-[var(--composer-pill-icon,#3C3F43)] dark:text-[var(--composer-pill-icon,#D9D9D9)]' /* spec 2026-07-17, token by 一哥 */,
-          'hover:bg-[var(--model-trigger-hover)]',
-          // 录音态:与主题同极性的 chip 填充(light 亮灰 / dark 深灰),红点 + 计时承担状态信号
-          activeRecording &&
-            'bg-[var(--surface-chip)] text-[var(--text-primary)] hover:bg-[var(--surface-chip)]',
-          'focus-visible:outline-none',
-          disabledOrBusy && 'cursor-not-allowed opacity-40',
-          className,
-        )}
-        style={expandable ? { width: pillWidth ?? 30, transition: pillTransition } : undefined}
-        disabled={disabledOrBusy}
-        aria-label={label}
-        aria-pressed={activeRecording}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          event.currentTarget.blur();
-          if (disabledOrBusy || listening) return;
-          pointerIdRef.current = event.pointerId;
-          lastPointerPointRef.current = { clientX: event.clientX, clientY: event.clientY };
-          event.currentTarget.setPointerCapture(event.pointerId);
-          clearLongPressTimer();
-          longPressStartedRef.current = false;
-          pointerStartedRecordingRef.current = true;
-          setReleaseToSendActive(false);
-          void onStart();
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            longPressStartedRef.current = true;
-            setLongPressActive(true);
-          }, VOICE_INPUT_LONG_PRESS_MS);
-        }}
-        onPointerMove={updateReleaseToSendTarget}
-        onPointerUp={(event) => {
-          if (pointerIdRef.current !== event.pointerId) return;
-          updateReleaseToSendTarget(event);
-          const shouldSend =
-            canReleaseToSend &&
-            isPointInsideElement(sendTargetRef.current, event.clientX, event.clientY, 10);
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          }
-          finishLongPress(shouldSend);
-        }}
-        onPointerCancel={() => finishLongPress(false, true)}
-        onClick={() => {
-          if (suppressNextClickRef.current) {
-            clearSuppressNextClick();
-            return;
-          }
-          void (listening ? onStop() : onStart());
-        }}
-      >
-        {/* 28px 图标位: idle 麦克风 / 录音红点(呼吸动画挂 wrapper,仅 opacity) / refining spinner。
-            会话内与新建对话框共用(不再按 create-agent 分叉)。 */}
-        <span className="flex h-[28px] w-[28px] shrink-0 items-center justify-center">
-          {refining ? (
-            <Spinner size={15} />
-          ) : activeRecording ? (
-            <span className="inline-flex animate-pulse motion-reduce:animate-none">
-              <span className="h-2 w-2 rounded-full bg-[var(--settings-badge-error)]" />
-            </span>
-          ) : (
-            <Mic size={15} />
-          )}
-        </span>
-        {/* 录音计时(tabular-nums 等宽,秒跳不抖框);非录音态无标签,按钮保持圆形 */}
-        <span
-          ref={pillLabelRef}
-          className={cn(
-            'whitespace-nowrap pr-3 text-12 tabular-nums',
-            '-translate-x-1 opacity-0 transition-[opacity,transform] duration-[180ms] ease-out',
-            expanded && 'translate-x-0 opacity-100',
-            'motion-reduce:transition-none',
-          )}
-        >
-          {activeRecording ? recTimeText : ''}
-        </span>
-      </button>
-    </Tip>
-  );
-}
-
 // ── Attachment rejection strip — internal to ChatInput ──
 //
 // Replacement for the old top-center toast.warning on attachment rejection
-// (oversize / blocked type / read failure). Floats ABOVE the input card (same
-// slot as the voice-input error notice) so it doesn't shrink the typing area,
-// and persists until the next add attempt or manual dismiss (no auto-hide).
-// Visually mirrors VoiceInputStatusNotice: a neutral rounded pill with a red
-// warning icon + a dismiss button, stacked one per rejected file.
+// (oversize / blocked type / read failure). Floats ABOVE the input card so it
+// doesn't shrink the typing area, and persists until the next add attempt or
+// manual dismiss (no auto-hide). Neutral rounded pill with a red warning icon
+// + a dismiss button, stacked one per rejected file.
 function AttachmentRejectionStrip({
   rejections,
   onDismiss,
