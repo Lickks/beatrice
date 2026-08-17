@@ -7561,9 +7561,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // takes the first. Reviewing that deliverable is still available by
           // attaching it explicitly, which puts it in reviewReadPaths.
           const changeSetIsReviewed = !evidence.workspace?.dirty && !evidence.branch;
-          const changeSetContent = changeSetIsReviewed
-            ? reviewChangeSetContentPaths(evidence.changeSet, sourceWorkingDir)
-            : { paths: [], truncated: false };
+          // AWB 工作区是逻辑路径 awb://…，本机指纹/change-set 路径解析都会炸。
+          // git 新鲜度走 Server review_evidence 指纹；附件新鲜度本机绑不住。
+          const changeSetContent = sourceIsAwb
+            ? { paths: [] as string[], truncated: false }
+            : changeSetIsReviewed
+              ? reviewChangeSetContentPaths(evidence.changeSet, sourceWorkingDir)
+              : { paths: [], truncated: false };
           // A change set that cannot account for everything the turn changed —
           // whether it was summarized away or never enumerable in the first
           // place — cannot serve as a baseline. Refuse instead of publishing a
@@ -7579,14 +7583,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 'The reviewed change set cannot account for every file the turn changed, so Review cannot bind a complete content baseline',
             });
           }
-          const artifactPaths = [...new Set([...reviewReadPaths, ...changeSetContent.paths])];
+          const artifactPaths = sourceIsAwb
+            ? []
+            : [...new Set([...reviewReadPaths, ...changeSetContent.paths])];
           const artifactFingerprintOptions = { linkConfinementRoot: sourceWorkingDir };
           let artifactFingerprint: string;
           try {
-            artifactFingerprint = await fingerprintReviewArtifacts(
-              artifactPaths,
-              artifactFingerprintOptions,
-            );
+            artifactFingerprint = sourceIsAwb
+              ? (evidence.workspaceFingerprint ?? '')
+              : await fingerprintReviewArtifacts(
+                  artifactPaths,
+                  artifactFingerprintOptions,
+                );
           } catch (error) {
             if (
               error instanceof ReviewArtifactFingerprintChangedError ||
@@ -7708,6 +7716,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 };
               }
               if (
+                !sourceIsAwb &&
                 !(await artifactFingerprintIsCurrent(
                   authorizedArtifactPaths,
                   sourceArtifactFingerprint,
@@ -7719,7 +7728,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                     'A review artifact changed before Review started. Run /review again for the current result.',
                 };
               }
-              if (!(await completeArtifactFingerprintIsCurrent())) {
+              if (!sourceIsAwb && !(await completeArtifactFingerprintIsCurrent())) {
                 return {
                   code: 'artifact-changed',
                   message:
@@ -7786,6 +7795,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 };
               }
               if (
+                !sourceIsAwb &&
                 !(await artifactFingerprintIsCurrent(
                   authorizedArtifactPaths,
                   sourceArtifactFingerprint,
@@ -7797,7 +7807,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                     'A review artifact changed while Review was running. Run /review again for the current result.',
                 };
               }
-              if (!(await completeArtifactFingerprintIsCurrent())) {
+              if (!sourceIsAwb && !(await completeArtifactFingerprintIsCurrent())) {
                 return {
                   code: 'artifact-changed',
                   message:
@@ -12885,6 +12895,24 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           log.error('clear session context persist failed', {
             sessionId: sid,
             remoteInvoke,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
+        // AWB: /clear 也要解绑 Server 侧的 resume_id。本地 sdk_session_id 已清空,
+        // 但 Server sessions.resume_id 若不一起清,下一条消息会经 resolveAwbClaudeResumeId
+        // 重新拿回旧的 Claude uuid, resume 已失效会话 → No conversation found → SDK
+        // 崩溃 → socket hang up。fire-and-forget,失败不阻塞 clear 本身(下一条消息
+        // 的 resolveAwbClaudeResumeId 拿到空也自然走 fresh start)。
+        try {
+          const { isAwbRemoteHostId, clearAwbServerResumeBindingForSession } =
+            await import('../awb/chatTransport.js');
+          const hostId = await readSessionRemoteHostIdCached(sid);
+          if (isAwbRemoteHostId(hostId)) {
+            void clearAwbServerResumeBindingForSession(sid);
+          }
+        } catch (err) {
+          log.warn('awb clear resume binding dispatch failed (non-fatal)', {
+            sessionId: sid,
             err: err instanceof Error ? err.message : String(err),
           });
         }
