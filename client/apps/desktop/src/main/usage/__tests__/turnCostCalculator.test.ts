@@ -945,4 +945,62 @@ describe('subscription value and usage details', () => {
     );
     expect(details).toMatchObject({ durationMs: 1_250, turnDurationMs: 8_500 });
   });
+
+  it('subtracts cache hit from DeepSeek gateway input so buckets stay disjoint', () => {
+    // AWB deepseek 网关形态: input_tokens 已含缓存命中 (prompt_tokens 语义),
+    // 与 cache_read_input_tokens 重叠 —— 截图 53.3k / 7.3k / 12% 应归成 46.0k / 7.3k / 14%。
+    const deltas = [
+      delta('deepseek-v4-flash[1m]', {
+        inputTokensDelta: 53_300,
+        outputTokensDelta: 128,
+        cacheReadTokensDelta: 7_300,
+      }),
+    ];
+    const details = buildClaudeTurnUsageDetails({ input_tokens: 53_300 }, deltas, 'unknown');
+    expect(details).toMatchObject({
+      inputTokens: 46_000,
+      outputTokens: 128,
+      cacheReadTokens: 7_300,
+      totalTokens: 53_428,
+    });
+    expect(details?.cacheHitRate).toBeCloseTo(7_300 / 53_300);
+  });
+
+  it('normalizes the usage-fallback path by model name', () => {
+    const details = buildClaudeTurnUsageDetails(
+      {
+        input_tokens: 24_667,
+        output_tokens: 31,
+        cache_read_input_tokens: 24_576,
+      },
+      undefined,
+      'deepseek-v4-flash[1m]',
+    );
+    expect(details).toMatchObject({
+      inputTokens: 91,
+      outputTokens: 31,
+      cacheReadTokens: 24_576,
+      totalTokens: 24_698,
+    });
+    expect(details?.cacheHitRate).toBeCloseTo(24_576 / 24_667);
+  });
+
+  it('keeps Anthropic disjoint buckets untouched for non-DeepSeek models', () => {
+    // Claude 热会话: input 已是未命中, 不能按 DeepSeek 减法误伤。
+    const deltas = [
+      delta('claude-sonnet-4-6', {
+        inputTokensDelta: 10_000,
+        outputTokensDelta: 500,
+        cacheReadTokensDelta: 90_000,
+      }),
+    ];
+    const details = buildClaudeTurnUsageDetails({}, deltas, 'unknown');
+    expect(details).toMatchObject({
+      inputTokens: 10_000,
+      outputTokens: 500,
+      cacheReadTokens: 90_000,
+      totalTokens: 100_500,
+    });
+    expect(details?.cacheHitRate).toBeCloseTo(90_000 / 100_000);
+  });
 });

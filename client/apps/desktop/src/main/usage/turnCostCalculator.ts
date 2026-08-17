@@ -347,6 +347,27 @@ export function estimateClaudeSubscriptionTurnValue(
   return values.length > 0 ? addRegionalMoney(values) : null;
 }
 
+/**
+ * DeepSeek 的 Anthropic 兼容网关(AWB 下 cc-mgr → Claude CLI → DeepSeek)把
+ * prompt_tokens(已含缓存命中)原样报成 input_tokens,与 cache_read_input_tokens
+ * 重叠。命中率与总量只有先把重叠部分从 input 里减掉,恢复 Anthropic 的互斥桶
+ * 语义(input=未命中、cacheRead=命中),再走 Cindy 原版公式才算得对。
+ */
+export function isDeepSeekModelId(model: string | null | undefined): boolean {
+  return (model ?? '').trim().toLowerCase().startsWith('deepseek');
+}
+
+function normalizeDeepSeekInputTokens(
+  inputTokens: number,
+  cacheReadTokens: number,
+  isDeepSeek: boolean,
+): { inputTokens: number; cacheReadTokens: number } {
+  if (!isDeepSeek || cacheReadTokens <= 0 || inputTokens <= 0) {
+    return { inputTokens, cacheReadTokens };
+  }
+  return { inputTokens: Math.max(0, inputTokens - cacheReadTokens), cacheReadTokens };
+}
+
 export function buildClaudeTurnUsageDetails(
   usage:
     | {
@@ -366,16 +387,27 @@ export function buildClaudeTurnUsageDetails(
   const perModelCost = perModel
     ?.filter((item) => item.money && item.money.amount > 0)
     .map((item) => ({ model: item.model, money: item.money! }));
+  const rawInputTokens = hasModelUsageDeltas
+    ? deltas?.reduce((sum, delta) => sum + delta.inputTokensDelta, 0)
+    : usage?.input_tokens;
+  const rawCacheReadTokens = hasModelUsageDeltas
+    ? deltas?.reduce((sum, delta) => sum + delta.cacheReadTokensDelta, 0)
+    : usage?.cache_read_input_tokens;
+  const isDeepSeek = hasModelUsageDeltas
+    ? (deltas?.some((delta) => isDeepSeekModelId(delta.model)) ?? false)
+    : isDeepSeekModelId(fallbackModel) ||
+      (perModel ?? []).some((item) => isDeepSeekModelId(item.model));
+  const { inputTokens, cacheReadTokens } = normalizeDeepSeekInputTokens(
+    rawInputTokens ?? 0,
+    rawCacheReadTokens ?? 0,
+    isDeepSeek,
+  );
   return buildTurnUsageDetails({
-    inputTokens: hasModelUsageDeltas
-      ? deltas?.reduce((sum, delta) => sum + delta.inputTokensDelta, 0)
-      : usage?.input_tokens,
+    inputTokens,
     outputTokens: hasModelUsageDeltas
       ? deltas?.reduce((sum, delta) => sum + delta.outputTokensDelta, 0)
       : usage?.output_tokens,
-    cacheReadTokens: hasModelUsageDeltas
-      ? deltas?.reduce((sum, delta) => sum + delta.cacheReadTokensDelta, 0)
-      : usage?.cache_read_input_tokens,
+    cacheReadTokens,
     cacheCreateTokens: hasModelUsageDeltas
       ? deltas?.reduce((sum, delta) => sum + delta.cacheCreateTokensDelta, 0)
       : usage?.cache_creation_input_tokens,

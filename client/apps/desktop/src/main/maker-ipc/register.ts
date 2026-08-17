@@ -477,6 +477,7 @@ import {
   computePriceQuoteTurnMoney,
   estimateClaudeSubscriptionTurnValue,
   isAnthropicModel,
+  isDeepSeekModelId,
   normalizeModelIdForPricing,
   resolveClaudeTurnCostSinks,
   type BillingRoute,
@@ -4454,6 +4455,11 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                 } catch {
                   model = null;
                 }
+              }
+              // 与卡片 buildClaudeTurnUsageDetails 同口径: DeepSeek 网关的 input 已含
+              // 命中, 减去避免 Server 侧把同一批 token 按输入价再计一遍。
+              if (isDeepSeekModelId(model) && cacheRead > 0 && input > 0) {
+                input = Math.max(0, input - cacheRead);
               }
               // Prefer live handle id (real Claude SDK session). DB may hold awb:sess_*
               // binding marker which is not a Claude resume target.
