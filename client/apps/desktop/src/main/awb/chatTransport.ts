@@ -12,7 +12,6 @@ import {
 } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
-import { awbEnsureWorkspaceNamed } from './fsBridge.js';
 import { readAwbProfile } from './store.js';
 
 const log = createLogger('awb/chat-transport');
@@ -23,8 +22,8 @@ const log = createLogger('awb/chat-transport');
  */
 const AWB_SDK_SESSION_PREFIX = 'awb:';
 
-/** desktop sessionId → server session id (process cache; DB is source of truth) */
-const sessionMap = new Map<string, string>();
+/** desktop sessionId → server session binding (process cache; DB is source of truth) */
+const sessionMap = new Map<string, { awbSessionId: string; workspace: string }>();
 
 function encodeAwbSdkSessionId(awbSessionId: string): string {
   return `${AWB_SDK_SESSION_PREFIX}${awbSessionId}`;
@@ -202,12 +201,13 @@ export async function ensureAwbServerSession(
   workdir: string | null | undefined,
 ): Promise<string> {
   const workspace = parseAwbWorkdir(workdir || 'default');
-  // 续聊 / 打开旧会话不得给当前账号新建同名工作区。
-  await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
+  // 不做 workspace_list 探测：Server session_create 对不存在的工作区返回
+  // 404 且不会自动创建（createIfMissing:false 语义由 Server 侧保证），
+  // 探测是纯 RPC 开销（每次 send 都会走到这里）。
   const c = client();
 
   const remember = async (awbSessionId: string, source: string): Promise<string> => {
-    sessionMap.set(desktopSessionId, awbSessionId);
+    sessionMap.set(desktopSessionId, { awbSessionId, workspace });
     await persistDesktopAwbBinding(desktopSessionId, awbSessionId);
     log.info('mapped desktop session → AWB', {
       desktopSessionId,
@@ -252,10 +252,15 @@ export async function ensureAwbServerSession(
     }
   };
 
+  // 内存命中：本进程已确认过该绑定（创建或 DB 验证通过）。workspace 一致时
+  // 直接复用，不再打 session_get 验证 —— 绑定是本进程刚建立的，Server 端
+  // session 被外部清理时，后续 compact 的 404 由调用方兜底，不阻塞聊天。
   const cached = sessionMap.get(desktopSessionId);
   if (cached) {
-    const reused = await tryReuse(cached, 'memory');
-    if (reused) return reused;
+    if (cached.workspace === workspace) {
+      return remember(cached.awbSessionId, 'memory');
+    }
+    // workspace 变了（换号 / 换工作区）：丢弃旧绑定，走 DB 验证 / 重建。
     sessionMap.delete(desktopSessionId);
   }
 

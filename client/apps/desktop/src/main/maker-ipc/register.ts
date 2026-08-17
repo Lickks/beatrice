@@ -6899,7 +6899,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const ws = parseAwbWorkdir(mutableCreateOpts.workingDir || 'default');
         const openingExisting =
           typeof sessionIdForLookup === 'string' && sessionIdForLookup.length > 0;
-        await awbEnsureWorkspaceNamed(ws, { createIfMissing: !openingExisting });
+        // 旧会话续聊不探测工作区：Server session_create 对不存在的工作区返回
+        // 404 且不会自动创建，错误由 Server 侧给出（attach 失败被下方
+        // try/catch 吞掉，不阻断聊天）。只有新建会话才需要确保工作区存在。
+        if (!openingExisting) {
+          await awbEnsureWorkspaceNamed(ws, { createIfMissing: true });
+        }
         if (!mutableCreateOpts.workingDir) {
           mutableCreateOpts.workingDir = `awb://${ws}`;
         } else if (!String(mutableCreateOpts.workingDir).startsWith('awb://')) {
@@ -6912,7 +6917,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       } else {
         const openingExisting =
           typeof sessionIdForLookup === 'string' && sessionIdForLookup.length > 0;
-        await awbEnsureWorkspaceNamed('default', { createIfMissing: !openingExisting });
+        if (!openingExisting) {
+          await awbEnsureWorkspaceNamed('default', { createIfMissing: true });
+        }
         workingDirForAttach = 'awb://default';
       }
       // Always warm the desktop→AWB Server binding (`awb:<serverSessionId>` in

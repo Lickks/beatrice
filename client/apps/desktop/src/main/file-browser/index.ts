@@ -985,6 +985,10 @@ export function registerFileBrowserIpc(): void {
           (typeof args.workdir === 'string' && args.workdir.trim().toLowerCase().startsWith('awb://'));
         // Server 上传上限(Web 管理端可配置 upload.max_bytes), 打包/单文件统一用。
         const uploadMax = isAwb ? await getAwbUploadMaxBytes() : AWB_UPLOAD_MAX_BYTES;
+        // 批次开头 ensure 一次工作区，逐文件上传不再重复打 workspace_list。
+        if (isAwb) {
+          await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
+        }
 
         type Planned = { localPath: string; relPath: string; size: number };
         const plannedFiles: Planned[] = [];

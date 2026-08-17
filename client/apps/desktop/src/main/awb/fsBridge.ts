@@ -270,15 +270,22 @@ export async function getAwbUploadMaxBytes(): Promise<number> {
 
 /**
  * Upload local file bytes into AWB workspace (multipart /fs/upload).
+ *
+ * 默认不做 workspace 探测：fs_upload 对不存在的工作区返回 404，错误由 Server
+ * 给出。批量上传（stageAttachments / file-browser）在批次开头 ensure 一次，
+ * 避免每个文件都打一次 workspace_list。
  */
 export async function awbUploadBytes(
   workdir: string,
   relPath: string,
   data: Uint8Array,
   filename?: string,
+  opts?: { ensureWorkspace?: boolean },
 ): Promise<{ relPath: string; size: number }> {
   const scope = awbWorkdirScope(workdir);
-  await awbEnsureWorkspaceNamed(scope.workspace, { createIfMissing: false });
+  if (opts?.ensureWorkspace) {
+    await awbEnsureWorkspaceNamed(scope.workspace, { createIfMissing: false });
+  }
   const client = getAwbClientOrThrow();
   const path = awbRpcPath(scope, relPath);
   if (!path) {

@@ -17,6 +17,7 @@ vi.mock('../../logger.js', () => ({
 
 vi.mock('../fsBridge.js', () => ({
   awbUploadBytes,
+  awbEnsureWorkspaceNamed: vi.fn(async () => {}),
   AWB_UPLOAD_MAX_BYTES: 100 * 1024 * 1024,
   getAwbUploadMaxBytes: vi.fn(async () => 100 * 1024 * 1024),
   getAwbClientOrThrow,

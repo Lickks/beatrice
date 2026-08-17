@@ -24,6 +24,7 @@ import {
   awbUploadBytes,
   awbExtractArchive,
   awbCreateFolder,
+  awbEnsureWorkspaceNamed,
   getAwbUploadMaxBytes,
   getAwbClientOrThrow,
   parseAwbWorkdir,
@@ -300,6 +301,9 @@ export async function stageAwbLocalAttachments(
   const content = message.content as unknown[];
   let changed = false;
   const out: unknown[] = [];
+  // 批次开头 ensure 一次工作区，逐附件上传不再重复打 workspace_list。
+  const workspace = parseAwbWorkdir(workdir);
+  await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
   // Resolve once per message: absolute Server path makes @"…" mentions robust
   // even if Claude cwd drifts from the workspace root.
   let workspaceAbsRoot: string | null | undefined;
