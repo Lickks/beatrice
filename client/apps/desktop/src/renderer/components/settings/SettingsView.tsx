@@ -399,14 +399,15 @@ export function SettingsView() {
                     <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
                   </section>
                 )}
-                {/* 通讯录是本机全局库(数据与开关都不依赖云端账号),local 模式同样可用 */}
-                <section
-                  id="settings-contacts"
-                  className="pb-[18px]"
-                  aria-label={t('settings.contacts.title')}
-                >
-                  <ContactsSection key={`contacts:${dataOwnerId ?? 'none'}`} />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section
+                    id="settings-contacts"
+                    className="pb-[18px]"
+                    aria-label={t('settings.contacts.title')}
+                  >
+                    <ContactsSection key={`contacts:${dataOwnerId ?? 'none'}`} />
+                  </section>
+                )}
                 <section className="pb-[18px]" aria-label={t('settings.sections.compaction')}>
                   <CompactionSection key={`compaction:${mode}:${dataOwnerId ?? 'none'}`} />
                 </section>
