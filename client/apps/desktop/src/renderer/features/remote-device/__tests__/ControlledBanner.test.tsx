@@ -41,6 +41,10 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ warn: vi.fn() }),
 }));
 
+vi.mock('../../../../shared/awbProductMode', () => ({
+  isAwbProductModeEnabled: () => false,
+}));
+
 beforeEach(() => {
   __resetControlledBannerForTests();
   const api = {

@@ -24,6 +24,7 @@ import { createLogger } from '@/lib/logger';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const log = createLogger('ControlledBanner');
 
@@ -139,6 +140,8 @@ export function ControlledBanner({
   const composerSessionId = placement === 'composer' ? sessionId : null;
   const composerCollapsed = useComposerCollapsed(composerSessionId);
 
+  // AWB 产品模式没有设备互联体系，被控场景不存在。
+  if (isAwbProductModeEnabled()) return null;
   if (controllers.length === 0) return null;
 
   const label =

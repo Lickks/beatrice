@@ -11,8 +11,6 @@
 | 1 | 登录页云账号状态机 / 跳过登录 | **保留，不处理** |
 | 2 | 「我的 Issue」页（/issues） | **改造 → 内网 GitLab**（方案见下） |
 | 3 | 客户端自更新系统 | **改造 → 内网更新源**（方案见下） |
-| 4 | 资源用量窗口入口 | 已解释位置；**待确认是否隐藏** |
-| 5 | 「远程控制-我的设备」+ 被控横幅 | 已解释含义；**待确认是否隐藏** |
 
 ---
 
@@ -60,26 +58,11 @@
 
   影响面：`manifestService.ts`、`updateService.ts`（下载源）、`AwbOfflineBanner` 之外的更新 UI 全部保留。**改造前**建议先隐藏更新入口（`UpdateBanner` + 菜单「检查更新」+ 系统菜单 `check-for-updates`），避免用户点到「找不到更新」的假功能。
 
-### 4. 资源用量窗口入口（左上角菜单） —— ❓ 待确认
+### 4. 设置页「个性化」里的子代理模型配置（Claude/Codex 默认模型 + Codex 护栏）
 
-**它在哪里**：窗口**左上角**有一个「≡」菜单按钮（`renderer/components/title-bar/MenuButton.tsx`，Windows/Linux 没有系统菜单，这个应用内菜单就是入口）。点开后菜单项：**设置 / 资源用量 / 帮助 / 问题反馈 / 检查更新**。
-- 「资源用量」点击会打开一个**独立小窗口**（`resource-usage-window`），实时显示**本机**所有进程的 CPU / 内存 / GPU 表格，可排序、可终止进程。
-
-**为什么说它对 AWB 无用**：这个窗口监控的是**本机进程**。AWB 模式下 Claude 任务跑在**远端 Server**，本机只跑客户端外壳；且 RSB 内的「资源用量」面板对 AWB 会话已明确显示「远程不可用」（`ResourceUsageBody.tsx:439` `isLocalSession` 判定）。所以这个独立窗口对 AWB 用户只剩「看本机进程」的价值，与产品无关。
-
-**处理建议**：AWB 模式隐藏该菜单项（低风险、纯门禁）。等你确认。
-
-### 5. 设置页「远程控制」里的「我的设备」+ 被控横幅 —— ❓ 待确认
-
-**它在哪里 / 是什么意思**：设置页 tab「**远程控制**」（`renderer/components/settings/RemoteControlSection.tsx`）合并了两块功能：
-1. **「我的设备」** = 原版「设备互联」（跨设备远程控制）：同一账号的**多台 Cindy 设备**互相控制——本机被控总开关、设备列表、允许哪台设备控制本机、重命名/删除等（`MyDevicesPanel.tsx`）。它依赖 **Cindy 云账号体系**。
-2. **SSH 远程机器** = 管理 `~/.ssh/config` 主机（这个对 AWB **有用**，SSH 是 AWB 支持的第二种远程方式，应保留）。
-
-- 「被控横幅」= 本机**正被另一台设备远程控制**时，聊天区上方显示的「正在被 <设备名> 控制 + 撤销」提示条（`renderer/features/remote-device/ControlledBanner.tsx`，`MainLayout.tsx:1489` 常驻挂载）。
-
-**为什么说它对 AWB 无用**：AWB 没有 Cindy 云账号体系（合成 `awb:<operator>` 身份），「我的设备」面板要么空、要么无法工作；而创建 device-link 会话的入口**已被 AWB 隐藏**（`AddRemoteProjectDialog.tsx:97` `awbHideDeviceLinkEntry()`），被控场景也不会出现——横幅属于空挂载的旧逻辑。
-
-**处理建议**：AWB 模式隐藏「我的设备」子块（保留 SSH 子块）+ 不挂 `ControlledBanner`。等你确认。
+- 文件：`renderer/components/settings/SubagentModelSection.tsx`（设置页「个性化」tab 内）
+- 现状：该节配置**本机 spawn 层**的子代理默认模型（`main/maker-host/subagent-model-settings-store.ts` 注入 env/TOML）。AWB 会话由 Server 的 cc-mgr 托管，本机子代理设置不生效；且该节暴露 Codex 默认模型 + Codex 子代理护栏（总开关/并发上限/嵌套开关），AWB 引擎只有 Claude，全是死配置。
+- 处理：AWB 下整节不渲染（`SettingsView.tsx` 门禁），Claude 子代理模型设置也一并隐藏（Server 侧决定）。
 
 ---
 
@@ -137,11 +120,9 @@
 **待做：**
 1. **改造 /issues → 内网 GitLab**（§一.2）——推荐方案 A（Server 代理），先出 Server `gitlab` 能力 + 客户端数据源替换。
 2. **改造自更新 → 内网更新源**（§一.3）——推荐方案 A（Server 作为客户端发布源，第一版整包更新）；改造完成前先隐藏更新入口。
-3. **隐藏资源用量窗口菜单项**（§一.4）——待确认。
-4. **隐藏「我的设备」子块 + 被控横幅**（§一.5）——待确认。
 
 **后续优化（不急）：**
-5. skillhub 市场可见性改「AWB 已配置」+ 插件/技能入口合并（§三.1）。
-6. Scheduler 结果闭环（§三.2）；文件浏览器/终端增强（§三.3）；Review 打磨（§三.4）；用量入口提升（§三.5）。
+3. skillhub 市场可见性改「AWB 已配置」+ 插件/技能入口合并（§三.1）。
+4. Scheduler 结果闭环（§三.2）；文件浏览器/终端增强（§三.3）；Review 打磨（§三.4）；用量入口提升（§三.5）。
 
 > 改动涉及多文件、改变用户可见行为，按仓库规矩需先方案后动手。

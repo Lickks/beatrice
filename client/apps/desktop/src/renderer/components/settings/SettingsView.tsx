@@ -394,9 +394,11 @@ export function SettingsView() {
                 <section className="pb-[18px]" aria-label={t('settings.sections.memory')}>
                   <MemorySection />
                 </section>
-                <section className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
-                  <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section className="pb-[18px]" aria-label={t('settings.sections.subagentModels')}>
+                    <SubagentModelSection key={`subagent-models:${mode}:${dataOwnerId ?? 'none'}`} />
+                  </section>
+                )}
                 {/* 通讯录是本机全局库(数据与开关都不依赖云端账号),local 模式同样可用 */}
                 <section
                   id="settings-contacts"

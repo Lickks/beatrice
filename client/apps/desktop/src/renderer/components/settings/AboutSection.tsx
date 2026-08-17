@@ -95,7 +95,6 @@ function renderVersion(state: AgentVersionState, t: (key: string) => string): st
 export function AboutSection() {
   const { t } = useTranslation();
   const claudeCode = useAgentBinaryVersion('claude-code');
-  const codex = useAgentBinaryVersion('codex');
 
   return (
     <div className="flex flex-col gap-3">
@@ -134,12 +133,6 @@ export function AboutSection() {
           label={t('settings.about.claudeCodeVersionLabel')}
           value={renderVersion(claudeCode, t)}
           dim={!claudeCode.version}
-        />
-        <Divider />
-        <InfoRow
-          label={t('settings.about.codexVersionLabel')}
-          value={renderVersion(codex, t)}
-          dim={!codex.version}
         />
         <Divider />
         <DebugLogToggleRow />
