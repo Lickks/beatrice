@@ -6659,11 +6659,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     didInjectOrcaInstructions: boolean;
     didInjectProjectContext: boolean;
   }> {
+    const _bt0 = performance.now();
     await options.waitForAccountProviderModelsReady();
+    log.info('bs phase: waitForAccountProviderModelsReady', { ms: Math.round(performance.now() - _bt0) });
     await applyPersistedReviewMode(o);
     const didInjectOrcaInstructions = o.reviewMode === true ? false : applyOrcaInstructions(o);
     const didInjectProjectContext =
       o.reviewMode === true ? false : await applyProjectContextInjection(o);
+    log.info('bs phase: orca+projectContext', { ms: Math.round(performance.now() - _bt0) });
 
     if (o.extraDirs && o.extraDirs.length > 0) {
       const validation = await validateExtraDirs(o.extraDirs, o.workingDir);
@@ -6700,7 +6703,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (reroute && !o.providerId) o.providerId = reroute;
       }
     }
+    log.info('bs phase: model-route', { ms: Math.round(performance.now() - _bt0) });
     const session = await maker.createSession(o);
+    log.info('bs phase: maker.createSession', { ms: Math.round(performance.now() - _bt0) });
     await markProjectContextIfNeeded(session.id, didInjectProjectContext);
     wireSessionToIpc(session);
     markOrcaMcpHydratedIfNeeded(session.id, o);
