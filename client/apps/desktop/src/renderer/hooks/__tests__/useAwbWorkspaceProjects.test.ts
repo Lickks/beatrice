@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isAwbForeignUserWorkspace,
   isAwbWorkspacePath,
   parseAwbWorkspaceListResult,
   toAwbWorkspaceProjectOptions,
@@ -57,6 +58,60 @@ describe('toAwbWorkspaceProjectOptions', () => {
         awbWorkspace: true,
       },
     ]);
+  });
+});
+
+describe('isAwbForeignUserWorkspace', () => {
+  const listed = ['default', 'agentim-recon-3'];
+
+  it('locks a missing user project after the list is ready', () => {
+    expect(
+      isAwbForeignUserWorkspace({
+        workingDir: 'awb://old-alice-project',
+        sessionSource: 'desktop',
+        listedNames: listed,
+        listStatus: 'ready',
+      }),
+    ).toBe(true);
+  });
+
+  it('does not lock learn or review sessions', () => {
+    expect(
+      isAwbForeignUserWorkspace({
+        workingDir: 'awb://learn-a1b2c3d4e5f6',
+        sessionSource: 'learn',
+        listedNames: listed,
+        listStatus: 'ready',
+      }),
+    ).toBe(false);
+    expect(
+      isAwbForeignUserWorkspace({
+        workingDir: 'awb://demo',
+        sessionSource: 'review',
+        listedNames: listed,
+        listStatus: 'ready',
+      }),
+    ).toBe(false);
+  });
+
+  it('does not lock learn-* even if source is missing from the row', () => {
+    expect(
+      isAwbForeignUserWorkspace({
+        workingDir: 'awb://learn-a1b2c3d4e5f6',
+        listedNames: listed,
+        listStatus: 'ready',
+      }),
+    ).toBe(false);
+  });
+
+  it('waits until the workspace list is ready', () => {
+    expect(
+      isAwbForeignUserWorkspace({
+        workingDir: 'awb://old-alice-project',
+        listedNames: [],
+        listStatus: 'loading',
+      }),
+    ).toBe(false);
   });
 });
 

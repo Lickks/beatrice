@@ -117,7 +117,7 @@ import { isDeviceLinkRemotePushCurrent } from '@/lib/remoteDataOwnerPushFence';
 import { canAccessBillingSettings } from '@/components/settings/billingVisibility';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
-import { isAwbWorkspacePath, useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
+import { isAwbForeignUserWorkspace, useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
 import { isAwbRemoteHostId, parseAwbWorkdir } from '@/../shared/awbProfile';
 import { useAgentCapabilities, resolveManualCompactChannel } from '@/hooks/useAgentCapabilities';
 import { useLiveErrorSourceProvider } from '@/hooks/useLiveErrorSourceProvider';
@@ -1443,11 +1443,20 @@ export function CCAgentSessionView({
   const isAwbSession = isAwbRemoteHostId(session?.remoteHostId);
   const awbProjects = useAwbWorkspaceProjects(isAwbSession);
   const awbWorkspaceForeign = useMemo(() => {
-    if (!isAwbSession || !isAwbWorkspacePath(session?.workingDir)) return false;
-    if (awbProjects.status !== 'ready') return false;
-    const name = parseAwbWorkdir(session?.workingDir);
-    return !awbProjects.projects.some((p) => p.name === name);
-  }, [awbProjects.projects, awbProjects.status, isAwbSession, session?.workingDir]);
+    if (!isAwbSession) return false;
+    return isAwbForeignUserWorkspace({
+      workingDir: session?.workingDir,
+      sessionSource: session?.source,
+      listedNames: awbProjects.projects.map((p) => p.name),
+      listStatus: awbProjects.status,
+    });
+  }, [
+    awbProjects.projects,
+    awbProjects.status,
+    isAwbSession,
+    session?.source,
+    session?.workingDir,
+  ]);
   // AWB original path shares claude-input with local Claude Code; do not
   // synthesize Server manualCompact for the ring channel.
   // Seed the in-memory ring window from AWB Server catalog as soon as it loads.
