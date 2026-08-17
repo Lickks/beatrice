@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -292,7 +293,23 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     }
 
 
+# Gateway model list TTL. The gateway probe is a full HTTP round-trip to
+# ANTHROPIC_BASE_URL and every session open triggers model_list + 
+# agent_capabilities; without a cache the first message of a reconnected
+# session pays 2-5s for an unchanged model list. 30s is a safe window — the
+# list only changes on admin/gateway reconfiguration.
+_GATEWAY_MODELS_CACHE_TTL_SEC = 30.0
+# (monotonic timestamp, (models, error)); only successful probes are cached.
+_gateway_models_cache: tuple[float, tuple[list[dict[str, Any]], str | None]] | None = None
+
+
 def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]], str | None]:
+    global _gateway_models_cache
+    now = time.monotonic()
+    if _gateway_models_cache is not None:
+        cached_at, value = _gateway_models_cache
+        if now - cached_at < _GATEWAY_MODELS_CACHE_TTL_SEC:
+            return value
     base = _gateway_base()
     if not base:
         return [], "ANTHROPIC_BASE_URL not set"
@@ -335,6 +352,9 @@ def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]
             continue
         seen.add(entry["id"])
         out.append(entry)
+    if not out:
+        return [], "gateway returned no models"
+    _gateway_models_cache = (now, (out, None))
     return out, None
 
 

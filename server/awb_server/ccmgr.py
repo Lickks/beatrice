@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -78,6 +79,12 @@ class CcMgrHost:
         self._procs: dict[str, subprocess.Popen] = {}
         self._op_refs: dict[str, Operator] = {}
         self._lock = threading.Lock()
+        # Serializes the whole ensure_daemon spawn flow per host. Two WS
+        # requests racing in concurrently both see "not running" and would
+        # each spawn a daemon — the second one's unlink() steals the socket
+        # path the first one bound, leaving two live listeners and making the
+        # bridge connect to a dead one (hello hangs).
+        self._spawn_lock = threading.Lock()
 
     # ------------------------------------------------------------------ #
     # Config / capability
@@ -123,12 +130,15 @@ class CcMgrHost:
     # Daemon lifecycle
     # ------------------------------------------------------------------ #
 
-    def _daemon_running(self, operator_id: str) -> bool:
+    def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         with self._lock:
             proc = self._procs.get(operator_id)
         if proc is None or proc.poll() is not None:
             return False
-        return self.socket_path(operator_id).exists()
+        # 必须用带 op 的 socket 路径判断：spawn 用的路径是 operator 自己的
+        # state 树（home_dir.parent/state/ccmgr），不带 op 的 cc_mgr_dir 路径
+        # 从来不存在，会导致每次 WS 都误判「未运行」而重复冷 spawn。
+        return self.socket_path(operator_id, op).exists()
 
     def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
         """Allowlisted env for a cc-mgr daemon (never the full server env).
@@ -187,9 +197,27 @@ class CcMgrHost:
         if not self.enabled:
             raise CcMgrError("cc-mgr hosting disabled", "ccmgr_disabled")
         sock = self.socket_path(op_id, op)
-        if self._daemon_running(op_id):
-            return sock
+        # Serialize the check+spawn so concurrent WS bridges can't both decide
+        # the daemon is missing and spawn a second listener on the same path.
+        with self._spawn_lock:
+            if self._daemon_running(op_id, op):
+                return sock
 
+            # Enforce a single daemon per operator before spawning a new one.
+            # stop_daemon is idempotent (no-ops when _procs has no entry), and
+            # _kill_stale_daemons catches leftovers that survived a Server restart
+            # (spawned by the old path bug) and keep their unlinked socket inode
+            # bound — leaving them alive makes the bridge connect to a dead listener.
+            self.stop_daemon(op_id)
+            self._kill_stale_daemons(op_id, sock)
+            return self._spawn_daemon(op_id, op, sock)
+
+    def _spawn_daemon(self, operator_id: str, op: Operator | None, sock: Path) -> Path:
+        """Spawn a fresh cc-mgr daemon for the operator and wait for its socket.
+
+        Called with ``self._spawn_lock`` held (from ``ensure_daemon``) so two
+        concurrent WS bridges can never spawn two daemons on the same path.
+        """
         self._settings.cc_mgr_dir.mkdir(parents=True, exist_ok=True)
         self._settings.cc_mgr_log_dir.mkdir(parents=True, exist_ok=True)
         # Per-operator state dir for socket/log; chown to the operator so the
@@ -220,23 +248,23 @@ class CcMgrHost:
             "--socket",
             str(sock),
             "--log-file",
-            str(self.log_path(op_id, op)),
+            str(self.log_path(operator_id, op)),
             # AWB-hosted mode: the daemon inherits allowlisted env from
             # build_child_env (gateway dummy+proxy, or subscription OAuth).
             # The desktop never holds credentials, so cc-mgr must NOT strip
             # inherited env (SSH path keeps the default strip behavior).
             "--no-strip-env",
         ]
-        log_file = self.log_path(op_id, op)
+        log_file = self.log_path(operator_id, op)
         log_handle = log_file.open("a", encoding="utf-8")
-        log.info("spawning cc-mgr daemon", {"operator": op_id, "socket": str(sock)})
+        log.info("spawning cc-mgr daemon", {"operator": operator_id, "socket": str(sock)})
 
         # Per-operator HOME + allowlisted env. Never inherit the server env
         # wholesale: AWB_MYSQL_*/AWB_ADMIN_TOKEN and control-plane config must
         # not leak into the cc-mgr/Claude process (prompt-proxy exfiltration).
         if op is not None and op.isolation_mode != "off":
             ensure_os_tree(op, self._settings)
-        child_env = self._build_daemon_env(op, op_id)
+        child_env = self._build_daemon_env(op, operator_id)
 
         try:
             if op is not None and op.isolation_mode != "off":
@@ -265,27 +293,27 @@ class CcMgrHost:
             raise CcMgrError(f"failed to spawn cc-mgr daemon: {e}", "ccmgr_spawn_failed") from e
 
         with self._lock:
-            self._procs[op_id] = proc
+            self._procs[operator_id] = proc
             if op is not None:
-                self._op_refs[op_id] = op
+                self._op_refs[operator_id] = op
 
         deadline = time.time() + _DAEMON_READY_TIMEOUT_SEC
         while time.time() < deadline:
             if proc.poll() is not None:
-                tail = self._tail_log(op_id, 20)
+                tail = self._tail_log(operator_id, 20)
                 with self._lock:
-                    self._procs.pop(op_id, None)
+                    self._procs.pop(operator_id, None)
                 raise CcMgrError(
                     f"cc-mgr daemon exited early (exit={proc.returncode}); log tail:\n{tail}",
                     "ccmgr_exited",
                 )
             if sock.exists():
-                log.info("cc-mgr daemon ready", {"operator": op_id})
+                log.info("cc-mgr daemon ready", {"operator": operator_id})
                 return sock
             time.sleep(_DAEMON_READY_POLL_SEC)
 
-        tail = self._tail_log(op_id, 20)
-        self.stop_daemon(op_id)
+        tail = self._tail_log(operator_id, 20)
+        self.stop_daemon(operator_id)
         raise CcMgrError(
             f"cc-mgr daemon did not become ready in {_DAEMON_READY_TIMEOUT_SEC}s; log tail:\n{tail}",
             "ccmgr_timeout",
@@ -325,6 +353,40 @@ class CcMgrHost:
         except OSError:
             pass
         return True
+
+    def _kill_stale_daemons(self, operator_id: str, sock: Path) -> None:
+        """Kill cc-mgr daemons still listening on this operator's socket path.
+
+        Daemons spawned by the pre-fix ``_daemon_running`` bug can survive a
+        Server restart (the ``_procs`` table is empty then) and keep their
+        unlinked socket inode bound. A fresh daemon binding the same path then
+        leaves multiple listeners, and the bridge may connect to a dead one.
+        Match them by command line and signal them; the Server runs as root so
+        it can signal processes inside the per-operator bwrap tree.
+        """
+        try:
+            out = subprocess.run(
+                ["pgrep", "-f", f"cc-mgr.mjs daemon --socket {sock}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return
+        if out.returncode != 0 or not out.stdout.strip():
+            return
+        for pid_str in out.stdout.split():
+            try:
+                pid = int(pid_str)
+            except ValueError:
+                continue
+            if pid == os.getpid():
+                continue
+            try:
+                os.kill(pid, signal.SIGTERM)
+                log.info("killed stale cc-mgr daemon", {"operator": operator_id, "pid": pid})
+            except (OSError, ProcessLookupError):
+                pass
 
     def stop_all(self) -> int:
         stopped = 0
