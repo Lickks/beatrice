@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { composePiSystemPrompt } from '../pi-host.js';
-import hostSystemPrompt from '../host-system-prompt.md?raw';
+import { resolveHostBasePrompt } from '../host-prompt.js';
 import piSystemPrompt from '../pi-system-prompt.md?raw';
 
 describe('composePiSystemPrompt', () => {
@@ -21,7 +21,10 @@ describe('composePiSystemPrompt', () => {
   });
 
   it('does not extend Claude/Codex Skill precedence into Pi', () => {
-    expect(composePiSystemPrompt(hostSystemPrompt, piSystemPrompt)).not.toContain(
+    const hostPrompt = resolveHostBasePrompt();
+    expect(hostPrompt).toContain('You are Beatrice.');
+    expect(hostPrompt).not.toContain('makecindy/cindy');
+    expect(composePiSystemPrompt(hostPrompt, piSystemPrompt)).not.toContain(
       '## Skill source precedence',
     );
   });

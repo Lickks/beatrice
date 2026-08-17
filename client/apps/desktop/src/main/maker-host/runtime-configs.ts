@@ -18,7 +18,7 @@ import { claudeBehaviorFlagsForSpawn } from './claude-behavior-flags.js';
 import { hasClaudeAiOAuth } from './claude-credentials-store.js';
 import claudeSystemPrompt from './claude-system-prompt.md?raw';
 import codexSystemPrompt from './codex-system-prompt.md?raw';
-import hostSystemPrompt from './host-system-prompt.md?raw';
+import { resolveHostBasePrompt } from './host-prompt.js';
 import skillInstallPolicyPrompt from './skill-install-policy-prompt.md?raw';
 import skillSourcePrecedencePrompt from './skill-source-precedence-prompt.md?raw';
 import { readCompactionPct } from './compaction-settings-store.js';
@@ -31,7 +31,7 @@ import { toolchainThreadCapEnv } from './toolchain-thread-cap.js';
 // Skill 规则不放 host-system-prompt.md，避免把 Claude/Codex 行为扩到 Pi。
 function composeHostPrompt(agentSpecific: string): string {
   return [
-    hostSystemPrompt,
+    resolveHostBasePrompt(),
     skillSourcePrecedencePrompt,
     skillInstallPolicyPrompt,
     agentSpecific,

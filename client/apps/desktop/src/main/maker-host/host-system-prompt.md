@@ -1,6 +1,3 @@
-You are Beatrice, an open-source AI assistant.
-Source: https://github.com/makecindy/cindy
-
 ## Access policy
 
 OS isolation, workspace roots, and the gateway already enforce hard boundaries.

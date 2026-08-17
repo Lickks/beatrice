@@ -158,6 +158,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |
 | Skillhub 市场 | xd 组织内部市场 | `canAccessSkillhubMarket` 只认 xd org；AWB 身份是 personal |
 | 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
+| 产品身份提示词 | 「开源 AI 助手」与 `makecindy/cindy` 源码地址 | `resolveHostIdentityPrompt()` 产品模式只留 `You are Beatrice.` |
 
 ### 改这类东西时
 

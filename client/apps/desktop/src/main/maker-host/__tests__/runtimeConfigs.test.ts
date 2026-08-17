@@ -91,7 +91,9 @@ describe('runtime-configs', () => {
     const prompts = [claudeConfig.systemPrompt, desktopCodexRuntimeConfig.systemPrompt];
 
     for (const prompt of prompts) {
-      expect(prompt).toContain('You are Beatrice, an open-source AI assistant.');
+      expect(prompt).toContain('You are Beatrice.');
+      expect(prompt).not.toContain('open-source AI assistant');
+      expect(prompt).not.toContain('makecindy/cindy');
       expect(prompt).toContain('## Access policy');
       expect(prompt).toContain('Do not hunt for secrets');
       expect(prompt).toContain('Do not extract the platform Claude subscription');

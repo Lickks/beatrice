@@ -38,7 +38,7 @@ import { desktopCodexAuthAdapter, readClaudeApiKey } from './auth-adapters.js';
 import { getClaudeEndpoint } from './anthropic-compat-proxy-host.js';
 import { hasClaudeAiOAuth } from './claude-credentials-store.js';
 import { hasGrokOAuthLogin } from './grok-oauth-login.js';
-import hostSystemPrompt from './host-system-prompt.md?raw';
+import { resolveHostBasePrompt } from './host-prompt.js';
 import piSystemPrompt from './pi-system-prompt.md?raw';
 import { createLogger } from '../logger.js';
 import { readMemorySettings } from './memory-settings-store.js';
@@ -160,7 +160,7 @@ function buildDesktopPiRuntimeConfig(): AgentRuntimeConfig {
   const ripgrepPath = getRipgrepBinaryPath();
   const config: AgentRuntimeConfig = {
     // 保留 host 共用身份段,再追加 Pi 专属行为段；maker-core 会整体追加到 Pi 原生 prompt。
-    systemPrompt: composePiSystemPrompt(hostSystemPrompt, piSystemPrompt),
+    systemPrompt: composePiSystemPrompt(resolveHostBasePrompt(), piSystemPrompt),
     // Pi 的 grep 以及 Beatrice 覆盖的 find 都固定复用随 Desktop 校验、打包的 rg。
     // 下发绝对路径而非 PATH，避免 Windows 从不受信工作目录优先命中同名 rg.exe。
     managedExecutablePaths: { ripgrep: ripgrepPath },
