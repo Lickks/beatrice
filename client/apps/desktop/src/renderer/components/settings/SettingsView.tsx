@@ -344,17 +344,17 @@ export function SettingsView() {
                   </section>
                 )}
 
-                {/* Section — Git safety savepoints (formal setting, not experimental). */}
-                <section className="py-[18px]" aria-label={t('settings.sections.gitSafety')}>
-                  <GitSafetySection />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section className="py-[18px]" aria-label={t('settings.sections.gitSafety')}>
+                    <GitSafetySection />
+                  </section>
+                )}
 
-                {/* Section — Experimental (py 18)
-                    内部按 EXPERIMENTAL_FEATURES 注册表渲染; 仅 admin 可见。
-                    如果当前没有任何可见 feature, ExperimentalSection 自身返回 null。 */}
-                <section className="py-[18px]" aria-label={t('settings.sections.experimental')}>
-                  <ExperimentalSection />
-                </section>
+                {!isAwbProductModeEnabled() && (
+                  <section className="py-[18px]" aria-label={t('settings.sections.experimental')}>
+                    <ExperimentalSection />
+                  </section>
+                )}
 
                 {/* Section — Logout (pt 18) */}
                 <section className="pt-[18px]" aria-label={t('settings.sections.logout')}>

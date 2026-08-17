@@ -118,6 +118,47 @@ feat(awb): daemon no-strip-env + claude_bin capability
 2. 若有 body，是否以中文叙述为主？
 3. 若整段可被当成英文开源项目默认 message → 重写后再提交
 
+## AWB 产品模式：原版功能隐藏清单（强制维护）
+
+**AWB 产品模式（`isAwbProductModeEnabled()`，默认 ON）下，下列原版 Cindy 功能对用户不可见。** 再藏、再露出、或把某项改造成 AWB 可用时，必须同步改本清单，不要只改代码不改这里。
+
+判定原则：本机/Cindy 云/Codex·Pi 专用、对 AWB Server 会话无效或误导的入口，藏；能接到 Server 工作区且用户会用的，留或改造。
+
+### 设置页
+
+| 位置 | 隐藏内容 | 门禁 |
+|---|---|---|
+| 设置 tab | IM 机器人 | `awbHiddenSettingsTabs` 含 `im-bot` |
+| 设置 tab | 语音输入 | `awbHiddenSettingsTabs` 含 `voice-input` |
+| 通用 | 协同（Worker 软/硬上限、空闲释放） | `SettingsView` 不渲染 `CollaborationSection` |
+| 通用 | Agent 资源占用（本机并发/优先级/限核） | `SettingsView` 不渲染 `AgentResourceSection` |
+| 通用 | Git 安全保存点 | `SettingsView` 不渲染 `GitSafetySection` |
+| 通用 | 实验性功能（含 LSP Beta） | `SettingsView` 不渲染 `ExperimentalSection` |
+| 个性化 | 子代理默认模型（含 Codex 护栏） | `SettingsView` 不渲染 `SubagentModelSection` |
+| 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
+| 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
+| 个性化 · 记忆 | Codex / Pi 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
+| 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
+| 远程控制 | 「我的设备」（device-link） | AWB 登录为 `mode=local`，`deviceLinkAvailable` 为 false |
+
+### 其它入口
+
+| 位置 | 隐藏内容 | 门禁 |
+|---|---|---|
+| 左上角 ≡ 菜单 | 资源用量独立窗口 | `MenuButton` 不渲染该项 |
+| 侧栏资料卡 | 下载手机版 | `UserInfoSection` `mobileDownloadEntry = null` |
+| 被控横幅 | 「正在被某设备控制」 | `ControlledBanner` 产品模式直接 return null |
+| 新建对话 | Codex / Pi 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
+| 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |
+| 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
+
+### 改这类东西时
+
+1. 藏新入口 → 在上表加一行（位置 / 隐藏内容 / 门禁文件）
+2. 某项改造成 AWB 可用并重新露出 → **删掉该行**，不要标「已恢复」
+3. 只改实现、用户仍看不见 → 清单不动
+4. 细节扫描见 `docs/AWB客户端冗余与改造盘点.md`（待改造项）；本表才是「现在藏了什么」的事实源
+
 ## 移除而非打补丁（强制）
 
 **方案/行为改变后，旧的说法、注释、文档条目必须直接移除，不要打补丁式地保留并标注「改成 xxx / 已修复 / 已废弃」。**
