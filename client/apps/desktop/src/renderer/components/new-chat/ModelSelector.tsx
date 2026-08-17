@@ -1522,6 +1522,9 @@ function ModelSelectorContentView({
           .find((section) => section.provider.id === providerId)
           ?.models.find((m) => m.id === id)
       : flatModels?.find((m) => m.id === id);
+    const modelHasConfiguration =
+      !!selectedModel &&
+      (selectedModel.efforts.length > 0 || fastEditable(providerId, selectedModel));
     // Provider rows own their effort metadata.  Return the value rendered on the
     // clicked row so every caller (chat, scheduler, settings, worker) applies the
     // same provider/model/effort tuple instead of re-deriving it locally.
@@ -1529,11 +1532,8 @@ function ModelSelectorContentView({
       effortOverride ??
       (selectedModel ? (rowEffortOf(providerId, selectedModel) ?? '') : undefined);
     if (isSelectedRow(providerId, id)) {
-      const selectedModelHasConfiguration =
-        !!selectedModel &&
-        (selectedModel.efforts.length > 0 || fastEditable(providerId, selectedModel));
       const opensConfiguration =
-        selectedRowClickOpensConfiguration && configurationEnabled && selectedModelHasConfiguration;
+        selectedRowClickOpensConfiguration && configurationEnabled && modelHasConfiguration;
       // A selected row can be the effective fallback for a stale explicit
       // provider.  Repair that route before opening its configuration, but do
       // not persist the row's derived/default effort just by opening the card.
@@ -1564,7 +1564,13 @@ function ModelSelectorContentView({
     } else {
       onModelChange(id);
     }
-    dismissAfterSelection();
+    // 切到另一行只换模型,不收主菜单:和点推理强度一样,方便继续比/改档。
+    // 配置卡跟到新行;整层仍由重选当前行、点 chip、点空白关闭。
+    if (configurationEnabled && modelHasConfiguration) {
+      setEditing({ providerId, modelId: id });
+      return;
+    }
+    closeOptionsPanel();
   };
   // ── hover / focus 浮层目标 ───────────────────────────────────────────────
   const editingModel: RowModel | null = useMemo(() => {

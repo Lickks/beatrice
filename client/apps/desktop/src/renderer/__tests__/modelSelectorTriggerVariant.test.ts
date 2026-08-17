@@ -796,7 +796,9 @@ describe('ModelSelector trigger variants', () => {
       });
       expect(screen.getByText('newChat.modelSelector.discovering')).toBeTruthy();
 
-      fireEvent.click(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: /Current: Opus 4\.8/ }));
+      });
       expect(screen.queryByText('newChat.modelSelector.discovering')).toBeNull();
 
       act(() => {
@@ -2308,6 +2310,29 @@ describe('ModelSelector trigger variants', () => {
     expect(within(information).getByText('Fastest for quick answers')).toBeTruthy();
     expect(within(information).getByText('200K context')).toBeTruthy();
     expect(within(information).queryByRole('option')).toBeNull();
+  });
+
+  it('keeps the picker open after selecting another model so effort can still be changed', () => {
+    const onModelChange = vi.fn();
+    const onDismiss = vi.fn();
+
+    render(
+      React.createElement(ModelSelectorContent, {
+        modelId: 'claude-opus-4-8',
+        effort: 'high',
+        onModelChange,
+        onEffortChange: vi.fn(),
+        onDismiss,
+        vendorKey: 'cc',
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('option', { name: /Sonnet 4\.6/ }));
+
+    expect(onModelChange).toHaveBeenCalledWith('claude-sonnet-4-6');
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: /Opus 4\.8/ })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /Sonnet 4\.6/ })).toBeTruthy();
   });
 
   it('opens the selected model configuration when the caller opts into click access', () => {
