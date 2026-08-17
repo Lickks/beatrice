@@ -48,6 +48,8 @@ export const REMOTE_COLLAB_SERVER_NAMES: ReadonlySet<string> = new Set([
  * 本机 store (per hostId+远端路径 分区, 见 maker-core buildMemoryScopeKey)。
  */
 export const REMOTE_MEMORY_SERVER_NAME = 'cindy_memory';
+/** AWB / 远端会话的产品反馈 helper。内部仍是 cindy_helper 那套确认卡。 */
+export const REMOTE_HELPER_SERVER_NAME = 'cindy_helper';
 /**
  * 远端 (SSH remote-forward) 允许暴露的 server 全集 — additionalBearerTokens
  * (persistent token) 认证的请求只能访问这些 server, 鉴权层按它 scope。
@@ -59,6 +61,7 @@ export const REMOTE_MEMORY_SERVER_NAME = 'cindy_memory';
 export const REMOTE_ALLOWED_SERVER_NAMES: ReadonlySet<string> = new Set([
   ...REMOTE_COLLAB_SERVER_NAMES,
   REMOTE_MEMORY_SERVER_NAME,
+  REMOTE_HELPER_SERVER_NAME,
 ]);
 
 /**
@@ -71,12 +74,15 @@ export const REMOTE_ALLOWED_SERVER_NAMES: ReadonlySet<string> = new Set([
  */
 export function selectRemoteInjectableServerNames(
   available: readonly string[],
-  gates: { collabEnabled: boolean; memoryEnabled: boolean },
+  gates: { collabEnabled: boolean; memoryEnabled: boolean; helperEnabled?: boolean },
 ): string[] {
   return [
     ...(gates.collabEnabled ? available.filter((n) => REMOTE_COLLAB_SERVER_NAMES.has(n)) : []),
     ...(gates.memoryEnabled && available.includes(REMOTE_MEMORY_SERVER_NAME)
       ? [REMOTE_MEMORY_SERVER_NAME]
+      : []),
+    ...((gates.helperEnabled ?? true) && available.includes(REMOTE_HELPER_SERVER_NAME)
+      ? [REMOTE_HELPER_SERVER_NAME]
       : []),
   ];
 }
@@ -208,10 +214,10 @@ export async function startCodexHttpBridge(
       // 防御：bind 已经在 127.0.0.1，理论上不会有外网请求；保留检查作为
       // depth-in-defense (req.socket.remoteAddress 偶尔是 ::ffff:127.0.0.1)。
       const remote = req.socket.remoteAddress ?? '';
-      if (!isLocalhost(remote)) {
+      if (!isAllowedMcpPeer(remote)) {
         res.statusCode = 403;
         res.end();
-        log.warn('rejected non-localhost request', { remote, url: req.url });
+        log.warn('rejected non-local MCP peer', { remote, url: req.url });
         return;
       }
 
@@ -352,7 +358,9 @@ export async function startCodexHttpBridge(
     httpServer.once('error', onError);
     httpServer.once('listening', onListening);
     // 0 = OS 内核原子分配空闲端口 (临时端口范围 49152-65535)
-    httpServer.listen(0, '127.0.0.1');
+    // 0.0.0.0: Docker Desktop 里的 AWB Server 经 host.docker.internal 回连。
+    // 外网仍被 isAllowedMcpPeer + bearer 挡住。
+    httpServer.listen(0, '0.0.0.0');
   });
 
   // listener 级 error: 极罕见 (端口被外力释放等)，发生即 fatal，不自动恢复
@@ -459,6 +467,16 @@ function isLocalhost(remote: string): boolean {
     remote === '::1' ||
     remote === '::ffff:127.0.0.1'
   );
+}
+
+function isDockerDesktopHostGateway(remote: string): boolean {
+  const ip = remote.startsWith('::ffff:') ? remote.slice('::ffff:'.length) : remote;
+  // Docker Desktop Windows/Mac: containers reach the host via 192.168.65.0/24.
+  return ip.startsWith('192.168.65.');
+}
+
+function isAllowedMcpPeer(remote: string): boolean {
+  return isLocalhost(remote) || isDockerDesktopHostGateway(remote);
 }
 
 function countTransports(

@@ -31,6 +31,11 @@ import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbProfile } from '../awb/store.js';
+import {
+  REMOTE_HELPER_SERVER_NAME,
+  withMcpRouteIdentity,
+} from '../mcp-integrations/codexHttpBridge.js';
+import { getRemoteMcpBridgeToken } from '../mcp-integrations/remoteMcpBridgeToken.js';
 
 const log = createLogger('maker-host/awb-cc');
 
@@ -244,11 +249,64 @@ export async function openAwbCcQueryFactory(opts: {
     model: modelForDaemon || null,
   });
 
+  let helperCleanup: () => void = () => {};
+  const incomingMcp =
+    startParams.mcpServers && typeof startParams.mcpServers === 'object'
+      ? { ...(startParams.mcpServers as Record<string, unknown>) }
+      : {};
+  try {
+    const { ensureCodexMcpBridgeStartedForRemote } = await import('./index.js');
+    const started = await ensureCodexMcpBridgeStartedForRemote();
+    const helperToken = await getRemoteMcpBridgeToken();
+    if (
+      started
+      && helperToken
+      && started.serverNames.includes(REMOTE_HELPER_SERVER_NAME)
+    ) {
+      started.bridge.registerSessionCtx(sessionId, {
+        agentKind: 'claude-code',
+        sessionId,
+        mcpCallerKind: 'root',
+        mcpCallerAttested: true,
+        workingDir: cwd || '',
+        remoteHostId: 'awb',
+        vendorOptions: opts.vendorOptions,
+      });
+      helperCleanup = () => started.bridge.unregisterSessionCtx(sessionId);
+      incomingMcp[REMOTE_HELPER_SERVER_NAME] = {
+        type: 'http',
+        url: withMcpRouteIdentity(
+          `http://host.docker.internal:${started.port}/mcp/${REMOTE_HELPER_SERVER_NAME}`,
+          { sessionId },
+        ),
+        headers: { Authorization: `Bearer ${helperToken}` },
+      };
+      log.info('awb helper MCP injected', {
+        sessionId,
+        server: REMOTE_HELPER_SERVER_NAME,
+        port: started.port,
+      });
+    } else {
+      log.warn('awb helper MCP not injected', {
+        sessionId,
+        hasBridge: Boolean(started),
+        hasToken: Boolean(helperToken),
+        servers: started?.serverNames ?? [],
+      });
+    }
+  } catch (err) {
+    log.warn('awb helper MCP injection failed', {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   const startParamsForDaemon: QueryStartParams = {
     ...(startParams as unknown as QueryStartParams),
     cwd: realCwd,
     env: safeEnv,
     ...(modelForDaemon ? { model: modelForDaemon } : {}),
+    ...(Object.keys(incomingMcp).length > 0 ? { mcpServers: incomingMcp } : {}),
     // SDK `plugins` (CLI --plugin-dir) — enabled plugins must be passed
     // explicitly; ~/.claude/plugins cache is not on the slash discovery chain.
     ...(sdkPlugins.length > 0
@@ -274,5 +332,10 @@ export async function openAwbCcQueryFactory(opts: {
   });
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
-  return Object.assign(remoteQuery, { close: dispose }) as unknown;
+  return Object.assign(remoteQuery, {
+    close: async () => {
+      helperCleanup();
+      await dispose();
+    },
+  }) as unknown;
 }

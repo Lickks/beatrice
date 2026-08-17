@@ -1,5 +1,5 @@
 /**
- * submit_github_issue 工具单测 —— schema 校验 + payload 整形(host 回调 mock 掉)。
+ * submit_feedback 工具单测 —— schema 校验 + payload 整形(host 回调 mock 掉)。
  * 验证工具层契约: 参数边界、NO_SESSION_CONTEXT 短路、ok/错误码透传、trim。
  */
 
@@ -54,10 +54,10 @@ function parse(result: XdtHelperToolResult) {
   return JSON.parse(block.text);
 }
 
-describe('submit_github_issue tool', () => {
+describe('submit_feedback tool', () => {
   it('缺参数 → INVALID_ARGS, host 不被调', async () => {
     const { registry, submit } = setup();
-    const res = await registry.call('submit_github_issue', {});
+    const res = await registry.call('submit_feedback', {});
     expect(res.isError).toBe(true);
     expect(parse(res)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
     expect(submit).not.toHaveBeenCalled();
@@ -72,7 +72,7 @@ describe('submit_github_issue tool', () => {
       { ...VALID_ARGS, title: 'x'.repeat(121) },
       { ...VALID_ARGS, body: 'x'.repeat(4001) },
     ]) {
-      const res = await registry.call('submit_github_issue', args);
+      const res = await registry.call('submit_feedback', args);
       expect(parse(res)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
     }
     expect(submit).not.toHaveBeenCalled();
@@ -80,14 +80,14 @@ describe('submit_github_issue tool', () => {
 
   it('无 sessionId → NO_SESSION_CONTEXT, host 不被调', async () => {
     const { registry, submit } = setup({ sessionId: undefined });
-    const res = await registry.call('submit_github_issue', VALID_ARGS);
+    const res = await registry.call('submit_feedback', VALID_ARGS);
     expect(parse(res)).toMatchObject({ ok: false, errorCode: 'NO_SESSION_CONTEXT' });
     expect(submit).not.toHaveBeenCalled();
   });
 
   it('ok 路径: host 收到 trim 后的参数, payload 透传 issue 信息', async () => {
     const { registry, submit } = setup();
-    const res = await registry.call('submit_github_issue', {
+    const res = await registry.call('submit_feedback', {
       ...VALID_ARGS,
       title: `  ${VALID_ARGS.title}  `,
     });
@@ -120,7 +120,7 @@ describe('submit_github_issue tool', () => {
       const { registry } = setup({
         result: { ok: false, errorCode, message: `msg:${errorCode}` },
       });
-      const res = await registry.call('submit_github_issue', VALID_ARGS);
+      const res = await registry.call('submit_feedback', VALID_ARGS);
       expect(res.isError).toBe(true);
       expect(parse(res)).toMatchObject({ ok: false, errorCode });
     }

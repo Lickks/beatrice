@@ -8345,7 +8345,7 @@
       "help": "Show the help card with every available command and usage example.",
       "clear": "Clears the current session context in place — wipes its messages and state without creating or switching to a new session. The session stays in the sidebar.",
       "cmd": "Run a shell command in the session working directory and show the output here. Local and Device Link run on that machine; AWB sessions run once on the Server workspace (same isolation as Open Terminal). Example: /cmd ls -la",
-      "issue": "File feedback to the {{appName}} team — the agent helps clarify details, then submits a GitHub Issue after your confirmation. Usage: /issue [initial description]",
+      "issue": "File feedback to the {{appName}} team — the agent helps clarify details, then submits a GitLab issue after your confirmation. Usage: /issue [initial description]",
       "review": "Review the current task in a fresh, memory-free, read-only reviewer task. Supports code changes, files, documents, and images. Usage: /review [focus or path]",
       "goal": "Set an autonomous goal — the agent keeps working across turns until it is met, blocked, or the budget runs out. Usage: /goal <condition>. Clear with /goal clear.",
       "learn": "Distill a reusable skill from anything you describe (a workflow, a repo, a URL, how you usually do X) — grounded in your usage history and profile, reviewed as a diff before saving. Bare /learn distills the current conversation; /learn hub:<slug> learns from a SkillHub skill. Usage: /learn [hub:<slug>] [what to learn]",

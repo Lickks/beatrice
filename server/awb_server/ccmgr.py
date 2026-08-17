@@ -264,6 +264,13 @@ class CcMgrHost:
         # not leak into the cc-mgr/Claude process (prompt-proxy exfiltration).
         if op is not None and op.isolation_mode != "off":
             ensure_os_tree(op, self._settings)
+        if op is not None:
+            try:
+                from .builtin_skills import seed_operator_builtin_skills
+
+                seed_operator_builtin_skills(op)
+            except Exception:
+                pass
         child_env = self._build_daemon_env(op, operator_id)
 
         try:

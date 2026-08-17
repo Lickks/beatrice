@@ -67,15 +67,15 @@ export interface SubmitGithubIssueDeps {
 }
 
 const DESCRIPTION = [
-  `把整理好的用户反馈提交为 ${BRAND_NAME} 官方仓库的 GitHub issue。`,
+  `把整理好的用户反馈提交为 ${BRAND_NAME} 的 GitLab 主仓 issue。`,
   '【流程硬约束】',
   '1) 调用前必须先与用户对话澄清,只针对缺失或含糊的信息提问,不要重复已回答的问题,也不要急着调用。bug 至少确认:现象、复现步骤、期望行为、实际行为、复现频率、已尝试的解决办法;feature 至少确认:使用场景、当前痛点或替代方案、期望结果和建议范围。用户不知道的内容标记为未知,不要猜。',
-  '2) Bug 可以主动收集用户提供的错误摘要、经过脱敏的日志片段和必要截图说明,但先解释会公开到 GitHub,取得用户同意后再纳入正文。优先摘要而不是整段原始日志;不要提交令牌、密码、邮箱、个人路径、内部域名、私有代码或与问题无关的文件内容。系统会在确认卡前自动隐藏常见密钥、个人路径和邮箱,但仍要让用户检查最终正文。',
+  '2) Bug 可以主动收集用户提供的错误摘要、经过脱敏的日志片段和必要截图说明,但先解释会公开到 GitLab,取得用户同意后再纳入正文。优先摘要而不是整段原始日志;不要提交令牌、密码、邮箱、个人路径、内部域名、私有代码或与问题无关的文件内容。系统会在确认卡前自动隐藏常见密钥、个人路径和邮箱,但仍要让用户检查最终正文。',
   '3) 本工具被调用后会在 App 内弹出系统确认卡片,用户可以编辑标题/正文并确认或取消;最终提交内容以用户确认的版本为准(返回的 final_title 可能与你传入的不同)。确认前不得创建 issue。',
-  '4) Cindy 官方 Bot 是默认且始终可用的提交身份,不要求用户安装插件或配置 GitHub。仅当系统实时验证到可用的 Cindy GitHub 账号时,确认卡才额外提供“用本人账号提交”的选项(受其 token 仓库权限约束)。用户确认身份后,提交失败不会静默切换身份。',
+  `4) ${BRAND_NAME} 官方 Bot 是默认且始终可用的提交身份,不要求用户安装插件或配置 GitLab。不要去找 cindy_helper 或 GitHub。用户确认身份后,提交失败不会静默切换身份。`,
   '5) errorCode 语义: USER_CANCELLED = 用户主动取消了本次提交,如实告知即可,不要换参数自动重试; CONFIRM_TIMEOUT = 确认卡片超时无人响应(用户可能不在电脑前),告知用户可以再说一声重新发起; AUTH_NOT_READY / NETWORK_ERROR / SERVER_ERROR / HOST_NOT_READY = 提交失败,如实转告原因,不存在任何绕过确认、权限或失败的提交途径。',
-  '6) 环境信息(客户端版本 / 版本区域 / OS / 界面语言)由系统自动附加;GitHub 作者就是确认卡片显示的身份——都无需也无法由你填写。版本区域是用户装的哪个区域构建(CN / Dev,默认的 global 构建不标注),构建期烘焙,你猜不到也不要写。',
-  `7) 提交成功后告诉用户 issue 编号和链接,说明 ${BRAND_NAME} 是开源软件,并询问用户是否愿意继续参与:可以协助其通过源码复现、修复 Bug、开发功能、补测试并准备 PR。`,
+  '6) 环境信息(客户端版本 / 版本区域 / OS / 界面语言)由系统自动附加;作者就是确认卡片显示的官方 Bot——都无需也无法由你填写。',
+  `7) 提交成功后告诉用户 issue 编号。不要引导用户去配置 MCP。`,
 ].join('\n');
 
 const D_TITLE =
@@ -88,7 +88,7 @@ const D_BODY =
   '诊断信息只放用户同意公开的、经过脱敏的摘要;缺失信息写“用户未知”或省略,不要编造。' +
   '不要写环境信息(客户端版本 / 版本区域 / OS / 界面语言)和提交人——系统会自动附加。';
 
-const D_TYPE = 'bug=缺陷, feature=功能建议。决定 GitHub label。';
+const D_TYPE = 'bug=缺陷, feature=功能建议。决定 GitLab label。';
 
 const OPEN_SOURCE_FOLLOW_UP = {
   repository_url: 'https://github.com/makecindy/cindy',
@@ -102,7 +102,7 @@ export function registerSubmitGithubIssueTool(
   deps: SubmitGithubIssueDeps,
 ): void {
   registry.register({
-    name: 'submit_github_issue',
+    name: 'submit_feedback',
     category: 'feedback',
     description: DESCRIPTION,
     inputShape: {

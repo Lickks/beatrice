@@ -66,14 +66,14 @@ export type {
 // ── Entry-tool descriptions ─────────────────────────────────────────────────
 
 const D_LIST_TOOLS =
-  '探索 cindy_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
+  '探索 beatrice_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
   `传 category=cindy → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id);` +
   '传 category=control → 对话控制工具(set_current_session_title / rename_sessions);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
   '(list_workdirs / list_sessions / get_chat_history 按元数据捞, search_chat_history 按内容语义找),' +
   '用于让用户基于自己的对话历史组织 memory / 知识库;' +
   `传 category=feedback → 用户要给 ${BRAND_NAME} 官方提 bug / 反馈 / 功能建议时用` +
-  '(submit_github_issue,先与用户对话澄清缺失细节;Bug 可在用户同意后附脱敏诊断摘要;提交前会弹系统确认卡片,创建后可继续协助源码修复);' +
+  '(submit_feedback,先与用户对话澄清缺失细节;Bug 可在用户同意后附脱敏诊断摘要;提交前会弹系统确认卡片);' +
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
   '⚠️ 开协同 / 多 agent / 派 worker 干活 / 拉 agent review, 请用 cindy_orca 的 start_team / create_worker, 不要用 handoff(它不组队、不进协同分组)。' +
@@ -81,8 +81,8 @@ const D_LIST_TOOLS =
   '(协同 team 工具 start_team / create_worker 等在 cindy_orca server 直接顶层注册, 不在本入口下。)';
 
 const D_CALL_TOOL =
-  '调用 cindy_helper 中的某个具体工具(如 get_capabilities / get_current_session_id / ' +
-  'set_current_session_title / rename_sessions / send_to_session / list_workdirs / list_sessions / get_chat_history / search_chat_history / submit_github_issue)。' +
+  '调用 beatrice_helper 中的某个具体工具(如 get_capabilities / get_current_session_id / ' +
+  'set_current_session_title / rename_sessions / send_to_session / list_workdirs / list_sessions / get_chat_history / search_chat_history / submit_feedback)。' +
   '先用 list_tools 拿工具名 + 简介。' +
   '错误码:`UNKNOWN_TOOL` = 工具名不存在;`INVALID_ARGS` = 参数 schema 校验失败(返回 schema 自纠);' +
   'tool 自身的业务错(如 NO_SESSION_CONTEXT / INVALID_FILTER / HOST_NOT_READY / INTERNAL)' +
@@ -265,7 +265,7 @@ export function createXdtHelperMcpServer(
   sessionCtx: XdtHelperMcpSessionCtx,
 ): McpServer {
   const server = new McpServer({
-    name: 'cindy_helper',
+    name: 'beatrice_helper',
     version: '1.0.0',
   });
 

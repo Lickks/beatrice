@@ -205,6 +205,12 @@ class AdminService:
 
         # Refresh operator row in case ensure_os_tree / store updated paths.
         op = self.store.get_operator(op.id) or op
+        try:
+            from .builtin_skills import seed_operator_builtin_skills
+
+            seed_operator_builtin_skills(op)
+        except Exception:
+            pass
         out: dict[str, Any] = {
             "id": op.id,
             "name": op.name,
