@@ -18,6 +18,7 @@ import {
   type ContactsStats,
 } from '@/lib/contactsService';
 import { ContactsManagerDialog } from './ContactsManagerDialog';
+import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 
 const log = createLogger('ContactsSection');
 
@@ -237,6 +238,7 @@ export function ContactsSection() {
         </div>
       </div>
 
+      {!isAwbProductModeEnabled() && (
       <div
         className={cn(
           'flex items-center justify-between gap-3 rounded-xl px-4 py-[14px]',
@@ -309,15 +311,19 @@ export function ContactsSection() {
           />
         </div>
       </div>
+      )}
 
-      {/* 管理浮层仍可复用同一个预填入口。 */}
       <ContactsManagerDialog
         open={managerOpen}
         onOpenChange={setManagerOpen}
-        syncStatus={syncStatus}
-        syncPending={syncPending}
-        syncSummary={syncSummary}
-        onSyncNow={() => void handleSyncNow()}
+        {...(!isAwbProductModeEnabled()
+          ? {
+              syncStatus,
+              syncPending,
+              syncSummary,
+              onSyncNow: () => void handleSyncNow(),
+            }
+          : {})}
       />
     </div>
   );

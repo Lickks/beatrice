@@ -12,7 +12,7 @@
  * 跟 UserPromptSection 同视觉栈 (settings-* css var token), Memory 主标题用同
  * 的 16/medium, 卡片 bg/border 用 settings-theme-card-* token。
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RotateCcw, Sparkles } from 'lucide-react';
 
@@ -26,6 +26,7 @@ import { PiMark } from '@/components/icons/PiMark';
 import { createLogger } from '@/lib/logger';
 import { useMemorySettings } from '@/hooks/useMemorySettings';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const log = createLogger('MemorySection');
 
@@ -40,7 +41,7 @@ interface AgentDescriptor {
   requiresMaker?: boolean;
 }
 
-const AGENTS: readonly AgentDescriptor[] = [
+const ALL_AGENTS: readonly AgentDescriptor[] = [
   {
     kind: 'claude-code',
     Mark: () => <ClaudeMark size={18} className="text-[var(--settings-section-title)]" />,
@@ -56,6 +57,11 @@ const AGENTS: readonly AgentDescriptor[] = [
   },
 ] as const;
 
+function visibleMemoryAgents(): readonly AgentDescriptor[] {
+  if (!isAwbProductModeEnabled()) return ALL_AGENTS;
+  return ALL_AGENTS.filter((agent) => agent.kind === 'claude-code');
+}
+
 interface MemorySlotState {
   /** undefined = 加载中; null = 不支持 (NotSupported / IPC 异常) */
   enabled: boolean | null | undefined;
@@ -68,7 +74,8 @@ const INITIAL: MemorySlotState = { enabled: undefined, pending: false };
 export function MemorySection() {
   const { confirm } = useConfirmDialog();
   const { t } = useTranslation();
-  // Maker Memory 启用时，下方 Claude Code / Codex 运行时的原生 toggle 强制 disable + 视觉变灰。
+  const agents = useMemo(() => visibleMemoryAgents(), []);
+  // Maker Memory 启用时，下方运行时的原生 toggle 强制 disable + 视觉变灰。
   // (manager.enable() 在 maker-core 层会自动调 setMemory(false), 这里 UI 防止用户
   // 在状态不同步的窗口里点击 toggle 引发误解)。
   const { makerEnabled, setMakerEnabled } = useMemorySettings();
@@ -94,12 +101,12 @@ export function MemorySection() {
   const reloadSlots = useCallback(async () => {
     if (Object.values(slotsRef.current).some((s) => s.pending)) return;
     const results = await Promise.allSettled(
-      AGENTS.map((a) => window.electronAPI.maker.memoryGet(a.kind)),
+      agents.map((a) => window.electronAPI.maker.memoryGet(a.kind)),
     );
     setSlots((prev) => {
       if (Object.values(prev).some((s) => s.pending)) return prev;
       const next = { ...prev };
-      AGENTS.forEach((a, i) => {
+      agents.forEach((a, i) => {
         const r = results[i];
         if (r.status === 'fulfilled') {
           next[a.kind] = { enabled: r.value.enabled, pending: false };
@@ -110,7 +117,7 @@ export function MemorySection() {
       });
       return next;
     });
-  }, []);
+  }, [agents]);
 
   useEffect(() => {
     void reloadSlots();
@@ -340,7 +347,7 @@ export function MemorySection() {
           </div>
         </div>
 
-        {AGENTS.map((agent) => {
+        {agents.map((agent) => {
           const slot = slots[agent.kind];
           const supported = slot.enabled !== null;
           const loading = slot.enabled === undefined;

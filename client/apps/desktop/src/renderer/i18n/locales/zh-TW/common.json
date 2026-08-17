@@ -2316,7 +2316,7 @@
       "description": "用於幫助使用者實現基於工作區的記憶，改變設定之後理論上需要新建 Agent 會話才會生效，如果覺得記憶系統出現問題可以點選 Reset 或者關閉。",
       "maker": {
         "label": "Beatrice",
-        "description": "記憶按 Agent 入口管理，而不是按具體模型管理；同一工作目錄下，Claude Code 和 Codex 入口的任務可以共享記憶",
+        "description": "記憶按 Agent 入口管理，而不是按具體模型管理；同一工作目錄下的任務可以共享記憶",
         "toggleAria": "切換 Beatrice 記憶",
         "resetAria": "重置 Beatrice 記憶",
         "resetConfirm": {
@@ -3887,7 +3887,7 @@
     },
     "contacts": {
       "title": "智慧通訊錄",
-      "description": "為 Agent 建立的人物與組織檔案庫：跨平臺身份反查(電子郵件 / 飛書 / Slack / GitHub id → 這是誰)、關係背景與帶日期的事件記錄。Agent 在工作中自動沉澱，低置信條目進入待確認佇列由你裁決。資料預設只儲存在本機，也可由你開啟裝置間同步；查詢與整理會經由你自己的模型處理。",
+      "description": "為 Agent 建立的人物與組織檔案庫：跨平臺身份反查(電子郵件 / 飛書 / Slack / GitHub id → 這是誰)、關係背景與帶日期的事件記錄。Agent 在工作中自動沉澱，低置信條目進入待確認隊列由你裁決。資料預設只保存在本機；查詢與整理會經由你自己的模型處理。",
       "enable": {
         "label": "啟用智慧通訊錄",
         "description": "開啟後 Agent 可以查詢並自動採集人物資訊(不確定的條目會進入待確認)。關閉不影響在此瀏覽和管理已有資料。",

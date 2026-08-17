@@ -2336,7 +2336,7 @@
       "description": "Powers workspace-scoped memory. After changing settings you usually need to start a new agent session for it to take effect. If memory misbehaves, click Reset or turn it off.",
       "maker": {
         "label": "Beatrice",
-        "description": "Memory is managed by the agent entry, not by each model. Claude Code and Codex sessions can share memory within the same working directory.",
+        "description": "Memory is managed by the agent entry, not by each model. Sessions can share memory within the same working directory.",
         "toggleAria": "Toggle Beatrice memory",
         "resetAria": "Reset Beatrice memories",
         "resetConfirm": {
@@ -3907,7 +3907,7 @@
     },
     "contacts": {
       "title": "Smart Contacts",
-      "description": "A people and organization directory built for agents: cross-platform identity resolution (email / Feishu / Slack / GitHub id → who is this), relationship context, and dated event records. Agents collect entries as they work; low-confidence ones land in a pending queue for your review. Data stays on this device by default, with optional device sync; lookups and organizing are processed through your own model.",
+      "description": "A people and organization directory built for agents: cross-platform identity resolution (email / Feishu / Slack / GitHub id → who this is), relationship context, and dated event records. Agents accumulate this while working; low-confidence entries go to a review queue. Data stays on this machine by default; lookup and cleanup go through your own model.",
       "enable": {
         "label": "Enable Smart Contacts",
         "description": "When on, agents can look up and automatically collect contact information (uncertain entries go to pending review). Turning it off does not affect browsing or managing existing data here.",

@@ -33,7 +33,7 @@
   - 客户端：`useMyIssues` 数据源从「GitHub main 通道」换成「`awb.rpc('issue_list', …)`」；列表 UI（`IssueTrackerFeatureLayout` 的列表/刷新/空态）可整体复用，只换取数与提交语义。
   - 提交入口：`prefillIssueCommandDraft()` 预填的 `/issue` 命令改为 GitLab 语义（描述文案、项目路径），由 Claude 在 AWB 会话里经 Server 的 gitlab 工具创建 issue。
   - 优点：凭据集中 Server（与 AWB token 中心一致），内网 GitLab 不需要暴露给每台客户端；版本配套。
-  
+
   **方案 B（轻量）：客户端直连内网 GitLab**
   - 客户端设置页加「GitLab 地址 + 个人访问令牌」，`useMyIssues` 直接调 GitLab REST API（用户在同一个内网，GitLab 可达）。
   - 优点：Server 零改动、改动集中客户端；缺点：令牌散落在每台客户端本地，且与 AWB 的 Server 中心模型不一致。
@@ -57,12 +57,6 @@
   - 优点：客户端改动最小；缺点：不自动跟随 Server 版本配套，需发布侧人工同步。
 
   影响面：`manifestService.ts`、`updateService.ts`（下载源）、`AwbOfflineBanner` 之外的更新 UI 全部保留。**改造前**建议先隐藏更新入口（`UpdateBanner` + 菜单「检查更新」+ 系统菜单 `check-for-updates`），避免用户点到「找不到更新」的假功能。
-
-### 4. 设置页「个性化」里的子代理模型配置（Claude/Codex 默认模型 + Codex 护栏）
-
-- 文件：`renderer/components/settings/SubagentModelSection.tsx`（设置页「个性化」tab 内）
-- 现状：该节配置**本机 spawn 层**的子代理默认模型（`main/maker-host/subagent-model-settings-store.ts` 注入 env/TOML）。AWB 会话由 Server 的 cc-mgr 托管，本机子代理设置不生效；且该节暴露 Codex 默认模型 + Codex 子代理护栏（总开关/并发上限/嵌套开关），AWB 引擎只有 Claude，全是死配置。
-- 处理：AWB 下整节不渲染（`SettingsView.tsx` 门禁），Claude 子代理模型设置也一并隐藏（Server 侧决定）。
 
 ---
 
