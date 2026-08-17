@@ -5,9 +5,9 @@ After=network.target
 [Service]
 Type=simple
 User=awb
-WorkingDirectory=/opt/agent-workbench
-Environment=AWB_CONFIG=/opt/agent-workbench/deploy/config.toml
-ExecStart=/opt/agent-workbench/.venv/bin/python -m awb_server --config /opt/agent-workbench/deploy/config.toml
+WorkingDirectory=/opt/awb
+Environment=AWB_CONFIG=/opt/awb/deploy/config.toml
+ExecStart=/opt/awb/.venv/bin/python -m awb_server --config /opt/awb/deploy/config.toml
 Restart=on-failure
 RestartSec=3
 

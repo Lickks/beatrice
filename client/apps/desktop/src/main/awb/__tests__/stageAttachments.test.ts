@@ -94,7 +94,7 @@ describe('stageAwbLocalAttachments', () => {
     readFile.mockReset();
 
     getAwbClientOrThrow.mockReturnValue({
-      rpc: vi.fn().mockResolvedValue({ path: '/data/operators/bob/workspaces/agent-workbench' }),
+      rpc: vi.fn().mockResolvedValue({ path: '/data/operators/bob/workspaces/beatrice' }),
     });
     awbUploadBytes.mockImplementation(async (_wd: string, relPath: string, data: Uint8Array) => ({
       relPath,
@@ -110,7 +110,7 @@ describe('stageAwbLocalAttachments', () => {
     });
     readFile.mockResolvedValue(Buffer.from('PNGDATA'));
 
-    const result = await stageAwbLocalAttachments('awb://agent-workbench', {
+    const result = await stageAwbLocalAttachments('awb://beatrice', {
       type: 'user',
       content: [
         { type: 'text', text: '这张图片是什么内容' },
@@ -125,7 +125,7 @@ describe('stageAwbLocalAttachments', () => {
 
     expect(awbUploadBytes).toHaveBeenCalledTimes(1);
     const [workdir, relPath, bytes, name] = awbUploadBytes.mock.calls[0]!;
-    expect(workdir).toBe('awb://agent-workbench');
+    expect(workdir).toBe('awb://beatrice');
     expect(relPath).toMatch(/^uploads\/.+_shot\.png$/);
     expect(Buffer.from(bytes).toString()).toBe('PNGDATA');
     expect(name).toBe('shot.png');
@@ -137,7 +137,7 @@ describe('stageAwbLocalAttachments', () => {
       (b) => b.type === 'image',
     );
     expect(image?.path).toBe(
-      `/data/operators/bob/workspaces/agent-workbench/${relPath}`,
+      `/data/operators/bob/workspaces/beatrice/${relPath}`,
     );
   });
 
@@ -163,12 +163,12 @@ describe('stageAwbLocalAttachments', () => {
     );
     expect(image?.base64).toBeUndefined();
     expect(image?.path).toMatch(
-      /^\/data\/operators\/bob\/workspaces\/agent-workbench\/uploads\//,
+      /^\/data\/operators\/bob\/workspaces\/beatrice\/uploads\//,
     );
   });
 
   it('promotes already-relative uploads path to remote abs without re-upload', async () => {
-    const result = await stageAwbLocalAttachments('awb://agent-workbench', {
+    const result = await stageAwbLocalAttachments('awb://beatrice', {
       type: 'user',
       content: [{ type: 'file', path: 'uploads/note.md', mimeType: 'text/plain' }],
     });
@@ -179,7 +179,7 @@ describe('stageAwbLocalAttachments', () => {
     }
     const file = (result.content as Array<{ type: string; path?: string }>)[0];
     expect(file?.path).toBe(
-      '/data/operators/bob/workspaces/agent-workbench/uploads/note.md',
+      '/data/operators/bob/workspaces/beatrice/uploads/note.md',
     );
   });
 
