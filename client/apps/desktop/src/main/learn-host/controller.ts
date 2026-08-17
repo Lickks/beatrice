@@ -246,7 +246,7 @@ export class LearnController {
 
   private async findInstalledSkillDir(name: string, runId?: string): Promise<string | null> {
     const dirs = runId && this.deps.resolveInstalledSkillDirsForRun
-      ? this.deps.resolveInstalledSkillDirsForRun(name, runId)
+      ? await this.deps.resolveInstalledSkillDirsForRun(name, runId)
       : (this.deps.resolveInstalledSkillDirs?.(name) ??
         [this.deps.resolveInstalledSkillDir(name)]);
     for (const dir of dirs) {

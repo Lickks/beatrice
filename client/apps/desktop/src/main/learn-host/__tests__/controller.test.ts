@@ -1249,6 +1249,24 @@ describe('LearnController 状态机', () => {
     expect(h.cleanupCalls).toContain(runId);
   });
 
+  it('AWB 异步技能目录解析会被等待，蒸馏能进入待审查', async () => {
+    const h = makeHarness({
+      resolveInstalledSkillDirsForRun: async () => [],
+    });
+    h.setScan(goodScan());
+    const { runId } = await h.controller.startLearn({ input: 'x', sourceKind: 'freetext' });
+    await h.waitForStatus(runId, 'distilling');
+    h.session.emit({ type: 'done' });
+    await vi.waitFor(() => {
+      expect(h.store.get(runId)?.status).not.toBe('distilling');
+    });
+    expect(h.store.get(runId)).toMatchObject({
+      status: 'awaiting-review',
+      skillName: 'my-skill',
+      error: undefined,
+    });
+  });
+
   it('组合目标指纹覆盖全部候选目录:第二候选审查后被改,apply 拒;重看后可应用', async () => {
     const installedDir = path.join('/', 'installed', 'my-skill');
     const claudeDir = path.join('/', 'claude', 'skills', 'my-skill');
