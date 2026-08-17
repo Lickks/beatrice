@@ -127,6 +127,9 @@ class RpcRouter:
             "admin_model_override_set": self.admin_model_override_set,
             "admin_model_override_delete": self.admin_model_override_delete,
             "model_list": self.model_list,
+            "issue_list": self.issue_list,
+            "issue_get": self.issue_get,
+            "issue_create": self.issue_create,
             "agent_capabilities": self.agent_capabilities,
             "ccmgr_status": self.ccmgr_status,
             "ccmgr_ensure": self.ccmgr_ensure,
@@ -190,6 +193,38 @@ class RpcRouter:
         return data
 
     # --- workspace ---
+
+    def issue_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from . import gitlab_issues
+
+        return gitlab_issues.list_issues(ctx.operator)
+
+    def issue_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from . import gitlab_issues
+
+        try:
+            number = int(params.get("number") or 0)
+        except (TypeError, ValueError) as e:
+            raise RpcError("number required", "bad_params") from e
+        return gitlab_issues.get_issue(ctx.operator, number)
+
+    def issue_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from . import gitlab_issues
+
+        public_name = params.get("public_name")
+        return gitlab_issues.create_issue(
+            ctx.operator,
+            title=str(params.get("title") or ""),
+            body=str(params.get("body") or params.get("description") or ""),
+            issue_type=str(params.get("type") or ""),
+            public_name=str(public_name).strip() if isinstance(public_name, str) else None,
+        )
 
     def workspace_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
@@ -644,6 +679,11 @@ class RpcRouter:
         from SDK ``session_id`` events. Persist it here for Server-side resume
         bookkeeping. Product ring compact is desktop claude-input, not this RPC;
         ``session_compact`` remains LEGACY TurnRuntime.
+
+        Passing an explicit ``resume_id: null`` (or empty string) **clears** the
+        binding instead of setting one — desktop ``/clear`` uses this so the next
+        message starts a fresh Claude session instead of resuming a stale uuid
+        (``No conversation found`` → SDK crash → socket hang up).
         """
         from .runtime_claude import normalize_claude_resume_id
 
@@ -652,14 +692,20 @@ class RpcRouter:
         sid = str(params.get("session_id") or params.get("id") or "").strip()
         if not sid:
             raise RpcError("session_id required", "bad_params")
-        resume = normalize_claude_resume_id(
-            params.get("resume_id") or params.get("resumeId") or params.get("sdk_session_id")
-        )
-        if not resume:
-            raise RpcError("real Claude resume_id required", "bad_params")
         s = self.store.get_session(ctx.operator, sid)
         if not s:
             raise RpcError("session not found", "not_found", 404)
+        raw = params.get(
+            "resume_id", params.get("resumeId", params.get("sdk_session_id"))
+        )
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            self.store.update_session(
+                sid, clear_resume_id=True, operator_id=ctx.operator.id
+            )
+            return {"id": sid, "resume_id": None, "updated": True, "cleared": True}
+        resume = normalize_claude_resume_id(raw)
+        if not resume:
+            raise RpcError("real Claude resume_id required", "bad_params")
         prev = normalize_claude_resume_id(s.get("resume_id"))
         if prev == resume:
             return {"id": sid, "resume_id": resume, "updated": False}

@@ -1260,16 +1260,23 @@ class Store:
         session_id: str,
         *,
         resume_id: str | None = None,
+        clear_resume_id: bool = False,
         status: str | None = None,
         title: str | None = None,
         operator_id: str | None = None,
     ) -> None:
         """Update a session row. Pass ``operator_id`` to scope the update to one
         operator (defense-in-depth: a bare session_id must never mutate another
-        tenant's session even if a caller forgets an ownership check)."""
+        tenant's session even if a caller forgets an ownership check).
+
+        ``resume_id`` sets the column (only when not None); ``clear_resume_id``
+        explicitly sets it to NULL — used by desktop ``/clear`` so the next
+        message starts a fresh Claude session instead of resuming a stale uuid."""
         fields: list[str] = ["updated_at = %s"]
         args: list[Any] = [_now()]
-        if resume_id is not None:
+        if clear_resume_id:
+            fields.append("resume_id = NULL")
+        elif resume_id is not None:
             fields.append("resume_id = %s")
             args.append(resume_id)
         if status is not None:

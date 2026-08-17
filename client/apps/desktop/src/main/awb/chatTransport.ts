@@ -334,4 +334,78 @@ export async function clearAwbSessionMap(desktopSessionId?: string): Promise<voi
   }
 }
 
+/**
+ * Unbind the Server-side `resume_id` for a desktop session (`/clear` path).
+ *
+ * `/clear` already nulls the local DB `sdk_session_id`; without also clearing
+ * the Server `sessions.resume_id`, the next message re-reads the stale Claude
+ * uuid via `resolveAwbClaudeResumeId` and resumes a dead conversation
+ * (`No conversation found` → SDK crash → socket hang up). Best-effort: never
+ * throws — a failed unbind only leaves the stale id, which the read path
+ * tolerates (fresh start still works when the resume id is dead).
+ */
+export async function clearAwbServerResumeBinding(
+  desktopSessionId: string,
+  workdir: string | null | undefined,
+): Promise<void> {
+  try {
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir);
+    await client().rpc('session_set_resume', {
+      session_id: awbSessionId,
+      resume_id: null,
+    });
+    log.info('cleared AWB Server resume binding', {
+      desktopSessionId,
+      awbSessionId,
+    });
+  } catch (err) {
+    log.warn('clearAwbServerResumeBinding failed (non-fatal)', {
+      desktopSessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * `/clear` unbind helper that resolves the Server session itself so callers
+ * don't need to plumb it through. Returns early for sessions with no binding.
+ *
+ * Prefers the in-memory sessionMap (still populated during `/clear`: the
+ * INPUT_CLEAR_SESSION handler runs before CLOSE_SESSION clears the map). Falls
+ * back to the DB binding. Never re-creates a Server session — if the binding
+ * was already dropped, there is nothing to unbind.
+ */
+export async function clearAwbServerResumeBindingForSession(
+  desktopSessionId: string,
+): Promise<void> {
+  try {
+    const cached = sessionMap.get(desktopSessionId);
+    if (cached?.awbSessionId) {
+      await client().rpc('session_set_resume', {
+        session_id: cached.awbSessionId,
+        resume_id: null,
+      });
+      log.info('cleared AWB Server resume binding (memory binding)', {
+        desktopSessionId,
+        awbSessionId: cached.awbSessionId,
+      });
+      return;
+    }
+    const binding = await readDesktopAwbBinding(desktopSessionId);
+    if (!binding.awbSessionId) {
+      // No Server binding — nothing to unbind (fresh session).
+      return;
+    }
+    await clearAwbServerResumeBinding(
+      desktopSessionId,
+      binding.workingDir,
+    );
+  } catch (err) {
+    log.warn('clearAwbServerResumeBindingForSession failed (non-fatal)', {
+      desktopSessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export { AWB_REMOTE_HOST_ID, isAwbRemoteHostId };
