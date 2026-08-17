@@ -7358,7 +7358,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     releaseSourceLease: async (input) => {
       await releaseReviewSourceLease(getDbClient(), input);
     },
-    prepareRun: async ({ event, request, reviewerSessionId }) => {
+    prepareRun: async ({ event, request, reviewerSessionId, runId }) => {
       const db = getDbClient().drizzle;
       const [source] = await db
         .select({

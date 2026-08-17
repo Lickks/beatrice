@@ -102,14 +102,13 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       const originWorkdir = originMeta?.workDir ?? null;
       const originIsAwb = originWorkdir != null && originWorkdir.startsWith('awb://');
       let workingDir = opts.workingDir;
-      let awbTarget: AwbLearnTarget | null = null;
+      let awbIsolated = false;
       if (originIsAwb && opts.runId) {
         const { awbLearnTarget, awbLearnWorkdir, ensureAwbLearnServerDir } = await import('./awbLearn.js');
-        awbTarget = awbLearnTarget(originWorkdir);
-        const serverDir = await ensureAwbLearnServerDir(awbTarget, opts.runId);
-        workingDir = awbLearnWorkdir(awbTarget, opts.runId);
-        // 记录 serverDir,apply 前同步产物到本地 staging 用。
-        void serverDir;
+        const target = awbLearnTarget(originWorkdir);
+        await ensureAwbLearnServerDir(target, opts.runId);
+        workingDir = awbLearnWorkdir(target, opts.runId);
+        awbIsolated = true;
       }
       // 来源(供应商)继承:origin 会话选了自定义 provider 时,蒸馏会话必须走同
       // 一来源,否则同一 model id 落到默认路由可能鉴权失败/打到错误上游。必须在
@@ -173,7 +172,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         agentKind,
         workingDir,
         model: routeModel,
-        ...(awbTarget ? { remoteHostId: AWB_REMOTE_HOST_ID } : {}),
+        ...(awbIsolated ? { remoteHostId: AWB_REMOTE_HOST_ID } : {}),
         ...(routeEffort ? { effort: routeEffort } : {}),
         ...((route.fastMode ?? originMeta?.fastMode) != null
           ? { fastMode: route.fastMode ?? originMeta?.fastMode }
@@ -235,7 +234,18 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       }
       return formatConversationBlock(items);
     },
-    getInstalledSkillsIndex: async () => {
+    getInstalledSkillsIndex: async (runId) => {
+      if (runId) {
+        const run = store.get(runId);
+        const originWorkdir = run?.originSessionId
+          ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
+          : null;
+        if (originWorkdir?.workDir?.startsWith('awb://')) {
+          const { listAwbInstalledSkillsIndex } = await import('./awbLearn.js');
+          const { entries, truncatedCount } = await listAwbInstalledSkillsIndex();
+          return formatSkillsIndexBlock(entries, truncatedCount);
+        }
+      }
       const { entries, truncatedCount } = await listInstalledSkills();
       return formatSkillsIndexBlock(entries, truncatedCount);
     },
@@ -244,8 +254,35 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
     broadcast: deps.broadcast,
     staging: {
       create: createStagingDir,
-      scan: scanStaging,
-      cleanup: cleanupStaging,
+      scan: async (runId) => {
+        const run = store.get(runId);
+        const originWorkdir = run?.originSessionId
+          ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
+          : null;
+        if (originWorkdir?.workDir?.startsWith('awb://')) {
+          const { awbLearnTarget, awbLearnWorkdir, syncAwbDirToLocal } = await import('./awbLearn.js');
+          const target = awbLearnTarget(originWorkdir.workDir);
+          await syncAwbDirToLocal(
+            awbLearnWorkdir(target, runId),
+            '',
+            stagingDirForRun(runId),
+          );
+        }
+        return scanStaging(runId);
+      },
+      cleanup: async (runId) => {
+        const run = store.get(runId);
+        const originWorkdir = run?.originSessionId
+          ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
+          : null;
+        if (originWorkdir?.workDir?.startsWith('awb://')) {
+          const { awbLearnTarget, cleanupAwbLearnServerDir } = await import('./awbLearn.js');
+          await cleanupAwbLearnServerDir(awbLearnTarget(originWorkdir.workDir), runId).catch(
+            () => undefined,
+          );
+        }
+        await cleanupStaging(runId);
+      },
       renameProposalDir,
       freezeProposal,
       collectProposal: collectProposalFiles,

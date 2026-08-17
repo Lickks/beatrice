@@ -161,8 +161,8 @@ export interface LearnControllerDeps {
   getSessionWorkdir(sessionId: string): Promise<string | null>;
   /** 无参 /learn:读取触发会话的消息并格式化为 prompt 块(空会话返空串)。 */
   getConversationBlock(sessionId: string): Promise<string>;
-  /** 已装 skill 清单块("改 vs 加"决策依据;无 skill 返空串)。 */
-  getInstalledSkillsIndex(): Promise<string>;
+  /** 已装 skill 清单块("改 vs 加"决策依据;无 skill 返空串)。AWB run 传 runId。 */
+  getInstalledSkillsIndex(runId?: string): Promise<string>;
   /** hub 源:拉市场 skill 详情 + 全部已发布文件(PR3 注入;未注入时 hub 源报 INVALID_PARAMS)。 */
   fetchHubSkill?: (slug: string) => Promise<{
     name: string;
@@ -480,7 +480,7 @@ export class LearnController {
     }
 
     // 3) prompt 构造 + 蒸馏 session
-    const installedSkillsIndex = await this.deps.getInstalledSkillsIndex().catch(() => '');
+    const installedSkillsIndex = await this.deps.getInstalledSkillsIndex(run.runId).catch(() => '');
     const defaultRequest =
       run.sourceKind === 'session'
         ? 'Distill the repeatable workflow(s) from the current conversation below into a reusable skill.'
