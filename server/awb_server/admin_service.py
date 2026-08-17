@@ -801,8 +801,12 @@ class AdminService:
     ) -> dict[str, Any] | None:
         return self.store.operator_usage(operator_name, days=days)
 
-    def usage_overview(self, *, days: int = 30) -> dict[str, Any]:
-        return self.store.usage_overview(days=days)
+    def usage_overview(
+        self, *, days: int = 30, start_date: str | None = None, end_date: str | None = None
+    ) -> dict[str, Any]:
+        return self.store.usage_overview(
+            days=days, start_date=start_date, end_date=end_date
+        )
 
     def public_base_url_info(self) -> dict[str, Any]:
         from . import platform_settings as platset
@@ -1142,12 +1146,34 @@ class AdminService:
                 raise ValueError("context_window must be an int") from e
         display_name = params.get("display_name")
         display_name = str(display_name).strip() if display_name is not None else ""
-        if context_window is None and not display_name:
-            raise ValueError("context_window or display_name required")
+        # 推理强度档位（可选）。efforts 空列表 = 显式清除自定义档位（回落网关/启发式）。
+        efforts_raw = params.get("efforts")
+        efforts: list[str] | None = None
+        if efforts_raw is not None:
+            if not isinstance(efforts_raw, list) or not all(
+                isinstance(e, str) and e.strip() for e in efforts_raw
+            ):
+                raise ValueError("efforts must be a list of effort ids")
+            efforts = [e.strip() for e in efforts_raw]
+        default_effort_raw = params.get("default_effort")
+        default_effort: str | None = None
+        if default_effort_raw is not None:
+            if not isinstance(default_effort_raw, str):
+                raise ValueError("default_effort must be a string")
+            default_effort = default_effort_raw.strip()
+        if (
+            context_window is None
+            and not display_name
+            and efforts is None
+            and default_effort is None
+        ):
+            raise ValueError("context_window / display_name / efforts / default_effort required")
         platset.set_model_override(
             model_id,
             context_window=context_window,
             display_name=display_name or None,
+            efforts=efforts,
+            default_effort=default_effort,
             actor="admin",
         )
         out = self.platform_settings_get()

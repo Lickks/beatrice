@@ -684,6 +684,17 @@ label input[type='checkbox'] {
   margin: 0;
 }
 
+/* 行内 checkbox（模型推理强度档位选择等）—— 覆盖 label 默认竖排，改为横排居中 */
+label.checkbox-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 12.5px;
+  color: var(--fg);
+  cursor: pointer;
+  padding: 0.2rem 0;
+}
+
 /* ── 状态徽章（客户端状态点语言）── */
 .badge {
   display: inline-flex;
@@ -1065,13 +1076,53 @@ pre.pack {
   overflow-x: auto;
 }
 
-/* ── 用量页：排行条 / 按账号卡片 / 天数切换 ── */
-.days-label {
+/* ── 用量页：排行条 / 按账号卡片 / 日期区间 ── */
+.range-presets {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
+}
+
+.chip {
+  appearance: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
   color: var(--muted);
-  font-size: 13px;
+  border-radius: 999px;
+  padding: 0.32rem 0.8rem;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast, 150ms) ease,
+    color var(--motion-fast, 150ms) ease,
+    background var(--motion-fast, 150ms) ease;
+}
+
+.chip:hover {
+  color: var(--text-strong);
+  border-color: var(--border-strong);
+}
+
+.chip.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.date-range {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.date-range input[type="date"] {
+  width: auto;
 }
 
 .rank-list {

@@ -108,22 +108,44 @@ function RankBar({
   );
 }
 
+function todayISO() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+function addDaysISO(iso: string, n: number) {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
 export default function UsagePage() {
   const { token } = useAuth();
   const [tab, setTab] = useState<Tab>("global");
   const [days, setDays] = useState(30);
+  const [start, setStart] = useState(() => addDaysISO(todayISO(), -29));
+  const [end, setEnd] = useState(todayISO);
   const [data, setData] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
 
   const load = async () => {
     if (!token) return;
-    const r = await rpc(token, "admin_usage_overview", { days });
+    if (start && end && start > end) {
+      setErr("开始日期不能晚于结束日期");
+      return;
+    }
+    setErr("");
+    const r = await rpc(token, "admin_usage_overview", { days, start_date: start, end_date: end });
     setData(r);
   };
 
   useEffect(() => {
     load().catch((e: any) => setErr(e.message || String(e)));
-  }, [token, days]);
+  }, [token, days, start, end]);
 
   const t = data?.totals || {};
   const daily: DailyRow[] = data?.daily || [];
@@ -140,14 +162,40 @@ export default function UsagePage() {
           <h1 className="page-title">用量</h1>
           <p className="page-desc">全局与个人 token 消耗、费用与模型分布。</p>
         </div>
-        <div className="row" style={{ gap: ".6rem" }}>
-          <label className="days-label">
-            天数
-            <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-              <option value={7}>近 7 天</option>
-              <option value={30}>近 30 天</option>
-              <option value={90}>近 90 天</option>
-            </select>
+        <div className="row" style={{ gap: ".6rem", flexWrap: "wrap" }}>
+          <div className="range-presets">
+            {[
+              { label: "近 7 天", n: 7 },
+              { label: "近 30 天", n: 30 },
+              { label: "近 90 天", n: 90 },
+            ].map((p) => (
+              <button
+                key={p.n}
+                className={days === p.n && start === addDaysISO(todayISO(), -(p.n - 1)) && end === todayISO() ? "chip active" : "chip"}
+                onClick={() => {
+                  setDays(p.n);
+                  setStart(addDaysISO(todayISO(), -(p.n - 1)));
+                  setEnd(todayISO());
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+            <button
+              className={start === end && end === todayISO() ? "chip active" : "chip"}
+              onClick={() => {
+                setDays(1);
+                setStart(todayISO());
+                setEnd(todayISO());
+              }}
+            >
+              当天
+            </button>
+          </div>
+          <label className="date-range">
+            <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} />
+            <span className="muted">至</span>
+            <input type="date" value={end} min={start} max={todayISO()} onChange={(e) => setEnd(e.target.value)} />
           </label>
           <button
             className="secondary"

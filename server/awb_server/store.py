@@ -8,7 +8,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlparse
@@ -1667,10 +1667,44 @@ class Store:
             "recent_turns": recent,
         }
 
-    def usage_overview(self, *, days: int = 30) -> dict[str, Any]:
-        """Global token usage across all operators: totals + daily + models + per-operator."""
-        days = max(1, min(int(days), 280))
-        since = _days_ago_iso(days)
+    def usage_overview(
+        self,
+        *,
+        days: int = 30,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> dict[str, Any]:
+        """Global token usage across all operators: totals + daily + models + per-operator.
+
+        Filter by calendar-day window. Pass ``start_date``/``end_date`` as
+        ``YYYY-MM-DD`` (both inclusive); without them, fall back to the last
+        ``days`` days. Daily series is zero-filled for the whole window.
+        """
+        today = datetime.now(_TZ).date()
+
+        def _parse_day(v: str | None, *, default: date) -> date:
+            if v:
+                try:
+                    return date.fromisoformat(str(v).strip())
+                except ValueError:
+                    raise ValueError(f"invalid date {v!r}, expected YYYY-MM-DD")
+            return default
+
+        start: date
+        end: date
+        if start_date or end_date:
+            start = _parse_day(start_date, default=date(2020, 1, 1))
+            end = _parse_day(end_date, default=today)
+            if start > end:
+                raise ValueError("start_date must not be after end_date")
+            days = max(1, (end - start).days + 1)
+        else:
+            days = max(1, min(int(days), 280))
+            end = today
+            start = end - timedelta(days=days - 1)
+
+        since = start.isoformat()
+        until = (end + timedelta(days=1)).isoformat()
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -1685,8 +1719,8 @@ class Store:
                     "COUNT(DISTINCT operator_id) AS operators, "
                     "SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
                     "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS turns_with_usage "
-                    "FROM turns WHERE created_at >= %s",
-                    (since,),
+                    "FROM turns WHERE created_at >= %s AND created_at < %s",
+                    (since, until),
                 )
                 totals = dict(cur.fetchone() or {})
                 cur.execute(
@@ -1696,9 +1730,9 @@ class Store:
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns WHERE created_at >= %s "
+                    "FROM turns WHERE created_at >= %s AND created_at < %s "
                     "GROUP BY LEFT(created_at, 10) ORDER BY day",
-                    (since,),
+                    (since, until),
                 )
                 daily_rows = [dict(r) for r in cur.fetchall()]
                 cur.execute(
@@ -1707,10 +1741,10 @@ class Store:
                     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
-                    "FROM turns t WHERE t.created_at >= %s "
+                    "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
                     "GROUP BY COALESCE(NULLIF(t.model, ''), 'unknown') "
                     "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0)) DESC",
-                    (since,),
+                    (since, until),
                 )
                 model_rows = [dict(r) for r in cur.fetchall()]
                 cur.execute(
@@ -1722,10 +1756,10 @@ class Store:
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
                     "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
-                    "WHERE t.created_at >= %s "
+                    "WHERE t.created_at >= %s AND t.created_at < %s "
                     "GROUP BY t.operator_id, LEFT(t.created_at, 10) "
                     "ORDER BY operator, day",
-                    (since,),
+                    (since, until),
                 )
                 op_day_rows = [dict(r) for r in cur.fetchall()]
 
@@ -1737,10 +1771,9 @@ class Store:
 
         # global daily series with zero-filled calendar days
         day_map = {r["day"]: r for r in daily_rows if r.get("day")}
-        today = datetime.now(_TZ).date()
         daily: list[dict[str, Any]] = []
         for i in range(days - 1, -1, -1):
-            d = (today - timedelta(days=i)).isoformat()
+            d = (end - timedelta(days=i)).isoformat()
             row = day_map.get(d) or {}
             daily.append(
                 {
@@ -1802,6 +1835,8 @@ class Store:
         return {
             "days": days,
             "since": since,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
             "totals": {
                 "input_tokens": tin,
                 "output_tokens": tout,

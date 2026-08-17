@@ -1357,7 +1357,14 @@ class RpcRouter:
     def admin_usage_overview(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         days = int(params.get("days") or 30)
-        return self.admin.usage_overview(days=days)
+        start_date = str(params.get("start_date") or "").strip() or None
+        end_date = str(params.get("end_date") or "").strip() or None
+        try:
+            return self.admin.usage_overview(
+                days=days, start_date=start_date, end_date=end_date
+            )
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
 
     def admin_public_base_url(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
