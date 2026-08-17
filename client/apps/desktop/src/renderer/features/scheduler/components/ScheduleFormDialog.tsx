@@ -994,7 +994,7 @@ export function ScheduleFormDialog({
                 >
                   {t('scheduler.editor.fields.configFeishu')}
                 </button>
-              )}
+              ) : null}
               {!awbProduct && wecomGroupReady ? (
                 <button
                   type="button"
@@ -1033,7 +1033,7 @@ export function ScheduleFormDialog({
                 >
                   {t('scheduler.editor.fields.configWecomGroup')}
                 </button>
-              )}
+              ) : null}
             </div>
             {/* bound 态:单行会话选择器(换选即换绑,选择器旁带"打开会话")。
                 不再叠加绑定卡片 —— 标题在 select 里已可见,单独的"解除绑定"
