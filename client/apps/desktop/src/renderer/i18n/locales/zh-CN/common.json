@@ -8274,7 +8274,7 @@
   },
   "issueAgent": {
     "command": {
-      "instruction": "我想给 {{appName}} 提交一条反馈到公司 GitLab 主仓。请协助我整理成高质量反馈单：先确认类型(bug 还是功能建议)，只问缺失或含糊的信息。Bug 尽量补齐现象、复现步骤、期望与实际、频率、已尝试的方法；功能建议补齐场景、痛点和期望。不要提交密码、令牌、邮箱、个人路径。不要去找 cindy_helper 或 GitHub，也不要让用户配置 MCP。信息足够后，用 beatrice_helper 的 submit_feedback 提交（可先 list_tools category=feedback）。桌面会弹出确认卡，用户确认后由官方 Bot 代提。不需要 GitLab 账号。{{details}}",
+      "instruction": "我想给 {{appName}} 提交一条反馈到公司 GitLab 主仓。请协助我整理成一个高质量、信息完整的反馈单：先确认反馈类型(bug 还是功能建议)，只针对缺失或含糊的信息追问；Bug 尽量补齐现象、复现步骤、期望与实际行为、复现频率、已尝试的方法，并在用户同意后纳入经过脱敏的诊断摘要，禁止提交密码、令牌、邮箱、个人路径或无关文件内容；功能建议补齐使用场景、当前痛点和期望结果。信息足够后用 cindy_helper 的 call_tool 调用 submit_github_issue 工具提交(category=feedback，可先 list_tools 查看参数要求；提交前系统会弹确认卡片给我看)。不需要 GitLab 或 GitHub 账号，默认由官方 Bot 代提。创建成功后告诉我编号。如果提交失败，如实告诉我原因。{{details}}",
       "detailsPrefix": "\n我的初始描述：{{details}}"
     },
     "confirm": {
