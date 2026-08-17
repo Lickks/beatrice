@@ -163,16 +163,70 @@ export class ScriptScheduleRunner {
     }
   }
 
+  /**
+   * AWB 工作区脚本:经 Server workspace_exec 单发执行(30s 超时、64KB 输出)。
+   * 协议脚本(capability / 帧协议)暂不支持 —— 明确拒绝,不假装能跑。
+   */
+  private async fireAwbScript(
+    schedule: Schedule,
+    ctx: FireContext,
+    config: NonNullable<Schedule['scriptConfig']>,
+  ): Promise<FireResult> {
+    if (config.capabilities && config.capabilities.length > 0) {
+      throw new Error('AWB script schedules do not support protocol capabilities yet');
+    }
+    const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
+    const { parseAwbWorkdirParts } = await import('../../shared/awbProfile.js');
+    const client = getAwbHttpClientOrNull();
+    if (!client) throw new Error('AWB profile not configured');
+    const { workspace, rel } = parseAwbWorkdirParts(schedule.workingDir ?? '');
+    const startedAt = Date.now();
+    try {
+      const res = await client.rpc<{
+        exitCode?: number;
+        stdout?: string;
+        stderr?: string;
+        timedOut?: boolean;
+        error?: string;
+      }>('workspace_exec', {
+        workspace,
+        cmd: config.command,
+        cwd: rel || undefined,
+      });
+      const exitCode = typeof res?.exitCode === 'number' ? res.exitCode : null;
+      if (res?.error || (exitCode !== 0 && exitCode !== 2)) {
+        throw new Error(
+          res?.error ?? `script exited with code ${exitCode ?? 'unknown'}: ${res?.stderr ?? ''}`,
+        );
+      }
+      return {
+        sessionId: '',
+        resultText:
+          `exit ${exitCode} · ${Date.now() - startedAt}ms\n` +
+          `${res?.stdout ?? ''}${res?.stderr ?? ''}`.trim(),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await this.notifyFailure(schedule, ctx, msg);
+      throw err;
+    }
+  }
+
   private async fireInner(schedule: Schedule, ctx: FireContext): Promise<FireResult> {
     const config = schedule.scriptConfig;
     if (schedule.executionMode !== 'script' || !config?.command.trim()) {
       throw new Error('script execution requires a non-empty command');
     }
-    if (schedule.workspaceKind !== 'project' || !schedule.workingDir?.trim()) {
-      throw new Error('script execution requires a local project workspace');
-    }
     if (schedule.useWorktree || schedule.targetSessionId || schedule.persistentSession) {
       throw new Error('script execution does not support worktrees or bound sessions');
+    }
+    // AWB 工作区脚本:命令在 Server workspace_exec 单发执行(无帧协议/capability,
+    // 仅支持一次性命令 + 超时)。带 capability 的协议脚本暂不支持,明确拒绝。
+    if ((schedule.workingDir ?? '').trim().startsWith('awb://')) {
+      return this.fireAwbScript(schedule, ctx, config);
+    }
+    if (schedule.workspaceKind !== 'project' || !schedule.workingDir?.trim()) {
+      throw new Error('script execution requires a local project workspace');
     }
 
     if (schedule.preRunHook?.command?.trim()) {

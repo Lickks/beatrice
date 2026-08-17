@@ -13,6 +13,8 @@
 
 import type { Schedule } from '@cindy/maker-scheduler';
 import { resolveFreshSourceBranch, WorktreeManager, WorktreePool } from '../worktree';
+import { getAwbHttpClientOrNull } from '../awb/ipc.js';
+import { AWB_REMOTE_HOST_ID, parseAwbWorkdirParts } from '../../shared/awbProfile.js';
 
 export interface WorkdirResolveResult {
   ok: boolean;
@@ -37,6 +39,30 @@ export async function resolveWorkingDir(
   }
   if (!schedule.workingDir) {
     return { ok: false, error: 'useWorktree=true requires workingDir as base repo' };
+  }
+
+  // AWB 工作区:worktree 建在 Server 上,逻辑路径仍是 awb://<ws>/.cindy-worktrees/<name>。
+  if (schedule.workingDir.trim().startsWith('awb://')) {
+    const client = getAwbHttpClientOrNull();
+    if (!client) return { ok: false, error: 'AWB profile not configured' };
+    const { workspace } = parseAwbWorkdirParts(schedule.workingDir);
+    const name = `sched-${sessionId.slice(0, 8)}`;
+    try {
+      const created = await client.rpc<{ path?: string; name?: string }>('worktree_create', {
+        workspace,
+        name,
+      });
+      const rel = `.cindy-worktrees/${created?.name ?? name}`;
+      return {
+        ok: true,
+        path: `awb://${workspace}/${rel}`,
+        branch: `cindy/${created?.name ?? name}`,
+        worktreeSessionId: sessionId,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `awb worktree create failed: ${msg}` };
+    }
   }
 
   const cwd = await WorktreeManager.detectCwd(schedule.workingDir);

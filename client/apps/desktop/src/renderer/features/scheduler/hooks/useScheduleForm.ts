@@ -100,7 +100,7 @@ function loadScheduleFormPrefs(): ScheduleFormPrefs {
     const parsedAgentKind = parsed.agentKind === 'codex' ? 'codex' : parsed.agentKind === 'pi' ? 'pi' : 'claude-code';
     const hidden = new Set(awbHiddenVendors());
     const agentKind =
-      hidden.has(parsedAgentKind === 'claude-code' ? 'cc' : parsedAgentKind)
+      parsedAgentKind !== 'claude-code' && hidden.has(parsedAgentKind)
         ? 'claude-code'
         : parsedAgentKind;
     const workingDir = typeof parsed.workingDir === 'string' ? parsed.workingDir : '';

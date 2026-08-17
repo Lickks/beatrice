@@ -521,14 +521,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
   ): Promise<FireResult> {
     if (isAwbProductModeEnabled()) {
       const hidden = new Set(awbHiddenVendors());
-      const vendor = schedule.agentKind === 'claude-code' ? 'cc' : schedule.agentKind;
-      if (hidden.has(vendor as 'codex' | 'pi' | 'cc')) {
+      if (schedule.agentKind !== 'claude-code' && hidden.has(schedule.agentKind)) {
         const errMsg = `AWB product mode does not run ${schedule.agentKind} schedules`;
-        await this.notifyFailureSilent(schedule, ctx, errMsg);
-        throw new Error(errMsg);
-      }
-      if ((schedule.executionMode ?? 'agent') === 'script') {
-        const errMsg = 'AWB product mode does not support local script schedules';
         await this.notifyFailureSilent(schedule, ctx, errMsg);
         throw new Error(errMsg);
       }

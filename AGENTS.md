@@ -150,7 +150,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 被控横幅 | 「正在被某设备控制」 | `ControlledBanner` 产品模式直接 return null |
 | 新建对话 | Codex / Pi 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
 | 自动化任务 / Worker 创建 | Codex / Pi 引擎入口 | `ScheduleChips.AgentTabs`、`CreateWorkerPopover` 同样吃 `awbHiddenVendors()`；AWB 默认 Claude；runner 拒绝 codex/pi |
-| 自动化任务表单 | 脚本模式、worktree、飞书/企微通知、前置检查脚本 | `ScheduleFormDialog` 产品模式不渲染；落库也清掉 |
+| 自动化任务表单 | 飞书 / 企微通知 | `ScheduleFormDialog` 产品模式不渲染这两项（无 Cindy IM 通道） |
 | 模型下拉 | 「添加模型 / 连接来源」跳本机供应商页 | `ModelSelector` 在产品模式下丢掉 `onNavigateToProviders` |
 | 新建 / 添加远程 | device-link 对端设备目标 | `awbHideDeviceLinkEntry()`；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |

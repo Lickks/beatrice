@@ -110,6 +110,12 @@ export function resolvePreRunHookTimeoutMs(timeoutMs: number | undefined): numbe
 export async function executePreRunHook(input: PreRunHookInput): Promise<PreRunHookResult> {
   const timeoutMs = resolvePreRunHookTimeoutMs(input.timeoutMs);
   const startedAt = Date.now();
+
+  // AWB 工作区:命令在 Server 侧 workspace_exec 里跑,不在本机 cwd 执行。
+  if ((input.cwd ?? '').trim().startsWith('awb://')) {
+    return executeAwbPreRunHook(input, timeoutMs, startedAt);
+  }
+
   // 进门先查:任务已被 pause/delete(信号已 abort)→ 不 spawn,直接返回
   if (input.signal?.aborted) {
     return {
@@ -244,6 +250,89 @@ export async function executePreRunHook(input: PreRunHookInput): Promise<PreRunH
       /* ignore stdin write failures */
     }
   });
+}
+
+/**
+ * AWB 前置检查:命令经 Server workspace_exec 在任务工作区执行。
+ * 协议与本地一致(exit 0 放行 / exit 2 跳过 / 其它阻止),只是执行端在 Server。
+ */
+async function executeAwbPreRunHook(
+  input: PreRunHookInput,
+  timeoutMs: number | undefined,
+  startedAt: number,
+): Promise<PreRunHookResult> {
+  const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
+  const { parseAwbWorkdirParts } = await import('../../shared/awbProfile.js');
+  const client = getAwbHttpClientOrNull();
+  if (!client) {
+    return {
+      status: 'failed',
+      decision: 'block',
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      stdout: '',
+      stderr: 'AWB profile not configured',
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      timedOut: false,
+      aborted: false,
+      spawnError: 'AWB profile not configured',
+    };
+  }
+  const { workspace, rel } = parseAwbWorkdirParts(input.cwd ?? '');
+  try {
+    const result = await client.rpc<{
+      exitCode?: number;
+      stdout?: string;
+      stderr?: string;
+      timedOut?: boolean;
+      error?: string;
+    }>('workspace_exec', {
+      workspace,
+      cmd: input.command,
+      cwd: rel || undefined,
+    });
+    const exitCode = typeof result?.exitCode === 'number' ? result.exitCode : null;
+    const status =
+      result?.timedOut
+        ? 'timed_out'
+        : result?.error
+          ? 'failed'
+          : exitCode === 0
+            ? 'passed'
+            : exitCode === 2
+              ? 'skipped'
+              : 'failed';
+    return {
+      status,
+      decision: status === 'passed' ? 'run' : status === 'skipped' ? 'skip' : 'block',
+      exitCode,
+      durationMs: Date.now() - startedAt,
+      stdout: result?.stdout ?? '',
+      stderr: result?.stderr ?? '',
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      timedOut: result?.timedOut === true,
+      aborted: false,
+      spawnError: result?.error,
+      error: result?.error ?? (status === 'failed' ? 'pre-run hook failed on server' : undefined),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      status: 'failed',
+      decision: 'block',
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      stdout: '',
+      stderr: msg,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      timedOut: false,
+      aborted: false,
+      spawnError: msg,
+    };
+  }
 }
 
 /** 给 run 错误、通知和日志共用的前置检查失败摘要。 */
