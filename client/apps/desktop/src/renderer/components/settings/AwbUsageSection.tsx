@@ -22,7 +22,15 @@ const HEATMAP_DAYS = 280;
 const HEAT_WEEKS = 40;
 const HEAT_GAP = 4;
 const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#22D3EE', '#FB7185'];
-const HEAT_LEVELS = ['#2A2A2E', '#3B4A5C', '#4A6F99', '#5B8FC4', '#7EB6E8'];
+/** 空格走 --surface-chip，亮色浅灰 / 暗色深灰，禁止再写死暗色空格。 */
+const HEAT_INK = '#5B8FC4';
+const HEAT_MIX = [0.28, 0.48, 0.7, 1];
+
+function heatFill(level: number): string {
+  if (level <= 0) return 'var(--surface-chip)';
+  const mix = HEAT_MIX[Math.min(level, HEAT_MIX.length) - 1] * 100;
+  return `color-mix(in srgb, ${HEAT_INK} ${mix}%, var(--surface-chip))`;
+}
 
 type RangeDays = 7 | 30;
 
@@ -164,8 +172,8 @@ function Heatmap({
         </h3>
         <div className="flex items-center gap-1.5 text-10 text-[var(--text-tertiary)]">
           <span>{t('awbUsage.heatmap.less')}</span>
-          {HEAT_LEVELS.map((c) => (
-            <span key={c} className="h-2.5 w-2.5 rounded-[2px]" style={{ background: c }} />
+          {[0, 1, 2, 3, 4].map((level) => (
+            <span key={level} className="h-2.5 w-2.5 rounded-[2px]" style={{ background: heatFill(level) }} />
           ))}
           <span>{t('awbUsage.heatmap.more')}</span>
         </div>
@@ -184,9 +192,9 @@ function Heatmap({
               const level = levelOf(cell.tokens);
               const swatch = (
                 <span
-                  className="block aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_rgba(255,255,255,0.55)]"
+                  className="block aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--text-primary)_28%,transparent)]"
                   style={{
-                    background: HEAT_LEVELS[level],
+                    background: heatFill(level),
                   }}
                 />
               );
