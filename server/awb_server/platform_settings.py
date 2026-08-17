@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import threading
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -64,12 +65,27 @@ _lock = threading.RLock()
 _store: Any = None
 _settings: Any = None
 
+# Per-key TTL cache for DB reads. model_list / agent_capabilities call
+# _read() (via model_overrides / engine_auth.get_mode) many times per RPC and
+# each miss pays a fresh MySQL connection (store._conn() is pool-less) — that
+# was a ~0.8s fixed cost on every session open. The cache is invalidated on
+# _write/_delete, so admin changes apply immediately; a 30s TTL also covers
+# out-of-band DB edits.
+_READ_CACHE_TTL_SEC = 30.0
+_read_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _cache_clear(key: str) -> None:
+    with _lock:
+        _read_cache.pop(key, None)
+
 
 def configure(*, store: Any, settings: Any | None = None) -> None:
     global _store, _settings
     with _lock:
         _store = store
         _settings = settings
+        _read_cache.clear()
 
 
 def _fingerprint(token: str) -> str:
@@ -85,23 +101,33 @@ def _unwrap(raw: Any) -> Any:
 def _read(key: str) -> Any | None:
     if _store is None:
         return None
+    now = time.monotonic()
+    with _lock:
+        hit = _read_cache.get(key)
+        if hit is not None and now - hit[0] < _READ_CACHE_TTL_SEC:
+            return hit[1]
     try:
-        return _store.get_platform_setting(key)
+        value = _store.get_platform_setting(key)
     except Exception as e:  # noqa: BLE001
         log.warning("read platform setting %s failed: %s", key, e)
         return None
+    with _lock:
+        _read_cache[key] = (now, value)
+    return value
 
 
 def _write(key: str, value: Any, *, actor: str) -> None:
     if _store is None:
         raise RuntimeError("platform_settings store not configured")
     _store.set_platform_setting(key, {"value": value}, updated_by=actor)
+    _cache_clear(key)
 
 
 def _delete(key: str) -> None:
     if _store is None:
         raise RuntimeError("platform_settings store not configured")
     _store.delete_platform_setting(key)
+    _cache_clear(key)
 
 
 def _has_db(key: str) -> bool:
