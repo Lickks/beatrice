@@ -9,6 +9,8 @@ type CatalogModel = {
   display_name?: string;
   name?: string;
   context_window?: number;
+  efforts?: string[];
+  default_effort?: string;
   override?: boolean;
 };
 type CatalogSummary = {
@@ -20,7 +22,12 @@ type CatalogSummary = {
   error?: string | null;
 };
 
-type ModelOverrideEntry = { context_window?: number; display_name?: string };
+type ModelOverrideEntry = {
+  context_window?: number;
+  display_name?: string;
+  efforts?: string[];
+  default_effort?: string;
+};
 
 type PlatformSnapshot = {
   public_base_url?: string;
@@ -90,6 +97,16 @@ const ISO_LABEL: Record<string, string> = {
   os_user_sandbox: "os_user_sandbox — 用户 + bwrap",
 };
 
+/** 推理强度档位（与 Server 端 EFFORT_LEVELS 对齐）。 */
+const EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_LABEL: Record<string, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "超高",
+  max: "最高",
+};
+
 /** 按功能域分区：连接 / 模型 / 凭证 / 账号策略 / 安全与存储 */
 const TABS = [
   { id: "overview", label: "总览" },
@@ -129,6 +146,9 @@ export default function SettingsPage() {
   const [editModelId, setEditModelId] = useState("");
   const [editCtx, setEditCtx] = useState("");
   const [editDisplay, setEditDisplay] = useState("");
+  // 推理强度自定义档位（空数组 = 不自定义，回落网关/启发式）
+  const [editEfforts, setEditEfforts] = useState<string[]>([]);
+  const [editDefaultEffort, setEditDefaultEffort] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
   // 统一确认弹窗（替换原生 confirm）：
@@ -343,16 +363,23 @@ export default function SettingsPage() {
     setEditModelId("");
     setEditCtx("");
     setEditDisplay("");
+    setEditEfforts([]);
+    setEditDefaultEffort("");
     setEditingId(null);
     setModelOpen(false);
   };
 
   const startEditModel = (m: CatalogModel) => {
     const id = m.id || "";
+    const ov = (m.id ? state?.model_overrides?.[m.id] : undefined) as
+      | ModelOverrideEntry
+      | undefined;
     setEditingId(id);
     setEditModelId(id);
     setEditCtx(m.context_window ? String(m.context_window) : "");
     setEditDisplay(m.display_name && m.display_name !== id ? m.display_name : "");
+    setEditEfforts(ov?.efforts ? [...ov.efforts] : []);
+    setEditDefaultEffort(ov?.default_effort ?? "");
     setModelOpen(true);
   };
 
@@ -369,6 +396,11 @@ export default function SettingsPage() {
       setErr("上下文窗口必须是正整数（token 数）");
       return;
     }
+    const efforts = editEfforts.length > 0 ? editEfforts : null;
+    if (editDefaultEffort && efforts && !efforts.includes(editDefaultEffort)) {
+      setErr("默认档位必须包含在已选的推理强度档位里");
+      return;
+    }
     setBusy(true);
     setErr("");
     setOk("");
@@ -377,6 +409,8 @@ export default function SettingsPage() {
         model_id: modelId,
         context_window: Number(ctx),
         display_name: editDisplay.trim() || null,
+        ...(efforts ? { efforts } : {}),
+        ...(editDefaultEffort ? { default_effort: editDefaultEffort } : {}),
       });
       applySnapshot(r);
       setOk(`已保存模型 ${modelId}（context window = ${Number(ctx).toLocaleString()}）`);
@@ -648,6 +682,7 @@ export default function SettingsPage() {
                   <th>模型 id</th>
                   <th>显示名</th>
                   <th>上下文窗口</th>
+                  <th>推理强度</th>
                   <th>来源</th>
                   <th style={{ width: 130 }}>操作</th>
                 </tr>
@@ -655,7 +690,7 @@ export default function SettingsPage() {
               <tbody>
                 {catalogModels.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="muted">
+                    <td colSpan={6} className="muted">
                       {state?.catalog ? "目录为空" : "加载中…"}
                     </td>
                   </tr>
@@ -664,6 +699,7 @@ export default function SettingsPage() {
                   const id = m.id || "";
                   const isEditing = editingId === id;
                   const overridden = m.override || Boolean(state?.model_overrides?.[id]);
+                  const efforts = m.efforts && m.efforts.length > 0 ? m.efforts : null;
                   return (
                     <tr key={id}>
                       <td style={{ fontWeight: 600 }}>{id}</td>
@@ -671,6 +707,20 @@ export default function SettingsPage() {
                       <td>
                         {m.context_window ? Number(m.context_window).toLocaleString() : "—"}
                         {overridden && <span className="badge ok" style={{ marginLeft: ".5rem" }}>已覆盖</span>}
+                      </td>
+                      <td>
+                        {efforts ? (
+                          <>
+                            {efforts.map((e) => EFFORT_LABEL[e] ?? e).join(" / ")}
+                            {m.default_effort && (
+                              <span className="muted" style={{ marginLeft: ".4rem" }}>
+                                默认 {EFFORT_LABEL[m.default_effort] ?? m.default_effort}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
                       </td>
                       <td className="muted">
                         {overridden
@@ -943,6 +993,52 @@ export default function SettingsPage() {
                 placeholder="DeepSeek V4 Flash"
                 style={{ width: "14rem" }}
               />
+            </label>
+          </div>
+          <div className="row" style={{ marginTop: ".6rem" }}>
+            <label style={{ flex: 1, minWidth: 280 }}>
+              推理强度档位（可选）
+              <span className="muted" style={{ display: "block", fontSize: "12px" }}>
+                不勾选 = 不自定义，沿用网关上报 / 模型启发式默认
+              </span>
+              <div className="row" style={{ gap: ".4rem", flexWrap: "wrap", marginTop: ".3rem" }}>
+                {EFFORT_OPTIONS.map((e) => {
+                  const on = editEfforts.includes(e);
+                  return (
+                    <label
+                      key={e}
+                      className="checkbox-inline"
+                      style={{ whiteSpace: "nowrap" }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() =>
+                          setEditEfforts(
+                            on ? editEfforts.filter((x) => x !== e) : [...editEfforts, e],
+                          )
+                        }
+                      />
+                      {EFFORT_LABEL[e]}
+                    </label>
+                  );
+                })}
+              </div>
+            </label>
+            <label>
+              默认档位（可选）
+              <select
+                value={editDefaultEffort}
+                onChange={(e) => setEditDefaultEffort(e.target.value)}
+                style={{ width: "9rem" }}
+              >
+                <option value="">自动（默认高）</option>
+                {EFFORT_OPTIONS.map((e) => (
+                  <option key={e} value={e} disabled={editEfforts.length > 0 && !editEfforts.includes(e)}>
+                    {EFFORT_LABEL[e]}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
         </form>

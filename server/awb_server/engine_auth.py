@@ -647,17 +647,21 @@ def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
             ctx = int(explicit) if explicit is not None else None
         except (TypeError, ValueError):
             ctx = None
+        from .models import _effective_default_effort, _effective_efforts
+
+        efforts = _effective_efforts(mid, raw)
         out.append(
             {
                 "id": mid,
                 "name": name,
                 "display_name": name,
                 "context_window": _claude_context_window(mid, ctx),
+                "efforts": efforts,
+                "default_effort": _effective_default_effort(mid, efforts),
                 "mode": "chat",
             }
         )
     return out
-
 
 def _fetch_official_models(oauth: dict[str, Any], *, timeout_sec: float = 8.0) -> tuple[list[dict[str, Any]], str | None]:
     token = str(oauth.get("accessToken") or "").strip()
@@ -758,6 +762,14 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dic
         )
     else:
         models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
+    # Per-model effort metadata (official /v1/models capabilities → heuristic → default).
+    from .models import _effective_default_effort, _effective_efforts
+
+    for m in models:
+        if m.get("efforts") is None:
+            m["efforts"] = _effective_efforts(str(m["id"] or ""), m)
+        if m.get("default_effort") is None:
+            m["default_effort"] = _effective_default_effort(str(m["id"] or ""), list(m["efforts"]))
     return models, default_id
 
 

@@ -58,6 +58,38 @@ describe('awbRemoteCatalog', () => {
     expect(cat.capabilities.availableModels[0]?.displayName).toBe('M1');
   });
 
+  it('per-model efforts pass through to provider + capabilities', () => {
+    const cat = parseAwbRemoteCatalog({
+      availableModels: [
+        {
+          id: 'opus',
+          displayName: 'Opus',
+          contextWindow: 200000,
+          efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+          defaultEffort: 'high',
+        },
+        { id: 'flash', displayName: 'Flash', contextWindow: 64000 },
+      ],
+      hasFastMode: false,
+      effortLevels: [
+        { id: 'low', displayName: 'Low' },
+        { id: 'max', displayName: 'Max' },
+      ],
+      permissionModes: [],
+      defaultModel: 'opus',
+      source: 'gateway',
+    });
+    const providerModel = cat.providers[0]?.models['claude-code']?.find((m) => m.id === 'opus');
+    expect(providerModel?.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(providerModel?.defaultEffort).toBe('high');
+    const capsModel = cat.capabilities.availableModels.find((m) => m.id === 'opus');
+    expect(capsModel?.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    // 无档位的模型 → 回落三段 + 默认 high
+    const flash = cat.capabilities.availableModels.find((m) => m.id === 'flash');
+    expect(flash?.efforts).toEqual(['low', 'medium', 'high']);
+    expect(flash?.defaultEffort).toBe('high');
+  });
+
   it('fallback catalog is non-empty', () => {
     const cat = fallbackAwbRemoteCatalog('x-model');
     expect(cat.providers[0]?.models['claude-code']?.[0]?.id).toBe('x-model');

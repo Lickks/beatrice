@@ -46,6 +46,11 @@ export interface AwbModelWire {
   context_window?: number;
   contextWindow?: number;
   mode?: string;
+  /** per-model 推理强度档位（Server 端 override > 网关 capabilities > 启发式）。 */
+  efforts?: string[];
+  /** per-model 默认档位（缺省由客户端按 efforts 兜底）。 */
+  default_effort?: string;
+  defaultEffort?: string | null;
 }
 
 export interface AwbModelListResult {
@@ -118,12 +123,16 @@ function wireModelsToDescriptors(models: AwbModelWire[]): AwbModelDescriptor[] {
     const id = String(m.id || '').trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
+    const efforts = Array.isArray(m.efforts) && m.efforts.length > 0 ? [...m.efforts] : DEFAULT_EFFORTS.map((e) => e.id);
+    const defaultEffort =
+      (m.default_effort || m.defaultEffort || '').trim() ||
+      (efforts.includes('high') ? 'high' : efforts[efforts.length - 1] ?? null);
     out.push({
       id,
       displayName: modelDisplayName(m),
       contextWindow: modelContextWindow(m),
-      efforts: ['low', 'medium', 'high'],
-      defaultEffort: 'medium',
+      efforts,
+      defaultEffort: efforts.includes(defaultEffort) ? defaultEffort : (efforts[0] ?? null),
       mode: String(m.mode || 'chat'),
       group: id.toLowerCase().includes('deepseek') ? 'china' : 'ungrouped',
       supportsFastMode: false,
@@ -141,7 +150,7 @@ export function buildAwbProviderView(
     name: d.displayName,
     contextWindow: d.contextWindow,
     efforts: d.efforts as Array<'low' | 'medium' | 'high'>,
-    defaultEffort: 'medium' as const,
+    defaultEffort: d.defaultEffort as 'low' | 'medium' | 'high' | null,
     mode: d.mode,
     group: d.group,
     supportsFastMode: false,
@@ -183,7 +192,8 @@ export function buildAwbCapabilitiesFromModels(
     planMode: { supported: false, reason: 'not-implemented' },
     fork: { supported: false, reason: 'not-implemented' },
     rewind: { supported: false, reason: 'not-implemented' },
-    // Server session_compact + durable desktop→AWB→Claude resume chain.
+    // Fallback catalog only (Server caps missing). Ring compact is claude-input,
+    // not session_compact. This flag advertises capability, not the channel.
     manualCompact: { supported: true },
   };
 }
@@ -209,7 +219,12 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
       displayName: m.displayName,
       contextWindow: m.contextWindow,
       mode: m.mode,
+      efforts: m.efforts,
+      defaultEffort: m.defaultEffort,
     }));
+    // 归一化后的 descriptors：无 efforts 的模型兜底三段档位，保证 capabilities 与
+    // provider 模型列表逐字节一致（都经 wireModelsToDescriptors）。
+    const normalizedModels = wireModelsToDescriptors(models);
     const defaultModel =
       (typeof caps.defaultModel === 'string' && caps.defaultModel) ||
       caps.availableModels[0]?.id ||
@@ -217,7 +232,7 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
     return {
       providers: [buildAwbProviderView(models)],
       capabilities: {
-        availableModels: caps.availableModels,
+        availableModels: normalizedModels,
         hasFastMode: !!caps.hasFastMode,
         effortLevels: caps.effortLevels?.length ? caps.effortLevels : DEFAULT_EFFORTS,
         permissionModes: caps.permissionModes?.length

@@ -38,6 +38,10 @@ PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
 ISOLATION_MODES = ("off", "os_user", "os_user_sandbox")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 
+# Claude 系合法推理强度档（与桌面端 maker-core 的 CLAUDE_EFFORTS 对齐）。
+# 只声明合法 id 集合；per-model 实际档位由网关 capabilities / 启发式 / 管理员 override 决定。
+EFFORT_LEVEL_IDS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+
 # 管理端可配置的模型上下文窗口范围（>= 1000，上限 10M）。
 MODEL_CONTEXT_MIN = 1_000
 MODEL_CONTEXT_MAX = 10_000_000
@@ -418,9 +422,37 @@ def model_overrides() -> dict[str, dict[str, Any]]:
         dn = val.get("display_name")
         if isinstance(dn, str) and dn.strip():
             entry["display_name"] = dn.strip()
+        efforts = _normalize_efforts_field(val.get("efforts"))
+        if efforts is not None:
+            entry["efforts"] = efforts
+        de = val.get("default_effort")
+        if isinstance(de, str) and de.strip() in EFFORT_LEVEL_IDS:
+            entry["default_effort"] = de.strip()
         if entry:
             out[mid] = entry
     return out
+
+
+def _normalize_efforts_field(raw: Any) -> list[str] | None:
+    """Validate a raw ``efforts`` value into a de-duplicated legal id list.
+
+    Accepts either a list of ids or a list of {id, display_name} descriptors.
+    Returns None when the value is absent or unusable (so callers can fall
+    through to gateway / heuristic defaults).
+    """
+    if not isinstance(raw, (list, tuple)):
+        return None
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str):
+            eid = item.strip()
+        elif isinstance(item, dict):
+            eid = str(item.get("id") or item.get("name") or "").strip()
+        else:
+            continue
+        if eid in EFFORT_LEVEL_IDS and eid not in out:
+            out.append(eid)
+    return out or None
 
 
 def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, Any]:
@@ -447,6 +479,19 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
             raise ValueError(f"model_override {model_id!r} display_name too long")
         if dn:
             entry["display_name"] = dn
+    efforts = _normalize_efforts_field(val.get("efforts"))
+    if efforts is not None:
+        entry["efforts"] = efforts
+    de = val.get("default_effort")
+    if de is not None:
+        de = str(de).strip()
+        if de not in EFFORT_LEVEL_IDS:
+            raise ValueError(f"model_override {model_id!r} default_effort must be one of {', '.join(EFFORT_LEVEL_IDS)}")
+        if efforts is not None and de not in efforts:
+            raise ValueError(
+                f"model_override {model_id!r} default_effort {de!r} not in efforts {efforts}"
+            )
+        entry["default_effort"] = de
     return entry
 
 
@@ -462,6 +507,8 @@ def set_model_override(
     *,
     context_window: int | None = None,
     display_name: str | None = None,
+    efforts: list[str] | None = None,
+    default_effort: str | None = None,
     actor: str = "admin",
 ) -> None:
     """Upsert one model override. context_window may be None to keep existing."""
@@ -475,6 +522,15 @@ def set_model_override(
         display_name = str(display_name).strip()
         if len(display_name) > 128:
             raise ValueError("model_override.display_name too long")
+    if efforts is not None:
+        efforts = _normalize_efforts_field(efforts) or []
+    if default_effort is not None:
+        default_effort = str(default_effort).strip()
+        # 空串 = 清除自定义默认档位；非空才校验合法性。
+        if default_effort and default_effort not in EFFORT_LEVEL_IDS:
+            raise ValueError(
+                f"model_override.default_effort must be one of {', '.join(EFFORT_LEVEL_IDS)}"
+            )
     overrides = model_overrides()
     entry = dict(overrides.get(mid) or {})
     if context_window is not None:
@@ -484,6 +540,21 @@ def set_model_override(
             entry["display_name"] = display_name
         else:
             entry.pop("display_name", None)
+    if efforts is not None:
+        if efforts:
+            entry["efforts"] = efforts
+        else:
+            entry.pop("efforts", None)
+            entry.pop("default_effort", None)
+    if default_effort is not None:
+        if default_effort and efforts is not None and default_effort not in efforts:
+            raise ValueError(
+                f"model_override.default_effort {default_effort!r} not in efforts {efforts}"
+            )
+        if default_effort:
+            entry["default_effort"] = default_effort
+        else:
+            entry.pop("default_effort", None)
     if not entry:
         overrides.pop(mid, None)
     else:

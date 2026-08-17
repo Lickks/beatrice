@@ -137,3 +137,123 @@ def test_apply_patch_model_overrides() -> None:
 
     platset.apply_patch({"model_overrides": {}}, actor="test")
     assert platset.model_overrides() == {}
+
+
+def test_model_override_efforts_roundtrip() -> None:
+    platset.set_model_override(
+        "deepseek-v4-flash",
+        context_window=1_000_000,
+        efforts=["low", "medium", "high"],
+        default_effort="high",
+        actor="test",
+    )
+    ov = platset.model_overrides()
+    assert ov["deepseek-v4-flash"]["efforts"] == ["low", "medium", "high"]
+    assert ov["deepseek-v4-flash"]["default_effort"] == "high"
+
+    # 改档位时旧 default 若不在新档位里必须报错（set_model_override 校验）。
+    with pytest.raises(ValueError):
+        platset.set_model_override(
+            "deepseek-v4-flash",
+            efforts=["low", "medium"],
+            default_effort="high",
+            actor="test",
+        )
+
+    # 清档位同时清掉 default_effort。
+    platset.set_model_override("deepseek-v4-flash", efforts=[], actor="test")
+    ov = platset.model_overrides()
+    assert "efforts" not in ov["deepseek-v4-flash"]
+    assert "default_effort" not in ov["deepseek-v4-flash"]
+
+    # 仅清 default_effort（空串），保留 efforts。
+    platset.set_model_override(
+        "deepseek-v4-flash", efforts=["low", "high"], default_effort="high", actor="test"
+    )
+    platset.set_model_override("deepseek-v4-flash", default_effort="", actor="test")
+    ov = platset.model_overrides()
+    assert ov["deepseek-v4-flash"]["efforts"] == ["low", "high"]
+    assert "default_effort" not in ov["deepseek-v4-flash"]
+
+
+def test_effort_heuristics_and_gateway_capabilities(monkeypatch) -> None:
+    # 轻量模型 → 三段；旗舰 → 五段
+    assert modelsmod._heuristic_efforts("deepseek-v4-flash") == ["low", "medium", "high"]
+    assert modelsmod._heuristic_efforts("claude-opus-4-6") == [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    ]
+    # 网关 capabilities.efforts 被解析
+    assert modelsmod._efforts_from_gateway_entry(
+        {"id": "m1", "capabilities": {"efforts": ["low", "high"]}}
+    ) == ["low", "high"]
+    assert modelsmod._efforts_from_gateway_entry(
+        {"id": "m1", "capabilities": {"effort_levels": ["high", "max"]}}
+    ) == ["high", "max"]
+    # 非法值过滤 + 去重
+    assert modelsmod._valid_efforts(["low", "bogus", "low", "max"]) == ["low", "max"]
+
+    # _normalize_model_entry：capabilities.efforts 落进条目
+    entry = modelsmod._normalize_model_entry(
+        {"id": "gw-opus", "name": "GW Opus", "capabilities": {"efforts": ["low", "high", "max"]}}
+    )
+    assert entry["efforts"] == ["low", "high", "max"]
+    assert entry["default_effort"] == "high"
+    # 无能力 → 启发式
+    entry = modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"})
+    assert entry["efforts"] == ["low", "medium", "high"]
+
+    # 覆盖优先级：override > 网关 > 启发式（mock 返回归一化后的真实形状）
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0: (
+            [
+                modelsmod._normalize_model_entry(
+                    {"id": "gw-flash", "name": "GW Flash", "capabilities": {"efforts": ["low", "medium"]}}
+                ),
+                modelsmod._normalize_model_entry({"id": "gw-opus", "name": "GW Opus"}),
+            ],
+            None,
+        ),
+    )
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    assert ids["gw-flash"]["efforts"] == ["low", "medium"]
+    assert ids["gw-opus"]["efforts"] == ["low", "medium", "high", "xhigh", "max"]
+
+    platset.set_model_override("gw-flash", efforts=["low"], default_effort="low", actor="test")
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    assert ids["gw-flash"]["efforts"] == ["low"]
+    assert ids["gw-flash"]["default_effort"] == "low"
+
+
+def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0: (
+            [
+                modelsmod._normalize_model_entry(
+                    {"id": "gw-opus", "name": "GW Opus", "capabilities": {"efforts": ["low", "high", "max"]}}
+                ),
+                modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"}),
+            ],
+            None,
+        ),
+    )
+    caps = modelsmod.agent_capabilities()
+    by_id = {m["id"]: m for m in caps["availableModels"]}
+    assert by_id["gw-opus"]["efforts"] == ["low", "high", "max"]
+    assert by_id["gw-opus"]["defaultEffort"] == "high"
+    # flash 无能力 → 启发式三段
+    assert by_id["gw-flash"]["efforts"] == ["low", "medium", "high"]
+    assert by_id["gw-flash"]["defaultEffort"] == "high"
+    # 全局 effortLevels 只列实际出现的档位（含 max，无 xhigh）
+    level_ids = {e["id"] for e in caps["effortLevels"]}
+    assert "max" in level_ids
+    assert "xhigh" not in level_ids
