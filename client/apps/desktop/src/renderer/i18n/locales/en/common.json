@@ -6901,6 +6901,21 @@
       "contextRing": {
         "compactHint": "Click to compact context",
         "codexAutoHint": "Codex compacts automatically on the server side; manual compaction is not supported",
+        "summary": "Context {{used}} / {{total}} ({{pct}}%)",
+        "noData": "No context data yet",
+        "capacity": "Context capacity",
+        "loading": "Loading context details…",
+        "detailsUnavailable": "Category details unavailable",
+        "averageCacheHitRate": "Average cache hit rate",
+        "notAvailable": "N/A",
+        "categories": {
+          "messages": "Messages",
+          "other": "Other",
+          "systemTools": "System tools",
+          "systemPrompt": "System prompt",
+          "skills": "Skills",
+          "mcpTools": "MCP tools"
+        },
         "confirmTitle": "Compact context?",
         "confirmDescription": "Current usage: {{used}} / {{total}} ({{pct}}%). This silently compacts context — the agent summarizes chat history to free up context space.",
         "confirmAction": "Compact",

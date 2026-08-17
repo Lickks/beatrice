@@ -5690,7 +5690,11 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (!getContextUsage) {
           throw new Error('Claude Code SDK does not support getContextUsage');
         }
-        return await getContextUsage.call(q) as import('../../types/context-usage.js').ContextUsageData;
+        const usage = await getContextUsage.call(q) as import('../../types/context-usage.js').ContextUsageData;
+        return {
+          ...usage,
+          cacheStats: usageTracker.getCacheStats(),
+        };
       },
 
       setInteractionResolver(resolver: InteractionResolver) {

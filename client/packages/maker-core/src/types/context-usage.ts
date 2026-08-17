@@ -94,4 +94,16 @@ export interface ContextUsageData {
     cache_creation_input_tokens: number;
     cache_read_input_tokens: number;
   } | null;
+  cacheStats?: {
+    turn: ContextCacheStatsBucket;
+    session: ContextCacheStatsBucket;
+  };
+}
+
+export interface ContextCacheStatsBucket {
+  read: number;
+  create: number;
+  uncachedInput: number;
+  apiCalls: number;
+  hitRate: number | null;
 }

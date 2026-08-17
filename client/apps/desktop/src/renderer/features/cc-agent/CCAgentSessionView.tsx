@@ -96,6 +96,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useSilentEncryptedRetry } from '@/hooks/useSilentEncryptedRetry';
 import { TodaySpendChip } from '@/components/status/TodaySpendChip';
+import { ContextCapacityHover } from '@/components/status/ContextCapacityHover';
 import { RightSidebarToggle } from '@/components/layout/RightSidebarToggle';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { ChatDisplaySnapshotProvider } from '@/components/chat/ChatDisplaySnapshotContext';
@@ -4435,6 +4436,27 @@ export function CCAgentSessionView({
                     awbModels={
                       isAwbSession ? awbCatalog.capabilities?.availableModels : null
                     }
+                    loadUsage={
+                      sessionId && session?.workingDir && session.agentKind !== 'codex'
+                        ? () => makerApiFor(sessionId).getContextUsage(sessionId, {
+                            agentKind: session.agentKind === 'pi' ? 'pi' : 'claude-code',
+                            workingDir: session.workingDir!,
+                            model: session.model ?? undefined,
+                            orcaRole: session.orcaRole ?? null,
+                            effort: session.effort,
+                            fastMode,
+                            permissionMode: session.permissionMode,
+                            userPrompt: getUserPrompt(),
+                            ...(remoteDeviceId ? {} : { makerMemoryEnabled: getMakerMemoryEnabled() }),
+                            extraDirs: session.extraDirs ?? [],
+                            displayReasoning: 'summarized',
+                            ...(session.remoteHostId ? { remoteHostId: session.remoteHostId } : {}),
+                            ...(session.sdkSessionId && !isAwbRemoteHostId(session.remoteHostId)
+                              ? { resumeSessionId: session.sdkSessionId }
+                              : {}),
+                          })
+                        : undefined
+                    }
                     onCompact={
                       // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
                       // 其余声明 manualCompact.supported(当前仅 pi)走 compact-session 通道;
@@ -4948,6 +4970,7 @@ function ContextCapacityRing({
   sdkContextWindow,
   deviceId,
   awbModels,
+  loadUsage,
   onCompact,
 }: {
   contextTokens: number;
@@ -4959,106 +4982,23 @@ function ContextCapacityRing({
   deviceId?: string;
   /** AWB Server catalog models (1M windows for bare gateway ids). */
   awbModels?: ReadonlyArray<{ id: string; contextWindow: number }> | null;
+  /** 悬停时按需读取结构化上下文数据；不支持的 agent 留空并降级显示总量。 */
+  loadUsage?: () => ReturnType<ReturnType<typeof makerApiFor>['getContextUsage']>;
   /** 提供时圆环可点击 — 点击后(经用户确认)向 agent 发送 /compact 压缩上下文。 */
   onCompact?: () => void;
 }) {
-  const { t } = useTranslation();
   const contextWindow = resolveDisplayContextWindow({
     sdkContextWindow,
     modelContextWindow: getModelContextWindow(model, vendorKey, deviceId, awbModels),
   });
-  const pct =
-    contextWindow > 0
-      ? Math.min(Math.max(Math.round((contextTokens / contextWindow) * 100), 0), 100)
-      : 0;
-
-  // Ring geometry: outer diameter 20px, strokeWidth 2.5
-  const size = 20;
-  const strokeWidth = 2.5;
-  const radius = (size - strokeWidth) / 2; // 8.75
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (circumference * pct) / 100;
-
-  // Color thresholds per spec
-  const fillColor = pct > 90 ? '#EF4444' : pct > 70 ? '#F59E0B' : 'var(--msg-tool-card-chevron)';
-
-  const usedTokens = Math.min(contextTokens, contextWindow || Infinity);
-  const tooltipText =
-    contextWindow > 0
-      ? `Context — ${formatTokenCount(usedTokens)} / ${formatTokenCount(contextWindow)} (${pct}%)`
-      : 'No context data yet';
-
-  const ringContent = (
-    <>
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        className="shrink-0"
-        aria-hidden="true"
-        focusable="false"
-      >
-        {/* Track (background circle) */}
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="var(--msg-tool-card-border)"
-          strokeWidth={strokeWidth}
-        />
-        {/* Fill arc — starts at 12 o'clock, sweeps clockwise */}
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={fillColor}
-          strokeWidth={strokeWidth}
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          strokeLinecap="round"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      </svg>
-      <span className="text-12 font-medium leading-none" style={{ color: fillColor }}>
-        {pct}%
-      </span>
-    </>
-  );
 
   return (
-    <Tip
-      text={
-        onCompact ? (
-          <>
-            <div>{tooltipText}</div>
-            <div>{t('ccAgent.layout.contextRing.compactHint')}</div>
-          </>
-        ) : vendorKey === 'codex' ? (
-          // codex 协议没有手动 compact 入口(server 侧自动压缩),圆环不可点击;
-          // tooltip 里说明原因,避免用户疑惑为什么 Claude 能点 codex 不能。
-          <>
-            <div>{tooltipText}</div>
-            <div>{t('ccAgent.layout.contextRing.codexAutoHint')}</div>
-          </>
-        ) : (
-          tooltipText
-        )
-      }
-    >
-      {onCompact ? (
-        <button
-          type="button"
-          onClick={onCompact}
-          aria-label={t('ccAgent.layout.contextRing.compactHint')}
-          className="flex shrink-0 cursor-pointer items-center gap-1 transition-opacity hover:opacity-75 active:opacity-60"
-        >
-          {ringContent}
-        </button>
-      ) : (
-        <div className="flex shrink-0 items-center gap-1">{ringContent}</div>
-      )}
-    </Tip>
+    <ContextCapacityHover
+      contextTokens={contextTokens}
+      contextWindow={contextWindow}
+      vendorKey={vendorKey}
+      loadUsage={loadUsage}
+      onCompact={onCompact}
+    />
   );
 }
