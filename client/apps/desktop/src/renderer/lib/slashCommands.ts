@@ -260,11 +260,63 @@ export function hasUnavailableProjectSkillPreview(commands: UnifiedCommand[]): b
     || (shadowedUnavailableSkillsByCommands.get(commands)?.size ?? 0) > 0;
 }
 
+/** Palette section for `/` list — keeps kind/scope visible to the user. */
+export type SlashCommandGroupId = 'skills' | 'plugins' | 'app' | 'agent';
+
+export const SLASH_COMMAND_GROUP_ORDER: readonly SlashCommandGroupId[] = [
+  'skills',
+  'plugins',
+  'app',
+  'agent',
+];
+
+export interface SlashCommandGroup {
+  id: SlashCommandGroupId;
+  /** Absolute indices into the filtered command list (for keyboard focus). */
+  items: Array<{ command: UnifiedCommand; index: number }>;
+}
+
+export function slashCommandGroupId(command: UnifiedCommand): SlashCommandGroupId {
+  if (command.kind === 'desktop') return 'app';
+  if (command.kind === 'agent-builtin') return 'agent';
+  if (command.kind === 'agent-skill' && command.source === 'plugin') return 'plugins';
+  return 'skills';
+}
+
+function slashCommandGroupRank(command: UnifiedCommand): number {
+  const rank = SLASH_COMMAND_GROUP_ORDER.indexOf(slashCommandGroupId(command));
+  return rank >= 0 ? rank : SLASH_COMMAND_GROUP_ORDER.length;
+}
+
+/**
+ * 键盘焦点按下标走，面板却按 skills → plugins → app → agent 重排。
+ * `/plan` 插在数组第 0 项、画面落在「应用」组时，一下键就会跳到最上面的技能。
+ * 过滤结果先排成画面顺序，两组下标才一致。
+ */
+export function orderSlashCommandsForPalette(
+  commands: readonly UnifiedCommand[],
+): UnifiedCommand[] {
+  if (commands.length <= 1) return commands as UnifiedCommand[];
+  let alreadyOrdered = true;
+  for (let i = 1; i < commands.length; i++) {
+    if (slashCommandGroupRank(commands[i]) < slashCommandGroupRank(commands[i - 1])) {
+      alreadyOrdered = false;
+      break;
+    }
+  }
+  if (alreadyOrdered) return commands as UnifiedCommand[];
+  return commands
+    .map((command, index) => ({ command, index }))
+    .sort((a, b) => slashCommandGroupRank(a.command) - slashCommandGroupRank(b.command) || a.index - b.index)
+    .map((entry) => entry.command);
+}
+
 /**
  * 包含过滤(case-insensitive); 精确匹配优先,其次是前缀匹配,最后是普通包含匹配。
  *
  * `/`、`$` 两类命令都复用这套筛选，输入命令中间的关键词也能命中，
  * 与 `@` 资源面板的搜索体验保持一致。
+ * 截断后按面板分组排序，保证键盘上下键与画面同一套顺序。
  */
 export function filterSlashCommands(
   commands: UnifiedCommand[],
@@ -283,23 +335,8 @@ export function filterSlashCommands(
         .sort((a, b) => a.rank - b.rank || a.index - b.index)
         .map((entry) => entry.command)
     : commands;
-  return filtered.length > limit ? filtered.slice(0, limit) : filtered;
-}
-
-/** Palette section for `/` list — keeps kind/scope visible to the user. */
-export type SlashCommandGroupId = 'skills' | 'plugins' | 'app' | 'agent';
-
-export interface SlashCommandGroup {
-  id: SlashCommandGroupId;
-  /** Absolute indices into the filtered command list (for keyboard focus). */
-  items: Array<{ command: UnifiedCommand; index: number }>;
-}
-
-export function slashCommandGroupId(command: UnifiedCommand): SlashCommandGroupId {
-  if (command.kind === 'desktop') return 'app';
-  if (command.kind === 'agent-builtin') return 'agent';
-  if (command.kind === 'agent-skill' && command.source === 'plugin') return 'plugins';
-  return 'skills';
+  const limited = filtered.length > limit ? filtered.slice(0, limit) : filtered;
+  return orderSlashCommandsForPalette(limited);
 }
 
 /**
@@ -317,8 +354,7 @@ export function groupSlashCommands(commands: readonly UnifiedCommand[]): SlashCo
   commands.forEach((command, index) => {
     buckets[slashCommandGroupId(command)].push({ command, index });
   });
-  const order: SlashCommandGroupId[] = ['skills', 'plugins', 'app', 'agent'];
-  return order
+  return SLASH_COMMAND_GROUP_ORDER
     .map((id) => ({ id, items: buckets[id] }))
     .filter((group) => group.items.length > 0);
 }

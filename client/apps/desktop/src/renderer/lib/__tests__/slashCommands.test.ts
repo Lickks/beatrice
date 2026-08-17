@@ -94,6 +94,18 @@ describe('groupSlashCommands', () => {
     expect(groups[1].items[0].index).toBe(4);
     expect(groups[2].items[0].index).toBe(1);
     expect(groups[3].items[0].index).toBe(2);
+
+    const visual = filterSlashCommands(commands, '');
+    const visualGroups = groupSlashCommands(visual);
+    expect(visual.map((command) => command.name)).toEqual([
+      'grill-me',
+      'ws-only',
+      'plugin-cmd',
+      'clear',
+      'compact',
+    ]);
+    expect(visualGroups[0].items.map((i) => i.index)).toEqual([0, 1]);
+    expect(visualGroups[2].items[0].index).toBe(3);
   });
 
   it('labels personal vs project skill scope for palette meta', () => {
@@ -177,6 +189,43 @@ describe('filterSlashCommands', () => {
       'my-drive-tool',
       'archive-drive',
       'lark-drive',
+    ]);
+  });
+
+  it('reorders empty-query results to the on-screen group order so /plan is reachable', () => {
+    const commands = [
+      { kind: 'desktop' as const, name: 'plan', description: 'Plan mode' },
+      { kind: 'agent-skill' as const, name: 'grill-me', source: 'skill' as const, scope: 'global' as const },
+      { kind: 'agent-skill' as const, name: 'plugin-cmd', source: 'plugin' as const, scope: 'global' as const },
+      { kind: 'desktop' as const, name: 'help', description: 'Help' },
+      { kind: 'agent-builtin' as const, name: 'context', description: 'Context' },
+    ];
+
+    const filtered = filterSlashCommands(commands, '');
+    expect(filtered.map((command) => command.name)).toEqual([
+      'grill-me',
+      'plugin-cmd',
+      'plan',
+      'help',
+      'context',
+    ]);
+    expect(firstAvailableSlashCommandIndex(filtered)).toBe(0);
+    expect(nextAvailableSlashCommandIndex(filtered, 0, 1)).toBe(1);
+    expect(nextAvailableSlashCommandIndex(filtered, 2, 1)).toBe(3);
+    expect(nextAvailableSlashCommandIndex(filtered, 2, -1)).toBe(1);
+  });
+
+  it('keeps group order after a query so ranked hits stay aligned with the palette', () => {
+    const commands = [
+      { kind: 'desktop' as const, name: 'plan', description: 'Plan mode' },
+      { kind: 'agent-skill' as const, name: 'pretty', source: 'skill' as const, scope: 'global' as const },
+      { kind: 'desktop' as const, name: 'clear', description: 'Clear' },
+      { kind: 'agent-builtin' as const, name: 'context', description: 'Context' },
+    ];
+
+    expect(filterSlashCommands(commands, 'p').map((command) => command.name)).toEqual([
+      'pretty',
+      'plan',
     ]);
   });
 
