@@ -313,6 +313,7 @@ import {
   resolveNearBottomOnScroll,
   resolveLastUserMessageObservation,
   resolveRenderPinDecision,
+  resolveSendWindowHandoff,
   selectTailUserMessageId,
   readFollowLatestRequestKey,
   shouldBumpSendFollowCancelOnScroll,
@@ -324,7 +325,6 @@ import {
   shouldUnpinOnScrollbarDrag,
   shouldUnpinOnUpIntent,
   shouldUnpinOnWheel,
-  resolveSendWindowHandoff,
 } from './autoFollowIntent';
 import { countUnreadAdded } from './unreadCount';
 import { NAVIGATION_KEYS, useNavigationKeyListener } from './useNavigationKeyListener';
@@ -4736,6 +4736,10 @@ export function MessageStream({
       sentFromThisRenderer,
       nearBottom: isNearBottomRef.current,
     });
+    // 本端发送必须离开锚定历史窗，回到默认尾窗。只清「未覆盖末尾」的锚会漏掉
+    // 「发送时窗口仍盖住末尾、随后 assistant/工具卡把尾部顶出窗口」——视口已经
+    // 钉到最新，下一轮新消息却不再跟随。
+    // 本仓发送跟随走独立的 follow-latest-request 路径，这里刻意恒为 false。
     const windowHandoff = resolveSendWindowHandoff({
       isNewUserSend: false,
       sentFromThisRenderer,
@@ -5117,7 +5121,8 @@ export function MessageStream({
   // 与 pinToBottom 高频竞态(小幅上滚永远越不过距离阈值就被钉回,且
   // programmaticScrollRef 窗口会吞掉部分用户 scroll 事件),距离判定对
   // 「上滚一行就停」不可靠。本 handler 只负责:
-  //   - 离底 >= threshold → 解除(滚动条拖拽等无 wheel 事件路径的兜底);
+  //   - 离底 >= threshold 且明确上滚 → 解除(滚动条拖拽等无 wheel 路径的兜底);
+  //     已在跟时内容在下方长高不得解除,否则发送后第一块新内容会把跟随掐死;
   //   - 已解除 + 明确向下滚回阈值带内 → 恢复跟随。
   // 迁移规则收敛在 resolveNearBottomOnScroll(纯函数,见 autoFollowIntent.ts)。
   // `isNearBottomRef`(auto-follow gate)与 `isNearBottom` state(指示器显隐)
