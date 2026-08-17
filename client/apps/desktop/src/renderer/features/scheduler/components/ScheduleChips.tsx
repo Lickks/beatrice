@@ -29,7 +29,7 @@ import {
   getProjectPickerDisplayName,
   getProjectPickerEmptyLabelKey,
 } from '@/hooks/useProjectPickerOptions';
-import { resolveProductDialogueWorkingDir } from '../../../../shared/awbProductMode';
+import { awbHiddenVendors, resolveProductDialogueWorkingDir } from '../../../../shared/awbProductMode';
 import {
   configToCron,
   cronExprToIntervalMs,
@@ -177,6 +177,7 @@ export function AgentTabs({ value, onChange, disabled }: { value: AgentKind; onC
   return (
     <AgentSelect
       value={agentKindToVendor(value)}
+      hiddenVendors={awbHiddenVendors()}
       disabled={disabled}
       side="top"
       // ScheduleFormDialog 是 Radix modal。MorphPopover 的 custom portal 不在

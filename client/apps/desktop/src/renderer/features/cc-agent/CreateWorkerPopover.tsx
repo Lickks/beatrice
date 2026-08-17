@@ -46,6 +46,7 @@ import {
   type OrcaWorkerPermissionMode,
 } from '../../../shared/orca-worker-permission-mode';
 import { selectWorkerModels } from './workerModelAvailability';
+import { awbHiddenVendors, isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const PREDEFINED_ROLES = ['developer', 'designer', 'reviewer', 'tester', 'merger'] as const;
 const AUTO_ONLY_WORKER_PERMISSION_MODES = ['auto'] as const;
@@ -99,10 +100,11 @@ export function CreateWorkerPopover({
   const navigate = useNavigate();
   const [role, setRole] = useState('developer');
   const [customRole, setCustomRole] = useState('');
-  const [agent, setAgent] = useState<'claude-code' | 'codex' | 'pi'>('codex');
-  const [model, setModel] = useState(DEFAULT_WORKER_CREATION_PREFS.codex.model);
-  const [effort, setEffort] = useState<Effort>(DEFAULT_WORKER_CREATION_PREFS.codex.effort);
-  const [fast, setFast] = useState(DEFAULT_WORKER_CREATION_PREFS.codex.fast);
+  const defaultWorkerAgent = isAwbProductModeEnabled() ? 'claude-code' : 'codex';
+  const [agent, setAgent] = useState<'claude-code' | 'codex' | 'pi'>(defaultWorkerAgent);
+  const [model, setModel] = useState(DEFAULT_WORKER_CREATION_PREFS[defaultWorkerAgent].model);
+  const [effort, setEffort] = useState<Effort>(DEFAULT_WORKER_CREATION_PREFS[defaultWorkerAgent].effort);
+  const [fast, setFast] = useState(DEFAULT_WORKER_CREATION_PREFS[defaultWorkerAgent].fast);
   // 显式选定的模型来源(标准面板供应商分段);null = 未显式。device-link 远程创建
   // 面板退化为被控端纯列表(无来源维度),恒为 null。
   const [providerSource, setProviderSource] = useState<string | null>(null);
@@ -274,9 +276,14 @@ export function CreateWorkerPopover({
       return;
     }
     const stored = readWorkerCreationPrefs();
-    const agentPrefs = stored[stored.lastAgent];
+    const hidden = new Set(awbHiddenVendors());
+    const restoredAgent =
+      hidden.has(stored.lastAgent === 'claude-code' ? 'cc' : stored.lastAgent)
+        ? defaultWorkerAgent
+        : stored.lastAgent;
+    const agentPrefs = stored[restoredAgent];
     setPrefs(stored);
-    setAgent(stored.lastAgent);
+    setAgent(restoredAgent);
     setModel(agentPrefs.model);
     setEffort(agentPrefs.effort);
     setFast(agentPrefs.fast);
@@ -711,6 +718,7 @@ export function CreateWorkerPopover({
             <VendorSegmentedSwitcher
               value={vendorKey}
               width={220}
+              hiddenVendors={awbHiddenVendors()}
               ariaLabel={t('orca.createWorker.agentLabel')}
               onChange={(next) =>
                 updateAgent(next === 'codex' ? 'codex' : next === 'pi' ? 'pi' : 'claude-code')

@@ -81,6 +81,7 @@ import {
   XAI_MODEL_PREFIX,
   isSubscriptionDirectModel,
 } from '../../../shared/subscriptionModels';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { isModelEnabled, useModelVisibilityVersion } from '@/state/modelVisibilityPrefs';
 import { useProviderModelMemoryVersion } from '@/state/providerModelMemory';
 import { useDeviceLinkModelMirrorVersion } from '@/state/deviceLinkModelMirror';
@@ -836,7 +837,7 @@ function ModelSelectorContentView({
   overlayContentClassName,
   currentProviderId,
   onProviderChange,
-  onNavigateToProviders,
+  onNavigateToProviders: onNavigateToProvidersProp,
   followSession,
   configurationEnabled = true,
   reselectEmitsChange = false,
@@ -856,6 +857,7 @@ function ModelSelectorContentView({
   // 当前来源解析器:已建会话 = 实际路由口径(含停用拷贝),其余 = 准入口径。
   const resolveCurrentSourceId = actualRoute ? actualSourceIdForModel : effectiveSourceIdForModel;
   const { t } = useTranslation();
+  const onNavigateToProviders = isAwbProductModeEnabled() ? undefined : onNavigateToProvidersProp;
   const constrainedListMaxHeight = modelListMaxHeightForRows(maxVisibleModelRows);
   const [paneElement, setPaneElement] = useState<HTMLDivElement | null>(null);
   const [paneWidth, setPaneWidth] = useState<number | null>(null);
