@@ -89,7 +89,14 @@ export interface LearnControllerDeps {
   /** 新建蒸馏 session(learn-host/index.ts 里桥接 maker.createSession + wireSessionToIpc)。
    *  originSessionId 用于继承触发会话的 agentKind/model/effort —— 用户在哪个
    *  模型上下发 /learn,蒸馏就用哪个模型,不写死默认。 */
-  createSession(opts: { id: string; workingDir: string; title: string; originSessionId?: string }): Promise<LearnSessionLike>;
+  createSession(opts: {
+    id: string;
+    workingDir: string;
+    title: string;
+    originSessionId?: string;
+    /** AWB 分支定位 Server 蒸馏目录用（learn-host/index.ts 注入端消费）。 */
+    runId?: string;
+  }): Promise<LearnSessionLike>;
 
   /** 判定事件是否终态错误(maker-core 的 isTerminalAgentErrorEvent)。 */
   isTerminalErrorEvent(ev: { type: string; data?: unknown }): boolean;
@@ -127,6 +134,11 @@ export interface LearnControllerDeps {
   resolveInstalledSkillDir(name: string): string;
   /** 可选多目录候选:共享 .agents 与 Claude 侧真实目录都算用户已装 skill。 */
   resolveInstalledSkillDirs?(name: string): string[];
+  /**
+   * AWB 分支:按 run 解析已装 skill 目录(Server 上已装 skill 拉回本地缓存)。
+   * 有 runId 时优先于此钩子,避免本机 run 把 Server skill 误当基线。
+   */
+  resolveInstalledSkillDirsForRun?(name: string, runId: string): string[];
   dirExists(dir: string): Promise<boolean>;
   readFileText(filePath: string): Promise<string | null>;
   /** 蒸馏 session 落一条干净的 user 消息(对话起点;完整 prompt 不落库,同 goal-host)。 */
@@ -220,17 +232,24 @@ export class LearnController {
   /** 审查基线的组合目标指纹:覆盖**所有**存在的候选目录(共享 .agents 与
    *  Claude 侧真实目录)。apply 会动到每一个候选(第二目录挪备份+换链),只
    *  fingerprint 第一个的话,另一个在审查后被改动就检测不到(Codex review)。 */
-  private async computeCombinedTargetFingerprint(name: string): Promise<string | null> {
+  private async computeCombinedTargetFingerprint(name: string, runId?: string): Promise<string | null> {
     const parts: string[] = [];
-    for (const dir of this.resolveInstalledSkillDirs(name)) {
+    const dirs = runId && this.deps.resolveInstalledSkillDirsForRun
+      ? this.deps.resolveInstalledSkillDirsForRun(name, runId)
+      : (this.deps.resolveInstalledSkillDirs?.(name) ?? [this.deps.resolveInstalledSkillDir(name)]);
+    for (const dir of dirs) {
       if (!(await this.deps.dirExists(dir))) continue;
       parts.push(`${dir}:${await this.deps.computeTargetFingerprint(dir)}`);
     }
     return parts.length > 0 ? parts.join('|') : null;
   }
 
-  private async findInstalledSkillDir(name: string): Promise<string | null> {
-    for (const dir of this.resolveInstalledSkillDirs(name)) {
+  private async findInstalledSkillDir(name: string, runId?: string): Promise<string | null> {
+    const dirs = runId && this.deps.resolveInstalledSkillDirsForRun
+      ? this.deps.resolveInstalledSkillDirsForRun(name, runId)
+      : (this.deps.resolveInstalledSkillDirs?.(name) ??
+        [this.deps.resolveInstalledSkillDir(name)]);
+    for (const dir of dirs) {
       if (await this.deps.dirExists(dir)) return dir;
     }
     return null;
@@ -329,6 +348,14 @@ export class LearnController {
     if (req.sourceKind === 'hub' && !this.deps.fetchHubSkill) {
       throw new LearnError('INVALID_PARAMS', 'hub source is not available');
     }
+    // AWB 分支:源会话在 Server 上时,Cindy SkillHub 市场不可用(产品模式无云市场),
+    // 本地 SkillHub 页还能用 skill_install_package,但 /learn hub: 直接拒绝。
+    if (req.sourceKind === 'hub' && req.originSessionId) {
+      const originWorkdir = await this.deps.getSessionWorkdir(req.originSessionId).catch(() => null);
+      if (originWorkdir != null && originWorkdir.startsWith('awb://')) {
+        throw new LearnError('INVALID_PARAMS', 'hub source is not available for AWB sessions');
+      }
+    }
     // 活跃管线并发 1:有 run 在 collecting/distilling 就拒绝(awaiting-review 不占额度)。
     const inFlight = this.deps.store
       .list()
@@ -424,7 +451,7 @@ export class LearnController {
     // 2b) 同名已装 skill 探测(hub 源按上游名;freetext 无从判断,跳过)
     let existingSkillContent: string | undefined;
     if (run.sourceKind === 'hub' && run.hubSlug) {
-      const installedDir = await this.findInstalledSkillDir(run.hubSlug);
+      const installedDir = await this.findInstalledSkillDir(run.hubSlug, run.runId);
       if (installedDir) {
         // 本地 SKILL.md 是用户资产,可能存有密钥/内网地址等 —— 与证据/画像同责,
         // 注入 prompt(会发往模型 API)前先过 redactSensitive(Codex review)。
@@ -482,6 +509,7 @@ export class LearnController {
       id: randomUUID(),
       workingDir: stagingDir,
       title,
+      runId,
       ...(run.originSessionId ? { originSessionId: run.originSessionId } : {}),
     });
     await this.deps.backfillSessionMeta(session.id);
@@ -639,7 +667,7 @@ export class LearnController {
 
     // 产物名命中本地已装 skill = 对本地用户资产的改进(prompt 的清单指令会让
     // 模型读原文),其内容进了产物 ⇒ 个人上下文(review 修正:freetext 路径此前漏标)。
-    const improvedLocalSkill = (await this.findInstalledSkillDir(verdict.skillName)) != null;
+    const improvedLocalSkill = (await this.findInstalledSkillDir(verdict.skillName, run.runId)) != null;
 
     const settled = await this.update(run, {
       status: 'awaiting-review',
@@ -773,7 +801,7 @@ export class LearnController {
     }
     // 修订可能把提案改名到本地已装 skill 上 —— 与首次扫描同责,命中即个人上下文
     // (Codex review:此前 rescan 路径漏了这道 improved-local-skill 检查)。
-    const improvedLocalSkill = (await this.findInstalledSkillDir(verdict.skillName)) != null;
+    const improvedLocalSkill = (await this.findInstalledSkillDir(verdict.skillName, run.runId)) != null;
     await this.update(run, {
       skillName: verdict.skillName,
       proposalFiles: candidate.files.map((f) => f.relPath),
@@ -814,9 +842,9 @@ export class LearnController {
     if (!proposalDir || !(await this.deps.dirExists(proposalDir))) {
       throw new LearnError('LEARN_INVALID_STATE', 'proposal directory is gone');
     }
-    const installedDir = await this.findInstalledSkillDir(run.skillName);
+    const installedDir = await this.findInstalledSkillDir(run.skillName, run.runId);
     const targetExists = installedDir != null;
-    const targetFingerprint = await this.computeCombinedTargetFingerprint(run.skillName);
+    const targetFingerprint = await this.computeCombinedTargetFingerprint(run.skillName, run.runId);
     // diff 面板展示的是"剥除后的提案 vs 旧目录"(Codex review ×2):排除路径在
     // 提案侧一定不会被安装(apply 前剥除),但旧目录里已有的同名文件会随整目录
     // 替换一起消失 —— 删除必须让用户看见:
@@ -934,7 +962,7 @@ export class LearnController {
         throw new LearnError('LEARN_INVALID_STATE', 'proposal changed after the last review — reopen the proposal to see the latest content');
       }
       if (run.reviewTargetFingerprint !== undefined) {
-        const currentTargetFingerprint = await this.computeCombinedTargetFingerprint(verdict.skillName);
+        const currentTargetFingerprint = await this.computeCombinedTargetFingerprint(verdict.skillName, run.runId);
         if (currentTargetFingerprint !== run.reviewTargetFingerprint) {
           throw new LearnError('LEARN_INVALID_STATE', 'target skill changed after the last review — reopen the proposal to review the latest diff');
         }
@@ -942,7 +970,7 @@ export class LearnController {
       // 最终名命中本地已装 skill ⇒ 个人上下文(与首扫/rescan 同责;点击前最后
       // 一轮修订可能改了名而 watcher 尚未跑到,这里以冻结副本的最终名兜底)。
       if (!run.usedSessionEvidence) {
-        const improvedLocalSkill = (await this.findInstalledSkillDir(verdict.skillName)) != null;
+        const improvedLocalSkill = (await this.findInstalledSkillDir(verdict.skillName, run.runId)) != null;
         this.assertNotDisposedForReview(runId);
         if (improvedLocalSkill) run = await this.update(run, { usedSessionEvidence: true });
       }
@@ -962,6 +990,7 @@ export class LearnController {
         // update 重赋值后类型收窄丢失,语义上两者已一致)
         skillName: verdict.skillName,
         provenance,
+        runId,
       });
       applied = true;
       this.detachWatcher(runId);

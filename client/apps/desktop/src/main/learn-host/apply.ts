@@ -93,6 +93,8 @@ export interface ApplyProposalParams {
   proposalDir: string;
   skillName: string;
   provenance: LearnProvenance;
+  /** AWB 分支区分本机落盘 vs Server skill_install_package。 */
+  runId?: string;
 }
 
 export interface ApplyProposalResult {

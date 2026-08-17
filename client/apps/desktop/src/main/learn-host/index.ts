@@ -18,6 +18,7 @@ import type { Effort, Maker } from '@cindy/maker-core';
 import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
 
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
+import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import { getCurrentDataOwnerId } from '../authManager';
 import { getResolvedMainLocale } from '../i18n.js';
@@ -53,6 +54,7 @@ import {
   renameProposalDir,
   scanStaging,
   stagingDirForRun,
+  stagingRoot,
   sweepOrphans,
   unfreezeProposal,
   writeReferenceFiles,
@@ -93,6 +95,22 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       const originMeta = opts.originSessionId
         ? await deps.maker.getSessionMeta(opts.originSessionId).catch(() => null)
         : null;
+      // AWB 分支:源会话工作区在 Server 上,蒸馏会话 cwd 必须落在 Server 隔离
+      // 目录 `.awb-learn/<runId>/`(由 awbLearn.ensureAwbLearnServerDir 预建),
+      // 不能在桌面本地 spawn。`opts.workingDir` 此时是本地 staging 路径(controller
+      // 传入),AWB 分支覆盖为 awb:// 逻辑路径,cc-mgr 会解析成 Server 真实路径。
+      const originWorkdir = originMeta?.workDir ?? null;
+      const originIsAwb = originWorkdir != null && originWorkdir.startsWith('awb://');
+      let workingDir = opts.workingDir;
+      let awbTarget: AwbLearnTarget | null = null;
+      if (originIsAwb && opts.runId) {
+        const { awbLearnTarget, awbLearnWorkdir, ensureAwbLearnServerDir } = await import('./awbLearn.js');
+        awbTarget = awbLearnTarget(originWorkdir);
+        const serverDir = await ensureAwbLearnServerDir(awbTarget, opts.runId);
+        workingDir = awbLearnWorkdir(awbTarget, opts.runId);
+        // 记录 serverDir,apply 前同步产物到本地 staging 用。
+        void serverDir;
+      }
       // 来源(供应商)继承:origin 会话选了自定义 provider 时,蒸馏会话必须走同
       // 一来源,否则同一 model id 落到默认路由可能鉴权失败/打到错误上游。必须在
       // maker.createSession **之前**写入 provider store —— agent 首轮 auth gate
@@ -153,8 +171,9 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       const session = await deps.maker.createSession({
         id: opts.id,
         agentKind,
-        workingDir: opts.workingDir,
+        workingDir,
         model: routeModel,
+        ...(awbTarget ? { remoteHostId: AWB_REMOTE_HOST_ID } : {}),
         ...(routeEffort ? { effort: routeEffort } : {}),
         ...((route.fastMode ?? originMeta?.fastMode) != null
           ? { fastMode: route.fastMode ?? originMeta?.fastMode }
@@ -234,7 +253,35 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       dirForRun: stagingDirForRun,
       writeReferenceFiles,
     },
-    applyProposal,
+    applyProposal: async (params) => {
+      // AWB 分支:蒸馏产物在 Server 隔离目录,apply 时同步回本地提案再走
+      // skill_install_package 装进 operator HOME。本机路径保持原样。
+      if (params.runId) {
+        const run = store.get(params.runId);
+        const originWorkdir = run?.originSessionId
+          ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
+          : null;
+        const isAwb = originWorkdir?.workDir != null && originWorkdir.workDir.startsWith('awb://');
+        if (isAwb) {
+          const {
+            awbLearnTarget,
+            awbLearnServerDir,
+            installAwbLearnedSkill,
+            syncAwbDirToLocal,
+            cleanupAwbLearnServerDir,
+          } = await import('./awbLearn.js');
+          const target = awbLearnTarget(originWorkdir!.workDir!);
+          const serverDir = awbLearnServerDir(target, params.runId);
+          // 先把 Server 产物同步到本地提案目录(本机 staging 已有,覆盖为最新)。
+          await syncAwbDirToLocal(originWorkdir!.workDir!, serverDir, params.proposalDir);
+          const result = await installAwbLearnedSkill(params.proposalDir, params.skillName);
+          // 安装成功后清理 Server 隔离目录。
+          await cleanupAwbLearnServerDir(target, params.runId).catch(() => undefined);
+          return { name: result.name, absolutePath: result.absolutePath };
+        }
+      }
+      return applyProposal(params);
+    },
     computeDiff: computeTwoDirDiff,
     computeExcludedOldSideRemovals,
     // learn 专用全覆盖指纹(非 computeFolderHash:那个按 package ignore 跳过
@@ -249,6 +296,26 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       path.join(os.homedir(), '.claude', 'skills', name),
       path.join(os.homedir(), '.codex', 'skills', name),
     ],
+    resolveInstalledSkillDirsForRun: async (name, runId) => {
+      // AWB 分支:已装 skill 在 operator HOME(Server)。拉回本地缓存目录当
+      // diff 基线;本机 ~/.agents 不该当 AWB 会话的基线。
+      const run = store.get(runId);
+      const originWorkdir = run?.originSessionId
+        ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
+        : null;
+      const isAwb = originWorkdir?.workDir != null && originWorkdir.workDir.startsWith('awb://');
+      if (!isAwb) {
+        return [
+          resolveInstalledSkillDir(name),
+          path.join(os.homedir(), '.claude', 'skills', name),
+          path.join(os.homedir(), '.codex', 'skills', name),
+        ];
+      }
+      const cacheDir = path.join(stagingRoot(), '.awb-skill-cache', runId, name);
+      const { pullAwbSkillToCache } = await import('./awbLearn.js');
+      const pulled = await pullAwbSkillToCache(name, cacheDir).catch(() => null);
+      return pulled ? [pulled] : [];
+    },
     dirExists: async (dir) => {
       try {
         return (await fs.promises.stat(dir)).isDirectory();

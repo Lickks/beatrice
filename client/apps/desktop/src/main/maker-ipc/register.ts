@@ -6452,12 +6452,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .where(eq(sessions.id, o.id))
         .limit(1);
       isReview = row?.source === 'review';
-      if (isReview && row?.remoteHostId) {
+      if (isReview && row?.remoteHostId && !isAwbRemoteHostId(row.remoteHostId)) {
         throwIpcError('UNSUPPORTED_CAPABILITY', 'Review tasks are local-only in this version');
       }
     }
     if (!isReview) return;
-    if (o.remoteHostId) {
+    if (o.remoteHostId && !isAwbRemoteHostId(o.remoteHostId)) {
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Review tasks are local-only in this version');
     }
     enforceReviewCreateOptions(o);
@@ -7387,7 +7387,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (source.source === 'review') {
         throwIpcError('INVALID_PARAMS', 'A review task cannot start another review');
       }
-      if (source.remoteHostId) {
+      const sourceIsAwb = source.remoteHostId != null && isAwbRemoteHostId(source.remoteHostId);
+      if (source.remoteHostId && !sourceIsAwb) {
         throwIpcError('UNSUPPORTED_CAPABILITY', 'Review is local-only in this version');
       }
       if (!source.workingDir) {
@@ -7405,34 +7406,51 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       let sourceArtifactFingerprint = '';
       let authorizedArtifactPaths: string[] = [];
       let cleanupPreparedArtifacts: (() => Promise<void>) | null = null;
+      let awbEvidenceCleanup: (() => Promise<void>) | null = null;
       try {
-        const historicalAttachments = await listReviewHistoricalAttachments(source.id);
-        const explicitArtifactGrant = await authorizeReviewExplicitArtifacts({
-          workingDir: sourceWorkingDir,
-          focus: request.focus,
-          attachments: [...request.attachments, ...historicalAttachments],
-          resolvePath: resolveReviewArtifactPath,
-          confirm: (items) => confirmReviewExternalArtifacts(event as IpcMainInvokeEvent, items),
-        });
-        authorizedArtifactPaths = explicitArtifactGrant.paths;
-        const prepared = await prepareStableReviewArtifactSnapshots({
-          workingDir: sourceWorkingDir,
-          grant: explicitArtifactGrant,
-          owner: reviewRunOwner,
-          prepare: (snapshotGrant) =>
-            loadReviewEvidence({
-              sourceSessionId: source.id,
-              workingDir: sourceWorkingDir,
-              focus: request.focus,
-              attachments: request.attachments,
-              explicitArtifactGrant: snapshotGrant,
-            }),
-        });
-        cleanupPreparedArtifacts = prepared.cleanup;
-        evidence = prepared.value;
-        sourceArtifactFingerprint = prepared.fingerprint;
+        if (sourceIsAwb) {
+          // AWB：工作区在 Server 上。对话/附件仍在本机 SQLite 可读；git 证据
+          // 走 Server review_evidence；本机绝对路径附件上传到 Server 快照目录。
+          const { loadAwbReviewEvidenceAll } = await import('../reviewer/awbReviewEvidence.js');
+          const loaded = await loadAwbReviewEvidenceAll({
+            sourceSessionId: source.id,
+            workingDir: sourceWorkingDir,
+            runId,
+            ...(request.focus ? { focus: request.focus } : {}),
+            attachments: request.attachments,
+          });
+          awbEvidenceCleanup = loaded.cleanup;
+          evidence = loaded.evidence;
+        } else {
+          const historicalAttachments = await listReviewHistoricalAttachments(source.id);
+          const explicitArtifactGrant = await authorizeReviewExplicitArtifacts({
+            workingDir: sourceWorkingDir,
+            focus: request.focus,
+            attachments: [...request.attachments, ...historicalAttachments],
+            resolvePath: resolveReviewArtifactPath,
+            confirm: (items) => confirmReviewExternalArtifacts(event as IpcMainInvokeEvent, items),
+          });
+          authorizedArtifactPaths = explicitArtifactGrant.paths;
+          const prepared = await prepareStableReviewArtifactSnapshots({
+            workingDir: sourceWorkingDir,
+            grant: explicitArtifactGrant,
+            owner: reviewRunOwner,
+            prepare: (snapshotGrant) =>
+              loadReviewEvidence({
+                sourceSessionId: source.id,
+                workingDir: sourceWorkingDir,
+                focus: request.focus,
+                attachments: request.attachments,
+                explicitArtifactGrant: snapshotGrant,
+              }),
+          });
+          cleanupPreparedArtifacts = prepared.cleanup;
+          evidence = prepared.value;
+          sourceArtifactFingerprint = prepared.fingerprint;
+        }
       } catch (error) {
         await cleanupPreparedArtifacts?.();
+        await awbEvidenceCleanup?.();
         if (
           error instanceof ReviewArtifactAuthorizationError ||
           error instanceof SensitiveReviewPathError
@@ -7490,6 +7508,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         targetKind: builtPrompt.targetKind,
         cleanup: async () => {
           await cleanupPreparedArtifacts?.();
+          await awbEvidenceCleanup?.();
         },
         prepareLaunch: async () => {
           const rawReviewMessage: IpcUserMessage = {
@@ -7624,7 +7643,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               reviewMode: true,
               reviewReadPaths: [...reviewReadPaths],
               makerMemoryEnabled: false,
-              ...(readRoots.size > 0 ? { extraDirs: [...readRoots] } : {}),
+              // AWB 评审员跑在 Server 工作区上（cc-mgr）；设备互联/SSH 评审仍拒绝。
+              ...(sourceIsAwb ? { remoteHostId: source.remoteHostId as string } : {}),
+              // extraDirs 不透传到远端；readRoots 在本机路径下才有意义。
+              ...(!sourceIsAwb && readRoots.size > 0 ? { extraDirs: [...readRoots] } : {}),
             }),
             verifyBeforeStart: async (): Promise<ReviewFailureReason | null> => {
               if (!reviewSourceIdentityMatches(source, await readCurrentSourceIdentity())) {
@@ -7644,12 +7666,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                     'The task conversation changed before Review started. Run /review again for the current context.',
                 };
               }
-              if (
-                !(await reviewWorkspaceFingerprintIsCurrent(
-                  source.id,
-                  evidence.workspaceFingerprint,
-                ))
-              ) {
+              const workspaceFingerprintCurrent = sourceIsAwb
+                ? await (async () => {
+                    const { awbReviewWorkspaceFingerprintIsCurrent } = await import(
+                      '../reviewer/awbReviewEvidence.js'
+                    );
+                    return awbReviewWorkspaceFingerprintIsCurrent(
+                      sourceWorkingDir,
+                      evidence.workspaceFingerprint,
+                    );
+                  })()
+                : await reviewWorkspaceFingerprintIsCurrent(
+                    source.id,
+                    evidence.workspaceFingerprint,
+                  );
+              if (!workspaceFingerprintCurrent) {
                 return {
                   code: 'source-files-changed',
                   message:
@@ -7658,7 +7689,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               }
               // The workspace fingerprint pins HEAD, not the base it is compared
               // against; a moved base changes the branch diff without touching it.
-              if (!(await reviewBranchBaselineIsCurrent(source.id, evidence.branch))) {
+              const branchBaselineCurrent = sourceIsAwb
+                ? await (async () => {
+                    const { awbReviewBranchBaselineIsCurrent } = await import(
+                      '../reviewer/awbReviewEvidence.js'
+                    );
+                    return awbReviewBranchBaselineIsCurrent(
+                      sourceWorkingDir,
+                      evidence.branch,
+                    );
+                  })()
+                : await reviewBranchBaselineIsCurrent(source.id, evidence.branch);
+              if (!branchBaselineCurrent) {
                 return {
                   code: 'source-files-changed',
                   message:
@@ -7704,19 +7746,39 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                     'The task conversation changed while Review was running. Run /review again for the current context.',
                 };
               }
-              if (
-                !(await reviewWorkspaceFingerprintIsCurrent(
-                  source.id,
-                  evidence.workspaceFingerprint,
-                ))
-              ) {
+              const workspaceFingerprintCurrentPublish = sourceIsAwb
+                ? await (async () => {
+                    const { awbReviewWorkspaceFingerprintIsCurrent } = await import(
+                      '../reviewer/awbReviewEvidence.js'
+                    );
+                    return awbReviewWorkspaceFingerprintIsCurrent(
+                      sourceWorkingDir,
+                      evidence.workspaceFingerprint,
+                    );
+                  })()
+                : await reviewWorkspaceFingerprintIsCurrent(
+                    source.id,
+                    evidence.workspaceFingerprint,
+                  );
+              if (!workspaceFingerprintCurrentPublish) {
                 return {
                   code: 'source-files-changed',
                   message:
                     'The task files changed while Review was running. Run /review again for the current result.',
                 };
               }
-              if (!(await reviewBranchBaselineIsCurrent(source.id, evidence.branch))) {
+              const branchBaselineCurrentPublish = sourceIsAwb
+                ? await (async () => {
+                    const { awbReviewBranchBaselineIsCurrent } = await import(
+                      '../reviewer/awbReviewEvidence.js'
+                    );
+                    return awbReviewBranchBaselineIsCurrent(
+                      sourceWorkingDir,
+                      evidence.branch,
+                    );
+                  })()
+                : await reviewBranchBaselineIsCurrent(source.id, evidence.branch);
+              if (!branchBaselineCurrentPublish) {
                 return {
                   code: 'source-files-changed',
                   message:

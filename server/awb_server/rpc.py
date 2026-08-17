@@ -47,6 +47,7 @@ class RpcRouter:
             "workspace_create": self.workspace_create,
             "workspace_get": self.workspace_get,
             "workspace_exec": self.workspace_exec,
+            "review_evidence": self.review_evidence,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
             "fs_read": self.fs_read,
@@ -236,6 +237,48 @@ class RpcRouter:
             cmd,
             rel_cwd=rel,
         )
+
+    def review_evidence(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """AWB /review 第一眼 git 证据（status + 带上限 diff，脱敏）。
+
+        params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
+        子目录，工作树会话传 `.cindy-worktrees/<name>`）。返回结构对齐桌面
+        ReviewWorkspaceEvidence，桌面直接喂给 buildReviewPrompt。
+        """
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("cwd") or params.get("path") or "").strip()
+        target = root
+        if rel and rel not in (".", "/"):
+            try:
+                target = fsmod.resolve_under(
+                    root,
+                    rel,
+                    personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                )
+            except fsmod.FsError as e:
+                raise RpcError(e.message, e.code) from e
+        from .review_evidence import collect_git_evidence
+
+        try:
+            return collect_git_evidence(target)
+        except Exception as e:  # noqa: BLE001 —— 证据读取尽力而为，失败给摘要而非 500
+            return {
+                "dirty": False,
+                "total_files": 0,
+                "staged_files": 0,
+                "unstaged_files": 0,
+                "untracked_files": 0,
+                "disabled_reason": "unknown",
+                "disabled_message": str(e)[:500],
+                "diffs": {"staged": [], "unstaged": []},
+                "capped": {"staged": None, "unstaged": None},
+                "sensitive_files_omitted": 0,
+                "branch": None,
+                "head_oid": None,
+                "branch_name": None,
+                "repo_root": None,
+                "is_git_repo": False,
+            }
 
     # --- fs ---
 

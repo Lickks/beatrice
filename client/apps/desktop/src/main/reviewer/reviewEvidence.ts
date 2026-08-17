@@ -388,7 +388,7 @@ function hasReviewRunMeta(raw: unknown): boolean {
   return readReviewRunFromAgentMeta(raw) !== null;
 }
 
-type ReviewVisibleRow = {
+export type ReviewVisibleRow = {
   role: 'user' | 'assistant';
   content: string;
   agentMeta: string | null;
@@ -396,7 +396,7 @@ type ReviewVisibleRow = {
   id: string;
 };
 
-async function readReviewVisibleRows(sourceSessionId: string): Promise<ReviewVisibleRow[]> {
+export async function readReviewVisibleRows(sourceSessionId: string): Promise<ReviewVisibleRow[]> {
   const db = getDbClient().drizzle;
   const rows: ReviewVisibleRow[] = [];
   let cursor: { createdAt: number; id: string } | null = null;
