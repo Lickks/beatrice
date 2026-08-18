@@ -220,6 +220,27 @@ describe('TodaySpendChip Claude subscription popover', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('兄弟 hover 激活时立即关闭鼠标打开的本任务卡片', () => {
+    const onHoverActivate = vi.fn();
+    const props = {
+      vendorKey: 'cc' as const,
+      providerId: 'anthropic',
+      modelId: 'claude-opus-5[1m]',
+      sessionId: 'session-1',
+      onHoverActivate,
+    };
+    const { rerender } = render(<TodaySpendChip {...props} hoverActive />);
+    const trigger = screen.getByRole('button', { name: '打开 Claude 用量页面' });
+
+    fireEvent.mouseEnter(trigger);
+    act(() => vi.advanceTimersByTime(300));
+    expect(onHoverActivate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('quota-hover-card')).toBeTruthy();
+
+    rerender(<TodaySpendChip {...props} hoverActive={false} />);
+    expect(screen.queryByTestId('quota-hover-card')).toBeNull();
+  });
+
   it('把输入与输出 Token 分别压缩后再传入卡片', () => {
     setLatestUsageMessage({
       turnUsageDetails: {

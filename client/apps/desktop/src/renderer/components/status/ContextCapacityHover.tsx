@@ -15,6 +15,8 @@ interface ContextCapacityHoverProps {
   vendorKey: 'cc' | 'codex' | 'pi';
   contextUsage: ContextUsageData | null;
   cacheStats: ContextUsageData['cacheStats'] | null;
+  hoverActive?: boolean;
+  onHoverActivate?: () => void;
   onCompact?: () => void;
 }
 
@@ -78,12 +80,15 @@ export function ContextCapacityHover({
   vendorKey,
   contextUsage,
   cacheStats,
+  hoverActive = true,
+  onHoverActivate,
   onCompact,
 }: ContextCapacityHoverProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openSourceRef = useRef<'hover' | 'focus' | null>(null);
 
   const usedTokens = Math.min(Math.max(0, contextTokens), contextWindow || Infinity);
   const percentage = contextWindow > 0
@@ -103,24 +108,39 @@ export function ContextCapacityHover({
     }
   }, []);
 
-  const openNow = useCallback(() => {
+  const openFromFocus = useCallback(() => {
     clearTimer(closeTimerRef);
     clearTimer(openTimerRef);
+    openSourceRef.current = 'focus';
     setOpen(true);
   }, [clearTimer]);
 
   const scheduleOpen = useCallback(() => {
+    onHoverActivate?.();
     clearTimer(closeTimerRef);
-    if (open) return;
+    if (open && openSourceRef.current === 'hover') return;
     clearTimer(openTimerRef);
-    openTimerRef.current = setTimeout(openNow, OPEN_DELAY_MS);
-  }, [clearTimer, open, openNow]);
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = null;
+      openSourceRef.current = 'hover';
+      setOpen(true);
+    }, OPEN_DELAY_MS);
+  }, [clearTimer, onHoverActivate, open]);
 
   const scheduleClose = useCallback(() => {
     clearTimer(openTimerRef);
     clearTimer(closeTimerRef);
     closeTimerRef.current = setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
   }, [clearTimer]);
+
+  useEffect(() => {
+    if (hoverActive) return;
+    clearTimer(openTimerRef);
+    clearTimer(closeTimerRef);
+    if (openSourceRef.current !== 'hover') return;
+    openSourceRef.current = null;
+    setOpen(false);
+  }, [clearTimer, hoverActive]);
 
   useEffect(() => () => {
     clearTimer(openTimerRef);
@@ -178,7 +198,7 @@ export function ContextCapacityHover({
   const triggerProps = {
     onMouseEnter: scheduleOpen,
     onMouseLeave: scheduleClose,
-    onFocus: openNow,
+    onFocus: openFromFocus,
     onBlur: (event: FocusEvent<HTMLElement>) => {
       if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) scheduleClose();
     },
@@ -210,7 +230,13 @@ export function ContextCapacityHover({
   );
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) openSourceRef.current = null;
+        setOpen(nextOpen);
+      }}
+    >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         side="top"

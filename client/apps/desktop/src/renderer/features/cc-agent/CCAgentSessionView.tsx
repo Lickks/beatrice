@@ -715,6 +715,7 @@ export function CCAgentSessionView({
     { compact: isCompactRail },
   );
   const controlledBannerMaxWidth = getControlledBannerMaxWidth(inputWidth);
+  const [activeStatusHover, setActiveStatusHover] = useState<'spend' | 'context' | null>(null);
   const { sessions: allSessions, refreshSessions, patchLocal: patchLocalSession } = useCCSessions();
   // /ctr 接管态: attached=true 时把 ChatInput 替换为 TakeoverMask, 防止 desktop
   // 用户跟 IM 端 race; permission/ask/plan 三个 prompt 不替换 — 它们是 SDK 反向触
@@ -4428,6 +4429,8 @@ export function CCAgentSessionView({
                     sessionInitialTokens={session?.totalTokenUsage ?? null}
                     remoteHostId={session?.remoteHostId ?? null}
                     deviceLinkDeviceId={remoteDeviceId ?? null}
+                    hoverActive={activeStatusHover === 'spend'}
+                    onHoverActivate={() => setActiveStatusHover('spend')}
                   />
                   <ContextCapacityRing
                     contextTokens={agentStatus.contextTokens}
@@ -4440,6 +4443,8 @@ export function CCAgentSessionView({
                     }
                     contextUsage={agentStatus.contextUsage}
                     cacheStats={agentStatus.cacheStats}
+                    hoverActive={activeStatusHover === 'context'}
+                    onHoverActivate={() => setActiveStatusHover('context')}
                     onCompact={
                       // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
                       // 其余声明 manualCompact.supported(当前仅 pi)走 compact-session 通道;
@@ -4955,6 +4960,8 @@ function ContextCapacityRing({
   awbModels,
   contextUsage,
   cacheStats,
+  hoverActive,
+  onHoverActivate,
   onCompact,
 }: {
   contextTokens: number;
@@ -4970,6 +4977,8 @@ function ContextCapacityRing({
   contextUsage: AgentStatus['contextUsage'];
   /** Latest pushed cache counters, retained independently from structured details. */
   cacheStats: AgentStatus['cacheStats'];
+  hoverActive: boolean;
+  onHoverActivate: () => void;
   /** 提供时圆环可点击 — 点击后(经用户确认)向 agent 发送 /compact 压缩上下文。 */
   onCompact?: () => void;
 }) {
@@ -4985,6 +4994,8 @@ function ContextCapacityRing({
       vendorKey={vendorKey}
       contextUsage={contextUsage}
       cacheStats={cacheStats}
+      hoverActive={hoverActive}
+      onHoverActivate={onHoverActivate}
       onCompact={onCompact}
     />
   );

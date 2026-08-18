@@ -977,15 +977,16 @@ export class SessionRegistry {
     session.lastEventAt = ts;
     session.lastActivityAtMs = nowMs;
 
+    const isInit = isSdkInitMessage(message);
     // Capture SDK's session uuid from the first SDKSystemMessage (init subtype).
-    if (!session.sdkSessionId && isSdkInitMessage(message)) {
+    if (!session.sdkSessionId && isInit) {
       session.sdkSessionId = message.session_id;
     }
-    if (isSdkTurnResult(message)) {
+    const isTurnResult = isSdkTurnResult(message);
+    if (isTurnResult) {
       // Keep the text until the next accepted input so any SDK-managed
       // continuation after the result retains the same explicit selection.
       session.toolGuardTurnActive = false;
-      this.scheduleContextUsageObservation(session, seq);
     }
 
     // Append to ring buffer for replay. Drop oldest when over capacity.
@@ -1014,6 +1015,9 @@ export class SessionRegistry {
         });
       }
     }
+    if (isInit || isTurnResult) {
+      this.scheduleContextUsageObservation(session, seq);
+    }
   }
 
   private scheduleContextUsageObservation(session: SessionState, observedAfterSeq: number): void {
@@ -1025,8 +1029,13 @@ export class SessionRegistry {
     }
 
     session.contextUsageInFlight = true;
-    void session.query.getContextUsage()
-      .then((usage) => {
+    void (async () => {
+      try {
+        await Promise.resolve();
+        if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
+        const getContextUsage = session.query.getContextUsage;
+        if (!getContextUsage) return;
+        const usage = await getContextUsage.call(session.query);
         if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
         const contextUsage: ContextUsageSnapshot = {
           revision: (session.contextUsage?.revision ?? 0) + 1,
@@ -1049,22 +1058,21 @@ export class SessionRegistry {
             });
           }
         }
-      })
-      .catch((err) => {
-        this.logger.warn('query.getContextUsage after result threw', {
+      } catch (err) {
+        this.logger.warn('context usage observation threw', {
           sessionId: session.sessionId,
           observedAfterSeq,
           error: err instanceof Error ? err.message : String(err),
         });
-      })
-      .finally(() => {
+      } finally {
         session.contextUsageInFlight = false;
         const pendingAfterSeq = session.pendingContextUsageAfterSeq;
         session.pendingContextUsageAfterSeq = null;
         if (pendingAfterSeq !== null) {
           this.scheduleContextUsageObservation(session, pendingAfterSeq);
         }
-      });
+      }
+    })();
   }
 
   private async refreshToolGuardMcpServerNames(session: SessionState): Promise<void> {

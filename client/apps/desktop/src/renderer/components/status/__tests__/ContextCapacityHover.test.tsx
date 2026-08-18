@@ -89,6 +89,39 @@ describe('ContextCapacityHover', () => {
     expect(within(card).getByText('99.6%')).toBeTruthy();
   });
 
+  it('兄弟 hover 激活时立即关闭鼠标打开的上下文卡片', () => {
+    const onHoverActivate = vi.fn();
+    const { rerender } = render(
+      <ContextCapacityHover
+        contextTokens={25_800}
+        contextWindow={1_000_000}
+        vendorKey="cc"
+        contextUsage={usage}
+        cacheStats={usage.cacheStats ?? null}
+        hoverActive
+        onHoverActivate={onHoverActivate}
+      />,
+    );
+
+    fireEvent.mouseEnter(screen.getByRole('status'));
+    act(() => vi.advanceTimersByTime(0));
+    expect(onHoverActivate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('context-capacity-hover')).toBeTruthy();
+
+    rerender(
+      <ContextCapacityHover
+        contextTokens={25_800}
+        contextWindow={1_000_000}
+        vendorKey="cc"
+        contextUsage={usage}
+        cacheStats={usage.cacheStats ?? null}
+        hoverActive={false}
+        onHoverActivate={onHoverActivate}
+      />,
+    );
+    expect(screen.queryByTestId('context-capacity-hover')).toBeNull();
+  });
+
   it('点击圆环仍执行原有压缩动作', () => {
     const onCompact = vi.fn();
     render(

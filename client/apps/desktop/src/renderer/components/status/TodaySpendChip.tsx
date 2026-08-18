@@ -1020,6 +1020,9 @@ interface TodaySpendChipProps {
    * 必须抑制本地账号读取(否则 chip 显示的是控制端账号的用量,张冠李戴)。
    */
   deviceLinkDeviceId?: string | null;
+  /** 同一状态栏当前由鼠标激活的 hover 卡；false 时仅关闭 hover 来源，不干扰键盘焦点。 */
+  hoverActive?: boolean;
+  onHoverActivate?: () => void;
 }
 
 export function TodaySpendChip({
@@ -1032,6 +1035,8 @@ export function TodaySpendChip({
   sessionInitialTokens,
   remoteHostId,
   deviceLinkDeviceId,
+  hoverActive = true,
+  onHoverActivate,
 }: TodaySpendChipProps) {
   const { t, i18n } = useTranslation();
   const formatterLocale = i18n.resolvedLanguage ?? i18n.language;
@@ -1298,8 +1303,19 @@ export function TodaySpendChip({
   }, [scheduleQuotaPopoverCloseIfOutside]);
   const handleQuotaPopoverTriggerMouseEnter = React.useCallback(() => {
     quotaPopoverPointerInsideRef.current = true;
+    onHoverActivate?.();
     scheduleQuotaPopoverOpen();
-  }, [scheduleQuotaPopoverOpen]);
+  }, [onHoverActivate, scheduleQuotaPopoverOpen]);
+
+  React.useLayoutEffect(() => {
+    if (hoverActive) return;
+    clearQuotaPopoverOpenTimer();
+    clearQuotaPopoverCloseTimer();
+    quotaPopoverPointerInsideRef.current = false;
+    if (quotaPopoverOpenSourceRef.current !== 'hover') return;
+    quotaPopoverOpenSourceRef.current = null;
+    setQuotaPopoverOpen(false);
+  }, [clearQuotaPopoverCloseTimer, clearQuotaPopoverOpenTimer, hoverActive]);
 
   const quotaPopoverContextRef = React.useRef({
     enabled: usesClaudeSubscriptionPopover,

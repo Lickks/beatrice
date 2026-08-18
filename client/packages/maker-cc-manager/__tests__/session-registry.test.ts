@@ -674,7 +674,7 @@ describe('SessionRegistry', () => {
     });
   });
 
-  it('collects context usage after results without blocking events and hydrates attach', async () => {
+  it('collects context usage after init and results without blocking events, then hydrates attach', async () => {
     const usageResolvers: Array<(usage: unknown) => void> = [];
     const getContextUsage = vi.fn(
       () => new Promise<unknown>((resolve) => usageResolvers.push(resolve)),
@@ -729,7 +729,7 @@ describe('SessionRegistry', () => {
         contextUsage: { revision: number; observedAfterSeq: number; usage: unknown };
       }).contextUsage);
     expect(snapshots).toMatchObject([
-      { revision: 1, observedAfterSeq: 3, usage: { totalTokens: 10 } },
+      { revision: 1, observedAfterSeq: 1, usage: { totalTokens: 10 } },
       { revision: 2, observedAfterSeq: 5, usage: { totalTokens: 20 } },
     ]);
 
