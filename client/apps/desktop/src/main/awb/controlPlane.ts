@@ -1,5 +1,5 @@
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
-import { readAwbProfile, saveAwbProfile, type AwbClientProfile } from './store.js';
+import { readAwbSessionCredentials, saveAwbSessionCredentials, type AwbSessionCredentials } from './store.js';
 
 const CONTROL_PLANE_URL = (process.env.AWB_CONTROL_PLANE_URL ?? '').replace(/\/+$/, '');
 
@@ -37,7 +37,7 @@ function objectField(raw: Record<string, unknown>, key: string): Record<string, 
   return value as Record<string, unknown>;
 }
 
-export function parseControlSession(raw: unknown): AwbClientProfile {
+export function parseControlSession(raw: unknown): AwbSessionCredentials {
   if (!raw || typeof raw !== 'object') {
     throw new AwbHttpError('invalid control plane response', 'bad_response');
   }
@@ -57,7 +57,7 @@ export function parseControlSession(raw: unknown): AwbClientProfile {
   };
 }
 
-export function parseControlResponse(raw: unknown): AwbClientProfile {
+export function parseControlResponse(raw: unknown): AwbSessionCredentials {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AwbHttpError('invalid control plane response envelope', 'bad_response');
   }
@@ -68,7 +68,7 @@ async function controlRequest(
   path: string,
   token: string | null,
   body: Record<string, unknown>,
-): Promise<AwbClientProfile> {
+): Promise<AwbSessionCredentials> {
   const client = new AwbHttpClient(CONTROL_PLANE_URL, token ?? '');
   const raw = await client.requestJson(path, {
     method: 'POST',
@@ -78,23 +78,23 @@ async function controlRequest(
   return parseControlResponse(raw);
 }
 
-export function loginAwb(operator: string, password: string): Promise<AwbClientProfile> {
+export function loginAwb(operator: string, password: string): Promise<AwbSessionCredentials> {
   return controlRequest('/auth/login', null, { username: operator, password });
 }
 
-let refreshFlight: Promise<AwbClientProfile> | null = null;
+let refreshFlight: Promise<AwbSessionCredentials> | null = null;
 
-export function refreshAwbSession(): Promise<AwbClientProfile> {
+export function refreshAwbSession(): Promise<AwbSessionCredentials> {
   if (refreshFlight) return refreshFlight;
   refreshFlight = (async () => {
-    const current = readAwbProfile();
+    const current = readAwbSessionCredentials();
     if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
     const refreshed = await controlRequest(
       '/auth/node-token',
       current.controlAccessToken,
       {},
     );
-    saveAwbProfile(refreshed);
+    saveAwbSessionCredentials(refreshed);
     return refreshed;
   })().finally(() => {
     refreshFlight = null;
@@ -103,7 +103,7 @@ export function refreshAwbSession(): Promise<AwbClientProfile> {
 }
 
 export async function logoutAwbSession(): Promise<void> {
-  const current = readAwbProfile();
+  const current = readAwbSessionCredentials();
   if (!current) return;
   const client = new AwbHttpClient(CONTROL_PLANE_URL, current.controlAccessToken);
   await client.requestJson('/auth/logout', {
@@ -114,11 +114,11 @@ export async function logoutAwbSession(): Promise<void> {
 }
 
 export function createAwbNodeClient(): AwbHttpClient {
-  const profile = readAwbProfile();
-  if (!profile) throw new AwbHttpError('AWB profile not configured', 'not_configured');
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return new AwbHttpClient(() => {
-    const current = readAwbProfile();
-    if (!current) throw new AwbHttpError('AWB profile not configured', 'not_configured');
+    const current = readAwbSessionCredentials();
+    if (!current) throw new AwbHttpError('AWB session not configured', 'not_configured');
     return { baseUrl: current.nodeUrl, accessToken: current.nodeAccessToken };
   }, refreshAwbSession);
 }

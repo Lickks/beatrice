@@ -44,7 +44,7 @@ export async function resolveWorkingDir(
   // AWB 工作区:worktree 建在 Server 上,逻辑路径仍是 awb://<ws>/.cindy-worktrees/<name>。
   if (schedule.workingDir.trim().startsWith('awb://')) {
     const client = getAwbHttpClientOrNull();
-    if (!client) return { ok: false, error: 'AWB profile not configured' };
+    if (!client) return { ok: false, error: 'AWB session not configured' };
     const { workspace } = parseAwbWorkdirParts(schedule.workingDir);
     const name = `sched-${sessionId.slice(0, 8)}`;
     try {

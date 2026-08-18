@@ -58,7 +58,7 @@ import { abortIOSSimulatorOperationsForExit } from './mcp-integrations/ios-simul
 import { getGhostNodeRuntimeBroker } from './beatrice-brain/index';
 import { cleanOldUpdateFiles } from './updateArtifacts';
 import { isVersionStrictlyGreater } from '../shared/versionCompare';
-import { onAwbProfileChanged } from './awb/store';
+import { onAwbSessionCredentialsChanged } from './awb/store';
 
 const log = createLogger('updateService');
 
@@ -152,7 +152,7 @@ let lastResumeAtMs: number | null = null;
 let startupUpdateCheckInProgress = false;
 let resolvedRelaunchTheme: 'light' | 'dark' = 'dark';
 let busyProbe: () => boolean | Promise<boolean> = () => false;
-let unsubscribeAwbProfileChanged: (() => void) | null = null;
+let unsubscribeAwbCredentialsChanged: (() => void) | null = null;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -1140,8 +1140,8 @@ export function initUpdateService(): void {
   // Counterpart to the Rust updater's own sweep — covers the case where the
   // user stays on the latest version and never triggers another updater run.
   sweepStaleUpdateTempDirs();
-  unsubscribeAwbProfileChanged?.();
-  unsubscribeAwbProfileChanged = onAwbProfileChanged(() => {
+  unsubscribeAwbCredentialsChanged?.();
+  unsubscribeAwbCredentialsChanged = onAwbSessionCredentialsChanged(() => {
     clearDesktopReleaseCache();
     void import('./releaseNotesService').then(({ clearReleaseNotesCache }) => {
       clearReleaseNotesCache();
@@ -1375,8 +1375,8 @@ export function initUpdateService(): void {
 }
 
 export function stopUpdateService(): void {
-  unsubscribeAwbProfileChanged?.();
-  unsubscribeAwbProfileChanged = null;
+  unsubscribeAwbCredentialsChanged?.();
+  unsubscribeAwbCredentialsChanged = null;
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;

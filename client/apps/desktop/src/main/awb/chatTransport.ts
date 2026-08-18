@@ -15,7 +15,7 @@ import { createLogger } from '../logger.js';
 import type { WorkflowProgress } from '../../shared/workflow-progress.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { createAwbNodeClient } from './controlPlane.js';
-import { readAwbProfile } from './store.js';
+import { readAwbSessionCredentials } from './store.js';
 
 const log = createLogger('awb/chat-transport');
 
@@ -110,17 +110,17 @@ async function persistDesktopAwbBinding(
 }
 
 function client(): AwbHttpClient {
-  const p = readAwbProfile();
-  if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
+  const p = readAwbSessionCredentials();
+  if (!p) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return createAwbNodeClient();
 }
 
 export function awbLogicalWorkspaceKey(
-  profile: { nodeId: string; operator: string },
+  credentials: { nodeId: string; operator: string },
   workdir: string | null | undefined,
 ): string {
-  const server = profile.nodeId.trim().toLocaleLowerCase('en-US');
-  const operator = profile.operator.trim().toLocaleLowerCase('en-US');
+  const server = credentials.nodeId.trim().toLocaleLowerCase('en-US');
+  const operator = credentials.operator.trim().toLocaleLowerCase('en-US');
   return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
 }
 
@@ -347,7 +347,7 @@ export async function assertAwbSessionWorkspaceAvailable(desktopSessionId: strin
   await client().rpc('workspace_get', { name: workspace });
 }
 
-/** Drop in-memory desktop→AWB maps (profile clear / session delete). */
+/** Drop in-memory desktop→AWB maps (session logout / session delete). */
 export async function clearAwbSessionMap(desktopSessionId?: string): Promise<void> {
   if (desktopSessionId) {
     sessionMap.delete(desktopSessionId);

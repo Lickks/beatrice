@@ -1,6 +1,6 @@
 /**
  * AWB workspace BFS scan for ChatInput `@` / `+` palette.
- * Injects listDir — no HTTP / profile required.
+ * Injects listDir — no HTTP / session credentials required.
  */
 import { describe, expect, it, vi } from 'vitest';
 

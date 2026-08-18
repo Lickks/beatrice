@@ -16,13 +16,13 @@ import {
   awbWaitTurn,
 } from './sessionBridge.js';
 import {
-  bumpAwbProfileGeneration,
-  clearAwbProfile,
+  bumpAwbCredentialsGeneration,
+  clearAwbSessionCredentials,
   markAwbError,
   markAwbOk,
-  readAwbProfile,
+  readAwbSessionCredentials,
   readAwbPublic,
-  saveAwbProfile,
+  saveAwbSessionCredentials,
 } from './store.js';
 import { importLocalFolderAsWorkspace } from './importLocalFolder.js';
 import { findPluginPackageRoot, zipDirectoryContents } from '../skillhub/zipDirectory.js';
@@ -49,7 +49,7 @@ function broadcast(snap: AwbPublicSnapshot): void {
   }
 }
 
-/** Profile 未变化但 Server workspace 列表变化时，复用同一通道让 renderer 重拉。 */
+/** Session credentials 未变化但 Server workspace 列表变化时，复用同一通道让 renderer 重拉。 */
 export function broadcastAwbWorkspaceChanged(): void {
   broadcast(readAwbPublic());
 }
@@ -70,13 +70,13 @@ export function registerAwbIpc(): void {
     if (!operator) throwIpcError('INVALID_PARAMS', '账号必填');
     if (!password) throwIpcError('INVALID_PARAMS', '密码必填');
     try {
-      const profile = await loginAwb(operator, password);
+      const credentials = await loginAwb(operator, password);
       const { clearAwbSessionMap } = await import('./chatTransport.js');
       const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
-      bumpAwbProfileGeneration();
+      bumpAwbCredentialsGeneration();
       awbPollingWatchRegistry.stopAll();
       await clearAwbSessionMap();
-      const snap = saveAwbProfile(profile);
+      const snap = saveAwbSessionCredentials(credentials);
       broadcast(snap);
       return snap;
     } catch (e) {
@@ -89,9 +89,9 @@ export function registerAwbIpc(): void {
 
   ipcMain.handle('awb:logout', async (event) => {
     assertTrustedAppRendererEvent(event);
-    const profile = readAwbProfile();
+    const credentials = readAwbSessionCredentials();
     let revoked = false;
-    if (profile) {
+    if (credentials) {
       try {
         await logoutAwbSession();
         revoked = true;
@@ -101,34 +101,22 @@ export function registerAwbIpc(): void {
     }
     const { clearAwbSessionMap } = await import('./chatTransport.js');
     const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
-    bumpAwbProfileGeneration();
+    bumpAwbCredentialsGeneration();
     awbPollingWatchRegistry.stopAll();
     await clearAwbSessionMap();
-    const snap = clearAwbProfile();
+    const snap = clearAwbSessionCredentials();
     broadcast(snap);
-    // 产品身份（profile 卡上的 operator 名字）随登出一并清掉，回到未登录卡片。
+    // 产品身份（账号卡上的 operator 名字）随登出一并清掉，回到未登录卡片。
     const { clearAwbOperatorIdentity } = await import('../authManager.js');
     clearAwbOperatorIdentity();
     return { revoked, snapshot: snap };
   });
 
-  ipcMain.handle('awb:clear', async (event) => {
-    assertTrustedAppRendererEvent(event);
-    const { clearAwbSessionMap } = await import('./chatTransport.js');
-    const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
-    bumpAwbProfileGeneration();
-    awbPollingWatchRegistry.stopAll();
-    await clearAwbSessionMap();
-    const snap = clearAwbProfile();
-    broadcast(snap);
-    return snap;
-  });
-
   ipcMain.handle('awb:test-connection', async (event) => {
     assertTrustedAppRendererEvent(event);
-    const profile = readAwbProfile();
-    if (!profile) {
-      throwIpcError('INVALID_PARAMS', 'AWB profile not configured');
+    const credentials = readAwbSessionCredentials();
+    if (!credentials) {
+      throwIpcError('INVALID_PARAMS', 'AWB session not configured');
     }
     try {
       const client = createAwbNodeClient();
@@ -156,8 +144,8 @@ export function registerAwbIpc(): void {
     if (typeof methodRaw !== 'string' || !methodRaw.trim()) {
       throwIpcError('INVALID_PARAMS', 'method required');
     }
-    const profile = readAwbProfile();
-    if (!profile) throwIpcError('INVALID_PARAMS', 'AWB profile not configured');
+    const credentials = readAwbSessionCredentials();
+    if (!credentials) throwIpcError('INVALID_PARAMS', 'AWB session not configured');
     const params =
       paramsRaw && typeof paramsRaw === 'object' ? (paramsRaw as Record<string, unknown>) : {};
     try {
@@ -280,8 +268,8 @@ export function registerAwbIpc(): void {
     if (!localPath.trim()) {
       throwIpcError('INVALID_PARAMS', 'localPath required');
     }
-    if (!readAwbProfile()) {
-      throwIpcError('PRECONDITION_FAILED', 'AWB profile not configured');
+    if (!readAwbSessionCredentials()) {
+      throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
     }
     try {
       const result = await importLocalFolderAsWorkspace(
@@ -314,13 +302,13 @@ export function registerAwbIpc(): void {
 
   ipcMain.handle('awb:plugin-list', async (event) => {
     assertTrustedAppRendererEvent(event);
-    if (!readAwbProfile()) throwIpcError('PRECONDITION_FAILED', 'AWB profile not configured');
+    if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
     return awbListPlugins();
   });
 
   ipcMain.handle('awb:plugin-import', async (event, raw?: { mode?: unknown }) => {
     assertTrustedAppRendererEvent(event);
-    if (!readAwbProfile()) throwIpcError('PRECONDITION_FAILED', 'AWB profile not configured');
+    if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
     const win = BrowserWindow.fromWebContents(event.sender);
     const pickFolder = raw && typeof raw === 'object' && raw.mode === 'folder';
     const dialogOpts: Electron.OpenDialogOptions = pickFolder
@@ -356,7 +344,7 @@ export function registerAwbIpc(): void {
 
   ipcMain.handle('awb:plugin-uninstall', async (event, nameRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
-    if (!readAwbProfile()) throwIpcError('PRECONDITION_FAILED', 'AWB profile not configured');
+    if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
     const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
     if (!name) throwIpcError('INVALID_PARAMS', 'name required');
     return awbUninstallPlugin(name);
@@ -364,7 +352,7 @@ export function registerAwbIpc(): void {
 
   ipcMain.handle('awb:plugin-set-enabled', async (event, raw: unknown) => {
     assertTrustedAppRendererEvent(event);
-    if (!readAwbProfile()) throwIpcError('PRECONDITION_FAILED', 'AWB profile not configured');
+    if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
     const params = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
     const name = typeof params.name === 'string' ? params.name.trim() : '';
     if (!name) throwIpcError('INVALID_PARAMS', 'name required');
@@ -374,7 +362,7 @@ export function registerAwbIpc(): void {
 
 /** For main-process callers (session host) without IPC. */
 export function getAwbHttpClientOrNull(): AwbHttpClient | null {
-  const p = readAwbProfile();
+  const p = readAwbSessionCredentials();
   if (!p) return null;
   return createAwbNodeClient();
 }

@@ -2061,7 +2061,7 @@ function ExpandedView({
       if (!snap?.configured) {
         toast.error(
           t('ccAgent.sidebar.awbNotConfigured', {
-            defaultValue: '请先在设置中导入 AWB 连接包',
+            defaultValue: '请先登录 Beatrice',
           }),
         );
         navigate('/settings?tab=remote-control');

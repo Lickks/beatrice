@@ -24,7 +24,7 @@ import type {
 
 import { createLogger } from '../logger.js';
 import { refreshAwbSession } from './controlPlane.js';
-import { readAwbProfile } from './store.js';
+import { readAwbSessionCredentials } from './store.js';
 
 const log = createLogger('awb/cc-bridge');
 
@@ -117,14 +117,14 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
   client: RpcClient;
   dispose: () => void;
 }> {
-  const profile = readAwbProfile();
-  if (!profile) {
-    throw new AwbCcBridgeError('AWB profile not configured', 'not_configured');
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) {
+    throw new AwbCcBridgeError('AWB session not configured', 'not_configured');
   }
   const { WebSocket } = await import('ws');
-  const wsUrl = profile.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/cc-mgr';
+  const wsUrl = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/cc-mgr';
   const ws = new WebSocket(wsUrl, {
-    headers: { Authorization: `Bearer ${profile.nodeAccessToken}` },
+    headers: { Authorization: `Bearer ${credentials.nodeAccessToken}` },
   });
 
   const ready = new Promise<void>((resolve, reject) => {

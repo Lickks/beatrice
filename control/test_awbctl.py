@@ -144,10 +144,6 @@ class AwbctlNodeOpsTest(unittest.TestCase):
             ["operator", "list"],
             ["operator", "reset-password", "alice"],
             ["operator", "set-active", "alice", "--active", "0"],
-            ["token", "issue", "--operator", "alice"],
-            ["token", "list"],
-            ["token", "revoke", "--token-id", "tok_1"],
-            ["client-profile", "--operator", "alice", "--token", "secret"],
             ["workspace", "create", "--operator", "alice", "demo"],
         ]
         with patch("awbctl._store_from_args") as store:
@@ -161,6 +157,14 @@ class AwbctlNodeOpsTest(unittest.TestCase):
                         json.loads(stderr)["code"],
                     )
             store.assert_not_called()
+
+    def test_legacy_client_token_commands_are_not_registered(self) -> None:
+        parser = awbctl.build_parser()
+        for argv in (["token", "list"], ["client-profile", "--operator", "alice"]):
+            with self.subTest(argv=argv), patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    parser.parse_args(argv)
+                self.assertEqual(awbctl.EXIT_USAGE, raised.exception.code)
 
     def test_execution_node_keeps_local_emergency_commands(self) -> None:
         emergency = [

@@ -5,12 +5,12 @@
 
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { createAwbNodeClient } from './controlPlane.js';
-import { readAwbProfile } from './store.js';
+import { readAwbSessionCredentials } from './store.js';
 
 export function requireAwbClient(): AwbHttpClient {
-  const p = readAwbProfile();
+  const p = readAwbSessionCredentials();
   if (!p) {
-    throw new AwbHttpError('AWB profile not configured', 'not_configured', 0);
+    throw new AwbHttpError('AWB session not configured', 'not_configured', 0);
   }
   return createAwbNodeClient();
 }

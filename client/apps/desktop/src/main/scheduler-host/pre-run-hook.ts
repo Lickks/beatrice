@@ -271,12 +271,12 @@ async function executeAwbPreRunHook(
       exitCode: null,
       durationMs: Date.now() - startedAt,
       stdout: '',
-      stderr: 'AWB profile not configured',
+      stderr: 'AWB session not configured',
       stdoutTruncated: false,
       stderrTruncated: false,
       timedOut: false,
       aborted: false,
-      spawnError: 'AWB profile not configured',
+      spawnError: 'AWB session not configured',
     };
   }
   const { workspace, rel } = parseAwbWorkdirParts(input.cwd ?? '');

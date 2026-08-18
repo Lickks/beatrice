@@ -1,6 +1,6 @@
 /**
  * SkillHub → AWB remote personal HOME.
- * Product mode: no local ~/.agents install when an AWB profile is connected.
+ * Product mode: no local ~/.agents install when an AWB session is connected.
  */
 import fs from 'node:fs';
 import path from 'node:path';

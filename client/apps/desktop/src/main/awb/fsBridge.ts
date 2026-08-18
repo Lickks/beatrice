@@ -12,10 +12,10 @@ import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import {
-  captureAwbProfileContext,
-  isAwbProfileContextCurrent,
-  readAwbProfile,
-  type AwbProfileContext,
+  captureAwbCredentialsContext,
+  isAwbCredentialsContextCurrent,
+  readAwbSessionCredentials,
+  type AwbCredentialsContext,
 } from './store.js';
 
 export { AWB_REMOTE_HOST_ID, isAwbRemoteHostId, parseAwbWorkdir, parseAwbWorkdirParts };
@@ -70,19 +70,19 @@ export interface AwbFileReadResult {
 }
 
 export function getAwbClientOrThrow(): AwbHttpClient {
-  const p = readAwbProfile();
+  const p = readAwbSessionCredentials();
   if (!p) {
-    throw Object.assign(new Error('AWB profile not configured'), { code: 'AWB_NOT_CONFIGURED' });
+    throw Object.assign(new Error('AWB session not configured'), { code: 'AWB_NOT_CONFIGURED' });
   }
   return createAwbNodeClient();
 }
 
-export interface BoundAwbFsContext extends AwbProfileContext {
+export interface BoundAwbFsContext extends AwbCredentialsContext {
   client: AwbHttpClient;
 }
 
 export function captureBoundAwbFsContext(): BoundAwbFsContext {
-  const context = captureAwbProfileContext();
+  const context = captureAwbCredentialsContext();
   return {
     ...context,
     client: createAwbNodeClient(),
@@ -90,11 +90,11 @@ export function captureBoundAwbFsContext(): BoundAwbFsContext {
 }
 
 export function assertBoundAwbFsContextCurrent(
-  context: Pick<AwbProfileContext, 'generation'>,
+  context: Pick<AwbCredentialsContext, 'generation'>,
 ): void {
-  if (!isAwbProfileContextCurrent(context)) {
-    throw Object.assign(new Error('AWB profile changed during operation'), {
-      code: 'AWB_PROFILE_CHANGED',
+  if (!isAwbCredentialsContextCurrent(context)) {
+    throw Object.assign(new Error('AWB session credentials changed during operation'), {
+      code: 'AWB_CREDENTIALS_CHANGED',
     });
   }
 }
@@ -216,7 +216,7 @@ export const AWB_UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
 
 /**
  * Server 上传上限的运行时值(Web 管理端可在平台设置里改 upload.max_bytes,
- * 通过 agent_capabilities.upload_max_bytes 下发)。带进程内缓存, profile
+ * 通过 agent_capabilities.upload_max_bytes 下发)。带进程内缓存, session credentials
  * 切换/重连后刷新。取不到时回退本地默认(AWB_UPLOAD_MAX_BYTES)。
  */
 let awbUploadMaxBytesCache: number | null = null;
@@ -228,15 +228,15 @@ export function resetAwbUploadMaxBytesCache(): void {
 }
 
 export async function getAwbUploadMaxBytes(): Promise<number> {
-  let profile;
+  let credentials;
   try {
-    profile = readAwbProfile();
+    credentials = readAwbSessionCredentials();
   } catch {
     // 非 Electron 环境(纯 Node 打包路径 / 单测): 无 AWB 配置, 回退本地默认。
     return AWB_UPLOAD_MAX_BYTES;
   }
-  if (!profile) return AWB_UPLOAD_MAX_BYTES;
-  const key = `${profile.nodeId.trim()}\0${profile.operator.trim()}`;
+  if (!credentials) return AWB_UPLOAD_MAX_BYTES;
+  const key = `${credentials.nodeId.trim()}\0${credentials.operator.trim()}`;
   if (awbUploadMaxBytesCache != null && awbUploadMaxBytesCacheKey === key) {
     return awbUploadMaxBytesCache;
   }
@@ -542,7 +542,7 @@ function awbScanCacheKey(workdir: string, cap: number, query: string | undefined
   return `${workdir.trim()}\0${cap}\0${(query ?? '').trim().toLowerCase()}`;
 }
 
-/** Test/ops: drop in-memory `@` scan cache (profile switch, tests). */
+/** Test/ops: drop in-memory `@` scan cache (session switch, tests). */
 export function clearAwbScanResultCache(): void {
   awbScanResultCache.clear();
 }
@@ -874,7 +874,7 @@ export async function awbPrefetchWorkspaceScan(
   try {
     await awbScanWorkspaceResources(wd, cap);
   } catch {
-    // Prefetch is best-effort; ignore profile/network blips.
+    // Prefetch is best-effort; ignore session/network blips.
   }
 }
 

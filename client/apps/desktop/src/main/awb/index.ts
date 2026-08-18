@@ -12,9 +12,9 @@ export type {
 } from './importLocalFolder.js';
 export {
   readAwbPublic,
-  readAwbProfile,
-  saveAwbProfile,
-  clearAwbProfile,
+  readAwbSessionCredentials,
+  saveAwbSessionCredentials,
+  clearAwbSessionCredentials,
 } from './store.js';
 export { AwbHttpClient } from './httpClient.js';
 export {

@@ -14,7 +14,7 @@ import type { IPty, IDisposable } from 'node-pty';
 
 import { createLogger } from '../logger.js';
 import { refreshAwbSession } from './controlPlane.js';
-import { readAwbProfile } from './store.js';
+import { readAwbSessionCredentials } from './store.js';
 
 const log = createLogger('awb/term-bridge');
 
@@ -74,9 +74,9 @@ export async function openAwbTermPty(
   opts: OpenAwbTermOptions,
   refreshed = false,
 ): Promise<AwbTermPty> {
-  const profile = readAwbProfile();
-  if (!profile) {
-    throw new AwbTermError('AWB profile not configured', 'not_configured');
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) {
+    throw new AwbTermError('AWB session not configured', 'not_configured');
   }
   const workspace = opts.workspace.trim();
   if (!workspace) {
@@ -85,7 +85,7 @@ export async function openAwbTermPty(
 
   const cols = Math.max(1, opts.cols || 80);
   const rows = Math.max(1, opts.rows || 24);
-  const base = profile.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
+  const base = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
   const qs = new URLSearchParams({
     workspace,
     cols: String(cols),
@@ -95,7 +95,7 @@ export async function openAwbTermPty(
 
   const { WebSocket } = await import('ws');
   const ws = new WebSocket(wsUrl, {
-    headers: { Authorization: `Bearer ${profile.nodeAccessToken}` },
+    headers: { Authorization: `Bearer ${credentials.nodeAccessToken}` },
   });
 
   let pid = 0;

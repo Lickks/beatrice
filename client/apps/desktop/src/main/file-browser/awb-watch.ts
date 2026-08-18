@@ -12,7 +12,7 @@ import { XDT_TMP_SUFFIX } from '@cindy/file-browser-core';
 
 import type { AwbDirEntry } from '../awb/fsBridge.js';
 import { awbListDir } from '../awb/fsBridge.js';
-import { readAwbProfileGeneration } from '../awb/store.js';
+import { readAwbCredentialsGeneration } from '../awb/store.js';
 import { createLogger } from '../logger.js';
 import type { FileTreeEvent } from './watcher.js';
 
@@ -61,7 +61,7 @@ export interface AwbPollingWatchDeps {
   setTimer: (callback: () => void, delayMs: number) => TimerHandle;
   clearTimer: (timer: TimerHandle) => void;
   pollMs: number;
-  getProfileGeneration: () => number;
+  getCredentialsGeneration: () => number;
 }
 
 interface RegistryEntry {
@@ -72,7 +72,7 @@ interface RegistryEntry {
   baseline: Snapshot | null;
   timer: TimerHandle | null;
   stopped: boolean;
-  profileGeneration: number;
+  credentialsGeneration: number;
 }
 
 const defaultDeps: AwbPollingWatchDeps = {
@@ -80,7 +80,7 @@ const defaultDeps: AwbPollingWatchDeps = {
   setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimer: (timer) => clearTimeout(timer),
   pollMs: AWB_WATCH_POLL_MS,
-  getProfileGeneration: readAwbProfileGeneration,
+  getCredentialsGeneration: readAwbCredentialsGeneration,
 };
 
 function pathDepth(relPath: string): number {
@@ -185,7 +185,7 @@ export class AwbPollingWatchRegistry {
     if (existing) {
       // A stale entry from a previous profile would self-stop at the next poll
       // and leave the new profile without a watcher — replace it instead.
-      if (existing.profileGeneration !== this.deps.getProfileGeneration()) {
+      if (existing.credentialsGeneration !== this.deps.getCredentialsGeneration()) {
         this.stop(window.id, workdir);
       } else {
         existing.onEvent = onEvent;
@@ -201,7 +201,7 @@ export class AwbPollingWatchRegistry {
       baseline: null,
       timer: null,
       stopped: false,
-      profileGeneration: this.deps.getProfileGeneration(),
+      credentialsGeneration: this.deps.getCredentialsGeneration(),
     };
     this.entries.set(key, entry);
     window.once('closed', () => this.stop(window.id, workdir));
@@ -218,7 +218,7 @@ export class AwbPollingWatchRegistry {
       entry.stopped
       || this.entries.get(key) !== entry
       || window.isDestroyed()
-      || entry.profileGeneration !== this.deps.getProfileGeneration()
+      || entry.credentialsGeneration !== this.deps.getCredentialsGeneration()
     ) {
       this.stop(window.id, workdir);
       return;
@@ -267,7 +267,7 @@ export class AwbPollingWatchRegistry {
     if (
       entry.stopped
       || this.entries.get(key) !== entry
-      || entry.profileGeneration !== this.deps.getProfileGeneration()
+      || entry.credentialsGeneration !== this.deps.getCredentialsGeneration()
     ) {
       this.stop(entry.window.id, entry.workdir);
       return;
@@ -278,7 +278,7 @@ export class AwbPollingWatchRegistry {
         entry.stopped
         || this.entries.get(key) !== entry
         || entry.window.isDestroyed()
-        || entry.profileGeneration !== this.deps.getProfileGeneration()
+        || entry.credentialsGeneration !== this.deps.getCredentialsGeneration()
       ) return;
       const baseline = entry.baseline;
       if (baseline) {

@@ -28,7 +28,7 @@ const appGetPath = vi.fn((name: string) => {
 const fetchManifest = vi.fn();
 const resolveDesktopReleaseBaseUrl = vi.fn(() => CDN_EXTERNAL_BASE_URL);
 const clearDesktopReleaseCache = vi.fn();
-const onAwbProfileChanged = vi.fn((listener: () => void) => {
+const onAwbSessionCredentialsChanged = vi.fn((listener: () => void) => {
   void listener;
   return vi.fn();
 });
@@ -82,7 +82,7 @@ vi.mock('../manifestService', () => ({
   isDev,
 }));
 
-vi.mock('../awb/store', () => ({ onAwbProfileChanged }));
+vi.mock('../awb/store', () => ({ onAwbSessionCredentialsChanged }));
 
 vi.mock('../downloader/index', () => ({
   download,
@@ -164,7 +164,7 @@ beforeEach(() => {
   resolveDesktopReleaseBaseUrl.mockReset();
   resolveDesktopReleaseBaseUrl.mockReturnValue(CDN_EXTERNAL_BASE_URL);
   clearDesktopReleaseCache.mockReset();
-  onAwbProfileChanged.mockClear();
+  onAwbSessionCredentialsChanged.mockClear();
   isDev.mockReset();
   isDev.mockReturnValue(false);
   download.mockReset();
@@ -297,11 +297,11 @@ describe('desktop release source and strict version gate', () => {
     },
   );
 
-  it('clears release caches and schedules a background check on profile change', async () => {
+  it('clears release caches and schedules a background check on session credentials change', async () => {
     vi.useFakeTimers();
     const service = await freshUpdateService('win32');
     service.initUpdateService();
-    const listener = onAwbProfileChanged.mock.calls[0]?.[0] as (() => void) | undefined;
+    const listener = onAwbSessionCredentialsChanged.mock.calls[0]?.[0] as (() => void) | undefined;
     expect(listener).toBeTypeOf('function');
     fetchManifest.mockResolvedValue(null);
 

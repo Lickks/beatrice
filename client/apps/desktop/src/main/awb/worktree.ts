@@ -32,7 +32,7 @@ import { createLogger } from '../logger';
 import { AwbHttpClient, AwbHttpError } from './httpClient';
 import { createAwbNodeClient } from './controlPlane';
 import * as worktreeStore from '../worktree/worktreeStore';
-import { readAwbProfile } from './store';
+import { readAwbSessionCredentials } from './store';
 
 const log = createLogger('awb/worktree');
 
@@ -42,8 +42,8 @@ export function isAwbWorktreeInput(input: string | null | undefined): boolean {
 }
 
 function requireAwbClient(): AwbHttpClient {
-  const p = readAwbProfile();
-  if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
+  const p = readAwbSessionCredentials();
+  if (!p) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return createAwbNodeClient();
 }
 

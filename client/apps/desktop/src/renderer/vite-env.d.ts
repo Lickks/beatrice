@@ -1114,7 +1114,7 @@ interface ElectronAPI {
       callback: (settings: import('../shared/appearanceSettings').AppearanceSettings) => void,
     ) => () => void;
   };
-  /** Beatrice Server profile（账号登录，Token+HTTP）。不是 SSH。 */
+  /** Beatrice Server session credentials（账号登录，Token+HTTP）。不是 SSH。 */
   awb: {
     get: () => Promise<import('../shared/awbProfile').AwbPublicSnapshot>;
     listPlugins: () => Promise<{
@@ -1155,7 +1155,6 @@ interface ElectronAPI {
       revoked: boolean;
       snapshot: import('../shared/awbProfile').AwbPublicSnapshot;
     }>;
-    clear: () => Promise<import('../shared/awbProfile').AwbPublicSnapshot>;
     testConnection: () => Promise<{
       ok: boolean;
       whoami?: Record<string, unknown>;

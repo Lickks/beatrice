@@ -103,8 +103,8 @@ import {
 import { buildSafeStorageIssueMeta } from './safeStorageIssueLog.js';
 import { createCredentialStoreHealth } from './authCredentialStoreHealth';
 import { getAwbProductMode } from '../shared/awbProductMode.js';
-import type { AwbClientProfile } from './awb/store.js';
-import { readAwbProfile } from './awb/store.js';
+import type { AwbSessionCredentials } from './awb/store.js';
+import { readAwbSessionCredentials } from './awb/store.js';
 
 const log = createLogger('authManager');
 
@@ -1681,7 +1681,7 @@ export function enterLocalMode(): AuthState {
   // be reused by the account-free session.
   getProviderSecretStore().invalidateCaches();
   clearAuth({ notify: false, nextMode: 'local' });
-  // 产品模式：AWB profile 存在时用管理端 operator 身份填充（登录页登录 / 冷启动恢复共用）。
+  // 产品模式：AWB session credentials 存在时用管理端 operator 身份填充（登录页登录 / 冷启动恢复共用）。
   tryRestoreAwbOperatorIdentity();
   notifyRenderer();
   notifyAuthListeners();
@@ -1689,7 +1689,7 @@ export function enterLocalMode(): AuthState {
 }
 
 /** 产品模式：AWB operator 合成身份（本地会话 + 管理端账号，不依赖 Cindy 云）。 */
-function buildAwbOperatorUser(profile: AwbClientProfile): CurrentUser {
+function buildAwbOperatorUser(profile: AwbSessionCredentials): CurrentUser {
   const op = profile.operator;
   return {
     id: `awb:${op}`,
@@ -1712,7 +1712,7 @@ function buildAwbOperatorUser(profile: AwbClientProfile): CurrentUser {
 function tryRestoreAwbOperatorIdentity(): void {
   if (!getAwbProductMode().enabled) return;
   try {
-    const profile = readAwbProfile();
+    const profile = readAwbSessionCredentials();
     if (!profile) return;
     currentUser = buildAwbOperatorUser(profile);
   } catch (err) {

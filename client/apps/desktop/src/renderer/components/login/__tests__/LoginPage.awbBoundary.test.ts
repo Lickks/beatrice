@@ -12,8 +12,6 @@ describe('AWB login renderer boundary', () => {
   it('renders only operator and password inputs', () => {
     const login = source('src/renderer/components/login/LoginPage.tsx');
     expect(login).not.toContain('awbServerUrl');
-    expect(login).not.toContain('serverUrlPlaceholder');
-    expect(login).not.toContain('invalidServerUrl');
     expect(login).toContain('await api.login(operator, awbPassword)');
   });
 

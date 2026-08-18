@@ -178,7 +178,7 @@ export class ScriptScheduleRunner {
     const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
     const { parseAwbWorkdirParts } = await import('../../shared/awbProfile.js');
     const client = getAwbHttpClientOrNull();
-    if (!client) throw new Error('AWB profile not configured');
+    if (!client) throw new Error('AWB session not configured');
     const { workspace, rel } = parseAwbWorkdirParts(schedule.workingDir ?? '');
     const startedAt = Date.now();
     try {

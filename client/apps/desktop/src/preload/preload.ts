@@ -881,7 +881,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   /**
    * Beatrice Server (账号登录 + HTTP/SSE). Product remote path — not SSH.
-   * 登录换取 access_token；登出吊销会话并清本地 profile。
+   * 登录换取 access_token；登出吊销会话并清本地会话凭据。
    */
   awb: {
     get: (): Promise<import('../shared/awbProfile').AwbPublicSnapshot> =>
@@ -926,8 +926,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       revoked: boolean;
       snapshot: import('../shared/awbProfile').AwbPublicSnapshot;
     }> => ipcRenderer.invoke('awb:logout'),
-    clear: (): Promise<import('../shared/awbProfile').AwbPublicSnapshot> =>
-      ipcRenderer.invoke('awb:clear'),
     testConnection: (): Promise<{
       ok: boolean;
       whoami?: Record<string, unknown>;

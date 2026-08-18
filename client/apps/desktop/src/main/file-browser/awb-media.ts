@@ -8,7 +8,7 @@ import {
   awbStatWithContext,
   captureBoundAwbFsContext,
 } from '../awb/fsBridge.js';
-import { isAwbProfileContextCurrent } from '../awb/store.js';
+import { isAwbCredentialsContextCurrent } from '../awb/store.js';
 import { createLogger } from '../logger.js';
 import { fetchRemoteFileToCache, type FetchProgressFn } from './remote-file-cache.js';
 import { MIME_BY_EXT, serveCachedFile } from './ssh-media.js';
@@ -37,7 +37,7 @@ function defaultDeps(): AwbMediaDeps {
     stat: (workdir, relPath) => awbStatWithContext(context, workdir, relPath),
     downloadFile: (workdir, relPath, onChunk) =>
       awbDownloadFileWithContext(context, workdir, relPath, onChunk),
-    isContextCurrent: () => isAwbProfileContextCurrent(context),
+    isContextCurrent: () => isAwbCredentialsContextCurrent(context),
     fetchToCache: fetchRemoteFileToCache,
     cacheEndpointId: () => context.endpointId,
   };
@@ -86,7 +86,7 @@ export async function serveAwbRemoteMedia(
     // Cache hit can return old-profile bytes without invoking the guarded
     // downloader; never serve them after a profile switch.
     if (!deps.isContextCurrent()) {
-      log.warn('awb media aborted: profile changed during fetch', { relPath });
+      log.warn('awb media aborted: session credentials changed during fetch', { relPath });
       return new Response(null, { status: 502 });
     }
     return serveCachedFile(cachePath, stat.size, mime, rangeHeader);

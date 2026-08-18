@@ -7,9 +7,8 @@ import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
 
 const FILE_NAME = 'awb-session.json';
-const LEGACY_FILE_NAME = 'awb-connection.json';
 
-export interface AwbClientProfile {
+export interface AwbSessionCredentials {
   user: string;
   operator: string;
   displayName: string;
@@ -22,7 +21,7 @@ export interface AwbClientProfile {
 }
 
 export interface AwbConnectionState {
-  profile: AwbClientProfile | null;
+  profile: AwbSessionCredentials | null;
   lastOkAt: number | null;
   lastError: string | null;
 }
@@ -33,19 +32,7 @@ function filePath(): string {
   return path.join(app.getPath('userData'), FILE_NAME);
 }
 
-function legacyFilePath(): string {
-  return path.join(app.getPath('userData'), LEGACY_FILE_NAME);
-}
-
-function cleanLegacyProfile(): void {
-  try {
-    fs.rmSync(legacyFilePath(), { force: true });
-  } catch {
-    // Best effort. A legacy profile is never imported.
-  }
-}
-
-function requiredString(raw: Record<string, unknown>, key: keyof AwbClientProfile): string {
+function requiredString(raw: Record<string, unknown>, key: keyof AwbSessionCredentials): string {
   const value = raw[key];
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} required`);
   return value.trim();
@@ -62,10 +49,10 @@ function requiredExpiry(
   return value;
 }
 
-export function parseStoredAwbProfile(raw: unknown): AwbClientProfile {
-  if (!raw || typeof raw !== 'object') throw new Error('profile required');
+export function parseStoredAwbSessionCredentials(raw: unknown): AwbSessionCredentials {
+  if (!raw || typeof raw !== 'object') throw new Error('credentials required');
   const src = raw as Record<string, unknown>;
-  const profile: AwbClientProfile = {
+  const credentials: AwbSessionCredentials = {
     user: requiredString(src, 'user'),
     operator: requiredString(src, 'operator'),
     displayName: requiredString(src, 'displayName'),
@@ -76,13 +63,12 @@ export function parseStoredAwbProfile(raw: unknown): AwbClientProfile {
     nodeAccessToken: requiredString(src, 'nodeAccessToken'),
     nodeExpiresAt: requiredExpiry(src, 'nodeExpiresAt'),
   };
-  const nodeUrl = new URL(profile.nodeUrl);
+  const nodeUrl = new URL(credentials.nodeUrl);
   if (!['http:', 'https:'].includes(nodeUrl.protocol)) throw new Error('nodeUrl must be http(s)');
-  return profile;
+  return credentials;
 }
 
 function readRaw(): AwbConnectionState {
-  cleanLegacyProfile();
   try {
     const p = filePath();
     if (!fs.existsSync(p)) return { ...EMPTY_STATE };
@@ -90,7 +76,7 @@ function readRaw(): AwbConnectionState {
     if (text.length > 64 * 1024) return { ...EMPTY_STATE };
     const raw = JSON.parse(text) as Partial<AwbConnectionState>;
     return {
-      profile: raw.profile ? parseStoredAwbProfile(raw.profile) : null,
+      profile: raw.profile ? parseStoredAwbSessionCredentials(raw.profile) : null,
       lastOkAt: typeof raw.lastOkAt === 'number' ? raw.lastOkAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
     };
@@ -105,11 +91,11 @@ function readRaw(): AwbConnectionState {
 }
 
 let cache: AwbConnectionState | null = null;
-let profileGeneration = 0;
-const profileChangeListeners = new Set<() => void>();
+let credentialsGeneration = 0;
+const credentialsChangeListeners = new Set<() => void>();
 
-function notifyProfileChanged(): void {
-  for (const listener of profileChangeListeners) {
+function notifyCredentialsChanged(): void {
+  for (const listener of credentialsChangeListeners) {
     try {
       listener();
     } catch {
@@ -118,9 +104,9 @@ function notifyProfileChanged(): void {
   }
 }
 
-export function onAwbProfileChanged(listener: () => void): () => void {
-  profileChangeListeners.add(listener);
-  return () => profileChangeListeners.delete(listener);
+export function onAwbSessionCredentialsChanged(listener: () => void): () => void {
+  credentialsChangeListeners.add(listener);
+  return () => credentialsChangeListeners.delete(listener);
 }
 
 export function readAwbState(): AwbConnectionState {
@@ -128,7 +114,7 @@ export function readAwbState(): AwbConnectionState {
   return cache;
 }
 
-export function readAwbProfile(): AwbClientProfile | null {
+export function readAwbSessionCredentials(): AwbSessionCredentials | null {
   return readAwbState().profile;
 }
 
@@ -148,64 +134,64 @@ export function readAwbPublic(): AwbPublicSnapshot {
   };
 }
 
-export function awbCacheEndpointId(profile: AwbClientProfile): string {
+export function awbCacheEndpointId(credentials: AwbSessionCredentials): string {
   const fingerprint = createHash('sha256')
-    .update(`${profile.nodeId.trim()}\n${profile.operator.trim()}`)
+    .update(`${credentials.nodeId.trim()}\n${credentials.operator.trim()}`)
     .digest('hex')
     .slice(0, 24);
   return `awb:${fingerprint}`;
 }
 
 export function readAwbCacheEndpointId(): string {
-  const profile = readAwbProfile();
-  if (!profile) throw new Error('AWB profile not configured');
-  return awbCacheEndpointId(profile);
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) throw new Error('AWB session not configured');
+  return awbCacheEndpointId(credentials);
 }
 
-export interface AwbProfileContext {
-  profile: AwbClientProfile;
+export interface AwbCredentialsContext {
+  credentials: AwbSessionCredentials;
   endpointId: string;
   generation: number;
 }
 
-export function captureAwbProfileContext(): AwbProfileContext {
-  const profile = readAwbProfile();
-  if (!profile) throw new Error('AWB profile not configured');
+export function captureAwbCredentialsContext(): AwbCredentialsContext {
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) throw new Error('AWB session not configured');
   return {
-    profile: { ...profile },
-    endpointId: awbCacheEndpointId(profile),
-    generation: profileGeneration,
+    credentials: { ...credentials },
+    endpointId: awbCacheEndpointId(credentials),
+    generation: credentialsGeneration,
   };
 }
 
-export function isAwbProfileContextCurrent(
-  context: Pick<AwbProfileContext, 'generation'>,
+export function isAwbCredentialsContextCurrent(
+  context: Pick<AwbCredentialsContext, 'generation'>,
 ): boolean {
-  return context.generation === profileGeneration;
+  return context.generation === credentialsGeneration;
 }
 
-export function readAwbProfileGeneration(): number {
-  return profileGeneration;
+export function readAwbCredentialsGeneration(): number {
+  return credentialsGeneration;
 }
 
-export function bumpAwbProfileGeneration(): number {
-  profileGeneration += 1;
-  return profileGeneration;
+export function bumpAwbCredentialsGeneration(): number {
+  credentialsGeneration += 1;
+  return credentialsGeneration;
 }
 
 function writeState(next: AwbConnectionState, bump = false): void {
-  if (bump) profileGeneration += 1;
+  if (bump) credentialsGeneration += 1;
   cache = next;
   atomicWriteFileSync(filePath(), `${JSON.stringify(next, null, 2)}\n`);
-  if (bump) notifyProfileChanged();
+  if (bump) notifyCredentialsChanged();
 }
 
-export function saveAwbProfile(profile: AwbClientProfile): AwbPublicSnapshot {
-  writeState({ profile, lastOkAt: null, lastError: null }, true);
+export function saveAwbSessionCredentials(credentials: AwbSessionCredentials): AwbPublicSnapshot {
+  writeState({ profile: credentials, lastOkAt: null, lastError: null }, true);
   return readAwbPublic();
 }
 
-export function clearAwbProfile(): AwbPublicSnapshot {
+export function clearAwbSessionCredentials(): AwbPublicSnapshot {
   writeState({ ...EMPTY_STATE }, true);
   return readAwbPublic();
 }
@@ -222,7 +208,6 @@ export function markAwbError(message: string): AwbPublicSnapshot {
 
 export const __testing = {
   filePath,
-  legacyFilePath,
   resetCache: () => {
     cache = null;
   },

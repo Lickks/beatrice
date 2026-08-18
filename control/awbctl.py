@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""awbctl — control plane for Beatrice (operators, tokens, roots, profiles)."""
+"""awbctl — control plane for Beatrice operators and execution nodes."""
 
 from __future__ import annotations
 
@@ -219,13 +219,9 @@ def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
 
 
 def cmd_operator_create(args: argparse.Namespace) -> int:
-    """Create operator fully provisioned (OS user + tree + default ws + pack)."""
+    """Create operator fully provisioned (OS user + tree + default workspace)."""
     store, settings = _store_from_args(args)
-    admin = AdminService(
-        store,
-        settings=settings,
-        public_base_url=getattr(args, "server_url", None),
-    )
+    admin = AdminService(store, settings=settings)
     try:
         res = admin.create_operator(
             args.name,
@@ -235,8 +231,6 @@ def cmd_operator_create(args: argparse.Namespace) -> int:
             unix_uid=getattr(args, "unix_uid", None),
             unix_gid=getattr(args, "unix_gid", None),
             home_dir=getattr(args, "home_dir", None),
-            issue_connection_pack=bool(getattr(args, "issue_pack", True)),
-            server_url=getattr(args, "server_url", None),
             auto_provision=True,
         )
     except ValueError as e:
@@ -297,7 +291,6 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
                 unix_gid=gid,
                 home_dir=home_dir,
                 create_unix_user=True,
-                issue_connection_pack=False,
                 auto_provision=True,
             )
             print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -424,86 +417,6 @@ def cmd_operator_reset_password(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_token_issue(args: argparse.Namespace) -> int:
-    store, settings = _store_from_args(args)
-    try:
-        tid, plain = store.issue_token(args.operator, args.label)
-    except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-    # plaintext only once
-    out = {
-        "token_id": tid,
-        "access_token": plain,
-        "operator": args.operator,
-        "label": args.label or "",
-        "note": "store access_token securely; it will not be shown again",
-    }
-    if args.profile:
-        op = store.get_operator_by_name(args.operator)
-        out["client_profile"] = {
-            "server_url": args.server_url
-            or settings.public_base_url
-            or f"http://{settings.host}:{settings.port}",
-            "access_token": plain,
-            "operator": args.operator,
-            "display_name": op.display_name if op else args.operator,
-        }
-    print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 0
-
-
-def cmd_token_list(args: argparse.Namespace) -> int:
-    store, _ = _store_from_args(args)
-    rows = store.list_tokens(args.operator)
-    # never print hashes as secrets; only metadata
-    print(json.dumps(rows, indent=2, ensure_ascii=False))
-    return 0
-
-
-def cmd_token_revoke(args: argparse.Namespace) -> int:
-    store, _ = _store_from_args(args)
-    ok = False
-    if args.token_id:
-        ok = store.revoke_token(args.token_id)
-    elif args.token:
-        ok = store.revoke_token_by_hash(args.token)
-    else:
-        print("error: provide --token-id or --token", file=sys.stderr)
-        return 1
-    if not ok:
-        print("error: token not found or already revoked", file=sys.stderr)
-        return 1
-    print(json.dumps({"revoked": True}))
-    return 0
-
-
-def cmd_client_profile(args: argparse.Namespace) -> int:
-    """Emit a connection pack. Requires a freshly issued token via --token."""
-    store, settings = _store_from_args(args)
-    op = store.get_operator_by_name(args.operator)
-    if not op:
-        print(f"error: unknown operator {args.operator}", file=sys.stderr)
-        return 1
-    if not args.token:
-        print(
-            "error: client-profile needs --token <plaintext> "
-            "(issue with: awbctl token issue --operator NAME --profile)",
-            file=sys.stderr,
-        )
-        return 1
-    profile = {
-        "server_url": args.server_url
-        or settings.public_base_url
-        or f"http://{settings.host}:{settings.port}",
-        "access_token": args.token,
-        "operator": op.name,
-        "display_name": op.display_name,
-    }
-    print(json.dumps(profile, indent=2, ensure_ascii=False))
-    return 0
-
-
 def cmd_workspace_create(args: argparse.Namespace) -> int:
     store, _ = _store_from_args(args)
     op = store.get_operator_by_name(args.operator)
@@ -548,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = op_sub.add_parser(
         "create",
-        help="create operator fully provisioned (OS user + tree + default ws + pack)",
+        help="create operator fully provisioned (OS user + tree + default workspace)",
     )
     c.add_argument("name")
     c.add_argument("--display-name", default=None)
@@ -558,18 +471,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="do not create default workspace",
     )
-    c.add_argument(
-        "--pack",
-        dest="issue_pack",
-        action="store_true",
-        help="also issue a connection pack (opt-in; product path is account login)",
-    )
-    c.add_argument("--server-url", default=None, help="public base URL baked into connection pack")
     c.add_argument("--unix-user", default=None, help="Linux username (default awb_<name>)")
     c.add_argument("--unix-uid", type=int, default=None)
     c.add_argument("--unix-gid", type=int, default=None)
     c.add_argument("--home-dir", default=None)
-    c.set_defaults(func=cmd_operator_create, default_workspace=True, issue_pack=False)
+    c.set_defaults(func=cmd_operator_create, default_workspace=True)
 
     c = op_sub.add_parser("list", help="list operators")
     c.set_defaults(func=cmd_operator_list)
@@ -608,33 +514,6 @@ def build_parser() -> argparse.ArgumentParser:
     c = op_sub.add_parser("doctor", help="run OS isolation checks for one operator")
     c.add_argument("name")
     c.set_defaults(func=cmd_operator_doctor)
-
-    # token
-    tok = sub.add_parser("token", help="manage access tokens")
-    tok_sub = tok.add_subparsers(dest="tok_cmd", required=True)
-
-    c = tok_sub.add_parser("issue", help="issue access token (plaintext once)")
-    c.add_argument("--operator", required=True)
-    c.add_argument("--label", default="")
-    c.add_argument("--profile", action="store_true", help="also print client_profile")
-    c.add_argument("--server-url", default=None)
-    c.set_defaults(func=cmd_token_issue)
-
-    c = tok_sub.add_parser("list", help="list token metadata")
-    c.add_argument("--operator", default=None)
-    c.set_defaults(func=cmd_token_list)
-
-    c = tok_sub.add_parser("revoke", help="revoke token")
-    c.add_argument("--token-id", default=None)
-    c.add_argument("--token", default=None, help="plaintext token")
-    c.set_defaults(func=cmd_token_revoke)
-
-    # client-profile
-    c = sub.add_parser("client-profile", help="export connection pack JSON")
-    c.add_argument("--operator", required=True)
-    c.add_argument("--token", required=True)
-    c.add_argument("--server-url", default=None)
-    c.set_defaults(func=cmd_client_profile)
 
     # workspace (local convenience)
     ws = sub.add_parser("workspace", help="local workspace helpers")

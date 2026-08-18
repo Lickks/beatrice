@@ -22,16 +22,24 @@ vi.mock('../fsBridge.js', () => ({
   awbReadFile: (...args: unknown[]) => awbReadFile(...args),
 }));
 
-vi.mock('../store.js', () => ({
-  readAwbProfile: () => ({
-    serverUrl: 'https://awb.example',
-    accessToken: 'tok',
+vi.mock('../store.js', () => {
+  const credentials = {
+    user: 'user-bob',
     operator: 'bob',
     displayName: 'Bob',
-  }),
-  captureAwbProfileContext: () => ({ generation: 1 }),
-  isAwbProfileContextCurrent: () => true,
-}));
+    controlAccessToken: 'control-token',
+    controlExpiresAt: 4_102_444_800_000,
+    nodeId: 'node-b',
+    nodeUrl: 'https://node-b.example',
+    nodeAccessToken: 'node-token',
+    nodeExpiresAt: 4_102_444_800_000,
+  };
+  return {
+    readAwbSessionCredentials: () => credentials,
+    captureAwbCredentialsContext: () => ({ credentials, endpointId: 'awb:test', generation: 1 }),
+    isAwbCredentialsContextCurrent: () => true,
+  };
+});
 
 vi.mock('../../security/sensitivePath.js', () => ({
   detectSensitivePath: () => false,

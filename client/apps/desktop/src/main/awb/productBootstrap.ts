@@ -6,7 +6,7 @@
 import { getAwbProductMode } from '../../shared/awbProductMode.js';
 import { getActiveAppSession } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
-import { readAwbProfile } from './store.js';
+import { readAwbSessionCredentials } from './store.js';
 
 const log = createLogger('awb/product-bootstrap');
 
@@ -16,7 +16,7 @@ let ran = false;
  * Call after auth IPC handlers are registered and before UI is considered ready.
  * Idempotent. Never throws into bootstrap.
  *
- * @param enterLocalMode 进入 local 会话（signed-out 且有 profile 时调用）
+ * @param enterLocalMode 进入 local 会话（signed-out 且有 session credentials 时调用）
  * @param restoreIdentity 恢复 AWB operator 身份并广播（local 会话已持久化、
  *   不走 enterLocalMode 时调用 —— 冷启动后 user 会因跳过身份恢复而变 null）
  */
@@ -43,8 +43,8 @@ export async function maybeEnterAwbLocalMode(
       }
       return;
     }
-    const profile = readAwbProfile();
-    if (!profile) {
+    const credentials = readAwbSessionCredentials();
+    if (!credentials) {
       log.info('AWB product bootstrap: no session, stay signed-out for login');
       return;
     }

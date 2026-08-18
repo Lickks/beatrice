@@ -80,7 +80,7 @@ export async function submitGithubIssueForSession(
           const { getAwbHttpClientOrNull } = await import('../awb/ipc.js');
           const client = getAwbHttpClientOrNull();
           if (!client) {
-            throw new Error('AWB profile not configured');
+            throw new Error('AWB session not configured');
           }
           const body = bodyFactory();
           const created = await client.rpc<{

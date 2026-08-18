@@ -30,10 +30,10 @@ import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
 import { awbReadFile, parseAwbWorkdir } from './fsBridge.js';
 import {
-  captureAwbProfileContext,
-  isAwbProfileContextCurrent,
-  readAwbProfile,
-  type AwbProfileContext,
+  captureAwbCredentialsContext,
+  isAwbCredentialsContextCurrent,
+  readAwbSessionCredentials,
+  type AwbCredentialsContext,
 } from './store.js';
 
 const log = createLogger('awb/remote-turn-change');
@@ -58,7 +58,7 @@ interface PendingAwbCapture {
   anchorClientId: string;
   createdAt: number;
   generation: number;
-  profileContext: AwbProfileContext;
+  credentialsContext: AwbCredentialsContext;
   workspaceLease: TurnChangeSetWorkspaceLease | null;
   capturedFiles: Map<string, CapturedAwbFile>;
   captureTasks: Map<string, Promise<void>>;
@@ -71,11 +71,11 @@ const pendingBySession = new Map<string, PendingAwbCapture>();
 const generationBySession = new Map<string, number>();
 
 function logicalWorkspaceKey(
-  profile: { nodeId: string; operator: string },
+  credentials: { nodeId: string; operator: string },
   workdir: string,
 ): string {
-  const server = profile.nodeId.trim().toLocaleLowerCase('en-US');
-  const operator = profile.operator.trim().toLocaleLowerCase('en-US');
+  const server = credentials.nodeId.trim().toLocaleLowerCase('en-US');
+  const operator = credentials.operator.trim().toLocaleLowerCase('en-US');
   return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
 }
 
@@ -161,16 +161,16 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   anchorClientId: string;
 }): Promise<void> {
   const workdir = resolveAwbWorkdir(opts.workDir);
-  const profile = readAwbProfile();
-  if (!profile) {
-    log.warn('AWB remote turn-change skipped (no profile)', { sessionId: opts.sessionId });
+  const credentials = readAwbSessionCredentials();
+  if (!credentials) {
+    log.warn('AWB remote turn-change skipped (no session credentials)', { sessionId: opts.sessionId });
     return;
   }
-  let profileContext: AwbProfileContext;
+  let credentialsContext: AwbCredentialsContext;
   try {
-    profileContext = captureAwbProfileContext();
+    credentialsContext = captureAwbCredentialsContext();
   } catch (err) {
-    log.warn('AWB remote turn-change skipped (profile context)', {
+    log.warn('AWB remote turn-change skipped (credentials context)', {
       sessionId: opts.sessionId,
       err: err instanceof Error ? err.message : String(err),
     });
@@ -187,7 +187,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   generationBySession.set(opts.sessionId, generation);
 
   const workspaceLease = beginLogicalTurnChangeSetWorkspace(
-    logicalWorkspaceKey(profile, workdir),
+    logicalWorkspaceKey(credentials, workdir),
     opts.sessionId,
   );
 
@@ -198,7 +198,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
     anchorClientId: opts.anchorClientId,
     createdAt: Date.now(),
     generation,
-    profileContext,
+    credentialsContext,
     workspaceLease,
     capturedFiles: new Map(),
     captureTasks: new Map(),
@@ -389,7 +389,7 @@ export async function finalizeAwbRemoteTurnChangeCapture(
   pending.finalized = true;
   pendingBySession.delete(sessionId);
 
-  if (!isAwbProfileContextCurrent(pending.profileContext)) {
+  if (!isAwbCredentialsContextCurrent(pending.credentialsContext)) {
     pending.workspaceLease?.finish();
     return;
   }
@@ -397,7 +397,7 @@ export async function finalizeAwbRemoteTurnChangeCapture(
   try {
     if (terminalState === 'partial') addIncomplete(pending, 'turn-failed');
     const unifiedDiff = await buildCapturedPatch(pending);
-    if (!isAwbProfileContextCurrent(pending.profileContext)) {
+    if (!isAwbCredentialsContextCurrent(pending.credentialsContext)) {
       pending.workspaceLease?.finish();
       return;
     }

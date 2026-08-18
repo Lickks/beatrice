@@ -31,7 +31,7 @@ import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
-import { readAwbProfile } from '../awb/store.js';
+import { readAwbSessionCredentials } from '../awb/store.js';
 import {
   REMOTE_HELPER_SERVER_NAME,
   withMcpRouteIdentity,
@@ -48,8 +48,8 @@ const log = createLogger('maker-host/awb-cc');
 const DEFAULT_CLAUDE_BIN = '/usr/bin/claude';
 
 function requireAwbClient(): AwbHttpClient {
-  const p = readAwbProfile();
-  if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
+  const p = readAwbSessionCredentials();
+  if (!p) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return createAwbNodeClient();
 }
 

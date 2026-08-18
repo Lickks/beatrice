@@ -5,10 +5,9 @@ vi.mock('../../utils/atomicWriteFile', () => ({ atomicWriteFileSync: vi.fn() }))
 
 import {
   awbCacheEndpointId,
-  clearAwbProfile,
-  onAwbProfileChanged,
-  parseStoredAwbProfile,
-  saveAwbProfile,
+  clearAwbSessionCredentials,
+  onAwbSessionCredentialsChanged,
+  saveAwbSessionCredentials,
 } from '../store';
 
 const base = {
@@ -44,28 +43,15 @@ describe('awbCacheEndpointId', () => {
   });
 });
 
-describe('AWB state compatibility boundary', () => {
-  it('rejects the legacy single-server profile schema', () => {
-    expect(() =>
-      parseStoredAwbProfile({
-        serverUrl: 'https://legacy.example',
-        accessToken: 'legacy-token',
-        operator: 'alice',
-        displayName: 'Alice',
-      }),
-    ).toThrow(/user required/);
-  });
-});
-
-describe('AWB profile change subscription', () => {
+describe('AWB session credentials change subscription', () => {
   it('notifies on save and clear, and supports unsubscribe', () => {
     const listener = vi.fn();
-    const unsubscribe = onAwbProfileChanged(listener);
-    saveAwbProfile(base);
-    clearAwbProfile();
+    const unsubscribe = onAwbSessionCredentialsChanged(listener);
+    saveAwbSessionCredentials(base);
+    clearAwbSessionCredentials();
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
-    saveAwbProfile({ ...base, nodeId: 'node-b' });
+    saveAwbSessionCredentials({ ...base, nodeId: 'node-b' });
     expect(listener).toHaveBeenCalledTimes(2);
   });
 });
