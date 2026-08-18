@@ -13,21 +13,27 @@ Execution Node 不部署 Admin Web，也不提供账号密码登录、全局管�
 
 | 页面 | 用途 |
 |---|---|
-| 账号 | 创建、启停、重置密码和指定归属节点 |
-| 节点 | 创建节点，查看心跳、资源、Claude 状态和活动会话 |
-| 用量 | 汇总各节点和用户用量 |
-| 设置 | Control Plane 全局设置 |
+| 账号 | 创建、启停、归档、重置密码和指定归属节点 |
+| 用量 | 按日期范围汇总各节点和用户用量 |
+| 资源 | 创建节点，查看节点及账号资源、Claude 状态和活动会话 |
+| 设置 | 管理并下发所有节点共享的全局运行配置 |
 | 客户端版本 | 上传版本包、填写公告并发布 |
 
 ## 节点管理
 
-1. 在“节点”页面创建节点，填写名称和客户端可达的 HTTPS 地址。
+1. 在“资源”页面创建节点，填写名称和客户端可达的 HTTPS 地址。
 2. 保存创建结果中只显示一次的 Node credential。
 3. 将 Node credential 和 CP 公钥配置到对应 Execution Node。
 4. 节点启动后通过 `/node/register` 注册，并周期调用 `/node/heartbeat`。
 5. 在 Admin Web 确认节点在线、资源正常且 Claude 凭证可用。
 
 Node credential 只用于注册和心跳。用户请求使用短期 Node access token；CP 管理节点使用短期 Node admin token。
+
+## 全局设置
+
+网关、默认模型、模型覆盖、权限模式、cc-mgr 回收策略、RPC 限流、上传上限、默认工作区配额和 GitLab 集成都由 Control Plane 保存。每次保存生成新的配置 revision，Execution Node 在注册或心跳时取得完整配置并回报应用状态。Admin Web 必须显示每个节点的目标 revision、已应用 revision 和失败原因。
+
+Claude OAuth 凭据、订阅状态、节点地址、维护状态和硬件资源仍逐节点管理，不进入全局配置。隔离模式固定为 `os_user_sandbox`，没有其它选项或降级路径。
 
 ## 账号管理
 
