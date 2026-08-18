@@ -14,6 +14,7 @@ from awb_server.control_plane import ControlPlaneService, LoginError, Validation
 from awb_server.control_store import AuthenticationError, InMemoryControlStore, SCHEMA_VERSION, hash_secret
 from awb_server.main import create_control_plane_app
 from awb_server.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
+from awb_server.node_agent import NodeAgent
 
 
 class ControlPlaneServiceTests(unittest.TestCase):
@@ -28,9 +29,9 @@ class ControlPlaneServiceTests(unittest.TestCase):
             node_admin_ttl_seconds=120,
         )
 
-    def test_schema_is_v1(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, 1)
-        self.assertEqual(self.store.schema_version, 1)
+    def test_schema_is_v2(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertEqual(self.store.schema_version, 2)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -103,6 +104,23 @@ class ControlPlaneServiceTests(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             self.service.refresh_node_token(refreshed["control_token"])
 
+    def test_password_reset_revokes_all_control_sessions(self) -> None:
+        node = self.service.create_node(name="node-a", public_url="https://node-a.example")["node"]
+        user = self.service.create_user(
+            username="alice", password="password-123", node_id=node["id"]
+        )["user"]
+        first = self.service.password_login(username="alice", password="password-123")
+        second = self.service.password_login(username="alice", password="password-123")
+        updated = self.service.update_user(user["id"], password="new-password-123")
+        self.assertEqual(updated["revoked_control_sessions"], 2)
+        for token in (first["control_token"], second["control_token"]):
+            with self.assertRaises(AuthenticationError):
+                self.service.refresh_node_token(token)
+        self.assertEqual(
+            self.service.password_login(username="alice", password="new-password-123")["user"]["id"],
+            user["id"],
+        )
+
     def test_assignment_revision_changes_only_when_node_changes(self) -> None:
         node_a = self.service.create_node(name="node-a", public_url="https://a.example")["node"]
         node_b = self.service.create_node(name="node-b", public_url="https://b.example")["node"]
@@ -160,6 +178,37 @@ class ControlPlaneServiceTests(unittest.TestCase):
             )
         with self.assertRaises(ValidationError):
             self.service.create_node(name="node-a", public_url="file:///tmp/node")
+
+
+class NodeAgentConfigTests(unittest.IsolatedAsyncioTestCase):
+    async def test_config_apply_failure_is_reported_on_next_heartbeat(self) -> None:
+        responses = [
+            {"runtime_config": {"revision": 4, "settings": {"permission_mode": "ask"}}},
+            {"runtime_config": {"revision": 4, "settings": {"permission_mode": "ask"}}},
+        ]
+        sent: list[dict] = []
+
+        def transport(url: str, payload: dict, credential: str) -> dict:
+            sent.append(payload)
+            return responses.pop(0)
+
+        def fail_apply(payload: dict) -> dict:
+            raise RuntimeError("mysql write failed")
+
+        settings = Settings(
+            node_id="node-a", node_name="node-a", node_public_url="https://node-a.example",
+            control_plane_url="https://control.example", node_credential="credential",
+        )
+        agent = NodeAgent(
+            settings, snapshot=lambda: {}, subscription_status=lambda: {}, live_sessions=lambda: [],
+            apply_runtime_config=fail_apply, transport=transport,
+        )
+        await agent.register_once()
+        self.assertEqual(agent.config_sync_status, "failed")
+        await agent.heartbeat_once()
+        self.assertEqual(sent[1]["config_revision"], 0)
+        self.assertEqual(sent[1]["config_sync_status"], "failed")
+        self.assertEqual(sent[1]["config_sync_error"], "mysql write failed")
 
 
 class NodeTokenTests(unittest.TestCase):
@@ -263,11 +312,13 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 },
             )
             self.assertEqual(created.status_code, 200)
-            self.assertEqual(created.json()["result"]["operator"]["username"], "alice")
+            created_result = created.json()["result"]
+            self.assertEqual(created_result["operator"]["username"], "alice")
+            self.assertTrue(created_result["initial_password"])
 
             login = client.post(
                 "/auth/login",
-                json={"username": "alice", "password": "password-123"},
+                json={"username": "alice", "password": created_result["initial_password"]},
             )
             self.assertEqual(login.status_code, 200)
             result = login.json()["result"]
@@ -324,12 +375,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             headers = {"Authorization": "Bearer admin-test"}
 
             node_methods = {
-                "admin_node_settings_get": ("settings_get", {}),
-                "admin_node_settings_patch": ("settings_patch", {"rate_limit_max": 50}),
                 "admin_node_model_catalog_refresh": ("model_catalog_refresh", {}),
                 "admin_node_model_connection_test": ("model_connection_test", {"model_id": "model-a"}),
-                "admin_node_model_override_set": ("model_override_set", {"model_id": "model-a", "context_window": 100000}),
-                "admin_node_model_override_delete": ("model_override_delete", {"model_id": "model-a"}),
                 "admin_node_claude_credential_status": ("claude_credential_status", {}),
                 "admin_node_claude_credential_sync": ("claude_credential_sync", {}),
                 "admin_node_claude_credential_verify": ("claude_credential_verify", {}),
@@ -377,7 +424,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             for sent in requests:
                 self.assertEqual(sent["claims"]["aud"], "node-admin")
                 self.assertEqual(sent["claims"]["node_id"], node_id)
-                self.assertLessEqual(sent["claims"]["exp"] - sent["claims"]["iat"], 300)
+                self.assertEqual(sent["claims"]["exp"] - sent["claims"]["iat"], 3600)
 
             before = len(requests)
             rejected = client.post(
@@ -390,6 +437,151 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             )
             self.assertEqual(rejected.status_code, 400, rejected.text)
             self.assertEqual(len(requests), before)
+
+    def test_global_runtime_config_sync_and_failure_status(self) -> None:
+        store = InMemoryControlStore()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = service.create_node(name="node-a", public_url="https://node-a.example")
+            headers = {"Authorization": "Bearer admin-test"}
+            changed = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_set", "params": {
+                    "gateway_base_url": "https://gateway.example",
+                    "gateway_api_key": "secret-key",
+                    "gateway_default_model": "model-a",
+                    "subscription_default_model": "claude-sonnet-4-5",
+                    "model_overrides": {"model-a": {
+                        "display_name": "Model A", "context_window": 200000,
+                        "efforts": ["low", "high"], "default_effort": "high",
+                    }},
+                    "permission_mode": "ask", "ccmgr_max_live_sessions": 8,
+                    "ccmgr_session_idle_ms": 120000, "ccmgr_idle_reap_interval_ms": 10000,
+                    "rate_limit_enabled": True, "rate_limit_max": 50,
+                    "rate_limit_window_sec": 30, "upload_max_bytes": 10485760,
+                    "workspace_quota_enabled": True, "workspace_quota_bytes": 1073741824,
+                    "gitlab_base_url": "https://gitlab.example", "gitlab_project_path": "group/project",
+                    "gitlab_token": "gitlab-secret", "isolation_default_mode": "os_user_sandbox",
+                }},
+            ).json()["result"]
+            self.assertEqual(changed["revision"], 2)
+            self.assertEqual(changed["gateway"]["base_url"], "https://gateway.example")
+            self.assertTrue(changed["gateway"]["api_key_configured"])
+            self.assertNotIn("api_key", changed["gateway"])
+            self.assertEqual(changed["runtime"]["permission_mode"], "ask")
+            self.assertEqual(changed["workspace"]["quota_bytes"], 1073741824)
+            self.assertTrue(changed["gitlab"]["token_configured"])
+            self.assertNotIn("token", changed["gitlab"])
+            self.assertEqual(changed["sync"]["nodes"][0]["status"], "pending")
+
+            registered = client.post(
+                "/node/register",
+                headers={"Authorization": f"Bearer {created['credential']}"},
+                json={"node_id": created["node"]["id"], "config_revision": 0},
+            ).json()["result"]
+            self.assertEqual(registered["runtime_config"]["settings"]["gateway_api_key"], "secret-key")
+            self.assertEqual(registered["runtime_config"]["revision"], 2)
+
+            client.post(
+                "/node/heartbeat",
+                headers={"Authorization": f"Bearer {created['credential']}"},
+                json={"node_id": created["node"]["id"], "config_revision": 1,
+                      "config_sync_status": "failed", "config_sync_error": "db unavailable"},
+            )
+            status_payload = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            status = status_payload["sync"]["nodes"][0]
+            self.assertEqual(status_payload["auth"]["modes"], ["gateway", "claude_subscription"])
+            self.assertEqual(status_payload["control_session_ttl_sec"], settings.control_session_ttl_sec)
+            self.assertEqual(status["status"], "failed")
+            self.assertEqual(status["error"], "db unavailable")
+
+    def test_admin_operator_get_accepts_user_id_and_lifecycle_calls_node(self) -> None:
+        import json
+
+        class NodeResponse:
+            def __enter__(self): return self
+            def __exit__(self, *_): return None
+            def read(self): return json.dumps({"result": {"ok": True}}).encode()
+
+        store = InMemoryControlStore()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ), patch("awb_server.main.urllib.request.urlopen", return_value=NodeResponse()):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            node = service.create_node(name="node-a", public_url="https://node-a.example")["node"]
+            user = service.create_user(username="alice", node_id=node["id"])["user"]
+            headers = {"Authorization": "Bearer admin-test"}
+            fetched = client.post("/rpc", headers=headers, json={
+                "method": "admin_operator_get", "params": {"user_id": user["id"]},
+            }).json()["result"]
+            self.assertEqual(fetched["id"], user["id"])
+            archived = client.post("/rpc", headers=headers, json={
+                "method": "admin_operator_archive", "params": {"user_id": user["id"]},
+            }).json()["result"]
+            self.assertEqual(archived["operator"]["lifecycle"], "archived")
+            self.assertFalse(archived["operator"]["active"])
+
+    def test_usage_queries_each_node_for_requested_hourly_range(self) -> None:
+        import json
+
+        requested: list[dict] = []
+        class NodeResponse:
+            def __init__(self, payload): self.payload = payload
+            def __enter__(self): return self
+            def __exit__(self, *_): return None
+            def read(self): return json.dumps({"result": self.payload}).encode()
+
+        def urlopen(request, timeout=0):
+            body = json.loads(request.data)
+            requested.append(body)
+            return NodeResponse({
+                "totals": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5,
+                           "turns": 1, "sessions": 1, "operators": 1},
+                "daily": [{"day": "2026-08-18 09", "input_tokens": 2, "output_tokens": 3,
+                           "total_tokens": 5, "turns": 1, "sessions": 1}],
+                "models": [{"model": "model-a", "input_tokens": 2, "output_tokens": 3,
+                            "total_tokens": 5, "turns": 1}],
+                "per_operator": [{"operator": "alice", "input_tokens": 2, "output_tokens": 3,
+                                  "total_tokens": 5, "turns": 1,
+                                  "daily": [{"day": "2026-08-18 09", "total_tokens": 5}]}],
+            })
+
+        store = InMemoryControlStore()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ), patch("awb_server.main.urllib.request.urlopen", side_effect=urlopen):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            for name in ("node-a", "node-b"):
+                service.create_node(name=name, public_url=f"https://{name}.example")
+            result = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                "method": "admin_usage_overview",
+                "params": {"start_date": "2026-08-18", "end_date": "2026-08-18"},
+            }).json()["result"]
+            self.assertEqual(result["granularity"], "hour")
+            self.assertEqual(result["totals"]["total_tokens"], 10)
+            self.assertEqual(result["daily"], [{"day": "2026-08-18 09", "input_tokens": 4,
+                                                 "output_tokens": 6, "total_tokens": 10,
+                                                 "total_cost_usd": 0.0, "turns": 2, "sessions": 2}])
+            self.assertEqual(result["per_operator"][0]["daily"][0]["total_tokens"], 10)
+            self.assertTrue(result["complete"])
+            self.assertEqual(len(requested), 2)
+            self.assertTrue(all(row["params"] == {"start_date": "2026-08-18", "end_date": "2026-08-18"} for row in requested))
 
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
         store = InMemoryControlStore()
@@ -418,7 +610,12 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                             "memory": {"used_bytes": 40, "total_bytes": 100},
                             "disk": {"used_bytes": 25, "total_bytes": 100},
                         },
-                        "operators": [{"process_count": 3}],
+                        "operators": [{
+                            "claude": {
+                                "process_count": 3,
+                                "live_sessions": {"count": 2, "sessions": [{"id": "a"}, {"id": "b"}]},
+                            }
+                        }],
                     },
                     "live_sessions": [{"id": "session-1"}],
                 },
@@ -432,7 +629,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(resource["cpu_percent"], 12.5)
             self.assertEqual(resource["memory_percent"], 40.0)
             self.assertEqual(resource["disk_percent"], 25.0)
-            self.assertEqual(resource["active_sessions"], 1)
+            self.assertEqual(resource["active_sessions"], 2)
             self.assertEqual(resource["process_count"], 3)
 
 

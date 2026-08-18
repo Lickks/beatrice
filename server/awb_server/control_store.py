@@ -16,7 +16,7 @@ from pymysql.err import IntegrityError
 
 from .store import MysqlConfig, hash_password, verify_password_hash
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def utc_now() -> datetime:
@@ -69,6 +69,7 @@ class ControlStoreProtocol(Protocol):
     def get_user(self, user_id: str) -> dict[str, Any] | None: ...
     def get_user_by_username(self, username: str) -> dict[str, Any] | None: ...
     def list_users(self) -> list[dict[str, Any]]: ...
+    def user_session_summary(self, user_id: str) -> dict[str, Any]: ...
     def list_user_projections(self, node_id: str) -> list[dict[str, Any]]: ...
     def delete_user(self, user_id: str) -> bool: ...
     def authenticate_user(self, username: str, password: str) -> dict[str, Any] | None: ...
@@ -78,6 +79,7 @@ class ControlStoreProtocol(Protocol):
     def get_control_session(self, token_hash: str) -> dict[str, Any] | None: ...
     def refresh_control_session(self, *, old_token_hash: str, new_token_hash: str, expires_at: str) -> dict[str, Any]: ...
     def revoke_control_session(self, token_hash: str) -> bool: ...
+    def revoke_user_control_sessions(self, user_id: str) -> int: ...
     def get_platform_setting(self, key: str) -> Any | None: ...
     def set_platform_setting(self, key: str, value: Any, *, updated_by: str | None = None) -> None: ...
 
@@ -100,6 +102,11 @@ _SCHEMA_DDL = (
         server_version VARCHAR(128) NULL,
         last_heartbeat_at VARCHAR(40) NULL,
         metadata_json JSON NULL,
+        desired_config_revision BIGINT NOT NULL DEFAULT 0,
+        applied_config_revision BIGINT NOT NULL DEFAULT 0,
+        config_sync_status VARCHAR(32) NOT NULL DEFAULT 'pending',
+        config_sync_error TEXT NULL,
+        config_applied_at VARCHAR(40) NULL,
         created_at VARCHAR(40) NOT NULL,
         updated_at VARCHAR(40) NOT NULL,
         UNIQUE KEY uq_control_nodes_name (name)
@@ -112,6 +119,7 @@ _SCHEMA_DDL = (
         display_name VARCHAR(256) NOT NULL,
         password_hash VARCHAR(256) NOT NULL,
         active TINYINT(1) NOT NULL DEFAULT 1,
+        lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
         created_at VARCHAR(40) NOT NULL,
         updated_at VARCHAR(40) NOT NULL,
         UNIQUE KEY uq_control_users_username (username)
@@ -208,13 +216,23 @@ class ControlStore:
                     cur.execute(statement)
                 cur.execute("SELECT version FROM schema_meta WHERE component = 'control-plane'")
                 row = cur.fetchone()
-                if row and int(row["version"]) != SCHEMA_VERSION:
+                if row and int(row["version"]) > SCHEMA_VERSION:
                     raise ControlStoreError(
                         f"unsupported control schema version: {row['version']}"
                     )
+                if row and int(row["version"]) < 2:
+                    for statement in (
+                        "ALTER TABLE users ADD COLUMN lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' AFTER active",
+                        "ALTER TABLE nodes ADD COLUMN desired_config_revision BIGINT NOT NULL DEFAULT 0 AFTER metadata_json",
+                        "ALTER TABLE nodes ADD COLUMN applied_config_revision BIGINT NOT NULL DEFAULT 0 AFTER desired_config_revision",
+                        "ALTER TABLE nodes ADD COLUMN config_sync_status VARCHAR(32) NOT NULL DEFAULT 'pending' AFTER applied_config_revision",
+                        "ALTER TABLE nodes ADD COLUMN config_sync_error TEXT NULL AFTER config_sync_status",
+                        "ALTER TABLE nodes ADD COLUMN config_applied_at VARCHAR(40) NULL AFTER config_sync_error",
+                    ):
+                        cur.execute(statement)
                 cur.execute(
                     "INSERT INTO schema_meta(component, version, updated_at) VALUES (%s, %s, %s) "
-                    "ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at)",
+                    "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
                     ("control-plane", SCHEMA_VERSION, iso_utc()),
                 )
 
@@ -223,6 +241,7 @@ class ControlStore:
         result = dict(row)
         result.pop("password_hash", None)
         result["active"] = bool(result["active"])
+        result["lifecycle"] = str(result.get("lifecycle") or "active")
         return result
 
     @staticmethod
@@ -272,7 +291,11 @@ class ControlStore:
                 return self._public_node(row) if row else None
 
     def update_node(self, node_id: str, **changes: Any) -> dict[str, Any]:
-        allowed = {"name", "public_url", "status", "maintenance"}
+        allowed = {
+            "name", "public_url", "status", "maintenance", "desired_config_revision",
+            "applied_config_revision", "config_sync_status", "config_sync_error",
+            "config_applied_at",
+        }
         values = {key: value for key, value in changes.items() if key in allowed}
         if not values:
             node = self.get_node(node_id)
@@ -333,7 +356,11 @@ class ControlStore:
 
     def _node_runtime_update(self, node_id: str, *, heartbeat: bool, **changes: Any) -> dict[str, Any]:
         import json
-        allowed = {"public_url", "server_version", "metadata"}
+        allowed = {
+            "public_url", "server_version", "metadata", "desired_config_revision",
+            "applied_config_revision", "config_sync_status", "config_sync_error",
+            "config_applied_at",
+        }
         values = {key: value for key, value in changes.items() if key in allowed}
         if "metadata" in values:
             values["metadata_json"] = json.dumps(values.pop("metadata"), separators=(",", ":"))
@@ -364,9 +391,9 @@ class ControlStore:
             with self._conn() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                        "INSERT INTO users(id,username,display_name,password_hash,active,created_at,updated_at) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                        (user_id, username, display_name or username, hash_password(password), int(active), now, now),
+                        "INSERT INTO users(id,username,display_name,password_hash,active,lifecycle,created_at,updated_at) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (user_id, username, display_name or username, hash_password(password), int(active), "active" if active else "suspended", now, now),
                     )
         except IntegrityError as exc:
             raise ConflictError(f"username already exists: {username}") from exc
@@ -375,7 +402,7 @@ class ControlStore:
         return user
 
     def update_user(self, user_id: str, **changes: Any) -> dict[str, Any]:
-        allowed = {"username", "display_name", "active"}
+        allowed = {"username", "display_name", "active", "lifecycle"}
         values = {key: value for key, value in changes.items() if key in allowed}
         if "password" in changes:
             values["password_hash"] = hash_password(str(changes["password"]))
@@ -386,6 +413,13 @@ class ControlStore:
             return user
         if "active" in values:
             values["active"] = int(bool(values["active"]))
+            if "lifecycle" not in values:
+                values["lifecycle"] = "active" if values["active"] else "suspended"
+        if "lifecycle" in values:
+            lifecycle = str(values["lifecycle"])
+            if lifecycle not in {"active", "suspended", "archived"}:
+                raise ValueError(f"invalid lifecycle: {lifecycle}")
+            values["active"] = int(lifecycle == "active")
         values["updated_at"] = iso_utc()
         sql = "UPDATE users SET " + ",".join(f"{key}=%s" for key in values) + " WHERE id=%s"
         try:
@@ -424,6 +458,21 @@ class ControlStore:
                 )
                 return [self._public_user(row) for row in cur.fetchall()]
 
+    def user_session_summary(self, user_id: str) -> dict[str, Any]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) AS active_count, MAX(COALESCE(refreshed_at,created_at)) AS last_session_at "
+                    "FROM control_sessions WHERE user_id=%s AND revoked_at IS NULL AND expires_at>%s",
+                    (user_id, iso_utc()),
+                )
+                row = cur.fetchone() or {}
+        return {
+            "control_session_count": int(row.get("active_count") or 0),
+            "last_login_at": row.get("last_session_at"),
+            "last_control_session_at": row.get("last_session_at"),
+        }
+
     def list_user_projections(self, node_id: str) -> list[dict[str, Any]]:
         return [
             {
@@ -431,6 +480,7 @@ class ControlStore:
                 "username": user["username"],
                 "display_name": user["display_name"],
                 "active": bool(user["active"]),
+                "lifecycle": str(user.get("lifecycle") or "active"),
                 "assignment_revision": int(user["assignment_revision"]),
             }
             for user in self.list_users()
@@ -531,6 +581,15 @@ class ControlStore:
                 )
                 return cur.rowcount > 0
 
+    def revoke_user_control_sessions(self, user_id: str) -> int:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE control_sessions SET revoked_at=%s WHERE user_id=%s AND revoked_at IS NULL",
+                    (iso_utc(), user_id),
+                )
+                return int(cur.rowcount)
+
     def get_platform_setting(self, key: str) -> Any | None:
         import json
 
@@ -595,6 +654,9 @@ class InMemoryControlStore:
                 "id": node_id or new_id("node_"), "name": name, "public_url": public_url,
                 "status": "offline", "maintenance": bool(maintenance), "server_version": None,
                 "last_heartbeat_at": None, "metadata": {}, "created_at": now, "updated_at": now,
+                "desired_config_revision": 0, "applied_config_revision": 0,
+                "config_sync_status": "pending", "config_sync_error": None,
+                "config_applied_at": None,
             }
             credential = credential or new_opaque_token("ncred_")
             self.nodes[node["id"]] = node
@@ -617,7 +679,11 @@ class InMemoryControlStore:
                 raise NotFoundError(f"node not found: {node_id}")
             if "name" in changes and any(row["name"] == changes["name"] and row["id"] != node_id for row in self.nodes.values()):
                 raise ConflictError("node name already exists")
-            for key in ("name", "public_url", "status", "maintenance"):
+            for key in (
+                "name", "public_url", "status", "maintenance", "desired_config_revision",
+                "applied_config_revision", "config_sync_status", "config_sync_error",
+                "config_applied_at",
+            ):
                 if key in changes:
                     node[key] = bool(changes[key]) if key == "maintenance" else changes[key]
             node["updated_at"] = iso_utc()
@@ -652,7 +718,11 @@ class InMemoryControlStore:
             node = self.nodes.get(node_id)
             if not node:
                 raise NotFoundError(f"node not found: {node_id}")
-            for key in ("public_url", "server_version", "metadata"):
+            for key in (
+                "public_url", "server_version", "metadata", "desired_config_revision",
+                "applied_config_revision", "config_sync_status", "config_sync_error",
+                "config_applied_at",
+            ):
                 if key in changes:
                     node[key] = copy.deepcopy(changes[key])
             now = iso_utc()
@@ -672,7 +742,8 @@ class InMemoryControlStore:
             now = iso_utc()
             row = {
                 "id": new_id("user_"), "username": username, "display_name": display_name or username,
-                "password_hash": hash_password(password), "active": bool(active), "created_at": now, "updated_at": now,
+                "password_hash": hash_password(password), "active": bool(active),
+                "lifecycle": "active" if active else "suspended", "created_at": now, "updated_at": now,
             }
             self.users[row["id"]] = row
             return self._public_user(row)
@@ -684,9 +755,16 @@ class InMemoryControlStore:
                 raise NotFoundError(f"user not found: {user_id}")
             if "username" in changes and any(user["username"] == changes["username"] and user["id"] != user_id for user in self.users.values()):
                 raise ConflictError("username already exists")
-            for key in ("username", "display_name", "active"):
+            for key in ("username", "display_name", "active", "lifecycle"):
                 if key in changes:
                     row[key] = bool(changes[key]) if key == "active" else changes[key]
+            if "active" in changes and "lifecycle" not in changes:
+                row["lifecycle"] = "active" if row["active"] else "suspended"
+            if "lifecycle" in changes:
+                lifecycle = str(changes["lifecycle"])
+                if lifecycle not in {"active", "suspended", "archived"}:
+                    raise ValueError(f"invalid lifecycle: {lifecycle}")
+                row["active"] = lifecycle == "active"
             if "password" in changes:
                 row["password_hash"] = hash_password(str(changes["password"]))
             row["updated_at"] = iso_utc()
@@ -710,6 +788,21 @@ class InMemoryControlStore:
             result.append(user)
         return result
 
+    def user_session_summary(self, user_id: str) -> dict[str, Any]:
+        active = [
+            row for row in self.control_sessions.values()
+            if row["user_id"] == user_id and row.get("revoked_at") is None and row["expires_at"] > iso_utc()
+        ]
+        last = max(
+            (str(row.get("refreshed_at") or row.get("created_at") or "") for row in active),
+            default=None,
+        )
+        return {
+            "control_session_count": len(active),
+            "last_login_at": last,
+            "last_control_session_at": last,
+        }
+
     def list_user_projections(self, node_id: str) -> list[dict[str, Any]]:
         return [
             {
@@ -717,6 +810,7 @@ class InMemoryControlStore:
                 "username": user["username"],
                 "display_name": user["display_name"],
                 "active": bool(user["active"]),
+                "lifecycle": str(user.get("lifecycle") or "active"),
                 "assignment_revision": int(user["assignment_revision"]),
             }
             for user in self.list_users()
@@ -791,6 +885,15 @@ class InMemoryControlStore:
                 return False
             row["revoked_at"] = iso_utc()
             return True
+
+    def revoke_user_control_sessions(self, user_id: str) -> int:
+        revoked = 0
+        with self._lock:
+            for row in self.control_sessions.values():
+                if row["user_id"] == user_id and row["revoked_at"] is None:
+                    row["revoked_at"] = iso_utc()
+                    revoked += 1
+        return revoked
 
     def get_platform_setting(self, key: str) -> Any | None:
         return copy.deepcopy(self.platform_settings.get(key))

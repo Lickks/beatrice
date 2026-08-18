@@ -103,7 +103,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         snapshot=lambda: resources.snapshot(refresh=True),
         subscription_status=engine_auth.status,
         live_sessions=lambda: [row for row in store.list_sessions_all() if row.get("status") == "running"],
-        usage_overview=lambda: store.usage_overview(days=90),
+        usage_overview=store.usage_overview,
+        apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),
         projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),
         projection_reconcile=projections.reconcile,
     )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -42,6 +43,9 @@ class NodeBody(BaseModel):
     resources: dict[str, Any] | None = None
     subscription: dict[str, Any] | None = None
     live_sessions: list[dict[str, Any]] | None = None
+    config_revision: int | None = None
+    config_sync_status: str | None = None
+    config_sync_error: str | None = None
     usage: dict[str, Any] | None = None
 
 
@@ -76,6 +80,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         ControlStore,
         ControlStoreError,
         NotFoundError,
+        iso_utc,
     )
     from .node_tokens import NodeTokenSigner, load_or_create_private_key
     from .client_release import (
@@ -123,6 +128,39 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             saved_control_settings.get("node_admin_token_ttl_sec")
             or service.node_admin_ttl_seconds
         )
+
+    def _runtime_config() -> dict[str, Any]:
+        saved = store.get_platform_setting("runtime.config")
+        if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
+            return saved
+        settings_payload = {
+            "public_base_url": str(settings.public_base_url or "").rstrip("/"),
+            "auth_mode": os.environ.get("AWB_ENGINE_AUTH_MODE") or "gateway",
+            "gateway_base_url": (os.environ.get("ANTHROPIC_BASE_URL") or "").rstrip("/") or None,
+            "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
+            "gateway_default_model": os.environ.get("ANTHROPIC_MODEL") or "deepseek-v4-flash",
+            "subscription_default_model": os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL") or "claude-sonnet-4-5",
+            "model_overrides": {},
+            "permission_mode": os.environ.get("AWB_CLAUDE_PERMISSION_MODE") or "bypassPermissions",
+            "ccmgr_max_live_sessions": int(os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS") or 5),
+            "ccmgr_session_idle_ms": int(os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS") or 1_800_000),
+            "ccmgr_idle_reap_interval_ms": int(os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS") or 60_000),
+            "rate_limit_enabled": bool(settings.rate_limit_enabled),
+            "rate_limit_max": int(settings.rate_limit_max),
+            "rate_limit_window_sec": float(settings.rate_limit_window_sec),
+            "upload_max_bytes": int(getattr(settings, "upload_max_bytes", 500 * 1024 * 1024)),
+            "workspace_quota_enabled": bool(settings.workspace_quota_enabled),
+            "workspace_quota_bytes": int(settings.workspace_quota_bytes or 0),
+            "gitlab_base_url": (os.environ.get("AWB_GITLAB_BASE_URL") or "").rstrip("/"),
+            "gitlab_project_path": (os.environ.get("AWB_GITLAB_PROJECT_PATH") or "").strip("/"),
+            "gitlab_token": os.environ.get("AWB_GITLAB_TOKEN") or None,
+            "isolation_default_mode": "os_user_sandbox",
+        }
+        initial = {"revision": 1, "settings": settings_payload, "updated_at": None}
+        store.set_platform_setting("runtime.config", initial, updated_by="bootstrap")
+        return initial
+
+    _runtime_config()
     bootstrap_raw = os.environ.get("AWB_BOOTSTRAP_NODES_JSON", "").strip()
     if bootstrap_raw:
         try:
@@ -201,9 +239,46 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             metadata["subscription"] = body.subscription
         if body.live_sessions is not None:
             metadata["live_sessions"] = body.live_sessions
-        if body.usage is not None:
-            metadata["usage"] = body.usage
         return metadata or None
+
+    def _node_sync_payload(body: NodeBody, result: dict[str, Any]) -> dict[str, Any]:
+        desired = _runtime_config()
+        revision = int(desired["revision"])
+        reported_revision = max(0, int(body.config_revision or 0))
+        status = str(body.config_sync_status or ("applied" if reported_revision == revision else "pending"))
+        if reported_revision == revision and status == "applied":
+            service.store.update_node(
+                body.node_id,
+                desired_config_revision=revision,
+                applied_config_revision=reported_revision,
+                config_sync_status="applied",
+                config_sync_error=None,
+                config_applied_at=iso_utc(),
+            )
+        elif status == "failed":
+            service.store.update_node(
+                body.node_id,
+                desired_config_revision=revision,
+                applied_config_revision=reported_revision,
+                config_sync_status="failed",
+                config_sync_error=str(body.config_sync_error or "runtime config apply failed")[:2000],
+            )
+        else:
+            service.store.update_node(
+                body.node_id,
+                desired_config_revision=revision,
+                applied_config_revision=reported_revision,
+                config_sync_status="pending",
+                config_sync_error=None,
+            )
+        result["runtime_config"] = desired
+        result["config_sync"] = {
+            "desired_revision": revision,
+            "applied_revision": reported_revision,
+            "status": status,
+            "error": body.config_sync_error,
+        }
+        return result
 
     @app.post("/node/register")
     def node_register(body: NodeBody, authorization: str | None = Header(default=None)) -> Any:
@@ -217,7 +292,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             )
             result["control_signing_public_key"] = signer.public_key_pem
             result["user_projections"] = store.list_user_projections(body.node_id)
-            return result
+            return _node_sync_payload(body, result)
 
         return _result(register)
 
@@ -231,7 +306,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 metadata=_node_metadata(body),
             )
             result["user_projections"] = store.list_user_projections(body.node_id)
-            return result
+            return _node_sync_payload(body, result)
 
         return _result(heartbeat)
 
@@ -240,11 +315,32 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if user is None:
             raise NotFoundError(f"user not found: {identifier}")
         assignment = store.get_user_assignment(user["id"])
+        node = service.get_node(assignment["node_id"]) if assignment else None
+        resource_user: dict[str, Any] = {}
+        if node:
+            resources = (node.get("metadata") or {}).get("resources") or {}
+            operators = resources.get("operators") if isinstance(resources, dict) else []
+            resource_user = next(
+                (
+                    row for row in (operators if isinstance(operators, list) else [])
+                    if isinstance(row, dict) and str(row.get("operator_id") or "") == user["id"]
+                ),
+                {},
+            )
+        disk = resource_user.get("disk") if isinstance(resource_user.get("disk"), dict) else {}
+        claude = resource_user.get("claude") if isinstance(resource_user.get("claude"), dict) else {}
+        live_sessions = claude.get("live_sessions") if isinstance(claude.get("live_sessions"), dict) else {}
         return {
             **user,
+            **store.user_session_summary(user["id"]),
             "name": user["username"],
             "home_node_id": assignment["node_id"] if assignment else None,
+            "home_node_name": node.get("name") if node else None,
             "assignment_revision": assignment["revision"] if assignment else None,
+            "isolation_mode": "os_user_sandbox",
+            "workspace_count": len(disk.get("workspaces") or []),
+            "session_count": int(live_sessions.get("count") or 0),
+            "last_session_at": resource_user.get("last_activity_at"),
         }
 
     def _nodes() -> list[dict[str, Any]]:
@@ -280,7 +376,24 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             disk_used = int(disk.get("used_bytes") or 0)
             operators = resources.get("operators") if isinstance(resources, dict) else []
             process_count = sum(
-                int(row.get("process_count") or 0)
+                int(
+                    row.get("process_count")
+                    or ((row.get("claude") or {}).get("process_count") if isinstance(row.get("claude"), dict) else 0)
+                    or 0
+                )
+                for row in (operators if isinstance(operators, list) else [])
+                if isinstance(row, dict)
+            )
+            active_sessions = sum(
+                int(
+                    row.get("active_sessions")
+                    or (
+                        ((row.get("claude") or {}).get("live_sessions") or {}).get("count")
+                        if isinstance((row.get("claude") or {}).get("live_sessions"), dict)
+                        else 0
+                    )
+                    or 0
+                )
                 for row in (operators if isinstance(operators, list) else [])
                 if isinstance(row, dict)
             )
@@ -298,7 +411,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "disk_used_bytes": disk_used or None,
                         "disk_total_bytes": disk_total or None,
                         "disk_percent": round(disk_used / disk_total * 100, 1) if disk_total else None,
-                        "active_sessions": len(metadata.get("live_sessions") or []),
+                        "active_sessions": active_sessions or len(metadata.get("live_sessions") or []),
                         "process_count": process_count,
                         "collected_at": resources.get("cached_at") if isinstance(resources, dict) else None,
                         "raw": resources,
@@ -317,12 +430,15 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError("home_node_id is required")
         result = service.create_user(
             username=str(params.get("username") or params.get("name") or ""),
-            password=str(params.get("password") or ""),
             display_name=params.get("display_name"),
             node_id=node_id,
             active=bool(params.get("active", True)),
         )
-        return {"operator": _user(result["user"]["id"]), "warnings": result.get("warnings", [])}
+        return {
+            "operator": _user(result["user"]["id"]),
+            "initial_password": result["initial_password"],
+            "warnings": result.get("warnings", []),
+        }
 
     def _update_operator(params: dict[str, Any]) -> dict[str, Any]:
         current = _user(_identifier(params))
@@ -350,12 +466,23 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         current = _user(_identifier(params))
         password = secrets.token_urlsafe(12)
         service.update_user(current["id"], password=password)
-        return {"operator": current["username"], "password": password}
+        return {"operator": current["username"], "password": password, "initial_password": password}
 
     def _set_active(params: dict[str, Any]) -> dict[str, Any]:
         current = _user(_identifier(params))
         result = service.update_user(current["id"], active=bool(params.get("active")))
         return {"operator": _user(result["user"]["id"]), "warnings": result.get("warnings", [])}
+
+    def _set_lifecycle(params: dict[str, Any], lifecycle: str) -> dict[str, Any]:
+        current = _user(_identifier(params))
+        node_result = _operator_node_call(
+            {"id": current["id"], "lifecycle": lifecycle, "reason": params.get("reason")},
+            "user_lifecycle_set",
+        )
+        user = store.update_user(current["id"], lifecycle=lifecycle)
+        if lifecycle != "active":
+            store.revoke_user_control_sessions(current["id"])
+        return {"operator": _user(user["id"]), "node": node_result}
 
     def _delete_operator(params: dict[str, Any]) -> dict[str, Any]:
         current = _user(_identifier(params))
@@ -368,7 +495,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         node = service.get_node(node_id)
         token, _ = signer.issue_admin_token(
             node_id=node_id,
-            ttl_seconds=min(int(settings.node_admin_token_ttl_sec), 5 * 60),
+            ttl_seconds=int(service.node_admin_ttl_seconds),
         )
         metadata = node.get("metadata") or {}
         management_url = str(metadata.get("management_url") or node["public_url"]).rstrip("/")
@@ -455,8 +582,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
         totals: dict[str, Any] = {field: 0 for field in total_fields}
         totals["total_cost_usd"] = 0.0
+        failures: list[dict[str, str]] = []
         for node in _nodes():
-            usage = (node.get("metadata") or {}).get("usage") or {}
+            try:
+                usage = _node_admin_call(
+                    node["id"],
+                    "usage_overview",
+                    {"start_date": start.isoformat(), "end_date": end.isoformat()},
+                )
+            except ControlPlaneError as error:
+                failures.append({"node_id": node["id"], "error": str(error)})
+                continue
             for field in total_fields:
                 totals[field] += int((usage.get("totals") or {}).get(field) or 0)
             totals["total_cost_usd"] += float((usage.get("totals") or {}).get("total_cost_usd") or 0)
@@ -491,8 +627,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 for field in ("input_tokens", "output_tokens", "total_tokens", "turns"):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
-                target["daily"].extend(row.get("daily") or [])
+                daily_values = target.setdefault("_daily", {})
+                for daily_row in row.get("daily") or []:
+                    bucket = str(daily_row.get("day") or "")
+                    if not bucket:
+                        continue
+                    point = daily_values.setdefault(bucket, {"day": bucket, "total_tokens": 0, "total_cost_usd": 0.0})
+                    point["total_tokens"] += int(daily_row.get("total_tokens") or 0)
+                    point["total_cost_usd"] += float(daily_row.get("total_cost_usd") or 0)
         totals["operators"] = len(operator_map)
+        for target in operator_map.values():
+            target["daily"] = sorted(target.pop("_daily", {}).values(), key=lambda row: row["day"])
         return {
             "days": days,
             "start_date": start.isoformat(),
@@ -502,7 +647,217 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "daily": sorted(daily_map.values(), key=lambda row: row["day"]),
             "models": sorted(model_map.values(), key=lambda row: row["total_tokens"], reverse=True),
             "per_operator": sorted(operator_map.values(), key=lambda row: row["total_tokens"], reverse=True),
+            "node_failures": failures,
+            "complete": not failures,
         }
+
+    def _runtime_settings_get() -> dict[str, Any]:
+        desired = _runtime_config()
+        nodes = [
+            {
+                "node_id": node["id"],
+                "desired_revision": int(node.get("desired_config_revision") or desired["revision"]),
+                "applied_revision": int(node.get("applied_config_revision") or 0),
+                "status": node.get("config_sync_status") or "pending",
+                "error": node.get("config_sync_error"),
+                "applied_at": node.get("config_applied_at"),
+            }
+            for node in service.list_nodes()
+        ]
+        return {**desired, "sync": {"nodes": nodes, "all_applied": bool(nodes) and all(row["status"] == "applied" and row["applied_revision"] == desired["revision"] for row in nodes)}}
+
+    def _secret_view(value: Any) -> dict[str, Any]:
+        secret = str(value or "")
+        return {
+            "configured": bool(secret),
+            "fingerprint": hashlib.sha256(secret.encode("utf-8")).hexdigest()[:12] if secret else None,
+        }
+
+    def _platform_settings_get() -> dict[str, Any]:
+        from .platform_settings import PERMISSION_MODES, WORKSPACE_QUOTA_BYTES_MAX
+
+        runtime = _runtime_settings_get()
+        values = runtime["settings"]
+        gateway_secret = _secret_view(values.get("gateway_api_key"))
+        gitlab_secret = _secret_view(values.get("gitlab_token"))
+        control = _control_settings()
+        return {
+            "revision": runtime["revision"],
+            "updated_at": runtime.get("updated_at"),
+            "sync": runtime["sync"],
+            "public_base_url": values.get("public_base_url"),
+            "auth": {
+                "mode": values.get("auth_mode") or "gateway",
+                "modes": ["gateway", "claude_subscription"],
+            },
+            "gateway": {
+                "base_url": values.get("gateway_base_url"),
+                "api_key_configured": gateway_secret["configured"],
+                "api_key_fingerprint": gateway_secret["fingerprint"],
+                "default_model": values.get("gateway_default_model"),
+            },
+            "subscription": {"default_model": values.get("subscription_default_model")},
+            "runtime": {
+                "permission_mode": values.get("permission_mode"),
+                "permission_modes": list(PERMISSION_MODES),
+            },
+            "ccmgr": {
+                "max_live_sessions": values.get("ccmgr_max_live_sessions"),
+                "session_idle_ms": values.get("ccmgr_session_idle_ms"),
+                "idle_reap_interval_ms": values.get("ccmgr_idle_reap_interval_ms"),
+            },
+            "rate_limit": {
+                "enabled": values.get("rate_limit_enabled"),
+                "max": values.get("rate_limit_max"),
+                "window_sec": values.get("rate_limit_window_sec"),
+            },
+            "upload": {"max_bytes": values.get("upload_max_bytes")},
+            "workspace": {
+                "quota_enabled": values.get("workspace_quota_enabled"),
+                "quota_bytes": values.get("workspace_quota_bytes"),
+                "quota_min_bytes": 0,
+                "quota_max_bytes": WORKSPACE_QUOTA_BYTES_MAX,
+            },
+            "isolation": {"default_mode": "os_user_sandbox"},
+            "gitlab": {
+                "base_url": values.get("gitlab_base_url"),
+                "project_path": values.get("gitlab_project_path"),
+                "token_configured": gitlab_secret["configured"],
+                "token_fingerprint": gitlab_secret["fingerprint"],
+                "configured": bool(values.get("gitlab_base_url") and values.get("gitlab_project_path") and gitlab_secret["configured"]),
+            },
+            "model_overrides": values.get("model_overrides") or {},
+            "control_session_ttl_sec": control["control_session_ttl_sec"],
+            "node_access_token_ttl_sec": control["node_access_token_ttl_sec"],
+            "node_admin_token_ttl_sec": control["node_admin_token_ttl_sec"],
+        }
+
+    def _platform_settings_set(params: dict[str, Any]) -> dict[str, Any]:
+        control_keys = set(_control_settings())
+        control_patch = {key: value for key, value in params.items() if key in control_keys}
+        runtime_patch = {key: value for key, value in params.items() if key not in control_keys}
+        public_base_url = runtime_patch.pop("public_base_url", None)
+        if public_base_url is not None:
+            normalized = str(public_base_url).strip().rstrip("/")
+            if normalized and not normalized.startswith(("http://", "https://")):
+                raise ControlPlaneError("public_base_url must use http or https")
+            current = _runtime_config()
+            values = dict(current["settings"])
+            values["public_base_url"] = normalized
+            desired = {
+                "revision": int(current["revision"]),
+                "settings": values,
+                "updated_at": iso_utc(),
+            }
+            store.set_platform_setting("runtime.config", desired, updated_by="admin")
+        if control_patch:
+            _set_control_settings(control_patch)
+        if runtime_patch:
+            _runtime_settings_set(runtime_patch)
+        return _platform_settings_get()
+
+    def _global_model_call(method: str, params: dict[str, Any]) -> Any:
+        failures: list[str] = []
+        for node in _nodes():
+            try:
+                return _node_admin_call(node["id"], method, params)
+            except ControlPlaneError as error:
+                failures.append(f"{node['id']}: {error}")
+        raise ControlPlaneError("no execution node accepted model operation: " + "; ".join(failures))
+
+    def _global_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
+        catalog = _global_model_call("model_catalog_refresh", {})
+        return {**_platform_settings_get(), "catalog": catalog.get("catalog", catalog)}
+
+    def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
+        params = {key: value for key, value in params.items() if key != "node_id"}
+        from .node_ops import NodeOperations
+        from .platform_settings import (
+            EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN, PERMISSION_MODES,
+            UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
+        )
+
+        allowed = NodeOperations.SETTINGS_PATCH_KEYS - {"clear_gateway_api_key", "clear_gitlab_token"}
+        unknown = set(params) - allowed - {"clear_gateway_api_key", "clear_gitlab_token"}
+        if unknown:
+            raise ControlPlaneError("unsupported runtime settings: " + ", ".join(sorted(unknown)))
+        current = _runtime_config()
+        values = dict(current["settings"])
+        values.update({key: value for key, value in params.items() if key in allowed})
+        if params.get("clear_gateway_api_key"):
+            values["gateway_api_key"] = None
+        if params.get("clear_gitlab_token"):
+            values["gitlab_token"] = None
+        if str(values.get("isolation_default_mode") or "") != "os_user_sandbox":
+            raise ControlPlaneError("isolation_default_mode is fixed to os_user_sandbox")
+        if values.get("permission_mode") not in PERMISSION_MODES:
+            raise ControlPlaneError("invalid permission_mode")
+        for key, low, high in (
+            ("ccmgr_max_live_sessions", 1, 100),
+            ("ccmgr_session_idle_ms", 10_000, 86_400_000),
+            ("ccmgr_idle_reap_interval_ms", 1_000, 3_600_000),
+            ("rate_limit_max", 1, 10_000),
+            ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
+            ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
+        ):
+            number = int(values[key])
+            if number < low or number > high:
+                raise ControlPlaneError(f"{key} must be {low}-{high}")
+            values[key] = number
+        window = float(values["rate_limit_window_sec"])
+        if window < 1 or window > 3600:
+            raise ControlPlaneError("rate_limit_window_sec must be 1-3600")
+        values["rate_limit_window_sec"] = window
+        overrides = values.get("model_overrides") or {}
+        if not isinstance(overrides, dict):
+            raise ControlPlaneError("model_overrides must be an object")
+        for model_id, override in overrides.items():
+            if not isinstance(override, dict):
+                raise ControlPlaneError(f"model override {model_id} must be an object")
+            context = override.get("context_window")
+            if context is not None and not MODEL_CONTEXT_MIN <= int(context) <= MODEL_CONTEXT_MAX:
+                raise ControlPlaneError(f"model override {model_id} context_window is invalid")
+            efforts = override.get("efforts")
+            if efforts is not None and (not isinstance(efforts, list) or any(item not in EFFORT_LEVEL_IDS for item in efforts)):
+                raise ControlPlaneError(f"model override {model_id} efforts are invalid")
+            default_effort = override.get("default_effort")
+            if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
+                raise ControlPlaneError(f"model override {model_id} default_effort is invalid")
+        desired = {
+            "revision": int(current["revision"]) + 1,
+            "settings": values,
+            "updated_at": iso_utc(),
+        }
+        store.set_platform_setting("runtime.config", desired, updated_by="admin")
+        for node in service.list_nodes():
+            store.update_node(
+                node["id"], desired_config_revision=desired["revision"],
+                config_sync_status="pending", config_sync_error=None,
+            )
+        return _runtime_settings_get()
+
+    def _runtime_model_override_set(params: dict[str, Any]) -> dict[str, Any]:
+        current = _runtime_config()
+        overrides = dict(current["settings"].get("model_overrides") or {})
+        model_id = str(params.get("model_id") or params.get("id") or "").strip()
+        if not model_id:
+            raise ControlPlaneError("model_id is required")
+        entry = {
+            key: params[key]
+            for key in ("display_name", "context_window", "efforts", "default_effort")
+            if key in params and params[key] is not None
+        }
+        if not entry:
+            raise ControlPlaneError("model override fields are required")
+        overrides[model_id] = entry
+        return _runtime_settings_set({"model_overrides": overrides})
+
+    def _runtime_model_override_delete(params: dict[str, Any]) -> dict[str, Any]:
+        current = _runtime_config()
+        overrides = dict(current["settings"].get("model_overrides") or {})
+        model_id = str(params.get("model_id") or params.get("id") or "").strip()
+        overrides.pop(model_id, None)
+        return _runtime_settings_set({"model_overrides": overrides})
 
     def _control_settings() -> dict[str, int]:
         return {
@@ -552,26 +907,41 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             str(p.get("node_id") or "")
         ),
         "admin_operator_list": lambda p: {"operators": [_user(user["id"]) for user in store.list_users()]},
-        "admin_operator_get": lambda p: _user(str(p.get("id") or p.get("name") or "")),
+        "admin_operator_get": lambda p: _user(str(p.get("user_id") or p.get("id") or p.get("name") or "")),
         "admin_operator_create": _create_operator,
         "admin_operator_update": _update_operator,
         "admin_operator_assign": _assign_operator,
         "admin_operator_reset_password": _reset_password,
+        "admin_operator_suspend": lambda p: _set_lifecycle(p, "suspended"),
+        "admin_operator_resume": lambda p: _set_lifecycle(p, "active"),
+        "admin_operator_archive": lambda p: _set_lifecycle(p, "archived"),
         "admin_operator_set_active": _set_active,
         "admin_operator_delete": _delete_operator,
         "admin_usage_overview": _usage_overview,
+        "admin_platform_settings_get": lambda p: _platform_settings_get(),
+        "admin_platform_settings_set": _platform_settings_set,
+        "admin_global_model_catalog_refresh": _global_model_catalog_refresh,
+        "admin_global_model_connection_test": lambda p: _global_model_call(
+            "model_connection_test", {"model_id": str(p.get("model_id") or "")}
+        ),
+        "admin_global_model_override_set": lambda p: (
+            _runtime_model_override_set(p), _platform_settings_get()
+        )[1],
+        "admin_global_model_override_delete": lambda p: (
+            _runtime_model_override_delete(p), _platform_settings_get()
+        )[1],
         "admin_control_settings_get": lambda p: _control_settings(),
         "admin_control_settings_set": _set_control_settings,
         "admin_node_runtime_snapshot": lambda p: _node_admin_call(
             str(p.get("node_id") or ""), "resource_snapshot", {"refresh": True}
         ),
         "admin_node_resource_snapshot": _node_proxy("resource_snapshot"),
-        "admin_node_settings_get": _node_proxy("settings_get"),
-        "admin_node_settings_patch": _node_proxy("settings_patch"),
+        "admin_node_settings_get": lambda p: _runtime_settings_get(),
+        "admin_node_settings_patch": _runtime_settings_set,
         "admin_node_model_catalog_refresh": _node_proxy("model_catalog_refresh"),
         "admin_node_model_connection_test": _node_proxy("model_connection_test"),
-        "admin_node_model_override_set": _node_proxy("model_override_set"),
-        "admin_node_model_override_delete": _node_proxy("model_override_delete"),
+        "admin_node_model_override_set": _runtime_model_override_set,
+        "admin_node_model_override_delete": _runtime_model_override_delete,
         "admin_node_claude_credential_status": _node_no_params_proxy("claude_credential_status"),
         "admin_node_claude_credential_sync": _node_no_params_proxy("claude_credential_sync"),
         "admin_node_claude_credential_verify": _node_no_params_proxy("claude_credential_verify"),

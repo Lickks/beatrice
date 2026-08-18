@@ -55,13 +55,23 @@ class UserProjectionStore:
         display_name = str(
             payload.get("display_name") or payload.get("username") or payload.get("name") or user_id
         ).strip()
+        active = bool(payload.get("active", True))
+        lifecycle = str(payload.get("lifecycle") or ("active" if active else "suspended"))
         operator = self.store.get_operator_by_name(user_id)
-        if operator is None:
+        if lifecycle not in {"active", "suspended", "archived"}:
+            raise NodeOpsError("invalid user lifecycle", "bad_params")
+        if lifecycle == "archived":
+            existing = self.store.get_operator_by_name(user_id)
+            if existing is None:
+                raise NodeOpsError("archived user projection is missing locally", "not_found")
+            operator = existing
+        elif operator is None:
             operator = self.store.create_operator(user_id, display_name)
         if display_name and display_name != operator.display_name:
             operator = self.store.update_operator(operator.id, display_name=display_name) or operator
-        active = bool(payload.get("active", True))
-        if operator.active != active:
+        if operator.lifecycle != lifecycle:
+            operator = self.store.set_operator_lifecycle(operator.id, lifecycle) or operator
+        elif operator.active != active:
             operator = self.store.set_operator_active(operator.id, active) or operator
         with self._lock:
             self._revisions[user_id] = revision
@@ -74,12 +84,14 @@ class UserProjectionStore:
 
 class NodeOperations:
     SETTINGS_PATCH_KEYS = {
+        "auth_mode",
         "gateway_base_url", "gateway_api_key", "clear_gateway_api_key", "gateway_default_model",
+        "subscription_default_model", "model_overrides",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         "permission_mode", "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "rate_limit_enabled", "rate_limit_max",
         "rate_limit_window_sec", "upload_max_bytes", "workspace_quota_enabled",
-        "workspace_quota_bytes",
+        "workspace_quota_bytes", "isolation_default_mode",
     }
 
     def __init__(
@@ -124,6 +136,8 @@ class NodeOperations:
             "ccmgr_status": self.ccmgr_status,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
+            "runtime_config_apply": self.runtime_config_apply,
+            "usage_overview": self.usage_overview,
             "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(),
             "model_connection_test": self.model_connection_test,
             "model_override_set": self.admin.model_override_set,
@@ -140,6 +154,7 @@ class NodeOperations:
             "user_doctor": self.user_doctor,
             "user_provision": self.user_provision,
             "user_runtime_stop": self.user_runtime_stop,
+            "user_lifecycle_set": self.user_lifecycle_set,
             "user_usage": self.user_usage,
             "user_data_cleanup": self.user_data_cleanup,
         }
@@ -256,7 +271,58 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported settings fields: {fields}", "bad_params")
+        if "isolation_default_mode" in params and params["isolation_default_mode"] != "os_user_sandbox":
+            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         return self.admin.platform_settings_set(params)
+
+    def runtime_config_apply(self, params: dict[str, Any]) -> dict[str, Any]:
+        from . import platform_settings as platset
+
+        values = dict(params)
+        values.pop("public_base_url", None)
+        auth_mode = values.pop("auth_mode", None)
+        tombstones: list[str] = []
+        if values.get("gateway_base_url") is None:
+            values.pop("gateway_base_url", None)
+            tombstones.append(platset.KEY_GATEWAY_BASE)
+        if values.get("gateway_api_key") is None:
+            values.pop("gateway_api_key", None)
+            tombstones.append(platset.KEY_GATEWAY_KEY)
+        if values.get("gitlab_base_url") is None:
+            values.pop("gitlab_base_url", None)
+            tombstones.append(platset.KEY_GITLAB_BASE)
+        if values.get("gitlab_project_path") is None:
+            values.pop("gitlab_project_path", None)
+            tombstones.append(platset.KEY_GITLAB_PROJECT)
+        if values.get("gitlab_token") is None:
+            values.pop("gitlab_token", None)
+            tombstones.append(platset.KEY_GITLAB_TOKEN)
+        unknown = set(values) - self.SETTINGS_PATCH_KEYS
+        if unknown:
+            fields = ", ".join(sorted(unknown))
+            raise NodeOpsError(f"unsupported runtime config fields: {fields}", "bad_params")
+        if str(values.get("isolation_default_mode") or "os_user_sandbox") != "os_user_sandbox":
+            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
+        if auth_mode is not None:
+            self.admin.engine_auth_set(str(auth_mode))
+        self.admin.platform_settings_set(values)
+        for key in tombstones:
+            platset._write(key, None, actor="control-plane")
+        if tombstones:
+            platset.apply_to_environ()
+            platset.apply_live(settings=self.settings, limiter=self.admin.limiter, admin=self.admin)
+        return self.admin.platform_settings_get()
+
+    def usage_overview(self, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"days", "start_date", "end_date"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise NodeOpsError("unsupported usage fields: " + ", ".join(sorted(unknown)), "bad_params")
+        return self.store.usage_overview(
+            days=int(params.get("days") or 30),
+            start_date=params.get("start_date"),
+            end_date=params.get("end_date"),
+        )
 
     def model_connection_test(self, params: dict[str, Any]) -> dict[str, Any]:
         if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
@@ -402,6 +468,21 @@ class NodeOperations:
             "deleted": deleted,
             "isolation": isolation,
         }
+
+    def user_lifecycle_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        lifecycle = str(params.get("lifecycle") or "").strip().lower()
+        if lifecycle == "suspended":
+            return self.admin.suspend_operator(operator.id, reason=str(params.get("reason") or ""))
+        if lifecycle == "archived":
+            return self.admin.archive_operator(operator.id)
+        if lifecycle == "active":
+            if operator.lifecycle == "archived":
+                provision = self.admin.provision_operator(operator.id)
+                if not provision.get("ok"):
+                    raise NodeOpsError(str(provision.get("error") or "user provision failed"), str(provision.get("code") or "node_operation_failed"))
+            return self.admin.resume_operator(operator.id)
+        raise NodeOpsError("lifecycle must be active, suspended, or archived", "bad_params")
 
     def user_runtime_stop(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)

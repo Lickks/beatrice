@@ -930,6 +930,8 @@ def apply_to_environ() -> None:
     base = gateway_base()
     if base:
         os.environ["ANTHROPIC_BASE_URL"] = base
+    elif _has_db(KEY_GATEWAY_BASE):
+        os.environ.pop("ANTHROPIC_BASE_URL", None)
     key = gateway_api_key()
     if key:
         os.environ["ANTHROPIC_API_KEY"] = key

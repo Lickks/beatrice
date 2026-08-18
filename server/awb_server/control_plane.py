@@ -180,14 +180,15 @@ class ControlPlaneService:
         self,
         *,
         username: str,
-        password: str,
+        password: str | None = None,
         display_name: str | None = None,
         node_id: str | None = None,
         active: bool = True,
     ) -> dict[str, Any]:
+        initial_password = password or new_opaque_token("")[:16]
         user = self.store.create_user(
             username=self._required(username, "username"),
-            password=self._password(password),
+            password=self._password(initial_password),
             display_name=display_name.strip() if display_name and display_name.strip() else None,
             active=active,
         )
@@ -197,7 +198,12 @@ class ControlPlaneService:
             assigned = self.assign_user(user["id"], node_id)
             assignment = assigned["assignment"]
             warnings = assigned["warnings"]
-        return {"user": user, "assignment": assignment, "warnings": warnings}
+        return {
+            "user": user,
+            "assignment": assignment,
+            "warnings": warnings,
+            "initial_password": initial_password,
+        }
 
     def update_user(
         self,
@@ -219,6 +225,7 @@ class ControlPlaneService:
         if active is not None:
             changes["active"] = active
         user = self.store.update_user(user_id, **changes)
+        revoked_sessions = self.store.revoke_user_control_sessions(user_id) if password is not None else 0
         assignment = self.store.get_user_assignment(user_id)
         warnings: list[str] = []
         if node_id is not None:
@@ -228,7 +235,12 @@ class ControlPlaneService:
         elif assignment:
             node = self.store.get_node(assignment["node_id"])
             warnings = self._node_warnings(node) if node else ["assigned_node_missing"]
-        return {"user": user, "assignment": assignment, "warnings": warnings}
+        return {
+            "user": user,
+            "assignment": assignment,
+            "warnings": warnings,
+            "revoked_control_sessions": revoked_sessions,
+        }
 
     def assign_user(self, user_id: str, node_id: str) -> dict[str, Any]:
         if self.store.get_user(user_id) is None:

@@ -48,7 +48,8 @@ class NodeAgent:
         snapshot: Callable[[], dict[str, Any]],
         subscription_status: Callable[[], Any],
         live_sessions: Callable[[], list[dict[str, Any]]],
-        usage_overview: Callable[[], dict[str, Any]] | None = None,
+        usage_overview: Callable[..., dict[str, Any]] | None = None,
+        apply_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
         projection_reconcile: Callable[[set[str]], Any] | None = None,
         transport: Callable[[str, dict[str, Any], str], dict[str, Any]] = post_json,
@@ -59,6 +60,7 @@ class NodeAgent:
         self.subscription_status = subscription_status
         self.live_sessions = live_sessions
         self.usage_overview = usage_overview
+        self.apply_runtime_config = apply_runtime_config
         self.projection_upsert = projection_upsert
         self.projection_reconcile = projection_reconcile
         self.transport = transport
@@ -68,6 +70,9 @@ class NodeAgent:
             else getattr(settings, "node_heartbeat_interval_sec", 15.0)
         )
         self.last_response: dict[str, Any] | None = None
+        self.config_revision = 0
+        self.config_sync_status = "pending"
+        self.config_sync_error: str | None = None
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
 
@@ -109,6 +114,23 @@ class NodeAgent:
         if self.projection_reconcile is not None:
             self.projection_reconcile(active_user_ids)
 
+    def _apply_response(self, response: dict[str, Any]) -> None:
+        self._apply_projections(response)
+        payload = response.get("result") if isinstance(response.get("result"), dict) else response
+        desired = payload.get("runtime_config") if isinstance(payload, dict) else None
+        revision = int((desired or {}).get("revision") or 0) if isinstance(desired, dict) else 0
+        if revision <= self.config_revision or self.apply_runtime_config is None:
+            return
+        try:
+            self.apply_runtime_config(dict(desired.get("settings") or {}))
+        except Exception as error:
+            self.config_sync_status = "failed"
+            self.config_sync_error = str(error)[:2000]
+            return
+        self.config_revision = revision
+        self.config_sync_status = "applied"
+        self.config_sync_error = None
+
     async def register_once(self) -> dict[str, Any]:
         response = await asyncio.to_thread(
             self.transport,
@@ -116,7 +138,7 @@ class NodeAgent:
             self._identity(),
             self._credential(),
         )
-        self._apply_projections(response)
+        self._apply_response(response)
         self.last_response = response
         return response
 
@@ -129,16 +151,17 @@ class NodeAgent:
             "resources": self.snapshot(),
             "subscription": subscription,
             "live_sessions": self.live_sessions(),
+            "config_revision": self.config_revision,
+            "config_sync_status": self.config_sync_status,
+            "config_sync_error": self.config_sync_error,
         }
-        if self.usage_overview is not None:
-            payload["usage"] = self.usage_overview()
         response = await asyncio.to_thread(
             self.transport,
             self._url("/node/heartbeat"),
             payload,
             self._credential(),
         )
-        self._apply_projections(response)
+        self._apply_response(response)
         self.last_response = response
         return response
 
