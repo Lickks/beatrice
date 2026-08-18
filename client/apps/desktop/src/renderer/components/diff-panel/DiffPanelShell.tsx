@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type TransitionEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -191,13 +192,13 @@ export function DiffPanelShell({
     [open],
   );
 
-  return (
+  const panel = (
     <>
       {/* 遮罩：floating 只覆盖宿主内容区，避免盖住 feature sidebar 和顶部工具条。 */}
       <div
         className={cn(
           isFloating
-            ? 'absolute inset-0 z-30 bg-[var(--overlay-modal)] transition-opacity duration-200'
+            ? 'fixed inset-0 z-30 bg-[var(--overlay-modal)] transition-opacity duration-200'
             : 'fixed inset-0 z-30 bg-black/10 transition-opacity duration-200',
           open ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
@@ -207,9 +208,9 @@ export function DiffPanelShell({
 
       <aside
         className={cn(
-          isFloating ? 'absolute z-40' : 'fixed z-40',
+          'fixed z-40',
           isFloating
-            ? 'right-3 top-3 bottom-3 overflow-hidden rounded-xl border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] text-[var(--msg-assistant-text)]'
+            ? 'right-3 top-[58px] bottom-3 overflow-hidden rounded-xl border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] text-[var(--msg-assistant-text)]'
             : 'right-0 top-[46px] bottom-0 border-l border-border bg-popover text-popover-foreground',
           showShadow && (isFloating ? 'shadow-[var(--shadow-menu)]' : 'shadow-xl'),
           'flex flex-col',
@@ -274,4 +275,11 @@ export function DiffPanelShell({
       </aside>
     </>
   );
+
+  // floating 面板可从消息卡内部触发，但必须挂到窗口层；否则 absolute 会被
+  // 状态卡高度和 overflow 裁掉，只剩标题栏，看不到 diff 与底部应用按钮。
+  if (isFloating && typeof document !== 'undefined') {
+    return createPortal(panel, document.body);
+  }
+  return panel;
 }

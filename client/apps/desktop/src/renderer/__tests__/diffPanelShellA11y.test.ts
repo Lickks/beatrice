@@ -56,6 +56,14 @@ describe('DiffPanelShell — drawer accessibility contract', () => {
     expect(source).not.toContain('text-popover-foreground shadow-xl');
   });
 
+  it('floating panels portal to the window layer instead of being clipped by a message card', () => {
+    expect(source).toContain("import { createPortal } from 'react-dom'");
+    expect(source).toContain("if (isFloating && typeof document !== 'undefined')");
+    expect(source).toContain('return createPortal(panel, document.body)');
+    expect(source).toContain("'fixed z-40'");
+    expect(source).toContain("'fixed inset-0 z-30");
+  });
+
   it('lets long floating content shrink so fixed footers remain visible', () => {
     expect(source).toContain("'min-h-0 flex-1 overflow-y-auto'");
   });
