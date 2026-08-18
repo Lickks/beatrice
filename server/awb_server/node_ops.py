@@ -112,7 +112,7 @@ class NodeOperations:
         "permission_mode", "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "rate_limit_enabled", "rate_limit_max",
         "rate_limit_window_sec", "upload_max_bytes", "workspace_quota_enabled",
-        "workspace_quota_bytes",
+        "workspace_quota_bytes", "isolation_default_mode",
     }
 
     def __init__(
@@ -311,6 +311,8 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported settings fields: {fields}", "bad_params")
+        if "isolation_default_mode" in params and params["isolation_default_mode"] != "os_user_sandbox":
+            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         return self.admin.platform_settings_set(params)
 
     def runtime_config_apply(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -339,6 +341,8 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported runtime config fields: {fields}", "bad_params")
+        if str(values.get("isolation_default_mode") or "os_user_sandbox") != "os_user_sandbox":
+            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         if auth_mode is not None:
             self.admin.engine_auth_set(str(auth_mode))
         self.admin.platform_settings_set(values)
