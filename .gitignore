@@ -5,6 +5,16 @@ __pycache__/
 node_modules/
 client/node_modules/
 admin-ui/node_modules/
+.zcode/plans/
+
+# Local brand asset previews and intermediate image exports
+generated-images/**/preview-*
+generated-images/**/inspect-*
+generated-images/**/*-cut-isnet-*
+generated-images/**/*-cut-u2net*
+generated-images/login-ocr-*
+generated-images/login-up-*
+generated-images/**/*-preview*.png
 # built admin SPA (rebuild with: cd admin-ui && npm run build)
 server/awb_server/static/admin/assets/
 data/
