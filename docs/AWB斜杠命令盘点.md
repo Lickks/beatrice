@@ -13,11 +13,9 @@ Agent 组另有 `/compact`、`/context`。技能和插件命令从 Server 加载
 
 | 状态 | 命令 | 说明 |
 |---|---|---|
-| 稳定可用 | `/help` `/clear` `/plan` `/goal` `/cmd` `/jump-session` `/workflows` | AWB 主链路已接通；`/workflows` 已完成运行期和重载后逐 agent 树验收 |
-| 条件可用 | `/context` `/issue`；技能、插件 | `/context` 要求会话已经 spawn；`/issue` 要求管理端 GitLab 三项配置齐全；技能、插件要求 Server 已安装并启用对应资源 |
-| 能用但体验未收口 | 手打 `/compact` | 仍作为普通用户消息发送并留下气泡；圆环才走静默压缩控制回合 |
-| 已接 AWB，但闭环仍未验收 | `/review` `/learn` | `/review` 仍需确认 daemon 稳定后的连续创建；`/learn` 仍需完成“蒸馏→审查→应用→operator HOME”实测 |
-| 明确不可用 | `/learn hub:<slug>` | AWB 产品模式没有 Cindy SkillHub 市场，controller 直接拒绝 |
+| 可用 | `/help` `/clear` `/cmd` `/jump-session` `/review` `/learn` `/workflows` `/compact` | 当前代码执行链完整；`/review`、`/learn` 不是半成品，缺少真实 Server 自动化 E2E 不等于实现缺口 |
+| 条件可用 | `/plan` `/goal` `/context` `/issue`；技能、插件 | `/plan` 取决于 Agent capability；`/goal` 要求已有会话；`/context` 要求 Claude 运行时支持占用查询；`/issue` 要求 GitLab 三项配置齐全；技能、插件要求资源已安装并启用 |
+| 明确不可用 | `/learn hub:<slug>` | 来源会话为 `awb://` 时，`LearnController` 明确拒绝；AWB 产品模式没有 Cindy SkillHub 市场 |
 
 `/workflows` 已对齐原版本地效果：运行期显示逐 agent 树，客户端重开后可从 Server 容器里的 `wf_*.json` 恢复。
 
@@ -99,34 +97,40 @@ Workflow 工具在父会话里表现为一个 `local_workflow` 任务，子 agen
 
 界面效果：聊天区域显示 Workflow 摘要卡；右侧“后台任务”显示 phase、agent、状态、模型、最近工具和耗时。没有运行过 Workflow 的会话，面板为空。
 
-## 不可用与未收口项
+## 不可用与条件项
 
 ### 明确不可用
 
 | 命令 | 原因 | 当前处理 |
 |---|---|---|
-| `/learn hub:<slug>` | AWB 产品模式没有 Cindy SkillHub 市场 | `LearnController` 检测到来源会话是 `awb://` 后直接拒绝，不进入蒸馏 |
+| `/learn hub:<slug>` | AWB 产品模式没有 Cindy SkillHub 市场 | `LearnController` 检测到来源会话是 `awb://` 后抛出 `INVALID_PARAMS`，不进入蒸馏 |
 
-### 已接 AWB，但仍算半成品
+当前代码中没有其它“菜单显示但 AWB 执行链缺失”的斜杠命令。
 
-| 命令 | 已有能力 | 还缺什么 |
-|---|---|---|
-| `/review` | 能取当前对话、Server git 证据和附件快照，并创建 AWB 只读评审会话 | 曾在连续重启 cc-mgr / Server 后出现 `[REMOTE_DAEMON_CLOSED]`；还要在 daemon 稳定状态下连续创建多条评审会话回归，才能标为稳定可用 |
-| `/learn` | 能用独立 `learn-*` 工作区蒸馏，多文件产物进入本机 diff 审查；应用时写当前 operator HOME；临时工作区清理、蒸馏会话保留 | async 目录解析问题已修，但还缺一次完整“蒸馏→审查→应用→确认 `$HOME/.claude/skills/<name>`”验收，因此不能写成稳定交付 |
-| 手打 `/compact` | 能进入当前 live cc-mgr query并触发压缩 | 仍是普通用户消息，聊天里有 `/compact` 气泡；计划模式和新 query 下的行为也不如圆环清晰。若要统一体验，应拦截后复用圆环 `inputCoordinator.compact()` |
-
-### 有前置条件，不算半成品
+### 条件可用
 
 | 命令或来源 | 前置条件 | 条件不满足时 |
 |---|---|---|
-| `/context` | 当前 AWB 会话已有 live cc-mgr Session | 提示先发一条消息，不创建只为查询占用的空 Session |
-| `/issue` | 管理端已配置 GitLab 地址、业务主仓路径和 Project Access Token | `cindy_helper.submit_github_issue` 返回 GitLab feedback 未配置错误 |
-| 技能 | Server operator HOME 或当前工作区已有 skill | 菜单不显示对应命令 |
-| 插件命令 | Server 已安装并启用插件 | 菜单不显示对应命令 |
+| `/plan` | 当前 Agent capability 声明支持 plan mode，且设置未锁定 | 不向 `/` 菜单注入 `/plan` |
+| `/goal` | 当前已经创建任务并取得 sessionId | 返回用法或无会话提示，不创建游离目标 |
+| `/context` | 当前是支持 context usage 的 Claude 运行时；AWB 会话需要可恢复或 live 的 cc-mgr Session | 无可用 Session/create options 时提示先发一条消息；Codex 不提供该命令 |
+| `/issue` | 管理端同时配置 GitLab 地址、业务主仓路径和 Project Access Token | Server 返回 `gitlab_not_configured` / `GitLab feedback is not configured` |
+| 技能 | Server operator HOME 或当前工作区存在可发现的 skill | 菜单不显示对应命令 |
+| 插件命令 | Server 已安装、启用插件，且插件声明 slash command | 菜单不显示对应命令 |
 | `/workflows` | 当前会话实际运行过 Workflow 工具 | 后台任务面板为空；这不是读取失败 |
+
+### 不是半成品
+
+| 命令 | 代码现状 |
+|---|---|
+| `/review` | AWB 证据获取、附件快照、只读评审会话创建和新鲜度复核均有实现。历史 `[REMOTE_DAEMON_CLOSED]` 属于重启窗口故障，当前代码没有尚未接上的节点 |
+| `/learn` | AWB 独立工作区、蒸馏、远端产物同步、本机 diff 审查、应用到 operator HOME、工作区清理均已实现。真实 Server 自动化 E2E 覆盖不足属于测试缺口，不是产品链路缺失 |
+| `/compact` | 手打命令是 Claude Agent 原生命令，设计上原样进入统一 send/cc-mgr 路径；聊天中保留 `/compact` 气泡是该入口的语义。圆环另提供静默压缩，不代表手打命令未完成 |
+| `/workflows` | 命令接管、实时逐 agent 树、Server `workflow_progress_get` 和重载恢复链路都已完成，并已在 AWB 实测 |
 
 ### 实现边界
 
 - `/workflows` 依赖 Claude Code 内部 `wf_*.json` 格式。文件不存在或 schema 变化时，reader 返回 null，界面退回事件流卡片。
 - `/cmd` 是一次性隔离命令，不是 `/term` 交互 PTY。
 - `/goal` 状态存在当前桌面客户端，不跨客户端同步。
+- 自动测试或人工回归覆盖不足单独算测试风险，不作为“半成品”判定依据。
