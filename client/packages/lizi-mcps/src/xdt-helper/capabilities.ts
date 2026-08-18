@@ -113,7 +113,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '官方反馈提交',
     oneLiner: '/issue 命令或自然语言发起,agent 对话式整理后经确认卡片提交 GitLab issue。',
     detail: [
-      '用户输入 /issue(可带初始描述)或直接说"帮我提个 issue",agent 先追问缺失或含糊的细节,不够清楚时不会急着提交。',
+      '用户输入 /issue(可带初始描述)或直接说"帮我提个 issue",agent 先追问缺失或含糊的细节;还缺多项信息时必须用 AskUserQuestion,不够清楚时不会急着提交。',
       'Bug 会尽量补齐复现步骤、期望/实际行为、复现频率、已尝试方法和用户同意公开的脱敏诊断摘要;功能建议会澄清使用场景、当前痛点和期望结果。',
       '整理出结构化标题与正文后调用 submit_feedback(beatrice_helper 的 feedback 类目),系统会尽量隐藏常见密钥、个人路径和邮箱。',
       '提交前 App 内弹系统确认卡片,用户可编辑标题/正文、确认或取消;',

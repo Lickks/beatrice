@@ -233,7 +233,6 @@ function parseGithubLogin(value: unknown): string {
 
 function buildDirectIssueBody(body: GithubIssuePostBody): string {
   return [
-    `**客户端版本**: ${body.appVersion}`,
     `**反馈类型**: ${body.type}`,
     '',
     '---',

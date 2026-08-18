@@ -97,6 +97,7 @@ describe('submitGithubIssueWithConfirm', () => {
     expect(posted.appVersion).toBe('0.0.112');
     expect(posted.userName).toBe('公开昵称');
     expect(posted.description).toContain('用户改过的正文');
+    expect(posted.description).toContain('**客户端版本**: 0.0.112');
     expect(posted.description).toContain('**版本区域**: CN');
     expect(posted.description).toContain('**OS**: darwin arm64 (25.5.0)');
     expect(posted.description).toContain('**界面语言**: ja');
@@ -163,6 +164,7 @@ describe('submitGithubIssueWithConfirm', () => {
     expect(description).not.toContain('版本区域');
     expect(description).not.toContain('global');
     // 其余 env 行不受影响,不能因为省略区域行把 env 块整段搞坏。
+    expect(description).toContain('**客户端版本**: 0.0.112');
     expect(description).toContain('**OS**: darwin arm64 (25.5.0)');
     expect(description).toContain('**界面语言**: zh-CN');
   });
