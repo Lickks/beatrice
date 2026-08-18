@@ -8,7 +8,6 @@
 |---|---|---|
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork） | 改 main/preload/IPC 后**必须重启**客户端；包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、账号登录 UI |
-| `client/packages/awb-remote/` | 桌面 ↔ Server 协议客户端 | 连接包解析、RPC/SSE |
 | `server/awb_server/` | Beatrice Server | token、fs、session、cc-mgr、隔离、Admin API |
 | `admin-ui/` | Admin Web 源码 | `npm run build` 进 `server/awb_server/static/admin` |
 | `control/` | `awbctl` CLI | 与 Server 共用 MySQL + `data/operators/` |
@@ -71,7 +70,7 @@
 **做完一块可验收的改动后，及时 `git commit`，不要攒一堆未提交 diff 继续往下改。**
 
 - 触发时机：功能闭环可用、bug 修完并验证、或用户明确说「提交」时
-- 粒度：一个逻辑单元一次 commit（例如「文件上传」「dotfile 路径修复」「连接包解析」分开）
+- 粒度：一个逻辑单元一次 commit（例如「文件上传」「dotfile 路径修复」「登录刷新」分开）
 - 未要求 push 就只 commit；不要顺手 force-push / 改历史
 - 提交前快速自检：相关 smoke/手测过、无关文件别塞进 commit
 
@@ -180,19 +179,6 @@ feat(awb): daemon no-strip-env + claude_bin capability
 - 禁止：`以前是 X，现在是 Y`、`已改为`、`（已废弃，见新方案）` 这类残留；直接删干净
 - 删除后文档保持「现状即事实」，不要留历史叙事
 
-## Token / 连接包（强制）
-
-**不要随意反复 `token issue` / 改写 `data/*-profile.json` / 让用户重新导入连接包。**
-
-- 默认：已有可用 token 就继续用；重启 Server **不等于**要重签 token
-- 禁止：为「顺手方便」批量 reissue alice/bob，导致客户端旧连接全 401
-- 仅在以下情况才签发新 token，并**明确告诉用户**为什么、贴哪份 JSON：
-  1. token 已 revoke / 库被清空 / 换了 data-dir 且旧 token 确实无效
-  2. 用户明确要求重新签发
-  3. 安全需要轮换
-- 给用户粘贴时优先 **扁平** `client_profile`（`server_url` + `access_token` + `operator` + `display_name`）；完整 `token issue --profile` 信封也要能导（解析器须支持 `client_profile`）
-- Docker 与本机 Server 不要抢同一 `8788` 还共用本地 token；端口冲突先停错的一方，**不要**靠狂签 token 掩盖
-
 ## 客户端重启（强制）
 
 **每次改完 desktop / main / renderer / preload / AWB 相关代码后，必须主动重启 Beatrice 客户端，不要等用户再说「重启」。**
@@ -225,11 +211,9 @@ feat(awb): daemon no-strip-env + claude_bin capability
   - Docker（8788）：`docker compose restart awb-server`；改过 Dockerfile/依赖时才 rebuild
   - 本机裸跑：重启对应的 server 进程（systemd service 或手动启动的 python 进程）
 - 验证：重启后强刷管理端页面，确认新构建生效（静态资源 hash 变化）
-- 注意：重启 Server **不等于**要重签 token（见「Token / 连接包」条款）；客户端旧连接不受影响
 
 ## AWB 会话注意
 
 - AWB 会话 `remoteHostId === 'awb'`，模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
 - 切模型：只落本地 sessions 表，下次 cc-mgr spawn / send 的 createOpts 带上，不要当 AWB 主路径去调 `maker.setModel`
 - 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效
-- 「清除连接」只清本地 profile，**不会**自动删会话列表里的 AWB 历史会话；需要删会话时手动删或另做产品能力

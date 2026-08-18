@@ -3,28 +3,30 @@
  * Desktop-path dual e2e (no GUI): exercises the same HTTP/RPC/SSE contract
  * the Electron main process uses (AwbHttpClient / sessionBridge / approval).
  *
- * Alice + Bob profiles → whoami isolation → turn WRITE → fs isolation → approval.
+ * Alice + Bob login -> whoami isolation -> turn WRITE -> fs isolation -> approval.
  * Prints E2E_DESKTOP_DUAL_HTTP_OK
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+const controlBase = process.env.AWB_URL || 'http://127.0.0.1:8788';
+const nodeBases = new Map();
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const base = process.env.AWB_URL || 'http://127.0.0.1:8788';
-
-function loadProfile(name) {
-  const p = path.join(root, 'data', `${name}-profile.json`);
-  const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-  const profile = raw.client_profile || raw;
-  if (!profile.access_token || !profile.server_url) {
-    throw new Error(`bad profile ${name}: ${p}`);
-  }
-  return profile;
+async function login(username, password) {
+  if (!password) throw new Error(`missing AWB_${username.toUpperCase()}_PASSWORD`);
+  const r = await fetch(`${controlBase}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await r.json();
+  if (!r.ok) throw new Error(`login ${username} failed: ${r.status} ${JSON.stringify(body)}`);
+  const token = body.node_token || body.node_access_token || body.access_token;
+  const nodeBase = body.node?.url;
+  if (!token || !nodeBase) throw new Error(`login ${username} returned no Node route`);
+  nodeBases.set(token, nodeBase.replace(/\/$/, ''));
+  return token;
 }
 
 async function rpc(token, method, params = {}) {
-  const r = await fetch(`${base}/rpc`, {
+  const r = await fetch(`${nodeBases.get(token)}/rpc`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -57,7 +59,7 @@ async function waitTurn(token, turnId, timeoutMs = 15000) {
 
 async function waitApprovalEvent(token, sessionId, turnId, timeoutMs = 8000) {
   const r = await fetch(
-    `${base}/stream?session_id=${encodeURIComponent(sessionId)}`,
+    `${nodeBases.get(token)}/stream?session_id=${encodeURIComponent(sessionId)}`,
     {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -98,13 +100,11 @@ async function waitApprovalEvent(token, sessionId, turnId, timeoutMs = 8000) {
 }
 
 async function main() {
-  const h = await fetch(`${base}/health`);
+  const h = await fetch(`${controlBase}/health`);
   if (!h.ok) throw new Error(`server not healthy: ${h.status}`);
 
-  const alice = loadProfile('alice');
-  const bob = loadProfile('bob');
-  const at = alice.access_token;
-  const bt = bob.access_token;
+  const at = await login('alice', process.env.AWB_ALICE_PASSWORD);
+  const bt = await login('bob', process.env.AWB_BOB_PASSWORD);
 
   const aw = await mustRpc(at, 'whoami');
   const bw = await mustRpc(bt, 'whoami');

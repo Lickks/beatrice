@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import os
 import threading
 import time
 import urllib.error
@@ -13,25 +13,24 @@ import urllib.request
 BASE = "http://127.0.0.1:8788"
 
 
-def issue_token() -> str:
-    code = r"""
-from pathlib import Path
-import sys
-sys.path.insert(0,"/opt/awb/server")
-from awb_server.store import Store
-from awb_server.config import Settings
-s=Settings(data_dir=Path("/data"), admin_token="admin-docker-token")
-st=Store(s.mysql_config(), s.operators_root)
-if st.get_operator_by_name("alice") is None:
-    st.create_operator("alice","Alice")
-_, tok=st.issue_token("alice","live-check")
-print(tok, end="")
-"""
-    out = subprocess.check_output(
-        ["docker", "exec", "awb-server", "python", "-c", code],
-        text=True,
+def login() -> str:
+    password = os.environ.get("AWB_ALICE_PASSWORD", "")
+    if not password:
+        raise RuntimeError("AWB_ALICE_PASSWORD is required")
+    req = urllib.request.Request(
+        BASE + "/auth/login",
+        data=json.dumps({"operator": "alice", "password": password}).encode(),
+        headers={"Content-Type": "application/json"},
     )
-    return out.strip()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            body = json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"login HTTP {exc.code}: {exc.read().decode()}") from exc
+    token = body.get("node_access_token") or body.get("node_token") or body.get("access_token")
+    if not token:
+        raise RuntimeError("login response did not include a Node token")
+    return token
 
 
 def rpc(tok: str, method: str, params: dict | None = None):
@@ -54,7 +53,7 @@ def rpc(tok: str, method: str, params: dict | None = None):
 
 
 def main() -> int:
-    tok = issue_token()
+    tok = login()
     print("token_len", len(tok), "prefix", tok[:10])
     print("whoami", rpc(tok, "whoami")["name"])
     try:

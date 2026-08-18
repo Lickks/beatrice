@@ -38,10 +38,11 @@ python test_admin_isolation.py
 
 ```text
 awb_server/
-  main.py            FastAPI: /health /rpc /events /stream /cc-mgr /admin /claim /fs/*
-  auth.py            Bearer admin | operator token（含吊销 denylist）
-  store.py           MySQL：operators/tokens/workspaces/sessions/turns/claims/...
-  admin_service.py   建号 + OS provision + 连接包签发/回看/轮换
+  main.py            FastAPI: /health /auth /rpc /events /stream /cc-mgr /admin /fs/*
+  control_plane.py   登录、Control session、节点归属与短期 Node token
+  auth.py            Admin token 与 Node token 校验
+  store.py           MySQL：账号、工作区、会话、turn 等
+  admin_service.py   建号 + OS provision + 一次性初始密码
   fs.py              Personal Root / workspace 沙箱；zip 解压防 zip-slip
   rpc.py             whoami / workspace_* / fs_* / session_* / turn_* / approval_* / admin_*
   isolation.py       per-operator uid、ensure_os_tree、spawn、doctor
@@ -60,7 +61,7 @@ awb_server/
 
 ## 运维注意
 
-- 建号默认：目录树 +（Linux）OS 用户 + 连接包
+- 建号默认：目录树 +（Linux）OS 用户 + 一次性初始密码
 - 工作区写入/导入 chown 为 operator，避免 Claude 写到错误 HOME
 - 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
 - 细节 runbook：[`../docs/运维手册-Server.md`](../docs/运维手册-Server.md)

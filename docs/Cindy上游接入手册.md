@@ -76,7 +76,7 @@ git cherry-pick -x -X subtree=client <commit-sha>
 ### 4. 冲突处理
 
 - 只解本批要的文件。
-- 碰到 AWB 登录 / `awb-remote` / 品牌裁剪相关文件，按我们的语义保留（例如上游改的供应商目录，我们模型走 Server catalog，就保留 catalog 口径）。
+- 碰到 AWB 登录 / 品牌裁剪相关文件，按我们的语义保留（例如上游改的供应商目录，我们模型走 Server catalog，就保留 catalog 口径）。
 - 解完 `git add` 后 `git cherry-pick --continue`。
 
 ### 5. 验证 + 并回 + 推送

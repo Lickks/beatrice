@@ -80,9 +80,10 @@ def main() -> int:
                 {"name": "alice", "display_name": "Alice"},
             )
             assert r.status_code == 200, r.text
-            r = _rpc(client, admin, "admin_token_issue", {"operator": "alice", "with_claim": False})
+            password = r.json()["result"]["initial_password"]
+            r = client.post("/auth/login", json={"operator": "alice", "password": password})
             assert r.status_code == 200, r.text
-            op_tok = r.json()["result"]["access_token"]
+            op_tok = r.json()["access_token"]
             r = _rpc(client, op_tok, "model_list", {})
             assert r.status_code == 200, r.text
             models = {m["id"]: m for m in r.json()["result"]["models"]}

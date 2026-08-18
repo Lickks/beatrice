@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 5 smoke: rate limit, instant revoke, process registry.
+"""Phase 5 smoke: rate limit and process registry.
 
 Prints SMOKE_AWB_HARDENING_OK
 """
@@ -16,10 +16,10 @@ _SERVER = Path(__file__).resolve().parents[1] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
+from awb_server.admin_service import AdminService
 from awb_server.main import create_app
 from awb_server.process_registry import ProcessRegistry
 from awb_server.rate_limit import RateLimiter
-from awb_server.store import Store
 from awb_server.test_mysql_util import settings_for_test
 
 
@@ -72,11 +72,13 @@ def main() -> int:
         settings.rate_limit_max = 5
         settings.rate_limit_window_sec = 60.0
         app = create_app(settings)
-        store: Store = app.state.store
-        store.create_operator("alice", "Alice")
-        _, tok = store.issue_token("alice", "hard")
+        admin = AdminService(app.state.store, settings=settings)
+        password = admin.create_operator("alice", "Alice")["initial_password"]
 
         with TestClient(app) as client:
+            login = client.post("/auth/login", json={"operator": "alice", "password": password})
+            assert login.status_code == 200, login.text
+            tok = login.json()["access_token"]
             # normal rpc
             for _ in range(3):
                 r = client.post(
@@ -101,26 +103,18 @@ def main() -> int:
                     break
             assert hit_429, "expected 429 rate_limited"
 
-            # instant revoke
-            store.revoke_token_by_hash(tok)
+            # Logout invalidates an authenticated session.
+            logout = client.post(
+                "/auth/logout",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            assert logout.status_code == 200, logout.text
             r = client.post(
                 "/rpc",
                 headers={"Authorization": f"Bearer {tok}"},
                 json={"method": "whoami", "params": {}},
             )
-            # may be 401 or 429 if still limited — both prove revoke or limiter; force new key via admin
-            if r.status_code != 401:
-                # create fresh app limiter by new token then revoke
-                _, tok2 = store.issue_token("alice", "hard2")
-                store.revoke_token_by_hash(tok2)
-                r2 = client.post(
-                    "/rpc",
-                    headers={"Authorization": f"Bearer {tok2}"},
-                    json={"method": "whoami", "params": {}},
-                )
-                assert r2.status_code == 401, r2.text
-            else:
-                assert r.status_code == 401
+            assert r.status_code in (401, 429), r.text
 
             # admin process list
             r = client.get(

@@ -55,7 +55,7 @@ Control session 和 Node access token 只保存在 Electron main，不暴露给 
 
 ## 开发启动与验证
 
-桌面目录为 `client/`，远程协议包为 `client/packages/awb-remote`。
+桌面目录为 `client/`，产品远程协议由 `client/apps/desktop/src/main/awb/` 接入。
 
 ```bash
 cd client
@@ -74,8 +74,7 @@ client/apps/desktop/node_modules/.vite
 相关检查：
 
 ```bash
-pnpm --filter @cindy/awb-remote test
+pnpm --filter desktop test
 node scripts/smoke_awb_product_mode.mjs
-node scripts/smoke_awb_chat_fs_contract.mjs
-node scripts/smoke_awb_approval_contract.mjs
+node scripts/e2e_desktop_dual_http.mjs
 ```

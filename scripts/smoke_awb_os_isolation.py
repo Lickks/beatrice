@@ -52,15 +52,20 @@ def main() -> int:
             admin_svc = AdminService(store, settings=settings)
             ccmgr = app.state.ccmgr
 
-            def _issue(name: str) -> str:
-                admin_svc.create_operator(name, name.capitalize())
-                _tid, plain = store.issue_token(name, "smoke")
-                return plain
+            def _create(name: str) -> str:
+                return admin_svc.create_operator(name, name.capitalize())["initial_password"]
 
-            alice_tok = _issue("alice")
-            bob_tok = _issue("bob")
+            alice_password = _create("alice")
+            bob_password = _create("bob")
 
             with TestClient(app) as client:
+                def login(name: str, password: str) -> str:
+                    resp = client.post("/auth/login", json={"operator": name, "password": password})
+                    assert resp.status_code == 200, resp.text
+                    return resp.json()["access_token"]
+
+                alice_tok = login("alice", alice_password)
+                bob_tok = login("bob", bob_password)
                 def rpc(token: str, method: str, params: dict | None = None) -> dict:
                     resp = client.post(
                         "/rpc",
@@ -163,6 +168,9 @@ def main() -> int:
                     unix_gid=999999,
                     home_dir=str(tmp / "zed-home"),
                 )
+                zed_password = "Zed-smoke-password-2026"
+                store.set_operator_password("zed", zed_password)
+                zed_tok = login("zed", zed_password)
                 zed_doc = rpc(settings.admin_token, "admin_operator_doctor", {"name": "zed"})
                 _check(
                     "doctor auto-degrades lifecycle",
@@ -174,7 +182,6 @@ def main() -> int:
                     "lifecycle persisted as isolation_degraded",
                     op_zed is not None and op_zed.lifecycle == "isolation_degraded",
                 )
-                _tid_zed, zed_tok = store.issue_token("zed", "smoke-degraded")
                 res = rpc(zed_tok, "turn_start", {"session_id": "any", "message": "hi"})
                 _check(
                     "degraded operator blocked from new turns",

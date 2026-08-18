@@ -5,9 +5,9 @@
 | 层 | 选型 |
 |---|---|
 | 桌面客户端 | **Beatrice** — 基于开源 [Cindy](https://github.com/makecindy/cindy) 桌面 fork（`client/`），产品默认裁剪，不含 Android / iOS |
-| 远程 | **应用协议**（HTTP/WS + Access Token），对齐历史 agentim，**不是 SSH 主路径** |
+| 远程 | **应用协议**（HTTP/WS + Control session / 短期 Node token），**不是 SSH 主路径** |
 | 引擎 | 服务器 Claude Code；产品聊天走 **cc-mgr**（Node Claude SDK WebSocket） |
-| 供给 | Admin Web `/admin/` + `awbctl`：账号 / Token / 连接包 / 隔离；元数据 **MySQL** |
+| 供给 | Control Plane Admin Web `/admin/` + `awbctl`：账号 / 节点 / 隔离；元数据 **MySQL** |
 | 隔离 | 每 Operator 独立 Linux uid + HOME/workspace/state；可选 bwrap 沙箱 |
 
 ### 命名
@@ -38,14 +38,15 @@
 ## 架构
 
 ```text
-Beatrice 桌面 ──HTTPS/Token──► Nginx ──► AWB Server :8788
-                                         │
-                                         ├─ MySQL（账号 / token / 会话元数据）
-                                         ├─ /data/operators/<user>/（HOME + workspaces + state）
-                                         └─ per-operator cc-mgr + Claude Code
+Beatrice 桌面 ──HTTPS──► Control Plane ──► Execution Node
+       │                     │                    │
+       └─ Control session    ├─ MySQL（账号 / 节点 / 归属）
+                             └─ 短期 Node token   ├─ MySQL（会话元数据）
+                                                  ├─ /data/operators/<user>/
+                                                  └─ per-operator cc-mgr + Claude Code
 ```
 
-- 连接包（扁平 JSON）：`server_url` + `access_token` + `operator` + `display_name`
+- 登录链：账号密码换取 Control session、归属节点地址和短期 Node access token
 - 产品会话：`remoteHostId === 'awb'`，模型目录来自 Server catalog
 - 文件树 / 上传下载 / 审批：走 Server `fs_*` / SSE，不走 SSH
 
@@ -58,7 +59,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │
 ├── client/                    # 【桌面客户端】Cindy 桌面 fork（不含 Android / iOS）
 │   ├── apps/desktop/          # Electron 主进程 + preload + renderer
-│   ├── packages/              # monorepo 包（含 @cindy/awb-remote、maker-cc-manager 等）
+│   ├── packages/              # monorepo 包（maker-core、maker-cc-manager 等）
 │   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
 │
 ├── server/                    # 【Beatrice Server】FastAPI 应用协议
@@ -69,7 +70,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── admin-ui/                  # 【Admin Web】React 源码
 │   └── 构建产物 → server/awb_server/static/admin/   # 由 Server 挂 /admin/
 │
-├── control/                   # 【控制面 CLI】awbctl（建号 / token / workspace / doctor）
+├── control/                   # 【控制面 CLI】awbctl（账号 / 节点 / workspace / doctor）
 │
 ├── deploy/                    # 【部署底稿】
 │   ├── config.example.toml    # 裸机/systemd 配置样例
@@ -92,7 +93,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 |---|---|---|
 | `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
 | `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
-| `admin-ui/` | 管理员建号、连接包、隔离 Doctor、用量 | 管理员 |
+| `admin-ui/` | 管理员建号、节点归属、隔离 Doctor、用量 | 管理员 |
 | `control/` | 无 UI 时的 CLI 供给（与 Admin 同库） | 运维 / 自动化 |
 | `deploy/` | lab 与生产部署样例（Compose / TOML / systemd） | 运维 |
 | `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
@@ -109,11 +110,11 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 
 | 能力 | 状态 |
 |---|---|
-| Token / Personal Root / workspace FS 沙箱 | 完成 |
+| Control session / 短期 Node token / Personal Root / workspace FS 沙箱 | 完成 |
 | session / turn / demo + Claude runtime / SSE | 完成 |
 | 产品聊天路径 cc-mgr + Beatrice AWB 接线 | 完成 |
-| Admin Web 建号 / 连接包 / 用量 / 设置 | 完成 |
-| **一账号一连接包**，可重复查看；换包=吊销旧 token | 完成 |
+| Control Plane Admin Web 建号 / 节点归属 / 用量 / 设置 | 完成 |
+| 账号密码登录、Node token 刷新与登出 | 完成 |
 | 建号自动 **OS 用户 + 目录树 provision**（Linux） | 完成 |
 | 限流 / 即时吊销 / 孤儿进程回收 | 完成 |
 | 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
@@ -157,7 +158,6 @@ python server/smoke_turn.py                    # SMOKE_TURN_OK
 python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
 python scripts/smoke_awb_os_isolation.py       # 跨租户负例
 python scripts/smoke_awb_hardening.py          # 限流/吊销/回收
-node scripts/smoke_awb_profile_http.mjs        # SMOKE_AWB_PROFILE_OK
 node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 node scripts/e2e_desktop_dual_http.mjs         # E2E_DESKTOP_DUAL_HTTP_OK
 ```
@@ -179,7 +179,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | [`docs/术语表.md`](docs/术语表.md) | 术语（Beatrice / Cindy / AWB） |
 | [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md) | **正式上线** |
 | [`docs/运维手册-Server.md`](docs/运维手册-Server.md) | Server 安装 / 隔离 / 限流 |
-| [`docs/运维手册-Admin后台.md`](docs/运维手册-Admin后台.md) | Admin 建号与连接包 |
+| [`docs/运维手册-Admin后台.md`](docs/运维手册-Admin后台.md) | Admin 建号、节点与账号生命周期 |
 | [`docs/使用手册-Beatrice客户端.md`](docs/使用手册-Beatrice客户端.md) | Beatrice 客户端接线 |
 | [`docs/隔离说明.md`](docs/隔离说明.md) | Claude 用户态隔离期望 |
 | [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
@@ -189,9 +189,8 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 
 ## 运维速记
 
-- **不要**随意 reissue token；重启 Server ≠ 重签连接包（见 `AGENTS.md`）
 - 生产用独立 `.env.prod` + HTTPS，**禁止**直接搬 lab 弱口令
-- Admin 建号默认：Linux 用户 + 目录树 + `default` 工作区 + 连接包
-- 连接包可在账号详情 **重复查看**；「重新生成」会吊销旧 token
+- Admin 建号默认：Linux 用户 + 目录树 + `default` 工作区 + 一次性初始密码
+- 客户端以账号密码登录；Control session 负责刷新短期 Node token 和登出
 - 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
 - 用户侧客户端名称：**Beatrice**；仓库/包命名里的 Cindy 是上游与工程标识

@@ -10,18 +10,6 @@ python server/smoke_fs.py
 echo "==> server smoke_turn"
 python server/smoke_turn.py
 
-echo "==> profile http"
-node scripts/smoke_awb_profile_http.mjs
-
-echo "==> bridge logic"
-node scripts/smoke_awb_bridge_logic.mjs
-
-echo "==> chat+fs contract"
-node scripts/smoke_awb_chat_fs_contract.mjs
-
-echo "==> approval contract"
-node scripts/smoke_awb_approval_contract.mjs
-
 echo "==> alice/bob dual"
 python scripts/smoke_awb_alice_bob.py
 

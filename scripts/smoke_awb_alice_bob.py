@@ -3,12 +3,12 @@
 Alice/Bob dual-operator acceptance (no Electron UI).
 
 Covers plan MVP isolation + approval resolve:
-  1. Create Alice/Bob + tokens
+  1. Create Alice/Bob and log in
   2. Alice workspace write secret; Bob cannot read it
   3. Bob cannot open Alice session
   4. Alice APPROVE flow: pending → resolve approve → WRITE lands
   5. Bob cannot approval_resolve Alice's approval id
-  6. Revoked Alice token fails
+  6. Alice logout invalidates the session
 
 Prints SMOKE_AWB_DUAL_OK
 """
@@ -25,6 +25,7 @@ _SERVER = Path(__file__).resolve().parents[1] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
+from awb_server.admin_service import AdminService
 from awb_server.main import create_app
 from awb_server.store import Store
 from awb_server.test_mysql_util import settings_for_test
@@ -66,12 +67,18 @@ def main() -> int:
         settings = settings_for_test(tmp, admin_token="admin-dual-token")
         app = create_app(settings)
         store: Store = app.state.store
-        store.create_operator("alice", "Alice")
-        store.create_operator("bob", "Bob")
-        _, alice_tok = store.issue_token("alice", "dual")
-        _, bob_tok = store.issue_token("bob", "dual")
+        admin = AdminService(store, settings=settings)
+        alice_password = admin.create_operator("alice", "Alice")["initial_password"]
+        bob_password = admin.create_operator("bob", "Bob")["initial_password"]
 
         with TestClient(app) as client:
+            def login(name: str, password: str) -> str:
+                response = client.post("/auth/login", json={"operator": name, "password": password})
+                assert response.status_code == 200, response.text
+                return response.json()["access_token"]
+
+            alice_tok = login("alice", alice_password)
+            bob_tok = login("bob", bob_password)
             # --- isolation: whoami ---
             ra = _rpc(client, alice_tok, "whoami")
             rb = _rpc(client, bob_tok, "whoami")
@@ -193,8 +200,9 @@ def main() -> int:
             )
             assert "error" in r.json() or r.status_code >= 400
 
-            # revoke Alice token
-            store.revoke_token_by_hash(alice_tok)
+            # Logout invalidates Alice's current login.
+            r = client.post("/auth/logout", headers={"Authorization": f"Bearer {alice_tok}"})
+            assert r.status_code == 200, r.text
             r = _rpc(client, alice_tok, "whoami")
             assert r.status_code == 401, r.text
 
