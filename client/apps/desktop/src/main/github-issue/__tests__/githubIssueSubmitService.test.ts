@@ -101,6 +101,8 @@ describe('submitGithubIssueWithConfirm', () => {
     expect(posted.description).toContain('**版本区域**: CN');
     expect(posted.description).toContain('**OS**: darwin arm64 (25.5.0)');
     expect(posted.description).toContain('**界面语言**: ja');
+    expect(posted.description).toContain('\n\n***\n\n**客户端版本**: 0.0.112');
+    expect(posted.description).not.toMatch(/(^|\n)---(\n|$)/);
     expect(res).toEqual({
       ok: true,
       issueNumber: 80,
@@ -167,6 +169,26 @@ describe('submitGithubIssueWithConfirm', () => {
     expect(description).toContain('**客户端版本**: 0.0.112');
     expect(description).toContain('**OS**: darwin arm64 (25.5.0)');
     expect(description).toContain('**界面语言**: zh-CN');
+    expect(description).toContain('\n\n***\n\n**客户端版本**: 0.0.112');
+    expect(description).not.toMatch(/(^|\n)---(\n|$)/);
+  });
+
+  it('环境分隔线前后空行,正文最后一段不会被 --- 吃成二级标题', async () => {
+    const lastLine = '仅调整角色的视觉形象（如名称、头像或插画），保留现有交互和功能不变。';
+    const { deps, postIssue } = makeDeps({
+      confirm: vi.fn(async () => ({
+        confirmed: true as const,
+        title: REQ.title,
+        body: `## 建议方案\n${lastLine}`,
+        type: REQ.type,
+        publicName: 'Carol',
+        uiLanguage: 'zh-CN',
+      })),
+    });
+    await expect(submitGithubIssueWithConfirm(deps, REQ)).resolves.toMatchObject({ ok: true });
+    const description = postIssue.mock.calls[0]![1]().description!;
+    expect(description).toContain(`${lastLine}\n\n***\n\n**客户端版本**: 0.0.112`);
+    expect(description).not.toMatch(new RegExp(`${lastLine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n---`));
   });
 
   it('身份选项解析收到当前 session workingDir', async () => {

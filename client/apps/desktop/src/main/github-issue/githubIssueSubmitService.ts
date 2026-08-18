@@ -168,7 +168,9 @@ export async function submitGithubIssueWithConfirm(
   const regionCode = CINDY_REGION_CODE[env.region];
   const envBlock = [
     '',
-    '---',
+    '',
+    '***',
+    '',
     `**客户端版本**: ${env.appVersion}`,
     // global 不写这一行 —— 缺失即默认区域,理由见 CINDY_REGION_CODE(与确认卡片同源)。
     ...(regionCode ? [`**版本区域**: ${regionCode}`] : []),
