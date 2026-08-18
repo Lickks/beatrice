@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("migrate_legacy_multinode.py")
 SPEC = importlib.util.spec_from_file_location("migrate_legacy_multinode", SCRIPT)
@@ -104,6 +106,62 @@ class MigrationHelperTests(unittest.TestCase):
             self.assertEqual(migration.manifest(source)["manifest_sha256"], migration.manifest(destination)["manifest_sha256"])
             swap.rollback()
             self.assertEqual((destination / "old.txt").read_text(encoding="utf-8"), "old")
+
+    def test_manifest_includes_symlink_path_and_link_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "target.txt").write_text("content", encoding="utf-8")
+            link = root / "current"
+            original_rglob = Path.rglob
+
+            def rglob(path, pattern):
+                return [*original_rglob(path, pattern), link]
+
+            with patch.object(Path, "rglob", rglob), patch.object(Path, "is_symlink", lambda path: path == link), patch.object(migration.os, "readlink", return_value="target.txt"):
+                first = migration.manifest(root)
+            with patch.object(Path, "rglob", rglob), patch.object(Path, "is_symlink", lambda path: path == link), patch.object(migration.os, "readlink", return_value="other.txt"):
+                changed_text = migration.manifest(root)
+            renamed = root / "latest"
+
+            def renamed_rglob(path, pattern):
+                return [*original_rglob(path, pattern), renamed]
+
+            with patch.object(Path, "rglob", renamed_rglob), patch.object(Path, "is_symlink", lambda path: path == renamed), patch.object(migration.os, "readlink", return_value="target.txt"):
+                changed_path = migration.manifest(root)
+            self.assertEqual(first["symlinks"], 1)
+            self.assertNotEqual(first["manifest_sha256"], changed_text["manifest_sha256"])
+            self.assertNotEqual(first["manifest_sha256"], changed_path["manifest_sha256"])
+
+    def test_readiness_runs_provision_and_doctor_for_every_operator(self):
+        context = {
+            "node_dsns": {"node_a": object(), "node_b": object()},
+            "routed": {
+                "node_a": {"operators": [{"id": "op_a"}, {"id": "op_b"}]},
+                "node_b": {"operators": [{"id": "op_c"}]},
+            },
+        }
+        completed = [
+            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+            SimpleNamespace(returncode=1, stdout='{"ok":false}', stderr="failed"),
+            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+            SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+        ]
+        with patch.object(migration.subprocess, "run", side_effect=completed) as run:
+            readiness = migration.run_node_readiness(
+                context, {"node_a": ["docker", "exec", "node-a", "awbctl"], "node_b": ["ssh", "node-b", "awbctl"]},
+            )
+        self.assertFalse(readiness["ok"])
+        self.assertEqual(len(readiness["nodes"]["node_a"]), 4)
+        self.assertEqual(len(readiness["nodes"]["node_b"]), 2)
+        self.assertEqual(run.call_args_list[0].args[0], ["docker", "exec", "node-a", "awbctl", "operator", "provision-os", "op_a"])
+        self.assertEqual(run.call_args_list[-1].args[0], ["ssh", "node-b", "awbctl", "operator", "doctor", "op_c"])
+
+    def test_apply_requires_command_for_every_target_node(self):
+        args = SimpleNamespace(map=["alice=node_a"], node_command=[])
+        with self.assertRaisesRegex(migration.MigrationError, "--node-command"):
+            migration.apply_migration(args, {"blockers": []}, {"node_dsns": {"node_a": object()}})
 
     def test_pair_parser_rejects_duplicates(self):
         with self.assertRaises(migration.MigrationError):

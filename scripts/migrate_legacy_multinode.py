@@ -6,8 +6,10 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import uuid
 from collections import defaultdict
@@ -198,14 +200,23 @@ def sha256_file(path: Path) -> str:
 
 def manifest(root: Path | None) -> dict[str, Any]:
     if root is None or not root.is_dir():
-        return {"available": False, "path": str(root) if root else None, "files": 0, "bytes": 0, "manifest_sha256": None}
+        return {"available": False, "path": str(root) if root else None, "files": 0, "symlinks": 0, "bytes": 0, "manifest_sha256": None}
     entries = []
-    for path in sorted(item for item in root.rglob("*") if item.is_file() and not item.is_symlink()):
-        entries.append((path.relative_to(root).as_posix(), path.stat().st_size, sha256_file(path)))
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            entries.append(("link", name, os.readlink(path)))
+        elif path.is_file():
+            entries.append(("file", name, path.stat().st_size, sha256_file(path)))
     digest = hashlib.sha256()
-    for name, size, file_hash in entries:
-        digest.update(f"{name}\0{size}\0{file_hash}\n".encode())
-    return {"available": True, "path": str(root), "files": len(entries), "bytes": sum(row[1] for row in entries), "manifest_sha256": digest.hexdigest()}
+    for entry in entries:
+        digest.update(("\0".join(str(value) for value in entry) + "\n").encode())
+    files = [entry for entry in entries if entry[0] == "file"]
+    return {
+        "available": True, "path": str(root), "files": len(files),
+        "symlinks": len(entries) - len(files), "bytes": sum(row[2] for row in files),
+        "manifest_sha256": digest.hexdigest(),
+    }
 
 
 def sqlite_difference(path: Path | None, legacy: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
@@ -496,7 +507,7 @@ def collect_plan(args) -> tuple[dict[str, Any], dict[str, Any]]:
                 "operator_projection": {
                     "isolation_mode": "os_user_sandbox",
                     "name": "user_id",
-                    "post_apply_required": "reprovision_and_chown_on_each_target_node",
+                    "post_apply_check": "provision_and_doctor_via_node_command",
                 },
                 "settings": {"control_plane": [r["setting_key"] for r in cp_settings], "each_node": [r["setting_key"] for r in node_settings]},
                 "excluded": {t: len(fetch_all(conns["legacy"], t)) if t in actual_legacy_tables else 0 for t in ("tokens", "claims")},
@@ -567,11 +578,40 @@ def verify_applied(context, swaps: list[FileSwap]) -> dict[str, Any]:
         for conn in nodes.values(): conn.close()
 
 
+def run_node_readiness(context, commands: dict[str, list[str]]) -> dict[str, Any]:
+    results: dict[str, list[dict[str, Any]]] = {}
+    for node in sorted(context["node_dsns"]):
+        prefix = commands[node]
+        results[node] = []
+        for operator in context["routed"].get(node, {}).get("operators", []):
+            for action in ("provision-os", "doctor"):
+                command = [*prefix, "operator", action, operator["id"]]
+                try:
+                    completed = subprocess.run(command, text=True, capture_output=True, check=False)
+                    result = {
+                        "operator_id": operator["id"], "action": action, "ok": completed.returncode == 0,
+                        "returncode": completed.returncode, "stdout": completed.stdout.strip(), "stderr": completed.stderr.strip(),
+                    }
+                except OSError as exc:
+                    result = {
+                        "operator_id": operator["id"], "action": action, "ok": False,
+                        "returncode": None, "stdout": "", "stderr": str(exc),
+                    }
+                results[node].append(result)
+    return {"ok": all(item["ok"] for items in results.values() for item in items), "nodes": results}
+
+
 def apply_migration(args, report, context) -> dict[str, Any]:
     if not args.map:
         raise MigrationError("--apply requires explicit --map entries")
     if report["blockers"]:
         raise MigrationError("apply blocked: " + ", ".join(report["blockers"]))
+    node_command_values = parse_pairs(args.node_command, "--node-command")
+    if set(node_command_values) != set(context["node_dsns"]):
+        raise MigrationError("--node-command must name every target node exactly once")
+    node_commands = {node: shlex.split(command) for node, command in node_command_values.items()}
+    if any(not command for command in node_commands.values()):
+        raise MigrationError("--node-command cannot be empty")
     conn = context["cp_dsn"].connect()
     swaps = build_file_swaps(args, context["legacy"]["operators"], context["mapping"], context["node_dirs"])
     try:
@@ -628,13 +668,25 @@ def apply_migration(args, report, context) -> dict[str, Any]:
             swap.finish()
         except Exception as exc:
             cleanup_warnings.append({"path": str(swap.backup), "error": str(exc)})
-    verification = verify_applied(context, swaps)
+    try:
+        verification = verify_applied(context, swaps)
+    except Exception as exc:
+        report.update({
+            "ok": False, "status": "committed_not_ready", "applied_at": utc_now(),
+            "verification": {"ok": False, "error": str(exc), "error_type": type(exc).__name__},
+        })
+        return report
     if not verification["ok"]:
-        raise MigrationError(f"post-apply verification failed: {verification}")
+        report.update({"ok": False, "status": "committed_not_ready", "applied_at": utc_now(), "verification": verification})
+        return report
+    readiness = run_node_readiness(context, node_commands)
     verification["precommit"] = precommit
     verification["cleanup_warnings"] = cleanup_warnings
+    verification["readiness"] = readiness
     report["applied_at"] = utc_now()
     report["verification"] = verification
+    report["ok"] = readiness["ok"]
+    report["status"] = "completed" if readiness["ok"] else "committed_not_ready"
     return report
 
 
@@ -649,6 +701,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cp-data-dir", type=Path)
     parser.add_argument("--node-data-dir", action="append", default=[], metavar="NODE=DIR")
     parser.add_argument("--node-runtime-data-dir", action="append", default=[], metavar="NODE=DIR")
+    parser.add_argument("--node-command", action="append", default=[], metavar="NODE=COMMAND")
     parser.add_argument("--secrets-node", action="append", default=[], metavar="NODE")
     parser.add_argument("--password-env-prefix", default="AWB_MIGRATE_PASSWORD_")
     parser.add_argument("--report", type=Path)
@@ -662,7 +715,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report, context = collect_plan(args)
         if args.apply: report = apply_migration(args, report, context)
-        code = 0
+        code = 0 if report.get("status") != "committed_not_ready" else 2
     except Exception as exc:
         report = {"tool": "migrate_legacy_multinode", "mode": "apply" if args.apply else "dry-run", "ok": False, "error": str(exc), "error_type": type(exc).__name__}
         code = 2
