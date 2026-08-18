@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import os
+import stat
 import sys
 import zipfile
 from pathlib import Path
+
+import pytest
 
 _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
@@ -158,6 +161,112 @@ def test_zip_absolute_rejected(tmp_path: Path) -> None:
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("/etc/passwd", "pwned")
     _expect("fs_archive_traversal", lambda: fs_extract_archive(root, "abs.zip"))
+
+
+def test_zip_symlink_entry_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / "symlink.zip"
+    info = zipfile.ZipInfo("link")
+    info.create_system = 3
+    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(info, "target")
+    _expect("fs_archive_symlink", lambda: fs_extract_archive(root, "symlink.zip"))
+    assert not (root / "link").exists()
+
+
+def test_zip_declared_size_limit_rejected_before_write(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / "large.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("new/a.txt", "a" * 64)
+    _expect("fs_too_large", lambda: fs_extract_archive(root, "large.zip", max_bytes=32))
+    assert not (root / "new").exists()
+
+
+def test_zip_duplicate_path_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / "duplicate.zip"
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("same.txt", "first")
+            zf.writestr("same.txt", "second")
+
+    _expect("fs_archive_conflict", lambda: fs_extract_archive(root, "duplicate.zip"))
+    assert not (root / "same.txt").exists()
+
+
+def test_zip_file_directory_conflict_rejected_without_temp_files(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / "conflict.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("path", "file")
+        zf.writestr("path/child.txt", "child")
+
+    _expect("fs_archive_conflict", lambda: fs_extract_archive(root, "conflict.zip"))
+    assert not (root / "path").exists()
+    assert not list(root.rglob(".awb-extract-*"))
+
+
+def test_zip_file_cannot_replace_existing_directory(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    existing = root / "path"
+    existing.mkdir(parents=True)
+    archive = root / "conflict.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("path", "replacement")
+
+    _expect("fs_archive_conflict", lambda: fs_extract_archive(root, "conflict.zip"))
+    assert existing.is_dir()
+    assert not list(root.rglob(".awb-extract-*"))
+
+
+def test_zip_runtime_capacity_failure_cleans_new_content_and_preserves_existing(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    existing = root / "existing.txt"
+    existing.write_text("original", encoding="utf-8")
+    archive = root / "capacity.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("new/a.txt", "new file")
+        zf.writestr("existing.txt", "replacement")
+
+    checks = 0
+
+    def _capacity_check(_delta: int) -> None:
+        nonlocal checks
+        checks += 1
+        if checks >= 2:
+            raise FsError("workspace full", "workspace_quota_exceeded")
+
+    _expect(
+        "workspace_quota_exceeded",
+        lambda: fs_extract_archive(root, "capacity.zip", capacity_check=_capacity_check),
+    )
+    assert existing.read_text(encoding="utf-8") == "original"
+    assert not (root / "new").exists()
+    assert not list(root.rglob(".awb-extract-*"))
+
+
+def test_zip_response_entries_are_bounded(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    archive = root / "many.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for index in range(105):
+            zf.writestr(f"files/{index}.txt", str(index))
+    res = fs_extract_archive(root, "many.zip")
+    assert res["extracted"] == 105
+    assert len(res["entries"]) == 100
+    assert res["entries_truncated"] is True
+    assert res["declared_bytes"] == sum(len(str(index)) for index in range(105))
+    assert res["written_bytes"] == res["declared_bytes"]
 
 
 def test_zip_normal_extract_ok(tmp_path: Path) -> None:

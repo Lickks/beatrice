@@ -524,7 +524,9 @@ class RpcRouter:
             raise RpcError("path required (workspace-relative .zip)", "bad_params")
         dest_prefix = str(params.get("dest_prefix") or params.get("dest") or "").strip()
         delete_archive = bool(params.get("delete_archive") or params.get("delete") or False)
-        # 解压体积不可预估：已超限直接拒绝，未超限由 L2/L3 兜底。
+        # Compressed upload size and expanded bytes share the platform upload cap;
+        # personal workspace quota is checked before and during extraction.
+        upload_limit = fsmod._default_archive_max_bytes()
         self._quota_check(ctx, 0)
         uid, gid = self._owner_ids(ctx)
         try:
@@ -533,6 +535,8 @@ class RpcRouter:
                 rel,
                 dest_prefix=dest_prefix,
                 delete_archive=delete_archive,
+                max_bytes=upload_limit,
+                capacity_check=lambda delta: self._quota_check(ctx, delta),
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
                 owner_uid=uid,
                 owner_gid=gid,

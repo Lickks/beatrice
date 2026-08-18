@@ -6,9 +6,10 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
 
 
 class FsError(Exception):
@@ -189,6 +190,7 @@ def _default_archive_max_bytes() -> int:
 
 
 DEFAULT_ARCHIVE_MAX_BYTES = 500 * 1024 * 1024
+ARCHIVE_ENTRY_SUMMARY_LIMIT = 100
 
 
 def fs_extract_archive(
@@ -198,14 +200,15 @@ def fs_extract_archive(
     dest_prefix: str = "",
     delete_archive: bool = False,
     max_bytes: int | None = None,
+    capacity_check: Callable[[int], None] | None = None,
     personal_root: Path | str | None = None,
     owner_uid: int | None = None,
     owner_gid: int | None = None,
 ) -> dict[str, Any]:
     """Safely extract a zip archive into the workspace.
 
-    Guards against zip-slip, absolute paths and symlink entries escaping the
-    workspace root. Returns per-entry write results.
+    Guards against zip-slip, absolute paths, symlink entries and oversized
+    expanded content. Returns a bounded entry summary.
 
     ``dest_prefix`` optionally nests every archive entry under a workspace-relative
     directory (used by folder upload: zip entries are relative to the folder root,
@@ -228,7 +231,50 @@ def fs_extract_archive(
         resolve_under(root, prefix, personal_root=personal_root)
 
     dest_root = root.resolve()
-    written: list[dict[str, Any]] = []
+    entries: list[tuple[zipfile.ZipInfo, str, Path, bool]] = []
+    summary: list[dict[str, Any]] = []
+    staged: list[tuple[Path, Path, str, int]] = []
+    created_dirs: list[Path] = []
+    backups: list[tuple[Path, Path]] = []
+    committed_new_files: list[Path] = []
+    extracted = 0
+    declared_bytes = 0
+    actual_bytes = 0
+    entry_kinds: dict[Path, bool] = {}
+
+    def _mkdirs(path: Path) -> None:
+        missing: list[Path] = []
+        current = path
+        while current != dest_root and not current.exists():
+            missing.append(current)
+            current = current.parent
+        path.mkdir(parents=True, exist_ok=True)
+        created_dirs.extend(reversed(missing))
+
+    def _cleanup_staged() -> None:
+        for temp_path, _out_path, _out_rel, _size in staged:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _rollback_committed() -> None:
+        for path in reversed(committed_new_files):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for backup, original in reversed(backups):
+            try:
+                os.replace(backup, original)
+            except OSError:
+                pass
+        for path in reversed(created_dirs):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+
     try:
         with zipfile.ZipFile(target) as zf:
             for info in zf.infolist():
@@ -239,8 +285,6 @@ def fs_extract_archive(
                     continue
                 if raw_name.startswith("/") or ":" in raw_name.split("/")[0]:
                     raise FsError("archive contains absolute path", "fs_archive_traversal")
-                # Directory markers often end with '/'; keep path without trailing slash
-                # for join, but remember kind via is_dir().
                 is_dir_entry = info.is_dir() or raw_name.endswith("/")
                 name = raw_name.strip("/")
                 if not name:
@@ -254,22 +298,94 @@ def fs_extract_archive(
                     out_path.relative_to(dest_root)
                 except ValueError as e:
                     raise FsError("archive entry escapes workspace", "fs_archive_traversal") from e
-                if is_dir_entry:
-                    out_path.mkdir(parents=True, exist_ok=True)
-                    written.append({"path": out_rel, "kind": "dir"})
-                    continue
                 if stat.S_ISLNK(info.external_attr >> 16):
                     raise FsError("archive symlinks are not allowed", "fs_archive_symlink")
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info) as src, open(out_path, "wb") as dst:
+                if out_path in entry_kinds:
+                    raise FsError("archive contains duplicate entry paths", "fs_archive_conflict")
+                entry_kinds[out_path] = is_dir_entry
+                if not is_dir_entry:
+                    declared_bytes += max(0, int(info.file_size))
+                    if declared_bytes > max_bytes:
+                        raise FsError(
+                            f"archive expands beyond size limit ({declared_bytes} > {max_bytes})",
+                            "fs_too_large",
+                        )
+                entries.append((info, out_rel, out_path, is_dir_entry))
+
+            for _info, _out_rel, out_path, is_dir_entry in entries:
+                if is_dir_entry and out_path.exists() and not out_path.is_dir():
+                    raise FsError("archive directory conflicts with existing file", "fs_archive_conflict")
+                if not is_dir_entry and out_path.exists() and not out_path.is_file():
+                    raise FsError("archive file conflicts with existing directory", "fs_archive_conflict")
+                for parent in out_path.parents:
+                    if parent == dest_root:
+                        break
+                    if entry_kinds.get(parent) is False:
+                        raise FsError("archive contains conflicting entry paths", "fs_archive_conflict")
+
+            if capacity_check is not None:
+                capacity_check(declared_bytes)
+
+            extracted = len(entries)
+            for info, out_rel, _out_path, is_dir_entry in entries[:ARCHIVE_ENTRY_SUMMARY_LIMIT]:
+                item: dict[str, Any] = {
+                    "path": out_rel,
+                    "kind": "dir" if is_dir_entry else "file",
+                }
+                if not is_dir_entry:
+                    item["size"] = info.file_size
+                summary.append(item)
+
+            for info, out_rel, out_path, is_dir_entry in entries:
+                if is_dir_entry:
+                    continue
+                _mkdirs(out_path.parent)
+                fd, temp_name = tempfile.mkstemp(prefix=".awb-extract-", dir=out_path.parent)
+                os.close(fd)
+                temp_path = Path(temp_name)
+                staged.append((temp_path, out_path, out_rel, info.file_size))
+                with zf.open(info) as src, open(temp_path, "wb") as dst:
                     while True:
                         chunk = src.read(1024 * 1024)
                         if not chunk:
                             break
+                        actual_bytes += len(chunk)
+                        if actual_bytes > max_bytes:
+                            raise FsError(
+                                f"archive expands beyond size limit ({actual_bytes} > {max_bytes})",
+                                "fs_too_large",
+                            )
+                        if capacity_check is not None:
+                            capacity_check(actual_bytes)
                         dst.write(chunk)
-                written.append({"path": out_rel, "kind": "file", "size": info.file_size})
+
+            for _info, _out_rel, out_path, is_dir_entry in entries:
+                if is_dir_entry:
+                    _mkdirs(out_path)
+            for temp_path, out_path, _out_rel, _size in staged:
+                if out_path.exists():
+                    fd, backup_name = tempfile.mkstemp(prefix=".awb-extract-backup-", dir=out_path.parent)
+                    os.close(fd)
+                    backup = Path(backup_name)
+                    os.replace(out_path, backup)
+                    backups.append((backup, out_path))
+                else:
+                    committed_new_files.append(out_path)
+                os.replace(temp_path, out_path)
+
+            for backup, _original in backups:
+                try:
+                    backup.unlink(missing_ok=True)
+                except OSError:
+                    pass
     except zipfile.BadZipFile as e:
+        _cleanup_staged()
+        _rollback_committed()
         raise FsError("invalid zip archive", "fs_archive_invalid") from e
+    except Exception:
+        _cleanup_staged()
+        _rollback_committed()
+        raise
 
     if delete_archive:
         try:
@@ -281,14 +397,17 @@ def fs_extract_archive(
     # Import/upload extract as root; isolation Claude runs as the operator.
     # Leave mixed ownership and Git 2.35+ will also reject the workspace as
     # "dubious ownership", hiding the create-page branch chip.
-    if written:
+    if extracted:
         chown_tree_to_operator(dest_root, uid=owner_uid, gid=owner_gid)
 
     return {
         "archive": rel,
         "dest_prefix": prefix,
-        "extracted": len(written),
-        "entries": written,
+        "extracted": extracted,
+        "entries": summary,
+        "entries_truncated": extracted > len(summary),
+        "declared_bytes": declared_bytes,
+        "written_bytes": actual_bytes,
         "deleted_archive": bool(delete_archive),
     }
 
