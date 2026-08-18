@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
-import pytest
+import json
+import time
 
+import pytest
+from fastapi import HTTPException
+
+from awb_server import engine_auth
 from awb_server import models as modelsmod
 from awb_server import platform_settings as platset
+from awb_server.admin_service import AdminService
+from awb_server.rpc import RpcRouter
+from awb_server.store import AuthContext
 
 
 class _FakeStore:
@@ -27,6 +35,146 @@ class _FakeStore:
 @pytest.fixture(autouse=True)
 def _configure_store() -> None:
     platset.configure(store=_FakeStore(), settings=None)
+    modelsmod.invalidate_gateway_models_cache()
+    with engine_auth._lock:
+        engine_auth._catalog_cache = None
+        engine_auth._catalog_cache_at = 0.0
+        engine_auth._catalog_cache_source = "static"
+        engine_auth._catalog_last_source = "static"
+        engine_auth._catalog_last_error = None
+
+
+class _Response:
+    def __init__(self, payload: object) -> None:
+        self._body = json.dumps(payload).encode()
+
+    def __enter__(self) -> "_Response":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._body
+
+
+
+def test_gateway_force_refresh_bypasses_cache_and_keeps_last_known_good(monkeypatch) -> None:
+    monkeypatch.setattr(modelsmod, "_gateway_base", lambda: "https://gateway.example")
+    monkeypatch.setattr(modelsmod, "_gateway_key", lambda: "key")
+    payloads: list[object] = [
+        {"data": [{"id": "gateway-old"}]},
+        {"data": [{"id": "gateway-new"}]},
+        RuntimeError("offline"),
+    ]
+
+    def urlopen(*args: object, **kwargs: object) -> _Response:
+        result = payloads.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return _Response(result)
+
+    monkeypatch.setattr(modelsmod.urllib.request, "urlopen", urlopen)
+
+    first, err = modelsmod._fetch_gateway_models()
+    cached, cached_err = modelsmod._fetch_gateway_models()
+    refreshed, refresh_err = modelsmod._fetch_gateway_models(force_refresh=True)
+    stale, stale_err = modelsmod._fetch_gateway_models(force_refresh=True)
+
+    assert [m["id"] for m in first] == ["gateway-old"]
+    assert cached == first and cached_err is None and err is None
+    assert [m["id"] for m in refreshed] == ["gateway-new"]
+    assert refresh_err is None
+    assert [m["id"] for m in stale] == ["gateway-new"]
+    assert stale_err == "gateway probe failed: offline"
+    assert payloads == []
+
+
+def test_gateway_refresh_marks_stale_and_first_failure_falls_back(monkeypatch) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    good = modelsmod._normalize_model_entry({"id": "gateway-known"})
+    assert good is not None
+    modelsmod._gateway_models_cache = (time.monotonic(), ([good], None))
+    monkeypatch.setattr(modelsmod, "_gateway_base", lambda: "")
+
+    stale = modelsmod.list_models(force_refresh=True)
+    assert stale["source"] == "gateway-stale"
+    assert stale["error"] == "ANTHROPIC_BASE_URL not set"
+    assert "gateway-known" in {m["id"] for m in stale["models"]}
+
+    modelsmod.invalidate_gateway_models_cache()
+    fallback = modelsmod.list_models(force_refresh=True)
+    assert fallback["source"] == "fallback"
+    assert fallback["error"] == "ANTHROPIC_BASE_URL not set"
+
+
+def test_subscription_force_refresh_uses_last_known_good(monkeypatch) -> None:
+    monkeypatch.setattr(platset, "subscription_default_model", lambda: "claude-known")
+    monkeypatch.setattr(engine_auth, "load_oauth", lambda refresh_if_needed=True: {"accessToken": "x"})
+    outcomes = [
+        ([{"id": "claude-known", "name": "Known", "context_window": 200_000}], None),
+        ([], "anthropic HTTP 503"),
+    ]
+    monkeypatch.setattr(engine_auth, "_fetch_official_models", lambda oauth: outcomes.pop(0))
+
+    fresh = engine_auth.subscription_catalog_meta(force_refresh=True)
+    stale = engine_auth.subscription_catalog_meta(force_refresh=True)
+
+    assert fresh["source"] == "anthropic"
+    assert fresh["error"] is None
+    assert stale["source"] == "anthropic-stale"
+    assert stale["error"] == "anthropic HTTP 503"
+    assert [m["id"] for m in stale["models"]] == ["claude-known"]
+
+
+def test_admin_model_catalog_refresh_is_admin_only_and_does_not_stop_daemon(monkeypatch) -> None:
+    service = AdminService(_FakeStore())  # type: ignore[arg-type]
+    stopped: list[bool] = []
+    service.ccmgr = type("CcMgr", (), {"stop_all": lambda self: stopped.append(True)})()
+    router = RpcRouter(_FakeStore(), admin=service)  # type: ignore[arg-type]
+    catalog = {
+        "models": [{"id": "m1"}],
+        "default_model": "m1",
+        "source": "gateway",
+        "error": None,
+        "auth_mode": "gateway",
+    }
+    monkeypatch.setattr(modelsmod, "list_models", lambda *, force_refresh=False: catalog)
+
+    result = router.dispatch(AuthContext(kind="admin"), "admin_model_catalog_refresh", {})
+    assert result["catalog"] == catalog
+    assert result["stale"] is False
+    assert stopped == []
+
+    with pytest.raises(HTTPException) as exc:
+        router.dispatch(AuthContext(kind="operator"), "admin_model_catalog_refresh", {})
+    assert exc.value.status_code == 403
+
+
+def test_gateway_settings_invalidate_before_probe_and_stop_daemon(monkeypatch) -> None:
+    service = AdminService(_FakeStore())  # type: ignore[arg-type]
+    events: list[str] = []
+    def stop_all() -> int:
+        events.append("stop")
+        return 1
+
+    service.ccmgr = type("CcMgr", (), {"stop_all": lambda self: stop_all()})()
+    monkeypatch.setattr(service, "_restart_gateway_proxy", lambda: "proxy")
+    monkeypatch.setattr(service, "platform_settings_get", lambda: {})
+    monkeypatch.setattr(modelsmod, "invalidate_gateway_models_cache", lambda: events.append("invalidate"))
+    monkeypatch.setattr(
+        service,
+        "_probe_gateway",
+        lambda *, force_refresh=False: events.append(f"probe:{force_refresh}") or {"ok": True},
+    )
+
+    result = service.platform_settings_set(
+        {"gateway_base_url": "https://new.example", "gateway_api_key": "new-key"}
+    )
+
+    assert events == ["stop", "invalidate", "probe:True"]
+    assert result["probe"] == {"ok": True}
+    assert result["daemons_stopped"] == 1
 
 
 def test_model_overrides_roundtrip() -> None:

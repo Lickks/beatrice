@@ -85,6 +85,7 @@ _catalog_cache: list[dict[str, Any]] | None = None
 _catalog_cache_at: float = 0.0
 _catalog_cache_source: str = "static"
 _catalog_last_source: str = "static"
+_catalog_last_error: str | None = None
 
 
 @dataclass
@@ -341,7 +342,7 @@ def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
 
 
 def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
-    global _oauth_cache, _catalog_cache, _catalog_cache_at
+    global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
     oauth = _normalize_oauth(raw)
     path = secrets_path()
     payload = {
@@ -364,11 +365,12 @@ def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
         _oauth_cache = dict(oauth)
         _catalog_cache = None
         _catalog_cache_at = 0.0
+        _catalog_last_error = None
     return public_subscription_meta(oauth)
 
 
 def clear_oauth(*, actor: str = "admin") -> None:
-    global _oauth_cache, _catalog_cache, _catalog_cache_at
+    global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
     path = secrets_path()
     try:
         if path.is_file():
@@ -379,6 +381,7 @@ def clear_oauth(*, actor: str = "admin") -> None:
         _oauth_cache = None
         _catalog_cache = None
         _catalog_cache_at = 0.0
+        _catalog_last_error = None
 
 
 def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
@@ -711,7 +714,8 @@ def _fetch_official_models(oauth: dict[str, Any], *, timeout_sec: float = 8.0) -
 
 def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dict[str, Any]], str]:
     """Official Anthropic catalog when OAuth works; static list only as fallback."""
-    global _catalog_cache, _catalog_cache_at, _catalog_cache_source, _catalog_last_source
+    global _catalog_cache, _catalog_cache_at, _catalog_cache_source
+    global _catalog_last_error, _catalog_last_source
     from . import platform_settings as ps
 
     default_id = _normalize_claude_id(
@@ -720,6 +724,7 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dic
     now = time.monotonic()
     models: list[dict[str, Any]] | None = None
     source = "static"
+    catalog_error: str | None = None
     with _lock:
         if (
             not force_refresh
@@ -744,10 +749,19 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dic
         else:
             if err:
                 log.warning("official subscription catalog unavailable: %s", err)
-            models = [dict(m) for m in SUBSCRIPTION_MODELS]
-            source = f"static:{err}" if err else "static"
+            catalog_error = err
+            with _lock:
+                stale = [dict(m) for m in _catalog_cache] if _catalog_cache else []
+                stale_source = _catalog_cache_source
+            if stale:
+                models = stale
+                source = f"{stale_source}-stale"
+            else:
+                models = [dict(m) for m in SUBSCRIPTION_MODELS]
+                source = f"static:{err}" if err else "static"
     with _lock:
         _catalog_last_source = source
+        _catalog_last_error = catalog_error
     ids = {m["id"] for m in models}
     if default_id not in ids:
         models.insert(
@@ -777,8 +791,10 @@ def subscription_catalog_meta(*, force_refresh: bool = False) -> dict[str, Any]:
     models, default_id = subscription_model_catalog(force_refresh=force_refresh)
     with _lock:
         source = _catalog_last_source
+        error = _catalog_last_error
     return {
         "source": source,
+        "error": error,
         "default_model": default_id,
         "model_count": len(models),
         "model_ids": [m.get("id") for m in models[:40]],

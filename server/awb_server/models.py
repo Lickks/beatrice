@@ -312,20 +312,34 @@ def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
 # 5min keeps the list fresh (admin/gateway reconfig) while making the cache
 # actually useful across consecutive messages.
 _GATEWAY_MODELS_CACHE_TTL_SEC = 300.0
-# (monotonic timestamp, (models, error)); only successful probes are cached.
+# (monotonic timestamp, (models, error)); only successful probes are cached and
+# retained as last-known-good after TTL expiry.
 _gateway_models_cache: tuple[float, tuple[list[dict[str, Any]], str | None]] | None = None
 
 
-def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]], str | None]:
+def invalidate_gateway_models_cache() -> None:
+    """Drop cached gateway models after endpoint credentials change."""
+    global _gateway_models_cache
+    _gateway_models_cache = None
+
+
+def _fetch_gateway_models(
+    timeout_sec: float = 5.0, *, force_refresh: bool = False
+) -> tuple[list[dict[str, Any]], str | None]:
     global _gateway_models_cache
     now = time.monotonic()
-    if _gateway_models_cache is not None:
+    if not force_refresh and _gateway_models_cache is not None:
         cached_at, value = _gateway_models_cache
         if now - cached_at < _GATEWAY_MODELS_CACHE_TTL_SEC:
             return value
+    stale = _gateway_models_cache[1][0] if _gateway_models_cache is not None else []
+
+    def failed(error: str) -> tuple[list[dict[str, Any]], str]:
+        return ([dict(m) for m in stale] if stale else []), error
+
     base = _gateway_base()
     if not base:
-        return [], "ANTHROPIC_BASE_URL not set"
+        return failed("ANTHROPIC_BASE_URL not set")
     url = urljoin(base + "/", "v1/models")
     headers = {"Accept": "application/json"}
     key = _gateway_key()
@@ -337,13 +351,13 @@ def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             body = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
-        return [], f"gateway HTTP {e.code}"
+        return failed(f"gateway HTTP {e.code}")
     except Exception as e:  # noqa: BLE001 — probe must never crash RPC
-        return [], f"gateway probe failed: {e}"
+        return failed(f"gateway probe failed: {e}")
     try:
         payload = json.loads(body)
     except json.JSONDecodeError:
-        return [], "gateway returned non-JSON"
+        return failed("gateway returned non-JSON")
     items: list[Any]
     if isinstance(payload, dict):
         data = payload.get("data")
@@ -366,7 +380,7 @@ def _fetch_gateway_models(timeout_sec: float = 5.0) -> tuple[list[dict[str, Any]
         seen.add(entry["id"])
         out.append(entry)
     if not out:
-        return [], "gateway returned no models"
+        return failed("gateway returned no models")
     _gateway_models_cache = (now, (out, None))
     return out, None
 
@@ -397,7 +411,7 @@ def _manual_override_models() -> list[dict[str, Any]]:
     return out
 
 
-def list_models() -> dict[str, Any]:
+def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
     """RPC/HTTP payload: models + default + source.
 
     Branch on platform engine_auth mode:
@@ -408,15 +422,16 @@ def list_models() -> dict[str, Any]:
 
     mode = engine_auth.get_mode()
     if mode == engine_auth.MODE_SUBSCRIPTION:
-        models, default_id = engine_auth.subscription_model_catalog()
-        meta = engine_auth.subscription_catalog_meta()
+        meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
+        models = meta["models"]
+        default_id = meta["default_model"]
         st = engine_auth.status()
         return {
             "models": models,
             "default_model": default_id,
             "source": meta.get("source") or ("subscription" if st.ready else "subscription-unconfigured"),
             "gateway_base": None,
-            "error": st.error,
+            "error": meta.get("error") or st.error,
             "permission_modes": CLAUDE_PERMISSION_MODES,
             "effort_levels": CLAUDE_EFFORTS,
             "engine": "claude",
@@ -424,8 +439,11 @@ def list_models() -> dict[str, Any]:
         }
 
     default_id = _default_model_id()
-    models, err = _fetch_gateway_models()
-    source = "gateway"
+    if force_refresh:
+        models, err = _fetch_gateway_models(force_refresh=True)
+    else:
+        models, err = _fetch_gateway_models()
+    source = "gateway-stale" if models and err else "gateway"
     if not models:
         efforts = _effective_efforts(default_id, None)
         models = [

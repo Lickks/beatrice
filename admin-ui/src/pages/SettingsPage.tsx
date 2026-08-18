@@ -3,6 +3,7 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
+import { IconRefresh } from "../icons";
 
 type CatalogModel = {
   id?: string;
@@ -20,6 +21,10 @@ type CatalogSummary = {
   model_ids?: string[];
   models?: CatalogModel[];
   error?: string | null;
+};
+
+type CatalogRefreshResult = CatalogSummary & {
+  catalog?: CatalogSummary;
 };
 
 type ModelOverrideEntry = {
@@ -152,6 +157,10 @@ export default function SettingsPage() {
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [catalogRefreshError, setCatalogRefreshError] = useState("");
+  const [catalogRefreshedAt, setCatalogRefreshedAt] = useState<Date | null>(null);
+  const [catalogRefreshSource, setCatalogRefreshSource] = useState("");
   const [tab, setTab] = useState(TABS[0].id);
   // 模型目录编辑表单：editModelId 为空表示「新增」，否则为正在编辑的模型 id
   const [editModelId, setEditModelId] = useState("");
@@ -467,6 +476,39 @@ export default function SettingsPage() {
     }
   };
 
+  const onRefreshModelCatalog = async () => {
+    if (!token || catalogRefreshing) return;
+    setCatalogRefreshing(true);
+    setCatalogRefreshError("");
+    try {
+      const result = await rpc<CatalogRefreshResult>(token, "admin_model_catalog_refresh");
+      const catalog = result.catalog || result;
+      if (!catalog || (!Array.isArray(catalog.models) && !Array.isArray(catalog.model_ids))) {
+        throw new Error("刷新结果未包含模型目录");
+      }
+      const refreshedCatalog: CatalogSummary = {
+        ...catalog,
+        model_count: catalog.model_count ?? catalog.models?.length ?? catalog.model_ids?.length ?? 0,
+        model_ids: catalog.model_ids ?? catalog.models?.map((model) => model.id || "").filter(Boolean),
+      };
+      setState((current) =>
+        current ? { ...current, catalog: refreshedCatalog } : { catalog: refreshedCatalog },
+      );
+      setCatalogRefreshSource(refreshedCatalog.source || result.source || "未知来源");
+      const refreshError = refreshedCatalog.error || result.error;
+      if (refreshError) {
+        setCatalogRefreshedAt(null);
+        setCatalogRefreshError(`上游刷新失败，已保留可用目录：${refreshError}`);
+      } else {
+        setCatalogRefreshedAt(new Date());
+      }
+    } catch (ex: any) {
+      setCatalogRefreshError(ex.message || String(ex));
+    } finally {
+      setCatalogRefreshing(false);
+    }
+  };
+
   const engine = state?.engine;
   const sub = engine?.subscription;
   const src = state?.sources || {};
@@ -644,14 +686,6 @@ export default function SettingsPage() {
                 <button type="submit" disabled={busy}>
                   保存网关 / 模型
                 </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => load(true).catch((e) => setErr(e.message || String(e)))}
-                >
-                  刷新官方目录
-                </button>
               </div>
               <p className="muted" style={{ marginTop: ".65rem" }}>
                 来源：网关 {src.gateway_base_url || "—"} · Key {src.gateway_api_key || "—"} · 模型{" "}
@@ -753,7 +787,20 @@ export default function SettingsPage() {
 
       {tab === "models" && (
         <div className="panel">
-          <h3>模型目录</h3>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3>模型目录</h3>
+            <button
+              type="button"
+              className="secondary"
+              title="刷新模型目录"
+              aria-label="刷新模型目录"
+              disabled={catalogRefreshing}
+              onClick={() => void onRefreshModelCatalog()}
+            >
+              <IconRefresh />
+              {catalogRefreshing ? "刷新中…" : "刷新模型目录"}
+            </button>
+          </div>
           <p className="muted" style={{ marginBottom: ".5rem" }}>
             网关模式下列表来自网关 <code>/v1/models</code>（来源{" "}
             {state?.catalog?.source || "—"} · {state?.catalog?.model_count ?? 0} 个）。
@@ -761,6 +808,12 @@ export default function SettingsPage() {
             配置写库后立即生效：桌面模型选择器、会话上下文环、以及 Claude Code
             运行时的 <code>[1m]</code> 窗口后缀都按此值走。
           </p>
+          {catalogRefreshedAt && !catalogRefreshError && (
+            <p className="ok">
+              刷新成功 · {catalogRefreshedAt.toLocaleString("zh-CN", { hour12: false })} · 来源 {catalogRefreshSource}
+            </p>
+          )}
+          {catalogRefreshError && <p className="err">刷新模型目录失败：{catalogRefreshError}</p>}
           {state?.catalog?.error && <p className="err">{state.catalog.error}</p>}
 
           <div className="table-wrap" style={{ marginTop: ".6rem" }}>

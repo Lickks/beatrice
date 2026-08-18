@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/logger', () => ({
+  createLogger: () => ({ warn: vi.fn() }),
+}));
+
+function catalog(model: string, source = 'gateway') {
+  return {
+    availableModels: [
+      {
+        id: model,
+        displayName: model,
+        contextWindow: 200_000,
+        efforts: ['low', 'high'],
+        defaultEffort: 'high',
+      },
+    ],
+    defaultModel: model,
+    source,
+    effortLevels: [],
+    permissionModes: [],
+    hasFastMode: false,
+  };
+}
+
+function setAwbRpc(
+  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
+): void {
+  (window as unknown as { electronAPI: { awb: { rpc: typeof rpc } } }).electronAPI = {
+    awb: { rpc },
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
+}
+
+describe('useAwbRemoteCatalog cache', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useRealTimers();
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+  });
+
+  it('deduplicates concurrent catalog requests', async () => {
+    const pending = deferred<unknown>();
+    const rpc = vi.fn(() => pending.promise);
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+
+    const first = renderHook(() => useAwbRemoteCatalog('awb'));
+    const second = renderHook(() => useAwbRemoteCatalog('awb'));
+    expect(rpc).toHaveBeenCalledOnce();
+
+    await act(async () => pending.resolve({ result: catalog('model-a') }));
+    await waitFor(() => expect(first.result.current.defaultModel).toBe('model-a'));
+    expect(second.result.current.defaultModel).toBe('model-a');
+    first.unmount();
+    second.unmount();
+  });
+
+  it('refreshes the cached catalog after 60 seconds', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-18T00:00:00Z'));
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ result: catalog('model-a') })
+      .mockResolvedValueOnce({ result: catalog('model-b') });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const hook = renderHook(() => useAwbRemoteCatalog('awb'));
+    await act(async () => Promise.resolve());
+    expect(hook.result.current.defaultModel).toBe('model-a');
+
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.defaultModel).toBe('model-b');
+    hook.unmount();
+  });
+
+  it('falls back to model_list when agent_capabilities fails', async () => {
+    const rpc = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('unsupported'))
+      .mockResolvedValueOnce({
+        result: {
+          models: [{ id: 'model-list', context_window: 128_000 }],
+          default_model: 'model-list',
+          source: 'gateway',
+        },
+      });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const hook = renderHook(() => useAwbRemoteCatalog('awb'));
+
+    await waitFor(() => expect(hook.result.current.defaultModel).toBe('model-list'));
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['agent_capabilities', 'model_list']);
+    expect(hook.result.current.error).toBeNull();
+    hook.unmount();
+  });
+
+  it('keeps the offline fallback when both RPC methods fail', async () => {
+    const rpc = vi.fn().mockRejectedValue(new Error('offline'));
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const hook = renderHook(() => useAwbRemoteCatalog('awb'));
+
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    expect(hook.result.current.defaultModel).toBe('deepseek-v4-flash');
+    expect(hook.result.current.source).toBe('local-fallback');
+    expect(hook.result.current.error).toBe('offline');
+    hook.unmount();
+  });
+});

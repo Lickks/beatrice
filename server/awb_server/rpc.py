@@ -127,6 +127,7 @@ class RpcRouter:
             "admin_claude_auth_verify": self.admin_claude_auth_verify,
             "admin_platform_settings_get": self.admin_platform_settings_get,
             "admin_platform_settings_set": self.admin_platform_settings_set,
+            "admin_model_catalog_refresh": self.admin_model_catalog_refresh,
             "admin_model_overrides_get": self.admin_model_overrides_get,
             "admin_model_override_set": self.admin_model_override_set,
             "admin_model_override_delete": self.admin_model_override_delete,
@@ -1646,6 +1647,10 @@ class RpcRouter:
             return self.admin.platform_settings_set(params)
         except ValueError as e:
             raise RpcError(str(e), "bad_params") from e
+
+    def admin_model_catalog_refresh(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.admin.model_catalog_refresh()
 
     def admin_model_overrides_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

@@ -1035,15 +1035,28 @@ class AdminService:
         except Exception:  # noqa: BLE001
             return 0
 
-    def _probe_gateway(self) -> dict[str, Any]:
+    def _probe_gateway(self, *, force_refresh: bool = False) -> dict[str, Any]:
         from . import models as modelsmod
 
-        models, err = modelsmod._fetch_gateway_models()
+        models, err = modelsmod._fetch_gateway_models(force_refresh=force_refresh)
         return {
             "ok": bool(models) and not err,
             "model_count": len(models or []),
             "model_ids": [m.get("id") for m in (models or [])[:20]],
             "error": err,
+        }
+
+    def model_catalog_refresh(self) -> dict[str, Any]:
+        from . import models as modelsmod
+
+        catalog = modelsmod.list_models(force_refresh=True)
+        source = str(catalog.get("source") or "")
+        return {
+            "catalog": catalog,
+            "auth_mode": catalog.get("auth_mode"),
+            "source": source,
+            "stale": "stale" in source,
+            "error": catalog.get("error"),
         }
 
     def platform_settings_get(self, *, refresh_subscription: bool = False) -> dict[str, Any]:
@@ -1075,6 +1088,7 @@ class AdminService:
         return out
 
     def platform_settings_set(self, patch: dict[str, Any]) -> dict[str, Any]:
+        from . import models as modelsmod
         from . import platform_settings as platset
 
         changed = platset.apply_patch(patch or {}, actor="admin")
@@ -1084,6 +1098,9 @@ class AdminService:
         gateway_touch = any(
             k in changed
             for k in ("gateway_base_url", "gateway_api_key", "gateway_default_model")
+        )
+        gateway_catalog_touch = any(
+            k in changed for k in ("gateway_base_url", "gateway_api_key")
         )
         ccmgr_touch = any(
             k in changed
@@ -1100,14 +1117,15 @@ class AdminService:
         if gateway_touch or ccmgr_touch:
             restarted = self._stop_all_daemons()
 
+        probe = None
+        if gateway_catalog_touch:
+            modelsmod.invalidate_gateway_models_cache()
+            probe = self._probe_gateway(force_refresh=True)
         out = self.platform_settings_get()
         out["changed"] = changed
         out["daemons_stopped"] = restarted
         out["proxy"] = proxy_note
-        if gateway_touch or "gateway_base_url" in (patch or {}):
-            out["probe"] = self._probe_gateway()
-        else:
-            out["probe"] = None
+        out["probe"] = probe
         bits = []
         if changed:
             bits.append("已保存 " + "、".join(changed))

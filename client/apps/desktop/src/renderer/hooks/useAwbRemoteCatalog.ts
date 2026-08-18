@@ -18,7 +18,9 @@ import { createLogger } from '@/lib/logger';
 
 const log = createLogger('useAwbRemoteCatalog');
 
+const CACHE_TTL_MS = 60_000;
 let cache: AwbRemoteCatalog | null = null;
+let cacheUpdatedAt = 0;
 let inflight: Promise<AwbRemoteCatalog> | null = null;
 let gen = 0;
 const listeners = new Set<(event: AwbCatalogEvent) => void>();
@@ -33,13 +35,14 @@ function notify(event: AwbCatalogEvent): void {
 }
 
 async function fetchCatalog(): Promise<AwbRemoteCatalog> {
-  if (cache) return cache;
+  if (cache && Date.now() - cacheUpdatedAt < CACHE_TTL_MS) return cache;
   if (inflight) return inflight;
   const startGen = gen;
   const api = window.electronAPI?.awb;
   if (!api?.rpc) {
     const fb = fallbackAwbRemoteCatalog();
     cache = fb;
+    cacheUpdatedAt = Date.now();
     return fb;
   }
   const p = (async () => {
@@ -56,6 +59,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
       const catalog = parseAwbRemoteCatalog(result);
       if (startGen === gen) {
         cache = catalog;
+        cacheUpdatedAt = Date.now();
         inflight = null;
         notify({ status: 'ready', catalog });
       }
@@ -66,6 +70,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
       const catalog = fallbackAwbRemoteCatalog();
       if (startGen === gen) {
         cache = catalog;
+        cacheUpdatedAt = Date.now();
         inflight = null;
         notify({ status: 'error', error: msg, catalog });
       }
@@ -80,6 +85,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
 export function evictAwbRemoteCatalog(): void {
   gen += 1;
   cache = null;
+  cacheUpdatedAt = 0;
   inflight = null;
 }
 
@@ -117,6 +123,15 @@ export function useAwbRemoteCatalog(
       setError(null);
       return undefined;
     }
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = (): void => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (!cacheUpdatedAt) return;
+      const delay = Math.max(0, cacheUpdatedAt + CACHE_TTL_MS - Date.now());
+      refreshTimer = setTimeout(() => {
+        void fetchCatalog().finally(scheduleRefresh);
+      }, delay);
+    };
     const onEvent = (event: AwbCatalogEvent): void => {
       if (event.status === 'loading') {
         setLoading(true);
@@ -126,26 +141,39 @@ export function useAwbRemoteCatalog(
         setCatalog(event.catalog);
         setLoading(false);
         setError(event.error);
+        scheduleRefresh();
         return;
       }
       setCatalog(event.catalog);
       setLoading(false);
       setError(null);
+      scheduleRefresh();
     };
     listeners.add(onEvent);
     if (cache) {
       setCatalog(cache);
-      setLoading(false);
+      const expired = Date.now() - cacheUpdatedAt >= CACHE_TTL_MS;
+      setLoading(expired);
       setError(null);
+      if (expired) {
+        void fetchCatalog().then((c) => {
+          setCatalog(c);
+          setLoading(false);
+        });
+      } else {
+        scheduleRefresh();
+      }
     } else {
       setLoading(true);
       void fetchCatalog().then((c) => {
         setCatalog(c);
         setLoading(false);
+        scheduleRefresh();
       });
     }
     return () => {
       listeners.delete(onEvent);
+      if (refreshTimer) clearTimeout(refreshTimer);
     };
   }, [active]);
 
