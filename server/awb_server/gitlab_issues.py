@@ -161,7 +161,6 @@ def _build_description(
 ) -> str:
     stamp = [
         f"**Beatrice operator**: `{operator.name}`",
-        f"**Display name**: {operator.display_name or operator.name}",
     ]
     if public_name:
         stamp.append(f"**Public name**: {public_name}")

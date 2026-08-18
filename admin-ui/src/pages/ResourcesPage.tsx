@@ -105,7 +105,7 @@ function normalizeUser(raw: Data, index: number): UserResource {
   return {
     id: String(get(raw, ["operator_id", "name"]) ?? index),
     name,
-    displayName: text(raw, ["display_name"]) || name,
+    displayName: name,
     cpu: num(raw, ["claude.cpu_percent"]),
     memoryBytes: num(raw, ["claude.rss_bytes"]),
     memoryPercent: null,
@@ -259,7 +259,7 @@ export default function ResourcesPage() {
 
   const rows = useMemo(() => {
     const value = (row: UserResource): string | number => {
-      if (sort.key === "name") return row.displayName.toLocaleLowerCase();
+      if (sort.key === "name") return row.name.toLocaleLowerCase();
       if (sort.key === "memory") return row.memoryBytes ?? row.memoryPercent ?? -1;
       if (sort.key === "disk") return row.diskUsed ?? row.diskPercent ?? -1;
       if (sort.key === "daemon") return row.daemon || "";
@@ -341,7 +341,7 @@ export default function ResourcesPage() {
               const diskText = row.diskUsed === null ? fmtPercent(row.diskPercent) : `${fmtBytes(row.diskUsed)}${row.diskLimit !== null && row.diskLimit > 0 ? ` / ${fmtBytes(row.diskLimit)}` : " / 不限"}`;
               return [
                 <tr key={row.id} className={open ? "resource-row-open" : undefined}>
-                  <td><strong>{row.displayName}</strong>{row.displayName !== row.name && <span className="resource-sub">{row.name}</span>}</td>
+                  <td><strong>{row.name}</strong></td>
                   <td>{fmtPercent(row.cpu)}</td>
                   <td>{row.memoryBytes !== null ? fmtBytes(row.memoryBytes) : fmtPercent(row.memoryPercent)}</td>
                   <td>{fmtCount(row.processes)}</td>

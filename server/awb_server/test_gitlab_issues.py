@@ -61,5 +61,6 @@ def test_description_stamps_operator() -> None:
         issue_type="bug",
     )
     assert "**Beatrice operator**: `alice`" in text
+    assert "**Display name**" not in text
     assert "**Public name**: Alice" in text
     assert "cannot login" in text

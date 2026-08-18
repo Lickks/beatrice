@@ -10,7 +10,6 @@ export default function OperatorsPage() {
   const { token } = useAuth();
   const [rows, setRows] = useState<any[]>([]);
   const [name, setName] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [isolationMode, setIsolationMode] = useState("os_user_sandbox");
   const [err, setErr] = useState("");
   const [serverUrl, setServerUrl] = useState("");
@@ -50,7 +49,6 @@ export default function OperatorsPage() {
       // 建号即生成一次性初始密码（系统生成，只显示这一次），用户凭账号密码登录桌面端。
       const created = await rpc<any>(token, "admin_operator_create", {
         name: name.trim(),
-        display_name: displayName.trim() || name.trim(),
         create_default_workspace: true,
         isolation_mode: isolationMode,
       });
@@ -61,7 +59,6 @@ export default function OperatorsPage() {
         });
       }
       setName("");
-      setDisplayName("");
       setCreateOpen(false);
       await load();
     } catch (ex: any) {
@@ -122,8 +119,7 @@ export default function OperatorsPage() {
         <table>
           <thead>
             <tr>
-              <th>名称</th>
-              <th>显示名</th>
+              <th>账号</th>
               <th>状态</th>
               <th>隔离</th>
               <th>Token</th>
@@ -140,7 +136,6 @@ export default function OperatorsPage() {
                     {o.name}
                   </Link>
                 </td>
-                <td>{o.display_name}</td>
                 <td>
                   {o.active ? (
                     <span className="badge ok">启用</span>
@@ -167,7 +162,7 @@ export default function OperatorsPage() {
             ))}
             {!rows.length && (
               <tr>
-                <td colSpan={8}>
+                <td colSpan={7}>
                   <div className="empty">暂无 Operator，用上方表单创建第一个。</div>
                 </td>
               </tr>
@@ -195,7 +190,7 @@ export default function OperatorsPage() {
             <div className="form-section-title">账号</div>
             <div className="row">
               <label>
-                名称
+                账号
                 <input
                   autoFocus
                   value={name}
@@ -203,10 +198,6 @@ export default function OperatorsPage() {
                   required
                   placeholder="alice"
                 />
-              </label>
-              <label>
-                显示名
-                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
               </label>
             </div>
           </div>

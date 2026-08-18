@@ -604,7 +604,7 @@ class Store:
         root = (self.operators_root / name).resolve()
         root.mkdir(parents=True, exist_ok=True)
         (root / "workspaces").mkdir(exist_ok=True)
-        dn = (display_name or name).strip() or name
+        dn = name
         created = _now()
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -685,9 +685,8 @@ class Store:
         sets: list[str] = []
         vals: list[Any] = []
         if display_name is not None:
-            dn = display_name.strip() or op.display_name
             sets.append("display_name = %s")
-            vals.append(dn)
+            vals.append(op.name)
         if workspace_quota_bytes is not UNCHANGED:
             if workspace_quota_bytes is None:
                 quota: int | None = None

@@ -64,9 +64,9 @@ Error: `{ "error": "...", "code": "..." }` (HTTP 4xx)
 |---|---|---|
 | `admin_stats` | — | 概览计数（含 `claims_open` 等） |
 | `admin_operator_list` | — | operators + 计数 |
-| `admin_operator_create` | `name`, `display_name?`, isolation 相关…, `workspace_quota_bytes?` | 建号 + 生成一次性初始密码（`initial_password` 只返回一次）+ Linux 可 auto provision；配额覆盖（0=不限）。不再默认签发连接包 |
+| `admin_operator_create` | `name`, isolation 相关…, `workspace_quota_bytes?` | 建号 + 生成一次性初始密码（`initial_password` 只返回一次）+ Linux 可 auto provision；配额覆盖（0=不限）。账号即显示名。不再默认签发连接包 |
 | `admin_operator_get` | `name` \| `id` | 详情（tokens/workspaces/sessions…） |
-| `admin_operator_update` | `name`, `display_name?`, `workspace_quota_bytes?` | 显示名 / 工作区配额覆盖（`null`=跟随全局，`0`=不限，>0=自定义 MB 数） |
+| `admin_operator_update` | `name`, `workspace_quota_bytes?` | 工作区配额覆盖（`null`=跟随全局，`0`=不限，>0=自定义 MB 数）。账号即显示名，不再改显示名 |
 | `admin_operator_set_active` | `name`, `active` | 启用/停用（停用 → token 401） |
 | `admin_operator_provision` | `name`… | 补 OS 用户/目录树 |
 | `admin_operator_doctor` | `name`… | 隔离健康检查 |

@@ -48,7 +48,6 @@ export default function OperatorDetailPage() {
   const { token } = useAuth();
   const navigate = useNavigate();
   const [op, setOp] = useState<any>(null);
-  const [displayName, setDisplayName] = useState("");
   const [wsName, setWsName] = useState("");
   const [err, setErr] = useState("");
   const [serverUrl, setServerUrl] = useState("");
@@ -68,7 +67,6 @@ export default function OperatorDetailPage() {
     if (!token || !name) return;
     const r = await rpc(token, "admin_operator_get", { name });
     setOp(r);
-    setDisplayName(r.display_name || "");
     const q = r.workspace_quota_bytes;
     if (q === 0) {
       setWsQuotaMode("unlimited");
@@ -102,17 +100,6 @@ export default function OperatorDetailPage() {
       </div>
     );
   }
-
-  const saveName = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!token) return;
-    try {
-      await rpc(token, "admin_operator_update", { name, display_name: displayName });
-      await load();
-    } catch (ex: any) {
-      setErr(ex.message);
-    }
-  };
 
   /** 重置密码：生成新密码（只显示一次）并吊销该账号全部 token（旧会话立即失效）。 */
   const doResetPassword = async () => {
@@ -297,17 +284,10 @@ export default function OperatorDetailPage() {
       </div>
       {err && <p className="err">{err}</p>}
 
-      {/* 账号信息卡：基本信息与显示名；状态开关统一走下方「生命周期」页签 */}
+      {/* 账号信息卡：账号即显示名；状态开关统一走下方「生命周期」页签 */}
       <div className="panel">
         <h3>账号信息</h3>
-        <form className="row" onSubmit={saveName}>
-          <label>
-            显示名
-            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </label>
-          <button type="submit">保存</button>
-        </form>
-        <p className="muted" style={{ marginTop: ".75rem" }}>
+        <p className="muted">
           Personal Root: <code>{op.personal_root}</code>
         </p>
         <p className="muted">
