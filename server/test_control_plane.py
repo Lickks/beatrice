@@ -224,6 +224,19 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             )
             client = TestClient(create_control_plane_app(settings))
             headers = {"Authorization": "Bearer admin-test"}
+            whoami = client.post(
+                "/rpc",
+                headers=headers,
+                json={"method": "whoami", "params": {}},
+            )
+            self.assertEqual(whoami.status_code, 200)
+            self.assertEqual(whoami.json()["result"], {"kind": "admin", "role": "admin"})
+            denied = client.post(
+                "/rpc",
+                headers={"Authorization": "Bearer wrong-token"},
+                json={"method": "whoami", "params": {}},
+            )
+            self.assertEqual(denied.status_code, 401)
             node = client.post(
                 "/rpc",
                 headers=headers,

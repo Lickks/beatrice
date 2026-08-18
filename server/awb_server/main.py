@@ -451,6 +451,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     control_methods = {
+        "whoami": lambda p: {"kind": "admin", "role": "admin"},
         "admin_node_list": lambda p: {"nodes": _nodes()},
         "admin_node_create": lambda p: service.create_node(
             name=str(p.get("name") or ""),
