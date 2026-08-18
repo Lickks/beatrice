@@ -133,8 +133,8 @@ class TurnRuntime:
 
         Claude Code treats unknown models as 200K; the suffix tells it the real
         window so compaction math and modelUsage.contextWindow line up with the
-        model catalog (admin override > KNOWN_CONTEXT_WINDOWS). Gateway routes
-        the suffixed id.
+        model catalog (admin override > KNOWN_CONTEXT_WINDOWS). The auth proxy
+        removes the wire-only hint before forwarding to the configured gateway.
         """
         from .models import claude_runtime_model_id
 
@@ -529,7 +529,7 @@ class TurnRuntime:
         # models.KNOWN_CONTEXT_WINDOWS), append the `[1m]` suffix so the CLI's
         # compaction accounting and modelUsage.contextWindow use the real 1M
         # window instead of the 200K unknown-model default. Mirrors the desktop
-        # local path's toSdkModelString. The gateway routes the suffixed id.
+        # local path's toSdkModelString; the auth proxy removes the hint upstream.
         sdk_model = self._sdk_model_string(model) if model else model
         out_fmt = self._output_format()
         cmd = [

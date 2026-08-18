@@ -82,7 +82,7 @@ def _http_error(status: int, payload: object) -> urllib.error.HTTPError:
     )
 
 
-def test_gateway_success_uses_runtime_model_rule_and_double_auth(monkeypatch) -> None:
+def test_gateway_success_uses_raw_model_id_and_double_auth(monkeypatch) -> None:
     platset.set_model_override("custom-long", context_window=1_000_000, actor="test")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example/root")
@@ -92,7 +92,7 @@ def test_gateway_success_uses_runtime_model_rule_and_double_auth(monkeypatch) ->
     def urlopen(request: object, timeout: float) -> _Response:
         captured["request"] = request
         captured["timeout"] = timeout
-        return _Response(_message("custom-long[1m]"))
+        return _Response(_message("custom-long"))
 
     monkeypatch.setattr(probe.urllib.request, "urlopen", urlopen)
 
@@ -106,7 +106,7 @@ def test_gateway_success_uses_runtime_model_rule_and_double_auth(monkeypatch) ->
     assert request.get_header("X-api-key") == "gateway-secret"
     assert request.get_header("Anthropic-version") == engine_auth.ANTHROPIC_VERSION
     assert json.loads(request.data) == {
-        "model": "custom-long[1m]",
+        "model": "custom-long",
         "max_tokens": 1,
         "messages": [{"role": "user", "content": "ping"}],
     }
@@ -114,7 +114,7 @@ def test_gateway_success_uses_runtime_model_rule_and_double_auth(monkeypatch) ->
     assert result["ok"] is True
     assert result["mode"] == engine_auth.MODE_GATEWAY
     assert result["model_id"] == "custom-long"
-    assert result["request_model"] == "custom-long[1m]"
+    assert result["request_model"] == "custom-long"
     assert result["status"] == 200
     assert result["code"] is None
     assert result["usage"] == {"input_tokens": 8, "output_tokens": 1}

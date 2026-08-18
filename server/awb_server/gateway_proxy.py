@@ -20,6 +20,7 @@ started by create_app / Admin mode switch.
 from __future__ import annotations
 
 import http.client
+import json
 import logging
 import os
 import socket
@@ -40,6 +41,30 @@ OPERATOR_DUMMY_TOKEN = "awb-proxy-token"
 DEFAULT_ANTHROPIC_API = "https://api.anthropic.com"
 
 KeyProvider = Callable[[], str | None]
+
+_ANTHROPIC_MESSAGES_PATHS = {"/v1/messages", "/v1/messages/count_tokens"}
+
+
+def _upstream_request_body(method: str, path: str, content_type: str, body: bytes) -> bytes:
+    """Remove Claude Code's context hint at the Anthropic gateway boundary."""
+    if (
+        method != "POST"
+        or path.split("?", 1)[0] not in _ANTHROPIC_MESSAGES_PATHS
+        or content_type.split(";", 1)[0].strip().lower() != "application/json"
+        or not body
+    ):
+        return body
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return body
+    if not isinstance(payload, dict):
+        return body
+    model = payload.get("model")
+    if not isinstance(model, str) or not model.endswith("[1m]"):
+        return body
+    payload["model"] = model[:-4]
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 @dataclass
@@ -122,6 +147,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         cfg = self._cfg()
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length > 0 else b""
+        body = _upstream_request_body(
+            self.command,
+            self.path or "/",
+            self.headers.get("Content-Type") or "",
+            body,
+        )
 
         upstream = urlparse(cfg.upstream_base)
         if upstream.scheme not in ("http", "https") or not upstream.hostname:
@@ -159,6 +190,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         self._apply_auth(headers, cfg, key)
         headers["Host"] = upstream.netloc
+        if body:
+            headers["Content-Length"] = str(len(body))
 
         path = self.path or "/"
         status, reason, resp_headers, stream = self._upstream_exchange(

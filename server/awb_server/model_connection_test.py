@@ -9,7 +9,6 @@ import urllib.request
 from typing import Any
 
 from . import engine_auth
-from . import models as modelsmod
 from . import platform_settings as platset
 
 TIMEOUT_SEC = 10.0
@@ -164,7 +163,6 @@ def test_model_connection(model_id: str) -> dict[str, Any]:
         base = platset.gateway_base()
         key = platset.gateway_api_key()
         secrets = (key,)
-        request_model = modelsmod.claude_runtime_model_id(model_id)
         if not base:
             return _result(
                 ok=False,

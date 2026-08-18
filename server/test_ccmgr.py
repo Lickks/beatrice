@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -151,6 +152,56 @@ def test_daemon_env_off_mode_uses_shared_prefix() -> None:
         env = host._build_daemon_env(None, "alice")
         assert env["USER"].startswith("awb_")
         assert env.get("CC_MGR_MAX_LIVE_SESSIONS") == "5"
+
+
+def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:
+    class _WebSocket:
+        def __init__(self) -> None:
+            self.messages = [
+                {"type": "websocket.receive", "text": '{"model":"foo[1m]"}\n'},
+                {"type": "websocket.disconnect"},
+            ]
+
+        async def accept(self) -> None:
+            return None
+
+        async def receive(self) -> dict[str, str]:
+            return self.messages.pop(0)
+
+        async def close(self) -> None:
+            return None
+
+    class _Reader:
+        async def read(self, size: int) -> bytes:
+            return b""
+
+    class _Writer:
+        def __init__(self) -> None:
+            self.data = b""
+
+        def write(self, data: bytes) -> None:
+            self.data += data
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+        async def wait_closed(self) -> None:
+            return None
+
+    async def open_connection(path: str) -> tuple[_Reader, _Writer]:
+        return _Reader(), writer
+
+    writer = _Writer()
+    monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
+    host = CcMgrHost.__new__(CcMgrHost)
+    monkeypatch.setattr(host, "ensure_daemon", lambda operator: Path("/tmp/ccmgr.sock"))
+
+    asyncio.run(host.bridge_websocket(_WebSocket(), make_operator()))
+
+    assert writer.data == b'{"model":"foo[1m]"}\n'
 
 
 def main() -> int:

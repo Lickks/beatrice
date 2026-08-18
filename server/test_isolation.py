@@ -29,6 +29,7 @@ from awb_server.gateway_proxy import (  # noqa: E402
     OPERATOR_DUMMY_TOKEN,
     GatewayProxy,
     GatewayProxyConfig,
+    _upstream_request_body,
 )
 from awb_server.store import Operator  # noqa: E402
 
@@ -206,12 +207,14 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
     import threading
     import urllib.request
 
-    captured: dict[str, str] = {}
+    captured: dict[str, object] = {}
 
     class _Up(http.server.BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
-            _ = self.rfile.read(length) if length else b""
+            captured["body"] = self.rfile.read(length) if length else b""
+            captured["path"] = self.path
+            captured["content-length"] = self.headers.get("Content-Length") or ""
             captured["x-api-key"] = self.headers.get("x-api-key") or ""
             captured["authorization"] = self.headers.get("Authorization") or ""
             body = b'{"ok":true}'
@@ -242,7 +245,7 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
         url = proxy.start()
         req = urllib.request.Request(
             url + "/v1/messages",
-            data=b'{"model":"x"}',
+            data=b'{"model":"foo[1m]","metadata":{"model":"nested[1m]"}}',
             headers={
                 "Content-Type": "application/json",
                 "x-api-key": OPERATOR_DUMMY_TOKEN,  # what the child would send
@@ -256,10 +259,41 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
         assert captured["x-api-key"] == "sk-REAL-UPSTREAM"
         assert "sk-REAL-UPSTREAM" in captured["authorization"]
         assert OPERATOR_DUMMY_TOKEN not in captured["x-api-key"]
+        assert json.loads(captured["body"]) == {
+            "model": "foo",
+            "metadata": {"model": "nested[1m]"},
+        }
+        assert captured["content-length"] == str(len(captured["body"]))
         proxy.stop()
     finally:
         up.shutdown()
         up.server_close()
+
+
+def test_gateway_proxy_normalizes_messages_json_model_only() -> None:
+    cases = [
+        ("/v1/messages", b'{"model":"foo[1m]"}', b'{"model":"foo"}'),
+        (
+            "/v1/messages/count_tokens?beta=true",
+            b'{"model":"foo[1m]","messages":[]}',
+            b'{"model":"foo","messages":[]}',
+        ),
+        ("/v1/messages", b'{"model":"foo"}', b'{"model":"foo"}'),
+        ("/v1/messages", b'{"model":"foo[1m][1m]"}', b'{"model":"foo[1m]"}'),
+        ("/v1/other", b'{"model":"foo[1m]"}', b'{"model":"foo[1m]"}'),
+    ]
+    for path, body, expected in cases:
+        assert _upstream_request_body("POST", path, "application/json", body) == expected
+
+
+def test_gateway_proxy_preserves_non_json_and_invalid_json() -> None:
+    raw = b"model=foo[1m]"
+    assert _upstream_request_body("POST", "/v1/messages", "text/plain", raw) is raw
+    invalid = b'{"model":"foo[1m]"'
+    assert (
+        _upstream_request_body("POST", "/v1/messages", "application/json", invalid)
+        is invalid
+    )
 
 
 def test_subscription_proxy_injects_bearer_access_not_in_child() -> None:
