@@ -8218,7 +8218,7 @@
   },
   "issueAgent": {
     "command": {
-      "instruction": "我想給 {{appName}} 提交一條反饋到公司 GitLab 主倉。請協助我整理成一個高品質的 issue：先和我確認反饋型別(bug 還是功能建議)，只追問缺失或含糊的細節。還缺 2 個及以上資訊時，必須呼叫 Claude Code 的 AskUserQuestion 一次問完，不要用純文字清單一輪一輪追問。資訊足夠後用 beatrice_helper 的 call_tool 呼叫 submit_feedback 工具提交(category=feedback，可先 list_tools 檢視引數要求；提交前系統會彈確認卡片給我看)。不要去找 cindy_helper 或 GitHub。如果提交失敗，如實告訴我原因。{{details}}",
+      "instruction": "我想給 {{appName}} 提交一條反饋到公司 GitLab 主倉。請協助我整理成一個高品質的 issue：先和我確認反饋型別(bug 還是功能建議)，只追問缺失或含糊的細節。資訊足夠後用 beatrice_helper 的 call_tool 呼叫 submit_feedback 工具提交(category=feedback，可先 list_tools 檢視引數要求；提交前系統會彈確認卡片給我看)。不要去找 cindy_helper 或 GitHub。如果提交失敗，如實告訴我原因。{{details}}",
       "detailsPrefix": "\n我的初始描述：{{details}}"
     },
     "confirm": {

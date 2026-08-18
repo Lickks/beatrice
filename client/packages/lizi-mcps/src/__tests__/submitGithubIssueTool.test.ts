@@ -55,6 +55,15 @@ function parse(result: XdtHelperToolResult) {
 }
 
 describe('submit_feedback tool', () => {
+  it('工具契约要求先澄清,但不绑定特定 agent 的提问工具', () => {
+    const { registry } = setup();
+    const [tool] = registry.list('feedback');
+
+    expect(tool?.description).toContain('只针对缺失或含糊的信息提问');
+    expect(tool?.description).not.toContain('AskUserQuestion');
+    expect(tool?.description).not.toContain('Claude Code');
+  });
+
   it('缺参数 → INVALID_ARGS, host 不被调', async () => {
     const { registry, submit } = setup();
     const res = await registry.call('submit_feedback', {});
