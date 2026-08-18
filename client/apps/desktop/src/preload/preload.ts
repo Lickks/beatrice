@@ -1002,7 +1002,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     importLocalFolderAsWorkspace: (params: {
       localPath: string;
       importId?: string;
-      maxFiles?: number;
       preferredName?: string;
     }): Promise<{
       ok: true;
@@ -2515,7 +2514,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       workdir: string;
       destDir?: string;
       localPaths: string[];
-      maxFiles?: number;
     }): Promise<
       | {
           ok: true;

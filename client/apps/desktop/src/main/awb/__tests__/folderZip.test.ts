@@ -9,9 +9,13 @@ import {
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   packLocalFolderToZip,
+  type PackLocalFolderOptions,
 } from '../folderZip.js';
 
 const temps: string[] = [];
+
+type HasMaxFilesOption = 'maxFiles' extends keyof PackLocalFolderOptions ? true : false;
+const packOptionsHaveNoMaxFiles: HasMaxFilesOption = false;
 
 afterEach(async () => {
   await Promise.all(
@@ -124,6 +128,24 @@ describe('packLocalFolderToZip', () => {
     expect(packed.files).toEqual([]);
     expect(packed.emptyDirs).toEqual([]);
     expect(packed.skipped.length).toBeGreaterThan(0);
+  });
+
+  it('packs more than the former 5000-file default without truncation', async () => {
+    const root = await makeTempDir();
+    const fileCount = 5001;
+    await Promise.all(
+      Array.from({ length: fileCount }, (_, index) =>
+        writeFile(path.join(root, `file-${index.toString().padStart(4, '0')}.txt`), ''),
+      ),
+    );
+
+    expect(packOptionsHaveNoMaxFiles).toBe(false);
+    const packed = await packLocalFolderToZip(root);
+
+    expect(packed.files).toHaveLength(fileCount);
+    expect(packed.errors).toEqual([]);
+    const zip = await JSZip.loadAsync(packed.buffer);
+    expect(Object.values(zip.files).filter((entry) => !entry.dir)).toHaveLength(fileCount);
   });
 
   it('rejects when packed zip would exceed maxZipBytes', async () => {

@@ -18,9 +18,6 @@ import { createLogger } from '../logger.js';
 
 const log = createLogger('awb-folder-zip');
 
-const DEFAULT_MAX_FILES = 5000;
-const HARD_MAX_FILES = 20_000;
-
 /**
  * Heavy trees skipped for "import project as workspace" only.
  * File-browser folder upload should NOT use this full set — uploading a
@@ -29,8 +26,7 @@ const HARD_MAX_FILES = 20_000;
  * NOTE: `.git` is intentionally NOT in this set — importing a project keeps its
  * git history so the Server workspace is a real git repo and the desktop
  * branch + worktree isolation flow (worktree_detect / create) can work against
- * it. Cost: larger uploads; big repos may hit the maxFiles cap (see
- * importLocalFolder DEFAULT_MAX_FILES / HARD_MAX_FILES).
+ * it. Cost: larger uploads.
  */
 export const FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES = new Set([
   'node_modules',
@@ -108,7 +104,6 @@ export type FolderZipResult = {
 };
 
 export type PackLocalFolderOptions = {
-  maxFiles?: number;
   /** Soft cap on each individual file (default AWB upload max). */
   maxFileBytes?: number;
   /** Soft cap on resulting zip size (default AWB upload max). */
@@ -128,7 +123,6 @@ async function walkForZip(
   emptyDirs: string[],
   skipped: Array<{ localPath: string; reason: string }>,
   errors: Array<{ localPath: string; message: string }>,
-  maxFiles: number,
   maxFileBytes: number,
   skipDirNames: Set<string>,
   skipFileNames: Set<string>,
@@ -151,14 +145,6 @@ async function walkForZip(
 
   let keptChild = false;
   for (const ent of entries) {
-    if (files.length >= maxFiles) {
-      errors.push({
-        localPath: dirAbs,
-        message: `folder too large (max ${maxFiles} files)`,
-      });
-      return;
-    }
-
     const childAbs = path.join(dirAbs, ent.name);
     const childRel = relBase ? `${relBase}/${ent.name}` : ent.name;
 
@@ -199,7 +185,6 @@ async function walkForZip(
         emptyDirs,
         skipped,
         errors,
-        maxFiles,
         maxFileBytes,
         skipDirNames,
         skipFileNames,
@@ -261,7 +246,6 @@ export async function packLocalFolderToZip(
   localDir: string,
   options: PackLocalFolderOptions = {},
 ): Promise<FolderZipResult> {
-  const maxFiles = Math.max(1, Math.min(Number(options.maxFiles) || DEFAULT_MAX_FILES, HARD_MAX_FILES));
   // 上限默认跟随 Server 平台配置(upload.max_bytes), Web 管理端可改;
   // 传了显式值则优先。
   const serverMax = await getAwbUploadMaxBytes();
@@ -282,7 +266,6 @@ export async function packLocalFolderToZip(
     emptyDirs,
     skipped,
     errors,
-    maxFiles,
     maxFileBytes,
     skipDirNames,
     skipFileNames,

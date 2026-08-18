@@ -197,7 +197,6 @@ export function registerAwbIpc(): void {
         {
           localPath,
           importId: typeof body.importId === 'string' ? body.importId : undefined,
-          maxFiles: typeof body.maxFiles === 'number' ? body.maxFiles : undefined,
           preferredName: typeof body.preferredName === 'string' ? body.preferredName : undefined,
         },
         event.sender,

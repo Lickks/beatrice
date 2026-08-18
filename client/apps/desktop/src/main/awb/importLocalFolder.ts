@@ -26,9 +26,6 @@ const log = createLogger('awb-import-local');
 
 export const AWB_IMPORT_PROGRESS_CHANNEL = 'awb:import-local-folder-progress';
 
-const DEFAULT_MAX_FILES = 5000;
-const HARD_MAX_FILES = 20_000;
-
 export type AwbImportLocalFolderProgress = {
   importId: string;
   phase: 'planning' | 'packing' | 'uploading' | 'extracting' | 'done' | 'error';
@@ -56,7 +53,6 @@ export type AwbImportLocalFolderInput = {
   localPath: string;
   /** Optional progress correlation id for renderer listeners. */
   importId?: string;
-  maxFiles?: number;
   /** Preferred workspace name; defaults to sanitized basename. */
   preferredName?: string;
 };
@@ -126,11 +122,6 @@ export async function importLocalFolderAsWorkspace(
       ? input.importId.trim()
       : `import-${Date.now().toString(36)}`;
 
-  const maxFiles = Math.max(
-    1,
-    Math.min(Number(input.maxFiles) || DEFAULT_MAX_FILES, HARD_MAX_FILES),
-  );
-
   let st;
   try {
     st = await fs.stat(localPath);
@@ -165,7 +156,6 @@ export async function importLocalFolderAsWorkspace(
   });
 
   const packed = await packLocalFolderToZip(localPath, {
-    maxFiles,
     skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
   });
   const errors = [...packed.errors];

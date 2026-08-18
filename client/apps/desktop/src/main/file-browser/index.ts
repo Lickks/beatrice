@@ -195,8 +195,6 @@ interface UploadLocalArgs extends RemoteRoutedArgs {
    * - Directory → destDir/<folderName>/... (relative tree preserved)
    */
   localPaths: string[];
-  /** Max files when expanding folders (default 5000, hard cap 20000). */
-  maxFiles?: number;
 }
 
 interface RenameEntryArgs extends RemoteRoutedArgs {
@@ -1039,7 +1037,6 @@ export function registerFileBrowserIpc(): void {
       if (!args.uploadId || !args.workdir || paths.length === 0) {
         return { ok: false as const, message: 'uploadId, workdir and localPaths required' };
       }
-      const maxFiles = Math.max(1, Math.min(Number(args.maxFiles) || 5000, 20000));
       const uploaded: Array<{ relPath: string; size: number }> = [];
       const errors: Array<{ localPath: string; message: string }> = [];
       const pathMod = await import('node:path');
@@ -1096,13 +1093,6 @@ export function registerFileBrowserIpc(): void {
           return;
         }
         for (const ent of entries) {
-          if (plannedFiles.length >= maxFiles) {
-            errors.push({
-              localPath: dirAbs,
-              message: `folder too large (max ${maxFiles} files)`,
-            });
-            return;
-          }
           if (ent.name === 'node_modules' || ent.name === '.DS_Store' || ent.name === 'Thumbs.db') {
             continue;
           }
@@ -1144,10 +1134,6 @@ export function registerFileBrowserIpc(): void {
               });
               continue;
             }
-            if (plannedFiles.length >= maxFiles) {
-              errors.push({ localPath, message: `max ${maxFiles} files reached` });
-              break;
-            }
             plannedFiles.push({
               localPath,
               relPath: destDir ? `${destDir}/${base}` : base,
@@ -1187,7 +1173,6 @@ export function registerFileBrowserIpc(): void {
           // File-browser only skips node_modules — .git is kept so the uploaded
           // tree stays a real repo on the Server (branch/worktree isolation).
           const packed = await packLocalFolderToZip(folder.localPath, {
-            maxFiles,
             skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
           });
           for (const e of packed.errors) errors.push(e);
