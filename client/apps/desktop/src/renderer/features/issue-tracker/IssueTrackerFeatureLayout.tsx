@@ -30,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 import type { AwbIssueDetail, MyIssueItem, MyIssuesResult } from '@/../shared/myIssues';
 import { cn } from '@/lib/utils';
 import { InvisibleWindowDragStrip } from '@/components/layout/windowDrag';
+import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { useRegisterCCAgentSidebar } from '@/features/cc-agent/useRegisterCCAgentSidebar';
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
@@ -330,15 +331,23 @@ function IssueDetailPane({
             #{detail.item.number}
             {detail.item.type ? ` · ${t(`issueTracker.type.${detail.item.type}`)}` : ''}
           </p>
-          <div className="whitespace-pre-wrap text-13 leading-relaxed text-foreground">
-            {detail.item.description?.trim() || t('issueTracker.detail.noDescription')}
+          <div className="text-13 leading-relaxed text-foreground">
+            {detail.item.description?.trim() ? (
+              <MarkdownRenderer content={detail.item.description} workingDir="" />
+            ) : (
+              t('issueTracker.detail.noDescription')
+            )}
           </div>
           {detail.comments.length > 0 ? (
             <div className="flex flex-col gap-2 border-t border-border pt-3">
               {detail.comments.map((comment) => (
                 <div key={comment.id ?? `${comment.author}-${comment.createdAt}`} className="flex flex-col gap-1">
                   <span className="text-11 text-sidebar-muted">{comment.author}</span>
-                  <span className="whitespace-pre-wrap text-13 text-foreground">{comment.body}</span>
+                  <div className="text-13 text-foreground">
+                    {comment.body.trim() ? (
+                      <MarkdownRenderer content={comment.body} workingDir="" />
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>

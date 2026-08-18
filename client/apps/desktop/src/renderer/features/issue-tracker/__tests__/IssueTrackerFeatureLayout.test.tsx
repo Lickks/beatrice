@@ -25,6 +25,9 @@ vi.mock('@/components/layout/windowDrag', () => ({
   WINDOW_DRAG_STYLE: {},
   WINDOW_NO_DRAG_STYLE: {},
 }));
+vi.mock('@/components/chat/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => content,
+}));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../../../../shared/awbProductMode', () => ({
   isAwbProductModeEnabled: () => false,
