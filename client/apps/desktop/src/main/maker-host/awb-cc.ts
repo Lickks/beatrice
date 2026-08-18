@@ -29,6 +29,7 @@ import {
 import { createLogger } from '../logger.js';
 import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
+import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbProfile } from '../awb/store.js';
 import {
@@ -49,7 +50,7 @@ const DEFAULT_CLAUDE_BIN = '/usr/bin/claude';
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbProfile();
   if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }
 
 /**
@@ -230,8 +231,7 @@ export async function openAwbCcQueryFactory(opts: {
   // Claude Code's `[1m]` wire suffix so compaction + modelUsage.contextWindow
   // use 1M instead of the unknown-model 200K default. maker-core may omit the
   // suffix when its desktop catalog window for the bare id is missing/low.
-  let modelForDaemon =
-    typeof startParams.model === 'string' ? startParams.model.trim() : '';
+  let modelForDaemon = typeof startParams.model === 'string' ? startParams.model.trim() : '';
   if (modelForDaemon) {
     const bare = modelForDaemon.endsWith('[1m]')
       ? modelForDaemon.slice(0, -'[1m]'.length)
@@ -258,11 +258,7 @@ export async function openAwbCcQueryFactory(opts: {
     const { ensureCodexMcpBridgeStartedForRemote } = await import('./index.js');
     const started = await ensureCodexMcpBridgeStartedForRemote();
     const helperToken = await getRemoteMcpBridgeToken();
-    if (
-      started
-      && helperToken
-      && started.serverNames.includes(REMOTE_HELPER_SERVER_NAME)
-    ) {
+    if (started && helperToken && started.serverNames.includes(REMOTE_HELPER_SERVER_NAME)) {
       started.bridge.registerSessionCtx(sessionId, {
         agentKind: 'claude-code',
         sessionId,
@@ -324,11 +320,9 @@ export async function openAwbCcQueryFactory(opts: {
     startParams: startParamsForDaemon,
     claudeBinaryPath: claudeBin,
     onApprovalRequest: onApprovalRequest as
-      | ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>)
-      | undefined,
+      ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>) | undefined,
     onOAuthRefresh: onOAuthRefresh as
-      | ((params: OAuthRefreshParams) => Promise<OAuthRefreshResult>)
-      | undefined,
+      ((params: OAuthRefreshParams) => Promise<OAuthRefreshResult>) | undefined,
   });
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.

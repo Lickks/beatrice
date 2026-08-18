@@ -11,12 +11,7 @@
 
 import { Duplex } from 'node:stream';
 
-import {
-  RpcClient,
-  createRemoteQuery,
-  METHODS,
-  SERVER_METHODS,
-} from '@cindy/maker-cc-manager';
+import { RpcClient, createRemoteQuery, METHODS, SERVER_METHODS } from '@cindy/maker-cc-manager';
 import type {
   ApprovalRequestParams,
   ApprovalRequestResult,
@@ -28,6 +23,7 @@ import type {
 } from '@cindy/maker-cc-manager';
 
 import { createLogger } from '../logger.js';
+import { refreshAwbSession } from './controlPlane.js';
 import { readAwbProfile } from './store.js';
 
 const log = createLogger('awb/cc-bridge');
@@ -103,7 +99,7 @@ export function wsToDuplex(ws: {
  * the standard cc-mgr handshake. Returns `{ ws, client, dispose }`; the caller
  * turns the connected `RpcClient` into a `RemoteQuery` via `openAwbCcQuery`.
  */
-export async function openAwbCcBridge(): Promise<{
+export async function openAwbCcBridge(refreshed = false): Promise<{
   ws: {
     readyState: number;
     OPEN: number;
@@ -123,18 +119,32 @@ export async function openAwbCcBridge(): Promise<{
     throw new AwbCcBridgeError('AWB profile not configured', 'not_configured');
   }
   const { WebSocket } = await import('ws');
-  const wsUrl = profile.serverUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/cc-mgr';
+  const wsUrl = profile.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '') + '/cc-mgr';
   const ws = new WebSocket(wsUrl, {
-    headers: { Authorization: `Bearer ${profile.accessToken}` },
+    headers: { Authorization: `Bearer ${profile.nodeAccessToken}` },
   });
 
   const ready = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new AwbCcBridgeError(`cc-mgr bridge open timeout (${BRIDGE_READY_TIMEOUT_MS}ms)`, 'bridge_timeout'));
+      reject(
+        new AwbCcBridgeError(
+          `cc-mgr bridge open timeout (${BRIDGE_READY_TIMEOUT_MS}ms)`,
+          'bridge_timeout',
+        ),
+      );
     }, BRIDGE_READY_TIMEOUT_MS);
     ws.on('open', () => {
       clearTimeout(timer);
       resolve();
+    });
+    ws.on('unexpected-response', (_request, response) => {
+      clearTimeout(timer);
+      reject(
+        new AwbCcBridgeError(
+          `cc-mgr bridge rejected (${response.statusCode})`,
+          response.statusCode === 401 ? 'node_unauthorized' : 'bridge_rejected',
+        ),
+      );
     });
     ws.on('error', (err) => {
       clearTimeout(timer);
@@ -149,6 +159,10 @@ export async function openAwbCcBridge(): Promise<{
       ws.terminate();
     } catch {
       /* ignore */
+    }
+    if (err instanceof AwbCcBridgeError && err.code === 'node_unauthorized' && !refreshed) {
+      await refreshAwbSession();
+      return openAwbCcBridge(true);
     }
     throw err;
   }
@@ -264,14 +278,22 @@ export async function openAwbCcManagerSession(opts: {
   });
 
   // start-vs-attach: reuse the same registry reconciliation as the SSH path.
-  const list = await client.request<SessionListResult>(METHODS.SESSION_LIST, {}, {
-    timeoutMs: RPC_REQUEST_TIMEOUT_MS,
-  });
+  const list = await client.request<SessionListResult>(
+    METHODS.SESSION_LIST,
+    {},
+    {
+      timeoutMs: RPC_REQUEST_TIMEOUT_MS,
+    },
+  );
   const listedSession = list.sessions.find((s) => s.sessionId === opts.sessionId);
 
   if (listedSession && !listedSession.alive) {
     await client
-      .request(METHODS.SESSION_KILL, { sessionId: opts.sessionId }, { timeoutMs: RPC_REQUEST_TIMEOUT_MS })
+      .request(
+        METHODS.SESSION_KILL,
+        { sessionId: opts.sessionId },
+        { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
+      )
       .catch(() => undefined);
     log.info('awb cc-mgr: dead session killed (fresh start)', { sessionId: opts.sessionId });
   }

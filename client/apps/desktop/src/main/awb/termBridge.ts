@@ -13,6 +13,7 @@
 import type { IPty, IDisposable } from 'node-pty';
 
 import { createLogger } from '../logger.js';
+import { refreshAwbSession } from './controlPlane.js';
 import { readAwbProfile } from './store.js';
 
 const log = createLogger('awb/term-bridge');
@@ -54,13 +55,25 @@ export interface OpenAwbTermOptions {
 /** Minimal IPty used by PtyManager (write/resize/kill/onData/onExit/pid). */
 export type AwbTermPty = Pick<
   IPty,
-  'pid' | 'cols' | 'rows' | 'process' | 'handleFlowControl' | 'write' | 'resize' | 'kill' | 'onData' | 'onExit'
+  | 'pid'
+  | 'cols'
+  | 'rows'
+  | 'process'
+  | 'handleFlowControl'
+  | 'write'
+  | 'resize'
+  | 'kill'
+  | 'onData'
+  | 'onExit'
 > & {
   /** Close the underlying WebSocket without sending kill signals twice. */
   disposeRemote(): void;
 };
 
-export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermPty> {
+export async function openAwbTermPty(
+  opts: OpenAwbTermOptions,
+  refreshed = false,
+): Promise<AwbTermPty> {
   const profile = readAwbProfile();
   if (!profile) {
     throw new AwbTermError('AWB profile not configured', 'not_configured');
@@ -72,7 +85,7 @@ export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermP
 
   const cols = Math.max(1, opts.cols || 80);
   const rows = Math.max(1, opts.rows || 24);
-  const base = profile.serverUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
+  const base = profile.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
   const qs = new URLSearchParams({
     workspace,
     cols: String(cols),
@@ -82,7 +95,7 @@ export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermP
 
   const { WebSocket } = await import('ws');
   const ws = new WebSocket(wsUrl, {
-    headers: { Authorization: `Bearer ${profile.accessToken}` },
+    headers: { Authorization: `Bearer ${profile.nodeAccessToken}` },
   });
 
   let pid = 0;
@@ -144,8 +157,7 @@ export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermP
               error?: string;
             };
             if (obj && typeof obj.error === 'string') {
-              const errCode =
-                typeof obj.code === 'string' && obj.code ? obj.code : 'term_error';
+              const errCode = typeof obj.code === 'string' && obj.code ? obj.code : 'term_error';
               fail(new AwbTermError(obj.error, errCode));
               try {
                 ws.terminate();
@@ -190,6 +202,15 @@ export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermP
       emitData(buf.toString('utf8'));
     });
 
+    ws.on('unexpected-response', (_request, response) => {
+      fail(
+        new AwbTermError(
+          `AWB term bridge rejected (${response.statusCode})`,
+          response.statusCode === 401 ? 'node_unauthorized' : 'bridge_rejected',
+        ),
+      );
+    });
+
     ws.on('error', (err) => {
       fail(new AwbTermError(`AWB term bridge error: ${err.message}`, 'bridge_error'));
     });
@@ -208,6 +229,10 @@ export async function openAwbTermPty(opts: OpenAwbTermOptions): Promise<AwbTermP
       ws.terminate();
     } catch {
       /* ignore */
+    }
+    if (err instanceof AwbTermError && err.code === 'node_unauthorized' && !refreshed) {
+      await refreshAwbSession();
+      return openAwbTermPty(opts, true);
     }
     throw err;
   }

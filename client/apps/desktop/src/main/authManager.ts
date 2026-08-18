@@ -103,7 +103,7 @@ import {
 import { buildSafeStorageIssueMeta } from './safeStorageIssueLog.js';
 import { createCredentialStoreHealth } from './authCredentialStoreHealth';
 import { getAwbProductMode } from '../shared/awbProductMode.js';
-import type { AwbClientProfile } from '../shared/awbProfile.js';
+import type { AwbClientProfile } from './awb/store.js';
 import { readAwbProfile } from './awb/store.js';
 
 const log = createLogger('authManager');
@@ -2090,10 +2090,7 @@ export async function initialize(options: AuthInitializeOptions = {}): Promise<A
       commitActiveAppSession('signed-out');
       return snapshotLoggedOutAuthState();
     }
-    log.info(
-      'relogin marker hit for v%s — clearing persisted auth',
-      reloginFlag.version,
-    );
+    log.info('relogin marker hit for v%s — clearing persisted auth', reloginFlag.version);
     lastAcceptedRefreshToken = null;
     removeSafe(AUTH_SESSION_KEY);
     removeSafe(LEGACY_RESOURCE_REFRESH_TOKEN_KEY);
@@ -2568,7 +2565,7 @@ async function runLoginAction(action: DesktopLoginAction): Promise<DesktopLoginA
     (action.type === 'start-browser' && action.kind === 'social');
   if (startsBuildRealmFlow) pendingAuthRealm = null;
   const client = createAuthClient(
-    startsBuildRealmFlow ? AUTH_REGION : pendingAuthRealm ?? activeAuthRealm,
+    startsBuildRealmFlow ? AUTH_REGION : (pendingAuthRealm ?? activeAuthRealm),
   );
   const stateBeforeAction = loginFlowState?.step === 'error' ? null : loginFlowState;
   try {

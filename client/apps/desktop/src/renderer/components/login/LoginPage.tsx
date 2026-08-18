@@ -103,8 +103,7 @@ const log = createLogger('LoginPage');
  * Text_link 全态、错误码映射均已落地(历史施工批次见 git log,不再在注释中引用)。
  */
 export function LoginPage() {
-  // 产品模式：登录页不走 Cindy 云账号，改用管理端 operator 账号（原版面料的
-  // 服务器地址 + 账号 + 密码表单）。跳过云发现，避免「正在连接登录服务」空转。
+  // 产品模式：登录页不走 Cindy 云账号，改用统一控制面账号密码表单。
   const awbProduct = isAwbProductModeEnabled();
   const {
     isLoading,
@@ -473,12 +472,10 @@ export function LoginPage() {
   };
 
   /* ── 产品模式（AWB 管理端账号登录）────────────────────────────────────── */
-  const [awbServerUrl, setAwbServerUrl] = useState('');
   const [awbOperator, setAwbOperator] = useState('');
   const [awbPassword, setAwbPassword] = useState('');
   const [awbError, setAwbError] = useState<string | null>(null);
   const [awbBusy, setAwbBusy] = useState(false);
-  const [awbUrlInvalid, setAwbUrlInvalid] = useState(false);
   /** 本地已有登录会话（token 在磁盘上），只是还没进主界面 / Server 暂时不可达。 */
   const [awbHasSavedSession, setAwbHasSavedSession] = useState(false);
   const [awbOffline, setAwbOffline] = useState(false);
@@ -516,14 +513,13 @@ export function LoginPage() {
     }
     try {
       const snap = await api.get();
-      if (!snap?.configured || !snap.serverUrl || !snap.operator) {
+      if (!snap?.configured || !snap.operator) {
         setAwbHasSavedSession(false);
         setAwbOffline(false);
         setAwbRestoring(false);
         return;
       }
       setAwbHasSavedSession(true);
-      setAwbServerUrl(snap.serverUrl);
       setAwbOperator(snap.operator);
       // 有本地 token 就先进主界面；Server 是否在线不决定登录态。
       try {
@@ -585,15 +581,8 @@ export function LoginPage() {
 
   const submitAwbLogin = async (event: FormEvent) => {
     event.preventDefault();
-    const serverUrl = awbServerUrl.trim();
     const operator = awbOperator.trim();
-    if (!serverUrl || !/^https?:\/\//i.test(serverUrl)) {
-      setAwbUrlInvalid(true);
-      setAwbError(null);
-      return;
-    }
     if (!operator || !awbPassword || awbBusy || localModePendingRef.current) return;
-    setAwbUrlInvalid(false);
     setAwbError(null);
     setAwbBusy(true);
     try {
@@ -601,7 +590,7 @@ export function LoginPage() {
       if (!api) {
         throw new Error(t('login.awb.bridgeUnavailable', { defaultValue: 'AWB 桥接不可用' }));
       }
-      await api.login(serverUrl, operator, awbPassword);
+      await api.login(operator, awbPassword);
       // 进入本地会话并带上 operator 身份；GuestRoute 会切回主界面。
       await window.electronAPI.authEnterLocal();
       window.location.hash = '#/';
@@ -626,7 +615,7 @@ export function LoginPage() {
         </LoginPanel>
       );
     }
-    const awbInputError = awbUrlInvalid || !!awbError;
+    const awbInputError = !!awbError;
     const subtitle = awbOffline
       ? t('login.awb.offlineSubtitle', {
           defaultValue: '服务器暂时连不上。可以先进去，或等恢复后重试。',
@@ -636,7 +625,7 @@ export function LoginPage() {
             defaultValue: '已记住上次登录。服务器恢复后点继续即可，不必重输密码。',
           })
         : t('login.awb.subtitle', {
-            defaultValue: '输入服务器地址、账号和密码',
+            defaultValue: '输入账号和密码',
           });
     return (
       <LoginPanel testId="login-panel-awb">
@@ -650,28 +639,8 @@ export function LoginPage() {
             autoFocus
             disabled={awbBusy}
             type="text"
-            autoComplete="url"
-            top={132}
-            height={60}
-            fontSize={20}
-            value={awbServerUrl}
-            onChange={(next) => {
-              if (awbUrlInvalid || awbError) {
-                setAwbUrlInvalid(false);
-                setAwbError(null);
-              }
-              setAwbServerUrl(next);
-            }}
-            placeholder={t('login.awb.serverUrlPlaceholder', {
-              defaultValue: '服务器地址',
-            })}
-            error={awbInputError}
-          />
-          <LoginInput
-            disabled={awbBusy}
-            type="text"
             autoComplete="username"
-            top={206}
+            top={150}
             height={60}
             fontSize={20}
             value={awbOperator}
@@ -680,13 +649,13 @@ export function LoginPage() {
               setAwbOperator(next);
             }}
             placeholder={t('login.awb.operatorPlaceholder', { defaultValue: '账号' })}
-            error={!!awbError}
+            error={awbInputError}
           />
           <LoginInput
             disabled={awbBusy}
             type="password"
             autoComplete="current-password"
-            top={280}
+            top={224}
             height={60}
             fontSize={20}
             value={awbPassword}
@@ -700,7 +669,7 @@ export function LoginPage() {
           {awbHasSavedSession ? (
             <LoginPrimaryButton
               type="button"
-              top={364}
+              top={318}
               disabled={awbBusy || localModePending}
               loading={awbBusy || localModePending}
               testId="login-awb-resume"
@@ -718,22 +687,18 @@ export function LoginPage() {
           ) : (
             <LoginPrimaryButton
               type="submit"
-              top={364}
-              disabled={!awbServerUrl.trim() || !awbOperator.trim() || !awbPassword}
+              top={318}
+              disabled={!awbOperator.trim() || !awbPassword}
               loading={awbBusy}
               testId="login-awb-submit"
             >
               {awbBusy ? t('login.working') : t('login.continue')}
             </LoginPrimaryButton>
           )}
-          {awbUrlInvalid ? (
-            <LoginErrorText top={448}>
-              {t('login.awb.invalidServerUrl', { defaultValue: '请输入正确的服务器地址（http(s)://…）' })}
-            </LoginErrorText>
-          ) : awbError ? (
-            <LoginErrorText top={448}>{awbError}</LoginErrorText>
+          {awbError ? (
+            <LoginErrorText top={402}>{awbError}</LoginErrorText>
           ) : awbOffline ? (
-            <LoginErrorText top={448}>
+            <LoginErrorText top={402}>
               {t('login.awb.offlineHint', {
                 defaultValue: '连不上服务器不会退出登录。恢复后即可继续使用。',
               })}

@@ -3,45 +3,104 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import {
-  DEFAULT_AWB_CONNECTION_STATE,
-  type AwbClientProfile,
-  type AwbConnectionState,
-  type AwbPublicSnapshot,
-  parseClientProfileJson,
-  toPublicSnapshot,
-} from '../../shared/awbProfile.js';
+import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
 
-const FILE_NAME = 'awb-connection.json';
+const FILE_NAME = 'awb-session.json';
+const LEGACY_FILE_NAME = 'awb-connection.json';
+
+export interface AwbClientProfile {
+  user: string;
+  operator: string;
+  displayName: string;
+  controlAccessToken: string;
+  controlExpiresAt: number;
+  nodeId: string;
+  nodeUrl: string;
+  nodeAccessToken: string;
+  nodeExpiresAt: number;
+}
+
+export interface AwbConnectionState {
+  profile: AwbClientProfile | null;
+  lastOkAt: number | null;
+  lastError: string | null;
+}
+
+const EMPTY_STATE: AwbConnectionState = { profile: null, lastOkAt: null, lastError: null };
 
 function filePath(): string {
   return path.join(app.getPath('userData'), FILE_NAME);
 }
 
-function readRaw(): AwbConnectionState {
-  const p = filePath();
+function legacyFilePath(): string {
+  return path.join(app.getPath('userData'), LEGACY_FILE_NAME);
+}
+
+function cleanLegacyProfile(): void {
   try {
-    if (!fs.existsSync(p)) return { ...DEFAULT_AWB_CONNECTION_STATE };
+    fs.rmSync(legacyFilePath(), { force: true });
+  } catch {
+    // Best effort. A legacy profile is never imported.
+  }
+}
+
+function requiredString(raw: Record<string, unknown>, key: keyof AwbClientProfile): string {
+  const value = raw[key];
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} required`);
+  return value.trim();
+}
+
+function requiredExpiry(
+  raw: Record<string, unknown>,
+  key: 'controlExpiresAt' | 'nodeExpiresAt',
+): number {
+  const value = raw[key];
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${key} required`);
+  }
+  return value;
+}
+
+export function parseStoredAwbProfile(raw: unknown): AwbClientProfile {
+  if (!raw || typeof raw !== 'object') throw new Error('profile required');
+  const src = raw as Record<string, unknown>;
+  const profile: AwbClientProfile = {
+    user: requiredString(src, 'user'),
+    operator: requiredString(src, 'operator'),
+    displayName: requiredString(src, 'displayName'),
+    controlAccessToken: requiredString(src, 'controlAccessToken'),
+    controlExpiresAt: requiredExpiry(src, 'controlExpiresAt'),
+    nodeId: requiredString(src, 'nodeId'),
+    nodeUrl: requiredString(src, 'nodeUrl').replace(/\/+$/, ''),
+    nodeAccessToken: requiredString(src, 'nodeAccessToken'),
+    nodeExpiresAt: requiredExpiry(src, 'nodeExpiresAt'),
+  };
+  const nodeUrl = new URL(profile.nodeUrl);
+  if (!['http:', 'https:'].includes(nodeUrl.protocol)) throw new Error('nodeUrl must be http(s)');
+  return profile;
+}
+
+function readRaw(): AwbConnectionState {
+  cleanLegacyProfile();
+  try {
+    const p = filePath();
+    if (!fs.existsSync(p)) return { ...EMPTY_STATE };
     const text = fs.readFileSync(p, 'utf8');
-    if (text.length > 64 * 1024) return { ...DEFAULT_AWB_CONNECTION_STATE };
+    if (text.length > 64 * 1024) return { ...EMPTY_STATE };
     const raw = JSON.parse(text) as Partial<AwbConnectionState>;
-    const profile = raw.profile
-      ? parseClientProfileJson({
-          server_url: (raw.profile as AwbClientProfile).serverUrl,
-          access_token: (raw.profile as AwbClientProfile).accessToken,
-          operator: (raw.profile as AwbClientProfile).operator,
-          display_name: (raw.profile as AwbClientProfile).displayName,
-          kind: (raw.profile as AwbClientProfile).kind,
-        })
-      : null;
     return {
-      profile,
+      profile: raw.profile ? parseStoredAwbProfile(raw.profile) : null,
       lastOkAt: typeof raw.lastOkAt === 'number' ? raw.lastOkAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
     };
   } catch {
-    return { ...DEFAULT_AWB_CONNECTION_STATE };
+    try {
+      fs.rmSync(filePath(), { force: true });
+    } catch {
+      // Best effort cleanup of incompatible state.
+    }
+    return { ...EMPTY_STATE };
   }
 }
 
@@ -54,7 +113,7 @@ function notifyProfileChanged(): void {
     try {
       listener();
     } catch {
-      // Profile persistence must not fail because a main-process observer threw.
+      // Observers cannot break persistence.
     }
   }
 }
@@ -69,27 +128,29 @@ export function readAwbState(): AwbConnectionState {
   return cache;
 }
 
-export function readAwbPublic(): AwbPublicSnapshot {
-  return toPublicSnapshot(readAwbState());
-}
-
 export function readAwbProfile(): AwbClientProfile | null {
   return readAwbState().profile;
 }
 
-/**
- * Stable, credential-free namespace for caches owned by one AWB profile.
- * Token rotation preserves valid copies; server/operator switches cannot share them.
- */
+export function readAwbPublic(): AwbPublicSnapshot {
+  const state = readAwbState();
+  const p = state.profile;
+  return {
+    configured: Boolean(p),
+    user: p?.user ?? null,
+    operator: p?.operator ?? null,
+    displayName: p?.displayName ?? null,
+    nodeId: p?.nodeId ?? null,
+    controlExpiresAt: p?.controlExpiresAt ?? null,
+    nodeExpiresAt: p?.nodeExpiresAt ?? null,
+    lastOkAt: state.lastOkAt,
+    lastError: state.lastError,
+  };
+}
+
 export function awbCacheEndpointId(profile: AwbClientProfile): string {
-  const parsed = new URL(profile.serverUrl);
-  parsed.hash = '';
-  parsed.search = '';
-  parsed.hostname = parsed.hostname.toLowerCase();
-  parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/';
-  const normalizedServerUrl = parsed.toString().replace(/\/$/, '');
   const fingerprint = createHash('sha256')
-    .update(`${normalizedServerUrl}\n${profile.operator.trim()}`)
+    .update(`${profile.nodeId.trim()}\n${profile.operator.trim()}`)
     .digest('hex')
     .slice(0, 24);
   return `awb:${fingerprint}`;
@@ -117,7 +178,9 @@ export function captureAwbProfileContext(): AwbProfileContext {
   };
 }
 
-export function isAwbProfileContextCurrent(context: Pick<AwbProfileContext, 'generation'>): boolean {
+export function isAwbProfileContextCurrent(
+  context: Pick<AwbProfileContext, 'generation'>,
+): boolean {
   return context.generation === profileGeneration;
 }
 
@@ -125,43 +188,42 @@ export function readAwbProfileGeneration(): number {
   return profileGeneration;
 }
 
-/** Invalidate in-flight profile-bound operations BEFORE draining them. */
 export function bumpAwbProfileGeneration(): number {
   profileGeneration += 1;
   return profileGeneration;
 }
 
-function writeState(next: AwbConnectionState, bumpProfileGeneration = false): void {
-  if (bumpProfileGeneration) profileGeneration += 1;
+function writeState(next: AwbConnectionState, bump = false): void {
+  if (bump) profileGeneration += 1;
   cache = next;
   atomicWriteFileSync(filePath(), `${JSON.stringify(next, null, 2)}\n`);
-  if (bumpProfileGeneration) notifyProfileChanged();
+  if (bump) notifyProfileChanged();
 }
 
 export function saveAwbProfile(profile: AwbClientProfile): AwbPublicSnapshot {
-  writeState({
-    profile,
-    lastOkAt: null,
-    lastError: null,
-  }, true);
+  writeState({ profile, lastOkAt: null, lastError: null }, true);
   return readAwbPublic();
 }
 
 export function clearAwbProfile(): AwbPublicSnapshot {
-  writeState({ ...DEFAULT_AWB_CONNECTION_STATE }, true);
+  writeState({ ...EMPTY_STATE }, true);
   return readAwbPublic();
 }
 
 export function markAwbOk(): AwbPublicSnapshot {
-  const cur = readAwbState();
-  writeState({ ...cur, lastOkAt: Date.now(), lastError: null });
+  writeState({ ...readAwbState(), lastOkAt: Date.now(), lastError: null });
   return readAwbPublic();
 }
 
 export function markAwbError(message: string): AwbPublicSnapshot {
-  const cur = readAwbState();
-  writeState({ ...cur, lastError: message.slice(0, 500) });
+  writeState({ ...readAwbState(), lastError: message.slice(0, 500) });
   return readAwbPublic();
 }
 
-export const __testing = { filePath, resetCache: () => { cache = null; } };
+export const __testing = {
+  filePath,
+  legacyFilePath,
+  resetCache: () => {
+    cache = null;
+  },
+};

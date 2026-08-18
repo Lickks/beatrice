@@ -1139,11 +1139,15 @@ interface ElectronAPI {
         runtimeCommandName?: string;
       }>;
     }>;
-    importPlugin: (params?: { mode?: 'file' | 'folder' }) => Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }>;
+    importPlugin: (params?: {
+      mode?: 'file' | 'folder';
+    }) => Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }>;
     uninstallPlugin: (name: string) => Promise<{ name: string; uninstalled: boolean }>;
-    setPluginEnabled: (name: string, enabled: boolean) => Promise<{ name: string; enabled: boolean }>;
+    setPluginEnabled: (
+      name: string,
+      enabled: boolean,
+    ) => Promise<{ name: string; enabled: boolean }>;
     login: (
-      serverUrl: string,
       operator: string,
       password: string,
     ) => Promise<import('../shared/awbProfile').AwbPublicSnapshot>;
@@ -1158,19 +1162,13 @@ interface ElectronAPI {
       error?: string;
       snapshot: import('../shared/awbProfile').AwbPublicSnapshot;
     }>;
-    rpc: (
-      method: string,
-      params?: Record<string, unknown>,
-    ) => Promise<{ result: unknown }>;
+    rpc: (method: string, params?: Record<string, unknown>) => Promise<{ result: unknown }>;
     workspaceEnsure: (name: string) => Promise<Record<string, unknown>>;
     sessionCreate: (workspace: string, title?: string) => Promise<Record<string, unknown>>;
     turnStart: (sessionId: string, message: string) => Promise<Record<string, unknown>>;
     turnWait: (turnId: string) => Promise<Record<string, unknown>>;
     fsRead: (workspace: string, path: string) => Promise<{ path: string; content: string }>;
-    fsList: (
-      workspace: string,
-      path?: string,
-    ) => Promise<{ path: string; entries: unknown[] }>;
+    fsList: (workspace: string, path?: string) => Promise<{ path: string; entries: unknown[] }>;
     smokeTurnWrite: () => Promise<{
       workspace: string;
       sessionId: string;
@@ -1918,7 +1916,9 @@ interface ElectronAPI {
     rendererReady: () => Promise<void>;
     presentationReady: () => Promise<void>;
     onSamplingActiveChanged: (cb: (active: boolean) => void) => () => void;
-    onLocaleChanged: (cb: (locale: import('../shared/locale').SupportedLocale) => void) => () => void;
+    onLocaleChanged: (
+      cb: (locale: import('../shared/locale').SupportedLocale) => void,
+    ) => () => void;
   };
 
   /** 插件停靠面板独立窗口(每 ghostId 一扇窗;状态机在 main)。 */

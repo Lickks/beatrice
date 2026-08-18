@@ -1,53 +1,59 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({
-  app: { getPath: () => 'C:\\tmp' },
-}));
-
+vi.mock('electron', () => ({ app: { getPath: () => 'C:\\tmp' } }));
 vi.mock('../../utils/atomicWriteFile', () => ({ atomicWriteFileSync: vi.fn() }));
 
 import {
   awbCacheEndpointId,
   clearAwbProfile,
   onAwbProfileChanged,
+  parseStoredAwbProfile,
   saveAwbProfile,
 } from '../store';
 
 const base = {
-  accessToken: 'secret-token-a',
+  user: 'user-1',
   operator: 'alice',
   displayName: 'Alice',
+  controlAccessToken: 'control-secret-a',
+  controlExpiresAt: 100,
+  nodeId: 'node-a',
+  nodeUrl: 'https://node-a.example',
+  nodeAccessToken: 'node-secret-a',
+  nodeExpiresAt: 200,
 };
 
 describe('awbCacheEndpointId', () => {
-  it('normalizes server URL and ignores token rotation', () => {
-    const a = awbCacheEndpointId({ ...base, serverUrl: 'HTTPS://Example.COM/api/' });
+  it('uses node identity and operator while ignoring token rotation', () => {
+    const a = awbCacheEndpointId(base);
     const b = awbCacheEndpointId({
       ...base,
-      serverUrl: 'https://example.com/api',
-      accessToken: 'secret-token-b',
+      controlAccessToken: 'control-secret-b',
+      nodeAccessToken: 'node-secret-b',
+      nodeUrl: 'https://rotated-node-url.example',
     });
-
     expect(a).toBe(b);
     expect(a).toMatch(/^awb:[a-f0-9]{24}$/);
-    expect(a).not.toContain('secret-token');
-    expect(a).not.toContain('alice');
+    expect(a).not.toMatch(/secret|alice|node-a/);
   });
 
-  it('isolates operators and server endpoints', () => {
-    const a = awbCacheEndpointId({ ...base, serverUrl: 'https://example.com/api' });
-    const otherOperator = awbCacheEndpointId({
-      ...base,
-      serverUrl: 'https://example.com/api',
-      operator: 'bob',
-    });
-    const otherServer = awbCacheEndpointId({
-      ...base,
-      serverUrl: 'https://other.example/api',
-    });
+  it('isolates operators and nodes', () => {
+    const a = awbCacheEndpointId(base);
+    expect(awbCacheEndpointId({ ...base, operator: 'bob' })).not.toBe(a);
+    expect(awbCacheEndpointId({ ...base, nodeId: 'node-b' })).not.toBe(a);
+  });
+});
 
-    expect(otherOperator).not.toBe(a);
-    expect(otherServer).not.toBe(a);
+describe('AWB state compatibility boundary', () => {
+  it('rejects the legacy single-server profile schema', () => {
+    expect(() =>
+      parseStoredAwbProfile({
+        serverUrl: 'https://legacy.example',
+        accessToken: 'legacy-token',
+        operator: 'alice',
+        displayName: 'Alice',
+      }),
+    ).toThrow(/user required/);
   });
 });
 
@@ -55,13 +61,11 @@ describe('AWB profile change subscription', () => {
   it('notifies on save and clear, and supports unsubscribe', () => {
     const listener = vi.fn();
     const unsubscribe = onAwbProfileChanged(listener);
-
-    saveAwbProfile({ ...base, serverUrl: 'https://example.com' });
+    saveAwbProfile(base);
     clearAwbProfile();
     expect(listener).toHaveBeenCalledTimes(2);
-
     unsubscribe();
-    saveAwbProfile({ ...base, serverUrl: 'https://other.example.com' });
+    saveAwbProfile({ ...base, nodeId: 'node-b' });
     expect(listener).toHaveBeenCalledTimes(2);
   });
 });

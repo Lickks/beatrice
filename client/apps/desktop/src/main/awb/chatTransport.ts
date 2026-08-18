@@ -14,6 +14,7 @@ import {
 import { createLogger } from '../logger.js';
 import type { WorkflowProgress } from '../../shared/workflow-progress.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
+import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbProfile } from './store.js';
 
 const log = createLogger('awb/chat-transport');
@@ -111,14 +112,14 @@ async function persistDesktopAwbBinding(
 function client(): AwbHttpClient {
   const p = readAwbProfile();
   if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }
 
 export function awbLogicalWorkspaceKey(
-  profile: { serverUrl: string; operator: string },
+  profile: { nodeId: string; operator: string },
   workdir: string | null | undefined,
 ): string {
-  const server = profile.serverUrl.trim().replace(/\/+$/, '').toLocaleLowerCase('en-US');
+  const server = profile.nodeId.trim().toLocaleLowerCase('en-US');
   const operator = profile.operator.trim().toLocaleLowerCase('en-US');
   return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
 }
@@ -229,10 +230,7 @@ export async function ensureAwbServerSession(
     return awbSessionId;
   };
 
-  const tryReuse = async (
-    awbSessionId: string,
-    source: string,
-  ): Promise<string | null> => {
+  const tryReuse = async (awbSessionId: string, source: string): Promise<string | null> => {
     try {
       const sess = await c.rpc<{
         id: string;
@@ -338,9 +336,7 @@ export async function resolveAwbClaudeResumeId(
   }
 }
 
-export async function assertAwbSessionWorkspaceAvailable(
-  desktopSessionId: string,
-): Promise<void> {
+export async function assertAwbSessionWorkspaceAvailable(desktopSessionId: string): Promise<void> {
   const binding = await readDesktopAwbBinding(desktopSessionId);
   if (!isAwbRemoteHostId(binding.remoteHostId)) return;
   const workingDir = binding.workingDir;
@@ -422,10 +418,7 @@ export async function clearAwbServerResumeBindingForSession(
       // No Server binding — nothing to unbind (fresh session).
       return;
     }
-    await clearAwbServerResumeBinding(
-      desktopSessionId,
-      binding.workingDir,
-    );
+    await clearAwbServerResumeBinding(desktopSessionId, binding.workingDir);
   } catch (err) {
     log.warn('clearAwbServerResumeBindingForSession failed (non-fatal)', {
       desktopSessionId,

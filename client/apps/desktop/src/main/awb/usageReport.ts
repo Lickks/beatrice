@@ -7,7 +7,7 @@
 
 import { claudeResumeSessionId } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
-import { AwbHttpClient } from './httpClient.js';
+import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbProfile } from './store.js';
 
 const log = createLogger('awb/usageReport');
@@ -40,7 +40,7 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
   void (async () => {
     try {
       const profile = readAwbProfile();
-      if (!profile?.serverUrl || !profile?.accessToken) return;
+      if (!profile) return;
 
       const input = Math.max(0, Math.floor(Number(payload.inputTokens) || 0));
       const output = Math.max(0, Math.floor(Number(payload.outputTokens) || 0));
@@ -63,7 +63,7 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
           ? payload.awbSessionId.trim()
           : undefined;
 
-      const client = new AwbHttpClient(profile.serverUrl, profile.accessToken);
+      const client = createAwbNodeClient();
       await client.rpc('usage_report', {
         desktop_session_id: payload.desktopSessionId,
         session_id: awbSessionId,

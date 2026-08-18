@@ -15,6 +15,7 @@ import {
   onInteractionResolved,
 } from '../messagePersistBroadcaster.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
+import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbProfile } from './store.js';
 
 const log = createLogger('awb/approval-bridge');
@@ -52,7 +53,7 @@ function broadcast(channel: string, payload: unknown): void {
 function client(): AwbHttpClient {
   const p = readAwbProfile();
   if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }
 
 /**

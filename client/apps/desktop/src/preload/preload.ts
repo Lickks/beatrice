@@ -47,9 +47,7 @@ import {
   type TerminateAgentProcessRequest,
   type TerminateAgentProcessResult,
 } from '../shared/processMonitor';
-import {
-  RESOURCE_USAGE_WINDOW_OPEN_CHANNEL,
-} from '../shared/resourceUsageWindow';
+import { RESOURCE_USAGE_WINDOW_OPEN_CHANNEL } from '../shared/resourceUsageWindow';
 import { SESSION_ATTENTION_CLEARED_CHANNEL } from '../shared/sessionAttention';
 import { VOICE_INPUT_POWER_STATE_CHANNEL } from '../shared/voiceInputPowerIpc';
 import {
@@ -908,18 +906,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
         runtimeCommandName?: string;
       }>;
     }> => ipcRenderer.invoke('awb:plugin-list'),
-    importPlugin: (params?: { mode?: 'file' | 'folder' }): Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }> =>
+    importPlugin: (params?: {
+      mode?: 'file' | 'folder';
+    }): Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }> =>
       ipcRenderer.invoke('awb:plugin-import', params ?? {}),
     uninstallPlugin: (name: string): Promise<{ name: string; uninstalled: boolean }> =>
       ipcRenderer.invoke('awb:plugin-uninstall', name),
-    setPluginEnabled: (name: string, enabled: boolean): Promise<{ name: string; enabled: boolean }> =>
+    setPluginEnabled: (
+      name: string,
+      enabled: boolean,
+    ): Promise<{ name: string; enabled: boolean }> =>
       ipcRenderer.invoke('awb:plugin-set-enabled', { name, enabled }),
     login: (
-      serverUrl: string,
       operator: string,
       password: string,
     ): Promise<import('../shared/awbProfile').AwbPublicSnapshot> =>
-      ipcRenderer.invoke('awb:login', serverUrl, operator, password),
+      ipcRenderer.invoke('awb:login', operator, password),
     logout: (): Promise<{
       revoked: boolean;
       snapshot: import('../shared/awbProfile').AwbPublicSnapshot;
@@ -932,10 +934,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       error?: string;
       snapshot: import('../shared/awbProfile').AwbPublicSnapshot;
     }> => ipcRenderer.invoke('awb:test-connection'),
-    rpc: (
-      method: string,
-      params?: Record<string, unknown>,
-    ): Promise<{ result: unknown }> => ipcRenderer.invoke('awb:rpc', method, params ?? {}),
+    rpc: (method: string, params?: Record<string, unknown>): Promise<{ result: unknown }> =>
+      ipcRenderer.invoke('awb:rpc', method, params ?? {}),
     workspaceEnsure: (name: string): Promise<Record<string, unknown>> =>
       ipcRenderer.invoke('awb:workspace-ensure', name),
     sessionCreate: (workspace: string, title?: string): Promise<Record<string, unknown>> =>
@@ -946,10 +946,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('awb:turn-wait', turnId),
     fsRead: (workspace: string, path: string): Promise<{ path: string; content: string }> =>
       ipcRenderer.invoke('awb:fs-read', workspace, path),
-    fsList: (
-      workspace: string,
-      path?: string,
-    ): Promise<{ path: string; entries: unknown[] }> =>
+    fsList: (workspace: string, path?: string): Promise<{ path: string; entries: unknown[] }> =>
       ipcRenderer.invoke('awb:fs-list', workspace, path ?? ''),
     smokeTurnWrite: (): Promise<{
       workspace: string;
@@ -3169,7 +3166,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('skillhub:uninstall', { absolutePath }),
 
     /** 在 main 内选择并检查本地包，成功时签发绑定当前 renderer 的短期导入授权。 */
-    pickLocal: (params?: { mode?: 'file' | 'folder' }): Promise<
+    pickLocal: (params?: {
+      mode?: 'file' | 'folder';
+    }): Promise<
       | { success: true; canceled: true }
       | {
           success: true;

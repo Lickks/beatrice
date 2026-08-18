@@ -29,25 +29,12 @@ describe('AWB durable desktop→server session binding', () => {
   });
 
   it('keys logical workspaces by normalized server, operator, and workspace', () => {
-    const base = awbLogicalWorkspaceKey(
-      { serverUrl: 'HTTPS://AWB.EXAMPLE/', operator: 'Alice' },
-      'awb://project',
+    const base = awbLogicalWorkspaceKey({ nodeId: 'NODE-A', operator: 'Alice' }, 'awb://project');
+    expect(base).toBe(awbLogicalWorkspaceKey({ nodeId: 'node-a', operator: 'alice' }, 'project'));
+    expect(base).not.toBe(awbLogicalWorkspaceKey({ nodeId: 'node-a', operator: 'bob' }, 'project'));
+    expect(base).not.toBe(
+      awbLogicalWorkspaceKey({ nodeId: 'node-b', operator: 'alice' }, 'project'),
     );
-    expect(base).toBe(awbLogicalWorkspaceKey(
-      { serverUrl: 'https://awb.example', operator: 'alice' },
-      'project',
-    ));
-    expect(base).not.toBe(awbLogicalWorkspaceKey(
-      { serverUrl: 'https://awb.example', operator: 'bob' },
-      'project',
-    ));
-    expect(base).not.toBe(awbLogicalWorkspaceKey(
-      { serverUrl: 'https://other.example', operator: 'alice' },
-      'project',
-    ));
-    expect(base).not.toBe(awbLogicalWorkspaceKey(
-      { serverUrl: 'https://awb.example', operator: 'alice' },
-      'other',
-    ));
+    expect(base).not.toBe(awbLogicalWorkspaceKey({ nodeId: 'node-a', operator: 'alice' }, 'other'));
   });
 });

@@ -4,6 +4,7 @@
  */
 
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
+import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbProfile } from './store.js';
 
 export function requireAwbClient(): AwbHttpClient {
@@ -11,7 +12,7 @@ export function requireAwbClient(): AwbHttpClient {
   if (!p) {
     throw new AwbHttpError('AWB profile not configured', 'not_configured', 0);
   }
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }
 
 export async function awbEnsureWorkspace(name: string): Promise<Record<string, unknown>> {

@@ -1,13 +1,11 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import fs from 'node:fs';
 
-import {
-  type AwbClientProfile,
-  type AwbPublicSnapshot,
-} from '../../shared/awbProfile.js';
+import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
+import { createAwbNodeClient, loginAwb, logoutAwbSession } from './controlPlane.js';
 import {
   awbCreateSession,
   awbEnsureWorkspace,
@@ -29,7 +27,12 @@ import {
 import { importLocalFolderAsWorkspace } from './importLocalFolder.js';
 import { findPluginPackageRoot, zipDirectoryContents } from '../skillhub/zipDirectory.js';
 import { validatePluginDirectory, validatePluginZip } from '../skillhub/validatePluginPackage.js';
-import { awbInstallPluginPackage, awbListPlugins, awbSetPluginEnabled, awbUninstallPlugin } from './fsBridge.js';
+import {
+  awbInstallPluginPackage,
+  awbListPlugins,
+  awbSetPluginEnabled,
+  awbUninstallPlugin,
+} from './fsBridge.js';
 
 export const AWB_CHANGED_CHANNEL = 'awb:changed';
 
@@ -60,48 +63,29 @@ export function registerAwbIpc(): void {
     return readAwbPublic();
   });
 
-  ipcMain.handle(
-    'awb:login',
-    async (event, serverUrlRaw: unknown, operatorRaw: unknown, passwordRaw: unknown) => {
-      assertTrustedAppRendererEvent(event);
-      const serverUrl = typeof serverUrlRaw === 'string' ? serverUrlRaw.trim() : '';
-      const operator = typeof operatorRaw === 'string' ? operatorRaw.trim() : '';
-      const password = typeof passwordRaw === 'string' ? passwordRaw : '';
-      if (!serverUrl || !/^https?:\/\//i.test(serverUrl)) {
-        throwIpcError('INVALID_PARAMS', 'server_url 必须是 http(s) 地址');
+  ipcMain.handle('awb:login', async (event, operatorRaw: unknown, passwordRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    const operator = typeof operatorRaw === 'string' ? operatorRaw.trim() : '';
+    const password = typeof passwordRaw === 'string' ? passwordRaw : '';
+    if (!operator) throwIpcError('INVALID_PARAMS', '账号必填');
+    if (!password) throwIpcError('INVALID_PARAMS', '密码必填');
+    try {
+      const profile = await loginAwb(operator, password);
+      const { clearAwbSessionMap } = await import('./chatTransport.js');
+      const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
+      bumpAwbProfileGeneration();
+      awbPollingWatchRegistry.stopAll();
+      await clearAwbSessionMap();
+      const snap = saveAwbProfile(profile);
+      broadcast(snap);
+      return snap;
+    } catch (e) {
+      if (e instanceof AwbHttpError) {
+        throwIpcError('LOGIN_FAILED', `${e.message}${e.code ? ` (${e.code})` : ''}`);
       }
-      if (!operator) throwIpcError('INVALID_PARAMS', '账号必填');
-      if (!password) throwIpcError('INVALID_PARAMS', '密码必填');
-      try {
-        const client = new AwbHttpClient(serverUrl, '');
-        const login = await client.login(operator, password);
-        const profile: AwbClientProfile = {
-          serverUrl: serverUrl.replace(/\/+$/, ''),
-          accessToken: login.accessToken,
-          operator: login.operator,
-          displayName: login.displayName,
-          kind: 'login',
-        };
-        const { clearAwbSessionMap } = await import('./chatTransport.js');
-        const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
-        // 先作废 in-flight 的 profile 绑定操作，再清理，防止并发操作继续跑在旧 profile 上。
-        bumpAwbProfileGeneration();
-        awbPollingWatchRegistry.stopAll();
-        await clearAwbSessionMap();
-        const snap = saveAwbProfile(profile);
-        broadcast(snap);
-        return snap;
-      } catch (e) {
-        if (e instanceof AwbHttpError) {
-          throwIpcError(
-            'LOGIN_FAILED',
-            `${e.message}${e.code ? ` (${e.code})` : ''}`,
-          );
-        }
-        throwIpcError('LOGIN_FAILED', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
+      throwIpcError('LOGIN_FAILED', e instanceof Error ? e.message : String(e));
+    }
+  });
 
   ipcMain.handle('awb:logout', async (event) => {
     assertTrustedAppRendererEvent(event);
@@ -109,8 +93,7 @@ export function registerAwbIpc(): void {
     let revoked = false;
     if (profile) {
       try {
-        const client = new AwbHttpClient(profile.serverUrl, profile.accessToken);
-        await client.logout();
+        await logoutAwbSession();
         revoked = true;
       } catch {
         // 服务端不可达 / token 已吊销：本地照常清理，不阻塞登出。
@@ -148,7 +131,7 @@ export function registerAwbIpc(): void {
       throwIpcError('INVALID_PARAMS', 'AWB profile not configured');
     }
     try {
-      const client = new AwbHttpClient(profile.serverUrl, profile.accessToken);
+      const client = createAwbNodeClient();
       await client.health();
       const who = await client.whoami();
       const snap = markAwbOk();
@@ -178,7 +161,7 @@ export function registerAwbIpc(): void {
     const params =
       paramsRaw && typeof paramsRaw === 'object' ? (paramsRaw as Record<string, unknown>) : {};
     try {
-      const client = new AwbHttpClient(profile.serverUrl, profile.accessToken);
+      const client = createAwbNodeClient();
       const result = await client.rpc(methodRaw.trim(), params);
       markAwbOk();
       return { result };
@@ -204,39 +187,33 @@ export function registerAwbIpc(): void {
     }
   });
 
-  ipcMain.handle(
-    'awb:session-create',
-    async (event, workspaceRaw: unknown, titleRaw: unknown) => {
-      assertTrustedAppRendererEvent(event);
-      if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
-        throwIpcError('INVALID_PARAMS', 'workspace required');
-      }
-      const title = typeof titleRaw === 'string' ? titleRaw : '';
-      try {
-        return await awbCreateSession(workspaceRaw.trim(), title);
-      } catch (e) {
-        throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
+  ipcMain.handle('awb:session-create', async (event, workspaceRaw: unknown, titleRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
+      throwIpcError('INVALID_PARAMS', 'workspace required');
+    }
+    const title = typeof titleRaw === 'string' ? titleRaw : '';
+    try {
+      return await awbCreateSession(workspaceRaw.trim(), title);
+    } catch (e) {
+      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
+    }
+  });
 
-  ipcMain.handle(
-    'awb:turn-start',
-    async (event, sessionIdRaw: unknown, messageRaw: unknown) => {
-      assertTrustedAppRendererEvent(event);
-      if (typeof sessionIdRaw !== 'string' || !sessionIdRaw.trim()) {
-        throwIpcError('INVALID_PARAMS', 'session_id required');
-      }
-      if (typeof messageRaw !== 'string' || !messageRaw.trim()) {
-        throwIpcError('INVALID_PARAMS', 'message required');
-      }
-      try {
-        return await awbStartTurn(sessionIdRaw.trim(), messageRaw);
-      } catch (e) {
-        throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
+  ipcMain.handle('awb:turn-start', async (event, sessionIdRaw: unknown, messageRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof sessionIdRaw !== 'string' || !sessionIdRaw.trim()) {
+      throwIpcError('INVALID_PARAMS', 'session_id required');
+    }
+    if (typeof messageRaw !== 'string' || !messageRaw.trim()) {
+      throwIpcError('INVALID_PARAMS', 'message required');
+    }
+    try {
+      return await awbStartTurn(sessionIdRaw.trim(), messageRaw);
+    } catch (e) {
+      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
+    }
+  });
 
   ipcMain.handle('awb:turn-wait', async (event, turnIdRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
@@ -250,39 +227,33 @@ export function registerAwbIpc(): void {
     }
   });
 
-  ipcMain.handle(
-    'awb:fs-read',
-    async (event, workspaceRaw: unknown, pathRaw: unknown) => {
-      assertTrustedAppRendererEvent(event);
-      if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
-        throwIpcError('INVALID_PARAMS', 'workspace required');
-      }
-      if (typeof pathRaw !== 'string' || !pathRaw.trim()) {
-        throwIpcError('INVALID_PARAMS', 'path required');
-      }
-      try {
-        return await awbFsRead(workspaceRaw.trim(), pathRaw.trim());
-      } catch (e) {
-        throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
+  ipcMain.handle('awb:fs-read', async (event, workspaceRaw: unknown, pathRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
+      throwIpcError('INVALID_PARAMS', 'workspace required');
+    }
+    if (typeof pathRaw !== 'string' || !pathRaw.trim()) {
+      throwIpcError('INVALID_PARAMS', 'path required');
+    }
+    try {
+      return await awbFsRead(workspaceRaw.trim(), pathRaw.trim());
+    } catch (e) {
+      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
+    }
+  });
 
-  ipcMain.handle(
-    'awb:fs-list',
-    async (event, workspaceRaw: unknown, pathRaw: unknown) => {
-      assertTrustedAppRendererEvent(event);
-      if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
-        throwIpcError('INVALID_PARAMS', 'workspace required');
-      }
-      const path = typeof pathRaw === 'string' ? pathRaw : '';
-      try {
-        return await awbFsList(workspaceRaw.trim(), path);
-      } catch (e) {
-        throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-      }
-    },
-  );
+  ipcMain.handle('awb:fs-list', async (event, workspaceRaw: unknown, pathRaw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
+      throwIpcError('INVALID_PARAMS', 'workspace required');
+    }
+    const path = typeof pathRaw === 'string' ? pathRaw : '';
+    try {
+      return await awbFsList(workspaceRaw.trim(), path);
+    } catch (e) {
+      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
+    }
+  });
 
   /** LEGACY TurnRuntime smoke: full turn→fs_read without chat UI. Not product chat. */
   ipcMain.handle('awb:smoke-turn-write', async (event) => {
@@ -328,7 +299,10 @@ export function registerAwbIpc(): void {
       const msg = e instanceof Error ? e.message : String(e);
       markAwbError(msg);
       const code =
-        e && typeof e === 'object' && 'code' in e && typeof (e as { code?: unknown }).code === 'string'
+        e &&
+        typeof e === 'object' &&
+        'code' in e &&
+        typeof (e as { code?: unknown }).code === 'string'
           ? String((e as { code: string }).code)
           : 'INTERNAL';
       if (code === 'NOT_FOUND' || code === 'INVALID_PARAMS' || code === 'PRECONDITION_FAILED') {
@@ -359,7 +333,9 @@ export function registerAwbIpc(): void {
           properties: ['openFile'],
           filters: [{ name: 'Plugin zip', extensions: ['zip'] }],
         };
-    const picked = win ? await dialog.showOpenDialog(win, dialogOpts) : await dialog.showOpenDialog(dialogOpts);
+    const picked = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
     if (picked.canceled || !picked.filePaths[0]) {
       return { canceled: true };
     }
@@ -400,5 +376,5 @@ export function registerAwbIpc(): void {
 export function getAwbHttpClientOrNull(): AwbHttpClient | null {
   const p = readAwbProfile();
   if (!p) return null;
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }

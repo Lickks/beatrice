@@ -74,16 +74,42 @@ describe('AwbHttpClient.rpc (node direct)', () => {
     await expect(client.rpc('fs_list')).rejects.toMatchObject({ code: 'empty_result' });
   });
 
-  it('throws rpc_error on server error body', async () => {
-    const started = await listen((_req, res) => {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'workspace not found', code: 'not_found' }));
+  it('single-flights node refresh and retries concurrent 401 responses once', async () => {
+    let token = 'expired-node-token';
+    let refreshCalls = 0;
+    let requestCalls = 0;
+    const started = await listen((req, res) => {
+      requestCalls += 1;
+      if (req.headers.authorization === 'Bearer expired-node-token') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'expired', code: 'auth_invalid' }));
+        return;
+      }
+      expect(req.headers.authorization).toBe('Bearer fresh-node-token');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ result: { ok: true } }));
     });
     server = started.server;
-    const client = new AwbHttpClient(started.baseUrl, 'token');
-    await expect(client.rpc('fs_list')).rejects.toMatchObject({
-      code: 'not_found',
-      message: 'workspace not found',
-    });
+    let refreshFlight: Promise<void> | null = null;
+    const refresh = () => {
+      if (!refreshFlight) {
+        refreshCalls += 1;
+        refreshFlight = Promise.resolve().then(() => {
+          token = 'fresh-node-token';
+        });
+      }
+      return refreshFlight;
+    };
+    const client = new AwbHttpClient(
+      () => ({ baseUrl: started.baseUrl, accessToken: token }),
+      refresh,
+    );
+
+    await expect(Promise.all([client.rpc('one'), client.rpc('two')])).resolves.toEqual([
+      { ok: true },
+      { ok: true },
+    ]);
+    expect(refreshCalls).toBe(1);
+    expect(requestCalls).toBe(4);
   });
 });

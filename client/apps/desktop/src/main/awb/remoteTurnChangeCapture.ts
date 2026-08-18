@@ -71,10 +71,10 @@ const pendingBySession = new Map<string, PendingAwbCapture>();
 const generationBySession = new Map<string, number>();
 
 function logicalWorkspaceKey(
-  profile: { serverUrl: string; operator: string },
+  profile: { nodeId: string; operator: string },
   workdir: string,
 ): string {
-  const server = profile.serverUrl.trim().replace(/\/+$/, '').toLocaleLowerCase('en-US');
+  const server = profile.nodeId.trim().toLocaleLowerCase('en-US');
   const operator = profile.operator.trim().toLocaleLowerCase('en-US');
   return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
 }
@@ -89,19 +89,13 @@ function byteLength(value: string): number {
   return Buffer.byteLength(value, 'utf8');
 }
 
-function normalizeWorkspaceRelativePath(
-  workdir: string,
-  targetPath: string,
-): string | null {
+function normalizeWorkspaceRelativePath(workdir: string, targetPath: string): string | null {
   const raw = targetPath.replace(/\\/g, '/').trim();
   if (!raw || raw.includes('\0')) return null;
 
   // Absolute Server paths: strip known workspace roots when present.
   const ws = parseAwbWorkdir(workdir);
-  const markers = [
-    `/workspaces/${ws}/`,
-    `/workspaces/${ws}`,
-  ];
+  const markers = [`/workspaces/${ws}/`, `/workspaces/${ws}`];
   for (const marker of markers) {
     const idx = raw.indexOf(marker);
     if (idx >= 0) {
@@ -150,10 +144,7 @@ async function readAwbTextForCapture(
       err && typeof err === 'object' && 'code' in err
         ? String((err as { code?: unknown }).code ?? '')
         : '';
-    if (
-      code === 'NOT_FOUND' ||
-      /not found|no such file|ENOENT/i.test(msg)
-    ) {
+    if (code === 'NOT_FOUND' || /not found|no such file|ENOENT/i.test(msg)) {
       return { exists: false, text: '' };
     }
     return 'read-failed';
@@ -251,8 +242,8 @@ export function noteAwbRemoteToolIntent(
       const tasks: Promise<void>[] = [];
       for (const edit of edits) {
         if (!edit || typeof edit !== 'object') continue;
-        const p = (edit as Record<string, unknown>).file_path
-          ?? (edit as Record<string, unknown>).path;
+        const p =
+          (edit as Record<string, unknown>).file_path ?? (edit as Record<string, unknown>).path;
         if (typeof p === 'string' && p.length > 0) {
           tasks.push(captureAwbKnownFileBefore(pending, p));
         }
@@ -350,23 +341,16 @@ function createCapturedFilePatch(
 ): string {
   const oldName = file.beforeExists ? `a/${file.relativePath}` : '/dev/null';
   const newName = afterExists ? `b/${file.relativePath}` : '/dev/null';
-  const mode = !file.beforeExists && afterExists
-    ? 'new file mode 100644\n'
-    : file.beforeExists && !afterExists
-      ? 'deleted file mode 100644\n'
-      : '';
+  const mode =
+    !file.beforeExists && afterExists
+      ? 'new file mode 100644\n'
+      : file.beforeExists && !afterExists
+        ? 'deleted file mode 100644\n'
+        : '';
   return [
     `diff --git a/${file.relativePath} b/${file.relativePath}\n`,
     mode,
-    createTwoFilesPatch(
-      oldName,
-      newName,
-      file.beforeText,
-      afterText,
-      '',
-      '',
-      { context: 3 },
-    ),
+    createTwoFilesPatch(oldName, newName, file.beforeText, afterText, '', '', { context: 3 }),
   ].join('');
 }
 
@@ -419,9 +403,7 @@ export async function finalizeAwbRemoteTurnChangeCapture(
     }
     const concurrencyReasons = pending.workspaceLease?.finish() ?? [];
     pending.workspaceLease = null;
-    const incompleteReasons = [
-      ...new Set([...pending.incompleteReasons, ...concurrencyReasons]),
-    ];
+    const incompleteReasons = [...new Set([...pending.incompleteReasons, ...concurrencyReasons])];
 
     // Same empty-card filter as local store: no files and only turn-failed /
     // concurrent-workspace → nothing to persist.

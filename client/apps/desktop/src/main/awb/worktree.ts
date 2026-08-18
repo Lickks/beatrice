@@ -30,6 +30,7 @@ import type {
 } from '../worktree/types';
 import { createLogger } from '../logger';
 import { AwbHttpClient, AwbHttpError } from './httpClient';
+import { createAwbNodeClient } from './controlPlane';
 import * as worktreeStore from '../worktree/worktreeStore';
 import { readAwbProfile } from './store';
 
@@ -43,7 +44,7 @@ export function isAwbWorktreeInput(input: string | null | undefined): boolean {
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbProfile();
   if (!p) throw new AwbHttpError('AWB profile not configured', 'not_configured');
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }
 
 /** Map a Server RPC failure onto the desktop WorktreeError contract. */

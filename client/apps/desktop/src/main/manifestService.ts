@@ -20,7 +20,7 @@ import * as canaryFlagStore from './canaryFlagStore';
 import { createLogger } from './logger';
 import { getClientEndpoint } from './clientEndpointsService';
 import { isAwbProductModeEnabled } from '../shared/awbProductMode';
-import { readAwbProfile } from './awb/store';
+import { getAwbControlPlaneUrl } from './awb/controlPlane';
 
 const log = createLogger('manifestService');
 
@@ -117,8 +117,7 @@ export function getBaseUrl(): string {
 /** Desktop release source. Agent binaries continue to use the shared CDN base. */
 export function resolveDesktopReleaseBaseUrl(): string | null {
   if (!isAwbProductModeEnabled()) return getBaseUrl();
-  const profile = readAwbProfile();
-  return profile ? `${profile.serverUrl.replace(/\/+$/, '')}/client-updates` : null;
+  return `${getAwbControlPlaneUrl()}/client-updates`;
 }
 
 export function clearDesktopReleaseCache(): void {
@@ -166,8 +165,9 @@ export async function fetchManifest(
   const baseUrl = baseUrlOverride === undefined ? getBaseUrl() : baseUrlOverride;
   if (!baseUrl) return null;
   const requestCacheEpoch = cacheEpoch;
-  const isDesktopAwbSource = isAwbProductModeEnabled()
-    && new URL(baseUrl).pathname.replace(/\/+$/, '').endsWith('/client-updates');
+  const isDesktopAwbSource =
+    isAwbProductModeEnabled() &&
+    new URL(baseUrl).pathname.replace(/\/+$/, '').endsWith('/client-updates');
   const isCanary = !isDesktopAwbSource && canaryFlagStore.read();
   const channelSuffix = isCanary ? '-canary' : '';
   // Cache-bust: append timestamp to prevent Chromium / CDN serving stale manifest
@@ -213,7 +213,11 @@ export async function fetchManifest(
               enumerable: false,
             });
             if (requestCacheEpoch === cacheEpoch) cache.set(baseUrl, json);
-            log.info('Fetched OK: app.version=%s, hotfix=%s', json.app?.version, json.app?.hotfix?.file ?? 'none');
+            log.info(
+              'Fetched OK: app.version=%s, hotfix=%s',
+              json.app?.version,
+              json.app?.hotfix?.file ?? 'none',
+            );
             finish(json);
           } catch (err) {
             log.error('JSON parse failed:', err);

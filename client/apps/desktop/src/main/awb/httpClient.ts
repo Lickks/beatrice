@@ -40,6 +40,20 @@ interface NodeJsonResponse<T> {
   rawText: string;
 }
 
+interface AwbEndpoint {
+  baseUrl: string;
+  accessToken: string;
+}
+
+type AwbEndpointProvider = () => AwbEndpoint;
+type AwbRefresh = () => Promise<unknown>;
+
+export interface AwbJsonRequestOptions {
+  method?: string;
+  authenticated?: boolean;
+  body?: Record<string, unknown>;
+}
+
 function joinUrl(base: string, path: string): string {
   const b = base.replace(/\/+$/, '');
   const p = path.startsWith('/') ? path : `/${path}`;
@@ -126,11 +140,27 @@ async function nodeJson<T>(
 }
 
 export class AwbHttpClient {
-  constructor(
-    readonly serverUrl: string,
-    readonly accessToken: string,
-  ) {
-    this.serverUrl = serverUrl.replace(/\/+$/, '');
+  private readonly endpointProvider: AwbEndpointProvider;
+  private readonly refresh: AwbRefresh | null;
+
+  constructor(endpoint: string | AwbEndpointProvider, accessTokenOrRefresh: string | AwbRefresh) {
+    if (typeof endpoint === 'string') {
+      const baseUrl = endpoint.replace(/\/+$/, '');
+      const accessToken = typeof accessTokenOrRefresh === 'string' ? accessTokenOrRefresh : '';
+      this.endpointProvider = () => ({ baseUrl, accessToken });
+      this.refresh = typeof accessTokenOrRefresh === 'function' ? accessTokenOrRefresh : null;
+    } else {
+      this.endpointProvider = endpoint;
+      this.refresh = typeof accessTokenOrRefresh === 'function' ? accessTokenOrRefresh : null;
+    }
+  }
+
+  get serverUrl(): string {
+    return this.endpointProvider().baseUrl.replace(/\/+$/, '');
+  }
+
+  get accessToken(): string {
+    return this.endpointProvider().accessToken;
   }
 
   private authHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -138,6 +168,38 @@ export class AwbHttpClient {
       Authorization: `Bearer ${this.accessToken}`,
       ...(extra ?? {}),
     };
+  }
+
+  private async withNodeRefresh<T>(request: () => Promise<T>): Promise<T> {
+    try {
+      return await request();
+    } catch (error) {
+      if (!(error instanceof AwbHttpError) || error.status !== 401 || !this.refresh) throw error;
+      await this.refresh();
+      return request();
+    }
+  }
+
+  async requestJson<T = Record<string, unknown>>(
+    path: string,
+    options: AwbJsonRequestOptions = {},
+  ): Promise<T> {
+    const endpoint = this.serverUrl;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (options.authenticated) Object.assign(headers, this.authHeaders());
+    const r = await nodeJson<T & { error?: string; code?: string }>(joinUrl(endpoint, path), {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body === undefined ? null : JSON.stringify(options.body),
+    });
+    if (r.status < 200 || r.status >= 300 || !r.json) {
+      throw new AwbHttpError(
+        r.json?.error || `request failed (${r.status})`,
+        r.json?.code || 'request_failed',
+        r.status,
+      );
+    }
+    return r.json;
   }
 
   async health(): Promise<{ status: string }> {
@@ -148,80 +210,35 @@ export class AwbHttpClient {
     return r.json;
   }
 
-  /**
-   * 账号登录：POST /auth/login → 换 access_token（产品主路径，替代连接包）。
-   * serverUrl 用本实例的地址；登录前实例 token 为空串。
-   */
-  async login(
-    operator: string,
-    password: string,
-  ): Promise<{ accessToken: string; operator: string; displayName: string }> {
-    const r = await nodeJson<{
-      access_token?: string;
-      operator?: string;
-      display_name?: string;
-      error?: string;
-      code?: string;
-    }>(joinUrl(this.serverUrl, '/auth/login'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ operator, password }),
-    });
-    if (r.status < 200 || r.status >= 300 || !r.json?.access_token) {
-      throw new AwbHttpError(
-        r.json?.error || `login failed (${r.status})`,
-        r.json?.code || 'login_failed',
-        r.status,
-      );
-    }
-    const op = r.json.operator || operator;
-    return {
-      accessToken: r.json.access_token,
-      operator: op,
-      displayName: r.json.display_name || op,
-    };
-  }
-
-  /** 登出：吊销当前会话 token（服务端 401 也当成功，本地照常清理）。 */
-  async logout(): Promise<void> {
-    await nodeJson(joinUrl(this.serverUrl, '/auth/logout'), {
-      method: 'POST',
-      headers: this.authHeaders({ 'Content-Type': 'application/json' }),
-      body: '{}',
-    });
-  }
-
   async rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    const r = await nodeJson<{ result?: T; error?: string; code?: string }>(
-      joinUrl(this.serverUrl, '/rpc'),
-      {
-        method: 'POST',
-        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ method, params }),
-      },
-    );
-    if (!r.json || typeof r.json !== 'object') {
-      throw new AwbHttpError(
-        `invalid/empty json for ${method} (${r.status}): ${r.rawText.slice(0, 200)}`,
-        'bad_response',
-        r.status,
+    return this.withNodeRefresh(async () => {
+      const r = await nodeJson<{ result?: T; error?: string; code?: string }>(
+        joinUrl(this.serverUrl, '/rpc'),
+        {
+          method: 'POST',
+          headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ method, params }),
+        },
       );
-    }
-    if (r.status < 200 || r.status >= 300 || r.json.error) {
-      throw new AwbHttpError(
-        r.json.error || `rpc ${method} failed`,
-        r.json.code || 'rpc_error',
-        r.status,
-      );
-    }
-    if (r.json.result === undefined || r.json.result === null) {
-      throw new AwbHttpError(
-        `rpc ${method} returned empty result`,
-        'empty_result',
-        r.status,
-      );
-    }
-    return r.json.result as T;
+      if (!r.json || typeof r.json !== 'object') {
+        throw new AwbHttpError(
+          `invalid/empty json for ${method} (${r.status}): ${r.rawText.slice(0, 200)}`,
+          'bad_response',
+          r.status,
+        );
+      }
+      if (r.status < 200 || r.status >= 300 || r.json.error) {
+        throw new AwbHttpError(
+          r.json.error || `rpc ${method} failed`,
+          r.json.code || 'rpc_error',
+          r.status,
+        );
+      }
+      if (r.json.result === undefined || r.json.result === null) {
+        throw new AwbHttpError(`rpc ${method} returned empty result`, 'empty_result', r.status);
+      }
+      return r.json.result as T;
+    });
   }
 
   whoami(): Promise<Record<string, unknown>> {
@@ -238,63 +255,65 @@ export class AwbHttpClient {
     body: Uint8Array | ArrayBuffer | Blob,
     filename?: string,
   ): Promise<{ path: string; size: number; written: boolean }> {
-    const name = filename || path.split('/').pop() || 'upload.bin';
-    const bytes =
-      body instanceof ArrayBuffer
-        ? new Uint8Array(body)
-        : body instanceof Uint8Array
-          ? body
-          : new Uint8Array(await (body as Blob).arrayBuffer());
+    return this.withNodeRefresh(async () => {
+      const name = filename || path.split('/').pop() || 'upload.bin';
+      const bytes =
+        body instanceof ArrayBuffer
+          ? new Uint8Array(body)
+          : body instanceof Uint8Array
+            ? body
+            : new Uint8Array(await (body as Blob).arrayBuffer());
 
-    // Manual multipart — avoid depending on global FormData/Blob fetch path.
-    const boundary = `----awb${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
-    const head = Buffer.from(
-      [
-        `--${boundary}`,
-        `Content-Disposition: form-data; name="workspace"`,
-        '',
-        workspace,
-        `--${boundary}`,
-        `Content-Disposition: form-data; name="path"`,
-        '',
-        path,
-        `--${boundary}`,
-        `Content-Disposition: form-data; name="file"; filename="${name.replace(/"/g, '')}"`,
-        'Content-Type: application/octet-stream',
-        '',
-        '',
-      ].join('\r\n'),
-      'utf8',
-    );
-    const mid = Buffer.from(bytes);
-    const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
-    const payload = Buffer.concat([head, mid, tail]);
-
-    const r = await nodeJson<{
-      result?: { path: string; size: number; written: boolean };
-      error?: string;
-      code?: string;
-    }>(joinUrl(this.serverUrl, '/fs/upload'), {
-      method: 'POST',
-      headers: this.authHeaders({
-        'Content-Type': `multipart/form-data; boundary=${boundary}`,
-      }),
-      body: payload,
-    });
-    if (!r.json || typeof r.json !== 'object') {
-      throw new AwbHttpError(`empty fs_upload body (${r.status})`, 'bad_response', r.status);
-    }
-    if (r.status < 200 || r.status >= 300 || r.json.error) {
-      throw new AwbHttpError(
-        r.json.error || 'fs_upload failed',
-        r.json.code || 'rpc_error',
-        r.status,
+      // Manual multipart — avoid depending on global FormData/Blob fetch path.
+      const boundary = `----awb${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+      const head = Buffer.from(
+        [
+          `--${boundary}`,
+          `Content-Disposition: form-data; name="workspace"`,
+          '',
+          workspace,
+          `--${boundary}`,
+          `Content-Disposition: form-data; name="path"`,
+          '',
+          path,
+          `--${boundary}`,
+          `Content-Disposition: form-data; name="file"; filename="${name.replace(/"/g, '')}"`,
+          'Content-Type: application/octet-stream',
+          '',
+          '',
+        ].join('\r\n'),
+        'utf8',
       );
-    }
-    if (!r.json.result) {
-      throw new AwbHttpError('fs_upload returned empty result', 'empty_result', r.status);
-    }
-    return r.json.result;
+      const mid = Buffer.from(bytes);
+      const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+      const payload = Buffer.concat([head, mid, tail]);
+
+      const r = await nodeJson<{
+        result?: { path: string; size: number; written: boolean };
+        error?: string;
+        code?: string;
+      }>(joinUrl(this.serverUrl, '/fs/upload'), {
+        method: 'POST',
+        headers: this.authHeaders({
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        }),
+        body: payload,
+      });
+      if (!r.json || typeof r.json !== 'object') {
+        throw new AwbHttpError(`empty fs_upload body (${r.status})`, 'bad_response', r.status);
+      }
+      if (r.status < 200 || r.status >= 300 || r.json.error) {
+        throw new AwbHttpError(
+          r.json.error || 'fs_upload failed',
+          r.json.code || 'rpc_error',
+          r.status,
+        );
+      }
+      if (!r.json.result) {
+        throw new AwbHttpError('fs_upload returned empty result', 'empty_result', r.status);
+      }
+      return r.json.result;
+    });
   }
 
   /** Base64 RPC write for small binary payloads. */
@@ -311,31 +330,32 @@ export class AwbHttpClient {
   }
 
   async fsDownload(workspace: string, path: string): Promise<Response> {
-    // Keep Response-shaped return for existing consumers; build from Node body.
-    const query = new URLSearchParams({ workspace, path });
-    const res = await nodeRequest(
-      `${joinUrl(this.serverUrl, '/fs/download')}?${query}`,
-      { headers: this.authHeaders() },
-    );
-    if (res.status < 200 || res.status >= 300) {
-      let message = `fs_download failed (${res.status})`;
-      let code = 'fs_download';
-      try {
-        const payload = JSON.parse(res.body.toString('utf8')) as {
-          error?: string;
-          code?: string;
-        };
-        message = payload.error || message;
-        code = payload.code || code;
-      } catch {
-        // Non-JSON error response.
+    return this.withNodeRefresh(async () => {
+      const query = new URLSearchParams({ workspace, path });
+      const res = await nodeRequest(`${joinUrl(this.serverUrl, '/fs/download')}?${query}`, {
+        headers: this.authHeaders(),
+      });
+      if (res.status < 200 || res.status >= 300) {
+        let message = `fs_download failed (${res.status})`;
+        let code = 'fs_download';
+        try {
+          const payload = JSON.parse(res.body.toString('utf8')) as {
+            error?: string;
+            code?: string;
+          };
+          message = payload.error || message;
+          code = payload.code || code;
+        } catch {
+          // Non-JSON error response.
+        }
+        throw new AwbHttpError(message, code, res.status);
       }
-      throw new AwbHttpError(message, code, res.status);
-    }
-    // Construct a WHATWG Response from the buffer so callers can .arrayBuffer() etc.
-    return new Response(new Uint8Array(res.body), {
-      status: res.status,
-      headers: { 'Content-Type': String(res.headers['content-type'] || 'application/octet-stream') },
+      return new Response(new Uint8Array(res.body), {
+        status: res.status,
+        headers: {
+          'Content-Type': String(res.headers['content-type'] || 'application/octet-stream'),
+        },
+      });
     });
   }
 
@@ -345,6 +365,7 @@ export class AwbHttpClient {
   async *eventsStream(
     sessionId: string,
     signal?: AbortSignal,
+    refreshed = false,
   ): AsyncGenerator<
     {
       type: string;
@@ -386,6 +407,12 @@ export class AwbHttpClient {
       }
       req.end();
     });
+    if (stream.statusCode === 401 && this.refresh && !refreshed) {
+      stream.destroy();
+      await this.refresh();
+      yield* this.eventsStream(sessionId, signal, true);
+      return;
+    }
     if (!stream.statusCode || stream.statusCode < 200 || stream.statusCode >= 300) {
       throw new AwbHttpError(
         `stream failed: ${stream.statusCode || 0}`,

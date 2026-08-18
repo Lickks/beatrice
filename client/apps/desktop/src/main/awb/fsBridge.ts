@@ -10,6 +10,7 @@ import {
 } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import { AwbHttpClient } from './httpClient.js';
+import { createAwbNodeClient } from './controlPlane.js';
 import {
   captureAwbProfileContext,
   isAwbProfileContextCurrent,
@@ -17,12 +18,7 @@ import {
   type AwbProfileContext,
 } from './store.js';
 
-export {
-  AWB_REMOTE_HOST_ID,
-  isAwbRemoteHostId,
-  parseAwbWorkdir,
-  parseAwbWorkdirParts,
-};
+export { AWB_REMOTE_HOST_ID, isAwbRemoteHostId, parseAwbWorkdir, parseAwbWorkdirParts };
 
 const log = createLogger('awb/fsBridge');
 
@@ -78,7 +74,7 @@ export function getAwbClientOrThrow(): AwbHttpClient {
   if (!p) {
     throw Object.assign(new Error('AWB profile not configured'), { code: 'AWB_NOT_CONFIGURED' });
   }
-  return new AwbHttpClient(p.serverUrl, p.accessToken);
+  return createAwbNodeClient();
 }
 
 export interface BoundAwbFsContext extends AwbProfileContext {
@@ -89,11 +85,13 @@ export function captureBoundAwbFsContext(): BoundAwbFsContext {
   const context = captureAwbProfileContext();
   return {
     ...context,
-    client: new AwbHttpClient(context.profile.serverUrl, context.profile.accessToken),
+    client: createAwbNodeClient(),
   };
 }
 
-export function assertBoundAwbFsContextCurrent(context: Pick<AwbProfileContext, 'generation'>): void {
+export function assertBoundAwbFsContextCurrent(
+  context: Pick<AwbProfileContext, 'generation'>,
+): void {
   if (!isAwbProfileContextCurrent(context)) {
     throw Object.assign(new Error('AWB profile changed during operation'), {
       code: 'AWB_PROFILE_CHANGED',
@@ -135,10 +133,7 @@ export async function awbListDirWithContext(
     });
 }
 
-export async function awbListDir(
-  workdir: string,
-  relPath = '',
-): Promise<AwbDirEntry[]> {
+export async function awbListDir(workdir: string, relPath = ''): Promise<AwbDirEntry[]> {
   return awbListDirWithContext(captureBoundAwbFsContext(), workdir, relPath);
 }
 
@@ -150,10 +145,10 @@ export async function awbReadFileWithContext(
   assertBoundAwbFsContextCurrent(context);
   const scope = awbWorkdirScope(workdir);
   const path = awbRpcPath(scope, relPath);
-  const res = await context.client.rpc<{ path: string; content: string; size: number }>(
-    'fs_read',
-    { workspace: scope.workspace, path },
-  );
+  const res = await context.client.rpc<{ path: string; content: string; size: number }>('fs_read', {
+    workspace: scope.workspace,
+    path,
+  });
   return {
     relPath: awbDisplayPath(scope, res.path ?? path),
     content: res.content ?? '',
@@ -163,10 +158,7 @@ export async function awbReadFileWithContext(
   };
 }
 
-export async function awbReadFile(
-  workdir: string,
-  relPath: string,
-): Promise<AwbFileReadResult> {
+export async function awbReadFile(workdir: string, relPath: string): Promise<AwbFileReadResult> {
   return awbReadFileWithContext(captureBoundAwbFsContext(), workdir, relPath);
 }
 
@@ -244,12 +236,12 @@ export async function getAwbUploadMaxBytes(): Promise<number> {
     return AWB_UPLOAD_MAX_BYTES;
   }
   if (!profile) return AWB_UPLOAD_MAX_BYTES;
-  const key = `${profile.serverUrl.trim()}\0${profile.operator.trim()}`;
+  const key = `${profile.nodeId.trim()}\0${profile.operator.trim()}`;
   if (awbUploadMaxBytesCache != null && awbUploadMaxBytesCacheKey === key) {
     return awbUploadMaxBytesCache;
   }
   try {
-    const client = new AwbHttpClient(profile.serverUrl, profile.accessToken);
+    const client = createAwbNodeClient();
     const caps = await client.rpc<{ upload_max_bytes?: unknown }>('agent_capabilities', {
       agent: 'claude-code',
     });
@@ -293,14 +285,16 @@ export async function awbUploadBytes(
   }
   const uploadMax = await getAwbUploadMaxBytes();
   if (data.byteLength > uploadMax) {
-    throw Object.assign(
-      new Error(`file too large (max ${uploadMax} bytes)`),
-      { code: 'FS_TOO_LARGE' },
-    );
+    throw Object.assign(new Error(`file too large (max ${uploadMax} bytes)`), {
+      code: 'FS_TOO_LARGE',
+    });
   }
   const name = filename || path.split('/').pop() || 'upload.bin';
   const res = await client.fsUpload(scope.workspace, path, data, name);
-  return { relPath: awbDisplayPath(scope, res.path ?? path), size: Number(res.size) || data.byteLength };
+  return {
+    relPath: awbDisplayPath(scope, res.path ?? path),
+    size: Number(res.size) || data.byteLength,
+  };
 }
 
 export type AwbExtractArchiveResult = {
@@ -666,15 +660,11 @@ export async function awbScanWorkspaceResourcesWithDeps(
   // of that directory (and still BFS deeper for nested matches).
   const listAllInScopeRoot = !!scopeDir && !nameQuery;
   // Full-string query (no slash) still matches against full relPath for nested hits.
-  const fullQuery = scopeDir
-    ? nameQuery
-    : normalizeAwbScanQuery(opts?.query);
+  const fullQuery = scopeDir ? nameQuery : normalizeAwbScanQuery(opts?.query);
 
   const items: AwbScanResourceItem[] = [];
   const startRel = scopeDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  let frontier: Array<{ relPath: string; depth: number }> = [
-    { relPath: startRel, depth: 0 },
-  ];
+  let frontier: Array<{ relPath: string; depth: number }> = [{ relPath: startRel, depth: 0 }];
   let truncated = false;
 
   // Wave-parallel BFS: list every directory in the current frontier concurrently
@@ -898,9 +888,7 @@ export async function awbListAllFiles(
 ): Promise<{ files: string[]; truncated: boolean; elapsedMs: number }> {
   const started = Date.now();
   const scanned = await awbScanWorkspaceResources(workdir, cap);
-  const files = scanned.items
-    .filter((item) => item.type === 'file')
-    .map((item) => item.relPath);
+  const files = scanned.items.filter((item) => item.type === 'file').map((item) => item.relPath);
   return {
     files,
     truncated: scanned.truncated,
@@ -1043,7 +1031,9 @@ export async function awbInstallSkillPackage(opts: {
   };
 }
 
-export async function awbUninstallSkill(name: string): Promise<{ name: string; uninstalled: boolean }> {
+export async function awbUninstallSkill(
+  name: string,
+): Promise<{ name: string; uninstalled: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ name?: string; uninstalled?: boolean }>('skill_uninstall', {
     name,
@@ -1103,9 +1093,7 @@ function mapRemotePlugin(item: Record<string, unknown>): AwbRemotePlugin | null 
   };
 }
 
-function mapRemoteManifestSummary(
-  raw: unknown,
-): AwbRemotePlugin['manifestSummary'] | undefined {
+function mapRemoteManifestSummary(raw: unknown): AwbRemotePlugin['manifestSummary'] | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   const pick = (key: string): string[] | undefined => {
@@ -1181,7 +1169,9 @@ export async function awbInstallPluginPackage(opts: {
   };
 }
 
-export async function awbUninstallPlugin(name: string): Promise<{ name: string; uninstalled: boolean }> {
+export async function awbUninstallPlugin(
+  name: string,
+): Promise<{ name: string; uninstalled: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ name?: string; uninstalled?: boolean }>('plugin_uninstall', {
     name,

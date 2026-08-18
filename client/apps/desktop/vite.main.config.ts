@@ -27,6 +27,19 @@ export default defineConfig(({ mode }) => {
     Object.prototype.hasOwnProperty.call(process.env, key)
       ? process.env[key] ?? ''
       : allEnv[key] ?? '';
+  const controlPlaneUrl = readMainEnv('AWB_CONTROL_PLANE_URL').trim().replace(/\/+$/, '');
+  const controlPlane = controlPlaneUrl ? new URL(controlPlaneUrl) : null;
+  const devLocalhost =
+    mode !== 'production' &&
+    controlPlane != null &&
+    ['localhost', '127.0.0.1', '::1'].includes(controlPlane.hostname);
+  if (!controlPlane || (controlPlane.protocol !== 'https:' && !devLocalhost)) {
+    throw new Error(
+      mode === 'production'
+        ? 'AWB_CONTROL_PLANE_URL must be an HTTPS URL for production builds'
+        : 'AWB_CONTROL_PLANE_URL must be HTTPS or a localhost URL in development',
+    );
+  }
   return {
     resolve: {
       // 仅 fixtures 生产排除条件(v6.17 允许范围):production 构建把
@@ -54,6 +67,7 @@ export default defineConfig(({ mode }) => {
       // 目标后注入。dev server / 未注入 ⇒ 空串 ⇒ 运行时判「未配置」、功能整体关闭。
       // ⚠️ main 侧必须写成完整的 `process.env.XDT_LOG_UPLOAD_TARGET` 才能被本 define 文本替换,
       // 见 main/log-upload/logUploadTarget.ts 的 injectedRaw()。
+      'process.env.AWB_CONTROL_PLANE_URL': JSON.stringify(controlPlaneUrl),
       'process.env.XDT_LOG_UPLOAD_TARGET': JSON.stringify(readMainEnv('XDT_LOG_UPLOAD_TARGET')),
       // Triage bot token (dev only — production 留空，BotTokenStore 走 safeStorage)
       'process.env.TRIAGE_BOT_TOKEN': JSON.stringify(readMainEnv('TRIAGE_BOT_TOKEN')),
