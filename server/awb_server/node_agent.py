@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import urllib.error
+import urllib.request
+from typing import Any, Callable
+
+log = logging.getLogger("awb.node-agent")
+
+
+class NodeAgentError(RuntimeError):
+    pass
+
+
+def post_json(url: str, payload: dict[str, Any], credential: str, *, timeout: float = 10.0) -> dict[str, Any]:
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {credential}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as e:
+        raise NodeAgentError(f"control plane returned HTTP {e.code}") from e
+    except urllib.error.URLError as e:
+        raise NodeAgentError(f"control plane unavailable: {e.reason}") from e
+    if not raw:
+        return {}
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise NodeAgentError("control plane returned invalid JSON")
+    return result
+
+
+class NodeAgent:
+    def __init__(
+        self,
+        settings: Any,
+        *,
+        snapshot: Callable[[], dict[str, Any]],
+        subscription_status: Callable[[], Any],
+        live_sessions: Callable[[], list[dict[str, Any]]],
+        usage_overview: Callable[[], dict[str, Any]] | None = None,
+        projection_upsert: Callable[[dict[str, Any]], Any] | None = None,
+        projection_reconcile: Callable[[set[str]], Any] | None = None,
+        transport: Callable[[str, dict[str, Any], str], dict[str, Any]] = post_json,
+        heartbeat_interval: float | None = None,
+    ) -> None:
+        self.settings = settings
+        self.snapshot = snapshot
+        self.subscription_status = subscription_status
+        self.live_sessions = live_sessions
+        self.usage_overview = usage_overview
+        self.projection_upsert = projection_upsert
+        self.projection_reconcile = projection_reconcile
+        self.transport = transport
+        self.heartbeat_interval = float(
+            heartbeat_interval
+            if heartbeat_interval is not None
+            else getattr(settings, "node_heartbeat_interval_sec", 15.0)
+        )
+        self.last_response: dict[str, Any] | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._stop = asyncio.Event()
+
+    def _identity(self) -> dict[str, Any]:
+        return {
+            "node_id": str(getattr(self.settings, "node_id", "") or ""),
+            "name": str(getattr(self.settings, "node_name", "") or ""),
+            "public_url": str(getattr(self.settings, "node_public_url", "") or ""),
+            "server_version": "0.1.0",
+        }
+
+    def _url(self, path: str) -> str:
+        base = str(getattr(self.settings, "control_plane_url", "") or "").rstrip("/")
+        if not base:
+            raise NodeAgentError("control_plane_url is not configured")
+        return f"{base}{path}"
+
+    def _credential(self) -> str:
+        credential = str(getattr(self.settings, "node_credential", "") or "")
+        if not credential:
+            raise NodeAgentError("node_credential is not configured")
+        return credential
+
+    def _apply_projections(self, response: dict[str, Any]) -> None:
+        if self.projection_upsert is None:
+            return
+        payload = response.get("result") if isinstance(response.get("result"), dict) else response
+        projections = payload.get("user_projections") if isinstance(payload, dict) else None
+        if not isinstance(projections, list):
+            return
+        active_user_ids: set[str] = set()
+        for projection in projections:
+            if isinstance(projection, dict):
+                user_id = str(projection.get("user_id") or "")
+                if user_id:
+                    active_user_ids.add(user_id)
+                self.projection_upsert(projection)
+        if self.projection_reconcile is not None:
+            self.projection_reconcile(active_user_ids)
+
+    async def register_once(self) -> dict[str, Any]:
+        response = await asyncio.to_thread(
+            self.transport,
+            self._url("/node/register"),
+            self._identity(),
+            self._credential(),
+        )
+        self._apply_projections(response)
+        self.last_response = response
+        return response
+
+    async def heartbeat_once(self) -> dict[str, Any]:
+        subscription = self.subscription_status()
+        if hasattr(subscription, "__dict__"):
+            subscription = subscription.__dict__
+        payload = {
+            **self._identity(),
+            "resources": self.snapshot(),
+            "subscription": subscription,
+            "live_sessions": self.live_sessions(),
+        }
+        if self.usage_overview is not None:
+            payload["usage"] = self.usage_overview()
+        response = await asyncio.to_thread(
+            self.transport,
+            self._url("/node/heartbeat"),
+            payload,
+            self._credential(),
+        )
+        self._apply_projections(response)
+        self.last_response = response
+        return response
+
+    async def start(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
+        self._stop.clear()
+        self._task = asyncio.create_task(self._run(), name="awb-node-heartbeat")
+
+    async def stop(self) -> None:
+        self._stop.set()
+        task = self._task
+        self._task = None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def _run(self) -> None:
+        registered = False
+        while not self._stop.is_set():
+            try:
+                if not registered:
+                    await self.register_once()
+                    registered = True
+                await self.heartbeat_once()
+            except Exception as e:
+                registered = False
+                log.warning("node registration or heartbeat failed: %s", e)
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=max(1.0, self.heartbeat_interval))
+            except asyncio.TimeoutError:
+                pass

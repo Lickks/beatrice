@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass
+
+from typing import Callable
 
 from fastapi import Header, HTTPException, Request
 
+from .node_tokens import NodeTokenError, NodeTokenVerifier
 from .store import AuthContext, Store
 
 
@@ -28,6 +32,10 @@ def authenticate(
     authorization: str | None,
     *,
     allow_admin: bool = True,
+    node_id: str | None = None,
+    node_token_verifier: NodeTokenVerifier | None = None,
+    projection_revision: Callable[[str], int | None] | None = None,
+    allow_legacy_tokens: bool = True,
 ) -> AuthContext:
     token = extract_bearer(authorization)
     if not token:
@@ -36,6 +44,33 @@ def authenticate(
     if allow_admin and admin_token and secrets_equal(token, admin_token):
         return AuthContext(kind="admin")
 
+    if node_id and node_token_verifier is not None:
+        try:
+            claims = node_token_verifier.verify_access_token(token, node_id=node_id)
+        except NodeTokenError:
+            claims = None
+        if claims is not None:
+            user_id = str(claims["sub"])
+            if projection_revision is not None:
+                revision = projection_revision(user_id)
+                if revision is None or revision != int(claims["assignment_revision"]):
+                    raise HTTPException(
+                        status_code=401,
+                        detail={"error": "user assignment changed", "code": "auth_assignment_stale"},
+                    )
+            operator = store.get_operator(user_id) or store.get_operator_by_name(user_id)
+            if operator is None or not operator.active:
+                raise HTTPException(
+                    status_code=401,
+                    detail={"error": "user projection unavailable", "code": "auth_user_unavailable"},
+                )
+            return AuthContext(kind="operator", operator=operator)
+
+    if not allow_legacy_tokens:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "invalid node access token", "code": "auth_token_invalid"},
+        )
     ctx = store.resolve_access_token(token)
     if ctx is None:
         raise HTTPException(
@@ -46,16 +81,9 @@ def authenticate(
 
 
 def secrets_equal(a: str, b: str) -> bool:
-    # constant-time-ish compare for short tokens
     if a is None or b is None:
         return False
-    if len(a) != len(b):
-        # still walk to reduce length oracle a bit
-        return False
-    result = 0
-    for x, y in zip(a.encode("utf-8"), b.encode("utf-8")):
-        result |= x ^ y
-    return result == 0
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
 def require_operator(ctx: AuthContext) -> AuthContext:
@@ -77,6 +105,11 @@ def require_admin(ctx: AuthContext) -> AuthContext:
 
 
 async def auth_dependency(request: Request, authorization: str | None = Header(default=None)) -> AuthContext:
-    store: Store = request.app.state.store
-    admin_token: str = request.app.state.admin_token
-    return authenticate(store, admin_token, authorization)
+    return authenticate(
+        request.app.state.store,
+        request.app.state.admin_token,
+        authorization,
+        allow_admin=request.app.state.role != "execution-node",
+        node_id=getattr(request.app.state, "node_id", None),
+        node_token_verifier=getattr(request.app.state, "node_token_verifier", None),
+    )

@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from . import fs as fsmod
+from . import quota as quota_mod
+from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
+from .ccmgr import CcMgrError, CcMgrHost
+from .config import Settings
+from .events import EventBus
+from .gateway_proxy import start_from_env as start_gateway_proxy
+from .isolation import harden_data_dir, set_gateway_proxy
+from .node_agent import NodeAgent
+from .node_ops import NodeOperations, NodeOpsError, UserProjectionStore
+from .node_tokens import NodeTokenError, NodeTokenVerifier
+from .process_registry import ProcessRegistry
+from .rate_limit import RateLimiter
+from .resource_snapshot import ResourceSnapshotService
+from .rpc import RpcError, RpcRouter
+from .runtime_claude import TurnRuntime
+from .store import Store
+from .term import TermError, TermHost
+
+
+class RpcBody(BaseModel):
+    method: str
+    params: dict[str, Any] | None = Field(default=None)
+
+
+def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
+    pem = str(getattr(settings, "control_signing_public_key", "") or "").strip()
+    path = getattr(settings, "control_signing_public_key_path", None)
+    if not pem and path and Path(path).is_file():
+        pem = Path(path).read_text(encoding="utf-8")
+    return NodeTokenVerifier.from_pem(pem) if pem else None
+
+
+def create_execution_node_app(settings: Settings) -> FastAPI:
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    harden_data_dir(settings)
+    store = Store(settings.mysql_config(), settings.operators_root)
+
+    from . import engine_auth
+    from . import platform_settings as platset
+
+    engine_auth.configure(store=store, data_dir=settings.data_dir)
+    platset.configure(store=store, settings=settings)
+    platset.apply_to_environ()
+    platset.apply_live(settings=settings)
+
+    gateway_proxy = None
+    if getattr(settings, "isolation_gateway_proxy", True):
+        try:
+            if engine_auth.get_mode() != engine_auth.MODE_SUBSCRIPTION:
+                gateway_proxy = start_gateway_proxy(
+                    bind_host=getattr(settings, "isolation_gateway_proxy_host", "127.0.0.1"),
+                    bind_port=int(getattr(settings, "isolation_gateway_proxy_port", 0) or 0),
+                )
+        except Exception:
+            gateway_proxy = None
+        set_gateway_proxy(gateway_proxy)
+
+    bus = EventBus()
+    procs = ProcessRegistry()
+    runtime = TurnRuntime(store, bus, process_registry=procs, settings=settings)
+    ccmgr = CcMgrHost(settings)
+    term_host = TermHost(settings, store)
+    limiter = RateLimiter(max_calls=platset.rate_limit_max(), window_sec=platset.rate_limit_window_sec())
+    platset.apply_live(settings=settings, limiter=limiter)
+    router = RpcRouter(store, runtime, ccmgr=ccmgr, enable_admin_rpc=False, settings=settings)
+    resources = ResourceSnapshotService(store, settings, ccmgr)
+    projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
+    node_ops = NodeOperations(
+        store,
+        projections=projections,
+        resources=resources,
+        ccmgr=ccmgr,
+        procs=procs,
+        settings=settings,
+    )
+    verifier = _node_token_verifier(settings)
+    node_id = str(getattr(settings, "node_id", "") or "")
+
+    node_agent = NodeAgent(
+        settings,
+        snapshot=lambda: resources.snapshot(refresh=True),
+        subscription_status=engine_auth.status,
+        live_sessions=lambda: [row for row in store.list_sessions_all() if row.get("status") == "running"],
+        usage_overview=lambda: store.usage_overview(days=90),
+        projection_upsert=lambda payload: node_ops.dispatch("user_projection_upsert", payload),
+        projection_reconcile=projections.reconcile,
+    )
+
+    app = FastAPI(title="Beatrice Execution Node", version="0.1.0")
+    app.state.role = "execution-node"
+    app.state.settings = settings
+    app.state.store = store
+    app.state.rpc = router
+    app.state.bus = bus
+    app.state.runtime = runtime
+    app.state.node_ops = node_ops
+    app.state.node_agent = node_agent
+    app.state.projections = projections
+    app.state.procs = procs
+    app.state.ccmgr = ccmgr
+    app.state.term = term_host
+    app.state.gateway_proxy = gateway_proxy
+
+    def _execution_auth(authorization: str | None) -> AuthContext:
+        if verifier is None or not node_id:
+            raise HTTPException(status_code=503, detail={"error": "node token verifier is not configured", "code": "auth_node_unconfigured"})
+        return authenticate(
+            store,
+            "",
+            authorization,
+            allow_admin=False,
+            node_id=node_id,
+            node_token_verifier=verifier,
+            projection_revision=projections.revision,
+            allow_legacy_tokens=False,
+        )
+
+    def execution_auth(authorization: str | None = Header(default=None)) -> AuthContext:
+        return _execution_auth(authorization)
+
+    def _admin_auth(request: Request, authorization: str | None) -> dict[str, Any]:
+        token = extract_bearer(authorization) or ""
+        if verifier is None or not node_id:
+            raise HTTPException(status_code=503, detail={"error": "node token verifier is not configured", "code": "auth_node_unconfigured"})
+        try:
+            return verifier.verify_admin_token(token, node_id=node_id)
+        except NodeTokenError as error:
+            client_host = request.client.host if request.client else ""
+            if client_host in {"127.0.0.1", "::1", "localhost", "testclient"} and secrets_equal(
+                token,
+                str(getattr(settings, "node_credential", "") or ""),
+            ):
+                return {"sub": "local-node-cli", "node_id": node_id, "aud": "local-node-ops"}
+            raise HTTPException(status_code=401, detail={"error": str(error), "code": "auth_node_admin_invalid"}) from error
+
+    def _allowed(request: Request, ctx: AuthContext) -> bool:
+        if not settings.rate_limit_enabled:
+            return True
+        key = f"op:{ctx.operator.id}" if ctx.operator else f"ip:{request.client.host if request.client else 'anon'}"
+        return limiter.allow(key)
+
+    def _error(error: RpcError) -> JSONResponse:
+        return JSONResponse(status_code=error.http_status if error.http_status >= 400 else 400, content={"error": error.message, "code": error.code})
+
+    @app.on_event("startup")
+    async def startup() -> None:
+        bus.bind_loop(asyncio.get_running_loop())
+
+        async def orphan_loop() -> None:
+            while True:
+                await asyncio.sleep(max(5.0, settings.orphan_reap_interval_sec))
+                procs.reap_orphans(max_age_sec=settings.orphan_max_age_sec)
+
+        asyncio.create_task(orphan_loop())
+        if str(getattr(settings, "control_plane_url", "") or ""):
+            await node_agent.start()
+
+    @app.on_event("shutdown")
+    async def shutdown() -> None:
+        await node_agent.stop()
+        term_host.stop_all()
+        ccmgr.stop_all()
+        if gateway_proxy is not None:
+            gateway_proxy.stop()
+            set_gateway_proxy(None)
+
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "service": "awb-execution-node", "role": "execution-node", "node_id": node_id}
+
+    @app.post("/rpc")
+    def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(execution_auth)) -> Any:
+        if not _allowed(request, ctx):
+            return JSONResponse(status_code=429, content={"error": "rate limit exceeded", "code": "rate_limited"})
+        try:
+            return {"result": router.dispatch(ctx, payload.method, payload.params)}
+        except RpcError as e:
+            return _error(e)
+
+    @app.get("/whoami")
+    def whoami(ctx: AuthContext = Depends(execution_auth)) -> Any:
+        return {"result": router.dispatch(ctx, "whoami", {})}
+
+    @app.post("/fs/upload")
+    async def fs_upload(
+        request: Request,
+        workspace: str = Form(...),
+        path: str = Form(...),
+        file: UploadFile = File(...),
+        ctx: AuthContext = Depends(execution_auth),
+    ) -> Any:
+        if not _allowed(request, ctx):
+            return JSONResponse(status_code=429, content={"error": "rate limit exceeded", "code": "rate_limited"})
+        try:
+            root = router._workspace_root(ctx, {"workspace": workspace})
+            rel = (path or "").replace("\\", "/").lstrip("/")
+            if not rel or rel in (".", "/"):
+                raise RpcError("path required (relative file path)", "bad_params")
+            chunks: list[bytes] = []
+            total = 0
+            limit = platset.upload_max_bytes()
+            while piece := await file.read(1024 * 1024):
+                total += len(piece)
+                if total > limit:
+                    raise RpcError(f"file too large (max {limit} bytes)", "fs_too_large", 413)
+                if ctx.operator:
+                    quota_mod.ensure_can_write(ctx.operator, settings, delta=total)
+                chunks.append(piece)
+            op = ctx.operator
+            result = fsmod.fs_write_bytes(
+                root,
+                rel,
+                b"".join(chunks),
+                owner_uid=op.unix_uid if op else None,
+                owner_gid=op.unix_gid if op else None,
+                personal_root=op.personal_root if op else None,
+            )
+            if op:
+                quota_mod.invalidate(op.personal_root)
+            return {"result": result}
+        except RpcError as e:
+            return _error(e)
+        except fsmod.FsError as e:
+            return JSONResponse(status_code=400, content={"error": e.message, "code": e.code})
+
+    @app.get("/fs/download")
+    def fs_download(
+        request: Request,
+        workspace: str = Query(...),
+        path: str = Query(...),
+        ctx: AuthContext = Depends(execution_auth),
+    ) -> Any:
+        if not _allowed(request, ctx):
+            return JSONResponse(status_code=429, content={"error": "rate limit exceeded", "code": "rate_limited"})
+        try:
+            root = router._workspace_root(ctx, {"workspace": workspace})
+            if not path or path in (".", "/"):
+                raise fsmod.FsError("path required", "fs_path_invalid")
+            target = fsmod.resolve_under(root, path)
+            if ctx.operator:
+                fsmod.assert_not_operator_state(target, ctx.operator.personal_root)
+            if not target.exists():
+                raise fsmod.FsError("path not found", "fs_not_found")
+            if not target.is_file():
+                raise fsmod.FsError("not a file", "fs_not_file")
+            name = "".join(ch if 32 <= ord(ch) < 127 and ch not in {'"', "\\", ";"} else "_" for ch in target.name) or "download"
+            return FileResponse(
+                target,
+                media_type="application/octet-stream",
+                filename=name,
+                headers={"Content-Disposition": f'attachment; filename="{name}"; filename*=UTF-8\'\'{quote(target.name, safe="")}'},
+            )
+        except RpcError as e:
+            return _error(e)
+        except fsmod.FsError as e:
+            return JSONResponse(status_code=404 if e.code == "fs_not_found" else 400, content={"error": e.message, "code": e.code})
+
+    async def _session_stream(ctx: AuthContext, session_id: str) -> StreamingResponse:
+        if ctx.operator is None or not store.get_session(ctx.operator, session_id):
+            raise HTTPException(status_code=404, detail={"error": "session not found", "code": "not_found"})
+        queue = bus.subscribe(session_id, replay=True)
+
+        async def events():
+            try:
+                yield "event: ready\ndata: {}\n\n"
+                while True:
+                    try:
+                        yield bus.sse_line(await asyncio.wait_for(queue.get(), timeout=25.0))
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                bus.unsubscribe(session_id, queue)
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    @app.get("/events")
+    async def events(session_id: str = Query(...), token: str | None = Query(default=None), authorization: str | None = Header(default=None)) -> Any:
+        return await _session_stream(_execution_auth(authorization or (f"Bearer {token}" if token else None)), session_id)
+
+    @app.get("/stream")
+    async def stream(session_id: str = Query(...), ctx: AuthContext = Depends(execution_auth)) -> Any:
+        return await _session_stream(ctx, session_id)
+
+    async def _ws_auth(websocket: WebSocket) -> AuthContext | None:
+        header = websocket.headers.get("authorization") or (f"Bearer {websocket.query_params.get('token')}" if websocket.query_params.get("token") else None)
+        try:
+            return _execution_auth(header)
+        except HTTPException:
+            await websocket.accept()
+            await websocket.send_json({"error": "unauthorized", "code": "auth_required"})
+            await websocket.close(code=4401)
+            return None
+
+    @app.websocket("/cc-mgr")
+    async def cc_mgr(websocket: WebSocket) -> None:
+        ctx = await _ws_auth(websocket)
+        if ctx is None or ctx.operator is None:
+            return
+        try:
+            await ccmgr.bridge_websocket(websocket, ctx.operator)
+        except (CcMgrError, WebSocketDisconnect):
+            try:
+                await websocket.close(code=4410)
+            except Exception:
+                pass
+
+    @app.websocket("/term")
+    async def term(websocket: WebSocket) -> None:
+        ctx = await _ws_auth(websocket)
+        if ctx is None or ctx.operator is None:
+            return
+        workspace = str(websocket.query_params.get("workspace") or "").strip()
+        if not workspace:
+            await websocket.accept()
+            await websocket.send_json({"error": "workspace query required", "code": "bad_params"})
+            await websocket.close(code=4400)
+            return
+        try:
+            await term_host.bridge_websocket(
+                websocket,
+                ctx.operator,
+                workspace=workspace,
+                cols=int(websocket.query_params.get("cols") or 80),
+                rows=int(websocket.query_params.get("rows") or 24),
+            )
+        except (TermError, WebSocketDisconnect):
+            try:
+                await websocket.close(code=4410)
+            except Exception:
+                pass
+
+    def ops(method: str, params: dict[str, Any] | None = None) -> Any:
+        try:
+            return node_ops.dispatch(method, params)
+        except NodeOpsError as e:
+            return JSONResponse(status_code=404 if e.code == "not_found" else 400, content={"error": str(e), "code": e.code})
+
+    @app.get("/internal/admin/node/status")
+    def node_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return ops("node_status")
+
+    @app.get("/internal/admin/claude/status")
+    def claude_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return ops("claude_status")
+
+    @app.get("/internal/admin/sessions")
+    def sessions(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return ops("session_list")
+
+    @app.post("/internal/admin/sessions/{session_id}/stop")
+    def stop_session(session_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return ops("session_stop", {"session_id": session_id})
+
+    @app.post("/internal/admin/orphans/reap")
+    def reap(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return ops("orphan_reap")
+
+    @app.get("/internal/admin/credential/status")
+    def credential(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return ops("credential_status")
+
+    @app.post("/internal/admin")
+    def internal_admin(payload: RpcBody, request: Request, authorization: str | None = Header(default=None)) -> Any:
+        _admin_auth(request, authorization)
+        return {"result": ops(payload.method, payload.params)}
+
+    return app

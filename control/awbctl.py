@@ -5,8 +5,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 # Allow running from repo root without install
 _REPO = Path(__file__).resolve().parents[1]
@@ -22,6 +27,185 @@ from awb_server.isolation import (  # noqa: E402
     ensure_unix_user,
 )
 from awb_server.store import Store  # noqa: E402
+
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+EXIT_AUTH = 3
+EXIT_NOT_FOUND = 4
+EXIT_SERVER = 5
+EXIT_UNAVAILABLE = 6
+EXIT_FORBIDDEN = 7
+
+EXECUTION_NODE_ROLE = "execution-node"
+NODE_OPS_DEFAULT_URL = "http://127.0.0.1:8788/internal/admin"
+NODE_OPS_TIMEOUT_SEC = 10.0
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        _print_json(
+            {"ok": False, "code": "usage_error", "error": message},
+            stderr=True,
+        )
+        raise SystemExit(EXIT_USAGE)
+
+
+def _print_json(payload: Any, *, stderr: bool = False) -> None:
+    print(
+        json.dumps(payload, indent=2, ensure_ascii=False),
+        file=sys.stderr if stderr else sys.stdout,
+    )
+
+
+def _server_role(args: argparse.Namespace | None = None) -> str:
+    env_role = os.environ.get("AWB_ROLE")
+    if env_role:
+        return env_role.strip().lower()
+    config_path = getattr(args, "config", None) if args is not None else None
+    if config_path:
+        try:
+            import tomllib
+
+            with Path(config_path).open("rb") as config_file:
+                raw = tomllib.load(config_file)
+            server = raw.get("server", raw)
+            return str(server.get("role") or "control-plane").strip().lower()
+        except (OSError, TypeError, ValueError):
+            pass
+    return "control-plane"
+
+
+def _node_ops_credential(args: argparse.Namespace) -> str | None:
+    value = getattr(args, "node_ops_credential", None)
+    if value is None:
+        value = os.environ.get("AWB_NODE_CREDENTIAL")
+    value = str(value or "").strip()
+    return value or None
+
+
+def _node_ops_base_url(args: argparse.Namespace) -> str:
+    value = (
+        getattr(args, "node_ops_url", None)
+        or os.environ.get("AWB_NODE_OPS_URL")
+        or NODE_OPS_DEFAULT_URL
+    )
+    return str(value).strip().rstrip("/")
+
+
+def _decode_http_payload(raw: bytes, *, fallback: str) -> Any:
+    if not raw:
+        return {"ok": True}
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {"ok": False, "code": "invalid_response", "error": fallback}
+    return payload
+
+
+def _node_ops_request(
+    args: argparse.Namespace,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+) -> tuple[int, Any]:
+    credential = _node_ops_credential(args)
+    if credential is None:
+        _print_json(
+            {
+                "ok": False,
+                "code": "node_ops_credential_missing",
+                "error": "node ops credential is required",
+            },
+            stderr=True,
+        )
+        return EXIT_AUTH, None
+
+    data = None
+    headers = {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {credential}",
+    }
+    if body is not None:
+        data = json.dumps(body, separators=(",", ":")).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = Request(
+        f"{_node_ops_base_url(args)}/{path.lstrip('/')}",
+        data=data,
+        headers=headers,
+        method=method,
+    )
+
+    try:
+        with urlopen(request, timeout=NODE_OPS_TIMEOUT_SEC) as response:
+            raw = response.read()
+    except HTTPError as e:
+        raw = e.read()
+        payload = _decode_http_payload(raw, fallback=f"HTTP {e.code}")
+        _print_json(payload, stderr=True)
+        if e.code in (401, 403):
+            return EXIT_AUTH, None
+        if e.code == 404:
+            return EXIT_NOT_FOUND, None
+        if e.code >= 500:
+            return EXIT_SERVER, None
+        return EXIT_ERROR, None
+    except (URLError, OSError, TimeoutError) as e:
+        reason = getattr(e, "reason", e)
+        _print_json(
+            {
+                "ok": False,
+                "code": "node_ops_unavailable",
+                "error": str(reason),
+            },
+            stderr=True,
+        )
+        return EXIT_UNAVAILABLE, None
+
+    payload = _decode_http_payload(raw, fallback="invalid JSON response")
+    if isinstance(payload, dict) and payload.get("code") == "invalid_response":
+        _print_json(payload, stderr=True)
+        return EXIT_SERVER, None
+    _print_json(payload)
+    return EXIT_OK, payload
+
+
+def cmd_node_status(args: argparse.Namespace) -> int:
+    return _node_ops_request(args, "GET", "node/status")[0]
+
+
+def cmd_claude_status(args: argparse.Namespace) -> int:
+    return _node_ops_request(args, "GET", "claude/status")[0]
+
+
+def cmd_session_list(args: argparse.Namespace) -> int:
+    return _node_ops_request(args, "GET", "sessions")[0]
+
+
+def cmd_session_stop(args: argparse.Namespace) -> int:
+    session_id = quote(args.session_id, safe="")
+    return _node_ops_request(args, "POST", f"sessions/{session_id}/stop", {})[0]
+
+
+def cmd_orphan_reap(args: argparse.Namespace) -> int:
+    return _node_ops_request(args, "POST", "orphans/reap", {})[0]
+
+
+def cmd_credential_status(args: argparse.Namespace) -> int:
+    return _node_ops_request(args, "GET", "credential/status")[0]
+
+
+def cmd_credential_rotate(args: argparse.Namespace) -> int:
+    _print_json(
+        {
+            "ok": False,
+            "code": "control_plane_required",
+            "error": "node credential rotation must be performed by the Control Plane",
+        },
+        stderr=True,
+    )
+    return EXIT_FORBIDDEN
 
 
 def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
@@ -358,10 +542,20 @@ def cmd_workspace_create(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="awbctl", description="Beatrice control plane")
+    p = JsonArgumentParser(prog="awbctl", description="Beatrice control plane")
     p.add_argument("--config", default=None, help="TOML config")
     p.add_argument("--data-dir", default=None, help="data directory (operators/ file tree)")
     p.add_argument("--admin-token", default=None, help="unused for local ctl; reserved")
+    p.add_argument(
+        "--node-ops-url",
+        default=None,
+        help=f"local node ops API base (default: {NODE_OPS_DEFAULT_URL})",
+    )
+    p.add_argument(
+        "--node-ops-credential",
+        default=None,
+        help="node ops credential (prefer AWB_NODE_CREDENTIAL)",
+    )
 
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -481,12 +675,63 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("name")
     c.set_defaults(func=cmd_workspace_create)
 
+    # Node operations use the running Server instead of opening its database.
+    node = sub.add_parser("node", help="execution-node operations via local Server API")
+    node_sub = node.add_subparsers(dest="node_cmd", required=True)
+    c = node_sub.add_parser("status", help="show execution node status")
+    c.set_defaults(func=cmd_node_status, node_ops_command=True)
+
+    claude = sub.add_parser("claude", help="Claude runtime diagnostics")
+    claude_sub = claude.add_subparsers(dest="claude_cmd", required=True)
+    c = claude_sub.add_parser("status", help="show Claude credential and runtime status")
+    c.set_defaults(func=cmd_claude_status, node_ops_command=True)
+
+    session = sub.add_parser("session", help="inspect and stop node sessions")
+    session_sub = session.add_subparsers(dest="session_cmd", required=True)
+    c = session_sub.add_parser("list", help="list sessions on this execution node")
+    c.set_defaults(func=cmd_session_list, node_ops_command=True)
+    c = session_sub.add_parser("stop", help="stop one session on this execution node")
+    c.add_argument("session_id")
+    c.set_defaults(func=cmd_session_stop, node_ops_command=True)
+
+    orphan = sub.add_parser("orphan", help="manage orphaned node processes")
+    orphan_sub = orphan.add_subparsers(dest="orphan_cmd", required=True)
+    c = orphan_sub.add_parser("reap", help="reap orphaned node processes")
+    c.set_defaults(func=cmd_orphan_reap, node_ops_command=True)
+
+    credential = sub.add_parser("credential", help="inspect node ops credential")
+    credential_sub = credential.add_subparsers(dest="credential_cmd", required=True)
+    c = credential_sub.add_parser("status", help="show node ops credential status")
+    c.set_defaults(func=cmd_credential_status, node_ops_command=True)
+    c = credential_sub.add_parser("rotate", help="report Control Plane rotation requirement")
+    c.set_defaults(func=cmd_credential_rotate, node_ops_command=True)
+
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if _server_role(args) == EXECUTION_NODE_ROLE and not getattr(
+        args, "node_ops_command", False
+    ):
+        allowed = (
+            args.cmd == "operator"
+            and getattr(args, "op_cmd", None) in {"doctor", "ensure-os", "provision-os", "ensure-root"}
+        )
+        if not allowed:
+            _print_json(
+                {
+                    "ok": False,
+                    "code": "command_disabled_for_execution_node",
+                    "error": (
+                        f"{args.cmd} is disabled when AWB_ROLE="
+                        f"{EXECUTION_NODE_ROLE}"
+                    ),
+                },
+                stderr=True,
+            )
+            return EXIT_FORBIDDEN
     return int(args.func(args))
 
 

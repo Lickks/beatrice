@@ -6,10 +6,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
 from awb_server.config import load_settings
 from awb_server.main import create_app
+from awb_server.node_tokens import NodeTokenSigner
 from awb_server.test_mysql_util import settings_for_test
 
 
@@ -42,12 +44,22 @@ class DownloadTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory(prefix="awb-download-test-")
         settings = settings_for_test(Path(self.tempdir.name), admin_token="admin-test")
+        settings.role = "execution-node"
+        settings.node_id = "node-test"
+        settings.node_credential = "node-local-secret"
+        signer = NodeTokenSigner(Ed25519PrivateKey.generate())
+        settings.control_signing_public_key = signer.public_key_pem
         self.app = create_app(settings)
         self.store = self.app.state.store
-        self.store.create_operator("alice", "Alice")
-        self.store.create_operator("bob", "Bob")
-        _, self.alice_token = self.store.issue_token("alice", "test")
-        _, self.bob_token = self.store.issue_token("bob", "test")
+        self.app.state.projections.upsert({"user_id": "alice", "display_name": "Alice", "assignment_revision": 1})
+        self.app.state.projections.upsert({"user_id": "bob", "display_name": "Bob", "assignment_revision": 1})
+        self.alice_token, _ = signer.issue_access_token(
+            user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
+        )
+        self.bob_token, _ = signer.issue_access_token(
+            user_id="bob", node_id="node-test", assignment_revision=1, ttl_seconds=300
+        )
+        self.node_admin_token, _ = signer.issue_admin_token(node_id="node-test", ttl_seconds=300)
         self.client = TestClient(self.app)
         self.client.__enter__()
         self._rpc(self.alice_token, "workspace_create", {"name": "proj"})
@@ -86,6 +98,36 @@ class DownloadTests(unittest.TestCase):
             params={"workspace": "proj", "path": path},
         )
 
+    def test_execution_node_excludes_global_routes_and_admin_rpc(self) -> None:
+        paths = {getattr(route, "path", "") for route in self.app.routes}
+        self.assertNotIn("/auth/login", paths)
+        self.assertFalse(any(path.startswith("/admin") for path in paths))
+        self.assertFalse(any(path.startswith("/client-updates") for path in paths))
+        response = self._rpc(self.alice_token, "admin_stats")
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["code"], "unknown_method")
+
+    def test_internal_admin_accepts_local_credential_and_node_admin_token(self) -> None:
+        local = self.client.get(
+            "/internal/admin/credential/status",
+            headers=self._headers("node-local-secret"),
+        )
+        self.assertEqual(local.status_code, 200, local.text)
+        self.assertTrue(local.json()["configured"])
+
+        remote = self.client.get(
+            "/internal/admin/node/status",
+            headers=self._headers(self.node_admin_token),
+        )
+        self.assertEqual(remote.status_code, 200, remote.text)
+        self.assertEqual(remote.json()["node_id"], "node-test")
+
+        rejected = self.client.get(
+            "/internal/admin/node/status",
+            headers=self._headers("wrong-secret"),
+        )
+        self.assertEqual(rejected.status_code, 401, rejected.text)
+
     def test_disabled_limit_preserves_auth_and_revocation(self) -> None:
         for _ in range(4):
             response = self._rpc(self.alice_token, "whoami")
@@ -94,9 +136,9 @@ class DownloadTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(self._download(self.alice_token, "many.bin").status_code, 200)
         self.assertEqual(self._download("invalid-token", "many.bin").status_code, 401)
-        self.assertTrue(self.store.revoke_token_by_hash(self.alice_token))
-        self.assertEqual(self._rpc(self.alice_token, "whoami").status_code, 401)
-        self.assertEqual(self._download(self.alice_token, "many.bin").status_code, 401)
+        _, legacy_token = self.store.issue_token("alice", "legacy-test")
+        self.assertEqual(self._rpc(legacy_token, "whoami").status_code, 401)
+        self.assertEqual(self._download(legacy_token, "many.bin").status_code, 401)
 
     def test_binary_large_empty_and_safe_disposition(self) -> None:
         cases = {

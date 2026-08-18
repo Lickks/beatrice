@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import asyncio
+import unittest
+from types import SimpleNamespace
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from awb_server.auth import authenticate
+from awb_server.main import normalize_role, route_available
+from awb_server.node_agent import NodeAgent
+from awb_server.node_tokens import NodeTokenSigner, NodeTokenVerifier
+from awb_server.store import Operator
+
+
+class RoleRoutingTests(unittest.TestCase):
+    def test_role_normalization_is_strict(self) -> None:
+        self.assertEqual(normalize_role("control-plane"), "control-plane")
+        self.assertEqual(normalize_role("execution-node"), "execution-node")
+        with self.assertRaises(ValueError):
+            normalize_role("standalone")
+
+    def test_role_routes_are_mutually_exclusive(self) -> None:
+        self.assertTrue(route_available("control-plane", "/auth/login"))
+        self.assertTrue(route_available("control-plane", "/admin"))
+        self.assertTrue(route_available("control-plane", "/client-updates/manifest-win32.json"))
+        self.assertFalse(route_available("control-plane", "/fs/download"))
+        self.assertFalse(route_available("control-plane", "/cc-mgr"))
+        self.assertFalse(route_available("control-plane", "/internal/admin/node/status"))
+
+        self.assertTrue(route_available("execution-node", "/rpc"))
+        self.assertTrue(route_available("execution-node", "/fs/download"))
+        self.assertTrue(route_available("execution-node", "/internal/admin/node/status"))
+        self.assertFalse(route_available("execution-node", "/auth/login"))
+        self.assertFalse(route_available("execution-node", "/admin"))
+        self.assertFalse(route_available("execution-node", "/client-updates/files/a.zip"))
+
+
+class FakeStore:
+    def __init__(self) -> None:
+        self.operator = Operator("local-id", "user-1", "Alice", "/tmp/alice", "now")
+
+    def get_operator(self, value: str):
+        return self.operator if value == self.operator.id else None
+
+    def get_operator_by_name(self, value: str):
+        return self.operator if value == self.operator.name else None
+
+    def resolve_access_token(self, token: str):
+        return None
+
+
+class ExecutionAuthTests(unittest.TestCase):
+    def test_node_access_token_resolves_user_projection(self) -> None:
+        signer = NodeTokenSigner(Ed25519PrivateKey.generate())
+        verifier = NodeTokenVerifier.from_pem(signer.public_key_pem, clock_skew_seconds=0)
+        access, _ = signer.issue_access_token(
+            user_id="user-1",
+            node_id="node-1",
+            assignment_revision=1,
+            ttl_seconds=60,
+        )
+        store = FakeStore()
+        ctx = authenticate(
+            store,
+            "local-admin",
+            f"Bearer {access}",
+            allow_admin=False,
+            node_id="node-1",
+            node_token_verifier=verifier,
+            projection_revision=lambda user_id: 1,
+            allow_legacy_tokens=False,
+        )
+        self.assertEqual(ctx.kind, "operator")
+        self.assertEqual(ctx.operator.name, "user-1")
+        with self.assertRaises(Exception):
+            authenticate(
+                store,
+                "",
+                f"Bearer {access}",
+                allow_admin=False,
+                node_id="node-1",
+                node_token_verifier=verifier,
+                projection_revision=lambda user_id: 2,
+                allow_legacy_tokens=False,
+            )
+
+    def test_admin_audience_and_local_admin_are_not_user_tokens(self) -> None:
+        signer = NodeTokenSigner(Ed25519PrivateKey.generate())
+        verifier = NodeTokenVerifier.from_pem(signer.public_key_pem, clock_skew_seconds=0)
+        admin, _ = signer.issue_admin_token(node_id="node-1", ttl_seconds=60)
+        for token in (admin, "local-admin"):
+            with self.subTest(token=token[:12]):
+                with self.assertRaises(Exception):
+                    authenticate(
+                        FakeStore(),
+                        "local-admin",
+                        f"Bearer {token}",
+                        allow_admin=False,
+                        node_id="node-1",
+                        node_token_verifier=verifier,
+                    )
+
+
+class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_register_then_heartbeat_reports_node_state(self) -> None:
+        calls: list[tuple[str, dict, str]] = []
+        projections: list[dict] = []
+
+        def transport(url: str, payload: dict, credential: str) -> dict:
+            calls.append((url, payload, credential))
+            return {
+                "result": {
+                    "user_projections": [
+                        {
+                            "user_id": "user-1",
+                            "username": "alice",
+                            "display_name": "Alice",
+                            "active": True,
+                            "assignment_revision": 2,
+                        }
+                    ]
+                }
+            }
+
+        settings = SimpleNamespace(
+            node_id="node-1",
+            node_name="worker-a",
+            node_public_url="https://worker.example",
+            control_plane_url="https://control.example",
+            node_credential="credential-1",
+            node_heartbeat_interval_sec=3600,
+        )
+        agent = NodeAgent(
+            settings,
+            snapshot=lambda: {"system": {"cpu": {"usage_percent": 10}}},
+            subscription_status=lambda: {"ready": True},
+            live_sessions=lambda: [{"id": "sess-1", "status": "running"}],
+            projection_upsert=lambda projection: projections.append(projection),
+            transport=transport,
+        )
+        await agent.register_once()
+        await agent.heartbeat_once()
+
+        self.assertEqual([call[0] for call in calls], [
+            "https://control.example/node/register",
+            "https://control.example/node/heartbeat",
+        ])
+        self.assertEqual(calls[0][1]["node_id"], "node-1")
+        self.assertEqual(calls[1][1]["subscription"], {"ready": True})
+        self.assertEqual(calls[1][1]["live_sessions"][0]["id"], "sess-1")
+        self.assertEqual(calls[1][2], "credential-1")
+        self.assertEqual(len(projections), 2)
+        self.assertEqual(projections[0]["assignment_revision"], 2)
+
+    async def test_projection_reconcile_receives_complete_active_set(self) -> None:
+        reconciled: list[set[str]] = []
+        settings = SimpleNamespace(
+            node_id="node-1",
+            node_name="worker-a",
+            node_public_url="https://worker.example",
+            control_plane_url="https://control.example",
+            node_credential="credential-1",
+            node_heartbeat_interval_sec=3600,
+        )
+        agent = NodeAgent(
+            settings,
+            snapshot=lambda: {},
+            subscription_status=lambda: {},
+            live_sessions=lambda: [],
+            projection_upsert=lambda projection: None,
+            projection_reconcile=lambda active: reconciled.append(active),
+            transport=lambda url, payload, credential: {
+                "result": {
+                    "user_projections": [
+                        {"user_id": "user-a", "assignment_revision": 1},
+                        {"user_id": "user-b", "assignment_revision": 2},
+                    ]
+                }
+            },
+        )
+        await agent.heartbeat_once()
+        self.assertEqual(reconciled, [{"user-a", "user-b"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

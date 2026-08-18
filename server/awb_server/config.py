@@ -25,6 +25,24 @@ class Settings:
     mysql_password: str = "awbpass"
     mysql_database: str = "awb"
     mysql_dsn: str | None = None
+    # Multi-node Control Plane
+    role: str = "control-plane"  # control-plane | execution-node
+    control_mysql_database: str = "awb_control"
+    control_mysql_dsn: str | None = None
+    control_signing_key_path: Path | None = None
+    control_session_ttl_sec: int = 30 * 24 * 60 * 60
+    node_access_token_ttl_sec: int = 15 * 60
+    node_admin_token_ttl_sec: int = 5 * 60
+    # Execution Node identity and Control Plane trust root.
+    node_id: str | None = None
+    node_name: str | None = None
+    node_public_url: str | None = None
+    control_plane_url: str | None = None
+    node_credential: str | None = None
+    control_signing_public_key_path: Path | None = None
+    control_signing_public_key: str | None = None
+    node_heartbeat_interval_sec: float = 15.0
+    node_offline_after_sec: float = 60.0
     # Phase 5 hardening
     rate_limit_enabled: bool = True
     rate_limit_max: int = 120
@@ -97,6 +115,16 @@ class Settings:
             password=self.mysql_password,
             database=self.mysql_database,
             dsn=self.mysql_dsn,
+        )
+
+    def control_mysql_config(self) -> MysqlConfig:
+        return MysqlConfig.from_parts(
+            host=self.mysql_host,
+            port=self.mysql_port,
+            user=self.mysql_user,
+            password=self.mysql_password,
+            database=self.control_mysql_database,
+            dsn=self.control_mysql_dsn,
         )
 
 
@@ -195,6 +223,80 @@ def load_settings(
     dsn = os.environ.get("AWB_MYSQL_DSN") or cfg.get("mysql_dsn")
     if dsn:
         s.mysql_dsn = str(dsn)
+
+    s.role = str(os.environ.get("AWB_ROLE") or cfg.get("role") or s.role).strip().lower()
+    if s.role not in {"control-plane", "execution-node"}:
+        raise ValueError("AWB_ROLE/role must be control-plane or execution-node")
+    s.control_mysql_database = str(
+        os.environ.get("AWB_CONTROL_MYSQL_DATABASE")
+        or cfg.get("control_mysql_database")
+        or s.control_mysql_database
+    )
+    control_dsn = os.environ.get("AWB_CONTROL_MYSQL_DSN") or cfg.get("control_mysql_dsn")
+    if control_dsn:
+        s.control_mysql_dsn = str(control_dsn)
+    signing_key = (
+        os.environ.get("AWB_CONTROL_SIGNING_KEY_PATH")
+        or os.environ.get("AWB_TOKEN_SIGNING_PRIVATE_KEY")
+        or cfg.get("control_signing_key_path")
+    )
+    if signing_key:
+        s.control_signing_key_path = Path(str(signing_key))
+    s.control_session_ttl_sec = int(
+        os.environ.get("AWB_CONTROL_SESSION_TTL_SEC")
+        or cfg.get("control_session_ttl_sec")
+        or s.control_session_ttl_sec
+    )
+    s.node_access_token_ttl_sec = int(
+        os.environ.get("AWB_NODE_ACCESS_TOKEN_TTL_SEC")
+        or cfg.get("node_access_token_ttl_sec")
+        or s.node_access_token_ttl_sec
+    )
+    s.node_admin_token_ttl_sec = int(
+        os.environ.get("AWB_NODE_ADMIN_TOKEN_TTL_SEC")
+        or cfg.get("node_admin_token_ttl_sec")
+        or s.node_admin_token_ttl_sec
+    )
+    if min(
+        s.control_session_ttl_sec,
+        s.node_access_token_ttl_sec,
+        s.node_admin_token_ttl_sec,
+    ) <= 0:
+        raise ValueError("Control Plane token TTL values must be positive")
+
+    s.node_id = str(os.environ.get("AWB_NODE_ID") or cfg.get("node_id") or "").strip() or None
+    s.node_name = str(os.environ.get("AWB_NODE_NAME") or cfg.get("node_name") or "").strip() or None
+    s.node_public_url = str(
+        os.environ.get("AWB_NODE_PUBLIC_URL") or cfg.get("node_public_url") or ""
+    ).strip().rstrip("/") or None
+    s.control_plane_url = str(
+        os.environ.get("AWB_CONTROL_PLANE_URL") or cfg.get("control_plane_url") or ""
+    ).strip().rstrip("/") or None
+    s.node_credential = str(
+        os.environ.get("AWB_NODE_CREDENTIAL") or cfg.get("node_credential") or ""
+    ).strip() or None
+    public_key_path = os.environ.get("AWB_TOKEN_SIGNING_PUBLIC_KEY") or cfg.get(
+        "control_signing_public_key_path"
+    )
+    if public_key_path:
+        s.control_signing_public_key_path = Path(str(public_key_path))
+    s.control_signing_public_key = str(
+        os.environ.get("AWB_TOKEN_SIGNING_PUBLIC_KEY_PEM")
+        or cfg.get("control_signing_public_key")
+        or ""
+    ).strip() or None
+    s.node_heartbeat_interval_sec = float(
+        os.environ.get("AWB_HEARTBEAT_INTERVAL_SEC")
+        or cfg.get("node_heartbeat_interval_sec")
+        or s.node_heartbeat_interval_sec
+    )
+    s.node_offline_after_sec = float(
+        os.environ.get("AWB_NODE_OFFLINE_AFTER_SEC")
+        or cfg.get("node_offline_after_sec")
+        or s.node_offline_after_sec
+    )
+    if s.node_heartbeat_interval_sec <= 0 or s.node_offline_after_sec <= 0:
+        raise ValueError("heartbeat interval and offline timeout must be positive")
 
     def parse_bool_opt(value: object, *, name: str, default: bool) -> bool:
         if value is None:
@@ -322,4 +424,28 @@ def load_settings(
             pass
 
     s.data_dir = s.data_dir.expanduser().resolve()
+    if s.control_signing_key_path is None:
+        s.control_signing_key_path = s.data_dir / "control-plane" / "ed25519-private.pem"
+    else:
+        s.control_signing_key_path = s.control_signing_key_path.expanduser().resolve()
+    if s.control_signing_public_key_path is not None:
+        s.control_signing_public_key_path = s.control_signing_public_key_path.expanduser().resolve()
+
+    if s.role == "execution-node":
+        required = {
+            "AWB_NODE_ID": s.node_id,
+            "AWB_NODE_NAME": s.node_name,
+            "AWB_NODE_PUBLIC_URL": s.node_public_url,
+            "AWB_CONTROL_PLANE_URL": s.control_plane_url,
+            "AWB_NODE_CREDENTIAL": s.node_credential,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if not s.control_signing_public_key and not s.control_signing_public_key_path:
+            missing.append("AWB_TOKEN_SIGNING_PUBLIC_KEY")
+        if missing:
+            raise ValueError("execution-node missing required settings: " + ", ".join(missing))
+        if s.control_signing_public_key_path and not s.control_signing_public_key_path.is_file():
+            raise ValueError(
+                f"execution-node signing public key not found: {s.control_signing_public_key_path}"
+            )
     return s

@@ -42,12 +42,21 @@ class RpcRouter:
         runtime: TurnRuntime | None = None,
         ccmgr: CcMgrHost | None = None,
         admin: AdminService | None = None,
+        *,
+        enable_admin_rpc: bool = True,
+        settings: Any | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
         self.ccmgr = ccmgr
-        self.admin = admin or AdminService(store)
-        self.resources = ResourceSnapshotService(store, self.admin.settings, ccmgr)
+        self.admin = admin
+        self.settings = settings or (admin.settings if admin is not None else None)
+        if self.settings is None:
+            from .config import Settings
+
+            self.settings = Settings()
+        self.enable_admin_rpc = enable_admin_rpc
+        self.resources = ResourceSnapshotService(store, self.settings, ccmgr)
         self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
             "whoami": self.whoami,
             "workspace_list": self.workspace_list,
@@ -145,6 +154,12 @@ class RpcRouter:
             "ccmgr_status": self.ccmgr_status,
             "ccmgr_ensure": self.ccmgr_ensure,
         }
+        if not enable_admin_rpc:
+            self._methods = {
+                name: handler
+                for name, handler in self._methods.items()
+                if not name.startswith("admin_")
+            }
 
     def set_runtime(self, runtime: TurnRuntime) -> None:
         self.runtime = runtime
@@ -155,7 +170,8 @@ class RpcRouter:
     def dispatch(self, ctx: AuthContext, method: str, params: Any) -> Any:
         handler = self._methods.get(method)
         if not handler:
-            raise RpcError(f"unknown method {method}", "unknown_method", 400)
+            status = 404 if method.startswith("admin_") and not self.enable_admin_rpc else 400
+            raise RpcError(f"unknown method {method}", "unknown_method", status)
         return handler(ctx, _params(params))
 
     # --- models / capabilities (gateway probe) ---
@@ -436,7 +452,7 @@ class RpcRouter:
         from . import quota as quota_mod
 
         try:
-            quota_mod.ensure_can_write(ctx.operator, self.admin.settings, delta=delta)
+            quota_mod.ensure_can_write(ctx.operator, self.settings, delta=delta)
         except quota_mod.QuotaError as e:
             raise RpcError(e.message, e.code, 403) from e
 
