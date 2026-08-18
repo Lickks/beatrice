@@ -21,23 +21,6 @@ export async function rpc<T = any>(
   return body.result as T;
 }
 
-export async function adminGet(token: string, path: string) {
-  const r = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body?.detail?.error || r.statusText);
-  return body;
-}
-
-export async function adminPost(token: string, path: string) {
-  const r = await fetch(path, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body?.detail?.error || r.statusText);
-  return body;
-}
-
 export type NodeStatus = "online" | "offline" | "maintenance" | "degraded" | string;
 
 export type NodeResourceSnapshot = {

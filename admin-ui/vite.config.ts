@@ -14,8 +14,6 @@ export default defineConfig({
     proxy: {
       "/rpc": "http://127.0.0.1:8788",
       "/health": "http://127.0.0.1:8788",
-      "/admin/processes": "http://127.0.0.1:8788",
-      "/admin/reap": "http://127.0.0.1:8788",
     },
   },
 });
