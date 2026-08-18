@@ -959,6 +959,7 @@ export function WorkdirBrowseSidebar({
             <FileTreeView
               ref={fileTreeRef}
               tree={tree}
+              rootName={displayName}
               selectedPath={selectedPath}
               onSelectFile={handleSelectFile}
               onNewFile={handleNewFile}

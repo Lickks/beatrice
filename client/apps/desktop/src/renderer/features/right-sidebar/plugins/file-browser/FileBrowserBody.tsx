@@ -871,6 +871,7 @@ function FileBrowserBodyWithWorkdir({
               <FileTreeView
                 ref={fileTreeRef}
                 tree={tree}
+                rootName={workdir.split(/[/\\]/).filter(Boolean).pop() ?? workdir}
                 selectedPath={state.selectedFilePath}
                 onSelectFile={handleSelectFile}
                 onPreviewImage={handlePreviewImage}

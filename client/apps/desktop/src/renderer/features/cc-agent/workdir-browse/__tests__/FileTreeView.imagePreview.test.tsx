@@ -38,6 +38,7 @@ describe('FileTreeView image preview action', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onPreviewImage={onPreviewImage}
@@ -71,6 +72,7 @@ describe('FileTreeView image preview action', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={onSelectFile}
         onPreviewImage={onPreviewImage}
@@ -93,6 +95,7 @@ describe('FileTreeView image preview action', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={onSelectFile}
         onPreviewImage={vi.fn()}
@@ -110,6 +113,7 @@ describe('FileTreeView image preview action', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={onSelectFile}
         onPreviewImage={vi.fn()}

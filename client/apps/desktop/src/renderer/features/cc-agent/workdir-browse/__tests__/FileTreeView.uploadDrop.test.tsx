@@ -27,7 +27,10 @@ function makeTree(expanded: Set<string> = new Set([''])): UseFileTreeReturn {
   return {
     entries: new Map([
       ['', entries],
-      ['docs', [{ name: 'readme.md', relPath: 'docs/readme.md', type: 'file', size: 5, mtimeMs: 3 }]],
+      [
+        'docs',
+        [{ name: 'readme.md', relPath: 'docs/readme.md', type: 'file', size: 5, mtimeMs: 3 }],
+      ],
     ]),
     expanded,
     loadingPaths: new Set(),
@@ -51,12 +54,93 @@ function makeFileTransfer(...names: string[]): DataTransfer {
 
 afterEach(() => cleanup());
 
+describe('FileTreeView workspace root', () => {
+  it('renders the workdir as the single root and keeps child paths relative', () => {
+    const onSelectFile = vi.fn();
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={onSelectFile}
+      />,
+    );
+
+    const root = container.querySelector<HTMLElement>('[data-tree-root]')!;
+    expect(within(root).getByText('beatrice')).toBeTruthy();
+    expect(container.querySelectorAll('[data-tree-root]')).toHaveLength(1);
+
+    const fileRow = container.querySelector<HTMLElement>('[data-relpath="cat.png"]')!;
+    fireEvent.click(fileRow);
+    expect(onSelectFile).toHaveBeenCalledWith('cat.png');
+  });
+
+  it('collapses and expands the workdir root without changing tree data', () => {
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+      />,
+    );
+
+    const rootButton = within(container.querySelector<HTMLElement>('[data-tree-root]')!).getByRole(
+      'button',
+      { name: 'beatrice' },
+    );
+    fireEvent.click(rootButton);
+    expect(container.querySelector('[data-relpath="cat.png"]')).toBeNull();
+
+    fireEvent.click(rootButton);
+    expect(container.querySelector('[data-relpath="cat.png"]')).not.toBeNull();
+  });
+
+  it('keeps the root visible for an empty workdir', () => {
+    const tree = makeTree();
+    tree.entries = new Map([['', []]]);
+    const { container } = render(
+      <FileTreeView
+        tree={tree}
+        rootName="empty-project"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+      />,
+    );
+
+    expect(
+      within(container.querySelector<HTMLElement>('[data-tree-root]')!).getByText('empty-project'),
+    ).toBeTruthy();
+    expect(screen.getByText('ccAgent.workdirBrowse.treeEmpty')).toBeTruthy();
+  });
+
+  it('uploads files dropped on the workdir root to the relative root path', () => {
+    const onUploadDrop = vi.fn();
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+        onUploadDrop={onUploadDrop}
+      />,
+    );
+
+    fireEvent.drop(container.querySelector<HTMLElement>('[data-tree-root]')!, {
+      dataTransfer: makeFileTransfer('root.txt'),
+    });
+
+    expect(onUploadDrop).toHaveBeenCalledWith('', ['C:\\dropped\\root.txt']);
+  });
+});
+
 describe('FileTreeView external-file upload drop', () => {
   it('uploads dropped files to the workdir root via onUploadDrop', () => {
     const onUploadDrop = vi.fn();
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -67,10 +151,7 @@ describe('FileTreeView external-file upload drop', () => {
       dataTransfer: makeFileTransfer('a.png', 'b.txt'),
     });
 
-    expect(onUploadDrop).toHaveBeenCalledWith('', [
-      'C:\\dropped\\a.png',
-      'C:\\dropped\\b.txt',
-    ]);
+    expect(onUploadDrop).toHaveBeenCalledWith('', ['C:\\dropped\\a.png', 'C:\\dropped\\b.txt']);
   });
 
   it('uploads dropped files into the hovered folder', () => {
@@ -78,6 +159,7 @@ describe('FileTreeView external-file upload drop', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -97,6 +179,7 @@ describe('FileTreeView external-file upload drop', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onUploadDrop={onUploadDrop}
@@ -122,6 +205,7 @@ describe('FileTreeView external-file upload drop', () => {
     const { container } = render(
       <FileTreeView
         tree={makeTree()}
+        rootName="beatrice"
         selectedPath={null}
         onSelectFile={vi.fn()}
         onMoveEntry={onMoveEntry}

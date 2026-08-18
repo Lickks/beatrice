@@ -123,6 +123,8 @@ export interface FileTreeViewHandle {
 
 export interface FileTreeViewProps {
   tree: UseFileTreeReturn;
+  /** Display name of the workdir rendered as the tree's root node. */
+  rootName: string;
   /** Currently selected file relPath (from URL). Used to draw highlight. */
   selectedPath: string | null;
   /** Click on a file row → caller updates URL search param. */
@@ -189,10 +191,18 @@ interface PendingRow {
 
 type Row = EntryRow | PendingRow;
 
-interface MenuState {
+interface EntryMenuState {
+  kind: 'entry';
   pos: { x: number; y: number };
   entry: DirEntry;
 }
+
+interface RootMenuState {
+  kind: 'root';
+  pos: { x: number; y: number };
+}
+
+type MenuState = EntryMenuState | RootMenuState;
 
 function isHtmlPath(filePath: string): boolean {
   return /\.(html?|xhtml)$/i.test(filePath);
@@ -214,9 +224,9 @@ function flattenTree(
   const out: Row[] = [];
   const root = entries.get('') ?? [];
 
-  // Root-level pending 行:在所有顶层 entry 之前。
+  // Root-level pending 行:根节点本身由 view 单独渲染,这里从其子级开始。
   if (pending && pending.parentRel === '') {
-    out.push({ kind: 'pending', pending, depth: 0 });
+    out.push({ kind: 'pending', pending, depth: 1 });
   }
 
   const visit = (list: readonly DirEntry[], depth: number) => {
@@ -235,13 +245,14 @@ function flattenTree(
       }
     }
   };
-  visit(root, 0);
+  visit(root, 1);
   return out;
 }
 
 export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(function FileTreeView(
   {
     tree,
+    rootName,
     selectedPath,
     onSelectFile,
     onPreviewImage,
@@ -275,6 +286,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
   );
   const [draggingRel, setDraggingRel] = useState<string | null>(null);
   const [dropTargetRel, setDropTargetRel] = useState<string | null>(null);
+  const [rootExpanded, setRootExpanded] = useState(true);
   const hoverExpandTimerRef = useRef<number | null>(null);
   const hoverExpandRelRef = useRef<string | null>(null);
 
@@ -448,31 +460,9 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     return paths;
   };
 
-  if (rows.length === 0) {
-    // 空树:仍允许拖外部文件上传到根目录,否则空空如也的树没有任何落点。
-    return (
-      <div
-        className="flex h-full w-full items-center justify-center px-4 text-12 text-[var(--cmd-palette-item-meta)]"
-        onDragOver={(event) => {
-          if (!onUploadDrop || !hasExternalFilePayload(event.dataTransfer.types)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          event.dataTransfer.dropEffect = 'copy';
-        }}
-        onDrop={(event) => {
-          if (!onUploadDrop || !hasExternalFilePayload(event.dataTransfer.types)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const paths = collectDroppedPaths(event);
-          if (paths.length > 0) onUploadDrop('', paths);
-        }}
-      >
-        {t('ccAgent.workdirBrowse.treeEmpty')}
-      </div>
-    );
-  }
-
-  const isFolderMenu = menu?.entry.type === 'directory';
+  const menuEntry = menu?.kind === 'entry' ? menu.entry : null;
+  const isFolderMenu = menuEntry?.type === 'directory';
+  const isRootMenu = menu?.kind === 'root';
 
   const applyTreeMoveOver = (
     event: DragEvent,
@@ -568,82 +558,100 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
         clearHoverExpandTimer();
       }}
     >
-      {rows.map((row) => {
-        if (row.kind === 'pending') {
+      <RootTreeRow
+        name={rootName}
+        expanded={rootExpanded}
+        dropTarget={dropTargetRel === ''}
+        onToggle={() => setRootExpanded((value) => !value)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!(onNewFile || onNewFolder || onUploadFiles || onUploadFolder)) return;
+          setMenu({ kind: 'root', pos: { x: event.clientX, y: event.clientY } });
+        }}
+        onTreeDragOver={(event) => applyTreeMoveOver(event, { type: 'root' })}
+        onTreeDrop={(event) => handleTreeDrop(event, { type: 'root' })}
+      />
+      {rootExpanded &&
+        rows.map((row) => {
+          if (row.kind === 'pending') {
+            return (
+              <PendingInputRow
+                // key 加 parentRel,避免在不同父目录间复用同一 input 的 value 残留。
+                key={`__pending__:${row.pending.parentRel}:${row.pending.kind}`}
+                pending={row.pending}
+                depth={row.depth}
+                onSubmit={onPendingSubmit}
+                onCancel={onPendingCancel}
+              />
+            );
+          }
+          const { entry, depth } = row;
+          if (renamingPath === entry.relPath) {
+            // 命中 renaming 态:同位置渲染一个 inline input,与新建行复用 PendingInputRow,
+            // 但 prefill 当前 name + 文件类型选区策略走 RenamingInputRow 的逻辑。
+            return (
+              <RenamingInputRow
+                key={`__rename__:${entry.relPath}`}
+                entry={entry}
+                depth={depth}
+                onSubmit={onRenameSubmit}
+                onCancel={onRenameCancel}
+              />
+            );
+          }
           return (
-            <PendingInputRow
-              // key 加 parentRel,避免在不同父目录间复用同一 input 的 value 残留。
-              key={`__pending__:${row.pending.parentRel}:${row.pending.kind}`}
-              pending={row.pending}
-              depth={row.depth}
-              onSubmit={onPendingSubmit}
-              onCancel={onPendingCancel}
-            />
-          );
-        }
-        const { entry, depth } = row;
-        if (renamingPath === entry.relPath) {
-          // 命中 renaming 态:同位置渲染一个 inline input,与新建行复用 PendingInputRow,
-          // 但 prefill 当前 name + 文件类型选区策略走 RenamingInputRow 的逻辑。
-          return (
-            <RenamingInputRow
-              key={`__rename__:${entry.relPath}`}
+            <FileTreeRow
+              key={entry.relPath}
               entry={entry}
               depth={depth}
-              onSubmit={onRenameSubmit}
-              onCancel={onRenameCancel}
+              selected={entry.type === 'file' && entry.relPath === selectedPath}
+              expanded={tree.expanded.has(entry.relPath)}
+              loading={tree.loadingPaths.has(entry.relPath)}
+              dragging={draggingRel === entry.relPath}
+              dropTarget={entry.type === 'directory' && dropTargetRel === entry.relPath}
+              enableTreeMove={Boolean(onMoveEntry)}
+              onToggleFolder={tree.toggleFolder}
+              onSelectFile={onSelectFile}
+              onPreviewImage={onPreviewImage}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!hasContextActions(entry)) return;
+                setMenu({ kind: 'entry', pos: { x: e.clientX, y: e.clientY }, entry });
+              }}
+              onTreeDragStart={() => {
+                if (!onMoveEntry) return;
+                beginTreeMove({
+                  relPath: entry.relPath,
+                  name: entry.name,
+                  type: entry.type,
+                });
+                setDraggingRel(entry.relPath);
+                setDropTargetRel(null);
+              }}
+              onTreeDragEnd={() => {
+                clearTreeMoveUi();
+                endTreeMove();
+              }}
+              onTreeDragOver={(event) => {
+                applyTreeMoveOver(
+                  event,
+                  { type: entry.type, relPath: entry.relPath },
+                  entry.type === 'directory' ? entry.relPath : undefined,
+                );
+              }}
+              onTreeDrop={(event) => {
+                handleTreeDrop(event, { type: entry.type, relPath: entry.relPath });
+              }}
             />
           );
-        }
-        return (
-          <FileTreeRow
-            key={entry.relPath}
-            entry={entry}
-            depth={depth}
-            selected={entry.type === 'file' && entry.relPath === selectedPath}
-            expanded={tree.expanded.has(entry.relPath)}
-            loading={tree.loadingPaths.has(entry.relPath)}
-            dragging={draggingRel === entry.relPath}
-            dropTarget={
-              entry.type === 'directory' && dropTargetRel === entry.relPath
-            }
-            enableTreeMove={Boolean(onMoveEntry)}
-            onToggleFolder={tree.toggleFolder}
-            onSelectFile={onSelectFile}
-            onPreviewImage={onPreviewImage}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!hasContextActions(entry)) return;
-              setMenu({ pos: { x: e.clientX, y: e.clientY }, entry });
-            }}
-            onTreeDragStart={() => {
-              if (!onMoveEntry) return;
-              beginTreeMove({
-                relPath: entry.relPath,
-                name: entry.name,
-                type: entry.type,
-              });
-              setDraggingRel(entry.relPath);
-              setDropTargetRel(null);
-            }}
-            onTreeDragEnd={() => {
-              clearTreeMoveUi();
-              endTreeMove();
-            }}
-            onTreeDragOver={(event) => {
-              applyTreeMoveOver(
-                event,
-                { type: entry.type, relPath: entry.relPath },
-                entry.type === 'directory' ? entry.relPath : undefined,
-              );
-            }}
-            onTreeDrop={(event) => {
-              handleTreeDrop(event, { type: entry.type, relPath: entry.relPath });
-            }}
-          />
-        );
-      })}
+        })}
+      {rootExpanded && rows.length === 0 && (
+        <div className="shrink-0 py-2 pr-4 pl-10 text-12 text-[var(--cmd-palette-item-meta)]">
+          {t('ccAgent.workdirBrowse.treeEmpty')}
+        </div>
+      )}
 
       {/* 虚拟 trigger 右键菜单 —— 与 ProjectNode 同款做法:点中位置插一个
           width/height=0 的占位元素当 anchor,DropdownMenu 沿 align="start"
@@ -677,12 +685,12 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
             'shadow-[var(--shadow-menu)]',
           )}
         >
-          {isFolderMenu && menu ? (
+          {(isRootMenu || isFolderMenu) && menu ? (
             <>
               {onNewFile && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const parent = menu.entry.relPath;
+                    const parent = isRootMenu ? '' : (menuEntry?.relPath ?? '');
                     close();
                     onNewFile(parent);
                   }}
@@ -697,7 +705,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               {onNewFolder && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const parent = menu.entry.relPath;
+                    const parent = isRootMenu ? '' : (menuEntry?.relPath ?? '');
                     close();
                     onNewFolder(parent);
                   }}
@@ -712,7 +720,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               {onUploadFiles && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const parent = menu.entry.relPath;
+                    const parent = isRootMenu ? '' : (menuEntry?.relPath ?? '');
                     close();
                     onUploadFiles(parent);
                   }}
@@ -729,7 +737,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               {onUploadFolder && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const parent = menu.entry.relPath;
+                    const parent = isRootMenu ? '' : (menuEntry?.relPath ?? '');
                     close();
                     onUploadFolder(parent);
                   }}
@@ -743,23 +751,25 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {onDownload && (
+              {!isRootMenu && onDownload && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onDownload(entry);
                   }}
                   className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
                 >
                   <Download className="mr-2 h-3.5 w-3.5 shrink-0" />
-                  <span className="relative top-px">{t('ccAgent.workdirBrowse.treeMenu.download', { defaultValue: 'Download' })}</span>
+                  <span className="relative top-px">
+                    {t('ccAgent.workdirBrowse.treeMenu.download', { defaultValue: 'Download' })}
+                  </span>
                 </DropdownMenuItem>
               )}
-              {onRename && (
+              {!isRootMenu && onRename && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onRename(entry);
                   }}
@@ -771,10 +781,10 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {onDeleteFile && (
+              {!isRootMenu && onDeleteFile && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onDeleteFile(entry);
                   }}
@@ -788,10 +798,10 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               )}
               {/* remote 会话不传 onRevealInFolder(文件在远端,本机文件管理器
                   打不开),菜单项整个隐藏而不是点了没反应。 */}
-              {onRevealInFolder && (
+              {!isRootMenu && onRevealInFolder && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onRevealInFolder(entry);
                   }}
@@ -804,12 +814,12 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                 </DropdownMenuItem>
               )}
             </>
-          ) : menu ? (
+          ) : menuEntry ? (
             <>
               {onOpenInFileBrowser && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onOpenInFileBrowser(entry);
                   }}
@@ -821,10 +831,10 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {canOpenEntryInSidebarBrowser(menu.entry) && (
+              {canOpenEntryInSidebarBrowser(menuEntry) && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onOpenInSidebarBrowser?.(entry);
                   }}
@@ -839,7 +849,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               {onCopyFilePath && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onCopyFilePath(entry);
                   }}
@@ -851,23 +861,25 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {onDownload && (
+              {!isRootMenu && onDownload && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onDownload(entry);
                   }}
                   className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
                 >
                   <Download className="mr-2 h-3.5 w-3.5 shrink-0" />
-                  <span className="relative top-px">{t('ccAgent.workdirBrowse.treeMenu.download', { defaultValue: 'Download' })}</span>
+                  <span className="relative top-px">
+                    {t('ccAgent.workdirBrowse.treeMenu.download', { defaultValue: 'Download' })}
+                  </span>
                 </DropdownMenuItem>
               )}
-              {onRename && (
+              {!isRootMenu && onRename && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onRename(entry);
                   }}
@@ -881,10 +893,10 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               )}
               {/* remote 会话不传 onRevealInFolder(文件在远端,本机文件管理器
                   打不开),菜单项整个隐藏而不是点了没反应。 */}
-              {onRevealInFolder && (
+              {!isRootMenu && onRevealInFolder && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onRevealInFolder(entry);
                   }}
@@ -896,10 +908,10 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {canOpenEntryInBrowser(menu.entry) && (
+              {canOpenEntryInBrowser(menuEntry) && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onOpenInBrowser?.(entry);
                   }}
@@ -911,10 +923,10 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {onDeleteFile && (
+              {!isRootMenu && onDeleteFile && menuEntry && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menu.entry;
+                    const entry = menuEntry;
                     close();
                     onDeleteFile(entry);
                   }}
@@ -933,6 +945,63 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     </div>
   );
 });
+
+interface RootTreeRowProps {
+  name: string;
+  expanded: boolean;
+  dropTarget: boolean;
+  onToggle: () => void;
+  onContextMenu: (event: React.MouseEvent) => void;
+  onTreeDragOver: (event: DragEvent<HTMLDivElement>) => void;
+  onTreeDrop: (event: DragEvent<HTMLDivElement>) => void;
+}
+
+function RootTreeRow({
+  name,
+  expanded,
+  dropTarget,
+  onToggle,
+  onContextMenu,
+  onTreeDragOver,
+  onTreeDrop,
+}: RootTreeRowProps) {
+  const Chev = expanded ? ChevronDown : ChevronRight;
+  const Icon = expanded ? FolderOpen : Folder;
+
+  return (
+    <div
+      data-tree-root
+      onClick={onToggle}
+      onContextMenu={onContextMenu}
+      onDragOver={onTreeDragOver}
+      onDrop={onTreeDrop}
+      className={cn(
+        'flex h-7 w-full shrink-0 cursor-pointer items-center rounded-md pr-2 text-13 text-foreground transition-colors',
+        dropTarget
+          ? 'bg-sidebar-item-active ring-1 ring-inset ring-[var(--focus-ring)]'
+          : 'hover:bg-sidebar-item-hover',
+      )}
+    >
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggle();
+        }}
+        aria-expanded={expanded}
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 bg-transparent p-0 pl-2 text-left text-inherit focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]"
+      >
+        <Chev size={12} strokeWidth={2} className="shrink-0 text-[var(--cmd-palette-item-meta)]" />
+        <Icon
+          size={14}
+          strokeWidth={1.75}
+          className="shrink-0 text-[var(--cmd-palette-item-meta)]"
+        />
+        <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+      </button>
+    </div>
+  );
+}
 
 interface FileTreeRowProps {
   entry: DirEntry;
