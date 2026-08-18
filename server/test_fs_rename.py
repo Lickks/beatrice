@@ -64,7 +64,7 @@ class FsRenameRpcTests(unittest.TestCase):
         self.store = store_for_test(base / "operators")
         self.operator = self.store.create_operator("alice")
         self.workspace = self.store.create_workspace(self.operator, "project")
-        self.ctx = AuthContext(kind="operator", operator=self.operator, token_id="test")
+        self.ctx = AuthContext(kind="operator", operator=self.operator)
         self.router = RpcRouter(self.store)
 
     def tearDown(self) -> None:

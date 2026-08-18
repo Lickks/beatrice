@@ -45,9 +45,9 @@ NODE_TABLES["operators"] = {
 BUSINESS_TABLES = ("operators", "workspaces", "sessions", "turns", "approvals")
 USAGE_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "total_cost_usd")
 CP_COUNT_TABLES = ("schema_meta", "nodes", "node_credentials", "users", "user_node_assignments", "control_sessions", "platform_settings")
-NODE_COUNT_TABLES = ("operators", "tokens", "workspaces", "sessions", "turns", "approvals", "claims", "platform_settings")
+NODE_COUNT_TABLES = ("operators", "workspaces", "sessions", "turns", "approvals", "platform_settings")
 CP_REPLACE_TABLES = ("control_sessions", "user_node_assignments", "users", "platform_settings")
-NODE_REPLACE_TABLES = ("approvals", "turns", "sessions", "workspaces", "claims", "tokens", "operators", "platform_settings")
+NODE_REPLACE_TABLES = ("approvals", "turns", "sessions", "workspaces", "operators", "platform_settings")
 EXPECTED_FKS = {
     "control_plane": {
         ("user_node_assignments", "user_id", "users", "id"),

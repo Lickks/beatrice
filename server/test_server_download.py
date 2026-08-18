@@ -382,9 +382,6 @@ class DownloadTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(self._download(self.alice_token, "many.bin").status_code, 200)
         self.assertEqual(self._download("invalid-token", "many.bin").status_code, 401)
-        _, legacy_token = self.store.issue_token("alice", "legacy-test")
-        self.assertEqual(self._rpc(legacy_token, "whoami").status_code, 401)
-        self.assertEqual(self._download(legacy_token, "many.bin").status_code, 401)
 
     def test_binary_large_empty_and_safe_disposition(self) -> None:
         cases = {

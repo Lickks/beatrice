@@ -117,11 +117,6 @@ class RpcRouter:
             "admin_operator_archive": self.admin_operator_archive,
             "admin_operator_delete": self.admin_operator_delete,
             "admin_operator_reset_password": self.admin_operator_reset_password,
-            "admin_token_list": self.admin_token_list,
-            "admin_token_issue": self.admin_token_issue,
-            "admin_token_revoke": self.admin_token_revoke,
-            "admin_token_revoke_all": self.admin_token_revoke_all,
-            "admin_token_rotate": self.admin_token_rotate,
             "admin_operator_usage": self.admin_operator_usage,
             "admin_usage_overview": self.admin_usage_overview,
             "admin_public_base_url": self.admin_public_base_url,
@@ -1313,10 +1308,6 @@ class RpcRouter:
             create_unix = create_unix_raw.strip().lower() in ("1", "true", "yes", "on")
         else:
             create_unix = bool(create_unix_raw)
-        issue_pack = params.get("issue_connection_pack", params.get("issue_pack", False))
-        if isinstance(issue_pack, str):
-            issue_pack = issue_pack.strip().lower() not in ("0", "false", "no", "off")
-        server_url = params.get("server_url")
         ws_q = params.get("workspace_quota_bytes")
         if ws_q is not None:
             try:
@@ -1334,8 +1325,6 @@ class RpcRouter:
                 home_dir=params.get("home_dir"),
                 credential_mode=params.get("credential_mode"),
                 create_unix_user=create_unix,
-                issue_connection_pack=bool(issue_pack),
-                server_url=str(server_url).strip() if server_url else None,
                 auto_provision=True,
                 workspace_quota_bytes=ws_q,
             )
@@ -1425,7 +1414,7 @@ class RpcRouter:
         return res
 
     def admin_operator_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """物理删除账号（不可恢复）：工作区文件、连接包/token、会话与用量记录全删。
+        """物理删除账号（不可恢复）：工作区文件、会话与用量记录全删。
 
         Web 端必须先二次确认并向管理员展示后果。
         """
@@ -1489,27 +1478,6 @@ class RpcRouter:
             raise RpcError("operator not found", "not_found", 404)
         return op
 
-    def admin_token_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        op = params.get("operator")
-        return {"tokens": self.store.list_tokens(str(op) if op else None)}
-
-    def admin_token_issue(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        operator = str(params.get("operator") or "").strip()
-        if not operator:
-            raise RpcError("operator required", "bad_params")
-        label = str(params.get("label") or "")
-        server_url = params.get("server_url")
-        try:
-            return self.admin.issue_token_pack(
-                operator,
-                label=label,
-                server_url=str(server_url) if server_url else None,
-            )
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
     def admin_operator_reset_password(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         name = str(params.get("name") or params.get("id") or "").strip()
@@ -1519,40 +1487,6 @@ class RpcRouter:
         if not res.get("ok"):
             raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
         return res
-
-    def admin_token_revoke(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        token_id = str(params.get("token_id") or params.get("id") or "").strip()
-        if not token_id:
-            raise RpcError("token_id required", "bad_params")
-        ok = self.admin.revoke_token(token_id)
-        if not ok:
-            raise RpcError("token not found or already revoked", "not_found", 404)
-        return {"revoked": True, "token_id": token_id}
-
-    def admin_token_revoke_all(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        operator = str(params.get("operator") or "").strip()
-        if not operator:
-            raise RpcError("operator required", "bad_params")
-        n = self.admin.revoke_all_tokens(operator)
-        return {"revoked": n, "operator": operator}
-
-    def admin_token_rotate(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        operator = str(params.get("operator") or "").strip()
-        if not operator:
-            raise RpcError("operator required", "bad_params")
-        label = str(params.get("label") or "rotate")
-        server_url = params.get("server_url")
-        try:
-            return self.admin.rotate_pack(
-                operator,
-                label=label,
-                server_url=str(server_url) if server_url else None,
-            )
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
 
     def admin_operator_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)

@@ -138,7 +138,7 @@ class PlatformSettingsTests(unittest.TestCase):
         admin.settings = self.settings
         admin.platform_settings_get.side_effect = lambda **_: ps.snapshot()
         router = RpcRouter(self.store, admin=admin)
-        ctx = AuthContext(kind="operator", operator=operator, token_id="token-1")
+        ctx = AuthContext(kind="operator", operator=operator)
 
         with self.assertRaises(HTTPException) as denied:
             router.dispatch(ctx, "admin_platform_settings_get", {})

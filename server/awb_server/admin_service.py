@@ -72,8 +72,6 @@ class AdminService:
         home_dir: str | None = None,
         credential_mode: str | None = None,
         create_unix_user: bool | None = None,
-        issue_connection_pack: bool = False,
-        server_url: str | None = None,
         auto_provision: bool = True,
         workspace_quota_bytes: int | None = None,
     ) -> dict[str, Any]:
@@ -87,7 +85,6 @@ class AdminService:
           5. default workspace ``default`` (op-owned)
 
         Fail closed when the POSIX identity or sandbox cannot be provisioned.
-        Connection pack issuance is opt-in (automation); product path is account login.
         """
         mode = "os_user_sandbox"
         cred = (credential_mode or self.settings.credential_default_mode).strip().lower()
@@ -156,8 +153,6 @@ class AdminService:
                     # Soft note: account exists; caller sees doctor failures.
                     provision["warning"] = "os tree provisioned but doctor reported issues"
             except Exception as e:  # noqa: BLE001
-                # Fail closed for product isolation: do not hand out a pack that
-                # will write to $HOME/docs because workspaces are root-owned.
                 raise ValueError(
                     f"isolation_provision_failed: {e}"
                 ) from e
@@ -227,15 +222,6 @@ class AdminService:
         }
         if provision is not None:
             out["provision"] = provision
-        # Connection pack is opt-in (automation); product path is account login.
-        if issue_connection_pack:
-            pack = self.issue_token_pack(
-                op.name,
-                label="connection-pack",
-                server_url=server_url,
-                with_claim=False,
-            )
-            out["connection_pack"] = pack
         return out
 
     def provision_operator(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
@@ -399,8 +385,8 @@ class AdminService:
     def delete_operator(self, name_or_id: str) -> dict[str, Any]:
         """物理删除账号：停 runtime → 删 DB 行（含 usage）→ 删 personal_root → userdel。
 
-        不可恢复。Web 端必须先二次确认并展示后果（工作区文件、连接包/token、
-        会话与用量记录全部永久删除）。删除前先归档/导出需要保留的数据。
+        不可恢复。Web 端必须先二次确认并展示后果（工作区文件、会话与用量
+        记录全部永久删除）。删除前先归档/导出需要保留的数据。
         """
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
@@ -591,7 +577,6 @@ class AdminService:
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return None
-        tokens = self.store.list_tokens(op.name)
         workspaces = [
             {
                 "id": w.id,
@@ -626,7 +611,6 @@ class AdminService:
             "workspace_usage_bytes": quota["workspace_usage_bytes"],
             "workspace_quota_used_percent": quota["workspace_quota_used_percent"],
             "doctor": doctor,
-            "tokens": tokens,
             "workspaces": workspaces,
             "sessions": sessions[:50],
         }
@@ -666,77 +650,23 @@ class AdminService:
             return None
         return {"name": op.name, "active": op.active}
 
-    def issue_token_pack(
-        self,
-        operator_name: str,
-        *,
-        label: str = "",
-        server_url: str | None = None,
-    ) -> dict[str, Any]:
-        tid, plain = self.store.issue_token(operator_name, label)
-        op = self.store.get_operator_by_name(operator_name)
-        assert op is not None
-        base = (server_url or self.public_base_url or "").rstrip("/")
-        if not base:
-            base = "http://127.0.0.1:8788"
-        profile = {
-            "server_url": base,
-            "access_token": plain,
-            "operator": op.name,
-            "display_name": op.display_name,
-        }
-        # Persist pack so admin UI can re-open the same JSON later.
-        self.store.set_token_profile(tid, profile)
-        return {
-            "token_id": tid,
-            "access_token": plain,
-            "operator": op.name,
-            "label": label or "",
-            "client_profile": profile,
-        }
-
     def reset_operator_password(self, name_or_id: str) -> dict[str, Any]:
-        """生成新密码并设置；联动吊销该账号全部 token（旧会话立即失效）。
+        """生成新密码并设置。
 
         忘记密码/两边都忘了的场景统一走这里：不依赖旧密码，生成新密码返回
-        明文一次（关闭后只能再次重置），并踢掉全部旧登录会话。
+        明文一次（关闭后只能再次重置）。
         """
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         password = new_initial_password()
         self.store.set_operator_password(op.name, password)
-        revoked = self.store.revoke_all_tokens(op.name)
         return {
             "ok": True,
             "operator": op.name,
             "display_name": op.display_name,
             "password": password,
-            "revoked_tokens": revoked,
         }
-
-    def revoke_token(self, token_id: str) -> bool:
-        return self.store.revoke_token(token_id)
-
-    def revoke_all_tokens(self, operator_name: str) -> int:
-        return self.store.revoke_all_tokens(operator_name)
-
-    def rotate_pack(
-        self,
-        operator_name: str,
-        *,
-        label: str = "rotate",
-        server_url: str | None = None,
-    ) -> dict[str, Any]:
-        """Revoke all tokens for operator then issue a fresh token pack."""
-        revoked = self.revoke_all_tokens(operator_name)
-        pack = self.issue_token_pack(
-            operator_name,
-            label=label or "rotate",
-            server_url=server_url,
-        )
-        pack["revoked_count"] = revoked
-        return pack
 
     def operator_usage(
         self, operator_name: str, *, days: int = 30

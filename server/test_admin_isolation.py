@@ -95,19 +95,37 @@ def test_create_operator_cannot_disable_unix_user() -> None:
                 raise AssertionError("expected Unix identity provisioning to be mandatory")
 
 
-def test_lifecycle_blocks_auth_and_resume_requires_new_token() -> None:
+def test_lifecycle_updates_operator_without_legacy_tokens() -> None:
     with tempfile.TemporaryDirectory() as td:
         svc, store, _ = _service(Path(td))
         _create(svc)
-        _, token = store.issue_token("alice", "first")
-        assert store.resolve_access_token(token) is not None
         suspended = svc.suspend_operator("alice")
         assert suspended["ok"] is True
-        assert store.resolve_access_token(token) is None
-        svc.resume_operator("alice")
-        assert store.resolve_access_token(token) is None
-        _, replacement = store.issue_token("alice", "replacement")
-        assert store.resolve_access_token(replacement) is not None
+        assert store.get_operator_by_name("alice").active is False
+        resumed = svc.resume_operator("alice")
+        assert resumed["ok"] is True
+        assert store.get_operator_by_name("alice").active is True
+
+
+def test_store_startup_physically_drops_legacy_auth_tables() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _, store, settings = _service(root)
+        with store._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("CREATE TABLE tokens (secret MEDIUMTEXT NOT NULL)")
+                cur.execute("CREATE TABLE claims (payload_json MEDIUMTEXT NOT NULL)")
+                cur.execute("INSERT INTO tokens(secret) VALUES (%s)", ("awb_plaintext",))
+                cur.execute("INSERT INTO claims(payload_json) VALUES (%s)", ('{"access_token":"secret"}',))
+        Store(settings.mysql_config(), root / "operators")
+        with store._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT TABLE_NAME FROM information_schema.TABLES "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME IN ('tokens', 'claims')",
+                    (settings.mysql_config().database,),
+                )
+                assert cur.fetchall() == ()
 
 
 def test_archive_preserves_unix_identity() -> None:

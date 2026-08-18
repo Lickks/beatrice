@@ -35,23 +35,9 @@ def _days_ago_iso(days: int) -> str:
     return (datetime.now(_TZ) - timedelta(days=max(0, days))).isoformat(timespec="seconds")
 
 
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def new_token() -> str:
-    # awb_ prefix helps grepping / accidental paste detection
-    return "awb_" + secrets.token_urlsafe(32)
-
-
 def new_id(prefix: str = "") -> str:
     body = uuid.uuid4().hex[:16]
     return f"{prefix}{body}" if prefix else body
-
-
-def new_claim_code() -> str:
-    # short-ish redeem code for /claim/<code>
-    return secrets.token_urlsafe(18)
 
 
 # ── 账号密码（scrypt 哈希，绝不落明文） ─────────────────────────────────────
@@ -204,7 +190,6 @@ class Workspace:
 class AuthContext:
     kind: str  # "admin" | "operator"
     operator: Operator | None = None
-    token_id: str | None = None
 
 
 class Store:
@@ -214,8 +199,6 @@ class Store:
         self.mysql = mysql
         self.operators_root = Path(operators_root)
         self.operators_root.mkdir(parents=True, exist_ok=True)
-        # Instant revoke denylist (hash → rejected without relying on stale reads)
-        self._denied_hashes: set[str] = set()
         self._ensure_database()
         self._init_schema()
 
@@ -255,6 +238,7 @@ class Store:
             conn.close()
 
     def _init_schema(self) -> None:
+        self._drop_legacy_auth_tables()
         ddl = [
             """
             CREATE TABLE IF NOT EXISTS operators (
@@ -275,21 +259,6 @@ class Store:
                 workspace_quota_bytes BIGINT NULL,
                 updated_at VARCHAR(32) NULL,
                 UNIQUE KEY uq_operators_name (name)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS tokens (
-                id VARCHAR(64) PRIMARY KEY,
-                operator_id VARCHAR(64) NOT NULL,
-                token_hash VARCHAR(64) NOT NULL,
-                label VARCHAR(256) NULL,
-                created_at VARCHAR(32) NOT NULL,
-                revoked_at VARCHAR(32) NULL,
-                last_used_at VARCHAR(32) NULL,
-                UNIQUE KEY uq_tokens_hash (token_hash),
-                KEY idx_tokens_hash (token_hash),
-                KEY idx_tokens_op (operator_id),
-                CONSTRAINT fk_tokens_op FOREIGN KEY (operator_id) REFERENCES operators(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
             """
@@ -362,23 +331,6 @@ class Store:
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
             """
-            CREATE TABLE IF NOT EXISTS claims (
-                id VARCHAR(64) PRIMARY KEY,
-                code_hash VARCHAR(64) NOT NULL,
-                operator_id VARCHAR(64) NOT NULL,
-                token_id VARCHAR(64) NULL,
-                label VARCHAR(256) NULL,
-                payload_json MEDIUMTEXT NULL,
-                expires_at VARCHAR(32) NOT NULL,
-                redeemed_at VARCHAR(32) NULL,
-                revoked_at VARCHAR(32) NULL,
-                created_at VARCHAR(32) NOT NULL,
-                UNIQUE KEY uq_claims_code (code_hash),
-                KEY idx_claims_op (operator_id),
-                CONSTRAINT fk_claims_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
             CREATE TABLE IF NOT EXISTS platform_settings (
                 setting_key VARCHAR(128) PRIMARY KEY,
                 value_json MEDIUMTEXT NOT NULL,
@@ -394,7 +346,6 @@ class Store:
         self._migrate_turns_usage_columns()
         self._migrate_operator_isolation_columns()
         self._migrate_workspace_quota_column()
-        self._migrate_token_profile_json()
         self._migrate_operator_password_column()
 
     def _migrate_workspace_quota_column(self) -> None:
@@ -427,17 +378,16 @@ class Store:
                         "ALTER TABLE operators ADD COLUMN password_hash VARCHAR(256) NULL"
                     )
 
-    def _migrate_token_profile_json(self) -> None:
-        """Persist client_profile on tokens so connection packs can be re-viewed."""
+    def _drop_legacy_auth_tables(self) -> None:
+        """Physically remove legacy connection-pack secrets before schema migration."""
         with self._conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'tokens' AND COLUMN_NAME = 'profile_json'",
-                    (self.mysql.database,),
-                )
-                if not cur.fetchone():
-                    cur.execute("ALTER TABLE tokens ADD COLUMN profile_json MEDIUMTEXT NULL")
+                cur.execute("SET FOREIGN_KEY_CHECKS=0")
+                try:
+                    cur.execute("DROP TABLE IF EXISTS claims")
+                    cur.execute("DROP TABLE IF EXISTS tokens")
+                finally:
+                    cur.execute("SET FOREIGN_KEY_CHECKS=1")
 
     def _migrate_turns_usage_columns(self) -> None:
         """Add usage columns on existing DBs created before usage tracking."""
@@ -793,26 +743,12 @@ class Store:
                     "UPDATE operators SET active = %s WHERE id = %s",
                     (active, op.id),
                 )
-                cur.execute(
-                    "SELECT token_hash FROM tokens "
-                    "WHERE operator_id = %s AND revoked_at IS NULL",
-                    (op.id,),
-                )
-                rows = cur.fetchall()
-                cur.execute(
-                    "UPDATE tokens SET revoked_at = %s "
-                    "WHERE operator_id = %s AND revoked_at IS NULL",
-                    (_now(), op.id),
-                )
-        for r in rows:
-            self._deny_token_hash(r["token_hash"])
         return self.get_operator(op.id)
 
     def delete_operator(self, name_or_id: str) -> Operator | None:
-        """物理删除一个 operator 的全部数据行（usage/turns、sessions、workspaces、claims、tokens、operators）。
+        """物理删除一个 operator 的业务数据行。
 
         调用方负责先停 runtime、再删 Linux 用户与 personal_root 目录。
-        已签发未使用的 token 一并加入即时 deny 名单，防止行删除瞬间仍可认证。
         返回删除前的 Operator 行；不存在返回 None。
         """
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
@@ -820,17 +756,10 @@ class Store:
             return None
         with self._conn() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT token_hash FROM tokens WHERE operator_id = %s", (op.id,))
-                hashes = [r["token_hash"] for r in cur.fetchall()]
-                # 子表先删（tokens/sessions/claims 均带 FK → operators，sessions 还 FK → workspaces）。
                 cur.execute("DELETE FROM turns WHERE operator_id = %s", (op.id,))
                 cur.execute("DELETE FROM sessions WHERE operator_id = %s", (op.id,))
                 cur.execute("DELETE FROM workspaces WHERE operator_id = %s", (op.id,))
-                cur.execute("DELETE FROM claims WHERE operator_id = %s", (op.id,))
-                cur.execute("DELETE FROM tokens WHERE operator_id = %s", (op.id,))
                 cur.execute("DELETE FROM operators WHERE id = %s", (op.id,))
-        for h in hashes:
-            self._deny_token_hash(h)
         return op
 
     def set_operator_isolation(
@@ -898,170 +827,6 @@ class Store:
         root.mkdir(parents=True, exist_ok=True)
         (root / "workspaces").mkdir(exist_ok=True)
         return root
-
-    # --- tokens ---
-
-    def issue_token(self, operator_name: str, label: str | None = None) -> tuple[str, str]:
-        """Returns (token_id, plaintext_token). Call set_token_profile to store the pack."""
-        op = self.get_operator_by_name(operator_name)
-        if not op or not op.active:
-            raise ValueError(f"unknown operator: {operator_name}")
-        self.ensure_personal_root(op)
-        plain = new_token()
-        tid = new_id("tok_")
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO tokens(id, operator_id, token_hash, label, created_at) "
-                    "VALUES(%s,%s,%s,%s,%s)",
-                    (tid, op.id, hash_token(plain), label or "", _now()),
-                )
-        return tid, plain
-
-    def set_token_profile(self, token_id: str, profile: dict[str, Any]) -> None:
-        """Store flat client_profile JSON for re-view / re-download."""
-        payload = json.dumps(profile, ensure_ascii=False)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE tokens SET profile_json = %s WHERE id = %s",
-                    (payload, token_id),
-                )
-
-    def revoke_token(self, token_id: str) -> bool:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT token_hash FROM tokens WHERE id = %s AND revoked_at IS NULL",
-                    (token_id,),
-                )
-                row = cur.fetchone()
-                if not row:
-                    return False
-                cur.execute(
-                    "UPDATE tokens SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
-                    (_now(), token_id),
-                )
-                ok = cur.rowcount > 0
-        if ok:
-            self._deny_token_hash(row["token_hash"])
-        return ok
-
-    def revoke_token_by_hash(self, plain: str) -> bool:
-        h = hash_token(plain)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE tokens SET revoked_at = %s WHERE token_hash = %s AND revoked_at IS NULL",
-                    (_now(), h),
-                )
-                ok = cur.rowcount > 0
-        if ok:
-            self._deny_token_hash(h)
-        return ok
-
-    def revoke_all_tokens(self, operator_name: str) -> int:
-        op = self.get_operator_by_name(operator_name)
-        if not op:
-            return 0
-        now = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT token_hash FROM tokens WHERE operator_id = %s AND revoked_at IS NULL",
-                    (op.id,),
-                )
-                rows = cur.fetchall()
-                cur.execute(
-                    "UPDATE tokens SET revoked_at = %s WHERE operator_id = %s AND revoked_at IS NULL",
-                    (now, op.id),
-                )
-                n = cur.rowcount
-        for r in rows:
-            self._deny_token_hash(r["token_hash"])
-        return int(n or 0)
-
-    def _deny_token_hash(self, token_hash: str) -> None:
-        self._denied_hashes.add(token_hash)
-
-    def clear_deny_cache(self) -> None:
-        self._denied_hashes.clear()
-
-    def list_tokens(self, operator_name: str | None = None) -> list[dict[str, Any]]:
-        q = (
-            "SELECT t.id, t.label, t.created_at, t.revoked_at, t.last_used_at, t.profile_json, "
-            "o.name AS operator "
-            "FROM tokens t JOIN operators o ON o.id = t.operator_id"
-        )
-        args: tuple = ()
-        if operator_name:
-            q += " WHERE o.name = %s"
-            args = (operator_name,)
-        q += " ORDER BY t.created_at DESC"
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(q, args)
-                rows = cur.fetchall()
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            d = dict(r)
-            raw = d.pop("profile_json", None)
-            if raw:
-                try:
-                    d["client_profile"] = json.loads(raw) if isinstance(raw, str) else raw
-                except (TypeError, json.JSONDecodeError):
-                    d["client_profile"] = None
-            else:
-                d["client_profile"] = None
-            out.append(d)
-        return out
-
-    def resolve_access_token(self, plain: str) -> AuthContext | None:
-        h = hash_token(plain)
-        if h in self._denied_hashes:
-            return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT t.id AS token_id, t.revoked_at, o.id, o.name, o.display_name, "
-                    "o.personal_root, o.created_at, o.active, o.isolation_mode, "
-                    "o.unix_user, o.unix_uid, o.unix_gid, o.home_dir, o.credential_mode, "
-                    "o.lifecycle, o.created_unix "
-                    "FROM tokens t JOIN operators o ON o.id = t.operator_id "
-                    "WHERE t.token_hash = %s",
-                    (h,),
-                )
-                row = cur.fetchone()
-                if not row:
-                    return None
-                if row["revoked_at"]:
-                    self._denied_hashes.add(h)
-                    return None
-                # isolation_degraded operators may still authenticate (view own
-                # files/sessions); new turns are blocked at the RPC/bridge guards.
-                if not row["active"] or row["lifecycle"] not in ("active", "isolation_degraded"):
-                    return None
-                cur.execute(
-                    "UPDATE tokens SET last_used_at = %s WHERE id = %s",
-                    (_now(), row["token_id"]),
-                )
-        op = Operator(
-            id=row["id"],
-            name=row["name"],
-            display_name=row["display_name"],
-            personal_root=row["personal_root"],
-            created_at=row["created_at"],
-            active=bool(row["active"]),
-            isolation_mode="os_user_sandbox",
-            unix_user=row.get("unix_user"),
-            unix_uid=row.get("unix_uid"),
-            unix_gid=row.get("unix_gid"),
-            home_dir=row.get("home_dir"),
-            credential_mode=str(row.get("credential_mode") or "inherit"),
-            lifecycle=str(row.get("lifecycle") or "active"),
-            created_unix=bool(row.get("created_unix")),
-        )
-        return AuthContext(kind="operator", operator=op, token_id=row["token_id"])
 
     # --- workspaces ---
 
@@ -2013,122 +1778,6 @@ class Store:
                 rows = cur.fetchall()
         return [dict(r) for r in rows]
 
-    # --- claims (one-time connection packs) ---
-
-    def create_claim(
-        self,
-        *,
-        operator: Operator,
-        token_id: str | None,
-        payload: dict[str, Any],
-        ttl_hours: int = 72,
-        label: str = "",
-    ) -> tuple[str, str, dict[str, Any]]:
-        """Returns (claim_id, plaintext_code, meta). Payload stored until redeem."""
-        code = new_claim_code()
-        cid = new_id("clm_")
-        created = _now()
-        expires_at = (
-            datetime.now(_TZ) + timedelta(hours=max(1, int(ttl_hours)))
-        ).isoformat(timespec="seconds")
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO claims(id, code_hash, operator_id, token_id, label, "
-                    "payload_json, expires_at, redeemed_at, revoked_at, created_at) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,NULL,NULL,%s)",
-                    (
-                        cid,
-                        hash_token(code),
-                        operator.id,
-                        token_id,
-                        label or "",
-                        json.dumps(payload, ensure_ascii=False),
-                        expires_at,
-                        created,
-                    ),
-                )
-        meta = {
-            "id": cid,
-            "operator": operator.name,
-            "token_id": token_id,
-            "label": label or "",
-            "expires_at": expires_at,
-            "created_at": created,
-            "redeemed_at": None,
-            "revoked_at": None,
-        }
-        return cid, code, meta
-
-    def list_claims(self, operator_name: str | None = None) -> list[dict[str, Any]]:
-        q = (
-            "SELECT c.id, c.token_id, c.label, c.expires_at, c.redeemed_at, c.revoked_at, "
-            "c.created_at, o.name AS operator, "
-            "(c.payload_json IS NOT NULL) AS has_payload "
-            "FROM claims c JOIN operators o ON o.id = c.operator_id"
-        )
-        args: tuple = ()
-        if operator_name:
-            q += " WHERE o.name = %s"
-            args = (operator_name,)
-        q += " ORDER BY c.created_at DESC"
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(q, args)
-                rows = cur.fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            d["has_payload"] = bool(d.get("has_payload"))
-            out.append(d)
-        return out
-
-    def revoke_claim(self, claim_id: str) -> bool:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE claims SET revoked_at = %s, payload_json = NULL "
-                    "WHERE id = %s AND revoked_at IS NULL AND redeemed_at IS NULL",
-                    (_now(), claim_id),
-                )
-                return cur.rowcount > 0
-
-    def redeem_claim(self, plain_code: str) -> dict[str, Any] | None:
-        """One-shot redeem. Returns payload dict or None if invalid/used/expired."""
-        h = hash_token(plain_code.strip())
-        now = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT c.*, o.name AS operator_name, o.display_name "
-                    "FROM claims c JOIN operators o ON o.id = c.operator_id "
-                    "WHERE c.code_hash = %s",
-                    (h,),
-                )
-                row = cur.fetchone()
-                if not row:
-                    return None
-                if row["revoked_at"] or row["redeemed_at"] or not row["payload_json"]:
-                    return None
-                if row["expires_at"] < now:
-                    cur.execute(
-                        "UPDATE claims SET payload_json = NULL WHERE id = %s",
-                        (row["id"],),
-                    )
-                    return None
-                try:
-                    payload = json.loads(row["payload_json"])
-                except json.JSONDecodeError:
-                    return None
-                cur.execute(
-                    "UPDATE claims SET redeemed_at = %s, payload_json = NULL WHERE id = %s "
-                    "AND redeemed_at IS NULL AND revoked_at IS NULL",
-                    (now, row["id"]),
-                )
-                if cur.rowcount <= 0:
-                    return None
-        return payload if isinstance(payload, dict) else None
-
     # --- stats ---
 
     def admin_stats(self) -> dict[str, Any]:
@@ -2138,10 +1787,6 @@ class Store:
                 op_total = int(cur.fetchone()["n"])
                 cur.execute("SELECT COUNT(*) AS n FROM operators WHERE active = 1")
                 op_active = int(cur.fetchone()["n"])
-                cur.execute("SELECT COUNT(*) AS n FROM tokens WHERE revoked_at IS NULL")
-                tok_active = int(cur.fetchone()["n"])
-                cur.execute("SELECT COUNT(*) AS n FROM tokens WHERE revoked_at IS NOT NULL")
-                tok_revoked = int(cur.fetchone()["n"])
                 cur.execute("SELECT COUNT(*) AS n FROM workspaces")
                 ws_total = int(cur.fetchone()["n"])
                 cur.execute("SELECT COUNT(*) AS n FROM sessions")
@@ -2156,22 +1801,13 @@ class Store:
                     "SELECT COUNT(*) AS n FROM turns WHERE created_at >= %s", (since,)
                 )
                 turns_24h = int(cur.fetchone()["n"])
-                cur.execute(
-                    "SELECT COUNT(*) AS n FROM claims WHERE redeemed_at IS NULL "
-                    "AND revoked_at IS NULL AND payload_json IS NOT NULL AND expires_at >= %s",
-                    (_now(),),
-                )
-                claims_open = int(cur.fetchone()["n"])
         return {
             "operators_total": op_total,
             "operators_active": op_active,
-            "tokens_active": tok_active,
-            "tokens_revoked": tok_revoked,
             "workspaces_total": ws_total,
             "sessions_total": sess_total,
             "sessions_running": sess_running,
             "turns_24h": turns_24h,
-            "claims_open": claims_open,
         }
 
     def operator_counts(self) -> list[dict[str, Any]]:
@@ -2182,8 +1818,6 @@ class Store:
                     SELECT o.id, o.name, o.display_name, o.personal_root, o.created_at, o.active,
                       o.isolation_mode, o.unix_user, o.unix_uid, o.unix_gid, o.home_dir,
                       o.lifecycle, o.credential_mode, o.created_unix,
-                      (SELECT COUNT(*) FROM tokens t
-                         WHERE t.operator_id = o.id AND t.revoked_at IS NULL) AS tokens_active,
                       (SELECT COUNT(*) FROM workspaces w WHERE w.operator_id = o.id) AS workspaces,
                       (SELECT COUNT(*) FROM sessions s WHERE s.operator_id = o.id) AS sessions
                     FROM operators o
@@ -2268,8 +1902,6 @@ class Store:
             "approvals",
             "turns",
             "sessions",
-            "claims",
-            "tokens",
             "workspaces",
             "operators",
             "platform_settings",
@@ -2280,4 +1912,3 @@ class Store:
                 for t in tables:
                     cur.execute(f"TRUNCATE TABLE `{t}`")
                 cur.execute("SET FOREIGN_KEY_CHECKS=1")
-        self.clear_deny_cache()

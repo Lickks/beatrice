@@ -285,7 +285,7 @@ def test_rpc_rejects_workspace_pointing_at_state() -> None:
             created_at="t",
         )
         router = RpcRouter(_Store())  # type: ignore[arg-type]
-        ctx = AuthContext(kind="operator", operator=op, token_id="tok")
+        ctx = AuthContext(kind="operator", operator=op)
         try:
             router._workspace_root(ctx, {"workspace": "state"})
         except RpcError as e:

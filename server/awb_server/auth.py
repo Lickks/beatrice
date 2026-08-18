@@ -35,7 +35,6 @@ def authenticate(
     node_id: str | None = None,
     node_token_verifier: NodeTokenVerifier | None = None,
     projection_revision: Callable[[str], int | None] | None = None,
-    allow_legacy_tokens: bool = True,
 ) -> AuthContext:
     token = extract_bearer(authorization)
     if not token:
@@ -66,18 +65,10 @@ def authenticate(
                 )
             return AuthContext(kind="operator", operator=operator)
 
-    if not allow_legacy_tokens:
-        raise HTTPException(
-            status_code=401,
-            detail={"error": "invalid node access token", "code": "auth_token_invalid"},
-        )
-    ctx = store.resolve_access_token(token)
-    if ctx is None:
-        raise HTTPException(
-            status_code=401,
-            detail={"error": "invalid or revoked token", "code": "auth_token_invalid"},
-        )
-    return ctx
+    raise HTTPException(
+        status_code=401,
+        detail={"error": "invalid node access token", "code": "auth_token_invalid"},
+    )
 
 
 def secrets_equal(a: str, b: str) -> bool:

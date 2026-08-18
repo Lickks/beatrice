@@ -151,7 +151,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             node_id=node_id,
             node_token_verifier=verifier,
             projection_revision=projections.revision,
-            allow_legacy_tokens=False,
         )
 
     def execution_auth(authorization: str | None = Header(default=None)) -> AuthContext:

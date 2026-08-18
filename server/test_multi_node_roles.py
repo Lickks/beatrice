@@ -46,9 +46,6 @@ class FakeStore:
     def get_operator_by_name(self, value: str):
         return self.operator if value == self.operator.name else None
 
-    def resolve_access_token(self, token: str):
-        return None
-
 
 class ExecutionAuthTests(unittest.TestCase):
     def test_node_access_token_resolves_user_projection(self) -> None:
@@ -69,7 +66,6 @@ class ExecutionAuthTests(unittest.TestCase):
             node_id="node-1",
             node_token_verifier=verifier,
             projection_revision=lambda user_id: 1,
-            allow_legacy_tokens=False,
         )
         self.assertEqual(ctx.kind, "operator")
         self.assertEqual(ctx.operator.name, "user-1")
@@ -82,7 +78,6 @@ class ExecutionAuthTests(unittest.TestCase):
                 node_id="node-1",
                 node_token_verifier=verifier,
                 projection_revision=lambda user_id: 2,
-                allow_legacy_tokens=False,
             )
 
     def test_admin_audience_and_local_admin_are_not_user_tokens(self) -> None:
