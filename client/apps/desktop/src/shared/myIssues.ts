@@ -52,6 +52,29 @@ export function isMyIssueUrl(url: string, issueNumber: number): boolean {
   return parsed.pathname.replace(/\/+$/, '') === `/${owner}/${repo}/issues/${issueNumber}`;
 }
 
+/**
+ * AWB / GitLab 主仓 issue 链接。host 和 group/repo 由管理端配置，不能写死。
+ * 只认 `http(s)://<host>/<group>/<repo>/-/issues/<number>`，容忍尾斜杠。
+ */
+export function isAwbGitlabIssueUrl(url: string, issueNumber: number): boolean {
+  if (!Number.isInteger(issueNumber) || issueNumber < 1) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (!parsed.hostname) return false;
+  const path = parsed.pathname.replace(/\/+$/, '');
+  return new RegExp(`^/.+/-/issues/${issueNumber}$`).test(path);
+}
+
+/** 本机账本可读的提交链接：原版 GitHub 主仓，或 AWB GitLab 主仓。 */
+export function isSubmittedIssueUrl(url: string, issueNumber: number): boolean {
+  return isMyIssueUrl(url, issueNumber) || isAwbGitlabIssueUrl(url, issueNumber);
+}
+
 export type MyIssueSource = 'github-account' | 'cindy-tool' | 'awb-bot';
 
 export interface AwbIssueDetail {

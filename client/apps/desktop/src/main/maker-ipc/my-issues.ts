@@ -8,20 +8,23 @@
  * 属于 engineering-conventions §2 明确允许的查询型例外。
  */
 
-import { ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
 
 import type {
   MyIssuesErrorCode,
   MyIssuesResult,
   MyIssuesSnapshot,
 } from '../../shared/myIssues.js';
+import { isAwbGitlabIssueUrl } from '../../shared/myIssues.js';
 import { getMyIssuesService, getMyIssuesSnapshot } from '../github-issue/myIssuesRuntime.js';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { getAwbHttpClientOrNull } from '../awb/ipc.js';
+import { writeMyIssuesSnapshot } from '../github-issue/myIssuesSnapshotStore.js';
 import { isStaleAccountScopeError } from '../github-issue/myIssuesService.js';
+import { listSubmittedIssues } from '../github-issue/submittedIssueLedger.js';
 import { createLogger } from '../logger.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
-import { MAKER_INVOKE } from './channels.js';
+import { MAKER_INVOKE, MAKER_PUSH } from './channels.js';
 
 const log = createLogger('maker-ipc/my-issues');
 
@@ -51,11 +54,13 @@ function asIssueItem(raw: unknown): MyIssuesResult['items'][number] | null {
   const item = raw as Record<string, unknown>;
   const number = Number(item.number);
   if (!Number.isInteger(number) || number < 1) return null;
+  const url = typeof item.url === 'string' ? item.url : '';
+  if (!isAwbGitlabIssueUrl(url, number)) return null;
   const state = item.state === 'open' || item.state === 'closed' ? item.state : 'unknown';
   const type = item.type === 'bug' || item.type === 'feature' ? item.type : null;
   return {
     number,
-    url: typeof item.url === 'string' ? item.url : '',
+    url,
     title: typeof item.title === 'string' ? item.title : `#${number}`,
     type,
     state,
@@ -66,6 +71,33 @@ function asIssueItem(raw: unknown): MyIssuesResult['items'][number] | null {
   };
 }
 
+function ledgerFallbackItems(): MyIssuesResult['items'] {
+  return listSubmittedIssues()
+    .filter((record) => isAwbGitlabIssueUrl(record.url, record.number))
+    .map((record) => ({
+      number: record.number,
+      url: record.url,
+      title: record.title,
+      type: record.type,
+      state: 'unknown' as const,
+      createdAt: record.submittedAt,
+      updatedAt: null,
+      commentCount: null,
+      sources: ['awb-bot' as const],
+    }));
+}
+
+export function broadcastMyIssuesChanged(): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    try {
+      win.webContents.send(MAKER_PUSH.MY_ISSUES_CHANGED);
+    } catch {
+      // 某个窗口挂了不影响别的
+    }
+  }
+}
+
 async function listMyIssuesForCurrentMode(options: { force?: boolean }): Promise<MyIssuesResult> {
   if (!isAwbProductModeEnabled()) {
     return getMyIssuesService().list(options);
@@ -73,7 +105,7 @@ async function listMyIssuesForCurrentMode(options: { force?: boolean }): Promise
   const client = getAwbHttpClientOrNull();
   if (!client) {
     return {
-      items: [],
+      items: ledgerFallbackItems(),
       githubEnhancement: null,
       githubEnhancementFailed: false,
       degraded: 'not-signed-in',
@@ -88,6 +120,17 @@ async function listMyIssuesForCurrentMode(options: { force?: boolean }): Promise
     const items = (listed?.items ?? [])
       .map(asIssueItem)
       .filter((item): item is NonNullable<typeof item> => item !== null);
+    try {
+      writeMyIssuesSnapshot({
+        items,
+        githubEnhancement: null,
+        cachedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      log.warn('awb my-issues snapshot write failed', {
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
     return {
       items,
       githubEnhancement: null,
@@ -99,7 +142,7 @@ async function listMyIssuesForCurrentMode(options: { force?: boolean }): Promise
     const msg = err instanceof Error ? err.message : String(err);
     log.warn('awb issue_list failed', { detail: msg });
     return {
-      items: [],
+      items: ledgerFallbackItems(),
       githubEnhancement: null,
       githubEnhancementFailed: false,
       degraded: 'fetch-failed',

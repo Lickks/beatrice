@@ -125,8 +125,12 @@ export function useMyIssues(): UseMyIssuesState {
       }
     })();
     void load(false);
+    const off = window.electronAPI.maker.onMyIssuesChanged(() => {
+      void load(true);
+    });
     return () => {
       disposed.current = true;
+      off();
     };
   }, [load]);
 

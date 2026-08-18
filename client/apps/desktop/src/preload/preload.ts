@@ -608,6 +608,7 @@ const fanOutMakerProvidersChanged = createIpcFanOut('maker:provider:changed');
 const fanOutMakerProviderOAuthProgress = createIpcFanOut('maker:provider:oauth:progress');
 // 自定义 MCP 服务器增删改广播 → 设置页 McpServersSection refetch。
 const fanOutMakerMcpChanged = createIpcFanOut('maker:mcp:changed');
+const fanOutMakerMyIssuesChanged = createIpcFanOut('maker:issues:changed');
 // 自定义供应商上游错误的结构化广播（payload = { agent, providerId, providerName, code, retryable, status }）。
 const fanOutMakerProviderUpstreamError = createIpcFanOut('maker:provider:upstream-error');
 // Claude Auto classifier 失败后单会话降级到 ask 的结构化广播。
@@ -2518,7 +2519,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       cb: (event: {
         downloadId: string;
         workdir: string;
-        phase: 'preparing' | 'downloading';
+        phase: 'preparing' | 'downloading' | 'packing';
         totalFiles: number;
         totalBytes: number;
         completedFiles: number;
@@ -5221,6 +5222,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('maker:mcp:custom:refresh'),
     /** 自定义 MCP 变更广播订阅（返回 off）。 */
     onMcpChanged: fanOutMakerMcpChanged,
+    onMyIssuesChanged: fanOutMakerMyIssuesChanged,
     /** 自定义供应商上游错误订阅（payload = { agent, providerId, code, retryable, status, detail? }）。 */
     onProviderUpstreamError: fanOutMakerProviderUpstreamError,
     /** Claude Auto classifier 失败后降级到 ask 的会话级通知。 */

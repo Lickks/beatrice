@@ -70,6 +70,30 @@ describe('normalizeSnapshotItems', () => {
     expect(normalized.sources).toEqual(['cindy-tool', 'github-account']);
   });
 
+  it('保留 AWB GitLab 链接,不改写成 GitHub', () => {
+    const [normalized] = normalizeSnapshotItems([
+      item({
+        number: 80,
+        url: 'https://gitlab.bgintech.local/group/repo/-/issues/80',
+        sources: ['awb-bot'],
+      }),
+    ]);
+    expect(normalized.url).toBe('https://gitlab.bgintech.local/group/repo/-/issues/80');
+    expect(normalized.sources).toEqual(['awb-bot']);
+  });
+
+  it('丢掉 AWB 条目里非法的 GitLab 链接', () => {
+    expect(
+      normalizeSnapshotItems([
+        item({
+          number: 80,
+          url: 'https://evil.example.com/phish',
+          sources: ['awb-bot'],
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
   it('总量压在上限内 —— 首屏只需要看得见的那一段', () => {
     const many = Array.from({ length: __testing.MAX_SNAPSHOT_ITEMS + 50 }, (_, i) =>
       item({ number: i + 1 }),

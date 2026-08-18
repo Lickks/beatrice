@@ -24,7 +24,7 @@
 import Store from 'electron-store';
 
 import type { MyIssueItem, MyIssueSource, MyIssuesSnapshot } from '../../shared/myIssues.js';
-import { myIssueUrl } from '../../shared/myIssues.js';
+import { isAwbGitlabIssueUrl, myIssueUrl } from '../../shared/myIssues.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
 
@@ -41,7 +41,7 @@ interface SnapshotShape {
 const MAX_SNAPSHOT_ITEMS = 200;
 
 const VALID_STATES = new Set(['open', 'closed', 'unknown']);
-const VALID_SOURCES: MyIssueSource[] = ['cindy-tool', 'github-account'];
+const VALID_SOURCES: MyIssueSource[] = ['cindy-tool', 'github-account', 'awb-bot'];
 
 let storeInstance: Store<SnapshotShape> | null = null;
 let storePath: string | null = null;
@@ -64,8 +64,7 @@ function getStore(): Store<SnapshotShape> {
  * 清洗**读出来的**条目并返回,不回写 —— 落盘的坏数据不会被自动修好,每次读都重新过滤。
  *
  * 判据与既有三处保持一致(这一族在 #1103 / #1224 里反复漏过,所以照抄判据而不是另立):
- *  - `url` **一律按 number 派生**,不采纳落盘的值。文件可被篡改,而这一页每行都声称
- *    「这是你在本仓提的 issue」、整行点击直接交给 openExternal。
+ *  - GitHub 条目的 `url` 一律按 number 派生;AWB 条目必须是合法 GitLab 主仓链接。
  *  - `createdAt` 必须可被 Date.parse 解析:列表排序直接拿它相减,NaN 会让**整份**顺序
  *    变成未定义(不是「这一条排错位置」)。
  *  - `state` / `sources` 只收合法值,免得渲染出不存在的状态点或来源标记。
@@ -88,11 +87,16 @@ export function normalizeSnapshotItems(value: unknown): MyIssueItem[] {
       ? VALID_SOURCES.filter((source) => candidate.sources!.includes(source))
       : [];
     if (sources.length === 0) continue;
+    const isAwb = sources.includes('awb-bot');
+    const rawUrl = typeof candidate.url === 'string' ? candidate.url : '';
+    const url = isAwb
+      ? (isAwbGitlabIssueUrl(rawUrl, number) ? rawUrl : '')
+      : myIssueUrl(number);
+    if (!url) continue;
 
     items.push({
       number,
-      // 派生,不信落盘值 —— 理由见上面的判据说明。
-      url: myIssueUrl(number),
+      url,
       title,
       type: candidate.type === 'bug' || candidate.type === 'feature' ? candidate.type : null,
       state: candidate.state as MyIssueItem['state'],

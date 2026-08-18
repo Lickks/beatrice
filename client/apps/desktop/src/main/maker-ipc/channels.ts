@@ -793,6 +793,11 @@ export const MAKER_PUSH = {
    */
   PROVIDER_UPSTREAM_ERROR: 'maker:provider:upstream-error',
   /**
+   * 「我的 Issue」列表已变化(提交成功 / AWB 列表刷新后)。
+   * 无 payload;问题反馈页收到后重新拉 list。
+   */
+  MY_ISSUES_CHANGED: 'maker:issues:changed',
+  /**
    * Claude Auto 权限分类器不可用后的会话级降级通知。
    * payload = { sessionId, from:'auto', to:'ask', reason:'classifier_unavailable', status }。
    */

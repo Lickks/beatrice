@@ -109,4 +109,21 @@ describe('normalizeSubmittedIssues', () => {
     expect(result.find((r) => r.number === 11)?.githubLogin).toBe('octocat');
     expect(result.find((r) => r.number === 12)?.publicName).toBe('匿名');
   });
+
+  it('保留指向 GitLab 主仓同一编号的 AWB 提交', () => {
+    const gitlab = record({
+      number: 80,
+      url: 'https://gitlab.bgintech.local/group/repo/-/issues/80',
+    });
+    expect(normalizeSubmittedIssues([gitlab])).toEqual([gitlab]);
+  });
+
+  it('丢掉假冒 GitLab 路径或编号对不上的条目', () => {
+    const dropped = [
+      { ...record(), url: 'https://gitlab.bgintech.local/group/repo/issues/1001' },
+      { ...record(), url: 'https://gitlab.bgintech.local/group/repo/-/issues/9999' },
+      { ...record(), url: 'javascript:alert(1)' },
+    ];
+    expect(normalizeSubmittedIssues(dropped)).toEqual([]);
+  });
 });

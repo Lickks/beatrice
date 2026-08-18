@@ -367,9 +367,7 @@ describe('submitGithubIssueWithConfirm', () => {
   });
 
   it('记账的 url 由 issue 号派生,不采纳 postIssue 返回的原值', async () => {
-    // 账本**读取**侧用 isMyIssueUrl 强校验(必须指向本仓这一号 issue)。写入侧存原值
-    // 就两侧口径不一:返回 API 链接或别的 host 时,这条记录写得进去、读出来却被当坏
-    // 数据过滤掉 —— 平台读接口未就绪 / 离线时,用户看不到自己刚提交的那条。
+    // 账本**读取**侧用 isSubmittedIssueUrl 校验。GitHub API 链接或别的 host 不能原样落盘。
     const onSubmitted = vi.fn();
     const { deps } = makeDeps({
       postIssue: vi.fn(async () => ({
@@ -379,6 +377,23 @@ describe('submitGithubIssueWithConfirm', () => {
     });
     await expect(submitGithubIssueWithConfirm(deps, REQ)).resolves.toMatchObject({ ok: true });
     expect(onSubmitted.mock.calls[0]![0].url).toBe('https://github.com/makecindy/cindy/issues/80');
+  });
+
+  it('AWB / GitLab 提交保留远端主仓链接', async () => {
+    const onSubmitted = vi.fn();
+    const { deps } = makeDeps({
+      postIssue: vi.fn(async () => ({
+        githubIssue: {
+          number: 80,
+          url: 'https://gitlab.bgintech.local/group/repo/-/issues/80',
+        },
+      })),
+      onSubmitted,
+    });
+    await expect(submitGithubIssueWithConfirm(deps, REQ)).resolves.toMatchObject({ ok: true });
+    expect(onSubmitted.mock.calls[0]![0].url).toBe(
+      'https://gitlab.bgintech.local/group/repo/-/issues/80',
+    );
   });
 
   it('记账用的是用户确认版标题与类型,不是 agent 传入的', async () => {

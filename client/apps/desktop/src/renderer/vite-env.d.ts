@@ -2509,7 +2509,7 @@ interface ElectronAPI {
       cb: (event: {
         downloadId: string;
         workdir: string;
-        phase: 'preparing' | 'downloading';
+        phase: 'preparing' | 'downloading' | 'packing';
         totalFiles: number;
         totalBytes: number;
         completedFiles: number;
@@ -4800,6 +4800,7 @@ interface ElectronAPI {
     refreshCustomMcpCodex: () => Promise<{ ok: true }>;
     /** 自定义 MCP 变更广播订阅（返回 off）。 */
     onMcpChanged: (cb: () => void) => () => void;
+    onMyIssuesChanged: (cb: () => void) => () => void;
     /** 通用 OAuth 供应商（目录 auth.oauth 描述符驱动）登录 / 登出 / 取消。 */
     providerOAuthLogin: (
       providerId: string,

@@ -25,6 +25,7 @@ import {
   type SubmitIssueRequest,
 } from './githubIssueSubmitService';
 import { invalidateMyIssuesCache } from './myIssuesRuntime.js';
+import { broadcastMyIssuesChanged } from '../maker-ipc/my-issues.js';
 import { recordSubmittedIssue } from './submittedIssueLedger.js';
 import {
   postGithubIssueAsUser,
@@ -142,6 +143,7 @@ export async function submitGithubIssueForSession(
           // 本来就能从服务端看到刚提交的那条,不该因为本机账本写失败而在 60s TTL 内
           // 一直看不见。(放在同一个 try 里时,记账抛错会把它一起跳过。)
           invalidateMyIssuesCache();
+          broadcastMyIssuesChanged();
         }
       },
     },
