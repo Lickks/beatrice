@@ -1,9 +1,9 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
-import { IconRefresh } from "../icons";
+import { IconPlay, IconRefresh } from "../icons";
 
 type CatalogModel = {
   id?: string;
@@ -25,6 +25,24 @@ type CatalogSummary = {
 
 type CatalogRefreshResult = CatalogSummary & {
   catalog?: CatalogSummary;
+};
+
+type ModelConnectionTestResult = {
+  ok: boolean;
+  mode?: string;
+  model_id?: string;
+  request_model?: string;
+  latency_ms?: number;
+  status?: number | string;
+  code?: string;
+  detail?: string;
+  usage?: unknown;
+};
+
+type ModelConnectionTestView = {
+  ok: boolean;
+  latencyMs?: number;
+  message: string;
 };
 
 type ModelOverrideEntry = {
@@ -120,6 +138,51 @@ const EFFORT_LABEL: Record<string, string> = {
   max: "最高",
 };
 
+const MODEL_CONNECTION_ERROR_LABELS: Record<string, string> = {
+  AUTH_INVALID: "API Key 无效或未授权",
+  AUTH_FORBIDDEN: "无权访问该模型",
+  MODEL_NOT_FOUND: "模型不存在或无权使用",
+  RATE_LIMITED: "上游限流，请稍后重试",
+  QUOTA_EXCEEDED: "额度不足或已达到用量上限",
+  ENDPOINT_NOT_FOUND: "上游不支持 Messages 接口",
+  WIRE_INCOMPATIBLE: "上游 Messages 协议不兼容",
+  UPSTREAM_ERROR: "上游服务异常",
+  UPSTREAM_UNREACHABLE: "无法连接上游服务",
+  TIMEOUT: "连接上游超时",
+  INVALID_RESPONSE: "上游响应格式异常",
+};
+
+const modelConnectionErrorLabel = (code?: string, status?: number | string, detail?: string) => {
+  if (code && MODEL_CONNECTION_ERROR_LABELS[code]) return MODEL_CONNECTION_ERROR_LABELS[code];
+  const signature = `${status || ""} ${detail || ""}`.toLowerCase();
+  const statusNumber = Number(status);
+  if (statusNumber === 401 || /unauthorized|authentication|invalid[_ -]?api[_ -]?key/.test(signature)) {
+    return "API Key 无效或未授权";
+  }
+  if (statusNumber === 403 || /forbidden|permission[_ -]?denied/.test(signature)) {
+    return "无权访问该模型";
+  }
+  if (statusNumber === 404 || /model[_ -]?not[_ -]?found|not[_ -]?found/.test(signature)) {
+    return "模型不存在或网关未配置路由";
+  }
+  if (statusNumber === 408 || /timeout|timed out/.test(signature)) {
+    return "连接上游超时";
+  }
+  if (statusNumber === 429 || /rate[_ -]?limit|too many requests/.test(signature)) {
+    return "上游限流，请稍后重试";
+  }
+  if (statusNumber >= 500 || /upstream|service[_ -]?unavailable|bad gateway/.test(signature)) {
+    return "上游服务异常";
+  }
+  if (/network|connection|connect|fetch failed|dns|econn/.test(signature)) {
+    return "无法连接上游服务";
+  }
+  if (/invalid[_ -]?response|parse|json/.test(signature)) {
+    return "上游响应格式异常";
+  }
+  return "连接测试失败，请检查模型与网关配置";
+};
+
 /** 按功能域分区：连接 / 模型 / 凭证 / 账号策略 / 安全与存储 */
 const TABS = [
   { id: "overview", label: "总览" },
@@ -163,6 +226,11 @@ export default function SettingsPage() {
   const [catalogRefreshError, setCatalogRefreshError] = useState("");
   const [catalogRefreshedAt, setCatalogRefreshedAt] = useState<Date | null>(null);
   const [catalogRefreshSource, setCatalogRefreshSource] = useState("");
+  const modelTestLock = useRef(false);
+  const [testingModelId, setTestingModelId] = useState<string | null>(null);
+  const [modelTestResults, setModelTestResults] = useState<
+    Record<string, ModelConnectionTestView>
+  >({});
   const [tab, setTab] = useState(TABS[0].id);
   // 模型目录编辑表单：editModelId 为空表示「新增」，否则为正在编辑的模型 id
   const [editModelId, setEditModelId] = useState("");
@@ -512,6 +580,45 @@ export default function SettingsPage() {
     }
   };
 
+  const onTestModelConnection = async (modelId: string) => {
+    if (!token || modelTestLock.current || !modelId) return;
+    modelTestLock.current = true;
+    setTestingModelId(modelId);
+    setModelTestResults((current) => {
+      const next = { ...current };
+      delete next[modelId];
+      return next;
+    });
+    try {
+      const result = await rpc<ModelConnectionTestResult>(
+        token,
+        "admin_model_connection_test",
+        { model_id: modelId },
+      );
+      setModelTestResults((current) => ({
+        ...current,
+        [modelId]: {
+          ok: result.ok,
+          latencyMs: result.latency_ms,
+          message: result.ok
+            ? "连接成功"
+            : modelConnectionErrorLabel(result.code, result.status, result.detail),
+        },
+      }));
+    } catch (ex: any) {
+      setModelTestResults((current) => ({
+        ...current,
+        [modelId]: {
+          ok: false,
+          message: modelConnectionErrorLabel(undefined, undefined, ex?.message || String(ex)),
+        },
+      }));
+    } finally {
+      modelTestLock.current = false;
+      setTestingModelId(null);
+    }
+  };
+
   const engine = state?.engine;
   const sub = engine?.subscription;
   const src = state?.sources || {};
@@ -814,6 +921,9 @@ export default function SettingsPage() {
             配置写库后立即生效：桌面模型选择器、会话上下文环、以及 Claude Code
             运行时的 <code>[1m]</code> 窗口后缀都按此值走。
           </p>
+          <p className="model-test-notice">
+            测试连接会向所选模型发送一次最小真实请求，产生少量真实 token 消耗。
+          </p>
           {catalogRefreshedAt && !catalogRefreshError && (
             <p className="ok">
               刷新成功 · {catalogRefreshedAt.toLocaleString("zh-CN", { hour12: false })} · 来源 {catalogRefreshSource}
@@ -831,13 +941,14 @@ export default function SettingsPage() {
                   <th>上下文窗口</th>
                   <th>推理强度</th>
                   <th>来源</th>
-                  <th style={{ width: 130 }}>操作</th>
+                  <th>连接状态</th>
+                  <th style={{ width: 250 }}>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {catalogModels.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="muted">
+                    <td colSpan={7} className="muted">
                       {state?.catalog ? "目录为空" : "加载中…"}
                     </td>
                   </tr>
@@ -847,6 +958,8 @@ export default function SettingsPage() {
                   const isEditing = editingId === id;
                   const overridden = m.override || Boolean(state?.model_overrides?.[id]);
                   const efforts = m.efforts && m.efforts.length > 0 ? m.efforts : null;
+                  const isTesting = testingModelId === id;
+                  const testResult = modelTestResults[id];
                   return (
                     <tr key={id}>
                       <td style={{ fontWeight: 600 }}>{id}</td>
@@ -876,26 +989,54 @@ export default function SettingsPage() {
                             ? "网关"
                             : state?.catalog?.source || "—"}
                       </td>
+                      <td className="model-test-status" aria-live="polite">
+                        {isTesting ? (
+                          <span className="badge warn">测试中</span>
+                        ) : testResult ? (
+                          <span className={testResult.ok ? "model-test-result ok" : "model-test-result err"}>
+                            <span className={`badge ${testResult.ok ? "ok" : "danger"}`}>
+                              {testResult.ok ? "成功" : "失败"}
+                            </span>
+                            <span>{testResult.message}</span>
+                            {Number.isFinite(testResult.latencyMs) && (
+                              <span className="muted">{testResult.latencyMs} ms</span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="muted">未测试</span>
+                        )}
+                      </td>
                       <td>
-                        <button
-                          type="button"
-                          className="secondary"
-                          style={{ marginRight: ".4rem" }}
-                          disabled={busy}
-                          onClick={() => startEditModel(m)}
-                        >
-                          {isEditing ? "编辑中…" : "编辑"}
-                        </button>
-                        {overridden && (
+                        <div className="model-row-actions">
                           <button
                             type="button"
-                            className="danger"
-                            disabled={busy}
-                            onClick={() => setConfirmDeleteModel(id)}
+                            className="secondary sm"
+                            disabled={busy || Boolean(testingModelId) || !id}
+                            onClick={() => void onTestModelConnection(id)}
+                            title="发送最小真实请求测试连接"
                           >
-                            删除配置
+                            <IconPlay />
+                            {isTesting ? "测试中…" : "测试"}
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            className="secondary sm"
+                            disabled={busy}
+                            onClick={() => startEditModel(m)}
+                          >
+                            {isEditing ? "编辑中…" : "编辑"}
+                          </button>
+                          {overridden && (
+                            <button
+                              type="button"
+                              className="danger sm"
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteModel(id)}
+                            >
+                              删除配置
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

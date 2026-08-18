@@ -1059,6 +1059,11 @@ class AdminService:
             "error": catalog.get("error"),
         }
 
+    def model_connection_test(self, model_id: str) -> dict[str, Any]:
+        from .model_connection_test import test_model_connection
+
+        return test_model_connection(model_id)
+
     def platform_settings_get(self, *, refresh_subscription: bool = False) -> dict[str, Any]:
         from . import engine_auth
         from . import models as modelsmod

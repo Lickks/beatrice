@@ -260,6 +260,14 @@ def resolved_context_window(model_id: str) -> int | None:
     return _known_context_window(model_id)
 
 
+def claude_runtime_model_id(model_id: str) -> str:
+    """Return the model id sent by the real gateway-backed Claude runtime."""
+    window = resolved_context_window(model_id)
+    if window and window >= 1_000_000:
+        return f"{model_id}[1m]"
+    return model_id
+
+
 def _normalize_model_entry(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, str):
         mid = raw.strip()

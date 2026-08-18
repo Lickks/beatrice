@@ -128,6 +128,7 @@ class RpcRouter:
             "admin_platform_settings_get": self.admin_platform_settings_get,
             "admin_platform_settings_set": self.admin_platform_settings_set,
             "admin_model_catalog_refresh": self.admin_model_catalog_refresh,
+            "admin_model_connection_test": self.admin_model_connection_test,
             "admin_client_release_list": self.admin_client_release_list,
             "admin_client_release_get": self.admin_client_release_get,
             "admin_client_release_save": self.admin_client_release_save,
@@ -1656,6 +1657,18 @@ class RpcRouter:
     def admin_model_catalog_refresh(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         return self.admin.model_catalog_refresh()
+
+    def admin_model_connection_test(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
+            raise RpcError("params must contain only string model_id", "bad_params")
+        from . import platform_settings as platset
+
+        try:
+            model_id = platset._normalize_model(params["model_id"], field="model_id")
+        except ValueError as e:
+            raise RpcError(str(e), "bad_params") from e
+        return self.admin.model_connection_test(model_id)
 
     def _client_release_call(self, method: str, *args: Any) -> Any:
         from .client_release import ClientReleaseError

@@ -136,12 +136,9 @@ class TurnRuntime:
         model catalog (admin override > KNOWN_CONTEXT_WINDOWS). Gateway routes
         the suffixed id.
         """
-        from .models import resolved_context_window
+        from .models import claude_runtime_model_id
 
-        window = resolved_context_window(model)
-        if window and window >= 1_000_000:
-            return f"{model}[1m]"
-        return model
+        return claude_runtime_model_id(model)
 
     def _resolve_claude_bin(self) -> str | None:
         """Resolve claude executable to an absolute path CreateProcess can spawn.
