@@ -268,7 +268,7 @@ export function DiffPanelShell({
           </div>
         </header>
 
-        <div className={cn('flex-1 overflow-y-auto', isFloating && 'bg-[hsl(var(--content-area))]')}>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto', isFloating && 'bg-[hsl(var(--content-area))]')}>
           {children}
         </div>
       </aside>

@@ -56,6 +56,10 @@ describe('DiffPanelShell — drawer accessibility contract', () => {
     expect(source).not.toContain('text-popover-foreground shadow-xl');
   });
 
+  it('lets long floating content shrink so fixed footers remain visible', () => {
+    expect(source).toContain("'min-h-0 flex-1 overflow-y-auto'");
+  });
+
   it('resizeHandleAria remains translated in all supported locales while drawer references it', () => {
     expect(readLocale('zh-CN').diffPanel.shell.resizeHandleAria).toBe('调整面板宽度');
     expect(readLocale('zh-TW').diffPanel.shell.resizeHandleAria).toBe('調整面板寬度');
