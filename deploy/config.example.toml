@@ -42,8 +42,6 @@ node_admin_token_ttl_sec = 300
 #
 # cc_mgr_bundle = "./client/packages/maker-cc-manager/dist/cc-mgr.mjs"
 # cc_mgr_enabled = true
-# isolation_enabled = true
-# isolation_default_mode = "os_user_sandbox"
 # isolation_user_prefix = "awb_"
 # isolation_uid_min = 30003
 # isolation_uid_max = 39999

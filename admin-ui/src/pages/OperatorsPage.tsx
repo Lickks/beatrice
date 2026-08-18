@@ -15,7 +15,6 @@ import { IconPlus, IconRefresh } from "../icons";
 
 type OperatorRow = ControlPlaneOperator & {
   lifecycle?: string;
-  isolation_mode?: string;
   unix_user?: string | null;
   unix_uid?: number | null;
   workspaces?: number;
@@ -132,7 +131,7 @@ export default function OperatorsPage() {
         <table>
           <thead>
             <tr>
-              <th>账号</th><th>状态</th><th>归属节点</th><th>隔离</th><th>工作区</th>
+              <th>账号</th><th>状态</th><th>归属节点</th><th>Unix 身份</th><th>工作区</th>
               <th>会话</th><th>Control sessions</th><th>最近活动</th><th>创建时间</th>
             </tr>
           </thead>
@@ -152,8 +151,7 @@ export default function OperatorsPage() {
                     ) : <span className="badge danger">未分配</span>}
                   </td>
                   <td className="muted">
-                    {operator.isolation_mode || "-"}
-                    {operator.unix_user ? ` · ${operator.unix_user}(${operator.unix_uid ?? "?"})` : ""}
+                    {operator.unix_user ? `${operator.unix_user}(${operator.unix_uid ?? "?"})` : "未 provision"}
                   </td>
                   <td>{count(operator, "workspaces", "workspace_count")}</td>
                   <td>{count(operator, "sessions", "session_count")}</td>
