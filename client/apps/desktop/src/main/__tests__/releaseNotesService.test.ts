@@ -1,8 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { requestMock } = vi.hoisted(() => ({
+const { requestMock, releaseBaseUrl } = vi.hoisted(() => ({
   requestMock: vi.fn(),
+  releaseBaseUrl: { value: 'https://cdn.example.test/xdt-maker' },
 }));
 
 vi.mock('electron', () => ({
@@ -12,7 +13,7 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('../manifestService', () => ({
-  getBaseUrl: () => 'https://cdn.example.test/xdt-maker',
+  resolveDesktopReleaseBaseUrl: () => releaseBaseUrl.value,
   getPlatformKey: () => 'win32-x64',
 }));
 
@@ -38,6 +39,7 @@ describe('releaseNotesService', () => {
   beforeEach(() => {
     vi.resetModules();
     requestMock.mockReset();
+    releaseBaseUrl.value = 'https://cdn.example.test/xdt-maker';
   });
 
   it('按 UTF-8 流式解码跨 chunk 的中文字符，避免生成替换字符', async () => {
@@ -155,6 +157,37 @@ describe('releaseNotesService', () => {
     const [firstResult, secondResult] = await Promise.all([first, second]);
     expect(firstResult).toBe(secondResult);
     expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('按发行 base URL 隔离同一版本的缓存', async () => {
+    const respond = (version: string, text: string) => {
+      const request = new MockRequest();
+      const response = new MockResponse();
+      requestMock.mockReturnValueOnce(request);
+      return { request, response, payload: JSON.stringify({
+        version,
+        date: '2026-08-18',
+        topics: [{ title: text, text }],
+      }) };
+    };
+
+    const { fetchReleaseNotes } = await import('../releaseNotesService');
+    const firstResponse = respond('1.2.3', 'source-a');
+    const first = fetchReleaseNotes('1.2.3');
+    firstResponse.request.emit('response', firstResponse.response);
+    firstResponse.response.emit('data', Buffer.from(firstResponse.payload));
+    firstResponse.response.emit('end');
+    await expect(first).resolves.toMatchObject({ topics: [{ title: 'source-a' }] });
+
+    releaseBaseUrl.value = 'https://awb.example.test/client-updates';
+    const secondResponse = respond('1.2.3', 'source-b');
+    const second = fetchReleaseNotes('1.2.3');
+    secondResponse.request.emit('response', secondResponse.response);
+    secondResponse.response.emit('data', Buffer.from(secondResponse.payload));
+    secondResponse.response.emit('end');
+    await expect(second).resolves.toMatchObject({ topics: [{ title: 'source-b' }] });
+
+    expect(requestMock).toHaveBeenCalledTimes(2);
   });
 
   it('localized 内容全部为空或畸形时按失败处理且不缓存', async () => {

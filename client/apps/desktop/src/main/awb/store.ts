@@ -47,6 +47,22 @@ function readRaw(): AwbConnectionState {
 
 let cache: AwbConnectionState | null = null;
 let profileGeneration = 0;
+const profileChangeListeners = new Set<() => void>();
+
+function notifyProfileChanged(): void {
+  for (const listener of profileChangeListeners) {
+    try {
+      listener();
+    } catch {
+      // Profile persistence must not fail because a main-process observer threw.
+    }
+  }
+}
+
+export function onAwbProfileChanged(listener: () => void): () => void {
+  profileChangeListeners.add(listener);
+  return () => profileChangeListeners.delete(listener);
+}
 
 export function readAwbState(): AwbConnectionState {
   if (!cache) cache = readRaw();
@@ -119,6 +135,7 @@ function writeState(next: AwbConnectionState, bumpProfileGeneration = false): vo
   if (bumpProfileGeneration) profileGeneration += 1;
   cache = next;
   atomicWriteFileSync(filePath(), `${JSON.stringify(next, null, 2)}\n`);
+  if (bumpProfileGeneration) notifyProfileChanged();
 }
 
 export function saveAwbProfile(profile: AwbClientProfile): AwbPublicSnapshot {

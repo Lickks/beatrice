@@ -28,7 +28,12 @@ import os from 'node:os';
 
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 
-import { fetchManifest, getBaseUrl, isDev } from './manifestService';
+import {
+  clearDesktopReleaseCache,
+  fetchManifest,
+  isDev,
+  resolveDesktopReleaseBaseUrl,
+} from './manifestService';
 import type { Manifest } from './manifestService';
 import { download, DownloadError } from './downloader/index';
 import { ProgressNormalizer } from './updateProgressNormalizer';
@@ -52,6 +57,8 @@ import { disposeAndroidAdb } from './mcp-integrations/android';
 import { abortIOSSimulatorOperationsForExit } from './mcp-integrations/ios-simulator-exit';
 import { getGhostNodeRuntimeBroker } from './beatrice-brain/index';
 import { cleanOldUpdateFiles } from './updateArtifacts';
+import { isVersionStrictlyGreater } from '../shared/versionCompare';
+import { onAwbProfileChanged } from './awb/store';
 
 const log = createLogger('updateService');
 
@@ -145,6 +152,7 @@ let lastResumeAtMs: number | null = null;
 let startupUpdateCheckInProgress = false;
 let resolvedRelaunchTheme: 'light' | 'dark' = 'dark';
 let busyProbe: () => boolean | Promise<boolean> = () => false;
+let unsubscribeAwbProfileChanged: (() => void) | null = null;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -506,8 +514,8 @@ function checkExistingPatch(): { action: 'relaunch' | 'check' | 'none'; version?
   }
 
   const currentVersion = app.getVersion();
-  if (patchInfo.version === currentVersion) {
-    // Patch matches current version → already applied; clean up and re-check.
+  if (!isVersionStrictlyGreater(patchInfo.version, currentVersion)) {
+    // Applied, invalid, or older patch: it must never replace the current app.
     try { fs.unlinkSync(patchFilePath); } catch { /* ignore */ }
     removePatchInfo();
     return { action: 'check' };
@@ -703,12 +711,15 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
     setStatus('checking');
   }
 
-  const manifest = manifestOverride ?? await fetchManifest();
+  const resolvedReleaseBaseUrl = resolveDesktopReleaseBaseUrl();
+  const manifest = manifestOverride
+    ?? await fetchManifest(undefined, undefined, resolvedReleaseBaseUrl);
   if (!manifest) {
     log.info('Manifest fetch failed');
     if (!wasReady) currentStatus = 'idle';
     return 'manifest_failed';
   }
+  const releaseBaseUrl = manifest.releaseBaseUrl ?? resolvedReleaseBaseUrl;
 
   const asset = manifest.app.hotfix;
   if (!asset) {
@@ -721,8 +732,8 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
   const currentVersion = app.getVersion();
   log.info('Version check: current=%s, latest=%s, ready=%s', currentVersion, latestVersion, previousReadyVersion ?? '<none>');
 
-  if (latestVersion === currentVersion) {
-    log.info('Versions match, no update needed');
+  if (!isVersionStrictlyGreater(latestVersion, currentVersion)) {
+    log.info('Remote version is not newer, no update needed');
     if (!wasReady) currentStatus = 'idle';
     return 'idle';
   }
@@ -735,7 +746,11 @@ async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<Che
 
   log.info('Update available: %s → %s (wasReady=%s)', currentVersion, latestVersion, wasReady);
 
-  const downloadUrl = `${getBaseUrl()}/${asset.file}`;
+  if (!releaseBaseUrl) {
+    if (!wasReady) currentStatus = 'idle';
+    return 'manifest_failed';
+  }
+  const downloadUrl = `${releaseBaseUrl}/${asset.file}`;
   const fileName = path.basename(asset.file);
   const destPath = path.join(getUpdatesDir(), fileName);
 
@@ -1125,6 +1140,19 @@ export function initUpdateService(): void {
   // Counterpart to the Rust updater's own sweep — covers the case where the
   // user stays on the latest version and never triggers another updater run.
   sweepStaleUpdateTempDirs();
+  unsubscribeAwbProfileChanged?.();
+  unsubscribeAwbProfileChanged = onAwbProfileChanged(() => {
+    clearDesktopReleaseCache();
+    void import('./releaseNotesService').then(({ clearReleaseNotesCache }) => {
+      clearReleaseNotesCache();
+    });
+    const checkWasInFlight = inFlightCheck !== null;
+    queueMicrotask(() => {
+      void checkForUpdate()
+        .then(() => checkWasInFlight ? checkForUpdate() : undefined)
+        .catch((err) => log.error('Profile-triggered update check threw:', err));
+    });
+  });
 
   ipcMain.on('update-relaunch', (_event, theme: 'light' | 'dark') => {
     // Defensive default: if an old preload is somehow loaded (or theme is
@@ -1236,7 +1264,11 @@ export function initUpdateService(): void {
       // Step 1: prefer manifest (so we don't relaunch into a stale intermediate version).
       // 启动态用短超时，避免 external CDN 慢时阻塞启动关键路径（#26）。
       // 后台 30-min 轮询仍走默认 30s 超时。
-      const manifest = await fetchManifest(STARTUP_MANIFEST_TIMEOUT_MS);
+      const manifest = await fetchManifest(
+        STARTUP_MANIFEST_TIMEOUT_MS,
+        undefined,
+        resolveDesktopReleaseBaseUrl(),
+      );
 
       if (!manifest) {
         // Network unavailable — fall back to local patch.
@@ -1253,8 +1285,8 @@ export function initUpdateService(): void {
       const currentVersion = app.getVersion();
       log.info('Startup: current=%s, latest=%s', currentVersion, latestVersion);
 
-      if (latestVersion === currentVersion) {
-        // Already up to date — clean up any stale patch directory.
+      if (!isVersionStrictlyGreater(latestVersion, currentVersion)) {
+        // Current app is equal or newer; clean up any stale patch directory.
         checkExistingPatch();
         return { hasUpdate: false, action: 'none' as const };
       }
@@ -1343,6 +1375,8 @@ export function initUpdateService(): void {
 }
 
 export function stopUpdateService(): void {
+  unsubscribeAwbProfileChanged?.();
+  unsubscribeAwbProfileChanged = null;
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;

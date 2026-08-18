@@ -34,7 +34,7 @@ import {
   type RawReleaseNotes,
 } from '../shared/releaseNotesContent';
 
-import { getBaseUrl, getPlatformKey } from './manifestService';
+import { getPlatformKey, resolveDesktopReleaseBaseUrl } from './manifestService';
 
 import { createLogger } from './logger';
 
@@ -54,7 +54,15 @@ const inFlight = new Map<string, Promise<RawReleaseNotes | null>>();
 // Sorted ascending list of every version that has a notice JSON on the CDN
 // for this platform. Cached on success only — a failed fetch falls through so
 // a subsequent call can retry.
-let indexCache: string[] | null = null;
+const indexCache = new Map<string, string[]>();
+let cacheEpoch = 0;
+
+export function clearReleaseNotesCache(): void {
+  cacheEpoch += 1;
+  cache.clear();
+  inFlight.clear();
+  indexCache.clear();
+}
 
 // ── Core ───────────────────────────────────────────────────────────────────
 
@@ -140,16 +148,20 @@ function fetchCdnJson<T>(url: string): Promise<T | null> {
  * Returns null on 404 / network error / parse error (silent — caller decides UX).
  */
 export async function fetchReleaseNotes(version: string): Promise<RawReleaseNotes | null> {
-  const hit = cache.get(version);
+  const baseUrl = resolveDesktopReleaseBaseUrl();
+  if (!baseUrl) return null;
+  const cacheKey = `${baseUrl}\n${version}`;
+  const requestCacheEpoch = cacheEpoch;
+  const hit = cache.get(cacheKey);
   if (hit) return hit;
 
-  const pending = inFlight.get(version);
+  const pending = inFlight.get(cacheKey);
   if (pending) return pending;
 
   const request = (async () => {
     const platform = getPlatformKey();
     // Cache-bust to dodge stale CDN edges
-    const url = `${getBaseUrl()}/notice/${platform}/${version}.json?t=${Date.now()}`;
+    const url = `${baseUrl}/notice/${platform}/${version}.json?t=${Date.now()}`;
     const json = await fetchCdnJson<RawReleaseNotes>(url);
     if (!json) return null;
     // A 200 payload with nothing renderable (e.g. a v2 document whose topics
@@ -160,16 +172,16 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
       log.warn('Payload has no renderable content, treating as failure: version=%s', version);
       return null;
     }
-    cache.set(version, json);
+    if (requestCacheEpoch === cacheEpoch) cache.set(cacheKey, json);
     log.info('Fetched OK: version=%s, sections=%d', json.version, json.sections?.length ?? 0);
     return json;
   })();
-  inFlight.set(version, request);
+  inFlight.set(cacheKey, request);
 
   try {
     return await request;
   } finally {
-    if (inFlight.get(version) === request) inFlight.delete(version);
+    if (inFlight.get(cacheKey) === request) inFlight.delete(cacheKey);
   }
 }
 
@@ -187,17 +199,21 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
  * for the process lifetime.
  */
 export async function fetchReleaseNotesIndex(): Promise<string[] | null> {
-  if (indexCache) return indexCache;
+  const baseUrl = resolveDesktopReleaseBaseUrl();
+  if (!baseUrl) return null;
+  const cachedIndex = indexCache.get(baseUrl);
+  if (cachedIndex) return cachedIndex;
+  const requestCacheEpoch = cacheEpoch;
 
   const platform = getPlatformKey();
-  const url = `${getBaseUrl()}/notice/${platform}/index.json?t=${Date.now()}`;
+  const url = `${baseUrl}/notice/${platform}/index.json?t=${Date.now()}`;
   const json = await fetchCdnJson<unknown>(url);
   if (!Array.isArray(json)) {
     if (json !== null) log.warn('index.json is not an array; ignoring');
     return null;
   }
   const versions = json.filter((v): v is string => typeof v === 'string');
-  indexCache = versions;
+  if (requestCacheEpoch === cacheEpoch) indexCache.set(baseUrl, versions);
   log.info('Fetched index OK: %d versions', versions.length);
   return versions;
 }

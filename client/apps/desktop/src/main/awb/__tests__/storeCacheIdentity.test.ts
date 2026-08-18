@@ -4,7 +4,14 @@ vi.mock('electron', () => ({
   app: { getPath: () => 'C:\\tmp' },
 }));
 
-import { awbCacheEndpointId } from '../store';
+vi.mock('../../utils/atomicWriteFile', () => ({ atomicWriteFileSync: vi.fn() }));
+
+import {
+  awbCacheEndpointId,
+  clearAwbProfile,
+  onAwbProfileChanged,
+  saveAwbProfile,
+} from '../store';
 
 const base = {
   accessToken: 'secret-token-a',
@@ -41,5 +48,20 @@ describe('awbCacheEndpointId', () => {
 
     expect(otherOperator).not.toBe(a);
     expect(otherServer).not.toBe(a);
+  });
+});
+
+describe('AWB profile change subscription', () => {
+  it('notifies on save and clear, and supports unsubscribe', () => {
+    const listener = vi.fn();
+    const unsubscribe = onAwbProfileChanged(listener);
+
+    saveAwbProfile({ ...base, serverUrl: 'https://example.com' });
+    clearAwbProfile();
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    unsubscribe();
+    saveAwbProfile({ ...base, serverUrl: 'https://other.example.com' });
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });

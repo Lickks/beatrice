@@ -19,6 +19,8 @@ import * as canaryFlagStore from './canaryFlagStore';
 
 import { createLogger } from './logger';
 import { getClientEndpoint } from './clientEndpointsService';
+import { isAwbProductModeEnabled } from '../shared/awbProductMode';
+import { readAwbProfile } from './awb/store';
 
 const log = createLogger('manifestService');
 
@@ -83,6 +85,8 @@ export interface PiManifest {
 }
 
 export interface Manifest {
+  /** Main-only source metadata; never expected in remote JSON. */
+  releaseBaseUrl?: string;
   app: AppManifest;
   /** Linux manifests omit agent assets; packaged Linux uses its official runtime fallback. */
   claudeCode?: ClaudeCodeManifest;
@@ -97,7 +101,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 
 // ── State ──────────────────────────────────────────────────────────────────
 
-let cached: Manifest | null = null;
+const cache = new Map<string, Manifest>();
+let cacheEpoch = 0;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -107,6 +112,18 @@ let cached: Manifest | null = null;
 export function getBaseUrl(): string {
   if (process.env.XDT_CDN_BASE_URL) return process.env.XDT_CDN_BASE_URL;
   return getClientEndpoint('cdnBaseUrl');
+}
+
+/** Desktop release source. Agent binaries continue to use the shared CDN base. */
+export function resolveDesktopReleaseBaseUrl(): string | null {
+  if (!isAwbProductModeEnabled()) return getBaseUrl();
+  const profile = readAwbProfile();
+  return profile ? `${profile.serverUrl.replace(/\/+$/, '')}/client-updates` : null;
+}
+
+export function clearDesktopReleaseCache(): void {
+  cacheEpoch += 1;
+  cache.clear();
 }
 
 /**
@@ -141,14 +158,20 @@ export function isDev(): boolean {
 export async function fetchManifest(
   timeoutMs?: number,
   signal?: AbortSignal,
+  baseUrlOverride?: string | null,
 ): Promise<Manifest | null> {
   if (isDev()) return null;
   if (signal?.aborted) return null;
 
-  const isCanary = canaryFlagStore.read();
+  const baseUrl = baseUrlOverride === undefined ? getBaseUrl() : baseUrlOverride;
+  if (!baseUrl) return null;
+  const requestCacheEpoch = cacheEpoch;
+  const isDesktopAwbSource = isAwbProductModeEnabled()
+    && new URL(baseUrl).pathname.replace(/\/+$/, '').endsWith('/client-updates');
+  const isCanary = !isDesktopAwbSource && canaryFlagStore.read();
   const channelSuffix = isCanary ? '-canary' : '';
   // Cache-bust: append timestamp to prevent Chromium / CDN serving stale manifest
-  const url = `${getBaseUrl()}/manifest-${getPlatformKey()}${channelSuffix}.json?t=${Date.now()}`;
+  const url = `${baseUrl}/manifest-${getPlatformKey()}${channelSuffix}.json?t=${Date.now()}`;
   log.info('Fetching (%s channel): %s', isCanary ? 'canary' : 'stable', url);
 
   return new Promise<Manifest | null>((resolve) => {
@@ -185,7 +208,11 @@ export async function fetchManifest(
           if (settled) return;
           try {
             const json = JSON.parse(body) as Manifest;
-            cached = json;
+            Object.defineProperty(json, 'releaseBaseUrl', {
+              value: baseUrl,
+              enumerable: false,
+            });
+            if (requestCacheEpoch === cacheEpoch) cache.set(baseUrl, json);
             log.info('Fetched OK: app.version=%s, hotfix=%s', json.app?.version, json.app?.hotfix?.file ?? 'none');
             finish(json);
           } catch (err) {
@@ -212,6 +239,6 @@ export async function fetchManifest(
 /**
  * Return the in-memory cached manifest (may be null if never fetched or dev mode).
  */
-export function getCachedManifest(): Manifest | null {
-  return cached;
+export function getCachedManifest(baseUrl = getBaseUrl()): Manifest | null {
+  return cache.get(baseUrl) ?? null;
 }

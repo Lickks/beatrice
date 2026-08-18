@@ -26,7 +26,12 @@ const appGetPath = vi.fn((name: string) => {
   return TEST_ROOT;
 });
 const fetchManifest = vi.fn();
-const getBaseUrl = vi.fn(() => CDN_EXTERNAL_BASE_URL);
+const resolveDesktopReleaseBaseUrl = vi.fn(() => CDN_EXTERNAL_BASE_URL);
+const clearDesktopReleaseCache = vi.fn();
+const onAwbProfileChanged = vi.fn((listener: () => void) => {
+  void listener;
+  return vi.fn();
+});
 const isDev = vi.fn(() => false);
 const download = vi.fn();
 const readAutoUpdateSettings = vi.fn(() => ({ autoRelaunchOnIdle: true }));
@@ -71,10 +76,13 @@ vi.mock('../auto-update-settings-store', () => ({
 }));
 
 vi.mock('../manifestService', () => ({
+  clearDesktopReleaseCache,
   fetchManifest,
-  getBaseUrl,
+  resolveDesktopReleaseBaseUrl,
   isDev,
 }));
+
+vi.mock('../awb/store', () => ({ onAwbProfileChanged }));
 
 vi.mock('../downloader/index', () => ({
   download,
@@ -153,8 +161,10 @@ beforeEach(() => {
     return TEST_ROOT;
   });
   fetchManifest.mockReset();
-  getBaseUrl.mockReset();
-  getBaseUrl.mockReturnValue(CDN_EXTERNAL_BASE_URL);
+  resolveDesktopReleaseBaseUrl.mockReset();
+  resolveDesktopReleaseBaseUrl.mockReturnValue(CDN_EXTERNAL_BASE_URL);
+  clearDesktopReleaseCache.mockReset();
+  onAwbProfileChanged.mockClear();
   isDev.mockReset();
   isDev.mockReturnValue(false);
   download.mockReset();
@@ -259,6 +269,48 @@ describe('checkForUpdate Linux first-release guard', () => {
     expect(getUpdateStatus()).toBe('idle');
     expect(fetchManifest).not.toHaveBeenCalled();
     expect(download).not.toHaveBeenCalled();
+  });
+});
+
+describe('desktop release source and strict version gate', () => {
+  it('downloads the hotfix from the manifest source', async () => {
+    download.mockResolvedValue({ path: 'C:/tmp/update.zip', size: 123 });
+    const service = await freshUpdateService('win32');
+    const manifest = {
+      ...updateManifest('0.0.65'),
+      releaseBaseUrl: 'https://intranet.example/client-updates',
+    };
+
+    await service.checkForUpdate(manifest);
+
+    expect(download).toHaveBeenCalledWith(expect.objectContaining({
+      url: 'https://intranet.example/client-updates/app/darwin-arm64/xdt-maker-0.0.65.zip',
+    }));
+  });
+
+  it.each(['0.0.64', '0.0.63', 'invalid'])(
+    'does not download a non-newer remote version %s',
+    async (version) => {
+      const service = await freshUpdateService('win32');
+      await expect(service.checkForUpdate(updateManifest(version))).resolves.toBe('idle');
+      expect(download).not.toHaveBeenCalled();
+    },
+  );
+
+  it('clears release caches and schedules a background check on profile change', async () => {
+    vi.useFakeTimers();
+    const service = await freshUpdateService('win32');
+    service.initUpdateService();
+    const listener = onAwbProfileChanged.mock.calls[0]?.[0] as (() => void) | undefined;
+    expect(listener).toBeTypeOf('function');
+    fetchManifest.mockResolvedValue(null);
+
+    listener?.();
+    await vi.runAllTicks();
+
+    expect(clearDesktopReleaseCache).toHaveBeenCalledOnce();
+    expect(fetchManifest).toHaveBeenCalled();
+    service.stopUpdateService();
   });
 });
 
