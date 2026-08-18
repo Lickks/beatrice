@@ -12,7 +12,7 @@ import {
   type ControlSettings,
   type ControlSettingsPatch,
   type GlobalCatalogModel,
-  type GlobalModelCatalog,
+  type GlobalModelCatalogMeta,
   type GlobalModelOverride,
 } from "../api";
 import { useAuth } from "../auth";
@@ -133,6 +133,20 @@ function catalogModels(settings: ControlSettings | null): GlobalCatalogModel[] {
   return (settings?.catalog?.model_ids || []).map((id) => ({ id }));
 }
 
+function catalogMeta(settings: ControlSettings | null): GlobalModelCatalogMeta {
+  return settings?.catalog_meta || {};
+}
+
+function hasCatalog(settings: ControlSettings | null): boolean {
+  return Boolean(settings?.catalog?.models?.length || settings?.catalog?.model_ids?.length);
+}
+
+function displayTime(value?: string | null): string {
+  if (!value) return "";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
+}
+
 function testFailure(code?: string, status?: number | string, detail?: string): string {
   if (code && TEST_ERROR_LABELS[code]) return TEST_ERROR_LABELS[code];
   const signature = `${status || ""} ${detail || ""}`.toLowerCase();
@@ -166,6 +180,7 @@ export default function SettingsPage() {
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
   const [modelTests, setModelTests] = useState<Record<string, ModelTestView>>({});
   const testLock = useRef(false);
+  const catalogPollToken = useRef<string | null>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
   const [modelId, setModelId] = useState("");
@@ -207,7 +222,40 @@ export default function SettingsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    if (!token || settings === null || hasCatalog(settings) || catalogPollToken.current === token) return;
+    catalogPollToken.current = token;
+    let cancelled = false;
+    const deadline = Date.now() + 15_000;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const value = await getGlobalControlSettings(token);
+        if (cancelled) return;
+        setSettings((current) => ({
+          ...(current || value),
+          catalog: value.catalog,
+          catalog_meta: value.catalog_meta,
+        }));
+        if (!hasCatalog(value) && Date.now() < deadline) {
+          timer = window.setTimeout(() => void poll(), 2_000);
+        }
+      } catch {
+        if (!cancelled && Date.now() < deadline) {
+          timer = window.setTimeout(() => void poll(), 2_000);
+        }
+      }
+    };
+    timer = window.setTimeout(() => void poll(), 2_000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [token, settings !== null && !hasCatalog(settings)]);
+
   const models = useMemo(() => catalogModels(settings), [settings]);
+  const modelCatalogMeta = catalogMeta(settings);
+  const catalogPending = settings !== null && !hasCatalog(settings) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
   const permissionModes = settings?.runtime?.permission_modes?.length
     ? settings.runtime.permission_modes
     : form.permissionMode ? [form.permissionMode] : [];
@@ -305,13 +353,11 @@ export default function SettingsPage() {
     setCatalogStatus("");
     try {
       const result = await refreshGlobalModelCatalog(token);
-      if ("gateway" in result || "engine" in result) {
-        applySettings(result as ControlSettings);
-      } else {
-        const catalogResult = result as GlobalModelCatalog & { catalog?: GlobalModelCatalog };
-        const catalog = catalogResult.catalog || catalogResult;
-        setSettings((current) => ({ ...(current || {}), catalog }));
-      }
+      setSettings((current) => ({
+        ...(current || result),
+        catalog: result.catalog,
+        catalog_meta: result.catalog_meta,
+      }));
       setCatalogStatus("模型目录已刷新");
     } catch (refreshError) {
       setCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
@@ -450,6 +496,13 @@ export default function SettingsPage() {
     </>}
 
     {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">刷新全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+      {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
+      {hasCatalog(settings) && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
+        {modelCatalogMeta.stale ? "当前展示上一次成功目录。" : "目录快照已就绪。"}
+        {modelCatalogMeta.fetched_at ? ` 获取时间：${displayTime(modelCatalogMeta.fetched_at)}。` : ""}
+        {modelCatalogMeta.node_id ? ` 来源节点：${modelCatalogMeta.node_id}。` : ""}
+        {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
+      </p>}
       {catalogStatus && <p className={catalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{catalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
       <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={7} className="muted">目录为空</td></tr>}{models.map((model) => {
         const override = settings?.model_overrides?.[model.id]; const overridden = model.override || Boolean(override); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || [];

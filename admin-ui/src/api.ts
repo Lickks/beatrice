@@ -339,6 +339,18 @@ export type GlobalModelOverride = {
   default_effort?: string | null;
 };
 
+export type GlobalModelCatalogMeta = {
+  ready?: boolean;
+  stale?: boolean;
+  loading?: boolean;
+  pending?: boolean;
+  fetched_at?: string | null;
+  expires_at?: string | null;
+  node_id?: string | null;
+  last_error?: string | null;
+  last_error_at?: string | null;
+};
+
 export type GlobalModelCatalog = {
   source?: string | null;
   model_count?: number;
@@ -391,6 +403,7 @@ export type ControlSettings = {
   node_admin_token_ttl_sec?: number;
   model_overrides?: Record<string, GlobalModelOverride>;
   catalog?: GlobalModelCatalog;
+  catalog_meta?: GlobalModelCatalogMeta;
   engine?: {
     mode?: string;
     ready?: boolean;
@@ -463,10 +476,7 @@ export function updateGlobalControlSettings(token: string, patch: ControlSetting
 }
 
 export function refreshGlobalModelCatalog(token: string) {
-  return rpc<ControlSettings | (GlobalModelCatalog & { catalog?: GlobalModelCatalog })>(
-    token,
-    "admin_global_model_catalog_refresh"
-  );
+  return rpc<ControlSettings>(token, "admin_global_model_catalog_refresh");
 }
 
 export function testGlobalModelConnection(token: string, modelId: string) {
