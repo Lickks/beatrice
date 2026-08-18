@@ -76,7 +76,6 @@ def main() -> int:
                 {
                     "public_base_url": "https://awb.smoke.local",
                     "permission_mode": "ask",
-                    "isolation_default_mode": "os_user",
                     "rate_limit_enabled": False,
                 },
             )

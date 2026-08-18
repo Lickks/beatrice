@@ -235,11 +235,8 @@ def remove_unix_user(user: str) -> bool:
     return proc.returncode == 0
 
 
-def operator_identity(op: Operator, settings: Settings | None = None) -> OperatorIdentity | None:
-    """Resolve the operator's Linux identity, or None when isolation is off."""
-    mode = op.isolation_mode or "off"
-    if mode == "off":
-        return None
+def operator_identity(op: Operator, settings: Settings | None = None) -> OperatorIdentity:
+    """Resolve the operator's required Linux identity."""
     if not is_posix():
         raise IsolationError("OS isolation requires POSIX host", "isolation_not_posix")
     if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
@@ -760,12 +757,7 @@ def spawn_as_operator(
 ) -> subprocess.Popen:
     """Spawn ``cmd`` as the operator's Linux identity.
 
-    Fail-closed: if the operator is provisioned for OS isolation but the host
-    cannot drop privileges, raise instead of silently running as the server uid.
-    When isolation is off, spawn as the current (server) user — demo/dev path.
-
-    When ``isolation_mode=os_user_sandbox``, wrap with bwrap so the child only
-    sees personal_root (rw) plus a minimal read-only OS runtime.
+    The command always runs in bwrap as the provisioned operator identity.
 
     ``include_agent_tools=False`` is for interactive /term shells: do not expose
     cc-mgr / Claude CLI tooling inside the sandbox (see ``build_bwrap_command``).
@@ -774,8 +766,7 @@ def spawn_as_operator(
     processes (L2 gate, covers new turns/daemons); interactive /term may still
     start but the operator tree is mounted read-only (L3, EROFS on writes).
     """
-    # L2/L3: quota check before any process spawn. Works even when isolation is
-    # off (Windows dev): agent spawns are refused; term is allowed to clean up.
+    # L2/L3: quota check before any process spawn.
     from . import quota as quota_mod
 
     quota_over = quota_mod.over_quota(op, settings)
@@ -787,10 +778,6 @@ def spawn_as_operator(
     readonly_personal = (not include_agent_tools) and quota_over
 
     ident = operator_identity(op, settings)
-    if ident is None:
-        return subprocess.Popen(
-            cmd, cwd=str(cwd), env=env, stdin=stdin, stdout=stdout, stderr=stderr
-        )
 
     backend = _choose_spawn_backend(settings)
     if backend in ("none",):
@@ -811,8 +798,7 @@ def spawn_as_operator(
             "isolation_unix_user_missing",
         ) from None
 
-    sandbox_needed = _sandbox_requested(op, settings)
-    sandbox = _choose_sandbox_backend(settings, required=sandbox_needed)
+    sandbox = _choose_sandbox_backend(settings, required=True)
 
     final_cmd = list(cmd)
     use_bwrap = sandbox == "bwrap"
@@ -846,47 +832,8 @@ def spawn_as_operator(
             stderr=stderr,
         )
 
-    if backend == "setuid" and os.geteuid() == 0:
-        def _drop() -> None:
-            try:
-                os.setgid(target_gid)
-                os.setuid(target_uid)
-                os.environ.update(env)
-                _set_undumpable()
-            except OSError as e:  # pragma: no cover - host dependent
-                raise IsolationError(
-                    f"setuid to {ident.unix_user} failed: {e}", "isolation_setuid_failed"
-                ) from e
-
-        return subprocess.Popen(
-            final_cmd,
-            cwd=str(cwd),
-            env=env,
-            stdin=stdin,
-            stdout=stdout,
-            stderr=stderr,
-            preexec_fn=_drop,
-        )
-
-    # runuser / sudo wrappers (fallback for constrained hosts where the server
-    # cannot setuid — e.g. non-root with sudoers). Primary path is setuid above.
-    if backend in ("runuser", "sudo"):
-        wrapper = (
-            ["runuser", "-u", ident.unix_user, "--"]
-            if backend == "runuser"
-            else ["sudo", "-u", ident.unix_user, "--"]
-        )
-        return subprocess.Popen(
-            wrapper + final_cmd,
-            cwd=str(cwd),
-            env=env,
-            stdin=stdin,
-            stdout=stdout,
-            stderr=stderr,
-        )
-
     raise IsolationError(
-        f"unsupported spawn backend: {backend}", "isolation_bad_backend"
+        f"unsupported sandbox backend: {sandbox}", "isolation_bad_backend"
     )
 
 
@@ -941,17 +888,9 @@ def harden_data_dir(settings: Settings) -> dict[str, Any]:
     return report
 
 
-def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
-    """Create/validate the operator directory tree with per-op owner + mode.
-
-    Creates ``home``, ``workspaces``, ``state`` under ``personal_root`` and, on
-    POSIX, chowns them to the operator's uid/gid (mode 0700/0600). Returns the
-    resolved identity (or None when isolation is off); raises when provisioning
-    is incomplete.
-    """
+def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
+    """Create and own the fixed per-operator sandbox directory tree."""
     ident = operator_identity(op, settings)
-    if ident is None:
-        return None
 
     root = Path(op.personal_root).resolve()
     managed_dirs = (
@@ -1021,11 +960,9 @@ def repair_os_tree(
     settings: Settings,
     *,
     workspace_paths: list[Path] | None = None,
-) -> OperatorIdentity | None:
+) -> OperatorIdentity:
     """Provision fixed directories, then repair managed subtree ownership."""
     ident = ensure_os_tree(op, settings)
-    if ident is None:
-        return None
     from .fs import chown_tree_to_operator
 
     root = Path(op.personal_root).resolve()
@@ -1057,7 +994,7 @@ def resolve_identity_for(op: Operator, settings: Settings) -> OperatorIdentity |
     Unlike :func:`operator_identity`, this tolerates a missing OS user (returns
     None with the problem reported through :func:`doctor_operator`).
     """
-    if op.isolation_mode == "off" or not is_posix():
+    if not is_posix():
         return None
     if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
         return None
@@ -1073,8 +1010,6 @@ def doctor_operator(
 ) -> dict[str, Any]:
     """Run isolation checks for one operator; used by admin doctor + smoke."""
     checks: list[dict[str, Any]] = []
-    if op.isolation_mode == "off":
-        return {"mode": "off", "ok": True, "checks": [], "identity": None}
 
     def _check(name: str, ok: bool, detail: str = "") -> None:
         checks.append({"name": name, "ok": ok, "detail": detail})

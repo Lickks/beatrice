@@ -29,7 +29,6 @@ KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
 KEY_RL_ENABLED = "rate_limit.enabled"
 KEY_RL_MAX = "rate_limit.max"
 KEY_RL_WINDOW = "rate_limit.window_sec"
-KEY_ISO_DEFAULT = "isolation.default_mode"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_MODEL_OVERRIDES = "models.overrides"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
@@ -39,7 +38,6 @@ KEY_GITLAB_PROJECT = "gitlab.project_path"
 KEY_GITLAB_TOKEN = "gitlab.token"
 
 PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
-ISOLATION_MODES = ("off", "os_user", "os_user_sandbox")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _GITLAB_PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
 
@@ -329,19 +327,6 @@ def rate_limit_window_sec() -> float:
         except ValueError:
             pass
     return 60.0
-
-
-def isolation_default_mode() -> str:
-    raw = _unwrap(_read(KEY_ISO_DEFAULT))
-    if isinstance(raw, str) and raw.strip().lower() in ISOLATION_MODES:
-        return raw.strip().lower()
-    boot = str(_settings_attr("isolation_default_mode") or "").strip().lower()
-    if boot in ISOLATION_MODES:
-        return boot
-    env = _env_str("AWB_ISOLATION_MODE").lower()
-    if env in ISOLATION_MODES:
-        return env
-    return "os_user_sandbox"
 
 
 def upload_max_bytes() -> int:
@@ -661,10 +646,6 @@ def snapshot() -> dict[str, Any]:
             "max": rate_limit_max(),
             "window_sec": rate_limit_window_sec(),
         },
-        "isolation": {
-            "default_mode": isolation_default_mode(),
-            "modes": list(ISOLATION_MODES),
-        },
         "upload": {
             "max_bytes": upload_max_bytes(),
         },
@@ -719,10 +700,6 @@ def snapshot() -> dict[str, Any]:
                 KEY_RL_ENABLED,
                 _settings_attr("rate_limit_enabled") is not None
                 or bool(_env_str("AWB_RATE_LIMIT_ENABLED")),
-            ),
-            "isolation_default_mode": _source(
-                KEY_ISO_DEFAULT,
-                bool(_settings_attr("isolation_default_mode") or _env_str("AWB_ISOLATION_MODE")),
             ),
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
@@ -845,13 +822,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         _write(KEY_RL_WINDOW, n, actor=actor)
         changed.append("rate_limit_window_sec")
 
-    if "isolation_default_mode" in patch and patch["isolation_default_mode"] is not None:
-        mode = str(patch["isolation_default_mode"]).strip().lower()
-        if mode not in ISOLATION_MODES:
-            raise ValueError(f"isolation_default_mode must be one of {ISOLATION_MODES}")
-        _write(KEY_ISO_DEFAULT, mode, actor=actor)
-        changed.append("isolation_default_mode")
-
     if "upload_max_bytes" in patch and patch["upload_max_bytes"] is not None:
         n = int(patch["upload_max_bytes"])
         if n < UPLOAD_MAX_BYTES_MIN or n > UPLOAD_MAX_BYTES_MAX:
@@ -955,7 +925,6 @@ def apply_to_environ() -> None:
     os.environ["AWB_RATE_LIMIT_ENABLED"] = "true" if rate_limit_enabled() else "false"
     os.environ["AWB_RATE_LIMIT_MAX"] = str(rate_limit_max())
     os.environ["AWB_RATE_LIMIT_WINDOW_SEC"] = str(int(rate_limit_window_sec()))
-    os.environ["AWB_ISOLATION_MODE"] = isolation_default_mode()
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_BYTES"] = str(workspace_quota_bytes())
@@ -969,7 +938,6 @@ def apply_live(*, settings: Any | None = None, limiter: Any | None = None, admin
         target.rate_limit_enabled = rate_limit_enabled()
         target.rate_limit_max = rate_limit_max()
         target.rate_limit_window_sec = rate_limit_window_sec()
-        target.isolation_default_mode = isolation_default_mode()
         target.upload_max_bytes = upload_max_bytes()
         target.workspace_quota_enabled = workspace_quota_enabled()
         target.workspace_quota_bytes = workspace_quota_bytes()

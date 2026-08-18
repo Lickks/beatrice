@@ -672,37 +672,25 @@ class TurnRuntime:
         )
         # Per-operator env: allowlist only. Never inherit AWB_MYSQL_*/ADMIN/control
         # secrets (prompt-proxy exfiltration surface).
+        if self.settings is None:
+            raise RuntimeError("settings required for sandboxed Claude runtime")
+        ident = operator_identity(operator, self.settings)
         env = build_child_env(
-            self.settings or Settings(),
-            unix_user=operator.unix_user
-            if operator.isolation_mode != "off" and operator.unix_user
-            else "awb",
-            home_dir=Path(operator.home_dir)
-            if operator.isolation_mode != "off" and operator.home_dir
-            else Path.cwd(),
+            self.settings,
+            unix_user=ident.unix_user,
+            home_dir=ident.home_dir,
         )
         try:
-            if self.settings is not None and operator.isolation_mode != "off":
-                proc = spawn_as_operator(
-                    self.settings,
-                    operator,
-                    cmd,
-                    cwd=cwd,
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    stdin=subprocess.DEVNULL,
-                )
-            else:
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(cwd),
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    bufsize=1,
-                )
+            proc = spawn_as_operator(
+                self.settings,
+                operator,
+                cmd,
+                cwd=cwd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+            )
         except FileNotFoundError as e:
             resolved = self._resolve_claude_bin()
             hint = resolved or self._claude_bin()

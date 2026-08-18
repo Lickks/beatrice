@@ -56,9 +56,7 @@ class Settings:
     cc_mgr_enabled: bool = True
     # public URL for connection packs / claim links (optional)
     public_base_url: str | None = None
-    # OS isolation (per-operator Linux users). Windows dev keeps isolation off.
-    isolation_enabled: bool = True
-    isolation_default_mode: str = "os_user_sandbox"  # off | os_user | os_user_sandbox
+    # OS isolation (per-operator Linux users + filesystem sandbox).
     isolation_user_prefix: str = "awb_"
     isolation_spawn_backend: str = "auto"  # auto | setuid | runuser | sudo | none
     isolation_sandbox_backend: str = "auto"  # auto | none | bwrap | systemd-run
@@ -335,19 +333,6 @@ def load_settings(
     if pub:
         s.public_base_url = str(pub).rstrip("/")
 
-    # OS isolation settings (default off on Windows, on elsewhere).
-    s.isolation_enabled = parse_bool_opt(
-        os.environ.get("AWB_ISOLATION_ENABLED") or cfg.get("isolation_enabled"),
-        name="AWB_ISOLATION_ENABLED/isolation_enabled",
-        default=(os.name == "posix" and Settings.isolation_enabled),
-    )
-    s.isolation_default_mode = str(
-        os.environ.get("AWB_ISOLATION_MODE")
-        or cfg.get("isolation_default_mode")
-        or s.isolation_default_mode
-    ).strip().lower()
-    if s.isolation_default_mode not in ("off", "os_user", "os_user_sandbox"):
-        s.isolation_default_mode = "os_user_sandbox"
     s.isolation_user_prefix = str(
         os.environ.get("AWB_ISOLATION_USER_PREFIX")
         or cfg.get("isolation_user_prefix")

@@ -38,8 +38,6 @@ from awb_server.store import Operator  # noqa: E402
 def make_settings(**kwargs) -> Settings:
     defaults = dict(
         data_dir=Path(tempfile.gettempdir()) / "awb-iso-test",
-        isolation_enabled=True,
-        isolation_default_mode="os_user",
     )
     defaults.update(kwargs)
     return Settings(**defaults)
@@ -53,7 +51,7 @@ def make_operator(**kwargs) -> Operator:
         personal_root="/data/operators/alice",
         created_at="2026-01-01T00:00:00+08:00",
         active=True,
-        isolation_mode="os_user",
+        isolation_mode="os_user_sandbox",
         unix_user="awb_alice",
         unix_uid=30001,
         unix_gid=30001,
@@ -379,10 +377,17 @@ def test_build_child_env_disables_anthropic_keepalive() -> None:
     assert out["HOME"] == str(Path("/h"))
 
 
-def test_operator_identity_off() -> None:
-    op = make_operator(isolation_mode="off")
+def test_operator_identity_rejects_non_posix() -> None:
+    op = make_operator()
     settings = make_settings()
-    assert operator_identity(op, settings) is None
+    if is_posix():
+        return
+    try:
+        operator_identity(op, settings)
+    except IsolationError as error:
+        assert error.code == "isolation_not_posix"
+    else:
+        raise AssertionError("expected isolation_not_posix")
 
 
 def test_operator_identity_requires_provisioning() -> None:
@@ -404,14 +409,6 @@ def test_operator_identity_requires_provisioning() -> None:
             assert getattr(e, "code", "") == "isolation_not_posix"
         else:
             raise AssertionError("expected isolation_not_posix")
-
-
-def test_doctor_off_mode_ok() -> None:
-    op = make_operator(isolation_mode="off")
-    settings = make_settings()
-    res = doctor_operator(op, settings)
-    assert res["mode"] == "off"
-    assert res["ok"] is True
 
 
 def test_allocate_unix_uid_skips_reserved() -> None:
@@ -713,9 +710,8 @@ def main() -> int:
     test_gateway_proxy_rewrites_auth_header()
     test_subscription_proxy_injects_bearer_access_not_in_child()
     test_build_child_env_disables_anthropic_keepalive()
-    test_operator_identity_off()
+    test_operator_identity_rejects_non_posix()
     test_operator_identity_requires_provisioning()
-    test_doctor_off_mode_ok()
     test_allocate_unix_uid_skips_reserved()
     test_allocate_unix_uid_exhausted()
     test_doctor_reports_unix_uid_collision()

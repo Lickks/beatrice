@@ -221,17 +221,6 @@ def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
 def cmd_operator_create(args: argparse.Namespace) -> int:
     """Create operator fully provisioned (OS user + tree + default ws + pack)."""
     store, settings = _store_from_args(args)
-    isolation_mode = getattr(args, "isolation_mode", None)
-    if isolation_mode is None:
-        isolation_mode = settings.isolation_default_mode or "os_user_sandbox"
-    # --os-user is store_true; default product path auto-provisions when isolation on.
-    # --no-os-user forces skip. If neither flag set, create_unix_user=None → service decides.
-    if getattr(args, "force_os_user", False):
-        create_unix: bool | None = True
-    elif getattr(args, "no_os_user", False):
-        create_unix = False
-    else:
-        create_unix = None
     admin = AdminService(
         store,
         settings=settings,
@@ -242,12 +231,10 @@ def cmd_operator_create(args: argparse.Namespace) -> int:
             args.name,
             args.display_name,
             create_default_workspace=bool(getattr(args, "default_workspace", True)),
-            isolation_mode=isolation_mode,
             unix_user=getattr(args, "unix_user", None),
             unix_uid=getattr(args, "unix_uid", None),
             unix_gid=getattr(args, "unix_gid", None),
             home_dir=getattr(args, "home_dir", None),
-            create_unix_user=create_unix,
             issue_connection_pack=bool(getattr(args, "issue_pack", True)),
             server_url=getattr(args, "server_url", None),
             auto_provision=True,
@@ -278,9 +265,6 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
     'already exists'.
     """
     store, settings = _store_from_args(args)
-    isolation_mode = (getattr(args, "isolation_mode", None) or "os_user_sandbox").strip().lower()
-    if isolation_mode not in ("os_user", "os_user_sandbox"):
-        isolation_mode = "os_user_sandbox"
     try:
         existing = store.get_operator_by_name(args.name)
         reserved = store.used_unix_uids(
@@ -308,7 +292,6 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
                 args.name,
                 args.display_name,
                 create_default_workspace=True,
-                isolation_mode=isolation_mode,
                 unix_user=user,
                 unix_uid=uid,
                 unix_gid=gid,
@@ -325,7 +308,7 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
     try:
         updated = store.set_operator_isolation(
             op.id,
-            isolation_mode=isolation_mode,
+            isolation_mode="os_user_sandbox",
             unix_user=user,
             unix_uid=uid,
             unix_gid=gid,
@@ -576,25 +559,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not create default workspace",
     )
     c.add_argument(
-        "--os-user",
-        dest="force_os_user",
-        action="store_true",
-        help="force Linux user creation (default when isolation is on)",
-    )
-    c.add_argument(
-        "--no-os-user",
-        dest="no_os_user",
-        action="store_true",
-        help="skip Linux useradd (dev only)",
-    )
-    c.add_argument(
         "--pack",
         dest="issue_pack",
         action="store_true",
         help="also issue a connection pack (opt-in; product path is account login)",
     )
     c.add_argument("--server-url", default=None, help="public base URL baked into connection pack")
-    c.add_argument("--isolation-mode", default=None, choices=("off", "os_user", "os_user_sandbox"))
     c.add_argument("--unix-user", default=None, help="Linux username (default awb_<name>)")
     c.add_argument("--unix-uid", type=int, default=None)
     c.add_argument("--unix-gid", type=int, default=None)
@@ -630,7 +600,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("name")
     c.add_argument("--display-name", default=None)
-    c.add_argument("--isolation-mode", default=None, choices=("os_user", "os_user_sandbox"))
     c.add_argument("--unix-user", default=None)
     c.add_argument("--unix-uid", type=int, default=None)
     c.add_argument("--home-dir", default=None)

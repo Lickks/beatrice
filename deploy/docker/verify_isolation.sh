@@ -37,9 +37,9 @@ from awb_server.store import Operator
 from pathlib import Path
 import os
 
-s = Settings(data_dir=Path("/data"), isolation_enabled=True, isolation_default_mode="os_user")
+s = Settings(data_dir=Path("/data"))
 op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
-    isolation_mode="os_user", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    isolation_mode="os_user_sandbox", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
     home_dir="/data/isolation/operators/alice/home", created_unix=True)
 env = build_child_env(s, unix_user="awb_dock_alice", home_dir=Path("/data/isolation/operators/alice/home"))
 p = spawn_as_operator(s, op_a, ["sh","-c","id > /data/isolation/operators/alice/home/id.txt && echo HOME=$HOME >> /data/isolation/operators/alice/home/id.txt"], cwd=Path("/data/isolation/operators/alice"), env=env)
@@ -60,7 +60,7 @@ from awb_server.config import Settings
 from pathlib import Path
 os.environ["AWB_MYSQL_PASSWORD"]="super-secret-db-pass"
 os.environ["AWB_ADMIN_TOKEN"]="admin-token-secret"
-s = Settings(data_dir=Path("/data"), isolation_enabled=True)
+s = Settings(data_dir=Path("/data"))
 env = build_child_env(s, unix_user="awb_dock_alice", home_dir=Path("/data/isolation/operators/alice/home"))
 assert "AWB_MYSQL_PASSWORD" not in env and "super-secret-db-pass" not in env.values()
 assert "AWB_ADMIN_TOKEN" not in env and "admin-token-secret" not in env.values()
@@ -73,9 +73,9 @@ from awb_server.isolation import doctor_operator
 from awb_server.config import Settings
 from awb_server.store import Operator
 from pathlib import Path
-s = Settings(data_dir=Path("/data"), isolation_enabled=True, isolation_default_mode="os_user")
+s = Settings(data_dir=Path("/data"))
 op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
-    isolation_mode="os_user", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    isolation_mode="os_user_sandbox", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
     home_dir="/data/isolation/operators/alice/home", created_unix=True)
 doc = doctor_operator(op_a, s)
 print("doctor:", {c["name"]: c["ok"] for c in doc["checks"]}, "all_ok=", doc["ok"])
@@ -96,8 +96,6 @@ import os, subprocess
 
 s = Settings(
     data_dir=Path("/data"),
-    isolation_enabled=True,
-    isolation_default_mode="os_user_sandbox",
     isolation_sandbox_backend="bwrap",
 )
 root = Path("/data/isolation/operators/alice")

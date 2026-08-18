@@ -46,5 +46,5 @@ node_admin_token_ttl_sec = 300
 # isolation_uid_min = 30003
 # isolation_uid_max = 39999
 # isolation_spawn_backend = "auto"
-# isolation_sandbox_backend = "auto"
+# isolation_sandbox_backend = "bwrap"
 # credential_default_mode = "inherit"

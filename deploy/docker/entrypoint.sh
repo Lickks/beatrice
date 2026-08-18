@@ -26,15 +26,13 @@ case "$AWB_ROLE" in
     export AWB_CLAUDE_BIN="${AWB_CLAUDE_BIN:-claude}"
     export AWB_CC_MGR_BUNDLE="${AWB_CC_MGR_BUNDLE:-/opt/awb/cc-mgr/cc-mgr.mjs}"
     export AWB_CC_MGR_ENABLED="${AWB_CC_MGR_ENABLED:-true}"
-    export AWB_ISOLATION_ENABLED="${AWB_ISOLATION_ENABLED:-true}"
-    export AWB_ISOLATION_MODE="${AWB_ISOLATION_MODE:-os_user_sandbox}"
-    export AWB_ISOLATION_SANDBOX="${AWB_ISOLATION_SANDBOX:-bwrap}"
+    export AWB_ISOLATION_SANDBOX="bwrap"
     export AWB_ISOLATION_USER_PREFIX="${AWB_ISOLATION_USER_PREFIX:-awb_}"
     mkdir -p "$AWB_DATA_DIR/operators" "$AWB_DATA_DIR/ccmgr" "$AWB_DATA_DIR/ccmgr-logs" "$AWB_DATA_DIR/tmp"
     chmod 0711 "$AWB_DATA_DIR" "$AWB_DATA_DIR/operators"
     chmod 0700 "$AWB_DATA_DIR/ccmgr" "$AWB_DATA_DIR/ccmgr-logs" "$AWB_DATA_DIR/tmp"
-    if [[ "$AWB_ISOLATION_MODE" == "os_user_sandbox" ]] && ! command -v bwrap >/dev/null 2>&1; then
-      echo "[entrypoint] execution-node requires bwrap for os_user_sandbox" >&2
+    if ! command -v bwrap >/dev/null 2>&1; then
+      echo "[entrypoint] execution-node requires bwrap" >&2
       exit 1
     fi
     if ! command -v "$AWB_CLAUDE_BIN" >/dev/null 2>&1; then

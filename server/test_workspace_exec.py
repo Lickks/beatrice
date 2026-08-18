@@ -57,12 +57,12 @@ class WorkspaceExecPureTests(unittest.TestCase):
             "Op",
             (),
             {
-                "isolation_mode": "off",
+                "isolation_mode": "os_user_sandbox",
                 "personal_root": str(self.personal),
                 "home_dir": str(self.personal / "home"),
-                "unix_user": None,
-                "unix_uid": None,
-                "unix_gid": None,
+                "unix_user": "awb_test",
+                "unix_uid": 30001,
+                "unix_gid": 30001,
             },
         )()
         result = run_workspace_command(Settings(), op, self.root, "  ")
@@ -98,11 +98,35 @@ class WorkspaceExecRpcTests(unittest.TestCase):
         self.assertEqual(result["spawnError"], "empty command")
 
     def test_rpc_echo(self) -> None:
-        result = self.router.dispatch(
-            self.ctx,
-            "workspace_exec",
-            {"workspace": "project", "cmd": "echo hello-awb"},
-        )
+        class _Proc:
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return b"hello-awb\n", b""
+
+        from unittest import mock
+
+        with (
+            mock.patch(
+                "awb_server.workspace_exec.operator_identity",
+                return_value=type(
+                    "Identity",
+                    (),
+                    {
+                        "unix_user": "awb_alice",
+                        "unix_uid": 30001,
+                        "unix_gid": 30001,
+                        "home_dir": Path(self.operator.personal_root) / "home",
+                    },
+                )(),
+            ),
+            mock.patch("awb_server.workspace_exec.spawn_as_operator", return_value=_Proc()),
+        ):
+            result = self.router.dispatch(
+                self.ctx,
+                "workspace_exec",
+                {"workspace": "project", "cmd": "echo hello-awb"},
+            )
         self.assertEqual(result["exitCode"], 0)
         self.assertFalse(result["timedOut"])
         self.assertIn("hello-awb", result["stdout"])

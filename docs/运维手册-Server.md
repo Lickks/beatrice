@@ -56,7 +56,7 @@ export AWB_DATA_DIR=/data
 export AWB_CC_MGR_BUNDLE=/opt/awb/cc-mgr/cc-mgr.mjs
 ```
 
-节点使用独立数据库和数据目录。启动后立即注册，随后默认每 15 秒上报资源、Claude 订阅状态、活动会话、用量和用户投影 revision。
+节点使用独立数据库和数据目录。启动后先根据节点 MySQL 恢复缺失的 Linux 用户并修复 `/data/operators/<username>/` 属主，再注册 Control Plane；随后默认每 15 秒上报资源、Claude 订阅状态、活动会话、用量和用户投影 revision。账号名创建后不可修改。
 
 节点不提供：
 

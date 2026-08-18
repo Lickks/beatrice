@@ -1328,7 +1328,6 @@ class RpcRouter:
                 name,
                 str(display_name) if display_name is not None else None,
                 create_default_workspace=bool(create_default),
-                isolation_mode=params.get("isolation_mode"),
                 unix_user=params.get("unix_user"),
                 unix_uid=params.get("unix_uid"),
                 unix_gid=params.get("unix_gid"),
@@ -1366,8 +1365,7 @@ class RpcRouter:
             # Auto-degrade: any isolation negative ⇒ block new turns until fixed.
             # Keep the operator authenticatable (they may still view their data);
             # the turn_start / bridge guards enforce the "no new turn" part.
-            mode = str(res.get("mode") or "off").strip().lower()
-            if not res.get("ok") and mode != "off":
+            if not res.get("ok"):
                 op = self.store.set_operator_lifecycle(name, "isolation_degraded")
                 if op:
                     self.store.set_operator_active(name, True)
@@ -1385,7 +1383,6 @@ class RpcRouter:
             raise RpcError("name required", "bad_params")
         res = self.admin.set_operator_isolation(
             name,
-            isolation_mode=params.get("isolation_mode"),
             unix_user=params.get("unix_user"),
             unix_uid=params.get("unix_uid"),
             unix_gid=params.get("unix_gid"),

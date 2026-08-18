@@ -130,17 +130,11 @@ def run_workspace_command(
         )
 
     ident = operator_identity(operator, settings)
-    home = (
-        ident.home_dir
-        if ident is not None
-        else (
-            Path(operator.home_dir)
-            if operator.home_dir
-            else Path(operator.personal_root) / "home"
-        )
+    env = build_term_env(
+        settings,
+        unix_user=ident.unix_user,
+        home_dir=ident.home_dir,
     )
-    unix_user = ident.unix_user if ident is not None else (operator.unix_user or "awb")
-    env = build_term_env(settings, unix_user=unix_user, home_dir=home)
     argv = _shell_argv(line)
     cwd_s = str(cwd)
 

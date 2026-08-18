@@ -545,8 +545,7 @@ class TermHost:
         cols = max(1, min(int(cols or 80), 500))
         rows = max(1, min(int(rows or 24), 500))
 
-        if operator.isolation_mode != "off":
-            ensure_os_tree(operator, self._settings)
+        ensure_os_tree(operator, self._settings)
 
         shell = pick_shell()
 
@@ -617,31 +616,18 @@ class TermHost:
                 cmd = [shell, "-i"]
 
             hide = discover_term_hide_paths(operator)
-            if operator.isolation_mode != "off":
-                proc = spawn_as_operator(
-                    self._settings,
-                    operator,
-                    cmd,
-                    cwd=root,
-                    env=env,
-                    stdin=slave_fd,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
-                    include_agent_tools=False,
-                    hide_paths=hide,
-                )
-            else:
-                import subprocess
-
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(root),
-                    env=env,
-                    stdin=slave_fd,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
-                    start_new_session=True,
-                )
+            proc = spawn_as_operator(
+                self._settings,
+                operator,
+                cmd,
+                cwd=root,
+                env=env,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                include_agent_tools=False,
+                hide_paths=hide,
+            )
             # Parent keeps master only; child holds the slave.
             try:
                 os.close(slave_fd)

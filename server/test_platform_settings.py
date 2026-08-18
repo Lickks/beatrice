@@ -160,8 +160,7 @@ class PlatformSettingsTests(unittest.TestCase):
             ps.apply_patch({"public_base_url": "not-a-url"}, actor="admin")
         with self.assertRaises(ValueError):
             ps.apply_patch({"permission_mode": "yolo"}, actor="admin")
-        with self.assertRaises(ValueError):
-            ps.apply_patch({"isolation_default_mode": "root"}, actor="admin")
+        self.assertNotIn("isolation", ps.snapshot())
 
     def test_upload_max_bytes_default_and_db_override(self) -> None:
         # 默认 500MB
@@ -191,7 +190,6 @@ class PlatformSettingsTests(unittest.TestCase):
                 "rate_limit_max": 40,
                 "rate_limit_window_sec": 20,
                 "public_base_url": "https://live.example",
-                "isolation_default_mode": "os_user_sandbox",
             },
             actor="admin",
         )
@@ -199,7 +197,7 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertEqual(limiter.max_calls, 40)
         self.assertEqual(limiter.window_sec, 20.0)
         self.assertEqual(self.settings.public_base_url, "https://live.example")
-        self.assertEqual(self.settings.isolation_default_mode, "os_user_sandbox")
+        self.assertFalse(hasattr(self.settings, "isolation_default_mode"))
         self.assertEqual(admin.public_base_url, "https://live.example")
 
     def test_apply_to_environ_writes_resolved_values(self) -> None:

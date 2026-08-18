@@ -227,7 +227,9 @@ class CcMgrHost:
         # os_user daemon can write it (EACCES otherwise on /data owned by awb).
         sock_dir = sock.parent
         sock_dir.mkdir(parents=True, exist_ok=True)
-        if op is not None and op.isolation_mode != "off" and op.unix_user:
+        if op is None:
+            raise CcMgrError("operator is required for sandboxed cc-mgr", "ccmgr_operator_required")
+        if op.unix_user:
             import pwd  # noqa: PLC0415
 
             try:
@@ -265,30 +267,20 @@ class CcMgrHost:
         # Per-operator HOME + allowlisted env. Never inherit the server env
         # wholesale: AWB_MYSQL_*/AWB_ADMIN_TOKEN and control-plane config must
         # not leak into the cc-mgr/Claude process (prompt-proxy exfiltration).
-        if op is not None and op.isolation_mode != "off":
-            ensure_os_tree(op, self._settings)
+        ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
 
         try:
-            if op is not None and op.isolation_mode != "off":
-                proc = spawn_as_operator(
-                    self._settings,
-                    op,
-                    cmd,
-                    cwd=Path(op.personal_root),
-                    env=child_env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_handle,
-                    stderr=subprocess.STDOUT,
-                )
-            else:
-                proc = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_handle,
-                    stderr=subprocess.STDOUT,
-                    env=child_env,
-                )
+            proc = spawn_as_operator(
+                self._settings,
+                op,
+                cmd,
+                cwd=Path(op.personal_root),
+                env=child_env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+            )
         except Exception as e:
             log_handle.close()
             if isinstance(e, CcMgrError):

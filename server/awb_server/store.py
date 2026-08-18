@@ -175,7 +175,7 @@ class Operator:
     personal_root: str
     created_at: str
     active: bool = True
-    isolation_mode: str = "off"  # off | os_user | os_user_sandbox
+    isolation_mode: str = "os_user_sandbox"
     unix_user: str | None = None
     unix_uid: int | None = None
     unix_gid: int | None = None
@@ -264,7 +264,7 @@ class Store:
                 personal_root TEXT NOT NULL,
                 created_at VARCHAR(32) NOT NULL,
                 active TINYINT(1) NOT NULL DEFAULT 1,
-                isolation_mode VARCHAR(32) NOT NULL DEFAULT 'off',
+                isolation_mode VARCHAR(32) NOT NULL DEFAULT 'os_user_sandbox',
                 unix_user VARCHAR(128) NULL,
                 unix_uid BIGINT NULL,
                 unix_gid BIGINT NULL,
@@ -477,7 +477,7 @@ class Store:
     def _migrate_operator_isolation_columns(self) -> None:
         """Add isolation/lifecycle columns on DBs created before OS isolation."""
         cols = {
-            "isolation_mode": "VARCHAR(32) NOT NULL DEFAULT 'off'",
+            "isolation_mode": "VARCHAR(32) NOT NULL DEFAULT 'os_user_sandbox'",
             "unix_user": "VARCHAR(128) NULL",
             "unix_uid": "BIGINT NULL",
             "unix_gid": "BIGINT NULL",
@@ -498,6 +498,10 @@ class Store:
                 for name, decl in cols.items():
                     if name not in existing:
                         cur.execute(f"ALTER TABLE operators ADD COLUMN {name} {decl}")
+                cur.execute(
+                    "UPDATE operators SET isolation_mode = 'os_user_sandbox' "
+                    "WHERE isolation_mode IS NULL OR isolation_mode <> 'os_user_sandbox'"
+                )
         self._migrate_operator_unix_uid_unique()
 
     def _migrate_operator_unix_uid_unique(self) -> None:
@@ -583,7 +587,8 @@ class Store:
         name: str,
         display_name: str | None = None,
         *,
-        isolation_mode: str = "off",
+        personal_root: str | Path | None = None,
+        isolation_mode: str = "os_user_sandbox",
         unix_user: str | None = None,
         unix_uid: int | None = None,
         unix_gid: int | None = None,
@@ -596,12 +601,15 @@ class Store:
         name = name.strip()
         if not name or "/" in name or "\\" in name or ".." in name:
             raise ValueError("invalid operator name")
-        if isolation_mode not in ("off", "os_user", "os_user_sandbox"):
+        if isolation_mode != "os_user_sandbox":
             raise ValueError("invalid isolation_mode")
         if credential_mode not in ("inherit", "operator_file", "operator_env"):
             raise ValueError("invalid credential_mode")
         op_id = new_id("op_")
-        root = (self.operators_root / name).resolve()
+        operators_root = self.operators_root.resolve()
+        root = Path(personal_root).resolve() if personal_root is not None else (operators_root / name).resolve()
+        if root.parent != operators_root:
+            raise ValueError("personal_root must be a direct child of operators_root")
         root.mkdir(parents=True, exist_ok=True)
         (root / "workspaces").mkdir(exist_ok=True)
         dn = name
@@ -839,7 +847,7 @@ class Store:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        if isolation_mode not in ("off", "os_user", "os_user_sandbox"):
+        if isolation_mode != "os_user_sandbox":
             raise ValueError("invalid isolation_mode")
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -874,7 +882,7 @@ class Store:
             personal_root=row["personal_root"],
             created_at=row["created_at"],
             active=bool(row["active"]),
-            isolation_mode=str(row.get("isolation_mode") or "off"),
+            isolation_mode="os_user_sandbox",
             unix_user=row.get("unix_user"),
             unix_uid=row.get("unix_uid"),
             unix_gid=row.get("unix_gid"),
@@ -1044,7 +1052,7 @@ class Store:
             personal_root=row["personal_root"],
             created_at=row["created_at"],
             active=bool(row["active"]),
-            isolation_mode=str(row.get("isolation_mode") or "off"),
+            isolation_mode="os_user_sandbox",
             unix_user=row.get("unix_user"),
             unix_uid=row.get("unix_uid"),
             unix_gid=row.get("unix_gid"),
@@ -2188,7 +2196,7 @@ class Store:
             d = dict(r)
             d["active"] = bool(d["active"])
             d["created_unix"] = bool(d.get("created_unix"))
-            d["isolation_mode"] = d.get("isolation_mode") or "off"
+            d["isolation_mode"] = "os_user_sandbox"
             d["lifecycle"] = d.get("lifecycle") or "active"
             out.append(d)
         return out

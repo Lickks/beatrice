@@ -8,6 +8,7 @@ from .isolation import (
     allocate_unix_uid,
     doctor_operator,
     ensure_unix_user,
+    is_posix,
     repair_os_tree,
 )
 from .store import UNCHANGED, Operator, Store, new_initial_password
@@ -65,7 +66,6 @@ class AdminService:
         display_name: str | None = None,
         *,
         create_default_workspace: bool = True,
-        isolation_mode: str | None = None,
         unix_user: str | None = None,
         unix_uid: int | None = None,
         unix_gid: int | None = None,
@@ -79,39 +79,25 @@ class AdminService:
     ) -> dict[str, Any]:
         """Create an operator account fully ready for product use.
 
-        Product contract (isolation on + POSIX + root server):
+        Product contract:
           1. MySQL operators row (+ 系统生成一次性初始密码，仅本次返回明文)
           2. personal_root + workspaces/
           3. Linux user (useradd) + uid/gid bound
           4. ensure_os_tree (home/.claude/tmp, workspaces, state → 0700 op-owned)
           5. default workspace ``default`` (op-owned)
 
-        Fail closed on OS isolation hosts: half-provisioned accounts are not returned.
-        Non-POSIX / isolation off: skip OS user steps, still create root + default ws.
+        Fail closed when the POSIX identity or sandbox cannot be provisioned.
         Connection pack issuance is opt-in (automation); product path is account login.
         """
-        from . import platform_settings as platset
-
-        mode = (
-            isolation_mode or platset.isolation_default_mode() or self.settings.isolation_default_mode
-        ).strip().lower()
-        if mode not in ("off", "os_user", "os_user_sandbox"):
-            mode = "off"
+        mode = "os_user_sandbox"
         cred = (credential_mode or self.settings.credential_default_mode).strip().lower()
         if cred not in ("inherit", "operator_file", "operator_env"):
             cred = "inherit"
-        # OS isolation is a no-op on non-POSIX hosts: keep the operator usable in
-        # dev/demo but never pretend it is OS-isolated.
-        if mode != "off":
-            import os
-
-            if os.name != "posix":
-                mode = "off"
-
-        # Default: when isolation is on, always create/bind the OS user.
-        # Explicit create_unix_user=False allows tests/dev to skip useradd.
-        if create_unix_user is None:
-            create_unix_user = mode != "off"
+        if not is_posix():
+            raise ValueError("isolation_not_posix: OS isolation requires a POSIX host")
+        if create_unix_user is False:
+            raise ValueError("isolation_user_required: OS user provisioning cannot be disabled")
+        create_unix_user = True
 
         op_unix_user = unix_user
         op_home = home_dir
@@ -120,7 +106,7 @@ class AdminService:
         created_unix = False
         provision: dict[str, Any] | None = None
 
-        if mode != "off" and create_unix_user:
+        if create_unix_user:
             # Resolve / create Linux user BEFORE persisting so we never store a
             # half-bound identity without a real passwd entry.
             try:
@@ -161,7 +147,7 @@ class AdminService:
         self.store.set_operator_password(op.name, initial_password)
 
         # Full OS tree + ownership right after create (not a separate admin click).
-        if mode != "off" and auto_provision and op.unix_user and op.unix_uid is not None:
+        if auto_provision and op.unix_user and op.unix_uid is not None:
             try:
                 self._repair_operator_tree(op)
                 doctor = doctor_operator(op, self.settings, store=self.store)
@@ -193,7 +179,6 @@ class AdminService:
             # Re-chown workspace tree after create (upload path also chowns files).
             if (
                 ws
-                and mode != "off"
                 and op.unix_uid is not None
                 and op.unix_gid is not None
             ):
@@ -233,13 +218,10 @@ class AdminService:
             "lifecycle": op.lifecycle,
             "created_unix": op.created_unix,
             "provisioned": bool(
-                mode == "off"
-                or (
-                    op.unix_user
-                    and op.unix_uid is not None
-                    and provision is not None
-                    and provision.get("ok")
-                )
+                op.unix_user
+                and op.unix_uid is not None
+                and provision is not None
+                and provision.get("ok")
             ),
             "initial_password": initial_password,
         }
@@ -267,8 +249,7 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         settings = settings or self.settings
-        mode = (op.isolation_mode or "off").strip().lower()
-        if mode != "off" and (not op.unix_user or op.unix_uid is None or op.unix_gid is None):
+        if not op.unix_user or op.unix_uid is None or op.unix_gid is None:
             try:
                 user, uid, gid = ensure_unix_user(
                     op.name,
@@ -282,7 +263,7 @@ class AdminService:
                 home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
                 op = self.store.set_operator_isolation(
                     op.id,
-                    isolation_mode=mode,
+                    isolation_mode="os_user_sandbox",
                     unix_user=user,
                     unix_uid=uid,
                     unix_gid=gid,
@@ -312,7 +293,6 @@ class AdminService:
         self,
         name_or_id: str,
         *,
-        isolation_mode: str | None = None,
         unix_user: str | None = None,
         unix_uid: int | None = None,
         unix_gid: int | None = None,
@@ -328,12 +308,10 @@ class AdminService:
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
-        mode = (isolation_mode or op.isolation_mode or "off").strip().lower()
-        if mode not in ("off", "os_user", "os_user_sandbox"):
-            mode = "off"
+        mode = "os_user_sandbox"
         user = unix_user or op.unix_user
         uid, gid = unix_uid, unix_gid
-        if mode != "off" and uid is not None:
+        if uid is not None:
             peers = [
                 peer
                 for peer in self.store.find_operators_by_unix_uid(int(uid))
@@ -346,18 +324,13 @@ class AdminService:
                     "code": "isolation_uid_conflict",
                     "error": f"uid {int(uid)} is already bound to {names}",
                 }
-        if mode != "off":
-            import os
-
-            if os.name != "posix":
-                # Explicit admin binding to an OS user cannot work on a non-POSIX
-                # host; fail closed instead of silently recording a fake identity.
-                return {
-                    "ok": False,
-                    "code": "isolation_not_posix",
-                    "error": "OS isolation requires a POSIX host",
-                }
-        if mode != "off" and user and (uid is None or gid is None):
+        if not is_posix():
+            return {
+                "ok": False,
+                "code": "isolation_not_posix",
+                "error": "OS isolation requires a POSIX host",
+            }
+        if user and (uid is None or gid is None):
             import pwd  # noqa: PLC0415
 
             try:
@@ -370,9 +343,7 @@ class AdminService:
                     "error": f"unix user {user!r} does not exist; create it first "
                     "(sudo useradd -m -s /usr/sbin/nologin -u <uid> {user})",
                 }
-        home = home_dir or op.home_dir
-        if mode != "off" and not home:
-            home = str(Path(op.personal_root).resolve() / "home")
+        home = home_dir or op.home_dir or str(Path(op.personal_root).resolve() / "home")
         try:
             updated = self.store.set_operator_isolation(
                 op.id,
@@ -416,19 +387,6 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         stopped = self._stop_operator_runtime(op)
-        # Drop the Linux binding so the uid can be reused and the unique index
-        # stays valid. The on-disk tree is left in place for later cleanup.
-        if op.unix_uid is not None or op.unix_user:
-            cleared = self.store.set_operator_isolation(
-                op.id,
-                isolation_mode=op.isolation_mode,
-                unix_user=None,
-                unix_uid=None,
-                unix_gid=None,
-                home_dir=op.home_dir,
-                created_unix=False,
-            )
-            op = cleared or op
         return {
             "ok": True,
             "name": op.name,
@@ -493,9 +451,6 @@ class AdminService:
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
-        mode = (op.isolation_mode or "off").strip().lower()
-        if mode == "off":
-            return {"ok": False, "code": "isolation_off", "error": "operator isolation is off"}
         reserved = self.store.used_unix_uids(exclude_operator_id=op.id)
         target_uid = unix_uid
         if target_uid is None:
@@ -523,7 +478,7 @@ class AdminService:
         home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
         updated = self.store.set_operator_isolation(
             op.id,
-            isolation_mode=mode,
+            isolation_mode="os_user_sandbox",
             unix_user=user,
             unix_uid=uid,
             unix_gid=gid,
@@ -580,73 +535,49 @@ class AdminService:
         }
 
     def reconcile_operator_unix_users(self) -> dict[str, Any]:
-        """Recreate missing Linux users from operators table bindings.
-
-        Container passwd is ephemeral; MySQL + /data persist. After a recreate
-        we must useradd every isolated operator, not just lab alice/bob.
-        """
-        import os
-
-        created: list[dict[str, Any]] = []
+        """Provision every active operator after an execution-node restart."""
+        provisioned: list[dict[str, Any]] = []
         skipped: list[str] = []
         errors: list[dict[str, Any]] = []
-        if os.name != "posix":
-            return {"ok": True, "created": created, "skipped": skipped, "errors": errors}
+        if not is_posix():
+            return {
+                "ok": False,
+                "provisioned": provisioned,
+                "skipped": skipped,
+                "errors": [{"code": "isolation_not_posix", "error": "POSIX host required"}],
+            }
         for op in self.store.list_operators():
-            mode = (op.isolation_mode or "off").strip().lower()
-            if mode == "off" or not op.unix_user or op.unix_uid is None:
-                skipped.append(op.name)
-                continue
             if op.lifecycle == "archived":
                 skipped.append(op.name)
                 continue
-            reserved = self.store.used_unix_uids(exclude_operator_id=op.id)
-            try:
-                user, uid, gid = ensure_unix_user(
-                    op.name,
-                    prefix=self.settings.isolation_user_prefix,
-                    unix_user=op.unix_user,
-                    unix_uid=int(op.unix_uid),
-                    reserved_uids=reserved,
-                    uid_min=self.settings.isolation_uid_min,
-                    uid_max=self.settings.isolation_uid_max,
-                )
-            except Exception as e:  # noqa: BLE001
+            result = self.provision_operator(op.id)
+            if not result.get("ok") and result.get("code") == "isolation_unix_user_missing":
+                rebound = self.rebind_operator_unix(op.id)
+                if rebound.get("ok"):
+                    result = self.provision_operator(op.id)
+                    result["rebound"] = rebound
+                else:
+                    result = rebound
+            if not result.get("ok"):
                 errors.append(
                     {
                         "name": op.name,
-                        "code": getattr(e, "code", "isolation_useradd_failed"),
-                        "error": str(e),
+                        "code": result.get("code") or "isolation_error",
+                        "error": result.get("error") or result.get("doctor"),
                     }
                 )
                 continue
-            if uid != op.unix_uid or gid != op.unix_gid or user != op.unix_user:
-                home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
-                updated = self.store.set_operator_isolation(
-                    op.id,
-                    isolation_mode=mode,
-                    unix_user=user,
-                    unix_uid=uid,
-                    unix_gid=gid,
-                    home_dir=home,
-                    created_unix=True,
-                )
-                op = updated or op
-            try:
-                self._repair_operator_tree(op)
-            except Exception as e:  # noqa: BLE001
-                errors.append(
-                    {
-                        "name": op.name,
-                        "code": getattr(e, "code", "isolation_error"),
-                        "error": str(e),
-                    }
-                )
-                continue
-            created.append({"name": op.name, "unix_user": user, "unix_uid": uid})
+            refreshed = self.store.get_operator(op.id) or op
+            provisioned.append(
+                {
+                    "name": refreshed.name,
+                    "unix_user": refreshed.unix_user,
+                    "unix_uid": refreshed.unix_uid,
+                }
+            )
         return {
             "ok": not errors,
-            "created": created,
+            "provisioned": provisioned,
             "skipped": skipped,
             "errors": errors,
         }
@@ -824,7 +755,6 @@ class AdminService:
 
         return {
             "public_base_url": platset.public_base_url() or self.public_base_url or "http://127.0.0.1:8788",
-            "isolation_default_mode": platset.isolation_default_mode(),
         }
 
     def create_workspace(self, operator_name: str, name: str) -> dict[str, Any]:

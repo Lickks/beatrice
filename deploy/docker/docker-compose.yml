@@ -20,9 +20,7 @@ x-node-env: &node-env
   AWB_TOKEN_SIGNING_PUBLIC_KEY: /keys/node-token.pub
   AWB_CC_MGR_BUNDLE: /opt/awb/cc-mgr/cc-mgr.mjs
   AWB_CC_MGR_ENABLED: "true"
-  AWB_ISOLATION_ENABLED: ${AWB_ISOLATION_ENABLED:-true}
-  AWB_ISOLATION_MODE: ${AWB_ISOLATION_MODE:-os_user_sandbox}
-  AWB_ISOLATION_SANDBOX: ${AWB_ISOLATION_SANDBOX:-bwrap}
+  AWB_ISOLATION_SANDBOX: bwrap
 
 services:
   mysql:
