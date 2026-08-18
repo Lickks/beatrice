@@ -121,25 +121,55 @@ function normalizeUser(raw: Data, index: number): UserResource {
   };
 }
 
-function DetailList({ title, rows, kind }: { title: string; rows: Data[]; kind: "session" | "workspace" }) {
+function SessionDetails({ rows }: { rows: Data[] }) {
   return (
     <section className="resource-detail-section">
-      <h4>{title}</h4>
+      <h4>Claude Sessions</h4>
       {rows.length ? (
         <div className="resource-detail-list">
           {rows.map((item, index) => {
-            const name = text(item, kind === "session" ? ["sessionId"] : ["name", "path", "id"]);
-            const state = text(item, kind === "session" ? ["model", "cwd"] : ["path"]);
-            const activity = text(item, kind === "session" ? ["lastEventAt", "startedAt"] : []);
+            const sessionId = text(item, ["sessionId"]) || `Session ${index + 1}`;
+            const model = text(item, ["model"]);
+            const cwd = text(item, ["cwd"]);
+            const activity = text(item, ["lastEventAt", "startedAt"]);
             return (
-              <div className="resource-detail-item" key={String(get(item, ["sessionId", "id", "name", "path"]) ?? index)}>
-                <strong>{name || `${kind === "session" ? "Session" : "Workspace"} ${index + 1}`}</strong>
-                <span>{[state, activity && fmtTime(activity)].filter(Boolean).join(" · ") || "无更多信息"}</span>
+              <div className="resource-detail-item" key={sessionId}>
+                <strong>{sessionId}</strong>
+                <span>{[model, cwd, activity && fmtTime(activity)].filter(Boolean).join(" · ") || "无更多信息"}</span>
               </div>
             );
           })}
         </div>
-      ) : <div className="resource-detail-empty">快照未提供明细</div>}
+      ) : <div className="resource-detail-empty">当前没有活跃 Session</div>}
+    </section>
+  );
+}
+
+function WorkspaceDetails({ rows }: { rows: Data[] }) {
+  return (
+    <section className="resource-detail-section resource-workspaces">
+      <h4>工作区磁盘占用</h4>
+      {rows.length ? (
+        <div className="table-wrap resource-workspace-table-wrap">
+          <table className="resource-workspace-table">
+            <thead><tr><th>工作区</th><th>路径</th><th>磁盘占用</th></tr></thead>
+            <tbody>
+              {rows.map((item, index) => {
+                const name = text(item, ["name"]) || `工作区 ${index + 1}`;
+                const path = text(item, ["path"]) || "不可用";
+                const usage = num(item, ["usage_bytes"]);
+                return (
+                  <tr key={String(get(item, ["id", "path", "name"]) ?? index)}>
+                    <td><strong>{name}</strong></td>
+                    <td className="resource-workspace-path" title={path}>{path}</td>
+                    <td>{fmtBytes(usage)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="resource-detail-empty">当前没有工作区</div>}
     </section>
   );
 }
@@ -268,7 +298,7 @@ export default function ResourcesPage() {
     <div>
       <div className="page-head resource-page-head">
         <div>
-          <h1 className="page-title">服务器资源</h1>
+          <h1 className="page-title">资源</h1>
           <p className="page-desc">服务器与 Claude 运行时资源快照，自动每 2 秒更新。</p>
         </div>
         <div className="resource-toolbar">
@@ -303,7 +333,7 @@ export default function ResourcesPage() {
           <thead><tr>
             <th>{sortButton("用户", "name")}</th><th>{sortButton("CPU", "cpu")}</th><th>{sortButton("内存", "memory")}</th>
             <th>{sortButton("进程", "processes")}</th><th>{sortButton("会话", "sessions")}</th><th>{sortButton("磁盘 / 配额", "disk")}</th>
-            <th>{sortButton("daemon", "daemon")}</th><th>{sortButton("最近活动", "activity")}</th><th><span className="visually-hidden">展开</span></th>
+            <th>{sortButton("daemon", "daemon")}</th><th>{sortButton("最近活动", "activity")}</th>
           </tr></thead>
           <tbody>
             {rows.map((row) => {
@@ -312,15 +342,32 @@ export default function ResourcesPage() {
               return [
                 <tr key={row.id} className={open ? "resource-row-open" : undefined}>
                   <td><strong>{row.displayName}</strong>{row.displayName !== row.name && <span className="resource-sub">{row.name}</span>}</td>
-                  <td>{fmtPercent(row.cpu)}</td><td>{row.memoryBytes !== null ? fmtBytes(row.memoryBytes) : fmtPercent(row.memoryPercent)}</td>
-                  <td>{fmtCount(row.processes)}</td><td>{fmtCount(row.sessionsCount ?? (row.sessions.length || null))}</td><td>{diskText}</td>
+                  <td>{fmtPercent(row.cpu)}</td>
+                  <td>{row.memoryBytes !== null ? fmtBytes(row.memoryBytes) : fmtPercent(row.memoryPercent)}</td>
+                  <td>{fmtCount(row.processes)}</td>
+                  <td>{fmtCount(row.sessionsCount ?? (row.sessions.length || null))}</td>
+                  <td>
+                    <div>{diskText}</div>
+                    <button
+                      className="resource-workspace-toggle"
+                      aria-expanded={open}
+                      onClick={() => setExpanded((current) => {
+                        const next = new Set(current);
+                        if (next.has(row.id)) next.delete(row.id);
+                        else next.add(row.id);
+                        return next;
+                      })}
+                    >
+                      {open ? "收起明细" : `查看 ${row.workspaces.length} 个工作区`}
+                      <IconChevron className={open ? "open" : undefined} />
+                    </button>
+                  </td>
                   <td><span className={`badge ${daemonTone(row.daemon)}`}>{daemonLabel(row.daemon)}</span></td><td>{fmtTime(row.lastActivity)}</td>
-                  <td><button className={`icon-btn resource-expand ${open ? "open" : ""}`} title={open ? "收起明细" : "展开会话和工作区"} aria-label={open ? `收起 ${row.displayName} 明细` : `展开 ${row.displayName} 会话和工作区`} aria-expanded={open} onClick={() => setExpanded((current) => { const next = new Set(current); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })}><IconChevron /></button></td>
                 </tr>,
-                open && <tr className="resource-detail-row" key={`${row.id}-detail`}><td colSpan={9}><div className="resource-details"><DetailList title="Sessions" rows={row.sessions} kind="session" /><DetailList title="Workspaces" rows={row.workspaces} kind="workspace" /></div></td></tr>,
+                open && <tr className="resource-detail-row" key={`${row.id}-detail`}><td colSpan={8}><div className="resource-details"><WorkspaceDetails rows={row.workspaces} /><SessionDetails rows={row.sessions} /></div></td></tr>,
               ];
             })}
-            {!rows.length && <tr><td colSpan={9}><div className="empty">{snapshot ? "快照中暂无用户资源数据" : "正在加载资源快照…"}</div></td></tr>}
+            {!rows.length && <tr><td colSpan={8}><div className="empty">{snapshot ? "快照中暂无用户资源数据" : "正在加载资源快照…"}</div></td></tr>}
           </tbody>
         </table>
       </div>

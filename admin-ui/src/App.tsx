@@ -2,13 +2,12 @@ import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import LoginPage from "./pages/LoginPage";
-import DashboardPage from "./pages/DashboardPage";
 import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
 import ResourcesPage from "./pages/ResourcesPage";
-import { IconBrand, IconHome, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
+import { IconBrand, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -26,10 +25,6 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
         <div className="nav-label">管理</div>
         <nav>
-          <NavLink to="/" end>
-            <IconHome />
-            概览
-          </NavLink>
           <NavLink to="/operators">
             <IconUsers />
             账号
@@ -40,7 +35,7 @@ function Shell({ children }: { children: ReactNode }) {
           </NavLink>
           <NavLink to="/resources">
             <IconServer />
-            服务器资源
+            资源
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />
@@ -70,14 +65,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route
-        path="/"
-        element={
-          <Private>
-            <DashboardPage />
-          </Private>
-        }
-      />
+      <Route path="/" element={<Navigate to="/operators" replace />} />
       <Route
         path="/operators"
         element={
@@ -123,7 +111,7 @@ export default function App() {
       <Route path="/tokens" element={<Navigate to="/operators" replace />} />
       <Route path="/sessions" element={<Navigate to="/operators" replace />} />
       <Route path="/processes" element={<Navigate to="/operators" replace />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/operators" replace />} />
     </Routes>
   );
 }
