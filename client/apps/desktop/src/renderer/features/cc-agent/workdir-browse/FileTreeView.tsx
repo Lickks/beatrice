@@ -139,8 +139,8 @@ export interface FileTreeViewProps {
   onUploadFiles?: (parentRel: string) => void;
   /** Right-click 文件夹 → 上传本机文件夹（递归保留相对路径）。 */
   onUploadFolder?: (parentRel: string) => void;
-  /** Right-click 文件/文件夹 → 下载/导出到本机。 */
-  onDownload?: (entry: DirEntry) => void;
+  /** Right-click 文件/文件夹/工作区根节点 → 下载到本机。空字符串表示工作区根。 */
+  onDownload?: (relPath: string) => void;
   /** Right-click 文件/文件夹 → 删除条目。父层负责确认与副作用。 */
   onDeleteFile?: (entry: DirEntry) => void;
   /** Right-click 文件 → 复制 OS 绝对路径到剪贴板。 */
@@ -566,7 +566,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
         onContextMenu={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (!(onNewFile || onNewFolder || onUploadFiles || onUploadFolder)) return;
+          if (!(onNewFile || onNewFolder || onUploadFiles || onUploadFolder || onDownload)) return;
           setMenu({ kind: 'root', pos: { x: event.clientX, y: event.clientY } });
         }}
         onTreeDragOver={(event) => applyTreeMoveOver(event, { type: 'root' })}
@@ -751,12 +751,12 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {!isRootMenu && onDownload && menuEntry && (
+              {onDownload && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menuEntry;
+                    const relPath = isRootMenu ? '' : (menuEntry?.relPath ?? '');
                     close();
-                    onDownload(entry);
+                    onDownload(relPath);
                   }}
                   className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
                 >
@@ -861,12 +861,12 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
                   </span>
                 </DropdownMenuItem>
               )}
-              {!isRootMenu && onDownload && menuEntry && (
+              {onDownload && (
                 <DropdownMenuItem
                   onClick={() => {
-                    const entry = menuEntry;
+                    const relPath = isRootMenu ? '' : (menuEntry?.relPath ?? '');
                     close();
-                    onDownload(entry);
+                    onDownload(relPath);
                   }}
                   className="h-7 px-2.5 rounded-md text-13 leading-none text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
                 >

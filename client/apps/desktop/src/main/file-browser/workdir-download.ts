@@ -1,6 +1,7 @@
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import JSZip from 'jszip';
 
 export const DEFAULT_DOWNLOAD_MAX_FILES = 5_000;
 export const HARD_DOWNLOAD_MAX_FILES = 20_000;
@@ -19,7 +20,7 @@ export interface DownloadPlan {
 }
 
 export interface DownloadProgress {
-  phase: 'preparing' | 'downloading';
+  phase: 'preparing' | 'downloading' | 'packing';
   totalFiles: number;
   totalBytes: number;
   completedFiles: number;
@@ -37,17 +38,40 @@ function normalizeRel(value: string): string {
   return value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
+function safeZipSegment(value: string): string {
+  const normalized = normalizeRel(value);
+  if (!normalized || normalized.includes('/') || normalized === '.' || normalized === '..') {
+    throw new Error('invalid zip root name');
+  }
+  return normalized;
+}
+
+function safeOutputRel(value: string): string {
+  const normalized = normalizeRel(value);
+  const segments = normalized.split('/');
+  if (!normalized || segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+    throw new Error('invalid download output path');
+  }
+  return normalized;
+}
+
 export async function planWorkdirDownload(
   relPath: string,
   deps: Pick<DownloadDeps, 'stat' | 'listDir'>,
   maxFiles = DEFAULT_DOWNLOAD_MAX_FILES,
 ): Promise<DownloadPlan> {
   const root = normalizeRel(relPath);
-  if (!root) throw new Error('download path required');
-  const cap = Math.max(1, Math.min(Number(maxFiles) || DEFAULT_DOWNLOAD_MAX_FILES, HARD_DOWNLOAD_MAX_FILES));
+  const cap = Math.max(
+    1,
+    Math.min(Number(maxFiles) || DEFAULT_DOWNLOAD_MAX_FILES, HARD_DOWNLOAD_MAX_FILES),
+  );
   const rootStat = await deps.stat(root);
   if (rootStat.type === 'file') {
-    return { files: [{ relPath: root, outputRel: path.posix.basename(root), size: rootStat.size }], emptyDirs: [], totalBytes: rootStat.size };
+    return {
+      files: [{ relPath: root, outputRel: path.posix.basename(root), size: rootStat.size }],
+      emptyDirs: [],
+      totalBytes: rootStat.size,
+    };
   }
 
   const files: DownloadPlan['files'] = [];
@@ -62,12 +86,20 @@ export async function planWorkdirDownload(
       if (entry.type === 'directory') {
         queue.push({ source: entry.relPath, output: outputRel });
       } else {
-        if (files.length >= cap) throw Object.assign(new Error(`directory exceeds ${cap} file limit`), { code: 'TOO_MANY_FILES' });
+        if (files.length >= cap) {
+          throw Object.assign(new Error(`directory exceeds ${cap} file limit`), {
+            code: 'TOO_MANY_FILES',
+          });
+        }
         files.push({ relPath: entry.relPath, outputRel, size: entry.size });
       }
     }
   }
-  return { files, emptyDirs, totalBytes: files.reduce((sum, file) => sum + file.size, 0) };
+  return {
+    files,
+    emptyDirs,
+    totalBytes: files.reduce((sum, file) => sum + file.size, 0),
+  };
 }
 
 export async function atomicWrite(
@@ -94,10 +126,14 @@ export async function copyContainedLocalFile(
   const root = await fs.realpath(workdir);
   const candidate = path.resolve(root, ...normalizeRel(relPath).split('/'));
   const relative = path.relative(root, candidate);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('path outside workdir');
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('path outside workdir');
+  }
   const real = await fs.realpath(candidate);
   const realRelative = path.relative(root, real);
-  if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) throw new Error('symlink outside workdir');
+  if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) {
+    throw new Error('symlink outside workdir');
+  }
   const read = createReadStream(real);
   read.on('data', (chunk: Buffer) => onBytes(chunk.byteLength));
   await pipeline(read, createWriteStream(partPath, { flags: 'wx' }));
@@ -112,17 +148,97 @@ export async function executeWorkdirDownload(
 ): Promise<void> {
   let completedFiles = 0;
   let completedBytes = 0;
-  for (const emptyDir of plan.emptyDirs) await fs.mkdir(path.join(destinationRoot, ...emptyDir.split('/')), { recursive: true });
+  for (const emptyDir of plan.emptyDirs) {
+    await fs.mkdir(path.join(destinationRoot, ...safeOutputRel(emptyDir).split('/')), {
+      recursive: true,
+    });
+  }
   for (const file of plan.files) {
-    onProgress({ phase: 'downloading', totalFiles: plan.files.length, totalBytes: plan.totalBytes, completedFiles, completedBytes, currentPath: file.relPath });
-    const destination = isDirectory ? path.join(destinationRoot, ...file.outputRel.split('/')) : destinationRoot;
+    onProgress({
+      phase: 'downloading',
+      totalFiles: plan.files.length,
+      totalBytes: plan.totalBytes,
+      completedFiles,
+      completedBytes,
+      currentPath: file.relPath,
+    });
+    const destination = isDirectory
+      ? path.join(destinationRoot, ...safeOutputRel(file.outputRel).split('/'))
+      : destinationRoot;
     let currentBytes = 0;
-    await atomicWrite(destination, (partPath) => deps.writeFile(file.relPath, partPath, (delta) => {
-      currentBytes += delta;
-      onProgress({ phase: 'downloading', totalFiles: plan.files.length, totalBytes: plan.totalBytes, completedFiles, completedBytes: completedBytes + Math.min(currentBytes, file.size), currentPath: file.relPath });
-    }));
+    await atomicWrite(destination, (partPath) =>
+      deps.writeFile(file.relPath, partPath, (delta) => {
+        currentBytes += delta;
+        onProgress({
+          phase: 'downloading',
+          totalFiles: plan.files.length,
+          totalBytes: plan.totalBytes,
+          completedFiles,
+          completedBytes: completedBytes + Math.min(currentBytes, file.size),
+          currentPath: file.relPath,
+        });
+      }),
+    );
     completedFiles += 1;
     completedBytes += file.size;
   }
-  onProgress({ phase: 'downloading', totalFiles: plan.files.length, totalBytes: plan.totalBytes, completedFiles, completedBytes, currentPath: null });
+  onProgress({
+    phase: 'downloading',
+    totalFiles: plan.files.length,
+    totalBytes: plan.totalBytes,
+    completedFiles,
+    completedBytes,
+    currentPath: null,
+  });
+}
+
+export async function writeWorkdirZip(
+  plan: DownloadPlan,
+  stagedRoot: string,
+  destination: string,
+  archiveRootName: string,
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<void> {
+  const rootName = safeZipSegment(archiveRootName);
+  const zip = new JSZip();
+  zip.folder(rootName);
+
+  for (const emptyDir of plan.emptyDirs) {
+    zip.folder(`${rootName}/${safeOutputRel(emptyDir)}`);
+  }
+  for (const file of plan.files) {
+    const outputRel = safeOutputRel(file.outputRel);
+    const stagedPath = path.join(stagedRoot, ...outputRel.split('/'));
+    zip.file(`${rootName}/${outputRel}`, createReadStream(stagedPath), {
+      createFolders: false,
+    });
+  }
+
+  onProgress({
+    phase: 'packing',
+    totalFiles: plan.files.length,
+    totalBytes: plan.totalBytes,
+    completedFiles: 0,
+    completedBytes: 0,
+    currentPath: archiveRootName,
+  });
+  await atomicWrite(destination, async (partPath) => {
+    await pipeline(
+      zip.generateNodeStream({
+        type: 'nodebuffer',
+        streamFiles: true,
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+      }),
+      createWriteStream(partPath, { flags: 'wx' }),
+    );
+  });
+  onProgress({
+    phase: 'packing',
+    totalFiles: plan.files.length,
+    totalBytes: plan.totalBytes,
+    completedFiles: plan.files.length,
+    completedBytes: plan.totalBytes,
+    currentPath: null,
+  });
 }

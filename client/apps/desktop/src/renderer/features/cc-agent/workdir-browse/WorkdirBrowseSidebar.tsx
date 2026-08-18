@@ -404,7 +404,11 @@ export function WorkdirBrowseSidebar({
     tree,
     onSelectFile: handleSelectFile,
   });
-  const { download: handleDownload, progress: downloadProgress, isDownloading } = useWorkdirDownload({
+  const {
+    download: handleDownload,
+    progress: downloadProgress,
+    isDownloading,
+  } = useWorkdirDownload({
     workdir,
     remoteHostId,
     deviceId,
@@ -966,7 +970,7 @@ export function WorkdirBrowseSidebar({
               onNewFolder={handleNewFolder}
               onUploadFiles={isUploading ? undefined : handleUploadFiles}
               onUploadFolder={isUploading ? undefined : handleUploadFolder}
-              onDownload={isDownloading ? undefined : (entry) => void handleDownload(entry.relPath)}
+              onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
               onDeleteFile={handleDeleteFile}
               onCopyFilePath={handleCopyFilePath}
               onRevealInFolder={remoteHostId || deviceId ? undefined : handleRevealInFolder}

@@ -114,6 +114,24 @@ describe('FileTreeView workspace root', () => {
     expect(screen.getByText('ccAgent.workdirBrowse.treeEmpty')).toBeTruthy();
   });
 
+  it('downloads the workdir root with an empty relative path', async () => {
+    const onDownload = vi.fn();
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+        onDownload={onDownload}
+      />,
+    );
+
+    fireEvent.contextMenu(container.querySelector<HTMLElement>('[data-tree-root]')!);
+    fireEvent.click(await screen.findByText('ccAgent.workdirBrowse.treeMenu.download'));
+
+    expect(onDownload).toHaveBeenCalledWith('');
+  });
+
   it('uploads files dropped on the workdir root to the relative root path', () => {
     const onUploadDrop = vi.fn();
     const { container } = render(

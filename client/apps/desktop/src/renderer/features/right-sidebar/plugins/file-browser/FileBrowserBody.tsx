@@ -270,7 +270,11 @@ function FileBrowserBodyWithWorkdir({
     tree,
     onSelectFile: handleSelectFile,
   });
-  const { download: handleDownload, progress: downloadProgress, isDownloading } = useWorkdirDownload({
+  const {
+    download: handleDownload,
+    progress: downloadProgress,
+    isDownloading,
+  } = useWorkdirDownload({
     workdir,
     remoteHostId,
     deviceId,
@@ -878,7 +882,7 @@ function FileBrowserBodyWithWorkdir({
                 onUploadFiles={isUploading ? undefined : handleUploadFiles}
                 onUploadFolder={isUploading ? undefined : handleUploadFolder}
                 onUploadDrop={isUploading ? undefined : handleUploadPaths}
-                onDownload={isDownloading ? undefined : (entry) => void handleDownload(entry.relPath)}
+                onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
                 onDeleteFile={handleDeleteEntry}
                 onRename={handleRename}
                 onMoveEntry={handleMoveEntry}

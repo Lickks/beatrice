@@ -35,6 +35,7 @@ import {
 } from '@cindy/file-browser-core';
 
 import { constants as fsConstants, promises as fsPromises } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { DL_MEDIA_FETCH_CHANNEL, FILE_BROWSER_REMOTE_OP_CHANNEL } from '@cindy/device-link';
@@ -43,8 +44,19 @@ import { createLogger } from '../logger.js';
 import { getRipgrepBinaryPath } from '../maker-host/runtime-configs.js';
 import { remoteInvoke } from '../device-link/index.js';
 import { downloadToFile, removeRemote } from '../device-link/mediaTransfer.js';
-import { fetchRemoteFileToCache, findStaleCached, isInsideCacheDir, putCachedContent, sweepCacheOnStartup } from './remote-file-cache.js';
-import { fetchChatFile, statChatFile, type ChatFileDeps, type ChatFileFetchArgs } from './chat-file.js';
+import {
+  fetchRemoteFileToCache,
+  findStaleCached,
+  isInsideCacheDir,
+  putCachedContent,
+  sweepCacheOnStartup,
+} from './remote-file-cache.js';
+import {
+  fetchChatFile,
+  statChatFile,
+  type ChatFileDeps,
+  type ChatFileFetchArgs,
+} from './chat-file.js';
 import { isTransientDeviceExportStatusError } from './device-export-status-error.js';
 import { makeSshChunkExecutor } from './ssh-media.js';
 import { awbPollingWatchRegistry } from './awb-watch.js';
@@ -56,7 +68,9 @@ import {
   copyContainedLocalFile,
   executeWorkdirDownload,
   planWorkdirDownload,
+  writeWorkdirZip,
   type DownloadEntry,
+  type DownloadProgress,
 } from './workdir-download.js';
 // AWB Server fs_* (Token+HTTP) — product remote path; not SSH file-service.
 import {
@@ -263,7 +277,13 @@ async function fetchRemoteBigFile(
         for (;;) {
           await new Promise((r) => setTimeout(r, 1500));
           if (Date.now() > deadline) throw new Error('remote upload timed out (30min)');
-          let st: { ok: boolean; state?: string; key?: string; message?: string; uploaded?: number };
+          let st: {
+            ok: boolean;
+            state?: string;
+            key?: string;
+            message?: string;
+            uploaded?: number;
+          };
           try {
             st = await deviceOpInvoke<{
               ok: boolean;
@@ -271,15 +291,19 @@ async function fetchRemoteBigFile(
               key?: string;
               message?: string;
               uploaded?: number;
-            }>(
-              deviceId,
-              { op: 'exportFileStatus', workdir: args.workdir, transferId: start.transferId },
-            );
+            }>(deviceId, {
+              op: 'exportFileStatus',
+              workdir: args.workdir,
+              transferId: start.transferId,
+            });
             transientFails = 0;
           } catch (err) {
             const msg = String(err);
             if (isTransientDeviceExportStatusError(err) && ++transientFails <= 20) {
-              log.debug('exportFileStatus transient failure, retrying', { fails: transientFails, msg });
+              log.debug('exportFileStatus transient failure, retrying', {
+                fails: transientFails,
+                msg,
+              });
               continue;
             }
             throw err;
@@ -416,7 +440,7 @@ export function registerFileBrowserIpc(): void {
           ? args.deviceId
           : args.remoteHostId && isAwbRemoteHostId(args.remoteHostId)
             ? readAwbCacheEndpointId()
-            : args.remoteHostId ?? '';
+            : (args.remoteHostId ?? '');
         if (endpointId) {
           const stalePath = await findStaleCached({
             transport,
@@ -496,7 +520,11 @@ export function registerFileBrowserIpc(): void {
     };
     const result = await fetchChatFile(args, onProgress, chatFileDeps);
     if (!result.ok) {
-      log.warn('chat-file fetch failed', { code: result.code, absPath: args?.absPath, message: result.message });
+      log.warn('chat-file fetch failed', {
+        code: result.code,
+        absPath: args?.absPath,
+        message: result.message,
+      });
     }
     return result;
   });
@@ -552,79 +580,73 @@ export function registerFileBrowserIpc(): void {
   );
 
   // 读缓存副本内容(cached 态的应用内文本预览)。路径必须在缓存目录内。
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.READ_CACHED,
-    async (_event, args: { cachePath: string }) => {
-      if (!args?.cachePath || !isInsideCacheDir(args.cachePath)) {
-        return { ok: false as const, message: 'path outside cache dir' };
-      }
+  ipcMain.handle(FILE_BROWSER_INVOKE.READ_CACHED, async (_event, args: { cachePath: string }) => {
+    if (!args?.cachePath || !isInsideCacheDir(args.cachePath)) {
+      return { ok: false as const, message: 'path outside cache dir' };
+    }
+    try {
+      const st = await fsPromises.stat(args.cachePath);
+      const CAP = 32 * 1024 * 1024;
+      const handle = await fsPromises.open(args.cachePath, 'r');
       try {
-        const st = await fsPromises.stat(args.cachePath);
-        const CAP = 32 * 1024 * 1024;
-        const handle = await fsPromises.open(args.cachePath, 'r');
-        try {
-          const buf = Buffer.alloc(Math.min(st.size, CAP));
-          // fs.read 可能短读,循环读满(同 file-browser-core readFileChunk 教训:
-          // 单次 read 短读会让尾部残留 0x00,这里还会被误判成二进制)。
-          let filled = 0;
-          while (filled < buf.length) {
-            const { bytesRead } = await handle.read(buf, filled, buf.length - filled, filled);
-            if (bytesRead === 0) break;
-            filled += bytesRead;
-          }
-          if (buf.subarray(0, Math.min(filled, 4096)).includes(0)) {
-            return { ok: true as const, kind: 'binary' as const };
-          }
-          return {
-            ok: true as const,
-            kind: 'text' as const,
-            content: buf.subarray(0, filled).toString('utf8'),
-            truncated: st.size > CAP,
-          };
-        } finally {
-          await handle.close();
+        const buf = Buffer.alloc(Math.min(st.size, CAP));
+        // fs.read 可能短读,循环读满(同 file-browser-core readFileChunk 教训:
+        // 单次 read 短读会让尾部残留 0x00,这里还会被误判成二进制)。
+        let filled = 0;
+        while (filled < buf.length) {
+          const { bytesRead } = await handle.read(buf, filled, buf.length - filled, filled);
+          if (bytesRead === 0) break;
+          filled += bytesRead;
         }
-      } catch (err) {
-        return { ok: false as const, message: String(err) };
+        if (buf.subarray(0, Math.min(filled, 4096)).includes(0)) {
+          return { ok: true as const, kind: 'binary' as const };
+        }
+        return {
+          ok: true as const,
+          kind: 'text' as const,
+          content: buf.subarray(0, filled).toString('utf8'),
+          truncated: st.size > CAP,
+        };
+      } finally {
+        await handle.close();
       }
-    },
-  );
+    } catch (err) {
+      return { ok: false as const, message: String(err) };
+    }
+  });
 
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.LIST_DIR,
-    async (_event, args: ListDirArgs) => {
-      if (isAwbRemoteHostId(args.remoteHostId)) {
-        try {
-          await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
-          return await awbListDir(args.workdir, args.relPath ?? '');
-        } catch (err) {
-          log.warn('awb list-dir failed', { workdir: args.workdir, error: String(err) });
-          throwRemoteFsIpcError(err);
-        }
+  ipcMain.handle(FILE_BROWSER_INVOKE.LIST_DIR, async (_event, args: ListDirArgs) => {
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      try {
+        await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
+        return await awbListDir(args.workdir, args.relPath ?? '');
+      } catch (err) {
+        log.warn('awb list-dir failed', { workdir: args.workdir, error: String(err) });
+        throwRemoteFsIpcError(err);
       }
-      if (args.remoteHostId) {
-        try {
-          const { entries } = await getRemoteFileBrowser().request(args.remoteHostId, 'listDir', {
-            workdir: args.workdir,
-            relPath: args.relPath ?? '',
-            hideMetaFiles: args.hideMetaFiles ?? true,
-            docMode: args.docMode,
-          });
-          return entries;
-        } catch (err) {
-          log.warn('remote list-dir failed', { hostId: args.remoteHostId, error: String(err) });
-          throwRemoteFsIpcError(err);
-        }
+    }
+    if (args.remoteHostId) {
+      try {
+        const { entries } = await getRemoteFileBrowser().request(args.remoteHostId, 'listDir', {
+          workdir: args.workdir,
+          relPath: args.relPath ?? '',
+          hideMetaFiles: args.hideMetaFiles ?? true,
+          docMode: args.docMode,
+        });
+        return entries;
+      } catch (err) {
+        log.warn('remote list-dir failed', { hostId: args.remoteHostId, error: String(err) });
+        throwRemoteFsIpcError(err);
       }
-      const matcher = await loadIgnoreMatcher(args.workdir, {
-        hideMetaFiles: args.hideMetaFiles ?? true,
-        honorVcsIgnore: false,
-      });
-      return listDir(args.workdir, args.relPath ?? '', matcher, {
-        docMode: args.docMode,
-      });
-    },
-  );
+    }
+    const matcher = await loadIgnoreMatcher(args.workdir, {
+      hideMetaFiles: args.hideMetaFiles ?? true,
+      honorVcsIgnore: false,
+    });
+    return listDir(args.workdir, args.relPath ?? '', matcher, {
+      docMode: args.docMode,
+    });
+  });
 
   ipcMain.handle(
     FILE_BROWSER_INVOKE.LIST_ALL,
@@ -682,181 +704,160 @@ export function registerFileBrowserIpc(): void {
     },
   );
 
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.READ_FILE,
-    async (_event, args: ReadFileArgs) => {
-      try {
-        if (isAwbRemoteHostId(args.remoteHostId)) {
-          const data = await awbReadFile(args.workdir, args.relPath);
-          return { ok: true as const, data };
-        }
-        const data = args.remoteHostId
-          ? await getRemoteFileBrowser().request(args.remoteHostId, 'readFile', {
-              workdir: args.workdir,
-              relPath: args.relPath,
-            })
-          : await readFile(args.workdir, args.relPath);
-        return { ok: true as const, data };
-      } catch (err) {
-        // BINARY_FILE is the expected "not previewable" path — surface it
-        // explicitly so the renderer can show the unrenderable placeholder
-        // without log spam. 远程侧 daemon 透传同一 code(FileServiceRpcError);
-        // AWB Server fs_read 用 fs_binary(utf-8 only MVP),映射成同一合同信号,
-        // 让 useFileContent 走既有 fetchRemote → 本地缓存预览。
-        if (isBinaryFileReadError(err)) {
-          return { ok: false as const, code: 'BINARY_FILE' as const };
-        }
-        log.warn('read-file failed', { args, error: String(err) });
-        return {
-          ok: false as const,
-          code: 'READ_FAILED' as const,
-          message: String(err),
-        };
-      }
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.STAT,
-    async (_event, args: StatArgs) => {
+  ipcMain.handle(FILE_BROWSER_INVOKE.READ_FILE, async (_event, args: ReadFileArgs) => {
+    try {
       if (isAwbRemoteHostId(args.remoteHostId)) {
-        try {
-          return await awbStat(args.workdir, args.relPath);
-        } catch (err) {
-          throwRemoteFsIpcError(err);
-        }
+        const data = await awbReadFile(args.workdir, args.relPath);
+        return { ok: true as const, data };
+      }
+      const data = args.remoteHostId
+        ? await getRemoteFileBrowser().request(args.remoteHostId, 'readFile', {
+            workdir: args.workdir,
+            relPath: args.relPath,
+          })
+        : await readFile(args.workdir, args.relPath);
+      return { ok: true as const, data };
+    } catch (err) {
+      // BINARY_FILE is the expected "not previewable" path — surface it
+      // explicitly so the renderer can show the unrenderable placeholder
+      // without log spam. 远程侧 daemon 透传同一 code(FileServiceRpcError);
+      // AWB Server fs_read 用 fs_binary(utf-8 only MVP),映射成同一合同信号,
+      // 让 useFileContent 走既有 fetchRemote → 本地缓存预览。
+      if (isBinaryFileReadError(err)) {
+        return { ok: false as const, code: 'BINARY_FILE' as const };
+      }
+      log.warn('read-file failed', { args, error: String(err) });
+      return {
+        ok: false as const,
+        code: 'READ_FAILED' as const,
+        message: String(err),
+      };
+    }
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.STAT, async (_event, args: StatArgs) => {
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      try {
+        return await awbStat(args.workdir, args.relPath);
+      } catch (err) {
+        throwRemoteFsIpcError(err);
+      }
+    }
+    if (args.remoteHostId) {
+      try {
+        return await getRemoteFileBrowser().request(args.remoteHostId, 'stat', {
+          workdir: args.workdir,
+          relPath: args.relPath,
+        });
+      } catch (err) {
+        throwRemoteFsIpcError(err);
+      }
+    }
+    return statEntry(args.workdir, args.relPath);
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.WRITE_FILE, async (_event, args: WriteFileArgs) => {
+    try {
+      if (isAwbRemoteHostId(args.remoteHostId)) {
+        await awbWriteFile(args.workdir, args.relPath, args.content);
+        return { ok: true as const, relPath: args.relPath, size: args.content.length };
+      }
+      const result = args.remoteHostId
+        ? await getRemoteFileBrowser().request(args.remoteHostId, 'writeFile', {
+            workdir: args.workdir,
+            relPath: args.relPath,
+            content: args.content,
+          })
+        : await writeFile(args.workdir, args.relPath, args.content);
+      return { ok: true as const, ...result };
+    } catch (err) {
+      log.warn('write-file failed', { relPath: args.relPath, error: String(err) });
+      return { ok: false as const, message: String(err) };
+    }
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FILE, async (_event, args: MutateEntryArgs) => {
+    try {
+      if (isAwbRemoteHostId(args.remoteHostId)) {
+        const stat = await awbCreateFile(args.workdir, args.relPath);
+        return { ok: true as const, stat };
+      }
+      const stat = args.remoteHostId
+        ? await getRemoteFileBrowser().request(args.remoteHostId, 'createFile', {
+            workdir: args.workdir,
+            relPath: args.relPath,
+          })
+        : await createFile(args.workdir, args.relPath);
+      return { ok: true as const, stat };
+    } catch (err) {
+      log.warn('create-file failed', { relPath: args.relPath, error: String(err) });
+      return { ok: false as const, message: String(err) };
+    }
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FOLDER, async (_event, args: MutateEntryArgs) => {
+    try {
+      if (isAwbRemoteHostId(args.remoteHostId)) {
+        const stat = await awbCreateFolder(args.workdir, args.relPath);
+        return { ok: true as const, stat };
+      }
+      const stat = args.remoteHostId
+        ? await getRemoteFileBrowser().request(args.remoteHostId, 'createFolder', {
+            workdir: args.workdir,
+            relPath: args.relPath,
+          })
+        : await createFolder(args.workdir, args.relPath);
+      return { ok: true as const, stat };
+    } catch (err) {
+      log.warn('create-folder failed', { relPath: args.relPath, error: String(err) });
+      return { ok: false as const, message: String(err) };
+    }
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.RENAME_ENTRY, async (_event, args: RenameEntryArgs) => {
+    try {
+      if (isAwbRemoteHostId(args.remoteHostId)) {
+        const stat = await awbRenameEntry(args.workdir, args.fromRel, args.toRel);
+        return { ok: true as const, stat };
+      }
+      const stat = args.remoteHostId
+        ? await getRemoteFileBrowser().request(args.remoteHostId, 'renameEntry', {
+            workdir: args.workdir,
+            fromRel: args.fromRel,
+            toRel: args.toRel,
+          })
+        : await renameEntry(args.workdir, args.fromRel, args.toRel);
+      return { ok: true as const, stat };
+    } catch (err) {
+      log.warn('rename-entry failed', {
+        fromRel: args.fromRel,
+        toRel: args.toRel,
+        error: String(err),
+      });
+      return { ok: false as const, message: String(err) };
+    }
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.DELETE_ENTRY, async (_event, args: MutateEntryArgs) => {
+    try {
+      if (isAwbRemoteHostId(args.remoteHostId)) {
+        await awbDeleteEntry(args.workdir, args.relPath);
+        return { ok: true as const };
       }
       if (args.remoteHostId) {
-        try {
-          return await getRemoteFileBrowser().request(args.remoteHostId, 'stat', {
-            workdir: args.workdir,
-            relPath: args.relPath,
-          });
-        } catch (err) {
-          throwRemoteFsIpcError(err);
-        }
-      }
-      return statEntry(args.workdir, args.relPath);
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.WRITE_FILE,
-    async (_event, args: WriteFileArgs) => {
-      try {
-        if (isAwbRemoteHostId(args.remoteHostId)) {
-          await awbWriteFile(args.workdir, args.relPath, args.content);
-          return { ok: true as const, relPath: args.relPath, size: args.content.length };
-        }
-        const result = args.remoteHostId
-          ? await getRemoteFileBrowser().request(args.remoteHostId, 'writeFile', {
-              workdir: args.workdir,
-              relPath: args.relPath,
-              content: args.content,
-            })
-          : await writeFile(args.workdir, args.relPath, args.content);
-        return { ok: true as const, ...result };
-      } catch (err) {
-        log.warn('write-file failed', { relPath: args.relPath, error: String(err) });
-        return { ok: false as const, message: String(err) };
-      }
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.CREATE_FILE,
-    async (_event, args: MutateEntryArgs) => {
-      try {
-        if (isAwbRemoteHostId(args.remoteHostId)) {
-          const stat = await awbCreateFile(args.workdir, args.relPath);
-          return { ok: true as const, stat };
-        }
-        const stat = args.remoteHostId
-          ? await getRemoteFileBrowser().request(args.remoteHostId, 'createFile', {
-              workdir: args.workdir,
-              relPath: args.relPath,
-            })
-          : await createFile(args.workdir, args.relPath);
-        return { ok: true as const, stat };
-      } catch (err) {
-        log.warn('create-file failed', { relPath: args.relPath, error: String(err) });
-        return { ok: false as const, message: String(err) };
-      }
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.CREATE_FOLDER,
-    async (_event, args: MutateEntryArgs) => {
-      try {
-        if (isAwbRemoteHostId(args.remoteHostId)) {
-          const stat = await awbCreateFolder(args.workdir, args.relPath);
-          return { ok: true as const, stat };
-        }
-        const stat = args.remoteHostId
-          ? await getRemoteFileBrowser().request(args.remoteHostId, 'createFolder', {
-              workdir: args.workdir,
-              relPath: args.relPath,
-            })
-          : await createFolder(args.workdir, args.relPath);
-        return { ok: true as const, stat };
-      } catch (err) {
-        log.warn('create-folder failed', { relPath: args.relPath, error: String(err) });
-        return { ok: false as const, message: String(err) };
-      }
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.RENAME_ENTRY,
-    async (_event, args: RenameEntryArgs) => {
-      try {
-        if (isAwbRemoteHostId(args.remoteHostId)) {
-          const stat = await awbRenameEntry(args.workdir, args.fromRel, args.toRel);
-          return { ok: true as const, stat };
-        }
-        const stat = args.remoteHostId
-          ? await getRemoteFileBrowser().request(args.remoteHostId, 'renameEntry', {
-              workdir: args.workdir,
-              fromRel: args.fromRel,
-              toRel: args.toRel,
-            })
-          : await renameEntry(args.workdir, args.fromRel, args.toRel);
-        return { ok: true as const, stat };
-      } catch (err) {
-        log.warn('rename-entry failed', {
-          fromRel: args.fromRel,
-          toRel: args.toRel,
-          error: String(err),
+        await getRemoteFileBrowser().request(args.remoteHostId, 'deleteEntry', {
+          workdir: args.workdir,
+          relPath: args.relPath,
         });
-        return { ok: false as const, message: String(err) };
+      } else {
+        await deleteEntry(args.workdir, args.relPath);
       }
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.DELETE_ENTRY,
-    async (_event, args: MutateEntryArgs) => {
-      try {
-        if (isAwbRemoteHostId(args.remoteHostId)) {
-          await awbDeleteEntry(args.workdir, args.relPath);
-          return { ok: true as const };
-        }
-        if (args.remoteHostId) {
-          await getRemoteFileBrowser().request(args.remoteHostId, 'deleteEntry', {
-            workdir: args.workdir,
-            relPath: args.relPath,
-          });
-        } else {
-          await deleteEntry(args.workdir, args.relPath);
-        }
-        return { ok: true as const };
-      } catch (err) {
-        log.warn('delete-entry failed', { relPath: args.relPath, error: String(err) });
-        return { ok: false as const, message: String(err) };
-      }
-    },
-  );
+      return { ok: true as const };
+    } catch (err) {
+      log.warn('delete-entry failed', { relPath: args.relPath, error: String(err) });
+      return { ok: false as const, message: String(err) };
+    }
+  });
 
   ipcMain.handle(
     FILE_BROWSER_INVOKE.DOWNLOAD,
@@ -871,7 +872,7 @@ export function registerFileBrowserIpc(): void {
         maxFiles?: number;
       },
     ) => {
-      if (!args?.downloadId || !args.workdir || !args.relPath) {
+      if (!args?.downloadId || !args.workdir || typeof args.relPath !== 'string') {
         return { ok: false as const, message: 'downloadId, workdir and relPath required' };
       }
       if (activeDownloadIds.has(args.downloadId)) {
@@ -879,7 +880,7 @@ export function registerFileBrowserIpc(): void {
       }
       activeDownloadIds.add(args.downloadId);
       const owner = BrowserWindow.fromWebContents(event.sender);
-      const emit = (payload: Record<string, unknown>): void => {
+      const emit = (payload: DownloadProgress): void => {
         if (!event.sender.isDestroyed()) {
           event.sender.send(FILE_BROWSER_PUSH.DOWNLOAD_PROGRESS, {
             downloadId: args.downloadId,
@@ -889,40 +890,77 @@ export function registerFileBrowserIpc(): void {
         }
       };
       try {
-        emit({ phase: 'preparing', totalFiles: 0, totalBytes: 0, completedFiles: 0, completedBytes: 0, currentPath: null });
+        emit({
+          phase: 'preparing',
+          totalFiles: 0,
+          totalBytes: 0,
+          completedFiles: 0,
+          completedBytes: 0,
+          currentPath: null,
+        });
         const stat = async (relPath: string) => {
           if (isAwbRemoteHostId(args.remoteHostId)) return awbStat(args.workdir, relPath);
-          if (args.deviceId) return deviceOpInvoke<{ type: 'file' | 'directory'; size: number; mtimeMs: number }>(args.deviceId, { op: 'stat', workdir: args.workdir, relPath });
-          if (args.remoteHostId) return getRemoteFileBrowser().request(args.remoteHostId, 'stat', { workdir: args.workdir, relPath });
+          if (args.deviceId)
+            return deviceOpInvoke<{ type: 'file' | 'directory'; size: number; mtimeMs: number }>(
+              args.deviceId,
+              { op: 'stat', workdir: args.workdir, relPath },
+            );
+          if (args.remoteHostId)
+            return getRemoteFileBrowser().request(args.remoteHostId, 'stat', {
+              workdir: args.workdir,
+              relPath,
+            });
           return statEntry(args.workdir, relPath);
         };
         const list = async (relPath: string): Promise<DownloadEntry[]> => {
           if (isAwbRemoteHostId(args.remoteHostId)) return awbListDir(args.workdir, relPath);
-          if (args.deviceId) return deviceOpInvoke<DownloadEntry[]>(args.deviceId, { op: 'listDir', workdir: args.workdir, relPath, hideMetaFiles: false });
-          if (args.remoteHostId) return getRemoteFileBrowser().request(args.remoteHostId, 'listDir', { workdir: args.workdir, relPath, hideMetaFiles: false }).then((result) => result.entries);
-          const matcher = await loadIgnoreMatcher(args.workdir, { hideMetaFiles: false, honorVcsIgnore: false });
+          if (args.deviceId)
+            return deviceOpInvoke<DownloadEntry[]>(args.deviceId, {
+              op: 'listDir',
+              workdir: args.workdir,
+              relPath,
+              hideMetaFiles: false,
+            });
+          if (args.remoteHostId)
+            return getRemoteFileBrowser()
+              .request(args.remoteHostId, 'listDir', {
+                workdir: args.workdir,
+                relPath,
+                hideMetaFiles: false,
+              })
+              .then((result) => result.entries);
+          const matcher = await loadIgnoreMatcher(args.workdir, {
+            hideMetaFiles: false,
+            honorVcsIgnore: false,
+          });
           return listDir(args.workdir, relPath, matcher);
         };
-        const plan = await planWorkdirDownload(args.relPath, { stat, listDir: list }, args.maxFiles);
+        const plan = await planWorkdirDownload(
+          args.relPath,
+          { stat, listDir: list },
+          args.maxFiles,
+        );
         const rootStat = await stat(args.relPath);
-        const basename = path.posix.basename(args.relPath.replace(/\\/g, '/')) || 'download';
-        let destination: string | undefined;
-        if (rootStat.type === 'file') {
-          const picked = owner
-            ? await dialog.showSaveDialog(owner, { defaultPath: basename })
-            : await dialog.showSaveDialog({ defaultPath: basename });
-          if (picked.canceled || !picked.filePath) return { ok: true as const, canceled: true as const };
-          destination = picked.filePath;
-        } else {
-          const picked = owner
-            ? await dialog.showOpenDialog(owner, { defaultPath: basename, properties: ['openDirectory', 'createDirectory'] })
-            : await dialog.showOpenDialog({ defaultPath: basename, properties: ['openDirectory', 'createDirectory'] });
-          if (picked.canceled || !picked.filePaths[0]) return { ok: true as const, canceled: true as const };
-          destination = path.join(picked.filePaths[0], basename);
-          await fsPromises.mkdir(destination, { recursive: true });
+        const normalizedRel = args.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        const workdirName = isAwbRemoteHostId(args.remoteHostId)
+          ? parseAwbWorkdir(args.workdir)
+          : args.workdir.split(/[/\\]/).filter(Boolean).pop() || 'workspace';
+        const basename = path.posix.basename(normalizedRel) || workdirName;
+        const defaultPath = rootStat.type === 'directory' ? `${basename}.zip` : basename;
+        const picked = owner
+          ? await dialog.showSaveDialog(owner, { defaultPath })
+          : await dialog.showSaveDialog({ defaultPath });
+        if (picked.canceled || !picked.filePath) {
+          return { ok: true as const, canceled: true as const };
         }
-        const writeFile = async (relPath: string, partPath: string, onBytes: (bytes: number) => void) => {
-          if (!args.remoteHostId && !args.deviceId) return copyContainedLocalFile(args.workdir, relPath, partPath, onBytes);
+        const destination = picked.filePath;
+        const writeFile = async (
+          relPath: string,
+          partPath: string,
+          onBytes: (bytes: number) => void,
+        ) => {
+          if (!args.remoteHostId && !args.deviceId)
+            return copyContainedLocalFile(args.workdir, relPath, partPath, onBytes);
           if (isAwbRemoteHostId(args.remoteHostId)) {
             const handle = await fsPromises.open(partPath, 'wx');
             try {
@@ -937,472 +975,490 @@ export function registerFileBrowserIpc(): void {
           }
           const fileStat = await stat(relPath);
           let reported = 0;
-          const cachePath = await fetchRemoteBigFile({ workdir: args.workdir, relPath, size: fileStat.size, mtimeMs: fileStat.mtimeMs, remoteHostId: args.remoteHostId, deviceId: args.deviceId }, (received, _total, phase) => {
-            if (phase === 'upload') return;
-            const next = Math.max(reported, received);
-            onBytes(next - reported);
-            reported = next;
-          });
+          const cachePath = await fetchRemoteBigFile(
+            {
+              workdir: args.workdir,
+              relPath,
+              size: fileStat.size,
+              mtimeMs: fileStat.mtimeMs,
+              remoteHostId: args.remoteHostId,
+              deviceId: args.deviceId,
+            },
+            (received, _total, phase) => {
+              if (phase === 'upload') return;
+              const next = Math.max(reported, received);
+              onBytes(next - reported);
+              reported = next;
+            },
+          );
           await fsPromises.copyFile(cachePath, partPath, fsConstants.COPYFILE_EXCL);
         };
-        await executeWorkdirDownload(plan, destination, rootStat.type === 'directory', { writeFile }, emit);
-        return { ok: true as const, canceled: false as const, destination, files: plan.files.length };
+        if (rootStat.type === 'file') {
+          await executeWorkdirDownload(plan, destination, false, { writeFile }, emit);
+        } else {
+          const stagingDir = await fsPromises.mkdtemp(path.join(tmpdir(), 'beatrice-download-'));
+          try {
+            await executeWorkdirDownload(plan, stagingDir, true, { writeFile }, emit);
+            await writeWorkdirZip(plan, stagingDir, destination, basename, emit);
+          } finally {
+            await fsPromises
+              .rm(stagingDir, { recursive: true, force: true })
+              .catch(() => undefined);
+          }
+        }
+        return {
+          ok: true as const,
+          canceled: false as const,
+          destination,
+          files: plan.files.length,
+        };
       } catch (error) {
         log.warn('download failed', { relPath: args.relPath, error: String(error) });
-        return { ok: false as const, message: error instanceof Error ? error.message : String(error) };
+        return {
+          ok: false as const,
+          message: error instanceof Error ? error.message : String(error),
+        };
       } finally {
         activeDownloadIds.delete(args.downloadId);
       }
     },
   );
 
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.UPLOAD_LOCAL,
-    async (event, args: UploadLocalArgs) => {
-      const emitProgress = (payload: Record<string, unknown>): void => {
-        if (!args?.uploadId || event.sender.isDestroyed()) return;
-        event.sender.send(FILE_BROWSER_PUSH.UPLOAD_PROGRESS, {
-          uploadId: args.uploadId,
-          workdir: args.workdir,
-          ...payload,
-        });
-      };
-      try {
-        const destDir = (args.destDir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-        const paths = Array.isArray(args.localPaths) ? args.localPaths.filter(Boolean) : [];
-        if (!args.uploadId || !args.workdir || paths.length === 0) {
-          return { ok: false as const, message: 'uploadId, workdir and localPaths required' };
-        }
-        const maxFiles = Math.max(1, Math.min(Number(args.maxFiles) || 5000, 20000));
-        const uploaded: Array<{ relPath: string; size: number }> = [];
-        const errors: Array<{ localPath: string; message: string }> = [];
-        const pathMod = await import('node:path');
-        // Product AWB sessions should always pass remoteHostId='awb', but also
-        // detect awb:// workdir so a missing host id cannot fall through to
-        // local copyFile (which would create a bogus empty tree).
-        const isAwb =
-          isAwbRemoteHostId(args.remoteHostId) ||
-          (typeof args.workdir === 'string' && args.workdir.trim().toLowerCase().startsWith('awb://'));
-        // Server 上传上限(Web 管理端可配置 upload.max_bytes), 打包/单文件统一用。
-        const uploadMax = isAwb ? await getAwbUploadMaxBytes() : AWB_UPLOAD_MAX_BYTES;
-        // 批次开头 ensure 一次工作区，逐文件上传不再重复打 workspace_list。
-        if (isAwb) {
-          await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
-        }
+  ipcMain.handle(FILE_BROWSER_INVOKE.UPLOAD_LOCAL, async (event, args: UploadLocalArgs) => {
+    const emitProgress = (payload: Record<string, unknown>): void => {
+      if (!args?.uploadId || event.sender.isDestroyed()) return;
+      event.sender.send(FILE_BROWSER_PUSH.UPLOAD_PROGRESS, {
+        uploadId: args.uploadId,
+        workdir: args.workdir,
+        ...payload,
+      });
+    };
+    try {
+      const destDir = (args.destDir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      const paths = Array.isArray(args.localPaths) ? args.localPaths.filter(Boolean) : [];
+      if (!args.uploadId || !args.workdir || paths.length === 0) {
+        return { ok: false as const, message: 'uploadId, workdir and localPaths required' };
+      }
+      const maxFiles = Math.max(1, Math.min(Number(args.maxFiles) || 5000, 20000));
+      const uploaded: Array<{ relPath: string; size: number }> = [];
+      const errors: Array<{ localPath: string; message: string }> = [];
+      const pathMod = await import('node:path');
+      // Product AWB sessions should always pass remoteHostId='awb', but also
+      // detect awb:// workdir so a missing host id cannot fall through to
+      // local copyFile (which would create a bogus empty tree).
+      const isAwb =
+        isAwbRemoteHostId(args.remoteHostId) ||
+        (typeof args.workdir === 'string' &&
+          args.workdir.trim().toLowerCase().startsWith('awb://'));
+      // Server 上传上限(Web 管理端可配置 upload.max_bytes), 打包/单文件统一用。
+      const uploadMax = isAwb ? await getAwbUploadMaxBytes() : AWB_UPLOAD_MAX_BYTES;
+      // 批次开头 ensure 一次工作区，逐文件上传不再重复打 workspace_list。
+      if (isAwb) {
+        await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
+      }
 
-        type Planned = { localPath: string; relPath: string; size: number };
-        const plannedFiles: Planned[] = [];
-        type PlannedFolder = { localPath: string; destRel: string; base: string };
-        const plannedFolders: PlannedFolder[] = [];
+      type Planned = { localPath: string; relPath: string; size: number };
+      const plannedFiles: Planned[] = [];
+      type PlannedFolder = { localPath: string; destRel: string; base: string };
+      const plannedFolders: PlannedFolder[] = [];
 
-        async function ensureEmptyDir(relBase: string, dirAbs: string): Promise<void> {
-          if (!relBase) return;
-          try {
-            if (isAwb) {
-              await awbCreateFolder(args.workdir, relBase);
-            } else if (!args.remoteHostId) {
-              const destAbs = pathMod.join(args.workdir, ...relBase.split('/'));
-              await fsPromises.mkdir(destAbs, { recursive: true });
-            }
-          } catch (err) {
-            errors.push({
-              localPath: dirAbs,
-              message: err instanceof Error ? err.message : String(err),
-            });
+      async function ensureEmptyDir(relBase: string, dirAbs: string): Promise<void> {
+        if (!relBase) return;
+        try {
+          if (isAwb) {
+            await awbCreateFolder(args.workdir, relBase);
+          } else if (!args.remoteHostId) {
+            const destAbs = pathMod.join(args.workdir, ...relBase.split('/'));
+            await fsPromises.mkdir(destAbs, { recursive: true });
           }
+        } catch (err) {
+          errors.push({
+            localPath: dirAbs,
+            message: err instanceof Error ? err.message : String(err),
+          });
         }
+      }
 
-        /** Recursively collect files under dirAbs; relBase is workspace-relative parent. */
-        async function walkDir(dirAbs: string, relBase: string): Promise<void> {
-          let entries: import('node:fs').Dirent[];
-          try {
-            entries = await fsPromises.readdir(dirAbs, { withFileTypes: true });
-          } catch (err) {
+      /** Recursively collect files under dirAbs; relBase is workspace-relative parent. */
+      async function walkDir(dirAbs: string, relBase: string): Promise<void> {
+        let entries: import('node:fs').Dirent[];
+        try {
+          entries = await fsPromises.readdir(dirAbs, { withFileTypes: true });
+        } catch (err) {
+          errors.push({
+            localPath: dirAbs,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          return;
+        }
+        if (entries.length === 0) {
+          await ensureEmptyDir(relBase, dirAbs);
+          return;
+        }
+        for (const ent of entries) {
+          if (plannedFiles.length >= maxFiles) {
             errors.push({
               localPath: dirAbs,
-              message: err instanceof Error ? err.message : String(err),
+              message: `folder too large (max ${maxFiles} files)`,
             });
             return;
           }
-          if (entries.length === 0) {
-            await ensureEmptyDir(relBase, dirAbs);
-            return;
+          if (ent.name === 'node_modules' || ent.name === '.DS_Store' || ent.name === 'Thumbs.db') {
+            continue;
           }
-          for (const ent of entries) {
-            if (plannedFiles.length >= maxFiles) {
-              errors.push({
-                localPath: dirAbs,
-                message: `folder too large (max ${maxFiles} files)`,
-              });
-              return;
-            }
-            if (
-              ent.name === 'node_modules' ||
-              ent.name === '.DS_Store' ||
-              ent.name === 'Thumbs.db'
-            ) {
-              continue;
-            }
-            const childAbs = pathMod.join(dirAbs, ent.name);
-            const childRel = relBase ? `${relBase}/${ent.name}` : ent.name;
-            if (ent.isDirectory()) {
-              await walkDir(childAbs, childRel);
-            } else if (ent.isFile()) {
-              try {
-                const st = await fsPromises.stat(childAbs);
-                if (st.size > uploadMax) {
-                  errors.push({
-                    localPath: childAbs,
-                    message: `file too large (max ${uploadMax} bytes)`,
-                  });
-                  continue;
-                }
-                plannedFiles.push({ localPath: childAbs, relPath: childRel, size: st.size });
-              } catch (err) {
-                errors.push({
-                  localPath: childAbs,
-                  message: err instanceof Error ? err.message : String(err),
-                });
-              }
-            }
-          }
-        }
-
-        for (const localPath of paths) {
-          try {
-            const st = await fsPromises.stat(localPath);
-            const base =
-              localPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'upload.bin';
-            if (st.isFile()) {
+          const childAbs = pathMod.join(dirAbs, ent.name);
+          const childRel = relBase ? `${relBase}/${ent.name}` : ent.name;
+          if (ent.isDirectory()) {
+            await walkDir(childAbs, childRel);
+          } else if (ent.isFile()) {
+            try {
+              const st = await fsPromises.stat(childAbs);
               if (st.size > uploadMax) {
                 errors.push({
-                  localPath,
+                  localPath: childAbs,
                   message: `file too large (max ${uploadMax} bytes)`,
                 });
                 continue;
               }
-              if (plannedFiles.length >= maxFiles) {
-                errors.push({ localPath, message: `max ${maxFiles} files reached` });
-                break;
-              }
-              plannedFiles.push({
-                localPath,
-                relPath: destDir ? `${destDir}/${base}` : base,
-                size: st.size,
+              plannedFiles.push({ localPath: childAbs, relPath: childRel, size: st.size });
+            } catch (err) {
+              errors.push({
+                localPath: childAbs,
+                message: err instanceof Error ? err.message : String(err),
               });
-            } else if (st.isDirectory()) {
-              const folderRel = destDir ? `${destDir}/${base}` : base;
-              if (isAwb) {
-                // AWB: pack → single upload → server extract (avoids N multipart RTTs).
-                plannedFolders.push({ localPath, destRel: folderRel, base });
-              } else {
-                await walkDir(localPath, folderRel);
-              }
-            } else {
-              errors.push({ localPath, message: 'not a file or directory' });
             }
-          } catch (err) {
-            errors.push({
-              localPath,
-              message: err instanceof Error ? err.message : String(err),
-            });
           }
         }
+      }
 
-        // ── AWB folder zip pipeline ──────────────────────────────────────────
-        for (const folder of plannedFolders) {
-          emitProgress({
-            phase: 'packing',
-            totalFiles: 0,
-            totalBytes: 0,
-            completedFiles: 0,
-            completedBytes: 0,
-            currentPath: folder.base,
-            errors: [...errors],
-          });
-          try {
-            // File-browser only skips node_modules — .git is kept so the uploaded
-            // tree stays a real repo on the Server (branch/worktree isolation).
-            const packed = await packLocalFolderToZip(folder.localPath, {
-              maxFiles,
-              skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
-            });
-            for (const e of packed.errors) errors.push(e);
-
-            log.info('AWB folder pack result', {
-              localPath: folder.localPath,
-              destRel: folder.destRel,
-              files: packed.files.length,
-              emptyDirs: packed.emptyDirs.length,
-              skipped: packed.skipped.length,
-              zipBytes: packed.buffer.byteLength,
-              errors: packed.errors.length,
-            });
-
-            if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
-              // Empty folder is a valid upload: just create the destination dir.
-              // If everything was filtered (node_modules), still land an empty
-              // shell and surface a soft warning instead of failing hard.
-              await awbCreateFolder(args.workdir, folder.destRel);
-              uploaded.push({ relPath: folder.destRel, size: 0 });
-              if (packed.skipped.length > 0) {
-                errors.push({
-                  localPath: folder.localPath,
-                  message:
-                    `empty folder created; skipped ${packed.skipped.length} ` +
-                    `(${packed.skipped
-                      .slice(0, 3)
-                      .map((s) => s.reason)
-                      .join('; ')}${packed.skipped.length > 3 ? '…' : ''})`,
-                });
-              }
-              emitProgress({
-                phase: 'uploading',
-                totalFiles: 1,
-                totalBytes: 0,
-                completedFiles: 1,
-                completedBytes: 0,
-                currentPath: folder.destRel,
-                errors: [...errors],
+      for (const localPath of paths) {
+        try {
+          const st = await fsPromises.stat(localPath);
+          const base =
+            localPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'upload.bin';
+          if (st.isFile()) {
+            if (st.size > uploadMax) {
+              errors.push({
+                localPath,
+                message: `file too large (max ${uploadMax} bytes)`,
               });
               continue;
             }
-
-            const archiveRel = awbTempArchiveRelPath(folder.base);
-            const totalBytes = Math.max(packed.totalUncompressedBytes, packed.buffer.byteLength);
-            emitProgress({
-              phase: 'uploading',
-              totalFiles: Math.max(1, packed.files.length),
-              totalBytes,
-              completedFiles: 0,
-              completedBytes: 0,
-              currentPath: archiveRel,
-              errors: [...errors],
-            });
-
-            await awbUploadBytes(
-              args.workdir,
-              archiveRel,
-              packed.buffer,
-              pathMod.basename(archiveRel),
-            );
-
-            emitProgress({
-              phase: 'extracting',
-              totalFiles: Math.max(1, packed.files.length),
-              totalBytes,
-              completedFiles: 0,
-              completedBytes: 0,
-              currentPath: folder.destRel,
-              errors: [...errors],
-            });
-
-            const extracted = await awbExtractArchive(args.workdir, archiveRel, {
-              destPrefix: folder.destRel,
-              deleteArchive: true,
-            });
-
-            log.info('AWB folder extract result', {
-              destRel: folder.destRel,
-              archiveRel,
-              extracted: extracted.extracted,
-            });
-
-            // Ensure parent folder exists even if zip only had nested paths.
-            try {
-              await awbCreateFolder(args.workdir, folder.destRel);
-            } catch {
-              // parent may already exist from extract
+            if (plannedFiles.length >= maxFiles) {
+              errors.push({ localPath, message: `max ${maxFiles} files reached` });
+              break;
             }
+            plannedFiles.push({
+              localPath,
+              relPath: destDir ? `${destDir}/${base}` : base,
+              size: st.size,
+            });
+          } else if (st.isDirectory()) {
+            const folderRel = destDir ? `${destDir}/${base}` : base;
+            if (isAwb) {
+              // AWB: pack → single upload → server extract (avoids N multipart RTTs).
+              plannedFolders.push({ localPath, destRel: folderRel, base });
+            } else {
+              await walkDir(localPath, folderRel);
+            }
+          } else {
+            errors.push({ localPath, message: 'not a file or directory' });
+          }
+        } catch (err) {
+          errors.push({
+            localPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
 
-            for (const f of packed.files) {
-              uploaded.push({
-                relPath: `${folder.destRel}/${f.zipPath}`,
-                size: f.size,
+      // ── AWB folder zip pipeline ──────────────────────────────────────────
+      for (const folder of plannedFolders) {
+        emitProgress({
+          phase: 'packing',
+          totalFiles: 0,
+          totalBytes: 0,
+          completedFiles: 0,
+          completedBytes: 0,
+          currentPath: folder.base,
+          errors: [...errors],
+        });
+        try {
+          // File-browser only skips node_modules — .git is kept so the uploaded
+          // tree stays a real repo on the Server (branch/worktree isolation).
+          const packed = await packLocalFolderToZip(folder.localPath, {
+            maxFiles,
+            skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+          });
+          for (const e of packed.errors) errors.push(e);
+
+          log.info('AWB folder pack result', {
+            localPath: folder.localPath,
+            destRel: folder.destRel,
+            files: packed.files.length,
+            emptyDirs: packed.emptyDirs.length,
+            skipped: packed.skipped.length,
+            zipBytes: packed.buffer.byteLength,
+            errors: packed.errors.length,
+          });
+
+          if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
+            // Empty folder is a valid upload: just create the destination dir.
+            // If everything was filtered (node_modules), still land an empty
+            // shell and surface a soft warning instead of failing hard.
+            await awbCreateFolder(args.workdir, folder.destRel);
+            uploaded.push({ relPath: folder.destRel, size: 0 });
+            if (packed.skipped.length > 0) {
+              errors.push({
+                localPath: folder.localPath,
+                message:
+                  `empty folder created; skipped ${packed.skipped.length} ` +
+                  `(${packed.skipped
+                    .slice(0, 3)
+                    .map((s) => s.reason)
+                    .join('; ')}${packed.skipped.length > 3 ? '…' : ''})`,
               });
             }
-            for (const d of packed.emptyDirs) {
-              uploaded.push({ relPath: `${folder.destRel}/${d}`, size: 0 });
-            }
-            if (packed.files.length === 0 && packed.emptyDirs.length > 0) {
-              // empty-dir-only pack: surface the folder root itself
-              uploaded.push({ relPath: folder.destRel, size: 0 });
-            }
-
             emitProgress({
               phase: 'uploading',
-              totalFiles: Math.max(1, packed.files.length),
-              totalBytes,
-              completedFiles: Math.max(1, packed.files.length),
-              completedBytes: totalBytes,
+              totalFiles: 1,
+              totalBytes: 0,
+              completedFiles: 1,
+              completedBytes: 0,
               currentPath: folder.destRel,
               errors: [...errors],
             });
-          } catch (err) {
-            log.warn('AWB folder zip pipeline failed', {
-              localPath: folder.localPath,
-              error: String(err),
-            });
-            errors.push({
-              localPath: folder.localPath,
-              message: err instanceof Error ? err.message : String(err),
-            });
+            continue;
           }
-        }
 
-        // ── Per-file upload (AWB single files / local copy / SSH stub) ───────
-        const totalBytes = plannedFiles.reduce((sum, item) => sum + item.size, 0);
-        if (plannedFiles.length > 0) {
+          const archiveRel = awbTempArchiveRelPath(folder.base);
+          const totalBytes = Math.max(packed.totalUncompressedBytes, packed.buffer.byteLength);
           emitProgress({
             phase: 'uploading',
-            totalFiles: plannedFiles.length,
+            totalFiles: Math.max(1, packed.files.length),
             totalBytes,
             completedFiles: 0,
             completedBytes: 0,
-            currentPath: plannedFiles[0]?.relPath ?? null,
+            currentPath: archiveRel,
             errors: [...errors],
           });
-        }
 
-        let completedFiles = 0;
-        let completedBytes = 0;
-        for (const item of plannedFiles) {
+          await awbUploadBytes(
+            args.workdir,
+            archiveRel,
+            packed.buffer,
+            pathMod.basename(archiveRel),
+          );
+
           emitProgress({
-            phase: 'uploading',
-            totalFiles: plannedFiles.length,
+            phase: 'extracting',
+            totalFiles: Math.max(1, packed.files.length),
             totalBytes,
-            completedFiles,
-            completedBytes,
-            currentPath: item.relPath,
+            completedFiles: 0,
+            completedBytes: 0,
+            currentPath: folder.destRel,
             errors: [...errors],
           });
+
+          const extracted = await awbExtractArchive(args.workdir, archiveRel, {
+            destPrefix: folder.destRel,
+            deleteArchive: true,
+          });
+
+          log.info('AWB folder extract result', {
+            destRel: folder.destRel,
+            archiveRel,
+            extracted: extracted.extracted,
+          });
+
+          // Ensure parent folder exists even if zip only had nested paths.
           try {
-            const base = item.relPath.split('/').pop() || 'upload.bin';
-            if (isAwb) {
-              const buf = await fsPromises.readFile(item.localPath);
-              const res = await awbUploadBytes(args.workdir, item.relPath, buf, base);
-              uploaded.push(res);
-            } else if (args.remoteHostId) {
-              errors.push({
-                localPath: item.localPath,
-                message: 'binary upload to SSH remote not supported yet; use AWB session',
-              });
-            } else {
-              const destAbs = pathMod.join(args.workdir, ...item.relPath.split('/'));
-              await fsPromises.mkdir(pathMod.dirname(destAbs), { recursive: true });
-              await fsPromises.copyFile(item.localPath, destAbs);
-              uploaded.push({ relPath: item.relPath, size: item.size });
-            }
-          } catch (err) {
-            errors.push({
-              localPath: item.localPath,
-              message: err instanceof Error ? err.message : String(err),
+            await awbCreateFolder(args.workdir, folder.destRel);
+          } catch {
+            // parent may already exist from extract
+          }
+
+          for (const f of packed.files) {
+            uploaded.push({
+              relPath: `${folder.destRel}/${f.zipPath}`,
+              size: f.size,
             });
           }
-          completedFiles += 1;
-          completedBytes += item.size;
+          for (const d of packed.emptyDirs) {
+            uploaded.push({ relPath: `${folder.destRel}/${d}`, size: 0 });
+          }
+          if (packed.files.length === 0 && packed.emptyDirs.length > 0) {
+            // empty-dir-only pack: surface the folder root itself
+            uploaded.push({ relPath: folder.destRel, size: 0 });
+          }
+
           emitProgress({
             phase: 'uploading',
-            totalFiles: plannedFiles.length,
+            totalFiles: Math.max(1, packed.files.length),
             totalBytes,
-            completedFiles,
-            completedBytes,
-            currentPath: item.relPath,
+            completedFiles: Math.max(1, packed.files.length),
+            completedBytes: totalBytes,
+            currentPath: folder.destRel,
             errors: [...errors],
           });
+        } catch (err) {
+          log.warn('AWB folder zip pipeline failed', {
+            localPath: folder.localPath,
+            error: String(err),
+          });
+          errors.push({
+            localPath: folder.localPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
         }
+      }
 
-        if (uploaded.length === 0 && errors.length > 0) {
-          return {
-            ok: false as const,
-            message: errors.map((e) => `${e.localPath}: ${e.message}`).join('; '),
-            uploaded,
-            errors,
-          };
+      // ── Per-file upload (AWB single files / local copy / SSH stub) ───────
+      const totalBytes = plannedFiles.reduce((sum, item) => sum + item.size, 0);
+      if (plannedFiles.length > 0) {
+        emitProgress({
+          phase: 'uploading',
+          totalFiles: plannedFiles.length,
+          totalBytes,
+          completedFiles: 0,
+          completedBytes: 0,
+          currentPath: plannedFiles[0]?.relPath ?? null,
+          errors: [...errors],
+        });
+      }
+
+      let completedFiles = 0;
+      let completedBytes = 0;
+      for (const item of plannedFiles) {
+        emitProgress({
+          phase: 'uploading',
+          totalFiles: plannedFiles.length,
+          totalBytes,
+          completedFiles,
+          completedBytes,
+          currentPath: item.relPath,
+          errors: [...errors],
+        });
+        try {
+          const base = item.relPath.split('/').pop() || 'upload.bin';
+          if (isAwb) {
+            const buf = await fsPromises.readFile(item.localPath);
+            const res = await awbUploadBytes(args.workdir, item.relPath, buf, base);
+            uploaded.push(res);
+          } else if (args.remoteHostId) {
+            errors.push({
+              localPath: item.localPath,
+              message: 'binary upload to SSH remote not supported yet; use AWB session',
+            });
+          } else {
+            const destAbs = pathMod.join(args.workdir, ...item.relPath.split('/'));
+            await fsPromises.mkdir(pathMod.dirname(destAbs), { recursive: true });
+            await fsPromises.copyFile(item.localPath, destAbs);
+            uploaded.push({ relPath: item.relPath, size: item.size });
+          }
+        } catch (err) {
+          errors.push({
+            localPath: item.localPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
         }
-        return { ok: true as const, uploaded, errors };
+        completedFiles += 1;
+        completedBytes += item.size;
+        emitProgress({
+          phase: 'uploading',
+          totalFiles: plannedFiles.length,
+          totalBytes,
+          completedFiles,
+          completedBytes,
+          currentPath: item.relPath,
+          errors: [...errors],
+        });
+      }
+
+      if (uploaded.length === 0 && errors.length > 0) {
+        return {
+          ok: false as const,
+          message: errors.map((e) => `${e.localPath}: ${e.message}`).join('; '),
+          uploaded,
+          errors,
+        };
+      }
+      return { ok: true as const, uploaded, errors };
+    } catch (err) {
+      log.warn('upload-local failed', { error: String(err) });
+      return { ok: false as const, message: String(err) };
+    }
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.START_WATCH, async (event, args: WatchArgs) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) throw new Error('no window for sender');
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      try {
+        await awbPollingWatchRegistry.start(
+          window,
+          args.workdir,
+          { hideMetaFiles: args.hideMetaFiles ?? true },
+          (fsEvent) => {
+            if (window.isDestroyed()) return;
+            window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
+          },
+        );
       } catch (err) {
-        log.warn('upload-local failed', { error: String(err) });
-        return { ok: false as const, message: String(err) };
+        log.warn('AWB start-watch failed', { workdir: args.workdir, error: String(err) });
       }
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.START_WATCH,
-    async (event, args: WatchArgs) => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      if (!window) throw new Error('no window for sender');
-      if (isAwbRemoteHostId(args.remoteHostId)) {
-        try {
-          await awbPollingWatchRegistry.start(
-            window,
-            args.workdir,
-            { hideMetaFiles: args.hideMetaFiles ?? true },
-            (fsEvent) => {
-              if (window.isDestroyed()) return;
-              window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
-            },
-          );
-        } catch (err) {
-          log.warn('AWB start-watch failed', { workdir: args.workdir, error: String(err) });
-        }
-        return { ok: true };
-      }
-      if (args.remoteHostId) {
-        // 远程:daemon 内 fs.watch(recursive),fileTree 事件帧经注册表转发成
-        // 与本地完全同形的 FILE_BROWSER_PUSH.EVENT;失败不 throw(renderer 靠
-        // 聚焦刷新兜底,watch 是增强不是硬依赖)。
-        try {
-          await getRemoteWatchRegistry(getRemoteFileBrowser()).start(
-            window,
-            args.remoteHostId,
-            args.workdir,
-            { hideMetaFiles: args.hideMetaFiles ?? true },
-            (fsEvent) => {
-              if (window.isDestroyed()) return;
-              window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
-            },
-          );
-        } catch (err) {
-          log.warn('remote start-watch failed', { hostId: args.remoteHostId, error: String(err) });
-        }
-        return { ok: true };
-      }
-      await watcherManager.start(
-        window,
-        args.workdir,
-        { hideMetaFiles: args.hideMetaFiles ?? true },
-        (fsEvent: FileTreeEvent) => {
-          if (window.isDestroyed()) return;
-          window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
-        },
-      );
       return { ok: true };
-    },
-  );
-
-  ipcMain.handle(
-    FILE_BROWSER_INVOKE.STOP_WATCH,
-    async (event, args: WatchArgs) => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      if (!window) return { ok: true };
-      if (isAwbRemoteHostId(args.remoteHostId)) {
-        awbPollingWatchRegistry.stop(window.id, args.workdir);
-        return { ok: true };
-      }
-      if (args.remoteHostId) {
-        await getRemoteWatchRegistry(getRemoteFileBrowser()).stop(
-          window.id,
+    }
+    if (args.remoteHostId) {
+      // 远程:daemon 内 fs.watch(recursive),fileTree 事件帧经注册表转发成
+      // 与本地完全同形的 FILE_BROWSER_PUSH.EVENT;失败不 throw(renderer 靠
+      // 聚焦刷新兜底,watch 是增强不是硬依赖)。
+      try {
+        await getRemoteWatchRegistry(getRemoteFileBrowser()).start(
+          window,
           args.remoteHostId,
           args.workdir,
+          { hideMetaFiles: args.hideMetaFiles ?? true },
+          (fsEvent) => {
+            if (window.isDestroyed()) return;
+            window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
+          },
         );
-        return { ok: true };
+      } catch (err) {
+        log.warn('remote start-watch failed', { hostId: args.remoteHostId, error: String(err) });
       }
-      await watcherManager.stop(window.id, args.workdir);
       return { ok: true };
-    },
-  );
+    }
+    await watcherManager.start(
+      window,
+      args.workdir,
+      { hideMetaFiles: args.hideMetaFiles ?? true },
+      (fsEvent: FileTreeEvent) => {
+        if (window.isDestroyed()) return;
+        window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
+      },
+    );
+    return { ok: true };
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.STOP_WATCH, async (event, args: WatchArgs) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return { ok: true };
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      awbPollingWatchRegistry.stop(window.id, args.workdir);
+      return { ok: true };
+    }
+    if (args.remoteHostId) {
+      await getRemoteWatchRegistry(getRemoteFileBrowser()).stop(
+        window.id,
+        args.remoteHostId,
+        args.workdir,
+      );
+      return { ok: true };
+    }
+    await watcherManager.stop(window.id, args.workdir);
+    return { ok: true };
+  });
 
   log.info('file-browser IPC registered');
 }
