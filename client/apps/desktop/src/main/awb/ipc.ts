@@ -46,6 +46,11 @@ function broadcast(snap: AwbPublicSnapshot): void {
   }
 }
 
+/** Profile 未变化但 Server workspace 列表变化时，复用同一通道让 renderer 重拉。 */
+export function broadcastAwbWorkspaceChanged(): void {
+  broadcast(readAwbPublic());
+}
+
 export function registerAwbIpc(): void {
   if (registered) return;
   registered = true;

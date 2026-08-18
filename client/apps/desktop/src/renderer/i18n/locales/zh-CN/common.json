@@ -6913,7 +6913,8 @@
       "backToAutomations": "返回 Automations",
       "waitForReply": "等待你在文档区回复…",
       "modelSwitchedFastModeOff": "已切换模型，Fast Mode 已关闭",
-      "awbForeignWorkspace": "当前账号没有这个工作区，只能查看历史，不能继续对话"
+      "awbForeignWorkspace": "当前账号没有这个工作区，只能查看历史，不能继续对话",
+      "awbLearnWorkspaceEnded": "学习任务已结束，临时工作区已清理。可以查看历史，但不能继续修改。"
     },
     "handoff": {
       "card": {

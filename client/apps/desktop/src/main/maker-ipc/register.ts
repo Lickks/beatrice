@@ -2665,7 +2665,11 @@ export interface AutomationUserTurnGitBaselineHooks {
 
 export function createAutomationUserTurnGitBaselineHooks(): AutomationUserTurnGitBaselineHooks {
   return {
-    beforeDispatchUserTurn: (sessionId) => gitSnapshotCoordinator?.onTurnStart(sessionId),
+    beforeDispatchUserTurn: async (sessionId) => {
+      const { assertAwbSessionWorkspaceAvailable } = await import('../awb/chatTransport.js');
+      await assertAwbSessionWorkspaceAvailable(sessionId);
+      await gitSnapshotCoordinator?.onTurnStart(sessionId);
+    },
     onUndispatchedUserTurn: (sessionId) => gitSnapshotCoordinator?.onTurnAbort(sessionId),
   };
 }
@@ -11555,6 +11559,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     onUserMessageRewritten: (sessionId, item, info) =>
       broadcastGhostMessageRewritten({ sessionId, clientId: item.clientId, ...info }),
     beforeDispatchUserTurn: async (sessionId, item) => {
+      // 最终发送边界：所有 composer、重试、队列、编辑重发都经过这里。
+      // 每轮向 Server 重验当前 operator 是否仍拥有该 AWB workspace；工作区
+      // 已删除或换号时在任何 turn / hook 副作用前 fail closed。
+      const { assertAwbSessionWorkspaceAvailable } = await import('../awb/chatTransport.js');
+      await assertAwbSessionWorkspaceAvailable(sessionId);
       autoResumeBookkeeping.markReplacementDispatching(sessionId, item.clientId);
       const liveSession = maker.getSession(sessionId);
       if (liveSession) {

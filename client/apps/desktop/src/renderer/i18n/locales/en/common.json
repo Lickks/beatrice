@@ -6925,7 +6925,8 @@
       "backToAutomations": "Back to Automations",
       "waitForReply": "Waiting for your reply in the document area…",
       "modelSwitchedFastModeOff": "Model switched, Fast Mode disabled",
-      "awbForeignWorkspace": "This workspace isn't on the current account. You can read history, but you can't continue the chat."
+      "awbForeignWorkspace": "This workspace isn't on the current account. You can read history, but you can't continue the chat.",
+      "awbLearnWorkspaceEnded": "This learning task has ended and its temporary workspace was cleaned up. You can read the history, but you can't revise it further."
     },
     "handoff": {
       "card": {

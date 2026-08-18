@@ -6867,7 +6867,8 @@
       "dialogueLabel": "對話",
       "backToAutomations": "返回 Automations",
       "waitForReply": "等待你在文件區回覆…",
-      "modelSwitchedFastModeOff": "已切換模型，Fast Mode 已關閉"
+      "modelSwitchedFastModeOff": "已切換模型，Fast Mode 已關閉",
+      "awbLearnWorkspaceEnded": "學習任務已結束，臨時工作區已清理。可以查看歷史，但不能繼續修改。"
     },
     "handoff": {
       "card": {

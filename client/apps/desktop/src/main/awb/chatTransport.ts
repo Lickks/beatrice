@@ -27,6 +27,12 @@ const AWB_SDK_SESSION_PREFIX = 'awb:';
 /** desktop sessionId → server session binding (process cache; DB is source of truth) */
 const sessionMap = new Map<string, { awbSessionId: string; workspace: string }>();
 
+function isAwbNotFound(error: unknown): boolean {
+  const candidate = error as { code?: unknown; status?: unknown } | null;
+  const code = typeof candidate?.code === 'string' ? candidate.code.toLowerCase() : '';
+  return candidate?.status === 404 || code === 'not_found' || code === 'awb_workspace_not_found';
+}
+
 function encodeAwbSdkSessionId(awbSessionId: string): string {
   return `${AWB_SDK_SESSION_PREFIX}${awbSessionId}`;
 }
@@ -43,6 +49,7 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
   sdkSessionId: string | null;
   awbSessionId: string | null;
   workingDir: string | null;
+  remoteHostId: string | null;
 }> {
   try {
     const { getDbClient } = await import('../localDb/client/current.js');
@@ -52,6 +59,7 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
       .drizzle.select({
         sdkSessionId: sessions.sdkSessionId,
         workingDir: sessions.workingDir,
+        remoteHostId: sessions.remoteHostId,
       })
       .from(sessions)
       .where(eq(sessions.id, desktopSessionId))
@@ -65,13 +73,14 @@ async function readDesktopAwbBinding(desktopSessionId: string): Promise<{
       sdkSessionId,
       awbSessionId: decodeAwbSdkSessionId(sdkSessionId),
       workingDir: typeof row?.workingDir === 'string' ? row.workingDir : null,
+      remoteHostId: typeof row?.remoteHostId === 'string' ? row.remoteHostId : null,
     };
   } catch (err) {
     log.warn('read desktop AWB binding failed', {
       desktopSessionId,
       err: err instanceof Error ? err.message : String(err),
     });
-    return { sdkSessionId: null, awbSessionId: null, workingDir: null };
+    return { sdkSessionId: null, awbSessionId: null, workingDir: null, remoteHostId: null };
   }
 }
 
@@ -254,15 +263,16 @@ export async function ensureAwbServerSession(
     }
   };
 
-  // 内存命中：本进程已确认过该绑定（创建或 DB 验证通过）。workspace 一致时
-  // 直接复用，不再打 session_get 验证 —— 绑定是本进程刚建立的，Server 端
-  // session 被外部清理时，后续 compact 的 404 由调用方兜底，不阻塞聊天。
+  // 内存绑定也必须重验：learn-* 应用/放弃后会删除 Server 工作区与 session。
+  // 继续信任内存会让活着的 cc-mgr Session 绕过 workspace_list，出现「工作区
+  // 已不存在但仍能聊」。session_get 失败则落到 session_create，由 Server 对
+  // 当前 operator + workspace 做最终存在性检查（缺失即 404）。
   const cached = sessionMap.get(desktopSessionId);
   if (cached) {
     if (cached.workspace === workspace) {
-      return remember(cached.awbSessionId, 'memory');
+      const reused = await tryReuse(cached.awbSessionId, 'memory');
+      if (reused) return reused;
     }
-    // workspace 变了（换号 / 换工作区）：丢弃旧绑定，走 DB 验证 / 重建。
     sessionMap.delete(desktopSessionId);
   }
 
@@ -295,6 +305,7 @@ export async function attachAwbServerSession(
       desktopSessionId,
       err: err instanceof Error ? err.message : String(err),
     });
+    if (isAwbNotFound(err)) throw err;
     return null;
   }
 }
@@ -322,8 +333,22 @@ export async function resolveAwbClaudeResumeId(
       desktopSessionId,
       err: err instanceof Error ? err.message : String(err),
     });
+    if (isAwbNotFound(err)) throw err;
     return undefined;
   }
+}
+
+export async function assertAwbSessionWorkspaceAvailable(
+  desktopSessionId: string,
+): Promise<void> {
+  const binding = await readDesktopAwbBinding(desktopSessionId);
+  if (!isAwbRemoteHostId(binding.remoteHostId)) return;
+  const workingDir = binding.workingDir;
+  if (!workingDir) return;
+  const workspace = parseAwbWorkdir(workingDir);
+  // workspace_get is scoped by the current operator token. Missing or another
+  // operator's same-named workspace is a hard 404 and must abort dispatch.
+  await client().rpc('workspace_get', { name: workspace });
 }
 
 /** Drop in-memory desktop→AWB maps (profile clear / session delete). */

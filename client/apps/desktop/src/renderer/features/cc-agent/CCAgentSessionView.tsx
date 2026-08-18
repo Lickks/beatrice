@@ -1445,11 +1445,17 @@ export function CCAgentSessionView({
   const { capabilities: realSessionCaps } = useAgentCapabilities(realAgentKind, remoteDeviceId);
   const isAwbSession = isAwbRemoteHostId(session?.remoteHostId);
   const awbProjects = useAwbWorkspaceProjects(isAwbSession);
+  // 新建 learn-* / 删除临时工作区都发生在 Main/Server，不经过项目导入事件。
+  // 每次切会话或 workingDir 变化重拉一次，避免新建时误判只读，也避免删除后
+  // 继续沿用旧列表让输入框保持可用。
+  useEffect(() => {
+    if (!isAwbSession || !session?.workingDir) return;
+    awbProjects.retry();
+  }, [isAwbSession, sessionId, session?.workingDir, awbProjects.retry]);
   const awbWorkspaceForeign = useMemo(() => {
     if (!isAwbSession) return false;
     return isAwbForeignUserWorkspace({
       workingDir: session?.workingDir,
-      sessionSource: session?.source,
       listedNames: awbProjects.projects.map((p) => p.name),
       listStatus: awbProjects.status,
     });
@@ -1457,9 +1463,15 @@ export function CCAgentSessionView({
     awbProjects.projects,
     awbProjects.status,
     isAwbSession,
-    session?.source,
     session?.workingDir,
   ]);
+  const awbWorkspaceReadOnlyMessage = session?.source === 'learn'
+    ? t('ccAgent.layout.awbLearnWorkspaceEnded', {
+        defaultValue: '学习任务已结束，临时工作区已清理。可以查看历史，但不能继续修改。',
+      })
+    : t('ccAgent.layout.awbForeignWorkspace', {
+        defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
+      });
   // AWB original path shares claude-input with local Claude Code; do not
   // synthesize Server manualCompact for the ring channel.
   // Seed the in-memory ring window from AWB Server catalog as soon as it loads.
@@ -2728,6 +2740,12 @@ export function CCAgentSessionView({
         onDeferredAccepted?: () => void;
       },
     ) => {
+      // disabled 只是展示层；stale callback、斜杠命令、队列/重试都可能绕过。
+      // 在任何导航、命令副作用、unarchive 或发送前做同一条 AWB 工作区门禁。
+      if (awbWorkspaceForeign) {
+        toast.warning(awbWorkspaceReadOnlyMessage);
+        return false;
+      }
       const deliveryMode = opts?.deliveryMode ?? 'queue';
       const navigationRequestVersion =
         deliveryMode !== 'steer' && matchNavigationCommandName(message)
@@ -2936,6 +2954,8 @@ export function CCAgentSessionView({
       vendorAuthGate,
       remoteDeviceId,
       sessionHandoffPreparing,
+      awbWorkspaceForeign,
+      awbWorkspaceReadOnlyMessage,
     ],
   );
 
@@ -3305,6 +3325,10 @@ export function CCAgentSessionView({
     if (!sessionId || !historyLoaded || !session) return;
     const workingDir = session.workingDir;
     if (!workingDir) return;
+    // AWB delayed-create 必须等 workspace_list 权威结果；缺失时不消费 pending，
+    // 更不能先派发 /cmd /goal /learn 等有副作用的斜杠命令。
+    if (isAwbSession && awbProjects.status !== 'ready') return;
+    if (awbWorkspaceForeign) return;
     if (pendingConsumedRef.current) return;
     const pending = consumePending(sessionId);
     if (!pending) {
@@ -3434,6 +3458,9 @@ export function CCAgentSessionView({
     sendMessage,
     session,
     sessionId,
+    isAwbSession,
+    awbProjects.status,
+    awbWorkspaceForeign,
   ]);
 
   // 远程草稿「新建目标」交接:draft route 只建会话 + 登记 pendingGoal,goal 首轮
@@ -3447,6 +3474,8 @@ export function CCAgentSessionView({
   const pendingGoalConsumedRef = useRef(false);
   useEffect(() => {
     if (!sessionId || !historyLoaded) return;
+    if (isAwbSession && awbProjects.status !== 'ready') return;
+    if (awbWorkspaceForeign) return;
     if (pendingGoalConsumedRef.current) return;
     const pendingGoal = consumePendingGoal(sessionId);
     if (!pendingGoal) {
@@ -3509,7 +3538,15 @@ export function CCAgentSessionView({
         setRemoteHandoffPreparing(false);
       }
     })();
-  }, [historyLoaded, restoreRecoverableHandoff, sessionId, t]);
+  }, [
+    historyLoaded,
+    restoreRecoverableHandoff,
+    sessionId,
+    t,
+    isAwbSession,
+    awbProjects.status,
+    awbWorkspaceForeign,
+  ]);
 
   // learn 状态卡恢复:卡片是 ephemeral(不落库),app 重启后从 learn:list-runs
   // 把仍活跃(进行中 / 待审查)且与本会话相关的 run 重新插卡。注意 makerChatStore
@@ -4234,9 +4271,7 @@ export function CCAgentSessionView({
                     role="status"
                     className="mb-2 rounded-xl border border-[var(--border-default)] bg-[var(--warning-bg-soft)] px-3 py-2 text-12 leading-5 text-[var(--text-secondary)]"
                   >
-                    {t('ccAgent.layout.awbForeignWorkspace', {
-                      defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
-                    })}
+                    {awbWorkspaceReadOnlyMessage}
                   </div>
                 ) : null}
                 <ChatInput
@@ -4274,7 +4309,11 @@ export function CCAgentSessionView({
                   queuePaused={queuePaused}
                   queueExpanded={queueExpanded}
                   onQueueExpandedChange={setQueueExpanded}
-                  onQueueResume={resumeQueue}
+                  onQueueResume={
+                    awbWorkspaceForeign
+                      ? () => toast.warning(awbWorkspaceReadOnlyMessage)
+                      : resumeQueue
+                  }
                   onQueueRemove={removeFromQueue}
                   onQueueEdit={updateQueueItem}
                   onQueueSteer={steerQueuedMessage}
@@ -4285,9 +4324,7 @@ export function CCAgentSessionView({
                   messages={messages}
                   placeholder={
                     awbWorkspaceForeign
-                      ? t('ccAgent.layout.awbForeignWorkspace', {
-                          defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
-                        })
+                      ? awbWorkspaceReadOnlyMessage
                       : t('ccAgent.layout.chatPlaceholder')
                   }
                   folderPickerOpen={folderPickerOpen}

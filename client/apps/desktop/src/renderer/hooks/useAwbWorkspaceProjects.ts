@@ -76,24 +76,21 @@ export function isAwbWorkspacePath(path: string | null | undefined): boolean {
 }
 
 /**
- * 换号后的旧用户项目才锁只读。蒸馏 / 评审会话挂的是本账号刚建的临时工作区，
- * 不在这份「项目选择器」名单里也不是别人的档案。
+ * 当前账号的 workspace_list 是唯一事实源：任何 AWB 会话的工作区不存在，
+ * 就必须只读。sessionSource 仅供调用方选择专用提示文案，不影响判断。
  */
 export function isAwbForeignUserWorkspace(input: {
   workingDir: string | null | undefined;
-  sessionSource?: string | null;
   listedNames: readonly string[];
   listStatus: AwbWorkspaceProjectsStatus;
 }): boolean {
   if (input.listStatus !== 'ready') return false;
   if (!isAwbWorkspacePath(input.workingDir)) return false;
-  if (input.sessionSource === 'learn' || input.sessionSource === 'review') return false;
   const raw = (input.workingDir ?? '').trim();
   const name = raw.startsWith('awb://')
     ? raw.slice('awb://'.length).replace(/^\/+/, '').split(/[/\\]/)[0] || ''
     : raw;
   if (!name) return false;
-  if (name.startsWith('learn-')) return false;
   return !input.listedNames.includes(name);
 }
 

@@ -280,6 +280,12 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
           await cleanupAwbLearnServerDir(awbLearnTarget(originWorkdir.workDir), runId).catch(
             () => undefined,
           );
+          // 只关闭 live cc-mgr runtime，不删除本地 sessions 行：侧栏历史保留。
+          // 否则工作区虽已删除，内存中的 Session 仍可继续接收消息，绕过下一次
+          // bootstrap 的 Server 404 校验。
+          if (run?.sessionId) {
+            await deps.maker.closeSession(run.sessionId).catch(() => undefined);
+          }
         }
         await cleanupStaging(runId);
       },

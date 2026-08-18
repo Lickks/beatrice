@@ -75,30 +75,28 @@ describe('isAwbForeignUserWorkspace', () => {
     ).toBe(true);
   });
 
-  it('does not lock learn or review sessions', () => {
+  it('locks learn and review sessions when their workspace is missing', () => {
     expect(
       isAwbForeignUserWorkspace({
         workingDir: 'awb://learn-a1b2c3d4e5f6',
-        sessionSource: 'learn',
         listedNames: listed,
         listStatus: 'ready',
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isAwbForeignUserWorkspace({
-        workingDir: 'awb://demo',
-        sessionSource: 'review',
+        workingDir: 'awb://review-temp',
         listedNames: listed,
         listStatus: 'ready',
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it('does not lock learn-* even if source is missing from the row', () => {
+  it('keeps a live learn workspace writable while it exists', () => {
     expect(
       isAwbForeignUserWorkspace({
         workingDir: 'awb://learn-a1b2c3d4e5f6',
-        listedNames: listed,
+        listedNames: [...listed, 'learn-a1b2c3d4e5f6'],
         listStatus: 'ready',
       }),
     ).toBe(false);

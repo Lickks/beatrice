@@ -62,6 +62,8 @@ export async function ensureAwbLearnServerDir(
   const { awbEnsureWorkspaceNamed } = await import('../awb/fsBridge.js');
   const name = awbLearnWorkspaceName(runId);
   await awbEnsureWorkspaceNamed(name, { createIfMissing: true });
+  const { broadcastAwbWorkspaceChanged } = await import('../awb/ipc.js');
+  broadcastAwbWorkspaceChanged();
   return name;
 }
 
@@ -106,6 +108,8 @@ export async function cleanupAwbLearnServerDir(_target: AwbLearnTarget, runId: s
   const workspace = awbLearnWorkspaceName(runId);
   const client = getAwbClientOrThrow();
   await client.rpc('workspace_delete', { name: workspace }).catch(() => undefined);
+  const { broadcastAwbWorkspaceChanged } = await import('../awb/ipc.js');
+  broadcastAwbWorkspaceChanged();
 }
 
 /** AWB 个人技能清单，给蒸馏 prompt 当「改 vs 加」依据。 */
