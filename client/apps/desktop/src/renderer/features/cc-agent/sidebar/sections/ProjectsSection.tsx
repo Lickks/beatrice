@@ -63,6 +63,7 @@ import {
 import {
   advanceViewedPriorityHold,
   buildMainListEntries,
+  getMainListEntrySessions,
   holdViewedPriorityRank,
   type MainListEntry,
   type ViewedPriorityHoldState,
@@ -80,8 +81,10 @@ import {
 import { useSessionAttentionUrgencySet } from '../../contexts/SessionAttentionUrgencyContext';
 import { SidebarFilterPopover } from '../SidebarFilterPopover';
 import { SectionCollapse } from '../SectionCollapse';
-import { SessionEntryList } from '../SessionEntryList';
+import { SessionEntryList, SessionEntryRows } from '../SessionEntryList';
 import { useCollapsibleShowAll } from '../hooks/useCollapsibleShowAll';
+import { useAutomationGroupsCollapsed } from '../../hooks/useAutomationGroupCollapsed';
+import { useAutomationGroupsCollapsed } from '../../hooks/useAutomationGroupCollapsed';
 import type { SessionClickHandler } from '../SessionItem';
 import type { ProjectNode as ProjectNodeData } from '../../lib/projectGrouping';
 import type { UseSidebarFilterReturn } from '../../hooks/useSidebarFilter';
@@ -347,6 +350,8 @@ export function ProjectsSection({
         heldPriorityRanks: hold.heldPriorityRanks,
         recentlyViewedAtMs: hold.recentlyViewedAtMs,
       },
+      notifications,
+      scheduleSessionIndex,
     });
   }, [
     projects,
@@ -359,19 +364,13 @@ export function ProjectsSection({
     notifications,
     waitingSessionIds,
     viewedIdForSort,
+    scheduleSessionIndex,
   ]);
 
   // 顶层条目折叠:最多显示 N 条,超出收起 + 「显示全部 N 项」。与会话同一套
   // 规则(getSessionListCollapseView):始终保留"有需关注会话"的条目、以及包含当前会话的
   // 条目;任何排序/筛选下都生效。
-  const entrySessions = useCallback(
-    (entry: MainListEntry): readonly Session[] =>
-      entry.kind === 'project'
-        ? entry.project.sessions
-        : entry.kind === 'dialogue-group'
-          ? entry.sessions
-          : [entry.session],
-    [],
+  const entrySessions = getMainListEntrySessions;
   );
   const {
     visibleEntries: visibleMixedEntries,
@@ -409,7 +408,41 @@ export function ProjectsSection({
   // (collapsed / onCollapseAll / onExpandAll)。
   const hasGroupLayer = visibleMixedEntries.some((entry) => entry.kind !== 'session');
   const hasDialogueGroup = visibleMixedEntries.some((entry) => entry.kind === 'dialogue-group');
-  const allGroupsCollapsed = isAllCollapsed && (!hasDialogueGroup || dialogueGroupCollapsed);
+  const visibleAutomationGroupKeys = useMemo(
+    () =>
+      mixedEntries
+        .filter(
+          (entry): entry is Extract<MainListEntry, { kind: 'automation-group' }> =>
+            entry.kind === 'automation-group',
+        )
+        .map((entry) => entry.group.id),
+    [mixedEntries],
+  );
+  const legacyAutomationGroupKeys = useMemo(
+    () =>
+      new Map(
+        mixedEntries.flatMap((entry) =>
+          entry.kind === 'automation-group' && entry.group.legacyId
+            ? [[entry.group.id, entry.group.legacyId] as const]
+            : [],
+        ),
+      ),
+    [mixedEntries],
+  );
+  const [
+    allAutomationGroupsCollapsed,
+    setAllAutomationGroupsCollapsed,
+    isAutomationGroupCollapsed,
+    setAutomationGroupCollapsed,
+  ] = useAutomationGroupsCollapsed(
+    visibleAutomationGroupKeys,
+    filter.groupBy,
+    legacyAutomationGroupKeys,
+  );
+  const allGroupsCollapsed =
+    isAllCollapsed &&
+    (!hasDialogueGroup || dialogueGroupCollapsed) &&
+    allAutomationGroupsCollapsed;
   const foldState: 'collapse-groups' | 'expand-all' | null = (() => {
     if (!hasGroupLayer) return null;
     if (!allGroupsCollapsed) return 'collapse-groups';
@@ -419,12 +452,20 @@ export function ProjectsSection({
     if (foldState === 'collapse-groups') {
       onCollapseAll();
       setDialogueCollapsed(true);
+      setAllAutomationGroupsCollapsed(true);
       return;
     }
-    // expand-all:全部层级展开(项目行 + 对话组)。
+    // expand-all:全部层级展开(项目行 + 自动任务组 + 对话组)。
     onExpandAll();
     setDialogueCollapsed(false);
-  }, [foldState, onCollapseAll, onExpandAll, setDialogueCollapsed]);
+    setAllAutomationGroupsCollapsed(false);
+  }, [
+    foldState,
+    onCollapseAll,
+    onExpandAll,
+    setDialogueCollapsed,
+    setAllAutomationGroupsCollapsed,
+  ]);
   const foldLabel =
     foldState === 'collapse-groups'
       ? t('ccAgent.sidebar.foldAll.collapseGroups')
@@ -495,19 +536,18 @@ export function ProjectsSection({
     />
   );
 
-  // 散排对话行 / 「对话」组行。散排行带来源标签(hover);对话组行 = 可折叠的
+  // 散排任务行 / 自动任务组 / 「对话」组行。散排行与自动任务组带来源标签(hover);对话组行 = 可折叠的
   // 分组头 + 组内会话(折叠上限与对话段旧口径一致)。
   const renderNonProjectEntry = (entry: MainListEntry): ReactNode => {
-    if (entry.kind === 'session') {
+    if (entry.kind === 'session' || entry.kind === 'automation-group') {
       return (
-        <SessionEntryList
-          key={entry.session.id}
-          sessions={[entry.session]}
+        <SessionEntryRows
+          key={entry.kind === 'session' ? entry.session.id : `automation-group:${entry.group.id}`}
+          entries={[entry]}
           activeSessionId={activeSessionId}
           runningSessionIds={runningSessionIds}
           attachedSessionIds={attachedSessionIds}
           notifications={notifications}
-          scheduleSessionIndex={scheduleSessionIndex}
           selectedSessionIds={selectedSessionIds}
           onSessionClick={onSessionClick}
           onAction={onAction}
@@ -516,6 +556,8 @@ export function ProjectsSection({
           onMoveSession={onMoveSession}
           projectOptions={projectOptions}
           onScheduleAction={onScheduleAction}
+          automationGroupCollapsed={isAutomationGroupCollapsed}
+          onAutomationGroupCollapsedChange={setAutomationGroupCollapsed}
           sourceLabelMap={dialogueSourceLabelMap}
           sessionVariant={mainSessionVariant}
           // 混排下每条散排对话各是一个单条列表,若都补顶线,会与上一行的底线叠成

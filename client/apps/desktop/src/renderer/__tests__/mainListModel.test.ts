@@ -12,6 +12,7 @@ import type { ProjectNode } from '../features/cc-agent/lib/projectGrouping';
 import {
   advanceViewedPriorityHold,
   buildMainListEntries,
+  getMainListEntrySessions,
   holdViewedPriorityRank,
   sessionPriorityRank,
   type MainListEntry,
@@ -63,7 +64,9 @@ function labels(entries: MainListEntry[]): string[] {
       ? `p:${entry.project.displayName}`
       : entry.kind === 'dialogue-group'
         ? 'dlg-group'
-        : `s:${entry.session.title}`,
+        : entry.kind === 'automation-group'
+          ? `auto:${entry.group.title}`
+          : `s:${entry.session.title}`,
   );
 }
 
@@ -123,10 +126,165 @@ describe('buildMainListEntries — 混排(recency)', () => {
     expect(labels(entries)).toEqual(['s:dlg', 's:in-proj']);
   });
 
-  // 上游把「同一个 schedule 的多次运行折成一条 auto 条目」建在设备分组那套骨架上
-  // (`keeps matching schedule ids isolated by remote device` 就是它的设备分支)。
-  // AWB 不装载 device-link,整套设备分组没接,buildMainListEntries 里也就没有 auto
-  // 条目。这四条用例随之移除;哪天真接了设备分组,从上游 2e3a11ce1 重新取回。
+  it('keeps repeated automation runs grouped when project grouping is flat', () => {
+    const olderRun = session({
+      updatedAt: '2026-08-10T10:00:00Z',
+      title: 'automation run 1',
+      source: 'scheduler',
+      workspaceKind: 'project',
+      workingDir: '/repo',
+    });
+    const newerRun = session({
+      updatedAt: '2026-08-12T10:00:00Z',
+      title: 'automation run 2',
+      source: 'scheduler',
+      workspaceKind: 'project',
+      workingDir: '/repo',
+    });
+    const manual = session({
+      updatedAt: '2026-08-11T10:00:00Z',
+      title: 'manual',
+      workspaceKind: 'project',
+      workingDir: '/repo',
+    });
+    const scheduleInfo = {
+      scheduleId: 'schedule-cindy-check',
+      scheduleName: '自动检查 Cindy',
+      unreadRunIds: [],
+      hasUnreadRun: false,
+      hasUnreadFailedRun: false,
+    };
+
+    const entries = buildMainListEntries({
+      projects: [project('/repo', [olderRun, manual, newerRun])],
+      dialogues: [],
+      groupBy: 'flat',
+      groupDialogue: false,
+      sortBy: 'recency',
+      manualProjectOrder: [],
+      notifications: new Set(),
+      scheduleSessionIndex: new Map([
+        [olderRun.id, scheduleInfo],
+        [newerRun.id, scheduleInfo],
+      ]),
+    });
+
+    expect(labels(entries)).toEqual(['auto:自动检查 Cindy', 's:manual']);
+    const automationGroup = entries[0];
+    expect(automationGroup.kind).toBe('automation-group');
+    if (automationGroup.kind !== 'automation-group') throw new Error('expected automation group');
+    expect(automationGroup.group.sessions.map((item) => item.id)).toEqual([
+      newerRun.id,
+      olderRun.id,
+    ]);
+  });
+
+  it('keeps one schedule grouped after its working directory changes', () => {
+    const olderRun = session({
+      updatedAt: '2026-08-10T10:00:00Z',
+      title: 'automation run 1',
+      source: 'scheduler',
+      workspaceKind: 'project',
+      workingDir: '/old-repo',
+    });
+    const newerRun = session({
+      updatedAt: '2026-08-12T10:00:00Z',
+      title: 'automation run 2',
+      source: 'scheduler',
+      workspaceKind: 'project',
+      workingDir: '/new-repo',
+    });
+    const scheduleInfo = {
+      scheduleId: 'schedule-cindy-check',
+      scheduleName: '自动检查 Cindy',
+      unreadRunIds: [],
+      hasUnreadRun: false,
+      hasUnreadFailedRun: false,
+    };
+
+    const entries = buildMainListEntries({
+      projects: [
+        project('/old-repo', [olderRun]),
+        project('/new-repo', [newerRun]),
+      ],
+      dialogues: [],
+      groupBy: 'flat',
+      groupDialogue: false,
+      sortBy: 'recency',
+      manualProjectOrder: [],
+      scheduleSessionIndex: new Map([
+        [olderRun.id, scheduleInfo],
+        [newerRun.id, scheduleInfo],
+      ]),
+    });
+
+    expect(labels(entries)).toEqual(['auto:自动检查 Cindy']);
+    const automationGroup = entries[0];
+    expect(automationGroup.kind).toBe('automation-group');
+    if (automationGroup.kind !== 'automation-group') throw new Error('expected automation group');
+    expect(automationGroup.group.sessions.map((item) => item.id)).toEqual([
+      newerRun.id,
+      olderRun.id,
+    ]);
+  });
+
+  it('groups one schedule across project and dialogue destinations before grouping dialogues', () => {
+    const olderProjectRun = session({
+      updatedAt: '2026-08-10T10:00:00Z',
+      title: 'project run',
+      source: 'scheduler',
+      workspaceKind: 'project',
+      workingDir: '/repo',
+    });
+    const newerDialogueRun = session({
+      updatedAt: '2026-08-12T10:00:00Z',
+      title: 'dialogue run',
+      source: 'scheduler',
+      workspaceKind: 'dialogue',
+      workingDir: null,
+    });
+    const manualDialogue = session({
+      updatedAt: '2026-08-11T10:00:00Z',
+      title: 'manual dialogue',
+    });
+    const scheduleInfo = {
+      scheduleId: 'schedule-cindy-check',
+      scheduleName: '自动检查 Cindy',
+      unreadRunIds: [],
+      hasUnreadRun: false,
+      hasUnreadFailedRun: false,
+    };
+
+    const entries = buildMainListEntries({
+      projects: [project('/repo', [olderProjectRun])],
+      dialogues: [manualDialogue, newerDialogueRun],
+      groupBy: 'flat',
+      groupDialogue: true,
+      sortBy: 'recency',
+      manualProjectOrder: [],
+      scheduleSessionIndex: new Map([
+        [olderProjectRun.id, scheduleInfo],
+        [newerDialogueRun.id, scheduleInfo],
+      ]),
+    });
+
+    expect(labels(entries)).toEqual(['auto:自动检查 Cindy', 'dlg-group']);
+    const automationGroup = entries[0];
+    expect(automationGroup.kind).toBe('automation-group');
+    if (automationGroup.kind !== 'automation-group') throw new Error('expected automation group');
+    expect(automationGroup.group.sessions.map((item) => item.id)).toEqual([
+      newerDialogueRun.id,
+      olderProjectRun.id,
+    ]);
+    const dialogueGroup = entries[1];
+    expect(dialogueGroup.kind).toBe('dialogue-group');
+    if (dialogueGroup.kind !== 'dialogue-group') throw new Error('expected dialogue group');
+    expect(dialogueGroup.sessions.map((item) => item.id)).toEqual([manualDialogue.id]);
+  });
+
+  // 上游还有一条 `keeps matching schedule ids isolated by remote device`,靠
+  // splitEntriesByDevice 把同 schedule 的运行按设备隔离。AWB 不装载 device-link、
+  // 本仓没有设备分组层,该用例随之丢弃;哪天真接了设备分组再从上游取回。
 
   it("sorts newest-first under 'recency'", () => {
     const projNew = project('alpha', [session({ updatedAt: '2026-08-12T10:00:00Z' })]);

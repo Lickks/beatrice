@@ -114,4 +114,30 @@ describe('Projects sidebar section', () => {
     expect(projectsSectionSource).toContain('holdViewedPriorityRank(');
     expect(projectsSectionSource).toContain('viewedSessionId ?? activeSessionId');
   });
+
+  it('renders pre-grouped automation entries as one flat-list row', () => {
+    expect(projectsSectionSource).toContain(
+      "entry.kind === 'session' || entry.kind === 'automation-group'",
+    );
+    expect(projectsSectionSource).toContain('<SessionEntryRows');
+    expect(projectsSectionSource).toContain('entries={[entry]}');
+    expect(projectsSectionSource).not.toContain('sessions={[entry.session]}');
+  });
+
+  it('includes automation groups in the header batch fold state machine', () => {
+    // 本仓组层判定基于 visibleMixedEntries(无设备分段,折叠后的可见列表就是全部)。
+    expect(projectsSectionSource).toContain(
+      "const hasGroupLayer = visibleMixedEntries.some((entry) => entry.kind !== 'session')",
+    );
+    expect(projectsSectionSource).toContain('useAutomationGroupsCollapsed(');
+    expect(projectsSectionSource).toContain('setAllAutomationGroupsCollapsed(true)');
+    expect(projectsSectionSource).toContain('setAllAutomationGroupsCollapsed(false)');
+    expect(projectsSectionSource).toContain('allAutomationGroupsCollapsed');
+    expect(projectsSectionSource).toContain(
+      'automationGroupCollapsed={isAutomationGroupCollapsed}',
+    );
+    expect(projectsSectionSource).toContain(
+      'onAutomationGroupCollapsedChange={setAutomationGroupCollapsed}',
+    );
+  });
 });
