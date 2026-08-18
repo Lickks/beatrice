@@ -1,6 +1,11 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  define: {
+    'process.env.BEATRICE_BUILD_FLAVOR': JSON.stringify(
+      process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? 'upstream' : 'awb',
+    ),
+  },
   build: {
     rollupOptions: {
       // preload.ts 用 `import('../main/...')` 仅取类型,Rollup 分析时仍会跟进

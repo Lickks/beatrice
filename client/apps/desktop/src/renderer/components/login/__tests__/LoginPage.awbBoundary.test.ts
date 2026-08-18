@@ -10,9 +10,9 @@ function source(relativePath: string): string {
 
 describe('AWB login renderer boundary', () => {
   it('renders only operator and password inputs', () => {
-    const login = source('src/renderer/components/login/LoginPage.tsx');
+    const login = source('src/renderer/components/login/LoginPage.awb.tsx');
     expect(login).not.toContain('awbServerUrl');
-    expect(login).toContain('await api.login(operator, awbPassword)');
+    expect(login).toContain('await api.login(username, password)');
   });
 
   it('exposes a two-argument login IPC without endpoint or token fields', () => {

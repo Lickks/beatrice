@@ -63,18 +63,14 @@ ensureSystemBinPathForMachineId();
 // process.env 之前执行。
 import { stripSensitiveAnthropicEnv } from '@cindy/maker-core';
 
-// device-link 远程控制:必须在任何 ipcMain.handle 调用之前 monkey-patch,
-// 才能捕获到全量 channel → handler 映射(供被控端 dispatch 远程 invoke)。
-// import 在 ESM 里被 hoist,patch 在 bootstrap-electron 动态 import(其内部注册
-// 所有 handler)之前完成。
-import { installInvokeCapture } from './device-link/invoke-registry.js';
+import { installDeviceLinkInvokeCapture } from '@beatrice/device-link-runtime';
 
 const stripped = stripSensitiveAnthropicEnv();
 if (stripped.length > 0) {
   stderr.write(`[cindy] stripped user-level Anthropic env: ${stripped.join(', ')}\n`);
 }
 
-installInvokeCapture();
+installDeviceLinkInvokeCapture();
 
 // dev-only 启动覆写(与 scripts/restart-desktop-remote.mjs 的 --passive/--isolated
 // 同义,人类直跑 pnpm dev:desktop* 时参数经 electron-forge 的 `--` 透传到这里,

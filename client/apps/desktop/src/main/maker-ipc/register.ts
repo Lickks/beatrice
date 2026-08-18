@@ -13070,16 +13070,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (isPermissionInteractionDecision(decision)) {
           handleAgentIslandInteractionDismissedByRequestId(requestId);
         }
-        // AWB Server approval (remoteHostId=awb): pending lives in awb/approvalBridge.
-        try {
-          const { resolveAwbApproval } = await import('../awb/approvalBridge.js');
-          if (resolveAwbApproval(requestId, decision)) return;
-        } catch (err) {
-          log.warn('awb approval resolve failed', {
-            requestId,
-            err: err instanceof Error ? err.message : String(err),
-          });
-        }
         // agent interaction 没命中 → 可能是 issue 确认卡(kind='issue_confirm',
         // pending 在 issueConfirmBridge 自己的 map 里)或批量改名确认卡。
         // 三边都 miss 才告警。

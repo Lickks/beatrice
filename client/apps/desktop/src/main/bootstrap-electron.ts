@@ -375,27 +375,24 @@ import { initHeartbeatService } from './heartbeatService';
 import { initAnalyticsSettingsService, noteAuthColdStartState } from './analyticsSettingsService';
 import { initLogUploadService, scheduleStartupBackfill } from './log-upload';
 import { WindowManualDragController } from './windowManualDrag';
-// 设备互联(跨设备远程控制): relay 连接 host + 开关/设备列表 IPC
 import {
   initDeviceLinkService,
   releaseDeviceLinkOwnershipBeforeLogout,
   handleDeviceLinkSystemResume,
-} from './device-link';
-import {
   getUpdateRelaunchControllers,
   hasInFlightRemoteInvokes,
   pushSessionActivityToController,
   setSessionsSubscribedListener,
-} from './device-link/dispatch';
-import {
   registerDeviceLinkIpc,
-  defaultDeps as deviceLinkIpcDeps,
-  handleInvoke as deviceLinkHandleInvoke,
+  deviceLinkIpcDeps,
+  deviceLinkHandleInvoke,
   setMirrorCacheReadGate,
-} from './device-link/ipc';
-import { getMirrorCache, MirrorCachePurgeError } from './device-link/mirrorCacheStore';
-import { drainPurgeQueue, enqueuePurge } from './device-link/mirrorCachePurgeQueue';
-import { assertCaptureHealthy } from './device-link/invoke-registry';
+  getMirrorCache,
+  MirrorCachePurgeError,
+  drainPurgeQueue,
+  enqueuePurge,
+  assertCaptureHealthy,
+} from '@beatrice/device-link-bootstrap';
 // worktree-parallel-sessions: IPC 注册 + close-session 内的 fire-and-forget 删除钩子
 import {
   registerWorktreeIpc,

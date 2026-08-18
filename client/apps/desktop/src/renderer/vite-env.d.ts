@@ -1163,17 +1163,6 @@ interface ElectronAPI {
     }>;
     rpc: (method: string, params?: Record<string, unknown>) => Promise<{ result: unknown }>;
     workspaceEnsure: (name: string) => Promise<Record<string, unknown>>;
-    sessionCreate: (workspace: string, title?: string) => Promise<Record<string, unknown>>;
-    turnStart: (sessionId: string, message: string) => Promise<Record<string, unknown>>;
-    turnWait: (turnId: string) => Promise<Record<string, unknown>>;
-    fsRead: (workspace: string, path: string) => Promise<{ path: string; content: string }>;
-    fsList: (workspace: string, path?: string) => Promise<{ path: string; entries: unknown[] }>;
-    smokeTurnWrite: () => Promise<{
-      workspace: string;
-      sessionId: string;
-      turnId: string;
-      content: string;
-    }>;
     importLocalFolderAsWorkspace: (params: {
       localPath: string;
       importId?: string;

@@ -40,14 +40,24 @@ export default defineConfig(({ mode }) => {
         : 'AWB_CONTROL_PLANE_URL must be HTTPS or a localhost URL in development',
     );
   }
+  const flavor = process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? 'upstream' : 'awb';
+  const deviceLinkRuntime = path.resolve(
+    configDir,
+    `src/main/product-runtime/deviceLink.${flavor}.ts`,
+  );
+  const deviceLinkBootstrap = path.resolve(
+    configDir,
+    `src/main/product-runtime/deviceLinkBootstrap.${flavor}.ts`,
+  );
   return {
     resolve: {
-      // 仅 fixtures 生产排除条件(v6.17 允许范围):production 构建把
-      // '@cindy/auth-client/fixtures' 整模块替换为空 stub,dev 构建保留真模块。
-      alias:
-        mode === 'production'
+      alias: [
+        { find: '@beatrice/device-link-runtime', replacement: deviceLinkRuntime },
+        { find: '@beatrice/device-link-bootstrap', replacement: deviceLinkBootstrap },
+        ...(mode === 'production'
           ? [{ find: '@cindy/auth-client/fixtures', replacement: loginFixturesStub }]
-          : [],
+          : []),
+      ],
     },
     define: {
       'import.meta.env.VITE_CINDY_AUTH_REGION': JSON.stringify(
@@ -67,6 +77,7 @@ export default defineConfig(({ mode }) => {
       // 目标后注入。dev server / 未注入 ⇒ 空串 ⇒ 运行时判「未配置」、功能整体关闭。
       // ⚠️ main 侧必须写成完整的 `process.env.XDT_LOG_UPLOAD_TARGET` 才能被本 define 文本替换,
       // 见 main/log-upload/logUploadTarget.ts 的 injectedRaw()。
+      'process.env.BEATRICE_BUILD_FLAVOR': JSON.stringify(flavor),
       'process.env.AWB_CONTROL_PLANE_URL': JSON.stringify(controlPlaneUrl),
       'process.env.XDT_LOG_UPLOAD_TARGET': JSON.stringify(readMainEnv('XDT_LOG_UPLOAD_TARGET')),
       // Triage bot token (dev only — production 留空，BotTokenStore 走 safeStorage)

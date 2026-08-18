@@ -6,15 +6,7 @@ import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { createAwbNodeClient, loginAwb, logoutAwbSession } from './controlPlane.js';
-import {
-  awbCreateSession,
-  awbEnsureWorkspace,
-  awbFsList,
-  awbFsRead,
-  awbSmokeTurnWrite,
-  awbStartTurn,
-  awbWaitTurn,
-} from './sessionBridge.js';
+import { awbEnsureWorkspace } from './sessionBridge.js';
 import {
   bumpAwbCredentialsGeneration,
   clearAwbSessionCredentials,
@@ -138,7 +130,7 @@ export function registerAwbIpc(): void {
     }
   });
 
-  /** Main-only helpers used by later session wiring (also callable from trusted renderer). */
+  /** Narrow renderer RPC surface. Main-only callers use AwbHttpClient directly. */
   ipcMain.handle('awb:rpc', async (event, methodRaw: unknown, paramsRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (typeof methodRaw !== 'string' || !methodRaw.trim()) {
@@ -148,9 +140,20 @@ export function registerAwbIpc(): void {
     if (!credentials) throwIpcError('INVALID_PARAMS', 'AWB session not configured');
     const params =
       paramsRaw && typeof paramsRaw === 'object' ? (paramsRaw as Record<string, unknown>) : {};
+    const method = methodRaw.trim();
+    const allowedMethods = new Set([
+      'agent_capabilities',
+      'issue_get',
+      'model_list',
+      'operator_usage',
+      'workspace_list',
+    ]);
+    if (!allowedMethods.has(method)) {
+      throwIpcError('INVALID_PARAMS', `AWB RPC method is not exposed to renderer: ${method}`);
+    }
     try {
       const client = createAwbNodeClient();
-      const result = await client.rpc(methodRaw.trim(), params);
+      const result = await client.rpc(method, params);
       markAwbOk();
       return { result };
     } catch (e) {
@@ -172,88 +175,6 @@ export function registerAwbIpc(): void {
       return await awbEnsureWorkspace(nameRaw.trim());
     } catch (e) {
       throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-    }
-  });
-
-  ipcMain.handle('awb:session-create', async (event, workspaceRaw: unknown, titleRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'workspace required');
-    }
-    const title = typeof titleRaw === 'string' ? titleRaw : '';
-    try {
-      return await awbCreateSession(workspaceRaw.trim(), title);
-    } catch (e) {
-      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-    }
-  });
-
-  ipcMain.handle('awb:turn-start', async (event, sessionIdRaw: unknown, messageRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    if (typeof sessionIdRaw !== 'string' || !sessionIdRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'session_id required');
-    }
-    if (typeof messageRaw !== 'string' || !messageRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'message required');
-    }
-    try {
-      return await awbStartTurn(sessionIdRaw.trim(), messageRaw);
-    } catch (e) {
-      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-    }
-  });
-
-  ipcMain.handle('awb:turn-wait', async (event, turnIdRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    if (typeof turnIdRaw !== 'string' || !turnIdRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'turn_id required');
-    }
-    try {
-      return await awbWaitTurn(turnIdRaw.trim());
-    } catch (e) {
-      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-    }
-  });
-
-  ipcMain.handle('awb:fs-read', async (event, workspaceRaw: unknown, pathRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'workspace required');
-    }
-    if (typeof pathRaw !== 'string' || !pathRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'path required');
-    }
-    try {
-      return await awbFsRead(workspaceRaw.trim(), pathRaw.trim());
-    } catch (e) {
-      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-    }
-  });
-
-  ipcMain.handle('awb:fs-list', async (event, workspaceRaw: unknown, pathRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    if (typeof workspaceRaw !== 'string' || !workspaceRaw.trim()) {
-      throwIpcError('INVALID_PARAMS', 'workspace required');
-    }
-    const path = typeof pathRaw === 'string' ? pathRaw : '';
-    try {
-      return await awbFsList(workspaceRaw.trim(), path);
-    } catch (e) {
-      throwIpcError('INTERNAL', e instanceof Error ? e.message : String(e));
-    }
-  });
-
-  /** LEGACY TurnRuntime smoke: full turn→fs_read without chat UI. Not product chat. */
-  ipcMain.handle('awb:smoke-turn-write', async (event) => {
-    assertTrustedAppRendererEvent(event);
-    try {
-      const result = await awbSmokeTurnWrite();
-      markAwbOk();
-      return result;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      markAwbError(msg);
-      throwIpcError('INTERNAL', msg);
     }
   });
 

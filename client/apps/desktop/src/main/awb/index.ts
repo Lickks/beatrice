@@ -17,16 +17,7 @@ export {
   clearAwbSessionCredentials,
 } from './store.js';
 export { AwbHttpClient } from './httpClient.js';
-export {
-  awbCreateSession,
-  awbEnsureWorkspace,
-  awbFsList,
-  awbFsRead,
-  awbSmokeTurnWrite,
-  awbStartTurn,
-  awbWaitTurn,
-  requireAwbClient,
-} from './sessionBridge.js';
+export { awbEnsureWorkspace, requireAwbClient } from './sessionBridge.js';
 export {
   AWB_REMOTE_HOST_ID,
   AWB_UPLOAD_MAX_BYTES,

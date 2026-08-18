@@ -642,18 +642,28 @@ const fanOutScheduleEvent = createIpcFanOut('maker:schedule:event');
 const fanOutProjectAutomationEvent = createIpcFanOut('maker:project-automation:event');
 // 会话内 /goal 状态变化 push（GoalStatusUpdate）。renderer useGoalStatus 按 sessionId 过滤。
 const fanOutGoalStatusChanged = createIpcFanOut('maker:goal:status-changed');
+function createDisabledFanOut(_channel: string): FanOut {
+  const subscribe = (() => () => undefined) as FanOut;
+  subscribe.__reset = () => undefined;
+  return subscribe;
+}
+
+const createDeviceLinkFanOut =
+  process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? createIpcFanOut : createDisabledFanOut;
+
 // 设备互联(跨设备远程控制)— presence / relay 连接状态 / 远程事件转发 push
-const fanOutDeviceLinkPresenceChanged = createIpcFanOut('device-link:presence-changed');
-const fanOutDeviceLinkStatusChanged = createIpcFanOut('device-link:status-changed');
-const fanOutDeviceLinkConnectionIssue = createIpcFanOut('device-link:connection-issue');
-const fanOutDeviceLinkRemotePush = createIpcFanOut('device-link:remote-push');
-const fanOutDeviceLinkControlledState = createIpcFanOut('device-link:controlled-state');
-const fanOutDeviceLinkAccessRevoked = createIpcFanOut('device-link:access-revoked');
-const fanOutDeviceLinkControlTargetChanged = createIpcFanOut('device-link:control-target-changed');
-const fanOutDeviceLinkKeepAwakeChanged = createIpcFanOut('device-link:keep-awake-changed');
-const fanOutDeviceLinkOwnershipChanged = createIpcFanOut('device-link:ownership-changed');
-// 控制端:目标设备「无响应」熔断状态翻转(payload = { deviceId, unresponsive })
-const fanOutDeviceLinkResponsivenessChanged = createIpcFanOut('device-link:responsiveness-changed');
+const fanOutDeviceLinkPresenceChanged = createDeviceLinkFanOut('device-link:presence-changed');
+const fanOutDeviceLinkStatusChanged = createDeviceLinkFanOut('device-link:status-changed');
+const fanOutDeviceLinkConnectionIssue = createDeviceLinkFanOut('device-link:connection-issue');
+const fanOutDeviceLinkRemotePush = createDeviceLinkFanOut('device-link:remote-push');
+const fanOutDeviceLinkControlledState = createDeviceLinkFanOut('device-link:controlled-state');
+const fanOutDeviceLinkAccessRevoked = createDeviceLinkFanOut('device-link:access-revoked');
+const fanOutDeviceLinkControlTargetChanged = createDeviceLinkFanOut('device-link:control-target-changed');
+const fanOutDeviceLinkKeepAwakeChanged = createDeviceLinkFanOut('device-link:keep-awake-changed');
+const fanOutDeviceLinkOwnershipChanged = createDeviceLinkFanOut('device-link:ownership-changed');
+const fanOutDeviceLinkResponsivenessChanged = createDeviceLinkFanOut(
+  'device-link:responsiveness-changed',
+);
 
 // device-link 模型列表写穿:被控端本地 main → 自身 renderer,把控制端写穿的草稿 / 会话 pref
 // 交给 renderer 调它原来的本地 setter。仅被控端进程会收到(控制端从不收 → 监听不误触发)。
@@ -936,22 +946,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('awb:rpc', method, params ?? {}),
     workspaceEnsure: (name: string): Promise<Record<string, unknown>> =>
       ipcRenderer.invoke('awb:workspace-ensure', name),
-    sessionCreate: (workspace: string, title?: string): Promise<Record<string, unknown>> =>
-      ipcRenderer.invoke('awb:session-create', workspace, title ?? ''),
-    turnStart: (sessionId: string, message: string): Promise<Record<string, unknown>> =>
-      ipcRenderer.invoke('awb:turn-start', sessionId, message),
-    turnWait: (turnId: string): Promise<Record<string, unknown>> =>
-      ipcRenderer.invoke('awb:turn-wait', turnId),
-    fsRead: (workspace: string, path: string): Promise<{ path: string; content: string }> =>
-      ipcRenderer.invoke('awb:fs-read', workspace, path),
-    fsList: (workspace: string, path?: string): Promise<{ path: string; entries: unknown[] }> =>
-      ipcRenderer.invoke('awb:fs-list', workspace, path ?? ''),
-    smokeTurnWrite: (): Promise<{
-      workspace: string;
-      sessionId: string;
-      turnId: string;
-      content: string;
-    }> => ipcRenderer.invoke('awb:smoke-turn-write'),
     /**
      * Import local directory contents into a new AWB workspace (root-level files).
      * Used by "新建项目" product path: pick folder → upload → open awb://name session.
@@ -3931,7 +3925,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── Device Link (设备互联/跨设备远程控制) ─────────────────────────────
   // 同账号设备经 server relay 互联;此处只暴露开关 + 设备列表管理面,
   // 隧道(远程会话控制)在 M3 接入。
-  deviceLink: {
+  ...(process.env.BEATRICE_BUILD_FLAVOR === 'upstream'
+    ? {
+        deviceLink: {
     getState: (): Promise<{
       remoteControlEnabled: boolean;
       keepAwake: boolean;
@@ -4098,7 +4094,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       clear: (deviceId: string): Promise<{ ok: true }> =>
         ipcRenderer.invoke('device-link:mirror-cache:clear', { deviceId }),
     },
-  },
+        },
+      }
+    : {}),
 
   // ── Remote SSH (Phase A) ───────────────────────────────────────────────
   // 连接管理 + ~/.ssh/config IO. 暂未涉及 agent-on-remote / session 同步.

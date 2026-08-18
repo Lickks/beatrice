@@ -1,0 +1,47 @@
+type SessionsSubscribedListener = (controllerDeviceId: string) => void;
+
+type MirrorCache = {
+  clearAll(): Promise<void>;
+};
+
+const mirrorCache: MirrorCache = {
+  async clearAll() {},
+};
+
+export class MirrorCachePurgeError extends Error {
+  readonly root = '';
+  readonly remaining: string[] = [];
+  readonly barriers: string[] = [];
+  readonly tombstones: string[] = [];
+}
+
+export function initDeviceLinkService(_options?: {
+  onUpdateRelaunchBusyChanged?: (busy: boolean) => void;
+}): void {}
+
+export async function releaseDeviceLinkOwnershipBeforeLogout(): Promise<void> {}
+export function handleDeviceLinkSystemResume(): void {}
+export function getUpdateRelaunchControllers(): string[] {
+  return [];
+}
+export function hasInFlightRemoteInvokes(): boolean {
+  return false;
+}
+export function pushSessionActivityToController(_deviceId: string, _payload: unknown): void {}
+export function setSessionsSubscribedListener(_listener: SessionsSubscribedListener): void {}
+export function registerDeviceLinkIpc(): void {}
+export function deviceLinkIpcDeps(): Record<string, never> {
+  return {};
+}
+export async function deviceLinkHandleInvoke(): Promise<never> {
+  throw new Error('device-link is unavailable in Beatrice');
+}
+export function setMirrorCacheReadGate(_gate: Promise<unknown>): void {}
+export function getMirrorCache(): MirrorCache {
+  return mirrorCache;
+}
+export async function drainPurgeQueue(): Promise<{ purged: number; pending: number }> {
+  return { purged: 0, pending: 0 };
+}
+export async function enqueuePurge(): Promise<void> {}
+export function assertCaptureHealthy(): void {}
