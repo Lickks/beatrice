@@ -41,7 +41,7 @@ function Shell({ children }: { children: ReactNode }) {
           </NavLink>
           <NavLink to="/client-releases">
             <IconBox />
-            客户端版本
+            发版
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />

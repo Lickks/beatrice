@@ -292,7 +292,7 @@ export default function ClientReleasesPage() {
     <div className="client-releases-page">
       <div className="page-head">
         <div>
-          <h1 className="page-title">客户端版本</h1>
+          <h1 className="page-title">发版</h1>
           <p className="page-desc">管理 Windows 与 macOS 客户端安装包、双语公告和发布状态。</p>
         </div>
         <div className="row">
@@ -378,7 +378,7 @@ export default function ClientReleasesPage() {
             {!rows.length && !loading && (
               <tr>
                 <td colSpan={6}>
-                  <div className="empty">暂无客户端版本。</div>
+                  <div className="empty">暂无发版记录。</div>
                 </td>
               </tr>
             )}
@@ -388,7 +388,7 @@ export default function ClientReleasesPage() {
 
       <Modal
         open={editorOpen}
-        title={editingVersion ? `版本 ${editingVersion}` : "新建客户端版本"}
+        title={editingVersion ? `版本 ${editingVersion}` : "新建发版"}
         onClose={closeEditor}
         footer={
           <>
@@ -502,7 +502,7 @@ export default function ClientReleasesPage() {
 
       <ConfirmDialog
         open={Boolean(confirmAction)}
-        title={confirmAction?.kind === "publish" ? "发布客户端版本" : "撤回客户端版本"}
+        title={confirmAction?.kind === "publish" ? "发布版本" : "撤回版本"}
         body={
           confirmAction?.kind === "publish"
             ? `发布 ${confirmAction.version} 后，符合平台的客户端将可检测并下载该版本。`

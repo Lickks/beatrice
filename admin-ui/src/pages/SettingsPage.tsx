@@ -199,7 +199,7 @@ export default function SettingsPage() {
       setRelease(result.items?.find((item) => item.version === result.current_version) || null);
       setReleaseError("");
     } catch (loadError) {
-      setReleaseError(`客户端版本读取失败：admin_client_release_list · ${errorMessage(loadError)}`);
+      setReleaseError(`发版信息读取失败：admin_client_release_list · ${errorMessage(loadError)}`);
     } finally {
       setBusy(false);
     }
@@ -426,8 +426,8 @@ export default function SettingsPage() {
         <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
         <div><dt>默认隔离</dt><dd>os_user_sandbox（固定）</dd></div><div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
       </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前客户端版本</h3><p className="muted">客户端版本与公告由 Control Plane 统一发布。</p></div><Link className="btn secondary" to="/client-releases">管理客户端版本</Link></div>
-        {releaseError && <p className="resource-warning">{releaseError}</p>}{release ? <dl className="node-facts"><div><dt>当前版本</dt><dd>{release.version}</dd></div><div><dt>发布日期</dt><dd>{release.date || "-"}</dd></div><div><dt>状态</dt><dd>{release.status || "-"}</dd></div><div><dt>中文公告</dt><dd>{releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"}</dd></div></dl> : !releaseError && <div className="empty">当前没有已发布客户端版本</div>}
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前发版</h3><p className="muted">安装包与更新公告由 Control Plane 统一发布。</p></div><Link className="btn secondary" to="/client-releases">管理发版</Link></div>
+        {releaseError && <p className="resource-warning">{releaseError}</p>}{release ? <dl className="node-facts"><div><dt>当前版本</dt><dd>{release.version}</dd></div><div><dt>发布日期</dt><dd>{release.date || "-"}</dd></div><div><dt>状态</dt><dd>{release.status || "-"}</dd></div><div><dt>中文公告</dt><dd>{releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"}</dd></div></dl> : !releaseError && <div className="empty">当前没有已发布版本</div>}
       </section>
     </>}
 

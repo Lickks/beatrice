@@ -2,7 +2,9 @@
 
 ## 登录
 
-Beatrice 内置 Control Plane 地址。登录页只填写：
+Beatrice 内置 Control Plane 地址。生产客户端在打包时通过 `AWB_CONTROL_PLANE_URL=https://<control-plane>` 注入该地址，编译进 Electron main；登录页和 renderer 不读取或展示它，用户运行时不能修改。开发启动也必须在启动命令中提供该变量，本机开发允许 `http://127.0.0.1:<port>`，生产构建只接受 HTTPS。
+
+登录页只填写：
 
 - 账号
 - 密码
@@ -57,7 +59,7 @@ Control session 和 Node access token 只保存在 Electron main，不暴露给 
 
 ```bash
 cd client
-AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
+AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 pnpm --filter desktop run dev
 ```
 
 改动 main、preload、IPC 或 AWB 相关代码后，结束 Electron、清理以下 Vite 缓存，再完整启动：
