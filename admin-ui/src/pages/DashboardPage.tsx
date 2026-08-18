@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
-import { IconRefresh, IconSettings, IconUsers } from "../icons";
+import { IconRefresh, IconServer, IconSettings, IconUsers } from "../icons";
 
 export default function DashboardPage() {
   const { token } = useAuth();
@@ -58,12 +58,16 @@ export default function DashboardPage() {
       <div className="panel quick-panel">
         <div>
           <div className="quick-title">快捷入口</div>
-          <div className="quick-desc">账号管理（建号、重置密码、隔离）与平台设置。</div>
+          <div className="quick-desc">账号管理、服务器资源监控与平台设置。</div>
         </div>
         <div className="row" style={{ gap: ".5rem" }}>
           <Link className="btn secondary" to="/operators">
             <IconUsers />
             账号管理
+          </Link>
+          <Link className="btn secondary" to="/resources">
+            <IconServer />
+            服务器资源
           </Link>
           <Link className="btn secondary" to="/settings">
             <IconSettings />

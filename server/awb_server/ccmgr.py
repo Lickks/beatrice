@@ -17,9 +17,11 @@ multi-tenant).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -38,6 +40,7 @@ log = logging.getLogger("awb.ccmgr")
 _DAEMON_READY_TIMEOUT_SEC = 15.0
 _DAEMON_READY_POLL_SEC = 0.1
 _STOP_GRACE_SEC = 5.0
+_PROTOCOL_VERSION = 3
 
 
 def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
@@ -395,12 +398,14 @@ class CcMgrHost:
                 stopped += 1
         return stopped
 
-    def status(self) -> dict[str, Any]:
+    def status(self, only_operator_id: str | None = None) -> dict[str, Any]:
         if not self.enabled:
             return {"enabled": False, "reason": "disabled-or-no-bundle", "daemons": []}
         daemons = []
         with self._lock:
             for operator_id, proc in sorted(self._procs.items()):
+                if only_operator_id is not None and operator_id != only_operator_id:
+                    continue
                 daemons.append(
                     {
                         "operator": operator_id,
@@ -410,6 +415,77 @@ class CcMgrHost:
                     }
                 )
         return {"enabled": True, "daemons": daemons}
+
+    def request(
+        self,
+        operator_id: str,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 1.0,
+    ) -> Any:
+        """Send one short-lived request to an already-running operator daemon."""
+        with self._lock:
+            proc = self._procs.get(operator_id)
+            op = self._op_refs.get(operator_id)
+        if proc is None or proc.poll() is not None:
+            raise CcMgrError("cc-mgr daemon not running", "ccmgr_not_running")
+        sock_path = self.socket_path(operator_id, op)
+        if not sock_path.exists():
+            raise CcMgrError("cc-mgr socket unavailable", "ccmgr_socket_unavailable")
+
+        deadline = time.monotonic() + max(0.05, timeout)
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(max(0.05, timeout))
+                conn.connect(str(sock_path))
+                with conn.makefile("rb") as reader:
+                    self._socket_rpc(
+                        conn,
+                        reader,
+                        1,
+                        "protocol/hello",
+                        {
+                            "protocolVersion": _PROTOCOL_VERSION,
+                            "clientId": "awb-server-resource-snapshot",
+                        },
+                        deadline,
+                    )
+                    return self._socket_rpc(conn, reader, 2, method, params or {}, deadline)
+        except CcMgrError:
+            raise
+        except (OSError, TimeoutError, ValueError, json.JSONDecodeError) as e:
+            raise CcMgrError(f"cc-mgr request failed: {e}", "ccmgr_request_failed") from e
+
+    @staticmethod
+    def _socket_rpc(
+        conn: socket.socket,
+        reader: Any,
+        request_id: int,
+        method: str,
+        params: dict[str, Any],
+        deadline: float,
+    ) -> Any:
+        payload = {"type": "request", "id": request_id, "method": method, "params": params}
+        conn.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CcMgrError(f"cc-mgr request timed out: {method}", "ccmgr_timeout")
+            conn.settimeout(remaining)
+            line = reader.readline()
+            if not line:
+                raise CcMgrError("cc-mgr closed request connection", "ccmgr_disconnected")
+            message = json.loads(line)
+            if message.get("type") != "response" or message.get("id") != request_id:
+                continue
+            error = message.get("error")
+            if error:
+                raise CcMgrError(
+                    str(error.get("message") or f"cc-mgr request failed: {method}"),
+                    str(error.get("code") or "ccmgr_rpc_error"),
+                )
+            return message.get("result")
 
     # ------------------------------------------------------------------ #
     # WebSocket bridge

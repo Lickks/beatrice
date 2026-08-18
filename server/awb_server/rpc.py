@@ -8,6 +8,7 @@ from . import models as modelsmod
 from .admin_service import AdminService
 from .auth import AuthContext, require_admin, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
+from .resource_snapshot import ResourceSnapshotService
 from .runtime_claude import TurnRuntime
 from .store import UNCHANGED, Store
 from . import worktree as worktree_mod
@@ -46,6 +47,7 @@ class RpcRouter:
         self.runtime = runtime
         self.ccmgr = ccmgr
         self.admin = admin or AdminService(store)
+        self.resources = ResourceSnapshotService(store, self.admin.settings, ccmgr)
         self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
             "whoami": self.whoami,
             "workspace_list": self.workspace_list,
@@ -92,6 +94,7 @@ class RpcRouter:
             "operator_usage": self.operator_usage,
             "approval_resolve": self.approval_resolve,
             "admin_stats": self.admin_stats,
+            "admin_resource_snapshot": self.admin_resource_snapshot,
             "admin_operator_list": self.admin_operator_list,
             "admin_operator_create": self.admin_operator_create,
             "admin_operator_get": self.admin_operator_get,
@@ -1260,6 +1263,10 @@ class RpcRouter:
         require_admin(ctx)
         return self.admin.stats()
 
+    def admin_resource_snapshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self.resources.snapshot(refresh=bool(params.get("refresh")))
+
     def admin_operator_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         return {"operators": self.admin.list_operators()}
@@ -1659,10 +1666,13 @@ class RpcRouter:
             raise RpcError(str(e), "bad_params") from e
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
         if not self.ccmgr:
             raise RpcError("cc-mgr not configured", "ccmgr_unavailable", 500)
-        return self.ccmgr.status()
+        if ctx.kind == "admin":
+            return self.ccmgr.status()
+        require_operator(ctx)
+        assert ctx.operator is not None
+        return self.ccmgr.status(ctx.operator.id)
 
     def ccmgr_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

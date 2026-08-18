@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import json
+import socket
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from fastapi import HTTPException
+
+from awb_server.ccmgr import CcMgrHost
+from awb_server.config import Settings
+from awb_server.resource_snapshot import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
+from awb_server.rpc import RpcRouter
+from awb_server.store import AuthContext, Operator, Workspace
+
+
+class FakeProc:
+    def __init__(self, pid: int, alive: bool = True) -> None:
+        self.pid = pid
+        self._alive = alive
+
+    def poll(self):
+        return None if self._alive else 1
+
+
+class FakeStore:
+    def __init__(self, operator: Operator, workspace: Workspace) -> None:
+        self.operator = operator
+        self.workspace = workspace
+        self.operator_calls = 0
+
+    def list_operators(self):
+        self.operator_calls += 1
+        return [self.operator]
+
+    def list_workspaces(self, operator):
+        assert operator.id == self.operator.id
+        return [self.workspace]
+
+
+class FakeCcMgr:
+    def __init__(self, pid: int, *, fail_sessions: bool = False) -> None:
+        self.pid = pid
+        self.fail_sessions = fail_sessions
+        self.status_args = []
+
+    def status(self, only_operator_id=None):
+        self.status_args.append(only_operator_id)
+        rows = [{"operator": "op_1", "pid": self.pid, "alive": True, "socket": "/tmp/a"}]
+        if only_operator_id is not None:
+            rows = [row for row in rows if row["operator"] == only_operator_id]
+        return {"enabled": True, "daemons": rows}
+
+    def request(self, operator_id, method, params, *, timeout):
+        assert operator_id == "op_1"
+        assert method == "session/list"
+        assert timeout < 1
+        if self.fail_sessions:
+            raise TimeoutError("daemon slow")
+        return {
+            "sessions": [
+                {
+                    "sessionId": "live",
+                    "alive": True,
+                    "startedAt": "2026-01-01T00:00:00Z",
+                    "lastEventAt": "2026-01-01T00:01:00Z",
+                },
+                {"sessionId": "dead", "alive": False},
+            ]
+        }
+
+
+def _operator(root: Path) -> Operator:
+    return Operator(
+        id="op_1",
+        name="alice",
+        display_name="Alice",
+        personal_root=str(root),
+        created_at="2026-01-01T00:00:00+00:00",
+        workspace_quota_bytes=1000,
+    )
+
+
+def _write_proc_stat(proc_root: Path, total_ticks: int) -> None:
+    (proc_root / "stat").write_text(f"cpu  {total_ticks} 0 0 0 0 0 0 0 0 0\n", encoding="utf-8")
+
+
+def _write_pid_stat(proc_root: Path, pid: int, ppid: int, ticks: int, rss_pages: int) -> None:
+    folder = proc_root / str(pid)
+    folder.mkdir(parents=True)
+    fields = ["S", str(ppid)] + ["0"] * 9 + [str(ticks), "0"] + ["0"] * 8 + [str(rss_pages)]
+    (folder / "stat").write_text(f"{pid} (claude worker) " + " ".join(fields), encoding="utf-8")
+
+
+def _fixture(tmp_path: Path, *, fail_sessions: bool = False):
+    data = tmp_path / "data"
+    workspace_path = data / "operators" / "alice" / "workspaces" / "project"
+    workspace_path.mkdir(parents=True)
+    (workspace_path / "file.bin").write_bytes(b"x" * 100)
+    (data / "operators" / "alice" / "state").mkdir(parents=True)
+    (data / "operators" / "alice" / "state" / "state.bin").write_bytes(b"y" * 50)
+    op = _operator(data / "operators" / "alice")
+    ws = Workspace("ws_1", op.id, "project", str(workspace_path), "2026-01-01")
+
+    proc_root = tmp_path / "proc"
+    (proc_root / "self").mkdir(parents=True)
+    _write_proc_stat(proc_root, 1000)
+    (proc_root / "meminfo").write_text(
+        "MemTotal: 8000 kB\nMemAvailable: 3000 kB\n", encoding="utf-8"
+    )
+    _write_pid_stat(proc_root, 100, 1, 20, 10)
+    _write_pid_stat(proc_root, 101, 100, 30, 20)
+    _write_pid_stat(proc_root, 999, 1, 500, 100)
+    (proc_root / "self" / "cgroup").write_text("0::/awb\n", encoding="utf-8")
+
+    cgroup_root = tmp_path / "cgroup"
+    cg = cgroup_root / "awb"
+    cg.mkdir(parents=True)
+    (cgroup_root / "cgroup.controllers").write_text("cpu memory", encoding="utf-8")
+    (cg / "cpu.max").write_text("200000 100000", encoding="utf-8")
+    (cg / "cpu.stat").write_text("usage_usec 1000000\n", encoding="utf-8")
+    (cg / "memory.current").write_text("4000", encoding="utf-8")
+    (cg / "memory.max").write_text("10000", encoding="utf-8")
+
+    store = FakeStore(op, ws)
+    ccmgr = FakeCcMgr(100, fail_sessions=fail_sessions)
+    settings = Settings(data_dir=data)
+    service = ResourceSnapshotService(
+        store, settings, ccmgr, proc_root=proc_root, cgroup_root=cgroup_root, cache_ttl=10
+    )
+    return service, store, ccmgr, cg
+
+
+def test_resource_snapshot_uses_cgroup_and_aggregates_operator(tmp_path: Path) -> None:
+    service, store, _ccmgr, cg = _fixture(tmp_path)
+    with patch("awb_server.quota.platset.workspace_quota_enabled", return_value=False):
+        first = service.snapshot()
+        assert first["system"]["cpu"]["source"] == "cgroup_v2"
+        assert first["system"]["cpu"]["capacity_cores"] == 2.0
+        assert first["system"]["cpu"]["usage_percent"] is None
+        assert first["system"]["memory"] == {
+            "available": True,
+            "source": "cgroup_v2",
+            "total_bytes": 10000,
+            "used_bytes": 4000,
+            "available_bytes": 6000,
+        }
+        op = first["operators"][0]
+        assert op["claude"]["process_count"] == 2
+        assert op["claude"]["rss_bytes"] == 30 * _PAGE_SIZE
+        assert op["claude"]["live_sessions"]["count"] == 1
+        assert op["display_name"] == "Alice"
+        assert op["last_activity_at"] == "2026-01-01T00:01:00Z"
+        assert op["disk"]["total_usage_bytes"] == 150
+        assert op["disk"]["quota_bytes"] == 1000
+        assert op["disk"]["workspaces"][0]["usage_bytes"] == 100
+
+        assert service.snapshot() is first
+        assert store.operator_calls == 1
+        (cg / "cpu.stat").write_text("usage_usec 3000000\n", encoding="utf-8")
+        with patch("awb_server.resource_snapshot.time.monotonic", return_value=2.0):
+            service._cpu_sample = (1.0, 1_000_000, "cgroup_v2")
+            refreshed = service.snapshot(refresh=True)
+        assert refreshed["system"]["cpu"]["usage_percent"] == 100.0
+
+
+def test_proc_cpu_counter_excludes_idle_and_iowait(tmp_path: Path) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    (proc_root / "stat").write_text("cpu  100 10 20 300 40 5 6 7\n", encoding="utf-8")
+    assert _proc_cpu_total(proc_root) == 148
+
+
+def test_session_list_failure_degrades_per_operator(tmp_path: Path) -> None:
+    service, _store, _ccmgr, _cg = _fixture(tmp_path, fail_sessions=True)
+    with patch("awb_server.quota.platset.workspace_quota_enabled", return_value=False):
+        sessions = service.snapshot()["operators"][0]["claude"]["live_sessions"]
+    assert sessions["available"] is False
+    assert sessions["count"] is None
+    assert "daemon slow" in sessions["error"]
+
+
+def test_ccmgr_request_performs_hello_then_session_list(tmp_path: Path) -> None:
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("unix sockets unavailable")
+    sock_path = tmp_path / "daemon.sock"
+    bundle = tmp_path / "cc-mgr.mjs"
+    bundle.write_text("bundle", encoding="utf-8")
+    host = CcMgrHost(Settings(data_dir=tmp_path, cc_mgr_bundle=bundle))
+    op = _operator(tmp_path / "op")
+    host._procs[op.id] = FakeProc(123)  # type: ignore[assignment]
+    host._op_refs[op.id] = op
+
+    received = []
+    ready = threading.Event()
+
+    def server():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(sock_path))
+            listener.listen(1)
+            ready.set()
+            conn, _ = listener.accept()
+            with conn, conn.makefile("rb") as reader:
+                for result in ({"protocolVersion": 3}, {"sessions": [{"alive": True}]}):
+                    request = json.loads(reader.readline())
+                    received.append(request)
+                    conn.sendall(
+                        (json.dumps({"type": "response", "id": request["id"], "result": result}) + "\n").encode()
+                    )
+
+    thread = threading.Thread(target=server)
+    thread.start()
+    ready.wait(1)
+    with patch.object(host, "socket_path", return_value=sock_path):
+        result = host.request(op.id, "session/list", timeout=1)
+    thread.join(1)
+    assert result["sessions"][0]["alive"] is True
+    assert [request["method"] for request in received] == ["protocol/hello", "session/list"]
+
+
+def test_rpc_admin_gate_and_ccmgr_status_scoping(tmp_path: Path) -> None:
+    op = _operator(tmp_path / "op")
+    store = SimpleNamespace()
+    ccmgr = FakeCcMgr(100)
+    admin = SimpleNamespace(settings=Settings(data_dir=tmp_path))
+    router = RpcRouter(store, ccmgr=ccmgr, admin=admin)  # type: ignore[arg-type]
+    operator_ctx = AuthContext(kind="operator", operator=op)
+    admin_ctx = AuthContext(kind="admin")
+
+    assert router.ccmgr_status(operator_ctx, {})["daemons"][0]["operator"] == op.id
+    assert ccmgr.status_args[-1] == op.id
+    router.ccmgr_status(admin_ctx, {})
+    assert ccmgr.status_args[-1] is None
+    with pytest.raises(HTTPException) as exc:
+        router.admin_resource_snapshot(operator_ctx, {})
+    assert exc.value.status_code == 403
+
+    router.resources = SimpleNamespace(snapshot=lambda refresh=False: {"refresh": refresh})
+    assert router.admin_resource_snapshot(admin_ctx, {"refresh": True}) == {"refresh": True}

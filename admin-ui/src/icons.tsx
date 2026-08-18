@@ -139,6 +139,40 @@ export function IconUsage(props: P) {
   );
 }
 
+export function IconServer(props: P) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3.5" y="4" width="17" height="6" rx="1.5" />
+      <rect x="3.5" y="14" width="17" height="6" rx="1.5" />
+      <path d="M7 7h.01M7 17h.01M11 7h6M11 17h6" />
+    </svg>
+  );
+}
+
+export function IconPause(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 5v14M15 5v14" />
+    </svg>
+  );
+}
+
+export function IconPlay(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="m8 5 11 7-11 7V5Z" />
+    </svg>
+  );
+}
+
+export function IconChevron(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="m8 10 4 4 4-4" />
+    </svg>
+  );
+}
+
 export function IconX(props: P) {
   return (
     <svg {...base(props)}>
