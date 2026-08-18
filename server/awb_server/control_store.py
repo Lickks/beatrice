@@ -310,7 +310,7 @@ class ControlStore:
             with self._conn() as conn:
                 with conn.cursor() as cur:
                     cur.execute(sql, (*values.values(), node_id))
-                    if cur.rowcount == 0:
+                    if cur.rowcount == 0 and self.get_node(node_id) is None:
                         raise NotFoundError(f"node not found: {node_id}")
         except IntegrityError as exc:
             raise ConflictError("node name already exists") from exc
@@ -372,7 +372,7 @@ class ControlStore:
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(sql, (*values.values(), node_id))
-                if cur.rowcount == 0:
+                if cur.rowcount == 0 and self.get_node(node_id) is None:
                     raise NotFoundError(f"node not found: {node_id}")
         node = self.get_node(node_id)
         assert node is not None
