@@ -753,6 +753,7 @@ def spawn_as_operator(
     stdin: Any = None,
     include_agent_tools: bool = True,
     hide_paths: list[str] | None = None,
+    enforce_workspace_quota: bool = True,
 ) -> subprocess.Popen:
     """Spawn ``cmd`` as the operator's Linux identity.
 
@@ -768,7 +769,7 @@ def spawn_as_operator(
     # L2/L3: quota check before any process spawn.
     from . import quota as quota_mod
 
-    quota_over = quota_mod.over_quota(op, settings)
+    quota_over = enforce_workspace_quota and quota_mod.over_quota(op, settings)
     if include_agent_tools and quota_over:
         raise IsolationError(
             "个人工作区空间已满（配额用尽），请清理文件或联系管理员扩容",
@@ -1233,6 +1234,7 @@ def _sandbox_shell_smoke(op: Operator, settings: Settings) -> tuple[bool, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
+            enforce_workspace_quota=False,
         )
         out, _ = proc.communicate(timeout=15.0)
     except Exception as e:  # noqa: BLE001
