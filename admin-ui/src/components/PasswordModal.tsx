@@ -18,11 +18,12 @@ export default function PasswordModal({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const server = (serverUrl || "").replace(/\/+$/, "") || "（未配置 public_base_url）";
   const text = useMemo(
     () =>
-      [`服务器地址：${server}`, `账号：${operator}`, `密码：${password}`].join("\n"),
-    [server, operator, password],
+      [serverUrl ? `服务器地址：${serverUrl.replace(/\/+$/, "")}` : null, `账号：${operator}`, `密码：${password}`]
+        .filter(Boolean)
+        .join("\n"),
+    [serverUrl, operator, password],
   );
 
   const copy = async () => {

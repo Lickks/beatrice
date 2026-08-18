@@ -163,7 +163,7 @@ export default function UsagePage() {
       <div className="page-head">
         <div>
           <h1 className="page-title">用量</h1>
-          <p className="page-desc">全局与个人 token 消耗、费用与模型分布。</p>
+          <p className="page-desc">跨执行节点聚合的账号 token 消耗、费用与模型分布。</p>
         </div>
         <div className="row" style={{ gap: ".6rem", flexWrap: "wrap" }}>
           <div className="range-presets">
@@ -321,7 +321,6 @@ export default function UsagePage() {
                     sub={`${fmtExact(o.total_tokens)} tokens · ${fmtCost(o.total_cost_usd)} · ${o.turns || 0} turns`}
                     value={o.total_tokens}
                     max={maxOp}
-                    to={`/operators/${encodeURIComponent(o.operator)}`}
                   />
                 ))}
               </div>
@@ -352,7 +351,7 @@ export default function UsagePage() {
               {ops.map((o) => {
                 const m = Math.max(1, ...o.daily.map((d) => d.total_tokens || 0));
                 return (
-                  <Link className="op-card" key={o.operator} to={`/operators/${encodeURIComponent(o.operator)}`}>
+                  <div className="op-card" key={o.operator}>
                     <div className="op-head">
                       <span className="op-name">{o.operator}</span>
                       <span className="op-cost">{fmtCost(o.total_cost_usd)}</span>
@@ -375,8 +374,8 @@ export default function UsagePage() {
                         />
                       ))}
                     </div>
-                    <div className="op-foot muted">查看详情 →</div>
-                  </Link>
+                    <div className="op-foot muted">跨节点聚合</div>
+                  </div>
                 );
               })}
             </div>

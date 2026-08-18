@@ -1332,6 +1332,126 @@ pre.pack {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── 节点与资源 ── */
+.node-table-wrap {
+  margin-top: 0.9rem;
+}
+
+.node-table {
+  min-width: 1180px;
+}
+
+.node-table th,
+.node-table td {
+  padding: 0.48rem 0.65rem;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-table td:nth-child(3) {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-select {
+  min-width: min(100%, 320px);
+}
+
+.node-select select {
+  width: 100%;
+}
+
+.node-select-warning {
+  display: block;
+  max-width: 520px;
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.node-select-warning.warn { color: var(--warn); }
+.node-select-warning.danger { color: var(--danger); }
+
+.node-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 0.9rem;
+}
+
+.node-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  margin: 0.65rem 0 0;
+}
+
+.node-facts div {
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border-top: 1px solid var(--border);
+}
+
+.node-facts dt {
+  margin-bottom: 0.2rem;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.node-facts dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-config,
+.node-assignment-form {
+  margin-bottom: 0.9rem;
+}
+
+.node-config .row label {
+  flex: 1 1 280px;
+}
+
+.node-config .row input {
+  width: 100%;
+}
+
+.node-maintenance {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  margin-top: 0.75rem;
+}
+
+.node-maintenance input {
+  margin: 0;
+}
+
+.node-assignment-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.8rem;
+}
+
+@media (max-width: 760px) {
+  .node-detail-grid,
+  .node-facts {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ── 资源工作台 ── */
 .resource-page-head {
   align-items: center;

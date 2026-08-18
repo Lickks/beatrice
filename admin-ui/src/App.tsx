@@ -6,7 +6,8 @@ import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
-import ResourcesPage from "./pages/ResourcesPage";
+import NodesPage from "./pages/NodesPage";
+import NodeDetailPage from "./pages/NodeDetailPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
 import { IconBrand, IconBox, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
 
@@ -34,9 +35,9 @@ function Shell({ children }: { children: ReactNode }) {
             <IconUsage />
             用量
           </NavLink>
-          <NavLink to="/resources">
+          <NavLink to="/nodes">
             <IconServer />
-            资源
+            节点
           </NavLink>
           <NavLink to="/client-releases">
             <IconBox />
@@ -88,10 +89,18 @@ export default function App() {
         }
       />
       <Route
-        path="/resources"
+        path="/nodes"
         element={
           <Private>
-            <ResourcesPage />
+            <NodesPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/nodes/:nodeId"
+        element={
+          <Private>
+            <NodeDetailPage />
           </Private>
         }
       />
@@ -119,11 +128,6 @@ export default function App() {
           </Private>
         }
       />
-      {/* 旧连接包/Token 独立页已下线，入口重定向到账号 */}
-      <Route path="/packs" element={<Navigate to="/operators" replace />} />
-      <Route path="/tokens" element={<Navigate to="/operators" replace />} />
-      <Route path="/sessions" element={<Navigate to="/operators" replace />} />
-      <Route path="/processes" element={<Navigate to="/operators" replace />} />
       <Route path="*" element={<Navigate to="/operators" replace />} />
     </Routes>
   );
