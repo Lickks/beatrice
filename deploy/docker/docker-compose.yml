@@ -1,21 +1,42 @@
-# Lab: AWB Server on Linux — original-path cc-mgr + Claude Code CLI + MySQL
-# Secrets: deploy/docker/.env.lab (gitignored via .env.*)
+# Multi-node development topology
 #
-#   docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
-# Admin UI: http://127.0.0.1:8788/admin/  (Bearer AWB_ADMIN_TOKEN)
+#   Control Plane: http://127.0.0.1:8788/admin/
+#   Execution A:   http://127.0.0.1:8789
+#   Execution B:   http://127.0.0.1:8790
+#
+# Node credentials are development bootstrap values. Register the same values in
+# the Control Plane before starting nodes.
+
+x-mysql-env: &mysql-env
+  AWB_MYSQL_HOST: mysql
+  AWB_MYSQL_PORT: "3306"
+  AWB_MYSQL_USER: ${AWB_MYSQL_USER:-awb}
+  AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
+
+x-node-env: &node-env
+  <<: *mysql-env
+  AWB_ROLE: execution-node
+  AWB_CONTROL_PLANE_URL: http://control-plane:8788
+  AWB_TOKEN_SIGNING_PUBLIC_KEY: /keys/node-token.pub
+  AWB_CC_MGR_BUNDLE: /opt/awb/cc-mgr/cc-mgr.mjs
+  AWB_CC_MGR_ENABLED: "true"
+  AWB_ISOLATION_ENABLED: ${AWB_ISOLATION_ENABLED:-true}
+  AWB_ISOLATION_MODE: ${AWB_ISOLATION_MODE:-os_user_sandbox}
+  AWB_ISOLATION_SANDBOX: ${AWB_ISOLATION_SANDBOX:-bwrap}
 
 services:
   mysql:
     image: mysql:8.0
-    container_name: awb-mysql-compose
+    container_name: beatrice-mysql
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-awbroot}
-      MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:-awb}
+      MYSQL_DATABASE: beatrice_control
       MYSQL_USER: ${AWB_MYSQL_USER:-awb}
       MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
     volumes:
-      - awb-mysql:/var/lib/mysql
+      - beatrice-mysql:/var/lib/mysql
+      - ./init-multinode.sql:/docker-entrypoint-initdb.d/10-multinode.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-awbroot}"]
       interval: 5s
@@ -25,80 +46,111 @@ services:
     ports:
       - "3306:3306"
 
-  awb-server:
+  control-plane:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
-    image: awb-server:lab
-    container_name: awb-server
+      target: control-plane
+    image: beatrice-control-plane:lab
+    container_name: beatrice-control-plane
     depends_on:
       mysql:
         condition: service_healthy
+    environment:
+      <<: *mysql-env
+      AWB_ROLE: control-plane
+      AWB_MYSQL_DATABASE: beatrice_control
+      AWB_CONTROL_MYSQL_DATABASE: beatrice_control
+      AWB_DATA_DIR: /data
+      AWB_ADMIN_TOKEN: ${AWB_ADMIN_TOKEN:-admin-docker-token}
+      AWB_PUBLIC_BASE_URL: http://127.0.0.1:8788
+      AWB_TOKEN_SIGNING_PRIVATE_KEY: /data/signing/node-token.key
+      AWB_TOKEN_SIGNING_PUBLIC_KEY: /data/signing/node-token.pub
+      AWB_BOOTSTRAP_NODES_JSON: >-
+        [{"node_id":"node_a","name":"节点 A","public_url":"http://127.0.0.1:8789","credential":"${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}"},{"node_id":"node_b","name":"节点 B","public_url":"http://127.0.0.1:8790","credential":"${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}"}]
+    volumes:
+      - beatrice-control-data:/data
+      - beatrice-signing-keys:/data/signing
     ports:
       - "8788:8788"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+
+  execution-node-a:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: execution-node
+    image: beatrice-execution-node:lab
+    container_name: beatrice-node-a
+    depends_on:
+      mysql:
+        condition: service_healthy
+      control-plane:
+        condition: service_healthy
     env_file:
       - .env.lab
     environment:
-      # Product chat = original-path cc-mgr (Node SDK). TurnRuntime is demo/helper only.
-      AWB_ENGINE: ${AWB_ENGINE:-demo}
-      AWB_CLAUDE_BIN: claude
-      AWB_CLAUDE_OUTPUT_FORMAT: ${AWB_CLAUDE_OUTPUT_FORMAT:-stream-json}
-      AWB_CLAUDE_INCLUDE_PARTIAL: ${AWB_CLAUDE_INCLUDE_PARTIAL:-1}
-      AWB_CLAUDE_VERBOSE: ${AWB_CLAUDE_VERBOSE:-1}
-      AWB_ADMIN_TOKEN: ${AWB_ADMIN_TOKEN:-admin-docker-token}
-      AWB_RATE_LIMIT_ENABLED: ${AWB_RATE_LIMIT_ENABLED:-true}
+      <<: *node-env
+      AWB_MYSQL_DATABASE: beatrice_node_a
       AWB_DATA_DIR: /data
-      AWB_CC_MGR_BUNDLE: /opt/awb/cc-mgr/cc-mgr.mjs
-      AWB_CC_MGR_ENABLED: "true"
-      # Live Claude sessions in cc-mgr: hang up after idle, cap concurrent per operator.
-      AWB_CC_MGR_SESSION_IDLE_MS: ${AWB_CC_MGR_SESSION_IDLE_MS:-1800000}
-      AWB_CC_MGR_MAX_LIVE_SESSIONS: ${AWB_CC_MGR_MAX_LIVE_SESSIONS:-5}
-      AWB_CC_MGR_IDLE_REAP_INTERVAL_MS: ${AWB_CC_MGR_IDLE_REAP_INTERVAL_MS:-60000}
-      AWB_CLAUDE_PERMISSION_MODE: ${AWB_CLAUDE_PERMISSION_MODE:-bypassPermissions}
-      CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1"
-      # OS isolation: per-operator Linux users. The server runs as root and
-      # auto-provisions these unix users (useradd) + chowns the operator tree;
-      # the admin does not need to create users manually.
-      AWB_ISOLATION_ENABLED: ${AWB_ISOLATION_ENABLED:-true}
-      # Lab default: bwrap FS sandbox (personal_root only + minimal ro runtime).
-      AWB_ISOLATION_MODE: ${AWB_ISOLATION_MODE:-os_user_sandbox}
-      AWB_ISOLATION_SANDBOX: ${AWB_ISOLATION_SANDBOX:-bwrap}
-      AWB_ISOLATION_USER_PREFIX: ${AWB_ISOLATION_USER_PREFIX:-awb_}
-      AWB_ISOLATION_USERS: ${AWB_ISOLATION_USERS:-alice:30001,bob:30002}
-      AWB_MYSQL_HOST: mysql
-      AWB_MYSQL_PORT: "3306"
-      AWB_MYSQL_USER: ${AWB_MYSQL_USER:-awb}
-      AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
-      AWB_MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:-awb}
-      AWB_PUBLIC_BASE_URL: ${AWB_PUBLIC_BASE_URL:-http://127.0.0.1:8788}
-      # Claude Code → your Anthropic-compatible gateway
-      # Values come from env_file (.env.lab); do not blank them here.
-      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
-      ANTHROPIC_DEFAULT_SONNET_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
-      ANTHROPIC_DEFAULT_OPUS_MODEL: ${ANTHROPIC_MODEL:-deepseek-v4-flash}
+      AWB_NODE_ID: node_a
+      AWB_NODE_NAME: 节点 A
+      AWB_NODE_PUBLIC_URL: http://127.0.0.1:8789
+      AWB_NODE_CREDENTIAL: ${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}
     volumes:
-      - awb-data:/data
-    working_dir: /opt/awb
+      - beatrice-node-a-data:/data
+      - beatrice-signing-keys:/keys:ro
+    ports:
+      - "8789:8788"
+    cap_add: [SYS_ADMIN]
+    security_opt: [seccomp=unconfined, apparmor=unconfined]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
       interval: 5s
       timeout: 5s
       retries: 18
       start_period: 40s
-    # bwrap (os_user_sandbox) needs mount/user namespaces. Default Docker
-    # seccomp blocks clone/unshare; SYS_ADMIN alone is not enough on Desktop.
-    cap_add:
-      - SYS_ADMIN
-    security_opt:
-      - seccomp=unconfined
-      - apparmor=unconfined
-    # Keep image lean for low-RAM hosts
-    mem_limit: 1536m
-    cpus: 2.0
+
+  execution-node-b:
+    image: beatrice-execution-node:lab
+    container_name: beatrice-node-b
+    depends_on:
+      mysql:
+        condition: service_healthy
+      control-plane:
+        condition: service_healthy
+    env_file:
+      - .env.lab
+    environment:
+      <<: *node-env
+      AWB_MYSQL_DATABASE: beatrice_node_b
+      AWB_DATA_DIR: /data
+      AWB_NODE_ID: node_b
+      AWB_NODE_NAME: 节点 B
+      AWB_NODE_PUBLIC_URL: http://127.0.0.1:8790
+      AWB_NODE_CREDENTIAL: ${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}
+    volumes:
+      - beatrice-node-b-data:/data
+      - beatrice-signing-keys:/keys:ro
+    ports:
+      - "8790:8788"
+    cap_add: [SYS_ADMIN]
+    security_opt: [seccomp=unconfined, apparmor=unconfined]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
 
 volumes:
-  awb-data:
-  awb-mysql:
+  beatrice-control-data:
+  beatrice-node-a-data:
+  beatrice-node-b-data:
+  beatrice-signing-keys:
+  beatrice-mysql:

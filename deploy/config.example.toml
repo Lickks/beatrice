@@ -1,40 +1,52 @@
-# Copy to deploy/config.toml or pass --config / path via AWB_CONFIG
+# Copy one role section to deploy/config.toml, or use environment variables.
 
+# Control Plane example
 [server]
+role = "control-plane"
 host = "127.0.0.1"
 port = 8788
-data_dir = "./data"
+data_dir = "./data/control"
 admin_token = "admin-dev-token-change-me"
-public_base_url = "http://127.0.0.1:8788"
+public_base_url = "https://control.example.com"
 
-# MySQL (metadata). File trees still under data_dir/operators/
 mysql_host = "127.0.0.1"
 mysql_port = 3306
 mysql_user = "awb"
 mysql_password = "awbpass"
-mysql_database = "awb"
-# mysql_dsn = "mysql+pymysql://awb:awbpass@127.0.0.1:3306/awb"
+control_mysql_database = "beatrice_control"
 
-# OS isolation: per-operator Linux users (uid/HOME/config isolation).
-#   isolation_enabled      master switch (Windows dev keeps false)
-#   isolation_default_mode off | os_user | os_user_sandbox
-#   isolation_user_prefix  e.g. "awb_"
-#   isolation_spawn_backend auto | setuid | runuser | sudo | none
-#   isolation_sandbox_backend auto | none | bwrap | systemd-run
-#   credential_default_mode inherit | operator_file | operator_env
+control_signing_key_path = "./data/control/signing/node-token.key"
+control_session_ttl_sec = 2592000
+node_access_token_ttl_sec = 900
+node_admin_token_ttl_sec = 300
+
+# Execution Node example: copy this block instead of the Control Plane block.
+# [server]
+# role = "execution-node"
+# host = "127.0.0.1"
+# port = 8788
+# data_dir = "./data/node-a"
+# node_id = "node_a"
+# node_name = "节点 A"
+# node_public_url = "https://node-a.example.com"
+# control_plane_url = "https://control.example.com"
+# node_credential = "replace-with-node-credential"
+# control_signing_public_key_path = "./keys/node-token.pub"
+# node_heartbeat_interval_sec = 15
 #
-# The server runs as root (auto-provisioning model): creating an operator with
-# --os-user auto-creates the Linux user (useradd), chowns the operator tree and
-# spawns claude/cc-mgr as that uid via setuid. The admin does not run useradd
-# manually. On Windows / non-POSIX hosts isolation is force-disabled.
-isolation_enabled = true
-# Docker lab uses os_user_sandbox + bwrap. Local/dev without bubblewrap: os_user.
-isolation_default_mode = "os_user_sandbox"
-isolation_user_prefix = "awb_"
-# Server-allocated isolation UIDs. Lab seeds alice=30001 / bob=30002;
-# new operators start at 30003. Do not leave this to useradd's next-uid.
-isolation_uid_min = 30003
-isolation_uid_max = 39999
-isolation_spawn_backend = "auto"
-isolation_sandbox_backend = "auto"
-credential_default_mode = "inherit"
+# mysql_host = "127.0.0.1"
+# mysql_port = 3306
+# mysql_user = "awb"
+# mysql_password = "awbpass"
+# mysql_database = "beatrice_node_a"
+#
+# cc_mgr_bundle = "./client/packages/maker-cc-manager/dist/cc-mgr.mjs"
+# cc_mgr_enabled = true
+# isolation_enabled = true
+# isolation_default_mode = "os_user_sandbox"
+# isolation_user_prefix = "awb_"
+# isolation_uid_min = 30003
+# isolation_uid_max = 39999
+# isolation_spawn_backend = "auto"
+# isolation_sandbox_backend = "auto"
+# credential_default_mode = "inherit"

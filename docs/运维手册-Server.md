@@ -1,162 +1,131 @@
-# Runbook — Beatrice Server
+# Beatrice Server 运维手册
 
-## Install
+## 1. 运行角色
 
-```bash
-cd server
-python -m venv ../.venv
-# Windows: ..\.venv\Scripts\activate
-source ../.venv/bin/activate
-pip install -r requirements.txt
+同一代码库只支持两个角色：
+
+```text
+AWB_ROLE=control-plane
+AWB_ROLE=execution-node
 ```
 
-元数据依赖 **MySQL 8**（文件树仍在 `data_dir/operators/`）。
+Control Plane 部署 Admin Web、账号、节点、登录和客户端发版。Execution Node 运行 Claude、工作区、会话、文件和终端，不部署任何 Web 管理页面。
+
+## 2. Control Plane
+
+必需配置：
 
 ```bash
-export AWB_MYSQL_HOST=127.0.0.1
+export AWB_ROLE=control-plane
+export AWB_ADMIN_TOKEN='replace-me'
+export AWB_DATA_DIR=/data
+export AWB_MYSQL_HOST=mysql
 export AWB_MYSQL_USER=awb
-export AWB_MYSQL_PASSWORD=awbpass
-export AWB_MYSQL_DATABASE=awb
-# 或 AWB_MYSQL_DSN=mysql+pymysql://awb:awbpass@127.0.0.1:3306/awb
+export AWB_MYSQL_PASSWORD='replace-me'
+export AWB_CONTROL_MYSQL_DATABASE=beatrice_control
+export AWB_TOKEN_SIGNING_PRIVATE_KEY=/data/signing/node-token.key
+export AWB_TOKEN_SIGNING_PUBLIC_KEY=/data/signing/node-token.pub
 ```
 
-## Configure
+启动：
 
 ```bash
-cp deploy/config.example.toml deploy/config.toml
-# edit admin_token, data_dir, host/port, mysql_*, isolation_*
+PYTHONPATH=server python -m awb_server --host 0.0.0.0 --port 8788
 ```
 
-常用环境变量：`AWB_ADMIN_TOKEN`、`AWB_PUBLIC_BASE_URL`、`AWB_ENGINE`、`AWB_CC_MGR_ENABLED`、`ANTHROPIC_*`、`AWB_ISOLATION_*`、`AWB_RATE_LIMIT_*`、`AWB_GITLAB_BASE_URL`、`AWB_GITLAB_PROJECT_PATH`、`AWB_GITLAB_TOKEN`。
+Control Plane 首次启动生成 Ed25519 私钥，并将公钥写到 `AWB_TOKEN_SIGNING_PUBLIC_KEY`。私钥必须持久化和备份，不能复制到节点。
 
-GitLab 主仓反馈的日常配置走 Admin **设置 → 连接 → GitLab 反馈**（见 [`运维手册-Admin后台.md`](运维手册-Admin后台.md)）。env 只是库里没配时的兜底。迁内网改 `gitlab.base_url`（或对应 env），客户端不用动。
+管理端：`https://control.example.com/admin/`
 
-## Provision operators
+客户端更新：`https://control.example.com/client-updates/`
 
-优先 **Admin Web**（见 [`运维手册-Admin后台.md`](运维手册-Admin后台.md)）。CLI：
+## 3. Execution Node
+
+必需配置：
 
 ```bash
-# from repo root
-python control/awbctl.py --data-dir ./data operator create alice --display-name Alice
-# Linux 隔离主机：建号可带 OS 用户
-python control/awbctl.py --data-dir ./data operator create bob --os-user --unix-uid 30002
-python control/awbctl.py --data-dir ./data operator ensure-os alice --unix-uid 30001
-python control/awbctl.py --data-dir ./data operator doctor alice
-
-python control/awbctl.py --data-dir ./data token issue --operator alice --profile --server-url http://127.0.0.1:8788
-# 输出含 client_profile；无故不要反复 issue
+export AWB_ROLE=execution-node
+export AWB_NODE_ID=node_a
+export AWB_NODE_NAME='节点 A'
+export AWB_NODE_PUBLIC_URL=https://node-a.example.com
+export AWB_CONTROL_PLANE_URL=https://control.example.com
+export AWB_NODE_CREDENTIAL='从管理端创建节点时取得的一次性凭证'
+export AWB_TOKEN_SIGNING_PUBLIC_KEY=/keys/node-token.pub
+export AWB_MYSQL_DATABASE=beatrice_node_a
+export AWB_DATA_DIR=/data
+export AWB_CC_MGR_BUNDLE=/opt/awb/cc-mgr/cc-mgr.mjs
 ```
 
-## Start server
+节点使用独立数据库和数据目录。启动后立即注册，随后默认每 15 秒上报资源、Claude 订阅状态、活动会话、用量和用户投影 revision。
+
+节点不提供：
+
+```text
+/admin
+/auth/login
+/client-updates/*
+admin_* RPC
+```
+
+## 4. 节点注册
+
+在 Control Plane 管理端“节点”页面创建节点，填写名称和客户端可达的 HTTPS 地址。创建后凭证只显示一次，写入该节点的 `AWB_NODE_CREDENTIAL`。
+
+开发环境可使用 `AWB_BOOTSTRAP_NODES_JSON` 幂等预登记固定 node_id 和 credential。生产环境优先从管理端创建，不在配置仓库保存明文凭证。
+
+节点 credential 只用于 `/node/register` 和 `/node/heartbeat`。用户请求使用短期 node access token；Control Plane 管理请求使用短期 node admin token。
+
+## 5. 用户管理
+
+账号只在 Control Plane 创建。管理员必须显式选择节点，不存在自动分配和节点人数限制。
+
+改派节点只改变路由和 assignment revision，不迁移旧节点工作区或会话。旧 node token 到期或 revision 校验失败后失效。
+
+## 6. 节点本地应急 CLI
 
 ```bash
-cd server
-python -m awb_server --data-dir ../data --admin-token 'your-admin' --port 8788
+export AWB_ROLE=execution-node
+export AWB_NODE_CREDENTIAL='node credential'
+
+python control/awbctl.py node status
+python control/awbctl.py claude status
+python control/awbctl.py session list
+python control/awbctl.py session stop <session-id>
+python control/awbctl.py orphan reap
+python control/awbctl.py credential status
 ```
 
-Docker lab / 生产：见 [`../deploy/docker/README.md`](../deploy/docker/README.md)、[`部署手册-生产上线.md`](部署手册-生产上线.md)。
+CLI 通过本机 `/internal/admin` 调用正在运行的节点。它不能替代 Control Plane 创建用户、改归属或发布客户端。
 
-## Smoke
+## 7. 数据与备份
+
+Control Plane：
+
+- Control MySQL 数据库
+- `/data/signing/node-token.key`
+- `/data/client-releases/`
+
+每个 Execution Node：
+
+- 节点独立 MySQL 数据库
+- `/data/operators/`
+- `/data/ccmgr/` 和日志
+- Claude OAuth 凭据
+
+不要把多个节点指向同一个节点数据库或数据目录。
+
+## 8. 验证
 
 ```bash
-cd server
-python smoke_fs.py     # SMOKE_FS_OK
-python smoke_turn.py   # SMOKE_TURN_OK (forces AWB_ENGINE=demo)
-python smoke_stream.py # stream-json → SSE
+curl https://control.example.com/health
+curl https://node-a.example.com/health
 ```
 
-一键：`bash scripts/smoke_mvp_all.sh` → `SMOKE_MVP_ALL_OK`。
+Control Plane health 的 `role` 应为 `control-plane`；节点应为 `execution-node`。节点的 `/admin` 和 `/client-updates/*` 必须返回 404。
 
-### Manual turn (demo)
+自动测试：
 
 ```bash
-# with server running and alice token
-curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"method":"workspace_create","params":{"name":"demo"}}' http://127.0.0.1:8788/rpc
-curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"method":"session_create","params":{"workspace":"demo"}}' http://127.0.0.1:8788/rpc
-# use session id from result:
-curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"method":"turn_start","params":{"session_id":"sess_...","message":"WRITE hi.txt <<<\nhi\n>>>"}}' \
-  http://127.0.0.1:8788/rpc
+python -m pytest server/test_control_plane.py server/test_multi_node_roles.py server/test_server_download.py
+python -m unittest discover -s control -p 'test_*.py' -v
 ```
-
-产品聊天主路径是 **cc-mgr**（Beatrice 桌面 AWB 会话），不是手工 `turn_start`；`turn_*` / `session_compact` 是 LEGACY TurnRuntime，只用于契约与 demo。
-
-## Revoke token
-
-```bash
-python control/awbctl.py --data-dir ./data token list --operator alice
-python control/awbctl.py --data-dir ./data token revoke --token-id tok_...
-	# 或 Admin：账号详情 → 重置密码（吊销该账号全部会话）
-```
-
-## Logs / data
-
-| 存储 | 内容 |
-|---|---|
-| MySQL | operators / tokens / workspaces / sessions / turns / claims / platform_settings |
-| `$data_dir/operators/<name>/` | `home/`、`workspaces/`、`state/`（cc-mgr socket/log） |
-| Admin Web | `http://host:8788/admin/` |
-
-> 审计子系统（`audit_events` 表与 JSONL 镜像）**已移除**，不要再按旧文档找审计页。
-
-## OS 隔离（per-operator Linux 用户）
-
-服务器以 root 运行（自动供给模型），AWB 自动创建每个 Operator 的 Linux 用户、chown 目录树并以该 uid spawn cc-mgr/claude。管理员无需手动 `useradd`。
-
-```bash
-python control/awbctl.py --data-dir ./data operator create alice --os-user --unix-uid 30001
-python control/awbctl.py --data-dir ./data operator ensure-os alice --unix-uid 30001
-python control/awbctl.py --data-dir ./data operator doctor alice
-```
-
-Web：`/admin/` → 账号详情 → **隔离**。
-
-配置（`deploy/config.example.toml` / 环境变量）：
-
-| 项 | 默认 | 说明 |
-|---|---|---|
-| `AWB_ISOLATION_ENABLED` | `true`（Linux） | 总开关；Windows 强制 off |
-| `AWB_ISOLATION_MODE` / `isolation_default_mode` | `os_user_sandbox` | `off` / `os_user` / `os_user_sandbox` |
-| `AWB_ISOLATION_USER_PREFIX` | `awb_` | Linux 用户名前缀 |
-| `AWB_ISOLATION_SPAWN` | `auto` | `setuid` / `runuser` / `sudo` / `none` |
-| sandbox | `auto` / bwrap | Docker lab 常用 `os_user_sandbox` + bwrap |
-
-Docker lab：`AWB_ISOLATION_USERS="alice:30001,bob:30002"` 可种子账号。
-
-隔离不变量（详见 [`隔离说明.md`](隔离说明.md)）：
-
-- 不同 Operator 使用不同 Linux uid；目录 0700、属主为对应 uid
-- cc-mgr/claude 以 Operator uid spawn；socket/log 在 `state/`
-- 子进程环境只含白名单 + 引擎认证相关注入，不含 DB/admin 凭证
-- API 层 `operator_id` 全链路校验；symlink / 特殊文件 / zip-slip 拒绝
-- 隔离失败 fail closed，不退回共享 uid
-- 导入/写入工作区文件 chown 为 operator，避免 Claude 写到错误 `$HOME`
-
-验证：
-
-```bash
-python scripts/smoke_awb_os_isolation.py
-# 容器内
-docker exec -it awb-server bash /opt/awb/deploy/docker/verify_isolation.sh
-```
-
-## Hardening
-
-| 能力 | 说明 |
-|---|---|
-| 限流 | 默认开启，每 operator 120 req / 60s；超限 HTTP 429 `rate_limited`。`AWB_RATE_LIMIT_ENABLED=false` 可关 |
-| 即时吊销 | `awbctl token revoke` / Admin 重置密码后 denylist + DB；下一请求 401 |
-| 孤儿进程 | 后台按 `orphan_max_age_sec` 杀未结束 Claude CLI；`GET /admin/processes`、`POST /admin/reap` |
-| 审计 | **已移除**（不再写 `audit_events` / 审计页） |
-
-```bash
-python scripts/smoke_awb_hardening.py   # SMOKE_AWB_HARDENING_OK
-```
-
-## 相关
-
-- 正式上线：[`部署手册-生产上线.md`](部署手册-生产上线.md)
-- Admin：[`运维手册-Admin后台.md`](运维手册-Admin后台.md)
-- 客户端：[`使用手册-Beatrice客户端.md`](使用手册-Beatrice客户端.md)

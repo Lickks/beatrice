@@ -1,66 +1,73 @@
-# Docker lab — AWB Server + **cc-mgr** + Claude Code
+# Docker 多节点联调
 
-本目录是 **开发 / 联调 lab**。正式上线见 [`../../docs/部署手册-生产上线.md`](../../docs/部署手册-生产上线.md)（独立 `.env.prod` + HTTPS + 备份）。
+本目录用于启动一个 Control Plane 和两个 Execution Node。正式上线见 [`../../docs/部署手册-生产上线.md`](../../docs/部署手册-生产上线.md)。
 
-## Shape
+## 拓扑
 
 ```text
-Beatrice / curl  --Token-->  AWB Server (Linux container)
-                              │
-                              ├─ product chat → per-operator cc-mgr (Node Claude SDK)
-                              ├─ helpers      → TurnRuntime demo / direct claude
-                              ├─ MySQL        → 账号 / token / 会话元数据
-                              └─ /data/operators/<op>/ → home + workspaces + state
-                                 （隔离：独立 uid + 可选 bwrap）
+Beatrice ──► Control Plane :8788
+   ├────────► Execution Node A :8789
+   └────────► Execution Node B :8790
+
+Control Plane：账号、节点、归属、Admin Web、客户端发版
+Execution Node：Claude、cc-mgr、终端、工作区、节点应急 API
 ```
 
-- Admin：`http://127.0.0.1:8788/admin/`（`AWB_ADMIN_TOKEN`）
-- 建号默认签发连接包；可重复查看，勿狂签 token
+CP 和每个节点使用独立 MySQL 数据库和数据卷。Admin Web 只在 CP：`http://127.0.0.1:8788/admin/`。
 
-## Secrets
+## 准备
 
 ```bash
 cp deploy/docker/.env.lab.example deploy/docker/.env.lab
-# edit ANTHROPIC_* / AWB_ADMIN_TOKEN / MySQL 密码等
 ```
 
-`.env.lab` 被 gitignore（`.env.*`）。
+配置至少包括：
 
-## Up
+- CP `AWB_ADMIN_TOKEN` 和 Ed25519 签名密钥路径
+- 每个节点的 `AWB_NODE_ID`、`AWB_NODE_PUBLIC_URL` 和 `AWB_NODE_CREDENTIAL`
+- 节点只读的 CP 公钥
+- 各角色独立的 MySQL database
+- 节点 Claude OAuth 或 Anthropic 网关配置
+
+节点先在 CP 创建。Node credential 只显示一次，用于节点注册和心跳。
+
+## 启动
 
 ```bash
-# 16GB 内存机器建议先留出 Docker 构建空间
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
+docker compose -f deploy/docker/docker-compose.yml \
+  --env-file deploy/docker/.env.lab up --build -d
+
 docker compose -f deploy/docker/docker-compose.yml ps
-curl -s http://127.0.0.1:8788/health
 ```
 
-## Inspect
+## 验证
 
 ```bash
-docker exec -it awb-server claude --version
-docker exec -it awb-server env | grep ANTHROPIC
-docker exec -it awb-server curl -fsS http://127.0.0.1:8788/health
-docker exec -it awb-server bash /opt/awb/deploy/docker/verify_isolation.sh
+curl -fsS http://127.0.0.1:8788/health
+curl -fsS http://127.0.0.1:8789/health
+curl -fsS http://127.0.0.1:8790/health
 ```
 
-## Env（节选）
+预期：
 
-| var | meaning |
-|---|---|
-| `AWB_ENGINE=demo` | TurnRuntime 辅助默认（产品聊天走 cc-mgr） |
-| `AWB_CC_MGR_ENABLED=true` | 启用 cc-mgr 托管 |
-| `AWB_PUBLIC_BASE_URL` | 写入连接包的地址（lab 常用 `http://127.0.0.1:8788`） |
-| `AWB_ISOLATION_*` | 隔离开关/模式/用户前缀；lab 常 `os_user_sandbox` + bwrap |
-| `AWB_ISOLATION_USERS` | 可选种子 `alice:30001,bob:30002`（仅 lab） |
-| `ANTHROPIC_BASE_URL` | 网关根；Claude Code 会拼 `/v1/...` |
-| `ANTHROPIC_API_KEY` | 网关 key |
-| `ANTHROPIC_MODEL` | 如 `deepseek-v4-flash` |
+- CP 返回 `role=control-plane`。
+- 节点返回 `role=execution-node` 和各自 `node_id`。
+- 两个节点出现在 CP Admin Web，心跳和资源状态正常。
+- 节点 `/admin/`、`/auth/login`、`/client-updates/*` 返回 404。
+- 用户在 CP 创建并手工指定节点后，Beatrice 只输入账号密码即可登录并直连该节点。
+- CP 发布的客户端版本可从 `/client-updates/*` 获取。
 
-若网关只有 OpenAI 形态，需前面再挂 **Anthropic messages 兼容** 代理再填 `ANTHROPIC_BASE_URL`。
+节点隔离检查：
+
+```bash
+docker exec -it awb-execution-node-a \
+  bash /opt/awb/deploy/docker/verify_isolation.sh
+```
 
 ## 注意
 
-- lab 与本机裸跑 **不要抢同一 8788 还共用 token 文件**
-- 生产 **禁止**直接用 `.env.lab` 弱口令
-- 端口/卷/生产 override 说明见上线手册
+- CP 与各节点不得共用数据库或数据目录。
+- 节点公开地址必须能被 Beatrice 访问，不能填写 Docker service name。
+- 单节点用户数不设产品限制，由管理员按资源情况手工分配。
+- 节点不部署 Admin Web；本地故障处理使用 `control/awbctl.py`。
+- 生产环境不得使用 `.env.lab` 的示例密钥和密码。
