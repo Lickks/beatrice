@@ -7,8 +7,8 @@ from .config import Settings
 from .isolation import (
     allocate_unix_uid,
     doctor_operator,
-    ensure_os_tree,
     ensure_unix_user,
+    repair_os_tree,
 )
 from .store import UNCHANGED, Operator, Store, new_initial_password
 
@@ -31,6 +31,17 @@ class AdminService:
         self.ccmgr = ccmgr
         self.procs = process_registry
         self.limiter = None
+
+    def _repair_operator_tree(
+        self,
+        op: Operator,
+        settings: Settings | None = None,
+    ) -> None:
+        repair_os_tree(
+            op,
+            settings or self.settings,
+            workspace_paths=[Path(workspace.path) for workspace in self.store.list_workspaces(op)],
+        )
 
     def _stop_operator_runtime(self, op: Operator) -> dict[str, Any]:
         """Stop the operator's live processes + cc-mgr daemon.
@@ -152,7 +163,7 @@ class AdminService:
         # Full OS tree + ownership right after create (not a separate admin click).
         if mode != "off" and auto_provision and op.unix_user and op.unix_uid is not None:
             try:
-                ensure_os_tree(op, self.settings)
+                self._repair_operator_tree(op)
                 doctor = doctor_operator(op, self.settings, store=self.store)
                 provision = {"ok": doctor.get("ok"), "doctor": doctor}
                 if not doctor.get("ok"):
@@ -285,7 +296,7 @@ class AdminService:
                     "error": str(e),
                 }
         try:
-            ensure_os_tree(op, settings)
+            self._repair_operator_tree(op, settings)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
         doctor = doctor_operator(op, settings, store=self.store)
@@ -521,7 +532,7 @@ class AdminService:
         )
         op = updated or op
         try:
-            ensure_os_tree(op, self.settings)
+            self._repair_operator_tree(op)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
         return {
@@ -622,7 +633,7 @@ class AdminService:
                 )
                 op = updated or op
             try:
-                ensure_os_tree(op, self.settings)
+                self._repair_operator_tree(op)
             except Exception as e:  # noqa: BLE001
                 errors.append(
                     {

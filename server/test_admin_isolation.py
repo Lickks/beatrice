@@ -72,7 +72,7 @@ def test_create_operator_os_user_mode() -> None:
                 "awb_server.admin_service.ensure_unix_user",
                 return_value=("awb_alice", 30001, 30001),
             ),
-            mock.patch("awb_server.admin_service.ensure_os_tree", return_value=None),
+            mock.patch("awb_server.admin_service.repair_os_tree", return_value=None),
             mock.patch(
                 "awb_server.admin_service.doctor_operator",
                 return_value={"ok": True, "mode": "os_user"},
@@ -187,7 +187,7 @@ def test_provision_missing_unix_user_flagged() -> None:
                 "awb_server.admin_service.ensure_unix_user",
                 return_value=("awb_alice", 999999, 999999),
             ),
-            mock.patch("awb_server.admin_service.ensure_os_tree", return_value=None),
+            mock.patch("awb_server.admin_service.repair_os_tree", return_value=None),
             mock.patch(
                 "awb_server.admin_service.doctor_operator",
                 return_value={"ok": False, "mode": "os_user"},
@@ -317,7 +317,7 @@ def test_repair_duplicate_unix_uids_keeps_oldest() -> None:
                 "awb_server.admin_service.ensure_unix_user",
                 return_value=("awb_marcus", 30004, 30004),
             ),
-            mock.patch("awb_server.admin_service.ensure_os_tree", return_value=None),
+            mock.patch("awb_server.admin_service.repair_os_tree", return_value=None),
         ):
             res = svc.repair_duplicate_unix_uids()
         assert res["ok"] is True

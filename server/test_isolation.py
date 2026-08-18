@@ -19,6 +19,7 @@ from awb_server.isolation import (  # noqa: E402
     build_bwrap_command,
     build_child_env,
     doctor_operator,
+    ensure_os_tree,
     harden_data_dir,
     is_posix,
     operator_identity,
@@ -425,6 +426,51 @@ def test_allocate_unix_uid_exhausted() -> None:
         assert e.code == "isolation_uid_exhausted"
     else:
         raise AssertionError("expected isolation_uid_exhausted")
+
+
+def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import awb_server.isolation as iso
+
+    root = tmp_path / "alice"
+    workspace_file = root / "workspaces" / "demo" / "large.bin"
+    workspace_file.parent.mkdir(parents=True)
+    workspace_file.write_bytes(b"data")
+    op = make_operator(
+        isolation_mode="os_user_sandbox",
+        personal_root=str(root),
+        home_dir=str(root / "home"),
+    )
+
+    class _Passwd:
+        pw_uid = 30001
+        pw_gid = 30001
+
+    touched: list[Path] = []
+    monkeypatch.setattr(iso, "is_posix", lambda: True)
+    monkeypatch.setattr(
+        iso,
+        "pwd",
+        type("Pwd", (), {"getpwnam": lambda _user: _Passwd()}),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        iso.os,
+        "chown",
+        lambda path, uid, gid: touched.append(Path(path)),
+        raising=False,
+    )
+    monkeypatch.setattr(Path, "chmod", lambda self, mode: None)
+    monkeypatch.setattr(iso, "harden_data_dir", lambda _settings: None)
+
+    ensure_os_tree(op, make_settings(data_dir=tmp_path))
+
+    claude_home = root / "home" / ".xdt-server" / "v1" / "claude-home"
+    assert claude_home.is_dir()
+    assert claude_home in touched
+    assert workspace_file not in touched
 
 
 def test_doctor_reports_unix_uid_collision() -> None:

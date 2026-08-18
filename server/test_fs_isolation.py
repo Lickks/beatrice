@@ -15,6 +15,7 @@ if str(_SERVER) not in sys.path:
 from awb_server.fs import (  # noqa: E402
     FsError,
     assert_not_operator_state,
+    chown_tree_to_operator,
     fs_delete,
     fs_extract_archive,
     fs_list,
@@ -73,6 +74,47 @@ def test_symlink_file_escape_rejected(tmp_path: Path) -> None:
     outside.write_text("data", encoding="utf-8")
     (root / "link.txt").symlink_to(outside)
     _expect("fs_path_escape", lambda: fs_read(root, "link.txt"))
+
+
+def test_chown_tree_never_follows_symlinks(tmp_path: Path, monkeypatch) -> None:
+    if not _can_symlink():
+        return
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "file.txt").write_text("inside", encoding="utf-8")
+    (outside / "secret.txt").write_text("outside", encoding="utf-8")
+    (root / "outside-dir").symlink_to(outside, target_is_directory=True)
+    (root / "outside-file").symlink_to(outside / "secret.txt")
+    seen: list[tuple[Path, bool]] = []
+
+    def _fake_chown(path, uid, gid, *, follow_symlinks=True):
+        seen.append((Path(path), follow_symlinks))
+
+    monkeypatch.setattr(os, "chown", _fake_chown)
+    assert chown_tree_to_operator(root, uid=30001, gid=30001) == 4
+    assert all(not follow for _, follow in seen)
+    touched = {path for path, _ in seen}
+    assert outside not in touched
+    assert outside / "secret.txt" not in touched
+
+
+def test_chown_tree_rejects_symlink_root(tmp_path: Path, monkeypatch) -> None:
+    if not _can_symlink():
+        return
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    root = tmp_path / "root"
+    root.symlink_to(outside, target_is_directory=True)
+    seen: list[Path] = []
+    monkeypatch.setattr(
+        os,
+        "chown",
+        lambda path, uid, gid, **kwargs: seen.append(Path(path)),
+    )
+    assert chown_tree_to_operator(root, uid=30001, gid=30001) == 0
+    assert seen == []
 
 
 def test_fifo_rejected(tmp_path: Path) -> None:

@@ -954,22 +954,31 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
         return None
 
     root = Path(op.personal_root).resolve()
-    for name in ("home", "workspaces", "state"):
-        (root / name).mkdir(parents=True, exist_ok=True)
-    (root / "state" / "tmux-logs").mkdir(parents=True, exist_ok=True)
-    # Per-op tmp for TMPDIR=$HOME/tmp (Claude temp/cache never shared /tmp).
-    (root / "home" / "tmp").mkdir(parents=True, exist_ok=True)
-    # User-level Claude state carrier (docs/隔离说明.md §4/§5.1):
-    # ~/.claude with skills/commands/plugins/settings/MCP/hooks/memory must live
-    # in the operator's own HOME. Claude initializes the contents on first run;
-    # we pre-create the directory so ownership/mode are correct from the start
-    # and doctor can verify the isolation surface.
-    (root / "home" / ".claude").mkdir(parents=True, exist_ok=True)
-    # Personal skills default install surface (AWB `/` palette reads these).
-    (root / "home" / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
-    (root / "home" / ".claude" / "commands").mkdir(parents=True, exist_ok=True)
-    (root / "home" / ".claude" / "plugins").mkdir(parents=True, exist_ok=True)
-    (root / "home" / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
+    managed_dirs = (
+        root,
+        root / "home",
+        root / "workspaces",
+        root / "state",
+        root / "state" / "ccmgr",
+        root / "state" / "tmux-logs",
+        root / "home" / "tmp",
+        root / "home" / ".claude",
+        root / "home" / ".claude" / "skills",
+        root / "home" / ".claude" / "commands",
+        root / "home" / ".claude" / "plugins",
+        root / "home" / ".agents",
+        root / "home" / ".agents" / "skills",
+        root / "home" / ".xdt-server",
+        root / "home" / ".xdt-server" / "v1",
+        root / "home" / ".xdt-server" / "v1" / "claude-home",
+    )
+    for path in managed_dirs:
+        if path.is_symlink():
+            raise IsolationError(
+                f"managed operator directory cannot be a symlink: {path}",
+                "isolation_path_symlink",
+            )
+        path.mkdir(parents=True, exist_ok=True)
     try:
         pwd_entry = pwd.getpwnam(ident.unix_user)  # noqa: F821
         uid, gid = pwd_entry.pw_uid, pwd_entry.pw_gid
@@ -991,36 +1000,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
                 "isolation_chown_failed",
             ) from None
 
-    # personal_root itself must be 0700 owned by the operator — otherwise peers
-    # can `ls /data/operators/<name>` and enumerate home/state/workspaces even
-    # when the subdirs are 0700 (name-leak / reconnaissance).
-    _chown(root, 0o700)
-    for name in ("home", "workspaces", "state"):
-        _chown(root / name, 0o700)
-    _chown(root / "home" / "tmp", 0o700)
-    _chown(root / "home" / ".claude", 0o700)
-    _chown(root / "home" / ".claude" / "skills", 0o700)
-    _chown(root / "home" / ".claude" / "commands", 0o700)
-    _chown(root / "home" / ".claude" / "plugins", 0o700)
-    # Workspace contents may pre-date OS isolation (imported by the root server
-    # before ensure-os). Re-chown so operator Claude can write cwd and git
-    # probes don't hit "dubious ownership". Best-effort; large trees are slow
-    # but this self-heals historical imports on every ensure-os / doctor.
-    try:
-        from .fs import chown_tree_to_operator
-
-        for child in (root / "workspaces").iterdir():
-            if child.is_dir():
-                chown_tree_to_operator(child, uid=uid, gid=gid)
-    except OSError:
-        pass
-    # Shared agents layout (optional personal skill root).
-    agents_root = root / "home" / ".agents"
-    agents_skills = agents_root / "skills"
-    if agents_root.is_dir():
-        _chown(agents_root, 0o700)
-    if agents_skills.is_dir():
-        _chown(agents_skills, 0o700)
+    for path in managed_dirs:
+        _chown(path, 0o700)
     # operators/ parent: 0711 so peers cannot list names (no r), but can still
     # traverse into their own personal_root if they already know the path.
     try:
@@ -1032,6 +1013,41 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity | None:
     # Also re-apply shared data-dir hardening (idempotent) so long-running
     # volumes that pre-date this policy get locked on ensure-os / doctor-fix.
     harden_data_dir(settings)
+    return ident
+
+
+def repair_os_tree(
+    op: Operator,
+    settings: Settings,
+    *,
+    workspace_paths: list[Path] | None = None,
+) -> OperatorIdentity | None:
+    """Provision fixed directories, then repair managed subtree ownership."""
+    ident = ensure_os_tree(op, settings)
+    if ident is None:
+        return None
+    from .fs import chown_tree_to_operator
+
+    root = Path(op.personal_root).resolve()
+    for path in (
+        root / "home" / "tmp",
+        root / "home" / ".claude",
+        root / "home" / ".agents",
+        root / "home" / ".xdt-server",
+        root / "state",
+    ):
+        chown_tree_to_operator(path, uid=ident.unix_uid, gid=ident.unix_gid)
+    workspaces_root = (root / "workspaces").resolve()
+    for path in workspace_paths or []:
+        candidate = Path(path).resolve()
+        try:
+            candidate.relative_to(workspaces_root)
+        except ValueError as error:
+            raise IsolationError(
+                f"workspace outside operator root: {candidate}",
+                "isolation_workspace_escape",
+            ) from error
+        chown_tree_to_operator(candidate, uid=ident.unix_uid, gid=ident.unix_gid)
     return ident
 
 
@@ -1155,17 +1171,28 @@ def doctor_operator(
                 _check("dir_home_tmp", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
             except OSError:
                 _check("dir_home_tmp", False, "stat failed")
-        claude_dir = root / "home" / ".claude"
-        if not claude_dir.is_dir():
-            _check("dir_home_claude", False, "missing (user-level Claude state)")
-        else:
+        for check_name, managed_dir in (
+            ("dir_home_claude", root / "home" / ".claude"),
+            ("dir_home_xdt_server", root / "home" / ".xdt-server"),
+            (
+                "dir_home_xdt_claude_home",
+                root / "home" / ".xdt-server" / "v1" / "claude-home",
+            ),
+        ):
+            if not managed_dir.is_dir() or managed_dir.is_symlink():
+                _check(check_name, False, "missing or symlink")
+                continue
             try:
-                st = claude_dir.stat()
+                st = managed_dir.stat()
                 owner_ok = st.st_uid == ident.unix_uid
                 mode_ok = (st.st_mode & 0o777) == 0o700
-                _check("dir_home_claude", owner_ok and mode_ok, f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}")
+                _check(
+                    check_name,
+                    owner_ok and mode_ok,
+                    f"uid={st.st_uid} mode={oct(st.st_mode & 0o777)}",
+                )
             except OSError:
-                _check("dir_home_claude", False, "stat failed")
+                _check(check_name, False, "stat failed")
         # operators parent should not be world-readable (name enumeration)
         try:
             ops_root = root.parent

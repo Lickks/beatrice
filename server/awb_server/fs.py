@@ -36,9 +36,9 @@ def chown_path_to_operator(
     if uid is None or gid is None:
         return
     try:
-        os.chown(path, int(uid), int(gid))
+        os.chown(path, int(uid), int(gid), follow_symlinks=False)
         if mode is not None:
-            path.chmod(mode)
+            path.chmod(mode, follow_symlinks=False)
     except (AttributeError, NotImplementedError, OSError, TypeError, ValueError):
         # Windows / unprivileged hosts: skip without failing the write.
         return
@@ -50,20 +50,34 @@ def chown_tree_to_operator(
     uid: int | None,
     gid: int | None,
 ) -> int:
-    """Recursively chown a workspace tree. Returns number of paths updated."""
-    if uid is None or gid is None or not root.exists():
+    """Recursively chown a tree without following links outside it."""
+    if uid is None or gid is None:
+        return 0
+    root = Path(root)
+    try:
+        root_stat = root.lstat()
+    except OSError:
+        return 0
+    if stat.S_ISLNK(root_stat.st_mode):
         return 0
     n = 0
     try:
-        for dirpath, dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             p = Path(dirpath)
             chown_path_to_operator(p, uid=uid, gid=gid)
             n += 1
+            for name in list(dirnames):
+                child = p / name
+                try:
+                    if child.is_symlink():
+                        chown_path_to_operator(child, uid=uid, gid=gid)
+                        dirnames.remove(name)
+                        n += 1
+                except OSError:
+                    dirnames.remove(name)
             for name in filenames:
                 chown_path_to_operator(p / name, uid=uid, gid=gid)
                 n += 1
-            # keep walk stable if dirnames mutated elsewhere
-            _ = dirnames
     except OSError:
         return n
     return n
