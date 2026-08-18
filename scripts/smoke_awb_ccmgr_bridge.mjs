@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..');
-const require = createRequire(path.join(repoRoot, 'beatrice', 'apps', 'desktop', 'package.json'));
+const require = createRequire(path.join(repoRoot, 'client', 'apps', 'desktop', 'package.json'));
 const { WebSocket } = require('ws');
 
 const [serverUrl, token] = process.argv.slice(2);
