@@ -6,7 +6,6 @@ import OperatorsPage from "./pages/OperatorsPage";
 import OperatorDetailPage from "./pages/OperatorDetailPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
-import NodesPage from "./pages/NodesPage";
 import NodeDetailPage from "./pages/NodeDetailPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
@@ -35,10 +34,6 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/usage">
             <IconUsage />
             用量
-          </NavLink>
-          <NavLink to="/nodes">
-            <IconServer />
-            节点
           </NavLink>
           <NavLink to="/resources">
             <IconServer />
@@ -97,7 +92,7 @@ export default function App() {
         path="/nodes"
         element={
           <Private>
-            <NodesPage />
+            <Navigate to="/resources" replace />
           </Private>
         }
       />

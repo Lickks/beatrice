@@ -1446,6 +1446,73 @@ pre.pack {
 }
 
 @media (max-width: 760px) {
+  .layout {
+    display: block;
+  }
+
+  .side {
+    position: static;
+    width: 100%;
+    height: auto;
+    padding: 0.65rem 0.75rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    margin-bottom: 0.35rem;
+    padding: 0.2rem 0.3rem 0.55rem;
+  }
+
+  .side .nav-label,
+  .side .side-foot .who {
+    display: none;
+  }
+
+  .side nav {
+    flex-direction: row;
+    gap: 0.25rem;
+    overflow-x: auto;
+    padding-bottom: 0.1rem;
+  }
+
+  .side a {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .side .side-foot {
+    position: absolute;
+    top: 0.7rem;
+    right: 0.75rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .side .logout-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+    overflow: hidden;
+    color: transparent;
+  }
+
+  .side .logout-btn svg {
+    flex: none;
+    color: var(--muted);
+  }
+
+  .main {
+    min-width: 0;
+    padding: 1rem 0.75rem 3rem;
+  }
+
+  .page-head {
+    margin-top: -1rem;
+  }
+
   .node-detail-grid,
   .node-facts {
     grid-template-columns: 1fr;

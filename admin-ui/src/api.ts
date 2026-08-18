@@ -148,7 +148,7 @@ export async function getOperator(token: string, userId: string): Promise<Contro
 
 export function createOperator(
   token: string,
-  params: { username: string; password: string; node_id: string }
+  params: { username: string; node_id: string }
 ) {
   return rpc<OperatorMutationResult>(token, "admin_operator_create", params);
 }
@@ -322,10 +322,176 @@ export function cleanupOperatorNodeData(token: string, userId: string, scopes: s
   return rpc<AdminData>(token, "admin_operator_node_data_cleanup", operatorNodeParams(userId, { scopes }));
 }
 
-export function getControlSettings(token: string) {
-  return rpc<AdminData>(token, "admin_control_settings_get");
+export type GlobalCatalogModel = {
+  id: string;
+  display_name?: string | null;
+  name?: string | null;
+  context_window?: number | null;
+  efforts?: string[];
+  default_effort?: string | null;
+  override?: boolean;
+};
+
+export type GlobalModelOverride = {
+  display_name?: string | null;
+  context_window?: number | null;
+  efforts?: string[];
+  default_effort?: string | null;
+};
+
+export type GlobalModelCatalog = {
+  source?: string | null;
+  model_count?: number;
+  model_ids?: string[];
+  models?: GlobalCatalogModel[];
+  error?: string | null;
+};
+
+export type ControlSettings = {
+  public_base_url?: string | null;
+  auth?: { mode?: string; modes?: string[] };
+  gateway?: {
+    base_url?: string | null;
+    api_key?: string | null;
+    api_key_configured?: boolean;
+    api_key_fingerprint?: string | null;
+    default_model?: string | null;
+  };
+  subscription?: { default_model?: string | null };
+  runtime?: { permission_mode?: string; permission_modes?: string[] };
+  ccmgr?: {
+    max_live_sessions?: number;
+    session_idle_ms?: number;
+    idle_reap_interval_ms?: number;
+  };
+  rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
+  upload?: { max_bytes?: number };
+  workspace?: {
+    quota_enabled?: boolean;
+    quota_bytes?: number;
+    quota_min_bytes?: number;
+    quota_max_bytes?: number;
+  };
+  isolation?: { default_mode?: string };
+  gitlab?: {
+    base_url?: string | null;
+    project_path?: string | null;
+    token?: string | null;
+    token_configured?: boolean;
+    token_fingerprint?: string | null;
+    configured?: boolean;
+  };
+  sessions?: {
+    control_ttl_sec?: number;
+    node_access_ttl_sec?: number;
+    node_admin_ttl_sec?: number;
+  };
+  control_session_ttl_sec?: number;
+  node_access_token_ttl_sec?: number;
+  node_admin_token_ttl_sec?: number;
+  model_overrides?: Record<string, GlobalModelOverride>;
+  catalog?: GlobalModelCatalog;
+  engine?: {
+    mode?: string;
+    ready?: boolean;
+    status?: string;
+    error?: string | null;
+    default_model?: string | null;
+  };
+  sources?: Record<string, string>;
+  changed?: string[];
+  note?: string;
+  daemons_stopped?: number;
+  probe?: { ok?: boolean; error?: string | null; model_count?: number } | null;
+};
+
+export type ControlSettingsPatch = {
+  public_base_url?: string;
+  auth_mode?: string;
+  gateway_base_url?: string;
+  gateway_api_key?: string;
+  clear_gateway_api_key?: boolean;
+  gateway_default_model?: string;
+  subscription_default_model?: string;
+  permission_mode?: string;
+  ccmgr_max_live_sessions?: number;
+  ccmgr_session_idle_ms?: number;
+  ccmgr_idle_reap_interval_ms?: number;
+  rate_limit_enabled?: boolean;
+  rate_limit_max?: number;
+  rate_limit_window_sec?: number;
+  upload_max_bytes?: number;
+  workspace_quota_enabled?: boolean;
+  workspace_quota_bytes?: number;
+  gitlab_base_url?: string;
+  gitlab_project_path?: string;
+  gitlab_token?: string;
+  clear_gitlab_token?: boolean;
+  control_session_ttl_sec?: number;
+  node_access_token_ttl_sec?: number;
+  node_admin_token_ttl_sec?: number;
+};
+
+export type GlobalModelConnectionTest = {
+  ok: boolean;
+  model_id?: string;
+  latency_ms?: number;
+  status?: number | string;
+  code?: string;
+  detail?: string;
+};
+
+export type ClientRelease = {
+  version: string;
+  date?: string;
+  status?: string;
+  contentByLocale?: Record<string, { topics?: Array<{ text?: string }> }>;
+  content_by_locale?: Record<string, { topics?: Array<{ text?: string }> }>;
+};
+
+export type ClientReleaseList = {
+  current_version?: string;
+  items?: ClientRelease[];
+};
+
+export function getGlobalControlSettings(token: string) {
+  return rpc<ControlSettings>(token, "admin_platform_settings_get");
 }
 
-export function setControlSettings(token: string, patch: Record<string, unknown>) {
-  return rpc<AdminData>(token, "admin_control_settings_set", patch);
+export function updateGlobalControlSettings(token: string, patch: ControlSettingsPatch) {
+  return rpc<ControlSettings>(token, "admin_platform_settings_set", patch);
+}
+
+export function refreshGlobalModelCatalog(token: string) {
+  return rpc<ControlSettings | (GlobalModelCatalog & { catalog?: GlobalModelCatalog })>(
+    token,
+    "admin_global_model_catalog_refresh"
+  );
+}
+
+export function testGlobalModelConnection(token: string, modelId: string) {
+  return rpc<GlobalModelConnectionTest>(token, "admin_global_model_connection_test", {
+    model_id: modelId,
+  });
+}
+
+export function setGlobalModelOverride(
+  token: string,
+  modelId: string,
+  override: GlobalModelOverride
+) {
+  return rpc<ControlSettings>(token, "admin_global_model_override_set", {
+    model_id: modelId,
+    ...override,
+  });
+}
+
+export function deleteGlobalModelOverride(token: string, modelId: string) {
+  return rpc<ControlSettings>(token, "admin_global_model_override_delete", {
+    model_id: modelId,
+  });
+}
+
+export function listClientReleases(token: string) {
+  return rpc<ClientReleaseList>(token, "admin_client_release_list");
 }

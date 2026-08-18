@@ -1,23 +1,472 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { getControlSettings, rpc, setControlSettings, type AdminData } from "../api";
+import {
+  deleteGlobalModelOverride,
+  getGlobalControlSettings,
+  listClientReleases,
+  refreshGlobalModelCatalog,
+  setGlobalModelOverride,
+  testGlobalModelConnection,
+  updateGlobalControlSettings,
+  type ClientRelease,
+  type ControlSettings,
+  type ControlSettingsPatch,
+  type GlobalCatalogModel,
+  type GlobalModelCatalog,
+  type GlobalModelOverride,
+} from "../api";
 import { useAuth } from "../auth";
-import { IconRefresh } from "../icons";
+import ConfirmDialog from "../components/ConfirmDialog";
+import Modal from "../components/Modal";
+import { IconPlay, IconRefresh } from "../icons";
 
-function obj(value: unknown): AdminData { return value && typeof value === "object" && !Array.isArray(value) ? value as AdminData : {}; }
-function pick(root: AdminData, ...paths: string[]): any { for (const path of paths) { let value: any = root; for (const part of path.split(".")) value = obj(value)[part]; if (value !== undefined && value !== null) return value; } return undefined; }
-function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+type TabId = "overview" | "connection" | "models" | "policy" | "storage";
+type ModelTestView = { ok: boolean; message: string; latencyMs?: number };
+
+type FormState = {
+  publicUrl: string;
+  authMode: string;
+  gatewayUrl: string;
+  gatewayKey: string;
+  gatewayModel: string;
+  subscriptionModel: string;
+  permissionMode: string;
+  maxLiveSessions: string;
+  sessionIdleMinutes: string;
+  reapIntervalSeconds: string;
+  rateLimitEnabled: boolean;
+  rateLimitMax: string;
+  rateLimitWindowSeconds: string;
+  uploadMaxMb: string;
+  workspaceQuotaEnabled: boolean;
+  workspaceQuotaMb: string;
+  gitlabUrl: string;
+  gitlabProject: string;
+  gitlabToken: string;
+  controlTtlDays: string;
+  nodeAccessMinutes: string;
+  nodeAdminMinutes: string;
+};
+
+const TABS: Array<{ id: TabId; label: string }> = [
+  { id: "overview", label: "总览" },
+  { id: "connection", label: "连接与认证" },
+  { id: "models", label: "模型目录" },
+  { id: "policy", label: "运行策略" },
+  { id: "storage", label: "安全与存储" },
+];
+
+const AUTH_LABELS: Record<string, string> = {
+  gateway: "gateway - 网关认证",
+  claude_subscription: "claude_subscription - 节点订阅认证",
+};
+const PERMISSION_LABELS: Record<string, string> = {
+  ask: "ask - 每次询问",
+  acceptEdits: "acceptEdits - 自动接受编辑",
+  auto: "auto - 工作区内自动",
+  bypassPermissions: "bypassPermissions - 全部放行",
+};
+const EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_LABELS: Record<string, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "超高",
+  max: "最高",
+};
+const TEST_ERROR_LABELS: Record<string, string> = {
+  AUTH_INVALID: "API Key 无效或未授权",
+  AUTH_FORBIDDEN: "无权访问该模型",
+  MODEL_NOT_FOUND: "模型不存在或无权使用",
+  RATE_LIMITED: "上游限流，请稍后重试",
+  QUOTA_EXCEEDED: "额度不足或已达到用量上限",
+  ENDPOINT_NOT_FOUND: "上游不支持 Messages 接口",
+  WIRE_INCOMPATIBLE: "上游 Messages 协议不兼容",
+  UPSTREAM_ERROR: "上游服务异常",
+  UPSTREAM_UNREACHABLE: "无法连接上游服务",
+  TIMEOUT: "连接上游超时",
+  INVALID_RESPONSE: "上游响应格式异常",
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function positiveNumber(value: string, label: string): number {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) throw new Error(`${label}必须大于 0`);
+  return number;
+}
+
+function toForm(settings: ControlSettings): FormState {
+  const controlTtl = settings.control_session_ttl_sec ?? settings.sessions?.control_ttl_sec;
+  const nodeAccessTtl = settings.node_access_token_ttl_sec ?? settings.sessions?.node_access_ttl_sec;
+  const nodeAdminTtl = settings.node_admin_token_ttl_sec ?? settings.sessions?.node_admin_ttl_sec;
+  return {
+    publicUrl: settings.public_base_url || "",
+    authMode: settings.auth?.mode || settings.engine?.mode || "gateway",
+    gatewayUrl: settings.gateway?.base_url || "",
+    gatewayKey: settings.gateway?.api_key || "",
+    gatewayModel: settings.gateway?.default_model || "",
+    subscriptionModel: settings.subscription?.default_model || "",
+    permissionMode: settings.runtime?.permission_mode || "ask",
+    maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
+    sessionIdleMinutes: String(Math.round((settings.ccmgr?.session_idle_ms ?? 1_800_000) / 60_000)),
+    reapIntervalSeconds: String(Math.round((settings.ccmgr?.idle_reap_interval_ms ?? 60_000) / 1000)),
+    rateLimitEnabled: settings.rate_limit?.enabled !== false,
+    rateLimitMax: String(settings.rate_limit?.max ?? 120),
+    rateLimitWindowSeconds: String(settings.rate_limit?.window_sec ?? 60),
+    uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
+    workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
+    workspaceQuotaMb: String(Math.round((settings.workspace?.quota_bytes ?? 5 * 1024 * 1024 * 1024) / 1024 / 1024)),
+    gitlabUrl: settings.gitlab?.base_url || "",
+    gitlabProject: settings.gitlab?.project_path || "",
+    gitlabToken: settings.gitlab?.token || "",
+    controlTtlDays: controlTtl ? String(controlTtl / 86_400) : "30",
+    nodeAccessMinutes: nodeAccessTtl ? String(nodeAccessTtl / 60) : "15",
+    nodeAdminMinutes: nodeAdminTtl ? String(nodeAdminTtl / 60) : "5",
+  };
+}
+
+function catalogModels(settings: ControlSettings | null): GlobalCatalogModel[] {
+  if (settings?.catalog?.models?.length) return settings.catalog.models;
+  return (settings?.catalog?.model_ids || []).map((id) => ({ id }));
+}
+
+function testFailure(code?: string, status?: number | string, detail?: string): string {
+  if (code && TEST_ERROR_LABELS[code]) return TEST_ERROR_LABELS[code];
+  const signature = `${status || ""} ${detail || ""}`.toLowerCase();
+  const statusNumber = Number(status);
+  if (statusNumber === 401 || /unauthorized|authentication|invalid.api.key/.test(signature)) return "API Key 无效或未授权";
+  if (statusNumber === 403 || /forbidden|permission.denied/.test(signature)) return "无权访问该模型";
+  if (statusNumber === 404 || /not.found/.test(signature)) return "模型不存在或网关未配置路由";
+  if (statusNumber === 429 || /rate.limit/.test(signature)) return "上游限流，请稍后重试";
+  if (statusNumber >= 500 || /upstream|service.unavailable|bad gateway/.test(signature)) return "上游服务异常";
+  if (/timeout|timed out/.test(signature)) return "连接上游超时";
+  if (/network|connection|fetch failed|dns|econn/.test(signature)) return "无法连接上游服务";
+  return detail || "连接测试失败，请检查模型与网关配置";
+}
 
 export default function SettingsPage() {
-  const { token } = useAuth(); const [settings, setSettings] = useState<AdminData>({}); const [ttlDays, setTtlDays] = useState(""); const [nodeTokenMinutes, setNodeTokenMinutes] = useState(""); const [nodeAdminMinutes, setNodeAdminMinutes] = useState("");
-  const [release, setRelease] = useState<AdminData>({}); const [error, setError] = useState(""); const [releaseError, setReleaseError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
-  const apply = (value: AdminData) => { setSettings(value); const control = Number(pick(value, "control_session_ttl_sec", "sessions.control_ttl_sec")); const access = Number(pick(value, "node_access_token_ttl_sec", "sessions.node_access_ttl_sec")); const admin = Number(pick(value, "node_admin_token_ttl_sec", "sessions.node_admin_ttl_sec")); setTtlDays(Number.isFinite(control) ? String(control / 86400) : ""); setNodeTokenMinutes(Number.isFinite(access) ? String(access / 60) : ""); setNodeAdminMinutes(Number.isFinite(admin) ? String(admin / 60) : ""); };
-  const load = useCallback(async () => { if (!token) return; setBusy(true); try { apply(await getControlSettings(token)); setError(""); } catch (e) { setError(`Control Plane 策略 API 不可用：admin_control_settings_get · ${message(e)}`); } try { const result = await rpc<AdminData>(token, "admin_client_release_list"); const items = Array.isArray(result.items) ? result.items : []; setRelease(items.find((item: any) => item.version === result.current_version) || {}); setReleaseError(""); } catch (e) { setReleaseError(`发版说明读取失败：admin_client_release_list · ${message(e)}`); } finally { setBusy(false); } }, [token]);
+  const { token } = useAuth();
+  const [settings, setSettings] = useState<ControlSettings | null>(null);
+  const [form, setForm] = useState<FormState>(() => toForm({}));
+  const [release, setRelease] = useState<ClientRelease | null>(null);
+  const [tab, setTab] = useState<TabId>("overview");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [releaseError, setReleaseError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [gatewayKeyDirty, setGatewayKeyDirty] = useState(false);
+  const [gitlabTokenDirty, setGitlabTokenDirty] = useState(false);
+  const [showGatewayKey, setShowGatewayKey] = useState(false);
+  const [showGitlabToken, setShowGitlabToken] = useState(false);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [catalogStatus, setCatalogStatus] = useState("");
+  const [testingModelId, setTestingModelId] = useState<string | null>(null);
+  const [modelTests, setModelTests] = useState<Record<string, ModelTestView>>({});
+  const testLock = useRef(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [editingModelId, setEditingModelId] = useState<string | null>(null);
+  const [modelId, setModelId] = useState("");
+  const [modelDisplayName, setModelDisplayName] = useState("");
+  const [modelContextWindow, setModelContextWindow] = useState("");
+  const [modelEfforts, setModelEfforts] = useState<string[]>([]);
+  const [modelDefaultEffort, setModelDefaultEffort] = useState("");
+  const [confirmDeleteModel, setConfirmDeleteModel] = useState<string | null>(null);
+  const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
+
+  const applySettings = useCallback((value: ControlSettings) => {
+    setSettings(value);
+    setForm(toForm(value));
+    setGatewayKeyDirty(false);
+    setGitlabTokenDirty(false);
+    setShowGatewayKey(false);
+    setShowGitlabToken(false);
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    setBusy(true);
+    try {
+      applySettings(await getGlobalControlSettings(token));
+      setError("");
+    } catch (loadError) {
+      setError(`全局设置读取失败：admin_platform_settings_get · ${errorMessage(loadError)}`);
+    }
+    try {
+      const result = await listClientReleases(token);
+      setRelease(result.items?.find((item) => item.version === result.current_version) || null);
+      setReleaseError("");
+    } catch (loadError) {
+      setReleaseError(`客户端版本读取失败：admin_client_release_list · ${errorMessage(loadError)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [applySettings, token]);
+
   useEffect(() => { void load(); }, [load]);
-  const save = async (event: FormEvent) => { event.preventDefault(); if (!token) return; setBusy(true); setError(""); setNotice(""); try { const control = Number(ttlDays), access = Number(nodeTokenMinutes), admin = Number(nodeAdminMinutes); if (![control, access, admin].every((value) => Number.isFinite(value) && value > 0)) throw new Error("三个有效期都必须大于 0"); apply(await setControlSettings(token, { control_session_ttl_sec: Math.round(control * 86400), node_access_token_ttl_sec: Math.round(access * 60), node_admin_token_ttl_sec: Math.round(admin * 60) })); setNotice("Control session 策略已保存"); } catch (e) { setError(`Control Plane 策略保存失败：admin_control_settings_set · ${message(e)}`); } finally { setBusy(false); } };
-  const topics = obj(pick(release, "contentByLocale", "content_by_locale"))["zh-CN"]?.topics || [];
-  return <div><div className="page-head"><div><h1 className="page-title">Control Plane 设置</h1><p className="page-desc">只管理 CP 全局策略。节点运行配置在各节点详情中维护。</p></div><button className="secondary" disabled={busy} onClick={() => void load()}><IconRefresh />刷新</button></div>{notice && <p className="ok">{notice}</p>}
-    <form className="panel" onSubmit={save}><h3>Control session 与节点票策略</h3><p className="muted">这些值影响所有账号登录和 CP 签发的短期节点凭证，不属于任何 Execution Node。</p>{error && <p className="resource-warning">{error}</p>}<div className="row"><label>Control session 有效期（天）<input type="number" min="0.01" step="0.01" value={ttlDays} onChange={(e) => setTtlDays(e.target.value)} placeholder="30" /></label><label>Node access token（分钟）<input type="number" min="1" value={nodeTokenMinutes} onChange={(e) => setNodeTokenMinutes(e.target.value)} placeholder="15" /></label><label>Node admin token（分钟）<input type="number" min="1" value={nodeAdminMinutes} onChange={(e) => setNodeAdminMinutes(e.target.value)} placeholder="5" /></label></div><button disabled={busy || Boolean(error && !Object.keys(settings).length)}>保存全局策略</button></form>
-    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前发版说明</h3><p className="muted">客户端版本与公告由 Control Plane 统一发布。</p></div><Link className="btn secondary" to="/client-releases">管理客户端版本</Link></div>{releaseError && <p className="resource-warning">{releaseError}</p>}{release.version ? <dl className="node-facts"><div><dt>当前版本</dt><dd>{release.version}</dd></div><div><dt>发布日期</dt><dd>{release.date || "-"}</dd></div><div><dt>状态</dt><dd>{release.status || "-"}</dd></div><div><dt>中文公告</dt><dd>{topics.map((topic: any) => topic.text).filter(Boolean).join("；") || "未填写"}</dd></div></dl> : !releaseError && <div className="empty">当前没有已发布客户端版本</div>}</section>
+
+  const models = useMemo(() => catalogModels(settings), [settings]);
+  const permissionModes = settings?.runtime?.permission_modes?.length
+    ? settings.runtime.permission_modes
+    : form.permissionMode ? [form.permissionMode] : [];
+  const authModes = settings?.auth?.modes?.length
+    ? settings.auth.modes
+    : ["gateway", "claude_subscription"];
+
+  const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const save = async (patch: ControlSettingsPatch, success: string) => {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await updateGlobalControlSettings(token, patch);
+      applySettings(result);
+      setNotice(result.note || success);
+      if (result.probe?.ok === false && result.probe.error) setError(`已保存，但网关探测失败：${result.probe.error}`);
+    } catch (saveError) {
+      setError(`全局设置保存失败：admin_platform_settings_set · ${errorMessage(saveError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveConnection = (event: FormEvent) => {
+    event.preventDefault();
+    const patch: ControlSettingsPatch = {
+      public_base_url: form.publicUrl.trim(),
+      auth_mode: form.authMode,
+      gateway_base_url: form.gatewayUrl.trim(),
+      gateway_default_model: form.gatewayModel.trim(),
+      subscription_default_model: form.subscriptionModel.trim(),
+    };
+    if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
+    void save(patch, "连接与认证设置已保存");
+  };
+
+  const saveGitlab = (event: FormEvent) => {
+    event.preventDefault();
+    const patch: ControlSettingsPatch = {
+      gitlab_base_url: form.gitlabUrl.trim(),
+      gitlab_project_path: form.gitlabProject.trim(),
+    };
+    if (gitlabTokenDirty && form.gitlabToken.trim()) patch.gitlab_token = form.gitlabToken.trim();
+    void save(patch, "GitLab 设置已保存");
+  };
+
+  const savePolicy = (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      void save({
+        permission_mode: form.permissionMode,
+        ccmgr_max_live_sessions: positiveNumber(form.maxLiveSessions, "最大活动会话数"),
+        ccmgr_session_idle_ms: Math.round(positiveNumber(form.sessionIdleMinutes, "会话空闲时间") * 60_000),
+        ccmgr_idle_reap_interval_ms: Math.round(positiveNumber(form.reapIntervalSeconds, "回收间隔") * 1000),
+      }, "运行策略已保存");
+    } catch (validationError) {
+      setError(errorMessage(validationError));
+    }
+  };
+
+  const saveStorage = (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      void save({
+        rate_limit_enabled: form.rateLimitEnabled,
+        rate_limit_max: positiveNumber(form.rateLimitMax, "限流请求数"),
+        rate_limit_window_sec: positiveNumber(form.rateLimitWindowSeconds, "限流窗口"),
+        upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
+        workspace_quota_enabled: form.workspaceQuotaEnabled,
+        workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
+        control_session_ttl_sec: Math.round(positiveNumber(form.controlTtlDays, "Control token 有效期") * 86_400),
+        node_access_token_ttl_sec: Math.round(positiveNumber(form.nodeAccessMinutes, "Node access token 有效期") * 60),
+        node_admin_token_ttl_sec: Math.round(positiveNumber(form.nodeAdminMinutes, "Node admin token 有效期") * 60),
+      }, "安全与存储设置已保存");
+    } catch (validationError) {
+      setError(errorMessage(validationError));
+    }
+  };
+
+  const clearSecret = async () => {
+    const target = confirmClearSecret;
+    setConfirmClearSecret(null);
+    if (!target) return;
+    await save(target === "gateway" ? { clear_gateway_api_key: true } : { clear_gitlab_token: true }, target === "gateway" ? "网关 API Key 已清除" : "GitLab Token 已清除");
+  };
+
+  const refreshCatalog = async () => {
+    if (!token || catalogRefreshing) return;
+    setCatalogRefreshing(true);
+    setCatalogStatus("");
+    try {
+      const result = await refreshGlobalModelCatalog(token);
+      if ("gateway" in result || "engine" in result) {
+        applySettings(result as ControlSettings);
+      } else {
+        const catalogResult = result as GlobalModelCatalog & { catalog?: GlobalModelCatalog };
+        const catalog = catalogResult.catalog || catalogResult;
+        setSettings((current) => ({ ...(current || {}), catalog }));
+      }
+      setCatalogStatus("模型目录已刷新");
+    } catch (refreshError) {
+      setCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
+    } finally {
+      setCatalogRefreshing(false);
+    }
+  };
+
+  const testModel = async (id: string) => {
+    if (!token || !id || testLock.current) return;
+    testLock.current = true;
+    setTestingModelId(id);
+    try {
+      const result = await testGlobalModelConnection(token, id);
+      setModelTests((current) => ({
+        ...current,
+        [id]: {
+          ok: result.ok,
+          latencyMs: result.latency_ms,
+          message: result.ok ? "连接成功" : testFailure(result.code, result.status, result.detail),
+        },
+      }));
+    } catch (testError) {
+      setModelTests((current) => ({ ...current, [id]: { ok: false, message: testFailure(undefined, undefined, errorMessage(testError)) } }));
+    } finally {
+      testLock.current = false;
+      setTestingModelId(null);
+    }
+  };
+
+  const resetModelForm = () => {
+    setEditingModelId(null);
+    setModelId("");
+    setModelDisplayName("");
+    setModelContextWindow("");
+    setModelEfforts([]);
+    setModelDefaultEffort("");
+    setModelOpen(false);
+  };
+
+  const editModel = (model: GlobalCatalogModel) => {
+    const override = settings?.model_overrides?.[model.id];
+    setEditingModelId(model.id);
+    setModelId(model.id);
+    setModelDisplayName(override?.display_name || model.display_name || "");
+    setModelContextWindow(String(override?.context_window || model.context_window || ""));
+    setModelEfforts([...(override?.efforts || model.efforts || [])]);
+    setModelDefaultEffort(override?.default_effort || model.default_effort || "");
+    setModelOpen(true);
+  };
+
+  const saveModelOverride = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!token) return;
+    const id = modelId.trim();
+    const contextWindow = Number(modelContextWindow);
+    if (!id) return setError("模型 id 必填");
+    if (!Number.isInteger(contextWindow) || contextWindow <= 0) return setError("上下文窗口必须是正整数");
+    if (modelDefaultEffort && !modelEfforts.includes(modelDefaultEffort)) return setError("默认档位必须包含在推理强度档位中");
+    const override: GlobalModelOverride = {
+      display_name: modelDisplayName.trim() || null,
+      context_window: contextWindow,
+      efforts: modelEfforts,
+      default_effort: modelDefaultEffort || null,
+    };
+    setBusy(true);
+    setError("");
+    try {
+      applySettings(await setGlobalModelOverride(token, id, override));
+      setNotice(`模型 ${id} 的全局覆盖已保存`);
+      resetModelForm();
+    } catch (saveError) {
+      setError(`模型覆盖保存失败：admin_global_model_override_set · ${errorMessage(saveError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteModel = async (id: string) => {
+    if (!token) return;
+    setConfirmDeleteModel(null);
+    setBusy(true);
+    setError("");
+    try {
+      applySettings(await deleteGlobalModelOverride(token, id));
+      setNotice(`模型 ${id} 的全局覆盖已删除`);
+      resetModelForm();
+    } catch (deleteError) {
+      setError(`模型覆盖删除失败：admin_global_model_override_delete · ${errorMessage(deleteError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const releaseTopics = release
+    ? (release.contentByLocale || release.content_by_locale)?.["zh-CN"]?.topics || []
+    : [];
+
+  return <div>
+    <div className="page-head">
+      <div><h1 className="page-title">Control Plane 设置</h1><p className="page-desc">管理所有节点共享的默认配置。Claude 凭据和订阅由各节点详情单独维护。</p></div>
+      <button className="secondary" type="button" disabled={busy} onClick={() => void load()}><IconRefresh />刷新</button>
+    </div>
+    {error && <p className="err">{error}</p>}
+    {notice && <p className="ok">{notice}</p>}
+    <nav className="tabs" role="tablist">{TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
+
+    {tab === "overview" && <>
+      <section className="panel"><h3>当前状态</h3>{!settings ? <p className="muted">加载中...</p> : <dl className="node-facts">
+        <div><dt>认证模式</dt><dd>{form.authMode}</dd></div><div><dt>运行状态</dt><dd>{settings.engine?.ready ? "ready" : settings.engine?.status || "-"}</dd></div>
+        <div><dt>默认模型</dt><dd>{settings.engine?.default_model || form.gatewayModel || "-"}</dd></div><div><dt>模型目录</dt><dd>{settings.catalog?.source || "-"} · {settings.catalog?.model_count ?? models.length} 个</dd></div>
+        <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
+        <div><dt>默认隔离</dt><dd>os_user_sandbox（固定）</dd></div><div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
+      </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前客户端版本</h3><p className="muted">客户端版本与公告由 Control Plane 统一发布。</p></div><Link className="btn secondary" to="/client-releases">管理客户端版本</Link></div>
+        {releaseError && <p className="resource-warning">{releaseError}</p>}{release ? <dl className="node-facts"><div><dt>当前版本</dt><dd>{release.version}</dd></div><div><dt>发布日期</dt><dd>{release.date || "-"}</dd></div><div><dt>状态</dt><dd>{release.status || "-"}</dd></div><div><dt>中文公告</dt><dd>{releaseTopics.map((topic) => topic.text).filter(Boolean).join("；") || "未填写"}</dd></div></dl> : !releaseError && <div className="empty">当前没有已发布客户端版本</div>}
+      </section>
+    </>}
+
+    {tab === "connection" && <>
+      <form className="panel" onSubmit={saveConnection}><h3>认证与网关</h3><div className="row">
+        <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
+        <label style={{ flex: 1, minWidth: 260 }}>对外访问地址<input value={form.publicUrl} onChange={(event) => setField("publicUrl", event.target.value)} placeholder="https://awb.example.com" /></label>
+      </div><div className="row" style={{ marginTop: ".8rem" }}>
+        <label style={{ flex: 1, minWidth: 260 }}>网关 Base URL<input value={form.gatewayUrl} onChange={(event) => setField("gatewayUrl", event.target.value)} placeholder="https://gateway.example.com" /></label>
+        <label style={{ flex: 1, minWidth: 260 }}>网关 API Key<span style={{ display: "flex", gap: ".4rem" }}><input type={showGatewayKey ? "text" : "password"} autoComplete="off" value={form.gatewayKey} onChange={(event) => { setField("gatewayKey", event.target.value); setGatewayKeyDirty(true); }} placeholder={settings?.gateway?.api_key_configured ? `已配置 ${settings.gateway.api_key_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gatewayKey} onClick={() => setShowGatewayKey((value) => !value)}>{showGatewayKey ? "隐藏" : "显示"}</button>{settings?.gateway?.api_key_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gateway")}>清除</button>}</span></label>
+      </div><div className="row" style={{ marginTop: ".8rem" }}>
+        <label>网关默认模型<input list="global-models" value={form.gatewayModel} onChange={(event) => setField("gatewayModel", event.target.value)} /></label>
+        <label>订阅默认模型<input list="global-models" value={form.subscriptionModel} onChange={(event) => setField("subscriptionModel", event.target.value)} /></label>
+        <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
+        <button type="submit" disabled={busy}>保存连接设置</button>
+      </div><p className="muted">这里只设置全局认证方式和默认模型。订阅凭据不在全局保存，节点使用的 Claude 凭据在节点详情管理。</p></form>
+      <form className="panel" onSubmit={saveGitlab}><h3>GitLab 反馈</h3><div className="row"><label style={{ flex: 1 }}>GitLab 地址<input value={form.gitlabUrl} onChange={(event) => setField("gitlabUrl", event.target.value)} placeholder="https://git.example.com" /></label><label style={{ flex: 1 }}>项目路径<input value={form.gitlabProject} onChange={(event) => setField("gitlabProject", event.target.value)} placeholder="group/repo" /></label></div>
+        <div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>Project Access Token<span style={{ display: "flex", gap: ".4rem" }}><input type={showGitlabToken ? "text" : "password"} autoComplete="off" value={form.gitlabToken} onChange={(event) => { setField("gitlabToken", event.target.value); setGitlabTokenDirty(true); }} placeholder={settings?.gitlab?.token_configured ? `已配置 ${settings.gitlab.token_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gitlabToken} onClick={() => setShowGitlabToken((value) => !value)}>{showGitlabToken ? "隐藏" : "显示"}</button>{settings?.gitlab?.token_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gitlab")}>清除</button>}</span></label><button type="submit" disabled={busy}>保存 GitLab</button></div>
+      </form>
+    </>}
+
+    {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">刷新全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+      {catalogStatus && <p className={catalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{catalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
+      <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={7} className="muted">目录为空</td></tr>}{models.map((model) => {
+        const override = settings?.model_overrides?.[model.id]; const overridden = model.override || Boolean(override); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || [];
+        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{(override?.context_window || model.context_window)?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button><button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
+      })}</tbody></table></div><div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>
+    </section>}
+
+    {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>默认权限模式<select value={form.permissionMode} onChange={(event) => setField("permissionMode", event.target.value)} disabled={busy}>{permissionModes.map((mode) => <option key={mode} value={mode}>{PERMISSION_LABELS[mode] || mode}</option>)}</select></label><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
+      <p className="muted">新账号隔离固定为 <code>os_user_sandbox</code>（独立 OS 用户 + sandbox），不提供全局切换。</p></form>}
+
+    {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>限流、上传与工作区</h3><div className="row"><label className="checkbox-inline"><input type="checkbox" checked={form.rateLimitEnabled} onChange={(event) => setField("rateLimitEnabled", event.target.checked)} />启用 RPC 限流</label><label>窗口内最大请求<input type="number" min="1" max="10000" value={form.rateLimitMax} onChange={(event) => setField("rateLimitMax", event.target.value)} /></label><label>窗口秒数<input type="number" min="1" max="3600" value={form.rateLimitWindowSeconds} onChange={(event) => setField("rateLimitWindowSeconds", event.target.value)} /></label><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
+      <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>
+      <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
+    </form>}
+
+    <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}` : "添加 / 覆盖模型"} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => setModelId(event.target.value)} disabled={Boolean(editingModelId)} /></label><label>上下文窗口（token）<input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} /></label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>推理强度档位<div className="row">{EFFORT_OPTIONS.map((effort) => <label key={effort} className="checkbox-inline"><input type="checkbox" checked={modelEfforts.includes(effort)} onChange={() => setModelEfforts((current) => current.includes(effort) ? current.filter((item) => item !== effort) : [...current, effort])} />{EFFORT_LABELS[effort]}</label>)}</div></label><label>默认档位<select value={modelDefaultEffort} onChange={(event) => setModelDefaultEffort(event.target.value)}><option value="">自动</option>{EFFORT_OPTIONS.map((effort) => <option key={effort} value={effort} disabled={!modelEfforts.includes(effort)}>{EFFORT_LABELS[effort]}</option>)}</select></label></div></form></Modal>
+    <ConfirmDialog open={confirmDeleteModel !== null} title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`} body={<p className="muted">删除后恢复目录上报的默认值。</p>} confirmLabel="删除配置" danger busy={busy} onConfirm={() => { if (confirmDeleteModel) void deleteModel(confirmDeleteModel); }} onCancel={() => setConfirmDeleteModel(null)} />
+    <ConfirmDialog open={confirmClearSecret !== null} title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"} body={<p className="muted">清除后依赖该凭据的全局能力会立即不可用。</p>} confirmLabel="确认清除" danger busy={busy} onConfirm={() => void clearSecret()} onCancel={() => setConfirmClearSecret(null)} />
   </div>;
 }
