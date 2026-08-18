@@ -651,6 +651,55 @@ function createDisabledFanOut(_channel: string): FanOut {
 const createDeviceLinkFanOut =
   process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? createIpcFanOut : createDisabledFanOut;
 
+const disabledDeviceLinkCommand = async (): Promise<never> => {
+  throw new Error('device-link is unavailable in Beatrice');
+};
+const disabledDeviceLinkSubscription = (_callback: IpcCallback): (() => void) => () => undefined;
+const disabledDeviceLink = {
+  getState: async () => ({
+    remoteControlEnabled: false,
+    keepAwake: false,
+    linkStatus: 'stopped' as const,
+    connectionIssue: null,
+    standby: false,
+    controlledBy: [],
+    revokedControllers: [],
+    disabledControlDeviceIds: [],
+    unresponsiveDeviceIds: [],
+  }),
+  listDevices: async () => ({ devices: [] }),
+  setEnabled: disabledDeviceLinkCommand,
+  setKeepAwake: disabledDeviceLinkCommand,
+  setDeviceControlEnabled: disabledDeviceLinkCommand,
+  renameDevice: disabledDeviceLinkCommand,
+  deleteDevice: disabledDeviceLinkCommand,
+  openLink: disabledDeviceLinkCommand,
+  closeLink: disabledDeviceLinkCommand,
+  invoke: disabledDeviceLinkCommand,
+  subscribe: disabledDeviceLinkCommand,
+  unsubscribe: disabledDeviceLinkCommand,
+  disconnectAll: disabledDeviceLinkCommand,
+  revoke: disabledDeviceLinkCommand,
+  restore: disabledDeviceLinkCommand,
+  onPresenceChanged: disabledDeviceLinkSubscription,
+  onStatusChanged: disabledDeviceLinkSubscription,
+  onConnectionIssue: disabledDeviceLinkSubscription,
+  onRemotePush: disabledDeviceLinkSubscription,
+  onControlledState: disabledDeviceLinkSubscription,
+  onAccessRevoked: disabledDeviceLinkSubscription,
+  onControlTargetChanged: disabledDeviceLinkSubscription,
+  onKeepAwakeChanged: disabledDeviceLinkSubscription,
+  onOwnershipChanged: disabledDeviceLinkSubscription,
+  onResponsivenessChanged: disabledDeviceLinkSubscription,
+  mirrorCache: {
+    getMessages: async () => ({ messages: [] }),
+    putMessages: disabledDeviceLinkCommand,
+    getSessionList: async () => ({ devices: [] }),
+    putSessionList: disabledDeviceLinkCommand,
+    clear: disabledDeviceLinkCommand,
+  },
+};
+
 // 设备互联(跨设备远程控制)— presence / relay 连接状态 / 远程事件转发 push
 const fanOutDeviceLinkPresenceChanged = createDeviceLinkFanOut('device-link:presence-changed');
 const fanOutDeviceLinkStatusChanged = createDeviceLinkFanOut('device-link:status-changed');
@@ -4096,7 +4145,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
         },
       }
-    : {}),
+    : { deviceLink: disabledDeviceLink }),
 
   // ── Remote SSH (Phase A) ───────────────────────────────────────────────
   // 连接管理 + ~/.ssh/config IO. 暂未涉及 agent-on-remote / session 同步.
