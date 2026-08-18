@@ -56,6 +56,7 @@ type PlatformSnapshot = {
   gitlab?: {
     base_url?: string | null;
     project_path?: string | null;
+    token?: string | null;
     token_configured?: boolean;
     token_fingerprint?: string | null;
     configured?: boolean;
@@ -153,6 +154,7 @@ export default function SettingsPage() {
   const [gitlabUrl, setGitlabUrl] = useState("");
   const [gitlabProject, setGitlabProject] = useState("");
   const [gitlabToken, setGitlabToken] = useState("");
+  const [gitlabTokenDirty, setGitlabTokenDirty] = useState(false);
   const [showGitlabToken, setShowGitlabToken] = useState(false);
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
@@ -203,7 +205,8 @@ export default function SettingsPage() {
     setWsQuotaMb(String(Math.round(wsBytes / (1024 * 1024))));
     setGitlabUrl(r.gitlab?.base_url || "");
     setGitlabProject(r.gitlab?.project_path || "");
-    setGitlabToken("");
+    setGitlabToken(r.gitlab?.token || "");
+    setGitlabTokenDirty(false);
     setShowGitlabToken(false);
   };
 
@@ -303,7 +306,7 @@ export default function SettingsPage() {
       gitlab_base_url: gitlabUrl.trim(),
       gitlab_project_path: gitlabProject.trim(),
     };
-    if (gitlabToken.trim()) patch.gitlab_token = gitlabToken.trim();
+    if (gitlabTokenDirty) patch.gitlab_token = gitlabToken.trim();
     void savePlatform(patch);
   };
 
@@ -752,7 +755,10 @@ export default function SettingsPage() {
                       autoComplete="off"
                       spellCheck={false}
                       value={gitlabToken}
-                      onChange={(e) => setGitlabToken(e.target.value)}
+                      onChange={(e) => {
+                        setGitlabToken(e.target.value);
+                        setGitlabTokenDirty(true);
+                      }}
                       placeholder={
                         state?.gitlab?.token_configured
                           ? `已配置 ${state.gitlab.token_fingerprint || ""}`.trim()

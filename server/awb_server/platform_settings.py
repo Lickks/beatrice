@@ -1,7 +1,7 @@
 """Runtime-overridable platform settings.
 
 Resolution: MySQL ``platform_settings`` > env / TOML bootstrap.
-Admin snapshot returns the gateway API key so the settings page can echo it.
+Admin snapshot returns configured secrets so the settings page can echo them.
 """
 
 from __future__ import annotations
@@ -630,8 +630,9 @@ def delete_model_override(model_id: str, *, actor: str = "admin") -> bool:
 
 
 def snapshot() -> dict[str, Any]:
-    """Admin payload. Includes the gateway key so the settings page can echo it."""
+    """Admin payload. Includes secrets needed to initialize the settings form."""
     key = gateway_api_key()
+    gitlab_key = gitlab_token()
     key_in_db = _has_db(KEY_GATEWAY_KEY)
     key_in_env = bool(_env_str("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
     return {
@@ -676,8 +677,9 @@ def snapshot() -> dict[str, Any]:
         "gitlab": {
             "base_url": gitlab_base_url() or None,
             "project_path": gitlab_project_path() or None,
-            "token_configured": bool(gitlab_token()),
-            "token_fingerprint": _fingerprint(gitlab_token()) if gitlab_token() else None,
+            "token": gitlab_key or None,
+            "token_configured": bool(gitlab_key),
+            "token_fingerprint": _fingerprint(gitlab_key) if gitlab_key else None,
             "configured": gitlab_configured(),
         },
         "model_overrides": model_overrides(),

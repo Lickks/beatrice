@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import os
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+from fastapi import HTTPException
 
 from awb_server import platform_settings as ps
 from awb_server.config import Settings
 from awb_server.rate_limit import RateLimiter
+from awb_server.rpc import RpcRouter
+from awb_server.store import AuthContext, Operator
 
 
 class PlatformSettingsTests(unittest.TestCase):
@@ -30,12 +35,18 @@ class PlatformSettingsTests(unittest.TestCase):
                 "AWB_CLAUDE_PERMISSION_MODE",
                 "AWB_CC_MGR_MAX_LIVE_SESSIONS",
                 "AWB_ISOLATION_MODE",
+                "AWB_GITLAB_BASE_URL",
+                "AWB_GITLAB_PROJECT_PATH",
+                "AWB_GITLAB_TOKEN",
             )
         }
         os.environ["ANTHROPIC_BASE_URL"] = "http://env-gw:3000"
         os.environ["ANTHROPIC_API_KEY"] = "sk-env"
         os.environ["ANTHROPIC_MODEL"] = "env-model"
         os.environ.pop("AWB_PUBLIC_BASE_URL", None)
+        os.environ.pop("AWB_GITLAB_BASE_URL", None)
+        os.environ.pop("AWB_GITLAB_PROJECT_PATH", None)
+        os.environ.pop("AWB_GITLAB_TOKEN", None)
         ps.configure(store=self.store, settings=self.settings)
 
     def tearDown(self) -> None:
@@ -81,6 +92,68 @@ class PlatformSettingsTests(unittest.TestCase):
         ps.apply_patch({"gateway_api_key": "sk-keep"}, actor="admin")
         ps.apply_patch({"gateway_api_key": "   "}, actor="admin")
         self.assertEqual(ps.gateway_api_key(), "sk-keep")
+
+    def test_admin_snapshot_echoes_gitlab_token_and_empty_patch_keeps_it(self) -> None:
+        secret = "glpat-admin-only-secret"
+        ps.apply_patch(
+            {
+                "gitlab_base_url": "https://gitlab.example.com",
+                "gitlab_project_path": "group/project",
+                "gitlab_token": secret,
+            },
+            actor="admin",
+        )
+
+        admin = MagicMock()
+        admin.settings = self.settings
+        admin.platform_settings_get.side_effect = lambda **_: ps.snapshot()
+        router = RpcRouter(self.store, admin=admin)
+        result = router.dispatch(AuthContext(kind="admin"), "admin_platform_settings_get", {})
+
+        self.assertEqual(result["gitlab"]["token"], secret)
+        self.assertNotEqual(result["gitlab"]["token_fingerprint"], secret)
+        self.assertNotIn(secret, json.dumps(result["sources"]))
+
+        ps.apply_patch({"gitlab_token": "   "}, actor="admin")
+        self.assertEqual(ps.gitlab_token(), secret)
+
+    def test_operator_cannot_read_admin_snapshot_or_token_from_public_payload(self) -> None:
+        secret = "glpat-never-public"
+        ps.apply_patch(
+            {
+                "gitlab_base_url": "https://gitlab.example.com",
+                "gitlab_project_path": "group/project",
+                "gitlab_token": secret,
+            },
+            actor="admin",
+        )
+        operator = Operator(
+            id="op-1",
+            name="alice",
+            display_name="Alice",
+            personal_root="/operators/alice",
+            created_at="2026-08-18T00:00:00Z",
+        )
+        admin = MagicMock()
+        admin.settings = self.settings
+        admin.platform_settings_get.side_effect = lambda **_: ps.snapshot()
+        router = RpcRouter(self.store, admin=admin)
+        ctx = AuthContext(kind="operator", operator=operator, token_id="token-1")
+
+        with self.assertRaises(HTTPException) as denied:
+            router.dispatch(ctx, "admin_platform_settings_get", {})
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertEqual(denied.exception.detail["code"], "auth_admin_required")
+
+        public_payload = router.dispatch(ctx, "whoami", {})
+        self.assertNotIn(secret, json.dumps(public_payload))
+        self.assertNotIn("token", public_payload)
+
+        with patch("awb_server.gitlab_issues._request", return_value=[]) as request:
+            issue_payload = router.dispatch(ctx, "issue_list", {})
+        self.assertEqual(request.call_args.args[2], secret)
+        self.assertNotIn(secret, json.dumps(issue_payload))
+        self.assertNotIn("token", issue_payload)
 
     def test_rejects_bad_url_and_permission(self) -> None:
         with self.assertRaises(ValueError):
