@@ -92,6 +92,7 @@ export class RpcClient {
   /** True once the underlying stream emitted 'close' (or dispose() ran). */
   private closedFired = false;
   private disposed = false;
+  private streamError?: Error;
 
   constructor(
     private readonly stream: Duplex,
@@ -252,13 +253,14 @@ export class RpcClient {
       // Reject pending — but keep dispose flag so request() refuses new sends.
       for (const [, entry] of this.pending) {
         if (entry.timer) clearTimeout(entry.timer);
-        entry.reject(new Error('RPC stream closed'));
+        entry.reject(this.streamError ?? new Error('RPC stream closed'));
       }
       this.pending.clear();
       this.onClose?.();
       this.fireClose();
     };
     const onError = (err: Error): void => {
+      this.streamError = err;
       this.onError?.(err);
     };
     this.stream.on('data', onData);

@@ -9,6 +9,7 @@
 import * as net from 'node:net';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { RpcClient, RpcClientError } from '../src/client.js';
@@ -113,5 +114,24 @@ describe('ManagerServer Phase 1 skeleton', () => {
     await ctx!.client.hello();
     const result = await ctx!.client.request<{ echoed: unknown }>('echo/test', { hello: 'world' });
     expect(result.echoed).toEqual({ hello: 'world' });
+  });
+});
+
+describe('RpcClient stream failures', () => {
+  it('rejects pending requests with the original stream error', async () => {
+    const stream = new Duplex({
+      read() {},
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    });
+    const client = new RpcClient(stream);
+    const pending = client.request('query/start', { sessionId: 'x' });
+    const streamError = new Error('cc-mgr daemon failed to start');
+
+    stream.destroy(streamError);
+
+    await expect(pending).rejects.toBe(streamError);
+    client.dispose();
   });
 });

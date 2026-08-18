@@ -54,7 +54,7 @@ export function wsToDuplex(ws: {
   close(): void;
   terminate(): void;
   on(event: 'message', listener: (data: unknown) => void): void;
-  on(event: 'close', listener: () => void): void;
+  on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
   on(event: 'error', listener: (err: Error) => void): void;
   on(event: 'open', listener: () => void): void;
 }): Duplex {
@@ -89,7 +89,10 @@ export function wsToDuplex(ws: {
   ws.on('message', (data) => {
     duplex.push(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
   });
-  ws.on('close', () => duplex.destroy());
+  ws.on('close', (code, reason) => {
+    const message = code === 4410 ? reason.toString('utf8').trim() : '';
+    duplex.destroy(message ? new Error(message) : undefined);
+  });
   ws.on('error', (err) => duplex.destroy(err));
   return duplex;
 }
@@ -107,7 +110,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     close(): void;
     terminate(): void;
     on(event: 'message', listener: (data: unknown) => void): void;
-    on(event: 'close', listener: () => void): void;
+    on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
     on(event: 'error', listener: (err: Error) => void): void;
     on(event: 'open', listener: () => void): void;
   };

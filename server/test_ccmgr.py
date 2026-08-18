@@ -13,8 +13,9 @@ _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.ccmgr import CcMgrHost  # noqa: E402
+from awb_server.ccmgr import CcMgrError, CcMgrHost  # noqa: E402
 from awb_server.config import Settings  # noqa: E402
+from awb_server.execution_node import _safe_ccmgr_close_reason  # noqa: E402
 from awb_server.store import Operator  # noqa: E402
 
 
@@ -36,7 +37,7 @@ def make_operator(**kwargs) -> Operator:
         personal_root="/data/operators/alice",
         created_at="2026-01-01T00:00:00+08:00",
         active=True,
-        isolation_mode="os_user",
+        isolation_mode="os_user_sandbox",
         unix_user="awb_alice",
         unix_uid=30001,
         unix_gid=30001,
@@ -94,7 +95,7 @@ def test_socket_path_per_operator_state_when_os_user() -> None:
         op = make_operator(
             id="op_1",
             home_dir=str(root / "operators" / "alice" / "home"),
-            isolation_mode="os_user",
+            isolation_mode="os_user_sandbox",
         )
         sock = host.socket_path(op.id, op)
         # os_user daemon socket lives under the operator's own state tree
@@ -117,10 +118,21 @@ def test_daemon_env_drops_server_secrets() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         host = make_host(root, bundle=root / "cc-mgr.mjs")
-        saved = os.environ.get("AWB_MYSQL_PASSWORD")
+        saved = {
+            name: os.environ.get(name)
+            for name in (
+                "AWB_MYSQL_PASSWORD",
+                "AWB_ADMIN_TOKEN",
+                "AWB_CC_MGR_SESSION_IDLE_MS",
+                "AWB_CC_MGR_MAX_LIVE_SESSIONS",
+                "CC_MGR_MAX_LIVE_SESSIONS",
+            )
+        }
         os.environ["AWB_MYSQL_PASSWORD"] = "super-secret-db-pass"
         os.environ["AWB_ADMIN_TOKEN"] = "admin-token-secret"
         os.environ["AWB_CC_MGR_SESSION_IDLE_MS"] = "12345"
+        os.environ.pop("AWB_CC_MGR_MAX_LIVE_SESSIONS", None)
+        os.environ.pop("CC_MGR_MAX_LIVE_SESSIONS", None)
         try:
             op = make_operator()
             env = host._build_daemon_env(op, op.id)
@@ -135,23 +147,33 @@ def test_daemon_env_drops_server_secrets() -> None:
             assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "5"
             assert env["CC_MGR_IDLE_REAP_INTERVAL_MS"] == "60000"
         finally:
-            if saved is None:
-                os.environ.pop("AWB_MYSQL_PASSWORD", None)
-                os.environ.pop("AWB_ADMIN_TOKEN", None)
-                os.environ.pop("AWB_CC_MGR_SESSION_IDLE_MS", None)
-            else:
-                os.environ["AWB_MYSQL_PASSWORD"] = saved
-                os.environ.pop("AWB_ADMIN_TOKEN", None)
-                os.environ.pop("AWB_CC_MGR_SESSION_IDLE_MS", None)
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
-def test_daemon_env_off_mode_uses_shared_prefix() -> None:
+def test_daemon_env_requires_operator_identity() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         host = make_host(root, bundle=root / "cc-mgr.mjs")
         env = host._build_daemon_env(None, "alice")
         assert env["USER"].startswith("awb_")
-        assert env.get("CC_MGR_MAX_LIVE_SESSIONS") == "5"
+
+
+def test_ccmgr_close_reason_is_redacted_single_line_and_utf8_bounded(monkeypatch) -> None:
+    secret = "secret-token-value"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    reason = _safe_ccmgr_close_reason(
+        CcMgrError(f"daemon failed\nkey={secret} " + "启动失败" * 40, "ccmgr_exited")
+    )
+
+    assert "\n" not in reason
+    assert secret not in reason
+    assert "[redacted]" in reason
+    assert len(reason.encode("utf-8")) <= 123
+    reason.encode("utf-8").decode("utf-8")
 
 
 def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:

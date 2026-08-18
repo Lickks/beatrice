@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -26,6 +27,7 @@ from .rate_limit import RateLimiter
 from .resource_snapshot import ResourceSnapshotService
 from .rpc import RpcError, RpcRouter
 from .runtime_claude import TurnRuntime
+from .secret_filter import redact_text
 from .store import Store
 from .term import TermError, TermHost
 
@@ -33,6 +35,19 @@ from .term import TermError, TermHost
 class RpcBody(BaseModel):
     method: str
     params: dict[str, Any] | None = Field(default=None)
+
+
+_WS_CLOSE_REASON_MAX_BYTES = 123
+
+
+def _safe_ccmgr_close_reason(error: CcMgrError) -> str:
+    reason = re.sub(r"\s+", " ", redact_text(str(error))).strip()
+    if not reason:
+        reason = "cc-mgr startup failed"
+    encoded = reason.encode("utf-8")
+    if len(encoded) <= _WS_CLOSE_REASON_MAX_BYTES:
+        return reason
+    return encoded[:_WS_CLOSE_REASON_MAX_BYTES].decode("utf-8", errors="ignore").rstrip()
 
 
 def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
@@ -168,7 +183,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.on_event("startup")
     async def startup() -> None:
+        import os
+
         bus.bind_loop(asyncio.get_running_loop())
+        if os.name == "posix":
+            unix_reconcile = await asyncio.to_thread(admin.reconcile_operator_unix_users)
+            if not unix_reconcile.get("ok"):
+                raise RuntimeError(f"operator unix-user reconciliation failed: {unix_reconcile.get('errors')}")
 
         async def orphan_loop() -> None:
             while True:
@@ -322,7 +343,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return
         try:
             await ccmgr.bridge_websocket(websocket, ctx.operator)
-        except (CcMgrError, WebSocketDisconnect):
+        except CcMgrError as error:
+            try:
+                await websocket.close(code=4410, reason=_safe_ccmgr_close_reason(error))
+            except Exception:
+                pass
+        except WebSocketDisconnect:
             try:
                 await websocket.close(code=4410)
             except Exception:
