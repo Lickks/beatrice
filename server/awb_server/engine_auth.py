@@ -185,9 +185,14 @@ def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | 
     Returns (oauth, path, error).
     """
     tried: list[str] = []
+    inaccessible: list[str] = []
     for path in host_credentials_candidates():
         tried.append(str(path))
-        if not path.is_file():
+        try:
+            if not path.is_file():
+                continue
+        except OSError as error:
+            inaccessible.append(f"{path}: {error}")
             continue
         try:
             text = path.read_text(encoding="utf-8").strip()
@@ -203,7 +208,10 @@ def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | 
             log.warning("host claude credentials invalid %s: %s", path, e)
             continue
         return oauth, path, None
-    return None, None, "no host Claude login found; tried: " + ", ".join(tried)
+    detail = "no host Claude login found; tried: " + ", ".join(tried)
+    if inaccessible:
+        detail += "; inaccessible: " + "; ".join(inaccessible)
+    return None, None, detail
 
 
 def sync_from_host_login(*, actor: str = "admin") -> dict[str, Any]:
