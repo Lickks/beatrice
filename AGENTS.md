@@ -140,6 +140,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
 | 个性化 · 记忆 | Codex / Pi 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
 | 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
+| 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
 | 远程控制 | 「我的设备」（device-link） | AWB 登录为 `mode=local`，`deviceLinkAvailable` 为 false |
 
 ### 其它入口

@@ -19,6 +19,14 @@ const expectedXiaohongshuDescriptions: Record<string, string> = {
 };
 
 describe('Settings About social links', () => {
+  it('hides Cindy social and legal links in AWB product mode', () => {
+    expect(aboutSource).toContain('const showCindyExternalLinks = !isAwbProductModeEnabled();');
+    expect(aboutSource).toContain('{showCindyExternalLinks && <SocialLinksPanel />}');
+    expect(aboutSource).toMatch(
+      /showCindyExternalLinks && \(\s*<>\s*<Divider \/>\s*<LegalLinksRows \/>/,
+    );
+  });
+
   it('uses the official destinations and prioritizes the Discord community', () => {
     const discordIndex = aboutSource.indexOf('https://discord.gg/V4yKguac7K');
     const xIndex = aboutSource.indexOf('https://x.com/making_cindy');

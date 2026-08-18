@@ -23,6 +23,7 @@ import { useLogUploadSettings } from '@/hooks/useLogUploadSettings';
 import { extractIpcError } from '@/utils/ipcError';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
 import { StorageManagementCard } from './StorageManagementCard';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion';
 import { LEGAL_LINKS } from '../../../shared/legalLinks';
 
@@ -95,6 +96,7 @@ function renderVersion(state: AgentVersionState, t: (key: string) => string): st
 export function AboutSection() {
   const { t } = useTranslation();
   const claudeCode = useAgentBinaryVersion('claude-code');
+  const showCindyExternalLinks = !isAwbProductModeEnabled();
 
   return (
     <div className="flex flex-col gap-3">
@@ -142,8 +144,12 @@ export function AboutSection() {
         <CrashAutoUploadToggleRow />
         <Divider />
         <UploadLogsRow />
-        <Divider />
-        <LegalLinksRows />
+        {showCindyExternalLinks && (
+          <>
+            <Divider />
+            <LegalLinksRows />
+          </>
+        )}
       </div>
 
       {/* 存储空间(媒体总仓占用 / 清理 / 体检) */}
@@ -152,7 +158,7 @@ export function AboutSection() {
       </h3>
       <StorageManagementCard />
 
-      <SocialLinksPanel />
+      {showCindyExternalLinks && <SocialLinksPanel />}
     </div>
   );
 }
