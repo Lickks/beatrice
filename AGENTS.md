@@ -140,7 +140,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 个性化 · 记忆 | Codex / Pi 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
 | 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
-| 远程控制 | 「我的设备」（device-link） | AWB 登录为 `mode=local`，`deviceLinkAvailable` 为 false |
+| 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
 
 ### 其它入口
 
@@ -148,14 +148,14 @@ feat(awb): daemon no-strip-env + claude_bin capability
 |---|---|---|
 | 左上角 ≡ 菜单 | 资源用量独立窗口 | `MenuButton` 不渲染该项 |
 | 侧栏资料卡 | 下载手机版 | `UserInfoSection` `mobileDownloadEntry = null` |
-| 被控横幅 | 「正在被某设备控制」 | `ControlledBanner` 产品模式直接 return null |
+| 被控横幅 | 「正在被某设备控制」 | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
 | 新建对话 | Codex / Pi 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
 | 自动化任务 / Worker 创建 | Codex / Pi 引擎入口 | `ScheduleChips.AgentTabs`、`CreateWorkerPopover` 同样吃 `awbHiddenVendors()`；AWB 默认 Claude；runner 拒绝 codex/pi |
 | 自动化任务表单 | 飞书 / 企微通知 | `ScheduleFormDialog` 产品模式不渲染这两项（无 Cindy IM 通道） |
 | 自动化任务 · 脚本模式 | 可调用能力（Jira / 飞书 / 派发）+ Cindy 协议说明 | `ScheduleFormDialog` 不渲染选择器；`buildScriptConfig` 强制 `capabilities=[]` |
 | 自动化任务 · 项目下拉 | 「选择其他项目文件夹」本机浏览/上传 | `ScheduleChips.ProjectChip` 产品模式传 `hideLocalWorkspaceActions`；新建工作区走侧栏上传 |
 | 模型下拉 | 「添加模型 / 连接来源」跳本机供应商页 | `ModelSelector` 在产品模式下丢掉 `onNavigateToProviders` |
-| 新建 / 添加远程 | device-link 对端设备目标 | `awbHideDeviceLinkEntry()`；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
+| 新建 / 添加远程 | device-link 对端设备目标 | AWB 编译 flavor 不装载 device-link runtime；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
 | 侧栏会话菜单 | 「导出会话」.cshare | `SessionItem.canExportShare` 要求 `!remoteHostId`，AWB 行自动没这项 |
 | 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |

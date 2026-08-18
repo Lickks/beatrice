@@ -76,5 +76,4 @@ client/apps/desktop/node_modules/.vite
 ```bash
 pnpm --filter desktop test
 node scripts/smoke_awb_product_mode.mjs
-node scripts/e2e_desktop_dual_http.mjs
 ```

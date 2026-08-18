@@ -30,8 +30,8 @@ stay continuous; one task can even be planned, executed in parallel, and
 reviewed by agents on different harness × model combos. She can drive your
 browser, computer and phone, and take work from IM and schedules.
 
-This repository is the open-source **client** for Cindy — the desktop and mobile
-apps plus their shared packages, organized as a pnpm monorepo.
+This repository is the open-source **desktop client** for Cindy, organized as a
+pnpm monorepo.
 
 The client is free to use, and its source code is open under Apache-2.0. Bring
 models your way: sign in to the official Cindy service (usage deducted
@@ -60,7 +60,6 @@ Ready out of the box, never boxed in — start with
 | Path | Description |
 | --- | --- |
 | `apps/desktop` | Electron desktop client |
-| `apps/mobile` | Expo / React Native mobile client |
 | `packages/*` | Shared client capabilities (auth, device-link, agent orchestration, model providers, …) |
 | `apps/*-bin` | Tool binaries shipped with the desktop app; none are committed — claude-code, codex, and ripgrep are downloaded per platform by `pnpm install`, and the Android platform-tools binaries are fetched (pinned version, sha256-verified) before Windows packaging |
 
@@ -106,7 +105,7 @@ pnpm restart:desktop:remote --region=global
 Remote development uses your own Cindy cloud account and existing login state, so
 you can continue existing sessions and work while developing the client. Use `cn`
 for Mainland China accounts and `global` for everyone else; do not rely
-on the internal default. Full desktop, mobile, data-isolation, and validation
+on the internal default. Full desktop, data-isolation, and validation
 workflows are in [`CONTRIBUTING.en.md`](CONTRIBUTING.en.md).
 
 “Skip Sign-In” on the login screen runs local agents without a Cindy account
@@ -161,9 +160,6 @@ and are never uploaded automatically.
 
 **Building from source?** You are not required to keep analytics:
 
-- Mobile is off by default — without TapDB credentials (`clientId` /
-  `clientToken`) injected at build time, `apps/mobile/src/analytics/mobileTapdb.ts`
-  is a no-op;
 - Desktop can be fully stripped by removing the `initTapdb()` call in
   `apps/desktop/src/renderer/index.tsx` (implementation lives in
   `apps/desktop/src/renderer/analytics/`).

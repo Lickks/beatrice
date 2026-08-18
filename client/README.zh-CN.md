@@ -32,8 +32,7 @@ Skill 和工具始终连续；一个任务还可以由不同 Harness × 模型�
 规划、并行执行、独立 review。她能操作浏览器、电脑和手机，并支持从 IM 和
 定时任务派活。
 
-本仓库是 Cindy 的开源**客户端** —— 桌面端、手机端及其共享 packages，以 pnpm
-monorepo 组织。
+本仓库是 Cindy 的开源**桌面客户端**，以 pnpm monorepo 组织。
 
 客户端本身免费使用，源码以 Apache-2.0 开源。模型供给按你的方式来：官方服务
 登录即用、按量透明扣减；一键授权你已有的 **Claude Code / Codex Coding Plan**，
@@ -59,7 +58,6 @@ monorepo 组织。
 | 路径 | 说明 |
 | --- | --- |
 | `apps/desktop` | Electron 桌面客户端 |
-| `apps/mobile` | Expo / React Native 手机客户端 |
 | `packages/*` | 客户端共享能力（鉴权、device-link、agent 编排、模型供应商等） |
 | `apps/*-bin` | 桌面端附带的工具二进制，均不入库；claude-code / codex / ripgrep 由 `pnpm install` 按平台自动下载，Android platform-tools 在 Windows 打包前按 pin 版本下载并校验 sha256 |
 
@@ -102,7 +100,7 @@ pnpm restart:desktop:remote --region=global
 
 Remote 开发会使用你自己的 Cindy 云端账号和现有登录态，因此可以继续已有的会话与工作。
 中国大陆账号必须使用 `cn`，国际版账号必须使用 `global`，不要依赖内部默认值。完整的
-桌面端、手机端、数据隔离和验证流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+桌面端、数据隔离和验证流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 登录页的「跳过登录」不是连接本地服务端，而是无需登录 Cindy 账号即可使用本机
 agent；进入后应用内的账号状态显示为「未登录」。依赖服务端的能力在该状态下不可用。
@@ -146,8 +144,6 @@ Cindy 服务发送在线心跳（仅账号 ID、平台与版本号）。崩溃�
 
 **从源码自行构建**时不必保留统计：
 
-- 移动端默认即关闭 —— 未在构建时注入 TapDB 凭据（`clientId` / `clientToken`）
-  时，`apps/mobile/src/analytics/mobileTapdb.ts` 自动空转；
 - 桌面端可移除 `apps/desktop/src/renderer/index.tsx` 中的 `initTapdb()` 调用
   （实现见 `apps/desktop/src/renderer/analytics/`），即可完全剥离。
 

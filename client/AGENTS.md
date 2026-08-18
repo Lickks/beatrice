@@ -5,7 +5,7 @@
 
 ## 仓库边界
 
-- 本仓库只负责 desktop、mobile 及其共享 packages。
+- 本仓库只负责 desktop 及其 packages。
 - 服务端位于独立仓库；除非用户明确要求，不要跨仓修改服务端。
 - 开始工作前先检查工作区状态和相关源码，不覆盖、不回退用户已有改动。
 
@@ -39,13 +39,6 @@
   `docs/dev-rules/media-storage-and-protocols.md`。
 - 修改 Desktop 数据库 schema、migration、companion script 或运行期数据库访问前，必须
   先读 `docs/dev-rules/database-and-migrations.md`。
-- 开发、调试或验证 Mobile 时，必须先读 `docs/dev-rules/mobile-development.md`。
-- 修改 `apps/mobile` 的原生配置、原生依赖、config plugin 或原生模块（`app.json`、
-  `app.config.js`、`eas.json`、`apps/mobile/package.json`、`plugins/`、`modules/` 等会
-  进入 runtime fingerprint 的输入）前，必须先读 `docs/dev-rules/mobile-development.md`
-  的「冷更边界」：**除非必要，不得提交会改变指纹的改动**；会触发冷更的 PR 与技术框架
-  变动同级，必须由仓库指定的把关人针对冷更明确确认后才能合并——不看改动大小，也不看谁
-  提的，提交者身份不构成例外。
 - 新增或调整产品功能、判断能力应进入 Core / Skill / 插件、设计人机交互或多端体验
   前，必须先读 `docs/product-rules/core-product-principles.md`。
 - 新增或修改 `/review`、Reviewer 任务、成果快照、Finding 协议、复核入口、结果呈现或

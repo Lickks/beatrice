@@ -59,8 +59,7 @@ pnpm ...
 
 ### 未执行的验证
 
-<!-- 没有执行某项验证时，说明原因；没有则写“无”。mobile 本地验证需注明
-branch/worktree、Metro 归属与 __DEV__ build label 证据。 -->
+<!-- 没有执行某项验证时，说明原因；没有则写“无”。 -->
 
 ## 风险
 
@@ -88,10 +87,7 @@ branch/worktree、Metro 归属与 __DEV__ build label 证据。 -->
 基于旧布局的升级用例跑在哪。会让用户已装插件失效或需要重装／重新确认的改动与冷更同级，
 需把关人对该影响明确确认；规则见 docs/dev-rules/plugin-security-and-authoring.md 第 5 节。
 
-改动会改变 mobile runtime fingerprint（即触发冷更）时，还要写明为什么冷更不可避免、
-存量装机的影响范围与发版节奏建议；这类 PR 与技术框架变动同级，需仓库指定的把关人针对
-冷更明确确认后才能合并（提交者身份不构成例外），规则见
-docs/dev-rules/mobile-development.md 的「冷更边界」。 -->
+-->
 
 ### 提交前检查
 

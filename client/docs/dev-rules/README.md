@@ -27,8 +27,6 @@
   `cindy-media://` 协议、引用生命周期与历史兼容边界。
 - [`database-and-migrations.md`](database-and-migrations.md)：Desktop SQLite schema、
   append-only migration、companion script、隔离运行与异步数据库访问规则。
-- [`mobile-development.md`](mobile-development.md)：Mobile 的模拟器开发、分层验证与
-  专项文档入口。
 - [`orca-team-architecture.md`](orca-team-architecture.md)：Orca 多 Agent 协同架构与运行时约束。
 - [`maker-core-and-agent-behavior.md`](maker-core-and-agent-behavior.md)：`packages/maker-core`
   的 Agent 能力归属、代码优先确定性、缓存率／性能／准确性指标不可回退，以及 system
@@ -51,6 +49,6 @@
 - [`configuration-and-overrides.md`](configuration-and-overrides.md)：配置可见性分层、默认值
   与用户 override 分离、默认值迁移与恢复默认语义。
 - [`remote-and-mobile-adaptation.md`](remote-and-mobile-adaptation.md)：SSH 远程工作区、
-  device-link allowlist、手机版入口与功能类 PR 的远程／手机三选一门禁。
+  device-link allowlist 与共享链路恢复故障半径。
 - [`development-workflow.md`](development-workflow.md)：worktree dogfooding 会话契约、提 PR
   与直推 `main` 门禁，以及 Review P0／P1／P2 严重度口径。

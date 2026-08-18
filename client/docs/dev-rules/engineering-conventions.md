@@ -175,9 +175,6 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`
 - **影子 catalog**：有几批不走 i18next 的手写五语 catalog，根脚本只扫 locale JSON、扫不到
   这些 `.ts`。它们由 vitest 直接 import 运行时对象覆盖，复用
   `scripts/shared/glossary-rules.mjs` 的同一套判定，随 `test:unit` 阻断：
-  - mobile：`src/auth/loginMessages.ts`、`src/session/newSessionMessages.ts`、
-    `src/session/fullAccessConfirmationCopy.ts`（Full access 高风险权限提示）→
-    `apps/mobile/src/__tests__/shadowCatalogGlossary.test.ts`
   - desktop：`src/main/applicationMenuLabels.ts`（macOS 原生菜单栏）→
     `apps/desktop/src/main/__tests__/applicationMenuLabels.test.ts`
   - desktop：`src/main/endpointManifestDialogCopy.ts`（启动期端点清单获取失败的系统弹框，
@@ -189,18 +186,15 @@ PR 门禁必须在 Windows 上用两个并行分片完整覆盖 `pnpm test:unit`
     CJK 与标点，免得实参本身影响判定。
 
   新增同类手写 catalog 时记得加进对应测试的 `collectEntries()`。**catalog 要单独成模块**：
-  原先这两份分别嵌在 `bootstrap-electron.ts` 与 `fullAccessConfirmation.ts` 里，测试一 import
-  就会拉起整个 Electron 主进程 / react-native，根本跑不起来——这也是它们长期是盲区的原因。
+	  原先的 catalog 嵌在 `bootstrap-electron.ts` 里，测试一 import 就会拉起整个 Electron
+	  主进程，根本跑不起来——这也是它长期是盲区的原因。
 - **Slack / IM 侧的文案不在任何 locale 文件里**：`src/main/hook-control/interactions.ts` 的
   权限卡片按钮是硬编码中文，与应用内 `permissions.alwaysAllowForSession` 是同一个动作。
   改产品术语时这类「同一动作、两处独立文案」要一起找出来，否则用户在 Slack 和 App 里
   看到两种说法。
 - **批量改术语时必须跑全量 `pnpm test:unit`**：仓库里有若干测试直接断言中文文案
-  （`automationGeneratedSessions.test.ts`、`builtinToolsCollabDescriptionI18n.test.ts`、
-  mobile 的 `sessionMenu.test.ts` 等）。它们是有意的文案锁，改词后要同步更新期望值，
-  不能靠 guard 绿灯就认为改完了。反过来这也是一层兜底——Session→对话 那轮正是
-  `mobileBeatriceVoiceSession.test.ts` 暴露了漏网的「语音识别会话」（ASR WebSocket
-  连接，不是产品对话）。
+	  （`automationGeneratedSessions.test.ts`、`builtinToolsCollabDescriptionI18n.test.ts` 等）。
+	  它们是有意的文案锁，改词后要同步更新期望值，不能靠 guard 绿灯就认为改完了。
 - **有些 locale 文案是 package 源的镜像**：改 locale 时必须同步改源，否则镜像断言会红。
   已知两处：`packages/maker-shared/src/sessionOperation.ts` 的 `DESKTOP_SESSION_CHAT_PLACEHOLDER_ZH_CN`
   （mobile composer placeholder 必须等于 desktop `ccAgent.layout.chatPlaceholder`）、

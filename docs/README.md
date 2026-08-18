@@ -21,7 +21,6 @@ AWB 文档入口。实现以仓库代码为准；本目录只收术语、协议�
 | 文档 | 内容 |
 |---|---|
 | [protocol/RPC方法.md](protocol/RPC方法.md) | `POST /rpc` 方法表 |
-| [protocol/事件流.md](protocol/事件流.md) | SSE / 事件 |
 | [隔离说明.md](隔离说明.md) | Claude 用户态隔离期望 |
 
 ## 决策记录

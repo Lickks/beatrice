@@ -64,7 +64,7 @@
   特别不要写 `process.env.TEMP ?? process.cwd()` 一类跨平台会落入仓库的逻辑。
 - 使用 `path.join`、`path.resolve` 和现有路径策略，不硬编码平台分隔符，不手拼 `~`、
   `%APPDATA%` 等平台目录。
-- 共享 package 不直接依赖 Electron 来猜宿主目录；由 Desktop、Mobile 或测试显式注入路径。
+- 共享 package 不直接依赖 Electron 来猜宿主目录；由 Desktop 或测试显式注入路径。
 - 新模块不得在 import 时创建目录、写文件或复制授权材料。文件系统副作用应在显式初始化
   或用户动作中发生，便于控制路径、失败语义和清理。
 - 临时文件使用唯一目录或文件名，完成、失败和取消路径都应尽力清理；需要跨重启保留的
@@ -80,6 +80,5 @@
 6. 失败、取消和测试结束后，临时数据是否能安全清理？
 
 命中凭证进入仓库或不受信任边界的改动必须阻断。验证命令按
-[`desktop-development.md`](desktop-development.md) 或
-[`mobile-development.md`](mobile-development.md) 选择，并为路径回退、清理和秘密不外泄补
+[`desktop-development.md`](desktop-development.md) 选择，并为路径回退、清理和秘密不外泄补
 定向测试。

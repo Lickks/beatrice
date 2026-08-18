@@ -154,12 +154,9 @@ bash scripts/smoke_mvp_all.sh
 
 ```bash
 python server/smoke_fs.py                      # SMOKE_FS_OK
-python server/smoke_turn.py                    # SMOKE_TURN_OK
 python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-python scripts/smoke_awb_os_isolation.py       # 跨租户负例
 python scripts/smoke_awb_hardening.py          # 限流/吊销/回收
 node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
-node scripts/e2e_desktop_dual_http.mjs         # E2E_DESKTOP_DUAL_HTTP_OK
 ```
 
 ### 启动 Beatrice 桌面
