@@ -15,7 +15,6 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 from awb_server import engine_auth, secret_filter  # noqa: E402
-from awb_server.events import Event, EventBus  # noqa: E402
 
 
 class SecretFilterTests(unittest.TestCase):
@@ -67,22 +66,6 @@ class SecretFilterTests(unittest.TestCase):
         self.assertNotIn("sk-ant-secret-access-XYZ123456789", out)
         parsed = json.loads(out)
         self.assertEqual(parsed["type"], "tool_result")
-
-    def test_event_bus_redacts_on_publish(self) -> None:
-        bus = EventBus()
-        bus.publish(
-            Event(
-                type="tool_result",
-                session_id="s1",
-                turn_id="t1",
-                data={"content": "printenv → sk-ant-secret-access-XYZ123456789"},
-            )
-        )
-        hist = bus._history["s1"]  # type: ignore[attr-defined]
-        self.assertEqual(len(hist), 1)
-        dumped = json.dumps(hist[0].data)
-        self.assertNotIn("sk-ant-secret-access-XYZ123456789", dumped)
-        self.assertIn(secret_filter.REDACTED, dumped)
 
     def test_short_values_not_redacted(self) -> None:
         out = secret_filter.redact_text("hello world", secrets=("short",))

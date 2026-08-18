@@ -37,7 +37,6 @@ def make_operator(**kwargs) -> Operator:
         personal_root="/data/operators/alice",
         created_at="2026-01-01T00:00:00+08:00",
         active=True,
-        isolation_mode="os_user_sandbox",
         unix_user="awb_alice",
         unix_uid=30001,
         unix_gid=30001,
@@ -95,8 +94,7 @@ def test_socket_path_per_operator_state_when_os_user() -> None:
         op = make_operator(
             id="op_1",
             home_dir=str(root / "operators" / "alice" / "home"),
-            isolation_mode="os_user_sandbox",
-        )
+            )
         sock = host.socket_path(op.id, op)
         # os_user daemon socket lives under the operator's own state tree
         assert str(sock) == str(root / "operators" / "alice" / "state" / "ccmgr" / "op_1.sock")

@@ -11,7 +11,7 @@ from .isolation import (
     is_posix,
     repair_os_tree,
 )
-from .store import UNCHANGED, Operator, Store, new_initial_password
+from .store import UNCHANGED, Operator, Store
 
 
 class AdminService:
@@ -78,7 +78,7 @@ class AdminService:
         """Create an operator account fully ready for product use.
 
         Product contract:
-          1. MySQL operators row (+ 系统生成一次性初始密码，仅本次返回明文)
+          1. MySQL operators row
           2. personal_root + workspaces/
           3. Linux user (useradd) + uid/gid bound
           4. ensure_os_tree (home/.claude/tmp, workspaces, state → 0700 op-owned)
@@ -86,7 +86,6 @@ class AdminService:
 
         Fail closed when the POSIX identity or sandbox cannot be provisioned.
         """
-        mode = "os_user_sandbox"
         cred = (credential_mode or self.settings.credential_default_mode).strip().lower()
         if cred not in ("inherit", "operator_file", "operator_env"):
             cred = "inherit"
@@ -130,7 +129,6 @@ class AdminService:
         op = self.store.create_operator(
             name,
             display_name,
-            isolation_mode=mode,
             unix_user=op_unix_user,
             unix_uid=op_uid,
             unix_gid=op_gid,
@@ -139,10 +137,6 @@ class AdminService:
             created_unix=created_unix,
             workspace_quota_bytes=workspace_quota_bytes,
         )
-        # 账号登录主路径：建号即生成一次性初始密码（明文只出现在本次返回值里）。
-        initial_password = new_initial_password()
-        self.store.set_operator_password(op.name, initial_password)
-
         # Full OS tree + ownership right after create (not a separate admin click).
         if auto_provision and op.unix_user and op.unix_uid is not None:
             try:
@@ -204,7 +198,6 @@ class AdminService:
             "created_at": op.created_at,
             "active": op.active,
             "default_workspace": ws,
-            "isolation_mode": op.isolation_mode,
             "unix_user": op.unix_user,
             "unix_uid": op.unix_uid,
             "unix_gid": op.unix_gid,
@@ -218,7 +211,6 @@ class AdminService:
                 and provision is not None
                 and provision.get("ok")
             ),
-            "initial_password": initial_password,
         }
         if provision is not None:
             out["provision"] = provision
@@ -247,9 +239,8 @@ class AdminService:
                     uid_max=settings.isolation_uid_max,
                 )
                 home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
-                op = self.store.set_operator_isolation(
+                op = self.store.set_operator_os_binding(
                     op.id,
-                    isolation_mode="os_user_sandbox",
                     unix_user=user,
                     unix_uid=uid,
                     unix_gid=gid,
@@ -274,86 +265,6 @@ class AdminService:
         if not op:
             return {"ok": False, "code": "not_found", "error": "operator not found"}
         return doctor_operator(op, settings or self.settings, store=self.store)
-
-    def set_operator_isolation(
-        self,
-        name_or_id: str,
-        *,
-        unix_user: str | None = None,
-        unix_uid: int | None = None,
-        unix_gid: int | None = None,
-        home_dir: str | None = None,
-        created_unix: bool = False,
-    ) -> dict[str, Any]:
-        """Bind an admin-created Linux user to an operator (Web admin path).
-
-        The admin creates the unix user on the host first; this only records the
-        binding and (when provision requested) fixes the OS tree ownership. If
-        uid/gid are omitted we resolve them from the host's passwd.
-        """
-        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
-        if not op:
-            return {"ok": False, "code": "not_found", "error": "operator not found"}
-        mode = "os_user_sandbox"
-        user = unix_user or op.unix_user
-        uid, gid = unix_uid, unix_gid
-        if uid is not None:
-            peers = [
-                peer
-                for peer in self.store.find_operators_by_unix_uid(int(uid))
-                if peer.id != op.id
-            ]
-            if peers:
-                names = ", ".join(peer.name for peer in peers)
-                return {
-                    "ok": False,
-                    "code": "isolation_uid_conflict",
-                    "error": f"uid {int(uid)} is already bound to {names}",
-                }
-        if not is_posix():
-            return {
-                "ok": False,
-                "code": "isolation_not_posix",
-                "error": "OS isolation requires a POSIX host",
-            }
-        if user and (uid is None or gid is None):
-            import pwd  # noqa: PLC0415
-
-            try:
-                entry = pwd.getpwnam(user)
-                uid, gid = entry.pw_uid, entry.pw_gid
-            except KeyError:
-                return {
-                    "ok": False,
-                    "code": "unix_user_missing",
-                    "error": f"unix user {user!r} does not exist; create it first "
-                    "(sudo useradd -m -s /usr/sbin/nologin -u <uid> {user})",
-                }
-        home = home_dir or op.home_dir or str(Path(op.personal_root).resolve() / "home")
-        try:
-            updated = self.store.set_operator_isolation(
-                op.id,
-                isolation_mode=mode,
-                unix_user=user,
-                unix_uid=uid,
-                unix_gid=gid,
-                home_dir=home,
-                created_unix=created_unix,
-            )
-        except ValueError as e:
-            return {"ok": False, "code": "bad_params", "error": str(e)}
-        if not updated:
-            return {"ok": False, "code": "not_found", "error": "operator not found"}
-        return {
-            "ok": True,
-            "name": updated.name,
-            "isolation_mode": updated.isolation_mode,
-            "unix_user": updated.unix_user,
-            "unix_uid": updated.unix_uid,
-            "unix_gid": updated.unix_gid,
-            "home_dir": updated.home_dir,
-            "lifecycle": updated.lifecycle,
-        }
 
     def suspend_operator(self, name_or_id: str, *, reason: str = "") -> dict[str, Any]:
         op = self.store.set_operator_lifecycle(name_or_id, "suspended")
@@ -462,9 +373,8 @@ class AdminService:
                 "error": str(e),
             }
         home = op.home_dir or str(Path(op.personal_root).resolve() / "home")
-        updated = self.store.set_operator_isolation(
+        updated = self.store.set_operator_os_binding(
             op.id,
-            isolation_mode="os_user_sandbox",
             unix_user=user,
             unix_uid=uid,
             unix_gid=gid,
@@ -599,7 +509,6 @@ class AdminService:
             "created_at": op.created_at,
             "active": op.active,
             "lifecycle": op.lifecycle,
-            "isolation_mode": op.isolation_mode,
             "unix_user": op.unix_user,
             "unix_uid": op.unix_uid,
             "unix_gid": op.unix_gid,
@@ -649,24 +558,6 @@ class AdminService:
         if not op:
             return None
         return {"name": op.name, "active": op.active}
-
-    def reset_operator_password(self, name_or_id: str) -> dict[str, Any]:
-        """生成新密码并设置。
-
-        忘记密码/两边都忘了的场景统一走这里：不依赖旧密码，生成新密码返回
-        明文一次（关闭后只能再次重置）。
-        """
-        op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
-        if not op:
-            return {"ok": False, "code": "not_found", "error": "operator not found"}
-        password = new_initial_password()
-        self.store.set_operator_password(op.name, password)
-        return {
-            "ok": True,
-            "operator": op.name,
-            "display_name": op.display_name,
-            "password": password,
-        }
 
     def operator_usage(
         self, operator_name: str, *, days: int = 30

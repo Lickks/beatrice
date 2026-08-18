@@ -51,7 +51,6 @@ def make_operator(**kwargs) -> Operator:
         personal_root="/data/operators/alice",
         created_at="2026-01-01T00:00:00+08:00",
         active=True,
-        isolation_mode="os_user_sandbox",
         unix_user="awb_alice",
         unix_uid=30001,
         unix_gid=30001,
@@ -436,7 +435,6 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     workspace_file.parent.mkdir(parents=True)
     workspace_file.write_bytes(b"data")
     op = make_operator(
-        isolation_mode="os_user_sandbox",
         personal_root=str(root),
         home_dir=str(root / "home"),
     )
@@ -503,7 +501,6 @@ def test_doctor_sandbox_shell_smoke_ok() -> None:
     import awb_server.isolation as iso
 
     op = make_operator(
-        isolation_mode="os_user_sandbox",
         personal_root=tempfile.gettempdir(),
         home_dir=str(Path(tempfile.gettempdir()) / "home"),
     )
@@ -530,7 +527,6 @@ def test_doctor_sandbox_shell_smoke_fails_on_exit() -> None:
     import awb_server.isolation as iso
 
     op = make_operator(
-        isolation_mode="os_user_sandbox",
         personal_root=tempfile.gettempdir(),
         home_dir=str(Path(tempfile.gettempdir()) / "home"),
     )
@@ -556,7 +552,7 @@ def test_doctor_sandbox_shell_smoke_skipped_non_posix() -> None:
     """Non-POSIX hosts skip the sandbox probe (no bwrap sandbox there)."""
     import awb_server.isolation as iso
 
-    op = make_operator(isolation_mode="os_user_sandbox")
+    op = make_operator()
     orig = iso.is_posix
     iso.is_posix = lambda: False
     try:
@@ -575,8 +571,7 @@ def test_build_bwrap_command_shape() -> None:
         (root / "home").mkdir(parents=True)
         (root / "workspaces" / "default").mkdir(parents=True)
         op = make_operator(
-            isolation_mode="os_user_sandbox",
-            personal_root=str(root),
+                personal_root=str(root),
             home_dir=str(root / "home"),
         )
         cwd = root / "workspaces" / "default"

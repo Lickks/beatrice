@@ -6,14 +6,11 @@ import json
 import time
 
 import pytest
-from fastapi import HTTPException
 
 from awb_server import engine_auth
 from awb_server import models as modelsmod
 from awb_server import platform_settings as platset
 from awb_server.admin_service import AdminService
-from awb_server.rpc import RpcRouter
-from awb_server.store import AuthContext
 
 
 class _FakeStore:
@@ -127,30 +124,6 @@ def test_subscription_force_refresh_uses_last_known_good(monkeypatch) -> None:
     assert [m["id"] for m in stale["models"]] == ["claude-known"]
 
 
-def test_admin_model_catalog_refresh_is_admin_only_and_does_not_stop_daemon(monkeypatch) -> None:
-    service = AdminService(_FakeStore())  # type: ignore[arg-type]
-    stopped: list[bool] = []
-    service.ccmgr = type("CcMgr", (), {"stop_all": lambda self: stopped.append(True)})()
-    router = RpcRouter(_FakeStore(), admin=service)  # type: ignore[arg-type]
-    catalog = {
-        "models": [{"id": "m1"}],
-        "default_model": "m1",
-        "source": "gateway",
-        "error": None,
-        "auth_mode": "gateway",
-    }
-    monkeypatch.setattr(modelsmod, "list_models", lambda *, force_refresh=False: catalog)
-
-    result = router.dispatch(AuthContext(kind="admin"), "admin_model_catalog_refresh", {})
-    assert result["catalog"] == catalog
-    assert result["stale"] is False
-    assert stopped == []
-
-    with pytest.raises(HTTPException) as exc:
-        router.dispatch(AuthContext(kind="operator"), "admin_model_catalog_refresh", {})
-    assert exc.value.status_code == 403
-
-
 def test_gateway_settings_invalidate_before_probe_and_stop_daemon(monkeypatch) -> None:
     service = AdminService(_FakeStore())  # type: ignore[arg-type]
     events: list[str] = []
@@ -256,22 +229,18 @@ def test_list_models_merges_manual_overrides(monkeypatch) -> None:
 
 
 def test_sdk_model_string_uses_override_window() -> None:
-    from awb_server.runtime_claude import TurnRuntime
-
-    rt = TurnRuntime.__new__(TurnRuntime)
-
     # known 1M model stays 1M-suffixed by default
-    assert rt._sdk_model_string("deepseek-v4-flash") == "deepseek-v4-flash[1m]"
+    assert modelsmod.claude_runtime_model_id("deepseek-v4-flash") == "deepseek-v4-flash[1m]"
     # unknown model without override: no suffix
-    assert rt._sdk_model_string("custom-model") == "custom-model"
+    assert modelsmod.claude_runtime_model_id("custom-model") == "custom-model"
 
     # admin demotes deepseek to 200K -> suffix must disappear
     platset.set_model_override("deepseek-v4-flash", context_window=200_000, actor="test")
-    assert rt._sdk_model_string("deepseek-v4-flash") == "deepseek-v4-flash"
+    assert modelsmod.claude_runtime_model_id("deepseek-v4-flash") == "deepseek-v4-flash"
 
     # admin promotes an unknown model to 1M -> suffix must appear
     platset.set_model_override("custom-model", context_window=1_000_000, actor="test")
-    assert rt._sdk_model_string("custom-model") == "custom-model[1m]"
+    assert modelsmod.claude_runtime_model_id("custom-model") == "custom-model[1m]"
 
 
 def test_apply_patch_model_overrides() -> None:

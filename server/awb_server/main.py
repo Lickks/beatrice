@@ -60,8 +60,10 @@ def normalize_role(value: object) -> str:
 
 def route_available(role: str, path: str) -> bool:
     normalized = normalize_role(role)
+    if path.startswith(("/events", "/stream")):
+        return False
     if normalized == "control-plane":
-        return not path.startswith(("/fs", "/events", "/stream", "/cc-mgr", "/term", "/internal/admin"))
+        return not path.startswith(("/fs", "/cc-mgr", "/term", "/internal/admin"))
     return not path.startswith(("/admin", "/client-updates")) and path != "/auth/login"
 
 
@@ -337,7 +339,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "home_node_id": assignment["node_id"] if assignment else None,
             "home_node_name": node.get("name") if node else None,
             "assignment_revision": assignment["revision"] if assignment else None,
-            "isolation_mode": "os_user_sandbox",
             "workspace_count": len(disk.get("workspaces") or []),
             "session_count": int(live_sessions.get("count") or 0),
             "last_session_at": resource_user.get("last_activity_at"),
@@ -996,7 +997,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
         "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),
         "admin_operator_node_quota_set": lambda p: _operator_node_call(p, "user_quota_set"),
-        "admin_operator_node_isolation_set": lambda p: _operator_node_call(p, "user_isolation_set"),
         "admin_operator_node_doctor": lambda p: _operator_node_call(p, "user_doctor"),
         "admin_operator_node_provision": lambda p: _operator_node_call(p, "user_provision"),
         "admin_operator_node_runtime_stop": lambda p: _operator_node_call(p, "user_runtime_stop"),

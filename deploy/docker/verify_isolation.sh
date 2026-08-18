@@ -39,7 +39,7 @@ import os
 
 s = Settings(data_dir=Path("/data"))
 op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
-    isolation_mode="os_user_sandbox", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
     home_dir="/data/isolation/operators/alice/home", created_unix=True)
 env = build_child_env(s, unix_user="awb_dock_alice", home_dir=Path("/data/isolation/operators/alice/home"))
 p = spawn_as_operator(s, op_a, ["sh","-c","id > /data/isolation/operators/alice/home/id.txt && echo HOME=$HOME >> /data/isolation/operators/alice/home/id.txt"], cwd=Path("/data/isolation/operators/alice"), env=env)
@@ -75,7 +75,7 @@ from awb_server.store import Operator
 from pathlib import Path
 s = Settings(data_dir=Path("/data"))
 op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
-    isolation_mode="os_user_sandbox", unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
+    unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
     home_dir="/data/isolation/operators/alice/home", created_unix=True)
 doc = doctor_operator(op_a, s)
 print("doctor:", {c["name"]: c["ok"] for c in doc["checks"]}, "all_ok=", doc["ok"])
@@ -101,7 +101,6 @@ s = Settings(
 root = Path("/data/isolation/operators/alice")
 op = Operator(
     "op_alice", "alice", "Alice", str(root), "2026-01-01",
-    isolation_mode="os_user_sandbox",
     unix_user="awb_dock_alice", unix_uid=30001, unix_gid=30001,
     home_dir=str(root / "home"), created_unix=True,
 )

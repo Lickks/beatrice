@@ -7,12 +7,10 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-from fastapi import HTTPException
-
 from awb_server import platform_settings as ps
 from awb_server.config import Settings
 from awb_server.rate_limit import RateLimiter
-from awb_server.rpc import RpcRouter
+from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext, Operator
 
 
@@ -104,11 +102,7 @@ class PlatformSettingsTests(unittest.TestCase):
             actor="admin",
         )
 
-        admin = MagicMock()
-        admin.settings = self.settings
-        admin.platform_settings_get.side_effect = lambda **_: ps.snapshot()
-        router = RpcRouter(self.store, admin=admin)
-        result = router.dispatch(AuthContext(kind="admin"), "admin_platform_settings_get", {})
+        result = ps.snapshot()
 
         self.assertEqual(result["gitlab"]["token"], secret)
         self.assertNotEqual(result["gitlab"]["token_fingerprint"], secret)
@@ -134,16 +128,11 @@ class PlatformSettingsTests(unittest.TestCase):
             personal_root="/operators/alice",
             created_at="2026-08-18T00:00:00Z",
         )
-        admin = MagicMock()
-        admin.settings = self.settings
-        admin.platform_settings_get.side_effect = lambda **_: ps.snapshot()
-        router = RpcRouter(self.store, admin=admin)
+        router = RpcRouter(self.store, settings=self.settings)
         ctx = AuthContext(kind="operator", operator=operator)
 
-        with self.assertRaises(HTTPException) as denied:
+        with self.assertRaisesRegex(RpcError, "unknown method admin_platform_settings_get"):
             router.dispatch(ctx, "admin_platform_settings_get", {})
-        self.assertEqual(denied.exception.status_code, 403)
-        self.assertEqual(denied.exception.detail["code"], "auth_admin_required")
 
         public_payload = router.dispatch(ctx, "whoami", {})
         self.assertNotIn(secret, json.dumps(public_payload))

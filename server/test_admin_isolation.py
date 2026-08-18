@@ -46,7 +46,7 @@ def _sandbox_provision(
         mock.patch("awb_server.admin_service.repair_os_tree", return_value=None),
         mock.patch(
             "awb_server.admin_service.doctor_operator",
-            return_value={"ok": doctor_ok, "mode": "os_user_sandbox", "checks": []},
+            return_value={"ok": doctor_ok, "checks": []},
         ),
     ):
         yield
@@ -62,12 +62,10 @@ def test_create_operator_always_provisions_sandbox() -> None:
         svc, store, _ = _service(Path(td))
         result = _create(svc)
         operator = store.get_operator_by_name("alice")
-        assert result["isolation_mode"] == "os_user_sandbox"
         assert result["unix_user"] == "awb_alice"
         assert result["provisioned"] is True
         assert result["default_workspace"] is not None
         assert operator is not None
-        assert operator.isolation_mode == "os_user_sandbox"
         assert operator.unix_uid == 30001
 
 
@@ -128,6 +126,28 @@ def test_store_startup_physically_drops_legacy_auth_tables() -> None:
                 assert cur.fetchall() == ()
 
 
+def test_store_startup_drops_control_plane_only_operator_columns() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _, store, settings = _service(root)
+        with store._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("ALTER TABLE operators ADD COLUMN password_hash VARCHAR(256) NULL")
+                cur.execute(
+                    "ALTER TABLE operators ADD COLUMN isolation_mode VARCHAR(32) NULL"
+                )
+        Store(settings.mysql_config(), root / "operators")
+        with store._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
+                    "AND COLUMN_NAME IN ('password_hash', 'isolation_mode')",
+                    (settings.mysql_config().database,),
+                )
+                assert cur.fetchall() == ()
+
+
 def test_archive_preserves_unix_identity() -> None:
     with tempfile.TemporaryDirectory() as td:
         svc, store, _ = _service(Path(td))
@@ -143,9 +163,9 @@ def test_archive_preserves_unix_identity() -> None:
         assert after.home_dir == before.home_dir
 
 
-def test_set_unix_identity_rejects_duplicate_uid() -> None:
+def test_store_rejects_duplicate_uid_binding() -> None:
     with tempfile.TemporaryDirectory() as td:
-        svc, store, _ = _service(Path(td))
+        _, store, _ = _service(Path(td))
         store.create_operator(
             "marcus",
             "Marcus",
@@ -154,16 +174,18 @@ def test_set_unix_identity_rejects_duplicate_uid() -> None:
             unix_gid=30003,
             created_unix=True,
         )
-        store.create_operator("smoke", "Smoke")
-        with mock.patch("os.name", "posix"):
-            result = svc.set_operator_isolation(
+        try:
+            store.create_operator(
                 "smoke",
+                "Smoke",
                 unix_user="awb_smoke",
                 unix_uid=30003,
                 unix_gid=30003,
             )
-        assert result["ok"] is False
-        assert result["code"] == "isolation_uid_conflict"
+        except ValueError as error:
+            assert "operator already exists" in str(error)
+        else:
+            raise AssertionError("expected duplicate unix uid to be rejected")
 
 
 def test_provision_repairs_missing_identity() -> None:
@@ -250,6 +272,5 @@ def test_operator_list_reports_unix_identity() -> None:
         svc, _, _ = _service(Path(td))
         _create(svc)
         alice = next(row for row in svc.list_operators() if row["name"] == "alice")
-        assert alice["isolation_mode"] == "os_user_sandbox"
         assert alice["unix_user"] == "awb_alice"
         assert alice["lifecycle"] == "active"

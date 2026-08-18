@@ -444,7 +444,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 "admin_operator_node_workspace_list": ("user_workspace_list", {}),
                 "admin_operator_node_workspace_create": ("user_workspace_create", {"name": "docs"}),
                 "admin_operator_node_quota_set": ("user_quota_set", {"workspace_quota_bytes": 0}),
-                "admin_operator_node_isolation_set": ("user_isolation_set", {"unix_uid": 12001}),
                 "admin_operator_node_doctor": ("user_doctor", {}),
                 "admin_operator_node_provision": ("user_provision", {}),
                 "admin_operator_node_runtime_stop": ("user_runtime_stop", {}),

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
 
 from awb_server.ccmgr import CcMgrHost
 from awb_server.config import Settings
@@ -221,12 +220,11 @@ def test_ccmgr_request_performs_hello_then_session_list(tmp_path: Path) -> None:
     assert [request["method"] for request in received] == ["protocol/hello", "session/list"]
 
 
-def test_rpc_admin_gate_and_ccmgr_status_scoping(tmp_path: Path) -> None:
+def test_ccmgr_status_scoping(tmp_path: Path) -> None:
     op = _operator(tmp_path / "op")
     store = SimpleNamespace()
     ccmgr = FakeCcMgr(100)
-    admin = SimpleNamespace(settings=Settings(data_dir=tmp_path))
-    router = RpcRouter(store, ccmgr=ccmgr, admin=admin)  # type: ignore[arg-type]
+    router = RpcRouter(store, ccmgr=ccmgr, settings=Settings(data_dir=tmp_path))  # type: ignore[arg-type]
     operator_ctx = AuthContext(kind="operator", operator=op)
     admin_ctx = AuthContext(kind="admin")
 
@@ -234,9 +232,3 @@ def test_rpc_admin_gate_and_ccmgr_status_scoping(tmp_path: Path) -> None:
     assert ccmgr.status_args[-1] == op.id
     router.ccmgr_status(admin_ctx, {})
     assert ccmgr.status_args[-1] is None
-    with pytest.raises(HTTPException) as exc:
-        router.admin_resource_snapshot(operator_ctx, {})
-    assert exc.value.status_code == 403
-
-    router.resources = SimpleNamespace(snapshot=lambda refresh=False: {"refresh": refresh})
-    assert router.admin_resource_snapshot(admin_ctx, {"refresh": True}) == {"refresh": True}

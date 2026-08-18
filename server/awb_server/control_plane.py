@@ -5,22 +5,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Header, HTTPException, Request
-
-from .auth import extract_bearer, secrets_equal
-from .config import Settings
 from .control_store import (
     AuthenticationError,
     ConflictError,
-    ControlStore,
-    ControlStoreError,
     ControlStoreProtocol,
     NotFoundError,
     hash_secret,
     iso_utc,
     new_opaque_token,
 )
-from .node_tokens import NodeTokenSigner, load_or_create_private_key
+from .node_tokens import NodeTokenSigner
 
 ROLE_CONTROL_PLANE = "control-plane"
 ROLE_EXECUTION_NODE = "execution-node"
@@ -437,178 +431,3 @@ class ControlPlaneService:
     @staticmethod
     def _timestamp(value: int) -> str:
         return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds")
-
-
-def create_control_plane_app(settings: Settings) -> FastAPI:
-    """Build the Control Plane HTTP API without execution-node runtime dependencies."""
-    if settings.role != ROLE_CONTROL_PLANE:
-        raise ValueError("create_control_plane_app requires role=control-plane")
-    if settings.control_signing_key_path is None:
-        raise ValueError("control_signing_key_path is required")
-    store = ControlStore(settings.control_mysql_config())
-    signer = NodeTokenSigner(load_or_create_private_key(settings.control_signing_key_path))
-    service = ControlPlaneService(
-        store,
-        signer,
-        control_session_ttl_seconds=settings.control_session_ttl_sec,
-        node_access_ttl_seconds=settings.node_access_token_ttl_sec,
-        node_admin_ttl_seconds=settings.node_admin_token_ttl_sec,
-    )
-    app = FastAPI(title="Beatrice Control Plane", version="0.1.0")
-    app.state.role = ROLE_CONTROL_PLANE
-    app.state.control_store = store
-    app.state.control_plane = service
-    app.state.node_token_public_key = signer.public_key_pem
-
-    def admin_required(authorization: str | None) -> None:
-        token = extract_bearer(authorization)
-        if not token or not secrets_equal(token, settings.admin_token):
-            raise HTTPException(status_code=401, detail={"code": "admin_auth_required"})
-
-    def node_credential(authorization: str | None) -> str:
-        token = extract_bearer(authorization)
-        if not token:
-            raise HTTPException(status_code=401, detail={"code": "node_credential_required"})
-        return token
-
-    def translate_error(exc: Exception) -> HTTPException:
-        if isinstance(exc, (AuthenticationError, LoginError)):
-            return HTTPException(status_code=401, detail={"code": exc.code, "error": str(exc)})
-        if isinstance(exc, NotFoundError):
-            return HTTPException(status_code=404, detail={"code": exc.code, "error": str(exc)})
-        if isinstance(exc, ConflictError):
-            return HTTPException(status_code=409, detail={"code": exc.code, "error": str(exc)})
-        if isinstance(exc, ImmutableUsernameError):
-            return HTTPException(status_code=400, detail={"code": exc.code, "error": str(exc)})
-        if isinstance(exc, (ValidationError, ValueError)):
-            return HTTPException(status_code=422, detail={"code": "validation_error", "error": str(exc)})
-        return HTTPException(status_code=500, detail={"code": "control_plane_error"})
-
-    @app.get("/health")
-    def health() -> dict[str, Any]:
-        return {"ok": True, "role": ROLE_CONTROL_PLANE, "schema_version": 1}
-
-    @app.get("/node-token-public-key")
-    def node_token_public_key() -> dict[str, str]:
-        return {"algorithm": "Ed25519", "public_key_pem": signer.public_key_pem}
-
-    @app.post("/admin/nodes")
-    async def create_node(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            return service.create_node(**await request.json())
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.get("/admin/nodes")
-    def list_nodes(authorization: str | None = Header(default=None)) -> list[dict[str, Any]]:
-        admin_required(authorization)
-        return service.list_nodes()
-
-    @app.get("/admin/nodes/{node_id}")
-    def get_node(node_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            return service.get_node(node_id)
-        except ControlStoreError as exc:
-            raise translate_error(exc) from exc
-
-    @app.patch("/admin/nodes/{node_id}")
-    async def update_node(node_id: str, request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            return service.update_node(node_id, **await request.json())
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/admin/nodes/{node_id}/rotate-credential")
-    def rotate_node_credential(node_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            return service.rotate_node_credential(node_id)
-        except ControlStoreError as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/admin/users")
-    async def create_user(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            return service.create_user(**await request.json())
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.patch("/admin/users/{user_id}")
-    async def update_user(user_id: str, request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            return service.update_user(user_id, **await request.json())
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.put("/admin/users/{user_id}/node")
-    async def assign_user(user_id: str, request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        admin_required(authorization)
-        try:
-            payload = await request.json()
-            return service.assign_user(user_id, str(payload.get("node_id", "")))
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/node/register")
-    async def register_node(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        try:
-            payload = await request.json()
-            metadata = {"reported_name": payload["name"]} if payload.get("name") else None
-            return service.register_node(
-                node_id=str(payload.get("node_id", "")),
-                credential=node_credential(authorization),
-                public_url=payload.get("public_url"),
-                server_version=payload.get("server_version"),
-                metadata=metadata,
-            )
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/node/heartbeat")
-    async def heartbeat_node(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        try:
-            payload = await request.json()
-            metadata = {
-                key: payload[key]
-                for key in ("resources", "subscription", "live_sessions")
-                if key in payload
-            }
-            return service.heartbeat_node(
-                node_id=str(payload.get("node_id", "")),
-                credential=node_credential(authorization),
-                server_version=payload.get("server_version"),
-                metadata=metadata,
-            )
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/auth/login")
-    async def password_login(request: Request) -> dict[str, Any]:
-        try:
-            return service.password_login(**await request.json())
-        except (ControlStoreError, ControlPlaneError, TypeError, ValueError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/auth/refresh-node-token")
-    def refresh_node_token(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        token = extract_bearer(authorization)
-        if not token:
-            raise HTTPException(status_code=401, detail={"code": "control_session_required"})
-        try:
-            return service.refresh_node_token(token)
-        except (ControlStoreError, ControlPlaneError) as exc:
-            raise translate_error(exc) from exc
-
-    @app.post("/auth/logout")
-    def logout(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        token = extract_bearer(authorization)
-        if not token:
-            raise HTTPException(status_code=401, detail={"code": "control_session_required"})
-        return service.logout(token)
-
-    return app

@@ -112,7 +112,7 @@ class NodeOperations:
         "permission_mode", "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "rate_limit_enabled", "rate_limit_max",
         "rate_limit_window_sec", "upload_max_bytes", "workspace_quota_enabled",
-        "workspace_quota_bytes", "isolation_default_mode",
+        "workspace_quota_bytes",
     }
 
     def __init__(
@@ -171,7 +171,6 @@ class NodeOperations:
             "user_workspace_list": self.user_workspace_list,
             "user_workspace_create": self.user_workspace_create,
             "user_quota_set": self.user_quota_set,
-            "user_isolation_set": self.user_isolation_set,
             "user_doctor": self.user_doctor,
             "user_provision": self.user_provision,
             "user_runtime_stop": self.user_runtime_stop,
@@ -311,8 +310,6 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported settings fields: {fields}", "bad_params")
-        if "isolation_default_mode" in params and params["isolation_default_mode"] != "os_user_sandbox":
-            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         return self.admin.platform_settings_set(params)
 
     def runtime_config_apply(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -341,8 +338,6 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported runtime config fields: {fields}", "bad_params")
-        if str(values.get("isolation_default_mode") or "os_user_sandbox") != "os_user_sandbox":
-            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         if auth_mode is not None:
             self.admin.engine_auth_set(str(auth_mode))
         self.admin.platform_settings_set(values)
@@ -414,34 +409,6 @@ class NodeOperations:
             raise NodeOpsError("user not found", "not_found")
         return result
 
-    def user_isolation_set(self, params: dict[str, Any]) -> dict[str, Any]:
-        operator = self._operator(params)
-        allowed = {
-            "user_id", "operator_id", "operator", "name", "isolation_mode",
-            "unix_user", "unix_uid", "unix_gid", "home_dir", "created_unix",
-        }
-        unknown = set(params) - allowed
-        if unknown:
-            fields = ", ".join(sorted(unknown))
-            raise NodeOpsError(f"unsupported isolation fields: {fields}", "bad_params")
-        requested_mode = str(params.get("isolation_mode") or "os_user_sandbox").strip().lower()
-        if requested_mode != "os_user_sandbox":
-            raise NodeOpsError("isolation_mode is fixed to os_user_sandbox", "bad_params")
-        result = self.admin.set_operator_isolation(
-            operator.id,
-            unix_user=params.get("unix_user"),
-            unix_uid=params.get("unix_uid"),
-            unix_gid=params.get("unix_gid"),
-            home_dir=params.get("home_dir"),
-            created_unix=bool(params.get("created_unix", False)),
-        )
-        if not result.get("ok"):
-            raise NodeOpsError(
-                str(result.get("error") or "isolation update failed"),
-                str(result.get("code") or "bad_params"),
-            )
-        return result
-
     def user_doctor(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
         return self.admin.operator_doctor(operator.id)
@@ -486,9 +453,8 @@ class NodeOperations:
                 from .isolation import remove_unix_user
 
                 userdel_ok = remove_unix_user(operator.unix_user)
-            updated = self.store.set_operator_isolation(
+            updated = self.store.set_operator_os_binding(
                 operator.id,
-                isolation_mode="os_user_sandbox",
                 unix_user=None,
                 unix_uid=None,
                 unix_gid=None,
@@ -497,7 +463,7 @@ class NodeOperations:
             )
             isolation = {
                 "userdel_ok": userdel_ok,
-                "mode": updated.isolation_mode if updated else "os_user_sandbox",
+                "binding_cleared": updated is not None,
             }
         return {
             "ok": True,

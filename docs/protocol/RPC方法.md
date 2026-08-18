@@ -106,7 +106,6 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `GET /health` | 无 | 返回 `role=execution-node` 和 `node_id` |
 | `POST /fs/upload` | Node access token | multipart 上传到当前用户 workspace |
 | `GET /fs/download` | Node access token | 下载当前用户 workspace 文件 |
-| `GET /events` | Node access token | 用户事件流 |
 | `WebSocket /cc-mgr` | Node access token | Claude 对话、流式结果和工具审批 |
 | 节点终端 WebSocket | Node access token | 当前用户工作区终端 |
 | `/internal/admin/*` | Node credential 或 Node admin token | CP 管理调用与节点本地应急 CLI |

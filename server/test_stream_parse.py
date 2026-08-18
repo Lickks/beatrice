@@ -415,20 +415,6 @@ def test_compact_status_and_result_are_not_text() -> None:
     assert acc.last_compact_boundary is None
 
 
-def test_looks_like_stream_json_dump() -> None:
-    from awb_server.runtime_claude import _looks_like_stream_json_dump
-
-    dump = (
-        '{"type":"system","subtype":"status","status":"compacting"}\n'
-        '{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":1}}\n'
-        '{"type":"result","result":"","subtype":"success"}'
-    )
-    assert _looks_like_stream_json_dump(dump) is True
-    assert _looks_like_stream_json_dump('{"type":"system","subtype":"compact_boundary"}') is True
-    assert _looks_like_stream_json_dump("压缩完成，上下文已缩短。") is False
-    assert _looks_like_stream_json_dump("") is False
-
-
 def main() -> int:
     test_partial_deltas()
     test_assistant_snapshot_once()
@@ -444,7 +430,6 @@ def main() -> int:
     test_system_task_progress_forwards_workflow_progress()
     test_compact_boundary_system_frame()
     test_compact_status_and_result_are_not_text()
-    test_looks_like_stream_json_dump()
     print("STREAM_PARSE_OK")
     return 0
 

@@ -36,18 +36,22 @@ CP_TABLES = {
     "user_node_assignments": {"user_id", "node_id", "revision", "assigned_at", "updated_at"},
     "platform_settings": LEGACY_TABLES["platform_settings"],
 }
-NODE_TABLES = {name: columns for name, columns in LEGACY_TABLES.items() if name != "operators"}
+NODE_TABLES = {
+    name: columns
+    for name, columns in LEGACY_TABLES.items()
+    if name not in {"operators", "approvals"}
+}
 NODE_TABLES["operators"] = {
-    "id", "name", "display_name", "personal_root", "created_at", "active", "isolation_mode",
+    "id", "name", "display_name", "personal_root", "created_at", "active",
     "unix_user", "unix_uid", "unix_gid", "home_dir", "credential_mode", "lifecycle",
     "created_unix", "workspace_quota_bytes", "updated_at",
 }
-BUSINESS_TABLES = ("operators", "workspaces", "sessions", "turns", "approvals")
+BUSINESS_TABLES = ("operators", "workspaces", "sessions", "turns")
 USAGE_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "total_cost_usd")
 CP_COUNT_TABLES = ("schema_meta", "nodes", "node_credentials", "users", "user_node_assignments", "control_sessions", "platform_settings")
-NODE_COUNT_TABLES = ("operators", "workspaces", "sessions", "turns", "approvals", "platform_settings")
+NODE_COUNT_TABLES = ("operators", "workspaces", "sessions", "turns", "platform_settings")
 CP_REPLACE_TABLES = ("control_sessions", "user_node_assignments", "users", "platform_settings")
-NODE_REPLACE_TABLES = ("approvals", "turns", "sessions", "workspaces", "operators", "platform_settings")
+NODE_REPLACE_TABLES = ("turns", "sessions", "workspaces", "operators", "platform_settings")
 EXPECTED_FKS = {
     "control_plane": {
         ("user_node_assignments", "user_id", "users", "id"),
@@ -60,8 +64,6 @@ EXPECTED_FKS = {
         ("sessions", "workspace_id", "workspaces", "id"),
         ("turns", "operator_id", "operators", "id"),
         ("turns", "session_id", "sessions", "id"),
-        ("approvals", "turn_id", "turns", "id"),
-        ("approvals", "session_id", "sessions", "id"),
     },
 }
 
@@ -171,8 +173,7 @@ def orphan_checks(rows: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]
     checks = (
         ("workspaces", "operator_id", "operators"), ("sessions", "operator_id", "operators"),
         ("sessions", "workspace_id", "workspaces"), ("turns", "operator_id", "operators"),
-        ("turns", "session_id", "sessions"), ("approvals", "turn_id", "turns"),
-        ("approvals", "session_id", "sessions"),
+        ("turns", "session_id", "sessions"),
     )
     result = []
     for table, column, parent in checks:
@@ -244,31 +245,23 @@ def sqlite_difference(path: Path | None, legacy: dict[str, list[dict[str, Any]]]
 
 def route_rows(legacy: dict[str, list[dict[str, Any]]], mapping: dict[str, str]) -> dict[str, dict[str, list[dict[str, Any]]]]:
     operator_node = {row["id"]: mapping.get(row["name"]) for row in legacy["operators"]}
-    session_node = {row["id"]: operator_node.get(row["operator_id"]) for row in legacy["sessions"]}
     routed: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for table in ("operators", "workspaces", "sessions", "turns"):
         for row in legacy[table]:
             node = operator_node.get(row["id"] if table == "operators" else row["operator_id"])
             if node:
                 routed[node][table].append(row)
-    for row in legacy["approvals"]:
-        node = session_node.get(row["session_id"])
-        if node:
-            routed[node]["approvals"].append(row)
     return {node: dict(tables) for node, tables in routed.items()}
 
 
 def user_counts(legacy: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, int]]:
     names = {row["id"]: row["name"] for row in legacy["operators"]}
     result = {name: {table: 0 for table in BUSINESS_TABLES} for name in names.values()}
-    sessions = {row["id"]: names[row["operator_id"]] for row in legacy["sessions"]}
     for row in legacy["operators"]:
         result[row["name"]]["operators"] += 1
     for table in ("workspaces", "sessions", "turns"):
         for row in legacy[table]:
             result[names[row["operator_id"]]][table] += 1
-    for row in legacy["approvals"]:
-        result[sessions[row["session_id"]]]["approvals"] += 1
     return result
 
 
@@ -303,7 +296,7 @@ def transformed_operator(row: dict[str, Any], runtime_data_root: Path) -> dict[s
     root = str(new_root(runtime_data_root, row["name"]))
     return {
         "id": row["id"], "name": row["id"], "display_name": row["display_name"], "personal_root": root,
-        "created_at": row["created_at"], "active": row["active"], "isolation_mode": "os_user_sandbox",
+        "created_at": row["created_at"], "active": row["active"],
         "unix_user": row.get("unix_user"), "unix_uid": row.get("unix_uid"), "unix_gid": row.get("unix_gid"),
         "home_dir": str(Path(root) / "home"), "credential_mode": row.get("credential_mode") or "inherit",
         "lifecycle": row.get("lifecycle") or "active", "created_unix": row.get("created_unix") or 0,
@@ -505,7 +498,6 @@ def collect_plan(args) -> tuple[dict[str, Any], dict[str, Any]]:
                 "users": len(legacy["operators"]), "per_user_counts": user_counts(legacy), "usage_sums": usage_summary(legacy),
                 "node_table_counts": {n: {t: len(rows) for t, rows in tables.items()} for n, tables in routed.items()},
                 "operator_projection": {
-                    "isolation_mode": "os_user_sandbox",
                     "name": "user_id",
                     "post_apply_check": "provision_and_doctor_via_node_command",
                 },
@@ -548,10 +540,9 @@ def verify_applied(context, swaps: list[FileSwap]) -> dict[str, Any]:
                 for table in BUSINESS_TABLES:
                     cur.execute(f"SELECT COUNT(*) AS n FROM `{table}`")
                     checks[table] = {"expected": len(routed.get(table, [])), "actual": int(cur.fetchone()["n"])}
-                cur.execute("SELECT name,isolation_mode FROM operators")
+                cur.execute("SELECT name FROM operators")
                 operator_rows = cur.fetchall()
                 checks["operator_names_are_user_ids"] = {row["name"] for row in operator_rows} == {row["id"] for row in routed.get("operators", [])}
-                checks["operators_use_os_user_sandbox"] = all(row["isolation_mode"] == "os_user_sandbox" for row in operator_rows)
             database["nodes"][node] = checks
         files = [
             {
@@ -568,7 +559,7 @@ def verify_applied(context, swaps: list[FileSwap]) -> dict[str, Any]:
             for key, value in checks.items() if key in BUSINESS_TABLES
         )
         projection_match = all(
-            checks["operator_names_are_user_ids"] and checks["operators_use_os_user_sandbox"]
+            checks["operator_names_are_user_ids"]
             for checks in database["nodes"].values()
         )
         ok = database["control_plane_users_match"] and database["assignments_match"] and counts_match and projection_match and files_match
@@ -636,7 +627,8 @@ def apply_migration(args, report, context) -> dict[str, Any]:
             routed, runtime_root = context["routed"].get(node, {}), context["runtime_dirs"][node]
             insert_rows(conn, "operators", [transformed_operator(row, runtime_root) for row in routed.get("operators", [])], dsn.database)
             insert_rows(conn, "workspaces", [transformed_workspace(row, operators[row["operator_id"]], runtime_root) for row in routed.get("workspaces", [])], dsn.database)
-            for table in ("sessions", "turns", "approvals"): insert_rows(conn, table, routed.get(table, []), dsn.database)
+            for table in ("sessions", "turns"):
+                insert_rows(conn, table, routed.get(table, []), dsn.database)
             upsert_settings(conn, context["node_settings"], dsn.database)
         for swap in swaps: swap.install()
         precommit = {

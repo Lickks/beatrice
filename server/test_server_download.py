@@ -305,7 +305,6 @@ class DownloadTests(unittest.TestCase):
             "user_detail": ("get_operator", {"user_id": user_id}, {"name": user_id}),
             "user_workspace_create": ("create_workspace", {"user_id": user_id, "workspace_name": "docs"}, {"name": "docs"}),
             "user_quota_set": ("update_operator", {"user_id": user_id, "workspace_quota_bytes": 0}, {"name": user_id}),
-            "user_isolation_set": ("set_operator_isolation", {"user_id": user_id}, {"ok": True}),
             "user_doctor": ("operator_doctor", {"user_id": user_id}, {"ok": True}),
             "user_provision": ("provision_operator", {"user_id": user_id}, {"ok": True}),
         }
@@ -318,8 +317,6 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["result"], service_result)
                 self.assertTrue(called.called)
-                if method == "user_isolation_set":
-                    self.assertNotIn("isolation_mode", called.call_args.kwargs)
 
         workspaces = self._internal("user_workspace_list", {"user_id": user_id})
         self.assertEqual(workspaces.status_code, 200, workspaces.text)
@@ -335,11 +332,11 @@ class DownloadTests(unittest.TestCase):
         self.assertNotIn("must-not-cross-cp", str(self.app.state.admin.engine_auth_get()))
         removed_setting = self._internal("settings_patch", {"removed_setting": True})
         self.assertEqual(removed_setting.status_code, 400, removed_setting.text)
-        removed_user_field = self._internal(
-            "user_isolation_set", {"user_id": user_id, "removed_field": True}
+        removed_user_operation = self._internal(
+            "user_isolation_set", {"user_id": user_id}
         )
-        self.assertEqual(removed_user_field.status_code, 400, removed_user_field.text)
-        self.assertEqual(removed_user_field.json()["code"], "bad_params")
+        self.assertEqual(removed_user_operation.status_code, 404, removed_user_operation.text)
+        self.assertEqual(removed_user_operation.json()["code"], "unknown_method")
 
     def test_user_provision_rebinds_missing_unix_user(self) -> None:
         admin = self.app.state.admin

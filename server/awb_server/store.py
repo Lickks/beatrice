@@ -55,11 +55,6 @@ def hash_password(plaintext: str) -> str:
     return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${dk.hex()}"
 
 
-# 登录校验的常量时间占位：账号不存在/无密码时也做一次同价 scrypt，避免
-# 「查得到账号 → 慢」的枚举侧信道。import 时算一次即可。
-_DUMMY_PASSWORD_HASH = hash_password("timing-equalizer")
-
-
 def verify_password_hash(stored: str, plaintext: str) -> bool:
     try:
         scheme, n_s, r_s, p_s, salt_hex, hash_hex = stored.split("$", 5)
@@ -161,7 +156,6 @@ class Operator:
     personal_root: str
     created_at: str
     active: bool = True
-    isolation_mode: str = "os_user_sandbox"
     unix_user: str | None = None
     unix_uid: int | None = None
     unix_gid: int | None = None
@@ -248,7 +242,6 @@ class Store:
                 personal_root TEXT NOT NULL,
                 created_at VARCHAR(32) NOT NULL,
                 active TINYINT(1) NOT NULL DEFAULT 1,
-                isolation_mode VARCHAR(32) NOT NULL DEFAULT 'os_user_sandbox',
                 unix_user VARCHAR(128) NULL,
                 unix_uid BIGINT NULL,
                 unix_gid BIGINT NULL,
@@ -315,22 +308,6 @@ class Store:
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
             """
-            CREATE TABLE IF NOT EXISTS approvals (
-                id VARCHAR(64) PRIMARY KEY,
-                turn_id VARCHAR(64) NOT NULL,
-                session_id VARCHAR(64) NOT NULL,
-                tool_name VARCHAR(256) NOT NULL,
-                detail TEXT NOT NULL,
-                status VARCHAR(32) NOT NULL DEFAULT 'pending',
-                created_at VARCHAR(32) NOT NULL,
-                resolved_at VARCHAR(32) NULL,
-                KEY idx_appr_turn (turn_id),
-                KEY idx_appr_sess (session_id),
-                CONSTRAINT fk_appr_turn FOREIGN KEY (turn_id) REFERENCES turns(id),
-                CONSTRAINT fk_appr_sess FOREIGN KEY (session_id) REFERENCES sessions(id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """,
-            """
             CREATE TABLE IF NOT EXISTS platform_settings (
                 setting_key VARCHAR(128) PRIMARY KEY,
                 value_json MEDIUMTEXT NOT NULL,
@@ -343,10 +320,16 @@ class Store:
             with conn.cursor() as cur:
                 for stmt in ddl:
                     cur.execute(stmt)
+        self._drop_approvals_table()
         self._migrate_turns_usage_columns()
         self._migrate_operator_isolation_columns()
         self._migrate_workspace_quota_column()
-        self._migrate_operator_password_column()
+        self._drop_operator_control_plane_columns()
+
+    def _drop_approvals_table(self) -> None:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS approvals")
 
     def _migrate_workspace_quota_column(self) -> None:
         """Add per-operator workspace quota override on DBs created before quotas."""
@@ -363,20 +346,19 @@ class Store:
                         "ALTER TABLE operators ADD COLUMN workspace_quota_bytes BIGINT NULL"
                     )
 
-    def _migrate_operator_password_column(self) -> None:
-        """Add account-login password_hash on DBs created before password auth."""
+    def _drop_operator_control_plane_columns(self) -> None:
+        """Remove account and mode fields that belong to the Control Plane."""
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
-                    "AND COLUMN_NAME = 'password_hash'",
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators'",
                     (self.mysql.database,),
                 )
-                if not cur.fetchone():
-                    cur.execute(
-                        "ALTER TABLE operators ADD COLUMN password_hash VARCHAR(256) NULL"
-                    )
+                existing = {row["COLUMN_NAME"] for row in cur.fetchall()}
+                for column in ("password_hash", "isolation_mode"):
+                    if column in existing:
+                        cur.execute(f"ALTER TABLE operators DROP COLUMN {column}")
 
     def _drop_legacy_auth_tables(self) -> None:
         """Physically remove legacy connection-pack secrets before schema migration."""
@@ -427,7 +409,6 @@ class Store:
     def _migrate_operator_isolation_columns(self) -> None:
         """Add isolation/lifecycle columns on DBs created before OS isolation."""
         cols = {
-            "isolation_mode": "VARCHAR(32) NOT NULL DEFAULT 'os_user_sandbox'",
             "unix_user": "VARCHAR(128) NULL",
             "unix_uid": "BIGINT NULL",
             "unix_gid": "BIGINT NULL",
@@ -448,10 +429,6 @@ class Store:
                 for name, decl in cols.items():
                     if name not in existing:
                         cur.execute(f"ALTER TABLE operators ADD COLUMN {name} {decl}")
-                cur.execute(
-                    "UPDATE operators SET isolation_mode = 'os_user_sandbox' "
-                    "WHERE isolation_mode IS NULL OR isolation_mode <> 'os_user_sandbox'"
-                )
         self._migrate_operator_unix_uid_unique()
 
     def _migrate_operator_unix_uid_unique(self) -> None:
@@ -538,7 +515,6 @@ class Store:
         display_name: str | None = None,
         *,
         personal_root: str | Path | None = None,
-        isolation_mode: str = "os_user_sandbox",
         unix_user: str | None = None,
         unix_uid: int | None = None,
         unix_gid: int | None = None,
@@ -551,8 +527,6 @@ class Store:
         name = name.strip()
         if not name or "/" in name or "\\" in name or ".." in name:
             raise ValueError("invalid operator name")
-        if isolation_mode != "os_user_sandbox":
-            raise ValueError("invalid isolation_mode")
         if credential_mode not in ("inherit", "operator_file", "operator_env"):
             raise ValueError("invalid credential_mode")
         op_id = new_id("op_")
@@ -569,16 +543,15 @@ class Store:
                 try:
                     cur.execute(
                         "INSERT INTO operators(id, name, display_name, personal_root, created_at, "
-                        "active, isolation_mode, unix_user, unix_uid, unix_gid, home_dir, "
+                        "active, unix_user, unix_uid, unix_gid, home_dir, "
                         "credential_mode, lifecycle, created_unix, workspace_quota_bytes) "
-                        "VALUES(%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "VALUES(%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s)",
                         (
                             op_id,
                             name,
                             dn,
                             str(root),
                             created,
-                            isolation_mode,
                             unix_user,
                             unix_uid,
                             unix_gid,
@@ -598,7 +571,6 @@ class Store:
             str(root),
             created,
             True,
-            isolation_mode,
             unix_user,
             unix_uid,
             unix_gid,
@@ -677,46 +649,6 @@ class Store:
                 )
         return self.get_operator(op.id)
 
-    # --- account password (account-login mode) ---
-
-    def set_operator_password(self, name_or_id: str, plaintext: str) -> bool:
-        """Hash + store a new password for an operator. Never stores plaintext."""
-        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
-        if not op:
-            return False
-        pw_hash = hash_password(plaintext)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE operators SET password_hash = %s, updated_at = %s WHERE id = %s",
-                    (pw_hash, _now(), op.id),
-                )
-        return True
-
-    def verify_operator_password(self, name: str, password: str) -> Operator | None:
-        """Return the operator when the password matches and the account can log in.
-
-        Account missing / password unset / disabled still costs one scrypt verify
-        (dummy hash) so response timing does not leak which accounts exist.
-        """
-        op = self.get_operator_by_name(name)
-        if not op:
-            verify_password_hash(_DUMMY_PASSWORD_HASH, password)
-            return None
-        if not op.active or op.lifecycle not in ("active", "isolation_degraded"):
-            verify_password_hash(_DUMMY_PASSWORD_HASH, password)
-            return None
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT password_hash FROM operators WHERE id = %s", (op.id,)
-                )
-                row = cur.fetchone()
-        stored = row.get("password_hash") if row else None
-        if not stored or not verify_password_hash(str(stored), password):
-            return None
-        return op
-
     def set_operator_lifecycle(self, name_or_id: str, lifecycle: str) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
@@ -762,11 +694,10 @@ class Store:
                 cur.execute("DELETE FROM operators WHERE id = %s", (op.id,))
         return op
 
-    def set_operator_isolation(
+    def set_operator_os_binding(
         self,
         name_or_id: str,
         *,
-        isolation_mode: str,
         unix_user: str | None,
         unix_uid: int | None,
         unix_gid: int | None,
@@ -776,16 +707,13 @@ class Store:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
             return None
-        if isolation_mode != "os_user_sandbox":
-            raise ValueError("invalid isolation_mode")
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE operators SET isolation_mode = %s, unix_user = %s, unix_uid = %s, "
+                    "UPDATE operators SET unix_user = %s, unix_uid = %s, "
                     "unix_gid = %s, home_dir = %s, created_unix = %s, updated_at = %s "
                     "WHERE id = %s",
                     (
-                        isolation_mode,
                         unix_user,
                         unix_uid,
                         unix_gid,
@@ -811,7 +739,6 @@ class Store:
             personal_root=row["personal_root"],
             created_at=row["created_at"],
             active=bool(row["active"]),
-            isolation_mode="os_user_sandbox",
             unix_user=row.get("unix_user"),
             unix_uid=row.get("unix_uid"),
             unix_gid=row.get("unix_gid"),
@@ -953,21 +880,19 @@ class Store:
         return w
 
     def clear_operator_sessions(self, operator: Operator) -> dict[str, int]:
-        """Delete one operator's approvals, turns and sessions, preserving workspaces."""
+        """Delete one operator's turns and sessions, preserving workspaces."""
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT id FROM sessions WHERE operator_id = %s", (operator.id,))
                 session_ids = [row["id"] for row in cur.fetchall()]
                 if not session_ids:
-                    return {"approvals": 0, "turns": 0, "sessions": 0}
+                    return {"turns": 0, "sessions": 0}
                 placeholders = ",".join(["%s"] * len(session_ids))
-                cur.execute(f"DELETE FROM approvals WHERE session_id IN ({placeholders})", session_ids)
-                approvals = cur.rowcount
                 cur.execute(f"DELETE FROM turns WHERE session_id IN ({placeholders})", session_ids)
                 turns = cur.rowcount
                 cur.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", session_ids)
                 sessions = cur.rowcount
-        return {"approvals": approvals, "turns": turns, "sessions": sessions}
+        return {"turns": turns, "sessions": sessions}
 
     def clear_operator_workspaces(self, operator: Operator) -> dict[str, int]:
         """Delete one operator's sessions and workspace records/directories."""
@@ -1252,13 +1177,13 @@ class Store:
     ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
-        Creates a lightweight turns row so admin aggregation keeps working even when
-        chat does not go through legacy turn_start/finish_turn.
+        Creates a lightweight turns row so admin aggregation keeps working without
+        coupling product chat to RPC turn execution.
 
         When a real Claude ``resume_id`` (SDK session uuid) is provided, persist it on
         the bound AWB session so admin can show the true Claude session.
         """
-        from .runtime_claude import normalize_claude_resume_id
+        from .resume_id import normalize_claude_resume_id
 
         # Prefer binding to an existing AWB session when provided; else create a
         # synthetic workspace/session bucket for usage-only accounting.
@@ -1715,69 +1640,6 @@ class Store:
             "per_operator": per_operator,
         }
 
-    def create_approval(
-        self,
-        turn_id: str,
-        session_id: str,
-        tool_name: str,
-        detail: str = "",
-    ) -> dict[str, Any]:
-        aid = new_id("appr_")
-        now = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO approvals(id, turn_id, session_id, tool_name, detail, "
-                    "status, created_at, resolved_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (aid, turn_id, session_id, tool_name, detail, "pending", now, None),
-                )
-                cur.execute("SELECT * FROM approvals WHERE id = %s", (aid,))
-                row = cur.fetchone()
-        return dict(row)
-
-    def get_approval(self, approval_id: str, operator: Operator) -> dict[str, Any] | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT a.* FROM approvals a "
-                    "JOIN sessions s ON s.id = a.session_id "
-                    "WHERE a.id = %s AND s.operator_id = %s",
-                    (approval_id, operator.id),
-                )
-                row = cur.fetchone()
-        return dict(row) if row else None
-
-    def resolve_approval(
-        self, approval_id: str, operator: Operator, decision: str
-    ) -> dict[str, Any] | None:
-        if decision not in ("approve", "deny"):
-            raise ValueError("decision must be approve|deny")
-        ap = self.get_approval(approval_id, operator)
-        if not ap:
-            return None
-        if ap["status"] != "pending":
-            raise ValueError("approval already resolved")
-        status = "approved" if decision == "approve" else "denied"
-        now = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE approvals SET status = %s, resolved_at = %s WHERE id = %s",
-                    (status, now, approval_id),
-                )
-        return self.get_approval(approval_id, operator)
-
-    def list_pending_approvals_for_turn(self, turn_id: str) -> list[dict[str, Any]]:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT * FROM approvals WHERE turn_id = %s AND status = 'pending' "
-                    "ORDER BY created_at",
-                    (turn_id,),
-                )
-                rows = cur.fetchall()
-        return [dict(r) for r in rows]
-
     # --- stats ---
 
     def admin_stats(self) -> dict[str, Any]:
@@ -1816,7 +1678,7 @@ class Store:
                 cur.execute(
                     """
                     SELECT o.id, o.name, o.display_name, o.personal_root, o.created_at, o.active,
-                      o.isolation_mode, o.unix_user, o.unix_uid, o.unix_gid, o.home_dir,
+                      o.unix_user, o.unix_uid, o.unix_gid, o.home_dir,
                       o.lifecycle, o.credential_mode, o.created_unix,
                       (SELECT COUNT(*) FROM workspaces w WHERE w.operator_id = o.id) AS workspaces,
                       (SELECT COUNT(*) FROM sessions s WHERE s.operator_id = o.id) AS sessions
@@ -1830,7 +1692,6 @@ class Store:
             d = dict(r)
             d["active"] = bool(d["active"])
             d["created_unix"] = bool(d.get("created_unix"))
-            d["isolation_mode"] = "os_user_sandbox"
             d["lifecycle"] = d.get("lifecycle") or "active"
             out.append(d)
         return out
@@ -1899,7 +1760,6 @@ class Store:
     def wipe_all_tables(self) -> None:
         """Test helper: truncate all app tables."""
         tables = [
-            "approvals",
             "turns",
             "sessions",
             "workspaces",

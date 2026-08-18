@@ -5,12 +5,10 @@ from typing import Any, Callable
 
 from . import fs as fsmod
 from . import models as modelsmod
-from .admin_service import AdminService
-from .auth import AuthContext, require_admin, require_operator
+from .auth import AuthContext, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
-from .resource_snapshot import ResourceSnapshotService
-from .runtime_claude import TurnRuntime
-from .store import UNCHANGED, Store
+from .resume_id import normalize_claude_resume_id
+from .store import Store
 from . import worktree as worktree_mod
 
 
@@ -39,24 +37,17 @@ class RpcRouter:
     def __init__(
         self,
         store: Store,
-        runtime: TurnRuntime | None = None,
         ccmgr: CcMgrHost | None = None,
-        admin: AdminService | None = None,
         *,
-        enable_admin_rpc: bool = True,
         settings: Any | None = None,
     ) -> None:
         self.store = store
-        self.runtime = runtime
         self.ccmgr = ccmgr
-        self.admin = admin
-        self.settings = settings or (admin.settings if admin is not None else None)
+        self.settings = settings
         if self.settings is None:
             from .config import Settings
 
             self.settings = Settings()
-        self.enable_admin_rpc = enable_admin_rpc
-        self.resources = ResourceSnapshotService(store, self.settings, ccmgr)
         self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
             "whoami": self.whoami,
             "workspace_list": self.workspace_list,
@@ -90,57 +81,13 @@ class RpcRouter:
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
             "workflow_progress_get": self.workflow_progress_get,
-            "session_compact": self.session_compact,
             "worktree_detect": self.worktree_detect,
             "worktree_branches": self.worktree_branches,
             "worktree_suggest_name": self.worktree_suggest_name,
             "worktree_create": self.worktree_create,
             "worktree_remove": self.worktree_remove,
-            "turn_start": self.turn_start,
-            "turn_get": self.turn_get,
-            "turn_interrupt": self.turn_interrupt,
             "usage_report": self.usage_report,
             "operator_usage": self.operator_usage,
-            "approval_resolve": self.approval_resolve,
-            "admin_stats": self.admin_stats,
-            "admin_resource_snapshot": self.admin_resource_snapshot,
-            "admin_operator_list": self.admin_operator_list,
-            "admin_operator_create": self.admin_operator_create,
-            "admin_operator_get": self.admin_operator_get,
-            "admin_operator_update": self.admin_operator_update,
-            "admin_operator_set_active": self.admin_operator_set_active,
-            "admin_operator_provision": self.admin_operator_provision,
-            "admin_operator_doctor": self.admin_operator_doctor,
-            "admin_operator_set_isolation": self.admin_operator_set_isolation,
-            "admin_operator_suspend": self.admin_operator_suspend,
-            "admin_operator_resume": self.admin_operator_resume,
-            "admin_operator_archive": self.admin_operator_archive,
-            "admin_operator_delete": self.admin_operator_delete,
-            "admin_operator_reset_password": self.admin_operator_reset_password,
-            "admin_operator_usage": self.admin_operator_usage,
-            "admin_usage_overview": self.admin_usage_overview,
-            "admin_public_base_url": self.admin_public_base_url,
-            "admin_workspace_list": self.admin_workspace_list,
-            "admin_workspace_create": self.admin_workspace_create,
-            "admin_session_list": self.admin_session_list,
-            "admin_engine_auth_get": self.admin_engine_auth_get,
-            "admin_engine_auth_set": self.admin_engine_auth_set,
-            "admin_claude_auth_update": self.admin_claude_auth_update,
-            "admin_claude_auth_sync_host": self.admin_claude_auth_sync_host,
-            "admin_claude_auth_clear": self.admin_claude_auth_clear,
-            "admin_claude_auth_verify": self.admin_claude_auth_verify,
-            "admin_platform_settings_get": self.admin_platform_settings_get,
-            "admin_platform_settings_set": self.admin_platform_settings_set,
-            "admin_model_catalog_refresh": self.admin_model_catalog_refresh,
-            "admin_model_connection_test": self.admin_model_connection_test,
-            "admin_client_release_list": self.admin_client_release_list,
-            "admin_client_release_get": self.admin_client_release_get,
-            "admin_client_release_save": self.admin_client_release_save,
-            "admin_client_release_publish": self.admin_client_release_publish,
-            "admin_client_release_withdraw": self.admin_client_release_withdraw,
-            "admin_model_overrides_get": self.admin_model_overrides_get,
-            "admin_model_override_set": self.admin_model_override_set,
-            "admin_model_override_delete": self.admin_model_override_delete,
             "model_list": self.model_list,
             "issue_list": self.issue_list,
             "issue_get": self.issue_get,
@@ -149,23 +96,13 @@ class RpcRouter:
             "ccmgr_status": self.ccmgr_status,
             "ccmgr_ensure": self.ccmgr_ensure,
         }
-        if not enable_admin_rpc:
-            self._methods = {
-                name: handler
-                for name, handler in self._methods.items()
-                if not name.startswith("admin_")
-            }
-
-    def set_runtime(self, runtime: TurnRuntime) -> None:
-        self.runtime = runtime
-
     def set_ccmgr(self, ccmgr: CcMgrHost) -> None:
         self.ccmgr = ccmgr
 
     def dispatch(self, ctx: AuthContext, method: str, params: Any) -> Any:
         handler = self._methods.get(method)
         if not handler:
-            status = 404 if method.startswith("admin_") and not self.enable_admin_rpc else 400
+            status = 404 if method.startswith("admin_") else 400
             raise RpcError(f"unknown method {method}", "unknown_method", status)
         return handler(ctx, _params(params))
 
@@ -306,15 +243,13 @@ class RpcRouter:
         """One-shot workspace shell for desktop /cmd. Isolation matches /term."""
         require_operator(ctx)
         assert ctx.operator is not None
-        from .config import Settings
         from .workspace_exec import run_workspace_command
 
         cmd = str(params.get("cmd") or params.get("cmdLine") or params.get("command") or "")
         rel = str(params.get("cwd") or params.get("path") or "")
-        settings = self.admin.settings if self.admin is not None else Settings()
         root = self._workspace_root(ctx, params)
         return run_workspace_command(
-            settings,
+            self.settings,
             ctx.operator,
             root,
             cmd,
@@ -655,7 +590,6 @@ class RpcRouter:
         still carry a result when the file is missing (desktop then falls
         back to the live event-stream card).
         """
-        from .runtime_claude import normalize_claude_resume_id
         from . import workflow_progress as wfprog
 
         require_operator(ctx)
@@ -747,16 +681,13 @@ class RpcRouter:
 
         Desktop original-path (cc-mgr / remote SDK) learns the Claude resume id
         from SDK ``session_id`` events. Persist it here for Server-side resume
-        bookkeeping. Product ring compact is desktop claude-input, not this RPC;
-        ``session_compact`` remains LEGACY TurnRuntime.
+        bookkeeping.
 
         Passing an explicit ``resume_id: null`` (or empty string) **clears** the
         binding instead of setting one — desktop ``/clear`` uses this so the next
         message starts a fresh Claude session instead of resuming a stale uuid
         (``No conversation found`` → SDK crash → socket hang up).
         """
-        from .runtime_claude import normalize_claude_resume_id
-
         require_operator(ctx)
         assert ctx.operator is not None
         sid = str(params.get("session_id") or params.get("id") or "").strip()
@@ -781,36 +712,6 @@ class RpcRouter:
             return {"id": sid, "resume_id": resume, "updated": False}
         self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)
         return {"id": sid, "resume_id": resume, "updated": True}
-
-    def session_compact(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """LEGACY TurnRuntime compact (real resume required). Product ring compact is desktop claude-input."""
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        sid = str(params.get("session_id") or params.get("id") or "").strip()
-        if not sid:
-            raise RpcError("session_id required", "bad_params")
-        sess = self.store.get_session(ctx.operator, sid)
-        if not sess:
-            raise RpcError("session not found", "not_found", 404)
-        instructions = params.get("instructions")
-        if instructions is not None and not isinstance(instructions, str):
-            raise RpcError("instructions must be a string", "bad_params")
-        model = str(params.get("model") or "").strip() or None
-        permission_mode = str(
-            params.get("permission_mode") or params.get("permissionMode") or ""
-        ).strip() or None
-        result = self.runtime.compact_session(
-            ctx.operator,
-            sess,
-            instructions=instructions if isinstance(instructions, str) else None,
-            model=model,
-            permission_mode=permission_mode,
-        )
-        if result.get("code") == "turn_busy":
-            raise RpcError(str(result.get("error") or "turn busy"), "turn_busy", 409)
-        return result
 
     def _operator_home(self, ctx: AuthContext) -> Path:
         """Operator personal HOME (skills default install target)."""
@@ -1083,96 +984,6 @@ class RpcRouter:
         self._quota_invalidate(ctx)
         return result
 
-    def turn_start(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        # Circuit breaker (docs/隔离说明.md §9): isolation degraded ⇒ no
-        # new turns until an admin doctor passes and reactivates the operator.
-        if (ctx.operator.lifecycle or "").strip().lower() == "isolation_degraded":
-            raise RpcError(
-                "operator isolation degraded; run admin doctor to repair",
-                "isolation_degraded",
-                403,
-            )
-        sid = str(params.get("session_id") or "").strip()
-        message = params.get("message")
-        if not sid:
-            raise RpcError("session_id required", "bad_params")
-        if not isinstance(message, str) or not message.strip():
-            raise RpcError("message required", "bad_params")
-        sess = self.store.get_session(ctx.operator, sid)
-        if not sess:
-            raise RpcError("session not found", "not_found", 404)
-        if sess.get("status") == "running":
-            raise RpcError("session already has a running turn", "turn_busy")
-        try:
-            turn = self.store.create_turn(ctx.operator, sid, message)
-        except ValueError as e:
-            raise RpcError(str(e), "turn_error") from e
-        # Optional per-turn overrides from desktop session prefs.
-        model = str(params.get("model") or "").strip() or None
-        permission_mode = str(
-            params.get("permission_mode") or params.get("permissionMode") or ""
-        ).strip() or None
-        plan_mode_raw = params.get("plan_mode")
-        if plan_mode_raw is None:
-            plan_mode_raw = params.get("planMode")
-        plan_mode = False
-        if isinstance(plan_mode_raw, bool):
-            plan_mode = plan_mode_raw
-        elif isinstance(plan_mode_raw, (int, float)):
-            plan_mode = bool(plan_mode_raw)
-        elif isinstance(plan_mode_raw, str):
-            plan_mode = plan_mode_raw.strip().lower() in ("1", "true", "yes", "on")
-        if model:
-            turn["model"] = model
-        if permission_mode:
-            turn["permission_mode"] = permission_mode
-        if plan_mode:
-            # LEGACY TurnRuntime plan turn: permission-mode=plan for this turn only.
-            turn["plan_mode"] = True
-            turn["permission_mode"] = "plan"
-        # refresh session for workspace_path
-        sess = self.store.get_session(ctx.operator, sid)
-        assert sess is not None
-        self.runtime.start_turn(ctx.operator, sess, turn)
-        return {
-            "turn_id": turn["id"],
-            "session_id": sid,
-            "status": turn["status"],
-            "created_at": turn["created_at"],
-            "model": turn.get("model"),
-            "permission_mode": turn.get("permission_mode"),
-            "plan_mode": bool(turn.get("plan_mode")),
-        }
-
-    def turn_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        tid = str(params.get("turn_id") or params.get("id") or "").strip()
-        if not tid:
-            raise RpcError("turn_id required", "bad_params")
-        t = self.store.get_turn(ctx.operator, tid)
-        if not t:
-            raise RpcError("turn not found", "not_found", 404)
-        return t
-
-    def turn_interrupt(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        tid = str(params.get("turn_id") or "").strip()
-        if not tid:
-            raise RpcError("turn_id required", "bad_params")
-        t = self.store.get_turn(ctx.operator, tid)
-        if not t:
-            raise RpcError("turn not found", "not_found", 404)
-        ok = self.runtime.interrupt(tid)
-        return {"turn_id": tid, "interrupt_signaled": ok}
-
     def usage_report(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Operator reports one product turn's model usage (cc-mgr / desktop path)."""
         require_operator(ctx)
@@ -1222,8 +1033,6 @@ class RpcRouter:
         desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
         source = str(params.get("source") or "cc-mgr").strip() or "cc-mgr"
         # Real Claude SDK session uuid (for admin + compact). Accept several aliases.
-        from .runtime_claude import normalize_claude_resume_id
-
         resume_id = normalize_claude_resume_id(
             params.get("resume_id")
             or params.get("resumeId")
@@ -1256,415 +1065,6 @@ class RpcRouter:
             resume_id=resume_id,
         )
         return {"recorded": True, **row}
-
-    def approval_resolve(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_operator(ctx)
-        assert ctx.operator is not None
-        if not self.runtime:
-            raise RpcError("runtime not configured", "runtime_missing", 500)
-        aid = str(params.get("approval_id") or "").strip()
-        decision = str(params.get("decision") or "").strip()
-        if not aid:
-            raise RpcError("approval_id required", "bad_params")
-        if decision not in ("approve", "deny"):
-            raise RpcError("decision must be approve|deny", "bad_params")
-        try:
-            ap = self.store.resolve_approval(aid, ctx.operator, decision)
-        except ValueError as e:
-            raise RpcError(str(e), "approval_error") from e
-        if not ap:
-            raise RpcError("approval not found", "not_found", 404)
-        self.runtime.resolve_approval(aid, decision)
-        return ap
-
-    def admin_stats(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.stats()
-
-    def admin_resource_snapshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.resources.snapshot(refresh=bool(params.get("refresh")))
-
-    def admin_operator_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return {"operators": self.admin.list_operators()}
-
-    def admin_operator_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        display_name = params.get("display_name")
-        create_default = params.get("create_default_workspace", True)
-        if isinstance(create_default, str):
-            create_default = create_default.strip().lower() not in ("0", "false", "no")
-        # Product default: auto OS user when isolation is on (None → service decides).
-        # Explicit false skips useradd (dev/tests only).
-        create_unix_raw = params.get("create_unix_user", None)
-        create_unix: bool | None
-        if create_unix_raw is None:
-            create_unix = None
-        elif isinstance(create_unix_raw, str):
-            create_unix = create_unix_raw.strip().lower() in ("1", "true", "yes", "on")
-        else:
-            create_unix = bool(create_unix_raw)
-        ws_q = params.get("workspace_quota_bytes")
-        if ws_q is not None:
-            try:
-                ws_q = int(ws_q)
-            except (TypeError, ValueError):
-                raise RpcError("workspace_quota_bytes must be an int", "bad_params")
-        try:
-            return self.admin.create_operator(
-                name,
-                str(display_name) if display_name is not None else None,
-                create_default_workspace=bool(create_default),
-                unix_user=params.get("unix_user"),
-                unix_uid=params.get("unix_uid"),
-                unix_gid=params.get("unix_gid"),
-                home_dir=params.get("home_dir"),
-                credential_mode=params.get("credential_mode"),
-                create_unix_user=create_unix,
-                auto_provision=True,
-                workspace_quota_bytes=ws_q,
-            )
-        except ValueError as e:
-            msg = str(e)
-            code = "bad_params"
-            if "exists" in msg:
-                code = "operator_exists"
-            elif "useradd" in msg or "isolation_" in msg:
-                code = "isolation_provision_failed"
-            raise RpcError(msg, code) from e
-
-    def admin_operator_provision(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        return self.admin.provision_operator(name)
-
-    def admin_operator_doctor(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.operator_doctor(name)
-        if isinstance(res, dict):
-            # Auto-degrade: any isolation negative ⇒ block new turns until fixed.
-            # Keep the operator authenticatable (they may still view their data);
-            # the turn_start / bridge guards enforce the "no new turn" part.
-            if not res.get("ok"):
-                op = self.store.set_operator_lifecycle(name, "isolation_degraded")
-                if op:
-                    self.store.set_operator_active(name, True)
-                    res["lifecycle"] = op.lifecycle
-            elif res.get("ok"):
-                op = self.store.get_operator_by_name(name) or self.store.get_operator(name)
-                if op:
-                    res["lifecycle"] = op.lifecycle
-        return res
-
-    def admin_operator_set_isolation(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.set_operator_isolation(
-            name,
-            unix_user=params.get("unix_user"),
-            unix_uid=params.get("unix_uid"),
-            unix_gid=params.get("unix_gid"),
-            home_dir=params.get("home_dir"),
-            created_unix=bool(params.get("created_unix") or False),
-        )
-        if not res.get("ok"):
-            code = res.get("code") or "not_found"
-            raise RpcError(str(res.get("error") or "failed"), code, 404 if code == "not_found" else 400)
-        return res
-
-    def admin_operator_suspend(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.suspend_operator(name, reason=str(params.get("reason") or ""))
-        if not res.get("ok"):
-            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
-        return res
-
-    def admin_operator_resume(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.resume_operator(name)
-        if not res.get("ok"):
-            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
-        return res
-
-    def admin_operator_archive(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.archive_operator(name)
-        if not res.get("ok"):
-            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
-        return res
-
-    def admin_operator_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """物理删除账号（不可恢复）：工作区文件、会话与用量记录全删。
-
-        Web 端必须先二次确认并向管理员展示后果。
-        """
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.delete_operator(name)
-        if not res.get("ok"):
-            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
-        return res
-
-    def admin_operator_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        op = self.admin.get_operator(name)
-        if not op:
-            raise RpcError("operator not found", "not_found", 404)
-        return op
-
-    def admin_operator_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        display_name = params.get("display_name")
-        ws_q = params.get("workspace_quota_bytes", UNCHANGED)
-        if ws_q is not UNCHANGED and ws_q is not None:
-            try:
-                ws_q = int(ws_q)
-            except (TypeError, ValueError):
-                raise RpcError("workspace_quota_bytes must be an int", "bad_params")
-        if display_name is None and ws_q is UNCHANGED:
-            raise RpcError(
-                "display_name or workspace_quota_bytes required", "bad_params"
-            )
-        try:
-            op = self.admin.update_operator(
-                name,
-                display_name=str(display_name) if display_name is not None else None,
-                workspace_quota_bytes=ws_q,
-            )
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-        if not op:
-            raise RpcError("operator not found", "not_found", 404)
-        return op
-
-    def admin_operator_set_active(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name or "active" not in params:
-            raise RpcError("name and active required", "bad_params")
-        active = params.get("active")
-        if isinstance(active, str):
-            active = active.strip().lower() in ("1", "true", "yes", "on")
-        op = self.admin.set_active(name, bool(active))
-        if not op:
-            raise RpcError("operator not found", "not_found", 404)
-        return op
-
-    def admin_operator_reset_password(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("name") or params.get("id") or "").strip()
-        if not name:
-            raise RpcError("name required", "bad_params")
-        res = self.admin.reset_operator_password(name)
-        if not res.get("ok"):
-            raise RpcError(str(res.get("error") or "operator not found"), "not_found", 404)
-        return res
-
-    def admin_operator_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        name = str(params.get("operator") or params.get("name") or "").strip()
-        if not name:
-            raise RpcError("operator required", "bad_params")
-        days = int(params.get("days") or 30)
-        data = self.admin.operator_usage(name, days=days)
-        if not data:
-            raise RpcError("operator not found", "not_found", 404)
-        return data
-
-    def admin_usage_overview(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        days = int(params.get("days") or 30)
-        start_date = str(params.get("start_date") or "").strip() or None
-        end_date = str(params.get("end_date") or "").strip() or None
-        try:
-            return self.admin.usage_overview(
-                days=days, start_date=start_date, end_date=end_date
-            )
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-    def admin_public_base_url(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.public_base_url_info()
-
-    def admin_workspace_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        op = params.get("operator")
-        return {"workspaces": self.store.list_workspaces_all(str(op) if op else None)}
-
-    def admin_workspace_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        operator = str(params.get("operator") or "").strip()
-        name = str(params.get("name") or "").strip()
-        if not operator or not name:
-            raise RpcError("operator and name required", "bad_params")
-        try:
-            return self.admin.create_workspace(operator, name)
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-    def admin_session_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        op = params.get("operator")
-        return {"sessions": self.store.list_sessions_all(str(op) if op else None)}
-
-    def admin_engine_auth_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.engine_auth_get()
-
-    def admin_engine_auth_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        mode = str(params.get("mode") or "").strip()
-        if not mode:
-            raise RpcError("mode required", "bad_params")
-        try:
-            return self.admin.engine_auth_set(mode)
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-    def admin_claude_auth_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        # Accept: { oauth: {...} } | { claudeAiOauth: {...} } | bare token fields
-        oauth = params.get("oauth")
-        if oauth is None and "claudeAiOauth" in params:
-            oauth = {"claudeAiOauth": params.get("claudeAiOauth")}
-        if oauth is None and params.get("accessToken"):
-            oauth = params
-        if oauth is None and params.get("access_token"):
-            oauth = params
-        if oauth is None:
-            # Whole params might be the desktop credentials blob.
-            if any(k in params for k in ("accessToken", "refreshToken", "claudeAiOauth")):
-                oauth = params
-        if oauth is None:
-            raise RpcError(
-                "oauth payload required (claudeAiOauth or accessToken)",
-                "bad_params",
-            )
-        try:
-            return self.admin.claude_auth_update(oauth)
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-    def admin_claude_auth_sync_host(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        try:
-            return self.admin.claude_auth_sync_host()
-        except ValueError as e:
-            raise RpcError(str(e), "host_login_missing", 400) from e
-
-    def admin_claude_auth_clear(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.claude_auth_clear()
-
-    def admin_claude_auth_verify(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.claude_auth_verify()
-
-    def admin_platform_settings_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        refresh = bool(params.get("refresh_subscription") or params.get("refresh"))
-        return self.admin.platform_settings_get(refresh_subscription=refresh)
-
-    def admin_platform_settings_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        try:
-            return self.admin.platform_settings_set(params)
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-    def admin_model_catalog_refresh(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.model_catalog_refresh()
-
-    def admin_model_connection_test(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
-            raise RpcError("params must contain only string model_id", "bad_params")
-        from . import platform_settings as platset
-
-        try:
-            model_id = platset._normalize_model(params["model_id"], field="model_id")
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-        return self.admin.model_connection_test(model_id)
-
-    def _client_release_call(self, method: str, *args: Any) -> Any:
-        from .client_release import ClientReleaseError
-
-        service = getattr(self.admin, "client_releases", None)
-        if service is None:
-            raise RpcError("client release service unavailable", "service_unavailable", 503)
-        try:
-            return getattr(service, method)(*args)
-        except ClientReleaseError as e:
-            raise RpcError(e.message, e.code, e.status) from e
-
-    def admin_client_release_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self._client_release_call("list")
-
-    def admin_client_release_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self._client_release_call("get", params.get("version"))
-
-    def admin_client_release_save(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self._client_release_call("save", params)
-
-    def admin_client_release_publish(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self._client_release_call("publish", params.get("version"))
-
-    def admin_client_release_withdraw(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self._client_release_call("withdraw", params.get("version"))
-
-    def admin_model_overrides_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        return self.admin.model_overrides_get()
-
-    def admin_model_override_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        try:
-            return self.admin.model_override_set(_params(params))
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
-
-    def admin_model_override_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        require_admin(ctx)
-        try:
-            return self.admin.model_override_delete(_params(params))
-        except ValueError as e:
-            raise RpcError(str(e), "bad_params") from e
 
     def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         if not self.ccmgr:

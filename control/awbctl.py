@@ -218,28 +218,6 @@ def _store_from_args(args: argparse.Namespace) -> tuple[Store, object]:
     return Store(settings.mysql_config(), settings.operators_root), settings
 
 
-def cmd_operator_create(args: argparse.Namespace) -> int:
-    """Create operator fully provisioned (OS user + tree + default workspace)."""
-    store, settings = _store_from_args(args)
-    admin = AdminService(store, settings=settings)
-    try:
-        res = admin.create_operator(
-            args.name,
-            args.display_name,
-            create_default_workspace=bool(getattr(args, "default_workspace", True)),
-            unix_user=getattr(args, "unix_user", None),
-            unix_uid=getattr(args, "unix_uid", None),
-            unix_gid=getattr(args, "unix_gid", None),
-            home_dir=getattr(args, "home_dir", None),
-            auto_provision=True,
-        )
-    except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-    print(json.dumps(res, indent=2, ensure_ascii=False))
-    return 0
-
-
 def cmd_operator_provision_os(args: argparse.Namespace) -> int:
     store, settings = _store_from_args(args)
     admin = AdminService(store, settings=settings)
@@ -252,18 +230,14 @@ def cmd_operator_provision_os(args: argparse.Namespace) -> int:
 
 
 def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
-    """Upsert an operator's OS binding: create/update the Linux user + tree.
-
-    Used by the Docker entrypoint so re-running with a persisted data volume
-    upgrades existing operators to OS isolation instead of failing with
-    'already exists'.
-    """
+    """Repair an existing operator projection's Linux user and OS tree."""
     store, settings = _store_from_args(args)
+    op = store.get_operator_by_name(args.name)
+    if op is None:
+        print(f"error: unknown operator {args.name}", file=sys.stderr)
+        return EXIT_NOT_FOUND
     try:
-        existing = store.get_operator_by_name(args.name)
-        reserved = store.used_unix_uids(
-            exclude_operator_id=existing.id if existing else None
-        )
+        reserved = store.used_unix_uids(exclude_operator_id=op.id)
         user, uid, gid = ensure_unix_user(
             args.name,
             prefix=settings.isolation_user_prefix,
@@ -276,48 +250,24 @@ def cmd_operator_ensure_os(args: argparse.Namespace) -> int:
     except Exception as e:  # noqa: BLE001
         print(f"error: {e}", file=sys.stderr)
         return 1
-    root = (settings.operators_root / args.name).resolve()
-    home_dir = getattr(args, "home_dir", None) or str(root / "home")
-    op = store.get_operator_by_name(args.name)
+    home_dir = getattr(args, "home_dir", None) or op.home_dir or str(
+        Path(op.personal_root).resolve() / "home"
+    )
     admin = AdminService(store, settings=settings)
-    if op is None:
-        try:
-            res = admin.create_operator(
-                args.name,
-                args.display_name,
-                create_default_workspace=True,
-                unix_user=user,
-                unix_uid=uid,
-                unix_gid=gid,
-                home_dir=home_dir,
-                create_unix_user=True,
-                auto_provision=True,
-            )
-            print(json.dumps(res, indent=2, ensure_ascii=False))
-            return 0 if res.get("provisioned", True) else 1
-        except ValueError as e:
-            print(f"error: {e}", file=sys.stderr)
-            return 1
-    try:
-        updated = store.set_operator_isolation(
-            op.id,
-            isolation_mode="os_user_sandbox",
-            unix_user=user,
-            unix_uid=uid,
-            unix_gid=gid,
-            home_dir=home_dir,
-            created_unix=True,
-        )
-        op = updated or op
-    except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+    updated = store.set_operator_os_binding(
+        op.id,
+        unix_user=user,
+        unix_uid=uid,
+        unix_gid=gid,
+        home_dir=home_dir,
+        created_unix=True,
+    )
+    op = updated or op
     res = admin.provision_operator(op.name)
     print(
         json.dumps(
             {
                 "name": op.name,
-                "isolation_mode": op.isolation_mode,
                 "unix_user": op.unix_user,
                 "unix_uid": op.unix_uid,
                 "unix_gid": op.unix_gid,
@@ -343,29 +293,6 @@ def cmd_operator_doctor(args: argparse.Namespace) -> int:
     return 0 if doc.get("ok") else 1
 
 
-def cmd_operator_list(args: argparse.Namespace) -> int:
-    store, _ = _store_from_args(args)
-    ops = store.list_operators()
-    print(
-        json.dumps(
-            [
-                {
-                    "id": o.id,
-                    "name": o.name,
-                    "display_name": o.display_name,
-                    "personal_root": o.personal_root,
-                    "created_at": o.created_at,
-                    "active": o.active,
-                }
-                for o in ops
-            ],
-            indent=2,
-            ensure_ascii=False,
-        )
-    )
-    return 0
-
-
 def cmd_operator_ensure_root(args: argparse.Namespace) -> int:
     store, _ = _store_from_args(args)
     op = store.get_operator_by_name(args.name)
@@ -374,66 +301,6 @@ def cmd_operator_ensure_root(args: argparse.Namespace) -> int:
         return 1
     root = store.ensure_personal_root(op)
     print(json.dumps({"name": op.name, "personal_root": str(root)}, indent=2))
-    return 0
-
-
-def cmd_operator_set_active(args: argparse.Namespace) -> int:
-    store, _ = _store_from_args(args)
-    op = store.set_operator_active(args.name, bool(args.active))
-    if not op:
-        print(f"error: unknown operator {args.name}", file=sys.stderr)
-        return 1
-    print(
-        json.dumps(
-            {"name": op.name, "active": op.active},
-            indent=2,
-            ensure_ascii=False,
-        )
-    )
-    return 0
-
-
-def cmd_operator_reset_password(args: argparse.Namespace) -> int:
-    """生成新密码（明文只打印一次），并吊销该账号全部 token（旧会话失效）。"""
-    store, _ = _store_from_args(args)
-    admin = AdminService(store, settings=_store_from_args(args)[1])
-    res = admin.reset_operator_password(args.name)
-    if not res.get("ok"):
-        print(f"error: {res.get('error') or 'unknown operator'}", file=sys.stderr)
-        return 1
-    print(
-        json.dumps(
-            {
-                "operator": res.get("operator"),
-                "display_name": res.get("display_name"),
-                "password": res.get("password"),
-                "revoked_tokens": res.get("revoked_tokens"),
-                "note": "password is shown once; copy it now",
-            },
-            indent=2,
-            ensure_ascii=False,
-        )
-    )
-    return 0
-
-
-def cmd_workspace_create(args: argparse.Namespace) -> int:
-    store, _ = _store_from_args(args)
-    op = store.get_operator_by_name(args.operator)
-    if not op:
-        print(f"error: unknown operator {args.operator}", file=sys.stderr)
-        return 1
-    try:
-        w = store.create_workspace(op, args.name)
-    except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-    print(
-        json.dumps(
-            {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at},
-            indent=2,
-        )
-    )
     return 0
 
 
@@ -459,42 +326,9 @@ def build_parser() -> argparse.ArgumentParser:
     op = sub.add_parser("operator", help="manage operators")
     op_sub = op.add_subparsers(dest="op_cmd", required=True)
 
-    c = op_sub.add_parser(
-        "create",
-        help="create operator fully provisioned (OS user + tree + default workspace)",
-    )
-    c.add_argument("name")
-    c.add_argument("--display-name", default=None)
-    c.add_argument(
-        "--no-default-workspace",
-        dest="default_workspace",
-        action="store_false",
-        help="do not create default workspace",
-    )
-    c.add_argument("--unix-user", default=None, help="Linux username (default awb_<name>)")
-    c.add_argument("--unix-uid", type=int, default=None)
-    c.add_argument("--unix-gid", type=int, default=None)
-    c.add_argument("--home-dir", default=None)
-    c.set_defaults(func=cmd_operator_create, default_workspace=True)
-
-    c = op_sub.add_parser("list", help="list operators")
-    c.set_defaults(func=cmd_operator_list)
-
     c = op_sub.add_parser("ensure-root", help="ensure personal root dirs exist")
     c.add_argument("name")
     c.set_defaults(func=cmd_operator_ensure_root)
-
-    c = op_sub.add_parser("set-active", help="enable/disable operator")
-    c.add_argument("name")
-    c.add_argument("--active", type=int, choices=(0, 1), required=True)
-    c.set_defaults(func=cmd_operator_set_active)
-
-    c = op_sub.add_parser(
-        "reset-password",
-        help="reset operator password (plaintext once) + revoke all tokens",
-    )
-    c.add_argument("name")
-    c.set_defaults(func=cmd_operator_reset_password)
 
     c = op_sub.add_parser("provision-os", help="create/fix the operator OS tree + doctor")
     c.add_argument("name")
@@ -502,10 +336,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = op_sub.add_parser(
         "ensure-os",
-        help="upsert operator OS binding (create user + tree; updates existing)",
+        help="repair an existing operator OS binding and tree",
     )
     c.add_argument("name")
-    c.add_argument("--display-name", default=None)
     c.add_argument("--unix-user", default=None)
     c.add_argument("--unix-uid", type=int, default=None)
     c.add_argument("--home-dir", default=None)
@@ -514,14 +347,6 @@ def build_parser() -> argparse.ArgumentParser:
     c = op_sub.add_parser("doctor", help="run OS isolation checks for one operator")
     c.add_argument("name")
     c.set_defaults(func=cmd_operator_doctor)
-
-    # workspace (local convenience)
-    ws = sub.add_parser("workspace", help="local workspace helpers")
-    ws_sub = ws.add_subparsers(dest="ws_cmd", required=True)
-    c = ws_sub.add_parser("create", help="create workspace under operator")
-    c.add_argument("--operator", required=True)
-    c.add_argument("name")
-    c.set_defaults(func=cmd_workspace_create)
 
     # Node operations use the running Server instead of opening its database.
     node = sub.add_parser("node", help="execution-node operations via local Server API")

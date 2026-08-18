@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
@@ -138,25 +139,20 @@ class AwbctlNodeOpsTest(unittest.TestCase):
         self.assertEqual(awbctl.EXIT_AUTH, code)
         self.assertEqual("node_ops_credential_missing", json.loads(stderr.getvalue())["code"])
 
-    def test_execution_node_disables_control_plane_commands_before_database_access(self) -> None:
-        blocked = [
+    def test_removed_standalone_commands_are_not_registered(self) -> None:
+        parser = awbctl.build_parser()
+        removed = [
             ["operator", "create", "alice"],
             ["operator", "list"],
             ["operator", "reset-password", "alice"],
             ["operator", "set-active", "alice", "--active", "0"],
             ["workspace", "create", "--operator", "alice", "demo"],
         ]
-        with patch("awbctl._store_from_args") as store:
-            for argv in blocked:
-                with self.subTest(argv=argv):
-                    code, stdout, stderr = self.run_cli(argv)
-                    self.assertEqual(awbctl.EXIT_FORBIDDEN, code)
-                    self.assertEqual("", stdout)
-                    self.assertEqual(
-                        "command_disabled_for_execution_node",
-                        json.loads(stderr)["code"],
-                    )
-            store.assert_not_called()
+        for argv in removed:
+            with self.subTest(argv=argv), patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    parser.parse_args(argv)
+                self.assertEqual(awbctl.EXIT_USAGE, raised.exception.code)
 
     def test_legacy_client_token_commands_are_not_registered(self) -> None:
         parser = awbctl.build_parser()
@@ -165,6 +161,20 @@ class AwbctlNodeOpsTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised:
                     parser.parse_args(argv)
                 self.assertEqual(awbctl.EXIT_USAGE, raised.exception.code)
+
+    def test_ensure_os_does_not_create_missing_projection(self) -> None:
+        store = Mock()
+        store.get_operator_by_name.return_value = None
+        settings = Mock()
+        stderr = io.StringIO()
+        with patch("awbctl._store_from_args", return_value=(store, settings)), patch(
+            "awbctl.ensure_unix_user"
+        ) as ensure_user, patch("sys.stderr", stderr):
+            code = awbctl.cmd_operator_ensure_os(argparse.Namespace(name="missing"))
+        self.assertEqual(awbctl.EXIT_NOT_FOUND, code)
+        ensure_user.assert_not_called()
+        store.create_operator.assert_not_called()
+        self.assertIn("unknown operator missing", stderr.getvalue())
 
     def test_execution_node_keeps_local_emergency_commands(self) -> None:
         emergency = [

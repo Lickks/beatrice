@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import fs as fsmod
@@ -16,7 +16,6 @@ from .admin_service import AdminService
 from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings
-from .events import EventBus
 from .gateway_proxy import start_from_env as start_gateway_proxy
 from .isolation import harden_data_dir, set_gateway_proxy
 from .node_agent import NodeAgent
@@ -26,7 +25,6 @@ from .process_registry import ProcessRegistry
 from .rate_limit import RateLimiter
 from .resource_snapshot import ResourceSnapshotService
 from .rpc import RpcError, RpcRouter
-from .runtime_claude import TurnRuntime
 from .secret_filter import redact_text
 from .store import Store
 from .term import TermError, TermHost
@@ -83,14 +81,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             gateway_proxy = None
         set_gateway_proxy(gateway_proxy)
 
-    bus = EventBus()
     procs = ProcessRegistry()
-    runtime = TurnRuntime(store, bus, process_registry=procs, settings=settings)
     ccmgr = CcMgrHost(settings)
     term_host = TermHost(settings, store)
     limiter = RateLimiter(max_calls=platset.rate_limit_max(), window_sec=platset.rate_limit_window_sec())
     platset.apply_live(settings=settings, limiter=limiter)
-    router = RpcRouter(store, runtime, ccmgr=ccmgr, enable_admin_rpc=False, settings=settings)
+    router = RpcRouter(store, ccmgr=ccmgr, settings=settings)
     resources = ResourceSnapshotService(store, settings, ccmgr)
     projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
     admin = AdminService(
@@ -129,8 +125,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.settings = settings
     app.state.store = store
     app.state.rpc = router
-    app.state.bus = bus
-    app.state.runtime = runtime
     app.state.node_ops = node_ops
     app.state.admin = admin
     app.state.node_agent = node_agent
@@ -184,7 +178,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     async def startup() -> None:
         import os
 
-        bus.bind_loop(asyncio.get_running_loop())
         if os.name == "posix":
             unix_reconcile = await asyncio.to_thread(admin.reconcile_operator_unix_users)
             if not unix_reconcile.get("ok"):
@@ -298,32 +291,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             return _error(e)
         except fsmod.FsError as e:
             return JSONResponse(status_code=404 if e.code == "fs_not_found" else 400, content={"error": e.message, "code": e.code})
-
-    async def _session_stream(ctx: AuthContext, session_id: str) -> StreamingResponse:
-        if ctx.operator is None or not store.get_session(ctx.operator, session_id):
-            raise HTTPException(status_code=404, detail={"error": "session not found", "code": "not_found"})
-        queue = bus.subscribe(session_id, replay=True)
-
-        async def events():
-            try:
-                yield "event: ready\ndata: {}\n\n"
-                while True:
-                    try:
-                        yield bus.sse_line(await asyncio.wait_for(queue.get(), timeout=25.0))
-                    except asyncio.TimeoutError:
-                        yield ": keepalive\n\n"
-            finally:
-                bus.unsubscribe(session_id, queue)
-
-        return StreamingResponse(events(), media_type="text/event-stream")
-
-    @app.get("/events")
-    async def events(session_id: str = Query(...), token: str | None = Query(default=None), authorization: str | None = Header(default=None)) -> Any:
-        return await _session_stream(_execution_auth(authorization or (f"Bearer {token}" if token else None)), session_id)
-
-    @app.get("/stream")
-    async def stream(session_id: str = Query(...), ctx: AuthContext = Depends(execution_auth)) -> Any:
-        return await _session_stream(ctx, session_id)
 
     async def _ws_auth(websocket: WebSocket) -> AuthContext | None:
         header = websocket.headers.get("authorization") or (f"Bearer {websocket.query_params.get('token')}" if websocket.query_params.get("token") else None)

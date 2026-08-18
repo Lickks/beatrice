@@ -379,9 +379,8 @@ def _choose_spawn_backend(settings: Settings) -> str:
 
 
 def _sandbox_requested(op: Operator, settings: Settings) -> bool:
-    """True when this operator spawn must run under a filesystem sandbox."""
-    mode = (op.isolation_mode or "").strip().lower()
-    return mode == "os_user_sandbox"
+    """Execution-node operators always run under a filesystem sandbox."""
+    return True
 
 
 def _choose_sandbox_backend(settings: Settings, *, required: bool) -> str:
@@ -523,7 +522,7 @@ def _apply_secret_tool_overlays(args: list[str]) -> None:
         _overlay_existing(clean_exec, ("/usr/bin/printenv", "/bin/printenv"))
     # Do not overlay python: relocating the interpreter breaks RPATH
     # (libpython) and the cc-mgr daemon never starts. Bash/env/printenv
-    # cover the common dump path; EventBus still redacts leaked values.
+    # cover the common environment dump path.
 
 
 def _set_undumpable() -> None:
@@ -1039,7 +1038,6 @@ def doctor_operator(
     if not is_posix():
         _check("posix", False, "non-POSIX host")
         return {
-            "mode": op.isolation_mode,
             "ok": all(c["ok"] for c in checks),
             "checks": checks,
             "identity": None,
@@ -1175,31 +1173,26 @@ def doctor_operator(
     backend = _choose_spawn_backend(settings)
     _check("spawn_backend", backend in ("setuid", "runuser", "sudo"), f"backend={backend}")
 
-    # Sandbox readiness: required for os_user_sandbox, optional otherwise.
-    if (op.isolation_mode or "").strip().lower() == "os_user_sandbox":
-        try:
-            sb = _choose_sandbox_backend(settings, required=True)
-            _check("sandbox_backend", sb == "bwrap", f"backend={sb}")
-            bwrap_path = shutil.which("bwrap")
-            _check("bwrap_present", bool(bwrap_path), bwrap_path or "missing")
-            setpriv_path = shutil.which("setpriv")
-            _check("setpriv_present", bool(setpriv_path), setpriv_path or "missing")
-        except IsolationError as e:
-            _check("sandbox_backend", False, f"{e.code}: {e.message}")
-            _check("bwrap_present", bool(shutil.which("bwrap")), "required")
-            _check("setpriv_present", bool(shutil.which("setpriv")), "required")
-        # 实际 spawn 一条命令验证降权 uid 在沙箱内能执行 shell —— 只检查 bwrap/
-        # setpriv 存在无法发现「bind 目标父目录漏建 → 所有命令 Permission denied」
-        # 这类回归（AWB 曾因漏建 /opt/awb/real 导致会话里 Bash 全挂、回复中断）。
-        smoke_ok, smoke_detail = _sandbox_shell_smoke(op, settings)
-        _check("sandbox_shell_exec", smoke_ok, smoke_detail)
-    else:
-        sb = _choose_sandbox_backend(settings, required=False)
-        _check("sandbox_backend", True, f"backend={sb} (optional for mode={op.isolation_mode})")
+    # Sandbox readiness is mandatory for every execution-node operator.
+    try:
+        sb = _choose_sandbox_backend(settings, required=True)
+        _check("sandbox_backend", sb == "bwrap", f"backend={sb}")
+        bwrap_path = shutil.which("bwrap")
+        _check("bwrap_present", bool(bwrap_path), bwrap_path or "missing")
+        setpriv_path = shutil.which("setpriv")
+        _check("setpriv_present", bool(setpriv_path), setpriv_path or "missing")
+    except IsolationError as e:
+        _check("sandbox_backend", False, f"{e.code}: {e.message}")
+        _check("bwrap_present", bool(shutil.which("bwrap")), "required")
+        _check("setpriv_present", bool(shutil.which("setpriv")), "required")
+    # 实际 spawn 一条命令验证降权 uid 在沙箱内能执行 shell —— 只检查 bwrap/
+    # setpriv 存在无法发现「bind 目标父目录漏建 → 所有命令 Permission denied」
+    # 这类回归（AWB 曾因漏建 /opt/awb/real 导致会话里 Bash 全挂、回复中断）。
+    smoke_ok, smoke_detail = _sandbox_shell_smoke(op, settings)
+    _check("sandbox_shell_exec", smoke_ok, smoke_detail)
 
     ok = all(c["ok"] for c in checks)
     return {
-        "mode": op.isolation_mode,
         "ok": ok,
         "checks": checks,
         "identity": _identity_dict(ident),

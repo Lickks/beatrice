@@ -365,7 +365,7 @@ def write_term_deny_bin(state_dir: Path) -> Path:
     """Create a PATH-front dir with stub ``claude`` / ``claude-code`` executables.
 
     Prepending this dir to PATH makes bare ``claude`` hit the stub even when a
-    real binary still exists later on PATH (isolation_mode=off / no bwrap).
+    real binary still exists later on PATH.
     Absolute paths like ``/usr/bin/claude`` still need bwrap hide_paths.
     """
     bin_dir = state_dir / "deny-bin"

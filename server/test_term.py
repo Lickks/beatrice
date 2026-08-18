@@ -32,7 +32,6 @@ def _op(root: Path) -> Operator:
         display_name="Alice",
         personal_root=str(root),
         created_at="2026-01-01T00:00:00+08:00",
-        isolation_mode="os_user_sandbox",
         unix_user="awb_alice",
         unix_uid=30001,
         unix_gid=30001,
@@ -171,7 +170,6 @@ class TermHelpersTest(unittest.TestCase):
             fake = Path(td) / "claude-bin"
             fake.write_text("#!/bin/sh\necho real\n", encoding="utf-8")
             op = _op(root)
-            op.isolation_mode = "os_user_sandbox"
             op.home_dir = str(root / "home")
             hidden = discover_term_hide_paths(op)
             self.assertTrue(any(Path(p).resolve() == state.resolve() for p in hidden))

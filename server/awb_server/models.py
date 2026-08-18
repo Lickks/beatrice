@@ -581,13 +581,13 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "upload_max_bytes": _upload_max_bytes(),
         # AWB does not support session agent switch yet. Product plan mode is
         # desktop maker.setPlanMode on the live cc-mgr Session (or persist until
-        # first spawn). turn_start permission-mode=plan is LEGACY TurnRuntime only.
+        # first spawn).
         "supportsSessionAgentSwitch": False,
         "supportsSessionAgentSwitchCas": False,
         "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
         "rewind": {"supported": False, "reason": "not-implemented"},
         # Desktop ring / AWB Claude send /compact into the live cc-mgr query
-        # (claude-input). session_compact remains LEGACY TurnRuntime.
+        # (claude-input).
         "manualCompact": {"supported": True},
     }

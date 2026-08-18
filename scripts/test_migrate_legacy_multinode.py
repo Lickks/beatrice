@@ -42,7 +42,7 @@ class MigrationHelperTests(unittest.TestCase):
         legacy = self.sample()
         routed = migration.route_rows(legacy, {"alice": "node_a", "bob": "node_b"})
         self.assertEqual([row["id"] for row in routed["node_a"]["operators"]], ["op_a"])
-        self.assertEqual([row["id"] for row in routed["node_a"]["approvals"]], ["appr_a"])
+        self.assertNotIn("approvals", routed["node_a"])
         self.assertEqual([row["session_id"] for row in routed["node_b"]["turns"]], ["sess_b"])
         self.assertEqual(migration.orphan_checks(legacy), [])
 
@@ -60,14 +60,17 @@ class MigrationHelperTests(unittest.TestCase):
         projected = migration.transformed_operator(operator, target)
         rewritten = migration.transformed_workspace(workspace, operator, target)
         self.assertEqual(projected["name"], "op_a")
-        self.assertEqual(projected["isolation_mode"], "os_user_sandbox")
+        self.assertNotIn("password_hash", projected)
+        self.assertNotIn("isolation_mode", projected)
         self.assertEqual(projected["personal_root"], str((target / "operators" / "alice").resolve()))
         self.assertEqual(rewritten["path"], str((target / "operators" / "alice" / "workspaces" / "proj").resolve()))
 
-    def test_all_legacy_isolation_modes_become_sandbox(self):
-        operators = self.sample()["operators"]
-        projected = [migration.transformed_operator(row, Path("/data/node")) for row in operators]
-        self.assertEqual({row["isolation_mode"] for row in projected}, {"os_user_sandbox"})
+    def test_legacy_password_hash_is_accepted_for_control_plane_user(self):
+        operator = self.sample()["operators"][0]
+        status = migration.password_status(operator, "AWB_MIGRATE_PASSWORD_")
+        self.assertTrue(status["stored_hash_valid"])
+        self.assertTrue(status["ready"])
+        self.assertEqual(operator["password_hash"], "scrypt$1$1$1$00$00")
 
     def test_usage_and_counts_are_per_user_without_join_multiplication(self):
         legacy = self.sample()

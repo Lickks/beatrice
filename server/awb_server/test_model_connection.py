@@ -6,14 +6,11 @@ import socket
 import urllib.error
 
 import pytest
-from fastapi import HTTPException
 
 from awb_server import engine_auth
 from awb_server import model_connection_test as probe
 from awb_server import platform_settings as platset
 from awb_server.admin_service import AdminService
-from awb_server.rpc import RpcError, RpcRouter
-from awb_server.store import AuthContext
 
 
 class _FakeStore:
@@ -274,42 +271,3 @@ def test_error_detail_is_bounded_and_does_not_leak_secrets(monkeypatch) -> None:
     assert key not in serialized
     assert "[REDACTED]" in result["detail"]
     assert len(result["detail"]) <= probe.MAX_DETAIL_CHARS
-
-
-def test_rpc_is_admin_only_and_strictly_validates_model_id(monkeypatch) -> None:
-    service = AdminService(_FakeStore())  # type: ignore[arg-type]
-    router = RpcRouter(_FakeStore(), admin=service)  # type: ignore[arg-type]
-    called: list[str] = []
-    monkeypatch.setattr(
-        service,
-        "model_connection_test",
-        lambda model_id: called.append(model_id) or {"ok": True},
-    )
-
-    with pytest.raises(HTTPException) as forbidden:
-        router.dispatch(
-            AuthContext(kind="operator"),
-            "admin_model_connection_test",
-            {"model_id": "custom-model"},
-        )
-    assert forbidden.value.status_code == 403
-
-    bad_params = [
-        {},
-        {"model_id": 123},
-        {"model_id": ""},
-        {"model_id": "bad id!"},
-        {"model_id": "custom-model", "extra": True},
-    ]
-    for params in bad_params:
-        with pytest.raises(RpcError) as invalid:
-            router.dispatch(AuthContext(kind="admin"), "admin_model_connection_test", params)
-        assert invalid.value.code == "bad_params"
-
-    result = router.dispatch(
-        AuthContext(kind="admin"),
-        "admin_model_connection_test",
-        {"model_id": " custom-model "},
-    )
-    assert result == {"ok": True}
-    assert called == ["custom-model"]
