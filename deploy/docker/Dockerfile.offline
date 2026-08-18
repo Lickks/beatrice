@@ -1,0 +1,33 @@
+# Offline/intranet rebuild path.
+# Reuses the last locally available Beatrice execution image when Docker Hub is
+# unavailable, then replaces all application code and installs current Python
+# requirements from the configured pip index.
+ARG LOCAL_BASE_IMAGE=awb-server:lab
+FROM ${LOCAL_BASE_IMAGE} AS current-base
+
+WORKDIR /opt/awb
+COPY server/requirements.txt /opt/awb/server/requirements.txt
+RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
+COPY server/awb_server /opt/awb/server/awb_server
+COPY control /opt/awb/control
+COPY deploy/docker/entrypoint.sh /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh \
+    && chmod +x /entrypoint.sh \
+    && chown -R awb:awb /opt/awb
+
+FROM current-base AS control-plane
+ENV AWB_ROLE=control-plane PYTHONPATH=/opt/awb/server
+RUN rm -rf /opt/awb/cc-mgr \
+    && rm -f /usr/local/bin/claude
+EXPOSE 8788
+USER root
+ENTRYPOINT ["/entrypoint.sh"]
+
+FROM current-base AS execution-node
+ENV AWB_ROLE=execution-node PYTHONPATH=/opt/awb/server AWB_CLAUDE_BIN=claude
+COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
+RUN rm -rf /opt/awb/server/awb_server/static/admin \
+    && node /opt/awb/cc-mgr/cc-mgr.mjs --version
+EXPOSE 8788
+USER root
+ENTRYPOINT ["/entrypoint.sh"]

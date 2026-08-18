@@ -40,6 +40,23 @@ docker compose -f deploy/docker/docker-compose.yml \
 docker compose -f deploy/docker/docker-compose.yml ps
 ```
 
+## Docker Hub 不可达时重建
+
+本机已有上一版 `awb-server:lab` 时，可从本地基础镜像重新复制当前代码和管理端产物，并从可访问的 pip 源补齐 Python 依赖：
+
+```bash
+docker build -f deploy/docker/Dockerfile.offline --target control-plane \
+  -t beatrice-control-plane:lab .
+
+docker build -f deploy/docker/Dockerfile.offline --target execution-node \
+  -t beatrice-execution-node:lab .
+
+docker compose -f deploy/docker/docker-compose.yml \
+  --env-file deploy/docker/.env.lab up --no-build -d
+```
+
+`Dockerfile.offline` 只用于内网开发和应急重建。生产发布仍使用正式 `Dockerfile` 的干净基础镜像。
+
 ## 验证
 
 ```bash

@@ -5,7 +5,8 @@
 # Execution Node:
 #   docker build --target execution-node -t beatrice-execution-node .
 
-FROM python:3.11-slim-bookworm AS python-base
+ARG BASE_IMAGE=python:3.11-slim-bookworm
+FROM ${BASE_IMAGE} AS python-base
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -39,7 +40,7 @@ FROM python-base AS execution-node
 
 ENV AWB_ROLE=execution-node \
     AWB_ENGINE=demo \
-    AWB_CLAUDE_BIN=/usr/local/bin/claude \
+    AWB_CLAUDE_BIN=claude \
     CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1
 
 RUN apt-get update \
