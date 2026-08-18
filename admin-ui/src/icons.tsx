@@ -169,3 +169,30 @@ export function IconX(props: P) {
     </svg>
   );
 }
+
+export function IconBox(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="m4 7 8-4 8 4-8 4-8-4Z" />
+      <path d="M4 7v10l8 4 8-4V7M12 11v10" />
+    </svg>
+  );
+}
+
+export function IconUpload(props: P) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 16V4" />
+      <path d="m7 9 5-5 5 5" />
+      <path d="M5 20h14" />
+    </svg>
+  );
+}
+
+export function IconStop(props: P) {
+  return (
+    <svg {...base(props)}>
+      <rect x="6" y="6" width="12" height="12" rx="1" />
+    </svg>
+  );
+}

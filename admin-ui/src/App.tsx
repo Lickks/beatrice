@@ -7,7 +7,8 @@ import OperatorDetailPage from "./pages/OperatorDetailPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
 import ResourcesPage from "./pages/ResourcesPage";
-import { IconBrand, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
+import ClientReleasesPage from "./pages/ClientReleasesPage";
+import { IconBrand, IconBox, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -36,6 +37,10 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/resources">
             <IconServer />
             资源
+          </NavLink>
+          <NavLink to="/client-releases">
+            <IconBox />
+            客户端版本
           </NavLink>
           <NavLink to="/settings">
             <IconSettings />
@@ -87,6 +92,14 @@ export default function App() {
         element={
           <Private>
             <ResourcesPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/client-releases"
+        element={
+          <Private>
+            <ClientReleasesPage />
           </Private>
         }
       />

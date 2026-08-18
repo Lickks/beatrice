@@ -37,7 +37,9 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL="${ANTHROPIC_DEFAULT_OPUS_MODEL:-$ANTHROPIC_
 # Claude Code also accepts API key via this name in some builds
 export ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-$ANTHROPIC_API_KEY}"
 
-mkdir -p "$AWB_DATA_DIR"
+mkdir -p "$AWB_DATA_DIR" "$AWB_DATA_DIR/client-releases"
+chown awb:awb "$AWB_DATA_DIR/client-releases"
+chmod 0750 "$AWB_DATA_DIR/client-releases"
 # NOTE: we intentionally do NOT `chown -R awb:awb` here. With OS isolation each
 # operator's tree is owned by its own uid (provisioned below / by awbctl). Only
 # the data dir root + SQLite/audit files stay with the supervisor user.

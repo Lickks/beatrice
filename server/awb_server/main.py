@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -99,6 +99,14 @@ def create_app(settings: Settings) -> FastAPI:
         ccmgr=ccmgr,
         process_registry=procs,
     )
+    from .client_release import ClientReleaseService
+
+    client_releases = ClientReleaseService(
+        store,
+        settings.data_dir,
+        max_upload_bytes=platset.upload_max_bytes(),
+    )
+    admin_svc.client_releases = client_releases
     limiter = RateLimiter(
         max_calls=platset.rate_limit_max(),
         window_sec=platset.rate_limit_window_sec(),
@@ -132,6 +140,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.bus = bus
     app.state.runtime = runtime
     app.state.admin = admin_svc
+    app.state.client_releases = client_releases
     app.state.limiter = limiter
     app.state.procs = procs
     app.state.ccmgr = ccmgr
@@ -370,6 +379,110 @@ def create_app(settings: Settings) -> FastAPI:
                 status_code=404 if e.code == "fs_not_found" else 400,
                 content={"error": e.message, "code": e.code},
             )
+
+    def _release_error(error: Any) -> JSONResponse:
+        return JSONResponse(
+            status_code=error.status,
+            content={"error": error.message, "code": error.code},
+            headers={"Content-Range": "bytes */0"} if error.status == 416 else None,
+        )
+
+    @app.post("/admin/client-releases/assets")
+    async def admin_client_release_asset_upload(
+        version: str = Form(...),
+        platform: str = Form(...),
+        file: UploadFile = File(...),
+        ctx: AuthContext = Depends(auth_dependency),
+    ) -> Any:
+        from .client_release import ClientReleaseError
+
+        if ctx.kind != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "admin token required", "code": "auth_admin_required"},
+            )
+        try:
+            asset = await client_releases.upload(version, platform, file.filename, file)
+            return {"result": asset}
+        except ClientReleaseError as e:
+            return _release_error(e)
+        finally:
+            await file.close()
+
+    @app.get("/client-updates/manifest-{platform}.json")
+    def client_release_manifest(platform: str, request: Request) -> Any:
+        return _release_json(request, lambda: client_releases.manifest(platform))
+
+    @app.get("/client-updates/notice/{platform}/index.json")
+    def client_release_notice_index(platform: str, request: Request) -> Any:
+        return _release_json(request, lambda: client_releases.notice_index(platform))
+
+    @app.get("/client-updates/notice/{platform}/{version}.json")
+    def client_release_notice(platform: str, version: str, request: Request) -> Any:
+        return _release_json(request, lambda: client_releases.notice(platform, version))
+
+    def _release_json(request: Request, loader: Any) -> Any:
+        from .client_release import ClientReleaseError, json_etag
+
+        try:
+            payload = loader()
+        except ClientReleaseError as e:
+            return _release_error(e)
+        etag = json_etag(payload)
+        headers = {"ETag": etag, "Cache-Control": "public, max-age=60, must-revalidate"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(content=payload, headers=headers)
+
+    @app.get("/client-updates/files/{path:path}")
+    def client_release_file(path: str, request: Request) -> Any:
+        from .client_release import (
+            ClientReleaseError,
+            content_type,
+            file_etag,
+            iter_file,
+            parse_single_range,
+        )
+
+        try:
+            target = client_releases.resolve_file(path)
+            size = target.stat().st_size
+            etag = file_etag(target)
+            common = {
+                "ETag": etag,
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "Content-Disposition": _download_disposition(target.name),
+            }
+            range_header = request.headers.get("range")
+            if range_header and request.headers.get("if-range") not in (None, etag):
+                range_header = None
+            if not range_header:
+                common["Content-Length"] = str(size)
+                return StreamingResponse(
+                    iter_file(target), media_type=content_type(target), headers=common
+                )
+            start, end = parse_single_range(range_header, size)
+            common.update(
+                {
+                    "Content-Length": str(end - start + 1),
+                    "Content-Range": f"bytes {start}-{end}/{size}",
+                }
+            )
+            return StreamingResponse(
+                iter_file(target, start, end),
+                status_code=206,
+                media_type=content_type(target),
+                headers=common,
+            )
+        except ClientReleaseError as e:
+            response = _release_error(e)
+            if e.status == 416:
+                try:
+                    response.headers["Content-Range"] = f"bytes */{size}"
+                except UnboundLocalError:
+                    pass
+            return response
 
     @app.get("/admin/processes")
     def admin_processes(ctx: AuthContext = Depends(auth_dependency)) -> dict[str, Any]:

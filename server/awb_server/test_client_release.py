@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+from .auth import AuthContext
+from .client_release import (
+    ClientReleaseError,
+    ClientReleaseService,
+    compare_semver,
+    parse_single_range,
+    semver_key,
+)
+from .rpc import RpcError, RpcRouter
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+
+    def get_platform_setting(self, key: str):
+        return self.values.get(key)
+
+    def set_platform_setting(self, key: str, value: object, *, updated_by: str | None = None):
+        self.values[key] = value
+
+
+class AsyncFile:
+    def __init__(self, content: bytes) -> None:
+        self.stream = BytesIO(content)
+
+    async def read(self, size: int) -> bytes:
+        return self.stream.read(size)
+
+
+def release_service(tmp_path: Path, *, limit: int = 1024) -> ClientReleaseService:
+    return ClientReleaseService(MemoryStore(), tmp_path, limit)
+
+
+def upload(service: ClientReleaseService, version: str, content: bytes = b"zip-data") -> dict:
+    return asyncio.run(
+        service.upload(version, "win32-x64", "Beatrice.zip", AsyncFile(content))
+    )
+
+
+def release_payload(version: str, asset: dict, *, valid_notice: bool = True) -> dict:
+    topics = [{"title": "更新", "text": "修复问题"}] if valid_notice else [{"title": "", "text": ""}]
+    return {
+        "version": version,
+        "date": "2026-08-18",
+        "assets": {"win32-x64": asset},
+        "contentByLocale": {"zh-CN": {"topics": topics}},
+    }
+
+
+def test_strict_semver_and_precedence() -> None:
+    assert compare_semver("1.2.3", "1.2.3-rc.1") > 0
+    assert compare_semver("1.2.3-rc.2", "1.2.3-rc.1") > 0
+    for invalid in ("v1.2.3", "1.2", "01.2.3", "1.2.3-01"):
+        with pytest.raises(ClientReleaseError, match="strict SemVer"):
+            semver_key(invalid)
+
+
+def test_release_contract_publish_notice_and_withdraw(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+    asset = upload(service, "1.0.0")
+    saved = service.save(release_payload("1.0.0", asset))
+    assert saved["version"] == "1.0.0"
+    assert saved["date"] == "2026-08-18"
+    assert saved["assets"]["win32-x64"]["sha256"] == hashlib.sha256(b"zip-data").hexdigest()
+    assert saved["contentByLocale"]["zh-CN"]["topics"][0]["title"] == "更新"
+
+    published = service.publish("1.0.0")
+    assert published["status"] == "published"
+    assert service.list()["current_version"] == "1.0.0"
+    assert service.manifest("win32-x64")["app"]["hotfix"] == {
+        key: asset[key] for key in ("file", "sha256", "size")
+    }
+    assert service.notice("win32-x64", "1.0.0")["contentByLocale"] == saved["contentByLocale"]
+    assert service.notice_index("win32-x64") == ["1.0.0"]
+
+    withdrawn = service.withdraw("1.0.0")
+    assert withdrawn["status"] == "withdrawn"
+    assert service.list()["current_version"] is None
+
+
+def test_publish_rejects_empty_localized_topics(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+    asset = upload(service, "1.0.0")
+    service.save(release_payload("1.0.0", asset, valid_notice=False))
+    with pytest.raises(ClientReleaseError) as error:
+        service.publish("1.0.0")
+    assert error.value.code == "invalid_notice"
+
+
+def test_publish_rejects_stable_downgrade(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+    high_asset = upload(service, "2.0.0")
+    service.save(release_payload("2.0.0", high_asset))
+    service.publish("2.0.0")
+
+    low_asset = upload(service, "1.9.9")
+    service.save(release_payload("1.9.9", low_asset))
+    with pytest.raises(ClientReleaseError) as error:
+        service.publish("1.9.9")
+    assert error.value.code == "release_downgrade"
+
+
+def test_upload_limit_digest_atomic_target_and_path_safety(tmp_path: Path) -> None:
+    service = release_service(tmp_path, limit=8)
+    asset = upload(service, "1.0.0", b"12345678")
+    target = service.resolve_file(asset["file"].removeprefix("files/"))
+    assert target.read_bytes() == b"12345678"
+    assert not list(target.parent.glob("*.tmp"))
+
+    with pytest.raises(ClientReleaseError) as error:
+        upload(service, "1.0.1", b"123456789")
+    assert error.value.code == "file_too_large"
+    assert not list((service.root / "files" / "win32-x64" / "1.0.1").glob("*.tmp"))
+
+    with pytest.raises(ClientReleaseError) as error:
+        service.resolve_file("../secret.zip")
+    assert error.value.code == "not_found"
+
+
+def test_rpc_requires_admin_and_maps_release_errors(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+
+    class Admin:
+        client_releases = service
+        settings = None
+
+    router = object.__new__(RpcRouter)
+    router.admin = Admin()
+    with pytest.raises(HTTPException) as forbidden:
+        router.admin_client_release_list(AuthContext(kind="operator"), {})
+    assert forbidden.value.status_code == 403
+
+    with pytest.raises(RpcError) as missing:
+        router.admin_client_release_get(AuthContext(kind="admin"), {"version": "1.0.0"})
+    assert missing.value.code == "not_found"
+    assert missing.value.http_status == 404
+
+
+def test_single_range_parsing() -> None:
+    assert parse_single_range("bytes=2-5", 10) == (2, 5)
+    assert parse_single_range("bytes=7-", 10) == (7, 9)
+    assert parse_single_range("bytes=-3", 10) == (7, 9)
+    for invalid in ("bytes=20-30", "bytes=1-2,4-5", "items=1-2"):
+        with pytest.raises(ClientReleaseError) as error:
+            parse_single_range(invalid, 10)
+        assert error.value.status == 416

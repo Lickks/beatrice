@@ -644,7 +644,8 @@ button.icon-btn svg {
 
 /* ── 表单控件 ── */
 input,
-select {
+select,
+textarea {
   background: var(--panel);
   border: 1px solid var(--border);
   color: var(--text);
@@ -657,12 +658,20 @@ select {
     box-shadow var(--motion-fast, 150ms) ease;
 }
 
-input::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: var(--placeholder);
 }
 
+textarea {
+  resize: vertical;
+  min-height: 7rem;
+  line-height: 1.55;
+}
+
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible {
   border-color: var(--text);
   box-shadow: 0 0 0 3px var(--ring);
   outline: none;
@@ -1648,6 +1657,135 @@ pre.pack {
   color: var(--faint);
   padding: 2.4rem 1rem;
   font-size: 13px;
+}
+
+/* ── 客户端版本 ── */
+.client-releases-page .form-modal {
+  width: min(820px, 100%);
+}
+
+button.release-link {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-strong);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+}
+
+button.release-link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration-color: var(--text-strong);
+}
+
+.release-actions {
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+}
+
+.release-form-grid,
+.release-notices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.release-form-grid input,
+.release-notices textarea {
+  width: 100%;
+}
+
+.release-assets {
+  border-top: 1px solid var(--border);
+}
+
+.release-asset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.4rem 0.8rem;
+  align-items: center;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.release-asset-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.release-asset-main strong {
+  min-width: 102px;
+}
+
+.release-asset-main code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.file-button {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.file-button.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.release-asset progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 5px;
+  accent-color: var(--ok);
+}
+
+.release-upload-error {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .release-form-grid,
+  .release-notices {
+    grid-template-columns: 1fr;
+  }
+
+  .release-asset {
+    grid-template-columns: 1fr;
+  }
+
+  .release-asset-main {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .release-upload-control {
+    justify-self: start;
+  }
 }
 
 /* ── 动效 ── */

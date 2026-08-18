@@ -128,6 +128,11 @@ class RpcRouter:
             "admin_platform_settings_get": self.admin_platform_settings_get,
             "admin_platform_settings_set": self.admin_platform_settings_set,
             "admin_model_catalog_refresh": self.admin_model_catalog_refresh,
+            "admin_client_release_list": self.admin_client_release_list,
+            "admin_client_release_get": self.admin_client_release_get,
+            "admin_client_release_save": self.admin_client_release_save,
+            "admin_client_release_publish": self.admin_client_release_publish,
+            "admin_client_release_withdraw": self.admin_client_release_withdraw,
             "admin_model_overrides_get": self.admin_model_overrides_get,
             "admin_model_override_set": self.admin_model_override_set,
             "admin_model_override_delete": self.admin_model_override_delete,
@@ -1651,6 +1656,37 @@ class RpcRouter:
     def admin_model_catalog_refresh(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
         return self.admin.model_catalog_refresh()
+
+    def _client_release_call(self, method: str, *args: Any) -> Any:
+        from .client_release import ClientReleaseError
+
+        service = getattr(self.admin, "client_releases", None)
+        if service is None:
+            raise RpcError("client release service unavailable", "service_unavailable", 503)
+        try:
+            return getattr(service, method)(*args)
+        except ClientReleaseError as e:
+            raise RpcError(e.message, e.code, e.status) from e
+
+    def admin_client_release_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self._client_release_call("list")
+
+    def admin_client_release_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self._client_release_call("get", params.get("version"))
+
+    def admin_client_release_save(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self._client_release_call("save", params)
+
+    def admin_client_release_publish(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self._client_release_call("publish", params.get("version"))
+
+    def admin_client_release_withdraw(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_admin(ctx)
+        return self._client_release_call("withdraw", params.get("version"))
 
     def admin_model_overrides_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_admin(ctx)
