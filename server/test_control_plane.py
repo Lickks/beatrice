@@ -276,6 +276,121 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertTrue(result["control_token"])
             self.assertTrue(result["node_token"])
 
+    def test_admin_remote_node_and_operator_proxy_contract(self) -> None:
+        import base64
+        import json
+
+        class NodeResponse:
+            def __init__(self, payload: dict) -> None:
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self) -> bytes:
+                return json.dumps(self.payload).encode("utf-8")
+
+        store = InMemoryControlStore()
+        requests: list[dict] = []
+
+        def urlopen(request, timeout=0):
+            body = json.loads(request.data)
+            token = request.get_header("Authorization").split(" ", 1)[1]
+            claims_part = token.split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(claims_part + "=" * (-len(claims_part) % 4)))
+            requests.append({"body": body, "claims": claims, "timeout": timeout})
+            return NodeResponse({"result": {"method": body["method"], "params": body["params"]}})
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ), patch("awb_server.main.urllib.request.urlopen", side_effect=urlopen):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+                node_admin_token_ttl_sec=3600,
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created_node = service.create_node(name="node-a", public_url="https://node-a.example")
+            node_id = created_node["node"]["id"]
+            user = service.create_user(
+                username="alice", password="password-123", node_id=node_id
+            )["user"]
+            headers = {"Authorization": "Bearer admin-test"}
+
+            node_methods = {
+                "admin_node_settings_get": ("settings_get", {}),
+                "admin_node_settings_patch": ("settings_patch", {"rate_limit_max": 50}),
+                "admin_node_model_catalog_refresh": ("model_catalog_refresh", {}),
+                "admin_node_model_connection_test": ("model_connection_test", {"model_id": "model-a"}),
+                "admin_node_model_override_set": ("model_override_set", {"model_id": "model-a", "context_window": 100000}),
+                "admin_node_model_override_delete": ("model_override_delete", {"model_id": "model-a"}),
+                "admin_node_claude_credential_status": ("claude_credential_status", {}),
+                "admin_node_claude_credential_sync": ("claude_credential_sync", {}),
+                "admin_node_claude_credential_verify": ("claude_credential_verify", {}),
+                "admin_node_claude_credential_clear": ("claude_credential_clear", {}),
+                "admin_node_session_list": ("session_list", {"user_id": user["id"]}),
+                "admin_node_process_list": ("process_list", {"user_id": user["id"]}),
+                "admin_node_resource_snapshot": ("resource_snapshot", {"refresh": True}),
+            }
+            for rpc_method, (node_method, params) in node_methods.items():
+                with self.subTest(rpc_method=rpc_method):
+                    response = client.post(
+                        "/rpc",
+                        headers=headers,
+                        json={"method": rpc_method, "params": {"node_id": node_id, **params}},
+                    )
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["result"]["method"], node_method)
+
+            operator_methods = {
+                "admin_operator_node_detail": ("user_detail", {}),
+                "admin_operator_node_workspace_list": ("user_workspace_list", {}),
+                "admin_operator_node_workspace_create": ("user_workspace_create", {"name": "docs"}),
+                "admin_operator_node_quota_set": ("user_quota_set", {"workspace_quota_bytes": 0}),
+                "admin_operator_node_isolation_set": ("user_isolation_set", {"unix_uid": 12001}),
+                "admin_operator_node_doctor": ("user_doctor", {}),
+                "admin_operator_node_provision": ("user_provision", {}),
+                "admin_operator_node_runtime_stop": ("user_runtime_stop", {}),
+                "admin_operator_node_session_list": ("session_list", {}),
+                "admin_operator_node_process_list": ("process_list", {}),
+            }
+            for rpc_method, (node_method, extra) in operator_methods.items():
+                with self.subTest(rpc_method=rpc_method):
+                    response = client.post(
+                        "/rpc",
+                        headers=headers,
+                        json={"method": rpc_method, "params": {"id": user["id"], **extra}},
+                    )
+                    self.assertEqual(response.status_code, 200, response.text)
+                    result = response.json()["result"]
+                    self.assertEqual(result["method"], node_method)
+                    self.assertEqual(result["params"]["user_id"], user["id"])
+                    if rpc_method == "admin_operator_node_workspace_create":
+                        self.assertEqual(result["params"]["name"], "docs")
+
+            for sent in requests:
+                self.assertEqual(sent["claims"]["aud"], "node-admin")
+                self.assertEqual(sent["claims"]["node_id"], node_id)
+                self.assertLessEqual(sent["claims"]["exp"] - sent["claims"]["iat"], 300)
+
+            before = len(requests)
+            rejected = client.post(
+                "/rpc",
+                headers=headers,
+                json={
+                    "method": "admin_node_claude_credential_sync",
+                    "params": {"node_id": node_id, "accessToken": "must-not-cross"},
+                },
+            )
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertEqual(len(requests), before)
+
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(

@@ -127,6 +127,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             node_id="node-1",
             node_name="worker-a",
             node_public_url="https://worker.example",
+            node_management_url="http://worker:8788",
             control_plane_url="https://control.example",
             node_credential="credential-1",
             node_heartbeat_interval_sec=3600,
@@ -147,6 +148,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             "https://control.example/node/heartbeat",
         ])
         self.assertEqual(calls[0][1]["node_id"], "node-1")
+        self.assertEqual(calls[0][1]["management_url"], "http://worker:8788")
         self.assertEqual(calls[1][1]["subscription"], {"ready": True})
         self.assertEqual(calls[1][1]["live_sessions"][0]["id"], "sess-1")
         self.assertEqual(calls[1][2], "credential-1")
@@ -159,6 +161,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             node_id="node-1",
             node_name="worker-a",
             node_public_url="https://worker.example",
+            node_management_url="http://worker:8788",
             control_plane_url="https://control.example",
             node_credential="credential-1",
             node_heartbeat_interval_sec=3600,

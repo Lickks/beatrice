@@ -40,7 +40,7 @@ class LoginError(ControlPlaneError):
     code = "login_failed"
 
 
-@dataclass(frozen=True)
+@dataclass
 class ControlPlaneService:
     store: ControlStoreProtocol
     signer: NodeTokenSigner

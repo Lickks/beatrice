@@ -107,6 +107,13 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404, response.text)
         self.assertEqual(response.json()["code"], "unknown_method")
 
+    def _internal(self, method: str, params: dict | None = None, token: str | None = None):
+        return self.client.post(
+            "/internal/admin",
+            headers=self._headers(token or self.node_admin_token),
+            json={"method": method, "params": params or {}},
+        )
+
     def test_internal_admin_accepts_local_credential_and_node_admin_token(self) -> None:
         local = self.client.get(
             "/internal/admin/credential/status",
@@ -127,6 +134,144 @@ class DownloadTests(unittest.TestCase):
             headers=self._headers("wrong-secret"),
         )
         self.assertEqual(rejected.status_code, 401, rejected.text)
+
+    def test_internal_admin_rejects_unknown_method_with_http_contract(self) -> None:
+        response = self._internal("admin_stats")
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["code"], "unknown_method")
+        self.assertNotIn("result", response.json())
+
+    def test_internal_admin_settings_contract_uses_admin_service_semantics(self) -> None:
+        original = self._internal("settings_get").json()["result"]
+        secret = "glpat-node-admin-secret"
+        patched = self._internal(
+            "settings_patch",
+            {
+                "gitlab_base_url": "https://gitlab.example.com",
+                "gitlab_project_path": "group/project",
+                "gitlab_token": secret,
+                "permission_mode": "ask",
+                "rate_limit_max": 123,
+                "upload_max_bytes": 64 * 1024 * 1024,
+                "workspace_quota_enabled": True,
+                "workspace_quota_bytes": 512 * 1024 * 1024,
+            },
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        result = patched.json()["result"]
+        self.assertEqual(result["gitlab"]["token"], secret)
+        self.assertNotEqual(result["gitlab"]["token_fingerprint"], secret)
+        self.assertEqual(result["runtime"]["permission_mode"], "ask")
+        self.assertEqual(result["rate_limit"]["max"], 123)
+        self.assertEqual(result["upload"]["max_bytes"], 64 * 1024 * 1024)
+        self.assertTrue(result["workspace"]["quota_enabled"])
+
+        fetched = self._internal("settings_get")
+        self.assertEqual(fetched.status_code, 200, fetched.text)
+        self.assertEqual(fetched.json()["result"]["gitlab"]["token"], secret)
+        rejected = self._internal("settings_patch", {"public_base_url": "https://forbidden.example"})
+        self.assertEqual(rejected.status_code, 400, rejected.text)
+        self.assertEqual(rejected.json()["code"], "bad_params")
+
+        restore = {
+            "gitlab_base_url": original["gitlab"]["base_url"] or "",
+            "gitlab_project_path": original["gitlab"]["project_path"] or "",
+            "permission_mode": original["runtime"]["permission_mode"],
+            "rate_limit_max": original["rate_limit"]["max"],
+            "upload_max_bytes": original["upload"]["max_bytes"],
+            "workspace_quota_enabled": original["workspace"]["quota_enabled"],
+            "workspace_quota_bytes": original["workspace"]["quota_bytes"],
+        }
+        original_gitlab_token = original["gitlab"].get("token")
+        if original_gitlab_token:
+            restore["gitlab_token"] = original_gitlab_token
+        else:
+            restore["clear_gitlab_token"] = True
+        restored = self._internal("settings_patch", restore)
+        self.assertEqual(restored.status_code, 200, restored.text)
+
+    def test_internal_admin_delegates_full_node_and_user_contract(self) -> None:
+        user_id = "alice"
+        expected_calls = {
+            "model_catalog_refresh": ("model_catalog_refresh", {}, {"catalog": []}),
+            "model_connection_test": ("model_connection_test", {"model_id": "model-a"}, {"ok": True}),
+            "model_override_set": ("model_override_set", {"model_id": "model-a", "context_window": 100000}, {"ok": True}),
+            "model_override_delete": ("model_override_delete", {"model_id": "model-a"}, {"ok": True}),
+            "claude_credential_status": ("engine_auth_get", {}, {"ready": True}),
+            "claude_credential_sync": ("claude_auth_sync_host", {}, {"ready": True}),
+            "claude_credential_verify": ("claude_auth_verify", {}, {"verify": {"ok": True}}),
+            "claude_credential_clear": ("claude_auth_clear", {}, {"ready": False}),
+            "user_detail": ("get_operator", {"user_id": user_id}, {"name": user_id}),
+            "user_workspace_create": ("create_workspace", {"user_id": user_id, "workspace_name": "docs"}, {"name": "docs"}),
+            "user_quota_set": ("update_operator", {"user_id": user_id, "workspace_quota_bytes": 0}, {"name": user_id}),
+            "user_isolation_set": ("set_operator_isolation", {"user_id": user_id}, {"ok": True}),
+            "user_doctor": ("operator_doctor", {"user_id": user_id}, {"ok": True}),
+            "user_provision": ("provision_operator", {"user_id": user_id}, {"ok": True}),
+        }
+        admin = self.app.state.admin
+        for method, (service_method, params, service_result) in expected_calls.items():
+            with self.subTest(method=method), mock.patch.object(
+                admin, service_method, return_value=service_result
+            ) as called:
+                response = self._internal(method, params)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["result"], service_result)
+                self.assertTrue(called.called)
+                if method == "user_isolation_set":
+                    self.assertEqual(called.call_args.kwargs["isolation_mode"], "os_user_sandbox")
+
+        workspaces = self._internal("user_workspace_list", {"user_id": user_id})
+        self.assertEqual(workspaces.status_code, 200, workspaces.text)
+        self.assertIn("proj", {row["name"] for row in workspaces.json()["result"]["workspaces"]})
+        stopped = self._internal("user_runtime_stop", {"user_id": user_id})
+        self.assertEqual(stopped.status_code, 200, stopped.text)
+        self.assertEqual(stopped.json()["result"]["user_id"], user_id)
+        snapshot = self._internal("resource_snapshot", {"refresh": False})
+        self.assertEqual(snapshot.status_code, 200, snapshot.text)
+
+        leaked = self._internal("claude_credential_sync", {"accessToken": "must-not-cross-cp"})
+        self.assertEqual(leaked.status_code, 400, leaked.text)
+        self.assertNotIn("must-not-cross-cp", str(self.app.state.admin.engine_auth_get()))
+        mutable_default = self._internal("settings_patch", {"isolation_default_mode": "off"})
+        self.assertEqual(mutable_default.status_code, 400, mutable_default.text)
+        non_sandbox = self._internal(
+            "user_isolation_set", {"user_id": user_id, "isolation_mode": "off"}
+        )
+        self.assertEqual(non_sandbox.status_code, 400, non_sandbox.text)
+        self.assertEqual(non_sandbox.json()["code"], "bad_params")
+
+    def test_user_provision_rebinds_missing_unix_user(self) -> None:
+        admin = self.app.state.admin
+        missing = {"ok": False, "code": "isolation_unix_user_missing", "error": "missing"}
+        success = {"ok": True, "doctor": {"ok": True}}
+        rebound = {"ok": True, "unix_user": "awb_alice", "unix_uid": 30003}
+        with mock.patch.object(admin, "provision_operator", side_effect=[missing, success]) as provision, mock.patch.object(
+            admin, "rebind_operator_unix", return_value=rebound
+        ) as rebind:
+            response = self._internal("user_provision", {"user_id": "alice"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["result"]["rebound"], rebound)
+        self.assertEqual(provision.call_count, 2)
+        rebind.assert_called_once()
+
+    def test_session_and_process_lists_filter_by_user_id(self) -> None:
+        self._rpc(self.alice_token, "session_create", {"workspace": "proj", "title": "Alice"})
+        self._rpc(self.bob_token, "session_create", {"workspace": "proj", "title": "Bob"})
+        sessions = self._internal("session_list", {"user_id": "alice"})
+        self.assertEqual(sessions.status_code, 200, sessions.text)
+        self.assertEqual({row["operator"] for row in sessions.json()["result"]["sessions"]}, {"alice"})
+
+        with mock.patch.object(
+            self.app.state.procs,
+            "list_alive",
+            return_value=[
+                {"turn_id": "a", "operator_id": self.store.get_operator_by_name("alice").id},
+                {"turn_id": "b", "operator_id": self.store.get_operator_by_name("bob").id},
+            ],
+        ):
+            processes = self._internal("process_list", {"user_id": "alice"})
+        self.assertEqual(processes.status_code, 200, processes.text)
+        self.assertEqual([row["turn_id"] for row in processes.json()["result"]["processes"]], ["a"])
 
     def test_disabled_limit_preserves_auth_and_revocation(self) -> None:
         for _ in range(4):

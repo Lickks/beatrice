@@ -36,6 +36,7 @@ class LoginBody(BaseModel):
 class NodeBody(BaseModel):
     node_id: str
     public_url: str | None = None
+    management_url: str | None = None
     server_version: str | None = None
     metadata: dict[str, Any] | None = None
     resources: dict[str, Any] | None = None
@@ -108,6 +109,20 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         node_access_ttl_seconds=settings.node_access_token_ttl_sec,
         node_admin_ttl_seconds=settings.node_admin_token_ttl_sec,
     )
+    saved_control_settings = store.get_platform_setting("control.settings")
+    if isinstance(saved_control_settings, dict):
+        service.control_session_ttl_seconds = int(
+            saved_control_settings.get("control_session_ttl_sec")
+            or service.control_session_ttl_seconds
+        )
+        service.node_access_ttl_seconds = int(
+            saved_control_settings.get("node_access_token_ttl_sec")
+            or service.node_access_ttl_seconds
+        )
+        service.node_admin_ttl_seconds = int(
+            saved_control_settings.get("node_admin_token_ttl_sec")
+            or service.node_admin_ttl_seconds
+        )
     bootstrap_raw = os.environ.get("AWB_BOOTSTRAP_NODES_JSON", "").strip()
     if bootstrap_raw:
         try:
@@ -178,6 +193,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _node_metadata(body: NodeBody) -> dict[str, Any] | None:
         metadata = dict(body.metadata or {})
+        if body.management_url:
+            metadata["management_url"] = body.management_url.rstrip("/")
         if body.resources is not None:
             metadata["resources"] = body.resources
         if body.subscription is not None:
@@ -345,13 +362,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         return {"deleted": store.delete_user(current["id"]), "name": current["username"]}
 
     def _node_admin_call(node_id: str, method: str, params: dict[str, Any]) -> Any:
+        node_id = str(node_id or "").strip()
+        if not node_id:
+            raise ControlPlaneError("node_id is required")
         node = service.get_node(node_id)
         token, _ = signer.issue_admin_token(
             node_id=node_id,
-            ttl_seconds=settings.node_admin_token_ttl_sec,
+            ttl_seconds=min(int(settings.node_admin_token_ttl_sec), 5 * 60),
         )
+        metadata = node.get("metadata") or {}
+        management_url = str(metadata.get("management_url") or node["public_url"]).rstrip("/")
         request = urllib.request.Request(
-            f"{str(node['public_url']).rstrip('/')}/internal/admin",
+            f"{management_url}/internal/admin",
             data=json.dumps({"method": method, "params": params}, separators=(",", ":")).encode("utf-8"),
             headers={
                 "Authorization": f"Bearer {token}",
@@ -371,6 +393,38 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         if payload.get("error"):
             raise ControlPlaneError(str(payload["error"]))
         return payload.get("result", payload)
+
+    def _node_proxy(method: str):
+        return lambda params: _node_admin_call(
+            str(params.get("node_id") or ""),
+            method,
+            {key: value for key, value in params.items() if key != "node_id"},
+        )
+
+    def _node_no_params_proxy(method: str):
+        def call(params: dict[str, Any]) -> Any:
+            extra = set(params) - {"node_id"}
+            if extra:
+                raise ControlPlaneError(f"{method} accepts only node_id")
+            return _node_admin_call(str(params.get("node_id") or ""), method, {})
+        return call
+
+    def _operator_node_call(params: dict[str, Any], method: str) -> Any:
+        current = _user(_identifier(params))
+        node_id = str(current.get("home_node_id") or "")
+        if not node_id:
+            raise ControlPlaneError("user has no assigned execution node")
+        identifier_key = next(
+            (key for key in ("user_id", "id", "name") if params.get(key)),
+            None,
+        )
+        node_params = {
+            key: value
+            for key, value in params.items()
+            if key not in {"node_id", "home_node_id", "username", "operator", identifier_key}
+        }
+        node_params["user_id"] = current["id"]
+        return _node_admin_call(node_id, method, node_params)
 
     def _usage_overview(params: dict[str, Any]) -> dict[str, Any]:
         from datetime import date, timedelta
@@ -450,6 +504,32 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "per_operator": sorted(operator_map.values(), key=lambda row: row["total_tokens"], reverse=True),
         }
 
+    def _control_settings() -> dict[str, int]:
+        return {
+            "control_session_ttl_sec": int(service.control_session_ttl_seconds),
+            "node_access_token_ttl_sec": int(service.node_access_ttl_seconds),
+            "node_admin_token_ttl_sec": int(service.node_admin_ttl_seconds),
+        }
+
+    def _set_control_settings(params: dict[str, Any]) -> dict[str, int]:
+        allowed = set(_control_settings())
+        unknown = set(params) - allowed
+        if unknown:
+            raise ControlPlaneError(
+                "unsupported control settings: " + ", ".join(sorted(unknown))
+            )
+        next_values = _control_settings()
+        for key, value in params.items():
+            parsed = int(value)
+            if parsed <= 0:
+                raise ControlPlaneError(f"{key} must be positive")
+            next_values[key] = parsed
+        service.control_session_ttl_seconds = next_values["control_session_ttl_sec"]
+        service.node_access_ttl_seconds = next_values["node_access_token_ttl_sec"]
+        service.node_admin_ttl_seconds = next_values["node_admin_token_ttl_sec"]
+        store.set_platform_setting("control.settings", next_values, updated_by="admin")
+        return next_values
+
     control_methods = {
         "whoami": lambda p: {"kind": "admin", "role": "admin"},
         "admin_node_list": lambda p: {"nodes": _nodes()},
@@ -480,9 +560,24 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_set_active": _set_active,
         "admin_operator_delete": _delete_operator,
         "admin_usage_overview": _usage_overview,
+        "admin_control_settings_get": lambda p: _control_settings(),
+        "admin_control_settings_set": _set_control_settings,
         "admin_node_runtime_snapshot": lambda p: _node_admin_call(
             str(p.get("node_id") or ""), "resource_snapshot", {"refresh": True}
         ),
+        "admin_node_resource_snapshot": _node_proxy("resource_snapshot"),
+        "admin_node_settings_get": _node_proxy("settings_get"),
+        "admin_node_settings_patch": _node_proxy("settings_patch"),
+        "admin_node_model_catalog_refresh": _node_proxy("model_catalog_refresh"),
+        "admin_node_model_connection_test": _node_proxy("model_connection_test"),
+        "admin_node_model_override_set": _node_proxy("model_override_set"),
+        "admin_node_model_override_delete": _node_proxy("model_override_delete"),
+        "admin_node_claude_credential_status": _node_no_params_proxy("claude_credential_status"),
+        "admin_node_claude_credential_sync": _node_no_params_proxy("claude_credential_sync"),
+        "admin_node_claude_credential_verify": _node_no_params_proxy("claude_credential_verify"),
+        "admin_node_claude_credential_clear": _node_no_params_proxy("claude_credential_clear"),
+        "admin_node_session_list": _node_proxy("session_list"),
+        "admin_node_process_list": _node_proxy("process_list"),
         "admin_node_session_stop": lambda p: _node_admin_call(
             str(p.get("node_id") or ""),
             "session_stop",
@@ -493,6 +588,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "orphan_reap",
             {"max_age_sec": float(p.get("max_age_sec") or settings.orphan_max_age_sec)},
         ),
+        "admin_operator_node_detail": lambda p: _operator_node_call(p, "user_detail"),
+        "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
+        "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),
+        "admin_operator_node_quota_set": lambda p: _operator_node_call(p, "user_quota_set"),
+        "admin_operator_node_isolation_set": lambda p: _operator_node_call(p, "user_isolation_set"),
+        "admin_operator_node_doctor": lambda p: _operator_node_call(p, "user_doctor"),
+        "admin_operator_node_provision": lambda p: _operator_node_call(p, "user_provision"),
+        "admin_operator_node_runtime_stop": lambda p: _operator_node_call(p, "user_runtime_stop"),
+        "admin_operator_node_usage": lambda p: _operator_node_call(p, "user_usage"),
+        "admin_operator_node_data_cleanup": lambda p: _operator_node_call(p, "user_data_cleanup"),
+        "admin_operator_node_session_list": lambda p: _operator_node_call(p, "session_list"),
+        "admin_operator_node_process_list": lambda p: _operator_node_call(p, "process_list"),
         "admin_client_release_list": lambda p: client_releases.list(),
         "admin_client_release_get": lambda p: client_releases.get(p.get("version")),
         "admin_client_release_save": lambda p: client_releases.save(p),

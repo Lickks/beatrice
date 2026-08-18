@@ -101,6 +101,7 @@ services:
       AWB_NODE_ID: node_a
       AWB_NODE_NAME: 节点 A
       AWB_NODE_PUBLIC_URL: http://127.0.0.1:8789
+      AWB_NODE_MANAGEMENT_URL: http://execution-node-a:8788
       AWB_NODE_CREDENTIAL: ${AWB_NODE_A_CREDENTIAL:-node-a-dev-credential}
     volumes:
       - beatrice-node-a-data:/data
@@ -133,6 +134,7 @@ services:
       AWB_NODE_ID: node_b
       AWB_NODE_NAME: 节点 B
       AWB_NODE_PUBLIC_URL: http://127.0.0.1:8790
+      AWB_NODE_MANAGEMENT_URL: http://execution-node-b:8788
       AWB_NODE_CREDENTIAL: ${AWB_NODE_B_CREDENTIAL:-node-b-dev-credential}
     volumes:
       - beatrice-node-b-data:/data

@@ -37,6 +37,7 @@ class Settings:
     node_id: str | None = None
     node_name: str | None = None
     node_public_url: str | None = None
+    node_management_url: str | None = None
     control_plane_url: str | None = None
     node_credential: str | None = None
     control_signing_public_key_path: Path | None = None
@@ -268,6 +269,12 @@ def load_settings(
     s.node_name = str(os.environ.get("AWB_NODE_NAME") or cfg.get("node_name") or "").strip() or None
     s.node_public_url = str(
         os.environ.get("AWB_NODE_PUBLIC_URL") or cfg.get("node_public_url") or ""
+    ).strip().rstrip("/") or None
+    s.node_management_url = str(
+        os.environ.get("AWB_NODE_MANAGEMENT_URL")
+        or cfg.get("node_management_url")
+        or s.node_public_url
+        or ""
     ).strip().rstrip("/") or None
     s.control_plane_url = str(
         os.environ.get("AWB_CONTROL_PLANE_URL") or cfg.get("control_plane_url") or ""

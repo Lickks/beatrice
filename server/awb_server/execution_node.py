@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from . import fs as fsmod
 from . import quota as quota_mod
+from .admin_service import AdminService
 from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings
@@ -77,6 +78,14 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     router = RpcRouter(store, runtime, ccmgr=ccmgr, enable_admin_rpc=False, settings=settings)
     resources = ResourceSnapshotService(store, settings, ccmgr)
     projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
+    admin = AdminService(
+        store,
+        public_base_url=str(getattr(settings, "public_base_url", "") or ""),
+        settings=settings,
+        ccmgr=ccmgr,
+        process_registry=procs,
+    )
+    admin.limiter = limiter
     node_ops = NodeOperations(
         store,
         projections=projections,
@@ -84,6 +93,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ccmgr=ccmgr,
         procs=procs,
         settings=settings,
+        admin=admin,
     )
     verifier = _node_token_verifier(settings)
     node_id = str(getattr(settings, "node_id", "") or "")
@@ -106,6 +116,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.bus = bus
     app.state.runtime = runtime
     app.state.node_ops = node_ops
+    app.state.admin = admin
     app.state.node_agent = node_agent
     app.state.projections = projections
     app.state.procs = procs
@@ -345,7 +356,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         try:
             return node_ops.dispatch(method, params)
         except NodeOpsError as e:
-            return JSONResponse(status_code=404 if e.code == "not_found" else 400, content={"error": str(e), "code": e.code})
+            status = 404 if e.code in {"not_found", "unknown_method"} else 400
+            return JSONResponse(status_code=status, content={"error": str(e), "code": e.code})
 
     @app.get("/internal/admin/node/status")
     def node_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
@@ -358,9 +370,13 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         return ops("claude_status")
 
     @app.get("/internal/admin/sessions")
-    def sessions(request: Request, authorization: str | None = Header(default=None)) -> Any:
+    def sessions(
+        request: Request,
+        user_id: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
         _admin_auth(request, authorization)
-        return ops("session_list")
+        return ops("session_list", {"user_id": user_id} if user_id else {})
 
     @app.post("/internal/admin/sessions/{session_id}/stop")
     def stop_session(session_id: str, request: Request, authorization: str | None = Header(default=None)) -> Any:
@@ -380,6 +396,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.post("/internal/admin")
     def internal_admin(payload: RpcBody, request: Request, authorization: str | None = Header(default=None)) -> Any:
         _admin_auth(request, authorization)
-        return {"result": ops(payload.method, payload.params)}
+        result = ops(payload.method, payload.params)
+        return result if isinstance(result, JSONResponse) else {"result": result}
 
     return app

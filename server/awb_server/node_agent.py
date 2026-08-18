@@ -76,6 +76,7 @@ class NodeAgent:
             "node_id": str(getattr(self.settings, "node_id", "") or ""),
             "name": str(getattr(self.settings, "node_name", "") or ""),
             "public_url": str(getattr(self.settings, "node_public_url", "") or ""),
+            "management_url": str(getattr(self.settings, "node_management_url", "") or ""),
             "server_version": "0.1.0",
         }
 

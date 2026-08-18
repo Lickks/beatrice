@@ -1179,6 +1179,33 @@ class Store:
             pass
         return w
 
+    def clear_operator_sessions(self, operator: Operator) -> dict[str, int]:
+        """Delete one operator's approvals, turns and sessions, preserving workspaces."""
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM sessions WHERE operator_id = %s", (operator.id,))
+                session_ids = [row["id"] for row in cur.fetchall()]
+                if not session_ids:
+                    return {"approvals": 0, "turns": 0, "sessions": 0}
+                placeholders = ",".join(["%s"] * len(session_ids))
+                cur.execute(f"DELETE FROM approvals WHERE session_id IN ({placeholders})", session_ids)
+                approvals = cur.rowcount
+                cur.execute(f"DELETE FROM turns WHERE session_id IN ({placeholders})", session_ids)
+                turns = cur.rowcount
+                cur.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", session_ids)
+                sessions = cur.rowcount
+        return {"approvals": approvals, "turns": turns, "sessions": sessions}
+
+    def clear_operator_workspaces(self, operator: Operator) -> dict[str, int]:
+        """Delete one operator's sessions and workspace records/directories."""
+        session_counts = self.clear_operator_sessions(operator)
+        workspaces = self.list_workspaces(operator)
+        removed = 0
+        for workspace in workspaces:
+            if self.delete_workspace(operator, workspace.id):
+                removed += 1
+        return {**session_counts, "workspaces": removed}
+
     def get_workspace_by_id(self, workspace_id: str) -> Workspace | None:
         with self._conn() as conn:
             with conn.cursor() as cur:
