@@ -83,6 +83,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         iso_utc,
     )
     from .node_tokens import NodeTokenSigner, load_or_create_private_key
+    from .model_catalog_snapshot import ModelCatalogSnapshotManager
     from .client_release import (
         ClientReleaseError,
         ClientReleaseService,
@@ -523,6 +524,33 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError(str(payload["error"]))
         return payload.get("result", payload)
 
+    def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
+        failures: list[str] = []
+        nodes = sorted(
+            _nodes(),
+            key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
+        )
+        for node in nodes:
+            if node.get("status") in {"disabled", "maintenance"}:
+                continue
+            node_id = str(node.get("id") or "")
+            try:
+                result = _node_admin_call(node_id, "model_catalog_refresh", {})
+                catalog = result.get("catalog", result) if isinstance(result, dict) else result
+                return catalog, node_id
+            except ControlPlaneError as error:
+                failures.append(f"{node_id}: {error}")
+        raise ControlPlaneError(
+            "no execution node accepted model catalog refresh"
+            + (": " + "; ".join(failures) if failures else "")
+        )
+
+    model_catalog_snapshots = ModelCatalogSnapshotManager(
+        store,
+        _fetch_model_catalog_snapshot,
+    )
+    app.state.model_catalog_snapshots = model_catalog_snapshots
+
     def _node_proxy(method: str):
         return lambda params: _node_admin_call(
             str(params.get("node_id") or ""),
@@ -683,7 +711,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         gateway_secret = _secret_view(values.get("gateway_api_key"))
         gitlab_secret = _secret_view(values.get("gitlab_token"))
         control = _control_settings()
-        return {
+        result = {
             "revision": runtime["revision"],
             "updated_at": runtime.get("updated_at"),
             "sync": runtime["sync"],
@@ -733,6 +761,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "node_access_token_ttl_sec": control["node_access_token_ttl_sec"],
             "node_admin_token_ttl_sec": control["node_admin_token_ttl_sec"],
         }
+        result.update(model_catalog_snapshots.get())
+        return result
 
     def _platform_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         control_keys = set(_control_settings())
@@ -756,6 +786,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             _set_control_settings(control_patch)
         if runtime_patch:
             _runtime_settings_set(runtime_patch)
+        if set(params) & {
+            "auth_mode", "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
+        }:
+            model_catalog_snapshots.mark_stale()
         return _platform_settings_get()
 
     def _global_model_call(method: str, params: dict[str, Any]) -> Any:
@@ -768,8 +802,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         raise ControlPlaneError("no execution node accepted model operation: " + "; ".join(failures))
 
     def _global_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
-        catalog = _global_model_call("model_catalog_refresh", {})
-        return {**_platform_settings_get(), "catalog": catalog.get("catalog", catalog)}
+        refreshed = model_catalog_snapshots.refresh()
+        return {**_platform_settings_get(), **refreshed}
 
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         params = {key: value for key, value in params.items() if key != "node_id"}
