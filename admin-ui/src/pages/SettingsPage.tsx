@@ -1,19 +1,23 @@
-export default function SettingsPage() {
-  return (
-    <div>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">全局设置</h1>
-          <p className="page-desc">Control Plane 范围内的统一配置。</p>
-        </div>
-      </div>
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { getControlSettings, rpc, setControlSettings, type AdminData } from "../api";
+import { useAuth } from "../auth";
+import { IconRefresh } from "../icons";
 
-      <div className="panel">
-        <h3>配置管理</h3>
-        <p className="muted">
-          当前没有可在管理端修改的全局设置。节点运行参数、Claude 凭据、隔离策略和会话进程均由各执行节点独立管理。
-        </p>
-      </div>
-    </div>
-  );
+function obj(value: unknown): AdminData { return value && typeof value === "object" && !Array.isArray(value) ? value as AdminData : {}; }
+function pick(root: AdminData, ...paths: string[]): any { for (const path of paths) { let value: any = root; for (const part of path.split(".")) value = obj(value)[part]; if (value !== undefined && value !== null) return value; } return undefined; }
+function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+
+export default function SettingsPage() {
+  const { token } = useAuth(); const [settings, setSettings] = useState<AdminData>({}); const [ttlDays, setTtlDays] = useState(""); const [nodeTokenMinutes, setNodeTokenMinutes] = useState(""); const [nodeAdminMinutes, setNodeAdminMinutes] = useState("");
+  const [release, setRelease] = useState<AdminData>({}); const [error, setError] = useState(""); const [releaseError, setReleaseError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
+  const apply = (value: AdminData) => { setSettings(value); const control = Number(pick(value, "control_session_ttl_sec", "sessions.control_ttl_sec")); const access = Number(pick(value, "node_access_token_ttl_sec", "sessions.node_access_ttl_sec")); const admin = Number(pick(value, "node_admin_token_ttl_sec", "sessions.node_admin_ttl_sec")); setTtlDays(Number.isFinite(control) ? String(control / 86400) : ""); setNodeTokenMinutes(Number.isFinite(access) ? String(access / 60) : ""); setNodeAdminMinutes(Number.isFinite(admin) ? String(admin / 60) : ""); };
+  const load = useCallback(async () => { if (!token) return; setBusy(true); try { apply(await getControlSettings(token)); setError(""); } catch (e) { setError(`Control Plane 策略 API 不可用：admin_control_settings_get · ${message(e)}`); } try { const result = await rpc<AdminData>(token, "admin_client_release_list"); const items = Array.isArray(result.items) ? result.items : []; setRelease(items.find((item: any) => item.version === result.current_version) || {}); setReleaseError(""); } catch (e) { setReleaseError(`发版说明读取失败：admin_client_release_list · ${message(e)}`); } finally { setBusy(false); } }, [token]);
+  useEffect(() => { void load(); }, [load]);
+  const save = async (event: FormEvent) => { event.preventDefault(); if (!token) return; setBusy(true); setError(""); setNotice(""); try { const control = Number(ttlDays), access = Number(nodeTokenMinutes), admin = Number(nodeAdminMinutes); if (![control, access, admin].every((value) => Number.isFinite(value) && value > 0)) throw new Error("三个有效期都必须大于 0"); apply(await setControlSettings(token, { control_session_ttl_sec: Math.round(control * 86400), node_access_token_ttl_sec: Math.round(access * 60), node_admin_token_ttl_sec: Math.round(admin * 60) })); setNotice("Control session 策略已保存"); } catch (e) { setError(`Control Plane 策略保存失败：admin_control_settings_set · ${message(e)}`); } finally { setBusy(false); } };
+  const topics = obj(pick(release, "contentByLocale", "content_by_locale"))["zh-CN"]?.topics || [];
+  return <div><div className="page-head"><div><h1 className="page-title">Control Plane 设置</h1><p className="page-desc">只管理 CP 全局策略。节点运行配置在各节点详情中维护。</p></div><button className="secondary" disabled={busy} onClick={() => void load()}><IconRefresh />刷新</button></div>{notice && <p className="ok">{notice}</p>}
+    <form className="panel" onSubmit={save}><h3>Control session 与节点票策略</h3><p className="muted">这些值影响所有账号登录和 CP 签发的短期节点凭证，不属于任何 Execution Node。</p>{error && <p className="resource-warning">{error}</p>}<div className="row"><label>Control session 有效期（天）<input type="number" min="0.01" step="0.01" value={ttlDays} onChange={(e) => setTtlDays(e.target.value)} placeholder="30" /></label><label>Node access token（分钟）<input type="number" min="1" value={nodeTokenMinutes} onChange={(e) => setNodeTokenMinutes(e.target.value)} placeholder="15" /></label><label>Node admin token（分钟）<input type="number" min="1" value={nodeAdminMinutes} onChange={(e) => setNodeAdminMinutes(e.target.value)} placeholder="5" /></label></div><button disabled={busy || Boolean(error && !Object.keys(settings).length)}>保存全局策略</button></form>
+    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前发版说明</h3><p className="muted">客户端版本与公告由 Control Plane 统一发布。</p></div><Link className="btn secondary" to="/client-releases">管理客户端版本</Link></div>{releaseError && <p className="resource-warning">{releaseError}</p>}{release.version ? <dl className="node-facts"><div><dt>当前版本</dt><dd>{release.version}</dd></div><div><dt>发布日期</dt><dd>{release.date || "-"}</dd></div><div><dt>状态</dt><dd>{release.status || "-"}</dd></div><div><dt>中文公告</dt><dd>{topics.map((topic: any) => topic.text).filter(Boolean).join("；") || "未填写"}</dd></div></dl> : !releaseError && <div className="empty">当前没有已发布客户端版本</div>}</section>
+  </div>;
 }

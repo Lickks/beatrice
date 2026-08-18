@@ -8,6 +8,7 @@ import SettingsPage from "./pages/SettingsPage";
 import UsagePage from "./pages/UsagePage";
 import NodesPage from "./pages/NodesPage";
 import NodeDetailPage from "./pages/NodeDetailPage";
+import ResourcesPage from "./pages/ResourcesPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
 import { IconBrand, IconBox, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
 
@@ -38,6 +39,10 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/nodes">
             <IconServer />
             节点
+          </NavLink>
+          <NavLink to="/resources">
+            <IconServer />
+            资源
           </NavLink>
           <NavLink to="/client-releases">
             <IconBox />
@@ -101,6 +106,14 @@ export default function App() {
         element={
           <Private>
             <NodeDetailPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/resources"
+        element={
+          <Private>
+            <ResourcesPage />
           </Private>
         }
       />

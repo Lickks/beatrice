@@ -179,3 +179,153 @@ export function setOperatorActive(token: string, userId: string, active: boolean
 export function deleteOperator(token: string, userId: string) {
   return rpc<{ deleted: boolean }>(token, "admin_operator_delete", { user_id: userId });
 }
+
+export type AdminData = Record<string, any>;
+
+function nodeParams(nodeId: string, params: Record<string, unknown> = {}) {
+  return { node_id: nodeId, ...params };
+}
+
+function operatorNodeParams(userId: string, params: Record<string, unknown> = {}) {
+  return { user_id: userId, ...params };
+}
+
+/** Control Plane -> Execution Node 管理 RPC。方法名由 CP 主线程保持同名转发。 */
+export function getNodeRuntimeSnapshot(token: string, nodeId: string, refresh = false) {
+  return rpc<AdminData>(token, "admin_node_runtime_snapshot", nodeParams(nodeId, { refresh }));
+}
+
+export function getNodePlatformSettings(token: string, nodeId: string, refreshSubscription = false) {
+  return rpc<AdminData>(token, "admin_node_settings_get", nodeParams(nodeId, {
+    refresh_subscription: refreshSubscription,
+  }));
+}
+
+export function setNodePlatformSettings(token: string, nodeId: string, patch: Record<string, unknown>) {
+  return rpc<AdminData>(token, "admin_node_settings_patch", nodeParams(nodeId, patch));
+}
+
+export function syncNodeClaudeAuth(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_claude_credential_sync", nodeParams(nodeId));
+}
+
+export function clearNodeClaudeAuth(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_claude_credential_clear", nodeParams(nodeId));
+}
+
+export function verifyNodeClaudeAuth(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_claude_credential_verify", nodeParams(nodeId));
+}
+
+export function getNodeClaudeAuthStatus(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_claude_credential_status", nodeParams(nodeId));
+}
+
+export function refreshNodeModelCatalog(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_model_catalog_refresh", nodeParams(nodeId));
+}
+
+export function testNodeModelConnection(token: string, nodeId: string, modelId?: string) {
+  return rpc<AdminData>(token, "admin_node_model_connection_test", nodeParams(
+    nodeId,
+    modelId ? { model_id: modelId } : {}
+  ));
+}
+
+export function setNodeModelOverride(
+  token: string,
+  nodeId: string,
+  modelId: string,
+  override: Record<string, unknown>
+) {
+  return rpc<AdminData>(token, "admin_node_model_override_set", nodeParams(nodeId, {
+    model_id: modelId,
+    ...override,
+  }));
+}
+
+export function deleteNodeModelOverride(token: string, nodeId: string, modelId: string) {
+  return rpc<AdminData>(token, "admin_node_model_override_delete", nodeParams(nodeId, {
+    model_id: modelId,
+  }));
+}
+
+export function stopNodeSession(token: string, nodeId: string, sessionId: string) {
+  return rpc<AdminData>(token, "admin_node_session_stop", nodeParams(nodeId, {
+    session_id: sessionId,
+  }));
+}
+
+export function listNodeSessions(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_session_list", nodeParams(nodeId));
+}
+
+export function listNodeProcesses(token: string, nodeId: string) {
+  return rpc<AdminData>(token, "admin_node_process_list", nodeParams(nodeId));
+}
+
+export function reapNodeProcesses(token: string, nodeId: string, maxAgeSec?: number) {
+  return rpc<AdminData>(token, "admin_node_reap", nodeParams(
+    nodeId,
+    maxAgeSec ? { max_age_sec: maxAgeSec } : {}
+  ));
+}
+
+/** Control Plane -> 用户归属 Execution Node 管理 RPC。 */
+export function getOperatorNodeDetail(token: string, userId: string, refresh = false) {
+  return rpc<AdminData>(token, "admin_operator_node_detail", operatorNodeParams(userId, { refresh }));
+}
+
+export function listOperatorNodeWorkspaces(token: string, userId: string) {
+  return rpc<AdminData>(token, "admin_operator_node_workspace_list", operatorNodeParams(userId));
+}
+
+export function createOperatorNodeWorkspace(token: string, userId: string, name: string) {
+  return rpc<AdminData>(token, "admin_operator_node_workspace_create", operatorNodeParams(userId, { name }));
+}
+
+export function setOperatorNodeWorkspaceQuota(
+  token: string,
+  userId: string,
+  workspaceQuotaBytes: number | null
+) {
+  return rpc<AdminData>(token, "admin_operator_node_quota_set", operatorNodeParams(userId, {
+    workspace_quota_bytes: workspaceQuotaBytes,
+  }));
+}
+
+export function setOperatorNodeIsolation(token: string, userId: string, params: Record<string, unknown>) {
+  return rpc<AdminData>(token, "admin_operator_node_isolation_set", operatorNodeParams(userId, params));
+}
+
+export function doctorOperatorNode(token: string, userId: string) {
+  return rpc<AdminData>(token, "admin_operator_node_doctor", operatorNodeParams(userId));
+}
+
+export function provisionOperatorNode(token: string, userId: string) {
+  return rpc<AdminData>(token, "admin_operator_node_provision", operatorNodeParams(userId));
+}
+
+export function getOperatorNodeUsage(token: string, userId: string, days: number) {
+  return rpc<AdminData>(token, "admin_operator_node_usage", operatorNodeParams(userId, { days }));
+}
+
+export function listOperatorNodeSessions(token: string, userId: string) {
+  return rpc<AdminData>(token, "admin_operator_node_session_list", operatorNodeParams(userId));
+}
+
+export function stopOperatorNodeRuntime(token: string, userId: string) {
+  return rpc<AdminData>(token, "admin_operator_node_runtime_stop", operatorNodeParams(userId));
+}
+
+export function cleanupOperatorNodeData(token: string, userId: string, scopes: string[]) {
+  return rpc<AdminData>(token, "admin_operator_node_data_cleanup", operatorNodeParams(userId, { scopes }));
+}
+
+export function getControlSettings(token: string) {
+  return rpc<AdminData>(token, "admin_control_settings_get");
+}
+
+export function setControlSettings(token: string, patch: Record<string, unknown>) {
+  return rpc<AdminData>(token, "admin_control_settings_set", patch);
+}
