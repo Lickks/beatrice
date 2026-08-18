@@ -53,7 +53,7 @@ class MigrationHelperTests(unittest.TestCase):
         self.assertEqual(issues[0]["table"], "turns")
         self.assertEqual(issues[0]["sample"], ["missing"])
 
-    def test_operator_name_and_workspace_path_use_user_id(self):
+    def test_operator_identity_uses_user_id_and_paths_use_username(self):
         operator = self.sample()["operators"][0]
         workspace = self.sample()["workspaces"][0]
         target = Path("/data/node-a")
@@ -61,8 +61,8 @@ class MigrationHelperTests(unittest.TestCase):
         rewritten = migration.transformed_workspace(workspace, operator, target)
         self.assertEqual(projected["name"], "op_a")
         self.assertEqual(projected["isolation_mode"], "os_user_sandbox")
-        self.assertEqual(projected["personal_root"], str((target / "operators" / "op_a").resolve()))
-        self.assertEqual(rewritten["path"], str((target / "operators" / "op_a" / "workspaces" / "proj").resolve()))
+        self.assertEqual(projected["personal_root"], str((target / "operators" / "alice").resolve()))
+        self.assertEqual(rewritten["path"], str((target / "operators" / "alice" / "workspaces" / "proj").resolve()))
 
     def test_all_legacy_isolation_modes_become_sandbox(self):
         operators = self.sample()["operators"]

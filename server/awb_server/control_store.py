@@ -402,6 +402,13 @@ class ControlStore:
         return user
 
     def update_user(self, user_id: str, **changes: Any) -> dict[str, Any]:
+        if "username" in changes:
+            current = self.get_user(user_id)
+            if current is None:
+                raise NotFoundError(f"user not found: {user_id}")
+            if str(changes["username"]) != current["username"]:
+                raise ValueError("username cannot be changed")
+            changes.pop("username")
         allowed = {"username", "display_name", "active", "lifecycle"}
         values = {key: value for key, value in changes.items() if key in allowed}
         if "password" in changes:
@@ -753,8 +760,10 @@ class InMemoryControlStore:
             row = self.users.get(user_id)
             if not row:
                 raise NotFoundError(f"user not found: {user_id}")
-            if "username" in changes and any(user["username"] == changes["username"] and user["id"] != user_id for user in self.users.values()):
-                raise ConflictError("username already exists")
+            if "username" in changes:
+                if str(changes["username"]) != row["username"]:
+                    raise ValueError("username cannot be changed")
+                changes.pop("username")
             for key in ("username", "display_name", "active", "lifecycle"):
                 if key in changes:
                     row[key] = bool(changes[key]) if key == "active" else changes[key]

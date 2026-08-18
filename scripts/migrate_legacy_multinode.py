@@ -295,12 +295,12 @@ def id_conflicts(conn, rows: dict[str, list[dict[str, Any]]]) -> dict[str, dict[
     return result
 
 
-def new_root(data_root: Path, user_id: str) -> Path:
-    return (data_root / "operators" / user_id).resolve()
+def new_root(data_root: Path, username: str) -> Path:
+    return (data_root / "operators" / username).resolve()
 
 
 def transformed_operator(row: dict[str, Any], runtime_data_root: Path) -> dict[str, Any]:
-    root = str(new_root(runtime_data_root, row["id"]))
+    root = str(new_root(runtime_data_root, row["name"]))
     return {
         "id": row["id"], "name": row["id"], "display_name": row["display_name"], "personal_root": root,
         "created_at": row["created_at"], "active": row["active"], "isolation_mode": "os_user_sandbox",
@@ -313,7 +313,7 @@ def transformed_operator(row: dict[str, Any], runtime_data_root: Path) -> dict[s
 
 def transformed_workspace(row: dict[str, Any], operator: dict[str, Any], runtime_data_root: Path) -> dict[str, Any]:
     result = dict(row)
-    result["path"] = str(new_root(runtime_data_root, operator["id"]) / "workspaces" / row["name"])
+    result["path"] = str(new_root(runtime_data_root, operator["name"]) / "workspaces" / row["name"])
     return result
 
 
@@ -408,7 +408,7 @@ def build_file_swaps(args, operators, mapping, node_dirs) -> list[FileSwap]:
         src = source / "operators" / operator["name"]
         if not src.is_dir():
             raise MigrationError(f"operator directory missing: {src}")
-        swaps.append(FileSwap(src, new_root(node_dirs[mapping[operator["name"]]], operator["id"])))
+        swaps.append(FileSwap(src, new_root(node_dirs[mapping[operator["name"]]], operator["name"])))
     releases = source / "client-releases"
     if releases.exists():
         if not args.cp_data_dir:

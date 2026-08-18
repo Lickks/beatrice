@@ -10,7 +10,12 @@ from fastapi.testclient import TestClient
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from awb_server.config import Settings, load_settings
-from awb_server.control_plane import ControlPlaneService, LoginError, ValidationError
+from awb_server.control_plane import (
+    ControlPlaneService,
+    ImmutableUsernameError,
+    LoginError,
+    ValidationError,
+)
 from awb_server.control_store import AuthenticationError, InMemoryControlStore, SCHEMA_VERSION, hash_secret
 from awb_server.main import create_control_plane_app
 from awb_server.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
@@ -120,6 +125,21 @@ class ControlPlaneServiceTests(unittest.TestCase):
             self.service.password_login(username="alice", password="new-password-123")["user"]["id"],
             user["id"],
         )
+
+    def test_username_is_immutable_after_user_creation(self) -> None:
+        user = self.service.create_user(
+            username="alice", password="password-123"
+        )["user"]
+
+        unchanged = self.service.update_user(
+            user["id"], username="alice", display_name="Alice Updated"
+        )
+        self.assertEqual(unchanged["user"]["username"], "alice")
+        self.assertEqual(unchanged["user"]["display_name"], "Alice Updated")
+
+        with self.assertRaisesRegex(ImmutableUsernameError, "username cannot be changed"):
+            self.service.update_user(user["id"], username="mallory")
+        self.assertEqual(self.store.get_user(user["id"])["username"], "alice")
 
     def test_assignment_revision_changes_only_when_node_changes(self) -> None:
         node_a = self.service.create_node(name="node-a", public_url="https://a.example")["node"]
@@ -327,6 +347,30 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertTrue(result["control_token"])
             self.assertTrue(result["node_token"])
 
+            user_id = created_result["operator"]["id"]
+            unchanged = client.post(
+                "/rpc",
+                headers=headers,
+                json={
+                    "method": "admin_operator_update",
+                    "params": {"user_id": user_id, "username": "alice"},
+                },
+            )
+            self.assertEqual(unchanged.status_code, 200, unchanged.text)
+            self.assertEqual(unchanged.json()["result"]["operator"]["username"], "alice")
+
+            renamed = client.post(
+                "/rpc",
+                headers=headers,
+                json={
+                    "method": "admin_operator_update",
+                    "params": {"user_id": user_id, "username": "mallory"},
+                },
+            )
+            self.assertEqual(renamed.status_code, 400, renamed.text)
+            self.assertEqual(renamed.json()["code"], "control_plane_error")
+            self.assertEqual(store.get_user(user_id)["username"], "alice")
+
     def test_admin_remote_node_and_operator_proxy_contract(self) -> None:
         import base64
         import json
@@ -468,7 +512,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                     "rate_limit_window_sec": 30, "upload_max_bytes": 10485760,
                     "workspace_quota_enabled": True, "workspace_quota_bytes": 1073741824,
                     "gitlab_base_url": "https://gitlab.example", "gitlab_project_path": "group/project",
-                    "gitlab_token": "gitlab-secret", "isolation_default_mode": "os_user_sandbox",
+                    "gitlab_token": "gitlab-secret",
                 }},
             ).json()["result"]
             self.assertEqual(changed["revision"], 2)

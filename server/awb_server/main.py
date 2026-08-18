@@ -154,7 +154,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "gitlab_base_url": (os.environ.get("AWB_GITLAB_BASE_URL") or "").rstrip("/"),
             "gitlab_project_path": (os.environ.get("AWB_GITLAB_PROJECT_PATH") or "").strip("/"),
             "gitlab_token": os.environ.get("AWB_GITLAB_TOKEN") or None,
-            "isolation_default_mode": "os_user_sandbox",
         }
         initial = {"revision": 1, "settings": settings_payload, "updated_at": None}
         store.set_platform_setting("runtime.config", initial, updated_by="bootstrap")
@@ -442,6 +441,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _update_operator(params: dict[str, Any]) -> dict[str, Any]:
         current = _user(_identifier(params))
+        requested_username = params.get("username")
+        if requested_username is not None and str(requested_username).strip() != current["username"]:
+            raise ControlPlaneError("username cannot be changed")
         result = service.update_user(
             current["id"],
             username=params.get("username"),
@@ -788,8 +790,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             values["gateway_api_key"] = None
         if params.get("clear_gitlab_token"):
             values["gitlab_token"] = None
-        if str(values.get("isolation_default_mode") or "") != "os_user_sandbox":
-            raise ControlPlaneError("isolation_default_mode is fixed to os_user_sandbox")
         if values.get("permission_mode") not in PERMISSION_MODES:
             raise ControlPlaneError("invalid permission_mode")
         for key, low, high in (

@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 
 from awb_server.config import load_settings
 from awb_server.main import create_app
+from awb_server.node_ops import NodeOpsError, UserProjectionStore
 from awb_server.node_tokens import NodeTokenSigner
+from awb_server.store import Operator
 from awb_server.test_mysql_util import settings_for_test
 
 
@@ -40,6 +42,103 @@ class SettingsBoolTests(unittest.TestCase):
                 load_settings()
 
 
+class UserProjectionStoreTests(unittest.TestCase):
+    class ProjectionStore:
+        def __init__(self, operators_root: Path) -> None:
+            self.operators_root = operators_root
+            self.operators: dict[str, Operator] = {}
+            self.create_calls: list[dict] = []
+
+        def get_operator_by_name(self, name: str) -> Operator | None:
+            return self.operators.get(name)
+
+        def create_operator(
+            self,
+            name: str,
+            display_name: str | None = None,
+            **options,
+        ) -> Operator:
+            self.create_calls.append({"name": name, "display_name": display_name, **options})
+            root = Path(options["personal_root"])
+            root.mkdir(parents=True, exist_ok=True)
+            operator = Operator(
+                id="op_local",
+                name=name,
+                display_name=display_name or name,
+                personal_root=str(root),
+                created_at="2026-08-18T00:00:00+00:00",
+                unix_user=options.get("unix_user"),
+                home_dir=options.get("home_dir"),
+            )
+            self.operators[name] = operator
+            return operator
+
+        def update_operator(self, operator_id: str, **changes) -> Operator | None:
+            operator = next(
+                (row for row in self.operators.values() if row.id == operator_id),
+                None,
+            )
+            if operator is not None and "display_name" in changes:
+                operator.display_name = changes["display_name"]
+            return operator
+
+        def set_operator_lifecycle(self, operator_id: str, lifecycle: str) -> Operator | None:
+            operator = next(
+                (row for row in self.operators.values() if row.id == operator_id),
+                None,
+            )
+            if operator is not None:
+                operator.lifecycle = lifecycle
+                operator.active = lifecycle == "active"
+            return operator
+
+        def set_operator_active(self, operator_id: str, active: bool) -> Operator | None:
+            operator = next(
+                (row for row in self.operators.values() if row.id == operator_id),
+                None,
+            )
+            if operator is not None:
+                operator.active = active
+            return operator
+
+    def test_projection_uses_username_paths_but_keeps_user_id_as_database_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "operators"
+            store = self.ProjectionStore(root)
+            projections = UserProjectionStore(store, Path(tmp) / "projections.json")
+
+            operator = projections.upsert({
+                "user_id": "user_immutable_123",
+                "username": "alice",
+                "display_name": "Alice",
+                "assignment_revision": 1,
+            })
+
+            self.assertEqual(operator.name, "user_immutable_123")
+            self.assertEqual(operator.personal_root, str((root / "alice").resolve()))
+            self.assertEqual(operator.home_dir, str((root / "alice" / "home").resolve()))
+            self.assertEqual(operator.unix_user, "awb_alice")
+            self.assertEqual(store.create_calls[0]["name"], "user_immutable_123")
+            self.assertEqual(
+                Path(store.create_calls[0]["personal_root"]),
+                (root / "alice").resolve(),
+            )
+
+    def test_projection_rejects_username_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.ProjectionStore(Path(tmp) / "operators")
+            projections = UserProjectionStore(store, Path(tmp) / "projections.json")
+
+            for username in ("../escape", "nested/name", "nested\\name", str(Path(tmp).resolve())):
+                with self.subTest(username=username), self.assertRaises(NodeOpsError):
+                    projections.upsert({
+                        "user_id": "user_immutable_123",
+                        "username": username,
+                        "assignment_revision": 1,
+                    })
+            self.assertEqual(store.create_calls, [])
+
+
 class DownloadTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory(prefix="awb-download-test-")
@@ -51,8 +150,8 @@ class DownloadTests(unittest.TestCase):
         settings.control_signing_public_key = signer.public_key_pem
         self.app = create_app(settings)
         self.store = self.app.state.store
-        self.app.state.projections.upsert({"user_id": "alice", "display_name": "Alice", "assignment_revision": 1})
-        self.app.state.projections.upsert({"user_id": "bob", "display_name": "Bob", "assignment_revision": 1})
+        self.app.state.projections.upsert({"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1})
+        self.app.state.projections.upsert({"user_id": "bob", "username": "bob", "display_name": "Bob", "assignment_revision": 1})
         self.alice_token, _ = signer.issue_access_token(
             user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
         )
@@ -62,8 +161,10 @@ class DownloadTests(unittest.TestCase):
         self.node_admin_token, _ = signer.issue_admin_token(node_id="node-test", ttl_seconds=300)
         self.client = TestClient(self.app)
         self.client.__enter__()
-        self._rpc(self.alice_token, "workspace_create", {"name": "proj"})
-        self._rpc(self.bob_token, "workspace_create", {"name": "proj"})
+        alice_workspace = self._rpc(self.alice_token, "workspace_create", {"name": "proj"})
+        bob_workspace = self._rpc(self.bob_token, "workspace_create", {"name": "proj"})
+        self.assertEqual(alice_workspace.status_code, 200, alice_workspace.text)
+        self.assertEqual(bob_workspace.status_code, 200, bob_workspace.text)
 
     def tearDown(self) -> None:
         self.client.__exit__(None, None, None)
@@ -218,7 +319,7 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual(response.json()["result"], service_result)
                 self.assertTrue(called.called)
                 if method == "user_isolation_set":
-                    self.assertEqual(called.call_args.kwargs["isolation_mode"], "os_user_sandbox")
+                    self.assertNotIn("isolation_mode", called.call_args.kwargs)
 
         workspaces = self._internal("user_workspace_list", {"user_id": user_id})
         self.assertEqual(workspaces.status_code, 200, workspaces.text)
@@ -232,13 +333,13 @@ class DownloadTests(unittest.TestCase):
         leaked = self._internal("claude_credential_sync", {"accessToken": "must-not-cross-cp"})
         self.assertEqual(leaked.status_code, 400, leaked.text)
         self.assertNotIn("must-not-cross-cp", str(self.app.state.admin.engine_auth_get()))
-        mutable_default = self._internal("settings_patch", {"isolation_default_mode": "off"})
-        self.assertEqual(mutable_default.status_code, 400, mutable_default.text)
-        non_sandbox = self._internal(
-            "user_isolation_set", {"user_id": user_id, "isolation_mode": "off"}
+        removed_setting = self._internal("settings_patch", {"removed_setting": True})
+        self.assertEqual(removed_setting.status_code, 400, removed_setting.text)
+        removed_user_field = self._internal(
+            "user_isolation_set", {"user_id": user_id, "removed_field": True}
         )
-        self.assertEqual(non_sandbox.status_code, 400, non_sandbox.text)
-        self.assertEqual(non_sandbox.json()["code"], "bad_params")
+        self.assertEqual(removed_user_field.status_code, 400, removed_user_field.text)
+        self.assertEqual(removed_user_field.json()["code"], "bad_params")
 
     def test_user_provision_rebinds_missing_unix_user(self) -> None:
         admin = self.app.state.admin

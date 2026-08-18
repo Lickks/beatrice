@@ -36,6 +36,10 @@ class ValidationError(ControlPlaneError):
     code = "validation_error"
 
 
+class ImmutableUsernameError(ControlPlaneError):
+    code = "username_immutable"
+
+
 class LoginError(ControlPlaneError):
     code = "login_failed"
 
@@ -217,7 +221,12 @@ class ControlPlaneService:
     ) -> dict[str, Any]:
         changes: dict[str, Any] = {}
         if username is not None:
-            changes["username"] = self._required(username, "username")
+            current = self.store.get_user(user_id)
+            if current is None:
+                raise NotFoundError(f"user not found: {user_id}")
+            requested_username = self._required(username, "username")
+            if requested_username != current["username"]:
+                raise ImmutableUsernameError("username cannot be changed")
         if display_name is not None:
             changes["display_name"] = self._required(display_name, "display_name")
         if password is not None:
@@ -469,6 +478,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return HTTPException(status_code=404, detail={"code": exc.code, "error": str(exc)})
         if isinstance(exc, ConflictError):
             return HTTPException(status_code=409, detail={"code": exc.code, "error": str(exc)})
+        if isinstance(exc, ImmutableUsernameError):
+            return HTTPException(status_code=400, detail={"code": exc.code, "error": str(exc)})
         if isinstance(exc, (ValidationError, ValueError)):
             return HTTPException(status_code=422, detail={"code": "validation_error", "error": str(exc)})
         return HTTPException(status_code=500, detail={"code": "control_plane_error"})

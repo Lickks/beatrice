@@ -6,6 +6,7 @@ from threading import Lock
 from typing import Any
 
 from .admin_service import AdminService
+from .isolation import sanitize_unix_user
 from .store import UNCHANGED, Operator, Store
 
 
@@ -49,11 +50,25 @@ class UserProjectionStore:
 
     def upsert(self, payload: dict[str, Any]) -> Operator:
         user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
+        username = str(payload.get("username") or "").strip()
         revision = int(payload.get("assignment_revision") or 0)
-        if not user_id or revision < 1:
-            raise NodeOpsError("user_id and positive assignment_revision are required", "bad_params")
+        if not user_id or not username or revision < 1:
+            raise NodeOpsError(
+                "user_id, username, and positive assignment_revision are required",
+                "bad_params",
+            )
+        if username in {".", ".."} or "/" in username or "\\" in username:
+            raise NodeOpsError("invalid username path", "bad_params")
+        operators_root = self.store.operators_root.resolve()
+        personal_root = (operators_root / username).resolve()
+        try:
+            personal_root.relative_to(operators_root)
+        except ValueError as error:
+            raise NodeOpsError("invalid username path", "bad_params") from error
+        if personal_root.parent != operators_root:
+            raise NodeOpsError("invalid username path", "bad_params")
         display_name = str(
-            payload.get("display_name") or payload.get("username") or payload.get("name") or user_id
+            payload.get("display_name") or username or payload.get("name") or user_id
         ).strip()
         active = bool(payload.get("active", True))
         lifecycle = str(payload.get("lifecycle") or ("active" if active else "suspended"))
@@ -66,7 +81,13 @@ class UserProjectionStore:
                 raise NodeOpsError("archived user projection is missing locally", "not_found")
             operator = existing
         elif operator is None:
-            operator = self.store.create_operator(user_id, display_name)
+            operator = self.store.create_operator(
+                user_id,
+                display_name,
+                personal_root=personal_root,
+                unix_user=sanitize_unix_user(username),
+                home_dir=str(personal_root / "home"),
+            )
         if display_name and display_name != operator.display_name:
             operator = self.store.update_operator(operator.id, display_name=display_name) or operator
         if operator.lifecycle != lifecycle:
@@ -91,7 +112,7 @@ class NodeOperations:
         "permission_mode", "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "rate_limit_enabled", "rate_limit_max",
         "rate_limit_window_sec", "upload_max_bytes", "workspace_quota_enabled",
-        "workspace_quota_bytes", "isolation_default_mode",
+        "workspace_quota_bytes",
     }
 
     def __init__(
@@ -169,8 +190,27 @@ class NodeOperations:
             raise NodeOpsError(str(error), "bad_params") from error
 
     def user_projection_upsert(self, params: dict[str, Any]) -> dict[str, Any]:
+        user_id = str(params.get("user_id") or params.get("id") or "").strip()
+        existed = self.store.get_operator_by_name(user_id) is not None
         operator = self.projections.upsert(params)
-        return {"operator_id": operator.id, "name": operator.name, "display_name": operator.display_name, "active": operator.active}
+        provision: dict[str, Any] | None = None
+        if not existed:
+            import os
+
+            if os.name == "posix":
+                provision = self.admin.provision_operator(operator.id)
+                if not provision.get("ok"):
+                    raise NodeOpsError(
+                        str(provision.get("error") or "operator provision failed"),
+                        str(provision.get("code") or "isolation_error"),
+                    )
+        return {
+            "operator_id": operator.id,
+            "name": operator.name,
+            "display_name": operator.display_name,
+            "active": operator.active,
+            "provision": provision,
+        }
 
     def node_status(self, params: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -271,8 +311,6 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported settings fields: {fields}", "bad_params")
-        if "isolation_default_mode" in params and params["isolation_default_mode"] != "os_user_sandbox":
-            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         return self.admin.platform_settings_set(params)
 
     def runtime_config_apply(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -301,8 +339,6 @@ class NodeOperations:
         if unknown:
             fields = ", ".join(sorted(unknown))
             raise NodeOpsError(f"unsupported runtime config fields: {fields}", "bad_params")
-        if str(values.get("isolation_default_mode") or "os_user_sandbox") != "os_user_sandbox":
-            raise NodeOpsError("isolation_default_mode is fixed to os_user_sandbox", "bad_params")
         if auth_mode is not None:
             self.admin.engine_auth_set(str(auth_mode))
         self.admin.platform_settings_set(values)
@@ -389,7 +425,6 @@ class NodeOperations:
             raise NodeOpsError("isolation_mode is fixed to os_user_sandbox", "bad_params")
         result = self.admin.set_operator_isolation(
             operator.id,
-            isolation_mode="os_user_sandbox",
             unix_user=params.get("unix_user"),
             unix_uid=params.get("unix_uid"),
             unix_gid=params.get("unix_gid"),
