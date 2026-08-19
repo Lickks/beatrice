@@ -61,6 +61,128 @@ def is_posix() -> bool:
     return os.name == "posix"
 
 
+HOST_SANDBOX_APPARMOR_CODE = "isolation_host_apparmor_bwrap"
+_APPARMOR_PROFILES = Path("/sys/kernel/security/apparmor/profiles")
+
+
+def classify_sandbox_host_failure(output: str) -> tuple[str, str]:
+    """Map a host sandbox probe failure to a stable code and operator-facing text."""
+    text = (output or "").strip()
+    lowered = text.lower()
+    if (
+        "unpriv_bwrap" in lowered
+        or "bwrap-userns-restrict" in lowered
+        or "setpriv: setresuid failed" in lowered
+        or (
+            "setpriv" in lowered
+            and ("eperm" in lowered or "operation not permitted" in lowered)
+        )
+    ):
+        return (
+            HOST_SANDBOX_APPARMOR_CODE,
+            "宿主机 AppArmor 的 unpriv_bwrap / bwrap-userns-restrict 正在拦截沙箱降权。"
+            "容器 apparmor=unconfined 不够。请在 Docker 宿主机禁用该 profile，"
+            "并启用 beatrice-apparmor-guard.service。",
+        )
+    if not text:
+        text = "sandbox probe failed"
+    return "isolation_host_sandbox_failed", f"节点启动沙箱自检失败：{text[:240]}"
+
+
+def apparmor_enforcing(*names: str) -> bool:
+    """True when any named AppArmor profile is loaded in enforce mode."""
+    try:
+        text = _APPARMOR_PROFILES.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    wanted = {name for name in names if name}
+    for line in text.splitlines():
+        if "(enforce)" not in line:
+            continue
+        if any(name in line for name in wanted):
+            return True
+    return False
+
+
+def probe_host_sandbox() -> dict[str, Any]:
+    """Run bwrap+setpriv before any operator exists.
+
+    First-boot reconcile skips the real sandbox when the node has no users, so
+    a host AppArmor profile that only fires inside bwrap would otherwise stay
+    hidden until the first operator restart.
+    """
+    if not is_posix():
+        return {
+            "ok": True,
+            "skipped": "non-posix",
+            "code": None,
+            "detail": "non-posix host",
+        }
+    if not shutil.which("bwrap"):
+        return {
+            "ok": False,
+            "code": "isolation_sandbox_missing",
+            "detail": "bwrap (bubblewrap) not found on PATH",
+        }
+    if not shutil.which("setpriv"):
+        return {
+            "ok": False,
+            "code": "isolation_sandbox_missing_setpriv",
+            "detail": "setpriv not found (util-linux required for bwrap uid drop)",
+        }
+
+    argv: list[str] = [
+        "bwrap",
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+    ]
+    for host in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+        if Path(host).exists():
+            argv.extend(["--ro-bind", host, host])
+    argv.extend(
+        [
+            "--",
+            "setpriv",
+            "--reuid=65534",
+            "--regid=65534",
+            "--clear-groups",
+            "--",
+            "/bin/true",
+        ]
+    )
+    try:
+        proc = subprocess.run(
+            argv,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except Exception as error:  # noqa: BLE001
+        code, detail = classify_sandbox_host_failure(str(error))
+        return {"ok": False, "code": code, "detail": detail}
+
+    if proc.returncode == 0:
+        return {"ok": True, "code": None, "detail": "sandbox-ok"}
+
+    output = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+    if apparmor_enforcing("unpriv_bwrap", "bwrap-userns-restrict"):
+        output = f"{output}\nunpriv_bwrap (enforce)".strip()
+    if not output:
+        output = f"exit={proc.returncode}"
+    code, detail = classify_sandbox_host_failure(output)
+    return {"ok": False, "code": code, "detail": detail}
+
+
 DEFAULT_ISOLATION_UID_MIN = 30003
 DEFAULT_ISOLATION_UID_MAX = 39999
 
@@ -1238,10 +1360,14 @@ def _sandbox_shell_smoke(op: Operator, settings: Settings) -> tuple[bool, str]:
         )
         out, _ = proc.communicate(timeout=15.0)
     except Exception as e:  # noqa: BLE001
-        return False, f"spawn failed: {e}"
+        _code, detail = classify_sandbox_host_failure(f"spawn failed: {e}")
+        return False, detail
     text = out.decode("utf-8", "replace") if isinstance(out, (bytes, bytearray)) else str(out)
     if proc.returncode != 0:
-        return False, f"exit={proc.returncode} output={text.strip()[:200]!r}"
+        _code, detail = classify_sandbox_host_failure(
+            f"exit={proc.returncode} output={text.strip()[:200]}"
+        )
+        return False, detail
     if "sandbox-ok" not in text:
         return False, f"unexpected output: {text.strip()[:200]!r}"
     return True, "sandbox shell exec ok"

@@ -14,15 +14,18 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.config import Settings  # noqa: E402
 from awb_server.isolation import (  # noqa: E402
+    HOST_SANDBOX_APPARMOR_CODE,
     IsolationError,
     allocate_unix_uid,
     build_bwrap_command,
     build_child_env,
+    classify_sandbox_host_failure,
     doctor_operator,
     ensure_os_tree,
     harden_data_dir,
     is_posix,
     operator_identity,
+    probe_host_sandbox,
     sanitize_unix_user,
     set_gateway_proxy,
 )
@@ -496,6 +499,59 @@ def test_doctor_missing_identity_fails() -> None:
         assert res["ok"] is False
 
 
+def test_classify_sandbox_host_failure_apparmor() -> None:
+    code, detail = classify_sandbox_host_failure(
+        'apparmor="DENIED" profile="unpriv_bwrap" capname="setgid"\n'
+        "setpriv: setresuid failed: Operation not permitted"
+    )
+    assert code == HOST_SANDBOX_APPARMOR_CODE
+    assert "AppArmor" in detail
+    assert "unconfined" in detail
+
+
+def test_classify_sandbox_host_failure_generic() -> None:
+    code, detail = classify_sandbox_host_failure("bwrap: Can't bind mount")
+    assert code == "isolation_host_sandbox_failed"
+    assert "Can't bind mount" in detail
+
+
+def test_probe_host_sandbox_skips_non_posix() -> None:
+    import awb_server.isolation as iso
+
+    orig = iso.is_posix
+    iso.is_posix = lambda: False
+    try:
+        result = probe_host_sandbox()
+    finally:
+        iso.is_posix = orig
+    assert result["ok"] is True
+    assert result["skipped"] == "non-posix"
+
+
+def test_probe_host_sandbox_classifies_apparmor_output() -> None:
+    import awb_server.isolation as iso
+
+    class _Completed:
+        returncode = 1
+        stdout = ""
+        stderr = 'apparmor="DENIED" profile="unpriv_bwrap"\nsetpriv: setresuid failed: EPERM'
+
+    orig_posix = iso.is_posix
+    orig_which = iso.shutil.which
+    orig_run = iso.subprocess.run
+    iso.is_posix = lambda: True
+    iso.shutil.which = lambda name: f"/usr/bin/{name}"
+    iso.subprocess.run = lambda *a, **k: _Completed()
+    try:
+        result = probe_host_sandbox()
+    finally:
+        iso.is_posix = orig_posix
+        iso.shutil.which = orig_which
+        iso.subprocess.run = orig_run
+    assert result["ok"] is False
+    assert result["code"] == HOST_SANDBOX_APPARMOR_CODE
+
+
 def test_doctor_sandbox_shell_smoke_ok() -> None:
     """sandbox_shell_exec passes when a probe command runs under the sandbox."""
     import awb_server.isolation as iso
@@ -711,6 +767,10 @@ def main() -> int:
     test_allocate_unix_uid_exhausted()
     test_doctor_reports_unix_uid_collision()
     test_doctor_missing_identity_fails()
+    test_classify_sandbox_host_failure_apparmor()
+    test_classify_sandbox_host_failure_generic()
+    test_probe_host_sandbox_skips_non_posix()
+    test_probe_host_sandbox_classifies_apparmor_output()
     test_doctor_sandbox_shell_smoke_ok()
     test_doctor_sandbox_shell_smoke_fails_on_exit()
     test_doctor_sandbox_shell_smoke_skipped_non_posix()

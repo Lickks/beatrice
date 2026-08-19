@@ -299,6 +299,36 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(meta.get("source"), "host_claude_login")
         self.assertTrue(meta.get("has_refresh"))
 
+    def test_missing_host_login_explains_container_paths(self) -> None:
+        os.environ["HOME"] = str(self.data_dir / "empty_home")
+        oauth, path, err = engine_auth.read_host_claude_oauth()
+        self.assertIsNone(oauth)
+        self.assertIsNone(path)
+        assert err is not None
+        self.assertIn("容器内路径", err)
+        self.assertIn("/root/.claude", err)
+
+    def test_gateway_status_surfaces_unused_subscription(self) -> None:
+        from awb_server import platform_settings as platset
+
+        os.environ["ANTHROPIC_BASE_URL"] = "http://gateway.example:3000"
+        os.environ["ANTHROPIC_API_KEY"] = "sk-lab"
+        self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_GATEWAY}
+        platset.configure(store=self.store, settings=None)
+        engine_auth.save_oauth(
+            {
+                "accessToken": "unused-access",
+                "refreshToken": "unused-refresh",
+                "subscriptionType": "max",
+            }
+        )
+        status = engine_auth.status()
+        self.assertEqual(status.mode, engine_auth.MODE_GATEWAY)
+        self.assertTrue(status.ready)
+        self.assertTrue(status.subscription.get("configured"))
+        self.assertTrue(status.subscription.get("unused_in_gateway"))
+        self.assertEqual(status.subscription.get("subscription_type"), "max")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -681,7 +681,7 @@ class AdminService:
         return out
 
     def claude_auth_sync_host(self) -> dict[str, Any]:
-        """Pull Claude login from Server host ~/.claude into platform store."""
+        """Copy Claude login from the Node process filesystem into the platform store."""
         from . import engine_auth
         from .isolation import get_gateway_proxy, set_gateway_proxy
 

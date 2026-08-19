@@ -19,7 +19,7 @@ from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings
 from .gateway_proxy import start_from_env as start_gateway_proxy
-from .isolation import harden_data_dir, set_gateway_proxy
+from .isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
 from .node_agent import NodeAgent
 from .node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from .node_tokens import NodeTokenError, NodeTokenVerifier
@@ -222,6 +222,11 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         import os
 
         if os.name == "posix":
+            host_sandbox = await asyncio.to_thread(probe_host_sandbox)
+            if not host_sandbox.get("ok"):
+                raise RuntimeError(
+                    f"host sandbox probe failed: {host_sandbox.get('code')}: {host_sandbox.get('detail')}"
+                )
             unix_reconcile = await asyncio.to_thread(admin.reconcile_operator_unix_users)
             if not unix_reconcile.get("ok"):
                 raise RuntimeError(f"operator unix-user reconciliation failed: {unix_reconcile.get('errors')}")

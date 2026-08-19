@@ -3,8 +3,9 @@
 Mode is runtime-switchable from Admin Web. Subscription credentials use the
 same claudeAiOauth shape as Claude Code (access + refresh + scopes).
 
-Login and credential ownership are on the **AWB Server host** (same machine as
-Claude Code / Claude SDK / cc-mgr) — not each operator's local Cindy desktop.
+Login and credential ownership are on the **Execution Node process filesystem**
+(the container's `/root/.claude` after mounting the Docker host login directory).
+This is not the operator laptop, and not an unmounted Docker-host home path.
 
 Gateway children talk to the lab key via the local gateway proxy.
 Subscription children receive CLAUDE_CODE_OAUTH_* access env (never the
@@ -137,12 +138,17 @@ def secrets_path() -> Path:
 
 
 def claude_config_dirs() -> list[Path]:
-    """Candidate Claude Code config dirs on the Server host (same machine as CLI/SDK).
+    """Candidate Claude Code config dirs inside this Node process filesystem.
+
+    Docker production logs in on the physical host, then bind-mounts that
+    whole ``~/.claude`` directory into the container (typically
+    ``/root/.claude``). Scanning never walks the Docker host home unless it
+    is mounted here.
 
     Order:
     1. CLAUDE_CONFIG_DIR (explicit)
     2. $HOME/.claude for current process (container often root → /root/.claude)
-    3. Common service homes (/home/awb, /root) so login under either user is found
+    3. Common service homes (/root, /home/awb, /home/claude)
     """
     out: list[Path] = []
     seen: set[str] = set()
@@ -208,7 +214,12 @@ def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | 
             log.warning("host claude credentials invalid %s: %s", path, e)
             continue
         return oauth, path, None
-    detail = "no host Claude login found; tried: " + ", ".join(tried)
+    detail = (
+        "节点进程内未找到 Claude 登录文件。"
+        "同步只扫描容器内路径，默认看不见 Docker 宿主机家目录。"
+        "请把物理机登录目录整目录挂到容器 /root/.claude 后再同步。"
+        " tried: " + ", ".join(tried)
+    )
     if inaccessible:
         detail += "; inaccessible: " + "; ".join(inaccessible)
     return None, None, detail
@@ -312,7 +323,8 @@ def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
 
     Resolution order:
     1. In-memory cache / data/secrets/claude_subscription.json (platform copy)
-    2. Auto host Claude login: ~/.claude/.credentials.json (same machine as SDK)
+    2. Auto-adopt Claude login from the Node process filesystem
+       (typically the mounted /root/.claude/.credentials.json)
     """
     global _oauth_cache
     with _lock:
@@ -390,6 +402,20 @@ def clear_oauth(*, actor: str = "admin") -> None:
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
+
+
+def _unused_subscription_meta() -> dict[str, Any]:
+    """Surface a synced Claude login even while the node still runs as gateway."""
+    oauth = load_oauth(refresh_if_needed=False)
+    meta = public_subscription_meta(oauth)
+    if not meta.get("configured"):
+        return meta
+    if secrets_path().is_file():
+        meta["source"] = "platform_secret"
+    else:
+        meta["source"] = "host_claude_login"
+    meta["unused_in_gateway"] = True
+    return meta
 
 
 def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
@@ -498,6 +524,7 @@ def status() -> EngineAuthStatus:
 
     mode = get_mode()
     gateway_base = ps.gateway_base() or None
+    unused_subscription = _unused_subscription_meta() if mode == MODE_GATEWAY else {}
     if mode == MODE_GATEWAY:
         key = ps.gateway_api_key()
         default_model = ps.gateway_default_model()
@@ -508,6 +535,7 @@ def status() -> EngineAuthStatus:
                 status="missing_gateway_base",
                 gateway_base=None,
                 default_model=default_model,
+                subscription=unused_subscription,
                 error="ANTHROPIC_BASE_URL not set",
             )
         if not key:
@@ -517,6 +545,7 @@ def status() -> EngineAuthStatus:
                 status="missing_gateway_key",
                 gateway_base=gateway_base,
                 default_model=default_model,
+                subscription=unused_subscription,
                 error="ANTHROPIC_API_KEY not set",
             )
         return EngineAuthStatus(
@@ -525,6 +554,7 @@ def status() -> EngineAuthStatus:
             status="ready",
             gateway_base=gateway_base,
             default_model=default_model,
+            subscription=unused_subscription,
         )
 
     oauth = load_oauth(refresh_if_needed=True)
@@ -551,8 +581,9 @@ def status() -> EngineAuthStatus:
             default_model=default_model,
             subscription=meta,
             error=(
-                "Server 主机尚未 Claude 订阅登录。"
-                "在容器/主机执行 claude 登录后点「同步本机登录」，或等待自动同步。"
+                "节点尚未同步 Claude 订阅登录。"
+                "在物理机执行 claude auth login，把整个 ~/.claude 目录挂到容器 "
+                "/root/.claude，再点「从节点 Claude 登录同步」。"
                 + (f" ({host_err})" if host_err else "")
             ),
         )

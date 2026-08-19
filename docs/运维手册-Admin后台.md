@@ -25,7 +25,8 @@ Execution Node 不部署 Admin Web，也不提供账号密码登录、全局管�
 2. 保存创建结果中只显示一次的 Node credential。
 3. 将 Node credential 和 CP 公钥配置到对应 Execution Node。
 4. 节点启动后通过 `/node/register` 注册，并周期调用 `/node/heartbeat`。
-5. 在 Admin Web 确认节点在线、资源正常且 Claude 凭证可用。
+5. 在节点详情把物理机 Claude 登录目录同步进节点，再到「设置 → 连接与认证」把认证模式改成节点订阅认证。
+6. 确认节点在线、资源正常、认证模式为 `claude_subscription`，且订阅凭据可用。
 
 Node credential 只用于注册和心跳。用户请求使用短期 Node access token；CP 管理节点使用短期 Node admin token。
 
@@ -33,7 +34,7 @@ Node credential 只用于注册和心跳。用户请求使用短期 Node access 
 
 网关、默认模型、模型覆盖、权限模式、cc-mgr 回收策略、RPC 限流、上传上限、默认工作区配额和 GitLab 集成都由 Control Plane 保存。每次保存生成新的配置 revision，Execution Node 在注册或心跳时取得完整配置并回报应用状态。Admin Web 必须显示每个节点的目标 revision、已应用 revision 和失败原因。
 
-Claude OAuth 凭据、订阅状态、节点地址、维护状态和硬件资源仍逐节点管理，不进入全局配置。隔离模式固定为 `os_user_sandbox`，没有其它选项或降级路径。
+Claude OAuth 凭据、订阅状态、节点地址、维护状态和硬件资源仍逐节点管理，不进入全局配置。节点详情的「从节点 Claude 登录同步」只读容器内 `/root/.claude`。隔离模式固定为 `os_user_sandbox`，没有其它选项或降级路径。
 
 模型目录由 Control Plane 保存最近一次成功快照。设置页打开时直接展示快照；没有快照或快照超过 5 分钟时，后台从在线节点刷新，不阻塞其它设置。刷新失败保留上一次成功目录并显示错误，“刷新模型目录”只用于强制立即探测。
 
