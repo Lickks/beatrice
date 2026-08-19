@@ -1,40 +1,18 @@
 name: beatrice-execution-node
 
 services:
-  mysql:
-    image: ${MYSQL_IMAGE:?MYSQL_IMAGE is required}
-    pull_policy: never
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
-      MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:?AWB_MYSQL_DATABASE is required}
-      MYSQL_USER: ${AWB_MYSQL_USER:?AWB_MYSQL_USER is required}
-      MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:?AWB_MYSQL_PASSWORD is required}
-    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
-    volumes:
-      - ./data/mysql:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-    networks: [backend]
-
   app:
     image: ${EXECUTION_NODE_IMAGE:?EXECUTION_NODE_IMAGE is required}
     pull_policy: never
     restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
     environment:
       AWB_ROLE: execution-node
-      AWB_MYSQL_HOST: mysql
-      AWB_MYSQL_PORT: "3306"
+      AWB_MYSQL_HOST: ${AWB_MYSQL_HOST:?AWB_MYSQL_HOST is required}
+      AWB_MYSQL_PORT: ${AWB_MYSQL_PORT:-3306}
       AWB_MYSQL_USER: ${AWB_MYSQL_USER:?AWB_MYSQL_USER is required}
       AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:?AWB_MYSQL_PASSWORD is required}
       AWB_MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:?AWB_MYSQL_DATABASE is required}
+      AWB_MYSQL_SSL_CA: ${AWB_MYSQL_SSL_CA:-}
       AWB_DATA_DIR: /data
       AWB_ADMIN_TOKEN: ${AWB_ADMIN_TOKEN:?AWB_ADMIN_TOKEN is required}
       AWB_NODE_ID: ${AWB_NODE_ID:?AWB_NODE_ID is required}
@@ -56,6 +34,7 @@ services:
     volumes:
       - ./data/node:/data
       - ${TOKEN_SIGNING_PUBLIC_KEY_FILE:?TOKEN_SIGNING_PUBLIC_KEY_FILE is required}:/keys/node-token.pub:ro
+      - ${AWB_MYSQL_SSL_CA_FILE:-/dev/null}:${AWB_MYSQL_SSL_CA:-/run/secrets/mysql-ca.pem}:ro
     ports:
       - "127.0.0.1:8788:8788"
     cap_add:
@@ -69,11 +48,3 @@ services:
       timeout: 5s
       retries: 18
       start_period: 40s
-    networks:
-      - backend
-      - egress
-
-networks:
-  backend:
-    internal: true
-  egress: {}

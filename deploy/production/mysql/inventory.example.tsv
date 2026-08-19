@@ -1,0 +1,4 @@
+# role<TAB>name<TAB>database<TAB>user<TAB>source_host<TAB>password_env
+control-plane	control-plane	beatrice_control	beatrice_cp	cp-01.example.internal	BEATRICE_CP_DB_PASSWORD
+execution-node	node-01	beatrice_node_01	beatrice_node_01	node-01.example.internal	BEATRICE_NODE_01_DB_PASSWORD
+execution-node	node-02	beatrice_node_02	beatrice_node_02	node-02.example.internal	BEATRICE_NODE_02_DB_PASSWORD

@@ -1,9 +1,10 @@
 # Beatrice 生产离线部署
 
-本目录提供两种独立部署角色：
+本目录提供三种部署角色：
 
-- `control-plane/`：控制面、管理端和独立 MySQL。
-- `execution-node/`：执行节点、独立 MySQL、Claude/cc-mgr 与工作区隔离运行时。
+- `mysql/`：全环境只部署一次的共享 MySQL，按 inventory 为控制面和各执行节点创建独立数据库与账号。
+- `control-plane/`：只运行控制面应用，连接共享 MySQL。
+- `execution-node/`：每台主机只运行一个执行节点应用，连接共享 MySQL。
 
 生产主机不能访问 Internet。Compose 没有 `build`，所有镜像均由 `.env` 显式指定，服务设置 `pull_policy: never`，安装命令也使用 `docker compose --pull never`。镜像、TLS 证书、公钥和发布包必须通过受控离线介质导入。
 
@@ -12,7 +13,7 @@
 - 受支持的 Linux，Docker Engine 与 Docker Compose v2 已离线安装。
 - 至少 20 GiB 可用空间；实际容量应按 MySQL、工作区和日志留存规划。
 - 宿主 Nginx 已安装，443 可供内网客户端访问，8788 未被占用。
-- 防火墙只开放必要的内网入口。MySQL 不发布宿主端口，应用只绑定 `127.0.0.1:8788`。
+- 防火墙只开放必要的内网入口。共享 MySQL 只绑定批准的私网地址，并只允许 inventory 中声明的来源主机访问；应用只绑定 `127.0.0.1:8788`。
 - 执行节点可访问控制面和批准的内网模型网关，但应在主机防火墙或上游网络设备上明确拒绝 Internet 路由。
 
 ## 生成离线发布制品
@@ -36,6 +37,10 @@ deploy/production/offline/export-release.sh 1.0.0
 ```
 
 导入脚本先执行 `sha256sum -c SHA256SUMS`，再用 Python 3 解析 manifest，依次 `docker load` 三份归档，并逐一核对 manifest 中的镜像 tag 和 image ID。它不会执行 pull、build、npm、pnpm 或安装命令。完成后进入发布目录中的 `deploy/production` 配置对应角色；不要把手工 `docker save/load` 作为正式发版流程。
+
+## 配置共享 MySQL
+
+只在数据库主机部署一次 `mysql/compose.yml`。从示例复制 `.env` 和 inventory，使用离线生成的真实密码设置 inventory 中的 `password_env` 环境变量，再运行 `provision.sh` 和 `verify-privileges.sh`。inventory 中每套控制面和执行节点必须使用独立数据库、账号及精确来源 host；禁止 `%` 通配来源。真实密码不得写入 inventory 或发布包。
 
 ## 配置控制面
 
@@ -98,17 +103,9 @@ docker compose --env-file control-plane/.env -f control-plane/compose.yml down
 
 ## 持久化与备份
 
-控制面持久化：
+控制面持久化 `control-plane/data/control-plane/`；执行节点持久化 `execution-node/data/node/`。共享数据库持久化在 `mysql/data/mysql/`，必须由数据库主机统一备份。
 
-- `control-plane/data/mysql/`：控制面 MySQL 数据。
-- `control-plane/data/control-plane/`：签名密钥、客户端发布物和服务数据。
-
-执行节点持久化：
-
-- `execution-node/data/mysql/`：节点 MySQL 数据。
-- `execution-node/data/node/`：操作员工作区、cc-mgr 状态和日志。
-
-备份必须同时覆盖对应 MySQL 和应用数据。不要复制运行中的 `data/mysql/`；生命周期脚本使用 MySQL 逻辑导出，并在应用停止后归档应用数据。恢复签名密钥时必须保持控制面私钥与各节点公钥配对。公钥在执行节点以只读文件挂载。
+现有 `scripts/backup.sh`、`restore.sh`、`upgrade.sh` 和 `rollback.sh` 仍按旧的角色内置 MySQL 拓扑实现，暂不可用于共享 MySQL 部署；后续需单独改造并验证后再启用。
 
 ## 备份与恢复
 
