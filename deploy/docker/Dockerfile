@@ -13,7 +13,8 @@ WORKDIR /opt/awb/admin-ui
 COPY admin-ui/package.json admin-ui/package-lock.json ./
 RUN npm ci
 COPY admin-ui/ ./
-RUN npm run build
+RUN npm run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
+    && test -f /opt/awb/admin-ui/dist/index.html
 
 FROM ${BASE_IMAGE} AS python-base
 
