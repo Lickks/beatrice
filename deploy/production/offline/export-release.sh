@@ -119,7 +119,13 @@ for i in "${!IMAGE_TAGS[@]}"; do
     sleep 2
   done
   ((saved)) || die "failed to export image after 3 attempts: $tag"
-  tar -tf "$archive" | grep -x 'manifest.json' >/dev/null || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
+  python3 - "$archive" <<'PY' || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
+import sys, tarfile
+
+with tarfile.open(sys.argv[1], "r:") as archive:
+    if "manifest.json" not in archive.getnames():
+        raise SystemExit(1)
+PY
 done
 
 export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
