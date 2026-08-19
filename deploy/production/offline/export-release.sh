@@ -39,7 +39,6 @@ require_command git
 require_command npm
 require_command pnpm
 require_command docker
-require_command python3
 require_command sha256sum
 if ((CREATE_TARBALL)); then require_command tar; fi
 
@@ -79,21 +78,11 @@ cleanup() {
 }
 trap cleanup EXIT
 STAGING_DIR=$(mktemp -d "$OUTPUT_PARENT/${RELEASE_NAME}.staging.XXXXXX")
-mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs" "$STAGING_DIR/deploy"
-
-cp -a "$REPO_ROOT/deploy/production" "$STAGING_DIR/deploy/production"
-rm -rf "$STAGING_DIR/deploy/production/control-plane/data" \
-       "$STAGING_DIR/deploy/production/execution-node/data" \
-       "$STAGING_DIR/deploy/production/execution-node/keys" \
-       "$STAGING_DIR/deploy/production/migration-export"
-find "$STAGING_DIR/deploy/production" -type f -name '.env' -delete
+mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs"
 
 for doc in '部署手册-生产上线.md' '运维手册-Server.md' '运维手册-Admin后台.md'; do
   cp "$REPO_ROOT/docs/$doc" "$STAGING_DIR/docs/$doc"
 done
-cp "$REPO_ROOT/deploy/production/offline/import-release.sh" "$STAGING_DIR/import-release.sh"
-cp "$REPO_ROOT/deploy/production/offline/manifest.schema.json" "$STAGING_DIR/manifest.schema.json"
-chmod +x "$STAGING_DIR/import-release.sh"
 printf '%s\n' "$VERSION" > "$STAGING_DIR/VERSION"
 
 declare -a IMAGE_TAGS=("$CONTROL_TAG" "$NODE_TAG" "$MYSQL_IMAGE")
@@ -154,8 +143,8 @@ const manifest = {
 fs.writeFileSync(process.argv[2], `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 JS
 
-if find "$STAGING_DIR" \( -type d \( -name data -o -name keys -o -name migration-export \) -o -type f -name '.env' \) -print -quit | grep -q .; then
-  die "sensitive runtime path entered release staging directory"
+if find "$STAGING_DIR" \( -type d \( -name data -o -name keys -o -name migration-export \) -o -type f \( -name '.env' -o -name '*.sh' \) \) -print -quit | grep -q .; then
+  die "runtime data, env files, or scripts entered release staging directory"
 fi
 
 (cd "$STAGING_DIR" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)

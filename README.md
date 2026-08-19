@@ -75,6 +75,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── deploy/                    # 【部署底稿】
 │   ├── config.example.toml    # 裸机/systemd 配置样例
 │   ├── systemd/               # unit 样例
+│   ├── production/            # 生产离线交付模板（镜像导入 / Compose / Nginx）
 │   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
 │
 ├── docs/                      # 【文档】术语、协议、runbook、ADR、隔离设计
@@ -119,7 +120,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 | 限流 / 即时吊销 / 孤儿进程回收 | 完成 |
 | 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
 | 审计子系统（`audit_events` / 审计页） | **已移除** |
-| 正式上线手册（HTTPS / 备份 / 验收） | 完成 |
+| 正式上线交付（离线镜像 / 共享 MySQL / HTTP CP） | 完成 |
 
 ## 快速开始（本机 lab）
 
@@ -186,8 +187,8 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 
 ## 运维速记
 
-- 生产用独立 `.env.prod` + HTTPS，**禁止**直接搬 lab 弱口令
-- Admin 建号默认：Linux 用户 + 目录树 + `default` 工作区 + 一次性初始密码
+- 生产使用离线镜像包；CP 正式地址为 `http://beatrice.bgintech.local`，由宿主 Nginx 监听 80 并反代到 `127.0.0.1:8788`
+- 生产共享一个 MySQL Server 实例；CP 和每台 Node 使用独立数据库、独立账号和最小权限
 - 客户端以账号密码登录；Control session 负责刷新短期 Node token 和登出
 - 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
 - 用户侧客户端名称：**Beatrice**；仓库/包命名里的 Cindy 是上游与工程标识
