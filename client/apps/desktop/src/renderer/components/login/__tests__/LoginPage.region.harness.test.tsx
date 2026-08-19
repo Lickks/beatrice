@@ -41,7 +41,7 @@ vi.mock('react-i18next', () => ({
 // 构建区域 = global(LEGAL_LINKS 亦随之解析为 protocol.xd.com 系)
 vi.mock('../../../../shared/brandRegion', () => ({
   CURRENT_CINDY_REGION: 'global',
-  CURRENT_APP_ID: 'com.xd.cindy',
+  CURRENT_APP_ID: 'com.xd.beatriceglobal',
 }));
 vi.mock('@/hooks/useLogin', () => ({ useLogin: () => loginHook.value }));
 vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => null }));

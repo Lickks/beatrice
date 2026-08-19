@@ -136,10 +136,10 @@ describe('区域解析与派生', () => {
 
   it('brandAppId / brandBundleIdPrefix 按区域取值,默认 global', () => {
     expect(DEFAULT_CINDY_REGION).toBe('global');
-    expect(brandAppId()).toBe('com.xd.cindy');
-    expect(brandAppId('global')).toBe('com.xd.cindy');
-    expect(brandBundleIdPrefix('cn')).toBe('com.xd.cindycn');
-    expect(brandBundleIdPrefix('global')).toBe('com.xd.cindy');
+    expect(brandAppId()).toBe('com.xd.beatriceglobal');
+    expect(brandAppId('global')).toBe('com.xd.beatriceglobal');
+    expect(brandBundleIdPrefix('cn')).toBe('com.xd.beatrice');
+    expect(brandBundleIdPrefix('global')).toBe('com.xd.beatriceglobal');
   });
 
   it('brandExecutableName / brandUserDataDirName 按区域取值,默认 global', () => {

@@ -156,9 +156,9 @@ export const BRAND_IDENTITY: BrandIdentity = Object.freeze({
     dev: 'BeatriceDev',
   }),
   appIdByRegion: Object.freeze({
-    cn: 'com.xd.cindycn',
-    global: 'com.xd.cindy',
-    dev: 'com.xd.cindydev',
+    cn: 'com.xd.beatrice',
+    global: 'com.xd.beatriceglobal',
+    dev: 'com.xd.beatricedev',
   }),
   primaryScheme: 'cindy',
   legacySchemes: Object.freeze(['xdt-maker']),
