@@ -78,7 +78,7 @@ cleanup() {
   if [[ -n ${STAGING_DIR:-} && -d ${STAGING_DIR:-} ]]; then rm -rf "$STAGING_DIR"; fi
 }
 trap cleanup EXIT
-STAGING_DIR=$(mktemp -d "$OUTPUT_PARENT/.${RELEASE_NAME}.tmp.XXXXXX")
+STAGING_DIR=$(mktemp -d "$OUTPUT_PARENT/${RELEASE_NAME}.staging.XXXXXX")
 mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs" "$STAGING_DIR/deploy"
 
 cp -a "$REPO_ROOT/deploy/production" "$STAGING_DIR/deploy/production"
