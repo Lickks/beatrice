@@ -226,6 +226,29 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     }
   });
 
+  it('项目顺序与任务排序拆开,关分组不再改写 sortBy', () => {
+    const hookSource = read('features', 'cc-agent', 'hooks', 'useSidebarFilter.ts');
+    expect(hookSource).not.toContain('nextSortByAfterGroupByChange');
+    expect(hookSource).toContain('setProjectOrder');
+    expect(hookSource).toContain('migrateLegacyManualSort');
+  });
+
+  it('列表行也接收来源标签(平铺时项目会话不再丢项目名)', () => {
+    // 本仓 SessionCard(列表卡片变体)从未接过 sourceLabel,上游那半来自本批之外的
+    // 提交;这里只锁本仓真实具备的两条路径:紧凑行 SessionItem 与自动任务组。
+    const entryListSource = read('features', 'cc-agent', 'sidebar', 'SessionEntryList.tsx');
+    expect(entryListSource).toContain('sourceLabel={sourceLabelMap?.get(entry.session.id)}');
+    const automationGroupSource = read(
+      'features',
+      'cc-agent',
+      'sidebar',
+      'AutomationSessionGroupItem.tsx',
+    );
+    expect(automationGroupSource).toContain('sourceLabel: sourceLabelMap?.get(session.id)');
+    const itemSource = read('features', 'cc-agent', 'sidebar', 'SessionItem.tsx');
+    expect(itemSource).toContain('{sourceLabel ? (');
+  });
+
   // 2026-08-12 用户裁决:筛选各维度选中后菜单不关闭(常要连调几项);排序与显示
   // 模式仍选完即关(一次一个决定)。
   it('筛选维度选中后保持菜单打开,排序 / 显示模式仍选完即关', () => {
@@ -246,6 +269,10 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(filterSource).not.toMatch(
       /onSelect=\{\(\) => setMainViewMode\(option\.value\)\}\s*\n\s*keepOpen/,
     );
+    expect(filterSource).not.toMatch(
+      /onSelect=\{\(\) => setProjectOrder\(option\.value\)\}\s*\n\s*keepOpen/,
+    );
+    expect(filterSource).not.toContain("disabled={sortBy === 'manual'}");
   });
 
   // 2026-08-13 用户裁决:「优先级」光看标签猜不出排序依据,需要 hover 说明。

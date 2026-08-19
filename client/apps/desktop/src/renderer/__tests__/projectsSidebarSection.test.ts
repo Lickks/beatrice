@@ -113,6 +113,7 @@ describe('Projects sidebar section', () => {
     expect(projectsSectionSource).toContain('advanceViewedPriorityHold(');
     expect(projectsSectionSource).toContain('holdViewedPriorityRank(');
     expect(projectsSectionSource).toContain('viewedSessionId ?? activeSessionId');
+
   });
 
   it('renders pre-grouped automation entries as one flat-list row', () => {

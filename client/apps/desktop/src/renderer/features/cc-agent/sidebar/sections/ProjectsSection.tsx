@@ -15,13 +15,14 @@
  * ProjectNode 的展开折叠由父层受控；段级收起是本组件内的纯 UI 状态。
  * projects + unclassified 都为空时整段不渲染。
  *
- * 拖拽：sortBy === 'manual' 时由 SortableList (SortableJS) 接管整行拖拽；
- *   其它排序模式 disabled。落定后通过 filter.setManualProjectOrder 写回。
- *   原先的手写 PointerEvents + 1px 落点指示线已下线，统一由 SortableJS 的
- *   ghost / chosen / drag class 提供视觉。
+ * 拖拽：projectOrder === 'custom' 且按项目分组时由 SortableList 接管。只从
+ *   项目标题行 (`data-project-header`) 起手；子任务区 `data-no-drag`，标题行内
+ *   按钮走 filter。不要把 handle 自己写进 filter，否则整行没有可拖热区。
+ *   任务排序 (sortBy) 仍作用于组内任务与项目之后的散排对话。落定后写回
+ *   manualProjectOrder。
  */
 
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -57,6 +58,7 @@ import {
 import {
   normalizeManualProjectOrder,
   mergeVisibleReorder,
+  snapshotManualProjectOrder,
   loadDialogueGroupCollapsed,
   persistDialogueGroupCollapsed,
 } from '../../hooks/helpers/sidebarFilterCore';
@@ -84,7 +86,6 @@ import { SectionCollapse } from '../SectionCollapse';
 import { SessionEntryList, SessionEntryRows } from '../SessionEntryList';
 import { useCollapsibleShowAll } from '../hooks/useCollapsibleShowAll';
 import { useAutomationGroupsCollapsed } from '../../hooks/useAutomationGroupCollapsed';
-import { useAutomationGroupsCollapsed } from '../../hooks/useAutomationGroupCollapsed';
 import type { SessionClickHandler } from '../SessionItem';
 import type { ProjectNode as ProjectNodeData } from '../../lib/projectGrouping';
 import type { UseSidebarFilterReturn } from '../../hooks/useSidebarFilter';
@@ -110,6 +111,13 @@ const HEADER_HOVER_ACTION_CLASS = cn(
 );
 
 const HEADER_ACTIONS_CLASS = cn('flex items-center gap-0.5 -mt-px', HEADER_HOVER_ACTION_CLASS);
+
+/** 手动排序只从项目标题行起手。点击折叠仍走标题行；SortableJS 的
+ *  fallbackTolerance + ignoreNextClick 把点击和拖拽分开。 */
+const MANUAL_PROJECT_SORT_HANDLE = '[data-project-header]';
+
+/** 标题行里的按钮、以及子任务区,都不能当成"拖整个项目"的起点。 */
+const MANUAL_PROJECT_SORT_FILTER = 'button, input, textarea, select, a, [data-no-drag]';
 
 // 优先级排序的「看的时候钉住;只有从完成未读切走才置顶」是模块生命周期内的展示态,
 // 不落盘。放模块级而不是组件 ref:ProjectsSection 重挂(含 React Strict Mode
@@ -248,10 +256,10 @@ export function ProjectsSection({
   // 主列表显示形态(B 期):text 紧凑行 / list 满宽两行卡。独立于置顶段的三态设置。
   const { mode: mainViewMode } = useSidebarMainViewMode();
   const mainSessionVariant: 'text' | 'list' = mainViewMode === 'list' ? 'list' : 'text';
-  // 拖拽只在 Project 分组下才有意义；sortBy 不强制要 'manual'——用户随手拖一下
-  // 我们就在 onReorder 里自动切到 manual 并持久化，避免"默认 recency 排序下永远拖不动"
-  // 的反直觉体验。
-  const projectDragEnabled = filter.groupBy === 'project';
+  // SortableList 只在自定义项目顺序且按项目分组时挂载。
+  // 折叠溢出且未点「显示全部」时禁用，避免只重排可见前缀。
+  const customProjectOrder = filter.groupBy === 'project' && filter.projectOrder === 'custom';
+  const projectDragEnabled = customProjectOrder;
   const projectKeysForOrderBaseline = allProjectKeysForOrder;
   const [isSectionCollapsed, setIsSectionCollapsed] = useState(false);
   const [showAllProjects, setShowAllProjects] = useCollapsibleShowAll(isSectionCollapsed);
@@ -272,11 +280,6 @@ export function ProjectsSection({
       );
       const merged = mergeVisibleReorder(fullOrder, visibleNewOrder);
       filter.setManualProjectOrder(merged, projectKeysForOrderBaseline);
-      // 用户随手一拖即表达"我要手动排序"的意图；如果当前不是 manual，自动切过去
-      // 并持久化，让拖拽结果立刻生效，不需要用户先去 Filter Popover 切换排序模式。
-      if (filter.sortBy !== 'manual') {
-        filter.setSortBy('manual');
-      }
     },
     [filter, projectKeysForOrderBaseline],
   );
@@ -342,6 +345,7 @@ export function ProjectsSection({
       groupBy: filter.groupBy,
       groupDialogue: filter.groupDialogue,
       sortBy: filter.sortBy,
+      projectOrder: filter.projectOrder,
       manualProjectOrder: filter.manualProjectOrder,
       priorityContext: {
         runningSessionIds,
@@ -359,6 +363,7 @@ export function ProjectsSection({
     filter.groupBy,
     filter.groupDialogue,
     filter.sortBy,
+    filter.projectOrder,
     filter.manualProjectOrder,
     runningSessionIds,
     notifications,
@@ -371,7 +376,6 @@ export function ProjectsSection({
   // 规则(getSessionListCollapseView):始终保留"有需关注会话"的条目、以及包含当前会话的
   // 条目;任何排序/筛选下都生效。
   const entrySessions = getMainListEntrySessions;
-  );
   const {
     visibleEntries: visibleMixedEntries,
     isOverflowing: projectsOverflow,
@@ -393,6 +397,36 @@ export function ProjectsSection({
     )
     .map((entry) => entry.project);
 
+  // 第一次切到自定义顺序时,必须用切换前的视觉序(recency / priority 混排结果),
+  // 不能在 custom+空序重算后再采集——那时项目行已按上游入参序排好,优先级视觉会丢。
+  // 可见子集还要 merge 回全量 baseline,避免隐藏项目被甩到末尾。
+  const preCustomVisualKeysRef = useRef<string[]>([]);
+  if (filter.projectOrder !== 'custom') {
+    preCustomVisualKeysRef.current = mixedEntries
+      .filter(
+        (entry): entry is Extract<MainListEntry, { kind: 'project' }> => entry.kind === 'project',
+      )
+      .map((entry) => entry.project.projectKey);
+  }
+  const prevProjectOrderRef = useRef(filter.projectOrder);
+  useEffect(() => {
+    const previous = prevProjectOrderRef.current;
+    prevProjectOrderRef.current = filter.projectOrder;
+    if (
+      previous === 'custom' ||
+      filter.projectOrder !== 'custom' ||
+      filter.groupBy !== 'project' ||
+      filter.manualProjectOrder.length > 0
+    ) {
+      return;
+    }
+    const keys = preCustomVisualKeysRef.current;
+    if (keys.length === 0) return;
+    filter.setManualProjectOrder(
+      snapshotManualProjectOrder(keys, projectKeysForOrderBaseline),
+      projectKeysForOrderBaseline,
+    );
+  }, [filter, projectKeysForOrderBaseline]);
   // 「对话」组折叠:与项目行折叠同级的分组状态(用户裁决:对话组的折叠交互与
   // 项目分组一致,含「收起所有分组」批量操作)。持久化为显示类本地偏好。
   const [dialogueGroupCollapsed, setDialogueGroupCollapsed] = useState<boolean>(() =>
@@ -745,13 +779,13 @@ export function ProjectsSection({
             sessionVariant={mainSessionVariant}
           />
           {/* 混排渲染(D / E 期):
-              - manual 排序:模型保证项目行连续在前 → 项目段整体走 SortableList 可拖,
+              - 自定义项目顺序:模型保证项目行连续在前 → 项目段整体走 SortableList 可拖,
                 其后是散排对话 / 对话组。折叠+溢出时禁用拖拽(PR #246 review 同款),
                 点「显示全部」展开为完整列表后再拖。
               - 其它排序:项目行与散排对话按排序口径交错,不可拖(拖动意图请先切
-                「手动排序」;旧「随手一拖自动切 manual」在交错列表上会产生歧义落点,
+                「自定义项目顺序」;旧「随手一拖自动切 manual」在交错列表上会产生歧义落点,
                 D 期收窄)。 */}
-          {filter.sortBy === 'manual' ? (
+          {customProjectOrder ? (
             <>
               <SortableList
                 items={visibleProjectNodes}
@@ -759,7 +793,8 @@ export function ProjectsSection({
                 onReorder={handleReorder}
                 disabled={!projectDragEnabled || (projectsOverflow && !showAllProjects)}
                 reducedMotion={reducedMotion}
-                filter="button, input, textarea, select, a, [data-no-drag], [data-project-header]"
+                handle={MANUAL_PROJECT_SORT_HANDLE}
+                filter={MANUAL_PROJECT_SORT_FILTER}
                 className="flex flex-col gap-1"
                 renderItem={(project) => renderProjectNode(project)}
               />

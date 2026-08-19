@@ -10,23 +10,26 @@
  * 固定显示在 Projects 之后」的裁决(设计文档 §9.1,2026-08-12 定稿)。
  *
  * 排序语义:
- *   - recency:条目活动时间(组取组内最新)倒序——最近的在上。
- *   - time:同一时间轴正序——最早的在上(沿用现状「最早优先」)。
+ *   - recency:顶层条目按组内最新活动倒序;项目 / 对话组内部同样按最近活动
+ *     倒序,不沿用 groupSessions 的 active-first。
+ *   - custom project order:项目行按 manualProjectOrder 连续排在前面;散排对话 /
+ *     对话组排在项目之后,仍按当前 sortBy(recency / priority)。组内任务也走
+ *     sortBy,不再把项目顺序和任务排序绑成同一档。
  *   - priority:等你处理(waiting)> 完成未读(unread)> 运行中 > 其余;同档内按
  *     recency。从完成未读切走时用离开时刻把它排到其余档最前;已读已完成任务
  *     之间与按时间排序同口径,浏览不改序(2026-08-17 用户裁决)。正在看的任务
  *     用 heldPriorityRanks 钉住打开时的档位。四档口径对齐 Codex 侧栏(waiting:0 / unread:1 /
  *     active:2 / idle:3,2026-08-13 用户裁决"参考 Codex"):此前三档把「等你
  *     回答」和「跑完没看」混在同一档,完成未读一多就把真正要回应的淹掉。
- *   - manual:项目行按 manualProjectOrder;散排对话与对话组不进手动顺序,
- *     排在项目之后按 recency(设计文档 §9.3 的收窄裁决:手动排序只管项目行,
- *     避免数百条散排对话冲乱顺序表)。
  */
 
 import type { Session } from '@/lib/ccAgent.types';
 
 import { LIVE_TASK_PRIORITY, liveTaskPriorityRank } from '../../../../shared/liveTaskPriority';
-import type { FilterSortBy } from '../hooks/helpers/sidebarFilterCore';
+import type {
+  FilterProjectOrder,
+  FilterSortBy,
+} from '../hooks/helpers/sidebarFilterCore';
 import { normalizeManualProjectOrder } from '../hooks/helpers/sidebarFilterCore';
 import {
   groupAutomationSidebarEntries,
@@ -206,7 +209,13 @@ function entryPriorityRank(entry: MainListEntry, ctx: MainListPriorityContext): 
   return min;
 }
 
-/** 组内(项目 / 对话组)会话排序:priority 分档 + recency;其余保持入参序。 */
+/**
+ * 组内(项目 / 对话组)会话排序的唯一入口。
+ *   - priority:分档 + 同档 recency
+ *   - recency:一律按最近活动倒序
+ * 自定义项目顺序只影响顶层项目行,组内仍走当前 sortBy。不得沿用 groupSessions 的
+ * active-first 入参序——状态=全部时,刚归档的任务必须能排在陈旧活跃任务前面。
+ */
 export function sortSessionsForMainList(
   sessions: readonly Session[],
   sortBy: FilterSortBy,
@@ -234,6 +243,7 @@ export interface BuildMainListEntriesInput {
   /** true = 散排对话收进单个「对话组」条目。 */
   groupDialogue: boolean;
   sortBy: FilterSortBy;
+  projectOrder?: FilterProjectOrder;
   manualProjectOrder: readonly string[];
   priorityContext?: MainListPriorityContext;
   notifications?: ReadonlySet<string>;
@@ -260,6 +270,7 @@ export function buildMainListEntries({
   groupBy,
   groupDialogue,
   sortBy,
+  projectOrder = 'activity',
   manualProjectOrder,
   priorityContext = EMPTY_PRIORITY_CONTEXT,
   notifications = EMPTY_SESSION_ID_SET,
@@ -296,7 +307,7 @@ export function buildMainListEntries({
         });
       }
     }
-    return sortMainListEntries(entries, sortBy, manualProjectOrder, ctx);
+    return sortMainListEntries(entries, sortBy, projectOrder, manualProjectOrder, ctx);
   }
 
   for (const project of projects) {
@@ -319,20 +330,34 @@ export function buildMainListEntries({
     );
   }
 
-  return sortMainListEntries(entries, sortBy, manualProjectOrder, ctx);
+  return sortMainListEntries(entries, sortBy, projectOrder, manualProjectOrder, ctx);
+}
+
+function compareEntriesBySortBy(
+  a: MainListEntry,
+  b: MainListEntry,
+  sortBy: FilterSortBy,
+  ctx: MainListPriorityContext,
+): number {
+  if (sortBy === 'priority') {
+    return (
+      entryPriorityRank(a, ctx) - entryPriorityRank(b, ctx) ||
+      entryPriorityRecencyMs(b, ctx) - entryPriorityRecencyMs(a, ctx)
+    );
+  }
+  return entryActivityMs(b) - entryActivityMs(a);
 }
 
 function sortMainListEntries(
   entries: readonly MainListEntry[],
   sortBy: FilterSortBy,
+  projectOrder: FilterProjectOrder,
   manualProjectOrder: readonly string[],
   ctx: MainListPriorityContext,
 ): MainListEntry[] {
-  if (sortBy === 'manual') {
-    // 手动:项目行按 manualProjectOrder;不在序的新项目由 normalize 追加到已排
-    // 序列之后(沿用重设计前的既有语义;rank 兜底的 MAX_SAFE_INTEGER 只是防御,
-    // normalize 后不会真的触发)。非项目条目(散排对话 / 对话组)排在项目之后按
-    // recency。
+  if (projectOrder === 'custom') {
+    // 自定义项目序:项目行按 manualProjectOrder;不在序的新项目由 normalize
+    // 追加到已排序列之后。非项目条目排在项目之后,仍按当前任务排序。
     const projectKeys = entries
       .filter(
         (entry): entry is Extract<MainListEntry, { kind: 'project' }> => entry.kind === 'project',
@@ -352,21 +377,11 @@ function sortMainListEntries(
             Number.MAX_SAFE_INTEGER)
         );
       }
-      return entryActivityMs(b) - entryActivityMs(a);
+      return compareEntriesBySortBy(a, b, sortBy, ctx);
     });
   }
 
-  if (sortBy === 'priority') {
-    return entries
-      .slice()
-      .sort(
-        (a, b) =>
-          entryPriorityRank(a, ctx) - entryPriorityRank(b, ctx) ||
-          entryPriorityRecencyMs(b, ctx) - entryPriorityRecencyMs(a, ctx),
-      );
-  }
-  // recency(默认):最近活动倒序。
-  return entries.slice().sort((a, b) => entryActivityMs(b) - entryActivityMs(a));
+  return entries.slice().sort((a, b) => compareEntriesBySortBy(a, b, sortBy, ctx));
 }
 
 /* ============================== 设备分组(E 期) ============================== */

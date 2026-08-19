@@ -64,11 +64,12 @@ describe('Mixed main list (sidebar-redesign D 期)', () => {
     expect(sidebarSource).not.toMatch(/filter\.projectsAsSet\s*!==\s*null\)\s*return\s*\[\]/);
   });
 
-  it('keeps manual sort scoped to project rows (设计文档 §9.3 收窄)', () => {
-    // 手动排序只重排项目行;散排对话 / 对话组不进 manualProjectOrder。
-    expect(mainListModelSource).toContain("sortBy === 'manual'");
+  it('keeps custom project order scoped to project rows', () => {
+    // 自定义项目顺序只重排项目行;散排对话 / 对话组不进 manualProjectOrder。
+    expect(mainListModelSource).toContain("projectOrder === 'custom'");
     expect(mainListModelSource).toContain('normalizeManualProjectOrder');
-    expect(projectsSectionSource).toContain("filter.sortBy === 'manual' ? (");
+    // 本仓无设备分组层,渲染分支只判自定义项目顺序。
+    expect(projectsSectionSource).toContain('{customProjectOrder ? (');
   });
 
   it('holds the current priority rank before click-path attention clear', () => {
@@ -167,6 +168,7 @@ describe('Mixed main list (sidebar-redesign D 期)', () => {
     expect(sidebarSource).toContain('onCreateDialogue={handleCreateDialogue}');
     expect(sidebarSource).toContain('isCreateDialogueDisabled={dialogueCreatePending}');
   });
+
 
   // 2026-08-12 实机反馈:list 变体的分割线是「每行底线 + 列表首行顶线」,而混排把
   // 每条散排对话各渲染成一个单条 SessionEntryList → 每个都自认首行,上一行底线与

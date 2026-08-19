@@ -1,7 +1,7 @@
 /**
  * mainListModel — 主列表混排模型单测(sidebar-redesign D 期)。
- * 覆盖:混排口径(项目行与散排对话平级竞争位置)、四种排序、对话组开关、
- * flat 平铺、手动排序只管项目行的收窄语义。
+ * 覆盖:混排口径(项目行与散排对话平级竞争位置)、任务排序、对话组开关、
+ * flat 平铺、自定义项目顺序只管项目行的收窄语义。
  */
 
 import { describe, expect, it } from 'vitest';
@@ -151,6 +151,7 @@ describe('buildMainListEntries — 混排(recency)', () => {
       scheduleId: 'schedule-cindy-check',
       scheduleName: '自动检查 Cindy',
       unreadRunIds: [],
+      unreadFailedRunIds: [],
       hasUnreadRun: false,
       hasUnreadFailedRun: false,
     };
@@ -198,6 +199,7 @@ describe('buildMainListEntries — 混排(recency)', () => {
       scheduleId: 'schedule-cindy-check',
       scheduleName: '自动检查 Cindy',
       unreadRunIds: [],
+      unreadFailedRunIds: [],
       hasUnreadRun: false,
       hasUnreadFailedRun: false,
     };
@@ -251,6 +253,7 @@ describe('buildMainListEntries — 混排(recency)', () => {
       scheduleId: 'schedule-cindy-check',
       scheduleName: '自动检查 Cindy',
       unreadRunIds: [],
+      unreadFailedRunIds: [],
       hasUnreadRun: false,
       hasUnreadFailedRun: false,
     };
@@ -568,6 +571,95 @@ describe('buildMainListEntries — 混排(recency)', () => {
     expect(labels(entries)).toEqual(['p:alpha', 's:idle-dlg']);
   });
 
+  it('re-sorts project and dialogue groups by recency even when input is active-first', () => {
+    // groupSessions 会先把 active 排在 archived 前。状态=全部时若组内沿用该序,
+    // 刚归档的任务会沉到陈旧活跃任务下面,项目组和对话组都不符合「按时间」。
+    const archivedNew = session({
+      updatedAt: '2026-08-13T00:00:00Z',
+      title: 'archived-new',
+      status: 'archived',
+      workingDir: '/alpha',
+      workspaceKind: 'project',
+    });
+    const activeOld = session({
+      updatedAt: '2026-08-01T00:00:00Z',
+      title: 'active-old',
+      status: 'active',
+      workingDir: '/alpha',
+      workspaceKind: 'project',
+    });
+    const dlgArchivedNew = session({
+      updatedAt: '2026-08-13T00:00:00Z',
+      title: 'dlg-archived-new',
+      status: 'archived',
+    });
+    const dlgActiveOld = session({
+      updatedAt: '2026-08-01T00:00:00Z',
+      title: 'dlg-active-old',
+      status: 'active',
+    });
+    const entries = buildMainListEntries({
+      projects: [project('alpha', [activeOld, archivedNew])],
+      dialogues: [dlgActiveOld, dlgArchivedNew],
+      groupBy: 'project',
+      groupDialogue: true,
+      sortBy: 'recency',
+      manualProjectOrder: [],
+    });
+    const projectEntry = entries.find((entry) => entry.kind === 'project');
+    const dialogueEntry = entries.find((entry) => entry.kind === 'dialogue-group');
+    expect(
+      projectEntry?.kind === 'project' && projectEntry.project.sessions.map((item) => item.title),
+    ).toEqual(['archived-new', 'active-old']);
+    expect(
+      dialogueEntry?.kind === 'dialogue-group' && dialogueEntry.sessions.map((item) => item.title),
+    ).toEqual(['dlg-archived-new', 'dlg-active-old']);
+  });
+
+  it('keeps manual project-row order but still recency-sorts inside each group', () => {
+    const archivedNew = session({
+      updatedAt: '2026-08-13T00:00:00Z',
+      title: 'archived-new',
+      status: 'archived',
+      workingDir: '/alpha',
+      workspaceKind: 'project',
+    });
+    const activeOld = session({
+      updatedAt: '2026-08-01T00:00:00Z',
+      title: 'active-old',
+      status: 'active',
+      workingDir: '/alpha',
+      workspaceKind: 'project',
+    });
+    const dlgArchivedNew = session({
+      updatedAt: '2026-08-13T00:00:00Z',
+      title: 'dlg-archived-new',
+      status: 'archived',
+    });
+    const dlgActiveOld = session({
+      updatedAt: '2026-08-01T00:00:00Z',
+      title: 'dlg-active-old',
+      status: 'active',
+    });
+    const entries = buildMainListEntries({
+      projects: [project('alpha', [activeOld, archivedNew])],
+      dialogues: [dlgActiveOld, dlgArchivedNew],
+      groupBy: 'project',
+      groupDialogue: true,
+      sortBy: 'recency',
+      projectOrder: 'custom',
+      manualProjectOrder: ['local:alpha'],
+    });
+    const projectEntry = entries.find((entry) => entry.kind === 'project');
+    const dialogueEntry = entries.find((entry) => entry.kind === 'dialogue-group');
+    expect(
+      projectEntry?.kind === 'project' && projectEntry.project.sessions.map((item) => item.title),
+    ).toEqual(['archived-new', 'active-old']);
+    expect(
+      dialogueEntry?.kind === 'dialogue-group' && dialogueEntry.sessions.map((item) => item.title),
+    ).toEqual(['dlg-archived-new', 'dlg-active-old']);
+  });
+
   it('keeps manual sort scoped to project rows; dialogues follow by recency (§9.3)', () => {
     const projA = project('alpha', [session({ updatedAt: '2026-08-01T00:00:00Z' })]);
     const projB = project('beta', [session({ updatedAt: '2026-08-12T00:00:00Z' })]);
@@ -577,11 +669,34 @@ describe('buildMainListEntries — 混排(recency)', () => {
       dialogues: [dlg],
       groupBy: 'project',
       groupDialogue: false,
-      sortBy: 'manual',
+      sortBy: 'recency',
+      projectOrder: 'custom',
       manualProjectOrder: ['local:beta', 'local:alpha'],
       priorityContext: NO_PRIORITY,
     });
-    // 项目按手动顺序;最新的散排对话也排在项目之后(手动排序只管项目行)。
+    // 项目按自定义顺序;最新的散排对话也排在项目之后(自定义只管项目行)。
     expect(labels(entries)).toEqual(['p:beta', 'p:alpha', 's:newest-dlg']);
+  });
+
+  it('stacks custom project order with priority sort for tasks after the project block', () => {
+    const waitingDlg = session({ id: 'wait', updatedAt: '2026-08-01T00:00:00Z', title: 'wait' });
+    const idleDlg = session({ id: 'idle', updatedAt: '2026-08-13T00:00:00Z', title: 'idle' });
+    const projA = project('alpha', [session({ updatedAt: '2026-08-12T00:00:00Z' })]);
+    const projB = project('beta', [session({ updatedAt: '2026-08-10T00:00:00Z' })]);
+    const entries = buildMainListEntries({
+      projects: [projA, projB],
+      dialogues: [idleDlg, waitingDlg],
+      groupBy: 'project',
+      groupDialogue: false,
+      sortBy: 'priority',
+      projectOrder: 'custom',
+      manualProjectOrder: ['local:beta', 'local:alpha'],
+      priorityContext: {
+        runningSessionIds: new Set<string>(),
+        attentionSessionIds: new Set([waitingDlg.id]),
+        waitingSessionIds: new Set([waitingDlg.id]),
+      },
+    });
+    expect(labels(entries)).toEqual(['p:beta', 'p:alpha', 's:wait', 's:idle']);
   });
 });
