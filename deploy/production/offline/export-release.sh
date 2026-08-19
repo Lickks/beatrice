@@ -99,8 +99,21 @@ printf '%s\n' "$VERSION" > "$STAGING_DIR/VERSION"
 declare -a IMAGE_TAGS=("$CONTROL_TAG" "$NODE_TAG" "$MYSQL_IMAGE")
 declare -a IMAGE_ARCHIVES=("images/beatrice-control-plane-$VERSION.tar" "images/beatrice-execution-node-$VERSION.tar" "images/mysql-8.0.40.tar")
 for i in "${!IMAGE_TAGS[@]}"; do
-  printf 'Saving %s...\n' "${IMAGE_TAGS[$i]}"
-  docker save -o "$STAGING_DIR/${IMAGE_ARCHIVES[$i]}" "${IMAGE_TAGS[$i]}"
+  tag=${IMAGE_TAGS[$i]}
+  archive="$STAGING_DIR/${IMAGE_ARCHIVES[$i]}"
+  printf 'Saving %s...\n' "$tag"
+  saved=0
+  for attempt in 1 2 3; do
+    rm -f "$archive"
+    if docker save -o "$archive" "$tag" && [[ -s "$archive" ]]; then
+      saved=1
+      break
+    fi
+    printf 'Image export failed for %s (attempt %d/3).\n' "$tag" "$attempt" >&2
+    sleep 2
+  done
+  ((saved)) || die "failed to export image after 3 attempts: $tag"
+  tar -tf "$archive" manifest.json >/dev/null || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
 done
 
 export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
