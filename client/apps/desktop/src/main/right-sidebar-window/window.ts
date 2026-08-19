@@ -93,8 +93,9 @@ export function createRightSidebarWindow(
   });
 
   const hash = '/sidebar-window';
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const viteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  if (viteDevServerUrl) {
+    const url = new URL(viteDevServerUrl);
     url.searchParams.set('sidebarWindow', '1');
     url.hash = hash;
     void win.loadURL(url.toString());

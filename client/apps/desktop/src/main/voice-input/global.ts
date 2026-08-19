@@ -2152,8 +2152,9 @@ function createOverlayWindow(shortcutInvokedAt: number): BrowserWindow {
       elapsedSinceShortcutMs: Date.now() - shortcutInvokedAt,
     });
   });
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const overlayViteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  if (overlayViteDevServerUrl) {
+    const url = new URL(overlayViteDevServerUrl);
     url.search = OVERLAY_QUERY;
     window.loadURL(url.toString());
   } else {
@@ -2278,8 +2279,9 @@ function createDictionaryToastWindow(payload: DictionaryToastPayload): BrowserWi
   // hide(如 Cmd+H)后 visibilityState 恒为 visible,闸门静默失效。
   installWindowHiddenBroadcast(window);
 
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const toastViteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  if (toastViteDevServerUrl) {
+    const url = new URL(toastViteDevServerUrl);
     url.search = DICTIONARY_TOAST_QUERY;
     url.searchParams.set('entries', JSON.stringify(payload.entries));
     window.loadURL(url.toString());

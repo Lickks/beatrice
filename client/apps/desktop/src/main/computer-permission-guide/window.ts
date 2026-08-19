@@ -150,8 +150,9 @@ function loadPermissionView(
   window: BrowserWindow,
   view: 'computer-permission-guide' | 'computer-permission-backdrop',
 ): Promise<void> {
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const viteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  if (viteDevServerUrl) {
+    const url = new URL(viteDevServerUrl);
     url.searchParams.set('view', view);
     return window.loadURL(url.toString());
   }

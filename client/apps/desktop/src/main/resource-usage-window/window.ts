@@ -69,8 +69,9 @@ export function createResourceUsageWindow(parent?: BrowserWindow | null): Browse
 
   const hash = '/resource-usage-window';
   let loadPromise: Promise<void>;
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const viteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  if (viteDevServerUrl) {
+    const url = new URL(viteDevServerUrl);
     url.searchParams.set('resourceUsageWindow', '1');
     url.hash = hash;
     loadPromise = win.loadURL(url.toString());

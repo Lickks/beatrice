@@ -45,8 +45,9 @@ const OFFSET_PX = 30;
 // setWindowOpenHandler 守卫保持一致(dev server origin 视为内部允许导航)。
 // 导出供其它子窗口(right-sidebar-window)复用同一守卫。
 export function installExternalLinkGuards(win: BrowserWindow): void {
-  const devOrigin = MAIN_WINDOW_VITE_DEV_SERVER_URL
-    ? new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
+  const viteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  const devOrigin = viteDevServerUrl
+    ? new URL(viteDevServerUrl).origin
     : null;
   const isInternalUrl = (url: string): boolean => {
     if (!devOrigin) return false;
@@ -185,8 +186,9 @@ export function openSessionInNewWindow(
   // worker)再 navigate。main 端**不**写死 /cc-agent/<id> —— 否则 Orca lead/worker
   // 会退化成单栏(main 不该复刻角色查询,角色路由解析单一来源留在 renderer)。
   const hash = '/cc-agent/boot';
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  const secondaryViteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  if (secondaryViteDevServerUrl) {
+    const url = new URL(secondaryViteDevServerUrl);
     url.searchParams.set('secondaryWindow', '1');
     url.searchParams.set('bootSession', sessionId);
     if (deviceId) url.searchParams.set('bootDevice', deviceId);

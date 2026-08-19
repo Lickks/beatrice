@@ -2910,8 +2910,9 @@ const createWindow = () => {
   // browser. Whitelist the dev server origin so only true externals leak out.
   // Production loads via file:// which never matches the http(s) check, so the
   // whitelist is a no-op there.
-  const devOrigin = MAIN_WINDOW_VITE_DEV_SERVER_URL
-    ? new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
+  const viteDevServerUrl = !app.isPackaged && MAIN_WINDOW_VITE_DEV_SERVER_URL ? MAIN_WINDOW_VITE_DEV_SERVER_URL : null;
+  const devOrigin = viteDevServerUrl
+    ? new URL(viteDevServerUrl).origin
     : null;
   const isInternalUrl = (url: string): boolean => {
     if (!devOrigin) return false;
@@ -2974,19 +2975,19 @@ const createWindow = () => {
         `did-fail-load code=${errorCode} desc=${errorDescription} url=${validatedURL}`,
       );
       // dev: vite dev server 未就绪 / 短暂竞态 → 定次退避重试,替代永久黑屏。
-      if (MAIN_WINDOW_VITE_DEV_SERVER_URL && devLoadRetries < 5 && !mainWindow.isDestroyed()) {
+      if (viteDevServerUrl && devLoadRetries < 5 && !mainWindow.isDestroyed()) {
         devLoadRetries += 1;
         const delayMs = 1000 * devLoadRetries;
         rendererGuardLog.info(`retrying loadURL in ${delayMs}ms (attempt ${devLoadRetries}/5)`);
         setTimeout(() => {
-          if (!mainWindow.isDestroyed()) void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+          if (!mainWindow.isDestroyed()) void mainWindow.loadURL(viteDevServerUrl);
         }, delayMs);
       }
     },
   );
 
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  if (viteDevServerUrl) {
+    mainWindow.loadURL(viteDevServerUrl);
     // dev-only 启动看门狗:renderer 在模块求值期猝死(stale prebundle 等)时页面不触发
     // did-fail-load,唯一可靠判据是「迟迟没有任何 renderer 侧信号」。存活信号由
     // renderer:log IPC 与 check-environment handler 回调 markAlive()(见 registerIpcHandlers)。
