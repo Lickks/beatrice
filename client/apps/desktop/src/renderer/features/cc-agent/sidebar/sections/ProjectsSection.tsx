@@ -26,6 +26,7 @@ import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { awbRequireRemoteWorkspace } from '../../../../../shared/awbProductMode';
 import { Tip } from '@/components/ui/tooltip';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -194,10 +195,14 @@ export function ProjectsSection({
 
   // F-PJ-10：即使 projects 因 filter 收窄到空，也要保留段头供用户切回 Filter。
   // 这里用原始 key 全集作为"是否有过任何 project"的判定 — 全部项目都被隐藏时
-  // 仍保留段头的 Add Project 入口，用户才能重新选择目录恢复项目。完全没有 project
-  // 且没有未分类 → 整段不渲染。(机器切换入口已移到侧栏顶部固定行,不再依赖本段头,
-  // 故无需再为「有远程机器」保留空段头。)
-  if (allProjectKeysForOrder.length === 0 && unclassified.length === 0 && !filter.isFilterActive) {
+  // 仍保留段头的 Add Project 入口，用户才能重新选择目录恢复项目。
+  // AWB 产品模式下项目从本段头的新建入口导入；空项目态也必须露出段头和 +。
+  if (
+    !awbRequireRemoteWorkspace() &&
+    allProjectKeysForOrder.length === 0 &&
+    unclassified.length === 0 &&
+    !filter.isFilterActive
+  ) {
     return null;
   }
 
