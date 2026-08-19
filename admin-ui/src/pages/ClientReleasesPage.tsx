@@ -3,7 +3,13 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
-import { IconPlus, IconRefresh, IconStop, IconUpload, IconX } from "../icons";
+import { IconDownload, IconPlus, IconRefresh, IconStop, IconUpload, IconX } from "../icons";
+import {
+  parseReleaseNoticeJson,
+  releaseNoticeJson,
+  releaseNoticeTemplate,
+  type ReleaseNoticeLocalizedContent,
+} from "../releaseNoticeJson";
 
 const PLATFORMS = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64"] as const;
 const NOTICE_LOCALES = ["zh-CN", "en"] as const;
@@ -80,9 +86,8 @@ function renderableTopics(content?: LocalizedContent): NoticeTopic[] {
   return (content?.topics ?? []).filter((topic) => topic.title.trim() && topic.text.trim());
 }
 
-function serializeContent(content: LocalizedContent): LocalizedContent {
+function serializeContent(content: LocalizedContent): ReleaseNoticeLocalizedContent {
   return {
-    ...content,
     intro: content.intro?.trim() || undefined,
     topics: (content.topics ?? []).map((topic, index) => ({
       id: topic.id || `topic-${index + 1}`,
@@ -92,6 +97,24 @@ function serializeContent(content: LocalizedContent): LocalizedContent {
       contributors: topic.contributors?.map((name) => name.trim()).filter(Boolean) || undefined,
     })),
   };
+}
+
+function canExportNotice(content: Record<NoticeLocale, LocalizedContent>): boolean {
+  return NOTICE_LOCALES.every((locale) => {
+    const topics = content[locale].topics ?? [];
+    return topics.length > 0 && topics.every((topic) => topic.title.trim() && topic.text.trim());
+  });
+}
+
+function downloadJson(filename: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: "application/json;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function releaseFrom(value: unknown): Release | null {
@@ -190,6 +213,8 @@ export default function ClientReleasesPage() {
     "zh-CN": emptyLocalizedContent(),
     en: emptyLocalizedContent(),
   });
+  const [noticeImportMessage, setNoticeImportMessage] = useState("");
+  const [noticeImportError, setNoticeImportError] = useState("");
   const [assets, setAssets] = useState<Partial<Record<Platform, Asset>>>({});
   const [uploads, setUploads] = useState<Partial<Record<Platform, UploadState>>>({});
   const [saving, setSaving] = useState(false);
@@ -230,6 +255,8 @@ export default function ClientReleasesPage() {
     setDate(new Date().toISOString().slice(0, 10));
     setActiveLocale("zh-CN");
     setNoticeContent({ "zh-CN": emptyLocalizedContent(), en: emptyLocalizedContent() });
+    setNoticeImportMessage("");
+    setNoticeImportError("");
     setAssets({});
     setUploads({});
     setErr("");
@@ -252,6 +279,8 @@ export default function ClientReleasesPage() {
         "zh-CN": editableContent(detail.contentByLocale["zh-CN"]),
         en: editableContent(detail.contentByLocale.en),
       });
+      setNoticeImportMessage("");
+      setNoticeImportError("");
       setAssets(assetsFrom(detail.assets));
       setUploads({});
       setEditorOpen(true);
@@ -294,6 +323,49 @@ export default function ClientReleasesPage() {
       const topics = (content.topics ?? []).filter((_, topicIndex) => topicIndex !== index);
       return { ...content, topics: topics.length ? topics : [emptyTopic()] };
     });
+  };
+
+  const downloadTemplate = () => {
+    downloadJson("beatrice-release-notice-template.json", releaseNoticeJson(releaseNoticeTemplate().contentByLocale));
+  };
+
+  const exportNotice = () => {
+    downloadJson(
+      `beatrice-release-notice-${version.trim() || "draft"}.json`,
+      releaseNoticeJson({
+        "zh-CN": serializeContent(noticeContent["zh-CN"]),
+        en: serializeContent(noticeContent.en),
+      })
+    );
+  };
+
+  const importNotice = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setNoticeImportError("");
+    setNoticeImportMessage("");
+    if (!file.name.toLowerCase().endsWith(".json")) {
+      setNoticeImportError("导入失败：请选择 JSON 文件");
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      setNoticeImportError("导入失败：JSON 文件不能超过 1 MB");
+      return;
+    }
+    try {
+      const document = parseReleaseNoticeJson(await file.text());
+      setNoticeContent({
+        "zh-CN": editableContent(document.contentByLocale["zh-CN"]),
+        en: editableContent(document.contentByLocale.en),
+      });
+      setActiveLocale("zh-CN");
+      setNoticeImportMessage(
+        `已导入 ${document.contentByLocale["zh-CN"].topics.length} 个中文主题和 ${document.contentByLocale.en.topics.length} 个英文主题，请确认预览后保存草稿。`
+      );
+    } catch (error) {
+      setNoticeImportError(`导入失败：${errorMessage(error)}`);
+    }
   };
 
   const upload = (platform: Platform, event: ChangeEvent<HTMLInputElement>) => {
@@ -599,7 +671,35 @@ export default function ClientReleasesPage() {
             </div>
           </div>
           <div className="form-section release-notice-section">
-            <div className="form-section-title">更新公告</div>
+            <div className="release-notice-head">
+              <div>
+                <div className="form-section-title">更新公告</div>
+                <div className="release-notice-subtitle">JSON 导入仅替换公告内容，不修改版本、日期和安装包。</div>
+              </div>
+              <div className="release-notice-tools">
+                <button type="button" className="secondary sm" onClick={downloadTemplate}>
+                  <IconDownload />
+                  下载 JSON 模板
+                </button>
+                <label className="btn secondary sm file-button">
+                  <IconUpload />
+                  导入 JSON
+                  <input type="file" accept=".json,application/json" onChange={(event) => void importNotice(event)} />
+                </label>
+                <button
+                  type="button"
+                  className="secondary sm"
+                  onClick={exportNotice}
+                  disabled={!canExportNotice(noticeContent)}
+                  title={!canExportNotice(noticeContent) ? "中英文主题填写完整后可导出" : undefined}
+                >
+                  <IconDownload />
+                  导出当前公告
+                </button>
+              </div>
+            </div>
+            {noticeImportMessage && <p className="ok release-notice-feedback">{noticeImportMessage}</p>}
+            {noticeImportError && <p className="err release-notice-feedback">{noticeImportError}</p>}
             <div className="release-notice-tabs" role="tablist" aria-label="公告语言">
               {NOTICE_LOCALES.map((locale) => (
                 <button

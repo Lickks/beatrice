@@ -1915,6 +1915,32 @@ button.release-link:hover:not(:disabled) {
   width: 100%;
 }
 
+.release-notice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-bottom: 0.8rem;
+}
+
+.release-notice-subtitle {
+  margin-top: 0.2rem;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.release-notice-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.release-notice-feedback {
+  margin: 0 0 0.8rem;
+  font-size: 12px;
+}
+
 .release-notice-tabs {
   display: inline-flex;
   gap: 2px;
@@ -2182,6 +2208,15 @@ button.release-link:hover:not(:disabled) {
 }
 
 @media (max-width: 900px) {
+  .release-notice-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .release-notice-tools {
+    justify-content: flex-start;
+  }
+
   .release-notice-workspace {
     grid-template-columns: 1fr;
   }
