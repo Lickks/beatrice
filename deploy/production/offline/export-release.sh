@@ -119,12 +119,18 @@ for i in "${!IMAGE_TAGS[@]}"; do
     sleep 2
   done
   ((saved)) || die "failed to export image after 3 attempts: $tag"
-  python3 - "$archive" <<'PY' || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
-import sys, tarfile
+  python3 - "$archive" <<'PY' || die "invalid Docker/OCI image archive: ${IMAGE_ARCHIVES[$i]}"
+import json, sys, tarfile
 
 with tarfile.open(sys.argv[1], "r:") as archive:
-    if "manifest.json" not in archive.getnames():
+    names = set(archive.getnames())
+    metadata_name = "manifest.json" if "manifest.json" in names else "index.json"
+    if metadata_name not in names:
         raise SystemExit(1)
+    metadata = archive.extractfile(metadata_name)
+    if metadata is None:
+        raise SystemExit(1)
+    json.load(metadata)
 PY
 done
 
