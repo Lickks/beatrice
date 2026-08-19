@@ -98,6 +98,12 @@ printf '%s\n' "$VERSION" > "$STAGING_DIR/VERSION"
 
 declare -a IMAGE_TAGS=("$CONTROL_TAG" "$NODE_TAG" "$MYSQL_IMAGE")
 declare -a IMAGE_ARCHIVES=("images/beatrice-control-plane-$VERSION.tar" "images/beatrice-execution-node-$VERSION.tar" "images/mysql-8.0.40.tar")
+declare -a IMAGE_IDS=()
+declare -a IMAGE_REPO_DIGESTS=()
+for tag in "${IMAGE_TAGS[@]}"; do
+  IMAGE_IDS+=("$(docker image inspect --format '{{.Id}}' "$tag")")
+  IMAGE_REPO_DIGESTS+=("$(docker image inspect --format '{{json .RepoDigests}}' "$tag")")
+done
 for i in "${!IMAGE_TAGS[@]}"; do
   tag=${IMAGE_TAGS[$i]}
   archive="$STAGING_DIR/${IMAGE_ARCHIVES[$i]}"
@@ -113,15 +119,9 @@ for i in "${!IMAGE_TAGS[@]}"; do
     sleep 2
   done
   ((saved)) || die "failed to export image after 3 attempts: $tag"
-  tar -tf "$archive" manifest.json >/dev/null || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
+  tar -tf "$archive" | grep -qx 'manifest.json' || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
 done
 
-declare -a IMAGE_IDS=()
-declare -a IMAGE_REPO_DIGESTS=()
-for tag in "${IMAGE_TAGS[@]}"; do
-  IMAGE_IDS+=("$(docker image inspect --format '{{.Id}}' "$tag")")
-  IMAGE_REPO_DIGESTS+=("$(docker image inspect --format '{{json .RepoDigests}}' "$tag")")
-done
 export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export RELEASE_IMAGE_TAGS="$(printf '%s\n' "${IMAGE_TAGS[@]}")"
 export RELEASE_IMAGE_ARCHIVES="$(printf '%s\n' "${IMAGE_ARCHIVES[@]}")"
