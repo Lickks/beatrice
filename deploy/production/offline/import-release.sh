@@ -20,7 +20,11 @@ printf 'Verifying release checksums...\n'
 
 RECORDS_FILE=$(mktemp)
 trap 'rm -f "$RECORDS_FILE"' EXIT
-python3 - "$RELEASE_DIR" > "$RECORDS_FILE" <<'PY'
+PYTHON_RELEASE_DIR="$RELEASE_DIR"
+if command -v cygpath >/dev/null 2>&1; then
+  PYTHON_RELEASE_DIR=$(cygpath -w "$RELEASE_DIR")
+fi
+python3 - "$PYTHON_RELEASE_DIR" > "$RECORDS_FILE" <<'PY'
 import json, os, pathlib, sys
 
 root = pathlib.Path(sys.argv[1]).resolve()
