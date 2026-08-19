@@ -130,32 +130,29 @@ manifest_path="$STAGING_DIR/manifest.json"
 if command -v cygpath >/dev/null 2>&1; then
   manifest_path=$(cygpath -w "$manifest_path")
 fi
-python3 - "$manifest_path" <<'PY'
-import json, os, sys
+node - "$manifest_path" <<'JS'
+const fs = require('node:fs');
 
-tags = os.environ["RELEASE_IMAGE_TAGS"].splitlines()
-archives = os.environ["RELEASE_IMAGE_ARCHIVES"].splitlines()
-ids = os.environ["RELEASE_IMAGE_IDS"].splitlines()
-repo_digests = os.environ["RELEASE_IMAGE_REPO_DIGESTS"].splitlines()
-images = []
-for tag, archive, image_id, digests in zip(tags, archives, ids, repo_digests):
-    images.append({
-        "tag": tag,
-        "id": image_id,
-        "repo_digests": json.loads(digests),
-        "archive": archive,
-    })
-manifest = {
-    "version": os.environ["RELEASE_VERSION"],
-    "commit": os.environ["RELEASE_COMMIT"],
-    "dirty": os.environ["RELEASE_DIRTY"] == "true",
-    "created_at": os.environ["RELEASE_CREATED_AT"],
-    "images": images,
-}
-with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as handle:
-    json.dump(manifest, handle, ensure_ascii=False, indent=2)
-    handle.write("\n")
-PY
+const lines = (name) => process.env[name].split(/\r?\n/).filter(Boolean);
+const tags = lines('RELEASE_IMAGE_TAGS');
+const archives = lines('RELEASE_IMAGE_ARCHIVES');
+const ids = lines('RELEASE_IMAGE_IDS');
+const repoDigests = lines('RELEASE_IMAGE_REPO_DIGESTS');
+const images = tags.map((tag, index) => ({
+  tag,
+  id: ids[index],
+  repo_digests: JSON.parse(repoDigests[index]),
+  archive: archives[index],
+}));
+const manifest = {
+  version: process.env.RELEASE_VERSION,
+  commit: process.env.RELEASE_COMMIT,
+  dirty: process.env.RELEASE_DIRTY === 'true',
+  created_at: process.env.RELEASE_CREATED_AT,
+  images,
+};
+fs.writeFileSync(process.argv[2], `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+JS
 
 if find "$STAGING_DIR" \( -type d \( -name data -o -name keys -o -name migration-export \) -o -type f -name '.env' \) -print -quit | grep -q .; then
   die "sensitive runtime path entered release staging directory"
