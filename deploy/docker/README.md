@@ -13,7 +13,7 @@ Control Plane：账号、节点、归属、Admin Web、客户端发版
 Execution Node：Claude、cc-mgr、终端、工作区、节点应急 API
 ```
 
-CP 和每个节点使用独立 MySQL 数据库和数据卷。Admin Web 只在 CP：`http://127.0.0.1:8788/admin/`。
+CP 和每个节点在同一 MySQL 实例中使用独立数据库。该目录是本机联调环境，不代表生产共享 MySQL 主机拓扑。Admin Web 只在 CP：`http://127.0.0.1:8788/admin/`。
 
 ## 准备
 
