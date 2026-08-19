@@ -126,7 +126,11 @@ export RELEASE_IMAGE_TAGS="$(printf '%s\n' "${IMAGE_TAGS[@]}")"
 export RELEASE_IMAGE_ARCHIVES="$(printf '%s\n' "${IMAGE_ARCHIVES[@]}")"
 export RELEASE_IMAGE_IDS="$(printf '%s\n' "${IMAGE_IDS[@]}")"
 export RELEASE_IMAGE_REPO_DIGESTS="$(printf '%s\n' "${IMAGE_REPO_DIGESTS[@]}")"
-python3 - "$STAGING_DIR/manifest.json" <<'PY'
+manifest_path="$STAGING_DIR/manifest.json"
+if command -v cygpath >/dev/null 2>&1; then
+  manifest_path=$(cygpath -w "$manifest_path")
+fi
+python3 - "$manifest_path" <<'PY'
 import json, os, sys
 
 tags = os.environ["RELEASE_IMAGE_TAGS"].splitlines()
