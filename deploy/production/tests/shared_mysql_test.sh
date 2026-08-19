@@ -13,12 +13,20 @@ for compose in "$CP_COMPOSE" "$NODE_COMPOSE"; do
   ! grep -Eq '^  mysql:|depends_on:|data/mysql|internal:[[:space:]]*true' "$compose" || fail "$compose contains local MySQL topology"
   grep -Fq 'AWB_MYSQL_HOST:' "$compose" || fail "$compose lacks external MySQL host"
   grep -Fq 'AWB_MYSQL_PORT:' "$compose" || fail "$compose lacks external MySQL port"
+  grep -Fq 'AWB_MYSQL_SSL_CA_FILE is required' "$compose" || fail "$compose does not require a MySQL CA mount"
   grep -Fq ':ro' "$compose" || fail "$compose lacks read-only secret/key mounts"
 done
 
-! grep -Eq 'MYSQL_ROOT_PASSWORD|MYSQL_IMAGE' "$ROOT/control-plane/.env.example" || fail "control-plane template contains MySQL administrator settings"
-! grep -Eq 'MYSQL_ROOT_PASSWORD|MYSQL_IMAGE' "$ROOT/execution-node/.env.example" || fail "execution-node template contains MySQL administrator settings"
+for role in control-plane execution-node; do
+  ! grep -Eq 'MYSQL_ROOT_PASSWORD|MYSQL_IMAGE' "$ROOT/$role/.env.example" || fail "$role template contains MySQL administrator settings"
+  ! grep -Eq 'data/mysql|MYSQL_ROOT_PASSWORD|MYSQL_IMAGE|^  mysql:' "$ROOT/$role/compose.yml" || fail "$role contains local MySQL settings"
+done
+for script in "$ROOT/mysql/provision.sh" "$ROOT/mysql/verify-privileges.sh"; do
+  ! grep -Fq 'MYSQL_PWD' "$script" || fail "$(basename "$script") uses MYSQL_PWD"
+  grep -Fq -- '--defaults-extra-file=' "$script" || fail "$(basename "$script") does not use a client option file"
+done
 grep -Fq 'GRANT OPTION' "$ROOT/mysql/verify-privileges.sh" || fail "privilege verifier does not reject GRANT OPTION"
 grep -Fq ' ON *.* ' "$ROOT/mysql/verify-privileges.sh" || fail "privilege verifier does not reject global privileges"
+grep -Fq 'compose run --rm --no-deps --entrypoint python app' "$ROOT/scripts/preflight.sh" || fail "preflight does not probe MySQL with the app service"
 
 printf 'Shared MySQL topology checks passed.\n'

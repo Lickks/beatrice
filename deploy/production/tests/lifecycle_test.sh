@@ -7,29 +7,24 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_contains() { grep -Fq -- "$2" "$1" || fail "$(basename "$1") lacks: $2"; }
 assert_not_contains() { ! grep -Fq -- "$2" "$1" || fail "$(basename "$1") contains forbidden text: $2"; }
 
-for script in common.sh preflight.sh install.sh verify.sh backup.sh restore.sh upgrade.sh rollback.sh; do
+for script in common.sh preflight.sh install.sh verify.sh; do
   bash -n "$SCRIPTS/$script"
   assert_contains "$SCRIPTS/$script" 'set -euo pipefail'
 done
 
-assert_contains "$SCRIPTS/backup.sh" 'compose exec -T mysql mysqldump --single-transaction'
-assert_contains "$SCRIPTS/backup.sh" 'compose stop app'
-assert_contains "$SCRIPTS/backup.sh" 'application-data.tar.gz'
-assert_not_contains "$SCRIPTS/backup.sh" 'data/mysql'
-assert_not_contains "$SCRIPTS/backup.sh" '.env" "$work'
-assert_contains "$SCRIPTS/restore.sh" '--confirm'
-assert_contains "$SCRIPTS/restore.sh" 'compose down'
-assert_contains "$SCRIPTS/restore.sh" 'wait_for_mysql'
-assert_contains "$SCRIPTS/restore.sh" 'verify.sh'
-assert_contains "$SCRIPTS/upgrade.sh" 'preflight.sh" "$ROLE" running'
-assert_contains "$SCRIPTS/upgrade.sh" 'offline/import-release.sh'
-assert_contains "$SCRIPTS/upgrade.sh" 'manifest.json'
-assert_contains "$SCRIPTS/upgrade.sh" 'previous-release.json'
-assert_contains "$SCRIPTS/upgrade.sh" 'RELEASE_ENV_FILE'
-assert_not_contains "$SCRIPTS/upgrade.sh" 'source "$manifest"'
-assert_contains "$SCRIPTS/rollback.sh" '--confirm'
-assert_contains "$SCRIPTS/rollback.sh" 'restore.sh'
-assert_not_contains "$SCRIPTS/rollback.sh" 'up -d --remove-orphans'
-assert_contains "$SCRIPTS/preflight.sh" '[[ "$MODE" == install ]]'
+for removed in backup.sh restore.sh upgrade.sh rollback.sh; do
+  [[ ! -e "$SCRIPTS/$removed" ]] || fail "$removed must not exist"
+done
+
+assert_contains "$SCRIPTS/common.sh" 'AWB_MYSQL_HOST AWB_MYSQL_PORT AWB_MYSQL_USER AWB_MYSQL_PASSWORD AWB_MYSQL_DATABASE'
+assert_not_contains "$SCRIPTS/common.sh" 'MYSQL_IMAGE'
+assert_not_contains "$SCRIPTS/common.sh" 'MYSQL_ROOT_PASSWORD'
+assert_not_contains "$SCRIPTS/common.sh" 'wait_for_mysql'
+assert_contains "$SCRIPTS/preflight.sh" 'compose run --rm --no-deps --entrypoint python app'
+assert_contains "$SCRIPTS/preflight.sh" 'from awb_server.store import MysqlConfig'
+assert_contains "$SCRIPTS/preflight.sh" 'SELECT 1, DATABASE()'
+assert_contains "$SCRIPTS/install.sh" 'compose --pull never up -d app'
+assert_not_contains "$SCRIPTS/install.sh" 'data/mysql'
+assert_contains "$SCRIPTS/verify.sh" 'compose ps -q app'
 
 printf 'Lifecycle script checks passed.\n'

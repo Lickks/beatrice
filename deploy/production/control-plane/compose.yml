@@ -22,7 +22,7 @@ services:
       AWB_RATE_LIMIT_ENABLED: "true"
     volumes:
       - ./data/control-plane:/data
-      - ${AWB_MYSQL_SSL_CA_FILE:-/dev/null}:${AWB_MYSQL_SSL_CA:-/run/secrets/mysql-ca.pem}:ro
+      - ${AWB_MYSQL_SSL_CA_FILE:?AWB_MYSQL_SSL_CA_FILE is required}:${AWB_MYSQL_SSL_CA:?AWB_MYSQL_SSL_CA is required}:ro
     ports:
       - "127.0.0.1:8788:8788"
     healthcheck:

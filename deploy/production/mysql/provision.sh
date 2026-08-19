@@ -29,8 +29,14 @@ sql_quote() {
   printf '%s' "$value"
 }
 mysql_root() {
-  MYSQL_PWD=$MYSQL_ROOT_PASSWORD docker compose --env-file "$ENV_FILE" -f "$ROOT/compose.yml" exec -T \
-    -e MYSQL_PWD mysql mysql --protocol=socket -uroot --batch --skip-column-names "$@"
+  docker compose --env-file "$ENV_FILE" -f "$ROOT/compose.yml" exec -T mysql sh -c '
+    set -eu
+    umask 077
+    option_file=$(mktemp)
+    trap '\''rm -f "$option_file"'\'' EXIT
+    printf "[client]\nuser=root\npassword=%s\nprotocol=socket\n" "$MYSQL_ROOT_PASSWORD" > "$option_file"
+    mysql --defaults-extra-file="$option_file" --batch --skip-column-names "$@"
+  ' sh "$@"
 }
 
 seen_cp=0

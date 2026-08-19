@@ -13,14 +13,12 @@ for name in "${REQUIRED_COMMON[@]}" "${REQUIRED_ROLE[@]}"; do
   require_var "$name"
 done
 
-mapfile -t container_ids < <(compose ps -q)
-[[ ${#container_ids[@]} -eq 2 ]] || fail "expected two Compose containers"
-for container_id in "${container_ids[@]}"; do
-  state=$(docker inspect --format '{{.State.Status}}' "$container_id")
-  [[ "$state" == running ]] || fail "a deployment container is not running"
-  health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")
-  [[ "$health" == healthy ]] || fail "a deployment container is not healthy"
-done
+container_id=$(compose ps -q app)
+[[ -n "$container_id" ]] || fail "app container does not exist"
+state=$(docker inspect --format '{{.State.Status}}' "$container_id")
+[[ "$state" == running ]] || fail "app container is not running"
+health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")
+[[ "$health" == healthy ]] || fail "app container is not healthy"
 
 health_json=$(curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8788/ready)
 [[ "$health_json" =~ \"status\"[[:space:]]*:[[:space:]]*\"ready\" ]] || fail "ready endpoint did not return status=ready"

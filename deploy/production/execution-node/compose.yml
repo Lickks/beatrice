@@ -34,7 +34,7 @@ services:
     volumes:
       - ./data/node:/data
       - ${TOKEN_SIGNING_PUBLIC_KEY_FILE:?TOKEN_SIGNING_PUBLIC_KEY_FILE is required}:/keys/node-token.pub:ro
-      - ${AWB_MYSQL_SSL_CA_FILE:-/dev/null}:${AWB_MYSQL_SSL_CA:-/run/secrets/mysql-ca.pem}:ro
+      - ${AWB_MYSQL_SSL_CA_FILE:?AWB_MYSQL_SSL_CA_FILE is required}:${AWB_MYSQL_SSL_CA:?AWB_MYSQL_SSL_CA is required}:ro
     ports:
       - "127.0.0.1:8788:8788"
     cap_add:
