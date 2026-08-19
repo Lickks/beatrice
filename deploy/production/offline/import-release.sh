@@ -20,11 +20,34 @@ printf 'Verifying release checksums...\n'
 
 RECORDS_FILE=$(mktemp)
 trap 'rm -f "$RECORDS_FILE"' EXIT
-PYTHON_RELEASE_DIR="$RELEASE_DIR"
 if command -v cygpath >/dev/null 2>&1; then
-  PYTHON_RELEASE_DIR=$(cygpath -w "$RELEASE_DIR")
-fi
-python3 - "$PYTHON_RELEASE_DIR" > "$RECORDS_FILE" <<'PY'
+  require_command node
+  NODE_RELEASE_DIR=$(cygpath -w "$RELEASE_DIR")
+  node - "$NODE_RELEASE_DIR" > "$RECORDS_FILE" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(process.argv[2]);
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+const required = ['version', 'commit', 'dirty', 'created_at', 'images'];
+if (!required.every((key) => key in manifest) || !Array.isArray(manifest.images) || manifest.images.length === 0) {
+  throw new Error('invalid manifest structure');
+}
+if (fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim() !== manifest.version) {
+  throw new Error('VERSION does not match manifest');
+}
+for (const image of manifest.images) {
+  if (!['tag', 'id', 'repo_digests', 'archive'].every((key) => key in image)) throw new Error('invalid image record');
+  const archive = image.archive;
+  if (path.isAbsolute(archive) || archive.split('/').includes('..')) throw new Error(`unsafe archive path: ${archive}`);
+  const archivePath = path.resolve(root, ...archive.split('/'));
+  if (!archivePath.startsWith(`${root}${path.sep}`) || !fs.statSync(archivePath).isFile()) throw new Error(`image archive missing: ${archive}`);
+  if ([image.tag, image.id, archive].some((value) => /[\t\r\n]/.test(String(value)))) throw new Error('invalid control character in image record');
+  process.stdout.write(`${image.tag}\t${image.id}\t${archive}\n`);
+}
+JS
+else
+  python3 - "$RELEASE_DIR" > "$RECORDS_FILE" <<'PY'
 import json, os, pathlib, sys
 
 root = pathlib.Path(sys.argv[1]).resolve()
@@ -48,6 +71,7 @@ for image in manifest["images"]:
         raise SystemExit("invalid control character in image record")
     print(f'{image["tag"]}\t{image["id"]}\t{archive}')
 PY
+fi
 mapfile -t IMAGE_RECORDS < "$RECORDS_FILE"
 ((${#IMAGE_RECORDS[@]})) || die "manifest contains no images"
 
