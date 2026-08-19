@@ -15,8 +15,9 @@
  *   - 项目/远程/device-link 上下文由应用外壳或进入路由前的 draft 状态提供,
  *     本路由不再内绘全局侧栏或项目选择器
  *   6. 用户按 Send:
- *        a. vendorAuthGate.checkAndConfirm(vendor)
+ *        a. 本机 / device-link 草稿走 vendorAuthGate.checkAndConfirm(vendor)
  *           - 未就绪 → 弹通用 confirmDialog → 跳 settings → 中止
+ *           - AWB(remoteHostId=awb) 跳过：鉴权在 Server/gateway，本机 catalog 永远 no-source
  *        b. 普通路径: createSession → setPending → navigate → SessionView 自动发送
  *        c. Worktree 路径: 先 createSession + 插入状态卡 + navigate,再后台
  *           createWorktree；成功后更新 workingDir 并发送首条消息，失败则把原消息
@@ -3125,11 +3126,15 @@ export function NewMakerDraftRoute() {
           if (isDeviceLinkDraft && !isCurrentDataOwner()) return;
           // device-link:远程草稿就绪态以被控端为准(传 deviceId 走隧道查被控端 maker:agent:status);
           // 本地草稿 effectiveDeviceLinkDeviceId 为 undefined → 仍走控制端本机就绪检查(行为不变)。
-          const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
-            deviceId: effectiveDeviceLinkDeviceId,
-          });
-          if (isDeviceLinkDraft && !isCurrentDataOwner()) return;
-          if (!proceed) return;
+          // AWB: remoteHostId='awb' 但无 deviceLinkDeviceId。鉴权在 Server/gateway，
+          // 不能用本机 provider catalog 的 vendorAuthGate（否则永远 no-source）。
+          if (!isAwbRemoteHostId(effectiveRemoteHostId)) {
+            const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
+              deviceId: effectiveDeviceLinkDeviceId,
+            });
+            if (isDeviceLinkDraft && !isCurrentDataOwner()) return;
+            if (!proceed) return;
+          }
 
           // device-link 远程项目:在被控端走校验过的 maker:create-session 建会话(写被控 DB,
           // allowlist 内、非裸写),首条消息经 setPending 交给 SessionView 发送(与本地
@@ -3972,10 +3977,13 @@ export function NewMakerDraftRoute() {
         ) {
           throw new Error(t('ccAgent.draft.deviceStillLoading'));
         }
-        const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
-          deviceId: effectiveDeviceLinkDeviceId,
-        });
-        if (!proceed) return; // 用户取消授权:弹窗关闭即可,不算错误。
+        // AWB 与 handleSend 同口径:Server/gateway 鉴权,跳过本机 vendorAuthGate。
+        if (!isAwbRemoteHostId(effectiveRemoteHostId)) {
+          const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
+            deviceId: effectiveDeviceLinkDeviceId,
+          });
+          if (!proceed) return; // 用户取消授权:弹窗关闭即可,不算错误。
+        }
         if (isDeviceLinkDraft) {
           // partial state 防御:只要 deviceId 就够 —— #807 起「选了设备但没选项目」是合法状态
           // (在对端建 standalone dialogue),不能再要求 workingDir,否则新建目标在远程纯对话下

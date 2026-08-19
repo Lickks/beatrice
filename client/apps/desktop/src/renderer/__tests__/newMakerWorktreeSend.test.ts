@@ -13,6 +13,31 @@ const sessionViewSource = readFileSync(
   'utf8',
 );
 
+describe('NewMakerDraftRoute AWB send auth gate', () => {
+  it('skips the local vendorAuthGate for AWB drafts on send and goal create', () => {
+    const sendStart = source.indexOf('const handleSend = useCallback');
+    const goalStart = source.indexOf('const handleCreateGoal = useCallback');
+    expect(sendStart).toBeGreaterThan(-1);
+    expect(goalStart).toBeGreaterThan(sendStart);
+
+    const sendBody = source.slice(sendStart, goalStart);
+    const goalBody = source.slice(goalStart);
+    const awbSkip = 'if (!isAwbRemoteHostId(effectiveRemoteHostId)) {';
+
+    expect(sendBody).toContain(awbSkip);
+    expect(goalBody).toContain(awbSkip);
+    expect(sendBody.indexOf(awbSkip)).toBeLessThan(
+      sendBody.indexOf('vendorAuthGate.checkAndConfirm'),
+    );
+    expect(goalBody.indexOf(awbSkip)).toBeLessThan(
+      goalBody.indexOf('vendorAuthGate.checkAndConfirm'),
+    );
+    expect(sendBody).not.toMatch(
+      /void \(async \(\) => \{\s*try \{\s*if \(isDeviceLinkDraft && !isCurrentDataOwner\(\)\) return;\s*const \{ proceed \} = await vendorAuthGate\.checkAndConfirm/,
+    );
+  });
+});
+
 describe('NewMakerDraftRoute worktree send flow', () => {
   it('enters a real session before creating the worktree in the background', () => {
     // 发送门已保证用户勾选时资格就绪；副作用分支仍以勾选 + baseRepo 双重防御。
