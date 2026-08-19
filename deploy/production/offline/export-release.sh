@@ -70,8 +70,8 @@ printf 'Building cc-mgr bundle...\n'
 (cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-cc-manager bundle)
 
 printf 'Building production images...\n'
-docker build -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
-docker build -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
+docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
+docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
 docker image inspect "$MYSQL_IMAGE" >/dev/null 2>&1 || docker pull "$MYSQL_IMAGE"
 
 cleanup() {
