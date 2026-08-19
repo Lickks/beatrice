@@ -116,22 +116,30 @@ for i in "${!IMAGE_TAGS[@]}"; do
   tar -tf "$archive" manifest.json >/dev/null || die "invalid Docker image archive: ${IMAGE_ARCHIVES[$i]}"
 done
 
+declare -a IMAGE_IDS=()
+declare -a IMAGE_REPO_DIGESTS=()
+for tag in "${IMAGE_TAGS[@]}"; do
+  IMAGE_IDS+=("$(docker image inspect --format '{{.Id}}' "$tag")")
+  IMAGE_REPO_DIGESTS+=("$(docker image inspect --format '{{json .RepoDigests}}' "$tag")")
+done
 export RELEASE_VERSION="$VERSION" RELEASE_COMMIT="$COMMIT" RELEASE_DIRTY="$DIRTY" RELEASE_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 export RELEASE_IMAGE_TAGS="$(printf '%s\n' "${IMAGE_TAGS[@]}")"
 export RELEASE_IMAGE_ARCHIVES="$(printf '%s\n' "${IMAGE_ARCHIVES[@]}")"
+export RELEASE_IMAGE_IDS="$(printf '%s\n' "${IMAGE_IDS[@]}")"
+export RELEASE_IMAGE_REPO_DIGESTS="$(printf '%s\n' "${IMAGE_REPO_DIGESTS[@]}")"
 python3 - "$STAGING_DIR/manifest.json" <<'PY'
-import json, os, subprocess, sys
+import json, os, sys
 
 tags = os.environ["RELEASE_IMAGE_TAGS"].splitlines()
 archives = os.environ["RELEASE_IMAGE_ARCHIVES"].splitlines()
+ids = os.environ["RELEASE_IMAGE_IDS"].splitlines()
+repo_digests = os.environ["RELEASE_IMAGE_REPO_DIGESTS"].splitlines()
 images = []
-for tag, archive in zip(tags, archives):
-    raw = subprocess.check_output(["docker", "image", "inspect", tag], text=True)
-    inspected = json.loads(raw)[0]
+for tag, archive, image_id, digests in zip(tags, archives, ids, repo_digests):
     images.append({
         "tag": tag,
-        "id": inspected["Id"],
-        "repo_digests": inspected.get("RepoDigests") or [],
+        "id": image_id,
+        "repo_digests": json.loads(digests),
         "archive": archive,
     })
 manifest = {
