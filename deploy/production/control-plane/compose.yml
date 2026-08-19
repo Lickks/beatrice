@@ -1,0 +1,59 @@
+name: beatrice-control-plane
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:?MYSQL_IMAGE is required}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:?AWB_MYSQL_DATABASE is required}
+      MYSQL_USER: ${AWB_MYSQL_USER:?AWB_MYSQL_USER is required}
+      MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:?AWB_MYSQL_PASSWORD is required}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks: [backend]
+
+  app:
+    image: ${CONTROL_PLANE_IMAGE:?CONTROL_PLANE_IMAGE is required}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      AWB_ROLE: control-plane
+      AWB_MYSQL_HOST: mysql
+      AWB_MYSQL_PORT: "3306"
+      AWB_MYSQL_USER: ${AWB_MYSQL_USER:?AWB_MYSQL_USER is required}
+      AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:?AWB_MYSQL_PASSWORD is required}
+      AWB_MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:?AWB_MYSQL_DATABASE is required}
+      AWB_CONTROL_MYSQL_DATABASE: ${AWB_MYSQL_DATABASE:?AWB_MYSQL_DATABASE is required}
+      AWB_DATA_DIR: /data
+      AWB_ADMIN_TOKEN: ${AWB_ADMIN_TOKEN:?AWB_ADMIN_TOKEN is required}
+      AWB_PUBLIC_BASE_URL: ${AWB_PUBLIC_BASE_URL:?AWB_PUBLIC_BASE_URL is required}
+      AWB_TOKEN_SIGNING_PRIVATE_KEY: /data/signing/node-token.key
+      AWB_TOKEN_SIGNING_PUBLIC_KEY: /data/signing/node-token.pub
+      AWB_RATE_LIMIT_ENABLED: "true"
+    volumes:
+      - ./data/control-plane:/data
+    ports:
+      - "127.0.0.1:8788:8788"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    networks: [backend]
+
+networks:
+  backend:
+    internal: true
