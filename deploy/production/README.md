@@ -84,7 +84,7 @@ scripts/install.sh execution-node
 scripts/verify.sh execution-node
 ```
 
-`preflight.sh` 检查 Linux、Docker/Compose、磁盘、必填和非占位配置、秘密长度、本地镜像、执行节点公钥及角色目录中的发布包 SHA-256。默认的 `install` 模式还检查 8788 端口；`upgrade.sh` 使用 `running` 模式，不会把当前服务占用端口误判为故障。它不会拉取镜像，也不会打印秘密。`verify.sh` 要求 MySQL 和应用容器均为 running/healthy，并检查 `/health` 返回正确的 `role`；执行节点还检查 `node_id`。
+`preflight.sh` 检查 Linux、Docker/Compose、磁盘、必填和非占位配置、秘密长度、本地镜像、执行节点公钥及角色目录中的发布包 SHA-256。默认的 `install` 模式还检查 8788 端口；`upgrade.sh` 使用 `running` 模式，不会把当前服务占用端口误判为故障。它不会拉取镜像，也不会打印秘密。`/health` 只表示应用进程存活，不检查外部依赖；Compose 和 `verify.sh` 使用 `/ready` 检查数据库、密钥或验签器、节点身份及执行运行时依赖。执行节点会报告 agent 启动和注册状态，但控制面短暂不可达不会单独导致 readiness 失败。`verify.sh` 还核对正确的 `role`，执行节点同时核对 `node_id`。
 
 常用离线运维命令：
 

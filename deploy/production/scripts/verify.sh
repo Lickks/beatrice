@@ -22,13 +22,13 @@ for container_id in "${container_ids[@]}"; do
   [[ "$health" == healthy ]] || fail "a deployment container is not healthy"
 done
 
-health_json=$(curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8788/health)
-[[ "$health_json" =~ \"status\"[[:space:]]*:[[:space:]]*\"ok\" ]] || fail "health endpoint did not return status=ok"
-[[ "$health_json" =~ \"role\"[[:space:]]*:[[:space:]]*\"$ROLE\" ]] || fail "health endpoint returned the wrong role"
+health_json=$(curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8788/ready)
+[[ "$health_json" =~ \"status\"[[:space:]]*:[[:space:]]*\"ready\" ]] || fail "ready endpoint did not return status=ready"
+[[ "$health_json" =~ \"role\"[[:space:]]*:[[:space:]]*\"$ROLE\" ]] || fail "ready endpoint returned the wrong role"
 if [[ "$ROLE" == execution-node ]]; then
   expected_node_id=${AWB_NODE_ID//\/\\}
   expected_node_id=${expected_node_id//\"/\\\"}
-  [[ "$health_json" =~ \"node_id\"[[:space:]]*:[[:space:]]*\"$expected_node_id\" ]] || fail "health endpoint returned the wrong node_id"
+  [[ "$health_json" =~ \"node_id\"[[:space:]]*:[[:space:]]*\"$expected_node_id\" ]] || fail "ready endpoint returned the wrong node_id"
 fi
 
 info "Verification passed for $ROLE."

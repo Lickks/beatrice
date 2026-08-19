@@ -1,16 +1,85 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from awb_server.auth import authenticate
-from awb_server.main import normalize_role, route_available
+from awb_server.execution_node import _execution_node_readiness
+from awb_server.main import _control_plane_readiness, normalize_role, route_available
 from awb_server.node_agent import NodeAgent
 from awb_server.node_tokens import NodeTokenSigner, NodeTokenVerifier
 from awb_server.store import Operator
+
+
+class ReadinessTests(unittest.TestCase):
+    class Store:
+        def __init__(self, result=True) -> None:
+            self.result = result
+
+        def ping(self):
+            if isinstance(self.result, Exception):
+                raise self.result
+            return self.result
+
+    def test_control_plane_readiness_checks_database_and_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            private_key = Path(tmp) / "private.key"
+            public_key = Path(tmp) / "public.key"
+            private_key.write_text("private", encoding="utf-8")
+            public_key.write_text("public", encoding="utf-8")
+            ready, dependencies = _control_plane_readiness(
+                self.Store(), private_key, public_key
+            )
+            self.assertTrue(ready)
+            self.assertTrue(all(dependencies.values()))
+
+            ready, dependencies = _control_plane_readiness(
+                self.Store(RuntimeError("database unavailable")),
+                private_key,
+                public_key,
+            )
+            self.assertFalse(ready)
+            self.assertFalse(dependencies["database"])
+
+    def test_execution_readiness_requires_local_dependencies_not_registration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "cc-mgr.mjs"
+            bundle.write_text("bundle", encoding="utf-8")
+            settings = SimpleNamespace(
+                node_id="node-1",
+                node_name="worker-a",
+                node_public_url="https://worker.example",
+                node_management_url="http://worker:8788",
+                cc_mgr_enabled=True,
+                cc_mgr_bundle=bundle,
+            )
+            agent = SimpleNamespace(_task=None, last_response=None)
+            with patch.dict(os.environ, {"AWB_CLAUDE_BIN": "claude-test"}), patch(
+                "awb_server.execution_node.shutil.which", return_value="/bin/claude-test"
+            ):
+                ready, dependencies = _execution_node_readiness(
+                    settings, self.Store(), object(), agent
+                )
+            self.assertTrue(ready)
+            self.assertEqual(
+                dependencies["node_agent"], {"started": False, "registered": False}
+            )
+
+            with patch.dict(os.environ, {"AWB_CLAUDE_BIN": "claude-test"}), patch(
+                "awb_server.execution_node.shutil.which", return_value=None
+            ):
+                ready, dependencies = _execution_node_readiness(
+                    settings, self.Store(), object(), agent
+                )
+            self.assertFalse(ready)
+            self.assertFalse(dependencies["claude_binary"])
 
 
 class RoleRoutingTests(unittest.TestCase):

@@ -279,6 +279,24 @@ class NodeTokenTests(unittest.TestCase):
 
 
 class ControlPlaneHttpContractTests(unittest.TestCase):
+    def test_health_stays_live_when_readiness_dependency_fails(self) -> None:
+        store = InMemoryControlStore()
+        store.ping = lambda: (_ for _ in ()).throw(RuntimeError("database unavailable"))  # type: ignore[method-assign]
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            self.assertEqual(client.get("/health").status_code, 200)
+            ready = client.get("/ready")
+            self.assertEqual(ready.status_code, 503)
+            self.assertFalse(ready.json()["dependencies"]["database"])
+
     def test_admin_create_and_username_login_contract(self) -> None:
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(

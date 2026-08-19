@@ -74,6 +74,21 @@ def _bearer(authorization: str | None) -> str:
     return parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else ""
 
 
+def _control_plane_readiness(
+    store: Any, key_path: Path, public_key_path: Path | None
+) -> tuple[bool, dict[str, bool]]:
+    dependencies = {
+        "database": False,
+        "signing_private_key": key_path.is_file() and os.access(key_path, os.R_OK),
+        "signing_public_key": public_key_path is None or public_key_path.is_file(),
+    }
+    try:
+        dependencies["database"] = bool(store.ping())
+    except Exception:
+        pass
+    return all(dependencies.values()), dependencies
+
+
 def create_control_plane_app(settings: Settings) -> FastAPI:
     from .control_plane import ControlPlaneError, ControlPlaneService
     from .control_store import (
@@ -218,6 +233,21 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "service": "awb-control-plane", "role": "control-plane"}
+
+    @app.get("/ready")
+    def ready() -> Response:
+        ready_now, dependencies = _control_plane_readiness(
+            store, Path(key_path), public_key_path
+        )
+        return JSONResponse(
+            status_code=200 if ready_now else 503,
+            content={
+                "status": "ready" if ready_now else "not_ready",
+                "service": "awb-control-plane",
+                "role": "control-plane",
+                "dependencies": dependencies,
+            },
+        )
 
     @app.post("/auth/login")
     def login(body: LoginBody) -> Any:

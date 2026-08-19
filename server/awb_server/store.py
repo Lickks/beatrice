@@ -326,6 +326,13 @@ class Store:
         self._migrate_workspace_quota_column()
         self._drop_operator_control_plane_columns()
 
+    def ping(self) -> bool:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                row = cur.fetchone()
+        return bool(row)
+
     def _drop_approvals_table(self) -> None:
         with self._conn() as conn:
             with conn.cursor() as cur:

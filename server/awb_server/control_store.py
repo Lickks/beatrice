@@ -56,6 +56,7 @@ class AuthenticationError(ControlStoreError):
 
 
 class ControlStoreProtocol(Protocol):
+    def ping(self) -> bool: ...
     def create_node(self, *, name: str, public_url: str, maintenance: bool = False, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]: ...
     def list_nodes(self) -> list[dict[str, Any]]: ...
     def get_node(self, node_id: str) -> dict[str, Any] | None: ...
@@ -235,6 +236,13 @@ class ControlStore:
                     "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
                     ("control-plane", SCHEMA_VERSION, iso_utc()),
                 )
+
+    def ping(self) -> bool:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                row = cur.fetchone()
+        return bool(row)
 
     @staticmethod
     def _public_user(row: dict[str, Any]) -> dict[str, Any]:
@@ -639,6 +647,9 @@ class InMemoryControlStore:
         self.node_credentials: dict[str, dict[str, Any]] = {}
         self.control_sessions: dict[str, dict[str, Any]] = {}
         self.platform_settings: dict[str, Any] = {}
+
+    def ping(self) -> bool:
+        return True
 
     @staticmethod
     def _copy(row: dict[str, Any] | None) -> dict[str, Any] | None:

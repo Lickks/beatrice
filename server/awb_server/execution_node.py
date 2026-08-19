@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -54,6 +56,47 @@ def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
     if not pem and path and Path(path).is_file():
         pem = Path(path).read_text(encoding="utf-8")
     return NodeTokenVerifier.from_pem(pem) if pem else None
+
+
+def _execution_node_readiness(
+    settings: Settings,
+    store: Any,
+    verifier: NodeTokenVerifier | None,
+    agent: NodeAgent,
+) -> tuple[bool, dict[str, Any]]:
+    identity = all(
+        str(getattr(settings, field, "") or "").strip()
+        for field in ("node_id", "node_name", "node_public_url", "node_management_url")
+    )
+    bundle = getattr(settings, "cc_mgr_bundle", None)
+    claude_bin = os.environ.get("AWB_CLAUDE_BIN") or "claude"
+    dependencies: dict[str, Any] = {
+        "database": False,
+        "token_verifier": verifier is not None,
+        "node_identity": identity,
+        "cc_mgr_bundle": bool(
+            getattr(settings, "cc_mgr_enabled", False)
+            and bundle
+            and Path(bundle).is_file()
+        ),
+        "claude_binary": shutil.which(claude_bin) is not None,
+        "node_agent": {
+            "started": agent._task is not None and not agent._task.done(),
+            "registered": agent.last_response is not None,
+        },
+    }
+    try:
+        dependencies["database"] = bool(store.ping())
+    except Exception:
+        pass
+    required = (
+        "database",
+        "token_verifier",
+        "node_identity",
+        "cc_mgr_bundle",
+        "claude_binary",
+    )
+    return all(bool(dependencies[name]) for name in required), dependencies
 
 
 def create_execution_node_app(settings: Settings) -> FastAPI:
@@ -204,6 +247,22 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "service": "awb-execution-node", "role": "execution-node", "node_id": node_id}
+
+    @app.get("/ready")
+    def ready() -> JSONResponse:
+        ready_now, dependencies = _execution_node_readiness(
+            settings, store, verifier, node_agent
+        )
+        return JSONResponse(
+            status_code=200 if ready_now else 503,
+            content={
+                "status": "ready" if ready_now else "not_ready",
+                "service": "awb-execution-node",
+                "role": "execution-node",
+                "node_id": node_id,
+                "dependencies": dependencies,
+            },
+        )
 
     @app.post("/rpc")
     def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(execution_auth)) -> Any:

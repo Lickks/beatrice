@@ -6,6 +6,15 @@
 #   docker build --target execution-node -t beatrice-execution-node .
 
 ARG BASE_IMAGE=python:3.11-slim-bookworm
+ARG NODE_BASE_IMAGE=node:22-bookworm-slim
+
+FROM ${NODE_BASE_IMAGE} AS admin-ui-build
+WORKDIR /opt/awb/admin-ui
+COPY admin-ui/package.json admin-ui/package-lock.json ./
+RUN npm ci
+COPY admin-ui/ ./
+RUN npm run build
+
 FROM ${BASE_IMAGE} AS python-base
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -31,6 +40,7 @@ RUN sed -i 's/\r$//' /entrypoint.sh \
 
 FROM python-base AS control-plane
 ENV AWB_ROLE=control-plane
+COPY --from=admin-ui-build /opt/awb/admin-ui/dist /opt/awb/server/awb_server/static/admin
 RUN test -f /opt/awb/server/awb_server/static/admin/index.html
 EXPOSE 8788
 USER root
