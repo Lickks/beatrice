@@ -1,6 +1,6 @@
 # Beatrice 生产离线部署
 
-本文只说明发布包目录和脚本实现。运维操作唯一以 [`../../docs/部署手册-生产上线.md`](../../docs/部署手册-生产上线.md) 为准。
+本文只说明发布包目录、Compose 模板和离线导入实现。运维操作唯一以 [`../../docs/部署手册-生产上线.md`](../../docs/部署手册-生产上线.md) 为准。
 
 本目录提供三个生产角色：
 
@@ -12,7 +12,7 @@
 
 ## 主机要求
 
-- Linux、Docker Engine、Docker Compose v2、宿主 Nginx、Bash、Python 3、`curl`、`sha256sum` 和 `ss`。
+- Linux、Docker Engine、Docker Compose v2、宿主 Nginx、Bash、Python 3、`curl` 和 `sha256sum`。
 - 应用主机至少 20 GiB 可用空间，8788 端口未被占用。
 - 宿主 Nginx 反向代理到 `127.0.0.1:8788`。正式 CP 使用 `http://beatrice.bgintech.local` 和 80 端口；Node 模板默认使用 HTTPS 443。
 - 共享 MySQL 只绑定批准的私网地址，防火墙仅允许 inventory 中声明的来源主机访问。
@@ -89,23 +89,19 @@ chmod 0600 .env
 
 两个应用角色都由宿主 Nginx 代理。`control-plane/nginx.conf` 已配置为 `http://beatrice.bgintech.local` 和 80 端口；Node 的 HTTPS 模板替换域名和证书路径后使用。
 
-## 安装与验证
+## 启动与验证
 
-从 `deploy/production` 运行：
+应用角色由运维直接使用 Compose 启动。以 CP 为例：
 
 ```bash
-scripts/preflight.sh control-plane
-scripts/install.sh control-plane
-scripts/verify.sh control-plane
-
-scripts/preflight.sh execution-node
-scripts/install.sh execution-node
-scripts/verify.sh execution-node
+mkdir -p control-plane/data/control-plane control-plane/keys
+docker compose --env-file control-plane/.env -f control-plane/compose.yml config --quiet
+docker compose --env-file control-plane/.env -f control-plane/compose.yml up -d app
+docker compose --env-file control-plane/.env -f control-plane/compose.yml ps
+curl --fail --silent --show-error http://127.0.0.1:8788/ready
 ```
 
-`preflight.sh` 检查 Linux、Docker Compose、磁盘、8788 端口、必填配置、秘密长度、MySQL host/port/user/database 格式、本地应用镜像、CA 文件、执行节点公钥、发布归档校验和及 `compose config`。随后它使用应用 Compose 服务的相同环境和 TLS 挂载，以 Python 覆盖镜像入口，实际执行 `SELECT 1, DATABASE()` 并核对目标数据库；不会输出数据库密码。
-
-`install.sh` 只创建角色应用数据目录和所需密钥目录，然后执行 `compose --pull never up -d app`。`verify.sh` 只检查 app 容器处于 running/healthy，并核对 `/ready` 返回的 `status`、`role` 和执行节点 `node_id`。
+Node 使用 `execution-node/.env` 和 `execution-node/compose.yml` 执行同类命令。Compose 设置了 `pull_policy: never`，不会执行公网拉取；`/ready` 用于确认角色和 Node ID。
 
 常用命令：
 
@@ -120,8 +116,7 @@ docker compose --env-file control-plane/.env -f control-plane/compose.yml down
 ## 静态检查
 
 ```bash
-bash -n scripts/*.sh mysql/*.sh tests/*.sh
-tests/lifecycle_test.sh
+bash -n mysql/*.sh tests/*.sh
 tests/shared_mysql_test.sh
 ```
 
