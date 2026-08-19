@@ -18,6 +18,9 @@ generated-images/**/*-preview*.png
 # built admin SPA (rebuild with: cd admin-ui && npm run build)
 server/awb_server/static/admin/assets/
 data/
+# 内网离线迁移导出包（大体积，勿提交）
+migration-export/
+migration-export.zip
 *.log
 .env
 .env.*
