@@ -78,10 +78,35 @@ done
 exec "$REAL_PYTHON3" "\${args[@]}"
 SH
 chmod +x "$FAKE_BIN/python3"
-FAKE_DOCKER_LOG="$TMP/docker.log" PATH="$FAKE_BIN:$PATH" bash "$IMPORT" "$RELEASE" >/dev/null
-[[ $(grep -c '^load -i ' "$TMP/docker.log") -eq 3 ]] || fail "expected exactly three docker load calls"
-[[ $(grep -c '^image inspect ' "$TMP/docker.log") -eq 3 ]] || fail "expected exactly three docker inspect calls"
-assert_not_contains "$TMP/docker.log" 'pull|build|install'
+for role_archive in mysql:mysql.tar control-plane:cp.tar execution-node:node.tar; do
+  role=${role_archive%%:*}
+  archive=${role_archive#*:}
+  : > "$TMP/docker.log"
+  FAKE_DOCKER_LOG="$TMP/docker.log" PATH="$FAKE_BIN:$PATH" bash "$IMPORT" --role "$role" "$RELEASE" >/dev/null
+  [[ $(grep -c '^load -i ' "$TMP/docker.log") -eq 1 ]] || fail "$role should load exactly one image"
+  [[ $(grep -c '^image inspect ' "$TMP/docker.log") -eq 1 ]] || fail "$role should inspect exactly one image"
+  assert_contains "$TMP/docker.log" "load -i $RELEASE/images/$archive"
+  assert_not_contains "$TMP/docker.log" 'pull|build|install'
+done
+
+if FAKE_DOCKER_LOG="$TMP/docker.log" PATH="$FAKE_BIN:$PATH" bash "$IMPORT" --role invalid "$RELEASE" >"$TMP/invalid-role.out" 2>&1; then
+  fail "invalid role should fail"
+fi
+assert_contains "$TMP/invalid-role.out" 'invalid role: invalid'
+
+"$REAL_PYTHON3" - "$RELEASE/manifest.json" <<'PY'
+import json, pathlib, sys
+
+path = pathlib.Path(sys.argv[1])
+manifest = json.loads(path.read_text(encoding="utf-8"))
+manifest["images"] = [image for image in manifest["images"] if not image["tag"].startswith("mysql:")]
+path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+PY
+(cd "$RELEASE" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+if FAKE_DOCKER_LOG="$TMP/docker.log" PATH="$FAKE_BIN:$PATH" bash "$IMPORT" --role mysql "$RELEASE" >"$TMP/missing-role.out" 2>&1; then
+  fail "missing role image should fail"
+fi
+assert_contains "$TMP/missing-role.out" 'manifest must contain exactly one image for role mysql'
 
 mkdir -p "$TMP/sensitive/data" "$TMP/sensitive/keys" "$TMP/sensitive/migration-export"
 touch "$TMP/sensitive/.env"

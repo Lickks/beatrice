@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage() { printf 'Usage: %s RELEASE_DIRECTORY\n' "${0##*/}"; }
+usage() { printf 'Usage: %s --role mysql|control-plane|execution-node RELEASE_DIRECTORY\n' "${0##*/}"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 require_command() { command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"; }
 
-(($# == 1)) || { usage >&2; exit 2; }
+(($# == 3)) && [[ $1 == --role ]] || { usage >&2; exit 2; }
+ROLE=$2
+case "$ROLE" in
+  mysql) TAG_PREFIX='mysql:' ;;
+  control-plane) TAG_PREFIX='beatrice-control-plane:' ;;
+  execution-node) TAG_PREFIX='beatrice-execution-node:' ;;
+  *) die "invalid role: $ROLE" ;;
+esac
 require_command sha256sum
 require_command python3
 require_command docker
 
-RELEASE_DIR=$(cd "$1" 2>/dev/null && pwd -P) || die "release directory not found: $1"
+RELEASE_DIR=$(cd "$3" 2>/dev/null && pwd -P) || die "release directory not found: $3"
 [[ -f $RELEASE_DIR/SHA256SUMS ]] || die "missing SHA256SUMS"
 [[ -f $RELEASE_DIR/manifest.json ]] || die "missing manifest.json"
 [[ -f $RELEASE_DIR/VERSION ]] || die "missing VERSION"
@@ -23,11 +30,12 @@ trap 'rm -f "$RECORDS_FILE"' EXIT
 if command -v cygpath >/dev/null 2>&1; then
   require_command node
   NODE_RELEASE_DIR=$(cygpath -w "$RELEASE_DIR")
-  node - "$NODE_RELEASE_DIR" > "$RECORDS_FILE" <<'JS'
+  node - "$NODE_RELEASE_DIR" "$TAG_PREFIX" > "$RECORDS_FILE" <<'JS'
 const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.resolve(process.argv[2]);
+const tagPrefix = process.argv[3];
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
 const required = ['version', 'commit', 'dirty', 'created_at', 'images'];
 if (!required.every((key) => key in manifest) || !Array.isArray(manifest.images) || manifest.images.length === 0) {
@@ -43,14 +51,15 @@ for (const image of manifest.images) {
   const archivePath = path.resolve(root, ...archive.split('/'));
   if (!archivePath.startsWith(`${root}${path.sep}`) || !fs.statSync(archivePath).isFile()) throw new Error(`image archive missing: ${archive}`);
   if ([image.tag, image.id, archive].some((value) => /[\t\r\n]/.test(String(value)))) throw new Error('invalid control character in image record');
-  process.stdout.write(`${image.tag}\t${image.id}\t${archive}\n`);
+  if (image.tag.startsWith(tagPrefix)) process.stdout.write(`${image.tag}\t${image.id}\t${archive}\n`);
 }
 JS
 else
-  python3 - "$RELEASE_DIR" > "$RECORDS_FILE" <<'PY'
+  python3 - "$RELEASE_DIR" "$TAG_PREFIX" > "$RECORDS_FILE" <<'PY'
 import json, os, pathlib, sys
 
 root = pathlib.Path(sys.argv[1]).resolve()
+tag_prefix = sys.argv[2]
 with (root / "manifest.json").open(encoding="utf-8") as handle:
     manifest = json.load(handle)
 required = {"version", "commit", "dirty", "created_at", "images"}
@@ -69,11 +78,12 @@ for image in manifest["images"]:
         raise SystemExit(f"image archive missing: {archive}")
     if any("\t" in str(image[key]) or "\n" in str(image[key]) for key in ("tag", "id", "archive")):
         raise SystemExit("invalid control character in image record")
-    print(f'{image["tag"]}\t{image["id"]}\t{archive}')
+    if image["tag"].startswith(tag_prefix):
+        print(f'{image["tag"]}\t{image["id"]}\t{archive}')
 PY
 fi
 mapfile -t IMAGE_RECORDS < "$RECORDS_FILE"
-((${#IMAGE_RECORDS[@]})) || die "manifest contains no images"
+((${#IMAGE_RECORDS[@]} == 1)) || die "manifest must contain exactly one image for role $ROLE"
 
 for record in "${IMAGE_RECORDS[@]}"; do
   IFS=$'\t' read -r tag expected_id archive <<< "$record"
