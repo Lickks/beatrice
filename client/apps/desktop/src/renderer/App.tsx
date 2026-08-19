@@ -99,9 +99,11 @@ function MakerBootstrap() {
     };
     const offAuth = window.electronAPI.maker.auth.onStateChanged(refresh);
     const offProviders = window.electronAPI.maker.onProvidersChanged(refresh);
+    const offAwb = window.electronAPI.awb.onChanged(refresh);
     return () => {
       offAuth?.();
       offProviders?.();
+      offAwb?.();
     };
   }, []);
 

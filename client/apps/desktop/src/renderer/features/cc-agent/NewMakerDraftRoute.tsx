@@ -85,6 +85,7 @@ import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { isAwbWorkspacePath } from '@/hooks/useAwbWorkspaceProjects';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { useAttachments } from '@/hooks/useAttachments';
 import {
   useNewMakerDraft,
@@ -795,8 +796,12 @@ export function NewMakerDraftRoute() {
     // 只有附件给 toast:chip 是可见的文字、重打一次就有,附件从托盘里无声消失只会被当成 bug。
     toast.info(t('newChat.deviceSwitcher.attachmentsDropped', { count: stranded.length }));
   }, [attachmentState, t]);
-  const effectiveWorkingDir = draft.workingDir;
-  const effectiveRemoteHostId = draft.remoteHostId;
+  const awbDefaultDialogue =
+    awbRequireRemoteWorkspace() && !draft.deviceLinkDeviceId && !draft.workingDir;
+  const effectiveWorkingDir = awbDefaultDialogue
+    ? resolveProductDialogueWorkingDir(null)
+    : draft.workingDir;
+  const effectiveRemoteHostId = awbDefaultDialogue ? AWB_REMOTE_HOST_ID : draft.remoteHostId;
   const isRemoteProjectDraft = effectiveWorkingDir != null && effectiveRemoteHostId != null;
   // SSH 远程不落地远端 git 探测，worktree 仍禁用；AWB(awb://) 与 device-link
   // 支持远程 worktree —— AWB 走 Server RPC，device-link 走被控端隧道。
@@ -1153,7 +1158,12 @@ export function NewMakerDraftRoute() {
     error: deviceProvidersError,
     unsupported: deviceProvidersUnsupported,
   } = useDeviceProviders(effectiveDeviceLinkDeviceId);
-  const providers = effectiveDeviceLinkDeviceId ? deviceProviders : localProviders;
+  const awbCatalog = useAwbRemoteCatalog(effectiveRemoteHostId);
+  const providers = isAwbRemoteHostId(effectiveRemoteHostId)
+    ? awbCatalog.providers
+    : effectiveDeviceLinkDeviceId
+      ? deviceProviders
+      : localProviders;
   const remoteModelListStatus = !isDeviceLinkDraft
     ? 'idle'
     : capabilitiesError || (deviceProvidersError && !deviceProvidersUnsupported)
@@ -1183,9 +1193,9 @@ export function NewMakerDraftRoute() {
    */
   const calibrationProviders = useMemo(() => {
     const base = filterChatBridgedCodexProviders(
-      localProviders,
+      providers,
       capabilityAgentKind,
-      !!effectiveRemoteHostId,
+      !!effectiveRemoteHostId && !isAwbRemoteHostId(effectiveRemoteHostId),
     );
     // 逐模型过滤要落在**候选本身**，而不是只落在「挑哪个模型」那一步：来源解析
     // (effectiveSourceIdForModel) 吃的是同一份候选，若这里不剔除，被排除的条目仍会让它
@@ -1199,13 +1209,17 @@ export function NewMakerDraftRoute() {
         const kept = models.filter(
           (m) =>
             isModelSelectableForNewRoute(m, { userProvider: p.source === 'user' }) &&
-            !(effectiveRemoteHostId && isSubscriptionDirectModel(m.id)),
+            !(
+              effectiveRemoteHostId &&
+              !isAwbRemoteHostId(effectiveRemoteHostId) &&
+              isSubscriptionDirectModel(m.id)
+            ),
         );
         if (kept.length === models.length) return p;
         return { ...p, models: { ...p.models, [capabilityAgentKind]: kept } };
       })
       .filter((p) => (p.models[capabilityAgentKind] ?? []).length > 0);
-  }, [localProviders, capabilityAgentKind, effectiveRemoteHostId]);
+  }, [providers, capabilityAgentKind, effectiveRemoteHostId]);
   /**
    * **自动**选择用的候选:再剔掉清单发现失败的供应商。
    *
@@ -1224,6 +1238,11 @@ export function NewMakerDraftRoute() {
     const healthy = calibrationProviders.filter((p) => !p.modelDiscoveryFailure);
     return healthy.length > 0 ? healthy : calibrationProviders;
   }, [calibrationProviders, draftModelChosenByUser, chatPrefs.providerId]);
+  const providersLoading = isAwbRemoteHostId(effectiveRemoteHostId)
+    ? awbCatalog.loading
+    : isDeviceLinkDraft
+      ? deviceProvidersLoading
+      : localProvidersLoading;
   const draftCalibration = useMemo<DraftModelCalibrationResult>(() => {
     if (isDeviceLinkDraft) return { model: chatPrefs.model, providerId: null };
     return calibrateDraftModel({
@@ -1232,7 +1251,7 @@ export function NewMakerDraftRoute() {
       model: chatPrefs.model,
       chosenByUser: draftModelChosenByUser,
       preferredProviderId: chatPrefs.providerId,
-      providersLoading: localProvidersLoading,
+      providersLoading,
     });
   }, [
     isDeviceLinkDraft,
@@ -1241,7 +1260,7 @@ export function NewMakerDraftRoute() {
     chatPrefs.model,
     chatPrefs.providerId,
     draftModelChosenByUser,
-    localProvidersLoading,
+    providersLoading,
   ]);
   const calibratedDraftModel = draftCalibration.model;
 
@@ -4670,7 +4689,7 @@ export function NewMakerDraftRoute() {
                     placeholder="Hi Beatrice!"
                     sessionId={undefined}
                     initialWorkingDir={effectiveWorkingDir}
-                    remoteHostId={draft.remoteHostId ?? null}
+                    remoteHostId={effectiveRemoteHostId ?? null}
                     deviceLinkDeviceId={effectiveDeviceLinkDeviceId}
                     modelMemoryOverride={deviceLinkDraftMemory}
                     initialModel={draftInitialModel}
