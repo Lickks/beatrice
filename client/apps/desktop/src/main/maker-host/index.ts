@@ -47,7 +47,12 @@ import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
 import { remoteInvoke } from '../device-link/index.js';
 import { WorktreePool } from '../worktree/index.js';
-import { getReadyBinaryPath, getCachedBinaryStatus } from '../agent-binaries/index.js';
+import {
+  getReadyBinaryPath,
+  getCachedBinaryStatus,
+  markAwbRemoteOnlyBinaryReady,
+} from '../agent-binaries/index.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getIOSSimulatorPluginAccessDecision } from '../beatrice-brain/index.js';
 import { shouldEnforceIOSSimulatorShellPolicy } from '../beatrice-brain/iosSimulatorPluginGate.js';
@@ -636,7 +641,9 @@ export function getMaker(): Maker {
     // 顺序错了, 早抛比 session.start 时再炸更清晰。
     // splash 已经 prepare 过, 这里只是同步读 cache 路径; 任一缺失说明 bootstrap
     // 顺序错了, 早抛比 session.start 时再炸更清晰。
-    const claudePath = getReadyBinaryPath('claude-code');
+    const claudePath = isAwbProductModeEnabled()
+      ? (getReadyBinaryPath('claude-code') ?? markAwbRemoteOnlyBinaryReady('claude-code'))
+      : getReadyBinaryPath('claude-code');
     if (!claudePath) {
       throw new Error(
         'getMaker: Claude binary not provisioned (bootstrap must run agent-binaries.prepare("claude-code") before getMaker)',

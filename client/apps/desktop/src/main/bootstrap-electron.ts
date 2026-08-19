@@ -180,6 +180,7 @@ import {
   type AgentBinaryKind,
   type PrepareResult,
 } from './agent-binaries';
+import { isAwbProductModeEnabled } from '../shared/awbProductMode';
 import { RendererBootGuard } from './renderer-boot-guard';
 import yaml from 'js-yaml';
 import matter from 'gray-matter';
@@ -4667,6 +4668,20 @@ const registerIpcHandlers = () => {
       platform === 'linux' && app.isPackaged
         ? AbortSignal.timeout(LINUX_AGENT_INSTALL_STARTUP_DEADLINE_MS)
         : undefined;
+
+    // AWB 产品模式只连远程 Claude Code，启动不下载本机 claude / codex / pi。
+    if (isAwbProductModeEnabled()) {
+      const claudePath = (await binaryPrepare('claude-code')).path;
+      await registerMakerIpcsAfterSplash();
+      return {
+        claudeCode: { status: 'passed' as const, path: claudePath },
+        codex: { status: 'skipped' as const },
+        pi: { status: 'skipped' as const },
+        ripgrep: { status: 'skipped' as const },
+        allPassed: true,
+        platform,
+      };
+    }
 
     // ── Phase 0: peek 各 vendor 是否需要下载（决定 (x/y) 标签）────────────────
     const needySteps: AgentBinaryKind[] = [];

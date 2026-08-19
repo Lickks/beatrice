@@ -29,6 +29,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { app, BrowserWindow } from 'electron';
 
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { createBinaryProvisioner } from './factory.js';
 import { findDevBinary } from './dev-fallback.js';
 import {
@@ -135,6 +136,20 @@ export function getReadyBinaryPath(kind: AgentBinaryKind): string | undefined {
 }
 
 /**
+ * AWB 产品模式只连远程 Claude Code，不安装本机 claude / codex / pi。
+ * Maker 构造仍要求一个 binaryPath，给一个不会被 spawn 的占位路径。
+ */
+export function markAwbRemoteOnlyBinaryReady(kind: AgentBinaryKind): string {
+  const placeholder = path.join(
+    app.getPath('userData'),
+    'awb-remote-only',
+    CONFIG[kind].binaryName,
+  );
+  lastReadyPath.set(kind, placeholder);
+  return placeholder;
+}
+
+/**
  * spawn/execFile 前的执行侧复核:candidate 必须与本模块此刻能解析出的受管二进制
  * 路径完全一致。二进制路径本就只该出自本模块,这里再挡一层意外来源作为防御纵深
  * (CodeQL js/command-line-injection)。
@@ -218,6 +233,10 @@ export async function prepare(
 ): Promise<PrepareResult> {
   const cfg = CONFIG[kind];
   const { step, totalSteps, broadcastProgress = true, broadcastFailure = true } = opts;
+  if (isAwbProductModeEnabled()) {
+    const placeholder = markAwbRemoteOnlyBinaryReady(kind);
+    return { ready: true, path: placeholder, downloaded: false };
+  }
 
   // ── dev mode 短路 (与老 vendor/{claude,codex}/binaryProvisioner.ts 等价) ──
   if (!app.isPackaged) {
@@ -417,6 +436,8 @@ export async function prepare(
 // ── splash 顺序检查 helpers ──────────────────────────────────────────────────
 
 export async function peekNeedsDownload(kind: AgentBinaryKind): Promise<boolean> {
+  // AWB 产品模式不装本机 agent，启动页也不该进入下载。
+  if (isAwbProductModeEnabled()) return false;
   // dev 模式永不下载 (findDevBinary 命中 / 缺失都不走 OSS)
   if (!app.isPackaged) return false;
   // Linux release 不发布 cc/codex manifest 资产。peek 只做已知私有路径的 fs 快查，
