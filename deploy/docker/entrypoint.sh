@@ -52,13 +52,21 @@ for i in $(seq 1 60); do
 import os
 import pymysql
 
-conn = pymysql.connect(
+from awb_server.store import MysqlConfig
+
+config = MysqlConfig.from_parts(
     host=os.environ["AWB_MYSQL_HOST"],
     port=int(os.environ["AWB_MYSQL_PORT"]),
     user=os.environ["AWB_MYSQL_USER"],
     password=os.environ["AWB_MYSQL_PASSWORD"],
     database=os.environ["AWB_MYSQL_DATABASE"],
+    ssl_ca=os.environ.get("AWB_MYSQL_SSL_CA"),
+    ssl_cert=os.environ.get("AWB_MYSQL_SSL_CERT"),
+    ssl_key=os.environ.get("AWB_MYSQL_SSL_KEY"),
+    ssl_verify_identity=os.environ.get("AWB_MYSQL_SSL_VERIFY_IDENTITY", "false").lower()
+    in {"1", "true", "yes", "on"},
 )
+conn = pymysql.connect(**config.connect_kwargs())
 conn.close()
 PY
   then

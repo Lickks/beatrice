@@ -18,6 +18,7 @@ def test_node_updates_allow_mysql_noop_rowcount() -> None:
         user="root",
         password=os.environ.get("MYSQL_ROOT_PASSWORD", "awbroot"),
         database=unique_db_name("beatrice_control_node_noop"),
+        create_database=True,
     )
     store = ControlStore(config)
     try:

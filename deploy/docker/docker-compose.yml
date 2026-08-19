@@ -12,6 +12,7 @@ x-mysql-env: &mysql-env
   AWB_MYSQL_PORT: "3306"
   AWB_MYSQL_USER: ${AWB_MYSQL_USER:-awb}
   AWB_MYSQL_PASSWORD: ${AWB_MYSQL_PASSWORD:-awbpass}
+  AWB_MYSQL_CREATE_DATABASE: "true"
 
 x-node-env: &node-env
   <<: *mysql-env

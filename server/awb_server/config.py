@@ -25,6 +25,11 @@ class Settings:
     mysql_password: str = "awbpass"
     mysql_database: str = "awb"
     mysql_dsn: str | None = None
+    mysql_create_database: bool = False
+    mysql_ssl_ca: str | None = None
+    mysql_ssl_cert: str | None = None
+    mysql_ssl_key: str | None = None
+    mysql_ssl_verify_identity: bool = False
     # Multi-node Control Plane
     role: str = "control-plane"  # control-plane | execution-node
     control_mysql_database: str = "awb_control"
@@ -114,6 +119,11 @@ class Settings:
             password=self.mysql_password,
             database=self.mysql_database,
             dsn=self.mysql_dsn,
+            create_database=self.mysql_create_database,
+            ssl_ca=self.mysql_ssl_ca,
+            ssl_cert=self.mysql_ssl_cert,
+            ssl_key=self.mysql_ssl_key,
+            ssl_verify_identity=self.mysql_ssl_verify_identity,
         )
 
     def control_mysql_config(self) -> MysqlConfig:
@@ -124,6 +134,11 @@ class Settings:
             password=self.mysql_password,
             database=self.control_mysql_database,
             dsn=self.control_mysql_dsn,
+            create_database=self.mysql_create_database,
+            ssl_ca=self.mysql_ssl_ca,
+            ssl_cert=self.mysql_ssl_cert,
+            ssl_key=self.mysql_ssl_key,
+            ssl_verify_identity=self.mysql_ssl_verify_identity,
         )
 
 
@@ -222,6 +237,20 @@ def load_settings(
     dsn = os.environ.get("AWB_MYSQL_DSN") or cfg.get("mysql_dsn")
     if dsn:
         s.mysql_dsn = str(dsn)
+    s.mysql_create_database = parse_bool(
+        os.environ.get("AWB_MYSQL_CREATE_DATABASE", cfg.get("mysql_create_database", False)),
+        name="AWB_MYSQL_CREATE_DATABASE/mysql_create_database",
+    )
+    s.mysql_ssl_ca = os.environ.get("AWB_MYSQL_SSL_CA") or cfg.get("mysql_ssl_ca")
+    s.mysql_ssl_cert = os.environ.get("AWB_MYSQL_SSL_CERT") or cfg.get("mysql_ssl_cert")
+    s.mysql_ssl_key = os.environ.get("AWB_MYSQL_SSL_KEY") or cfg.get("mysql_ssl_key")
+    s.mysql_ssl_verify_identity = parse_bool(
+        os.environ.get(
+            "AWB_MYSQL_SSL_VERIFY_IDENTITY",
+            cfg.get("mysql_ssl_verify_identity", False),
+        ),
+        name="AWB_MYSQL_SSL_VERIFY_IDENTITY/mysql_ssl_verify_identity",
+    )
 
     s.role = str(os.environ.get("AWB_ROLE") or cfg.get("role") or s.role).strip().lower()
     if s.role not in {"control-plane", "execution-node"}:

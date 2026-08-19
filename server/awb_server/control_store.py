@@ -181,7 +181,8 @@ class ControlStore:
 
     def __init__(self, mysql: MysqlConfig) -> None:
         self.mysql = mysql
-        self._ensure_database()
+        if self.mysql.create_database:
+            self._ensure_database()
         self._init_schema()
 
     def _ensure_database(self) -> None:

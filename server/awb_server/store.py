@@ -90,6 +90,11 @@ class MysqlConfig:
     password: str = "awbpass"
     database: str = "awb"
     charset: str = "utf8mb4"
+    create_database: bool = False
+    ssl_ca: str | None = None
+    ssl_cert: str | None = None
+    ssl_key: str | None = None
+    ssl_verify_identity: bool = False
 
     @classmethod
     def from_parts(
@@ -101,6 +106,11 @@ class MysqlConfig:
         password: str | None = None,
         database: str | None = None,
         dsn: str | None = None,
+        create_database: bool = False,
+        ssl_ca: str | None = None,
+        ssl_cert: str | None = None,
+        ssl_key: str | None = None,
+        ssl_verify_identity: bool = False,
     ) -> "MysqlConfig":
         cfg = cls()
         if dsn:
@@ -133,10 +143,29 @@ class MysqlConfig:
             cfg.password = password
         if database:
             cfg.database = database
+        cfg.create_database = create_database
+        cfg.ssl_ca = ssl_ca
+        cfg.ssl_cert = ssl_cert
+        cfg.ssl_key = ssl_key
+        cfg.ssl_verify_identity = ssl_verify_identity
+        cfg._validate_ssl()
         return cfg
 
+    def _validate_ssl(self) -> None:
+        if bool(self.ssl_cert) != bool(self.ssl_key):
+            raise ValueError("AWB_MYSQL_SSL_CERT and AWB_MYSQL_SSL_KEY must be set together")
+        if self.ssl_verify_identity and not self.ssl_ca:
+            raise ValueError("AWB_MYSQL_SSL_VERIFY_IDENTITY requires AWB_MYSQL_SSL_CA")
+        for name, value in (
+            ("AWB_MYSQL_SSL_CA", self.ssl_ca),
+            ("AWB_MYSQL_SSL_CERT", self.ssl_cert),
+            ("AWB_MYSQL_SSL_KEY", self.ssl_key),
+        ):
+            if value and not Path(value).is_file():
+                raise ValueError(f"{name} file does not exist: {value}")
+
     def connect_kwargs(self, *, database: str | None = None) -> dict[str, Any]:
-        return {
+        kwargs: dict[str, Any] = {
             "host": self.host,
             "port": self.port,
             "user": self.user,
@@ -146,6 +175,14 @@ class MysqlConfig:
             "cursorclass": DictCursor,
             "autocommit": False,
         }
+        if self.ssl_ca:
+            kwargs["ssl_ca"] = self.ssl_ca
+        if self.ssl_cert:
+            kwargs["ssl_cert"] = self.ssl_cert
+            kwargs["ssl_key"] = self.ssl_key
+        if self.ssl_verify_identity:
+            kwargs["ssl_verify_identity"] = True
+        return kwargs
 
 
 @dataclass
@@ -193,7 +230,8 @@ class Store:
         self.mysql = mysql
         self.operators_root = Path(operators_root)
         self.operators_root.mkdir(parents=True, exist_ok=True)
-        self._ensure_database()
+        if self.mysql.create_database:
+            self._ensure_database()
         self._init_schema()
 
     def _ensure_database(self) -> None:
