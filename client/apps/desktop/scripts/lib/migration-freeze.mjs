@@ -32,6 +32,15 @@ function runGit(repoRoot, args) {
   return result.stdout;
 }
 
+function repositoryGitPrefix(repoRoot) {
+  const prefix = runGit(repoRoot, ['rev-parse', '--show-prefix']).trim().replace(/\/$/, '');
+  return prefix ? `${prefix}/` : '';
+}
+
+function repositoryGitPath(repoRoot, localPath) {
+  return `${repositoryGitPrefix(repoRoot)}${localPath}`;
+}
+
 export function normalizedSha256(content) {
   return crypto.createHash('sha256').update(content.replace(/\r\n/g, '\n')).digest('hex');
 }
@@ -91,6 +100,7 @@ export function readMigrationBaseline(repoRoot) {
     }
   }
   const runtimeSourceCommit = resolveCommit(repoRoot, baseline.runtimeSourceCommit);
+  const sourceGitPrefix = repositoryGitPrefix(repoRoot);
   const sourceScriptPaths = runGit(repoRoot, [
     'ls-tree',
     '-r',
@@ -100,7 +110,16 @@ export function readMigrationBaseline(repoRoot) {
     'apps/desktop/drizzle/scripts',
   ])
     .split(/\r?\n/)
-    .filter((gitPath) => MIGRATION_SCRIPT_PATH_RE.test(gitPath))
+    .map((gitPath) =>
+      sourceGitPrefix && gitPath.startsWith(sourceGitPrefix)
+        ? gitPath.slice(sourceGitPrefix.length)
+        : gitPath,
+    )
+    .filter((gitPath) => {
+      if (!MIGRATION_SCRIPT_PATH_RE.test(gitPath)) return false;
+      const sqlFileName = path.posix.basename(gitPath).replace(/\.ts$/, '.sql');
+      return sqlFileName in baseline.migrations;
+    })
     .sort();
   const declaredScriptPaths = runtimeEntries
     .map(([fileName]) => `apps/desktop/drizzle/scripts/${fileName}`)
@@ -113,7 +132,10 @@ export function readMigrationBaseline(repoRoot) {
   for (const [fileName, expectedHash] of runtimeEntries) {
     const gitPath = `apps/desktop/drizzle/scripts/${fileName}`;
     const sourceHash = normalizedSha256(
-      runGit(repoRoot, ['show', `${runtimeSourceCommit}:${gitPath}`]),
+      runGit(repoRoot, [
+        'show',
+        `${runtimeSourceCommit}:${repositoryGitPath(repoRoot, gitPath)}`,
+      ]),
     );
     if (sourceHash !== expectedHash) {
       throw new Error(
@@ -183,6 +205,11 @@ function companionScriptPath(sqlPath) {
  */
 export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePaths = new Set()) {
   const commit = resolveCommit(repoRoot, ref);
+  const repoPrefix = repositoryGitPrefix(repoRoot).replace(/\/$/, '');
+  const gitPrefix = repoPrefix ? `${repoPrefix}/` : '';
+  const repoGitPath = (localPath) => `${gitPrefix}${localPath}`;
+  const localPath = (pathInGit) =>
+    gitPrefix && pathInGit.startsWith(gitPrefix) ? pathInGit.slice(gitPrefix.length) : pathInGit;
   const treePaths = runGit(repoRoot, [
     'ls-tree',
     '-r',
@@ -192,7 +219,8 @@ export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePa
     'apps/desktop/drizzle',
   ])
     .split(/\r?\n/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(localPath);
   const migrationPaths = treePaths.filter((gitPath) => MIGRATION_PATH_RE.test(gitPath));
   const frozenScriptPaths = new Set(
     treePaths.filter((gitPath) => MIGRATION_SCRIPT_PATH_RE.test(gitPath)),
@@ -200,7 +228,9 @@ export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePa
 
   const violations = [];
   try {
-    const frozenBaseline = JSON.parse(runGit(repoRoot, ['show', `${commit}:${BASELINE_GIT_PATH}`]));
+    const frozenBaseline = JSON.parse(
+      runGit(repoRoot, ['show', `${commit}:${repoGitPath(BASELINE_GIT_PATH)}`]),
+    );
     if (frozenBaseline.version >= 2) {
       const currentBaseline = JSON.parse(
         fs.readFileSync(path.join(repoRoot, BASELINE_FILE), 'utf-8'),
@@ -232,7 +262,7 @@ export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePa
       violations.push({ path: gitPath, kind: 'deleted' });
       continue;
     }
-    const frozenContent = runGit(repoRoot, ['show', `${commit}:${gitPath}`]);
+    const frozenContent = runGit(repoRoot, ['show', `${commit}:${repoGitPath(gitPath)}`]);
     const currentContent = fs.readFileSync(currentPath, 'utf-8');
     if (normalizedSha256(frozenContent) !== normalizedSha256(currentContent)) {
       violations.push({ path: gitPath, kind: 'modified' });
@@ -252,7 +282,10 @@ export function findFrozenMigrationChanges(repoRoot, ref, authoritativeRuntimePa
       continue;
     }
     if (scriptExistsAtBaseline) {
-      const frozenScript = runGit(repoRoot, ['show', `${commit}:${scriptPath}`]);
+      const frozenScript = runGit(
+        repoRoot,
+        ['show', `${commit}:${repoGitPath(scriptPath)}`],
+      );
       const currentScript = fs.readFileSync(currentScriptPath, 'utf-8');
       if (normalizedSha256(frozenScript) !== normalizedSha256(currentScript)) {
         violations.push({ path: scriptPath, kind: 'modified' });
