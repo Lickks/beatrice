@@ -29,16 +29,8 @@ export default defineConfig(({ mode }) => {
       : allEnv[key] ?? '';
   const controlPlaneUrl = readMainEnv('AWB_CONTROL_PLANE_URL').trim().replace(/\/+$/, '');
   const controlPlane = controlPlaneUrl ? new URL(controlPlaneUrl) : null;
-  const devLocalhost =
-    mode !== 'production' &&
-    controlPlane != null &&
-    ['localhost', '127.0.0.1', '::1'].includes(controlPlane.hostname);
-  if (!controlPlane || (controlPlane.protocol !== 'https:' && !devLocalhost)) {
-    throw new Error(
-      mode === 'production'
-        ? 'AWB_CONTROL_PLANE_URL must be an HTTPS URL for production builds'
-        : 'AWB_CONTROL_PLANE_URL must be HTTPS or a localhost URL in development',
-    );
+  if (!controlPlane || !['http:', 'https:'].includes(controlPlane.protocol)) {
+    throw new Error('AWB_CONTROL_PLANE_URL must be an HTTP or HTTPS URL');
   }
   const flavor = process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? 'upstream' : 'awb';
   const deviceLinkRuntime = path.resolve(

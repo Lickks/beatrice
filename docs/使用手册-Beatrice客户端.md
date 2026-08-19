@@ -2,7 +2,7 @@
 
 ## 登录
 
-Beatrice 内置 Control Plane 地址。生产客户端在打包时通过 `AWB_CONTROL_PLANE_URL=https://<control-plane>` 注入该地址，编译进 Electron main；登录页和 renderer 不读取或展示它，用户运行时不能修改。开发启动也必须在启动命令中提供该变量，本机开发允许 `http://127.0.0.1:<port>`，生产构建只接受 HTTPS。
+Beatrice 内置 Control Plane 地址。客户端在打包时通过 `AWB_CONTROL_PLANE_URL=http://beatrice.bgintech.local` 注入该地址，编译进 Electron main；登录页和 renderer 不读取或展示它，用户运行时不能修改。构建接受 HTTP 或 HTTPS 地址。
 
 登录页只填写：
 
