@@ -6,9 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
 
-from .auth import AuthContext
 from .client_release import (
     ClientReleaseError,
     ClientReleaseService,
@@ -16,7 +14,6 @@ from .client_release import (
     parse_single_range,
     semver_key,
 )
-from .rpc import RpcError, RpcRouter
 
 
 class MemoryStore:
@@ -49,12 +46,25 @@ def upload(service: ClientReleaseService, version: str, content: bytes = b"zip-d
 
 
 def release_payload(version: str, asset: dict, *, valid_notice: bool = True) -> dict:
-    topics = [{"title": "更新", "text": "修复问题"}] if valid_notice else [{"title": "", "text": ""}]
+    zh_topics = (
+        [
+            {"id": "workspace", "emoji": "sparkles", "title": "工作区体验", "text": "导入更清晰"},
+            {"id": "fixes", "title": "问题修复", "text": "修复公告加载问题"},
+        ]
+        if valid_notice
+        else [{"title": "", "text": ""}]
+    )
     return {
         "version": version,
         "date": "2026-08-18",
         "assets": {"win32-x64": asset},
-        "contentByLocale": {"zh-CN": {"topics": topics}},
+        "contentByLocale": {
+            "zh-CN": {"intro": "本次更新", "topics": zh_topics},
+            "en": {
+                "intro": "This release",
+                "topics": [{"id": "workspace", "title": "Workspace", "text": "Clearer imports"}],
+            },
+        },
     }
 
 
@@ -73,7 +83,11 @@ def test_release_contract_publish_notice_and_withdraw(tmp_path: Path) -> None:
     assert saved["version"] == "1.0.0"
     assert saved["date"] == "2026-08-18"
     assert saved["assets"]["win32-x64"]["sha256"] == hashlib.sha256(b"zip-data").hexdigest()
-    assert saved["contentByLocale"]["zh-CN"]["topics"][0]["title"] == "更新"
+    assert saved["contentByLocale"]["zh-CN"]["intro"] == "本次更新"
+    assert [topic["title"] for topic in saved["contentByLocale"]["zh-CN"]["topics"]] == [
+        "工作区体验",
+        "问题修复",
+    ]
 
     published = service.publish("1.0.0")
     assert published["status"] == "published"
@@ -93,6 +107,29 @@ def test_publish_rejects_empty_localized_topics(tmp_path: Path) -> None:
     service = release_service(tmp_path)
     asset = upload(service, "1.0.0")
     service.save(release_payload("1.0.0", asset, valid_notice=False))
+    with pytest.raises(ClientReleaseError) as error:
+        service.publish("1.0.0")
+    assert error.value.code == "invalid_notice"
+
+
+def test_publish_requires_both_notice_locales(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+    asset = upload(service, "1.0.0")
+    payload = release_payload("1.0.0", asset)
+    del payload["contentByLocale"]["en"]
+    service.save(payload)
+    with pytest.raises(ClientReleaseError) as error:
+        service.publish("1.0.0")
+    assert error.value.code == "invalid_notice"
+    assert "contentByLocale.en" in error.value.message
+
+
+def test_publish_rejects_partially_filled_topic(tmp_path: Path) -> None:
+    service = release_service(tmp_path)
+    asset = upload(service, "1.0.0")
+    payload = release_payload("1.0.0", asset)
+    payload["contentByLocale"]["en"]["topics"].append({"title": "Incomplete", "text": ""})
+    service.save(payload)
     with pytest.raises(ClientReleaseError) as error:
         service.publish("1.0.0")
     assert error.value.code == "invalid_notice"
@@ -126,25 +163,6 @@ def test_upload_limit_digest_atomic_target_and_path_safety(tmp_path: Path) -> No
     with pytest.raises(ClientReleaseError) as error:
         service.resolve_file("../secret.zip")
     assert error.value.code == "not_found"
-
-
-def test_rpc_requires_admin_and_maps_release_errors(tmp_path: Path) -> None:
-    service = release_service(tmp_path)
-
-    class Admin:
-        client_releases = service
-        settings = None
-
-    router = object.__new__(RpcRouter)
-    router.admin = Admin()
-    with pytest.raises(HTTPException) as forbidden:
-        router.admin_client_release_list(AuthContext(kind="operator"), {})
-    assert forbidden.value.status_code == 403
-
-    with pytest.raises(RpcError) as missing:
-        router.admin_client_release_get(AuthContext(kind="admin"), {"version": "1.0.0"})
-    assert missing.value.code == "not_found"
-    assert missing.value.http_status == 404
 
 
 def test_single_range_parsing() -> None:

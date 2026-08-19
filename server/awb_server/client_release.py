@@ -24,6 +24,7 @@ SEMVER_RE = re.compile(
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
 CHUNK_SIZE = 1024 * 1024
+REQUIRED_NOTICE_LOCALES = ("zh-CN", "en")
 
 
 class ClientReleaseError(Exception):
@@ -32,6 +33,30 @@ class ClientReleaseError(Exception):
         self.message = message
         self.code = code
         self.status = status
+
+
+def _valid_topic(topic: Any) -> bool:
+    return (
+        isinstance(topic, dict)
+        and isinstance(topic.get("title"), str)
+        and bool(topic["title"].strip())
+        and isinstance(topic.get("text"), str)
+        and bool(topic["text"].strip())
+    )
+
+
+def _validate_publish_notice(localized: Any) -> None:
+    if not isinstance(localized, dict):
+        raise ClientReleaseError("contentByLocale must be an object", "invalid_notice")
+    for locale in REQUIRED_NOTICE_LOCALES:
+        content = localized.get(locale)
+        topics = content.get("topics") if isinstance(content, dict) else None
+        if not isinstance(topics, list) or not topics or not all(
+            _valid_topic(topic) for topic in topics
+        ):
+            raise ClientReleaseError(
+                f"contentByLocale.{locale} must contain valid topics", "invalid_notice"
+            )
 
 
 def semver_key(value: Any) -> tuple[int, int, int, tuple[tuple[int, Any], ...]]:
@@ -191,23 +216,7 @@ class ClientReleaseService:
             if not isinstance(assets, dict) or not assets:
                 raise ClientReleaseError("at least one asset is required", "asset_required")
             localized = release.get("contentByLocale")
-            has_notice = isinstance(localized, dict) and any(
-                isinstance(content, dict)
-                and isinstance(content.get("topics"), list)
-                and any(
-                    isinstance(topic, dict)
-                    and isinstance(topic.get("title"), str)
-                    and bool(topic["title"].strip())
-                    and isinstance(topic.get("text"), str)
-                    and bool(topic["text"].strip())
-                    for topic in content["topics"]
-                )
-                for content in localized.values()
-            )
-            if not has_notice:
-                raise ClientReleaseError(
-                    "contentByLocale must contain a renderable topic", "invalid_notice"
-                )
+            _validate_publish_notice(localized)
             for platform, asset in assets.items():
                 self._validate_asset(asset, version, platform)
             current = state["current"]

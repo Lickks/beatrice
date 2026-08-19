@@ -437,12 +437,26 @@ export type GlobalModelConnectionTest = {
   detail?: string;
 };
 
+export type ClientReleaseTopic = {
+  id?: string;
+  emoji?: string;
+  title?: string;
+  text?: string;
+  contributors?: string[];
+};
+
+export type ClientReleaseLocalizedContent = {
+  intro?: string;
+  topics?: ClientReleaseTopic[];
+};
+
 export type ClientRelease = {
   version: string;
   date?: string;
   status?: string;
-  contentByLocale?: Record<string, { topics?: Array<{ text?: string }> }>;
-  content_by_locale?: Record<string, { topics?: Array<{ text?: string }> }>;
+  assets?: Record<string, unknown>;
+  contentByLocale?: Record<string, ClientReleaseLocalizedContent>;
+  content_by_locale?: Record<string, ClientReleaseLocalizedContent>;
 };
 
 export type ClientReleaseList = {

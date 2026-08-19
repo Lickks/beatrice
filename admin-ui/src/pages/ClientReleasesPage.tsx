@@ -3,10 +3,12 @@ import { rpc } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
-import { IconPlus, IconRefresh, IconStop, IconUpload } from "../icons";
+import { IconPlus, IconRefresh, IconStop, IconUpload, IconX } from "../icons";
 
-const PLATFORMS = ["win32-x64", "darwin-arm64", "darwin-x64"] as const;
+const PLATFORMS = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64"] as const;
+const NOTICE_LOCALES = ["zh-CN", "en"] as const;
 type Platform = (typeof PLATFORMS)[number];
+type NoticeLocale = (typeof NOTICE_LOCALES)[number];
 
 type Asset = {
   platform?: string;
@@ -18,8 +20,18 @@ type Asset = {
   [key: string]: unknown;
 };
 
+type NoticeTopic = {
+  id?: string;
+  emoji?: string;
+  title: string;
+  text: string;
+  contributors?: string[];
+};
+
 type LocalizedContent = {
-  topics?: Array<{ id?: string; title?: string; text?: string }>;
+  intro?: string;
+  topics?: NoticeTopic[];
+  [key: string]: unknown;
 };
 
 type Release = {
@@ -32,6 +44,55 @@ type Release = {
 
 type UploadState = { progress: number; error?: string };
 type ConfirmAction = { kind: "publish" | "withdraw"; version: string } | null;
+
+const LOCALE_LABELS: Record<NoticeLocale, string> = {
+  "zh-CN": "简体中文",
+  en: "English",
+};
+
+function emptyTopic(index = 0): NoticeTopic {
+  return { id: `topic-${index + 1}`, emoji: "", title: "", text: "", contributors: [] };
+}
+
+function emptyLocalizedContent(): LocalizedContent {
+  return { intro: "", topics: [emptyTopic()] };
+}
+
+function editableContent(content?: LocalizedContent): LocalizedContent {
+  const topics = Array.isArray(content?.topics)
+    ? content.topics.map((topic, index) => ({
+        ...topic,
+        id: topic.id || `topic-${index + 1}`,
+        emoji: topic.emoji || "",
+        title: topic.title || "",
+        text: topic.text || "",
+        contributors: Array.isArray(topic.contributors) ? topic.contributors : [],
+      }))
+    : [];
+  return {
+    ...content,
+    intro: typeof content?.intro === "string" ? content.intro : "",
+    topics: topics.length ? topics : [emptyTopic()],
+  };
+}
+
+function renderableTopics(content?: LocalizedContent): NoticeTopic[] {
+  return (content?.topics ?? []).filter((topic) => topic.title.trim() && topic.text.trim());
+}
+
+function serializeContent(content: LocalizedContent): LocalizedContent {
+  return {
+    ...content,
+    intro: content.intro?.trim() || undefined,
+    topics: (content.topics ?? []).map((topic, index) => ({
+      id: topic.id || `topic-${index + 1}`,
+      emoji: topic.emoji?.trim() || undefined,
+      title: topic.title.trim(),
+      text: topic.text.trim(),
+      contributors: topic.contributors?.map((name) => name.trim()).filter(Boolean) || undefined,
+    })),
+  };
+}
 
 function releaseFrom(value: unknown): Release | null {
   if (!value || typeof value !== "object") return null;
@@ -55,11 +116,43 @@ function assetsFrom(value: Release["assets"]): Partial<Record<Platform, Asset>> 
   return value ?? {};
 }
 
-function noticeText(release: Release, locale: "zh-CN" | "en"): string {
-  return (release.contentByLocale[locale]?.topics ?? [])
-    .map((topic) => topic.text || "")
-    .filter(Boolean)
-    .join("\n\n");
+function ReleaseNoticePreview({
+  version,
+  date,
+  content,
+}: {
+  version: string;
+  date: string;
+  content: LocalizedContent;
+}) {
+  const topics = renderableTopics(content);
+  return (
+    <div className="release-preview-shell">
+      <div className="release-preview-title">更新公告</div>
+      <div className="release-preview-content">
+        <div className="release-preview-meta">
+          <span className="release-preview-version">v{version.trim() || "0.0.0"}</span>
+          <span>{date || "发布日期"}</span>
+        </div>
+        {content.intro?.trim() && <p className="release-preview-intro">{content.intro.trim()}</p>}
+        {topics.map((topic, index) => (
+          <section className="release-preview-topic" key={topic.id || index}>
+            <div className="release-preview-topic-head">
+              {topic.emoji?.trim() && <span>{topic.emoji.trim()}</span>}
+              <strong>{topic.title.trim()}</strong>
+              {Boolean(topic.contributors?.length) && (
+                <span className="release-preview-contributors">
+                  {topic.contributors?.filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </div>
+            <p>{topic.text.trim()}</p>
+          </section>
+        ))}
+        {!topics.length && <div className="release-preview-empty">填写主题标题和正文后可预览。</div>}
+      </div>
+    </div>
+  );
 }
 
 function formatBytes(value?: number): string {
@@ -92,8 +185,11 @@ export default function ClientReleasesPage() {
   const [editingVersion, setEditingVersion] = useState<string | null>(null);
   const [version, setVersion] = useState("");
   const [date, setDate] = useState("");
-  const [zhNotice, setZhNotice] = useState("");
-  const [enNotice, setEnNotice] = useState("");
+  const [activeLocale, setActiveLocale] = useState<NoticeLocale>("zh-CN");
+  const [noticeContent, setNoticeContent] = useState<Record<NoticeLocale, LocalizedContent>>({
+    "zh-CN": emptyLocalizedContent(),
+    en: emptyLocalizedContent(),
+  });
   const [assets, setAssets] = useState<Partial<Record<Platform, Asset>>>({});
   const [uploads, setUploads] = useState<Partial<Record<Platform, UploadState>>>({});
   const [saving, setSaving] = useState(false);
@@ -132,8 +228,8 @@ export default function ClientReleasesPage() {
     setEditingVersion(null);
     setVersion("");
     setDate(new Date().toISOString().slice(0, 10));
-    setZhNotice("");
-    setEnNotice("");
+    setActiveLocale("zh-CN");
+    setNoticeContent({ "zh-CN": emptyLocalizedContent(), en: emptyLocalizedContent() });
     setAssets({});
     setUploads({});
     setErr("");
@@ -151,8 +247,11 @@ export default function ClientReleasesPage() {
       setEditingVersion(detail.version);
       setVersion(detail.version);
       setDate(detail.date);
-      setZhNotice(noticeText(detail, "zh-CN"));
-      setEnNotice(noticeText(detail, "en"));
+      setActiveLocale("zh-CN");
+      setNoticeContent({
+        "zh-CN": editableContent(detail.contentByLocale["zh-CN"]),
+        en: editableContent(detail.contentByLocale.en),
+      });
       setAssets(assetsFrom(detail.assets));
       setUploads({});
       setEditorOpen(true);
@@ -165,6 +264,36 @@ export default function ClientReleasesPage() {
     if (saving) return;
     abortUploads();
     setEditorOpen(false);
+  };
+
+  const updateLocalizedContent = (
+    locale: NoticeLocale,
+    update: (content: LocalizedContent) => LocalizedContent
+  ) => {
+    setNoticeContent((current) => ({ ...current, [locale]: update(current[locale]) }));
+  };
+
+  const updateTopic = (locale: NoticeLocale, index: number, patch: Partial<NoticeTopic>) => {
+    updateLocalizedContent(locale, (content) => ({
+      ...content,
+      topics: (content.topics ?? []).map((topic, topicIndex) =>
+        topicIndex === index ? { ...topic, ...patch } : topic
+      ),
+    }));
+  };
+
+  const addTopic = (locale: NoticeLocale) => {
+    updateLocalizedContent(locale, (content) => ({
+      ...content,
+      topics: [...(content.topics ?? []), emptyTopic(content.topics?.length ?? 0)],
+    }));
+  };
+
+  const removeTopic = (locale: NoticeLocale, index: number) => {
+    updateLocalizedContent(locale, (content) => {
+      const topics = (content.topics ?? []).filter((_, topicIndex) => topicIndex !== index);
+      return { ...content, topics: topics.length ? topics : [emptyTopic()] };
+    });
   };
 
   const upload = (platform: Platform, event: ChangeEvent<HTMLInputElement>) => {
@@ -246,12 +375,8 @@ export default function ClientReleasesPage() {
         date,
         assets,
         contentByLocale: {
-          "zh-CN": {
-            topics: [{ id: "release-notes", title: "更新内容", text: zhNotice.trim() }],
-          },
-          en: {
-            topics: [{ id: "release-notes", title: "What's new", text: enNotice.trim() }],
-          },
+          "zh-CN": serializeContent(noticeContent["zh-CN"]),
+          en: serializeContent(noticeContent.en),
         },
       });
       setEditorOpen(false);
@@ -287,6 +412,7 @@ export default function ClientReleasesPage() {
   };
 
   const uploading = Object.values(requests.current).some(Boolean);
+  const activeContent = noticeContent[activeLocale];
 
   return (
     <div className="client-releases-page">
@@ -472,29 +598,125 @@ export default function ClientReleasesPage() {
               })}
             </div>
           </div>
-          <div className="form-section">
+          <div className="form-section release-notice-section">
             <div className="form-section-title">更新公告</div>
-            <div className="release-notices">
-              <label>
-                中文公告
-                <textarea
-                  value={zhNotice}
-                  onChange={(event) => setZhNotice(event.target.value)}
-                  rows={7}
-                  placeholder="本版本的主要更新内容"
-                  required
-                />
-              </label>
-              <label>
-                English announcement
-                <textarea
-                  value={enNotice}
-                  onChange={(event) => setEnNotice(event.target.value)}
-                  rows={7}
-                  placeholder="What's new in this release"
-                  required
-                />
-              </label>
+            <div className="release-notice-tabs" role="tablist" aria-label="公告语言">
+              {NOTICE_LOCALES.map((locale) => (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeLocale === locale}
+                  className={activeLocale === locale ? "active" : ""}
+                  onClick={() => setActiveLocale(locale)}
+                  key={locale}
+                >
+                  {LOCALE_LABELS[locale]}
+                  <span>{renderableTopics(noticeContent[locale]).length}</span>
+                </button>
+              ))}
+            </div>
+            <div className="release-notice-workspace">
+              <div className="release-notice-editor">
+                <label>
+                  版本导语 <span className="faint">可选</span>
+                  <textarea
+                    value={activeContent.intro || ""}
+                    onChange={(event) =>
+                      updateLocalizedContent(activeLocale, (content) => ({
+                        ...content,
+                        intro: event.target.value,
+                      }))
+                    }
+                    rows={3}
+                    placeholder={
+                      activeLocale === "zh-CN"
+                        ? "概括本次更新最重要的变化"
+                        : "Summarize the most important changes"
+                    }
+                  />
+                </label>
+                <div className="release-topic-list">
+                  {(activeContent.topics ?? []).map((topic, index) => (
+                    <fieldset className="release-topic-editor" key={topic.id || index}>
+                      <legend>主题 {index + 1}</legend>
+                      <button
+                        type="button"
+                        className="icon-btn release-topic-remove"
+                        aria-label={`删除主题 ${index + 1}`}
+                        title="删除主题"
+                        onClick={() => removeTopic(activeLocale, index)}
+                      >
+                        <IconX />
+                      </button>
+                      <div className="release-topic-title-row">
+                        <label className="release-topic-emoji">
+                          图标
+                          <input
+                            value={topic.emoji || ""}
+                            onChange={(event) =>
+                              updateTopic(activeLocale, index, { emoji: event.target.value })
+                            }
+                            placeholder="✨"
+                            maxLength={8}
+                          />
+                        </label>
+                        <label>
+                          标题
+                          <input
+                            value={topic.title}
+                            onChange={(event) =>
+                              updateTopic(activeLocale, index, { title: event.target.value })
+                            }
+                            placeholder={activeLocale === "zh-CN" ? "用户能感知的变化" : "User-facing change"}
+                          />
+                        </label>
+                      </div>
+                      <label>
+                        正文
+                        <textarea
+                          value={topic.text}
+                          onChange={(event) =>
+                            updateTopic(activeLocale, index, { text: event.target.value })
+                          }
+                          rows={4}
+                          placeholder={
+                            activeLocale === "zh-CN"
+                              ? "说明用户在哪里能用到，以及是否需要额外操作。"
+                              : "Explain where users can find it and whether action is required."
+                          }
+                        />
+                      </label>
+                      <label>
+                        贡献者 <span className="faint">可选，用逗号分隔</span>
+                        <input
+                          value={(topic.contributors ?? []).join(", ")}
+                          onChange={(event) =>
+                            updateTopic(activeLocale, index, {
+                              contributors: event.target.value.split(/[,，]/).map((name) => name.trim()),
+                            })
+                          }
+                          placeholder="Marcus, Cindy"
+                        />
+                      </label>
+                    </fieldset>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="secondary release-add-topic"
+                  onClick={() => addTopic(activeLocale)}
+                >
+                  <IconPlus />
+                  添加主题
+                </button>
+                <p className="release-notice-hint">
+                  正文按纯文本展示，不解析 Markdown。每个主题写一项用户能感知的变化。
+                </p>
+              </div>
+              <div className="release-notice-preview" aria-label={`${LOCALE_LABELS[activeLocale]}公告预览`}>
+                <div className="release-preview-label">客户端预览 · {LOCALE_LABELS[activeLocale]}</div>
+                <ReleaseNoticePreview version={version} date={date} content={activeContent} />
+              </div>
             </div>
           </div>
         </form>
