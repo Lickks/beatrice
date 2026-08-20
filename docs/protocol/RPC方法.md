@@ -68,6 +68,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `workspace_delete` | `name` 或 `id` | 删除允许删除的工作区 |
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
+| `fs_tree` | `workspace`, `path?`, `cap?`, `max_depth?` | 一次走完整棵可见树；每项含 `size`、`mtime`（unix 秒，与 `fs_list` 相同） |
 | `fs_read` | `workspace`, `path` | 读取文本 |
 | `fs_write` | `workspace`, `path`, `content` | 写入文本 |
 | `fs_write_bytes` | `workspace`, `path`, `content_base64` | 写入二进制 |

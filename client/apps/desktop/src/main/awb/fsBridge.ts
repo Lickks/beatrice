@@ -137,6 +137,51 @@ export async function awbListDir(workdir: string, relPath = ''): Promise<AwbDirE
   return awbListDirWithContext(captureBoundAwbFsContext(), workdir, relPath);
 }
 
+function mapAwbTreeItem(
+  scope: AwbWorkdirScope,
+  row: { type?: string; name?: string; relPath?: string; size?: number; mtime?: number },
+): AwbDirEntry | null {
+  const name = String(row?.name ?? '').trim();
+  if (!name) return null;
+  const relPath = awbDisplayPath(scope, String(row?.relPath ?? '').replace(/\\/g, '/'));
+  if (!relPath) return null;
+  const mtime = Number(row?.mtime) || 0;
+  return {
+    name,
+    relPath,
+    type: row?.type === 'dir' || row?.type === 'directory' ? 'directory' : 'file',
+    size: Number(row?.size) || 0,
+    mtimeMs: mtime * (mtime > 1e12 ? 1 : 1000),
+  };
+}
+
+/** One-shot workspace walk for AWB file-tree watch. One RPC, not N× fs_list. */
+export async function awbListTreeWithContext(
+  context: BoundAwbFsContext,
+  workdir: string,
+): Promise<AwbDirEntry[]> {
+  assertBoundAwbFsContextCurrent(context);
+  const scope = awbWorkdirScope(workdir);
+  const res = await context.client.rpc<{
+    items?: Array<{ type?: string; name?: string; relPath?: string; size?: number; mtime?: number }>;
+  } | null>('fs_tree', {
+    workspace: scope.workspace,
+    path: scope.rel,
+  });
+  const items = Array.isArray(res?.items) ? res!.items! : [];
+  return items
+    .map((row) => mapAwbTreeItem(scope, row))
+    .filter((entry): entry is AwbDirEntry => entry !== null)
+    .sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+}
+
+export async function awbListTree(workdir: string): Promise<AwbDirEntry[]> {
+  return awbListTreeWithContext(captureBoundAwbFsContext(), workdir);
+}
+
 export async function awbReadFileWithContext(
   context: BoundAwbFsContext,
   workdir: string,
