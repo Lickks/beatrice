@@ -355,7 +355,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             resource_user = next(
                 (
                     row for row in (operators if isinstance(operators, list) else [])
-                    if isinstance(row, dict) and str(row.get("operator_id") or "") == user["id"]
+                    if isinstance(row, dict)
+                    and str(row.get("operator_id") or row.get("name") or "")
+                    in {user["id"], user["username"]}
                 ),
                 {},
             )
@@ -369,6 +371,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "home_node_id": assignment["node_id"] if assignment else None,
             "home_node_name": node.get("name") if node else None,
             "assignment_revision": assignment["revision"] if assignment else None,
+            "unix_user": resource_user.get("unix_user"),
+            "unix_uid": resource_user.get("unix_uid"),
+            "unix_gid": resource_user.get("unix_gid"),
             "workspace_count": len(disk.get("workspaces") or []),
             "session_count": int(live_sessions.get("count") or 0),
             "last_session_at": resource_user.get("last_activity_at"),
@@ -455,6 +460,30 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _identifier(params: dict[str, Any]) -> str:
         return str(params.get("user_id") or params.get("id") or params.get("name") or "")
 
+    def _projection_payload(user: dict[str, Any]) -> dict[str, Any]:
+        assignment = store.get_user_assignment(user["id"])
+        if assignment is None:
+            raise ControlPlaneError("user has no assigned execution node")
+        return {
+            "user_id": user["id"],
+            "username": user["username"],
+            "display_name": user.get("display_name") or user["username"],
+            "active": bool(user.get("active", True)),
+            "lifecycle": str(user.get("lifecycle") or "active"),
+            "assignment_revision": int(assignment["revision"]),
+        }
+
+    def _push_user_projection(node_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            return _node_admin_call(
+                node_id,
+                "user_projection_upsert",
+                _projection_payload(user),
+                timeout=45,
+            )
+        except ControlPlaneError as error:
+            return {"ok": False, "error": str(error), "code": "projection_push_failed"}
+
     def _create_operator(params: dict[str, Any]) -> dict[str, Any]:
         node_id = str(params.get("home_node_id") or params.get("node_id") or "")
         if not node_id:
@@ -465,10 +494,15 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             node_id=node_id,
             active=bool(params.get("active", True)),
         )
+        projection = _push_user_projection(node_id, result["user"])
+        warnings = list(result.get("warnings") or [])
+        if isinstance(projection, dict) and projection.get("ok") is False:
+            warnings.append("node_projection_pending")
         return {
             "operator": _user(result["user"]["id"]),
             "initial_password": result["initial_password"],
-            "warnings": result.get("warnings", []),
+            "warnings": warnings,
+            "projection": projection,
         }
 
     def _update_operator(params: dict[str, Any]) -> dict[str, Any]:
@@ -488,11 +522,28 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _assign_operator(params: dict[str, Any]) -> dict[str, Any]:
         current = _user(_identifier(params))
-        result = service.assign_user(
-            current["id"],
-            str(params.get("home_node_id") or params.get("node_id") or ""),
-        )
-        return {"operator": _user(current["id"]), "warnings": result.get("warnings", [])}
+        previous_node_id = str(current.get("home_node_id") or "")
+        target_node_id = str(params.get("home_node_id") or params.get("node_id") or "")
+        result = service.assign_user(current["id"], target_node_id)
+        if previous_node_id and previous_node_id != target_node_id:
+            try:
+                _node_admin_call(
+                    previous_node_id,
+                    "user_runtime_stop",
+                    {"user_id": current["id"]},
+                )
+            except ControlPlaneError:
+                pass
+        user = store.get_user(current["id"]) or current
+        projection = _push_user_projection(target_node_id, user)
+        warnings = list(result.get("warnings") or [])
+        if isinstance(projection, dict) and projection.get("ok") is False:
+            warnings.append("node_projection_pending")
+        return {
+            "operator": _user(current["id"]),
+            "warnings": warnings,
+            "projection": projection,
+        }
 
     def _reset_password(params: dict[str, Any]) -> dict[str, Any]:
         import secrets
@@ -522,7 +573,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         current = _user(_identifier(params))
         return {"deleted": store.delete_user(current["id"]), "name": current["username"]}
 
-    def _node_admin_call(node_id: str, method: str, params: dict[str, Any]) -> Any:
+    def _node_admin_call(
+        node_id: str,
+        method: str,
+        params: dict[str, Any],
+        *,
+        timeout: float = 10,
+    ) -> Any:
         node_id = str(node_id or "").strip()
         if not node_id:
             raise ControlPlaneError("node_id is required")
@@ -543,7 +600,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=10) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 payload = json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as exc:
             raise ControlPlaneError(f"execution node returned HTTP {exc.code}") from exc

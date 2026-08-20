@@ -350,7 +350,111 @@ def test_projection_upsert_backfills_missing_default_workspace() -> None:
         assert operator is not None
         assert store.get_workspace(operator, "default") is not None
         assert result["default_workspace"]["name"] == "default"
-        assert result["provision"] is None
+
+
+def test_projection_upsert_skips_archived_unprojected_user() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        svc, store, settings = _service(root)
+        ops = NodeOperations(
+            store,
+            projections=UserProjectionStore(store, root / "projections.json"),
+            resources=None,
+            ccmgr=None,
+            procs=None,
+            settings=settings,
+            admin=svc,
+        )
+        result = ops.user_projection_upsert(
+            {
+                "user_id": "user_archived",
+                "username": "archived",
+                "assignment_revision": 1,
+                "lifecycle": "archived",
+            }
+        )
+        assert result["skipped"] == "archived_unprojected"
+        assert store.get_operator_by_name("user_archived") is None
+
+
+def test_projection_upsert_retries_failed_provision() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        svc, store, settings = _service(root)
+        ops = NodeOperations(
+            store,
+            projections=UserProjectionStore(store, root / "projections.json"),
+            resources=None,
+            ccmgr=None,
+            procs=None,
+            settings=settings,
+            admin=svc,
+        )
+        payload = {
+            "user_id": "user_retry",
+            "username": "retry",
+            "display_name": "Retry",
+            "assignment_revision": 1,
+        }
+        with (
+            mock.patch("awb_server.node_ops.os") as posix_os,
+            mock.patch.object(
+                svc,
+                "provision_operator",
+                side_effect=[
+                    {"ok": False, "code": "isolation_error", "error": "first fail"},
+                    {"ok": True, "doctor": {"ok": True}},
+                ],
+            ) as provision,
+        ):
+            posix_os.name = "posix"
+            try:
+                ops.user_projection_upsert(payload)
+            except Exception as error:
+                assert "first fail" in str(error)
+            else:
+                raise AssertionError("expected first provision to fail")
+            operator = store.get_operator_by_name("user_retry")
+            assert operator is not None
+            result = ops.user_projection_upsert({**payload, "assignment_revision": 1})
+        assert provision.call_count == 2
+        assert result["provision"]["ok"] is True
+
+
+def test_projection_reconcile_stops_removed_operator_runtime() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        svc, store, settings = _service(root)
+        projections = UserProjectionStore(store, root / "projections.json")
+        ops = NodeOperations(
+            store,
+            projections=projections,
+            resources=None,
+            ccmgr=None,
+            procs=None,
+            settings=settings,
+            admin=svc,
+        )
+        with _sandbox_provision():
+            ops.user_projection_upsert(
+                {
+                    "user_id": "user_gone",
+                    "username": "gone",
+                    "display_name": "Gone",
+                    "assignment_revision": 1,
+                }
+            )
+        stopped: list[str] = []
+        with mock.patch.object(
+            svc,
+            "_stop_operator_runtime",
+            side_effect=lambda op: stopped.append(op.name),
+        ):
+            ops.user_projection_reconcile(set())
+        assert stopped == ["user_gone"]
+        operator = store.get_operator_by_name("user_gone")
+        assert operator is not None
+        assert operator.active is False
 
 
 def test_operator_list_reports_unix_identity() -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -78,7 +79,7 @@ class UserProjectionStore:
         if lifecycle == "archived":
             existing = self.store.get_operator_by_name(user_id)
             if existing is None:
-                raise NodeOpsError("archived user projection is missing locally", "not_found")
+                raise NodeOpsError("archived_unprojected", "archived_unprojected")
             operator = existing
         elif operator is None:
             operator = self.store.create_operator(
@@ -139,6 +140,7 @@ class NodeOperations:
             ccmgr=ccmgr,
             process_registry=procs,
         )
+        self._provision_retry: set[str] = set()
 
     def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
         values = params or {}
@@ -188,22 +190,46 @@ class NodeOperations:
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
 
+    def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
+        removed = set(self.projections._revisions) - active_user_ids
+        for user_id in removed:
+            operator = self.store.get_operator_by_name(user_id)
+            if operator is not None and operator.active:
+                self.admin._stop_operator_runtime(operator)
+        self.projections.reconcile(active_user_ids)
+
+    def _needs_os_provision(self, operator: Operator) -> bool:
+        if operator.lifecycle == "archived":
+            return False
+        if operator.id in self._provision_retry:
+            return True
+        if not operator.unix_user or operator.unix_uid is None or operator.unix_gid is None:
+            return True
+        return self.store.get_workspace(operator, "default") is None
+
     def user_projection_upsert(self, params: dict[str, Any]) -> dict[str, Any]:
         user_id = str(params.get("user_id") or params.get("id") or "").strip()
-        existed = self.store.get_operator_by_name(user_id) is not None
+        lifecycle = str(params.get("lifecycle") or ("active" if params.get("active", True) else "suspended"))
+        if lifecycle == "archived" and self.store.get_operator_by_name(user_id) is None:
+            return {
+                "operator_id": None,
+                "name": user_id,
+                "skipped": "archived_unprojected",
+                "provision": None,
+                "default_workspace": None,
+            }
         operator = self.projections.upsert(params)
         provision: dict[str, Any] | None = None
-        if not existed:
-            import os
-
-            if os.name == "posix":
-                provision = self.admin.provision_operator(operator.id)
-                if not provision.get("ok"):
-                    raise NodeOpsError(
-                        str(provision.get("error") or "operator provision failed"),
-                        str(provision.get("code") or "isolation_error"),
-                    )
-                operator = self.store.get_operator(operator.id) or operator
+        if os.name == "posix" and operator.lifecycle != "archived" and self._needs_os_provision(operator):
+            provision = self.admin.provision_operator(operator.id)
+            if not provision.get("ok"):
+                self._provision_retry.add(operator.id)
+                raise NodeOpsError(
+                    str(provision.get("error") or "operator provision failed"),
+                    str(provision.get("code") or "isolation_error"),
+                )
+            self._provision_retry.discard(operator.id)
+            operator = self.store.get_operator(operator.id) or operator
         default_workspace = None
         if operator.lifecycle != "archived":
             default_workspace = self.admin.ensure_default_workspace(operator)

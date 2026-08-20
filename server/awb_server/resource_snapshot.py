@@ -338,9 +338,13 @@ class ResourceSnapshotService:
             default=None,
         )
         return {
-            "operator_id": op.id,
+            "operator_id": op.name,
+            "local_id": op.id,
             "name": op.name,
             "display_name": op.display_name,
+            "unix_user": op.unix_user,
+            "unix_uid": op.unix_uid,
+            "unix_gid": op.unix_gid,
             "active": op.active,
             "last_activity_at": last_activity,
             "claude": {

@@ -68,6 +68,11 @@ export type ControlPlaneOperator = {
   active: boolean;
   home_node_id?: string | null;
   home_node_name?: string | null;
+  unix_user?: string | null;
+  unix_uid?: number | null;
+  unix_gid?: number | null;
+  workspace_count?: number;
+  session_count?: number;
   created_at?: string | null;
   updated_at?: string | null;
 };
@@ -275,10 +280,6 @@ export function setOperatorNodeWorkspaceQuota(
   return rpc<AdminData>(token, "admin_operator_node_quota_set", operatorNodeParams(userId, {
     workspace_quota_bytes: workspaceQuotaBytes,
   }));
-}
-
-export function setOperatorNodeIsolation(token: string, userId: string, params: Record<string, unknown>) {
-  return rpc<AdminData>(token, "admin_operator_node_isolation_set", operatorNodeParams(userId, params));
 }
 
 export function doctorOperatorNode(token: string, userId: string) {

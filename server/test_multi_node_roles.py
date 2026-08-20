@@ -253,6 +253,45 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         await agent.heartbeat_once()
         self.assertEqual(reconciled, [{"user-a", "user-b"}])
 
+    async def test_projection_upsert_failure_does_not_block_later_users(self) -> None:
+        seen: list[str] = []
+        reconciled: list[set[str]] = []
+
+        def upsert(projection: dict) -> None:
+            user_id = str(projection.get("user_id") or "")
+            seen.append(user_id)
+            if user_id == "user-a":
+                raise RuntimeError("archived boom")
+
+        settings = SimpleNamespace(
+            node_id="node-1",
+            node_name="worker-a",
+            node_public_url="https://worker.example",
+            node_management_url="http://worker:8788",
+            control_plane_url="https://control.example",
+            node_credential="credential-1",
+            node_heartbeat_interval_sec=3600,
+        )
+        agent = NodeAgent(
+            settings,
+            snapshot=lambda: {},
+            subscription_status=lambda: {},
+            live_sessions=lambda: [],
+            projection_upsert=upsert,
+            projection_reconcile=lambda active: reconciled.append(active),
+            transport=lambda url, payload, credential: {
+                "result": {
+                    "user_projections": [
+                        {"user_id": "user-a", "assignment_revision": 1},
+                        {"user_id": "user-b", "assignment_revision": 2},
+                    ]
+                }
+            },
+        )
+        await agent.heartbeat_once()
+        self.assertEqual(seen, ["user-a", "user-b"])
+        self.assertEqual(reconciled, [{"user-a", "user-b"}])
+
 
 if __name__ == "__main__":
     unittest.main()

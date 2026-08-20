@@ -353,6 +353,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             created_result = created.json()["result"]
             self.assertEqual(created_result["operator"]["username"], "alice")
             self.assertTrue(created_result["initial_password"])
+            self.assertIn("node_projection_pending", created_result.get("warnings") or [])
 
             login = client.post(
                 "/auth/login",

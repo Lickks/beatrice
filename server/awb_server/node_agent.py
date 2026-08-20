@@ -106,11 +106,15 @@ class NodeAgent:
             return
         active_user_ids: set[str] = set()
         for projection in projections:
-            if isinstance(projection, dict):
-                user_id = str(projection.get("user_id") or "")
-                if user_id:
-                    active_user_ids.add(user_id)
+            if not isinstance(projection, dict):
+                continue
+            user_id = str(projection.get("user_id") or "")
+            if user_id:
+                active_user_ids.add(user_id)
+            try:
                 self.projection_upsert(projection)
+            except Exception as error:  # noqa: BLE001
+                log.warning("user projection upsert failed for %s: %s", user_id or "unknown", error)
         if self.projection_reconcile is not None:
             self.projection_reconcile(active_user_ids)
 

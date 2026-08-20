@@ -56,7 +56,7 @@ export AWB_DATA_DIR=/data
 export AWB_CC_MGR_BUNDLE=/opt/awb/cc-mgr/cc-mgr.mjs
 ```
 
-节点使用独立数据库和数据目录。启动后先探测宿主机 `bwrap + setpriv` 沙箱，再根据节点 MySQL 恢复缺失的 Linux 用户、补建缺失的 `default` 工作区并修复 `/data/operators/<username>/` 属主，然后注册 Control Plane；随后默认每 15 秒上报资源、Claude 订阅状态、活动会话、用量和用户投影 revision。账号名创建后不可修改。新用户投影到节点时同样会自动创建 `default` 工作区。
+节点使用独立数据库和数据目录。启动后先探测宿主机 `bwrap + setpriv` 沙箱，再根据节点 MySQL 恢复缺失的 Linux 用户、补建缺失的 `default` 工作区并修复 `/data/operators/<username>/` 属主，然后注册 Control Plane；随后默认每 15 秒上报资源、Claude 订阅状态、活动会话、用量和用户投影 revision。账号名创建后不可修改。新用户投影到节点时同样会自动创建 `default` 工作区。Control Plane 在建号和改派时会立即调用节点 `user_projection_upsert`；节点离线则记 `node_projection_pending`，后续心跳继续补。供给失败会在下次心跳重试，不会因为单个归档用户中断整批投影。改派时原节点会停止该账号运行时。
 
 生产节点在物理机执行 `claude auth login`，把整个 `~/.claude` 目录挂到容器 `/root/.claude`，再在 Admin Web 同步并切换到 `claude_subscription`。宿主机必须禁用 `bwrap-userns-restrict`，见部署手册 6.1 / 6.2。启动日志出现 `isolation_host_apparmor_bwrap` 时不要改容器 cap，先处理宿主机 AppArmor。
 
