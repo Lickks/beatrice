@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 EXPORT="$ROOT/deploy/production/offline/export-release.sh"
 SQL="$ROOT/deploy/production/sql/init-databases.sql"
+CP_SCHEMA="$ROOT/deploy/production/sql/init-schema-control.sql"
+NODE_SCHEMA="$ROOT/deploy/production/sql/init-schema-node.sql"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_contains() { grep -Fq -- "$2" "$1" || fail "$1 does not contain: $2"; }
@@ -11,6 +13,8 @@ assert_not_contains() { ! grep -Eqi -- "$2" "$1" || fail "$1 unexpectedly contai
 
 bash -n "$EXPORT"
 [[ -f $SQL ]] || fail "missing $SQL"
+[[ -f $CP_SCHEMA ]] || fail "missing $CP_SCHEMA"
+[[ -f $NODE_SCHEMA ]] || fail "missing $NODE_SCHEMA"
 
 assert_contains "$EXPORT" 'npm ci'
 assert_contains "$EXPORT" 'npm run build'
@@ -21,6 +25,10 @@ assert_contains "$EXPORT" '--allow-dirty'
 assert_contains "$EXPORT" "-name '*.sh'"
 assert_contains "$SQL" 'CREATE DATABASE IF NOT EXISTS beatrice_control'
 assert_contains "$SQL" 'CREATE DATABASE IF NOT EXISTS beatrice_node_01'
+assert_contains "$CP_SCHEMA" 'CREATE TABLE IF NOT EXISTS schema_meta'
+assert_contains "$CP_SCHEMA" 'CREATE TABLE IF NOT EXISTS users'
+assert_contains "$NODE_SCHEMA" 'CREATE TABLE IF NOT EXISTS operators'
+assert_contains "$NODE_SCHEMA" 'CREATE TABLE IF NOT EXISTS sessions'
 assert_not_contains "$EXPORT" 'mysql:8\.0\.40|mysql-8\.0\.40'
 assert_not_contains "$EXPORT" 'docker[[:space:]]+pull'
 

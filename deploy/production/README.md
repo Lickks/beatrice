@@ -10,7 +10,9 @@ beatrice-release-0.1.0/
 │   ├── beatrice-control-plane-0.1.0.tar
 │   └── beatrice-execution-node-0.1.0.tar
 ├── sql/
-│   └── init-databases.sql
+│   ├── init-databases.sql
+│   ├── init-schema-control.sql
+│   └── init-schema-node.sql
 ├── docs/
 │   ├── 部署手册-生产上线.md
 │   ├── 运维手册-Server.md

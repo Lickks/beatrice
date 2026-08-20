@@ -8,10 +8,10 @@
 |---|---|---|
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork） | 改 main/preload/IPC 后**必须重启**客户端；包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程 | AWB 接线、产品模式、账号登录 UI |
-| `server/awb_server/` | Beatrice Server | token、fs、session、cc-mgr、隔离、Admin API；改表结构必须写 `deploy/production/sql/` 迁移脚本 |
+| `server/awb_server/` | Beatrice Server | token、fs、session、cc-mgr、隔离、Admin API；改表结构必须同步改 init schema 和 ALTER |
 | `admin-ui/` | Admin Web 源码 | `npm run build` 进 `server/awb_server/static/admin` |
 | `control/` | `awbctl` CLI | 与 Server 共用 MySQL + `data/operators/` |
-| `deploy/` | Docker lab / 生产底稿 / TOML / systemd | lab ≠ 生产 env |
+| `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd | lab ≠ 生产 env |
 | `docs/` | 术语、runbook、协议、ADR | 行为以代码为准，文档随后对齐 |
 | `scripts/` | 仓库级 smoke / e2e | `smoke_mvp_all` 是总闸 |
 | `data/` | 本地运行数据（gitignore） | 勿把真实 token 提交进 git |
@@ -20,7 +20,7 @@
 
 **Windows 客户端安装包：** 步骤见 [`docs/客户端Windows打包.md`](docs/客户端Windows打包.md)。只走 `client/` 的 `pnpm release:package`。结束后必须有 `out/Beatrice-win32-x64`，没有就修官方 Forge 配置，不要手搓 NSIS。
 
-**服务端发版：** 步骤见 [`docs/服务端发版打包.md`](docs/服务端发版打包.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。改了 `control_store.py` / `store.py` 的表结构时，必须在 `deploy/production/sql/` 写可直接执行的 ALTER，并写进 [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md)；不要只靠应用启动自动建表。
+**服务端发版：** 步骤见 [`docs/服务端发版打包.md`](docs/服务端发版打包.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。改了 `control_store.py` / `store.py` 的表结构时，必须同时改 `deploy/production/sql/init-schema-*.sql`（新环境）和对应 ALTER（已有环境），并写进 [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md)；不要只改 Python 建表。
 
 ## 先方案，后动手（强制）
 

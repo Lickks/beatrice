@@ -189,7 +189,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 ## 运维速记
 
 - 生产使用离线应用镜像包；CP 正式地址为 `http://beatrice.bgintech.local`，由宿主 Nginx 监听 80 并反代到 `127.0.0.1:8788`
-- 生产使用现场共享 MySQL；首次执行 `sql/init-databases.sql` 建库建账号，表结构由应用启动创建
+- 生产使用现场共享 MySQL；首次执行 `sql/init-databases.sql` 建库建账号，再用 `init-schema-*.sql` 建表
 - 客户端以账号密码登录；Control session 负责刷新短期 Node token 和登出
 - 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
 - 用户侧客户端名称：**Beatrice**；仓库/包命名里的 Cindy 是上游与工程标识

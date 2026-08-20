@@ -3,8 +3,9 @@
 -- 由 DBA 在共享 MySQL 上执行一次。替换来源主机和密码后再执行。
 -- 不要把真实密码写入交付介质或版本库。
 --
--- 本脚本只创建数据库、账号和最小权限。表结构由 Control Plane / Execution Node
--- 首次启动时自动创建；后续版本若有表结构变更，会在同目录提供 ALTER 脚本。
+-- 本脚本只创建数据库、账号和最小权限。
+-- 建表执行 init-schema-control.sql、init-schema-node.sql。
+-- 已有环境的表结构变更执行同目录 ALTER，不要重跑本文件。
 --
 -- 新增 Execution Node 时，复制下方 Node 段，改库名、账号和来源主机后执行。
 
