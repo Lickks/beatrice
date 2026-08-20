@@ -1,7 +1,17 @@
--- Execution Node 表结构。对每个 Node 数据库分别执行。
--- 新环境在 init-databases.sql 之后执行。已有环境不要重跑本文件，改跑对应 ALTER。
--- 改表时必须同步改本文件，并另写 ALTER。
+-- Execution Node 当前完整表结构。
+--
+-- 对哪个库执行
+--   每个 Node 自己的库，例如 beatrice_node_01。逐库执行，不要对 CP 库执行。
+--
+-- 何时执行
+--   新环境 / 新增 Node：init-databases.sql 建完该 Node 库和账号之后执行一次。
+--   已有环境：不要重跑。改表结构另写 ALTER，并同步改本文件。
+--
+-- 不要
+--   不要对 beatrice_control 执行本文件。
+--   不要把本文件当升级脚本。
 
+-- 该节点上的用户投影。name 用不可变 user_id；HOME 路径用 username。
 CREATE TABLE IF NOT EXISTS operators (
     id VARCHAR(64) PRIMARY KEY,
     name VARCHAR(128) NOT NULL,
@@ -22,6 +32,7 @@ CREATE TABLE IF NOT EXISTS operators (
     UNIQUE KEY uq_operators_unix_uid (unix_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 工作区。Claude cwd 和文件树根。
 CREATE TABLE IF NOT EXISTS workspaces (
     id VARCHAR(64) PRIMARY KEY,
     operator_id VARCHAR(64) NOT NULL,
@@ -33,6 +44,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     CONSTRAINT fk_ws_op FOREIGN KEY (operator_id) REFERENCES operators(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 会话。绑定工作区和 Claude resume_id。
 CREATE TABLE IF NOT EXISTS sessions (
     id VARCHAR(64) PRIMARY KEY,
     operator_id VARCHAR(64) NOT NULL,
@@ -49,6 +61,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     CONSTRAINT fk_sess_ws FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 一轮问答及 token / 费用。idx_turn_op_created 给按人按日汇总用量。
 CREATE TABLE IF NOT EXISTS turns (
     id VARCHAR(64) PRIMARY KEY,
     session_id VARCHAR(64) NOT NULL,
@@ -72,6 +85,7 @@ CREATE TABLE IF NOT EXISTS turns (
     CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 节点本地设置。全局策略仍以 CP 下发为准。
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY,
     value_json MEDIUMTEXT NOT NULL,
