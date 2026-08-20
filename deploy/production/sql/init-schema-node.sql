@@ -11,84 +11,79 @@
 --   不要对 beatrice_control 执行本文件。
 --   不要把本文件当升级脚本。
 
--- 该节点上的用户投影。name 用不可变 user_id；HOME 路径用 username。
 CREATE TABLE IF NOT EXISTS operators (
-    id VARCHAR(64) PRIMARY KEY,
-    name VARCHAR(128) NOT NULL,
-    display_name VARCHAR(256) NOT NULL,
-    personal_root TEXT NOT NULL,
-    created_at VARCHAR(32) NOT NULL,
-    active TINYINT(1) NOT NULL DEFAULT 1,
-    unix_user VARCHAR(128) NULL,
-    unix_uid BIGINT NULL,
-    unix_gid BIGINT NULL,
-    home_dir TEXT NULL,
-    credential_mode VARCHAR(32) NOT NULL DEFAULT 'inherit',
-    lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
-    created_unix TINYINT(1) NOT NULL DEFAULT 0,
-    workspace_quota_bytes BIGINT NULL,
-    updated_at VARCHAR(32) NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '节点侧用户投影 ID，通常等于 CP 的 user_id',
+    name VARCHAR(128) NOT NULL COMMENT '不可变用户 ID，协议和主键关联用这个，不是登录名',
+    display_name VARCHAR(256) NOT NULL COMMENT '显示名，可改',
+    personal_root TEXT NOT NULL COMMENT '该用户在本节点的目录根，/data/operators/<username>/',
+    created_at VARCHAR(32) NOT NULL COMMENT '投影创建时间',
+    active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1=可跑会话；与 lifecycle 同步',
+    unix_user VARCHAR(128) NULL COMMENT '宿主机 Linux 用户名，如 awb_alice',
+    unix_uid BIGINT NULL COMMENT 'Linux uid；非空值在本节点唯一',
+    unix_gid BIGINT NULL COMMENT 'Linux gid',
+    home_dir TEXT NULL COMMENT 'Linux HOME，通常是 personal_root/home',
+    credential_mode VARCHAR(32) NOT NULL DEFAULT 'inherit' COMMENT 'inherit=用节点 Claude 登录；operator_file / operator_env 为账号自备凭据',
+    lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'provisioning / active / suspended / isolation_degraded / archived',
+    created_unix TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=本节点已创建过对应 Linux 用户',
+    workspace_quota_bytes BIGINT NULL COMMENT '工作区配额字节数；NULL=跟全局，0=不限，>0=该用户上限',
+    updated_at VARCHAR(32) NULL COMMENT '最近更新时间',
     UNIQUE KEY uq_operators_name (name),
     UNIQUE KEY uq_operators_unix_uid (unix_uid)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本节点上的用户投影、Linux 身份和工作区配额';
 
--- 工作区。Claude cwd 和文件树根。
 CREATE TABLE IF NOT EXISTS workspaces (
-    id VARCHAR(64) PRIMARY KEY,
-    operator_id VARCHAR(64) NOT NULL,
-    name VARCHAR(128) NOT NULL,
-    path TEXT NOT NULL,
-    created_at VARCHAR(32) NOT NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '工作区 ID',
+    operator_id VARCHAR(64) NOT NULL COMMENT '所属用户投影 ID',
+    name VARCHAR(128) NOT NULL COMMENT '工作区名，同一用户下唯一；新建用户默认有 default',
+    path TEXT NOT NULL COMMENT '工作区绝对路径，也是 Claude cwd 和文件树根',
+    created_at VARCHAR(32) NOT NULL COMMENT '创建时间',
     UNIQUE KEY uq_ws_op_name (operator_id, name),
     KEY idx_ws_op (operator_id),
     CONSTRAINT fk_ws_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户工作区';
 
--- 会话。绑定工作区和 Claude resume_id。
 CREATE TABLE IF NOT EXISTS sessions (
-    id VARCHAR(64) PRIMARY KEY,
-    operator_id VARCHAR(64) NOT NULL,
-    workspace_id VARCHAR(64) NOT NULL,
-    title VARCHAR(512) NOT NULL DEFAULT '',
-    engine VARCHAR(64) NOT NULL DEFAULT 'claude',
-    resume_id VARCHAR(256) NULL,
-    status VARCHAR(32) NOT NULL DEFAULT 'idle',
-    created_at VARCHAR(32) NOT NULL,
-    updated_at VARCHAR(32) NOT NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '会话 ID，客户端 AWB 会话对应这一行',
+    operator_id VARCHAR(64) NOT NULL COMMENT '所属用户投影 ID',
+    workspace_id VARCHAR(64) NOT NULL COMMENT '所属工作区 ID',
+    title VARCHAR(512) NOT NULL DEFAULT '' COMMENT '会话标题',
+    engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '引擎，生产固定 claude',
+    resume_id VARCHAR(256) NULL COMMENT 'Claude Code resume 标识；空则无法续聊',
+    status VARCHAR(32) NOT NULL DEFAULT 'idle' COMMENT 'idle / running 等会话状态',
+    created_at VARCHAR(32) NOT NULL COMMENT '创建时间',
+    updated_at VARCHAR(32) NOT NULL COMMENT '最近活动时间',
     KEY idx_sess_op (operator_id),
     KEY idx_sess_ws (workspace_id),
     CONSTRAINT fk_sess_op FOREIGN KEY (operator_id) REFERENCES operators(id),
     CONSTRAINT fk_sess_ws FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点上的 Agent 会话';
 
--- 一轮问答及 token / 费用。idx_turn_op_created 给按人按日汇总用量。
 CREATE TABLE IF NOT EXISTS turns (
-    id VARCHAR(64) PRIMARY KEY,
-    session_id VARCHAR(64) NOT NULL,
-    operator_id VARCHAR(64) NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    input_text MEDIUMTEXT NOT NULL,
-    output_text MEDIUMTEXT NOT NULL,
-    error TEXT NULL,
-    created_at VARCHAR(32) NOT NULL,
-    finished_at VARCHAR(32) NULL,
-    input_tokens BIGINT NULL,
-    output_tokens BIGINT NULL,
-    cache_read_tokens BIGINT NULL,
-    cache_creation_tokens BIGINT NULL,
-    total_cost_usd DOUBLE NULL,
-    model VARCHAR(128) NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '一轮问答 ID',
+    session_id VARCHAR(64) NOT NULL COMMENT '所属会话 ID',
+    operator_id VARCHAR(64) NOT NULL COMMENT '所属用户投影 ID，方便按人汇总用量',
+    status VARCHAR(32) NOT NULL COMMENT '该轮状态，如 running / completed / error',
+    input_text MEDIUMTEXT NOT NULL COMMENT '用户输入',
+    output_text MEDIUMTEXT NOT NULL COMMENT '模型输出文本',
+    error TEXT NULL COMMENT '失败原因；成功则为 NULL',
+    created_at VARCHAR(32) NOT NULL COMMENT '该轮开始时间',
+    finished_at VARCHAR(32) NULL COMMENT '该轮结束时间',
+    input_tokens BIGINT NULL COMMENT '输入 token',
+    output_tokens BIGINT NULL COMMENT '输出 token',
+    cache_read_tokens BIGINT NULL COMMENT '命中缓存的 token',
+    cache_creation_tokens BIGINT NULL COMMENT '写入缓存的 token',
+    total_cost_usd DOUBLE NULL COMMENT '该轮费用，美元',
+    model VARCHAR(128) NULL COMMENT '实际使用的模型名',
     KEY idx_turn_sess (session_id),
     KEY idx_turn_op (operator_id),
     KEY idx_turn_op_created (operator_id, created_at),
     CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
     CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='一轮问答及 token / 费用；按人按日汇总走 idx_turn_op_created';
 
--- 节点本地设置。全局策略仍以 CP 下发为准。
 CREATE TABLE IF NOT EXISTS platform_settings (
-    setting_key VARCHAR(128) PRIMARY KEY,
-    value_json MEDIUMTEXT NOT NULL,
-    updated_at VARCHAR(32) NOT NULL,
-    updated_by VARCHAR(128) NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    setting_key VARCHAR(128) PRIMARY KEY COMMENT '节点本地设置键',
+    value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值；全局策略仍以 CP 下发为准',
+    updated_at VARCHAR(32) NOT NULL COMMENT '最近更新时间',
+    updated_by VARCHAR(128) NULL COMMENT '最后写入者'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';

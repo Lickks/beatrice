@@ -11,92 +11,85 @@
 --   不要对 Node 库执行本文件。
 --   不要把本文件当升级脚本。
 
--- 记录 CP schema 版本。当前 version = 2。
 CREATE TABLE IF NOT EXISTS schema_meta (
-    component VARCHAR(64) PRIMARY KEY,
-    version INT NOT NULL,
-    updated_at VARCHAR(40) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 control-plane',
+    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 2',
+    updated_at VARCHAR(40) NOT NULL COMMENT '版本写入时间，UTC ISO8601'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 表结构版本';
 
--- 执行节点登记、心跳、配置同步状态。
 CREATE TABLE IF NOT EXISTS nodes (
-    id VARCHAR(64) PRIMARY KEY,
-    name VARCHAR(128) NOT NULL,
-    public_url VARCHAR(2048) NOT NULL,
-    status VARCHAR(32) NOT NULL DEFAULT 'offline',
-    maintenance TINYINT(1) NOT NULL DEFAULT 0,
-    server_version VARCHAR(128) NULL,
-    last_heartbeat_at VARCHAR(40) NULL,
-    metadata_json JSON NULL,
-    desired_config_revision BIGINT NOT NULL DEFAULT 0,
-    applied_config_revision BIGINT NOT NULL DEFAULT 0,
-    config_sync_status VARCHAR(32) NOT NULL DEFAULT 'pending',
-    config_sync_error TEXT NULL,
-    config_applied_at VARCHAR(40) NULL,
-    created_at VARCHAR(40) NOT NULL,
-    updated_at VARCHAR(40) NOT NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '节点 ID，如 node_…',
+    name VARCHAR(128) NOT NULL COMMENT '管理端显示名，全局唯一',
+    public_url VARCHAR(2048) NOT NULL COMMENT '客户端可达的节点地址',
+    status VARCHAR(32) NOT NULL DEFAULT 'offline' COMMENT 'online / offline，心跳更新',
+    maintenance TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=维护中，不接新用户流量',
+    server_version VARCHAR(128) NULL COMMENT '节点上报的服务端版本',
+    last_heartbeat_at VARCHAR(40) NULL COMMENT '最近一次心跳时间',
+    metadata_json JSON NULL COMMENT '心跳附加信息，如资源快照',
+    desired_config_revision BIGINT NOT NULL DEFAULT 0 COMMENT 'CP 期望节点应用的全局配置版本',
+    applied_config_revision BIGINT NOT NULL DEFAULT 0 COMMENT '节点已应用的全局配置版本',
+    config_sync_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '配置同步状态，如 pending / applied / error',
+    config_sync_error TEXT NULL COMMENT '最近一次配置同步失败原因',
+    config_applied_at VARCHAR(40) NULL COMMENT '节点最近一次成功应用配置的时间',
+    created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     UNIQUE KEY uq_control_nodes_name (name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='执行节点登记、心跳和配置同步';
 
--- 登录账号。password_hash 为 scrypt。
 CREATE TABLE IF NOT EXISTS users (
-    id VARCHAR(64) PRIMARY KEY,
-    username VARCHAR(128) NOT NULL,
-    display_name VARCHAR(256) NOT NULL,
-    password_hash VARCHAR(256) NOT NULL,
-    active TINYINT(1) NOT NULL DEFAULT 1,
-    lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
-    created_at VARCHAR(40) NOT NULL,
-    updated_at VARCHAR(40) NOT NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '用户 ID，如 user_…，创建后不变',
+    username VARCHAR(128) NOT NULL COMMENT '登录名，创建后不可改',
+    display_name VARCHAR(256) NOT NULL COMMENT '显示名，可改',
+    password_hash VARCHAR(256) NOT NULL COMMENT 'scrypt 密码哈希，不含明文',
+    active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1=可登录；与 lifecycle 同步',
+    lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'active / suspended / archived',
+    created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
     UNIQUE KEY uq_control_users_username (username)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 登录账号';
 
--- 用户归属哪个 Node。一个用户同一时刻只归属一台。
 CREATE TABLE IF NOT EXISTS user_node_assignments (
-    user_id VARCHAR(64) PRIMARY KEY,
-    node_id VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL DEFAULT 1,
-    assigned_at VARCHAR(40) NOT NULL,
-    updated_at VARCHAR(40) NOT NULL,
+    user_id VARCHAR(64) PRIMARY KEY COMMENT '用户 ID，一人同时只归属一台 Node',
+    node_id VARCHAR(64) NOT NULL COMMENT '归属的节点 ID',
+    revision BIGINT NOT NULL DEFAULT 1 COMMENT '归属版本；改派时递增，旧节点票立即失效',
+    assigned_at VARCHAR(40) NOT NULL COMMENT '首次分配时间',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近改派时间',
     KEY idx_control_assignments_node (node_id),
     CONSTRAINT fk_control_assignment_user FOREIGN KEY (user_id) REFERENCES users(id),
     CONSTRAINT fk_control_assignment_node FOREIGN KEY (node_id) REFERENCES nodes(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户归属哪台执行节点';
 
--- 节点注册/心跳凭证。库里只存 hash。
 CREATE TABLE IF NOT EXISTS node_credentials (
-    id VARCHAR(64) PRIMARY KEY,
-    node_id VARCHAR(64) NOT NULL,
-    credential_hash VARCHAR(64) NOT NULL,
-    created_at VARCHAR(40) NOT NULL,
-    last_used_at VARCHAR(40) NULL,
-    revoked_at VARCHAR(40) NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '凭证记录 ID',
+    node_id VARCHAR(64) NOT NULL COMMENT '所属节点 ID',
+    credential_hash VARCHAR(64) NOT NULL COMMENT '节点注册/心跳凭证的 SHA-256，库中无明文',
+    created_at VARCHAR(40) NOT NULL COMMENT '签发时间',
+    last_used_at VARCHAR(40) NULL COMMENT '最近一次校验成功时间',
+    revoked_at VARCHAR(40) NULL COMMENT '撤销时间；NULL 表示仍有效',
     UNIQUE KEY uq_control_node_credential_hash (credential_hash),
     KEY idx_control_node_credentials_node (node_id),
     CONSTRAINT fk_control_credential_node FOREIGN KEY (node_id) REFERENCES nodes(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点注册和心跳凭证，只存哈希';
 
--- 用户登录会话。库里只存 token_hash。
 CREATE TABLE IF NOT EXISTS control_sessions (
-    id VARCHAR(64) PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL,
-    token_hash VARCHAR(64) NOT NULL,
-    expires_at VARCHAR(40) NOT NULL,
-    created_at VARCHAR(40) NOT NULL,
-    refreshed_at VARCHAR(40) NULL,
-    revoked_at VARCHAR(40) NULL,
+    id VARCHAR(64) PRIMARY KEY COMMENT '登录会话 ID',
+    user_id VARCHAR(64) NOT NULL COMMENT '所属用户 ID',
+    token_hash VARCHAR(64) NOT NULL COMMENT 'Control session token 的 SHA-256，库中无明文',
+    expires_at VARCHAR(40) NOT NULL COMMENT '过期时间',
+    created_at VARCHAR(40) NOT NULL COMMENT '登录时间',
+    refreshed_at VARCHAR(40) NULL COMMENT '最近一次刷新时间',
+    revoked_at VARCHAR(40) NULL COMMENT '登出或吊销时间；NULL 表示仍有效',
     UNIQUE KEY uq_control_session_hash (token_hash),
     KEY idx_control_sessions_user (user_id),
     CONSTRAINT fk_control_session_user FOREIGN KEY (user_id) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户登录会话，只存 token 哈希';
 
--- 全局平台设置，含模型目录快照、客户端发版元数据。
 CREATE TABLE IF NOT EXISTS platform_settings (
-    setting_key VARCHAR(128) PRIMARY KEY,
-    value_json MEDIUMTEXT NOT NULL,
-    updated_at VARCHAR(40) NOT NULL,
-    updated_by VARCHAR(128) NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    setting_key VARCHAR(128) PRIMARY KEY COMMENT '设置键，如 model.catalog.snapshot、client.releases',
+    value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
+    updated_by VARCHAR(128) NULL COMMENT '最后写入者'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
 VALUES ('control-plane', 2, UTC_TIMESTAMP())
