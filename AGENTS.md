@@ -18,6 +18,8 @@
 
 **命名：** 对用户说 Beatrice；仓库名也是 Beatrice。桌面代码在 `client/`。路径/包里的 Cindy 是上游与工程标识。
 
+**Windows 客户端安装包：** 步骤见 [`docs/客户端Windows打包.md`](docs/客户端Windows打包.md)。先跑 `client/` 的 `pnpm release:package`；本机 Packager 不出 `Beatrice-win32-x64` 时按该文档用 Vite 产物 + NSIS 兜底，不要事后改 Setup.exe。
+
 ## 先方案，后动手（强制）
 
 **只有用户明确要求动手时，才开始写代码 / 改仓库。否则先给方案，等拍板。**
