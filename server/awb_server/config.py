@@ -87,6 +87,8 @@ class Settings:
         "CC_MGR_IDLE_REAP_INTERVAL_MS",
         "AWB_OAUTH_REFRESH_URL",
         "AWB_OAUTH_REFRESH_SECRET",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
     )
     isolation_env_anthropic_prefix: bool = True  # allow ANTHROPIC_* gateway creds
     # When True (default), operator children do NOT receive the real gateway key.

@@ -472,6 +472,9 @@ def oauth_spawn_env(oauth: dict[str, Any]) -> dict[str, str]:
         env["CLAUDE_CODE_SUBSCRIPTION_TYPE"] = str(oauth["subscriptionType"])
     if oauth.get("rateLimitTier"):
         env["CLAUDE_CODE_RATE_LIMIT_TIER"] = str(oauth["rateLimitTier"])
+    # cc 401 callback whitelist (Cindy applyOAuthSpawnEntrypointGate).
+    env["CLAUDE_CODE_ENTRYPOINT"] = "claude-vscode"
+    env.setdefault("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1")
     return env
 
 
@@ -775,6 +778,8 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
             "CLAUDE_CODE_OAUTH_SCOPES",
             "CLAUDE_CODE_SUBSCRIPTION_TYPE",
             "CLAUDE_CODE_RATE_LIMIT_TIER",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
         ):
             env.pop(k, None)
         return env
@@ -803,6 +808,8 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
             "CLAUDE_CODE_OAUTH_SCOPES",
             "CLAUDE_CODE_SUBSCRIPTION_TYPE",
             "CLAUDE_CODE_RATE_LIMIT_TIER",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
         ):
             env.pop(k, None)
     return env

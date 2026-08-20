@@ -12,6 +12,23 @@ const AWB_INHERITED_OAUTH_KEYS = [
   'CLAUDE_CODE_RATE_LIMIT_TIER',
 ] as const;
 
+/**
+ * Same gate as maker-core applyOAuthSpawnEntrypointGate.
+ *
+ * cc only fires oauth_token_refresh when CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH=1
+ * AND CLAUDE_CODE_ENTRYPOINT is claude-desktop / local-agent / claude-vscode.
+ * SDK default is sdk-ts (not on the list) — the callback then fails silently.
+ * AWB copies the Node token onto the session env after desktop already ran
+ * the gate, so this must run again here.
+ */
+function applyOAuthSpawnEntrypointGate(env: Record<string, string>): void {
+  if (!env.CLAUDE_CODE_OAUTH_TOKEN) return;
+  env.CLAUDE_CODE_ENTRYPOINT = 'claude-vscode';
+  if (env.CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL === undefined) {
+    env.CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL = '1';
+  }
+}
+
 /** Resolve the Cindy-managed Claude config directory on the remote POSIX host. */
 export function resolveRemoteClaudeConfigDir(remoteHomeDir: string = os.homedir()): string {
   // cc-manager only runs on bash-capable SSH hosts. Normalize separators so
@@ -45,6 +62,7 @@ export function prepareRemoteClaudeEnv(
     const inherited = process.env[key];
     if (!next[key] && inherited) next[key] = inherited;
   }
+  applyOAuthSpawnEntrypointGate(next);
   return next;
 }
 

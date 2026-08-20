@@ -104,6 +104,8 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "at")
         self.assertIn("user:inference", env["CLAUDE_CODE_OAUTH_SCOPES"])
         self.assertEqual(env["CLAUDE_CODE_SUBSCRIPTION_TYPE"], "max")
+        self.assertEqual(env["CLAUDE_CODE_ENTRYPOINT"], "claude-vscode")
+        self.assertEqual(env["CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL"], "1")
         self.assertNotIn("rt-should-not-appear", json.dumps(env))
 
     def test_finalize_child_env_subscription(self) -> None:
@@ -123,6 +125,7 @@ class EngineAuthTests(unittest.TestCase):
         }
         out = engine_auth.finalize_child_env(dict(env))
         self.assertEqual(out.get("CLAUDE_CODE_OAUTH_TOKEN"), "at-live")
+        self.assertEqual(out.get("CLAUDE_CODE_ENTRYPOINT"), "claude-vscode")
         self.assertNotIn("ANTHROPIC_API_KEY", out)
         self.assertNotIn("ANTHROPIC_BASE_URL", out)
         # model routing may remain / be defaulted
