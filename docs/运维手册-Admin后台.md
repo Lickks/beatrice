@@ -25,8 +25,9 @@ Execution Node 不部署 Admin Web，也不提供账号密码登录、全局管�
 2. 保存创建结果中只显示一次的 Node credential。
 3. 将 Node credential 和 CP 公钥配置到对应 Execution Node。
 4. 节点启动后通过 `/node/register` 注册，并周期调用 `/node/heartbeat`。
-5. 在节点详情把物理机 Claude 登录目录同步进节点，再到「设置 → 连接与认证」把认证模式改成节点订阅认证。
-6. 确认节点在线、资源正常、认证模式为 `claude_subscription`，且订阅凭据可用。
+5. 节点第一次收到该用户投影时会建立 Linux 身份，并自动创建名为 `default` 的对话工作区。已有账号若缺少该工作区，下一次心跳或节点重启也会补建。
+6. 在节点详情把物理机 Claude 登录目录同步进节点，再到「设置 → 连接与认证」把认证模式改成节点订阅认证。
+7. 确认节点在线、资源正常、认证模式为 `claude_subscription`，且订阅凭据可用。
 
 Node credential 只用于注册和心跳。用户请求使用短期 Node access token；CP 管理节点使用短期 Node admin token。
 

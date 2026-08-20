@@ -203,12 +203,17 @@ class NodeOperations:
                         str(provision.get("error") or "operator provision failed"),
                         str(provision.get("code") or "isolation_error"),
                     )
+                operator = self.store.get_operator(operator.id) or operator
+        default_workspace = None
+        if operator.lifecycle != "archived":
+            default_workspace = self.admin.ensure_default_workspace(operator)
         return {
             "operator_id": operator.id,
             "name": operator.name,
             "display_name": operator.display_name,
             "active": operator.active,
             "provision": provision,
+            "default_workspace": default_workspace,
         }
 
     def node_status(self, params: dict[str, Any]) -> dict[str, Any]:

@@ -44,6 +44,40 @@ class AdminService:
             workspace_paths=[Path(workspace.path) for workspace in self.store.list_workspaces(op)],
         )
 
+    def ensure_default_workspace(self, op: Operator) -> dict[str, Any]:
+        """Create workspace ``default`` if the operator does not already have one."""
+        existing = self.store.get_workspace(op, "default")
+        if existing is None:
+            try:
+                existing = self.store.create_workspace(op, "default")
+            except ValueError:
+                existing = self.store.get_workspace(op, "default")
+                if existing is None:
+                    raise
+        if op.unix_uid is not None and op.unix_gid is not None:
+            try:
+                from .fs import chown_path_to_operator, chown_tree_to_operator
+
+                chown_path_to_operator(
+                    Path(existing.path),
+                    uid=op.unix_uid,
+                    gid=op.unix_gid,
+                    mode=0o755,
+                )
+                chown_tree_to_operator(
+                    Path(existing.path),
+                    uid=op.unix_uid,
+                    gid=op.unix_gid,
+                )
+            except Exception:
+                pass
+        return {
+            "id": existing.id,
+            "name": existing.name,
+            "path": existing.path,
+            "created_at": existing.created_at,
+        }
+
     def _stop_operator_runtime(self, op: Operator) -> dict[str, Any]:
         """Stop the operator's live processes + cc-mgr daemon.
 
@@ -151,42 +185,7 @@ class AdminService:
                     f"isolation_provision_failed: {e}"
                 ) from e
 
-        ws = None
-        if create_default_workspace:
-            try:
-                w = self.store.create_workspace(op, "default")
-                ws = {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
-            except ValueError:
-                existing = self.store.get_workspace(op, "default")
-                if existing:
-                    ws = {
-                        "id": existing.id,
-                        "name": existing.name,
-                        "path": existing.path,
-                        "created_at": existing.created_at,
-                    }
-            # Re-chown workspace tree after create (upload path also chowns files).
-            if (
-                ws
-                and op.unix_uid is not None
-                and op.unix_gid is not None
-            ):
-                try:
-                    from .fs import chown_path_to_operator, chown_tree_to_operator
-
-                    chown_path_to_operator(
-                        Path(ws["path"]),
-                        uid=op.unix_uid,
-                        gid=op.unix_gid,
-                        mode=0o755,
-                    )
-                    chown_tree_to_operator(
-                        Path(ws["path"]),
-                        uid=op.unix_uid,
-                        gid=op.unix_gid,
-                    )
-                except Exception:
-                    pass
+        ws = self.ensure_default_workspace(op) if create_default_workspace else None
 
         # Refresh operator row in case ensure_os_tree / store updated paths.
         op = self.store.get_operator(op.id) or op
@@ -254,11 +253,17 @@ class AdminService:
                     "error": str(e),
                 }
         try:
+            default_workspace = self.ensure_default_workspace(op)
             self._repair_operator_tree(op, settings)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "code": getattr(e, "code", "isolation_error"), "error": str(e)}
         doctor = doctor_operator(op, settings, store=self.store)
-        return {"ok": doctor.get("ok"), "operator": op.name, "doctor": doctor}
+        return {
+            "ok": doctor.get("ok"),
+            "operator": op.name,
+            "doctor": doctor,
+            "default_workspace": default_workspace,
+        }
 
     def operator_doctor(self, name_or_id: str, *, settings: Settings | None = None) -> dict[str, Any]:
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)

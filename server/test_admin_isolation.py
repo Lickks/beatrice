@@ -16,6 +16,7 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.admin_service import AdminService  # noqa: E402
 from awb_server.config import Settings  # noqa: E402
+from awb_server.node_ops import NodeOperations, UserProjectionStore  # noqa: E402
 from awb_server.store import Store  # noqa: E402
 from awb_server.test_mysql_util import settings_for_test  # noqa: E402
 
@@ -199,6 +200,23 @@ def test_provision_repairs_missing_identity() -> None:
         assert operator is not None
         assert operator.unix_user == "awb_alice"
         assert operator.unix_uid == 30001
+        workspace = store.get_workspace(operator, "default")
+        assert workspace is not None
+        assert result["default_workspace"]["name"] == "default"
+        assert workspace.name == "default"
+
+
+def test_provision_is_idempotent_for_default_workspace() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        svc, store, _ = _service(Path(td))
+        store.create_operator("alice", "Alice")
+        with _sandbox_provision():
+            first = svc.provision_operator("alice")
+            second = svc.provision_operator("alice")
+        operator = store.get_operator_by_name("alice")
+        assert operator is not None
+        assert first["default_workspace"]["id"] == second["default_workspace"]["id"]
+        assert len(store.list_workspaces(operator)) == 1
 
 
 def test_reconcile_provisions_active_and_skips_archived() -> None:
@@ -265,6 +283,74 @@ def test_repair_duplicate_unix_uids_keeps_oldest() -> None:
         assert result["ok"] is True
         assert result["repaired"][0]["name"] == "marcus"
         assert store.used_unix_uids() == {30003, 30004}
+
+
+def test_projection_upsert_creates_default_workspace() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        svc, store, settings = _service(root)
+        ops = NodeOperations(
+            store,
+            projections=UserProjectionStore(store, root / "projections.json"),
+            resources=None,
+            ccmgr=None,
+            procs=None,
+            settings=settings,
+            admin=svc,
+        )
+        with _sandbox_provision():
+            result = ops.user_projection_upsert(
+                {
+                    "user_id": "user_immutable_123",
+                    "username": "alice",
+                    "display_name": "Alice",
+                    "assignment_revision": 1,
+                }
+            )
+        operator = store.get_operator_by_name("user_immutable_123")
+        assert operator is not None
+        workspace = store.get_workspace(operator, "default")
+        assert workspace is not None
+        assert result["default_workspace"]["name"] == "default"
+        assert workspace.path.endswith(str(Path("alice") / "workspaces" / "default"))
+
+
+def test_projection_upsert_backfills_missing_default_workspace() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        svc, store, settings = _service(root)
+        store.create_operator(
+            "user_immutable_123",
+            "Alice",
+            personal_root=root / "operators" / "alice",
+            unix_user="awb_alice",
+            unix_uid=30001,
+            unix_gid=30001,
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+        ops = NodeOperations(
+            store,
+            projections=UserProjectionStore(store, root / "projections.json"),
+            resources=None,
+            ccmgr=None,
+            procs=None,
+            settings=settings,
+            admin=svc,
+        )
+        with _sandbox_provision():
+            result = ops.user_projection_upsert(
+                {
+                    "user_id": "user_immutable_123",
+                    "username": "alice",
+                    "display_name": "Alice",
+                    "assignment_revision": 2,
+                }
+            )
+        operator = store.get_operator_by_name("user_immutable_123")
+        assert operator is not None
+        assert store.get_workspace(operator, "default") is not None
+        assert result["default_workspace"]["name"] == "default"
+        assert result["provision"] is None
 
 
 def test_operator_list_reports_unix_identity() -> None:
