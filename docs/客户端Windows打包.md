@@ -25,13 +25,13 @@ pnpm release:package -- --no-sign
 
 ## 本机卡住时
 
-Forge Vite 构建能过，但 Packager 停在 `Finalizing package`、`out/` 没有 `Beatrice-win32-x64`，是 **Windows 宿主问题**，不是官方入口废弃。`@electron/packager` 在临时目录做 symlink 探测失败时会跳过当前平台并返回成功，Forge 当成空产物继续走。常见原因是未开「开发人员模式」或没有创建符号链接权限。
+`electron-forge make` 结束后必须有 `out/Beatrice-win32-x64`。没有这个目录就当失败，不要手搓 NSIS。
 
-处理顺序：
+常见原因：
 
-1. 打开 Windows 开发人员模式，或用有 symlink 权限的终端重跑官方命令。
-2. 确认 `out/Beatrice-win32-x64` 存在后再看 `out/make/` 里的 Setup.exe。
-3. 官方命令失败就修这条链路。不要把手动拷安装树 + `makensis` 写成常规步骤。
+- Windows 缺 VS Build Tools 的 Spectre 库时，`afterCopy` 源码重编 `node-pty` 会失败。需要安装 `Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre`。
+- Packager 默认向 GitHub 拉 Electron zip，内网会被重置。`forge.config.ts` 会优先用 `%LOCALAPPDATA%\electron\Cache` 里已有的 zip。Windows 上 `@electron/packager` 用 PowerShell `Expand-Archive` 解压，避免 `extract-zip` 解到一半空成功。
+- `release:package` 在缺少应用目录时直接抛错。
 
 ## 官方包应带上的 Windows 资源
 
@@ -43,13 +43,13 @@ Forge Vite 构建能过，但 Packager 停在 `Finalizing package`、`out/` 没�
 | `Cannot find module 'ws'` | `resources/app` 里 `ws` 实物拷贝，不是 pnpm symlink |
 | 本地库 NODE_MODULE_VERSION 对不上 | `better-sqlite3` 按 Electron 41.10.3 / ABI 145 重编 |
 | `no such module: vec0` | `resources/app.asar.unpacked/native/sqlite-vec/win32-x64/vec0.dll` |
-| 任务完成没提示音 | `resources/app/native/agent-island/sounds/gem-collect.mp3` |
+| 任务完成没提示音 | `app.asar` 内 `native/agent-island/sounds/gem-collect.mp3` |
 | 升级覆盖 Cindy | 安装身份不是 `com.xd.beatrice` |
 | 首次启动去下本机 Claude | AWB 产品味没开，或旧包 |
 
 Windows 不需要：macOS helper、`resources/cli`、`ios-simulator`、`dmg`。
 
-`native/agent-island/sounds` 目前不在 Forge extraResource / afterCopy 里。官方链路若打出的包没有完成提示音，应改 `forge.config.ts` 把该目录打进 `resources/app/native/`，不要靠安装后再手工拷。
+`forge.config.ts` 的 `afterCopy` 会把 `native/agent-island/sounds` 和当前平台的 `sqlite-vec` 拷进 app。缺文件时打包失败。
 
 ## 不要做
 
@@ -65,4 +65,4 @@ Windows 不需要：macOS helper、`resources/cli`、`ios-simulator`、`dmg`。
 - 主窗口 URL 是 `file://.../renderer/main_window/index.html`
 - 日志有 `AUMID runtime=com.xd.beatrice`
 - 登录后能过本地库：`localDb.sqliteVec.loaded`、`localDb.ensureReady.ok`
-- `resources/app/native/agent-island/sounds/gem-collect.mp3` 存在，任务完成后有提示音
+- 任务完成后有提示音（`app.asar` 内 `native/agent-island/sounds/gem-collect.mp3`）

@@ -289,6 +289,35 @@ function copyDependencyTree(
   }
 }
 
+function resolveCachedElectronZipDir(version: string, platform: string, arch: string): string | undefined {
+  const fileName = `electron-v${version}-${platform}-${arch}.zip`;
+  const cacheRoot = path.join(os.homedir(), 'AppData', 'Local', 'electron', 'Cache');
+  if (!fs.existsSync(cacheRoot)) return undefined;
+  for (const entry of fs.readdirSync(cacheRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const zipPath = path.join(cacheRoot, entry.name, fileName);
+    if (fs.existsSync(zipPath) && fs.statSync(zipPath).size > 1_000_000) {
+      return path.dirname(zipPath);
+    }
+  }
+  return undefined;
+}
+
+function copyAgentIslandSounds(buildPath: string): void {
+  const src = path.join(__dirname, 'native', 'agent-island', 'sounds');
+  const dst = path.join(buildPath, 'native', 'agent-island', 'sounds');
+  if (!fs.existsSync(src)) {
+    throw new Error(`[forge:afterCopy] agent-island sounds missing at ${src}`);
+  }
+  fs.mkdirSync(dst, { recursive: true });
+  fs.cpSync(src, dst, { recursive: true });
+  const doneSound = path.join(dst, 'gem-collect.mp3');
+  if (!fs.existsSync(doneSound)) {
+    throw new Error(`[forge:afterCopy] gem-collect.mp3 missing after copy at ${doneSound}`);
+  }
+  console.log(`[forge:afterCopy] agent-island sounds -> ${dst}`);
+}
+
 /**
  * sqlite-vec の loadable 拡張バイナリ（vec0.dylib / vec0.dll）を buildPath にコピー。
  * target platform のファイルだけコピーして asar.unpack で展開させる。
@@ -305,8 +334,7 @@ function copySqliteVecBinary(buildPath: string, targetPlatform: string, targetAr
   const platformDir = `${targetPlatform}-${targetArch}`;
   const src = path.join(__dirname, 'native', 'sqlite-vec', platformDir, ext);
   if (!fs.existsSync(src)) {
-    console.warn(`[forge:afterCopy] sqlite-vec binary not found at ${src}, skipping`);
-    return;
+    throw new Error(`[forge:afterCopy] sqlite-vec binary not found at ${src}`);
   }
   const dst = path.join(buildPath, 'native', 'sqlite-vec', platformDir);
   fs.mkdirSync(dst, { recursive: true });
@@ -1377,6 +1405,21 @@ const config: ForgeConfig = {
     // self-contained ESM bundle (cc-mgr.mjs / proxy.mjs), 通过 SSH stdin pipe 部署
     // 到远端机器, desktop main 通过 process.resourcesPath 解析路径。
     extraResource: extraResourcesForTarget(requestedTargetPlatform()),
+    ...(process.platform === 'win32'
+      ? (() => {
+          const electronVersion = String((_require('electron/package.json') as { version: string }).version);
+          const electronZipDir = resolveCachedElectronZipDir(
+            electronVersion,
+            'win32',
+            requestedTargetArch(),
+          );
+          if (electronZipDir) {
+            console.log(`[forge] using cached Electron zip dir ${electronZipDir}`);
+            return { electronZipDir };
+          }
+          return {};
+        })()
+      : {}),
     // 注意：不要在这里手动设 `ignore`。@electron-forge/plugin-vite 会自动把
     // `ignore` 设成「除了 .vite/ 之外全部排除」——因为 Vite 打包产物都在
     // .vite/build 下。手动覆盖会让大量源码 / node_modules 误打进 release。
@@ -1391,6 +1434,7 @@ const config: ForgeConfig = {
             bundleNativeDeps(buildPath, platform, arch);
             await rebuildNativeDepsInPackage(buildPath, electronVersion, arch);
             copySqliteVecBinary(buildPath, platform, arch);
+            copyAgentIslandSounds(buildPath);
             callback();
           } catch (err) {
             callback(err as Error);

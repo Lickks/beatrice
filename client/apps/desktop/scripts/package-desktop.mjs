@@ -192,6 +192,12 @@ function runForgeMake({ platform, arch, region, version, versionless, noSign, we
     stdio: 'inherit',
     env: forgeEnv,
   });
+  const packagedDir = path.join(DESKTOP_ROOT, 'out', `${PACKAGED_APP_NAME}-${platform}-${arch}`);
+  if (!fs.existsSync(packagedDir)) {
+    throw new Error(
+      `electron-forge make 结束但没有应用目录 ${packagedDir}。不要把空成功当成已打包。`,
+    );
+  }
 }
 
 /** PowerShell 单引号字面量转义:内嵌 ' 双写,防路径含单引号时命令截断。 */
@@ -262,6 +268,10 @@ function findSetupExe(makeBaseDir) {
 async function finishWindows({ artifactDir, baseName, appName, versionless, allowUnsigned, noSign }) {
   const makeBaseDir = path.join(DESKTOP_ROOT, 'out', 'make');
   const packagedDir = path.join(DESKTOP_ROOT, 'out', `${appName}-win32-x64`);
+  if (!fs.existsSync(packagedDir)) {
+    console.error(`ERROR: packaged app directory missing: ${packagedDir}`);
+    process.exit(1);
+  }
   const setupExe = findSetupExe(makeBaseDir);
   if (!setupExe) {
     console.error(`ERROR: No Setup.exe found under ${makeBaseDir}`);
