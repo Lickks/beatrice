@@ -99,6 +99,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `skill_list`、`skill_read`、`skill_list_files` | 读取个人或项目技能 |
 | `skill_install`、`skill_install_package`、`skill_write`、`skill_uninstall` | 管理当前用户技能 |
 | `plugin_list`、`plugin_install_package`、`plugin_uninstall` | 管理当前用户 Claude 插件 |
+| `ssh_host_list`、`ssh_host_add`、`ssh_host_update`、`ssh_host_remove` | 管理当前用户 SSH 远程主机清单（写 `$HOME/.ssh/hosts.json` + 私钥） |
 
 ## Execution Node HTTP 与 WebSocket
 

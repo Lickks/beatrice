@@ -25,6 +25,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useDeviceLinkSettings, type DeviceLinkSettings } from '@/hooks/useDeviceLinkSettings';
 import { MyDevicesPanel } from './MyDevicesPanel';
 import { RemoteSection } from './RemoteSection';
+import { AwbRemoteHostsSection } from './AwbRemoteHostsSection';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import { useAuth } from '@/contexts/AuthContext';
 
 /** SSH 状态 → 摘要状态点的优先级:有已连接给绿,其次进行中给橙,再次失败给红,否则灰。 */
@@ -188,16 +190,19 @@ export function RemoteControlSection() {
     );
   }, [devicesOpen, location.pathname, location.search, navigate]);
 
+  const awbMode = isAwbProductModeEnabled();
   const refreshHosts = useCallback(async () => {
+    if (awbMode) return;
     try {
       const res = await window.electronAPI.remoteSsh.list();
       setHosts(res.hosts);
     } catch {
       // 摘要是 best-effort:失败保持 null 不显示;真实错误由展开后的 RemoteSection 呈现
     }
-  }, []);
+  }, [awbMode]);
 
   useEffect(() => {
+    if (awbMode) return;
     void refreshHosts();
     const off = window.electronAPI.remoteSsh.onStatusChanged((snap) => {
       setHosts((prev) => {
@@ -212,17 +217,17 @@ export function RemoteControlSection() {
     return () => {
       off();
     };
-  }, [refreshHosts]);
+  }, [refreshHosts, awbMode]);
 
   // 每次开合都重拉一次快照:RemoteSection 里的添加 / 删除不广播列表变更,
-  // 收起瞬间重新同步,避免摘要计数漂移。
+  // 收起瞬间重新同步,避免摘要计数漂移。产品模式走 AWB 面板,不碰本机 pool。
   const toggleSsh = useCallback(() => {
     setSshOpen((v) => !v);
-    void refreshHosts();
-  }, [refreshHosts]);
+    if (!awbMode) void refreshHosts();
+  }, [refreshHosts, awbMode]);
 
   const devSumText = deviceSummary(s, t);
-  const sshSum = sshSummary(hosts, t);
+  const sshSum = awbMode ? null : sshSummary(hosts, t);
 
   return (
     <div className="flex flex-col gap-2">
@@ -252,15 +257,27 @@ export function RemoteControlSection() {
           </>
         ) : null}
 
-        <CollapsibleSubSection
-          title={t('settings.remoteControl.sections.ssh')}
-          summary={sshSum?.text ?? null}
-          dotColor={sshSum?.dot ?? null}
-          open={sshOpen}
-          onToggle={toggleSsh}
-        >
-          <RemoteSection showTitle={false} />
-        </CollapsibleSubSection>
+        {awbMode ? (
+          <CollapsibleSubSection
+            title={t('settings.remoteControl.sections.ssh')}
+            summary={null}
+            dotColor={null}
+            open={sshOpen}
+            onToggle={toggleSsh}
+          >
+            <AwbRemoteHostsSection />
+          </CollapsibleSubSection>
+        ) : (
+          <CollapsibleSubSection
+            title={t('settings.remoteControl.sections.ssh')}
+            summary={sshSum?.text ?? null}
+            dotColor={sshSum?.dot ?? null}
+            open={sshOpen}
+            onToggle={toggleSsh}
+          >
+            <RemoteSection showTitle={false} />
+          </CollapsibleSubSection>
+        )}
       </div>
     </div>
   );

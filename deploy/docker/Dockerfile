@@ -75,9 +75,11 @@ RUN npm config set registry "$NPM_REGISTRY" \
     && claude --version
 
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
+COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY control /opt/awb/control
 RUN rm -rf /opt/awb/server/awb_server/static/admin \
     && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
+    && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
     && chown -R awb:awb /opt/awb
 
 EXPOSE 8788

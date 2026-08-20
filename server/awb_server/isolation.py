@@ -1029,6 +1029,9 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         root / "home" / ".claude" / "plugins",
         root / "home" / ".agents",
         root / "home" / ".agents" / "skills",
+        root / "home" / ".ssh",
+        root / "home" / ".ssh" / "keys",
+        root / "home" / ".ssh" / "private",
         root / "home" / ".xdt-server",
         root / "home" / ".xdt-server" / "v1",
         root / "home" / ".xdt-server" / "v1" / "claude-home",
@@ -1063,6 +1066,9 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
 
     for path in managed_dirs:
         _chown(path, 0o700)
+    # SSH private-key dir must be 700; the dir itself is already covered above.
+    for ssh_dir in (root / "home" / ".ssh", root / "home" / ".ssh" / "keys", root / "home" / ".ssh" / "private"):
+        _chown(ssh_dir, 0o700)
     # operators/ parent: 0711 so peers cannot list names (no r), but can still
     # traverse into their own personal_root if they already know the path.
     try:
@@ -1229,6 +1235,8 @@ def doctor_operator(
                 _check("dir_home_tmp", False, "stat failed")
         for check_name, managed_dir in (
             ("dir_home_claude", root / "home" / ".claude"),
+            ("dir_home_ssh", root / "home" / ".ssh"),
+            ("dir_home_ssh_keys", root / "home" / ".ssh" / "keys"),
             ("dir_home_xdt_server", root / "home" / ".xdt-server"),
             (
                 "dir_home_xdt_claude_home",

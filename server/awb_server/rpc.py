@@ -74,6 +74,10 @@ class RpcRouter:
             "plugin_install_package": self.plugin_install_package,
             "plugin_uninstall": self.plugin_uninstall,
             "plugin_set_enabled": self.plugin_set_enabled,
+            "ssh_host_list": self.ssh_host_list,
+            "ssh_host_add": self.ssh_host_add,
+            "ssh_host_update": self.ssh_host_update,
+            "ssh_host_remove": self.ssh_host_remove,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -941,6 +945,61 @@ class RpcRouter:
                 personal_root=Path(ctx.operator.personal_root),
                 home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
             )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    # ── beatrice_ssh: per-operator SSH host inventory ─────────────────────────
+
+    def _ssh_home(self, ctx: AuthContext) -> tuple[Path, Path]:
+        """Return (personal_root, ssh_dir) for the current operator."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = Path(ctx.operator.personal_root).resolve()
+        ssh_dir = root / "home" / ".ssh"
+        ssh_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return root, ssh_dir
+
+    def ssh_host_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        return {"hosts": fsmod.list_ssh_hosts(ssh_dir)}
+
+    def ssh_host_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.add_ssh_host(
+                ssh_dir,
+                id=str(payload.get("id") or ""),
+                name=str(payload.get("name") or ""),
+                host=str(payload.get("host") or ""),
+                port=int(payload.get("port") or 22),
+                user=str(payload.get("user") or ""),
+                private_key=str(payload.get("private_key") or ""),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def ssh_host_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.update_ssh_host(
+                ssh_dir,
+                id=str(payload.get("id") or ""),
+                name=str(payload.get("name") or ""),
+                host=str(payload.get("host") or ""),
+                port=int(payload.get("port") or 22),
+                user=str(payload.get("user") or ""),
+                private_key=str(payload.get("private_key") or ""),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def ssh_host_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.remove_ssh_host(ssh_dir, id=str(payload.get("id") or ""))
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 

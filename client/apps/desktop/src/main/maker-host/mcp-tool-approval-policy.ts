@@ -58,6 +58,7 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'cindy_scheduler::list_tools',
   'cindy_ssh::list_tools',
   'beatrice_helper::list_tools',
+  'beatrice_ssh::list_tools',
   'cindy_memory::list_tools',
   'cindy_contacts::list_tools',
   'cindy_slack::slack_status',
@@ -137,6 +138,24 @@ function readIOSSimulatorInnerCall(
 }
 
 /**
+ * beatrice_ssh 的渐进式调用：list_tools+call_tool 外壳下藏着真正的 ssh 动作。
+ * 读出内层 name：ssh_list_hosts / ssh_host_status（只读）应免批，ssh_exec（在已
+ * 配置主机上执行任意命令）逐次确认。读不出时返回 undefined → 回落 server 级判定
+ * （beatrice_ssh 不在 TRUSTED_MCP_SERVERS，会弹窗，fail 安全）。
+ */
+function readBeatriceSshInnerCall(
+  context: McpToolApprovalContext,
+): { name: string | undefined } | undefined {
+  if (context.serverName !== 'beatrice_ssh') return undefined;
+  if (context.toolName !== 'call_tool' && context.toolName !== undefined) {
+    return undefined;
+  }
+  const params = readJsonObject(context.toolParams);
+  const rawName = typeof params?.name === 'string' ? params.name.trim() : '';
+  return { name: rawName || undefined };
+}
+
+/**
  * 设备级动作必须自带它要操作的那条 owned instance 路由。
  */
 function hasIOSSimulatorInstanceRoute(args: Record<string, unknown>): boolean {
@@ -195,6 +214,15 @@ export function getDesktopMcpToolApprovalPolicy(
     return canAutoApproveContactsMcpTool({ toolName, toolParams })
       ? 'auto-approve'
       : 'prompt-each-time';
+  }
+  const beatriceSshCall = readBeatriceSshInnerCall(context);
+  if (beatriceSshCall?.name) {
+    // 只读发现 / 状态工具免批；ssh_exec 在对已配置主机执行任意命令前必须确认。
+    const inner = beatriceSshCall.name;
+    if (inner === 'ssh_list_hosts' || inner === 'ssh_host_status') {
+      return 'auto-approve';
+    }
+    return 'prompt-each-time';
   }
   const iosSimulatorCall = readIOSSimulatorInnerCall(context);
   if (iosSimulatorCall) {

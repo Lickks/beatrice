@@ -1997,3 +1997,143 @@ def fs_delete(
     else:
         target.unlink()
     return {"path": rel, "deleted": True}
+
+
+# ── beatrice_ssh: per-operator SSH host inventory ───────────────────────────
+
+SSH_HOSTS_FILE = "hosts.json"
+SSH_KEYS_DIR = "keys"
+
+
+def _ssh_hosts_path(ssh_dir: Path) -> Path:
+    return ssh_dir / SSH_HOSTS_FILE
+
+
+def _load_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
+    p = _ssh_hosts_path(ssh_dir)
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [h for h in data if isinstance(h, dict) and h.get("id")]
+
+
+def _save_ssh_hosts(ssh_dir: Path, hosts: list[dict[str, Any]]) -> None:
+    p = _ssh_hosts_path(ssh_dir)
+    p.write_text(json.dumps(hosts, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        p.chmod(0o600)
+    except OSError:  # pragma: no cover - non-POSIX
+        pass
+
+
+def _write_ssh_private_key(ssh_dir: Path, host_id: str, key: str) -> None:
+    if not key:
+        return
+    keys_dir = ssh_dir / SSH_KEYS_DIR
+    keys_dir.mkdir(parents=True, exist_ok=True)
+    # key filename mirrors host id (safe chars only).
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", host_id):
+        raise FsError("invalid host id", "ssh_bad_id")
+    key_file = keys_dir / host_id
+    key_file.write_text(key, encoding="utf-8")
+    try:
+        os.chmod(key_file, 0o600)
+    except OSError:  # pragma: no cover - non-POSIX
+        pass
+
+
+def _validate_ssh_host(host_id: str, host: str, port: int, user: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", host_id or ""):
+        raise FsError("invalid host id (allowed: letters/digits/._-)", "ssh_bad_id")
+    if not host or not host.strip():
+        raise FsError("host required", "ssh_bad_host")
+    if user and not user.strip():
+        raise FsError("invalid user", "ssh_bad_user")
+    if not (1 <= int(port or 22) <= 65535):
+        raise FsError("invalid port", "ssh_bad_port")
+
+
+def list_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
+    """Return host metadata only (never private key content)."""
+    hosts = _load_ssh_hosts(ssh_dir)
+    out = []
+    for h in hosts:
+        item = dict(h)
+        item.pop("private_key", None)
+        out.append(item)
+    return out
+
+
+def add_ssh_host(
+    ssh_dir: Path,
+    *,
+    id: str,
+    name: str,
+    host: str,
+    port: int,
+    user: str,
+    private_key: str,
+) -> dict[str, Any]:
+    _validate_ssh_host(id, host, port, user)
+    hosts = _load_ssh_hosts(ssh_dir)
+    if any(h["id"] == id for h in hosts):
+        raise FsError("host id already exists", "ssh_duplicate_id")
+    if not private_key or not private_key.strip():
+        raise FsError("private_key required", "ssh_missing_key")
+    _write_ssh_private_key(ssh_dir, id, private_key)
+    hosts.append(
+        {
+            "id": id,
+            "name": (name or "").strip(),
+            "host": host.strip(),
+            "port": int(port or 22),
+            "user": user.strip(),
+            "key": id,
+        }
+    )
+    _save_ssh_hosts(ssh_dir, hosts)
+    return {"id": id, "added": True}
+
+
+def update_ssh_host(
+    ssh_dir: Path,
+    *,
+    id: str,
+    name: str,
+    host: str,
+    port: int,
+    user: str,
+    private_key: str,
+) -> dict[str, Any]:
+    _validate_ssh_host(id, host, port, user)
+    hosts = _load_ssh_hosts(ssh_dir)
+    target = next((h for h in hosts if h["id"] == id), None)
+    if target is None:
+        raise FsError("host not found", "ssh_not_found")
+    target["name"] = (name or "").strip()
+    target["host"] = host.strip()
+    target["port"] = int(port or 22)
+    target["user"] = user.strip()
+    if private_key and private_key.strip():
+        _write_ssh_private_key(ssh_dir, id, private_key)
+    _save_ssh_hosts(ssh_dir, hosts)
+    return {"id": id, "updated": True}
+
+
+def remove_ssh_host(ssh_dir: Path, *, id: str) -> dict[str, Any]:
+    hosts = _load_ssh_hosts(ssh_dir)
+    remaining = [h for h in hosts if h["id"] != id]
+    if len(remaining) == len(hosts):
+        raise FsError("host not found", "ssh_not_found")
+    _save_ssh_hosts(ssh_dir, remaining)
+    key_file = ssh_dir / SSH_KEYS_DIR / id
+    try:
+        key_file.unlink()
+    except OSError:
+        pass
+    return {"id": id, "removed": True}

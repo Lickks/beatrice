@@ -1244,3 +1244,87 @@ export async function awbWriteSkillFile(remotePath: string, content: string): Pr
   const client = getAwbClientOrThrow();
   await client.rpc('skill_write', { path: remotePath, content });
 }
+
+// ── beatrice_ssh: per-operator remote-host inventory ────────────────────────
+
+export interface AwbRemoteSshHost {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  key: string;
+}
+
+export async function awbSshHostList(): Promise<AwbRemoteSshHost[]> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ hosts?: unknown }>('ssh_host_list', {});
+  const raw = Array.isArray(res.hosts) ? res.hosts : [];
+  return raw
+    .map((item): AwbRemoteSshHost | null => {
+      const rec = item as Record<string, unknown>;
+      const id = String(rec.id ?? '').trim();
+      if (!id) return null;
+      return {
+        id,
+        name: String(rec.name ?? '').trim(),
+        host: String(rec.host ?? '').trim(),
+        port: Number(rec.port ?? 22),
+        user: String(rec.user ?? '').trim(),
+        key: String(rec.key ?? '').trim(),
+      };
+    })
+    .filter((x): x is AwbRemoteSshHost => !!x);
+}
+
+export async function awbSshHostAdd(opts: {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  privateKey: string;
+}): Promise<{ id: string; added: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ id?: string; added?: boolean }>('ssh_host_add', {
+    id: opts.id,
+    name: opts.name,
+    host: opts.host,
+    port: opts.port,
+    user: opts.user,
+    private_key: opts.privateKey,
+  });
+  return {
+    id: String(res.id ?? opts.id).trim(),
+    added: Boolean(res.added),
+  };
+}
+
+export async function awbSshHostUpdate(opts: {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  privateKey?: string;
+}): Promise<{ id: string; updated: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ id?: string; updated?: boolean }>('ssh_host_update', {
+    id: opts.id,
+    name: opts.name,
+    host: opts.host,
+    port: opts.port,
+    user: opts.user,
+    ...(opts.privateKey ? { private_key: opts.privateKey } : {}),
+  });
+  return {
+    id: String(res.id ?? opts.id).trim(),
+    updated: Boolean(res.updated),
+  };
+}
+
+export async function awbSshHostRemove(id: string): Promise<{ id: string; removed: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ id?: string; removed?: boolean }>('ssh_host_remove', { id });
+  return { id: String(res.id ?? id).trim(), removed: Boolean(res.removed) };
+}

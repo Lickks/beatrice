@@ -47,6 +47,17 @@ const log = createLogger('maker-host/awb-cc');
  */
 const DEFAULT_CLAUDE_BIN = '/usr/bin/claude';
 
+/**
+ * beatrice_ssh MCP: per-operator SSH tool (stdio). The bundle lives on the
+ * AWB execution node at /opt/awb/cc-mgr/beatrice-ssh.cjs (ro-bound into the
+ * sandbox). It runs as the operator child, so HOME is the operator's home and
+ * it reads only that user's $HOME/.ssh. `node` is the cc-mgr node (on PATH in
+ * the sandbox).
+ */
+const BEATRICE_SSH_MCP_SERVER = 'beatrice_ssh';
+const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
+const BEATRICE_SSH_NODE_BIN = 'node';
+
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
   if (!p) throw new AwbHttpError('AWB session not configured', 'not_configured');
@@ -254,6 +265,22 @@ export async function openAwbCcQueryFactory(opts: {
     startParams.mcpServers && typeof startParams.mcpServers === 'object'
       ? { ...(startParams.mcpServers as Record<string, unknown>) }
       : {};
+  // beatrice_ssh MCP: per-operator SSH tool running as a stdio server on the
+  // node. We always inject it (no desktop bridge / host.docker.internal): the
+  // bundle reads the operator's own $HOME/.ssh, so isolation is by construction.
+  // Approval for ssh_exec flows through the same cc-mgr reverse-RPC as other
+  // MCP tools (canUseTool → onApprovalRequest).
+  incomingMcp[BEATRICE_SSH_MCP_SERVER] = {
+    type: 'stdio',
+    command: BEATRICE_SSH_NODE_BIN,
+    args: [BEATRICE_SSH_BUNDLE_PATH],
+  };
+  log.info('awb beatrice_ssh MCP injected', {
+    sessionId,
+    server: BEATRICE_SSH_MCP_SERVER,
+    command: BEATRICE_SSH_NODE_BIN,
+    args: [BEATRICE_SSH_BUNDLE_PATH],
+  });
   try {
     const { ensureCodexMcpBridgeStartedForRemote } = await import('./index.js');
     const started = await ensureCodexMcpBridgeStartedForRemote();

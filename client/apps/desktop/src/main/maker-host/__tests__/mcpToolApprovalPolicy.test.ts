@@ -57,6 +57,7 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__cindy_scheduler__list_tools',
       'mcp__cindy_ssh__list_tools',
       'mcp__beatrice_helper__list_tools',
+      'mcp__beatrice_ssh__list_tools',
       'mcp__cindy_memory__list_tools',
       'mcp__cindy_contacts__list_tools',
       'mcp__cindy_slack__slack_status',
@@ -327,5 +328,36 @@ describe('desktop MCP approval policy', () => {
         toolParams: { name: 'browser', args: { action: 'navigate', url: 'https://example.com' } },
       }),
     ).toBe('auto-approve');
+  });
+
+  it('auto-approves beatrice_ssh read-only discovery but prompts before ssh_exec', () => {
+    // list_tools + 只读发现/状态工具免批。
+    expect(
+      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh', toolName: 'list_tools' }),
+    ).toBe('auto-approve');
+    for (const name of ['ssh_list_hosts', 'ssh_host_status']) {
+      expect(
+        getDesktopMcpToolApprovalPolicy({
+          serverName: 'beatrice_ssh',
+          toolName: 'call_tool',
+          toolParams: { name, args: {} },
+        }),
+      ).toBe('auto-approve');
+    }
+    // 在已配置主机上执行任意命令 = 执行任意远端代码，必须逐次确认。
+    expect(
+      getDesktopMcpToolApprovalPolicy({
+        serverName: 'beatrice_ssh',
+        toolName: 'call_tool',
+        toolParams: { name: 'ssh_exec', args: { host: 'web-1', command: 'rm -rf /' } },
+      }),
+    ).toBe('prompt-each-time');
+    // 读不出内层动作（未知/空）时回落 server 级判定（beatrice_ssh 不在
+    // TRUSTED_MCP_SERVERS），逐次确认。
+    expect(
+      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh', toolName: 'call_tool' }),
+    ).toBe('prompt');
+    // 整体 server 不在 TRUSTED 表内，保持逐次确认。
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh' })).toBe('prompt');
   });
 });
