@@ -40,6 +40,8 @@ export interface SshExecResult {
 export interface ConnectOptions {
   host: HostEntry;
   home: string;
+  /** Inline secret for unsaved probe; when omitted, read from keys/<id>. */
+  secret?: string;
   /** Connection timeout ms (default 20s). */
   connectTimeoutMs?: number;
   /** Per-stream output byte cap; default 512KB. */
@@ -78,8 +80,8 @@ export async function execOnRemote(
   opts: ConnectOptions & { command: string; input?: string; label?: string },
 ): Promise<SshExecResult> {
   const { host, home, command, input } = opts;
-  const secret = readSecret(host, home);
-  if (secret === null) {
+  const secret = opts.secret?.trim() ? opts.secret : readSecret(host, home);
+  if (secret === null || !secret.trim()) {
     throw new SshDiagError(
       'SSH_SECRET_NOT_FOUND',
       `secret for host "${host.id}" (${host.auth}) not found at $HOME/.ssh/keys/${host.id}`,

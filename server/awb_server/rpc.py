@@ -78,6 +78,7 @@ class RpcRouter:
             "ssh_host_add": self.ssh_host_add,
             "ssh_host_update": self.ssh_host_update,
             "ssh_host_remove": self.ssh_host_remove,
+            "ssh_host_test": self.ssh_host_test,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -963,10 +964,42 @@ class RpcRouter:
         _, ssh_dir = self._ssh_home(ctx)
         return {"hosts": fsmod.list_ssh_hosts(ssh_dir)}
 
+    def _ssh_probe_kwargs(self, payload: dict[str, Any], ssh_dir: Path) -> dict[str, Any]:
+        return {
+            "host": str(payload.get("host") or ""),
+            "port": int(payload.get("port") or 22),
+            "user": str(payload.get("user") or ""),
+            "auth": str(payload.get("auth") or "key"),
+            "secret": str(payload.get("secret") or ""),
+            "home": ssh_dir.parent,
+        }
+
+    def ssh_host_test(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        secret = str(payload.get("secret") or "")
+        host_id = str(payload.get("id") or "").strip()
+        if not secret and host_id:
+            secret_path = fsmod._ssh_secret_path(ssh_dir, host_id)
+            try:
+                secret = secret_path.read_text(encoding="utf-8")
+            except OSError:
+                secret = ""
+            payload = {**payload, "secret": secret}
+            if not payload.get("host"):
+                existing = next((h for h in fsmod.list_ssh_hosts(ssh_dir) if h["id"] == host_id), None)
+                if existing:
+                    payload = {**payload, **existing}
+        try:
+            return fsmod.probe_ssh_host(**self._ssh_probe_kwargs(payload, ssh_dir))
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
     def ssh_host_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         try:
+            fsmod.probe_ssh_host(**self._ssh_probe_kwargs(payload, ssh_dir))
             return fsmod.add_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),

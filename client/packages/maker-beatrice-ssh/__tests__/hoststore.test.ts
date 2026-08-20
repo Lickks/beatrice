@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,14 +39,22 @@ describe('hoststore', () => {
     expect(hosts[0].auth).toBe('key');
   });
 
-  it('reads secret (key or password) from keys/<id>', () => {
+  it('reads hashed secret files and falls back to legacy keys/<id>', () => {
     const home = makeHome();
     const dir = sshBaseDir(home);
     fs.mkdirSync(path.join(dir, 'keys'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'keys', 'web-1'), 'PRIVATE');
-    const entry = { id: 'web-1', host: 'h', port: 22, user: 'u', auth: 'key' as const };
-    expect(readSecret(entry, home)).toBe('PRIVATE');
-    expect(readSecret({ ...entry, id: 'missing' }, home)).toBeNull();
+    const hashed = createHash('sha1').update('业务机', 'utf8').digest('hex').slice(0, 16);
+    fs.writeFileSync(path.join(dir, 'keys', `id-${hashed}`), 'HASHED');
+    fs.writeFileSync(path.join(dir, 'keys', 'web-1'), 'LEGACY');
+    expect(
+      readSecret({ id: '业务机', host: 'h', port: 22, user: 'u', auth: 'key' }, home),
+    ).toBe('HASHED');
+    expect(
+      readSecret({ id: 'web-1', host: 'h', port: 22, user: 'u', auth: 'key' }, home),
+    ).toBe('LEGACY');
+    expect(
+      readSecret({ id: 'missing', host: 'h', port: 22, user: 'u', auth: 'key' }, home),
+    ).toBeNull();
   });
 
   it('TOFU known_hosts write + read round-trips', () => {

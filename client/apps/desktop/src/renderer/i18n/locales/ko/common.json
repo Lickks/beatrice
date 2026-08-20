@@ -2792,7 +2792,7 @@
     },
     "remoteControl": {
       "title": "원격 연결",
-      "description": "같은 계정의 기기를 서로 원격으로 제어하거나 SSH로 원격 호스트에 연결합니다.",
+      "description": "SSH로 원격 호스트에 연결합니다.",
       "accessRevokedByPeer": "액세스 권한이 철회되었습니다. 상대방이 설정에서 복원해야 합니다",
       "deviceControlToggleAria": "{{name}} 제어 전환",
       "myDevices": {
@@ -3058,7 +3058,10 @@
           "keyHint": "개인 키를 아래에 붙여넣습니다. 서버의 이 계정 폴더에만 저장됩니다.",
           "password": "비밀번호",
           "passwordHint": "로그인 비밀번호로 연결합니다. 서버의 이 계정 폴더에만 저장됩니다."
-        }
+        },
+        "testing": "연결 확인 중…",
+        "test": "연결 테스트",
+        "testOk": "연결되었습니다"
       }
     },
     "tina": {

@@ -258,15 +258,7 @@ export function RemoteControlSection() {
         ) : null}
 
         {awbMode ? (
-          <CollapsibleSubSection
-            title={t('settings.remoteControl.sections.ssh')}
-            summary={null}
-            dotColor={null}
-            open={sshOpen}
-            onToggle={toggleSsh}
-          >
-            <AwbRemoteHostsSection />
-          </CollapsibleSubSection>
+          <AwbRemoteHostsSection />
         ) : (
           <CollapsibleSubSection
             title={t('settings.remoteControl.sections.ssh')}

@@ -8,8 +8,10 @@ import pytest
 
 from awb_server.fs import (
     FsError,
+    _ssh_secret_path,
     add_ssh_host,
     list_ssh_hosts,
+    probe_ssh_host,
     remove_ssh_host,
     update_ssh_host,
 )
@@ -38,7 +40,7 @@ def test_add_key_list_update_remove(tmp_path: Path) -> None:
     assert hosts[0]["auth"] == "key"
     # key material must never be exposed via list
     assert "KEYDATA" not in str(hosts)
-    assert (d / "keys" / "web-1").read_text(encoding="utf-8") == "KEYDATA"
+    assert _ssh_secret_path(d, "web-1").read_text(encoding="utf-8") == "KEYDATA"
 
     update_ssh_host(
         d, id="web-1", host="10.0.0.9", port=2222,
@@ -50,7 +52,7 @@ def test_add_key_list_update_remove(tmp_path: Path) -> None:
 
     remove_ssh_host(d, id="web-1")
     assert list_ssh_hosts(d) == []
-    assert not (d / "keys" / "web-1").exists()
+    assert not _ssh_secret_path(d, "web-1").exists()
 
 
 def test_add_password_stores_secret_not_in_list(tmp_path: Path) -> None:
@@ -62,7 +64,7 @@ def test_add_password_stores_secret_not_in_list(tmp_path: Path) -> None:
     hosts = list_ssh_hosts(d)
     assert hosts[0]["auth"] == "password"
     assert "P@ssw0rd" not in str(hosts)
-    assert (d / "keys" / "db").read_text(encoding="utf-8") == "P@ssw0rd"
+    assert _ssh_secret_path(d, "db").read_text(encoding="utf-8") == "P@ssw0rd"
 
 
 def test_update_can_switch_auth_and_secret(tmp_path: Path) -> None:
@@ -72,7 +74,7 @@ def test_update_can_switch_auth_and_secret(tmp_path: Path) -> None:
     )
     # switch to password (with new secret)
     update_ssh_host(d, id="a", host="h", port=22, user="u", auth="password", secret="PW")
-    assert (d / "keys" / "a").read_text(encoding="utf-8") == "PW"
+    assert _ssh_secret_path(d, "a").read_text(encoding="utf-8") == "PW"
     hosts = list_ssh_hosts(d)
     assert hosts[0]["auth"] == "password"
     assert "PW" not in str(hosts)
@@ -89,6 +91,17 @@ def test_duplicate_and_missing(tmp_path: Path) -> None:
         remove_ssh_host(d, id="nope")
 
 
+def test_chinese_alias_is_allowed(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="业务机", host="10.0.0.1", port=22, user="deploy", auth="key", secret="KEY")
+    hosts = list_ssh_hosts(d)
+    assert hosts[0]["id"] == "业务机"
+    secret_files = list((d / "keys").iterdir())
+    assert len(secret_files) == 1
+    assert secret_files[0].name.startswith("id-")
+    assert secret_files[0].read_text(encoding="utf-8") == "KEY"
+
+
 def test_validation(tmp_path: Path) -> None:
     d = _ssh_dir(tmp_path)
     with pytest.raises(FsError):
@@ -101,3 +114,8 @@ def test_validation(tmp_path: Path) -> None:
         add_ssh_host(d, id="a", host="h", port=70000, user="u", auth="key", secret="k")
     with pytest.raises(FsError):
         add_ssh_host(d, id="a", host="h", port=22, user="u", auth="password", secret="")
+
+
+def test_probe_requires_secret(tmp_path: Path) -> None:
+    with pytest.raises(FsError):
+        probe_ssh_host(host="10.0.0.1", port=22, user="deploy", auth="key", secret="")

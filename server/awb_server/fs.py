@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import re
+import subprocess
 import shutil
 import stat
 import tempfile
@@ -2003,6 +2005,8 @@ def fs_delete(
 
 SSH_HOSTS_FILE = "hosts.json"
 SSH_KEYS_DIR = "keys"
+SSH_PROBE_BUNDLE = Path("/opt/awb/cc-mgr/beatrice-ssh.cjs")
+SSH_PROBE_TIMEOUT_SEC = 15.0
 
 
 def _ssh_hosts_path(ssh_dir: Path) -> Path:
@@ -2031,22 +2035,27 @@ def _save_ssh_hosts(ssh_dir: Path, hosts: list[dict[str, Any]]) -> None:
         pass
 
 
+def _ssh_secret_filename(host_id: str) -> str:
+    """Map a display alias to a filesystem-safe secret filename."""
+    digest = hashlib.sha1(host_id.encode("utf-8")).hexdigest()[:16]
+    return f"id-{digest}"
+
+
 def _ssh_secret_path(ssh_dir: Path, host_id: str) -> Path:
-    return ssh_dir / SSH_KEYS_DIR / host_id
+    return ssh_dir / SSH_KEYS_DIR / _ssh_secret_filename(host_id)
 
 
 def _write_ssh_secret(ssh_dir: Path, host_id: str, secret: str) -> None:
-    """Write a per-host secret (private key OR password) to keys/<id>.
+    """Write a per-host secret (private key OR password) to keys/<safe-id>.
 
-    The filename mirrors the host id. Secrets are stored as files so
-    ``hosts.json`` (returned by list) never contains the secret material.
+    The filename is a hash of the alias, so Chinese / punctuation aliases are
+    allowed while the secret file stays filesystem-safe. ``hosts.json`` never
+    contains the secret material.
     """
     if not secret:
         return
     keys_dir = ssh_dir / SSH_KEYS_DIR
     keys_dir.mkdir(parents=True, exist_ok=True)
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", host_id):
-        raise FsError("invalid host id", "ssh_bad_id")
     secret_file = _ssh_secret_path(ssh_dir, host_id)
     secret_file.write_text(secret, encoding="utf-8")
     try:
@@ -2056,8 +2065,9 @@ def _write_ssh_secret(ssh_dir: Path, host_id: str, secret: str) -> None:
 
 
 def _validate_ssh_host(host_id: str, host: str, port: int, user: str) -> None:
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", host_id or ""):
-        raise FsError("invalid host id (allowed: letters/digits/._-)", "ssh_bad_id")
+    alias = (host_id or "").strip()
+    if not alias or re.search(r"[\s*?]", alias) or len(alias) > 64:
+        raise FsError("invalid host id", "ssh_bad_id")
     if not host or not host.strip():
         raise FsError("host required", "ssh_bad_host")
     if user and not user.strip():
@@ -2155,9 +2165,64 @@ def remove_ssh_host(ssh_dir: Path, *, id: str) -> dict[str, Any]:
     if len(remaining) == len(hosts):
         raise FsError("host not found", "ssh_not_found")
     _save_ssh_hosts(ssh_dir, remaining)
-    key_file = ssh_dir / SSH_KEYS_DIR / id
-    try:
-        key_file.unlink()
-    except OSError:
-        pass
+    for key_file in (_ssh_secret_path(ssh_dir, id), ssh_dir / SSH_KEYS_DIR / id):
+        try:
+            key_file.unlink()
+        except OSError:
+            pass
     return {"id": id, "removed": True}
+
+
+def probe_ssh_host(
+    *,
+    host: str,
+    port: int,
+    user: str,
+    auth: str,
+    secret: str,
+    home: Path | None = None,
+    timeout_sec: float = SSH_PROBE_TIMEOUT_SEC,
+) -> dict[str, Any]:
+    """One-shot SSH connectivity test from the execution node.
+
+    Does not write inventory. The probe binary is the same ssh2 bundle Claude
+    will later use, so a successful add means the operator sandbox can reach
+    the host.
+    """
+    _validate_ssh_host("probe", host, port, user)
+    if not _is_valid_auth(auth, secret):
+        raise FsError("secret required for chosen auth method", "ssh_missing_secret")
+    if not SSH_PROBE_BUNDLE.is_file():
+        raise FsError("beatrice-ssh probe bundle missing", "ssh_probe_missing")
+    payload = {
+        "id": "probe",
+        "host": host.strip(),
+        "port": int(port or 22),
+        "user": user.strip(),
+        "auth": auth or "key",
+        "secret": secret,
+        "home": str(home) if home else "",
+    }
+    try:
+        proc = subprocess.run(
+            ["node", str(SSH_PROBE_BUNDLE), "--probe"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise FsError("SSH probe timed out", "ssh_probe_timeout") from e
+    except OSError as e:
+        raise FsError(f"SSH probe failed to start: {e}", "ssh_probe_failed") from e
+    raw = (proc.stdout or "").strip() or (proc.stderr or "").strip()
+    try:
+        parsed = json.loads(raw) if raw else {}
+    except ValueError as e:
+        raise FsError(raw or "SSH probe returned empty output", "ssh_probe_failed") from e
+    if parsed.get("ok") is True:
+        return {"ok": True, "host": host.strip(), "port": int(port or 22), "user": user.strip()}
+    hint = str((parsed.get("hint") or parsed.get("errorCode") or "SSH probe failed"))
+    code = str(parsed.get("errorCode") or "ssh_probe_failed")
+    raise FsError(hint, code.lower() if code.isupper() else code)

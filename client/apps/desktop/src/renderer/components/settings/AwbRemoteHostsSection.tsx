@@ -133,6 +133,7 @@ export function AwbRemoteHostsSection() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyRemove, setBusyRemove] = useState<string | null>(null);
+  const [busyTest, setBusyTest] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [id, setId] = useState('');
   const [remoteHost, setRemoteHost] = useState('');
@@ -197,6 +198,18 @@ export function AwbRemoteHostsSection() {
     }
   };
 
+  const testSaved = async (hostId: string) => {
+    try {
+      setBusyTest(hostId);
+      await rpc('ssh_host_test', { id: hostId });
+      toast.success(t('settings.remoteControl.awbHosts.testOk'));
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusyTest(null);
+    }
+  };
+
   const remove = async (hostId: string) => {
     try {
       setBusyRemove(hostId);
@@ -211,10 +224,6 @@ export function AwbRemoteHostsSection() {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
-        {t('settings.remoteControl.awbHosts.description')}
-      </p>
-
       {loading ? (
         <div className="flex items-center gap-2 text-13 text-[var(--text-tertiary)]">
           <Loader2 size={14} className="animate-spin" />
@@ -247,9 +256,19 @@ export function AwbRemoteHostsSection() {
               </div>
               <button
                 type="button"
+                className="shrink-0 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                onClick={() => void testSaved(h.id)}
+                disabled={busyTest === h.id || busyRemove === h.id}
+              >
+                {busyTest === h.id
+                  ? t('settings.remoteControl.awbHosts.testing')
+                  : t('settings.remoteControl.awbHosts.test')}
+              </button>
+              <button
+                type="button"
                 className="shrink-0 text-[var(--text-tertiary)] transition-colors hover:text-[var(--danger)]"
                 onClick={() => void remove(h.id)}
-                disabled={busyRemove === h.id}
+                disabled={busyRemove === h.id || busyTest === h.id}
                 aria-label={`remove ${h.id}`}
               >
                 {busyRemove === h.id ? (
@@ -388,7 +407,7 @@ export function AwbRemoteHostsSection() {
             >
               <span className="relative top-px">
                 {saving
-                  ? t('settings.remoteControl.awbHosts.saving')
+                  ? t('settings.remoteControl.awbHosts.testing')
                   : t('settings.remote.add.submit')}
               </span>
             </button>

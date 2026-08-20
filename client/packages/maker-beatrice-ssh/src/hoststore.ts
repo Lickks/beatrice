@@ -11,6 +11,7 @@
  *   $HOME/.ssh/known_hosts  — TOFU host-key fingerprints (JSON)
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,14 +50,23 @@ export function readHosts(home?: string): HostEntry[] {
   }
 }
 
-/** Read the secret (private key or password) for a host entry (keys/<id>). */
+function secretFilename(hostId: string): string {
+  return `id-${createHash('sha1').update(hostId, 'utf8').digest('hex').slice(0, 16)}`;
+}
+
+/** Read the secret (private key or password) for a host entry. */
 export function readSecret(entry: HostEntry, home?: string): string | null {
   const base = sshBaseDir(home);
-  const secretFile = path.join(base, 'keys', entry.id);
+  const hashed = path.join(base, 'keys', secretFilename(entry.id));
+  const legacy = path.join(base, 'keys', entry.id);
   try {
-    return fs.readFileSync(secretFile, 'utf8');
+    return fs.readFileSync(hashed, 'utf8');
   } catch {
-    return null;
+    try {
+      return fs.readFileSync(legacy, 'utf8');
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -2807,7 +2807,7 @@
     },
     "remoteControl": {
       "title": "Remote Connection",
-      "description": "Control your other signed-in devices remotely, or connect to a remote host over SSH.",
+      "description": "Connect to a remote host over SSH.",
       "accessRevokedByPeer": "Access revoked — the other device must restore it in its settings",
       "deviceControlToggleAria": "Toggle control for {{name}}",
       "myDevices": {
@@ -2844,7 +2844,10 @@
           "keyHint": "Paste the private key below. It is stored only in this account folder on the server.",
           "password": "Password",
           "passwordHint": "Connect with a login password. It is stored only in this account folder on the server."
-        }
+        },
+        "testing": "Testing connection…",
+        "test": "Test connection",
+        "testOk": "Connected"
       },
       "hook": {
         "description": "Connect Slack and Telegram to the same Beatrice. Messages are dispatched to this device and share its project list and session runner; each provider keeps its own account and preferences.",

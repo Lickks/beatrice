@@ -2806,7 +2806,7 @@
     },
     "remoteControl": {
       "title": "远程连接",
-      "description": "在同账号的设备之间互相远程操控，或通过 SSH 连接远端主机。",
+      "description": "通过 SSH 连接远端主机。",
       "accessRevokedByPeer": "访问权限已被撤销，需对方在选项中恢复",
       "deviceControlToggleAria": "切换是否控制 {{name}}",
       "myDevices": {
@@ -2843,7 +2843,10 @@
           "keyHint": "把私钥内容粘贴到下方。私钥只保存在当前账号的服务器目录。",
           "password": "密码",
           "passwordHint": "用登录密码连接。密码只保存在当前账号的服务器目录。"
-        }
+        },
+        "testing": "测试连接中…",
+        "test": "测试连接",
+        "testOk": "连接成功"
       },
       "hook": {
         "description": "把 Slack 和 Telegram 接入同一个 Beatrice：消息都会派发到这台设备，共享项目清单与 session 执行链；账号绑定和运行偏好按渠道隔离。",

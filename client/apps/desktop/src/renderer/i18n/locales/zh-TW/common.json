@@ -2792,7 +2792,7 @@
     },
     "remoteControl": {
       "title": "遠端連線",
-      "description": "在同帳號的裝置之間互相遠端操控，或透過 SSH 連線遠端主機。",
+      "description": "透過 SSH 連線遠端主機。",
       "accessRevokedByPeer": "訪問權限已被撤銷，需對方在選項中恢復",
       "deviceControlToggleAria": "切換是否控制 {{name}}",
       "myDevices": {
@@ -3058,7 +3058,10 @@
           "keyHint": "把私鑰內容貼到下方。私鑰只保存在目前帳號的伺服器目錄。",
           "password": "密碼",
           "passwordHint": "用登入密碼連線。密碼只保存在目前帳號的伺服器目錄。"
-        }
+        },
+        "testing": "測試連線中…",
+        "test": "測試連線",
+        "testOk": "連線成功"
       }
     },
     "tina": {
