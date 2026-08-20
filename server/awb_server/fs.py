@@ -488,11 +488,10 @@ def fs_tree(
     max_depth: int = FS_TREE_MAX_DEPTH,
     personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """One-shot BFS listing for desktop @ / RSB / AWB file-tree watch.
+    """One-shot BFS listing for desktop @ / RSB (avoids N× fs_list RTT).
 
-    Returns flattened ``items`` with ``type`` ``file``|``dir``, posix
-    ``relPath``, ``size`` and ``mtime`` (unix seconds, same as ``fs_list``).
-    Dot dirs/files are skipped except ``.claude``.
+    Returns flattened ``items`` with ``type`` ``file``|``dir`` and posix
+    ``relPath``. Dot dirs/files are skipped except ``.claude``.
     """
     start = resolve_under(root, rel or "")
     if personal_root is not None:
@@ -508,7 +507,7 @@ def fs_tree(
         return {"path": rel or "", "items": [], "truncated": True}
 
     base = start.resolve()
-    items: list[dict[str, Any]] = []
+    items: list[dict[str, str]] = []
     truncated = False
     # queue: (abs_dir, rel_posix, depth)
     start_rel = (rel or "").replace("\\", "/").strip("/")
@@ -536,23 +535,13 @@ def fs_tree(
                     continue
             child_rel = f"{cur_rel}/{name}" if cur_rel else name
             try:
-                st = ent.stat(follow_symlinks=False)
                 is_dir = ent.is_dir(follow_symlinks=False)
             except OSError:
                 continue
-            mtime = int(st.st_mtime)
             if is_dir:
                 if name in FS_TREE_IGNORE_DIRS:
                     continue
-                items.append(
-                    {
-                        "type": "dir",
-                        "name": name,
-                        "relPath": child_rel,
-                        "size": 0,
-                        "mtime": mtime,
-                    }
-                )
+                items.append({"type": "dir", "name": name, "relPath": child_rel})
                 if depth < depth_limit:
                     try:
                         child_abs = Path(ent.path).resolve()
@@ -568,15 +557,7 @@ def fs_tree(
                         continue
                 except OSError:
                     continue
-                items.append(
-                    {
-                        "type": "file",
-                        "name": name,
-                        "relPath": child_rel,
-                        "size": int(st.st_size),
-                        "mtime": mtime,
-                    }
-                )
+                items.append({"type": "file", "name": name, "relPath": child_rel})
 
     if len(items) >= max_items and queue:
         truncated = True

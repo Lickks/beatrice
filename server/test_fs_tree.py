@@ -37,13 +37,6 @@ class FsTreeTests(unittest.TestCase):
             self.assertNotIn("node_modules/pkg/index.js", paths)
             self.assertNotIn(".git", paths)
             self.assertFalse(res["truncated"])
-            readme = next(item for item in res["items"] if item["relPath"] == "README.md")
-            self.assertEqual(readme["size"], 2)
-            self.assertGreater(readme["mtime"], 0)
-            src = next(item for item in res["items"] if item["relPath"] == "src")
-            self.assertEqual(src["type"], "dir")
-            self.assertEqual(src["size"], 0)
-            self.assertGreater(src["mtime"], 0)
 
     def test_cap_truncates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

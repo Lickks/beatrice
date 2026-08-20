@@ -1,9 +1,9 @@
 /**
  * Polling watcher for AWB workspaces.
  *
- * AWB has no push watcher. Each poll takes one fs_tree snapshot and diffs it
- * against the last baseline. A delay is scheduled only after the previous scan
- * settles, so polls never overlap.
+ * AWB exposes fs_list but no push watcher. This registry recursively snapshots
+ * the visible tree, then diffs snapshots on a fixed-delay loop. A delay is
+ * scheduled only after the previous scan settles, so polls never overlap.
  */
 
 import type { BrowserWindow } from 'electron';
@@ -11,7 +11,7 @@ import type { BrowserWindow } from 'electron';
 import { XDT_TMP_SUFFIX } from '@cindy/file-browser-core';
 
 import type { AwbDirEntry } from '../awb/fsBridge.js';
-import { awbListTree } from '../awb/fsBridge.js';
+import { awbListDir } from '../awb/fsBridge.js';
 import { readAwbCredentialsGeneration } from '../awb/store.js';
 import { createLogger } from '../logger.js';
 import type { FileTreeEvent } from './watcher.js';
@@ -57,7 +57,7 @@ type Snapshot = Map<string, SnapshotEntry>;
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 export interface AwbPollingWatchDeps {
-  listTree: (workdir: string) => Promise<AwbDirEntry[]>;
+  listDir: (workdir: string, relPath?: string) => Promise<AwbDirEntry[]>;
   setTimer: (callback: () => void, delayMs: number) => TimerHandle;
   clearTimer: (timer: TimerHandle) => void;
   pollMs: number;
@@ -76,7 +76,7 @@ interface RegistryEntry {
 }
 
 const defaultDeps: AwbPollingWatchDeps = {
-  listTree: awbListTree,
+  listDir: awbListDir,
   setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimer: (timer) => clearTimeout(timer),
   pollMs: AWB_WATCH_POLL_MS,
@@ -92,30 +92,35 @@ function comparePath(a: string, b: string): number {
 }
 
 function shouldIgnore(entry: AwbDirEntry, hideMetaFiles: boolean): boolean {
-  const parts = entry.relPath.replace(/\\/g, '/').replace(/^\/+/, '').split('/').filter(Boolean);
-  if (parts.some((part) => IGNORED_DIR_NAMES.has(part))) return true;
   if (entry.relPath.endsWith(XDT_TMP_SUFFIX)) return true;
   if (entry.name === '.DS_Store' || entry.name === 'Thumbs.db') return true;
   if (hideMetaFiles && entry.name.endsWith('.meta')) return true;
-  return false;
+  return entry.type === 'directory' && IGNORED_DIR_NAMES.has(entry.name);
 }
 
 async function scanSnapshot(
   workdir: string,
   hideMetaFiles: boolean,
-  listTree: AwbPollingWatchDeps['listTree'],
+  listDir: AwbPollingWatchDeps['listDir'],
 ): Promise<Snapshot> {
   const snapshot: Snapshot = new Map();
-  const entries = [...await listTree(workdir)].sort((a, b) => comparePath(a.relPath, b.relPath));
-  for (const entry of entries) {
-    const relPath = entry.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!relPath || shouldIgnore({ ...entry, relPath }, hideMetaFiles)) continue;
-    snapshot.set(relPath, {
-      type: entry.type,
-      size: entry.size,
-      mtimeMs: entry.mtimeMs,
-    });
+  const queue = [''];
+
+  while (queue.length > 0) {
+    const parent = queue.shift()!;
+    const entries = [...await listDir(workdir, parent)].sort((a, b) => comparePath(a.relPath, b.relPath));
+    for (const entry of entries) {
+      const relPath = entry.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!relPath || shouldIgnore({ ...entry, relPath }, hideMetaFiles)) continue;
+      snapshot.set(relPath, {
+        type: entry.type,
+        size: entry.size,
+        mtimeMs: entry.mtimeMs,
+      });
+      if (entry.type === 'directory') queue.push(relPath);
+    }
   }
+
   return snapshot;
 }
 
@@ -202,7 +207,7 @@ export class AwbPollingWatchRegistry {
     window.once('closed', () => this.stop(window.id, workdir));
 
     try {
-      entry.baseline = await scanSnapshot(workdir, entry.hideMetaFiles, this.deps.listTree);
+      entry.baseline = await scanSnapshot(workdir, entry.hideMetaFiles, this.deps.listDir);
     } catch (error) {
       if (this.entries.get(key) === entry) this.entries.delete(key);
       entry.stopped = true;
@@ -268,7 +273,7 @@ export class AwbPollingWatchRegistry {
       return;
     }
     try {
-      const next = await scanSnapshot(entry.workdir, entry.hideMetaFiles, this.deps.listTree);
+      const next = await scanSnapshot(entry.workdir, entry.hideMetaFiles, this.deps.listDir);
       if (
         entry.stopped
         || this.entries.get(key) !== entry

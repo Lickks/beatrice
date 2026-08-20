@@ -334,7 +334,7 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
 
     def fs_tree(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """One-shot workspace walk for desktop @ / finder / AWB file-tree watch."""
+        """One-shot workspace walk for desktop @ / finder (cap + ignore)."""
         root = self._workspace_root(ctx, params)
         rel = str(params.get("path") or "")
         cap = params.get("cap")
