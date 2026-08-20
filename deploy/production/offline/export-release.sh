@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MYSQL_IMAGE="mysql:8.0.40"
 ALLOW_DIRTY=0
 CREATE_TARBALL=0
 OUTPUT_PARENT=""
@@ -71,22 +70,22 @@ printf 'Building cc-mgr bundle...\n'
 printf 'Building production images...\n'
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target execution-node -t "$NODE_TAG" "$REPO_ROOT"
-docker image inspect "$MYSQL_IMAGE" >/dev/null 2>&1 || docker pull "$MYSQL_IMAGE"
 
 cleanup() {
   if [[ -n ${STAGING_DIR:-} && -d ${STAGING_DIR:-} ]]; then rm -rf "$STAGING_DIR"; fi
 }
 trap cleanup EXIT
 STAGING_DIR=$(mktemp -d "$OUTPUT_PARENT/${RELEASE_NAME}.staging.XXXXXX")
-mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs"
+mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs" "$STAGING_DIR/sql"
 
 for doc in '部署手册-生产上线.md' '运维手册-Server.md' '运维手册-Admin后台.md'; do
   cp "$REPO_ROOT/docs/$doc" "$STAGING_DIR/docs/$doc"
 done
+cp "$REPO_ROOT/deploy/production/sql/"*.sql "$STAGING_DIR/sql/"
 printf '%s\n' "$VERSION" > "$STAGING_DIR/VERSION"
 
-declare -a IMAGE_TAGS=("$CONTROL_TAG" "$NODE_TAG" "$MYSQL_IMAGE")
-declare -a IMAGE_ARCHIVES=("images/beatrice-control-plane-$VERSION.tar" "images/beatrice-execution-node-$VERSION.tar" "images/mysql-8.0.40.tar")
+declare -a IMAGE_TAGS=("$CONTROL_TAG" "$NODE_TAG")
+declare -a IMAGE_ARCHIVES=("images/beatrice-control-plane-$VERSION.tar" "images/beatrice-execution-node-$VERSION.tar")
 declare -a IMAGE_IDS=()
 declare -a IMAGE_REPO_DIGESTS=()
 for tag in "${IMAGE_TAGS[@]}"; do

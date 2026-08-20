@@ -75,7 +75,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 ├── deploy/                    # 【部署底稿】
 │   ├── config.example.toml    # 裸机/systemd 配置样例
 │   ├── systemd/               # unit 样例
-│   ├── production/            # 生产离线交付模板（镜像导入 / Compose / Nginx）
+│   ├── production/            # 生产离线交付模板（应用镜像 / 数据库 SQL）
 │   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
 │
 ├── docs/                      # 【文档】术语、协议、runbook、ADR、隔离设计
@@ -120,7 +120,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 | 限流 / 即时吊销 / 孤儿进程回收 | 完成 |
 | 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
 | 审计子系统（`audit_events` / 审计页） | **已移除** |
-| 正式上线交付（离线镜像 / 共享 MySQL / HTTP CP） | 完成 |
+| 正式上线交付（CP/Node 镜像 / 数据库 SQL / HTTP CP） | 完成 |
 
 ## 快速开始（本机 lab）
 
@@ -187,8 +187,8 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 
 ## 运维速记
 
-- 生产使用离线镜像包；CP 正式地址为 `http://beatrice.bgintech.local`，由宿主 Nginx 监听 80 并反代到 `127.0.0.1:8788`
-- 生产共享一个 MySQL Server 实例；CP 和每台 Node 使用独立数据库、独立账号和最小权限
+- 生产使用离线应用镜像包；CP 正式地址为 `http://beatrice.bgintech.local`，由宿主 Nginx 监听 80 并反代到 `127.0.0.1:8788`
+- 生产使用现场共享 MySQL；首次执行 `sql/init-databases.sql` 建库建账号，表结构由应用启动创建
 - 客户端以账号密码登录；Control session 负责刷新短期 Node token 和登出
 - 工作区文件写入属主为 operator uid，避免 Claude 写到错误 HOME
 - 用户侧客户端名称：**Beatrice**；仓库/包命名里的 Cindy 是上游与工程标识
