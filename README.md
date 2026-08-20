@@ -176,6 +176,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 |---|---|
 | [`docs/术语表.md`](docs/术语表.md) | 术语（Beatrice / Cindy / AWB） |
 | [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md) | **正式上线** |
+| [`docs/服务端发版打包.md`](docs/服务端发版打包.md) | 开发打生产离线包 |
 | [`docs/运维手册-Server.md`](docs/运维手册-Server.md) | Server 安装 / 隔离 / 限流 |
 | [`docs/运维手册-Admin后台.md`](docs/运维手册-Admin后台.md) | Admin 建号、节点与账号生命周期 |
 | [`docs/使用手册-Beatrice客户端.md`](docs/使用手册-Beatrice客户端.md) | Beatrice 客户端接线 |

@@ -20,6 +20,8 @@
 
 **Windows 客户端安装包：** 步骤见 [`docs/客户端Windows打包.md`](docs/客户端Windows打包.md)。只走 `client/` 的 `pnpm release:package`。结束后必须有 `out/Beatrice-win32-x64`，没有就修官方 Forge 配置，不要手搓 NSIS。
 
+**服务端发版：** 步骤见 [`docs/服务端发版打包.md`](docs/服务端发版打包.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。
+
 ## 先方案，后动手（强制）
 
 **只有用户明确要求动手时，才开始写代码 / 改仓库。否则先给方案，等拍板。**
