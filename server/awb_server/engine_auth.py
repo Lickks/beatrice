@@ -10,6 +10,10 @@ This is not the operator laptop, and not an unmounted Docker-host home path.
 Gateway children talk to the lab key via the local gateway proxy.
 Subscription children receive CLAUDE_CODE_OAUTH_* access env (never the
 refresh token) and talk to api.anthropic.com directly — no local/lab proxy.
+
+Access-token lifetime is owned here, matching Cindy's host refresher:
+spawn injects the current access token without waiting; mid-turn 401s call
+``refresh_access_token(stale_token=...)`` on loopback and retry the same turn.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 import urllib.error
@@ -39,6 +44,7 @@ CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 REFRESH_SKEW_MS = 5 * 60 * 1000
 REFRESH_TIMEOUT_SEC = 10.0
+PROACTIVE_MIN_DELAY_SEC = 30.0
 
 ANTHROPIC_API_BASE = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
@@ -87,6 +93,10 @@ _catalog_cache_at: float = 0.0
 _catalog_cache_source: str = "static"
 _catalog_last_source: str = "static"
 _catalog_last_error: str | None = None
+_proactive_timer: threading.Timer | None = None
+_refresh_inflight = False
+_refresh_cond = threading.Condition(_lock)
+_refresh_secret: str | None = None
 
 
 @dataclass
@@ -119,6 +129,7 @@ def configure(*, store: Any, data_dir: Path) -> None:
         _store = store
         _data_dir = Path(data_dir)
         _ensure_secrets_dir()
+    _cancel_proactive_renewal()
 
 
 def _ensure_secrets_dir() -> Path:
@@ -325,40 +336,49 @@ def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
     1. In-memory cache / data/secrets/claude_subscription.json (platform copy)
     2. Auto-adopt Claude login from the Node process filesystem
        (typically the mounted /root/.claude/.credentials.json)
+
+    ``refresh_if_needed=True`` (spawn / catalog) never blocks on the token
+    endpoint. An already-expired access token is still returned so the caller
+    can start; mid-turn 401 uses ``refresh_access_token(force=True)``.
     """
+    oauth = _load_oauth_raw()
+    if oauth is None:
+        return None
+    if refresh_if_needed:
+        oauth = _maybe_refresh(oauth, block=False)
+    return oauth
+
+
+def _load_oauth_raw() -> dict[str, Any] | None:
+    """Read the current secret without talking to Anthropic."""
     global _oauth_cache
     with _lock:
         if _oauth_cache is not None:
-            oauth = dict(_oauth_cache)
-        else:
-            path = secrets_path()
-            oauth = None
-            if path.is_file():
+            return dict(_oauth_cache)
+        path = secrets_path()
+        oauth = None
+        if path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8")
+                data = json.loads(text)
+                oauth = _normalize_oauth(data)
+                _oauth_cache = dict(oauth)
+            except (OSError, json.JSONDecodeError, ValueError) as e:
+                log.warning("read subscription secret failed: %s", e)
+                oauth = None
+        if oauth is None:
+            # Auto-adopt host Claude CLI login — no Admin paste required.
+            host_oauth, host_path, _err = read_host_claude_oauth()
+            if host_oauth:
                 try:
-                    text = path.read_text(encoding="utf-8")
-                    data = json.loads(text)
-                    oauth = _normalize_oauth(data)
-                    _oauth_cache = dict(oauth)
-                except (OSError, json.JSONDecodeError, ValueError) as e:
-                    log.warning("read subscription secret failed: %s", e)
-                    oauth = None
-            if oauth is None:
-                # Auto-adopt host Claude CLI login — no Admin paste required.
-                host_oauth, host_path, _err = read_host_claude_oauth()
-                if host_oauth:
-                    try:
-                        save_oauth(host_oauth, actor="auto-host-sync")
-                        oauth = dict(_oauth_cache or host_oauth)
-                        log.info("auto-synced Claude login from %s", host_path)
-                    except Exception as e:  # noqa: BLE001
-                        log.warning("auto-sync host login failed: %s", e)
-                        oauth = host_oauth
-                        _oauth_cache = dict(host_oauth)
-            if oauth is None:
-                return None
-        if refresh_if_needed:
-            oauth = _maybe_refresh(oauth)
-        return oauth
+                    save_oauth(host_oauth, actor="auto-host-sync")
+                    oauth = dict(_oauth_cache or host_oauth)
+                    log.info("auto-synced Claude login from %s", host_path)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("auto-sync host login failed: %s", e)
+                    oauth = host_oauth
+                    _oauth_cache = dict(host_oauth)
+        return dict(oauth) if oauth else None
 
 
 def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
@@ -386,6 +406,7 @@ def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
+    _schedule_proactive_renewal(oauth)
     return public_subscription_meta(oauth)
 
 
@@ -402,6 +423,7 @@ def clear_oauth(*, actor: str = "admin") -> None:
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
+    _cancel_proactive_renewal()
 
 
 def _unused_subscription_meta() -> dict[str, Any]:
@@ -453,31 +475,163 @@ def oauth_spawn_env(oauth: dict[str, Any]) -> dict[str, str]:
     return env
 
 
-def _maybe_refresh(oauth: dict[str, Any]) -> dict[str, Any]:
+def _expiring_soon(oauth: dict[str, Any], *, now_ms: int | None = None) -> bool:
     expires_at = oauth.get("expiresAt")
     if not isinstance(expires_at, (int, float)):
+        return False
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    return expires_at - now_ms <= REFRESH_SKEW_MS
+
+
+def _maybe_refresh(oauth: dict[str, Any], *, block: bool) -> dict[str, Any]:
+    """Spawn-path refresh: never return None; background-refresh when not blocking."""
+    if not _expiring_soon(oauth) or not oauth.get("refreshToken"):
+        _schedule_proactive_renewal(oauth)
         return oauth
-    now_ms = int(time.time() * 1000)
-    if expires_at - now_ms > REFRESH_SKEW_MS:
+    if not block:
+        _kick_background_refresh()
         return oauth
-    refresh = oauth.get("refreshToken")
-    if not refresh:
-        return oauth
-    next_oauth = _request_refresh(oauth)
-    if next_oauth is None:
-        return oauth
+    refreshed = refresh_access_token(force=False)
+    return refreshed or oauth
+
+
+def refresh_access_token(
+    *,
+    stale_token: str | None = None,
+    force: bool = False,
+) -> dict[str, Any] | None:
+    """Cindy-aligned getValidOAuth.
+
+    ``force=True`` is the 401 path: if the store still holds ``stale_token``,
+    refresh it; if the store already moved on, return the new value without
+    burning another rotation. Failure returns None — never the known-bad token.
+    """
+    global _refresh_inflight
+    current = _load_oauth_raw()
+    if not current or not current.get("accessToken"):
+        return None
+    if stale_token and current.get("accessToken") != stale_token:
+        return current
+    if not force and not _expiring_soon(current):
+        _schedule_proactive_renewal(current)
+        return current
+    if not current.get("refreshToken"):
+        return None if force else current
+
+    owned = False
+    with _refresh_cond:
+        while _refresh_inflight:
+            _refresh_cond.wait()
+        latest = dict(_oauth_cache) if _oauth_cache else _load_oauth_raw()
+        if not latest or not latest.get("accessToken"):
+            return None
+        if stale_token and latest.get("accessToken") != stale_token:
+            return latest
+        if not force and not _expiring_soon(latest):
+            return latest
+        if not latest.get("refreshToken"):
+            return None if force else latest
+        _refresh_inflight = True
+        owned = True
+
     try:
-        save_oauth(next_oauth, actor="system-refresh")
-    except Exception as e:  # noqa: BLE001
-        log.warning("persist refreshed oauth failed: %s", e)
+        next_oauth, invalid_grant = _request_refresh(latest)
+        post = _load_oauth_raw()
+        if (
+            post
+            and (
+                post.get("accessToken") != latest.get("accessToken")
+                or post.get("refreshToken") != latest.get("refreshToken")
+            )
+        ):
+            return post
+        if next_oauth is None:
+            if invalid_grant:
+                log.error("claude oauth refresh token revoked by server (invalid_grant)")
+            return None if force else latest
+        try:
+            save_oauth(next_oauth, actor="system-refresh")
+        except Exception as e:  # noqa: BLE001
+            log.warning("persist refreshed oauth failed: %s", e)
         return next_oauth
-    return next_oauth
+    finally:
+        if owned:
+            with _refresh_cond:
+                _refresh_inflight = False
+                _refresh_cond.notify_all()
 
 
-def _request_refresh(current: dict[str, Any]) -> dict[str, Any] | None:
+def get_fresh_access_token(stale_token: str | None = None) -> str | None:
+    """401 callback helper: force-refresh and return only the access token."""
+    oauth = refresh_access_token(stale_token=stale_token, force=True)
+    token = oauth.get("accessToken") if oauth else None
+    if not isinstance(token, str) or not token.strip():
+        return None
+    return token.strip()
+
+
+def oauth_refresh_secret() -> str:
+    """Daemon-only shared secret for the loopback refresh endpoint."""
+    global _refresh_secret
+    with _lock:
+        if not _refresh_secret:
+            _refresh_secret = secrets.token_urlsafe(24)
+        return _refresh_secret
+
+
+def _kick_background_refresh() -> None:
+    with _lock:
+        if _refresh_inflight:
+            return
+    thread = threading.Thread(
+        target=_background_refresh_worker,
+        name="awb-oauth-refresh",
+        daemon=True,
+    )
+    thread.start()
+
+
+def _background_refresh_worker() -> None:
+    try:
+        refresh_access_token(force=False)
+    except Exception as e:  # noqa: BLE001
+        log.warning("background oauth refresh failed: %s", e)
+
+
+def _cancel_proactive_renewal() -> None:
+    global _proactive_timer
+    with _lock:
+        timer = _proactive_timer
+        _proactive_timer = None
+    if timer is not None:
+        timer.cancel()
+
+
+def _schedule_proactive_renewal(oauth: dict[str, Any] | None) -> None:
+    global _proactive_timer
+    if not oauth or not oauth.get("refreshToken"):
+        return
+    expires_at = oauth.get("expiresAt")
+    if not isinstance(expires_at, (int, float)):
+        return
+    delay_sec = max(
+        (expires_at - int(time.time() * 1000) - REFRESH_SKEW_MS) / 1000.0,
+        PROACTIVE_MIN_DELAY_SEC,
+    )
+    _cancel_proactive_renewal()
+    timer = threading.Timer(delay_sec, _kick_background_refresh)
+    timer.daemon = True
+    with _lock:
+        _proactive_timer = timer
+    timer.start()
+
+
+def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+    """POST refresh_token. Returns (oauth, invalid_grant)."""
     refresh = current.get("refreshToken")
     if not refresh:
-        return None
+        return None, False
     scopes = current.get("scopes") or []
     body: dict[str, Any] = {
         "grant_type": "refresh_token",
@@ -496,18 +650,26 @@ def _request_refresh(current: dict[str, Any]) -> dict[str, Any] | None:
         with urllib.request.urlopen(req, timeout=REFRESH_TIMEOUT_SEC) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
-        log.warning("claude oauth refresh HTTP %s", e.code)
-        return None
+        error_code = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")
+            parsed = json.loads(err_body)
+            if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+                error_code = parsed["error"]
+        except Exception:  # noqa: BLE001
+            pass
+        log.warning("claude oauth refresh HTTP %s%s", e.code, f" {error_code}" if error_code else "")
+        return None, error_code == "invalid_grant"
     except Exception as e:  # noqa: BLE001
         log.warning("claude oauth refresh failed: %s", e)
-        return None
+        return None, False
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        return None
+        return None, False
     access = data.get("access_token")
     if not isinstance(access, str) or not access.strip():
-        return None
+        return None, False
     next_oauth = dict(current)
     next_oauth["accessToken"] = access.strip()
     if data.get("refresh_token"):
@@ -516,7 +678,7 @@ def _request_refresh(current: dict[str, Any]) -> dict[str, Any] | None:
         next_oauth["expiresAt"] = int(time.time() * 1000) + int(data["expires_in"]) * 1000
     if isinstance(data.get("scope"), str) and data["scope"].strip():
         next_oauth["scopes"] = [s for s in data["scope"].split(" ") if s]
-    return next_oauth
+    return next_oauth, False
 
 
 def status() -> EngineAuthStatus:

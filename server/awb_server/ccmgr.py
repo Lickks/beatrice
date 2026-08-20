@@ -43,6 +43,18 @@ _STOP_GRACE_SEC = 5.0
 _PROTOCOL_VERSION = 3
 
 
+def _oauth_refresh_child_env(port: int) -> dict[str, str]:
+    """Loopback refresh URL + daemon secret. URL is not a credential."""
+    from . import engine_auth
+
+    return {
+        "AWB_OAUTH_REFRESH_URL": (
+            f"http://127.0.0.1:{int(port)}/internal/claude/oauth/refresh"
+        ),
+        "AWB_OAUTH_REFRESH_SECRET": engine_auth.oauth_refresh_secret(),
+    }
+
+
 def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
     """Redact secret substrings in one NDJSON line (or leftover buffer)."""
     if not chunk or not secrets:
@@ -166,6 +178,7 @@ class CcMgrHost:
                 server_var = f"AWB_{var}"
                 if os.environ.get(server_var):
                     extra[var] = os.environ[server_var]
+        extra.update(_oauth_refresh_child_env(self._settings.port))
         child_env = build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
@@ -182,6 +195,10 @@ class CcMgrHost:
             child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = extra.get(
                 "CC_MGR_IDLE_REAP_INTERVAL_MS", "60000"
             )
+        if "AWB_OAUTH_REFRESH_URL" not in child_env:
+            child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
+        if "AWB_OAUTH_REFRESH_SECRET" not in child_env:
+            child_env["AWB_OAUTH_REFRESH_SECRET"] = extra["AWB_OAUTH_REFRESH_SECRET"]
         return child_env
 
     def ensure_daemon(self, operator: Operator | str) -> Path:

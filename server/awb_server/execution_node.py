@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -35,6 +35,11 @@ from .term import TermError, TermHost
 class RpcBody(BaseModel):
     method: str
     params: dict[str, Any] | None = Field(default=None)
+
+
+class OAuthRefreshBody(BaseModel):
+    staleToken: str | None = None
+    stale_token: str | None = None
 
 
 _WS_CLOSE_REASON_MAX_BYTES = 123
@@ -248,6 +253,40 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         if gateway_proxy is not None:
             gateway_proxy.stop()
             set_gateway_proxy(None)
+
+    def _loopback_client(request: Request) -> bool:
+        host = request.client.host if request.client else ""
+        return host in {"127.0.0.1", "::1", "localhost", "testclient"}
+
+    @app.post("/internal/claude/oauth/refresh")
+    def claude_oauth_refresh(
+        request: Request,
+        payload: OAuthRefreshBody = Body(default_factory=OAuthRefreshBody),
+        authorization: str | None = Header(default=None),
+    ) -> Any:
+        """Loopback-only 401 callback for AWB-hosted cc-mgr. Never returns refreshToken."""
+        if not _loopback_client(request):
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "loopback only", "code": "oauth_refresh_forbidden"},
+            )
+        presented = extract_bearer(authorization) or ""
+        if not secrets_equal(presented, engine_auth.oauth_refresh_secret()):
+            raise HTTPException(
+                status_code=401,
+                detail={"error": "oauth refresh secret invalid", "code": "oauth_refresh_unauthorized"},
+            )
+        stale = None
+        raw = payload.staleToken or payload.stale_token
+        if isinstance(raw, str) and raw.strip():
+            stale = raw.strip()
+        token = engine_auth.get_fresh_access_token(stale)
+        if not token:
+            return JSONResponse(
+                status_code=401,
+                content={"token": None, "error": "oauth_refresh_failed", "code": "oauth_refresh_failed"},
+            )
+        return {"token": token}
 
     @app.get("/health")
     def health() -> dict[str, Any]:

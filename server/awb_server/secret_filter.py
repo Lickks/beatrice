@@ -23,6 +23,7 @@ SECRET_ENV_KEYS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "AWB_ADMIN_TOKEN",
+    "AWB_OAUTH_REFRESH_SECRET",
     "AWB_MYSQL_PASSWORD",
     "MYSQL_PWD",
     "MYSQL_PASSWORD",
@@ -36,6 +37,8 @@ TOOL_UNSET_KEYS: tuple[str, ...] = (
     "CLAUDE_CODE_RATE_LIMIT_TIER",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
+    "AWB_OAUTH_REFRESH_SECRET",
+    "AWB_OAUTH_REFRESH_URL",
 )
 
 _MIN_SECRET_LEN = 12
@@ -67,6 +70,7 @@ def collect_secret_values(extra: dict[str, str] | None = None) -> tuple[str, ...
         from . import engine_auth
 
         oauth = engine_auth.load_oauth(refresh_if_needed=False)
+        _add(found, engine_auth.oauth_refresh_secret())
     except Exception:  # noqa: BLE001
         oauth = None
     if isinstance(oauth, dict):

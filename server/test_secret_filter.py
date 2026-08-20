@@ -35,6 +35,7 @@ class SecretFilterTests(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        engine_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
         secret_filter._cached = None  # type: ignore[attr-defined]
         self._tmpdir.cleanup()

@@ -318,10 +318,16 @@ export interface SessionRegistryOptions {
   onApprovalRequest?: ApprovalRequestForwarder;
   /**
    * Called when a session's SDK getOAuthToken fires (401 on the subscription
-   * token). Implementation should send a reverse-request RPC to the client.
+   * token). Implementation should send a reverse-request RPC to the client
+   * (SSH) or hit the Node loopback refresher (AWB-hosted).
    * If not provided, sessions get no refresh callback (pre-refresh behavior).
    */
   onOAuthRefresh?: OAuthRefreshForwarder;
+  /**
+   * AWB-hosted daemons refresh against the Node loopback and do not need a
+   * desktop client attached. SSH/remote still requires an attached client.
+   */
+  allowDetachedOAuthRefresh?: boolean;
   logger?: {
     debug(msg: string, ctx?: Record<string, unknown>): void;
     info(msg: string, ctx?: Record<string, unknown>): void;
@@ -346,6 +352,7 @@ export class SessionRegistry {
   private readonly bufferCapacity: number;
   private readonly onApprovalRequest?: ApprovalRequestForwarder;
   private readonly onOAuthRefresh?: OAuthRefreshForwarder;
+  private readonly allowDetachedOAuthRefresh: boolean;
   private readonly killSettleWatchdogMs: number;
   private readonly killCloseGraceMs: number;
   private readonly idleTtlMs: number;
@@ -358,6 +365,7 @@ export class SessionRegistry {
     this.bufferCapacity = opts.bufferCapacity ?? DEFAULT_BUFFER_CAPACITY;
     this.onApprovalRequest = opts.onApprovalRequest;
     this.onOAuthRefresh = opts.onOAuthRefresh;
+    this.allowDetachedOAuthRefresh = opts.allowDetachedOAuthRefresh === true;
     this.killSettleWatchdogMs = opts.killSettleWatchdogMs ?? DEFAULT_KILL_SETTLE_WATCHDOG_MS;
     this.killCloseGraceMs = opts.killCloseGraceMs ?? DEFAULT_KILL_CLOSE_GRACE_MS;
     this.idleTtlMs = opts.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
@@ -520,18 +528,24 @@ export class SessionRegistry {
     const getOAuthToken: (() => Promise<string | null>) | undefined =
       this.onOAuthRefresh && opts.env.CLAUDE_CODE_OAUTH_TOKEN
         ? async () => {
-            if (!sessionRef?.attachedNotify) {
+            if (!sessionRef?.attachedNotify && !this.allowDetachedOAuthRefresh) {
               this.logger.warn('getOAuthToken fired without attached client — returning null', {
                 sessionId: opts.sessionId,
               });
               return null;
             }
             try {
+              const stale = opts.env.CLAUDE_CODE_OAUTH_TOKEN;
               const result = await this.onOAuthRefresh!(opts.sessionId, {
                 sessionId: opts.sessionId,
+                staleToken: stale,
               });
-              // 不回写 opts.env:远端 daemon 不会用旧 env 重建 Query(rewind/fork 不支持),
-              // 重连 fresh-start 的 env 由 desktop 重新下发(desktop 侧才是 token 事实源)。
+              if (result.token) {
+                opts.env.CLAUDE_CODE_OAUTH_TOKEN = result.token;
+                if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+                  process.env.CLAUDE_CODE_OAUTH_TOKEN = result.token;
+                }
+              }
               return result.token ?? null;
             } catch (err) {
               // Old desktop (UNKNOWN_METHOD) / RPC timeout / refresh failure all land

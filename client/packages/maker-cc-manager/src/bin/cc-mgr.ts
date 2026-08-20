@@ -39,6 +39,45 @@ function parseEnvMs(name: string, defaultValue: number): number {
   return parseEnvInt(name, defaultValue);
 }
 
+const AWB_OAUTH_REFRESH_TIMEOUT_MS = 12_000;
+
+async function refreshAwbHostedOAuth(staleToken?: string): Promise<OAuthRefreshResult> {
+  const url = (process.env.AWB_OAUTH_REFRESH_URL || '').trim();
+  const secret = (process.env.AWB_OAUTH_REFRESH_SECRET || '').trim();
+  if (!url || !secret) {
+    console.error('[cc-mgr] AWB oauth refresh skipped: missing URL or secret');
+    return { token: null };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AWB_OAUTH_REFRESH_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify(staleToken ? { staleToken } : {}),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.error(`[cc-mgr] AWB oauth refresh HTTP ${res.status}`);
+      return { token: null };
+    }
+    const data = (await res.json()) as { token?: unknown };
+    const token = typeof data.token === 'string' && data.token.trim() ? data.token.trim() : null;
+    return { token };
+  } catch (err) {
+    console.error(
+      '[cc-mgr] AWB oauth refresh failed',
+      err instanceof Error ? err.message : String(err),
+    );
+    return { token: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Strip Anthropic / Claude auth env keys from this daemon's process.env so
  * the SDK's spawn merge (`{ ...process.env, ...userEnv }`) cannot leak a
@@ -417,20 +456,27 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
         { timeoutMs: 120_000 },
       );
     },
-    onOAuthRefresh: async (sessionId: string, params: OAuthRefreshParams): Promise<OAuthRefreshResult> => {
-      const ctx = getAttachedClientCtx?.(sessionId);
-      if (!ctx) {
-        throw new Error('no attached client for session ' + sessionId);
-      }
-      // 30s:desktop 侧 getFreshSubscriptionToken 是一次 token 端点网络刷新;超时 /
-      // UNKNOWN_METHOD(旧 desktop)由 registry 的 catch 落成 null → SDK 报鉴权错误。
-      return await server.sendRequest<OAuthRefreshResult>(
-        ctx,
-        SERVER_METHODS.OAUTH_REFRESH,
-        params,
-        { timeoutMs: 30_000 },
-      );
-    },
+    onOAuthRefresh: noStripEnv
+      ? async (_sessionId: string, params: OAuthRefreshParams): Promise<OAuthRefreshResult> => {
+          // AWB-hosted: Node owns the Claude login. Refresh on loopback; do not
+          // reverse-RPC the desktop (it stripped CLAUDE_CODE_OAUTH_TOKEN).
+          return await refreshAwbHostedOAuth(params.staleToken);
+        }
+      : async (sessionId: string, params: OAuthRefreshParams): Promise<OAuthRefreshResult> => {
+          const ctx = getAttachedClientCtx?.(sessionId);
+          if (!ctx) {
+            throw new Error('no attached client for session ' + sessionId);
+          }
+          // 30s:desktop 侧 getFreshSubscriptionToken 是一次 token 端点网络刷新;超时 /
+          // UNKNOWN_METHOD(旧 desktop)由 registry 的 catch 落成 null → SDK 报鉴权错误。
+          return await server.sendRequest<OAuthRefreshResult>(
+            ctx,
+            SERVER_METHODS.OAUTH_REFRESH,
+            params,
+            { timeoutMs: 30_000 },
+          );
+        },
+    allowDetachedOAuthRefresh: noStripEnv,
     logger: {
       debug: (msg, ctx) => console.error('[cc-mgr][debug]', msg, ctx ?? ''),
       info: (msg, ctx) => console.error('[cc-mgr][info]', msg, ctx ?? ''),

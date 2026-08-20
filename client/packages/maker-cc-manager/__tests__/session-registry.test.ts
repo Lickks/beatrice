@@ -883,7 +883,24 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
 
     expect(captured[0]?.getOAuthToken).toBeDefined();
     await expect(captured[0]!.getOAuthToken!()).resolves.toBe('tok-fresh');
-    expect(forwarder).toHaveBeenCalledWith('s1', { sessionId: 's1' });
+    expect(forwarder).toHaveBeenCalledWith('s1', { sessionId: 's1', staleToken: 'tok-stale' });
+  });
+
+  it('AWB detached refresh: allowDetachedOAuthRefresh 无 attached client 仍转发并回写 env', async () => {
+    const { factory, captured } = captureFactory();
+    const env = { ...OAUTH_ENV };
+    const forwarder = vi.fn(async () => ({ token: 'tok-fresh' }));
+    const registry = new SessionRegistry({
+      sdkQueryFactory: factory,
+      onOAuthRefresh: forwarder,
+      allowDetachedOAuthRefresh: true,
+    });
+    registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env });
+
+    await expect(captured[0]!.getOAuthToken!()).resolves.toBe('tok-fresh');
+    expect(forwarder).toHaveBeenCalledWith('s1', { sessionId: 's1', staleToken: 'tok-stale' });
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok-fresh');
+    registry.dispose();
   });
 
   it('无 attached client → 不转发,直接 null', async () => {

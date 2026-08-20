@@ -26,4 +26,32 @@ describe('remote Claude environment', () => {
     });
     expect(controllerEnv.CLAUDE_CONFIG_DIR).toContain('C:\\Users\\Admin');
   });
+
+  it('copies AWB-hosted OAuth env from process.env when desktop stripped it', () => {
+    const prev = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'node-access';
+    try {
+      const remoteEnv = prepareRemoteClaudeEnv({ ANTHROPIC_MODEL: 'claude-sonnet-4-5' }, '/home/op');
+      expect(remoteEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe('node-access');
+      expect(remoteEnv.ANTHROPIC_MODEL).toBe('claude-sonnet-4-5');
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = prev;
+    }
+  });
+
+  it('does not overwrite an explicit session OAuth token', () => {
+    const prev = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'node-access';
+    try {
+      const remoteEnv = prepareRemoteClaudeEnv(
+        { CLAUDE_CODE_OAUTH_TOKEN: 'desktop-access' },
+        '/home/op',
+      );
+      expect(remoteEnv.CLAUDE_CODE_OAUTH_TOKEN).toBe('desktop-access');
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = prev;
+    }
+  });
 });

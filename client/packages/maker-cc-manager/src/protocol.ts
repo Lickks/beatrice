@@ -40,7 +40,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.10' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.11' as const;
 
 export type RpcId = number;
 
@@ -360,12 +360,13 @@ export interface ApprovalRequestParams {
  */
 export interface OAuthRefreshParams {
   /**
-   * Session asking for the refresh. Deliberately the only field: desktop's own
-   * env/credential store is the source of truth for the stale-token baseline,
-   * and echoing the daemon-side token back over the wire would widen the
-   * token's exposure surface for no consumer.
+   * Session asking for the refresh. Desktop's credential store is the source
+   * of truth for SSH/remote; AWB-hosted daemons pass staleToken so the Node
+   * loopback refresher can skip a rotation when the store already moved on.
    */
   sessionId: string;
+  /** Access token that just hit 401. Additive; old desktops ignore it. */
+  staleToken?: string;
 }
 
 export interface OAuthRefreshResult {

@@ -91,6 +91,8 @@ _AGENT_ENV_KEYS = frozenset(
         "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_MODEL",
+        "AWB_OAUTH_REFRESH_URL",
+        "AWB_OAUTH_REFRESH_SECRET",
     }
 )
 

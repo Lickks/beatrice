@@ -144,6 +144,8 @@ def test_daemon_env_drops_server_secrets() -> None:
             # defaults still applied when not set
             assert env["CC_MGR_MAX_LIVE_SESSIONS"] == "5"
             assert env["CC_MGR_IDLE_REAP_INTERVAL_MS"] == "60000"
+            assert env["AWB_OAUTH_REFRESH_URL"].endswith("/internal/claude/oauth/refresh")
+            assert env["AWB_OAUTH_REFRESH_SECRET"]
         finally:
             for name, value in saved.items():
                 if value is None:

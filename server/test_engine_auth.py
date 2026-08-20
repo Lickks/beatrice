@@ -40,7 +40,9 @@ class EngineAuthTests(unittest.TestCase):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+        engine_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        engine_auth._refresh_inflight = False  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
     def test_default_mode_gateway(self) -> None:
@@ -328,6 +330,86 @@ class EngineAuthTests(unittest.TestCase):
         self.assertTrue(status.subscription.get("configured"))
         self.assertTrue(status.subscription.get("unused_in_gateway"))
         self.assertEqual(status.subscription.get("subscription_type"), "max")
+
+    def test_spawn_load_does_not_block_on_expiring_token(self) -> None:
+        soon = int(__import__("time").time() * 1000) + 60_000
+        engine_auth.save_oauth(
+            {
+                "accessToken": "at-old",
+                "refreshToken": "rt",
+                "expiresAt": soon,
+            }
+        )
+        kicked = {"n": 0}
+        orig_kick = engine_auth._kick_background_refresh
+        engine_auth._kick_background_refresh = lambda: kicked.__setitem__("n", kicked["n"] + 1)  # type: ignore[assignment]
+        try:
+            loaded = engine_auth.load_oauth(refresh_if_needed=True)
+        finally:
+            engine_auth._kick_background_refresh = orig_kick  # type: ignore[assignment]
+        assert loaded is not None
+        self.assertEqual(loaded["accessToken"], "at-old")
+        self.assertEqual(kicked["n"], 1)
+
+    def test_force_refresh_skips_when_store_already_moved_on(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-new", "refreshToken": "rt"})
+        calls = {"n": 0}
+
+        def boom(_current):
+            calls["n"] += 1
+            return None, False
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = boom  # type: ignore[assignment]
+        try:
+            out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        assert out is not None
+        self.assertEqual(out["accessToken"], "at-new")
+        self.assertEqual(calls["n"], 0)
+
+    def test_force_refresh_failure_returns_none(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-old", "refreshToken": "rt"})
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = lambda _current: (None, False)  # type: ignore[assignment]
+        try:
+            out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertIsNone(out)
+
+    def test_force_refresh_persists_new_access_token(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-old", "refreshToken": "rt"})
+
+        def fake_refresh(current):
+            nxt = dict(current)
+            nxt["accessToken"] = "at-fresh"
+            nxt["refreshToken"] = "rt-rotated"
+            return nxt, False
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = fake_refresh  # type: ignore[assignment]
+        try:
+            token = engine_auth.get_fresh_access_token("at-old")
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertEqual(token, "at-fresh")
+        loaded = engine_auth.load_oauth(refresh_if_needed=False)
+        assert loaded is not None
+        self.assertEqual(loaded["accessToken"], "at-fresh")
+        self.assertEqual(loaded["refreshToken"], "rt-rotated")
+
+    def test_invalid_grant_force_returns_none(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-old", "refreshToken": "rt-dead"})
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = lambda _current: (None, True)  # type: ignore[assignment]
+        try:
+            out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertIsNone(out)
 
 
 if __name__ == "__main__":

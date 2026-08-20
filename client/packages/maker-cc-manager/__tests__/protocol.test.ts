@@ -22,8 +22,8 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle for authoritative context usage snapshots', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.9');
+  it('bumps the daemon bundle for node-local subscription oauth refresh', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.11');
   });
 
   it('METHODS has expected method names', () => {
