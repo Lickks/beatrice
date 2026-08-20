@@ -734,9 +734,71 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                                                  "output_tokens": 6, "total_tokens": 10,
                                                  "total_cost_usd": 0.0, "turns": 2, "sessions": 2}])
             self.assertEqual(result["per_operator"][0]["daily"][0]["total_tokens"], 10)
+            self.assertEqual(result["per_operator"][0]["node_count"], 2)
+            self.assertEqual(len(result["per_node"]), 2)
+            self.assertEqual({row["name"] for row in result["per_node"]}, {"node-a", "node-b"})
+            self.assertEqual(result["per_node"][0]["totals"]["total_tokens"], 5)
+            self.assertEqual(result["per_node"][0]["per_operator"][0]["operator"], "alice")
             self.assertTrue(result["complete"])
+            self.assertEqual(result["node_failures"], [])
             self.assertEqual(len(requested), 2)
             self.assertTrue(all(row["params"] == {"start_date": "2026-08-18", "end_date": "2026-08-18"} for row in requested))
+
+    def test_usage_keeps_failed_nodes_in_per_node(self) -> None:
+        import json
+        import urllib.error
+
+        requested: list[dict] = []
+
+        class NodeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self):
+                return json.dumps({"result": self.payload}).encode()
+
+        def urlopen(request, timeout=0):
+            body = json.loads(request.data)
+            requested.append(body)
+            if "node-b.example" in request.full_url:
+                raise urllib.error.URLError("timed out")
+            return NodeResponse({
+                "totals": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5, "turns": 1, "operators": 1},
+                "daily": [{"day": "2026-08-18", "input_tokens": 2, "output_tokens": 3, "total_tokens": 5, "turns": 1, "sessions": 1}],
+                "models": [{"model": "model-a", "total_tokens": 5, "turns": 1}],
+                "per_operator": [{"operator": "alice", "total_tokens": 5, "turns": 1, "daily": [{"day": "2026-08-18", "total_tokens": 5}]}],
+            })
+
+        store = InMemoryControlStore()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ), patch("awb_server.main.urllib.request.urlopen", side_effect=urlopen):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            created = {name: service.create_node(name=name, public_url=f"https://{name}.example")["node"]
+                       for name in ("node-a", "node-b")}
+            result = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                "method": "admin_usage_overview",
+                "params": {"start_date": "2026-08-18", "end_date": "2026-08-18"},
+            }).json()["result"]
+            self.assertEqual(result["totals"]["total_tokens"], 5)
+            self.assertFalse(result["complete"])
+            self.assertEqual(len(result["per_node"]), 2)
+            failed = next(row for row in result["per_node"] if row["node_id"] == created["node-b"]["id"])
+            ok = next(row for row in result["per_node"] if row["node_id"] == created["node-a"]["id"])
+            self.assertEqual(ok["totals"]["total_tokens"], 5)
+            self.assertNotIn("error", ok)
+            self.assertEqual(failed["totals"]["total_tokens"], 0)
+            self.assertIn("unavailable", failed["error"])
+            self.assertEqual(result["node_failures"][0]["node_id"], created["node-b"]["id"])
 
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
         store = InMemoryControlStore()

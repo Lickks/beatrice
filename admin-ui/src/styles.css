@@ -1088,7 +1088,143 @@ pre.pack {
   overflow-x: auto;
 }
 
-/* ── 用量页：排行条 / 按账号卡片 / 日期区间 ── */
+/* ── 用量页：范围下钻 / 排行条 / 节点卡片 / 日期区间 ── */
+.usage-crumb {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.crumb-sep {
+  color: var(--faint);
+}
+
+button.crumb-link {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+button.crumb-link:hover {
+  color: var(--text-strong);
+  text-decoration-color: var(--text-strong);
+}
+
+.usage-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.15rem 0 0.85rem;
+}
+
+.usage-scope {
+  appearance: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.08rem;
+  min-width: 7.2rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 0.42rem 0.75rem;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: var(--shadow-panel);
+  transition:
+    border-color var(--motion-fast, 150ms) ease,
+    background var(--motion-fast, 150ms) ease;
+}
+
+.usage-scope:hover {
+  border-color: var(--border-strong);
+}
+
+.usage-scope.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.usage-scope.warn:not(.active) {
+  border-color: var(--warn);
+}
+
+.usage-scope-k {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.usage-scope-n {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-scope.active .usage-scope-n,
+.usage-scope.warn:not(.active) .usage-scope-n {
+  color: inherit;
+  opacity: 0.82;
+}
+
+button.crumb-link:hover:not(:disabled),
+button.rank-link:hover:not(:disabled) {
+  background: none;
+  transform: none;
+}
+
+button.crumb-link:active:not(:disabled),
+button.rank-link:active:not(:disabled),
+button.usage-scope:active:not(:disabled),
+button.op-card:active:not(:disabled) {
+  transform: none;
+}
+
+button.usage-scope:hover:not(:disabled) {
+  background: var(--panel);
+  transform: none;
+}
+
+button.usage-scope.active:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+button.op-card:hover:not(:disabled) {
+  background: var(--panel);
+}
+
+.panel .op-grid {
+  margin: 0.35rem 0 0;
+}
+
+.usage-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.85rem;
+  align-items: start;
+  margin: 0.9rem 0 1.4rem;
+}
+
+.usage-split .panel {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .usage-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+
 .range-presets {
   display: inline-flex;
   align-items: center;
@@ -1202,8 +1338,18 @@ pre.pack {
 }
 
 .rank-link {
+  appearance: none;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
   text-decoration: none;
   color: inherit;
+  cursor: pointer;
 }
 
 .op-grid {
@@ -1214,15 +1360,20 @@ pre.pack {
 }
 
 .op-card {
+  appearance: none;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  width: 100%;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.9rem 1rem;
+  font: inherit;
+  text-align: left;
   text-decoration: none;
   color: inherit;
+  cursor: pointer;
   box-shadow: var(--shadow-panel);
   transition:
     border-color var(--motion-fast, 150ms) ease,

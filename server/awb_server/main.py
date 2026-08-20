@@ -703,6 +703,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         daily_map: dict[str, dict[str, Any]] = {}
         model_map: dict[str, dict[str, Any]] = {}
         operator_map: dict[str, dict[str, Any]] = {}
+        operator_nodes: dict[str, set[str]] = {}
+        per_node: list[dict[str, Any]] = []
         total_fields = (
             "input_tokens",
             "output_tokens",
@@ -713,50 +715,195 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "turns_with_usage",
             "sessions",
         )
-        totals: dict[str, Any] = {field: 0 for field in total_fields}
-        totals["total_cost_usd"] = 0.0
+        empty_totals: dict[str, Any] = {field: 0 for field in total_fields}
+        empty_totals["total_cost_usd"] = 0.0
+        empty_totals["operators"] = 0
+        totals: dict[str, Any] = dict(empty_totals)
         failures: list[dict[str, str]] = []
-        for node in _nodes():
-            try:
-                usage = _node_admin_call(
-                    node["id"],
-                    "usage_overview",
-                    {"start_date": start.isoformat(), "end_date": end.isoformat()},
+
+        def _empty_totals() -> dict[str, Any]:
+            return dict(empty_totals)
+
+        def _remap_operators(rows: list[Any]) -> list[dict[str, Any]]:
+            mapped: list[dict[str, Any]] = []
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                raw_name = str(row.get("operator") or "unknown")
+                name = users_by_id.get(raw_name, raw_name)
+                daily_rows = []
+                for daily_row in row.get("daily") or []:
+                    if not isinstance(daily_row, dict):
+                        continue
+                    bucket = str(daily_row.get("day") or "")
+                    if not bucket:
+                        continue
+                    daily_rows.append(
+                        {
+                            "day": bucket,
+                            "total_tokens": int(daily_row.get("total_tokens") or 0),
+                            "total_cost_usd": float(daily_row.get("total_cost_usd") or 0),
+                        }
+                    )
+                mapped.append(
+                    {
+                        "operator": name,
+                        "operator_id": raw_name if raw_name in users_by_id else "",
+                        "input_tokens": int(row.get("input_tokens") or 0),
+                        "output_tokens": int(row.get("output_tokens") or 0),
+                        "total_tokens": int(row.get("total_tokens") or 0),
+                        "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                        "turns": int(row.get("turns") or 0),
+                        "daily": sorted(daily_rows, key=lambda item: item["day"]),
+                    }
                 )
-            except ControlPlaneError as error:
-                failures.append({"node_id": node["id"], "error": str(error)})
-                continue
-            for field in total_fields:
-                totals[field] += int((usage.get("totals") or {}).get(field) or 0)
-            totals["total_cost_usd"] += float((usage.get("totals") or {}).get("total_cost_usd") or 0)
-            for row in usage.get("daily") or []:
+            mapped.sort(key=lambda item: item["total_tokens"], reverse=True)
+            return mapped
+
+        def _copy_daily(rows: list[Any]) -> list[dict[str, Any]]:
+            copied: list[dict[str, Any]] = []
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
                 key = str(row.get("day") or "")
                 day_key = key[:10]
                 if not key or day_key < start.isoformat() or day_key > end.isoformat():
                     continue
+                copied.append(
+                    {
+                        "day": key,
+                        "input_tokens": int(row.get("input_tokens") or 0),
+                        "output_tokens": int(row.get("output_tokens") or 0),
+                        "total_tokens": int(row.get("total_tokens") or 0),
+                        "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                        "turns": int(row.get("turns") or 0),
+                        "sessions": int(row.get("sessions") or 0),
+                    }
+                )
+            copied.sort(key=lambda item: item["day"])
+            return copied
+
+        def _copy_models(rows: list[Any]) -> list[dict[str, Any]]:
+            copied: list[dict[str, Any]] = []
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                copied.append(
+                    {
+                        "model": str(row.get("model") or "unknown"),
+                        "input_tokens": int(row.get("input_tokens") or 0),
+                        "output_tokens": int(row.get("output_tokens") or 0),
+                        "total_tokens": int(row.get("total_tokens") or 0),
+                        "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                        "turns": int(row.get("turns") or 0),
+                    }
+                )
+            copied.sort(key=lambda item: item["total_tokens"], reverse=True)
+            return copied
+
+        for node in _nodes():
+            node_id = str(node.get("id") or "")
+            node_name = str(node.get("name") or node_id)
+            node_status = str(node.get("status") or "offline")
+            try:
+                usage = _node_admin_call(
+                    node_id,
+                    "usage_overview",
+                    {"start_date": start.isoformat(), "end_date": end.isoformat()},
+                )
+            except ControlPlaneError as error:
+                message = str(error)
+                failures.append({"node_id": node_id, "name": node_name, "error": message})
+                per_node.append(
+                    {
+                        "node_id": node_id,
+                        "name": node_name,
+                        "status": node_status,
+                        "error": message,
+                        "totals": _empty_totals(),
+                        "daily": [],
+                        "models": [],
+                        "per_operator": [],
+                    }
+                )
+                continue
+            if not isinstance(usage, dict):
+                usage = {}
+            node_totals = _empty_totals()
+            raw_totals = usage.get("totals") or {}
+            if not isinstance(raw_totals, dict):
+                raw_totals = {}
+            for field in total_fields:
+                node_totals[field] = int(raw_totals.get(field) or 0)
+                totals[field] += node_totals[field]
+            node_totals["total_cost_usd"] = float(raw_totals.get("total_cost_usd") or 0)
+            totals["total_cost_usd"] += node_totals["total_cost_usd"]
+            node_daily = _copy_daily(usage.get("daily") or [])
+            node_models = _copy_models(usage.get("models") or [])
+            node_operators = _remap_operators(usage.get("per_operator") or [])
+            node_totals["operators"] = len(node_operators)
+            per_node.append(
+                {
+                    "node_id": node_id,
+                    "name": node_name,
+                    "status": node_status,
+                    "totals": node_totals,
+                    "daily": node_daily,
+                    "models": node_models,
+                    "per_operator": node_operators,
+                }
+            )
+            for row in node_daily:
+                key = str(row["day"])
                 target = daily_map.setdefault(
                     key,
-                    {"day": key, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "total_cost_usd": 0.0, "turns": 0, "sessions": 0},
+                    {
+                        "day": key,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                        "total_cost_usd": 0.0,
+                        "turns": 0,
+                        "sessions": 0,
+                    },
                 )
                 for field in ("input_tokens", "output_tokens", "total_tokens", "turns", "sessions"):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
-            for row in usage.get("models") or []:
-                key = str(row.get("model") or "unknown")
+            for row in node_models:
+                key = str(row["model"])
                 target = model_map.setdefault(
                     key,
-                    {"model": key, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "total_cost_usd": 0.0, "turns": 0},
+                    {
+                        "model": key,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                        "total_cost_usd": 0.0,
+                        "turns": 0,
+                    },
                 )
                 for field in ("input_tokens", "output_tokens", "total_tokens", "turns"):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
-            for row in usage.get("per_operator") or []:
-                raw_name = str(row.get("operator") or "unknown")
-                name = users_by_id.get(raw_name, raw_name)
+            for row in node_operators:
+                name = str(row["operator"])
                 target = operator_map.setdefault(
                     name,
-                    {"operator": name, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "total_cost_usd": 0.0, "turns": 0, "daily": []},
+                    {
+                        "operator": name,
+                        "operator_id": str(row.get("operator_id") or ""),
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                        "total_cost_usd": 0.0,
+                        "turns": 0,
+                        "daily": [],
+                    },
                 )
+                if row.get("operator_id") and not target.get("operator_id"):
+                    target["operator_id"] = str(row["operator_id"])
+                operator_nodes.setdefault(name, set()).add(node_id)
                 for field in ("input_tokens", "output_tokens", "total_tokens", "turns"):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
@@ -765,12 +912,17 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     bucket = str(daily_row.get("day") or "")
                     if not bucket:
                         continue
-                    point = daily_values.setdefault(bucket, {"day": bucket, "total_tokens": 0, "total_cost_usd": 0.0})
+                    point = daily_values.setdefault(
+                        bucket, {"day": bucket, "total_tokens": 0, "total_cost_usd": 0.0}
+                    )
                     point["total_tokens"] += int(daily_row.get("total_tokens") or 0)
                     point["total_cost_usd"] += float(daily_row.get("total_cost_usd") or 0)
         totals["operators"] = len(operator_map)
         for target in operator_map.values():
+            name = str(target["operator"])
             target["daily"] = sorted(target.pop("_daily", {}).values(), key=lambda row: row["day"])
+            target["node_count"] = len(operator_nodes.get(name) or [])
+        per_node.sort(key=lambda row: int((row.get("totals") or {}).get("total_tokens") or 0), reverse=True)
         return {
             "days": days,
             "start_date": start.isoformat(),
@@ -780,6 +932,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "daily": sorted(daily_map.values(), key=lambda row: row["day"]),
             "models": sorted(model_map.values(), key=lambda row: row["total_tokens"], reverse=True),
             "per_operator": sorted(operator_map.values(), key=lambda row: row["total_tokens"], reverse=True),
+            "per_node": per_node,
             "node_failures": failures,
             "complete": not failures,
         }

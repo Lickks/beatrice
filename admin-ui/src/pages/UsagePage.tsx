@@ -1,10 +1,8 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
 import { IconRefresh } from "../icons";
-
-type Tab = "global" | "perOp";
 
 /** 总 token 用中文量级：万 / 亿（不用 k/M），与账号详情用量页一致 */
 function fmt(n: number) {
@@ -13,10 +11,6 @@ function fmt(n: number) {
   if (abs >= 100_000_000) {
     const s = (v / 100_000_000).toFixed(2).replace(/\.?0+$/, "");
     return `${s}亿`;
-  }
-  if (abs >= 10_000) {
-    const s = (v / 10_000).toFixed(2).replace(/\.?0+$/, "");
-    return `${s}万`;
   }
   const s = (v / 10_000).toFixed(2).replace(/\.?0+$/, "");
   return `${s}万`;
@@ -35,8 +29,11 @@ function fmtCost(n: number) {
 type DailyRow = {
   day: string;
   total_tokens: number;
-  total_cost_usd: number;
-  turns: number;
+  total_cost_usd?: number;
+  turns?: number;
+  sessions?: number;
+  input_tokens?: number;
+  output_tokens?: number;
 };
 
 type ModelRow = {
@@ -48,10 +45,34 @@ type ModelRow = {
 
 type OpRow = {
   operator: string;
+  operator_id?: string;
   total_tokens: number;
   total_cost_usd: number;
   turns: number;
-  daily: Array<{ day: string; total_tokens: number }>;
+  node_count?: number;
+  daily: DailyRow[];
+};
+
+type Totals = {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  total_cost_usd?: number;
+  turns?: number;
+  turns_with_usage?: number;
+  sessions?: number;
+  operators?: number;
+};
+
+type NodeRow = {
+  node_id: string;
+  name: string;
+  status?: string;
+  error?: string;
+  totals: Totals;
+  daily: DailyRow[];
+  models: ModelRow[];
+  per_operator: OpRow[];
 };
 
 type Overview = {
@@ -59,27 +80,38 @@ type Overview = {
   start_date: string;
   end_date: string;
   granularity: "day" | "hour";
-  totals: any;
+  totals: Totals;
   daily: DailyRow[];
   models: ModelRow[];
   per_operator: OpRow[];
+  per_node: NodeRow[];
+  node_failures?: Array<{ node_id: string; error: string }>;
+  complete?: boolean;
 };
 
-/** 横向排行条：宽 = value/max，右侧数字，可整体可点击 */
+const EMPTY_TOTALS: Totals = {
+  input_tokens: 0,
+  output_tokens: 0,
+  total_tokens: 0,
+  total_cost_usd: 0,
+  turns: 0,
+  turns_with_usage: 0,
+  sessions: 0,
+  operators: 0,
+};
+
 function RankBar({
   label,
   sub,
   value,
   max,
-  to,
-  color,
+  onClick,
 }: {
   label: string;
   sub?: string;
   value: number;
   max: number;
-  to?: string;
-  color?: string;
+  onClick?: () => void;
 }) {
   const w = max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
   const body = (
@@ -89,25 +121,18 @@ function RankBar({
         {sub && <div className="rank-sub">{sub}</div>}
       </div>
       <div className="rank-track">
-        <div
-          className="rank-fill"
-          style={{
-            width: `${w}%`,
-            ...(color ? { background: color } : {}),
-          }}
-        />
+        <div className="rank-fill" style={{ width: `${w}%` }} />
       </div>
       <div className="rank-num" title={`${fmtExact(value)} tokens`}>
         {fmt(value)}
       </div>
     </div>
   );
-  return to ? (
-    <Link className="rank-link" to={to}>
+  if (!onClick) return body;
+  return (
+    <button type="button" className="rank-link" onClick={onClick}>
       {body}
-    </Link>
-  ) : (
-    body
+    </button>
   );
 }
 
@@ -126,14 +151,151 @@ function addDaysISO(iso: string, n: number) {
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
+function nodeStatusLabel(status?: string) {
+  if (status === "online") return "在线";
+  if (status === "maintenance") return "维护";
+  if (status === "degraded") return "降级";
+  if (status === "offline") return "离线";
+  return status || "未知";
+}
+
+function nodeStatusTone(status?: string, error?: string) {
+  if (error) return "danger";
+  if (status === "online") return "ok";
+  if (status === "maintenance" || status === "degraded") return "warn";
+  return "neutral";
+}
+
+function MiniTrend({ daily, granularity }: { daily: DailyRow[]; granularity: "day" | "hour" }) {
+  const max = Math.max(1, ...daily.map((row) => row.total_tokens || 0));
+  return (
+    <div className="op-mini">
+      {daily.map((row) => (
+        <div
+          key={row.day}
+          className="op-mini-bar"
+          title={`${row.day}${granularity === "hour" ? "时" : ""}：${fmtExact(row.total_tokens || 0)} tokens`}
+          style={{
+            height: `${Math.max(row.total_tokens ? 12 : 2, Math.round(((row.total_tokens || 0) / max) * 100))}%`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TrendPanel({ data, daily }: { data: Overview; daily: DailyRow[] }) {
+  const maxBar = Math.max(1, ...daily.map((row) => row.total_tokens || 0));
+  return (
+    <div className="panel">
+      <h3>
+        {data.granularity === "hour" ? "按小时趋势" : "按日趋势"}
+        <span className="muted" style={{ fontWeight: 400, marginLeft: ".5rem", fontSize: "12px" }}>
+          {data.granularity === "hour" ? `${data.start_date} 每小时` : `${data.start_date} 至 ${data.end_date}`}
+        </span>
+      </h3>
+      {daily.length ? (
+        <div className="usage-bars">
+          {daily.map((row) => {
+            const h = Math.round(((row.total_tokens || 0) / maxBar) * 100);
+            return (
+              <div
+                className="usage-bar"
+                key={row.day}
+                title={`${row.day}：${fmtExact(row.total_tokens || 0)} tokens · $${Number(
+                  row.total_cost_usd || 0,
+                ).toFixed(4)} · ${row.turns || 0} turns`}
+              >
+                <div
+                  className="usage-bar-fill"
+                  style={{ height: `${Math.max(h, row.total_tokens ? 2 : 0)}%` }}
+                />
+                <div className="usage-bar-label">
+                  {data.granularity === "hour" ? `${row.day.slice(11)}时` : row.day.slice(5)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="empty">暂无趋势</div>
+      )}
+    </div>
+  );
+}
+
+function KpiCards({ totals }: { totals: Totals }) {
+  return (
+    <div className="cards">
+      <div className="card">
+        <div className="n">{fmt(totals.total_tokens || 0)}</div>
+        <div className="l">总 tokens</div>
+      </div>
+      <div className="card">
+        <div className="n">{fmt(totals.input_tokens || 0)}</div>
+        <div className="l">input</div>
+      </div>
+      <div className="card">
+        <div className="n">{fmt(totals.output_tokens || 0)}</div>
+        <div className="l">output</div>
+      </div>
+      <div className="card">
+        <div className="n">{fmtCost(totals.total_cost_usd || 0)}</div>
+        <div className="l">cost (USD)</div>
+      </div>
+      <div className="card">
+        <div className="n">{totals.turns || 0}</div>
+        <div className="l">turns</div>
+      </div>
+      <div className="card">
+        <div className="n">{totals.operators || 0}</div>
+        <div className="l">活跃账号</div>
+      </div>
+    </div>
+  );
+}
+
+function ModelList({ models }: { models: ModelRow[] }) {
+  const maxModel = Math.max(1, ...models.map((row) => row.total_tokens || 0));
+  return (
+    <div className="panel">
+      <h3>模型消耗</h3>
+      {models.length ? (
+        <div className="rank-list">
+          {models.map((row) => (
+            <RankBar
+              key={row.model}
+              label={row.model}
+              sub={`${fmtExact(row.total_tokens)} tokens · ${fmtCost(row.total_cost_usd)} · ${row.turns || 0} turns`}
+              value={row.total_tokens}
+              max={maxModel}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="empty">暂无模型用量</div>
+      )}
+    </div>
+  );
+}
+
 export default function UsagePage() {
   const { token } = useAuth();
-  const [tab, setTab] = useState<Tab>("global");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const nodeId = searchParams.get("node") || "";
+  const operatorName = searchParams.get("op") || "";
   const [days, setDays] = useState(30);
   const [start, setStart] = useState(() => addDaysISO(todayISO(), -29));
   const [end, setEnd] = useState(todayISO);
   const [data, setData] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
+
+  const setScope = (next: { node?: string; op?: string }) => {
+    const params = new URLSearchParams();
+    if (next.node) params.set("node", next.node);
+    if (next.op) params.set("op", next.op);
+    setSearchParams(params, { replace: true });
+  };
 
   const load = async () => {
     if (!token) return;
@@ -142,7 +304,11 @@ export default function UsagePage() {
       return;
     }
     setErr("");
-    const r = await rpc(token, "admin_usage_overview", { days, start_date: start, end_date: end });
+    const r = await rpc<Overview>(token, "admin_usage_overview", {
+      days,
+      start_date: start,
+      end_date: end,
+    });
     setData(r);
   };
 
@@ -150,20 +316,139 @@ export default function UsagePage() {
     load().catch((e: any) => setErr(e.message || String(e)));
   }, [token, days, start, end]);
 
-  const t = data?.totals || {};
-  const daily: DailyRow[] = data?.daily || [];
-  const models: ModelRow[] = data?.models || [];
-  const ops: OpRow[] = data?.per_operator || [];
-  const maxBar = Math.max(1, ...daily.map((d) => d.total_tokens || 0));
-  const maxModel = Math.max(1, ...models.map((m) => m.total_tokens || 0));
-  const maxOp = Math.max(1, ...ops.map((o) => o.total_tokens || 0));
+  useEffect(() => {
+    if (!data) return;
+    const knownNode = (data.per_node || []).some((row) => row.node_id === nodeId);
+    const knownOp = (data.per_operator || []).some((row) => row.operator === operatorName);
+    const nextNode = nodeId && knownNode ? nodeId : undefined;
+    const nextOp = operatorName && knownOp ? operatorName : undefined;
+    if (nextNode !== (nodeId || undefined) || nextOp !== (operatorName || undefined)) {
+      setScope({ node: nextNode, op: nextOp });
+    }
+  }, [data, nodeId, operatorName]);
+
+  const nodes = data?.per_node || [];
+  const selectedNode = nodes.find((row) => row.node_id === nodeId) || null;
+  const selectedOp =
+    (selectedNode
+      ? selectedNode.per_operator.find((row) => row.operator === operatorName)
+      : data?.per_operator.find((row) => row.operator === operatorName)) || null;
+  const globalOp = data?.per_operator.find((row) => row.operator === operatorName) || null;
+
+  const view = useMemo(() => {
+    if (!data) return null;
+    if (operatorName) {
+      const source = selectedNode ? selectedOp : globalOp;
+      const nodeCards = nodes.map((node) => {
+        const row = node.per_operator.find((item) => item.operator === operatorName);
+        return {
+          ...node,
+          totals: {
+            ...EMPTY_TOTALS,
+            total_tokens: row?.total_tokens || 0,
+            total_cost_usd: row?.total_cost_usd || 0,
+            turns: row?.turns || 0,
+            operators: row ? 1 : 0,
+          },
+          daily: row?.daily || [],
+        };
+      });
+      return {
+        title: operatorName,
+        desc: selectedNode
+          ? `${selectedNode.name} 上该账号的消耗。点节点可看它在其他机器上的历史。`
+          : "该账号在各节点上的消耗。改派后旧节点历史仍留在原节点。",
+        totals: {
+          ...EMPTY_TOTALS,
+          total_tokens: source?.total_tokens || 0,
+          total_cost_usd: source?.total_cost_usd || 0,
+          turns: source?.turns || 0,
+          operators: source ? 1 : 0,
+        },
+        daily: source?.daily || [],
+        models: [] as ModelRow[],
+        operators: [] as OpRow[],
+        nodeCards,
+        error: selectedNode?.error,
+        missing: Boolean(selectedNode && operatorName && !selectedOp && !selectedNode.error),
+        operatorId: source?.operator_id || globalOp?.operator_id || "",
+        primary: "operator-nodes" as const,
+      };
+    }
+    if (selectedNode) {
+      return {
+        title: selectedNode.name,
+        desc: selectedNode.error
+          ? `该节点用量拉取失败：${selectedNode.error}`
+          : "该节点在选定日期内的消耗。点账号可继续下钻。",
+        totals: selectedNode.totals || EMPTY_TOTALS,
+        daily: selectedNode.daily || [],
+        models: selectedNode.models || [],
+        operators: selectedNode.per_operator || [],
+        nodeCards: [] as NodeRow[],
+        error: selectedNode.error,
+        missing: false,
+        operatorId: "",
+        primary: "operators" as const,
+      };
+    }
+    return {
+      title: "全部节点",
+      desc: "平台用量。点节点或账号下钻；失败节点不计入合计。",
+      totals: data.totals || EMPTY_TOTALS,
+      daily: data.daily || [],
+      models: data.models || [],
+      operators: data.per_operator || [],
+      nodeCards: nodes,
+      error: "",
+      missing: false,
+      operatorId: "",
+      primary: "nodes" as const,
+    };
+  }, [data, globalOp, nodes, operatorName, selectedNode, selectedOp]);
+
+  const failedNodes = nodes.filter((row) => row.error);
+  const maxOp = Math.max(1, ...(view?.operators || []).map((row) => row.total_tokens || 0));
+  const presetActive = (n: number) =>
+    days === n && start === addDaysISO(todayISO(), -(n - 1)) && end === todayISO();
 
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">用量</h1>
-          <p className="page-desc">跨执行节点聚合的账号 token 消耗、费用与模型分布。</p>
+          <p className="page-crumb usage-crumb">
+            {nodeId || operatorName ? (
+              <button type="button" className="crumb-link" onClick={() => setScope({})}>
+                全部
+              </button>
+            ) : (
+              <span>全部</span>
+            )}
+            {selectedNode && (
+              <>
+                <span className="crumb-sep">/</span>
+                {operatorName ? (
+                  <button
+                    type="button"
+                    className="crumb-link"
+                    onClick={() => setScope({ node: selectedNode.node_id })}
+                  >
+                    {selectedNode.name}
+                  </button>
+                ) : (
+                  <span>{selectedNode.name}</span>
+                )}
+              </>
+            )}
+            {operatorName && (
+              <>
+                <span className="crumb-sep">/</span>
+                <span>{operatorName}</span>
+              </>
+            )}
+          </p>
+          <h1 className="page-title">{view?.title || "用量"}</h1>
+          <p className="page-desc">{view?.desc || "跨执行节点的 token 消耗。"}</p>
         </div>
         <div className="row" style={{ gap: ".6rem", flexWrap: "wrap" }}>
           <div className="range-presets">
@@ -174,7 +459,7 @@ export default function UsagePage() {
             ].map((p) => (
               <button
                 key={p.n}
-                className={days === p.n && start === addDaysISO(todayISO(), -(p.n - 1)) && end === todayISO() ? "chip active" : "chip"}
+                className={presetActive(p.n) ? "chip active" : "chip"}
                 onClick={() => {
                   setDays(p.n);
                   setStart(addDaysISO(todayISO(), -(p.n - 1)));
@@ -211,176 +496,192 @@ export default function UsagePage() {
       </div>
       {err && <p className="err">{err}</p>}
 
-      <div className="tabs" style={{ marginTop: "0.6rem" }}>
-        <button className={`tab ${tab === "global" ? "active" : ""}`} onClick={() => setTab("global")}>
-          全局
-        </button>
-        <button className={`tab ${tab === "perOp" ? "active" : ""}`} onClick={() => setTab("perOp")}>
-          按账号
-        </button>
-      </div>
+      {data && (
+        <div className="usage-scope-row">
+          <button
+            type="button"
+            className={!selectedNode ? "usage-scope active" : "usage-scope"}
+            onClick={() => setScope(operatorName ? { op: operatorName } : {})}
+          >
+            <span className="usage-scope-k">全部</span>
+            <span className="usage-scope-n">{fmt(data.totals?.total_tokens || 0)}</span>
+          </button>
+          {nodes.map((node) => (
+            <button
+              type="button"
+              key={node.node_id}
+              className={[
+                "usage-scope",
+                nodeId === node.node_id ? "active" : "",
+                node.error ? "warn" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() =>
+                setScope({
+                  node: node.node_id,
+                  op:
+                    operatorName && node.per_operator.some((row) => row.operator === operatorName)
+                      ? operatorName
+                      : undefined,
+                })
+              }
+            >
+              <span className="usage-scope-k">{node.name}</span>
+              <span className="usage-scope-n">
+                {node.error ? "拉取失败" : fmt(node.totals?.total_tokens || 0)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
-      {!data ? (
+      {!selectedNode && failedNodes.length > 0 && (
+        <p className="resource-warning">
+          已计入 {nodes.length - failedNodes.length}/{nodes.length} 个节点。失败：
+          {failedNodes.map((row) => row.name).join("、")}。
+        </p>
+      )}
+
+      {!data || !view ? (
         <p className="muted" style={{ margin: "1.2rem 0" }}>
           加载用量…
         </p>
-      ) : tab === "global" ? (
-        <>
-          <div className="cards">
-            <div className="card">
-              <div className="n">{fmt(t.total_tokens || 0)}</div>
-              <div className="l">总 tokens</div>
-            </div>
-            <div className="card">
-              <div className="n">{fmt(t.input_tokens || 0)}</div>
-              <div className="l">input</div>
-            </div>
-            <div className="card">
-              <div className="n">{fmt(t.output_tokens || 0)}</div>
-              <div className="l">output</div>
-            </div>
-            <div className="card">
-              <div className="n">{fmtCost(t.total_cost_usd)}</div>
-              <div className="l">cost (USD)</div>
-            </div>
-            <div className="card">
-              <div className="n">{t.turns || 0}</div>
-              <div className="l">turns</div>
-            </div>
-            <div className="card">
-              <div className="n">{t.operators || 0}</div>
-              <div className="l">活跃账号</div>
-            </div>
-          </div>
-
-          <div className="panel">
-            <h3>
-              {data.granularity === "hour" ? "按小时趋势" : "按日趋势"}
-              <span className="muted" style={{ fontWeight: 400, marginLeft: ".5rem", fontSize: "12px" }}>
-                {data.granularity === "hour"
-                  ? `${data.start_date} 每小时`
-                  : `近 ${data.days} 天`}
-              </span>
-            </h3>
-            <div className="usage-bars">
-              {daily.map((d) => {
-                const h = Math.round(((d.total_tokens || 0) / maxBar) * 100);
-                return (
-                  <div
-                    className="usage-bar"
-                    key={d.day}
-                    title={`${d.day}：${fmtExact(d.total_tokens || 0)} tokens · $${Number(
-                      d.total_cost_usd || 0
-                    ).toFixed(4)} · ${d.turns || 0} turns`}
-                  >
-                    <div
-                      className="usage-bar-fill"
-                      style={{ height: `${Math.max(h, d.total_tokens ? 2 : 0)}%` }}
-                    />
-                    <div className="usage-bar-label">
-                      {data.granularity === "hour" ? `${d.day.slice(11)}时` : d.day.slice(5)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {!(t.turns_with_usage > 0) && (
-              <p className="muted" style={{ marginTop: ".6rem" }}>
-                尚无模型用量落库。真 Claude CLI turn 结束后会写入；demo 引擎通常为 0。
-              </p>
-            )}
-          </div>
-
-          <div className="panel">
-            <h3>模型消耗</h3>
-            {models.length ? (
-              <div className="rank-list">
-                {models.map((m) => (
-                  <RankBar
-                    key={m.model}
-                    label={m.model}
-                    sub={`${fmtExact(m.total_tokens)} tokens · ${fmtCost(m.total_cost_usd)} · ${m.turns || 0} turns`}
-                    value={m.total_tokens}
-                    max={maxModel}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="empty">暂无模型用量</div>
-            )}
-          </div>
-
-          <div className="panel">
-            <h3>账号消耗排行</h3>
-            {ops.length ? (
-              <div className="rank-list">
-                {ops.map((o) => (
-                  <RankBar
-                    key={o.operator}
-                    label={o.operator}
-                    sub={`${fmtExact(o.total_tokens)} tokens · ${fmtCost(o.total_cost_usd)} · ${o.turns || 0} turns`}
-                    value={o.total_tokens}
-                    max={maxOp}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="empty">暂无账号用量</div>
-            )}
-          </div>
-        </>
+      ) : view.error && view.primary === "operators" ? (
+        <div className="empty">该节点用量不可用：{view.error}</div>
+      ) : view.missing ? (
+        <div className="empty">该节点没有此账号用量</div>
       ) : (
         <>
-          <div className="cards">
-            <div className="card">
-              <div className="n">{ops.length}</div>
-              <div className="l">有消耗账号</div>
-            </div>
-            <div className="card">
-              <div className="n">{fmt(t.total_tokens || 0)}</div>
-              <div className="l">合计 tokens</div>
-            </div>
-            <div className="card">
-              <div className="n">{fmtCost(t.total_cost_usd)}</div>
-              <div className="l">合计 cost</div>
-            </div>
-          </div>
+          <KpiCards totals={view.totals} />
+          <TrendPanel data={data} daily={view.daily} />
 
-          {ops.length ? (
-            <div className="op-grid">
-              {ops.map((o) => {
-                const m = Math.max(1, ...o.daily.map((d) => d.total_tokens || 0));
-                return (
-                  <div className="op-card" key={o.operator}>
+          {view.primary === "nodes" && (
+            <div className="panel">
+              <h3>节点对比</h3>
+              {view.nodeCards.length ? (
+                <div className="op-grid">
+                  {view.nodeCards.map((node) => (
+                    <button
+                      type="button"
+                      className="op-card"
+                      key={node.node_id}
+                      onClick={() => setScope({ node: node.node_id })}
+                    >
+                      <div className="op-head">
+                        <span className="op-name">{node.name}</span>
+                        <span className={`badge ${nodeStatusTone(node.status, node.error)}`}>
+                          {node.error ? "失败" : nodeStatusLabel(node.status)}
+                        </span>
+                      </div>
+                      <div className="op-nums">
+                        <div className="n">{fmt(node.totals?.total_tokens || 0)}</div>
+                        <div className="l">
+                          {fmtCost(node.totals?.total_cost_usd || 0)} · {node.totals?.turns || 0} turns
+                        </div>
+                      </div>
+                      {node.error ? (
+                        <div className="op-foot muted">{node.error}</div>
+                      ) : (
+                        <>
+                          <MiniTrend daily={node.daily || []} granularity={data.granularity} />
+                          <div className="op-foot muted">{node.totals?.operators || 0} 个账号</div>
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty">尚未注册 Execution Node</div>
+              )}
+            </div>
+          )}
+
+          {view.primary === "operator-nodes" && (
+            <div className="panel">
+              <h3>节点拆分</h3>
+              <div className="op-grid">
+                {view.nodeCards.map((node) => (
+                  <button
+                    type="button"
+                    className="op-card"
+                    key={node.node_id}
+                    onClick={() => setScope({ node: node.node_id, op: operatorName })}
+                  >
                     <div className="op-head">
-                      <span className="op-name">{o.operator}</span>
-                      <span className="op-cost">{fmtCost(o.total_cost_usd)}</span>
+                      <span className="op-name">{node.name}</span>
+                      <span className="op-cost">{fmtCost(node.totals?.total_cost_usd || 0)}</span>
                     </div>
                     <div className="op-nums">
-                      <div className="n">{fmt(o.total_tokens)}</div>
-                      <div className="l">
-                        tokens · {o.turns || 0} turns
-                      </div>
+                      <div className="n">{fmt(node.totals?.total_tokens || 0)}</div>
+                      <div className="l">{node.totals?.turns || 0} turns</div>
                     </div>
-                    <div className="op-mini">
-                      {o.daily.map((d) => (
-                        <div
-                          key={d.day}
-                          className="op-mini-bar"
-                          title={`${d.day}${data.granularity === "hour" ? "时" : ""}：${fmtExact(d.total_tokens || 0)} tokens`}
-                          style={{
-                            height: `${Math.max(d.total_tokens ? 12 : 2, Math.round(((d.total_tokens || 0) / m) * 100))}%`,
-                          }}
-                        />
-                      ))}
-                    </div>
-                    <div className="op-foot muted">跨节点聚合</div>
-                  </div>
-                );
-              })}
+                    {node.error ? (
+                      <div className="op-foot muted">{node.error}</div>
+                    ) : (
+                      <MiniTrend daily={node.daily || []} granularity={data.granularity} />
+                    )}
+                  </button>
+                ))}
+              </div>
+              {view.operatorId && (
+                <p className="muted">
+                  <Link className="link" to={`/operators/${encodeURIComponent(view.operatorId)}`}>
+                    打开账号
+                  </Link>
+                </p>
+              )}
             </div>
-          ) : (
-            <div className="empty">暂无账号用量</div>
+          )}
+
+          {view.primary === "operators" && (
+            <div className="usage-split">
+              <div className="panel">
+                <h3>账号消耗</h3>
+                {view.operators.length ? (
+                  <div className="rank-list">
+                    {view.operators.map((row) => (
+                      <RankBar
+                        key={row.operator}
+                        label={row.operator}
+                        sub={`${fmtExact(row.total_tokens)} tokens · ${fmtCost(row.total_cost_usd)} · ${row.turns || 0} turns`}
+                        value={row.total_tokens}
+                        max={maxOp}
+                        onClick={() => setScope({ node: selectedNode?.node_id, op: row.operator })}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty">该节点暂无账号用量</div>
+                )}
+              </div>
+              <ModelList models={view.models} />
+            </div>
+          )}
+
+          {view.primary === "nodes" && (
+            <div className="usage-split">
+              <ModelList models={view.models} />
+              <div className="panel">
+                <h3>账号消耗</h3>
+                {view.operators.length ? (
+                  <div className="rank-list">
+                    {view.operators.map((row) => (
+                      <RankBar
+                        key={row.operator}
+                        label={row.operator}
+                        sub={`${(row.node_count || 0) > 1 ? `${row.node_count} 个节点 · ` : ""}${fmtExact(row.total_tokens)} tokens · ${fmtCost(row.total_cost_usd)}`}
+                        value={row.total_tokens}
+                        max={maxOp}
+                        onClick={() => setScope({ op: row.operator })}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty">暂无账号用量</div>
+                )}
+              </div>
+            </div>
           )}
         </>
       )}
