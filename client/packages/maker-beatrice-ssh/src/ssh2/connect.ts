@@ -1,8 +1,8 @@
 /**
  * connect — one-shot ssh2 connection for the current operator's host entry.
  *
- * Authentication is key-based only (from $HOME/.ssh/keys/<id>); no passwords,
- * no agent forwarding, no bare system `ssh` exec. Connection is per-call:
+ * Auth is key-based or password (both read from $HOME/.ssh/keys/<id>); no
+ * agent forwarding, no bare system `ssh` exec. Connection is per-call:
  * list/exec open the connection, run, and close — no persistent pool in v1.
  */
 
@@ -10,12 +10,12 @@ import { createHash } from 'node:crypto';
 import { Client } from 'ssh2';
 
 import type { HostEntry } from '../hoststore.js';
-import { readPrivateKey, readKnownHosts, writeKnownHost } from '../hoststore.js';
+import { readSecret, readKnownHosts, writeKnownHost } from '../hoststore.js';
 
 export type SshDiagErrorCode =
   | 'SSH_AUTH_FAILED'
   | 'SSH_CONNECT_FAILED'
-  | 'SSH_KEY_FILE_NOT_FOUND'
+  | 'SSH_SECRET_NOT_FOUND'
   | 'EXEC_TIMEOUT'
   | 'HOST_KEY_UNVERIFIED'
   | 'INTERNAL';
@@ -78,17 +78,23 @@ export async function execOnRemote(
   opts: ConnectOptions & { command: string; input?: string; label?: string },
 ): Promise<SshExecResult> {
   const { host, home, command, input } = opts;
-  const key = readPrivateKey(host, home);
-  if (key === null) {
+  const secret = readSecret(host, home);
+  if (secret === null) {
     throw new SshDiagError(
-      'SSH_KEY_FILE_NOT_FOUND',
-      `private key for host "${host.id}" not found at $HOME/.ssh/keys/${host.key}`,
+      'SSH_SECRET_NOT_FOUND',
+      `secret for host "${host.id}" (${host.auth}) not found at $HOME/.ssh/keys/${host.id}`,
     );
   }
 
   const client = new Client();
   const connectTimeoutMs = opts.connectTimeoutMs ?? 20_000;
   const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
+
+  // Auth: key → privateKey; password → password. Only one is set.
+  const authConfig =
+    host.auth === 'password'
+      ? { password: secret }
+      : { privateKey: secret };
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -106,7 +112,7 @@ export async function execOnRemote(
           host: host.host,
           port: host.port || 22,
           username: host.user,
-          privateKey: key,
+          ...authConfig,
           readyTimeout: connectTimeoutMs,
           hostVerifier: makeHostVerifier(home, host.host),
         });

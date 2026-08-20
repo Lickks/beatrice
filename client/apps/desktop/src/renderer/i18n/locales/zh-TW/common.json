@@ -3044,11 +3044,21 @@
         "confirm": "撤銷訪問權限"
       },
       "awbHosts": {
-        "description": "登記可讓 Beatrice Server 上的 Claude 透過 SSH 執行指令的業務機。主機與私鑰依帳號隔離，只存於伺服器該帳號目錄；Claude 只能連這裡登記過的機器。",
+        "description": "登記可讓 Beatrice Server 上的 Claude 透過 SSH 執行指令的業務機。主機與金鑰或密碼依帳號隔離，只存於伺服器該帳號目錄；Claude 只能連這裡登記過的機器。",
         "empty": "尚未登記任何遠端主機。點擊下方按鈕新增。",
         "add": "新增主機",
         "save": "儲存",
-        "saving": "儲存中…"
+        "saving": "儲存中…",
+        "saved": "已新增主機",
+        "loading": "載入中…",
+        "privateKey": "私鑰（貼上 OPENSSH 私鑰內容）",
+        "password": "密碼",
+        "auth": {
+          "key": "私鑰",
+          "keyHint": "把私鑰內容貼到下方。私鑰只保存在目前帳號的伺服器目錄。",
+          "password": "密碼",
+          "passwordHint": "用登入密碼連線。密碼只保存在目前帳號的伺服器目錄。"
+        }
       }
     },
     "tina": {

@@ -2031,18 +2031,26 @@ def _save_ssh_hosts(ssh_dir: Path, hosts: list[dict[str, Any]]) -> None:
         pass
 
 
-def _write_ssh_private_key(ssh_dir: Path, host_id: str, key: str) -> None:
-    if not key:
+def _ssh_secret_path(ssh_dir: Path, host_id: str) -> Path:
+    return ssh_dir / SSH_KEYS_DIR / host_id
+
+
+def _write_ssh_secret(ssh_dir: Path, host_id: str, secret: str) -> None:
+    """Write a per-host secret (private key OR password) to keys/<id>.
+
+    The filename mirrors the host id. Secrets are stored as files so
+    ``hosts.json`` (returned by list) never contains the secret material.
+    """
+    if not secret:
         return
     keys_dir = ssh_dir / SSH_KEYS_DIR
     keys_dir.mkdir(parents=True, exist_ok=True)
-    # key filename mirrors host id (safe chars only).
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", host_id):
         raise FsError("invalid host id", "ssh_bad_id")
-    key_file = keys_dir / host_id
-    key_file.write_text(key, encoding="utf-8")
+    secret_file = _ssh_secret_path(ssh_dir, host_id)
+    secret_file.write_text(secret, encoding="utf-8")
     try:
-        os.chmod(key_file, 0o600)
+        os.chmod(secret_file, 0o600)
     except OSError:  # pragma: no cover - non-POSIX
         pass
 
@@ -2058,42 +2066,56 @@ def _validate_ssh_host(host_id: str, host: str, port: int, user: str) -> None:
         raise FsError("invalid port", "ssh_bad_port")
 
 
+def _is_valid_auth(auth: str, secret: str) -> bool:
+    """Validate a host entry's auth+secret before persisting."""
+    if auth == "key":
+        return bool(secret and secret.strip())
+    if auth == "password":
+        return bool(secret and secret.strip())
+    return False
+
+
+def _host_brief(h: dict[str, Any]) -> dict[str, Any]:
+    """Public view of a host: metadata + auth method, never secrets."""
+    return {
+        "id": h.get("id"),
+        "host": h.get("host"),
+        "port": int(h.get("port") or 22),
+        "user": h.get("user"),
+        "auth": h.get("auth") or "key",
+    }
+
+
 def list_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
-    """Return host metadata only (never private key content)."""
+    """Return host metadata only (never secret content)."""
     hosts = _load_ssh_hosts(ssh_dir)
-    out = []
-    for h in hosts:
-        item = dict(h)
-        item.pop("private_key", None)
-        out.append(item)
-    return out
+    return [_host_brief(h) for h in hosts]
 
 
 def add_ssh_host(
     ssh_dir: Path,
     *,
     id: str,
-    name: str,
     host: str,
     port: int,
     user: str,
-    private_key: str,
+    auth: str,
+    secret: str,
 ) -> dict[str, Any]:
     _validate_ssh_host(id, host, port, user)
+    if not _is_valid_auth(auth, secret):
+        raise FsError("secret required for chosen auth method", "ssh_missing_secret")
     hosts = _load_ssh_hosts(ssh_dir)
     if any(h["id"] == id for h in hosts):
         raise FsError("host id already exists", "ssh_duplicate_id")
-    if not private_key or not private_key.strip():
-        raise FsError("private_key required", "ssh_missing_key")
-    _write_ssh_private_key(ssh_dir, id, private_key)
+    _write_ssh_secret(ssh_dir, id, secret)
     hosts.append(
         {
             "id": id,
-            "name": (name or "").strip(),
             "host": host.strip(),
             "port": int(port or 22),
             "user": user.strip(),
-            "key": id,
+            "auth": auth or "key",
         }
     )
     _save_ssh_hosts(ssh_dir, hosts)
@@ -2104,23 +2126,25 @@ def update_ssh_host(
     ssh_dir: Path,
     *,
     id: str,
-    name: str,
     host: str,
     port: int,
     user: str,
-    private_key: str,
+    auth: str,
+    secret: str,
 ) -> dict[str, Any]:
     _validate_ssh_host(id, host, port, user)
     hosts = _load_ssh_hosts(ssh_dir)
     target = next((h for h in hosts if h["id"] == id), None)
     if target is None:
         raise FsError("host not found", "ssh_not_found")
-    target["name"] = (name or "").strip()
+    if secret and secret.strip():
+        if not _is_valid_auth(auth, secret):
+            raise FsError("secret required for chosen auth method", "ssh_missing_secret")
+        _write_ssh_secret(ssh_dir, id, secret)
     target["host"] = host.strip()
     target["port"] = int(port or 22)
     target["user"] = user.strip()
-    if private_key and private_key.strip():
-        _write_ssh_private_key(ssh_dir, id, private_key)
+    target["auth"] = auth or target.get("auth") or "key"
     _save_ssh_hosts(ssh_dir, hosts)
     return {"id": id, "updated": True}
 

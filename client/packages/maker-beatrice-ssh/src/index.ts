@@ -4,11 +4,12 @@
 
 export {
   readHosts,
-  readPrivateKey,
+  readSecret,
   readKnownHosts,
   writeKnownHost,
   sshBaseDir,
   type HostEntry,
+  type SshAuth,
 } from './hoststore.js';
 export { ToolRegistry } from './tools/registry.js';
 export { registerListHostsTool } from './tools/list_hosts.js';

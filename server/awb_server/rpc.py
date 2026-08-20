@@ -970,11 +970,11 @@ class RpcRouter:
             return fsmod.add_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),
-                name=str(payload.get("name") or ""),
                 host=str(payload.get("host") or ""),
                 port=int(payload.get("port") or 22),
                 user=str(payload.get("user") or ""),
-                private_key=str(payload.get("private_key") or ""),
+                auth=str(payload.get("auth") or "key"),
+                secret=str(payload.get("secret") or ""),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
@@ -986,11 +986,11 @@ class RpcRouter:
             return fsmod.update_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),
-                name=str(payload.get("name") or ""),
                 host=str(payload.get("host") or ""),
                 port=int(payload.get("port") or 22),
                 user=str(payload.get("user") or ""),
-                private_key=str(payload.get("private_key") or ""),
+                auth=str(payload.get("auth") or "key"),
+                secret=str(payload.get("secret") or ""),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

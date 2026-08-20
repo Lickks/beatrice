@@ -1,30 +1,31 @@
 /**
- * hoststore — read the per-operator SSH inventory and private keys from
+ * hoststore — read the per-operator SSH inventory and secrets from
  * $HOME/.ssh/. The MCP process runs as the operator child (HOME pointed at
  * the operator's home), so this naturally scopes reads to the current
  * operator only. Never reads a global shared inventory.
  *
  * Layout (written by the Server ssh_host_* RPC, not by this bundle):
- *   $HOME/.ssh/hosts.json   — [{ id, name, host, port, user, key }]
- *   $HOME/.ssh/keys/<id>    — private key file for host <id> (600)
- *   $HOME/.ssh/known_hosts  — optional TOFU host-key fingerprints (JSON)
+ *   $HOME/.ssh/hosts.json   — [{ id, host, port, user, auth }]
+ *     auth: 'key' | 'password'
+ *   $HOME/.ssh/keys/<id>    — secret for host <id> (600): private key OR password
+ *   $HOME/.ssh/known_hosts  — TOFU host-key fingerprints (JSON)
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+export type SshAuth = 'key' | 'password';
+
 export interface HostEntry {
   /** Stable unique id (also the keys/<id> filename). */
   id: string;
-  /** Human label shown in list_tools. */
-  name: string;
   /** SSH hostname / IP. */
   host: string;
   port: number;
   user: string;
-  /** Private-key filename under keys/ (not the key content). */
-  key: string;
+  /** Auth method. */
+  auth: SshAuth;
 }
 
 export function sshBaseDir(home?: string): string {
@@ -48,12 +49,12 @@ export function readHosts(home?: string): HostEntry[] {
   }
 }
 
-/** Read the private key for a host entry (host.key is the filename). */
-export function readPrivateKey(entry: HostEntry, home?: string): Buffer | string | null {
+/** Read the secret (private key or password) for a host entry (keys/<id>). */
+export function readSecret(entry: HostEntry, home?: string): string | null {
   const base = sshBaseDir(home);
-  const keyFile = path.join(base, 'keys', entry.key);
+  const secretFile = path.join(base, 'keys', entry.id);
   try {
-    return fs.readFileSync(keyFile, 'utf8');
+    return fs.readFileSync(secretFile, 'utf8');
   } catch {
     return null;
   }

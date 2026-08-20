@@ -2830,11 +2830,21 @@
         "hook": "Beatrice IM bots"
       },
       "awbHosts": {
-        "description": "Register business hosts that Claude on the Beatrice Server can reach via SSH to run commands. Hosts and private keys are isolated per account and stored only in that account folder on the server; Claude can only connect to hosts registered here.",
+        "description": "Register business hosts that Claude on the Beatrice Server can reach via SSH. Hosts and secrets are isolated per account and stored only in that account folder on the server; Claude can only connect to hosts registered here.",
         "empty": "No remote hosts registered yet. Click the button below to add one.",
         "add": "Add host",
         "save": "Save",
-        "saving": "Saving…"
+        "saving": "Saving…",
+        "saved": "Host added",
+        "loading": "Loading…",
+        "privateKey": "Private key (paste OpenSSH private key)",
+        "password": "Password",
+        "auth": {
+          "key": "Private key",
+          "keyHint": "Paste the private key below. It is stored only in this account folder on the server.",
+          "password": "Password",
+          "passwordHint": "Connect with a login password. It is stored only in this account folder on the server."
+        }
       },
       "hook": {
         "description": "Connect Slack and Telegram to the same Beatrice. Messages are dispatched to this device and share its project list and session runner; each provider keeps its own account and preferences.",

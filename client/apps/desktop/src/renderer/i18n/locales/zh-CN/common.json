@@ -2829,11 +2829,21 @@
         "hook": "Beatrice IM 机器人"
       },
       "awbHosts": {
-        "description": "登记可让 Beatrice Server 上的 Claude 通过 SSH 执行命令的业务机。主机与私钥按账号隔离，只存于服务器该账号目录；Claude 只能连这里登记过的机器。",
+        "description": "登记可让 Beatrice Server 上的 Claude 通过 SSH 执行命令的业务机。主机与密钥或密码按账号隔离，只存于服务器该账号目录；Claude 只能连这里登记过的机器。",
         "empty": "还没有登记任何远程主机。点击下方按钮添加。",
         "add": "添加主机",
         "save": "保存",
-        "saving": "保存中…"
+        "saving": "保存中…",
+        "saved": "已添加主机",
+        "loading": "加载中…",
+        "privateKey": "私钥（粘贴 OPENSSH 私钥内容）",
+        "password": "密码",
+        "auth": {
+          "key": "私钥",
+          "keyHint": "把私钥内容粘贴到下方。私钥只保存在当前账号的服务器目录。",
+          "password": "密码",
+          "passwordHint": "用登录密码连接。密码只保存在当前账号的服务器目录。"
+        }
       },
       "hook": {
         "description": "把 Slack 和 Telegram 接入同一个 Beatrice：消息都会派发到这台设备，共享项目清单与 session 执行链；账号绑定和运行偏好按渠道隔离。",

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {
   readHosts,
   readKnownHosts,
-  readPrivateKey,
+  readSecret,
   sshBaseDir,
   writeKnownHost,
 } from '../src/hoststore.js';
@@ -29,22 +29,23 @@ describe('hoststore', () => {
     fs.writeFileSync(
       path.join(dir, 'hosts.json'),
       JSON.stringify([
-        { id: 'web-1', name: 'Web 1', host: '10.0.0.1', port: 22, user: 'deploy', key: 'web-1' },
+        { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' },
       ]),
     );
     const hosts = readHosts(home);
     expect(hosts).toHaveLength(1);
     expect(hosts[0].id).toBe('web-1');
+    expect(hosts[0].auth).toBe('key');
   });
 
-  it('reads private key from keys/<id>', () => {
+  it('reads secret (key or password) from keys/<id>', () => {
     const home = makeHome();
     const dir = sshBaseDir(home);
     fs.mkdirSync(path.join(dir, 'keys'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'keys', 'web-1'), 'PRIVATE');
-    const entry = { id: 'web-1', name: 'x', host: 'h', port: 22, user: 'u', key: 'web-1' };
-    expect(readPrivateKey(entry, home)).toBe('PRIVATE');
-    expect(readPrivateKey({ ...entry, key: 'missing' }, home)).toBeNull();
+    const entry = { id: 'web-1', host: 'h', port: 22, user: 'u', auth: 'key' as const };
+    expect(readSecret(entry, home)).toBe('PRIVATE');
+    expect(readSecret({ ...entry, id: 'missing' }, home)).toBeNull();
   });
 
   it('TOFU known_hosts write + read round-trips', () => {

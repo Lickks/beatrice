@@ -1249,11 +1249,10 @@ export async function awbWriteSkillFile(remotePath: string, content: string): Pr
 
 export interface AwbRemoteSshHost {
   id: string;
-  name: string;
   host: string;
   port: number;
   user: string;
-  key: string;
+  auth: 'key' | 'password';
 }
 
 export async function awbSshHostList(): Promise<AwbRemoteSshHost[]> {
@@ -1267,11 +1266,10 @@ export async function awbSshHostList(): Promise<AwbRemoteSshHost[]> {
       if (!id) return null;
       return {
         id,
-        name: String(rec.name ?? '').trim(),
         host: String(rec.host ?? '').trim(),
         port: Number(rec.port ?? 22),
         user: String(rec.user ?? '').trim(),
-        key: String(rec.key ?? '').trim(),
+        auth: rec.auth === 'password' ? 'password' : 'key',
       };
     })
     .filter((x): x is AwbRemoteSshHost => !!x);
@@ -1279,20 +1277,20 @@ export async function awbSshHostList(): Promise<AwbRemoteSshHost[]> {
 
 export async function awbSshHostAdd(opts: {
   id: string;
-  name: string;
   host: string;
   port: number;
   user: string;
-  privateKey: string;
+  auth: 'key' | 'password';
+  secret: string;
 }): Promise<{ id: string; added: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ id?: string; added?: boolean }>('ssh_host_add', {
     id: opts.id,
-    name: opts.name,
     host: opts.host,
     port: opts.port,
     user: opts.user,
-    private_key: opts.privateKey,
+    auth: opts.auth,
+    secret: opts.secret,
   });
   return {
     id: String(res.id ?? opts.id).trim(),
@@ -1302,20 +1300,20 @@ export async function awbSshHostAdd(opts: {
 
 export async function awbSshHostUpdate(opts: {
   id: string;
-  name: string;
   host: string;
   port: number;
   user: string;
-  privateKey?: string;
+  auth: 'key' | 'password';
+  secret?: string;
 }): Promise<{ id: string; updated: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ id?: string; updated?: boolean }>('ssh_host_update', {
     id: opts.id,
-    name: opts.name,
     host: opts.host,
     port: opts.port,
     user: opts.user,
-    ...(opts.privateKey ? { private_key: opts.privateKey } : {}),
+    auth: opts.auth,
+    ...(opts.secret ? { secret: opts.secret } : {}),
   });
   return {
     id: String(res.id ?? opts.id).trim(),

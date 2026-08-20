@@ -4,7 +4,7 @@
 
 ## 原理一句话
 
-Claude 仍住在 Server 工作区；它能对 `设置 → 远程连接 → SSH 远程主机` 里登记过的主机执行命令。主机与私钥存放在该账号在服务器的 `$HOME/.ssh/`（`hosts.json` + `keys/<id>`），按账号隔离。
+Claude 仍住在 Server 工作区；它能对 `设置 → 远程连接 → SSH 远程主机` 里登记过的主机执行命令。主机与密钥或密码存放在该账号在服务器的 `$HOME/.ssh/`（`hosts.json` + `keys/<id>`），按账号隔离。
 
 - 桌面到 Server：仍走 Token + HTTP/WS（不变）
 - Server 的 Claude 到业务机：由节点上的 `beatrice_ssh` MCP 用 ssh2 直连业务机 22 端口
@@ -14,12 +14,12 @@ Claude 仍住在 Server 工作区；它能对 `设置 → 远程连接 → SSH �
 ## 用户怎么用
 
 1. 打开 `设置 → 远程连接 → SSH 远程主机`，点「添加主机」：
-   填写 别名（id）、名称、主机地址、端口、登录用户、私钥（粘贴 OPENSSH 私钥内容）。
+   填写 别名、主机名、用户、端口，再选私钥或密码。
 2. 在任意会话里让 Claude：「去 web-1 上看 nginx 日志」「在 db 上重启 redis」。
 3. Claude 调 `ssh_exec` 执行；会弹批准，确认后把 stdout/stderr 结果回来说给你。
 4. 想改/删，回到设置面板操作。
 
-只支持密钥认证；不支持密码、交互终端、跳板机（v1）。
+支持私钥或密码。不支持交互终端、跳板机。
 
 ## Claude 看到的工具
 
@@ -29,9 +29,9 @@ Claude 仍住在 Server 工作区；它能对 `设置 → 远程连接 → SSH �
 
 ## 数据存放
 
-- `/data/operators/<user>/home/.ssh/hosts.json`：`[{ id, name, host, port, user, key }]`
-- `/data/operators/<user>/home/.ssh/keys/<id>`：该主机的私钥
-- 私钥不出现在主机列表返回、不进 transcript / 评审 diff（`review_evidence` 已过滤 `.ssh`）
+- `/data/operators/<user>/home/.ssh/hosts.json`：`[{ id, host, port, user, auth }]`
+- `/data/operators/<user>/home/.ssh/keys/<id>`：该主机的私钥或密码
+- 密钥和密码不出现在主机列表返回、不进 transcript / 评审 diff（`review_evidence` 已过滤 `.ssh`）
 
 ## 网络前提
 

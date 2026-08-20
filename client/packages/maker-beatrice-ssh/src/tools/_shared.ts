@@ -10,6 +10,7 @@ export type SshErrorCode =
   | 'AMBIGUOUS_HOST'
   | 'SSH_AUTH_FAILED'
   | 'SSH_KEY_FILE_NOT_FOUND'
+  | 'SSH_SECRET_NOT_FOUND'
   | 'SSH_CONNECT_FAILED'
   | 'HOST_KEY_UNVERIFIED'
   | 'EXEC_TIMEOUT'
@@ -38,9 +39,10 @@ export function mapSshError(err: unknown): ToolResult {
   const message = err instanceof Error ? err.message : String(err);
   switch (code) {
     case 'SSH_AUTH_FAILED':
-      return errorPayload('SSH_AUTH_FAILED', `认证失败（确定性错误，不要重试，请检查该业务的密钥）：${message}`);
+      return errorPayload('SSH_AUTH_FAILED', `认证失败（确定性错误，不要重试，请检查该主机的密钥或密码）：${message}`);
     case 'SSH_KEY_FILE_NOT_FOUND':
-      return errorPayload('SSH_KEY_FILE_NOT_FOUND', `私钥文件缺失：${message}`);
+    case 'SSH_SECRET_NOT_FOUND':
+      return errorPayload('SSH_SECRET_NOT_FOUND', `该主机的密钥/密码文件缺失：${message}`);
     case 'HOST_KEY_UNVERIFIED':
       return errorPayload('HOST_KEY_UNVERIFIED', `主机密钥校验失败，拒绝连接（可能被篡改）：${message}`);
     case 'EXEC_TIMEOUT':
@@ -54,21 +56,19 @@ export function mapSshError(err: unknown): ToolResult {
 /** 从 cindy_ssh 的 HostInfo 形态收窄的显示视图。 */
 export interface HostBriefView {
   id: string;
-  name: string;
   hostname: string;
   port: number;
   user: string;
-  authMethod: 'key';
+  auth: 'key' | 'password';
 }
 
-export function hostBrief(h: { id: string; name: string; host: string; port: number; user: string }): HostBriefView {
+export function hostBrief(h: { id: string; host: string; port: number; user: string; auth?: string }): HostBriefView {
   return {
     id: h.id,
-    name: h.name,
     hostname: h.host,
     port: h.port,
     user: h.user,
-    authMethod: 'key',
+    auth: h.auth === 'password' ? 'password' : 'key',
   };
 }
 

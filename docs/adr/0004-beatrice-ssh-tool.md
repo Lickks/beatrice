@@ -20,7 +20,7 @@ SSH 只作为**会话内工具**，让 operator 的 Claude 对**该用户自己�
    （`hosts.json` + `keys/<id>`），Server 以 `ctx.operator` 作用域读写，不存在全局共享表。
 3. **连接从 Execution Node、以当前 operator 身份出去**，不从用户电脑出；桌面不持有
    私钥，也不把 desktop 连接池经 `host.docker.internal` 注入 AWB 会话。
-4. **不让模型手拼 `ssh`**：镜像不把裸 `ssh` 放进 Claude PATH；只走 MCP 工具，只连已登记主机。
+4. **认证支持密钥或密码**。密码明文存在该 operator 的 `$HOME/.ssh/keys/<id>`，权限 600，list 接口不返回。不让模型手拼 `ssh`：镜像不把裸 `ssh` 放进 Claude PATH。
 5. `ssh_exec` 走现有 MCP 审批；`list_tools`/`ssh_list_hosts`/`ssh_host_status` 只读免批。
 6. `ssh_exec` 连接用 ssh2 逐次建连/关闭，v1 无常驻连接池。
 
@@ -37,4 +37,4 @@ SSH 只作为**会话内工具**，让 operator 的 Claude 对**该用户自己�
 - 把桌面 `maker-remote-ssh` / `cindy_ssh` 连接池经 `host.docker.internal` 注入 AWB。
 - 镜像装裸 OpenSSH、让 Claude 自己拼 `ssh user@host`（绕过主机白名单、密钥/权限不可控）。
 - 全节点一把共享业务机钥匙。
-- v1 做密码登录、交互 TTY、ProxyJump 跳板、管理端预置主机模板。
+- v1 做交互 TTY、ProxyJump 跳板、管理端预置主机模板。
