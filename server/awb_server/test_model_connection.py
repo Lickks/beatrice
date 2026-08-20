@@ -56,6 +56,10 @@ def _configure_store() -> None:
     platset.configure(store=_FakeStore(), settings=None)
 
 
+def _stub_catalog(monkeypatch, *model_ids: str) -> None:
+    monkeypatch.setattr(probe, "_catalog_model_ids", lambda: set(model_ids))
+
+
 def _message(model: str) -> dict[str, object]:
     return {
         "id": "msg_test",
@@ -81,6 +85,7 @@ def _http_error(status: int, payload: object) -> urllib.error.HTTPError:
 
 def test_gateway_success_uses_raw_model_id_and_double_auth(monkeypatch) -> None:
     platset.set_model_override("custom-long", context_window=1_000_000, actor="test")
+    _stub_catalog(monkeypatch, "custom-long")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example/root")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "gateway-secret")
@@ -117,7 +122,8 @@ def test_gateway_success_uses_raw_model_id_and_double_auth(monkeypatch) -> None:
     assert result["usage"] == {"input_tokens": 8, "output_tokens": 1}
 
 
-def test_subscription_success_uses_oauth_and_raw_model_id(monkeypatch) -> None:
+def test_subscription_success_uses_oauth_and_catalog_model_id(monkeypatch) -> None:
+    _stub_catalog(monkeypatch, "claude-sonnet-4-5")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
     load_calls: list[bool] = []
 
@@ -130,11 +136,11 @@ def test_subscription_success_uses_oauth_and_raw_model_id(monkeypatch) -> None:
 
     def urlopen(request: object, timeout: float) -> _Response:
         captured["request"] = request
-        return _Response(_message("deepseek-v4-flash"))
+        return _Response(_message("claude-sonnet-4-5"))
 
     monkeypatch.setattr(probe.urllib.request, "urlopen", urlopen)
 
-    result = probe.test_model_connection("deepseek-v4-flash")
+    result = probe.test_model_connection("claude-sonnet-4-5")
 
     request = captured["request"]
     assert isinstance(request, probe.urllib.request.Request)
@@ -143,10 +149,46 @@ def test_subscription_success_uses_oauth_and_raw_model_id(monkeypatch) -> None:
     assert request.get_header("X-api-key") is None
     assert request.get_header("Anthropic-version") == engine_auth.ANTHROPIC_VERSION
     assert request.get_header("Anthropic-beta") == engine_auth.ANTHROPIC_OAUTH_BETA
-    assert json.loads(request.data)["model"] == "deepseek-v4-flash"
+    assert json.loads(request.data)["model"] == "claude-sonnet-4-5"
     assert load_calls == [True]
     assert result["ok"] is True
-    assert result["request_model"] == "deepseek-v4-flash"
+    assert result["request_model"] == "claude-sonnet-4-5"
+
+
+def test_subscription_rejects_gateway_model_without_calling_anthropic(monkeypatch) -> None:
+    _stub_catalog(monkeypatch, "claude-sonnet-4-5")
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+
+    def urlopen(*args: object, **kwargs: object) -> object:
+        raise AssertionError("subscription probe must not call upstream for gateway models")
+
+    monkeypatch.setattr(probe.urllib.request, "urlopen", urlopen)
+
+    result = probe.test_model_connection("deepseek-v4-flash")
+
+    assert result["ok"] is False
+    assert result["code"] == "MODEL_NOT_FOUND"
+    assert result["mode"] == engine_auth.MODE_SUBSCRIPTION
+    assert result["model_id"] == "deepseek-v4-flash"
+    assert "claude_subscription" in result["detail"]
+
+
+def test_gateway_rejects_unknown_model_without_calling_upstream(monkeypatch) -> None:
+    _stub_catalog(monkeypatch, "custom-long")
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
+    monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
+
+    def urlopen(*args: object, **kwargs: object) -> object:
+        raise AssertionError("gateway probe must not call upstream for unknown models")
+
+    monkeypatch.setattr(probe.urllib.request, "urlopen", urlopen)
+
+    result = probe.test_model_connection("missing-model")
+
+    assert result["ok"] is False
+    assert result["code"] == "MODEL_NOT_FOUND"
+    assert "gateway" in result["detail"]
 
 
 @pytest.mark.parametrize(
@@ -165,6 +207,7 @@ def test_subscription_success_uses_oauth_and_raw_model_id(monkeypatch) -> None:
 def test_http_failures_are_results(
     monkeypatch, status: int, message: str, code: str
 ) -> None:
+    _stub_catalog(monkeypatch, "custom-model")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
@@ -183,6 +226,7 @@ def test_http_failures_are_results(
 
 
 def test_non_json_and_invalid_messages_payload_are_rejected(monkeypatch) -> None:
+    _stub_catalog(monkeypatch, "custom-model")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
@@ -200,6 +244,7 @@ def test_non_json_and_invalid_messages_payload_are_rejected(monkeypatch) -> None
 
 
 def test_oversized_response_is_invalid(monkeypatch) -> None:
+    _stub_catalog(monkeypatch, "custom-model")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
@@ -221,6 +266,7 @@ def test_oversized_response_is_invalid(monkeypatch) -> None:
     [socket.timeout("slow"), urllib.error.URLError(socket.timeout("slow"))],
 )
 def test_timeout_is_returned_as_result(monkeypatch, error: Exception) -> None:
+    _stub_catalog(monkeypatch, "custom-model")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
@@ -238,6 +284,7 @@ def test_timeout_is_returned_as_result(monkeypatch, error: Exception) -> None:
 
 
 def test_unreachable_is_returned_as_result(monkeypatch) -> None:
+    _stub_catalog(monkeypatch, "custom-model")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: "secret-key")
@@ -255,6 +302,7 @@ def test_unreachable_is_returned_as_result(monkeypatch) -> None:
 
 def test_error_detail_is_bounded_and_does_not_leak_secrets(monkeypatch) -> None:
     key = "sk-super-secret-gateway-key"
+    _stub_catalog(monkeypatch, "custom-model")
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(platset, "gateway_base", lambda: "https://gateway.example")
     monkeypatch.setattr(platset, "gateway_api_key", lambda: key)

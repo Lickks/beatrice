@@ -128,7 +128,15 @@ function toForm(settings: ControlSettings): FormState {
   };
 }
 
-function catalogModels(settings: ControlSettings | null): GlobalCatalogModel[] {
+function catalogMatchesAuthMode(source: string | null | undefined, authMode: string): boolean {
+  const catalogSource = source || "";
+  if (!catalogSource) return true;
+  if (authMode === "claude_subscription") return /^(anthropic|subscription|static)/.test(catalogSource);
+  return /^(gateway|fallback)/.test(catalogSource);
+}
+
+function catalogModels(settings: ControlSettings | null, authMode: string): GlobalCatalogModel[] {
+  if (!catalogMatchesAuthMode(settings?.catalog?.source, authMode)) return [];
   if (settings?.catalog?.models?.length) return settings.catalog.models;
   return (settings?.catalog?.model_ids || []).map((id) => ({ id }));
 }
@@ -153,12 +161,12 @@ function testFailure(code?: string, status?: number | string, detail?: string): 
   const statusNumber = Number(status);
   if (statusNumber === 401 || /unauthorized|authentication|invalid.api.key/.test(signature)) return "API Key 无效或未授权";
   if (statusNumber === 403 || /forbidden|permission.denied/.test(signature)) return "无权访问该模型";
-  if (statusNumber === 404 || /not.found/.test(signature)) return "模型不存在或网关未配置路由";
+  if (statusNumber === 404 || /not.found/.test(signature)) return "模型不存在或无权使用";
   if (statusNumber === 429 || /rate.limit/.test(signature)) return "上游限流，请稍后重试";
   if (statusNumber >= 500 || /upstream|service.unavailable|bad gateway/.test(signature)) return "上游服务异常";
   if (/timeout|timed out/.test(signature)) return "连接上游超时";
   if (/network|connection|fetch failed|dns|econn/.test(signature)) return "无法连接上游服务";
-  return detail || "连接测试失败，请检查模型与网关配置";
+  return detail || "连接测试失败，请检查模型与上游配置";
 }
 
 export default function SettingsPage() {
@@ -253,8 +261,13 @@ export default function SettingsPage() {
     };
   }, [token, settings !== null && !hasCatalog(settings)]);
 
-  const models = useMemo(() => catalogModels(settings), [settings]);
+  const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
+  const models = useMemo(() => catalogModels(settings, savedAuthMode), [settings, savedAuthMode]);
   const modelCatalogMeta = catalogMeta(settings);
+  const canEditOverrides = savedAuthMode !== "claude_subscription";
+  const catalogModeMismatch = Boolean(
+    settings?.catalog?.source && !catalogMatchesAuthMode(settings.catalog.source, savedAuthMode)
+  );
   const catalogPending = settings !== null && !hasCatalog(settings) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
   const permissionModes = settings?.runtime?.permission_modes?.length
     ? settings.runtime.permission_modes
@@ -495,19 +508,20 @@ export default function SettingsPage() {
       </form>
     </>}
 
-    {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">刷新全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+    {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">{canEditOverrides ? "刷新当前认证模式的全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
-      {hasCatalog(settings) && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
+      {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
+      {hasCatalog(settings) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
         {modelCatalogMeta.stale ? "当前展示上一次成功目录。" : "目录快照已就绪。"}
         {modelCatalogMeta.fetched_at ? ` 获取时间：${displayTime(modelCatalogMeta.fetched_at)}。` : ""}
         {modelCatalogMeta.node_id ? ` 来源节点：${modelCatalogMeta.node_id}。` : ""}
         {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
       </p>}
       {catalogStatus && <p className={catalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{catalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
-      <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={7} className="muted">目录为空</td></tr>}{models.map((model) => {
-        const override = settings?.model_overrides?.[model.id]; const overridden = model.override || Boolean(override); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || [];
-        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{(override?.context_window || model.context_window)?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button><button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
-      })}</tbody></table></div><div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>
+      <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={7} className="muted">{catalogModeMismatch ? "目录与当前认证模式不一致" : "目录为空"}</td></tr>}{models.map((model) => {
+        const override = canEditOverrides ? settings?.model_overrides?.[model.id] : undefined; const overridden = Boolean(canEditOverrides && (model.override || override)); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || [];
+        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{(override?.context_window || model.context_window)?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button>{canEditOverrides && <button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>}{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
+      })}</tbody></table></div>{canEditOverrides && <div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>}
     </section>}
 
     {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>默认权限模式<select value={form.permissionMode} onChange={(event) => setField("permissionMode", event.target.value)} disabled={busy}>{permissionModes.map((mode) => <option key={mode} value={mode}>{PERMISSION_LABELS[mode] || mode}</option>)}</select></label><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>

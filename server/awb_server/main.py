@@ -612,15 +612,30 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             raise ControlPlaneError(str(payload["error"]))
         return payload.get("result", payload)
 
-    def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
-        failures: list[str] = []
-        nodes = sorted(
-            _nodes(),
-            key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
-        )
-        for node in nodes:
+    def _runtime_applied_model_nodes() -> list[dict[str, Any]]:
+        desired = int(_runtime_config()["revision"])
+        eligible = []
+        for node in _nodes():
             if node.get("status") in {"disabled", "maintenance"}:
                 continue
+            if str(node.get("config_sync_status") or "") != "applied":
+                continue
+            if int(node.get("applied_config_revision") or 0) != desired:
+                continue
+            eligible.append(node)
+        return sorted(
+            eligible,
+            key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
+        )
+
+    def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
+        failures: list[str] = []
+        nodes = _runtime_applied_model_nodes()
+        if not nodes:
+            raise ControlPlaneError(
+                "no execution node has applied the current runtime config for model catalog refresh"
+            )
+        for node in nodes:
             node_id = str(node.get("id") or "")
             try:
                 result = _node_admin_call(node_id, "model_catalog_refresh", {})
@@ -882,7 +897,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _global_model_call(method: str, params: dict[str, Any]) -> Any:
         failures: list[str] = []
-        for node in _nodes():
+        nodes = _runtime_applied_model_nodes()
+        if not nodes:
+            raise ControlPlaneError(
+                "no execution node has applied the current runtime config for model operation"
+            )
+        for node in nodes:
             try:
                 return _node_admin_call(node["id"], method, params)
             except ControlPlaneError as error:
@@ -1058,7 +1078,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             str(p.get("node_id") or ""), "resource_snapshot", {"refresh": True}
         ),
         "admin_node_resource_snapshot": _node_proxy("resource_snapshot"),
-        "admin_node_settings_get": lambda p: _runtime_settings_get(),
+        "admin_node_settings_get": _node_proxy("settings_get"),
         "admin_node_settings_patch": _runtime_settings_set,
         "admin_node_model_catalog_refresh": _node_proxy("model_catalog_refresh"),
         "admin_node_model_connection_test": _node_proxy("model_connection_test"),

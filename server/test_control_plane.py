@@ -438,6 +438,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             headers = {"Authorization": "Bearer admin-test"}
 
             node_methods = {
+                "admin_node_settings_get": ("settings_get", {"refresh_subscription": True}),
                 "admin_node_model_catalog_refresh": ("model_catalog_refresh", {}),
                 "admin_node_model_connection_test": ("model_connection_test", {"model_id": "model-a"}),
                 "admin_node_claude_credential_status": ("claude_credential_status", {}),
@@ -499,6 +500,98 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             )
             self.assertEqual(rejected.status_code, 400, rejected.text)
             self.assertEqual(len(requests), before)
+
+    def test_global_model_ops_use_applied_runtime_node(self) -> None:
+        import json
+
+        class NodeResponse:
+            def __init__(self, payload: dict) -> None:
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self) -> bytes:
+                return json.dumps(self.payload).encode("utf-8")
+
+        store = InMemoryControlStore()
+        requests: list[dict] = []
+
+        def urlopen(request, timeout=0):
+            body = json.loads(request.data)
+            requests.append(body)
+            if body["method"] == "model_catalog_refresh":
+                return NodeResponse({
+                    "result": {
+                        "catalog": {
+                            "source": "anthropic",
+                            "auth_mode": "claude_subscription",
+                            "models": [{"id": "claude-sonnet-4-5"}],
+                        }
+                    }
+                })
+            return NodeResponse({"result": {"ok": True, "model_id": body["params"]["model_id"]}})
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ), patch("awb_server.main.urllib.request.urlopen", side_effect=urlopen):
+            settings = Settings(
+                role="control-plane",
+                data_dir=Path(tmp),
+                admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            pending = service.create_node(name="pending", public_url="https://pending.example")["node"]
+            applied = service.create_node(name="applied", public_url="https://applied.example")["node"]
+            headers = {"Authorization": "Bearer admin-test"}
+            rejected = client.post(
+                "/rpc",
+                headers=headers,
+                json={"method": "admin_global_model_connection_test", "params": {"model_id": "claude-sonnet-4-5"}},
+            )
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertIn("applied the current runtime config", rejected.json()["error"])
+            self.assertEqual(requests, [])
+
+            store.update_node(
+                applied["id"],
+                status="online",
+                applied_config_revision=1,
+                config_sync_status="applied",
+            )
+            store.update_node(
+                pending["id"],
+                status="online",
+                applied_config_revision=0,
+                config_sync_status="pending",
+            )
+            tested = client.post(
+                "/rpc",
+                headers=headers,
+                json={"method": "admin_global_model_connection_test", "params": {"model_id": "claude-sonnet-4-5"}},
+            )
+            self.assertEqual(tested.status_code, 200, tested.text)
+            self.assertEqual(tested.json()["result"]["ok"], True)
+            self.assertEqual(
+                [row["method"] for row in requests],
+                ["model_connection_test"],
+            )
+            refreshed = client.post(
+                "/rpc",
+                headers=headers,
+                json={"method": "admin_global_model_catalog_refresh", "params": {}},
+            )
+            self.assertEqual(refreshed.status_code, 200, refreshed.text)
+            self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "anthropic")
+            self.assertEqual(
+                [row["method"] for row in requests],
+                ["model_connection_test", "model_catalog_refresh"],
+            )
 
     def test_global_runtime_config_sync_and_failure_status(self) -> None:
         store = InMemoryControlStore()

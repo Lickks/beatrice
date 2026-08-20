@@ -118,11 +118,37 @@ def _valid_message(payload: Any) -> bool:
     )
 
 
+def _catalog_model_ids() -> set[str]:
+    from . import models as modelsmod
+
+    catalog = modelsmod.list_models()
+    ids: set[str] = set()
+    for entry in catalog.get("models") or []:
+        if not isinstance(entry, dict):
+            continue
+        model_id = str(entry.get("id") or "").strip()
+        if model_id:
+            ids.add(model_id)
+    return ids
+
+
 def test_model_connection(model_id: str) -> dict[str, Any]:
     mode = engine_auth.get_mode()
     request_model = model_id
     secrets: tuple[str, ...] = ()
     started = time.monotonic()
+    catalog_ids = _catalog_model_ids()
+    if model_id not in catalog_ids:
+        return _result(
+            ok=False,
+            mode=mode,
+            model_id=model_id,
+            request_model=request_model,
+            started=started,
+            status=None,
+            code="MODEL_NOT_FOUND",
+            detail=f"model {model_id} is not in the current {mode} catalog",
+        )
 
     if mode == engine_auth.MODE_SUBSCRIPTION:
         try:
