@@ -38,7 +38,7 @@ import {
   type DragEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronsDownUp, FolderX, RefreshCw, Search, Upload, X as XIcon } from 'lucide-react';
+import { ChevronsDownUp, FolderX, ListFilter, RefreshCw, Search, Upload, X as XIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { isGlobalDropIntercepted } from '@/lib/globalDropIntercept';
@@ -65,6 +65,7 @@ import {
 } from '@/features/cc-agent/workdir-browse/FileTreeView';
 import { FileBodyView } from '@/features/cc-agent/workdir-browse/FileBodyView';
 import { useFileTree, type DirEntry } from '@/features/cc-agent/workdir-browse/hooks/useFileTree';
+import { useGitDecorations } from '@/features/cc-agent/workdir-browse/hooks/useGitDecorations';
 import { useFileContent } from '@/features/cc-agent/workdir-browse/hooks/useFileContent';
 import { useConfirmSwitchAwayIfDirty } from '@/features/cc-agent/workdir-browse/hooks/useConfirmSwitchAwayIfDirty';
 import { useProjectFileList } from '@/features/cc-agent/workdir-browse/hooks/useProjectFileList';
@@ -167,6 +168,7 @@ function FileBrowserBodyWithWorkdir({
   const remoteHostId = deviceId ? null : ctx.remoteHostId;
   const isRemote = Boolean(remoteHostId) || Boolean(deviceId);
   const tree = useFileTree({ workdir, hideMetaFiles: true, remoteHostId, deviceId });
+  const git = useGitDecorations({ workdir, remoteHostId, deviceId });
   const fileContent = useFileContent(workdir, state.selectedFilePath, remoteHostId, deviceId);
   const [externalFile, setExternalFile] = useState<ExternalFileSelection | null>(null);
   const [imageLightboxSrc, setImageLightboxSrc] = useState<string | null>(null);
@@ -374,8 +376,13 @@ function FileBrowserBodyWithWorkdir({
   // refresh 按钮:文件树 + 项目文件索引一起 invalidate。
   const handleRefresh = useCallback(() => {
     void tree.refresh();
+    void git.refresh();
     projectFiles.refresh();
-  }, [tree, projectFiles]);
+  }, [git, tree, projectFiles]);
+
+  const handleToggleGitChangesOnly = useCallback(() => {
+    git.setChangesOnly(!git.changesOnly);
+  }, [git]);
 
   const handleDeleteEntry = useCallback(
     async (entry: DirEntry) => {
@@ -846,6 +853,9 @@ function FileBrowserBodyWithWorkdir({
           onUploadFolder={() => void handleUploadFolder('')}
           onRefresh={handleRefresh}
           isUploading={isUploading}
+          gitEnabled={git.enabled && git.isGitRepo}
+          gitChangesOnly={git.changesOnly}
+          onToggleGitChangesOnly={handleToggleGitChangesOnly}
         />
         <UploadProgressRow progress={uploadProgress} />
         <DownloadProgressRow progress={downloadProgress} />
@@ -873,10 +883,14 @@ function FileBrowserBodyWithWorkdir({
           ) : (
             <div className="rsb-fbody-tree-scroll min-h-0 flex-1">
               <FileTreeView
+                key={workdir}
                 ref={fileTreeRef}
                 tree={tree}
                 rootName={workdir.split(/[/\\]/).filter(Boolean).pop() ?? workdir}
                 selectedPath={state.selectedFilePath}
+                gitStatusByPath={git.statusByPath}
+                gitFolderKinds={git.folderKinds}
+                gitChangesOnly={git.changesOnly}
                 onSelectFile={handleSelectFile}
                 onPreviewImage={handlePreviewImage}
                 onUploadFiles={isUploading ? undefined : handleUploadFiles}
@@ -957,6 +971,9 @@ function TreeHeader({
   onUploadFolder,
   onRefresh,
   isUploading,
+  gitEnabled,
+  gitChangesOnly,
+  onToggleGitChangesOnly,
 }: {
   workdir: string;
   mode: TreeMode;
@@ -966,6 +983,9 @@ function TreeHeader({
   onUploadFolder: () => void;
   onRefresh: () => void;
   isUploading: boolean;
+  gitEnabled: boolean;
+  gitChangesOnly: boolean;
+  onToggleGitChangesOnly: () => void;
 }) {
   const { t } = useTranslation();
   // workdir basename:POSIX 用最后一段(/Users/sam/Documents/Cindy → Cindy);
@@ -1056,6 +1076,29 @@ function TreeHeader({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            {gitEnabled ? (
+              <Tip
+                text={t(
+                  gitChangesOnly
+                    ? 'ccAgent.workdirBrowse.treeAction.showAllFiles'
+                    : 'ccAgent.workdirBrowse.treeAction.showChangesOnly',
+                )}
+              >
+                <button
+                  type="button"
+                  aria-pressed={gitChangesOnly}
+                  onClick={onToggleGitChangesOnly}
+                  className={cn(
+                    'flex size-5 items-center justify-center rounded-md hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground',
+                    gitChangesOnly
+                      ? 'bg-sidebar-item-active text-sidebar-item-active-foreground'
+                      : 'text-sidebar-action-icon',
+                  )}
+                >
+                  <ListFilter size={14} strokeWidth={2} />
+                </button>
+              </Tip>
+            ) : null}
             <Tip text={t('ccAgent.workdirBrowse.treeAction.refresh')}>
               <button
                 type="button"

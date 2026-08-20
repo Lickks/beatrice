@@ -7269,7 +7269,17 @@
       "treeAction": {
         "collapseAll": "收起所有",
         "refresh": "重新整理",
-        "upload": "上傳檔案或資料夾"
+        "upload": "上傳檔案或資料夾",
+        "showChangesOnly": "僅顯示變更檔案",
+        "showAllFiles": "顯示全部檔案"
+      },
+      "treeEmptyChanges": "沒有檔案變更",
+      "gitStatus": {
+        "untracked": "未追蹤",
+        "added": "新增",
+        "modified": "修改",
+        "deleted": "刪除",
+        "renamed": "重新命名"
       },
       "treeMenu": {
         "newFile": "新建檔案",

@@ -56,6 +56,7 @@ class RpcRouter:
             "workspace_get": self.workspace_get,
             "workspace_exec": self.workspace_exec,
             "review_evidence": self.review_evidence,
+            "git_status": self.git_status,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
             "fs_read": self.fs_read,
@@ -297,6 +298,32 @@ class RpcRouter:
                 "repo_root": None,
                 "is_git_repo": False,
             }
+
+    def git_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """File-tree decorations: porcelain kind map, no diffs.
+
+        params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
+        子目录，工作树会话传 `.cindy-worktrees/<name>`）。失败返回空列表，
+        不把文件树打挂。
+        """
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("cwd") or params.get("path") or "").strip()
+        target = root
+        if rel and rel not in (".", "/"):
+            try:
+                target = fsmod.resolve_under(
+                    root,
+                    rel,
+                    personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                )
+            except fsmod.FsError as e:
+                raise RpcError(e.message, e.code) from e
+        from .git_status import collect_git_status
+
+        try:
+            return collect_git_status(target)
+        except Exception:  # noqa: BLE001 —— 装饰失败就空着，文件树照常
+            return {"is_git_repo": False, "files": [], "truncated": False}
 
     # --- fs ---
 

@@ -7269,7 +7269,17 @@
       "treeAction": {
         "collapseAll": "すべて折りたたむ",
         "refresh": "更新",
-        "upload": "ファイルまたはフォルダをアップロード"
+        "upload": "ファイルまたはフォルダをアップロード",
+        "showChangesOnly": "変更ファイルのみ表示",
+        "showAllFiles": "すべてのファイルを表示"
+      },
+      "treeEmptyChanges": "変更されたファイルはありません",
+      "gitStatus": {
+        "untracked": "未追跡",
+        "added": "追加",
+        "modified": "変更",
+        "deleted": "削除",
+        "renamed": "名前変更"
       },
       "treeMenu": {
         "newFile": "新規ファイル",

@@ -7269,7 +7269,17 @@
       "treeAction": {
         "collapseAll": "모두 접기",
         "refresh": "새로 고침",
-        "upload": "파일 또는 폴더 업로드"
+        "upload": "파일 또는 폴더 업로드",
+        "showChangesOnly": "변경된 파일만 표시",
+        "showAllFiles": "모든 파일 표시"
+      },
+      "treeEmptyChanges": "변경된 파일이 없습니다",
+      "gitStatus": {
+        "untracked": "추적되지 않음",
+        "added": "추가됨",
+        "modified": "수정됨",
+        "deleted": "삭제됨",
+        "renamed": "이름 변경됨"
       },
       "treeMenu": {
         "newFile": "새 파일",

@@ -28,6 +28,7 @@ import {
   Check,
   ChevronDown,
   ChevronsDownUp,
+  ListFilter,
   RefreshCw,
   Search,
   Upload,
@@ -49,6 +50,7 @@ import { createLogger } from '@/lib/logger';
 import { extractIpcError, mapIpcErrorToI18nKey } from '@/utils/ipcError';
 
 import { useFileTree, type DirEntry } from './hooks/useFileTree';
+import { useGitDecorations } from './hooks/useGitDecorations';
 import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
 import { useConfirmSwitchAwayIfDirty } from './hooks/useConfirmSwitchAwayIfDirty';
 import { useProjectFileList } from './hooks/useProjectFileList';
@@ -224,6 +226,7 @@ export function WorkdirBrowseSidebar({
     hideMetaFiles: true,
     docMode: false,
   });
+  const git = useGitDecorations({ workdir, remoteHostId, deviceId });
 
   // 文件名筛选 query —— tree 模式下用,独立于内容搜索。空 query 显示文件树,有
   // 内容显示筛选结果列表。workdir 切换时自动清空(下方 useEffect)。
@@ -342,10 +345,15 @@ export function WorkdirBrowseSidebar({
 
   const handleRefresh = useCallback(() => {
     void tree.refresh();
+    void git.refresh();
     // 文件树刷新时同步 invalidate 项目级文件索引,新增 / 重命名 / 删除的文件下次
     // 筛选才能看到。
     projectFiles.refresh();
-  }, [tree, projectFiles]);
+  }, [git, tree, projectFiles]);
+
+  const handleToggleGitChangesOnly = useCallback(() => {
+    git.setChangesOnly(!git.changesOnly);
+  }, [git]);
 
   // FileTreeView 的 imperative ref —— useRevealFileInTree 通过它调 scrollToPath。
   const fileTreeRef = useRef<FileTreeViewHandle>(null);
@@ -920,6 +928,29 @@ export function WorkdirBrowseSidebar({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              {git.enabled && git.isGitRepo ? (
+                <Tip
+                  text={t(
+                    git.changesOnly
+                      ? 'ccAgent.workdirBrowse.treeAction.showAllFiles'
+                      : 'ccAgent.workdirBrowse.treeAction.showChangesOnly',
+                  )}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={git.changesOnly}
+                    onClick={handleToggleGitChangesOnly}
+                    className={cn(
+                      'flex size-5 items-center justify-center rounded-md hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground',
+                      git.changesOnly
+                        ? 'bg-sidebar-item-active text-sidebar-item-active-foreground'
+                        : 'text-sidebar-action-icon',
+                    )}
+                  >
+                    <ListFilter size={14} strokeWidth={2} />
+                  </button>
+                </Tip>
+              ) : null}
               <Tip text={t('ccAgent.workdirBrowse.treeAction.refresh')}>
                 <button
                   type="button"
@@ -961,10 +992,14 @@ export function WorkdirBrowseSidebar({
             />
           ) : (
             <FileTreeView
+              key={workdir}
               ref={fileTreeRef}
               tree={tree}
               rootName={displayName}
               selectedPath={selectedPath}
+              gitStatusByPath={git.statusByPath}
+              gitFolderKinds={git.folderKinds}
+              gitChangesOnly={git.changesOnly}
               onSelectFile={handleSelectFile}
               onNewFile={handleNewFile}
               onNewFolder={handleNewFolder}

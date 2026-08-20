@@ -7334,7 +7334,17 @@
       "treeAction": {
         "collapseAll": "Collapse all",
         "refresh": "Refresh",
-        "upload": "Upload files or folder"
+        "upload": "Upload files or folder",
+        "showChangesOnly": "Show changed files only",
+        "showAllFiles": "Show all files"
+      },
+      "treeEmptyChanges": "No changed files",
+      "gitStatus": {
+        "untracked": "Untracked",
+        "added": "Added",
+        "modified": "Modified",
+        "deleted": "Deleted",
+        "renamed": "Renamed"
       },
       "treeMenu": {
         "newFile": "New File",

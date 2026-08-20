@@ -67,6 +67,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `workspace_get` | `name` 或 `id` | 工作区详情 |
 | `workspace_delete` | `name` 或 `id` | 删除允许删除的工作区 |
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
+| `git_status` | `workspace`, `cwd?` / `path?` | 文件树 git 装饰：`{is_git_repo, files:[{path,kind}], truncated}`。kind 为 untracked/added/modified/deleted/renamed。不含 diff |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
 | `fs_read` | `workspace`, `path` | 读取文本 |
 | `fs_write` | `workspace`, `path`, `content` | 写入文本 |

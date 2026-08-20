@@ -2594,6 +2594,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       remoteHostId?: string | null;
       workdir: string;
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('maker:file-browser:stop-watch', params),
+    gitStatus: (params: {
+      remoteHostId?: string | null;
+      workdir: string;
+    }): Promise<{
+      isGitRepo: boolean;
+      files: Array<{
+        path: string;
+        kind: 'untracked' | 'added' | 'modified' | 'deleted' | 'renamed';
+      }>;
+      truncated: boolean;
+    }> => ipcRenderer.invoke('maker:file-browser:git-status', params),
     onEvent: (
       cb: (event: {
         workdir: string;

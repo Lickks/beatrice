@@ -7322,7 +7322,17 @@
       "treeAction": {
         "collapseAll": "收起所有",
         "refresh": "刷新",
-        "upload": "上传文件或文件夹"
+        "upload": "上传文件或文件夹",
+        "showChangesOnly": "仅显示变更文件",
+        "showAllFiles": "显示全部文件"
+      },
+      "treeEmptyChanges": "没有文件变更",
+      "gitStatus": {
+        "untracked": "未跟踪",
+        "added": "新增",
+        "modified": "修改",
+        "deleted": "删除",
+        "renamed": "重命名"
       },
       "treeMenu": {
         "newFile": "新建文件",

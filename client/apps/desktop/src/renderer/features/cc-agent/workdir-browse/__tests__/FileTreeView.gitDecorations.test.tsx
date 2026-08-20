@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+import { FileTreeView } from '../FileTreeView';
+import type { DirEntry, UseFileTreeReturn } from '../hooks/useFileTree';
+import { statusMapFromFiles, rollupFolderKinds } from '../lib/gitDecorations';
+
+const entries: DirEntry[] = [
+  { name: 'desktop-deploy-test', relPath: 'desktop-deploy-test', type: 'directory', size: 0, mtimeMs: 1 },
+  { name: 'README.md', relPath: 'README.md', type: 'file', size: 10, mtimeMs: 2 },
+  { name: 'AGENTS.md', relPath: 'AGENTS.md', type: 'file', size: 10, mtimeMs: 3 },
+];
+
+function makeTree(): UseFileTreeReturn {
+  return {
+    entries: new Map([
+      ['', entries],
+      [
+        'desktop-deploy-test',
+        [
+          {
+            name: 'x.py',
+            relPath: 'desktop-deploy-test/x.py',
+            type: 'file',
+            size: 4,
+            mtimeMs: 4,
+          },
+        ],
+      ],
+    ]),
+    expanded: new Set(['']),
+    loadingPaths: new Set(),
+    initialLoading: false,
+    loadError: null,
+    toggleFolder: vi.fn(),
+    collapseAll: vi.fn(),
+    refresh: vi.fn(async () => undefined),
+    expandToPath: vi.fn(async () => undefined),
+  };
+}
+
+afterEach(() => cleanup());
+
+describe('FileTreeView git decorations', () => {
+  it('shows U/M letters and hides clean files in changes-only mode', () => {
+    const statusByPath = statusMapFromFiles([
+      { path: 'desktop-deploy-test/x.py', kind: 'untracked' },
+      { path: 'README.md', kind: 'modified' },
+    ]);
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+        gitStatusByPath={statusByPath}
+        gitFolderKinds={rollupFolderKinds(statusByPath)}
+        gitChangesOnly
+      />,
+    );
+
+    expect(screen.getByText('U')).toBeTruthy();
+    expect(screen.getByText('M')).toBeTruthy();
+    expect(container.querySelector('[data-relpath="AGENTS.md"]')).toBeNull();
+    expect(container.querySelector('[data-relpath="desktop-deploy-test"]')).toBeTruthy();
+    expect(container.querySelector('[data-relpath="README.md"]')).toBeTruthy();
+  });
+
+  it('injects a deleted file that is missing from the listing', () => {
+    const statusByPath = statusMapFromFiles([{ path: 'gone.ts', kind: 'deleted' }]);
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+        gitStatusByPath={statusByPath}
+        gitFolderKinds={rollupFolderKinds(statusByPath)}
+      />,
+    );
+    expect(container.querySelector('[data-relpath="gone.ts"]')).toBeTruthy();
+    expect(screen.getByText('D')).toBeTruthy();
+  });
+});

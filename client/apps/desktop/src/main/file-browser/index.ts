@@ -94,6 +94,7 @@ import {
   AWB_UPLOAD_MAX_BYTES,
   getAwbUploadMaxBytes,
 } from '../awb/fsBridge.js';
+import { awbGitStatus } from '../awb/gitStatus.js';
 import {
   awbTempArchiveRelPath,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
@@ -129,6 +130,7 @@ export const FILE_BROWSER_INVOKE = {
   STAT: 'maker:file-browser:stat',
   START_WATCH: 'maker:file-browser:start-watch',
   STOP_WATCH: 'maker:file-browser:stop-watch',
+  GIT_STATUS: 'maker:file-browser:git-status',
   /** 聊天流文件类交互的远程取回(fetch-到缓存-再操作,见 chat-file.ts)。 */
   CHAT_FILE_FETCH: 'maker:chat-file:fetch',
   /** 聊天流文件 chip 点亮预检(远端精确 stat,见 chat-file.ts statChatFile)。 */
@@ -211,6 +213,10 @@ interface StatArgs extends RemoteRoutedArgs {
 interface WatchArgs extends RemoteRoutedArgs {
   workdir: string;
   hideMetaFiles?: boolean;
+}
+
+interface GitStatusArgs extends RemoteRoutedArgs {
+  workdir: string;
 }
 
 /**
@@ -1443,6 +1449,16 @@ export function registerFileBrowserIpc(): void {
     }
     await watcherManager.stop(window.id, args.workdir);
     return { ok: true };
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.GIT_STATUS, async (_event, args: GitStatusArgs) => {
+    if (!args?.workdir) {
+      return { isGitRepo: false, files: [], truncated: false };
+    }
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      return awbGitStatus(args.workdir);
+    }
+    return { isGitRepo: false, files: [], truncated: false };
   });
 
   log.info('file-browser IPC registered');

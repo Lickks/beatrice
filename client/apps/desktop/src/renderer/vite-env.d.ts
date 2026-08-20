@@ -2530,6 +2530,17 @@ interface ElectronAPI {
       remoteHostId?: string | null;
       workdir: string;
     }) => Promise<{ ok: boolean }>;
+    gitStatus: (params: {
+      remoteHostId?: string | null;
+      workdir: string;
+    }) => Promise<{
+      isGitRepo: boolean;
+      files: Array<{
+        path: string;
+        kind: 'untracked' | 'added' | 'modified' | 'deleted' | 'renamed';
+      }>;
+      truncated: boolean;
+    }>;
     onEvent: (
       cb: (event: {
         workdir: string;

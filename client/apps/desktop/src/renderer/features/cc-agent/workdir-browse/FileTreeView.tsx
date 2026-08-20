@@ -97,6 +97,15 @@ import {
 } from './lib/treeMoveDrag';
 import type { DirEntry, UseFileTreeReturn } from './hooks/useFileTree';
 import { useDelayedFlag } from './hooks/useDelayedFlag';
+import {
+  GIT_KIND_CLASS,
+  GIT_KIND_DOT_CLASS,
+  GIT_KIND_I18N,
+  GIT_KIND_LETTER,
+  mergeGhostEntries,
+  shouldShowInChangesOnly,
+  type GitDecorationKind,
+} from './lib/gitDecorations';
 
 const TREE_MOVE_HOVER_EXPAND_MS = 600;
 
@@ -175,6 +184,12 @@ export interface FileTreeViewProps {
   onRenameSubmit?: (newName: string) => void;
   /** Esc / 空内容失焦 / 父层主动取消。 */
   onRenameCancel?: () => void;
+  /** AWB git decorations: path → kind. Missing = not a git change. */
+  gitStatusByPath?: ReadonlyMap<string, GitDecorationKind>;
+  /** Rolled-up kind for folders that contain dirty descendants. */
+  gitFolderKinds?: ReadonlyMap<string, GitDecorationKind>;
+  /** Hide files/folders that are not git changes. */
+  gitChangesOnly?: boolean;
 }
 
 interface EntryRow {
@@ -208,6 +223,8 @@ function isHtmlPath(filePath: string): boolean {
   return /\.(html?|xhtml)$/i.test(filePath);
 }
 
+const EMPTY_GIT_STATUS = new Map<string, GitDecorationKind>();
+
 /**
  * Walk the (entries Map × expanded Set) into a flat in-order list of rows
  * to render. Pure function — recomputed when either input changes.
@@ -220,9 +237,20 @@ function flattenTree(
   entries: ReadonlyMap<string, readonly DirEntry[]>,
   expanded: ReadonlySet<string>,
   pending: PendingCreate | null | undefined,
+  gitStatusByPath?: ReadonlyMap<string, GitDecorationKind>,
+  gitFolderKinds?: ReadonlyMap<string, GitDecorationKind>,
+  gitChangesOnly?: boolean,
 ): Row[] {
   const out: Row[] = [];
-  const root = entries.get('') ?? [];
+  const status = gitStatusByPath ?? EMPTY_GIT_STATUS;
+  const folders = gitFolderKinds ?? EMPTY_GIT_STATUS;
+  const childrenOf = (parentRel: string): readonly DirEntry[] => {
+    const listed = entries.get(parentRel) ?? [];
+    const merged = mergeGhostEntries(parentRel, listed, status);
+    if (!gitChangesOnly) return merged;
+    return merged.filter((entry) => shouldShowInChangesOnly(entry.relPath, status, folders));
+  };
+  const root = childrenOf('');
 
   // Root-level pending 行:根节点本身由 view 单独渲染,这里从其子级开始。
   if (pending && pending.parentRel === '') {
@@ -239,8 +267,7 @@ function flattenTree(
           out.push({ kind: 'pending', pending, depth: depth + 1 });
         }
         if (expanded.has(entry.relPath)) {
-          const children = entries.get(entry.relPath);
-          if (children) visit(children, depth + 1);
+          visit(childrenOf(entry.relPath), depth + 1);
         }
       }
     }
@@ -276,14 +303,38 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     renamingPath,
     onRenameSubmit,
     onRenameCancel,
+    gitStatusByPath,
+    gitFolderKinds,
+    gitChangesOnly,
   },
   ref,
 ) {
   const { t } = useTranslation();
   const rows = useMemo(
-    () => flattenTree(tree.entries, tree.expanded, pendingCreate ?? null),
-    [tree.entries, tree.expanded, pendingCreate],
+    () =>
+      flattenTree(
+        tree.entries,
+        tree.expanded,
+        pendingCreate ?? null,
+        gitStatusByPath,
+        gitFolderKinds,
+        gitChangesOnly,
+      ),
+    [tree.entries, tree.expanded, pendingCreate, gitStatusByPath, gitFolderKinds, gitChangesOnly],
   );
+
+  const expandedForChangesOnlyRef = useRef(false);
+  useEffect(() => {
+    if (!gitChangesOnly) {
+      expandedForChangesOnlyRef.current = false;
+      return;
+    }
+    if (expandedForChangesOnlyRef.current || !gitFolderKinds || gitFolderKinds.size === 0) return;
+    expandedForChangesOnlyRef.current = true;
+    for (const rel of gitFolderKinds.keys()) {
+      if (rel && !tree.expanded.has(rel)) tree.toggleFolder(rel);
+    }
+  }, [gitChangesOnly, gitFolderKinds, tree]);
   const [draggingRel, setDraggingRel] = useState<string | null>(null);
   const [dropTargetRel, setDropTargetRel] = useState<string | null>(null);
   const [rootExpanded, setRootExpanded] = useState(true);
@@ -600,6 +651,8 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               />
             );
           }
+          const ownKind = gitStatusByPath?.get(entry.relPath);
+          const folderKind = entry.type === 'directory' ? gitFolderKinds?.get(entry.relPath) : undefined;
           return (
             <FileTreeRow
               key={entry.relPath}
@@ -611,6 +664,8 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               dragging={draggingRel === entry.relPath}
               dropTarget={entry.type === 'directory' && dropTargetRel === entry.relPath}
               enableTreeMove={Boolean(onMoveEntry)}
+              gitKind={ownKind}
+              gitFolderKind={ownKind ? undefined : folderKind}
               onToggleFolder={tree.toggleFolder}
               onSelectFile={onSelectFile}
               onPreviewImage={onPreviewImage}
@@ -649,7 +704,11 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
         })}
       {rootExpanded && rows.length === 0 && (
         <div className="shrink-0 py-2 pr-4 pl-10 text-12 text-[var(--cmd-palette-item-meta)]">
-          {t('ccAgent.workdirBrowse.treeEmpty')}
+          {t(
+            gitChangesOnly
+              ? 'ccAgent.workdirBrowse.treeEmptyChanges'
+              : 'ccAgent.workdirBrowse.treeEmpty',
+          )}
         </div>
       )}
 
@@ -1021,6 +1080,9 @@ interface FileTreeRowProps {
   onTreeDragEnd?: () => void;
   onTreeDragOver?: (event: DragEvent<HTMLDivElement>) => void;
   onTreeDrop?: (event: DragEvent<HTMLDivElement>) => void;
+  gitKind?: GitDecorationKind;
+  /** Folder-only: descendant dirty, row itself has no porcelain entry. */
+  gitFolderKind?: GitDecorationKind;
 }
 
 function FileTreeRow({
@@ -1040,6 +1102,8 @@ function FileTreeRow({
   onTreeDragEnd,
   onTreeDragOver,
   onTreeDrop,
+  gitKind,
+  gitFolderKind,
 }: FileTreeRowProps) {
   const { t } = useTranslation();
   const isFolder = entry.type === 'directory';
@@ -1144,13 +1208,45 @@ function FileTreeRow({
           strokeWidth={1.75}
           className={cn(
             'shrink-0',
-            selected
-              ? 'text-sidebar-item-active-foreground'
-              : 'text-[var(--cmd-palette-item-meta)]',
+            gitKind
+              ? GIT_KIND_CLASS[gitKind]
+              : gitFolderKind
+                ? GIT_KIND_CLASS[gitFolderKind]
+                : selected
+                  ? 'text-sidebar-item-active-foreground'
+                  : 'text-[var(--cmd-palette-item-meta)]',
           )}
         />
-        <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate',
+            gitKind && GIT_KIND_CLASS[gitKind],
+            !gitKind && gitFolderKind && GIT_KIND_CLASS[gitFolderKind],
+          )}
+        >
+          {entry.name}
+        </span>
       </button>
+      {gitKind ? (
+        <span
+          className={cn(
+            'ml-1 shrink-0 font-mono text-11 font-medium leading-none',
+            GIT_KIND_CLASS[gitKind],
+          )}
+          title={t(GIT_KIND_I18N[gitKind])}
+          aria-label={t(GIT_KIND_I18N[gitKind])}
+        >
+          {GIT_KIND_LETTER[gitKind]}
+        </span>
+      ) : gitFolderKind ? (
+        <span
+          aria-hidden
+          className={cn(
+            'ml-1 size-1.5 shrink-0 rounded-full opacity-60',
+            GIT_KIND_DOT_CLASS[gitFolderKind],
+          )}
+        />
+      ) : null}
       {canPreviewImage ? (
         <Tip text={t('ccAgent.workdirBrowse.imagePreview.viewLarge')} side="left">
           <button
