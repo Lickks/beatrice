@@ -4,6 +4,12 @@
 
 目标：`0.1.0`、unsigned、AWB 产品味、Control Plane `http://beatrice.bgintech.local`。安装身份必须是 Beatrice（`com.xd.beatrice`），不要装进 Cindy 目录。
 
+## 打之前先记一笔
+
+给开发和自己对账，不进安装包。先打开 [`发版记录.md`](发版记录.md)，在「客户端」最上面补这一版：版本、截止 commit、上一版 commit、产物路径、相对上一版改了什么。写完先 commit，再用下面的命令打包。记录里的截止 commit 就是这次提交。
+
+上一版 commit 对不上、或这一节还没写进 git，不要打。
+
 ## 入口
 
 在 `client/`：
@@ -57,6 +63,10 @@ Windows 不需要：macOS helper、`resources/cli`、`ios-simulator`、`dmg`。
 - 把 Cindy 的 `appId` 写进安装器
 - 用孤立 `vite build --config vite.renderer.config.ts` 打 renderer（Forge 插件才会设 `base: './'`）
 - 官方 Packager 没产出应用目录时，宣称 `electron-forge make` 已成功
+
+## 打完
+
+把 Setup.exe 路径和 SHA256 补进 [`发版记录.md`](发版记录.md) 这一节，再 commit。
 
 ## 验收
 

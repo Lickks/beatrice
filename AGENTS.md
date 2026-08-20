@@ -18,9 +18,9 @@
 
 **命名：** 对用户说 Beatrice；仓库名也是 Beatrice。桌面代码在 `client/`。路径/包里的 Cindy 是上游与工程标识。
 
-**Windows 客户端安装包：** 步骤见 [`docs/客户端Windows打包.md`](docs/客户端Windows打包.md)。只走 `client/` 的 `pnpm release:package`。结束后必须有 `out/Beatrice-win32-x64`，没有就修官方 Forge 配置，不要手搓 NSIS。
+**Windows 客户端安装包：** 步骤见 [`docs/客户端Windows打包.md`](docs/客户端Windows打包.md)。只走 `client/` 的 `pnpm release:package`。结束后必须有 `out/Beatrice-win32-x64`，没有就修官方 Forge 配置，不要手搓 NSIS。打之前先在 [`docs/发版记录.md`](docs/发版记录.md) 记下版本、截止 commit 和相对上一版的变化，commit 后再打包。
 
-**服务端发版：** 步骤见 [`docs/服务端发版打包.md`](docs/服务端发版打包.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。改了 `control_store.py` / `store.py` 的表结构时，必须同时改 `deploy/production/sql/init-schema-*.sql`（新环境）和对应 ALTER（已有环境），并写进 [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md)；不要只改 Python 建表。
+**服务端发版：** 步骤见 [`docs/服务端发版打包.md`](docs/服务端发版打包.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。打之前同样先写 [`docs/发版记录.md`](docs/发版记录.md)，不要把这份记录拷进发布包。改了 `control_store.py` / `store.py` 的表结构时，必须同时改 `deploy/production/sql/init-schema-*.sql`（新环境）和对应 ALTER（已有环境），并写进 [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md)；不要只改 Python 建表。
 
 ## 先方案，后动手（强制）
 
