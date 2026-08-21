@@ -379,8 +379,9 @@ export function refreshProviderAccessAfterAuthChange(): void {
  */
 let _codexAgent: CodexAgent | null = null;
 /**
- * codexMcpProviders 的模块级引用 —— 供 ensureCodexMcpBridgeStartedForRemote()
- * 在远端 daemon MCP 注入链路里懒启动 bridge 时取用。getMaker() 构造后回填。
+ * 桌面 MCP providers 的模块级引用 —— 供 ensureCodexMcpBridgeStartedForRemote()
+ * 在远端 Claude / AWB helper 与远端 Codex daemon 注入链路里懒启动 HTTP bridge。
+ * 不依赖本机 Codex 二进制；getMaker() 构造后回填，resetMaker() 清空。
  */
 let _codexMcpProviders: McpProvider[] | null = null;
 /**
@@ -507,12 +508,12 @@ export function handleCodexEnvironmentShutdownForRemote(): void {
 }
 
 /**
- * 远端 codex daemon / cc query 经 SSH remote-forward 直连本机 MCP bridge 的
- * 注入链路 (remote-ssh/codex-remote-mcp.ts、cc-remote-mcp 调用) 调用:确保
- * HTTP bridge 已启动并返回端口、server 名单与 bridge 实例 (per-session
- * token 注册需要)。与 prepareCodexExtraSpawnConfig 共用
- * getCodexExtraSpawnConfig 的 lazy+cached 单例,不重复起 server;providers
- * 未装配或 bridge 启动失败时返回 null (调用方按"远端无 MCP"降级放行 session)。
+ * 远端 Claude (含 AWB) / Codex daemon 注入本机 MCP HTTP bridge 时调用:
+ * 确保 bridge 已启动并返回端口、server 名单与 bridge 实例 (per-session
+ * token 注册需要)。AWB `/issue` 的 beatrice_helper 走这条桥,不依赖本机 Codex。
+ * 与 prepareCodexExtraSpawnConfig 共用 getCodexExtraSpawnConfig 的 lazy+cached
+ * 单例,不重复起 server;providers 未装配或 bridge 启动失败时返回 null
+ * (调用方按"远端无 MCP"降级放行 session)。
  */
 export async function ensureCodexMcpBridgeStartedForRemote(): Promise<{
   port: number;
@@ -1183,16 +1184,15 @@ export function getMaker(): Maker {
         return remoteQueryWithDispose as unknown as RemoteCcQuery;
       },
     });
-    // Codex 可选: binary 缺失时跳过 CodexAgent 装配(Claude-only Maker)。
-    // 保证 maker:* IPC(含 input:enqueue)在仅 Claude 就绪时也能注册。
+    // HTTP MCP 桥给远端 Claude / AWB helper 用,不依赖本机 Codex。
+    // CodexAgent 仍然只在有 Codex binary 时装配,保证 Claude-only Maker 能注册 IPC。
+    const codexMcpProviders = [
+      ...createDesktopMcpProviders(makerMemoryProviderDeps),
+      orcaWorkerBridgeProvider,
+    ];
+    _codexMcpProviders = codexMcpProviders;
     let codexAgent: CodexAgent | null = null;
-    let codexMcpProviders: McpProvider[] = [];
     if (codexPath) {
-      codexMcpProviders = [
-        ...createDesktopMcpProviders(makerMemoryProviderDeps),
-        orcaWorkerBridgeProvider,
-      ];
-      _codexMcpProviders = codexMcpProviders;
       codexAgent = new CodexAgent({
         auth: desktopCodexAuthAdapter,
         runtimeConfig: desktopCodexRuntimeConfig,
@@ -1842,6 +1842,7 @@ export function resetMaker(): void {
   cancelCodexAuthModeChange();
   _maker = null;
   _codexAgent = null;
+  _codexMcpProviders = null;
   // coordinator 闭包捕获了刚作废的那个 maker —— 不清掉的话,换账号窗口期内到达的 auth
   // 事件会拿旧实例去拉模型清单(串号)。下次 getMaker() 会带着干净记账重建它。
   _codexModelBackfill = null;

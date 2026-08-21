@@ -18,6 +18,10 @@ import { describe, expect, it } from 'vitest';
 
 const sourcePath = resolve(__dirname, '..', 'index.ts');
 const source = readFileSync(sourcePath, 'utf8').replace(/\r\n?/g, '\n');
+const awbCcSource = readFileSync(resolve(__dirname, '..', 'awb-cc.ts'), 'utf8').replace(
+  /\r\n?/g,
+  '\n',
+);
 const ccManagerClientSource = readFileSync(
   resolve(__dirname, '..', 'cc-manager-client.ts'),
   'utf8',
@@ -123,6 +127,30 @@ describe('remoteCcQueryFactory cleanup wiring', () => {
     // return 是多行对象字面量:匹配其中 port 行的位置。
     const returnIdx = source.indexOf('port: cfg.bridge.port', clearIdx);
     expect(returnIdx).toBeGreaterThan(clearIdx);
+  });
+
+  it('assembles desktop MCP providers for the HTTP bridge even without a Codex binary', () => {
+    // AWB / Claude-only 打包客户端不准备 Codex。beatrice_helper 仍要经
+    // ensureCodexMcpBridgeStartedForRemote 注入远端 Claude, providers 不能
+    // 再藏在 if (codexPath) 里。
+    const assignIdx = source.indexOf('_codexMcpProviders = codexMcpProviders;');
+    expect(assignIdx).toBeGreaterThan(-1);
+    const agentIdx = source.indexOf('if (codexPath) {', assignIdx);
+    expect(agentIdx).toBeGreaterThan(assignIdx);
+    expect(source.indexOf('new CodexAgent({', agentIdx)).toBeGreaterThan(agentIdx);
+    const resetIdx = source.indexOf('export function resetMaker()');
+    expect(resetIdx).toBeGreaterThan(-1);
+    expect(source.indexOf('_codexMcpProviders = null;', resetIdx)).toBeGreaterThan(resetIdx);
+  });
+});
+
+describe('AWB helper MCP injection', () => {
+  it('injects beatrice_helper through the desktop HTTP bridge, not a node-local MCP', () => {
+    expect(awbCcSource).toContain('ensureCodexMcpBridgeStartedForRemote');
+    expect(awbCcSource).toContain('REMOTE_HELPER_SERVER_NAME');
+    expect(awbCcSource).toContain('host.docker.internal:');
+    expect(awbCcSource).toContain("remoteHostId: 'awb'");
+    expect(awbCcSource).not.toContain('upsert_claude_mcp_server');
   });
 });
 
