@@ -36,6 +36,79 @@ const CONTEXT_USAGE_TIMEOUT_MS = 60_000;
 const KILL_RPC_TIMEOUT_MS = 30_000;
 /** WebSocket open + hello overall budget. */
 const BRIDGE_READY_TIMEOUT_MS = 20_000;
+/** Protocol ping so NAT / Nginx do not drop a quiet thinking turn. */
+export const BRIDGE_PING_INTERVAL_MS = 25_000;
+/** Close the bridge if a ping gets no pong (control frames still pass). */
+export const BRIDGE_PING_TIMEOUT_MS = 10_000;
+
+type BridgeSocket = {
+  readyState: number;
+  OPEN: number;
+  send(data: unknown, cb?: (err?: Error) => void): void;
+  close(): void;
+  terminate(): void;
+  ping?(data?: unknown, mask?: boolean, cb?: (err?: Error) => void): void;
+  on(event: 'message', listener: (data: unknown) => void): void;
+  on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
+  on(event: 'error', listener: (err: Error) => void): void;
+  on(event: 'open', listener: () => void): void;
+  on(event: 'pong', listener: () => void): void;
+};
+
+/**
+ * Send WebSocket protocol pings while the bridge is open.
+ * Control frames are not RPC bytes, so the unix-socket pipe is unchanged.
+ */
+export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
+  let stopped = false;
+  let awaitingPong = false;
+  let pongTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(pingTimer);
+    if (pongTimer !== undefined) clearTimeout(pongTimer);
+  };
+
+  const pingTimer = setInterval(() => {
+    if (stopped || ws.readyState !== ws.OPEN) return;
+    if (typeof ws.ping !== 'function') return;
+    awaitingPong = true;
+    try {
+      ws.ping();
+    } catch {
+      log.warn('awb cc-mgr ping failed, closing bridge');
+      stop();
+      try {
+        ws.terminate();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    if (pongTimer !== undefined) clearTimeout(pongTimer);
+    pongTimer = setTimeout(() => {
+      if (stopped || !awaitingPong) return;
+      log.warn('awb cc-mgr ping timeout, closing bridge');
+      stop();
+      try {
+        ws.terminate();
+      } catch {
+        /* ignore */
+      }
+    }, BRIDGE_PING_TIMEOUT_MS);
+    pongTimer.unref?.();
+  }, BRIDGE_PING_INTERVAL_MS);
+  pingTimer.unref?.();
+
+  ws.on('pong', () => {
+    awaitingPong = false;
+    if (pongTimer !== undefined) clearTimeout(pongTimer);
+  });
+  ws.on('close', () => stop());
+  return stop;
+}
 
 export class AwbCcBridgeError extends Error {
   readonly code: string;
@@ -47,17 +120,7 @@ export class AwbCcBridgeError extends Error {
 }
 
 /** Wrap a `ws`-compatible WebSocket into a Node Duplex for RpcClient. */
-export function wsToDuplex(ws: {
-  readyState: number;
-  OPEN: number;
-  send(data: unknown, cb?: (err?: Error) => void): void;
-  close(): void;
-  terminate(): void;
-  on(event: 'message', listener: (data: unknown) => void): void;
-  on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
-  on(event: 'error', listener: (err: Error) => void): void;
-  on(event: 'open', listener: () => void): void;
-}): Duplex {
+export function wsToDuplex(ws: BridgeSocket): Duplex {
   const duplex = new Duplex({
     read() {
       /* push-driven */
@@ -103,17 +166,7 @@ export function wsToDuplex(ws: {
  * turns the connected `RpcClient` into a `RemoteQuery` via `openAwbCcQuery`.
  */
 export async function openAwbCcBridge(refreshed = false): Promise<{
-  ws: {
-    readyState: number;
-    OPEN: number;
-    send(data: unknown, cb?: (err?: Error) => void): void;
-    close(): void;
-    terminate(): void;
-    on(event: 'message', listener: (data: unknown) => void): void;
-    on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
-    on(event: 'error', listener: (err: Error) => void): void;
-    on(event: 'open', listener: () => void): void;
-  };
+  ws: BridgeSocket;
   client: RpcClient;
   dispose: () => void;
 }> {
@@ -171,6 +224,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
   }
 
   const duplex = wsToDuplex(ws as never);
+  const stopHeartbeat = attachBridgeHeartbeat(ws as never);
   const client = new RpcClient(duplex, {
     onError: (err) => log.warn('awb cc-mgr bridge client error', { error: err.message }),
     onClose: () => log.debug('awb cc-mgr bridge closed'),
@@ -183,6 +237,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
       managerVersion: hello.managerVersion,
     });
   } catch (err) {
+    stopHeartbeat();
     client.dispose();
     try {
       ws.terminate();
@@ -196,9 +251,10 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
   }
 
   return {
-    ws,
+    ws: ws as never,
     client,
     dispose: () => {
+      stopHeartbeat();
       client.dispose();
       try {
         ws.terminate();

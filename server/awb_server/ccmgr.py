@@ -145,15 +145,29 @@ class CcMgrHost:
     # Daemon lifecycle
     # ------------------------------------------------------------------ #
 
-    def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
-        with self._lock:
-            proc = self._procs.get(operator_id)
-        if proc is None or proc.poll() is not None:
+    def _daemon_socket_alive(self, sock: Path) -> bool:
+        """True when something is still listening on this operator's cc-mgr socket.
+
+        ``_procs`` only tracks daemons this Server process spawned. After a
+        restart the table is empty while the unix socket is still live; treating
+        that as "not running" used to SIGTERM the live daemon and drop every
+        attached session at once. Probe the socket instead of the Popen table.
+        """
+        if not sock.exists():
             return False
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(0.4)
+                conn.connect(str(sock))
+            return True
+        except OSError:
+            return False
+
+    def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
         # 必须用带 op 的 socket 路径判断：spawn 用的路径是 operator 自己的
         # state 树（home_dir.parent/state/ccmgr），不带 op 的 cc_mgr_dir 路径
         # 从来不存在，会导致每次 WS 都误判「未运行」而重复冷 spawn。
-        return self.socket_path(operator_id, op).exists()
+        return self._daemon_socket_alive(self.socket_path(operator_id, op))
 
     def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
         """Allowlisted env for a cc-mgr daemon (never the full server env).
@@ -223,11 +237,10 @@ class CcMgrHost:
             if self._daemon_running(op_id, op):
                 return sock
 
-            # Enforce a single daemon per operator before spawning a new one.
-            # stop_daemon is idempotent (no-ops when _procs has no entry), and
-            # _kill_stale_daemons catches leftovers that survived a Server restart
-            # (spawned by the old path bug) and keep their unlinked socket inode
-            # bound — leaving them alive makes the bridge connect to a dead listener.
+            # Socket is gone or not accepting. Only then tear down leftovers
+            # (this process's Popen, or a listener bound to a dead inode) and
+            # spawn. A connectable socket must not reach SIGTERM — that is the
+            # "two sessions die in the same second" path.
             self.stop_daemon(op_id)
             self._kill_stale_daemons(op_id, sock)
             return self._spawn_daemon(op_id, op, sock)

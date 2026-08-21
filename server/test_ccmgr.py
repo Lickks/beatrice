@@ -101,6 +101,74 @@ def test_socket_path_per_operator_state_when_os_user() -> None:
         assert host.socket_path("alice") != sock  # legacy shared path differs
 
 
+class _AlwaysEnabledHost(CcMgrHost):
+    @property
+    def enabled(self) -> bool:
+        return True
+
+
+def test_daemon_running_uses_live_socket_not_proc_table() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+        sock = host.socket_path(op.id, op)
+        sock.parent.mkdir(parents=True)
+        sock.write_text("", encoding="utf-8")
+
+        host._daemon_socket_alive = lambda path: path == sock  # type: ignore[method-assign]
+        assert host._daemon_running(op.id, op) is True
+        assert host._procs == {}
+
+
+def test_ensure_daemon_reuses_live_socket_without_kill() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+        sock = host.socket_path(op.id, op)
+        calls: list[str] = []
+        host._daemon_socket_alive = lambda path: path == sock  # type: ignore[method-assign]
+        host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
+        host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
+            f"kill:{operator_id}"
+        )
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+
+        assert host.ensure_daemon(op) == sock
+        assert calls == []
+
+
+def test_ensure_daemon_kills_only_when_socket_dead() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "cc-mgr.mjs"
+        bundle.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        host = _AlwaysEnabledHost(
+            Settings(data_dir=root, cc_mgr_bundle=bundle, cc_mgr_node="node", cc_mgr_enabled=True)
+        )
+        op = make_operator(home_dir=str(root / "operators" / "alice" / "home"))
+        sock = host.socket_path(op.id, op)
+        calls: list[str] = []
+        host._daemon_socket_alive = lambda path: False  # type: ignore[method-assign]
+        host.stop_daemon = lambda operator_id: calls.append(f"stop:{operator_id}") or False  # type: ignore[method-assign]
+        host._kill_stale_daemons = lambda operator_id, path: calls.append(  # type: ignore[method-assign]
+            f"kill:{operator_id}"
+        )
+        host._spawn_daemon = lambda operator_id, operator, path: calls.append("spawn") or path  # type: ignore[method-assign]
+
+        assert host.ensure_daemon(op) == sock
+        assert calls == [f"stop:{op.id}", f"kill:{op.id}", "spawn"]
+
+
 def test_ensure_daemon_raises_when_disabled() -> None:
     with tempfile.TemporaryDirectory() as td:
         host = make_host(Path(td), bundle=None)
