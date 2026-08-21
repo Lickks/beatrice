@@ -236,7 +236,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.end_headers()
             if self.command != "HEAD":
                 while True:
-                    chunk = stream.read(65536)
+                    # read1: return whatever the upstream already delivered.
+                    # HTTPResponse.read(n) waits until n bytes or EOF, so a
+                    # 64KiB read held SSE token deltas until the buffer filled.
+                    chunk = stream.read1(65536)
                     if not chunk:
                         break
                     self.wfile.write(chunk)

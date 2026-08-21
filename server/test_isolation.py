@@ -271,6 +271,144 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
         up.server_close()
 
 
+def test_gateway_proxy_forwards_sse_without_64k_buffer() -> None:
+    """Chunked SSE deltas must leave the proxy before later chunks arrive.
+
+    HTTPResponse.read(n) keeps pulling chunked frames until n bytes or EOF,
+    so a 64KiB read would hold the first token until the stream ended.
+    """
+    import select
+    import socket
+    import threading
+    import time
+
+    first = b'data: {"type":"text_delta","text":"hi"}\n\n'
+    rest = b'data: {"type":"message_stop"}\n\n'
+    release = threading.Event()
+    ready = threading.Event()
+
+    def send_chunk(conn: socket.socket, payload: bytes) -> None:
+        conn.sendall(f"{len(payload):X}\r\n".encode("ascii") + payload + b"\r\n")
+
+    def serve_upstream(sock: socket.socket) -> None:
+        sock.listen(1)
+        ready.set()
+        conn, _ = sock.accept()
+        try:
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                piece = conn.recv(4096)
+                if not piece:
+                    return
+                buf += piece
+            header, extra = buf.split(b"\r\n\r\n", 1)
+            length = 0
+            for line in header.split(b"\r\n"):
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":", 1)[1].strip() or b"0")
+            while len(extra) < length:
+                piece = conn.recv(length - len(extra))
+                if not piece:
+                    return
+                extra += piece
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: text/event-stream\r\n"
+                b"Cache-Control: no-cache\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"\r\n"
+            )
+            send_chunk(conn, first)
+            release.wait(timeout=5)
+            send_chunk(conn, rest)
+            conn.sendall(b"0\r\n\r\n")
+        finally:
+            try:
+                conn.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            conn.close()
+
+    up = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    up.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    up.bind(("127.0.0.1", 0))
+    up_port = up.getsockname()[1]
+    threading.Thread(target=serve_upstream, args=(up,), daemon=True).start()
+    assert ready.wait(timeout=2)
+
+    proxy: GatewayProxy | None = None
+    client: socket.socket | None = None
+    try:
+        proxy = GatewayProxy(
+            GatewayProxyConfig(
+                upstream_base=f"http://127.0.0.1:{up_port}",
+                upstream_key="sk-REAL-UPSTREAM",
+                bind_host="127.0.0.1",
+                bind_port=0,
+                purpose="gateway",
+                auth_style="api_key",
+            )
+        )
+        url = proxy.start()
+        port = int(url.rsplit(":", 1)[1])
+        body = b'{"model":"x"}'
+        req = (
+            b"POST /v1/messages HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: "
+            + str(len(body)).encode("ascii")
+            + b"\r\n"
+            b"x-api-key: "
+            + OPERATOR_DUMMY_TOKEN.encode("ascii")
+            + b"\r\n"
+            b"Connection: close\r\n"
+            b"\r\n"
+            + body
+        )
+        client = socket.create_connection(("127.0.0.1", port), timeout=5)
+        client.sendall(req)
+        got = b""
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and first not in got:
+            remaining = deadline - time.monotonic()
+            readable, _, _ = select.select([client], [], [], max(remaining, 0))
+            if not readable:
+                continue
+            piece = client.recv(4096)
+            if not piece:
+                break
+            got += piece
+        assert first in got, got
+        assert rest not in got
+        assert not release.is_set()
+        release.set()
+        leftover_deadline = time.monotonic() + 2.0
+        while time.monotonic() < leftover_deadline and rest not in got:
+            remaining = leftover_deadline - time.monotonic()
+            readable, _, _ = select.select([client], [], [], max(remaining, 0))
+            if not readable:
+                continue
+            piece = client.recv(4096)
+            if not piece:
+                break
+            got += piece
+        assert rest in got, got
+    finally:
+        release.set()
+        if client is not None:
+            try:
+                client.close()
+            except OSError:
+                pass
+        if proxy is not None:
+            proxy.stop()
+        try:
+            up.close()
+        except OSError:
+            pass
+
+
 def test_gateway_proxy_normalizes_messages_json_model_only() -> None:
     cases = [
         ("/v1/messages", b'{"model":"foo[1m]"}', b'{"model":"foo"}'),
@@ -762,6 +900,7 @@ def main() -> int:
     test_build_child_env_proxy_strips_real_key()
     test_build_child_env_subscription_skips_proxy()
     test_gateway_proxy_rewrites_auth_header()
+    test_gateway_proxy_forwards_sse_without_64k_buffer()
     test_subscription_proxy_injects_bearer_access_not_in_child()
     test_build_child_env_disables_anthropic_keepalive()
     test_operator_identity_rejects_non_posix()
