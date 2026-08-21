@@ -693,6 +693,17 @@ async function main() {
       });
       buildInfoPath = path.join(artifactDir, 'build-info.json');
       fs.writeFileSync(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n');
+
+      // 发布配套:把 docs 里的发版公告随产物一起带出(版本化包才有公告)。
+      // 有则拷进产物目录,没有不阻塞打包(公告可后补,再单独手动放)。
+      if (!versionless) {
+        const repoRoot = path.resolve(DESKTOP_ROOT, '..', '..', '..');
+        const noticeSrc = path.join(repoRoot, 'docs', `发版公告-${version}.json`);
+        if (fs.existsSync(noticeSrc)) {
+          fs.copyFileSync(noticeSrc, path.join(artifactDir, path.basename(noticeSrc)));
+          console.log(`==> Copied release notice → ${path.join(artifactDir, path.basename(noticeSrc))}`);
+        }
+      }
     } catch (err) {
       fs.rmSync(artifactDir, { recursive: true, force: true });
       throw err;
