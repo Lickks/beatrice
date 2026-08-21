@@ -25,7 +25,7 @@
 
 import type { Session } from '@/lib/ccAgent.types';
 
-import { LIVE_TASK_PRIORITY, liveTaskPriorityRank } from '../../../../shared/liveTaskPriority';
+import { LIVE_TASK_PRIORITY, liveTaskPriorityRank } from '@cindy/maker-shared/live-task-priority';
 import type {
   FilterProjectOrder,
   FilterSortBy,

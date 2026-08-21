@@ -1,5 +1,5 @@
 /**
- * 侧栏「按优先级」与灵动岛活任务共用的档位。
+ * 侧栏 / 首页「按优先级」与灵动岛活任务共用的档位。
  *
  * waiting(等你处理,含出错) > unread(完成未读) > running > rest。
  * 数字越小越靠前,对齐 Codex 侧栏(waiting:0 / unread:1 / active:2 / idle:3)。

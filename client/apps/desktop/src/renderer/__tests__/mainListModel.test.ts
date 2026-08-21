@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { LIVE_TASK_PRIORITY } from '../../shared/liveTaskPriority';
+import { LIVE_TASK_PRIORITY } from '@cindy/maker-shared/live-task-priority';
 import type { Session } from '@/lib/ccAgent.types';
 import type { ProjectNode } from '../features/cc-agent/lib/projectGrouping';
 import {
