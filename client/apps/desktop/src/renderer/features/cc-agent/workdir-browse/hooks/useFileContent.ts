@@ -362,6 +362,11 @@ export function useFileContent(
     // 逻辑与本地完全一致。
     const off = onFileTreeEventFor(deviceId, (event) => {
       if (event.workdir !== workdir) return;
+      if (event.type === 'resync') {
+        invalidateWorkdirCache(contentCacheScope);
+        if (relPathRef.current) setRefreshTick((tick) => tick + 1);
+        return;
+      }
       const contentMayHaveChanged = event.type === 'add' || event.type === 'change';
       if (contentMayHaveChanged || event.type === 'unlink') {
         invalidateCachedFile(contentCacheScope, event.relPath);

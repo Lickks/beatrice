@@ -59,7 +59,7 @@ import {
 } from './chat-file.js';
 import { isTransientDeviceExportStatusError } from './device-export-status-error.js';
 import { makeSshChunkExecutor } from './ssh-media.js';
-import { awbPollingWatchRegistry } from './awb-watch.js';
+import { awbWebSocketWatchRegistry } from './awb-watch.js';
 import { getRemoteFileBrowser } from './remote-deps.js';
 import { getRemoteWatchRegistry } from './remote-watch.js';
 import { throwRemoteFsIpcError } from './remote.js';
@@ -93,6 +93,7 @@ import {
   parseAwbWorkdir,
   AWB_UPLOAD_MAX_BYTES,
   getAwbUploadMaxBytes,
+  invalidateAwbScanResultCache,
 } from '../awb/fsBridge.js';
 import { awbGitStatus } from '../awb/gitStatus.js';
 import {
@@ -213,6 +214,7 @@ interface StatArgs extends RemoteRoutedArgs {
 interface WatchArgs extends RemoteRoutedArgs {
   workdir: string;
   hideMetaFiles?: boolean;
+  subscriptionId?: string;
 }
 
 interface GitStatusArgs extends RemoteRoutedArgs {
@@ -1386,11 +1388,20 @@ export function registerFileBrowserIpc(): void {
     if (!window) throw new Error('no window for sender');
     if (isAwbRemoteHostId(args.remoteHostId)) {
       try {
-        await awbPollingWatchRegistry.start(
+        await awbWebSocketWatchRegistry.start(
           window,
           args.workdir,
-          { hideMetaFiles: args.hideMetaFiles ?? true },
+          { hideMetaFiles: args.hideMetaFiles ?? true, subscriptionId: args.subscriptionId },
           (fsEvent) => {
+            if (
+              fsEvent.type === 'add' ||
+              fsEvent.type === 'unlink' ||
+              fsEvent.type === 'addDir' ||
+              fsEvent.type === 'unlinkDir' ||
+              fsEvent.type === 'resync'
+            ) {
+              invalidateAwbScanResultCache(fsEvent.workdir);
+            }
             if (window.isDestroyed()) return;
             window.webContents.send(FILE_BROWSER_PUSH.EVENT, fsEvent);
           },
@@ -1436,7 +1447,7 @@ export function registerFileBrowserIpc(): void {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return { ok: true };
     if (isAwbRemoteHostId(args.remoteHostId)) {
-      awbPollingWatchRegistry.stop(window.id, args.workdir);
+      awbWebSocketWatchRegistry.stop(window.id, args.workdir, args.subscriptionId);
       return { ok: true };
     }
     if (args.remoteHostId) {

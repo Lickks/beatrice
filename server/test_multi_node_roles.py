@@ -93,6 +93,7 @@ class RoleRoutingTests(unittest.TestCase):
         self.assertTrue(route_available("control-plane", "/auth/login"))
         self.assertTrue(route_available("control-plane", "/admin"))
         self.assertTrue(route_available("control-plane", "/client-updates/manifest-win32.json"))
+        self.assertFalse(route_available("control-plane", "/fs/watch"))
         self.assertFalse(route_available("control-plane", "/fs/download"))
         self.assertFalse(route_available("control-plane", "/cc-mgr"))
         self.assertFalse(route_available("control-plane", "/internal/admin/node/status"))
@@ -100,6 +101,7 @@ class RoleRoutingTests(unittest.TestCase):
         self.assertFalse(route_available("control-plane", "/stream"))
 
         self.assertTrue(route_available("execution-node", "/rpc"))
+        self.assertTrue(route_available("execution-node", "/fs/watch"))
         self.assertTrue(route_available("execution-node", "/fs/download"))
         self.assertTrue(route_available("execution-node", "/internal/admin/node/status"))
         self.assertFalse(route_available("execution-node", "/events"))

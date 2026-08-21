@@ -171,6 +171,7 @@ export async function awbWriteFile(
   const client = getAwbClientOrThrow();
   const path = awbRpcPath(scope, relPath);
   await client.rpc('fs_write', { workspace: scope.workspace, path, content });
+  invalidateAwbScanResultCache(workdir);
 }
 
 export async function awbDownloadFileWithContext(
@@ -291,6 +292,7 @@ export async function awbUploadBytes(
   }
   const name = filename || path.split('/').pop() || 'upload.bin';
   const res = await client.fsUpload(scope.workspace, path, data, name);
+  invalidateAwbScanResultCache(workdir);
   return {
     relPath: awbDisplayPath(scope, res.path ?? path),
     size: Number(res.size) || data.byteLength,
@@ -321,12 +323,14 @@ export async function awbExtractArchive(
     throw Object.assign(new Error('archive path required'), { code: 'INVALID_PATH' });
   }
   const destPrefix = awbRpcPath(scope, opts?.destPrefix || '').replace(/\/+$/, '');
-  return client.rpc<AwbExtractArchiveResult>('fs_extract_archive', {
+  const result = await client.rpc<AwbExtractArchiveResult>('fs_extract_archive', {
     workspace: scope.workspace,
     path,
     dest_prefix: destPrefix,
     delete_archive: opts?.deleteArchive !== false,
   });
+  invalidateAwbScanResultCache(workdir);
+  return result;
 }
 
 export async function awbCreateFile(
@@ -346,6 +350,7 @@ export async function awbCreateFolder(
   const client = getAwbClientOrThrow();
   const path = awbRpcPath(scope, relPath);
   await client.rpc('fs_mkdir', { workspace: scope.workspace, path });
+  invalidateAwbScanResultCache(workdir);
   return { relPath: awbDisplayPath(scope, path), type: 'directory', size: 0, mtimeMs: Date.now() };
 }
 
@@ -364,6 +369,7 @@ export async function awbRenameEntry(
     size: number;
     mtime: number;
   }>('fs_rename', { workspace: scope.workspace, from_path: fromPath, to_path: toPath });
+  invalidateAwbScanResultCache(workdir);
   const mtime = Number(result.mtime) || 0;
   return {
     relPath: awbDisplayPath(scope, result.path || toPath),
@@ -378,6 +384,7 @@ export async function awbDeleteEntry(workdir: string, relPath: string): Promise<
   const client = getAwbClientOrThrow();
   const path = awbRpcPath(scope, relPath);
   await client.rpc('fs_delete', { workspace: scope.workspace, path });
+  invalidateAwbScanResultCache(workdir);
 }
 
 export async function awbStatWithContext(
@@ -540,6 +547,13 @@ function awbScanCacheKey(workdir: string, cap: number, query: string | undefined
   // Include the full logical workdir (workspace + worktree rel) so distinct
   // worktrees under the same workspace never share a scan cache.
   return `${workdir.trim()}\0${cap}\0${(query ?? '').trim().toLowerCase()}`;
+}
+
+export function invalidateAwbScanResultCache(workdir: string): void {
+  const prefix = `${workdir.trim()}\0`;
+  for (const key of awbScanResultCache.keys()) {
+    if (key.startsWith(prefix)) awbScanResultCache.delete(key);
+  }
 }
 
 /** Test/ops: drop in-memory `@` scan cache (session switch, tests). */

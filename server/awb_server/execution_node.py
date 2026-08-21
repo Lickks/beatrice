@@ -18,6 +18,7 @@ from .admin_service import AdminService
 from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings
+from .fs_watch import FsWatchError, WorkspaceWatchHost
 from .gateway_proxy import start_from_env as start_gateway_proxy
 from .isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
 from .node_agent import NodeAgent
@@ -134,6 +135,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     term_host = TermHost(settings, store)
     limiter = RateLimiter(max_calls=platset.rate_limit_max(), window_sec=platset.rate_limit_window_sec())
     platset.apply_live(settings=settings, limiter=limiter)
+    watch_host = WorkspaceWatchHost()
     router = RpcRouter(store, ccmgr=ccmgr, settings=settings)
     resources = ResourceSnapshotService(store, settings, ccmgr)
     projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
@@ -181,6 +183,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.ccmgr = ccmgr
     app.state.term = term_host
     app.state.gateway_proxy = gateway_proxy
+    app.state.fs_watch = watch_host
 
     def _execution_auth(authorization: str | None) -> AuthContext:
         if verifier is None or not node_id:
@@ -247,6 +250,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.on_event("shutdown")
     async def shutdown() -> None:
+        await watch_host.stop_all()
         await node_agent.stop()
         term_host.stop_all()
         ccmgr.stop_all()
@@ -404,6 +408,54 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.send_json({"error": "unauthorized", "code": "auth_required"})
             await websocket.close(code=4401)
             return None
+
+    @app.websocket("/fs/watch")
+    async def fs_watch(websocket: WebSocket) -> None:
+        ctx = await _ws_auth(websocket)
+        if ctx is None or ctx.operator is None:
+            return
+        workspace = str(websocket.query_params.get("workspace") or "").strip()
+        rel = str(websocket.query_params.get("path") or "").strip()
+        hide_meta_files = str(websocket.query_params.get("hide_meta_files") or "1").lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        if not workspace:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "code": "bad_params", "error": "workspace required"})
+            await websocket.close(code=4400)
+            return
+        try:
+            workspace_root = router._workspace_root(ctx, {"workspace": workspace})
+            target = fsmod.resolve_under(
+                workspace_root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root),
+            )
+            if not target.exists() or not target.is_dir():
+                raise FsWatchError("watch path is not a directory", "fs_not_dir", 4400)
+        except RpcError as error:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "code": error.code, "error": error.message})
+            await websocket.close(code=4400)
+            return
+        except fsmod.FsError as error:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "code": error.code, "error": error.message})
+            await websocket.close(code=4400)
+            return
+        except FsWatchError as error:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "code": error.code, "error": str(error)})
+            await websocket.close(code=error.close_code)
+            return
+        await watch_host.bridge_websocket(
+            websocket,
+            operator_id=ctx.operator.id,
+            root=target,
+            hide_meta_files=hide_meta_files,
+        )
 
     @app.websocket("/cc-mgr")
     async def cc_mgr(websocket: WebSocket) -> None:

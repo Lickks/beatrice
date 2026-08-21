@@ -75,6 +75,7 @@ import {
   type BrowserCommentDraftItem,
 } from '@/lib/browserComments';
 import { isGlobalDropIntercepted } from '@/lib/globalDropIntercept';
+import { onFileTreeEventFor, startWatchFor, stopWatchFor } from '@/lib/fileBrowserTransport';
 import {
   classifyUnclassifiedDroppedItems,
   getDroppedFileItems,
@@ -3288,6 +3289,8 @@ export function ChatInput({
   const atScanSeqRef = useRef(0);
   const atLastScanQueryRef = useRef('');
   const atQueryScanTimerRef = useRef<number | null>(null);
+  const atForceRefreshNextQueryRef = useRef(false);
+  const atWatchSubscriptionIdRef = useRef(`chat-at-${Math.random().toString(36).slice(2)}`);
   useEffect(
     () => () => {
       atScanSeqRef.current += 1;
@@ -3299,7 +3302,7 @@ export function ChatInput({
   );
 
   const runAtScan = useCallback(
-    (query?: string, reservedSeq?: number) => {
+    (query?: string, reservedSeq?: number, forceRefresh = false) => {
       // SSH 远端会话不扫 @ 资源(无隧道)。统一面板仍可打开(动作 + 插件条目),
       // 资源区直接置空 ready,不能留 loading 骨架。
       // AWB(remoteHostId=awb) 例外:经 maker:scan-at-resources → Server fs_list BFS。
@@ -3356,6 +3359,7 @@ export function ChatInput({
           // 任务历史在控制端本地 DB;AWB 会话仍可按关键字搜本机历史任务。
           includeTaskHistory: !!normalizedQuery,
           unnamedLabel: t('ccAgent.common.unnamedSession'),
+          forceRefresh: isAwbSession && forceRefresh,
           onPartial: (partial) => {
             if (atScanSeqRef.current !== seq || !partial.success) return;
             setAtState((prev) => ({
@@ -3417,6 +3421,37 @@ export function ChatInput({
     syntheticQuery: syntheticAtQuery,
   });
   const atQuery = effectiveAt?.query ?? '';
+  const atQueryRef = useRef(atQuery);
+  atQueryRef.current = atQuery;
+
+  useEffect(() => {
+    if (!effectiveAt || !isAwbSession) return;
+    atForceRefreshNextQueryRef.current = true;
+    const workdir = workingDir?.trim();
+    if (!workdir) return;
+    const subscriptionId = atWatchSubscriptionIdRef.current;
+    let refreshTimer: number | null = null;
+    void startWatchFor(null, {
+      workdir,
+      remoteHostId: 'awb',
+      subscriptionId,
+    }).catch(() => undefined);
+    const offEvent = onFileTreeEventFor(null, (event) => {
+      if (event.workdir !== workdir) return;
+      if (!['add', 'unlink', 'addDir', 'unlinkDir', 'resync'].includes(event.type)) return;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        const query = atQueryRef.current.trim();
+        if (query) runAtScan(query, undefined, true);
+      }, 150);
+    });
+    return () => {
+      offEvent();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      void stopWatchFor(null, { workdir, remoteHostId: 'awb', subscriptionId }).catch(() => {});
+    };
+  }, [effectiveAt?.activation, effectiveAt?.from, isAwbSession, workingDir, runAtScan]);
 
   const runNewGoalAction = useCallback(() => {
     const activeEditor = editorRef.current;
@@ -3548,7 +3583,7 @@ export function ChatInput({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 首次打开只按 activation/from/context 扫一次；query 变化由下方 debounce effect 独立负责，避免每次按键立即重复扫描。
   useEffect(() => {
     if (!effectiveAt) return;
-    runAtScan(atQuery);
+    runAtScan(atQuery, undefined, isAwbSession);
   }, [effectiveAt?.activation, effectiveAt?.from, runAtScan, workingDir]);
 
   // Focused row index for each palette
@@ -3587,7 +3622,9 @@ export function ChatInput({
       : prev);
     atQueryScanTimerRef.current = window.setTimeout(() => {
       atQueryScanTimerRef.current = null;
-      runAtScan(normalizedQuery, seq);
+      const forceRefresh = isAwbSession && atForceRefreshNextQueryRef.current;
+      if (forceRefresh) atForceRefreshNextQueryRef.current = false;
+      runAtScan(normalizedQuery, seq, forceRefresh);
     }, normalizedQuery ? 200 : 0);
     return () => {
       if (atQueryScanTimerRef.current !== null) {

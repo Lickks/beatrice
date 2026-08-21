@@ -2526,10 +2526,12 @@ interface ElectronAPI {
       remoteHostId?: string | null;
       workdir: string;
       hideMetaFiles?: boolean;
+      subscriptionId?: string;
     }) => Promise<{ ok: boolean }>;
     stopWatch: (params: {
       remoteHostId?: string | null;
       workdir: string;
+      subscriptionId?: string;
     }) => Promise<{ ok: boolean }>;
     gitStatus: (params: {
       remoteHostId?: string | null;
@@ -2545,7 +2547,7 @@ interface ElectronAPI {
     onEvent: (
       cb: (event: {
         workdir: string;
-        type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir';
+        type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'resync';
         relPath: string;
       }) => void,
     ) => () => void;
@@ -5001,7 +5003,7 @@ interface ElectronAPI {
 
     scanAtResources: (
       agentKind: 'claude-code' | 'codex' | 'pi',
-      params: { workingDir: string; cap?: number; query?: string },
+      params: { workingDir: string; cap?: number; query?: string; forceRefresh?: boolean },
     ) => Promise<{
       success: boolean;
       error?: string;

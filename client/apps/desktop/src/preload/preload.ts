@@ -2590,10 +2590,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       remoteHostId?: string | null;
       workdir: string;
       hideMetaFiles?: boolean;
+      subscriptionId?: string;
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('maker:file-browser:start-watch', params),
     stopWatch: (params: {
       remoteHostId?: string | null;
       workdir: string;
+      subscriptionId?: string;
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('maker:file-browser:stop-watch', params),
     gitStatus: (params: {
       remoteHostId?: string | null;
@@ -2609,7 +2611,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onEvent: (
       cb: (event: {
         workdir: string;
-        type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir';
+        type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'resync';
         relPath: string;
       }) => void,
     ): (() => void) => fanOutFileBrowserEvent(cb as IpcCallback),
@@ -5530,7 +5532,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     scanAtResources: (
       agentKind: 'claude-code' | 'codex' | 'pi',
-      params: { workingDir: string; cap?: number; query?: string },
+      params: { workingDir: string; cap?: number; query?: string; forceRefresh?: boolean },
     ): Promise<{
       success: boolean;
       error?: string;

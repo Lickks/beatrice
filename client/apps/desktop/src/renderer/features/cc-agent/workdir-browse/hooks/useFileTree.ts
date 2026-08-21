@@ -297,10 +297,15 @@ async function initStore(store: FileTreeStore): Promise<void> {
       workdir: store.workdir,
       remoteHostId: store.remoteHostId,
       hideMetaFiles: store.hideMetaFiles,
+      subscriptionId: store.key,
     }).catch((err) => log.warn('startWatch failed', err));
 
     store.watcherOff = onFileTreeEventFor(store.deviceId, (event) => {
       if (event.workdir !== store.workdir) return;
+      if (event.type === 'resync') {
+        void refresh(store);
+        return;
+      }
       const slashIdx = event.relPath.lastIndexOf('/');
       const parent = slashIdx < 0 ? ROOT_KEY : event.relPath.slice(0, slashIdx);
       const currentEntries = store.snapshot.entries;
@@ -339,6 +344,7 @@ function disposeStore(store: FileTreeStore): void {
   void stopWatchFor(store.deviceId, {
     workdir: store.workdir,
     remoteHostId: store.remoteHostId,
+    subscriptionId: store.key,
   }).catch(() => {});
   stores.delete(store.key);
 }

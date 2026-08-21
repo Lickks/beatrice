@@ -54,7 +54,8 @@ export type FileTreeEventType =
   | 'change'
   | 'unlink'
   | 'addDir'
-  | 'unlinkDir';
+  | 'unlinkDir'
+  | 'resync';
 
 export interface FileTreeEvent {
   workdir: string;

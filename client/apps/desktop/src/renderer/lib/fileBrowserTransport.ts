@@ -68,7 +68,7 @@ function deviceSupportsGzip(deviceId: string, workdir: string): Promise<boolean>
 
 export interface FileTreeEventPayload {
   workdir: string;
-  type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir';
+  type: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'resync';
   relPath: string;
 }
 
@@ -208,7 +208,12 @@ export function deviceSearchCollect(
  */
 export async function startWatchFor(
   deviceId: string | null | undefined,
-  params: { workdir: string; remoteHostId?: string | null; hideMetaFiles?: boolean },
+  params: {
+    workdir: string;
+    remoteHostId?: string | null;
+    hideMetaFiles?: boolean;
+    subscriptionId?: string;
+  },
 ): Promise<void> {
   if (!deviceId) {
     await window.electronAPI.fileBrowser.startWatch(params);
@@ -219,7 +224,7 @@ export async function startWatchFor(
 
 export async function stopWatchFor(
   deviceId: string | null | undefined,
-  params: { workdir: string; remoteHostId?: string | null },
+  params: { workdir: string; remoteHostId?: string | null; subscriptionId?: string },
 ): Promise<void> {
   if (!deviceId) {
     await window.electronAPI.fileBrowser.stopWatch(params);

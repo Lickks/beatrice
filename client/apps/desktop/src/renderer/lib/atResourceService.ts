@@ -340,7 +340,7 @@ export async function scanAtResources(
    * (workingDir 是被控端路径)。不传 = 本机扫描。channel 与本地完全一致,被控端跑同一 handler。
    */
   deviceId?: string,
-  context?: AtResourceScanContext,
+  context?: AtResourceScanContext & { forceRefresh?: boolean },
 ): Promise<ScanResult> {
   const includeLocalContext = context?.includeLocalContext === true;
   const includeTaskHistory = context?.includeTaskHistory === true;
@@ -351,9 +351,14 @@ export async function scanAtResources(
     ? deviceId
       ? (window.electronAPI.deviceLink.invoke(deviceId, 'maker:scan-at-resources', [
           agentKind,
-          { workingDir, cap, query },
+          { workingDir, cap, query, forceRefresh: context?.forceRefresh },
         ]) as Promise<RawWorkspaceScan>)
-      : window.electronAPI.maker.scanAtResources(agentKind, { workingDir, cap, query })
+      : window.electronAPI.maker.scanAtResources(agentKind, {
+          workingDir,
+          cap,
+          query,
+          forceRefresh: context?.forceRefresh,
+        })
     : Promise.resolve(null);
   const contextPromise = includeLocalContext
     ? window.electronAPI.maker.listAtContext({

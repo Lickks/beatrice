@@ -6254,12 +6254,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     MAKER_INVOKE.SCAN_AT_RESOURCES,
     async (_e, agentKind: unknown, params: unknown) => {
       try {
-        const resourceParams = params as { workingDir: string; cap?: number; query?: string };
+          const resourceParams = params as {
+            workingDir: string;
+            cap?: number;
+            query?: string;
+            forceRefresh?: boolean;
+          };
+
         // AWB workspaces are not local absolute paths (`awb://name`). Local
         // palette-scanner would fail path.isAbsolute; route through fs_list BFS.
         const workdirRaw = resourceParams?.workingDir ?? '';
         if (typeof workdirRaw === 'string' && workdirRaw.trim().startsWith('awb://')) {
-          const { awbScanWorkspaceResources } = await import('../awb/fsBridge.js');
+          const { awbScanWorkspaceResources, invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
+          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(workdirRaw);
           const scanned = await awbScanWorkspaceResources(workdirRaw, resourceParams.cap, {
             query: resourceParams.query,
           });

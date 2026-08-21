@@ -27,6 +27,7 @@ import {
   awbListPlugins,
   awbSetPluginEnabled,
   awbUninstallPlugin,
+  clearAwbScanResultCache,
 } from './fsBridge.js';
 
 export const AWB_CHANGED_CHANNEL = 'awb:changed';
@@ -88,9 +89,10 @@ export function registerAwbIpc(): void {
         }
         const credentials = await loginAwb(operator, password, controlPlaneUrl);
         const { clearAwbSessionMap } = await import('./chatTransport.js');
-        const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
+        const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
         bumpAwbCredentialsGeneration();
-        awbPollingWatchRegistry.stopAll();
+        clearAwbScanResultCache();
+        awbWebSocketWatchRegistry.stopAll();
         await clearAwbSessionMap();
         const snap = saveAwbSessionCredentials(credentials);
         broadcast(snap);
@@ -120,9 +122,10 @@ export function registerAwbIpc(): void {
       }
     }
     const { clearAwbSessionMap } = await import('./chatTransport.js');
-    const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
+    const { awbWebSocketWatchRegistry } = await import('../file-browser/awb-watch.js');
     bumpAwbCredentialsGeneration();
-    awbPollingWatchRegistry.stopAll();
+    clearAwbScanResultCache();
+    awbWebSocketWatchRegistry.stopAll();
     await clearAwbSessionMap();
     const snap = clearAwbSessionCredentials();
     broadcast(snap);
