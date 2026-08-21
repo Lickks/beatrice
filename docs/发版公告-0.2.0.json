@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "contentByLocale": {
+    "zh-CN": {
+      "intro": "0.2.0 让 Claude 能直接操作你登记过的服务器，文件树也更清晰。",
+      "topics": [
+        {
+          "id": "ssh-remote-hosts",
+          "emoji": "🖥️",
+          "title": "远程操作服务器",
+          "text": "在「设置 → 远程连接」里登记你的服务器后，可以让 Claude 直接在服务器上查看日志、执行命令、上传或下载文件，结果会回来和你确认。",
+          "contributors": [
+            "Marcus"
+          ]
+        },
+        {
+          "id": "file-tree-git",
+          "emoji": "🌲",
+          "title": "文件树更好用",
+          "text": "文件变更会实时标记出来，可以只看有改动的文件；带有版本信息的项目上传后依然保留原有版本记录。",
+          "contributors": [
+            "Marcus"
+          ]
+        },
+        {
+          "id": "login-control-plane",
+          "emoji": "🔑",
+          "title": "登录更灵活",
+          "text": "登录时可以直接填写服务器地址，换服务器登录更方便，上次的地址也会记住。"
+        },
+        {
+          "id": "stability",
+          "emoji": "🔧",
+          "title": "稳定性提升",
+          "text": "优化了会话连接稳定性和用量统计，长时间使用更顺畅。"
+        }
+      ]
+    },
+    "en": {
+      "intro": "0.2.0 lets Claude work directly on the hosts you register and makes the file tree clearer.",
+      "topics": [
+        {
+          "id": "ssh-remote-hosts",
+          "emoji": "🖥️",
+          "title": "Work on remote hosts",
+          "text": "Register your servers under Settings → Remote Connections to let Claude view logs, run commands, and upload or download files directly on them, confirming results with you.",
+          "contributors": [
+            "Marcus"
+          ]
+        },
+        {
+          "id": "file-tree-git",
+          "emoji": "🌲",
+          "title": "A better file tree",
+          "text": "File changes are now highlighted in real time, and you can filter to show only modified files. Projects with version control keep their history after upload.",
+          "contributors": [
+            "Marcus"
+          ]
+        },
+        {
+          "id": "login-control-plane",
+          "emoji": "🔑",
+          "title": "More flexible sign-in",
+          "text": "You can enter the server address directly when signing in, and your last server is remembered for a smoother switch."
+        },
+        {
+          "id": "stability",
+          "emoji": "🔧",
+          "title": "Better stability",
+          "text": "Improved connection stability and usage tracking for a smoother experience during long sessions."
+        }
+      ]
+    }
+  }
+}
