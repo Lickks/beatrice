@@ -2,22 +2,13 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "0.2.0 带来了远程操作服务器能力、文件树强化和一批体验优化，下面是这次更新的完整列表。",
+      "intro": "0.2.0：远程操作服务器、文件树更顺手，稳定性与用量打磨。",
       "topics": [
         {
           "id": "ssh-remote-hosts",
           "emoji": "🖥️",
-          "title": "新增：远程操作你的服务器",
-          "text": "在「设置 → 远程连接」里登记服务器后，可以让 Claude 直接登录并执行命令、查看日志，结果会回来和你确认，不用再把项目搬到服务器上。",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "ssh-upload-download",
-          "emoji": "⬆️⬇️",
-          "title": "远程主机支持上传和下载文件",
-          "text": "在已登记的服务器上，可以让 Claude 上传或下载文件，方便在本地和服务器之间同步内容。",
+          "title": "远程操作服务器",
+          "text": "登记服务器后，可以让 Claude 直接查看日志、执行命令，也能上传或下载文件，结果回来和你确认。",
           "contributors": [
             "Marcus"
           ]
@@ -25,17 +16,8 @@
         {
           "id": "ssh-edit-hosts",
           "emoji": "✏️",
-          "title": "SSH 主机可以编辑和管理",
-          "text": "之前添加的主机现在可以重新编辑、改别名，连接方式也能修改，无需删掉重建。",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "ssh-password-test",
-          "emoji": "🔑",
-          "title": "支持密码登录，保存前自动测连",
-          "text": "登记服务器除了私钥，也支持账密登录；保存前会先自动测试连接，连不通会提前提示，避免存了不能用。",
+          "title": "SSH 主机更好管理",
+          "text": "已添加的主机可以改别名、改连接方式；支持密码登录，保存前自动测连。",
           "contributors": [
             "Marcus"
           ]
@@ -43,8 +25,8 @@
         {
           "id": "file-tree-git",
           "emoji": "🌲",
-          "title": "文件树显示文件变更状态",
-          "text": "工作区文件可以显示出哪些有改动，也能只看变更过的文件，在项目里定位改动更直观。",
+          "title": "文件变更一眼看清",
+          "text": "文件树会标记有改动的文件，也能只看变更过的文件。",
           "contributors": [
             "Marcus"
           ]
@@ -53,7 +35,7 @@
           "id": "file-tree-refresh",
           "emoji": "🔄",
           "title": "文件变更实时刷新",
-          "text": "文件树会即时反映文件变化，展开的目录自动更新，不用手动刷新就能看到最新文件状态。",
+          "text": "文件树即时反映文件变化，展开的目录自动更新。",
           "contributors": [
             "Marcus"
           ]
@@ -61,26 +43,35 @@
         {
           "id": "upload-git",
           "emoji": "📦",
-          "title": "上传项目保留版本信息",
-          "text": "上传带版本控制的项目时，Git 变更记录会完整保留，不再丢失原有的提交历史。",
+          "title": "上传项目保留版本记录",
+          "text": "上传带版本控制的项目时，原有提交历史不再丢失。",
           "contributors": [
             "Marcus"
           ]
         },
         {
           "id": "login-control-plane",
-          "emoji": "🔐",
-          "title": "登录页可直接填写服务器地址",
-          "text": "登录时可以直接输入服务器地址，上次成功登录的地址也会记住，切换服务器更方便。",
+          "emoji": "🔑",
+          "title": "登录页可填服务器地址",
+          "text": "登录时可直接输入服务器地址，并记住上次的地址。",
           "contributors": [
             "Marcus"
           ]
         },
         {
           "id": "stability",
-          "emoji": "🛠️",
-          "title": "连接更稳定，用量更准确",
-          "text": "会话连接和断线恢复更稳，长时间使用不易中断；用量统计也更准确，读数更贴近实际。",
+          "emoji": "🔧",
+          "title": "会话连接更稳",
+          "text": "优化断线恢复，长时间使用不易中断。",
+          "contributors": [
+            "Marcus"
+          ]
+        },
+        {
+          "id": "usage",
+          "emoji": "📊",
+          "title": "用量统计更准",
+          "text": "用量读数更贴近实际消耗。",
           "contributors": [
             "Marcus"
           ]
@@ -88,22 +79,13 @@
       ]
     },
     "en": {
-      "intro": "0.2.0 brings remote host operations, a stronger file tree, and a range of experience improvements. Here is the full list of what changed.",
+      "intro": "0.2.0: work on remote servers, a smoother file tree, plus stability and usage polish.",
       "topics": [
         {
           "id": "ssh-remote-hosts",
           "emoji": "🖥️",
-          "title": "New: work on your remote servers",
-          "text": "Register a server under Settings → Remote Connections, and Claude can log in directly to run commands and check logs, confirming results with you — no need to move projects onto the server.",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "ssh-upload-download",
-          "emoji": "⬆️⬇️",
-          "title": "Upload and download files on remote hosts",
-          "text": "On registered servers, Claude can upload or download files to sync content between your local machine and the server.",
+          "title": "Work on remote servers",
+          "text": "After registering a server, Claude can view logs, run commands, and upload or download files, confirming results with you.",
           "contributors": [
             "Marcus"
           ]
@@ -111,17 +93,8 @@
         {
           "id": "ssh-edit-hosts",
           "emoji": "✏️",
-          "title": "Edit and manage SSH hosts",
-          "text": "Hosts you have already added can now be edited — rename them or change the connection method, without deleting and re-adding.",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "ssh-password-test",
-          "emoji": "🔑",
-          "title": "Password sign-in and automatic connectivity check",
-          "text": "Hosts can be set up with a password in addition to a private key. Before saving, the connection is tested automatically so unreachable hosts are flagged early.",
+          "title": "Easier SSH host management",
+          "text": "Added hosts can be renamed or have their connection method changed, with password sign-in and an automatic connectivity check.",
           "contributors": [
             "Marcus"
           ]
@@ -129,8 +102,8 @@
         {
           "id": "file-tree-git",
           "emoji": "🌲",
-          "title": "See file changes in the file tree",
-          "text": "The workspace file tree can highlight changed files and filter to show only modified ones, making it easier to see what has changed.",
+          "title": "See file changes at a glance",
+          "text": "The file tree highlights changed files and lets you show only modified ones.",
           "contributors": [
             "Marcus"
           ]
@@ -139,7 +112,7 @@
           "id": "file-tree-refresh",
           "emoji": "🔄",
           "title": "Real-time file updates",
-          "text": "The file tree reflects changes immediately — open folders update automatically so you always see the latest state without manual refresh.",
+          "text": "The file tree reflects file changes immediately, and open folders update automatically.",
           "contributors": [
             "Marcus"
           ]
@@ -148,25 +121,34 @@
           "id": "upload-git",
           "emoji": "📦",
           "title": "Uploads keep version history",
-          "text": "Uploading a version-controlled project keeps its Git change history intact, so existing commits are no longer lost.",
+          "text": "Uploading a version-controlled project no longer loses its existing commit history.",
           "contributors": [
             "Marcus"
           ]
         },
         {
           "id": "login-control-plane",
-          "emoji": "🔐",
+          "emoji": "🔑",
           "title": "Enter the server address at sign-in",
-          "text": "You can enter the server address directly when signing in, and the last successfully used address is remembered for easier switching.",
+          "text": "You can enter the server address directly when signing in, and your last one is remembered.",
           "contributors": [
             "Marcus"
           ]
         },
         {
           "id": "stability",
-          "emoji": "🛠️",
-          "title": "More stable connections, more accurate usage",
-          "text": "Session connections and recovery are more stable, usage tracking is more accurate and reflects closer-to-real numbers.",
+          "emoji": "🔧",
+          "title": "More stable connections",
+          "text": "Improved disconnection recovery for fewer interruptions during long sessions.",
+          "contributors": [
+            "Marcus"
+          ]
+        },
+        {
+          "id": "usage",
+          "emoji": "📊",
+          "title": "More accurate usage",
+          "text": "Usage numbers now reflect actual consumption more closely.",
           "contributors": [
             "Marcus"
           ]
