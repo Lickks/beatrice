@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "本次更新重点改善项目导入和公告阅读体验。",
+      "intro": "本次更新让项目导入更顺手、更新公告更好读。",
       "topics": [
         {
           "id": "workspace-import",
-          "emoji": "✨",
-          "title": "项目导入体验优化",
-          "text": "现在可以直接导入本地项目文件夹，导入前会检查文件数量和大小。",
+          "emoji": "🚀",
+          "title": "项目导入更顺手",
+          "text": "现在可以直接把本地项目文件夹导入到工作区，导入后就能浏览和编辑文件。",
           "contributors": [
             "Marcus"
           ]
@@ -17,18 +17,18 @@
           "id": "bug-fixes",
           "emoji": "🔧",
           "title": "问题修复",
-          "text": "修复查看更新公告时偶尔加载失败的问题。"
+          "text": "修复了查看更新公告偶尔失败的问题，升级后可以正常看到更新内容。"
         }
       ]
     },
     "en": {
-      "intro": "This release improves project imports and release-note readability.",
+      "intro": "This update makes project imports smoother and release notes easier to read.",
       "topics": [
         {
           "id": "workspace-import",
-          "emoji": "✨",
-          "title": "Improved project imports",
-          "text": "Local project folders can now be imported directly with file count and size checks.",
+          "emoji": "🚀",
+          "title": "Import projects more easily",
+          "text": "Local project folders can be imported straight into your workspace and browsed right away.",
           "contributors": [
             "Marcus"
           ]
@@ -37,7 +37,7 @@
           "id": "bug-fixes",
           "emoji": "🔧",
           "title": "Bug fixes",
-          "text": "Fixed an issue that could prevent release notes from loading."
+          "text": "Fixed an issue that could prevent release notes from loading after an update."
         }
       ]
     }
