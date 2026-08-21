@@ -128,12 +128,19 @@ function RadioOption({
           ? 'var(--settings-menu-bg-selected)'
           : 'transparent',
         borderColor: checked
-          ? 'var(--settings-menu-border-selected)'
+          ? 'var(--settings-section-title)'
           : 'var(--settings-theme-card-border)',
+        boxShadow: checked ? 'inset 0 0 0 1px var(--settings-section-title)' : undefined,
         color: 'var(--settings-section-title)',
       }}
     >
-      <span className="text-13 font-medium">{label}</span>
+      <span className="flex items-center gap-2 text-13 font-medium">
+        <span
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: checked ? 'var(--settings-section-title)' : 'transparent', border: '1px solid var(--settings-section-title)' }}
+        />
+        {label}
+      </span>
       <span className="text-12" style={{ color: 'var(--settings-integration-subtitle)' }}>
         {hint}
       </span>
@@ -192,7 +199,7 @@ export function AwbRemoteHostsSection() {
     setEditingId(null);
   };
 
-  const startEdit = (host: AwbHost) => {
+  const startEdit = async (host: AwbHost) => {
     setShowForm(true);
     setEditingId(host.id);
     setId(host.id);
@@ -201,6 +208,16 @@ export function AwbRemoteHostsSection() {
     setUser(host.user);
     setAuth(host.auth);
     setSecret('');
+    try {
+      const detail = await rpc('ssh_host_secret', { id: host.id }) as {
+        auth?: string;
+        secret?: string;
+      };
+      if (detail?.auth === 'password' || detail?.auth === 'key') setAuth(detail.auth);
+      setSecret(String(detail?.secret ?? ''));
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    }
   };
 
   const onSubmit = async (ev: FormEvent) => {
@@ -310,7 +327,7 @@ export function AwbRemoteHostsSection() {
               <div className="flex items-center gap-3 px-5 py-4">
               <button
                 type="button"
-                onClick={() => (editingId === h.id ? (setShowForm(false), resetForm()) : startEdit(h))}
+                onClick={() => (editingId === h.id ? (setShowForm(false), resetForm()) : void startEdit(h))}
                 aria-label={t(editingId === h.id ? 'settings.remote.button.collapse' : 'settings.remote.button.expand')}
                 className="flex h-5 w-5 items-center justify-center transition-colors"
                 style={{ color: 'var(--settings-integration-subtitle)' }}

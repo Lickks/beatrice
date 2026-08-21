@@ -2102,6 +2102,18 @@ def list_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
     return [_host_brief(h) for h in hosts]
 
 
+def get_ssh_host_secret(ssh_dir: Path, *, id: str) -> dict[str, Any]:
+    """Return one host plus its saved secret for the edit form."""
+    host = next((h for h in list_ssh_hosts(ssh_dir) if h["id"] == id), None)
+    if host is None:
+        raise FsError("host not found", "ssh_not_found")
+    try:
+        secret = _ssh_secret_path(ssh_dir, id).read_text(encoding="utf-8")
+    except OSError:
+        secret = ""
+    return {**host, "secret": secret}
+
+
 def add_ssh_host(
     ssh_dir: Path,
     *,

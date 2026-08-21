@@ -79,6 +79,7 @@ class RpcRouter:
             "ssh_host_update": self.ssh_host_update,
             "ssh_host_remove": self.ssh_host_remove,
             "ssh_host_test": self.ssh_host_test,
+            "ssh_host_secret": self.ssh_host_secret,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -963,6 +964,14 @@ class RpcRouter:
     def ssh_host_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         return {"hosts": fsmod.list_ssh_hosts(ssh_dir)}
+
+    def ssh_host_secret(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.get_ssh_host_secret(ssh_dir, id=str(payload.get("id") or ""))
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
 
     def _ssh_probe_kwargs(self, payload: dict[str, Any], ssh_dir: Path) -> dict[str, Any]:
         return {

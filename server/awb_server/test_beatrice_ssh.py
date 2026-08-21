@@ -10,6 +10,7 @@ from awb_server.fs import (
     FsError,
     _ssh_secret_path,
     add_ssh_host,
+    get_ssh_host_secret,
     list_ssh_hosts,
     probe_ssh_host,
     remove_ssh_host,
@@ -53,6 +54,15 @@ def test_add_key_list_update_remove(tmp_path: Path) -> None:
     remove_ssh_host(d, id="web-1")
     assert list_ssh_hosts(d) == []
     assert not _ssh_secret_path(d, "web-1").exists()
+
+
+def test_get_ssh_host_secret_returns_plaintext(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="password", secret="P@ss")
+    detail = get_ssh_host_secret(d, id="web-1")
+    assert detail["secret"] == "P@ss"
+    assert detail["auth"] == "password"
+    assert "P@ss" not in str(list_ssh_hosts(d))
 
 
 def test_add_password_stores_secret_not_in_list(tmp_path: Path) -> None:
