@@ -43,6 +43,7 @@ class EngineAuthTests(unittest.TestCase):
         engine_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
         engine_auth._refresh_inflight = False  # type: ignore[attr-defined]
+        engine_auth._last_write_error = None  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
     def test_default_mode_gateway(self) -> None:
@@ -500,6 +501,69 @@ class EngineAuthTests(unittest.TestCase):
         oauth = engine_auth.load_oauth(refresh_if_needed=False)
         assert oauth is not None
         self.assertEqual(oauth["accessToken"], "host-fresh")
+
+    def test_host_store_probe_reports_writable(self) -> None:
+        cred = self._write_host_cred("probe_home", {"accessToken": "at", "refreshToken": "rt"})
+        probe = engine_auth._probe_authority_store()  # type: ignore[attr-defined]
+        self.assertTrue(probe["mounted"])
+        self.assertTrue(probe["readable"])
+        self.assertTrue(probe["writable"])
+        self.assertEqual(probe["path"], str(cred))
+        self.assertIsNone(probe["reason"])
+
+    def test_force_refresh_persist_failure_returns_none(self) -> None:
+        self._write_host_cred(
+            "ro_home",
+            {"accessToken": "at-old", "refreshToken": "rt", "expiresAt": 1},
+        )
+
+        def fake_refresh(current):
+            nxt = dict(current)
+            nxt["accessToken"] = "at-fresh"
+            nxt["refreshToken"] = "rt-rotated"
+            return nxt, False
+
+        def boom(*_args, **_kwargs):
+            raise OSError("宿主 Claude 登录目录不可写。")
+
+        orig_request = engine_auth._request_refresh
+        orig_save = engine_auth.save_oauth
+        engine_auth._request_refresh = fake_refresh  # type: ignore[assignment]
+        engine_auth.save_oauth = boom  # type: ignore[assignment]
+        try:
+            out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        finally:
+            engine_auth._request_refresh = orig_request  # type: ignore[assignment]
+            engine_auth.save_oauth = orig_save  # type: ignore[assignment]
+        self.assertIsNone(out)
+        host_oauth, _path, _err = engine_auth.read_host_claude_oauth()
+        assert host_oauth is not None
+        self.assertEqual(host_oauth["accessToken"], "at-old")
+
+    def test_readonly_host_store_marks_subscription_not_ready(self) -> None:
+        self._write_host_cred("status_home", {"accessToken": "at", "refreshToken": "rt"})
+        self.store.get_platform_setting.return_value = {
+            "mode": engine_auth.MODE_SUBSCRIPTION
+        }
+        orig = engine_auth._probe_authority_store
+
+        def fake_probe():
+            return {
+                "mounted": True,
+                "path": "/root/.claude/.credentials.json",
+                "readable": True,
+                "writable": False,
+                "reason": "宿主 Claude 登录目录不可写。",
+            }
+
+        engine_auth._probe_authority_store = fake_probe  # type: ignore[assignment]
+        try:
+            status = engine_auth.status()
+        finally:
+            engine_auth._probe_authority_store = orig  # type: ignore[assignment]
+        self.assertFalse(status.ready)
+        self.assertEqual(status.status, "host_store_readonly")
+        self.assertIn("不可写", str(status.error))
 
 
 if __name__ == "__main__":

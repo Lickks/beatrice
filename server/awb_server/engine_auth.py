@@ -18,6 +18,7 @@ spawn injects the current access token without waiting; mid-turn 401s call
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -108,6 +109,7 @@ _proactive_timer: threading.Timer | None = None
 _refresh_inflight = False
 _refresh_cond = threading.Condition(_lock)
 _refresh_secret: str | None = None
+_last_write_error: str | None = None
 
 
 @dataclass
@@ -141,6 +143,7 @@ def configure(*, store: Any, data_dir: Path) -> None:
         _data_dir = Path(data_dir)
         _ensure_secrets_dir()
     _cancel_proactive_renewal()
+    _log_authority_probe()
 
 
 def _ensure_secrets_dir() -> Path:
@@ -473,6 +476,77 @@ def _authority_path() -> Path:
     return secrets_path()
 
 
+def _classify_store_error(exc: OSError) -> str:
+    code = getattr(exc, "errno", None)
+    if code in {errno.EROFS, errno.EACCES, errno.EPERM}:
+        return (
+            "宿主 Claude 登录目录不可写。"
+            "节点刷新必须写回同一份 ~/.claude/.credentials.json 并创建 "
+            ".oauth_refresh.lock；请把该目录读写挂进容器 /root/.claude，不要用 :ro。"
+        )
+    return f"宿主 Claude 登录目录写回失败: {exc}"
+
+
+def _set_last_write_error(message: str | None) -> None:
+    global _last_write_error
+    _last_write_error = message
+
+
+def _probe_authority_store() -> dict[str, Any]:
+    """Non-destructive probe of the authoritative credential store."""
+    host_path = _host_credential_blob_path()
+    if host_path is None:
+        return {
+            "mounted": False,
+            "path": None,
+            "readable": False,
+            "writable": False,
+            "reason": None,
+        }
+    readable = False
+    try:
+        host_path.read_text(encoding="utf-8")
+        readable = True
+    except OSError as e:
+        return {
+            "mounted": True,
+            "path": str(host_path),
+            "readable": False,
+            "writable": False,
+            "reason": f"宿主凭据不可读: {e}",
+        }
+    lock_dir = host_path.parent
+    probe = lock_dir / f".oauth_write_probe.{os.getpid()}"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as e:
+        return {
+            "mounted": True,
+            "path": str(host_path),
+            "readable": readable,
+            "writable": False,
+            "reason": _classify_store_error(e),
+        }
+    return {
+        "mounted": True,
+        "path": str(host_path),
+        "readable": True,
+        "writable": True,
+        "reason": None,
+    }
+
+
+def _log_authority_probe() -> None:
+    probe = _probe_authority_store()
+    if not probe["mounted"]:
+        return
+    if probe["writable"]:
+        log.info("host Claude login store writable at %s", probe["path"])
+        return
+    log.error("host Claude login store not writable at %s: %s", probe["path"], probe["reason"])
+
+
 def _write_authority_blob(oauth: dict[str, Any], *, actor: str) -> None:
     """Write oauth into the authoritative credential file, keeping other blob
     fields (mcpOAuth etc.) intact — same store Claude Code shares on the host."""
@@ -495,33 +569,46 @@ def _write_authority_blob(oauth: dict[str, Any], *, actor: str) -> None:
         blob["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         blob["updated_by"] = actor
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    # 节点可能以 root 运行:写回宿主挂载文件必须保留原属主,否则宿主的 Claude Code
-    # 会因属主变成 root 而读不了这份共享凭证。
-    chown = getattr(os, "chown", None)
-    if orig_uid is not None and orig_gid is not None and chown is not None:
+        tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
-            chown(tmp, orig_uid, orig_gid)
-        except OSError as e:
-            log.warning("keep credential file owner failed: %s", e)
-    tmp.replace(path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        # 节点可能以 root 运行:写回宿主挂载文件必须保留原属主,否则宿主的 Claude Code
+        # 会因属主变成 root 而读不了这份共享凭证。
+        chown = getattr(os, "chown", None)
+        if orig_uid is not None and orig_gid is not None and chown is not None:
+            try:
+                chown(tmp, orig_uid, orig_gid)
+            except OSError as e:
+                log.warning("keep credential file owner failed: %s", e)
+        tmp.replace(path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except TypeError:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        message = _classify_store_error(e)
+        _set_last_write_error(message)
+        log.error("%s", message)
+        raise OSError(message) from e
+    _set_last_write_error(None)
 
 
 def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
     """Load platform subscription oauth.
 
     Resolution order:
-    1. In-memory cache / data/secrets/claude_subscription.json (platform copy)
-    2. Auto-adopt Claude login from the Node process filesystem
-       (typically the mounted /root/.claude/.credentials.json)
+    1. Mounted host ``~/.claude`` credential blob, read live
+    2. Platform copy at data/secrets/claude_subscription.json (lab / no mount)
 
     ``refresh_if_needed=True`` (spawn / catalog) never blocks on the token
     endpoint. An already-expired access token is still returned so the caller
@@ -638,11 +725,25 @@ def clear_oauth(*, actor: str = "admin") -> None:
                 chown_fn(tmp, st.st_uid, st.st_gid)
         except OSError:
             pass
-        tmp.replace(host_path)
         try:
-            os.chmod(host_path, 0o600)
-        except OSError:
-            pass
+            tmp.replace(host_path)
+            try:
+                os.chmod(host_path, 0o600)
+            except OSError:
+                pass
+        except OSError as e:
+            try:
+                tmp.unlink(missing_ok=True)
+            except TypeError:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            message = _classify_store_error(e)
+            _set_last_write_error(message)
+            log.error("%s", message)
+            raise OSError(message) from e
+        _set_last_write_error(None)
     else:
         path = secrets_path()
         try:
@@ -658,18 +759,26 @@ def clear_oauth(*, actor: str = "admin") -> None:
     _cancel_proactive_renewal()
 
 
+def _attach_host_store_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    probe = _probe_authority_store()
+    meta["host_store"] = probe
+    if _last_write_error:
+        meta["last_write_error"] = _last_write_error
+    return meta
+
+
 def _unused_subscription_meta() -> dict[str, Any]:
     """Surface a synced Claude login even while the node still runs as gateway."""
     oauth = load_oauth(refresh_if_needed=False)
     meta = public_subscription_meta(oauth)
     if not meta.get("configured"):
-        return meta
+        return _attach_host_store_meta(meta)
     if _host_credential_blob_path() is not None:
         meta["source"] = "host_claude_login"
     else:
         meta["source"] = "platform_secret"
     meta["unused_in_gateway"] = True
-    return meta
+    return _attach_host_store_meta(meta)
 
 
 def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
@@ -822,7 +931,8 @@ def refresh_access_token(
         try:
             save_oauth(next_oauth, actor="system-refresh")
         except Exception as e:  # noqa: BLE001
-            log.warning("persist refreshed oauth failed: %s", e)
+            log.error("persist refreshed oauth failed: %s", e)
+            return None if force else latest
         return next_oauth
     finally:
         if lock is not None:
@@ -1002,6 +1112,7 @@ def status() -> EngineAuthStatus:
     else:
         meta["source"] = None
     meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]
+    _attach_host_store_meta(meta)
     from . import platform_settings as ps
 
     default_model = ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
@@ -1019,6 +1130,17 @@ def status() -> EngineAuthStatus:
                 "/root/.claude，再点「从节点 Claude 登录同步」。"
                 + (f" ({host_err})" if host_err else "")
             ),
+        )
+    host_store = meta.get("host_store") or {}
+    if host_store.get("mounted") and not host_store.get("writable"):
+        return EngineAuthStatus(
+            mode=mode,
+            ready=False,
+            status="host_store_readonly",
+            gateway_base=None,
+            default_model=default_model,
+            subscription=meta,
+            error=str(host_store.get("reason") or meta.get("last_write_error") or "宿主 Claude 登录目录不可写"),
         )
     return EngineAuthStatus(
         mode=mode,
