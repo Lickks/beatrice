@@ -1150,6 +1150,7 @@ interface ElectronAPI {
     login: (
       operator: string,
       password: string,
+      serverUrl: string,
     ) => Promise<import('../shared/awbProfile').AwbPublicSnapshot>;
     logout: () => Promise<{
       revoked: boolean;

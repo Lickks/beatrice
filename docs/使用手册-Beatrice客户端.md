@@ -2,12 +2,7 @@
 
 ## 登录
 
-Beatrice 内置 Control Plane 地址。客户端在打包时通过 `AWB_CONTROL_PLANE_URL=http://beatrice.bgintech.local` 注入该地址，编译进 Electron main；登录页和 renderer 不读取或展示它，用户运行时不能修改。构建接受 HTTP 或 HTTPS 地址。
-
-登录页只填写：
-
-- 账号
-- 密码
+登录页填写 Control Plane 地址、账号和密码。安装包可通过 `AWB_CONTROL_PLANE_URL` 预填默认地址；用户可改成其它 HTTP 或 HTTPS 地址。上次成功登录的地址会记住，退出后仍保留。换地址登录会清掉旧会话。
 
 登录流程：
 
@@ -51,7 +46,7 @@ Control session 和 Node access token 只保存在 Electron main，不暴露给 
 
 ## 更新
 
-客户端从固定 CP 检查版本。管理员在 CP 发布版本后，所有用户从同一更新源获取安装包和公告，节点不参与发版。
+客户端从当前 Control Plane 检查版本。管理员在该 CP 发布版本后，登录该 CP 的用户从同一更新源获取安装包和公告，节点不参与发版。
 
 ## 开发启动与验证
 

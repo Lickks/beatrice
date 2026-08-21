@@ -9,6 +9,7 @@ describe('awbProfile renderer boundary', () => {
       operator: 'alice',
       displayName: 'Alice',
       nodeId: 'node-1',
+      controlPlaneUrl: 'http://beatrice.bgintech.local',
       controlExpiresAt: 100,
       nodeExpiresAt: 200,
       lastOkAt: null,
@@ -17,6 +18,7 @@ describe('awbProfile renderer boundary', () => {
     expect(Object.keys(snapshot).sort()).toEqual([
       'configured',
       'controlExpiresAt',
+      'controlPlaneUrl',
       'displayName',
       'lastError',
       'lastOkAt',
@@ -25,7 +27,7 @@ describe('awbProfile renderer boundary', () => {
       'operator',
       'user',
     ]);
-    expect(JSON.stringify(snapshot)).not.toMatch(/token|url|secret/i);
+    expect(JSON.stringify(snapshot)).not.toMatch(/token|secret|nodeUrl/i);
   });
 
   it('splits workspace and worktree relative path', () => {

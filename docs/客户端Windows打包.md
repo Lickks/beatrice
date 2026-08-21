@@ -2,7 +2,7 @@
 
 给本仓库 agent 打内网 Win x64 安装包用。用户要的是 NSIS `*-Setup.exe`。
 
-目标：`0.1.0`、unsigned、AWB 产品味、Control Plane `http://beatrice.bgintech.local`。安装身份必须是 Beatrice（`com.xd.beatrice`），不要装进 Cindy 目录。
+目标：`0.1.0`、unsigned、AWB 产品味、默认 Control Plane `http://beatrice.bgintech.local`（登录页可改）。安装身份必须是 Beatrice（`com.xd.beatrice`），不要装进 Cindy 目录。
 
 ## 打之前先记一笔
 

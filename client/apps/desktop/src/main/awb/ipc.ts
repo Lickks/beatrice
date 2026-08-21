@@ -6,6 +6,7 @@ import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { createAwbNodeClient, loginAwb, logoutAwbSession } from './controlPlane.js';
+import { InvalidAwbControlPlaneUrlError, normalizeAwbControlPlaneUrl } from './controlPlaneUrl.js';
 import { awbEnsureWorkspace } from './sessionBridge.js';
 import {
   bumpAwbCredentialsGeneration,
@@ -14,6 +15,8 @@ import {
   markAwbOk,
   readAwbSessionCredentials,
   readAwbPublic,
+  readAwbState,
+  resolveAwbControlPlaneUrl,
   saveAwbSessionCredentials,
 } from './store.js';
 import { importLocalFolderAsWorkspace } from './importLocalFolder.js';
@@ -55,29 +58,54 @@ export function registerAwbIpc(): void {
     return readAwbPublic();
   });
 
-  ipcMain.handle('awb:login', async (event, operatorRaw: unknown, passwordRaw: unknown) => {
-    assertTrustedAppRendererEvent(event);
-    const operator = typeof operatorRaw === 'string' ? operatorRaw.trim() : '';
-    const password = typeof passwordRaw === 'string' ? passwordRaw : '';
-    if (!operator) throwIpcError('INVALID_PARAMS', '账号必填');
-    if (!password) throwIpcError('INVALID_PARAMS', '密码必填');
-    try {
-      const credentials = await loginAwb(operator, password);
-      const { clearAwbSessionMap } = await import('./chatTransport.js');
-      const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
-      bumpAwbCredentialsGeneration();
-      awbPollingWatchRegistry.stopAll();
-      await clearAwbSessionMap();
-      const snap = saveAwbSessionCredentials(credentials);
-      broadcast(snap);
-      return snap;
-    } catch (e) {
-      if (e instanceof AwbHttpError) {
-        throwIpcError('LOGIN_FAILED', `${e.message}${e.code ? ` (${e.code})` : ''}`);
+  ipcMain.handle(
+    'awb:login',
+    async (event, operatorRaw: unknown, passwordRaw: unknown, serverUrlRaw: unknown) => {
+      assertTrustedAppRendererEvent(event);
+      const operator = typeof operatorRaw === 'string' ? operatorRaw.trim() : '';
+      const password = typeof passwordRaw === 'string' ? passwordRaw : '';
+      if (!operator) throwIpcError('INVALID_PARAMS', '账号必填');
+      if (!password) throwIpcError('INVALID_PARAMS', '密码必填');
+      let controlPlaneUrl: string;
+      try {
+        controlPlaneUrl = normalizeAwbControlPlaneUrl(serverUrlRaw);
+      } catch (e) {
+        const message =
+          e instanceof InvalidAwbControlPlaneUrlError ? e.message : '服务器地址无效';
+        throwIpcError('INVALID_PARAMS', message);
       }
-      throwIpcError('LOGIN_FAILED', e instanceof Error ? e.message : String(e));
-    }
-  });
+      try {
+        const previous = readAwbSessionCredentials();
+        const previousUrl = previous
+          ? resolveAwbControlPlaneUrl(previous, readAwbState().lastControlPlaneUrl)
+          : '';
+        if (previous && previousUrl !== controlPlaneUrl) {
+          try {
+            await logoutAwbSession();
+          } catch {
+            // 旧 CP 不可达时不阻塞改连新地址。
+          }
+        }
+        const credentials = await loginAwb(operator, password, controlPlaneUrl);
+        const { clearAwbSessionMap } = await import('./chatTransport.js');
+        const { awbPollingWatchRegistry } = await import('../file-browser/awb-watch.js');
+        bumpAwbCredentialsGeneration();
+        awbPollingWatchRegistry.stopAll();
+        await clearAwbSessionMap();
+        const snap = saveAwbSessionCredentials(credentials);
+        broadcast(snap);
+        return snap;
+      } catch (e) {
+        if (e instanceof InvalidAwbControlPlaneUrlError) {
+          throwIpcError('INVALID_PARAMS', e.message);
+        }
+        if (e instanceof AwbHttpError) {
+          throwIpcError('LOGIN_FAILED', `${e.message}${e.code ? ` (${e.code})` : ''}`);
+        }
+        throwIpcError('LOGIN_FAILED', e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
 
   ipcMain.handle('awb:logout', async (event) => {
     assertTrustedAppRendererEvent(event);

@@ -9,19 +9,19 @@ function source(relativePath: string): string {
 }
 
 describe('AWB login renderer boundary', () => {
-  it('renders only operator and password inputs', () => {
+  it('collects a control plane URL on the login form', () => {
     const login = source('src/renderer/components/login/LoginPage.awb.tsx');
-    expect(login).not.toContain('awbServerUrl');
-    expect(login).toContain('await api.login(username, password)');
+    expect(login).toContain('login-awb-server-url');
+    expect(login).toContain('await api.login(username, password, endpoint)');
   });
 
-  it('exposes a two-argument login IPC without endpoint or token fields', () => {
+  it('passes the control plane URL through login IPC without exposing tokens', () => {
     const preload = source('src/preload/preload.ts');
     const types = source('src/renderer/vite-env.d.ts');
     const shared = source('src/shared/awbProfile.ts');
-    expect(preload).toContain("ipcRenderer.invoke('awb:login', operator, password)");
-    expect(preload).not.toContain("ipcRenderer.invoke('awb:login', serverUrl");
-    expect(types).not.toMatch(/login:\s*\(\s*serverUrl/);
+    expect(preload).toContain("ipcRenderer.invoke('awb:login', operator, password, serverUrl)");
+    expect(types).toMatch(/login:\s*\(\s*operator: string,\s*password: string,\s*serverUrl: string/);
+    expect(shared).toContain('controlPlaneUrl');
     expect(shared).not.toMatch(/accessToken|nodeUrl|controlAccessToken|nodeAccessToken/);
   });
 });

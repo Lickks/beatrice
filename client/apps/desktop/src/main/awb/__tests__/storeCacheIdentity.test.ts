@@ -2,11 +2,20 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { getPath: () => 'C:\\tmp' } }));
 vi.mock('../../utils/atomicWriteFile', () => ({ atomicWriteFileSync: vi.fn() }));
+vi.mock('../controlPlaneUrl', async () => {
+  const actual = await vi.importActual<typeof import('../controlPlaneUrl')>('../controlPlaneUrl');
+  return {
+    ...actual,
+    bakedInAwbControlPlaneUrl: () => 'http://baked-in.example.test',
+  };
+});
 
 import {
   awbCacheEndpointId,
   clearAwbSessionCredentials,
   onAwbSessionCredentialsChanged,
+  readAwbPublic,
+  resolveAwbControlPlaneUrl,
   saveAwbSessionCredentials,
 } from '../store';
 
@@ -53,5 +62,21 @@ describe('AWB session credentials change subscription', () => {
     unsubscribe();
     saveAwbSessionCredentials({ ...base, nodeId: 'node-b' });
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AWB control plane URL persistence', () => {
+  it('keeps the last control plane URL after logout', () => {
+    saveAwbSessionCredentials({
+      ...base,
+      controlPlaneUrl: 'http://lab.example.test:8788/',
+    });
+    expect(readAwbPublic().controlPlaneUrl).toBe('http://lab.example.test:8788');
+    const afterLogout = clearAwbSessionCredentials();
+    expect(afterLogout.configured).toBe(false);
+    expect(afterLogout.controlPlaneUrl).toBe('http://lab.example.test:8788');
+    expect(resolveAwbControlPlaneUrl(null, afterLogout.controlPlaneUrl)).toBe(
+      'http://lab.example.test:8788',
+    );
   });
 });

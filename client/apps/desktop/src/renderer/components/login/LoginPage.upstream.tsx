@@ -474,6 +474,8 @@ export function LoginPage() {
   /* ── 产品模式（AWB 管理端账号登录）────────────────────────────────────── */
   const [awbOperator, setAwbOperator] = useState('');
   const [awbPassword, setAwbPassword] = useState('');
+  const [awbServerUrl, setAwbServerUrl] = useState('');
+  const [awbSavedControlPlaneUrl, setAwbSavedControlPlaneUrl] = useState('');
   const [awbError, setAwbError] = useState<string | null>(null);
   const [awbBusy, setAwbBusy] = useState(false);
   /** 本地已有登录会话（token 在磁盘上），只是还没进主界面 / Server 暂时不可达。 */
@@ -513,6 +515,10 @@ export function LoginPage() {
     }
     try {
       const snap = await api.get();
+      if (snap?.controlPlaneUrl) {
+        setAwbServerUrl(snap.controlPlaneUrl);
+        setAwbSavedControlPlaneUrl(snap.configured ? snap.controlPlaneUrl : '');
+      }
       if (!snap?.configured || !snap.operator) {
         setAwbHasSavedSession(false);
         setAwbOffline(false);
@@ -582,7 +588,8 @@ export function LoginPage() {
   const submitAwbLogin = async (event: FormEvent) => {
     event.preventDefault();
     const operator = awbOperator.trim();
-    if (!operator || !awbPassword || awbBusy || localModePendingRef.current) return;
+    const endpoint = awbServerUrl.trim();
+    if (!operator || !awbPassword || !endpoint || awbBusy || localModePendingRef.current) return;
     setAwbError(null);
     setAwbBusy(true);
     try {
@@ -590,7 +597,7 @@ export function LoginPage() {
       if (!api) {
         throw new Error(t('login.awb.bridgeUnavailable', { defaultValue: 'AWB 桥接不可用' }));
       }
-      await api.login(operator, awbPassword);
+      await api.login(operator, awbPassword, endpoint);
       // 进入本地会话并带上 operator 身份；GuestRoute 会切回主界面。
       await window.electronAPI.authEnterLocal();
       window.location.hash = '#/';
@@ -616,16 +623,20 @@ export function LoginPage() {
       );
     }
     const awbInputError = !!awbError;
-    const subtitle = awbOffline
+    const awbUsingSavedSession =
+      awbHasSavedSession &&
+      Boolean(awbSavedControlPlaneUrl) &&
+      awbServerUrl.trim().replace(/\/+$/, '') === awbSavedControlPlaneUrl.trim().replace(/\/+$/, '');
+    const subtitle = awbOffline && awbUsingSavedSession
       ? t('login.awb.offlineSubtitle', {
           defaultValue: '服务器暂时连不上。可以先进去，或等恢复后重试。',
         })
-      : awbHasSavedSession
+      : awbUsingSavedSession
         ? t('login.awb.savedSessionSubtitle', {
             defaultValue: '已记住上次登录。服务器恢复后点继续即可，不必重输密码。',
           })
-        : t('login.awb.subtitle', {
-            defaultValue: '输入账号和密码',
+          : t('login.awb.subtitle', {
+            defaultValue: '输入服务器地址、账号和密码',
           });
     return (
       <LoginPanel testId="login-panel-awb">
@@ -636,12 +647,29 @@ export function LoginPage() {
             regionPill={regionPillKey ? t(regionPillKey) : undefined}
           />
           <LoginInput
-            autoFocus
+            autoFocus={!awbServerUrl.trim()}
+            disabled={awbBusy}
+            type="text"
+            autoComplete="url"
+            top={138}
+            height={52}
+            fontSize={20}
+            value={awbServerUrl}
+            onChange={(next) => {
+              if (awbError) setAwbError(null);
+              setAwbServerUrl(next);
+            }}
+            placeholder={t('login.awb.serverUrlPlaceholder', { defaultValue: '服务器地址' })}
+            error={awbInputError}
+            testId="login-awb-server-url"
+          />
+          <LoginInput
+            autoFocus={Boolean(awbServerUrl.trim())}
             disabled={awbBusy}
             type="text"
             autoComplete="username"
-            top={150}
-            height={60}
+            top={198}
+            height={52}
             fontSize={20}
             value={awbOperator}
             onChange={(next) => {
@@ -655,8 +683,8 @@ export function LoginPage() {
             disabled={awbBusy}
             type="password"
             autoComplete="current-password"
-            top={224}
-            height={60}
+            top={258}
+            height={52}
             fontSize={20}
             value={awbPassword}
             onChange={(next) => {
@@ -666,11 +694,11 @@ export function LoginPage() {
             placeholder={t('login.awb.passwordPlaceholder', { defaultValue: '密码' })}
             error={!!awbError}
           />
-          {awbHasSavedSession ? (
+          {awbUsingSavedSession ? (
             <LoginPrimaryButton
               type="button"
               top={318}
-              disabled={awbBusy || localModePending}
+              disabled={awbBusy || localModePending || !awbServerUrl.trim()}
               loading={awbBusy || localModePending}
               testId="login-awb-resume"
               onClick={() => {
@@ -688,7 +716,7 @@ export function LoginPage() {
             <LoginPrimaryButton
               type="submit"
               top={318}
-              disabled={!awbOperator.trim() || !awbPassword}
+              disabled={!awbOperator.trim() || !awbPassword || !awbServerUrl.trim()}
               loading={awbBusy}
               testId="login-awb-submit"
             >

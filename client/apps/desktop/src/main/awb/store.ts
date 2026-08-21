@@ -5,6 +5,10 @@ import path from 'node:path';
 
 import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
 import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
+import {
+  bakedInAwbControlPlaneUrl,
+  tryNormalizeAwbControlPlaneUrl,
+} from './controlPlaneUrl.js';
 
 const FILE_NAME = 'awb-session.json';
 
@@ -18,15 +22,37 @@ export interface AwbSessionCredentials {
   nodeUrl: string;
   nodeAccessToken: string;
   nodeExpiresAt: number;
+  controlPlaneUrl?: string;
 }
 
 export interface AwbConnectionState {
   profile: AwbSessionCredentials | null;
+  lastControlPlaneUrl: string | null;
   lastOkAt: number | null;
   lastError: string | null;
 }
 
-const EMPTY_STATE: AwbConnectionState = { profile: null, lastOkAt: null, lastError: null };
+const EMPTY_STATE: AwbConnectionState = {
+  profile: null,
+  lastControlPlaneUrl: null,
+  lastOkAt: null,
+  lastError: null,
+};
+
+function storedControlPlaneUrl(raw: Record<string, unknown>, key: string): string | null {
+  return tryNormalizeAwbControlPlaneUrl(raw[key]);
+}
+
+export function resolveAwbControlPlaneUrl(
+  credentials?: Pick<AwbSessionCredentials, 'controlPlaneUrl'> | null,
+  lastControlPlaneUrl?: string | null,
+): string {
+  return (
+    tryNormalizeAwbControlPlaneUrl(credentials?.controlPlaneUrl) ??
+    tryNormalizeAwbControlPlaneUrl(lastControlPlaneUrl) ??
+    bakedInAwbControlPlaneUrl()
+  );
+}
 
 function filePath(): string {
   return path.join(app.getPath('userData'), FILE_NAME);
@@ -63,6 +89,8 @@ export function parseStoredAwbSessionCredentials(raw: unknown): AwbSessionCreden
     nodeAccessToken: requiredString(src, 'nodeAccessToken'),
     nodeExpiresAt: requiredExpiry(src, 'nodeExpiresAt'),
   };
+  const controlPlaneUrl = storedControlPlaneUrl(src, 'controlPlaneUrl');
+  if (controlPlaneUrl) credentials.controlPlaneUrl = controlPlaneUrl;
   const nodeUrl = new URL(credentials.nodeUrl);
   if (!['http:', 'https:'].includes(nodeUrl.protocol)) throw new Error('nodeUrl must be http(s)');
   return credentials;
@@ -74,9 +102,13 @@ function readRaw(): AwbConnectionState {
     if (!fs.existsSync(p)) return { ...EMPTY_STATE };
     const text = fs.readFileSync(p, 'utf8');
     if (text.length > 64 * 1024) return { ...EMPTY_STATE };
-    const raw = JSON.parse(text) as Partial<AwbConnectionState>;
+    const raw = JSON.parse(text) as Partial<AwbConnectionState> & Record<string, unknown>;
+    const profile = raw.profile ? parseStoredAwbSessionCredentials(raw.profile) : null;
     return {
-      profile: raw.profile ? parseStoredAwbSessionCredentials(raw.profile) : null,
+      profile,
+      lastControlPlaneUrl:
+        storedControlPlaneUrl(raw, 'lastControlPlaneUrl') ??
+        tryNormalizeAwbControlPlaneUrl(profile?.controlPlaneUrl),
       lastOkAt: typeof raw.lastOkAt === 'number' ? raw.lastOkAt : null,
       lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
     };
@@ -127,6 +159,7 @@ export function readAwbPublic(): AwbPublicSnapshot {
     operator: p?.operator ?? null,
     displayName: p?.displayName ?? null,
     nodeId: p?.nodeId ?? null,
+    controlPlaneUrl: resolveAwbControlPlaneUrl(p, state.lastControlPlaneUrl),
     controlExpiresAt: p?.controlExpiresAt ?? null,
     nodeExpiresAt: p?.nodeExpiresAt ?? null,
     lastOkAt: state.lastOkAt,
@@ -187,12 +220,22 @@ function writeState(next: AwbConnectionState, bump = false): void {
 }
 
 export function saveAwbSessionCredentials(credentials: AwbSessionCredentials): AwbPublicSnapshot {
-  writeState({ profile: credentials, lastOkAt: null, lastError: null }, true);
+  const controlPlaneUrl = resolveAwbControlPlaneUrl(credentials);
+  writeState(
+    {
+      profile: { ...credentials, controlPlaneUrl },
+      lastControlPlaneUrl: controlPlaneUrl,
+      lastOkAt: null,
+      lastError: null,
+    },
+    true,
+  );
   return readAwbPublic();
 }
 
 export function clearAwbSessionCredentials(): AwbPublicSnapshot {
-  writeState({ ...EMPTY_STATE }, true);
+  const lastControlPlaneUrl = readAwbState().lastControlPlaneUrl;
+  writeState({ ...EMPTY_STATE, lastControlPlaneUrl }, true);
   return readAwbPublic();
 }
 

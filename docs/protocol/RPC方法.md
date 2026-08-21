@@ -25,7 +25,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `POST` | `/auth/refresh-node-token` | Control session | 刷新 Control session 和 Node access token，返回当前归属节点 |
 | `POST` | `/auth/logout` | Control session | 吊销当前 Control session |
 
-客户端只向固定 CP 提交账号密码。登录后，用户业务请求不经过 CP。
+客户端向当前填写的 CP 提交账号密码。登录后，用户业务请求不经过 CP。
 
 ### 节点注册
 

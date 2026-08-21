@@ -27,6 +27,8 @@ export function LoginPage() {
   const { t } = useTranslation();
   const handoff = useLoginHandoff();
   const isMac = window.electronAPI?.platform === 'darwin';
+  const [serverUrl, setServerUrl] = useState('');
+  const [savedControlPlaneUrl, setSavedControlPlaneUrl] = useState('');
   const [operator, setOperator] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +37,11 @@ export function LoginPage() {
   const [offline, setOffline] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const restoreAttempted = useRef(false);
+
+  const sameControlPlane = (left: string, right: string): boolean =>
+    left.trim().replace(/\/+$/, '') === right.trim().replace(/\/+$/, '');
+  const usingSavedSession =
+    hasSavedSession && Boolean(savedControlPlaneUrl) && sameControlPlane(serverUrl, savedControlPlaneUrl);
 
   useEffect(() => {
     if (!loginFirstLaunchLightActive()) return;
@@ -61,6 +68,10 @@ export function LoginPage() {
     const api = window.electronAPI?.awb;
     if (!api?.get) return;
     const snapshot = await api.get();
+    if (snapshot?.controlPlaneUrl) {
+      setServerUrl(snapshot.controlPlaneUrl);
+      setSavedControlPlaneUrl(snapshot.configured ? snapshot.controlPlaneUrl : '');
+    }
     if (!snapshot?.configured || !snapshot.operator) {
       setHasSavedSession(false);
       setOffline(false);
@@ -115,13 +126,14 @@ export function LoginPage() {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const username = operator.trim();
-    if (!username || !password || busy) return;
+    const endpoint = serverUrl.trim();
+    if (!username || !password || !endpoint || busy) return;
     setError(null);
     setBusy(true);
     try {
       const api = window.electronAPI?.awb;
       if (!api) throw new Error(t('login.awb.bridgeUnavailable', { defaultValue: 'Beatrice 登录桥接不可用' }));
-      await api.login(username, password);
+      await api.login(username, password, endpoint);
       await enterClient();
     } catch (cause) {
       setError(loginErrorMessage(cause));
@@ -140,11 +152,11 @@ export function LoginPage() {
       : undefined,
   };
 
-  const subtitle = offline
+  const subtitle = offline && usingSavedSession
     ? t('login.awb.offlineSubtitle', { defaultValue: '服务器暂时连不上。可以先进入客户端。' })
-    : hasSavedSession
+    : usingSavedSession
       ? t('login.awb.savedSessionSubtitle', { defaultValue: '已记住上次登录，可以继续进入。' })
-      : t('login.awb.subtitle', { defaultValue: '输入账号和密码' });
+      : t('login.awb.subtitle', { defaultValue: '输入服务器地址、账号和密码' });
 
   return (
     <div className="relative z-[9990] min-h-screen">
@@ -159,12 +171,31 @@ export function LoginPage() {
             <form onSubmit={submit} noValidate>
               <LoginTitleBlock title={t('login.title')} subtitle={subtitle} />
               <LoginInput
-                autoFocus
+                autoFocus={!serverUrl.trim()}
+                disabled={busy}
+                type="text"
+                autoComplete="url"
+                top={138}
+                height={52}
+                fontSize={20}
+                value={serverUrl}
+                onChange={(next) => {
+                  setError(null);
+                  setServerUrl(next);
+                }}
+                placeholder={t('login.awb.serverUrlPlaceholder', {
+                  defaultValue: '服务器地址',
+                })}
+                error={!!error}
+                testId="login-awb-server-url"
+              />
+              <LoginInput
+                autoFocus={Boolean(serverUrl.trim())}
                 disabled={busy}
                 type="text"
                 autoComplete="username"
-                top={150}
-                height={60}
+                top={198}
+                height={52}
                 fontSize={20}
                 value={operator}
                 onChange={(next) => {
@@ -178,8 +209,8 @@ export function LoginPage() {
                 disabled={busy}
                 type="password"
                 autoComplete="current-password"
-                top={224}
-                height={60}
+                top={258}
+                height={52}
                 fontSize={20}
                 value={password}
                 onChange={(next) => {
@@ -190,13 +221,17 @@ export function LoginPage() {
                 error={!!error}
               />
               <LoginPrimaryButton
-                type={hasSavedSession ? 'button' : 'submit'}
+                type={usingSavedSession ? 'button' : 'submit'}
                 top={318}
-                disabled={busy || (!hasSavedSession && (!operator.trim() || !password))}
+                disabled={
+                  busy ||
+                  !serverUrl.trim() ||
+                  (!usingSavedSession && (!operator.trim() || !password))
+                }
                 loading={busy}
-                testId={hasSavedSession ? 'login-awb-resume' : 'login-awb-submit'}
+                testId={usingSavedSession ? 'login-awb-resume' : 'login-awb-submit'}
                 onClick={
-                  hasSavedSession
+                  usingSavedSession
                     ? () => {
                         setBusy(true);
                         void restoreSavedSession()

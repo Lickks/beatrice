@@ -979,8 +979,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     login: (
       operator: string,
       password: string,
+      serverUrl: string,
     ): Promise<import('../shared/awbProfile').AwbPublicSnapshot> =>
-      ipcRenderer.invoke('awb:login', operator, password),
+      ipcRenderer.invoke('awb:login', operator, password, serverUrl),
     logout: (): Promise<{
       revoked: boolean;
       snapshot: import('../shared/awbProfile').AwbPublicSnapshot;
