@@ -130,12 +130,28 @@ export function mergeGhostEntries(
   return merged;
 }
 
+export function inheritUntrackedKind(
+  relPath: string,
+  statusByPath: ReadonlyMap<string, GitDecorationKind>,
+): GitDecorationKind | undefined {
+  const own = statusByPath.get(relPath);
+  if (own) return own;
+  let cursor = parentRelPath(relPath);
+  for (;;) {
+    if (statusByPath.get(cursor) === 'untracked') return 'untracked';
+    if (cursor === '') break;
+    cursor = parentRelPath(cursor);
+  }
+  return undefined;
+}
+
 export function shouldShowInChangesOnly(
   relPath: string,
   statusByPath: ReadonlyMap<string, GitDecorationKind>,
   folderKinds: ReadonlyMap<string, GitDecorationKind>,
 ): boolean {
-  return statusByPath.has(relPath) || folderKinds.has(relPath);
+  if (statusByPath.has(relPath) || folderKinds.has(relPath)) return true;
+  return inheritUntrackedKind(relPath, statusByPath) === 'untracked';
 }
 
 export function statusMapFromFiles(
@@ -148,25 +164,5 @@ export function statusMapFromFiles(
     const prev = map.get(path);
     map.set(path, prev ? pickGitKind(prev, file.kind) : file.kind);
   }
-  synthesizeUntrackedFolders(map);
   return map;
-}
-
-/** Untracked files under an otherwise-clean folder → folder itself is U. */
-export function synthesizeUntrackedFolders(statusByPath: Map<string, GitDecorationKind>): void {
-  const dirtyFolders = new Set<string>();
-  const mixedFolders = new Set<string>();
-  for (const [path, kind] of statusByPath) {
-    let cursor = parentRelPath(path);
-    for (;;) {
-      dirtyFolders.add(cursor);
-      if (kind !== 'untracked') mixedFolders.add(cursor);
-      if (cursor === '') break;
-      cursor = parentRelPath(cursor);
-    }
-  }
-  for (const folder of dirtyFolders) {
-    if (!folder || statusByPath.has(folder) || mixedFolders.has(folder)) continue;
-    statusByPath.set(folder, 'untracked');
-  }
 }

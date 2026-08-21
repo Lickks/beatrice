@@ -1308,29 +1308,29 @@ registerColor('diff-line-num', {
   light: 'var(--text-tertiary-stone)',
   dark: 'var(--text-tertiary-stone)',
 }, 'Stone');
-// ZCode workspace file-tree git decorations (2026-08-21, 用户要求观感对齐 ZCode)。
-// 色板取 ZCode tailwind 600 档:untracked/added = teal-600,modified = amber-600,
-// deleted = red-600,renamed = sky-600;深浅同值(ZCode 单档复制)。
+// ZCode workspace file-tree git decorations (2026-08-21)。
+// 色值取 ZCode 安装包主题块：浅色 #1e8a3e / #e07b00 / #e03131 / #0b7fff，
+// 深色 #46bf72 / #ff8a30 / #ff5c5c / #4099ff（用户截图深色绿/橙）。
 registerColor('git-untracked', {
-  light: '#009588',
-  dark: '#009588',
-}, 'ZCode git: 未跟踪 (teal-600)');
+  light: '#1e8a3e',
+  dark: '#46bf72',
+}, 'ZCode git: 未跟踪');
 registerColor('git-added', {
-  light: '#009588',
-  dark: '#009588',
-}, 'ZCode git: 新增 (teal-600)');
+  light: '#1e8a3e',
+  dark: '#46bf72',
+}, 'ZCode git: 新增');
 registerColor('git-modified', {
-  light: '#dd7400',
-  dark: '#dd7400',
-}, 'ZCode git: 修改 (amber-600)');
+  light: '#e07b00',
+  dark: '#ff8a30',
+}, 'ZCode git: 修改');
 registerColor('git-deleted', {
-  light: '#e40014',
-  dark: '#e40014',
-}, 'ZCode git: 删除 (red-600)');
+  light: '#e03131',
+  dark: '#ff5c5c',
+}, 'ZCode git: 删除');
 registerColor('git-renamed', {
-  light: '#0084cc',
-  dark: '#0084cc',
-}, 'ZCode git: 重命名 (sky-600)');
+  light: '#0b7fff',
+  dark: '#4099ff',
+}, 'ZCode git: 重命名');
 registerColor('info-700', {
   light: '#1D4ED8',
   dark: '#60a5fa',

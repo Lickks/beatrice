@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  inheritUntrackedKind,
   mergeGhostEntries,
   rollupFolderKinds,
   shouldShowInChangesOnly,
@@ -19,14 +20,22 @@ function dir(relPath: string): DirEntry {
 }
 
 describe('gitDecorations', () => {
-  it('synthesizes untracked folders from nested untracked files', () => {
+  it('does not synthesize a tracked parent folder as untracked', () => {
     const map = statusMapFromFiles([
-      { path: 'desktop-deploy-test/x.py', kind: 'untracked' },
+      { path: 'docs/开发手册-本地启动.md', kind: 'untracked' },
       { path: 'README.md', kind: 'modified' },
     ]);
-    expect(map.get('desktop-deploy-test')).toBe('untracked');
+    expect(map.has('docs')).toBe(false);
     expect(map.get('README.md')).toBe('modified');
-    expect(map.has('')).toBe(false);
+    expect(inheritUntrackedKind('docs/开发手册-本地启动.md', map)).toBe('untracked');
+    const folders = rollupFolderKinds(map);
+    expect(folders.get('docs')).toBe('untracked');
+  });
+
+  it('inherits U onto children of an untracked folder', () => {
+    const map = statusMapFromFiles([{ path: 'desktop-deploy-test', kind: 'untracked' }]);
+    expect(map.get('desktop-deploy-test')).toBe('untracked');
+    expect(inheritUntrackedKind('desktop-deploy-test/x.py', map)).toBe('untracked');
   });
 
   it('does not mark a folder untracked when a descendant is modified', () => {

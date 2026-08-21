@@ -50,7 +50,7 @@ afterEach(() => cleanup());
 describe('FileTreeView git decorations', () => {
   it('shows U/M letters and hides clean files in changes-only mode', () => {
     const statusByPath = statusMapFromFiles([
-      { path: 'desktop-deploy-test/x.py', kind: 'untracked' },
+      { path: 'desktop-deploy-test', kind: 'untracked' },
       { path: 'README.md', kind: 'modified' },
     ]);
     const { container } = render(

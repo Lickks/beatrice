@@ -72,7 +72,8 @@ def test_untracked_and_modified_repo(git_repo: Path) -> None:
     by_path = {f["path"]: f["kind"] for f in out["files"]}
     assert by_path["README.md"] == "modified"
     assert by_path["fresh.txt"] == "untracked"
-    assert by_path["desktop-deploy-test/x.py"] == "untracked"
+    assert by_path["desktop-deploy-test"] == "untracked"
+    assert "desktop-deploy-test/x.py" not in by_path
 
 
 def test_deleted_file(git_repo: Path) -> None:

@@ -103,6 +103,7 @@ import {
   GIT_KIND_I18N,
   GIT_KIND_LETTER,
   GIT_KIND_LETTER_CLASS,
+  inheritUntrackedKind,
   mergeGhostEntries,
   shouldShowInChangesOnly,
   type GitDecorationKind,
@@ -652,7 +653,9 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               />
             );
           }
-          const ownKind = gitStatusByPath?.get(entry.relPath);
+          const ownKind =
+            gitStatusByPath?.get(entry.relPath) ??
+            (gitStatusByPath ? inheritUntrackedKind(entry.relPath, gitStatusByPath) : undefined);
           const folderKind = entry.type === 'directory' ? gitFolderKinds?.get(entry.relPath) : undefined;
           return (
             <FileTreeRow
@@ -1204,16 +1207,15 @@ function FileTreeRow({
           // same depth. Same trick as VSCode.
           <span aria-hidden className="inline-block w-3 shrink-0" />
         )}
+        {/* ZCode 行为:图标不因 git 状态变色,只有文件名着色 */}
         <Icon
           size={14}
           strokeWidth={1.75}
           className={cn(
             'shrink-0',
-            gitKind || gitFolderKind
-              ? GIT_KIND_CLASS[gitKind ?? gitFolderKind!]
-              : selected
-                ? 'text-sidebar-item-active-foreground'
-                : 'text-[var(--cmd-palette-item-meta)]',
+            selected
+              ? 'text-sidebar-item-active-foreground'
+              : 'text-[var(--cmd-palette-item-meta)]',
           )}
         />
         <span
@@ -1229,7 +1231,7 @@ function FileTreeRow({
       {gitKind ? (
         <span
           className={cn(
-            'ml-1 shrink-0 font-mono text-11 font-medium leading-none',
+            'ml-auto inline-flex shrink-0 justify-center font-mono font-bold leading-none',
             GIT_KIND_LETTER_CLASS[gitKind],
           )}
           title={t(GIT_KIND_I18N[gitKind])}
@@ -1241,7 +1243,7 @@ function FileTreeRow({
         <span
           aria-hidden
           className={cn(
-            'ml-1 size-1.5 shrink-0 rounded-full opacity-60',
+            'ml-auto size-1.5 shrink-0 rounded-full opacity-60',
             GIT_KIND_DOT_CLASS[gitFolderKind],
           )}
         />

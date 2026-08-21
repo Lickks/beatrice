@@ -139,20 +139,16 @@ def collect_git_status(root: Path) -> dict[str, Any]:
         return dict(_EMPTY)
 
     truncated = False
+    # --untracked-files=normal：未跟踪目录收成一条 `?? dir/`，跟踪目录不会
+    # 被合成 U（ZCode 同款：跟踪父目录只有子文件脏时着色+圆点）。
     try:
-        blob = _status_bytes(root, "all")
+        blob = _status_bytes(root, "normal")
     except (OSError, subprocess.TimeoutExpired):
         return {"is_git_repo": True, "files": [], "truncated": True}
 
     if len(blob) > MAX_STDOUT_BYTES:
         truncated = True
-        try:
-            blob = _status_bytes(root, "normal")
-        except (OSError, subprocess.TimeoutExpired):
-            return {"is_git_repo": True, "files": [], "truncated": True}
-        if len(blob) > MAX_STDOUT_BYTES:
-            blob = blob[:MAX_STDOUT_BYTES]
-            truncated = True
+        blob = blob[:MAX_STDOUT_BYTES]
 
     files = merge_status_files(parse_status_porcelain_z(blob))
     if len(files) > MAX_FILES:
