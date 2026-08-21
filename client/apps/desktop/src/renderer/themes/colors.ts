@@ -1308,6 +1308,29 @@ registerColor('diff-line-num', {
   light: 'var(--text-tertiary-stone)',
   dark: 'var(--text-tertiary-stone)',
 }, 'Stone');
+// ZCode workspace file-tree git decorations (2026-08-21, 用户要求观感对齐 ZCode)。
+// 色板取 ZCode tailwind 600 档:untracked/added = teal-600,modified = amber-600,
+// deleted = red-600,renamed = sky-600;深浅同值(ZCode 单档复制)。
+registerColor('git-untracked', {
+  light: '#009588',
+  dark: '#009588',
+}, 'ZCode git: 未跟踪 (teal-600)');
+registerColor('git-added', {
+  light: '#009588',
+  dark: '#009588',
+}, 'ZCode git: 新增 (teal-600)');
+registerColor('git-modified', {
+  light: '#dd7400',
+  dark: '#dd7400',
+}, 'ZCode git: 修改 (amber-600)');
+registerColor('git-deleted', {
+  light: '#e40014',
+  dark: '#e40014',
+}, 'ZCode git: 删除 (red-600)');
+registerColor('git-renamed', {
+  light: '#0084cc',
+  dark: '#0084cc',
+}, 'ZCode git: 重命名 (sky-600)');
 registerColor('info-700', {
   light: '#1D4ED8',
   dark: '#60a5fa',

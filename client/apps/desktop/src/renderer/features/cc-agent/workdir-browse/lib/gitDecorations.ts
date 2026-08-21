@@ -32,19 +32,29 @@ export const GIT_KIND_LETTER: Record<GitDecorationKind, string> = {
 };
 
 export const GIT_KIND_CLASS: Record<GitDecorationKind, string> = {
-  untracked: 'text-[var(--diff-add-fg)]',
-  added: 'text-[var(--diff-add-fg)]',
-  modified: 'text-[var(--warning-accent)]',
-  renamed: 'text-[var(--info-700)]',
-  deleted: 'text-[var(--diff-del-fg)]',
+  untracked: 'text-[var(--git-untracked)]',
+  added: 'text-[var(--git-added)]',
+  modified: 'text-[var(--git-modified)]',
+  renamed: 'text-[var(--git-renamed)]',
+  deleted: 'text-[var(--git-deleted)]',
 };
 
+// 字母徽章:ZCode 用 text-git-*/70(70% 透明)。
+export const GIT_KIND_LETTER_CLASS: Record<GitDecorationKind, string> = {
+  untracked: 'text-[var(--git-untracked)] opacity-70',
+  added: 'text-[var(--git-added)] opacity-70',
+  modified: 'text-[var(--git-modified)] opacity-70',
+  renamed: 'text-[var(--git-renamed)] opacity-70',
+  deleted: 'text-[var(--git-deleted)] opacity-70',
+};
+
+// 文件夹子项变更圆点:ZCode 用 bg-git-*/60(60% 透明)。
 export const GIT_KIND_DOT_CLASS: Record<GitDecorationKind, string> = {
-  untracked: 'bg-[var(--diff-add-fg)]',
-  added: 'bg-[var(--diff-add-fg)]',
-  modified: 'bg-[var(--warning-accent)]',
-  renamed: 'bg-[var(--info-700)]',
-  deleted: 'bg-[var(--diff-del-fg)]',
+  untracked: 'bg-[var(--git-untracked)]',
+  added: 'bg-[var(--git-added)]',
+  modified: 'bg-[var(--git-modified)]',
+  renamed: 'bg-[var(--git-renamed)]',
+  deleted: 'bg-[var(--git-deleted)]',
 };
 
 export const GIT_KIND_I18N: Record<GitDecorationKind, string> = {

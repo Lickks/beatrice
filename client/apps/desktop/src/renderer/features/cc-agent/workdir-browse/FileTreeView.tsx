@@ -102,6 +102,7 @@ import {
   GIT_KIND_DOT_CLASS,
   GIT_KIND_I18N,
   GIT_KIND_LETTER,
+  GIT_KIND_LETTER_CLASS,
   mergeGhostEntries,
   shouldShowInChangesOnly,
   type GitDecorationKind,
@@ -1208,13 +1209,11 @@ function FileTreeRow({
           strokeWidth={1.75}
           className={cn(
             'shrink-0',
-            gitKind
-              ? GIT_KIND_CLASS[gitKind]
-              : gitFolderKind
-                ? GIT_KIND_CLASS[gitFolderKind]
-                : selected
-                  ? 'text-sidebar-item-active-foreground'
-                  : 'text-[var(--cmd-palette-item-meta)]',
+            gitKind || gitFolderKind
+              ? GIT_KIND_CLASS[gitKind ?? gitFolderKind!]
+              : selected
+                ? 'text-sidebar-item-active-foreground'
+                : 'text-[var(--cmd-palette-item-meta)]',
           )}
         />
         <span
@@ -1231,7 +1230,7 @@ function FileTreeRow({
         <span
           className={cn(
             'ml-1 shrink-0 font-mono text-11 font-medium leading-none',
-            GIT_KIND_CLASS[gitKind],
+            GIT_KIND_LETTER_CLASS[gitKind],
           )}
           title={t(GIT_KIND_I18N[gitKind])}
           aria-label={t(GIT_KIND_I18N[gitKind])}
