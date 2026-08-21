@@ -46,6 +46,17 @@ REFRESH_SKEW_MS = 5 * 60 * 1000
 REFRESH_TIMEOUT_SEC = 10.0
 PROACTIVE_MIN_DELAY_SEC = 30.0
 
+# 跨进程刷新锁(与宿主 Claude Code / Cindy host refresher 共用,proper-lockfile 语义)。
+# refresh token 轮换制:节点与宿主同时刷会互相作废,必须串行;锁名与 stale 判定
+# 对齐 cc 自己的 <configDir>/.oauth_refresh.lock。
+LOCK_FILENAME = ".oauth_refresh.lock"
+LOCK_STALE_MS = 10_000
+LOCK_TOUCH_INTERVAL_MS = 4_000
+LOCK_RETRY_MAX = 5
+LOCK_RETRY_BASE_DELAY_MS = 1_000
+LOCK_LOSER_POLL_ATTEMPTS = 6
+LOCK_LOSER_POLL_INTERVAL_MS = 0.5
+
 ANTHROPIC_API_BASE = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
@@ -196,6 +207,120 @@ def host_credentials_candidates() -> list[Path]:
     return paths
 
 
+class _OAuthLockHandle:
+    """Cross-process refresh lock: mkdir = held, stale → claimable, touch keeps alive."""
+
+    __slots__ = ("_path", "_ino", "_touch_stop", "_compromised")
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._ino: int | None = None
+        try:
+            self._ino = path.stat().st_ino
+        except OSError:
+            pass
+        self._compromised = False
+        self._touch_stop = threading.Event()
+        thread = threading.Thread(
+            target=self._touch_loop,
+            name="awb-oauth-lock-touch",
+            daemon=True,
+        )
+        thread.start()
+
+    def _touch_loop(self) -> None:
+        while not self._touch_stop.wait(LOCK_TOUCH_INTERVAL_MS / 1000.0):
+            try:
+                st = self._path.stat()
+                if self._ino is not None and st.st_ino != self._ino:
+                    self._compromised = True
+                    return
+                now = time.time()
+                os.utime(self._path, (now, now))
+            except OSError:
+                self._compromised = True
+                return
+
+    def is_compromised(self) -> bool:
+        return self._compromised
+
+    def release(self) -> None:
+        self._touch_stop.set()
+        if self._compromised:
+            return
+        try:
+            st = self._path.stat()
+            if self._ino is not None and st.st_ino != self._ino:
+                return
+            self._path.rmdir()
+        except OSError:
+            pass
+
+
+def _try_acquire_lock_once(lock_dir: Path) -> bool:
+    p = lock_dir / LOCK_FILENAME
+    try:
+        p.mkdir()
+        return True
+    except FileExistsError:
+        pass
+    except OSError:
+        return False
+    try:
+        st = p.stat()
+    except OSError:
+        return False
+    if time.time() * 1000 - st.st_mtime * 1000 <= LOCK_STALE_MS:
+        return False  # healthy holder is refreshing
+    # Stale lock takeover: rename claims atomically, compare mtime on the tomb.
+    tomb = lock_dir / f".oauth_refresh.stale-{os.getpid()}-{time.time_ns():x}"
+    try:
+        os.rename(p, tomb)
+    except OSError:
+        return False
+    claimed = None
+    try:
+        claimed = tomb.stat()
+    except OSError:
+        claimed = None
+    if claimed is None or claimed.st_mtime != st.st_mtime:
+        # Claimed a healthy lock rebuilt in between — give it back.
+        try:
+            os.rename(tomb, p)
+        except OSError:
+            pass
+        return False
+    try:
+        tomb.rmdir()
+    except OSError:
+        pass
+    try:
+        p.mkdir()
+        return True
+    except OSError:
+        return False
+
+
+def _acquire_oauth_lock() -> _OAuthLockHandle | None:
+    """Lock the authoritative credential store against concurrent refreshers.
+
+    Lock dir is the same directory as the authoritative credential file, so the
+    host Claude Code and this Node share one lock (proper-lockfile semantics).
+    """
+    lock_dir = _authority_path().parent
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    for attempt in range(LOCK_RETRY_MAX + 1):
+        if _try_acquire_lock_once(lock_dir):
+            return _OAuthLockHandle(lock_dir / LOCK_FILENAME)
+        if attempt < LOCK_RETRY_MAX:
+            time.sleep(LOCK_RETRY_BASE_DELAY_MS / 1000.0 + attempt * 0.25)
+    log.warning("oauth refresh lock acquire timed out (holder still refreshing)")
+    return None
+
+
 def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | None]:
     """Read claudeAiOauth from host Claude login store. No manual paste.
 
@@ -329,6 +454,67 @@ def _normalize_oauth(raw: Any) -> dict[str, Any]:
     }
 
 
+def _host_credential_blob_path() -> Path | None:
+    """First readable mounted host credential file (authoritative when present)."""
+    for cand in host_credentials_candidates():
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _authority_path() -> Path:
+    """Authoritative credential file: mounted host ~/.claude blob or platform copy."""
+    host_path = _host_credential_blob_path()
+    if host_path is not None:
+        return host_path
+    return secrets_path()
+
+
+def _write_authority_blob(oauth: dict[str, Any], *, actor: str) -> None:
+    """Write oauth into the authoritative credential file, keeping other blob
+    fields (mcpOAuth etc.) intact — same store Claude Code shares on the host."""
+    path = _authority_path()
+    blob: dict[str, Any] = {}
+    orig_uid: int | None = None
+    orig_gid: int | None = None
+    try:
+        st = path.stat()
+        orig_uid, orig_gid = st.st_uid, st.st_gid
+        text = path.read_text(encoding="utf-8").strip()
+        if text:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                blob = parsed
+    except (OSError, json.JSONDecodeError):
+        pass
+    blob["claudeAiOauth"] = oauth
+    if actor:
+        blob["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        blob["updated_by"] = actor
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    # 节点可能以 root 运行:写回宿主挂载文件必须保留原属主,否则宿主的 Claude Code
+    # 会因属主变成 root 而读不了这份共享凭证。
+    chown = getattr(os, "chown", None)
+    if orig_uid is not None and orig_gid is not None and chown is not None:
+        try:
+            chown(tmp, orig_uid, orig_gid)
+        except OSError as e:
+            log.warning("keep credential file owner failed: %s", e)
+    tmp.replace(path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
     """Load platform subscription oauth.
 
@@ -350,7 +536,26 @@ def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
 
 
 def _load_oauth_raw() -> dict[str, Any] | None:
-    """Read the current secret without talking to Anthropic."""
+    """Read the current secret without talking to Anthropic.
+
+    Authoritative source is the mounted host ``~/.claude`` credential blob when
+    present: read it fresh on every call (the host Claude Code refreshes in
+    place, so only a live read observes its newest access token) and never
+    copy it into the platform store — a second refresh token copy is exactly
+    the two-consumer conflict this module avoids.
+    """
+    blob_path = _host_credential_blob_path()
+    if blob_path is not None:
+        try:
+            text = blob_path.read_text(encoding="utf-8").strip()
+            if not text:
+                return None
+            data = json.loads(text)
+            oauth = _normalize_oauth(data)
+            return oauth
+        except (OSError, json.JSONDecodeError, ValueError) as e:
+            log.warning("host subscription secret unreadable %s: %s", blob_path, e)
+            return None
     global _oauth_cache
     with _lock:
         if _oauth_cache is not None:
@@ -366,41 +571,33 @@ def _load_oauth_raw() -> dict[str, Any] | None:
             except (OSError, json.JSONDecodeError, ValueError) as e:
                 log.warning("read subscription secret failed: %s", e)
                 oauth = None
-        if oauth is None:
-            # Auto-adopt host Claude CLI login — no Admin paste required.
-            host_oauth, host_path, _err = read_host_claude_oauth()
-            if host_oauth:
-                try:
-                    save_oauth(host_oauth, actor="auto-host-sync")
-                    oauth = dict(_oauth_cache or host_oauth)
-                    log.info("auto-synced Claude login from %s", host_path)
-                except Exception as e:  # noqa: BLE001
-                    log.warning("auto-sync host login failed: %s", e)
-                    oauth = host_oauth
-                    _oauth_cache = dict(host_oauth)
         return dict(oauth) if oauth else None
 
 
 def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
     global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
     oauth = _normalize_oauth(raw)
-    path = secrets_path()
-    payload = {
-        "claudeAiOauth": oauth,
-        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "updated_by": actor,
-    }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    if _host_credential_blob_path() is not None:
+        # 权威是宿主挂载文件:写回宿主 blob,保留 mcpOAuth 等其它字段。
+        _write_authority_blob(oauth, actor=actor)
+    else:
+        path = secrets_path()
+        payload = {
+            "claudeAiOauth": oauth,
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_by": actor,
+        }
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     with _lock:
         _oauth_cache = dict(oauth)
         _catalog_cache = None
@@ -412,12 +609,47 @@ def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
 
 def clear_oauth(*, actor: str = "admin") -> None:
     global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
-    path = secrets_path()
-    try:
-        if path.is_file():
-            path.unlink()
-    except OSError as e:
-        log.warning("clear subscription secret failed: %s", e)
+    host_path = _host_credential_blob_path()
+    if host_path is not None:
+        # 权威是宿主文件:只移除 claudeAiOauth,保留 blob 其它字段(mcpOAuth 等)。
+        blob: dict[str, Any] = {}
+        try:
+            text = host_path.read_text(encoding="utf-8").strip()
+            if text:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    blob = parsed
+        except (OSError, json.JSONDecodeError):
+            pass
+        blob.pop("claudeAiOauth", None)
+        if actor:
+            blob["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            blob["updated_by"] = actor
+        tmp = host_path.with_name(f".{host_path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        try:
+            chown_fn = getattr(os, "chown", None)
+            if chown_fn is not None:
+                st = host_path.stat()
+                chown_fn(tmp, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        tmp.replace(host_path)
+        try:
+            os.chmod(host_path, 0o600)
+        except OSError:
+            pass
+    else:
+        path = secrets_path()
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError as e:
+            log.warning("clear subscription secret failed: %s", e)
     with _lock:
         _oauth_cache = None
         _catalog_cache = None
@@ -432,10 +664,10 @@ def _unused_subscription_meta() -> dict[str, Any]:
     meta = public_subscription_meta(oauth)
     if not meta.get("configured"):
         return meta
-    if secrets_path().is_file():
-        meta["source"] = "platform_secret"
-    else:
+    if _host_credential_blob_path() is not None:
         meta["source"] = "host_claude_login"
+    else:
+        meta["source"] = "platform_secret"
     meta["unused_in_gateway"] = True
     return meta
 
@@ -504,11 +736,17 @@ def refresh_access_token(
     stale_token: str | None = None,
     force: bool = False,
 ) -> dict[str, Any] | None:
-    """Cindy-aligned getValidOAuth.
+    """Cindy-aligned getValidOAuth, serialized against every other refresher.
 
-    ``force=True`` is the 401 path: if the store still holds ``stale_token``,
-    refresh it; if the store already moved on, return the new value without
-    burning another rotation. Failure returns None — never the known-bad token.
+    The refresh token is rotation-based and shared with the host Claude Code /
+    other Beatrice instances, so all refreshers take the same cross-process
+    lock (proper-lockfile semantics on the authoritative store directory),
+    re-read inside the lock, and only refresh if nobody else already moved the
+    token on. A lock holder that times out polls the store for the winner's
+    write-back instead of burning another rotation.
+
+    ``force=True`` is the 401 path: still verifies the store has not already
+    rotated before refreshing. Failure returns None — never the known-bad token.
     """
     global _refresh_inflight
     current = _load_oauth_raw()
@@ -526,7 +764,7 @@ def refresh_access_token(
     with _refresh_cond:
         while _refresh_inflight:
             _refresh_cond.wait()
-        latest = dict(_oauth_cache) if _oauth_cache else _load_oauth_raw()
+        latest = _load_oauth_raw()
         if not latest or not latest.get("accessToken"):
             return None
         if stale_token and latest.get("accessToken") != stale_token:
@@ -538,7 +776,35 @@ def refresh_access_token(
         _refresh_inflight = True
         owned = True
 
+    lock = _acquire_oauth_lock()
     try:
+        if lock is None:
+            # Everyone is refreshing now (host or another instance holds the
+            # lock). Poll the store for their write-back instead of burning a
+            # second rotation — the winner usually lands within a second or two.
+            for _ in range(LOCK_LOSER_POLL_ATTEMPTS + 1):
+                time.sleep(LOCK_LOSER_POLL_INTERVAL_MS)
+                polled = _load_oauth_raw()
+                if not polled or not polled.get("accessToken"):
+                    continue
+                if stale_token and polled.get("accessToken") != stale_token:
+                    return polled
+                if not _expiring_soon(polled):
+                    return polled
+            return None if force else latest
+        if lock.is_compromised():
+            return None if force else latest
+        # 锁内重读:别人若已换代,直接用,不再消耗一次轮换。
+        latest = _load_oauth_raw()
+        if not latest or not latest.get("accessToken"):
+            return None
+        if stale_token and latest.get("accessToken") != stale_token:
+            return latest
+        if not force and not _expiring_soon(latest):
+            return latest
+        if not latest.get("refreshToken"):
+            return None if force else latest
+
         next_oauth, invalid_grant = _request_refresh(latest)
         post = _load_oauth_raw()
         if (
@@ -559,6 +825,8 @@ def refresh_access_token(
             log.warning("persist refreshed oauth failed: %s", e)
         return next_oauth
     finally:
+        if lock is not None:
+            lock.release()
         if owned:
             with _refresh_cond:
                 _refresh_inflight = False
@@ -727,10 +995,10 @@ def status() -> EngineAuthStatus:
     host_oauth, host_path, host_err = read_host_claude_oauth()
     meta["host_login_available"] = bool(host_oauth)
     meta["host_path"] = str(host_path) if host_path else None
-    if secrets_path().is_file() and meta.get("configured"):
-        meta["source"] = "platform_secret"
-    elif host_oauth:
+    if _host_credential_blob_path() is not None and meta.get("configured"):
         meta["source"] = "host_claude_login"
+    elif secrets_path().is_file() and meta.get("configured"):
+        meta["source"] = "platform_secret"
     else:
         meta["source"] = None
     meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]

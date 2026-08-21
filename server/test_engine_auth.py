@@ -279,8 +279,9 @@ class EngineAuthTests(unittest.TestCase):
         oauth = engine_auth.load_oauth(refresh_if_needed=False)
         assert oauth is not None
         self.assertEqual(oauth["accessToken"], "host-access")
-        # auto-sync should have written platform secret
-        self.assertTrue(engine_auth.secrets_path().is_file())
+        # Host credential is authoritative and read live — no platform copy is
+        # created (a second refresh token copy is the two-consumer conflict).
+        self.assertFalse(engine_auth.secrets_path().is_file())
 
     def test_sync_from_host_login(self) -> None:
         host_dir = self.data_dir / "fake_home2" / ".claude"
@@ -413,6 +414,92 @@ class EngineAuthTests(unittest.TestCase):
         finally:
             engine_auth._request_refresh = orig  # type: ignore[assignment]
         self.assertIsNone(out)
+
+    # ── 原版共享宿主凭证:锁互斥 + blob 保留字段 + 刷新写回宿主 ──────────────────
+
+    def _write_host_cred(self, name: str, oauth: dict, extra: dict | None = None) -> Path:
+        host_dir = self.data_dir / name / ".claude"
+        host_dir.mkdir(parents=True)
+        blob = dict(extra or {})
+        blob["claudeAiOauth"] = oauth
+        cred = host_dir / ".credentials.json"
+        cred.write_text(json.dumps(blob), encoding="utf-8")
+        os.environ["HOME"] = str(self.data_dir / name)
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        return cred
+
+    def test_oauth_lock_mutual_exclusion(self) -> None:
+        self._write_host_cred("lock_home", {"accessToken": "at", "refreshToken": "rt"})
+        lock1 = engine_auth._acquire_oauth_lock()
+        self.assertIsNotNone(lock1)
+        assert lock1 is not None
+        # 锁被健康持有者占着,第二次拿不到(不重试,立即失败)。
+        saved_retry = engine_auth.LOCK_RETRY_MAX
+        engine_auth.LOCK_RETRY_MAX = 0
+        try:
+            lock2 = engine_auth._acquire_oauth_lock()
+        finally:
+            engine_auth.LOCK_RETRY_MAX = saved_retry
+        self.assertIsNone(lock2)
+        lock1.release()
+        lock3 = engine_auth._acquire_oauth_lock()
+        self.assertIsNotNone(lock3)
+        assert lock3 is not None
+        lock3.release()
+
+    def test_save_oauth_to_host_keeps_other_blob_fields(self) -> None:
+        cred = self._write_host_cred(
+            "blob_home",
+            {"accessToken": "at-old", "refreshToken": "rt"},
+            {"mcpOAuth": {"example.com": {"token": "mcp-secret"}}},
+        )
+        engine_auth.save_oauth(
+            {"accessToken": "at-new", "refreshToken": "rt-rotated", "scopes": ["user:inference"]},
+            actor="admin",
+        )
+        blob = json.loads(cred.read_text(encoding="utf-8"))
+        self.assertEqual(blob["claudeAiOauth"]["accessToken"], "at-new")
+        self.assertEqual(blob["mcpOAuth"]["example.com"]["token"], "mcp-secret")
+        self.assertEqual(blob.get("updated_by"), "admin")
+
+    def test_force_refresh_persists_into_host_blob(self) -> None:
+        self._write_host_cred(
+            "refresh_home",
+            {"accessToken": "at-stale", "refreshToken": "rt", "expiresAt": 1},
+        )
+
+        def fake_refresh(current):
+            nxt = dict(current)
+            nxt["accessToken"] = "at-fresh"
+            nxt["refreshToken"] = "rt-rotated"
+            nxt["expiresAt"] = int(__import__("time").time() * 1000) + 3600_000
+            return nxt, False
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = fake_refresh  # type: ignore[assignment]
+        try:
+            token = engine_auth.get_fresh_access_token("at-stale")
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertEqual(token, "at-fresh")
+        # 刷新结果写回宿主文件,不是平台副本。
+        meta = engine_auth.status().subscription
+        self.assertEqual(meta.get("source"), "host_claude_login")
+        host_oauth, _path, _err = engine_auth.read_host_claude_oauth()
+        assert host_oauth is not None
+        self.assertEqual(host_oauth["accessToken"], "at-fresh")
+        self.assertEqual(host_oauth["refreshToken"], "rt-rotated")
+
+    def test_auto_load_prefers_host_blob_over_stale_platform_copy(self) -> None:
+        # 平台副本上是旧 token,宿主文件上是新 token → 宿主优先。
+        engine_auth.save_oauth({"accessToken": "platform-old", "refreshToken": "platform-rt"})
+        self._write_host_cred(
+            "prefer_home",
+            {"accessToken": "host-fresh", "refreshToken": "host-rt"},
+        )
+        oauth = engine_auth.load_oauth(refresh_if_needed=False)
+        assert oauth is not None
+        self.assertEqual(oauth["accessToken"], "host-fresh")
 
 
 if __name__ == "__main__":
