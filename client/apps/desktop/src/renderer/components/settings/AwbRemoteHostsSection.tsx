@@ -125,22 +125,17 @@ function RadioOption({
       className="flex flex-1 flex-col gap-1 items-start text-left rounded-lg border p-3 transition-colors"
       style={{
         backgroundColor: checked
-          ? 'var(--settings-menu-bg-selected)'
+          ? 'var(--settings-menu-bg-hover)'
           : 'transparent',
         borderColor: checked
-          ? 'var(--settings-section-title)'
+          ? 'var(--settings-menu-border-selected)'
           : 'var(--settings-theme-card-border)',
-        boxShadow: checked ? 'inset 0 0 0 1px var(--settings-section-title)' : undefined,
-        color: 'var(--settings-section-title)',
+        color: checked
+          ? 'var(--settings-menu-text-selected)'
+          : 'var(--settings-section-title)',
       }}
     >
-      <span className="flex items-center gap-2 text-13 font-medium">
-        <span
-          className="h-2 w-2 rounded-full"
-          style={{ backgroundColor: checked ? 'var(--settings-section-title)' : 'transparent', border: '1px solid var(--settings-section-title)' }}
-        />
-        {label}
-      </span>
+      <span className="text-13 font-medium">{label}</span>
       <span className="text-12" style={{ color: 'var(--settings-integration-subtitle)' }}>
         {hint}
       </span>
@@ -289,7 +284,15 @@ export function AwbRemoteHostsSection() {
       <div className="flex justify-end">
         <button
           type="button"
-          onClick={() => setShowForm((v) => !v)}
+          onClick={() => {
+            if (showForm && !isEditing) {
+              setShowForm(false);
+              resetForm();
+              return;
+            }
+            resetForm();
+            setShowForm(true);
+          }}
           className="flex h-8 items-center gap-1.5 rounded-full px-[14px] text-13 leading-none font-medium border"
           style={{
             backgroundColor: 'var(--settings-btn-secondary-bg)',
