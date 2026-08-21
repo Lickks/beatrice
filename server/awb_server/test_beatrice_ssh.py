@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import awb_server.fs as fsmod
 from awb_server.fs import (
     FsError,
     _ssh_secret_path,
@@ -22,6 +23,43 @@ def _ssh_dir(tmp_path: Path) -> Path:
     d = tmp_path / "home" / ".ssh"
     d.mkdir(parents=True)
     return d
+
+
+def test_writes_set_operator_ownership_at_creation(tmp_path: Path, monkeypatch) -> None:
+    d = _ssh_dir(tmp_path)
+    touched: list[tuple[Path, int | None, int | None, int | None]] = []
+
+    def capture(path: Path, *, uid: int | None, gid: int | None, mode: int | None = None) -> None:
+        touched.append((Path(path), uid, gid, mode))
+
+    monkeypatch.setattr(fsmod, "chown_path_to_operator", capture)
+    add_ssh_host(
+        d,
+        id="web-1",
+        host="10.0.0.1",
+        port=22,
+        user="deploy",
+        auth="key",
+        secret="KEY",
+        uid=30003,
+        gid=30003,
+    )
+
+    assert (_ssh_secret_path(d, "web-1"), 30003, 30003, 0o600) in touched
+    assert (d / "hosts.json", 30003, 30003, 0o600) in touched
+    assert (d / "keys", 30003, 30003, 0o700) in touched
+
+
+def test_read_paths_do_not_modify_ownership(tmp_path: Path, monkeypatch) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="KEY")
+
+    def fail(*_args, **_kwargs) -> None:
+        raise AssertionError("read path must not chown")
+
+    monkeypatch.setattr(fsmod, "chown_path_to_operator", fail)
+    assert list_ssh_hosts(d)[0]["id"] == "web-1"
+    assert get_ssh_host_secret(d, id="web-1")["secret"] == "KEY"
 
 
 def test_list_empty_when_no_inventory(tmp_path: Path) -> None:

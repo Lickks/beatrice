@@ -466,8 +466,11 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     ensure_os_tree(op, make_settings(data_dir=tmp_path))
 
     claude_home = root / "home" / ".xdt-server" / "v1" / "claude-home"
+    ssh_home = root / "home" / ".ssh"
     assert claude_home.is_dir()
+    assert ssh_home.is_dir()
     assert claude_home in touched
+    assert ssh_home in touched
     assert workspace_file not in touched
 
 

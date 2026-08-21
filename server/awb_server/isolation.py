@@ -1091,7 +1091,7 @@ def repair_os_tree(
 ) -> OperatorIdentity:
     """Provision fixed directories, then repair managed subtree ownership."""
     ident = ensure_os_tree(op, settings)
-    from .fs import chown_tree_to_operator
+    from .fs import chown_tree_to_operator, repair_ssh_tree_to_operator
 
     root = Path(op.personal_root).resolve()
     for path in (
@@ -1102,6 +1102,11 @@ def repair_os_tree(
         root / "state",
     ):
         chown_tree_to_operator(path, uid=ident.unix_uid, gid=ident.unix_gid)
+    repair_ssh_tree_to_operator(
+        root / "home" / ".ssh",
+        uid=ident.unix_uid,
+        gid=ident.unix_gid,
+    )
     workspaces_root = (root / "workspaces").resolve()
     for path in workspace_paths or []:
         candidate = Path(path).resolve()

@@ -958,11 +958,6 @@ class RpcRouter:
         assert ctx.operator is not None
         root = Path(ctx.operator.personal_root).resolve()
         ssh_dir = root / "home" / ".ssh"
-        fsmod.claim_ssh_tree(
-            ssh_dir,
-            uid=ctx.operator.unix_uid,
-            gid=ctx.operator.unix_gid,
-        )
         return root, ssh_dir
 
     def _ssh_owner(self, ctx: AuthContext) -> dict[str, int | None]:
@@ -1060,7 +1055,11 @@ class RpcRouter:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         try:
-            return fsmod.remove_ssh_host(ssh_dir, id=str(payload.get("id") or ""))
+            return fsmod.remove_ssh_host(
+                ssh_dir,
+                id=str(payload.get("id") or ""),
+                **self._ssh_owner(ctx),
+            )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 

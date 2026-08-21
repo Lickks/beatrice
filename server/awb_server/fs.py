@@ -2009,21 +2009,32 @@ SSH_PROBE_BUNDLE = Path("/opt/awb/cc-mgr/beatrice-ssh.cjs")
 SSH_PROBE_TIMEOUT_SEC = 15.0
 
 
-def claim_ssh_tree(ssh_dir: Path, *, uid: int | None, gid: int | None) -> None:
-    """Make the operator SSH tree owned by the operator, including leftovers.
+def repair_ssh_tree_to_operator(
+    ssh_dir: Path,
+    *,
+    uid: int | None,
+    gid: int | None,
+) -> int:
+    """Repair legacy operator SSH ownership and modes during provision/Doctor.
 
-    Server RPC runs as root. Files created under ``$HOME/.ssh`` must be
-    readable by the operator Claude process (``awb_*``). Call this on every
-    SSH RPC so old root-owned files are repaired, not just new writes.
+    This is intentionally not called from read RPCs. New writes set ownership
+    immediately; this function is only for centralized repair of historical
+    root-owned or overly-permissive files.
     """
+    ssh_dir = Path(ssh_dir)
     ssh_dir.mkdir(parents=True, exist_ok=True)
     (ssh_dir / SSH_KEYS_DIR).mkdir(parents=True, exist_ok=True)
-    chown_path_to_operator(ssh_dir, uid=uid, gid=gid, mode=0o700)
-    chown_path_to_operator(ssh_dir / SSH_KEYS_DIR, uid=uid, gid=gid, mode=0o700)
-    chown_tree_to_operator(ssh_dir, uid=uid, gid=gid)
-    hosts = _ssh_hosts_path(ssh_dir)
-    if hosts.is_file():
-        chown_path_to_operator(hosts, uid=uid, gid=gid, mode=0o600)
+    repaired = chown_tree_to_operator(ssh_dir, uid=uid, gid=gid)
+    for dirpath, dirnames, filenames in os.walk(ssh_dir, followlinks=False):
+        directory = Path(dirpath)
+        if not directory.is_symlink():
+            chown_path_to_operator(directory, uid=uid, gid=gid, mode=0o700)
+        for name in filenames:
+            child = directory / name
+            if not child.is_symlink():
+                chown_path_to_operator(child, uid=uid, gid=gid, mode=0o600)
+        dirnames[:] = [name for name in dirnames if not (directory / name).is_symlink()]
+    return repaired
 
 
 def _ssh_hosts_path(ssh_dir: Path) -> Path:
@@ -2216,12 +2227,18 @@ def update_ssh_host(
     return {"id": next_id, "updated": True}
 
 
-def remove_ssh_host(ssh_dir: Path, *, id: str) -> dict[str, Any]:
+def remove_ssh_host(
+    ssh_dir: Path,
+    *,
+    id: str,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, Any]:
     hosts = _load_ssh_hosts(ssh_dir)
     remaining = [h for h in hosts if h["id"] != id]
     if len(remaining) == len(hosts):
         raise FsError("host not found", "ssh_not_found")
-    _save_ssh_hosts(ssh_dir, remaining)
+    _save_ssh_hosts(ssh_dir, remaining, uid=uid, gid=gid)
     for key_file in (_ssh_secret_path(ssh_dir, id), ssh_dir / SSH_KEYS_DIR / id):
         try:
             key_file.unlink()
