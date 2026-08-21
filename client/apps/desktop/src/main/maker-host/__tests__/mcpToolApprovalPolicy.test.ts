@@ -352,6 +352,21 @@ describe('desktop MCP approval policy', () => {
         toolParams: { name: 'ssh_exec', args: { host: 'web-1', command: 'rm -rf /' } },
       }),
     ).toBe('prompt-each-time');
+    // 文件传输（下载到工作区 / 上传到远端）都是数据移动，必须逐次确认。
+    expect(
+      getDesktopMcpToolApprovalPolicy({
+        serverName: 'beatrice_ssh',
+        toolName: 'call_tool',
+        toolParams: { name: 'ssh_download', args: { host: 'web-1', remotePath: '/etc/passwd', localPath: 'x' } },
+      }),
+    ).toBe('prompt-each-time');
+    expect(
+      getDesktopMcpToolApprovalPolicy({
+        serverName: 'beatrice_ssh',
+        toolName: 'call_tool',
+        toolParams: { name: 'ssh_upload', args: { host: 'web-1', localPath: 'x', remotePath: '/etc/y' } },
+      }),
+    ).toBe('prompt-each-time');
     // 读不出内层动作（未知/空）时回落 server 级判定（beatrice_ssh 不在
     // TRUSTED_MCP_SERVERS），逐次确认。
     expect(

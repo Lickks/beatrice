@@ -11,6 +11,8 @@ import { ToolRegistry } from './tools/registry.js';
 import { registerListHostsTool } from './tools/list_hosts.js';
 import { registerHostStatusTool } from './tools/host_status.js';
 import { registerExecTool } from './tools/exec.js';
+import { registerDownloadTool } from './tools/download.js';
+import { registerUploadTool } from './tools/upload.js';
 import { jsonObjectArg } from './json-object-arg.js';
 
 export const SSH_BUNDLE_VERSION = '0.0.1';
@@ -45,6 +47,8 @@ export function createBeatriceSshMcpServer(deps: BeatriceSshMcpDeps): McpServer 
   registerListHostsTool(registry, home);
   registerHostStatusTool(registry, home);
   registerExecTool(registry, home);
+  registerDownloadTool(registry, home);
+  registerUploadTool(registry, home);
 
   const server = new McpServer({
     name: 'beatrice_ssh',

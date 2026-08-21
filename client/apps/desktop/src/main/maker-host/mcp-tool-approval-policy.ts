@@ -217,7 +217,8 @@ export function getDesktopMcpToolApprovalPolicy(
   }
   const beatriceSshCall = readBeatriceSshInnerCall(context);
   if (beatriceSshCall?.name) {
-    // 只读发现 / 状态工具免批；ssh_exec 在对已配置主机执行任意命令前必须确认。
+    // 只读发现 / 状态工具免批；ssh_exec（执行任意命令）、ssh_download（
+    // 远端→工作区）、ssh_upload（工作区→远端）都逐次确认。
     const inner = beatriceSshCall.name;
     if (inner === 'ssh_list_hosts' || inner === 'ssh_host_status') {
       return 'auto-approve';

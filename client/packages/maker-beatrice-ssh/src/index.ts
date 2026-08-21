@@ -15,5 +15,7 @@ export { ToolRegistry } from './tools/registry.js';
 export { registerListHostsTool } from './tools/list_hosts.js';
 export { registerHostStatusTool } from './tools/host_status.js';
 export { registerExecTool } from './tools/exec.js';
+export { registerDownloadTool } from './tools/download.js';
+export { registerUploadTool } from './tools/upload.js';
 export { createBeatriceSshMcpServer, SSH_BUNDLE_VERSION } from './mcp.js';
 export { createBeatriceSshMcpServerStdio } from './bin/beatrice-ssh.js';

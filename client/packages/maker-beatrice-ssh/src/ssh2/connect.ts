@@ -75,51 +75,60 @@ function makeHostVerifier(home: string, host: string) {
   };
 }
 
-/** Open an ssh2 Client and run one command; always closes the connection. */
-export async function execOnRemote(
-  opts: ConnectOptions & { command: string; input?: string; label?: string },
-): Promise<SshExecResult> {
-  const { host, home, command, input } = opts;
+/**
+ * Open an ssh2 Client with this host's auth; resolves once authenticated.
+ * The caller owns close (client.end()).
+ */
+export function openClient(
+  opts: ConnectOptions,
+): Promise<Client> {
+  const { host, home } = opts;
   const secret = opts.secret?.trim() ? opts.secret : readSecret(host, home);
   if (secret === null || !secret.trim()) {
-    throw new SshDiagError(
-      'SSH_SECRET_NOT_FOUND',
-      `secret for host "${host.id}" (${host.auth}) not found at $HOME/.ssh/keys/${host.id}`,
+    return Promise.reject(
+      new SshDiagError(
+        'SSH_SECRET_NOT_FOUND',
+        `secret for host "${host.id}" (${host.auth}) not found at $HOME/.ssh/keys/${host.id}`,
+      ),
     );
   }
-
   const client = new Client();
   const connectTimeoutMs = opts.connectTimeoutMs ?? 20_000;
-  const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
-
-  // Auth: key → privateKey; password → password. Only one is set.
   const authConfig =
     host.auth === 'password'
       ? { password: secret }
       : { privateKey: secret };
+  return new Promise<Client>((resolve, reject) => {
+    client
+      .on('ready', () => resolve(client))
+      .on('error', (err: Error) => {
+        const msg = String(err?.message ?? err);
+        if (/all configured authentication methods failed|Publickey/i.test(msg)) {
+          reject(new SshDiagError('SSH_AUTH_FAILED', msg));
+        } else {
+          reject(new SshDiagError('SSH_CONNECT_FAILED', msg));
+        }
+      })
+      .connect({
+        host: host.host,
+        port: host.port || 22,
+        username: host.user,
+        ...authConfig,
+        readyTimeout: connectTimeoutMs,
+        hostVerifier: makeHostVerifier(home, host.host),
+      });
+  });
+}
+
+/** Open an ssh2 Client and run one command; always closes the connection. */
+export async function execOnRemote(
+  opts: ConnectOptions & { command: string; input?: string; label?: string },
+): Promise<SshExecResult> {
+  const { host, command, input } = opts;
+  const client = await openClient(opts);
+  const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
 
   try {
-    await new Promise<void>((resolve, reject) => {
-      client
-        .on('ready', () => resolve())
-        .on('error', (err: Error) => {
-          const msg = String(err?.message ?? err);
-          if (/all configured authentication methods failed|Publickey/i.test(msg)) {
-            reject(new SshDiagError('SSH_AUTH_FAILED', msg));
-          } else {
-            reject(new SshDiagError('SSH_CONNECT_FAILED', msg));
-          }
-        })
-        .connect({
-          host: host.host,
-          port: host.port || 22,
-          username: host.user,
-          ...authConfig,
-          readyTimeout: connectTimeoutMs,
-          hostVerifier: makeHostVerifier(home, host.host),
-        });
-    });
-
     return await new Promise<SshExecResult>((resolve, reject) => {
       client.exec(command, { pty: false }, (err, stream) => {
         if (err) {
@@ -168,6 +177,62 @@ export async function execOnRemote(
         stream.end();
       });
     });
+  } finally {
+    client.end();
+  }
+}
+
+export interface TransferResult {
+  bytes: number;
+}
+
+function toTransferDiag(err: unknown): SshDiagError {
+  const msg = err instanceof Error ? err.message : String(err);
+  // SFTP 常见错误是可读文本；统一归为连接/传输失败。
+  return new SshDiagError('SSH_CONNECT_FAILED', msg);
+}
+
+/** Download a remote file to a local path via SFTP (streamed, binary-safe). */
+export async function downloadOnRemote(
+  opts: ConnectOptions & { remotePath: string; localPath: string },
+): Promise<TransferResult> {
+  const client = await openClient(opts);
+  try {
+    const sftp = await new Promise<import('ssh2').SFTPWrapper>((resolve, reject) => {
+      client.sftp((err, sftp) => (err ? reject(toTransferDiag(err)) : resolve(sftp)));
+    });
+    await new Promise<void>((resolve, reject) => {
+      sftp.fastGet(opts.remotePath, opts.localPath, (err) =>
+        err ? reject(toTransferDiag(err)) : resolve(),
+      );
+    });
+    const stat = await new Promise<import('ssh2').Stats>((resolve, reject) => {
+      sftp.stat(opts.localPath, (err, st) => (err ? reject(toTransferDiag(err)) : resolve(st)));
+    });
+    return { bytes: stat.size };
+  } finally {
+    client.end();
+  }
+}
+
+/** Upload a local file to a remote path via SFTP (streamed, binary-safe). */
+export async function uploadOnRemote(
+  opts: ConnectOptions & { localPath: string; remotePath: string },
+): Promise<TransferResult> {
+  const client = await openClient(opts);
+  try {
+    const sftp = await new Promise<import('ssh2').SFTPWrapper>((resolve, reject) => {
+      client.sftp((err, sftp) => (err ? reject(toTransferDiag(err)) : resolve(sftp)));
+    });
+    await new Promise<void>((resolve, reject) => {
+      sftp.fastPut(opts.localPath, opts.remotePath, (err) =>
+        err ? reject(toTransferDiag(err)) : resolve(),
+      );
+    });
+    const stat = await new Promise<import('ssh2').Stats>((resolve, reject) => {
+      sftp.stat(opts.remotePath, (err, st) => (err ? reject(toTransferDiag(err)) : resolve(st)));
+    });
+    return { bytes: stat.size };
   } finally {
     client.end();
   }
