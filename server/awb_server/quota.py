@@ -83,7 +83,8 @@ def resolved_limit(op: "Operator", settings: Any) -> int | None:
 
     Per-operator override (``operators.workspace_quota_bytes``) wins:
     0 = unlimited, >0 = custom. Otherwise fall back to the global platform
-    setting, then the bootstrap Settings/env.
+    setting, then the bootstrap Settings/env. A global/bootstrap value of 0
+    is also unlimited — same meaning as the admin UI copy.
     """
     raw = getattr(op, "workspace_quota_bytes", None)
     if raw is not None:
@@ -96,15 +97,18 @@ def resolved_limit(op: "Operator", settings: Any) -> int | None:
         if n > 0:
             return n
     if platset.workspace_quota_enabled():
-        return platset.workspace_quota_bytes()
+        return _positive_limit(platset.workspace_quota_bytes())
     if getattr(settings, "workspace_quota_enabled", False):
-        boot = getattr(settings, "workspace_quota_bytes", None)
-        if boot:
-            try:
-                return int(boot)
-            except (TypeError, ValueError):
-                return None
+        return _positive_limit(getattr(settings, "workspace_quota_bytes", None))
     return None
+
+
+def _positive_limit(raw: Any) -> int | None:
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
 
 
 def quota_status(op: "Operator", settings: Any, *, refresh: bool = False) -> dict[str, Any]:
@@ -122,7 +126,7 @@ def quota_status(op: "Operator", settings: Any, *, refresh: bool = False) -> dic
 def ensure_can_write(op: "Operator", settings: Any, delta: int = 0) -> None:
     """Raise QuotaError when ``used + delta`` exceeds the limit; no-op when unlimited."""
     limit = resolved_limit(op, settings)
-    if limit is None:
+    if limit is None or limit <= 0:
         return
     if cached_usage(op.personal_root) + max(0, int(delta)) > limit:
         raise QuotaError(
@@ -134,6 +138,6 @@ def ensure_can_write(op: "Operator", settings: Any, delta: int = 0) -> None:
 def over_quota(op: "Operator", settings: Any) -> bool:
     """True when the sandbox is already over its limit (no-op when unlimited)."""
     limit = resolved_limit(op, settings)
-    if limit is None:
+    if limit is None or limit <= 0:
         return False
     return cached_usage(op.personal_root) > limit

@@ -77,6 +77,16 @@ def test_resolved_limit_global_when_enabled(tmp_path: Path) -> None:
         assert quota_mod.resolved_limit(op, Settings()) == 2048
 
 
+def test_resolved_limit_global_zero_means_unlimited(tmp_path: Path) -> None:
+    op = _op(tmp_path, quota=None)
+    with (
+        patch.object(quota_mod.platset, "workspace_quota_enabled", return_value=True),
+        patch.object(quota_mod.platset, "workspace_quota_bytes", return_value=0),
+    ):
+        assert quota_mod.resolved_limit(op, Settings()) is None
+        assert quota_mod.over_quota(op, Settings()) is False
+
+
 def test_resolved_limit_settings_bootstrap(tmp_path: Path) -> None:
     op = _op(tmp_path, quota=None)
     settings = Settings(workspace_quota_enabled=True, workspace_quota_bytes=4096)
@@ -103,6 +113,7 @@ def test_over_quota(tmp_path: Path) -> None:
     (tmp_path / "f").write_bytes(b"z" * 500)
     assert quota_mod.over_quota(_op(tmp_path, quota=400), Settings()) is True
     assert quota_mod.over_quota(_op(tmp_path, quota=None), Settings()) is False
+    assert quota_mod.over_quota(_op(tmp_path, quota=0), Settings()) is False
 
 
 def test_quota_status_shape(tmp_path: Path) -> None:
