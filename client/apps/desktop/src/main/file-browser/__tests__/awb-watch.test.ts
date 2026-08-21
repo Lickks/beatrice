@@ -1,13 +1,29 @@
+import { EventEmitter } from 'node:events';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 
 vi.mock('../../logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
+vi.mock('../../awb/store.js', () => ({
+  readAwbSessionCredentials: () => ({
+    nodeUrl: 'http://node.example:8788',
+    nodeAccessToken: 'tok',
+  }),
+  onAwbSessionCredentialsChanged: () => () => {},
+  readAwbCredentialsGeneration: () => 0,
+}));
+vi.mock('../../awb/controlPlane.js', () => ({ refreshAwbSession: vi.fn(async () => ({})) }));
+vi.mock('../../awb/fsBridge.js', () => ({
+  awbListDir: vi.fn(async () => []),
+  awbWorkdirScope: () => ({ workspace: 'demo', rel: '' }),
+}));
 
 import {
   AWB_WATCH_POLL_MS,
   AwbPollingWatchRegistry,
+  AwbWebSocketWatchRegistry,
 } from '../awb-watch.js';
 import type { AwbDirEntry } from '../../awb/fsBridge.js';
 
@@ -187,5 +203,61 @@ describe('AwbPollingWatchRegistry', () => {
     await vi.advanceTimersByTimeAsync(AWB_WATCH_POLL_MS * 3);
 
     expect(listDir).toHaveBeenCalledTimes(2);
+  });
+});
+
+class FakeSocket extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = this.OPEN;
+  close = vi.fn();
+  terminate = vi.fn();
+  send = vi.fn();
+}
+
+describe('AwbWebSocketWatchRegistry legacy fallback', () => {
+  it('treats 403 as an old node (missing /fs/watch route) and does not reconnect-loop', async () => {
+    vi.useFakeTimers();
+    const sockets: FakeSocket[] = [];
+    const factory = vi.fn((_url: string, _headers: Record<string, string>) => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    });
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const { window } = makeWindow(9);
+    const onEvent = vi.fn();
+
+    const pending = registry.start(window, 'awb://demo', {}, onEvent);
+    await Promise.resolve(); // 跑完 connect 的 await factory + listener 注册
+    sockets[0].emit('unexpected-response', undefined, { statusCode: 403 });
+    await pending;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    // 403 命中"旧节点"判定:不再按网络错误指数退避重连(工厂只建过 1 个 socket)。
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(onEvent).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('still reconnects on a transient 5xx rejection', async () => {
+    vi.useFakeTimers();
+    const sockets: FakeSocket[] = [];
+    const factory = vi.fn((_url: string, _headers: Record<string, string>) => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    });
+    const registry = new AwbWebSocketWatchRegistry(factory as never);
+    const { window } = makeWindow(10);
+
+    const pending = registry.start(window, 'awb://demo', {}, vi.fn());
+    await Promise.resolve();
+    sockets[0].emit('unexpected-response', undefined, { statusCode: 503 });
+    await pending;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    // 503 是瞬态:应重连,而不是被误判成旧节点降级。
+    expect(factory.mock.calls.length).toBeGreaterThan(1);
+    vi.useRealTimers();
   });
 });

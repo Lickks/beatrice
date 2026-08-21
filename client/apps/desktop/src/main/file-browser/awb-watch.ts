@@ -529,7 +529,10 @@ export class AwbWebSocketWatchRegistry {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          if (response.statusCode !== undefined && [404, 405].includes(response.statusCode)) {
+          // 旧节点没有 /fs/watch 路由:Starlette 对不存在的 WebSocket 路由返回
+          // 403(区别于 HTTP 路径的 404),Nginx 反代未放行时可能 404/405 —— 三者
+          // 都按"旧节点"判定,回退共享轮询。其余码(5xx/网络错误)走重连。
+          if (response.statusCode !== undefined && [403, 404, 405].includes(response.statusCode)) {
             entry.legacy = true;
           }
           ws.terminate();
