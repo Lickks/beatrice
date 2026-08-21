@@ -959,7 +959,17 @@ class RpcRouter:
         root = Path(ctx.operator.personal_root).resolve()
         ssh_dir = root / "home" / ".ssh"
         ssh_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fsmod.chown_path_to_operator(
+            ssh_dir,
+            uid=ctx.operator.unix_uid,
+            gid=ctx.operator.unix_gid,
+            mode=0o700,
+        )
         return root, ssh_dir
+
+    def _ssh_owner(self, ctx: AuthContext) -> dict[str, int | None]:
+        assert ctx.operator is not None
+        return {"uid": ctx.operator.unix_uid, "gid": ctx.operator.unix_gid}
 
     def ssh_host_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
@@ -1017,6 +1027,7 @@ class RpcRouter:
                 user=str(payload.get("user") or ""),
                 auth=str(payload.get("auth") or "key"),
                 secret=str(payload.get("secret") or ""),
+                **self._ssh_owner(ctx),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
@@ -1042,6 +1053,7 @@ class RpcRouter:
                 auth=str(payload.get("auth") or "key"),
                 secret=str(payload.get("secret") or ""),
                 new_id=str(payload.get("new_id") or payload.get("id") or ""),
+                **self._ssh_owner(ctx),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

@@ -110,12 +110,10 @@ function LabeledInput({
 function RadioOption({
   checked,
   label,
-  hint,
   onClick,
 }: {
   checked: boolean;
   label: string;
-  hint: string;
   onClick: () => void;
 }) {
   return (
@@ -125,20 +123,15 @@ function RadioOption({
       className="flex flex-1 flex-col gap-1 items-start text-left rounded-lg border p-3 transition-colors"
       style={{
         backgroundColor: checked
-          ? 'var(--settings-menu-bg-hover)'
+          ? 'color-mix(in srgb, var(--settings-section-title) 12%, transparent)'
           : 'transparent',
         borderColor: checked
-          ? 'var(--settings-menu-border-selected)'
+          ? 'var(--settings-section-title)'
           : 'var(--settings-theme-card-border)',
-        color: checked
-          ? 'var(--settings-menu-text-selected)'
-          : 'var(--settings-section-title)',
+        color: 'var(--settings-section-title)',
       }}
     >
       <span className="text-13 font-medium">{label}</span>
-      <span className="text-12" style={{ color: 'var(--settings-integration-subtitle)' }}>
-        {hint}
-      </span>
     </button>
   );
 }
@@ -204,12 +197,15 @@ export function AwbRemoteHostsSection() {
     setAuth(host.auth);
     setSecret('');
     try {
-      const detail = await rpc('ssh_host_secret', { id: host.id }) as {
+      const raw = await rpc('ssh_host_secret', { id: host.id });
+      const nested = raw && typeof raw === 'object' ? (raw as { result?: unknown }).result : undefined;
+      const detail = (nested && typeof nested === 'object' ? nested : raw) as {
         auth?: string;
         secret?: string;
       };
       if (detail?.auth === 'password' || detail?.auth === 'key') setAuth(detail.auth);
-      setSecret(String(detail?.secret ?? ''));
+      const secretValue = typeof detail?.secret === 'string' ? detail.secret : '';
+      setSecret(secretValue);
     } catch (e) {
       toast.error(String(e instanceof Error ? e.message : e));
     }
@@ -474,7 +470,6 @@ export function AwbRemoteHostsSection() {
               <RadioOption
                 checked={auth === 'key'}
                 label={t('settings.remoteControl.awbHosts.auth.key')}
-                hint={t('settings.remoteControl.awbHosts.auth.keyHint')}
                 onClick={() => {
                   setAuth('key');
                   setSecret('');
@@ -483,7 +478,6 @@ export function AwbRemoteHostsSection() {
               <RadioOption
                 checked={auth === 'password'}
                 label={t('settings.remoteControl.awbHosts.auth.password')}
-                hint={t('settings.remoteControl.awbHosts.auth.passwordHint')}
                 onClick={() => {
                   setAuth('password');
                   setSecret('');

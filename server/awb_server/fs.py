@@ -2026,13 +2026,10 @@ def _load_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:
     return [h for h in data if isinstance(h, dict) and h.get("id")]
 
 
-def _save_ssh_hosts(ssh_dir: Path, hosts: list[dict[str, Any]]) -> None:
+def _save_ssh_hosts(ssh_dir: Path, hosts: list[dict[str, Any]], *, uid: int | None = None, gid: int | None = None) -> None:
     p = _ssh_hosts_path(ssh_dir)
     p.write_text(json.dumps(hosts, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        p.chmod(0o600)
-    except OSError:  # pragma: no cover - non-POSIX
-        pass
+    chown_path_to_operator(p, uid=uid, gid=gid, mode=0o600)
 
 
 def _ssh_secret_filename(host_id: str) -> str:
@@ -2045,7 +2042,14 @@ def _ssh_secret_path(ssh_dir: Path, host_id: str) -> Path:
     return ssh_dir / SSH_KEYS_DIR / _ssh_secret_filename(host_id)
 
 
-def _write_ssh_secret(ssh_dir: Path, host_id: str, secret: str) -> None:
+def _write_ssh_secret(
+    ssh_dir: Path,
+    host_id: str,
+    secret: str,
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> None:
     """Write a per-host secret (private key OR password) to keys/<safe-id>.
 
     The filename is a hash of the alias, so Chinese / punctuation aliases are
@@ -2056,12 +2060,10 @@ def _write_ssh_secret(ssh_dir: Path, host_id: str, secret: str) -> None:
         return
     keys_dir = ssh_dir / SSH_KEYS_DIR
     keys_dir.mkdir(parents=True, exist_ok=True)
+    chown_path_to_operator(keys_dir, uid=uid, gid=gid, mode=0o700)
     secret_file = _ssh_secret_path(ssh_dir, host_id)
     secret_file.write_text(secret, encoding="utf-8")
-    try:
-        os.chmod(secret_file, 0o600)
-    except OSError:  # pragma: no cover - non-POSIX
-        pass
+    chown_path_to_operator(secret_file, uid=uid, gid=gid, mode=0o600)
 
 
 def _validate_ssh_host(host_id: str, host: str, port: int, user: str) -> None:
@@ -2123,6 +2125,8 @@ def add_ssh_host(
     user: str,
     auth: str,
     secret: str,
+    uid: int | None = None,
+    gid: int | None = None,
 ) -> dict[str, Any]:
     _validate_ssh_host(id, host, port, user)
     if not _is_valid_auth(auth, secret):
@@ -2130,7 +2134,7 @@ def add_ssh_host(
     hosts = _load_ssh_hosts(ssh_dir)
     if any(h["id"] == id for h in hosts):
         raise FsError("host id already exists", "ssh_duplicate_id")
-    _write_ssh_secret(ssh_dir, id, secret)
+    _write_ssh_secret(ssh_dir, id, secret, uid=uid, gid=gid)
     hosts.append(
         {
             "id": id,
@@ -2140,7 +2144,7 @@ def add_ssh_host(
             "auth": auth or "key",
         }
     )
-    _save_ssh_hosts(ssh_dir, hosts)
+    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
     return {"id": id, "added": True}
 
 
@@ -2154,6 +2158,8 @@ def update_ssh_host(
     auth: str,
     secret: str,
     new_id: str | None = None,
+    uid: int | None = None,
+    gid: int | None = None,
 ) -> dict[str, Any]:
     next_id = (new_id or id).strip()
     _validate_ssh_host(next_id, host, port, user)
@@ -2167,7 +2173,7 @@ def update_ssh_host(
     if secret and secret.strip():
         if not _is_valid_auth(auth, secret):
             raise FsError("secret required for chosen auth method", "ssh_missing_secret")
-        _write_ssh_secret(ssh_dir, next_id, secret)
+        _write_ssh_secret(ssh_dir, next_id, secret, uid=uid, gid=gid)
         if next_id != id:
             try:
                 old_secret_path.unlink()
@@ -2179,7 +2185,7 @@ def update_ssh_host(
         except OSError:
             secret_text = ""
         if secret_text:
-            _write_ssh_secret(ssh_dir, next_id, secret_text)
+            _write_ssh_secret(ssh_dir, next_id, secret_text, uid=uid, gid=gid)
         try:
             old_secret_path.unlink()
         except OSError:
@@ -2189,7 +2195,7 @@ def update_ssh_host(
     target["port"] = int(port or 22)
     target["user"] = user.strip()
     target["auth"] = auth or target.get("auth") or "key"
-    _save_ssh_hosts(ssh_dir, hosts)
+    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
     return {"id": next_id, "updated": True}
 
 
