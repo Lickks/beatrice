@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { copyText } from "../copyText";
 import { IconCheck, IconClose, IconCopy } from "../icons";
 
 /**
@@ -17,7 +18,7 @@ export default function PasswordModal({
   serverUrl?: string;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const text = useMemo(
     () =>
       [serverUrl ? `服务器地址：${serverUrl.replace(/\/+$/, "")}` : null, `账号：${operator}`, `密码：${password}`]
@@ -27,13 +28,9 @@ export default function PasswordModal({
   );
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* 剪贴板不可用时用户可手动选择复制 */
-    }
+    const ok = await copyText(text);
+    setCopyState(ok ? "copied" : "failed");
+    setTimeout(() => setCopyState("idle"), ok ? 1500 : 2500);
   };
 
   return (
@@ -41,7 +38,7 @@ export default function PasswordModal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <h3>发给用户的登录信息</h3>
-          <button className="icon-btn" onClick={onClose} aria-label="关闭">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <IconClose />
           </button>
         </div>
@@ -64,12 +61,12 @@ export default function PasswordModal({
           {text}
         </pre>
         <div className="row" style={{ marginTop: ".85rem", justifyContent: "flex-end" }}>
-          <button className="secondary" onClick={onClose}>
+          <button type="button" className="secondary" onClick={onClose}>
             我已保存
           </button>
-          <button onClick={copy}>
-            {copied ? <IconCheck /> : <IconCopy />}
-            {copied ? "已复制" : "复制全部"}
+          <button type="button" onClick={copy}>
+            {copyState === "copied" ? <IconCheck /> : <IconCopy />}
+            {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败，请手动选择" : "复制全部"}
           </button>
         </div>
       </div>

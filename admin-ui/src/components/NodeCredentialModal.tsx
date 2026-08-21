@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { copyText } from "../copyText";
 import { IconCheck, IconClose, IconCopy } from "../icons";
 
 export default function NodeCredentialModal({
@@ -10,16 +11,12 @@ export default function NodeCredentialModal({
   title: string;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(credential);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* 剪贴板不可用时用户可手动选择复制 */
-    }
+    const ok = await copyText(credential);
+    setCopyState(ok ? "copied" : "failed");
+    setTimeout(() => setCopyState("idle"), ok ? 1500 : 2500);
   };
 
   return (
@@ -51,8 +48,8 @@ export default function NodeCredentialModal({
         <div className="row" style={{ marginTop: ".85rem", justifyContent: "flex-end" }}>
           <button type="button" className="secondary" onClick={onClose}>我已保存</button>
           <button type="button" onClick={copy}>
-            {copied ? <IconCheck /> : <IconCopy />}
-            {copied ? "已复制" : "复制凭证"}
+            {copyState === "copied" ? <IconCheck /> : <IconCopy />}
+            {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败，请手动选择" : "复制凭证"}
           </button>
         </div>
       </div>
