@@ -9,12 +9,26 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, Server, Trash2, Loader2 } from 'lucide-react';
+import { Plus, Server, Trash2, Loader2, Pencil } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 
 type AuthMethod = 'key' | 'password';
+type HostStatus = 'disconnected' | 'connecting' | 'ready' | 'failed';
+
+function statusVariables(status: HostStatus): { dot: string; label: string } {
+  switch (status) {
+    case 'ready':
+      return { dot: 'var(--remote-status-ready)', label: 'remote.status.ready' };
+    case 'connecting':
+      return { dot: 'var(--remote-status-progress)', label: 'remote.status.connecting' };
+    case 'failed':
+      return { dot: 'var(--remote-status-failed)', label: 'remote.status.failed' };
+    default:
+      return { dot: 'var(--remote-status-disconnected)', label: 'remote.status.disconnected' };
+  }
+}
 
 interface AwbHost {
   id: string;
@@ -134,7 +148,9 @@ export function AwbRemoteHostsSection() {
   const [saving, setSaving] = useState(false);
   const [busyRemove, setBusyRemove] = useState<string | null>(null);
   const [busyTest, setBusyTest] = useState<string | null>(null);
+  const [statusById, setStatusById] = useState<Record<string, HostStatus>>({});
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [id, setId] = useState('');
   const [remoteHost, setRemoteHost] = useState('');
   const [port, setPort] = useState('22');
@@ -157,13 +173,14 @@ export function AwbRemoteHostsSection() {
     void refresh();
   }, [refresh]);
 
+  const isEditing = Boolean(editingId);
   const valid = useMemo(() => {
     if (!id.trim() || /\s|[*?!]/.test(id)) return false;
     if (!remoteHost.trim()) return false;
     if (!user.trim()) return false;
-    if (!secret.trim()) return false;
+    if (!isEditing && !secret.trim()) return false;
     return true;
-  }, [id, remoteHost, user, secret]);
+  }, [id, remoteHost, user, secret, isEditing]);
 
   const resetForm = () => {
     setId('');
@@ -172,6 +189,18 @@ export function AwbRemoteHostsSection() {
     setUser('');
     setAuth('key');
     setSecret('');
+    setEditingId(null);
+  };
+
+  const startEdit = (host: AwbHost) => {
+    setShowForm(true);
+    setEditingId(host.id);
+    setId(host.id);
+    setRemoteHost(host.host);
+    setPort(String(host.port || 22));
+    setUser(host.user);
+    setAuth(host.auth);
+    setSecret('');
   };
 
   const onSubmit = async (ev: FormEvent) => {
@@ -179,15 +208,27 @@ export function AwbRemoteHostsSection() {
     if (!valid) return;
     try {
       setSaving(true);
-      await rpc('ssh_host_add', {
-        id: id.trim(),
-        host: remoteHost.trim(),
-        port: Number(port) || 22,
-        user: user.trim(),
-        auth,
-        secret,
-      });
-      toast.success(t('settings.remoteControl.awbHosts.saved'));
+      if (isEditing && editingId) {
+        await rpc('ssh_host_update', {
+          id: editingId,
+          host: remoteHost.trim(),
+          port: Number(port) || 22,
+          user: user.trim(),
+          auth,
+          ...(secret.trim() ? { secret } : {}),
+        });
+        toast.success(t('settings.remoteControl.awbHosts.saved'));
+      } else {
+        await rpc('ssh_host_add', {
+          id: id.trim(),
+          host: remoteHost.trim(),
+          port: Number(port) || 22,
+          user: user.trim(),
+          auth,
+          secret,
+        });
+        toast.success(t('settings.remoteControl.awbHosts.saved'));
+      }
       resetForm();
       setShowForm(false);
       await refresh();
@@ -201,9 +242,12 @@ export function AwbRemoteHostsSection() {
   const testSaved = async (hostId: string) => {
     try {
       setBusyTest(hostId);
+      setStatusById((prev) => ({ ...prev, [hostId]: 'connecting' }));
       await rpc('ssh_host_test', { id: hostId });
+      setStatusById((prev) => ({ ...prev, [hostId]: 'ready' }));
       toast.success(t('settings.remoteControl.awbHosts.testOk'));
     } catch (e) {
+      setStatusById((prev) => ({ ...prev, [hostId]: 'failed' }));
       toast.error(String(e instanceof Error ? e.message : e));
     } finally {
       setBusyTest(null);
@@ -224,59 +268,139 @@ export function AwbRemoteHostsSection() {
 
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowForm((v) => !v)}
+          className="flex h-8 items-center gap-1.5 rounded-full px-[14px] text-13 leading-none font-medium border"
+          style={{
+            backgroundColor: 'var(--settings-btn-secondary-bg)',
+            borderColor: 'var(--settings-btn-secondary-border)',
+            color: 'var(--settings-btn-secondary-text)',
+          }}
+        >
+          <Plus size={14} />
+          <span className="relative top-px">{t('settings.remote.button.add')}</span>
+        </button>
+      </div>
+
+      <div
+        className="flex flex-col rounded-xl bg-[var(--settings-theme-card-bg)]"
+        style={{ border: '1px solid var(--settings-theme-card-border)' }}
+      >
       {loading ? (
-        <div className="flex items-center gap-2 text-13 text-[var(--text-tertiary)]">
+        <div className="flex items-center gap-2 px-5 py-6 text-13" style={{ color: 'var(--settings-integration-subtitle)' }}>
           <Loader2 size={14} className="animate-spin" />
           {t('settings.remoteControl.awbHosts.loading')}
         </div>
       ) : hosts.length === 0 && !showForm ? (
-        <p className="text-13 text-[var(--text-tertiary)]">
-          {t('settings.remoteControl.awbHosts.empty')}
-        </p>
+        <div className="px-5 py-6 text-center">
+          <p className="text-13" style={{ color: 'var(--settings-integration-subtitle)' }}>
+            {t('settings.remote.empty.title')}
+          </p>
+        </div>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {hosts.map((h) => (
+        <ul className="flex flex-col">
+          {hosts.map((h, index) => (
             <li
               key={h.id}
-              className="flex items-center gap-3 rounded border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-2"
+              className="flex items-center gap-3 px-5 py-4"
+              style={index === 0 ? undefined : { borderTop: '1px solid var(--settings-theme-card-border)' }}
             >
-              <Server size={15} className="shrink-0 text-[var(--text-tertiary)]" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-13 font-medium text-[var(--text-primary)]">
-                  {h.id}
-                </div>
-                <div className="truncate text-12 text-[var(--text-tertiary)]">
-                  {h.user ? `${h.user}@` : ''}
-                  {h.host}:{h.port}
-                  {' · '}
-                  {h.auth === 'password'
-                    ? t('settings.remoteControl.awbHosts.auth.password')
-                    : t('settings.remoteControl.awbHosts.auth.key')}
-                </div>
+              <div
+                className="flex h-9 w-9 items-center justify-center rounded-lg"
+                style={{
+                  backgroundColor: 'var(--settings-integration-avatar-bg)',
+                  border: '1px solid var(--settings-integration-avatar-border)',
+                  color: 'var(--settings-integration-avatar-icon)',
+                }}
+              >
+                <Server size={18} />
               </div>
-              <button
-                type="button"
-                className="shrink-0 text-12 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                onClick={() => void testSaved(h.id)}
-                disabled={busyTest === h.id || busyRemove === h.id}
-              >
-                {busyTest === h.id
-                  ? t('settings.remoteControl.awbHosts.testing')
-                  : t('settings.remoteControl.awbHosts.test')}
-              </button>
-              <button
-                type="button"
-                className="shrink-0 text-[var(--text-tertiary)] transition-colors hover:text-[var(--danger)]"
-                onClick={() => void remove(h.id)}
-                disabled={busyRemove === h.id || busyTest === h.id}
-                aria-label={`remove ${h.id}`}
-              >
-                {busyRemove === h.id ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <Trash2 size={14} />
-                )}
-              </button>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                {(() => {
+                  const status = busyTest === h.id ? 'connecting' : (statusById[h.id] ?? 'disconnected');
+                  const { dot, label } = statusVariables(status);
+                  const authLabel = h.auth === 'password'
+                    ? t('settings.remoteControl.awbHosts.auth.password')
+                    : t('settings.remoteControl.awbHosts.auth.key');
+                  return (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="truncate text-14 font-medium leading-tight"
+                          style={{ color: 'var(--settings-section-title)' }}
+                        >
+                          {h.id}
+                        </span>
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: dot }}
+                          aria-hidden
+                        />
+                        <span className="text-12" style={{ color: 'var(--settings-integration-subtitle)' }}>
+                          {t(`settings.${label}`)}
+                        </span>
+                      </div>
+                      <span
+                        className="truncate text-13 leading-tight"
+                        style={{ color: 'var(--settings-integration-subtitle)' }}
+                      >
+                        {`${h.user}@${h.host}:${h.port} · ${t('settings.remote.viaAuth', { label: authLabel })}`}
+                      </span>
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => startEdit(h)}
+                  disabled={busyTest === h.id || busyRemove === h.id}
+                  aria-label={t('settings.remote.button.edit')}
+                  title={t('settings.remote.button.edit')}
+                  className={cn(
+                    'flex h-8 w-8 items-center justify-center rounded-full transition-colors',
+                    (busyTest === h.id || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
+                  )}
+                  style={{ color: 'var(--settings-integration-subtitle)' }}
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void testSaved(h.id)}
+                  disabled={busyTest === h.id || busyRemove === h.id}
+                  className={cn(
+                    'flex h-8 items-center justify-center rounded-full px-[14px] text-13 leading-none font-medium border',
+                    (busyTest === h.id || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
+                  )}
+                  style={{
+                    backgroundColor: 'var(--settings-btn-secondary-bg)',
+                    borderColor: 'var(--settings-btn-secondary-border)',
+                    color: 'var(--settings-btn-secondary-text)',
+                  }}
+                >
+                  <span className="relative top-px">
+                    {busyTest === h.id
+                      ? t('settings.remoteControl.awbHosts.testing')
+                      : t('settings.remoteControl.awbHosts.test')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void remove(h.id)}
+                  disabled={busyRemove === h.id || busyTest === h.id}
+                  aria-label={t('settings.remote.button.remove')}
+                  className={cn(
+                    'flex h-8 w-8 items-center justify-center rounded-full transition-colors',
+                    (busyRemove === h.id || busyTest === h.id) && 'cursor-not-allowed opacity-60',
+                  )}
+                  style={{ color: 'var(--settings-integration-subtitle)' }}
+                >
+                  {busyRemove === h.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={16} />}
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -285,14 +409,16 @@ export function AwbRemoteHostsSection() {
       {showForm ? (
         <form
           onSubmit={(ev) => void onSubmit(ev)}
-          className="flex flex-col gap-3 px-5 py-4 rounded-lg border"
-          style={{ borderColor: 'var(--settings-theme-card-border)' }}
+          className="flex flex-col gap-3 px-5 py-4"
+          style={hosts.length > 0 ? { borderTop: '1px solid var(--settings-theme-card-border)' } : undefined}
         >
           <p
             className="text-13 font-medium"
             style={{ color: 'var(--settings-section-sublabel)' }}
           >
-            {t('settings.remote.add.title')}
+            {isEditing
+              ? t('settings.remote.edit.title', { id })
+              : t('settings.remote.add.title')}
           </p>
           <div className="grid grid-cols-2 gap-3">
             <LabeledInput
@@ -300,6 +426,7 @@ export function AwbRemoteHostsSection() {
               placeholder="web-1"
               value={id}
               onChange={setId}
+              disabled={isEditing}
             />
             <LabeledInput
               label={t('settings.remote.add.hostname')}
@@ -363,7 +490,9 @@ export function AwbRemoteHostsSection() {
                   }}
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
-                  placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                  placeholder={isEditing
+                    ? t('settings.remoteControl.awbHosts.secretUnchanged')
+                    : '-----BEGIN OPENSSH PRIVATE KEY-----'}
                 />
               </label>
             ) : (
@@ -408,21 +537,15 @@ export function AwbRemoteHostsSection() {
               <span className="relative top-px">
                 {saving
                   ? t('settings.remoteControl.awbHosts.testing')
-                  : t('settings.remote.add.submit')}
+                  : isEditing
+                    ? t('settings.remote.edit.submit')
+                    : t('settings.remote.add.submit')}
               </span>
             </button>
           </div>
         </form>
-      ) : (
-        <button
-          type="button"
-          className="flex w-fit items-center gap-1.5 text-13 text-[var(--accent)] hover:opacity-80"
-          onClick={() => setShowForm(true)}
-        >
-          <Plus size={14} />
-          {t('settings.remoteControl.awbHosts.add')}
-        </button>
-      )}
+      ) : null}
+      </div>
     </div>
   );
 }

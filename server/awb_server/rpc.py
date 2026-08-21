@@ -1016,6 +1016,14 @@ class RpcRouter:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         try:
+            secret = str(payload.get("secret") or "")
+            if not secret:
+                host_id = str(payload.get("id") or "").strip()
+                try:
+                    secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
+                except OSError:
+                    secret = ""
+            fsmod.probe_ssh_host(**self._ssh_probe_kwargs({**payload, "secret": secret}, ssh_dir))
             return fsmod.update_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),

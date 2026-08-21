@@ -3061,7 +3061,8 @@
         },
         "testing": "測試連線中…",
         "test": "測試連線",
-        "testOk": "連線成功"
+        "testOk": "連線成功",
+        "secretUnchanged": "留空則沿用原來的金鑰或密碼"
       }
     },
     "tina": {
