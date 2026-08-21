@@ -751,6 +751,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "operator_id": raw_name if raw_name in users_by_id else "",
                         "input_tokens": int(row.get("input_tokens") or 0),
                         "output_tokens": int(row.get("output_tokens") or 0),
+                        "cache_read_tokens": int(row.get("cache_read_tokens") or 0),
+                        "cache_creation_tokens": int(row.get("cache_creation_tokens") or 0),
                         "total_tokens": int(row.get("total_tokens") or 0),
                         "total_cost_usd": float(row.get("total_cost_usd") or 0),
                         "turns": int(row.get("turns") or 0),
@@ -774,6 +776,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "day": key,
                         "input_tokens": int(row.get("input_tokens") or 0),
                         "output_tokens": int(row.get("output_tokens") or 0),
+                        "cache_read_tokens": int(row.get("cache_read_tokens") or 0),
+                        "cache_creation_tokens": int(row.get("cache_creation_tokens") or 0),
                         "total_tokens": int(row.get("total_tokens") or 0),
                         "total_cost_usd": float(row.get("total_cost_usd") or 0),
                         "turns": int(row.get("turns") or 0),
@@ -793,6 +797,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "model": str(row.get("model") or "unknown"),
                         "input_tokens": int(row.get("input_tokens") or 0),
                         "output_tokens": int(row.get("output_tokens") or 0),
+                        "cache_read_tokens": int(row.get("cache_read_tokens") or 0),
+                        "cache_creation_tokens": int(row.get("cache_creation_tokens") or 0),
                         "total_tokens": int(row.get("total_tokens") or 0),
                         "total_cost_usd": float(row.get("total_cost_usd") or 0),
                         "turns": int(row.get("turns") or 0),
@@ -861,13 +867,23 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "day": key,
                         "input_tokens": 0,
                         "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
                         "total_tokens": 0,
                         "total_cost_usd": 0.0,
                         "turns": 0,
                         "sessions": 0,
                     },
                 )
-                for field in ("input_tokens", "output_tokens", "total_tokens", "turns", "sessions"):
+                for field in (
+                    "input_tokens",
+                    "output_tokens",
+                    "cache_read_tokens",
+                    "cache_creation_tokens",
+                    "total_tokens",
+                    "turns",
+                    "sessions",
+                ):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
             for row in node_models:
@@ -878,12 +894,21 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "model": key,
                         "input_tokens": 0,
                         "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
                         "total_tokens": 0,
                         "total_cost_usd": 0.0,
                         "turns": 0,
                     },
                 )
-                for field in ("input_tokens", "output_tokens", "total_tokens", "turns"):
+                for field in (
+                    "input_tokens",
+                    "output_tokens",
+                    "cache_read_tokens",
+                    "cache_creation_tokens",
+                    "total_tokens",
+                    "turns",
+                ):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
             for row in node_operators:
@@ -895,16 +920,25 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "operator_id": str(row.get("operator_id") or ""),
                         "input_tokens": 0,
                         "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
                         "total_tokens": 0,
                         "total_cost_usd": 0.0,
                         "turns": 0,
                         "daily": [],
-                    },
+                    }
                 )
                 if row.get("operator_id") and not target.get("operator_id"):
                     target["operator_id"] = str(row["operator_id"])
                 operator_nodes.setdefault(name, set()).add(node_id)
-                for field in ("input_tokens", "output_tokens", "total_tokens", "turns"):
+                for field in (
+                    "input_tokens",
+                    "output_tokens",
+                    "cache_read_tokens",
+                    "cache_creation_tokens",
+                    "total_tokens",
+                    "turns",
+                ):
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
                 daily_values = target.setdefault("_daily", {})

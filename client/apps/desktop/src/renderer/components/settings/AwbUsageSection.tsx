@@ -13,9 +13,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
 import {
   useAwbOperatorUsage,
+  usageTokenTotal,
   type AwbOperatorUsage,
   type AwbOperatorUsageDailyModelPoint,
   type AwbOperatorUsageSeriesPoint,
+  type AwbUsageTokenBuckets,
 } from '@/hooks/useAwbOperatorUsage';
 
 const HEATMAP_DAYS = 280;
@@ -73,23 +75,25 @@ function formatAxisDay(day: string, locale: string): string {
   return `${m}/${d}`;
 }
 
+function hasUsage(p: AwbOperatorUsageSeriesPoint): boolean {
+  return p.turns > 0 || usageTokenTotal(p) > 0;
+}
+
 function activeDays(series: AwbOperatorUsageSeriesPoint[]): number {
-  return series.filter((p) => p.turns > 0 || p.input_tokens + p.output_tokens > 0).length;
+  return series.filter(hasUsage).length;
 }
 
 function currentStreak(series: AwbOperatorUsageSeriesPoint[]): number {
   let streak = 0;
   for (let i = series.length - 1; i >= 0; i -= 1) {
-    const p = series[i];
-    const on = p.turns > 0 || p.input_tokens + p.output_tokens > 0;
-    if (!on) break;
+    if (!hasUsage(series[i])) break;
     streak += 1;
   }
   return streak;
 }
 
-function tokensOf(p: { input_tokens: number; output_tokens: number }): number {
-  return p.input_tokens + p.output_tokens;
+function tokensOf(p: AwbUsageTokenBuckets): number {
+  return usageTokenTotal(p);
 }
 
 /** 网关路由后缀（如 [1m]）不参与分组，避免同一模型拆成两行。 */

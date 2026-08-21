@@ -47,6 +47,10 @@ type OpRow = {
   operator: string;
   operator_id?: string;
   total_tokens: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
   total_cost_usd: number;
   turns: number;
   node_count?: number;
@@ -56,6 +60,8 @@ type OpRow = {
 type Totals = {
   input_tokens?: number;
   output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
   total_tokens?: number;
   total_cost_usd?: number;
   turns?: number;
@@ -92,6 +98,8 @@ type Overview = {
 const EMPTY_TOTALS: Totals = {
   input_tokens: 0,
   output_tokens: 0,
+  cache_read_tokens: 0,
+  cache_creation_tokens: 0,
   total_tokens: 0,
   total_cost_usd: 0,
   turns: 0,
@@ -99,6 +107,21 @@ const EMPTY_TOTALS: Totals = {
   sessions: 0,
   operators: 0,
 };
+
+function totalsFromOp(row?: OpRow | null): Totals {
+  if (!row) return { ...EMPTY_TOTALS };
+  return {
+    ...EMPTY_TOTALS,
+    input_tokens: row.input_tokens || 0,
+    output_tokens: row.output_tokens || 0,
+    cache_read_tokens: row.cache_read_tokens || 0,
+    cache_creation_tokens: row.cache_creation_tokens || 0,
+    total_tokens: row.total_tokens || 0,
+    total_cost_usd: row.total_cost_usd || 0,
+    turns: row.turns || 0,
+    operators: 1,
+  };
+}
 
 function RankBar({
   label,
@@ -240,6 +263,14 @@ function KpiCards({ totals }: { totals: Totals }) {
         <div className="l">output</div>
       </div>
       <div className="card">
+        <div className="n">{fmt(totals.cache_read_tokens || 0)}</div>
+        <div className="l">缓存命中</div>
+      </div>
+      <div className="card">
+        <div className="n">{fmt(totals.cache_creation_tokens || 0)}</div>
+        <div className="l">缓存写入</div>
+      </div>
+      <div className="card">
         <div className="n">{fmtCost(totals.total_cost_usd || 0)}</div>
         <div className="l">cost (USD)</div>
       </div>
@@ -343,13 +374,7 @@ export default function UsagePage() {
         const row = node.per_operator.find((item) => item.operator === operatorName);
         return {
           ...node,
-          totals: {
-            ...EMPTY_TOTALS,
-            total_tokens: row?.total_tokens || 0,
-            total_cost_usd: row?.total_cost_usd || 0,
-            turns: row?.turns || 0,
-            operators: row ? 1 : 0,
-          },
+          totals: totalsFromOp(row),
           daily: row?.daily || [],
         };
       });
@@ -358,13 +383,7 @@ export default function UsagePage() {
         desc: selectedNode
           ? `${selectedNode.name} 上该账号的消耗。点节点可看它在其他机器上的历史。`
           : "该账号在各节点上的消耗。改派后旧节点历史仍留在原节点。",
-        totals: {
-          ...EMPTY_TOTALS,
-          total_tokens: source?.total_tokens || 0,
-          total_cost_usd: source?.total_cost_usd || 0,
-          turns: source?.turns || 0,
-          operators: source ? 1 : 0,
-        },
+        totals: totalsFromOp(source),
         daily: source?.daily || [],
         models: [] as ModelRow[],
         operators: [] as OpRow[],

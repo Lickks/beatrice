@@ -731,7 +731,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(result["granularity"], "hour")
             self.assertEqual(result["totals"]["total_tokens"], 10)
             self.assertEqual(result["daily"], [{"day": "2026-08-18 09", "input_tokens": 4,
-                                                 "output_tokens": 6, "total_tokens": 10,
+                                                 "output_tokens": 6, "cache_read_tokens": 0,
+                                                 "cache_creation_tokens": 0, "total_tokens": 10,
                                                  "total_cost_usd": 0.0, "turns": 2, "sessions": 2}])
             self.assertEqual(result["per_operator"][0]["daily"][0]["total_tokens"], 10)
             self.assertEqual(result["per_operator"][0]["node_count"], 2)

@@ -76,6 +76,14 @@ export default function UsagePanel({ token, operator }: Props) {
           <div className="l">output</div>
         </div>
         <div className="card">
+          <div className="n">{fmt(t.cache_read_tokens || 0)}</div>
+          <div className="l">缓存命中</div>
+        </div>
+        <div className="card">
+          <div className="n">{fmt(t.cache_creation_tokens || 0)}</div>
+          <div className="l">缓存写入</div>
+        </div>
+        <div className="card">
           <div className="n">${Number(t.total_cost_usd || 0).toFixed(4)}</div>
           <div className="l">cost (USD)</div>
         </div>
@@ -121,6 +129,8 @@ export default function UsagePanel({ token, operator }: Props) {
               <th>模型</th>
               <th>input</th>
               <th>output</th>
+              <th>缓存命中</th>
+              <th>缓存写入</th>
               <th>cost</th>
             </tr>
           </thead>
@@ -132,12 +142,14 @@ export default function UsagePanel({ token, operator }: Props) {
                 <td className="mono">{r.model || "—"}</td>
                 <td>{r.input_tokens ?? "—"}</td>
                 <td>{r.output_tokens ?? "—"}</td>
+                <td>{r.cache_read_tokens ?? "—"}</td>
+                <td>{r.cache_creation_tokens ?? "—"}</td>
                 <td>{r.total_cost_usd != null ? `$${Number(r.total_cost_usd).toFixed(4)}` : "—"}</td>
               </tr>
             ))}
             {!(data.recent_turns || []).length && (
               <tr>
-                <td colSpan={6}>
+                <td colSpan={8}>
                   <div className="empty">暂无 turn 记录</div>
                 </td>
               </tr>

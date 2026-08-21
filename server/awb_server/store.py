@@ -35,6 +35,29 @@ def _days_ago_iso(days: int) -> str:
     return (datetime.now(_TZ) - timedelta(days=max(0, days))).isoformat(timespec="seconds")
 
 
+def _as_int(v: Any) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _token_total(row: dict[str, Any] | None = None, **fields: Any) -> int:
+    """Processed tokens: input + output + cache read + cache write.
+
+    Anthropic buckets are mutually exclusive; summing them is the product
+    usage total (not a billing equivalent).
+    """
+    src = dict(row or {})
+    src.update(fields)
+    return (
+        _as_int(src.get("input_tokens"))
+        + _as_int(src.get("output_tokens"))
+        + _as_int(src.get("cache_read_tokens"))
+        + _as_int(src.get("cache_creation_tokens"))
+    )
+
+
 def new_id(prefix: str = "") -> str:
     body = uuid.uuid4().hex[:16]
     return f"{prefix}{body}" if prefix else body
@@ -1357,6 +1380,8 @@ class Store:
                     "SELECT LEFT(created_at, 10) AS day, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
@@ -1370,6 +1395,8 @@ class Store:
                     "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
@@ -1382,11 +1409,14 @@ class Store:
                     "SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
                     "GROUP BY COALESCE(NULLIF(model, ''), 'unknown') "
-                    "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0)) DESC",
+                    "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0) "
+                    "+ COALESCE(SUM(cache_read_tokens),0) + COALESCE(SUM(cache_creation_tokens),0)) DESC",
                     (op.id, since),
                 )
                 model_rows = [dict(r) for r in cur.fetchall()]
@@ -1405,42 +1435,35 @@ class Store:
         today = datetime.now(_TZ).date()
         for i in range(days - 1, -1, -1):
             d = (today - timedelta(days=i)).isoformat()
-            row = day_map.get(d) or {
-                "day": d,
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "total_cost_usd": 0,
-                "turns": 0,
-            }
+            row = day_map.get(d) or {}
             series.append(
                 {
                     "day": d,
-                    "input_tokens": int(row.get("input_tokens") or 0),
-                    "output_tokens": int(row.get("output_tokens") or 0),
-                    "total_tokens": int(row.get("input_tokens") or 0)
-                    + int(row.get("output_tokens") or 0),
+                    "input_tokens": _as_int(row.get("input_tokens")),
+                    "output_tokens": _as_int(row.get("output_tokens")),
+                    "cache_read_tokens": _as_int(row.get("cache_read_tokens")),
+                    "cache_creation_tokens": _as_int(row.get("cache_creation_tokens")),
+                    "total_tokens": _token_total(row),
                     "total_cost_usd": float(row.get("total_cost_usd") or 0),
-                    "turns": int(row.get("turns") or 0),
-                    "sessions": int(row.get("sessions") or 0),
+                    "turns": _as_int(row.get("turns")),
+                    "sessions": _as_int(row.get("sessions")),
                 }
             )
 
-        def _i(v: Any) -> int:
-            try:
-                return int(v or 0)
-            except (TypeError, ValueError):
-                return 0
-
-        tin = _i(totals.get("input_tokens"))
-        tout = _i(totals.get("output_tokens"))
+        tin = _as_int(totals.get("input_tokens"))
+        tout = _as_int(totals.get("output_tokens"))
+        tread = _as_int(totals.get("cache_read_tokens"))
+        tcreate = _as_int(totals.get("cache_creation_tokens"))
         models = [
             {
                 "model": str(r.get("model") or "unknown"),
-                "input_tokens": _i(r.get("input_tokens")),
-                "output_tokens": _i(r.get("output_tokens")),
-                "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                "input_tokens": _as_int(r.get("input_tokens")),
+                "output_tokens": _as_int(r.get("output_tokens")),
+                "cache_read_tokens": _as_int(r.get("cache_read_tokens")),
+                "cache_creation_tokens": _as_int(r.get("cache_creation_tokens")),
+                "total_tokens": _token_total(r),
                 "total_cost_usd": float(r.get("total_cost_usd") or 0),
-                "turns": _i(r.get("turns")),
+                "turns": _as_int(r.get("turns")),
             }
             for r in model_rows
         ]
@@ -1448,11 +1471,13 @@ class Store:
             {
                 "day": str(r.get("day") or ""),
                 "model": str(r.get("model") or "unknown"),
-                "input_tokens": _i(r.get("input_tokens")),
-                "output_tokens": _i(r.get("output_tokens")),
-                "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                "input_tokens": _as_int(r.get("input_tokens")),
+                "output_tokens": _as_int(r.get("output_tokens")),
+                "cache_read_tokens": _as_int(r.get("cache_read_tokens")),
+                "cache_creation_tokens": _as_int(r.get("cache_creation_tokens")),
+                "total_tokens": _token_total(r),
                 "total_cost_usd": float(r.get("total_cost_usd") or 0),
-                "turns": _i(r.get("turns")),
+                "turns": _as_int(r.get("turns")),
             }
             for r in daily_model_rows
             if r.get("day")
@@ -1464,13 +1489,18 @@ class Store:
             "totals": {
                 "input_tokens": tin,
                 "output_tokens": tout,
-                "total_tokens": tin + tout,
-                "cache_read_tokens": _i(totals.get("cache_read_tokens")),
-                "cache_creation_tokens": _i(totals.get("cache_creation_tokens")),
+                "total_tokens": _token_total(
+                    input_tokens=tin,
+                    output_tokens=tout,
+                    cache_read_tokens=tread,
+                    cache_creation_tokens=tcreate,
+                ),
+                "cache_read_tokens": tread,
+                "cache_creation_tokens": tcreate,
                 "total_cost_usd": float(totals.get("total_cost_usd") or 0),
-                "turns": _i(totals.get("turns")),
-                "turns_with_usage": _i(totals.get("turns_with_usage")),
-                "sessions": _i(totals.get("sessions")),
+                "turns": _as_int(totals.get("turns")),
+                "turns_with_usage": _as_int(totals.get("turns_with_usage")),
+                "sessions": _as_int(totals.get("sessions")),
             },
             "daily": series,
             "daily_by_model": daily_by_model,
@@ -1541,6 +1571,8 @@ class Store:
                     f"SELECT {bucket} AS day, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
@@ -1553,11 +1585,14 @@ class Store:
                     "SELECT COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
                     "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
                     "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
                     "GROUP BY COALESCE(NULLIF(t.model, ''), 'unknown') "
-                    "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0)) DESC",
+                    "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0) "
+                    "+ COALESCE(SUM(t.cache_read_tokens),0) + COALESCE(SUM(t.cache_creation_tokens),0)) DESC",
                     (since, until),
                 )
                 model_rows = [dict(r) for r in cur.fetchall()]
@@ -1567,6 +1602,8 @@ class Store:
                     f"{bucket} AS day, "
                     "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(*) AS turns "
                     "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
@@ -1577,11 +1614,15 @@ class Store:
                 )
                 op_day_rows = [dict(r) for r in cur.fetchall()]
 
-        def _i(v: Any) -> int:
-            try:
-                return int(v or 0)
-            except (TypeError, ValueError):
-                return 0
+        def _bucket_tokens(row: dict[str, Any] | None = None) -> dict[str, int]:
+            src = row or {}
+            return {
+                "input_tokens": _as_int(src.get("input_tokens")),
+                "output_tokens": _as_int(src.get("output_tokens")),
+                "cache_read_tokens": _as_int(src.get("cache_read_tokens")),
+                "cache_creation_tokens": _as_int(src.get("cache_creation_tokens")),
+                "total_tokens": _token_total(src),
+            }
 
         # global daily series with zero-filled buckets (hours for single-day range)
         day_map = {r["day"]: r for r in daily_rows if r.get("day")}
@@ -1593,12 +1634,10 @@ class Store:
                 daily.append(
                     {
                         "day": d,
-                        "input_tokens": _i(row.get("input_tokens")),
-                        "output_tokens": _i(row.get("output_tokens")),
-                        "total_tokens": _i(row.get("input_tokens")) + _i(row.get("output_tokens")),
+                        **_bucket_tokens(row),
                         "total_cost_usd": float(row.get("total_cost_usd") or 0),
-                        "turns": _i(row.get("turns")),
-                        "sessions": _i(row.get("sessions")),
+                        "turns": _as_int(row.get("turns")),
+                        "sessions": _as_int(row.get("sessions")),
                     }
                 )
         else:
@@ -1608,12 +1647,10 @@ class Store:
                 daily.append(
                     {
                         "day": d,
-                        "input_tokens": _i(row.get("input_tokens")),
-                        "output_tokens": _i(row.get("output_tokens")),
-                        "total_tokens": _i(row.get("input_tokens")) + _i(row.get("output_tokens")),
+                        **_bucket_tokens(row),
                         "total_cost_usd": float(row.get("total_cost_usd") or 0),
-                        "turns": _i(row.get("turns")),
-                        "sessions": _i(row.get("sessions")),
+                        "turns": _as_int(row.get("turns")),
+                        "sessions": _as_int(row.get("sessions")),
                     }
                 )
 
@@ -1626,21 +1663,26 @@ class Store:
                     "operator": name,
                     "input_tokens": 0,
                     "output_tokens": 0,
+                    "cache_read_tokens": 0,
+                    "cache_creation_tokens": 0,
                     "total_tokens": 0,
                     "total_cost_usd": 0.0,
                     "turns": 0,
                     "daily": [],
                 }
             entry = op_map[name]
-            entry["input_tokens"] += _i(r.get("input_tokens"))
-            entry["output_tokens"] += _i(r.get("output_tokens"))
-            entry["total_tokens"] += _i(r.get("input_tokens")) + _i(r.get("output_tokens"))
+            buckets = _bucket_tokens(r)
+            entry["input_tokens"] += buckets["input_tokens"]
+            entry["output_tokens"] += buckets["output_tokens"]
+            entry["cache_read_tokens"] += buckets["cache_read_tokens"]
+            entry["cache_creation_tokens"] += buckets["cache_creation_tokens"]
+            entry["total_tokens"] += buckets["total_tokens"]
             entry["total_cost_usd"] += float(r.get("total_cost_usd") or 0)
-            entry["turns"] += _i(r.get("turns"))
+            entry["turns"] += _as_int(r.get("turns"))
             entry["daily"].append(
                 {
                     "day": str(r.get("day") or ""),
-                    "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                    "total_tokens": buckets["total_tokens"],
                     "total_cost_usd": float(r.get("total_cost_usd") or 0),
                 }
             )
@@ -1651,17 +1693,17 @@ class Store:
         models = [
             {
                 "model": str(r.get("model") or "unknown"),
-                "input_tokens": _i(r.get("input_tokens")),
-                "output_tokens": _i(r.get("output_tokens")),
-                "total_tokens": _i(r.get("input_tokens")) + _i(r.get("output_tokens")),
+                **_bucket_tokens(r),
                 "total_cost_usd": float(r.get("total_cost_usd") or 0),
-                "turns": _i(r.get("turns")),
+                "turns": _as_int(r.get("turns")),
             }
             for r in model_rows
         ]
 
-        tin = _i(totals.get("input_tokens"))
-        tout = _i(totals.get("output_tokens"))
+        tin = _as_int(totals.get("input_tokens"))
+        tout = _as_int(totals.get("output_tokens"))
+        tread = _as_int(totals.get("cache_read_tokens"))
+        tcreate = _as_int(totals.get("cache_creation_tokens"))
         return {
             "days": days,
             "since": since,
@@ -1671,14 +1713,19 @@ class Store:
             "totals": {
                 "input_tokens": tin,
                 "output_tokens": tout,
-                "total_tokens": tin + tout,
-                "cache_read_tokens": _i(totals.get("cache_read_tokens")),
-                "cache_creation_tokens": _i(totals.get("cache_creation_tokens")),
+                "total_tokens": _token_total(
+                    input_tokens=tin,
+                    output_tokens=tout,
+                    cache_read_tokens=tread,
+                    cache_creation_tokens=tcreate,
+                ),
+                "cache_read_tokens": tread,
+                "cache_creation_tokens": tcreate,
                 "total_cost_usd": float(totals.get("total_cost_usd") or 0),
-                "turns": _i(totals.get("turns")),
-                "turns_with_usage": _i(totals.get("turns_with_usage")),
-                "sessions": _i(totals.get("sessions")),
-                "operators": _i(totals.get("operators")),
+                "turns": _as_int(totals.get("turns")),
+                "turns_with_usage": _as_int(totals.get("turns_with_usage")),
+                "sessions": _as_int(totals.get("sessions")),
+                "operators": _as_int(totals.get("operators")),
             },
             "daily": daily,
             "models": models,

@@ -18,29 +18,30 @@ export type AwbOperatorUsageTotals = {
   sessions: number;
 };
 
-export type AwbOperatorUsageSeriesPoint = {
-  day: string;
+export type AwbUsageTokenBuckets = {
   input_tokens: number;
   output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+};
+
+export type AwbOperatorUsageSeriesPoint = AwbUsageTokenBuckets & {
+  day: string;
   total_cost_usd: number;
   turns: number;
   sessions: number;
 };
 
-export type AwbOperatorUsageModelPoint = {
+export type AwbOperatorUsageModelPoint = AwbUsageTokenBuckets & {
   model: string;
-  input_tokens: number;
-  output_tokens: number;
   total_tokens: number;
   total_cost_usd: number;
   turns: number;
 };
 
-export type AwbOperatorUsageDailyModelPoint = {
+export type AwbOperatorUsageDailyModelPoint = AwbUsageTokenBuckets & {
   day: string;
   model: string;
-  input_tokens: number;
-  output_tokens: number;
   total_tokens: number;
   total_cost_usd: number;
   turns: number;
@@ -86,6 +87,19 @@ function nullableStr(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
 
+function tokenBuckets(pt: Record<string, unknown>): AwbUsageTokenBuckets {
+  return {
+    input_tokens: num(pt.input_tokens),
+    output_tokens: num(pt.output_tokens),
+    cache_read_tokens: num(pt.cache_read_tokens),
+    cache_creation_tokens: num(pt.cache_creation_tokens),
+  };
+}
+
+export function usageTokenTotal(p: AwbUsageTokenBuckets): number {
+  return p.input_tokens + p.output_tokens + p.cache_read_tokens + p.cache_creation_tokens;
+}
+
 export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null {
   if (!result || typeof result !== 'object') return null;
   const r = result as Record<string, unknown>;
@@ -108,11 +122,11 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
           const pt = p as Record<string, unknown>;
           const day = typeof pt.day === 'string' ? pt.day : '';
           if (!day) return [];
+          const buckets = tokenBuckets(pt);
           return [
             {
               day,
-              input_tokens: num(pt.input_tokens),
-              output_tokens: num(pt.output_tokens),
+              ...buckets,
               total_cost_usd: num(pt.total_cost_usd),
               turns: num(pt.turns),
               sessions: num(pt.sessions),
@@ -125,12 +139,12 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
           if (!p || typeof p !== 'object') return [];
           const pt = p as Record<string, unknown>;
           const model = typeof pt.model === 'string' && pt.model ? pt.model : 'unknown';
+          const buckets = tokenBuckets(pt);
           return [
             {
               model,
-              input_tokens: num(pt.input_tokens),
-              output_tokens: num(pt.output_tokens),
-              total_tokens: num(pt.total_tokens) || num(pt.input_tokens) + num(pt.output_tokens),
+              ...buckets,
+              total_tokens: num(pt.total_tokens) || usageTokenTotal(buckets),
               total_cost_usd: num(pt.total_cost_usd),
               turns: num(pt.turns),
             },
@@ -144,13 +158,13 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
           const day = typeof pt.day === 'string' ? pt.day : '';
           if (!day) return [];
           const model = typeof pt.model === 'string' && pt.model ? pt.model : 'unknown';
+          const buckets = tokenBuckets(pt);
           return [
             {
               day,
               model,
-              input_tokens: num(pt.input_tokens),
-              output_tokens: num(pt.output_tokens),
-              total_tokens: num(pt.total_tokens) || num(pt.input_tokens) + num(pt.output_tokens),
+              ...buckets,
+              total_tokens: num(pt.total_tokens) || usageTokenTotal(buckets),
               total_cost_usd: num(pt.total_cost_usd),
               turns: num(pt.turns),
             },
