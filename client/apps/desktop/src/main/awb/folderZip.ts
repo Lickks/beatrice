@@ -59,14 +59,12 @@ export const FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES = new Set(['node_modules']);
 export const FOLDER_ZIP_SKIP_FILE_NAMES = new Set(['.DS_Store', 'Thumbs.db']);
 
 /**
- * `.git` 内部可丢弃项(仅对 `.git` 一级子目录/文件生效):上传时跳过,
- * 保留历史所需的最小集合(HEAD/config/refs/objects/packed-refs)。
- * reflog(logs)只影响误删恢复, hooks 不该随项目上传, index/临时文件无意义。
- * 不丢任何 commit/分支 —— worktree 创建与 git log 完全不受影响。
+ * `.git` 内部可丢弃项(仅对 `.git` 一级子目录/文件生效):上传时跳过。
+ * 必须保留 HEAD/config/refs/objects/packed-refs/index，否则服务端工作区不是可用 checkout。
+ * reflog(logs)只影响误删恢复, hooks 不该随项目上传, 各种 *_HEAD 是本地临时状态。
  */
 export const GIT_INTERNAL_SKIP_DIR_NAMES = new Set(['logs', 'hooks', 'worktrees']);
 export const GIT_INTERNAL_SKIP_FILE_NAMES = new Set([
-  'index',
   'COMMIT_EDITMSG',
   'ORIG_HEAD',
   'MERGE_HEAD',
@@ -203,7 +201,7 @@ async function walkForZip(
       skipped.push({ localPath: childAbs, reason: `skipped file: ${ent.name}` });
       continue;
     }
-    // `.git` 内部可丢弃文件(仅一级): index / 各种 *_HEAD 临时文件。
+    // `.git` 内部可丢弃文件(仅一级): 各种 *_HEAD 临时文件。index 必须保留。
     if (isInsideGitDir(relBase) && GIT_INTERNAL_SKIP_FILE_NAMES.has(ent.name)) {
       skipped.push({ localPath: childAbs, reason: `skipped .git entry: ${ent.name}` });
       continue;

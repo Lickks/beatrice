@@ -75,7 +75,7 @@ describe('packLocalFolderToZip', () => {
     expect(projectPacked.skipped.some((s) => s.reason.includes('dist'))).toBe(true);
   });
 
-  it('project import keeps .git (minus reflog/hooks/index); file-browser upload same', async () => {
+  it('project import keeps .git including index; file-browser upload same', async () => {
     const root = await makeTempDir();
     await mkdir(path.join(root, '.git', 'objects', 'pack'), { recursive: true });
     await mkdir(path.join(root, '.git', 'logs', 'refs', 'heads'), { recursive: true });
@@ -87,34 +87,39 @@ describe('packLocalFolderToZip', () => {
       'PACK',
       'utf8',
     );
-    // 可丢弃项: reflog / hooks / index / 临时 HEAD 文件
+    // 可丢弃项: reflog / hooks / 临时 HEAD 文件。index 必须随仓库上传。
     await writeFile(path.join(root, '.git', 'logs', 'refs', 'heads', 'main'), 'log', 'utf8');
     await writeFile(path.join(root, '.git', 'hooks', 'pre-commit.sample'), 'x', 'utf8');
     await writeFile(path.join(root, '.git', 'index'), 'idx', 'utf8');
     await writeFile(path.join(root, '.git', 'ORIG_HEAD'), 'abc', 'utf8');
     await writeFile(path.join(root, 'src', 'index.ts'), 'export {}\n', 'utf8');
 
-    // 项目上传: .git 保留(HEAD/config/objects), 可丢弃项跳过。
+    const expectedGitFiles = [
+      '.git/HEAD',
+      '.git/index',
+      '.git/objects/pack/pack-abc.pack',
+      'src/index.ts',
+    ];
+
+    // 项目上传: .git 保留 HEAD/objects/index, 跳过 reflog/hooks/临时 HEAD。
     const projectPacked = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
     });
-    expect(projectPacked.files.map((f) => f.zipPath).sort()).toEqual([
-      '.git/HEAD',
-      '.git/objects/pack/pack-abc.pack',
-      'src/index.ts',
-    ]);
+    expect(projectPacked.files.map((f) => f.zipPath).sort()).toEqual(expectedGitFiles);
     expect(projectPacked.skipped.some((s) => s.reason.includes('.git entry'))).toBe(true);
+    expect(projectPacked.skipped.some((s) => s.localPath.endsWith(`${path.sep}index`))).toBe(
+      false,
+    );
 
-    // 文件浏览器单文件夹上传同样保留 .git 且跳过可丢弃项(与项目导入同一语义)。
+    // 文件浏览器单文件夹上传同样保留 .git/index(与项目导入同一语义)。
     const uploadPacked = await packLocalFolderToZip(root, {
       skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
     });
-    expect(uploadPacked.files.map((f) => f.zipPath).sort()).toEqual([
-      '.git/HEAD',
-      '.git/objects/pack/pack-abc.pack',
-      'src/index.ts',
-    ]);
+    expect(uploadPacked.files.map((f) => f.zipPath).sort()).toEqual(expectedGitFiles);
     expect(uploadPacked.skipped.some((s) => s.reason.includes('.git entry'))).toBe(true);
+    expect(uploadPacked.skipped.some((s) => s.localPath.endsWith(`${path.sep}index`))).toBe(
+      false,
+    );
   });
 
   it('reports empty when folder only contains skipped trees (no silent content)', async () => {
