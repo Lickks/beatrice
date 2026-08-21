@@ -119,6 +119,13 @@ export interface UseFileTreeReturn {
 const ROOT_KEY = '';
 
 /**
+ * 文件树推送事件合并窗口。大量文件同目录变化(解压/批量上传)时,事件按父目录
+ * 折叠,一个目录一个窗口最多一次 listDir —— 请求数从 O(文件数) 降到 O(受影响
+ * 目录数)。单文件操作也只多等这一个窗口,预览区热更新不走这里。
+ */
+export const EVENT_REFRESH_COALESCE_MS = 150;
+
+/**
  * 结构等价判定 —— name/type/relPath 完全相同(顺序也相同, listDir 是稳定排序),
  * 只有 mtime/size 变化时返回 true。
  *
@@ -177,6 +184,9 @@ interface FileTreeStore {
   /** 同一 relPath 的并发 listDir,latest 赢:每次开 listDir 前 bump,resolve
    *  时比对 —— 不一致就丢结果。 */
   tokens: Map<string, number>;
+  /** 推送事件折叠:待刷新父目录集合 + 合并定时器。flush 时一次拉一个目录。 */
+  refreshParents: Set<string>;
+  refreshTimer: ReturnType<typeof setTimeout> | null;
   /** chokidar listener 取消函数。首个挂载时挂、refCount 归 0 时调。 */
   watcherOff: (() => void) | null;
   /** ref count + listeners 用来驱动 lifecycle 和重渲订阅。 */
@@ -216,6 +226,8 @@ function getOrCreateStore(opts: Required<UseFileTreeOptions>): FileTreeStore {
       loadError: null,
     },
     tokens: new Map(),
+    refreshParents: new Set(),
+    refreshTimer: null,
     watcherOff: null,
     refCount: 0,
     listeners: new Set(),
@@ -308,20 +320,7 @@ async function initStore(store: FileTreeStore): Promise<void> {
       }
       const slashIdx = event.relPath.lastIndexOf('/');
       const parent = slashIdx < 0 ? ROOT_KEY : event.relPath.slice(0, slashIdx);
-      const currentEntries = store.snapshot.entries;
-      if (store.docMode) {
-        // Doc mode wrinkle (见函数顶部大注释):一条 doc 文件 add/unlink 会改变整条
-        // 祖先链的可见性,需要 refetch 所有已 cache 的祖先。
-        let cursor: string | null = parent;
-        while (cursor !== null) {
-          if (currentEntries.has(cursor)) void fetchDir(store, cursor);
-          if (cursor === ROOT_KEY) break;
-          const idx = cursor.lastIndexOf('/');
-          cursor = idx < 0 ? ROOT_KEY : cursor.slice(0, idx);
-        }
-      } else if (currentEntries.has(parent)) {
-        void fetchDir(store, parent);
-      }
+      queueParentRefresh(store, parent);
     });
   }
 
@@ -335,8 +334,49 @@ async function initStore(store: FileTreeStore): Promise<void> {
   emit(store);
 }
 
+/**
+ * 推送事件 → 待刷新目录集合。事件粒度是文件,树的消费单位是目录:同一目录内
+ * 大量文件变化(解压/批量上传)时,收集父目录并在一个窗口内合并成一次 listDir,
+ * 请求数从 O(文件数) 降到 O(受影响目录数)。
+ */
+function queueParentRefresh(store: FileTreeStore, parent: string): void {
+  store.refreshParents.add(parent);
+  if (store.refreshTimer !== null) return;
+  store.refreshTimer = window.setTimeout(() => {
+    store.refreshTimer = null;
+    void flushParentRefresh(store);
+  }, EVENT_REFRESH_COALESCE_MS);
+}
+
+/** 本轮合并窗口到点:对集合内已缓存目录各刷一次,doc 模式连带祖先链。 */
+async function flushParentRefresh(store: FileTreeStore): Promise<void> {
+  const parents = [...store.refreshParents];
+  store.refreshParents.clear();
+  const currentEntries = store.snapshot.entries;
+  for (const parent of parents) {
+    if (store.docMode) {
+      // Doc mode wrinkle (见函数顶部大注释):一条 doc 文件 add/unlink 会改变整条
+      // 祖先链的可见性,需要 refetch 所有已 cache 的祖先。
+      let cursor: string | null = parent;
+      while (cursor !== null) {
+        if (currentEntries.has(cursor)) void fetchDir(store, cursor);
+        if (cursor === ROOT_KEY) break;
+        const idx = cursor.lastIndexOf('/');
+        cursor = idx < 0 ? ROOT_KEY : cursor.slice(0, idx);
+      }
+    } else if (currentEntries.has(parent)) {
+      void fetchDir(store, parent);
+    }
+  }
+}
+
 /** 最后一个订阅者离开:停 watcher、从 stores 表移除。store 对象被回收。 */
 function disposeStore(store: FileTreeStore): void {
+  if (store.refreshTimer !== null) {
+    window.clearTimeout(store.refreshTimer);
+    store.refreshTimer = null;
+  }
+  store.refreshParents.clear();
   if (store.watcherOff) {
     store.watcherOff();
     store.watcherOff = null;
