@@ -1032,6 +1032,7 @@ class RpcRouter:
                 user=str(payload.get("user") or ""),
                 auth=str(payload.get("auth") or "key"),
                 secret=str(payload.get("secret") or ""),
+                new_id=str(payload.get("new_id") or payload.get("id") or ""),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

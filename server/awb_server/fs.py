@@ -2141,22 +2141,44 @@ def update_ssh_host(
     user: str,
     auth: str,
     secret: str,
+    new_id: str | None = None,
 ) -> dict[str, Any]:
-    _validate_ssh_host(id, host, port, user)
+    next_id = (new_id or id).strip()
+    _validate_ssh_host(next_id, host, port, user)
     hosts = _load_ssh_hosts(ssh_dir)
     target = next((h for h in hosts if h["id"] == id), None)
     if target is None:
         raise FsError("host not found", "ssh_not_found")
+    if next_id != id and any(h["id"] == next_id for h in hosts):
+        raise FsError("host id already exists", "ssh_duplicate_id")
+    old_secret_path = _ssh_secret_path(ssh_dir, id)
     if secret and secret.strip():
         if not _is_valid_auth(auth, secret):
             raise FsError("secret required for chosen auth method", "ssh_missing_secret")
-        _write_ssh_secret(ssh_dir, id, secret)
+        _write_ssh_secret(ssh_dir, next_id, secret)
+        if next_id != id:
+            try:
+                old_secret_path.unlink()
+            except OSError:
+                pass
+    elif next_id != id:
+        try:
+            secret_text = old_secret_path.read_text(encoding="utf-8")
+        except OSError:
+            secret_text = ""
+        if secret_text:
+            _write_ssh_secret(ssh_dir, next_id, secret_text)
+        try:
+            old_secret_path.unlink()
+        except OSError:
+            pass
+    target["id"] = next_id
     target["host"] = host.strip()
     target["port"] = int(port or 22)
     target["user"] = user.strip()
     target["auth"] = auth or target.get("auth") or "key"
     _save_ssh_hosts(ssh_dir, hosts)
-    return {"id": id, "updated": True}
+    return {"id": next_id, "updated": True}
 
 
 def remove_ssh_host(ssh_dir: Path, *, id: str) -> dict[str, Any]:

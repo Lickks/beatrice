@@ -3062,7 +3062,8 @@
         "testing": "연결 확인 중…",
         "test": "연결 테스트",
         "testOk": "연결되었습니다",
-        "secretUnchanged": "비워 두면 기존 키 또는 비밀번호를 유지합니다"
+        "secretUnchanged": "비워 두면 기존 키 또는 비밀번호를 유지합니다",
+        "secretSaved": "저장됨. 비워 두면 변경하지 않습니다"
       }
     },
     "tina": {

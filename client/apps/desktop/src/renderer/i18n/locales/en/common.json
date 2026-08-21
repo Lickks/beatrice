@@ -2848,7 +2848,8 @@
         "testing": "Testing connection…",
         "test": "Test connection",
         "testOk": "Connected",
-        "secretUnchanged": "Leave blank to keep the current key or password"
+        "secretUnchanged": "Leave blank to keep the current key or password",
+        "secretSaved": "Saved. Leave blank to keep it."
       },
       "hook": {
         "description": "Connect Slack and Telegram to the same Beatrice. Messages are dispatched to this device and share its project list and session runner; each provider keeps its own account and preferences.",

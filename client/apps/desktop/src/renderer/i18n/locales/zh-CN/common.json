@@ -2847,7 +2847,8 @@
         "testing": "测试连接中…",
         "test": "测试连接",
         "testOk": "连接成功",
-        "secretUnchanged": "留空则沿用原来的密钥或密码"
+        "secretUnchanged": "留空则沿用原来的密钥或密码",
+        "secretSaved": "已保存，留空则不修改"
       },
       "hook": {
         "description": "把 Slack 和 Telegram 接入同一个 Beatrice：消息都会派发到这台设备，共享项目清单与 session 执行链；账号绑定和运行偏好按渠道隔离。",

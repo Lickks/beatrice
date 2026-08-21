@@ -67,6 +67,16 @@ def test_add_password_stores_secret_not_in_list(tmp_path: Path) -> None:
     assert _ssh_secret_path(d, "db").read_text(encoding="utf-8") == "P@ssw0rd"
 
 
+def test_update_can_rename_alias(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="旧名", host="h", port=22, user="u", auth="key", secret="KEY")
+    update_ssh_host(d, id="旧名", host="h", port=22, user="u", auth="key", secret="", new_id="新名")
+    hosts = list_ssh_hosts(d)
+    assert hosts[0]["id"] == "新名"
+    assert _ssh_secret_path(d, "新名").read_text(encoding="utf-8") == "KEY"
+    assert not _ssh_secret_path(d, "旧名").exists()
+
+
 def test_update_can_switch_auth_and_secret(tmp_path: Path) -> None:
     d = _ssh_dir(tmp_path)
     add_ssh_host(

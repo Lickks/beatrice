@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, Server, Trash2, Loader2, Pencil } from 'lucide-react';
+import { Plus, Server, Trash2, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -211,6 +211,7 @@ export function AwbRemoteHostsSection() {
       if (isEditing && editingId) {
         await rpc('ssh_host_update', {
           id: editingId,
+          new_id: id.trim(),
           host: remoteHost.trim(),
           port: Number(port) || 22,
           user: user.trim(),
@@ -304,9 +305,18 @@ export function AwbRemoteHostsSection() {
           {hosts.map((h, index) => (
             <li
               key={h.id}
-              className="flex items-center gap-3 px-5 py-4"
               style={index === 0 ? undefined : { borderTop: '1px solid var(--settings-theme-card-border)' }}
             >
+              <div className="flex items-center gap-3 px-5 py-4">
+              <button
+                type="button"
+                onClick={() => (editingId === h.id ? (setShowForm(false), resetForm()) : startEdit(h))}
+                aria-label={t(editingId === h.id ? 'settings.remote.button.collapse' : 'settings.remote.button.expand')}
+                className="flex h-5 w-5 items-center justify-center transition-colors"
+                style={{ color: 'var(--settings-integration-subtitle)' }}
+              >
+                {editingId === h.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              </button>
               <div
                 className="flex h-9 w-9 items-center justify-center rounded-lg"
                 style={{
@@ -355,20 +365,6 @@ export function AwbRemoteHostsSection() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => startEdit(h)}
-                  disabled={busyTest === h.id || busyRemove === h.id}
-                  aria-label={t('settings.remote.button.edit')}
-                  title={t('settings.remote.button.edit')}
-                  className={cn(
-                    'flex h-8 w-8 items-center justify-center rounded-full transition-colors',
-                    (busyTest === h.id || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
-                  )}
-                  style={{ color: 'var(--settings-integration-subtitle)' }}
-                >
-                  <Pencil size={14} />
-                </button>
-                <button
-                  type="button"
                   onClick={() => void testSaved(h.id)}
                   disabled={busyTest === h.id || busyRemove === h.id}
                   className={cn(
@@ -401,6 +397,7 @@ export function AwbRemoteHostsSection() {
                   {busyRemove === h.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={16} />}
                 </button>
               </div>
+              </div>
             </li>
           ))}
         </ul>
@@ -410,7 +407,7 @@ export function AwbRemoteHostsSection() {
         <form
           onSubmit={(ev) => void onSubmit(ev)}
           className="flex flex-col gap-3 px-5 py-4"
-          style={hosts.length > 0 ? { borderTop: '1px solid var(--settings-theme-card-border)' } : undefined}
+          style={{ borderTop: '1px solid var(--settings-theme-card-border)' }}
         >
           <p
             className="text-13 font-medium"
@@ -426,7 +423,6 @@ export function AwbRemoteHostsSection() {
               placeholder="web-1"
               value={id}
               onChange={setId}
-              disabled={isEditing}
             />
             <LabeledInput
               label={t('settings.remote.add.hostname')}
@@ -491,7 +487,7 @@ export function AwbRemoteHostsSection() {
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
                   placeholder={isEditing
-                    ? t('settings.remoteControl.awbHosts.secretUnchanged')
+                    ? t('settings.remoteControl.awbHosts.secretSaved')
                     : '-----BEGIN OPENSSH PRIVATE KEY-----'}
                 />
               </label>
@@ -501,6 +497,7 @@ export function AwbRemoteHostsSection() {
                 type="password"
                 value={secret}
                 onChange={setSecret}
+                placeholder={isEditing ? t('settings.remoteControl.awbHosts.secretSaved') : undefined}
               />
             )}
           </div>
