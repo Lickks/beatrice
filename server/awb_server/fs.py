@@ -2009,6 +2009,23 @@ SSH_PROBE_BUNDLE = Path("/opt/awb/cc-mgr/beatrice-ssh.cjs")
 SSH_PROBE_TIMEOUT_SEC = 15.0
 
 
+def claim_ssh_tree(ssh_dir: Path, *, uid: int | None, gid: int | None) -> None:
+    """Make the operator SSH tree owned by the operator, including leftovers.
+
+    Server RPC runs as root. Files created under ``$HOME/.ssh`` must be
+    readable by the operator Claude process (``awb_*``). Call this on every
+    SSH RPC so old root-owned files are repaired, not just new writes.
+    """
+    ssh_dir.mkdir(parents=True, exist_ok=True)
+    (ssh_dir / SSH_KEYS_DIR).mkdir(parents=True, exist_ok=True)
+    chown_path_to_operator(ssh_dir, uid=uid, gid=gid, mode=0o700)
+    chown_path_to_operator(ssh_dir / SSH_KEYS_DIR, uid=uid, gid=gid, mode=0o700)
+    chown_tree_to_operator(ssh_dir, uid=uid, gid=gid)
+    hosts = _ssh_hosts_path(ssh_dir)
+    if hosts.is_file():
+        chown_path_to_operator(hosts, uid=uid, gid=gid, mode=0o600)
+
+
 def _ssh_hosts_path(ssh_dir: Path) -> Path:
     return ssh_dir / SSH_HOSTS_FILE
 

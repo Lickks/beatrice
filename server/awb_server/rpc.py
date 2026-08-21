@@ -958,12 +958,10 @@ class RpcRouter:
         assert ctx.operator is not None
         root = Path(ctx.operator.personal_root).resolve()
         ssh_dir = root / "home" / ".ssh"
-        ssh_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fsmod.chown_path_to_operator(
+        fsmod.claim_ssh_tree(
             ssh_dir,
             uid=ctx.operator.unix_uid,
             gid=ctx.operator.unix_gid,
-            mode=0o700,
         )
         return root, ssh_dir
 

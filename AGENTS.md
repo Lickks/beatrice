@@ -198,6 +198,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
   4. 等日志出现 `Maker initialized` / `registering maker:* IPC handlers` 后再让用户验收
 - 原因：HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏/控制台红字
 - Server（Docker 8788）仅在 server 代码变更时 rebuild；纯桌面 UI 改动不必动 Docker
+- **Linux 文件权限是功能正确性的一部分：** 新增或修改任何写入 `/data/operators/<user>/`、operator `HOME`、workspace、`state`、`~/.ssh` 的 Server RPC/后台任务时，必须明确设置当前 operator 的 UID/GID 和目录/文件 mode；不能让 root 创建的文件留给 `awb_*` 进程使用。至少补一条「root 写入后 operator 可读写」测试，并在容器中用 `stat` 验证属主和权限。涉及 Claude/cc-mgr 读取的文件，必须从 operator 身份实际读取验证，不能只验证 root 能读。
 - 下列控制台报错 = 同一类 Vite 旧缓存，按上面步骤清缓存再完整 `pnpm dev`，不要半热更硬撑：
   - `Failed to fetch dynamically imported module: .../App.tsx`
   - `/@fs/C:/Document**/EDU.js` 或 `chunk-LGZAREDU.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）
