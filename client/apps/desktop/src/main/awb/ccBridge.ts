@@ -40,6 +40,8 @@ const BRIDGE_READY_TIMEOUT_MS = 20_000;
 export const BRIDGE_PING_INTERVAL_MS = 25_000;
 /** Close the bridge if a ping gets no pong (control frames still pass). */
 export const BRIDGE_PING_TIMEOUT_MS = 10_000;
+/** After WS open, wait this long for an immediate 4401 / auth_required kick. */
+export const BRIDGE_AUTH_SETTLE_MS = 100;
 
 type BridgeSocket = {
   readyState: number;
@@ -53,6 +55,7 @@ type BridgeSocket = {
   on(event: 'error', listener: (err: Error) => void): void;
   on(event: 'open', listener: () => void): void;
   on(event: 'pong', listener: () => void): void;
+  off?(event: string, listener: (...args: unknown[]) => void): void;
 };
 
 /**
@@ -119,6 +122,93 @@ export class AwbCcBridgeError extends Error {
   }
 }
 
+function wsPayloadText(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim();
+  if (Buffer.isBuffer(raw)) return raw.toString('utf8').trim();
+  if (raw instanceof ArrayBuffer) return Buffer.from(raw).toString('utf8').trim();
+  return '';
+}
+
+/** Node expired tickets are accepted then kicked with this JSON + close 4401. */
+export function isAwbCcMgrUnauthorizedPayload(raw: unknown): boolean {
+  const text = wsPayloadText(raw);
+  if (!text) return false;
+  try {
+    const parsed = JSON.parse(text) as { code?: unknown; error?: unknown };
+    return parsed.code === 'auth_required' || parsed.error === 'unauthorized';
+  } catch {
+    return false;
+  }
+}
+
+export type AwbCcMgrPostOpenResult =
+  | { kind: 'ready' }
+  | { kind: 'unauthorized' }
+  | { kind: 'closed'; code: number; reason: string };
+
+/**
+ * After the WebSocket handshake, the node may still kick an expired ticket
+ * with `auth_required` + close 4401. Wait briefly before writing hello.
+ */
+export function watchAwbCcMgrAuthKick(ws: BridgeSocket): {
+  result: Promise<AwbCcMgrPostOpenResult>;
+  settle: (settleMs?: number) => Promise<AwbCcMgrPostOpenResult>;
+} {
+  let settled = false;
+  let finish!: (result: AwbCcMgrPostOpenResult) => void;
+  const result = new Promise<AwbCcMgrPostOpenResult>((resolve) => {
+    finish = (next) => {
+      if (settled) return;
+      settled = true;
+      ws.off?.('message', onMessage);
+      ws.off?.('close', onClose);
+      resolve(next);
+    };
+  });
+  const onMessage = (data: unknown): void => {
+    if (isAwbCcMgrUnauthorizedPayload(data)) finish({ kind: 'unauthorized' });
+  };
+  const onClose = (code: unknown, reason?: unknown): void => {
+    const numericCode = typeof code === 'number' ? code : 0;
+    const text = wsPayloadText(reason);
+    if (numericCode === 4401 || isAwbCcMgrUnauthorizedPayload(text)) {
+      finish({ kind: 'unauthorized' });
+      return;
+    }
+    finish({ kind: 'closed', code: numericCode, reason: text });
+  };
+  ws.on('message', onMessage);
+  ws.on('close', onClose as (code: number, reason: Buffer) => void);
+  const settle = async (settleMs = BRIDGE_AUTH_SETTLE_MS): Promise<AwbCcMgrPostOpenResult> => {
+    if (settled) return result;
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, settleMs);
+      timer.unref?.();
+    });
+    if (!settled) {
+      if (ws.readyState === ws.OPEN) finish({ kind: 'ready' });
+      else finish({ kind: 'closed', code: 0, reason: 'websocket not open' });
+    }
+    return result;
+  };
+  return { result, settle };
+}
+
+export function waitForAwbCcMgrPostOpen(
+  ws: BridgeSocket,
+  opts: { settleMs?: number } = {},
+): Promise<AwbCcMgrPostOpenResult> {
+  return watchAwbCcMgrAuthKick(ws).settle(opts.settleMs);
+}
+
+function closeDetail(code: number, reason: string): string {
+  const text = reason.trim();
+  if (code && text) return ` close ${code} ${text}`;
+  if (code) return ` close ${code}`;
+  if (text) return ` ${text}`;
+  return '';
+}
+
 /** Wrap a `ws`-compatible WebSocket into a Node Duplex for RpcClient. */
 export function wsToDuplex(ws: BridgeSocket): Duplex {
   const duplex = new Duplex({
@@ -179,6 +269,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
   const ws = new WebSocket(wsUrl, {
     headers: { Authorization: `Bearer ${credentials.nodeAccessToken}` },
   });
+  const authKick = watchAwbCcMgrAuthKick(ws as never);
 
   const ready = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -208,19 +299,58 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     });
   });
 
-  try {
-    await ready;
-  } catch (err) {
+  const retryAfterRefresh = async (): Promise<{
+    ws: BridgeSocket;
+    client: RpcClient;
+    dispose: () => void;
+  }> => {
     try {
       ws.terminate();
     } catch {
       /* ignore */
     }
+    await refreshAwbSession();
+    return openAwbCcBridge(true);
+  };
+
+  try {
+    await ready;
+  } catch (err) {
     if (err instanceof AwbCcBridgeError && err.code === 'node_unauthorized' && !refreshed) {
-      await refreshAwbSession();
-      return openAwbCcBridge(true);
+      log.info('awb cc-mgr handshake unauthorized; refreshing node token');
+      return retryAfterRefresh();
+    }
+    try {
+      ws.terminate();
+    } catch {
+      /* ignore */
     }
     throw err;
+  }
+
+  const postOpen = await authKick.settle();
+  if (postOpen.kind === 'unauthorized') {
+    if (!refreshed) {
+      log.info('awb cc-mgr kicked after open; refreshing node token');
+      return retryAfterRefresh();
+    }
+    try {
+      ws.terminate();
+    } catch {
+      /* ignore */
+    }
+    throw new AwbCcBridgeError('cc-mgr bridge unauthorized', 'node_unauthorized');
+  }
+  if (postOpen.kind === 'closed') {
+    try {
+      ws.terminate();
+    } catch {
+      /* ignore */
+    }
+    throw new AwbCcBridgeError(
+      `cc-mgr bridge closed before hello${closeDetail(postOpen.code, postOpen.reason)}`,
+      'bridge_closed',
+    );
   }
 
   const duplex = wsToDuplex(ws as never);
@@ -229,6 +359,15 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     onError: (err) => log.warn('awb cc-mgr bridge client error', { error: err.message }),
     onClose: () => log.debug('awb cc-mgr bridge closed'),
   });
+
+  let helloClose: { code: number; reason: string } | null = null;
+  const onHelloClose = (code: unknown, reason?: unknown): void => {
+    helloClose = {
+      code: typeof code === 'number' ? code : 0,
+      reason: wsPayloadText(reason),
+    };
+  };
+  ws.on('close', onHelloClose as (code: number, reason: Buffer) => void);
 
   try {
     const hello = await client.hello({ timeoutMs: RPC_REQUEST_TIMEOUT_MS });
@@ -239,15 +378,26 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
   } catch (err) {
     stopHeartbeat();
     client.dispose();
+    const unauthorized =
+      helloClose?.code === 4401 ||
+      isAwbCcMgrUnauthorizedPayload(helloClose?.reason) ||
+      /auth_required|unauthorized/i.test(err instanceof Error ? err.message : String(err));
+    if (unauthorized && !refreshed) {
+      log.info('awb cc-mgr hello unauthorized; refreshing node token');
+      return retryAfterRefresh();
+    }
     try {
       ws.terminate();
     } catch {
       /* ignore */
     }
+    const detail = helloClose ? closeDetail(helloClose.code, helloClose.reason) : '';
     throw new AwbCcBridgeError(
-      `cc-mgr hello failed: ${err instanceof Error ? err.message : String(err)}`,
-      'hello_failed',
+      `cc-mgr hello failed: ${err instanceof Error ? err.message : String(err)}${detail}`,
+      unauthorized ? 'node_unauthorized' : 'hello_failed',
     );
+  } finally {
+    ws.off?.('close', onHelloClose);
   }
 
   return {

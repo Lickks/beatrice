@@ -6,6 +6,9 @@ import {
   BRIDGE_PING_INTERVAL_MS,
   BRIDGE_PING_TIMEOUT_MS,
   attachBridgeHeartbeat,
+  isAwbCcMgrUnauthorizedPayload,
+  waitForAwbCcMgrPostOpen,
+  watchAwbCcMgrAuthKick,
   wsToDuplex,
 } from '../ccBridge.js';
 
@@ -78,5 +81,43 @@ describe('attachBridgeHeartbeat', () => {
     expect(ws.ping).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
     expect(ws.terminate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isAwbCcMgrUnauthorizedPayload', () => {
+  it('recognizes the node 4401 kick JSON', () => {
+    expect(
+      isAwbCcMgrUnauthorizedPayload('{"error":"unauthorized","code":"auth_required"}'),
+    ).toBe(true);
+    expect(isAwbCcMgrUnauthorizedPayload(Buffer.from('{"code":"auth_required"}'))).toBe(true);
+    expect(isAwbCcMgrUnauthorizedPayload('{"type":"response","id":1}')).toBe(false);
+  });
+});
+
+describe('waitForAwbCcMgrPostOpen', () => {
+  it('treats an immediate auth_required message as unauthorized', async () => {
+    const ws = new FakeWebSocket();
+    const pending = waitForAwbCcMgrPostOpen(ws, { settleMs: 50 });
+    ws.emit('message', '{"error":"unauthorized","code":"auth_required"}');
+    await expect(pending).resolves.toEqual({ kind: 'unauthorized' });
+  });
+
+  it('treats close 4401 as unauthorized', async () => {
+    const ws = new FakeWebSocket();
+    const pending = waitForAwbCcMgrPostOpen(ws, { settleMs: 50 });
+    ws.emit('close', 4401, Buffer.from(''));
+    await expect(pending).resolves.toEqual({ kind: 'unauthorized' });
+  });
+
+  it('is ready when the socket stays open', async () => {
+    const ws = new FakeWebSocket();
+    await expect(waitForAwbCcMgrPostOpen(ws, { settleMs: 20 })).resolves.toEqual({ kind: 'ready' });
+  });
+
+  it('still sees 4401 when the kick happens before settle starts', async () => {
+    const ws = new FakeWebSocket();
+    const watch = watchAwbCcMgrAuthKick(ws);
+    ws.emit('close', 4401, Buffer.from(''));
+    await expect(watch.settle(20)).resolves.toEqual({ kind: 'unauthorized' });
   });
 });
