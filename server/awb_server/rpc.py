@@ -84,6 +84,12 @@ class RpcRouter:
             "ssh_host_secret": self.ssh_host_secret,
             "ssh_target_get": self.ssh_target_get,
             "ssh_target_set": self.ssh_target_set,
+            "ssh_fs_list": self.ssh_fs_list,
+            "ssh_fs_tree": self.ssh_fs_tree,
+            "ssh_fs_stat": self.ssh_fs_stat,
+            "ssh_fs_read": self.ssh_fs_read,
+            "ssh_fs_write": self.ssh_fs_write,
+            "ssh_fs_grep": self.ssh_fs_grep,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -1265,6 +1271,43 @@ class RpcRouter:
         # target would keep serving the stale host.
         self._ssh_release(ctx, host_id)
         return result
+
+    # ── beatrice_ssh: remote filesystem (file tree / editor) ──────────────────
+
+    def _ssh_fs(self, ctx: AuthContext, op: str, params: dict[str, Any], keys: tuple[str, ...]) -> Any:
+        """Forward one fs op to the helper, passing only the keys it accepts.
+
+        The helper owns the connection pool, so a file tree that expands ten
+        directories pays one SSH handshake, not ten.
+        """
+        require_operator(ctx)
+        payload = _params(params)
+        host = str(payload.get("host") or "").strip()
+        if not host:
+            raise RpcError("host required", "bad_params")
+        args: dict[str, Any] = {"host": host}
+        for key in keys:
+            if payload.get(key) is not None:
+                args[key] = payload[key]
+        return self._ssh_call(ctx, op, args)
+
+    def ssh_fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_list", params, ("path",))
+
+    def ssh_fs_tree(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_tree", params, ("path", "cap", "max_depth"))
+
+    def ssh_fs_stat(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_stat", params, ("path",))
+
+    def ssh_fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_read", params, ("path", "max_bytes"))
+
+    def ssh_fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_write", params, ("path", "content"))
+
+    def ssh_fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_grep", params, ("path", "pattern", "max_matches"))
 
     # ── beatrice_ssh: per-session default target ──────────────────────────────
 
