@@ -8,7 +8,7 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, Server } from 'lucide-react';
+import { CheckCircle2, RefreshCcw, Server } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Spinner } from '@/components/ui/spinner';
@@ -51,6 +51,29 @@ export function AwbModelCatalogSection() {
         </p>
       </div>
 
+      {/* 读不到目录时保留整块框架，用提示条如实说明失败原因并给重试入口 */}
+      {catalog.error ? (
+        <div className="flex items-start gap-3 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-[18px] py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-12 leading-[1.5] text-[var(--settings-section-sublabel)]">
+              {t('settings.awb.catalog.loadFailed')}
+            </p>
+            <p className="mt-0.5 truncate text-10 leading-4 text-[var(--settings-section-sublabel)] opacity-70">
+              {catalog.error}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => catalog.refetch()}
+            disabled={catalog.loading}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--settings-theme-card-border)] px-3 text-11 font-medium text-[var(--settings-section-sublabel)] transition-colors hover:bg-[var(--surface-hover-soft)] disabled:opacity-50"
+          >
+            <RefreshCcw size={12} />
+            {t('settings.remote.detail.button.refresh')}
+          </button>
+        </div>
+      ) : null}
+
       {/* Server 身份与来源 */}
       <div className="flex items-center gap-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-[18px] py-3 text-12 text-[var(--settings-section-sublabel)]">
         <Server size={14} className="shrink-0 opacity-70" aria-hidden="true" />
@@ -65,10 +88,6 @@ export function AwbModelCatalogSection() {
         <div className="flex items-center gap-2 rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-[18px] py-5 text-13 text-[var(--settings-section-sublabel)]">
           <Spinner size={16} />
           {t('settings.awb.catalog.loading')}
-        </div>
-      ) : models.length === 0 ? (
-        <div className="rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)] px-[18px] py-5 text-13 text-[var(--settings-section-sublabel)]">
-          {t('settings.awb.catalog.empty')}
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-[var(--settings-theme-card-border)] bg-[var(--settings-theme-card-bg)]">
@@ -87,6 +106,16 @@ export function AwbModelCatalogSection() {
               </tr>
             </thead>
             <tbody>
+              {models.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={3}
+                    className="px-[18px] py-5 text-13 text-[var(--settings-section-sublabel)]"
+                  >
+                    {t('settings.awb.catalog.empty')}
+                  </td>
+                </tr>
+              ) : null}
               {models.map((m) => {
                 const isDefault = m.id === defaultModel;
                 return (
@@ -127,12 +156,6 @@ export function AwbModelCatalogSection() {
             </tbody>
           </table>
         </div>
-      )}
-
-      {catalog.error && (
-        <p className="text-12 leading-[1.5] text-[var(--settings-section-sublabel)] opacity-80">
-          {t('settings.awb.catalog.loadFailed')}
-        </p>
       )}
     </div>
   );

@@ -5,7 +5,7 @@
  * Mirrors useDeviceProviders' cache+inflight pattern but talks AWB RPC, not device-link.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   fallbackAwbRemoteCatalog,
@@ -23,6 +23,8 @@ let cache: AwbRemoteCatalog | null = null;
 let cacheUpdatedAt = 0;
 let inflight: Promise<AwbRemoteCatalog> | null = null;
 let gen = 0;
+/** 最近一次拉取失败的原因；缓存里存的是兜底目录时靠它如实告诉用户读取失败。 */
+let lastError: string | null = null;
 const listeners = new Set<(event: AwbCatalogEvent) => void>();
 
 export type AwbCatalogEvent =
@@ -61,6 +63,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
         cache = catalog;
         cacheUpdatedAt = Date.now();
         inflight = null;
+        lastError = null;
         notify({ status: 'ready', catalog });
       }
       return catalog;
@@ -72,6 +75,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
         cache = catalog;
         cacheUpdatedAt = Date.now();
         inflight = null;
+        lastError = msg;
         notify({ status: 'error', error: msg, catalog });
       }
       return catalog;
@@ -87,6 +91,7 @@ export function evictAwbRemoteCatalog(): void {
   cache = null;
   cacheUpdatedAt = 0;
   inflight = null;
+  lastError = null;
 }
 
 export function prefetchAwbRemoteCatalog(): void {
@@ -104,6 +109,8 @@ export interface UseAwbRemoteCatalogResult {
   loading: boolean;
   error: string | null;
   source: string | null;
+  /** 丢掉缓存重新拉一次目录，供「读取失败 → 刷新」这类入口调用。 */
+  refetch: () => void;
 }
 
 export function useAwbRemoteCatalog(
@@ -114,7 +121,7 @@ export function useAwbRemoteCatalog(
     active ? cache : null,
   );
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => (active ? lastError : null));
 
   useEffect(() => {
     if (!active) {
@@ -154,7 +161,7 @@ export function useAwbRemoteCatalog(
       setCatalog(cache);
       const expired = Date.now() - cacheUpdatedAt >= CACHE_TTL_MS;
       setLoading(expired);
-      setError(null);
+      setError(lastError);
       if (expired) {
         void fetchCatalog().then((c) => {
           setCatalog(c);
@@ -177,6 +184,19 @@ export function useAwbRemoteCatalog(
     };
   }, [active]);
 
+  const refetch = useCallback(() => {
+    if (!active) return;
+    evictAwbRemoteCatalog();
+    setLoading(true);
+    setError(null);
+    void fetchCatalog()
+      .then((c) => {
+        setCatalog(c);
+        setError(lastError);
+      })
+      .finally(() => setLoading(false));
+  }, [active]);
+
   return {
     active,
     providers: catalog?.providers ?? [],
@@ -185,5 +205,6 @@ export function useAwbRemoteCatalog(
     loading,
     error,
     source: catalog?.source ?? null,
+    refetch,
   };
 }
