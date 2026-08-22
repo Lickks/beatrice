@@ -141,6 +141,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 个性化 | 子代理默认模型（含 Codex 护栏） | `SettingsView` 不渲染 `SubagentModelSection` |
 | 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
+| 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |
 | 个性化 · 记忆 | Codex / Pi 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
 | 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |

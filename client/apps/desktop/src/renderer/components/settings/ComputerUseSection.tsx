@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import accessibilityPermissionIcon from '@/assets/system-settings/accessibility-icon.png';
 import screenRecordingPermissionIcon from '@/assets/system-settings/screen-recording-icon.png';
 import { toast } from '@/lib/toast';
@@ -197,6 +198,10 @@ export function ComputerUseSection({
   workingDir,
 }: ComputerUseSectionProps) {
   const { t } = useTranslation();
+  // Android 自动化靠本机 adb 连本机设备,AWB 会话的 Claude 跑在 Server 节点上
+  // (awb-cc 只注入 beatrice_ssh / beatrice_helper),cindy_android 永远到不了对面。
+  // 产品模式下整节不渲染,mount 也不做 adb 探测。
+  const androidVisible = !isAwbProductModeEnabled();
   // null = not loaded yet (blank, no flash). After load, all resolve.
   const [browserEnabled, setBrowserEnabled] = useState<boolean | null>(null);
   const [androidEnabled, setAndroidEnabled] = useState<boolean | null>(null);
@@ -416,6 +421,7 @@ export function ComputerUseSection({
   const browserBackendHealthSeqRef = useRef(0);
 
   useEffect(() => {
+    if (!androidVisible) return;
     let cancelled = false;
     setAndroidStatus(null);
     setAndroidStatusPending(true);
@@ -467,7 +473,7 @@ export function ComputerUseSection({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [androidVisible]);
 
   useEffect(() => {
     if (androidAdbPathEdited) return;
@@ -1573,235 +1579,239 @@ export function ComputerUseSection({
         ) : null}
       </div>
 
-      <div aria-hidden="true" className="h-px bg-[var(--settings-theme-card-border)]" />
+      {androidVisible ? (
+        <>
+        <div aria-hidden="true" className="h-px bg-[var(--settings-theme-card-border)]" />
 
-      <div
-        id="automation-android"
-        className={cn(
-          'flex flex-col overflow-hidden rounded-xl',
-          'bg-[var(--settings-theme-card-bg)]',
-          'border border-[var(--settings-theme-card-border)]',
-        )}
-      >
-        <div className="flex items-center justify-between gap-3 px-4 py-[14px]">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className={cn(
-                'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                'bg-[var(--settings-input-bg)]',
-              )}
-            >
-              <Smartphone size={16} className="text-[var(--settings-section-title)]" />
-            </div>
-            <div className="flex min-w-0 flex-col gap-[8px]">
-              <p className="truncate text-14 font-medium leading-none text-[var(--settings-section-title)]">
-                {t('settings.computerUse.android.title')}
-              </p>
-              <p className="truncate text-12 leading-none text-[var(--settings-section-desc)]">
-                {t('settings.computerUse.android.description')}
-              </p>
-            </div>
-          </div>
-          <Switch
-            checked={androidEnabled ?? false}
-            disabled={androidEnabled === null || androidTogglePending}
-            onCheckedChange={handleToggleAndroid}
-            aria-label={t('settings.computerUse.android.toggleAria')}
-          />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--settings-theme-card-border)] px-4 py-[14px]">
-          <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
-              {t('settings.computerUse.android.device.title')}
-            </p>
-            <p className="min-w-0 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-              {androidDeviceStatusText}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  disabled={androidDevicePending || !androidStatus}
-                  className={cn(ACTION_BUTTON_CLASS, 'max-w-[260px] px-2.5')}
-                  aria-label={t('settings.computerUse.android.device.ariaLabel')}
-                  title={configuredDefaultAndroidDevice ?? undefined}
-                >
-                  <Smartphone size={12} className="shrink-0" />
-                  <span className="truncate">{androidDeviceTriggerLabel}</span>
-                  <ChevronDown size={12} className="shrink-0 opacity-60" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
+        <div
+          id="automation-android"
+          className={cn(
+            'flex flex-col overflow-hidden rounded-xl',
+            'bg-[var(--settings-theme-card-bg)]',
+            'border border-[var(--settings-theme-card-border)]',
+          )}
+        >
+          <div className="flex items-center justify-between gap-3 px-4 py-[14px]">
+            <div className="flex min-w-0 items-center gap-3">
+              <div
                 className={cn(
-                  'min-w-[260px] max-w-[360px]',
-                  'border border-[var(--settings-input-border)]',
-                  'bg-[var(--settings-theme-card-bg)] text-[var(--settings-section-title)]',
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
+                  'bg-[var(--settings-input-bg)]',
                 )}
               >
-                <DropdownMenuItem
-                  onClick={() => void handleSelectAndroidDevice(ANDROID_AUTO_DEVICE_VALUE)}
-                  className="flex items-start gap-2"
+                <Smartphone size={16} className="text-[var(--settings-section-title)]" />
+              </div>
+              <div className="flex min-w-0 flex-col gap-[8px]">
+                <p className="truncate text-14 font-medium leading-none text-[var(--settings-section-title)]">
+                  {t('settings.computerUse.android.title')}
+                </p>
+                <p className="truncate text-12 leading-none text-[var(--settings-section-desc)]">
+                  {t('settings.computerUse.android.description')}
+                </p>
+              </div>
+            </div>
+            <Switch
+              checked={androidEnabled ?? false}
+              disabled={androidEnabled === null || androidTogglePending}
+              onCheckedChange={handleToggleAndroid}
+              aria-label={t('settings.computerUse.android.toggleAria')}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--settings-theme-card-border)] px-4 py-[14px]">
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
+                {t('settings.computerUse.android.device.title')}
+              </p>
+              <p className="min-w-0 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
+                {androidDeviceStatusText}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={androidDevicePending || !androidStatus}
+                    className={cn(ACTION_BUTTON_CLASS, 'max-w-[260px] px-2.5')}
+                    aria-label={t('settings.computerUse.android.device.ariaLabel')}
+                    title={configuredDefaultAndroidDevice ?? undefined}
+                  >
+                    <Smartphone size={12} className="shrink-0" />
+                    <span className="truncate">{androidDeviceTriggerLabel}</span>
+                    <ChevronDown size={12} className="shrink-0 opacity-60" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className={cn(
+                    'min-w-[260px] max-w-[360px]',
+                    'border border-[var(--settings-input-border)]',
+                    'bg-[var(--settings-theme-card-bg)] text-[var(--settings-section-title)]',
+                  )}
                 >
-                  <Check
-                    size={14}
-                    className={cn('mt-0.5 shrink-0', !configuredDefaultAndroidDevice ? 'opacity-100' : 'opacity-0')}
-                  />
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate text-13 font-medium">
-                      {t('settings.computerUse.android.device.auto')}
-                    </span>
-                    <span className="truncate text-11 text-[var(--settings-section-desc)]">
-                      {t('settings.computerUse.android.device.autoHint')}
-                    </span>
-                  </div>
-                </DropdownMenuItem>
-                {hasStaleConfiguredAndroidDevice ? (
                   <DropdownMenuItem
-                    onClick={() => void handleSelectAndroidDevice(configuredDefaultAndroidDevice ?? '')}
+                    onClick={() => void handleSelectAndroidDevice(ANDROID_AUTO_DEVICE_VALUE)}
                     className="flex items-start gap-2"
                   >
-                    <Check size={14} className="mt-0.5 shrink-0 opacity-100" />
+                    <Check
+                      size={14}
+                      className={cn('mt-0.5 shrink-0', !configuredDefaultAndroidDevice ? 'opacity-100' : 'opacity-0')}
+                    />
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="truncate text-13 font-medium">
-                        {configuredDefaultAndroidDevice}
+                        {t('settings.computerUse.android.device.auto')}
                       </span>
                       <span className="truncate text-11 text-[var(--settings-section-desc)]">
-                        {t('settings.computerUse.android.device.unavailable')}
+                        {t('settings.computerUse.android.device.autoHint')}
                       </span>
                     </div>
                   </DropdownMenuItem>
-                ) : null}
-                {androidDevices.length === 0 ? (
-                  <div className="px-2 py-2 text-12 text-[var(--settings-section-desc)]">
-                    {t('settings.computerUse.android.device.none')}
-                  </div>
-                ) : (
-                  androidDevices.map((device) => {
-                    const selected = configuredDefaultAndroidDevice === device.device_serial;
-                    const ready = device.state === 'device';
-                    return (
-                      <DropdownMenuItem
-                        key={device.device_serial}
-                        disabled={!ready}
-                        onClick={() => void handleSelectAndroidDevice(device.device_serial)}
-                        className="flex items-start gap-2"
-                      >
-                        <Check
-                          size={14}
-                          className={cn('mt-0.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
-                        />
-                        <div className="flex min-w-0 flex-col gap-0.5">
-                          <span className="truncate text-13 font-medium">
-                            {androidDeviceLabel(device)}
-                          </span>
-                          <span className="truncate text-11 text-[var(--settings-section-desc)]">
-                            {ready
-                              ? t('settings.computerUse.android.device.ready')
-                              : t('settings.computerUse.android.device.state', { state: device.state })}
-                          </span>
-                        </div>
-                      </DropdownMenuItem>
-                    );
-                  })
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <button
-              type="button"
-              onClick={() => void handleRefreshAndroidStatus()}
-              disabled={androidStatusPending}
-              className={ACTION_BUTTON_CLASS}
-            >
-              <RefreshCw size={12} className="shrink-0" />
-              {t('settings.computerUse.android.refresh')}
-            </button>
-          </div>
-        </div>
-        {androidConnectionGuideKind ? (
-          <div className="border-t border-[var(--settings-theme-card-border)] px-4 py-3">
-            <div className="rounded-xl bg-[var(--settings-input-bg)] px-3 py-3">
-              <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
-                {t(
-                  `settings.computerUse.android.connectionGuide.${androidConnectionGuideKind}.title`,
-                )}
-              </p>
-              {androidConnectionGuideKind === 'connect' ? (
-                <>
-                  <p className="mt-1.5 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                    {t(
-                      'settings.computerUse.android.connectionGuide.connect.adbNote',
-                    )}
-                  </p>
-                  <ol className="mt-2 list-decimal space-y-1 pl-4 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                    {[1, 2, 3, 4].map((step) => (
-                      <li key={step}>
-                        {t(
-                          `settings.computerUse.android.connectionGuide.connect.step${step}`,
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              ) : (
-                <p className="mt-1.5 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-                  {t(
-                    `settings.computerUse.android.connectionGuide.${androidConnectionGuideKind}.body`,
+                  {hasStaleConfiguredAndroidDevice ? (
+                    <DropdownMenuItem
+                      onClick={() => void handleSelectAndroidDevice(configuredDefaultAndroidDevice ?? '')}
+                      className="flex items-start gap-2"
+                    >
+                      <Check size={14} className="mt-0.5 shrink-0 opacity-100" />
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="truncate text-13 font-medium">
+                          {configuredDefaultAndroidDevice}
+                        </span>
+                        <span className="truncate text-11 text-[var(--settings-section-desc)]">
+                          {t('settings.computerUse.android.device.unavailable')}
+                        </span>
+                      </div>
+                    </DropdownMenuItem>
+                  ) : null}
+                  {androidDevices.length === 0 ? (
+                    <div className="px-2 py-2 text-12 text-[var(--settings-section-desc)]">
+                      {t('settings.computerUse.android.device.none')}
+                    </div>
+                  ) : (
+                    androidDevices.map((device) => {
+                      const selected = configuredDefaultAndroidDevice === device.device_serial;
+                      const ready = device.state === 'device';
+                      return (
+                        <DropdownMenuItem
+                          key={device.device_serial}
+                          disabled={!ready}
+                          onClick={() => void handleSelectAndroidDevice(device.device_serial)}
+                          className="flex items-start gap-2"
+                        >
+                          <Check
+                            size={14}
+                            className={cn('mt-0.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
+                          />
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <span className="truncate text-13 font-medium">
+                              {androidDeviceLabel(device)}
+                            </span>
+                            <span className="truncate text-11 text-[var(--settings-section-desc)]">
+                              {ready
+                                ? t('settings.computerUse.android.device.ready')
+                                : t('settings.computerUse.android.device.state', { state: device.state })}
+                            </span>
+                          </div>
+                        </DropdownMenuItem>
+                      );
+                    })
                   )}
-                </p>
-              )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <button
+                type="button"
+                onClick={() => void handleRefreshAndroidStatus()}
+                disabled={androidStatusPending}
+                className={ACTION_BUTTON_CLASS}
+              >
+                <RefreshCw size={12} className="shrink-0" />
+                {t('settings.computerUse.android.refresh')}
+              </button>
             </div>
           </div>
-        ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--settings-theme-card-border)] px-4 py-[14px]">
-          <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
-              {t('settings.computerUse.android.adb.title')}
-            </p>
-            <p className="min-w-0 break-all text-12 leading-[1.5] text-[var(--settings-section-desc)]">
-              {androidAdbSourceText}
-            </p>
-          </div>
-          <div className="flex min-w-[240px] flex-1 flex-wrap items-center justify-end gap-2">
-            <input
-              value={androidAdbPathDraft}
-              onChange={(event) => {
-                setAndroidAdbPathDraft(event.target.value);
-                setAndroidAdbPathEdited(true);
-              }}
-              disabled={androidAdbPathBusy}
-              placeholder={t('settings.computerUse.android.adb.placeholder')}
-              aria-label={t('settings.computerUse.android.adb.pathAria')}
-              className={cn(
-                'h-8 min-w-[220px] flex-1 rounded-full px-3 text-12 outline-none',
-                'border border-[var(--settings-input-border)]',
-                'bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
-                'placeholder:text-[var(--settings-input-placeholder)]',
-                'focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
-                'disabled:opacity-50',
-              )}
-            />
-            <button
-              type="button"
-              onClick={() => void handleSaveAndroidAdbPath()}
-              disabled={!androidAdbPathCanSave || androidAdbPathBusy}
-              className={ACTION_BUTTON_CLASS}
-            >
-              {t('settings.computerUse.android.adb.save')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleUseDefaultAndroidAdbPath()}
-              disabled={androidAdbPathBusy}
-              className={ACTION_BUTTON_CLASS}
-            >
-              {t('settings.computerUse.android.adb.useDefault')}
-            </button>
+          {androidConnectionGuideKind ? (
+            <div className="border-t border-[var(--settings-theme-card-border)] px-4 py-3">
+              <div className="rounded-xl bg-[var(--settings-input-bg)] px-3 py-3">
+                <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
+                  {t(
+                    `settings.computerUse.android.connectionGuide.${androidConnectionGuideKind}.title`,
+                  )}
+                </p>
+                {androidConnectionGuideKind === 'connect' ? (
+                  <>
+                    <p className="mt-1.5 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
+                      {t(
+                        'settings.computerUse.android.connectionGuide.connect.adbNote',
+                      )}
+                    </p>
+                    <ol className="mt-2 list-decimal space-y-1 pl-4 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
+                      {[1, 2, 3, 4].map((step) => (
+                        <li key={step}>
+                          {t(
+                            `settings.computerUse.android.connectionGuide.connect.step${step}`,
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ) : (
+                  <p className="mt-1.5 text-12 leading-[1.5] text-[var(--settings-section-desc)]">
+                    {t(
+                      `settings.computerUse.android.connectionGuide.${androidConnectionGuideKind}.body`,
+                    )}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--settings-theme-card-border)] px-4 py-[14px]">
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-12 font-medium leading-[1.5] text-[var(--settings-section-title)]">
+                {t('settings.computerUse.android.adb.title')}
+              </p>
+              <p className="min-w-0 break-all text-12 leading-[1.5] text-[var(--settings-section-desc)]">
+                {androidAdbSourceText}
+              </p>
+            </div>
+            <div className="flex min-w-[240px] flex-1 flex-wrap items-center justify-end gap-2">
+              <input
+                value={androidAdbPathDraft}
+                onChange={(event) => {
+                  setAndroidAdbPathDraft(event.target.value);
+                  setAndroidAdbPathEdited(true);
+                }}
+                disabled={androidAdbPathBusy}
+                placeholder={t('settings.computerUse.android.adb.placeholder')}
+                aria-label={t('settings.computerUse.android.adb.pathAria')}
+                className={cn(
+                  'h-8 min-w-[220px] flex-1 rounded-full px-3 text-12 outline-none',
+                  'border border-[var(--settings-input-border)]',
+                  'bg-[var(--settings-input-bg)] text-[var(--settings-input-text)]',
+                  'placeholder:text-[var(--settings-input-placeholder)]',
+                  'focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                  'disabled:opacity-50',
+                )}
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveAndroidAdbPath()}
+                disabled={!androidAdbPathCanSave || androidAdbPathBusy}
+                className={ACTION_BUTTON_CLASS}
+              >
+                {t('settings.computerUse.android.adb.save')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleUseDefaultAndroidAdbPath()}
+                disabled={androidAdbPathBusy}
+                className={ACTION_BUTTON_CLASS}
+              >
+                {t('settings.computerUse.android.adb.useDefault')}
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+        </>
+      ) : null}
 
       <p className="text-12 leading-[1.5] text-[var(--settings-section-desc)]">
         {t('settings.computerUse.android.toggleHint')}

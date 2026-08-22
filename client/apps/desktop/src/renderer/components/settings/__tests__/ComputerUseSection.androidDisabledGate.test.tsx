@@ -7,7 +7,7 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -92,10 +92,41 @@ function installElectronApi(options: { androidEnabled: boolean }) {
   return { androidStatus, androidPrepareAdb, androidGetConfig, pluginsGetState };
 }
 
+const prevProductMode = process.env.AWB_PRODUCT_MODE;
+
+beforeEach(() => {
+  // Android 整节在 AWB 产品模式下不渲染;这组用例验的是原版行为。
+  process.env.AWB_PRODUCT_MODE = '0';
+});
+
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(window, 'electronAPI');
   vi.clearAllMocks();
+  if (prevProductMode === undefined) delete process.env.AWB_PRODUCT_MODE;
+  else process.env.AWB_PRODUCT_MODE = prevProductMode;
+});
+
+describe('ComputerUseSection android AWB gate', () => {
+  it('hides the whole android card and skips adb probing in AWB product mode', async () => {
+    process.env.AWB_PRODUCT_MODE = '1';
+    const api = installElectronApi({ androidEnabled: true });
+
+    render(<ComputerUseSection workingDir="awb://demo" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('settings.computerUse.browser.title')).toBeTruthy();
+    });
+    expect(screen.queryByText('settings.computerUse.android.title')).toBeNull();
+    expect(
+      screen.queryByRole('switch', { name: 'settings.computerUse.android.toggleAria' }),
+    ).toBeNull();
+    // 不渲染就不该碰 adb / android 相关 IPC。
+    expect(api.androidStatus).not.toHaveBeenCalled();
+    expect(api.androidPrepareAdb).not.toHaveBeenCalled();
+    expect(api.androidGetConfig).not.toHaveBeenCalled();
+    expect(api.pluginsGetState).not.toHaveBeenCalledWith('android');
+  });
 });
 
 describe('ComputerUseSection android disabled gate (#1806)', () => {
