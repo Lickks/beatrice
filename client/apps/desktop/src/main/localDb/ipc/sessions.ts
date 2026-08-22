@@ -756,6 +756,42 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
   }
 }
 
+/**
+ * 内部 API：标记「这个会话刚被推进过」（turn 结束落地）。
+ *
+ * 侧栏排序时钟是 max(userSendAt, updatedAt)，agent 回复完成必须让会话浮到最上面。
+ * 但 createMessage 只插 messages 行、recordSessionContextSnapshot 只写 contextTokens，
+ * 两者都不碰 sessions.updated_at —— 没有这一步，回复后的新顺序只活在 renderer 内存里，
+ * sessions:list 一 reseed（开新会话 / 重开窗口 / 重启）就被 DB 旧值打回。
+ *
+ * 只写 updatedAt，不碰 userSendAt：后者是「用户按下发送」的专用语义。
+ * MAX 保证并发或乱序的 turn 收尾不会把时间戳往回写。
+ */
+export async function touchSessionActivityInDb(id: string, atMs?: number): Promise<void> {
+  const ownerScope = captureOwnerScope();
+  const ts =
+    typeof atMs === 'number' && Number.isFinite(atMs) && atMs > 0 ? Math.floor(atMs) : Date.now();
+  const db = getDbClient().drizzle;
+  await db
+    .update(sessions)
+    .set({ updatedAt: sql`MAX(${sessions.updatedAt}, ${ts})` })
+    .where(and(eq(sessions.id, id), sql`${sessions.updatedAt} < ${ts}`));
+  const updated = await db
+    .select({ updatedAt: sessions.updatedAt })
+    .from(sessions)
+    .where(and(eq(sessions.id, id), eq(sessions.updatedAt, ts)))
+    .limit(1);
+  // UPDATE 为 no-op（并发写入已领先 / 会话已删）时不广播过时值。
+  if (updated.length === 0) return;
+  if (isOwnerScopeCurrent(ownerScope)) {
+    broadcastSessionPatched(
+      id,
+      { updatedAt: new Date(updated[0].updatedAt).toISOString() },
+      ownerScope,
+    );
+  }
+}
+
 /** fork 出来的会话的占位标题前缀("[Fork] …" / "[Fork·已剥离] …")。 */
 const FORK_PLACEHOLDER_TITLE_PREFIX = '[Fork';
 
@@ -1568,9 +1604,9 @@ export function registerSessionIpc(
   // 业务函数 forkSessionAtMessage 仍在 apps/desktop/src/main/maker-orchestration/fork.ts, 内部 SDK 调用
   // 走 maker-core 的 Maker.forkSdkSession (Codex 自动抛 NotSupportedError)。
 
-  // 单字段 bump：把 user_send_at 设为 now。fire-and-forget，不返回 row。
-  // 故意与 sessions:update 解耦——update 会同步刷 updated_at（mapper.ts:165），
-  // 那是给"字段类改动"用的；touchUserSend 只标记"对话活跃"，绝不污染 updated_at。
+  // 把 user_send_at 设为 now，并把 updated_at 一起推到 MAX。fire-and-forget，不返回 row。
+  // 故意与 sessions:update 解耦——update 走 mapper 的整片字段映射，那是给"字段类改动"
+  // 用的；touchUserSend 只标记"对话活跃"。
   ipcMain.handle(
     'local-db:sessions:touchUserSend',
     async (_e, id: unknown, atMs: unknown): Promise<void> => {

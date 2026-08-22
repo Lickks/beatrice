@@ -22,10 +22,10 @@ function toMs(iso: string | null | undefined): number {
 }
 
 export function sessionActivityMs(session: Session): number {
-  // 以 userSendAt（用户最近一次按下发送）为主键排序：agent 回复 / /clear 等
-  // 只 bump updatedAt 的路径不再重排列表。userSendAt == null 时回落到 updatedAt，
-  // 兼容 touchUserSendInDb 失败的 scheduler fire 与从未发送过的草稿会话（历史存量）。
-  return session.userSendAt != null ? toMs(session.userSendAt) : toMs(session.updatedAt);
+  // 排序时钟 = max(userSendAt, updatedAt)，即"这个会话最近一次有动静"：
+  // 用户按下发送 bump userSendAt，agent 回复落地 / /clear / scheduler fire bump
+  // updatedAt，两者取较新值，任一为空自动让位给另一个。
+  return Math.max(toMs(session.userSendAt), toMs(session.updatedAt));
 }
 
 function startOfLocalDay(date: Date): Date {
@@ -59,8 +59,8 @@ function classifyActivityDate(activity: Date, now: Date): Pick<DateSessionGroup,
 /**
  * Group sidebar sessions by recent local activity date.
  *
- * Sessions are sorted by sessionActivityMs（userSendAt ?? updatedAt）——以用户最近
- * 一次按下发送为主键，userSendAt 为空的会话（scheduler fire / 草稿）回落到 updatedAt。
+ * Sessions are sorted by sessionActivityMs（max(userSendAt, updatedAt)）——用户发送
+ * 与 agent 回复落地都算"有动静"，谁更新按谁排。
  */
 export function groupSessionsByActivityDate(
   sessions: readonly Session[],

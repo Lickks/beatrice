@@ -70,10 +70,9 @@ const toMs = (iso: string | null | undefined): number => {
   return Number.isFinite(t) ? t : 0;
 };
 
-// 以 userSendAt（用户最近一次按下发送）为主键；null 时回落到 updatedAt，
-// 兼容 touchUserSendInDb 失败的 scheduler fire 与从未发送过的会话（历史存量）。
-const sortTimeMs = (s: Session): number =>
-  s.userSendAt != null ? toMs(s.userSendAt) : toMs(s.updatedAt);
+// 排序时钟 = max(userSendAt, updatedAt)，与侧栏其它分组同口径：用户发送与
+// agent 回复落地都算"有动静"，谁更新按谁排。
+const sortTimeMs = (s: Session): number => Math.max(toMs(s.userSendAt), toMs(s.updatedAt));
 
 type TFunc = (key: string) => string;
 

@@ -10,10 +10,10 @@
  *                    组内 sessions 先按 status (active 在 archived 之上) 再按 sortTime desc
  *
  * 时间轴：
- *   - 排序唯一字段是 `sortTime = userSendAt ?? updatedAt`
- *     · userSendAt = "用户最近一次按下发送" 的瞬间，由 sendMessage 入口同步 bump，
- *       不会被 model/effort/title 等字段类改动污染
- *     · 老数据 / 未发过消息的草稿 userSendAt 可能为 null —— 回落到 updatedAt 兜底
+ *   - 排序唯一字段是 `sortTime = max(userSendAt, updatedAt)`
+ *     · userSendAt = "用户最近一次按下发送" 的瞬间，由 sendMessage 入口同步 bump
+ *     · updatedAt = 任意路径推进该会话（agent 回复落地、/clear、字段类改动）
+ *     · 两者取较新值 —— 用户发送与 agent 回复完成都让会话浮到最上面
  *
  * 草稿识别（归未分类）：
  *   - workingDir 缺失 OR
@@ -312,16 +312,16 @@ const toMs = (iso: string | null | undefined): number => {
 };
 
 /**
- * 排序时间轴：以 userSendAt（用户最近一次按下发送）为主键。
- * - userSendAt 存在时只认它 —— agent 回复 / /clear 等只 bump
- *   updatedAt 的路径不再重排列表，会话顺序稳定跟随"用户上次发送"。
- * - userSendAt == null 时回落到 updatedAt：兼容 touchUserSendInDb 失败的 scheduler fire
- *   与从未发送过的草稿会话，避免这类会话因取 0 沉到列表最底。
+ * 排序时间轴：取 max(userSendAt, updatedAt) —— "这个会话最近一次有动静"。
+ * - userSendAt = 用户最近一次按下发送
+ * - updatedAt = 任意路径推进（agent 回复落地、/clear、scheduler fire、字段类改动）
+ * 两者取较新值，用户发完消息立刻上浮，agent 回复完成后同样上浮。
+ * 任一为空（老数据 / 从未发送的草稿）自动被 0 让位给另一个，不会沉到列表最底。
  */
-const sortTimeMs = (s: Session): number =>
-  s.userSendAt != null ? toMs(s.userSendAt) : toMs(s.updatedAt);
+const sortTimeMs = (s: Session): number => Math.max(toMs(s.userSendAt), toMs(s.updatedAt));
 
-const sortTimeIso = (s: Session): string => s.userSendAt ?? s.updatedAt;
+const sortTimeIso = (s: Session): string =>
+  s.userSendAt && s.userSendAt > s.updatedAt ? s.userSendAt : s.updatedAt;
 
 export const compareSessionsBySortTimeDesc = (a: Session, b: Session): number =>
   sortTimeMs(b) - sortTimeMs(a);
@@ -381,7 +381,7 @@ export function pinnedSessionIdsInDisplayOrder(sessions: readonly Session[]): st
  * 排序合约：
  *   - pinned          按 status → pinnedAt desc
  *   - dialogues       按 status → sortTime desc
- *   - unclassified    按 status → sortTime desc (sortTime = userSendAt ?? updatedAt)
+ *   - unclassified    按 status → sortTime desc (sortTime = max(userSendAt, updatedAt))
  *   - projects        按 latestActivityAt desc；组内 sessions 按 status → sortTime desc
  *
  * 草稿判定：workingDir 缺失 OR

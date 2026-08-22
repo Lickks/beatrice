@@ -47,9 +47,8 @@ const BASE_TIME = '2026-01-01T00:00:00.000Z';
 const ATTENTION_TEST_IDS = ['auto-run', 'manual-run'];
 
 const makeSession = (partial: Partial<Session> = {}): Session => {
-  // 侧栏排序时间轴现在以 userSendAt 为主键(userSendAt ?? updatedAt;scheduler fire
-  // 也会把 userSendAt bump 成本次 firedAt)。测试助手把 updatedAt / userSendAt 都对齐
-  // 到同一个"活动时刻":调用者只给其一时,另一个同步取该值,让排序断言按预期时间轴运作。
+  // 侧栏排序时间轴是 max(userSendAt, updatedAt)。测试助手把两者都对齐到同一个
+  // "活动时刻":调用者只给其一时,另一个同步取该值,让排序断言按预期时间轴运作。
   const updatedAt = partial.updatedAt ?? partial.userSendAt ?? BASE_TIME;
   return {
     id: 's1',

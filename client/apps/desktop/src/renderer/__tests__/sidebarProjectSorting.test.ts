@@ -83,30 +83,29 @@ describe('sidebar project sorting', () => {
     expect(sorted.map((p) => p.displayName)).toEqual(['alpha', 'Project 2', 'Project 10', 'zeta']);
   });
 
-  it('sorts sessions by userSendAt, ignoring later updatedAt bumps', () => {
-    // 排序时钟 = userSendAt ?? updatedAt（以用户最近一次按下发送为主键）。
-    // laterSend.updatedAt 有意设得比 earlierSend 更新（模拟 agent 回复 / scheduler
-    // fire 只 bump updatedAt），验证这类改动不再重排：time 排序“最早优先”，
-    // 谁的 userSendAt 更早谁排前面，与 updatedAt 无关。
-    const earlierSend = session({
-      id: 'earlier-send',
+  it('sorts sessions by max(userSendAt, updatedAt) so agent replies re-sort', () => {
+    // 排序时钟 = max(userSendAt, updatedAt)。justReplied 的用户发送更早（01-05），
+    // 但 agent 回复刚落地把 updatedAt 推到 01-20，它就该算"最近有动静"。
+    // time 排序最早优先 → 它排到最后。
+    const justReplied = session({
+      id: 'just-replied',
       userSendAt: '2026-01-05T00:00:00.000Z',
-      updatedAt: '2026-01-06T00:00:00.000Z',
+      updatedAt: '2026-01-20T00:00:00.000Z',
     });
     const laterSend = session({
       id: 'later-send',
       userSendAt: '2026-01-10T00:00:00.000Z',
-      updatedAt: '2026-01-20T00:00:00.000Z',
+      updatedAt: '2026-01-10T00:00:00.000Z',
     });
 
-    expect(sortSessionsForSidebar([laterSend, earlierSend], 'time').map((s) => s.id)).toEqual([
-      'earlier-send',
+    expect(sortSessionsForSidebar([justReplied, laterSend], 'time').map((s) => s.id)).toEqual([
       'later-send',
+      'just-replied',
     ]);
   });
 
-  it('falls back to updatedAt when userSendAt is null', () => {
-    // userSendAt == null（scheduler fire / 从未发送的会话）回落到 updatedAt。
+  it('uses updatedAt when userSendAt is null', () => {
+    // userSendAt == null（scheduler fire / 从未发送的会话）时 max 自然落到 updatedAt。
     const noSend = session({
       id: 'no-send',
       userSendAt: null,
@@ -118,7 +117,7 @@ describe('sidebar project sorting', () => {
       updatedAt: '2026-01-09T00:00:00.000Z',
     });
 
-    // time 排序最早优先：noSend 回落到 updatedAt=01-01，早于 withSend 的 userSendAt=01-08。
+    // time 排序最早优先：noSend 的 01-01 早于 withSend 的 max=01-09。
     expect(sortSessionsForSidebar([withSend, noSend], 'time').map((s) => s.id)).toEqual([
       'no-send',
       'with-send',

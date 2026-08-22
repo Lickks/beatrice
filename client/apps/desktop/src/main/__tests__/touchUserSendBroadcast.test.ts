@@ -98,7 +98,12 @@ vi.mock('../localDb/ipc/subagentRuns.js', () => ({
 }));
 
 import { notifyAgentIslandSessionPatch } from '../localDb/agentIslandSessionPatch.js';
-import { clearSessionContextInDb, touchUserSendInDb, persistSessionFields } from '../localDb/ipc/sessions.js';
+import {
+  clearSessionContextInDb,
+  persistSessionFields,
+  touchSessionActivityInDb,
+  touchUserSendInDb,
+} from '../localDb/ipc/sessions.js';
 import {
   backgroundTurnPredatesSessionClear,
   noteSessionClearBoundary,
@@ -177,6 +182,40 @@ describe('touchUserSendInDb 广播 sessions:patched(device-link 项目归属收�
         updatedAt: new Date(finishedAt).toISOString(), // 广播 finishedAt，不回退到 firedAt
       },
     });
+  });
+});
+
+describe('touchSessionActivityInDb(turn 收尾把 updated_at 落库,侧栏"刚回复完浮到最上面")', () => {
+  it('UPDATE 落地后广播 ISO updatedAt,且不碰 userSendAt', async () => {
+    const atMs = 1_700_000_777_000;
+    // set payload 只有 updatedAt(SQL 表达式),不触发 makeUpdateChain 的 userSendAt auto-fill。
+    h.selectResults.push([{ updatedAt: atMs }]);
+    await touchSessionActivityInDb('sess-turn-end', atMs);
+
+    expect(h.updateSetCalls).toHaveLength(1);
+    // updatedAt 是 MAX(...) SQL 表达式,不是裸数字。
+    expect(typeof h.updateSetCalls[0].updatedAt).not.toBe('number');
+    // userSendAt 是"用户按下发送"专用语义,turn 收尾绝不能动它。
+    expect(h.updateSetCalls[0]).not.toHaveProperty('userSendAt');
+
+    const iso = new Date(atMs).toISOString();
+    expect(h.webContentsSend).toHaveBeenCalledWith('local-db:sessions:patched', {
+      sessionId: 'sess-turn-end',
+      patch: { updatedAt: iso },
+    });
+    expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
+      sessionId: 'sess-turn-end',
+      patch: { updatedAt: iso },
+    });
+  });
+
+  it('UPDATE no-op(并发已领先 / 会话已删)时跳过广播', async () => {
+    h.selectResults.push([]);
+    await touchSessionActivityInDb('sess-turn-noop', 1_700_000_777_000);
+
+    expect(h.updateSetCalls).toHaveLength(1);
+    expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
+    expect(h.webContentsSend).not.toHaveBeenCalled();
   });
 });
 

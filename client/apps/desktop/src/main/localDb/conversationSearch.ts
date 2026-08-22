@@ -359,9 +359,13 @@ async function attachMessageCounts<T extends { session: ConversationSearchSessio
 }
 
 function activityMs(session: ConversationSearchSessionSummary): number {
-  const value = session.userSendAt ?? session.updatedAt;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : 0;
+  // 与侧栏排序同口径：max(userSendAt, updatedAt)。
+  const parse = (value: string | null | undefined): number => {
+    if (!value) return 0;
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  return Math.max(parse(session.userSendAt), parse(session.updatedAt));
 }
 
 function clampLimit(value: unknown): number {

@@ -248,6 +248,7 @@ import {
   getSessionRowSnapshotStrict,
   persistSessionFields,
   recycleSessionWorktreeForStatusChange,
+  touchSessionActivityInDb,
 } from '../localDb/ipc/sessions.js';
 // sidebar-card-mode: turn-done 后触发任务现状摘要生成
 import { maybeGenerateSessionTaskSummary } from '../sessionTaskSummary.js';
@@ -4136,6 +4137,21 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // status:isRunning=false 即逻辑 turn 结束(可重试 error 不发这个信号)。
         markTurnEndedAfterPersistDrain(session.id);
         noteClaudeSessionTurnState(session.id, false);
+      }
+      // turn 收尾把 sessions.updated_at 推到当前时刻 —— 侧栏排序时钟是
+      // max(userSendAt, updatedAt),"刚回复完的会话浮到最上面"必须落库:createMessage
+      // 只插 messages 行、recordSessionContextSnapshot 只写 contextTokens,都不碰
+      // updated_at,不落库的话新顺序只活在 renderer 内存里,sessions:list 一 reseed
+      // (开新会话 / 重开窗口 / 重启)就被 DB 旧值打回。
+      // 两个分支都是 turn 结束(done / 终止型 error / status:isRunning=false);
+      // 写侧 MAX 保护 + no-op 不广播,重复触发无副作用,fire-and-forget 不挡收尾。
+      if (shouldMarkTurnTerminalIdleAfterBroadcast || shouldMarkTurnStatusIdleAfterBroadcast) {
+        void touchSessionActivityInDb(session.id).catch((err) => {
+          log.warn('turn-end session activity touch failed', {
+            sessionId: session.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
       }
       if (event.type === 'done' && !isContinuationBoundary) {
         void gitSnapshotCoordinator?.onTurnEnd(session.id);
