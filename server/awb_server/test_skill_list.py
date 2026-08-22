@@ -317,6 +317,19 @@ def test_plugin_list_ignores_dirs_without_manifest(tmp_path: Path) -> None:
     assert [p["name"] for p in listed["plugins"]] == ["real-plugin"]
 
 
+def test_uninstall_plugin_refuses_runtime_dir(tmp_path: Path) -> None:
+    """卸载是删除操作:没有 plugin.json 的目录一律拒绝,别把 Claude 的 data/ 删了。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    runtime = home / ".claude" / "plugins" / "data" / "ponytail-inline"
+    runtime.mkdir(parents=True)
+
+    with pytest.raises(FsError) as ei:
+        uninstall_claude_plugin(name="data", personal_root=personal, home_dir=home)
+    assert ei.value.code == "plugin_name_invalid"
+    assert runtime.is_dir()
+
+
 def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"

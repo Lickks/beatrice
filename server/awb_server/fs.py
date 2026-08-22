@@ -1858,6 +1858,10 @@ def uninstall_claude_plugin(
         raise FsError("refusing to remove reserved plugin dir", "plugin_name_invalid")
     if not dest.exists() and not dest.is_symlink():
         raise FsError(f"plugin not found: {plugin_name}", "plugin_not_found")
+    if dest.is_dir() and not dest.is_symlink() and _find_plugin_manifest(dest) is None:
+        # Claude 的运行时目录(data/ 存每个插件的持久化数据等)没有 plugin.json。
+        # 列表已经不显示它们,但这条 RPC 是删除操作,单独兜底。
+        raise FsError("refusing to remove non-plugin dir", "plugin_name_invalid")
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     else:
