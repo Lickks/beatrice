@@ -1098,7 +1098,7 @@ class RpcRouter:
         """Heal legacy root-owned files under the operator's ~/.ssh.
 
         Older builds ran the probe as root, leaving a 0600 root-owned
-        known_hosts.json the operator's MCP process could not write.
+        known_hosts.json the operator's own processes could not write.
         """
         owner = self._ssh_owner(ctx)
         try:
@@ -1106,16 +1106,70 @@ class RpcRouter:
         except OSError:
             pass
 
-    def _ssh_probe_kwargs(self, ctx: AuthContext, payload: dict[str, Any], ssh_dir: Path) -> dict[str, Any]:
-        return {
-            "host": str(payload.get("host") or ""),
-            "port": int(payload.get("port") or 22),
-            "user": str(payload.get("user") or ""),
-            "auth": str(payload.get("auth") or "key"),
-            "secret": str(payload.get("secret") or ""),
-            "home": ssh_dir.parent,
-            **self._ssh_owner(ctx),
-        }
+    @property
+    def ssh_helper(self) -> Any:
+        """Lazily built per-operator SSH helper host (see sshhelper.py)."""
+        helper = getattr(self, "_ssh_helper", None)
+        if helper is None:
+            from .sshhelper import SshHelperHost
+
+            helper = SshHelperHost(self.settings)
+            self._ssh_helper = helper
+        return helper
+
+    def _ssh_call(self, ctx: AuthContext, method: str, args: dict[str, Any] | None = None) -> Any:
+        """Run one helper op for the current operator, mapping errors to RPC."""
+        from .sshhelper import SshHelperError
+
+        assert ctx.operator is not None
+        try:
+            return self.ssh_helper.call(ctx.operator, method, args or {})
+        except SshHelperError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _ssh_probe(self, ctx: AuthContext, payload: dict[str, Any], ssh_dir: Path) -> Any:
+        """Credential + reachability check, run inside the operator's sandbox.
+
+        The helper owns the SSH connection, so the TOFU host key it records
+        lands in the operator's own known_hosts.json — never root's.
+
+        Input is validated here rather than in the helper: malformed input
+        should fail immediately, not after a doomed connection attempt.
+        """
+        host = str(payload.get("host") or "")
+        port = int(payload.get("port") or 22)
+        user = str(payload.get("user") or "")
+        auth = str(payload.get("auth") or "key")
+        secret = str(payload.get("secret") or "")
+        try:
+            fsmod._validate_ssh_host("probe", host, port, user)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        if not fsmod._is_valid_auth(auth, secret):
+            raise RpcError("secret required for chosen auth method", "ssh_missing_secret")
+
+        return self._ssh_call(
+            ctx,
+            "probe",
+            {
+                "host": host,
+                "port": port,
+                "user": user,
+                "auth": auth,
+                "secret": secret,
+                "home": str(ssh_dir.parent),
+            },
+        )
+
+    def _ssh_release(self, ctx: AuthContext, host_id: str) -> None:
+        """Drop the pooled connection for a host whose credentials just changed."""
+        if not host_id:
+            return
+        try:
+            self._ssh_call(ctx, "release", {"host": host_id})
+        except RpcError:
+            # A helper that is down has no pooled connection to invalidate.
+            pass
 
     def ssh_host_test(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
@@ -1134,17 +1188,14 @@ class RpcRouter:
                 if existing:
                     payload = {**payload, **existing}
         self._ssh_repair(ctx, ssh_dir)
-        try:
-            return fsmod.probe_ssh_host(**self._ssh_probe_kwargs(ctx, payload, ssh_dir))
-        except fsmod.FsError as e:
-            raise RpcError(e.message, e.code) from e
+        return self._ssh_probe(ctx, payload, ssh_dir)
 
     def ssh_host_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         self._ssh_repair(ctx, ssh_dir)
+        self._ssh_probe(ctx, payload, ssh_dir)
         try:
-            fsmod.probe_ssh_host(**self._ssh_probe_kwargs(ctx, payload, ssh_dir))
             return fsmod.add_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),
@@ -1162,18 +1213,18 @@ class RpcRouter:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
         self._ssh_repair(ctx, ssh_dir)
+        host_id = str(payload.get("id") or "").strip()
+        secret = str(payload.get("secret") or "")
+        if not secret:
+            try:
+                secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
+            except OSError:
+                secret = ""
+        self._ssh_probe(ctx, {**payload, "secret": secret}, ssh_dir)
         try:
-            secret = str(payload.get("secret") or "")
-            if not secret:
-                host_id = str(payload.get("id") or "").strip()
-                try:
-                    secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
-                except OSError:
-                    secret = ""
-            fsmod.probe_ssh_host(**self._ssh_probe_kwargs(ctx, {**payload, "secret": secret}, ssh_dir))
-            return fsmod.update_ssh_host(
+            result = fsmod.update_ssh_host(
                 ssh_dir,
-                id=str(payload.get("id") or ""),
+                id=host_id,
                 host=str(payload.get("host") or ""),
                 port=int(payload.get("port") or 22),
                 user=str(payload.get("user") or ""),
@@ -1184,18 +1235,21 @@ class RpcRouter:
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        # Address or credentials may have moved; a pooled connection to the old
+        # target would keep serving the stale host.
+        self._ssh_release(ctx, host_id)
+        return result
 
     def ssh_host_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
+        host_id = str(payload.get("id") or "")
         try:
-            return fsmod.remove_ssh_host(
-                ssh_dir,
-                id=str(payload.get("id") or ""),
-                **self._ssh_owner(ctx),
-            )
+            result = fsmod.remove_ssh_host(ssh_dir, id=host_id, **self._ssh_owner(ctx))
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
+        self._ssh_release(ctx, host_id)
+        return result
 
     def plugin_set_enabled(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

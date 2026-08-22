@@ -2423,8 +2423,6 @@ def fs_delete(
 
 SSH_HOSTS_FILE = "hosts.json"
 SSH_KEYS_DIR = "keys"
-SSH_PROBE_BUNDLE = Path("/opt/awb/cc-mgr/beatrice-ssh.cjs")
-SSH_PROBE_TIMEOUT_SEC = 15.0
 
 
 def repair_ssh_tree_to_operator(
@@ -2663,66 +2661,3 @@ def remove_ssh_host(
         except OSError:
             pass
     return {"id": id, "removed": True}
-
-
-def probe_ssh_host(
-    *,
-    host: str,
-    port: int,
-    user: str,
-    auth: str,
-    secret: str,
-    home: Path | None = None,
-    uid: int | None = None,
-    gid: int | None = None,
-    timeout_sec: float = SSH_PROBE_TIMEOUT_SEC,
-) -> dict[str, Any]:
-    """One-shot SSH connectivity test from the execution node.
-
-    Does not write inventory, but the bundle's TOFU host verifier persists
-    ``$HOME/.ssh/known_hosts.json`` on first contact. The probe therefore drops
-    to the operator uid/gid (same rationale as ``_git_as_operator``): a root
-    probe would leave a 0600 root-owned known_hosts.json that the operator's
-    own beatrice_ssh MCP process can no longer write.
-
-    The probe binary is the same ssh2 bundle Claude will later use, so a
-    successful add means the operator sandbox can reach the host.
-    """
-    _validate_ssh_host("probe", host, port, user)
-    if not _is_valid_auth(auth, secret):
-        raise FsError("secret required for chosen auth method", "ssh_missing_secret")
-    if not SSH_PROBE_BUNDLE.is_file():
-        raise FsError("beatrice-ssh probe bundle missing", "ssh_probe_missing")
-    payload = {
-        "id": "probe",
-        "host": host.strip(),
-        "port": int(port or 22),
-        "user": user.strip(),
-        "auth": auth or "key",
-        "secret": secret,
-        "home": str(home) if home else "",
-    }
-    try:
-        proc = subprocess.run(
-            ["node", str(SSH_PROBE_BUNDLE), "--probe"],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-            preexec_fn=_drop_privileges_preexec(uid, gid),
-            check=False,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise FsError("SSH probe timed out", "ssh_probe_timeout") from e
-    except OSError as e:
-        raise FsError(f"SSH probe failed to start: {e}", "ssh_probe_failed") from e
-    raw = (proc.stdout or "").strip() or (proc.stderr or "").strip()
-    try:
-        parsed = json.loads(raw) if raw else {}
-    except ValueError as e:
-        raise FsError(raw or "SSH probe returned empty output", "ssh_probe_failed") from e
-    if parsed.get("ok") is True:
-        return {"ok": True, "host": host.strip(), "port": int(port or 22), "user": user.strip()}
-    hint = str((parsed.get("hint") or parsed.get("errorCode") or "SSH probe failed"))
-    code = str(parsed.get("errorCode") or "ssh_probe_failed")
-    raise FsError(hint, code.lower() if code.isupper() else code)
