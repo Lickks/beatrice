@@ -7038,35 +7038,45 @@ export function ChatInput({
 
             {/* Editor — 用负 margin 向右破出容器的 px-[11px],让 scrollbar 贴到圆角边;
              内层 ProseMirror 加 pr-[11px] 作为文字 gutter,视觉上文字宽度与原先一致。 */}
-            <div
-              className="relative w-full"
-              // 推荐词生效时由 CSS 关掉原生 placeholder,避免两行字叠在一起。
-              data-recommendation-active={showRecommendationOverlay ? 'true' : undefined}
-            >
-              <EditorContent
-                editor={editor}
-                className={cn(
-                  'w-[calc(100%+11px)] -mr-[11px]',
-                  // Disabled gets the same visual cue as the old textarea
-                  composerEditorLocked && 'cursor-not-allowed opacity-60',
-                )}
-              />
-              {/* 字号 / 行高 / 颜色与原生 placeholder 对齐,单行截断防止长句撑高输入框。
-                  py-[3px] 是镜像 .ProseMirror 的 py-[3px]:它的 -my-[3px] 会穿过这里
-                  向外折叠(relative 不建立 BFC),于是 .ProseMirror 的 border box 贴在本
-                  容器顶边、正文被自身 padding 推低 3px。overlay 不跟着补这 3px 就会高一行边距。 */}
-              {showRecommendationOverlay && (
-                <div
+              <div
+                className="relative w-full"
+                // 推荐词生效时由 CSS 关掉原生 placeholder,避免两行字叠在一起。
+                data-recommendation-active={showRecommendationOverlay ? 'true' : undefined}
+              >
+                <EditorContent
+                  editor={editor}
                   className={cn(
-                    'pointer-events-none absolute left-0 top-0 w-full truncate py-[3px]',
-                    'text-15 leading-[1.467] font-normal',
-                    'text-[var(--chat-input-placeholder-subtle)]',
+                    'w-[calc(100%+11px)] -mr-[11px]',
+                    // Disabled gets the same visual cue as the old textarea
+                    composerEditorLocked && 'cursor-not-allowed opacity-60',
                   )}
-                  aria-hidden="true"
-                >
-                  {recommendedPrompt}
-                </div>
-              )}
+                />
+                {/* 字号 / 行高 / 颜色与原生 placeholder 对齐,单行截断防止长句撑高输入框。
+                    py-[3px] 是镜像 .ProseMirror 的 py-[3px]:它的 -my-[3px] 会穿过这里
+                    向外折叠(relative 不建立 BFC),于是 .ProseMirror 的 border box 贴在本
+                    容器顶边、正文被自身 padding 推低 3px。overlay 不跟着补这 3px 就会高一行边距。 */}
+                {showRecommendationOverlay && (
+                  <div
+                    className={cn(
+                      'pointer-events-none absolute left-0 top-0 flex w-full min-w-0 items-center truncate py-[3px]',
+                      'text-15 leading-[1.467] font-normal',
+                      'text-[var(--chat-input-placeholder-subtle)]',
+                    )}
+                    aria-hidden="true"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{recommendedPrompt}</span>
+                    <kbd
+                      className={cn(
+                        'ml-1.5 inline-flex shrink-0 items-center rounded-full border',
+                        'border-[var(--chat-input-border)] bg-[var(--perm-code-bg)]',
+                        'px-1 py-[1px] text-11 font-normal',
+                        'text-[var(--status-bar-meta)]',
+                      )}
+                    >
+                      {t('newChat.chatInput.recommendationShortcut')}
+                    </kbd>
+                  </div>
+                )}
             </div>
 
             {inSessionGoalEnabled && (
