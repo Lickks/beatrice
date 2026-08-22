@@ -3619,7 +3619,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       noteTurnDiffEvent(session.id, event, session.remoteHostId !== null);
       // AWB: original local semantics = per-path preimage on Write/Edit, not full-workspace
       // before/after snapshot (that blocked send by 20s+ on imported repos).
-      if (session.remoteHostId) {
+      // tool_use 门禁必须留在动态 import 之外:流式每个 token delta 都会走到这里,
+      // 进去只为撞 noteAwbRemoteAgentEvent 首行的同一个 type 判断然后返回,却已经
+      // 付掉两次 import() 的 promise 链开销 —— 按 token 频率放大。
+      if (session.remoteHostId && event.type === 'tool_use') {
         void import('../awb/chatTransport.js')
           .then(async ({ isAwbRemoteHostId }) => {
             if (!isAwbRemoteHostId(session.remoteHostId)) return;
