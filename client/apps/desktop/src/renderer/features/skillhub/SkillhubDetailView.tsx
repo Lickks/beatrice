@@ -28,6 +28,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
 import { useCCSessions } from '@/hooks/useCCSessions';
+import type { MakerVendor } from '@/lib/ccAgent.types';
 import { plainTextToTiptapDoc, saveDraft as saveComposerDraft } from '@/lib/composerDraftStore';
 import { createLogger } from '@/lib/logger';
 import { buildFence, detectRenderable } from '@/lib/textPreview';
@@ -73,6 +74,8 @@ import { PublishDialog, type ScanResultPayload } from './PublishDialog';
 import { ScanResultDialog } from './ScanResultDialog';
 import { SkillhubDiffPanel } from './SkillhubDiffPanel';
 import { isAwbRemoteSkillPath } from './lib/pathDerivations';
+import { AWB_DEFAULT_WORKDIR, AWB_REMOTE_HOST_ID } from '../../../shared/awbProfile';
+import { awbHiddenVendors, awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
 
 const log = createLogger('SkillhubDetailView');
 
@@ -411,7 +414,32 @@ function SkillUsagePanel({
   const trendLast7UseCount = trendRows.slice(-7).reduce((total, point) => total + point.useCount, 0);
   const trendPeakUseCount = trendRows.reduce((max, point) => Math.max(max, point.useCount), 0);
   const trendChartHeight = 48;
-  const canDiagnose = !error && !!summary && summary.totalUseCount > 0;
+  // AWB 下样本可能很少甚至为 0（新 operator、30 天窗口内没跑过），入口仍然保留：
+  // 让诊断 agent 自己回一句「证据不足 + 该看什么」，比直接把按钮藏掉更有用。
+  const canDiagnose = !error && !!summary && (summary.totalUseCount > 0 || awbRequireRemoteWorkspace());
+  const diagnoseButton = canDiagnose ? (
+    <button
+      type="button"
+      onClick={onDiagnose}
+      disabled={diagnoseDisabled || diagnoseLoading}
+      className={cn(
+        'inline-flex h-8 w-full items-center justify-center gap-2 rounded-full px-2 text-xs font-medium',
+        'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]',
+        'hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60',
+      )}
+    >
+      {diagnoseLoading ? (
+        <Spinner size={13} />
+      ) : (
+        <Search size={13} className="shrink-0" />
+      )}
+      <span className="truncate">
+        {diagnoseLoading
+          ? t('skillhub.detail.usageDiagnosisStarting')
+          : t('skillhub.detail.usageDiagnose')}
+      </span>
+    </button>
+  ) : null;
 
   return (
     <section className="flex flex-col gap-3 border-t border-[var(--cmd-palette-border)] pt-4">
@@ -431,9 +459,12 @@ function SkillUsagePanel({
           {t('skillhub.detail.usageLoading')}
         </p>
       ) : !summary || summary.totalUseCount === 0 ? (
-        <p className="text-xs leading-relaxed text-[var(--cmd-palette-item-meta)]">
-          {t('skillhub.detail.usageEmpty')}
-        </p>
+        <div className="flex flex-col gap-3">
+          <p className="text-xs leading-relaxed text-[var(--cmd-palette-item-meta)]">
+            {t('skillhub.detail.usageEmpty')}
+          </p>
+          {diagnoseButton}
+        </div>
       ) : (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-2">
@@ -500,29 +531,7 @@ function SkillUsagePanel({
             )}
           </dl>
 
-          {canDiagnose && (
-            <button
-              type="button"
-              onClick={onDiagnose}
-              disabled={diagnoseDisabled || diagnoseLoading}
-              className={cn(
-                'inline-flex h-8 w-full items-center justify-center gap-2 rounded-full px-2 text-xs font-medium',
-                'bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]',
-                'hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60',
-              )}
-            >
-              {diagnoseLoading ? (
-                <Spinner size={13} />
-              ) : (
-                <Search size={13} className="shrink-0" />
-              )}
-              <span className="truncate">
-                {diagnoseLoading
-                  ? t('skillhub.detail.usageDiagnosisStarting')
-                  : t('skillhub.detail.usageDiagnose')}
-              </span>
-            </button>
-          )}
+          {diagnoseButton}
 
           <div className="flex flex-col gap-2 rounded-xl border border-[var(--cmd-palette-border)] px-3 py-2.5">
             <p className="text-xs font-medium text-[var(--msg-assistant-text)]">
@@ -728,6 +737,22 @@ function SkillUsageMetric({ label, value, align = 'left' }: { label: string; val
 
 type DiagnosisAgentKind = 'cc' | 'codex';
 
+const DIAGNOSIS_AGENT_OPTIONS: ReadonlyArray<{
+  kind: DiagnosisAgentKind;
+  vendor: MakerVendor;
+  icon: LucideIcon;
+  labelKey: string;
+}> = [
+  { kind: 'cc', vendor: 'cc', icon: Bot, labelKey: 'skillhub.detail.usageDiagnosisClaude' },
+  { kind: 'codex', vendor: 'codex', icon: SquareTerminal, labelKey: 'skillhub.detail.usageDiagnosisCodex' },
+];
+
+/** 产品模式隐藏的引擎（AWB：codex / pi）在这里也不能露出——选了也跑不起来。 */
+function visibleDiagnosisAgentOptions(): typeof DIAGNOSIS_AGENT_OPTIONS {
+  const hidden = new Set<string>(awbHiddenVendors());
+  return DIAGNOSIS_AGENT_OPTIONS.filter((option) => !hidden.has(option.vendor));
+}
+
 interface DiagnosisAgentPickerDialogProps {
   open: boolean;
   loading: boolean;
@@ -742,6 +767,7 @@ function DiagnosisAgentPickerDialog({
   onSelect,
 }: DiagnosisAgentPickerDialogProps) {
   const { t } = useTranslation();
+  const agentOptions = useMemo(() => visibleDiagnosisAgentOptions(), []);
 
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => { if (!loading) onOpenChange(nextOpen); }}>
@@ -774,19 +800,16 @@ function DiagnosisAgentPickerDialog({
             </div>
           )}
 
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <DiagnosisAgentOption
-              icon={Bot}
-              title={t('skillhub.detail.usageDiagnosisClaude')}
-              disabled={loading}
-              onClick={() => onSelect('cc')}
-            />
-            <DiagnosisAgentOption
-              icon={SquareTerminal}
-              title={t('skillhub.detail.usageDiagnosisCodex')}
-              disabled={loading}
-              onClick={() => onSelect('codex')}
-            />
+          <div className={cn('mt-5 grid gap-3', agentOptions.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
+            {agentOptions.map((option) => (
+              <DiagnosisAgentOption
+                key={option.kind}
+                icon={option.icon}
+                title={t(option.labelKey)}
+                disabled={loading}
+                onClick={() => onSelect(option.kind)}
+              />
+            ))}
           </div>
 
           <div className="mt-5 flex justify-end">
@@ -1515,10 +1538,14 @@ export function SkillhubDetailView() {
       }
 
       const prefs = getDraft().lastByVendor[agentKind];
+      // AWB：skill 和会话记录都在 Server 上，会话必须建成 AWB 会话（本机项目会话
+      // 会被产品模式拒掉），落在 default 工作区；诊断证据用 prompt 里的绝对路径读。
+      const awbMode = awbRequireRemoteWorkspace();
       const newSession = await createSession({
         agentKind,
-        workingDir: entry.absolutePath,
-        workspaceKind: 'project',
+        workingDir: awbMode ? AWB_DEFAULT_WORKDIR : entry.absolutePath,
+        workspaceKind: awbMode ? 'dialogue' : 'project',
+        ...(awbMode ? { remoteHostId: AWB_REMOTE_HOST_ID } : {}),
         model: prefs.model,
         effort: prefs.effort,
         permissionMode: prefs.permissionMode,
