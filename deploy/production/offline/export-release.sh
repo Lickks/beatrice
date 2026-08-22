@@ -52,7 +52,9 @@ else
   DIRTY=false
 fi
 
-OUTPUT_PARENT=${OUTPUT_PARENT:-$REPO_ROOT}
+# 默认落仓库根统一发版产物树 release/<版本>/server(与客户端共用同一棵版本树);
+# --output 仍可指到别处(如外接盘)。
+OUTPUT_PARENT=${OUTPUT_PARENT:-$REPO_ROOT/release/$VERSION/server}
 mkdir -p "$OUTPUT_PARENT"
 OUTPUT_PARENT=$(cd "$OUTPUT_PARENT" && pwd -P)
 RELEASE_NAME="beatrice-release-$VERSION"

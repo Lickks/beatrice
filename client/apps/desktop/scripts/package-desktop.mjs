@@ -34,7 +34,7 @@
 //                                   外部签名命令依赖发布方自己的环境,不具备
 //                                   该环境的机器打版本无关包时用它
 //
-// 产物: release/artifacts/<region>/<version|unversioned>/<platform-arch>/
+// 产物: <仓库根>/release/<version|unversioned>/client/<platform-arch>/
 //   cindy-<version|unversioned>-Setup.exe / -<arch>.dmg /
 //              -<amd64|arm64>.deb                        安装包
 //   cindy-<version>-hotfix.zip                           热更包(仅有版本时)
@@ -51,6 +51,7 @@ import { desktopLogUploadBuildEnv } from '../../../scripts/shared/log-upload-bui
 import {
   DESKTOP_ROOT,
   RELEASE_DIR,
+  REPO_RELEASE_DIR,
   PACKAGED_APP_NAME,
   packagedAppName,
   loadDotenv,
@@ -285,7 +286,7 @@ async function finishWindows({ artifactDir, baseName, appName, versionless, allo
   //     win.sign(customSign)签(Issue #998)。
   // 两处都经 forge.config.ts 的 CINDY_WIN_SIGN_CMD 可插拔外部签名命令(发布方
   // 在构建环境注入,仓库不绑定任何签名实现)。
-  // 门禁在拷贝进 release/artifacts 之前跑:失败时产物目录不留「看起来能用」
+  // 门禁在拷贝进 release 产物目录之前跑:失败时产物目录不留「看起来能用」
   // 的未签名 Setup.exe。校验对象是 make 产出的源文件。
   const winSignCmd = noSign ? undefined : process.env.CINDY_WIN_SIGN_CMD;
   let installerSigned = false;
@@ -617,15 +618,15 @@ async function main() {
   const results = [];
 
   // 逐 arch 完整走「make → 校验 → smoke → 归集 → build-info」;mac 缺省会连打
-  // arm64 + x64(cleanOutDir 每轮清 out/,上一轮产物已归集进 release/artifacts)。
+  // arm64 + x64(cleanOutDir 每轮清 out/,上一轮产物已归集进 release 产物目录)。
   for (const arch of archs) {
     const platformKey = `${platform}-${arch}`;
 
     // 本轮目标产物目录构建前先清:构建失败时不能给同一路径留上一轮的旧
     // build-info.json / 安装包(看起来像可发布结果,易被人工分发或发布侧误取)。
     const artifactDir = path.join(
-      RELEASE_DIR,
-      ...artifactRelDir({ region, version, versionless, platformKey }).split('/'),
+      REPO_RELEASE_DIR,
+      ...artifactRelDir({ version, versionless, platformKey }).split('/'),
     );
     fs.rmSync(artifactDir, { recursive: true, force: true });
 

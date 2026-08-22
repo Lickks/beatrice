@@ -52,6 +52,8 @@ export const SCRIPTS_DIR = path.resolve(__dirname, '..');
 export const DESKTOP_ROOT = path.resolve(SCRIPTS_DIR, '..');
 export const PROJECT_ROOT = path.resolve(DESKTOP_ROOT, '../..');
 export const RELEASE_DIR = path.join(DESKTOP_ROOT, 'release');
+/** 仓库根统一发版产物树:release/<版本>/client|server;安装包等大产物只落这里。 */
+export const REPO_RELEASE_DIR = path.join(PROJECT_ROOT, 'release');
 
 /**
  * electron-forge 打包产物基名(2026-07-17 品牌翻转 xdt-maker → Cindy):

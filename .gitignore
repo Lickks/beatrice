@@ -25,3 +25,6 @@ migration-export.zip
 .env
 .env.*
 !.env.example
+
+# 发版产物统一目录（安装包/热更包/离线镜像，大体积，勿提交）
+/release/
