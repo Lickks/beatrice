@@ -1010,6 +1010,84 @@ def harden_data_dir(settings: Settings) -> dict[str, Any]:
     return report
 
 
+# Claude Code reads user-scope customizations from $CLAUDE_CONFIG_DIR, which
+# AWB pins to <home>/.xdt-server/v1/claude-home, while SkillHub installs into
+# <home>/.claude/. Without a bridge the runtime never sees installed skills
+# ("Unknown command: /foo"). These relative symlinks make one install location
+# serve both. They live *under* claude-home and must never be added to
+# ``managed_dirs``: that loop rejects symlinks and would fail provisioning.
+CLAUDE_HOME_LINKED_DIRS = ("skills", "commands", "agents", "plugins")
+_CLAUDE_HOME_LINK_TARGET_PREFIX = "../../../.claude"
+
+
+def claude_home_dir(root: Path) -> Path:
+    """$CLAUDE_CONFIG_DIR for an operator personal root."""
+    return root / "home" / ".xdt-server" / "v1" / "claude-home"
+
+
+def claude_home_link_target(name: str) -> str:
+    """Relative link body, resolved from inside claude-home."""
+    return f"{_CLAUDE_HOME_LINK_TARGET_PREFIX}/{name}"
+
+
+def _link_claude_home_customizations(root: Path, uid: int, gid: int) -> list[str]:
+    """Point claude-home/{skills,commands,agents,plugins} at ~/.claude/*.
+
+    Idempotent. Anything real already sitting at a link path is preserved:
+    children move into the ``.claude`` target, and whatever cannot move
+    (name collision) is parked next to the link instead of being deleted.
+    Ownership uses ``lchown`` so the link — not the shared target tree — is
+    what gets re-owned.
+    """
+    claude_home = claude_home_dir(root)
+    moved: list[str] = []
+    for name in CLAUDE_HOME_LINKED_DIRS:
+        link = claude_home / name
+        target_body = claude_home_link_target(name)
+        real = root / "home" / ".claude" / name
+        if link.is_symlink():
+            try:
+                current = os.readlink(link)
+            except OSError:
+                current = ""
+            if current == target_body:
+                _lchown(link, uid, gid)
+                continue
+            link.unlink()
+        elif link.exists():
+            real.mkdir(parents=True, exist_ok=True)
+            for child in sorted(link.iterdir()) if link.is_dir() else []:
+                dest = real / child.name
+                if dest.exists() or dest.is_symlink():
+                    continue
+                child.rename(dest)
+                moved.append(f"{name}/{child.name}")
+            leftover = link.with_name(f"{name}.pre-link")
+            try:
+                link.rmdir()
+            except OSError:
+                # Non-empty (collisions) or a plain file: park it, never delete.
+                if leftover.exists():
+                    shutil.rmtree(leftover, ignore_errors=True)
+                link.rename(leftover)
+        os.symlink(target_body, link)
+        _lchown(link, uid, gid)
+    return moved
+
+
+def _lchown(path: Path, uid: int, gid: int) -> None:
+    """chown a symlink itself; never follow into the shared target tree."""
+    try:
+        os.chown(path, uid, gid, follow_symlinks=False)
+    except PermissionError:  # pragma: no cover - host dependent
+        raise IsolationError(
+            f"cannot chown {path} (server not privileged?)",
+            "isolation_chown_failed",
+        ) from None
+    except OSError:
+        pass
+
+
 def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     """Create and own the fixed per-operator sandbox directory tree."""
     ident = operator_identity(op, settings)
@@ -1026,6 +1104,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         root / "home" / ".claude",
         root / "home" / ".claude" / "skills",
         root / "home" / ".claude" / "commands",
+        root / "home" / ".claude" / "agents",
         root / "home" / ".claude" / "plugins",
         root / "home" / ".agents",
         root / "home" / ".agents" / "skills",
@@ -1066,6 +1145,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
 
     for path in managed_dirs:
         _chown(path, 0o700)
+    _link_claude_home_customizations(root, uid, gid)
     # SSH private-key dir must be 700; the dir itself is already covered above.
     for ssh_dir in (root / "home" / ".ssh", root / "home" / ".ssh" / "keys", root / "home" / ".ssh" / "private"):
         _chown(ssh_dir, 0o700)
@@ -1262,6 +1342,27 @@ def doctor_operator(
                 )
             except OSError:
                 _check(check_name, False, "stat failed")
+        # claude-home/{skills,commands,agents,plugins} must be links onto
+        # ~/.claude/*, otherwise Claude Code cannot see installed skills.
+        for name in CLAUDE_HOME_LINKED_DIRS:
+            link = claude_home_dir(root) / name
+            check_name = f"link_claude_home_{name}"
+            if not link.is_symlink():
+                _check(check_name, False, "missing or not a symlink")
+                continue
+            try:
+                body = os.readlink(link)
+                st = link.lstat()
+                target_ok = body == claude_home_link_target(name)
+                owner_ok = st.st_uid == ident.unix_uid
+                resolved_ok = link.is_dir()
+                _check(
+                    check_name,
+                    target_ok and owner_ok and resolved_ok,
+                    f"-> {body} uid={st.st_uid} resolves={resolved_ok}",
+                )
+            except OSError:
+                _check(check_name, False, "readlink failed")
         # operators parent should not be world-readable (name enumeration)
         try:
             ops_root = root.parent

@@ -1091,7 +1091,11 @@ _PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,199}$")
 _MAX_PACKAGE_BYTES = 20 * 1024 * 1024
 _MAX_PACKAGE_UNCOMPRESSED = 80 * 1024 * 1024
 _MAX_PACKAGE_ENTRIES = 2_000
-_PLUGIN_SKIP_DIRS = frozenset({"cache", "marketplaces", "known_marketplaces"})
+# Claude Code writes its own state under $CLAUDE_CONFIG_DIR/plugins, which is a
+# symlink onto this directory, so these names are runtime dirs, not plugins.
+_PLUGIN_SKIP_DIRS = frozenset(
+    {"cache", "asset-cache", "repos", "marketplaces", "known_marketplaces"}
+)
 
 
 def parse_plugin_manifest(text: str) -> dict[str, str]:
