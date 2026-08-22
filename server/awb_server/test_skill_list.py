@@ -288,6 +288,9 @@ def test_plugin_list_exports_commands_not_skills(tmp_path: Path) -> None:
     assert cmd_names["plugin-skill"]["plugin"] == "demo-plugin"
     assert cmd_names["plugin-cmd"]["kind"] == "command"
     assert "personal-skill" not in cmd_names
+    # 面板显示裸名,运行时名带插件前缀 —— Claude 注册的就是 <plugin>:<name>
+    assert cmd_names["plugin-skill"]["runtime_command_name"] == "demo-plugin:plugin-skill"
+    assert cmd_names["plugin-cmd"]["runtime_command_name"] == "demo-plugin:plugin-cmd"
 
     skills = list_claude_skills(None, personal_root=personal, home_dir=home)
     skill_names = {s["name"] for s in skills["skills"]}
@@ -295,6 +298,23 @@ def test_plugin_list_exports_commands_not_skills(tmp_path: Path) -> None:
     assert "plugin-skill" not in skill_names
     assert "plugin-cmd" not in skill_names
     assert not (home / ".claude" / "skills" / "plugin-skill").exists()
+
+
+def test_plugin_list_ignores_dirs_without_manifest(tmp_path: Path) -> None:
+    """Claude 在 plugins/ 下建的运行时目录不是插件,列进来会被当 --plugin-dir 传出去。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    plugins = home / ".claude" / "plugins"
+    for runtime_dir in ("data", "cache", "some-future-dir"):
+        (plugins / runtime_dir / "whatever").mkdir(parents=True)
+    real = plugins / "real-plugin" / ".claude-plugin"
+    real.mkdir(parents=True)
+    (real / "plugin.json").write_text(
+        json.dumps({"name": "real-plugin", "description": "Real"}), encoding="utf-8"
+    )
+
+    listed = list_claude_plugins(personal_root=personal, home_dir=home)
+    assert [p["name"] for p in listed["plugins"]] == ["real-plugin"]
 
 
 def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
@@ -336,6 +356,7 @@ def test_plugin_list_reads_ledger_and_skips_disabled(tmp_path: Path) -> None:
     assert names["ponytail"]["install"] == "ledger"
     assert names["ponytail"]["enabled"] is True
     assert {c["name"] for c in listed["commands"]} == {"review"}
+    assert listed["commands"][0]["runtime_command_name"] == "ponytail:review"
 
     (home / ".claude" / "settings.json").write_text(
         json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}),

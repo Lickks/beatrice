@@ -1512,7 +1512,10 @@ def _scan_plugin_exports(plugin_root: Path, plugin_name: str) -> list[dict[str, 
                     "path": item.get("path"),
                     "kind": item.get("kind") or ("command" if kind == "commands" else "skill"),
                     "plugin": plugin_name,
-                    "runtime_command_name": name,
+                    # Claude 给插件导出的命令加插件名前缀(实测 ponytail 注册的是
+                    # ponytail:ponytail-help)。面板显示裸名,发出去必须带前缀,
+                    # 否则用户点到的名字在运行时根本不存在。
+                    "runtime_command_name": f"{plugin_name}:{name}",
                 }
             )
     # Later dirs win on same export name inside one plugin (skill over command).
@@ -1701,6 +1704,11 @@ def list_claude_plugins(
             if not sub.is_dir():
                 continue
             manifest, fields = _plugin_manifest_fields(sub)
+            if manifest is None:
+                # Claude 在 CLAUDE_CONFIG_DIR/plugins 下建自己的运行时目录
+                # (cache / data / marketplaces …),没有 plugin.json 就不是插件。
+                # 列进来会让桌面把它当 --plugin-dir 传给 Claude。
+                continue
             description = str(fields.get("description") or fields.get("name") or "").strip()[:300] or None
             by_name[name] = {
                 "name": name,
