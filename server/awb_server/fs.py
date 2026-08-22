@@ -2117,6 +2117,162 @@ def read_task_output(
     }
 
 
+TRANSCRIPT_LIST_MAX_FILES = 2000
+TRANSCRIPT_READ_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _claude_transcripts_root(
+    home_dir: Path | str | None,
+    personal_root: Path | str | None,
+) -> Path | None:
+    """``<operator home>/.xdt-server/v1/claude-home/projects``，不存在时 None。"""
+    from .workflow_progress import resolve_claude_config_dir
+
+    home = _operator_home_dir(
+        Path(personal_root) if personal_root is not None else None,
+        Path(home_dir) if home_dir is not None else None,
+    )
+    if home is None:
+        return None
+    config_dir = resolve_claude_config_dir(home)
+    if config_dir is None:
+        return None
+    return config_dir / "projects"
+
+
+def list_claude_transcripts(
+    *,
+    home_dir: Path | str | None,
+    personal_root: Path | str | None = None,
+    since_ms: int = 0,
+    max_files: int = TRANSCRIPT_LIST_MAX_FILES,
+) -> dict[str, Any]:
+    """列出 operator 自己的 Claude 会话记录文件（skill 用量统计的样本源）。
+
+    Claude Code 把每次会话写成 ``<config dir>/projects/<slug>/<uuid>.jsonl``，
+    子代理在 ``<uuid>/subagents/*.jsonl``。桌面的 skill 用量索引器要按
+    ``(path, size, mtime)`` 做增量，所以这里只返回元信息，不返回内容。
+
+    可读范围钉死在 operator 自己 HOME 里的 ``claude-home/projects``：目录不存在
+    时返回空列表而不是报错（新 operator 还没跑过会话是常态）。
+    """
+    root = _claude_transcripts_root(home_dir, personal_root)
+    if root is None:
+        raise FsError("operator home unavailable", "fs_path_forbidden")
+    if not root.is_dir():
+        return {"root": str(root), "files": [], "truncated": False}
+
+    cap = max(1, min(int(max_files or TRANSCRIPT_LIST_MAX_FILES), TRANSCRIPT_LIST_MAX_FILES))
+    floor_ms = max(0, int(since_ms or 0))
+    files: list[dict[str, Any]] = []
+    truncated = False
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if not Path(dirpath, d).is_symlink())
+        for name in sorted(filenames):
+            if not name.endswith(".jsonl"):
+                continue
+            target = Path(dirpath, name)
+            if target.is_symlink():
+                continue
+            try:
+                st = target.stat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            mtime_ms = int(st.st_mtime * 1000)
+            if floor_ms and mtime_ms < floor_ms:
+                continue
+            if len(files) >= cap:
+                truncated = True
+                break
+            files.append({"path": str(target), "size": st.st_size, "mtimeMs": mtime_ms})
+        if truncated:
+            break
+    files.sort(key=lambda item: item["mtimeMs"], reverse=True)
+    return {"root": str(root), "files": files, "truncated": truncated}
+
+
+def read_claude_transcript(
+    abs_path: str,
+    *,
+    home_dir: Path | str | None,
+    personal_root: Path | str | None = None,
+    offset: int = 0,
+    max_bytes: int = TRANSCRIPT_READ_MAX_BYTES,
+) -> dict[str, Any] | None:
+    """从 ``offset`` 起增量读取一个会话记录文件。
+
+    jsonl 是 append-only，桌面记住上次读到的字节位置，之后每轮只取新增部分。
+    返回的内容按最后一个换行截断，``nextOffset`` 指向下一次的起点，保证客户端
+    永远拿到整行、不会把半行喂给解析器。
+
+    可读范围与 :func:`list_claude_transcripts` 相同：必须是 operator 自己
+    ``claude-home/projects`` 下的 ``.jsonl`` 常规文件，形状不符一律
+    ``fs_path_forbidden``，不构成任意文件读取。文件不存在返回 ``None``。
+
+    ``offset`` 大于当前大小说明文件被重写/轮转过，此时从 0 重读并置
+    ``reset=True``，让桌面丢掉该文件的旧解析结果。
+    """
+    raw = str(abs_path or "").strip()
+    if not raw:
+        raise FsError("path required", "bad_params")
+    root = _claude_transcripts_root(home_dir, personal_root)
+    if root is None:
+        raise FsError("operator home unavailable", "fs_path_forbidden")
+
+    target = Path(raw)
+    if not target.is_absolute():
+        raise FsError("path must be absolute", "fs_path_invalid")
+    try:
+        target = target.resolve()
+    except OSError as e:
+        raise FsError("path not resolvable", "fs_path_invalid") from e
+    try:
+        target.relative_to(root.resolve() if root.exists() else root)
+    except ValueError as e:
+        raise FsError("path escapes claude transcripts root", "fs_path_escape") from e
+    if target.suffix != ".jsonl":
+        raise FsError("not a transcript file", "fs_path_forbidden")
+    if personal_root is not None:
+        assert_not_operator_state(target, personal_root)
+
+    if not target.exists():
+        return None
+    _reject_special_file(target, op="read")
+    if not target.is_file():
+        raise FsError("not a file", "fs_not_file")
+
+    st = target.stat()
+    size = st.st_size
+    start = max(0, int(offset or 0))
+    reset = start > size
+    if reset:
+        start = 0
+    cap = max(64 * 1024, min(int(max_bytes or TRANSCRIPT_READ_MAX_BYTES), TRANSCRIPT_READ_MAX_BYTES))
+    with target.open("rb") as fh:
+        if start:
+            fh.seek(start)
+        data = fh.read(cap)
+    end = start + len(data)
+    if end < size:
+        # 没读到文件尾：按最后一个换行截断，半行留给下一轮。
+        cut = data.rfind(b"\n")
+        data = data[: cut + 1] if cut >= 0 else b""
+        end = start + len(data)
+    return {
+        "path": str(target),
+        "size": size,
+        "mtimeMs": int(st.st_mtime * 1000),
+        "offset": start,
+        "nextOffset": end,
+        "eof": end >= size,
+        "reset": reset,
+        # 记录文件本身可能夹带坏字节，单个坏字节不该让整次索引失败。
+        "content": data.decode("utf-8", errors="replace"),
+    }
+
+
 def fs_write(
     root: Path,
     rel: str,

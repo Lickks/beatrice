@@ -89,6 +89,8 @@ class RpcRouter:
             "session_set_resume": self.session_set_resume,
             "workflow_progress_get": self.workflow_progress_get,
             "task_output_get": self.task_output_get,
+            "transcript_list": self.transcript_list,
+            "transcript_read": self.transcript_read,
             "worktree_detect": self.worktree_detect,
             "worktree_branches": self.worktree_branches,
             "worktree_suggest_name": self.worktree_suggest_name,
@@ -729,6 +731,55 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
         except (TypeError, ValueError) as e:
             raise RpcError("invalid tail_bytes", "bad_params") from e
+
+    def transcript_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """列出 operator 自己的 Claude 会话记录文件元信息。
+
+        桌面 Skillhub 的 skill 用量统计用它取样：AWB 会话跑在容器里，记录写在
+        operator HOME 的 ``claude-home/projects`` 下，桌面本机 ``~/.claude`` 里
+        什么都没有。只返回 path/size/mtime，内容由 ``transcript_read`` 增量取。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        since = params.get("since_ms") or params.get("sinceMs") or 0
+        limit = params.get("max_files") or params.get("maxFiles") or 0
+        try:
+            return fsmod.list_claude_transcripts(
+                home_dir=ctx.operator.home_dir,
+                personal_root=ctx.operator.personal_root,
+                since_ms=int(since or 0),
+                max_files=int(limit or fsmod.TRANSCRIPT_LIST_MAX_FILES),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid since_ms/max_files", "bad_params") from e
+
+    def transcript_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """从 ``offset`` 起增量读取一个会话记录文件（整行边界对齐）。
+
+        返回 ``{"transcript": {...}|null}``：文件已被删除时 null，桌面据此丢掉
+        该文件的索引，而不是把整轮刷新判成失败。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        offset = params.get("offset") or 0
+        max_bytes = params.get("max_bytes") or params.get("maxBytes") or 0
+        try:
+            return {
+                "transcript": fsmod.read_claude_transcript(
+                    path,
+                    home_dir=ctx.operator.home_dir,
+                    personal_root=ctx.operator.personal_root,
+                    offset=int(offset or 0),
+                    max_bytes=int(max_bytes or fsmod.TRANSCRIPT_READ_MAX_BYTES),
+                )
+            }
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid offset/max_bytes", "bad_params") from e
 
     # --- git worktree (Cindy-parity isolation inside a workspace) ---
 
