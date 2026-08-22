@@ -97,7 +97,9 @@ async function status(repoPath: string): Promise<ReviewStatus> {
 
 async function push(repoPath: string) {
   const current = await status(repoPath);
-  return pushBranch(current.scope, current);
+  // These cases exercise push mechanics on `main`; the default-branch prompt
+  // has its own cases below, so answer it up front here.
+  return pushBranch(current.scope, current, undefined, true);
 }
 
 afterEach(async () => {
@@ -111,6 +113,59 @@ afterAll(async () => {
 });
 
 describe('git-review pushOps', () => {
+  it('asks before a plain push to the remote default branch', async () => {
+    const { repoPath } = await initRepoWithUpstream();
+    await commitFile(repoPath, 'two\n', 'local change');
+    const before = await status(repoPath);
+
+    const result = await pushBranch(before.scope, before);
+
+    expect(result).toMatchObject({
+      kind: 'needs-confirm',
+      remote: 'origin',
+      remoteBranch: 'main',
+      ahead: 1,
+    });
+  });
+
+  it('pushes the default branch once the prompt is answered', async () => {
+    const { repoPath, remotePath } = await initRepoWithUpstream();
+    const localHead = await commitFile(repoPath, 'two\n', 'local change');
+    const before = await status(repoPath);
+
+    const result = await pushBranch(before.scope, before, undefined, true);
+
+    expect(result.kind).toBe('pushed');
+    await expect(revParse(remotePath, 'refs/heads/main')).resolves.toBe(localHead);
+  });
+
+  it('does not ask for an ordinary feature branch', async () => {
+    const { repoPath, remotePath } = await initRepoWithUpstream();
+    await runGit(['checkout', '-b', 'feature/x'], { cwd: repoPath });
+    const localHead = await commitFile(repoPath, 'two\n', 'feature change');
+    const current = await status(repoPath);
+    const featureScope = { ...current.scope, branch: 'feature/x' };
+
+    const result = await pushBranch(featureScope, { ...current, scope: featureScope });
+
+    expect(result.kind).toBe('pushed');
+    await expect(revParse(remotePath, 'refs/heads/feature/x')).resolves.toBe(localHead);
+  });
+
+  it('marks a force push onto the default branch so one dialog covers both', async () => {
+    const { repoPath, remotePath } = await initRepoWithUpstream();
+    const other = await cloneRemote(remotePath);
+    await commitFile(other, 'remote change\n', 'remote change');
+    await runGit(['push', 'origin', 'main'], { cwd: other });
+    await commitFile(repoPath, 'local change\n', 'local change');
+    await runGit(['fetch', 'origin'], { cwd: repoPath });
+    const diverged = await status(repoPath);
+
+    const result = await pushBranch(diverged.scope, diverged);
+
+    expect(result).toMatchObject({ kind: 'needs-force', protectedTarget: true });
+  });
+
   it('sets upstream on first push', async () => {
     const remotePath = await initBareRemote();
     const repoPath = await initRepo();
@@ -130,7 +185,7 @@ describe('git-review pushOps', () => {
     const before = await status(repoPath);
     expect(before.scope.aheadBehind).toMatchObject({ ahead: 1, behind: 0 });
 
-    const result = await pushBranch(before.scope, before);
+    const result = await pushBranch(before.scope, before, undefined, true);
 
     expect(result.kind).toBe('pushed');
     await expect(revParse(remotePath, 'refs/heads/main')).resolves.toBe(localHead);
@@ -145,7 +200,7 @@ describe('git-review pushOps', () => {
     const localHead = await commitFile(repoPath, 'slash remote\n', 'slash remote update');
     const before = await status(repoPath);
 
-    const result = await pushBranch(before.scope, before);
+    const result = await pushBranch(before.scope, before, undefined, true);
 
     expect(before.scope.aheadBehind.upstream).toBe('foo/bar/main');
     expect(result).toMatchObject({
@@ -173,7 +228,7 @@ describe('git-review pushOps', () => {
     await runGit(['config', 'push.default', 'matching'], { cwd: repoPath });
     const before = await status(repoPath);
 
-    const result = await pushBranch(before.scope, before);
+    const result = await pushBranch(before.scope, before, undefined, true);
 
     expect(result.kind).toBe('pushed');
     await expect(revParse(remotePath, 'refs/heads/main')).resolves.toBe(localMainHead);
@@ -190,7 +245,7 @@ describe('git-review pushOps', () => {
     await runGit(['fetch', 'origin'], { cwd: repoPath });
     const before = await status(repoPath);
 
-    const result = await pushBranch(before.scope, before);
+    const result = await pushBranch(before.scope, before, undefined, true);
 
     expect(before.scope.aheadBehind.behind).toBe(1);
     expect(result).toMatchObject({
@@ -277,12 +332,12 @@ describe('git-review pushOps', () => {
     const { repoPath } = await initRepoWithUpstream();
     await runGit(['checkout', '--detach', 'HEAD'], { cwd: repoPath });
     const detached = await status(repoPath);
-    await expect(pushBranch(detached.scope, detached)).rejects.toThrow(GitReviewPushError);
+    await expect(pushBranch(detached.scope, detached, undefined, true)).rejects.toThrow(GitReviewPushError);
 
     await runGit(['checkout', 'main'], { cwd: repoPath });
     const unmerged = await status(repoPath);
     unmerged.writeDisabledReasons.push('unmerged');
-    await expect(pushBranch(unmerged.scope, unmerged)).rejects.toThrow(GitReviewPushError);
+    await expect(pushBranch(unmerged.scope, unmerged, undefined, true)).rejects.toThrow(GitReviewPushError);
   });
 
   it('reports a readable error when no remote exists', async () => {
@@ -301,7 +356,7 @@ describe('git-review pushOps', () => {
     await runGit(['branch', '--set-upstream-to=main', 'feature'], { cwd: repoPath });
     const before = await status(repoPath);
 
-    await expect(pushBranch(before.scope, before)).rejects.toMatchObject({
+    await expect(pushBranch(before.scope, before, undefined, true)).rejects.toMatchObject({
       kind: 'no-remote',
       message: 'local upstream branches are not supported for review push; configure a remote upstream',
     });

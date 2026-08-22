@@ -367,6 +367,27 @@ function isDefaultBranchCandidateRef(
     (initDefaultBranchName !== null && (refName === `origin/${initDefaultBranchName}` || refName === initDefaultBranchName));
 }
 
+/**
+ * Is any of `refNames` this repository's default branch? Same rule the base
+ * candidate list uses (remote HEAD, `init.defaultBranch`, conventional names),
+ * so the push guard and the base dropdown can never disagree. Offline only —
+ * no forge API, no token.
+ */
+export async function isDefaultBranchRef(
+  repoRoot: string,
+  refNames: readonly string[],
+): Promise<boolean> {
+  const [initDefaultBranchName, remoteDefault] = await Promise.all([
+    readInitDefaultBranchName(repoRoot),
+    maybeResolveRefName(repoRoot, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).then(
+      normalizeRemoteRefName,
+    ),
+  ]);
+  return refNames.some((refName) =>
+    isDefaultBranchCandidateRef(refName, initDefaultBranchName, remoteDefault),
+  );
+}
+
 async function markUpstreamCandidate(
   repoRoot: string,
   map: Map<string, ReviewBranchBaseCandidate>,

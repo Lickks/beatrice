@@ -5,6 +5,7 @@
  * hold gitRepoWriteQueue for the repo root before invoking this module.
  */
 
+import { isDefaultBranchRef } from './branchReader.js';
 import { GitRunError, runGit } from './gitRunner.js';
 import type { ReviewPushConfirmForce, ReviewScope, ReviewStatus } from './types.js';
 
@@ -21,6 +22,13 @@ interface PushTarget {
 
 export type GitReviewPushOperation =
   | {
+      kind: 'needs-confirm';
+      remote: string;
+      remoteRef: string;
+      remoteBranch: string;
+      ahead: number;
+    }
+  | {
       kind: 'pushed';
       remote: string;
       remoteRef: string;
@@ -35,6 +43,8 @@ export type GitReviewPushOperation =
       ahead: number;
       behind: number;
       upstream: string | null;
+      /** Target is the remote default branch — the force dialog says so. */
+      protectedTarget: boolean;
       stderr: string;
     };
 
@@ -201,6 +211,22 @@ function isForceLeaseRejection(err: GitRunError): boolean {
   return /stale info|rejected.*\(stale info\)/i.test(output);
 }
 
+/**
+ * Is this push target the branch everyone else builds on? Delegates to the
+ * base-candidate rule so both surfaces agree on what "default" means. Both the
+ * `<remote>/<branch>` and bare `<branch>` forms are checked, so a non-origin
+ * remote still matches the conventional names.
+ */
+export async function isProtectedPushTarget(
+  repoRoot: string,
+  target: { remote: string; remoteBranch: string },
+): Promise<boolean> {
+  return isDefaultBranchRef(repoRoot, [
+    `${target.remote}/${target.remoteBranch}`,
+    target.remoteBranch,
+  ]);
+}
+
 async function needsForceResult(
   repoRoot: string,
   status: ReviewStatus,
@@ -216,6 +242,7 @@ async function needsForceResult(
     ahead: status.scope.aheadBehind.ahead,
     behind: Math.max(status.scope.aheadBehind.behind, 1),
     upstream: target.upstream,
+    protectedTarget: await isProtectedPushTarget(repoRoot, target),
     stderr,
   };
 }
@@ -294,6 +321,7 @@ export async function pushBranch(
   scope: ReviewScope,
   status: ReviewStatus,
   confirmForce?: ReviewPushConfirmForce,
+  confirmProtected = false,
 ): Promise<GitReviewPushOperation> {
   const { repoRoot, branch } = assertCanPush(scope, status);
   const target = await resolvePushTarget(repoRoot, branch, status.scope.aheadBehind.upstream);
@@ -310,6 +338,17 @@ export async function pushBranch(
       throw new GitReviewPushError('local branch has no new commits to push; pushing would rewind the remote');
     }
     return needsForceResult(repoRoot, status, target);
+  }
+  // A plain push to the branch everyone builds on still gets one confirmation.
+  // The force path above already asks, so it never double-prompts.
+  if (!confirmProtected && (await isProtectedPushTarget(repoRoot, target))) {
+    return {
+      kind: 'needs-confirm',
+      remote: target.remote,
+      remoteRef: target.remoteRef,
+      remoteBranch: target.remoteBranch,
+      ahead: status.scope.aheadBehind.ahead,
+    };
   }
   return pushNormally(repoRoot, branch, status, target);
 }

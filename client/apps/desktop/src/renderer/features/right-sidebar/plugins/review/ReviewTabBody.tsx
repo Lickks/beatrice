@@ -973,18 +973,40 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
 
   const runPushFlow = useCallback(async () => {
     if (!sessionId) return;
-    const result = applyPushResult(await window.electronAPI.gitReview.push({ sessionId }));
+    let result = applyPushResult(await window.electronAPI.gitReview.push({ sessionId }));
+    if (result.kind === 'needs-confirm') {
+      const okProtected = await confirm({
+        title: t('rightSidebar.review.push.protectedTitle'),
+        description: t('rightSidebar.review.push.protectedDesc', {
+          count: result.ahead,
+          branch: result.remoteBranch,
+          remote: result.remote,
+        }),
+        confirmText: t('rightSidebar.review.push.protectedConfirm'),
+        cancelText: t('rightSidebar.review.push.forceCancel'),
+      });
+      if (!okProtected) return;
+      result = applyPushResult(await window.electronAPI.gitReview.push({
+        sessionId,
+        confirmProtected: true,
+      }));
+    }
     if (result.kind !== 'needs-force') {
       toast.success(t('rightSidebar.review.push.successToast'));
       return;
     }
 
+    const forceDesc = t('rightSidebar.review.push.forceDesc', {
+      count: result.behind,
+      remoteRef: result.remoteRef,
+    });
     const ok = await confirm({
       title: t('rightSidebar.review.push.forceTitle'),
-      description: t('rightSidebar.review.push.forceDesc', {
-        count: result.behind,
-        remoteRef: result.remoteRef,
-      }),
+      // A force push onto the default branch says so in the same dialog rather
+      // than stacking a second prompt on top of this one.
+      description: result.protectedTarget
+        ? `${forceDesc}\n${t('rightSidebar.review.push.forceProtectedSuffix')}`
+        : forceDesc,
       confirmText: t('rightSidebar.review.push.forceConfirm'),
       cancelText: t('rightSidebar.review.push.forceCancel'),
     });

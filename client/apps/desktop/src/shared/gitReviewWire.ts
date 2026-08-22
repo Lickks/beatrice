@@ -432,7 +432,25 @@ export interface ReviewPushNeedsForceResult {
   ahead: number;
   behind: number;
   upstream: string | null;
+  /** Target is the remote default branch — the force dialog says so. */
+  protectedTarget: boolean;
   stderr: string;
 }
 
-export type ReviewPushResult = ReviewPushPushedResult | ReviewPushNeedsForceResult;
+/**
+ * The push target is the remote's default branch: ask before a plain push too,
+ * not only before a force push.
+ */
+export interface ReviewPushNeedsConfirmResult {
+  kind: 'needs-confirm';
+  data: ReviewData;
+  remote: string;
+  remoteRef: string;
+  remoteBranch: string;
+  ahead: number;
+}
+
+export type ReviewPushResult =
+  | ReviewPushPushedResult
+  | ReviewPushNeedsForceResult
+  | ReviewPushNeedsConfirmResult;

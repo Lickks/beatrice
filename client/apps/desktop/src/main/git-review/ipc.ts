@@ -438,14 +438,15 @@ export async function runReviewPush(
   sessionId: string,
   confirmForce?: ReviewPushConfirmForce,
   deps: GitReviewDeps = { resolveScope: resolveReviewScope, readStatus, readDiffs },
+  confirmProtected = false,
 ): Promise<ReviewPushResult> {
   try {
     return await runQueuedWrite(sessionId, deps, async () => {
       const scope = await deps.resolveScope(sessionId);
       const status = await deps.readStatus(scope);
-      const push = await pushBranch(status.scope, status, confirmForce);
+      const push = await pushBranch(status.scope, status, confirmForce, confirmProtected);
       const data = await readReviewData(sessionId, deps);
-      if (push.kind === 'needs-force') {
+      if (push.kind === 'needs-force' || push.kind === 'needs-confirm') {
         return { data, ...push };
       }
       return { data, ...push, aheadBehind: data.scope.aheadBehind };
@@ -680,7 +681,11 @@ function parseCommitPayload(payload: unknown): { sessionId: string; message: str
   };
 }
 
-function parsePushPayload(payload: unknown): { sessionId: string; confirmForce?: ReviewPushConfirmForce } {
+function parsePushPayload(payload: unknown): {
+  sessionId: string;
+  confirmForce?: ReviewPushConfirmForce;
+  confirmProtected: boolean;
+} {
   const obj = requireObject(payload);
   let confirmForce: ReviewPushConfirmForce | undefined;
   if (obj.confirmForce !== undefined) {
@@ -693,6 +698,7 @@ function parsePushPayload(payload: unknown): { sessionId: string; confirmForce?:
   return {
     sessionId: requireString(obj.sessionId, 'sessionId'),
     confirmForce,
+    confirmProtected: readOptionalBoolean(obj, 'confirmProtected') === true,
   };
 }
 
@@ -834,7 +840,8 @@ export function registerGitReviewIpc(options: GitReviewIpcOptions = {}): void {
   });
 
   ipcMain.handle(GIT_REVIEW_INVOKE.PUSH, async (_event, payload: unknown) => {
-    const { sessionId, confirmForce } = parsePushPayload(payload);
-    return withSessionReviewExecution(sessionId, () => runReviewPush(sessionId, confirmForce, writeDeps));
+    const { sessionId, confirmForce, confirmProtected } = parsePushPayload(payload);
+    return withSessionReviewExecution(sessionId, () =>
+      runReviewPush(sessionId, confirmForce, writeDeps, confirmProtected));
   });
 }
