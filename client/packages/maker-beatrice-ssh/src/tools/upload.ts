@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
-import { resolveHost } from './resolve.js';
-import { mapSshError, okPayload } from './_shared.js';
+import { resolveHostOrTarget } from './resolve.js';
+import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { uploadOnRemote } from '../ssh2/connect.js';
 
@@ -26,7 +26,8 @@ function assertWithinWorkspace(rel: string): string {
   return target;
 }
 
-export function registerUploadTool(registry: ToolRegistry, home: string): void {
+export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): void {
+  const { home } = ctx;
   registry.register({
     name: 'ssh_upload',
     category: 'ssh',
@@ -36,13 +37,17 @@ export function registerUploadTool(registry: ToolRegistry, home: string): void {
       'remotePath=远端目标绝对路径（含文件名）。' +
       '不要在 Bash 里手拼 scp/base64。',
     inputShape: {
-      host: z.string().min(1).describe('主机 id 或 hostname/IP（须已配置，可用 ssh_list_hosts 查看）'),
+      host: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
       localPath: z.string().min(1).describe('当前工作区内的相对路径（如 config/app.yaml）'),
       remotePath: z.string().min(1).describe('远端目标绝对路径，含文件名（如 /opt/app/app.yaml）'),
     },
     handler: async ({ host, localPath, remotePath }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHost(hosts, String(host));
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {

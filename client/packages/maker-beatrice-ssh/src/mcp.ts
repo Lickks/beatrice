@@ -7,6 +7,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
+import { readSessionTarget } from './target.js';
+import type { ToolContext } from './tools/_shared.js';
 import { ToolRegistry } from './tools/registry.js';
 import { registerListHostsTool } from './tools/list_hosts.js';
 import { registerHostStatusTool } from './tools/host_status.js';
@@ -39,16 +41,28 @@ const D_CALL_TOOL =
 
 export interface BeatriceSshMcpDeps {
   home: string;
+  /**
+   * Claude session this MCP instance serves. Used to look up the session's
+   * bound SSH target so tools can default their `host` / `cwd`.
+   */
+  sessionId?: string | null;
 }
 
 export function createBeatriceSshMcpServer(deps: BeatriceSshMcpDeps): McpServer {
   const { home } = deps;
+  const sessionId = deps.sessionId ?? null;
+  const ctx: ToolContext = {
+    home,
+    sessionId,
+    // Re-read per call: the user can retarget mid-session from the UI.
+    target: () => readSessionTarget(home, sessionId),
+  };
   const registry = new ToolRegistry();
-  registerListHostsTool(registry, home);
-  registerHostStatusTool(registry, home);
-  registerExecTool(registry, home);
-  registerDownloadTool(registry, home);
-  registerUploadTool(registry, home);
+  registerListHostsTool(registry, ctx);
+  registerHostStatusTool(registry, ctx);
+  registerExecTool(registry, ctx);
+  registerDownloadTool(registry, ctx);
+  registerUploadTool(registry, ctx);
 
   const server = new McpServer({
     name: 'beatrice_ssh',

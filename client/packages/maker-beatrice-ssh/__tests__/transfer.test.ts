@@ -6,6 +6,13 @@ import os from 'node:os';
 import { registerDownloadTool, registerUploadTool } from '../src/index.js';
 import { ToolRegistry } from '../src/tools/registry.js';
 import { readHosts } from '../src/hoststore.js';
+import { readSessionTarget } from '../src/target.js';
+import type { ToolContext } from '../src/tools/_shared.js';
+
+/** Tool context for a session with no bound SSH target. */
+function ctxFor(home: string): ToolContext {
+  return { home, sessionId: null, target: () => readSessionTarget(home, null) };
+}
 
 function makeHome(): string {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'be-tr-'));
@@ -21,8 +28,9 @@ describe('beatrice_ssh transfer tools', () => {
   it('registers ssh_download and ssh_upload', () => {
     const registry = new ToolRegistry();
     const home = makeHome();
-    registerDownloadTool(registry, home);
-    registerUploadTool(registry, home);
+    const ctx = ctxFor(home);
+    registerDownloadTool(registry, ctx);
+    registerUploadTool(registry, ctx);
     const names = registry.list().map((t) => t.name);
     expect(names).toContain('ssh_download');
     expect(names).toContain('ssh_upload');
@@ -31,8 +39,9 @@ describe('beatrice_ssh transfer tools', () => {
   it('rejects workspace-escaping local paths', async () => {
     const registry = new ToolRegistry();
     const home = makeHome();
-    registerDownloadTool(registry, home);
-    registerUploadTool(registry, home);
+    const ctx = ctxFor(home);
+    registerDownloadTool(registry, ctx);
+    registerUploadTool(registry, ctx);
     const cwd = process.cwd();
     // 上传与下载都强制本地路径留在工作区内。
     const res = await registry.call('ssh_download', {

@@ -84,3 +84,14 @@ export function truncateOutput(text: string): { text: string; truncated: boolean
     truncated: true,
   };
 }
+
+/**
+ * Per-session context handed to every tool: the operator HOME plus the
+ * session's bound SSH target. `target()` re-reads on each call so retargeting
+ * from the UI takes effect immediately, without restarting the session.
+ */
+export interface ToolContext {
+  home: string;
+  sessionId: string | null;
+  target(): import('../target.js').SshSessionTarget | null;
+}

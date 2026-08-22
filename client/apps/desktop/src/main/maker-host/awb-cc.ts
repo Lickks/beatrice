@@ -275,16 +275,20 @@ export async function openAwbCcQueryFactory(opts: {
   // so isolation is by construction.
   // Approval for ssh_exec flows through the same cc-mgr reverse-RPC as other
   // MCP tools (canUseTool → onApprovalRequest).
+  // --session lets the bundle read this session's bound SSH target, so
+  // ssh_* tools can default their host / cwd instead of making the user
+  // re-state the machine in every prompt.
+  const beatriceSshArgs = [BEATRICE_SSH_BUNDLE_PATH, '--session', sessionId];
   incomingMcp[BEATRICE_SSH_MCP_SERVER] = {
     type: 'stdio',
     command: BEATRICE_SSH_NODE_BIN,
-    args: [BEATRICE_SSH_BUNDLE_PATH],
+    args: beatriceSshArgs,
   };
   log.info('awb beatrice_ssh MCP injected', {
     sessionId,
     server: BEATRICE_SSH_MCP_SERVER,
     command: BEATRICE_SSH_NODE_BIN,
-    args: [BEATRICE_SSH_BUNDLE_PATH],
+    args: beatriceSshArgs,
   });
   // beatrice_helper MCP: /issue 的 submit_feedback。与 beatrice_ssh 一样是节点上
   // 的 stdio bundle,但它不在节点上干活 —— 工具被调用后原样转发回 cc-mgr daemon,

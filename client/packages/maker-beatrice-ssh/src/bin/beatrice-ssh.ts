@@ -26,10 +26,13 @@ import { startSshDaemon } from '../daemon/server.js';
 import { execOnRemote, SshDiagError } from '../ssh2/connect.js';
 import type { HostEntry, SshAuth } from '../hoststore.js';
 
-export async function createBeatriceSshMcpServerStdio(opts?: { home?: string }): Promise<void> {
+export async function createBeatriceSshMcpServerStdio(opts?: {
+  home?: string;
+  sessionId?: string | null;
+}): Promise<void> {
   const home = opts?.home ?? os.homedir();
   const homeAbs = path.resolve(home);
-  const server = createBeatriceSshMcpServer({ home: homeAbs });
+  const server = createBeatriceSshMcpServer({ home: homeAbs, sessionId: opts?.sessionId ?? null });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
@@ -129,7 +132,8 @@ function main(): void {
     return;
   }
   const overrideHome = process.env.BEATRICE_SSH_HOME;
-  void createBeatriceSshMcpServerStdio({ home: overrideHome }).catch((err) => {
+  const sessionId = argValue('--session') ?? process.env.BEATRICE_SSH_SESSION_ID ?? null;
+  void createBeatriceSshMcpServerStdio({ home: overrideHome, sessionId }).catch((err) => {
     console.error(`[beatrice_ssh] fatal: ${String(err?.message ?? err)}`);
     process.exit(1);
   });

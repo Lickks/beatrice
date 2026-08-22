@@ -7,8 +7,8 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
-import { resolveHost } from './resolve.js';
-import { mapSshError, okPayload } from './_shared.js';
+import { resolveHostOrTarget } from './resolve.js';
+import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { downloadOnRemote } from '../ssh2/connect.js';
 
@@ -22,7 +22,8 @@ function assertWithinWorkspace(rel: string): string {
   return target;
 }
 
-export function registerDownloadTool(registry: ToolRegistry, home: string): void {
+export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): void {
+  const { home } = ctx;
   registry.register({
     name: 'ssh_download',
     category: 'ssh',
@@ -32,13 +33,17 @@ export function registerDownloadTool(registry: ToolRegistry, home: string): void
       'localPath=工作区内的相对路径（不允许 .. 或越出工作区）。' +
       '不要在 Bash 里手拼 scp/base64。',
     inputShape: {
-      host: z.string().min(1).describe('主机 id 或 hostname/IP（须已配置，可用 ssh_list_hosts 查看）'),
+      host: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
       remotePath: z.string().min(1).describe('远端文件的绝对路径（如 /var/log/nginx/access.log）'),
       localPath: z.string().min(1).describe('保存到当前工作区的相对路径（如 logs/access.log）'),
     },
     handler: async ({ host, remotePath, localPath }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHost(hosts, String(host));
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {

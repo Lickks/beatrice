@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Callable
 
@@ -80,6 +81,8 @@ class RpcRouter:
             "ssh_host_remove": self.ssh_host_remove,
             "ssh_host_test": self.ssh_host_test,
             "ssh_host_secret": self.ssh_host_secret,
+            "ssh_target_get": self.ssh_target_get,
+            "ssh_target_set": self.ssh_target_set,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
             "skill_write": self.skill_write,
@@ -1239,6 +1242,68 @@ class RpcRouter:
         # target would keep serving the stale host.
         self._ssh_release(ctx, host_id)
         return result
+
+    # ── beatrice_ssh: per-session default target ──────────────────────────────
+
+    def _ssh_target_path(self, ctx: AuthContext, session_id: str) -> Path:
+        """Where the session's bound target lives, next to the helper socket.
+
+        The beatrice_ssh MCP reads this file on every tool call, so a retarget
+        from the UI takes effect without restarting the session.
+        """
+        assert ctx.operator is not None
+        if not session_id or "/" in session_id or "\\" in session_id or session_id in (".", ".."):
+            raise RpcError("session_id required", "bad_params")
+        state = Path(ctx.operator.home_dir).parent / "state" / "ssh" / "targets"
+        return state / f"{session_id}.json"
+
+    def ssh_target_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        payload = _params(params)
+        target_path = self._ssh_target_path(ctx, str(payload.get("session_id") or "").strip())
+        try:
+            data = json.loads(target_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"target": None}
+        host = str(data.get("host") or "").strip() if isinstance(data, dict) else ""
+        if not host:
+            return {"target": None}
+        cwd = str(data.get("cwd") or "").strip()
+        return {"target": {"host": host, **({"cwd": cwd} if cwd else {})}}
+
+    def ssh_target_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Bind (or, with an empty host, unbind) this session's SSH target."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        payload = _params(params)
+        target_path = self._ssh_target_path(ctx, str(payload.get("session_id") or "").strip())
+        host = str(payload.get("host") or "").strip()
+        cwd = str(payload.get("cwd") or "").strip()
+
+        if not host:
+            target_path.unlink(missing_ok=True)
+            return {"target": None}
+
+        _, ssh_dir = self._ssh_home(ctx)
+        known = {h["id"] for h in fsmod.list_ssh_hosts(ssh_dir)}
+        if host not in known:
+            raise RpcError(f'host "{host}" is not configured', "ssh_host_not_found")
+        if cwd and not cwd.startswith("/"):
+            raise RpcError("cwd must be an absolute path", "bad_params")
+
+        owner = self._ssh_owner(ctx)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target = {"host": host, **({"cwd": cwd} if cwd else {})}
+        target_path.write_text(json.dumps(target, ensure_ascii=False), encoding="utf-8")
+        # Set modes independently of ownership: chown_path_to_operator is a
+        # no-op when uid/gid are unknown, and permissions must not depend on
+        # whether we happened to know them.
+        target_path.parent.chmod(0o700)
+        target_path.chmod(0o600)
+        # The MCP reads this as the operator; a root-owned file would be unreadable.
+        fsmod.chown_path_to_operator(target_path.parent, uid=owner["uid"], gid=owner["gid"])
+        fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
+        return {"target": target}
 
     def ssh_host_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)

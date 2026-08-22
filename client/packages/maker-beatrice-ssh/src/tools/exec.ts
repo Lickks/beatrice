@@ -6,16 +6,18 @@
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
-import { resolveHost } from './resolve.js';
-import { mapSshError, okPayload, truncateOutput } from './_shared.js';
+import { resolveHostOrTarget } from './resolve.js';
+import { mapSshError, okPayload, truncateOutput, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { execOnRemote } from '../ssh2/connect.js';
+import { withWorkingDir } from '../target.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
 const OUTPUT_CAP_CHARS = 32_000;
 
-export function registerExecTool(registry: ToolRegistry, home: string): void {
+export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void {
+  const { home } = ctx;
   registry.register({
     name: 'ssh_exec',
     category: 'ssh',
@@ -27,21 +29,32 @@ export function registerExecTool(registry: ToolRegistry, home: string): void {
       '更长的任务请后台跑再用本工具轮询。' +
       '注意：只能连已配置的主机（id 或 hostname），不要手拼 ssh 命令行。',
     inputShape: {
-      host: z.string().min(1).describe('主机 id 或 hostname/IP（须已配置，可用 ssh_list_hosts 查看）'),
+      host: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
       command: z.string().min(1).describe('要在远端执行的命令（原样传入远端 shell）'),
+      cwd: z.string().optional().describe('远端工作目录（绝对路径）。省略则用本会话绑定的目录。'),
       timeoutMs: z.number().int().positive().max(MAX_TIMEOUT_MS).optional().describe(`超时毫秒数，默认 ${DEFAULT_TIMEOUT_MS}`),
       input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
     },
-    handler: async ({ host, command, timeoutMs, input }) => {
+    handler: async ({ host, command, cwd, timeoutMs, input }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHost(hosts, String(host));
+      const target = ctx.target();
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, target);
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
+      // Only inherit the session's directory when the session's host is the
+      // one being used — another machine's path would be meaningless.
+      const explicitHost = String(host ?? '').trim();
+      const inheritCwd = !explicitHost || explicitHost === target?.host ? target?.cwd : undefined;
+      const workingDir = cwd === undefined ? inheritCwd : String(cwd);
       try {
         const run = await execOnRemote({
           host: entry,
           home,
-          command: String(command),
+          command: withWorkingDir(String(command), workingDir),
           input: input !== undefined ? String(input) : undefined,
           connectTimeoutMs: Number(timeoutMs) || DEFAULT_TIMEOUT_MS,
         });

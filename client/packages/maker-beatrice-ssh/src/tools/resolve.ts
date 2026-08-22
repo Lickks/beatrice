@@ -5,6 +5,7 @@
  */
 
 import type { HostEntry } from '../hoststore.js';
+import type { SshSessionTarget } from '../target.js';
 import { errorPayload, hostBrief } from './_shared.js';
 import type { ToolResult } from './_shared.js';
 
@@ -34,6 +35,32 @@ export function resolveHost(hosts: HostEntry[], nameOrIp: string): ResolveHostRe
     result: errorPayload(
       'HOST_NOT_FOUND',
       `"${nameOrIp}" 不在已配置的 SSH 主机里。请告知用户到「设置 → 远程主机」添加该主机，不要退回手拼 ssh 命令。`,
+      { configuredHosts: hosts.map(hostBrief) },
+    ),
+  };
+}
+
+/**
+ * Resolve the host for a call, falling back to the session's bound target.
+ *
+ * An explicit `host` argument always wins — binding a session to a machine
+ * sets a default, it does not lock the session to it.
+ */
+export function resolveHostOrTarget(
+  hosts: HostEntry[],
+  nameOrIp: string | undefined,
+  target: SshSessionTarget | null,
+): ResolveHostResult {
+  const explicit = String(nameOrIp ?? '').trim();
+  if (explicit) return resolveHost(hosts, explicit);
+  if (target?.host) return resolveHost(hosts, target.host);
+  return {
+    ok: false,
+    result: errorPayload(
+      'HOST_NOT_FOUND',
+      '没有指定 host，这个会话也没有绑定默认 SSH 目标。' +
+        '请传 host（可用 ssh_list_hosts 查看已配置的主机），' +
+        '或让用户在输入框旁的 SSH 目标里选一台机器。',
       { configuredHosts: hosts.map(hostBrief) },
     ),
   };

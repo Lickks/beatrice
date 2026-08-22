@@ -5,10 +5,11 @@
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
-import { hostBrief, okPayload } from './_shared.js';
+import { hostBrief, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 
-export function registerListHostsTool(registry: ToolRegistry, home: string): void {
+export function registerListHostsTool(registry: ToolRegistry, ctx: ToolContext): void {
+  const { home } = ctx;
   registry.register({
     name: 'ssh_list_hosts',
     category: 'ssh',

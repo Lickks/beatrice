@@ -6,12 +6,13 @@
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
-import { resolveHost } from './resolve.js';
-import { mapSshError, okPayload } from './_shared.js';
+import { resolveHostOrTarget } from './resolve.js';
+import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { SshDiagError, execOnRemote } from '../ssh2/connect.js';
 
-export function registerHostStatusTool(registry: ToolRegistry, home: string): void {
+export function registerHostStatusTool(registry: ToolRegistry, ctx: ToolContext): void {
+  const { home } = ctx;
   registry.register({
     name: 'ssh_host_status',
     category: 'ssh',
@@ -21,11 +22,12 @@ export function registerHostStatusTool(registry: ToolRegistry, home: string): vo
       host: z
         .string()
         .min(1)
-        .describe('主机 id 或 hostname/IP（须已配置，可用 ssh_list_hosts 查看）'),
+        .optional()
+        .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
     },
     handler: async ({ host }) => {
       const hosts = readHosts(home);
-      const resolved = resolveHost(hosts, String(host));
+      const resolved = resolveHostOrTarget(hosts, host as string | undefined, ctx.target());
       if (!resolved.ok) return resolved.result;
       const entry = resolved.entry;
       try {
