@@ -194,6 +194,122 @@ def _default_archive_max_bytes() -> int:
 DEFAULT_ARCHIVE_MAX_BYTES = 500 * 1024 * 1024
 ARCHIVE_ENTRY_SUMMARY_LIMIT = 100
 
+GIT_NORMALIZE_TIMEOUT_SECONDS = 120
+
+
+def _git_as_operator(
+    repo_root: Path,
+    *args: str,
+    uid: int | None,
+    gid: int | None,
+) -> subprocess.CompletedProcess[str]:
+    """Run git inside repo_root as the operator, never as root.
+
+    Import extracts as root and then chowns the tree; a root ``git checkout``
+    would immediately re-create ``.git/index`` and every restored file as
+    root:root, so the operator's Claude could no longer write them. Dropping
+    privileges here keeps ownership correct without a second full-tree chown.
+
+    ``safe.directory`` is injected process-locally (same rationale as
+    ``worktree._git_subprocess_env``) and HOME is cleared so no host gitconfig
+    (notably ``core.autocrlf``) leaks into the operator's repo.
+    """
+    env = os.environ.copy()
+    env["GIT_CONFIG_COUNT"] = "1"
+    env["GIT_CONFIG_KEY_0"] = "safe.directory"
+    env["GIT_CONFIG_VALUE_0"] = "*"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.pop("HOME", None)
+    env.pop("XDG_CONFIG_HOME", None)
+
+    preexec = None
+    if uid is not None and gid is not None and hasattr(os, "setuid"):
+        target_uid = int(uid)
+        target_gid = int(gid)
+
+        def _drop_privileges() -> None:  # pragma: no cover - child process
+            os.setgid(target_gid)
+            try:
+                os.setgroups([target_gid])
+            except (AttributeError, OSError):
+                pass
+            os.setuid(target_uid)
+
+        preexec = _drop_privileges
+
+    return subprocess.run(
+        ["git", "-C", str(repo_root), *args],
+        capture_output=True,
+        text=True,
+        timeout=GIT_NORMALIZE_TIMEOUT_SECONDS,
+        env=env,
+        preexec_fn=preexec,
+        check=False,
+    )
+
+
+def normalize_imported_git_worktree(
+    repo_root: Path,
+    *,
+    uid: int | None,
+    gid: int | None,
+) -> dict[str, Any] | None:
+    """Drop whitespace-only worktree noise from a freshly imported git repo.
+
+    Windows checkouts store LF blobs but CRLF working files (``core.autocrlf``).
+    Import copies both byte-for-byte onto Linux, where autocrlf is off, so every
+    tracked line looks modified — thousands of phantom changes, and a careless
+    ``git add -A`` would commit CRLF into ``*.sh`` / Dockerfile and break builds.
+
+    Restores the worktree only when the whole unstaged diff is whitespace-only
+    and nothing is staged, so real uncommitted edits are never discarded.
+    Untracked files are left alone (``git checkout --`` does not touch them).
+    Returns None when the repo is clean, unsafe to touch, or git is unusable.
+    """
+    if not (repo_root / ".git").exists():
+        return None
+    try:
+        probe = _git_as_operator(repo_root, "rev-parse", "--is-inside-work-tree", uid=uid, gid=gid)
+        if probe.returncode != 0 or probe.stdout.strip() != "true":
+            return None
+
+        status = _git_as_operator(repo_root, "status", "--porcelain", uid=uid, gid=gid)
+        if status.returncode != 0 or not status.stdout.strip():
+            return None
+
+        # Anything staged means the import carried an index the user may care
+        # about — restoring the worktree could silently contradict it.
+        staged = _git_as_operator(repo_root, "diff", "--cached", "--quiet", uid=uid, gid=gid)
+        if staged.returncode != 0:
+            return None
+
+        unstaged = _git_as_operator(repo_root, "diff", "--quiet", uid=uid, gid=gid)
+        if unstaged.returncode == 0:
+            # Only untracked files differ; nothing to normalize.
+            return None
+
+        whitespace_only = _git_as_operator(
+            repo_root,
+            "diff",
+            "--quiet",
+            "--ignore-all-space",
+            "--ignore-blank-lines",
+            uid=uid,
+            gid=gid,
+        )
+        if whitespace_only.returncode != 0:
+            # Real content changes are mixed in — leave the worktree untouched.
+            return {"normalized": False, "reason": "content_changes_present"}
+
+        changed = len([line for line in status.stdout.splitlines() if line.strip()])
+        restore = _git_as_operator(repo_root, "checkout", "--", ".", uid=uid, gid=gid)
+        if restore.returncode != 0:
+            return {"normalized": False, "reason": "checkout_failed"}
+        return {"normalized": True, "restored_entries": changed}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # git missing / timeout / unprivileged host: import already succeeded.
+        return None
+
 
 def fs_extract_archive(
     root: Path,
@@ -240,6 +356,7 @@ def fs_extract_archive(
     backups: list[tuple[Path, Path]] = []
     committed_new_files: list[Path] = []
     extracted = 0
+    carried_git_dir = False
     declared_bytes = 0
     actual_bytes = 0
     entry_kinds: dict[Path, bool] = {}
@@ -305,6 +422,8 @@ def fs_extract_archive(
                 if out_path in entry_kinds:
                     raise FsError("archive contains duplicate entry paths", "fs_archive_conflict")
                 entry_kinds[out_path] = is_dir_entry
+                if parts[0] == ".git":
+                    carried_git_dir = True
                 if not is_dir_entry:
                     declared_bytes += max(0, int(info.file_size))
                     if declared_bytes > max_bytes:
@@ -402,10 +521,20 @@ def fs_extract_archive(
     if extracted:
         chown_tree_to_operator(dest_root, uid=owner_uid, gid=owner_gid)
 
+    # Only when this archive brought its own `.git` — i.e. a repo import, not a
+    # plain folder upload into an existing workspace.
+    git_normalize: dict[str, Any] | None = None
+    if extracted and carried_git_dir:
+        repo_root = (dest_root / prefix).resolve() if prefix else dest_root
+        git_normalize = normalize_imported_git_worktree(
+            repo_root, uid=owner_uid, gid=owner_gid
+        )
+
     return {
         "archive": rel,
         "dest_prefix": prefix,
         "extracted": extracted,
+        "git_normalize": git_normalize,
         "entries": summary,
         "entries_truncated": extracted > len(summary),
         "declared_bytes": declared_bytes,
