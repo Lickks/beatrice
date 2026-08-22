@@ -31,6 +31,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   SquareSplitHorizontal,
   Undo2,
   UnfoldVertical,
@@ -1033,6 +1034,13 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
     return `${t('rightSidebar.review.push.failedTitle')}\n${message}`;
   }, [t]);
 
+  // 只在用户点「生成」时才把 diff 交给模型;失败按软失败处理,输入框内容不动。
+  const suggestCommitMessage = useCallback(async (includeUnstaged: boolean): Promise<string | null> => {
+    if (!sessionId) return null;
+    const result = await window.electronAPI.gitReview.suggestCommitMessage({ sessionId, includeUnstaged });
+    return result.message;
+  }, [sessionId]);
+
   const commitChanges = useCallback((message: string, includeUnstaged: boolean, pushAfterCommit: boolean): Promise<ReviewCommitRunResult> => {
     if (!sessionId) return Promise.resolve({ committed: false, completed: false });
     let committed = false;
@@ -1350,6 +1358,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
               iconOnly={toolbarLayout !== 'wide'}
               platform={platform}
               onCommit={commitChanges}
+              onSuggestMessage={suggestCommitMessage}
             />
           </div>
         </div>
@@ -1664,6 +1673,7 @@ function CommitOrPushDropdown({
   iconOnly = false,
   platform,
   onCommit,
+  onSuggestMessage,
 }: {
   branchLabel: string;
   totalAdd: number;
@@ -1677,6 +1687,7 @@ function CommitOrPushDropdown({
   iconOnly?: boolean;
   platform: string;
   onCommit: (message: string, includeUnstaged: boolean, pushAfterCommit: boolean) => Promise<ReviewCommitRunResult>;
+  onSuggestMessage: (includeUnstaged: boolean) => Promise<string | null>;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -1705,6 +1716,15 @@ function CommitOrPushDropdown({
           ? t('rightSidebar.review.commit.disabledNoStaged')
           : undefined;
   const commitDisabled = pending || Boolean(commitDisabledReason);
+  // 生成只读 diff,不受写闸门约束;没有可描述的改动时才禁用。
+  const suggestDisabled = includeUnstaged
+    ? stagedCount + unstagedCount === 0
+    : stagedCount === 0;
+  const suggestTooltip = suggestDisabled
+    ? t(includeUnstaged
+      ? 'rightSidebar.review.commit.disabledNoChanges'
+      : 'rightSidebar.review.commit.disabledNoStaged')
+    : t('rightSidebar.review.commit.suggest');
   const pushState = getPushControlState({ ...push, t });
   const shortcut = platform === 'darwin' ? '⌘↩' : 'Ctrl↩';
   const runCommit = useCallback((pushAfterCommit: boolean) => {
@@ -1715,6 +1735,18 @@ function CommitOrPushDropdown({
       if (effect.closeDropdown) setOpen(false);
     });
   }, [commitDisabled, includeUnstaged, message, onCommit]);
+  const [suggesting, setSuggesting] = useState(false);
+  const runSuggest = useCallback(() => {
+    if (suggesting) return;
+    setSuggesting(true);
+    void onSuggestMessage(includeUnstaged)
+      .then((suggestion) => {
+        if (suggestion) setMessage(suggestion);
+        else toast.error(t('rightSidebar.review.commit.suggestFailed'));
+      })
+      .catch(() => toast.error(t('rightSidebar.review.commit.suggestFailed')))
+      .finally(() => setSuggesting(false));
+  }, [includeUnstaged, onSuggestMessage, suggesting, t]);
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
     const shortcutPressed = platform === 'darwin'
       ? event.metaKey && event.key === 'Enter'
@@ -1771,7 +1803,7 @@ function CommitOrPushDropdown({
             <span className="text-[var(--diff-del-fg)]">-{totalDel}</span>
           </span>
         </div>
-        <div className="mt-2">
+        <div className="relative mt-2">
           <textarea
             ref={inputRef}
             value={message}
@@ -1782,8 +1814,18 @@ function CommitOrPushDropdown({
             }}
             rows={4}
             placeholder={t('rightSidebar.review.commit.placeholder')}
-            className="min-h-[92px] w-full resize-none rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2.5 py-2 text-12 leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring-soft)]"
+            className="min-h-[92px] w-full resize-none rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-elevated)] py-2 pl-2.5 pr-9 text-12 leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring-soft)]"
           />
+          <button
+            type="button"
+            onClick={runSuggest}
+            disabled={suggesting || suggestDisabled}
+            title={suggestTooltip}
+            aria-label={t('rightSidebar.review.commit.suggest')}
+            className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--cmd-palette-item-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+          >
+            {suggesting ? <Spinner size={12} /> : <Sparkles size={12} />}
+          </button>
         </div>
         <DropdownMenuItem
           onSelect={(event) => {

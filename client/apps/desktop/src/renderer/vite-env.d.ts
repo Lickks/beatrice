@@ -4105,6 +4105,10 @@ interface ElectronAPI {
       confirmForce?: import('@/lib/gitReview.types').ReviewPushConfirmForce;
       confirmProtected?: boolean;
     }) => Promise<import('@/lib/gitReview.types').ReviewPushResult>;
+    suggestCommitMessage: (params: {
+      sessionId: string;
+      includeUnstaged?: boolean;
+    }) => Promise<{ message: string | null }>;
   };
 
   sidebarSettings: {

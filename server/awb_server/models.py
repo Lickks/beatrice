@@ -64,8 +64,13 @@ HEURISTIC_LITE_EFFORTS: list[str] = ["low", "medium", "high"]
 DEFAULT_EFFORT = "medium"
 
 
+def is_lite_model(model_id: str) -> bool:
+    """轻量档模型（flash / lite / mini / haiku / nano）。"""
+    return bool(_LITE_MODEL_PATTERN.search((model_id or "").lower()))
+
+
 def _heuristic_efforts(model_id: str) -> list[str]:
-    return HEURISTIC_LITE_EFFORTS if _LITE_MODEL_PATTERN.search(model_id) else HEURISTIC_FULL_EFFORTS
+    return HEURISTIC_LITE_EFFORTS if is_lite_model(model_id) else HEURISTIC_FULL_EFFORTS
 
 
 def _efforts_from_gateway_entry(raw: Any) -> list[str] | None:

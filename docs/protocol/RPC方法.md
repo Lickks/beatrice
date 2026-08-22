@@ -69,6 +69,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
 | `git_status` | `workspace`, `cwd?` / `path?` | 文件树 git 装饰：`{is_git_repo, files:[{path,kind}], truncated}`。kind 为 untracked/added/modified/deleted/renamed。不含 diff |
 | `git_exec` | `workspace`, `argv`, `cwd?`, `stdin?`, `timeout_sec?`, `max_stdout_bytes?` | 桌面「审查」面板的 git 通道：以 operator 身份在工作区跑一条白名单 git 命令，返回 `{exitCode, stdoutBase64, stderr, truncated, timedOut, workspaceRoot, cwd}`。argv 是位置参数数组（不过 shell）；读命令白名单见 `git_exec.READ_COMMANDS`，写命令为 add/apply/clean/commit/push/reset/restore/rm；`--output` / `--exec` / `--upload-pack` / `--receive-pack` / `--ext-diff` / `--textconv` 一律拒绝，`config` 只允许 `--get/--get-all`。写命令按工作区串行 |
+| `model_oneshot` | `prompt`, `model?`, `max_tokens?` | 单次文本补全，给桌面辅助功能（提交信息生成）用：`{text, model, elapsedMs}`。不是聊天通道——无工具、无流式、无上下文；prompt ≤ 24000 字符、`max_tokens` ≤ 1024、输出 ≤ 4000 字符，独立限流桶 10 次/分钟/operator。模型缺省取目录里的轻量档（flash / lite / mini / haiku / nano），token 用量以 `source=oneshot` 记进 operator 账 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
 | `fs_read` | `workspace`, `path` | 读取文本 |
 | `fs_write` | `workspace`, `path`, `content` | 写入文本 |

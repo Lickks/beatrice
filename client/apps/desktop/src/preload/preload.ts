@@ -4661,6 +4661,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       confirmForce?: ReviewPushConfirmForce;
       confirmProtected?: boolean;
     }): Promise<ReviewPushResult> => ipcRenderer.invoke('git-review:push', params),
+    suggestCommitMessage: (params: {
+      sessionId: string;
+      includeUnstaged?: boolean;
+    }): Promise<{ message: string | null }> =>
+      ipcRenderer.invoke('git-review:suggest-commit-message', params),
   },
 
   // Sidebar identity state is owner-scoped in main and every mutation/push is generation-fenced.

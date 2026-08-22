@@ -13,6 +13,7 @@ import { requireObject, requireString, throwIpcError } from '../utils/ipcValidat
 import { enqueueGitRepoWrite } from '../git-snapshot/gitRepoWriteQueue.js';
 import { isSafeBranchBaseRef, readBranchDiff, readBranchFileDiff } from './branchReader.js';
 import { commitStagedChanges, GitReviewCommitError } from './commitOps.js';
+import { suggestCommitMessage } from './commitMessageSuggest.js';
 import { listBranchCommits, readCommitDiff, readCommitFileDiff } from './commitReader.js';
 import { readCappedFileDiff, readDiffs } from './diffReader.js';
 import { RepoContainedPathError, resolveRepoContainedRealPath } from './fsPathGuard.js';
@@ -70,6 +71,7 @@ export const GIT_REVIEW_INVOKE = {
   UNSTAGE_ALL: 'git-review:unstage-all',
   DISCARD_ALL: 'git-review:discard-all',
   COMMIT: 'git-review:commit',
+  SUGGEST_COMMIT_MESSAGE: 'git-review:suggest-commit-message',
   PUSH: 'git-review:push',
 } as const;
 
@@ -456,6 +458,34 @@ export async function runReviewPush(
   }
 }
 
+/**
+ * Suggest a commit message for the staged change set. Read-only: it never
+ * touches index/HEAD, so it stays outside the write queue and is allowed while
+ * the agent is running.
+ */
+export async function runReviewCommitMessageSuggestion(
+  sessionId: string,
+  includeUnstaged: boolean,
+  deps: Pick<GitReviewDeps, 'resolveScope'> = { resolveScope: resolveReviewScope },
+): Promise<{ message: string | null }> {
+  const scope = await deps.resolveScope(sessionId);
+  if (scope.disabledReason || !scope.repoRoot) {
+    throwIpcError('PRECONDITION_FAILED', scope.disabledMessage ?? 'git review is unavailable');
+  }
+  const [{ getResolvedMainLocale }, { readSessionAgentKind }] = await Promise.all([
+    import('../i18n.js'),
+    import('./sessionAgentKind.js'),
+  ]);
+  const message = await suggestCommitMessage({
+    sessionId,
+    scope,
+    agentKind: await readSessionAgentKind(sessionId),
+    includeUnstaged,
+    language: getResolvedMainLocale(),
+  });
+  return { message };
+}
+
 export function parseSessionId(payload: unknown): string {
   const obj = requireObject(payload);
   return requireString(obj.sessionId, 'sessionId');
@@ -837,6 +867,18 @@ export function registerGitReviewIpc(options: GitReviewIpcOptions = {}): void {
   ipcMain.handle(GIT_REVIEW_INVOKE.COMMIT, async (_event, payload: unknown) => {
     const { sessionId, message, includeUnstaged } = parseCommitPayload(payload);
     return withSessionReviewExecution(sessionId, () => runReviewCommit(sessionId, message, includeUnstaged, writeDeps));
+  });
+
+  ipcMain.handle(GIT_REVIEW_INVOKE.SUGGEST_COMMIT_MESSAGE, async (_event, payload: unknown) => {
+    const obj = requireObject(payload);
+    const sessionId = requireString(obj.sessionId, 'sessionId');
+    const includeUnstaged = readOptionalBoolean(obj, 'includeUnstaged') === true;
+    try {
+      return await withSessionReviewExecution(sessionId, () =>
+        runReviewCommitMessageSuggestion(sessionId, includeUnstaged));
+    } catch (err) {
+      rethrowReviewIpcError(err);
+    }
   });
 
   ipcMain.handle(GIT_REVIEW_INVOKE.PUSH, async (_event, payload: unknown) => {

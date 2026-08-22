@@ -18,13 +18,12 @@ import { ipcMain } from 'electron';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { eq } from 'drizzle-orm';
 
-import { connectedProvidersForAgent, type ProviderView } from '@cindy/model-providers';
 import type { AgentKind } from '@cindy/maker-core';
 
 import { getResolvedMainLocale } from '../i18n.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
-import { getDesktopProviderService } from '../maker-host/createDesktopProviderService.js';
+import { oneShotSessionDeps } from '../maker-host/one-shot-session-deps.js';
 import { generateTitleViaProvider } from '../maker-host/title-one-shot.js';
 import { validateTitleOutput } from '../maker-host/title-output-validation.js';
 import {
@@ -65,31 +64,6 @@ const REGENERATE_ASSISTANT_SLICE = 400;
  * transcript 按时间正序,模型能自然看出最后一条是否只是"继续"式短追问,另用一句
  * 指令兜底,避免标题被短追问带偏。
  */
-/** 从 DB 读 sessions.provider_id(race-free 显式来源)。失败/空串 → null。 */
-async function readSessionProviderIdFromDb(sessionId: string): Promise<string | null> {
-  if (!sessionId) return null;
-  try {
-    const [row] = await getDbClient()
-      .drizzle.select({ providerId: sessions.providerId })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId))
-      .limit(1);
-    return row?.providerId ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/** 某 agent 下已连接的供应商视图列表(实时连接态)。失败 → []。 */
-async function listConnectedProvidersForAgent(agentKind: AgentKind): Promise<ProviderView[]> {
-  try {
-    const all = await getDesktopProviderService().listProviders({ allowSideEffects: true });
-    return connectedProvidersForAgent(all, agentKind);
-  } catch {
-    return [];
-  }
-}
-
 /**
  * 给某会话起标题。`sessionId` 用于读 DB 显式来源(race-free);空串 = 走 WYSIWYG 默认。
  * 失败统一返回 null(调用方回落启发式),不抛。
@@ -112,10 +86,7 @@ export async function generateMakerSessionTitle(
         getResolvedMainLocale(),
       ),
     },
-    {
-      readSessionProviderId: readSessionProviderIdFromDb,
-      listConnectedProviders: listConnectedProvidersForAgent,
-    },
+    oneShotSessionDeps(),
   );
 }
 
@@ -151,13 +122,7 @@ const defaultRegenerateDeps: RegenerateTitleDeps = {
   readSessionAgentKind: readSessionAgentKindFromDb,
   collectMaterial: regenerateTitleMaterial,
   generateTitle: (sessionId, agentKind, prompt) =>
-    generateTitleViaProvider(
-      { sessionId, agentKind, prompt },
-      {
-        readSessionProviderId: readSessionProviderIdFromDb,
-        listConnectedProviders: listConnectedProvidersForAgent,
-      },
-    ),
+    generateTitleViaProvider({ sessionId, agentKind, prompt }, oneShotSessionDeps()),
 };
 
 /**

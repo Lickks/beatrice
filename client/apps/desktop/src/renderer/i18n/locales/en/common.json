@@ -5015,6 +5015,8 @@
         "placeholder": "Commit message…",
         "submit": "Commit",
         "submitAndPush": "Commit and push",
+        "suggest": "Generate commit message with AI",
+        "suggestFailed": "Could not generate a commit message. Try again later.",
         "includeUnstaged": "Include unstaged changes",
         "disabledNoStaged": "There are no staged changes.",
         "disabledNoMessage": "Enter a commit message.",

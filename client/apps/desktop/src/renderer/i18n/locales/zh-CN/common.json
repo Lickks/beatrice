@@ -5013,6 +5013,8 @@
         "placeholder": "提交信息…",
         "submit": "提交",
         "submitAndPush": "提交并推送",
+        "suggest": "用 AI 生成提交信息",
+        "suggestFailed": "生成提交信息失败，请稍后再试",
         "includeUnstaged": "包含未暂存的更改",
         "disabledNoStaged": "没有已暂存改动。",
         "disabledNoMessage": "请输入提交信息。",

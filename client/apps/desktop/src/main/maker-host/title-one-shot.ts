@@ -1,8 +1,8 @@
 /**
- * title-one-shot —— 会话标题的「单次 HTTP」生成器。
+ * title-one-shot —— 「单次 HTTP」辅助生成器(会话标题、提交信息)。
  *
  * 设计:每个会话按其所属 provider 取 catalog 配的 `titleModel`(最经济模型),
- * 用该 provider 自家凭证 + **一次** HTTP 请求起标题。
+ * 用该 provider 自家凭证 + **一次** HTTP 请求拿一段短文本。
  * 三家 wire 协议不同,各一个 fetcher:
  *   - anthropic 订阅 → Anthropic Messages API(`/v1/messages`,Bearer OAuth + anthropic-beta)
  *   - openai 订阅    → ChatGPT codex 后端 Responses(`/responses`,Bearer + chatgpt-account-id,读 SSE)
@@ -61,6 +61,8 @@ const TITLE_TIMEOUT_MS = 12_000;
 const TITLE_MAX_TOKENS = 32;
 /** 异常响应保护:完整模型输出超过此 Unicode 长度就拒绝,再按历史契约截到 40 字。 */
 const TITLE_OUTPUT_MAX_CHARS = 256;
+/** Free-form one-shot answers (提交信息) keep their own shape but stay bounded. */
+const ONESHOT_TEXT_MAX_CHARS = 2_000;
 /**
  * Codex Responses 要求 instructions 字段，但语言和长度必须由调用方 prompt 决定。
  * 这里仅约束输出形状，避免覆盖 locale-aware 标题指令。
@@ -250,6 +252,7 @@ async function fetchAnthropicTitle(
   oauthToken: string,
   fetchImpl: FetchImpl,
   signal: AbortSignal,
+  maxTokens: number,
 ): Promise<string> {
   const res = await fetchImpl(`${trimTrailingSlash(upstream)}/v1/messages`, {
     method: 'POST',
@@ -262,7 +265,7 @@ async function fetchAnthropicTitle(
     },
     body: JSON.stringify({
       model: toSdkModelString(modelId),
-      max_tokens: TITLE_MAX_TOKENS,
+      max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     }),
   });
@@ -323,6 +326,7 @@ async function fetchGatewayTitle(
   gatewayKey: string,
   fetchImpl: FetchImpl,
   signal: AbortSignal,
+  maxTokens: number,
 ): Promise<string> {
   const res = await fetchImpl(`${trimTrailingSlash(upstream)}/chat/completions`, {
     method: 'POST',
@@ -333,7 +337,7 @@ async function fetchGatewayTitle(
     },
     body: JSON.stringify({
       model: modelId,
-      max_tokens: TITLE_MAX_TOKENS,
+      max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],
     }),
   });
@@ -380,10 +384,35 @@ export function parseResponsesSse(raw: string): string {
  * 任何环节失败(无 titleModel / 凭证缺失 / HTTP 错 / 空响应 / 超时)→ 返回 null,调用方回落启发式。
  * 全程不打印 token(只记 providerId / model / wire / 耗时)。
  */
-export async function generateTitleViaProvider(
-  args: { sessionId: string; agentKind: AgentKind; prompt: string; signal?: AbortSignal },
+export interface OneShotRequest {
+  sessionId: string;
+  agentKind: AgentKind;
+  prompt: string;
+  signal?: AbortSignal;
+  /** Token budget for the answer. Defaults to the title budget. */
+  maxTokens?: number;
+  /**
+   * `title` applies the auto-title contract (single line, 40 chars).
+   * `text` keeps the model's own shape for callers that fill an editable field
+   * (提交信息生成), capped at ONESHOT_TEXT_MAX_CHARS.
+   */
+  output?: 'title' | 'text';
+}
+
+/** Free-form one-shot text (提交信息生成). Same routing / credentials as titles. */
+export function generateOneShotText(
+  args: Omit<OneShotRequest, 'output'>,
   deps: TitleOneShotDeps = {},
 ): Promise<string | null> {
+  return generateTitleViaProvider({ ...args, output: 'text' }, deps);
+}
+
+export async function generateTitleViaProvider(
+  args: OneShotRequest,
+  deps: TitleOneShotDeps = {},
+): Promise<string | null> {
+  const maxTokens = args.maxTokens ?? TITLE_MAX_TOKENS;
+  const outputMode = args.output ?? 'title';
   // 默认走吃系统代理的 undici fetch:上游可能是境外端点(catalog routing.upstream)。
   const fetchImpl = deps.fetchImpl ?? outboundUndiciFetch;
   const readSessionProviderId = deps.readSessionProviderId ?? (async () => null);
@@ -503,6 +532,7 @@ export async function generateTitleViaProvider(
           oauth.accessToken,
           fetchImpl,
           controller.signal,
+          maxTokens,
         );
         break;
       }
@@ -538,6 +568,7 @@ export async function generateTitleViaProvider(
           key,
           fetchImpl,
           controller.signal,
+          maxTokens,
         );
         break;
       }
@@ -546,6 +577,20 @@ export async function generateTitleViaProvider(
     // response, Markdown wrapper, or multiline answer. Validate the complete response
     // before applying the historical 40-character auto-title truncation, so a bad suffix
     // cannot hide beyond the slice boundary.
+    if (outputMode === 'text') {
+      const body = text.trim().slice(0, ONESHOT_TEXT_MAX_CHARS);
+      if (!body) {
+        log.warn('oneShot returned empty text', { providerId, model: target.model, wire: target.wire });
+        return null;
+      }
+      log.info('oneShot text done', {
+        providerId,
+        model: target.model,
+        wire: target.wire,
+        elapsedMs: Date.now() - startedAt,
+      });
+      return body;
+    }
     const normalized = validateTitleOutput(text, TITLE_OUTPUT_MAX_CHARS);
     const title = normalized ? Array.from(normalized).slice(0, 40).join('') : null;
     if (!title) {

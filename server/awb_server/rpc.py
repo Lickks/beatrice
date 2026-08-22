@@ -58,6 +58,7 @@ class RpcRouter:
             "review_evidence": self.review_evidence,
             "git_status": self.git_status,
             "git_exec": self.git_exec,
+            "model_oneshot": self.model_oneshot,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
             "fs_read": self.fs_read,
@@ -124,6 +125,28 @@ class RpcRouter:
     def model_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         return modelsmod.list_models()
+
+    def model_oneshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """单次文本补全，给桌面的辅助功能（提交信息生成等）用。
+
+        params: prompt（必填），model / max_tokens 可选。返回
+        `{text, model, elapsedMs}`。不是聊天通道：无工具、无流式、无上下文，
+        prompt / max_tokens / 输出长度都有上限，并走独立限流桶。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from .model_oneshot import OneShotError, run_oneshot
+
+        try:
+            return run_oneshot(
+                self.store,
+                ctx.operator,
+                prompt=params.get("prompt"),
+                model=params.get("model"),
+                max_tokens=params.get("max_tokens") or params.get("maxTokens"),
+            )
+        except OneShotError as e:
+            raise RpcError(e.message, e.code, e.http_status) from e
 
     def agent_capabilities(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)

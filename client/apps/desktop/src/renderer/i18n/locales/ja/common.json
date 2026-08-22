@@ -4985,6 +4985,8 @@
         "placeholder": "コミットメッセージ…",
         "submit": "コミット",
         "submitAndPush": "コミットしてプッシュ",
+        "suggest": "AI でコミットメッセージを生成",
+        "suggestFailed": "コミットメッセージを生成できませんでした。後でもう一度お試しください。",
         "includeUnstaged": "未ステージの変更を含める",
         "disabledNoStaged": "ステージ済みの変更がありません。",
         "disabledNoMessage": "コミットメッセージを入力してください。",

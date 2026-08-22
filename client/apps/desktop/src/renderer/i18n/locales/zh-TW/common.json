@@ -4985,6 +4985,8 @@
         "placeholder": "提交資訊…",
         "submit": "提交",
         "submitAndPush": "提交併推送",
+        "suggest": "用 AI 產生提交訊息",
+        "suggestFailed": "產生提交訊息失敗，請稍後再試",
         "includeUnstaged": "包含未暫存的更改",
         "disabledNoStaged": "沒有已暫存改動。",
         "disabledNoMessage": "請輸入提交資訊。",
