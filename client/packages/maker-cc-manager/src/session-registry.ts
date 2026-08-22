@@ -24,9 +24,9 @@ import type {
   ClientReplacedNotification,
 } from './protocol.js';
 import {
-  BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_HELPER_SESSION_ENV,
   BEATRICE_HELPER_SOCK_ENV,
+  CALLBACK_MCP_SERVERS,
 } from './protocol.js';
 import { createAsyncQueue, type AsyncQueue } from './async-queue.js';
 
@@ -411,7 +411,8 @@ export class SessionRegistry {
   }
 
   /**
-   * 给 beatrice_helper 的 stdio 配置补上回连坐标 (socket + sessionId)。
+   * 给回连型 bundle (CALLBACK_MCP_SERVERS: beatrice_helper / cindy_browser) 的
+   * stdio 配置补上回连坐标 (socket + sessionId)。
    *
    * 为什么由 daemon 补而不是 desktop 直接写:socket 路径是 daemon 自己启动时
    * 拿到的 (AWB 下它在 operator 的 state 目录, 由 Server 决定路径), desktop
@@ -422,17 +423,21 @@ export class SessionRegistry {
     sessionId: string,
     mcpServers: Record<string, unknown> | undefined,
   ): Record<string, unknown> | undefined {
-    const helper = mcpServers?.[BEATRICE_HELPER_MCP_SERVER];
-    if (!helper || typeof helper !== 'object') return mcpServers;
+    if (!mcpServers) return mcpServers;
+    const present = CALLBACK_MCP_SERVERS.filter(
+      (name) => typeof mcpServers[name] === 'object' && mcpServers[name] !== null,
+    );
+    if (present.length === 0) return mcpServers;
     if (!this.ccMgrSocketPath) {
       // 没有 socket 路径就注入不了回连坐标 —— bundle 起来也只会返回
       // HOST_NOT_READY。留着它徒增一个必失败的工具, 不如整个摘掉。
-      this.logger.warn('beatrice_helper dropped — no cc-mgr socket path configured', { sessionId });
       const rest = { ...mcpServers };
-      delete rest[BEATRICE_HELPER_MCP_SERVER];
+      for (const name of present) {
+        this.logger.warn(`${name} dropped — no cc-mgr socket path configured`, { sessionId });
+        delete rest[name];
+      }
       return rest;
     }
-    const cfg = helper as { env?: Record<string, string> };
     // 一旦给 stdio server 显式指定 env, MCP 传输层就不保证再继承 daemon 的
     // 环境 —— 而 command 是裸 `node`, 少了 PATH 直接 spawn 不到。把子进程真正
     // 需要的几项显式带上, 不整份透传 process.env(节点上有网关密钥等不该进
@@ -442,9 +447,10 @@ export class SessionRegistry {
       const value = process.env[key];
       if (typeof value === 'string' && value !== '') inherited[key] = value;
     }
-    return {
-      ...mcpServers,
-      [BEATRICE_HELPER_MCP_SERVER]: {
+    const next = { ...mcpServers };
+    for (const name of present) {
+      const cfg = next[name] as { env?: Record<string, string> };
+      next[name] = {
         ...cfg,
         env: {
           ...inherited,
@@ -452,8 +458,9 @@ export class SessionRegistry {
           [BEATRICE_HELPER_SOCK_ENV]: this.ccMgrSocketPath,
           [BEATRICE_HELPER_SESSION_ENV]: sessionId,
         },
-      },
-    };
+      };
+    }
+    return next;
   }
 
   create(opts: CreateSessionOptions): SessionState {

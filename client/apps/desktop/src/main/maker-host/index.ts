@@ -162,6 +162,7 @@ import {
   resetCustomMcpRegistry,
 } from '../mcp-integrations/custom-mcp-registry.js';
 import { cleanupComputerDriverSession } from '../mcp-integrations/computer.js';
+import { setDesktopMcpProxyProviderResolver } from '../mcp-integrations/desktopMcpProxy.js';
 import { createPluginRegistry, resetPluginRegistry } from './plugins/index.js';
 import {
   getActiveCodexBridgeServerNames,
@@ -848,6 +849,11 @@ export function getMaker(): Maker {
       ...createDesktopMcpProviders(makerMemoryProviderDeps),
       orcaWorkerBridgeProvider,
     ];
+    // AWB 会话的能力型 MCP(cindy_browser)由节点透传回桌面执行 —— 复用上面这份
+    // 已带 plugin gate 的 provider, 工具面因此只有一个事实源。
+    setDesktopMcpProxyProviderResolver((name) =>
+      claudeMcpProviders.find((provider) => provider.name === name),
+    );
     // agent Bash 命令的全局并发闸门(跨所有本地 cc session / worker / subagent 共享)。
     // 上限每次准入判断现读设置文件,热更即刻生效;默认 0 = 不限 = 不排队。
     const commandConcurrencyGate = createCommandConcurrencyGate({

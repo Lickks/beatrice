@@ -1,0 +1,187 @@
+/**
+ * desktopMcpProxy.test.ts —— 节点透传落回桌面执行的闸门与转发语义。
+ *
+ * 三条不变量:
+ *   1. 闸门在桌面这一侧, 且每次调用现问 —— 用户中途关掉浏览器自动化, 已存活的
+ *      AWB 会话必须立刻被拒(节点侧的请求不可信)。
+ *   2. 工具面来自桌面 provider 本身, 不是这里另写的一份 schema。
+ *   3. 会话结束要收掉实例, 否则浏览器标签页的会话归属会一直挂着。
+ */
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../logger.js', () => ({
+  createLogger: () => ({
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  }),
+}));
+
+import {
+  disposeDesktopMcpProxySession,
+  handleDesktopMcpProxy,
+  isDesktopMcpProxyEnabled,
+  setDesktopMcpProxyProviderResolver,
+} from '../desktopMcpProxy.js';
+
+/** 一个最小的浏览器 provider 替身:工具面与调用都真的走 MCP。 */
+function buildProvider(opts: { enabled: () => boolean; onCall?: (arg: string) => string }) {
+  const instances: McpServer[] = [];
+  const seenContexts: Array<{ sessionId?: string; workingDir?: string }> = [];
+  return {
+    instances,
+    seenContexts,
+    provider: {
+      name: 'cindy_browser',
+      isEnabled: () => opts.enabled(),
+      toClaudeSdkConfig: (ctx: { sessionId?: string; workingDir?: string }) => {
+        seenContexts.push({ sessionId: ctx.sessionId, workingDir: ctx.workingDir });
+        const server = new McpServer({ name: 'cindy_browser', version: '1.0.0' });
+        server.tool('call_tool', '调用具体浏览器工具', { name: z.string() }, async ({ name }) => ({
+          content: [{ type: 'text' as const, text: opts.onCall?.(name) ?? `called:${name}` }],
+        }));
+        instances.push(server);
+        return { type: 'sdk', name: 'cindy_browser', instance: server };
+      },
+    },
+  };
+}
+
+beforeEach(() => {
+  setDesktopMcpProxyProviderResolver(() => undefined);
+});
+
+describe('handleDesktopMcpProxy', () => {
+  it('转发 tools/list,工具表来自桌面 provider', async () => {
+    const { provider } = buildProvider({ enabled: () => true });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+
+    const result = await handleDesktopMcpProxy(
+      { sessionId: 's-1', server: 'cindy_browser', op: 'listTools' },
+      { workingDir: 'awb://demo' },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('unreachable');
+    const payload = result.payload as { tools: Array<{ name: string }> };
+    expect(payload.tools.map((t) => t.name)).toEqual(['call_tool']);
+    disposeDesktopMcpProxySession('s-1');
+  });
+
+  it('转发 tools/call 并回传桌面的执行结果', async () => {
+    const { provider, seenContexts } = buildProvider({
+      enabled: () => true,
+      onCall: (name) => `ran:${name}`,
+    });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+
+    const result = await handleDesktopMcpProxy(
+      {
+        sessionId: 's-2',
+        server: 'cindy_browser',
+        op: 'callTool',
+        params: { name: 'call_tool', arguments: { name: 'browser_navigate' } },
+      },
+      { workingDir: 'awb://demo' },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('unreachable');
+    const payload = result.payload as { content: Array<{ text: string }> };
+    expect(payload.content[0]?.text).toBe('ran:browser_navigate');
+    // provider 拿到的是本会话的 ctx —— 浏览器 backend 靠它决定标签页归属。
+    expect(seenContexts[0]).toEqual({ sessionId: 's-2', workingDir: 'awb://demo' });
+    disposeDesktopMcpProxySession('s-2');
+  });
+
+  it('能力关着时拒绝,并且每次调用都重新问闸门', async () => {
+    let enabled = true;
+    const { provider } = buildProvider({ enabled: () => enabled });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+
+    const first = await handleDesktopMcpProxy(
+      { sessionId: 's-3', server: 'cindy_browser', op: 'listTools' },
+      { workingDir: 'awb://demo' },
+    );
+    expect(first.ok).toBe(true);
+
+    // 用户中途在设置里关掉:已经建好的实例不能再被使用。
+    enabled = false;
+    const second = await handleDesktopMcpProxy(
+      { sessionId: 's-3', server: 'cindy_browser', op: 'listTools' },
+      { workingDir: 'awb://demo' },
+    );
+    expect(second.ok).toBe(false);
+    if (second.ok) throw new Error('unreachable');
+    expect(second.errorCode).toBe('CAPABILITY_DISABLED');
+    disposeDesktopMcpProxySession('s-3');
+  });
+
+  it('白名单之外的 server 一律拒绝', async () => {
+    const { provider } = buildProvider({ enabled: () => true });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+
+    const result = await handleDesktopMcpProxy(
+      { sessionId: 's-4', server: 'cindy_memory', op: 'listTools' },
+      { workingDir: 'awb://demo' },
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.errorCode).toBe('HOST_NOT_READY');
+  });
+
+  it('provider 没注册时报 HOST_NOT_READY,不抛', async () => {
+    const result = await handleDesktopMcpProxy(
+      { sessionId: 's-5', server: 'cindy_browser', op: 'listTools' },
+      { workingDir: 'awb://demo' },
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.errorCode).toBe('HOST_NOT_READY');
+  });
+
+  it('同一会话复用实例,会话结束后重建', async () => {
+    const { provider, instances } = buildProvider({ enabled: () => true });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+
+    const call = () =>
+      handleDesktopMcpProxy(
+        { sessionId: 's-6', server: 'cindy_browser', op: 'listTools' },
+        { workingDir: 'awb://demo' },
+      );
+    await call();
+    await call();
+    expect(instances).toHaveLength(1);
+
+    disposeDesktopMcpProxySession('s-6');
+    await call();
+    expect(instances).toHaveLength(2);
+    disposeDesktopMcpProxySession('s-6');
+  });
+});
+
+describe('isDesktopMcpProxyEnabled', () => {
+  it('按 provider 闸门决定要不要给会话注入 bundle', () => {
+    let enabled = false;
+    const { provider } = buildProvider({ enabled: () => enabled });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+
+    const args = { sessionId: 's-7', workingDir: 'awb://demo' };
+    expect(isDesktopMcpProxyEnabled('cindy_browser', args)).toBe(false);
+    enabled = true;
+    expect(isDesktopMcpProxyEnabled('cindy_browser', args)).toBe(true);
+  });
+
+  it('provider 未注册 / server 不在白名单时为 false', () => {
+    expect(isDesktopMcpProxyEnabled('cindy_browser', { sessionId: 's', workingDir: '' })).toBe(false);
+    const { provider } = buildProvider({ enabled: () => true });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    expect(isDesktopMcpProxyEnabled('cindy_computer', { sessionId: 's', workingDir: '' })).toBe(false);
+  });
+});

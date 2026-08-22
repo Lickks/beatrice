@@ -21,7 +21,7 @@ import { ManagerServer } from '../server.js';
 import { SessionRegistry, type SdkQueryFactoryOptions, type SdkQueryLike } from '../session-registry.js';
 import { wireSdkHandlers } from '../sdk-handlers.js';
 import { ensureRemoteClaudeConfigDir } from '../remote-claude-env.js';
-import { CC_MGR_BUNDLE_VERSION, METHODS, PROTOCOL_VERSION, SERVER_METHODS, type ApprovalRequestParams, type ApprovalRequestResult, type IssueSubmitParams, type IssueSubmitResult, type OAuthRefreshParams, type OAuthRefreshResult } from '../protocol.js';
+import { CC_MGR_BUNDLE_VERSION, METHODS, PROTOCOL_VERSION, SERVER_METHODS, type ApprovalRequestParams, type ApprovalRequestResult, type IssueSubmitParams, type IssueSubmitResult, type McpProxyParams, type McpProxyResult, type OAuthRefreshParams, type OAuthRefreshResult } from '../protocol.js';
 
 const MANAGER_VERSION = CC_MGR_BUNDLE_VERSION;
 
@@ -34,6 +34,13 @@ const MANAGER_VERSION = CC_MGR_BUNDLE_VERSION;
  * 用户拿到的是通用超时而不是结构化的 CONFIRM_TIMEOUT。
  */
 const ISSUE_SUBMIT_FORWARD_TIMEOUT_MS = 570_000;
+
+/**
+ * daemon → desktop 的 MCP 透传超时 (cindy_browser)。浏览器动作本身可能等页面
+ * 加载、等元素出现, 桌面侧还要排队 —— 但必须短于 SDK 的 MCP 工具 deadline,
+ * 让模型拿到结构化 HOST_NOT_READY 而不是通用超时。
+ */
+const MCP_PROXY_FORWARD_TIMEOUT_MS = 180_000;
 
 /** Parse a non-negative integer env var; invalid / missing → default. */
 function parseEnvInt(name: string, defaultValue: number): number {
@@ -536,6 +543,44 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
       return { ok: false, errorCode: 'HOST_NOT_READY', message };
     }
   });
+  // cindy_browser 的 listTools / callTool 透传。与 issue/submit 同形状:调用方是
+  // 节点上的 bundle, daemon 只按 sessionId 找到 attached desktop 原样转发,
+  // 不解释 payload —— 浏览器和登录态都在用户的电脑上, 节点执行不了。
+  server.setHandler(METHODS.MCP_PROXY, async (params): Promise<McpProxyResult> => {
+    const p = (params ?? {}) as Partial<McpProxyParams>;
+    const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
+    const mcpServer = typeof p.server === 'string' ? p.server : '';
+    const op = p.op === 'listTools' || p.op === 'callTool' ? p.op : null;
+    if (!sessionId || !mcpServer || !op) {
+      return {
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: 'mcpProxy/call missing sessionId / server / op',
+      };
+    }
+    const ctx = getAttachedClientCtx?.(sessionId);
+    if (!ctx) {
+      // 桌面没连上就没有浏览器可开。不挂起等一个不会来的响应。
+      return {
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: 'Beatrice 桌面端未连接到本会话,无法操作你电脑上的浏览器。',
+      };
+    }
+    try {
+      return await server.sendRequest<McpProxyResult>(
+        ctx,
+        SERVER_METHODS.MCP_PROXY,
+        { sessionId, server: mcpServer, op, params: p.params } satisfies McpProxyParams,
+        { timeoutMs: MCP_PROXY_FORWARD_TIMEOUT_MS },
+      );
+    } catch (err) {
+      const message = (err as Error)?.message ?? 'mcp proxy forward failed';
+      console.error('[cc-mgr] mcpProxy/call forward failed', message);
+      return { ok: false, errorCode: 'HOST_NOT_READY', message };
+    }
+  });
+
   server.onClientClose((ctx) => handlers.onClientDisconnected(ctx));
 
   await server.start();

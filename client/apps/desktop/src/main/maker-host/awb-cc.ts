@@ -19,11 +19,14 @@
  */
 
 import {
+  BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
   type IssueSubmitParams,
   type IssueSubmitResult,
+  type McpProxyParams,
+  type McpProxyResult,
   type OAuthRefreshParams,
   type OAuthRefreshResult,
   type QueryStartParams,
@@ -35,6 +38,11 @@ import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbSessionCredentials } from '../awb/store.js';
+import {
+  disposeDesktopMcpProxySession,
+  handleDesktopMcpProxy,
+  isDesktopMcpProxyEnabled,
+} from '../mcp-integrations/desktopMcpProxy.js';
 
 const log = createLogger('maker-host/awb-cc');
 
@@ -63,6 +71,14 @@ const BEATRICE_SSH_NODE_BIN = 'node';
  */
 const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
 const BEATRICE_HELPER_NODE_BIN = 'node';
+
+/**
+ * cindy_browser MCP bundle:同样投在 /opt/awb/cc-mgr/,但它比 helper 更彻底 ——
+ * 连工具面都不知道,tools/list 与 tools/call 原样转回桌面执行(浏览器、登录态、
+ * 屏幕都在用户那台电脑上)。server 名与本机会话逐字相同,工具全名因此不变。
+ */
+const BEATRICE_BROWSER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-browser.cjs';
+const BEATRICE_BROWSER_NODE_BIN = 'node';
 
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
@@ -306,6 +322,24 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
+  // cindy_browser:只在用户开着浏览器自动化时注入。关着时整个不出现 ——
+  // 让模型看见一个只会回 CAPABILITY_DISABLED 的工具面毫无意义。
+  const browserEnabled = isDesktopMcpProxyEnabled(BEATRICE_BROWSER_MCP_SERVER, {
+    sessionId,
+    workingDir: cwd ?? '',
+  });
+  if (browserEnabled) {
+    incomingMcp[BEATRICE_BROWSER_MCP_SERVER] = {
+      type: 'stdio',
+      command: BEATRICE_BROWSER_NODE_BIN,
+      args: [BEATRICE_BROWSER_BUNDLE_PATH],
+    };
+  }
+  log.info('awb cindy_browser MCP injection decided', {
+    sessionId,
+    server: BEATRICE_BROWSER_MCP_SERVER,
+    injected: browserEnabled,
+  });
 
   const startParamsForDaemon: QueryStartParams = {
     ...(startParams as unknown as QueryStartParams),
@@ -346,10 +380,19 @@ export async function openAwbCcQueryFactory(opts: {
         type: params.type,
       });
     },
+    // cindy_browser 的 tools/list / tools/call 落回桌面本机执行。workingDir 同样
+    // 由这里补回去 —— plugin gate 的项目层判定要用它。
+    onMcpProxy: async (params: McpProxyParams): Promise<McpProxyResult> =>
+      handleDesktopMcpProxy(params, { workingDir: cwd ?? '' }),
   });
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
   return Object.assign(remoteQuery, {
-    close: dispose,
+    close: async () => {
+      // 会话结束 → 收掉这个 session 名下的进程内 MCP 实例(浏览器标签页归属
+      // 随之释放)。放在 dispose 之前:dispose 会拆掉传输层。
+      disposeDesktopMcpProxySession(sessionId);
+      return dispose();
+    },
   }) as unknown;
 }

@@ -40,7 +40,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.12' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.13' as const;
 
 export type RpcId = number;
 
@@ -123,6 +123,17 @@ export const METHODS = {
    * 桌面, 节点上执行不了。bundle 只是让模型「看得见这个工具」的壳。
    */
   ISSUE_SUBMIT: 'issue/submit',
+
+  /**
+   * 桌面能力 MCP 的透传入口(当前:cindy_browser)。调用方同样是节点上的 bundle,
+   * 但它比 helper 更彻底 —— 连工具面都不知道:listTools / callTool 原样转给
+   * daemon, daemon 找到 attached desktop 再 reverse-RPC, 由桌面的进程内 MCP
+   * server 真正执行(操作用户本机的 Chrome)。
+   *
+   * 为什么要绕这一圈: 浏览器、登录态、屏幕都在用户的电脑上, 节点上没有。
+   * 透传而不是重新声明 schema, 是为了让工具面只有桌面一个事实源。
+   */
+  MCP_PROXY: 'mcpProxy/call',
 } as const;
 
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
@@ -164,6 +175,12 @@ export const SERVER_METHODS = {
    * desktop 提交并回传结果。daemon 全程不碰内容。
    */
   ISSUE_SUBMIT: 'issue/submit',
+  /**
+   * 节点上的能力 bundle(cindy_browser)收到 listTools / callTool —— daemon 原样
+   * 转给 desktop, desktop 用进程内的同名 MCP server 实际执行并回传结果。
+   * daemon 全程不解释 payload。
+   */
+  MCP_PROXY: 'mcpProxy/call',
 } as const;
 
 export type ServerMethodName = (typeof SERVER_METHODS)[keyof typeof SERVER_METHODS];
@@ -404,6 +421,54 @@ export const BEATRICE_HELPER_MCP_SERVER = 'beatrice_helper';
 /** bundle 从 env 读回连坐标: daemon 的 unix socket 与本会话 id。 */
 export const BEATRICE_HELPER_SOCK_ENV = 'CC_MGR_SOCK';
 export const BEATRICE_HELPER_SESSION_ENV = 'CC_MGR_SESSION_ID';
+
+/**
+ * 浏览器自动化 bundle 的 MCP server 名。必须与本机会话逐字同名 —— 工具全名
+ * (`mcp__cindy_browser__call_tool`)进权限规则和提示词, 换名字等于换了一套工具。
+ */
+export const BEATRICE_BROWSER_MCP_SERVER = 'cindy_browser';
+
+/**
+ * 回连型 bundle 的 MCP server 名集合。daemon 按这个名单注入回连坐标 env
+ * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
+ */
+export const CALLBACK_MCP_SERVERS: readonly string[] = [
+  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_BROWSER_MCP_SERVER,
+];
+
+/** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */
+export type McpProxyOp = 'listTools' | 'callTool';
+
+export interface McpProxyParams {
+  sessionId: string;
+  /** 目标 MCP server 名(桌面按名字找进程内实例),当前只有 cindy_browser。 */
+  server: string;
+  op: McpProxyOp;
+  /** MCP 请求 params 原样透传;listTools 通常为空。 */
+  params?: unknown;
+}
+
+/**
+ * 透传结果。payload 是 MCP 的 ListToolsResult / CallToolResult 原样内容 ——
+ * daemon 与 bundle 都不解释它, 只有桌面和模型两端认识。
+ *
+ * 失败一律结构化返回, 不抛:bundle 要把 errorCode 转成模型看得懂的文本,
+ * 挂起或通用超时对模型毫无信息量。
+ */
+export type McpProxyResult =
+  | { ok: true; payload: unknown }
+  | {
+      ok: false;
+      errorCode:
+        /** 桌面没连上 / 没注册处理器 / daemon socket 不可用。 */
+        | 'HOST_NOT_READY'
+        /** 桌面在, 但这个能力当前是关的(设置里的开关)。 */
+        | 'CAPABILITY_DISABLED'
+        /** 桌面执行时抛了。 */
+        | 'CALL_FAILED';
+      message: string;
+    };
 
 export interface IssueSubmitParams {
   sessionId: string;

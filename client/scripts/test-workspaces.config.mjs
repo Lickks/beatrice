@@ -221,6 +221,9 @@ export default {
     requiredUnitWorkspace('@cindy/im', 'packages/lizi-im'),
     requiredUnitWorkspace('@cindy/mcps', 'packages/lizi-mcps'),
     requiredUnitWorkspace('@cindy/ios-simulator-runtime', 'packages/ios-simulator-runtime'),
+    requiredUnitWorkspace('@cindy/maker-beatrice-browser', 'packages/maker-beatrice-browser'),
+    requiredUnitWorkspace('@cindy/maker-beatrice-helper', 'packages/maker-beatrice-helper'),
+    requiredUnitWorkspace('@cindy/maker-beatrice-ssh', 'packages/maker-beatrice-ssh'),
     requiredUnitWorkspace('@cindy/maker-cc-manager', 'packages/maker-cc-manager'),
     // Stays on forks: palette-scanner's tests stub HOME and the scanner resolves
     // it through os.homedir(), which a worker thread cannot see (see

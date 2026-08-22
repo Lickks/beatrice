@@ -22,8 +22,8 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle for node-local subscription oauth refresh', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.12');
+  it('bumps the daemon bundle for the desktop MCP proxy (cindy_browser)', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.13');
   });
 
   it('METHODS has expected method names', () => {
@@ -33,6 +33,7 @@ describe('protocol constants', () => {
     expect(METHODS.QUERY_GET_CONTEXT_USAGE).toBe('query/getContextUsage');
     expect(METHODS.QUERY_INTERRUPT).toBe('query/interrupt');
     expect(METHODS.SESSION_ATTACH).toBe('session/attach');
+    expect(METHODS.MCP_PROXY).toBe('mcpProxy/call');
     expect(METHODS.SESSION_LIST).toBe('session/list');
   });
 

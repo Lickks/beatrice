@@ -1,0 +1,218 @@
+/**
+ * desktopMcpProxy — 把 AWB 会话的能力型 MCP 调用落回桌面本机执行。
+ *
+ * 背景:AWB 会话的 Claude 跑在 Server 节点上,而浏览器、登录态、屏幕都在用户
+ * 这台电脑上。节点侧的 cindy_browser bundle 是个纯壳(见
+ * packages/maker-beatrice-browser),tools/list 与 tools/call 经 cc-mgr daemon
+ * reverse-RPC 回到这里,由桌面进程内的同名 MCP server 真正执行。
+ *
+ * 工具面只有一个事实源:直接复用 mcp-providers 里那份 **已被 plugin gate 包装**
+ * 的 provider,而不是另写一份 schema。因此本机会话与 AWB 会话看到的工具、描述、
+ * 参数校验逐字相同,recipe 目录也不必往节点上搬。
+ *
+ * 闸门在桌面这一侧:每次调用都重新问一次 provider.isEnabled —— 节点上的请求
+ * 不可信,用户在设置里关掉浏览器自动化后,已经起着的会话也必须立刻被拒。
+ */
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { LiziMcpProvider, LiziMcpSessionContext } from '@cindy/mcps';
+import {
+  BEATRICE_BROWSER_MCP_SERVER,
+  type McpProxyParams,
+  type McpProxyResult,
+} from '@cindy/maker-cc-manager';
+
+import { createLogger } from '../logger.js';
+
+const log = createLogger('mcp/desktopMcpProxy');
+
+/**
+ * 允许被节点透传调用的 server 名单。白名单而不是黑名单:能力型 MCP 之外的
+ * server(记忆、协同、意识总机)要么已有自己的远端通道,要么根本不该由节点驱动。
+ */
+const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([BEATRICE_BROWSER_MCP_SERVER]);
+
+export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;
+
+let resolveProvider: McpProxyProviderResolver = () => undefined;
+
+/**
+ * 由 maker-host 在装配 mcpProviders 时注册 —— 那份数组才带着 plugin gate 包装,
+ * 本模块不重新构造 provider。未注册时所有透传按 HOST_NOT_READY 拒绝。
+ */
+export function setDesktopMcpProxyProviderResolver(resolver: McpProxyProviderResolver): void {
+  resolveProvider = resolver;
+}
+
+/**
+ * 会话建立前的闸门查询:能力关着就整个不注入 bundle —— 让模型看见一个只会
+ * 回 CAPABILITY_DISABLED 的工具面, 不如让它整个不存在。
+ */
+export function isDesktopMcpProxyEnabled(
+  server: string,
+  opts: { sessionId: string; workingDir: string },
+): boolean {
+  if (!PROXYABLE_SERVERS.has(server)) return false;
+  const provider = resolveProvider(server);
+  if (!provider) return false;
+  const ctx = buildSessionContext(opts.sessionId, opts.workingDir);
+  return provider.isEnabled?.(ctx) ?? true;
+}
+
+interface ProxyEntry {
+  client: Client;
+  dispose: () => Promise<void>;
+}
+
+/** key = `${sessionId}::${server}`。会话结束时按 sessionId 前缀清理。 */
+const entries = new Map<string, Promise<ProxyEntry>>();
+
+function entryKey(sessionId: string, server: string): string {
+  return `${sessionId}::${server}`;
+}
+
+function buildSessionContext(sessionId: string, workingDir: string): LiziMcpSessionContext {
+  const ctx: LiziMcpSessionContext = {
+    agentKind: 'cc',
+    workingDir,
+    sessionId,
+    // AWB 会话的 host id。provider 里按 workdir 分区的工具靠它区分远端与本地
+    // 同名路径;浏览器不分区,但 ctx 形状要与本机路径保持一致。
+    remoteHostId: 'awb',
+  };
+  // 本机 in-process 路径的语义:accessor 返回的就是闭包绑定的这一个 ctx。
+  ctx.getSessionContext = () => ctx;
+  return ctx;
+}
+
+function failure(
+  errorCode: Extract<McpProxyResult, { ok: false }>['errorCode'],
+  message: string,
+): McpProxyResult {
+  return { ok: false, errorCode, message };
+}
+
+/**
+ * 取(或建)一个连到桌面进程内 MCP server 的内存客户端。
+ *
+ * 每个 (session, server) 一份实例:provider 的 toClaudeSdkConfig 会把 sessionId
+ * 绑进 runtime 请求(浏览器 backend 靠它决定把标签页开在哪个会话名下),不能跨
+ * 会话复用。
+ */
+async function ensureEntry(
+  provider: LiziMcpProvider,
+  ctx: LiziMcpSessionContext,
+  server: string,
+): Promise<ProxyEntry> {
+  const key = entryKey(ctx.sessionId ?? '', server);
+  const existing = entries.get(key);
+  if (existing) return existing;
+
+  const created = (async (): Promise<ProxyEntry> => {
+    const config = provider.toClaudeSdkConfig(ctx) as { instance?: unknown } | null;
+    const instance = config?.instance as
+      | { connect: (transport: unknown) => Promise<void>; close?: () => Promise<void> }
+      | undefined;
+    if (!instance || typeof instance.connect !== 'function') {
+      throw new Error(`provider ${server} returned no sdk instance`);
+    }
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await instance.connect(serverTransport);
+    const client = new Client(
+      { name: 'beatrice-desktop-mcp-proxy', version: '1.0.0' },
+      { capabilities: {} },
+    );
+    await client.connect(clientTransport);
+    return {
+      client,
+      dispose: async () => {
+        try {
+          await client.close();
+        } catch {
+          /* best effort */
+        }
+        try {
+          await instance.close?.();
+        } catch {
+          /* best effort */
+        }
+      },
+    };
+  })();
+
+  entries.set(key, created);
+  created.catch(() => {
+    // 建失败不留坏缓存,下次调用重试。
+    entries.delete(key);
+  });
+  return created;
+}
+
+/**
+ * 处理一次来自节点的透传请求。
+ *
+ * workingDir 由调用方(awb-cc)给出 —— plugin gate 的项目层判定要用它,节点侧
+ * 的 bundle 不知道桌面的 awb:// 工作目录。
+ */
+export async function handleDesktopMcpProxy(
+  params: McpProxyParams,
+  opts: { workingDir: string },
+): Promise<McpProxyResult> {
+  const { sessionId, server, op } = params;
+  if (!PROXYABLE_SERVERS.has(server)) {
+    return failure('HOST_NOT_READY', `server not proxyable: ${server}`);
+  }
+  const provider = resolveProvider(server);
+  if (!provider) {
+    return failure('HOST_NOT_READY', `desktop provider not registered: ${server}`);
+  }
+  const ctx = buildSessionContext(sessionId, opts.workingDir);
+  // 每次调用现问一次闸门:用户中途关掉浏览器自动化, 已存活的会话也要立刻被拒。
+  if (provider.isEnabled && !provider.isEnabled(ctx)) {
+    return failure(
+      'CAPABILITY_DISABLED',
+      '用户当前关闭了浏览器自动化(设置 →「自动操作」)。请如实转告用户,不要重试。',
+    );
+  }
+
+  let entry: ProxyEntry;
+  try {
+    entry = await ensureEntry(provider, ctx, server);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn('proxy entry setup failed', { server, sessionId, message });
+    return failure('HOST_NOT_READY', message);
+  }
+
+  try {
+    if (op === 'listTools') {
+      const payload = await entry.client.listTools();
+      return { ok: true, payload };
+    }
+    const callParams = (params.params ?? {}) as { name: string; arguments?: unknown };
+    const payload = await entry.client.callTool({
+      name: callParams.name,
+      arguments: (callParams.arguments ?? {}) as Record<string, unknown>,
+    });
+    return { ok: true, payload };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn('proxy call failed', { server, sessionId, op, message });
+    return failure('CALL_FAILED', message);
+  }
+}
+
+/** 会话结束时关掉它的内存客户端与 server 实例(浏览器标签页归属随之释放)。 */
+export function disposeDesktopMcpProxySession(sessionId: string): void {
+  const prefix = `${sessionId}::`;
+  for (const [key, pending] of [...entries.entries()]) {
+    if (!key.startsWith(prefix)) continue;
+    entries.delete(key);
+    void pending
+      .then((entry) => entry.dispose())
+      .catch(() => {
+        /* 建失败的条目本来就没有资源要收 */
+      });
+  }
+}

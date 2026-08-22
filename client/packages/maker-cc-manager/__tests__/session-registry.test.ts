@@ -1003,7 +1003,7 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
   });
 });
 
-describe('beatrice_helper 回连坐标注入', () => {
+describe('回连型 bundle 的坐标注入', () => {
   /** 捕获 factory 收到的 sdkOpts —— 注入结果只在这里可见。 */
   function buildCapturingFactory(): {
     factory: SdkQueryFactory;
@@ -1020,6 +1020,7 @@ describe('beatrice_helper 回连坐标注入', () => {
 
   const helperCfg = {
     beatrice_helper: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-helper.cjs'] },
+    cindy_browser: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-browser.cjs'] },
     beatrice_ssh: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-ssh.cjs'] },
   };
 
@@ -1038,18 +1039,24 @@ describe('beatrice_helper 回连坐标注入', () => {
     });
     // 显式给了 env 就不保证继承 —— 裸 `node` 少了 PATH 会 spawn 不到。
     expect(injected.beatrice_helper.env?.PATH).toBe(process.env.PATH);
+    // cindy_browser 与 helper 同待遇 —— 它也要连回同一个 daemon socket。
+    expect(injected.cindy_browser.env).toMatchObject({
+      CC_MGR_SOCK: '/run/awb/op-7.sock',
+      CC_MGR_SESSION_ID: 's1',
+    });
     // 转发之外的 server 不该被碰。
     expect(injected.beatrice_ssh).toEqual(helperCfg.beatrice_ssh);
     registry.dispose();
   });
 
-  it('没有 socket 路径时整个摘掉 helper,而不是留一个必然失败的工具', () => {
+  it('没有 socket 路径时整个摘掉回连型 bundle,而不是留一堆必然失败的工具', () => {
     const { factory, seen } = buildCapturingFactory();
     const registry = new SessionRegistry({ sdkQueryFactory: factory });
     registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {}, mcpServers: { ...helperCfg } });
 
     const injected = seen[0]?.mcpServers as Record<string, unknown>;
     expect(injected.beatrice_helper).toBeUndefined();
+    expect(injected.cindy_browser).toBeUndefined();
     expect(injected.beatrice_ssh).toBeDefined();
     registry.dispose();
   });

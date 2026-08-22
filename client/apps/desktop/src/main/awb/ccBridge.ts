@@ -17,6 +17,8 @@ import type {
   ApprovalRequestResult,
   IssueSubmitParams,
   IssueSubmitResult,
+  McpProxyParams,
+  McpProxyResult,
   OAuthRefreshParams,
   OAuthRefreshResult,
   QueryStartParams,
@@ -441,6 +443,11 @@ export async function openAwbCcManagerSession(opts: {
    * /issue 的确认卡、脱敏、客户端版本/OS/界面语言只存在于桌面, 节点执行不了。
    */
   onIssueSubmit?: (params: IssueSubmitParams) => Promise<IssueSubmitResult>;
+  /**
+   * 节点上的 cindy_browser bundle 收到 tools/list 或 tools/call。桌面在这里用
+   * 进程内的同名 MCP server 真正执行 —— 浏览器和登录态都在用户这台电脑上。
+   */
+  onMcpProxy?: (params: McpProxyParams) => Promise<McpProxyResult>;
 }): Promise<AwbCcSessionHandle> {
   const { ws, client, dispose } = await openAwbCcBridge();
 
@@ -492,6 +499,28 @@ export async function openAwbCcManagerSession(opts: {
       const message = (err as Error)?.message ?? 'issue submit handler threw';
       log.warn('awb issue submit handler threw', { sessionId: p.sessionId, error: message });
       return { ok: false, errorCode: 'HOST_NOT_READY', message } satisfies IssueSubmitResult;
+    }
+  });
+
+  client.setRequestHandler(SERVER_METHODS.MCP_PROXY, async (params) => {
+    const p = params as McpProxyParams;
+    if (!opts.onMcpProxy) {
+      return {
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: 'no mcp proxy handler registered',
+      } satisfies McpProxyResult;
+    }
+    try {
+      return await opts.onMcpProxy(p);
+    } catch (err) {
+      const message = (err as Error)?.message ?? 'mcp proxy handler threw';
+      log.warn('awb mcp proxy handler threw', {
+        sessionId: p.sessionId,
+        server: p.server,
+        error: message,
+      });
+      return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpProxyResult;
     }
   });
 
