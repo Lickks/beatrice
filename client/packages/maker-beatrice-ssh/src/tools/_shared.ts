@@ -94,4 +94,14 @@ export interface ToolContext {
   home: string;
   sessionId: string | null;
   target(): import('../target.js').SshSessionTarget | null;
+  /**
+   * Connection pool for this MCP process.
+   *
+   * Deliberately its own pool rather than a client of the Server's helper
+   * daemon: Claude must be able to reach a host whether or not the UI ever
+   * opened a file tree, and the daemon idle-exits. Both processes run as the
+   * same operator, so the ownership hazard that made a shared writer matter
+   * does not exist here.
+   */
+  pool: import('../ssh2/pool.js').SshPool;
 }

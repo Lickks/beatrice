@@ -23,6 +23,7 @@ import path from 'node:path';
 import { readHosts, type HostEntry, type SshAuth } from '../hoststore.js';
 import { SshDiagError, execOnRemote } from '../ssh2/connect.js';
 import { SshPool } from '../ssh2/pool.js';
+import * as remotefs from '../ssh2/remotefs.js';
 import { resolveHost } from '../tools/resolve.js';
 import {
   encodeResponse,
@@ -124,6 +125,40 @@ class Daemon {
           maxOutputBytes: args.maxOutputBytes ? Number(args.maxOutputBytes) : undefined,
         });
       }
+
+      case 'fs_list':
+        return remotefs.listDir(this.pool, this.requireSavedHost(args), String(args.path || ''));
+
+      case 'fs_tree':
+        return remotefs.tree(this.pool, this.requireSavedHost(args), String(args.path || ''), {
+          cap: args.cap ? Number(args.cap) : undefined,
+          maxDepth: args.max_depth ? Number(args.max_depth) : undefined,
+        });
+
+      case 'fs_stat':
+        return remotefs.stat(this.pool, this.requireSavedHost(args), String(args.path || ''));
+
+      case 'fs_read':
+        return remotefs.readFile(this.pool, this.requireSavedHost(args), String(args.path || ''), {
+          maxBytes: args.max_bytes ? Number(args.max_bytes) : undefined,
+        });
+
+      case 'fs_write':
+        return remotefs.writeFile(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          String(args.content ?? ''),
+        );
+
+      case 'fs_grep':
+        return remotefs.grep(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          String(args.pattern || ''),
+          { maxMatches: args.max_matches ? Number(args.max_matches) : undefined },
+        );
 
       case 'release': {
         this.pool.release(String(args.host || '').trim());

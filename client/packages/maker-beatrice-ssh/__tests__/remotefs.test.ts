@@ -1,0 +1,240 @@
+/**
+ * Remote fs round-trip budget.
+ *
+ * The point of these tests is not that the functions return the right shape —
+ * it is that they cost the right number of network round trips. A remote file
+ * tree that stats every entry, or walks a subtree directory by directory, is
+ * unusable over anything but a LAN, and that regression is invisible in a
+ * shape-only test.
+ */
+
+import { EventEmitter } from 'node:events';
+import { describe, expect, it } from 'vitest';
+
+import type { Client } from 'ssh2';
+
+import { SshPool } from '../src/ssh2/pool.js';
+import {
+  TREE_IGNORE_DIRS,
+  buildTreeCommand,
+  grep,
+  listDir,
+  tree,
+} from '../src/ssh2/remotefs.js';
+import type { HostEntry } from '../src/hoststore.js';
+
+const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
+
+interface Counters {
+  exec: number;
+  sftp: number;
+  readdir: number;
+  stat: number;
+  commands: string[];
+}
+
+/** ssh2 Client stand-in that counts channel usage and replays canned output. */
+function makeFakeClient(counters: Counters, opts: { stdout?: string; entries?: unknown[] }) {
+  const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
+  client.end = () => {
+    client.emit('close');
+  };
+  client.exec = (command: string, _o: unknown, cb: (err: null, stream: unknown) => void) => {
+    counters.exec += 1;
+    counters.commands.push(command);
+    const stream = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    stream.stderr = new EventEmitter();
+    stream.write = () => true;
+    stream.end = () => {};
+    cb(null, stream);
+    setImmediate(() => {
+      if (opts.stdout) stream.emit('data', Buffer.from(opts.stdout, 'utf8'));
+      stream.emit('close', 0);
+    });
+  };
+  client.sftp = (cb: (err: null, sftp: unknown) => void) => {
+    counters.sftp += 1;
+    const sftp = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    sftp.readdir = (_path: string, done: (err: null, list: unknown) => void) => {
+      counters.readdir += 1;
+      done(null, opts.entries ?? []);
+    };
+    const countedStat = (_p: string, done: (err: null, st: unknown) => void) => {
+      counters.stat += 1;
+      done(null, { mode: 0o100644, size: 0, mtime: 0 });
+    };
+    sftp.stat = countedStat;
+    sftp.lstat = countedStat;
+    cb(null, sftp);
+  };
+  return client as unknown as Client;
+}
+
+function poolWith(counters: Counters, opts: { stdout?: string; entries?: unknown[] }) {
+  return new SshPool({
+    home: '/home/op',
+    connect: async () => makeFakeClient(counters, opts),
+  });
+}
+
+function newCounters(): Counters {
+  return { exec: 0, sftp: 0, readdir: 0, stat: 0, commands: [] };
+}
+
+describe('buildTreeCommand', () => {
+  it('walks the tree remotely in a single command', () => {
+    const cmd = buildTreeCommand('/srv/app', 5, 100);
+    expect(cmd).toContain("cd '/srv/app'");
+    expect(cmd).toContain('-maxdepth 5');
+    expect(cmd).toContain('head -n 100');
+    // Two find passes (dirs, then files) — but still one command.
+    expect(cmd.match(/find \./g)).toHaveLength(2);
+  });
+
+  it('prunes the heavy directories rather than walking into them', () => {
+    const cmd = buildTreeCommand('/srv/app', 12, 2000);
+    for (const dir of TREE_IGNORE_DIRS) expect(cmd).toContain(`-name '${dir}'`);
+    expect(cmd).toContain('-prune');
+  });
+
+  it('quotes the directory so a path with spaces still works', () => {
+    expect(buildTreeCommand('/srv/my app', 3, 10)).toContain("cd '/srv/my app'");
+  });
+
+  it('clamps a caller-supplied depth to at least one level', () => {
+    expect(buildTreeCommand('/srv', 0, 10)).toContain('-maxdepth 1');
+  });
+});
+
+describe('tree', () => {
+  const OUTPUT = ['.', './src', './src/api', '---beatrice-ssh-files---', './README.md', './src/api/index.ts', ''].join(
+    '\n',
+  );
+
+  it('costs exactly one exec regardless of how deep the tree is', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: OUTPUT });
+
+    await tree(pool, HOST, '/srv/app');
+
+    expect(counters.exec).toBe(1);
+    expect(counters.readdir).toBe(0);
+    expect(counters.stat).toBe(0);
+    pool.closeAll();
+  });
+
+  it('splits directories from files and drops the `.` root', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: OUTPUT });
+
+    const result = await tree(pool, HOST, '/srv/app');
+
+    expect(result.items).toEqual([
+      { name: 'README.md', type: 'file', relPath: 'README.md' },
+      { name: 'src', type: 'dir', relPath: 'src' },
+      { name: 'api', type: 'dir', relPath: 'src/api' },
+      { name: 'index.ts', type: 'file', relPath: 'src/api/index.ts' },
+    ]);
+    expect(result.truncated).toBe(false);
+    pool.closeAll();
+  });
+
+  it('reports truncation once the cap is reached', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: OUTPUT });
+
+    const result = await tree(pool, HOST, '/srv/app', { cap: 2 });
+
+    expect(result.items).toHaveLength(2);
+    expect(result.truncated).toBe(true);
+    pool.closeAll();
+  });
+
+  it('rejects a relative path instead of guessing a base directory', async () => {
+    const pool = poolWith(newCounters(), { stdout: OUTPUT });
+    await expect(tree(pool, HOST, 'srv/app')).rejects.toThrow(/must be absolute/);
+    pool.closeAll();
+  });
+});
+
+describe('listDir', () => {
+  const ENTRIES = [
+    { filename: 'src', attrs: { mode: 0o040755, size: 4096, mtime: 10 } },
+    { filename: 'README.md', attrs: { mode: 0o100644, size: 120, mtime: 20 } },
+    { filename: 'link', attrs: { mode: 0o120777, size: 8, mtime: 30 } },
+  ];
+
+  it('costs one readdir and never stats entries individually', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { entries: ENTRIES });
+
+    await listDir(pool, HOST, '/srv/app');
+
+    expect(counters.readdir).toBe(1);
+    // The N+1 that would make a remote tree unusable.
+    expect(counters.stat).toBe(0);
+    pool.closeAll();
+  });
+
+  it('opens one SFTP session and reuses it across listings', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { entries: ENTRIES });
+
+    await listDir(pool, HOST, '/srv/app');
+    await listDir(pool, HOST, '/srv/app/src');
+    await listDir(pool, HOST, '/srv/app/docs');
+
+    expect(counters.sftp).toBe(1);
+    expect(counters.readdir).toBe(3);
+    pool.closeAll();
+  });
+
+  it('derives entry type from the attributes readdir already returned', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { entries: ENTRIES });
+
+    const { entries } = await listDir(pool, HOST, '/srv/app');
+
+    expect(entries.map((e) => [e.name, e.type])).toEqual([
+      ['link', 'link'],
+      ['README.md', 'file'],
+      ['src', 'dir'],
+    ]);
+    pool.closeAll();
+  });
+});
+
+describe('grep', () => {
+  it('uses the remote ripgrep when it reports one', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'RG\n./a.ts:3:hit\n' });
+
+    const result = await grep(pool, HOST, '/srv/app', 'hit');
+
+    expect(result.tool).toBe('rg');
+    expect(result.matches).toEqual(['./a.ts:3:hit']);
+    expect(counters.exec).toBe(1);
+    pool.closeAll();
+  });
+
+  it('falls back to grep on hosts without ripgrep', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'GREP\n./a.ts:3:hit\n' });
+
+    const result = await grep(pool, HOST, '/srv/app', 'hit');
+
+    expect(result.tool).toBe('grep');
+    expect(counters.commands[0]).toContain('command -v rg');
+    pool.closeAll();
+  });
+
+  it('passes the pattern as a quoted argument, not as shell syntax', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'GREP\n' });
+
+    await grep(pool, HOST, '/srv/app', '; rm -rf /');
+
+    expect(counters.commands[0]).toContain("-e '; rm -rf /'");
+    pool.closeAll();
+  });
+});

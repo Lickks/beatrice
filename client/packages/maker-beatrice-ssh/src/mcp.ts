@@ -7,12 +7,14 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
+import { SshPool } from './ssh2/pool.js';
 import { readSessionTarget } from './target.js';
 import type { ToolContext } from './tools/_shared.js';
 import { ToolRegistry } from './tools/registry.js';
 import { registerListHostsTool } from './tools/list_hosts.js';
 import { registerHostStatusTool } from './tools/host_status.js';
 import { registerExecTool } from './tools/exec.js';
+import { registerFileTools } from './tools/files.js';
 import { registerDownloadTool } from './tools/download.js';
 import { registerUploadTool } from './tools/upload.js';
 import { jsonObjectArg } from './json-object-arg.js';
@@ -56,11 +58,13 @@ export function createBeatriceSshMcpServer(deps: BeatriceSshMcpDeps): McpServer 
     sessionId,
     // Re-read per call: the user can retarget mid-session from the UI.
     target: () => readSessionTarget(home, sessionId),
+    pool: new SshPool({ home }),
   };
   const registry = new ToolRegistry();
   registerListHostsTool(registry, ctx);
   registerHostStatusTool(registry, ctx);
   registerExecTool(registry, ctx);
+  registerFileTools(registry, ctx);
   registerDownloadTool(registry, ctx);
   registerUploadTool(registry, ctx);
 

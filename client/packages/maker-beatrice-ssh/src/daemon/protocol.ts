@@ -16,6 +16,15 @@ export type DaemonOp =
   | 'probe'
   /** Run one command on a pooled connection. */
   | 'exec'
+  /** One directory, one round trip (file tree lazy expand). */
+  | 'fs_list'
+  /** A whole subtree in one round trip (`@` palette / search). */
+  | 'fs_tree'
+  | 'fs_stat'
+  | 'fs_read'
+  | 'fs_write'
+  /** Content search, using the remote's ripgrep when present. */
+  | 'fs_grep'
   /** Drop a host's pooled connection (after its credentials changed). */
   | 'release';
 

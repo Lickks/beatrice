@@ -8,10 +8,16 @@ import { ToolRegistry } from '../src/tools/registry.js';
 import { readHosts } from '../src/hoststore.js';
 import { readSessionTarget } from '../src/target.js';
 import type { ToolContext } from '../src/tools/_shared.js';
+import { SshPool } from '../src/ssh2/pool.js';
 
 /** Tool context for a session with no bound SSH target. */
 function ctxFor(home: string): ToolContext {
-  return { home, sessionId: null, target: () => readSessionTarget(home, null) };
+  return {
+    home,
+    sessionId: null,
+    target: () => readSessionTarget(home, null),
+    pool: new SshPool({ home }),
+  };
 }
 
 function makeHome(): string {

@@ -126,10 +126,12 @@ describe('ssh_exec working directory', () => {
     fs.writeFileSync(path.join(home, '.ssh', 'hosts.json'), JSON.stringify(HOSTS));
 
     const registry = new ToolRegistry();
+    const { SshPool } = await import('../src/ssh2/pool.js');
     registerExecTool(registry, {
       home,
       sessionId: 's1',
       target: () => ({ host: 'web-1', cwd: '/srv/app' }),
+      pool: new SshPool({ home }),
     });
 
     await registry.call('ssh_exec', { command: 'ls' });

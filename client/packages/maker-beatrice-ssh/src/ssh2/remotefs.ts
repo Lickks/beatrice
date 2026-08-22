@@ -1,0 +1,295 @@
+/**
+ * remotefs — remote file operations, shaped to keep round trips down.
+ *
+ * Every operation here costs at least one network round trip, so the shape of
+ * the API matters more than usual. Two rules drive the design:
+ *
+ *   1. Listing one directory is ONE `readdir`. SFTP already returns each
+ *      entry's attributes, so there is no per-entry `stat` — that would turn
+ *      one round trip into one-per-file, which is exactly what makes a naive
+ *      remote file tree unusable.
+ *   2. Walking a subtree is ONE `exec` of `find`, not a recursive `readdir`.
+ *      Recursing over SFTP costs a round trip per directory; `find` walks the
+ *      whole tree on the remote side and streams back a single answer.
+ *
+ * Mirrors the AWB workspace fs surface (fs_list / fs_tree / fs_read /
+ * fs_write / fs_stat) so the desktop can reuse its existing shape.
+ */
+
+import type { SFTPWrapper, Stats } from 'ssh2';
+
+import { SshDiagError, runExec } from './connect.js';
+import { shellQuote } from '../target.js';
+import type { SshPool } from './pool.js';
+import type { HostEntry } from '../hoststore.js';
+
+/** Same ignore set as the AWB workspace scanner, so both trees look alike. */
+export const TREE_IGNORE_DIRS = [
+  '.git',
+  'node_modules',
+  '.venv',
+  'venv',
+  'target',
+  'build',
+  'dist',
+  'out',
+  '.next',
+  '.turbo',
+  '.vite',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.tox',
+  '.cache',
+  'coverage',
+] as const;
+
+export const TREE_MAX_ITEMS = 2000;
+export const TREE_MAX_DEPTH = 12;
+/** Refuse to read a file larger than this into a tool result. */
+export const READ_MAX_BYTES = 2 * 1024 * 1024;
+
+export type RemoteEntryType = 'file' | 'dir' | 'link';
+
+export interface RemoteEntry {
+  name: string;
+  type: RemoteEntryType;
+  size: number;
+  mtime: number;
+}
+
+export interface RemoteTreeItem {
+  name: string;
+  type: 'file' | 'dir';
+  relPath: string;
+}
+
+/** POSIX mode bits — ssh2 exposes the raw mode, not helper predicates. */
+const S_IFMT = 0o170000;
+const S_IFDIR = 0o040000;
+const S_IFLNK = 0o120000;
+
+function typeFromMode(mode: number | undefined): RemoteEntryType {
+  const fmt = (mode ?? 0) & S_IFMT;
+  if (fmt === S_IFDIR) return 'dir';
+  if (fmt === S_IFLNK) return 'link';
+  return 'file';
+}
+
+function sftpCall<T>(fn: (cb: (err: Error | null | undefined, value: T) => void) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    fn((err, value) => (err ? reject(new SshDiagError('SSH_CONNECT_FAILED', String(err.message ?? err))) : resolve(value)));
+  });
+}
+
+/** Reject paths that are not absolute — a relative remote path is ambiguous. */
+function requireAbsolute(path: string): string {
+  const trimmed = String(path ?? '').trim();
+  if (!trimmed.startsWith('/')) {
+    throw new SshDiagError('INTERNAL', `remote path must be absolute: ${trimmed || '(empty)'}`);
+  }
+  return trimmed;
+}
+
+/** One `readdir`; entry attributes come along for free, so no per-entry stat. */
+export async function listDir(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+): Promise<{ path: string; entries: RemoteEntry[] }> {
+  const dir = requireAbsolute(path);
+  const entries = await pool.withSftp(host, async (sftp: SFTPWrapper) => {
+    const raw = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) =>
+      sftp.readdir(dir, cb as never),
+    );
+    return raw.map((item) => ({
+      name: item.filename,
+      type: typeFromMode(item.attrs?.mode),
+      size: Number(item.attrs?.size ?? 0),
+      mtime: Math.floor(Number(item.attrs?.mtime ?? 0)),
+    }));
+  });
+  entries.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  return { path: dir, entries };
+}
+
+/** Marks the boundary between the directory and file sections of the walk. */
+const TREE_SENTINEL = '---beatrice-ssh-files---';
+
+/**
+ * Build a single `find` command that lists directories then files.
+ *
+ * Two `find` passes rather than one with `-printf`: `-printf` is GNU-only and
+ * busybox hosts are common, while `-type` and `-prune` are portable. Both
+ * passes still travel in one command, so this stays one round trip.
+ */
+export function buildTreeCommand(dir: string, maxDepth: number, cap: number): string {
+  const prune = TREE_IGNORE_DIRS.map((name) => `-name ${shellQuote(name)}`).join(' -o ');
+  // Skip dot entries too, matching the AWB scanner, but keep `.claude`.
+  const skip = `\\( \\( ${prune} -o \\( -name '.*' ! -name '.claude' ! -name '.' \\) \\) -prune \\) -o`;
+  const depth = `-maxdepth ${Math.max(1, Math.floor(maxDepth))}`;
+  const limit = `head -n ${Math.max(1, Math.floor(cap))}`;
+  return (
+    `cd ${shellQuote(dir)} 2>/dev/null || exit 66; ` +
+    `{ find . ${depth} ${skip} -type d -print | ${limit}; ` +
+    `echo ${shellQuote(TREE_SENTINEL)}; ` +
+    `find . ${depth} ${skip} -type f -print | ${limit}; }`
+  );
+}
+
+/** Normalize `find`'s `./a/b` output to the `a/b` relPath the desktop uses. */
+function toRelPath(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed === '.') return null;
+  return trimmed.replace(/^\.\//, '');
+}
+
+/**
+ * Walk a subtree in one round trip. Used for the `@` palette and search, the
+ * same way AWB uses `fs_tree`.
+ */
+export async function tree(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  opts: { cap?: number; maxDepth?: number } = {},
+): Promise<{ path: string; items: RemoteTreeItem[]; truncated: boolean }> {
+  const dir = requireAbsolute(path);
+  const cap = Math.min(Math.max(1, opts.cap ?? TREE_MAX_ITEMS), TREE_MAX_ITEMS);
+  const maxDepth = Math.min(Math.max(1, opts.maxDepth ?? TREE_MAX_DEPTH), TREE_MAX_DEPTH);
+
+  const run = await pool.exec(host, buildTreeCommand(dir, maxDepth, cap), {
+    maxOutputBytes: 4 * 1024 * 1024,
+  });
+  if (run.exitCode === 66) {
+    throw new SshDiagError('INTERNAL', `remote directory not found: ${dir}`);
+  }
+
+  const [dirsRaw = '', filesRaw = ''] = run.stdout.split(`${TREE_SENTINEL}\n`);
+  const items: RemoteTreeItem[] = [];
+  const push = (raw: string, type: 'dir' | 'file') => {
+    for (const line of raw.split('\n')) {
+      const relPath = toRelPath(line);
+      if (!relPath || items.length >= cap) continue;
+      const name = relPath.slice(relPath.lastIndexOf('/') + 1);
+      items.push({ name, type, relPath });
+    }
+  };
+  push(dirsRaw, 'dir');
+  push(filesRaw, 'file');
+  items.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  return { path: dir, items, truncated: items.length >= cap || run.truncated };
+}
+
+export async function stat(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number }> {
+  const target = requireAbsolute(path);
+  return pool.withSftp(host, async (sftp) => {
+    const st = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never));
+    return {
+      path: target,
+      type: typeFromMode(st.mode),
+      size: Number(st.size ?? 0),
+      mtime: Math.floor(Number(st.mtime ?? 0)),
+    };
+  });
+}
+
+/** Read a text file. Binary content is refused rather than mangled. */
+export async function readFile(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  opts: { maxBytes?: number } = {},
+): Promise<{ path: string; content: string; size: number; truncated: boolean }> {
+  const target = requireAbsolute(path);
+  const maxBytes = Math.min(Math.max(1, opts.maxBytes ?? READ_MAX_BYTES), READ_MAX_BYTES);
+  return pool.withSftp(host, async (sftp) => {
+    const st = await sftpCall<Stats>((cb) => sftp.stat(target, cb as never));
+    if (typeFromMode(st.mode) === 'dir') {
+      throw new SshDiagError('INTERNAL', `path is a directory: ${target}`);
+    }
+    const size = Number(st.size ?? 0);
+    const take = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(take);
+    const handle = await sftpCall<Buffer>((cb) => sftp.open(target, 'r', cb as never));
+    try {
+      if (take > 0) {
+        await sftpCall<number>((cb) => sftp.read(handle, buf, 0, take, 0, cb as never));
+      }
+    } finally {
+      await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
+    }
+    if (buf.includes(0)) {
+      throw new SshDiagError('INTERNAL', `BINARY_FILE: ${target}`);
+    }
+    return {
+      path: target,
+      content: buf.toString('utf8'),
+      size,
+      truncated: size > take,
+    };
+  });
+}
+
+/**
+ * Write a file atomically: content lands in a sibling temp file that is then
+ * renamed over the target, so a dropped connection cannot leave a half-written
+ * config behind on a live machine.
+ */
+export async function writeFile(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  content: string,
+): Promise<{ path: string; bytes: number }> {
+  const target = requireAbsolute(path);
+  const data = Buffer.from(content, 'utf8');
+  const tmp = `${target}.beatrice-tmp`;
+  return pool.withSftp(host, async (sftp) => {
+    const handle = await sftpCall<Buffer>((cb) => sftp.open(tmp, 'w', cb as never));
+    try {
+      if (data.length > 0) {
+        await sftpCall<number>((cb) => sftp.write(handle, data, 0, data.length, 0, cb as never));
+      }
+    } finally {
+      await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
+    }
+    // SFTP rename fails when the target exists on many servers; remove first.
+    await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => {});
+    await sftpCall<void>((cb) => sftp.rename(tmp, target, cb as never));
+    return { path: target, bytes: data.length };
+  });
+}
+
+/** Search file contents, preferring the remote's ripgrep when it has one. */
+export async function grep(
+  pool: SshPool,
+  host: HostEntry,
+  dir: string,
+  pattern: string,
+  opts: { maxMatches?: number } = {},
+): Promise<{ matches: string[]; truncated: boolean; tool: 'rg' | 'grep' }> {
+  const root = requireAbsolute(dir);
+  const max = Math.max(1, Math.min(opts.maxMatches ?? 200, 2000));
+  const quoted = shellQuote(pattern);
+  const excludes = TREE_IGNORE_DIRS.map((d) => `--exclude-dir=${shellQuote(d)}`).join(' ');
+  const command =
+    `cd ${shellQuote(root)} 2>/dev/null || exit 66; ` +
+    `if command -v rg >/dev/null 2>&1; then ` +
+    `echo RG; rg --no-heading --line-number --color never -e ${quoted} . | head -n ${max}; ` +
+    `else echo GREP; grep -rnI ${excludes} -e ${quoted} . | head -n ${max}; fi`;
+
+  const run = await pool.exec(host, command, { maxOutputBytes: 1024 * 1024 });
+  if (run.exitCode === 66) {
+    throw new SshDiagError('INTERNAL', `remote directory not found: ${root}`);
+  }
+  const lines = run.stdout.split('\n');
+  const tool = lines[0]?.trim() === 'RG' ? 'rg' : 'grep';
+  const matches = lines.slice(1).filter((l) => l.trim().length > 0);
+  return { matches, truncated: matches.length >= max || run.truncated, tool };
+}
