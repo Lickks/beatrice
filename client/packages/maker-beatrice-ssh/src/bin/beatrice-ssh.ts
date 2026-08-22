@@ -6,6 +6,10 @@
  *   beatrice-ssh.cjs                          # stdio MCP server (default)
  *   beatrice-ssh.cjs --version                # print bundle version
  *   beatrice-ssh.cjs --probe                  # one-shot connectivity test
+ *   beatrice-ssh.cjs --serve --socket <path>  # per-operator helper daemon
+ *
+ * --serve runs the connection-pooling daemon the Server talks to (see
+ * daemon/server.ts). Optional: --home <dir>, --idle-exit-ms <ms>.
  *
  * --probe reads a JSON object from stdin:
  *   { id, host, port, user, auth, secret, home? }
@@ -18,6 +22,7 @@ import path from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 import { createBeatriceSshMcpServer, SSH_BUNDLE_VERSION } from '../mcp.js';
+import { startSshDaemon } from '../daemon/server.js';
 import { execOnRemote, SshDiagError } from '../ssh2/connect.js';
 import type { HostEntry, SshAuth } from '../hoststore.js';
 
@@ -78,6 +83,35 @@ async function runProbe(): Promise<void> {
   }
 }
 
+/** Read `--flag value` from argv. */
+function argValue(flag: string): string | null {
+  const idx = process.argv.indexOf(flag);
+  if (idx < 0 || idx + 1 >= process.argv.length) return null;
+  return process.argv[idx + 1];
+}
+
+async function runServe(): Promise<void> {
+  const socketPath = argValue('--socket');
+  if (!socketPath) {
+    console.error('[beatrice_ssh] --serve requires --socket <path>');
+    process.exit(2);
+  }
+  const home = path.resolve(argValue('--home') ?? process.env.BEATRICE_SSH_HOME ?? os.homedir());
+  const idleRaw = argValue('--idle-exit-ms');
+  const running = await startSshDaemon({
+    home,
+    socketPath,
+    version: SSH_BUNDLE_VERSION,
+    idleExitMs: idleRaw === null ? undefined : Number(idleRaw),
+    log: (msg) => console.error(msg),
+  });
+  const shutdown = () => {
+    void running.close().then(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+
 function main(): void {
   if (process.argv.includes('--version')) {
     printVersion();
@@ -85,6 +119,13 @@ function main(): void {
   }
   if (process.argv.includes('--probe')) {
     void runProbe();
+    return;
+  }
+  if (process.argv.includes('--serve')) {
+    void runServe().catch((err) => {
+      console.error(`[beatrice_ssh] daemon fatal: ${String(err?.message ?? err)}`);
+      process.exit(1);
+    });
     return;
   }
   const overrideHome = process.env.BEATRICE_SSH_HOME;

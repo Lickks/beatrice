@@ -2,8 +2,14 @@
  * connect — one-shot ssh2 connection for the current operator's host entry.
  *
  * Auth is key-based or password (both read from $HOME/.ssh/keys/<id>); no
- * agent forwarding, no bare system `ssh` exec. Connection is per-call:
- * list/exec open the connection, run, and close — no persistent pool in v1.
+ * agent forwarding, no bare system `ssh` exec.
+ *
+ * Two lifetimes live here: the one-shot helpers (`execOnRemote`,
+ * `downloadOnRemote`, `uploadOnRemote`) open and close a connection per call,
+ * while `openClient` + `runExec` let the pool (`pool.ts`) keep a connection
+ * alive across many operations. Anything that issues more than one round trip
+ * per user action must go through the pool — a file tree that reconnects per
+ * directory is unusable.
  */
 
 import { createHash } from 'node:crypto';
@@ -120,19 +126,22 @@ export function openClient(
   });
 }
 
-/** Open an ssh2 Client and run one command; always closes the connection. */
-export async function execOnRemote(
-  opts: ConnectOptions & { command: string; input?: string; label?: string },
+/**
+ * Run one command on an already-open client. Does NOT close the client —
+ * the caller owns its lifetime (one-shot callers close, the pool reuses).
+ */
+export function runExec(
+  client: Client,
+  command: string,
+  opts: { input?: string; maxOutputBytes?: number } = {},
 ): Promise<SshExecResult> {
-  const { host, command, input } = opts;
-  const client = await openClient(opts);
+  const { input } = opts;
   const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
 
-  try {
-    return await new Promise<SshExecResult>((resolve, reject) => {
+  {
+    return new Promise<SshExecResult>((resolve, reject) => {
       client.exec(command, { pty: false }, (err, stream) => {
         if (err) {
-          client.end();
           reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
           return;
         }
@@ -159,7 +168,6 @@ export async function execOnRemote(
         stream.on('close', (code: number | null) => {
           if (done) return;
           done = true;
-          client.end();
           resolve({
             stdout,
             stderr,
@@ -170,12 +178,24 @@ export async function execOnRemote(
         stream.on('error', (e: Error) => {
           if (done) return;
           done = true;
-          client.end();
           reject(new SshDiagError('SSH_CONNECT_FAILED', String(e?.message ?? e)));
         });
         if (input) stream.write(input);
         stream.end();
       });
+    });
+  }
+}
+
+/** Open an ssh2 Client and run one command; always closes the connection. */
+export async function execOnRemote(
+  opts: ConnectOptions & { command: string; input?: string; label?: string },
+): Promise<SshExecResult> {
+  const client = await openClient(opts);
+  try {
+    return await runExec(client, opts.command, {
+      input: opts.input,
+      maxOutputBytes: opts.maxOutputBytes,
     });
   } finally {
     client.end();
