@@ -30,7 +30,11 @@
  * 安装版毫秒级 ERR_FAILED,单看错误码无从下手)。
  *
  * 清单来源按运行形态三选一(resolveEndpointSource,纯函数可单测):
- *  - packaged / dev + --endpoints-cdn:从当前构建区域的烘焙自举基址
+ *  - packaged + AWB flavor:打包期烘焙的清单原文(vite define 注入的
+ *    config/endpoint.awb.json)。AWB 不消费 Cindy 云端点(登录/更新/公告走用户
+ *    填的 CP 地址),启动闸门只严格校验烘焙原文,零网络请求——内网/断网首装
+ *    不再被公网 CDN 拉取卡死;原文非法照样按配置事故阻断;
+ *  - packaged + upstream flavor / dev + --endpoints-cdn:从当前构建区域的烘焙自举基址
  *    ENDPOINT_MANIFEST_BASE_URL 直连拉取；另一物理区域的基址也在构建期注入，
  *    只用于组织区域发现和已绑定会话恢复；
  *  - dev 默认:读仓内 `config/endpoint.json`(XDT_ENDPOINT_MANIFEST_FILE 可
@@ -90,6 +94,13 @@ const log = createLogger('clientEndpoints');
 
 const MANIFEST_FILE_NAME = 'endpoint.json';
 const BUILD_VARIANT = import.meta.env.VITE_CINDY_AUTH_REGION;
+/**
+ * AWB flavor 打包期烘焙的清单原文(vite.main.config.ts 读 config/endpoint.awb.json
+ * 注入)。dev / upstream 构建未注入 ⇒ 空串 ⇒ packaged+AWB 下按打包配置事故阻断。
+ */
+const AWB_BAKED_ENDPOINT_MANIFEST = (
+  import.meta.env.VITE_AWB_BAKED_ENDPOINT_MANIFEST ?? ''
+).trim();
 /** 与 authManager 的构建区域判定保持一致；dev 使用 CN auth 身份。 */
 const BUILD_AUTH_REGION: ClientEndpointRegion = BUILD_VARIANT === 'global' ? 'global' : 'cn';
 const DEFAULT_REALM_MANIFEST_BASE_URLS: RealmManifestBaseUrls =
@@ -148,27 +159,44 @@ export const CLIENT_ENDPOINTS_SYNC_CHANNEL = 'client-endpoints:get-sync';
 
 // ── 清单来源解析(纯函数,规则 14:内存 harness 可测) ─────────────────────
 
-export type EndpointSource = { kind: 'cdn' } | { kind: 'file'; filePath: string };
+export type EndpointSource =
+  | { kind: 'cdn' }
+  | { kind: 'file'; filePath: string }
+  /**
+   * AWB 产品构建:清单原文在打包期烘焙进 bundle(config/endpoint.awb.json)。
+   * AWB 不消费 Cindy 云端点(登录/更新/公告都走用户填的 CP 地址),清单里没有
+   * 需要保持最新的内容,因此启动闸门只校验烘焙原文本身,不做任何网络请求——
+   * 内网/断网首装不再被公网 CDN 拉取卡死。校验语义与 file 模式一致:
+   * 原文非法(打包配置事故)照样弹框阻断。
+   */
+  | { kind: 'baked'; text: string };
 
 export interface ResolveEndpointSourceInput {
   isPackaged: boolean;
+  /** 与 vite.main.config.ts 的 flavor 判定同口径:'upstream' 之外都算 AWB 产品构建。 */
+  isAwbProductBuild: boolean;
   env: {
     /** '1' = dev 也走完整 CDN 拉取(index.ts 已把 --endpoints-cdn 收敛到该 env)。 */
     XDT_ENDPOINTS_CDN?: string;
     /** dev 本地清单文件覆盖(restart:desktop:local 指到 endpoint.local.json)。 */
     XDT_ENDPOINT_MANIFEST_FILE?: string;
+    /** AWB 打包构建烘焙的清单原文(vite define 注入);dev/upstream 为空串。 */
+    bakedManifest?: string;
   };
   /** 仓库根(dev 下 app.getAppPath() = apps/desktop,向上两级)。 */
   repoRoot: string;
 }
 
 /**
- * 决定清单从哪来:packaged 恒 CDN;dev 默认读仓内 config/endpoint.json,
- * XDT_ENDPOINT_MANIFEST_FILE 覆盖文件路径(相对路径以仓根为基准),
- * XDT_ENDPOINTS_CDN='1' 切回完整 CDN 链路。
+ * 决定清单从哪来:packaged + AWB flavor 恒烘焙原文;其余 packaged 恒 CDN;
+ * dev 默认读仓内 config/endpoint.json,XDT_ENDPOINT_MANIFEST_FILE 覆盖文件路径
+ * (相对路径以仓根为基准),XDT_ENDPOINTS_CDN='1' 切回完整 CDN 链路。
  */
 export function resolveEndpointSource(input: ResolveEndpointSourceInput): EndpointSource {
-  if (input.isPackaged) return { kind: 'cdn' };
+  if (input.isPackaged) {
+    if (input.isAwbProductBuild) return { kind: 'baked', text: input.env.bakedManifest ?? '' };
+    return { kind: 'cdn' };
+  }
   if (input.env.XDT_ENDPOINTS_CDN === '1') return { kind: 'cdn' };
   const override = input.env.XDT_ENDPOINT_MANIFEST_FILE?.trim();
   const filePath = override
@@ -1083,15 +1111,22 @@ function cacheResolvedManifest(manifestUrl: string, manifestText: string): void 
 export async function initClientEndpoints(): Promise<boolean> {
   const source = resolveEndpointSource({
     isPackaged: app.isPackaged,
+    isAwbProductBuild: process.env.BEATRICE_BUILD_FLAVOR !== 'upstream',
     env: {
       XDT_ENDPOINTS_CDN: process.env.XDT_ENDPOINTS_CDN,
       XDT_ENDPOINT_MANIFEST_FILE: process.env.XDT_ENDPOINT_MANIFEST_FILE,
+      bakedManifest: AWB_BAKED_ENDPOINT_MANIFEST,
     },
     // dev 下 app.getAppPath() = apps/desktop;packaged 不走 file 分支,该值无消费。
     repoRoot: path.resolve(app.getAppPath(), '..', '..'),
   });
   const manifestUrl = `${ENDPOINT_MANIFEST_BASE_URL}/${MANIFEST_FILE_NAME}`;
-  const sourceLabel = source.kind === 'cdn' ? manifestUrl : source.filePath;
+  const sourceLabel =
+    source.kind === 'cdn'
+      ? manifestUrl
+      : source.kind === 'baked'
+        ? 'baked manifest (config/endpoint.awb.json)'
+        : source.filePath;
   const dialogLocale = resolveDialogLocale();
   // 自检:写死的区域域名必须覆盖本构建实际使用的两个自举基址。域名迁移时忘了更新
   // REGION_ENDPOINT_DOMAIN 的后果是离线出口 fail closed(新域名的缓存判不可信),
@@ -1119,17 +1154,24 @@ export async function initClientEndpoints(): Promise<boolean> {
     fetchManifest:
       source.kind === 'cdn'
         ? fetchManifestViaCdn
-        : () => Promise.resolve(readManifestFromFile(source.filePath)),
+        : source.kind === 'baked'
+          ? () =>
+              Promise.resolve(
+                source.text
+                  ? { ok: true, text: source.text }
+                  : { ok: false, detail: 'missing-baked-manifest' },
+              )
+          : () => Promise.resolve(readManifestFromFile(source.filePath)),
     promptRetry: (context) => promptRetryDialog(context, sourceLabel, dialogLocale),
     exitApp: () => app.exit(1),
     allowHttp: source.kind === 'file',
     expectedRegionWhenPresent: BUILD_AUTH_REGION,
-    // dev 本地文件:读不到就是路径/内容配置错,不自动重试、也按配置事故出文案
-    // (见 BlockingResolveDeps 的 autoRetryDelaysMs / classifyFailure)。
+    // dev 本地文件与 AWB 烘焙:读不到/内容非法是配置错,不自动重试、按配置事故出文案。
     autoRetryDelaysMs: source.kind === 'cdn' ? undefined : [],
     classifyFailure: source.kind === 'cdn' ? undefined : () => 'config',
     // 诊断与离线出口只对 CDN 路径有意义:file 模式的失败是本地路径/内容配置错,
-    // 探测网络毫无信息量,拿远端缓存顶掉本地正本更是把 dev 的配置错藏起来。
+    // 探测网络毫无信息量,拿远端缓存顶掉本地正本更是把 dev 的配置错藏起来;
+    // baked 模式无网络请求,同样不适用。
     diagnose: source.kind === 'cdn' ? () => diagnoseCdnManifestFetch(manifestUrl) : undefined,
     loadOfflineManifest:
       source.kind === 'cdn'
@@ -1160,7 +1202,9 @@ export async function initClientEndpoints(): Promise<boolean> {
       ? 'cached manifest (offline fallback)'
       : source.kind === 'cdn'
         ? 'remote manifest'
-        : 'local manifest file',
+        : source.kind === 'baked'
+          ? 'baked manifest'
+          : 'local manifest file',
     sourceLabel,
     endpoints.authApiBaseUrl,
     endpoints.cdnBaseUrl,
