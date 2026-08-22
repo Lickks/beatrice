@@ -21,9 +21,12 @@ const { assertAllowedAwbGitArgs, buildAwbReviewContext, withAwbReviewExecution }
   '../awbReviewBackend.js'
 );
 const { runGit } = await import('../gitRunner.js');
-const { readReviewWorktreeFile, removeReviewWorktreePath, reviewWorktreePathExists } = await import(
-  '../reviewFileRunner.js'
-);
+const {
+  readReviewWorktreeFile,
+  readReviewWorktreePrefix,
+  removeReviewWorktreePath,
+  reviewWorktreePathExists,
+} = await import('../reviewFileRunner.js');
 const { resolveReviewScope } = await import('../scopeResolver.js');
 
 const ROOT = '/data/operators/o1/workspaces/proj';
@@ -165,6 +168,19 @@ describe('AWB git-review backend', () => {
     await expect(
       withAwbReviewExecution(row(), () => readReviewWorktreeFile(ROOT, 'a.txt', 1)),
     ).rejects.toThrow(/read limit/);
+  });
+
+  it('returns a prefix for a file bigger than the sniff window instead of failing', async () => {
+    awbDownloadFile.mockImplementation(
+      async (_workdir: string, _rel: string, onChunk: (c: Uint8Array) => Promise<void>) => {
+        await onChunk(new Uint8Array([1, 2, 3, 4]));
+        await onChunk(new Uint8Array([5, 6, 7, 8]));
+      },
+    );
+    const prefix = await withAwbReviewExecution(row(), () =>
+      readReviewWorktreePrefix(ROOT, 'big.bin', 2),
+    );
+    expect([...prefix]).toEqual([1, 2]);
   });
 });
 

@@ -194,20 +194,34 @@ function workspaceUri(context: AwbReviewContext): string {
   return `awb://${context.workspace}`;
 }
 
+/** Sentinel: a prefix read is complete, stop pulling chunks (not an error). */
+const PREFIX_COMPLETE = Symbol('awb-review-prefix-complete');
+
 async function readWorkspaceFile(
   context: AwbReviewContext,
   absPath: string,
   maxBytes: number,
+  mode: 'full' | 'prefix' = 'full',
 ): Promise<Buffer> {
   const rel = awbWorkspaceRelPath(context, absPath);
   const chunks: Buffer[] = [];
   let total = 0;
-  await awbDownloadFile(workspaceUri(context), rel, async (chunk) => {
-    total += chunk.byteLength;
-    if (total > maxBytes) throw new Error('Beatrice Server review file exceeds the read limit');
-    chunks.push(Buffer.from(chunk));
-  });
-  return Buffer.concat(chunks);
+  try {
+    await awbDownloadFile(workspaceUri(context), rel, async (chunk) => {
+      if (mode === 'full' && total + chunk.byteLength > maxBytes) {
+        throw new Error('Beatrice Server review file exceeds the read limit');
+      }
+      chunks.push(Buffer.from(chunk));
+      total += chunk.byteLength;
+      // A prefix read only sniffs the head of the file (binary detection,
+      // Markdown preview): stop the stream instead of failing on a big file.
+      if (mode === 'prefix' && total >= maxBytes) throw PREFIX_COMPLETE;
+    });
+  } catch (err) {
+    if (err !== PREFIX_COMPLETE) throw err;
+  }
+  const buffer = Buffer.concat(chunks);
+  return mode === 'prefix' ? buffer.subarray(0, maxBytes) : buffer;
 }
 
 async function statWorkspacePath(
@@ -228,10 +242,8 @@ function createFileBackend(context: AwbReviewContext): ReviewFileExecutionBacken
     },
     readFile: (repoRoot, gitPath, maxBytes) =>
       readWorkspaceFile(context, absolutePath(repoRoot, gitPath), maxBytes),
-    async readPrefix(repoRoot, gitPath, maxBytes) {
-      const buffer = await readWorkspaceFile(context, absolutePath(repoRoot, gitPath), maxBytes);
-      return buffer.subarray(0, maxBytes);
-    },
+    readPrefix: (repoRoot, gitPath, maxBytes) =>
+      readWorkspaceFile(context, absolutePath(repoRoot, gitPath), maxBytes, 'prefix'),
     async exists(absPath) {
       try {
         await statWorkspacePath(context, absPath);
