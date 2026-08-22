@@ -7,7 +7,9 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./submit-feedback-contract": "./src/xdt-helper/submit_feedback_contract.ts",
+    "./xdt-helper-payload": "./src/xdt-helper/_payload.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

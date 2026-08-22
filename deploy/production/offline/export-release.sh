@@ -66,6 +66,9 @@ printf 'Building Admin UI...\n'
 (cd "$REPO_ROOT/admin-ui" && npm ci && npm run build)
 printf 'Building cc-mgr bundle...\n'
 (cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-cc-manager bundle)
+printf 'Building node MCP bundles...\n'
+(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-ssh bundle)
+(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-helper bundle)
 
 printf 'Building production images...\n'
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"

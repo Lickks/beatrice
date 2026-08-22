@@ -112,6 +112,17 @@ export const METHODS = {
   SESSION_ATTACH: 'session/attach',
   SESSION_LIST: 'session/list',
   SESSION_KILL: 'session/kill',
+
+  /**
+   * beatrice_helper 的 submit_feedback 转发入口。调用方不是 desktop, 而是节点上
+   * 的 helper bundle (SDK 以 stdio 拉起的 MCP 子进程) —— 它连同一个 unix socket,
+   * 把工具入参交给 daemon, daemon 按 sessionId 找到 attached desktop 再
+   * reverse-RPC 出去 (SERVER_METHODS.ISSUE_SUBMIT)。
+   *
+   * 为什么要绕这一圈: /issue 的确认卡、脱敏、客户端版本/OS/界面语言全部只存在于
+   * 桌面, 节点上执行不了。bundle 只是让模型「看得见这个工具」的壳。
+   */
+  ISSUE_SUBMIT: 'issue/submit',
 } as const;
 
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
@@ -147,6 +158,12 @@ export const SERVER_METHODS = {
    * degrading to the pre-refresh behavior (session surfaces the auth error).
    */
   OAUTH_REFRESH: 'oauth/refresh',
+  /**
+   * 节点上的 helper bundle 调了 submit_feedback —— daemon 把整形后的入参转给
+   * desktop, desktop 走它自己的 IssueConfirmBridge 弹确认卡, 用户确认后由
+   * desktop 提交并回传结果。daemon 全程不碰内容。
+   */
+  ISSUE_SUBMIT: 'issue/submit',
 } as const;
 
 export type ServerMethodName = (typeof SERVER_METHODS)[keyof typeof SERVER_METHODS];
@@ -373,6 +390,53 @@ export interface OAuthRefreshResult {
   /** Fresh subscription access token, or null when refresh failed. */
   token: string | null;
 }
+
+/**
+ * helper bundle → daemon → desktop 的 submit_feedback 入参。agent 只填这三个
+ * 字段;客户端版本 / OS / 界面语言 / 提交身份都由 desktop 在确认卡侧补齐,
+ * 中间这两跳不得改写内容。
+ */
+/**
+ * helper bundle 的 MCP server 名。desktop 按这个名字注入 stdio 配置, daemon 按
+ * 这个名字给它注入回连坐标 —— 两边必须同名, 所以只留这一个常量。
+ */
+export const BEATRICE_HELPER_MCP_SERVER = 'beatrice_helper';
+/** bundle 从 env 读回连坐标: daemon 的 unix socket 与本会话 id。 */
+export const BEATRICE_HELPER_SOCK_ENV = 'CC_MGR_SOCK';
+export const BEATRICE_HELPER_SESSION_ENV = 'CC_MGR_SESSION_ID';
+
+export interface IssueSubmitParams {
+  sessionId: string;
+  title: string;
+  body: string;
+  type: 'bug' | 'feature';
+}
+
+/**
+ * desktop 的确认+提交结果。结构与 desktop 侧 GithubIssueSubmitResult 一致 ——
+ * 它会被 bundle 原样回给 SDK, errorCode 的语义由 submit_feedback 的工具描述
+ * 对模型解释 (USER_CANCELLED 不重试, CONFIRM_TIMEOUT 可重新发起, 等等)。
+ */
+export type IssueSubmitResult =
+  | {
+      ok: true;
+      issueNumber: number;
+      issueUrl: string;
+      finalTitle: string;
+      editedByUser: boolean;
+      privacyRedacted?: boolean;
+    }
+  | {
+      ok: false;
+      errorCode:
+        | 'USER_CANCELLED'
+        | 'CONFIRM_TIMEOUT'
+        | 'HOST_NOT_READY'
+        | 'AUTH_NOT_READY'
+        | 'NETWORK_ERROR'
+        | 'SERVER_ERROR';
+      message: string;
+    };
 
 /**
  * Response from desktop for an approval request.

@@ -15,6 +15,8 @@ import { RpcClient, createRemoteQuery, METHODS, SERVER_METHODS } from '@cindy/ma
 import type {
   ApprovalRequestParams,
   ApprovalRequestResult,
+  IssueSubmitParams,
+  IssueSubmitResult,
   OAuthRefreshParams,
   OAuthRefreshResult,
   QueryStartParams,
@@ -434,6 +436,11 @@ export async function openAwbCcManagerSession(opts: {
   claudeBinaryPath: string;
   onApprovalRequest?: (params: ApprovalRequestParams) => Promise<ApprovalRequestResult>;
   onOAuthRefresh?: (params: OAuthRefreshParams) => Promise<OAuthRefreshResult>;
+  /**
+   * 节点上的 beatrice_helper 调了 submit_feedback。桌面在这里弹确认卡并提交 ——
+   * /issue 的确认卡、脱敏、客户端版本/OS/界面语言只存在于桌面, 节点执行不了。
+   */
+  onIssueSubmit?: (params: IssueSubmitParams) => Promise<IssueSubmitResult>;
 }): Promise<AwbCcSessionHandle> {
   const { ws, client, dispose } = await openAwbCcBridge();
 
@@ -468,6 +475,24 @@ export async function openAwbCcManagerSession(opts: {
       behavior: 'deny',
       reason: 'no approval handler registered',
     } satisfies ApprovalRequestResult;
+  });
+
+  client.setRequestHandler(SERVER_METHODS.ISSUE_SUBMIT, async (params) => {
+    const p = params as IssueSubmitParams;
+    if (!opts.onIssueSubmit) {
+      return {
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: 'no issue submit handler registered',
+      } satisfies IssueSubmitResult;
+    }
+    try {
+      return await opts.onIssueSubmit(p);
+    } catch (err) {
+      const message = (err as Error)?.message ?? 'issue submit handler threw';
+      log.warn('awb issue submit handler threw', { sessionId: p.sessionId, error: message });
+      return { ok: false, errorCode: 'HOST_NOT_READY', message } satisfies IssueSubmitResult;
+    }
   });
 
   client.setRequestHandler(SERVER_METHODS.OAUTH_REFRESH, async (params) => {

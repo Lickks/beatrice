@@ -19,6 +19,9 @@ overrides:
   builder-util-runtime: ^9.7.0
 
 patchedDependencies:
+  '@electron/packager':
+    hash: 50dd70a9c5e7510bfa67016048736ea233f682f3cb7f96eed901ff236be54f32
+    path: dependency-patches/@electron-packager-win32-extract.patch
   harmonyos-sans-sc-webfont-splitted:
     hash: 272e3ded46880ee2f9eaff39327b8465de6df4072271de03caf73950e6e57822
     path: dependency-patches/harmonyos-sans-sc-webfont-splitted.patch
@@ -834,6 +837,62 @@ importers:
       '@types/node':
         specifier: ^25.6.0
         version: 25.9.5
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.5)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@1.8.0))(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0)
+
+  packages/maker-beatrice-helper:
+    dependencies:
+      '@cindy/maker-cc-manager':
+        specifier: workspace:*
+        version: link:../maker-cc-manager
+      '@cindy/mcps':
+        specifier: workspace:*
+        version: link:../lizi-mcps
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.29.0
+        version: 1.29.0(zod@4.3.6)
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 25.9.5
+      esbuild:
+        specifier: ^0.28.1
+        version: 0.28.1
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.5)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@1.8.0))(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0)
+
+  packages/maker-beatrice-ssh:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.29.0
+        version: 1.29.0(zod@4.3.6)
+      ssh2:
+        specifier: ^1.16.0
+        version: 1.17.0
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 25.9.5
+      '@types/ssh2':
+        specifier: ^1.15.0
+        version: 1.15.5
+      esbuild:
+        specifier: ^0.28.1
+        version: 0.28.1
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
@@ -3909,6 +3968,7 @@ packages:
   '@xmldom/xmldom@0.9.10':
     resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
     engines: {node: '>=14.6'}
+    deprecated: this version has critical issues, please update to the latest version
 
   '@xterm/addon-clipboard@0.1.0':
     resolution: {integrity: sha512-zdoM7p53T5sv/HbRTyp4hY0kKmEQ3MZvAvEtiXqNIHc/JdpqwByCtsTaQF5DX2n4hYdXRPO4P/eOS0QEhX1nPw==}
@@ -5169,6 +5229,7 @@ packages:
   eslint@9.39.5:
     resolution: {integrity: sha512-DgZS62aPLXKlnxILS/AYCoRvHaZeXceIzlXPkkGGzJWSow1aEk0lbTlxUSlyjC8jcaKxAdOnTDz+o1JFSBsyjw==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+    deprecated: This version is no longer supported. Please see https://eslint.org/version-support for other options.
     hasBin: true
     peerDependencies:
       jiti: '*'
@@ -8865,7 +8926,7 @@ snapshots:
       '@electron-forge/template-webpack-typescript': 7.11.2(lightningcss@1.32.0)(postcss@8.5.19)
       '@electron-forge/tracer': 7.11.2
       '@electron/get': 3.1.0
-      '@electron/packager': 18.4.4
+      '@electron/packager': 18.4.4(patch_hash=50dd70a9c5e7510bfa67016048736ea233f682f3cb7f96eed901ff236be54f32)
       '@electron/rebuild': 4.2.0
       '@malept/cross-spawn-promise': 2.0.0
       '@vscode/sudo-prompt': 9.3.2
@@ -8982,7 +9043,7 @@ snapshots:
   '@electron-forge/shared-types@7.11.2':
     dependencies:
       '@electron-forge/tracer': 7.11.2
-      '@electron/packager': 18.4.4
+      '@electron/packager': 18.4.4(patch_hash=50dd70a9c5e7510bfa67016048736ea233f682f3cb7f96eed901ff236be54f32)
       '@electron/rebuild': 4.2.0
       listr2: 7.0.2
     transitivePeerDependencies:
@@ -9130,7 +9191,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@electron/packager@18.4.4':
+  '@electron/packager@18.4.4(patch_hash=50dd70a9c5e7510bfa67016048736ea233f682f3cb7f96eed901ff236be54f32)':
     dependencies:
       '@electron/asar': 3.4.1
       '@electron/get': 3.1.0

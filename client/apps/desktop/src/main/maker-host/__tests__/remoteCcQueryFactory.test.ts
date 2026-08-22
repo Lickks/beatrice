@@ -130,9 +130,10 @@ describe('remoteCcQueryFactory cleanup wiring', () => {
   });
 
   it('assembles desktop MCP providers for the HTTP bridge even without a Codex binary', () => {
-    // AWB / Claude-only 打包客户端不准备 Codex。beatrice_helper 仍要经
-    // ensureCodexMcpBridgeStartedForRemote 注入远端 Claude, providers 不能
-    // 再藏在 if (codexPath) 里。
+    // AWB / Claude-only 打包客户端不准备 Codex。SSH remote Claude 的协同 /
+    // Maker Memory / helper 仍要经 ensureCodexMcpBridgeStartedForRemote 注入
+    // (那条路是 SSH remote-forward, 桌面可达), providers 不能再藏在
+    // if (codexPath) 里。
     const assignIdx = source.indexOf('_codexMcpProviders = codexMcpProviders;');
     expect(assignIdx).toBeGreaterThan(-1);
     const agentIdx = source.indexOf('if (codexPath) {', assignIdx);
@@ -145,12 +146,22 @@ describe('remoteCcQueryFactory cleanup wiring', () => {
 });
 
 describe('AWB helper MCP injection', () => {
-  it('injects beatrice_helper through the desktop HTTP bridge, not a node-local MCP', () => {
-    expect(awbCcSource).toContain('ensureCodexMcpBridgeStartedForRemote');
-    expect(awbCcSource).toContain('REMOTE_HELPER_SERVER_NAME');
-    expect(awbCcSource).toContain('host.docker.internal:');
-    expect(awbCcSource).toContain("remoteHostId: 'awb'");
+  it('injects beatrice_helper as a node-local stdio bundle, never a回连桌面的 HTTP URL', () => {
+    // 生产环境 Server 容器与桌面不同机, host.docker.internal 在 Linux Docker 上
+    // 根本不解析 —— 回连型注入必然失败, 模型看不到 submit_feedback。helper 必须
+    // 和 beatrice_ssh 同形态: 节点上的 stdio bundle。
+    expect(awbCcSource).toContain('BEATRICE_HELPER_MCP_SERVER');
+    expect(awbCcSource).toContain('/opt/awb/cc-mgr/beatrice-helper.cjs');
+    expect(awbCcSource).toContain("type: 'stdio'");
+    expect(awbCcSource).not.toContain('host.docker.internal');
     expect(awbCcSource).not.toContain('upsert_claude_mcp_server');
+  });
+
+  it('confirm card stays on the desktop — onIssueSubmit 走本机既有提交链路', () => {
+    // 确认卡、脱敏、客户端版本/OS/界面语言、账本都只在桌面。节点侧 bundle 只是
+    // 转发壳, 桌面必须把 issue/submit 接回 submitGithubIssueForSession。
+    expect(awbCcSource).toContain('onIssueSubmit');
+    expect(awbCcSource).toContain('submitGithubIssueForSession');
   });
 });
 

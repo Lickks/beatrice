@@ -1003,6 +1003,58 @@ describe('SessionRegistry getOAuthToken (subscription token refresh)', () => {
   });
 });
 
+describe('beatrice_helper 回连坐标注入', () => {
+  /** 捕获 factory 收到的 sdkOpts —— 注入结果只在这里可见。 */
+  function buildCapturingFactory(): {
+    factory: SdkQueryFactory;
+    seen: SdkQueryFactoryOptions[];
+  } {
+    const seen: SdkQueryFactoryOptions[] = [];
+    const { factory: inner } = buildFakeFactory();
+    const factory: SdkQueryFactory = (opts) => {
+      seen.push(opts);
+      return inner(opts);
+    };
+    return { factory, seen };
+  }
+
+  const helperCfg = {
+    beatrice_helper: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-helper.cjs'] },
+    beatrice_ssh: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-ssh.cjs'] },
+  };
+
+  it('给 beatrice_helper 注入 socket + sessionId,其它 server 原样透传', () => {
+    const { factory, seen } = buildCapturingFactory();
+    const registry = new SessionRegistry({
+      sdkQueryFactory: factory,
+      ccMgrSocketPath: '/run/awb/op-7.sock',
+    });
+    registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {}, mcpServers: { ...helperCfg } });
+
+    const injected = seen[0]?.mcpServers as Record<string, { env?: Record<string, string> }>;
+    expect(injected.beatrice_helper.env).toMatchObject({
+      CC_MGR_SOCK: '/run/awb/op-7.sock',
+      CC_MGR_SESSION_ID: 's1',
+    });
+    // 显式给了 env 就不保证继承 —— 裸 `node` 少了 PATH 会 spawn 不到。
+    expect(injected.beatrice_helper.env?.PATH).toBe(process.env.PATH);
+    // 转发之外的 server 不该被碰。
+    expect(injected.beatrice_ssh).toEqual(helperCfg.beatrice_ssh);
+    registry.dispose();
+  });
+
+  it('没有 socket 路径时整个摘掉 helper,而不是留一个必然失败的工具', () => {
+    const { factory, seen } = buildCapturingFactory();
+    const registry = new SessionRegistry({ sdkQueryFactory: factory });
+    registry.create({ sessionId: 's1', cwd: '/x', model: 'm', env: {}, mcpServers: { ...helperCfg } });
+
+    const injected = seen[0]?.mcpServers as Record<string, unknown>;
+    expect(injected.beatrice_helper).toBeUndefined();
+    expect(injected.beatrice_ssh).toBeDefined();
+    registry.dispose();
+  });
+});
+
 /* ============================== helpers ============================== */
 
 async function waitFor(

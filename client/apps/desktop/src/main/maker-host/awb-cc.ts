@@ -19,8 +19,11 @@
  */
 
 import {
+  BEATRICE_HELPER_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
+  type IssueSubmitParams,
+  type IssueSubmitResult,
   type OAuthRefreshParams,
   type OAuthRefreshResult,
   type QueryStartParams,
@@ -32,11 +35,6 @@ import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbSessionCredentials } from '../awb/store.js';
-import {
-  REMOTE_HELPER_SERVER_NAME,
-  withMcpRouteIdentity,
-} from '../mcp-integrations/codexHttpBridge.js';
-import { getRemoteMcpBridgeToken } from '../mcp-integrations/remoteMcpBridgeToken.js';
 
 const log = createLogger('maker-host/awb-cc');
 
@@ -57,6 +55,14 @@ const DEFAULT_CLAUDE_BIN = '/usr/bin/claude';
 const BEATRICE_SSH_MCP_SERVER = 'beatrice_ssh';
 const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
 const BEATRICE_SSH_NODE_BIN = 'node';
+
+/**
+ * beatrice_helper MCP bundle:与 beatrice_ssh 同侧投递(镜像内 /opt/awb/cc-mgr/)。
+ * server 名从 @cindy/maker-cc-manager 取 —— daemon 按同一个常量给它注入回连坐标,
+ * 两边必须同名。
+ */
+const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
+const BEATRICE_HELPER_NODE_BIN = 'node';
 
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
@@ -260,14 +266,13 @@ export async function openAwbCcQueryFactory(opts: {
     model: modelForDaemon || null,
   });
 
-  let helperCleanup: () => void = () => {};
   const incomingMcp =
     startParams.mcpServers && typeof startParams.mcpServers === 'object'
       ? { ...(startParams.mcpServers as Record<string, unknown>) }
       : {};
   // beatrice_ssh MCP: per-operator SSH tool running as a stdio server on the
-  // node. We always inject it (no desktop bridge / host.docker.internal): the
-  // bundle reads the operator's own $HOME/.ssh, so isolation is by construction.
+  // node. We always inject it: the bundle reads the operator's own $HOME/.ssh,
+  // so isolation is by construction.
   // Approval for ssh_exec flows through the same cc-mgr reverse-RPC as other
   // MCP tools (canUseTool → onApprovalRequest).
   incomingMcp[BEATRICE_SSH_MCP_SERVER] = {
@@ -281,48 +286,22 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_SSH_NODE_BIN,
     args: [BEATRICE_SSH_BUNDLE_PATH],
   });
-  try {
-    const { ensureCodexMcpBridgeStartedForRemote } = await import('./index.js');
-    const started = await ensureCodexMcpBridgeStartedForRemote();
-    const helperToken = await getRemoteMcpBridgeToken();
-    if (started && helperToken && started.serverNames.includes(REMOTE_HELPER_SERVER_NAME)) {
-      started.bridge.registerSessionCtx(sessionId, {
-        agentKind: 'claude-code',
-        sessionId,
-        mcpCallerKind: 'root',
-        mcpCallerAttested: true,
-        workingDir: cwd || '',
-        remoteHostId: 'awb',
-        vendorOptions: opts.vendorOptions,
-      });
-      helperCleanup = () => started.bridge.unregisterSessionCtx(sessionId);
-      incomingMcp[REMOTE_HELPER_SERVER_NAME] = {
-        type: 'http',
-        url: withMcpRouteIdentity(
-          `http://host.docker.internal:${started.port}/mcp/${REMOTE_HELPER_SERVER_NAME}`,
-          { sessionId },
-        ),
-        headers: { Authorization: `Bearer ${helperToken}` },
-      };
-      log.info('awb helper MCP injected', {
-        sessionId,
-        server: REMOTE_HELPER_SERVER_NAME,
-        port: started.port,
-      });
-    } else {
-      log.warn('awb helper MCP not injected', {
-        sessionId,
-        hasBridge: Boolean(started),
-        hasToken: Boolean(helperToken),
-        servers: started?.serverNames ?? [],
-      });
-    }
-  } catch (err) {
-    log.warn('awb helper MCP injection failed', {
-      sessionId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
+  // beatrice_helper MCP: /issue 的 submit_feedback。与 beatrice_ssh 一样是节点上
+  // 的 stdio bundle,但它不在节点上干活 —— 工具被调用后原样转发回 cc-mgr daemon,
+  // daemon 再 reverse-RPC 桌面弹确认卡。确认卡、脱敏、客户端版本/OS/界面语言只存
+  // 在于桌面,节点执行不了。回连坐标(socket + sessionId)由 daemon 注入 env:只有
+  // 它同时知道这两个值。
+  incomingMcp[BEATRICE_HELPER_MCP_SERVER] = {
+    type: 'stdio',
+    command: BEATRICE_HELPER_NODE_BIN,
+    args: [BEATRICE_HELPER_BUNDLE_PATH],
+  };
+  log.info('awb beatrice_helper MCP injected', {
+    sessionId,
+    server: BEATRICE_HELPER_MCP_SERVER,
+    command: BEATRICE_HELPER_NODE_BIN,
+    args: [BEATRICE_HELPER_BUNDLE_PATH],
+  });
 
   const startParamsForDaemon: QueryStartParams = {
     ...(startParams as unknown as QueryStartParams),
@@ -350,13 +329,23 @@ export async function openAwbCcQueryFactory(opts: {
       ((params: ApprovalRequestParams) => Promise<ApprovalRequestResult>) | undefined,
     onOAuthRefresh: onOAuthRefresh as
       ((params: OAuthRefreshParams) => Promise<OAuthRefreshResult>) | undefined,
+    // 确认卡 + 提交完全复用本机那条链路(脱敏、环境信息、双身份、四种取消
+    // reason、9 分钟超时、账本记账),这里只把 workingDir 补回去 —— 节点侧的
+    // bundle 不知道桌面的 awb:// 工作目录。
+    onIssueSubmit: async (params: IssueSubmitParams): Promise<IssueSubmitResult> => {
+      const { submitGithubIssueForSession } = await import('../github-issue/index.js');
+      return submitGithubIssueForSession({
+        sessionId: params.sessionId,
+        workingDir: cwd || '',
+        title: params.title,
+        body: params.body,
+        type: params.type,
+      });
+    },
   });
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
   return Object.assign(remoteQuery, {
-    close: async () => {
-      helperCleanup();
-      await dispose();
-    },
+    close: dispose,
   }) as unknown;
 }

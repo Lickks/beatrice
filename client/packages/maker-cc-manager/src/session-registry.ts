@@ -23,6 +23,11 @@ import type {
   SessionListEntry,
   ClientReplacedNotification,
 } from './protocol.js';
+import {
+  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_HELPER_SESSION_ENV,
+  BEATRICE_HELPER_SOCK_ENV,
+} from './protocol.js';
 import { createAsyncQueue, type AsyncQueue } from './async-queue.js';
 
 /* ============================== SDK-shaped types ============================== */
@@ -328,6 +333,12 @@ export interface SessionRegistryOptions {
    * desktop client attached. SSH/remote still requires an attached client.
    */
   allowDetachedOAuthRefresh?: boolean;
+  /**
+   * 本 daemon 的 unix socket 绝对路径。只用于给 beatrice_helper 的 stdio MCP
+   * 注入回连坐标 —— 只有 daemon 同时知道 socket 路径和 sessionId, desktop 两
+   * 者都不知道 (AWB 的 socket 在 operator 的 state 目录下, 由 Server 决定)。
+   */
+  ccMgrSocketPath?: string;
   logger?: {
     debug(msg: string, ctx?: Record<string, unknown>): void;
     info(msg: string, ctx?: Record<string, unknown>): void;
@@ -353,6 +364,7 @@ export class SessionRegistry {
   private readonly onApprovalRequest?: ApprovalRequestForwarder;
   private readonly onOAuthRefresh?: OAuthRefreshForwarder;
   private readonly allowDetachedOAuthRefresh: boolean;
+  private readonly ccMgrSocketPath?: string;
   private readonly killSettleWatchdogMs: number;
   private readonly killCloseGraceMs: number;
   private readonly idleTtlMs: number;
@@ -366,6 +378,7 @@ export class SessionRegistry {
     this.onApprovalRequest = opts.onApprovalRequest;
     this.onOAuthRefresh = opts.onOAuthRefresh;
     this.allowDetachedOAuthRefresh = opts.allowDetachedOAuthRefresh === true;
+    this.ccMgrSocketPath = opts.ccMgrSocketPath;
     this.killSettleWatchdogMs = opts.killSettleWatchdogMs ?? DEFAULT_KILL_SETTLE_WATCHDOG_MS;
     this.killCloseGraceMs = opts.killCloseGraceMs ?? DEFAULT_KILL_CLOSE_GRACE_MS;
     this.idleTtlMs = opts.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
@@ -395,6 +408,52 @@ export class SessionRegistry {
 
   has(sessionId: string): boolean {
     return this.sessions.has(sessionId);
+  }
+
+  /**
+   * 给 beatrice_helper 的 stdio 配置补上回连坐标 (socket + sessionId)。
+   *
+   * 为什么由 daemon 补而不是 desktop 直接写:socket 路径是 daemon 自己启动时
+   * 拿到的 (AWB 下它在 operator 的 state 目录, 由 Server 决定路径), desktop
+   * 无从得知;sessionId 虽然 desktop 知道, 但和 socket 一起注入才能保证两个
+   * 值同源。其余 MCP server 原样透传。
+   */
+  private withHelperCallbackEnv(
+    sessionId: string,
+    mcpServers: Record<string, unknown> | undefined,
+  ): Record<string, unknown> | undefined {
+    const helper = mcpServers?.[BEATRICE_HELPER_MCP_SERVER];
+    if (!helper || typeof helper !== 'object') return mcpServers;
+    if (!this.ccMgrSocketPath) {
+      // 没有 socket 路径就注入不了回连坐标 —— bundle 起来也只会返回
+      // HOST_NOT_READY。留着它徒增一个必失败的工具, 不如整个摘掉。
+      this.logger.warn('beatrice_helper dropped — no cc-mgr socket path configured', { sessionId });
+      const rest = { ...mcpServers };
+      delete rest[BEATRICE_HELPER_MCP_SERVER];
+      return rest;
+    }
+    const cfg = helper as { env?: Record<string, string> };
+    // 一旦给 stdio server 显式指定 env, MCP 传输层就不保证再继承 daemon 的
+    // 环境 —— 而 command 是裸 `node`, 少了 PATH 直接 spawn 不到。把子进程真正
+    // 需要的几项显式带上, 不整份透传 process.env(节点上有网关密钥等不该进
+    // 这个纯转发子进程的东西)。
+    const inherited: Record<string, string> = {};
+    for (const key of ['PATH', 'HOME', 'LANG', 'NODE_OPTIONS']) {
+      const value = process.env[key];
+      if (typeof value === 'string' && value !== '') inherited[key] = value;
+    }
+    return {
+      ...mcpServers,
+      [BEATRICE_HELPER_MCP_SERVER]: {
+        ...cfg,
+        env: {
+          ...inherited,
+          ...(cfg.env ?? {}),
+          [BEATRICE_HELPER_SOCK_ENV]: this.ccMgrSocketPath,
+          [BEATRICE_HELPER_SESSION_ENV]: sessionId,
+        },
+      },
+    };
   }
 
   create(opts: CreateSessionOptions): SessionState {
@@ -573,12 +632,14 @@ export class SessionRegistry {
       },
     );
 
+    const mcpServers = this.withHelperCallbackEnv(opts.sessionId, opts.mcpServers);
+
     const sdkOpts: SdkQueryFactoryOptions = {
       inputStream: inputQueue,
       cwd: opts.cwd,
       model: opts.model,
       env: opts.env,
-      ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
+      ...(mcpServers ? { mcpServers } : {}),
       ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : { permissionMode: 'acceptEdits' }),
       ...(opts.systemPrompt !== undefined ? { systemPrompt: opts.systemPrompt } : {}),
       ...(opts.additionalDirectories ? { additionalDirectories: opts.additionalDirectories } : {}),
