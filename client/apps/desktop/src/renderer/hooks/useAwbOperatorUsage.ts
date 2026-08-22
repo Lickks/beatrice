@@ -100,6 +100,51 @@ export function usageTokenTotal(p: AwbUsageTokenBuckets): number {
   return p.input_tokens + p.output_tokens + p.cache_read_tokens + p.cache_creation_tokens;
 }
 
+function dayKey(d: Date): string {
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+/**
+ * 读不到 Server 用量时的零值快照：totals 全 0，series 补齐"截止今天往前 days 天"
+ * 的零点，好让趋势图/统计卡照常渲染出 0，而不是整页空白。
+ */
+export function emptyAwbOperatorUsage(days: number): AwbOperatorUsage {
+  const span = Math.max(1, Math.floor(days));
+  const today = new Date();
+  const series: AwbOperatorUsageSeriesPoint[] = [];
+  for (let i = span - 1; i >= 0; i -= 1) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    series.push({
+      day: dayKey(d),
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      total_cost_usd: 0,
+      turns: 0,
+      sessions: 0,
+    });
+  }
+  return {
+    totals: {
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      total_cost_usd: 0,
+      turns: 0,
+      turns_with_usage: 0,
+      sessions: 0,
+    },
+    series,
+    models: [],
+    dailyByModel: [],
+    recent: [],
+  };
+}
+
 export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null {
   if (!result || typeof result !== 'object') return null;
   const r = result as Record<string, unknown>;

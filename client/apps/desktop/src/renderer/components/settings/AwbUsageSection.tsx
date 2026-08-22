@@ -12,6 +12,7 @@ import { formatCompactTokens } from '@/lib/usageFormat';
 import { Spinner } from '@/components/ui/spinner';
 import { Tip } from '@/components/ui/tooltip';
 import {
+  emptyAwbOperatorUsage,
   useAwbOperatorUsage,
   usageTokenTotal,
   type AwbOperatorUsage,
@@ -416,6 +417,9 @@ function Donut({
       <div className="mt-3 flex flex-col gap-5 sm:flex-row sm:items-center">
         <div className="relative mx-auto h-[168px] w-[168px] shrink-0 overflow-visible">
           <svg viewBox="0 0 120 120" className="h-full w-full overflow-visible">
+            {models.length === 0 ? (
+              <path d={donutSlice(60, 60, 34, 50, 0, 359.9)} fill="var(--surface-chip)" />
+            ) : null}
             {models.map((m) => {
               const sweep = (m.pct / 100) * usable;
               const start = cursor + gap / 2;
@@ -458,6 +462,11 @@ function Donut({
           </div>
         </div>
         <div className="min-w-0 flex-1 divide-y divide-[var(--border-default)]">
+          {models.length === 0 ? (
+            <p className="py-2.5 text-12 leading-5 text-[var(--text-tertiary)]">
+              {t('awbUsage.empty')}
+            </p>
+          ) : null}
           {models.map((m) => (
             <div key={m.model} className="flex items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">
@@ -492,12 +501,14 @@ export function AwbUsageSection() {
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const [range, setRange] = useState<RangeDays>(30);
   const { data, status, error, refetch } = useAwbOperatorUsage(true, HEATMAP_DAYS);
+  const fallback = useMemo(() => emptyAwbOperatorUsage(HEATMAP_DAYS), []);
+  // 读不到用量（Server 502 / 未配置）时不清空页面，用零值快照把骨架和 0 显示出来。
+  const view = data ?? fallback;
 
   const windowed = useMemo(() => {
-    if (!data) return null;
-    const series = data.series.slice(-range);
+    const series = view.series.slice(-range);
     const days = new Set(series.map((p) => p.day));
-    const dailyByModel = data.dailyByModel.filter((p) => days.has(p.day));
+    const dailyByModel = view.dailyByModel.filter((p) => days.has(p.day));
     const modelMap = new Map<string, number>();
     for (const row of dailyByModel) {
       const name = displayModel(row.model);
@@ -525,9 +536,9 @@ export function AwbUsageSection() {
       sessions: series.reduce((sum, p) => sum + p.sessions, 0),
       turns: series.reduce((sum, p) => sum + p.turns, 0),
       active: activeDays(series),
-      streak: currentStreak(data.series),
+      streak: currentStreak(view.series),
     };
-  }, [data, range]);
+  }, [view, range]);
 
   if (status === 'loading' && !data) {
     return (
@@ -537,22 +548,12 @@ export function AwbUsageSection() {
     );
   }
 
-  if (status === 'error' && !data) {
-    return (
-      <div className="rounded-xl bg-[var(--surface-elevated)] px-5 py-6">
-        <p className="text-12 leading-5 text-[var(--text-secondary)]">{t('awbUsage.unavailable')}</p>
-        {error ? <p className="mt-1 truncate text-10 text-[var(--text-tertiary)]">{error}</p> : null}
-      </div>
-    );
-  }
-
-  if (status === 'idle' || !data || !windowed) {
-    return (
-      <div className="rounded-xl bg-[var(--surface-elevated)] px-5 py-6">
-        <p className="text-12 leading-5 text-[var(--text-secondary)]">{t('awbUsage.notConfigured')}</p>
-      </div>
-    );
-  }
+  const notice =
+    status === 'error'
+      ? { text: t('awbUsage.unavailable'), detail: error }
+      : status === 'idle'
+        ? { text: t('awbUsage.notConfigured'), detail: null }
+        : null;
 
   const today = (() => {
     const now = new Date();
@@ -589,6 +590,27 @@ export function AwbUsageSection() {
           ))}
         </div>
       </div>
+
+      {notice ? (
+        <div className="flex items-start gap-3 rounded-xl bg-[var(--surface-elevated)] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-12 leading-5 text-[var(--text-secondary)]">{notice.text}</p>
+            {notice.detail ? (
+              <p className="mt-0.5 truncate text-10 leading-4 text-[var(--text-tertiary)]">
+                {notice.detail}
+              </p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-11 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)]"
+          >
+            <RefreshCcw size={12} />
+            {t('awbUsage.refresh')}
+          </button>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard
@@ -628,10 +650,10 @@ export function AwbUsageSection() {
         />
       </div>
 
-      <Heatmap series={data.series} today={today} locale={locale} />
+      <Heatmap series={view.series} today={today} locale={locale} />
       <StackedBars
-        series={data.series.slice(-30)}
-        dailyByModel={data.dailyByModel}
+        series={view.series.slice(-30)}
+        dailyByModel={view.dailyByModel}
         models={windowed.models}
         locale={locale}
         range={range}
