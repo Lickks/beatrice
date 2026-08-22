@@ -15,7 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.fs import fs_extract_archive, normalize_imported_git_worktree
+from awb_server.fs import (
+    exclude_awb_upload_tmp,
+    fs_extract_archive,
+    normalize_imported_git_worktree,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not available")
 
@@ -107,6 +111,39 @@ def test_non_git_directory_is_ignored(tmp_path: Path) -> None:
     assert normalize_imported_git_worktree(plain, uid=None, gid=None) is None
 
 
+def test_upload_staging_dir_is_excluded_locally(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    staging = repo / ".awb-upload-tmp"
+    staging.mkdir()
+    (staging / "leftover.zip").write_bytes(b"PK\x03\x04")
+    assert ".awb-upload-tmp" in _git(repo, "status", "--porcelain").stdout
+
+    assert exclude_awb_upload_tmp(repo, uid=None, gid=None) is True
+
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+    # The user's tracked .gitignore must stay untouched — editing it is a diff.
+    assert not (repo / ".gitignore").exists()
+    # Idempotent: re-import must not append the rule again.
+    assert exclude_awb_upload_tmp(repo, uid=None, gid=None) is False
+    body = (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert body.count("/.awb-upload-tmp/") == 1
+
+
+def test_exclude_appends_without_clobbering_existing_rules(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    exclude_file = repo / ".git" / "info" / "exclude"
+    exclude_file.parent.mkdir(parents=True, exist_ok=True)
+    exclude_file.write_text("*.local", encoding="utf-8")  # no trailing newline
+
+    assert exclude_awb_upload_tmp(repo, uid=None, gid=None) is True
+
+    lines = exclude_file.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "*.local"
+    assert "/.awb-upload-tmp/" in lines
+
+
 def _zip_dir(root: Path) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -130,6 +167,10 @@ def test_extract_archive_normalizes_imported_repo(tmp_path: Path) -> None:
 
     assert result["git_normalize"] == {"normalized": True, "restored_entries": 2}
     assert b"\r\n" not in (ws / "run.sh").read_bytes()
+    # Leftover staging dir must not surface as untracked in the imported repo.
+    (ws / ".awb-upload-tmp").mkdir(exist_ok=True)
+    (ws / ".awb-upload-tmp" / "leftover.zip").write_bytes(b"PK\x03\x04")
+    assert _git(ws, "status", "--porcelain").stdout.strip() == ""
 
 
 def test_extract_archive_without_git_skips_normalization(tmp_path: Path) -> None:

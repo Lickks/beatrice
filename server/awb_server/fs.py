@@ -196,6 +196,46 @@ ARCHIVE_ENTRY_SUMMARY_LIMIT = 100
 
 GIT_NORMALIZE_TIMEOUT_SECONDS = 120
 
+# Desktop stages folder uploads through this workspace-relative directory
+# (see folderZip.awbTempArchiveRelPath).
+AWB_UPLOAD_TMP_DIR_NAME = ".awb-upload-tmp"
+
+
+def exclude_awb_upload_tmp(
+    repo_root: Path,
+    *,
+    uid: int | None,
+    gid: int | None,
+) -> bool:
+    """Hide our upload staging dir from the imported repo's git status.
+
+    `.awb-upload-tmp/` is Beatrice plumbing, not user content — left visible it
+    shows up as an untracked entry and can be swept into a `git add -A`.
+    Written to `.git/info/exclude` rather than `.gitignore`: the latter is a
+    tracked file the user owns, and editing it would itself be a diff.
+
+    Returns True when the rule was added (False if absent repo / already there).
+    """
+    info_dir = repo_root / ".git" / "info"
+    exclude_file = info_dir / "exclude"
+    rule = f"/{AWB_UPLOAD_TMP_DIR_NAME}/"
+    try:
+        if not (repo_root / ".git").is_dir():
+            return False
+        existing = exclude_file.read_text(encoding="utf-8") if exclude_file.is_file() else ""
+        if rule in existing.splitlines():
+            return False
+        info_dir.mkdir(parents=True, exist_ok=True)
+        prefix = "" if not existing or existing.endswith("\n") else "\n"
+        with open(exclude_file, "a", encoding="utf-8") as fh:
+            fh.write(f"{prefix}# Beatrice upload staging\n{rule}\n")
+        chown_path_to_operator(info_dir, uid=uid, gid=gid)
+        chown_path_to_operator(exclude_file, uid=uid, gid=gid, mode=0o644)
+        return True
+    except OSError:
+        # Import already succeeded; a missing exclude rule is cosmetic.
+        return False
+
 
 def _git_as_operator(
     repo_root: Path,
@@ -526,6 +566,8 @@ def fs_extract_archive(
     git_normalize: dict[str, Any] | None = None
     if extracted and carried_git_dir:
         repo_root = (dest_root / prefix).resolve() if prefix else dest_root
+        # Exclude first so the staging dir never counts as worktree noise below.
+        exclude_awb_upload_tmp(repo_root, uid=owner_uid, gid=owner_gid)
         git_normalize = normalize_imported_git_worktree(
             repo_root, uid=owner_uid, gid=owner_gid
         )
