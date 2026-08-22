@@ -237,6 +237,32 @@ def exclude_awb_upload_tmp(
         return False
 
 
+def _drop_privileges_preexec(
+    uid: int | None,
+    gid: int | None,
+) -> Callable[[], None] | None:
+    """Build a ``preexec_fn`` that drops the child to the operator uid/gid.
+
+    Returns ``None`` when the caller has no operator identity or the platform
+    lacks ``setuid`` (tests on non-POSIX hosts), in which case the child simply
+    inherits the server's identity.
+    """
+    if uid is None or gid is None or not hasattr(os, "setuid"):
+        return None
+    target_uid = int(uid)
+    target_gid = int(gid)
+
+    def _drop() -> None:  # pragma: no cover - child process
+        os.setgid(target_gid)
+        try:
+            os.setgroups([target_gid])
+        except (AttributeError, OSError):
+            pass
+        os.setuid(target_uid)
+
+    return _drop
+
+
 def _git_as_operator(
     repo_root: Path,
     *args: str,
@@ -262,28 +288,13 @@ def _git_as_operator(
     env.pop("HOME", None)
     env.pop("XDG_CONFIG_HOME", None)
 
-    preexec = None
-    if uid is not None and gid is not None and hasattr(os, "setuid"):
-        target_uid = int(uid)
-        target_gid = int(gid)
-
-        def _drop_privileges() -> None:  # pragma: no cover - child process
-            os.setgid(target_gid)
-            try:
-                os.setgroups([target_gid])
-            except (AttributeError, OSError):
-                pass
-            os.setuid(target_uid)
-
-        preexec = _drop_privileges
-
     return subprocess.run(
         ["git", "-C", str(repo_root), *args],
         capture_output=True,
         text=True,
         timeout=GIT_NORMALIZE_TIMEOUT_SECONDS,
         env=env,
-        preexec_fn=preexec,
+        preexec_fn=_drop_privileges_preexec(uid, gid),
         check=False,
     )
 
@@ -2426,13 +2437,20 @@ def probe_ssh_host(
     auth: str,
     secret: str,
     home: Path | None = None,
+    uid: int | None = None,
+    gid: int | None = None,
     timeout_sec: float = SSH_PROBE_TIMEOUT_SEC,
 ) -> dict[str, Any]:
     """One-shot SSH connectivity test from the execution node.
 
-    Does not write inventory. The probe binary is the same ssh2 bundle Claude
-    will later use, so a successful add means the operator sandbox can reach
-    the host.
+    Does not write inventory, but the bundle's TOFU host verifier persists
+    ``$HOME/.ssh/known_hosts.json`` on first contact. The probe therefore drops
+    to the operator uid/gid (same rationale as ``_git_as_operator``): a root
+    probe would leave a 0600 root-owned known_hosts.json that the operator's
+    own beatrice_ssh MCP process can no longer write.
+
+    The probe binary is the same ssh2 bundle Claude will later use, so a
+    successful add means the operator sandbox can reach the host.
     """
     _validate_ssh_host("probe", host, port, user)
     if not _is_valid_auth(auth, secret):
@@ -2455,6 +2473,7 @@ def probe_ssh_host(
             capture_output=True,
             text=True,
             timeout=timeout_sec,
+            preexec_fn=_drop_privileges_preexec(uid, gid),
             check=False,
         )
     except subprocess.TimeoutExpired as e:

@@ -981,7 +981,19 @@ class RpcRouter:
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
-    def _ssh_probe_kwargs(self, payload: dict[str, Any], ssh_dir: Path) -> dict[str, Any]:
+    def _ssh_repair(self, ctx: AuthContext, ssh_dir: Path) -> None:
+        """Heal legacy root-owned files under the operator's ~/.ssh.
+
+        Older builds ran the probe as root, leaving a 0600 root-owned
+        known_hosts.json the operator's MCP process could not write.
+        """
+        owner = self._ssh_owner(ctx)
+        try:
+            fsmod.repair_ssh_tree_to_operator(ssh_dir, uid=owner["uid"], gid=owner["gid"])
+        except OSError:
+            pass
+
+    def _ssh_probe_kwargs(self, ctx: AuthContext, payload: dict[str, Any], ssh_dir: Path) -> dict[str, Any]:
         return {
             "host": str(payload.get("host") or ""),
             "port": int(payload.get("port") or 22),
@@ -989,6 +1001,7 @@ class RpcRouter:
             "auth": str(payload.get("auth") or "key"),
             "secret": str(payload.get("secret") or ""),
             "home": ssh_dir.parent,
+            **self._ssh_owner(ctx),
         }
 
     def ssh_host_test(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
@@ -1007,16 +1020,18 @@ class RpcRouter:
                 existing = next((h for h in fsmod.list_ssh_hosts(ssh_dir) if h["id"] == host_id), None)
                 if existing:
                     payload = {**payload, **existing}
+        self._ssh_repair(ctx, ssh_dir)
         try:
-            return fsmod.probe_ssh_host(**self._ssh_probe_kwargs(payload, ssh_dir))
+            return fsmod.probe_ssh_host(**self._ssh_probe_kwargs(ctx, payload, ssh_dir))
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 
     def ssh_host_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
+        self._ssh_repair(ctx, ssh_dir)
         try:
-            fsmod.probe_ssh_host(**self._ssh_probe_kwargs(payload, ssh_dir))
+            fsmod.probe_ssh_host(**self._ssh_probe_kwargs(ctx, payload, ssh_dir))
             return fsmod.add_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),
@@ -1033,6 +1048,7 @@ class RpcRouter:
     def ssh_host_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         _, ssh_dir = self._ssh_home(ctx)
         payload = _params(params)
+        self._ssh_repair(ctx, ssh_dir)
         try:
             secret = str(payload.get("secret") or "")
             if not secret:
@@ -1041,7 +1057,7 @@ class RpcRouter:
                     secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
                 except OSError:
                     secret = ""
-            fsmod.probe_ssh_host(**self._ssh_probe_kwargs({**payload, "secret": secret}, ssh_dir))
+            fsmod.probe_ssh_host(**self._ssh_probe_kwargs(ctx, {**payload, "secret": secret}, ssh_dir))
             return fsmod.update_ssh_host(
                 ssh_dir,
                 id=str(payload.get("id") or ""),

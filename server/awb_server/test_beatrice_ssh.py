@@ -177,3 +177,53 @@ def test_validation(tmp_path: Path) -> None:
 def test_probe_requires_secret(tmp_path: Path) -> None:
     with pytest.raises(FsError):
         probe_ssh_host(host="10.0.0.1", port=22, user="deploy", auth="key", secret="")
+
+
+def _run_probe_capturing(tmp_path: Path, monkeypatch, **extra) -> dict:
+    """Run probe_ssh_host with the node bundle stubbed; return subprocess kwargs."""
+    bundle = tmp_path / "beatrice-ssh.cjs"
+    bundle.write_text("// stub", encoding="utf-8")
+    monkeypatch.setattr(fsmod, "SSH_PROBE_BUNDLE", bundle)
+    captured: dict = {}
+
+    class _Proc:
+        stdout = '{"ok": true}'
+        stderr = ""
+
+    def fake_run(_argv, **kwargs):
+        captured.update(kwargs)
+        return _Proc()
+
+    monkeypatch.setattr(fsmod.subprocess, "run", fake_run)
+    probe_ssh_host(
+        host="10.0.0.1",
+        port=22,
+        user="deploy",
+        auth="key",
+        secret="KEY",
+        home=tmp_path / "home",
+        **extra,
+    )
+    return captured
+
+
+def test_probe_runs_as_operator(tmp_path: Path, monkeypatch) -> None:
+    """The TOFU known_hosts.json the probe writes must belong to the operator."""
+    captured = _run_probe_capturing(tmp_path, monkeypatch, uid=30003, gid=30003)
+    preexec = captured.get("preexec_fn")
+    assert preexec is not None
+
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(fsmod.os, "setgid", lambda g: calls.append(("setgid", g)))
+    monkeypatch.setattr(fsmod.os, "setgroups", lambda gs: calls.append(("setgroups", gs[0])))
+    monkeypatch.setattr(fsmod.os, "setuid", lambda u: calls.append(("setuid", u)))
+    preexec()
+
+    assert ("setgid", 30003) in calls
+    assert ("setuid", 30003) in calls
+    assert calls.index(("setgid", 30003)) < calls.index(("setuid", 30003))
+
+
+def test_probe_without_operator_keeps_server_identity(tmp_path: Path, monkeypatch) -> None:
+    captured = _run_probe_capturing(tmp_path, monkeypatch)
+    assert captured.get("preexec_fn") is None
