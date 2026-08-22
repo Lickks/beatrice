@@ -92,10 +92,13 @@ function branchDiffData(baseRef: string): ReviewBranchDiffData {
 }
 
 describe('ReviewTabBody Last turn actions', () => {
-  it('offers local file opening only when neither SSH nor device-link controls the task', () => {
+  it('offers file opening for local and Beatrice Server tasks, not SSH or device-link', () => {
     expect(shouldOfferReviewOpenFile(null, null)).toBe(true);
+    // AWB opens the same Server file in the sidebar file browser, not a local copy.
+    expect(shouldOfferReviewOpenFile('awb', null)).toBe(true);
     expect(shouldOfferReviewOpenFile('ssh-host', null)).toBe(false);
     expect(shouldOfferReviewOpenFile(null, 'device-id')).toBe(false);
+    expect(shouldOfferReviewOpenFile('awb', 'device-id')).toBe(false);
   });
 
   it('keeps Last turn as a read-only source while other sources retain file actions', () => {

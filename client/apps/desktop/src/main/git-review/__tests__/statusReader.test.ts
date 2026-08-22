@@ -31,6 +31,16 @@ beforeEach(() => {
 });
 
 describe('git-review statusReader', () => {
+  it('keeps SSH review view-only but lets Beatrice Server review write', () => {
+    const line = '1 M. N... 100644 100644 100644 abcdef1 abcdef2 src/app.ts';
+    const ssh = parsePorcelainV2Status(`${line}\0`, { ...scope, source: 'remote', remoteKind: 'ssh' });
+    expect(ssh.writeDisabledReasons).toContain('remote-ssh');
+
+    const awb = parsePorcelainV2Status(`${line}\0`, { ...scope, source: 'remote', remoteKind: 'awb' });
+    expect(awb.writeDisabledReasons).toEqual([]);
+  });
+
+
   it('keeps staged and unstaged state for the same path', () => {
     const status = parsePorcelainV2Status(
       [

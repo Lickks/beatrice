@@ -34,6 +34,8 @@ export interface ReviewScope {
   isDetached: boolean;
   isUnborn: boolean;
   source: 'telemetry' | 'worktree' | 'workingDir' | 'remote' | null;
+  /** Which remote backend serves this scope. SSH is view-only; AWB is read-write. */
+  remoteKind?: 'ssh' | 'awb' | null;
   aheadBehind: AheadBehind;
   disabledReason: ReviewDisableReason | null;
   disabledMessage: string | null;

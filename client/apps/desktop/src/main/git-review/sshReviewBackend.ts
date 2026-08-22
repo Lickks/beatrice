@@ -365,15 +365,20 @@ export async function withSessionReviewExecution<T>(
   if (!row.remoteHostId || !row.workingDir) {
     return withSessionReviewRowSnapshot(row, task);
   }
-  // AWB is not an SSH host — never ensureRemoteHostReady('awb').
+  // AWB is not an SSH host — never ensureRemoteHostReady('awb'). It gets its
+  // own HTTP/token backend instead (read-write, operator identity).
+  // Only the module probe is guarded: a failure inside the task itself must
+  // surface, not silently fall through to SSH handling.
+  let awbExecution: typeof import('./awbReviewBackend.js').withAwbReviewExecution | null = null;
   try {
     const { isAwbRemoteHostId } = await import('../awb/fsBridge.js');
     if (isAwbRemoteHostId(row.remoteHostId)) {
-      return withSessionReviewRowSnapshot(row, task);
+      ({ withAwbReviewExecution: awbExecution } = await import('./awbReviewBackend.js'));
     }
   } catch {
-    /* fall through */
+    /* AWB flavor not present — fall through to SSH handling */
   }
+  if (awbExecution) return awbExecution(row, task);
   try {
     await deps.ensureHostReady(row.remoteHostId);
   } catch (err) {

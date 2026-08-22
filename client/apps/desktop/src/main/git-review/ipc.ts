@@ -21,6 +21,7 @@ import { readImagePreview } from './imageReader.js';
 import { readMarkdownPreview } from './markdownReader.js';
 import { GitReviewPushError, pushBranch } from './pushOps.js';
 import { resolveReviewScope } from './scopeResolver.js';
+import { createAwbPreviewReaderDeps } from './awbReviewBackend.js';
 import { createSshPreviewReaderDeps, withSessionReviewExecution } from './sshReviewBackend.js';
 import { readStatus } from './statusReader.js';
 import { applyFileBatch, applyHunkSelection, GitReviewStageError } from './stageOps.js';
@@ -264,6 +265,14 @@ export async function openReviewFile(
   if (errMsg) throwIpcError('INTERNAL', errMsg);
 }
 
+/** Rich-preview file reader for the backend that serves this scope. */
+function remotePreviewReaderDeps(scope: ReviewScope) {
+  if (scope.source !== 'remote') return {};
+  return scope.remoteKind === 'awb'
+    ? createAwbPreviewReaderDeps(scope)
+    : createSshPreviewReaderDeps(scope);
+}
+
 export async function readReviewImagePreview(
   sessionId: string,
   request: ReviewImagePreviewRequest,
@@ -273,7 +282,7 @@ export async function readReviewImagePreview(
   if (scope.disabledReason || !scope.repoRoot) {
     throwIpcError('PRECONDITION_FAILED', scope.disabledMessage ?? 'git review is unavailable');
   }
-  return readImagePreview(scope, request, scope.source === 'remote' ? createSshPreviewReaderDeps(scope) : {});
+  return readImagePreview(scope, request, remotePreviewReaderDeps(scope));
 }
 
 export async function readReviewMarkdownPreview(
@@ -285,11 +294,7 @@ export async function readReviewMarkdownPreview(
   if (scope.disabledReason || !scope.repoRoot) {
     throwIpcError('PRECONDITION_FAILED', scope.disabledMessage ?? 'git review is unavailable');
   }
-  const preview = await readMarkdownPreview(
-    scope,
-    request,
-    scope.source === 'remote' ? createSshPreviewReaderDeps(scope) : {},
-  );
+  const preview = await readMarkdownPreview(scope, request, remotePreviewReaderDeps(scope));
   // Repository Markdown is rendered with privileged links disabled in the
   // renderer. Clearing a controlled-side baseDir is an additional boundary:
   // future renderer changes cannot reinterpret an SSH path as a controller
@@ -307,7 +312,7 @@ async function runQueuedWrite<T>(
   if (scope.disabledReason || !scope.repoRoot) {
     throwIpcError('PRECONDITION_FAILED', scope.disabledMessage ?? 'git review is unavailable');
   }
-  if (scope.source === 'remote') {
+  if (scope.source === 'remote' && scope.remoteKind !== 'awb') {
     throwIpcError('PRECONDITION_FAILED', 'SSH workspace review is view-only');
   }
   return enqueueGitRepoWrite(scope.repoRoot, async () => {

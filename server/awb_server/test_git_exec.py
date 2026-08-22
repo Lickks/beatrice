@@ -1,0 +1,142 @@
+"""git_exec allowlist / cwd / env guards.
+
+Spawn itself needs root + bwrap, so the actual process launch is covered by the
+container smoke (see docs/部署手册-生产上线.md); here we pin the argv allowlist,
+the cwd containment and the operator-identity env that the launch depends on.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from awb_server.git_exec import (
+    GitExecError,
+    build_git_env,
+    is_write_command,
+    resolve_exec_cwd,
+    run_git_exec,
+    validate_argv,
+)
+
+
+def test_read_commands_pass() -> None:
+    assert validate_argv(["status", "--porcelain=v2"])[0] == "status"
+    assert validate_argv(["rev-parse", "--show-toplevel"])[0] == "rev-parse"
+    assert not is_write_command(validate_argv(["diff", "--cached"]))
+
+
+def test_write_commands_pass_and_are_marked() -> None:
+    assert is_write_command(validate_argv(["commit", "-F", "-"]))
+    assert is_write_command(validate_argv(["push", "--porcelain", "origin", "HEAD"]))
+    assert is_write_command(validate_argv(["apply", "--cached", "-"]))
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["clone", "https://example.com/x.git"],
+        ["daemon"],
+        ["-c", "core.pager=sh", "status"],
+        ["fetch"],
+        ["checkout", "main"],
+    ],
+)
+def test_denied_subcommands(argv: list[str]) -> None:
+    with pytest.raises(GitExecError) as e:
+        validate_argv(argv)
+    assert e.value.code == "git_exec_command_denied"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["diff", "--ext-diff"],
+        ["diff", "--textconv"],
+        ["log", "--output=/etc/passwd"],
+        ["push", "--receive-pack=/bin/sh", "origin", "HEAD"],
+        ["ls-files", "--exec=/bin/sh"],
+    ],
+)
+def test_denied_options(argv: list[str]) -> None:
+    with pytest.raises(GitExecError) as e:
+        validate_argv(argv)
+    assert e.value.code == "git_exec_option_denied"
+
+
+def test_config_is_read_only() -> None:
+    assert validate_argv(["config", "--get", "remote.origin.url"])
+    with pytest.raises(GitExecError):
+        validate_argv(["config", "user.email", "x@example.com"])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], "status", ["status", 1], ["status", "a\x00b"], [""] * 300],
+)
+def test_bad_argv_shapes(argv: object) -> None:
+    with pytest.raises(GitExecError):
+        validate_argv(argv)
+
+
+def test_resolve_exec_cwd_stays_inside_workspace(tmp_path: Path) -> None:
+    ws = tmp_path / "personal" / "workspaces" / "proj"
+    (ws / ".cindy-worktrees" / "feature").mkdir(parents=True)
+    personal = tmp_path / "personal"
+
+    assert resolve_exec_cwd(ws, "", personal) == ws.resolve()
+    assert resolve_exec_cwd(ws, ".", personal) == ws.resolve()
+    assert resolve_exec_cwd(ws, ".cindy-worktrees/feature", personal).name == "feature"
+
+    for bad in ("..", "../..", "/etc"):
+        with pytest.raises(Exception):
+            resolve_exec_cwd(ws, bad, personal)
+
+
+def test_git_env_has_operator_home_and_no_agent_creds(tmp_path: Path) -> None:
+    from awb_server.config import Settings
+    from awb_server.store import Operator
+
+    home = tmp_path / "home"
+    home.mkdir()
+    settings = Settings()
+    op = Operator(
+        id="op1",
+        name="op1",
+        display_name="op1",
+        personal_root=str(tmp_path),
+        created_at="2026-08-22T00:00:00Z",
+        unix_user="awb_op1",
+        unix_uid=10001,
+        unix_gid=10001,
+        home_dir=str(home),
+    )
+    env = build_git_env(settings, op)
+
+    assert env["HOME"].endswith(("home", "op1"))
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ASKPASS"] == ""
+    assert "BatchMode=yes" in env["GIT_SSH_COMMAND"]
+    assert not any(k.startswith(("ANTHROPIC_", "CLAUDE_")) for k in env)
+
+
+def test_run_git_exec_rejects_denied_argv_before_spawn(tmp_path: Path) -> None:
+    from awb_server.config import Settings
+    from awb_server.store import Operator
+
+    op = Operator(
+        id="op1",
+        name="op1",
+        display_name="op1",
+        personal_root=str(tmp_path),
+        created_at="2026-08-22T00:00:00Z",
+        unix_user="awb_op1",
+        unix_uid=10001,
+        unix_gid=10001,
+        home_dir=str(tmp_path / "home"),
+    )
+    ws = tmp_path / "workspaces" / "proj"
+    ws.mkdir(parents=True)
+    with pytest.raises(GitExecError):
+        run_git_exec(Settings(), op, ws, argv=["clone", "x"])

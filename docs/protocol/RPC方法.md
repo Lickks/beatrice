@@ -68,6 +68,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `workspace_delete` | `name` 或 `id`, `confirm_name` | 永久删除自己的工作区（账本行 + 磁盘目录）。`confirm_name` 必须与工作区名全等；`default` 拒绝删除 |
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
 | `git_status` | `workspace`, `cwd?` / `path?` | 文件树 git 装饰：`{is_git_repo, files:[{path,kind}], truncated}`。kind 为 untracked/added/modified/deleted/renamed。不含 diff |
+| `git_exec` | `workspace`, `argv`, `cwd?`, `stdin?`, `timeout_sec?`, `max_stdout_bytes?` | 桌面「审查」面板的 git 通道：以 operator 身份在工作区跑一条白名单 git 命令，返回 `{exitCode, stdoutBase64, stderr, truncated, timedOut, workspaceRoot, cwd}`。argv 是位置参数数组（不过 shell）；读命令白名单见 `git_exec.READ_COMMANDS`，写命令为 add/apply/clean/commit/push/reset/restore/rm；`--output` / `--exec` / `--upload-pack` / `--receive-pack` / `--ext-diff` / `--textconv` 一律拒绝，`config` 只允许 `--get/--get-all`。写命令按工作区串行 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
 | `fs_read` | `workspace`, `path` | 读取文本 |
 | `fs_write` | `workspace`, `path`, `content` | 写入文本 |

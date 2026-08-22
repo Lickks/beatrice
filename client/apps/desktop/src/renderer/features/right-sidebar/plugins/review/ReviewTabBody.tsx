@@ -62,6 +62,7 @@ import { gitReviewApiFor, isReviewRemoteOversizeError } from '@/lib/gitReviewTra
 import { makerChatStore } from '@/lib/makerChatStore';
 import type { TurnChangeSetDetail } from '../../../../../shared/turnChangeSet';
 import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
+import { openFileInSidebarFileBrowser } from '../../lib/openInSidebarFileBrowser';
 import { extractIpcError } from '@/utils/ipcError';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { Spinner } from '@/components/ui/spinner';
@@ -165,7 +166,10 @@ export function shouldShowBranchBaseLabel(rowWidth: number, hasBranchBaseControl
 }
 
 export function shouldOfferReviewOpenFile(remoteHostId: string | null, deviceLinkDeviceId: string | null): boolean {
-  return remoteHostId === null && deviceLinkDeviceId === null;
+  if (deviceLinkDeviceId !== null) return false;
+  // AWB 会话没有可由控制端 shell 打开的本机文件,改为在侧边栏文件浏览器里打开
+  // 同一个 Server 文件(可编辑并回写),而不是打开一份下载的临时副本。
+  return remoteHostId === null || isAwbRemoteHostId(remoteHostId);
 }
 
 export type ReviewCommitActionDisabledReason =
@@ -775,12 +779,15 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
   }, [branchBaseRef, currentBranchDiffData?.baseRef, deviceLinkDeviceId, effectiveCommitOid, sessionId, t, trimPreviewDiff]);
   const openReviewFile = useCallback((diff: FileDiff) => {
     if (!sessionId) return;
-    void window.electronAPI.gitReview.openFile({ sessionId, path: diff.path })
+    const open = isAwbRemoteHostId(ctx.remoteHostId)
+      ? openFileInSidebarFileBrowser(sessionId, diff.path)
+      : window.electronAPI.gitReview.openFile({ sessionId, path: diff.path });
+    void Promise.resolve(open)
       .catch((err) => {
         const message = extractIpcError(err)?.message ?? (err instanceof Error ? err.message : String(err));
         toast.error(t('rightSidebar.review.openFileFailed', { error: message }));
       });
-  }, [sessionId, t]);
+  }, [ctx.remoteHostId, sessionId, t]);
   // device-link 与 SSH 工作区都没有可由控制端 shell 打开的本机文件。
   const openFileHandler = shouldOfferReviewOpenFile(ctx.remoteHostId, deviceLinkDeviceId) ? openReviewFile : undefined;
   // 次级视图(提交 / 分支 / 单文件)错误串的 OVERSIZE 标记 → 可读文案;其余原样。

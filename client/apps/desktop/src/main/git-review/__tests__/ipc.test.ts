@@ -187,6 +187,24 @@ describe('git-review write busy gate', () => {
     expect(deps.readStatus).not.toHaveBeenCalled();
   });
 
+  it('lets Beatrice Server workspace writes through the queue', async () => {
+    const deps: GitReviewDeps = {
+      resolveScope: vi.fn().mockResolvedValue({
+        disabledReason: null,
+        repoRoot: '/data/operators/o1/workspaces/proj',
+        source: 'remote',
+        remoteKind: 'awb',
+      } as ReviewScope),
+      readStatus: vi.fn().mockRejectedValue(new Error('reached readStatus')),
+      readDiffs: vi.fn(),
+    };
+
+    await expect(runReviewFileStageOperation('s1', 'stage', [
+      { source: 'unstaged', path: 'file.txt', oldPath: null },
+    ], deps)).rejects.toMatchObject({ code: 'INTERNAL' });
+    expect(deps.readStatus).toHaveBeenCalled();
+  });
+
   it('rejects opening a controlled-side file with the local shell', async () => {
     const openPath = vi.fn();
     const resolveScope = vi.fn().mockResolvedValue({

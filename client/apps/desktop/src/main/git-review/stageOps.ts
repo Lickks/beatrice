@@ -13,6 +13,7 @@ import { GitRunError, runGit } from './gitRunner.js';
 import { readFileDiff } from './diffReader.js';
 import { RepoContainedPathError, isPathInside, resolveRepoContainedRealPath } from './fsPathGuard.js';
 import { formatPatchForSelection, PatchFormatError } from './patchFormatter.js';
+import { removeReviewWorktreePath } from './reviewFileRunner.js';
 import { readStatus } from './statusReader.js';
 import type {
   DiffSelection,
@@ -173,7 +174,9 @@ export async function discardFile(scope: ReviewScope, status: ReviewStatus, targ
   const file = assertFreshFileTarget(status, 'unstaged', target);
 
   if (file.isUntracked) {
-    await fs.rm(await resolveUntrackedDiscardPath(repoRoot, file.path), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    await removeReviewWorktreePath(repoRoot, file.path, async () => {
+      await fs.rm(await resolveUntrackedDiscardPath(repoRoot, file.path), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    });
     return;
   }
 

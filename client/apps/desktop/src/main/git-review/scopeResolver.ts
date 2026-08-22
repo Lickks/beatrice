@@ -15,6 +15,7 @@ import { resolveSessionGitDirLive } from '../git-context/sessionDirResolver.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { sessions } from '../localDb/schema.js';
 import * as worktreeStore from '../worktree/worktreeStore.js';
+import { currentAwbReviewContext } from './awbReviewContext.js';
 import { GitRunError, runGit } from './gitRunner.js';
 import type { ReviewScope } from './types.js';
 
@@ -83,6 +84,7 @@ function disabledScope(
     isDetached: false,
     isUnborn: false,
     source: null,
+    remoteKind: null,
     aheadBehind: { ahead: 0, behind: 0, upstream: null, stale: true },
     resolutionChain: [],
     ...patch,
@@ -160,31 +162,32 @@ export async function resolveReviewScope(
   }
 
   if (row.remoteHostId) {
-    // Beatrice Server (remoteHostId=awb) is HTTP/token, not SSH.
-    // Do not run SSH git probes or claim an absolute POSIX remote workdir.
+    // Beatrice Server (remoteHostId=awb) is HTTP/token, not SSH: the session
+    // workdir is the logical `awb://<ws>/<rel>` URI, so the absolute Server
+    // path comes from the request-scoped AWB review context instead.
+    let remoteKind: 'ssh' | 'awb' = 'ssh';
+    let remoteWorkingDir = row.workingDir;
     try {
       const { isAwbRemoteHostId } = await import('../awb/fsBridge.js');
       if (isAwbRemoteHostId(row.remoteHostId)) {
-        return disabledScope(sessionId, {
-          workingDir: row.workingDir,
-          worktreePath: row.worktreePath,
-          disabledReason: 'remote-session',
-          disabledMessage: 'Git review is not available for Beatrice Server sessions yet',
-          resolutionChain: [
-            {
-              source: 'remote',
-              path: row.workingDir,
-              ok: false,
-              reason: 'awb',
-            },
-          ],
-        });
+        remoteKind = 'awb';
+        const context = currentAwbReviewContext();
+        if (!context) {
+          return disabledScope(sessionId, {
+            workingDir: row.workingDir,
+            worktreePath: row.worktreePath,
+            disabledReason: 'remote-session',
+            disabledMessage: 'Beatrice Server git review context is unavailable',
+            resolutionChain: [{ source: 'remote', path: row.workingDir, ok: false, reason: 'awb' }],
+          });
+        }
+        remoteWorkingDir = context.workdirAbs;
       }
     } catch {
       /* if awb helper fails to load, fall through to SSH handling */
     }
-    const resolutionChain = [{ source: 'remote', path: row.workingDir, ok: Boolean(row.workingDir) }];
-    if (!row.workingDir) {
+    const resolutionChain = [{ source: 'remote', path: remoteWorkingDir, ok: Boolean(remoteWorkingDir) }];
+    if (!remoteWorkingDir) {
       return disabledScope(sessionId, {
         worktreePath: row.worktreePath,
         disabledReason: 'no-workdir',
@@ -192,9 +195,9 @@ export async function resolveReviewScope(
         resolutionChain,
       });
     }
-    if (!path.posix.isAbsolute(row.workingDir)) {
+    if (!path.posix.isAbsolute(remoteWorkingDir)) {
       return disabledScope(sessionId, {
-        workingDir: row.workingDir,
+        workingDir: remoteWorkingDir,
         worktreePath: row.worktreePath,
         source: 'remote',
         disabledReason: 'invalid-worktree',
@@ -202,7 +205,7 @@ export async function resolveReviewScope(
         resolutionChain: [{ ...resolutionChain[0], ok: false, reason: 'not-absolute' }],
       });
     }
-    const workdir = path.posix.normalize(row.workingDir);
+    const workdir = path.posix.normalize(remoteWorkingDir);
     const probe = await readRepoRoot(workdir, deps.git, true);
     if (!probe.repoRoot) {
       const unavailable = probe.disabledReason === 'git-unavailable';
@@ -211,10 +214,15 @@ export async function resolveReviewScope(
         workingDir: row.workingDir,
         worktreePath: row.worktreePath,
         source: 'remote',
+        remoteKind,
         disabledReason: unavailable ? 'git-unavailable' : 'non-git',
         disabledMessage: unavailable
-          ? 'Git is not available on the SSH host'
-          : 'No git repository found in the SSH workspace',
+          ? remoteKind === 'awb'
+            ? 'Git is not available on Beatrice Server'
+            : 'Git is not available on the SSH host'
+          : remoteKind === 'awb'
+            ? 'No git repository found in this Beatrice Server workspace'
+            : 'No git repository found in the SSH workspace',
         resolutionChain: [{ ...resolutionChain[0], ok: false, reason: unavailable ? 'git-unavailable' : 'non-git' }],
       });
     }
@@ -230,6 +238,7 @@ export async function resolveReviewScope(
       isDetached: head.isDetached,
       isUnborn: head.headOid === null,
       source: 'remote',
+      remoteKind,
       aheadBehind: { ahead: 0, behind: 0, upstream: null, stale: true },
       disabledReason: null,
       disabledMessage: null,
@@ -307,6 +316,7 @@ export async function resolveReviewScope(
     isDetached,
     isUnborn: headOid === null,
     source: resolved.source,
+    remoteKind: null,
     aheadBehind: { ahead: 0, behind: 0, upstream: null, stale: true },
     disabledReason: null,
     disabledMessage: null,

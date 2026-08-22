@@ -5,10 +5,10 @@
  * staged and unstaged sources.
  */
 
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { runGit } from './gitRunner.js';
+import { reviewWorktreePathExists } from './reviewFileRunner.js';
 import type {
   FileStatus,
   GitIndexStatus,
@@ -201,7 +201,8 @@ export function parsePorcelainV2Status(stdout: string, baseScope: ReviewScope): 
   if (scope.isDetached) writeDisabledReasons.push('detached');
   if (scope.isUnborn) writeDisabledReasons.push('unborn');
   if (unmergedCount > 0) writeDisabledReasons.push('unmerged');
-  if (scope.source === 'remote') writeDisabledReasons.push('remote-ssh');
+  // SSH review is view-only; Beatrice Server review runs writes as the operator.
+  if (scope.source === 'remote' && scope.remoteKind !== 'awb') writeDisabledReasons.push('remote-ssh');
 
   return {
     scope,
@@ -230,18 +231,11 @@ async function readGitPath(repoRoot: string, marker: string): Promise<string | n
     const { stdout } = await runGit(['rev-parse', '--git-path', marker], { cwd: repoRoot });
     const p = stdout.trim();
     if (!p) return null;
-    return path.isAbsolute(p) ? p : path.resolve(repoRoot, p);
+    // A remote repoRoot is a POSIX path even when the controller is Windows.
+    const pathApi = path.posix.isAbsolute(repoRoot) ? path.posix : path;
+    return pathApi.isAbsolute(p) ? p : pathApi.resolve(repoRoot, p);
   } catch {
     return null;
-  }
-}
-
-async function exists(p: string): Promise<boolean> {
-  try {
-    await fs.access(p);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -250,7 +244,7 @@ export async function readInProgressState(repoRoot: string): Promise<GitInProgre
   for (const marker of OPERATION_MARKERS) {
     const gitPath = await readGitPath(repoRoot, marker.name);
     if (!gitPath) continue;
-    if (await exists(gitPath)) {
+    if (await reviewWorktreePathExists(gitPath)) {
       result.push({ kind: marker.kind, marker: marker.name, path: gitPath });
     }
   }

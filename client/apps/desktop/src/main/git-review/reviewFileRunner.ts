@@ -24,6 +24,10 @@ export interface ReviewFileExecutionBackend {
   lstat(repoRoot: string, gitPath: string): Promise<ReviewWorktreePathStat>;
   readFile(repoRoot: string, gitPath: string, maxBytes: number): Promise<Buffer>;
   readPrefix(repoRoot: string, gitPath: string, maxBytes: number): Promise<Buffer>;
+  /** Existence of an absolute path on the controlled side (git metadata probes). */
+  exists?(absPath: string): Promise<boolean>;
+  /** Delete an untracked worktree entry (discard). Read-only backends omit it. */
+  removeUntracked?(repoRoot: string, gitPath: string): Promise<void>;
 }
 
 const executionBackend = new AsyncLocalStorage<ReviewFileExecutionBackend>();
@@ -62,6 +66,33 @@ export async function readReviewWorktreeFile(
   const stat = await fs.stat(targetReal);
   if (stat.size > maxBytes) throw new Error('Review file exceeds the read limit');
   return fs.readFile(targetReal);
+}
+
+/**
+ * Existence probe for an absolute path (git metadata markers such as
+ * MERGE_HEAD). Remote backends answer on the controlled side; without one this
+ * falls back to the controller filesystem.
+ */
+export async function reviewWorktreePathExists(absPath: string): Promise<boolean> {
+  const backend = executionBackend.getStore();
+  if (backend?.exists) return backend.exists(absPath);
+  try {
+    await fs.access(absPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Backend-aware delete for discarding an untracked entry. */
+export async function removeReviewWorktreePath(
+  repoRoot: string,
+  gitPath: string,
+  localDelete: () => Promise<void>,
+): Promise<void> {
+  const backend = executionBackend.getStore();
+  if (backend?.removeUntracked) return backend.removeUntracked(repoRoot, gitPath);
+  return localDelete();
 }
 
 export async function readReviewWorktreePrefix(
