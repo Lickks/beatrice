@@ -8,6 +8,7 @@ import { ensureReady as ensureLocalDbReady, getRawDb } from '../localDb';
 import { createLogger } from '../logger';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { normalizeWorkingDirForStorage } from '../../shared/workingDir.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { computeFolderHashDetailed } from './folderHash';
 import { type MdKind, parseAndValidateFrontmatter } from './frontmatterValidation';
 import * as importLocalSkill from './importLocalSkill';
@@ -33,7 +34,9 @@ import {
   getLocalSkillUsageDiagnosisContext,
   getLocalSkillUsageSummary,
   requestLocalSkillUsageAnalyticsRefresh,
+  setTranscriptProviderResolver,
 } from './usageIndexer';
+import { awbTranscriptProvider } from './awbUsageSource.js';
 import {
   awbSkillGrantRoot,
   importLocalFileToAwb,
@@ -116,6 +119,9 @@ async function validateRequestedProjects(
  */
 export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
   const marketService = options.marketService ?? new SkillhubMarketService();
+  // AWB 产品模式下 skill 用量的样本源是 Server operator 的 claude-home：会话跑在
+  // 容器里，本机 ~/.claude 是空的。解析器每轮刷新时求值，登录先后顺序都能兜住。
+  setTranscriptProviderResolver(() => (isAwbProductModeEnabled() ? awbTranscriptProvider : null));
   const localImportGrants = new Map<string, LocalImportGrant>();
   const scannedSkillRootsBySender = new Map<number, ScannedSkillGrant>();
   const scanGenerationBySender = new Map<number, number>();
@@ -684,7 +690,11 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
       try {
         let currentSkillContent: string | null = null;
         if (mdPath) {
-          const raw = await readSkillRawFile({ filePath: mdPath });
+          // AWB 的 SKILL.md 在 Server 上：必须读远端那一份，否则拿不到当前版本
+          // 的 hash，"改文档前后"的对比会整段塌成 unversioned。
+          const raw = isAwbRemoteSkillPath(mdPath)
+            ? await readAwbSkillHubFile(mdPath)
+            : await readSkillRawFile({ filePath: mdPath });
           if (raw.success) currentSkillContent = raw.content ?? null;
         }
         const readSummary = async () => {
@@ -718,7 +728,11 @@ export function registerSkillhubIpc(options: RegisterSkillhubIpcOptions): void {
       try {
         let currentSkillContent: string | null = null;
         if (mdPath) {
-          const raw = await readSkillRawFile({ filePath: mdPath });
+          // AWB 的 SKILL.md 在 Server 上：必须读远端那一份，否则拿不到当前版本
+          // 的 hash，"改文档前后"的对比会整段塌成 unversioned。
+          const raw = isAwbRemoteSkillPath(mdPath)
+            ? await readAwbSkillHubFile(mdPath)
+            : await readSkillRawFile({ filePath: mdPath });
           if (raw.success) currentSkillContent = raw.content ?? null;
         }
         try {

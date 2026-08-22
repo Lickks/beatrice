@@ -13,8 +13,15 @@ import type {
 } from './usageAnalyzer';
 import { RECENT_USAGE_WINDOW_DAYS, recentWindowStartMs } from './usageWindow';
 
+/**
+ * 样本来源。`local` = 桌面本机 transcript，`awb` = Server operator 的 claude-home。
+ * 两者路径空间和统计口径都不同，写入与查询都必须带上它。
+ */
+export type SkillUsageOrigin = 'local' | 'awb';
+
 export interface SkillUsageSourceRecord {
   rawFilePath: string;
+  origin: SkillUsageOrigin;
   analyzerVersion: string;
   agentKind: SkillUsageAgentKind;
   sessionId: string;
@@ -26,6 +33,7 @@ export interface SkillUsageSourceRecord {
 
 export interface SkillUsageFailedSourceRecord {
   rawFilePath: string;
+  origin: SkillUsageOrigin;
   analyzerVersion: string;
   agentKind: SkillUsageAgentKind;
   sessionId: string;
@@ -117,6 +125,8 @@ export interface SkillUsageQueryScope {
   currentDocumentHash?: string | null;
   currentDocumentContent?: string | null;
   analyzerVersion?: string | null;
+  /** 只统计该来源的样本；省略时不过滤（仅用于旧测试与调试）。 */
+  origin?: SkillUsageOrigin | null;
   nowMs?: number;
 }
 
@@ -164,14 +174,15 @@ export function persistSkillUsageAnalysis(
 ): void {
   const upsertSource = db.prepare(`
     INSERT INTO skill_usage_sources (
-      raw_file_path, analyzer_version, agent_kind, session_id, sdk_session_id,
+      raw_file_path, origin, analyzer_version, agent_kind, session_id, sdk_session_id,
       mtime_ms, size_bytes, last_scanned_at, status, error
     )
     VALUES (
-      @rawFilePath, @analyzerVersion, @agentKind, @sessionId, @sdkSessionId,
+      @rawFilePath, @origin, @analyzerVersion, @agentKind, @sessionId, @sdkSessionId,
       @mtimeMs, @sizeBytes, @scannedAt, 'ok', NULL
     )
     ON CONFLICT(raw_file_path) DO UPDATE SET
+      origin = excluded.origin,
       analyzer_version = excluded.analyzer_version,
       agent_kind = excluded.agent_kind,
       session_id = excluded.session_id,
@@ -188,14 +199,14 @@ export function persistSkillUsageAnalysis(
   `);
   const insertExposure = db.prepare(`
     INSERT INTO skill_usage_exposures (
-      id, analyzer_version, raw_file_path, raw_line_no, session_id, sdk_session_id, agent_kind,
+      id, origin, analyzer_version, raw_file_path, raw_line_no, session_id, sdk_session_id, agent_kind,
       skill_name, skill_path, skill_document_hash, exposure_content_hash, document_hash_source,
       source, tool_use_id, seen_at,
       tool_call_count, repeated_tool_call_count, tool_error_count, command_call_count,
       command_failure_count
     )
     VALUES (
-      @id, @analyzerVersion, @rawFilePath, @rawLineNo, @sessionId, @sdkSessionId, @agentKind,
+      @id, @origin, @analyzerVersion, @rawFilePath, @rawLineNo, @sessionId, @sdkSessionId, @agentKind,
       @skillName, @skillPath, @skillDocumentHash, @exposureContentHash, @documentHashSource,
       @source, @toolUseId, @seenAt,
       @toolCallCount, @repeatedToolCallCount, @toolErrorCount, @commandCallCount,
@@ -209,6 +220,7 @@ export function persistSkillUsageAnalysis(
     for (const exposure of analysis.exposures) {
       insertExposure.run({
         id: `${source.analyzerVersion}:${exposure.id}`,
+        origin: source.origin,
         analyzerVersion: source.analyzerVersion,
         rawFilePath: exposure.rawFilePath,
         rawLineNo: exposure.rawLineNo,
@@ -241,14 +253,15 @@ export function markSkillUsageSourceFailed(
 ): void {
   const upsertFailedSource = db.prepare(`
     INSERT INTO skill_usage_sources (
-      raw_file_path, analyzer_version, agent_kind, session_id, sdk_session_id,
+      raw_file_path, origin, analyzer_version, agent_kind, session_id, sdk_session_id,
       mtime_ms, size_bytes, last_scanned_at, status, error
     )
     VALUES (
-      @rawFilePath, @analyzerVersion, @agentKind, @sessionId, @sdkSessionId,
+      @rawFilePath, @origin, @analyzerVersion, @agentKind, @sessionId, @sdkSessionId,
       @mtimeMs, @sizeBytes, @scannedAt, 'failed', @error
     )
     ON CONFLICT(raw_file_path) DO UPDATE SET
+      origin = excluded.origin,
       analyzer_version = excluded.analyzer_version,
       agent_kind = excluded.agent_kind,
       session_id = excluded.session_id,
@@ -270,6 +283,7 @@ export function listSkillUsageSourcesWithRecentExposures(
   db: Database.Database,
   analyzerVersion: string,
   recentSince: number,
+  origin: SkillUsageOrigin | null = null,
 ): SkillUsageRecentSourceRecord[] {
   const rows = db.prepare(`
     SELECT
@@ -280,9 +294,10 @@ export function listSkillUsageSourcesWithRecentExposures(
     FROM skill_usage_exposures e
     WHERE e.analyzer_version = ?
       AND e.seen_at >= ?
+      AND (? IS NULL OR e.origin = ?)
     GROUP BY e.raw_file_path
     ORDER BY MAX(e.seen_at) DESC
-  `).all(analyzerVersion, recentSince) as Array<Record<string, unknown>>;
+  `).all(analyzerVersion, recentSince, origin, origin) as Array<Record<string, unknown>>;
 
   return rows.map((row) => {
     const agentKind: SkillUsageAgentKind = stringValue(row.agentKind) === 'claude-code' ? 'claude-code' : stringValue(row.agentKind) === 'pi' ? 'pi' : 'codex';
@@ -325,6 +340,7 @@ export function getSkillUsageSummaryFromDb(
   params: SkillUsageQueryScope,
 ): SkillUsageSummary {
   const analyzerVersion = params.analyzerVersion ?? null;
+  const origin = params.origin ?? null;
   const recentSince = recentWindowStartMs(params.nowMs ?? Date.now());
   const versionRows = db.prepare(`
     SELECT
@@ -349,11 +365,19 @@ export function getSkillUsageSummaryFromDb(
     FROM skill_usage_exposures
     WHERE skill_name = ?
       AND (? IS NULL OR analyzer_version = ?)
+      AND (? IS NULL OR origin = ?)
       AND seen_at >= ?
       AND skill_document_hash IS NOT NULL
     GROUP BY skill_document_hash
     ORDER BY latestSeenAt DESC
-  `).all(params.skillName, analyzerVersion, analyzerVersion, recentSince) as Array<Record<string, unknown>>;
+  `).all(
+    params.skillName,
+    analyzerVersion,
+    analyzerVersion,
+    origin,
+    origin,
+    recentSince,
+  ) as Array<Record<string, unknown>>;
 
   const totalRow = db.prepare(`
     SELECT
@@ -372,10 +396,24 @@ export function getSkillUsageSummaryFromDb(
     FROM skill_usage_exposures
     WHERE skill_name = ?
       AND (? IS NULL OR analyzer_version = ?)
+      AND (? IS NULL OR origin = ?)
       AND seen_at >= ?
-  `).get(params.skillName, analyzerVersion, analyzerVersion, recentSince) as Record<string, unknown> | undefined;
+  `).get(
+    params.skillName,
+    analyzerVersion,
+    analyzerVersion,
+    origin,
+    origin,
+    recentSince,
+  ) as Record<string, unknown> | undefined;
 
-  const readObservations = getReadObservationsFromDb(db, params.skillName, analyzerVersion, recentSince);
+  const readObservations = getReadObservationsFromDb(
+    db,
+    params.skillName,
+    analyzerVersion,
+    origin,
+    recentSince,
+  );
   const documentVersions = versionRows.map((row) => toDocumentVersionSummary(row, readObservations.byVersion));
   const currentDocumentHash = params.currentDocumentHash ?? null;
   const totalUseCount = numberValue(totalRow?.totalUseCount);
@@ -394,7 +432,7 @@ export function getSkillUsageSummaryFromDb(
     ? documentVersions.find((version) => version.skillDocumentHash === currentDocumentHash) ?? null
     : null;
   const latestSeenAt = totalUseCount > 0 ? numberValue(totalRow?.latestSeenAt) : null;
-  const trend = getSkillUsageTrendFromDb(db, params.skillName, analyzerVersion, recentSince);
+  const trend = getSkillUsageTrendFromDb(db, params.skillName, analyzerVersion, origin, recentSince);
 
   return {
     skillName: params.skillName,
@@ -418,6 +456,7 @@ function getReadObservationsFromDb(
   db: Database.Database,
   skillName: string,
   analyzerVersion: string | null,
+  origin: SkillUsageOrigin | null,
   recentSince: number,
 ): { overall: SkillUsageReadObservation; byVersion: Map<string, SkillUsageReadObservation> } {
   const rows = db.prepare(`
@@ -428,10 +467,18 @@ function getReadObservationsFromDb(
     FROM skill_usage_exposures
     WHERE skill_name = ?
       AND (? IS NULL OR analyzer_version = ?)
+      AND (? IS NULL OR origin = ?)
       AND seen_at >= ?
       AND source IN ('claude_skill_file_read', 'codex_skill_file_read')
     ORDER BY sessionKey ASC, seen_at ASC
-  `).all(skillName, analyzerVersion, analyzerVersion, recentSince) as Array<Record<string, unknown>>;
+  `).all(
+    skillName,
+    analyzerVersion,
+    analyzerVersion,
+    origin,
+    origin,
+    recentSince,
+  ) as Array<Record<string, unknown>>;
 
   const grouped = new Map<string, Array<Record<string, unknown>>>();
   for (const row of rows) {
@@ -455,6 +502,7 @@ export function getSkillUsageDiagnosisContextFromDb(
     currentDocumentHash?: string | null;
     currentDocumentContent?: string | null;
     analyzerVersion?: string | null;
+    origin?: SkillUsageOrigin | null;
     skillPath?: string | null;
     maxEvidence?: number;
     nowMs?: number;
@@ -465,14 +513,16 @@ export function getSkillUsageDiagnosisContextFromDb(
     currentDocumentHash: params.currentDocumentHash,
     currentDocumentContent: params.currentDocumentContent,
     analyzerVersion: params.analyzerVersion,
+    origin: params.origin,
     nowMs: params.nowMs,
   });
   const currentDocumentHash = params.currentDocumentHash ?? null;
   const analyzerVersion = params.analyzerVersion ?? null;
+  const origin = params.origin ?? null;
   const recentSince = recentWindowStartMs(params.nowMs ?? Date.now());
   const evidenceHash = currentDocumentHash && summary.currentDocumentVersionUseCount > 0 ? currentDocumentHash : null;
   const evidence = selectDiagnosisEvidence(
-    readEvidenceCandidates(db, params.skillName, evidenceHash, analyzerVersion, recentSince),
+    readEvidenceCandidates(db, params.skillName, evidenceHash, analyzerVersion, origin, recentSince),
     params.maxEvidence ?? 12,
   );
   return {
@@ -494,6 +544,7 @@ function getSkillUsageTrendFromDb(
   db: Database.Database,
   skillName: string,
   analyzerVersion: string | null,
+  origin: SkillUsageOrigin | null,
   recentSince: number,
 ): SkillUsageTrendPoint[] {
   const rows = db.prepare(`
@@ -507,11 +558,19 @@ function getSkillUsageTrendFromDb(
     FROM skill_usage_exposures
     WHERE skill_name = ?
       AND (? IS NULL OR analyzer_version = ?)
+      AND (? IS NULL OR origin = ?)
       AND seen_at >= ?
     GROUP BY day
     ORDER BY day DESC
     LIMIT 30
-  `).all(skillName, analyzerVersion, analyzerVersion, recentSince) as Array<Record<string, unknown>>;
+  `).all(
+    skillName,
+    analyzerVersion,
+    analyzerVersion,
+    origin,
+    origin,
+    recentSince,
+  ) as Array<Record<string, unknown>>;
   return rows.map((row) =>
     toTrendPoint({
       day: stringValue(row.day),
@@ -529,6 +588,7 @@ function readEvidenceCandidates(
   skillName: string,
   skillDocumentHash: string | null,
   analyzerVersion: string | null,
+  origin: SkillUsageOrigin | null,
   recentSince: number,
 ): SkillUsageEvidenceIndex[] {
   const rows = db.prepare(`
@@ -555,6 +615,7 @@ function readEvidenceCandidates(
     FROM skill_usage_exposures
     WHERE skill_name = ?
       AND (? IS NULL OR analyzer_version = ?)
+      AND (? IS NULL OR origin = ?)
       AND (? IS NULL OR skill_document_hash = ?)
       AND seen_at >= ?
     ORDER BY seen_at DESC
@@ -563,6 +624,8 @@ function readEvidenceCandidates(
     skillName,
     analyzerVersion,
     analyzerVersion,
+    origin,
+    origin,
     skillDocumentHash,
     skillDocumentHash,
     recentSince,

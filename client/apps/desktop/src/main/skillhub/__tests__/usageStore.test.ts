@@ -14,6 +14,7 @@ function createDb(): Database.Database {
     PRAGMA foreign_keys = ON;
     CREATE TABLE skill_usage_sources (
       raw_file_path TEXT PRIMARY KEY,
+      origin TEXT NOT NULL DEFAULT 'local',
       analyzer_version TEXT NOT NULL DEFAULT '5',
       agent_kind TEXT NOT NULL,
       session_id TEXT NOT NULL,
@@ -26,6 +27,7 @@ function createDb(): Database.Database {
     );
     CREATE TABLE skill_usage_exposures (
       id TEXT PRIMARY KEY,
+      origin TEXT NOT NULL DEFAULT 'local',
       analyzer_version TEXT NOT NULL DEFAULT '5',
       raw_file_path TEXT NOT NULL,
       raw_line_no INTEGER NOT NULL,
@@ -170,6 +172,7 @@ describe('skill usage store', () => {
     try {
       persistSkillUsageAnalysis(db, {
         rawFilePath: 'rollout-a.jsonl',
+        origin: 'local',
         analyzerVersion: '5',
         agentKind: 'codex',
         sessionId: 'codex-rollout-a',
@@ -316,6 +319,7 @@ describe('skill usage store', () => {
 
       markSkillUsageSourceFailed(db, {
         rawFilePath: 'retained-but-failed.jsonl',
+        origin: 'local',
         analyzerVersion: '6',
         agentKind: 'codex',
         sessionId: 'codex-retained-but-failed',

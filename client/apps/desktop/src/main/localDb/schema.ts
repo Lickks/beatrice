@@ -1250,6 +1250,11 @@ export const skillUsageSources = sqliteTable(
   {
     /** 原始 Claude/Codex transcript 文件路径。内容不入库，只存引用和 stat。 */
     rawFilePath: text('raw_file_path').primaryKey(),
+    /**
+     * 样本来源：`local` = 桌面本机 transcript；`awb` = Server operator 的
+     * claude-home。两者路径空间不同、统计口径也不能混，查询一律按此过滤。
+     */
+    origin: text('origin', { enum: ['local', 'awb'] }).notNull().default('local'),
     /** 当前源文件最后一次用哪个解析器版本扫描。用于 analyzer 升级时渐进重建。 */
     analyzerVersion: text('analyzer_version').notNull().default('6'),
     agentKind: text('agent_kind', { enum: ['claude-code', 'codex', 'pi'] }).notNull(),
@@ -1276,6 +1281,8 @@ export const skillUsageExposures = sqliteTable(
     id: text('id').primaryKey(),
     /** 解析器版本。新版索引完整构建并提升 active 前，旧版数据仍可继续展示。 */
     analyzerVersion: text('analyzer_version').notNull().default('6'),
+    /** 与 skill_usage_sources.origin 同义；统计查询按它隔离本机与 AWB 样本。 */
+    origin: text('origin', { enum: ['local', 'awb'] }).notNull().default('local'),
     rawFilePath: text('raw_file_path')
       .notNull()
       .references(() => skillUsageSources.rawFilePath, { onDelete: 'cascade' }),
@@ -1316,6 +1323,7 @@ export const skillUsageExposures = sqliteTable(
       t.skillName,
       t.skillDocumentHash,
     ),
+    byOriginSkill: index('idx_skill_usage_exposures_origin_skill').on(t.origin, t.skillName),
     bySession: index('idx_skill_usage_exposures_session').on(t.sessionId),
     byRawFile: index('idx_skill_usage_exposures_raw_file').on(t.rawFilePath),
   }),

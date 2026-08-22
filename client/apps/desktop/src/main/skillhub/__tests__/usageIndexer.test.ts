@@ -73,6 +73,7 @@ function createUsageDb(): Database.Database {
     );
     CREATE TABLE skill_usage_sources (
       raw_file_path TEXT PRIMARY KEY,
+      origin TEXT NOT NULL DEFAULT 'local',
       analyzer_version TEXT NOT NULL DEFAULT '5',
       agent_kind TEXT NOT NULL,
       session_id TEXT NOT NULL,
@@ -85,6 +86,7 @@ function createUsageDb(): Database.Database {
     );
     CREATE TABLE skill_usage_exposures (
       id TEXT PRIMARY KEY,
+      origin TEXT NOT NULL DEFAULT 'local',
       analyzer_version TEXT NOT NULL DEFAULT '5',
       raw_file_path TEXT NOT NULL,
       raw_line_no INTEGER NOT NULL,
@@ -124,21 +126,21 @@ function insertUsageExposure(
   const analyzerVersion = options.analyzerVersion ?? '6';
   db.prepare(`
     INSERT INTO skill_usage_sources (
-      raw_file_path, analyzer_version, agent_kind, session_id, sdk_session_id,
+      raw_file_path, origin, analyzer_version, agent_kind, session_id, sdk_session_id,
       mtime_ms, size_bytes, last_scanned_at, status, error
     )
-    VALUES (?, ?, 'codex', 'codex-stale', 'stale', ?, 1, 1, 'ok', NULL)
+    VALUES (?, 'local', ?, 'codex', 'codex-stale', 'stale', ?, 1, 1, 'ok', NULL)
   `).run(rawFilePath, analyzerVersion, options.sourceMtimeMs ?? 1);
   db.prepare(`
     INSERT INTO skill_usage_exposures (
-      id, analyzer_version, raw_file_path, raw_line_no, session_id, sdk_session_id, agent_kind,
+      id, origin, analyzer_version, raw_file_path, raw_line_no, session_id, sdk_session_id, agent_kind,
       skill_name, skill_path, skill_document_hash, exposure_content_hash, document_hash_source,
       source, tool_use_id, seen_at,
       tool_call_count, repeated_tool_call_count, tool_error_count, command_call_count,
       command_failure_count
     )
     VALUES (
-      ?, ?, ?, 1, 'codex-stale', 'stale', 'codex',
+      ?, 'local', ?, ?, 1, 'codex-stale', 'stale', 'codex',
       'word-doc', NULL, 'doc-current', 'doc-current', 'transcript_file_read',
       'codex_skill_file_read', NULL, ?,
       0, 0, 0, 0, 0

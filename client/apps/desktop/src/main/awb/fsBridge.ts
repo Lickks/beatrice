@@ -1259,6 +1259,82 @@ export async function awbWriteSkillFile(remotePath: string, content: string): Pr
   await client.rpc('skill_write', { path: remotePath, content });
 }
 
+// ── Claude 会话记录（skill 用量统计的样本源） ──────────────────────────────
+
+export interface AwbTranscriptFile {
+  /** Server 侧绝对路径（POSIX），既是索引主键也是诊断证据的入口。 */
+  path: string;
+  sizeBytes: number;
+  mtimeMs: number;
+}
+
+export interface AwbTranscriptChunk {
+  path: string;
+  sizeBytes: number;
+  mtimeMs: number;
+  offset: number;
+  nextOffset: number;
+  eof: boolean;
+  /** Server 发现文件被截断/轮转：调用方必须丢掉该文件已读到的内容重来。 */
+  reset: boolean;
+  content: string;
+}
+
+/**
+ * List the operator's Claude transcripts on Server (`claude-home/projects`).
+ *
+ * AWB 会话跑在容器里，记录不在桌面本机 `~/.claude`，所以 skill 用量索引器必须
+ * 从这里取样。只返回 path/size/mtime，内容按需增量取。
+ */
+export async function awbListTranscripts(opts?: {
+  sinceMs?: number;
+  maxFiles?: number;
+}): Promise<{ files: AwbTranscriptFile[]; truncated: boolean }> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ files?: unknown; truncated?: unknown }>('transcript_list', {
+    ...(opts?.sinceMs ? { since_ms: Math.floor(opts.sinceMs) } : {}),
+    ...(opts?.maxFiles ? { max_files: Math.floor(opts.maxFiles) } : {}),
+  });
+  const raw = Array.isArray(res.files) ? res.files : [];
+  const files = raw
+    .map((item): AwbTranscriptFile | null => {
+      const rec = item as Record<string, unknown>;
+      const filePath = String(rec.path ?? '').trim();
+      if (!filePath) return null;
+      return {
+        path: filePath,
+        sizeBytes: Number(rec.size ?? 0) || 0,
+        mtimeMs: Number(rec.mtimeMs ?? 0) || 0,
+      };
+    })
+    .filter((x): x is AwbTranscriptFile => !!x);
+  return { files, truncated: Boolean(res.truncated) };
+}
+
+/** Read one transcript from `offset`; content is always cut at a line boundary. */
+export async function awbReadTranscriptChunk(
+  remotePath: string,
+  offset = 0,
+): Promise<AwbTranscriptChunk | null> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<{ transcript?: Record<string, unknown> | null }>('transcript_read', {
+    path: remotePath,
+    offset: Math.max(0, Math.floor(offset)),
+  });
+  const rec = res.transcript;
+  if (!rec) return null;
+  return {
+    path: String(rec.path ?? remotePath),
+    sizeBytes: Number(rec.size ?? 0) || 0,
+    mtimeMs: Number(rec.mtimeMs ?? 0) || 0,
+    offset: Number(rec.offset ?? 0) || 0,
+    nextOffset: Number(rec.nextOffset ?? 0) || 0,
+    eof: Boolean(rec.eof),
+    reset: Boolean(rec.reset),
+    content: typeof rec.content === 'string' ? rec.content : '',
+  };
+}
+
 // ── beatrice_ssh: per-operator remote-host inventory ────────────────────────
 
 export interface AwbRemoteSshHost {

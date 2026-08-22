@@ -17,10 +17,27 @@ import {
   markSkillUsageSourceFailed,
   persistSkillUsageAnalysis,
   type SkillUsageDiagnosisContext,
+  type SkillUsageOrigin,
   type SkillUsageRecentSourceRecord,
   type SkillUsageSummary,
 } from './usageStore';
 import { recentWindowStartMs } from './usageWindow';
+
+/**
+ * 一个样本来源的三件事：发现有哪些 transcript、取它们的 stat、读它们的内容。
+ *
+ * 本机模式扫桌面 `~/.claude` / `~/.codex`；AWB 模式走 Server RPC 读 operator 的
+ * claude-home。解析（`usageAnalyzer`）和入库对两者完全一致——换的只是来源。
+ */
+export interface TranscriptProvider {
+  origin: SkillUsageOrigin;
+  discover(options: TranscriptDiscoveryOptions): Promise<{
+    sources: TranscriptSource[];
+    hadDiscoveryFailure: boolean;
+  }>;
+  statSource(file: string): Promise<SourceStat | null>;
+  readTranscriptFile(file: string): Promise<string>;
+}
 
 export interface TranscriptSource {
   agentKind: SkillUsageAgentKind;
@@ -45,6 +62,8 @@ export interface TranscriptDiscoveryOptions {
 
 export interface SkillUsageRefreshOptions extends TranscriptDiscoveryOptions {
   readTranscriptFile?: (file: string) => Promise<string>;
+  /** 样本来源。省略时按产品模式取（AWB → Server，其它 → 本机）。 */
+  provider?: TranscriptProvider;
 }
 
 interface TranscriptDiscoveryContext {
@@ -55,7 +74,7 @@ interface TranscriptDiscoveryContext {
   platform: NodeJS.Platform;
 }
 
-interface SourceStat {
+export interface SourceStat {
   mtimeMs: number;
   sizeBytes: number;
 }
@@ -102,6 +121,7 @@ export async function getLocalSkillUsageSummary(params: {
   skillName: string;
   currentSkillContent?: string | null;
   db?: Database.Database;
+  origin?: SkillUsageOrigin;
 }): Promise<SkillUsageSummaryResult> {
   const currentDocumentHash = params.currentSkillContent
     ? hashSkillContent(params.currentSkillContent)
@@ -115,6 +135,7 @@ export async function getLocalSkillUsageSummary(params: {
       currentDocumentHash,
       currentDocumentContent: params.currentSkillContent ?? null,
       analyzerVersion,
+      origin: params.origin ?? activeTranscriptProvider().origin,
     }),
     refreshing: isLocalSkillUsageAnalyticsRefreshing(),
   };
@@ -125,6 +146,7 @@ export async function getLocalSkillUsageDiagnosisContext(params: {
   currentSkillContent?: string | null;
   skillPath?: string | null;
   db?: Database.Database;
+  origin?: SkillUsageOrigin;
 }): Promise<SkillUsageDiagnosisContextResult> {
   const currentDocumentHash = params.currentSkillContent
     ? hashSkillContent(params.currentSkillContent)
@@ -139,6 +161,7 @@ export async function getLocalSkillUsageDiagnosisContext(params: {
       currentDocumentHash,
       currentDocumentContent: params.currentSkillContent ?? null,
       analyzerVersion,
+      origin: params.origin ?? activeTranscriptProvider().origin,
       skillPath: params.skillPath ?? null,
     }),
   };
@@ -184,14 +207,17 @@ async function runLocalSkillUsageAnalyticsRefresh(
   const nowMs = options.nowMs ?? Date.now();
   const recentSince = recentWindowStartMs(nowMs);
   const platform = options.platform ?? process.platform;
-  const discovery = await discoverTranscriptSourcesForRefresh({ ...options, nowMs });
+  const provider = options.provider ?? activeTranscriptProvider();
+  const origin = provider.origin;
+  const discovery = await provider.discover({ ...options, nowMs });
   const cachedRecent = await statCachedRecentSources(
     db,
     activeBeforeRefresh,
     recentSince,
-    options.statSource ?? statSource,
+    origin,
+    options.statSource ?? ((file: string) => provider.statSource(file)),
   );
-  const readTranscriptFile = options.readTranscriptFile ?? ((file: string) => fs.readFile(file, 'utf-8'));
+  const readTranscriptFile = options.readTranscriptFile ?? ((file: string) => provider.readTranscriptFile(file));
   const sourceBatchSize = Math.max(1, options.maxSourcesPerRefresh ?? MAX_SOURCES_PER_REFRESH);
   const sources = mergeTranscriptSources(discovery.sources, cachedRecent.sources, platform);
   const dirtySources = sources.filter((source) => !isCachedSourceFresh(db, source));
@@ -211,6 +237,7 @@ async function runLocalSkillUsageAnalyticsRefresh(
         });
         persistSkillUsageAnalysis(db, {
           rawFilePath: source.rawFilePath,
+          origin,
           analyzerVersion: ANALYZER_VERSION,
           agentKind: source.agentKind,
           sessionId: source.sessionId,
@@ -223,6 +250,7 @@ async function runLocalSkillUsageAnalyticsRefresh(
         failedCount += 1;
         markSkillUsageSourceFailed(db, {
           rawFilePath: source.rawFilePath,
+          origin,
           analyzerVersion: ANALYZER_VERSION,
           agentKind: source.agentKind,
           sessionId: source.sessionId,
@@ -289,6 +317,33 @@ function promoteAnalyzerVersion(db: Database.Database, analyzerVersion: string):
 export async function discoverTranscriptSources(options: TranscriptDiscoveryOptions = {}): Promise<TranscriptSource[]> {
   const result = await discoverTranscriptSourcesForRefresh(options);
   return result.sources;
+}
+
+/** 本机来源：扫桌面自己的 Claude / Codex transcript 目录。 */
+export const localTranscriptProvider: TranscriptProvider = {
+  origin: 'local',
+  discover: (options) => discoverTranscriptSourcesForRefresh(options),
+  statSource: (file) => statSource(file),
+  readTranscriptFile: (file) => fs.readFile(file, 'utf-8'),
+};
+
+let transcriptProviderResolver: (() => TranscriptProvider | null) | null = null;
+
+/**
+ * 注入样本来源解析器（AWB 接线用；`main/skillhub/registerIpc` 启动时装配）。
+ *
+ * 用解析器而不是固定实例：产品模式判定和 AWB 连接状态都可能在注册之后才成立。
+ * 放在这里而不是直接 import awb 模块，是为了让索引器保持可单测、且不把
+ * AWB HTTP 客户端拉进本机模式的加载路径。
+ */
+export function setTranscriptProviderResolver(
+  resolver: (() => TranscriptProvider | null) | null,
+): void {
+  transcriptProviderResolver = resolver;
+}
+
+export function activeTranscriptProvider(): TranscriptProvider {
+  return transcriptProviderResolver?.() ?? localTranscriptProvider;
 }
 
 async function discoverTranscriptSourcesForRefresh(options: TranscriptDiscoveryOptions = {}): Promise<{
@@ -500,9 +555,10 @@ async function statCachedRecentSources(
   db: Database.Database,
   analyzerVersion: string,
   recentSince: number,
+  origin: SkillUsageOrigin,
   statFile: (file: string) => Promise<SourceStat | null>,
 ): Promise<{ sources: TranscriptSource[]; hadStatFailure: boolean }> {
-  const cachedSources = listSkillUsageSourcesWithRecentExposures(db, analyzerVersion, recentSince);
+  const cachedSources = listSkillUsageSourcesWithRecentExposures(db, analyzerVersion, recentSince, origin);
   if (cachedSources.length === 0) return { sources: [], hadStatFailure: false };
   const result = await statTranscriptSourcesWithoutRecentFilter(cachedSources, statFile);
   return result;
