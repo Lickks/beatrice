@@ -74,39 +74,53 @@ def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
     return out.encode("utf-8")
 
 
-class _BridgeStats:
-    """cc-mgr 下行流的观测计数器（纯统计，不影响转发行为）。
+def scrub_ndjson_block(block: bytes, secrets: tuple[str, ...]) -> tuple[bytes, int]:
+    """脱敏一整块 NDJSON（若干条以 ``\\n`` 结尾的完整行）。
 
-    量三件事，用来判断流式卡顿的成本到底在哪：
-      - redact_ns: 现状的逐行 json.loads + 遍历 + json.dumps 总耗时
-      - prefilter_ns / prefilter_hits: 字节级 secret 子串预检的代价与命中率
-        （命中率决定「不含 secret 就原样透传」这条快路径能省掉多少）
-      - send_ns: 逐行 send_bytes 的 await 代价（成帧开销）
+    快路径：整块做一次字节级子串扫描，没有任何 secret 就原样返回。secret 值
+    都是 base64 / URL-safe 字符集，``json.dumps`` 不会对它们做转义，所以「JSON
+    文本里出现该 secret」必然等价于「原始字节里出现该 secret」——预检不会漏。
+
+    慢路径（确实命中）才按行走 ``_redact_ndjson_bytes``，逐行 JSON 解析 +
+    结构化脱敏，判定口径跟以前完全一致。
+
+    调用方必须只传完整行：一条 NDJSON 行永远整条落在同一个 block 里，secret
+    不会被切在两个 block 中间，快路径因此是安全的。
+
+    :returns: ``(处理后的字节, 走了慢路径的行数)``
     """
+    if not block or not secrets:
+        return block, 0
+    if not any(s.encode("utf-8") in block for s in secrets):
+        return block, 0
 
-    __slots__ = (
-        "lines",
-        "bytes_out",
-        "redact_ns",
-        "redact_max_ns",
-        "redact_max_bytes",
-        "prefilter_ns",
-        "prefilter_hits",
-        "send_ns",
-        "started_at",
-        "last_report_at",
-    )
+    out: list[bytes] = []
+    scrubbed = 0
+    start = 0
+    while True:
+        nl = block.find(b"\n", start)
+        if nl < 0:
+            break
+        out.append(_redact_ndjson_bytes(block[start : nl + 1], secrets))
+        scrubbed += 1
+        start = nl + 1
+    if start < len(block):  # 防御：调用方本应只传完整行
+        out.append(_redact_ndjson_bytes(block[start:], secrets))
+        scrubbed += 1
+    return b"".join(out), scrubbed
+
+
+class _BridgeStats:
+    """cc-mgr 下行流的观测计数器（纯统计，不影响转发行为）。"""
+
+    __slots__ = ("frames", "bytes_out", "scrubbed_lines", "scrub_ns", "started_at", "last_report_at")
 
     def __init__(self) -> None:
         now = time.perf_counter()
-        self.lines = 0
+        self.frames = 0
         self.bytes_out = 0
-        self.redact_ns = 0
-        self.redact_max_ns = 0
-        self.redact_max_bytes = 0
-        self.prefilter_ns = 0
-        self.prefilter_hits = 0
-        self.send_ns = 0
+        self.scrubbed_lines = 0
+        self.scrub_ns = 0
         self.started_at = now
         self.last_report_at = now
 
@@ -116,20 +130,15 @@ class _BridgeStats:
             "operator": operator_id,
             "final": final,
             "elapsed_s": round(elapsed, 2),
-            "lines": self.lines,
-            "lines_per_s": round(self.lines / elapsed, 1),
+            "frames": self.frames,
             "mb_out": round(self.bytes_out / 1_048_576, 3),
-            "redact_ms": round(self.redact_ns / 1e6, 1),
-            "redact_pct": round(100.0 * self.redact_ns / 1e9 / elapsed, 1),
-            "redact_max_ms": round(self.redact_max_ns / 1e6, 1),
-            "redact_max_line_kb": round(self.redact_max_bytes / 1024, 1),
-            "prefilter_ms": round(self.prefilter_ns / 1e6, 1),
-            "prefilter_hits": self.prefilter_hits,
-            "send_ms": round(self.send_ns / 1e6, 1),
+            "scrubbed_lines": self.scrubbed_lines,
+            "scrub_ms": round(self.scrub_ns / 1e6, 1),
+            "scrub_pct": round(100.0 * self.scrub_ns / 1e9 / elapsed, 1),
         }
 
 
-_BRIDGE_STATS_REPORT_SEC = 5.0
+_BRIDGE_STATS_REPORT_SEC = 30.0
 
 
 class CcMgrError(RuntimeError):
@@ -612,40 +621,26 @@ class CcMgrHost:
             from .secret_filter import collect_secret_values
 
             secrets = collect_secret_values()
-            secret_bytes = tuple(s.encode("utf-8") for s in secrets)
             stats = _BridgeStats()
             perf = time.perf_counter
-            # secrets 为空时 _redact_ndjson_bytes 本就直接返回原 chunk，统计会全零；
-            # 记一行让读日志的人能区分「开销低」和「脱敏根本没启用」。
-            log.info(
-                "cc-mgr bridge perf armed %s",
+            log.debug(
+                "cc-mgr bridge armed %s",
                 {"operator": operator.id, "secrets": len(secrets)},
             )
 
-            async def emit(line: bytes) -> None:
-                """转发一行，并顺带记录 redact / 预检 / 成帧三段耗时。"""
+            async def emit(block: bytes) -> None:
+                """脱敏并转发一整块完整行，一次一帧。"""
                 t0 = perf()
-                hit = any(sb in line for sb in secret_bytes)
+                out, scrubbed = scrub_ndjson_block(block, secrets)
                 t1 = perf()
-                out = _redact_ndjson_bytes(line, secrets)
-                t2 = perf()
                 await websocket.send_bytes(out)
-                t3 = perf()
 
-                stats.lines += 1
+                stats.frames += 1
                 stats.bytes_out += len(out)
-                stats.prefilter_ns += int((t1 - t0) * 1e9)
-                if hit:
-                    stats.prefilter_hits += 1
-                redact_ns = int((t2 - t1) * 1e9)
-                stats.redact_ns += redact_ns
-                if redact_ns > stats.redact_max_ns:
-                    stats.redact_max_ns = redact_ns
-                    stats.redact_max_bytes = len(line)
-                stats.send_ns += int((t3 - t2) * 1e9)
-
-                if t3 - stats.last_report_at >= _BRIDGE_STATS_REPORT_SEC:
-                    stats.last_report_at = t3
+                stats.scrubbed_lines += scrubbed
+                stats.scrub_ns += int((t1 - t0) * 1e9)
+                if t1 - stats.last_report_at >= _BRIDGE_STATS_REPORT_SEC:
+                    stats.last_report_at = t1
                     log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))
 
             buf = b""
@@ -657,16 +652,18 @@ class CcMgrHost:
                             await emit(buf)
                         break
                     buf += chunk
-                    while True:
-                        nl = buf.find(b"\n")
-                        if nl < 0:
-                            break
-                        line, buf = buf[: nl + 1], buf[nl + 1 :]
-                        await emit(line)
+                    # 一次 read 里拿到的所有完整行合成一帧下发。逐行一帧会在
+                    # 流式（每个 token 一行）时把 await / WS 帧放大到 token 频率；
+                    # 桌面 NDJSONDecoder 按字节流切行，一帧多行完全等价。
+                    nl = buf.rfind(b"\n")
+                    if nl < 0:
+                        continue
+                    block, buf = buf[: nl + 1], buf[nl + 1 :]
+                    await emit(block)
             except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:
-                if stats.lines:
+                if stats.frames:
                     log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=True))
                 try:
                     await websocket.close()

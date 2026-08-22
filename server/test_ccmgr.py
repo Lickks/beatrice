@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -13,7 +14,7 @@ _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.ccmgr import CcMgrError, CcMgrHost  # noqa: E402
+from awb_server.ccmgr import CcMgrError, CcMgrHost, scrub_ndjson_block  # noqa: E402
 from awb_server.config import Settings  # noqa: E402
 from awb_server.execution_node import _safe_ccmgr_close_reason  # noqa: E402
 from awb_server.store import Operator  # noqa: E402
@@ -244,6 +245,62 @@ def test_ccmgr_close_reason_is_redacted_single_line_and_utf8_bounded(monkeypatch
     reason.encode("utf-8").decode("utf-8")
 
 
+def test_scrub_block_passes_through_when_no_secret_present() -> None:
+    # 快路径：整块没有任何 secret 字节 → 原样返回，不做 JSON 解析/重建。
+    block = b'{"a":1}\n{"b":"hello"}\n{"c":[1,2,3]}\n'
+    out, scrubbed = scrub_ndjson_block(block, ("secret-token-value",))
+
+    assert out == block
+    assert scrubbed == 0
+
+
+def test_scrub_block_redacts_secret_in_nested_json() -> None:
+    secret = "secret-token-value-1234"
+    block = (
+        b'{"a":1}\n'
+        + json.dumps({"env": {"deep": [{"CLAUDE_CODE_OAUTH_TOKEN": secret}]}}).encode("utf-8")
+        + b"\n"
+        + b'{"b":2}\n'
+    )
+    out, scrubbed = scrub_ndjson_block(block, (secret,))
+
+    assert secret.encode("utf-8") not in out
+    assert b"[redacted]" in out
+    # 命中块内的每一行都要过一遍结构化脱敏，不能只处理命中的那一行。
+    assert scrubbed == 3
+    # 未命中的行内容保持等价。
+    lines = [json.loads(x) for x in out.decode("utf-8").splitlines()]
+    assert lines[0] == {"a": 1}
+    assert lines[2] == {"b": 2}
+
+
+def test_scrub_block_redacts_secret_split_across_reads() -> None:
+    # secret 被 read() 切成两半时，桥只在 rfind('\n') 处切块，所以整行仍落在
+    # 同一个 block 里——快路径不会因此漏检。
+    secret = "secret-token-value-5678"
+    payload = json.dumps({"token": secret}).encode("utf-8") + b"\n"
+    head, tail = payload[:20], payload[20:]
+
+    buf = b""
+    out_frames: list[bytes] = []
+    for chunk in (head, tail):
+        buf += chunk
+        nl = buf.rfind(b"\n")
+        if nl < 0:
+            continue
+        block, buf = buf[: nl + 1], buf[nl + 1 :]
+        out_frames.append(scrub_ndjson_block(block, (secret,))[0])
+
+    joined = b"".join(out_frames)
+    assert secret.encode("utf-8") not in joined
+    assert b"[redacted]" in joined
+
+
+def test_scrub_block_no_secrets_configured_is_passthrough() -> None:
+    block = b'{"a":1}\n'
+    assert scrub_ndjson_block(block, ()) == (block, 0)
+
+
 def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:
     class _WebSocket:
         def __init__(self) -> None:
@@ -302,6 +359,10 @@ def main() -> int:
     test_ensure_daemon_raises_when_disabled()
     test_daemon_env_drops_server_secrets()
     test_daemon_env_off_mode_uses_shared_prefix()
+    test_scrub_block_passes_through_when_no_secret_present()
+    test_scrub_block_redacts_secret_in_nested_json()
+    test_scrub_block_redacts_secret_split_across_reads()
+    test_scrub_block_no_secrets_configured_is_passthrough()
     print("CCMGR_OK")
     return 0
 
