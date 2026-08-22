@@ -149,6 +149,7 @@ import {
   addPlanModeComposerCommand,
   consumePlanModeComposerCommand,
   isPlanModeComposerCommandText,
+  planModeComposerDraftText,
   shouldPreservePlanModeComposerDraft,
 } from './planModeComposerCommand';
 import { PendingQueuePanel } from './PendingQueuePanel';
@@ -4240,16 +4241,28 @@ export function ChatInput({
             slashCommandsReady ? mergedCommands : null,
           )
         ) {
-          planModeEntry?.onToggle(!planModeEntry.enabled);
-          isRestoringRef.current = true;
-          try {
-            editor.commands.clearContent(true);
-          } finally {
-            isRestoringRef.current = false;
+          const editorOwnsSource =
+            !editor.isDestroyed && storageKeyForDraftRef.current === sourceStorageKey;
+          const existingDraft = sourceStorageKey ? getComposerDraft(sourceStorageKey) : undefined;
+          // Capture this before consuming `/plan`, which clears the live editor.
+          const draftText = planModeComposerDraftText(
+            editorOwnsSource,
+            editorOwnsSource ? editor.getJSON() : null,
+            existingDraft?.text,
+            true,
+          );
+          if (editorOwnsSource) {
+            planModeEntry?.onToggle(!planModeEntry.enabled);
+            isRestoringRef.current = true;
+            try {
+              editor.commands.clearContent(true);
+            } finally {
+              isRestoringRef.current = false;
+            }
+            historyIndexRef.current = -1;
+            hydratedHistoryDocumentRef.current = null;
+            draftRef.current = null;
           }
-          historyIndexRef.current = -1;
-          hydratedHistoryDocumentRef.current = null;
-          draftRef.current = null;
           if (sourceStorageKey) {
             if (
               shouldPreservePlanModeComposerDraft(
@@ -4257,11 +4270,10 @@ export function ChatInput({
                 commentsForSend.length,
               )
             ) {
-              const existingDraft = getComposerDraft(sourceStorageKey);
               saveComposerDraft(
                 sourceStorageKey,
                 {
-                  text: editor.getJSON(),
+                  text: draftText,
                   attachments: attachmentsForSend,
                   quotes: existingDraft?.quotes ?? [],
                   browserComments: commentsForSend,
