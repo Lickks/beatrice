@@ -2530,6 +2530,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       | {
           ok: false;
           message: string;
+          /** 'FS_TOO_LARGE': 整批被拒，没有任何文件上传。 */
+          code?: 'FS_TOO_LARGE';
+          limit?: number;
+          oversized?: Array<{ localPath: string; size: number }>;
           uploaded?: Array<{ relPath: string; size: number }>;
           errors?: Array<{ localPath: string; message: string }>;
         }

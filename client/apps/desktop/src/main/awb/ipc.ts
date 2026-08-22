@@ -279,7 +279,6 @@ export function registerAwbIpc(): void {
       return result;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      markAwbError(msg);
       const code =
         e &&
         typeof e === 'object' &&
@@ -287,6 +286,10 @@ export function registerAwbIpc(): void {
         typeof (e as { code?: unknown }).code === 'string'
           ? String((e as { code: string }).code)
           : 'INTERNAL';
+      // Oversize input is a user-side rejection, not a Server fault — don't let
+      // it flip the AWB connection indicator to error.
+      if (code === 'FS_TOO_LARGE') throwIpcError('INVALID_PARAMS', msg);
+      markAwbError(msg);
       if (code === 'NOT_FOUND' || code === 'INVALID_PARAMS' || code === 'PRECONDITION_FAILED') {
         throwIpcError(code as 'NOT_FOUND' | 'INVALID_PARAMS' | 'PRECONDITION_FAILED', msg);
       }

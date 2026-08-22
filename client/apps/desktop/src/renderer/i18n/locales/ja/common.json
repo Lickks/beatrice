@@ -7359,6 +7359,8 @@
       "uploadOk": "{{count}} 件のファイルをアップロードしました",
       "uploadEmpty": "アップロードする内容がありません",
       "uploadPartial": "{{count}} 件のファイルが失敗しました：{{message}}",
+      "uploadTooLarge": "ファイルが上限 {{limit}} を超えたため、アップロードを中止しました：{{files}}",
+      "uploadFolderTooLarge": "フォルダー全体が上限 {{limit}} を超えたため、アップロードを中止しました",
       "downloadFailed": "ダウンロードに失敗しました：{{message}}",
       "downloadOk": "{{count}} 件のファイルをダウンロードしました",
       "pathCopied": "パスをコピーしました",

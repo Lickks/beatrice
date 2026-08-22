@@ -160,6 +160,35 @@ describe('packLocalFolderToZip', () => {
       packLocalFolderToZip(root, { maxZipBytes: 32 }),
     ).rejects.toMatchObject({ code: 'FS_TOO_LARGE' });
   });
+
+  // An oversize file must abort the pack, not get dropped: a tree that packs
+  // "successfully" minus a few files lands on the Server looking complete.
+  it('rejects the whole pack when a single file exceeds maxFileBytes', async () => {
+    const root = await makeTempDir();
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await writeFile(path.join(root, 'src', 'small.ts'), 'export {}\n', 'utf8');
+    await writeFile(path.join(root, 'big.bin'), Buffer.alloc(4096, 1));
+
+    const err = await packLocalFolderToZip(root, {
+      maxFileBytes: 1024,
+      maxZipBytes: 10 * 1024 * 1024,
+    }).catch((e: unknown) => e);
+
+    expect(err).toMatchObject({ code: 'FS_TOO_LARGE', limit: 1024 });
+    expect((err as { oversized: Array<{ localPath: string; size: number }> }).oversized).toEqual([
+      { localPath: path.join(root, 'big.bin'), size: 4096 },
+    ]);
+  });
+
+  it('keeps packing when every file is within maxFileBytes', async () => {
+    const root = await makeTempDir();
+    await writeFile(path.join(root, 'a.txt'), 'a'.repeat(100), 'utf8');
+    await writeFile(path.join(root, 'b.txt'), 'b'.repeat(100), 'utf8');
+
+    const packed = await packLocalFolderToZip(root, { maxFileBytes: 1024 });
+    expect(packed.files.map((f) => f.zipPath).sort()).toEqual(['a.txt', 'b.txt']);
+    expect(packed.errors).toEqual([]);
+  });
 });
 
 describe('awbTempArchiveRelPath', () => {

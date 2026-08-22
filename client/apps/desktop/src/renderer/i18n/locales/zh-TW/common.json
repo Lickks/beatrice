@@ -7359,6 +7359,8 @@
       "uploadOk": "已上傳 {{count}} 個檔案",
       "uploadEmpty": "沒有可上傳的內容",
       "uploadPartial": "{{count}} 個檔案失敗：{{message}}",
+      "uploadTooLarge": "檔案超過上限 {{limit}}，已取消上傳：{{files}}",
+      "uploadFolderTooLarge": "資料夾整體超過上限 {{limit}}，已取消上傳",
       "downloadFailed": "下載失敗：{{message}}",
       "downloadOk": "已下載 {{count}} 個檔案",
       "pathCopied": "已複製路徑",

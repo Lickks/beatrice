@@ -18,7 +18,9 @@ import {
 import {
   awbTempArchiveRelPath,
   FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+  isFolderZipTooLargeError,
   packLocalFolderToZip,
+  type FolderZipTooLargeError,
 } from './folderZip.js';
 import { createLogger } from '../logger.js';
 
@@ -92,6 +94,28 @@ export async function allocateUniqueWorkspaceName(preferred: string): Promise<st
   return `${base}-${Date.now().toString(36)}`.slice(0, 64);
 }
 
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+/**
+ * User-facing rejection text. Import throws instead of returning a result, so
+ * this message is what the renderer shows verbatim — it has to name what to remove.
+ */
+function describeTooLarge(err: FolderZipTooLargeError): string {
+  const limit = formatBytes(err.limit);
+  if (err.oversized.length === 0) return `文件夹整体超过上限 ${limit}，已取消导入`;
+  const shown = err.oversized
+    .slice(0, 3)
+    .map((o) => `${path.basename(o.localPath)} (${formatBytes(o.size)})`)
+    .join('、');
+  const tail = err.oversized.length > 3 ? ` 等 ${err.oversized.length} 个文件` : '';
+  return `文件超过上限 ${limit}，已取消导入：${shown}${tail}`;
+}
+
 function emitProgress(
   sender: WebContents | null | undefined,
   payload: AwbImportLocalFolderProgress,
@@ -139,6 +163,34 @@ export async function importLocalFolderAsWorkspace(
 
   emitProgress(sender, { importId, phase: 'planning', message: 'planning upload' });
 
+  emitProgress(sender, {
+    importId,
+    phase: 'packing',
+    message: 'packing local folder',
+    currentPath: path.basename(localPath),
+  });
+
+  // Pack before claiming a workspace: an oversize folder throws here, and a
+  // failed import must not leave a half-created workspace (or burn its name)
+  // on the Server.
+  let packed;
+  try {
+    packed = await packLocalFolderToZip(localPath, {
+      skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
+    });
+  } catch (err) {
+    if (isFolderZipTooLargeError(err)) {
+      emitProgress(sender, {
+        importId,
+        phase: 'error',
+        message: describeTooLarge(err),
+      });
+      throw Object.assign(new Error(describeTooLarge(err)), { code: 'FS_TOO_LARGE' });
+    }
+    throw err;
+  }
+  const errors = [...packed.errors];
+
   const preferred =
     (typeof input.preferredName === 'string' && input.preferredName.trim()) ||
     path.basename(localPath);
@@ -147,18 +199,6 @@ export async function importLocalFolderAsWorkspace(
 
   await awbEnsureWorkspaceNamed(workspaceName);
 
-  emitProgress(sender, {
-    importId,
-    phase: 'packing',
-    workspaceName,
-    message: 'packing local folder',
-    currentPath: path.basename(localPath),
-  });
-
-  const packed = await packLocalFolderToZip(localPath, {
-    skipDirNames: FOLDER_ZIP_PROJECT_SKIP_DIR_NAMES,
-  });
-  const errors = [...packed.errors];
   const totalFiles = packed.files.length;
   const totalBytes = packed.totalUncompressedBytes;
 

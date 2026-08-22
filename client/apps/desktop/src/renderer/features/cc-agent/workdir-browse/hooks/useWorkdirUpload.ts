@@ -5,6 +5,8 @@ import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
 
+import { basename, formatBytes } from '../lib/fileMeta';
+
 import type { UseFileTreeReturn } from './useFileTree';
 
 const log = createLogger('cc-agent.workdir-browse.upload');
@@ -26,6 +28,15 @@ interface UseWorkdirUploadOptions {
   deviceId?: string | null;
   tree: Pick<UseFileTreeReturn, 'refresh' | 'expandToPath'>;
   onSelectFile?: (relPath: string) => void | Promise<void>;
+}
+
+/** "a.zip (1.2 GB)、b.iso (3.4 GB) 等 5 个文件" — cap the list so the toast stays readable. */
+function describeOversized(items: Array<{ localPath: string; size: number }>): string {
+  const shown = items
+    .slice(0, 3)
+    .map((o) => `${basename(o.localPath)} (${formatBytes(o.size)})`)
+    .join('、');
+  return items.length > 3 ? `${shown} 等 ${items.length} 个文件` : shown;
 }
 
 function createUploadId(): string {
@@ -67,6 +78,25 @@ export function useWorkdirUpload({
   const finishUpload = useCallback(
     async (res: Awaited<ReturnType<typeof window.electronAPI.fileBrowser.uploadLocal>>) => {
       if (!res.ok) {
+        if (res.code === 'FS_TOO_LARGE') {
+          // Nothing was uploaded — name the offenders so the user knows what to
+          // remove, and don't refresh (the tree is untouched).
+          const oversized = res.oversized ?? [];
+          const limitText = formatBytes(res.limit ?? 0);
+          toast.error(
+            oversized.length > 0
+              ? t('ccAgent.workdirBrowse.uploadTooLarge', {
+                  defaultValue: '文件超过上限 {{limit}}，已取消上传：{{files}}',
+                  limit: limitText,
+                  files: describeOversized(oversized),
+                })
+              : t('ccAgent.workdirBrowse.uploadFolderTooLarge', {
+                  defaultValue: '文件夹整体超过上限 {{limit}}，已取消上传',
+                  limit: limitText,
+                }),
+          );
+          return;
+        }
         reportFailure(res.message);
         // Still refresh — partial mkdir / failed extract may have left markers.
         await tree.refresh().catch(() => undefined);

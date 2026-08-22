@@ -2162,10 +2162,12 @@ function ExpandedView({
           toast.dismiss(loadingToastId);
           const skipped = imported.errors?.length ?? 0;
           if (skipped > 0) {
-            toast.success(
+            // Files are missing from the imported project — a success toast would
+            // read as "everything landed". Warn so the gap is visible.
+            toast.warning(
               t('ccAgent.sidebar.awbImportDonePartial', {
                 defaultValue:
-                  '已创建 AWB 项目（{{uploaded}} 个文件，{{skipped}} 个跳过）',
+                  '已创建 AWB 项目，但有 {{skipped}} 项未导入（成功 {{uploaded}} 个文件）',
                 uploaded: imported.uploaded.length,
                 skipped,
               }),

@@ -75,6 +75,41 @@ export const GIT_INTERNAL_SKIP_FILE_NAMES = new Set([
   'description',
 ]);
 
+/** A local file that exceeds the upload cap. */
+export type OversizeEntry = { localPath: string; size: number };
+
+/**
+ * Thrown when packing hits a file (or produces an archive) over the upload cap.
+ * Oversize input aborts the whole pack: a partially-packed tree would land on
+ * the Server looking complete while silently missing files.
+ */
+export type FolderZipTooLargeError = Error & {
+  code: 'FS_TOO_LARGE';
+  /** Files over the per-file cap; empty when the packed archive itself is too big. */
+  oversized: OversizeEntry[];
+  limit: number;
+};
+
+export function createOversizeError(
+  oversized: OversizeEntry[],
+  limit: number,
+): FolderZipTooLargeError {
+  const names = oversized.map((o) => `${o.localPath} (${o.size} bytes)`).join(', ');
+  return Object.assign(new Error(`file too large (max ${limit} bytes): ${names}`), {
+    code: 'FS_TOO_LARGE' as const,
+    oversized,
+    limit,
+  });
+}
+
+export function isFolderZipTooLargeError(err: unknown): err is FolderZipTooLargeError {
+  return (
+    err instanceof Error &&
+    (err as { code?: unknown }).code === 'FS_TOO_LARGE' &&
+    Array.isArray((err as { oversized?: unknown }).oversized)
+  );
+}
+
 /** True when relBase is inside the `.git` directory (including `.git` itself). */
 function isInsideGitDir(relBase: string): boolean {
   return relBase === '.git' || relBase.startsWith('.git/');
@@ -207,27 +242,27 @@ async function walkForZip(
       continue;
     }
 
+    // Only the stat is guarded — the oversize throw below must propagate, not
+    // get swallowed into `errors` (that was the silent-drop bug).
+    let st;
     try {
-      const st = await fs.stat(childAbs);
-      if (!st.isFile()) {
-        skipped.push({ localPath: childAbs, reason: 'stat is not a regular file' });
-        continue;
-      }
-      if (st.size > maxFileBytes) {
-        errors.push({
-          localPath: childAbs,
-          message: `file too large (max ${maxFileBytes} bytes)`,
-        });
-        continue;
-      }
-      files.push({ localPath: childAbs, zipPath: childRel, size: st.size });
-      keptChild = true;
+      st = await fs.stat(childAbs);
     } catch (err) {
       errors.push({
         localPath: childAbs,
         message: err instanceof Error ? err.message : String(err),
       });
+      continue;
     }
+    if (!st.isFile()) {
+      skipped.push({ localPath: childAbs, reason: 'stat is not a regular file' });
+      continue;
+    }
+    if (st.size > maxFileBytes) {
+      throw createOversizeError([{ localPath: childAbs, size: st.size }], maxFileBytes);
+    }
+    files.push({ localPath: childAbs, zipPath: childRel, size: st.size });
+    keptChild = true;
   }
 
   // Directory only had skippable / unreadable children → preserve as empty on server
@@ -297,7 +332,7 @@ export async function packLocalFolderToZip(
         `packed folder too large (${buffer.byteLength} > ${maxZipBytes} bytes); ` +
           `exclude node_modules/build or upload fewer files`,
       ),
-      { code: 'FS_TOO_LARGE' },
+      { code: 'FS_TOO_LARGE' as const, oversized: [] as OversizeEntry[], limit: maxZipBytes },
     );
   }
 

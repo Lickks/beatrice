@@ -7359,6 +7359,8 @@
       "uploadOk": "파일 {{count}}개를 업로드했습니다",
       "uploadEmpty": "업로드할 내용이 없습니다",
       "uploadPartial": "파일 {{count}}개 실패: {{message}}",
+      "uploadTooLarge": "파일이 상한 {{limit}}을 초과하여 업로드를 취소했습니다: {{files}}",
+      "uploadFolderTooLarge": "폴더 전체가 상한 {{limit}}을 초과하여 업로드를 취소했습니다",
       "downloadFailed": "다운로드 실패: {{message}}",
       "downloadOk": "파일 {{count}}개를 다운로드했습니다",
       "pathCopied": "경로를 복사했습니다",

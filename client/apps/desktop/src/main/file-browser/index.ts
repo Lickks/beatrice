@@ -99,7 +99,10 @@ import { awbGitStatus } from '../awb/gitStatus.js';
 import {
   awbTempArchiveRelPath,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
+  isFolderZipTooLargeError,
   packLocalFolderToZip,
+  type FolderZipResult,
+  type OversizeEntry,
 } from '../awb/folderZip.js';
 import { readAwbCacheEndpointId } from '../awb/store.js';
 import { isBinaryFileReadError } from './binaryReadError.js';
@@ -1066,6 +1069,15 @@ export function registerFileBrowserIpc(): void {
       const plannedFiles: Planned[] = [];
       type PlannedFolder = { localPath: string; destRel: string; base: string };
       const plannedFolders: PlannedFolder[] = [];
+      const plannedEmptyDirs: Array<{ relBase: string; dirAbs: string }> = [];
+      // Files over the cap. Collected across the whole plan so the user gets one
+      // rejection listing every offender, instead of fixing them one at a time.
+      const oversized: OversizeEntry[] = [];
+
+      function planEmptyDir(relBase: string, dirAbs: string): void {
+        if (!relBase) return;
+        plannedEmptyDirs.push({ relBase, dirAbs });
+      }
 
       async function ensureEmptyDir(relBase: string, dirAbs: string): Promise<void> {
         if (!relBase) return;
@@ -1097,7 +1109,7 @@ export function registerFileBrowserIpc(): void {
           return;
         }
         if (entries.length === 0) {
-          await ensureEmptyDir(relBase, dirAbs);
+          planEmptyDir(relBase, dirAbs);
           return;
         }
         for (const ent of entries) {
@@ -1112,10 +1124,7 @@ export function registerFileBrowserIpc(): void {
             try {
               const st = await fsPromises.stat(childAbs);
               if (st.size > uploadMax) {
-                errors.push({
-                  localPath: childAbs,
-                  message: `file too large (max ${uploadMax} bytes)`,
-                });
+                oversized.push({ localPath: childAbs, size: st.size });
                 continue;
               }
               plannedFiles.push({ localPath: childAbs, relPath: childRel, size: st.size });
@@ -1136,10 +1145,7 @@ export function registerFileBrowserIpc(): void {
             localPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'upload.bin';
           if (st.isFile()) {
             if (st.size > uploadMax) {
-              errors.push({
-                localPath,
-                message: `file too large (max ${uploadMax} bytes)`,
-              });
+              oversized.push({ localPath, size: st.size });
               continue;
             }
             plannedFiles.push({
@@ -1166,7 +1172,12 @@ export function registerFileBrowserIpc(): void {
         }
       }
 
-      // ── AWB folder zip pipeline ──────────────────────────────────────────
+      // ── AWB folder pack (local only — nothing is uploaded in this pass) ──
+      // Packing every folder before the first upload is what makes an oversize
+      // rejection leave zero files on the Server.
+      const packedFolders: Array<{ folder: PlannedFolder; packed: FolderZipResult }> = [];
+      /** Set when a packed archive as a whole exceeds the cap (no single offender). */
+      let oversizedArchiveMessage: string | null = null;
       for (const folder of plannedFolders) {
         emitProgress({
           phase: 'packing',
@@ -1194,7 +1205,56 @@ export function registerFileBrowserIpc(): void {
             zipBytes: packed.buffer.byteLength,
             errors: packed.errors.length,
           });
+          packedFolders.push({ folder, packed });
+        } catch (err) {
+          if (isFolderZipTooLargeError(err)) {
+            for (const o of err.oversized) oversized.push(o);
+            if (err.oversized.length === 0) oversizedArchiveMessage ??= err.message;
+            continue;
+          }
+          log.warn('AWB folder pack failed', {
+            localPath: folder.localPath,
+            error: String(err),
+          });
+          errors.push({
+            localPath: folder.localPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
 
+      // ── Reject the whole batch when anything exceeds the cap ─────────────
+      // Uploading the rest would land a tree that looks complete but silently
+      // misses files, so nothing goes up until the user is under the limit.
+      if (oversized.length > 0 || oversizedArchiveMessage) {
+        log.info('upload rejected: over size cap', {
+          workdir: args.workdir,
+          limit: uploadMax,
+          oversized: oversized.length,
+          archiveTooLarge: Boolean(oversizedArchiveMessage),
+        });
+        return {
+          ok: false as const,
+          code: 'FS_TOO_LARGE' as const,
+          limit: uploadMax,
+          oversized,
+          message:
+            oversizedArchiveMessage ??
+            `file too large (max ${uploadMax} bytes): ${oversized
+              .map((o) => `${o.localPath} (${o.size} bytes)`)
+              .join(', ')}`,
+          uploaded: [] as Array<{ relPath: string; size: number }>,
+          errors,
+        };
+      }
+
+      for (const { relBase, dirAbs } of plannedEmptyDirs) {
+        await ensureEmptyDir(relBase, dirAbs);
+      }
+
+      // ── AWB folder upload / extract ──────────────────────────────────────
+      for (const { folder, packed } of packedFolders) {
+        try {
           if (packed.files.length === 0 && packed.emptyDirs.length === 0) {
             // Empty folder is a valid upload: just create the destination dir.
             // If everything was filtered (node_modules), still land an empty
@@ -1295,7 +1355,7 @@ export function registerFileBrowserIpc(): void {
             errors: [...errors],
           });
         } catch (err) {
-          log.warn('AWB folder zip pipeline failed', {
+          log.warn('AWB folder upload failed', {
             localPath: folder.localPath,
             error: String(err),
           });
