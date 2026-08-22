@@ -216,6 +216,43 @@ export function registerAwbIpc(): void {
   });
 
   /**
+   * 永久删除一个 AWB 工作区（Server 上的文件和会话记录一并消失）。
+   *
+   * 不进 `awb:rpc` allowlist：破坏性方法只走这条专用通道，参数在 main 侧收敛为
+   * `name` + `confirm_name`（Server 再校验一次全等）。
+   */
+  ipcMain.handle('awb:workspace-delete', async (event, raw: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const confirmName = typeof body.confirmName === 'string' ? body.confirmName.trim() : '';
+    if (!name) throwIpcError('INVALID_PARAMS', 'workspace name required');
+    if (confirmName !== name) {
+      throwIpcError('INVALID_PARAMS', 'confirmName must match workspace name');
+    }
+    if (!readAwbSessionCredentials()) {
+      throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
+    }
+    try {
+      const client = createAwbNodeClient();
+      const result = await client.rpc<{ id?: string; name?: string; deleted?: boolean }>(
+        'workspace_delete',
+        { name, confirm_name: confirmName },
+      );
+      markAwbOk();
+      broadcastAwbWorkspaceChanged();
+      return { deleted: true as const, name: result?.name ?? name };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      markAwbError(msg);
+      if (e instanceof AwbHttpError) {
+        throwIpcError('INTERNAL', `${e.message} [${e.code}]`);
+      }
+      throwIpcError('INTERNAL', msg);
+    }
+  });
+
+  /**
    * Import a local folder tree into a new AWB workspace (content at workspace root).
    * Progress events: `awb:import-local-folder-progress` on the calling webContents.
    */

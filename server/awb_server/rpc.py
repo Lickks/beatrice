@@ -20,9 +20,8 @@ class RpcError(Exception):
         self.http_status = http_status
 
 
-def is_deletable_learn_workspace(name: str) -> bool:
-    """蒸馏临时工作区才能删，用户项目不能走这条 RPC。"""
-    return bool(name) and name.startswith("learn-")
+#: 兜底工作区，所有 ensure 路径都指向它，删掉会连环报错。
+PROTECTED_WORKSPACE_NAMES = frozenset({"default"})
 
 
 def _params(params: Any) -> dict[str, Any]:
@@ -216,7 +215,10 @@ class RpcRouter:
         return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
 
     def workspace_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """删除蒸馏临时工作区。只允许 ``learn-*``，防止误删用户项目。"""
+        """永久删除当前 operator 自己的工作区（账本行 + 磁盘目录）。
+
+        不可逆，所以要求 ``confirm_name`` 与目标工作区名全等；``default`` 永不可删。
+        """
         require_operator(ctx)
         assert ctx.operator is not None
         key = str(params.get("name") or params.get("id") or "").strip()
@@ -225,8 +227,11 @@ class RpcRouter:
         w = self.store.get_workspace(ctx.operator, key)
         if not w:
             raise RpcError("workspace not found", "not_found", 404)
-        if not is_deletable_learn_workspace(w.name):
-            raise RpcError("only learn-* workspaces can be deleted", "forbidden", 403)
+        if w.name in PROTECTED_WORKSPACE_NAMES:
+            raise RpcError(f"workspace {w.name} cannot be deleted", "forbidden", 403)
+        confirm = str(params.get("confirm_name") or "").strip()
+        if confirm != w.name:
+            raise RpcError("confirm_name must match workspace name", "bad_params")
         try:
             deleted = self.store.delete_workspace(ctx.operator, w.id)
         except ValueError as e:

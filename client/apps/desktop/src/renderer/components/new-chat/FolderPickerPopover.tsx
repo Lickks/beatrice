@@ -1,3 +1,5 @@
+import { useCallback, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   CircleAlert,
   Folder,
@@ -13,6 +15,16 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
+import { AwbDeleteProjectDialog } from '@/components/awb/AwbDeleteProjectDialog';
+import {
+  awbWorkspaceNameFromWorkingDir,
+  deleteAwbProject,
+  isAwbWorkspaceDeletable,
+} from '@/lib/awbProjectDelete';
+import { createLogger } from '@/lib/logger';
+import { toast } from '@/lib/toast';
+
+const log = createLogger('FolderPickerPopover');
 
 const RECENT_FOLDERS_KEY = 'cc-agent-recent-folders';
 const MAX_RECENT = 5;
@@ -35,6 +47,8 @@ export interface FolderPickerOption {
     deviceId: string;
     deviceName: string;
   };
+  /** true = AWB Server 工作区行(`awb://<name>`)。行尾的 X 对它是「删除项目」。 */
+  awbWorkspace?: boolean;
 }
 
 /**
@@ -154,6 +168,10 @@ export function FolderPickerPopover({
   children,
 }: FolderPickerPopoverProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
+  // 待删除的 AWB 工作区名；非空即弹确认框（要求手输项目名）。
+  const [awbDeleteName, setAwbDeleteName] = useState<string | null>(null);
   const isProjectPicker = projectOptions !== undefined;
   const effectiveProjectOptions = projectOptions ?? [];
   const recentFolders =
@@ -175,6 +193,11 @@ export function FolderPickerPopover({
   };
 
   const handleRemoveProject = (project: FolderPickerOption) => {
+    if (project.awbWorkspace) {
+      // AWB 行不在 recent_workdirs 里，「移除」对它没有意义；X 的语义是删除项目。
+      setAwbDeleteName(awbWorkspaceNameFromWorkingDir(project.path));
+      return;
+    }
     if (project.remoteDevice) {
       void onRemoveRemoteProject?.(project);
       return;
@@ -183,7 +206,9 @@ export function FolderPickerPopover({
   };
 
   const renderProject = (project: FolderPickerOption) => {
-    const canRemove = !project.remoteDevice || onRemoveRemoteProject !== undefined;
+    const canRemove = project.awbWorkspace
+      ? isAwbWorkspaceDeletable(awbWorkspaceNameFromWorkingDir(project.path))
+      : !project.remoteDevice || onRemoveRemoteProject !== undefined;
     return (
       /* 行容器**不可交互**(Codex review P1):选择与删除是**兄弟**控件。
          之前为了避开 <button> 里嵌 <button> 的非法 HTML,把外层改成 div[role="button"] ——
@@ -244,7 +269,11 @@ export function FolderPickerPopover({
         {canRemove && (
           <button
             type="button"
-            aria-label={t('newChat.folderPicker.removeFromList')}
+            aria-label={
+              project.awbWorkspace
+                ? t('ccAgent.sidebar.projectAction.deleteAwbProject')
+                : t('newChat.folderPicker.removeFromList')
+            }
             onClick={() => handleRemoveProject(project)}
             className={cn(
               // 圆角走 pill:DESIGN.md §5 只允许 8px(内控件)/ 12px(容器)/ 9999px(pill)三档,
@@ -265,6 +294,24 @@ export function FolderPickerPopover({
       </div>
     );
   };
+
+  const runAwbProjectDelete = useCallback(
+    async (workspaceName: string) => {
+      try {
+        const { removedSessionIds } = await deleteAwbProject(workspaceName);
+        // 正在看的会话被连带删掉时留在原地会是一具空壳，跳回列表。
+        if (removedSessionIds.some((id) => location.pathname.includes(id))) {
+          navigate('/cc-agent');
+        }
+        toast.success(t('ccAgent.sidebar.projectAction.deleteAwbDone', { name: workspaceName }));
+      } catch (err) {
+        log.error('[awb project delete]', err);
+        toast.error(t('ccAgent.sidebar.projectAction.deleteAwbFailed'));
+        throw err;
+      }
+    },
+    [location.pathname, navigate, t],
+  );
 
   const handleChooseDifferent = async () => {
     // 远程设备语境下绝不能开本机原生目录对话框:选出来的是**控制端**路径,而草稿里的
@@ -295,6 +342,17 @@ export function FolderPickerPopover({
   };
 
   return (
+    <>
+    {/* 弹窗放在 Popover 之外:确认框是 portal,点进去等于 popover 的「外部点击」,
+        放在 PopoverContent 里会随 popover 关闭一起被卸载。 */}
+    <AwbDeleteProjectDialog
+      open={awbDeleteName !== null}
+      workspaceName={awbDeleteName}
+      onOpenChange={(next) => {
+        if (!next) setAwbDeleteName(null);
+      }}
+      onConfirm={runAwbProjectDelete}
+    />
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent
@@ -499,5 +557,6 @@ export function FolderPickerPopover({
         )}
       </PopoverContent>
     </Popover>
+    </>
   );
 }

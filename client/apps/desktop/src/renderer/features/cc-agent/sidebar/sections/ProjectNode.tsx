@@ -57,6 +57,11 @@ import { RemoteProjectIcon } from '../RemoteProjectIcon';
 import { isDeviceLinkWriteBlocked } from '../../lib/remoteSessionWriteGuard';
 import { projectBulkArchiveActionForStatus } from '../../lib/projectBulkArchiveAction';
 import { getRemoteProjectMachineIdentity } from '../../lib/remoteProjectIdentity';
+import {
+  awbWorkspaceNameFromWorkingDir,
+  isAwbWorkspaceDeletable,
+} from '@/lib/awbProjectDelete';
+import { AWB_REMOTE_HOST_ID } from '../../../../../shared/awbProfile';
 
 const log = createLogger('ProjectNode');
 
@@ -87,6 +92,8 @@ export interface ProjectNodeProps {
   onRenameProject: (project: ProjectNodeData, alias: string) => Promise<void>;
   /** 仅隐藏本地项目的侧栏入口，不改变其中任务的生命周期。 */
   onRemoveFromSidebar: (project: ProjectNodeData) => void;
+  /** 永久删除 AWB 项目（服务器文件 + 会话记录）。仅 AWB 项目会被调用。 */
+  onDeleteProject: (project: ProjectNodeData) => void;
   onSessionClick: SessionClickHandler;
   onAction: (id: string, action: 'delete' | 'archive' | 'archive-now' | 'unarchive') => void;
   onRename: (id: string, title: string) => void;
@@ -129,6 +136,7 @@ export function ProjectNode({
   onToggleProjectPin,
   onRenameProject,
   onRemoveFromSidebar,
+  onDeleteProject,
   onSessionClick,
   onAction,
   onRename,
@@ -151,6 +159,12 @@ export function ProjectNode({
   // device-link 远程项目(被控设备的项目):与 SSH remote 一样隐藏本机 FS 入口,
   // 但徽标用设备 icon 而非 SSH 的 Globe,tooltip 显示设备名。
   const isDeviceLink = project.deviceLinkDeviceId != null;
+  // AWB 项目在 Server 上有真身，可以整个删掉（default 兜底工作区除外）。
+  const awbWorkspaceName =
+    project.remoteHostId === AWB_REMOTE_HOST_ID
+      ? awbWorkspaceNameFromWorkingDir(project.workingDir)
+      : '';
+  const canDeleteAwbProject = isAwbWorkspaceDeletable(awbWorkspaceName);
   const remoteIdentity = getRemoteProjectMachineIdentity(project);
   const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
   const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
@@ -229,6 +243,11 @@ export function ProjectNode({
     setMenuPos(null);
     onRemoveFromSidebar(project);
   }, [onRemoveFromSidebar, project]);
+
+  const handleDeleteProject = useCallback(() => {
+    setMenuPos(null);
+    onDeleteProject(project);
+  }, [onDeleteProject, project]);
 
   return (
     // 两个 data 属性各自服务不同消费者:
@@ -511,6 +530,11 @@ export function ProjectNode({
           {project.scope === 'local' && (
             <DropdownMenuItem onClick={handleRemoveFromSidebar} className={MENU_ITEM_CLASS}>
               {t('ccAgent.sidebar.projectAction.removeFromSidebar')}
+            </DropdownMenuItem>
+          )}
+          {canDeleteAwbProject && (
+            <DropdownMenuItem onClick={handleDeleteProject} className={MENU_ITEM_CLASS}>
+              {t('ccAgent.sidebar.projectAction.deleteAwbProject')}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem

@@ -107,7 +107,9 @@ export async function syncAwbDirToLocal(
 export async function cleanupAwbLearnServerDir(_target: AwbLearnTarget, runId: string): Promise<void> {
   const workspace = awbLearnWorkspaceName(runId);
   const client = getAwbClientOrThrow();
-  await client.rpc('workspace_delete', { name: workspace }).catch(() => undefined);
+  await client
+    .rpc('workspace_delete', { name: workspace, confirm_name: workspace })
+    .catch(() => undefined);
   const { broadcastAwbWorkspaceChanged } = await import('../awb/ipc.js');
   broadcastAwbWorkspaceChanged();
 }

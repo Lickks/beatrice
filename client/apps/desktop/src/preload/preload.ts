@@ -996,6 +996,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('awb:rpc', method, params ?? {}),
     workspaceEnsure: (name: string): Promise<Record<string, unknown>> =>
       ipcRenderer.invoke('awb:workspace-ensure', name),
+    /** 永久删除工作区：Server 上的文件与会话记录一并消失，不可恢复。 */
+    workspaceDelete: (params: {
+      name: string;
+      confirmName: string;
+    }): Promise<{ deleted: true; name: string }> =>
+      ipcRenderer.invoke('awb:workspace-delete', params),
     /**
      * Import local directory contents into a new AWB workspace (root-level files).
      * Used by "新建项目" product path: pick folder → upload → open awb://name session.

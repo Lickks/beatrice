@@ -102,6 +102,8 @@ export interface ProjectsSectionProps {
   onToggleProjectPin: (project: ProjectNodeData, currentlyPinned: boolean) => void;
   onRenameProject: (project: ProjectNodeData, alias: string) => Promise<void>;
   onRemoveFromSidebar: (project: ProjectNodeData) => void;
+  /** 永久删除 AWB 项目（服务器文件 + 会话记录）。 */
+  onDeleteProject: (project: ProjectNodeData) => void;
   onCollapseAll: () => void;
   onExpandAll: () => void;
   /** 段头新建项目：选择一个新项目目录后进入 transient draft route。 */
@@ -147,6 +149,7 @@ export function ProjectsSection({
   onToggleProjectPin,
   onRenameProject,
   onRemoveFromSidebar,
+  onDeleteProject,
   onCollapseAll,
   onExpandAll,
   onCreateProject,
@@ -377,6 +380,7 @@ export function ProjectsSection({
                 onToggleProjectPin={onToggleProjectPin}
                 onRenameProject={onRenameProject}
                 onRemoveFromSidebar={onRemoveFromSidebar}
+                onDeleteProject={onDeleteProject}
                 onSessionClick={onSessionClick}
                 onAction={onAction}
                 onRename={onRename}

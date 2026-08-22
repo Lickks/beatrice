@@ -88,6 +88,12 @@ import {
   awbHideDialogueEntry,
   awbRequireRemoteWorkspace,
 } from '../../../shared/awbProductMode';
+import { AwbDeleteProjectDialog } from '@/components/awb/AwbDeleteProjectDialog';
+import {
+  awbWorkspaceNameFromWorkingDir,
+  deleteAwbProject,
+  isAwbWorkspaceDeletable,
+} from '@/lib/awbProjectDelete';
 import { makerChatStore } from '@/lib/makerChatStore';
 import { discardDraft as discardComposerDraft } from '@/lib/composerDraftStore';
 import { cleanupSessionLayoutPrefs } from '@/lib/sessionLayoutPrefs';
@@ -2412,6 +2418,64 @@ function ExpandedView({
     [confirmDialog, handleClearSelection, setProjectHidden, t],
   );
 
+  /* ---- 删除 AWB 项目（连服务器文件一起删，不可恢复） ---- */
+  const [awbDeleteTarget, setAwbDeleteTarget] = useState<ProjectNode | null>(null);
+  const awbDeleteWorkspaceName = awbDeleteTarget
+    ? awbWorkspaceNameFromWorkingDir(awbDeleteTarget.workingDir)
+    : null;
+
+  const handleDeleteAwbProject = useCallback(
+    (project: ProjectNode) => {
+      const name = awbWorkspaceNameFromWorkingDir(project.workingDir);
+      if (!isAwbWorkspaceDeletable(name)) return;
+      // 运行中的会话还在往这个工作区里写；删掉目录会留下写空气的进程。
+      if (project.sessions.some((session) => displayRunningSessionIds.has(session.id))) {
+        toast.warning(t('ccAgent.sidebar.projectAction.deleteAwbBusy'));
+        return;
+      }
+      setAwbDeleteTarget(project);
+    },
+    [displayRunningSessionIds, t],
+  );
+
+  const runAwbProjectDelete = useCallback(
+    async (workspaceName: string) => {
+      const orderedSessionIdsBeforeDelete = getVisibleSidebarSessionIds(sidebarScrollRef.current);
+      try {
+        const { removedSessionIds } = await deleteAwbProject(workspaceName);
+        const removed = new Set(removedSessionIds);
+        handleClearSelection();
+        railPanelStore.closeAll();
+        await refreshSessions();
+        void refreshWorktrees();
+        if (viewedSessionId && removed.has(viewedSessionId)) {
+          const redirectRoute = await resolveSessionRemovalRedirect(
+            removed,
+            viewedSessionId,
+            orderedSessionIdsBeforeDelete,
+          );
+          navigate(redirectRoute ?? '/cc-agent');
+        }
+        toast.success(
+          t('ccAgent.sidebar.projectAction.deleteAwbDone', { name: workspaceName }),
+        );
+      } catch (err) {
+        log.error('[awb project delete]', err);
+        toast.error(t('ccAgent.sidebar.projectAction.deleteAwbFailed'));
+        throw err;
+      }
+    },
+    [
+      handleClearSelection,
+      navigate,
+      refreshSessions,
+      refreshWorktrees,
+      resolveSessionRemovalRedirect,
+      t,
+      viewedSessionId,
+    ],
+  );
+
   /* ---- Pin / Unpin handler ---- */
   const handleTogglePin = useCallback(
     async (sessionId: string, currentlyPinned: boolean) => {
@@ -3281,6 +3345,7 @@ function ExpandedView({
                     onToggleProjectPin={handleToggleProjectPin}
                     onRenameProject={handleProjectAliasChange}
                     onRemoveFromSidebar={handleRemoveProjectFromSidebar}
+                    onDeleteProject={handleDeleteAwbProject}
                     onSessionClick={handleSessionClick}
                     onAction={handleActionClick}
                     onRename={handleRename}
@@ -3357,6 +3422,7 @@ function ExpandedView({
                     onToggleProjectPin={handleToggleProjectPin}
                     onRenameProject={handleProjectAliasChange}
                     onRemoveFromSidebar={handleRemoveProjectFromSidebar}
+                    onDeleteProject={handleDeleteAwbProject}
                     onCollapseAll={collapse.collapseAll}
                     onExpandAll={collapse.expandAll}
                     onCreateProject={handleCreateProject}
@@ -3478,6 +3544,14 @@ function ExpandedView({
         onRemoveProjectFromSidebar={handleRemoveProjectFromSidebar}
       />
       {deleteScheduleDialog}
+      <AwbDeleteProjectDialog
+        open={awbDeleteTarget !== null}
+        workspaceName={awbDeleteWorkspaceName}
+        onOpenChange={(open) => {
+          if (!open) setAwbDeleteTarget(null);
+        }}
+        onConfirm={runAwbProjectDelete}
+      />
     </>
   );
 }

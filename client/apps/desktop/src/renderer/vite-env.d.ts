@@ -1164,6 +1164,11 @@ interface ElectronAPI {
     }>;
     rpc: (method: string, params?: Record<string, unknown>) => Promise<{ result: unknown }>;
     workspaceEnsure: (name: string) => Promise<Record<string, unknown>>;
+    /** 永久删除工作区：Server 上的文件与会话记录一并消失，不可恢复。 */
+    workspaceDelete: (params: {
+      name: string;
+      confirmName: string;
+    }) => Promise<{ deleted: true; name: string }>;
     importLocalFolderAsWorkspace: (params: {
       localPath: string;
       importId?: string;
