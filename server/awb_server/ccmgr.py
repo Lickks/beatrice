@@ -74,6 +74,64 @@ def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
     return out.encode("utf-8")
 
 
+class _BridgeStats:
+    """cc-mgr 下行流的观测计数器（纯统计，不影响转发行为）。
+
+    量三件事，用来判断流式卡顿的成本到底在哪：
+      - redact_ns: 现状的逐行 json.loads + 遍历 + json.dumps 总耗时
+      - prefilter_ns / prefilter_hits: 字节级 secret 子串预检的代价与命中率
+        （命中率决定「不含 secret 就原样透传」这条快路径能省掉多少）
+      - send_ns: 逐行 send_bytes 的 await 代价（成帧开销）
+    """
+
+    __slots__ = (
+        "lines",
+        "bytes_out",
+        "redact_ns",
+        "redact_max_ns",
+        "redact_max_bytes",
+        "prefilter_ns",
+        "prefilter_hits",
+        "send_ns",
+        "started_at",
+        "last_report_at",
+    )
+
+    def __init__(self) -> None:
+        now = time.perf_counter()
+        self.lines = 0
+        self.bytes_out = 0
+        self.redact_ns = 0
+        self.redact_max_ns = 0
+        self.redact_max_bytes = 0
+        self.prefilter_ns = 0
+        self.prefilter_hits = 0
+        self.send_ns = 0
+        self.started_at = now
+        self.last_report_at = now
+
+    def snapshot(self, operator_id: str, *, final: bool) -> dict[str, Any]:
+        elapsed = max(time.perf_counter() - self.started_at, 1e-9)
+        return {
+            "operator": operator_id,
+            "final": final,
+            "elapsed_s": round(elapsed, 2),
+            "lines": self.lines,
+            "lines_per_s": round(self.lines / elapsed, 1),
+            "mb_out": round(self.bytes_out / 1_048_576, 3),
+            "redact_ms": round(self.redact_ns / 1e6, 1),
+            "redact_pct": round(100.0 * self.redact_ns / 1e9 / elapsed, 1),
+            "redact_max_ms": round(self.redact_max_ns / 1e6, 1),
+            "redact_max_line_kb": round(self.redact_max_bytes / 1024, 1),
+            "prefilter_ms": round(self.prefilter_ns / 1e6, 1),
+            "prefilter_hits": self.prefilter_hits,
+            "send_ms": round(self.send_ns / 1e6, 1),
+        }
+
+
+_BRIDGE_STATS_REPORT_SEC = 5.0
+
+
 class CcMgrError(RuntimeError):
     def __init__(self, message: str, code: str = "ccmgr_error") -> None:
         super().__init__(message)
@@ -554,13 +612,49 @@ class CcMgrHost:
             from .secret_filter import collect_secret_values
 
             secrets = collect_secret_values()
+            secret_bytes = tuple(s.encode("utf-8") for s in secrets)
+            stats = _BridgeStats()
+            perf = time.perf_counter
+            # secrets 为空时 _redact_ndjson_bytes 本就直接返回原 chunk，统计会全零；
+            # 记一行让读日志的人能区分「开销低」和「脱敏根本没启用」。
+            log.info(
+                "cc-mgr bridge perf armed %s",
+                {"operator": operator.id, "secrets": len(secrets)},
+            )
+
+            async def emit(line: bytes) -> None:
+                """转发一行，并顺带记录 redact / 预检 / 成帧三段耗时。"""
+                t0 = perf()
+                hit = any(sb in line for sb in secret_bytes)
+                t1 = perf()
+                out = _redact_ndjson_bytes(line, secrets)
+                t2 = perf()
+                await websocket.send_bytes(out)
+                t3 = perf()
+
+                stats.lines += 1
+                stats.bytes_out += len(out)
+                stats.prefilter_ns += int((t1 - t0) * 1e9)
+                if hit:
+                    stats.prefilter_hits += 1
+                redact_ns = int((t2 - t1) * 1e9)
+                stats.redact_ns += redact_ns
+                if redact_ns > stats.redact_max_ns:
+                    stats.redact_max_ns = redact_ns
+                    stats.redact_max_bytes = len(line)
+                stats.send_ns += int((t3 - t2) * 1e9)
+
+                if t3 - stats.last_report_at >= _BRIDGE_STATS_REPORT_SEC:
+                    stats.last_report_at = t3
+                    log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))
+
             buf = b""
             try:
                 while True:
                     chunk = await reader.read(64 * 1024)
                     if not chunk:
                         if buf:
-                            await websocket.send_bytes(_redact_ndjson_bytes(buf, secrets))
+                            await emit(buf)
                         break
                     buf += chunk
                     while True:
@@ -568,10 +662,12 @@ class CcMgrHost:
                         if nl < 0:
                             break
                         line, buf = buf[: nl + 1], buf[nl + 1 :]
-                        await websocket.send_bytes(_redact_ndjson_bytes(line, secrets))
+                        await emit(line)
             except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:
+                if stats.lines:
+                    log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=True))
                 try:
                     await websocket.close()
                 except (asyncio.CancelledError, Exception):
