@@ -42,6 +42,7 @@ import {
   CircleStop,
   ListTodo,
   LoaderCircle,
+  RotateCw,
   Square,
   SquareTerminal,
   Workflow,
@@ -65,6 +66,7 @@ import {
 import { formatCompactTokens } from '@/lib/usageFormat';
 import type { Message } from '@/lib/ccAgent.types';
 import type { WorkflowProgress } from '../../../../../shared/workflow-progress';
+import type { TaskOutputTail } from '../../../../../shared/task-output';
 import type { TabKindHostContext } from '../../types';
 import type { BackgroundTasksState } from './index';
 import { listSessionTasks, type SessionTaskItem } from './listSessionTasks';
@@ -212,6 +214,20 @@ function canStopItem(item: SessionTaskItem, sessionId: string | null): boolean {
   );
 }
 
+/**
+ * 该行能否进面板内详情:workflow 恒可(详情树 / 结果兜底);bash 需要会话 +
+ * taskId + 输出文件路径三者齐全,否则详情必是空壳,不如退回聊天定位。
+ */
+function canOpenTaskDetail(item: SessionTaskItem, sessionId: string | null): boolean {
+  if (item.kind === 'workflow') return true;
+  if (item.kind !== 'bash') return false;
+  return (
+    Boolean(sessionId) &&
+    Boolean(item.update?.taskId ?? item.taskId) &&
+    Boolean(item.outputFile ?? item.update?.outputFile)
+  );
+}
+
 /** 停止按钮:在飞防连点、失败静默,状态翻转由事件流收口(不改本地状态)。 */
 function StopButton({ sessionId, taskId }: { sessionId: string; taskId: string }) {
   const { t } = useTranslation();
@@ -303,14 +319,16 @@ function TaskRow({
     return parts;
   }, [item, t]);
 
-  // 非 workflow 行的聊天定位:意图 emitter 是 renderer 进程内的,独立侧栏窗口里
+  // 面板内详情:workflow 行恒可进;bash 行在拿得到输出文件时进(否则详情必空,
+  // 退回聊天定位)。两者都在面板内取数,独立侧栏窗口同样可点。
+  // 其余行只能做聊天定位:意图 emitter 是 renderer 进程内的,独立侧栏窗口里
   // 没有聊天流也没有跨窗口中转 —— 点了必然无响应,不给假 affordance(跨窗口
-  // 转发作为后续跟进)。workflow 行(面板内详情)两种宿主都可点。
+  // 转发作为后续跟进)。
+  const canOpenDetail = canOpenTaskDetail(item, sessionId);
   const clickable =
-    item.kind === 'workflow' ||
-    (Boolean(sessionId) && Boolean(item.toolCallClientId) && !isSidebarWindow());
+    canOpenDetail || (Boolean(sessionId) && Boolean(item.toolCallClientId) && !isSidebarWindow());
   const handleClick = useCallback(() => {
-    if (item.kind === 'workflow') {
+    if (canOpenTaskDetail(item, sessionId)) {
       onOpenWorkflow(item.key);
       return;
     }
@@ -474,6 +492,135 @@ function WorkflowDetail({
         ) : (
           <div className="px-2 py-6 text-center text-12 text-[var(--text-tertiary)]">
             {t('rightSidebar.backgroundTasks.noProgress')}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 后台命令详情
+// ---------------------------------------------------------------------------
+
+/**
+ * 后台 Bash 任务详情:命令原文 + 输出文件尾部。
+ *
+ * 输出来源是 Claude Code 写的 `tasks/<taskId>.output`,在工作区之外 —— 经
+ * `maker:get-task-output` 读尾部(AWB 会话由 main 侧路由到 Server RPC)。
+ * 读取策略与 WorkflowDetail 同口径:挂载读一次、任务翻终态再读一次、外加手动
+ * 刷新按钮,**不轮询**(长驻任务的输出可以一直在涨,轮询等于持续 IO)。
+ */
+function BashDetail({
+  item,
+  sessionId,
+  onBack,
+}: {
+  item: SessionTaskItem;
+  sessionId: string | null;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  const taskId = item.update?.taskId ?? item.taskId ?? null;
+  const outputFile = item.outputFile ?? item.update?.outputFile ?? null;
+  const [tail, setTail] = useState<TaskOutputTail | null>(null);
+  const [loading, setLoading] = useState(false);
+  // 手动刷新的触发计数:与终态翻转共用同一个读取 effect,避免两条并行读路径。
+  const [reloadTick, setReloadTick] = useState(0);
+  const isTerminal = item.status !== 'running';
+
+  useEffect(() => {
+    if (!sessionId || !taskId || !outputFile) return;
+    let disposed = false;
+    setLoading(true);
+    void window.electronAPI?.maker
+      ?.getTaskOutput?.(sessionId, taskId, outputFile)
+      .then((res) => {
+        if (disposed) return;
+        // null(未落盘 / 校验不过 / 会话不可达)不清空已有内容:手动刷新恰好
+        // 撞上文件轮转时,把已读到的输出抹掉比留着旧内容更糟。
+        if (res) setTail(res);
+      })
+      .catch(() => {
+        // 静默:best-effort 读取,失败保持上一次内容 / 空占位。
+      })
+      .finally(() => {
+        if (!disposed) setLoading(false);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [sessionId, taskId, outputFile, isTerminal, reloadTick]);
+
+  const handleRefresh = useCallback(() => setReloadTick((v) => v + 1), []);
+  const title = item.title || t(fallbackTitleKey(item.kind));
+  const canRefresh = Boolean(sessionId && taskId && outputFile);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--border-default)] px-2 py-1.5">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label={t('rightSidebar.backgroundTasks.back')}
+          title={t('rightSidebar.backgroundTasks.back')}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+        </button>
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]">
+          <SquareTerminal size={12} aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-13 font-medium leading-5 text-[var(--text-primary)]">
+          {title}
+        </span>
+        {canRefresh && (
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={loading}
+            aria-label={t('rightSidebar.backgroundTasks.refresh')}
+            title={t('rightSidebar.backgroundTasks.refresh')}
+            className={cn(
+              'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+              loading && 'cursor-default opacity-50',
+            )}
+          >
+            <RotateCw size={12} aria-hidden="true" />
+          </button>
+        )}
+        {canStopItem(item, sessionId) && sessionId && item.update?.taskId && (
+          <StopButton sessionId={sessionId} taskId={item.update.taskId} />
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        {item.command && (
+          <div className="mb-2">
+            <div className="mb-1 px-1 text-11 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">
+              {t('rightSidebar.backgroundTasks.command')}
+            </div>
+            <pre className="overflow-x-auto rounded-[8px] bg-[var(--surface-chip)] px-2 py-1.5 text-11 leading-4 text-[var(--text-secondary)]">
+              {item.command}
+            </pre>
+          </div>
+        )}
+        <div className="mb-1 flex items-baseline gap-2 px-1">
+          <span className="text-11 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">
+            {t('rightSidebar.backgroundTasks.output')}
+          </span>
+          {tail?.truncated && (
+            <span className="text-11 leading-4 text-[var(--text-tertiary)]">
+              {t('rightSidebar.backgroundTasks.outputTruncated')}
+            </span>
+          )}
+        </div>
+        {tail?.content ? (
+          <pre className="whitespace-pre-wrap break-words px-1 text-11 leading-4 text-[var(--text-secondary)]">
+            {tail.content}
+          </pre>
+        ) : (
+          <div className="px-2 py-6 text-center text-12 text-[var(--text-tertiary)]">
+            {t('rightSidebar.backgroundTasks.noOutput')}
           </div>
         )}
       </div>
@@ -704,9 +851,11 @@ export function BackgroundTasksBody({
   const focusTaskId = state.focusTaskId ?? null;
   useEffect(() => {
     if (!focusTaskId) return;
-    const target =
-      runningResolved.find((it) => it.kind === 'workflow' && it.taskId === focusTaskId) ??
-      completedResolved.find((it) => it.kind === 'workflow' && it.taskId === focusTaskId);
+    // workflow 与 bash 两类详情都可被卡片定位;bash 的输出文件路径只能来自列表
+    // 行本身(合成兜底拿不到),命不中时不合成,回落列表。
+    const hasDetail = (it: SessionTaskItem) =>
+      (it.kind === 'workflow' || it.kind === 'bash') && it.taskId === focusTaskId;
+    const target = runningResolved.find(hasDetail) ?? completedResolved.find(hasDetail);
     if (target) {
       setSelectedKey(target.key);
     } else {
@@ -732,6 +881,19 @@ export function BackgroundTasksBody({
   const handleBack = useCallback(() => {
     setSelectedKey(null);
   }, []);
+
+  if (selectedItem && selectedItem.kind === 'bash') {
+    // key 换任务时重挂载:BashDetail 持有已读到的输出尾部,原地复用会把上一个
+    // 任务的输出留在新任务的视图里(新任务尚未落盘时尤其明显)。
+    return (
+      <BashDetail
+        key={selectedItem.key}
+        item={selectedItem}
+        sessionId={sessionId}
+        onBack={handleBack}
+      />
+    );
+  }
 
   if (selectedItem && selectedItem.kind === 'workflow') {
     // key 强制换任务时重挂载:WorkflowDetail 内部持有 fileProgress state,原地复用

@@ -5738,6 +5738,45 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   );
 
+  // 后台 Bash 任务(local_bash)输出文件的尾部(只读)。面板的 bash 详情视图用它
+  // 展示 run_in_background 命令的 stdout/stderr。路径来自任务事件的 output_file,
+  // 校验在读取侧(HOME 归属 + tasks/<taskId>.output 形状),校验不过 / 文件未落盘
+  // 一律返回 null,面板显示「暂无输出」。整体 try/catch:best-effort 查询不得污染主流程。
+  ipcMain.handle(
+    MAKER_INVOKE.GET_TASK_OUTPUT,
+    async (_e, sessionId: unknown, taskId: unknown, outputFile: unknown) => {
+      if (typeof sessionId !== 'string' || typeof taskId !== 'string' || !taskId) return null;
+      if (typeof outputFile !== 'string' || !outputFile) return null;
+      try {
+        const live = maker.listActiveSessions().find((x) => x.id === sessionId);
+        let remoteHostId: string | null | undefined = live?.remoteHostId ?? null;
+        if (!live) {
+          // 会话不活跃(重启后看历史):从持久化行拿归属。AWB 行的输出文件仍在
+          // Server 容器里,本机读必空,所以归属判定不能省。
+          const db = getDbClient().drizzle;
+          const rows = await db
+            .select({ remoteHostId: sessions.remoteHostId })
+            .from(sessions)
+            .where(eq(sessions.id, sessionId))
+            .limit(1);
+          if (!rows[0]) return null;
+          remoteHostId = rows[0].remoteHostId;
+        }
+        if (isAwbRemoteHostId(remoteHostId ?? null)) {
+          const { fetchAwbTaskOutput } = await import('../awb/chatTransport.js');
+          return await fetchAwbTaskOutput(sessionId, taskId, outputFile);
+        }
+        // SSH 远程工作区会话:Claude CLI 跑在远端主机,输出文件在远端 HOME,
+        // 本机读必落空 → null(与 workflow 进度同口径)。
+        if (remoteHostId) return null;
+        const { readTaskOutputTail } = await import('../task-output/reader.js');
+        return await readTaskOutputTail(os.homedir(), taskId, outputFile);
+      } catch {
+        return null;
+      }
+    },
+  );
+
   ipcMain.handle(MAKER_INVOKE.GET_CAPABILITIES, (_e, agentKind: unknown) => {
     return {
       ...maker.getCapabilities(requireAgentKind(agentKind)),

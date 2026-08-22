@@ -5161,7 +5161,12 @@
       "back": "戻る",
       "progressSummary": "{{done}}/{{total}} Agent",
       "tokens": "{{value}} tokens",
-      "noProgress": "進行状況の詳細はまだありません"
+      "noProgress": "進行状況の詳細はまだありません",
+      "command": "コマンド",
+      "output": "出力",
+      "outputTruncated": "末尾 64KB のみ表示",
+      "noOutput": "出力はまだありません",
+      "refresh": "更新"
     },
     "resourceUsage": {
       "sections": {

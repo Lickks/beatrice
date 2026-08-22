@@ -20,7 +20,10 @@ import { Spinner } from '@/components/ui/spinner';
 import type { AgentTaskUpdate, ChatMessage } from '@/hooks/useCCAgentChat';
 import { getWorkflowProgressFor, isRemoteSessionSticky } from '@/lib/makerTransport';
 import { openBackgroundTasksTab } from '@/features/right-sidebar/lib/openBackgroundTasksTab';
-import { extractWorkflowTaskId } from '@/features/right-sidebar/plugins/background-tasks/listSessionTasks';
+import {
+  extractBashTaskLaunch,
+  extractWorkflowTaskId,
+} from '@/features/right-sidebar/plugins/background-tasks/listSessionTasks';
 import { WorkflowAgentStrip } from '@/features/right-sidebar/plugins/background-tasks/WorkflowAgentStrip';
 import {
   fileStatusToTaskStatus,
@@ -287,19 +290,22 @@ export function AgentTaskCard({ toolCall, update, result, subagentModel, session
       .finally(() => setStopping(false));
   }, [sessionId, update?.taskId]);
 
-  // workflow 卡整卡点击 → 打开右栏后台任务面板并定位本任务(workflowTaskId 在
-  // 组件顶部与状态修正共用同一次推导)。三者缺一就退回传统展开交互,让
-  // description/summary 就地可读,不做「点了没反应」的假入口。
+  // workflow / 后台命令卡整卡点击 → 打开右栏后台任务面板并定位本任务。两类卡的
+  // 主视图都在面板(workflow 是进度树,bash 是命令输出),就地展开区拿不到这些数据。
+  // 条件缺一就退回传统展开交互,让 description/summary 就地可读,不做「点了没反应」
+  // 的假入口。
   //
   // panelReachable:内嵌宿主(协同 worker 面板 / workdir-browse 窄 rail / Orca
   // split)里右栏显示的是别的会话(或压根没在场),往本会话 bucket 写 tab 用户看
   // 不到 —— 那里必须退回展开区,否则卡片既点不动、又因面板入口化丢掉了展开区。
+  const bashTaskId = update?.taskId ?? (isBash ? extractBashTaskLaunch(result).taskId : undefined);
+  const panelTaskId = isWorkflow ? workflowTaskId : isBash ? bashTaskId : undefined;
   const panelReachable = useSidebarPanelReachable(sessionId);
-  const canOpenInPanel = Boolean(sessionId) && Boolean(workflowTaskId) && panelReachable;
+  const canOpenInPanel = Boolean(sessionId) && Boolean(panelTaskId) && panelReachable;
   const openInPanel = useCallback(() => {
-    if (!sessionId || !workflowTaskId) return;
-    void openBackgroundTasksTab(sessionId, { focusTaskId: workflowTaskId });
-  }, [sessionId, workflowTaskId]);
+    if (!sessionId || !panelTaskId) return;
+    void openBackgroundTasksTab(sessionId, { focusTaskId: panelTaskId });
+  }, [sessionId, panelTaskId]);
 
   // workflow 摘要行:当前运行中 agent 的 phaseTitle + 已收口/总数。收口判定走
   // workflowAgentVisualState 归一(与方块条 / 面板同一词表源,done 与 failed 都算收口)。
@@ -363,9 +369,9 @@ export function AgentTaskCard({ toolCall, update, result, subagentModel, session
         <div className="flex w-full items-start gap-2">
         <button
           type="button"
-          onClick={isWorkflow && canOpenInPanel ? openInPanel : toggle}
+          onClick={canOpenInPanel ? openInPanel : toggle}
           className="flex min-w-0 flex-1 items-start gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          {...(isWorkflow && canOpenInPanel
+          {...(canOpenInPanel
             ? { 'aria-label': t('chat.agentTask.openInPanel') }
             : {
                 'aria-expanded': expanded,
@@ -432,7 +438,7 @@ export function AgentTaskCard({ toolCall, update, result, subagentModel, session
               </span>
             )}
           </span>
-          {isWorkflow && canOpenInPanel ? (
+          {canOpenInPanel ? (
             <PanelRight
               size={14}
               className="mt-1 shrink-0 text-[var(--text-tertiary)]"
@@ -470,9 +476,10 @@ export function AgentTaskCard({ toolCall, update, result, subagentModel, session
         )}
         </div>
 
-        {/* live workflow 卡不渲染展开区(详情在后台任务面板);历史 workflow 卡
-            (无 live taskId,面板无数据)保留展开区兜底展示 description/summary。 */}
-        {!(isWorkflow && canOpenInPanel) && (
+        {/* 能进面板的 workflow / 后台命令卡不渲染展开区(详情在后台任务面板);
+            进不去的(拿不到 taskId、内嵌宿主右栏不可达)保留展开区兜底展示
+            description/summary,不做「点了没反应」的假入口。 */}
+        {!canOpenInPanel && (
           <Collapse open={expanded}>
             <div className="mt-2 border-l-2 border-[var(--agent-actions-rail)] pl-3 text-13 leading-5 text-[var(--text-secondary)]">
               {description && <p className="mb-1">{description}</p>}

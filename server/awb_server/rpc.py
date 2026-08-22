@@ -56,6 +56,7 @@ class RpcRouter:
             "workspace_exec": self.workspace_exec,
             "review_evidence": self.review_evidence,
             "git_status": self.git_status,
+            "git_exec": self.git_exec,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
             "fs_read": self.fs_read,
@@ -87,6 +88,7 @@ class RpcRouter:
             "session_get": self.session_get,
             "session_set_resume": self.session_set_resume,
             "workflow_progress_get": self.workflow_progress_get,
+            "task_output_get": self.task_output_get,
             "worktree_detect": self.worktree_detect,
             "worktree_branches": self.worktree_branches,
             "worktree_suggest_name": self.worktree_suggest_name,
@@ -335,6 +337,35 @@ class RpcRouter:
             return collect_git_status(target)
         except Exception:  # noqa: BLE001 —— 装饰失败就空着，文件树照常
             return {"is_git_repo": False, "files": [], "truncated": False}
+
+    def git_exec(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """桌面「审查」面板的 git 执行通道（读 + 写，以 operator 身份）。
+
+        params: workspace / workspace_name（必填），argv（必填，位置参数数组），
+        cwd（工作区相对子目录，工作树会话传 `.cindy-worktrees/<name>`），
+        stdin / timeout_sec / max_stdout_bytes 可选。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._workspace_root(ctx, params)
+        from .git_exec import GitExecError, run_git_exec
+
+        stdin = params.get("stdin")
+        try:
+            return run_git_exec(
+                self.settings,
+                ctx.operator,
+                root,
+                argv=params.get("argv"),
+                rel_cwd=str(params.get("cwd") or params.get("path") or ""),
+                stdin=stdin if stdin is None else str(stdin),
+                timeout_sec=params.get("timeout_sec") or params.get("timeoutSec"),
+                max_stdout_bytes=params.get("max_stdout_bytes") or params.get("maxStdoutBytes"),
+            )
+        except GitExecError as e:
+            raise RpcError(e.message, e.code) from e
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
 
     # --- fs ---
 
@@ -667,6 +698,37 @@ class RpcRouter:
                 task_id,
             )
         }
+
+    def task_output_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Read the tail of a background Bash task's ``.output`` file.
+
+        Desktop 的「后台任务」面板用它展示 ``run_in_background`` 命令的输出：
+        文件在容器 operator HOME 的 Claude 临时目录下（工作区之外），``fs_read``
+        够不着。路径来自任务事件的 ``output_file``，由 :func:`fsmod.read_task_output`
+        做 HOME 归属 + ``tasks/<taskId>.output`` 形状校验。
+
+        返回 ``{"output": {...}|null}``：文件尚未落盘时 null，桌面据此显示
+        「暂无输出」而不是报错。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
+        path = str(params.get("path") or params.get("output_file") or "").strip()
+        tail = params.get("tail_bytes") or params.get("tailBytes")
+        try:
+            return {
+                "output": fsmod.read_task_output(
+                    path,
+                    task_id,
+                    home_dir=ctx.operator.home_dir,
+                    personal_root=ctx.operator.personal_root,
+                    tail_bytes=int(tail) if tail else fsmod.TASK_OUTPUT_TAIL_BYTES,
+                )
+            }
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid tail_bytes", "bad_params") from e
 
     # --- git worktree (Cindy-parity isolation inside a workspace) ---
 

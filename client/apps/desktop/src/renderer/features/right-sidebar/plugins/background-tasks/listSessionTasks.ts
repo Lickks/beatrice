@@ -44,6 +44,13 @@ export interface SessionTaskItem {
    * 的兜底展示,让「点开面板」在降级场景也不落空。仅 workflow 条目携带。
    */
   resultPreview?: string;
+  /**
+   * 后台 Bash 任务输出文件的绝对路径(仅 bash 条目携带):优先 update.outputFile,
+   * 历史态(重载清空 taskUpdates)从启动回执文本恢复。详情视图据此读输出尾部。
+   */
+  outputFile?: string;
+  /** 后台 Bash 的命令原文(仅 bash 条目,取自 toolInput.command);title 是单行截断版。 */
+  command?: string;
   /** 消息窗口内出现顺序;孤儿 update 排最后。 */
   orderIndex: number;
 }
@@ -198,6 +205,36 @@ export function extractWorkflowTaskId(content: unknown): string | undefined {
   return match?.[1];
 }
 
+/**
+ * 从后台 Bash 的启动回执文本里提取 task id 与输出文件路径。回执形态:
+ * 「Command running in background with ID: <id>. Output is being written to: <abs>.output」。
+ * 与 wf 记录同属**无公开契约**的 SDK 文案,提不到一律 undefined —— 详情视图退回
+ * 「暂无输出」,不误伤。历史会话(重载清空 taskUpdates)只剩这一条恢复路径。
+ */
+export function extractBashTaskLaunch(content: unknown): {
+  taskId?: string;
+  outputFile?: string;
+} {
+  let text: string;
+  if (typeof content === 'string') {
+    text = content;
+  } else if (isRecord(content) || Array.isArray(content)) {
+    try {
+      text = JSON.stringify(content);
+    } catch {
+      return {};
+    }
+  } else {
+    return {};
+  }
+  const taskId = /\bbackground with ID:\s*([A-Za-z0-9_-]{1,64})\b/.exec(text)?.[1];
+  const outputFile = /\bOutput is being written to:\s*(\S+\.output)\b/.exec(text)?.[1];
+  return {
+    ...(taskId ? { taskId } : {}),
+    ...(outputFile ? { outputFile } : {}),
+  };
+}
+
 /** workflow 最终输出的兜底展示上限(详情视图无进度树时用)。 */
 const RESULT_PREVIEW_MAX = 2000;
 
@@ -321,7 +358,20 @@ export function listSessionTasks(input: {
     const derivedTaskId =
       isWorkflowTool && !update?.taskId ? extractWorkflowTaskId(resultContent) : undefined;
 
-    const aliasKeys = [toolUseId, update?.taskId, update?.parentToolUseId, derivedTaskId].filter(
+    // 后台 Bash 的历史兜底:重载清空 taskUpdates 后 taskId / outputFile 只剩启动
+    // 回执文本一条恢复路径,详情视图靠这两项才能继续读输出。
+    const bashLaunch =
+      toolName === 'Bash' && (!update?.taskId || !update?.outputFile)
+        ? extractBashTaskLaunch(resultContent)
+        : undefined;
+
+    const aliasKeys = [
+      toolUseId,
+      update?.taskId,
+      update?.parentToolUseId,
+      derivedTaskId,
+      bashLaunch?.taskId,
+    ].filter(
       (k): k is string => typeof k === 'string' && k.length > 0,
     );
     // 同一任务已出过行(重复 toolCall / 别名撞车)→ 跳过,首行为准。
@@ -346,8 +396,11 @@ export function listSessionTasks(input: {
     const provider: SessionTaskItem['provider'] =
       update?.provider ?? (toolName.startsWith('collab:') ? 'codex' : 'claude-code');
 
-    const taskId = update?.taskId ?? derivedTaskId;
+    const taskId = update?.taskId ?? derivedTaskId ?? bashLaunch?.taskId;
     const resultPreview = kind === 'workflow' ? clipResultText(resultContent) : undefined;
+    const outputFile =
+      kind === 'bash' ? (update?.outputFile ?? bashLaunch?.outputFile) : undefined;
+    const command = kind === 'bash' ? readInputString(toolInput, ['command']) : undefined;
     items.push({
       // key 用统一 taskId 链(含 derivedTaskId):恢复行先出现、快照水合后 update
       // 才到时 key 不得从 toolUseId 翻成 taskId —— 详情视图按 key 选中,翻 key 会
@@ -362,6 +415,8 @@ export function listSessionTasks(input: {
       toolCallClientId: msg.clientId,
       ...(toolUseId ? { toolUseId } : {}),
       ...(resultPreview !== undefined ? { resultPreview } : {}),
+      ...(outputFile ? { outputFile } : {}),
+      ...(command ? { command } : {}),
       orderIndex: i,
     });
   }
@@ -394,6 +449,7 @@ export function listSessionTasks(input: {
         status: update.status,
         provider: update.provider,
         update,
+        ...(kind === 'bash' && update.outputFile ? { outputFile: update.outputFile } : {}),
         orderIndex: orphanOrder++,
       });
     }

@@ -5191,7 +5191,12 @@
       "back": "Back",
       "progressSummary": "{{done}}/{{total}} agents",
       "tokens": "{{value}} tokens",
-      "noProgress": "No progress details yet"
+      "noProgress": "No progress details yet",
+      "command": "Command",
+      "output": "Output",
+      "outputTruncated": "Showing last 64KB only",
+      "noOutput": "No output yet",
+      "refresh": "Refresh"
     },
     "resourceUsage": {
       "sections": {

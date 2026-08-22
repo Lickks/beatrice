@@ -13,6 +13,7 @@ import {
 } from '../../shared/awbProfile.js';
 import { createLogger } from '../logger.js';
 import type { WorkflowProgress } from '../../shared/workflow-progress.js';
+import type { TaskOutputTail } from '../../shared/task-output.js';
 import { AwbHttpClient, AwbHttpError } from './httpClient.js';
 import { createAwbNodeClient } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
@@ -457,6 +458,39 @@ export async function fetchAwbWorkflowProgress(
     return progress;
   } catch (err) {
     log.warn('fetchAwbWorkflowProgress failed', {
+      desktopSessionId,
+      taskId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+/**
+ * 后台 Bash 任务输出文件的尾部(只读,best-effort)。
+ *
+ * 文件在 Server 容器 operator HOME 的 Claude 临时目录下,工作区外 —— `fs_read`
+ * 够不着,走专用 RPC。路径由任务事件的 `output_file` 提供,Server 侧再做 HOME
+ * 归属与 `tasks/<taskId>.output` 形状校验。读不到一律返回 null,由面板显示
+ * 「暂无输出」。
+ */
+export async function fetchAwbTaskOutput(
+  desktopSessionId: string,
+  taskId: string,
+  outputFile: string,
+  tailBytes?: number,
+): Promise<TaskOutputTail | null> {
+  if (!taskId || !outputFile) return null;
+  try {
+    const res = await client().rpc<{ output?: TaskOutputTail | null }>('task_output_get', {
+      task_id: taskId,
+      path: outputFile,
+      ...(tailBytes ? { tail_bytes: tailBytes } : {}),
+    });
+    const output = res?.output;
+    return output && typeof output.content === 'string' ? output : null;
+  } catch (err) {
+    log.warn('fetchAwbTaskOutput failed', {
       desktopSessionId,
       taskId,
       err: err instanceof Error ? err.message : String(err),

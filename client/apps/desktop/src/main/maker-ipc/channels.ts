@@ -112,6 +112,14 @@ export const MAKER_INVOKE = {
    * 读不到 / 解析失败一律返回 null,renderer 据此回退到 workflow 级卡片。
    */
   GET_WORKFLOW_PROGRESS: 'maker:get-workflow-progress',
+  /**
+   * 读取后台 Bash 任务(local_bash)输出文件的尾部。只读。
+   * 入参 (sessionId, taskId, outputFile);路径来自任务事件的 output_file,main 侧校验
+   * 它落在 HOME 内且形如 `tasks/<taskId>.output` 才读,只取尾部(长驻任务输出可达
+   * 几百 MB)。AWB 会话走 Server RPC(文件在容器 operator HOME);读不到 / 校验不过
+   * 一律返回 null,面板显示「暂无输出」。
+   */
+  GET_TASK_OUTPUT: 'maker:get-task-output',
   GET_CAPABILITIES: 'maker:get-capabilities',
   /**
    * device-link 远程草稿镜像:控制端为被控设备新建项目草稿时,经隧道读被控端**当前

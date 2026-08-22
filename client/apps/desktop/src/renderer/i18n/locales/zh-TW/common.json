@@ -5161,7 +5161,12 @@
       "back": "返回",
       "progressSummary": "{{done}}/{{total}} Agent",
       "tokens": "{{value}} tokens",
-      "noProgress": "暫無進度詳情"
+      "noProgress": "暫無進度詳情",
+      "command": "命令",
+      "output": "輸出",
+      "outputTruncated": "僅顯示最後 64KB",
+      "noOutput": "暫無輸出",
+      "refresh": "重新整理"
     },
     "resourceUsage": {
       "sections": {

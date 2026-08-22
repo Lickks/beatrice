@@ -5161,7 +5161,12 @@
       "back": "뒤로",
       "progressSummary": "{{done}}/{{total}} Agent",
       "tokens": "{{value}} tokens",
-      "noProgress": "진행 상황 정보가 아직 없습니다"
+      "noProgress": "진행 상황 정보가 아직 없습니다",
+      "command": "명령",
+      "output": "출력",
+      "outputTruncated": "마지막 64KB만 표시",
+      "noOutput": "출력이 아직 없습니다",
+      "refresh": "새로 고침"
     },
     "resourceUsage": {
       "sections": {

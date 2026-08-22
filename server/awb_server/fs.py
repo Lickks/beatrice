@@ -2041,6 +2041,82 @@ def fs_read(
     }
 
 
+TASK_OUTPUT_TAIL_BYTES = 64 * 1024
+
+
+def read_task_output(
+    abs_path: str,
+    task_id: str,
+    *,
+    home_dir: Path | str | None,
+    personal_root: Path | str | None = None,
+    tail_bytes: int = TASK_OUTPUT_TAIL_BYTES,
+) -> dict[str, Any] | None:
+    """Read the tail of a Claude background task output file.
+
+    ``run_in_background`` 的 Bash 任务把 stdout/stderr 写在 operator HOME 下的
+    ``<claude tmp>/<project>/<session>/tasks/<taskId>.output``——工作区之外，
+    所以 :func:`fs_read` 够不着。桌面把任务事件里的绝对路径原样交上来，这里做
+    形状校验后只读**尾部**：长驻任务（dev server 等）的输出可以涨到几百 MB。
+
+    可读范围被钉死在「某个真实后台任务自己的输出文件」：路径必须落在 operator
+    HOME 内，父目录名为 ``tasks``，文件名恰为 ``<task_id>.output``。形状不符一律
+    ``fs_path_forbidden``，不构成任意文件读取。文件不存在返回 ``None``（任务刚
+    启动尚未落盘是常态，不是错误）。
+    """
+    task_id = str(task_id or "").strip()
+    if not task_id or "/" in task_id or "\\" in task_id or task_id in (".", ".."):
+        raise FsError("task_id required", "bad_params")
+    raw = str(abs_path or "").strip()
+    if not raw:
+        raise FsError("path required", "bad_params")
+
+    home = _operator_home_dir(
+        Path(personal_root) if personal_root is not None else None,
+        Path(home_dir) if home_dir is not None else None,
+    )
+    if home is None:
+        raise FsError("operator home unavailable", "fs_path_forbidden")
+
+    target = Path(raw)
+    if not target.is_absolute():
+        raise FsError("path must be absolute", "fs_path_invalid")
+    try:
+        target = target.resolve()
+    except OSError as e:
+        raise FsError("path not resolvable", "fs_path_invalid") from e
+    try:
+        target.relative_to(home)
+    except ValueError as e:
+        raise FsError("path escapes operator home", "fs_path_escape") from e
+    if target.name != f"{task_id}.output" or target.parent.name != "tasks":
+        raise FsError("not a task output file", "fs_path_forbidden")
+    if personal_root is not None:
+        assert_not_operator_state(target, personal_root)
+
+    if not target.exists():
+        return None
+    _reject_special_file(target, op="read")
+    if not target.is_file():
+        raise FsError("not a file", "fs_not_file")
+
+    size = target.stat().st_size
+    cap = max(1024, int(tail_bytes))
+    start = max(0, size - cap)
+    with target.open("rb") as fh:
+        if start:
+            fh.seek(start)
+        data = fh.read(cap)
+    # 尾部截断会切断多字节字符，输出本身也未必是干净 utf-8 —— 用 replace 而不是
+    # 拒绝：这是给人看的日志尾巴，少数坏字节不该让整次读取失败。
+    return {
+        "path": str(target),
+        "size": size,
+        "truncated": start > 0,
+        "content": data.decode("utf-8", errors="replace"),
+    }
+
+
 def fs_write(
     root: Path,
     rel: str,

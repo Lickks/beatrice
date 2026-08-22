@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { Message } from '@/lib/ccAgent.types';
 import type { AgentTaskUpdate } from '@/lib/makerChatStore';
 
-import { listSessionTasks } from '../listSessionTasks';
+import { extractBashTaskLaunch, listSessionTasks } from '../listSessionTasks';
 
 // ---------------------------------------------------------------------------
 // 构造器:Message 必填字段(id/clientId/sessionId/role/content/toolUseId/
@@ -551,5 +551,57 @@ describe('listSessionTasks 未知 taskType', () => {
       ['w1', 'workflow'],
       ['b1', 'bash'],
     ]);
+  });
+});
+
+describe('listSessionTasks 后台 Bash 输出定位', () => {
+  it('后台 Bash:命令原文与输出文件路径进条目(详情视图读输出要用)', () => {
+    const bash = makeUpdate({
+      taskId: 'b1',
+      taskType: 'local_bash',
+      outputFile: '/home/op/tmp/claude-1/p/s/tasks/b1.output',
+    });
+    const { running } = listSessionTasks({
+      messages: [toolUse('c1', 'tu-1', 'Bash', { command: 'pnpm dev', run_in_background: true })],
+      taskUpdates: new Map<string, AgentTaskUpdate>([['tu-1', bash]]),
+      isSessionStreaming: true,
+    });
+    expect(running).toHaveLength(1);
+    expect(running[0].kind).toBe('bash');
+    expect(running[0].command).toBe('pnpm dev');
+    expect(running[0].outputFile).toBe('/home/op/tmp/claude-1/p/s/tasks/b1.output');
+  });
+
+  it('后台 Bash 历史态:taskUpdates 清空后仍从启动回执恢复 taskId 与输出文件', () => {
+    const receipt =
+      'Command running in background with ID: bfh0iku93. Output is being written to: ' +
+      '/home/op/tmp/claude-1/p/s/tasks/bfh0iku93.output. You will be notified.';
+    const { completed } = listSessionTasks({
+      messages: [
+        toolUse('c1', 'tu-1', 'Bash', { command: 'pnpm dev', run_in_background: true }),
+        toolResult('c2', 'tu-1', receipt),
+      ],
+      taskUpdates: undefined,
+      isSessionStreaming: false,
+    });
+    expect(completed).toHaveLength(1);
+    expect(completed[0].taskId).toBe('bfh0iku93');
+    expect(completed[0].outputFile).toBe('/home/op/tmp/claude-1/p/s/tasks/bfh0iku93.output');
+  });
+});
+
+describe('extractBashTaskLaunch', () => {
+  it('从启动回执文本里取 taskId 与输出文件', () => {
+    expect(
+      extractBashTaskLaunch(
+        'Command running in background with ID: abc123. Output is being written to: /h/tasks/abc123.output.',
+      ),
+    ).toEqual({ taskId: 'abc123', outputFile: '/h/tasks/abc123.output' });
+  });
+
+  it('非回执文本 / 非字符串一律空对象(提不到不误伤)', () => {
+    expect(extractBashTaskLaunch('done')).toEqual({});
+    expect(extractBashTaskLaunch(undefined)).toEqual({});
+    expect(extractBashTaskLaunch(123)).toEqual({});
   });
 });

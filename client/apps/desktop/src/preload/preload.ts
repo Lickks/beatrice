@@ -5166,6 +5166,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<import('../shared/workflow-progress').WorkflowProgress | null> =>
       ipcRenderer.invoke('maker:get-workflow-progress', sessionId, taskId),
 
+    // 后台 Bash 任务输出文件的尾部(只读)。读不到 / 校验不过返回 null,由面板
+    // 显示「暂无输出」。路径来自任务事件的 output_file。
+    getTaskOutput: (
+      sessionId: string,
+      taskId: string,
+      outputFile: string,
+    ): Promise<import('../shared/task-output').TaskOutputTail | null> =>
+      ipcRenderer.invoke('maker:get-task-output', sessionId, taskId, outputFile),
+
     // 模型供应商目录（只读）—— 内置目录元数据 + 各供应商实时连接状态。
     listProviders: (): Promise<{
       dataOwnerId: string | null;

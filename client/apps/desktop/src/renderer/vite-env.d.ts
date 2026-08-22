@@ -4702,6 +4702,12 @@ interface ElectronAPI {
       sessionId: string,
       taskId: string,
     ) => Promise<import('../shared/workflow-progress').WorkflowProgress | null>;
+    /** 后台 Bash 任务输出文件尾部(只读);读不到 / 校验不过返回 null → 面板显示「暂无输出」。 */
+    getTaskOutput: (
+      sessionId: string,
+      taskId: string,
+      outputFile: string,
+    ) => Promise<import('../shared/task-output').TaskOutputTail | null>;
 
     // 模型供应商目录（只读）—— 内置目录元数据 + 各供应商实时连接状态。
     listProviders: () => Promise<{
