@@ -1292,6 +1292,9 @@ if (!app.isPackaged) {
   const cdpPortOverride = process.env.XDT_CDP_PORT;
   const cdpPort = cdpPortOverride && /^\d{2,5}$/.test(cdpPortOverride) ? cdpPortOverride : '9222';
   app.commandLine.appendSwitch('remote-debugging-port', cdpPort);
+  // Dev CDP clients (Python / Playwright) send an Origin header; Chromium
+  // rejects them unless this switch is set. Packaged builds never open CDP.
+  app.commandLine.appendSwitch('remote-allow-origins', '*');
 }
 
 // ── Webview hardener (RSB Phase 4) ──────────────────────────────────────

@@ -60,8 +60,9 @@ export function useSshRoot(sessionId: string | null, workspaceWorkdir: string) {
       try {
         const res = (await window.electronAPI.awb.rpc('ssh_target_get', {
           session_id: sessionId,
-        })) as { target?: SshTarget | null } | null;
-        if (!cancelled) setTarget(res?.target ?? null);
+        })) as { result?: { target?: SshTarget | null }; target?: SshTarget | null } | null;
+        const target = res?.result?.target ?? res?.target ?? null;
+        if (!cancelled) setTarget(target);
       } catch {
         // No Server / no binding: the switcher simply doesn't appear.
         if (!cancelled) setTarget(null);
