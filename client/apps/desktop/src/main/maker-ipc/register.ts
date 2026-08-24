@@ -428,6 +428,7 @@ import {
   onToolResultFullEvent,
   onToolUseEvent,
   preserveTurnPersistStateForBackground,
+  sealAssistantBlockForLateFinal,
   markAutoResumeOutcome,
   onTurnErrorEvent,
   prepareSyntheticToolEventForBroadcast,
@@ -11248,7 +11249,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // releasing the boundary; otherwise its last progress line is later treated
     // as a legacy final answer by title regeneration. Preserve the last Assistant
     // id for a rare late paired done so usage attribution still has a target.
-    flushAssistantBlock(sessionId, null);
+    // 迟到的 SDK final 快照要复用这一行,不能再插一条重复的 assistant 行。
+    sealAssistantBlockForLateFinal(sessionId, null);
     const abortedAssistantPersistId = consumeLastAssistantPersistId(sessionId);
     const abortedBoundaryAssistantPersistId = consumeLastTopLevelAssistantPersistId(sessionId);
     flushOrphanToolResults(sessionId, null);
