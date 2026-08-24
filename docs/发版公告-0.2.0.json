@@ -23,19 +23,10 @@
           ]
         },
         {
-          "id": "file-tree-git",
+          "id": "file-tree",
           "emoji": "🌲",
-          "title": "文件变更一眼看清",
-          "text": "文件树会标记有改动的文件，也能只看变更过的文件。",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "file-tree-refresh",
-          "emoji": "🔄",
-          "title": "文件变更实时刷新",
-          "text": "文件树即时反映文件变化，展开的目录自动更新。",
+          "title": "文件树更顺手",
+          "text": "文件树会标记有改动的文件，也能只看变更过的文件；文件变化即时反映，展开的目录自动更新。",
           "contributors": [
             "Marcus"
           ]
@@ -59,19 +50,10 @@
           ]
         },
         {
-          "id": "stability",
+          "id": "stability-fixes",
           "emoji": "🔧",
-          "title": "会话连接更稳",
-          "text": "优化断线恢复，长时间使用不易中断。",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "usage",
-          "emoji": "📊",
-          "title": "用量统计更准",
-          "text": "用量读数更贴近实际消耗。",
+          "title": "其他稳定修复",
+          "text": "优化断线恢复，长时间使用不易中断；用量读数更贴近实际消耗。",
           "contributors": [
             "Marcus"
           ]
@@ -100,19 +82,10 @@
           ]
         },
         {
-          "id": "file-tree-git",
+          "id": "file-tree",
           "emoji": "🌲",
-          "title": "See file changes at a glance",
-          "text": "The file tree highlights changed files and lets you show only modified ones.",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "file-tree-refresh",
-          "emoji": "🔄",
-          "title": "Real-time file updates",
-          "text": "The file tree reflects file changes immediately, and open folders update automatically.",
+          "title": "A handier file tree",
+          "text": "The file tree highlights changed files and lets you show only modified ones; changes appear immediately and open folders update on their own.",
           "contributors": [
             "Marcus"
           ]
@@ -136,19 +109,10 @@
           ]
         },
         {
-          "id": "stability",
+          "id": "stability-fixes",
           "emoji": "🔧",
-          "title": "More stable connections",
-          "text": "Improved disconnection recovery for fewer interruptions during long sessions.",
-          "contributors": [
-            "Marcus"
-          ]
-        },
-        {
-          "id": "usage",
-          "emoji": "📊",
-          "title": "More accurate usage",
-          "text": "Usage numbers now reflect actual consumption more closely.",
+          "title": "Other stability fixes",
+          "text": "Disconnection recovery is smoother during long sessions, and usage numbers now reflect actual consumption more closely.",
           "contributors": [
             "Marcus"
           ]
