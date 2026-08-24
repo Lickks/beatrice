@@ -35,9 +35,9 @@
 //                                   该环境的机器打版本无关包时用它
 //
 // 产物: <仓库根>/release/<version|unversioned>/client/<platform-arch>/
-//   cindy-<version|unversioned>-Setup.exe / -<arch>.dmg /
+//   beatrice-<version|unversioned>-Setup.exe / -<arch>.dmg /
 //              -<amd64|arm64>.deb                        安装包
-//   cindy-<version>-hotfix.zip                           热更包(仅有版本时)
+//   beatrice-<version>-hotfix.zip                        热更包(仅有版本时)
 //   build-info.json                                      发布侧唯一输入
 // =============================================================================
 
