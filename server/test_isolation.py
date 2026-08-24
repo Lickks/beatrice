@@ -865,6 +865,54 @@ def test_build_bwrap_command_shape() -> None:
             raise AssertionError("expected isolation_sandbox_cwd_escape")
 
 
+def test_build_bwrap_command_extra_binds_for_ssh_helper() -> None:
+    """SSH helper is not the agent, but still needs its bundle and socket dir."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "alice"
+        (root / "home").mkdir(parents=True)
+        (root / "workspaces" / "default").mkdir(parents=True)
+        sock_dir = root / "state" / "ssh"
+        sock_dir.mkdir(parents=True)
+        bundle = root / "beatrice-ssh.cjs"
+        bundle.write_text("// bundle", encoding="utf-8")
+        outside = Path(td) / "other-operator" / "state" / "ssh"
+        outside.mkdir(parents=True)
+        op = make_operator(
+            personal_root=str(root),
+            home_dir=str(root / "home"),
+        )
+        cwd = root / "workspaces" / "default"
+        argv = build_bwrap_command(
+            op,
+            ["node", str(bundle), "--serve"],
+            cwd=cwd,
+            uid=30001,
+            gid=30001,
+            include_agent_tools=False,
+            extra_ro_binds=[str(bundle)],
+            extra_binds=[str(sock_dir)],
+        )
+        joined = " ".join(argv)
+        assert f"--ro-bind {bundle.resolve()} {bundle.resolve()}" in joined
+        assert f"--bind {sock_dir.resolve()} {sock_dir.resolve()}" in joined
+        assert f"--bind {root.resolve()} {root.resolve()}" not in joined
+        assert "/opt/awb/cc-mgr" not in joined
+        try:
+            build_bwrap_command(
+                op,
+                ["node", "--serve"],
+                cwd=cwd,
+                uid=30001,
+                gid=30001,
+                include_agent_tools=False,
+                extra_binds=[str(outside)],
+            )
+        except IsolationError as e:
+            assert e.code == "isolation_sandbox_bind_escape"
+        else:
+            raise AssertionError("expected isolation_sandbox_bind_escape")
+
+
 def test_harden_data_dir_modes() -> None:
     with tempfile.TemporaryDirectory() as td:
         data = Path(td)

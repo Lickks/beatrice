@@ -104,6 +104,37 @@ def test_socket_lives_under_the_operator_state_tree(tmp_path: Path) -> None:
     assert sock == Path(op.home_dir).parent / "state" / "ssh" / "helper.sock"
 
 
+def test_spawn_binds_bundle_and_socket_dir(tmp_path: Path, monkeypatch) -> None:
+    """Helper sandbox must see beatrice-ssh.cjs and state/ssh, not the agent tree."""
+    from awb_server import sshhelper as sshhelper_mod
+
+    op = _operator(tmp_path)
+    bundle = tmp_path / "beatrice-ssh.cjs"
+    bundle.write_text("// bundle", encoding="utf-8")
+    helper = SshHelperHost(Settings(), bundle=bundle)
+    captured: dict = {}
+
+    class _Alive:
+        def poll(self):
+            return None
+
+    def _fake_spawn(_settings, _op, cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return _Alive()
+
+    monkeypatch.setattr(sshhelper_mod, "spawn_as_operator", _fake_spawn)
+    monkeypatch.setattr(sshhelper_mod, "ensure_os_tree", lambda *_a, **_k: None)
+    monkeypatch.setattr(helper, "_socket_alive", lambda _sock: True)
+
+    sock = helper._spawn(op, helper.socket_path(op))
+    assert sock == helper.socket_path(op)
+    assert captured["kwargs"]["include_agent_tools"] is False
+    assert captured["kwargs"]["extra_ro_binds"] == [str(bundle)]
+    assert captured["kwargs"]["extra_binds"] == [str(helper.socket_path(op).parent)]
+    assert captured["cmd"][1] == str(bundle)
+
+
 def test_call_round_trips_ndjson(tmp_path: Path, monkeypatch) -> None:
     helper, op, daemon = _helper_against(
         tmp_path, {"ok": True, "data": {"version": "0.0.1", "connections": 2}}, monkeypatch

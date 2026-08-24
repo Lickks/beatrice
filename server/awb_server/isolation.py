@@ -672,6 +672,26 @@ def wrap_undumpable(cmd: list[str]) -> list[str]:
     return [str(py), "/opt/awb/libexec/awb-undumpable.py", *cmd]
 
 
+def _already_bound(args: list[str], dest: str) -> bool:
+    for i, flag in enumerate(args):
+        if flag in ("--ro-bind", "--bind") and i + 2 < len(args) and args[i + 2] == dest:
+            return True
+    return False
+
+
+def _validate_extra_bind(path: Path, personal: Path) -> Path:
+    """Writable extra binds must stay inside the operator tree."""
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(personal)
+    except ValueError as e:
+        raise IsolationError(
+            f"extra bind {resolved} is outside personal_root {personal}",
+            "isolation_sandbox_bind_escape",
+        ) from e
+    return resolved
+
+
 def build_bwrap_command(
     op: Operator,
     cmd: list[str],
@@ -682,6 +702,8 @@ def build_bwrap_command(
     include_agent_tools: bool = True,
     hide_paths: list[str] | None = None,
     readonly_personal: bool = False,
+    extra_ro_binds: list[str] | None = None,
+    extra_binds: list[str] | None = None,
 ) -> list[str]:
     """Build ``bwrap`` argv: only personal_root is writable; minimal ro runtime.
 
@@ -697,6 +719,11 @@ def build_bwrap_command(
     ``readonly_personal=True`` mounts the operator tree read-only (quota hard
     wall for /term when the workspace is over its disk quota): in-sandbox writes
     fail with EROFS while reads / cleanup still work.
+
+    ``extra_ro_binds`` / ``extra_binds`` are for daemons that are not the agent
+    (SSH helper): they need a specific host bundle and a writable socket dir
+    without taking the whole cc-mgr / Claude tool set. Writable extra binds
+    must stay under ``personal_root``.
     """
     if not cmd:
         raise IsolationError("empty command for bwrap", "isolation_sandbox_empty_cmd")
@@ -818,6 +845,28 @@ def build_bwrap_command(
                 bind_flag = "--ro-bind" if readonly_personal else "--bind"
                 args.extend([bind_flag, str(src), str(src)])
 
+    extra_ro_paths = [
+        Path(raw).resolve() for raw in extra_ro_binds or () if Path(raw).exists()
+    ]
+    extra_rw_paths = [
+        _validate_extra_bind(Path(raw), personal)
+        for raw in extra_binds or ()
+        if Path(raw).exists() or Path(raw).is_symlink()
+    ]
+    extra_dests = [str(p) for p in extra_ro_paths] + [str(p) for p in extra_rw_paths]
+    _declare_bind_parent_dirs(
+        args,
+        [dest.replace("\\", "/") for dest in extra_dests if dest.startswith("/")],
+    )
+    for path in extra_ro_paths:
+        dest = str(path)
+        if not _already_bound(args, dest):
+            args.extend(["--ro-bind", dest, dest])
+    for path in extra_rw_paths:
+        dest = str(path)
+        if not _already_bound(args, dest):
+            args.extend(["--bind", dest, dest])
+
     if not include_agent_tools:
         # Mask agent binaries AFTER user trees are bound.
         # - file: /dev/null overlay → exec fails
@@ -876,6 +925,8 @@ def spawn_as_operator(
     stdin: Any = None,
     include_agent_tools: bool = True,
     hide_paths: list[str] | None = None,
+    extra_ro_binds: list[str] | None = None,
+    extra_binds: list[str] | None = None,
     enforce_workspace_quota: bool = True,
 ) -> subprocess.Popen:
     """Spawn ``cmd`` as the operator's Linux identity.
@@ -884,6 +935,8 @@ def spawn_as_operator(
 
     ``include_agent_tools=False`` is for interactive /term shells: do not expose
     cc-mgr / Claude CLI tooling inside the sandbox (see ``build_bwrap_command``).
+    Pass ``extra_ro_binds`` / ``extra_binds`` for non-agent daemons that still
+    need a specific bundle or socket directory.
 
     Personal workspace quota: over quota ⇒ refuse to start agent/cc-mgr
     processes (L2 gate, covers new turns/daemons); interactive /term may still
@@ -942,6 +995,8 @@ def spawn_as_operator(
             gid=target_gid,
             include_agent_tools=include_agent_tools,
             hide_paths=hide_paths,
+            extra_ro_binds=extra_ro_binds,
+            extra_binds=extra_binds,
             readonly_personal=readonly_personal,
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
