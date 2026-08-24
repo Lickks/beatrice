@@ -150,7 +150,7 @@ describe('RemoteQuery', () => {
     await collect(remote, 1);
     await remote.send({ type: 'user', text: 'hello' });
     // echo + result
-    const more = await collect(remote, 2);
+    const more = await collectAgent(remote, 2);
     expect((more[0] as { type: string }).type).toBe('assistant');
     expect((more[1] as { type: string }).type).toBe('result');
     await remote.close();
@@ -384,7 +384,7 @@ describe('RemoteQuery', () => {
     });
     // Push a user message and assert we see echo (new events).
     await remote.send({ type: 'user', text: 'after-attach' });
-    const events = await collect(remote, 2);
+    const events = await collectAgent(remote, 2);
     expect((events[0] as { type: string }).type).toBe('assistant');
     expect((events[1] as { type: string }).type).toBe('result');
     await remote.close();
@@ -448,6 +448,29 @@ describe('RemoteQuery', () => {
 });
 
 /* ============================== helpers ============================== */
+
+/**
+ * Like collect, but skips the synthetic `x-cindy-context-usage` frames that
+ * remote-query interleaves into the same stream — callers asserting on agent
+ * messages should not have to know how many usage snapshots landed in between.
+ * The frames themselves are covered by their own test.
+ */
+async function collectAgent(
+  remote: RemoteQuery,
+  count: number,
+  timeoutMs = 2000,
+): Promise<unknown[]> {
+  const out: unknown[] = [];
+  const start = Date.now();
+  for await (const ev of remote) {
+    if ((ev as { type?: string }).type !== 'x-cindy-context-usage') out.push(ev);
+    if (out.length >= count) return out;
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`collectAgent timed out after ${timeoutMs}ms (got ${out.length}/${count})`);
+    }
+  }
+  return out;
+}
 
 async function collect(remote: RemoteQuery, count: number, timeoutMs = 2000): Promise<unknown[]> {
   const out: unknown[] = [];
