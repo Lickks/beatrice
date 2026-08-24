@@ -7553,6 +7553,9 @@
       "imagePreview": {
         "loadFailed": "Failed to load image",
         "viewLarge": "View full size"
+      },
+      "sshRoot": {
+        "workspaceRoot": "Workspace"
       }
     },
     "search": {

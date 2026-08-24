@@ -318,10 +318,11 @@ async def bridge_terminal_websocket(
                 return
             elif msg.get("ok") is True and isinstance(msg.get("data"), dict):
                 term_id = str(msg["data"].get("term_id") or "") or term_id
-                await websocket.send_json({"type": "ready", "term_id": term_id})
+                # Same shape as /term so the desktop reuses one bridge.
+                await websocket.send_json({"type": "ready", "pid": 0})
             elif msg.get("ok") is False:
                 await websocket.send_json(
-                    {"type": "error", "code": msg.get("code"), "message": msg.get("message")}
+                    {"error": msg.get("message") or "ssh terminal failed", "code": msg.get("code")}
                 )
                 return
 

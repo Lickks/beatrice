@@ -7488,6 +7488,9 @@
       "imagePreview": {
         "loadFailed": "無法載入圖片",
         "viewLarge": "檢視大圖"
+      },
+      "sshRoot": {
+        "workspaceRoot": "本工作區"
       }
     },
     "search": {

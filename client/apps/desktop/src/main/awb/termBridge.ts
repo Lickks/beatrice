@@ -47,9 +47,18 @@ class Disposable implements IDisposable {
 }
 
 export interface OpenAwbTermOptions {
+  /** AWB workspace name. Ignored when `sshHost` is set. */
   workspace: string;
   cols: number;
   rows: number;
+  /**
+   * Configured SSH host id. When set, the terminal lands on that machine via
+   * the Server's `/ssh-term` bridge instead of the operator's workspace shell.
+   * Both endpoints speak the same wire shape, so only the URL differs.
+   */
+  sshHost?: string;
+  /** Remote directory to start in (SSH terminals only). */
+  cwd?: string;
 }
 
 /** Minimal IPty used by PtyManager (write/resize/kill/onData/onExit/pid). */
@@ -78,20 +87,21 @@ export async function openAwbTermPty(
   if (!credentials) {
     throw new AwbTermError('AWB session not configured', 'not_configured');
   }
+  const sshHost = opts.sshHost?.trim() || '';
   const workspace = opts.workspace.trim();
-  if (!workspace) {
+  if (!sshHost && !workspace) {
     throw new AwbTermError('workspace required for AWB terminal', 'bad_params');
   }
 
   const cols = Math.max(1, opts.cols || 80);
   const rows = Math.max(1, opts.rows || 24);
   const base = credentials.nodeUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
-  const qs = new URLSearchParams({
-    workspace,
-    cols: String(cols),
-    rows: String(rows),
-  });
-  const wsUrl = `${base}/term?${qs.toString()}`;
+  const qs = new URLSearchParams(
+    sshHost
+      ? { host: sshHost, cwd: opts.cwd ?? '', cols: String(cols), rows: String(rows) }
+      : { workspace, cols: String(cols), rows: String(rows) },
+  );
+  const wsUrl = `${base}/${sshHost ? 'ssh-term' : 'term'}?${qs.toString()}`;
 
   const { WebSocket } = await import('ws');
   const ws = new WebSocket(wsUrl, {
@@ -237,7 +247,9 @@ export async function openAwbTermPty(
     throw err;
   }
 
-  log.info('awb term ready', { safe: { workspace, pid, cols: currentCols, rows: currentRows } });
+  log.info('awb term ready', {
+    safe: { workspace, sshHost, pid, cols: currentCols, rows: currentRows },
+  });
 
   const ptyLike: AwbTermPty = {
     get pid() {
@@ -250,7 +262,7 @@ export async function openAwbTermPty(
       return currentRows;
     },
     get process() {
-      return 'awb-bash';
+      return sshHost ? `ssh:${sshHost}` : 'awb-bash';
     },
     handleFlowControl: false,
     write(data: string) {

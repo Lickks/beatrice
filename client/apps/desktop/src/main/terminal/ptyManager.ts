@@ -396,7 +396,7 @@ export class PtyManager {
       );
     }
 
-    if (remoteHostId === 'awb') {
+    if (remoteHostId === 'awb' || opts.cwd?.startsWith('ssh://')) {
       return this.spawnAwbSession(opts, cols, rows);
     }
 
@@ -452,15 +452,22 @@ export class PtyManager {
   ): Promise<PtySession> {
     const { parseAwbWorkspaceName } = await import('../../shared/workdirPath.js');
     const { openAwbTermPty, AwbTermError } = await import('../awb/termBridge.js');
-    const workspace = parseAwbWorkspaceName(opts.cwd);
-    if (!workspace) {
+    const { isSshWorkdir, parseSshWorkdir } = await import('../awb/sshFsBridge.js');
+
+    // An `ssh://host/path` cwd means this tab belongs on that machine; both
+    // endpoints speak the same wire shape, so only the open options differ.
+    const ssh = isSshWorkdir(opts.cwd) ? parseSshWorkdir(opts.cwd) : null;
+    const workspace = ssh ? '' : parseAwbWorkspaceName(opts.cwd);
+    if (!ssh && !workspace) {
       throw new Error(
         `AWB terminal requires awb://workspace workdir, got: ${opts.cwd || '(empty)'}`,
       );
     }
     let remote;
     try {
-      remote = await openAwbTermPty({ workspace, cols, rows });
+      remote = ssh
+        ? await openAwbTermPty({ workspace: '', sshHost: ssh.host, cwd: ssh.root, cols, rows })
+        : await openAwbTermPty({ workspace: workspace ?? '', cols, rows });
     } catch (err) {
       if (err instanceof AwbTermError) {
         throw new Error(`[${err.code}] ${err.message}`);
@@ -469,9 +476,9 @@ export class PtyManager {
     }
     const resolved: ResolvedShell = {
       id: 'bash',
-      command: 'awb-bash',
+      command: ssh ? 'ssh' : 'awb-bash',
       args: [],
-      displayName: `AWB · ${workspace}`,
+      displayName: ssh ? `SSH · ${ssh.host}` : `AWB · ${workspace}`,
     };
     // openAwbTermPty returns a write/resize/kill/onData/onExit surface compatible
     // with the IPty subset PtyManager uses.

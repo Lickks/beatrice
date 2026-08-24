@@ -95,6 +95,14 @@ import {
   getAwbUploadMaxBytes,
   invalidateAwbScanResultCache,
 } from '../awb/fsBridge.js';
+import {
+  isSshWorkdir,
+  sshListDir,
+  sshReadFile,
+  sshScanTree,
+  sshStat,
+  sshWriteFile,
+} from '../awb/sshFsBridge.js';
 import { awbGitStatus } from '../awb/gitStatus.js';
 import {
   awbTempArchiveRelPath,
@@ -625,6 +633,16 @@ export function registerFileBrowserIpc(): void {
   });
 
   ipcMain.handle(FILE_BROWSER_INVOKE.LIST_DIR, async (_event, args: ListDirArgs) => {
+    // The workdir scheme, not remoteHostId, picks the backend: an AWB session
+    // browsing an SSH host keeps remoteHostId='awb' and only swaps its root.
+    if (isSshWorkdir(args.workdir)) {
+      try {
+        return await sshListDir(args.workdir, args.relPath ?? '');
+      } catch (err) {
+        log.warn('ssh list-dir failed', { workdir: args.workdir, error: String(err) });
+        throwRemoteFsIpcError(err);
+      }
+    }
     if (isAwbRemoteHostId(args.remoteHostId)) {
       try {
         await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
@@ -661,6 +679,21 @@ export function registerFileBrowserIpc(): void {
     FILE_BROWSER_INVOKE.LIST_ALL,
     async (_event, args: { workdir: string; cap?: number } & RemoteRoutedArgs) => {
       // AWB has no remote rg daemon; BFS via fs_list instead of SSH file-service.
+      if (isSshWorkdir(args.workdir)) {
+        // One remote `find`, not a per-directory walk.
+        try {
+          const cap = args.cap ?? 2000;
+          const { items, truncated } = await sshScanTree(args.workdir, cap);
+          return {
+            files: items.filter((i) => i.type === 'file').map((i) => i.relPath),
+            truncated,
+            elapsedMs: 0,
+          };
+        } catch (err) {
+          log.warn('ssh list-all failed', { workdir: args.workdir, error: String(err) });
+          return { files: [] as string[], truncated: false, elapsedMs: 0, error: String(err) };
+        }
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         try {
           return await awbListAllFiles(args.workdir, args.cap);
@@ -715,6 +748,10 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.READ_FILE, async (_event, args: ReadFileArgs) => {
     try {
+      if (isSshWorkdir(args.workdir)) {
+        const data = await sshReadFile(args.workdir, args.relPath);
+        return { ok: true as const, data };
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const data = await awbReadFile(args.workdir, args.relPath);
         return { ok: true as const, data };
@@ -745,6 +782,13 @@ export function registerFileBrowserIpc(): void {
   });
 
   ipcMain.handle(FILE_BROWSER_INVOKE.STAT, async (_event, args: StatArgs) => {
+    if (isSshWorkdir(args.workdir)) {
+      try {
+        return await sshStat(args.workdir, args.relPath);
+      } catch (err) {
+        throwRemoteFsIpcError(err);
+      }
+    }
     if (isAwbRemoteHostId(args.remoteHostId)) {
       try {
         return await awbStat(args.workdir, args.relPath);
@@ -767,6 +811,10 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.WRITE_FILE, async (_event, args: WriteFileArgs) => {
     try {
+      if (isSshWorkdir(args.workdir)) {
+        await sshWriteFile(args.workdir, args.relPath, args.content);
+        return { ok: true as const, relPath: args.relPath, size: args.content.length };
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         await awbWriteFile(args.workdir, args.relPath, args.content);
         return { ok: true as const, relPath: args.relPath, size: args.content.length };

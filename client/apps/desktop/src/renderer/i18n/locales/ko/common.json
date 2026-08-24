@@ -7488,6 +7488,9 @@
       "imagePreview": {
         "loadFailed": "이미지를 불러올 수 없습니다",
         "viewLarge": "크게 보기"
+      },
+      "sshRoot": {
+        "workspaceRoot": "워크스페이스"
       }
     },
     "search": {
