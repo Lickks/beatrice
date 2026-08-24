@@ -22,6 +22,7 @@ import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_HOST_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
   type IssueSubmitParams,
@@ -86,6 +87,7 @@ const BEATRICE_PROXY_NODE_BIN = 'node';
 const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
+  BEATRICE_HOST_MCP_SERVER,
 ];
 
 function requireAwbClient(): AwbHttpClient {

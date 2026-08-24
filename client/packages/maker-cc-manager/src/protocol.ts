@@ -435,6 +435,13 @@ export const BEATRICE_BROWSER_MCP_SERVER = 'cindy_browser';
 export const BEATRICE_COMPUTER_MCP_SERVER = 'cindy_computer';
 
 /**
+ * 在用户本机执行命令的 MCP server 名。与上面两个不同,它在本机会话里没有同名
+ * 对应物(本机会话的 Claude 本来就跑在用户机器上,用 Bash 即可),所以取
+ * beatrice_ 前缀,与 beatrice_ssh / beatrice_helper 一致。
+ */
+export const BEATRICE_HOST_MCP_SERVER = 'beatrice_host';
+
+/**
  * 回连型 bundle 的 MCP server 名集合。daemon 按这个名单注入回连坐标 env
  * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
  */
@@ -442,6 +449,7 @@ export const CALLBACK_MCP_SERVERS: readonly string[] = [
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
+  BEATRICE_HOST_MCP_SERVER,
 ];
 
 /** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */

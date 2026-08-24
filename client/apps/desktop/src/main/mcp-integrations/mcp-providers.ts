@@ -46,6 +46,7 @@ import { readContactsSettings } from '../maker-host/contacts-settings-store.js';
 import { readSystemContacts, writeSystemContacts } from '../maker-host/system-contacts.js';
 import { BUILTIN_LIZI_MCP_IDS, pluginIdForProviderName } from '../maker-host/plugins/builtin-plugins.js';
 import { GLOBAL_PLUGIN_IDS } from '../maker-host/plugins/types.js';
+import { createHostExecMcpServer } from './host-exec.js';
 import {
   readChatHistoryMessages,
   type ChatHistoryReaderDeps,
@@ -474,6 +475,22 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
   // 全名由 shared/ghost.ts isGhostCallToolName 兼容匹配)。常注册不设
   // plugin gate——工具面恒定是缓存前缀稳定的前提,"没装任何意识"表现为
   // ghost_list 返回空清单而非 server 消失,LLM 不困惑、老会话即时生效。
+  // beatrice_host:在用户本机跑命令。不进 createLiziMcpProviders —— 它不是 lizi
+  // 内置能力,而是桌面这一侧独有的东西(见 mcp-integrations/host-exec.ts),所以
+  // 自己直接查 registry 而不套上面那层 provider-name → plugin-id 映射。
+  gated.push({
+    name: 'beatrice_host',
+    // 只对 agent 跑在别处的会话有意义(AWB / SSH)。本机会话的 Claude 就在这台
+    // 机器上,Bash 已经能干同样的事,再给一个同义工具只会让工具面变浑。
+    // workingDir 不参与判定:GLOBAL_PLUGIN_IDS 已把它标成机器级开关。
+    isEnabled: (ctx) => Boolean(ctx.remoteHostId) && pluginRegistry.isEnabled('host-exec'),
+    toClaudeSdkConfig: () => ({
+      type: 'sdk',
+      name: 'beatrice_host',
+      instance: createHostExecMcpServer(),
+    }),
+  });
+
   gated.push({
     name: 'cindy_group_history',
     isEnabled: () => true,

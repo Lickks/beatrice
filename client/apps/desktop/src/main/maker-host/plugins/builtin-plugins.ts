@@ -38,6 +38,7 @@ const BUILTIN_META: BuiltinPluginMeta[] = [
   { id: 'slack',        name: 'Slack',        description: 'Slack tools via the bound Slack connection — search, read history, and post through Slack\'s hosted MCP as the bound user' },
   { id: 'scheduler',    name: 'Scheduler',    description: 'Task scheduling — cron-based recurring jobs and one-shot reminders' },
   { id: 'ssh',          name: 'SSH Remote',   description: 'Run commands on configured SSH hosts via the built-in connection pool (aliases, ssh-agent/keys) — nothing installed remotely' },
+  { id: 'host-exec',    name: '本机命令执行',  description: 'Run shell commands on the user\'s own desktop machine. For remote (AWB / SSH) sessions whose agent runs elsewhere, this is the only way to reach the machine sitting in front of the user.' },
   { id: 'memory',       name: 'Maker Memory', description: 'Cross-agent long-term memory for persistent context across sessions' },
   { id: 'contacts',     name: 'Smart Contacts', description: 'Agent-native contacts — cross-platform identity resolution, relationship context, and timeline events' },
   { id: 'xdt_helper',   name: 'Beatrice Helper', description: 'Host capability disclosure — tells agents what tools and models are available' },

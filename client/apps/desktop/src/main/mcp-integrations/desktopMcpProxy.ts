@@ -20,6 +20,7 @@ import type { LiziMcpProvider, LiziMcpSessionContext } from '@cindy/mcps';
 import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
+  BEATRICE_HOST_MCP_SERVER,
   type McpProxyParams,
   type McpProxyResult,
 } from '@cindy/maker-cc-manager';
@@ -35,6 +36,7 @@ const log = createLogger('mcp/desktopMcpProxy');
 const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
+  BEATRICE_HOST_MCP_SERVER,
 ]);
 
 /** 能力被关时给模型的话术。按 server 分开写 —— 用户要去点的开关不是同一个。 */
@@ -43,6 +45,8 @@ const DISABLED_HINTS: Record<string, string> = {
     '用户当前关闭了浏览器自动化(设置 →「自动操作」→「自动操作浏览器」)。请如实转告用户,不要重试。',
   [BEATRICE_COMPUTER_MCP_SERVER]:
     '用户当前关闭了电脑自动化(设置 →「自动操作」→「自动操作电脑」)。这项默认就是关的,需要用户手动打开并授权。请如实转告用户,不要重试。',
+  [BEATRICE_HOST_MCP_SERVER]:
+    '用户当前关闭了本机命令执行(设置 →「内置工具」→「本机命令执行」)。这项默认就是关的,需要用户手动打开。请如实转告用户,不要重试。',
 };
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;
