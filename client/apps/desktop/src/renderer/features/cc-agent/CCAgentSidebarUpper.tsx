@@ -1300,7 +1300,9 @@ function ExpandedView({
 
   /* ---- Grouping & collapse ---- */
   const allGroups = useProjectGroups(sidebarSessions, projectAliases.aliases);
-  const groups = useProjectGroups(activityFilteredSessions, projectAliases.aliases);
+  // `true` at the end: SSH projects with no sessions yet still belong in the
+  // sidebar — that is the whole point of adding a directory in settings.
+  const groups = useProjectGroups(activityFilteredSessions, projectAliases.aliases, false, true);
   // 普通项目目录也需要保留「所有会话都已单独置顶」的项目身份，供用户继续
   // 从 ProjectNode 菜单置顶整个项目；实际项目子行在渲染前仍会排除已置顶会话。
   const groupsWithPinnedProjects = useProjectGroups(
@@ -1311,7 +1313,7 @@ function ExpandedView({
   // Project pinning is independent from conversation pinning. This catalogue
   // keeps pinned conversations inside their project solely for project identity
   // and project-level actions; the normal project tree above remains deduped.
-  const allProjectGroups = useProjectGroups(sidebarSessions, projectAliases.aliases, true);
+  const allProjectGroups = useProjectGroups(sidebarSessions, projectAliases.aliases, true, true);
   const activeWorkingDirs = useMemo(
     () => allProjectGroups.projects.map((p) => p.projectKey),
     [allProjectGroups.projects],
@@ -1326,7 +1328,12 @@ function ExpandedView({
     () => [...sessions, ...remoteProjectSessions].filter(passesOrcaAndStatus),
     [sessions, remoteProjectSessions, passesOrcaAndStatus],
   );
-  const projectUniverse = useProjectGroups(unfilteredProjectSessions, projectAliases.aliases, true);
+  const projectUniverse = useProjectGroups(
+    unfilteredProjectSessions,
+    projectAliases.aliases,
+    true,
+    true,
+  );
   // Visibility is a negative overlay only. Keep the raw universe above for
   // filter/manual-order GC, and expose a separate catalogue to sidebar UI.
   const visibleProjectUniverse = useMemo(
@@ -1583,7 +1590,10 @@ function ExpandedView({
       const matchingSessions = vendorPredicate
         ? project.sessions.filter(vendorPredicate)
         : project.sessions;
-      if (matchingSessions.length === 0) return [];
+      // A project with no sessions at all is an SSH directory the user just
+      // added; dropping it here would undo the point of adding it. A project
+      // whose sessions were all filtered out by vendor still drops.
+      if (matchingSessions.length === 0 && project.sessions.length > 0) return [];
       return [
         {
           ...project,
@@ -1607,7 +1617,10 @@ function ExpandedView({
       const matchingSessions = vendorPredicate
         ? project.sessions.filter(vendorPredicate)
         : project.sessions;
-      if (matchingSessions.length === 0) return [];
+      // A project with no sessions at all is an SSH directory the user just
+      // added; dropping it here would undo the point of adding it. A project
+      // whose sessions were all filtered out by vendor still drops.
+      if (matchingSessions.length === 0 && project.sessions.length > 0) return [];
       return [
         {
           ...project,
