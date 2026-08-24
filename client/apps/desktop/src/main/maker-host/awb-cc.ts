@@ -95,12 +95,93 @@ function requireAwbClient(): AwbHttpClient {
 }
 
 /**
+ * An `ssh://host/dir` project's files live on the remote machine and are only
+ * reachable through the ssh_* tools. Claude's own process still needs a real
+ * directory on the Server, so each such project gets a scratch workspace named
+ * after it — a place for notes and downloads, never the project's own files.
+ */
+function sshScratchWorkspaceName(cwd: string): string {
+  const slug = cwd
+    .slice('ssh://'.length)
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return `ssh-${slug || 'host'}`;
+}
+
+/**
+ * Point this session's ssh_* tools at its project's host and directory.
+ *
+ * Done here rather than at every session-creation entry point in the renderer:
+ * this is the one place every AWB session passes through with both its id and
+ * its workingDir in hand.
+ */
+async function bindSshSessionTarget(sessionId: string, cwd: string | undefined): Promise<void> {
+  if (!cwd?.startsWith('ssh://')) return;
+  const rest = cwd.slice('ssh://'.length);
+  const slash = rest.indexOf('/');
+  const host = slash < 0 ? rest : rest.slice(0, slash);
+  const dir = slash < 0 ? '' : rest.slice(slash);
+  try {
+    await requireAwbClient().rpc('ssh_target_set', {
+      session_id: sessionId,
+      host,
+      cwd: dir,
+    });
+  } catch (err) {
+    // The session still works; ssh_* tools just need an explicit host.
+    log.warn('awb ssh target bind failed', {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * Tell Claude where an SSH project's files actually are. Returns null for
+ * ordinary AWB sessions.
+ */
+function sshProjectNote(cwd: string | undefined): string | null {
+  if (!cwd?.startsWith('ssh://')) return null;
+  const rest = cwd.slice('ssh://'.length);
+  const slash = rest.indexOf('/');
+  const host = slash < 0 ? rest : rest.slice(0, slash);
+  const dir = slash < 0 ? '/' : rest.slice(slash);
+  return (
+    `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
+    '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
+    'ssh_tree / ssh_grep，命令用 ssh_exec；这些工具已经默认指向本项目的主机和目录。\n' +
+    '你自己的 Read / Write / Edit / Glob / Grep / Bash 作用在服务端的一个临时目录上，' +
+    '对本项目文件无效 —— 用它们不会报错，但改不到任何东西。临时目录只适合放草稿和下载的文件。'
+  );
+}
+
+/** Append a note to whatever system prompt shape the caller passed. */
+function appendToSystemPrompt(existing: unknown, note: string): unknown {
+  if (typeof existing === 'string') return `${existing}\n\n${note}`;
+  if (existing && typeof existing === 'object') {
+    const preset = existing as { append?: unknown };
+    return {
+      ...preset,
+      append: typeof preset.append === 'string' ? `${preset.append}\n\n${note}` : note,
+    };
+  }
+  return { type: 'preset', preset: 'claude_code', append: note };
+}
+
+/**
  * Map `awb://<workspace>[/rel]` (desktop workingDir) → the Server-side real path
  * the cc-mgr daemon needs as the SDK `cwd`. A worktree session's workingDir is
  * `awb://<ws>/.cindy-worktrees/<name>` — the daemon must land inside that
  * worktree so agent edits stay isolated.
  */
 async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<string> {
+  if (cwd?.startsWith('ssh://')) {
+    const scratch = sshScratchWorkspaceName(cwd);
+    const { awbEnsureWorkspaceNamed } = await import('../awb/fsBridge.js');
+    await awbEnsureWorkspaceNamed(scratch, { createIfMissing: true });
+    return resolveAwbWorkspacePath(`awb://${scratch}`);
+  }
   const { workspace, rel } = parseAwbWorkdirParts(cwd || 'default');
   const c = requireAwbClient();
   try {
@@ -349,6 +430,8 @@ export async function openAwbCcQueryFactory(opts: {
     injected: injectedCapabilities,
   });
 
+  const projectNote = sshProjectNote(cwd);
+  await bindSshSessionTarget(sessionId, cwd);
   const startParamsForDaemon: QueryStartParams = {
     ...(startParams as unknown as QueryStartParams),
     cwd: realCwd,
@@ -366,6 +449,16 @@ export async function openAwbCcQueryFactory(opts: {
         }
       : {}),
   };
+
+  // An SSH project's cwd is a scratch dir on the Server, not the project.
+  // Without this note Claude reaches for Read/Edit, silently hits the empty
+  // scratch dir, and reports success on a file it never touched.
+  if (projectNote) {
+    startParamsForDaemon.systemPrompt = appendToSystemPrompt(
+      startParamsForDaemon.systemPrompt,
+      projectNote,
+    );
+  }
 
   const { remoteQuery, dispose } = await openAwbCcManagerSession({
     sessionId,

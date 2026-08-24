@@ -13,6 +13,7 @@ import { Plus, Server, Trash2, Loader2, ChevronDown, ChevronRight } from 'lucide
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
+import { refreshAwbSshProjects } from '@/hooks/useAwbSshProjects';
 
 type AuthMethod = 'key' | 'password';
 type HostStatus = 'disconnected' | 'connecting' | 'ready' | 'failed';
@@ -30,12 +31,19 @@ function statusVariables(status: HostStatus): { dot: string; label: string } {
   }
 }
 
+interface AwbSshProject {
+  dir: string;
+  name: string;
+}
+
 interface AwbHost {
   id: string;
   host: string;
   port: number;
   user: string;
   auth: AuthMethod;
+  /** Directories on this host opened as sidebar projects. */
+  projects: AwbSshProject[];
 }
 
 interface Raw {
@@ -55,6 +63,11 @@ function asHosts(raw: unknown): AwbHost[] {
       port: Number(item?.port ?? 22),
       user: String(item?.user ?? '').trim(),
       auth: item?.auth === 'password' ? 'password' : 'key',
+      projects: Array.isArray(item?.projects)
+        ? (item.projects as Array<Record<string, unknown>>)
+            .map((p) => ({ dir: String(p?.dir ?? '').trim(), name: String(p?.name ?? '').trim() }))
+            .filter((p) => p.dir)
+        : [],
     });
   }
   return out;
@@ -63,6 +76,144 @@ function asHosts(raw: unknown): AwbHost[] {
 async function rpc(method: string, params?: Record<string, unknown>): Promise<unknown> {
   const res = await window.electronAPI.awb.rpc(method, params);
   return (res as { result?: unknown }).result;
+}
+
+/**
+ * Directories on one host, opened as sidebar projects.
+ *
+ * The path is verified with ssh_fs_stat before saving: a typo here produces a
+ * sidebar project whose file tree is permanently empty, which reads like a bug
+ * rather than a typo.
+ */
+function HostProjects({
+  host,
+  onChanged,
+}: {
+  host: AwbHost;
+  onChanged: () => Promise<void> | void;
+}) {
+  const { t } = useTranslation();
+  const [dir, setDir] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const add = useCallback(async () => {
+    const target = dir.trim();
+    if (!target) return;
+    setBusy(true);
+    try {
+      const stat = (await rpc('ssh_fs_stat', { host: host.id, path: target })) as {
+        type?: string;
+      } | null;
+      if (stat?.type !== 'dir') {
+        toast.error(t('settings.remoteControl.awbHosts.projects.notADirectory', { path: target }));
+        return;
+      }
+      await rpc('ssh_project_add', { host: host.id, dir: target, name: name.trim() });
+      setDir('');
+      setName('');
+      await onChanged();
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusy(false);
+    }
+  }, [dir, name, host.id, onChanged, t]);
+
+  const remove = useCallback(
+    async (target: string) => {
+      setBusy(true);
+      try {
+        await rpc('ssh_project_remove', { host: host.id, dir: target });
+        await onChanged();
+      } catch (e) {
+        toast.error(String(e instanceof Error ? e.message : e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [host.id, onChanged],
+  );
+
+  return (
+    <div className="flex flex-col gap-2 pb-4 pl-16 pr-5">
+      <span className="text-12" style={{ color: 'var(--settings-integration-subtitle)' }}>
+        {t('settings.remoteControl.awbHosts.projects.label')}
+      </span>
+      {host.projects.length > 0 ? (
+        <ul className="flex flex-col gap-1">
+          {host.projects.map((project) => (
+            <li key={project.dir} className="flex items-center gap-2">
+              <span
+                className="min-w-0 flex-1 truncate text-13"
+                style={{ color: 'var(--settings-section-title)' }}
+                title={project.dir}
+              >
+                {project.name === project.dir ? project.dir : `${project.name} · ${project.dir}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => void remove(project.dir)}
+                disabled={busy}
+                aria-label={t('settings.remote.button.remove')}
+                className={cn(
+                  'flex h-7 w-7 items-center justify-center rounded-full transition-colors',
+                  busy && 'cursor-not-allowed opacity-60',
+                )}
+                style={{ color: 'var(--settings-integration-subtitle)' }}
+              >
+                <Trash2 size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex items-center gap-2">
+        <input
+          value={dir}
+          onChange={(ev) => setDir(ev.target.value)}
+          placeholder="/srv/app"
+          spellCheck={false}
+          className="min-w-0 flex-1 rounded-lg px-3 py-1.5 text-13 outline-none"
+          style={{
+            backgroundColor: 'var(--settings-input-bg)',
+            border: '1px solid var(--settings-input-border)',
+            color: 'var(--settings-input-text)',
+          }}
+        />
+        <input
+          value={name}
+          onChange={(ev) => setName(ev.target.value)}
+          placeholder={t('settings.remoteControl.awbHosts.projects.namePlaceholder')}
+          className="w-36 shrink-0 rounded-lg px-3 py-1.5 text-13 outline-none"
+          style={{
+            backgroundColor: 'var(--settings-input-bg)',
+            border: '1px solid var(--settings-input-border)',
+            color: 'var(--settings-input-text)',
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => void add()}
+          disabled={busy || !dir.trim()}
+          className={cn(
+            'flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-13 leading-none font-medium border',
+            (busy || !dir.trim()) && 'cursor-not-allowed opacity-60',
+          )}
+          style={{
+            backgroundColor: 'var(--settings-btn-secondary-bg)',
+            borderColor: 'var(--settings-btn-secondary-border)',
+            color: 'var(--settings-btn-secondary-text)',
+          }}
+        >
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+          <span className="relative top-px">
+            {t('settings.remoteControl.awbHosts.projects.add')}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function LabeledInput({
@@ -163,6 +314,14 @@ export function AwbRemoteHostsSection() {
       setLoading(false);
     }
   }, []);
+
+  // Adding a directory must show up in the sidebar right away, so refresh both
+  // this list and the sidebar's project source.
+  const refreshAfterProjectChange = useCallback(async () => {
+    await refresh();
+    await refreshAwbSshProjects();
+  }, [refresh]);
+
 
   useEffect(() => {
     void refresh();
@@ -414,6 +573,7 @@ export function AwbRemoteHostsSection() {
                 </button>
               </div>
               </div>
+              <HostProjects host={h} onChanged={refreshAfterProjectChange} />
             </li>
           ))}
         </ul>

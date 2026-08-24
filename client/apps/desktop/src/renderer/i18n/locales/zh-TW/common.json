@@ -3063,7 +3063,13 @@
         "test": "測試連線",
         "testOk": "連線成功",
         "secretUnchanged": "留空則沿用原來的金鑰或密碼",
-        "secretSaved": "已儲存，留空則不修改"
+        "secretSaved": "已儲存，留空則不修改",
+        "projects": {
+          "label": "專案目錄",
+          "add": "新增",
+          "namePlaceholder": "專案名稱（選填）",
+          "notADirectory": "{{path}} 不是一個目錄"
+        }
       }
     },
     "tina": {

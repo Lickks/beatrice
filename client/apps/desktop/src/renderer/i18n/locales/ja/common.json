@@ -3063,7 +3063,13 @@
         "test": "接続テスト",
         "testOk": "接続に成功しました",
         "secretUnchanged": "空欄のままにすると、現在の鍵またはパスワードを維持します",
-        "secretSaved": "保存済み。空欄なら変更しません"
+        "secretSaved": "保存済み。空欄なら変更しません",
+        "projects": {
+          "label": "プロジェクトディレクトリ",
+          "add": "追加",
+          "namePlaceholder": "プロジェクト名（任意）",
+          "notADirectory": "{{path}} はディレクトリではありません"
+        }
       }
     },
     "tina": {

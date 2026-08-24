@@ -186,6 +186,9 @@ export function registerAwbIpc(): void {
       'ssh_host_secret',
       'ssh_target_get',
       'ssh_target_set',
+      'ssh_project_add',
+      'ssh_project_remove',
+      'ssh_fs_stat',
     ]);
     if (!allowedMethods.has(method)) {
       throwIpcError('INVALID_PARAMS', `AWB RPC method is not exposed to renderer: ${method}`);
