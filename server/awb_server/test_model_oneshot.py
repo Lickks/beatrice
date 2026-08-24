@@ -119,7 +119,7 @@ def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.Monk
 
         def read(self, _n: int) -> bytes:
             return (
-                b'{"content":[{"type":"text","text":"fix(x): \\xe4\\xbf\\xae"}],'
+                b'{"content":[{"type":"text","text":"fix(x): \xe4\xbf\xae"}],'
                 b'"usage":{"input_tokens":12,"output_tokens":7}}'
             )
 
