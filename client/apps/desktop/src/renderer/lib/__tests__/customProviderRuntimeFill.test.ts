@@ -55,9 +55,9 @@ describe('custom provider runtime fill', () => {
     ).toBe(true);
   });
 
-  it('excludes Pi as a target when the provider uses OAuth', () => {
-    expect(runtimeFillTargetAgents('codex', { includePi: false })).toEqual(['claude-code']);
-    expect(runtimeFillTargetAgents('codex', { includePi: true })).toEqual(['claude-code', 'pi']);
+  it('fills the other remaining runtime from the current tab', () => {
+    expect(runtimeFillTargetAgents('codex')).toEqual(['claude-code']);
+    expect(runtimeFillTargetAgents('claude-code')).toEqual(['codex']);
   });
 
   it('treats endpoint URL, default request path, and protocol as one atomic selection', () => {
@@ -150,115 +150,6 @@ describe('custom provider runtime fill', () => {
         },
       ),
     ).toEqual(target);
-  });
-
-  it('rejects the whole inference endpoint when a non-empty request path crosses Pi', () => {
-    const source = draft({
-      baseUrl: 'https://openai.example/v1',
-      requestPath: '/responses',
-      modelsUrl: 'https://openai.example/v1/models',
-      wireProtocol: 'openai-responses',
-    });
-    const target = draft({
-      baseUrl: 'https://pi.example/v1',
-      requestPath: '/old-path',
-      modelsUrl: 'https://pi.example/v1/old-models',
-      wireProtocol: 'openai-chat',
-    });
-    const diffs = buildRuntimeFillDiffs(source, target, {
-      includeApiKey: true,
-      sourceAgent: 'codex',
-      targetAgent: 'pi',
-    });
-
-    expect(
-      diffs
-        .filter((diff) => ['baseUrl', 'requestPath', 'wireProtocol'].includes(diff.field))
-        .every((diff) => diff.targetState === 'incompatible'),
-    ).toBe(true);
-    expect(
-      diffs
-        .filter((diff) => ['baseUrl', 'requestPath', 'wireProtocol'].includes(diff.field))
-        .every((diff) => diff.incompatibilityReason === 'endpoint'),
-    ).toBe(true);
-    expect(diffs.find((diff) => diff.field === 'modelsUrl')?.targetState).toBe('conflict');
-    expect(runtimeFillFieldsForToggle('baseUrl', diffs)).toEqual([]);
-    expect(normalizeRuntimeFillSelection(['apiKey'], diffs)).toEqual([]);
-    expect(
-      applyRuntimeFillFields(
-        target,
-        source,
-        ['baseUrl', 'requestPath', 'wireProtocol', 'modelsUrl', 'apiKey'],
-        {
-          sourceAgent: 'codex',
-          targetAgent: 'pi',
-        },
-      ),
-    ).toMatchObject({
-      baseUrl: target.baseUrl,
-      wireProtocol: target.wireProtocol,
-      requestPath: '',
-      modelsUrl: source.modelsUrl,
-      apiKey: target.apiKey,
-    });
-
-    const piSource = draft({
-      baseUrl: 'https://pi.example/v1',
-      requestPath: '/ignored-by-pi',
-      modelsUrl: 'https://pi.example/v1/models',
-      wireProtocol: 'openai-chat',
-    });
-    const codexTarget = draft({
-      baseUrl: 'https://old.example/v1',
-      wireProtocol: 'openai-responses',
-    });
-    const reverseDiffs = buildRuntimeFillDiffs(piSource, codexTarget, {
-      includeApiKey: true,
-      sourceAgent: 'pi',
-      targetAgent: 'codex',
-    });
-    expect(
-      reverseDiffs
-        .filter((diff) => ['baseUrl', 'requestPath', 'wireProtocol'].includes(diff.field))
-        .every((diff) => diff.targetState === 'incompatible'),
-    ).toBe(true);
-    expect(reverseDiffs.find((diff) => diff.field === 'modelsUrl')?.targetState).toBe('empty');
-  });
-
-  it('copies a path-free endpoint and models URL across Pi', () => {
-    const source = draft({
-      baseUrl: 'https://openai.example/v1',
-      wireProtocol: 'openai-responses',
-      modelsUrl: 'https://openai.example/v1/models',
-    });
-    const target = draft({
-      baseUrl: 'https://pi.example/v1',
-      requestPath: '/legacy-path',
-      wireProtocol: 'openai-chat',
-    });
-    const diffs = buildRuntimeFillDiffs(source, target, {
-      includeApiKey: true,
-      sourceAgent: 'codex',
-      targetAgent: 'pi',
-    });
-
-    expect(runtimeFillFieldsForToggle('baseUrl', diffs)).toEqual([
-      'baseUrl',
-      'wireProtocol',
-      'modelsUrl',
-    ]);
-    expect(diffs.find((diff) => diff.field === 'modelsUrl')?.targetState).toBe('empty');
-    expect(
-      applyRuntimeFillFields(target, source, ['baseUrl', 'wireProtocol', 'modelsUrl'], {
-        sourceAgent: 'codex',
-        targetAgent: 'pi',
-      }),
-    ).toMatchObject({
-      baseUrl: source.baseUrl,
-      requestPath: '',
-      wireProtocol: source.wireProtocol,
-      modelsUrl: source.modelsUrl,
-    });
   });
 
   it('treats hidden stored target headers as a conflict without exposing their values', () => {
@@ -451,7 +342,7 @@ describe('custom provider runtime fill', () => {
     const diffs = buildRuntimeFillDiffs(source, target, {
       includeApiKey: true,
       sourceAgent: 'codex',
-      targetAgent: 'pi',
+      targetAgent: 'claude-code',
     });
 
     expect(
@@ -466,7 +357,7 @@ describe('custom provider runtime fill', () => {
     expect(
       applyRuntimeFillFields(target, source, ['baseUrl', 'wireProtocol', 'headers', 'modelsUrl'], {
         sourceAgent: 'codex',
-        targetAgent: 'pi',
+        targetAgent: 'claude-code',
       }),
     ).toMatchObject(target);
   });
@@ -513,7 +404,7 @@ describe('custom provider runtime fill', () => {
     const diffs = buildRuntimeFillDiffs(source, target, {
       includeApiKey: true,
       sourceAgent: 'codex',
-      targetAgent: 'pi',
+      targetAgent: 'claude-code',
     });
 
     expect(diffs.find((diff) => diff.field === 'apiKey')).toMatchObject({
@@ -524,104 +415,9 @@ describe('custom provider runtime fill', () => {
     expect(
       applyRuntimeFillFields(target, source, ['apiKey'], {
         sourceAgent: 'codex',
-        targetAgent: 'pi',
+        targetAgent: 'claude-code',
       }),
     ).toMatchObject(target);
-  });
-
-  it('clears a legacy target request path when filling from a path-free Pi source', () => {
-    const source = draft({
-      baseUrl: 'https://pi.example/v1',
-      wireProtocol: 'openai-chat',
-    });
-    const target = draft({
-      baseUrl: 'https://old.example/v1',
-      requestPath: '/responses',
-      wireProtocol: 'openai-responses',
-    });
-    const diffs = buildRuntimeFillDiffs(source, target, {
-      includeApiKey: true,
-      sourceAgent: 'pi',
-      targetAgent: 'codex',
-    });
-
-    expect(diffs.find((diff) => diff.field === 'requestPath')?.targetState).toBe('conflict');
-    expect(runtimeFillFieldsForToggle('baseUrl', diffs)).toEqual([
-      'baseUrl',
-      'requestPath',
-      'wireProtocol',
-    ]);
-    expect(
-      applyRuntimeFillFields(target, source, ['baseUrl', 'requestPath', 'wireProtocol'], {
-        sourceAgent: 'pi',
-        targetAgent: 'codex',
-      }),
-    ).toMatchObject({
-      baseUrl: source.baseUrl,
-      requestPath: '',
-      wireProtocol: source.wireProtocol,
-    });
-  });
-
-  it('preserves Pi-only model capabilities when portable model fields are filled', () => {
-    const source = draft({
-      models: [{ id: 'model-a', name: 'Model A', contextWindow: 128_000 }],
-    });
-    const target = draft({
-      models: [
-        {
-          id: 'model-a',
-          name: 'Old name',
-          contextWindow: 32_000,
-          supportsImageInput: true,
-          reasoning: true,
-          reasoningEfforts: ['low', 'high'],
-        },
-      ],
-    });
-
-    const result = applyRuntimeFillFields(target, source, ['models'], {
-      sourceAgent: 'claude-code',
-      targetAgent: 'pi',
-    });
-    expect(result.models).toEqual([
-      {
-        id: 'model-a',
-        name: 'Model A',
-        contextWindow: 128_000,
-        supportsImageInput: true,
-        reasoning: true,
-        reasoningEfforts: ['low', 'high'],
-      },
-    ]);
-  });
-
-  it('ignores Pi-only capabilities when comparing or filling a non-Pi target', () => {
-    const source = draft({
-      models: [
-        {
-          id: 'model-a',
-          name: 'Model A',
-          supportsImageInput: true,
-          reasoning: true,
-          reasoningEfforts: ['low'],
-        },
-      ],
-    });
-    const target = draft({ models: [{ id: 'model-a', name: 'Model A' }] });
-    const modelDiff = buildRuntimeFillDiffs(source, target, {
-      includeApiKey: true,
-      sourceAgent: 'pi',
-      targetAgent: 'codex',
-    }).find((diff) => diff.field === 'models');
-
-    expect(modelDiff?.targetState).toBe('same');
-    expect(
-      applyRuntimeFillFields(target, source, ['models'], {
-        sourceAgent: 'pi',
-        targetAgent: 'codex',
-      }).models,
-    ).toEqual([{ id: 'model-a', name: 'Model A' }]);
   });
 
   it('uses the same model and header counting semantics as save', () => {
@@ -643,7 +439,7 @@ describe('custom provider runtime fill', () => {
     expect(
       applyRuntimeFillFields(draft(), value, ['models', 'headers'], {
         sourceAgent: 'codex',
-        targetAgent: 'pi',
+        targetAgent: 'codex',
       }),
     ).toMatchObject({
       models: [{ id: 'valid', name: 'Valid' }],
@@ -673,18 +469,16 @@ describe('custom provider runtime fill', () => {
     const drafts = {
       'claude-code': draft({ apiKey: 'saved-claude' }),
       codex: draft({ apiKey: 'newly-copied-codex' }),
-      pi: draft({ apiKey: '' }),
     };
-    const revisionAtStart = { 'claude-code': 0, codex: 0, pi: 0 };
-    const currentRevision = { 'claude-code': 0, codex: 1, pi: 0 };
+    const revisionAtStart = { 'claude-code': 0, codex: 0 };
+    const currentRevision = { 'claude-code': 0, codex: 1 };
 
     const merged = mergeHydratedRuntimeKeys(
       drafts,
-      { 'claude-code': 'stored-claude', codex: 'stale-codex', pi: 'stored-pi' },
+      { 'claude-code': 'stored-claude', codex: 'stale-codex' },
       {
         'claude-code': { baseUrl: '', modelsUrl: '' },
         codex: { baseUrl: '', modelsUrl: '' },
-        pi: { baseUrl: '', modelsUrl: '' },
       },
       revisionAtStart,
       currentRevision,
@@ -692,16 +486,14 @@ describe('custom provider runtime fill', () => {
 
     expect(merged['claude-code'].apiKey).toBe('stored-claude');
     expect(merged.codex.apiKey).toBe('newly-copied-codex');
-    expect(merged.pi.apiKey).toBe('stored-pi');
   });
 
   it('does not hydrate a saved key after the credential endpoint changed', () => {
     const drafts = {
       'claude-code': draft(),
       codex: draft({ baseUrl: 'https://new.example/v1' }),
-      pi: draft(),
     };
-    const revisions = { 'claude-code': 0, codex: 0, pi: 0 };
+    const revisions = { 'claude-code': 0, codex: 0 };
 
     const merged = mergeHydratedRuntimeKeys(
       drafts,

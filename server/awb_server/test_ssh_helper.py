@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="SSH helper daemon uses AF_UNIX")
 
 from awb_server.config import Settings
 from awb_server.sshhelper import SshHelperError, SshHelperHost

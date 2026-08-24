@@ -31,7 +31,6 @@ function draft(overrides: Partial<RuntimeFillDialogState['sourceDraft']> = {}) {
 const runtimeNames = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
-  pi: 'Pi',
 };
 
 function state(overrides: Partial<RuntimeFillDialogState> = {}): RuntimeFillDialogState {
@@ -39,11 +38,10 @@ function state(overrides: Partial<RuntimeFillDialogState> = {}): RuntimeFillDial
     source: 'codex',
     sourceDraft: draft(),
     includeApiKey: true,
-    oauthPiUnavailable: false,
     stage: 'review',
     targets: [
       {
-        agent: 'pi',
+        agent: 'claude-code',
         draft: draft({
           baseUrl: 'https://target.example/v1',
           requestPath: '/responses',
@@ -55,7 +53,7 @@ function state(overrides: Partial<RuntimeFillDialogState> = {}): RuntimeFillDial
         ],
       },
     ],
-    selected: { pi: ['baseUrl', 'requestPath', 'wireProtocol'] },
+    selected: { 'claude-code': ['baseUrl', 'requestPath', 'wireProtocol'] },
     ...overrides,
   };
 }

@@ -209,7 +209,7 @@ describe('AgentSelect', () => {
 
     render(<AgentSelect value="cc" onChange={() => {}} triggerVariant="field" />);
     const field = screen.getByTestId('agent-select-popover');
-    // 面板不再有固定宽度, 改为严格跟随 trigger —— 短标签(Claude / Pi)下
+    // 面板不再有固定宽度, 改为严格跟随 trigger —— 短标签(Claude)下
     // 196px 面板会明显宽于 trigger, 违反设计规范的宽度铁则。
     expect(field.getAttribute('data-panel-width')).toBe('');
     expect(field.getAttribute('data-panel-width-mode')).toBe('trigger');
@@ -368,17 +368,16 @@ describe('AgentSelect', () => {
   });
 
   it('hiddenVendors 隐藏未注册的引擎,但当前选中值始终保留', () => {
-    // Pi 二进制缺失时创建入口要隐藏,否则会建出 `Agent 'pi' is not registered` 的会话
-    render(<AgentSelect value="cc" onChange={() => {}} hiddenVendors={['pi']} />);
+    render(<AgentSelect value="cc" onChange={() => {}} hiddenVendors={['codex']} />);
     fireEvent.click(screen.getByRole('button', { name: '选择引擎：Claude' }));
-    expect(screen.queryByTestId('agent-select-option-pi')).toBeNull();
+    expect(screen.queryByTestId('agent-select-option-codex')).toBeNull();
     expect(screen.getAllByRole('option')).toHaveLength(AGENT_OPTIONS.length - 1);
   });
 
   it('hiddenVendors 含当前值时不隐藏它(否则触发器显示列表里没有的引擎)', () => {
-    render(<AgentSelect value="pi" onChange={() => {}} hiddenVendors={['pi']} />);
-    fireEvent.click(screen.getByRole('button', { name: '选择引擎：Pi' }));
-    expect(screen.getByTestId('agent-select-option-pi')).toBeTruthy();
+    render(<AgentSelect value="codex" onChange={() => {}} hiddenVendors={['codex']} />);
+    fireEvent.click(screen.getByRole('button', { name: '选择引擎：Codex' }));
+    expect(screen.getByTestId('agent-select-option-codex')).toBeTruthy();
   });
 
   it('disabled 时点击不展开', () => {
@@ -389,10 +388,10 @@ describe('AgentSelect', () => {
 
   it('触发器不设内联定宽,名称也不 flex-1(两者都会让短名后面留空白)', () => {
     // jsdom 没有布局,测不了像素;这里锁的是「造成空白的两个成因」不再出现:
-    // 曾经写死 width=112 + 名称 flex-1,「Pi」这种短名后面拖一大截空白、
+    // 曾经写死 width=112 + 名称 flex-1,短名后面拖一大截空白、
     // chevron 被顶到最右(用户实测反馈 2026-08-02)。实际观感以人工目检为准。
-    render(<AgentSelect value="pi" onChange={() => {}} />);
-    const trigger = screen.getByRole('button', { name: '选择引擎：Pi' });
+    render(<AgentSelect value="cc" onChange={() => {}} />);
+    const trigger = screen.getByRole('button', { name: '选择引擎：Claude' });
     expect(trigger.style.width).toBe('');
     // 名称不能 flex-1 撑满 —— 撑满等价于定宽,chevron 照样被顶到最右
     const label = trigger.querySelector('span.truncate');

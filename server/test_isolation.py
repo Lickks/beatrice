@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 _SERVER = Path(__file__).resolve().parent
 if str(_SERVER) not in sys.path:
@@ -601,6 +604,8 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     monkeypatch.setattr(Path, "chmod", lambda self, mode: None)
     monkeypatch.setattr(iso, "harden_data_dir", lambda _settings: None)
 
+    if os.name == "nt":
+        pytest.skip("claude-home customization uses POSIX symlinks")
     ensure_os_tree(op, make_settings(data_dir=tmp_path))
 
     claude_home = root / "home" / ".xdt-server" / "v1" / "claude-home"

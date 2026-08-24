@@ -41,9 +41,7 @@ describe("Review credential path policy", () => {
     for (const denied of [
       "/repo/apps/claude-code-bin/darwin-arm64/claude",
       "/repo/apps/codex-bin/win32-x64/codex.exe",
-      "/repo/apps/pi-bin/linux-x64/pi",
       "/repo/apps/ripgrep-bin/darwin-arm64/rg",
-      "/repo/tools/pi/updates/0.83.0/darwin-arm64/pi",
       "/repo/apps/desktop/.vite/build/main.js",
     ]) {
       expect(isReviewSensitiveCredentialPath(denied)).toBe(true);
@@ -77,7 +75,6 @@ describe("Review credential path policy", () => {
         "**/.git/**",
         "**/node_modules/**",
         "**/apps/codex-bin/**",
-        "**/tools/pi/updates/**",
         "**/.vite/**",
         "**/credentials.json",
         "**/auth.json",

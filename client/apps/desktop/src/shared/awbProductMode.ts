@@ -28,7 +28,7 @@ export type AwbProductMode = {
   /** C1: auto-enter local mode when signed-out (skip cloud gate) */
   preferLocalMode: boolean;
   /** C2: vendors hidden from primary agent switcher */
-  hiddenVendors: ReadonlyArray<'codex' | 'pi'>;
+  hiddenVendors: ReadonlyArray<'codex'>;
   /** C2: default draft/session agent */
   defaultAgentKind: 'cc';
   /** C7: hide settings tabs that pull users into cloud SaaS / IM / 本机 CLI 历史 */
@@ -106,7 +106,7 @@ export function getAwbProductMode(): AwbProductMode {
   return {
     enabled: true,
     preferLocalMode: true,
-    hiddenVendors: ['codex', 'pi'],
+    hiddenVendors: ['codex'],
     defaultAgentKind: 'cc',
     hideSettingsTabs: ['im-bot', 'voice-input', 'import'],
     requireRemoteWorkspace: true,
@@ -119,7 +119,7 @@ export function awbHiddenSettingsTabs(): ReadonlyArray<string> {
   return getAwbProductMode().hideSettingsTabs;
 }
 
-export function awbHiddenVendors(): ReadonlyArray<'codex' | 'pi'> {
+export function awbHiddenVendors(): ReadonlyArray<'codex'> {
   return getAwbProductMode().hiddenVendors;
 }
 

@@ -7,6 +7,7 @@ a database.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +68,8 @@ class SshTargetTests(unittest.TestCase):
         )
 
     def test_target_file_is_owner_only(self) -> None:
+        if os.name == "nt":
+            self.skipTest("POSIX file mode 600 is not preserved on Windows")
         self.router.ssh_target_set(self.ctx, {"session_id": "s1", "host": "web-1"})
         self.assertEqual(self.target_file("s1").stat().st_mode & 0o777, 0o600)
 

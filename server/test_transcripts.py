@@ -28,7 +28,7 @@ class ClaudeTranscriptTests(unittest.TestCase):
     def _write(self, rel: str, text: str) -> Path:
         target = self.projects / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.write_bytes(text.encode("utf-8"))
         return target
 
     # --- list ---
@@ -64,6 +64,8 @@ class ClaudeTranscriptTests(unittest.TestCase):
         self.assertTrue(res["truncated"])
 
     def test_symlinked_transcript_is_skipped(self) -> None:
+        if os.name == "nt":
+            self.skipTest("creating unprivileged symlinks requires Windows developer mode")
         outside = Path(self.tmp.name) / "outside.jsonl"
         outside.write_text('{"secret":1}\n', encoding="utf-8")
         link = self.projects / "-work-proj" / "link.jsonl"
@@ -87,7 +89,7 @@ class ClaudeTranscriptTests(unittest.TestCase):
         target = self._write("-work-proj/aaa.jsonl", '{"a":1}\n')
         first = fsmod.read_claude_transcript(str(target), home_dir=self.home)
         assert first is not None
-        target.write_text('{"a":1}\n{"a":2}\n', encoding="utf-8")
+        target.write_bytes(b'{"a":1}\n{"a":2}\n')
         second = fsmod.read_claude_transcript(
             str(target), home_dir=self.home, offset=first["nextOffset"]
         )
@@ -130,6 +132,8 @@ class ClaudeTranscriptTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "fs_path_forbidden")
 
     def test_rejects_symlink_escaping_root(self) -> None:
+        if os.name == "nt":
+            self.skipTest("creating unprivileged symlinks requires Windows developer mode")
         outside = Path(self.tmp.name) / "outside.jsonl"
         outside.write_text('{"secret":1}\n', encoding="utf-8")
         link = self.projects / "-work-proj" / "link.jsonl"

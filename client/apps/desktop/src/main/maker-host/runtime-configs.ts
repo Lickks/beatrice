@@ -28,7 +28,7 @@ import { toolchainThreadCapEnv } from './toolchain-thread-cap.js';
 
 // Claude / Codex 的 host system prompt：
 // 产品身份 → Skill 来源优先级 → Skill 安装默认用户级 → agent 专属段。
-// Skill 规则不放 host-system-prompt.md，避免把 Claude/Codex 行为扩到 Pi。
+// Skill 规则不放 host-system-prompt.md，避免把 Claude/Codex 行为扩到其它 harness。
 function composeHostPrompt(agentSpecific: string): string {
   return [
     resolveHostBasePrompt(),
@@ -50,7 +50,7 @@ function ripgrepBinaryName(): string {
 }
 
 // 探测结果 memoize:pathPrepends getter 每次 codex spawn 都会读、getRipgrepBinaryPath
-// 被 file-browser / pi-host 每次搜索调用,不能每次都重打 fs 探测 + chmod。
+// 被 file-browser 每次搜索调用,不能每次都重打 fs 探测 + chmod。
 // 只缓存成功结果 —— 探测失败的 throw 不缓存,下次调用重新探测(dev 期补装 rg 后
 // 不必纠结缓存住了失败态)。
 let cachedBundledRipgrepDir: string | undefined;

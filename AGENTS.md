@@ -125,7 +125,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 
 **AWB 产品模式（`isAwbProductModeEnabled()`，默认 ON）下，下列原版 Cindy 功能对用户不可见。** 再藏、再露出、或把某项改造成 AWB 可用时，必须同步改本清单，不要只改代码不改这里。
 
-判定原则：本机/Cindy 云/Codex·Pi 专用、对 AWB Server 会话无效或误导的入口，藏；能接到 Server 工作区且用户会用的，留或改造。
+判定原则：本机/Cindy 云/Codex 专用、对 AWB Server 会话无效或误导的入口，藏；能接到 Server 工作区且用户会用的，留或改造。
 
 ### 设置页
 
@@ -142,7 +142,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
 | 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |
-| 个性化 · 记忆 | Codex / Pi 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
+| 个性化 · 记忆 | Codex 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
 | 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
 | 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
@@ -155,8 +155,8 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 左上角 ≡ 菜单 | 资源用量独立窗口 | `MenuButton` 不渲染该项 |
 | 侧栏资料卡 | 下载手机版 | `UserInfoSection` `mobileDownloadEntry = null` |
 | 被控横幅 | 「正在被某设备控制」 | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
-| 新建对话 | Codex / Pi 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
-| 自动化任务 / Worker 创建 | Codex / Pi 引擎入口 | `ScheduleChips.AgentTabs`、`CreateWorkerPopover` 同样吃 `awbHiddenVendors()`；AWB 默认 Claude；runner 拒绝 codex/pi |
+| 新建对话 | Codex 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
+| 自动化任务 / Worker 创建 | Codex 引擎入口 | `ScheduleChips.AgentTabs`、`CreateWorkerPopover` 同样吃 `awbHiddenVendors()`；AWB 默认 Claude；runner 拒绝 codex |
 | 自动化任务表单 | 飞书 / 企微通知 | `ScheduleFormDialog` 产品模式不渲染这两项（无 Cindy IM 通道） |
 | 自动化任务 · 脚本模式 | 可调用能力（Jira / 飞书 / 派发）+ Cindy 协议说明 | `ScheduleFormDialog` 不渲染选择器；`buildScriptConfig` 强制 `capabilities=[]` |
 | 自动化任务 · 项目下拉 | 「选择其他项目文件夹」本机浏览/上传 | `ScheduleChips.ProjectChip` 产品模式传 `hideLocalWorkspaceActions`；新建工作区走侧栏上传 |

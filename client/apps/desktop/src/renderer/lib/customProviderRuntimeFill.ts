@@ -4,7 +4,7 @@ import type {
   ProviderWireProtocol,
 } from '@cindy/model-providers';
 
-export type RuntimeFillAgent = Extract<AgentKind, 'claude-code' | 'codex' | 'pi'>;
+export type RuntimeFillAgent = Extract<AgentKind, 'claude-code' | 'codex'>;
 export interface RuntimeFillHeaderRow {
   name: string;
   value: string;
@@ -58,23 +58,16 @@ const HEADER_DEPENDENT_FIELDS = new Set<RuntimeFillField>([
   'modelsUrl',
 ]);
 
-const RUNTIME_FILL_AGENTS: readonly RuntimeFillAgent[] = ['claude-code', 'codex', 'pi'];
+const RUNTIME_FILL_AGENTS: readonly RuntimeFillAgent[] = ['claude-code', 'codex'];
 
 export function runtimeFillTargetAgents(
   source: RuntimeFillAgent,
-  options: { includePi: boolean },
 ): RuntimeFillAgent[] {
-  return RUNTIME_FILL_AGENTS.filter(
-    (agent) => agent !== source && (options.includePi || agent !== 'pi'),
-  );
+  return RUNTIME_FILL_AGENTS.filter((agent) => agent !== source);
 }
 
 function defaultWire(agent: RuntimeFillAgent): ProviderWireProtocol {
-  return agent === 'claude-code'
-    ? 'anthropic-messages'
-    : agent === 'codex'
-      ? 'openai-responses'
-      : 'openai-chat';
+  return agent === 'claude-code' ? 'anthropic-messages' : 'openai-responses';
 }
 
 function effectiveWire(agent: RuntimeFillAgent, value: ProviderWireProtocol | undefined) {
@@ -85,13 +78,11 @@ function protocolSupported(agent: RuntimeFillAgent, wire: ProviderWireProtocol) 
   return agent !== 'claude-code' || wire === 'anthropic-messages';
 }
 
-/** Pi's native provider config does not consume the shared route-only request path. */
 function fieldSupported(
   agent: RuntimeFillAgent,
   field: RuntimeFillField,
   wire: ProviderWireProtocol,
 ) {
-  if (agent === 'pi' && field === 'requestPath') return false;
   return !PROTOCOL_BOUND_FIELDS.has(field) || protocolSupported(agent, wire);
 }
 
@@ -102,45 +93,33 @@ function transferFieldSupported(
   field: RuntimeFillField,
   wire: ProviderWireProtocol,
 ): boolean {
-  // A path-free Pi source can intentionally clear a legacy/custom path on a route-aware target
-  // while moving the rest of the inference endpoint. Pi itself still cannot receive a path.
   if (field === 'requestPath') {
-    return targetAgent !== 'pi' &&
-      (sourceAgent !== 'pi' || source.requestPath.trim().length === 0) &&
-      protocolSupported(sourceAgent, wire) &&
-      protocolSupported(targetAgent, wire);
+    return protocolSupported(sourceAgent, wire) && protocolSupported(targetAgent, wire);
   }
   return fieldSupported(sourceAgent, field, wire) && fieldSupported(targetAgent, field, wire);
 }
 
-/** Pi cannot express a custom inference request path, so this endpoint cannot be copied partly. */
 function endpointBundleSupported(
-  source: RuntimeFillDraft,
-  sourceAgent: RuntimeFillAgent,
-  targetAgent: RuntimeFillAgent,
+  _source: RuntimeFillDraft,
+  _sourceAgent: RuntimeFillAgent,
+  _targetAgent: RuntimeFillAgent,
 ): boolean {
-  return source.requestPath.trim().length === 0 || (sourceAgent !== 'pi' && targetAgent !== 'pi');
+  return true;
 }
 
-function savedModelShape(model: ProviderRuntimeModelConfig, includePiCapabilities: boolean) {
+function savedModelShape(model: ProviderRuntimeModelConfig) {
   return {
     id: model.id.trim(),
     name: model.name.trim(),
     ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
     ...(model.defaultEnabled === false ? { defaultEnabled: false } : {}),
-    ...(includePiCapabilities && model.supportsImageInput === true
-      ? { supportsImageInput: true }
-      : {}),
-    ...(includePiCapabilities && model.reasoning === true && model.reasoningEfforts?.length
-      ? { reasoning: true, reasoningEfforts: [...model.reasoningEfforts] }
-      : {}),
   } satisfies ProviderRuntimeModelConfig;
 }
 
 function validModels(models: ProviderRuntimeModelConfig[]) {
   return models
     .filter((model) => model.id.trim() && model.name.trim())
-    .map((model) => savedModelShape(model, true));
+    .map((model) => savedModelShape(model));
 }
 
 function canonicalHeaders(headers: RuntimeFillHeaderRow[]) {
@@ -155,32 +134,8 @@ function canonicalHeaders(headers: RuntimeFillHeaderRow[]) {
   return [...byName].map(([name, value]) => ({ name, value }));
 }
 
-/**
- * Project source models into the exact shape that the target runtime will save.
- * Pi-only capability metadata belongs to the Pi runtime, so portable fills preserve
- * it for matching target model ids instead of silently deleting it.
- */
-function modelsForTarget(
-  sourceModels: ProviderRuntimeModelConfig[],
-  targetModels: ProviderRuntimeModelConfig[],
-  sourceAgent: RuntimeFillAgent,
-  targetAgent: RuntimeFillAgent,
-) {
-  const targetById = new Map(validModels(targetModels).map((model) => [model.id, model]));
-  return validModels(sourceModels).map((sourceModel) => {
-    if (targetAgent !== 'pi') return savedModelShape(sourceModel, false);
-    if (sourceAgent === 'pi') return savedModelShape(sourceModel, true);
-
-    const portable = savedModelShape(sourceModel, false);
-    const existing = targetById.get(portable.id);
-    return {
-      ...portable,
-      ...(existing?.supportsImageInput === true ? { supportsImageInput: true } : {}),
-      ...(existing?.reasoning === true && existing.reasoningEfforts?.length
-        ? { reasoning: true, reasoningEfforts: [...existing.reasoningEfforts] }
-        : {}),
-    };
-  });
+function modelsForTarget(sourceModels: ProviderRuntimeModelConfig[]) {
+  return validModels(sourceModels);
 }
 
 function comparableValue(
@@ -397,21 +352,17 @@ export function buildRuntimeFillDiffs(
       return {
         field,
         targetState: 'incompatible',
-        incompatibilityReason:
-          field === 'requestPath' &&
-          (options.sourceAgent === 'pi' || options.targetAgent === 'pi')
-            ? 'endpoint'
-            : 'protocol',
+        incompatibilityReason: 'protocol',
       };
     }
 
     const sourceValue =
       field === 'models'
-        ? modelsForTarget(source.models, target.models, options.sourceAgent, options.targetAgent)
+        ? modelsForTarget(source.models)
         : comparableValue(field, source, options.sourceAgent);
     const targetValue =
       field === 'models'
-        ? modelsForTarget(target.models, target.models, options.targetAgent, options.targetAgent)
+        ? modelsForTarget(target.models)
         : comparableValue(field, target, options.targetAgent);
     const same = JSON.stringify(sourceValue) === JSON.stringify(targetValue);
     const hiddenTargetHeadersOnly =
@@ -594,14 +545,7 @@ export function applyRuntimeFillFields(
 
   return {
     baseUrl: copyBaseUrl ? source.baseUrl : target.baseUrl,
-    requestPath:
-      options.targetAgent === 'pi'
-        ? sourceHasHiddenHeaders
-          ? target.requestPath
-          : ''
-        : copyRequestPath
-          ? source.requestPath
-          : target.requestPath,
+    requestPath: copyRequestPath ? source.requestPath : target.requestPath,
     apiKey: copyApiKey
       ? source.apiKey
       : clearTargetApiKeyWithEndpoint

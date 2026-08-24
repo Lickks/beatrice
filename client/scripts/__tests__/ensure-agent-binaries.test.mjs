@@ -23,12 +23,12 @@ import {
 import { verifyDirDistManifest, writeDirDistManifest } from '../../tools/shared/dir-dist-manifest.mjs';
 
 test('directory distributions never use the single-binary CDN fallback', () => {
-  assert.equal(supportsCdnFallback('pi'), false);
   assert.equal(supportsCdnFallback('codex'), true);
+  assert.equal(supportsCdnFallback('ripgrep'), true);
 });
 
-test('dev startup prepares every supported runtime, including Pi', () => {
-  assert.deepEqual(SUPPORTED_BINARY_KINDS, ['claude', 'codex', 'ripgrep', 'pi']);
+test('dev startup prepares every supported runtime', () => {
+  assert.deepEqual(SUPPORTED_BINARY_KINDS, ['claude', 'codex', 'ripgrep']);
 
   const devGuard = fs.readFileSync(
     new URL('../ensure-dev-runtime-assets.mjs', import.meta.url),

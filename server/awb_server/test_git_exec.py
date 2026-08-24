@@ -7,6 +7,7 @@ the cwd containment and the operator-identity env that the launch depends on.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -94,6 +95,7 @@ def test_resolve_exec_cwd_stays_inside_workspace(tmp_path: Path) -> None:
             resolve_exec_cwd(ws, bad, personal)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="operator_identity requires POSIX")
 def test_git_env_has_operator_home_and_no_agent_creds(tmp_path: Path) -> None:
     from awb_server.config import Settings
     from awb_server.store import Operator

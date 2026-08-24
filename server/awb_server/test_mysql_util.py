@@ -8,7 +8,10 @@ import time
 import uuid
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from awb_server.config import Settings
+from awb_server.node_tokens import NodeTokenSigner
 from awb_server.store import MysqlConfig, Store
 
 _lock = threading.Lock()
@@ -52,17 +55,32 @@ def unique_db_name(prefix: str = "awb_test") -> str:
 
 def settings_for_test(data_dir: Path, *, admin_token: str = "admin-test-token") -> Settings:
     """Use the configured MySQL database; wipe tables under a process lock."""
+    settings, _signer = settings_and_signer_for_test(data_dir, admin_token=admin_token)
+    return settings
+
+
+def settings_and_signer_for_test(
+    data_dir: Path, *, admin_token: str = "admin-test-token"
+) -> tuple[Settings, NodeTokenSigner]:
+    """Execution-node settings plus the matching signer for node-access tokens."""
     cfg = mysql_from_env()
     wait_mysql(cfg, timeout=90.0)
-    # Serialize destructive wipe across parallel tests in same process.
     with _lock:
         store = Store(cfg, data_dir / "operators")
         store.wipe_all_tables()
-    return Settings(
+    signer = NodeTokenSigner(Ed25519PrivateKey.generate())
+    settings = Settings(
         host="127.0.0.1",
         port=0,
         data_dir=data_dir,
         admin_token=admin_token,
+        role="execution-node",
+        node_id="node-test",
+        node_name="test-node",
+        node_public_url="http://127.0.0.1:8789",
+        node_management_url="http://127.0.0.1:8789",
+        node_credential="node-test-credential",
+        control_signing_public_key=signer.public_key_pem,
         mysql_host=cfg.host,
         mysql_port=cfg.port,
         mysql_user=cfg.user,
@@ -70,6 +88,7 @@ def settings_for_test(data_dir: Path, *, admin_token: str = "admin-test-token") 
         mysql_database=cfg.database,
         rate_limit_enabled=False,
     )
+    return settings, signer
 
 
 def store_for_test(operators_root: Path) -> Store:

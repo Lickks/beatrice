@@ -27,7 +27,6 @@ export interface RuntimeFillDialogState {
   source: RuntimeFillAgent;
   sourceDraft: RuntimeFillDraft;
   includeApiKey: boolean;
-  oauthPiUnavailable: boolean;
   stage: 'review' | 'confirm';
   targets: RuntimeFillTargetPlan[];
   selected: Partial<Record<RuntimeFillAgent, RuntimeFillField[]>>;
@@ -252,12 +251,6 @@ export function CustomProviderRuntimeFillOverlay({
                 {sourceName}
               </span>
             </div>
-
-            {state.oauthPiUnavailable && (
-              <p className="mb-3 rounded-[10px] border border-[var(--border-default)] px-3 py-2.5 text-11 leading-[1.5] text-[var(--text-tertiary)]">
-                {t('settings.providers.custom.runtimeFill.oauthPiUnavailable')}
-              </p>
-            )}
 
             <div className="flex flex-col gap-4">
               {state.targets.map((target) => {

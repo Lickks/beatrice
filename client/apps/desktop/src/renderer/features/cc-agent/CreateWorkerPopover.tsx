@@ -53,7 +53,7 @@ const AUTO_ONLY_WORKER_PERMISSION_MODES = ['auto'] as const;
 
 export interface CreateWorkerForm {
   role: string;
-  agent: 'claude-code' | 'codex' | 'pi';
+  agent: 'claude-code' | 'codex';
   model: string;
   effort?: Effort;
   fast?: boolean;
@@ -101,7 +101,7 @@ export function CreateWorkerPopover({
   const [role, setRole] = useState('developer');
   const [customRole, setCustomRole] = useState('');
   const defaultWorkerAgent = isAwbProductModeEnabled() ? 'claude-code' : 'codex';
-  const [agent, setAgent] = useState<'claude-code' | 'codex' | 'pi'>(defaultWorkerAgent);
+  const [agent, setAgent] = useState<'claude-code' | 'codex'>(defaultWorkerAgent);
   const [model, setModel] = useState(DEFAULT_WORKER_CREATION_PREFS[defaultWorkerAgent].model);
   const [effort, setEffort] = useState<Effort>(DEFAULT_WORKER_CREATION_PREFS[defaultWorkerAgent].effort);
   const [fast, setFast] = useState(DEFAULT_WORKER_CREATION_PREFS[defaultWorkerAgent].fast);
@@ -118,14 +118,13 @@ export function CreateWorkerPopover({
 
   const ccCaps = useAgentCapabilities('claude-code', deviceId);
   const codexCaps = useAgentCapabilities('codex', deviceId);
-  const piCaps = useAgentCapabilities('pi', deviceId);
   const localProviders = useProviders();
   const remoteProviders = useDeviceProviders(deviceId);
   const providers = deviceId ? remoteProviders.providers : localProviders.providers;
   const providersLoading = deviceId ? remoteProviders.loading : localProviders.loading;
   const providersError = deviceId ? remoteProviders.error : null;
   const visibilityVersion = useModelVisibilityVersion();
-  const activeCapabilitiesState = agent === 'codex' ? codexCaps : agent === 'pi' ? piCaps : ccCaps;
+  const activeCapabilitiesState = agent === 'codex' ? codexCaps : ccCaps;
   const activeCaps = activeCapabilitiesState.capabilities;
   const supportsWorkerPermissionModeSelection =
     !deviceId || activeCaps?.supportsOrcaWorkerPermissionMode === true;
@@ -228,7 +227,7 @@ export function CreateWorkerPopover({
   // fast=true 清掉,回退默认来源支持 Fast 也不会恢复(codex review)。收窄后按
   // 「实际会生效的来源」口径判定,不经历 false 窗口。
   const currentModelSupportsFast = Boolean(
-    (agent === 'codex' || agent === 'pi') &&
+    agent === 'codex' &&
       activeCaps?.hasFastMode &&
       providerFastSupported(narrowProviderSource(providerSource, model), model),
   );
@@ -348,7 +347,7 @@ export function CreateWorkerPopover({
 
   const vendorKey = agentKindToVendor(agent);
   const updateAgent = useCallback(
-    (nextAgent: 'claude-code' | 'codex' | 'pi') => {
+    (nextAgent: 'claude-code' | 'codex') => {
       if (nextAgent === agent) return;
       // 切走前把当前 agent 的 live 编辑(模型/effort/Fast/来源)快照进内存 prefs:
       // 恢复读的是 prefs,不快照会把「改了还没提交就切了个 tab」的编辑静默回滚到
@@ -721,7 +720,7 @@ export function CreateWorkerPopover({
               hiddenVendors={awbHiddenVendors()}
               ariaLabel={t('orca.createWorker.agentLabel')}
               onChange={(next) =>
-                updateAgent(next === 'codex' ? 'codex' : next === 'pi' ? 'pi' : 'claude-code')
+                updateAgent(next === 'codex' ? 'codex' : 'claude-code')
               }
             />
           </div>
@@ -777,19 +776,17 @@ export function CreateWorkerPopover({
                       }
                 }
                 modelMemory={modelMemory}
-                // worker 创建链的显式 Fast 派发支持 Codex 与 Pi(resolveWorkerConfig 对二者
-                // 消费 input.fast,并按模型 supportsFastMode 收口):cc 层面为 no-op,不接线,
-                // 面板就不显示 Fast 开关,避免「开关能开、提交被丢」的名不副实(codex review)。
-                fastMode={deviceId || !(agent === 'codex' || agent === 'pi') ? undefined : fast}
+                // worker 创建链的显式 Fast 派发只接 Codex；cc 层面为 no-op,不接线。
+                fastMode={deviceId || agent !== 'codex' ? undefined : fast}
                 onFastModeChange={
-                  deviceId || !(agent === 'codex' || agent === 'pi') ? undefined : updateFast
+                  deviceId || agent !== 'codex' ? undefined : updateFast
                 }
               />
             </div>
             {noAvailableLocalModels ? (
               <p className="mt-1.5 text-11 leading-snug text-[var(--error-fg)]" role="status">
                 {t('orca.createWorker.noAvailableModels', {
-                  agent: agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude Code',
+                  agent: agent === 'codex' ? 'Codex' : 'Claude Code',
                 })}
               </p>
             ) : null}

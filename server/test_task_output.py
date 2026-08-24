@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,7 +26,7 @@ class ReadTaskOutputTests(unittest.TestCase):
 
     def _write(self, task_id: str, text: str) -> Path:
         target = self.tasks / f"{task_id}.output"
-        target.write_text(text, encoding="utf-8")
+        target.write_bytes(text.encode("utf-8"))
         return target
 
     def test_reads_whole_small_file(self) -> None:
@@ -88,6 +89,8 @@ class ReadTaskOutputTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "bad_params")
 
     def test_symlink_out_of_home_is_rejected(self) -> None:
+        if os.name == "nt":
+            self.skipTest("creating unprivileged symlinks requires Windows developer mode")
         secret = Path(self.tmp.name) / "secret.txt"
         secret.write_text("credentials", encoding="utf-8")
         link = self.tasks / "abc123.output"
@@ -98,6 +101,8 @@ class ReadTaskOutputTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "fs_path_escape")
 
     def test_symlink_to_other_home_file_is_rejected(self) -> None:
+        if os.name == "nt":
+            self.skipTest("creating unprivileged symlinks requires Windows developer mode")
         credentials = self.home / ".credentials.json"
         credentials.write_text("token", encoding="utf-8")
         link = self.tasks / "abc123.output"

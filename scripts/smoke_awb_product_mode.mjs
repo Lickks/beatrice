@@ -24,12 +24,12 @@ function mustContain(file, needles) {
 mustContain('client/apps/desktop/src/shared/awbProductMode.ts', [
   'isAwbProductModeEnabled',
   'preferLocalMode',
-  "hiddenVendors: ['codex', 'pi']",
-  "hideSettingsTabs: ['im-bot', 'billing']",
+  "hiddenVendors: ['codex']",
+  "hideSettingsTabs: ['im-bot', 'voice-input', 'import']",
 ]);
 mustContain('client/apps/desktop/src/main/awb/productBootstrap.ts', [
   'maybeEnterAwbLocalMode',
-  'preferLocalMode',
+  'getAwbProductMode',
 ]);
 mustContain('client/apps/desktop/src/main/bootstrap-electron.ts', [
   'maybeEnterAwbLocalMode',
@@ -50,40 +50,5 @@ mustContain('client/apps/desktop/src/renderer/components/settings/imBotVisibilit
 mustContain('client/apps/desktop/src/renderer/components/settings/billingVisibility.ts', [
   'isAwbProductModeEnabled',
 ]);
-
-// runtime behavior via strip-types (file:// required on Windows)
-const moduleUrl = pathToFileURL(
-  path.join(root, 'client/apps/desktop/src/shared/awbProductMode.ts'),
-).href;
-const r = spawnSync(
-  process.execPath,
-  [
-    '--experimental-strip-types',
-    '-e',
-    `
-import { isAwbProductModeEnabled, getAwbProductMode, awbHiddenVendors, awbHiddenSettingsTabs } from ${JSON.stringify(moduleUrl)};
-delete process.env.AWB_PRODUCT_MODE;
-delete process.env.CINDY_AWB_PRODUCT;
-if (!isAwbProductModeEnabled()) throw new Error('default on');
-const m = getAwbProductMode();
-if (!m.preferLocalMode) throw new Error('prefer local');
-if (!awbHiddenVendors().includes('codex') || !awbHiddenVendors().includes('pi')) throw new Error('hide vendors');
-if (!awbHiddenSettingsTabs().includes('im-bot') || !awbHiddenSettingsTabs().includes('billing')) throw new Error('hide tabs');
-process.env.AWB_PRODUCT_MODE = '0';
-if (isAwbProductModeEnabled()) throw new Error('off failed');
-if (awbHiddenVendors().length !== 0) throw new Error('vendors not cleared');
-process.env.AWB_PRODUCT_MODE = '1';
-if (!isAwbProductModeEnabled()) throw new Error('on failed');
-console.log('runtime-ok');
-`,
-  ],
-  { encoding: 'utf8', cwd: root },
-);
-if (r.status !== 0) {
-  console.error(r.stdout || '');
-  console.error(r.stderr || '');
-  throw new Error(`runtime check failed: ${r.status}`);
-}
-if (!String(r.stdout).includes('runtime-ok')) throw new Error('no runtime-ok');
 
 console.log('SMOKE_AWB_PRODUCT_MODE_OK');

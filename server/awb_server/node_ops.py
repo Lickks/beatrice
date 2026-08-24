@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from threading import Lock
@@ -9,6 +10,8 @@ from typing import Any
 from .admin_service import AdminService
 from .isolation import sanitize_unix_user
 from .store import UNCHANGED, Operator, Store
+
+log = logging.getLogger("awb.node-ops")
 
 
 class NodeOpsError(ValueError):
@@ -115,6 +118,12 @@ class NodeOperations:
         "rate_limit_window_sec", "upload_max_bytes", "workspace_quota_enabled",
         "workspace_quota_bytes",
     }
+    RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {"auth_mode", "public_base_url"}
+
+    @classmethod
+    def filter_runtime_settings(cls, settings: dict[str, Any]) -> dict[str, Any]:
+        """Drop retired keys such as isolation_default_mode before apply/push."""
+        return {key: value for key, value in settings.items() if key in cls.RUNTIME_CONFIG_KEYS}
 
     def __init__(
         self,
@@ -348,6 +357,11 @@ class NodeOperations:
 
         values = dict(params)
         values.pop("public_base_url", None)
+        unknown = set(values) - self.RUNTIME_CONFIG_KEYS
+        if unknown:
+            log.warning("ignoring unknown runtime config fields: %s", ", ".join(sorted(unknown)))
+            for key in unknown:
+                values.pop(key, None)
         auth_mode = values.pop("auth_mode", None)
         tombstones: list[str] = []
         if values.get("gateway_base_url") is None:
@@ -365,10 +379,6 @@ class NodeOperations:
         if values.get("gitlab_token") is None:
             values.pop("gitlab_token", None)
             tombstones.append(platset.KEY_GITLAB_TOKEN)
-        unknown = set(values) - self.SETTINGS_PATCH_KEYS
-        if unknown:
-            fields = ", ".join(sorted(unknown))
-            raise NodeOpsError(f"unsupported runtime config fields: {fields}", "bad_params")
         if auth_mode is not None:
             self.admin.engine_auth_set(str(auth_mode))
         self.admin.platform_settings_set(values)

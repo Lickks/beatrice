@@ -37,7 +37,7 @@ describe('awbProductMode', () => {
     const m = getAwbProductMode();
     expect(m.enabled).toBe(true);
     expect(m.preferLocalMode).toBe(true);
-    expect(m.hiddenVendors).toEqual(['codex', 'pi']);
+    expect(m.hiddenVendors).toEqual(['codex']);
     expect(m.hideSettingsTabs).toEqual(['im-bot', 'voice-input', 'import']);
     expect(m.defaultAgentKind).toBe('cc');
     expect(m.requireRemoteWorkspace).toBe(true);

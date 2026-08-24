@@ -148,8 +148,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
 
     def _runtime_config() -> dict[str, Any]:
+        from .node_ops import NodeOperations
+
         saved = store.get_platform_setting("runtime.config")
         if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
+            filtered = NodeOperations.filter_runtime_settings(dict(saved["settings"]))
+            if filtered != saved["settings"]:
+                saved = {**saved, "settings": filtered}
+                store.set_platform_setting("runtime.config", saved, updated_by="sanitize")
             return saved
         settings_payload = {
             "public_base_url": str(settings.public_base_url or "").rstrip("/"),

@@ -32,7 +32,6 @@ import { Spinner } from '@/components/ui/spinner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ClaudeMark } from '@/components/icons/ClaudeMark';
 import { CodexMark } from '@/components/icons/CodexMark';
-import { PiMark } from '@/components/icons/PiMark';
 import {
   CustomProviderRuntimeFillOverlay,
   type RuntimeFillDialogState,
@@ -100,9 +99,9 @@ import { CURRENT_CINDY_REGION } from '@/../shared/brandRegion';
  * 本面板配置 claude / codex / pi 三个 runtime。pi 是多协议 harness:BYOM 自定义/本地模型
  * 走 pi 原生 provider 直连(不过 anthropic-compat 代理),故 pi tab 额外提供显式 api 选择器。
  */
-type DialogAgentKind = Extract<AgentKind, 'claude-code' | 'codex' | 'pi'>;
+type DialogAgentKind = Extract<AgentKind, 'claude-code' | 'codex'>;
 
-const AGENTS: DialogAgentKind[] = ['claude-code', 'codex', 'pi'];
+const AGENTS: DialogAgentKind[] = ['claude-code', 'codex'];
 
 const VISIBLE_AGENTS: DialogAgentKind[] = AGENTS;
 
@@ -127,20 +126,11 @@ const TAB_META: Record<DialogAgentKind, { Mark: typeof ClaudeMark; labelKey: str
       labelKey: 'settings.providers.custom.protocol.codex',
       helpKey: 'settings.providers.custom.protocol.codexDesc',
     },
-    pi: {
-      Mark: PiMark,
-      labelKey: 'settings.providers.custom.protocol.pi',
-      helpKey: 'settings.providers.custom.protocol.piDesc',
-    },
   };
-
-/** pi 默认 wire protocol:BYOM 本地端点(Ollama/vLLM 的 /v1/chat/completions)最常见。 */
-const PI_DEFAULT_WIRE: ProviderWireProtocol = 'openai-chat';
 
 /** 某 agent runtime 的默认 wire protocol。 */
 function defaultWireFor(agent: DialogAgentKind): ProviderWireProtocol {
   if (agent === 'claude-code') return 'anthropic-messages';
-  if (agent === 'pi') return PI_DEFAULT_WIRE;
   return 'openai-responses';
 }
 
@@ -199,7 +189,6 @@ function initRuntimes(initial?: CustomProviderConfig): Record<DialogAgentKind, R
   const out: Record<DialogAgentKind, RuntimeFields> = {
     'claude-code': emptyRuntime('claude-code'),
     codex: emptyRuntime('codex'),
-    pi: emptyRuntime('pi'),
   };
   if (initial) {
     for (const a of AGENTS) {
@@ -207,7 +196,7 @@ function initRuntimes(initial?: CustomProviderConfig): Record<DialogAgentKind, R
       if (!rc) continue;
       out[a] = {
         baseUrl: rc.baseUrl,
-        requestPath: a === 'pi' ? '' : (rc.requestPath ?? ''),
+        requestPath: rc.requestPath ?? '',
         apiKey: '',
         wireProtocol: rc.wireProtocol ?? defaultWireFor(a),
         models: rc.models.length ? rc.models.map((m) => ({ ...m })) : [{ id: '', name: '' }],
@@ -543,7 +532,7 @@ export function CustomProviderDialog({
             : 'apiKey';
       return {
         baseUrl: rc.baseUrl,
-        requestPath: agent === 'pi' ? '' : (rc.requestPath ?? ''),
+        requestPath: rc.requestPath ?? '',
         modelsUrl: rc.modelsUrl ?? '',
         wireProtocol: rc.wireProtocol ?? defaultWireFor(agent),
         authMode: savedAuthMode,
@@ -619,7 +608,7 @@ export function CustomProviderDialog({
           }
           next[a] = {
             baseUrl: rc.baseUrl,
-            requestPath: a === 'pi' ? '' : (rc.requestPath ?? ''),
+            requestPath: rc.requestPath ?? '',
             apiKey: prev[a].apiKey, // 已填的 key 保留
             wireProtocol: rc.wireProtocol ?? defaultWireFor(a),
             models: rc.models.length ? rc.models.map((m) => ({ ...m })) : [{ id: '', name: '' }],
@@ -654,15 +643,14 @@ export function CustomProviderDialog({
     }
     let cancelled = false;
     setKeyHydrationReady(false);
-    setKeyHydrationFailed({ 'claude-code': false, codex: false, pi: false });
+    setKeyHydrationFailed({ 'claude-code': false, codex: false });
     const revisionAtStart = { ...keyEditRevisionRef.current };
     void (async () => {
-      const nextHas: Record<DialogAgentKind, boolean> = { 'claude-code': false, codex: false, pi: false };
+      const nextHas: Record<DialogAgentKind, boolean> = { 'claude-code': false, codex: false };
       const fetched: Partial<Record<DialogAgentKind, string>> = {};
       const failed: Record<DialogAgentKind, boolean> = {
         'claude-code': false,
         codex: false,
-        pi: false,
       };
       for (const a of AGENTS) {
         if (!initial.runtimes[a]) continue;
@@ -746,11 +734,8 @@ export function CustomProviderDialog({
     }
     const includeApiKey = usesApiKey;
 
-    const oauthPiUnavailable = authModeRef.current === 'oauth' && source !== 'pi';
     const sourceDraft = cloneRuntimeFillDraft(rtRef.current[source]);
-    const allTargets = runtimeFillTargetAgents(source, {
-      includePi: authModeRef.current !== 'oauth',
-    }).map((agent) => ({
+    const allTargets = runtimeFillTargetAgents(source).map((agent) => ({
       agent,
       draft: cloneRuntimeFillDraft(rtRef.current[agent]),
       diffs: buildRuntimeFillDiffs(sourceDraft, rtRef.current[agent], {
@@ -796,7 +781,6 @@ export function CustomProviderDialog({
       source,
       sourceDraft,
       includeApiKey,
-      oauthPiUnavailable,
       stage: 'review',
       targets,
       selected,
@@ -944,7 +928,7 @@ export function CustomProviderDialog({
   const handleTest = useCallback(async () => {
     const agent = activeTab;
     const rf = rt[agent];
-    const probeFields = agent === 'pi' ? { ...rf, requestPath: '' } : rf;
+    const probeFields = rf;
     const baseUrl = rf.baseUrl.trim();
     const firstModel = rf.models.map((m) => m.id.trim()).find((id) => id.length > 0);
     if (!baseUrl || !firstModel) {
@@ -993,7 +977,7 @@ export function CustomProviderDialog({
                 modelId: firstModel,
                 authMethod: authMode,
                 wireProtocol: rf.wireProtocol,
-                ...(agent !== 'pi' && rf.requestPath.trim()
+                ...(rf.requestPath.trim()
                   ? { requestPath: rf.requestPath.trim() }
                   : {}),
                 apiKey:
@@ -1004,9 +988,7 @@ export function CustomProviderDialog({
       );
       if (
         providerConnectionTestRequestSignature(
-          agent === 'pi'
-            ? { ...rtRef.current[agent], requestPath: '' }
-            : rtRef.current[agent],
+          rtRef.current[agent],
           authModeRef.current,
         ) !==
         requestSig
@@ -1021,9 +1003,7 @@ export function CustomProviderDialog({
     } catch (e) {
       if (
         providerConnectionTestRequestSignature(
-          agent === 'pi'
-            ? { ...rtRef.current[agent], requestPath: '' }
-            : rtRef.current[agent],
+          rtRef.current[agent],
           authModeRef.current,
         ) !==
         requestSig
@@ -1349,7 +1329,7 @@ export function CustomProviderDialog({
             : {}),
         }))
         .filter((m) => m.id && m.name);
-      const requestPath = a === 'pi' ? '' : rf.requestPath.trim();
+      const requestPath = rf.requestPath.trim();
       if (requestPath && !isProviderRequestPath(requestPath)) {
         setActiveTab(a);
         toast.error(t('settings.providers.custom.errors.requestPathInvalid'));
@@ -1770,7 +1750,7 @@ export function CustomProviderDialog({
               border: '1px solid var(--settings-theme-card-border)',
             }}
           >
-            {(activeTab === 'codex' || activeTab === 'pi') && (
+            {activeTab === 'codex' && (
               <div className="flex flex-col gap-[7px]">
                 <FieldLabel>{t('settings.providers.custom.fields.wireProtocol')}</FieldLabel>
                 <div className="flex flex-wrap gap-1.5">
@@ -1791,28 +1771,12 @@ export function CustomProviderDialog({
                           : undefined
                       }
                     >
-                      {t(activeTab === 'pi'
-                        ? `settings.providers.custom.wireProtocol.pi${
-                            option.value === 'anthropic-messages'
-                              ? 'Anthropic'
-                              : option.value === 'openai-responses'
-                                ? 'Responses'
-                                : 'Chat'
-                          }`
-                        : option.labelKey)}
+                      {t(option.labelKey)}
                     </button>
                   ))}
                 </div>
                 <span className="text-12 leading-snug text-[var(--text-tertiary)]">
-                  {t(activeTab === 'pi'
-                    ? `settings.providers.custom.wireProtocol.pi${
-                        f.wireProtocol === 'anthropic-messages'
-                          ? 'AnthropicHelp'
-                          : f.wireProtocol === 'openai-chat'
-                            ? 'ChatHelp'
-                            : 'ResponsesHelp'
-                      }`
-                    : customProviderCodexWireProtocolOption(f.wireProtocol).helpKey)}
+                  {t(customProviderCodexWireProtocolOption(f.wireProtocol).helpKey)}
                 </span>
               </div>
             )}
@@ -1839,7 +1803,7 @@ export function CustomProviderDialog({
             </div>
 
             {/* 精确推理路径：给非标准兼容端点使用；留空仍按所选协议推导。 */}
-            {activeTab !== 'pi' && (
+            {(
               <div className="flex flex-col gap-[7px]">
                 <FieldLabel>{t('settings.providers.custom.fields.requestPath')}</FieldLabel>
                 <SettingsTextInput
@@ -2039,102 +2003,6 @@ export function CustomProviderDialog({
                       >
                         <Trash2 size={16} />
                       </button>
-                      {activeTab === 'pi' && (
-                        <div className="flex basis-full flex-col gap-2 pr-12 text-[var(--settings-section-desc)]">
-                          <label className="flex cursor-pointer items-start gap-2">
-                            <input
-                              type="checkbox"
-                              checked={m.supportsImageInput === true}
-                              onChange={(event) => {
-                                const supportsImageInput = event.currentTarget.checked;
-                                patch(activeTab, (x) => ({
-                                  ...x,
-                                  models: setCustomProviderModelSupportsImageInput(
-                                    x.models,
-                                    i,
-                                    supportsImageInput,
-                                  ),
-                                }));
-                              }}
-                              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--settings-menu-text-selected)]"
-                            />
-                            <span className="flex flex-col gap-0.5 leading-snug">
-                              <span className="text-12 font-medium text-[var(--settings-section-sublabel)]">
-                                {t('settings.providers.custom.fields.modelSupportsImageInput')}
-                              </span>
-                              <span className="text-11">
-                                {t('settings.providers.custom.fields.modelSupportsImageInputHelp')}
-                              </span>
-                            </span>
-                          </label>
-                          <label className="flex cursor-pointer items-start gap-2">
-                            <input
-                              type="checkbox"
-                              checked={m.reasoning === true}
-                              onChange={(event) => {
-                                const reasoning = event.currentTarget.checked;
-                                patch(activeTab, (x) => ({
-                                  ...x,
-                                  models: setCustomProviderModelReasoning(x.models, i, reasoning),
-                                }));
-                              }}
-                              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--settings-menu-text-selected)]"
-                            />
-                            <span className="flex flex-col gap-0.5 leading-snug">
-                              <span className="text-12 font-medium text-[var(--settings-section-sublabel)]">
-                                {t('settings.providers.custom.fields.modelSupportsReasoning')}
-                              </span>
-                              <span className="text-11">
-                                {t('settings.providers.custom.fields.modelSupportsReasoningHelp')}
-                              </span>
-                            </span>
-                          </label>
-                          {m.reasoning === true && (
-                            <div className="ml-6 flex flex-col gap-1.5">
-                              <span className="text-11 font-medium text-[var(--settings-section-sublabel)]">
-                                {t('settings.providers.custom.fields.modelReasoningEfforts')}
-                              </span>
-                              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                                {PI_REASONING_EFFORTS.map((effort) => {
-                                  const selected = m.reasoningEfforts?.includes(effort) === true;
-                                  const lastSelected = selected && m.reasoningEfforts?.length === 1;
-                                  return (
-                                    <label
-                                      key={effort}
-                                      className={cn(
-                                        'flex items-center gap-1.5 text-11',
-                                        lastSelected
-                                          ? 'cursor-not-allowed opacity-50'
-                                          : 'cursor-pointer',
-                                      )}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={selected}
-                                        disabled={lastSelected}
-                                        onChange={(event) => {
-                                          const enabled = event.currentTarget.checked;
-                                          patch(activeTab, (x) => ({
-                                            ...x,
-                                            models: setCustomProviderModelReasoningEffort(
-                                              x.models,
-                                              i,
-                                              effort,
-                                              enabled,
-                                            ),
-                                          }));
-                                        }}
-                                        className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--settings-menu-text-selected)] disabled:cursor-not-allowed"
-                                      />
-                                      {t(`effortLevels.${effort}`)}
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
                     </div>
                   ))}
                   <button

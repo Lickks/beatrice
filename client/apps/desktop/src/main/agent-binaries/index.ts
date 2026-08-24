@@ -2,7 +2,7 @@
  * apps/desktop/src/main/agent-binaries/index.ts
  *
  * Agent 二进制下载/管理统一入口 —— 按 agentKind 分派,合并自原 vendor/{claude,codex}/binaryProvisioner.ts。
- * 2026-08 起 pi 也走本模块(整目录 tar.gz 分发,可选资产,失败由 pi-host 降级)。
+ * 本 fork 只管理 Claude Code / Codex 二进制；Pi 已从产品链路移除。
  *
  * 公开 API (全部走 (kind, ...) 形态, 调用方不再分 claude/codex 各导一份):
  *   prepare(kind, opts?)             — splash 下载入口, 真做 dev fallback / OSS 下载 / SHA256 校验 / IPC 进度广播
@@ -50,19 +50,10 @@ import type {
 
 // ── kind 配置表 ──────────────────────────────────────────────────────────────
 //
-// agent-binaries 的 kind 直接复用 maker-core AgentKind 字面量
-// ('claude-code' | 'codex' | 'pi'), 跟 maker-core 保持同步; vendorKey 字段是给底层
-// createBinaryProvisioner 用的内部 enum, 历史叫 'claude' / 'codex' (factory 内部
-// 硬约定, 不改)。
-//
-// pi 与 cc/codex 的差异:
-//   - artifactKind 'tar-gz-dir': pi 是整目录分发(主二进制 + theme/ 等运行时资产,
-//     只装主二进制会在 RPC 启动期崩溃), CDN 资产是整包 tar.gz, 归档根即完整目录
-//     (与 apps/pi-bin/<platform>/ 同布局)。
-//   - optionalAsset: pi 是可选实验 agent。manifest 缺 pi 字段 / 下载失败都不阻塞
-//     启动 —— check-environment 的 pi 段静默降级，本次不注册 pi。
+// agent-binaries 的 kind 用 Claude Code / Codex；vendorKey 是给底层
+// createBinaryProvisioner 用的内部 enum，历史叫 'claude' / 'codex'。
 
-export type AgentBinaryKind = 'claude-code' | 'codex' | 'pi';
+export type AgentBinaryKind = 'claude-code' | 'codex';
 
 interface AgentBinaryConfig {
   vendorKey: VendorKey;            // 底层 createBinaryProvisioner 接受的内部 key
@@ -93,16 +84,6 @@ const CONFIG: Record<AgentBinaryKind, AgentBinaryConfig> = {
     devBinDir: 'codex-bin',
     vendorTag: 'codex',
     artifactKind: 'gz',
-  },
-  pi: {
-    vendorKey: 'pi',
-    manifestField: 'pi',
-    installSubdir: 'pi',
-    binaryName: process.platform === 'win32' ? 'pi.exe' : 'pi',
-    devBinDir: 'pi-bin',
-    vendorTag: 'pi',
-    artifactKind: 'tar-gz-dir',
-    optionalAsset: true,
   },
 };
 
@@ -136,7 +117,7 @@ export function getReadyBinaryPath(kind: AgentBinaryKind): string | undefined {
 }
 
 /**
- * AWB 产品模式只连远程 Claude Code，不安装本机 claude / codex / pi。
+ * AWB 产品模式只连远程 Claude Code，不安装本机 claude / codex。
  * Maker 构造仍要求一个 binaryPath，给一个不会被 spawn 的占位路径。
  */
 export function markAwbRemoteOnlyBinaryReady(kind: AgentBinaryKind): string {

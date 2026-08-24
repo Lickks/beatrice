@@ -89,10 +89,8 @@ import { createCommandConcurrencyGate } from './command-concurrency-gate.js';
 import {
   deriveAvailableModels,
   refreshCatalogDerivedModels,
-  resolvePiRuntimeModelDescriptor,
   resolveVerifiedContextWindow,
 } from './catalog-to-descriptors.js';
-import { buildPiAgent } from './pi-host.js';
 import { clearChatgptBridgeCredentialCache } from './anthropic-responses-bridge-host.js';
 import {
   getDesktopSelectableCatalog,
@@ -1662,46 +1660,16 @@ export function getMaker(): Maker {
     // auth-adapters 的测试在真实文件系统留痕(2026-07-03 曾把含真实凭证硬链的
     // codex-home 生成进仓库),现改为装配 maker 时显式预热,import 保持零副作用。
 
-    // pi(实验性,个人分支):二进制在位才注册;缺失时 agents map 不含 pi,
-    // 既有环境零影响。模型清单走目录 pi 投影(xd 网关模型经 active-catalog 按
-    // claude-code 可达面镜像给 pi);登录后目录刷新经 refreshCatalogDerivedModels
-    // 原地 splice 同步进 capabilities(PiAgent 每次 startSession 现读)。
-    const piMcpProviders = [
-      ...createDesktopMcpProviders(makerMemoryProviderDeps),
-      orcaWorkerBridgeProvider,
-    ];
-    // 用户自定义 MCP:三个 agent 都必须注册其实际持有的数组引用，再统一做初始 refresh。
+    // 用户自定义 MCP: Claude / Codex 各自持有数组引用，再统一做初始 refresh。
     // localDb onReady 可能在 Maker 构造前就已触发（此时 registry 无数组，refresh 空跑）；
     // 在此补一次 refresh，若 DB 尚未就绪则 refreshCustomMcpProviders 内部 catch 后静默跳过。
-    // 此后每次 CRUD（mcpHandlers.afterChange）也会原地刷新三份数组；运行中会话保持启动快照。
-    registerCustomMcpArrays(claudeMcpProviders, codexMcpProviders, piMcpProviders);
+    registerCustomMcpArrays(claudeMcpProviders, codexMcpProviders);
     _initialCustomMcpRefresh = refreshCustomMcpProviders();
-
-    const piAgent = buildPiAgent({
-      logger: desktopMakerLogger,
-      turnChangeCapture: {
-        beforeKnownFileWrite: captureKnownFileBefore,
-        noteOpaqueWrite: noteOpaqueTurnChange,
-      },
-      registerLocalAgentProcess: ({ pid, kind, role }) => registerAgentProcess(pid, kind, role),
-      reviewAutoPermissionAction,
-      capabilityAdditions: {
-        availableModels: deriveAvailableModels(getDesktopSelectableCatalog(), 'pi'),
-      },
-      resolvePiRuntimeModelDescriptor: (providerId, modelId) =>
-        resolvePiRuntimeModelDescriptor(getDesktopSelectableCatalog(), providerId, modelId),
-      resolvePiGatewayModelDescriptor: (modelId) =>
-        resolvePiRuntimeModelDescriptor(getDesktopSelectableCatalog(), 'cindy', modelId),
-      mcpProviders: piMcpProviders,
-      makerMemory: makerMemoryManager,
-      getGhostRosterPrompt,
-    });
 
     _maker = new Maker({
       agents: {
         'claude-code': claudeAgent,
         ...(codexAgent ? { codex: codexAgent } : {}),
-        ...(piAgent ? { pi: piAgent } : {}),
       },
       storage: desktopSessionStorage,
       logger: desktopMakerLogger,

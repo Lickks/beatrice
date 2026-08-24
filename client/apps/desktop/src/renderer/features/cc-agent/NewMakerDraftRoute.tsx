@@ -385,8 +385,8 @@ function draftEnableOrcaOptions(
   providers: ProviderView[],
   providersReady: boolean,
 ) {
-  const preferredAgent: 'claude-code' | 'codex' | 'pi' =
-    collab.worker === 'codex' ? 'codex' : collab.worker === 'pi' ? 'pi' : 'claude-code';
+  const preferredAgent: 'claude-code' | 'codex' =
+    collab.worker === 'codex' ? 'codex' : 'claude-code';
   // Worker 类型也是**设备作用域**的(codex review P2):在只连了 Codex 的设备 A 选了 Codex
   // Worker,切到只连 Claude 的设备 B 时,workerConfig 虽然被清了,collab.worker 仍是 codex,
   // 透传过去必撞被控端的 NO_PROVIDER_FOR_AGENT 预检,协同又静默降级成单会话。
@@ -394,10 +394,10 @@ function draftEnableOrcaOptions(
   // 没有已连接供应商、而另一个有,就改用另一个;两个都没有则原样透传,由 main 的精确
   // preflight 报可操作错误(不在这里编一个同样跑不起来的值)。
   // 仅在目录就绪时收窄,理由同下方 providerId:未就绪的空快照会误判成"都没有"。
-  const workerAgent: 'claude-code' | 'codex' | 'pi' = (() => {
+  const workerAgent: 'claude-code' | 'codex' = (() => {
     if (!providersReady) return preferredAgent;
     if (connectedProvidersForAgent(providers, preferredAgent).length > 0) return preferredAgent;
-    const fallback = (['claude-code', 'codex', 'pi'] as const).find(
+    const fallback = (['claude-code', 'codex'] as const).find(
       (agent) =>
         agent !== preferredAgent && connectedProvidersForAgent(providers, agent).length > 0,
     );
@@ -821,11 +821,11 @@ export function NewMakerDraftRoute() {
     effectiveDeviceLinkDeviceId,
   );
   const hiddenSwitcherVendors = useMemo<MakerVendor[]>(() => {
-    // AWB product mode (C2): hide Codex/Pi primary entries even if runtimes exist.
+    // AWB product mode (C2): hide Codex primary entries even if runtimes exist.
     // Workbench default engine surface is Claude Code only.
     const productHidden = new Set<MakerVendor>(awbHiddenVendors());
     if (!availableAgentsLoaded) return [...productHidden];
-    return (['cc', 'codex', 'pi'] as const).filter(
+    return (['cc', 'codex'] as const).filter(
       (vendor) => productHidden.has(vendor) || !availableVendors.has(vendor),
     );
   }, [availableAgentsLoaded, availableVendors]);
@@ -2209,14 +2209,6 @@ export function NewMakerDraftRoute() {
         return;
       }
 
-      // fail-closed:Pi 是本地专属 agent,PiAgent.startSession 拒绝任何 remoteHostId
-      // (agents/pi/index.ts)。SSH 目标会带 remoteHostId 建会话 → 首消息必然起不来。
-      // dialog 侧已按 agentVendor 过滤掉 SSH 主机,这里是防非 UI 路径(编程调用 / 未来回归)
-      // 漏进 Pi+SSH 的兜底,抛清晰错误由 dialog 呈现,而不是建出一条注定失败的会话(codex review P1)。
-      if (draftVendor === 'pi') {
-        throw new Error(t('ccAgent.draft.piRemoteUnsupported'));
-      }
-
       // SSH:lazy-create(workspaceKind='project',第一条消息发出时 agent 进程才真正起),
       // 立即建会话记录并 navigate 过去。建会话约定与本文件其它 createSession 路径一致
       // (createSession + makerChatStore.setSessionRuntime + navigate)。
@@ -2402,7 +2394,7 @@ export function NewMakerDraftRoute() {
   useEffect(() => {
     if (!availableAgentsLoaded) return;
     if (!hiddenSwitcherVendors.includes(draft.vendor)) return;
-    const fallback = (['cc', 'codex', 'pi'] as const).find((vendor) =>
+    const fallback = (['cc', 'codex'] as const).find((vendor) =>
       availableVendors.has(vendor),
     );
     if (fallback && fallback !== draft.vendor) handleVendorChange(fallback);
@@ -3426,7 +3418,7 @@ export function NewMakerDraftRoute() {
             if (wd && !isRemoteProjectDraft && persistedAgentKind !== 'pi') {
               const r = await crossAgentConvertService.detect(
                 wd,
-                persistedAgentKind === 'cc' ? 'claude-code' : persistedAgentKind,
+                persistedAgentKind === 'codex' ? 'codex' : 'claude-code',
               );
               if (r.items.length > 0) {
                 // 阻塞等弹窗关闭（用户点不要 / 完成转换 / 失败）—— 都视为流程结束

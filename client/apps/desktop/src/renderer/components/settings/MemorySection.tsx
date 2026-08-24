@@ -22,7 +22,6 @@ import { Switch } from '@/components/ui/switch';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { ClaudeMark } from '@/components/icons/ClaudeMark';
 import { CodexMark } from '@/components/icons/CodexMark';
-import { PiMark } from '@/components/icons/PiMark';
 import { createLogger } from '@/lib/logger';
 import { useMemorySettings } from '@/hooks/useMemorySettings';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
@@ -30,14 +29,13 @@ import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const log = createLogger('MemorySection');
 
-type AgentKind = 'claude-code' | 'codex' | 'pi';
+type AgentKind = 'claude-code' | 'codex';
 
 interface AgentDescriptor {
   kind: AgentKind;
   /** 本地化展示用的稳定 key 段，与 i18n 表 settings.memory.agents.<key>.* 对齐。
       品牌名 (Claude / Codex) 不翻译，由 i18n 表里的 label 字段提供。 */
   Mark: () => ReactNode;
-  /** Pi 的压缩记忆写入 Cindy Memory；其开关仅在 Cindy Memory 启用时有意义。 */
   requiresMaker?: boolean;
 }
 
@@ -49,11 +47,6 @@ const ALL_AGENTS: readonly AgentDescriptor[] = [
   {
     kind: 'codex',
     Mark: () => <CodexMark size={18} className="text-[var(--settings-section-title)]" />,
-  },
-  {
-    kind: 'pi',
-    Mark: () => <PiMark size={18} className="text-[var(--settings-section-title)]" />,
-    requiresMaker: true,
   },
 ] as const;
 

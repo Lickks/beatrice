@@ -660,6 +660,63 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["error"], "db unavailable")
 
+    def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
+        from awb_server.node_ops import NodeOperations
+
+        store = InMemoryControlStore()
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            store.set_platform_setting(
+                "runtime.config",
+                {
+                    "revision": 7,
+                    "settings": {
+                        "auth_mode": "gateway",
+                        "gateway_base_url": "https://gateway.example",
+                        "gateway_api_key": "secret-key",
+                        "gateway_default_model": "model-a",
+                        "subscription_default_model": "claude-sonnet-4-5",
+                        "model_overrides": {},
+                        "permission_mode": "ask",
+                        "ccmgr_max_live_sessions": 5,
+                        "ccmgr_session_idle_ms": 1_800_000,
+                        "ccmgr_idle_reap_interval_ms": 60_000,
+                        "rate_limit_enabled": True,
+                        "rate_limit_max": 50,
+                        "rate_limit_window_sec": 30,
+                        "upload_max_bytes": 10485760,
+                        "workspace_quota_enabled": False,
+                        "workspace_quota_bytes": 0,
+                        "isolation_default_mode": "os_user_sandbox",
+                    },
+                    "updated_at": None,
+                },
+                updated_by="legacy",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            created = client.app.state.control_plane.create_node(
+                name="node-a", public_url="https://node-a.example"
+            )
+            registered = client.post(
+                "/node/register",
+                headers={"Authorization": f"Bearer {created['credential']}"},
+                json={"node_id": created["node"]["id"], "config_revision": 0},
+            ).json()["result"]
+            pushed = registered["runtime_config"]["settings"]
+            self.assertNotIn("isolation_default_mode", pushed)
+            self.assertEqual(pushed["gateway_api_key"], "secret-key")
+            saved = store.get_platform_setting("runtime.config")["settings"]
+            self.assertNotIn("isolation_default_mode", saved)
+            applied = NodeOperations.filter_runtime_settings(
+                {**pushed, "isolation_default_mode": "os_user_sandbox"}
+            )
+            self.assertNotIn("isolation_default_mode", applied)
+
     def test_admin_operator_get_accepts_user_id_and_lifecycle_calls_node(self) -> None:
         import json
 

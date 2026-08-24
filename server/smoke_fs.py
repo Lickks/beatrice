@@ -17,7 +17,7 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.main import create_app
 from awb_server.store import Store
-from awb_server.test_mysql_util import settings_for_test
+from awb_server.test_mysql_util import settings_and_signer_for_test
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -38,15 +38,22 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-smoke-"))
     try:
-        settings = settings_for_test(tmp, admin_token="admin-smoke-token")
+        settings, signer = settings_and_signer_for_test(tmp, admin_token="admin-smoke-token")
         app = create_app(settings)
         store: Store = app.state.store
 
-        # provision Alice / Bob
-        store.create_operator("alice", "Alice")
-        store.create_operator("bob", "Bob")
-        _, alice_tok = store.issue_token("alice", "smoke")
-        _, bob_tok = store.issue_token("bob", "smoke")
+        app.state.projections.upsert(
+            {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1}
+        )
+        app.state.projections.upsert(
+            {"user_id": "bob", "username": "bob", "display_name": "Bob", "assignment_revision": 1}
+        )
+        alice_tok, _ = signer.issue_access_token(
+            user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
+        )
+        bob_tok, _ = signer.issue_access_token(
+            user_id="bob", node_id="node-test", assignment_revision=1, ttl_seconds=300
+        )
 
         with TestClient(app) as client:
             h = client.get("/health")
@@ -130,11 +137,6 @@ def main() -> int:
             r = _rpc(client, "awb_not_a_real_token", "whoami")
             assert r.status_code == 401, r.text
 
-            # admin whoami
-            r = _rpc(client, "admin-smoke-token", "whoami")
-            assert r.status_code == 200, r.text
-            assert r.json()["result"]["kind"] == "admin"
-
             # binary upload via RPC base64
             import base64
 
@@ -173,9 +175,7 @@ def main() -> int:
             assert r.status_code == 200, r.text
             assert r.json()["result"]["content"] == "hello-upload"
 
-            # revoked token fails
-            store.revoke_token_by_hash(alice_tok)
-            r = _rpc(client, alice_tok, "whoami")
+            r = _rpc(client, "not-a-node-token", "whoami")
             assert r.status_code == 401, r.text
 
         print("SMOKE_FS_OK")

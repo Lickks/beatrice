@@ -59,9 +59,6 @@ const PROCESS_STARTED_AT_MS = Date.now();
 // both downloads, but allow normal consumer connections to finish while the
 // splash displays real byte progress.
 const LINUX_AGENT_INSTALL_STARTUP_DEADLINE_MS = 5 * 60_000;
-// Pi 是可选能力。首启可以给它一小段时间从 CDN 准备，但网络异常时不能让
-// 整个 Beatrice 一直停在启动页；到期后取消本次下载并禁用本次 Pi。
-const PI_AGENT_INSTALL_STARTUP_DEADLINE_MS = 60_000;
 
 if (
   process.platform === 'linux' &&
@@ -226,7 +223,6 @@ import {
 } from './rsb-browser-bridge/native-popup-surfaces.js';
 import { disposeAndroidAdb } from './mcp-integrations/android.js';
 import { shutdownCodexEnvironment } from './mcp-integrations/codexEnvironment.js';
-import { shutdownPiEnvironment } from './mcp-integrations/piEnvironment.js';
 import { fetchRemoteMediaImageBytes } from './device-link/remoteMediaProtocol';
 import * as imageCacheStore from './imageCacheStore';
 import {
@@ -1032,7 +1028,7 @@ async function shutdownChatEmbeddingConsumer(): Promise<void> {
   resetChatEmbedderCache();
 }
 
-// Codex / Claude / Pi binary 下载 + 状态查询 全部走 agent-binaries (按 kind 分派)。
+// Codex / Claude binary 下载 + 状态查询 全部走 agent-binaries (按 kind 分派)。
 // vendor/{claude,codex}/binaryProvisioner.ts 已退役。
 
 // ── Unified logger init ─────────────────────────────────────────────────
@@ -4437,9 +4433,6 @@ const registerIpcHandlers = () => {
   // getMaker() 在构造期就读 binary path, 早于 splash 调用会抛错; 第一次 splash 成功后置 true,
   // 后续 retry 走 check-environment 不重复注册 (重复 ipcMain.handle 会覆盖同名 handler)。
   let makerIpcsRegistered = false;
-  // Pi 是“本次启动可选”的能力：一旦首次准备失败，就算后续清单/CDN恢复，
-  // 也不再把 Pi 动态塞回已经构造好的 Maker，避免返回状态与实际能力不一致。
-  let piDisabledForLaunch = false;
   const registerMakerIpcsAfterSplash = async (): Promise<void> => {
     if (makerIpcsRegistered) return;
     // 模型供应商目录(providers.json)按「OSS 真源 / bundled 兜底」加载一次存内存:必须在第一次
@@ -4653,11 +4646,9 @@ const registerIpcHandlers = () => {
     // 这里不再直启，避免 scheduler 在账号模型发现完成前抢先选路由。
   };
 
-  // Environment check IPC handler — 顺序检查 claude → codex → pi 三个 vendor binary。
+  // Environment check IPC handler — 顺序检查 claude → codex。
   // 提前 peekNeedsDownload 决定 (x/y) 标签：两个及以上需要下载时给 step/totalSteps，
   // 否则不带标签（splash 显示单一 "唤醒 Beatrice 中..." 文案）。
-  // pi 是可选实验 agent:清单无资产 / 下载失败都不算环境检查失败(失败不广播
-  // failed payload),本次不注册 pi。
   ipcMain.handle('check-environment', async () => {
     // splash 首个 invoke = renderer 存活的强信号(与 renderer:log 双保险)。
     rendererBootGuard?.markAlive();
@@ -4670,14 +4661,13 @@ const registerIpcHandlers = () => {
         ? AbortSignal.timeout(LINUX_AGENT_INSTALL_STARTUP_DEADLINE_MS)
         : undefined;
 
-    // AWB 产品模式只连远程 Claude Code，启动不下载本机 claude / codex / pi。
+    // AWB 产品模式只连远程 Claude Code，启动不下载本机 claude / codex。
     if (isAwbProductModeEnabled()) {
       const claudePath = (await binaryPrepare('claude-code')).path;
       await registerMakerIpcsAfterSplash();
       return {
         claudeCode: { status: 'passed' as const, path: claudePath },
         codex: { status: 'skipped' as const },
-        pi: { status: 'skipped' as const },
         ripgrep: { status: 'skipped' as const },
         allPassed: true,
         platform,
@@ -4686,7 +4676,7 @@ const registerIpcHandlers = () => {
 
     // ── Phase 0: peek 各 vendor 是否需要下载（决定 (x/y) 标签）────────────────
     const needySteps: AgentBinaryKind[] = [];
-    for (const kind of ['claude-code', 'codex', 'pi'] as const) {
+    for (const kind of ['claude-code', 'codex'] as const) {
       try {
         if (await binaryPeekNeedsDownload(kind)) needySteps.push(kind);
       } catch {
@@ -4720,7 +4710,6 @@ const registerIpcHandlers = () => {
       return {
         claudeCode: { status: 'failed' as const, error: message },
         codex: { status: 'skipped' as const },
-        pi: { status: 'skipped' as const },
         allPassed: false,
         platform,
       };
@@ -4733,7 +4722,6 @@ const registerIpcHandlers = () => {
           error: claudeRes.error ?? 'Claude Code binary not available',
         },
         codex: { status: 'skipped' as const },
-        pi: { status: 'skipped' as const },
         allPassed: false,
         platform,
       };
@@ -4743,7 +4731,7 @@ const registerIpcHandlers = () => {
     // 任何需要 claude binary 路径的地方一律走 getReadyBinaryPath('claude-code')。
 
     // ── Phase 2: codex 段 ────────────────────────────────────────────────────
-    // Codex 改为可选(与 pi 同姿态):AWB 产品模式默认隐藏 Codex 主入口,本地 Codex
+    // Codex 改为可选:AWB 产品模式默认隐藏 Codex 主入口,本地 Codex
     // binary 缺失不能阻断 maker:* IPC 注册,否则 UI 已进入主界面却出现
     // "No handler registered for maker:input:enqueue"。
     resetBeforeSegment('codex', claudeRes.downloaded === true);
@@ -4791,50 +4779,7 @@ const registerIpcHandlers = () => {
       ripgrepInfo = { status: 'failed', error: message };
     }
 
-    // ── Phase 3: pi 段（可选,失败不阻塞启动）──────────────────────────────────
-    // broadcastFailure: false —— pi 下载失败不能把 splash 打进失败态;静默禁用
-    // 本次 pi 注册，Claude Code / Codex 与 Beatrice 本身仍照常可用。
-    // 只从 Pi 阶段开始计时，不能让前面的必需 binary 下载吃掉 Pi 自己的预算。
-    const piInstallSignal = app.isPackaged
-      ? AbortSignal.timeout(PI_AGENT_INSTALL_STARTUP_DEADLINE_MS)
-      : undefined;
-    resetBeforeSegment(
-      'pi',
-      claudeRes.downloaded === true || codexRes.downloaded === true,
-    );
-
-    let piInfo: { status: 'passed' | 'failed'; path?: string; error?: string };
-    if (piDisabledForLaunch) {
-      piInfo = {
-        status: 'failed' as const,
-        error: 'pi disabled for this launch after an earlier prepare failure',
-      };
-    } else {
-      try {
-        const piRes = await binaryPrepare('pi', {
-          ...stepOptsFor('pi'),
-          broadcastFailure: false,
-          signal: piInstallSignal,
-        });
-        piInfo =
-          piRes.ready && piRes.path
-            ? { status: 'passed' as const, path: piRes.path }
-            : { status: 'failed' as const, error: piRes.error ?? 'pi binary not available' };
-      } catch (err: unknown) {
-        piInfo = {
-          status: 'failed' as const,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-    }
-    if (piInfo.status === 'failed') {
-      piDisabledForLaunch = true;
-      console.warn(
-        `[bootstrap-electron] pi binary prepare failed (non-fatal, pi disabled for this launch): ${piInfo.error}`,
-      );
-    }
-
-    // Claude ready 即可挂 maker:*。Codex/Pi/rg 可选缺失不阻塞。
+    // Claude ready 即可挂 maker:*。Codex/rg 可选缺失不阻塞。
     // 此前 Codex/rg 失败 early-return 且不调用本函数 → UI 已进主界面但
     // maker:input:enqueue 等 channel 全未注册。
     await registerMakerIpcsAfterSplash();
@@ -4850,7 +4795,6 @@ const registerIpcHandlers = () => {
     return {
       claudeCode: { status: 'passed' as const, path: claudeRes.path },
       codex: codexInfo,
-      pi: piInfo,
       ripgrep: ripgrepInfo,
       // Claude 是 AWB/产品主路径硬依赖;Codex/rg 缺失仍 allPassed=true。
       allPassed: true,
@@ -6902,15 +6846,6 @@ app.on('ready', async () => {
                 refreshProviderModels: requestProviderModelAutoRefresh,
                 log: accountSwitchLog,
               });
-              // Pi bridge 与 Codex 同源（HTTP bridge + gateway key），账号切换后也必须
-              // 清掉旧账号环境，让下一次 Pi 会话按新账号凭证重建。
-              try {
-                await shutdownPiEnvironment();
-              } catch (err) {
-                accountSwitchLog.warn('shutdownPiEnvironment on account switch failed', {
-                  error: err instanceof Error ? err.message : String(err),
-                });
-              }
             } catch (err) {
               // 与旧 LocalDbGate 屏障一致：provider readiness 是 best-effort；意外失败只记账，
               // 不把已经可读的本地 DB 误报成启动失败，也不让发送入口永久悬挂。
@@ -7250,7 +7185,6 @@ onQuit('review-artifact-snapshots', cleanupActiveReviewArtifactSnapshots, 'async
 onQuit('orca-idle-watcher', () => stopOrcaIdleWatcher(), 'sync');
 onQuit('im', () => stopImConnection('quit'), 'async');
 onQuit('codex-env', () => shutdownCodexEnvironment(), 'async');
-onQuit('pi-env', () => shutdownPiEnvironment(), 'async');
 // embedding-host: abort 语义 —— 立刻让出 SQLite 写连接, 不等当前 tick (那批 job 保持
 // pending 下次续跑, 写事务同步原子无中断)。
 onQuit('embedding-host', () => stopEmbeddingHost(), 'async');
@@ -7425,9 +7359,7 @@ function parseImDefaultSettingsPatch(raw: unknown): ImDefaultSettingsPatch {
     }
     const agentInput = input.agents as Record<string, unknown>;
     const agentsPatch: NonNullable<ImDefaultSettingsPatch['agents']> = {};
-    // 三个 harness 必须对称解析；漏掉 pi 会让 IM 设置页切 Pi 后改模型静默丢弃
-    // (store 本身支持 pi，见 defaultSettingsStore / IM_DEFAULT_SETTINGS.agents.pi)。
-    for (const kind of ['claude-code', 'codex', 'pi'] as const) {
+    for (const kind of ['claude-code', 'codex'] as const) {
       if (kind in agentInput) {
         agentsPatch[kind] = parseImDefaultAgentSettings(kind, agentInput[kind]);
       }

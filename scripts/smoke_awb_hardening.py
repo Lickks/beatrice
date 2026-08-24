@@ -16,11 +16,10 @@ _SERVER = Path(__file__).resolve().parents[1] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.admin_service import AdminService
 from awb_server.main import create_app
 from awb_server.process_registry import ProcessRegistry
 from awb_server.rate_limit import RateLimiter
-from awb_server.test_mysql_util import settings_for_test
+from awb_server.test_mysql_util import settings_and_signer_for_test
 
 
 def main() -> int:
@@ -67,18 +66,19 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="awb-hard-"))
     try:
-        settings = settings_for_test(tmp, admin_token="admin-hard-token")
+        settings, signer = settings_and_signer_for_test(tmp, admin_token="admin-hard-token")
         settings.rate_limit_enabled = True
         settings.rate_limit_max = 5
         settings.rate_limit_window_sec = 60.0
         app = create_app(settings)
-        admin = AdminService(app.state.store, settings=settings)
-        password = admin.create_operator("alice", "Alice")["initial_password"]
+        app.state.projections.upsert(
+            {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1}
+        )
+        tok, _ = signer.issue_access_token(
+            user_id="alice", node_id="node-test", assignment_revision=1, ttl_seconds=300
+        )
 
         with TestClient(app) as client:
-            login = client.post("/auth/login", json={"operator": "alice", "password": password})
-            assert login.status_code == 200, login.text
-            tok = login.json()["access_token"]
             # normal rpc
             for _ in range(3):
                 r = client.post(
@@ -103,26 +103,12 @@ def main() -> int:
                     break
             assert hit_429, "expected 429 rate_limited"
 
-            # Logout invalidates an authenticated session.
-            logout = client.post(
-                "/auth/logout",
-                headers={"Authorization": f"Bearer {tok}"},
-            )
-            assert logout.status_code == 200, logout.text
-            r = client.post(
-                "/rpc",
-                headers={"Authorization": f"Bearer {tok}"},
-                json={"method": "whoami", "params": {}},
-            )
-            assert r.status_code in (401, 429), r.text
-
             # admin process list
             r = client.get(
-                "/admin/processes",
-                headers={"Authorization": "Bearer admin-hard-token"},
+                "/internal/admin/node/status",
+                headers={"Authorization": f"Bearer {settings.node_credential}"},
             )
             assert r.status_code == 200, r.text
-            assert "processes" in r.json()
 
         print("SMOKE_AWB_HARDENING_OK")
         return 0

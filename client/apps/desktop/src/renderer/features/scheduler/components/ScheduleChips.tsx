@@ -57,7 +57,7 @@ import type { SessionReference } from '../../../../shared/sessionReference';
 import { isReviewSessionSource } from '../../../../shared/sessionSource';
 
 export type Destination = 'local' | 'worktree' | 'thread';
-export type AgentKind = 'claude-code' | 'codex' | 'pi';
+export type AgentKind = 'claude-code' | 'codex';
 
 interface ChipButtonProps {
   icon?: React.ReactNode;
@@ -192,7 +192,7 @@ export function AgentTabs({ value, onChange, disabled }: { value: AgentKind; onC
       useMorphPopover={false}
       overlayContentClassName="z-[10010]"
       onChange={(vendor) => {
-        onChange(vendor === 'cc' ? 'claude-code' : vendor === 'pi' ? 'pi' : 'codex');
+        onChange(vendor === 'cc' ? 'claude-code' : 'codex');
       }}
     />
   );
@@ -1367,7 +1367,7 @@ export function ThreadPickerInline({ value, onSelect, onOpen, reference }: {
             )}
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.title} · {s.agentKind === 'cc' ? 'Claude Code' : s.agentKind === 'pi' ? 'Pi' : 'Codex'}
+                {s.title} · {s.agentKind === 'cc' ? 'Claude Code' : 'Codex'}
               </option>
             ))}
           </select>

@@ -6,8 +6,7 @@
  *
  * 范围:根目录及所有 pnpm workspace 包的生产依赖闭包(dependencies +
  * optionalDependencies,递归;workspace 内部包只穿透不收录),外加产品分发的
- * 非 npm 资产(安装包内的 ripgrep / Electron，以及运行时下载的 Codex CLI /
- * pi coding agent，另含
+ * 非 npm 资产(安装包内的 ripgrep / Electron，以及运行时下载的 Codex CLI，另含
  * Android Platform-Tools / vendored 代码)的手工条目。
  *
  * 输出(均应提交进仓库,但依赖范围不同):
@@ -650,17 +649,6 @@ function buildDesktopCommonEntries(apacheText, sharpPackageNames) {
         (apacheText ||
           "Apache License 2.0 — full text: https://www.apache.org/licenses/LICENSE-2.0") +
         "\n\nCopyright (c) OpenAI",
-    }),
-  );
-
-  // pi coding agent — 运行时从 CDN 下载到 userData，不进入安装包
-  entries.push(
-    bundledComponent({
-      name: "pi coding agent (runtime-downloaded binary)",
-      version: readToolVersion("pi"),
-      license: "MIT",
-      url: "https://github.com/earendil-works/pi",
-      licenseText: MIT_TEXT("MIT License\n\nCopyright (c) 2025 Mario Zechner"),
     }),
   );
 
