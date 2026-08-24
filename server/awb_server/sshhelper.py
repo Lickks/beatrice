@@ -270,3 +270,107 @@ class SshHelperHost:
         # Daemon codes are SCREAMING_CASE (SSH_AUTH_FAILED); RPC codes are
         # lower_snake. Normalize so callers see one convention.
         raise SshHelperError(message, code.lower() if code.isupper() else code)
+
+
+async def bridge_terminal_websocket(
+    helper: SshHelperHost,
+    websocket: Any,
+    op: Operator,
+    *,
+    host: str,
+    cwd: str = "",
+    cols: int = 80,
+    rows: int = 24,
+) -> None:
+    """Pump one browser terminal against a remote pty on the helper.
+
+    One helper socket per terminal, deliberately: the daemon ties a shell's
+    life to the socket that opened it, so when the tab closes and this socket
+    drops, the remote pty dies instead of lingering on the customer's machine.
+    """
+    import asyncio
+    import base64
+
+    sock_path = helper.ensure(op)
+    reader, writer = await asyncio.open_unix_connection(str(sock_path))
+
+    def send(payload: dict[str, Any]) -> None:
+        writer.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    await websocket.accept()
+    send({"id": 1, "op": "shell_open", "args": {"host": host, "cwd": cwd, "cols": cols, "rows": rows}})
+    term_id: str | None = None
+
+    async def helper_to_ws() -> None:
+        nonlocal term_id
+        while True:
+            line = await reader.readline()
+            if not line:
+                return
+            try:
+                msg = json.loads(line.decode("utf-8"))
+            except ValueError:
+                continue
+            if msg.get("push") == "shell_data":
+                await websocket.send_bytes(base64.b64decode(msg.get("dataB64") or ""))
+            elif msg.get("push") == "shell_exit":
+                await websocket.send_json({"type": "exit", "code": msg.get("code")})
+                return
+            elif msg.get("ok") is True and isinstance(msg.get("data"), dict):
+                term_id = str(msg["data"].get("term_id") or "") or term_id
+                await websocket.send_json({"type": "ready", "term_id": term_id})
+            elif msg.get("ok") is False:
+                await websocket.send_json(
+                    {"type": "error", "code": msg.get("code"), "message": msg.get("message")}
+                )
+                return
+
+    async def ws_to_helper() -> None:
+        next_id = 2
+        while True:
+            message = await websocket.receive()
+            kind = message.get("type")
+            if kind == "websocket.disconnect":
+                return
+            if kind != "websocket.receive":
+                continue
+            if not term_id:
+                continue
+            if (text := message.get("text")) is not None:
+                # Control frames (resize) are JSON; anything else is keystrokes.
+                try:
+                    ctrl = json.loads(text)
+                except ValueError:
+                    ctrl = None
+                if isinstance(ctrl, dict) and ctrl.get("type") == "resize":
+                    send({
+                        "id": next_id,
+                        "op": "shell_resize",
+                        "args": {
+                            "term_id": term_id,
+                            "cols": int(ctrl.get("cols") or 80),
+                            "rows": int(ctrl.get("rows") or 24),
+                        },
+                    })
+                    next_id += 1
+                    continue
+                data = text.encode("utf-8")
+            else:
+                data = message.get("bytes") or b""
+            send({
+                "id": next_id,
+                "op": "shell_data",
+                "args": {"term_id": term_id, "data_b64": base64.b64encode(data).decode("ascii")},
+            })
+            next_id += 1
+
+    try:
+        done, pending = await asyncio.wait(
+            [asyncio.create_task(helper_to_ws()), asyncio.create_task(ws_to_helper())],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+    finally:
+        # Dropping the helper socket is what kills the remote pty.
+        writer.close()

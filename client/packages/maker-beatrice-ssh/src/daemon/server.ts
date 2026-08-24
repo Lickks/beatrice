@@ -24,6 +24,7 @@ import { readHosts, type HostEntry, type SshAuth } from '../hoststore.js';
 import { SshDiagError, execOnRemote } from '../ssh2/connect.js';
 import { SshPool } from '../ssh2/pool.js';
 import * as remotefs from '../ssh2/remotefs.js';
+import { openShell, type RemoteShell } from '../ssh2/shell.js';
 import { resolveHost } from '../tools/resolve.js';
 import {
   encodeResponse,
@@ -49,6 +50,13 @@ export interface DaemonOptions {
 export interface RunningDaemon {
   socketPath: string;
   close(): Promise<void>;
+}
+
+/** One client socket, plus the shells it opened. */
+interface Connection {
+  socket: net.Socket;
+  shells: Map<string, RemoteShell>;
+  nextTermId: number;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -96,7 +104,53 @@ class Daemon {
     return resolved.entry;
   }
 
-  async dispatch(req: DaemonRequest): Promise<unknown> {
+  /**
+   * Open a pty and stream it back as pushes on the requesting connection.
+   *
+   * Shells are registered per connection, not globally: the terminal panel's
+   * WebSocket owns one socket here, so a closed tab tears its remote pty down
+   * instead of leaving it running on the customer's machine.
+   */
+  private async openShell(conn: Connection, args: Record<string, unknown>): Promise<unknown> {
+    const host = this.requireSavedHost(args);
+    const termId = String(args.term_id || '').trim() || `t${(conn.nextTermId += 1)}`;
+    if (conn.shells.has(termId)) {
+      throw new SshDiagError('INTERNAL', `terminal ${termId} already open`);
+    }
+    const shell = await openShell(
+      this.pool,
+      host,
+      {
+        cols: args.cols ? Number(args.cols) : undefined,
+        rows: args.rows ? Number(args.rows) : undefined,
+        cwd: args.cwd ? String(args.cwd) : undefined,
+        term: args.term ? String(args.term) : undefined,
+      },
+      {
+        onData: (chunk) =>
+          this.write(conn.socket, {
+            push: 'shell_data',
+            termId,
+            dataB64: chunk.toString('base64'),
+          }),
+        onExit: (code) => {
+          conn.shells.delete(termId);
+          this.write(conn.socket, { push: 'shell_exit', termId, code });
+        },
+      },
+    );
+    conn.shells.set(termId, shell);
+    return { term_id: termId, host: host.id };
+  }
+
+  private requireShell(conn: Connection, args: Record<string, unknown>): RemoteShell {
+    const termId = String(args.term_id || '').trim();
+    const shell = conn.shells.get(termId);
+    if (!shell) throw new SshDiagError('INTERNAL', `unknown terminal: ${termId || '(missing)'}`);
+    return shell;
+  }
+
+  async dispatch(req: DaemonRequest, conn: Connection): Promise<unknown> {
     const args = asRecord(req.args);
     switch (req.op) {
       case 'ping':
@@ -160,6 +214,26 @@ class Daemon {
           { maxMatches: args.max_matches ? Number(args.max_matches) : undefined },
         );
 
+      case 'shell_open':
+        return this.openShell(conn, args);
+
+      case 'shell_data':
+        this.requireShell(conn, args).write(
+          Buffer.from(String(args.data_b64 || ''), 'base64').toString('utf8'),
+        );
+        return { ok: true };
+
+      case 'shell_resize':
+        this.requireShell(conn, args).resize(Number(args.cols) || 80, Number(args.rows) || 24);
+        return { ok: true };
+
+      case 'shell_close': {
+        const termId = String(args.term_id || '').trim();
+        conn.shells.get(termId)?.close();
+        conn.shells.delete(termId);
+        return { closed: true };
+      }
+
       case 'release': {
         this.pool.release(String(args.host || '').trim());
         return { released: true };
@@ -170,7 +244,8 @@ class Daemon {
     }
   }
 
-  private async handleLine(socket: net.Socket, line: string): Promise<void> {
+  private async handleLine(conn: Connection, line: string): Promise<void> {
+    const socket = conn.socket;
     let req: DaemonRequest;
     try {
       req = JSON.parse(line) as DaemonRequest;
@@ -180,7 +255,7 @@ class Daemon {
     }
     this.lastActivity = Date.now();
     try {
-      const data = await this.dispatch(req);
+      const data = await this.dispatch(req, conn);
       this.write(socket, { id: req.id, ok: true, data });
     } catch (err) {
       const code = err instanceof SshDiagError ? err.code : 'INTERNAL';
@@ -198,15 +273,23 @@ class Daemon {
 
   private onConnection(socket: net.Socket): void {
     socket.setEncoding('utf8');
+    const conn: Connection = { socket, shells: new Map(), nextTermId: 0 };
     let buffer = '';
     socket.on('data', (chunk: string) => {
       buffer += chunk;
       const { lines, rest } = takeLines(buffer);
       buffer = rest;
       // Deliberately not awaited: concurrent requests must not serialize.
-      for (const line of lines) void this.handleLine(socket, line);
+      for (const line of lines) void this.handleLine(conn, line);
     });
     socket.on('error', () => socket.destroy());
+    // Shells belong to the connection that opened them: closing the terminal
+    // tab closes its WebSocket, closes this socket, and kills the remote pty
+    // instead of leaving it running on the customer's machine.
+    socket.on('close', () => {
+      for (const shell of conn.shells.values()) shell.close();
+      conn.shells.clear();
+    });
   }
 
   async listen(): Promise<RunningDaemon> {

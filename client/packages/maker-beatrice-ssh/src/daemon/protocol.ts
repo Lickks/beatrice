@@ -25,6 +25,13 @@ export type DaemonOp =
   | 'fs_write'
   /** Content search, using the remote's ripgrep when present. */
   | 'fs_grep'
+  /** Open an interactive shell; output arrives as unsolicited pushes. */
+  | 'shell_open'
+  /** Forward keystrokes to an open shell. */
+  | 'shell_data'
+  /** Tell the remote pty the window changed size. */
+  | 'shell_resize'
+  | 'shell_close'
   /** Drop a host's pooled connection (after its credentials changed). */
   | 'release';
 
@@ -36,7 +43,21 @@ export interface DaemonRequest {
 
 export type DaemonResponse =
   | { id: number | string; ok: true; data: unknown }
-  | { id: number | string; ok: false; code: string; message: string };
+  | { id: number | string; ok: false; code: string; message: string }
+  /**
+   * Unsolicited push — terminal output and exit. Has no `id` because nothing
+   * asked for it; the caller routes by `termId`. Base64 keeps arbitrary bytes
+   * (and any newline inside them) from breaking NDJSON framing.
+   */
+  | { push: 'shell_data'; termId: string; dataB64: string }
+  | { push: 'shell_exit'; termId: string; code: number | null };
+
+/** True when a message is a push rather than a reply to a request. */
+export function isPush(
+  res: DaemonResponse,
+): res is Extract<DaemonResponse, { push: string }> {
+  return typeof (res as { push?: unknown }).push === 'string';
+}
 
 /** Encode one response as a single NDJSON line. */
 export function encodeResponse(res: DaemonResponse): string {

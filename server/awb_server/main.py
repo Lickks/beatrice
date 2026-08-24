@@ -63,7 +63,7 @@ def route_available(role: str, path: str) -> bool:
     if path.startswith(("/events", "/stream")):
         return False
     if normalized == "control-plane":
-        return not path.startswith(("/fs", "/cc-mgr", "/term", "/internal/admin"))
+        return not path.startswith(("/fs", "/cc-mgr", "/term", "/ssh-term", "/internal/admin"))
     return not path.startswith(("/admin", "/client-updates")) and path != "/auth/login"
 
 

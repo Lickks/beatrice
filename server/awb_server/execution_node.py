@@ -475,6 +475,39 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             except Exception:
                 pass
 
+    @app.websocket("/ssh-term")
+    async def ssh_term(websocket: WebSocket) -> None:
+        ctx = await _ws_auth(websocket)
+        if ctx is None or ctx.operator is None:
+            return
+        host = str(websocket.query_params.get("host") or "").strip()
+        if not host:
+            await websocket.accept()
+            await websocket.send_json({"error": "host query required", "code": "bad_params"})
+            await websocket.close(code=4400)
+            return
+        from .sshhelper import SshHelperError, SshHelperHost, bridge_terminal_websocket
+
+        helper = getattr(app.state, "ssh_helper", None)
+        if helper is None:
+            helper = SshHelperHost(settings)
+            app.state.ssh_helper = helper
+        try:
+            await bridge_terminal_websocket(
+                helper,
+                websocket,
+                ctx.operator,
+                host=host,
+                cwd=str(websocket.query_params.get("cwd") or ""),
+                cols=int(websocket.query_params.get("cols") or 80),
+                rows=int(websocket.query_params.get("rows") or 24),
+            )
+        except (SshHelperError, WebSocketDisconnect):
+            try:
+                await websocket.close(code=4410)
+            except Exception:
+                pass
+
     @app.websocket("/term")
     async def term(websocket: WebSocket) -> None:
         ctx = await _ws_auth(websocket)
