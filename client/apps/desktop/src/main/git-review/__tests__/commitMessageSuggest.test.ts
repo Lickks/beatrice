@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const runGitMock = vi.hoisted(() => vi.fn());
 vi.mock('../gitRunner.js', () => ({ runGit: runGitMock }));
 
+import type { CommitMessageSuggestDeps } from '../commitMessageSuggest';
 import {
   buildCommitMessagePrompt,
   readCommitMessageContext,
@@ -31,12 +32,12 @@ function scope(patch: Partial<ReviewScope> = {}): ReviewScope {
   };
 }
 
-function deps(overrides: Partial<Parameters<typeof suggestCommitMessage>[1]> = {}) {
+function deps(overrides: Partial<CommitMessageSuggestDeps> = {}): CommitMessageSuggestDeps {
   return {
     oneShotLocal: vi.fn().mockResolvedValue('feat(a): 本地'),
     oneShotAwb: vi.fn().mockResolvedValue('feat(a): 服务端'),
     ...overrides,
-  } as Parameters<typeof suggestCommitMessage>[1];
+  };
 }
 
 beforeEach(() => {

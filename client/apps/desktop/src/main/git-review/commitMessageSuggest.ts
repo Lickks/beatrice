@@ -14,8 +14,7 @@
 import type { AgentKind } from '@cindy/maker-core';
 
 import { redactSecrets } from '../git-snapshot/secretRedactor.js';
-import { oneShotSessionDeps } from '../maker-host/one-shot-session-deps.js';
-import { generateOneShotText } from '../maker-host/title-one-shot.js';
+import type { generateOneShotText } from '../maker-host/title-one-shot.js';
 import { runGit } from './gitRunner.js';
 import type { ReviewScope } from './types.js';
 
@@ -32,16 +31,23 @@ export interface CommitMessageSuggestDeps {
   oneShotAwb: (request: { prompt: string; maxTokens?: number }) => Promise<string | null>;
 }
 
+// Both channels load on demand: this module is imported by the review IPC
+// surface, which must not drag the provider service / DB client in at load.
 async function defaultAwbOneShot(request: { prompt: string; maxTokens?: number }) {
   const { awbModelOneShot } = await import('../awb/modelOneShot.js');
   return awbModelOneShot(request);
 }
 
+const defaultLocalOneShot: typeof generateOneShotText = async (args) => {
+  const [{ oneShotSessionDeps }, { generateOneShotText: run }] = await Promise.all([
+    import('../maker-host/one-shot-session-deps.js'),
+    import('../maker-host/title-one-shot.js'),
+  ]);
+  return run(args, oneShotSessionDeps());
+};
+
 function defaultDeps(): CommitMessageSuggestDeps {
-  return {
-    oneShotLocal: (args) => generateOneShotText(args, oneShotSessionDeps()),
-    oneShotAwb: defaultAwbOneShot,
-  };
+  return { oneShotLocal: defaultLocalOneShot, oneShotAwb: defaultAwbOneShot };
 }
 
 async function readDiffText(
