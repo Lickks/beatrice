@@ -179,10 +179,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | [`docs/发版说明.md`](docs/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
 | [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
 | [`docs/多节点统一管理架构.md`](docs/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
-| [`docs/使用手册-Beatrice客户端.md`](docs/使用手册-Beatrice客户端.md) | Beatrice 客户端接线 |
 | [`docs/审查面板Git能力.md`](docs/审查面板Git能力.md) | 审查面板现状与对齐计划 |
-| [`docs/桌面自动化.md`](docs/桌面自动化.md) | AWB 会话的浏览器与电脑自动化回连链路 |
-| [`docs/远程主机SSH工具.md`](docs/远程主机SSH工具.md) | beatrice_ssh：Server 上 Claude 的 SSH 工具 |
 | [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
 | [`control/README.md`](control/README.md) | `awbctl` 节点应急 CLI |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
