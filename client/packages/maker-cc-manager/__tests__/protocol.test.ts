@@ -20,12 +20,12 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBeGreaterThan(0);
   });
 
-  it('requires v3 so old daemons cannot ignore root-only host tool guards', () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+  it('requires v4 so old daemons cannot reject native root-only guards', () => {
+    expect(PROTOCOL_VERSION).toBe(4);
   });
 
-  it('bumps the daemon bundle for beatrice_browser MCP name', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.21');
+  it('bumps the daemon bundle when the wire contract changes', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.22');
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {
