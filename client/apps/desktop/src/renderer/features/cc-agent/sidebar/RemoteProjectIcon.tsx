@@ -1,9 +1,15 @@
-import { Globe, MonitorOff, MonitorSmartphone } from 'lucide-react';
+import { Globe, MonitorOff, MonitorSmartphone, Server } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { DeviceLinkConnectionStatus } from '@/lib/ccAgent.types';
 
-type RemoteProjectIconKind = 'device-link' | 'ssh';
+/**
+ * `ssh` is the AWB Server (a globe — somewhere out there, managed for you).
+ * `ssh-host` is a machine the user owns and configured themselves, whose files
+ * are only reachable through the ssh_* tools — a different thing, so a
+ * different icon.
+ */
+type RemoteProjectIconKind = 'device-link' | 'ssh' | 'ssh-host';
 
 interface RemoteProjectIconProps {
   kind: RemoteProjectIconKind;
@@ -22,7 +28,13 @@ export function RemoteProjectIcon({
   className,
 }: RemoteProjectIconProps) {
   const disconnected = kind === 'device-link' && connectionStatus === 'disconnected';
-  const Icon = disconnected ? MonitorOff : kind === 'device-link' ? MonitorSmartphone : Globe;
+  const Icon = disconnected
+    ? MonitorOff
+    : kind === 'device-link'
+      ? MonitorSmartphone
+      : kind === 'ssh-host'
+        ? Server
+        : Globe;
   return (
     <Icon
       size={size}

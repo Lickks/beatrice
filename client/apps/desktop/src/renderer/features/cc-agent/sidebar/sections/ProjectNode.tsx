@@ -159,6 +159,10 @@ export function ProjectNode({
   // device-link 远程项目(被控设备的项目):与 SSH remote 一样隐藏本机 FS 入口,
   // 但徽标用设备 icon 而非 SSH 的 Globe,tooltip 显示设备名。
   const isDeviceLink = project.deviceLinkDeviceId != null;
+  // An `ssh://` project lives on a machine the user configured; its files are
+  // only reachable through the ssh_* tools, so it gets its own badge rather
+  // than the AWB globe.
+  const isSshHostProject = project.workingDir?.startsWith('ssh://') ?? false;
   // AWB 项目在 Server 上有真身，可以整个删掉（default 兜底工作区除外）。
   const awbWorkspaceName =
     project.remoteHostId === AWB_REMOTE_HOST_ID
@@ -356,7 +360,10 @@ export function ProjectNode({
             </Tip>
           ) : !isEditingName && isRemote ? (
             <Tip text={remoteIdentity?.displayLabel ?? project.remoteHostId ?? ''}>
-              <RemoteProjectIcon kind="ssh" className="text-[var(--folder-item-icon)]" />
+              <RemoteProjectIcon
+                kind={isSshHostProject ? 'ssh-host' : 'ssh'}
+                className="text-[var(--folder-item-icon)]"
+              />
             </Tip>
           ) : null}
           {!isEditingName && remoteIdentity ? (

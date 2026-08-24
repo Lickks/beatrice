@@ -2543,6 +2543,22 @@ def _is_valid_auth(auth: str, secret: str) -> bool:
     return False
 
 
+def _host_projects(h: dict[str, Any]) -> list[dict[str, str]]:
+    """Directories on this host the user opened as sidebar projects."""
+    raw = h.get("projects")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        directory = str(item.get("dir") or "").strip()
+        if not directory.startswith("/"):
+            continue
+        out.append({"dir": directory, "name": str(item.get("name") or "").strip() or directory})
+    return out
+
+
 def _host_brief(h: dict[str, Any]) -> dict[str, Any]:
     """Public view of a host: metadata + auth method, never secrets."""
     return {
@@ -2551,7 +2567,56 @@ def _host_brief(h: dict[str, Any]) -> dict[str, Any]:
         "port": int(h.get("port") or 22),
         "user": h.get("user"),
         "auth": h.get("auth") or "key",
+        "projects": _host_projects(h),
     }
+
+
+def _require_host(hosts: list[dict[str, Any]], host_id: str) -> dict[str, Any]:
+    entry = next((h for h in hosts if h.get("id") == host_id), None)
+    if entry is None:
+        raise FsError("host not found", "ssh_host_not_found")
+    return entry
+
+
+def add_ssh_project(
+    ssh_dir: Path,
+    *,
+    host_id: str,
+    directory: str,
+    name: str = "",
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, Any]:
+    """Open a directory on a configured host as a sidebar project."""
+    directory = str(directory or "").strip().rstrip("/") or "/"
+    if not directory.startswith("/"):
+        raise FsError("project dir must be an absolute path", "bad_params")
+    hosts = _load_ssh_hosts(ssh_dir)
+    entry = _require_host(hosts, host_id)
+    projects = _host_projects(entry)
+    if any(p["dir"] == directory for p in projects):
+        raise FsError("project already exists for this directory", "ssh_duplicate_project")
+    projects.append({"dir": directory, "name": (name or "").strip() or directory})
+    entry["projects"] = projects
+    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
+    return {"host": host_id, "dir": directory, "name": projects[-1]["name"]}
+
+
+def remove_ssh_project(
+    ssh_dir: Path,
+    *,
+    host_id: str,
+    directory: str,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, Any]:
+    directory = str(directory or "").strip().rstrip("/") or "/"
+    hosts = _load_ssh_hosts(ssh_dir)
+    entry = _require_host(hosts, host_id)
+    projects = [p for p in _host_projects(entry) if p["dir"] != directory]
+    entry["projects"] = projects
+    _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
+    return {"host": host_id, "dir": directory, "removed": True}
 
 
 def list_ssh_hosts(ssh_dir: Path) -> list[dict[str, Any]]:

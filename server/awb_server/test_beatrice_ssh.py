@@ -11,9 +11,11 @@ from awb_server.fs import (
     FsError,
     _ssh_secret_path,
     add_ssh_host,
+    add_ssh_project,
     get_ssh_host_secret,
     list_ssh_hosts,
     remove_ssh_host,
+    remove_ssh_project,
     update_ssh_host,
 )
 
@@ -171,3 +173,66 @@ def test_validation(tmp_path: Path) -> None:
         add_ssh_host(d, id="a", host="h", port=70000, user="u", auth="key", secret="k")
     with pytest.raises(FsError):
         add_ssh_host(d, id="a", host="h", port=22, user="u", auth="password", secret="")
+
+
+def test_projects_default_to_empty(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    assert list_ssh_hosts(d)[0]["projects"] == []
+
+
+def test_add_and_remove_project(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+
+    add_ssh_project(d, host_id="web-1", directory="/srv/app", name="生产部署")
+    assert list_ssh_hosts(d)[0]["projects"] == [{"dir": "/srv/app", "name": "生产部署"}]
+
+    remove_ssh_project(d, host_id="web-1", directory="/srv/app")
+    assert list_ssh_hosts(d)[0]["projects"] == []
+
+
+def test_one_host_can_hold_several_projects(tmp_path: Path) -> None:
+    """Ops machines routinely have unrelated directories worth opening."""
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    add_ssh_project(d, host_id="web-1", directory="/srv/app")
+    add_ssh_project(d, host_id="web-1", directory="/etc/nginx")
+    assert [p["dir"] for p in list_ssh_hosts(d)[0]["projects"]] == ["/srv/app", "/etc/nginx"]
+
+
+def test_project_name_defaults_to_the_directory(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    add_ssh_project(d, host_id="web-1", directory="/srv/app")
+    assert list_ssh_hosts(d)[0]["projects"][0]["name"] == "/srv/app"
+
+
+def test_project_rejects_relative_dir_and_unknown_host(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    with pytest.raises(FsError):
+        add_ssh_project(d, host_id="web-1", directory="srv/app")
+    with pytest.raises(FsError):
+        add_ssh_project(d, host_id="ghost", directory="/srv/app")
+
+
+def test_duplicate_project_dir_is_rejected(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    add_ssh_project(d, host_id="web-1", directory="/srv/app")
+    with pytest.raises(FsError):
+        add_ssh_project(d, host_id="web-1", directory="/srv/app/")
+
+
+def test_projects_survive_host_rename(tmp_path: Path) -> None:
+    """Renaming the alias must not silently drop the user's projects."""
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    add_ssh_project(d, host_id="web-1", directory="/srv/app", name="生产部署")
+
+    update_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="", new_id="web-2")
+
+    hosts = list_ssh_hosts(d)
+    assert hosts[0]["id"] == "web-2"
+    assert hosts[0]["projects"] == [{"dir": "/srv/app", "name": "生产部署"}]

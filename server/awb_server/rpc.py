@@ -82,6 +82,8 @@ class RpcRouter:
             "ssh_host_remove": self.ssh_host_remove,
             "ssh_host_test": self.ssh_host_test,
             "ssh_host_secret": self.ssh_host_secret,
+            "ssh_project_add": self.ssh_project_add,
+            "ssh_project_remove": self.ssh_project_remove,
             "ssh_target_get": self.ssh_target_get,
             "ssh_target_set": self.ssh_target_set,
             "ssh_fs_list": self.ssh_fs_list,
@@ -1271,6 +1273,35 @@ class RpcRouter:
         # target would keep serving the stale host.
         self._ssh_release(ctx, host_id)
         return result
+
+    # ── beatrice_ssh: directories opened as sidebar projects ──────────────────
+
+    def ssh_project_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.add_ssh_project(
+                ssh_dir,
+                host_id=str(payload.get("host") or "").strip(),
+                directory=str(payload.get("dir") or ""),
+                name=str(payload.get("name") or ""),
+                **self._ssh_owner(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def ssh_project_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.remove_ssh_project(
+                ssh_dir,
+                host_id=str(payload.get("host") or "").strip(),
+                directory=str(payload.get("dir") or ""),
+                **self._ssh_owner(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
 
     # ── beatrice_ssh: remote filesystem (file tree / editor) ──────────────────
 
