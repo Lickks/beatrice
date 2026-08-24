@@ -25,3 +25,8 @@ migration-export.zip
 .env
 .env.*
 !.env.example
+
+# 用户上传的临时文件
+uploads/
+# Electron 崩溃时产生的 core dump
+core.*
