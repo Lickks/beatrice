@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   readonly VITE_ENDPOINT_MANIFEST_BASE_URL: string;
   /** 另一物理区域的受信任端点清单自举基址。 */
   readonly VITE_ENDPOINT_MANIFEST_PEER_BASE_URL: string;
+  /** AWB flavor 打包期烘焙的端点清单原文；upstream 构建为空串。 */
+  readonly VITE_AWB_BAKED_ENDPOINT_MANIFEST: string;
 }
 
 interface ImportMeta {

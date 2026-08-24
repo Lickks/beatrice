@@ -191,17 +191,19 @@ export async function resolvePackageVersion(versionSpec, fetchBaseline) {
   return { version: bumpVersion(baseline, versionSpec), versionless: false };
 }
 
-/** 产物目录(相对 apps/desktop/release/):artifacts/<region>/<version|unversioned>/<platformKey> */
-export function artifactRelDir({ region, version, versionless, platformKey }) {
+/**
+ * 产物目录(相对仓库根 release/):<version|unversioned>/client/<platformKey>。
+ * 与服务端离线包共用同一棵 release/<版本>/ 树(服务端在 release/<版本>/server/)。
+ */
+export function artifactRelDir({ version, versionless, platformKey }) {
   const versionSeg = versionless ? 'unversioned' : version;
-  return ['artifacts', region, versionSeg, platformKey].join('/');
+  return [versionSeg, 'client', platformKey].join('/');
 }
 
 /**
  * 新渠道产物文件基名(老 release 脚本的 xdt-maker-* 命名不动,新产物统一
- * cindy-*)。两区同名(owner 决策):发布渠道靠不同 OSS bucket 区分,本地
- * 产物已按 artifactRelDir 的 `<region>/` 目录分层,文件名不再
- * 叠区域前缀。
+ * cindy-*)。两区同名(owner 决策):发布渠道靠不同 OSS bucket 区分,文件名
+ * 不叠区域前缀。
  */
 export function artifactBaseName({ version, versionless }) {
   return `cindy-${versionless ? 'unversioned' : version}`;

@@ -34,7 +34,7 @@
 //                                   外部签名命令依赖发布方自己的环境,不具备
 //                                   该环境的机器打版本无关包时用它
 //
-// 产物: release/artifacts/<region>/<version|unversioned>/<platform-arch>/
+// 产物: <仓库根>/release/<version|unversioned>/client/<platform-arch>/
 //   cindy-<version|unversioned>-Setup.exe / -<arch>.dmg /
 //              -<amd64|arm64>.deb                        安装包
 //   cindy-<version>-hotfix.zip                           热更包(仅有版本时)
@@ -51,6 +51,7 @@ import { desktopLogUploadBuildEnv } from '../../../scripts/shared/log-upload-bui
 import {
   DESKTOP_ROOT,
   RELEASE_DIR,
+  REPO_RELEASE_DIR,
   PACKAGED_APP_NAME,
   packagedAppName,
   loadDotenv,
@@ -133,17 +134,75 @@ async function fetchCdnBaselineVersion(platformKey, region) {
 
 // ── 通用步骤 ────────────────────────────────────────────────────────────────
 
+// Windows 上杀掉所有可执行文件位于 dir 下的进程(打包 smoke/验收常留下
+// out/ 里的 Beatrice.exe 实例,其 cwd 与二进制都会锁住 out 树)。
+function killProcessesUnderDir(dir) {
+  if (process.platform !== 'win32') return [];
+  let out = '';
+  try {
+    out = execFileSync(
+      'powershell',
+      [
+        '-NoProfile', '-Command',
+        'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith($env:LOCK_DIR.ToLower()) } | ForEach-Object { "$($_.ProcessId)	$($_.Name)" }',
+      ],
+      { env: { ...process.env, LOCK_DIR: dir } },
+    ).toString();
+  } catch {
+    return [];
+  }
+  const procs = out
+    .split('\n')
+    .map((l) => l.trim().split('\t'))
+    .filter(([pid, name]) => pid && name && /^\d+$/.test(pid))
+    .map(([pid, name]) => ({ pid: Number(pid), name }));
+  for (const { pid, name } of procs) {
+    console.log(`==> Killing ${name} (pid ${pid}) running under out/ ...`);
+    try {
+      execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' });
+    } catch {
+      // 已退出或无权限:继续,删除重试会兜底。
+    }
+  }
+  return procs;
+}
+
+// 删除带重试:Windows Defender / Windows Search 扫描大 asar 时的句柄是瞬时的,
+// 立即失败重试几秒通常就能过;持续失败再交给调用方报诊断。
+function rmSyncWithRetry(target, attempts = 4, delayMs = 3000) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+      return null;
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 < attempts) {
+        console.log(`==> ${path.basename(target)} 被占用,${delayMs / 1000}s 后重试 (${i + 1}/${attempts})...`);
+        execSync(`node -e "setTimeout(()=>process.exit(0), ${delayMs})`);
+      }
+    }
+  }
+  return lastErr;
+}
+
 function cleanOutDir() {
   const outDir = path.join(DESKTOP_ROOT, 'out');
   if (!fs.existsSync(outDir)) return;
   console.log('==> Cleaning previous build output...');
-  try {
-    fs.rmSync(outDir, { recursive: true, force: true });
-  } catch (err) {
-    console.error(`ERROR: Cannot remove ${outDir} — is ${PACKAGED_APP_NAME} still running or antivirus scanning it?`);
-    console.error(err.message);
-    process.exit(1);
-  }
+  killProcessesUnderDir(outDir);
+  const err = rmSyncWithRetry(outDir);
+  if (!err) return;
+  killProcessesUnderDir(outDir);
+  const retry2 = rmSyncWithRetry(outDir, 2, 5000);
+  if (!retry2) return;
+  console.error(`ERROR: Cannot remove ${outDir} — 文件被占用且重试用尽。常见原因与解法:`);
+  console.error('  1) 杀毒/Windows Search 正在扫描大文件:用管理员 PowerShell 把仓库加入排除,');
+  console.error('     Add-MpPreference -ExclusionPath "C:\\Document\\项目管理系统\\beatrice"');
+  console.error('  2) 某个终端/资源管理器的当前目录停在 out/ 里面:cd 出去再重跑');
+  console.error('  3) 内核态句柄残留(以上都无效):重启机器后重跑');
+  console.error(retry2.message);
+  process.exit(1);
 }
 
 function runForgeMake({ platform, arch, region, version, versionless, noSign, webAuthnAppleTeamId }) {
@@ -285,7 +344,7 @@ async function finishWindows({ artifactDir, baseName, appName, versionless, allo
   //     win.sign(customSign)签(Issue #998)。
   // 两处都经 forge.config.ts 的 CINDY_WIN_SIGN_CMD 可插拔外部签名命令(发布方
   // 在构建环境注入,仓库不绑定任何签名实现)。
-  // 门禁在拷贝进 release/artifacts 之前跑:失败时产物目录不留「看起来能用」
+  // 门禁在拷贝进 release 产物目录之前跑:失败时产物目录不留「看起来能用」
   // 的未签名 Setup.exe。校验对象是 make 产出的源文件。
   const winSignCmd = noSign ? undefined : process.env.CINDY_WIN_SIGN_CMD;
   let installerSigned = false;
@@ -617,15 +676,15 @@ async function main() {
   const results = [];
 
   // 逐 arch 完整走「make → 校验 → smoke → 归集 → build-info」;mac 缺省会连打
-  // arm64 + x64(cleanOutDir 每轮清 out/,上一轮产物已归集进 release/artifacts)。
+  // arm64 + x64(cleanOutDir 每轮清 out/,上一轮产物已归集进 release 产物目录)。
   for (const arch of archs) {
     const platformKey = `${platform}-${arch}`;
 
     // 本轮目标产物目录构建前先清:构建失败时不能给同一路径留上一轮的旧
     // build-info.json / 安装包(看起来像可发布结果,易被人工分发或发布侧误取)。
     const artifactDir = path.join(
-      RELEASE_DIR,
-      ...artifactRelDir({ region, version, versionless, platformKey }).split('/'),
+      REPO_RELEASE_DIR,
+      ...artifactRelDir({ version, versionless, platformKey }).split('/'),
     );
     fs.rmSync(artifactDir, { recursive: true, force: true });
 

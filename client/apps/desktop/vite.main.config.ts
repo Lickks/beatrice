@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import { desktopClientBuildEnv } from '../../scripts/shared/client-endpoint-build-env.mjs';
 
@@ -33,6 +34,14 @@ export default defineConfig(({ mode }) => {
     throw new Error('AWB_CONTROL_PLANE_URL must be an HTTP or HTTPS URL');
   }
   const flavor = process.env.BEATRICE_BUILD_FLAVOR === 'upstream' ? 'upstream' : 'awb';
+  // AWB 产品构建的端点清单在打包期烘焙进 bundle:内网/断网首装不经公网 CDN 闸门
+  // (clientEndpointsService 的 baked 分支消费;文件缺失属打包配置事故,构建期炸出)。
+  let awbBakedEndpointManifest = '';
+  if (flavor === 'awb') {
+    awbBakedEndpointManifest = fs
+      .readFileSync(path.resolve(configDir, '../../config/endpoint.awb.json'), 'utf8')
+      .trim();
+  }
   const deviceLinkRuntime = path.resolve(
     configDir,
     `src/main/product-runtime/deviceLink.${flavor}.ts`,
@@ -63,6 +72,10 @@ export default defineConfig(({ mode }) => {
       ),
       'import.meta.env.VITE_ENDPOINT_MANIFEST_PEER_BASE_URL': JSON.stringify(
         readViteEnv('VITE_ENDPOINT_MANIFEST_PEER_BASE_URL'),
+      ),
+      // AWB flavor 烘焙的端点清单原文(见上方 awbBakedEndpointManifest);upstream 恒空串。
+      'import.meta.env.VITE_AWB_BAKED_ENDPOINT_MANIFEST': JSON.stringify(
+        awbBakedEndpointManifest,
       ),
       // 日志上报目标(main-only,不暴露到 renderer)。真值不进仓,由 package-desktop.mjs 经
       // scripts/shared/log-upload-build-env.mjs 从 config/log-upload.json 读出**本区域那一个**

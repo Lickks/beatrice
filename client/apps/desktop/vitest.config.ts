@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import fs from 'node:fs';
 import path from 'node:path';
 import { desktopClientBuildEnv } from '../../scripts/shared/client-endpoint-build-env.mjs';
 import { parseVitestCliExclude } from './src/test/vitest/cliExclude';
@@ -34,6 +35,10 @@ export default defineConfig({
     ),
     'import.meta.env.VITE_ENDPOINT_MANIFEST_PEER_BASE_URL': JSON.stringify(
       clientBuildEnv.VITE_ENDPOINT_MANIFEST_PEER_BASE_URL,
+    ),
+    // AWB 烘焙清单原文:测试读真实正本,和打包注入同一份内容。
+    'import.meta.env.VITE_AWB_BAKED_ENDPOINT_MANIFEST': JSON.stringify(
+      fs.readFileSync(new URL('../../config/endpoint.awb.json', import.meta.url), 'utf8'),
     ),
   },
   plugins: [

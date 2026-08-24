@@ -30,3 +30,5 @@ migration-export.zip
 uploads/
 # Electron 崩溃时产生的 core dump
 core.*
+# 发版产物统一目录（安装包/热更包/离线镜像，大体积，勿提交）
+/release/

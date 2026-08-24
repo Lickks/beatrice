@@ -18,6 +18,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_CLIENT_ENDPOINTS } from '../../test/vitest/clientEndpointsFixture';
+import { resolveClientEndpointsStrict } from '@cindy/maker-shared/client-endpoints';
 
 const ipcOn = vi.hoisted(() => vi.fn());
 const netRequest = vi.hoisted(() => vi.fn());
@@ -190,43 +191,65 @@ describe('启动失败系统提示框', () => {
   });
 });
 
-describe('resolveEndpointSource(清单来源三选一)', () => {
+describe('AWB 烘焙清单正本(config/endpoint.awb.json)', () => {
+  it('能通过严格解析(打包期注入的就是这份原文,内容非法会阻断所有 AWB 首启)', () => {
+    const raw = fs.readFileSync(
+      path.resolve(__dirname, '../../../../../config/endpoint.awb.json'),
+      'utf8',
+    );
+    const parsed = resolveClientEndpointsStrict(raw);
+    expect(parsed.ok).toBe(true);
+  });
+});
+
+describe('resolveEndpointSource(清单来源解析)', () => {
   const REPO_ROOT = path.join('/repo');
   const DEFAULT_FILE = path.join(REPO_ROOT, 'config', 'endpoint.json');
 
   it.each([
-    ['packaged 恒 CDN', { isPackaged: true, env: {} }, { kind: 'cdn' }],
+    [
+      'packaged + AWB flavor 恒烘焙原文',
+      { isPackaged: true, isAwbProductBuild: true, env: { bakedManifest: '{\"schemaVersion\":1}' } },
+      { kind: 'baked', text: '{\"schemaVersion\":1}' },
+    ],
+    [
+      'packaged + AWB 烘焙原文为空同样返回 baked(运行时按打包事故阻断)',
+      { isPackaged: true, isAwbProductBuild: true, env: {} },
+      { kind: 'baked', text: '' },
+    ],
+    ['packaged + upstream flavor 恒 CDN', { isPackaged: true, isAwbProductBuild: false, env: {} }, { kind: 'cdn' }],
     [
       'packaged 下 dev 覆写全部忽略',
       {
         isPackaged: true,
+        isAwbProductBuild: false,
         env: { XDT_ENDPOINTS_CDN: '1', XDT_ENDPOINT_MANIFEST_FILE: '/x/y.json' },
       },
       { kind: 'cdn' },
     ],
     [
       'dev 默认读仓内 cn 正本',
-      { isPackaged: false, env: {} },
+      { isPackaged: false, isAwbProductBuild: true, env: {} },
       { kind: 'file', filePath: DEFAULT_FILE },
     ],
     [
       'dev + XDT_ENDPOINTS_CDN=1 走 CDN',
-      { isPackaged: false, env: { XDT_ENDPOINTS_CDN: '1' } },
+      { isPackaged: false, isAwbProductBuild: true, env: { XDT_ENDPOINTS_CDN: '1' } },
       { kind: 'cdn' },
     ],
     [
       'dev + 开关非 1 不生效',
-      { isPackaged: false, env: { XDT_ENDPOINTS_CDN: 'true' } },
+      { isPackaged: false, isAwbProductBuild: true, env: { XDT_ENDPOINTS_CDN: 'true' } },
       { kind: 'file', filePath: DEFAULT_FILE },
     ],
     [
       'dev + 文件覆写(绝对路径原样)',
-      { isPackaged: false, env: { XDT_ENDPOINT_MANIFEST_FILE: path.join('/tmp', 'e.json') } },
+      { isPackaged: false, isAwbProductBuild: true, env: { XDT_ENDPOINT_MANIFEST_FILE: path.join('/tmp', 'e.json') } },
       { kind: 'file', filePath: path.resolve(REPO_ROOT, path.join('/tmp', 'e.json')) },
     ],
     [
       'dev + 文件覆写(相对路径以仓根为基准)',
-      { isPackaged: false, env: { XDT_ENDPOINT_MANIFEST_FILE: 'config/endpoint.local.json' } },
+      { isPackaged: false, isAwbProductBuild: true, env: { XDT_ENDPOINT_MANIFEST_FILE: 'config/endpoint.local.json' } },
       // path.resolve 在 Windows 上会给 '/repo' 补当前盘符,期望值同样经 resolve 归一。
       { kind: 'file', filePath: path.resolve(REPO_ROOT, 'config', 'endpoint.local.json') },
     ],
@@ -234,6 +257,7 @@ describe('resolveEndpointSource(清单来源三选一)', () => {
       'dev + CDN 开关优先于文件覆写',
       {
         isPackaged: false,
+        isAwbProductBuild: true,
         env: { XDT_ENDPOINTS_CDN: '1', XDT_ENDPOINT_MANIFEST_FILE: 'config/endpoint.local.json' },
       },
       { kind: 'cdn' },
