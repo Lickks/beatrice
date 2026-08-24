@@ -13,7 +13,7 @@ import { Plus, Server, Trash2, Loader2, ChevronDown, ChevronRight } from 'lucide
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
-import { refreshAwbSshProjects } from '@/hooks/useAwbSshProjects';
+import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 
 type AuthMethod = 'key' | 'password';
 type HostStatus = 'disconnected' | 'connecting' | 'ready' | 'failed';
@@ -319,7 +319,7 @@ export function AwbRemoteHostsSection() {
   // this list and the sidebar's project source.
   const refreshAfterProjectChange = useCallback(async () => {
     await refresh();
-    await refreshAwbSshProjects();
+    await refreshKnownAwbProjects();
   }, [refresh]);
 
 

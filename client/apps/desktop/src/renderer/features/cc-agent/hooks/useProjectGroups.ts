@@ -12,7 +12,7 @@ import { useMemo } from 'react';
 
 import type { Session } from '@/lib/ccAgent.types';
 import { AWB_REMOTE_HOST_ID } from '../../../../shared/awbProfile';
-import { useAwbSshProjects } from '@/hooks/useAwbSshProjects';
+import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { useRemoteSshHosts } from '@/hooks/useRemoteSshHosts';
 import { groupSessions, type ProjectGroupsResult } from '../lib/projectGrouping';
 import { resolveRemoteProjectMachineIdentity } from '../lib/remoteProjectIdentity';
@@ -22,14 +22,17 @@ export function useProjectGroups(
   projectAliases?: ReadonlyMap<string, string>,
   includePinnedInProjects: boolean = false,
   /**
-   * Include SSH projects that have no sessions yet. Opt-in: the sidebar's
-   * project list wants them, conversation search does not — a project with no
-   * conversations has nothing to match.
+   * Keep projects that currently hold no sessions — freshly added ones, and
+   * ones whose conversations were all archived or deleted. A project should
+   * only leave the sidebar when the user deletes the project itself.
+   *
+   * Opt-in: the sidebar wants them, conversation search does not — a project
+   * with no conversations has nothing to match.
    */
-  includeEmptySshProjects: boolean = false,
+  includeEmptyProjects: boolean = false,
 ): ProjectGroupsResult {
   const sshHosts = useRemoteSshHosts();
-  const sshProjects = useAwbSshProjects();
+  const knownProjects = useKnownAwbProjects();
 
   return useMemo(() => {
     const groups = groupSessions(sessions, { projectAliases, includePinnedInProjects });
@@ -38,12 +41,13 @@ export function useProjectGroups(
       remoteMachineIdentity: resolveRemoteProjectMachineIdentity(project, sshHosts),
     }));
 
-    // Sidebar projects come from sessions, so a freshly added SSH directory
-    // would stay invisible until its first conversation. Add the ones that
-    // have no sessions yet as empty rows.
-    const known = new Set(projects.map((p) => p.workingDir));
-    for (const entry of includeEmptySshProjects ? sshProjects : []) {
-      if (known.has(entry.workingDir)) continue;
+    // Sidebar projects are derived from sessions, so a project whose
+    // conversations were archived or deleted — or one that never had any —
+    // would vanish, taking with it the only way to start a new conversation
+    // there. Add back every known project that produced no group.
+    const seen = new Set(projects.map((p) => p.workingDir));
+    for (const entry of includeEmptyProjects ? knownProjects : []) {
+      if (seen.has(entry.workingDir)) continue;
       projects.push({
         projectKey: entry.workingDir,
         scope: 'remote',
@@ -52,12 +56,14 @@ export function useProjectGroups(
         deviceLinkDeviceId: null,
         deviceLinkDeviceName: null,
         deviceLinkConnectionStatus: null,
-        remoteMachineIdentity: {
-          kind: 'ssh',
-          label: entry.host,
-          detail: entry.hostLabel,
-          displayLabel: entry.hostLabel,
-        },
+        remoteMachineIdentity: entry.host
+          ? {
+              kind: 'ssh',
+              label: entry.host,
+              detail: entry.hostLabel,
+              displayLabel: entry.hostLabel ?? entry.host,
+            }
+          : null,
         displayName: entry.name,
         segments: 1,
         sessions: [],
@@ -69,8 +75,8 @@ export function useProjectGroups(
     sessions,
     projectAliases,
     includePinnedInProjects,
-    includeEmptySshProjects,
+    includeEmptyProjects,
     sshHosts,
-    sshProjects,
+    knownProjects,
   ]);
 }

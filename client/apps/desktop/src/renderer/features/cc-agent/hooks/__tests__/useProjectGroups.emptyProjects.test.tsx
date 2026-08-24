@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+
+/**
+ * A project must survive its conversations. Archiving or deleting the last
+ * session used to make the sidebar row disappear, which also removed the only
+ * place to start a new conversation in that project — the row should go away
+ * only when the user deletes the project itself.
+ *
+ * Injection is opt-in: conversation search must not surface a project that has
+ * no conversations to match.
+ */
+
+import { renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  known: [
+    {
+      workingDir: 'ssh://web-1/srv/app',
+      name: '生产部署',
+      hostLabel: 'deploy@10.0.0.1',
+      host: 'web-1',
+    },
+    { workingDir: 'awb://demo', name: 'demo', hostLabel: null, host: null },
+  ],
+}));
+
+vi.mock('@/hooks/useKnownAwbProjects', () => ({
+  useKnownAwbProjects: () => mocks.known,
+  refreshKnownAwbProjects: vi.fn(),
+}));
+vi.mock('@/hooks/useRemoteSshHosts', () => ({ useRemoteSshHosts: () => [] }));
+
+import { useProjectGroups } from '../useProjectGroups';
+
+describe('useProjectGroups — projects with no sessions', () => {
+  it('is left out by default, so search results stay conversation-only', () => {
+    const { result } = renderHook(() => useProjectGroups([], undefined));
+    expect(result.current.projects).toHaveLength(0);
+  });
+
+  it('keeps both AWB workspaces and SSH directories when the sidebar asks', () => {
+    const { result } = renderHook(() => useProjectGroups([], undefined, false, true));
+
+    expect(result.current.projects.map((p) => p.workingDir)).toEqual([
+      'ssh://web-1/srv/app',
+      'awb://demo',
+    ]);
+  });
+
+  it('labels an SSH project with its machine, and an AWB workspace with none', () => {
+    const { result } = renderHook(() => useProjectGroups([], undefined, false, true));
+    const [ssh, awb] = result.current.projects;
+
+    expect(ssh.displayName).toBe('生产部署');
+    expect(ssh.remoteMachineIdentity?.displayLabel).toBe('deploy@10.0.0.1');
+    expect(awb.displayName).toBe('demo');
+    expect(awb.remoteMachineIdentity).toBeNull();
+  });
+
+  it('sorts empty projects to the bottom rather than to a random position', () => {
+    const { result } = renderHook(() => useProjectGroups([], undefined, false, true));
+    // No activity yet, so the sort key must still be a usable value.
+    for (const project of result.current.projects) {
+      expect(project.latestActivityAt).toBe('');
+      expect(project.sessions).toEqual([]);
+    }
+  });
+});

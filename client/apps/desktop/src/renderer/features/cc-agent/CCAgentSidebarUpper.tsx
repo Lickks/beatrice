@@ -1300,8 +1300,9 @@ function ExpandedView({
 
   /* ---- Grouping & collapse ---- */
   const allGroups = useProjectGroups(sidebarSessions, projectAliases.aliases);
-  // `true` at the end: SSH projects with no sessions yet still belong in the
-  // sidebar — that is the whole point of adding a directory in settings.
+  // `true` at the end: a project stays in the sidebar even with no sessions.
+  // Archiving or deleting the last conversation must not take away the only
+  // place to start a new one; projects leave only when deleted explicitly.
   const groups = useProjectGroups(activityFilteredSessions, projectAliases.aliases, false, true);
   // 普通项目目录也需要保留「所有会话都已单独置顶」的项目身份，供用户继续
   // 从 ProjectNode 菜单置顶整个项目；实际项目子行在渲染前仍会排除已置顶会话。
