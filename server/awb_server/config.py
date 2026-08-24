@@ -93,7 +93,8 @@ class Settings:
     isolation_env_anthropic_prefix: bool = True  # allow ANTHROPIC_* gateway creds
     # When True (default), operator children do NOT receive the real gateway key.
     # A local proxy injects the real key on the way out. Children only see a
-    # dummy token + proxy URL (docs/隔离说明.md §6.4 export boundary).
+    # dummy token + proxy URL: the real gateway credential must never be
+    # readable or exportable from an operator's sandbox.
     isolation_gateway_proxy: bool = True
     isolation_gateway_proxy_host: str = "127.0.0.1"
     isolation_gateway_proxy_port: int = 0  # 0 = ephemeral

@@ -174,7 +174,16 @@ feat(awb): daemon no-strip-env + claude_bin capability
 1. 藏新入口 → 在上表加一行（位置 / 隐藏内容 / 门禁文件）
 2. 某项改造成 AWB 可用并重新露出 → **删掉该行**，不要标「已恢复」
 3. 只改实现、用户仍看不见 → 清单不动
-4. 细节扫描见 `docs/AWB客户端冗余与改造盘点.md`（待改造项）；本表才是「现在藏了什么」的事实源
+
+上表是「现在藏了什么」的唯一事实源。
+
+### 还没做的改造（不急，动前先给方案）
+
+1. `/plugins` 与 `/skillhub` 合并为统一远程能力管理；skillhub 市场可见性从「xd org」改为「AWB 已配置」
+2. Scheduler 执行结果回推 / 通知闭环，以及调度成本展示
+3. 用量从设置 tab 提升为侧栏 / 顶栏独立入口
+
+登录页云账号状态机不处理：`renderAwbLogin()` 已经短路，代码保留、用户看不见。
 
 ## 移除而非打补丁（强制）
 
@@ -218,6 +227,39 @@ feat(awb): daemon no-strip-env + claude_bin capability
   - Docker（8788）：`docker compose restart awb-server`；改过 Dockerfile/依赖时才 rebuild
   - 本机裸跑：重启对应的 server 进程（systemd service 或手动启动的 python 进程）
 - 验证：重启后强刷管理端页面，确认新构建生效（静态资源 hash 变化）
+
+## Claude 层隔离：不变量（强制）
+
+隔离模式固定 `os_user_sandbox`，没有其它选项、没有降级路径。改隔离、供给、env
+注入、resume、审批、凭证相关代码时，下面每条都必须继续成立；破坏任一条按 P0 处理。
+
+**文件与配置**
+
+1. A 的 Claude 不能读 / 写 B 的 `home/`、`workspaces/`、`state/`
+2. skill / command / plugin / settings / hooks / MCP 不得落在共享全局目录被多人加载
+3. 项目级 `.claude/` 不得跨 operator 归属使用
+4. symlink、rename、upload、解压不得把路径解析到 operator 树之外
+
+**会话与 resume**
+
+5. `resume_id` 只允许在同一 operator、同一（或显式允许的）workspace、同一 daemon 语境恢复
+6. 仅持有 B 的 resume 字符串，A 不得恢复出 B 的上下文
+7. transcript / 本地历史随 HOME 隔离；AWB session 元数据必须绑 `operator_id`
+
+**运行时与审批**
+
+8. 每 operator 独立 cc-mgr daemon，socket 仅本人可连
+9. approval / canUseTool 不得跨 operator 放行
+10. 事件流、历史输出、interrupt / compact 不得跨 operator
+
+**环境与凭证**
+
+11. Claude / cc-mgr 环境仅 allowlist；`AWB_MYSQL_*`、DB DSN、`AWB_ADMIN_TOKEN`、
+    控制面密钥、其他 operator 的 token 一律不得出现
+12. 共享 Claude 认证：平台只维护一份，不复制整棵认证目录到 operator HOME，
+    不进普通日志或命令行明文，operator 不能读取 / 导出 / 刷新 / 替换
+13. `TMPDIR` 必须落在 operator 自己的树里，不能用共享 `/tmp`
+14. 隔离或降权失败必须 **fail-closed**，禁止静默退回共享 server uid / HOME
 
 ## AWB 会话注意
 

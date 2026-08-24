@@ -177,14 +177,18 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | [`docs/术语表.md`](docs/术语表.md) | 术语（Beatrice / Cindy / AWB） |
 | [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md) | **正式上线** |
 | [`docs/发版说明.md`](docs/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
-| [`docs/运维手册-Server.md`](docs/运维手册-Server.md) | Server 安装 / 隔离 / 限流 |
-| [`docs/运维手册-Admin后台.md`](docs/运维手册-Admin后台.md) | Admin 建号、节点与账号生命周期 |
+| [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
+| [`docs/多节点统一管理架构.md`](docs/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
 | [`docs/使用手册-Beatrice客户端.md`](docs/使用手册-Beatrice客户端.md) | Beatrice 客户端接线 |
-| [`docs/隔离说明.md`](docs/隔离说明.md) | Claude 用户态隔离期望 |
+| [`docs/审查面板Git能力.md`](docs/审查面板Git能力.md) | 审查面板现状与对齐计划 |
+| [`docs/桌面自动化.md`](docs/桌面自动化.md) | AWB 会话的浏览器与电脑自动化回连链路 |
+| [`docs/远程主机SSH工具.md`](docs/远程主机SSH工具.md) | beatrice_ssh：Server 上 Claude 的 SSH 工具 |
 | [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
+| [`control/README.md`](control/README.md) | `awbctl` 节点应急 CLI |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
 | [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
 | [`docs/adr/0003-应用协议非SSH.md`](docs/adr/0003-应用协议非SSH.md) | ADR：应用协议非 SSH |
+| [`docs/adr/0004-beatrice-ssh-tool.md`](docs/adr/0004-beatrice-ssh-tool.md) | ADR：beatrice_ssh 按用户隔离的 SSH 工具 |
 
 ## 运维速记
 

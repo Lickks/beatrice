@@ -429,7 +429,8 @@ def build_child_env(
     out["USER"] = unix_user
     out["LOGNAME"] = unix_user
     # Per-op TMPDIR: temp/cache must land under the operator's own tree, never
-    # the world-writable shared /tmp (docs/隔离说明.md §5.2/§7).
+    # the world-writable shared /tmp — otherwise one operator's Claude can read
+    # or clobber another's scratch files.
     out["TMPDIR"] = str(home_dir / "tmp")
 
     # Platform engine auth mode decides whether gateway proxy rewrite applies.
