@@ -131,6 +131,14 @@ export function expandWorkspacePatterns(root = ROOT, patterns) {
 	const workspaces = [];
 	for (const pattern of patterns) {
 		const normalizedPattern = normalizeRelPath(pattern);
+		// pnpm-workspace.yaml mixes globs ("packages/*") with literal package
+		// directories ("apps/desktop"). A literal entry is the package itself, so
+		// it skips the readdir below instead of scanning its children.
+		if (!normalizedPattern.includes("*")) {
+			if (fs.existsSync(path.join(root, ...normalizedPattern.split("/"), "package.json")))
+				workspaces.push(normalizedPattern);
+			continue;
+		}
 		if (!normalizedPattern.endsWith("/*") || normalizedPattern.slice(0, -2).includes("*"))
 			throw new Error(`Unsupported workspace pattern: ${pattern}`);
 		const base = normalizedPattern.slice(0, -2);

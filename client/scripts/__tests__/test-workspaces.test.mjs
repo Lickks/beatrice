@@ -454,6 +454,9 @@ test("default desktop unit keeps real Git subprocess coverage to one smoke", () 
 		));
 
 	assert.deepEqual(files, [
+		// AWB sessions route every git command through the Server's git_exec RPC,
+		// which this file mocks; runGit here never reaches a local subprocess.
+		"apps/desktop/src/main/git-review/__tests__/awbReviewBackend.test.ts",
 		"apps/desktop/src/main/git-review/__tests__/gitReviewSmoke.test.ts",
 		// This file mocks child_process.spawn and tests the adapter itself.
 		"apps/desktop/src/main/git-review/__tests__/gitRunner.test.ts",
@@ -755,6 +758,24 @@ test("expandWorkspacePatterns supports nested workspace package roots", () => {
 		assert.deepEqual(expandWorkspacePatterns(root, ["vendor/protocols/*"]), [
 			"vendor/protocols/protocol-a",
 		]);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("expandWorkspacePatterns supports literal package directories", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-literal-"));
+	try {
+		const desktop = path.join(root, "apps", "desktop");
+		fs.mkdirSync(desktop, { recursive: true });
+		fs.writeFileSync(path.join(desktop, "package.json"), '{"name":"desktop"}\n');
+		// A literal entry with no package.json is not a workspace, and a literal
+		// entry never swallows its siblings.
+		fs.mkdirSync(path.join(root, "apps", "mobile"), { recursive: true });
+		assert.deepEqual(
+			expandWorkspacePatterns(root, ["apps/desktop", "apps/mobile"]),
+			["apps/desktop"],
+		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
