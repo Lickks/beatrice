@@ -26,10 +26,12 @@ ENTRYPOINT ["/entrypoint.sh"]
 FROM current-base AS execution-node
 ENV AWB_ROLE=execution-node PYTHONPATH=/opt/awb/server AWB_CLAUDE_BIN=claude
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
+COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
 RUN rm -rf /opt/awb/server/awb_server/static/admin \
     && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
+    && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \
     && chown -R awb:awb /opt/awb/cc-mgr
