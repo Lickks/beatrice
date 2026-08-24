@@ -7258,7 +7258,15 @@
         "openInExplorer": "ファイルマネージャーで開く",
         "newInDirectory": "このディレクトリで新規セッション",
         "copyDeepLink": "ディープリンクをコピー",
-        "search": "セッションを検索"
+        "search": "セッションを検索",
+        "removeSshProject": "プロジェクトを削除",
+        "removeSshBusy": "このプロジェクトのセッションが実行中です。先に停止してください",
+        "removeSsh": {
+          "title": "「{{name}}」を削除しますか？",
+          "description": "このプロジェクトの {{count}} 件の会話はアーカイブされます。リモートホスト上のファイルは変更されません。",
+          "confirm": "削除",
+          "cancel": "キャンセル"
+        }
       },
       "deepLink": {
         "copied": "ディープリンクをコピーしました",

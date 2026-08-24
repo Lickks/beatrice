@@ -122,6 +122,10 @@ import { requestConversationSearch } from '@/state/conversationSearchRequest';
 
 import { emitRefresh, onPatch } from '@/lib/sessionsBus';
 
+import {
+  parseSshProjectWorkingDir,
+  refreshKnownAwbProjects,
+} from '@/hooks/useKnownAwbProjects';
 import { useProjectGroups } from './hooks/useProjectGroups';
 import { useProjectAliases } from './hooks/useProjectAliases';
 import { useCollapsedProjects } from './hooks/useCollapsedProjects';
@@ -2440,8 +2444,87 @@ function ExpandedView({
     ? awbWorkspaceNameFromWorkingDir(awbDeleteTarget.workingDir)
     : null;
 
+  /**
+   * Remove an SSH directory from the sidebar.
+   *
+   * Its conversations are archived rather than deleted — they are the record
+   * of what was done on someone's production machine, and archiving is
+   * reversible. Nothing on the remote host is touched; this only drops the
+   * directory from the host inventory.
+   *
+   * Archiving is required, not cosmetic: a project row is also derived from
+   * its sessions, so leaving active ones behind would keep the row visible
+   * after the user asked for it to go.
+   */
+  const handleRemoveSshProject = useCallback(
+    async (project: ProjectNode) => {
+      const parsed = parseSshProjectWorkingDir(project.workingDir);
+      if (!parsed) return;
+      if (project.sessions.some((session) => displayRunningSessionIds.has(session.id))) {
+        toast.warning(t('ccAgent.sidebar.projectAction.removeSshBusy'));
+        return;
+      }
+
+      const targetProjectKey = project.projectKey;
+      const { candidates } = selectProjectBulkArchiveCandidates(
+        sessions,
+        'archive',
+        runningSessionIds,
+        (session: Session) => projectIdentityKeyForSession(session) === targetProjectKey,
+      );
+
+      const ok = await confirmDialog({
+        title: t('ccAgent.sidebar.projectAction.removeSsh.title', { name: project.displayName }),
+        description: t('ccAgent.sidebar.projectAction.removeSsh.description', {
+          count: candidates.length,
+        }),
+        confirmText: t('ccAgent.sidebar.projectAction.removeSsh.confirm'),
+        cancelText: t('ccAgent.sidebar.projectAction.removeSsh.cancel'),
+      });
+      if (!ok) return;
+
+      for (const session of candidates) {
+        makerChatStore.closeSessionQuery(session.id);
+        try {
+          await sessionService.setStatus(session.id, 'archived');
+          patchLocal(session.id, { status: 'archived', pinnedAt: null });
+          makerChatStore.purgeSession(session.id);
+          discardComposerDraft(session.id);
+        } catch (err) {
+          log.error('[remove ssh project] archive failed', err);
+        }
+      }
+
+      try {
+        await window.electronAPI.awb.rpc('ssh_project_remove', {
+          host: parsed.host,
+          dir: parsed.dir,
+        });
+      } catch (err) {
+        toast.error(String(err instanceof Error ? err.message : err));
+        return;
+      }
+      await refreshKnownAwbProjects();
+      await refreshSessions();
+      emitRefresh();
+    },
+    [
+      confirmDialog,
+      displayRunningSessionIds,
+      patchLocal,
+      refreshSessions,
+      runningSessionIds,
+      sessions,
+      t,
+    ],
+  );
+
   const handleDeleteAwbProject = useCallback(
     (project: ProjectNode) => {
+      if (parseSshProjectWorkingDir(project.workingDir)) {
+        void handleRemoveSshProject(project);
+        return;
+      }
       const name = awbWorkspaceNameFromWorkingDir(project.workingDir);
       if (!isAwbWorkspaceDeletable(name)) return;
       // 运行中的会话还在往这个工作区里写；删掉目录会留下写空气的进程。
@@ -2451,7 +2534,7 @@ function ExpandedView({
       }
       setAwbDeleteTarget(project);
     },
-    [displayRunningSessionIds, t],
+    [displayRunningSessionIds, handleRemoveSshProject, t],
   );
 
   const runAwbProjectDelete = useCallback(

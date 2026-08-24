@@ -7323,7 +7323,15 @@
         "syncCodexAlreadyLinked": "Codex sessions for this project are already linked",
         "syncCodexNone": "No Codex sessions found for this project",
         "syncCodexFailed": "Codex sync failed: {{error}}",
-        "search": "Search sessions"
+        "search": "Search sessions",
+        "removeSshProject": "Remove project",
+        "removeSshBusy": "A session in this project is still running; stop it first",
+        "removeSsh": {
+          "title": "Remove “{{name}}”?",
+          "description": "Its {{count}} conversations will be archived. Files on the remote host are untouched.",
+          "confirm": "Remove",
+          "cancel": "Cancel"
+        }
       },
       "deepLink": {
         "copied": "Deep link copied",

@@ -115,3 +115,15 @@ export function useKnownAwbProjects(): KnownAwbProject[] {
 
   return rows;
 }
+
+/** `ssh://web-1/srv/app` → `{ host: 'web-1', dir: '/srv/app' }`; null otherwise. */
+export function parseSshProjectWorkingDir(
+  workingDir: string | null | undefined,
+): { host: string; dir: string } | null {
+  if (!workingDir?.startsWith('ssh://')) return null;
+  const rest = workingDir.slice('ssh://'.length);
+  const slash = rest.indexOf('/');
+  const host = (slash < 0 ? rest : rest.slice(0, slash)).trim();
+  if (!host) return null;
+  return { host, dir: slash < 0 ? '/' : rest.slice(slash).replace(/\/+$/, '') || '/' };
+}

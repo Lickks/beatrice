@@ -544,6 +544,14 @@ export function ProjectNode({
               {t('ccAgent.sidebar.projectAction.deleteAwbProject')}
             </DropdownMenuItem>
           )}
+          {/* Removing an SSH project drops the directory from the host
+              inventory and archives its conversations; nothing on the remote
+              machine is touched, so it is "移除" rather than "删除". */}
+          {isSshHostProject && (
+            <DropdownMenuItem onClick={handleDeleteProject} className={MENU_ITEM_CLASS}>
+              {t('ccAgent.sidebar.projectAction.removeSshProject')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             disabled={projectWritesBlocked}
             onClick={() => {

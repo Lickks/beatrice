@@ -7258,7 +7258,15 @@
         "syncCodexAlreadyLinked": "此專案的 Codex 任務已經連結過了",
         "syncCodexNone": "沒有找到此專案的 Codex 任務",
         "syncCodexFailed": "Codex 同步失敗：{{error}}",
-        "search": "搜尋任務"
+        "search": "搜尋任務",
+        "removeSshProject": "移除專案",
+        "removeSshBusy": "該專案下有工作階段正在執行，請先停止再移除",
+        "removeSsh": {
+          "title": "移除專案「{{name}}」？",
+          "description": "該專案下的 {{count}} 個工作階段會被封存，遠端主機上的檔案不受影響。",
+          "confirm": "移除",
+          "cancel": "取消"
+        }
       },
       "deepLink": {
         "copied": "已複製深度連結",

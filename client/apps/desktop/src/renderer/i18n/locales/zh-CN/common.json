@@ -7311,7 +7311,15 @@
         "syncCodexAlreadyLinked": "此项目的 Codex 任务已经链接过了",
         "syncCodexNone": "没有找到此项目的 Codex 任务",
         "syncCodexFailed": "Codex 同步失败：{{error}}",
-        "search": "搜索任务"
+        "search": "搜索任务",
+        "removeSshProject": "移除项目",
+        "removeSshBusy": "该项目下有会话正在运行，先停止再移除",
+        "removeSsh": {
+          "title": "移除项目「{{name}}」？",
+          "description": "该项目下的 {{count}} 个会话会被归档，远程主机上的文件不受影响。",
+          "confirm": "移除",
+          "cancel": "取消"
+        }
       },
       "deepLink": {
         "copied": "已复制深度链接",
