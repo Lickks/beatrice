@@ -2,16 +2,16 @@
  * forward.ts — 把 MCP 请求交给本节点的 cc-mgr daemon。
  *
  * 整个 bundle 唯一的逻辑:连 unix socket → hello → mcpProxy/call → 拿结果。
- * 不认识工具、不校验参数、不碰浏览器 —— 那些全在桌面侧,daemon 只是中转。
+ * 不认识工具、不校验参数、不碰浏览器或屏幕 —— 那些全在桌面侧,daemon 只是中转。
  *
  * 每次调用起一条独立连接。与 beatrice_helper 同样的取舍:unix socket 上
- * connect + hello 是本机内存级开销,换掉自己维护重连与半死连接的复杂度。
+ * connect + hello 是本机内存级开销(daemon 侧每条连接只是一个 Set 成员 + 一个
+ * decoder),换掉自己维护重连与半死连接的复杂度。
  */
 
 import net from 'node:net';
 
 import {
-  BEATRICE_BROWSER_MCP_SERVER,
   METHODS,
   RpcClient,
   type McpProxyOp,
@@ -49,6 +49,8 @@ function connect(sockPath: string): Promise<net.Socket> {
 export interface ForwardDeps {
   sockPath: string;
   sessionId: string;
+  /** 本壳代理的 MCP server 名(cindy_browser / cindy_computer)。 */
+  server: string;
 }
 
 /** 把一次 MCP 请求(tools/list 或 tools/call)转给桌面,结果原样回传。 */
@@ -67,14 +69,14 @@ export async function forwardMcpRequest(
       message: `连接 cc-mgr 失败: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  const client = new RpcClient(socket, { clientId: BEATRICE_BROWSER_MCP_SERVER });
+  const client = new RpcClient(socket, { clientId: deps.server });
   try {
     await client.hello({ timeoutMs: CONNECT_TIMEOUT_MS });
     return await client.request<McpProxyResult>(
       METHODS.MCP_PROXY,
       {
         sessionId: deps.sessionId,
-        server: BEATRICE_BROWSER_MCP_SERVER,
+        server: deps.server,
         op,
         params,
       } satisfies McpProxyParams,

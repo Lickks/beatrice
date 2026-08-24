@@ -1020,7 +1020,16 @@ describe('回连型 bundle 的坐标注入', () => {
 
   const helperCfg = {
     beatrice_helper: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-helper.cjs'] },
-    cindy_browser: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-browser.cjs'] },
+    cindy_browser: {
+      type: 'stdio',
+      command: 'node',
+      args: ['/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs', '--server', 'cindy_browser'],
+    },
+    cindy_computer: {
+      type: 'stdio',
+      command: 'node',
+      args: ['/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs', '--server', 'cindy_computer'],
+    },
     beatrice_ssh: { type: 'stdio', command: 'node', args: ['/opt/awb/cc-mgr/beatrice-ssh.cjs'] },
   };
 
@@ -1039,8 +1048,12 @@ describe('回连型 bundle 的坐标注入', () => {
     });
     // 显式给了 env 就不保证继承 —— 裸 `node` 少了 PATH 会 spawn 不到。
     expect(injected.beatrice_helper.env?.PATH).toBe(process.env.PATH);
-    // cindy_browser 与 helper 同待遇 —— 它也要连回同一个 daemon socket。
+    // 能力型 bundle 与 helper 同待遇 —— 它们也要连回同一个 daemon socket。
     expect(injected.cindy_browser.env).toMatchObject({
+      CC_MGR_SOCK: '/run/awb/op-7.sock',
+      CC_MGR_SESSION_ID: 's1',
+    });
+    expect(injected.cindy_computer.env).toMatchObject({
       CC_MGR_SOCK: '/run/awb/op-7.sock',
       CC_MGR_SESSION_ID: 's1',
     });
@@ -1057,6 +1070,7 @@ describe('回连型 bundle 的坐标注入', () => {
     const injected = seen[0]?.mcpServers as Record<string, unknown>;
     expect(injected.beatrice_helper).toBeUndefined();
     expect(injected.cindy_browser).toBeUndefined();
+    expect(injected.cindy_computer).toBeUndefined();
     expect(injected.beatrice_ssh).toBeDefined();
     registry.dispose();
   });

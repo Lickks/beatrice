@@ -78,7 +78,7 @@ describe('forwardMcpRequest', () => {
     });
 
     const result = await forwardMcpRequest(
-      { sockPath: sock, sessionId: 's-1' },
+      { sockPath: sock, sessionId: 's-1', server: 'cindy_browser' },
       'callTool',
       { name: 'call_tool', arguments: { name: 'browser_navigate' } },
     );
@@ -95,7 +95,7 @@ describe('forwardMcpRequest', () => {
 
   it('daemon 不在时立刻返回 HOST_NOT_READY,不挂起', async () => {
     const result = await forwardMcpRequest(
-      { sockPath: tmpSock('missing'), sessionId: 's-2' },
+      { sockPath: tmpSock('missing'), sessionId: 's-2', server: 'cindy_computer' },
       'listTools',
     );
 

@@ -20,6 +20,7 @@
 
 import {
   BEATRICE_BROWSER_MCP_SERVER,
+  BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
@@ -73,12 +74,19 @@ const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
 const BEATRICE_HELPER_NODE_BIN = 'node';
 
 /**
- * cindy_browser MCP bundle:同样投在 /opt/awb/cc-mgr/,但它比 helper 更彻底 ——
- * 连工具面都不知道,tools/list 与 tools/call 原样转回桌面执行(浏览器、登录态、
- * 屏幕都在用户那台电脑上)。server 名与本机会话逐字相同,工具全名因此不变。
+ * 桌面能力型 MCP 的透传 bundle:同样投在 /opt/awb/cc-mgr/,但它比 helper 更彻底
+ * —— 连工具面都不知道,tools/list 与 tools/call 原样转回桌面执行(浏览器、登录态、
+ * 屏幕、鼠标都在用户那台电脑上)。同一份 bundle 按 `--server` 决定代理谁,
+ * server 名与本机会话逐字相同,工具全名因此不变。
  */
-const BEATRICE_BROWSER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-browser.cjs';
-const BEATRICE_BROWSER_NODE_BIN = 'node';
+const BEATRICE_PROXY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs';
+const BEATRICE_PROXY_NODE_BIN = 'node';
+
+/** 可透传回桌面的能力。加新能力时这里和协议的 CALLBACK_MCP_SERVERS 一起改。 */
+const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
+  BEATRICE_BROWSER_MCP_SERVER,
+  BEATRICE_COMPUTER_MCP_SERVER,
+];
 
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
@@ -322,23 +330,23 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
-  // cindy_browser:只在用户开着浏览器自动化时注入。关着时整个不出现 ——
-  // 让模型看见一个只会回 CAPABILITY_DISABLED 的工具面毫无意义。
-  const browserEnabled = isDesktopMcpProxyEnabled(BEATRICE_BROWSER_MCP_SERVER, {
-    sessionId,
-    workingDir: cwd ?? '',
-  });
-  if (browserEnabled) {
-    incomingMcp[BEATRICE_BROWSER_MCP_SERVER] = {
+  // 桌面能力(cindy_browser / cindy_computer):只在用户开着对应开关时注入。
+  // 关着时整个不出现 —— 让模型看见一个只会回 CAPABILITY_DISABLED 的工具面
+  // 毫无意义。电脑自动化默认就是关的,所以多数会话只会看到浏览器那一个。
+  const injectedCapabilities: string[] = [];
+  for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
+    if (!isDesktopMcpProxyEnabled(capability, { sessionId, workingDir: cwd ?? '' })) continue;
+    incomingMcp[capability] = {
       type: 'stdio',
-      command: BEATRICE_BROWSER_NODE_BIN,
-      args: [BEATRICE_BROWSER_BUNDLE_PATH],
+      command: BEATRICE_PROXY_NODE_BIN,
+      args: [BEATRICE_PROXY_BUNDLE_PATH, '--server', capability],
     };
+    injectedCapabilities.push(capability);
   }
-  log.info('awb cindy_browser MCP injection decided', {
+  log.info('awb desktop capability MCP injection decided', {
     sessionId,
-    server: BEATRICE_BROWSER_MCP_SERVER,
-    injected: browserEnabled,
+    candidates: PROXIED_DESKTOP_CAPABILITIES,
+    injected: injectedCapabilities,
   });
 
   const startParamsForDaemon: QueryStartParams = {
@@ -380,7 +388,7 @@ export async function openAwbCcQueryFactory(opts: {
         type: params.type,
       });
     },
-    // cindy_browser 的 tools/list / tools/call 落回桌面本机执行。workingDir 同样
+    // 桌面能力的 tools/list / tools/call 落回桌面本机执行。workingDir 同样
     // 由这里补回去 —— plugin gate 的项目层判定要用它。
     onMcpProxy: async (params: McpProxyParams): Promise<McpProxyResult> =>
       handleDesktopMcpProxy(params, { workingDir: cwd ?? '' }),
@@ -389,8 +397,8 @@ export async function openAwbCcQueryFactory(opts: {
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
   return Object.assign(remoteQuery, {
     close: async () => {
-      // 会话结束 → 收掉这个 session 名下的进程内 MCP 实例(浏览器标签页归属
-      // 随之释放)。放在 dispose 之前:dispose 会拆掉传输层。
+      // 会话结束 → 收掉这个 session 名下的进程内 MCP 实例(浏览器标签页归属、
+      // CUA driver 会话随之释放)。放在 dispose 之前:dispose 会拆掉传输层。
       disposeDesktopMcpProxySession(sessionId);
       return dispose();
     },

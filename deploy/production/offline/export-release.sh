@@ -69,7 +69,7 @@ printf 'Building cc-mgr bundle...\n'
 printf 'Building node MCP bundles...\n'
 (cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-ssh bundle)
 (cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-helper bundle)
-(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-browser bundle)
+(cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-beatrice-mcp-proxy bundle)
 
 printf 'Building production images...\n'
 docker build --provenance=false -f "$REPO_ROOT/deploy/docker/Dockerfile" --target control-plane -t "$CONTROL_TAG" "$REPO_ROOT"

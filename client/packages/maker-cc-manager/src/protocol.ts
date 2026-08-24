@@ -429,12 +429,19 @@ export const BEATRICE_HELPER_SESSION_ENV = 'CC_MGR_SESSION_ID';
 export const BEATRICE_BROWSER_MCP_SERVER = 'cindy_browser';
 
 /**
+ * 直接操作电脑(CUA)的 MCP server 名。同样必须与本机会话逐字同名 —— 而且这项
+ * 能力本身就只可能在桌面执行:节点上没有屏幕、没有鼠标、也没有辅助功能授权。
+ */
+export const BEATRICE_COMPUTER_MCP_SERVER = 'cindy_computer';
+
+/**
  * 回连型 bundle 的 MCP server 名集合。daemon 按这个名单注入回连坐标 env
  * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
  */
 export const CALLBACK_MCP_SERVERS: readonly string[] = [
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_BROWSER_MCP_SERVER,
+  BEATRICE_COMPUTER_MCP_SERVER,
 ];
 
 /** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */

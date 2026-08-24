@@ -1,8 +1,8 @@
 {
-  "name": "@cindy/maker-beatrice-browser",
+  "name": "@cindy/maker-beatrice-mcp-proxy",
   "version": "0.0.0",
   "private": true,
-  "description": "Beatrice browser proxy: cindy_browser MCP (stdio) for AWB execution-node Claude Code. Pure passthrough — tools/list and tools/call are forwarded to the cc-mgr daemon, which reverse-RPCs the desktop where the real browser runs.",
+  "description": "Beatrice desktop-capability MCP proxy (stdio) for AWB execution-node Claude Code. Pure passthrough — tools/list and tools/call are forwarded to the cc-mgr daemon, which reverse-RPCs the desktop where the browser / screen actually live.",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

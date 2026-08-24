@@ -1,5 +1,5 @@
-// Bundle src/bin/beatrice-browser.ts into a self-contained file deployable to
-// the AWB execution node (/opt/awb/cc-mgr/beatrice-browser.cjs). Mirrors
+// Bundle src/bin/beatrice-mcp-proxy.ts into a self-contained file deployable to
+// the AWB execution node (/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs). Mirrors
 // maker-beatrice-ssh/build.mjs (LF normalization for deterministic cross-OS
 // builds).
 
@@ -20,14 +20,14 @@ const normalizeEolPlugin = {
 };
 
 await esbuild.build({
-  entryPoints: ['src/bin/beatrice-browser.ts'],
+  entryPoints: ['src/bin/beatrice-mcp-proxy.ts'],
   bundle: true,
   platform: 'node',
   target: 'node20',
   // CommonJS for the same reason as beatrice-ssh: the node image invokes
-  // `node /opt/awb/cc-mgr/beatrice-browser.cjs` directly.
+  // `node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs` directly.
   format: 'cjs',
-  outfile: 'dist/beatrice-browser.cjs',
+  outfile: 'dist/beatrice-mcp-proxy.cjs',
   banner: { js: '' },
   legalComments: 'none',
   minify: false,
@@ -35,4 +35,4 @@ await esbuild.build({
   plugins: [normalizeEolPlugin],
 });
 
-console.log('built dist/beatrice-browser.cjs');
+console.log('built dist/beatrice-mcp-proxy.cjs');

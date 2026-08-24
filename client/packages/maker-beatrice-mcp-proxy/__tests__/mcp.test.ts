@@ -18,10 +18,14 @@ const forwardMcpRequest = vi.hoisted(() =>
 
 vi.mock('../src/forward.js', () => ({ forwardMcpRequest }));
 
-const { createBeatriceBrowserMcpServer } = await import('../src/mcp.js');
+const { createBeatriceMcpProxyServer } = await import('../src/mcp.js');
 
-async function connectShell(): Promise<Client> {
-  const server = createBeatriceBrowserMcpServer({ sockPath: '/tmp/x.sock', sessionId: 's-1' });
+async function connectShell(proxied = 'cindy_browser'): Promise<Client> {
+  const server = createBeatriceMcpProxyServer({
+    sockPath: '/tmp/x.sock',
+    sessionId: 's-1',
+    server: proxied,
+  });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'test', version: '1.0.0' }, { capabilities: {} });
@@ -29,7 +33,7 @@ async function connectShell(): Promise<Client> {
   return client;
 }
 
-describe('cindy_browser 节点壳', () => {
+describe('桌面能力 MCP 的节点壳', () => {
   it('tools/list 原样回传桌面给出的工具表', async () => {
     forwardMcpRequest.mockResolvedValue({
       ok: true,
@@ -84,5 +88,16 @@ describe('cindy_browser 节点壳', () => {
     expect(result.isError).toBe(true);
     const text = (result.content as Array<{ text: string }>)[0]!.text;
     expect(JSON.parse(text)).toMatchObject({ ok: false, error_code: 'CAPABILITY_DISABLED' });
+  });
+});
+
+describe('parseServerArg', () => {
+  it('只接受协议名单内的 server 名', async () => {
+    const { parseServerArg } = await import('../src/server-arg.js');
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_browser'])).toBe('cindy_browser');
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_computer'])).toBe('cindy_computer');
+    // 名单外的名字一律拒绝 —— daemon 那侧也不会认, 早失败好过起一个死壳。
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_memory'])).toBeNull();
+    expect(parseServerArg(['node', 'x.cjs'])).toBeNull();
   });
 });

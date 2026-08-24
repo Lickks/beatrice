@@ -28,24 +28,28 @@ import {
   setDesktopMcpProxyProviderResolver,
 } from '../desktopMcpProxy.js';
 
-/** 一个最小的浏览器 provider 替身:工具面与调用都真的走 MCP。 */
-function buildProvider(opts: { enabled: () => boolean; onCall?: (arg: string) => string }) {
+/** 一个最小的能力 provider 替身:工具面与调用都真的走 MCP。 */
+function buildProvider(opts: {
+  enabled: () => boolean;
+  onCall?: (arg: string) => string;
+  name?: string;
+}) {
   const instances: McpServer[] = [];
   const seenContexts: Array<{ sessionId?: string; workingDir?: string }> = [];
   return {
     instances,
     seenContexts,
     provider: {
-      name: 'cindy_browser',
+      name: opts.name ?? 'cindy_browser',
       isEnabled: () => opts.enabled(),
       toClaudeSdkConfig: (ctx: { sessionId?: string; workingDir?: string }) => {
         seenContexts.push({ sessionId: ctx.sessionId, workingDir: ctx.workingDir });
-        const server = new McpServer({ name: 'cindy_browser', version: '1.0.0' });
-        server.tool('call_tool', '调用具体浏览器工具', { name: z.string() }, async ({ name }) => ({
+        const server = new McpServer({ name: opts.name ?? 'cindy_browser', version: '1.0.0' });
+        server.tool('call_tool', '调用具体工具', { name: z.string() }, async ({ name }) => ({
           content: [{ type: 'text' as const, text: opts.onCall?.(name) ?? `called:${name}` }],
         }));
         instances.push(server);
-        return { type: 'sdk', name: 'cindy_browser', instance: server };
+        return { type: 'sdk', name: opts.name ?? 'cindy_browser', instance: server };
       },
     },
   };
@@ -121,6 +125,52 @@ describe('handleDesktopMcpProxy', () => {
     disposeDesktopMcpProxySession('s-3');
   });
 
+  it('cindy_computer 与浏览器走同一条路,按各自的 provider 解析', async () => {
+    const browser = buildProvider({ enabled: () => true, onCall: () => 'browser' });
+    const computer = buildProvider({
+      enabled: () => true,
+      onCall: () => 'computer',
+      name: 'cindy_computer',
+    });
+    setDesktopMcpProxyProviderResolver((name) =>
+      (name === 'cindy_computer' ? computer.provider : browser.provider) as never,
+    );
+
+    const result = await handleDesktopMcpProxy(
+      {
+        sessionId: 's-8',
+        server: 'cindy_computer',
+        op: 'callTool',
+        params: { name: 'call_tool', arguments: { name: 'computer_click' } },
+      },
+      { workingDir: 'awb://demo' },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('unreachable');
+    const payload = result.payload as { content: Array<{ text: string }> };
+    expect(payload.content[0]?.text).toBe('computer');
+    // 两项能力各自一份实例, 不互相顶掉。
+    expect(computer.instances).toHaveLength(1);
+    expect(browser.instances).toHaveLength(0);
+    disposeDesktopMcpProxySession('s-8');
+  });
+
+  it('电脑自动化关着时的话术指向它自己的开关', async () => {
+    const computer = buildProvider({ enabled: () => false, name: 'cindy_computer' });
+    setDesktopMcpProxyProviderResolver(() => computer.provider as never);
+
+    const result = await handleDesktopMcpProxy(
+      { sessionId: 's-9', server: 'cindy_computer', op: 'listTools' },
+      { workingDir: 'awb://demo' },
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.errorCode).toBe('CAPABILITY_DISABLED');
+    expect(result.message).toContain('自动操作电脑');
+  });
+
   it('白名单之外的 server 一律拒绝', async () => {
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
@@ -182,6 +232,6 @@ describe('isDesktopMcpProxyEnabled', () => {
     expect(isDesktopMcpProxyEnabled('cindy_browser', { sessionId: 's', workingDir: '' })).toBe(false);
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
-    expect(isDesktopMcpProxyEnabled('cindy_computer', { sessionId: 's', workingDir: '' })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('cindy_memory', { sessionId: 's', workingDir: '' })).toBe(false);
   });
 });

@@ -1,9 +1,9 @@
 /**
  * desktopMcpProxy — 把 AWB 会话的能力型 MCP 调用落回桌面本机执行。
  *
- * 背景:AWB 会话的 Claude 跑在 Server 节点上,而浏览器、登录态、屏幕都在用户
- * 这台电脑上。节点侧的 cindy_browser bundle 是个纯壳(见
- * packages/maker-beatrice-browser),tools/list 与 tools/call 经 cc-mgr daemon
+ * 背景:AWB 会话的 Claude 跑在 Server 节点上,而浏览器、登录态、屏幕、鼠标都在
+ * 用户这台电脑上。节点侧的 bundle 是个纯壳(见
+ * packages/maker-beatrice-mcp-proxy),tools/list 与 tools/call 经 cc-mgr daemon
  * reverse-RPC 回到这里,由桌面进程内的同名 MCP server 真正执行。
  *
  * 工具面只有一个事实源:直接复用 mcp-providers 里那份 **已被 plugin gate 包装**
@@ -19,6 +19,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { LiziMcpProvider, LiziMcpSessionContext } from '@cindy/mcps';
 import {
   BEATRICE_BROWSER_MCP_SERVER,
+  BEATRICE_COMPUTER_MCP_SERVER,
   type McpProxyParams,
   type McpProxyResult,
 } from '@cindy/maker-cc-manager';
@@ -31,7 +32,18 @@ const log = createLogger('mcp/desktopMcpProxy');
  * 允许被节点透传调用的 server 名单。白名单而不是黑名单:能力型 MCP 之外的
  * server(记忆、协同、意识总机)要么已有自己的远端通道,要么根本不该由节点驱动。
  */
-const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([BEATRICE_BROWSER_MCP_SERVER]);
+const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
+  BEATRICE_BROWSER_MCP_SERVER,
+  BEATRICE_COMPUTER_MCP_SERVER,
+]);
+
+/** 能力被关时给模型的话术。按 server 分开写 —— 用户要去点的开关不是同一个。 */
+const DISABLED_HINTS: Record<string, string> = {
+  [BEATRICE_BROWSER_MCP_SERVER]:
+    '用户当前关闭了浏览器自动化(设置 →「自动操作」→「自动操作浏览器」)。请如实转告用户,不要重试。',
+  [BEATRICE_COMPUTER_MCP_SERVER]:
+    '用户当前关闭了电脑自动化(设置 →「自动操作」→「自动操作电脑」)。这项默认就是关的,需要用户手动打开并授权。请如实转告用户,不要重试。',
+};
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;
 
@@ -172,7 +184,7 @@ export async function handleDesktopMcpProxy(
   if (provider.isEnabled && !provider.isEnabled(ctx)) {
     return failure(
       'CAPABILITY_DISABLED',
-      '用户当前关闭了浏览器自动化(设置 →「自动操作」)。请如实转告用户,不要重试。',
+      DISABLED_HINTS[server] ?? `用户当前关闭了这项能力(${server})。请如实转告用户,不要重试。`,
     );
   }
 
