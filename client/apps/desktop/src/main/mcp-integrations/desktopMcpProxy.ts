@@ -46,7 +46,7 @@ const DISABLED_HINTS: Record<string, string> = {
   [BEATRICE_COMPUTER_MCP_SERVER]:
     '用户当前关闭了电脑自动化(设置 →「自动操作」→「自动操作电脑」)。这项默认就是关的,需要用户手动打开并授权。请如实转告用户,不要重试。',
   [BEATRICE_HOST_MCP_SERVER]:
-    '用户当前关闭了本机命令执行(设置 →「内置工具」→「本机命令执行」)。这项默认就是关的,需要用户手动打开。请如实转告用户,不要重试。',
+    '用户当前关闭了本机命令执行(设置 →「内置工具」→「本机命令执行」)。请如实转告用户,不要重试。',
 };
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;

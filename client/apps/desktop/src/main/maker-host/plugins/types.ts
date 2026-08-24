@@ -87,8 +87,6 @@ export const HOSTED_ELSEWHERE_PLUGIN_IDS: ReadonlySet<string> = new Set([
 export const DEFAULT_DISABLED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   'android',
   'computer',
-  // 本机命令执行等于把用户桌面的 shell 交给一个跑在别处的会话,必须由用户显式打开。
-  'host-exec',
 ]);
 
 /** Builtin plugins whose enablement is machine-wide, not project-scoped.
