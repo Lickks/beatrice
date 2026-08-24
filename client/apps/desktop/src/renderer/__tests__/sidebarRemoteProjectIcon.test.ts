@@ -25,7 +25,12 @@ describe('sidebar remote project icon', () => {
   });
 
   it('maps device-link sessions to the device-link project icon and SSH sessions to the SSH project icon', () => {
-    expect(remoteProjectIconSource).toContain("kind === 'device-link' ? MonitorSmartphone : Globe");
+    // Three kinds, three icons: device-link is the paired machine, `ssh-host` is
+    // a user-configured box reachable only through the ssh_* tools, and `ssh`
+    // (the AWB Server) keeps the globe.
+    expect(remoteProjectIconSource).toContain("kind === 'device-link'\n      ? MonitorSmartphone");
+    expect(remoteProjectIconSource).toContain("kind === 'ssh-host'\n        ? Server");
+    expect(remoteProjectIconSource).toContain('        : Globe');
     expect(sessionItemSource).toMatch(
       /const remoteIconKind = session\.deviceLinkDeviceId\s+\?\s+'device-link'\s+:\s+session\.remoteHostId\s+\?\s+'ssh'\s+:\s+null/,
     );
