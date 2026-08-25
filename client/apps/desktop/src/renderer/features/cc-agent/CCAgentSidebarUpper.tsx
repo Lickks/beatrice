@@ -1314,6 +1314,7 @@ function ExpandedView({
     activityFilteredSessions,
     projectAliases.aliases,
     true,
+    true,
   );
   // Project pinning is independent from conversation pinning. This catalogue
   // keeps pinned conversations inside their project solely for project identity
