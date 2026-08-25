@@ -102,7 +102,7 @@ export function AddRemoteProjectDialog({
           key: `ssh:${h.config.id}`,
           kind: 'ssh',
           hostId: h.config.id,
-          label: `${h.config.id} (${h.config.user}@${h.config.hostname})`,
+          label: h.config.id,
         }));
     const dev: RemoteTarget[] = hideDeviceLink
       ? []

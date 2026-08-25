@@ -5,7 +5,7 @@ export interface RemoteProjectMachineIdentity {
   label: string;
   /** 补充身份:user@hostname[:port] 或设备 id。 */
   detail: string | null;
-  /** 适合 tooltip / 紧凑元信息行的完整单行文案。 */
+  /** 面向用户的单行文案:SSH 只显示别名,device-link 显示设备名。 */
   displayLabel: string;
 }
 
@@ -66,7 +66,7 @@ export function resolveRemoteProjectMachineIdentity(
     kind: 'ssh',
     label: host.config.id,
     detail: endpoint,
-    displayLabel: joinIdentity(host.config.id, endpoint),
+    displayLabel: host.config.id,
   };
 }
 

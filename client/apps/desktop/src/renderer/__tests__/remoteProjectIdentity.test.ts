@@ -36,20 +36,25 @@ const remoteProject = {
 };
 
 describe('resolveRemoteProjectMachineIdentity', () => {
-  it('shows the SSH alias together with user and hostname', () => {
+  it('shows the SSH alias and keeps user@host as detail', () => {
     expect(resolveRemoteProjectMachineIdentity(remoteProject, [sshHost('gpu-box')])).toEqual({
       kind: 'ssh',
       label: 'gpu-box',
       detail: 'alice@10.0.0.8',
-      displayLabel: 'gpu-box · alice@10.0.0.8',
+      displayLabel: 'gpu-box',
     });
   });
 
-  it('includes a non-default SSH port', () => {
+  it('keeps a non-default SSH port on detail, not the visible label', () => {
     const identity = resolveRemoteProjectMachineIdentity(remoteProject, [
       sshHost('gpu-box', { hostname: 'example.test', port: 2202, user: 'root' }),
     ]);
-    expect(identity?.displayLabel).toBe('gpu-box · root@example.test:2202');
+    expect(identity).toEqual({
+      kind: 'ssh',
+      label: 'gpu-box',
+      detail: 'root@example.test:2202',
+      displayLabel: 'gpu-box',
+    });
   });
 
   it('falls back to the persisted remoteHostId when config is missing', () => {
@@ -99,7 +104,7 @@ describe('projectDisplayLabelWithMachine', () => {
           sshHost('gpu-box'),
         ]),
       }),
-    ).toBe('cindy-moved (gpu-box · alice@10.0.0.8)');
+    ).toBe('cindy-moved (gpu-box)');
   });
 });
 

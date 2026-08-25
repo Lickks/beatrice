@@ -70,7 +70,7 @@ export function useProjectGroups(
               kind: 'ssh',
               label: entry.host ?? ssh.host,
               detail: entry.hostLabel,
-              displayLabel: entry.hostLabel ?? entry.host ?? ssh.host,
+              displayLabel: entry.host ?? ssh.host,
             }
           : null,
         displayName: entry.name,

@@ -57,7 +57,9 @@ describe('useProjectGroups — projects with no sessions', () => {
     const [ssh, awb] = result.current.projects;
 
     expect(ssh.displayName).toBe('生产部署');
-    expect(ssh.remoteMachineIdentity?.displayLabel).toBe('deploy@10.0.0.1');
+    expect(ssh.remoteMachineIdentity?.label).toBe('web-1');
+    expect(ssh.remoteMachineIdentity?.displayLabel).toBe('web-1');
+    expect(ssh.remoteMachineIdentity?.detail).toBe('deploy@10.0.0.1');
     expect(awb.displayName).toBe('demo');
     expect(awb.remoteMachineIdentity).toBeNull();
   });
