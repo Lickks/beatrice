@@ -6,6 +6,7 @@ vi.mock('../gitRunner.js', () => ({ runGit: runGitMock }));
 import type { CommitMessageSuggestDeps } from '../commitMessageSuggest';
 import {
   buildCommitMessagePrompt,
+  omitSensitiveCommitDiff,
   readCommitMessageContext,
   sanitizeCommitMessage,
   suggestCommitMessage,
@@ -77,6 +78,65 @@ describe('commit message context', () => {
     const context = await readCommitMessageContext('/repo', false);
     expect(context.diff).not.toContain('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789');
     expect(context.diff).toContain('[REDACTED');
+  });
+
+  it('omits .ssh / .env bodies from a mixed unified diff', () => {
+    const mixed = [
+      'diff --git a/.ssh/config b/.ssh/config',
+      '--- a/.ssh/config',
+      '+++ b/.ssh/config',
+      '@@ -1 +1 @@',
+      '+IdentityFile ~/.ssh/id_rsa',
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1 +1 @@',
+      '+new',
+    ].join('\n');
+    const omitted = omitSensitiveCommitDiff(mixed);
+    expect(omitted).not.toContain('IdentityFile');
+    expect(omitted).toContain('[omitted: sensitive path]');
+    expect(omitted).toContain('+new');
+  });
+
+  it('replaces .ssh / .env file bodies so they never reach the model', async () => {
+    const mixed = [
+      'diff --git a/.ssh/config b/.ssh/config',
+      'index 1111111..2222222 100644',
+      '--- a/.ssh/config',
+      '+++ b/.ssh/config',
+      '@@ -1 +1 @@',
+      '-Host github.com',
+      '+Host github.com\n IdentityFile ~/.ssh/id_rsa',
+      'diff --git a/.env b/.env',
+      'index 3333333..4444444 100644',
+      '--- a/.env',
+      '+++ b/.env',
+      '@@ -1 +1 @@',
+      '-SECRET=super-secret-value',
+      '+SECRET=another-secret-value',
+      'diff --git a/src/a.ts b/src/a.ts',
+      'index 5555555..6666666 100644',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+    ].join('\n');
+    runGitMock.mockImplementation(async (args: string[]) => ({
+      stdout: args.includes('--stat')
+        ? ' .ssh/config | 2 +-\n .env | 2 +-\n src/a.ts | 1 +\n'
+        : mixed,
+      stderr: '',
+      exitCode: 0,
+    }));
+    const context = await readCommitMessageContext('/repo', false);
+    expect(context.diff).not.toContain('IdentityFile');
+    expect(context.diff).not.toContain('super-secret-value');
+    expect(context.diff).not.toContain('another-secret-value');
+    expect(context.diff).toContain('[omitted: sensitive path]');
+    expect(context.diff).toContain('src/a.ts');
+    expect(context.diff).toContain('+new');
   });
 
   it('truncates an oversized diff instead of sending all of it', async () => {

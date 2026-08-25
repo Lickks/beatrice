@@ -164,7 +164,7 @@ export interface FileDiff {
 
 export type ReviewDiffSummarySource = FileDiff['source'];
 
-export type ReviewCappedDiffReason = 'file-count' | 'changed-lines' | 'changed-bytes';
+export type ReviewCappedDiffReason = 'file-count' | 'changed-lines' | 'changed-bytes' | 'deferred';
 
 export interface ReviewDiffSummaryEntry {
   id: string;

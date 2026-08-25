@@ -45,3 +45,14 @@ export function buildCappedDiffData(entries: readonly ReviewDiffSummaryEntry[]):
   const reason = cappedReasonForStats(stats);
   return reason ? { reason, stats, files: sorted } : null;
 }
+
+/** Remote review opens on summaries only; patch loads when a file is selected. */
+export function buildDeferredDiffData(entries: readonly ReviewDiffSummaryEntry[]): ReviewCappedDiffData | null {
+  if (entries.length === 0) return null;
+  const sorted = [...entries].sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    reason: 'deferred',
+    stats: summarizeDiffEntries(sorted),
+    files: sorted,
+  };
+}

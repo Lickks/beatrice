@@ -14,6 +14,7 @@ import {
 } from './reviewFileRunner.js';
 import {
   buildCappedDiffData,
+  buildDeferredDiffData,
   createDiffSummaryEntry,
   mapWithConcurrency,
   maxPatchLineBytes,
@@ -390,14 +391,16 @@ export async function readDiffSummaryEntries(
   const files = (filesOverride ?? status.files).filter((file) => file.sources.includes(source));
   if (files.length === 0) return [];
   const numstat = await readNumstatMap(scope.repoRoot, source, options);
-  const changedBytesMap = await readChangedBytesMap(scope.repoRoot, source, files);
+  const remote = scope.source === 'remote';
+  const changedBytesMap = remote ? new Map<string, number>() : await readChangedBytesMap(scope.repoRoot, source, files);
   const entries = await mapWithConcurrency(files, REVIEW_DIFF_IO_CONCURRENCY, async (file) => {
     const stats = numstat.get(file.path);
     if (options.ignoreWhitespace && changeKind(file, source) === 'modified' && !stats) return null;
-    const changedBytes = changedBytesMap.get(file.path) ?? 0;
-    const untrackedLines = file.isUntracked
-      ? await countUntrackedTextLines(scope.repoRoot!, file.path, changedBytes)
-      : 0;
+    const changedBytes = remote ? 0 : (changedBytesMap.get(file.path) ?? 0);
+    const untrackedLines =
+      !remote && file.isUntracked
+        ? await countUntrackedTextLines(scope.repoRoot!, file.path, changedBytes)
+        : 0;
     return createDiffSummaryEntry({
       source,
       path: file.path,
@@ -587,6 +590,16 @@ export async function readDiffs(
     readDiffSummaryEntries(scope, status, 'staged', options),
     readDiffSummaryEntries(scope, status, 'unstaged', options),
   ]);
+  if (scope.source === 'remote') {
+    return {
+      staged: [],
+      unstaged: [],
+      capped: {
+        staged: buildCappedDiffData(stagedSummary) ?? buildDeferredDiffData(stagedSummary),
+        unstaged: buildCappedDiffData(unstagedSummary) ?? buildDeferredDiffData(unstagedSummary),
+      },
+    };
+  }
   const capped = {
     staged: buildCappedDiffData(stagedSummary),
     unstaged: buildCappedDiffData(unstagedSummary),

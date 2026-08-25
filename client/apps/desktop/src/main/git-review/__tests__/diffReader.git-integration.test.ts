@@ -82,6 +82,22 @@ describe('git-review diffReader', () => {
     });
   });
 
+  it('opens remote review on summaries instead of per-file git and fs probes', async () => {
+    await fs.writeFile(path.join(repoPath, 'tracked.txt'), 'seed\nchanged\n');
+    await fs.writeFile(path.join(repoPath, 'new file.txt'), 'hello\nworld\n');
+    const remoteScope = { ...scope(), source: 'remote' as const, remoteKind: 'awb' as const };
+    const status = await readStatus(remoteScope);
+    const diffs = await readDiffs(remoteScope, status);
+
+    expect(diffs.unstaged).toEqual([]);
+    expect(diffs.staged).toEqual([]);
+    expect(diffs.capped?.unstaged?.reason).toBe('deferred');
+    expect(diffs.capped?.unstaged?.files.map((file) => file.path).sort()).toEqual([
+      'new file.txt',
+      'tracked.txt',
+    ]);
+  });
+
   it('expands untracked directories into file-level entries without trailing slashes', async () => {
     await fs.mkdir(path.join(repoPath, 'new-dir', 'nested'), { recursive: true });
     await fs.writeFile(path.join(repoPath, 'new-dir', 'a.txt'), 'alpha\n');

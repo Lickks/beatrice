@@ -144,7 +144,14 @@ function mapCappedBucket(
 ): ReviewCappedDiffData | null {
   if (!capped) return null;
   return {
-    reason: capped.reason === 'file-count' ? 'file-count' : capped.reason === 'changed-lines' ? 'changed-lines' : 'changed-bytes',
+    reason:
+      capped.reason === 'file-count'
+        ? 'file-count'
+        : capped.reason === 'changed-lines'
+          ? 'changed-lines'
+          : capped.reason === 'deferred'
+            ? 'deferred'
+            : 'changed-bytes',
     stats: {
       fileCount: capped.stats.file_count,
       totalChangedLines: capped.stats.total_changed_lines,

@@ -30,7 +30,9 @@ import {
   getCurrentBranchDiffData,
   getExpandedDiffSet,
   getReviewCommitDropdownCompletionEffect,
+  getReviewCommitDropdownTriggerDisabled,
   getReviewCommitActionDisabledReason,
+  getReviewCommitSuggestDisabled,
   getReviewToolbarLayout,
   lastTurnDiscardableDiffs,
   lastTurnStageableTargets,
@@ -720,6 +722,34 @@ describe('ReviewTabBody commit dropdown enablement', () => {
       unstagedCount: 0,
       canWrite: false,
     })).toBe('write-disabled');
+  });
+
+  it('keeps the dropdown trigger open when git writes are gated so sparkles stay reachable', () => {
+    expect(getReviewCommitDropdownTriggerDisabled(false)).toBe(false);
+    expect(getReviewCommitDropdownTriggerDisabled(true)).toBe(true);
+  });
+
+  it('gates sparkles on staged/unstaged counts, not the write gate', () => {
+    expect(getReviewCommitSuggestDisabled({
+      includeUnstaged: false,
+      stagedCount: 1,
+      unstagedCount: 0,
+    })).toBe(false);
+    expect(getReviewCommitSuggestDisabled({
+      includeUnstaged: false,
+      stagedCount: 0,
+      unstagedCount: 1,
+    })).toBe(true);
+    expect(getReviewCommitSuggestDisabled({
+      includeUnstaged: true,
+      stagedCount: 0,
+      unstagedCount: 1,
+    })).toBe(false);
+    expect(getReviewCommitSuggestDisabled({
+      includeUnstaged: true,
+      stagedCount: 0,
+      unstagedCount: 0,
+    })).toBe(true);
   });
 
   it('clears a consumed commit message even when push fails after the commit', () => {

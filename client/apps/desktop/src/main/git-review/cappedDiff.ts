@@ -17,6 +17,7 @@ import {
 } from '../../shared/gitReviewCapped.js';
 export {
   buildCappedDiffData,
+  buildDeferredDiffData,
   cappedReasonForStats,
   CAPPED_DIFF_CHANGED_BYTES_THRESHOLD,
   CAPPED_DIFF_CHANGED_LINES_THRESHOLD,

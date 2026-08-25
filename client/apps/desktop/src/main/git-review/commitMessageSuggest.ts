@@ -3,8 +3,8 @@
  *
  * Runs only when the user presses the button — code diffs are never sent to a
  * model on their own. The diff is read here in main (not handed over by the
- * renderer) so it always passes through secret redaction and the size cap
- * before it leaves the process.
+ * renderer) so it always passes through sensitive-path omission, secret
+ * redaction and the size cap before it leaves the process.
  *
  * Routing follows the session: AWB sessions call the Server's one-shot RPC
  * (the desktop holds no model credentials there), everything else uses the
@@ -15,6 +15,8 @@ import type { AgentKind } from '@cindy/maker-core';
 
 import { redactSecrets } from '../git-snapshot/secretRedactor.js';
 import type { generateOneShotText } from '../maker-host/title-one-shot.js';
+import { detectSensitivePath } from '../security/sensitivePath.js';
+import { parseGitDiffs } from './diffParser.js';
 import { runGit } from './gitRunner.js';
 import type { ReviewScope } from './types.js';
 
@@ -66,6 +68,31 @@ function clip(text: string, max: number): string {
   return trimmed.length > max ? `${trimmed.slice(0, max)}\n...[truncated]` : trimmed;
 }
 
+function isSensitiveCommitPath(filePath: string | null | undefined): boolean {
+  if (!filePath) return false;
+  return detectSensitivePath(filePath) !== null;
+}
+
+/**
+ * Drop file bodies for credential-bearing paths (.ssh, .env, keys, …) before
+ * the prompt is built. Path names stay as a placeholder so the model can say
+ * a secret file changed without seeing its contents. redactSecrets still runs
+ * on the result.
+ */
+export function omitSensitiveCommitDiff(diffText: string): string {
+  if (!diffText.includes('diff --git ')) return diffText;
+  const files = parseGitDiffs(diffText, { source: 'unstaged' });
+  if (files.length === 0) return diffText;
+  return files.map((file) => {
+    if (!isSensitiveCommitPath(file.path) && !isSensitiveCommitPath(file.oldPath)) {
+      return file.rawPatch;
+    }
+    const from = file.oldPath ?? file.path;
+    const to = file.path;
+    return `diff --git a/${from} b/${to}\n[omitted: sensitive path]`;
+  }).join('\n');
+}
+
 export interface CommitMessageContext {
   stat: string;
   diff: string;
@@ -85,7 +112,7 @@ export async function readCommitMessageContext(
   }
   return {
     stat: clip(redactSecrets(stats.join('\n')), MAX_STAT_CHARS),
-    diff: clip(redactSecrets(diffs.join('\n')), MAX_DIFF_CHARS),
+    diff: clip(redactSecrets(omitSensitiveCommitDiff(diffs.join('\n'))), MAX_DIFF_CHARS),
   };
 }
 

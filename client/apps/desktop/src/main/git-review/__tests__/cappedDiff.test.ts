@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildCappedDiffData,
+  buildDeferredDiffData,
   CAPPED_DIFF_CHANGED_BYTES_THRESHOLD,
   CAPPED_DIFF_CHANGED_LINES_THRESHOLD,
   CAPPED_DIFF_FILE_COUNT_THRESHOLD,
@@ -62,6 +63,14 @@ describe('git-review cappedDiff thresholds', () => {
       deletions: 0,
       changedBytes: CAPPED_DIFF_CHANGED_BYTES_THRESHOLD + 1,
     })])).toMatchObject({ reason: 'changed-bytes' });
+  });
+
+  it('builds a deferred remote list without the oversized-diff reason', () => {
+    expect(buildDeferredDiffData([])).toBeNull();
+    expect(buildDeferredDiffData([entry(1)])).toMatchObject({
+      reason: 'deferred',
+      stats: { fileCount: 1 },
+    });
   });
 
   it('uses strict greater-than checks for per-file oversized guards', () => {
