@@ -274,10 +274,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             resp = conn.getresponse()
             # Attach conn to response so caller can close via resp.close() pattern.
             resp._awb_conn = conn  # type: ignore[attr-defined]
+            orig_close = resp.close
 
             def _close() -> None:
                 try:
-                    resp.close()
+                    orig_close()
                 except Exception:  # noqa: BLE001
                     pass
                 try:

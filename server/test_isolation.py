@@ -204,6 +204,54 @@ def test_build_child_env_subscription_skips_proxy() -> None:
         engine_auth._oauth_cache = prev_cache  # type: ignore[attr-defined]
 
 
+def test_gateway_proxy_close_does_not_recurse() -> None:
+    """Closing the upstream response must not call the wrapper it just installed."""
+    import http.server
+    import socketserver
+    import threading
+    import urllib.request
+
+    class _Up(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:  # noqa: A003
+            return
+
+    up = socketserver.TCPServer(("127.0.0.1", 0), _Up)
+    t = threading.Thread(target=up.serve_forever, daemon=True)
+    t.start()
+    try:
+        proxy = GatewayProxy(
+            GatewayProxyConfig(
+                upstream_base=f"http://127.0.0.1:{up.server_address[1]}",
+                upstream_key="sk-REAL-UPSTREAM",
+                bind_host="127.0.0.1",
+                bind_port=0,
+                purpose="gateway",
+                auth_style="api_key",
+            )
+        )
+        url = proxy.start()
+        req = urllib.request.Request(
+            url + "/health",
+            headers={"x-api-key": OPERATOR_DUMMY_TOKEN},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == b'{"ok":true}'
+        proxy.stop()
+    finally:
+        up.shutdown()
+        up.server_close()
+
+
 def test_gateway_proxy_rewrites_auth_header() -> None:
     """End-to-end: child-facing dummy token is rewritten to the real key upstream."""
     import http.server
@@ -960,6 +1008,7 @@ def main() -> int:
     test_build_child_env_drops_secrets()
     test_build_child_env_proxy_strips_real_key()
     test_build_child_env_subscription_skips_proxy()
+    test_gateway_proxy_close_does_not_recurse()
     test_gateway_proxy_rewrites_auth_header()
     test_gateway_proxy_forwards_sse_without_64k_buffer()
     test_subscription_proxy_injects_bearer_access_not_in_child()
