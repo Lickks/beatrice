@@ -2500,25 +2500,25 @@ export function SourceDropdown({
               const title = commit.title || t('rightSidebar.review.untitledCommit');
               const active = commit.oid === selectedCommitOid;
               return (
-                <Tip key={commit.oid} text={title} side="left">
-                  <DropdownMenuItem
-                    onSelect={() => onSelectCommit?.(commit.oid)}
-                    className={cn(
-                      'flex h-8 min-w-0 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]',
-                      active && 'bg-[var(--surface-chip)]',
-                    )}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
-                    <span className="shrink-0 text-10 text-[var(--text-tertiary)]">
-                      {t('rightSidebar.review.commitMenu.relativeTime', {
-                        time: formatSidebarTime(new Date(commit.authorTime * 1000).toISOString(), t),
-                      })}
-                    </span>
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-secondary)]">
-                      {active && <Check size={12} />}
-                    </span>
-                  </DropdownMenuItem>
-                </Tip>
+                <DropdownMenuItem
+                  key={commit.oid}
+                  title={title}
+                  onSelect={() => onSelectCommit?.(commit.oid)}
+                  className={cn(
+                    'flex h-8 min-w-0 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]',
+                    active && 'bg-[var(--surface-chip)]',
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate">{title}</span>
+                  <span className="shrink-0 text-10 text-[var(--text-tertiary)]">
+                    {t('rightSidebar.review.commitMenu.relativeTime', {
+                      time: formatSidebarTime(new Date(commit.authorTime * 1000).toISOString(), t),
+                    })}
+                  </span>
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-secondary)]">
+                    {active && <Check size={12} />}
+                  </span>
+                </DropdownMenuItem>
               );
             })}
           </DropdownMenuSubContent>

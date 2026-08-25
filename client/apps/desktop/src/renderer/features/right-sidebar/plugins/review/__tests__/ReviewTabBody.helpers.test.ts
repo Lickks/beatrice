@@ -242,6 +242,30 @@ describe('ReviewTabBody compact source dropdown', () => {
     trigger = screen.getByRole('button', { name: 'rightSidebar.review.sourceDropdownAria' });
     expect(trigger.textContent).toBe('rightSidebar.review.source.staged');
   });
+
+  it('uses a native title on commit rows instead of hover tooltips', async () => {
+    render(createElement(SourceDropdown, {
+      source: 'unstaged',
+      counts: { unstaged: 0, staged: 0, branch: 0, lastTurn: 0 },
+      commits: [{
+        oid: 'a'.repeat(40),
+        shortOid: 'aaaaaaa',
+        title: 'ship a very long commit title that would otherwise open a portal',
+        authorTime: 1_700_000_000,
+      }],
+      commitsLoaded: true,
+      onChange: vi.fn(),
+    }));
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'rightSidebar.review.sourceDropdownAria' }), { key: 'Enter' });
+    fireEvent.pointerMove(await screen.findByText('rightSidebar.review.source.commit'), { pointerType: 'mouse' });
+
+    const item = await screen.findByRole('menuitem', {
+      name: /ship a very long commit title that would otherwise open a portal/,
+    });
+    expect(item.getAttribute('title')).toBe('ship a very long commit title that would otherwise open a portal');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
 });
 
 describe('ReviewTabBody turn source dropdown', () => {
