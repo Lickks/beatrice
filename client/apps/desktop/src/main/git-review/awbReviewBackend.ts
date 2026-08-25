@@ -14,7 +14,7 @@
 
 import path from 'node:path';
 
-import { awbGitExec } from '../awb/gitExec.js';
+import { AWB_GIT_EXEC_BATCH_LIMIT, awbGitExecBatch } from '../awb/gitExec.js';
 import {
   awbDownloadFile,
   awbStat,
@@ -130,52 +130,104 @@ function decodeStdin(stdin: string | Buffer | undefined): string | undefined {
   return typeof stdin === 'string' ? stdin : stdin.toString('utf8');
 }
 
+function settleGitResult(
+  args: readonly string[],
+  cwd: string,
+  opts: GitRunOptions,
+  result: Awaited<ReturnType<typeof awbGitExecBatch>>[number],
+): { stdout: Buffer; stderr: string; exitCode: number } {
+  if (opts.signal?.aborted) {
+    throw runError(args, cwd, 'Beatrice Server review request was cancelled');
+  }
+  if (result.timedOut) {
+    throw runError(args, cwd, `git ${args[0]} timed out on Beatrice Server`);
+  }
+  const maxStdoutBytes = opts.maxStdoutBytes ?? DEFAULT_STDOUT_BYTES;
+  if (result.truncated) {
+    throw runError(
+      args,
+      cwd,
+      `Beatrice Server Git output exceeded the ${maxStdoutBytes}-byte review limit`,
+    );
+  }
+  const allowed = new Set(opts.allowedExitCodes ?? [0]);
+  if (!allowed.has(result.exitCode)) {
+    throw new GitRunError({
+      args,
+      cwd,
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString('utf8'),
+      stderr: result.stderr,
+      message: `git ${args.join(' ')} failed with exit code ${result.exitCode}${
+        result.stderr.trim() ? `: ${result.stderr.trim()}` : ''
+      }`,
+    });
+  }
+  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
+}
+
 function createGitBackend(context: AwbReviewContext): GitExecutionBackend {
-  const execute = async (
+  type QueuedGit = {
+    args: readonly string[];
+    opts: GitRunOptions;
+    cwd: string;
+    resolve: (value: { stdout: Buffer; stderr: string; exitCode: number }) => void;
+    reject: (error: Error) => void;
+  };
+  let queue: QueuedGit[] = [];
+  let flushScheduled = false;
+
+  const flush = (): void => {
+    flushScheduled = false;
+    const batch = queue;
+    queue = [];
+    if (batch.length === 0) return;
+    void (async () => {
+      try {
+        for (let offset = 0; offset < batch.length; offset += AWB_GIT_EXEC_BATCH_LIMIT) {
+          const slice = batch.slice(offset, offset + AWB_GIT_EXEC_BATCH_LIMIT);
+          const results = await awbGitExecBatch(
+            context.workspace,
+            slice.map((item) => ({
+              workspace: context.workspace,
+              cwd: awbWorkspaceRelPath(context, item.cwd),
+              argv: item.args,
+              stdin: decodeStdin(item.opts.stdin),
+              timeoutMs: item.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+              maxStdoutBytes: item.opts.maxStdoutBytes ?? DEFAULT_STDOUT_BYTES,
+            })),
+          );
+          slice.forEach((item, index) => {
+            try {
+              item.resolve(settleGitResult(item.args, item.cwd, item.opts, results[index]));
+            } catch (error) {
+              item.reject(error instanceof Error ? error : new Error(String(error)));
+            }
+          });
+        }
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        for (const item of batch) item.reject(err);
+      }
+    })();
+  };
+
+  const execute = (
     args: readonly string[],
     opts: GitRunOptions,
   ): Promise<{ stdout: Buffer; stderr: string; exitCode: number }> => {
     assertAllowedAwbGitArgs(args, opts);
     const cwd = opts.cwd ?? context.workdirAbs;
     if (opts.signal?.aborted) {
-      throw runError(args, cwd, 'Beatrice Server review request was cancelled');
+      return Promise.reject(runError(args, cwd, 'Beatrice Server review request was cancelled'));
     }
-    const maxStdoutBytes = opts.maxStdoutBytes ?? DEFAULT_STDOUT_BYTES;
-    const result = await awbGitExec({
-      workspace: context.workspace,
-      cwd: awbWorkspaceRelPath(context, cwd),
-      argv: args,
-      stdin: decodeStdin(opts.stdin),
-      timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxStdoutBytes,
+    return new Promise((resolve, reject) => {
+      queue.push({ args, opts, cwd, resolve, reject });
+      if (!flushScheduled) {
+        flushScheduled = true;
+        setImmediate(flush);
+      }
     });
-    if (opts.signal?.aborted) {
-      throw runError(args, cwd, 'Beatrice Server review request was cancelled');
-    }
-    if (result.timedOut) {
-      throw runError(args, cwd, `git ${args[0]} timed out on Beatrice Server`);
-    }
-    if (result.truncated) {
-      throw runError(
-        args,
-        cwd,
-        `Beatrice Server Git output exceeded the ${maxStdoutBytes}-byte review limit`,
-      );
-    }
-    const allowed = new Set(opts.allowedExitCodes ?? [0]);
-    if (!allowed.has(result.exitCode)) {
-      throw new GitRunError({
-        args,
-        cwd,
-        exitCode: result.exitCode,
-        stdout: result.stdout.toString('utf8'),
-        stderr: result.stderr,
-        message: `git ${args.join(' ')} failed with exit code ${result.exitCode}${
-          result.stderr.trim() ? `: ${result.stderr.trim()}` : ''
-        }`,
-      });
-    }
-    return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
   };
 
   return {

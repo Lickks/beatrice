@@ -1,8 +1,9 @@
 /**
  * Hooks for git-review read state.
  *
- * Refresh triggers are explicit refresh, window focus, and makerChatStore
- * updates for the current session (debounced; covers turn-end changes).
+ * Refresh triggers are explicit refresh, window focus, and the current
+ * session leaving a running/streaming turn (debounced). Mid-turn chat
+ * store ticks do not reload — each AWB git is a Server sandbox spawn.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -87,6 +88,7 @@ function useGitReviewLoad<T>(
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const requestRef = useRef(0);
+  const inFlightRef = useRef(false);
   // 渲染期 keyed reset(React "derived state during render"),不等 useEffect——effect
   // 跑在 paint 之后,切换的第一帧会把上一个 key 的旧审查结果画给新会话(review P1):
   //  - 新 key 有缓存 → 当帧采纳缓存;
@@ -107,6 +109,7 @@ function useGitReviewLoad<T>(
       // 立即让旧 scope 的在途请求失效；不能等新 scope 的 load effect，旧请求可能
       // 在 render 与 effect 之间完成并把 A 会话数据写回 B 会话。
       requestRef.current += 1;
+      inFlightRef.current = false;
       setLoading(false);
     }
     if (cached !== undefined) {
@@ -122,17 +125,20 @@ function useGitReviewLoad<T>(
     if (cacheKey) reviewLoadCache.set(cacheKey, next);
   }, [cacheKey]);
 
-  const load = useCallback(() => {
+  const load = useCallback((mode: 'start' | 'coalesce' | 'force' = 'start') => {
     if (!sessionId) {
       requestRef.current += 1;
+      inFlightRef.current = false;
       if (!preserveWhenDisabled) setDataState(null);
       setError(null);
       setErrorCode(null);
       setLoading(false);
       return;
     }
+    if (inFlightRef.current && mode === 'coalesce') return;
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
+    inFlightRef.current = true;
     setLoading(true);
     fetch(sessionId)
       .then((next) => {
@@ -149,10 +155,14 @@ function useGitReviewLoad<T>(
         log.warn(logLabel, { sessionId, message: ipcErr?.message ?? String(err) });
       })
       .finally(() => {
-        if (requestRef.current === requestId) setLoading(false);
+        if (requestRef.current === requestId) {
+          inFlightRef.current = false;
+          setLoading(false);
+        }
       });
   }, [sessionId, fetch, logLabel, preserveWhenDisabled, setData]);
-  const debouncedLoad = useDebouncedCallback(load, REFRESH_DEBOUNCE_MS);
+  const refresh = useCallback(() => load('force'), [load]);
+  const debouncedLoad = useDebouncedCallback(() => load('coalesce'), REFRESH_DEBOUNCE_MS);
 
   useEffect(() => {
     load();
@@ -162,14 +172,21 @@ function useGitReviewLoad<T>(
     if (!sessionId) return;
     const onFocus = () => debouncedLoad();
     window.addEventListener('focus', onFocus);
-    const unsubscribe = makerChatStore.subscribe(sessionId, debouncedLoad);
+    const snapshot = makerChatStore.getLightSnapshot(sessionId);
+    let prevRunning = Boolean(snapshot.isStreaming || snapshot.agentStatus.isRunning);
+    const unsubscribe = makerChatStore.subscribeLight(sessionId, () => {
+      const next = makerChatStore.getLightSnapshot(sessionId);
+      const running = Boolean(next.isStreaming || next.agentStatus.isRunning);
+      if (prevRunning && !running) debouncedLoad();
+      prevRunning = running;
+    });
     return () => {
       window.removeEventListener('focus', onFocus);
       unsubscribe();
     };
   }, [sessionId, debouncedLoad]);
 
-  return { data, loading, error, errorCode, refresh: load, setData };
+  return { data, loading, error, errorCode, refresh, setData };
 }
 
 export function useReviewGitState(

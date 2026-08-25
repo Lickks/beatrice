@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const awbGitExec = vi.fn();
+const awbGitExecBatch = vi.fn(async (_workspace: string, requests: Array<{ argv: readonly string[] }>) =>
+  Promise.all(requests.map((request) => awbGitExec(request))),
+);
 const awbStat = vi.fn();
 const awbDownloadFile = vi.fn();
 
-vi.mock('../../awb/gitExec.js', () => ({ awbGitExec: (...args: unknown[]) => awbGitExec(...args) }));
+vi.mock('../../awb/gitExec.js', () => ({
+  AWB_GIT_EXEC_BATCH_LIMIT: 32,
+  awbGitExec: (...args: unknown[]) => awbGitExec(...args),
+  awbGitExecBatch: (...args: unknown[]) => awbGitExecBatch(...args),
+}));
 vi.mock('../../awb/fsBridge.js', () => ({
   awbDownloadFile: (...args: unknown[]) => awbDownloadFile(...args),
   awbStat: (...args: unknown[]) => awbStat(...args),
@@ -49,6 +56,7 @@ function execResult(stdout = '', patch: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   awbGitExec.mockReset();
+  awbGitExecBatch.mockClear();
   awbStat.mockReset();
   awbDownloadFile.mockReset();
 });
@@ -115,6 +123,7 @@ describe('AWB git-review backend', () => {
       withAwbReviewExecution(row(), () => runGit(['status'], { cwd: '/etc' })),
     ).rejects.toThrow(/outside the workspace/);
     expect(awbGitExec).not.toHaveBeenCalled();
+    expect(awbGitExecBatch).not.toHaveBeenCalled();
   });
 
   it('rejects denied subcommands and side-effect options before the round trip', () => {
@@ -139,6 +148,23 @@ describe('AWB git-review backend', () => {
     expect(awbGitExec).toHaveBeenCalledWith(
       expect.objectContaining({ argv: ['clean', '-fdq', '--', ':(literal)src/new.ts'] }),
     );
+  });
+
+  it('coalesces concurrent runGit calls into one Server batch', async () => {
+    awbGitExec.mockImplementation(async (request: { argv: string[] }) => execResult(request.argv[0]));
+    const out = await withAwbReviewExecution(row(), async () => {
+      const [status, diff] = await Promise.all([
+        runGit(['status'], { cwd: ROOT }),
+        runGit(['diff', '--numstat'], { cwd: ROOT }),
+      ]);
+      return [status.stdout, diff.stdout];
+    });
+    expect(out).toEqual(['status', 'diff']);
+    expect(awbGitExecBatch).toHaveBeenCalledTimes(1);
+    expect(awbGitExecBatch.mock.calls[0][1]).toEqual([
+      expect.objectContaining({ argv: ['status'] }),
+      expect.objectContaining({ argv: ['diff', '--numstat'] }),
+    ]);
   });
 
   it('answers git metadata existence probes over the fs RPC', async () => {

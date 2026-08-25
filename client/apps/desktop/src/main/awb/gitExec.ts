@@ -38,21 +38,15 @@ interface AwbGitExecWire {
   workspaceRoot?: string;
 }
 
+interface AwbGitExecBatchWire {
+  results?: AwbGitExecWire[];
+  workspaceRoot?: string;
+}
+
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+export const AWB_GIT_EXEC_BATCH_LIMIT = 32;
 
-export async function awbGitExec(request: AwbGitExecRequest): Promise<AwbGitExecResult> {
-  const client = getAwbClientOrThrow();
-  const res = await client.rpc<AwbGitExecWire>('git_exec', {
-    workspace: request.workspace,
-    cwd: request.cwd || undefined,
-    argv: [...request.argv],
-    ...(request.stdin === undefined ? {} : { stdin: request.stdin }),
-    ...(request.timeoutMs === undefined
-      ? {}
-      : { timeout_sec: Math.max(1, Math.ceil(request.timeoutMs / 1000)) }),
-    ...(request.maxStdoutBytes === undefined ? {} : { max_stdout_bytes: request.maxStdoutBytes }),
-  });
-
+function decodeWire(res: AwbGitExecWire | null | undefined, fallbackRoot = ''): AwbGitExecResult {
   const encoded = (res?.stdoutBase64 ?? '').trim();
   if (encoded && !BASE64_RE.test(encoded)) {
     throw new Error('Beatrice Server returned an invalid git response');
@@ -63,6 +57,49 @@ export async function awbGitExec(request: AwbGitExecRequest): Promise<AwbGitExec
     stderr: typeof res?.stderr === 'string' ? res.stderr : '',
     truncated: Boolean(res?.truncated),
     timedOut: Boolean(res?.timedOut),
-    workspaceRoot: typeof res?.workspaceRoot === 'string' ? res.workspaceRoot : '',
+    workspaceRoot:
+      typeof res?.workspaceRoot === 'string' && res.workspaceRoot
+        ? res.workspaceRoot
+        : fallbackRoot,
   };
+}
+
+function rpcParams(request: AwbGitExecRequest): Record<string, unknown> {
+  return {
+    cwd: request.cwd || undefined,
+    argv: [...request.argv],
+    ...(request.stdin === undefined ? {} : { stdin: request.stdin }),
+    ...(request.timeoutMs === undefined
+      ? {}
+      : { timeout_sec: Math.max(1, Math.ceil(request.timeoutMs / 1000)) }),
+    ...(request.maxStdoutBytes === undefined ? {} : { max_stdout_bytes: request.maxStdoutBytes }),
+  };
+}
+
+export async function awbGitExec(request: AwbGitExecRequest): Promise<AwbGitExecResult> {
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<AwbGitExecWire>('git_exec', {
+    workspace: request.workspace,
+    ...rpcParams(request),
+  });
+  return decodeWire(res);
+}
+
+export async function awbGitExecBatch(
+  workspace: string,
+  requests: readonly AwbGitExecRequest[],
+): Promise<AwbGitExecResult[]> {
+  if (requests.length === 0) return [];
+  if (requests.length === 1) return [await awbGitExec(requests[0])];
+  const client = getAwbClientOrThrow();
+  const res = await client.rpc<AwbGitExecBatchWire>('git_exec', {
+    workspace,
+    commands: requests.map((request) => rpcParams(request)),
+  });
+  const rows = Array.isArray(res?.results) ? res.results : [];
+  if (rows.length !== requests.length) {
+    throw new Error('Beatrice Server returned a mismatched git batch');
+  }
+  const root = typeof res?.workspaceRoot === 'string' ? res.workspaceRoot : '';
+  return rows.map((row) => decodeWire(row, root));
 }

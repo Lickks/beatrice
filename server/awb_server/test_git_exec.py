@@ -178,3 +178,97 @@ def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.M
     ws.mkdir(parents=True)
     run_git_exec(Settings(), op, ws, argv=["status"])
     assert seen.get("new_session") is False
+
+
+def test_run_git_exec_batch_one_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_server.config import Settings
+    from awb_server.store import Operator
+    import awb_server.git_exec as git_exec_mod
+    import json
+
+    spawns: list[list[str]] = []
+
+    class _Proc:
+        returncode = 0
+
+        def communicate(self, input=None, timeout=None):
+            payload = json.loads((input or b"{}").decode("utf-8"))
+            rows = [
+                {
+                    "exitCode": 0,
+                    "stdoutBase64": "",
+                    "stderr": "",
+                    "truncated": False,
+                    "timedOut": False,
+                    "elapsedMs": 1,
+                    "cwd": cmd["cwd"],
+                }
+                for cmd in payload["commands"]
+            ]
+            return json.dumps({"results": rows}).encode("utf-8"), b""
+
+    def _fake_spawn(_settings, _op, cmd, **kwargs):
+        spawns.append(list(cmd))
+        return _Proc()
+
+    monkeypatch.setattr(git_exec_mod, "build_git_env", lambda *_a, **_k: {"HOME": str(tmp_path)})
+    monkeypatch.setattr(git_exec_mod, "spawn_as_operator", _fake_spawn)
+    op = Operator(
+        id="op1",
+        name="op1",
+        display_name="op1",
+        personal_root=str(tmp_path),
+        created_at="2026-08-22T00:00:00Z",
+        unix_user="awb_op1",
+        unix_uid=10001,
+        unix_gid=10001,
+        home_dir=str(tmp_path / "home"),
+    )
+    ws = tmp_path / "workspaces" / "proj"
+    ws.mkdir(parents=True)
+    result = run_git_exec(
+        Settings(),
+        op,
+        ws,
+        commands=[{"argv": ["status"]}, {"argv": ["diff", "--numstat"]}],
+    )
+    assert len(spawns) == 1
+    assert spawns[0][0].endswith("python") or "python" in spawns[0][0]
+    assert spawns[0][1] == "-c"
+    assert len(result["results"]) == 2
+    assert all(row["exitCode"] == 0 for row in result["results"])
+
+
+def test_run_git_exec_batch_rejects_denied_before_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from awb_server.config import Settings
+    from awb_server.store import Operator
+    import awb_server.git_exec as git_exec_mod
+
+    monkeypatch.setattr(
+        git_exec_mod,
+        "spawn_as_operator",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("must not spawn")),
+    )
+    op = Operator(
+        id="op1",
+        name="op1",
+        display_name="op1",
+        personal_root=str(tmp_path),
+        created_at="2026-08-22T00:00:00Z",
+        unix_user="awb_op1",
+        unix_uid=10001,
+        unix_gid=10001,
+        home_dir=str(tmp_path / "home"),
+    )
+    ws = tmp_path / "workspaces" / "proj"
+    ws.mkdir(parents=True)
+    with pytest.raises(GitExecError) as e:
+        run_git_exec(
+            Settings(),
+            op,
+            ws,
+            commands=[{"argv": ["status"]}, {"argv": ["clone", "x"]}],
+        )
+    assert e.value.code == "git_exec_command_denied"

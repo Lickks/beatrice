@@ -26,7 +26,9 @@ diff/patch bytes and the desktop feeds them straight back into ``git apply``.
 from __future__ import annotations
 
 import base64
+import json
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -107,6 +109,46 @@ MAX_STDERR_BYTES = 64 * 1024
 DEFAULT_TIMEOUT_SEC = 30.0
 MAX_TIMEOUT_SEC = 180.0
 KILL_GRACE_SEC = 5.0
+MAX_BATCH_COMMANDS = 32
+
+# Runs inside the operator sandbox. argv is already allowlisted; this only
+# sequences subprocesses so one bwrap can cover a review-panel burst.
+_BATCH_RUNNER = r"""
+import base64, json, subprocess, sys, time
+spec = json.load(sys.stdin)
+out = []
+for cmd in spec["commands"]:
+    started = time.monotonic()
+    cap = int(cmd["stdout_cap"])
+    timeout = float(cmd["timeout"])
+    stdin_b = base64.b64decode(cmd["stdin_b64"]) if cmd.get("stdin_b64") else b""
+    timed_out = False
+    try:
+        p = subprocess.run(
+            ["git", *cmd["argv"]],
+            cwd=cmd["cwd"],
+            input=stdin_b,
+            capture_output=True,
+            timeout=timeout,
+        )
+        raw_out, raw_err, code = p.stdout or b"", p.stderr or b"", p.returncode
+    except subprocess.TimeoutExpired as e:
+        timed_out = True
+        raw_out, raw_err, code = e.stdout or b"", e.stderr or b"", -1
+    truncated = len(raw_out) > cap
+    if truncated:
+        raw_out = raw_out[:cap]
+    out.append({
+        "exitCode": int(code) if code is not None else -1,
+        "stdoutBase64": base64.b64encode(raw_out).decode("ascii"),
+        "stderr": raw_err[:65536].decode("utf-8", "replace"),
+        "truncated": truncated,
+        "timedOut": timed_out,
+        "elapsedMs": int((time.monotonic() - started) * 1000),
+        "cwd": cmd["cwd"],
+    })
+json.dump({"results": out}, sys.stdout, ensure_ascii=False)
+"""
 
 
 class GitExecError(Exception):
@@ -241,98 +283,283 @@ def _clamp_float(value: Any, default: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, n))
 
 
+def _encode_stdin(stdin: str | None) -> bytes:
+    if stdin is None:
+        return b""
+    if not isinstance(stdin, str):
+        raise GitExecError("stdin must be a string", "git_exec_bad_stdin")
+    stdin_bytes = stdin.encode("utf-8")
+    if len(stdin_bytes) > MAX_STDIN_BYTES:
+        raise GitExecError("stdin exceeds the review limit", "git_exec_bad_stdin")
+    return stdin_bytes
+
+
+def _spawn_operator(
+    settings: Settings,
+    operator: Operator,
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    stdin_bytes: bytes,
+    timeout: float,
+) -> tuple[bytes, bytes, int | None, bool]:
+    try:
+        proc = spawn_as_operator(
+            settings,
+            operator,
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            include_agent_tools=False,
+            hide_paths=discover_term_hide_paths(operator),
+            new_session=False,
+        )
+    except IsolationError as e:
+        raise GitExecError(e.message, e.code) from e
+    except OSError as e:
+        raise GitExecError(str(e), "git_exec_spawn_failed") from e
+
+    timed_out = False
+    try:
+        out_b, err_b = proc.communicate(input=stdin_bytes, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            out_b, err_b = proc.communicate(timeout=KILL_GRACE_SEC)
+        except Exception:  # noqa: BLE001 —— 已超时，尽力回收
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                out_b, err_b = proc.communicate(timeout=2)
+            except Exception:  # noqa: BLE001
+                out_b, err_b = b"", b""
+    return out_b or b"", err_b or b"", proc.returncode, timed_out
+
+
+def _command_result(
+    *,
+    out_b: bytes,
+    err_b: bytes,
+    code: int | None,
+    timed_out: bool,
+    stdout_cap: int,
+    started: float,
+    workspace_root: Path,
+    cwd: Path,
+) -> dict[str, Any]:
+    truncated = len(out_b) > stdout_cap
+    if truncated:
+        out_b = out_b[:stdout_cap]
+    return {
+        "exitCode": int(code) if code is not None else -1,
+        "stdoutBase64": base64.b64encode(out_b).decode("ascii"),
+        "stderr": err_b[:MAX_STDERR_BYTES].decode("utf-8", errors="replace"),
+        "truncated": truncated,
+        "timedOut": timed_out,
+        "elapsedMs": int((time.monotonic() - started) * 1000),
+        "workspaceRoot": str(workspace_root.resolve()),
+        "cwd": str(cwd),
+    }
+
+
+def _prepare_command(
+    workspace_root: Path,
+    personal: Path,
+    raw: dict[str, Any],
+    *,
+    rel_cwd: str = "",
+    timeout_sec: Any = None,
+    max_stdout_bytes: Any = None,
+) -> dict[str, Any]:
+    safe_argv = validate_argv(raw.get("argv"))
+    cwd = resolve_exec_cwd(
+        workspace_root,
+        str(raw.get("cwd") or raw.get("path") or rel_cwd or ""),
+        personal,
+    )
+    return {
+        "argv": _hardened(safe_argv),
+        "cwd": cwd,
+        "stdin": _encode_stdin(None if raw.get("stdin") is None else str(raw.get("stdin"))),
+        "timeout": _clamp_float(
+            raw.get("timeout_sec") if raw.get("timeout_sec") is not None else timeout_sec,
+            DEFAULT_TIMEOUT_SEC,
+            1.0,
+            MAX_TIMEOUT_SEC,
+        ),
+        "stdout_cap": _clamp_int(
+            raw.get("max_stdout_bytes")
+            if raw.get("max_stdout_bytes") is not None
+            else max_stdout_bytes,
+            DEFAULT_STDOUT_BYTES,
+            64 * 1024,
+            MAX_STDOUT_BYTES_HARD,
+        ),
+        "write": is_write_command(safe_argv),
+    }
+
+
+def _run_one(
+    settings: Settings,
+    operator: Operator,
+    workspace_root: Path,
+    prepared: dict[str, Any],
+) -> dict[str, Any]:
+    env = build_git_env(settings, operator)
+    started = time.monotonic()
+    out_b, err_b, code, timed_out = _spawn_operator(
+        settings,
+        operator,
+        ["git", *prepared["argv"]],
+        cwd=prepared["cwd"],
+        env=env,
+        stdin_bytes=prepared["stdin"],
+        timeout=prepared["timeout"],
+    )
+    return _command_result(
+        out_b=out_b,
+        err_b=err_b,
+        code=code,
+        timed_out=timed_out,
+        stdout_cap=prepared["stdout_cap"],
+        started=started,
+        workspace_root=workspace_root,
+        cwd=prepared["cwd"],
+    )
+
+
+def _run_batch(
+    settings: Settings,
+    operator: Operator,
+    workspace_root: Path,
+    prepared: list[dict[str, Any]],
+) -> dict[str, Any]:
+    env = build_git_env(settings, operator)
+    payload = {
+        "commands": [
+            {
+                "argv": item["argv"],
+                "cwd": str(item["cwd"]),
+                "timeout": item["timeout"],
+                "stdout_cap": item["stdout_cap"],
+                **(
+                    {"stdin_b64": base64.b64encode(item["stdin"]).decode("ascii")}
+                    if item["stdin"]
+                    else {}
+                ),
+            }
+            for item in prepared
+        ]
+    }
+    outer_timeout = min(
+        MAX_TIMEOUT_SEC,
+        sum(item["timeout"] for item in prepared) + KILL_GRACE_SEC,
+    )
+    started = time.monotonic()
+    out_b, err_b, code, timed_out = _spawn_operator(
+        settings,
+        operator,
+        [sys.executable, "-c", _BATCH_RUNNER],
+        cwd=workspace_root,
+        env=env,
+        stdin_bytes=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        timeout=outer_timeout,
+    )
+    if timed_out:
+        raise GitExecError("git batch timed out", "git_exec_timeout")
+    if code not in (0, None):
+        raise GitExecError(
+            err_b[:MAX_STDERR_BYTES].decode("utf-8", "replace") or f"git batch exited {code}",
+            "git_exec_spawn_failed",
+        )
+    try:
+        parsed = json.loads(out_b.decode("utf-8"))
+        rows = parsed["results"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise GitExecError("git batch returned malformed output", "git_exec_failed") from e
+    if not isinstance(rows, list) or len(rows) != len(prepared):
+        raise GitExecError("git batch result count mismatch", "git_exec_failed")
+    results = []
+    for item, row in zip(prepared, rows, strict=True):
+        if not isinstance(row, dict):
+            raise GitExecError("git batch returned malformed output", "git_exec_failed")
+        results.append(
+            {
+                "exitCode": int(row.get("exitCode") if row.get("exitCode") is not None else -1),
+                "stdoutBase64": str(row.get("stdoutBase64") or ""),
+                "stderr": str(row.get("stderr") or "")[:MAX_STDERR_BYTES],
+                "truncated": bool(row.get("truncated")),
+                "timedOut": bool(row.get("timedOut")),
+                "elapsedMs": int(row.get("elapsedMs") or int((time.monotonic() - started) * 1000)),
+                "workspaceRoot": str(workspace_root.resolve()),
+                "cwd": str(item["cwd"]),
+            }
+        )
+    return {"results": results, "workspaceRoot": str(workspace_root.resolve())}
+
+
 def run_git_exec(
     settings: Settings,
     operator: Operator,
     workspace_root: Path,
     *,
-    argv: Any,
+    argv: Any = None,
+    commands: Any = None,
     rel_cwd: str = "",
     stdin: str | None = None,
     timeout_sec: Any = None,
     max_stdout_bytes: Any = None,
 ) -> dict[str, Any]:
-    """Run one allowlisted git command as the operator. Raises GitExecError."""
-    safe_argv = validate_argv(argv)
+    """Run one or more allowlisted git commands as the operator."""
     personal = Path(operator.personal_root).resolve()
-    cwd = resolve_exec_cwd(workspace_root, rel_cwd, personal)
-
-    stdin_bytes = b""
-    if stdin is not None:
-        if not isinstance(stdin, str):
-            raise GitExecError("stdin must be a string", "git_exec_bad_stdin")
-        stdin_bytes = stdin.encode("utf-8")
-        if len(stdin_bytes) > MAX_STDIN_BYTES:
-            raise GitExecError("stdin exceeds the review limit", "git_exec_bad_stdin")
-
-    timeout = _clamp_float(timeout_sec, DEFAULT_TIMEOUT_SEC, 1.0, MAX_TIMEOUT_SEC)
-    stdout_cap = _clamp_int(
-        max_stdout_bytes, DEFAULT_STDOUT_BYTES, 64 * 1024, MAX_STDOUT_BYTES_HARD
-    )
-
-    env = build_git_env(settings, operator)
-    cmd = ["git", *_hardened(safe_argv)]
-    started = time.monotonic()
-
-    def _spawn_and_wait() -> dict[str, Any]:
-        try:
-            proc = spawn_as_operator(
-                settings,
-                operator,
-                cmd,
-                cwd=cwd,
-                env=env,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                include_agent_tools=False,
-                hide_paths=discover_term_hide_paths(operator),
-                new_session=False,
+    if commands is not None:
+        if not isinstance(commands, list) or not commands:
+            raise GitExecError("commands must be a non-empty array", "git_exec_bad_argv")
+        if len(commands) > MAX_BATCH_COMMANDS:
+            raise GitExecError(
+                f"commands exceeds {MAX_BATCH_COMMANDS} entries",
+                "git_exec_bad_argv",
             )
-        except IsolationError as e:
-            raise GitExecError(e.message, e.code) from e
-        except OSError as e:
-            raise GitExecError(str(e), "git_exec_spawn_failed") from e
+        prepared = [
+            _prepare_command(
+                workspace_root,
+                personal,
+                item if isinstance(item, dict) else {},
+                timeout_sec=timeout_sec,
+                max_stdout_bytes=max_stdout_bytes,
+            )
+            for item in commands
+        ]
+        if len(prepared) == 1:
+            one = prepared[0]
+            if one["write"]:
+                with _write_lock(str(workspace_root.resolve())):
+                    return _run_one(settings, operator, workspace_root, one)
+            return _run_one(settings, operator, workspace_root, one)
+        if any(item["write"] for item in prepared):
+            with _write_lock(str(workspace_root.resolve())):
+                return _run_batch(settings, operator, workspace_root, prepared)
+        return _run_batch(settings, operator, workspace_root, prepared)
 
-        timed_out = False
-        try:
-            out_b, err_b = proc.communicate(input=stdin_bytes, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-            try:
-                out_b, err_b = proc.communicate(timeout=KILL_GRACE_SEC)
-            except Exception:  # noqa: BLE001 —— 已超时，尽力回收
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                try:
-                    out_b, err_b = proc.communicate(timeout=2)
-                except Exception:  # noqa: BLE001
-                    out_b, err_b = b"", b""
-
-        out_b = out_b or b""
-        err_b = err_b or b""
-        truncated = len(out_b) > stdout_cap
-        if truncated:
-            out_b = out_b[:stdout_cap]
-        code = proc.returncode
-        return {
-            "exitCode": int(code) if code is not None else -1,
-            "stdoutBase64": base64.b64encode(out_b).decode("ascii"),
-            "stderr": err_b[:MAX_STDERR_BYTES].decode("utf-8", errors="replace"),
-            "truncated": truncated,
-            "timedOut": timed_out,
-            "elapsedMs": int((time.monotonic() - started) * 1000),
-            "workspaceRoot": str(workspace_root.resolve()),
-            "cwd": str(cwd),
-        }
-
-    if is_write_command(safe_argv):
+    prepared = _prepare_command(
+        workspace_root,
+        personal,
+        {"argv": argv, "stdin": stdin},
+        rel_cwd=rel_cwd,
+        timeout_sec=timeout_sec,
+        max_stdout_bytes=max_stdout_bytes,
+    )
+    if prepared["write"]:
         with _write_lock(str(workspace_root.resolve())):
-            return _spawn_and_wait()
-    return _spawn_and_wait()
+            return _run_one(settings, operator, workspace_root, prepared)
+    return _run_one(settings, operator, workspace_root, prepared)

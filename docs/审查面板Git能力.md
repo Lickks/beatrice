@@ -36,8 +36,7 @@ AWB 会话的额外差异：
 - 丢弃未跟踪文件走 Server 侧 `git clean -fdq`，不删被 `.gitignore` 忽略的文件
 - push 依赖 operator `$HOME/.ssh` 里的私钥；HTTPS 远端不可用（不允许交互式输入
   凭证）。提交需要工作区配好 `user.name` / `user.email`
-- 每条 git 命令 = 一次 HTTP + 一次 bwrap spawn，比本机慢；限流与其它 RPC 共用
-  同一个每 operator 120 次/分钟的桶
+- 同一次打开审查会把并发 git 收成一批 `git_exec`，一座沙箱里顺序执行；限流与其它 RPC 共用同一个每 operator 120 次/分钟的桶。流式输出中途不整页重拉，turn 结束、点刷新或窗口重新 focus 才刷新
 
 Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每轮改动后
 自动打隐藏保存点用于回滚）只支持本机会话，AWB 模式下设置项隐藏。
@@ -61,12 +60,10 @@ Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每�
 
 按顺序做：
 
-1. **`git_exec` 批量模式。** 一次请求跑多条命令。本身不是功能，但它同时解决往返
-   延迟、限流压力，也是第 3 条的前置。批量粒度等 AWB 实机耗时数据出来再定。
-2. **fetch 与快进式拉取。** 只做 fast-forward；不能快进时明确提示用户去终端处理，
+1. **fetch 与快进式拉取。** 只做 fast-forward；不能快进时明确提示用户去终端处理，
    不隐式 merge。
-3. **AWB 的每轮 checkpoint 回滚。** 把 Git 安全保存点接到 `git_exec`。建立在第 1
-   条之上——每轮对话都打快照，按当前单命令成本扛不住。
+2. **AWB 的每轮 checkpoint 回滚。** 把 Git 安全保存点接到 `git_exec`。建立在批量
+   `git_exec` 之上——每轮对话都打快照，按单命令成本扛不住。
 
 优先级低，观察需求再定：分支切换与分支管理（护栏比功能麻烦：会话运行中切分支会
 换掉 agent 脚下的工作树，至少要限制成空闲时才允许，而 worktree 已经提供了更安全

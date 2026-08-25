@@ -377,9 +377,10 @@ class RpcRouter:
     def git_exec(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """桌面「审查」面板的 git 执行通道（读 + 写，以 operator 身份）。
 
-        params: workspace / workspace_name（必填），argv（必填，位置参数数组），
+        params: workspace / workspace_name（必填），argv 或 commands（二选一），
         cwd（工作区相对子目录，工作树会话传 `.cindy-worktrees/<name>`），
-        stdin / timeout_sec / max_stdout_bytes 可选。
+        stdin / timeout_sec / max_stdout_bytes 可选。commands 是同白名单的
+        argv 数组，一座沙箱里顺序执行。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -393,6 +394,7 @@ class RpcRouter:
                 ctx.operator,
                 root,
                 argv=params.get("argv"),
+                commands=params.get("commands"),
                 rel_cwd=str(params.get("cwd") or params.get("path") or ""),
                 stdin=stdin if stdin is None else str(stdin),
                 timeout_sec=params.get("timeout_sec") or params.get("timeoutSec"),
