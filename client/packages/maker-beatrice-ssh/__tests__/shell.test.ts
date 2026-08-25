@@ -18,6 +18,7 @@ interface FakeStream extends EventEmitter {
   written: string[];
   windows: Array<[number, number]>;
   ended: boolean;
+  destroyed: boolean;
 }
 
 function makeStream(): FakeStream {
@@ -25,6 +26,7 @@ function makeStream(): FakeStream {
   stream.written = [];
   stream.windows = [];
   stream.ended = false;
+  stream.destroyed = false;
   (stream as unknown as Record<string, unknown>).write = (data: string) => {
     stream.written.push(data);
     return true;
@@ -34,6 +36,9 @@ function makeStream(): FakeStream {
   };
   (stream as unknown as Record<string, unknown>).end = () => {
     stream.ended = true;
+  };
+  (stream as unknown as Record<string, unknown>).destroy = () => {
+    stream.destroyed = true;
   };
   return stream;
 }
@@ -106,14 +111,15 @@ describe('openShell', () => {
     pool.closeAll();
   });
 
-  it('close ends the remote channel', async () => {
+  it('close destroys the remote channel so a running command dies', async () => {
     const stream = makeStream();
     const pool = poolWith(stream);
 
     const shell = await openShell(pool, HOST, {}, { onData: () => {}, onExit: () => {} });
     shell.close();
 
-    expect(stream.ended).toBe(true);
+    expect(stream.destroyed).toBe(true);
+    expect(stream.ended).toBe(false);
     pool.closeAll();
   });
 

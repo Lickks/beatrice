@@ -159,6 +159,15 @@ class SshHelperHost:
         ]
         log_file = self.log_path(op)
         log_handle = log_file.open("a", encoding="utf-8")
+        if op.unix_user:
+            try:
+                from .fs import chown_path_to_operator
+
+                chown_path_to_operator(
+                    log_file, uid=op.unix_uid, gid=op.unix_gid, mode=0o600
+                )
+            except Exception:  # noqa: BLE001
+                pass
         log.info("spawning ssh helper", extra={"operator": op.id, "socket": str(sock)})
 
         try:
@@ -375,5 +384,18 @@ async def bridge_terminal_websocket(
         for task in pending:
             task.cancel()
     finally:
-        # Dropping the helper socket is what kills the remote pty.
+        # Ask the daemon to tear the pty down, then drop this socket so
+        # its `close` handler also runs. writer.close() without
+        # wait_closed() left the unix connection half-open and a remote
+        # `sleep` kept running on the customer's machine.
+        if term_id:
+            try:
+                send({"id": 0, "op": "shell_close", "args": {"term_id": term_id}})
+                await writer.drain()
+            except Exception:  # noqa: BLE001
+                pass
         writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:  # noqa: BLE001
+            pass

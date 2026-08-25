@@ -108,7 +108,12 @@ export function openShell(
                 },
                 close: () => {
                   try {
-                    stream.end();
+                    // end() only closes stdin. A remote `sleep` / top then
+                    // keeps the pty and its process group. destroy() tears
+                    // the channel down so sshd SIGHUPs the login shell.
+                    const doomed = stream as ClientChannel & { destroy?: () => void };
+                    if (typeof doomed.destroy === 'function') doomed.destroy();
+                    else stream.end();
                   } catch {
                     // Already closed; the close handler has run or will.
                   }

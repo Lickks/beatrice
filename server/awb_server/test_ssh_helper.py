@@ -133,6 +133,35 @@ def test_spawn_binds_bundle_and_socket_dir(tmp_path: Path, monkeypatch) -> None:
     assert captured["kwargs"]["extra_ro_binds"] == [str(bundle)]
     assert captured["kwargs"]["extra_binds"] == [str(helper.socket_path(op).parent)]
     assert captured["cmd"][1] == str(bundle)
+    assert helper.log_path(op).is_file()
+
+
+def test_spawn_chowns_helper_log_to_operator(tmp_path: Path, monkeypatch) -> None:
+    """A root-owned helper.log would fail the B7 permission check."""
+    from awb_server import sshhelper as sshhelper_mod
+
+    op = _operator(tmp_path)
+    bundle = tmp_path / "beatrice-ssh.cjs"
+    bundle.write_text("// bundle", encoding="utf-8")
+    helper = SshHelperHost(Settings(), bundle=bundle)
+    chowned: list[tuple] = []
+
+    class _Alive:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(sshhelper_mod, "spawn_as_operator", lambda *_a, **_k: _Alive())
+    monkeypatch.setattr(sshhelper_mod, "ensure_os_tree", lambda *_a, **_k: None)
+    monkeypatch.setattr(helper, "_socket_alive", lambda _sock: True)
+
+    def _chown(path, *, uid, gid, mode=None):
+        chowned.append((Path(path), uid, gid, mode))
+
+    monkeypatch.setattr("awb_server.fs.chown_path_to_operator", _chown)
+
+    helper._spawn(op, helper.socket_path(op))
+    log_file = helper.log_path(op)
+    assert any(path == log_file and uid == op.unix_uid and gid == op.unix_gid for path, uid, gid, _mode in chowned)
 
 
 def test_call_round_trips_ndjson(tmp_path: Path, monkeypatch) -> None:
