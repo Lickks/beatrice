@@ -4816,7 +4816,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       list: (
         limit?: number,
         status?: string,
-        options?: { includePinned?: boolean },
+        options?: { includePinned?: boolean; fresh?: boolean },
       ): Promise<unknown> =>
         ipcRenderer.invoke('local-db:sessions:list', limit, status, options),
       create: (body?: unknown): Promise<unknown> =>
