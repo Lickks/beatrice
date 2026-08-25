@@ -10,6 +10,8 @@ export interface AsyncQueue<T> extends AsyncIterable<T> {
   /** Returns false when the queue is already ended and did not accept input. */
   push(item: T): boolean;
   end(): void;
+  /** Items not yet taken by the consumer. Used to skip getContextUsage when a user message is already queued. */
+  readonly pending: number;
 }
 
 export function createAsyncQueue<T>(): AsyncQueue<T> {
@@ -53,6 +55,9 @@ export function createAsyncQueue<T>(): AsyncQueue<T> {
   return {
     push,
     end,
+    get pending() {
+      return items.length;
+    },
     [Symbol.asyncIterator]: () => iterate(),
   };
 }

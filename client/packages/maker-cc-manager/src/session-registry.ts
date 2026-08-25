@@ -1098,13 +1098,23 @@ export class SessionRegistry {
       }
     }
     if (isInit || isTurnResult) {
-      this.scheduleContextUsageObservation(session, seq);
+      this.scheduleContextUsageObservation(session, seq, message);
     }
   }
 
-  private scheduleContextUsageObservation(session: SessionState, observedAfterSeq: number): void {
+  private scheduleContextUsageObservation(
+    session: SessionState,
+    observedAfterSeq: number,
+    trigger?: unknown,
+  ): void {
     if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
     if (!session.query.getContextUsage) return;
+    // slash 秒退 / 空 result 去问用量会占住 Claude stdin,把已经发出的下一句卡住。
+    if (isEmptySlashTurnResult(trigger)) return;
+    if (session.inputQueue.pending > 0) {
+      session.pendingContextUsageAfterSeq = null;
+      return;
+    }
     if (session.contextUsageInFlight) {
       session.pendingContextUsageAfterSeq = observedAfterSeq;
       return;
@@ -1115,6 +1125,7 @@ export class SessionRegistry {
       try {
         await Promise.resolve();
         if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
+        if (session.inputQueue.pending > 0) return;
         const getContextUsage = session.query.getContextUsage;
         if (!getContextUsage) return;
         const usage = await getContextUsage.call(session.query);
@@ -1150,7 +1161,7 @@ export class SessionRegistry {
         session.contextUsageInFlight = false;
         const pendingAfterSeq = session.pendingContextUsageAfterSeq;
         session.pendingContextUsageAfterSeq = null;
-        if (pendingAfterSeq !== null) {
+        if (pendingAfterSeq !== null && session.inputQueue.pending === 0) {
           this.scheduleContextUsageObservation(session, pendingAfterSeq);
         }
       }
@@ -1390,6 +1401,16 @@ function isSdkInitMessage(msg: unknown): msg is {
 function isSdkTurnResult(msg: unknown): boolean {
   if (typeof msg !== 'object' || msg === null) return false;
   return (msg as Record<string, unknown>).type === 'result';
+}
+
+/**
+ * `/plugin` 一类本地斜杠命令会立刻吐 result,没有模型回合。
+ * 这时打 getContextUsage 会和用户 query/send 抢同一条 Claude stdin。
+ */
+function isEmptySlashTurnResult(msg: unknown): boolean {
+  if (typeof msg !== 'object' || msg === null) return false;
+  const m = msg as Record<string, unknown>;
+  return m.type === 'result' && m.num_turns === 0;
 }
 
 function extractUserMessageText(message: unknown): string {
