@@ -47,7 +47,7 @@ describe('useProjectGroups — projects with no sessions', () => {
     const { result } = renderHook(() => useProjectGroups([], undefined, false, true));
 
     expect(result.current.projects.map((p) => [p.projectKey, p.workingDir, p.remoteHostId])).toEqual([
-      ['remote:web-1:/srv/app', '/srv/app', 'web-1'],
+      ['remote:web-1:/srv/app', 'ssh://web-1/srv/app', 'web-1'],
       ['remote:awb:awb://demo', 'awb://demo', 'awb'],
     ]);
   });

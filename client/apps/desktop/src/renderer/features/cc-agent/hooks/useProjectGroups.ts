@@ -53,14 +53,14 @@ export function useProjectGroups(
     for (const entry of includeEmptyProjects ? knownProjects : []) {
       const ssh = parseSshProjectWorkingDir(entry.workingDir);
       const remoteHostId = ssh?.host ?? AWB_REMOTE_HOST_ID;
-      const workingDir = ssh?.dir ?? entry.workingDir;
-      const projectKey = projectIdentityKey('remote', workingDir, remoteHostId);
+      const groupingDir = ssh?.dir ?? entry.workingDir;
+      const projectKey = projectIdentityKey('remote', groupingDir, remoteHostId);
       if (seen.has(projectKey)) continue;
       seen.add(projectKey);
       projects.push({
         projectKey,
         scope: 'remote',
-        workingDir,
+        workingDir: entry.workingDir,
         remoteHostId,
         deviceLinkDeviceId: null,
         deviceLinkDeviceName: null,
