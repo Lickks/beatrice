@@ -344,6 +344,14 @@ def invalidate_gateway_models_cache() -> None:
     _gateway_models_cache = None
 
 
+def invalidate_model_catalogs() -> None:
+    """Drop both mode catalogs so a switch cannot reuse the other mode's list."""
+    from . import engine_auth
+
+    invalidate_gateway_models_cache()
+    engine_auth.invalidate_subscription_catalog_cache()
+
+
 def _fetch_gateway_models(
     timeout_sec: float = 5.0, *, force_refresh: bool = False
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -430,15 +438,23 @@ def _manual_override_models() -> list[dict[str, Any]]:
     return out
 
 
-def apply_admin_overrides(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Stamp admin overrides onto a catalog in place. Used by gateway and subscription."""
+def apply_admin_overrides(
+    models: list[dict[str, Any]], *, inject_missing: bool = False
+) -> list[dict[str, Any]]:
+    """Stamp admin overrides onto a catalog in place.
+
+    Gateway mode may inject ids the probe did not report (admin「添加模型」).
+    Subscription mode only overlays attributes on ids already in the official
+    catalog so a leftover gateway override cannot leak into the Claude list.
+    """
     from . import platform_settings as ps
 
     ids = {str(m.get("id") or "") for m in models}
-    for entry in _manual_override_models():
-        if entry["id"] not in ids:
-            models.append(entry)
-            ids.add(entry["id"])
+    if inject_missing:
+        for entry in _manual_override_models():
+            if entry["id"] not in ids:
+                models.append(entry)
+                ids.add(entry["id"])
     for entry in models:
         mid = str(entry.get("id") or "")
         ov = _override_for(mid)
@@ -474,7 +490,9 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
     mode = engine_auth.get_mode()
     if mode == engine_auth.MODE_SUBSCRIPTION:
         meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
-        models = apply_admin_overrides([dict(m) for m in meta["models"]])
+        models = apply_admin_overrides(
+            [dict(m) for m in meta["models"]], inject_missing=False
+        )
         default_id = meta["default_model"]
         models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
         st = engine_auth.status()
@@ -538,7 +556,7 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
             entry["default_effort"] = _effective_default_effort(
                 str(entry.get("id") or ""), list(entry.get("efforts") or [])
             )
-    apply_admin_overrides(models)
+    apply_admin_overrides(models, inject_missing=True)
     models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
     return {
         "models": models,
@@ -589,6 +607,7 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         ],
         "defaultModel": catalog["default_model"],
         "source": catalog["source"],
+        "auth_mode": catalog.get("auth_mode"),
         "gateway_base": catalog.get("gateway_base"),
         "error": catalog.get("error"),
         # Path of the `claude` shim inside the AWB Server container. The desktop's

@@ -608,6 +608,7 @@ class AdminService:
             catalog = modelsmod.list_models()
             out["catalog"] = {
                 "source": catalog.get("source"),
+                "auth_mode": catalog.get("auth_mode"),
                 "default_model": catalog.get("default_model"),
                 "model_count": len(catalog.get("models") or []),
                 "model_ids": [m.get("id") for m in (catalog.get("models") or [])[:20]],
@@ -624,6 +625,10 @@ class AdminService:
 
         prev = engine_auth.get_mode()
         new_mode = engine_auth.set_mode(mode, actor="admin")
+        if prev != new_mode:
+            from . import models as modelsmod
+
+            modelsmod.invalidate_model_catalogs()
         restarted = 0
         if self.ccmgr is not None and prev != new_mode:
             try:
@@ -843,6 +848,7 @@ class AdminService:
             catalog = modelsmod.list_models()
             out["catalog"] = {
                 "source": catalog.get("source"),
+                "auth_mode": catalog.get("auth_mode"),
                 "default_model": catalog.get("default_model"),
                 "model_count": len(catalog.get("models") or []),
                 "model_ids": [m.get("id") for m in (catalog.get("models") or [])[:40]],
@@ -851,12 +857,13 @@ class AdminService:
             }
         except Exception as e:  # noqa: BLE001
             out["catalog"] = {"error": str(e), "models": [], "model_ids": []}
-        try:
-            out["subscription_catalog"] = engine_auth.subscription_catalog_meta(
-                force_refresh=refresh_subscription
-            )
-        except Exception as e:  # noqa: BLE001
-            out["subscription_catalog"] = {"error": str(e), "models": [], "model_ids": []}
+        if st.mode == engine_auth.MODE_SUBSCRIPTION:
+            try:
+                out["subscription_catalog"] = engine_auth.subscription_catalog_meta(
+                    force_refresh=refresh_subscription
+                )
+            except Exception as e:  # noqa: BLE001
+                out["subscription_catalog"] = {"error": str(e), "models": [], "model_ids": []}
         return out
 
     def platform_settings_set(self, patch: dict[str, Any]) -> dict[str, Any]:

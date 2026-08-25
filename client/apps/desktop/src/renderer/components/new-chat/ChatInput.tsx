@@ -283,7 +283,7 @@ import { useProviders } from '@/hooks/useProviders';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { isAwbRemoteHostId, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
 import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
-import { AWB_PROVIDER_ID } from '@/../shared/awbRemoteCatalog';
+import { AWB_PROVIDER_ID, catalogContainsModel } from '@/../shared/awbRemoteCatalog';
 import { chatEligibleSourcesForModel, effectiveSourceIdForModel } from '@cindy/model-providers';
 import {
   deriveModelsFromProviders,
@@ -1454,12 +1454,19 @@ export function ChatInput({
   );
   addFolderPathRef.current = attachComposerFolderPath;
   const awbCatalog = useAwbRemoteCatalog(isAwbSession ? 'awb' : remoteHostId);
-  const activeModel =
+  const requestedModel =
     agentSwitchIntent?.model ??
     pendingRemoteSwitch?.model ??
     initialModel ??
     (isAwbSession ? awbCatalog.defaultModel : null) ??
     localVendorDefaults.model;
+  const activeModel =
+    isAwbSession &&
+    requestedModel &&
+    awbCatalog.capabilities &&
+    !catalogContainsModel(awbCatalog, requestedModel)
+      ? (awbCatalog.defaultModel ?? requestedModel)
+      : requestedModel;
   const activeEffort =
     (agentSwitchIntent?.effort as Effort | undefined) ??
     pendingRemoteSwitch?.effort ??

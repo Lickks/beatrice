@@ -50,8 +50,8 @@ type FormState = {
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "overview", label: "总览" },
-  { id: "connection", label: "连接与认证" },
-  { id: "models", label: "模型目录" },
+  { id: "models", label: "模型与认证" },
+  { id: "connection", label: "连接" },
   { id: "policy", label: "运行策略" },
   { id: "storage", label: "安全与存储" },
 ];
@@ -130,15 +130,20 @@ function toForm(settings: ControlSettings): FormState {
   };
 }
 
-function catalogMatchesAuthMode(source: string | null | undefined, authMode: string): boolean {
-  const catalogSource = source || "";
+function catalogMatchesAuthMode(
+  catalog: { source?: string | null; auth_mode?: string | null } | null | undefined,
+  authMode: string,
+): boolean {
+  const catalogMode = catalog?.auth_mode || "";
+  if (catalogMode) return catalogMode === authMode;
+  const catalogSource = catalog?.source || "";
   if (!catalogSource) return true;
   if (authMode === "claude_subscription") return /^(anthropic|subscription|static)/.test(catalogSource);
   return /^(gateway|fallback)/.test(catalogSource);
 }
 
 function catalogModels(settings: ControlSettings | null, authMode: string): GlobalCatalogModel[] {
-  if (!catalogMatchesAuthMode(settings?.catalog?.source, authMode)) return [];
+  if (!catalogMatchesAuthMode(settings?.catalog, authMode)) return [];
   if (settings?.catalog?.models?.length) return settings.catalog.models;
   return (settings?.catalog?.model_ids || []).map((id) => ({ id }));
 }
@@ -282,8 +287,11 @@ export default function SettingsPage() {
   const modelCatalogMeta = catalogMeta(settings);
   const editingClaudeModel = isClaudeModelId(modelId);
   const catalogModeMismatch = Boolean(
-    settings?.catalog?.source && !catalogMatchesAuthMode(settings.catalog.source, savedAuthMode)
+    (settings?.catalog?.source || settings?.catalog?.auth_mode) &&
+      !catalogMatchesAuthMode(settings?.catalog, savedAuthMode)
   );
+  const isGatewayMode = form.authMode === "gateway";
+  const canEditOverrides = savedAuthMode === "gateway";
   const catalogPending = settings !== null && !hasCatalog(settings) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
   const permissionModes = settings?.runtime?.permission_modes?.length
     ? settings.runtime.permission_modes
@@ -315,15 +323,19 @@ export default function SettingsPage() {
 
   const saveConnection = (event: FormEvent) => {
     event.preventDefault();
+    void save({ public_base_url: form.publicUrl.trim() }, "连接设置已保存");
+  };
+
+  const saveAuth = (event: FormEvent) => {
+    event.preventDefault();
     const patch: ControlSettingsPatch = {
-      public_base_url: form.publicUrl.trim(),
       auth_mode: form.authMode,
       gateway_base_url: form.gatewayUrl.trim(),
       gateway_default_model: form.gatewayModel.trim(),
       subscription_default_model: form.subscriptionModel.trim(),
     };
     if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
-    void save(patch, "连接与认证设置已保存");
+    void save(patch, "认证模式已保存");
   };
 
   const saveGitlab = (event: FormEvent) => {
@@ -499,7 +511,7 @@ export default function SettingsPage() {
     {tab === "overview" && <>
       <section className="panel"><h3>当前状态</h3>{!settings ? <p className="muted">加载中...</p> : <dl className="node-facts">
         <div><dt>认证模式</dt><dd>{form.authMode}</dd></div><div><dt>运行状态</dt><dd>{settings.engine?.ready ? "ready" : settings.engine?.status || "-"}</dd></div>
-        <div><dt>默认模型</dt><dd>{settings.engine?.default_model || form.gatewayModel || "-"}</dd></div><div><dt>模型目录</dt><dd>{settings.catalog?.source || "-"} · {settings.catalog?.model_count ?? models.length} 个</dd></div>
+        <div><dt>默认模型</dt><dd>{settings.engine?.default_model || (form.authMode === "claude_subscription" ? form.subscriptionModel : form.gatewayModel) || "-"}</dd></div><div><dt>模型目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${models.length} 个`}</dd></div>
         <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
         <div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
       </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
@@ -509,24 +521,30 @@ export default function SettingsPage() {
     </>}
 
     {tab === "connection" && <>
-      <form className="panel" onSubmit={saveConnection}><h3>认证与网关</h3><div className="row">
-        <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
+      <form className="panel" onSubmit={saveConnection}><h3>对外访问</h3><div className="row">
         <label style={{ flex: 1, minWidth: 260 }}>对外访问地址<input value={form.publicUrl} onChange={(event) => setField("publicUrl", event.target.value)} placeholder="https://awb.example.com" /></label>
-      </div><div className="row" style={{ marginTop: ".8rem" }}>
-        <label style={{ flex: 1, minWidth: 260 }}>网关 Base URL<input value={form.gatewayUrl} onChange={(event) => setField("gatewayUrl", event.target.value)} placeholder="https://gateway.example.com" /></label>
-        <label style={{ flex: 1, minWidth: 260 }}>网关 API Key<span style={{ display: "flex", gap: ".4rem" }}><input type={showGatewayKey ? "text" : "password"} autoComplete="off" value={form.gatewayKey} onChange={(event) => { setField("gatewayKey", event.target.value); setGatewayKeyDirty(true); }} placeholder={settings?.gateway?.api_key_configured ? `已配置 ${settings.gateway.api_key_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gatewayKey} onClick={() => setShowGatewayKey((value) => !value)}>{showGatewayKey ? "隐藏" : "显示"}</button>{settings?.gateway?.api_key_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gateway")}>清除</button>}</span></label>
-      </div><div className="row" style={{ marginTop: ".8rem" }}>
-        <label>网关默认模型<input list="global-models" value={form.gatewayModel} onChange={(event) => setField("gatewayModel", event.target.value)} /></label>
-        <label>订阅默认模型<input list="global-models" value={form.subscriptionModel} onChange={(event) => setField("subscriptionModel", event.target.value)} /></label>
-        <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
         <button type="submit" disabled={busy}>保存连接设置</button>
-      </div><p className="muted">这里只设置全局认证方式和默认模型。生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再把认证模式改成节点订阅认证。网关只用于开发联调。</p></form>
+      </div><p className="muted">认证模式和模型目录在「模型与认证」。这里只改 Control Plane 对外地址。</p></form>
       <form className="panel" onSubmit={saveGitlab}><h3>GitLab 反馈</h3><div className="row"><label style={{ flex: 1 }}>GitLab 地址<input value={form.gitlabUrl} onChange={(event) => setField("gitlabUrl", event.target.value)} placeholder="https://git.example.com" /></label><label style={{ flex: 1 }}>项目路径<input value={form.gitlabProject} onChange={(event) => setField("gitlabProject", event.target.value)} placeholder="group/repo" /></label></div>
         <div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>Project Access Token<span style={{ display: "flex", gap: ".4rem" }}><input type={showGitlabToken ? "text" : "password"} autoComplete="off" value={form.gitlabToken} onChange={(event) => { setField("gitlabToken", event.target.value); setGitlabTokenDirty(true); }} placeholder={settings?.gitlab?.token_configured ? `已配置 ${settings.gitlab.token_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gitlabToken} onClick={() => setShowGitlabToken((value) => !value)}>{showGitlabToken ? "隐藏" : "显示"}</button>{settings?.gitlab?.token_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gitlab")}>清除</button>}</span></label><button type="submit" disabled={busy}>保存 GitLab</button></div>
       </form>
     </>}
 
-    {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">刷新当前认证模式的全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。Claude 只有 200k / 1M 两档，中间值按 200k 生效。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+    {tab === "models" && <>
+      <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3><div className="row">
+        <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
+        {isGatewayMode
+          ? <label>网关默认模型<input list="global-models" value={form.gatewayModel} onChange={(event) => setField("gatewayModel", event.target.value)} /></label>
+          : <label>订阅默认模型<input list="global-models" value={form.subscriptionModel} onChange={(event) => setField("subscriptionModel", event.target.value)} /></label>}
+        <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
+      </div>
+      {isGatewayMode && <div className="row" style={{ marginTop: ".8rem" }}>
+        <label style={{ flex: 1, minWidth: 260 }}>网关 Base URL<input value={form.gatewayUrl} onChange={(event) => setField("gatewayUrl", event.target.value)} placeholder="https://gateway.example.com" /></label>
+        <label style={{ flex: 1, minWidth: 260 }}>网关 API Key<span style={{ display: "flex", gap: ".4rem" }}><input type={showGatewayKey ? "text" : "password"} autoComplete="off" value={form.gatewayKey} onChange={(event) => { setField("gatewayKey", event.target.value); setGatewayKeyDirty(true); }} placeholder={settings?.gateway?.api_key_configured ? `已配置 ${settings.gateway.api_key_fingerprint || ""}` : "未配置"} /><button type="button" className="secondary" disabled={!form.gatewayKey} onClick={() => setShowGatewayKey((value) => !value)}>{showGatewayKey ? "隐藏" : "显示"}</button>{settings?.gateway?.api_key_configured && <button type="button" className="danger" onClick={() => setConfirmClearSecret("gateway")}>清除</button>}</span></label>
+      </div>}
+      <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
+      <p className="muted">{isGatewayMode ? "网关只用于开发联调。保存后下方目录只显示网关模型。" : "生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再保存为节点订阅认证。凭据不在这里填写。"}</p></form>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
       {hasCatalog(settings) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
@@ -537,10 +555,11 @@ export default function SettingsPage() {
       </p>}
       {catalogStatus && <p className={catalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{catalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
       <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={7} className="muted">{catalogModeMismatch ? "目录与当前认证模式不一致" : "目录为空"}</td></tr>}{models.map((model) => {
-        const override = settings?.model_overrides?.[model.id]; const overridden = Boolean(model.override || override); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || []; const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
-        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{windowValue?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button><button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
-      })}</tbody></table></div><div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>
-    </section>}
+        const override = canEditOverrides ? settings?.model_overrides?.[model.id] : undefined; const overridden = Boolean(canEditOverrides && (model.override || override)); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || []; const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
+        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{windowValue?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button>{canEditOverrides && <button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>}{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
+      })}</tbody></table></div>{canEditOverrides && <div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>}
+    </section>
+    </>}
 
     {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>默认权限模式<select value={form.permissionMode} onChange={(event) => setField("permissionMode", event.target.value)} disabled={busy}>{permissionModes.map((mode) => <option key={mode} value={mode}>{PERMISSION_LABELS[mode] || mode}</option>)}</select></label><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
       </form>}

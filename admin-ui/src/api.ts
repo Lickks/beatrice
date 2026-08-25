@@ -328,6 +328,7 @@ export type GlobalModelCatalogMeta = {
   stale?: boolean;
   loading?: boolean;
   pending?: boolean;
+  auth_mode?: string | null;
   fetched_at?: string | null;
   expires_at?: string | null;
   node_id?: string | null;
@@ -337,6 +338,7 @@ export type GlobalModelCatalogMeta = {
 
 export type GlobalModelCatalog = {
   source?: string | null;
+  auth_mode?: string | null;
   model_count?: number;
   model_ids?: string[];
   models?: GlobalCatalogModel[];

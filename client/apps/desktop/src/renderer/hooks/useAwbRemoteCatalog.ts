@@ -109,6 +109,7 @@ export interface UseAwbRemoteCatalogResult {
   loading: boolean;
   error: string | null;
   source: string | null;
+  authMode: string | null;
   /** 丢掉缓存重新拉一次目录，供「读取失败 → 刷新」这类入口调用。 */
   refetch: () => void;
 }
@@ -205,6 +206,7 @@ export function useAwbRemoteCatalog(
     loading,
     error,
     source: catalog?.source ?? null,
+    authMode: catalog?.authMode ?? null,
     refetch,
   };
 }

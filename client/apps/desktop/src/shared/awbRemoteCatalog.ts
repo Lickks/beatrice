@@ -57,6 +57,7 @@ export interface AwbModelListResult {
   models: AwbModelWire[];
   default_model: string;
   source: string;
+  auth_mode?: string;
   gateway_base?: string | null;
   error?: string | null;
   permission_modes?: Array<{
@@ -74,6 +75,7 @@ export interface AwbRemoteCatalog {
   capabilities: AwbAgentCapabilities;
   defaultModel: string;
   source: string;
+  authMode: string | null;
   error: string | null;
 }
 
@@ -212,6 +214,8 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
     const caps = o as unknown as AwbAgentCapabilities & {
       defaultModel?: string;
       source?: string;
+      auth_mode?: string;
+      authMode?: string;
       error?: string | null;
     };
     const models: AwbModelWire[] = caps.availableModels.map((m) => ({
@@ -247,6 +251,10 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
       },
       defaultModel,
       source: typeof caps.source === 'string' ? caps.source : 'server',
+      authMode:
+        (typeof caps.auth_mode === 'string' && caps.auth_mode) ||
+        (typeof caps.authMode === 'string' && caps.authMode) ||
+        null,
       error: typeof caps.error === 'string' ? caps.error : null,
     };
   }
@@ -274,11 +282,29 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
     }),
     defaultModel,
     source: String(list.source || 'server'),
+    authMode: typeof list.auth_mode === 'string' ? list.auth_mode : null,
     error: typeof list.error === 'string' ? list.error : null,
   };
 }
 
 /** Static offline fallback when server unreachable but session is AWB-bound. */
+export function catalogContainsModel(
+  catalog: Pick<AwbRemoteCatalog, 'capabilities' | 'providers'> | null | undefined,
+  modelId: string | null | undefined,
+): boolean {
+  const id = String(modelId || '').trim();
+  if (!id) return false;
+  const bare = id.endsWith('[1m]') ? id.slice(0, -'[1m]'.length) : id;
+  if (catalog?.capabilities?.availableModels.some((m) => m.id === id || m.id === bare)) {
+    return true;
+  }
+  return (catalog?.providers ?? []).some((provider) =>
+    Object.values(provider.models).some((models) =>
+      (models ?? []).some((m) => m.id === id || m.id === bare),
+    ),
+  );
+}
+
 export function fallbackAwbRemoteCatalog(defaultModel = 'deepseek-v4-flash'): AwbRemoteCatalog {
   // Offline fallback must match Server KNOWN_CONTEXT_WINDOWS for the lab default
   // model. 128K here made the context ring show 200K (SDK unknown default wins
@@ -300,6 +326,7 @@ export function fallbackAwbRemoteCatalog(defaultModel = 'deepseek-v4-flash'): Aw
     capabilities: buildAwbCapabilitiesFromModels(models),
     defaultModel,
     source: 'local-fallback',
+    authMode: null,
     error: 'using local fallback catalog',
   };
 }

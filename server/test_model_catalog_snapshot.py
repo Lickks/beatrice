@@ -77,10 +77,47 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         manager = self.manager(lambda: ({
             "models": [{"id": "model-a", "token": "secret"}],
             "api_key": "secret",
+            "source": "gateway",
+            "auth_mode": "gateway",
         }, "node_a"))
         result = manager.refresh()
         self.assertNotIn("api_key", result["catalog"])
         self.assertNotIn("token", result["catalog"]["models"][0])
+
+    def test_mode_switch_does_not_serve_other_catalog(self) -> None:
+        mode = {"value": "gateway"}
+
+        def fetch():
+            self.calls += 1
+            if mode["value"] == "gateway":
+                return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "deepseek-v4-flash"}]}, "node_a"
+            return {"source": "anthropic", "auth_mode": "claude_subscription", "models": [{"id": "claude-sonnet-4-5"}]}, "node_a"
+
+        manager = ModelCatalogSnapshotManager(
+            self.store,
+            fetch,
+            ttl_seconds=300,
+            now=lambda: self.now,
+            current_mode=lambda: mode["value"],
+        )
+        manager.refresh()
+        self.assertEqual(manager.get()["catalog"]["models"][0]["id"], "deepseek-v4-flash")
+
+        mode["value"] = "claude_subscription"
+        switched = manager.get()
+        if switched["catalog"]:
+            self.assertEqual(switched["catalog"]["models"][0]["id"], "claude-sonnet-4-5")
+        else:
+            self.assertFalse(switched["catalog_meta"]["ready"])
+            manager.wait_for_idle(2)
+            switched = manager.get()
+            self.assertEqual(switched["catalog"]["models"][0]["id"], "claude-sonnet-4-5")
+        restored = manager.get()
+        self.assertEqual(restored["catalog"]["models"][0]["id"], "claude-sonnet-4-5")
+
+        mode["value"] = "gateway"
+        back = manager.get()
+        self.assertEqual(back["catalog"]["models"][0]["id"], "deepseek-v4-flash")
 
 
 if __name__ == "__main__":

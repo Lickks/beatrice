@@ -7,7 +7,7 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ warn: vi.fn() }),
 }));
 
-function catalog(model: string, source = 'gateway') {
+function catalog(model: string, source = 'gateway', authMode = 'gateway') {
   return {
     availableModels: [
       {
@@ -20,6 +20,7 @@ function catalog(model: string, source = 'gateway') {
     ],
     defaultModel: model,
     source,
+    auth_mode: authMode,
     effortLevels: [],
     permissionModes: [],
     hasFastMode: false,
@@ -116,6 +117,18 @@ describe('useAwbRemoteCatalog cache', () => {
     expect(hook.result.current.defaultModel).toBe('deepseek-v4-flash');
     expect(hook.result.current.source).toBe('local-fallback');
     expect(hook.result.current.error).toBe('offline');
+    hook.unmount();
+  });
+
+  it('exposes authMode from the catalog payload', async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      result: catalog('claude-sonnet-4-5', 'anthropic', 'claude_subscription'),
+    });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const hook = renderHook(() => useAwbRemoteCatalog('awb'));
+    await waitFor(() => expect(hook.result.current.defaultModel).toBe('claude-sonnet-4-5'));
+    expect(hook.result.current.authMode).toBe('claude_subscription');
     hook.unmount();
   });
 });

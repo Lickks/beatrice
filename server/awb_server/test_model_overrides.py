@@ -280,6 +280,88 @@ def test_list_models_merges_manual_overrides(monkeypatch) -> None:
     assert catalog["source"] == "gateway"
 
 
+def test_subscription_catalog_does_not_inject_gateway_overrides(monkeypatch) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(
+        engine_auth,
+        "subscription_catalog_meta",
+        lambda force_refresh=False: {
+            "models": [
+                {
+                    "id": "claude-sonnet-4-5",
+                    "name": "Claude Sonnet 4.5",
+                    "display_name": "Claude Sonnet 4.5",
+                    "context_window": 200_000,
+                    "mode": "chat",
+                }
+            ],
+            "default_model": "claude-sonnet-4-5",
+            "source": "anthropic",
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(engine_auth, "status", lambda: type("S", (), {"ready": True, "error": None})())
+    platset.set_model_override("deepseek-v4-flash", context_window=1_000_000, actor="test")
+    platset.set_model_override("claude-sonnet-4-5", display_name="Sonnet", actor="test")
+
+    catalog = modelsmod.list_models()
+    ids = {m["id"]: m for m in catalog["models"]}
+    assert "deepseek-v4-flash" not in ids
+    assert ids["claude-sonnet-4-5"]["display_name"] == "Sonnet"
+    assert catalog["auth_mode"] == engine_auth.MODE_SUBSCRIPTION
+
+
+def test_gateway_catalog_injects_admin_overrides(monkeypatch) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    platset.set_model_override("manual-model", context_window=1_000_000, actor="test")
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False: (
+            [{"id": "deepseek-v4-flash", "name": "DS", "context_window": 1_000_000}],
+            None,
+        ),
+    )
+    monkeypatch.setattr(modelsmod, "_default_model_id", lambda: "deepseek-v4-flash")
+
+    catalog = modelsmod.list_models()
+    ids = {m["id"] for m in catalog["models"]}
+    assert "deepseek-v4-flash" in ids
+    assert "manual-model" in ids
+    assert catalog["auth_mode"] == engine_auth.MODE_GATEWAY
+
+
+def test_engine_auth_set_invalidates_both_catalogs(monkeypatch) -> None:
+    events: list[str] = []
+    service = AdminService(_FakeStore())  # type: ignore[arg-type]
+    service.settings.isolation_gateway_proxy = False
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(engine_auth, "set_mode", lambda mode, actor="admin": mode)
+    monkeypatch.setattr(modelsmod, "invalidate_model_catalogs", lambda: events.append("invalidate"))
+    monkeypatch.setattr(
+        engine_auth,
+        "status",
+        lambda: type(
+            "S",
+            (),
+            {
+                "to_public": staticmethod(
+                    lambda: {
+                        "mode": engine_auth.MODE_GATEWAY,
+                        "ready": True,
+                        "status": "ok",
+                    }
+                )
+            },
+        )(),
+    )
+
+    result = service.engine_auth_set(engine_auth.MODE_GATEWAY)
+
+    assert events == ["invalidate"]
+    assert result["mode"] == engine_auth.MODE_GATEWAY
+
+
 def test_sdk_model_string_uses_override_window() -> None:
     # known 1M model stays 1M-suffixed by default
     assert modelsmod.claude_runtime_model_id("deepseek-v4-flash") == "deepseek-v4-flash[1m]"

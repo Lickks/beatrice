@@ -390,6 +390,18 @@ def get_mode() -> str:
     return mode
 
 
+def invalidate_subscription_catalog_cache() -> None:
+    """Drop in-process Anthropic catalog so a mode switch cannot reuse it."""
+    global _catalog_cache, _catalog_cache_at, _catalog_cache_source
+    global _catalog_last_source, _catalog_last_error
+    with _lock:
+        _catalog_cache = None
+        _catalog_cache_at = 0.0
+        _catalog_cache_source = "static"
+        _catalog_last_source = "static"
+        _catalog_last_error = None
+
+
 def set_mode(mode: str, *, actor: str = "admin") -> str:
     mode = str(mode or "").strip().lower()
     if mode not in VALID_MODES:
@@ -397,6 +409,7 @@ def set_mode(mode: str, *, actor: str = "admin") -> str:
     if _store is None:
         raise RuntimeError("engine_auth store not configured")
     _store.set_platform_setting(SETTING_MODE_KEY, {"mode": mode}, updated_by=actor)
+    invalidate_subscription_catalog_cache()
     return mode
 
 

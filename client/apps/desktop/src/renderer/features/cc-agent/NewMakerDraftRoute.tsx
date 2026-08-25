@@ -88,6 +88,7 @@ import { useCCSessions } from '@/hooks/useCCSessions';
 import { isAwbWorkspacePath } from '@/hooks/useAwbWorkspaceProjects';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
+import { catalogContainsModel } from '../../../shared/awbRemoteCatalog';
 import { useAttachments } from '@/hooks/useAttachments';
 import {
   useNewMakerDraft,
@@ -1239,7 +1240,9 @@ export function NewMakerDraftRoute() {
    * 也必须还能指到那个供应商。全部供应商都在失败态时同样退回完整候选 —— 那时没有更好的
    * 选择,给个陈旧清单也好过一个都挑不出来。
    */
-  const draftModelChosenByUser = draft.modelChosenByVendor[draft.vendor] === true;
+  const draftModelChosenByUser =
+    draft.modelChosenByVendor[draft.vendor] === true &&
+    !(usesAwbNodeCatalog && !catalogContainsModel(awbCatalog, chatPrefs.model));
   const autoCalibrationProviders = useMemo(() => {
     if (draftModelChosenByUser || chatPrefs.providerId) return calibrationProviders;
     const healthy = calibrationProviders.filter((p) => !p.modelDiscoveryFailure);

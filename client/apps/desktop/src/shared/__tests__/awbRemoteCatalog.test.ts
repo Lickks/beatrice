@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AWB_PROVIDER_ID,
   buildAwbProviderView,
+  catalogContainsModel,
   fallbackAwbRemoteCatalog,
   parseAwbRemoteCatalog,
 } from '../awbRemoteCatalog';
@@ -35,6 +36,40 @@ describe('awbRemoteCatalog', () => {
       true,
     );
     expect(cat.capabilities.availableModels[0]?.id).toBe('deepseek-v4-flash');
+    expect(cat.authMode).toBeNull();
+  });
+
+  it('keeps auth_mode from agent_capabilities and model_list', () => {
+    const caps = parseAwbRemoteCatalog({
+      availableModels: [
+        {
+          id: 'claude-sonnet-4-5',
+          displayName: 'Sonnet',
+          contextWindow: 200000,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'high',
+        },
+      ],
+      defaultModel: 'claude-sonnet-4-5',
+      source: 'anthropic',
+      auth_mode: 'claude_subscription',
+      hasFastMode: false,
+      effortLevels: [],
+      permissionModes: [],
+    });
+    expect(caps.authMode).toBe('claude_subscription');
+    expect(catalogContainsModel(caps, 'claude-sonnet-4-5')).toBe(true);
+    expect(catalogContainsModel(caps, 'deepseek-v4-flash')).toBe(false);
+
+    const list = parseAwbRemoteCatalog({
+      models: [{ id: 'deepseek-v4-flash', display_name: 'DS', context_window: 128000 }],
+      default_model: 'deepseek-v4-flash',
+      source: 'gateway',
+      auth_mode: 'gateway',
+    });
+    expect(list.authMode).toBe('gateway');
+    expect(catalogContainsModel(list, 'deepseek-v4-flash')).toBe(true);
+    expect(catalogContainsModel(list, 'claude-sonnet-4-5')).toBe(false);
   });
 
   it('parses agent_capabilities camelCase', () => {

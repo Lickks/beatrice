@@ -90,8 +90,8 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `session_create` | `workspace`, `title?`, `engine?` | 创建会话 |
 | `session_get` | `session_id` | 会话详情 |
 | `session_set_resume` | `session_id`, resume 字段 | 更新 Claude resume 绑定 |
-| `model_list` | — | 节点模型目录、默认模型和权限能力 |
-| `agent_capabilities` | `agent?` | Claude 能力描述 |
+| `model_list` | — | 当前认证模式的节点模型目录、默认模型、`auth_mode` 和权限能力。网关与订阅目录互不合并 |
+| `agent_capabilities` | `agent?` | Claude 能力描述，含当前 `auth_mode` |
 
 产品聊天通过节点 `/cc-mgr` WebSocket，不通过 RPC 启动 turn。
 

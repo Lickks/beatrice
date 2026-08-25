@@ -657,6 +657,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     model_catalog_snapshots = ModelCatalogSnapshotManager(
         store,
         _fetch_model_catalog_snapshot,
+        current_mode=lambda: str((_runtime_config()["settings"] or {}).get("auth_mode") or "gateway"),
     )
     app.state.model_catalog_snapshots = model_catalog_snapshots
 

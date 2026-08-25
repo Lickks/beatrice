@@ -8,6 +8,9 @@ from typing import Any, Callable, Protocol
 
 MODEL_CATALOG_SNAPSHOT_KEY = "model.catalog.snapshot"
 MODEL_CATALOG_SNAPSHOT_TTL_SECONDS = 300
+MODE_GATEWAY = "gateway"
+MODE_SUBSCRIPTION = "claude_subscription"
+VALID_MODES = (MODE_GATEWAY, MODE_SUBSCRIPTION)
 
 
 class SnapshotStore(Protocol):
@@ -19,8 +22,23 @@ class ModelCatalogSnapshotError(RuntimeError):
     pass
 
 
+def infer_catalog_mode(catalog: Any) -> str | None:
+    """Map a stored catalog payload to gateway | claude_subscription."""
+    if not isinstance(catalog, dict):
+        return None
+    mode = str(catalog.get("auth_mode") or "").strip().lower()
+    if mode in VALID_MODES:
+        return mode
+    source = str(catalog.get("source") or "").strip().lower()
+    if source.startswith(("anthropic", "subscription", "static")):
+        return MODE_SUBSCRIPTION
+    if source.startswith(("gateway", "fallback")):
+        return MODE_GATEWAY
+    return None
+
+
 class ModelCatalogSnapshotManager:
-    """Persist the last successful model catalog and refresh it single-flight."""
+    """Persist last-success catalogs per auth mode; never serve the other mode."""
 
     def __init__(
         self,
@@ -29,24 +47,30 @@ class ModelCatalogSnapshotManager:
         *,
         ttl_seconds: int = MODEL_CATALOG_SNAPSHOT_TTL_SECONDS,
         now: Callable[[], datetime] | None = None,
+        current_mode: Callable[[], str] | None = None,
     ) -> None:
         self.store = store
         self.fetch_catalog = fetch_catalog
         self.ttl_seconds = ttl_seconds
         self._now = now or (lambda: datetime.now(timezone.utc))
+        self._current_mode = current_mode or (lambda: MODE_GATEWAY)
         self._lock = threading.Lock()
         self._loading = False
         self._idle = threading.Event()
         self._idle.set()
 
     def get(self) -> dict[str, Any]:
-        snapshot = self._load()
-        if self._is_stale(snapshot):
+        mode = self._mode()
+        state = self._load_state()
+        snapshot = self._bucket(state, mode)
+        if self._is_stale(snapshot) or self._bucket_mode(snapshot) not in (None, mode):
             self.refresh_background()
-            snapshot = self._load()
-        return self._response(snapshot)
+            state = self._load_state()
+            snapshot = self._bucket(state, mode)
+        return self._response(snapshot, mode)
 
     def refresh(self) -> dict[str, Any]:
+        mode = self._mode()
         with self._lock:
             owner = not self._loading
             if owner:
@@ -54,15 +78,17 @@ class ModelCatalogSnapshotManager:
                 self._idle.clear()
         if not owner:
             self._idle.wait()
-            snapshot = self._load()
-            if snapshot.get("last_error") and self._is_stale(snapshot):
+            snapshot = self._bucket(self._load_state(), mode)
+            if snapshot.get("last_error") and (
+                self._is_stale(snapshot) or self._bucket_mode(snapshot) not in (None, mode)
+            ):
                 raise ModelCatalogSnapshotError(str(snapshot["last_error"]))
-            return self._response(snapshot)
+            return self._response(snapshot, mode)
         try:
             self._refresh_once()
         finally:
             self._finish_refresh()
-        return self._response(self._load())
+        return self._response(self._bucket(self._load_state(), mode), mode)
 
     def refresh_background(self) -> bool:
         with self._lock:
@@ -79,9 +105,12 @@ class ModelCatalogSnapshotManager:
             return True
 
     def mark_stale(self) -> None:
-        snapshot = self._load()
+        mode = self._mode()
+        state = self._load_state()
+        snapshot = self._bucket(state, mode)
         snapshot["stale"] = True
-        self._save(snapshot, updated_by="runtime-config")
+        self._put_bucket(state, mode, snapshot)
+        self._save_state(state, updated_by="runtime-config")
         self.refresh_background()
 
     def wait_for_idle(self, timeout: float | None = None) -> None:
@@ -101,12 +130,19 @@ class ModelCatalogSnapshotManager:
             self._idle.set()
 
     def _refresh_once(self) -> None:
+        mode = self._mode()
         try:
             catalog, node_id = self.fetch_catalog()
+            catalog = self._without_secrets(catalog)
+            fetched_mode = infer_catalog_mode(catalog) or mode
             now = self._utc_now()
-            self._save(
+            state = self._load_state()
+            self._put_bucket(
+                state,
+                fetched_mode,
                 {
-                    "catalog": self._without_secrets(catalog),
+                    "catalog": catalog,
+                    "auth_mode": fetched_mode,
                     "fetched_at": now.isoformat(timespec="seconds"),
                     "expires_at": (now + timedelta(seconds=self.ttl_seconds)).isoformat(timespec="seconds"),
                     "node_id": node_id,
@@ -114,48 +150,109 @@ class ModelCatalogSnapshotManager:
                     "last_error": None,
                     "last_error_at": None,
                 },
-                updated_by="model-catalog-refresh",
             )
+            if fetched_mode != mode:
+                current = self._bucket(state, mode)
+                current.update(
+                    stale=True,
+                    last_error=f"refreshed catalog is {fetched_mode}, current mode is {mode}",
+                    last_error_at=now.isoformat(timespec="seconds"),
+                )
+                self._put_bucket(state, mode, current)
+            self._save_state(state, updated_by="model-catalog-refresh")
         except Exception as exc:
-            snapshot = self._load()
+            state = self._load_state()
+            snapshot = self._bucket(state, mode)
             snapshot.update(
                 stale=True,
                 last_error=str(exc),
                 last_error_at=self._utc_now().isoformat(timespec="seconds"),
             )
-            self._save(snapshot, updated_by="model-catalog-refresh")
+            self._put_bucket(state, mode, snapshot)
+            self._save_state(state, updated_by="model-catalog-refresh")
             raise
 
-    def _response(self, snapshot: dict[str, Any]) -> dict[str, Any]:
-        stale = self._is_stale(snapshot)
+    def _response(self, snapshot: dict[str, Any], mode: str) -> dict[str, Any]:
+        catalog = copy.deepcopy(snapshot.get("catalog"))
+        bucket_mode = self._bucket_mode(snapshot)
+        mismatch = bool(catalog) and bucket_mode not in (None, mode)
+        if mismatch:
+            catalog = {}
+        stale = mismatch or self._is_stale(snapshot) or not catalog
         with self._lock:
             loading = self._loading
-        catalog = copy.deepcopy(snapshot.get("catalog"))
         return {
-            "catalog": catalog if catalog is not None else {},
+            "catalog": catalog if catalog else {},
             "catalog_meta": {
-                "ready": catalog is not None,
+                "ready": bool(catalog) and not mismatch,
                 "stale": stale,
                 "loading": loading,
                 "pending": stale,
-                "fetched_at": snapshot.get("fetched_at"),
-                "expires_at": snapshot.get("expires_at"),
-                "node_id": snapshot.get("node_id"),
+                "auth_mode": mode,
+                "fetched_at": None if mismatch else snapshot.get("fetched_at"),
+                "expires_at": None if mismatch else snapshot.get("expires_at"),
+                "node_id": None if mismatch else snapshot.get("node_id"),
                 "last_error": snapshot.get("last_error"),
                 "last_error_at": snapshot.get("last_error_at"),
             },
         }
 
-    def _load(self) -> dict[str, Any]:
-        value = self.store.get_platform_setting(MODEL_CATALOG_SNAPSHOT_KEY)
-        return copy.deepcopy(value) if isinstance(value, dict) else {}
+    def _mode(self) -> str:
+        mode = str(self._current_mode() or MODE_GATEWAY).strip().lower()
+        return mode if mode in VALID_MODES else MODE_GATEWAY
 
-    def _save(self, snapshot: dict[str, Any], *, updated_by: str) -> None:
+    def _load_state(self) -> dict[str, Any]:
+        value = self.store.get_platform_setting(MODEL_CATALOG_SNAPSHOT_KEY)
+        if not isinstance(value, dict):
+            return {"by_mode": {}}
+        if isinstance(value.get("by_mode"), dict):
+            return copy.deepcopy(value)
+        migrated = {"by_mode": {}}
+        catalog = value.get("catalog")
+        mode = infer_catalog_mode(catalog)
+        if mode and catalog is not None:
+            migrated["by_mode"][mode] = {
+                "catalog": copy.deepcopy(catalog),
+                "auth_mode": mode,
+                "fetched_at": value.get("fetched_at"),
+                "expires_at": value.get("expires_at"),
+                "node_id": value.get("node_id"),
+                "stale": bool(value.get("stale")),
+                "last_error": value.get("last_error"),
+                "last_error_at": value.get("last_error_at"),
+            }
+        return migrated
+
+    def _save_state(self, state: dict[str, Any], *, updated_by: str) -> None:
         self.store.set_platform_setting(
             MODEL_CATALOG_SNAPSHOT_KEY,
-            snapshot,
+            state,
             updated_by=updated_by,
         )
+
+    @staticmethod
+    def _bucket(state: dict[str, Any], mode: str) -> dict[str, Any]:
+        by_mode = state.get("by_mode")
+        if not isinstance(by_mode, dict):
+            return {}
+        bucket = by_mode.get(mode)
+        return copy.deepcopy(bucket) if isinstance(bucket, dict) else {}
+
+    @staticmethod
+    def _put_bucket(state: dict[str, Any], mode: str, snapshot: dict[str, Any]) -> None:
+        by_mode = state.setdefault("by_mode", {})
+        if not isinstance(by_mode, dict):
+            by_mode = {}
+            state["by_mode"] = by_mode
+        snapshot["auth_mode"] = mode
+        by_mode[mode] = snapshot
+
+    @staticmethod
+    def _bucket_mode(snapshot: dict[str, Any]) -> str | None:
+        mode = str(snapshot.get("auth_mode") or "").strip().lower()
+        if mode in VALID_MODES:
+            return mode
+        return infer_catalog_mode(snapshot.get("catalog"))
 
     def _is_stale(self, snapshot: dict[str, Any]) -> bool:
         if snapshot.get("catalog") is None or bool(snapshot.get("stale")):
