@@ -60,7 +60,6 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
-  const [name, setName] = useState('');
 
   const hostId = host?.id ?? '';
   const existingDirs = host?.projects.map((project) => project.dir) ?? [];
@@ -102,7 +101,6 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
     setRawEntries([]);
     setError(null);
     setShowHidden(false);
-    setName('');
     setBusy(false);
     void listDir('~');
   }, [open, hostId, listDir]);
@@ -139,7 +137,7 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
         setError(t('settings.remoteControl.awbHosts.projects.notADirectory', { path: resolved }));
         return;
       }
-      await rpc('ssh_project_add', { host: hostId, dir: resolved, name: name.trim() });
+      await rpc('ssh_project_add', { host: hostId, dir: resolved });
       toast.success(t('settings.remoteControl.awbHosts.browseDialog.added'));
       await onAdded();
       onOpenChange(false);
@@ -148,7 +146,7 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
     } finally {
       setBusy(false);
     }
-  }, [existingDirs, hostId, name, onAdded, onOpenChange, path, t]);
+  }, [existingDirs, hostId, onAdded, onOpenChange, path, t]);
 
   const hostLabel = host
     ? `${host.user}@${host.host}:${host.port}`
@@ -338,17 +336,6 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
               )}
             </div>
 
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t('settings.remoteControl.awbHosts.browseDialog.namePlaceholder')}
-              disabled={busy}
-              className="h-9 rounded-lg border bg-transparent px-3 text-13 outline-none"
-              style={{
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-primary)',
-              }}
-            />
           </div>
 
           <div

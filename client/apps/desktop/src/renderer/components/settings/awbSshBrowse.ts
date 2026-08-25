@@ -30,6 +30,8 @@ export function normalizeProjectDir(path: string): string {
   return trimmed.replace(/\/+$/, '');
 }
 
+export { sshProjectBasename as defaultProjectName, sshProjectDisplayName as displayProjectName } from '../../../shared/awbProfile';
+
 export function alreadyAdded(existing: readonly string[], path: string): boolean {
   const target = normalizeProjectDir(path);
   if (!target) return false;

@@ -2543,6 +2543,14 @@ def _is_valid_auth(auth: str, secret: str) -> bool:
     return False
 
 
+def _ssh_project_basename(directory: str) -> str:
+    """Default sidebar label: last segment of the remote path."""
+    cleaned = str(directory or "").strip().rstrip("/") or "/"
+    if cleaned == "/":
+        return "/"
+    return cleaned.rsplit("/", 1)[-1] or "/"
+
+
 def _host_projects(h: dict[str, Any]) -> list[dict[str, str]]:
     """Directories on this host the user opened as sidebar projects."""
     raw = h.get("projects")
@@ -2555,7 +2563,10 @@ def _host_projects(h: dict[str, Any]) -> list[dict[str, str]]:
         directory = str(item.get("dir") or "").strip()
         if not directory.startswith("/"):
             continue
-        out.append({"dir": directory, "name": str(item.get("name") or "").strip() or directory})
+        name = str(item.get("name") or "").strip()
+        if not name or name == directory:
+            name = _ssh_project_basename(directory)
+        out.append({"dir": directory, "name": name})
     return out
 
 
@@ -2596,7 +2607,7 @@ def add_ssh_project(
     projects = _host_projects(entry)
     if any(p["dir"] == directory for p in projects):
         raise FsError("project already exists for this directory", "ssh_duplicate_project")
-    projects.append({"dir": directory, "name": (name or "").strip() or directory})
+    projects.append({"dir": directory, "name": (name or "").strip() or _ssh_project_basename(directory)})
     entry["projects"] = projects
     _save_ssh_hosts(ssh_dir, hosts, uid=uid, gid=gid)
     return {"host": host_id, "dir": directory, "name": projects[-1]["name"]}

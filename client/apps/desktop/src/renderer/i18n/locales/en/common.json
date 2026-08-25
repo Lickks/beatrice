@@ -2858,7 +2858,6 @@
         },
         "browse": "Browse folders",
         "projects": {
-          "label": "Added projects",
           "notADirectory": "{{path}} is not a directory"
         },
         "browseDialog": {
@@ -2873,7 +2872,6 @@
           "listFailed": "Could not list this directory",
           "pathEmpty": "Choose a directory",
           "alreadyAdded": "{{path}} is already a project",
-          "namePlaceholder": "Project name (optional)",
           "cancel": "Cancel",
           "add": "Add as project",
           "added": "Added as a project"
@@ -4448,6 +4446,7 @@
     "limitRejected": "Plan limit reached; requests may be rejected",
     "limitWarning": "Approaching plan limit",
     "extraUsageEnabled": "Extra usage enabled",
+    "sharedNodeNote": "Shared node subscription",
     "costLine": "Cost this message: {{cost}}",
     "valueLine": "Token value this message: {{cost}}",
     "noBilledCost": "Cost unavailable for this message; showing usage only",

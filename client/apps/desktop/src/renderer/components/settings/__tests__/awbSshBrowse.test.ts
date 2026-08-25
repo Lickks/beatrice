@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   alreadyAdded,
+  defaultProjectName,
+  displayProjectName,
   filterBrowsableEntries,
   normalizeProjectDir,
   parentOf,
@@ -51,6 +53,17 @@ describe('awbSshBrowse helpers', () => {
       true,
     );
     expect(entries).toEqual([{ name: '.ssh', kind: 'dir', childPath: '/home/dev/.ssh' }]);
+  });
+
+  it('defaults the project name to the last path segment', () => {
+    expect(defaultProjectName('/home/dev/epm-platform')).toBe('epm-platform');
+    expect(defaultProjectName('/home/dev/epm-platform/')).toBe('epm-platform');
+    expect(defaultProjectName('/')).toBe('/');
+  });
+
+  it('treats a stored full path as unnamed', () => {
+    expect(displayProjectName('/home/dev/app', '/home/dev/app')).toBe('app');
+    expect(displayProjectName('生产部署', '/home/dev/app')).toBe('生产部署');
   });
 
   it('reads the resolved path from ssh_fs_list', () => {

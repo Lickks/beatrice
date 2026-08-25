@@ -3072,7 +3072,6 @@
         },
         "browse": "瀏覽目錄",
         "projects": {
-          "label": "已新增的專案",
           "notADirectory": "{{path}} 不是一個目錄"
         },
         "browseDialog": {
@@ -3087,7 +3086,6 @@
           "listFailed": "無法列出此目錄",
           "pathEmpty": "請選擇一個目錄",
           "alreadyAdded": "{{path}} 已新增為專案",
-          "namePlaceholder": "專案名稱（選填）",
           "cancel": "取消",
           "add": "新增為專案",
           "added": "已新增為專案"
@@ -4418,6 +4416,7 @@
     "limitRejected": "已觸發套餐限額，請求可能被拒絕",
     "limitWarning": "接近套餐限額",
     "extraUsageEnabled": "額外用量已啟用",
+    "sharedNodeNote": "節點共享訂閱",
     "costLine": "本輪消耗：{{cost}}",
     "valueLine": "本輪 token 價值：{{cost}}",
     "noBilledCost": "本輪費用暫不可用，僅顯示用量",

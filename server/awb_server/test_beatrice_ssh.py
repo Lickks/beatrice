@@ -201,11 +201,18 @@ def test_one_host_can_hold_several_projects(tmp_path: Path) -> None:
     assert [p["dir"] for p in list_ssh_hosts(d)[0]["projects"]] == ["/srv/app", "/etc/nginx"]
 
 
-def test_project_name_defaults_to_the_directory(tmp_path: Path) -> None:
+def test_project_name_defaults_to_the_directory_basename(tmp_path: Path) -> None:
     d = _ssh_dir(tmp_path)
     add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
     add_ssh_project(d, host_id="web-1", directory="/srv/app")
-    assert list_ssh_hosts(d)[0]["projects"][0]["name"] == "/srv/app"
+    assert list_ssh_hosts(d)[0]["projects"][0]["name"] == "app"
+
+
+def test_legacy_full_path_name_is_shown_as_basename(tmp_path: Path) -> None:
+    d = _ssh_dir(tmp_path)
+    add_ssh_host(d, id="web-1", host="h", port=22, user="u", auth="key", secret="k")
+    add_ssh_project(d, host_id="web-1", directory="/home/dev/epm-platform", name="/home/dev/epm-platform")
+    assert list_ssh_hosts(d)[0]["projects"][0]["name"] == "epm-platform"
 
 
 def test_project_rejects_relative_dir_and_unknown_host(tmp_path: Path) -> None:

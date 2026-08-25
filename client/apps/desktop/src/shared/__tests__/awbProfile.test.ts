@@ -3,6 +3,8 @@ import {
   parseAwbWorkdirParts,
   parseSshProjectWorkingDir,
   reconstructSshProjectWorkingDir,
+  sshProjectBasename,
+  sshProjectDisplayName,
   sshScratchWorkspaceName,
   type AwbPublicSnapshot,
 } from '../awbProfile';
@@ -60,5 +62,13 @@ describe('awbProfile renderer boundary', () => {
     expect(reconstructSshProjectWorkingDir('/home/dev', 'awb')).toBeNull();
     expect(reconstructSshProjectWorkingDir('/home/dev', 'host-a', 'device-1')).toBeNull();
     expect(sshScratchWorkspaceName('ssh://测试服务器/home/dev')).toMatch(/^ssh-/);
+  });
+
+  it('defaults an SSH project label to the last path segment', () => {
+    expect(sshProjectBasename('/home/dev/epm-platform')).toBe('epm-platform');
+    expect(sshProjectBasename('/home/dev/epm-platform/')).toBe('epm-platform');
+    expect(sshProjectBasename('/')).toBe('/');
+    expect(sshProjectDisplayName('/home/dev/app', '/home/dev/app')).toBe('app');
+    expect(sshProjectDisplayName('生产部署', '/home/dev/app')).toBe('生产部署');
   });
 });

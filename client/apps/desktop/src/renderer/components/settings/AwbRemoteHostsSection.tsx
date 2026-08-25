@@ -80,68 +80,6 @@ async function rpc(method: string, params?: Record<string, unknown>): Promise<un
   return (res as { result?: unknown }).result;
 }
 
-function HostProjects({
-  host,
-  onChanged,
-}: {
-  host: AwbHost;
-  onChanged: () => Promise<void> | void;
-}) {
-  const { t } = useTranslation();
-  const [busy, setBusy] = useState(false);
-
-  const remove = useCallback(
-    async (target: string) => {
-      setBusy(true);
-      try {
-        await rpc('ssh_project_remove', { host: host.id, dir: target });
-        await onChanged();
-      } catch (e) {
-        toast.error(String(e instanceof Error ? e.message : e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [host.id, onChanged],
-  );
-
-  if (host.projects.length === 0) return null;
-
-  return (
-    <div className="flex flex-col gap-2 pb-4 pl-16 pr-5">
-      <span className="text-12" style={{ color: 'var(--settings-integration-subtitle)' }}>
-        {t('settings.remoteControl.awbHosts.projects.label')}
-      </span>
-      <ul className="flex flex-col gap-1">
-        {host.projects.map((project) => (
-          <li key={project.dir} className="flex items-center gap-2">
-            <span
-              className="min-w-0 flex-1 truncate text-13"
-              style={{ color: 'var(--settings-section-title)' }}
-              title={project.dir}
-            >
-              {project.name === project.dir ? project.dir : `${project.name} · ${project.dir}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => void remove(project.dir)}
-              disabled={busy}
-              aria-label={t('settings.remote.button.remove')}
-              className={cn(
-                'flex h-7 w-7 items-center justify-center rounded-full transition-colors',
-                busy && 'cursor-not-allowed opacity-60',
-              )}
-              style={{ color: 'var(--settings-integration-subtitle)' }}
-            >
-              <Trash2 size={14} />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function LabeledInput({
   label,
   placeholder,
@@ -519,7 +457,6 @@ export function AwbRemoteHostsSection() {
                 </button>
               </div>
               </div>
-              <HostProjects host={h} onChanged={refreshAfterProjectChange} />
             </li>
           ))}
         </ul>

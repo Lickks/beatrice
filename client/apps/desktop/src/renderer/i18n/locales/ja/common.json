@@ -3072,7 +3072,6 @@
         },
         "browse": "ディレクトリを閲覧",
         "projects": {
-          "label": "追加済みプロジェクト",
           "notADirectory": "{{path}} はディレクトリではありません"
         },
         "browseDialog": {
@@ -3087,7 +3086,6 @@
           "listFailed": "このディレクトリを一覧できません",
           "pathEmpty": "ディレクトリを選択してください",
           "alreadyAdded": "{{path}} はすでにプロジェクトです",
-          "namePlaceholder": "プロジェクト名（任意）",
           "cancel": "キャンセル",
           "add": "プロジェクトとして追加",
           "added": "プロジェクトとして追加しました"
@@ -4418,6 +4416,7 @@
     "limitRejected": "プランの上限に到達しました。リクエストが拒否される可能性があります",
     "limitWarning": "プランの上限に近づいています",
     "extraUsageEnabled": "追加使用量が有効です",
+    "sharedNodeNote": "ノード共有サブスクリプション",
     "costLine": "このメッセージの消費: {{cost}}",
     "valueLine": "このメッセージの token 価値: {{cost}}",
     "noBilledCost": "このメッセージの料金は現在取得できないため、使用量のみ表示しています",

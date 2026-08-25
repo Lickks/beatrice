@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { createLogger } from '@/lib/logger';
+import { sshProjectDisplayName } from '../../shared/awbProfile';
 
 const log = createLogger('useKnownAwbProjects');
 
@@ -80,7 +81,7 @@ function parseSshProjects(result: unknown): KnownAwbProject[] {
       if (!dir.startsWith('/')) continue;
       rows.push({
         workingDir: `ssh://${host}${dir.replace(/\/+$/, '') || '/'}`,
-        name: String((p as { name?: unknown })?.name ?? '').trim() || dir,
+        name: sshProjectDisplayName(String((p as { name?: unknown })?.name ?? ''), dir),
         hostLabel: user && hostname ? `${user}@${hostname}` : host,
         host,
       });

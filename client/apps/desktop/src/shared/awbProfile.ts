@@ -26,6 +26,21 @@ export function buildSshProjectWorkingDir(host: string, dir: string): string {
   return `${SSH_WORKDIR_SCHEME}${host}${abs || '/'}`;
 }
 
+export function sshProjectBasename(dir: string): string {
+  const cleaned = dir.trim().replace(/\/+$/, '') || '/';
+  if (cleaned === '/') return '/';
+  const idx = cleaned.lastIndexOf('/');
+  return idx < 0 ? cleaned : cleaned.slice(idx + 1) || '/';
+}
+
+/** Older rows stored the full path as the name; treat those as unnamed. */
+export function sshProjectDisplayName(name: string | null | undefined, dir: string): string {
+  const trimmed = (name ?? '').trim();
+  const cleaned = dir.trim().replace(/\/+$/, '') || '/';
+  if (!trimmed || trimmed === dir.trim() || trimmed === cleaned) return sshProjectBasename(dir);
+  return trimmed;
+}
+
 /**
  * Canonical SSH-project cwd: `ssh://<hostId>/<abs>`.
  *
