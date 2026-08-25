@@ -134,7 +134,6 @@ def probe_host_sandbox() -> dict[str, Any]:
     argv: list[str] = [
         "bwrap",
         "--die-with-parent",
-        "--new-session",
         "--unshare-pid",
         "--unshare-ipc",
         "--unshare-uts",
@@ -704,6 +703,7 @@ def build_bwrap_command(
     readonly_personal: bool = False,
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
+    new_session: bool = True,
 ) -> list[str]:
     """Build ``bwrap`` argv: only personal_root is writable; minimal ro runtime.
 
@@ -724,6 +724,11 @@ def build_bwrap_command(
     (SSH helper): they need a specific host bundle and a writable socket dir
     without taking the whole cc-mgr / Claude tool set. Writable extra binds
     must stay under ``personal_root``.
+
+    ``new_session=False`` keeps the sandbox in the caller's process group so a
+    short-lived ``Popen`` (``git_exec`` / ``workspace_exec`` / doctor smoke) can
+    ``wait()`` bwrap itself. Interactive /term, cc-mgr and the SSH helper keep
+    the default True.
     """
     if not cmd:
         raise IsolationError("empty command for bwrap", "isolation_sandbox_empty_cmd")
@@ -752,42 +757,47 @@ def build_bwrap_command(
     args: list[str] = [
         "bwrap",
         "--die-with-parent",
-        "--new-session",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--hostname",
-        f"awb-{op.name}"[:63] or "awb-op",
-        # No --clearenv: bwrap children inherit the wrapper's environment by
-        # default, and spawn_as_operator already starts bwrap with the allowlisted
-        # env via Popen env=. Injecting env with --setenv would put every key
-        # (incl. ANTHROPIC_API_KEY) into the process cmdline, visible through
-        # /proc/<pid>/cmdline and `ps` inside the sandbox.
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--tmpfs",
-        "/var/tmp",
-        "--tmpfs",
-        "/run",
-        "--dir",
-        "/var",
-        "--dir",
-        "/etc",
-        "--dir",
-        "/opt",
-        "--dir",
-        "/opt/awb",
-        "--dir",
-        "/data",
-        "--dir",
-        "/data/operators",
-        "--chdir",
-        str(work),
     ]
+    if new_session:
+        args.append("--new-session")
+    args.extend(
+        [
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--hostname",
+            f"awb-{op.name}"[:63] or "awb-op",
+            # No --clearenv: bwrap children inherit the wrapper's environment by
+            # default, and spawn_as_operator already starts bwrap with the allowlisted
+            # env via Popen env=. Injecting env with --setenv would put every key
+            # (incl. ANTHROPIC_API_KEY) into the process cmdline, visible through
+            # /proc/<pid>/cmdline and `ps` inside the sandbox.
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/var/tmp",
+            "--tmpfs",
+            "/run",
+            "--dir",
+            "/var",
+            "--dir",
+            "/etc",
+            "--dir",
+            "/opt",
+            "--dir",
+            "/opt/awb",
+            "--dir",
+            "/data",
+            "--dir",
+            "/data/operators",
+            "--chdir",
+            str(work),
+        ]
+    )
 
     # Minimal ro OS runtime (presence-checked for slim images / multi-arch).
     for host in (
@@ -928,6 +938,7 @@ def spawn_as_operator(
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
     enforce_workspace_quota: bool = True,
+    new_session: bool = True,
 ) -> subprocess.Popen:
     """Spawn ``cmd`` as the operator's Linux identity.
 
@@ -937,6 +948,11 @@ def spawn_as_operator(
     cc-mgr / Claude CLI tooling inside the sandbox (see ``build_bwrap_command``).
     Pass ``extra_ro_binds`` / ``extra_binds`` for non-agent daemons that still
     need a specific bundle or socket directory.
+
+    ``new_session`` defaults True for daemons and interactive shells. Short-lived
+    commands that the caller ``wait()``s must pass False — ``bwrap --new-session``
+    makes a session leader whose pid-namespace children reparent to container
+    PID 1, and a Python PID 1 never reaps them.
 
     Personal workspace quota: over quota ⇒ refuse to start agent/cc-mgr
     processes (L2 gate, covers new turns/daemons); interactive /term may still
@@ -998,6 +1014,7 @@ def spawn_as_operator(
             extra_ro_binds=extra_ro_binds,
             extra_binds=extra_binds,
             readonly_personal=readonly_personal,
+            new_session=new_session,
         )
         # bwrap runs as root to set up the mount namespace, then setpriv drops
         # to the operator uid inside. Do not preexec setuid the outer process.
@@ -1527,6 +1544,7 @@ def _sandbox_shell_smoke(op: Operator, settings: Settings) -> tuple[bool, str]:
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
             enforce_workspace_quota=False,
+            new_session=False,
         )
         out, _ = proc.communicate(timeout=15.0)
     except Exception as e:  # noqa: BLE001

@@ -863,6 +863,13 @@ def test_build_bwrap_command_shape() -> None:
             assert getattr(e, "code", "") == "isolation_sandbox_cwd_escape"
         else:
             raise AssertionError("expected isolation_sandbox_cwd_escape")
+        assert "--new-session" in argv
+        short_argv = build_bwrap_command(
+            op, ["git", "status"], cwd=cwd, uid=30001, gid=30001, new_session=False
+        )
+        assert "--new-session" not in short_argv
+        assert "--die-with-parent" in short_argv
+        assert "--unshare-pid" in short_argv
 
 
 def test_build_bwrap_command_extra_binds_for_ssh_helper() -> None:
@@ -893,6 +900,7 @@ def test_build_bwrap_command_extra_binds_for_ssh_helper() -> None:
             extra_binds=[str(sock_dir)],
         )
         joined = " ".join(argv)
+        assert "--new-session" in argv
         assert f"--ro-bind {bundle.resolve()} {bundle.resolve()}" in joined
         assert f"--bind {sock_dir.resolve()} {sock_dir.resolve()}" in joined
         assert f"--bind {root.resolve()} {root.resolve()}" not in joined

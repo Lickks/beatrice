@@ -69,6 +69,53 @@ class WorkspaceExecPureTests(unittest.TestCase):
         self.assertEqual(result["exitCode"], -1)
         self.assertEqual(result["spawnError"], "empty command")
 
+    def test_run_workspace_command_disables_new_session(self) -> None:
+        op = type(
+            "Op",
+            (),
+            {
+                "isolation_mode": "os_user_sandbox",
+                "personal_root": str(self.personal),
+                "home_dir": str(self.personal / "home"),
+                "unix_user": "awb_test",
+                "unix_uid": 30001,
+                "unix_gid": 30001,
+            },
+        )()
+        seen: dict[str, object] = {}
+
+        class _Proc:
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return b"ok\n", b""
+
+        from unittest import mock
+
+        def _fake_spawn(*_a, **kwargs):
+            seen.update(kwargs)
+            return _Proc()
+
+        with (
+            mock.patch(
+                "awb_server.workspace_exec.operator_identity",
+                return_value=type(
+                    "Identity",
+                    (),
+                    {
+                        "unix_user": "awb_test",
+                        "unix_uid": 30001,
+                        "unix_gid": 30001,
+                        "home_dir": self.personal / "home",
+                    },
+                )(),
+            ),
+            mock.patch("awb_server.workspace_exec.spawn_as_operator", side_effect=_fake_spawn),
+        ):
+            result = run_workspace_command(Settings(), op, self.root, "echo ok")
+        self.assertEqual(result["exitCode"], 0)
+        self.assertIs(seen.get("new_session"), False)
+
 
 class WorkspaceExecRpcTests(unittest.TestCase):
     def setUp(self) -> None:

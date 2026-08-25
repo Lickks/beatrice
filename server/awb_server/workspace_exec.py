@@ -150,6 +150,7 @@ def run_workspace_command(
             stderr=subprocess.PIPE,
             include_agent_tools=False,
             hide_paths=discover_term_hide_paths(operator),
+            new_session=False,
         )
     except IsolationError as e:
         return _result(

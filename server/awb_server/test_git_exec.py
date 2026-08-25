@@ -142,3 +142,39 @@ def test_run_git_exec_rejects_denied_argv_before_spawn(tmp_path: Path) -> None:
     ws.mkdir(parents=True)
     with pytest.raises(GitExecError):
         run_git_exec(Settings(), op, ws, argv=["clone", "x"])
+
+
+def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from awb_server.config import Settings
+    from awb_server.store import Operator
+    import awb_server.git_exec as git_exec_mod
+
+    class _Proc:
+        returncode = 0
+
+        def communicate(self, input=None, timeout=None):
+            return b"", b""
+
+    seen: dict[str, object] = {}
+
+    def _fake_spawn(*_a, **kwargs):
+        seen.update(kwargs)
+        return _Proc()
+
+    monkeypatch.setattr(git_exec_mod, "build_git_env", lambda *_a, **_k: {"HOME": str(tmp_path)})
+    monkeypatch.setattr(git_exec_mod, "spawn_as_operator", _fake_spawn)
+    op = Operator(
+        id="op1",
+        name="op1",
+        display_name="op1",
+        personal_root=str(tmp_path),
+        created_at="2026-08-22T00:00:00Z",
+        unix_user="awb_op1",
+        unix_uid=10001,
+        unix_gid=10001,
+        home_dir=str(tmp_path / "home"),
+    )
+    ws = tmp_path / "workspaces" / "proj"
+    ws.mkdir(parents=True)
+    run_git_exec(Settings(), op, ws, argv=["status"])
+    assert seen.get("new_session") is False

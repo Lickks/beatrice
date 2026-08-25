@@ -10,7 +10,9 @@ Two hard rules:
   and run in-process, but this module also writes (``add`` / ``commit`` /
   ``push``). A root-written ``.git/index`` or ``ORIG_HEAD`` would break every
   later git call from cc-mgr and /term, so every command goes through
-  ``spawn_as_operator`` with the same isolation as /term.
+  ``spawn_as_operator`` with the same isolation as /term, except
+  ``new_session=False`` so short-lived git does not become a session-leader
+  zombie under a Python PID 1.
 - **Fixed command allowlist.** argv is a positional array (never a shell line);
   the subcommand must be on the read or write allowlist and side-effect options
   (``--upload-pack``, ``--exec``, ``--output``, external diff/textconv) are
@@ -285,6 +287,7 @@ def run_git_exec(
                 stderr=subprocess.PIPE,
                 include_agent_tools=False,
                 hide_paths=discover_term_hide_paths(operator),
+                new_session=False,
             )
         except IsolationError as e:
             raise GitExecError(e.message, e.code) from e

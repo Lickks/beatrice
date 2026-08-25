@@ -109,6 +109,7 @@ services:
       - "8789:8788"
     cap_add: [SYS_ADMIN]
     security_opt: [seccomp=unconfined, apparmor=unconfined]
+    init: true
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
       interval: 5s
@@ -142,6 +143,7 @@ services:
       - "8790:8788"
     cap_add: [SYS_ADMIN]
     security_opt: [seccomp=unconfined, apparmor=unconfined]
+    init: true
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8788/health"]
       interval: 5s
