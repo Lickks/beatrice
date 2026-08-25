@@ -7555,9 +7555,6 @@
       "imagePreview": {
         "loadFailed": "无法加载图片",
         "viewLarge": "查看大图"
-      },
-      "sshRoot": {
-        "workspaceRoot": "本工作区"
       }
     },
     "search": {

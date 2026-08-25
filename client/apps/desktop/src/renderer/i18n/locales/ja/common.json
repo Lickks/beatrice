@@ -7502,9 +7502,6 @@
       "imagePreview": {
         "loadFailed": "画像を読み込めません",
         "viewLarge": "拡大表示"
-      },
-      "sshRoot": {
-        "workspaceRoot": "ワークスペース"
       }
     },
     "search": {

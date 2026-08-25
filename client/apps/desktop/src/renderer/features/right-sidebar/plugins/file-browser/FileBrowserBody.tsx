@@ -69,7 +69,6 @@ import { useGitDecorations } from '@/features/cc-agent/workdir-browse/hooks/useG
 import { useFileContent } from '@/features/cc-agent/workdir-browse/hooks/useFileContent';
 import { useConfirmSwitchAwayIfDirty } from '@/features/cc-agent/workdir-browse/hooks/useConfirmSwitchAwayIfDirty';
 import { useProjectFileList } from '@/features/cc-agent/workdir-browse/hooks/useProjectFileList';
-import { useSshRoot } from '@/features/cc-agent/workdir-browse/hooks/useSshRoot';
 import { useRevealFileInTree } from '@/features/cc-agent/workdir-browse/hooks/useRevealFileInTree';
 import { useWorkdirUpload } from '@/features/cc-agent/workdir-browse/hooks/useWorkdirUpload';
 import { useWorkdirDownload } from '@/features/cc-agent/workdir-browse/hooks/useWorkdirDownload';
@@ -139,9 +138,6 @@ interface FileBrowserBodyProps {
 }
 
 export function FileBrowserBody({ state, ctx }: FileBrowserBodyProps) {
-  // Which root this panel shows: the session's workspace, or the SSH host it
-  // is bound to. Hook runs before the early return to keep hook order stable.
-  const sshRoot = useSshRoot(ctx.sessionId ?? null, ctx.workdir ?? '');
   if (!ctx.workdir) {
     return <NoWorkdirPlaceholder />;
   }
@@ -149,45 +145,8 @@ export function FileBrowserBody({ state, ctx }: FileBrowserBodyProps) {
     <FileBrowserBodyWithWorkdir
       state={state}
       ctx={ctx}
-      workdir={sshRoot.workdir}
-      sshRoot={sshRoot}
+      workdir={ctx.workdir}
     />
-  );
-}
-
-/** Root switcher, shown only when the session is bound to an SSH target. */
-function SshRootSwitcher({ sshRoot }: { sshRoot: ReturnType<typeof useSshRoot> }) {
-  const { t } = useTranslation();
-  if (!sshRoot.target) return null;
-  const label = `${sshRoot.target.host}${sshRoot.target.cwd ? `:${sshRoot.target.cwd}` : ''}`;
-  return (
-    <div className="flex shrink-0 items-center gap-1 px-2 pb-1 text-xs">
-      <button
-        type="button"
-        className={cn(
-          'rounded px-1.5 py-0.5',
-          !sshRoot.useSsh
-            ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)]'
-            : 'text-[var(--text-tertiary)]',
-        )}
-        onClick={() => sshRoot.select(false)}
-      >
-        {t('ccAgent.workdirBrowse.sshRoot.workspaceRoot')}
-      </button>
-      <button
-        type="button"
-        className={cn(
-          'min-w-0 truncate rounded px-1.5 py-0.5',
-          sshRoot.useSsh
-            ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)]'
-            : 'text-[var(--text-tertiary)]',
-        )}
-        title={label}
-        onClick={() => sshRoot.select(true)}
-      >
-        {label}
-      </button>
-    </div>
   );
 }
 
@@ -200,8 +159,7 @@ function FileBrowserBodyWithWorkdir({
   state,
   ctx,
   workdir,
-  sshRoot,
-}: FileBrowserBodyProps & { workdir: string; sshRoot: ReturnType<typeof useSshRoot> }) {
+}: FileBrowserBodyProps & { workdir: string }) {
   const { t } = useTranslation();
   const { confirm: confirmDialog } = useConfirmDialog();
   // 会话归属三路:local / SSH(remoteHostId)/ device-link(deviceId)。
@@ -912,7 +870,6 @@ function FileBrowserBodyWithWorkdir({
             内部 `min-h-0 flex-1` 拿不到明确高度,FileTreeView 的 overflow-y-auto
             就滚不动了(2026-06-30 用户实测 bug)。 */}
         <div className={cn('flex min-h-0 flex-1 flex-col', mode !== 'tree' && 'hidden')}>
-          <SshRootSwitcher sshRoot={sshRoot} />
           <FileFilterInput value={filterQuery} onChange={setFilterQuery} />
           {filterQuery ? (
             <FilterResultList
