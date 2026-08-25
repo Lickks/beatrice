@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { recentWorkdirsStore } from '@/lib/recentWorkdirsStore';
 import { AwbDeleteProjectDialog } from '@/components/awb/AwbDeleteProjectDialog';
+import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import {
   awbWorkspaceNameFromWorkingDir,
   deleteAwbProject,
@@ -299,6 +300,7 @@ export function FolderPickerPopover({
     async (workspaceName: string) => {
       try {
         const { removedSessionIds } = await deleteAwbProject(workspaceName);
+        await refreshKnownAwbProjects();
         // 正在看的会话被连带删掉时留在原地会是一具空壳，跳回列表。
         if (removedSessionIds.some((id) => location.pathname.includes(id))) {
           navigate('/cc-agent');

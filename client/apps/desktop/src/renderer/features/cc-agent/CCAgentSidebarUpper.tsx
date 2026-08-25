@@ -2546,6 +2546,7 @@ function ExpandedView({
         const removed = new Set(removedSessionIds);
         handleClearSelection();
         railPanelStore.closeAll();
+        await refreshKnownAwbProjects();
         await refreshSessions();
         void refreshWorktrees();
         if (viewedSessionId && removed.has(viewedSessionId)) {

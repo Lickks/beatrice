@@ -41,6 +41,24 @@ const FALLBACK_WORKSPACE = 'default';
 
 let cache: KnownAwbProject[] = [];
 const listeners = new Set<(rows: KnownAwbProject[]) => void>();
+let hookSubscriberCount = 0;
+let awbChangeUnsubscribe: (() => void) | null = null;
+
+function subscribeToAwbWorkspaceChanges(): void {
+  if (awbChangeUnsubscribe) return;
+  const api = window.electronAPI?.awb;
+  if (!api?.onChanged) return;
+  // workspace_delete / login / logout already broadcast this; one module-level
+  // listener is enough even though the sidebar mounts several grouping hooks.
+  awbChangeUnsubscribe = api.onChanged(() => {
+    void refreshKnownAwbProjects();
+  });
+}
+
+function unsubscribeFromAwbWorkspaceChanges(): void {
+  awbChangeUnsubscribe?.();
+  awbChangeUnsubscribe = null;
+}
 
 function unwrap(res: unknown): unknown {
   return (res as { result?: unknown } | null)?.result ?? res;
@@ -107,9 +125,13 @@ export function useKnownAwbProjects(): KnownAwbProject[] {
 
   useEffect(() => {
     listeners.add(onChange);
+    hookSubscriberCount += 1;
+    if (hookSubscriberCount === 1) subscribeToAwbWorkspaceChanges();
     void refreshKnownAwbProjects();
     return () => {
       listeners.delete(onChange);
+      hookSubscriberCount -= 1;
+      if (hookSubscriberCount === 0) unsubscribeFromAwbWorkspaceChanges();
     };
   }, [onChange]);
 
