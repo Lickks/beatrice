@@ -456,3 +456,61 @@ export type ReviewPushResult =
   | ReviewPushPushedResult
   | ReviewPushNeedsForceResult
   | ReviewPushNeedsConfirmResult;
+
+export interface ReviewLocalBranch {
+  name: string;
+  upstream: string | null;
+  oid: string;
+  committerDate: number;
+  current: boolean;
+}
+
+export interface ReviewLocalBranchListData {
+  scope: ReviewScope;
+  currentBranch: string | null;
+  isDetached: boolean;
+  dirtyFileCount: number;
+  managedWorktreeBranch: string | null;
+  branches: ReviewLocalBranch[];
+}
+
+export interface ReviewSwitchRequest {
+  sessionId: string;
+  branchName: string;
+  create?: boolean;
+  confirmLeaveManaged?: boolean;
+}
+
+export type ReviewSwitchOverwriteIssue =
+  | 'tracked-changes-would-be-overwritten'
+  | 'untracked-changes-would-be-overwritten';
+
+export interface ReviewSwitchSwitchedResult {
+  kind: 'switched' | 'created' | 'already-on-branch';
+  data: ReviewData;
+  branchName: string;
+}
+
+export interface ReviewSwitchNeedsCommitResult {
+  kind: 'needs-commit';
+  data: ReviewData;
+  branchName: string;
+  create: boolean;
+  issue: ReviewSwitchOverwriteIssue;
+  paths: string[];
+  extraPathCount: number;
+  stderr: string;
+}
+
+export interface ReviewSwitchNeedsLeaveManagedResult {
+  kind: 'needs-leave-managed';
+  data: ReviewData;
+  branchName: string;
+  create: boolean;
+  managedBranch: string;
+}
+
+export type ReviewSwitchResult =
+  | ReviewSwitchSwitchedResult
+  | ReviewSwitchNeedsCommitResult
+  | ReviewSwitchNeedsLeaveManagedResult;

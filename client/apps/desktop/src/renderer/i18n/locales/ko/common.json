@@ -4872,6 +4872,28 @@
         "tooManyFiles": "이 브랜치 diff에는 {{count}}개 파일이 있어 {{limit}}개 파일 상한을 초과했습니다. 로드를 중지했습니다.",
         "unborn": "현재 브랜치에 아직 커밋이 없어 브랜치 diff를 계산할 수 없습니다."
       },
+      "switcher": {
+        "triggerAria": "Git 브랜치 전환",
+        "searchPlaceholder": "브랜치 검색",
+        "empty": "일치하는 브랜치가 없습니다",
+        "readOnly": "이 세션에서는 브랜치를 전환할 수 없습니다",
+        "createAction": "새 브랜치를 만들고 전환…",
+        "createTitle": "새 브랜치를 만들고 전환",
+        "createDesc": "현재 HEAD에서 로컬 브랜치를 만들고 성공하면 바로 전환합니다.",
+        "createPlaceholder": "새 브랜치 이름",
+        "createConfirm": "만들고 전환",
+        "blockedTitle": "변경을 커밋한 뒤 브랜치 전환",
+        "blockedDesc": "전환하면 다음 파일이 덮어씌워집니다: {{paths}}{{extraPaths}}. 현재 변경을 먼저 커밋한 다음 {{branch}}(으)로 전환하세요.",
+        "blockedConfirm": "커밋하고 전환",
+        "extraPaths": " 외 {{count}}개 파일",
+        "leaveManagedTitle": "관리 브랜치에서 나가기",
+        "leaveManagedDesc": "이 세션은 관리 브랜치 {{managed}}에 있습니다. {{branch}}(으)로 전환해도 회수는 이 작업 트리를 대상으로 합니다.",
+        "leaveManagedConfirm": "계속 전환",
+        "toast": {
+          "switchSuccess": "{{branchName}} 브랜치로 전환했습니다",
+          "createSuccess": "{{branchName}} 브랜치를 만들고 전환했습니다"
+        }
+      },
       "capped": {
         "notice": "큰 diff라 파일을 하나씩 표시합니다({{count}}개 파일, 변경 {{lines}}줄).",
         "fileLoading": "파일 diff를 읽는 중…",

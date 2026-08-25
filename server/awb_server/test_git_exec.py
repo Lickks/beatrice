@@ -32,6 +32,8 @@ def test_write_commands_pass_and_are_marked() -> None:
     assert is_write_command(validate_argv(["commit", "-F", "-"]))
     assert is_write_command(validate_argv(["push", "--porcelain", "origin", "HEAD"]))
     assert is_write_command(validate_argv(["apply", "--cached", "-"]))
+    assert is_write_command(validate_argv(["switch", "--no-guess", "--", "main"]))
+    assert is_write_command(validate_argv(["switch", "--no-guess", "-c", "feat/x"]))
 
 
 @pytest.mark.parametrize(
@@ -42,6 +44,11 @@ def test_write_commands_pass_and_are_marked() -> None:
         ["-c", "core.pager=sh", "status"],
         ["fetch"],
         ["checkout", "main"],
+        ["switch", "--detach", "main"],
+        ["switch", "-c", "feat/x"],
+        ["switch", "--no-guess", "--orphan", "x"],
+        ["switch", "--no-guess", "--", "main", "--"],
+        ["switch", "--no-guess", "-c"],
     ],
 )
 def test_denied_subcommands(argv: list[str]) -> None:

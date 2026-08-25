@@ -4121,6 +4121,12 @@ interface ElectronAPI {
       sessionId: string;
       includeUnstaged?: boolean;
     }) => Promise<{ message: string | null }>;
+    localBranches: (params: {
+      sessionId: string;
+    }) => Promise<import('@/lib/gitReview.types').ReviewLocalBranchListData>;
+    switch: (
+      params: import('@/lib/gitReview.types').ReviewSwitchRequest,
+    ) => Promise<import('@/lib/gitReview.types').ReviewSwitchResult>;
   };
 
   sidebarSettings: {

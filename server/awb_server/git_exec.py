@@ -61,7 +61,7 @@ READ_COMMANDS = frozenset(
     }
 )
 
-#: Write subcommands used by stage / discard / commit / push.
+#: Write subcommands used by stage / discard / commit / push / switch.
 WRITE_COMMANDS = frozenset(
     {
         "add",
@@ -72,6 +72,7 @@ WRITE_COMMANDS = frozenset(
         "reset",
         "restore",
         "rm",
+        "switch",
     }
 )
 
@@ -206,6 +207,8 @@ def validate_argv(argv: Any) -> list[str]:
         )
     if command == "symbolic-ref" and any(a in ("-d", "--delete") for a in out[1:]):
         raise GitExecError("git symbolic-ref --delete is not allowed", "git_exec_command_denied")
+    if command == "switch":
+        _validate_switch_argv(out)
     for arg in out[1:]:
         if arg in _FORBIDDEN_EXACT or arg.startswith(_FORBIDDEN_PREFIXES):
             raise GitExecError(
@@ -213,6 +216,27 @@ def validate_argv(argv: Any) -> list[str]:
                 "git_exec_option_denied",
             )
     return out
+
+
+def _validate_switch_argv(argv: list[str]) -> None:
+    """Allow only ``git switch --no-guess [--] <branch>`` or ``-c <name>``.
+
+    ``checkout`` stays denied. Force / detach / orphan / pathspecs would either
+    clobber the worktree or smuggle extra flags through the review RPC.
+    """
+    if len(argv) < 3:
+        raise GitExecError("git switch requires --no-guess and a branch", "git_exec_command_denied")
+    if argv[1] != "--no-guess":
+        raise GitExecError("git switch must start with --no-guess", "git_exec_command_denied")
+    rest = argv[2:]
+    if rest and rest[0] == "-c":
+        if len(rest) != 2 or not rest[1] or rest[1].startswith("-"):
+            raise GitExecError("git switch -c requires a branch name", "git_exec_command_denied")
+        return
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    if len(rest) != 1 or not rest[0] or rest[0].startswith("-"):
+        raise GitExecError("git switch only accepts a local branch name", "git_exec_command_denied")
 
 
 def is_write_command(argv: list[str]) -> bool:

@@ -1,8 +1,8 @@
 /**
  * ReviewTabBody — git-backed workspace review panel.
  *
- * M1 is read-only: it shows git status/diff for the session worktree and uses
- * agent messages only as a Last turn filter.
+ * Shows git status/diff for the session worktree, plus stage/commit/push and
+ * local branch switching. Agent messages are only a Last turn filter.
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
@@ -60,6 +60,8 @@ import type {
 import { formatSidebarTime } from '@/features/cc-agent/lib/formatSidebarTime';
 
 import { gitReviewApiFor, isReviewRemoteOversizeError } from '@/lib/gitReviewTransport';
+import { GitBranchSwitcher } from '@/features/git/GitBranchSwitcher';
+import { canSwitchGitBranch } from '@/features/git/gitBranchSwitcherLogic';
 import { makerChatStore } from '@/lib/makerChatStore';
 import type { TurnChangeSetDetail } from '../../../../../shared/turnChangeSet';
 import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
@@ -833,6 +835,15 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
     return reasons;
   }, [agentRunning, deviceLinkDeviceId, writeDisabledReasons]);
   const canWrite = Boolean(data?.status && effectiveWriteDisabledReasons.length === 0 && !pendingKey);
+  const canSwitchBranch = canSwitchGitBranch({
+    hasStatus: Boolean(data?.status),
+    pending: Boolean(pendingKey),
+    writeDisabledReasons: effectiveWriteDisabledReasons,
+  });
+  const switchWriteDisabledReason = effectiveWriteDisabledReasons
+    .filter((reason) => reason !== 'detached' && reason !== 'unborn')
+    .map((reason) => t(`rightSidebar.review.writeDisabledReasons.${reason}`, { defaultValue: reason }))
+    .join(', ');
   const commitOrPushPending = pendingKey === 'commit' || pendingKey === 'commit-push' || pendingKey === 'push';
   const pushPending = pendingKey === 'push' || pendingKey === 'commit-push';
   const writeDisabledReasonText = effectiveWriteDisabledReasons
@@ -1309,19 +1320,28 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
           {toolbarShowBranch && (
             <>
               <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border-default)]" />
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-12 text-[var(--text-secondary)]">
-                <GitBranch size={13} className="shrink-0 text-[var(--text-tertiary)]" />
-                <span className="min-w-0 truncate font-medium text-[var(--text-primary)]">
-                  {branchLabel}
-                </span>
-                {data?.scope.aheadBehind.upstream && (
+              <GitBranchSwitcher
+                sessionId={sessionId}
+                label={branchLabel}
+                remoteHostId={ctx.remoteHostId}
+                deviceLinkDeviceId={deviceLinkDeviceId}
+                canWrite={canSwitchBranch}
+                writeDisabledReason={switchWriteDisabledReason || undefined}
+                className="min-w-0 flex-1 text-12 text-[var(--text-secondary)]"
+                onSwitched={(nextData) => {
+                  updateReviewDataFromWrite(nextData);
+                  commitsState.refresh();
+                  if (source === 'branch') branchDiffState.refresh();
+                }}
+                onError={(message) => setOperationError(message)}
+                trailing={data?.scope.aheadBehind.upstream ? (
                   <AheadBehindPill
                     ahead={data.scope.aheadBehind.ahead}
                     behind={data.scope.aheadBehind.behind}
                     upstream={data.scope.aheadBehind.upstream}
                   />
-                )}
-              </div>
+                ) : null}
+              />
             </>
           )}
           <div className={cn(

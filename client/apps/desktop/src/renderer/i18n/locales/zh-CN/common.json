@@ -4900,6 +4900,28 @@
         "tooManyFiles": "该分支差异包含 {{count}} 个文件，超过 {{limit}} 个文件上限，已停止加载。",
         "unborn": "当前分支还没有提交，无法计算分支差异。"
       },
+      "switcher": {
+        "triggerAria": "切换 Git 分支",
+        "searchPlaceholder": "搜索分支",
+        "empty": "未找到匹配分支",
+        "readOnly": "当前会话不能切换分支",
+        "createAction": "创建并检出新分支…",
+        "createTitle": "创建并检出新分支",
+        "createDesc": "只基于当前 HEAD 创建本地分支，成功后立即切换。",
+        "createPlaceholder": "新分支名",
+        "createConfirm": "创建并切换",
+        "blockedTitle": "提交更改以切换分支",
+        "blockedDesc": "切换会覆盖这些文件：{{paths}}{{extraPaths}}。请先提交当前更改，再继续切换到 {{branch}}。",
+        "blockedConfirm": "提交并切换分支",
+        "extraPaths": " 等 {{count}} 个文件",
+        "leaveManagedTitle": "离开托管分支",
+        "leaveManagedDesc": "当前会话在托管分支 {{managed}} 上。切换到 {{branch}} 后，回收仍按这条工作树处理。",
+        "leaveManagedConfirm": "继续切换",
+        "toast": {
+          "switchSuccess": "已切换到分支 {{branchName}}",
+          "createSuccess": "已创建并切换到分支 {{branchName}}"
+        }
+      },
       "capped": {
         "notice": "差异较大，已切换为单文件预览模式：{{count}} 个文件，{{lines}} 行变更。",
         "fileLoading": "正在读取文件差异…",

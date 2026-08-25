@@ -4902,6 +4902,28 @@
         "tooManyFiles": "This branch diff contains {{count}} files, above the {{limit}} file limit. Loading was stopped.",
         "unborn": "The current branch has no commits yet, so branch diff cannot be computed."
       },
+      "switcher": {
+        "triggerAria": "Switch Git branch",
+        "searchPlaceholder": "Search branches",
+        "empty": "No matching branches",
+        "readOnly": "This session cannot switch branches",
+        "createAction": "Create and switch to new branch...",
+        "createTitle": "Create and switch to new branch",
+        "createDesc": "Create a new local branch from the current HEAD and switch to it immediately after it succeeds.",
+        "createPlaceholder": "New branch name",
+        "createConfirm": "Create and switch",
+        "blockedTitle": "Commit changes to switch branches",
+        "blockedDesc": "Switching would overwrite these files: {{paths}}{{extraPaths}}. Commit the current changes first, then continue switching to {{branch}}.",
+        "blockedConfirm": "Commit and switch branch",
+        "extraPaths": " and {{count}} more files",
+        "leaveManagedTitle": "Leave managed branch",
+        "leaveManagedDesc": "This session is on managed branch {{managed}}. After switching to {{branch}}, recycle still owns this worktree.",
+        "leaveManagedConfirm": "Continue switching",
+        "toast": {
+          "switchSuccess": "Switched to branch {{branchName}}",
+          "createSuccess": "Created and switched to branch {{branchName}}"
+        }
+      },
       "capped": {
         "notice": "Large diff: showing one file at a time ({{count}} files, {{lines}} changed lines).",
         "fileLoading": "Reading file diff…",

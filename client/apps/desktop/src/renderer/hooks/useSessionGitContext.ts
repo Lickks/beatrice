@@ -19,7 +19,7 @@
  * 分支语义无意义。SSH 与 device-link 远程会话则把查询发往真实执行端。
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Session } from '@/lib/ccAgent.types';
 import type {
@@ -74,6 +74,8 @@ export interface SessionGitContext {
   prRefs: SessionPrRef[];
   /** key = `${owner}/${repo}#${prNumber}`(小写 owner/repo)。 */
   prStatuses: Map<string, PrStatusResult>;
+  /** 立刻再解析一次 HEAD。AWB 没有本机 HEAD watch,切分支后必须主动刷。 */
+  refreshHead: () => void;
 }
 
 export function prStatusKey(ref: { owner: string; repo: string; prNumber: number }): string {
@@ -85,6 +87,7 @@ const EMPTY: SessionGitContext = {
   branchSource: null,
   prRefs: [],
   prStatuses: new Map(),
+  refreshHead: () => undefined,
 };
 
 export function useSessionGitContext(session: Session): SessionGitContext {
@@ -111,6 +114,10 @@ export function useSessionGitContext(session: Session): SessionGitContext {
   const [branchSource, setBranchSource] = useState<GitContextDirSource>(null);
   const [prRefs, setPrRefs] = useState<SessionPrRef[]>([]);
   const [prStatuses, setPrStatuses] = useState<Map<string, PrStatusResult>>(new Map());
+  const refreshHeadRef = useRef<() => void>(() => undefined);
+  const refreshHead = useCallback(() => {
+    refreshHeadRef.current();
+  }, []);
 
   // ── 分支:getForSession 解析真实工作目录 + 可换目录的 HEAD watch ──
   useEffect(() => {
@@ -192,6 +199,9 @@ export function useSessionGitContext(session: Session): SessionGitContext {
       }
     };
 
+    refreshHeadRef.current = () => {
+      void resolveAndWatch();
+    };
     void resolveAndWatch();
     // 对话中途换 worktree(Codex `cd` 进新目录)→ focus / 周期 tick 再解析跟进。
     const onFocus = () => void resolveAndWatch();
@@ -295,5 +305,5 @@ export function useSessionGitContext(session: Session): SessionGitContext {
   }, [sessionId, isProjectSession, isDeviceLinkSession, deviceLinkDeviceId]);
 
   if (!isProjectSession) return EMPTY;
-  return { head, branchSource, prRefs, prStatuses };
+  return { head, branchSource, prRefs, prStatuses, refreshHead };
 }

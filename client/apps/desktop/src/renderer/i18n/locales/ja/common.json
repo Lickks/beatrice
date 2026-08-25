@@ -4872,6 +4872,28 @@
         "tooManyFiles": "このブランチ差分には {{count}} 個のファイルがあり、上限 {{limit}} 個を超えています。読み込みを停止しました。",
         "unborn": "現在のブランチにはまだコミットがないため、ブランチ差分を計算できません。"
       },
+      "switcher": {
+        "triggerAria": "Git ブランチを切り替え",
+        "searchPlaceholder": "ブランチを検索",
+        "empty": "一致するブランチがありません",
+        "readOnly": "このセッションではブランチを切り替えできません",
+        "createAction": "新しいブランチを作成して切り替え…",
+        "createTitle": "新しいブランチを作成して切り替え",
+        "createDesc": "現在の HEAD からローカルブランチを作成し、成功後すぐに切り替えます。",
+        "createPlaceholder": "新しいブランチ名",
+        "createConfirm": "作成して切り替え",
+        "blockedTitle": "変更をコミットしてブランチを切り替え",
+        "blockedDesc": "切り替えると次のファイルが上書きされます: {{paths}}{{extraPaths}}。現在の変更を先にコミットしてから {{branch}} に切り替えてください。",
+        "blockedConfirm": "コミットして切り替え",
+        "extraPaths": " ほか {{count}} ファイル",
+        "leaveManagedTitle": "管理ブランチを離れます",
+        "leaveManagedDesc": "このセッションは管理ブランチ {{managed}} 上にあります。{{branch}} に切り替えても、回収はこの worktree を対象にします。",
+        "leaveManagedConfirm": "切り替えを続ける",
+        "toast": {
+          "switchSuccess": "ブランチ {{branchName}} に切り替えました",
+          "createSuccess": "ブランチ {{branchName}} を作成して切り替えました"
+        }
+      },
       "capped": {
         "notice": "大きな差分のため、1 ファイルずつ表示します（{{count}} ファイル、{{lines}} 行の変更）。",
         "fileLoading": "ファイル差分を読み込み中…",

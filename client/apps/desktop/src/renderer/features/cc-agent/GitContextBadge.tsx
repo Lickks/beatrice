@@ -2,10 +2,9 @@
  * GitContextBadge — 会话顶栏的 git 上下文徽标(session-git-pr-context)。
  *
  * 组成:
- *   - 分支 chip:GitBranch 图标 + 分支名(detached 显示短 sha)。分支按信任度取:
- *     遥测/worktree/远端执行端推断出的真实工作目录 HEAD(可信)→ PR 源分支(head.ref,
- *     worktree 已删时兜底)→ working_dir HEAD(低信任,仅在无 PR 时最后兜底)。
- *     HEAD 变化(用户/agent 切分支)由 useSessionGitContext 实时推送刷新。
+ *   - 分支 chip:GitBranch 图标 + 分支名(detached 显示短 sha)。可信 HEAD
+ *     (telemetry/worktree/remote)走 GitBranchSwitcher,与审查工具栏共用切分支;
+ *     PR 源分支 / working_dir 兜底仍只读。HEAD 变化由 useSessionGitContext 刷新。
  *   - PR chip(最多 MAX_STATUS_QUERIES 条,lastSeenAt 最近优先):状态图标 + #号,
  *     点击在浏览器打开 PR;tooltip 显示标题与状态。
  *
@@ -30,11 +29,13 @@ import {
   prStatusKey,
   MAX_STATUS_QUERIES,
 } from '@/hooks/useSessionGitContext';
+import { GitBranchSwitcher } from '@/features/git/GitBranchSwitcher';
 import { PR_STATUS_COLOR, PR_STATUS_ICON, pickBranchLabel } from './gitContextPrVisuals';
+import { isTrustedGitHeadSource } from '@/features/git/gitBranchSwitcherLogic';
 
 export function GitContextBadge({ session }: { session: Session }) {
   const { t } = useTranslation();
-  const { head, branchSource, prRefs, prStatuses } = useSessionGitContext(session);
+  const { head, branchSource, prRefs, prStatuses, refreshHead } = useSessionGitContext(session);
 
   if (!head && prRefs.length === 0) return null;
 
@@ -61,23 +62,36 @@ export function GitContextBadge({ session }: { session: Session }) {
   return (
     <div className="ml-1.5 flex min-w-0 shrink items-center gap-1">
       {branchLabel && (
-        <Tooltip.Root>
-          <Tooltip.Trigger asChild>
-            <span
-              className={cn(
-                'inline-flex min-w-0 max-w-44 items-center gap-1 rounded-md px-1.5 py-0.5',
-                'text-xs text-[var(--cmd-palette-item-meta)]',
-              )}
-              aria-label={t('ccAgent.gitContext.branchAria', { branch: branchLabel })}
-            >
-              <GitBranch size={12} strokeWidth={1.5} className="shrink-0" />
-              <span className="truncate">{branchLabel}</span>
-            </span>
-          </Tooltip.Trigger>
-          <Tooltip.Content side="bottom" variant="mono">
-            {t('ccAgent.gitContext.branchTooltip', { branch: branchLabel })}
-          </Tooltip.Content>
-        </Tooltip.Root>
+        isTrustedGitHeadSource(branchSource) ? (
+          <GitBranchSwitcher
+            sessionId={session.id}
+            label={branchLabel}
+            workspaceKind={session.workspaceKind}
+            remoteHostId={session.remoteHostId}
+            deviceLinkDeviceId={session.deviceLinkDeviceId}
+            compact
+            triggerClassName="text-[var(--cmd-palette-item-meta)]"
+            onSwitched={() => refreshHead()}
+          />
+        ) : (
+          <Tooltip.Root>
+            <Tooltip.Trigger asChild>
+              <span
+                className={cn(
+                  'inline-flex min-w-0 max-w-44 items-center gap-1 rounded-md px-1.5 py-0.5',
+                  'text-xs text-[var(--cmd-palette-item-meta)]',
+                )}
+                aria-label={t('ccAgent.gitContext.branchAria', { branch: branchLabel })}
+              >
+                <GitBranch size={12} strokeWidth={1.5} className="shrink-0" />
+                <span className="truncate">{branchLabel}</span>
+              </span>
+            </Tooltip.Trigger>
+            <Tooltip.Content side="bottom" variant="mono">
+              {t('ccAgent.gitContext.branchTooltip', { branch: branchLabel })}
+            </Tooltip.Content>
+          </Tooltip.Root>
+        )
       )}
 
       {prRefs.slice(0, MAX_STATUS_QUERIES).map((ref) => (

@@ -7,7 +7,7 @@
 
 import { promises as fs } from 'node:fs';
 
-import { ipcMain, shell } from 'electron';
+import { BrowserWindow, ipcMain, shell } from 'electron';
 
 import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 import { enqueueGitRepoWrite } from '../git-snapshot/gitRepoWriteQueue.js';
@@ -21,6 +21,7 @@ import { isSafeGitObjectOid, isSafeGitPath, normalizeGitDiffIndexOid } from './g
 import { readImagePreview } from './imageReader.js';
 import { readMarkdownPreview } from './markdownReader.js';
 import { GitReviewPushError, pushBranch } from './pushOps.js';
+import { GitReviewSwitchError, listLocalBranches, switchBranch } from './switchOps.js';
 import { resolveReviewScope } from './scopeResolver.js';
 import { createAwbPreviewReaderDeps } from './awbReviewBackend.js';
 import { createSshPreviewReaderDeps, withSessionReviewExecution } from './sshReviewBackend.js';
@@ -43,12 +44,14 @@ import type {
   ReviewImagePreviewRequest,
   ReviewMarkdownPreviewData,
   ReviewMarkdownPreviewRequest,
+  ReviewLocalBranchListData,
   ReviewPushConfirmForce,
   ReviewPushResult,
   ReviewScope,
   ReviewStageAction,
   ReviewStageOperationResult,
   ReviewStatus,
+  ReviewSwitchResult,
 } from './types.js';
 
 export const GIT_REVIEW_INVOKE = {
@@ -73,6 +76,8 @@ export const GIT_REVIEW_INVOKE = {
   COMMIT: 'git-review:commit',
   SUGGEST_COMMIT_MESSAGE: 'git-review:suggest-commit-message',
   PUSH: 'git-review:push',
+  LOCAL_BRANCHES: 'git-review:local-branches',
+  SWITCH: 'git-review:switch',
 } as const;
 
 export function buildDirtySummary(sessionId: string, scope: ReviewScope, status: ReviewStatus | null): ReviewDirtySummary {
@@ -330,7 +335,7 @@ async function assertSessionWriteAllowed(sessionId: string, deps: GitReviewDeps)
 }
 
 function mapWriteError(err: unknown): never {
-  if (err instanceof GitReviewStageError || err instanceof GitReviewCommitError || err instanceof GitReviewPushError) {
+  if (err instanceof GitReviewStageError || err instanceof GitReviewCommitError || err instanceof GitReviewPushError || err instanceof GitReviewSwitchError) {
     const message = messageWithDetails(err.message, err.stderr);
     if (err instanceof GitReviewStageError && err.kind === 'stale') {
       throwIpcError('STALE_DIFF', message);
@@ -711,6 +716,122 @@ function parseCommitPayload(payload: unknown): { sessionId: string; message: str
   };
 }
 
+function parseSwitchPayload(payload: unknown): {
+  sessionId: string;
+  branchName: string;
+  create: boolean;
+  confirmLeaveManaged: boolean;
+} {
+  const obj = requireObject(payload);
+  return {
+    sessionId: requireString(obj.sessionId, 'sessionId'),
+    branchName: requireString(obj.branchName, 'branchName'),
+    create: obj.create === true,
+    confirmLeaveManaged: obj.confirmLeaveManaged === true,
+  };
+}
+
+async function managedWorktreeBranchForSession(sessionId: string): Promise<string | null> {
+  try {
+    const { get } = await import('../worktree/worktreeStore.js');
+    return get(sessionId)?.branch?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function broadcastWorktreeChanged(sessionId: string): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send('worktree:changed', { sessionId });
+  }
+}
+
+async function persistManagedWorktreeBranch(sessionId: string, branchName: string): Promise<void> {
+  try {
+    const store = await import('../worktree/worktreeStore.js');
+    const meta = store.get(sessionId);
+    if (!meta || meta.branch === branchName) return;
+    await store.set(sessionId, { ...meta, branch: branchName });
+    broadcastWorktreeChanged(sessionId);
+  } catch {
+    // Tests and hosts without electron-store still switch HEAD; recycle metadata
+    // is best-effort.
+  }
+}
+
+export async function readReviewLocalBranches(
+  sessionId: string,
+  deps: GitReviewDeps = { resolveScope: resolveReviewScope, readStatus, readDiffs },
+): Promise<ReviewLocalBranchListData> {
+  const scope = await deps.resolveScope(sessionId);
+  if (scope.disabledReason || !scope.repoRoot) {
+    return {
+      scope,
+      currentBranch: scope.branch,
+      isDetached: scope.isDetached,
+      dirtyFileCount: 0,
+      managedWorktreeBranch: await managedWorktreeBranchForSession(sessionId),
+      branches: [],
+    };
+  }
+  const status = await deps.readStatus(scope);
+  return {
+    scope: status.scope,
+    currentBranch: status.scope.branch,
+    isDetached: status.scope.isDetached,
+    dirtyFileCount: status.files.length,
+    managedWorktreeBranch: await managedWorktreeBranchForSession(sessionId),
+    branches: await listLocalBranches(status.scope, status),
+  };
+}
+
+export async function runReviewSwitch(
+  sessionId: string,
+  branchName: string,
+  create = false,
+  confirmLeaveManaged = false,
+  deps: GitReviewDeps = { resolveScope: resolveReviewScope, readStatus, readDiffs },
+): Promise<ReviewSwitchResult> {
+  try {
+    return await runQueuedWrite(sessionId, deps, async () => {
+      const scope = await deps.resolveScope(sessionId);
+      const status = await deps.readStatus(scope);
+      const managedBranch = await managedWorktreeBranchForSession(sessionId);
+      const leavingManaged = Boolean(
+        managedBranch
+        && status.scope.branch === managedBranch
+        && branchName !== managedBranch,
+      );
+      if (leavingManaged && !confirmLeaveManaged) {
+        const data = await readReviewData(sessionId, deps);
+        return {
+          kind: 'needs-leave-managed' as const,
+          data,
+          branchName,
+          create,
+          managedBranch,
+        };
+      }
+      const outcome = await switchBranch(status.scope, status, branchName, { create });
+      if (outcome.kind === 'needs-commit') {
+        const data = await readReviewData(sessionId, deps);
+        return { data, ...outcome };
+      }
+      if (managedBranch) {
+        await persistManagedWorktreeBranch(sessionId, outcome.branchName);
+      }
+      const data = await readReviewData(sessionId, deps);
+      return {
+        kind: outcome.kind,
+        data,
+        branchName: outcome.branchName,
+      };
+    });
+  } catch (err) {
+    mapWriteError(err);
+  }
+}
+
 function parsePushPayload(payload: unknown): {
   sessionId: string;
   confirmForce?: ReviewPushConfirmForce;
@@ -885,5 +1006,20 @@ export function registerGitReviewIpc(options: GitReviewIpcOptions = {}): void {
     const { sessionId, confirmForce, confirmProtected } = parsePushPayload(payload);
     return withSessionReviewExecution(sessionId, () =>
       runReviewPush(sessionId, confirmForce, writeDeps, confirmProtected));
+  });
+
+  ipcMain.handle(GIT_REVIEW_INVOKE.LOCAL_BRANCHES, async (_event, payload: unknown) => {
+    try {
+      const sessionId = parseSessionId(payload);
+      return await withSessionReviewExecution(sessionId, () => readReviewLocalBranches(sessionId, writeDeps));
+    } catch (err) {
+      rethrowReviewIpcError(err);
+    }
+  });
+
+  ipcMain.handle(GIT_REVIEW_INVOKE.SWITCH, async (_event, payload: unknown) => {
+    const { sessionId, branchName, create, confirmLeaveManaged } = parseSwitchPayload(payload);
+    return withSessionReviewExecution(sessionId, () =>
+      runReviewSwitch(sessionId, branchName, create, confirmLeaveManaged, writeDeps));
   });
 }

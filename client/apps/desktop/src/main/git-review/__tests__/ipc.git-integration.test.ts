@@ -31,6 +31,7 @@ import {
   openReviewFile,
   runReviewFileStageOperation,
   runReviewHunkStageOperation,
+  runReviewSwitch,
 } from '../ipc';
 import { readDiffs } from '../diffReader';
 import { runGit } from '../gitRunner';
@@ -315,6 +316,60 @@ describe('git-review write busy gate', () => {
     expect(result.operation.succeeded).toEqual(['new-dir/a.txt']);
     expect((await runGit(['status', '--porcelain', '--untracked-files=all'], { cwd: repoPath })).stdout)
       .toContain('A  new-dir/a.txt');
+  });
+});
+
+describe('git-review branch switch', () => {
+  it('switches a clean worktree onto an existing local branch', async () => {
+    const repoPath = await initRepo();
+    await runGit(['checkout', '-b', 'feat/x'], { cwd: repoPath });
+    await fs.writeFile(path.join(repoPath, 'feat.txt'), 'feat\n');
+    await runGit(['add', 'feat.txt'], { cwd: repoPath });
+    await runGit(['commit', '--no-gpg-sign', '-m', 'feat'], { cwd: repoPath });
+    await runGit(['checkout', 'main'], { cwd: repoPath });
+    const baseScope = scope(repoPath);
+    const deps = gitDeps(baseScope);
+
+    const result = await runReviewSwitch('s1', 'feat/x', false, false, deps);
+
+    expect(result.kind).toBe('switched');
+    expect(result.kind === 'switched' && result.branchName).toBe('feat/x');
+    expect((await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoPath })).stdout.trim()).toBe('feat/x');
+  });
+
+  it('creates and switches from the current HEAD', async () => {
+    const repoPath = await initRepo();
+    const deps = gitDeps(scope(repoPath));
+
+    const result = await runReviewSwitch('s1', 'feat/new', true, false, deps);
+
+    expect(result.kind).toBe('created');
+    expect((await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoPath })).stdout.trim()).toBe('feat/new');
+  });
+
+  it('asks to commit when switching would overwrite tracked files', async () => {
+    const repoPath = await initRepo();
+    await runGit(['checkout', '-b', 'feat/x'], { cwd: repoPath });
+    await fs.writeFile(path.join(repoPath, 'seed.txt'), 'other\n');
+    await runGit(['add', 'seed.txt'], { cwd: repoPath });
+    await runGit(['commit', '--no-gpg-sign', '-m', 'other'], { cwd: repoPath });
+    await runGit(['checkout', 'main'], { cwd: repoPath });
+    await fs.writeFile(path.join(repoPath, 'seed.txt'), 'dirty\n');
+    const deps = gitDeps(scope(repoPath));
+
+    const result = await runReviewSwitch('s1', 'feat/x', false, false, deps);
+
+    expect(result.kind).toBe('needs-commit');
+    expect((await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoPath })).stdout.trim()).toBe('main');
+  });
+
+  it('is a no-op when already on the target branch', async () => {
+    const repoPath = await initRepo();
+    const deps = gitDeps(scope(repoPath));
+
+    const result = await runReviewSwitch('s1', 'main', false, false, deps);
+
+    expect(result.kind).toBe('already-on-branch');
   });
 });
 

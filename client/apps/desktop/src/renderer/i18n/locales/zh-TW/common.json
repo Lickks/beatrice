@@ -4872,6 +4872,28 @@
         "tooManyFiles": "該分支差異包含 {{count}} 個檔案，超過 {{limit}} 個檔案上限，已停止載入。",
         "unborn": "當前分支還沒有提交，無法計算分支差異。"
       },
+      "switcher": {
+        "triggerAria": "切換 Git 分支",
+        "searchPlaceholder": "搜尋分支",
+        "empty": "找不到符合的分支",
+        "readOnly": "目前工作階段不能切換分支",
+        "createAction": "建立並檢出新分支…",
+        "createTitle": "建立並檢出新分支",
+        "createDesc": "只基於目前 HEAD 建立本地分支，成功後立即切換。",
+        "createPlaceholder": "新分支名稱",
+        "createConfirm": "建立並切換",
+        "blockedTitle": "提交變更以切換分支",
+        "blockedDesc": "切換會覆蓋這些檔案：{{paths}}{{extraPaths}}。請先提交目前變更，再繼續切換到 {{branch}}。",
+        "blockedConfirm": "提交並切換分支",
+        "extraPaths": " 等 {{count}} 個檔案",
+        "leaveManagedTitle": "離開託管分支",
+        "leaveManagedDesc": "目前工作階段在託管分支 {{managed}} 上。切換到 {{branch}} 後，回收仍按這條工作樹處理。",
+        "leaveManagedConfirm": "繼續切換",
+        "toast": {
+          "switchSuccess": "已切換到分支 {{branchName}}",
+          "createSuccess": "已建立並切換到分支 {{branchName}}"
+        }
+      },
       "capped": {
         "notice": "差異較大，已切換為單檔案預覽模式：{{count}} 個檔案，{{lines}} 行變更。",
         "fileLoading": "正在讀取檔案差異…",

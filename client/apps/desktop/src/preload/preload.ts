@@ -113,9 +113,12 @@ import type {
   ReviewHunkOperationRequest,
   ReviewImagePreviewData,
   ReviewMarkdownPreviewData,
+  ReviewLocalBranchListData,
   ReviewPushConfirmForce,
   ReviewPushResult,
   ReviewStageOperationResult,
+  ReviewSwitchRequest,
+  ReviewSwitchResult,
 } from '../shared/gitReviewWire';
 import type {
   RsbWindowCommandRouteRequest,
@@ -4676,6 +4679,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       includeUnstaged?: boolean;
     }): Promise<{ message: string | null }> =>
       ipcRenderer.invoke('git-review:suggest-commit-message', params),
+    localBranches: (params: { sessionId: string }): Promise<ReviewLocalBranchListData> =>
+      ipcRenderer.invoke('git-review:local-branches', params),
+    switch: (params: ReviewSwitchRequest): Promise<ReviewSwitchResult> =>
+      ipcRenderer.invoke('git-review:switch', params),
   },
 
   // Sidebar identity state is owner-scoped in main and every mutation/push is generation-fenced.

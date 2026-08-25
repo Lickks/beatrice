@@ -78,6 +78,7 @@ const WRITE_COMMANDS = new Set([
   'reset',
   'restore',
   'rm',
+  'switch',
 ]);
 
 const FORBIDDEN_EXACT = new Set([
@@ -104,6 +105,23 @@ function runError(args: readonly string[], cwd: string | undefined, message: str
   return new GitRunError({ args, cwd, exitCode: null, stdout: '', stderr: '', message });
 }
 
+function assertAllowedAwbSwitchArgs(args: readonly string[], opts: GitRunOptions): void {
+  if (args.length < 3 || args[1] !== '--no-guess') {
+    throw runError(args, opts.cwd, 'Beatrice Server review only allows git switch --no-guess');
+  }
+  let rest = args.slice(2);
+  if (rest[0] === '-c') {
+    if (rest.length !== 2 || !rest[1] || rest[1].startsWith('-')) {
+      throw runError(args, opts.cwd, 'Beatrice Server review git switch -c requires a branch name');
+    }
+    return;
+  }
+  if (rest[0] === '--') rest = rest.slice(1);
+  if (rest.length !== 1 || !rest[0] || rest[0].startsWith('-')) {
+    throw runError(args, opts.cwd, 'Beatrice Server review git switch only accepts a local branch name');
+  }
+}
+
 export function assertAllowedAwbGitArgs(args: readonly string[], opts: GitRunOptions = {}): void {
   const command = args[0] ?? '';
   if (!READ_COMMANDS.has(command) && !WRITE_COMMANDS.has(command)) {
@@ -114,6 +132,9 @@ export function assertAllowedAwbGitArgs(args: readonly string[], opts: GitRunOpt
   }
   if (command === 'symbolic-ref' && args.some((arg) => arg === '-d' || arg === '--delete')) {
     throw runError(args, opts.cwd, 'Beatrice Server review does not allow deleting refs');
+  }
+  if (command === 'switch') {
+    assertAllowedAwbSwitchArgs(args, opts);
   }
   for (const arg of args.slice(1)) {
     if (FORBIDDEN_EXACT.has(arg) || FORBIDDEN_PREFIXES.some((prefix) => arg.startsWith(prefix))) {
