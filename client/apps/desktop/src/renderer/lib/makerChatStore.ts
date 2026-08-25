@@ -10940,13 +10940,11 @@ export function buildCreateOptsForCurrentSession(
 function touchSessionUserSend(sessionId: string, workingDir: string, wasFirst: boolean): void {
   const sendAt = new Date();
   const userSendAtIso = sendAt.toISOString();
-  // 侧栏时间轴读 sessions.updatedAt,乐观更新同步 bump 让 sidebar 立即跳到"刚发过"
-  // (main 侧 touchUserSendInDb 也会写 updatedAt,广播回来的 patch 值一致、幂等)。
+  // userSendAt 是用户按下发送的时刻。侧栏近因读 updatedAt,由 turn 收尾写入,
+  // 发送路径不得提前把会话顶上去(main 侧 touchUserSendInDb 同样只写 userSendAt)。
   emitPatch(
     sessionId,
-    wasFirst
-      ? { workingDir, userSendAt: userSendAtIso, updatedAt: userSendAtIso }
-      : { userSendAt: userSendAtIso, updatedAt: userSendAtIso },
+    wasFirst ? { workingDir, userSendAt: userSendAtIso } : { userSendAt: userSendAtIso },
   );
 }
 

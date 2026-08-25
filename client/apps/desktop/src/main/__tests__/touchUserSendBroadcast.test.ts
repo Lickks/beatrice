@@ -20,8 +20,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const h = vi.hoisted(() => {
   const updateSetCalls: Array<Record<string, unknown>> = [];
   // 验证 SELECT 结果队列。若队列为空，makeUpdateChain.set 会自动把"UPDATE 成功"行
-  // 填进来（userSendAt/updatedAt = 本次 ts），模拟正常路径。
-  // 需要非默认结果（no-op/MAX updatedAt）的测试先 push 目标行再调函数。
+  // 填进来（userSendAt = 本次 ts），模拟正常路径。
+  // 需要非默认结果（no-op）的测试先 push 目标行再调函数。
   const selectResults: Array<Array<Record<string, unknown>>> = [];
   const updateErrors: unknown[] = [];
 
@@ -32,7 +32,7 @@ const h = vi.hoisted(() => {
       // 自动填充"UPDATE 落地"场景（验证 SELECT 返回该行，广播触发）。
       // 若测试预先 push 了结果，队列非空，跳过自动填充，使用预设值。
       if (selectResults.length === 0 && typeof payload.userSendAt === 'number') {
-        selectResults.push([{ userSendAt: payload.userSendAt, updatedAt: payload.userSendAt }]);
+        selectResults.push([{ userSendAt: payload.userSendAt }]);
       }
       return chain;
     };
@@ -122,25 +122,25 @@ describe('touchUserSendInDb 广播 sessions:patched(device-link 项目归属收�
     // auto-fill 默认行为（selectResults 为空，makeUpdateChain 自动填充 UPDATE 成功行）。
     await touchUserSendInDb('sess-1', atMs);
 
-    // UPDATE SET：userSendAt = atMs；updatedAt = MAX(updated_at, ts) SQL 表达式，非裸数字。
+    // UPDATE SET：只写 userSendAt = atMs，不 bump updatedAt（侧栏近因留给 turn 收尾）。
     expect(h.updateSetCalls).toHaveLength(1);
     expect(h.updateSetCalls[0].userSendAt).toBe(atMs);
-    expect(typeof h.updateSetCalls[0].updatedAt).not.toBe('number');
+    expect(h.updateSetCalls[0]).not.toHaveProperty('updatedAt');
 
     const iso = new Date(atMs).toISOString();
     // 本机所有窗口都收到(被控端自己的 renderer 据此把会话重归项目下)。
     expect(h.webContentsSend).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'sess-1',
-      patch: { userSendAt: iso, updatedAt: iso },
+      patch: { userSendAt: iso },
     });
     // device-link tap:经 topic 路由把权威 userSendAt 推给订阅 sessions 的控制端。
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'sess-1',
-      patch: { userSendAt: iso, updatedAt: iso },
+      patch: { userSendAt: iso },
     });
   });
 
-  it('缺省 atMs:回落到当前时间(广播 patch 含 ISO userSendAt + updatedAt 字段)', async () => {
+  it('缺省 atMs:回落到当前时间(广播 patch 含 ISO userSendAt,不含 updatedAt)', async () => {
     const before = Date.now();
     // auto-fill 自动填充 Date.now() 产生的 ts，无需预设。
     await touchUserSendInDb('sess-2');
@@ -148,13 +148,14 @@ describe('touchUserSendInDb 广播 sessions:patched(device-link 项目归属收�
     const ts = h.updateSetCalls[0].userSendAt as number;
     expect(typeof ts).toBe('number');
     expect(ts).toBeGreaterThanOrEqual(before);
+    expect(h.updateSetCalls[0]).not.toHaveProperty('updatedAt');
 
     const tapArg = h.tapWindowBroadcast.mock.calls.at(-1);
     expect(tapArg?.[0]).toBe('local-db:sessions:patched');
     const payload = tapArg?.[1] as { sessionId: string; patch: Record<string, unknown> };
     expect(payload.sessionId).toBe('sess-2');
     expect(typeof payload.patch.userSendAt).toBe('string'); // ISO
-    expect(typeof payload.patch.updatedAt).toBe('string');  // ISO
+    expect(payload.patch).not.toHaveProperty('updatedAt');
   });
 
   it('atomic guard: UPDATE no-op 时（验证 SELECT 返回空）跳过广播，不向 renderer 发送过时值', async () => {
@@ -168,18 +169,16 @@ describe('touchUserSendInDb 广播 sessions:patched(device-link 项目归属收�
     expect(h.webContentsSend).not.toHaveBeenCalled();
   });
 
-  it('MAX updatedAt: 广播使用 SELECT 读回的实际 updatedAt，防止 finishedAt 被 firedAt 回退', async () => {
+  it('发送不覆盖 updatedAt:SET 与广播都只带 userSendAt', async () => {
     const firedAt = 1_700_000_000_000;
-    const finishedAt = firedAt + 5_000; // run 完成路径已将 updatedAt 推进到 finishedAt
-    // 模拟 MAX(updated_at, firedAt) = finishedAt 的 SELECT 结果。
-    h.selectResults.push([{ userSendAt: firedAt, updatedAt: finishedAt }]);
-    await touchUserSendInDb('sess-max', firedAt);
+    h.selectResults.push([{ userSendAt: firedAt }]);
+    await touchUserSendInDb('sess-send-only', firedAt);
 
+    expect(h.updateSetCalls[0]).toEqual({ userSendAt: firedAt });
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
-      sessionId: 'sess-max',
+      sessionId: 'sess-send-only',
       patch: {
         userSendAt: new Date(firedAt).toISOString(),
-        updatedAt: new Date(finishedAt).toISOString(), // 广播 finishedAt，不回退到 firedAt
       },
     });
   });

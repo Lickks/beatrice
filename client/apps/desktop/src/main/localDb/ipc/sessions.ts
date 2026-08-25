@@ -713,13 +713,11 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
   // 旧实现存在 TOCTOU 竞态：两个并发调用（如 scheduler fire + 手动发送）都可能
   // 通过旧值检查后都执行 UPDATE，后写入的更早时间戳会覆盖已写入的更新值。
   // WHERE 条件由 SQLite 行锁原子执行，消除竞态窗口。
-  // updatedAt 用 MAX 防止 run 完成路径写入 finishedAt 后被更早的 firedAt 回退。
-  // 同步 bump updatedAt:侧栏时间轴统一读 sessions.updatedAt("最近有动静的会话"),
-  // 用户按下发送就是最典型的"有动静"—— userSendAt 保持"用户发送时刻"专用语义,
-  // updatedAt 表示"任意路径下这个 session 最近一次被推进",两者语义正交但需同刷。
+  // 只写 userSendAt:这是「用户按下发送」的时刻。侧栏近因读 updatedAt,由
+  // touchSessionActivityInDb 在 turn 收尾写入,发送路径不得提前把会话顶上去。
   await db
     .update(sessions)
-    .set({ userSendAt: ts, updatedAt: sql`MAX(${sessions.updatedAt}, ${ts})` })
+    .set({ userSendAt: ts })
     .where(
       and(
         eq(sessions.id, id),
@@ -729,10 +727,8 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
   // 验证 UPDATE 是否落地，避免向 renderer 广播过时值。
   // WHERE 条件为假时（并发写入已领先，或 userSendAt 已 >= ts）UPDATE 为 no-op；
   // 此时 DB 里的 userSendAt ≠ ts，SELECT 返回空，正确跳过广播。
-  // 通过 SELECT 拿回实际落库的 updatedAt（已经是 MAX'd 结果）用于广播，
-  // 避免把旧 ts 当作 updatedAt 广播给 renderer。
   const updated = await db
-    .select({ userSendAt: sessions.userSendAt, updatedAt: sessions.updatedAt })
+    .select({ userSendAt: sessions.userSendAt })
     .from(sessions)
     .where(and(eq(sessions.id, id), eq(sessions.userSendAt, ts)))
     .limit(1);
@@ -744,12 +740,12 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
   //     renderer 不会乐观更新 —— 没有这条广播,被控端 sidebar 会把控制端新建的远程会话一直
   //     当草稿挂在项目外。经 device-link tap 同时把权威 userSendAt 推给控制端,两端收敛。
   // userSendAt 按 renderer 约定用 ISO 字符串(与 sessionToCamel 的 msToIso 对齐)。
+  // patch 不含 updatedAt:侧栏近因留给 turn 收尾,避免发送瞬间把会话浮到最上面。
   if (isOwnerScopeCurrent(ownerScope)) {
     broadcastSessionPatched(
       id,
       {
         userSendAt: new Date(updated[0].userSendAt!).toISOString(),
-        updatedAt: new Date(updated[0].updatedAt).toISOString(),
       },
       ownerScope,
     );
@@ -759,7 +755,7 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
 /**
  * 内部 API：标记「这个会话刚被推进过」（turn 结束落地）。
  *
- * 侧栏排序时钟是 max(userSendAt, updatedAt)，agent 回复完成必须让会话浮到最上面。
+ * 侧栏近因读 sessions.updatedAt，agent 回复完成必须让会话浮到最上面。
  * 但 createMessage 只插 messages 行、recordSessionContextSnapshot 只写 contextTokens，
  * 两者都不碰 sessions.updated_at —— 没有这一步，回复后的新顺序只活在 renderer 内存里，
  * sessions:list 一 reseed（开新会话 / 重开窗口 / 重启）就被 DB 旧值打回。

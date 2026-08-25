@@ -508,8 +508,8 @@ function WorkflowDetail({
  *
  * 输出来源是 Claude Code 写的 `tasks/<taskId>.output`,在工作区之外 —— 经
  * `maker:get-task-output` 读尾部(AWB 会话由 main 侧路由到 Server RPC)。
- * 读取策略与 WorkflowDetail 同口径:挂载读一次、任务翻终态再读一次、外加手动
- * 刷新按钮,**不轮询**(长驻任务的输出可以一直在涨,轮询等于持续 IO)。
+ * 读取策略:挂载读一次;任务 running 且详情仍挂载时每 1.5s 轮询 live 输出;
+ * 翻终态再读一次;外加手动刷新。null 不清空已有尾部。
  */
 function BashDetail({
   item,
@@ -532,23 +532,31 @@ function BashDetail({
   useEffect(() => {
     if (!sessionId || !taskId || !outputFile) return;
     let disposed = false;
-    setLoading(true);
-    void window.electronAPI?.maker
-      ?.getTaskOutput?.(sessionId, taskId, outputFile)
-      .then((res) => {
-        if (disposed) return;
-        // null(未落盘 / 校验不过 / 会话不可达)不清空已有内容:手动刷新恰好
-        // 撞上文件轮转时,把已读到的输出抹掉比留着旧内容更糟。
-        if (res) setTail(res);
-      })
-      .catch(() => {
-        // 静默:best-effort 读取,失败保持上一次内容 / 空占位。
-      })
-      .finally(() => {
-        if (!disposed) setLoading(false);
-      });
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const read = (showLoading: boolean) => {
+      if (showLoading) setLoading(true);
+      void window.electronAPI?.maker
+        ?.getTaskOutput?.(sessionId, taskId, outputFile)
+        .then((res) => {
+          if (disposed) return;
+          // null(未落盘 / 校验不过 / 会话不可达)不清空已有内容:手动刷新恰好
+          // 撞上文件轮转时,把已读到的输出抹掉比留着旧内容更糟。
+          if (res) setTail(res);
+        })
+        .catch(() => {
+          // 静默:best-effort 读取,失败保持上一次内容 / 空占位。
+        })
+        .finally(() => {
+          if (!disposed && showLoading) setLoading(false);
+        });
+    };
+    read(true);
+    if (!isTerminal) {
+      interval = setInterval(() => read(false), 1500);
+    }
     return () => {
       disposed = true;
+      if (interval !== undefined) clearInterval(interval);
     };
   }, [sessionId, taskId, outputFile, isTerminal, reloadTick]);
 
