@@ -169,6 +169,58 @@ def test_model_overrides_roundtrip() -> None:
     assert platset.delete_model_override("deepseek-v4-flash", actor="test") is False
 
 
+def test_claude_context_window_snaps_to_official_tiers() -> None:
+    assert platset.normalize_context_window("claude-sonnet-4-5", 500_000) == 200_000
+    assert platset.normalize_context_window("claude-opus-4-6", 999_999) == 200_000
+    assert platset.normalize_context_window("claude-sonnet-4-5", 1_000_000) == 1_000_000
+    assert platset.normalize_context_window("deepseek-v4-flash", 500_000) == 500_000
+    assert platset.is_claude_model_id("claude-sonnet-4-5[1m]") is True
+    assert platset.is_claude_model_id("deepseek-v4-flash") is False
+
+    platset.set_model_override("claude-sonnet-4-5", context_window=500_000, actor="test")
+    assert platset.model_overrides()["claude-sonnet-4-5"]["context_window"] == 200_000
+    assert modelsmod.resolved_context_window("claude-sonnet-4-5") == 200_000
+    assert modelsmod.claude_runtime_model_id("claude-sonnet-4-5") == "claude-sonnet-4-5"
+
+    platset.set_model_override("claude-sonnet-4-5", context_window=1_000_000, actor="test")
+    assert modelsmod.resolved_context_window("claude-sonnet-4-5") == 1_000_000
+    assert modelsmod.claude_runtime_model_id("claude-sonnet-4-5") == "claude-sonnet-4-5[1m]"
+
+
+def test_subscription_catalog_applies_admin_overrides(monkeypatch) -> None:
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(
+        engine_auth,
+        "subscription_catalog_meta",
+        lambda force_refresh=False: {
+            "models": [
+                {
+                    "id": "claude-sonnet-4-5",
+                    "name": "Claude Sonnet 4.5",
+                    "display_name": "Claude Sonnet 4.5",
+                    "context_window": 200_000,
+                    "mode": "chat",
+                }
+            ],
+            "default_model": "claude-sonnet-4-5",
+            "source": "anthropic",
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(engine_auth, "status", lambda: type("S", (), {"ready": True, "error": None})())
+    platset.set_model_override("claude-sonnet-4-5", context_window=500_000, actor="test")
+
+    catalog = modelsmod.list_models()
+    entry = next(m for m in catalog["models"] if m["id"] == "claude-sonnet-4-5")
+    assert entry["context_window"] == 200_000
+    assert entry["override"] is True
+
+    platset.set_model_override("claude-sonnet-4-5", context_window=1_000_000, actor="test")
+    catalog = modelsmod.list_models()
+    entry = next(m for m in catalog["models"] if m["id"] == "claude-sonnet-4-5")
+    assert entry["context_window"] == 1_000_000
+
+
 def test_model_override_rejects_bad_window() -> None:
     with pytest.raises(ValueError):
         platset.set_model_override("m1", context_window=100, actor="test")

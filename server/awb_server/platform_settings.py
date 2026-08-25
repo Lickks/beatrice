@@ -48,6 +48,9 @@ EFFORT_LEVEL_IDS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 # 管理端可配置的模型上下文窗口范围（>= 1000，上限 10M）。
 MODEL_CONTEXT_MIN = 1_000
 MODEL_CONTEXT_MAX = 10_000_000
+# Claude 运行时只有这两档：不到 1M 按标准 200k 开会话，到了才加 [1m]。
+CLAUDE_CONTEXT_STANDARD = 200_000
+CLAUDE_CONTEXT_1M = 1_000_000
 
 # 上传/解压 zip 的默认体积上限(500MB);可在 Web 管理端平台设置里覆盖。
 DEFAULT_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
@@ -440,6 +443,53 @@ def _source(key: str, env_present: bool) -> str:
     return "default"
 
 
+def is_claude_model_id(model_id: str) -> bool:
+    """Official Claude ids only. Gateway aliases like deepseek stay numeric."""
+    mid = str(model_id or "").strip().lower()
+    if mid.endswith("]"):
+        cut = mid.rfind("[")
+        if cut > 0:
+            mid = mid[:cut]
+    return mid.startswith("claude") or mid in {"opus", "sonnet", "haiku"}
+
+
+def normalize_context_window(model_id: str, context_window: int) -> int:
+    """Snap Claude windows to the two official tiers; leave other models as-is."""
+    if not is_claude_model_id(model_id):
+        return context_window
+    return CLAUDE_CONTEXT_1M if context_window >= CLAUDE_CONTEXT_1M else CLAUDE_CONTEXT_STANDARD
+
+
+def normalize_override_map(raw: Any) -> dict[str, dict[str, Any]]:
+    """Normalize a stored override map for API/catalog use without persisting."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for mid, val in raw.items():
+        mid = str(mid or "").strip()
+        if not mid or not isinstance(val, dict):
+            continue
+        entry = dict(val)
+        cw = entry.get("context_window")
+        if cw is None:
+            out[mid] = entry
+            continue
+        try:
+            cw = int(cw)
+        except (TypeError, ValueError):
+            entry.pop("context_window", None)
+            if entry:
+                out[mid] = entry
+            continue
+        if MODEL_CONTEXT_MIN <= cw <= MODEL_CONTEXT_MAX:
+            entry["context_window"] = normalize_context_window(mid, cw)
+        else:
+            entry.pop("context_window", None)
+        if entry:
+            out[mid] = entry
+    return out
+
+
 def model_overrides() -> dict[str, dict[str, Any]]:
     """Admin-configured per-model overrides: {model_id: {context_window?, display_name?}}."""
     raw = _unwrap(_read(KEY_MODEL_OVERRIDES))
@@ -458,7 +508,7 @@ def model_overrides() -> dict[str, dict[str, Any]]:
             except (TypeError, ValueError):
                 cw = None
             if cw is not None and MODEL_CONTEXT_MIN <= cw <= MODEL_CONTEXT_MAX:
-                entry["context_window"] = cw
+                entry["context_window"] = normalize_context_window(mid, cw)
         dn = val.get("display_name")
         if isinstance(dn, str) and dn.strip():
             entry["display_name"] = dn.strip()
@@ -511,7 +561,7 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
                 f"model_override {model_id!r} context_window must be "
                 f"{MODEL_CONTEXT_MIN}-{MODEL_CONTEXT_MAX}"
             )
-        entry["context_window"] = cw
+        entry["context_window"] = normalize_context_window(model_id, cw)
     dn = val.get("display_name")
     if dn is not None:
         dn = str(dn).strip()
@@ -558,6 +608,7 @@ def set_model_override(
             raise ValueError(
                 f"model_override.context_window must be {MODEL_CONTEXT_MIN}-{MODEL_CONTEXT_MAX}"
             )
+        context_window = normalize_context_window(mid, context_window)
     if display_name is not None:
         display_name = str(display_name).strip()
         if len(display_name) > 128:

@@ -1000,7 +1000,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     def _platform_settings_get() -> dict[str, Any]:
-        from .platform_settings import PERMISSION_MODES, WORKSPACE_QUOTA_BYTES_MAX
+        from .platform_settings import PERMISSION_MODES, WORKSPACE_QUOTA_BYTES_MAX, normalize_override_map
 
         runtime = _runtime_settings_get()
         values = runtime["settings"]
@@ -1052,7 +1052,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "token_fingerprint": gitlab_secret["fingerprint"],
                 "configured": bool(values.get("gitlab_base_url") and values.get("gitlab_project_path") and gitlab_secret["configured"]),
             },
-            "model_overrides": values.get("model_overrides") or {},
+            "model_overrides": normalize_override_map(values.get("model_overrides") or {}),
             "control_session_ttl_sec": control["control_session_ttl_sec"],
             "node_access_token_ttl_sec": control["node_access_token_ttl_sec"],
             "node_admin_token_ttl_sec": control["node_admin_token_ttl_sec"],
@@ -1084,6 +1084,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             _runtime_settings_set(runtime_patch)
         if set(params) & {
             "auth_mode", "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
+            "model_overrides",
         }:
             model_catalog_snapshots.mark_stale()
         return _platform_settings_get()
@@ -1112,6 +1113,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         from .platform_settings import (
             EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN, PERMISSION_MODES,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
+            normalize_context_window,
         )
 
         allowed = NodeOperations.SETTINGS_PATCH_KEYS - {"clear_gateway_api_key", "clear_gitlab_token"}
@@ -1150,14 +1152,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if not isinstance(override, dict):
                 raise ControlPlaneError(f"model override {model_id} must be an object")
             context = override.get("context_window")
-            if context is not None and not MODEL_CONTEXT_MIN <= int(context) <= MODEL_CONTEXT_MAX:
-                raise ControlPlaneError(f"model override {model_id} context_window is invalid")
+            if context is not None:
+                context = int(context)
+                if not MODEL_CONTEXT_MIN <= context <= MODEL_CONTEXT_MAX:
+                    raise ControlPlaneError(f"model override {model_id} context_window is invalid")
+                override["context_window"] = normalize_context_window(str(model_id), context)
             efforts = override.get("efforts")
             if efforts is not None and (not isinstance(efforts, list) or any(item not in EFFORT_LEVEL_IDS for item in efforts)):
                 raise ControlPlaneError(f"model override {model_id} efforts are invalid")
             default_effort = override.get("default_effort")
             if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
                 raise ControlPlaneError(f"model override {model_id} default_effort is invalid")
+        values["model_overrides"] = overrides
         desired = {
             "revision": int(current["revision"]) + 1,
             "settings": values,
@@ -1169,6 +1175,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 node["id"], desired_config_revision=desired["revision"],
                 config_sync_status="pending", config_sync_error=None,
             )
+        if "model_overrides" in params:
+            model_catalog_snapshots.mark_stale()
         return _runtime_settings_get()
 
     def _runtime_model_override_set(params: dict[str, Any]) -> dict[str, Any]:

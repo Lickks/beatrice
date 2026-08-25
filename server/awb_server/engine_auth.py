@@ -1220,14 +1220,16 @@ def _normalize_claude_id(raw: str) -> str:
 
 
 def _claude_context_window(model_id: str, explicit: int | None = None) -> int:
+    from . import platform_settings as ps
+
     if explicit is not None and explicit > 0:
-        return explicit
+        return ps.normalize_context_window(model_id, explicit)
     from . import models as modelsmod
 
     known = modelsmod._known_context_window(model_id)
     if known:
-        return known
-    return 200_000 if "haiku" in model_id.lower() else 1_000_000
+        return ps.normalize_context_window(model_id, known)
+    return ps.CLAUDE_CONTEXT_STANDARD
 
 
 def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:

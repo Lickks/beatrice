@@ -890,9 +890,10 @@ class AdminService:
             restarted = self._stop_all_daemons()
 
         probe = None
-        if gateway_catalog_touch:
+        if gateway_catalog_touch or "model_overrides" in changed:
             modelsmod.invalidate_gateway_models_cache()
-            probe = self._probe_gateway(force_refresh=True)
+            if gateway_catalog_touch:
+                probe = self._probe_gateway(force_refresh=True)
         out = self.platform_settings_get()
         out["changed"] = changed
         out["daemons_stopped"] = restarted
@@ -966,6 +967,9 @@ class AdminService:
             default_effort=default_effort,
             actor="admin",
         )
+        from . import models as modelsmod
+
+        modelsmod.invalidate_gateway_models_cache()
         out = self.platform_settings_get()
         out["model_overrides"] = platset.model_overrides()
         out["note"] = f"已保存模型 {model_id}"
@@ -978,6 +982,9 @@ class AdminService:
         if not model_id:
             raise ValueError("model_id required")
         removed = platset.delete_model_override(model_id, actor="admin")
+        from . import models as modelsmod
+
+        modelsmod.invalidate_gateway_models_cache()
         out = self.platform_settings_get()
         out["model_overrides"] = platset.model_overrides()
         out["note"] = (

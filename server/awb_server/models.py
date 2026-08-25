@@ -232,17 +232,22 @@ def _override_for(model_id: str) -> dict[str, Any] | None:
 
 def _effective_context_window(model_id: str, reported: Any = None) -> int:
     """Resolve context window: admin override > gateway-reported > known > default."""
+    from . import platform_settings as ps
+
     override = _override_for(model_id)
     if override and override.get("context_window"):
-        return int(override["context_window"])
+        return ps.normalize_context_window(model_id, int(override["context_window"]))
     if reported is not None:
         try:
             ctx = int(reported)
             if ctx > 0:
-                return ctx
+                return ps.normalize_context_window(model_id, ctx)
         except (TypeError, ValueError):
             pass
-    return _known_context_window(model_id) or DEFAULT_CONTEXT_WINDOW
+    known = _known_context_window(model_id)
+    if known:
+        return ps.normalize_context_window(model_id, known)
+    return DEFAULT_CONTEXT_WINDOW
 
 
 def _effective_display_name(model_id: str, reported: str | None) -> str:
@@ -259,10 +264,13 @@ def resolved_context_window(model_id: str) -> int | None:
     window is intentionally NOT consulted here: runtime lookup must be cheap and
     deterministic (no /v1/models probe), and matches pre-override behavior.
     """
+    from . import platform_settings as ps
+
     override = _override_for(model_id)
     if override and override.get("context_window"):
-        return int(override["context_window"])
-    return _known_context_window(model_id)
+        return ps.normalize_context_window(model_id, int(override["context_window"]))
+    known = _known_context_window(model_id)
+    return ps.normalize_context_window(model_id, known) if known else None
 
 
 def claude_runtime_model_id(model_id: str) -> str:
@@ -412,9 +420,7 @@ def _manual_override_models() -> list[dict[str, Any]]:
                 "id": mid,
                 "name": display,
                 "display_name": display,
-                "context_window": ov.get("context_window")
-                or _known_context_window(mid)
-                or DEFAULT_CONTEXT_WINDOW,
+                "context_window": _effective_context_window(mid, ov.get("context_window")),
                 "efforts": efforts,
                 "default_effort": _effective_default_effort(mid, efforts),
                 "mode": "chat",
@@ -422,6 +428,38 @@ def _manual_override_models() -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def apply_admin_overrides(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stamp admin overrides onto a catalog in place. Used by gateway and subscription."""
+    from . import platform_settings as ps
+
+    ids = {str(m.get("id") or "") for m in models}
+    for entry in _manual_override_models():
+        if entry["id"] not in ids:
+            models.append(entry)
+            ids.add(entry["id"])
+    for entry in models:
+        mid = str(entry.get("id") or "")
+        ov = _override_for(mid)
+        if not ov:
+            if ps.is_claude_model_id(mid) and entry.get("context_window"):
+                entry["context_window"] = ps.normalize_context_window(
+                    mid, int(entry["context_window"])
+                )
+            continue
+        if ov.get("context_window"):
+            entry["context_window"] = ps.normalize_context_window(mid, int(ov["context_window"]))
+        if ov.get("display_name"):
+            entry["display_name"] = str(ov["display_name"])
+            entry["name"] = str(ov["display_name"])
+        if ov.get("efforts"):
+            entry["efforts"] = list(ov["efforts"])
+            entry["default_effort"] = _effective_default_effort(mid, list(ov["efforts"]))
+        elif ov.get("default_effort"):
+            entry["default_effort"] = str(ov["default_effort"])
+        entry["override"] = True
+    return models
 
 
 def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
@@ -436,8 +474,9 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
     mode = engine_auth.get_mode()
     if mode == engine_auth.MODE_SUBSCRIPTION:
         meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
-        models = meta["models"]
+        models = apply_admin_overrides([dict(m) for m in meta["models"]])
         default_id = meta["default_model"]
+        models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
         st = engine_auth.status()
         return {
             "models": models,
@@ -499,27 +538,7 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
             entry["default_effort"] = _effective_default_effort(
                 str(entry.get("id") or ""), list(entry.get("efforts") or [])
             )
-    # Admin-configured models the gateway does not report join the catalog too.
-    for entry in _manual_override_models():
-        if entry["id"] not in ids:
-            models.append(entry)
-            ids.add(entry["id"])
-    # Manual overrides must win over the gateway's own context_window / display_name.
-    for entry in models:
-        ov = _override_for(entry["id"])
-        if not ov:
-            continue
-        if ov.get("context_window"):
-            entry["context_window"] = int(ov["context_window"])
-        if ov.get("display_name"):
-            entry["display_name"] = str(ov["display_name"])
-            entry["name"] = str(ov["display_name"])
-        if ov.get("efforts"):
-            entry["efforts"] = list(ov["efforts"])
-            entry["default_effort"] = _effective_default_effort(entry["id"], list(ov["efforts"]))
-        elif ov.get("default_effort"):
-            entry["default_effort"] = str(ov["default_effort"])
-        entry["override"] = True
+    apply_admin_overrides(models)
     models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
     return {
         "models": models,

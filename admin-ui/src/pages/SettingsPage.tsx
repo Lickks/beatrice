@@ -74,6 +74,8 @@ const EFFORT_LABELS: Record<string, string> = {
   xhigh: "超高",
   max: "最高",
 };
+const CLAUDE_CONTEXT_STANDARD = 200_000;
+const CLAUDE_CONTEXT_1M = 1_000_000;
 const TEST_ERROR_LABELS: Record<string, string> = {
   AUTH_INVALID: "API Key 无效或未授权",
   AUTH_FORBIDDEN: "无权访问该模型",
@@ -153,6 +155,20 @@ function displayTime(value?: string | null): string {
   if (!value) return "";
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false });
+}
+
+function isClaudeModelId(modelId: string): boolean {
+  const bare = modelId.replace(/\[[^\]]*\]$/, "").trim().toLowerCase();
+  return bare.startsWith("claude") || bare === "opus" || bare === "sonnet" || bare === "haiku";
+}
+
+function claudeContextWindow(value: number): number {
+  return value >= CLAUDE_CONTEXT_1M ? CLAUDE_CONTEXT_1M : CLAUDE_CONTEXT_STANDARD;
+}
+
+function displayContextWindow(modelId: string, value?: number | null): number | undefined {
+  if (value == null || !Number.isFinite(value) || value <= 0) return undefined;
+  return isClaudeModelId(modelId) ? claudeContextWindow(value) : value;
 }
 
 function testFailure(code?: string, status?: number | string, detail?: string): string {
@@ -264,7 +280,7 @@ export default function SettingsPage() {
   const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
   const models = useMemo(() => catalogModels(settings, savedAuthMode), [settings, savedAuthMode]);
   const modelCatalogMeta = catalogMeta(settings);
-  const canEditOverrides = savedAuthMode !== "claude_subscription";
+  const editingClaudeModel = isClaudeModelId(modelId);
   const catalogModeMismatch = Boolean(
     settings?.catalog?.source && !catalogMatchesAuthMode(settings.catalog.source, savedAuthMode)
   );
@@ -416,7 +432,8 @@ export default function SettingsPage() {
     setEditingModelId(model.id);
     setModelId(model.id);
     setModelDisplayName(override?.display_name || model.display_name || "");
-    setModelContextWindow(String(override?.context_window || model.context_window || ""));
+    const rawWindow = override?.context_window || model.context_window || "";
+    setModelContextWindow(String(displayContextWindow(model.id, Number(rawWindow)) || rawWindow || ""));
     setModelEfforts([...(override?.efforts || model.efforts || [])]);
     setModelDefaultEffort(override?.default_effort || model.default_effort || "");
     setModelOpen(true);
@@ -429,10 +446,11 @@ export default function SettingsPage() {
     const contextWindow = Number(modelContextWindow);
     if (!id) return setError("模型 id 必填");
     if (!Number.isInteger(contextWindow) || contextWindow <= 0) return setError("上下文窗口必须是正整数");
+    const savedWindow = isClaudeModelId(id) ? claudeContextWindow(contextWindow) : contextWindow;
     if (modelDefaultEffort && !modelEfforts.includes(modelDefaultEffort)) return setError("默认档位必须包含在推理强度档位中");
     const override: GlobalModelOverride = {
       display_name: modelDisplayName.trim() || null,
-      context_window: contextWindow,
+      context_window: savedWindow,
       efforts: modelEfforts,
       default_effort: modelDefaultEffort || null,
     };
@@ -508,7 +526,7 @@ export default function SettingsPage() {
       </form>
     </>}
 
-    {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">{canEditOverrides ? "刷新当前认证模式的全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+    {tab === "models" && <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型目录</h3><p className="muted">刷新当前认证模式的全局目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。Claude 只有 200k / 1M 两档，中间值按 200k 生效。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
       {hasCatalog(settings) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
@@ -519,9 +537,9 @@ export default function SettingsPage() {
       </p>}
       {catalogStatus && <p className={catalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{catalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
       <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={7} className="muted">{catalogModeMismatch ? "目录与当前认证模式不一致" : "目录为空"}</td></tr>}{models.map((model) => {
-        const override = canEditOverrides ? settings?.model_overrides?.[model.id] : undefined; const overridden = Boolean(canEditOverrides && (model.override || override)); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || [];
-        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{(override?.context_window || model.context_window)?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button>{canEditOverrides && <button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>}{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
-      })}</tbody></table></div>{canEditOverrides && <div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>}
+        const override = settings?.model_overrides?.[model.id]; const overridden = Boolean(model.override || override); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || []; const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
+        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{windowValue?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button><button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
+      })}</tbody></table></div><div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>
     </section>}
 
     {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>默认权限模式<select value={form.permissionMode} onChange={(event) => setField("permissionMode", event.target.value)} disabled={busy}>{permissionModes.map((mode) => <option key={mode} value={mode}>{PERMISSION_LABELS[mode] || mode}</option>)}</select></label><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
@@ -532,7 +550,7 @@ export default function SettingsPage() {
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 
-    <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}` : "添加 / 覆盖模型"} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => setModelId(event.target.value)} disabled={Boolean(editingModelId)} /></label><label>上下文窗口（token）<input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} /></label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>推理强度档位<div className="row">{EFFORT_OPTIONS.map((effort) => <label key={effort} className="checkbox-inline"><input type="checkbox" checked={modelEfforts.includes(effort)} onChange={() => setModelEfforts((current) => current.includes(effort) ? current.filter((item) => item !== effort) : [...current, effort])} />{EFFORT_LABELS[effort]}</label>)}</div></label><label>默认档位<select value={modelDefaultEffort} onChange={(event) => setModelDefaultEffort(event.target.value)}><option value="">自动</option>{EFFORT_OPTIONS.map((effort) => <option key={effort} value={effort} disabled={!modelEfforts.includes(effort)}>{EFFORT_LABELS[effort]}</option>)}</select></label></div></form></Modal>
+    <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}` : "添加 / 覆盖模型"} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>推理强度档位<div className="row">{EFFORT_OPTIONS.map((effort) => <label key={effort} className="checkbox-inline"><input type="checkbox" checked={modelEfforts.includes(effort)} onChange={() => setModelEfforts((current) => current.includes(effort) ? current.filter((item) => item !== effort) : [...current, effort])} />{EFFORT_LABELS[effort]}</label>)}</div></label><label>默认档位<select value={modelDefaultEffort} onChange={(event) => setModelDefaultEffort(event.target.value)}><option value="">自动</option>{EFFORT_OPTIONS.map((effort) => <option key={effort} value={effort} disabled={!modelEfforts.includes(effort)}>{EFFORT_LABELS[effort]}</option>)}</select></label></div></form></Modal>
     <ConfirmDialog open={confirmDeleteModel !== null} title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`} body={<p className="muted">删除后恢复目录上报的默认值。</p>} confirmLabel="删除配置" danger busy={busy} onConfirm={() => { if (confirmDeleteModel) void deleteModel(confirmDeleteModel); }} onCancel={() => setConfirmDeleteModel(null)} />
     <ConfirmDialog open={confirmClearSecret !== null} title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"} body={<p className="muted">清除后依赖该凭据的全局能力会立即不可用。</p>} confirmLabel="确认清除" danger busy={busy} onConfirm={() => void clearSecret()} onCancel={() => setConfirmClearSecret(null)} />
   </div>;
