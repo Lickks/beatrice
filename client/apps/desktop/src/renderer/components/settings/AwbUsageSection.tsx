@@ -524,7 +524,10 @@ export function AwbUsageSection() {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const [range, setRange] = useState<RangeDays>(30);
-  const { data, status, error, refetch } = useAwbOperatorUsage(true, HEATMAP_DAYS);
+  const { data, status, error, refetch, isRefreshing } = useAwbOperatorUsage(
+    true,
+    HEATMAP_DAYS,
+  );
   const fallback = useMemo(() => emptyAwbOperatorUsage(HEATMAP_DAYS), []);
   // 读不到用量（Server 502 / 未配置）时不清空页面，用零值快照把骨架和 0 显示出来。
   const view = data ?? fallback;
@@ -631,9 +634,11 @@ export function AwbUsageSection() {
           <button
             type="button"
             onClick={() => refetch()}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-11 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)]"
+            disabled={isRefreshing}
+            aria-busy={isRefreshing}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-11 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)] disabled:opacity-45"
           >
-            <RefreshCcw size={12} />
+            <Spinner icon={RefreshCcw} size={12} spinning={isRefreshing} />
             {t('awbUsage.refresh')}
           </button>
         </div>
@@ -695,9 +700,11 @@ export function AwbUsageSection() {
         <button
           type="button"
           onClick={() => refetch()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-12 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)]"
+          disabled={isRefreshing}
+          aria-busy={isRefreshing}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-default)] px-3 text-12 font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover-soft)] disabled:opacity-45"
         >
-          <RefreshCcw size={13} />
+          <Spinner icon={RefreshCcw} size={13} spinning={isRefreshing} />
           {t('awbUsage.refresh')}
         </button>
       </div>

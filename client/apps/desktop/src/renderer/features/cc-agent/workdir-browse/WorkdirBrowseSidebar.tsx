@@ -38,6 +38,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
+import { Spinner } from '@/components/ui/spinner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,6 +52,7 @@ import { extractIpcError, mapIpcErrorToI18nKey } from '@/utils/ipcError';
 
 import { useFileTree, type DirEntry } from './hooks/useFileTree';
 import { useGitDecorations } from './hooks/useGitDecorations';
+import { useManualRefreshFeedback } from './hooks/useManualRefreshFeedback';
 import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
 import { useConfirmSwitchAwayIfDirty } from './hooks/useConfirmSwitchAwayIfDirty';
 import { useProjectFileList } from './hooks/useProjectFileList';
@@ -343,13 +345,15 @@ export function WorkdirBrowseSidebar({
     tree.collapseAll();
   }, [tree]);
 
+  const { isRefreshing, run: runRefresh } = useManualRefreshFeedback();
   const handleRefresh = useCallback(() => {
-    void tree.refresh();
-    void git.refresh();
-    // 文件树刷新时同步 invalidate 项目级文件索引,新增 / 重命名 / 删除的文件下次
-    // 筛选才能看到。
-    projectFiles.refresh();
-  }, [git, tree, projectFiles]);
+    void runRefresh(async () => {
+      await Promise.all([tree.refresh(), git.refresh()]);
+      // 文件树刷新时同步 invalidate 项目级文件索引,新增 / 重命名 / 删除的文件下次
+      // 筛选才能看到。
+      projectFiles.refresh();
+    });
+  }, [git, tree, projectFiles, runRefresh]);
 
   const handleToggleGitChangesOnly = useCallback(() => {
     git.setChangesOnly(!git.changesOnly);
@@ -955,9 +959,11 @@ export function WorkdirBrowseSidebar({
                 <button
                   type="button"
                   onClick={handleRefresh}
-                  className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground"
+                  disabled={isRefreshing}
+                  aria-busy={isRefreshing}
+                  className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground disabled:opacity-45"
                 >
-                  <RefreshCw size={14} strokeWidth={2} />
+                  <Spinner icon={RefreshCw} size={14} strokeWidth={2} spinning={isRefreshing} />
                 </button>
               </Tip>
             </>

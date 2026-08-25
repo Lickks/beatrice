@@ -75,6 +75,9 @@ export type AwbOperatorUsageState = {
   error: string | null;
 };
 
+/** 手动刷新按钮最短转圈时间，避免 RPC 过快看起来像没点到。 */
+const MIN_REFRESH_FEEDBACK_MS = 400;
+
 function num(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }
@@ -245,27 +248,53 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
 export function useAwbOperatorUsage(
   enabled = true,
   days = 30,
-): AwbOperatorUsageState & { refetch: () => void } {
+): AwbOperatorUsageState & { refetch: () => void; isRefreshing: boolean } {
   const [state, setState] = useState<AwbOperatorUsageState>({
     data: null,
     status: 'idle',
     error: null,
   });
   const requestIdRef = useRef(0);
+  const refreshGenRef = useRef(0);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [tick, setTick] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     if (!enabled) {
+      refreshGenRef.current = 0;
+      setIsRefreshing(false);
       setState({ data: null, status: 'idle', error: null });
       return undefined;
     }
     const requestId = ++requestIdRef.current;
+    const refreshGen = refreshGenRef.current;
+    const startedAt = Date.now();
     let cancelled = false;
-    setState((prev) => ({
-      data: prev.data,
-      status: prev.data ? 'ready' : 'loading',
-      error: null,
-    }));
+    // 手动 refetch 不清空当前页（含 error / idle 骨架），只转按钮。
+    setState((prev) =>
+      refreshGen > 0
+        ? prev
+        : {
+            data: prev.data,
+            status: prev.data ? 'ready' : 'loading',
+            error: null,
+          },
+    );
+
+    const finishRefreshFeedback = () => {
+      if (refreshGen === 0) {
+        setIsRefreshing(false);
+        return;
+      }
+      const wait = Math.max(0, MIN_REFRESH_FEEDBACK_MS - (Date.now() - startedAt));
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = undefined;
+        if (cancelled || requestId !== requestIdRef.current) return;
+        if (refreshGenRef.current !== refreshGen) return;
+        setIsRefreshing(false);
+      }, wait);
+    };
 
     void (async () => {
       try {
@@ -292,17 +321,27 @@ export function useAwbOperatorUsage(
         const msg = e instanceof Error ? e.message : String(e);
         if (cancelled || requestId !== requestIdRef.current) return;
         setState({ data: null, status: 'error', error: msg });
+      } finally {
+        if (!cancelled && requestId === requestIdRef.current) {
+          finishRefreshFeedback();
+        }
       }
     })();
 
     return () => {
       cancelled = true;
+      if (settleTimerRef.current !== undefined) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = undefined;
+      }
     };
   }, [enabled, days, tick]);
 
   const refetch = () => {
+    refreshGenRef.current += 1;
+    setIsRefreshing(true);
     setTick((v) => v + 1);
   };
 
-  return { ...state, refetch };
+  return { ...state, refetch, isRefreshing };
 }

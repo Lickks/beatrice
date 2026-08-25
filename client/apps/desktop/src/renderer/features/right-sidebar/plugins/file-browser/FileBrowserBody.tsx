@@ -45,6 +45,7 @@ import { isGlobalDropIntercepted } from '@/lib/globalDropIntercept';
 import { toast } from '@/lib/toast';
 import { mapIpcErrorToI18nKey } from '@/utils/ipcError';
 import { Tip } from '@/components/ui/tooltip';
+import { Spinner } from '@/components/ui/spinner';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
 import {
@@ -66,6 +67,7 @@ import {
 import { FileBodyView } from '@/features/cc-agent/workdir-browse/FileBodyView';
 import { useFileTree, type DirEntry } from '@/features/cc-agent/workdir-browse/hooks/useFileTree';
 import { useGitDecorations } from '@/features/cc-agent/workdir-browse/hooks/useGitDecorations';
+import { useManualRefreshFeedback } from '@/features/cc-agent/workdir-browse/hooks/useManualRefreshFeedback';
 import { useFileContent } from '@/features/cc-agent/workdir-browse/hooks/useFileContent';
 import { useConfirmSwitchAwayIfDirty } from '@/features/cc-agent/workdir-browse/hooks/useConfirmSwitchAwayIfDirty';
 import { useProjectFileList } from '@/features/cc-agent/workdir-browse/hooks/useProjectFileList';
@@ -379,11 +381,13 @@ function FileBrowserBodyWithWorkdir({
   );
 
   // refresh 按钮:文件树 + 项目文件索引一起 invalidate。
+  const { isRefreshing, run: runRefresh } = useManualRefreshFeedback();
   const handleRefresh = useCallback(() => {
-    void tree.refresh();
-    void git.refresh();
-    projectFiles.refresh();
-  }, [git, tree, projectFiles]);
+    void runRefresh(async () => {
+      await Promise.all([tree.refresh(), git.refresh()]);
+      projectFiles.refresh();
+    });
+  }, [git, tree, projectFiles, runRefresh]);
 
   const handleToggleGitChangesOnly = useCallback(() => {
     git.setChangesOnly(!git.changesOnly);
@@ -857,6 +861,7 @@ function FileBrowserBodyWithWorkdir({
           onUploadFiles={() => void handleUploadFiles('')}
           onUploadFolder={() => void handleUploadFolder('')}
           onRefresh={handleRefresh}
+          isRefreshing={isRefreshing}
           isUploading={isUploading}
           gitEnabled={git.enabled && git.isGitRepo}
           gitChangesOnly={git.changesOnly}
@@ -975,6 +980,7 @@ function TreeHeader({
   onUploadFiles,
   onUploadFolder,
   onRefresh,
+  isRefreshing,
   isUploading,
   gitEnabled,
   gitChangesOnly,
@@ -987,6 +993,7 @@ function TreeHeader({
   onUploadFiles: () => void;
   onUploadFolder: () => void;
   onRefresh: () => void;
+  isRefreshing: boolean;
   isUploading: boolean;
   gitEnabled: boolean;
   gitChangesOnly: boolean;
@@ -1108,9 +1115,11 @@ function TreeHeader({
               <button
                 type="button"
                 onClick={onRefresh}
-                className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground"
+                disabled={isRefreshing}
+                aria-busy={isRefreshing}
+                className="flex size-5 items-center justify-center rounded-md text-sidebar-action-icon hover:bg-sidebar-item-active hover:text-sidebar-item-active-foreground disabled:opacity-45"
               >
-                <RefreshCw size={14} strokeWidth={2} />
+                <Spinner icon={RefreshCw} size={14} strokeWidth={2} spinning={isRefreshing} />
               </button>
             </Tip>
           </>
