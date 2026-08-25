@@ -31,6 +31,10 @@ import {
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { setUserPromptOwner } from '@/lib/userPromptStore';
 import { bootstrapMemorySettingsFromMain, setMemorySettingsOwner } from '@/lib/memorySettingsStore';
+import {
+  refreshChatEmbeddingFromMain,
+  setChatEmbeddingSettingsOwner,
+} from '@/lib/chatEmbeddingStore';
 import { sessionsStore } from '@/lib/sessionsStore';
 import { isSidebarWindow } from '@/lib/sidebarWindow';
 import { isGhostPanelWindow } from '@/lib/ghostPanelWindow';
@@ -175,6 +179,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setComposerDraftOwner(state.dataOwnerId);
       setPendingHandoffOwner(state.dataOwnerId);
       setUserPromptOwner(state.dataOwnerId);
+      // AWB 下 membershipKind 恒为 personal，默认值只取决于是否有稳定 data owner（operator）。
+      const chatEmbeddingOwnerChanged = setChatEmbeddingSettingsOwner(
+        state.dataOwnerId,
+        state.ownerGeneration,
+        state.mode === 'cloud' && state.isAuthenticated && state.dataOwnerId !== null,
+      );
+      if (chatEmbeddingOwnerChanged) void refreshChatEmbeddingFromMain();
       if (ownerChanged) {
         setMemorySettingsOwner(state.dataOwnerId);
         void bootstrapMemorySettingsFromMain();
