@@ -6920,6 +6920,11 @@
       "contextRing": {
         "compactHint": "クリックでコンテキストを圧縮",
         "codexAutoHint": "Codex はサーバー側で自動圧縮されるため、手動での圧縮はできません",
+        "summary": "コンテキスト {{used}} / {{total}}（{{pct}}%）",
+        "noData": "コンテキストデータはまだありません",
+        "capacity": "コンテキスト容量",
+        "averageCacheHitRate": "平均キャッシュヒット率",
+        "notAvailable": "なし",
         "confirmTitle": "コンテキストを圧縮しますか?",
         "confirmDescription": "現在の使用量: {{used}} / {{total}}({{pct}}%)。コンテキストを静かに圧縮し、Agent が会話履歴を要約してコンテキスト領域を解放します。",
         "confirmAction": "圧縮",

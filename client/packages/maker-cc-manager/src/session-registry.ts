@@ -225,12 +225,12 @@ interface SessionState {
   consumeLoopDone?: Promise<void>;
   /** Currently attached client's notify function; null when no client is attached. */
   attachedNotify: AttachedNotify | null;
-  /** Latest successful authoritative context usage observation. */
+  /**
+   * Last structured context snapshot, if any. Auto-collection after init/result
+   * was removed: that SDK control request shares Claude stdin with query/send.
+   * `/context` still calls getContextUsage on demand and does not write here.
+   */
   contextUsage: ContextUsageSnapshot | null;
-  /** Whether an SDK context usage observation is currently running. */
-  contextUsageInFlight: boolean;
-  /** Latest result seq seen while an observation is running. */
-  pendingContextUsageAfterSeq: number | null;
   /**
    * In-memory ring buffer of recent events for detach/reattach replay.
    * When over capacity, oldest entries are dropped (replay can't go back
@@ -681,8 +681,6 @@ export class SessionRegistry {
       toolGuardHostMcpServerNames: hostMcpServerNames,
       attachedNotify: null,
       contextUsage: null,
-      contextUsageInFlight: false,
-      pendingContextUsageAfterSeq: null,
       buffer: [],
       bufferCapacity: this.bufferCapacity,
       bufferFirstSeq: 1,
@@ -753,8 +751,6 @@ export class SessionRegistry {
       ? [s.toolGuardSelectionText, userText].filter(Boolean).join('\n')
       : userText;
     s.toolGuardTurnActive = true;
-    // 用户已经把下一句发出来了,用量采集必须让路,不能再占 Claude stdin。
-    s.pendingContextUsageAfterSeq = null;
   }
 
   async setModel(sessionId: string, model: string): Promise<void> {
@@ -1099,76 +1095,6 @@ export class SessionRegistry {
         });
       }
     }
-    if (isInit || isTurnResult) {
-      this.scheduleContextUsageObservation(session, seq, message);
-    }
-  }
-
-  private scheduleContextUsageObservation(
-    session: SessionState,
-    observedAfterSeq: number,
-    trigger?: unknown,
-  ): void {
-    if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
-    if (!session.query.getContextUsage) return;
-    // slash 秒退 / 空 result 去问用量会占住 Claude stdin,把已经发出的下一句卡住。
-    if (isEmptySlashTurnResult(trigger)) return;
-    if (session.inputQueue.pending > 0) {
-      session.pendingContextUsageAfterSeq = null;
-      return;
-    }
-    if (session.contextUsageInFlight) {
-      session.pendingContextUsageAfterSeq = observedAfterSeq;
-      return;
-    }
-
-    session.contextUsageInFlight = true;
-    void (async () => {
-      try {
-        await Promise.resolve();
-        if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
-        if (session.inputQueue.pending > 0) return;
-        const getContextUsage = session.query.getContextUsage;
-        if (!getContextUsage) return;
-        const usage = await getContextUsage.call(session.query);
-        if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
-        if (session.inputQueue.pending > 0) return;
-        const contextUsage: ContextUsageSnapshot = {
-          revision: (session.contextUsage?.revision ?? 0) + 1,
-          observedAfterSeq,
-          updatedAt: new Date().toISOString(),
-          usage,
-        };
-        session.contextUsage = contextUsage;
-        if (session.attachedNotify) {
-          try {
-            session.attachedNotify('contextUsage', {
-              sessionId: session.sessionId,
-              contextUsage,
-            });
-          } catch (err) {
-            this.logger.warn('attachedNotify context usage threw', {
-              sessionId: session.sessionId,
-              revision: contextUsage.revision,
-              error: (err as Error).message,
-            });
-          }
-        }
-      } catch (err) {
-        this.logger.warn('context usage observation threw', {
-          sessionId: session.sessionId,
-          observedAfterSeq,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      } finally {
-        session.contextUsageInFlight = false;
-        const pendingAfterSeq = session.pendingContextUsageAfterSeq;
-        session.pendingContextUsageAfterSeq = null;
-        if (pendingAfterSeq !== null && session.inputQueue.pending === 0) {
-          this.scheduleContextUsageObservation(session, pendingAfterSeq);
-        }
-      }
-    })();
   }
 
   private async refreshToolGuardMcpServerNames(session: SessionState): Promise<void> {
@@ -1404,16 +1330,6 @@ function isSdkInitMessage(msg: unknown): msg is {
 function isSdkTurnResult(msg: unknown): boolean {
   if (typeof msg !== 'object' || msg === null) return false;
   return (msg as Record<string, unknown>).type === 'result';
-}
-
-/**
- * `/plugin` 一类本地斜杠命令会立刻吐 result,没有模型回合。
- * 这时打 getContextUsage 会和用户 query/send 抢同一条 Claude stdin。
- */
-function isEmptySlashTurnResult(msg: unknown): boolean {
-  if (typeof msg !== 'object' || msg === null) return false;
-  const m = msg as Record<string, unknown>;
-  return m.type === 'result' && m.num_turns === 0;
 }
 
 function extractUserMessageText(message: unknown): string {

@@ -674,11 +674,8 @@ describe('SessionRegistry', () => {
     });
   });
 
-  it('collects context usage after init and results without blocking events, then hydrates attach', async () => {
-    const usageResolvers: Array<(usage: unknown) => void> = [];
-    const getContextUsage = vi.fn(
-      () => new Promise<unknown>((resolve) => usageResolvers.push(resolve)),
-    );
+  it('does not auto-collect context usage after init or results', async () => {
+    const getContextUsage = vi.fn(async () => ({ totalTokens: 10 }));
     const factory: SdkQueryFactory = (opts) => {
       async function* generate(): AsyncGenerator<unknown> {
         yield { type: 'system', subtype: 'init', session_id: 'sdk-context' };
@@ -709,122 +706,14 @@ describe('SessionRegistry', () => {
     await waitFor(() => notifications.some(
       (entry) => entry.kind === 'event' && (entry.payload as { seq: number }).seq === 3,
     ));
-    expect(getContextUsage).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(getContextUsage).not.toHaveBeenCalled();
     expect(notifications.some((entry) => entry.kind === 'contextUsage')).toBe(false);
-
-    usageResolvers[0]({ totalTokens: 10 });
-    await waitFor(() => notifications.filter((entry) => entry.kind === 'contextUsage').length === 1);
-
-    registry.sendMessage('s-context', { type: 'user', text: 'two' });
-    await waitFor(() => notifications.some(
-      (entry) => entry.kind === 'event' && (entry.payload as { seq: number }).seq === 5,
-    ));
-    await waitFor(() => getContextUsage.mock.calls.length === 2);
-    usageResolvers[1]({ totalTokens: 20 });
-    await waitFor(() => notifications.filter((entry) => entry.kind === 'contextUsage').length === 2);
-
-    const snapshots = notifications
-      .filter((entry) => entry.kind === 'contextUsage')
-      .map((entry) => (entry.payload as {
-        contextUsage: { revision: number; observedAfterSeq: number; usage: unknown };
-      }).contextUsage);
-    expect(snapshots).toMatchObject([
-      { revision: 1, observedAfterSeq: 1, usage: { totalTokens: 10 } },
-      { revision: 2, observedAfterSeq: 3, usage: { totalTokens: 20 } },
-    ]);
-
-    const attachResult = registry.attach('s-context', () => undefined, { sinceSeq: 5 });
-    expect(attachResult.replayedCount).toBe(0);
-    expect(attachResult.contextUsage).toMatchObject({
-      revision: 2,
-      observedAfterSeq: 3,
-      usage: { totalTokens: 20 },
-    });
-  });
-
-  it('skips getContextUsage after a slash local-command empty result', async () => {
-    const getContextUsage = vi.fn(async () => ({ totalTokens: 1 }));
-    const factory: SdkQueryFactory = (opts) => {
-      async function* generate(): AsyncGenerator<unknown> {
-        yield { type: 'system', subtype: 'init', session_id: 'sdk-slash' };
-        for await (const _message of opts.inputStream) {
-          yield {
-            type: 'system',
-            subtype: 'local_command',
-            content: '/plugin marketplace add x',
-          };
-          yield {
-            type: 'result',
-            subtype: 'success',
-            num_turns: 0,
-            duration_api_ms: 0,
-            total_cost_usd: 0,
-          };
-        }
-      }
-      const query = generate();
-      return {
-        [Symbol.asyncIterator]: () => query,
-        async interrupt() {},
-        async setModel() {},
-        async setPermissionMode() {},
-        async applyFlagSettings() {},
-        getContextUsage,
-      };
-    };
-    const notifications: Array<{ kind: string; payload: unknown }> = [];
-    const registry = new SessionRegistry({ sdkQueryFactory: factory });
-    registry.create({ sessionId: 's-slash', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s-slash', (kind, payload) => notifications.push({ kind, payload }));
-    await waitFor(() => getContextUsage.mock.calls.length === 1);
-
-    registry.sendMessage('s-slash', { type: 'user', text: '/plugin marketplace add x' });
-    await waitFor(() => notifications.some(
-      (entry) => entry.kind === 'event' && (entry.payload as { message?: { type?: string } }).message?.type === 'result',
-    ));
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(registry.attach('s-context', () => undefined, { sinceSeq: 3 }).contextUsage).toBeUndefined();
+    expect(await registry.getContextUsage('s-context')).toEqual({ totalTokens: 10 });
     expect(getContextUsage).toHaveBeenCalledTimes(1);
-  });
-
-  it('drops a late context usage observation after the session closes', async () => {
-    let resolveUsage: ((usage: unknown) => void) | undefined;
-    const getContextUsage = vi.fn(
-      () => new Promise<unknown>((resolve) => { resolveUsage = resolve; }),
-    );
-    const factory: SdkQueryFactory = (opts) => {
-      async function* generate(): AsyncGenerator<unknown> {
-        yield { type: 'system', subtype: 'init', session_id: 'sdk-context-close' };
-        for await (const message of opts.inputStream) {
-          yield { type: 'assistant', message };
-          yield { type: 'result', subtype: 'success' };
-        }
-      }
-      const query = generate();
-      return {
-        [Symbol.asyncIterator]: () => query,
-        async interrupt() {},
-        async setModel() {},
-        async setPermissionMode() {},
-        async applyFlagSettings() {},
-        getContextUsage,
-      };
-    };
-    const notifications: Array<{ kind: string; payload: unknown }> = [];
-    const registry = new SessionRegistry({ sdkQueryFactory: factory });
-    registry.create({ sessionId: 's-context-close', cwd: '/x', model: 'm', env: {} });
-    registry.attach('s-context-close', (kind, payload) => notifications.push({ kind, payload }));
-    await waitFor(() => notifications.some((entry) => entry.kind === 'event'));
-
-    registry.sendMessage('s-context-close', { type: 'user', text: 'one' });
-    await waitFor(() => getContextUsage.mock.calls.length === 1);
-    await registry.close('s-context-close');
-    resolveUsage?.({ totalTokens: 10 });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(notifications.some((entry) => entry.kind === 'contextUsage')).toBe(false);
-    expect(registry.attach('s-context-close', () => undefined).contextUsage).toBeUndefined();
   });
 
   it('attach with second client replaces first, notifies the old one', async () => {

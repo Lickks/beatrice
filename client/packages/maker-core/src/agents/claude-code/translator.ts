@@ -507,8 +507,6 @@ interface TranslateContext {
    * 缺省 = 不回调。
    */
   onCompactBoundary?: () => void;
-  /** Turn result 后异步抓取本地 Claude 结构化上下文；实现不得阻塞 result 翻译。 */
-  onTurnCompleteContextUsage?: () => void;
 }
 
 export function translateSdkMessage(
@@ -1934,7 +1932,6 @@ function handleResult(
         : resultWithAssistantMessageId,
     source: 'claude-code',
   });
-  ctx.onTurnCompleteContextUsage?.();
   // reset turn 累积 (tracker 内部已经在 endTurn 里 reset 了 currentTurn,这里只清非 usage 状态)
   resetTurnState(ctx.turn);
   // turn 结束钩子 — agent 用来清 turnInFlight 标记 (rewind preview/commit 前置守卫读它)

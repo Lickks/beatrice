@@ -5647,9 +5647,9 @@ function handleStatusUpdate(
     };
   }
 
-  // Turn-complete updates (Done + !isRunning) carry authoritative values from
-  // getContextUsage() when contextWindow is known. Interrupted compact can end
-  // with a placeholder 0/0 snapshot; do not let that erase the last real value.
+  // Turn-complete updates (Done + !isRunning) carry UsageTracker totals when
+  // contextWindow is known. Interrupted compact can end with a placeholder 0/0
+  // snapshot; do not let that erase the last real value.
   const isTurnComplete = !update.isRunning && update.status === 'Done';
   // Detect new turn start: isRunning flips from false → true.
   const isTurnStart = update.isRunning && !state.agentStatus.isRunning;

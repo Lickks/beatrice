@@ -6951,18 +6951,8 @@
         "summary": "上下文 {{used}} / {{total}}（{{pct}}%）",
         "noData": "暂无上下文数据",
         "capacity": "上下文容量",
-        "loading": "正在读取上下文详情…",
-        "detailsUnavailable": "暂无分类详情",
         "averageCacheHitRate": "平均缓存命中率",
         "notAvailable": "暂无",
-        "categories": {
-          "messages": "消息",
-          "other": "其他",
-          "systemTools": "系统工具",
-          "systemPrompt": "系统提示词",
-          "skills": "技能",
-          "mcpTools": "MCP 工具"
-        },
         "confirmTitle": "压缩上下文？",
         "confirmDescription": "当前已使用 {{used}} / {{total}}({{pct}}%)。将静默压缩上下文，由 Agent 总结历史对话并释放上下文空间。",
         "confirmAction": "压缩",

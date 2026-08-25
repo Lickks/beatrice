@@ -24,8 +24,8 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle so slash 空回合不再采集用量', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.16');
+  it('bumps the daemon bundle so turn 结束后不再自动采集用量', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.17');
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {

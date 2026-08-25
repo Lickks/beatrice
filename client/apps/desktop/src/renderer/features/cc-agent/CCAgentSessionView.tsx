@@ -4482,7 +4482,6 @@ export function CCAgentSessionView({
                     awbModels={
                       isAwbSession ? awbCatalog.capabilities?.availableModels : null
                     }
-                    contextUsage={agentStatus.contextUsage}
                     cacheStats={agentStatus.cacheStats}
                     hoverActive={activeStatusHover === 'context'}
                     onHoverActivate={() => setActiveStatusHover('context')}
@@ -4999,7 +4998,6 @@ function ContextCapacityRing({
   sdkContextWindow,
   deviceId,
   awbModels,
-  contextUsage,
   cacheStats,
   hoverActive,
   onHoverActivate,
@@ -5014,9 +5012,7 @@ function ContextCapacityRing({
   deviceId?: string;
   /** AWB Server catalog models (1M windows for bare gateway ids). */
   awbModels?: ReadonlyArray<{ id: string; contextWindow: number }> | null;
-  /** Latest pushed structured context snapshot. */
-  contextUsage: AgentStatus['contextUsage'];
-  /** Latest pushed cache counters, retained independently from structured details. */
+  /** Latest pushed cache counters from status usage, not getContextUsage. */
   cacheStats: AgentStatus['cacheStats'];
   hoverActive: boolean;
   onHoverActivate: () => void;
@@ -5032,8 +5028,6 @@ function ContextCapacityRing({
     <ContextCapacityHover
       contextTokens={contextTokens}
       contextWindow={contextWindow}
-      vendorKey={vendorKey}
-      contextUsage={contextUsage}
       cacheStats={cacheStats}
       hoverActive={hoverActive}
       onHoverActivate={onHoverActivate}

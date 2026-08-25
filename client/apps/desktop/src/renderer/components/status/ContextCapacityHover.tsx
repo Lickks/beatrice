@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import type { ContextUsageData } from '@cindy/maker-core';
 import { useTranslation } from 'react-i18next';
@@ -12,22 +12,10 @@ const CLOSE_DELAY_MS = 180;
 interface ContextCapacityHoverProps {
   contextTokens: number;
   contextWindow: number;
-  vendorKey: 'cc' | 'codex' | 'pi';
-  contextUsage: ContextUsageData | null;
   cacheStats: ContextUsageData['cacheStats'] | null;
   hoverActive?: boolean;
   onHoverActivate?: () => void;
   onCompact?: () => void;
-}
-
-interface DisplayCategory {
-  key: 'messages' | 'other' | 'systemTools' | 'systemPrompt' | 'skills' | 'mcpTools';
-  tokens: number;
-  color: string;
-}
-
-function finite(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
 function formatTokens(value: number): string {
@@ -48,37 +36,9 @@ function formatPercent(value: number): string {
   return `${value.toFixed(1).replace(/\.0$/, '')}%`;
 }
 
-function categoryTokens(usage: ContextUsageData, names: string[]): number {
-  return usage.categories
-    .filter((category) => names.includes(category.name))
-    .reduce((sum, category) => sum + finite(category.tokens), 0);
-}
-
-function buildCategories(usage: ContextUsageData): DisplayCategory[] {
-  const messages = categoryTokens(usage, ['Messages']);
-  const systemTools = categoryTokens(usage, ['System tools', '[ANT-ONLY] System tools']);
-  const systemPrompt = categoryTokens(usage, ['System prompt']);
-  const skills = categoryTokens(usage, ['Skills']);
-  const mcpTools = categoryTokens(usage, ['MCP tools', 'MCP tools (deferred)']);
-  const classified = messages + systemTools + systemPrompt + skills + mcpTools;
-  const other = Math.max(0, finite(usage.totalTokens) - classified);
-
-  const categories: DisplayCategory[] = [
-    { key: 'messages', tokens: messages, color: '#4da3ff' },
-    { key: 'other', tokens: other, color: '#5b91d1' },
-    { key: 'systemTools', tokens: systemTools, color: '#477fb9' },
-    { key: 'systemPrompt', tokens: systemPrompt, color: '#3e6f9e' },
-    { key: 'skills', tokens: skills, color: '#365f87' },
-    { key: 'mcpTools', tokens: mcpTools, color: '#2f526f' },
-  ];
-  return categories.filter((category) => category.tokens > 0);
-}
-
 export function ContextCapacityHover({
   contextTokens,
   contextWindow,
-  vendorKey,
-  contextUsage,
   cacheStats,
   hoverActive = true,
   onHoverActivate,
@@ -151,17 +111,7 @@ export function ContextCapacityHover({
     clearTimer(closeTimerRef);
   }, [clearTimer]);
 
-  const categories = useMemo(
-    () => (contextUsage ? buildCategories(contextUsage) : []),
-    [contextUsage],
-  );
-  const categoryTotal = categories.reduce((sum, category) => sum + category.tokens, 0);
   const cacheHitRate = cacheStats?.session.hitRate ?? null;
-  const displayUsed = contextUsage ? finite(contextUsage.totalTokens) : usedTokens;
-  const displayTotal = contextUsage
-    ? finite(contextUsage.rawMaxTokens) || finite(contextUsage.maxTokens) || contextWindow
-    : contextWindow;
-  const displayPercentage = displayTotal > 0 ? (displayUsed / displayTotal) * 100 : 0;
 
   const size = 20;
   const strokeWidth = 2.5;
@@ -259,44 +209,12 @@ export function ContextCapacityHover({
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-13 font-medium">{t('ccAgent.layout.contextRing.capacity')}</span>
           <span className="text-12 tabular-nums text-white/55">
-            {formatTokens(displayUsed)} / {formatTokens(displayTotal)} ({formatPercent(displayPercentage)})
+            {formatTokens(usedTokens)} / {formatTokens(contextWindow)} ({formatPercent(percentage)})
           </span>
         </div>
 
         <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white/[0.07]">
-          {categories.length > 0 ? categories.map((category) => (
-            <span
-              key={category.key}
-              className="h-full"
-              style={{ width: `${displayTotal > 0 ? (category.tokens / displayTotal) * 100 : 0}%`, backgroundColor: category.color }}
-            />
-          )) : (
-            <span className="h-full bg-[#4da3ff]" style={{ width: `${Math.min(100, displayPercentage)}%` }} />
-          )}
-        </div>
-
-        <div className="mt-3 min-h-[22px]">
-          {categories.length > 0 ? (
-            <div className="space-y-2">
-              {categories.map((category) => (
-                <div key={category.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-12">
-                  <span className="flex min-w-0 items-center gap-2 text-white/55">
-                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: category.color }} />
-                    <span className="truncate">{t(`ccAgent.layout.contextRing.categories.${category.key}`)}</span>
-                  </span>
-                  <span className="tabular-nums text-white/80">
-                    {formatPercent(categoryTotal > 0 ? (category.tokens / categoryTotal) * 100 : 0)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-12 text-white/45">
-              {vendorKey === 'codex'
-                ? t('ccAgent.layout.contextRing.codexAutoHint')
-                : t('ccAgent.layout.contextRing.detailsUnavailable')}
-            </div>
-          )}
+          <span className="h-full bg-[#4da3ff]" style={{ width: `${Math.min(100, percentage)}%` }} />
         </div>
 
         <div className={cn('mt-3 flex items-center justify-between border-t border-white/10 pt-3 text-12', cacheHitRate == null && 'text-white/45')}>

@@ -6920,6 +6920,11 @@
       "contextRing": {
         "compactHint": "클릭하여 컨텍스트 압축",
         "codexAutoHint": "Codex는 서버 측에서 자동으로 압축되며 수동 압축은 지원되지 않습니다",
+        "summary": "컨텍스트 {{used}} / {{total}}（{{pct}}%）",
+        "noData": "컨텍스트 데이터 없음",
+        "capacity": "컨텍스트 용량",
+        "averageCacheHitRate": "평균 캐시 적중률",
+        "notAvailable": "없음",
         "confirmTitle": "컨텍스트를 압축할까요?",
         "confirmDescription": "현재 사용량: {{used}} / {{total}}({{pct}}%). 컨텍스트를 조용히 압축하여 Agent가 대화 기록을 요약하고 컨텍스트 공간을 확보합니다.",
         "confirmAction": "압축",

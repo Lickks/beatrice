@@ -12,16 +12,8 @@ vi.mock('react-i18next', () => ({
         'ccAgent.layout.contextRing.summary': '上下文 {{used}} / {{total}}（{{pct}}%）',
         'ccAgent.layout.contextRing.noData': '暂无上下文数据',
         'ccAgent.layout.contextRing.capacity': '上下文容量',
-        'ccAgent.layout.contextRing.loading': '正在读取上下文详情…',
-        'ccAgent.layout.contextRing.detailsUnavailable': '暂无分类详情',
         'ccAgent.layout.contextRing.averageCacheHitRate': '平均缓存命中率',
         'ccAgent.layout.contextRing.notAvailable': '暂无',
-        'ccAgent.layout.contextRing.categories.messages': '消息',
-        'ccAgent.layout.contextRing.categories.other': '其他',
-        'ccAgent.layout.contextRing.categories.systemTools': '系统工具',
-        'ccAgent.layout.contextRing.categories.systemPrompt': '系统提示词',
-        'ccAgent.layout.contextRing.categories.skills': '技能',
-        'ccAgent.layout.contextRing.categories.mcpTools': 'MCP 工具',
       };
       return (templates[key] ?? key).replace(/{{(\w+)}}/g, (_, name: string) => String(options[name] ?? ''));
     },
@@ -30,29 +22,9 @@ vi.mock('react-i18next', () => ({
 
 import { ContextCapacityHover } from '../ContextCapacityHover';
 
-const usage: ContextUsageData = {
-  categories: [
-    { name: 'Messages', tokens: 60_000, color: '#4da3ff' },
-    { name: 'System tools', tokens: 16_000, color: '#477fb9' },
-    { name: 'System prompt', tokens: 2_000, color: '#3e6f9e' },
-    { name: 'Skills', tokens: 2_000, color: '#365f87' },
-    { name: 'MCP tools', tokens: 1_000, color: '#2f526f' },
-  ],
-  totalTokens: 100_000,
-  maxTokens: 1_000_000,
-  rawMaxTokens: 1_000_000,
-  percentage: 10,
-  gridRows: [],
-  model: 'claude-opus-5[1m]',
-  memoryFiles: [],
-  mcpTools: [],
-  agents: [],
-  isAutoCompactEnabled: true,
-  apiUsage: null,
-  cacheStats: {
-    turn: { read: 90, create: 10, uncachedInput: 0, apiCalls: 1, hitRate: 0.9 },
-    session: { read: 996, create: 4, uncachedInput: 0, apiCalls: 8, hitRate: 0.996 },
-  },
+const cacheStats: NonNullable<ContextUsageData['cacheStats']> = {
+  turn: { read: 90, create: 10, uncachedInput: 0, apiCalls: 1, hitRate: 0.9 },
+  session: { read: 996, create: 4, uncachedInput: 0, apiCalls: 8, hitRate: 0.996 },
 };
 
 beforeEach(() => vi.useFakeTimers());
@@ -64,15 +36,13 @@ afterEach(() => {
 });
 
 describe('ContextCapacityHover', () => {
-  it('悬停同步展示 store 快照且不发请求', () => {
+  it('悬停同步展示容量和缓存命中率且不发请求', () => {
     const requestUsage = vi.fn();
     render(
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
-        vendorKey="cc"
-        contextUsage={usage}
-        cacheStats={usage.cacheStats ?? null}
+        cacheStats={cacheStats}
       />,
     );
 
@@ -82,11 +52,10 @@ describe('ContextCapacityHover', () => {
     const card = screen.getByTestId('context-capacity-hover');
     expect(requestUsage).not.toHaveBeenCalled();
     expect(within(card).getByText('上下文容量')).toBeTruthy();
-    expect(within(card).getByText('100K / 1M (10%)')).toBeTruthy();
-    expect(within(card).getByText('消息')).toBeTruthy();
-    expect(within(card).getByText('其他')).toBeTruthy();
-    expect(within(card).getByText('MCP 工具')).toBeTruthy();
+    expect(within(card).getByText('25.8K / 1M (2.6%)')).toBeTruthy();
+    expect(within(card).getByText('平均缓存命中率')).toBeTruthy();
     expect(within(card).getByText('99.6%')).toBeTruthy();
+    expect(within(card).queryByText('消息')).toBeNull();
   });
 
   it('兄弟 hover 激活时立即关闭鼠标打开的上下文卡片', () => {
@@ -95,9 +64,7 @@ describe('ContextCapacityHover', () => {
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
-        vendorKey="cc"
-        contextUsage={usage}
-        cacheStats={usage.cacheStats ?? null}
+        cacheStats={cacheStats}
         hoverActive
         onHoverActivate={onHoverActivate}
       />,
@@ -112,9 +79,7 @@ describe('ContextCapacityHover', () => {
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
-        vendorKey="cc"
-        contextUsage={usage}
-        cacheStats={usage.cacheStats ?? null}
+        cacheStats={cacheStats}
         hoverActive={false}
         onHoverActivate={onHoverActivate}
       />,
@@ -128,8 +93,6 @@ describe('ContextCapacityHover', () => {
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
-        vendorKey="cc"
-        contextUsage={null}
         cacheStats={null}
         onCompact={onCompact}
       />,
@@ -139,13 +102,11 @@ describe('ContextCapacityHover', () => {
     expect(onCompact).toHaveBeenCalledTimes(1);
   });
 
-  it('没有结构化数据时降级显示总容量和暂无分类', () => {
+  it('没有缓存统计时仍显示总容量', () => {
     render(
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
-        vendorKey="codex"
-        contextUsage={null}
         cacheStats={null}
       />,
     );
@@ -161,9 +122,7 @@ describe('ContextCapacityHover', () => {
       <ContextCapacityHover
         contextTokens={25_800}
         contextWindow={1_000_000}
-        vendorKey="cc"
-        contextUsage={usage}
-        cacheStats={usage.cacheStats ?? null}
+        cacheStats={cacheStats}
       />,
     );
 

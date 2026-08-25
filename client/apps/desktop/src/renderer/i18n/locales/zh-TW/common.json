@@ -6920,6 +6920,11 @@
       "contextRing": {
         "compactHint": "點選壓縮上下文",
         "codexAutoHint": "Codex 由服務端自動壓縮，不支援手動觸發",
+        "summary": "上下文 {{used}} / {{total}}（{{pct}}%）",
+        "noData": "暫無上下文資料",
+        "capacity": "上下文容量",
+        "averageCacheHitRate": "平均快取命中率",
+        "notAvailable": "暫無",
         "confirmTitle": "壓縮上下文？",
         "confirmDescription": "當前已使用 {{used}} / {{total}}({{pct}}%)。將靜默壓縮上下文，由 Agent 總結歷史對話並釋放上下文空間。",
         "confirmAction": "壓縮",
