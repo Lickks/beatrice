@@ -77,8 +77,11 @@ export interface RemoteQuery extends AsyncIterable<unknown> {
   send(message: unknown): Promise<void>;
   /** Forward to query/setModel. */
   setModel(model?: string): Promise<void>;
-  /** Forward to query/setPermissionMode. */
-  setPermissionMode(mode: string): Promise<void>;
+  /**
+   * Forward to query/setPermissionMode.
+   * `hostPermissionMode` 是 ChatInput 档(含 ask);SDK 切 plan / Auto 回落时不要传,以免把 Ask 冲掉。
+   */
+  setPermissionMode(mode: string, hostPermissionMode?: string): Promise<void>;
   /** Forward to query/applyFlagSettings. */
   applyFlagSettings(settings: Record<string, unknown>): Promise<void>;
   /** Forward to query/getContextUsage. */
@@ -240,11 +243,12 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     }, rpcOpts);
   }
 
-  async function setPermissionMode(mode: string): Promise<void> {
+  async function setPermissionMode(mode: string, hostPermissionMode?: string): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
     await opts.client.request(METHODS.QUERY_SET_PERMISSION_MODE, {
       sessionId: opts.sessionId,
-      mode,
+      mode: mode === 'ask' ? 'default' : mode,
+      ...(hostPermissionMode ? { hostPermissionMode } : {}),
     }, rpcOpts);
   }
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   getDesktopClaudeAllowedTools,
+  getDesktopClaudeMcpAskModeTools,
+  getDesktopClaudeMcpSkipApprovalTools,
   getDesktopClaudeReadOnlyAllowedTools,
   getDesktopMcpToolApprovalPolicy,
   getDesktopMcpToolApprovalPresentation,
@@ -83,16 +85,21 @@ describe('desktop Claude read-only allowlist', () => {
     }
   });
 
-  it('lets bypass skip canUseTool for host_exec without putting it on the read-only table', () => {
-    const tools = getDesktopClaudeAllowedTools();
-    expect(tools).toEqual([
-      ...getDesktopClaudeReadOnlyAllowedTools(),
-      'mcp__beatrice_host__host_exec',
+  it('keeps host_exec off the CLI allowlist so Ask still prompts', () => {
+    expect(getDesktopClaudeAllowedTools()).toEqual(getDesktopClaudeReadOnlyAllowedTools());
+    expect(getDesktopClaudeAllowedTools()).not.toContain('mcp__beatrice_host__host_exec');
+    expect(getDesktopClaudeMcpAskModeTools()).toEqual(['mcp__beatrice_host__host_exec']);
+    expect(getDesktopClaudeMcpSkipApprovalTools()).toEqual([
+      'mcp__cindy_browser__call_tool',
+      'mcp__cindy_computer__call_tool',
+      'mcp__beatrice_helper__submit_feedback',
     ]);
-    expect(getDesktopClaudeReadOnlyAllowedTools()).not.toContain('mcp__beatrice_host__host_exec');
+    expect(getDesktopClaudeMcpSkipApprovalTools()).not.toContain(
+      'mcp__beatrice_ssh__call_tool',
+    );
     expect(
       getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_host', toolName: 'host_exec' }),
-    ).toBe('auto-approve');
+    ).toBe('prompt');
   });
 });
 
@@ -128,7 +135,6 @@ describe('desktop MCP approval policy', () => {
       'cindy_scheduler',
       'cindy_memory',
       'beatrice_helper',
-      'beatrice_host',
       'cindy_orca',
       // worker → lead 回报通道:执行边界在工具内部 fail-closed, 逐次弹窗
       // 会让远端 daemon 等审批超时断链。

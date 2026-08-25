@@ -132,6 +132,8 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       }
     }
     const toolGuards = validateToolGuards(p.toolGuards);
+    const mcpSkipApprovalTools = validateToolNameList(p.mcpSkipApprovalTools, 'mcpSkipApprovalTools');
+    const mcpAskModeTools = validateToolNameList(p.mcpAskModeTools, 'mcpAskModeTools');
     try {
       const session = registry.create({
         sessionId: p.sessionId!,
@@ -140,10 +142,13 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         env: prepareRemoteClaudeEnv(p.env as Record<string, string>),
         ...(p.mcpServers ? { mcpServers: p.mcpServers } : {}),
         ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+        ...(p.hostPermissionMode ? { hostPermissionMode: p.hostPermissionMode } : {}),
         ...(p.systemPrompt !== undefined ? { systemPrompt: p.systemPrompt } : {}),
         ...(p.additionalDirectories ? { additionalDirectories: p.additionalDirectories } : {}),
         ...(p.allowedTools ? { allowedTools: p.allowedTools } : {}),
         ...(p.disallowedTools ? { disallowedTools: p.disallowedTools } : {}),
+        ...(mcpSkipApprovalTools ? { mcpSkipApprovalTools } : {}),
+        ...(mcpAskModeTools ? { mcpAskModeTools } : {}),
         ...(p.tools !== undefined ? { tools: p.tools } : {}),
         ...(toolGuards ? { toolGuards } : {}),
         ...(p.resumeSdkSessionId ? { resumeSdkSessionId: p.resumeSdkSessionId } : {}),
@@ -201,7 +206,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     requireString(p.sessionId, 'sessionId');
     requireString(p.mode, 'mode');
     try {
-      await registry.setPermissionMode(p.sessionId!, p.mode!);
+      await registry.setPermissionMode(p.sessionId!, p.mode!, p.hostPermissionMode);
       return { ok: true };
     } catch (err) {
       throw mapRegistryError(err);
@@ -355,6 +360,14 @@ function requireString(v: unknown, field: string): asserts v is string {
   if (typeof v !== 'string' || v.length === 0) {
     throwInvalid(`${field} must be a non-empty string`);
   }
+}
+
+function validateToolNameList(value: unknown, field: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || item.length === 0)) {
+    throwInvalid(`${field} must be an array of non-empty strings`);
+  }
+  return [...value];
 }
 
 function validateToolGuards(value: unknown): QueryToolGuard[] | undefined {

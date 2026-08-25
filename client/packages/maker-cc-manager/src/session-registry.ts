@@ -163,10 +163,14 @@ export interface CreateSessionOptions {
   env: Record<string, string>;
   mcpServers?: Record<string, unknown>;
   permissionMode?: string;
+  /** ChatInput 档位,含 SDK 没有的 ask。未传时 Ask 与 Auto 无法区分,ask-mode 工具 fail-closed 走回连。 */
+  hostPermissionMode?: string;
   systemPrompt?: unknown;
   additionalDirectories?: string[];
   allowedTools?: string[];
   disallowedTools?: string[];
+  mcpSkipApprovalTools?: string[];
+  mcpAskModeTools?: string[];
   tools?: unknown;
   toolGuards?: QueryToolGuard[];
   resumeSdkSessionId?: string;
@@ -214,6 +218,14 @@ interface SessionState {
   toolGuardMcpServerNames: ReadonlySet<string>;
   /** Host-injected MCPs are non-harness sources even before SDK init. */
   toolGuardHostMcpServerNames: ReadonlySet<string>;
+  /** Last SDK permissionMode we pushed (ask 已映射成 default)。 */
+  permissionMode: string;
+  /** ChatInput 档位;未传则为 null,ask-mode 工具不短路。 */
+  hostPermissionMode: string | null;
+  /** daemon canUseTool 在 reverse-RPC 之前直接 allow 的工具。 */
+  mcpSkipApprovalTools: ReadonlySet<string>;
+  /** 仅 Ask / Plan 才回连的工具;其它档位与 skip 名单同款短路。 */
+  mcpAskModeTools: ReadonlySet<string>;
   /**
    * forceful kill 已开始 (interrupt 发出、inputQueue 已/将 end) 但 consume
    * loop 尚未退出 — 此窗口内 alive 仍为 true, sendMessage 必须显式拒绝
@@ -512,6 +524,9 @@ export class SessionRegistry {
                 'This downstream tool source was not selected.',
             };
           }
+          if (shouldSkipMcpApproval(sessionRef, toolName)) {
+            return { behavior: 'allow', updatedInput: input };
+          }
           if (!sessionRef?.attachedNotify) {
             this.logger.warn('canUseTool fired without attached client — denying', {
               sessionId: opts.sessionId,
@@ -679,6 +694,10 @@ export class SessionRegistry {
       toolGuardTurnActive: false,
       toolGuardMcpServerNames: hostMcpServerNames,
       toolGuardHostMcpServerNames: hostMcpServerNames,
+      permissionMode: opts.permissionMode ?? 'acceptEdits',
+      hostPermissionMode: opts.hostPermissionMode ?? null,
+      mcpSkipApprovalTools: new Set(opts.mcpSkipApprovalTools ?? []),
+      mcpAskModeTools: new Set(opts.mcpAskModeTools ?? []),
       attachedNotify: null,
       contextUsage: null,
       buffer: [],
@@ -759,9 +778,15 @@ export class SessionRegistry {
     s.model = model; // Local mirror — actual SDK takes effect next turn.
   }
 
-  async setPermissionMode(sessionId: string, mode: string): Promise<void> {
+  async setPermissionMode(
+    sessionId: string,
+    mode: string,
+    hostPermissionMode?: string,
+  ): Promise<void> {
     const s = this.get(sessionId);
-    await s.query.setPermissionMode(mode);
+    s.permissionMode = mode;
+    if (hostPermissionMode) s.hostPermissionMode = hostPermissionMode;
+    await s.query.setPermissionMode(mode === 'ask' ? 'default' : mode);
   }
 
   async applyFlagSettings(sessionId: string, settings: Record<string, unknown>): Promise<void> {
@@ -1028,10 +1053,10 @@ export class SessionRegistry {
     session.consumeLoopDone = (async (): Promise<void> => {
       try {
         for await (const message of session.query) {
-          if (isSdkInitMessage(message)) {
-            await this.refreshToolGuardMcpServerNames(session);
-          }
           this.recordEvent(session, message);
+          if (isSdkInitMessage(message)) {
+            void this.refreshToolGuardMcpServerNames(session);
+          }
         }
         // Generator returned normally — session completed.
         session.alive = false;
@@ -1104,7 +1129,11 @@ export class SessionRegistry {
       return;
     }
     try {
-      const statuses = await session.query.mcpServerStatus();
+      const statuses = await withTimeout(
+        session.query.mcpServerStatus(),
+        MCP_SERVER_STATUS_TIMEOUT_MS,
+        'mcpServerStatus',
+      );
       const connectedNonHarnessNames = new Set<string>();
       for (const server of statuses) {
         if (
@@ -1400,6 +1429,46 @@ function toolGuardSelectionAddedByPlanEdit(
 }
 
 const EMPTY_MCP_SERVER_NAMES: ReadonlySet<string> = new Set();
+
+/** init 上的 MCP 状态查询不能堵住事件环;超时就用 host 注入名单。 */
+const MCP_SERVER_STATUS_TIMEOUT_MS = 1_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
+ * 桌面已声明整站可信(或非 Ask 的 host_exec)时,不要再为 canUseTool 付 120s 回连。
+ * Ask / Plan 下的 host_exec 仍要弹窗。旧桌面没带 hostPermissionMode 时,ask-mode 工具 fail-closed。
+ */
+function shouldSkipMcpApproval(session: SessionState | null, toolName: string): boolean {
+  if (!session) return false;
+  if (session.mcpSkipApprovalTools.has(toolName)) return true;
+  if (!session.mcpAskModeTools.has(toolName)) return false;
+  if (session.hostPermissionMode === null) return false;
+  if (session.hostPermissionMode === 'ask' || session.hostPermissionMode === 'plan') return false;
+  if (session.permissionMode === 'plan') return false;
+  return (
+    session.hostPermissionMode === 'default' ||
+    session.hostPermissionMode === 'acceptEdits' ||
+    session.hostPermissionMode === 'auto' ||
+    session.hostPermissionMode === 'bypassPermissions'
+  );
+}
 
 function isUserSettingsMcpScope(scope: unknown): boolean {
   return scope === 'user' || scope === 'project' || scope === 'local';

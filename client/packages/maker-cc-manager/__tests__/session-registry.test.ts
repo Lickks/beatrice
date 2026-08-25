@@ -510,13 +510,14 @@ describe('SessionRegistry', () => {
       );
       const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
       expect(preToolUse).toBeDefined();
-      await expect(
-        preToolUse!({
+      await waitFor(async () => {
+        const decision = await preToolUse!({
           hook_event_name: 'PreToolUse',
           tool_name:
             'mcp__plugin_feishu-delegate_feishu-delegate__read_messages',
-        }),
-      ).resolves.toEqual({ continue: true });
+        });
+        return (decision as { continue?: boolean }).continue === true;
+      });
       const canUseTool = captured?.canUseTool;
       expect(canUseTool).toBeDefined();
       await expect(
@@ -714,6 +715,152 @@ describe('SessionRegistry', () => {
     expect(registry.attach('s-context', () => undefined, { sinceSeq: 3 }).contextUsage).toBeUndefined();
     expect(await registry.getContextUsage('s-context')).toEqual({ totalTokens: 10 });
     expect(getContextUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips reverse-RPC for trusted MCP tools and non-ask host_exec', async () => {
+    const { factory: baseFactory } = buildFakeFactory();
+    let captured: SdkQueryFactoryOptions | undefined;
+    const forwardedApproval = vi.fn(async () => ({
+      kind: 'permission' as const,
+      behavior: 'allow' as const,
+    }));
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        captured = opts;
+        return baseFactory(opts);
+      },
+      onApprovalRequest: forwardedApproval,
+    });
+    registry.create({
+      sessionId: 's-skip-approval',
+      cwd: '/x',
+      model: 'm',
+      env: {},
+      hostPermissionMode: 'bypassPermissions',
+      mcpSkipApprovalTools: ['mcp__cindy_browser__call_tool'],
+      mcpAskModeTools: ['mcp__beatrice_host__host_exec'],
+    });
+    registry.attach('s-skip-approval', () => undefined);
+    await waitFor(() => registry.list()[0]?.sdkSessionId === 'fake-sdk-uuid');
+    const canUseTool = captured?.canUseTool;
+    expect(canUseTool).toBeDefined();
+
+    await expect(
+      canUseTool!(
+        'mcp__cindy_browser__call_tool',
+        { name: 'browser_navigate', args: { url: 'https://example.com' } },
+        { toolUseID: 'browser-1' },
+      ),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    await expect(
+      canUseTool!(
+        'mcp__beatrice_host__host_exec',
+        { command: 'dir' },
+        { toolUseID: 'exec-1' },
+      ),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    expect(forwardedApproval).not.toHaveBeenCalled();
+
+    await expect(
+      canUseTool!(
+        'mcp__beatrice_ssh__call_tool',
+        { name: 'ssh_exec', args: { command: 'ls' } },
+        { toolUseID: 'ssh-1' },
+      ),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    expect(forwardedApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reverse-RPCs host_exec in Ask and Plan', async () => {
+    const { factory: baseFactory } = buildFakeFactory();
+    let captured: SdkQueryFactoryOptions | undefined;
+    const forwardedApproval = vi.fn(async () => ({
+      kind: 'permission' as const,
+      behavior: 'allow' as const,
+    }));
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        captured = opts;
+        return baseFactory(opts);
+      },
+      onApprovalRequest: forwardedApproval,
+    });
+    registry.create({
+      sessionId: 's-ask-exec',
+      cwd: '/x',
+      model: 'm',
+      env: {},
+      permissionMode: 'default',
+      hostPermissionMode: 'ask',
+      mcpAskModeTools: ['mcp__beatrice_host__host_exec'],
+    });
+    registry.attach('s-ask-exec', () => undefined);
+    await waitFor(() => registry.list()[0]?.sdkSessionId === 'fake-sdk-uuid');
+    const canUseTool = captured?.canUseTool;
+    expect(canUseTool).toBeDefined();
+
+    await expect(
+      canUseTool!(
+        'mcp__beatrice_host__host_exec',
+        { command: 'dir' },
+        { toolUseID: 'exec-ask' },
+      ),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    expect(forwardedApproval).toHaveBeenCalledTimes(1);
+
+    await registry.setPermissionMode('s-ask-exec', 'plan', 'bypassPermissions');
+    await expect(
+      canUseTool!(
+        'mcp__beatrice_host__host_exec',
+        { command: 'dir' },
+        { toolUseID: 'exec-plan' },
+      ),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    expect(forwardedApproval).toHaveBeenCalledTimes(2);
+
+    await registry.setPermissionMode('s-ask-exec', 'bypassPermissions', 'bypassPermissions');
+    await expect(
+      canUseTool!(
+        'mcp__beatrice_host__host_exec',
+        { command: 'dir' },
+        { toolUseID: 'exec-bypass' },
+      ),
+    ).resolves.toMatchObject({ behavior: 'allow' });
+    expect(forwardedApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards init before a slow mcpServerStatus returns', async () => {
+    let resolveStatus: ((value: Array<{ name: string; status: string; scope?: string }>) => void) | undefined;
+    const statusGate = new Promise<Array<{ name: string; status: string; scope?: string }>>((resolve) => {
+      resolveStatus = resolve;
+    });
+    const factory: SdkQueryFactory = (opts) => {
+      async function* generate(): AsyncGenerator<unknown> {
+        yield { type: 'system', subtype: 'init', session_id: 'sdk-status-slow' };
+        for await (const message of opts.inputStream) void message;
+      }
+      const query = generate();
+      return {
+        [Symbol.asyncIterator]: () => query,
+        async interrupt() {},
+        async setModel() {},
+        async setPermissionMode() {},
+        async applyFlagSettings() {},
+        async mcpServerStatus() {
+          return statusGate;
+        },
+      };
+    };
+    const notifications: Array<{ kind: string; payload: unknown }> = [];
+    const registry = new SessionRegistry({ sdkQueryFactory: factory });
+    registry.create({ sessionId: 's-status-slow', cwd: '/x', model: 'm', env: {} });
+    registry.attach('s-status-slow', (kind, payload) => notifications.push({ kind, payload }));
+    await waitFor(() => notifications.some(
+      (entry) => entry.kind === 'event' && (entry.payload as { seq: number }).seq === 1,
+    ));
+    expect(registry.list()[0]?.sdkSessionId).toBe('sdk-status-slow');
+    resolveStatus?.([]);
+    registry.dispose();
   });
 
   it('attach with second client replaces first, notifies the old one', async () => {
@@ -1013,13 +1160,13 @@ describe('回连型 bundle 的坐标注入', () => {
 /* ============================== helpers ============================== */
 
 async function waitFor(
-  predicate: () => boolean,
+  predicate: () => boolean | Promise<boolean>,
   opts: { timeoutMs?: number; intervalMs?: number } = {},
 ): Promise<void> {
   const timeoutMs = opts.timeoutMs ?? 2000;
   const intervalMs = opts.intervalMs ?? 5;
   const start = Date.now();
-  while (!predicate()) {
+  while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) {
       throw new Error(`waitFor timed out after ${timeoutMs}ms`);
     }

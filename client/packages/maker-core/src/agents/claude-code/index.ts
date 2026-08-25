@@ -1176,6 +1176,16 @@ export class ClaudeCodeAgent extends BaseAgent {
       : this.deps.claudeAllowedTools?.length
         ? [...this.deps.claudeAllowedTools]
         : undefined;
+    const claudeMcpSkipApprovalTools = reviewMode
+      ? undefined
+      : this.deps.claudeMcpSkipApprovalTools?.length
+        ? [...this.deps.claudeMcpSkipApprovalTools]
+        : undefined;
+    const claudeMcpAskModeTools = reviewMode
+      ? undefined
+      : this.deps.claudeMcpAskModeTools?.length
+        ? [...this.deps.claudeMcpAskModeTools]
+        : undefined;
     /**
      * 本 session 实际注册进 SDK 的 MCP server 名, 由 buildMcpServers 写入。
      * canUseTool 用它把 `mcp__<server>__<tool>` 归属到唯一 server; 空集合时
@@ -2660,9 +2670,18 @@ export class ClaudeCodeAgent extends BaseAgent {
           // gate 过 remoteHostId 非空。
           env: remoteEnv ?? env,
           permissionMode: remotePermissionMode,
+          // Ask 与 Auto 在 MCP 会话里都会把 SDK permissionMode 映射成 default,
+          // daemon 靠这个字段区分 Ask 弹窗和静默放行。
+          hostPermissionMode: mutablePermissionMode,
           // cc-manager 的 QueryStartParams 已原生支持 allowedTools; 传副本避免 RPC
           // 序列化前后任一侧原地改写 session 快照。
           ...(claudeAllowedTools ? { allowedTools: [...claudeAllowedTools] } : {}),
+          ...(claudeMcpSkipApprovalTools
+            ? { mcpSkipApprovalTools: [...claudeMcpSkipApprovalTools] }
+            : {}),
+          ...(claudeMcpAskModeTools
+            ? { mcpAskModeTools: [...claudeMcpAskModeTools] }
+            : {}),
           ...(remoteToolGuards.length > 0
             ? { toolGuards: remoteToolGuards }
             : {}),
@@ -5950,7 +5969,10 @@ export class ClaudeCodeAgent extends BaseAgent {
         const isControlBlocked = controlRequestsBlocked();
         log.debug('setPermissionMode', { from: mutablePermissionMode, to: newMode, sdk: sdkMode, dismissedAs: moreOpen ? 'allow' : 'deny', controlRequestsBlocked: isControlBlocked });
         if (!isControlBlocked) {
-          await q.setPermissionMode(sdkMode);
+          await (q.setPermissionMode as (mode: string, hostMode?: string) => Promise<void>)(
+            sdkMode,
+            newMode,
+          );
         }
         mutablePermissionMode = newMode;
       },

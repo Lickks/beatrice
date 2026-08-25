@@ -770,6 +770,19 @@ export interface AgentDeps {
   claudeAllowedTools?: readonly string[];
 
   /**
+   * Claude 远端专用: daemon canUseTool 在 reverse-RPC 之前直接 allow 的工具名。
+   * 桌面策略已是整站可信的外壳(浏览器 / 电脑自动化 / helper 提交),不要再付 120s 审批回连。
+   * 不要把 SSH call_tool 放进来。缺省不短路。
+   */
+  claudeMcpSkipApprovalTools?: readonly string[];
+
+  /**
+   * Claude 远端专用: 仅 Ask / Plan 才回连审批的工具名(本机 host_exec)。
+   * 其它档位与 skip 名单同款短路。缺省不按档位处理。
+   */
+  claudeMcpAskModeTools?: readonly string[];
+
+  /**
    * Claude 专用 SDK hook 注入点。host 在构造 ClaudeCodeAgent 时按 HookEvent
    * (PreToolUse / PostToolUse / UserPromptSubmit / SessionStart / ...) 注册一组
    * in-process JS 回调; ClaudeCodeAgent.startSession 透传给 SDK options.hooks。

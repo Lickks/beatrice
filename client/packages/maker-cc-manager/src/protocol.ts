@@ -40,7 +40,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.17' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.18' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -238,6 +238,11 @@ export interface QueryStartParams {
   mcpServers?: Record<string, McpServerStdioConfig | McpServerSseConfig | McpServerHttpConfig>;
   /** Permission mode forwarded to SDK. Desktop passes through user's selection. */
   permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+  /**
+   * ChatInput 权限档,含 SDK 没有的 `ask`。Ask 与 Auto 在 MCP 会话里都会把
+   * permissionMode 映射成 default,daemon 必须靠这个字段区分 Ask 弹窗和静默放行。
+   */
+  hostPermissionMode?: 'ask' | 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
   /** SDK options.systemPrompt — string or { type: 'preset', preset: 'claude_code', append? }. */
   systemPrompt?: unknown;
   /** SDK options.additionalDirectories. */
@@ -245,6 +250,17 @@ export interface QueryStartParams {
   /** SDK options.allowedTools / disallowedTools. */
   allowedTools?: string[];
   disallowedTools?: string[];
+  /**
+   * daemon canUseTool 在 reverse-RPC 之前直接 allow 的工具名。
+   * 桌面策略已是整站可信(浏览器 / 电脑自动化 / helper 提交),不要再为它们付 120s 审批回连。
+   * 不要把 beatrice_ssh 的 call_tool 放进来。
+   */
+  mcpSkipApprovalTools?: string[];
+  /**
+   * 仅 Ask / Plan 才回连审批的工具名(本机 host_exec)。其它档位与 skip 名单同款短路。
+   * 未传 hostPermissionMode 的旧桌面 fail-closed:这些工具仍走 reverse-RPC。
+   */
+  mcpAskModeTools?: string[];
   /** SDK options.tools (preset). */
   tools?: unknown;
   /**
@@ -295,6 +311,8 @@ export interface QuerySetModelParams {
 export interface QuerySetPermissionModeParams {
   sessionId: string;
   mode: 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+  /** 与 QueryStartParams.hostPermissionMode 相同,切档时同步。 */
+  hostPermissionMode?: 'ask' | 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
 }
 
 export interface QueryApplyFlagSettingsParams {
