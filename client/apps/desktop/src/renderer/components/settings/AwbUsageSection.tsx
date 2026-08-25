@@ -284,9 +284,10 @@ function StackedBars({
   );
   const zoomed = range === 7;
   const visible = zoomed ? series.slice(-7) : series;
-  const axisLabels = zoomed
-    ? visible
-    : visible.filter((_, i) => i === 0 || i === visible.length - 1 || i % 5 === 0);
+  const plotGridStyle = {
+    gridTemplateColumns: `repeat(${visible.length}, minmax(0, 1fr))`,
+    columnGap: zoomed ? 18 : 6,
+  };
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
@@ -297,10 +298,7 @@ function StackedBars({
         <div
           key={range}
           className="grid h-44 items-end"
-          style={{
-            gridTemplateColumns: `repeat(${visible.length}, minmax(0, 1fr))`,
-            columnGap: zoomed ? 18 : 6,
-          }}
+          style={plotGridStyle}
         >
           {visible.map((p, index) => {
             const total = tokensOf(p);
@@ -370,12 +368,22 @@ function StackedBars({
             );
           })}
         </div>
-        <div className="mt-2 flex justify-between text-10 text-[var(--text-tertiary)]">
-          {axisLabels.map((p) => (
-            <span key={p.day} className="shrink-0 whitespace-nowrap tabular-nums">
-              {formatAxisDay(p.day, locale)}
-            </span>
-          ))}
+        <div
+          className="mt-2 grid text-10 text-[var(--text-tertiary)]"
+          style={plotGridStyle}
+        >
+          {visible.map((p, i) => {
+            const show =
+              zoomed || i === 0 || i === visible.length - 1 || i % 5 === 0;
+            return (
+              <span
+                key={p.day}
+                className="whitespace-nowrap text-center tabular-nums"
+              >
+                {show ? formatAxisDay(p.day, locale) : ''}
+              </span>
+            );
+          })}
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
