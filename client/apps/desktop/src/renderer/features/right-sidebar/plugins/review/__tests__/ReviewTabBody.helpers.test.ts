@@ -51,7 +51,6 @@ import {
   shouldFallbackFromMissingSelectedCommit,
   shouldHideWhitespaceOnlyDiff,
   summaryEntryToPlaceholderDiff,
-  REVIEW_COMMIT_MENU_LIMIT,
   SourceDropdown,
   type WriteActionProps,
   useClearReviewOperationNoticeOnSourceChange,
@@ -268,8 +267,8 @@ describe('ReviewTabBody compact source dropdown', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('caps the commit submenu at the recent-history window', async () => {
-    const commits = Array.from({ length: REVIEW_COMMIT_MENU_LIMIT + 12 }, (_, index) => ({
+  it('lets the commit submenu scroll through the full loaded list', async () => {
+    const commits = Array.from({ length: 24 }, (_, index) => ({
       oid: `${index.toString(16).padStart(40, '0')}`,
       shortOid: index.toString(16).padStart(7, '0'),
       title: `commit ${index}`,
@@ -287,8 +286,8 @@ describe('ReviewTabBody compact source dropdown', () => {
     fireEvent.pointerMove(await screen.findByText('rightSidebar.review.source.commit'), { pointerType: 'mouse' });
 
     expect(await screen.findByRole('menuitem', { name: /commit 0/ })).toBeTruthy();
-    expect(screen.getAllByRole('menuitem').filter((item) => item.textContent?.includes('commit '))).toHaveLength(REVIEW_COMMIT_MENU_LIMIT);
-    expect(screen.queryByRole('menuitem', { name: /commit 100/ })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: /commit 23/ })).toBeTruthy();
+    expect(screen.getAllByRole('menuitem').filter((item) => item.textContent?.includes('commit '))).toHaveLength(24);
   });
 });
 

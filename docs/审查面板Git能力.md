@@ -36,7 +36,7 @@ AWB 会话的额外差异：
 - 丢弃未跟踪文件走 Server 侧 `git clean -fdq`，不删被 `.gitignore` 忽略的文件
 - push 依赖 operator `$HOME/.ssh` 里的私钥；HTTPS 远端不可用（不允许交互式输入
   凭证）。提交需要工作区配好 `user.name` / `user.email`
-- 打开审查只跑 `status` + 两次 `numstat`（可收成一批 `git_exec`），列表先出摘要；点文件再拉 patch。不按文件 `fs_stat`。流式中途不整页重拉。提交列表第一次打开「提交」子菜单才拉，只展示最近 100 条，扫过菜单不重刷、不挂 tooltip；「上一轮」也用摘要过滤，点文件再拉 patch。提交 / 分支在远程同样先出摘要，候选分支一次扫完，不按分支做 stale-risk 探测。
+- 打开审查只跑 `status` + 两次 `numstat`（可收成一批 `git_exec`），列表先出摘要；点文件再拉 patch。不按文件 `fs_stat`。流式中途不整页重拉。提交列表第一次打开「提交」子菜单才拉，扫过菜单不重刷、不挂 tooltip；「上一轮」也用摘要过滤，点文件再拉 patch。提交 / 分支在远程同样先出摘要，候选分支一次扫完，不按分支做 stale-risk 探测。
 
 Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每轮改动后
 自动打隐藏保存点用于回滚）只支持本机会话，AWB 模式下设置项隐藏。

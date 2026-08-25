@@ -26,8 +26,6 @@ const TOO_LARGE_THRESHOLD_BYTES = 70 * 1024 * 1024;
 const COMMIT_DIFF_MAX_FILE_COUNT = CAPPED_DIFF_HARD_FILE_COUNT_GUARD;
 const COMMIT_DIFF_MAX_STDOUT_BYTES = 128 * 1024 * 1024;
 const COMMIT_DIFF_IO_CONCURRENCY = 8;
-/** 审查提交子菜单只展示最近一段历史。ZCode 提交图默认 100。 */
-export const REVIEW_COMMIT_MENU_LIMIT = 100;
 
 interface CommitChange {
   path: string;
@@ -170,7 +168,6 @@ export async function listBranchCommits(
   const { stdout } = await runGit([
     'log',
     '--no-decorate',
-    `--max-count=${REVIEW_COMMIT_MENU_LIMIT}`,
     '--format=%H%x00%cI%x00%s',
     `${candidate.oid}..${headOid}`,
   ], { cwd: scope.repoRoot, maxStdoutBytes: 32 * 1024 * 1024 });
