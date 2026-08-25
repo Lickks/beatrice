@@ -155,4 +155,31 @@ describe('ContextCapacityHover', () => {
     expect(within(card).getByText('25.8K / 1M (2.6%)')).toBeTruthy();
     expect(within(card).getByText('暂无')).toBeTruthy();
   });
+
+  it('离开 trigger 和卡片后在宽限期结束时卸载内容', () => {
+    render(
+      <ContextCapacityHover
+        contextTokens={25_800}
+        contextWindow={1_000_000}
+        vendorKey="cc"
+        contextUsage={usage}
+        cacheStats={usage.cacheStats ?? null}
+      />,
+    );
+
+    const trigger = screen.getByRole('status');
+    fireEvent.mouseEnter(trigger);
+    act(() => vi.advanceTimersByTime(0));
+    const card = screen.getByTestId('context-capacity-hover');
+
+    fireEvent.mouseLeave(trigger);
+    fireEvent.mouseEnter(card);
+    fireEvent.mouseLeave(card);
+    act(() => vi.advanceTimersByTime(179));
+    expect(screen.getByTestId('context-capacity-hover')).toBeTruthy();
+
+    act(() => vi.advanceTimersByTime(1));
+    act(() => vi.advanceTimersByTime(0));
+    expect(screen.queryByTestId('context-capacity-hover')).toBeNull();
+  });
 });

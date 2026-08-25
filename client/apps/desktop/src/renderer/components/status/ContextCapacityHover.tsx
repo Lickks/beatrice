@@ -130,7 +130,11 @@ export function ContextCapacityHover({
   const scheduleClose = useCallback(() => {
     clearTimer(openTimerRef);
     clearTimer(closeTimerRef);
-    closeTimerRef.current = setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      openSourceRef.current = null;
+      setOpen(false);
+    }, CLOSE_DELAY_MS);
   }, [clearTimer]);
 
   useEffect(() => {
@@ -243,6 +247,10 @@ export function ContextCapacityHover({
         align="end"
         sideOffset={8}
         onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          // 关闭时不要把焦点打回圆环，否则 onFocus 会立刻把卡片再打开。
+          event.preventDefault();
+        }}
         onMouseEnter={() => clearTimer(closeTimerRef)}
         onMouseLeave={scheduleClose}
         data-testid="context-capacity-hover"
