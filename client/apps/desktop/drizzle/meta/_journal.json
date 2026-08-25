@@ -645,6 +645,13 @@
       "when": 1787386954215,
       "tag": "0091_add_skill_usage_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1787644558248,
+      "tag": "0092_scope_messages_fts_update_trigger",
+      "breakpoints": true
     }
   ]
 }
