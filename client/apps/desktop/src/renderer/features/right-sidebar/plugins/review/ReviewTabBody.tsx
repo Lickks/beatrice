@@ -23,6 +23,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  GitMerge,
   Image,
   ImageOff,
   Minus,
@@ -61,6 +62,7 @@ import { formatSidebarTime } from '@/features/cc-agent/lib/formatSidebarTime';
 
 import { gitReviewApiFor, isReviewRemoteOversizeError } from '@/lib/gitReviewTransport';
 import { GitBranchSwitcher } from '@/features/git/GitBranchSwitcher';
+import { GitGraphDialog } from '@/features/git/GitGraphDialog';
 import { canSwitchGitBranch } from '@/features/git/gitBranchSwitcherLogic';
 import { makerChatStore } from '@/lib/makerChatStore';
 import type { TurnChangeSetDetail } from '../../../../../shared/turnChangeSet';
@@ -627,6 +629,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
   const commitsState = useReviewCommits(sessionId, branchBaseRef, deviceLinkDeviceId, commitsEnabled);
   const ensureCommits = useCallback(() => setCommitMenuRequested(true), []);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [graphOpen, setGraphOpen] = useState(false);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [operationSummary, setOperationSummary] = useState<ReviewStageOperationSummary | null>(null);
   const [jumpRequest, setJumpRequest] = useState<ReviewFileJumpRequest | null>(null);
@@ -1365,6 +1368,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
               }}
               canCopyGitApply={gitApplyAvailability.canCopy}
               copyGitApplyDisabledTooltip={copyGitApplyDisabledTooltip}
+              onOpenGraph={!toolbarShowBranch && sessionId ? () => setGraphOpen(true) : undefined}
               onWordWrapChange={setWordWrap}
               onWordDiffChange={setWordDiff}
               onHideWhitespaceChange={setHideWhitespace}
@@ -1638,6 +1642,12 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
           }}
         />
       )}
+      <GitGraphDialog
+        open={graphOpen}
+        sessionId={sessionId}
+        deviceLinkDeviceId={deviceLinkDeviceId}
+        onOpenChange={setGraphOpen}
+      />
     </div>
   );
 }
@@ -2208,6 +2218,7 @@ export function ReviewMoreMenu({
   fileTreeOverflow,
   canCopyGitApply,
   copyGitApplyDisabledTooltip,
+  onOpenGraph,
   onWordWrapChange,
   onWordDiffChange,
   onHideWhitespaceChange,
@@ -2220,6 +2231,7 @@ export function ReviewMoreMenu({
   fileTreeOverflow: FileTreeOverflowProps | null;
   canCopyGitApply: boolean;
   copyGitApplyDisabledTooltip?: string;
+  onOpenGraph?: () => void;
   onWordWrapChange: (wordWrap: boolean) => void;
   onWordDiffChange: (wordDiff: boolean) => void;
   onHideWhitespaceChange: (hideWhitespace: boolean) => void;
@@ -2312,6 +2324,15 @@ export function ReviewMoreMenu({
             : <Eye size={12} className="text-[var(--text-secondary)]" />}
           <span>{t(hideWhitespace ? 'rightSidebar.review.moreMenu.showWhitespace' : 'rightSidebar.review.moreMenu.hideWhitespace')}</span>
         </DropdownMenuItem>
+        {onOpenGraph && (
+          <DropdownMenuItem
+            onSelect={onOpenGraph}
+            className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]"
+          >
+            <GitMerge size={12} className="text-[var(--text-secondary)]" />
+            <span>{t('rightSidebar.review.graph.menuAction')}</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator className="my-1 bg-[var(--border-default)]" />
         {canCopyGitApply || !copyGitApplyDisabledTooltip ? copyItem : (
           <Tip text={copyGitApplyDisabledTooltip}>

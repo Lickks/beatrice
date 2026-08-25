@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Check, ChevronDown, GitBranch, Plus, Search } from 'lucide-react';
+import { Check, ChevronDown, GitBranch, GitMerge, Plus, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -25,6 +25,7 @@ import {
   filterLocalBranches,
   gitBranchSwitcherCompletionKind,
 } from './gitBranchSwitcherLogic';
+import { GitGraphDialog } from './GitGraphDialog';
 
 interface GitBranchSwitcherProps {
   sessionId: string | null;
@@ -80,7 +81,9 @@ export function GitBranchSwitcher({
         ? writeDisabledReason || t('rightSidebar.review.switcher.readOnly')
         : null;
   const interactive = offerSwitch && !blockedReason;
+  const canOpenMenu = Boolean(sessionId);
   const [open, setOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [branches, setBranches] = useState<ReviewLocalBranch[]>([]);
   const [loading, setLoading] = useState(false);
@@ -189,25 +192,25 @@ export function GitBranchSwitcher({
   const trigger = (
     <button
       type="button"
-      disabled={!interactive || pending}
+      disabled={!canOpenMenu || pending}
       aria-label={t('rightSidebar.review.switcher.triggerAria')}
       style={compact ? WINDOW_NO_DRAG_STYLE : undefined}
       className={cn(
         'inline-flex min-w-0 items-center gap-1 rounded-md text-[var(--text-primary)]',
         compact ? 'max-w-44 px-1.5 py-0.5 text-xs' : 'min-w-0 flex-1 text-12',
-        interactive && 'hover:bg-[var(--surface-hover)]',
-        (!interactive || pending) && 'cursor-default',
+        canOpenMenu && 'hover:bg-[var(--surface-hover)]',
+        (!canOpenMenu || pending) && 'cursor-default',
         triggerClassName,
       )}
     >
       <GitBranch size={compact ? 12 : 13} strokeWidth={1.5} className="shrink-0 text-[var(--text-tertiary)]" />
       <span className="min-w-0 truncate font-medium">{label}</span>
-      {interactive && <ChevronDown size={12} className="shrink-0 text-[var(--text-tertiary)]" />}
+      {canOpenMenu && <ChevronDown size={12} className="shrink-0 text-[var(--text-tertiary)]" />}
       {pending && <Spinner size={12} />}
     </button>
   );
 
-  if (!interactive) {
+  if (!canOpenMenu) {
     return (
       <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
         <Tip text={blockedReason || t('rightSidebar.review.switcher.readOnly')}>
@@ -225,7 +228,7 @@ export function GitBranchSwitcher({
         if (!next) setQuery('');
       }}>
         <PopoverTrigger asChild>
-          <Tip text={t('rightSidebar.review.switcher.triggerAria')}>
+          <Tip text={interactive ? t('rightSidebar.review.switcher.triggerAria') : t('rightSidebar.review.graph.menuAction')}>
             <span className="inline-flex min-w-0">{trigger}</span>
           </Tip>
         </PopoverTrigger>
@@ -234,6 +237,8 @@ export function GitBranchSwitcher({
           sideOffset={6}
           className="w-[18rem] rounded-[12px] border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] p-2 shadow-[var(--shadow-menu)]"
         >
+          {interactive && (
+          <>
           <label className="relative block">
             <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
             <input
@@ -273,6 +278,14 @@ export function GitBranchSwitcher({
               ))
             )}
           </div>
+          </>
+          )}
+          {!interactive && (
+            <div className="px-2 py-2 text-11 text-[var(--text-tertiary)]">
+              {blockedReason || t('rightSidebar.review.switcher.readOnly')}
+            </div>
+          )}
+          {interactive && (
           <button
             type="button"
             disabled={pending}
@@ -285,6 +298,18 @@ export function GitBranchSwitcher({
           >
             <Plus size={12} className="text-[var(--text-secondary)]" />
             <span>{t('rightSidebar.review.switcher.createAction')}</span>
+          </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setGraphOpen(true);
+            }}
+            className="mt-1 flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] hover:bg-[var(--cmd-palette-item-hover)]"
+          >
+            <GitMerge size={12} className="text-[var(--text-secondary)]" />
+            <span>{t('rightSidebar.review.graph.menuAction')}</span>
           </button>
         </PopoverContent>
       </Popover>
@@ -316,6 +341,12 @@ export function GitBranchSwitcher({
             if (!ok) setCreateOpen(true);
           });
         }}
+      />
+      <GitGraphDialog
+        open={graphOpen}
+        sessionId={sessionId}
+        deviceLinkDeviceId={deviceLinkDeviceId}
+        onOpenChange={setGraphOpen}
       />
     </div>
   );

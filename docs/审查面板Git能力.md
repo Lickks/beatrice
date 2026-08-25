@@ -15,7 +15,7 @@
 
 已有能力：来源切换（未暂存 / 已暂存 / 提交 / 分支 / 上一轮）、暂存与取消暂存、
 丢弃（整文件与单 hunk）、提交、提交并推送、AI 生成提交信息、推送与强制推送、
-本地分支切换与从当前 HEAD 创建并检出、分支比较基准选择、提交历史与单提交
+本地分支切换与从当前 HEAD 创建并检出、只读 Git 图谱、分支比较基准选择、提交历史与单提交
 diff、split/unified diff、词级 diff、忽略空白、Markdown 与图片预览、复制
 `git apply` 补丁。
 
@@ -25,6 +25,11 @@ pill；只列出本地 `refs/heads`，命令是 `git switch --no-guess`，创建
 若不覆盖目标文件会跟着走；Git 报会覆盖时先提交全部未提交改动再切。Agent 正在跑、
 SSH、device-link 不能切。托管 worktree 只切当前这条工作树，切走 `cindy/<name>` 要
 确认，成功后改元数据。来源「分支」仍只负责比较基准，不是 checkout。
+
+Git 图谱对齐 ZCode 3.8.1：从分支 pill 底部打开只读对话框，一次
+`git log HEAD --branches --tags --remotes` 画出泳道。点提交只看元数据，不开
+diff，也不从图上 checkout。每页 50 条。窄栏从审查「更多」菜单进。SSH /
+device-link / Agent 跑着也能看。
 
 推送前的确认分两层：目标是仓库默认分支时，普通推送也先确认一次；分叉需要强制
 推送时走 force-with-lease 确认，目标同时是默认分支就在同一个弹窗里说明，不叠
@@ -36,7 +41,7 @@ AI 生成提交信息只在用户点击时触发，diff 在 main 侧读取、脱
 （桌面在 AWB 模式下没有模型凭证），token 用量以 `source=oneshot` 记进 operator 账。
 
 没有的能力：删除/改名分支、从远程建本地跟踪分支、pull / fetch、merge / rebase /
-stash、冲突解决、提交图、创建 PR。
+stash、冲突解决、创建 PR。从图上 checkout 或打开单提交 diff 也不做。
 
 AWB 会话的额外差异：
 
@@ -57,13 +62,13 @@ Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每�
 | 创建 PR | ❌ | — | ✅ |
 | 分支切换 / 分支管理 | 切换+从 HEAD 创建；不删不改名 | ✅ | ❌ |
 | pull / fetch | ❌ | ✅ | ❌ |
-| 提交图 / 分支树 | ❌ | ✅ | ❌ |
+| 提交图 / 分支树 | 只读图谱，点提交不看 diff | ✅ | ❌ |
 | AI 生成提交信息 | ✅ | ✅ | — |
 | 每轮 checkpoint 回滚 | 本机有，AWB 没有 | ✅ | ✅ |
 | merge / rebase / stash / 冲突解决 | ❌ | ❌ | ❌ |
 
-主体能力与 Codex 桌面版同档；相比 ZCode 还差 pull 和提交图。删除/改名分支、从远程
-建本地跟踪分支也不做。
+主体能力与 Codex 桌面版同档；相比 ZCode 还差 pull。删除/改名分支、从远程建本地跟踪
+分支也不做。
 
 ## 对齐计划
 
@@ -73,8 +78,6 @@ Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每�
    不隐式 merge。
 2. **AWB 的每轮 checkpoint 回滚。** 把 Git 安全保存点接到 `git_exec`。建立在批量
    `git_exec` 之上——每轮对话都打快照，按单命令成本扛不住。
-
-优先级低，观察需求再定：提交图（纯读操作但 UI 成本高）。
 
 **不做：** merge / rebase / stash / 冲突解决。冲突解决需要完整的三方合并 UI，做
 不好比没有更危险；用户遇到冲突走内置终端。

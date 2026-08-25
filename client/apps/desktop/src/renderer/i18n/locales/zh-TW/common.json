@@ -4894,6 +4894,33 @@
           "createSuccess": "已建立並切換到分支 {{branchName}}"
         }
       },
+      "graph": {
+        "title": "Git 圖譜",
+        "menuAction": "Git 圖譜",
+        "dialogDescription": "查看目前倉庫的 Git 圖譜。",
+        "graphAriaLabel": "Git 提交圖",
+        "close": "關閉",
+        "refresh": "重新整理 Git 圖譜",
+        "loadMore": "載入更多提交",
+        "loadMoreLoading": "正在載入...",
+        "error": "Git 圖譜載入失敗：{{error}}",
+        "emptyTitle": "暫無提交",
+        "emptyDesc": "目前倉庫還沒有提交歷史。",
+        "column": {
+          "graph": "圖",
+          "description": "描述",
+          "date": "日期",
+          "author": "作者",
+          "commit": "提交"
+        },
+        "detail": {
+          "subject": "主題",
+          "commit": "提交",
+          "author": "作者",
+          "date": "日期",
+          "parents": "父提交"
+        }
+      },
       "capped": {
         "notice": "差異較大，已切換為單檔案預覽模式：{{count}} 個檔案，{{lines}} 行變更。",
         "fileLoading": "正在讀取檔案差異…",

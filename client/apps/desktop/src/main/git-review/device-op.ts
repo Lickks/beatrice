@@ -32,10 +32,12 @@ import {
   parseCommitDiffPayload,
   parseCommitsPayload,
   parseFileDiffPayload,
+  parseGraphPayload,
   parseImagePreviewPayload,
   parseMarkdownPreviewPayload,
   parseReviewDataPayload,
   parseSessionId,
+  readReviewGitGraph,
   readReviewBranchDiff,
   readReviewCommitDiff,
   readReviewCommits,
@@ -123,6 +125,10 @@ async function dispatchRemoteOp(op: string, payload: unknown): Promise<unknown> 
       const { sessionId, request } = parseMarkdownPreviewPayload(payload);
       return withSessionReviewExecution(sessionId, () => readReviewMarkdownPreview(sessionId, request));
     }
+    case 'graph': {
+      const { sessionId, skip, maxCount } = parseGraphPayload(payload);
+      return withSessionReviewExecution(sessionId, () => readReviewGitGraph(sessionId, skip, maxCount));
+    }
     default:
       return null;
   }
@@ -137,6 +143,7 @@ const READ_OPS = new Set([
   'file-diff',
   'image-preview',
   'markdown-preview',
+  'graph',
 ]);
 
 async function handleRemoteOp(args: GitReviewRemoteOpArgs): Promise<GitReviewRemoteOpResult> {

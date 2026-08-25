@@ -4922,6 +4922,33 @@
           "createSuccess": "已创建并切换到分支 {{branchName}}"
         }
       },
+      "graph": {
+        "title": "Git 图谱",
+        "menuAction": "Git 图谱",
+        "dialogDescription": "查看当前仓库的 Git 图谱。",
+        "graphAriaLabel": "Git 提交图",
+        "close": "关闭",
+        "refresh": "刷新 Git 图谱",
+        "loadMore": "加载更多提交",
+        "loadMoreLoading": "正在加载...",
+        "error": "Git 图谱加载失败：{{error}}",
+        "emptyTitle": "暂无提交",
+        "emptyDesc": "当前仓库还没有提交历史。",
+        "column": {
+          "graph": "图",
+          "description": "描述",
+          "date": "日期",
+          "author": "作者",
+          "commit": "提交"
+        },
+        "detail": {
+          "subject": "主题",
+          "commit": "提交",
+          "author": "作者",
+          "date": "日期",
+          "parents": "父提交"
+        }
+      },
       "capped": {
         "notice": "差异较大，已切换为单文件预览模式：{{count}} 个文件，{{lines}} 行变更。",
         "fileLoading": "正在读取文件差异…",

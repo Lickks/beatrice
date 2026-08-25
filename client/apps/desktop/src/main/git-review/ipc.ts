@@ -9,7 +9,7 @@ import { promises as fs } from 'node:fs';
 
 import { BrowserWindow, ipcMain, shell } from 'electron';
 
-import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
+import { requireNonNegativeInt, requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 import { enqueueGitRepoWrite } from '../git-snapshot/gitRepoWriteQueue.js';
 import { isSafeBranchBaseRef, readBranchDiff, readBranchFileDiff } from './branchReader.js';
 import { commitStagedChanges, GitReviewCommitError } from './commitOps.js';
@@ -22,6 +22,7 @@ import { readImagePreview } from './imageReader.js';
 import { readMarkdownPreview } from './markdownReader.js';
 import { GitReviewPushError, pushBranch } from './pushOps.js';
 import { GitReviewSwitchError, listLocalBranches, switchBranch } from './switchOps.js';
+import { clampGitGraphWindow, readGitGraph, REVIEW_GIT_GRAPH_PAGE_SIZE } from './graphReader.js';
 import { resolveReviewScope } from './scopeResolver.js';
 import { createAwbPreviewReaderDeps } from './awbReviewBackend.js';
 import { createSshPreviewReaderDeps, withSessionReviewExecution } from './sshReviewBackend.js';
@@ -39,6 +40,7 @@ import type {
   ReviewDirtySummary,
   ReviewFileDiffData,
   ReviewFileDiffRequest,
+  ReviewGitGraphData,
   ReviewFileTarget,
   ReviewImagePreviewData,
   ReviewImagePreviewRequest,
@@ -78,6 +80,7 @@ export const GIT_REVIEW_INVOKE = {
   PUSH: 'git-review:push',
   LOCAL_BRANCHES: 'git-review:local-branches',
   SWITCH: 'git-review:switch',
+  GRAPH: 'git-review:graph',
 } as const;
 
 export function buildDirtySummary(sessionId: string, scope: ReviewScope, status: ReviewStatus | null): ReviewDirtySummary {
@@ -524,6 +527,30 @@ export function parseCommitDiffPayload(payload: unknown): { sessionId: string; o
     oid,
     options: readDiffOptions(obj),
   };
+}
+
+export function parseGraphPayload(payload: unknown): { sessionId: string; skip: number; maxCount: number } {
+  const obj = requireObject(payload);
+  const skip = obj.skip === undefined ? 0 : requireNonNegativeInt(obj.skip, 'skip');
+  const maxCount = obj.maxCount === undefined
+    ? REVIEW_GIT_GRAPH_PAGE_SIZE
+    : requireNonNegativeInt(obj.maxCount, 'maxCount');
+  const window = clampGitGraphWindow(skip, maxCount);
+  return {
+    sessionId: requireString(obj.sessionId, 'sessionId'),
+    skip: window.skip,
+    maxCount: window.maxCount,
+  };
+}
+
+export async function readReviewGitGraph(
+  sessionId: string,
+  skip = 0,
+  maxCount = REVIEW_GIT_GRAPH_PAGE_SIZE,
+  deps: Pick<GitReviewDeps, 'resolveScope'> = { resolveScope: resolveReviewScope },
+): Promise<ReviewGitGraphData> {
+  const scope = await deps.resolveScope(sessionId);
+  return readGitGraph(scope, skip, maxCount);
 }
 
 export function parseCommitsPayload(payload: unknown): { sessionId: string; baseRef: string | null } {
@@ -1021,5 +1048,14 @@ export function registerGitReviewIpc(options: GitReviewIpcOptions = {}): void {
     const { sessionId, branchName, create, confirmLeaveManaged } = parseSwitchPayload(payload);
     return withSessionReviewExecution(sessionId, () =>
       runReviewSwitch(sessionId, branchName, create, confirmLeaveManaged, writeDeps));
+  });
+
+  ipcMain.handle(GIT_REVIEW_INVOKE.GRAPH, async (_event, payload: unknown) => {
+    try {
+      const { sessionId, skip, maxCount } = parseGraphPayload(payload);
+      return await withSessionReviewExecution(sessionId, () => readReviewGitGraph(sessionId, skip, maxCount));
+    } catch (err) {
+      rethrowReviewIpcError(err);
+    }
   });
 }

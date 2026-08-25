@@ -9,7 +9,7 @@
  *     以它自己的 session 记录解析 workdir 并执行
  *
  * 只覆盖只读子集(get / summary / commits / commitDiff / branchDiff / fileDiff /
- * imagePreview / markdownPreview);写操作与 openFile 在 device-link 场景由 UI 层
+ * imagePreview / markdownPreview / graph);写操作与 openFile 在 device-link 场景由 UI 层
  * 直接禁用,不进传输层。
  *
  * 响应编码:被控端超帧预算时以 resultGz(gzip+base64)返回,这里解回原形,
@@ -36,6 +36,7 @@ export type GitReviewReadApi = Pick<
   | 'fileDiff'
   | 'imagePreview'
   | 'markdownPreview'
+  | 'graph'
 >;
 
 const REMOTE_OP_CHANNEL = 'git-review:remote-op';
@@ -87,5 +88,6 @@ export function gitReviewApiFor(deviceId: string | null | undefined): GitReviewR
     fileDiff: (p) => invokeOp(deviceId, 'file-diff', p),
     imagePreview: (p) => invokeOp(deviceId, 'image-preview', p),
     markdownPreview: (p) => invokeOp(deviceId, 'markdown-preview', p),
+    graph: (p) => invokeOp(deviceId, 'graph', p),
   };
 }

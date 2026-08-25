@@ -113,6 +113,8 @@ import type {
   ReviewHunkOperationRequest,
   ReviewImagePreviewData,
   ReviewMarkdownPreviewData,
+  ReviewGitGraphData,
+  ReviewGitGraphRequest,
   ReviewLocalBranchListData,
   ReviewPushConfirmForce,
   ReviewPushResult,
@@ -4683,6 +4685,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('git-review:local-branches', params),
     switch: (params: ReviewSwitchRequest): Promise<ReviewSwitchResult> =>
       ipcRenderer.invoke('git-review:switch', params),
+    graph: (params: ReviewGitGraphRequest): Promise<ReviewGitGraphData> =>
+      ipcRenderer.invoke('git-review:graph', params),
   },
 
   // Sidebar identity state is owner-scoped in main and every mutation/push is generation-fenced.

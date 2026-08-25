@@ -4894,6 +4894,33 @@
           "createSuccess": "ブランチ {{branchName}} を作成して切り替えました"
         }
       },
+      "graph": {
+        "title": "Git グラフ",
+        "menuAction": "Git グラフ",
+        "dialogDescription": "現在のリポジトリの Git グラフを表示します。",
+        "graphAriaLabel": "Git コミットグラフ",
+        "close": "閉じる",
+        "refresh": "Git グラフを更新",
+        "loadMore": "さらにコミットを読み込む",
+        "loadMoreLoading": "読み込み中...",
+        "error": "Git グラフの読み込みに失敗しました: {{error}}",
+        "emptyTitle": "コミットがありません",
+        "emptyDesc": "このリポジトリにはまだコミット履歴がありません。",
+        "column": {
+          "graph": "グラフ",
+          "description": "説明",
+          "date": "日付",
+          "author": "作者",
+          "commit": "コミット"
+        },
+        "detail": {
+          "subject": "件名",
+          "commit": "コミット",
+          "author": "作者",
+          "date": "日付",
+          "parents": "親コミット"
+        }
+      },
       "capped": {
         "notice": "大きな差分のため、1 ファイルずつ表示します（{{count}} ファイル、{{lines}} 行の変更）。",
         "fileLoading": "ファイル差分を読み込み中…",

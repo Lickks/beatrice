@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   parseCommitDiffPayload,
+  parseGraphPayload,
   parseHunkPayload,
   parseImagePreviewPayload,
   parseMarkdownPreviewPayload,
@@ -53,6 +54,17 @@ function baseDiff(patch: Partial<FileDiff> = {}): FileDiff {
 }
 
 describe('git-review IPC payload guards', () => {
+  it('clamps git graph skip/maxCount and requires a session', () => {
+    expect(parseGraphPayload({ sessionId: 's1' })).toEqual({ sessionId: 's1', skip: 0, maxCount: 50 });
+    expect(parseGraphPayload({ sessionId: 's1', skip: 50, maxCount: 999 })).toEqual({
+      sessionId: 's1',
+      skip: 50,
+      maxCount: 200,
+    });
+    expect(() => parseGraphPayload({ skip: 0 })).toThrow(/\[INVALID_PARAMS\]/);
+    expect(() => parseGraphPayload({ sessionId: 's1', skip: -1 })).toThrow(/\[INVALID_PARAMS\]/);
+  });
+
   it('rejects unsafe file targets before write operations reach stageOps', () => {
     expect(() => parseTarget({ source: 'unstaged', path: '../secret.txt' })).toThrow(/\[INVALID_PARAMS\]/);
     expect(() => parseTarget({ source: 'unstaged', path: 'C:\\Users\\secret.txt' })).toThrow(/\[INVALID_PARAMS\]/);

@@ -4127,6 +4127,9 @@ interface ElectronAPI {
     switch: (
       params: import('@/lib/gitReview.types').ReviewSwitchRequest,
     ) => Promise<import('@/lib/gitReview.types').ReviewSwitchResult>;
+    graph: (
+      params: import('@/lib/gitReview.types').ReviewGitGraphRequest,
+    ) => Promise<import('@/lib/gitReview.types').ReviewGitGraphData>;
   };
 
   sidebarSettings: {

@@ -4924,6 +4924,33 @@
           "createSuccess": "Created and switched to branch {{branchName}}"
         }
       },
+      "graph": {
+        "title": "Git Graph",
+        "menuAction": "Git Graph",
+        "dialogDescription": "View the current repository commit graph.",
+        "graphAriaLabel": "Git commit graph",
+        "close": "Close",
+        "refresh": "Refresh Git Graph",
+        "loadMore": "Load more commits",
+        "loadMoreLoading": "Loading more...",
+        "error": "Git Graph failed to load: {{error}}",
+        "emptyTitle": "No commits",
+        "emptyDesc": "This repository does not have commit history yet.",
+        "column": {
+          "graph": "Graph",
+          "description": "Description",
+          "date": "Date",
+          "author": "Author",
+          "commit": "Commit"
+        },
+        "detail": {
+          "subject": "Subject",
+          "commit": "Commit",
+          "author": "Author",
+          "date": "Date",
+          "parents": "Parents"
+        }
+      },
       "capped": {
         "notice": "Large diff: showing one file at a time ({{count}} files, {{lines}} changed lines).",
         "fileLoading": "Reading file diff…",

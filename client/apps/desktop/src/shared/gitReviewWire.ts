@@ -514,3 +514,31 @@ export type ReviewSwitchResult =
   | ReviewSwitchSwitchedResult
   | ReviewSwitchNeedsCommitResult
   | ReviewSwitchNeedsLeaveManagedResult;
+
+export type ReviewGitGraphRefKind = 'head' | 'branch' | 'tag' | 'remote';
+
+export interface ReviewGitGraphRef {
+  kind: ReviewGitGraphRefKind;
+  name: string;
+}
+
+export interface ReviewGitGraphCommit {
+  hash: string;
+  parents: string[];
+  refs: ReviewGitGraphRef[];
+  subject: string;
+  authorName: string;
+  authoredAtMs: number;
+}
+
+export interface ReviewGitGraphData {
+  scope: ReviewScope;
+  commits: ReviewGitGraphCommit[];
+  hasMore: boolean;
+}
+
+export interface ReviewGitGraphRequest {
+  sessionId: string;
+  skip?: number;
+  maxCount?: number;
+}

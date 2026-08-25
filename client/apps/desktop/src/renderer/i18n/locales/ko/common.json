@@ -4894,6 +4894,33 @@
           "createSuccess": "{{branchName}} 브랜치를 만들고 전환했습니다"
         }
       },
+      "graph": {
+        "title": "Git 그래프",
+        "menuAction": "Git 그래프",
+        "dialogDescription": "현재 저장소의 Git 그래프를 봅니다.",
+        "graphAriaLabel": "Git 커밋 그래프",
+        "close": "닫기",
+        "refresh": "Git 그래프 새로고침",
+        "loadMore": "커밋 더 불러오기",
+        "loadMoreLoading": "불러오는 중...",
+        "error": "Git 그래프를 불러오지 못했습니다: {{error}}",
+        "emptyTitle": "커밋 없음",
+        "emptyDesc": "이 저장소에는 아직 커밋 기록이 없습니다.",
+        "column": {
+          "graph": "그래프",
+          "description": "설명",
+          "date": "날짜",
+          "author": "작성자",
+          "commit": "커밋"
+        },
+        "detail": {
+          "subject": "제목",
+          "commit": "커밋",
+          "author": "작성자",
+          "date": "날짜",
+          "parents": "부모 커밋"
+        }
+      },
       "capped": {
         "notice": "큰 diff라 파일을 하나씩 표시합니다({{count}}개 파일, 변경 {{lines}}줄).",
         "fileLoading": "파일 diff를 읽는 중…",
