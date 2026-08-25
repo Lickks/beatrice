@@ -251,6 +251,7 @@ describe('useReviewGitState cache continuity', () => {
         title: 'ship it',
         authorTime: 1,
       }],
+      hasMore: false,
       warning: null,
     }));
     (window as unknown as { electronAPI: unknown }).electronAPI = {

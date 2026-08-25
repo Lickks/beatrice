@@ -146,6 +146,7 @@ const SECTION_ACTION_REVEAL_CLASS = 'invisible opacity-0 transition-opacity grou
 // 240px 实际 RSB 宽校准:240px 只能容纳 source + 统计 + 主操作 / 跳转 / More
 // 三个图标;420px 起可放回次级图标;560px 起恢复分支信息、文本主按钮和独立 Push 文案。
 const EMPTY_SOURCE_COUNTS: { unstaged?: number; staged?: number; branch?: number; lastTurn?: number } = {};
+export const REVIEW_COMMIT_MENU_LIMIT = 100;
 export const REVIEW_TOOLBAR_MINIMAL_MAX_WIDTH_PX = 419;
 export const REVIEW_TOOLBAR_COMPACT_MAX_WIDTH_PX = 559;
 export const REVIEW_BATCH_ICON_ONLY_MAX_WIDTH_PX = 419;
@@ -545,6 +546,7 @@ function TurnChangeSetReviewBody({ state, ctx, setSource, setSelectedCommitOid }
             source="turn"
             counts={EMPTY_SOURCE_COUNTS}
             commits={commitsState.data?.commits ?? []}
+            commitsHasMore={commitsState.data?.hasMore === true}
             commitsLoading={commitsState.loading}
             commitsError={commitsState.error}
             commitsLoaded={commitsState.data !== null}
@@ -1289,6 +1291,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
             source={source}
             counts={sourceCounts}
             commits={commits}
+            commitsHasMore={commitsState.data?.hasMore === true}
             commitsLoading={commitsState.loading}
             commitsError={commitsState.error}
             commitsLoaded={commitsState.data !== null}
@@ -2367,6 +2370,7 @@ export const SourceDropdown = memo(function SourceDropdown({
   source,
   counts,
   commits,
+  commitsHasMore = false,
   commitsLoading,
   commitsError,
   commitsLoaded,
@@ -2381,6 +2385,7 @@ export const SourceDropdown = memo(function SourceDropdown({
   source: ReviewSource | 'turn';
   counts: { unstaged?: number; staged?: number; branch?: number; lastTurn?: number };
   commits?: ReviewCommit[];
+  commitsHasMore?: boolean;
   commitsLoading?: boolean;
   commitsError?: string | null;
   commitsLoaded?: boolean;
@@ -2522,6 +2527,14 @@ export const SourceDropdown = memo(function SourceDropdown({
                   </DropdownMenuItem>
                 );
               })}
+              {commitsHasMore && (
+                <DropdownMenuItem
+                  disabled
+                  className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-secondary)]"
+                >
+                  <span>{t('rightSidebar.review.commitMenu.truncated', { count: REVIEW_COMMIT_MENU_LIMIT })}</span>
+                </DropdownMenuItem>
+              )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         {directOptions.slice(2).map((option) => (

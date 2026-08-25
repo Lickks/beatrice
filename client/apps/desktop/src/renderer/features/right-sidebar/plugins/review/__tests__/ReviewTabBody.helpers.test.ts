@@ -289,6 +289,28 @@ describe('ReviewTabBody compact source dropdown', () => {
     expect(screen.getByRole('menuitem', { name: /commit 23/ })).toBeTruthy();
     expect(screen.getAllByRole('menuitem').filter((item) => item.textContent?.includes('commit '))).toHaveLength(24);
   });
+
+  it('shows a truncated notice when older commits remain beyond the recent window', async () => {
+    render(createElement(SourceDropdown, {
+      source: 'unstaged',
+      counts: { unstaged: 0, staged: 0, branch: 0, lastTurn: 0 },
+      commits: [{
+        oid: 'a'.repeat(40),
+        shortOid: 'aaaaaaa',
+        title: 'latest commit',
+        authorTime: 1_700_000_000,
+      }],
+      commitsHasMore: true,
+      commitsLoaded: true,
+      onChange: vi.fn(),
+    }));
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'rightSidebar.review.sourceDropdownAria' }), { key: 'Enter' });
+    fireEvent.pointerMove(await screen.findByText('rightSidebar.review.source.commit'), { pointerType: 'mouse' });
+
+    expect(await screen.findByRole('menuitem', { name: /latest commit/ })).toBeTruthy();
+    expect(screen.getByText('rightSidebar.review.commitMenu.truncated 100')).toBeTruthy();
+  });
 });
 
 describe('ReviewTabBody turn source dropdown', () => {

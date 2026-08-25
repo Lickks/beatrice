@@ -90,8 +90,7 @@ describe('git-review reader git stdout limits', () => {
     await listBranchCommits(scope(), null);
 
     const logCall = runGitMock.mock.calls.find(([args]) => (args as readonly string[])[0] === 'log');
-    expect(logCall?.[0]).toEqual(expect.arrayContaining(['log', '--no-decorate']));
-    expect(logCall?.[0]).not.toEqual(expect.arrayContaining([expect.stringMatching(/^--max-count=/)]));
+    expect(logCall?.[0]).toEqual(expect.arrayContaining(['log', '--no-decorate', '--max-count=101']));
     expect(logCall?.[1]).toMatchObject({
       cwd: '/repo',
       maxStdoutBytes: 32 * 1024 * 1024,

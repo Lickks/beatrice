@@ -26,6 +26,8 @@ const TOO_LARGE_THRESHOLD_BYTES = 70 * 1024 * 1024;
 const COMMIT_DIFF_MAX_FILE_COUNT = CAPPED_DIFF_HARD_FILE_COUNT_GUARD;
 const COMMIT_DIFF_MAX_STDOUT_BYTES = 128 * 1024 * 1024;
 const COMMIT_DIFF_IO_CONCURRENCY = 8;
+/** 审查提交子菜单只展示最近一段。ZCode 提交图默认 100。 */
+export const REVIEW_COMMIT_MENU_LIMIT = 100;
 
 interface CommitChange {
   path: string;
@@ -113,6 +115,7 @@ function emptyCommitList(
     baseOid: partial.baseOid ?? null,
     headOid: partial.headOid ?? null,
     commits: [],
+    hasMore: false,
     warning: partial.warning ?? null,
   };
 }
@@ -168,13 +171,16 @@ export async function listBranchCommits(
   const { stdout } = await runGit([
     'log',
     '--no-decorate',
+    `--max-count=${REVIEW_COMMIT_MENU_LIMIT + 1}`,
     '--format=%H%x00%cI%x00%s',
     `${candidate.oid}..${headOid}`,
   ], { cwd: scope.repoRoot, maxStdoutBytes: 32 * 1024 * 1024 });
+  const commits = parseBranchCommitLog(stdout);
   return {
     scope,
     ...fields,
-    commits: parseBranchCommitLog(stdout),
+    commits: commits.slice(0, REVIEW_COMMIT_MENU_LIMIT),
+    hasMore: commits.length > REVIEW_COMMIT_MENU_LIMIT,
     warning: missingWarning,
   };
 }

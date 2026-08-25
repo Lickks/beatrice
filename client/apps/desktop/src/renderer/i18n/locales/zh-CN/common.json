@@ -4991,6 +4991,7 @@
         "error": "无法加载提交记录",
         "retry": "重试",
         "empty": "分支上暂无提交记录",
+        "truncated": "只显示最近 {{count}} 条提交",
         "relativeTime": "{{time}} 前"
       },
       "noCommitsTitle": "分支上暂无提交记录",

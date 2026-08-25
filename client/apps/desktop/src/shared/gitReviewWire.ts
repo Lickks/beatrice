@@ -237,6 +237,8 @@ export interface ReviewCommitListData {
   baseOid: string | null;
   headOid: string | null;
   commits: ReviewCommit[];
+  /** 相对基准还有更早的提交，子菜单只展示最近一段。 */
+  hasMore: boolean;
   warning: ReviewBranchDiffWarning | null;
 }
 

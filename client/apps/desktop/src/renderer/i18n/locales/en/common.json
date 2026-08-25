@@ -4993,6 +4993,7 @@
         "error": "Could not load commit records",
         "retry": "Retry",
         "empty": "No commits on this branch",
+        "truncated": "Showing the latest {{count}} commits",
         "relativeTime": "{{time}} ago"
       },
       "noCommitsTitle": "No commits on this branch",

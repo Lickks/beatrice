@@ -4963,6 +4963,7 @@
         "error": "無法載入提交記錄",
         "retry": "重試",
         "empty": "分支上暫無提交記錄",
+        "truncated": "只顯示最近 {{count}} 筆提交",
         "relativeTime": "{{time}} 前"
       },
       "noCommitsTitle": "分支上暫無提交記錄",
