@@ -222,7 +222,7 @@ import { prepareLocalCodexCredentialModeSwitch } from './codex-credential-switch
 import { createDesktopOrcaTeamStoreAdapter } from './orcaTeamStoreAdapter.js';
 import { broadcastOrcaWorkerChanged } from './orcaWorkerBroadcast.js';
 import {
-  getDesktopClaudeReadOnlyAllowedTools,
+  getDesktopClaudeAllowedTools,
   getDesktopMcpToolApprovalPolicy,
   getDesktopMcpToolApprovalPresentation,
 } from './mcp-tool-approval-policy.js';
@@ -915,7 +915,7 @@ export function getMaker(): Maker {
       getGhostRosterPrompt,
       // 第一方只读工具走 SDK allowedTools, 避免 auto 模式为 discovery/read-only
       // 操作额外调用远程安全分类器; 列表按精确工具名维护, 不放行动态 call_tool。
-      claudeAllowedTools: getDesktopClaudeReadOnlyAllowedTools(),
+      claudeAllowedTools: getDesktopClaudeAllowedTools(),
       // MCP 工具审批与 Codex 共用同一份策略(mcp-tool-approval-policy.ts)。没有这一
       // 行时, Claude 只剩上面那份静态只读白名单, 可信第一方 server 的 call_tool
       // (浏览器自动化等高频入口)会逐次弹窗, 与 Codex 侧的静默执行行为分叉。

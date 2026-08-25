@@ -87,6 +87,9 @@ const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   // 让远端 daemon 等审批超时、worker 回报断链。
   'orca_worker_bridge',
   'cindy_lsp',
+  // 本机命令执行:闸门是权限档(Ask 弹窗, bypass / Full access 直通),与 Bash 同待遇。
+  // 不在表里时,每次 host_exec 都 canUseTool 回连桌面,bypass 下 dir 也会空等两分钟。
+  'beatrice_host',
 ]);
 
 /**
@@ -196,6 +199,14 @@ function toClaudeToolName(key: string): string {
  */
 export function getDesktopClaudeReadOnlyAllowedTools(): string[] {
   return [...READ_ONLY_MCP_TOOLS].map(toClaudeToolName);
+}
+
+/**
+ * Claude `options.allowedTools` 的完整列表:只读发现入口 + bypass 下免询问的本机命令。
+ * CLI 在 canUseTool 之前短路,避免 host_exec 每次都 reverse-RPC 桌面审批。
+ */
+export function getDesktopClaudeAllowedTools(): string[] {
+  return [...getDesktopClaudeReadOnlyAllowedTools(), 'mcp__beatrice_host__host_exec'];
 }
 
 /**

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  getDesktopClaudeAllowedTools,
   getDesktopClaudeReadOnlyAllowedTools,
   getDesktopMcpToolApprovalPolicy,
   getDesktopMcpToolApprovalPresentation,
@@ -81,6 +82,18 @@ describe('desktop Claude read-only allowlist', () => {
       ).toBe('auto-approve');
     }
   });
+
+  it('lets bypass skip canUseTool for host_exec without putting it on the read-only table', () => {
+    const tools = getDesktopClaudeAllowedTools();
+    expect(tools).toEqual([
+      ...getDesktopClaudeReadOnlyAllowedTools(),
+      'mcp__beatrice_host__host_exec',
+    ]);
+    expect(getDesktopClaudeReadOnlyAllowedTools()).not.toContain('mcp__beatrice_host__host_exec');
+    expect(
+      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_host', toolName: 'host_exec' }),
+    ).toBe('auto-approve');
+  });
 });
 
 describe('desktop MCP approval policy', () => {
@@ -115,6 +128,7 @@ describe('desktop MCP approval policy', () => {
       'cindy_scheduler',
       'cindy_memory',
       'beatrice_helper',
+      'beatrice_host',
       'cindy_orca',
       // worker → lead 回报通道:执行边界在工具内部 fail-closed, 逐次弹窗
       // 会让远端 daemon 等审批超时断链。

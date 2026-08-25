@@ -753,6 +753,8 @@ export class SessionRegistry {
       ? [s.toolGuardSelectionText, userText].filter(Boolean).join('\n')
       : userText;
     s.toolGuardTurnActive = true;
+    // 用户已经把下一句发出来了,用量采集必须让路,不能再占 Claude stdin。
+    s.pendingContextUsageAfterSeq = null;
   }
 
   async setModel(sessionId: string, model: string): Promise<void> {
@@ -1130,6 +1132,7 @@ export class SessionRegistry {
         if (!getContextUsage) return;
         const usage = await getContextUsage.call(session.query);
         if (!session.alive || this.sessions.get(session.sessionId) !== session) return;
+        if (session.inputQueue.pending > 0) return;
         const contextUsage: ContextUsageSnapshot = {
           revision: (session.contextUsage?.revision ?? 0) + 1,
           observedAfterSeq,
