@@ -49,6 +49,29 @@ function formatInt(n: number): string {
   return new Intl.NumberFormat('en-US').format(Math.round(n));
 }
 
+function formatPct1(n: number): string {
+  return n.toFixed(1);
+}
+
+/** 把份额收成一位小数，且合计 100.0，避免整数四舍五入后饼图停在 99%。 */
+function roundSharesToPct1(tokens: number[]): number[] {
+  const total = tokens.reduce((sum, n) => sum + n, 0);
+  if (total <= 0) return tokens.map(() => 0);
+  const exact = tokens.map((n) => (n / total) * 100);
+  const tenths = exact.map((p) => Math.floor(p * 10 + 1e-9));
+  const remain = 1000 - tenths.reduce((sum, n) => sum + n, 0);
+  const ranked = exact.map((p, i) => ({ i, frac: p * 10 - tenths[i] }));
+  const out = [...tenths];
+  if (remain > 0) {
+    ranked.sort((a, b) => b.frac - a.frac || tokens[b.i] - tokens[a.i]);
+    for (let k = 0; k < remain; k += 1) out[ranked[k % ranked.length].i] += 1;
+  } else if (remain < 0) {
+    ranked.sort((a, b) => a.frac - b.frac || tokens[a.i] - tokens[b.i]);
+    for (let k = 0; k < -remain; k += 1) out[ranked[k % ranked.length].i] -= 1;
+  }
+  return out.map((n) => n / 10);
+}
+
 function shiftDay(day: string, delta: number): string {
   const [y, m, d] = day.split('-').map(Number);
   const dt = new Date(y, (m ?? 1) - 1, d ?? 1);
@@ -421,9 +444,10 @@ function Donut({
               <path d={donutSlice(60, 60, 34, 50, 0, 359.9)} fill="var(--surface-chip)" />
             ) : null}
             {models.map((m) => {
-              const sweep = (m.pct / 100) * usable;
+              const share = total > 0 ? m.tokens / total : 0;
+              const sweep = share * usable;
               const start = cursor + gap / 2;
-              const end = start + sweep;
+              const end = start + (models.length === 1 ? Math.min(sweep, 359.9) : sweep);
               cursor += sweep + gap;
               return (
                 <path
@@ -449,7 +473,7 @@ function Donut({
               <p className="whitespace-nowrap pl-[14px] text-11 text-[var(--text-tertiary)]">
                 {t('awbUsage.models.tip', {
                   tokens: formatZhTokens(hovered.tokens, locale),
-                  pct: hovered.pct,
+                  pct: formatPct1(hovered.pct),
                 })}
               </p>
             </div>
@@ -479,7 +503,7 @@ function Donut({
                 </p>
               </div>
               <span className="shrink-0 text-13 tabular-nums text-[var(--text-secondary)]">
-                {m.pct}%
+                {formatPct1(m.pct)}%
               </span>
             </div>
           ))}
@@ -522,9 +546,12 @@ export function AwbUsageSection() {
         color: MODEL_COLORS[i % MODEL_COLORS.length],
       }));
     const totalTokens = series.reduce((sum, p) => sum + tokensOf(p), 0);
-    const models = ranked.map((m) => ({
+    const modelTokens = ranked.reduce((sum, m) => sum + m.tokens, 0);
+    const shareTotal = modelTokens > 0 ? modelTokens : totalTokens;
+    const pcts = roundSharesToPct1(ranked.map((m) => m.tokens));
+    const models = ranked.map((m, i) => ({
       ...m,
-      pct: totalTokens > 0 ? Math.round((m.tokens / totalTokens) * 100) : 0,
+      pct: shareTotal > 0 ? pcts[i] : 0,
     }));
     const top = models[0] ?? null;
     return {
@@ -644,7 +671,7 @@ export function AwbUsageSection() {
           value={windowed.top?.model ?? '—'}
           hint={
             windowed.top
-              ? t('awbUsage.cards.topShare', { pct: windowed.top.pct })
+              ? t('awbUsage.cards.topShare', { pct: formatPct1(windowed.top.pct) })
               : undefined
           }
         />
@@ -658,7 +685,11 @@ export function AwbUsageSection() {
         locale={locale}
         range={range}
       />
-      <Donut models={windowed.models} total={windowed.totalTokens} locale={locale} />
+      <Donut
+        models={windowed.models}
+        total={windowed.models.reduce((sum, m) => sum + m.tokens, 0) || windowed.totalTokens}
+        locale={locale}
+      />
 
       <div className="flex justify-end">
         <button
