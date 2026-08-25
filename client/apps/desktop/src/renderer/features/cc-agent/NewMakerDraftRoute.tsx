@@ -85,11 +85,15 @@ import { getBranchName } from '../../../shared/managedWorktreeBranches';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
+import * as sessionService from '@/lib/sessionService';
+import { sessionsStore } from '@/lib/sessionsStore';
 import { isAwbWorkspacePath } from '@/hooks/useAwbWorkspaceProjects';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { catalogContainsModel } from '../../../shared/awbRemoteCatalog';
 import { useAttachments } from '@/hooks/useAttachments';
+import { getMakerMemoryEnabled } from '@/lib/memorySettingsStore';
+import { getUserPrompt } from '@/lib/userPromptStore';
 import {
   useNewMakerDraft,
   switchVendor,
@@ -131,8 +135,6 @@ import {
   type DraftModelCalibrationResult,
 } from '@/lib/draftModelCalibration';
 import { showWorktreeError } from '@/lib/worktreeToast';
-import * as sessionService from '@/lib/sessionService';
-import { sessionsStore } from '@/lib/sessionsStore';
 import { emitAutoTitlePreview, emitAutoTitlePreviewCleared } from '@/lib/sessionsBus';
 import { NewGoalDialog } from '@/components/new-chat/NewGoalDialog';
 import { cleanupStagedChatAttachmentFiles } from '@/lib/chatAttachmentStageCleanup';
@@ -2903,6 +2905,115 @@ export function NewMakerDraftRoute() {
     sendInFlightRef.current = value;
     setSendInFlight(value);
   }, []);
+  /**
+   * AWB 草稿预热:点「新任务」后后台 maker.create-session,把 Claude spawn 盖进打字时间。
+   * 发送复用同一 id;maker.createSession 对已有 id 直接复用,不会起第二个进程。
+   * 只覆盖产品模式 + Claude + 非 device-link / 非 SSH 项目 / 非 worktree。
+   * 预热会话 userSendAt 仍为空,侧栏按草稿进未分类,不抬项目组。
+   */
+  const awbWarmupIdRef = useRef<string | null>(null);
+  const awbWarmupKeyRef = useRef<string | null>(null);
+  const awbWarmupPromiseRef = useRef<Promise<string | null> | null>(null);
+  const takeAwbWarmupSessionId = useCallback((expectedKey: string): string | null => {
+    if (awbWarmupKeyRef.current !== expectedKey) return null;
+    const id = awbWarmupIdRef.current;
+    awbWarmupIdRef.current = null;
+    awbWarmupKeyRef.current = null;
+    awbWarmupPromiseRef.current = null;
+    return id;
+  }, []);
+
+  useEffect(() => {
+    if (!isAwbProductModeEnabled()) return;
+    if (capabilityAgentKind !== 'claude-code') return;
+    if (isDeviceLinkDraft || isSshRemoteProjectDraft) return;
+    if (wtEnabled) return;
+    if (providersLoading) return;
+    if (!draftInitialModel) return;
+    const workingDir = effectiveWorkingDir?.trim();
+    if (!workingDir || !effectiveRemoteHostId) return;
+
+    const warmupKey = [
+      capabilityAgentKind,
+      workingDir,
+      effectiveRemoteHostId,
+      draftInitialModel,
+      draftInitialEffort,
+      chatInitialPermissionMode,
+      String(effectiveFastMode),
+      String(effectivePlanMode),
+      chatInitialProviderId ?? '',
+      (effectiveExtraDirs ?? []).join('\0'),
+    ].join('|');
+    if (awbWarmupKeyRef.current === warmupKey && (awbWarmupIdRef.current || awbWarmupPromiseRef.current)) {
+      return;
+    }
+
+    const sessionId = makeDraftSessionId();
+    awbWarmupIdRef.current = sessionId;
+    awbWarmupKeyRef.current = warmupKey;
+    const promise = window.electronAPI.maker
+      .createSession({
+        id: sessionId,
+        agentKind: capabilityAgentKind,
+        workingDir,
+        remoteHostId: effectiveRemoteHostId,
+        model: draftInitialModel,
+        effort: draftInitialEffort,
+        permissionMode: chatInitialPermissionMode,
+        fastMode: effectiveFastMode,
+        planMode: effectivePlanMode,
+        userPrompt: getUserPrompt(),
+        makerMemoryEnabled: getMakerMemoryEnabled(),
+        displayReasoning: 'summarized',
+        workspaceKind: resolveDraftWorkspaceKind(workingDir),
+        extraDirs: effectiveExtraDirs,
+        providerId: chatInitialProviderId,
+      } as unknown as Parameters<typeof window.electronAPI.maker.createSession>[0])
+      .then((created) => {
+        if (awbWarmupKeyRef.current !== warmupKey) return null;
+        const id = created?.sessionId ?? sessionId;
+        awbWarmupIdRef.current = id;
+        return id;
+      })
+      .catch((err) => {
+        log.warn('[awb draft warmup] createSession failed', err);
+        if (awbWarmupKeyRef.current === warmupKey) {
+          awbWarmupIdRef.current = null;
+          awbWarmupKeyRef.current = null;
+          awbWarmupPromiseRef.current = null;
+        }
+        return null;
+      });
+    awbWarmupPromiseRef.current = promise;
+    return () => {
+      if (sendInFlightRef.current) return;
+      if (awbWarmupKeyRef.current !== warmupKey) return;
+      const leftoverId = awbWarmupIdRef.current;
+      awbWarmupIdRef.current = null;
+      awbWarmupKeyRef.current = null;
+      awbWarmupPromiseRef.current = null;
+      if (leftoverId) {
+        void window.electronAPI.maker.closeSession(leftoverId).catch(() => undefined);
+        void sessionService.setStatus(leftoverId, 'deleted').catch(() => undefined);
+      }
+    };
+  }, [
+    capabilityAgentKind,
+    chatInitialPermissionMode,
+    chatInitialProviderId,
+    draftInitialEffort,
+    draftInitialModel,
+    effectiveExtraDirs,
+    effectiveFastMode,
+    effectivePlanMode,
+    effectiveRemoteHostId,
+    effectiveWorkingDir,
+    isDeviceLinkDraft,
+    isSshRemoteProjectDraft,
+    providersLoading,
+    wtEnabled,
+  ]);
   const wtRef = useRef({
     enabled: wtEnabled,
     name: wtName,
@@ -3443,8 +3554,32 @@ export function NewMakerDraftRoute() {
           // Send 流程会先 createSession (本段下方) 创建 Lead,然后立刻调 enableOrca
           // 拉起 Worker (见下方 "F-COLLAB: draft 阶段开了协同模式" 段)。
 
-          const sessionId = makeDraftSessionId();
           const workingDir = selectedWorkingDir;
+          const warmupKey = workingDir && effectiveRemoteHostId
+            ? [
+                capabilityAgentKind,
+                workingDir,
+                effectiveRemoteHostId,
+                model,
+                effort,
+                permissionMode,
+                String(effectiveFastMode),
+                String(effectivePlanMode),
+                providerId ?? '',
+                (effectiveExtraDirs ?? []).join('\0'),
+              ].join('|')
+            : null;
+          let warmedId: string | null = null;
+          if (warmupKey && !selectedWorktree.enabled) {
+            warmedId = takeAwbWarmupSessionId(warmupKey);
+            if (!warmedId && awbWarmupPromiseRef.current) {
+              const pendingId = await awbWarmupPromiseRef.current;
+              if (pendingId && awbWarmupKeyRef.current === warmupKey) {
+                warmedId = takeAwbWarmupSessionId(warmupKey) ?? pendingId;
+              }
+            }
+          }
+          const sessionId = warmedId ?? makeDraftSessionId();
           const wt = selectedWorktree;
           // 生效条件 = 勾选 && baseRepo 已就绪。上面的发送门已阻止不完整状态；
           // 这里保留完整条件作创建副作用前的防御，且始终不改写勾选记忆。
@@ -3668,7 +3803,12 @@ export function NewMakerDraftRoute() {
             return;
           }
 
-          const newSession = await createSession({
+          const newSession = warmedId
+            ? await sessionService.get(sessionId).then((row) => {
+                sessionsStore.prependCreated(row);
+                return row;
+              })
+            : await createSession({
             id: sessionId,
             agentKind: persistedAgentKind,
             model,
@@ -3808,6 +3948,8 @@ export function NewMakerDraftRoute() {
       effectiveExtraDirs,
       authVendor,
       persistedAgentKind,
+      capabilityAgentKind,
+      takeAwbWarmupSessionId,
       effectiveFastMode,
       // 计划模式一次性开关: handleSend 内读取 + 消耗(patchActivePrefs 清勾选),
       // 漏在依赖里会让"切换后立即发送"用到旧值(bot review P2)。
