@@ -130,7 +130,7 @@ def test_spawn_binds_bundle_and_socket_dir(tmp_path: Path, monkeypatch) -> None:
     sock = helper._spawn(op, helper.socket_path(op))
     assert sock == helper.socket_path(op)
     assert captured["kwargs"]["include_agent_tools"] is False
-    assert captured["kwargs"]["extra_ro_binds"] == [str(bundle)]
+    assert captured["kwargs"]["extra_ro_binds"] == [str(bundle.parent), str(bundle)]
     assert captured["kwargs"]["extra_binds"] == [str(helper.socket_path(op).parent)]
     assert captured["cmd"][1] == str(bundle)
     assert helper.log_path(op).is_file()

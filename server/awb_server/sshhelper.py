@@ -183,7 +183,7 @@ class SshHelperHost:
                 # Not the agent: keep Claude CLI / cc-mgr daemon off PATH, but
                 # the helper still needs its own bundle and a writable socket.
                 include_agent_tools=False,
-                extra_ro_binds=[str(bundle)],
+                extra_ro_binds=[str(bundle.parent if bundle.name == "beatrice-ssh.cjs" else bundle), str(bundle)],
                 extra_binds=[str(sock.parent)],
             )
         except Exception as e:  # noqa: BLE001
