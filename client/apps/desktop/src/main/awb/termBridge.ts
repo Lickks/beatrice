@@ -227,8 +227,8 @@ export async function openAwbTermPty(
 
     ws.on('close', () => {
       clearTimeout(timer);
-      // If still pending open, reject; else emit exit.
-      emitExit(0);
+      fail(new AwbTermError('AWB term bridge disconnected', 'bridge_disconnected'));
+      emitExit(1);
     });
   });
 

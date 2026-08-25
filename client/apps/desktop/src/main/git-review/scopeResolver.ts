@@ -169,7 +169,14 @@ export async function resolveReviewScope(
     let remoteWorkingDir = row.workingDir;
     try {
       const { isAwbRemoteHostId } = await import('../awb/fsBridge.js');
-      if (isAwbRemoteHostId(row.remoteHostId)) {
+      const { reconstructSshProjectWorkingDir, parseSshProjectWorkingDir } = await import(
+        '../../shared/awbProfile.js'
+      );
+      const sshCwd = reconstructSshProjectWorkingDir(row.workingDir, row.remoteHostId);
+      if (sshCwd) {
+        const parsed = parseSshProjectWorkingDir(sshCwd);
+        remoteWorkingDir = parsed?.dir ?? remoteWorkingDir;
+      } else if (isAwbRemoteHostId(row.remoteHostId)) {
         remoteKind = 'awb';
         const context = currentAwbReviewContext();
         if (!context) {

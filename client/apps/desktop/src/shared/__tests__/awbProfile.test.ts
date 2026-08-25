@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseAwbWorkdirParts, type AwbPublicSnapshot } from '../awbProfile';
+import {
+  parseAwbWorkdirParts,
+  parseSshProjectWorkingDir,
+  reconstructSshProjectWorkingDir,
+  sshScratchWorkspaceName,
+  type AwbPublicSnapshot,
+} from '../awbProfile';
 
 describe('awbProfile renderer boundary', () => {
   it('contains identity and expiry metadata without endpoints or credentials', () => {
@@ -37,5 +43,22 @@ describe('awbProfile renderer boundary', () => {
     });
     expect(parseAwbWorkdirParts('awb://ws')).toEqual({ workspace: 'ws', rel: '' });
     expect(parseAwbWorkdirParts('')).toEqual({ workspace: 'default', rel: '' });
+  });
+
+  it('rebuilds ssh:// cwd from a host id and a bare remote path', () => {
+    expect(parseSshProjectWorkingDir('ssh://测试服务器/home/dev')).toEqual({
+      host: '测试服务器',
+      dir: '/home/dev',
+    });
+    expect(reconstructSshProjectWorkingDir('/home/dev', '测试服务器')).toBe(
+      'ssh://测试服务器/home/dev',
+    );
+    expect(reconstructSshProjectWorkingDir('ssh://测试服务器/home/dev/', '测试服务器')).toBe(
+      'ssh://测试服务器/home/dev',
+    );
+    expect(reconstructSshProjectWorkingDir('awb://demo', 'awb')).toBeNull();
+    expect(reconstructSshProjectWorkingDir('/home/dev', 'awb')).toBeNull();
+    expect(reconstructSshProjectWorkingDir('/home/dev', 'host-a', 'device-1')).toBeNull();
+    expect(sshScratchWorkspaceName('ssh://测试服务器/home/dev')).toMatch(/^ssh-/);
   });
 });

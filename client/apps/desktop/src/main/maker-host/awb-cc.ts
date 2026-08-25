@@ -38,6 +38,7 @@ import { createLogger } from '../logger.js';
 import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
+import { reconstructSshProjectWorkingDir, sshScratchWorkspaceName } from '../../shared/awbProfile.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbSessionCredentials } from '../awb/store.js';
 import {
@@ -94,21 +95,6 @@ function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
   if (!p) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return createAwbNodeClient();
-}
-
-/**
- * An `ssh://host/dir` project's files live on the remote machine and are only
- * reachable through the ssh_* tools. Claude's own process still needs a real
- * directory on the Server, so each such project gets a scratch workspace named
- * after it — a place for notes and downloads, never the project's own files.
- */
-function sshScratchWorkspaceName(cwd: string): string {
-  const slug = cwd
-    .slice('ssh://'.length)
-    .replace(/[^A-Za-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-  return `ssh-${slug || 'host'}`;
 }
 
 /**
@@ -287,7 +273,8 @@ export async function openAwbCcQueryFactory(opts: {
   onOAuthRefresh?: (params: unknown) => Promise<unknown>;
 }): Promise<unknown> {
   const { sessionId, startParams, onApprovalRequest, onOAuthRefresh } = opts;
-  const cwd = typeof startParams.cwd === 'string' ? startParams.cwd : undefined;
+  const rawCwd = typeof startParams.cwd === 'string' ? startParams.cwd : undefined;
+  const cwd = reconstructSshProjectWorkingDir(rawCwd, undefined) ?? rawCwd;
   const [realCwd, claudeBin, awbWindowsJson, sdkPlugins] = await Promise.all([
     resolveAwbWorkspacePath(cwd),
     resolveAwbClaudeBin(),

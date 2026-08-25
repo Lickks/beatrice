@@ -71,3 +71,41 @@ describe('useProjectGroups — projects with no sessions', () => {
     }
   });
 });
+
+describe('useProjectGroups — SSH sessions keep ssh:// workingDir', () => {
+  it('merges a bare-path session into the known SSH project row', () => {
+    const session = {
+      id: 's1',
+      userId: 'u',
+      title: 'ssh chat',
+      workingDir: '/srv/app',
+      workspaceKind: 'project',
+      remoteHostId: 'web-1',
+      userSendAt: '2026-04-20T00:00:00.000Z',
+      updatedAt: '2026-04-20T00:00:00.000Z',
+      createdAt: '2026-04-20T00:00:00.000Z',
+      status: 'active',
+      agentKind: 'cc',
+      model: 'm',
+      effort: 'medium',
+      permissionMode: 'default',
+      sdkSessionId: null,
+      totalTokenUsage: 0,
+      totalCostUsd: 0,
+      contextTokens: 0,
+      contextWindow: 0,
+      fastMode: false,
+      clearedAt: null,
+      pinnedAt: null,
+      extraDirs: [],
+      _count: { messages: 1 },
+    } as const;
+    const { result } = renderHook(() =>
+      useProjectGroups([session as never], undefined, false, true),
+    );
+    const ssh = result.current.projects.find((p) => p.remoteHostId === 'web-1');
+    expect(ssh?.projectKey).toBe('remote:web-1:/srv/app');
+    expect(ssh?.workingDir).toBe('ssh://web-1/srv/app');
+    expect(ssh?.sessions).toHaveLength(1);
+  });
+});

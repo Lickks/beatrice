@@ -10,10 +10,8 @@
  *                    组内 sessions 先按 status (active 在 archived 之上) 再按 sortTime desc
  *
  * 时间轴：
- *   - 排序唯一字段是 `sortTime = max(userSendAt, updatedAt)`
- *     · userSendAt = "用户最近一次按下发送" 的瞬间，由 sendMessage 入口同步 bump
- *     · updatedAt = 任意路径推进该会话（agent 回复落地、/clear、字段类改动）
- *     · 两者取较新值 —— 用户发送与 agent 回复完成都让会话浮到最上面
+ *   - 排序唯一字段是 `updatedAt`（agent 回复落地、/clear、字段类改动）
+ *   - 用户按下发送只写 `userSendAt`，不抬侧栏位置；回复完成后 `updatedAt` 才上浮
  *
  * 草稿识别（归未分类）：
  *   - workingDir 缺失 OR
@@ -40,6 +38,11 @@
 
 import type { DeviceLinkConnectionStatus, Session } from '@/lib/ccAgent.types';
 import { isOrcaLeadSession, isOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
+import {
+  isAwbRemoteHostId,
+  parseSshProjectWorkingDir,
+  reconstructSshProjectWorkingDir,
+} from '../../../../shared/awbProfile';
 import { normalizeWorkingDirForGrouping } from '../../../../shared/workingDir';
 import {
   deviceLinkProjectKey,
@@ -132,19 +135,40 @@ export interface GroupSessionsOptions {
  */
 export const normalizeWorkingDir = normalizeWorkingDirForGrouping;
 
+function sshProjectIdentity(
+  session: Pick<Session, 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId'>,
+): { groupingDir: string; workingDir: string; remoteHostId: string } | null {
+  if (session.deviceLinkDeviceId || isAwbRemoteHostId(session.remoteHostId)) return null;
+  const reconstructed = reconstructSshProjectWorkingDir(
+    session.workingDir,
+    session.remoteHostId,
+    session.deviceLinkDeviceId,
+  );
+  if (!reconstructed) return null;
+  const parsed = parseSshProjectWorkingDir(reconstructed);
+  if (!parsed) return null;
+  return { groupingDir: parsed.dir, workingDir: reconstructed, remoteHostId: parsed.host };
+}
+
 export function projectIdentityKeyForSession(
   session: Pick<Session, 'workingDir' | 'remoteHostId' | 'deviceLinkDeviceId'>,
 ): string | null {
+  if (session.deviceLinkDeviceId) {
+    const workingDir = normalizeWorkingDir(session.workingDir);
+    if (workingDir == null) return null;
+    return deviceLinkProjectKey(session.deviceLinkDeviceId, workingDir);
+  }
+  const ssh = sshProjectIdentity(session);
+  if (ssh) return projectIdentityKey('remote', ssh.groupingDir, ssh.remoteHostId);
   const workingDir = normalizeWorkingDir(session.workingDir);
   if (workingDir == null) return null;
-  if (session.deviceLinkDeviceId) return deviceLinkProjectKey(session.deviceLinkDeviceId, workingDir);
   return projectIdentityKey(session.remoteHostId ? 'remote' : 'local', workingDir, session.remoteHostId ?? null);
 }
 
 export function getProjectIdentity(session: Session): ProjectIdentity | null {
-  const workingDir = normalizeWorkingDir(session.workingDir);
-  if (workingDir == null) return null;
   if (session.deviceLinkDeviceId) {
+    const workingDir = normalizeWorkingDir(session.workingDir);
+    if (workingDir == null) return null;
     return {
       scope: 'remote',
       workingDir,
@@ -154,6 +178,19 @@ export function getProjectIdentity(session: Session): ProjectIdentity | null {
       deviceLinkConnectionStatus: session.deviceLinkConnectionStatus ?? 'connected',
     };
   }
+  const ssh = sshProjectIdentity(session);
+  if (ssh) {
+    return {
+      scope: 'remote',
+      workingDir: ssh.workingDir,
+      remoteHostId: ssh.remoteHostId,
+      deviceLinkDeviceId: null,
+      deviceLinkDeviceName: null,
+      deviceLinkConnectionStatus: null,
+    };
+  }
+  const workingDir = normalizeWorkingDir(session.workingDir);
+  if (workingDir == null) return null;
   return {
     scope: session.remoteHostId ? 'remote' : 'local',
     workingDir,
@@ -217,6 +254,11 @@ function splitPathSegments(workingDir: string): string[] {
     const rest = trimmed.slice('awb://'.length).replace(/^\/+/, '');
     const parts = rest.split('/').filter(Boolean);
     return parts.length > 0 ? parts : ['default'];
+  }
+  const ssh = parseSshProjectWorkingDir(trimmed);
+  if (ssh) {
+    const parts = ssh.dir.split('/').filter(Boolean);
+    return parts.length > 0 ? parts : [ssh.host];
   }
   return workingDir.split('/').filter(Boolean);
 }
@@ -312,16 +354,13 @@ const toMs = (iso: string | null | undefined): number => {
 };
 
 /**
- * 排序时间轴：取 max(userSendAt, updatedAt) —— "这个会话最近一次有动静"。
- * - userSendAt = 用户最近一次按下发送
- * - updatedAt = 任意路径推进（agent 回复落地、/clear、scheduler fire、字段类改动）
- * 两者取较新值，用户发完消息立刻上浮，agent 回复完成后同样上浮。
- * 任一为空（老数据 / 从未发送的草稿）自动被 0 让位给另一个，不会沉到列表最底。
+ * 侧栏近因只读 `updatedAt`（回复落地 / /clear / 字段推进）。
+ * 发送只写 `userSendAt`，不抬位置。
  */
-const sortTimeMs = (s: Session): number => Math.max(toMs(s.userSendAt), toMs(s.updatedAt));
+const sortTimeMs = (s: Session): number => toMs(s.updatedAt) || toMs(s.userSendAt);
 
 const sortTimeIso = (s: Session): string =>
-  s.userSendAt && s.userSendAt > s.updatedAt ? s.userSendAt : s.updatedAt;
+  s.updatedAt || s.userSendAt || '';
 
 export const compareSessionsBySortTimeDesc = (a: Session, b: Session): number =>
   sortTimeMs(b) - sortTimeMs(a);
@@ -438,7 +477,8 @@ export function groupSessions(
       dialogues.push(s);
       continue;
     }
-    const dir = normalizeWorkingDir(s.workingDir);
+    const ssh = sshProjectIdentity(s);
+    const dir = ssh?.groupingDir ?? normalizeWorkingDir(s.workingDir);
     const noPhysicalMessages = (s._count?.messages ?? 0) === 0;
     const isOrcaLead = isOrcaLeadSession(s);
     const isAutoPlacedSession = s.source === 'scheduler' || s.source === 'plugin';
@@ -460,15 +500,15 @@ export function groupSessions(
       const scope: ProjectScope = isDeviceLink || s.remoteHostId ? 'remote' : 'local';
       const projectKey = isDeviceLink
         ? deviceLinkProjectKey(s.deviceLinkDeviceId as string, dir)
-        : projectIdentityKey(scope, dir, s.remoteHostId ?? null);
+        : projectIdentityKey(scope, dir, ssh?.remoteHostId ?? s.remoteHostId ?? null);
       const arr = groups.get(projectKey);
       if (arr) arr.push(s);
       else groups.set(projectKey, [s]);
       if (!identityByKey.has(projectKey)) {
         identityByKey.set(projectKey, {
           scope,
-          workingDir: dir,
-          remoteHostId: isDeviceLink ? null : s.remoteHostId ?? null,
+          workingDir: ssh?.workingDir ?? dir,
+          remoteHostId: isDeviceLink ? null : ssh?.remoteHostId ?? s.remoteHostId ?? null,
           deviceLinkDeviceId: isDeviceLink ? (s.deviceLinkDeviceId as string) : null,
           deviceLinkDeviceName: isDeviceLink ? s.deviceLinkDeviceName ?? null : null,
           deviceLinkConnectionStatus: isDeviceLink ? s.deviceLinkConnectionStatus ?? 'connected' : null,

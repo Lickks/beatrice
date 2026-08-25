@@ -19,6 +19,7 @@ import { RipgrepSearcher, type SearchEvent } from '@cindy/file-browser-core';
 import { createLogger } from '../../logger.js';
 import { getRipgrepBinaryPath } from '../../maker-host/runtime-configs.js';
 import { isAwbRemoteHostId } from '../../awb/fsBridge.js';
+import { isSshWorkdir, resolveSshWorkdir } from '../../awb/sshFsBridge.js';
 import { getRemoteFileBrowser } from '../remote-deps.js';
 
 const log = createLogger('file-browser/search');
@@ -43,6 +44,7 @@ interface StartArgs {
 
 interface CancelArgs {
   searchId: string;
+  workdir?: string;
   /** 与 StartArgs 对齐:远程搜索的 cancel 要路由回同一 host 的 daemon。 */
   remoteHostId?: string | null;
 }
@@ -106,7 +108,11 @@ export function registerSearchIpc(): void {
       return { ok: false as const, message: 'workdir required' };
     }
     // AWB is not an SSH file-service host — no remote rg daemon.
-    if (isAwbRemoteHostId(args.remoteHostId)) {
+    if (
+      isAwbRemoteHostId(args.remoteHostId) ||
+      resolveSshWorkdir(args.workdir, args.remoteHostId) ||
+      isSshWorkdir(args.workdir)
+    ) {
       return {
         ok: false as const,
         message: 'Search is not available for Beatrice Server workspaces yet',
@@ -200,7 +206,11 @@ export function registerSearchIpc(): void {
 
   ipcMain.handle(SEARCH_INVOKE.CANCEL, async (event, args: CancelArgs) => {
     if (!args?.searchId) return { ok: true as const };
-    if (isAwbRemoteHostId(args.remoteHostId)) {
+    if (
+      isAwbRemoteHostId(args.remoteHostId) ||
+      resolveSshWorkdir(args.workdir, args.remoteHostId) ||
+      isSshWorkdir(args.workdir)
+    ) {
       return { ok: true as const };
     }
     if (args.remoteHostId) {

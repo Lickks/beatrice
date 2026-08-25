@@ -28,6 +28,8 @@
 import type { RemoteClaudeRoute } from '@cindy/maker-core';
 import type { RoutingDecision } from '@cindy/anthropic-compat-proxy';
 
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { isAwbRemoteHostId } from '../../shared/awbProfile.js';
 import { readClaudeApiKey } from './auth-adapters.js';
 import { claudeOAuthSpawnEnv } from './claude-oauth-spawn-env.js';
 import { getClaudeAiOAuthForSpawn } from './claude-oauth-refresh.js';
@@ -78,7 +80,11 @@ export async function resolveRemoteClaudeRoute(opts: {
   // Return a non-null placeholder route so those guards are skipped; the desktop's
   // AWB remoteCcQueryFactory blanks env and maps cwd to the Server-side path.
   // The daemon inherits the Server container's gateway config (--no-strip-env).
-  if (providerId === 'awb-server' || remoteHostId === 'awb') {
+  if (
+    providerId === 'awb-server' ||
+    isAwbRemoteHostId(remoteHostId) ||
+    (isAwbProductModeEnabled() && Boolean(remoteHostId))
+  ) {
     return { endpoint: AWB_ROUTE_PLACEHOLDER_ENDPOINT, env: {} };
   }
 

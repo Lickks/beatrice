@@ -71,6 +71,7 @@ import {
   awbHideDeviceLinkEntry,
   awbHideDialogueEntry,
   awbRequireRemoteWorkspace,
+  isAwbProductModeEnabled,
   isDialogueWorkspaceBlocked,
   isLocalProjectWorkspaceBlocked,
   resolveProductDialogueWorkingDir,
@@ -808,6 +809,9 @@ export function NewMakerDraftRoute() {
   // 支持远程 worktree —— AWB 走 Server RPC，device-link 走被控端隧道。
   const isSshRemoteProjectDraft =
     isRemoteProjectDraft && !isAwbRemoteHostId(effectiveRemoteHostId);
+  const usesAwbNodeCatalog =
+    isAwbRemoteHostId(effectiveRemoteHostId) ||
+    (isAwbProductModeEnabled() && isSshRemoteProjectDraft);
   // device-link:为远程设备项目新建对话(草稿带 deviceId)。与 SSH remoteHostId 互斥。
   // 归一成 string | undefined(能力 hook / getModelById / ChatInput prop 都按此签名;
   // 下面 isDeviceLinkDraft 与 create 分支的真值收窄对 undefined 同样成立)。
@@ -1159,8 +1163,10 @@ export function NewMakerDraftRoute() {
     error: deviceProvidersError,
     unsupported: deviceProvidersUnsupported,
   } = useDeviceProviders(effectiveDeviceLinkDeviceId);
-  const awbCatalog = useAwbRemoteCatalog(effectiveRemoteHostId);
-  const providers = isAwbRemoteHostId(effectiveRemoteHostId)
+  const awbCatalog = useAwbRemoteCatalog(
+    usesAwbNodeCatalog ? AWB_REMOTE_HOST_ID : effectiveRemoteHostId,
+  );
+  const providers = usesAwbNodeCatalog
     ? awbCatalog.providers
     : effectiveDeviceLinkDeviceId
       ? deviceProviders
@@ -1239,7 +1245,7 @@ export function NewMakerDraftRoute() {
     const healthy = calibrationProviders.filter((p) => !p.modelDiscoveryFailure);
     return healthy.length > 0 ? healthy : calibrationProviders;
   }, [calibrationProviders, draftModelChosenByUser, chatPrefs.providerId]);
-  const providersLoading = isAwbRemoteHostId(effectiveRemoteHostId)
+  const providersLoading = usesAwbNodeCatalog
     ? awbCatalog.loading
     : isDeviceLinkDraft
       ? deviceProvidersLoading
@@ -3120,7 +3126,7 @@ export function NewMakerDraftRoute() {
           // 本地草稿 effectiveDeviceLinkDeviceId 为 undefined → 仍走控制端本机就绪检查(行为不变)。
           // AWB: remoteHostId='awb' 但无 deviceLinkDeviceId。鉴权在 Server/gateway，
           // 不能用本机 provider catalog 的 vendorAuthGate（否则永远 no-source）。
-          if (!isAwbRemoteHostId(effectiveRemoteHostId)) {
+          if (!usesAwbNodeCatalog) {
             const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
               deviceId: effectiveDeviceLinkDeviceId,
             });
@@ -3970,7 +3976,7 @@ export function NewMakerDraftRoute() {
           throw new Error(t('ccAgent.draft.deviceStillLoading'));
         }
         // AWB 与 handleSend 同口径:Server/gateway 鉴权,跳过本机 vendorAuthGate。
-        if (!isAwbRemoteHostId(effectiveRemoteHostId)) {
+        if (!usesAwbNodeCatalog) {
           const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
             deviceId: effectiveDeviceLinkDeviceId,
           });
@@ -4748,7 +4754,7 @@ export function NewMakerDraftRoute() {
                     // Plugin 入口不受影响)。进入远程设备时 extraDirs 已被清空,不会留下无法删除的残留。
                     // 恢复这个能力要把 picker 路由到对端(设备域浏览器已有 fs:list-dir),见 follow-up。
                     onExtraDirsChange={
-                      isDeviceLinkDraft || isAwbRemoteHostId(effectiveRemoteHostId)
+                      isDeviceLinkDraft || usesAwbNodeCatalog
                         ? undefined
                         : handleExtraDirsChange
                     }

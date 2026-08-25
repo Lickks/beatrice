@@ -992,7 +992,19 @@ export function getMaker(): Maker {
         // Everything above the transport is the standard cc-mgr protocol:
         // canUseTool → approval/request reverse-RPC → desktop interactionRouter.
         const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
-        if (isAwbRemoteHostId(remoteHostId)) {
+        const { reconstructSshProjectWorkingDir } = await import('../../shared/awbProfile.js');
+        const startCwd =
+          startParams && typeof startParams === 'object'
+            ? (startParams as { cwd?: unknown }).cwd
+            : undefined;
+        const sshCwd = reconstructSshProjectWorkingDir(
+          typeof startCwd === 'string' ? startCwd : undefined,
+          remoteHostId,
+        );
+        if (sshCwd && startParams && typeof startParams === 'object') {
+          (startParams as { cwd?: string }).cwd = sshCwd;
+        }
+        if (isAwbRemoteHostId(remoteHostId) || sshCwd) {
           const { openAwbCcQueryFactory } = await import('./awb-cc.js');
           return (await openAwbCcQueryFactory({
             sessionId,

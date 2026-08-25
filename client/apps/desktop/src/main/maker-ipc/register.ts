@@ -6977,7 +6977,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // Beatrice Server (Token+HTTP) — not SSH. Skip pool/cc-manager install.
     // Import lazily to keep SSH path free of circular deps at module load.
     const { isAwbRemoteHostId, awbEnsureWorkspaceNamed, parseAwbWorkdir } = await import('../awb/fsBridge.js');
-    if (isAwbRemoteHostId(remoteHostIdToEnsure)) {
+    const { reconstructSshProjectWorkingDir, sshScratchWorkspaceName } = await import('../../shared/awbProfile.js');
+    const createWorkingDir =
+      createOpts && typeof createOpts === 'object'
+        ? (createOpts as { workingDir?: string }).workingDir
+        : undefined;
+    const sshCwd = reconstructSshProjectWorkingDir(createWorkingDir, remoteHostIdToEnsure);
+    if (sshCwd && createOpts && typeof createOpts === 'object') {
+      (createOpts as { workingDir?: string }).workingDir = sshCwd;
+    }
+    if (isAwbRemoteHostId(remoteHostIdToEnsure) || sshCwd) {
       let workingDirForAttach: string | null | undefined;
       if (createOpts && typeof createOpts === 'object') {
         const mutableCreateOpts = createOpts as {
@@ -6985,8 +6994,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           workingDir?: string;
           makerMemoryEnabled?: boolean;
         };
-        mutableCreateOpts.remoteHostId = remoteHostIdToEnsure;
-        const ws = parseAwbWorkdir(mutableCreateOpts.workingDir || 'default');
+        if (!sshCwd) mutableCreateOpts.remoteHostId = remoteHostIdToEnsure;
+        const ws = sshCwd
+          ? sshScratchWorkspaceName(sshCwd)
+          : parseAwbWorkdir(mutableCreateOpts.workingDir || 'default');
         const openingExisting =
           typeof sessionIdForLookup === 'string' && sessionIdForLookup.length > 0;
         // 旧会话续聊不探测工作区：Server session_create 对不存在的工作区返回
@@ -6995,15 +7006,20 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (!openingExisting) {
           await awbEnsureWorkspaceNamed(ws, { createIfMissing: true });
         }
-        if (!mutableCreateOpts.workingDir) {
-          mutableCreateOpts.workingDir = `awb://${ws}`;
-        } else if (!String(mutableCreateOpts.workingDir).startsWith('awb://')) {
-          // keep bare workspace names as awb:// for file-browser routing consistency
-          if (!String(mutableCreateOpts.workingDir).includes('/') && !String(mutableCreateOpts.workingDir).includes('\\')) {
-            mutableCreateOpts.workingDir = `awb://${mutableCreateOpts.workingDir}`;
+        if (sshCwd) {
+          mutableCreateOpts.workingDir = sshCwd;
+          workingDirForAttach = `awb://${ws}`;
+        } else {
+          if (!mutableCreateOpts.workingDir) {
+            mutableCreateOpts.workingDir = `awb://${ws}`;
+          } else if (!String(mutableCreateOpts.workingDir).startsWith('awb://')) {
+            // keep bare workspace names as awb:// for file-browser routing consistency
+            if (!String(mutableCreateOpts.workingDir).includes('/') && !String(mutableCreateOpts.workingDir).includes('\\')) {
+              mutableCreateOpts.workingDir = `awb://${mutableCreateOpts.workingDir}`;
+            }
           }
+          workingDirForAttach = mutableCreateOpts.workingDir;
         }
-        workingDirForAttach = mutableCreateOpts.workingDir;
       } else {
         const openingExisting =
           typeof sessionIdForLookup === 'string' && sessionIdForLookup.length > 0;

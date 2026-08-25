@@ -132,6 +132,16 @@ describe('resolveRemoteClaudeRoute — AWB Server', () => {
     expect(route).not.toBeNull();
     expect(route!.endpoint).toBe('http://awb-server.invalid');
   });
+
+  it('product-mode SSH host with no providerId → 占位 route(节点 Claude，不是桌面 SSH 池)', async () => {
+    const route = await resolveRemoteClaudeRoute({
+      providerId: null,
+      model: 'deepseek-v4-flash',
+      remoteHostId: '测试服务器',
+    });
+    expect(route).not.toBeNull();
+    expect(route!.endpoint).toBe('http://awb-server.invalid');
+  });
 });
 
 describe('resolveRemoteClaudeRoute — 显式供应商', () => {

@@ -13,6 +13,10 @@
  * connection — so expanding a folder costs one round trip, not one handshake.
  */
 
+import {
+  reconstructSshProjectWorkingDir,
+  SSH_WORKDIR_SCHEME,
+} from '../../shared/awbProfile.js';
 import { getAwbClientOrThrow, type AwbDirEntry, type AwbFileReadResult } from './fsBridge.js';
 
 export interface SshWorkdirScope {
@@ -25,7 +29,15 @@ export interface SshWorkdirScope {
 const SSH_SCHEME = 'ssh://';
 
 export function isSshWorkdir(workdir: string | null | undefined): boolean {
-  return typeof workdir === 'string' && workdir.startsWith(SSH_SCHEME);
+  return typeof workdir === 'string' && workdir.startsWith(SSH_WORKDIR_SCHEME);
+}
+
+/** Rebuild `ssh://host/abs` from a leftover bare path + host id. */
+export function resolveSshWorkdir(
+  workdir: string | null | undefined,
+  remoteHostId?: string | null,
+): string | null {
+  return reconstructSshProjectWorkingDir(workdir, remoteHostId);
 }
 
 /** `ssh://web-1/srv/app` → `{ host: 'web-1', root: '/srv/app' }`. */

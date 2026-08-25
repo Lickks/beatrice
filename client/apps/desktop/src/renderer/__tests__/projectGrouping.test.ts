@@ -328,6 +328,27 @@ describe('groupSessions', () => {
       'remote:host-a:/repo',
       'remote:host-b:/repo',
     ]);
+    expect(r.projects.find((p) => p.remoteHostId === 'host-a')?.workingDir).toBe('ssh://host-a/repo');
+    expect(r.projects.find((p) => p.remoteHostId === 'host-b')?.workingDir).toBe('ssh://host-b/repo');
+  });
+
+  it('rebuilds ssh:// workingDir for session-backed SSH groups and shares the empty-project key', () => {
+    const bare = s({
+      workingDir: '/home/dev',
+      remoteHostId: '测试服务器',
+      updatedAt: '2026-04-19T00:00:00.000Z',
+    });
+    const scheme = s({
+      workingDir: 'ssh://测试服务器/home/dev',
+      remoteHostId: '测试服务器',
+      updatedAt: '2026-04-20T00:00:00.000Z',
+    });
+    const r = groupSessions([bare, scheme]);
+    expect(r.projects).toHaveLength(1);
+    expect(r.projects[0]?.projectKey).toBe(projectIdentityKey('remote', '/home/dev', '测试服务器'));
+    expect(r.projects[0]?.workingDir).toBe('ssh://测试服务器/home/dev');
+    expect(r.projects[0]?.displayName).toBe('dev');
+    expect(r.projects[0]?.remoteHostId).toBe('测试服务器');
   });
 
   it('keeps legacy bare keys readable as local projects', () => {

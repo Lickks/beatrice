@@ -97,12 +97,20 @@ import {
 } from '../awb/fsBridge.js';
 import {
   isSshWorkdir,
+  resolveSshWorkdir,
   sshListDir,
   sshReadFile,
   sshScanTree,
   sshStat,
   sshWriteFile,
 } from '../awb/sshFsBridge.js';
+
+function sshProjectWorkdir(
+  workdir: string | null | undefined,
+  remoteHostId?: string | null,
+): string | null {
+  return resolveSshWorkdir(workdir, remoteHostId) ?? (isSshWorkdir(workdir) ? workdir : null);
+}
 import { awbGitStatus } from '../awb/gitStatus.js';
 import {
   awbTempArchiveRelPath,
@@ -348,6 +356,9 @@ async function fetchRemoteBigFile(
       onProgress,
     );
   }
+  if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+    throw new Error('Downloading large files from SSH projects is not supported yet');
+  }
   if (args.remoteHostId && isAwbRemoteHostId(args.remoteHostId)) {
     const context = captureBoundAwbFsContext();
     return fetchRemoteFileToCache(
@@ -485,6 +496,11 @@ export function registerFileBrowserIpc(): void {
     sshStat: async (hostId, workdir, relPath) => {
       if (isAwbRemoteHostId(hostId)) {
         const st = await awbStat(workdir, relPath);
+        return { type: st.type, size: st.size, mtimeMs: st.mtimeMs };
+      }
+      const sshWorkdir = sshProjectWorkdir(workdir, hostId);
+      if (sshWorkdir) {
+        const st = await sshStat(sshWorkdir, relPath);
         return { type: st.type, size: st.size, mtimeMs: st.mtimeMs };
       }
       return getRemoteFileBrowser().request(hostId, 'stat', { workdir, relPath }) as Promise<{
@@ -635,9 +651,10 @@ export function registerFileBrowserIpc(): void {
   ipcMain.handle(FILE_BROWSER_INVOKE.LIST_DIR, async (_event, args: ListDirArgs) => {
     // The workdir scheme, not remoteHostId, picks the backend: an AWB session
     // browsing an SSH host keeps remoteHostId='awb' and only swaps its root.
-    if (isSshWorkdir(args.workdir)) {
+    const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
+    if (sshWorkdir) {
       try {
-        return await sshListDir(args.workdir, args.relPath ?? '');
+        return await sshListDir(sshWorkdir, args.relPath ?? '');
       } catch (err) {
         log.warn('ssh list-dir failed', { workdir: args.workdir, error: String(err) });
         throwRemoteFsIpcError(err);
@@ -679,11 +696,12 @@ export function registerFileBrowserIpc(): void {
     FILE_BROWSER_INVOKE.LIST_ALL,
     async (_event, args: { workdir: string; cap?: number } & RemoteRoutedArgs) => {
       // AWB has no remote rg daemon; BFS via fs_list instead of SSH file-service.
-      if (isSshWorkdir(args.workdir)) {
+      const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
+      if (sshWorkdir) {
         // One remote `find`, not a per-directory walk.
         try {
           const cap = args.cap ?? 2000;
-          const { items, truncated } = await sshScanTree(args.workdir, cap);
+          const { items, truncated } = await sshScanTree(sshWorkdir, cap);
           return {
             files: items.filter((i) => i.type === 'file').map((i) => i.relPath),
             truncated,
@@ -748,8 +766,9 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.READ_FILE, async (_event, args: ReadFileArgs) => {
     try {
-      if (isSshWorkdir(args.workdir)) {
-        const data = await sshReadFile(args.workdir, args.relPath);
+      const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
+      if (sshWorkdir) {
+        const data = await sshReadFile(sshWorkdir, args.relPath);
         return { ok: true as const, data };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
@@ -782,9 +801,10 @@ export function registerFileBrowserIpc(): void {
   });
 
   ipcMain.handle(FILE_BROWSER_INVOKE.STAT, async (_event, args: StatArgs) => {
-    if (isSshWorkdir(args.workdir)) {
+    const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
+    if (sshWorkdir) {
       try {
-        return await sshStat(args.workdir, args.relPath);
+        return await sshStat(sshWorkdir, args.relPath);
       } catch (err) {
         throwRemoteFsIpcError(err);
       }
@@ -811,8 +831,9 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.WRITE_FILE, async (_event, args: WriteFileArgs) => {
     try {
-      if (isSshWorkdir(args.workdir)) {
-        await sshWriteFile(args.workdir, args.relPath, args.content);
+      const sshWorkdir = resolveSshWorkdir(args.workdir, args.remoteHostId) ?? (isSshWorkdir(args.workdir) ? args.workdir : null);
+      if (sshWorkdir) {
+        await sshWriteFile(sshWorkdir, args.relPath, args.content);
         return { ok: true as const, relPath: args.relPath, size: args.content.length };
       }
       if (isAwbRemoteHostId(args.remoteHostId)) {
@@ -835,6 +856,9 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FILE, async (_event, args: MutateEntryArgs) => {
     try {
+      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+        return { ok: false as const, message: 'Creating files on SSH projects is not supported yet' };
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const stat = await awbCreateFile(args.workdir, args.relPath);
         return { ok: true as const, stat };
@@ -854,6 +878,9 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.CREATE_FOLDER, async (_event, args: MutateEntryArgs) => {
     try {
+      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+        return { ok: false as const, message: 'Creating folders on SSH projects is not supported yet' };
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const stat = await awbCreateFolder(args.workdir, args.relPath);
         return { ok: true as const, stat };
@@ -873,6 +900,9 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.RENAME_ENTRY, async (_event, args: RenameEntryArgs) => {
     try {
+      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+        return { ok: false as const, message: 'Renaming on SSH projects is not supported yet' };
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         const stat = await awbRenameEntry(args.workdir, args.fromRel, args.toRel);
         return { ok: true as const, stat };
@@ -897,6 +927,9 @@ export function registerFileBrowserIpc(): void {
 
   ipcMain.handle(FILE_BROWSER_INVOKE.DELETE_ENTRY, async (_event, args: MutateEntryArgs) => {
     try {
+      if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+        return { ok: false as const, message: 'Deleting on SSH projects is not supported yet' };
+      }
       if (isAwbRemoteHostId(args.remoteHostId)) {
         await awbDeleteEntry(args.workdir, args.relPath);
         return { ok: true as const };
@@ -955,7 +988,9 @@ export function registerFileBrowserIpc(): void {
           completedBytes: 0,
           currentPath: null,
         });
+        const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
         const stat = async (relPath: string) => {
+          if (sshWorkdir) return sshStat(sshWorkdir, relPath);
           if (isAwbRemoteHostId(args.remoteHostId)) return awbStat(args.workdir, relPath);
           if (args.deviceId)
             return deviceOpInvoke<{ type: 'file' | 'directory'; size: number; mtimeMs: number }>(
@@ -970,6 +1005,7 @@ export function registerFileBrowserIpc(): void {
           return statEntry(args.workdir, relPath);
         };
         const list = async (relPath: string): Promise<DownloadEntry[]> => {
+          if (sshWorkdir) return sshListDir(sshWorkdir, relPath);
           if (isAwbRemoteHostId(args.remoteHostId)) return awbListDir(args.workdir, relPath);
           if (args.deviceId)
             return deviceOpInvoke<DownloadEntry[]>(args.deviceId, {
@@ -1102,6 +1138,10 @@ export function registerFileBrowserIpc(): void {
       // Product AWB sessions should always pass remoteHostId='awb', but also
       // detect awb:// workdir so a missing host id cannot fall through to
       // local copyFile (which would create a bogus empty tree).
+      const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+      if (sshWorkdir) {
+        return { ok: false as const, message: 'Upload to SSH projects is not supported yet' };
+      }
       const isAwb =
         isAwbRemoteHostId(args.remoteHostId) ||
         (typeof args.workdir === 'string' &&
@@ -1226,6 +1266,7 @@ export function registerFileBrowserIpc(): void {
       const packedFolders: Array<{ folder: PlannedFolder; packed: FolderZipResult }> = [];
       /** Set when a packed archive as a whole exceeds the cap (no single offender). */
       let oversizedArchiveMessage: string | null = null;
+      let packedBytes: number | undefined;
       for (const folder of plannedFolders) {
         emitProgress({
           phase: 'packing',
@@ -1257,7 +1298,12 @@ export function registerFileBrowserIpc(): void {
         } catch (err) {
           if (isFolderZipTooLargeError(err)) {
             for (const o of err.oversized) oversized.push(o);
-            if (err.oversized.length === 0) oversizedArchiveMessage ??= err.message;
+            if (err.oversized.length === 0) {
+              oversizedArchiveMessage ??= err.message;
+              if (typeof err.packedBytes === 'number') {
+                packedBytes = Math.max(packedBytes ?? 0, err.packedBytes);
+              }
+            }
             continue;
           }
           log.warn('AWB folder pack failed', {
@@ -1285,6 +1331,7 @@ export function registerFileBrowserIpc(): void {
           ok: false as const,
           code: 'FS_TOO_LARGE' as const,
           limit: uploadMax,
+          packedBytes,
           oversized,
           message:
             oversizedArchiveMessage ??
@@ -1494,6 +1541,9 @@ export function registerFileBrowserIpc(): void {
   ipcMain.handle(FILE_BROWSER_INVOKE.START_WATCH, async (event, args: WatchArgs) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) throw new Error('no window for sender');
+    if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
+      return { ok: true };
+    }
     if (isAwbRemoteHostId(args.remoteHostId)) {
       try {
         await awbWebSocketWatchRegistry.start(
@@ -1554,8 +1604,10 @@ export function registerFileBrowserIpc(): void {
   ipcMain.handle(FILE_BROWSER_INVOKE.STOP_WATCH, async (event, args: WatchArgs) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return { ok: true };
-    if (isAwbRemoteHostId(args.remoteHostId)) {
-      awbWebSocketWatchRegistry.stop(window.id, args.workdir, args.subscriptionId);
+    if (sshProjectWorkdir(args.workdir, args.remoteHostId) || isAwbRemoteHostId(args.remoteHostId)) {
+      if (isAwbRemoteHostId(args.remoteHostId)) {
+        awbWebSocketWatchRegistry.stop(window.id, args.workdir, args.subscriptionId);
+      }
       return { ok: true };
     }
     if (args.remoteHostId) {

@@ -119,7 +119,7 @@ import { canAccessBillingSettings } from '@/components/settings/billingVisibilit
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { isAwbForeignUserWorkspace, useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
-import { isAwbRemoteHostId, parseAwbWorkdir } from '@/../shared/awbProfile';
+import { isAwbRemoteHostId, parseAwbWorkdir, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
 import { useAgentCapabilities, resolveManualCompactChannel } from '@/hooks/useAgentCapabilities';
 import { useLiveErrorSourceProvider } from '@/hooks/useLiveErrorSourceProvider';
 import { resolveFastSupported } from '@/lib/providerModels';
@@ -3734,7 +3734,11 @@ export function CCAgentSessionView({
           workingDir 为 undefined → 推空串走兜底,不阻塞渲染。 */}
       {ownsRoute && setRightSidebarWorkdir && (
         <RightSidebarWorkdirRegistration
-          workdir={session?.workingDir ?? ''}
+          workdir={
+            reconstructSshProjectWorkingDir(session?.workingDir, session?.remoteHostId) ??
+            session?.workingDir ??
+            ''
+          }
           remoteHostId={session?.remoteHostId ?? null}
           deviceLinkDeviceId={rightSidebarDeviceLinkDeviceId}
           declare={setRightSidebarWorkdir}

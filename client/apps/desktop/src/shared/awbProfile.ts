@@ -7,6 +7,60 @@ export function isAwbRemoteHostId(id: string | null | undefined): boolean {
   return typeof id === 'string' && id.trim() === AWB_REMOTE_HOST_ID;
 }
 
+export const SSH_WORKDIR_SCHEME = 'ssh://';
+
+/** `ssh://web-1/srv/app` → `{ host: 'web-1', dir: '/srv/app' }`; otherwise null. */
+export function parseSshProjectWorkingDir(
+  workingDir: string | null | undefined,
+): { host: string; dir: string } | null {
+  if (!workingDir?.startsWith(SSH_WORKDIR_SCHEME)) return null;
+  const rest = workingDir.slice(SSH_WORKDIR_SCHEME.length);
+  const slash = rest.indexOf('/');
+  const host = (slash < 0 ? rest : rest.slice(0, slash)).trim();
+  if (!host || isAwbRemoteHostId(host)) return null;
+  return { host, dir: slash < 0 ? '/' : rest.slice(slash).replace(/\/+$/, '') || '/' };
+}
+
+export function buildSshProjectWorkingDir(host: string, dir: string): string {
+  const abs = dir.startsWith('/') ? dir.replace(/\/+$/, '') : `/${dir}`;
+  return `${SSH_WORKDIR_SCHEME}${host}${abs || '/'}`;
+}
+
+/**
+ * Canonical SSH-project cwd: `ssh://<hostId>/<abs>`.
+ *
+ * AWB workspaces (`remoteHostId=awb` / `awb://…`) and device-link sessions are
+ * not SSH projects. Bare `/home/dev` plus a host id is the leftover spelling
+ * from older session rows — rebuild the scheme so the file tree, terminal, and
+ * create-in-project draft all hit the node helper.
+ */
+export function reconstructSshProjectWorkingDir(
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+  deviceLinkDeviceId?: string | null,
+): string | null {
+  if (deviceLinkDeviceId) return null;
+  const parsed = parseSshProjectWorkingDir(workingDir);
+  if (parsed) return buildSshProjectWorkingDir(parsed.host, parsed.dir);
+  if (isAwbRemoteHostId(remoteHostId)) return null;
+  const host = typeof remoteHostId === 'string' ? remoteHostId.trim() : '';
+  if (!host) return null;
+  const dir = (workingDir ?? '').trim().replace(/\\/g, '/');
+  if (!dir || dir.startsWith('awb://') || dir.startsWith(SSH_WORKDIR_SCHEME)) return null;
+  if (!dir.startsWith('/')) return null;
+  return buildSshProjectWorkingDir(host, dir.replace(/\/+$/, '') || '/');
+}
+
+/** Scratch AWB workspace for an `ssh://host/dir` project (Claude still needs a real cwd). */
+export function sshScratchWorkspaceName(cwd: string): string {
+  const slug = cwd
+    .slice(SSH_WORKDIR_SCHEME.length)
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return `ssh-${slug || 'host'}`;
+}
+
 export function claudeResumeSessionId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const s = value.trim();

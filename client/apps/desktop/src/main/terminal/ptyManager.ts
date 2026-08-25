@@ -389,6 +389,11 @@ export class PtyManager {
     const cols = opts.cols && opts.cols > 0 ? opts.cols : DEFAULT_COLS;
     const rows = opts.rows && opts.rows > 0 ? opts.rows : DEFAULT_ROWS;
     const remoteHostId = opts.remoteHostId?.trim() || null;
+    const { reconstructSshProjectWorkingDir } = await import('../../shared/awbProfile.js');
+    const sshCwd = reconstructSshProjectWorkingDir(opts.cwd, remoteHostId);
+    if (sshCwd) {
+      return this.spawnAwbSession({ ...opts, cwd: sshCwd }, cols, rows);
+    }
 
     if (remoteHostId && remoteHostId !== 'awb') {
       throw new Error(
@@ -396,7 +401,7 @@ export class PtyManager {
       );
     }
 
-    if (remoteHostId === 'awb' || opts.cwd?.startsWith('ssh://')) {
+    if (remoteHostId === 'awb') {
       return this.spawnAwbSession(opts, cols, rows);
     }
 
