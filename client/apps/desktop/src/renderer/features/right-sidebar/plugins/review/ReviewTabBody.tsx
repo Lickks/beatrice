@@ -5,7 +5,7 @@
  * agent messages only as a Last turn filter.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertTriangle,
@@ -145,6 +145,8 @@ const SECTION_ACTION_REVEAL_CLASS = 'invisible opacity-0 transition-opacity grou
 // 断点按四语言最长文案(ja/ko 明显长于 zh/en)和 A/B 后 900px 窗口的
 // 240px 实际 RSB 宽校准:240px 只能容纳 source + 统计 + 主操作 / 跳转 / More
 // 三个图标;420px 起可放回次级图标;560px 起恢复分支信息、文本主按钮和独立 Push 文案。
+export const REVIEW_COMMIT_MENU_LIMIT = 100;
+const EMPTY_SOURCE_COUNTS: { unstaged?: number; staged?: number; branch?: number; lastTurn?: number } = {};
 export const REVIEW_TOOLBAR_MINIMAL_MAX_WIDTH_PX = 419;
 export const REVIEW_TOOLBAR_COMPACT_MAX_WIDTH_PX = 559;
 export const REVIEW_BATCH_ICON_ONLY_MAX_WIDTH_PX = 419;
@@ -542,7 +544,7 @@ function TurnChangeSetReviewBody({ state, ctx, setSource, setSelectedCommitOid }
         ) : (
           <SourceDropdown
             source="turn"
-            counts={{}}
+            counts={EMPTY_SOURCE_COUNTS}
             commits={commitsState.data?.commits ?? []}
             commitsLoading={commitsState.loading}
             commitsError={commitsState.error}
@@ -848,6 +850,12 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
   const sourceUnstagedCount = worktreeCapped?.unstaged?.stats.fileCount ?? unstaged.length;
   const sourceStagedCount = worktreeCapped?.staged?.stats.fileCount ?? staged.length;
   const sourceLastTurnCount = lastTurnCapped?.stats.fileCount ?? availableLastTurnDiffs.length + lastTurnCappedEntries.length;
+  const sourceCounts = useMemo(() => ({
+    unstaged: sourceUnstagedCount,
+    staged: sourceStagedCount,
+    branch: branchDiffs.length,
+    lastTurn: sourceLastTurnCount,
+  }), [branchDiffs.length, sourceLastTurnCount, sourceStagedCount, sourceUnstagedCount]);
 
   const clearOperationNotice = useCallback(() => {
     setOperationError(null);
@@ -1280,12 +1288,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
         >
           <SourceDropdown
             source={source}
-            counts={{
-              unstaged: sourceUnstagedCount,
-              staged: sourceStagedCount,
-              branch: branchDiffs.length,
-              lastTurn: sourceLastTurnCount,
-            }}
+            counts={sourceCounts}
             commits={commits}
             commitsLoading={commitsState.loading}
             commitsError={commitsState.error}
@@ -2361,7 +2364,7 @@ function FileTreeMenuItem({
   );
 }
 
-export function SourceDropdown({
+export const SourceDropdown = memo(function SourceDropdown({
   source,
   counts,
   commits,
@@ -2404,7 +2407,10 @@ export function SourceDropdown({
   ];
   const directOptions = options.filter((option) => option.source !== 'commit');
   const selected = turnOption ?? options.find((option) => option.source === source) ?? options[0];
-  const commitList = commits ?? [];
+  const commitList = useMemo(
+    () => (commits ?? []).slice(0, REVIEW_COMMIT_MENU_LIMIT),
+    [commits],
+  );
   const commitMenuLoaded = commitsLoaded ?? false;
   return (
     <DropdownMenu>
@@ -2458,7 +2464,7 @@ export function SourceDropdown({
           <DropdownMenuSubContent
             sideOffset={6}
             collisionPadding={8}
-            className="max-h-80 w-[min(20rem,calc(100vw-24px))] overflow-y-auto rounded-[8px] border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] p-1 shadow-[var(--shadow-menu)]"
+            className="max-h-80 w-[min(20rem,calc(100vw-24px))] overflow-y-auto rounded-[8px] border border-[var(--cmd-palette-border)] bg-[var(--panel-bg)] p-1 shadow-[var(--shadow-menu)]"
           >
             {commitsError ? (
               <>
@@ -2502,7 +2508,6 @@ export function SourceDropdown({
               return (
                 <DropdownMenuItem
                   key={commit.oid}
-                  title={title}
                   onSelect={() => onSelectCommit?.(commit.oid)}
                   className={cn(
                     'flex h-8 min-w-0 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]',
@@ -2534,7 +2539,7 @@ export function SourceDropdown({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
+});
 
 interface SourceDropdownOption {
   source: ReviewSource | 'turn';

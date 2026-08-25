@@ -51,6 +51,7 @@ import {
   shouldFallbackFromMissingSelectedCommit,
   shouldHideWhitespaceOnlyDiff,
   summaryEntryToPlaceholderDiff,
+  REVIEW_COMMIT_MENU_LIMIT,
   SourceDropdown,
   type WriteActionProps,
   useClearReviewOperationNoticeOnSourceChange,
@@ -243,7 +244,7 @@ describe('ReviewTabBody compact source dropdown', () => {
     expect(trigger.textContent).toBe('rightSidebar.review.source.staged');
   });
 
-  it('uses a native title on commit rows instead of hover tooltips', async () => {
+  it('keeps commit rows free of hover tooltips and native titles', async () => {
     render(createElement(SourceDropdown, {
       source: 'unstaged',
       counts: { unstaged: 0, staged: 0, branch: 0, lastTurn: 0 },
@@ -263,8 +264,31 @@ describe('ReviewTabBody compact source dropdown', () => {
     const item = await screen.findByRole('menuitem', {
       name: /ship a very long commit title that would otherwise open a portal/,
     });
-    expect(item.getAttribute('title')).toBe('ship a very long commit title that would otherwise open a portal');
+    expect(item.getAttribute('title')).toBeNull();
     expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('caps the commit submenu at the recent-history window', async () => {
+    const commits = Array.from({ length: REVIEW_COMMIT_MENU_LIMIT + 12 }, (_, index) => ({
+      oid: `${index.toString(16).padStart(40, '0')}`,
+      shortOid: index.toString(16).padStart(7, '0'),
+      title: `commit ${index}`,
+      authorTime: 1_700_000_000 - index,
+    }));
+    render(createElement(SourceDropdown, {
+      source: 'unstaged',
+      counts: { unstaged: 0, staged: 0, branch: 0, lastTurn: 0 },
+      commits,
+      commitsLoaded: true,
+      onChange: vi.fn(),
+    }));
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'rightSidebar.review.sourceDropdownAria' }), { key: 'Enter' });
+    fireEvent.pointerMove(await screen.findByText('rightSidebar.review.source.commit'), { pointerType: 'mouse' });
+
+    expect(await screen.findByRole('menuitem', { name: /commit 0/ })).toBeTruthy();
+    expect(screen.getAllByRole('menuitem').filter((item) => item.textContent?.includes('commit '))).toHaveLength(REVIEW_COMMIT_MENU_LIMIT);
+    expect(screen.queryByRole('menuitem', { name: /commit 100/ })).toBeNull();
   });
 });
 
