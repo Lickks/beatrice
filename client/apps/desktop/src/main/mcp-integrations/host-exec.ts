@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
+import { decodeOutputBuffer } from '../commands/builtins.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('mcp/beatrice_host');
@@ -34,9 +35,9 @@ interface SpawnPlan {
 /**
  * 命令行外壳的选择。
  *
- * Windows 上 `cmd.exe` 默认按活动代码页(简体中文系统是 GBK)输出,直接按 UTF-8
- * 解码会把中文路径和报错读成乱码,所以在同一个 cmd 里先 `chcp 65001`。PowerShell
- * 同理显式把 OutputEncoding 拨到 UTF-8。
+ * Windows 上先 `chcp 65001`,让 git / node 这类外部工具按 UTF-8 输出。cmd 内置命令
+ * (`dir` 等)无视 chcp,仍走 OEM/GBK,由 `decodeOutputBuffer` 在收齐字节后兜底。
+ * PowerShell 显式把 OutputEncoding 拨到 UTF-8。
  */
 export function planShell(command: string, shell: HostShell): SpawnPlan {
   if (process.platform === 'win32') {
@@ -143,8 +144,9 @@ export async function runHostCommand(req: HostExecRequest): Promise<HostExecResu
       windowsHide: true,
       detached: process.platform !== 'win32',
     });
-    let stdout = '';
-    let stderr = '';
+    // 收原始字节,不在 chunk 边界 toString —— 多字节字符可能被切在两个 chunk 之间。
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -152,10 +154,10 @@ export async function runHostCommand(req: HostExecRequest): Promise<HostExecResu
     }, timeout);
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+      stdoutChunks.push(chunk);
     });
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      stderrChunks.push(chunk);
     });
     if (req.input !== undefined) {
       child.stdin?.end(req.input);
@@ -169,8 +171,8 @@ export async function runHostCommand(req: HostExecRequest): Promise<HostExecResu
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      const out = cap(stdout);
-      const err = cap(stderr);
+      const out = cap(decodeOutputBuffer(Buffer.concat(stdoutChunks)));
+      const err = cap(decodeOutputBuffer(Buffer.concat(stderrChunks)));
       resolve({
         stdout: out.text,
         stderr: err.text,

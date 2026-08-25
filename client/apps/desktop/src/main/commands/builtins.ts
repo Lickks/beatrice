@@ -151,7 +151,7 @@ function wrapCmdLineForPlatform(cmdLine: string): string {
  *
  * 非 Windows 平台直接 utf-8(macOS/Linux 默认 locale 就是 UTF-8, 现代工具都 UTF-8 输出)。
  */
-function decodeOutputBuffer(buf: Buffer): string {
+export function decodeOutputBuffer(buf: Buffer): string {
   if (process.platform !== 'win32') {
     return buf.toString('utf8');
   }
