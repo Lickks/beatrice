@@ -146,6 +146,7 @@ const SECTION_ACTION_REVEAL_CLASS = 'invisible opacity-0 transition-opacity grou
 // 240px 实际 RSB 宽校准:240px 只能容纳 source + 统计 + 主操作 / 跳转 / More
 // 三个图标;420px 起可放回次级图标;560px 起恢复分支信息、文本主按钮和独立 Push 文案。
 const EMPTY_SOURCE_COUNTS: { unstaged?: number; staged?: number; branch?: number; lastTurn?: number } = {};
+const COMMIT_SUBMENU_SCROLL_CLASS = 'max-h-[min(32rem,70vh)] overflow-y-auto overscroll-contain p-1';
 export const REVIEW_TOOLBAR_MINIMAL_MAX_WIDTH_PX = 419;
 export const REVIEW_TOOLBAR_COMPACT_MAX_WIDTH_PX = 559;
 export const REVIEW_BATCH_ICON_ONLY_MAX_WIDTH_PX = 419;
@@ -2460,68 +2461,74 @@ export const SourceDropdown = memo(function SourceDropdown({
           <DropdownMenuSubContent
             sideOffset={6}
             collisionPadding={8}
-            className="max-h-[min(32rem,70vh)] w-[min(20rem,calc(100vw-24px))] overflow-x-hidden !overflow-y-auto rounded-[8px] border border-[var(--cmd-palette-border)] bg-[var(--panel-bg)] p-1 shadow-[var(--shadow-menu)]"
+            className="w-[min(20rem,calc(100vw-24px))] overflow-hidden rounded-[8px] border border-[var(--cmd-palette-border)] bg-[var(--panel-bg)] p-0 shadow-[var(--shadow-menu)]"
           >
-            {commitsError ? (
-              <>
+            <div
+              data-testid="review-commit-submenu-scroll"
+              className={COMMIT_SUBMENU_SCROLL_CLASS}
+              onWheel={(event) => event.stopPropagation()}
+            >
+              {commitsError ? (
+                <>
+                  <DropdownMenuItem
+                    disabled
+                    className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-secondary)]"
+                  >
+                    <AlertTriangle size={12} />
+                    <span>{t('rightSidebar.review.commitMenu.error')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      onRefreshCommits?.();
+                    }}
+                    className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]"
+                  >
+                    <Spinner icon={RefreshCw} size={12} spinning={commitsLoading} className="text-[var(--text-secondary)]" />
+                    <span>{t('rightSidebar.review.commitMenu.retry')}</span>
+                  </DropdownMenuItem>
+                </>
+              ) : !commitMenuLoaded || (commitsLoading && commitList.length === 0) ? (
                 <DropdownMenuItem
                   disabled
                   className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-secondary)]"
                 >
-                  <AlertTriangle size={12} />
-                  <span>{t('rightSidebar.review.commitMenu.error')}</span>
+                  <Spinner icon={RefreshCw} size={12} />
+                  <span>{t('rightSidebar.review.commitMenu.loading')}</span>
                 </DropdownMenuItem>
+              ) : commitList.length === 0 ? (
                 <DropdownMenuItem
-                  onSelect={(event) => {
-                    event.preventDefault();
-                    onRefreshCommits?.();
-                  }}
-                  className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]"
+                  disabled
+                  className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-secondary)]"
                 >
-                  <Spinner icon={RefreshCw} size={12} spinning={commitsLoading} className="text-[var(--text-secondary)]" />
-                  <span>{t('rightSidebar.review.commitMenu.retry')}</span>
+                  <FileDiffIcon size={12} />
+                  <span>{t('rightSidebar.review.commitMenu.empty')}</span>
                 </DropdownMenuItem>
-              </>
-            ) : !commitMenuLoaded || (commitsLoading && commitList.length === 0) ? (
-              <DropdownMenuItem
-                disabled
-                className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-secondary)]"
-              >
-                <Spinner icon={RefreshCw} size={12} />
-                <span>{t('rightSidebar.review.commitMenu.loading')}</span>
-              </DropdownMenuItem>
-            ) : commitList.length === 0 ? (
-              <DropdownMenuItem
-                disabled
-                className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-secondary)]"
-              >
-                <FileDiffIcon size={12} />
-                <span>{t('rightSidebar.review.commitMenu.empty')}</span>
-              </DropdownMenuItem>
-            ) : commitList.map((commit) => {
-              const title = commit.title || t('rightSidebar.review.untitledCommit');
-              const active = commit.oid === selectedCommitOid;
-              return (
-                <DropdownMenuItem
-                  key={commit.oid}
-                  onSelect={() => onSelectCommit?.(commit.oid)}
-                  className={cn(
-                    'flex h-8 min-w-0 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]',
-                    active && 'bg-[var(--surface-chip)]',
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate">{title}</span>
-                  <span className="shrink-0 text-10 text-[var(--text-tertiary)]">
-                    {t('rightSidebar.review.commitMenu.relativeTime', {
-                      time: formatSidebarTime(new Date(commit.authorTime * 1000).toISOString(), t),
-                    })}
-                  </span>
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-secondary)]">
-                    {active && <Check size={12} />}
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
+              ) : commitList.map((commit) => {
+                const title = commit.title || t('rightSidebar.review.untitledCommit');
+                const active = commit.oid === selectedCommitOid;
+                return (
+                  <DropdownMenuItem
+                    key={commit.oid}
+                    onSelect={() => onSelectCommit?.(commit.oid)}
+                    className={cn(
+                      'flex h-8 min-w-0 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)]',
+                      active && 'bg-[var(--surface-chip)]',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{title}</span>
+                    <span className="shrink-0 text-10 text-[var(--text-tertiary)]">
+                      {t('rightSidebar.review.commitMenu.relativeTime', {
+                        time: formatSidebarTime(new Date(commit.authorTime * 1000).toISOString(), t),
+                      })}
+                    </span>
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[var(--text-secondary)]">
+                      {active && <Check size={12} />}
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </div>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         {directOptions.slice(2).map((option) => (
