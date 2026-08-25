@@ -1350,7 +1350,39 @@ class RpcRouter:
         for key in keys:
             if payload.get(key) is not None:
                 args[key] = payload[key]
+        if "path" in args:
+            args["path"] = self._ssh_expand_path(ctx, host, str(args["path"]))
         return self._ssh_call(ctx, op, args)
+
+    def _ssh_expand_path(self, ctx: AuthContext, host: str, path: str) -> str:
+        """Turn ``~`` / empty into the remote ``$HOME`` so a directory browser can start there.
+
+        The helper's SFTP ops still require an absolute POSIX path. Expanding
+        here keeps older helper bundles working: one ``echo $HOME`` on the
+        pooled connection, then the original fs op.
+        """
+        raw = str(path or "").strip()
+        if raw.startswith("/") and not raw.startswith("/~"):
+            return raw
+        if raw in ("~", "~/"):
+            suffix = ""
+        elif raw.startswith("~/"):
+            suffix = raw[2:]
+        else:
+            raise RpcError("remote path must be absolute", "bad_params")
+        home = self._ssh_remote_home(ctx, host)
+        if not suffix:
+            return home
+        return f"{home.rstrip('/')}/{suffix.lstrip('/')}"
+
+    def _ssh_remote_home(self, ctx: AuthContext, host: str) -> str:
+        result = self._ssh_call(ctx, "exec", {"host": host, "command": "printf %s \"$HOME\""})
+        if not isinstance(result, dict):
+            raise RpcError("could not resolve remote home", "bad_params")
+        home = str(result.get("stdout") or "").strip()
+        if not home.startswith("/") or "\n" in home or "\0" in home:
+            raise RpcError("could not resolve remote home", "bad_params")
+        return home.rstrip("/") or "/"
 
     def ssh_fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         return self._ssh_fs(ctx, "fs_list", params, ("path",))

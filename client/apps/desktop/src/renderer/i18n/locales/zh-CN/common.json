@@ -2830,7 +2830,7 @@
       },
       "awbHosts": {
         "description": "登记可让 Beatrice Server 上的 Claude 通过 SSH 执行命令的业务机。主机与密钥或密码按账号隔离，只存于服务器该账号目录；Claude 只能连这里登记过的机器。",
-        "empty": "还没有登记任何远程主机。点击下方按钮添加。",
+        "empty": "还没有登记任何远程主机。点击右上角添加。",
         "add": "添加主机",
         "save": "保存",
         "saving": "保存中…",
@@ -2849,11 +2849,33 @@
         "testOk": "连接成功",
         "secretUnchanged": "留空则沿用原来的密钥或密码",
         "secretSaved": "已保存，留空则不修改",
+        "status": {
+          "idle": "可连接",
+          "testing": "测试中…",
+          "ready": "可连接",
+          "failed": "测试失败"
+        },
+        "browse": "浏览目录",
         "projects": {
-          "label": "项目目录",
-          "add": "添加",
-          "namePlaceholder": "项目名（可选）",
+          "label": "已添加的项目",
           "notADirectory": "{{path}} 不是一个目录"
+        },
+        "browseDialog": {
+          "title": "添加为项目",
+          "pathPlaceholder": "/home/ubuntu",
+          "go": "转到",
+          "refresh": "刷新",
+          "showHidden": "显示隐藏目录",
+          "hideHidden": "隐藏隐藏目录",
+          "loading": "正在连接并列出目录…",
+          "empty": "没有子目录",
+          "listFailed": "无法列出该目录",
+          "pathEmpty": "请选择一个目录",
+          "alreadyAdded": "{{path}} 已经添加为项目",
+          "namePlaceholder": "项目名（可选）",
+          "cancel": "取消",
+          "add": "添加为项目",
+          "added": "已添加为项目"
         }
       },
       "hook": {

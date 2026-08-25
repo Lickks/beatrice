@@ -1,0 +1,391 @@
+/**
+ * Browse a registered AWB SSH host and add the current directory as a project.
+ *
+ * Interaction matches ZCode's DirectoryBrowser: the list is directories only,
+ * a click enters a folder, and the primary button adds the current path.
+ * Listing goes through AWB `ssh_fs_list` / `ssh_fs_stat` / `ssh_project_add`,
+ * not Cindy's desktop SSH pool.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import * as Dialog from '@radix-ui/react-dialog';
+import { Folder, FolderSymlink, Loader2, RotateCw, X } from 'lucide-react';
+
+import { cn } from '@/lib/utils';
+import { toast } from '@/lib/toast';
+
+import {
+  alreadyAdded,
+  filterBrowsableEntries,
+  normalizeProjectDir,
+  parentOf,
+  parseSshListResult,
+  type AwbSshBrowseEntry,
+} from './awbSshBrowse';
+
+export interface AwbSshBrowseHost {
+  id: string;
+  host: string;
+  port: number;
+  user: string;
+  projects: Array<{ dir: string }>;
+}
+
+interface Props {
+  open: boolean;
+  host: AwbSshBrowseHost | null;
+  onOpenChange: (open: boolean) => void;
+  onAdded: () => Promise<void> | void;
+}
+
+async function rpc(method: string, params?: Record<string, unknown>): Promise<unknown> {
+  const res = await window.electronAPI.awb.rpc(method, params);
+  return (res as { result?: unknown }).result;
+}
+
+function errorMessage(err: unknown): string {
+  return String(err instanceof Error ? err.message : err);
+}
+
+export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props) {
+  const { t } = useTranslation();
+  const pathInputRef = useRef<HTMLInputElement>(null);
+  const requestSeqRef = useRef(0);
+
+  const [path, setPath] = useState('');
+  const [listedPath, setListedPath] = useState('');
+  const [rawEntries, setRawEntries] = useState<Array<{ name?: unknown; type?: unknown }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [name, setName] = useState('');
+
+  const hostId = host?.id ?? '';
+  const existingDirs = host?.projects.map((project) => project.dir) ?? [];
+  const entries = listedPath
+    ? filterBrowsableEntries(rawEntries, listedPath, showHidden)
+    : [];
+  const parent = listedPath ? parentOf(listedPath) : null;
+
+  const listDir = useCallback(
+    async (targetPath: string) => {
+      if (!hostId) return;
+      const mySeq = ++requestSeqRef.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const raw = await rpc('ssh_fs_list', { host: hostId, path: targetPath });
+        if (mySeq !== requestSeqRef.current) return;
+        const parsed = parseSshListResult(raw, targetPath);
+        const resolved = normalizeProjectDir(parsed.path) || '/';
+        setListedPath(resolved);
+        setPath(resolved);
+        setRawEntries(parsed.entries);
+      } catch (err) {
+        if (mySeq !== requestSeqRef.current) return;
+        setRawEntries([]);
+        setError(errorMessage(err) || t('settings.remoteControl.awbHosts.browseDialog.listFailed'));
+      } finally {
+        if (mySeq === requestSeqRef.current) setLoading(false);
+      }
+    },
+    [hostId, t],
+  );
+
+  useEffect(() => {
+    if (!open || !hostId) return;
+    requestSeqRef.current += 1;
+    setPath('');
+    setListedPath('');
+    setRawEntries([]);
+    setError(null);
+    setShowHidden(false);
+    setName('');
+    setBusy(false);
+    void listDir('~');
+  }, [open, hostId, listDir]);
+
+  const enter = useCallback(
+    (next: string) => {
+      const target = next.trim();
+      if (!target) return;
+      void listDir(target);
+    },
+    [listDir],
+  );
+
+  const addProject = useCallback(async () => {
+    if (!hostId) return;
+    const target = normalizeProjectDir(path);
+    if (!target) {
+      setError(t('settings.remoteControl.awbHosts.browseDialog.pathEmpty'));
+      return;
+    }
+    if (alreadyAdded(existingDirs, target)) {
+      setError(t('settings.remoteControl.awbHosts.browseDialog.alreadyAdded', { path: target }));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const stat = (await rpc('ssh_fs_stat', { host: hostId, path: target })) as {
+        type?: string;
+        path?: string;
+      } | null;
+      const resolved = normalizeProjectDir(String(stat?.path || target)) || target;
+      if (stat?.type !== 'dir') {
+        setError(t('settings.remoteControl.awbHosts.projects.notADirectory', { path: resolved }));
+        return;
+      }
+      await rpc('ssh_project_add', { host: hostId, dir: resolved, name: name.trim() });
+      toast.success(t('settings.remoteControl.awbHosts.browseDialog.added'));
+      await onAdded();
+      onOpenChange(false);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [existingDirs, hostId, name, onAdded, onOpenChange, path, t]);
+
+  const hostLabel = host
+    ? `${host.user}@${host.host}:${host.port}`
+    : '';
+
+  return (
+    <Dialog.Root open={open} onOpenChange={busy ? undefined : onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay
+          className="fixed inset-0 z-50"
+          style={{ backgroundColor: 'var(--overlay-modal, rgba(0,0,0,0.4))' }}
+        />
+        <Dialog.Content
+          className="fixed left-1/2 top-1/2 z-50 flex w-[560px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl shadow-[var(--confirm-shadow)]"
+          style={{
+            backgroundColor: 'var(--surface-elevated, #ffffff)',
+            border: '1px solid var(--border-default, #d4d4d4)',
+            maxHeight: '88vh',
+          }}
+          onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
+          onInteractOutside={busy ? (e) => e.preventDefault() : undefined}
+          onOpenAutoFocus={(e) => {
+            if (pathInputRef.current) {
+              e.preventDefault();
+              pathInputRef.current.focus();
+            }
+          }}
+        >
+          <div
+            className="flex flex-col gap-1 px-5 py-4"
+            style={{ borderBottom: '1px solid var(--border-default, #d4d4d4)' }}
+          >
+            <div className="flex items-center justify-between">
+              <Dialog.Title
+                className="text-15 font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {t('settings.remoteControl.awbHosts.browseDialog.title')}
+                {host ? ` · ${host.id}` : ''}
+              </Dialog.Title>
+              <Dialog.Close asChild disabled={busy}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={t('settings.remoteControl.awbHosts.browseDialog.cancel')}
+                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--surface-chip)] disabled:opacity-40"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
+            </div>
+            {hostLabel ? (
+              <p className="text-12" style={{ color: 'var(--text-tertiary)' }}>
+                {hostLabel}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-3 px-5 py-4">
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={pathInputRef}
+                type="text"
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    enter(path);
+                  }
+                }}
+                disabled={busy}
+                spellCheck={false}
+                placeholder={t('settings.remoteControl.awbHosts.browseDialog.pathPlaceholder')}
+                className="min-w-0 flex-1 h-9 rounded-lg border bg-transparent px-2 text-13 outline-none"
+                style={{
+                  borderColor: 'var(--border-default)',
+                  color: 'var(--text-primary)',
+                  fontFamily: 'var(--app-font-code, var(--app-font-code-default))',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => enter(path)}
+                disabled={busy || loading || !path.trim()}
+                className={cn(
+                  'flex h-9 shrink-0 items-center rounded-lg border px-3 text-13',
+                  (busy || loading || !path.trim()) && 'cursor-not-allowed opacity-60',
+                )}
+                style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
+              >
+                {t('settings.remoteControl.awbHosts.browseDialog.go')}
+              </button>
+              <button
+                type="button"
+                onClick={() => enter(listedPath || path || '~')}
+                disabled={busy || loading}
+                title={t('settings.remoteControl.awbHosts.browseDialog.refresh')}
+                aria-label={t('settings.remoteControl.awbHosts.browseDialog.refresh')}
+                className={cn(
+                  'flex h-9 w-9 items-center justify-center rounded-lg border',
+                  (busy || loading) && 'cursor-not-allowed opacity-60',
+                )}
+                style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
+              >
+                {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCw size={14} />}
+              </button>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowHidden((value) => !value)}
+                className="text-12"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {showHidden
+                  ? t('settings.remoteControl.awbHosts.browseDialog.hideHidden')
+                  : t('settings.remoteControl.awbHosts.browseDialog.showHidden')}
+              </button>
+            </div>
+
+            {error ? (
+              <p className="text-12" style={{ color: 'var(--text-danger, #c2410c)' }}>
+                {error}
+              </p>
+            ) : null}
+
+            <div
+              className="max-h-[320px] min-h-[180px] overflow-y-auto rounded-lg border"
+              style={{ borderColor: 'var(--border-default)' }}
+            >
+              {loading && entries.length === 0 ? (
+                <div
+                  className="flex items-center justify-center gap-2 py-10 text-12"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  <Loader2 size={14} className="animate-spin" />
+                  {t('settings.remoteControl.awbHosts.browseDialog.loading')}
+                </div>
+              ) : (
+                <>
+                  {parent ? (
+                    <button
+                      type="button"
+                      onClick={() => enter(parent)}
+                      disabled={busy || loading}
+                      className={cn(
+                        'flex w-full items-center gap-2 px-3 py-2 text-left text-13 hover:bg-[var(--surface-chip)]',
+                        (busy || loading) && 'cursor-not-allowed opacity-60',
+                      )}
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Folder size={14} className="shrink-0" style={{ color: 'var(--text-tertiary)' }} />
+                      ..
+                    </button>
+                  ) : null}
+                  {entries.length === 0 ? (
+                    <div className="text-12 py-8 text-center" style={{ color: 'var(--text-tertiary)' }}>
+                      {t('settings.remoteControl.awbHosts.browseDialog.empty')}
+                    </div>
+                  ) : (
+                    entries.map((entry: AwbSshBrowseEntry) => (
+                      <button
+                        key={entry.childPath}
+                        type="button"
+                        onClick={() => enter(entry.childPath)}
+                        disabled={busy || loading}
+                        title={entry.childPath}
+                        className={cn(
+                          'flex w-full items-center gap-2 px-3 py-2 text-left text-13 hover:bg-[var(--surface-chip)]',
+                          (busy || loading) && 'cursor-not-allowed opacity-60',
+                        )}
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {entry.kind === 'symlink' ? (
+                          <FolderSymlink size={14} className="shrink-0" style={{ color: 'var(--text-tertiary)' }} />
+                        ) : (
+                          <Folder size={14} className="shrink-0" style={{ color: 'var(--text-tertiary)' }} />
+                        )}
+                        <span className="truncate">{entry.name}</span>
+                      </button>
+                    ))
+                  )}
+                </>
+              )}
+            </div>
+
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t('settings.remoteControl.awbHosts.browseDialog.namePlaceholder')}
+              disabled={busy}
+              className="h-9 rounded-lg border bg-transparent px-3 text-13 outline-none"
+              style={{
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+
+          <div
+            className="flex justify-end gap-2.5 px-5 py-3"
+            style={{ borderTop: '1px solid var(--border-default)' }}
+          >
+            <Dialog.Close asChild disabled={busy}>
+              <button
+                type="button"
+                disabled={busy}
+                className={cn(
+                  'inline-flex min-w-[96px] items-center justify-center rounded-full px-6 py-2.5 text-13 font-medium',
+                  'border bg-transparent',
+                  'border-[var(--confirm-btn-secondary-border)] text-[var(--confirm-btn-secondary-text)]',
+                  'disabled:opacity-40',
+                )}
+              >
+                {t('settings.remoteControl.awbHosts.browseDialog.cancel')}
+              </button>
+            </Dialog.Close>
+            <button
+              type="button"
+              onClick={() => void addProject()}
+              disabled={busy || loading || !path.trim()}
+              className={cn(
+                'inline-flex min-w-[96px] items-center justify-center gap-1 rounded-full px-6 py-2.5 text-13 font-medium',
+                'bg-[var(--confirm-btn-primary-bg)] text-[var(--confirm-btn-primary-text)]',
+                (busy || loading || !path.trim()) &&
+                  'cursor-not-allowed opacity-60 hover:bg-[var(--confirm-btn-primary-bg)]',
+              )}
+            >
+              {busy ? <Loader2 size={12} className="animate-spin" /> : null}
+              {t('settings.remoteControl.awbHosts.browseDialog.add')}
+            </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

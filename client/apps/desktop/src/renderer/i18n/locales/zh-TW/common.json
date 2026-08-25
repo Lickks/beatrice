@@ -3045,7 +3045,7 @@
       },
       "awbHosts": {
         "description": "登記可讓 Beatrice Server 上的 Claude 透過 SSH 執行指令的業務機。主機與金鑰或密碼依帳號隔離，只存於伺服器該帳號目錄；Claude 只能連這裡登記過的機器。",
-        "empty": "尚未登記任何遠端主機。點擊下方按鈕新增。",
+        "empty": "尚未登記任何遠端主機。點擊右上角新增。",
         "add": "新增主機",
         "save": "儲存",
         "saving": "儲存中…",
@@ -3064,11 +3064,33 @@
         "testOk": "連線成功",
         "secretUnchanged": "留空則沿用原來的金鑰或密碼",
         "secretSaved": "已儲存，留空則不修改",
+        "status": {
+          "idle": "可連線",
+          "testing": "測試中…",
+          "ready": "可連線",
+          "failed": "測試失敗"
+        },
+        "browse": "瀏覽目錄",
         "projects": {
-          "label": "專案目錄",
-          "add": "新增",
-          "namePlaceholder": "專案名稱（選填）",
+          "label": "已新增的專案",
           "notADirectory": "{{path}} 不是一個目錄"
+        },
+        "browseDialog": {
+          "title": "新增為專案",
+          "pathPlaceholder": "/home/ubuntu",
+          "go": "前往",
+          "refresh": "重新整理",
+          "showHidden": "顯示隱藏目錄",
+          "hideHidden": "隱藏隱藏目錄",
+          "loading": "正在連線並列出目錄…",
+          "empty": "沒有子目錄",
+          "listFailed": "無法列出此目錄",
+          "pathEmpty": "請選擇一個目錄",
+          "alreadyAdded": "{{path}} 已新增為專案",
+          "namePlaceholder": "專案名稱（選填）",
+          "cancel": "取消",
+          "add": "新增為專案",
+          "added": "已新增為專案"
         }
       }
     },

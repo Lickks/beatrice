@@ -84,12 +84,42 @@ function sftpCall<T>(fn: (cb: (err: Error | null | undefined, value: T) => void)
 }
 
 /** Reject paths that are not absolute — a relative remote path is ambiguous. */
-function requireAbsolute(path: string): string {
+export function requireAbsolute(path: string): string {
   const trimmed = String(path ?? '').trim();
   if (!trimmed.startsWith('/')) {
     throw new SshDiagError('INTERNAL', `remote path must be absolute: ${trimmed || '(empty)'}`);
   }
   return trimmed;
+}
+
+/**
+ * Expand ``~`` to the remote ``$HOME`` so a directory browser can start there.
+ * ``~user`` is left alone — that is a different home.
+ */
+export function needsRemoteHome(path: string): boolean {
+  const trimmed = String(path ?? '').trim();
+  return trimmed === '~' || trimmed === '~/' || trimmed.startsWith('~/');
+}
+
+export function joinRemoteHome(home: string, path: string): string {
+  const raw = String(path ?? '').trim();
+  const root = requireAbsolute(home).replace(/\/+$/, '') || '/';
+  if (raw === '' || raw === '~' || raw === '~/') return root;
+  if (raw.startsWith('~/')) {
+    const rest = raw.slice(2).replace(/^\/+/, '');
+    return rest ? `${root}/${rest}` : root;
+  }
+  return requireAbsolute(raw);
+}
+
+async function resolveRemotePath(pool: SshPool, host: HostEntry, path: string): Promise<string> {
+  if (!needsRemoteHome(path)) return requireAbsolute(path);
+  const run = await pool.exec(host, 'printf %s "$HOME"');
+  const home = String(run.stdout ?? '').trim();
+  if (!home.startsWith('/') || home.includes('\n') || home.includes('\0')) {
+    throw new SshDiagError('INTERNAL', 'could not resolve remote home');
+  }
+  return joinRemoteHome(home, path);
 }
 
 /** One `readdir`; entry attributes come along for free, so no per-entry stat. */
@@ -98,7 +128,7 @@ export async function listDir(
   host: HostEntry,
   path: string,
 ): Promise<{ path: string; entries: RemoteEntry[] }> {
-  const dir = requireAbsolute(path);
+  const dir = await resolveRemotePath(pool, host, path);
   const entries = await pool.withSftp(host, async (sftp: SFTPWrapper) => {
     const raw = await sftpCall<Array<{ filename: string; attrs: Stats }>>((cb) =>
       sftp.readdir(dir, cb as never),
@@ -187,7 +217,7 @@ export async function stat(
   host: HostEntry,
   path: string,
 ): Promise<{ path: string; type: RemoteEntryType; size: number; mtime: number }> {
-  const target = requireAbsolute(path);
+  const target = await resolveRemotePath(pool, host, path);
   return pool.withSftp(host, async (sftp) => {
     const st = await sftpCall<Stats>((cb) => sftp.lstat(target, cb as never));
     return {

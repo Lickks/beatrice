@@ -3045,7 +3045,7 @@
       },
       "awbHosts": {
         "description": "Beatrice Server의 Claude가 SSH로 명령을 실행할 수 있는 업무 호스트를 등록합니다. 호스트와 비밀키 또는 비밀번호는 계정별로 격리되어 서버의 해당 계정 폴더에만 저장됩니다.",
-        "empty": "아직 등록된 원격 호스트가 없습니다. 아래 버튼으로 추가하세요.",
+        "empty": "아직 등록된 원격 호스트가 없습니다. 오른쪽 위 추가로 등록하세요.",
         "add": "호스트 추가",
         "save": "저장",
         "saving": "저장 중…",
@@ -3064,11 +3064,33 @@
         "testOk": "연결되었습니다",
         "secretUnchanged": "비워 두면 기존 키 또는 비밀번호를 유지합니다",
         "secretSaved": "저장됨. 비워 두면 변경하지 않습니다",
+        "status": {
+          "idle": "연결 가능",
+          "testing": "확인 중…",
+          "ready": "연결 가능",
+          "failed": "확인 실패"
+        },
+        "browse": "디렉터리 찾아보기",
         "projects": {
-          "label": "프로젝트 디렉터리",
-          "add": "추가",
-          "namePlaceholder": "프로젝트 이름(선택)",
+          "label": "추가된 프로젝트",
           "notADirectory": "{{path}}은(는) 디렉터리가 아닙니다"
+        },
+        "browseDialog": {
+          "title": "프로젝트로 추가",
+          "pathPlaceholder": "/home/ubuntu",
+          "go": "이동",
+          "refresh": "새로고침",
+          "showHidden": "숨김 디렉터리 표시",
+          "hideHidden": "숨김 디렉터리 숨기기",
+          "loading": "연결 후 디렉터리를 나열하는 중…",
+          "empty": "하위 디렉터리가 없습니다",
+          "listFailed": "이 디렉터리를 나열할 수 없습니다",
+          "pathEmpty": "디렉터리를 선택하세요",
+          "alreadyAdded": "{{path}}은(는) 이미 프로젝트입니다",
+          "namePlaceholder": "프로젝트 이름(선택)",
+          "cancel": "취소",
+          "add": "프로젝트로 추가",
+          "added": "프로젝트로 추가되었습니다"
         }
       }
     },

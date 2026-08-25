@@ -34,6 +34,40 @@ class SshFsForwardingTests(unittest.TestCase):
         self.router.ssh_fs_list(self.ctx, {"host": "web-1", "path": "/srv/app"})
         self.assertEqual(self.calls, [("fs_list", {"host": "web-1", "path": "/srv/app"})])
 
+    def test_tilde_expands_via_remote_home(self) -> None:
+        def fake_call(_ctx, method, args=None):
+            self.calls.append((method, dict(args or {})))
+            if method == "exec":
+                return {"stdout": "/home/deploy\n"}
+            return {"ok": True}
+
+        self.router._ssh_call = fake_call  # type: ignore[method-assign]
+        self.router.ssh_fs_list(self.ctx, {"host": "web-1", "path": "~"})
+        self.assertEqual(
+            self.calls,
+            [
+                ("exec", {"host": "web-1", "command": 'printf %s "$HOME"'}),
+                ("fs_list", {"host": "web-1", "path": "/home/deploy"}),
+            ],
+        )
+
+    def test_home_relative_path_is_joined(self) -> None:
+        def fake_call(_ctx, method, args=None):
+            self.calls.append((method, dict(args or {})))
+            if method == "exec":
+                return {"stdout": "/home/deploy"}
+            return {"ok": True}
+
+        self.router._ssh_call = fake_call  # type: ignore[method-assign]
+        self.router.ssh_fs_stat(self.ctx, {"host": "web-1", "path": "~/src"})
+        self.assertEqual(self.calls[-1], ("fs_stat", {"host": "web-1", "path": "/home/deploy/src"}))
+
+    def test_relative_path_is_rejected(self) -> None:
+        with self.assertRaises(RpcError) as raised:
+            self.router.ssh_fs_list(self.ctx, {"host": "web-1", "path": "srv/app"})
+        self.assertEqual(raised.exception.code, "bad_params")
+        self.assertEqual(self.calls, [])
+
     def test_tree_forwards_caps(self) -> None:
         self.router.ssh_fs_tree(
             self.ctx, {"host": "web-1", "path": "/srv/app", "cap": 500, "max_depth": 4}

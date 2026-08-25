@@ -3045,7 +3045,7 @@
       },
       "awbHosts": {
         "description": "Beatrice Server 上の Claude から SSH でコマンドを実行できる業務ホストを登録します。ホストと秘密鍵またはパスワードはアカウントごとに分離され、サーバー内のそのアカウントのフォルダにのみ保存されます。",
-        "empty": "リモートホストはまだ登録されていません。下のボタンから追加してください。",
+        "empty": "リモートホストはまだ登録されていません。右上の追加から登録してください。",
         "add": "ホストを追加",
         "save": "保存",
         "saving": "保存中…",
@@ -3064,11 +3064,33 @@
         "testOk": "接続に成功しました",
         "secretUnchanged": "空欄のままにすると、現在の鍵またはパスワードを維持します",
         "secretSaved": "保存済み。空欄なら変更しません",
+        "status": {
+          "idle": "接続可能",
+          "testing": "確認中…",
+          "ready": "接続可能",
+          "failed": "確認に失敗"
+        },
+        "browse": "ディレクトリを閲覧",
         "projects": {
-          "label": "プロジェクトディレクトリ",
-          "add": "追加",
-          "namePlaceholder": "プロジェクト名（任意）",
+          "label": "追加済みプロジェクト",
           "notADirectory": "{{path}} はディレクトリではありません"
+        },
+        "browseDialog": {
+          "title": "プロジェクトとして追加",
+          "pathPlaceholder": "/home/ubuntu",
+          "go": "移動",
+          "refresh": "更新",
+          "showHidden": "隠しディレクトリを表示",
+          "hideHidden": "隠しディレクトリを隠す",
+          "loading": "接続してディレクトリを読み込み中…",
+          "empty": "サブディレクトリはありません",
+          "listFailed": "このディレクトリを一覧できません",
+          "pathEmpty": "ディレクトリを選択してください",
+          "alreadyAdded": "{{path}} はすでにプロジェクトです",
+          "namePlaceholder": "プロジェクト名（任意）",
+          "cancel": "キャンセル",
+          "add": "プロジェクトとして追加",
+          "added": "プロジェクトとして追加しました"
         }
       }
     },

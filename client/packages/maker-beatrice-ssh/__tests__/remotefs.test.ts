@@ -18,6 +18,7 @@ import {
   TREE_IGNORE_DIRS,
   buildTreeCommand,
   grep,
+  joinRemoteHome,
   listDir,
   tree,
 } from '../src/ssh2/remotefs.js';
@@ -201,6 +202,32 @@ describe('listDir', () => {
       ['src', 'dir'],
     ]);
     pool.closeAll();
+  });
+
+  it('expands ~ to remote $HOME before readdir', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: '/home/deploy', entries: ENTRIES });
+
+    const result = await listDir(pool, HOST, '~');
+
+    expect(result.path).toBe('/home/deploy');
+    expect(counters.exec).toBe(1);
+    expect(counters.readdir).toBe(1);
+    pool.closeAll();
+  });
+
+  it('still rejects a relative path that is not a home shortcut', async () => {
+    const pool = poolWith(newCounters(), { entries: ENTRIES });
+    await expect(listDir(pool, HOST, 'srv/app')).rejects.toThrow(/must be absolute/);
+    pool.closeAll();
+  });
+});
+
+describe('joinRemoteHome', () => {
+  it('maps ~ and empty onto the remote home', () => {
+    expect(joinRemoteHome('/home/deploy', '~')).toBe('/home/deploy');
+    expect(joinRemoteHome('/home/deploy/', '')).toBe('/home/deploy');
+    expect(joinRemoteHome('/home/deploy', '~/src')).toBe('/home/deploy/src');
   });
 });
 

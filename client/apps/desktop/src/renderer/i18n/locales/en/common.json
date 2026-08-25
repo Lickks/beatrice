@@ -2831,7 +2831,7 @@
       },
       "awbHosts": {
         "description": "Register business hosts that Claude on the Beatrice Server can reach via SSH. Hosts and secrets are isolated per account and stored only in that account folder on the server; Claude can only connect to hosts registered here.",
-        "empty": "No remote hosts registered yet. Click the button below to add one.",
+        "empty": "No remote hosts registered yet. Use Add in the top right.",
         "add": "Add host",
         "save": "Save",
         "saving": "Saving…",
@@ -2850,11 +2850,33 @@
         "testOk": "Connected",
         "secretUnchanged": "Leave blank to keep the current key or password",
         "secretSaved": "Saved. Leave blank to keep it.",
+        "status": {
+          "idle": "Reachable",
+          "testing": "Testing…",
+          "ready": "Reachable",
+          "failed": "Test failed"
+        },
+        "browse": "Browse folders",
         "projects": {
-          "label": "Project directories",
-          "add": "Add",
-          "namePlaceholder": "Project name (optional)",
+          "label": "Added projects",
           "notADirectory": "{{path}} is not a directory"
+        },
+        "browseDialog": {
+          "title": "Add as project",
+          "pathPlaceholder": "/home/ubuntu",
+          "go": "Go",
+          "refresh": "Refresh",
+          "showHidden": "Show hidden directories",
+          "hideHidden": "Hide hidden directories",
+          "loading": "Connecting and listing folders…",
+          "empty": "No subdirectories",
+          "listFailed": "Could not list this directory",
+          "pathEmpty": "Choose a directory",
+          "alreadyAdded": "{{path}} is already a project",
+          "namePlaceholder": "Project name (optional)",
+          "cancel": "Cancel",
+          "add": "Add as project",
+          "added": "Added as a project"
         }
       },
       "hook": {
