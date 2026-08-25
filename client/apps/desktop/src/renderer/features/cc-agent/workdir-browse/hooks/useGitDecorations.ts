@@ -1,9 +1,8 @@
 /**
- * useGitDecorations — AWB file-tree git status map.
+ * useGitDecorations — AWB file-tree git status map + ignored path set.
  *
- * Listing stays in useFileTree. This hook only holds the porcelain kind map
- * and refreshes on watch events (debounced), manual refresh, and a slow
- * interval for git-only changes (commit / stage) that do not mutate the tree.
+ * Listing stays in useFileTree. Porcelain refreshes on watch / focus / 15s poll.
+ * check-ignore follows the currently listed rows (ZCode: per expanded directory).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,11 +11,14 @@ import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
 import { onFileTreeEventFor } from '@/lib/fileBrowserTransport';
 import { createLogger } from '@/lib/logger';
 import {
+  ignoredPathSetFromList,
+  listedRelPaths,
   rollupFolderKinds,
   statusMapFromFiles,
   type GitDecorationKind,
 } from '../lib/gitDecorations';
 import { loadGitChangesOnly, saveGitChangesOnly } from '../lib/gitChangesOnlyStore';
+import type { DirEntry } from './useFileTree';
 
 const log = createLogger('useGitDecorations');
 
@@ -27,6 +29,7 @@ export interface UseGitDecorationsOptions {
   workdir: string;
   remoteHostId?: string | null;
   deviceId?: string | null;
+  entries?: ReadonlyMap<string, readonly DirEntry[]>;
 }
 
 export interface UseGitDecorationsReturn {
@@ -34,6 +37,7 @@ export interface UseGitDecorationsReturn {
   isGitRepo: boolean;
   statusByPath: ReadonlyMap<string, GitDecorationKind>;
   folderKinds: ReadonlyMap<string, GitDecorationKind>;
+  ignoredPathSet: ReadonlySet<string>;
   hasChanges: boolean;
   truncated: boolean;
   changesOnly: boolean;
@@ -45,15 +49,23 @@ export function useGitDecorations({
   workdir,
   remoteHostId = null,
   deviceId = null,
+  entries,
 }: UseGitDecorationsOptions): UseGitDecorationsReturn {
   const enabled = Boolean(workdir) && isAwbRemoteHostId(remoteHostId) && !deviceId;
   const [isGitRepo, setIsGitRepo] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [files, setFiles] = useState<Array<{ path: string; kind: GitDecorationKind }>>([]);
+  const [ignoredPaths, setIgnoredPaths] = useState<string[]>([]);
   const [changesOnly, setChangesOnlyState] = useState(() =>
     enabled ? loadGitChangesOnly(workdir) : false,
   );
-  const genRef = useRef(0);
+  const statusGenRef = useRef(0);
+  const ignoreGenRef = useRef(0);
+  const listedKey = useMemo(() => (entries ? listedRelPaths(entries).join('\0') : ''), [entries]);
+  const listedPaths = useMemo(
+    () => (listedKey ? listedKey.split('\0').filter(Boolean) : []),
+    [listedKey],
+  );
 
   const setChangesOnly = useCallback(
     (value: boolean) => {
@@ -63,39 +75,77 @@ export function useGitDecorations({
     [workdir],
   );
 
-  const refresh = useCallback(async () => {
+  const refreshStatus = useCallback(async () => {
     if (!enabled) {
       setIsGitRepo(false);
       setTruncated(false);
       setFiles([]);
       return;
     }
-    const gen = ++genRef.current;
+    const gen = ++statusGenRef.current;
     try {
       const result = await window.electronAPI.fileBrowser.gitStatus({
         workdir,
         remoteHostId,
       });
-      if (gen !== genRef.current) return;
+      if (gen !== statusGenRef.current) return;
       setIsGitRepo(Boolean(result?.isGitRepo));
       setTruncated(Boolean(result?.truncated));
       setFiles(Array.isArray(result?.files) ? result.files : []);
     } catch (err) {
       log.warn('gitStatus failed', err);
-      if (gen !== genRef.current) return;
+      if (gen !== statusGenRef.current) return;
       setIsGitRepo(false);
       setTruncated(false);
       setFiles([]);
     }
   }, [enabled, remoteHostId, workdir]);
 
+  const refreshIgnored = useCallback(async () => {
+    if (!enabled) {
+      setIgnoredPaths([]);
+      return;
+    }
+    const gen = ++ignoreGenRef.current;
+    if (listedPaths.length === 0) {
+      setIgnoredPaths([]);
+      return;
+    }
+    try {
+      const result = await window.electronAPI.fileBrowser.gitCheckIgnore({
+        workdir,
+        remoteHostId,
+        paths: listedPaths,
+      });
+      if (gen !== ignoreGenRef.current) return;
+      setIgnoredPaths(Array.isArray(result?.paths) ? result.paths : []);
+      if (result?.truncated) setTruncated(true);
+    } catch (err) {
+      log.warn('gitCheckIgnore failed', err);
+      if (gen !== ignoreGenRef.current) return;
+      setIgnoredPaths([]);
+    }
+  }, [enabled, listedPaths, remoteHostId, workdir]);
+
+  const refresh = useCallback(async () => {
+    await Promise.all([refreshStatus(), refreshIgnored()]);
+  }, [refreshIgnored, refreshStatus]);
+
   useEffect(() => {
     setChangesOnlyState(enabled ? loadGitChangesOnly(workdir) : false);
     setIsGitRepo(false);
     setTruncated(false);
     setFiles([]);
-    void refresh();
-  }, [enabled, refresh, workdir]);
+    setIgnoredPaths([]);
+  }, [enabled, workdir]);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    void refreshIgnored();
+  }, [refreshIgnored]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -131,12 +181,14 @@ export function useGitDecorations({
 
   const statusByPath = useMemo(() => statusMapFromFiles(files), [files]);
   const folderKinds = useMemo(() => rollupFolderKinds(statusByPath), [statusByPath]);
+  const ignoredPathSet = useMemo(() => ignoredPathSetFromList(ignoredPaths), [ignoredPaths]);
 
   return {
     enabled,
     isGitRepo,
     statusByPath,
     folderKinds,
+    ignoredPathSet,
     hasChanges: statusByPath.size > 0,
     truncated,
     changesOnly: enabled && isGitRepo ? changesOnly : false,

@@ -111,7 +111,7 @@ function sshProjectWorkdir(
 ): string | null {
   return resolveSshWorkdir(workdir, remoteHostId) ?? (isSshWorkdir(workdir) ? workdir : null);
 }
-import { awbGitStatus } from '../awb/gitStatus.js';
+import { awbGitCheckIgnore, awbGitStatus } from '../awb/gitStatus.js';
 import {
   awbTempArchiveRelPath,
   FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
@@ -151,6 +151,7 @@ export const FILE_BROWSER_INVOKE = {
   START_WATCH: 'maker:file-browser:start-watch',
   STOP_WATCH: 'maker:file-browser:stop-watch',
   GIT_STATUS: 'maker:file-browser:git-status',
+  GIT_CHECK_IGNORE: 'maker:file-browser:git-check-ignore',
   /** 聊天流文件类交互的远程取回(fetch-到缓存-再操作,见 chat-file.ts)。 */
   CHAT_FILE_FETCH: 'maker:chat-file:fetch',
   /** 聊天流文件 chip 点亮预检(远端精确 stat,见 chat-file.ts statChatFile)。 */
@@ -238,6 +239,11 @@ interface WatchArgs extends RemoteRoutedArgs {
 
 interface GitStatusArgs extends RemoteRoutedArgs {
   workdir: string;
+}
+
+interface GitCheckIgnoreArgs extends RemoteRoutedArgs {
+  workdir: string;
+  paths?: string[];
 }
 
 /**
@@ -1630,6 +1636,17 @@ export function registerFileBrowserIpc(): void {
       return awbGitStatus(args.workdir);
     }
     return { isGitRepo: false, files: [], truncated: false };
+  });
+
+  ipcMain.handle(FILE_BROWSER_INVOKE.GIT_CHECK_IGNORE, async (_event, args: GitCheckIgnoreArgs) => {
+    if (!args?.workdir) {
+      return { paths: [], truncated: false };
+    }
+    const paths = Array.isArray(args.paths) ? args.paths : [];
+    if (isAwbRemoteHostId(args.remoteHostId)) {
+      return awbGitCheckIgnore(args.workdir, paths);
+    }
+    return { paths: [], truncated: false };
   });
 
   log.info('file-browser IPC registered');

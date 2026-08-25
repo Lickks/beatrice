@@ -14,7 +14,9 @@ from typing import Any
 
 MAX_STDOUT_BYTES = 512 * 1024
 MAX_FILES = 4000
+MAX_CHECK_IGNORE_PATHS = 4000
 STATUS_TIMEOUT_SEC = 15
+CHECK_IGNORE_TIMEOUT_SEC = 15
 PROBE_TIMEOUT_SEC = 8
 
 KIND_PRIORITY = {
@@ -37,10 +39,16 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def _run(root: Path, args: list[str], timeout: int) -> subprocess.CompletedProcess[bytes]:
+def _run(
+    root: Path,
+    args: list[str],
+    timeout: int,
+    stdin: bytes | None = None,
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         ["git", *args],
         cwd=str(root),
+        input=stdin,
         capture_output=True,
         timeout=timeout,
         env=_git_env(),
@@ -155,3 +163,99 @@ def collect_git_status(root: Path) -> dict[str, Any]:
         files = files[:MAX_FILES]
         truncated = True
     return {"is_git_repo": True, "files": files, "truncated": truncated}
+
+
+def _norm_ignore_path(raw: str) -> str:
+    """Workspace-relative POSIX path; drop escapes and empties."""
+    path = raw.strip().replace("\\", "/")
+    if not path or path.startswith("/") or (len(path) >= 2 and path[1] == ":"):
+        return ""
+    parts = [part for part in path.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." for part in parts):
+        return ""
+    return "/".join(parts)
+
+
+def _is_git_work_tree(root: Path) -> bool:
+    try:
+        probe = _run(root, ["rev-parse", "--is-inside-work-tree"], PROBE_TIMEOUT_SEC)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0 and probe.stdout.strip() == b"true"
+
+
+def collect_git_check_ignore(root: Path, paths: list[str]) -> dict[str, Any]:
+    """Return which listed paths ``git check-ignore`` marks ignored.
+
+    Same contract as ZCode ``getIgnoredPaths``: porcelain status is a
+    separate map; this only answers ignore. Failures collapse to empty.
+    """
+    root = Path(root).resolve()
+    if not _is_git_work_tree(root):
+        return {"paths": [], "truncated": False}
+
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    truncated = False
+    for raw in paths:
+        if not isinstance(raw, str):
+            continue
+        path = _norm_ignore_path(raw)
+        if not path or path in seen:
+            continue
+        if len(cleaned) >= MAX_CHECK_IGNORE_PATHS:
+            truncated = True
+            break
+        seen.add(path)
+        cleaned.append(path)
+    if not cleaned:
+        return {"paths": [], "truncated": truncated}
+
+    payload = b"\0".join(path.encode("utf-8") for path in cleaned) + b"\0"
+    if len(payload) > MAX_STDOUT_BYTES:
+        truncated = True
+        kept: list[str] = []
+        size = 0
+        for path in cleaned:
+            extra = len(path.encode("utf-8")) + (1 if kept else 0)
+            if kept and size + extra + 1 > MAX_STDOUT_BYTES:
+                break
+            kept.append(path)
+            size += extra
+        cleaned = kept
+        seen = set(cleaned)
+        payload = b"\0".join(path.encode("utf-8") for path in cleaned) + b"\0"
+        if not cleaned:
+            return {"paths": [], "truncated": True}
+
+    try:
+        proc = _run(
+            root,
+            ["check-ignore", "-z", "--stdin"],
+            CHECK_IGNORE_TIMEOUT_SEC,
+            stdin=payload,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {"paths": [], "truncated": True}
+
+    # 0 = some ignored, 1 = none ignored. Anything else is fail-empty.
+    if proc.returncode not in (0, 1):
+        return {"paths": [], "truncated": truncated}
+    if proc.returncode == 1 or not proc.stdout:
+        return {"paths": [], "truncated": truncated}
+
+    ignored: list[str] = []
+    seen_out: set[str] = set()
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            line = raw.decode("utf-8", errors="replace")
+        path = _norm_ignore_path(line)
+        if not path or path not in seen or path in seen_out:
+            continue
+        seen_out.add(path)
+        ignored.append(path)
+    return {"paths": ignored, "truncated": truncated}

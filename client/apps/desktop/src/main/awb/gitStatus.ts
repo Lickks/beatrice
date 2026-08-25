@@ -1,8 +1,8 @@
 /**
- * AWB git_status RPC adapter for file-tree decorations.
+ * AWB git_status / git_check_ignore RPC adapters for file-tree decorations.
  *
- * Porcelain kind map only — no diffs. Failures collapse to an empty result
- * so the explorer never depends on this call.
+ * Porcelain kind map + per-listing ignore set. Failures collapse to empty
+ * so the explorer never depends on these calls.
  */
 
 import { parseAwbWorkdirParts } from '../../shared/awbProfile.js';
@@ -33,12 +33,29 @@ export interface AwbGitStatusResult {
   truncated: boolean;
 }
 
+export interface AwbGitCheckIgnoreResult {
+  paths: string[];
+  truncated: boolean;
+}
+
 const EMPTY: AwbGitStatusResult = { isGitRepo: false, files: [], truncated: false };
+const EMPTY_IGNORE: AwbGitCheckIgnoreResult = { paths: [], truncated: false };
 
 function asKind(raw: unknown): GitDecorationKind | null {
   return GIT_DECORATION_KINDS.includes(raw as GitDecorationKind)
     ? (raw as GitDecorationKind)
     : null;
+}
+
+function isUnknownMethod(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    code === 'method_not_found' ||
+    code === 'unknown_method' ||
+    /unknown method|method not found/i.test(message)
+  );
 }
 
 export async function awbGitStatus(workdir: string): Promise<AwbGitStatusResult> {
@@ -69,5 +86,39 @@ export async function awbGitStatus(workdir: string): Promise<AwbGitStatusResult>
   } catch (err) {
     log.warn('git_status failed', { workdir, error: String(err) });
     return EMPTY;
+  }
+}
+
+export async function awbGitCheckIgnore(
+  workdir: string,
+  paths: readonly string[],
+): Promise<AwbGitCheckIgnoreResult> {
+  if (!readAwbSessionCredentials() || paths.length === 0) return EMPTY_IGNORE;
+  const scope = parseAwbWorkdirParts(workdir);
+  try {
+    const client = createAwbNodeClient();
+    const res = await client.rpc<{
+      paths?: string[];
+      truncated?: boolean;
+    }>('git_check_ignore', {
+      workspace: scope.workspace,
+      cwd: scope.rel || undefined,
+      paths: paths.slice(),
+    });
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of Array.isArray(res?.paths) ? res.paths : []) {
+      if (typeof raw !== 'string') continue;
+      const path = raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      out.push(path);
+    }
+    return { paths: out, truncated: Boolean(res?.truncated) };
+  } catch (err) {
+    if (!isUnknownMethod(err)) {
+      log.warn('git_check_ignore failed', { workdir, error: String(err) });
+    }
+    return EMPTY_IGNORE;
   }
 }

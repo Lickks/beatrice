@@ -98,13 +98,14 @@ import {
 import type { DirEntry, UseFileTreeReturn } from './hooks/useFileTree';
 import { useDelayedFlag } from './hooks/useDelayedFlag';
 import {
+  GIT_IGNORED_CLASS,
   GIT_KIND_CLASS,
   GIT_KIND_DOT_CLASS,
   GIT_KIND_I18N,
   GIT_KIND_LETTER,
   GIT_KIND_LETTER_CLASS,
-  inheritUntrackedKind,
   mergeGhostEntries,
+  resolveRowGitKind,
   shouldShowInChangesOnly,
   type GitDecorationKind,
 } from './lib/gitDecorations';
@@ -190,6 +191,8 @@ export interface FileTreeViewProps {
   gitStatusByPath?: ReadonlyMap<string, GitDecorationKind>;
   /** Rolled-up kind for folders that contain dirty descendants. */
   gitFolderKinds?: ReadonlyMap<string, GitDecorationKind>;
+  /** Paths ``git check-ignore`` marked ignored. ZCode greys the name only. */
+  gitIgnoredPathSet?: ReadonlySet<string>;
   /** Hide files/folders that are not git changes. */
   gitChangesOnly?: boolean;
 }
@@ -307,6 +310,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
     onRenameCancel,
     gitStatusByPath,
     gitFolderKinds,
+    gitIgnoredPathSet,
     gitChangesOnly,
   },
   ref,
@@ -653,9 +657,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               />
             );
           }
-          const ownKind =
-            gitStatusByPath?.get(entry.relPath) ??
-            (gitStatusByPath ? inheritUntrackedKind(entry.relPath, gitStatusByPath) : undefined);
+          const ownKind = resolveRowGitKind(entry.relPath, gitStatusByPath, gitIgnoredPathSet);
           const folderKind = entry.type === 'directory' ? gitFolderKinds?.get(entry.relPath) : undefined;
           return (
             <FileTreeRow
@@ -669,7 +671,7 @@ export const FileTreeView = forwardRef<FileTreeViewHandle, FileTreeViewProps>(fu
               dropTarget={entry.type === 'directory' && dropTargetRel === entry.relPath}
               enableTreeMove={Boolean(onMoveEntry)}
               gitKind={ownKind}
-              gitFolderKind={ownKind ? undefined : folderKind}
+              gitFolderKind={ownKind && ownKind !== 'ignored' ? undefined : folderKind}
               onToggleFolder={tree.toggleFolder}
               onSelectFile={onSelectFile}
               onPreviewImage={onPreviewImage}
@@ -1084,7 +1086,7 @@ interface FileTreeRowProps {
   onTreeDragEnd?: () => void;
   onTreeDragOver?: (event: DragEvent<HTMLDivElement>) => void;
   onTreeDrop?: (event: DragEvent<HTMLDivElement>) => void;
-  gitKind?: GitDecorationKind;
+  gitKind?: GitDecorationKind | 'ignored';
   /** Folder-only: descendant dirty, row itself has no porcelain entry. */
   gitFolderKind?: GitDecorationKind;
 }
@@ -1173,6 +1175,7 @@ function FileTreeRow({
       // 找到这一行 scrollIntoView(筛选选中 / 跳转命中场景)。文件 + 文件夹都打,
       // 未来要"展开到某个文件夹"也能直接复用。
       data-relpath={entry.relPath}
+      data-git-kind={gitKind}
       className={cn(
         'group/file-row flex h-7 w-full shrink-0 items-center rounded-md pr-2',
         'cursor-pointer text-13 transition-colors',
@@ -1221,14 +1224,15 @@ function FileTreeRow({
         <span
           className={cn(
             'min-w-0 flex-1 truncate',
-            gitKind && GIT_KIND_CLASS[gitKind],
+            gitKind === 'ignored' && GIT_IGNORED_CLASS,
+            gitKind && gitKind !== 'ignored' && GIT_KIND_CLASS[gitKind],
             !gitKind && gitFolderKind && GIT_KIND_CLASS[gitFolderKind],
           )}
         >
           {entry.name}
         </span>
       </button>
-      {gitKind ? (
+      {gitKind && gitKind !== 'ignored' ? (
         <span
           className={cn(
             'ml-auto inline-flex shrink-0 justify-center font-mono font-bold leading-none',

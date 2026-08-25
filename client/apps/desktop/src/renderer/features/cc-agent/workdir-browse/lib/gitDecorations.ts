@@ -39,6 +39,9 @@ export const GIT_KIND_CLASS: Record<GitDecorationKind, string> = {
   deleted: 'text-[var(--git-deleted)]',
 };
 
+/** ZCode `text-git-ignored` = `--color-foreground-subtlest`（浅 40% / 深 30% 灰）。 */
+export const GIT_IGNORED_CLASS = 'text-[var(--git-ignored)]';
+
 // 字母徽章:ZCode 用 text-git-*/70(70% 透明)。
 export const GIT_KIND_LETTER_CLASS: Record<GitDecorationKind, string> = {
   untracked: 'text-[var(--git-untracked)] opacity-70',
@@ -130,6 +133,35 @@ export function mergeGhostEntries(
   return merged;
 }
 
+export function normalizeGitRelPath(relPath: string): string {
+  return relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+}
+
+export function listedRelPaths(
+  entries: ReadonlyMap<string, readonly DirEntry[]>,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const children of entries.values()) {
+    for (const entry of children) {
+      const path = normalizeGitRelPath(entry.relPath);
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+export function ignoredPathSetFromList(paths: readonly string[]): Set<string> {
+  const set = new Set<string>();
+  for (const raw of paths) {
+    const path = normalizeGitRelPath(raw);
+    if (path) set.add(path);
+  }
+  return set;
+}
+
 export function inheritUntrackedKind(
   relPath: string,
   statusByPath: ReadonlyMap<string, GitDecorationKind>,
@@ -152,6 +184,20 @@ export function shouldShowInChangesOnly(
 ): boolean {
   if (statusByPath.has(relPath) || folderKinds.has(relPath)) return true;
   return inheritUntrackedKind(relPath, statusByPath) === 'untracked';
+}
+
+/** ZCode: own porcelain wins; else ignored; Beatrice still inherits U after that. */
+export function resolveRowGitKind(
+  relPath: string,
+  statusByPath: ReadonlyMap<string, GitDecorationKind> | undefined,
+  ignoredPathSet?: ReadonlySet<string>,
+): GitDecorationKind | 'ignored' | undefined {
+  const path = normalizeGitRelPath(relPath);
+  const own = statusByPath?.get(relPath) ?? statusByPath?.get(path);
+  if (own) return own;
+  if (ignoredPathSet?.has(path)) return 'ignored';
+  if (statusByPath) return inheritUntrackedKind(relPath, statusByPath);
+  return undefined;
 }
 
 export function statusMapFromFiles(

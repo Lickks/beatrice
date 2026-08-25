@@ -175,7 +175,7 @@ function FileBrowserBodyWithWorkdir({
   const remoteHostId = deviceId ? null : ctx.remoteHostId;
   const isRemote = Boolean(remoteHostId) || Boolean(deviceId);
   const tree = useFileTree({ workdir, hideMetaFiles: true, remoteHostId, deviceId });
-  const git = useGitDecorations({ workdir, remoteHostId, deviceId });
+  const git = useGitDecorations({ workdir, remoteHostId, deviceId, entries: tree.entries });
   const fileContent = useFileContent(workdir, state.selectedFilePath, remoteHostId, deviceId);
   const [externalFile, setExternalFile] = useState<ExternalFileSelection | null>(null);
   const [imageLightboxSrc, setImageLightboxSrc] = useState<string | null>(null);
@@ -900,6 +900,7 @@ function FileBrowserBodyWithWorkdir({
                 selectedPath={state.selectedFilePath}
                 gitStatusByPath={git.statusByPath}
                 gitFolderKinds={git.folderKinds}
+                gitIgnoredPathSet={git.ignoredPathSet}
                 gitChangesOnly={git.changesOnly}
                 onSelectFile={handleSelectFile}
                 onPreviewImage={handlePreviewImage}

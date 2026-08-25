@@ -2557,6 +2557,14 @@ interface ElectronAPI {
       }>;
       truncated: boolean;
     }>;
+    gitCheckIgnore: (params: {
+      remoteHostId?: string | null;
+      workdir: string;
+      paths: string[];
+    }) => Promise<{
+      paths: string[];
+      truncated: boolean;
+    }>;
     onEvent: (
       cb: (event: {
         workdir: string;

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   inheritUntrackedKind,
   mergeGhostEntries,
+  resolveRowGitKind,
   rollupFolderKinds,
   shouldShowInChangesOnly,
   statusMapFromFiles,
@@ -73,5 +74,18 @@ describe('gitDecorations', () => {
       shouldShowInChangesOnly(entry.relPath, status, folders),
     );
     expect(merged.map((e) => e.relPath)).toEqual(['desktop-deploy-test']);
+  });
+
+  it('prefers porcelain over ignored, ignored over inherited U', () => {
+    const status = statusMapFromFiles([
+      { path: 'scratch', kind: 'untracked' },
+      { path: 'tracked.log', kind: 'modified' },
+    ]);
+    const ignored = new Set(['build', 'scratch/tmp.log', 'tracked.log']);
+    expect(resolveRowGitKind('tracked.log', status, ignored)).toBe('modified');
+    expect(resolveRowGitKind('build', status, ignored)).toBe('ignored');
+    expect(resolveRowGitKind('scratch/tmp.log', status, ignored)).toBe('ignored');
+    expect(resolveRowGitKind('scratch/keep.py', status, ignored)).toBe('untracked');
+    expect(shouldShowInChangesOnly('build', status, rollupFolderKinds(status))).toBe(false);
   });
 });

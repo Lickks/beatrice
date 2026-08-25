@@ -1331,6 +1331,10 @@ registerColor('git-renamed', {
   light: '#0b7fff',
   dark: '#4099ff',
 }, 'ZCode git: 重命名');
+registerColor('git-ignored', {
+  light: 'color-mix(in oklab, var(--text-primary) 40%, transparent)',
+  dark: 'color-mix(in oklab, var(--text-primary) 30%, transparent)',
+}, 'ZCode git: gitignore 置灰（foreground-subtlest）');
 registerColor('info-700', {
   light: '#1D4ED8',
   dark: '#60a5fa',

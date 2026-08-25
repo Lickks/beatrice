@@ -2620,6 +2620,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }>;
       truncated: boolean;
     }> => ipcRenderer.invoke('maker:file-browser:git-status', params),
+    gitCheckIgnore: (params: {
+      remoteHostId?: string | null;
+      workdir: string;
+      paths: string[];
+    }): Promise<{
+      paths: string[];
+      truncated: boolean;
+    }> => ipcRenderer.invoke('maker:file-browser:git-check-ignore', params),
     onEvent: (
       cb: (event: {
         workdir: string;

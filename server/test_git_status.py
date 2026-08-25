@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.git_status import collect_git_status, merge_status_files, parse_status_porcelain_z
+from awb_server.git_status import (
+    collect_git_check_ignore,
+    collect_git_status,
+    merge_status_files,
+    parse_status_porcelain_z,
+)
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -98,3 +103,28 @@ def test_renamed_file(git_repo: Path) -> None:
     assert "README.txt" in by_path
     assert by_path["README.txt"] == "renamed"
     assert "README.md" not in by_path
+
+
+def test_check_ignore_marks_gitignore_paths(git_repo: Path) -> None:
+    (git_repo / ".gitignore").write_text("build/\n*.log\n", encoding="utf-8")
+    (git_repo / "build").mkdir()
+    (git_repo / "build" / "out.bin").write_text("x", encoding="utf-8")
+    (git_repo / "app.log").write_text("log", encoding="utf-8")
+    (git_repo / "keep.txt").write_text("ok", encoding="utf-8")
+    out = collect_git_check_ignore(
+        git_repo,
+        ["build", "build/out.bin", "app.log", "keep.txt", "README.md"],
+    )
+    assert set(out["paths"]) == {"build", "build/out.bin", "app.log"}
+    assert out["truncated"] is False
+
+
+def test_check_ignore_non_git_dir(tmp_path: Path) -> None:
+    out = collect_git_check_ignore(tmp_path, ["foo.txt"])
+    assert out["paths"] == []
+    assert out["truncated"] is False
+
+
+def test_check_ignore_drops_escapes(git_repo: Path) -> None:
+    out = collect_git_check_ignore(git_repo, ["../secret", "/etc/passwd", "a/../../b"])
+    assert out["paths"] == []

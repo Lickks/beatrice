@@ -87,4 +87,42 @@ describe('FileTreeView git decorations', () => {
     expect(container.querySelector('[data-relpath="gone.ts"]')).toBeTruthy();
     expect(screen.getByText('D')).toBeTruthy();
   });
+
+  it('greys gitignored names without a letter badge', () => {
+    const statusByPath = statusMapFromFiles([{ path: 'README.md', kind: 'modified' }]);
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+        gitStatusByPath={statusByPath}
+        gitFolderKinds={rollupFolderKinds(statusByPath)}
+        gitIgnoredPathSet={new Set(['AGENTS.md'])}
+      />,
+    );
+    const ignored = container.querySelector('[data-relpath="AGENTS.md"]');
+    expect(ignored).toBeTruthy();
+    expect(ignored?.getAttribute('data-git-kind')).toBe('ignored');
+    expect(ignored?.textContent ?? '').not.toContain('I');
+    expect(screen.getByText('M')).toBeTruthy();
+  });
+
+  it('hides ignored files in changes-only mode', () => {
+    const statusByPath = statusMapFromFiles([{ path: 'README.md', kind: 'modified' }]);
+    const { container } = render(
+      <FileTreeView
+        tree={makeTree()}
+        rootName="beatrice"
+        selectedPath={null}
+        onSelectFile={vi.fn()}
+        gitStatusByPath={statusByPath}
+        gitFolderKinds={rollupFolderKinds(statusByPath)}
+        gitIgnoredPathSet={new Set(['AGENTS.md'])}
+        gitChangesOnly
+      />,
+    );
+    expect(container.querySelector('[data-relpath="AGENTS.md"]')).toBeNull();
+    expect(container.querySelector('[data-relpath="README.md"]')).toBeTruthy();
+  });
 });

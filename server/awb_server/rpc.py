@@ -57,6 +57,7 @@ class RpcRouter:
             "workspace_exec": self.workspace_exec,
             "review_evidence": self.review_evidence,
             "git_status": self.git_status,
+            "git_check_ignore": self.git_check_ignore,
             "git_exec": self.git_exec,
             "model_oneshot": self.model_oneshot,
             "fs_list": self.fs_list,
@@ -373,6 +374,33 @@ class RpcRouter:
             return collect_git_status(target)
         except Exception:  # noqa: BLE001 —— 装饰失败就空着，文件树照常
             return {"is_git_repo": False, "files": [], "truncated": False}
+
+    def git_check_ignore(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """File-tree ignored greying: ``git check-ignore`` on listed paths.
+
+        params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
+        子目录），paths 为工作树相对路径数组。失败返回空列表，不把文件树打挂。
+        """
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("cwd") or params.get("path") or "").strip()
+        target = root
+        if rel and rel not in (".", "/"):
+            try:
+                target = fsmod.resolve_under(
+                    root,
+                    rel,
+                    personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                )
+            except fsmod.FsError as e:
+                raise RpcError(e.message, e.code) from e
+        raw_paths = params.get("paths")
+        paths = raw_paths if isinstance(raw_paths, list) else []
+        from .git_status import collect_git_check_ignore
+
+        try:
+            return collect_git_check_ignore(target, [str(p) for p in paths])
+        except Exception:  # noqa: BLE001 —— 置灰失败就当没有 ignored
+            return {"paths": [], "truncated": False}
 
     def git_exec(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """桌面「审查」面板的 git 执行通道（读 + 写，以 operator 身份）。

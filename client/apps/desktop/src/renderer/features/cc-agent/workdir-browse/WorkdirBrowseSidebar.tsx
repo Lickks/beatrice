@@ -228,7 +228,7 @@ export function WorkdirBrowseSidebar({
     hideMetaFiles: true,
     docMode: false,
   });
-  const git = useGitDecorations({ workdir, remoteHostId, deviceId });
+  const git = useGitDecorations({ workdir, remoteHostId, deviceId, entries: tree.entries });
 
   // 文件名筛选 query —— tree 模式下用,独立于内容搜索。空 query 显示文件树,有
   // 内容显示筛选结果列表。workdir 切换时自动清空(下方 useEffect)。
@@ -1005,6 +1005,7 @@ export function WorkdirBrowseSidebar({
               selectedPath={selectedPath}
               gitStatusByPath={git.statusByPath}
               gitFolderKinds={git.folderKinds}
+              gitIgnoredPathSet={git.ignoredPathSet}
               gitChangesOnly={git.changesOnly}
               onSelectFile={handleSelectFile}
               onNewFile={handleNewFile}
