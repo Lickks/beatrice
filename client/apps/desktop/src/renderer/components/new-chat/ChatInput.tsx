@@ -281,7 +281,8 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { useConnectedSource } from '@/hooks/useConnectedSource';
 import { useProviders } from '@/hooks/useProviders';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
-import { isAwbRemoteHostId } from '@/../shared/awbProfile';
+import { isAwbRemoteHostId, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
+import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
 import { AWB_PROVIDER_ID } from '@/../shared/awbRemoteCatalog';
 import { chatEligibleSourcesForModel, effectiveSourceIdForModel } from '@cindy/model-providers';
 import {
@@ -1298,7 +1299,10 @@ export function ChatInput({
     sessionId && !remoteHostId ? makerChatStore.getAgentSwitchIntent(sessionId) : null;
   // AWB 必须在 activeModel / provider seed 之前判定:否则会落到本机 lastByVendor 默认模型
   // (本地 catalog 没有),trigger 显示「添加模型」且选择无法钉住。
-  const isAwbSession = isAwbRemoteHostId(remoteHostId);
+  const isAwbSession =
+    isAwbRemoteHostId(remoteHostId) ||
+    (isAwbProductModeEnabled() &&
+      Boolean(reconstructSshProjectWorkingDir(workingDir, remoteHostId, deviceLinkDeviceId)));
   // AWB: warm `@` file index in the background when the session binds a workspace.
   // Empty-`@` skips network; typing then hits main-process 30s cache / Server fs_tree.
   useEffect(() => {
@@ -1449,7 +1453,7 @@ export function ChatInput({
     [addFolderPath, isAwbSession, t],
   );
   addFolderPathRef.current = attachComposerFolderPath;
-  const awbCatalog = useAwbRemoteCatalog(remoteHostId);
+  const awbCatalog = useAwbRemoteCatalog(isAwbSession ? 'awb' : remoteHostId);
   const activeModel =
     agentSwitchIntent?.model ??
     pendingRemoteSwitch?.model ??
