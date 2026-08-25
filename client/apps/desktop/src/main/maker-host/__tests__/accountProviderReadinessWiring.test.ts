@@ -159,4 +159,19 @@ describe('account provider readiness wiring', () => {
     expect(joinPrevious).toBeGreaterThan(makerShutdown);
     expect(clearAfterJoin).toBeGreaterThan(joinPrevious);
   });
+
+  it('disposes the goal controller before the outgoing Maker is shut down', () => {
+    const teardown = bootstrapSource.indexOf('async function teardownAuthAccountBoundary');
+    const resetGoal = bootstrapSource.indexOf('resetGoalController();', teardown);
+    const drainGoal = bootstrapSource.indexOf('await goalDispose;', resetGoal);
+    const makerShutdown = bootstrapSource.indexOf(
+      "await maker.shutdown({ reason: 'account-boundary' })",
+      teardown,
+    );
+
+    expect(teardown).toBeGreaterThanOrEqual(0);
+    expect(resetGoal).toBeGreaterThan(teardown);
+    expect(drainGoal).toBeGreaterThan(resetGoal);
+    expect(makerShutdown).toBeGreaterThan(drainGoal);
+  });
 });
