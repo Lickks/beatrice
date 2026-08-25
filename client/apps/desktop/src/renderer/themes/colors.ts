@@ -1323,6 +1323,10 @@ registerColor('git-modified', {
   light: '#e07b00',
   dark: '#ff8a30',
 }, 'ZCode git: 修改');
+registerColor('git-descendant', {
+  light: '#e07b00',
+  dark: '#ff8a30',
+}, 'ZCode git: 图谱泳道 descendant（与 modified 同色）');
 registerColor('git-deleted', {
   light: '#e03131',
   dark: '#ff5c5c',

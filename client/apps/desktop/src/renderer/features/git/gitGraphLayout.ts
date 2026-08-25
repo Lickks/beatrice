@@ -3,7 +3,17 @@ import type { ReviewGitGraphCommit } from '@/lib/gitReview.types';
 export const GIT_GRAPH_ROW_HEIGHT = 42;
 export const GIT_GRAPH_LANE_GAP = 18;
 export const GIT_GRAPH_LANE_PADDING = 16;
+export const GIT_GRAPH_TOP_PADDING = 20;
+export const GIT_GRAPH_BOTTOM_PADDING = 18;
 export const GIT_GRAPH_NODE_RADIUS = 4;
+export const GIT_GRAPH_SELECTED_NODE_RADIUS = 4.25;
+export const GIT_GRAPH_SELECTED_RING_RADIUS = 5.5;
+export const GIT_GRAPH_LANE_COLORS = [
+  'var(--git-descendant)',
+  'var(--git-renamed)',
+  'var(--git-added)',
+  'var(--git-modified)',
+] as const;
 
 export interface GitGraphParentEdge {
   hash: string;
@@ -59,7 +69,7 @@ export function layoutGitGraph(commits: ReviewGitGraphCommit[]): GitGraphLayout 
     rows,
     laneCount,
     width: GIT_GRAPH_LANE_PADDING * 2 + Math.max(0, laneCount - 1) * GIT_GRAPH_LANE_GAP,
-    height: commits.length * GIT_GRAPH_ROW_HEIGHT,
+    height: GIT_GRAPH_TOP_PADDING + commits.length * GIT_GRAPH_ROW_HEIGHT + GIT_GRAPH_BOTTOM_PADDING,
   };
 }
 
@@ -68,5 +78,19 @@ export function gitGraphLaneX(lane: number): number {
 }
 
 export function gitGraphRowY(index: number): number {
-  return index * GIT_GRAPH_ROW_HEIGHT + GIT_GRAPH_ROW_HEIGHT / 2;
+  return GIT_GRAPH_TOP_PADDING + index * GIT_GRAPH_ROW_HEIGHT;
+}
+
+export function gitGraphLaneColor(lane: number): string {
+  return GIT_GRAPH_LANE_COLORS[lane % GIT_GRAPH_LANE_COLORS.length];
+}
+
+export function gitGraphEdgePath(x1: number, y1: number, x2: number, y2: number): string {
+  if (x1 === x2) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  const dy = Math.abs(y2 - y1);
+  const offset = Math.max(14, dy * 0.38);
+  if (x2 >= x1) {
+    return `M ${x1} ${y1} C ${x1} ${y1 + offset}, ${x2} ${y1 + offset}, ${x2} ${y2}`;
+  }
+  return `M ${x1} ${y1} C ${x1} ${y2 - offset}, ${x2} ${y2 - offset}, ${x2} ${y2}`;
 }
