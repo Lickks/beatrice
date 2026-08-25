@@ -12,7 +12,11 @@ import { useMemo } from 'react';
 
 import type { Session } from '@/lib/ccAgent.types';
 import { AWB_REMOTE_HOST_ID } from '../../../../shared/awbProfile';
-import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
+import { projectIdentityKey } from '../../../../shared/projectKeys';
+import {
+  parseSshProjectWorkingDir,
+  useKnownAwbProjects,
+} from '@/hooks/useKnownAwbProjects';
 import { useRemoteSshHosts } from '@/hooks/useRemoteSshHosts';
 import { groupSessions, type ProjectGroupsResult } from '../lib/projectGrouping';
 import { resolveRemoteProjectMachineIdentity } from '../lib/remoteProjectIdentity';
@@ -45,23 +49,28 @@ export function useProjectGroups(
     // conversations were archived or deleted — or one that never had any —
     // would vanish, taking with it the only way to start a new conversation
     // there. Add back every known project that produced no group.
-    const seen = new Set(projects.map((p) => p.workingDir));
+    const seen = new Set(projects.map((p) => p.projectKey));
     for (const entry of includeEmptyProjects ? knownProjects : []) {
-      if (seen.has(entry.workingDir)) continue;
+      const ssh = parseSshProjectWorkingDir(entry.workingDir);
+      const remoteHostId = ssh?.host ?? AWB_REMOTE_HOST_ID;
+      const workingDir = ssh?.dir ?? entry.workingDir;
+      const projectKey = projectIdentityKey('remote', workingDir, remoteHostId);
+      if (seen.has(projectKey)) continue;
+      seen.add(projectKey);
       projects.push({
-        projectKey: entry.workingDir,
+        projectKey,
         scope: 'remote',
-        workingDir: entry.workingDir,
-        remoteHostId: AWB_REMOTE_HOST_ID,
+        workingDir,
+        remoteHostId,
         deviceLinkDeviceId: null,
         deviceLinkDeviceName: null,
         deviceLinkConnectionStatus: null,
-        remoteMachineIdentity: entry.host
+        remoteMachineIdentity: ssh
           ? {
               kind: 'ssh',
-              label: entry.host,
+              label: entry.host ?? ssh.host,
               detail: entry.hostLabel,
-              displayLabel: entry.hostLabel ?? entry.host,
+              displayLabel: entry.hostLabel ?? entry.host ?? ssh.host,
             }
           : null,
         displayName: entry.name,

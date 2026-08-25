@@ -25,10 +25,14 @@ const mocks = vi.hoisted(() => ({
   ],
 }));
 
-vi.mock('@/hooks/useKnownAwbProjects', () => ({
-  useKnownAwbProjects: () => mocks.known,
-  refreshKnownAwbProjects: vi.fn(),
-}));
+vi.mock('@/hooks/useKnownAwbProjects', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useKnownAwbProjects')>();
+  return {
+    ...actual,
+    useKnownAwbProjects: () => mocks.known,
+    refreshKnownAwbProjects: vi.fn(),
+  };
+});
 vi.mock('@/hooks/useRemoteSshHosts', () => ({ useRemoteSshHosts: () => [] }));
 
 import { useProjectGroups } from '../useProjectGroups';
@@ -42,9 +46,9 @@ describe('useProjectGroups — projects with no sessions', () => {
   it('keeps both AWB workspaces and SSH directories when the sidebar asks', () => {
     const { result } = renderHook(() => useProjectGroups([], undefined, false, true));
 
-    expect(result.current.projects.map((p) => p.workingDir)).toEqual([
-      'ssh://web-1/srv/app',
-      'awb://demo',
+    expect(result.current.projects.map((p) => [p.projectKey, p.workingDir, p.remoteHostId])).toEqual([
+      ['remote:web-1:/srv/app', '/srv/app', 'web-1'],
+      ['remote:awb:awb://demo', 'awb://demo', 'awb'],
     ]);
   });
 
