@@ -7,7 +7,7 @@
  * 正是 Claude 能连的那批，天然按 operator 隔离。
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FolderSearch, Plus, Server, Trash2, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -157,7 +157,7 @@ export function AwbRemoteHostsSection() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyRemove, setBusyRemove] = useState<string | null>(null);
-  const [busyTest, setBusyTest] = useState<string | null>(null);
+  const [busyTest, setBusyTest] = useState<Record<string, true>>({});
   const [statusById, setStatusById] = useState<Record<string, HostStatus>>({});
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -168,6 +168,7 @@ export function AwbRemoteHostsSection() {
   const [auth, setAuth] = useState<AuthMethod>('key');
   const [secret, setSecret] = useState('');
   const [browseHostId, setBrowseHostId] = useState<string | null>(null);
+  const probedHostKeyRef = useRef('');
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     try {
@@ -272,20 +273,43 @@ export function AwbRemoteHostsSection() {
     }
   };
 
-  const testSaved = async (hostId: string) => {
+  const testSaved = useCallback(async (hostId: string, opts?: { silent?: boolean }) => {
+    setBusyTest((prev) => ({ ...prev, [hostId]: true }));
+    setStatusById((prev) => ({ ...prev, [hostId]: 'connecting' }));
     try {
-      setBusyTest(hostId);
-      setStatusById((prev) => ({ ...prev, [hostId]: 'connecting' }));
       await rpc('ssh_host_test', { id: hostId });
       setStatusById((prev) => ({ ...prev, [hostId]: 'ready' }));
-      toast.success(t('settings.remoteControl.awbHosts.testOk'));
+      if (!opts?.silent) toast.success(t('settings.remoteControl.awbHosts.testOk'));
     } catch (e) {
       setStatusById((prev) => ({ ...prev, [hostId]: 'failed' }));
-      toast.error(String(e instanceof Error ? e.message : e));
+      if (!opts?.silent) toast.error(String(e instanceof Error ? e.message : e));
     } finally {
-      setBusyTest(null);
+      setBusyTest((prev) => {
+        const next = { ...prev };
+        delete next[hostId];
+        return next;
+      });
     }
-  };
+  }, [t]);
+
+  const hostIdsKey = hosts.map((host) => host.id).join('\0');
+
+  useEffect(() => {
+    if (loading || !hostIdsKey) return;
+    if (probedHostKeyRef.current === hostIdsKey) return;
+    probedHostKeyRef.current = hostIdsKey;
+    const ids = hostIdsKey.split('\0').filter(Boolean);
+    let cancelled = false;
+    void Promise.all(
+      ids.map(async (hostId) => {
+        if (cancelled) return;
+        await testSaved(hostId, { silent: true });
+      }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, hostIdsKey, testSaved]);
 
   const remove = async (hostId: string) => {
     try {
@@ -369,7 +393,7 @@ export function AwbRemoteHostsSection() {
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 {(() => {
-                  const status = busyTest === h.id ? 'connecting' : (statusById[h.id] ?? 'disconnected');
+                  const status = busyTest[h.id] ? 'connecting' : (statusById[h.id] ?? 'disconnected');
                   const { dot, label } = statusVariables(status);
                   const authLabel = h.auth === 'password'
                     ? t('settings.remoteControl.awbHosts.auth.password')
@@ -406,10 +430,10 @@ export function AwbRemoteHostsSection() {
                 <button
                   type="button"
                   onClick={() => setBrowseHostId(h.id)}
-                  disabled={busyTest === h.id || busyRemove === h.id}
+                  disabled={Boolean(busyTest[h.id]) || busyRemove === h.id}
                   className={cn(
                     'flex h-8 items-center justify-center gap-1 rounded-full px-[14px] text-13 leading-none font-medium border',
-                    (busyTest === h.id || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
+                    (Boolean(busyTest[h.id]) || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
                   )}
                   style={{
                     backgroundColor: 'var(--settings-btn-secondary-bg)',
@@ -425,10 +449,10 @@ export function AwbRemoteHostsSection() {
                 <button
                   type="button"
                   onClick={() => void testSaved(h.id)}
-                  disabled={busyTest === h.id || busyRemove === h.id}
+                  disabled={Boolean(busyTest[h.id]) || busyRemove === h.id}
                   className={cn(
                     'flex h-8 items-center justify-center rounded-full px-[14px] text-13 leading-none font-medium border',
-                    (busyTest === h.id || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
+                    (Boolean(busyTest[h.id]) || busyRemove === h.id) && 'cursor-not-allowed opacity-60',
                   )}
                   style={{
                     backgroundColor: 'var(--settings-btn-secondary-bg)',
@@ -437,7 +461,7 @@ export function AwbRemoteHostsSection() {
                   }}
                 >
                   <span className="relative top-px">
-                    {busyTest === h.id
+                    {busyTest[h.id]
                       ? t('settings.remoteControl.awbHosts.testing')
                       : t('settings.remoteControl.awbHosts.test')}
                   </span>
@@ -445,11 +469,11 @@ export function AwbRemoteHostsSection() {
                 <button
                   type="button"
                   onClick={() => void remove(h.id)}
-                  disabled={busyRemove === h.id || busyTest === h.id}
+                  disabled={busyRemove === h.id || Boolean(busyTest[h.id])}
                   aria-label={t('settings.remote.button.remove')}
                   className={cn(
                     'flex h-8 w-8 items-center justify-center rounded-full transition-colors',
-                    (busyRemove === h.id || busyTest === h.id) && 'cursor-not-allowed opacity-60',
+                    (busyRemove === h.id || Boolean(busyTest[h.id])) && 'cursor-not-allowed opacity-60',
                   )}
                   style={{ color: 'var(--settings-integration-subtitle)' }}
                 >
