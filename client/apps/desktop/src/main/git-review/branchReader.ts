@@ -11,6 +11,7 @@ import { runGit, GitRunError } from './gitRunner.js';
 import { parseGitDiff, parseGitDiffs } from './diffParser.js';
 import {
   buildCappedDiffData,
+  buildDeferredDiffData,
   CAPPED_DIFF_HARD_FILE_COUNT_GUARD,
   createDiffSummaryEntry,
   mapWithConcurrency,
@@ -406,20 +407,35 @@ async function markUpstreamCandidate(
 
 export async function listBranchBaseCandidates(scope: ReviewScope): Promise<ReviewBranchBaseCandidate[]> {
   if (!scope.repoRoot) return [];
+  const repoRoot = scope.repoRoot;
+  // Cindy 本机这四条也是分开 spawn，本地成本可忽略。AWB 每条都是一次 git_exec，
+  // 顺序 await 会打成四轮 RPC；同一 tick 里发出去才能收成一批。
+  const [initDefaultBranchName, upstream, remoteDefault, refs] = await Promise.all([
+    readInitDefaultBranchName(repoRoot),
+    maybeResolveRefName(repoRoot, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']).then(
+      normalizeRemoteRefName,
+    ),
+    maybeResolveRefName(repoRoot, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).then(
+      normalizeRemoteRefName,
+    ),
+    readForEachRefCandidates(repoRoot),
+  ]);
   const candidates = new Map<string, ReviewBranchBaseCandidate>();
-  const initDefaultBranchName = await readInitDefaultBranchName(scope.repoRoot);
-  const upstream = normalizeRemoteRefName(await maybeResolveRefName(scope.repoRoot, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']));
-
-  const remoteDefault = normalizeRemoteRefName(await maybeResolveRefName(scope.repoRoot, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']));
-  await addCandidate(scope.repoRoot, candidates, { refName: remoteDefault, kind: 'remote-default', fullRef: 'refs/remotes/origin/HEAD' });
-
-  const refs = await readForEachRefCandidates(scope.repoRoot);
-  for (const item of refs) {
+  const remoteDefaultRef = refs.find((item) => item.refName === remoteDefault) ?? null;
+  await addCandidate(repoRoot, candidates, {
+    refName: remoteDefault,
+    kind: 'remote-default',
+    fullRef: remoteDefaultRef?.fullRef ?? 'refs/remotes/origin/HEAD',
+    oid: remoteDefaultRef?.oid ?? null,
+  });
+  const extraRefs = refs.filter((item) => {
     const isCurrentLocal = item.kind === 'local' && scope.branch !== null && item.refName === scope.branch;
-    if (isCurrentLocal) continue;
-    await addCandidate(scope.repoRoot, candidates, item);
-  }
-  await markUpstreamCandidate(scope.repoRoot, candidates, upstream, initDefaultBranchName, remoteDefault);
+    return !isCurrentLocal && item.refName !== remoteDefault;
+  });
+  await mapWithConcurrency(extraRefs, BRANCH_DIFF_IO_CONCURRENCY, async (item) => {
+    await addCandidate(repoRoot, candidates, item);
+  });
+  await markUpstreamCandidate(repoRoot, candidates, upstream, initDefaultBranchName, remoteDefault);
   // Record which refs count as this repository's default. `init.defaultBranch`
   // is only readable here, so consumers cannot re-derive it from a ref name.
   for (const [refName, candidate] of candidates) {
@@ -427,7 +443,11 @@ export async function listBranchBaseCandidates(scope: ReviewScope): Promise<Revi
       candidates.set(refName, { ...candidate, isDefaultBranch: true });
     }
   }
-  const withStaleRisk = await markStaleRiskCandidates(scope.repoRoot, Array.from(candidates.values()));
+  const listed = Array.from(candidates.values());
+  // stale-risk 是本机分支下拉的提示；AWB/SSH 上每个 merge-base 都是一次沙箱 git。
+  const withStaleRisk = scope.source === 'remote'
+    ? listed
+    : await markStaleRiskCandidates(repoRoot, listed);
   return sortCandidates(withStaleRisk, initDefaultBranchName);
 }
 
@@ -448,6 +468,55 @@ export function pickDefaultBranchBaseCandidate(
   };
 }
 
+async function comparisonFromBase(
+  repoRoot: string,
+  baseRef: string,
+  baseOid: string,
+  branchWarning: ReviewBranchDiffWarning | null,
+): Promise<BranchComparison> {
+  const headOid = await resolveHeadCommit(repoRoot);
+  if (!headOid) {
+    return {
+      baseRef,
+      baseOid,
+      headOid: null,
+      mergeBaseOid: null,
+      warning: branchWarning ?? warning('unborn', 'Current branch has no commits yet'),
+    };
+  }
+  try {
+    const { stdout } = await runGit(['merge-base', baseOid, headOid], { cwd: repoRoot });
+    const mergeBaseOid = stdout.trim();
+    return {
+      baseRef,
+      baseOid,
+      headOid,
+      mergeBaseOid: /^[0-9a-f]{40,64}$/i.test(mergeBaseOid) ? mergeBaseOid : null,
+      warning: branchWarning,
+    };
+  } catch {
+    return {
+      baseRef,
+      baseOid,
+      headOid,
+      mergeBaseOid: null,
+      warning: branchWarning ?? warning('merge-base-missing', `No merge base found for ${baseRef} and HEAD`),
+    };
+  }
+}
+
+async function resolveDirectBranchComparison(
+  repoRoot: string,
+  requestedBaseRef: string,
+): Promise<BranchComparison | null> {
+  const oid = await resolveCandidateOid(repoRoot, {
+    refName: requestedBaseRef,
+    kind: requestedBaseRef.includes('/') ? 'remote' : 'local',
+  });
+  if (!oid) return null;
+  return comparisonFromBase(repoRoot, requestedBaseRef, oid, null);
+}
+
 async function resolveBranchComparison(
   repoRoot: string,
   candidates: readonly ReviewBranchBaseCandidate[],
@@ -455,35 +524,7 @@ async function resolveBranchComparison(
 ): Promise<BranchComparison | null> {
   const { candidate, missingWarning } = pickDefaultBranchBaseCandidate(candidates, requestedBaseRef);
   if (!candidate) return null;
-  const headOid = await resolveHeadCommit(repoRoot);
-  if (!headOid) {
-    return {
-      baseRef: candidate.refName,
-      baseOid: candidate.oid,
-      headOid: null,
-      mergeBaseOid: null,
-      warning: warning('unborn', 'Current branch has no commits yet'),
-    };
-  }
-  try {
-    const { stdout } = await runGit(['merge-base', candidate.oid, headOid], { cwd: repoRoot });
-    const mergeBaseOid = stdout.trim();
-    return {
-      baseRef: candidate.refName,
-      baseOid: candidate.oid,
-      headOid,
-      mergeBaseOid: /^[0-9a-f]{40,64}$/i.test(mergeBaseOid) ? mergeBaseOid : null,
-      warning: missingWarning,
-    };
-  } catch {
-    return {
-      baseRef: candidate.refName,
-      baseOid: candidate.oid,
-      headOid,
-      mergeBaseOid: null,
-      warning: warning('merge-base-missing', `No merge base found for ${candidate.refName} and HEAD`),
-    };
-  }
+  return comparisonFromBase(repoRoot, candidate.refName, candidate.oid, missingWarning);
 }
 
 async function readChangedEntries(repoRoot: string, mergeBaseOid: string, headOid: string): Promise<BranchChange[]> {
@@ -567,17 +608,22 @@ async function readBranchSummaryEntries(
   comparison: BranchComparison,
   changes: readonly BranchChange[],
   options: ReviewDiffReadOptions = {},
+  includeBlobSizes = true,
 ): Promise<ReviewDiffSummaryEntry[]> {
-  const numstat = await readBranchNumstat(repoRoot, comparison, options);
-  const sizeMap = await readBlobSizeMap(repoRoot, changes.map((change) => ({
-    key: change.path,
-    treeish: change.status === 'deleted' ? comparison.mergeBaseOid : comparison.headOid,
-    gitPath: change.status === 'deleted' ? change.oldPath ?? change.path : change.path,
-  })), BRANCH_DIFF_IO_CONCURRENCY);
+  const [numstat, sizeMap] = await Promise.all([
+    readBranchNumstat(repoRoot, comparison, options),
+    includeBlobSizes
+      ? readBlobSizeMap(repoRoot, changes.map((change) => ({
+        key: change.path,
+        treeish: change.status === 'deleted' ? comparison.mergeBaseOid : comparison.headOid,
+        gitPath: change.status === 'deleted' ? change.oldPath ?? change.path : change.path,
+      })), BRANCH_DIFF_IO_CONCURRENCY)
+      : Promise.resolve(new Map<string, number>()),
+  ]);
   const entries = changes.flatMap((change) => {
     const stats = numstat.get(change.path);
     if (options.ignoreWhitespace && change.status === 'modified' && !stats) return [];
-    const changedBytes = sizeMap.get(change.path) ?? 0;
+    const changedBytes = includeBlobSizes ? (sizeMap.get(change.path) ?? 0) : 0;
     return [createDiffSummaryEntry({
       source: 'branch',
       idPrefix: comparison.baseRef,
@@ -679,8 +725,16 @@ export async function readBranchDiff(
       limit: BRANCH_DIFF_MAX_FILE_COUNT,
     }));
   }
-  const summaryEntries = await readBranchSummaryEntries(scope.repoRoot, comparison, changes, options);
-  const capped = buildCappedDiffData(summaryEntries);
+  const summaryEntries = await readBranchSummaryEntries(
+    scope.repoRoot,
+    comparison,
+    changes,
+    options,
+    scope.source !== 'remote',
+  );
+  const capped = scope.source === 'remote'
+    ? buildCappedDiffData(summaryEntries) ?? buildDeferredDiffData(summaryEntries)
+    : buildCappedDiffData(summaryEntries);
   if (capped) {
     return {
       scope,
@@ -765,9 +819,11 @@ export async function readBranchFileDiff(
   options: ReviewDiffReadOptions = {},
 ): Promise<FileDiff | null> {
   if (scope.disabledReason || !scope.repoRoot) return null;
-  const candidates = await listBranchBaseCandidates(scope);
   const safeRequestedBaseRef = requestedBaseRef && isSafeBranchBaseRef(requestedBaseRef) ? requestedBaseRef : null;
-  const comparison = await resolveBranchComparison(scope.repoRoot, candidates, safeRequestedBaseRef);
+  const comparison = safeRequestedBaseRef
+    ? await resolveDirectBranchComparison(scope.repoRoot, safeRequestedBaseRef)
+      ?? await resolveBranchComparison(scope.repoRoot, await listBranchBaseCandidates(scope), safeRequestedBaseRef)
+    : await resolveBranchComparison(scope.repoRoot, await listBranchBaseCandidates(scope), null);
   if (!comparison?.headOid || !comparison.mergeBaseOid) return null;
   const changes = await readChangedEntries(scope.repoRoot, comparison.mergeBaseOid, comparison.headOid);
   const change = changes.find((item) =>

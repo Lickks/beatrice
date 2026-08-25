@@ -128,6 +128,27 @@ describe('git-review branchReader', () => {
     });
   });
 
+  it('opens remote branch review on summaries instead of patches', async () => {
+    const repoPath = await initRepo();
+    await fs.writeFile(path.join(repoPath, 'shared.txt'), 'base\n');
+    await commitAll(repoPath, 'root');
+    await runGit(['checkout', '-b', 'feature'], { cwd: repoPath });
+    await fs.writeFile(path.join(repoPath, 'feature.txt'), 'feature\n');
+    await commitAll(repoPath, 'feature change');
+
+    const result = await readBranchDiff(
+      { ...scope(repoPath), source: 'remote', remoteKind: 'awb' },
+      'main',
+    );
+
+    expect(result.baseRef).toBe('main');
+    expect(result.diffs).toEqual([]);
+    expect(result.capped).toMatchObject({
+      reason: 'deferred',
+      files: [{ path: 'feature.txt', status: 'added', additions: 1, deletions: 0 }],
+    });
+  });
+
   it('defaults to the remote default branch when local main is stale', async () => {
     const repoPath = await initStaleLocalMainFixture();
 

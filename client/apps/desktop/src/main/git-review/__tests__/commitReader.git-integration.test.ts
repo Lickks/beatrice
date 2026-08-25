@@ -171,6 +171,22 @@ describe('git-review commitReader', () => {
     });
   });
 
+  it('opens remote commit review on summaries instead of patches', async () => {
+    const repoPath = await initRepo();
+    await fs.writeFile(path.join(repoPath, 'note.txt'), 'one\n');
+    await commitAll(repoPath, 'root');
+    await fs.writeFile(path.join(repoPath, 'note.txt'), 'two\n');
+    const oid = await commitAll(repoPath, 'modify note');
+
+    const diff = await readCommitDiff({ ...scope(repoPath), source: 'remote', remoteKind: 'awb' }, oid);
+
+    expect(diff.diffs).toEqual([]);
+    expect(diff.capped).toMatchObject({
+      reason: 'deferred',
+      files: [{ path: 'note.txt', status: 'modified', additions: 1, deletions: 1 }],
+    });
+  });
+
   it('keeps rename metadata when reading commit diffs', async () => {
     const repoPath = await initRepo();
     await fs.writeFile(path.join(repoPath, 'old.txt'), 'same\n');

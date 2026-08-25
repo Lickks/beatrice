@@ -10,6 +10,7 @@ import { parseGitDiff, parseGitDiffs } from './diffParser.js';
 import { isSafeBranchBaseRef, listBranchBaseCandidates, pickDefaultBranchBaseCandidate } from './branchReader.js';
 import {
   buildCappedDiffData,
+  buildDeferredDiffData,
   CAPPED_DIFF_HARD_FILE_COUNT_GUARD,
   createDiffSummaryEntry,
   maxPatchLineBytes,
@@ -262,17 +263,22 @@ async function readCommitSummaryEntries(
   identity: CommitIdentity,
   changes: readonly CommitChange[],
   options: ReviewDiffReadOptions = {},
+  includeBlobSizes = true,
 ): Promise<ReviewDiffSummaryEntry[]> {
-  const numstat = await readCommitNumstat(repoRoot, identity, options);
-  const sizeMap = await readBlobSizeMap(repoRoot, changes.map((change) => ({
-    key: change.path,
-    treeish: change.status === 'deleted' ? identity.firstParentOid : identity.oid,
-    gitPath: change.status === 'deleted' ? change.oldPath ?? change.path : change.path,
-  })), COMMIT_DIFF_IO_CONCURRENCY);
+  const [numstat, sizeMap] = await Promise.all([
+    readCommitNumstat(repoRoot, identity, options),
+    includeBlobSizes
+      ? readBlobSizeMap(repoRoot, changes.map((change) => ({
+        key: change.path,
+        treeish: change.status === 'deleted' ? identity.firstParentOid : identity.oid,
+        gitPath: change.status === 'deleted' ? change.oldPath ?? change.path : change.path,
+      })), COMMIT_DIFF_IO_CONCURRENCY)
+      : Promise.resolve(new Map<string, number>()),
+  ]);
   const entries = changes.flatMap((change) => {
     const stats = numstat.get(change.path);
     if (options.ignoreWhitespace && change.status === 'modified' && !stats) return [];
-    const changedBytes = sizeMap.get(change.path) ?? 0;
+    const changedBytes = includeBlobSizes ? (sizeMap.get(change.path) ?? 0) : 0;
     return [createDiffSummaryEntry({
       source: 'commit',
       path: change.path,
@@ -346,8 +352,16 @@ export async function readCommitDiff(
   if (changes.length > COMMIT_DIFF_MAX_FILE_COUNT) {
     throw new Error(`Commit diff has too many changed files to load: ${changes.length} > ${COMMIT_DIFF_MAX_FILE_COUNT}`);
   }
-  const summaryEntries = await readCommitSummaryEntries(scope.repoRoot, identity, changes, options);
-  const capped = buildCappedDiffData(summaryEntries);
+  const summaryEntries = await readCommitSummaryEntries(
+    scope.repoRoot,
+    identity,
+    changes,
+    options,
+    scope.source !== 'remote',
+  );
+  const capped = scope.source === 'remote'
+    ? buildCappedDiffData(summaryEntries) ?? buildDeferredDiffData(summaryEntries)
+    : buildCappedDiffData(summaryEntries);
   if (capped) return { commitOid: identity.oid, diffs: [], capped };
   const parsedByPath = new Map<string, FileDiff>();
   try {

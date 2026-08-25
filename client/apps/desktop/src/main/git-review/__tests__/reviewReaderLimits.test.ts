@@ -151,4 +151,60 @@ describe('git-review branch stale-risk checks', () => {
     expect(maxInFlight).toBeGreaterThan(0);
     expect(maxInFlight).toBeLessThanOrEqual(8);
   });
+
+  it('probes default branch, upstream, origin HEAD and refs in one wave, then uses for-each-ref oids', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    runGitMock.mockImplementation(async (args: readonly string[]) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      if (args[0] === 'config') throw new Error('no config');
+      if (args[0] === 'rev-parse' && args.includes('@{upstream}')) throw new Error('no upstream');
+      if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'for-each-ref') {
+        return {
+          stdout: [
+            forEachRefRecord('refs/remotes/origin/HEAD', 'origin/HEAD', baseOid),
+            forEachRefRecord('refs/remotes/origin/main', 'origin/main', baseOid),
+            forEachRefRecord('refs/heads/topic', 'topic', headOid),
+          ].join(''),
+          stderr: '',
+          exitCode: 0,
+        };
+      }
+      throw new Error(`unexpected git args: ${args.join(' ')}`);
+    });
+
+    const candidates = await listBranchBaseCandidates(scope());
+
+    expect(candidates.map((candidate) => candidate.refName)).toEqual(['origin/main', 'topic']);
+    expect(candidates[0]).toMatchObject({ kind: 'remote-default', oid: baseOid });
+    expect(runGitMock.mock.calls.some(([args]) => (args as readonly string[])[0] === 'check-ref-format')).toBe(false);
+    expect(runGitMock.mock.calls.some(([args]) =>
+      (args as readonly string[])[0] === 'merge-base' &&
+      (args as readonly string[])[1] === '--is-ancestor')).toBe(false);
+    expect(maxInFlight).toBeGreaterThanOrEqual(4);
+  });
+
+  it('skips stale-risk ancestor checks on remote review scopes', async () => {
+    const records = [
+      forEachRefRecord('refs/heads/main', 'main', baseOid),
+      forEachRefRecord('refs/remotes/origin/main', 'origin/main', headOid),
+    ].join('');
+    runGitMock.mockImplementation(async (args: readonly string[]) => {
+      if (args[0] === 'config') throw new Error('no config');
+      if (args[0] === 'rev-parse' && args.includes('@{upstream}')) throw new Error('no upstream');
+      if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'for-each-ref') return { stdout: records, stderr: '', exitCode: 0 };
+      throw new Error(`unexpected git args: ${args.join(' ')}`);
+    });
+
+    const candidates = await listBranchBaseCandidates({ ...scope(), source: 'remote' });
+
+    expect(candidates.find((candidate) => candidate.refName === 'main')?.isStaleRisk).toBeUndefined();
+    expect(runGitMock.mock.calls.some(([args]) =>
+      (args as readonly string[])[0] === 'merge-base')).toBe(false);
+  });
 });
