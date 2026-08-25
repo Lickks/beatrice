@@ -2510,7 +2510,7 @@
     },
     "computerUse": {
       "title": "Automation",
-      "description": "Let agents use your computer and connected devices to get things done for you. Browser automation uses an isolated browser; Android automation uses ADB; computer automation relies on a local driver.",
+      "description": "Let agents use your computer to get things done for you. Browser automation uses an isolated browser; computer automation relies on a local driver.",
       "codexRefreshDeferred": "Setting saved, but Codex is busy. Restart the app to apply it to new Codex sessions.",
       "browser": {
         "title": "Browser automation",

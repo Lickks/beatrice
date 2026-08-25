@@ -2495,7 +2495,7 @@
     },
     "computerUse": {
       "title": "自動操作",
-      "description": "讓 Agent 使用電腦和已連線裝置替你完成任務。瀏覽器自動化使用獨立瀏覽器；Android 自動化使用 ADB；電腦自動化依賴本機 driver。",
+      "description": "讓 Agent 使用電腦替你完成任務。瀏覽器自動化使用獨立瀏覽器；電腦自動化依賴本機 driver。",
       "codexRefreshDeferred": "設定已儲存，但 Codex 正忙；重啟應用後將對新的 Codex Agent 會話生效",
       "browser": {
         "title": "自動操作瀏覽器",

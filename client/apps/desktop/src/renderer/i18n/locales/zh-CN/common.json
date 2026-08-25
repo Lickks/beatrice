@@ -2509,7 +2509,7 @@
     },
     "computerUse": {
       "title": "自动操作",
-      "description": "让 Agent 使用电脑和已连接设备替你完成任务。浏览器自动化使用独立浏览器；Android 自动化使用 ADB；电脑自动化依赖本机 driver。",
+      "description": "让 Agent 使用电脑替你完成任务。浏览器自动化使用独立浏览器；电脑自动化依赖本机 driver。",
       "codexRefreshDeferred": "设置已保存，但 Codex 正忙；重启应用后将对新的 Codex Agent 会话生效",
       "browser": {
         "title": "自动操作浏览器",
