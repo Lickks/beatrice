@@ -47,6 +47,7 @@ import {
   scrollElementIntoContainerView,
   shouldShowBranchBaseLabel,
   shouldOfferReviewOpenFile,
+  shouldEnsureReviewCommitsOnMenuOpen,
   shouldFallbackFromMissingSelectedCommit,
   shouldHideWhitespaceOnlyDiff,
   summaryEntryToPlaceholderDiff,
@@ -499,6 +500,13 @@ describe('ReviewTabBody responsive layout helpers', () => {
 });
 
 describe('ReviewTabBody commit source guards', () => {
+  it('loads commits on first submenu open and not when a list or error is already present', () => {
+    expect(shouldEnsureReviewCommitsOnMenuOpen(false)).toBe(true);
+    expect(shouldEnsureReviewCommitsOnMenuOpen(true)).toBe(false);
+    expect(shouldEnsureReviewCommitsOnMenuOpen(false, 'git review commits failed')).toBe(false);
+    expect(shouldEnsureReviewCommitsOnMenuOpen(true, 'git review commits failed')).toBe(false);
+  });
+
   it('falls back only when the selected commit disappears from a loaded branch list', () => {
     const commits = [{ oid: 'a' }, { oid: 'b' }];
 
@@ -905,6 +913,11 @@ describe('ReviewTabBody capped diff helpers', () => {
       'staged:small-b.ts',
     ]);
     expect(buildLastTurnCappedData([diff('unstaged', 'already-loaded.ts')], entries)).toBeNull();
+    expect(buildLastTurnCappedData([], entries)).toMatchObject({
+      reason: 'deferred',
+      stats: { fileCount: 2 },
+      files: entries,
+    });
   });
 
   it('matches Last turn capped summaries by oldPath for renamed files', () => {

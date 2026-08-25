@@ -214,11 +214,14 @@ export function useReviewCommits(
   sessionId: string | null,
   baseRef: string | null,
   deviceId: string | null = null,
+  enabled = true,
 ): LoadState<ReviewCommitListData> {
   const fetchReviewCommits = useCallback((currentSessionId: string) =>
     gitReviewApiFor(deviceId).commits({ sessionId: currentSessionId, baseRef }), [baseRef, deviceId]);
-  return useGitReviewLoad(sessionId, fetchReviewCommits, 'git review commits failed', {
+  return useGitReviewLoad(sessionId && enabled ? sessionId : null, fetchReviewCommits, 'git review commits failed', {
+    cacheKey: sessionId ? `${deviceId ?? 'local'}:commits:${sessionId}:${baseRef ?? 'default'}` : null,
     scopeKey: sessionId ? `${deviceId ?? 'local'}:${sessionId}` : null,
+    preserveWhenDisabled: true,
   });
 }
 

@@ -1,9 +1,33 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+const chat = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  let messages: unknown[] = [];
+  return {
+    listeners,
+    getMessages: () => messages,
+    setMessages(next: unknown[]) {
+      messages = next;
+      for (const listener of listeners) listener();
+    },
+  };
+});
+
+vi.mock('@/lib/makerChatStore', () => ({
+  makerChatStore: {
+    getSnapshot: () => ({ messages: chat.getMessages() }),
+    subscribe: (_sessionId: string, listener: () => void) => {
+      chat.listeners.add(listener);
+      return () => chat.listeners.delete(listener);
+    },
+  },
+}));
 
 import type { ChatMessage } from '@/lib/makerChatStore';
-import { absoluteToRepoRelative, collectLastTurnPaths } from '../useLastTurnFilter';
+import { absoluteToRepoRelative, collectLastTurnPaths, setsEqual, useLastTurnFilter } from '../useLastTurnFilter';
 
 function msg(partial: Partial<ChatMessage>): ChatMessage {
   return {
@@ -66,5 +90,38 @@ describe('useLastTurnFilter path collection', () => {
     ], '/repo');
 
     expect([...paths]).toEqual(['new.ts']);
+  });
+
+  it('treats equal path sets as the same snapshot', () => {
+    const a = new Set(['src/a.ts', 'src/b.ts']);
+    expect(setsEqual(a, new Set(['src/b.ts', 'src/a.ts']))).toBe(true);
+    expect(setsEqual(a, new Set(['src/a.ts']))).toBe(false);
+    expect(setsEqual(a, a)).toBe(true);
+  });
+
+  it('keeps the same path set identity while streaming messages do not add files', () => {
+    chat.listeners.clear();
+    chat.setMessages([
+      msg({ role: 'user', content: 'edit' }),
+      msg({
+        role: 'tool_use',
+        toolName: 'Edit',
+        toolInput: { file_path: '/repo/src/app.ts' },
+      }),
+    ] as ChatMessage[]);
+
+    const { result } = renderHook(() => useLastTurnFilter('last-turn-stream', '/repo'));
+    const first = result.current;
+    expect([...first]).toEqual(['src/app.ts']);
+
+    act(() => {
+      chat.setMessages([
+        ...chat.getMessages(),
+        msg({ role: 'assistant', content: 'still working' }),
+      ] as ChatMessage[]);
+    });
+
+    expect(result.current).toBe(first);
+    expect([...result.current]).toEqual(['src/app.ts']);
   });
 });

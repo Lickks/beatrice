@@ -80,7 +80,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
-import { buildCappedDiffData } from '../../../../../shared/gitReviewCapped';
+import { buildCappedDiffData, buildDeferredDiffData } from '../../../../../shared/gitReviewCapped';
 import type { TabKindHostContext } from '../../types';
 import type { ReviewState } from './index';
 import { PlainUnifiedDiff, type DiffViewMode } from './DiffViewer/PlainUnifiedDiff';
@@ -297,10 +297,17 @@ export function buildLastTurnCappedData(
   availableDiffs: readonly FileDiff[],
   cappedEntries: readonly ReviewDiffSummaryEntry[],
 ): ReviewCappedDiffData | null {
-  return buildCappedDiffData([
+  const combined = [
     ...availableDiffs.map(fileDiffToSummaryEntry),
     ...cappedEntries,
-  ]);
+  ];
+  const capped = buildCappedDiffData(combined);
+  if (capped) return capped;
+  // AWB/SSH 首屏只有摘要。子集没超阈值时不要按文件 hydrate，走和未暂存一样的点选加载。
+  if (availableDiffs.length === 0 && cappedEntries.length > 0) {
+    return buildDeferredDiffData(cappedEntries);
+  }
+  return null;
 }
 
 export function getCappedDiffForSource({
@@ -371,6 +378,13 @@ export function shouldFallbackFromMissingSelectedCommit(
     !commits.some((commit) => commit.oid === selectedCommitOid);
 }
 
+export function shouldEnsureReviewCommitsOnMenuOpen(
+  commitsLoaded: boolean,
+  commitsError?: string | null,
+): boolean {
+  return !commitsLoaded && !commitsError;
+}
+
 export function getCurrentBranchDiffData(
   data: ReviewBranchDiffData | null,
   requestedBaseRef: string | null,
@@ -426,10 +440,17 @@ function TurnChangeSetReviewBody({ state, ctx, setSource, setSelectedCommitOid }
   // (worker 自己的桶在协同视图下不可见),数据按 targetSessionId 取。
   const reviewSessionId = target?.targetSessionId ?? ctx.sessionId;
   const crossSession = Boolean(target?.targetSessionId && target.targetSessionId !== ctx.sessionId);
-  // 供来源下拉的「提交」子菜单用;与 Git 视图同一 IPC,子菜单展开时刷新。
+  // 供来源下拉的「提交」子菜单用;与 Git 视图同一 IPC,子菜单展开时才加载。
   // 跨会话时不挂来源下拉(git 视图跟随桶会话 workdir,对 worker 语义错误),
   // 传 null 跳过取数。
-  const commitsState = useReviewCommits(crossSession ? null : ctx.sessionId || null, state.branchBaseRef ?? null);
+  const [commitMenuRequested, setCommitMenuRequested] = useState(false);
+  const commitsState = useReviewCommits(
+    crossSession ? null : ctx.sessionId || null,
+    state.branchBaseRef ?? null,
+    null,
+    commitMenuRequested,
+  );
+  const ensureCommits = useCallback(() => setCommitMenuRequested(true), []);
   const switchToGitSource = useCallback((next: ReviewSource) => {
     // 对齐 Codex EP 语义:切到其它来源即退出轮次审查(清 turnTarget),
     // 轮次选择不保留;要再看本条消息需从聊天流卡片重新进入。
@@ -529,6 +550,7 @@ function TurnChangeSetReviewBody({ state, ctx, setSource, setSelectedCommitOid }
             selectedCommitOid={null}
             onChange={switchToGitSource}
             onSelectCommit={switchToCommitSource}
+            onEnsureCommits={ensureCommits}
             onRefreshCommits={commitsState.refresh}
           />
         )}
@@ -595,7 +617,10 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
   const hideWhitespace = state.hideWhitespace ?? false;
   const branchBaseRef = state.branchBaseRef ?? null;
   const { data, loading, error, errorCode, refresh, setData: setReviewData } = useReviewGitState(sessionId, hideWhitespace, deviceLinkDeviceId);
-  const commitsState = useReviewCommits(sessionId, branchBaseRef, deviceLinkDeviceId);
+  const [commitMenuRequested, setCommitMenuRequested] = useState(false);
+  const commitsEnabled = source === 'commit' || commitMenuRequested;
+  const commitsState = useReviewCommits(sessionId, branchBaseRef, deviceLinkDeviceId, commitsEnabled);
+  const ensureCommits = useCallback(() => setCommitMenuRequested(true), []);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [operationSummary, setOperationSummary] = useState<ReviewStageOperationSummary | null>(null);
@@ -1223,7 +1248,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
     ? t('rightSidebar.review.detachedHead', { oid: data.scope.headOid?.slice(0, 7) ?? '' })
     : data?.scope.branch || t('rightSidebar.review.branchUnknown');
   const hasAnyDiff = rawUnstaged.length + rawStaged.length + sourceUnstagedCount + sourceStagedCount > 0;
-  const reviewRefreshPending = loading || commitsState.loading || commitDiffState.loading || branchDiffState.loading || cappedFileDiffState.loading || lastTurnHydratedDiffState.loading;
+  const reviewRefreshPending = loading || commitDiffState.loading || branchDiffState.loading || cappedFileDiffState.loading || lastTurnHydratedDiffState.loading;
   const toolbarLayout = getReviewToolbarLayout(headerWidth);
   const toolbarMinimal = toolbarLayout === 'minimal';
   const toolbarShowBranch = toolbarLayout === 'wide';
@@ -1269,6 +1294,7 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
             layout={toolbarLayout}
             onChange={setSource}
             onSelectCommit={selectCommitSource}
+            onEnsureCommits={ensureCommits}
             onRefreshCommits={commitsState.refresh}
           />
           <span className="shrink-0 whitespace-nowrap font-mono text-11 tabular-nums">
@@ -2346,6 +2372,7 @@ export function SourceDropdown({
   layout = 'wide',
   onChange,
   onSelectCommit,
+  onEnsureCommits,
   onRefreshCommits,
 }: {
   /** `'turn'` 表示轮次审查(turnTarget)选中态:非 git 来源,仅作为当前项展示。 */
@@ -2359,6 +2386,7 @@ export function SourceDropdown({
   layout?: ReviewToolbarLayout;
   onChange: (source: ReviewSource) => void;
   onSelectCommit?: (oid: string) => void;
+  onEnsureCommits?: () => void;
   onRefreshCommits?: () => void;
 }) {
   const { t } = useTranslation();
@@ -2415,7 +2443,9 @@ export function SourceDropdown({
           />
         ))}
         <DropdownMenuSub onOpenChange={(open) => {
-          if (open) onRefreshCommits?.();
+          if (open && shouldEnsureReviewCommitsOnMenuOpen(commitMenuLoaded, commitsError)) {
+            onEnsureCommits?.();
+          }
         }}
         >
           <DropdownMenuSubTrigger className="flex h-8 items-center gap-2 rounded-[6px] px-2 text-12 text-[var(--text-primary)] focus:bg-[var(--cmd-palette-item-hover)] data-[state=open]:bg-[var(--cmd-palette-item-hover)]">

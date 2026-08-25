@@ -4,8 +4,8 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ReviewCommitDiffData, ReviewDirtySummary, ReviewFileDiffData, ReviewFileDiffRequest } from '@/lib/gitReview.types';
-import { useReviewCommitDiff, useReviewDirtySummary, useReviewFileDiff, useReviewFileDiffs } from '../useReviewGitState';
+import type { ReviewCommitDiffData, ReviewCommitListData, ReviewDirtySummary, ReviewFileDiffData, ReviewFileDiffRequest } from '@/lib/gitReview.types';
+import { useReviewCommitDiff, useReviewCommits, useReviewDirtySummary, useReviewFileDiff, useReviewFileDiffs } from '../useReviewGitState';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -47,6 +47,11 @@ function FileDiffsProbe({
 }) {
   const state = useReviewFileDiffs(sessionId, requests);
   return createElement('div', { 'data-testid': 'state' }, `${state.data?.length ?? 0}|${state.loading ? 'loading' : 'idle'}`);
+}
+
+function CommitsProbe({ sessionId, enabled }: { sessionId: string; enabled: boolean }) {
+  const state = useReviewCommits(sessionId, null, null, enabled);
+  return createElement('div', { 'data-testid': 'state' }, `${state.data?.commits.length ?? 'null'}|${state.loading ? 'loading' : 'idle'}`);
 }
 
 function commitDiffData(commitOid: string): ReviewCommitDiffData {
@@ -232,5 +237,39 @@ describe('useReviewGitState cache continuity', () => {
 
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(fileDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fetch commits until the commit menu is enabled', async () => {
+    const commits = vi.fn(async (): Promise<ReviewCommitListData> => ({
+      scope: {} as ReviewCommitListData['scope'],
+      baseRef: null,
+      baseOid: null,
+      headOid: null,
+      commits: [{
+        oid: 'a'.repeat(40),
+        shortOid: 'aaaaaaa',
+        title: 'ship it',
+        authorTime: 1,
+      }],
+      warning: null,
+    }));
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      gitReview: { commits },
+    };
+
+    const { rerender } = render(createElement(CommitsProbe, {
+      sessionId: 'lazy-commits-session',
+      enabled: false,
+    }));
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(commits).not.toHaveBeenCalled();
+    expect(screen.getByTestId('state').textContent).toBe('null|idle');
+
+    rerender(createElement(CommitsProbe, {
+      sessionId: 'lazy-commits-session',
+      enabled: true,
+    }));
+    await waitFor(() => expect(commits).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('1|idle'));
   });
 });
