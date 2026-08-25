@@ -14,17 +14,11 @@ import net from 'node:net';
 import {
   METHODS,
   RpcClient,
+  mcpProxyForwardTimeoutMs,
   type McpProxyOp,
   type McpProxyResult,
   type McpProxyParams,
 } from '@cindy/maker-cc-manager';
-
-/**
- * bundle → daemon 的等待上限。必须比 daemon → desktop 的转发超时(3min)更长,
- * 否则桌面还在开页面, 这边先断。仍需短于 SDK 的 MCP 工具 deadline(10min),
- * 让模型拿到结构化错误而不是通用超时。
- */
-const FORWARD_TIMEOUT_MS = 195_000;
 /** 连 unix socket 本身应当是毫秒级;连不上说明 daemon 没了,不要干等。 */
 const CONNECT_TIMEOUT_MS = 5_000;
 
@@ -58,6 +52,7 @@ export async function forwardMcpRequest(
   deps: ForwardDeps,
   op: McpProxyOp,
   params?: unknown,
+  timeoutMs: number = mcpProxyForwardTimeoutMs(op),
 ): Promise<McpProxyResult> {
   let socket: net.Socket;
   try {
@@ -80,7 +75,7 @@ export async function forwardMcpRequest(
         op,
         params,
       } satisfies McpProxyParams,
-      { timeoutMs: FORWARD_TIMEOUT_MS },
+      { timeoutMs },
     );
   } catch (err) {
     return {

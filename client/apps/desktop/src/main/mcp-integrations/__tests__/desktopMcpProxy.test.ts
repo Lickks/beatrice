@@ -196,6 +196,33 @@ describe('handleDesktopMcpProxy', () => {
     expect(result.errorCode).toBe('HOST_NOT_READY');
   });
 
+  it('connect 挂起时 listTools 短超时返回 HOST_NOT_READY,不把会话卡死', async () => {
+    setDesktopMcpProxyProviderResolver(
+      () =>
+        ({
+          name: 'cindy_browser',
+          isEnabled: () => true,
+          toClaudeSdkConfig: () => ({
+            type: 'sdk',
+            name: 'cindy_browser',
+            instance: { connect: () => new Promise(() => undefined) },
+          }),
+        }) as never,
+    );
+
+    const started = Date.now();
+    const result = await handleDesktopMcpProxy(
+      { sessionId: 's-hang', server: 'cindy_browser', op: 'listTools' },
+      { workingDir: 'awb://demo', listToolsTimeoutMs: 40 },
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.errorCode).toBe('HOST_NOT_READY');
+    expect(result.message).toContain('timed out after 40ms');
+    disposeDesktopMcpProxySession('s-hang');
+  });
+
   it('同一会话复用实例,会话结束后重建', async () => {
     const { provider, instances } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);

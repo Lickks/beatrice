@@ -21,7 +21,7 @@ import { ManagerServer } from '../server.js';
 import { SessionRegistry, type SdkQueryFactoryOptions, type SdkQueryLike } from '../session-registry.js';
 import { wireSdkHandlers } from '../sdk-handlers.js';
 import { ensureRemoteClaudeConfigDir } from '../remote-claude-env.js';
-import { CC_MGR_BUNDLE_VERSION, METHODS, PROTOCOL_VERSION, SERVER_METHODS, type ApprovalRequestParams, type ApprovalRequestResult, type IssueSubmitParams, type IssueSubmitResult, type McpProxyParams, type McpProxyResult, type OAuthRefreshParams, type OAuthRefreshResult } from '../protocol.js';
+import { CC_MGR_BUNDLE_VERSION, METHODS, PROTOCOL_VERSION, SERVER_METHODS, mcpProxyDesktopTimeoutMs, type ApprovalRequestParams, type ApprovalRequestResult, type IssueSubmitParams, type IssueSubmitResult, type McpProxyParams, type McpProxyResult, type OAuthRefreshParams, type OAuthRefreshResult } from '../protocol.js';
 
 const MANAGER_VERSION = CC_MGR_BUNDLE_VERSION;
 
@@ -34,13 +34,6 @@ const MANAGER_VERSION = CC_MGR_BUNDLE_VERSION;
  * 用户拿到的是通用超时而不是结构化的 CONFIRM_TIMEOUT。
  */
 const ISSUE_SUBMIT_FORWARD_TIMEOUT_MS = 570_000;
-
-/**
- * daemon → desktop 的 MCP 透传超时 (cindy_browser)。浏览器动作本身可能等页面
- * 加载、等元素出现, 桌面侧还要排队 —— 但必须短于 SDK 的 MCP 工具 deadline,
- * 让模型拿到结构化 HOST_NOT_READY 而不是通用超时。
- */
-const MCP_PROXY_FORWARD_TIMEOUT_MS = 180_000;
 
 /** Parse a non-negative integer env var; invalid / missing → default. */
 function parseEnvInt(name: string, defaultValue: number): number {
@@ -572,11 +565,11 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
         ctx,
         SERVER_METHODS.MCP_PROXY,
         { sessionId, server: mcpServer, op, params: p.params } satisfies McpProxyParams,
-        { timeoutMs: MCP_PROXY_FORWARD_TIMEOUT_MS },
+        { timeoutMs: mcpProxyDesktopTimeoutMs(op) },
       );
     } catch (err) {
       const message = (err as Error)?.message ?? 'mcp proxy forward failed';
-      console.error('[cc-mgr] mcpProxy/call forward failed', message);
+      console.error('[cc-mgr] mcpProxy/call forward failed', mcpServer, op, message);
       return { ok: false, errorCode: 'HOST_NOT_READY', message };
     }
   });

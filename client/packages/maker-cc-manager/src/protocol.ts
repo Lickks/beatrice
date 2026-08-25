@@ -40,7 +40,22 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.13' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.14' as const;
+
+/**
+ * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
+ * 已经生成完的回复当人质;callTool 才是真的开网页 / 跑本机命令。
+ *
+ * 三层必须 listTools 短、callTool 长,且 bundle 略长于 daemon:
+ *   desktop connect/listTools 5s
+ *     ≤ daemon → desktop reverse-RPC(listTools 5s / callTool 180s)
+ *       < bundle → daemon(listTools 8s / callTool 195s)
+ *         < SDK MCP 工具 deadline 10min
+ */
+export const MCP_PROXY_LIST_TOOLS_TIMEOUT_MS = 5_000;
+export const MCP_PROXY_CALL_TOOL_TIMEOUT_MS = 180_000;
+export const MCP_PROXY_LIST_TOOLS_FORWARD_TIMEOUT_MS = 8_000;
+export const MCP_PROXY_CALL_TOOL_FORWARD_TIMEOUT_MS = 195_000;
 
 export type RpcId = number;
 
@@ -454,6 +469,18 @@ export const CALLBACK_MCP_SERVERS: readonly string[] = [
 
 /** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */
 export type McpProxyOp = 'listTools' | 'callTool';
+
+/** daemon → desktop reverse-RPC 超时。listTools 必须短,否则闲聊会被桌面抖动卡死。 */
+export function mcpProxyDesktopTimeoutMs(op: McpProxyOp): number {
+  return op === 'listTools' ? MCP_PROXY_LIST_TOOLS_TIMEOUT_MS : MCP_PROXY_CALL_TOOL_TIMEOUT_MS;
+}
+
+/** 节点空壳 → daemon 超时,略长于 {@link mcpProxyDesktopTimeoutMs},让 daemon 的结构化错误先回来。 */
+export function mcpProxyForwardTimeoutMs(op: McpProxyOp): number {
+  return op === 'listTools'
+    ? MCP_PROXY_LIST_TOOLS_FORWARD_TIMEOUT_MS
+    : MCP_PROXY_CALL_TOOL_FORWARD_TIMEOUT_MS;
+}
 
 export interface McpProxyParams {
   sessionId: string;

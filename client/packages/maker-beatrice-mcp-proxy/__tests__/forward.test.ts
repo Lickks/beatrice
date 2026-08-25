@@ -45,11 +45,13 @@ async function startFakeDaemon(
           method: string;
           params: Record<string, unknown>;
         };
-        const result =
+        void Promise.resolve(
           msg.method === 'protocol/hello'
             ? { protocolVersion: PROTOCOL_VERSION, managerVersion: 'test' }
-            : respond(msg.params);
-        socket.write(`${JSON.stringify({ type: 'response', id: msg.id, result })}\n`);
+            : respond(msg.params),
+        ).then((result) => {
+          socket.write(`${JSON.stringify({ type: 'response', id: msg.id, result })}\n`);
+        });
       }
     });
   });
@@ -68,7 +70,9 @@ afterEach(() => {
   }
 });
 
-describe('forwardMcpRequest', () => {
+const hasUnixSockets = process.platform !== 'win32';
+
+describe.skipIf(!hasUnixSockets)('forwardMcpRequest unix socket', () => {
   it('把 sessionId / server / op / params 原样交给 daemon,并回传 payload', async () => {
     const sock = tmpSock('ok');
     const seen: Record<string, unknown>[] = [];
@@ -93,6 +97,26 @@ describe('forwardMcpRequest', () => {
     });
   });
 
+  it('listTools 可注入短超时,daemon 不回就不干等', async () => {
+    const sock = tmpSock('hang-list');
+    await startFakeDaemon(sock, () => new Promise(() => undefined));
+
+    const started = Date.now();
+    const result = await forwardMcpRequest(
+      { sockPath: sock, sessionId: 's-hang', server: 'cindy_browser' },
+      'listTools',
+      undefined,
+      40,
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('unreachable');
+    expect(result.errorCode).toBe('HOST_NOT_READY');
+    expect(result.message).toMatch(/timed out after 40ms/i);
+  });
+});
+
+describe('forwardMcpRequest', () => {
   it('daemon 不在时立刻返回 HOST_NOT_READY,不挂起', async () => {
     const result = await forwardMcpRequest(
       { sockPath: tmpSock('missing'), sessionId: 's-2', server: 'cindy_computer' },

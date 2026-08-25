@@ -21,6 +21,7 @@ import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  MCP_PROXY_LIST_TOOLS_TIMEOUT_MS,
   type McpProxyParams,
   type McpProxyResult,
 } from '@cindy/maker-cc-manager';
@@ -109,6 +110,22 @@ function failure(
   return { ok: false, errorCode, message };
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /**
  * 取(或建)一个连到桌面进程内 MCP server 的内存客户端。
  *
@@ -173,9 +190,11 @@ async function ensureEntry(
  */
 export async function handleDesktopMcpProxy(
   params: McpProxyParams,
-  opts: { workingDir: string },
+  opts: { workingDir: string; listToolsTimeoutMs?: number },
 ): Promise<McpProxyResult> {
   const { sessionId, server, op } = params;
+  const started = Date.now();
+  const listToolsTimeoutMs = opts.listToolsTimeoutMs ?? MCP_PROXY_LIST_TOOLS_TIMEOUT_MS;
   if (!PROXYABLE_SERVERS.has(server)) {
     return failure('HOST_NOT_READY', `server not proxyable: ${server}`);
   }
@@ -193,17 +212,40 @@ export async function handleDesktopMcpProxy(
   }
 
   let entry: ProxyEntry;
+  const pending = ensureEntry(provider, ctx, server);
   try {
-    entry = await ensureEntry(provider, ctx, server);
+    entry = await withTimeout(
+      pending,
+      listToolsTimeoutMs,
+      `mcp proxy ${server} connect`,
+    );
   } catch (err) {
+    const key = entryKey(sessionId, server);
+    if (entries.get(key) === pending) entries.delete(key);
+    void pending
+      .then((late) => late.dispose())
+      .catch(() => {
+        /* 超时后才连上的实例不能留着 */
+      });
     const message = err instanceof Error ? err.message : String(err);
-    log.warn('proxy entry setup failed', { server, sessionId, message });
+    const ms = Date.now() - started;
+    log.warn('proxy entry setup failed', { server, sessionId, op, ms, message });
     return failure('HOST_NOT_READY', message);
   }
 
   try {
     if (op === 'listTools') {
-      const payload = await entry.client.listTools();
+      const remaining = listToolsTimeoutMs - (Date.now() - started);
+      if (remaining <= 0) {
+        log.warn('mcp proxy timed out', { server, sessionId, op, ms: Date.now() - started });
+        return failure('HOST_NOT_READY', `mcp proxy ${server} listTools timed out after ${listToolsTimeoutMs}ms`);
+      }
+      const payload = await withTimeout(
+        entry.client.listTools(),
+        remaining,
+        `mcp proxy ${server} listTools`,
+      );
+      log.info('mcp proxy ok', { server, sessionId, op, ms: Date.now() - started });
       return { ok: true, payload };
     }
     const callParams = (params.params ?? {}) as { name: string; arguments?: unknown };
@@ -211,11 +253,13 @@ export async function handleDesktopMcpProxy(
       name: callParams.name,
       arguments: (callParams.arguments ?? {}) as Record<string, unknown>,
     });
+    log.info('mcp proxy ok', { server, sessionId, op, ms: Date.now() - started });
     return { ok: true, payload };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    log.warn('proxy call failed', { server, sessionId, op, message });
-    return failure('CALL_FAILED', message);
+    const ms = Date.now() - started;
+    log.warn('proxy call failed', { server, sessionId, op, ms, message });
+    return failure(message.includes('timed out after') ? 'HOST_NOT_READY' : 'CALL_FAILED', message);
   }
 }
 

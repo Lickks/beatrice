@@ -10,6 +10,8 @@ import {
   isRpcResponse,
   isRpcNotification,
   makeRpcError,
+  mcpProxyDesktopTimeoutMs,
+  mcpProxyForwardTimeoutMs,
 } from '../src/protocol.js';
 
 describe('protocol constants', () => {
@@ -22,8 +24,17 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle for the desktop MCP proxy (cindy_browser)', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.13');
+  it('bumps the daemon bundle for desktop MCP listTools 短超时', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.14');
+  });
+
+  it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {
+    expect(mcpProxyDesktopTimeoutMs('listTools')).toBe(5_000);
+    expect(mcpProxyDesktopTimeoutMs('callTool')).toBe(180_000);
+    expect(mcpProxyForwardTimeoutMs('listTools')).toBe(8_000);
+    expect(mcpProxyForwardTimeoutMs('callTool')).toBe(195_000);
+    expect(mcpProxyForwardTimeoutMs('listTools')).toBeGreaterThan(mcpProxyDesktopTimeoutMs('listTools'));
+    expect(mcpProxyForwardTimeoutMs('callTool')).toBeGreaterThan(mcpProxyDesktopTimeoutMs('callTool'));
   });
 
   it('METHODS has expected method names', () => {
