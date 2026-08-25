@@ -288,9 +288,6 @@ describe('ReviewTabBody compact source dropdown', () => {
     expect(await screen.findByRole('menuitem', { name: /commit 0/ })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /commit 23/ })).toBeTruthy();
     expect(screen.getAllByRole('menuitem').filter((item) => item.textContent?.includes('commit '))).toHaveLength(24);
-    const scroller = screen.getByTestId('review-commit-submenu-scroll');
-    expect(scroller.className).toContain('overflow-y-auto');
-    expect(scroller.parentElement?.className).toContain('overflow-hidden');
   });
 });
 

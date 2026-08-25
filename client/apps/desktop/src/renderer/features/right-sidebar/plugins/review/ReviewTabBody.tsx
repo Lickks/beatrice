@@ -146,7 +146,6 @@ const SECTION_ACTION_REVEAL_CLASS = 'invisible opacity-0 transition-opacity grou
 // 240px 实际 RSB 宽校准:240px 只能容纳 source + 统计 + 主操作 / 跳转 / More
 // 三个图标;420px 起可放回次级图标;560px 起恢复分支信息、文本主按钮和独立 Push 文案。
 const EMPTY_SOURCE_COUNTS: { unstaged?: number; staged?: number; branch?: number; lastTurn?: number } = {};
-const COMMIT_SUBMENU_SCROLL_CLASS = 'max-h-[min(32rem,70vh)] overflow-y-auto overscroll-contain p-1';
 export const REVIEW_TOOLBAR_MINIMAL_MAX_WIDTH_PX = 419;
 export const REVIEW_TOOLBAR_COMPACT_MAX_WIDTH_PX = 559;
 export const REVIEW_BATCH_ICON_ONLY_MAX_WIDTH_PX = 419;
@@ -2461,13 +2460,8 @@ export const SourceDropdown = memo(function SourceDropdown({
           <DropdownMenuSubContent
             sideOffset={6}
             collisionPadding={8}
-            className="w-[min(20rem,calc(100vw-24px))] overflow-hidden rounded-[8px] border border-[var(--cmd-palette-border)] bg-[var(--panel-bg)] p-0 shadow-[var(--shadow-menu)]"
+            className="max-h-80 w-[min(20rem,calc(100vw-24px))] overflow-y-auto rounded-[8px] border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] p-1 shadow-[var(--shadow-menu)]"
           >
-            <div
-              data-testid="review-commit-submenu-scroll"
-              className={COMMIT_SUBMENU_SCROLL_CLASS}
-              onWheel={(event) => event.stopPropagation()}
-            >
               {commitsError ? (
                 <>
                   <DropdownMenuItem
@@ -2528,7 +2522,6 @@ export const SourceDropdown = memo(function SourceDropdown({
                   </DropdownMenuItem>
                 );
               })}
-            </div>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         {directOptions.slice(2).map((option) => (
