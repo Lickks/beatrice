@@ -959,8 +959,10 @@ describe('远程交互接线不变式', () => {
     expect(syncEnd).toBeGreaterThan(syncStart);
     const syncBody = chatInputSrc.slice(syncStart, syncEnd);
     expect(syncBody).toContain('patchVendorPrefsPreservingModelChoice');
-    expect(syncBody).toContain('markModelChoice ? patchVendorPrefs : patchVendorPrefsPreservingModelChoice');
-    expect(syncBody).toContain("opts.markModelChoice === true");
+    expect(syncBody).toMatch(
+      /markModelChoice\s*\?\s*patchVendorPrefs\s*:\s*patchVendorPrefsPreservingModelChoice/,
+    );
+    expect(syncBody).toContain('opts.markModelChoice === true');
     expect(syncBody).toContain('markModelChoice');
     expect(syncBody).toContain('{ model: modelId, providerId: activeProviderId ?? null }');
     expect(syncBody).not.toContain(': { model: modelId }');
@@ -977,7 +979,7 @@ describe('远程交互接线不变式', () => {
       'markModelChoice === false ? patchVendorPrefsPreservingModelChoice : patchVendorPrefs',
     );
     expect(appSrc).toContain('model: modelId');
-    expect(appSrc).not.toContain("markModelChoice === false ? {} : { model: modelId }");
+    expect(appSrc).not.toContain('markModelChoice === false ? {} : { model: modelId }');
 
     const draftSrc = read('state/newMakerDraft.ts');
     expect(draftSrc).toContain('if (!opts.markModelChoice && modelChosen[vendor] === true)');

@@ -1003,6 +1003,7 @@ export function ChatInput({
   const recommendationRef = useRef(recommendation);
   recommendationRef.current = recommendation;
   const showRecommendationRef = useRef(false);
+  const acceptPromptRecommendationRef = useRef<() => boolean>(() => false);
   // session 切换时 ChatInput/Editor 会复用；推荐资格必须等目标草稿完成水合后再判断。
   const [composerHydrationGeneration, setComposerHydrationGeneration] = useState(0);
   // 完整输入框空判断:不仅检查 ProseMirror 文档是否为空,还检查附件、浏览器评论和语音稿。
@@ -2410,23 +2411,10 @@ export function ChatInput({
           !event.altKey &&
           !event.repeat &&
           !event.isComposing &&
-          showRecommendationRef.current &&
-          recommendedPromptRef.current &&
-          !composerMutationLockedRef.current
+          acceptPromptRecommendationRef.current()
         ) {
-          if (composerFullyEmptyRef.current()) {
-            const prompt = recommendedPromptRef.current;
-            if (!prompt) return false;
-            event.preventDefault();
-            const activeRecommendation = recommendationRef.current;
-            // 先消费 Store 条目(overlay 与正文同位置,不先撤会有一帧重叠),再插入文本。
-            showRecommendationRef.current = false;
-            if (sessionId && activeRecommendation) {
-              dismissPromptRecommendation(sessionId, activeRecommendation.revision);
-            }
-            view.dispatch(view.state.tr.insertText(prompt));
-            return true;
-          }
+          event.preventDefault();
+          return true;
         }
 
         // cycle-permission-mode (registry 默认 Shift+Tab, 用户可改绑) —— 输入框
@@ -4457,10 +4445,11 @@ export function ChatInput({
       turnGenRef.current += 1;
       showRecommendationRef.current = false;
       if (sourceSessionId) dismissPromptRecommendation(sourceSessionId);
-      // Local/SSH sends keep the live composer while references and runtime
-      // settings settle; remote sends must stay editable after their
-      // click-time snapshot is cleared. A background source send after a
-      // session switch must not lock the newly restored composer.
+      // Local/SSH lock the live composer only while the click-time document
+      // is still on screen (reference hydration / preflight). After the
+      // optimistic clear, the editor must stay editable for the next message.
+      // A background source send after a session switch must not lock the
+      // newly restored composer.
       const lockCurrentComposer =
         !optimisticallyClearRemoteComposer && storageKeyForDraftRef.current === sourceStorageKey;
       if (lockCurrentComposer) {
@@ -5128,6 +5117,31 @@ export function ChatInput({
     [onQueueSteer],
   );
 
+  const acceptPromptRecommendation = useCallback((): boolean => {
+    if (
+      !editor ||
+      editor.isDestroyed ||
+      !showRecommendationRef.current ||
+      !recommendedPromptRef.current ||
+      !composerFullyEmptyRef.current() ||
+      composerMutationLockedRef.current
+    ) {
+      return false;
+    }
+    const prompt = recommendedPromptRef.current;
+    const activeRecommendation = recommendationRef.current;
+    // 与 Tab 接受保持同一消费顺序：先撤 overlay，再同步写入正文，让本次点击
+    // 复用完整发送链；若后续预检失败，推荐词仍作为普通草稿留在输入框供重试。
+    showRecommendationRef.current = false;
+    if (sessionId && activeRecommendation) {
+      dismissPromptRecommendation(sessionId, activeRecommendation.revision);
+    }
+    editor.view.dispatch(editor.state.tr.insertText(prompt));
+    editor.commands.focus('end');
+    return true;
+  }, [editor, sessionId]);
+  acceptPromptRecommendationRef.current = acceptPromptRecommendation;
+
   const handleClickSend = useCallback(
     async (deliveryMode: MessageDeliveryMode = 'queue') => {
       await dispatchSend(deliveryMode);
@@ -5289,13 +5303,10 @@ export function ChatInput({
         opts.remoteDeviceId ?? getSessionDeviceId(sessionId) ?? deviceLinkDeviceId;
       const markModelChoice = opts.markModelChoice === true;
       if (!remoteDeviceId) {
-        const vendor =
-          agentKind === 'codex'
-            ? 'codex'
-            : agentKind === 'pi'
-              ? 'pi'
-              : 'cc';
-        const persistPrefs = markModelChoice ? patchVendorPrefs : patchVendorPrefsPreservingModelChoice;
+        const vendor = agentKind === 'codex' ? 'codex' : agentKind === 'pi' ? 'pi' : 'cc';
+        const persistPrefs = markModelChoice
+          ? patchVendorPrefs
+          : patchVendorPrefsPreservingModelChoice;
         persistPrefs(vendor, {
           // 换模才带配对并打标记。本机只改思考档 / Fast 不写回活动模型,
           // 避免未打标用户把区域默认改成当前任务模型。
@@ -5756,10 +5767,7 @@ export function ChatInput({
 
       // model-only 不改变当前生效来源；effort 能力也必须按该来源精确解析，避免同 id 的
       // 内置模型档位穿进 BYOM。恢复优先级:模型预设 > 旧 per-model 记忆 > 沿用当前 > 模型默认。
-      const { efforts, defaultEffort } = resolveModelEfforts(
-        newModelId,
-        effectiveSourceId,
-      );
+      const { efforts, defaultEffort } = resolveModelEfforts(newModelId, effectiveSourceId);
       const providerEffort =
         modelMemory && currentModelAgentKind && effectiveSourceId
           ? modelMemory.getEffort(currentModelAgentKind, effectiveSourceId, newModelId)
@@ -6609,7 +6617,7 @@ export function ChatInput({
 
   const hasMessage = !isEditorEmpty(editor);
   renderSnapshotRef.current = composerRenderSnapshot(trigger, hasMessage);
-  const canSend = hasMessage || hasAttachments || browserComments.length > 0;
+  const hasComposerPayload = hasMessage || hasAttachments || browserComments.length > 0;
   // 推荐 overlay 的可见判据 —— overlay 与 Tab 接受共用同一函数。
   // 本仓 composer 无语音输入,hasVoiceDraftText 判据整条去掉(不是传 false)。
   const showRecommendationOverlay = shouldShowComposerPromptRecommendation({
@@ -6626,6 +6634,8 @@ export function ChatInput({
   });
   // handleKeyDown 的稳定闭包只按真实可见性接受 Tab,避免隐藏推荐被误填入。
   showRecommendationRef.current = showRecommendationOverlay;
+  // 可见推荐本身就是一次可发送输入:按钮点击时会先把它同步写入正文,再走现有发送链。
+  const canSend = hasComposerPayload || showRecommendationOverlay;
   const sendButtonDisabled = Boolean(
     disabled ||
     // 空態:当前 agent 无已连接来源 → Send 禁用(设计 Q7NYAD「send 置灰」),引导用户先去连接来源。
@@ -7058,23 +7068,27 @@ export function ChatInput({
                 {showRecommendationOverlay && (
                   <div
                     className={cn(
-                      'pointer-events-none absolute left-0 top-0 flex w-full min-w-0 items-center truncate py-[3px]',
+                      'pointer-events-none absolute left-0 top-0 inline-flex max-w-full min-w-0 items-center py-[3px]',
                       'text-15 leading-[1.467] font-normal',
                       'text-[var(--chat-input-placeholder-subtle)]',
                     )}
-                    aria-hidden="true"
                   >
-                    <span className="min-w-0 flex-1 truncate">{recommendedPrompt}</span>
-                    <kbd
+                    <span className="min-w-0 truncate" aria-hidden="true">
+                      {recommendedPrompt}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`${t('newChat.chatInput.recommendationShortcut')}: ${recommendedPrompt ?? ''}`}
                       className={cn(
-                        'ml-1.5 inline-flex shrink-0 items-center rounded-full border',
-                        'border-[var(--chat-input-border)] bg-[var(--perm-code-bg)]',
-                        'px-1 py-[1px] text-11 font-normal',
-                        'text-[var(--status-bar-meta)]',
+                        'pointer-events-auto ml-1 inline-flex h-4 min-w-[22px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-current',
+                        'bg-transparent px-0.5 text-11 font-normal leading-none text-inherit',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
                       )}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={acceptPromptRecommendation}
                     >
                       {t('newChat.chatInput.recommendationShortcut')}
-                    </kbd>
+                    </button>
                   </div>
                 )}
             </div>

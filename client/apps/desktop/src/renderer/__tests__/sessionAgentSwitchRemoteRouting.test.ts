@@ -184,26 +184,28 @@ describe('isAgentSwitchResponseFresh（远程意图读回的新鲜度守卫）',
   };
 
   it('在途期间无人改动 → 应用读回结果', async () => {
-    const { isAgentSwitchResponseFresh } = await import('@/components/new-chat/agentSwitchConfirmation');
+    const { isAgentSwitchResponseFresh } =
+      await import('@/components/new-chat/agentSwitchConfirmation');
     expect(isAgentSwitchResponseFresh(base)).toBe(true);
   });
 
   it('effect 已清理(切走会话)→ 丢弃', async () => {
-    const { isAgentSwitchResponseFresh } = await import('@/components/new-chat/agentSwitchConfirmation');
+    const { isAgentSwitchResponseFresh } =
+      await import('@/components/new-chat/agentSwitchConfirmation');
     expect(isAgentSwitchResponseFresh({ ...base, cancelled: true })).toBe(false);
   });
 
   it('本端 ABA:点选登记后又撤销 → 写序号已变,丢弃', async () => {
-    const { isAgentSwitchResponseFresh } = await import('@/components/new-chat/agentSwitchConfirmation');
+    const { isAgentSwitchResponseFresh } =
+      await import('@/components/new-chat/agentSwitchConfirmation');
     expect(isAgentSwitchResponseFresh({ ...base, writeSeqNow: 5 })).toBe(false);
   });
 
   it('外部 ABA:另一窗口 / 被控端把意图改成非空又清回 null → 修订号已变,丢弃', async () => {
-    const { isAgentSwitchResponseFresh } = await import('@/components/new-chat/agentSwitchConfirmation');
+    const { isAgentSwitchResponseFresh } =
+      await import('@/components/new-chat/agentSwitchConfirmation');
     // 外部回流不经本端点选,writeSeq 不动;值也回到发起时的 null —— 只有修订号能识别。
-    expect(
-      isAgentSwitchResponseFresh({ ...base, writeSeqNow: 3, intentRevNow: 9 }),
-    ).toBe(false);
+    expect(isAgentSwitchResponseFresh({ ...base, writeSeqNow: 3, intentRevNow: 9 })).toBe(false);
   });
 });
 
@@ -337,7 +339,7 @@ describe('agentSwitchCoordinator（串行链与写序号按 session，跨组件�
     mod.__resetAgentSwitchCoordinatorForTests();
     return mod;
   };
-  const deferred = <T,>() => {
+  const deferred = <T>() => {
     let resolve!: (v: T) => void;
     const promise = new Promise<T>((r) => {
       resolve = r;
@@ -510,11 +512,8 @@ describe('agentSwitchCoordinator（串行链与写序号按 session，跨组件�
   });
 
   it('发送检查与登记原子化:切换在途时拒绝,外层准备 token 与共享发送边界可嵌套', async () => {
-    const {
-      beginAgentSwitchOperation,
-      hasPendingAgentSendDispatch,
-      tryBeginAgentSendDispatch,
-    } = await load();
+    const { beginAgentSwitchOperation, hasPendingAgentSendDispatch, tryBeginAgentSendDispatch } =
+      await load();
     const finishSwitch = beginAgentSwitchOperation('s1');
     expect(tryBeginAgentSendDispatch('s1')).toBeNull();
     expect(hasPendingAgentSendDispatch('s1')).toBe(false);
@@ -618,9 +617,12 @@ describe('makerChatStore 共享发送边界', () => {
     const coordinator = await import('@/lib/agentSwitchCoordinator');
     coordinator.__resetAgentSwitchCoordinatorForTests();
     let rejectRetry!: (reason: Error) => void;
-    const retryLastError = vi.fn(() => new Promise<never>((_resolve, reject) => {
-      rejectRetry = reject;
-    }));
+    const retryLastError = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectRetry = reject;
+        }),
+    );
     vi.stubGlobal('window', {
       electronAPI: { maker: { input: { retryLastError } } },
     });
@@ -641,9 +643,12 @@ describe('makerChatStore 共享发送边界', () => {
     const coordinator = await import('@/lib/agentSwitchCoordinator');
     coordinator.__resetAgentSwitchCoordinatorForTests();
     let rejectCompact!: (reason: Error) => void;
-    const compact = vi.fn(() => new Promise<never>((_resolve, reject) => {
-      rejectCompact = reject;
-    }));
+    const compact = vi.fn(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectCompact = reject;
+        }),
+    );
     vi.stubGlobal('window', { electronAPI: { maker: { input: { compact } } } });
     const { makerChatStore } = await import('@/lib/makerChatStore');
 
@@ -838,10 +843,7 @@ describe('ChatInput 的入口门控与调用路由', () => {
       compactSession,
     );
     const resumeQueue = storeSource.indexOf('function resumeQueue(');
-    const resumeBegin = storeSource.indexOf(
-      'runAgentDispatchProjectionOperation(',
-      resumeQueue,
-    );
+    const resumeBegin = storeSource.indexOf('runAgentDispatchProjectionOperation(', resumeQueue);
     const steerMessage = storeSource.indexOf('function steerMessage(');
     const steerBegin = storeSource.indexOf('return withAgentSendDispatch(', steerMessage);
     const steerQueuedMessage = storeSource.indexOf('function steerQueuedMessage(');
