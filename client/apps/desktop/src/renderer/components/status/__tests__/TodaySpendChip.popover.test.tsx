@@ -93,6 +93,15 @@ vi.mock('@/hooks/useClaudeSubscriptionUsage', () => ({
   requestClaudeSubscriptionRefresh: vi.fn(),
   useClaudeSubscriptionUsage: () => mocks.claudeSnapshot,
 }));
+vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
+  useAwbClaudeSubscriptionUsage: () => ({
+    snapshot: null,
+    available: false,
+    reason: null,
+    status: 'idle',
+    refresh: vi.fn(),
+  }),
+}));
 vi.mock('@/hooks/useCodexRuntimeRoute', () => ({
   useCodexRuntimeRoute: () => ({ authInjection: null }),
 }));

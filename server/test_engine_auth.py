@@ -6,8 +6,10 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from awb_server import engine_auth
 
@@ -44,6 +46,9 @@ class EngineAuthTests(unittest.TestCase):
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
         engine_auth._refresh_inflight = False  # type: ignore[attr-defined]
         engine_auth._last_write_error = None  # type: ignore[attr-defined]
+        engine_auth._clear_usage_cache()  # type: ignore[attr-defined]
+        engine_auth._usage_in_flight = False  # type: ignore[attr-defined]
+        engine_auth._claude_code_version = None  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
     def test_default_mode_gateway(self) -> None:
@@ -564,6 +569,146 @@ class EngineAuthTests(unittest.TestCase):
         self.assertFalse(status.ready)
         self.assertEqual(status.status, "host_store_readonly")
         self.assertIn("不可写", str(status.error))
+
+    def test_parse_oauth_usage_limits_schema(self) -> None:
+        snapshot = engine_auth.parse_oauth_usage_response(
+            {
+                "five_hour": {
+                    "utilization": 55.0,
+                    "resets_at": "2026-07-02T13:00:00.539734+00:00",
+                },
+                "seven_day": {
+                    "utilization": 11.0,
+                    "resets_at": "2026-07-09T08:00:00.539755+00:00",
+                },
+                "extra_usage": {"is_enabled": False},
+                "limits": [
+                    {
+                        "kind": "session",
+                        "percent": 55,
+                        "severity": "normal",
+                        "resets_at": "2026-07-02T13:00:00.539734+00:00",
+                    },
+                    {
+                        "kind": "weekly_all",
+                        "percent": 11,
+                        "severity": "normal",
+                        "resets_at": "2026-07-09T08:00:00.539755+00:00",
+                    },
+                    {
+                        "kind": "weekly_scoped",
+                        "percent": 22,
+                        "severity": "normal",
+                        "resets_at": "2026-07-09T08:00:00.540080+00:00",
+                        "scope": {"model": {"id": None, "display_name": "Fable"}},
+                    },
+                ],
+            },
+            now_ms=1_800_000_000_000,
+        )
+        assert snapshot is not None
+        self.assertEqual(snapshot["fiveHour"]["utilization"], 55)
+        self.assertEqual(snapshot["sevenDay"]["utilization"], 11)
+        self.assertEqual(snapshot["scoped"][0]["modelDisplayName"], "Fable")
+        self.assertIsNone(snapshot["extraUsage"])
+        self.assertNotIn("accessToken", snapshot)
+
+    def test_subscription_usage_gateway_unavailable(self) -> None:
+        out = engine_auth.subscription_usage_snapshot()
+        self.assertFalse(out["available"])
+        self.assertEqual(out["reason"], "gateway")
+        self.assertTrue(out["shared"])
+
+    def test_subscription_usage_fetches_without_leaking_token(self) -> None:
+        self.store.get_platform_setting.return_value = {
+            "mode": engine_auth.MODE_SUBSCRIPTION
+        }
+        engine_auth.save_oauth(
+            {
+                "accessToken": "secret-access-token-xyz",
+                "refreshToken": "secret-refresh",
+                "subscriptionType": "max",
+                "scopes": ["user:inference"],
+            }
+        )
+        body = json.dumps(
+            {
+                "limits": [
+                    {
+                        "kind": "session",
+                        "percent": 40,
+                        "severity": "normal",
+                        "resets_at": 1_800_000_100,
+                    }
+                ]
+            }
+        ).encode("utf-8")
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return body
+
+        captured: dict[str, str] = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["authorization"] = req.get_header("Authorization") or ""
+            captured["anthropic-beta"] = req.get_header("Anthropic-beta") or ""
+            captured["user-agent"] = req.get_header("User-agent") or ""
+            return _Resp()
+
+        with patch("awb_server.engine_auth.urllib.request.urlopen", side_effect=fake_urlopen):
+            out = engine_auth.subscription_usage_snapshot()
+        self.assertTrue(out["available"])
+        self.assertEqual(out["fiveHour"]["utilization"], 40)
+        self.assertEqual(out["subscriptionType"], "max")
+        self.assertTrue(out["shared"])
+        dumped = json.dumps(out)
+        self.assertNotIn("secret-access-token-xyz", dumped)
+        self.assertNotIn("secret-refresh", dumped)
+        self.assertEqual(captured["url"], engine_auth.CLAUDE_OAUTH_USAGE_URL)
+        self.assertTrue(captured["authorization"].startswith("Bearer "))
+        self.assertEqual(captured["anthropic-beta"], engine_auth.ANTHROPIC_OAUTH_BETA)
+        self.assertTrue(captured["user-agent"].startswith("claude-code/"))
+
+    def test_subscription_usage_rate_limit_keeps_cache(self) -> None:
+        self.store.get_platform_setting.return_value = {
+            "mode": engine_auth.MODE_SUBSCRIPTION
+        }
+        engine_auth.save_oauth(
+            {"accessToken": "at-1", "refreshToken": "rt-1", "scopes": ["user:inference"]}
+        )
+        cached = {
+            "fiveHour": {"utilization": 12, "resetsAt": 99, "severity": "normal"},
+            "sevenDay": None,
+            "scoped": [],
+            "extraUsage": None,
+            "source": "oauth-endpoint",
+            "updatedAt": 1,
+        }
+        engine_auth._usage_cache = cached  # type: ignore[attr-defined]
+        engine_auth._usage_cache_at = 0.0  # type: ignore[attr-defined]
+        engine_auth._usage_cache_fingerprint = engine_auth._fingerprint("at-1")  # type: ignore[attr-defined]
+
+        def boom(*_a, **_k):
+            raise urllib.error.HTTPError(
+                engine_auth.CLAUDE_OAUTH_USAGE_URL,
+                429,
+                "rate",
+                hdrs={},
+                fp=BytesIO(b""),
+            )
+
+        with patch("awb_server.engine_auth.urllib.request.urlopen", side_effect=boom):
+            out = engine_auth.subscription_usage_snapshot(force=True)
+        self.assertTrue(out["available"])
+        self.assertEqual(out["fiveHour"]["utilization"], 12)
 
 
 if __name__ == "__main__":

@@ -47,10 +47,12 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toContain('https://chatgpt.com/codex/settings/usage');
     expect(source).toContain('https://accounts.x.ai');
     expect(source).toContain('https://claude.ai/settings/usage');
-    // 网关 / 托管账号这一路 URL 落到 null(点击无跳转);其余三路指向各自公开看板。
+    // 网关 / 托管账号 / AWB 节点共享订阅这一路 URL 落到 null(点击无跳转);
+    // 本机三路指向各自公开看板。AWB 不跳 claude.ai，避免打开操作者自己的号。
     expect(source).toMatch(
-      /usesXaiQuotaForm\s*\?\s*XAI_ACCOUNT_URL\s*:\s*isCodexOauth \|\| isChatgptBridge\s*\?\s*CODEX_USAGE_DASHBOARD_URL\s*:\s*isClaudeSubscription\s*\?\s*CLAUDE_USAGE_DASHBOARD_URL\s*:\s*null/,
+      /usesXaiQuotaForm\s*\?\s*XAI_ACCOUNT_URL\s*:\s*isCodexOauth \|\| isChatgptBridge\s*\?\s*CODEX_USAGE_DASHBOARD_URL\s*:\s*isLocalClaudeSubscription\s*\?\s*CLAUDE_USAGE_DASHBOARD_URL\s*:\s*null/,
     );
+    expect(source).toContain('isDeviceLinkRemote || isAwbClaudeSubscriptionForm');
     expect(source).toContain('todaySpend.openCodexUsage');
     expect(source).toContain('todaySpend.openXaiUsage');
     expect(source).toContain('todaySpend.openClaudeUsage');
@@ -83,7 +85,7 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toContain('todaySpend.xai.noQuotaDetail');
     // bridge 形态优先于 Claude 订阅形态(model 前缀决定实际消耗的额度);device-link 远程不读本机订阅余量
     expect(source).toContain(
-      'isClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote',
+      'isLocalClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote',
     );
   });
 
@@ -115,8 +117,11 @@ describe('TodaySpendChip dashboard routing', () => {
     );
     // 渲染走专属分支:估算价值 / 累计 cost 有哪个显哪个,不显示本机限额窗口
     expect(source).toContain('if (isDeviceLinkRemote) {');
-    // 看板链接对 device-link 落 null(额度属于被控端账号,本机浏览器打开的是控制端账号)
-    expect(source).toMatch(/usageDashboardUrl: string \| null = isDeviceLinkRemote\s*\?\s*null/);
+    // 看板链接对 device-link / AWB 节点共享订阅都落 null
+    // (额度属于被控端或节点账号,本机浏览器打开的是操作者自己的号)
+    expect(source).toMatch(
+      /usageDashboardUrl: string \| null = isDeviceLinkRemote \|\| isAwbClaudeSubscriptionForm\s*\?\s*null/,
+    );
   });
 
   it('does not classify remote Codex sessions from the local runtime route', () => {
@@ -229,11 +234,16 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toContain('function getClaudeChipWindows(');
     expect(source).toContain('function resolveClaudeWeeklyWindow(');
     expect(source).toContain('matchScopedWindowForModel(snapshot.scoped, modelId)');
-    // bridge 模型形态优先(不消耗 Claude 订阅额度),订阅余量 hook 对 bridge 会话关闭;
-    // device-link 远程会话同样不读本机订阅余量
+    // bridge 模型形态优先(不消耗 Claude 订阅额度),本机订阅余量 hook 对 bridge 关闭;
+    // device-link 远程会话同样不读本机订阅余量。AWB 会话改读节点代查快照。
     expect(source).toContain(
-      'isClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote',
+      'isLocalClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote',
     );
+    expect(source).toContain('useAwbClaudeSubscriptionUsage(');
+    expect(source).toContain('isAwbRemoteHostId(remoteHostId)');
+    expect(source).toContain('awbClaudeUsage.available');
+    expect(source).toContain("t('quotaCard.sharedNodeNote')");
+    expect(quotaHoverCardSource).toContain('data-testid="quota-shared-note"');
     expect(source).toContain(
       'const usesClaudeSubscriptionPopover = isClaudeSubscription && !isSubscriptionBridge;',
     );
@@ -288,10 +298,14 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toMatch(
       /const isClaudeGateway =\s*vendorKey === 'cc'\s*&& !isAnyRemoteSession\s*&& !isSubscriptionBridge\s*&& !ccBillingFormPending/,
     );
-    // 远端 Claude 会话恒走网关, 不显示本机订阅余量 (与 Codex 远端口径一致)
+    // SSH 等远端 Claude 会话不显示本机订阅余量; AWB 会话改读节点共享窗口。
     expect(source).toContain(
       "const isRemoteClaudeSession = vendorKey === 'cc' && Boolean(remoteHostId);",
     );
+    expect(source).toContain(
+      "const isAwbClaudeSession = vendorKey === 'cc' && isAwbRemoteHostId(remoteHostId);",
+    );
+    expect(localeSources.every((locale) => locale.includes('"sharedNodeNote"'))).toBe(true);
     // 订阅判定: 显式选 Anthropic; 默认路由优先用 proxy 观察到的会话生效路由
     // (spawn 凭证冻结, 活性重算会发散), 无观察值回落「无网关 key 且连了 Claude
     // OAuth」启发式 (新会话下一次 spawn 恰按当前凭证决定)
@@ -393,7 +407,9 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toContain(
       'if (isChatgptBridge) {\n' +
         '      requestCodexAccountRefresh();\n' +
-        '    } else if (isClaudeSubscription && !usesCodexQuotaForm) {\n' +
+        '    } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {\n' +
+        '      awbClaudeUsage.refresh(true);\n' +
+        '    } else if (isLocalClaudeSubscription && !usesCodexQuotaForm) {\n' +
         '      requestClaudeSubscriptionRefresh();\n' +
         '    }',
     );

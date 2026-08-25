@@ -79,11 +79,13 @@ import {
   useClaudeSubscriptionUsage,
   type ClaudeSubscriptionUsageSnapshot,
 } from '@/hooks/useClaudeSubscriptionUsage';
+import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
 import {
   isClaudeSubscriptionAlerting,
   matchScopedWindowForModel,
   type ClaudeUsageWindow,
 } from '../../../shared/claudeSubscriptionUsage';
+import { isAwbRemoteHostId } from '../../../shared/awbProfile';
 import { useCodexRuntimeRoute } from '@/hooks/useCodexRuntimeRoute';
 import { useCodexRateLimits } from '@/hooks/useCodexRateLimits';
 import { useXaiRateLimit, type XaiRateLimitSnapshot } from '@/hooks/useXaiRateLimit';
@@ -1062,7 +1064,9 @@ export function TodaySpendChip({
   // 时默认路由形态未定 —— 不判订阅也不放行网关 quota 读, 避免 chip 先按一种形态
   // 渲染再闪切(规则 7)。
   // 远端 Claude 会话的额度事实在远端，本机订阅 / Gateway 快照都不能用于展示。
+  // AWB 会话除外：节点代查共享订阅窗口，桌面不碰 OAuth token。
   const isRemoteClaudeSession = vendorKey === 'cc' && Boolean(remoteHostId);
+  const isAwbClaudeSession = vendorKey === 'cc' && isAwbRemoteHostId(remoteHostId);
   // device-link 远程会话不参与默认路由观察:本机 proxy 永远看不到被控端会话的请求,
   // 用本机 OAuth / 网关 key 状态推断只会张冠李戴(形态由下方 device-link 专属分支接管)。
   const isDefaultRouteClaudeSession =
@@ -1072,7 +1076,7 @@ export function TodaySpendChip({
   const observedClaudeRoute = useClaudeSessionRoute(sessionId, isDefaultRouteClaudeSession);
   const ccBillingFormPending = isDefaultRouteClaudeSession && observedClaudeRoute == null
     && (gatewayKeyReconciling || (!hasGatewayKey && claudeOAuthConnected == null));
-  const isClaudeSubscription = !isDeviceLinkRemote && (
+  const isLocalClaudeSubscription = !isDeviceLinkRemote && (
     (
       vendorKey === 'cc'
       && !isRemoteClaudeSession
@@ -1104,6 +1108,14 @@ export function TodaySpendChip({
     && typeof modelId === 'string'
     && modelId.startsWith(XAI_MODEL_PREFIX);
   const isSubscriptionBridge = isChatgptBridge || isXaiBridge;
+  const awbClaudeUsage = useAwbClaudeSubscriptionUsage(
+    isAwbClaudeSession && !isSubscriptionBridge && !isDeviceLinkRemote,
+  );
+  const isAwbClaudeSubscriptionForm =
+    isAwbClaudeSession
+    && !isSubscriptionBridge
+    && awbClaudeUsage.available;
+  const isClaudeSubscription = isLocalClaudeSubscription || isAwbClaudeSubscriptionForm;
   const isRemoteCodexSession = vendorKey === 'codex' && Boolean(remoteHostId);
   const isCodexBudgetModel = typeof modelId === 'string' && modelId.startsWith('codex/');
   const isCodexGatewayBudgetModel =
@@ -1214,11 +1226,14 @@ export function TodaySpendChip({
   // LiteLLM quota 是两种租户的两种语义, 各自拿不到就各自隐藏 —— 不互相兜底。
   const creditUsage = useModelAccessCreditUsage(usesGatewayQuota);
   const creditTotals = React.useMemo(() => resolveCreditTotals(creditUsage), [creditUsage]);
-  // Claude 订阅账号余量 (5h/周/分模型窗口, 端点 + proxy 旁路 headers 双源)。bridge 模型形态
-  // 优先(不消耗 Claude 订阅额度),此时不读。
-  const claudeSubscriptionUsage = useClaudeSubscriptionUsage(
-    isClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote,
+  // 本机 Claude 订阅余量 (5h/周/分模型窗口, 端点 + proxy 旁路 headers 双源)。
+  // AWB 会话改读节点代查快照，不碰桌面 OAuth。
+  const localClaudeSubscriptionUsage = useClaudeSubscriptionUsage(
+    isLocalClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote,
   );
+  const claudeSubscriptionUsage = isAwbClaudeSubscriptionForm
+    ? awbClaudeUsage.snapshot
+    : localClaudeSubscriptionUsage;
   const latestTurnUsage = useLatestTurnUsageSummary(sessionId);
   const quotaCardSessionUsage = toQuotaHoverCardSessionUsage(sessionUsage);
   const quotaCardTurnUsage = toQuotaHoverCardTurnUsage(latestTurnUsage, t);
@@ -1351,24 +1366,24 @@ export function TodaySpendChip({
   // codex-oauth / cc+chatgpt bridge → ChatGPT 用量看板; cc+xai bridge → xAI 账户页;
   // cc Claude 订阅 → claude.ai 用量页; 其余(cc 网关 / codex-api)→ 暂无看板(null,见文件头 TODO)。
   // device-link 远程会话额度属于被控端账号,本机浏览器打开的看板是控制端自己的账号 → 不跳。
-  const usageDashboardUrl: string | null = isDeviceLinkRemote
+  const usageDashboardUrl: string | null = isDeviceLinkRemote || isAwbClaudeSubscriptionForm
     ? null
     : usesXaiQuotaForm
       ? XAI_ACCOUNT_URL
       : isCodexOauth || isChatgptBridge
         ? CODEX_USAGE_DASHBOARD_URL
-        : isClaudeSubscription
+        : isLocalClaudeSubscription
           ? CLAUDE_USAGE_DASHBOARD_URL
           : null;
   // 看板链接行文案:与 usageDashboardUrl 一一对应;网关账号无看板 → null
-  // (tooltip 不显示"打开看板"行,chip 也不可点)。
-  const usageDashboardLabel: string | null = isDeviceLinkRemote
+  // (tooltip 不显示"打开看板"行,chip 也不可点)。AWB 节点共享订阅不跳 claude.ai。
+  const usageDashboardLabel: string | null = isDeviceLinkRemote || isAwbClaudeSubscriptionForm
     ? null
     : usesXaiQuotaForm
       ? t('todaySpend.openXaiUsage')
       : isCodexOauth || isChatgptBridge
         ? t('todaySpend.openCodexUsage')
-        : isClaudeSubscription
+        : isLocalClaudeSubscription
           ? t('todaySpend.openClaudeUsage')
           : null;
   const [windowLabelNowMs, setWindowLabelNowMs] = React.useState(() => Date.now());
@@ -1488,10 +1503,20 @@ export function TodaySpendChip({
     if (!hasPendingResetWindow) return;
     if (isChatgptBridge) {
       requestCodexAccountRefresh();
-    } else if (isClaudeSubscription && !usesCodexQuotaForm) {
+    } else if (isAwbClaudeSubscriptionForm && !usesCodexQuotaForm) {
+      awbClaudeUsage.refresh(true);
+    } else if (isLocalClaudeSubscription && !usesCodexQuotaForm) {
       requestClaudeSubscriptionRefresh();
     }
-  }, [hasPendingResetWindow, isChatgptBridge, isClaudeSubscription, usesCodexQuotaForm, windowLabelNowMs]);
+  }, [
+    hasPendingResetWindow,
+    isChatgptBridge,
+    isAwbClaudeSubscriptionForm,
+    isLocalClaudeSubscription,
+    usesCodexQuotaForm,
+    windowLabelNowMs,
+    awbClaudeUsage.refresh,
+  ]);
 
   const isDashboardClickable = usageDashboardUrl !== null;
   const handleClick = () => {
@@ -1749,6 +1774,7 @@ export function TodaySpendChip({
               dashboardLabel={usageDashboardLabel}
               onOpenDashboard={handleClick}
               dashboardButtonRef={quotaPopoverDashboardButtonRef}
+              note={isAwbClaudeSubscriptionForm ? t('quotaCard.sharedNodeNote') : null}
             />
           </PopoverContent>
         </Popover>

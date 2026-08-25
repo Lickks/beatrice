@@ -62,6 +62,14 @@ ANTHROPIC_API_BASE = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
 CATALOG_TTL_SEC = 300.0
+CLAUDE_OAUTH_USAGE_URL = f"{ANTHROPIC_API_BASE}/api/oauth/usage"
+CLAUDE_OAUTH_USAGE_TIMEOUT_SEC = 5.0
+# 未文档化端点；Cindy / 社区经验 ≥180s 才稳，高频会持续 429。
+USAGE_CACHE_TTL_SEC = 180.0
+USAGE_BACKOFF_INITIAL_SEC = 5 * 60.0
+USAGE_BACKOFF_MAX_SEC = 30 * 60.0
+# UA 缺版本会落进激进限流桶；拿不到 claude --version 时用 pin。
+FALLBACK_CLAUDE_CODE_VERSION = "2.1.186"
 
 # Fallback only when official /v1/models is unreachable or OAuth is missing.
 SUBSCRIPTION_MODELS: list[dict[str, Any]] = [
@@ -110,6 +118,13 @@ _refresh_inflight = False
 _refresh_cond = threading.Condition(_lock)
 _refresh_secret: str | None = None
 _last_write_error: str | None = None
+_usage_cache: dict[str, Any] | None = None
+_usage_cache_at: float = 0.0
+_usage_cache_fingerprint: str | None = None
+_usage_in_flight = False
+_usage_backoff_until: float = 0.0
+_usage_backoff_sec: float = USAGE_BACKOFF_INITIAL_SEC
+_claude_code_version: str | None = None
 
 
 @dataclass
@@ -400,6 +415,7 @@ def invalidate_subscription_catalog_cache() -> None:
         _catalog_cache_source = "static"
         _catalog_last_source = "static"
         _catalog_last_error = None
+    _clear_usage_cache()
 
 
 def set_mode(mode: str, *, actor: str = "admin") -> str:
@@ -703,6 +719,7 @@ def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
+    _clear_usage_cache()
     _schedule_proactive_renewal(oauth)
     return public_subscription_meta(oauth)
 
@@ -769,6 +786,7 @@ def clear_oauth(*, actor: str = "admin") -> None:
         _catalog_cache = None
         _catalog_cache_at = 0.0
         _catalog_last_error = None
+    _clear_usage_cache()
     _cancel_proactive_renewal()
 
 
@@ -1413,3 +1431,332 @@ def subscription_catalog_meta(*, force_refresh: bool = False) -> dict[str, Any]:
         "model_ids": [m.get("id") for m in models[:40]],
         "models": models,
     }
+
+
+def _clear_usage_cache() -> None:
+    global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
+    global _usage_backoff_until, _usage_backoff_sec
+    with _lock:
+        _usage_cache = None
+        _usage_cache_at = 0.0
+        _usage_cache_fingerprint = None
+        _usage_backoff_until = 0.0
+        _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+
+
+def _to_finite_number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n == n and n not in (float("inf"), float("-inf")) else None
+
+
+def _clamp_percent(value: float) -> float:
+    return min(100.0, max(0.0, value))
+
+
+def _to_epoch_seconds(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value == value and value > 0:
+        return int(value)
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            from datetime import datetime
+
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return int(parsed.timestamp())
+        except ValueError:
+            return None
+    return None
+
+
+def _optional_str(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _parse_limit_window(entry: dict[str, Any]) -> dict[str, Any] | None:
+    percent = _to_finite_number(entry.get("percent"))
+    if percent is None:
+        return None
+    return {
+        "utilization": _clamp_percent(percent),
+        "resetsAt": _to_epoch_seconds(entry.get("resets_at")),
+        "severity": _optional_str(entry.get("severity")),
+    }
+
+
+def _parse_legacy_window(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    utilization = _to_finite_number(value.get("utilization"))
+    if utilization is None:
+        return None
+    return {
+        "utilization": _clamp_percent(utilization),
+        "resetsAt": _to_epoch_seconds(value.get("resets_at")),
+        "severity": None,
+    }
+
+
+def _parse_extra_usage(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    is_enabled = value.get("is_enabled") is True
+    utilization = _to_finite_number(value.get("utilization"))
+    used_credits = _to_finite_number(value.get("used_credits"))
+    monthly_limit = _to_finite_number(value.get("monthly_limit"))
+    if not is_enabled and utilization is None and used_credits is None:
+        return None
+    return {
+        "isEnabled": is_enabled,
+        "utilization": None if utilization is None else _clamp_percent(utilization),
+        "usedCredits": used_credits,
+        "monthlyLimit": monthly_limit,
+    }
+
+
+def parse_oauth_usage_response(data: Any, *, now_ms: int) -> dict[str, Any] | None:
+    """Parse GET /api/oauth/usage JSON. Fail-safe: unknown fields skipped."""
+    if not isinstance(data, dict):
+        return None
+    five_hour: dict[str, Any] | None = None
+    seven_day: dict[str, Any] | None = None
+    scoped: list[dict[str, Any]] = []
+    limits = data.get("limits") if isinstance(data.get("limits"), list) else []
+    for raw in limits:
+        if not isinstance(raw, dict):
+            continue
+        window = _parse_limit_window(raw)
+        if window is None:
+            continue
+        kind = _optional_str(raw.get("kind"))
+        if kind == "session":
+            five_hour = window
+        elif kind == "weekly_all":
+            seven_day = window
+        elif kind == "weekly_scoped":
+            scope = raw.get("scope") if isinstance(raw.get("scope"), dict) else None
+            model = scope.get("model") if scope and isinstance(scope.get("model"), dict) else None
+            display_name = _optional_str(model.get("display_name")) if model else None
+            if display_name:
+                scoped.append(
+                    {
+                        **window,
+                        "modelDisplayName": display_name,
+                        "modelId": _optional_str(model.get("id")) if model else None,
+                    }
+                )
+    if five_hour is None:
+        five_hour = _parse_legacy_window(data.get("five_hour"))
+    if seven_day is None:
+        seven_day = _parse_legacy_window(data.get("seven_day"))
+    if not scoped:
+        for raw, display_name in (
+            (data.get("seven_day_opus"), "Opus"),
+            (data.get("seven_day_sonnet"), "Sonnet"),
+        ):
+            window = _parse_legacy_window(raw)
+            if window:
+                scoped.append({**window, "modelDisplayName": display_name, "modelId": None})
+    if five_hour is None and seven_day is None and not scoped:
+        return None
+    return {
+        "fiveHour": five_hour,
+        "sevenDay": seven_day,
+        "scoped": scoped,
+        "extraUsage": _parse_extra_usage(data.get("extra_usage")),
+        "source": "oauth-endpoint",
+        "updatedAt": now_ms,
+    }
+
+
+def _claude_code_version_for_ua() -> str:
+    """claude-code/<version> UA; missing version lands in an aggressive 429 bucket."""
+    global _claude_code_version
+    with _lock:
+        cached = _claude_code_version
+    if cached:
+        return cached
+    version = FALLBACK_CLAUDE_CODE_VERSION
+    import shutil
+    import subprocess
+
+    binary = shutil.which((os.environ.get("AWB_CLAUDE_BIN") or "claude").strip() or "claude")
+    if binary:
+        try:
+            proc = subprocess.run(
+                [binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            text = (proc.stdout or proc.stderr or "").strip()
+            for token in text.replace(",", " ").split():
+                if token[:1].isdigit() and "." in token:
+                    version = token.lstrip("v")
+                    break
+        except (OSError, subprocess.SubprocessError):
+            pass
+    with _lock:
+        _claude_code_version = version
+    return version
+
+
+def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
+    payload = {
+        "available": False,
+        "reason": reason,
+        "shared": True,
+        "fiveHour": None,
+        "sevenDay": None,
+        "scoped": [],
+        "extraUsage": None,
+        "subscriptionType": None,
+        "source": None,
+        "updatedAt": None,
+    }
+    payload.update(extra)
+    return payload
+
+
+def _public_usage_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    subscription_type: str | None,
+) -> dict[str, Any]:
+    return {
+        "available": True,
+        "reason": None,
+        "shared": True,
+        "fiveHour": snapshot.get("fiveHour"),
+        "sevenDay": snapshot.get("sevenDay"),
+        "scoped": list(snapshot.get("scoped") or []),
+        "extraUsage": snapshot.get("extraUsage"),
+        "subscriptionType": subscription_type,
+        "source": snapshot.get("source") or "oauth-endpoint",
+        "updatedAt": snapshot.get("updatedAt"),
+    }
+
+
+def _fetch_oauth_usage(oauth: dict[str, Any]) -> tuple[dict[str, Any] | None | str, str | None]:
+    """Returns (snapshot | 'empty' | None, error_reason)."""
+    token = str(oauth.get("accessToken") or "").strip()
+    if not token:
+        return None, "missing_credentials"
+    version = _claude_code_version_for_ua()
+    ua = f"claude-code/{version}"
+    req = urllib.request.Request(
+        CLAUDE_OAUTH_USAGE_URL,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "anthropic-beta": ANTHROPIC_OAUTH_BETA,
+            "User-Agent": ua,
+        },
+        method="GET",
+    )
+    # urllib 默认 UA 会盖掉 headers 里的 User-Agent；未文档化端点缺这个会进激进 429 桶。
+    req.add_unredirected_header("User-Agent", ua)
+    try:
+        with urllib.request.urlopen(req, timeout=CLAUDE_OAUTH_USAGE_TIMEOUT_SEC) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return None, "unauthorized"
+        if e.code == 429:
+            return None, "rate_limited"
+        log.warning("claude subscription usage HTTP %s", e.code)
+        return None, f"http_{e.code}"
+    except Exception as e:  # noqa: BLE001
+        log.warning("claude subscription usage fetch failed: %s", e)
+        return None, "error"
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return None, "error"
+    snapshot = parse_oauth_usage_response(payload, now_ms=int(time.time() * 1000))
+    if snapshot is None:
+        return "empty", "empty"
+    snapshot["subscriptionType"] = oauth.get("subscriptionType")
+    return snapshot, None
+
+
+def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
+    """Node-shared Claude subscription windows. Never returns the OAuth token."""
+    global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
+    global _usage_in_flight, _usage_backoff_until, _usage_backoff_sec
+    if get_mode() != MODE_SUBSCRIPTION:
+        return _unavailable("gateway")
+    oauth = load_oauth(refresh_if_needed=True)
+    if not oauth or not oauth.get("accessToken"):
+        _clear_usage_cache()
+        return _unavailable("missing_credentials")
+    fingerprint = _fingerprint(str(oauth["accessToken"]))
+    subscription_type = (
+        str(oauth["subscriptionType"]) if oauth.get("subscriptionType") else None
+    )
+    now = time.monotonic()
+    with _lock:
+        if _usage_cache_fingerprint and _usage_cache_fingerprint != fingerprint:
+            _usage_cache = None
+            _usage_cache_at = 0.0
+            _usage_cache_fingerprint = None
+            _usage_backoff_until = 0.0
+            _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+        cached = dict(_usage_cache) if _usage_cache else None
+        cached_at = _usage_cache_at
+        backoff_until = _usage_backoff_until
+        in_flight = _usage_in_flight
+        fresh = cached is not None and (now - cached_at) < USAGE_CACHE_TTL_SEC
+        if cached and not force and (fresh or in_flight):
+            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        if not force and now < backoff_until:
+            if cached:
+                return _public_usage_snapshot(cached, subscription_type=subscription_type)
+            return _unavailable("rate_limited")
+        if in_flight and cached:
+            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        _usage_in_flight = True
+    try:
+        snapshot, reason = _fetch_oauth_usage(oauth)
+        if snapshot == "empty":
+            _clear_usage_cache()
+            return _unavailable("empty")
+        if isinstance(snapshot, dict):
+            with _lock:
+                _usage_cache = dict(snapshot)
+                _usage_cache_at = time.monotonic()
+                _usage_cache_fingerprint = fingerprint
+                _usage_backoff_until = 0.0
+                _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+            return _public_usage_snapshot(
+                snapshot,
+                subscription_type=subscription_type,
+            )
+        if reason == "unauthorized":
+            _clear_usage_cache()
+            return _unavailable("unauthorized")
+        if reason == "rate_limited":
+            with _lock:
+                delay = _usage_backoff_sec
+                _usage_backoff_until = time.monotonic() + delay
+                _usage_backoff_sec = min(delay * 2.0, USAGE_BACKOFF_MAX_SEC)
+            if cached:
+                return _public_usage_snapshot(cached, subscription_type=subscription_type)
+            return _unavailable("rate_limited")
+        if cached:
+            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        return _unavailable(reason or "error")
+    finally:
+        with _lock:
+            _usage_in_flight = False
+
+

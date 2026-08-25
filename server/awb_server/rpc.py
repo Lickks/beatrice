@@ -111,6 +111,7 @@ class RpcRouter:
             "worktree_remove": self.worktree_remove,
             "usage_report": self.usage_report,
             "operator_usage": self.operator_usage,
+            "claude_subscription_usage": self.claude_subscription_usage,
             "model_list": self.model_list,
             "issue_list": self.issue_list,
             "issue_get": self.issue_get,
@@ -195,6 +196,14 @@ class RpcRouter:
         if not data:
             raise RpcError("operator not found", "not_found", 404)
         return data
+
+    def claude_subscription_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """节点共享 Claude 订阅余量（5h / 周限）。token 不出节点。"""
+        require_operator(ctx)
+        from . import engine_auth
+
+        force = bool(params.get("force") or params.get("refresh"))
+        return engine_auth.subscription_usage_snapshot(force=force)
 
     # --- workspace ---
 

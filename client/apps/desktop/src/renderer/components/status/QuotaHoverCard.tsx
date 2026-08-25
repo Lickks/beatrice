@@ -49,6 +49,8 @@ export interface QuotaHoverCardProps {
   onOpenDashboard?: () => void;
   dashboardButtonRef?: React.Ref<HTMLButtonElement>;
   nowMs?: number;
+  /** AWB 节点共享订阅说明；本机 Cindy 订阅不传。 */
+  note?: string | null;
 }
 
 interface DisplayWindow {
@@ -411,6 +413,7 @@ export function QuotaHoverCard({
   onOpenDashboard,
   dashboardButtonRef,
   nowMs = Date.now(),
+  note = null,
 }: QuotaHoverCardProps) {
   const { t, i18n } = useTranslation();
   // 测试可只注入 t；运行时再优先跟随应用当前语言格式化日期。
@@ -486,6 +489,11 @@ export function QuotaHoverCard({
           <>
             <div className="flex items-center gap-2 px-4 pb-2 pt-3 text-xs text-[var(--text-secondary)]">
               <span className="font-medium">Claude</span>
+              {note ? (
+                <span data-testid="quota-shared-note" className="min-w-0 truncate">
+                  {note}
+                </span>
+              ) : null}
               {planLabel ? (
                 <span
                   data-testid="quota-plan-badge"

@@ -37,6 +37,7 @@ vi.mock('react-i18next', () => ({
       if (key === 'quotaCard.latestMessageTitle') return '最近一轮用户请求累计';
       if (key === 'chat.messageActionBar.userTurnCostDetailsTitle') return '本轮明细';
       if (key === 'quotaCard.staleData') return `quotaCard.staleData:${options.minutes}`;
+      if (key === 'quotaCard.sharedNodeNote') return '节点共享订阅';
       return key;
     },
   }),
@@ -239,6 +240,17 @@ describe('QuotaHoverCard', () => {
       <QuotaHoverCard snapshot={makeSnapshot({ subscriptionType: 'max' })} nowMs={NOW_MS} />,
     );
     expect(screen.getByTestId('quota-plan-badge').textContent).toBe('Max');
+  });
+
+  it('shows the shared-node note when AWB supplies one', () => {
+    render(
+      <QuotaHoverCard
+        snapshot={makeSnapshot({ subscriptionType: 'max' })}
+        nowMs={NOW_MS}
+        note="节点共享订阅"
+      />,
+    );
+    expect(screen.getByTestId('quota-shared-note').textContent).toBe('节点共享订阅');
   });
 
   it('renders rejected and warning statuses while omitting allowed', () => {

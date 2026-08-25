@@ -177,6 +177,7 @@ export function registerAwbIpc(): void {
       'issue_get',
       'model_list',
       'operator_usage',
+      'claude_subscription_usage',
       'workspace_list',
       'ssh_host_list',
       'ssh_host_add',
