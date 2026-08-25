@@ -44,11 +44,14 @@ function wrap<T>(p: Promise<T>): Promise<T> {
 // settled rows must not become a stale renderer cache.
 const getInFlight = new Map<string, Promise<Session>>();
 
+export type ListOptions = { includePinned?: boolean };
+
 export async function list(
   limit: number = 20,
   status?: ListStatusFilter,
+  options?: ListOptions,
 ): Promise<Session[]> {
-  return wrap(window.electronAPI.localDb.sessions.list(limit, status));
+  return wrap(window.electronAPI.localDb.sessions.list(limit, status, options));
 }
 
 export async function create(body?: {

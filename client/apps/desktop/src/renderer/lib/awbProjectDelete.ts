@@ -38,6 +38,23 @@ export function isAwbWorkspaceDeletable(name: string | null | undefined): boolea
   return !AWB_PROTECTED_WORKSPACE_NAMES.includes(trimmed);
 }
 
+/**
+ * IPC 窗口（即使 includePinned）仍可能漏掉侧栏内存里的行：置顶后尚未重拉、
+ * 或只存在于某个 filter 桶。按 id 合并，避免重复软删。
+ */
+function mergeListedWithStore(listed: readonly Session[]): Session[] {
+  const byId = new Map<string, Session>();
+  for (const session of listed) byId.set(session.id, session);
+  for (const filter of ['all', 'active', 'archived'] as const) {
+    const cached = sessionsStore.getByFilter(filter);
+    if (!cached) continue;
+    for (const session of cached) {
+      if (!byId.has(session.id)) byId.set(session.id, session);
+    }
+  }
+  return [...byId.values()];
+}
+
 /** 属于该工作区的会话（含归档，不含已删）。 */
 export function selectAwbWorkspaceSessions(
   sessions: readonly Session[],
@@ -73,13 +90,9 @@ export async function deleteAwbProject(workspaceName: string): Promise<DeleteAwb
 
   // 先把要清理的会话取好：Server 删完后再查也行，但本地库与 Server 无关，
   // 提前取可以让删除失败时完全不动本地状态。
-  let doomed: Session[] = [];
-  try {
-    const all = await sessionService.list(1000, 'all');
-    doomed = selectAwbWorkspaceSessions(all, name);
-  } catch (err) {
-    log.warn('list sessions before workspace delete failed', err);
-  }
+  // 列表失败必须中止 —— 否则 pinned / 窗口外 / IPC 失败的会话会留在侧栏。
+  const listed = await sessionService.list(1000, 'all', { includePinned: true });
+  const doomed = selectAwbWorkspaceSessions(mergeListedWithStore(listed), name);
 
   await api.workspaceDelete({ name, confirmName: name });
 

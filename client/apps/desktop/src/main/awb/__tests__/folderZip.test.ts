@@ -156,9 +156,9 @@ describe('packLocalFolderToZip', () => {
   it('rejects when packed zip would exceed maxZipBytes', async () => {
     const root = await makeTempDir();
     await writeFile(path.join(root, 'big.bin'), Buffer.alloc(64 * 1024, 7));
-    await expect(
-      packLocalFolderToZip(root, { maxZipBytes: 32 }),
-    ).rejects.toMatchObject({ code: 'FS_TOO_LARGE' });
+    const err = await packLocalFolderToZip(root, { maxZipBytes: 32 }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'FS_TOO_LARGE', limit: 32, oversized: [] });
+    expect((err as { packedBytes: number }).packedBytes).toBeGreaterThan(32);
   });
 
   // An oversize file must abort the pack, not get dropped: a tree that packs

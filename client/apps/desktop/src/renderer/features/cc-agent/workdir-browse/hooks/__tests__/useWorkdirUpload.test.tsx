@@ -137,6 +137,7 @@ describe('useWorkdirUpload oversize rejection', () => {
       ok: false,
       code: 'FS_TOO_LARGE',
       limit: 2048,
+      packedBytes: 4096,
       oversized: [],
       message: 'packed folder too large',
       uploaded: [],
@@ -147,6 +148,10 @@ describe('useWorkdirUpload oversize rejection', () => {
     await act(async () => { await result.current.uploadFiles(''); });
 
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
-    expect(String(mocks.toastError.mock.calls[0]?.[0] ?? '')).toContain('文件夹整体超过上限');
+    const text = String(mocks.toastError.mock.calls[0]?.[0] ?? '');
+    expect(text).toContain('文件夹整体');
+    expect(text).toContain('4.0 KB');
+    expect(text).toContain('2.0 KB');
+    expect(text).toContain('超出');
   });
 });

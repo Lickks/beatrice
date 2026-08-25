@@ -107,7 +107,16 @@ function formatBytes(n: number): string {
  */
 function describeTooLarge(err: FolderZipTooLargeError): string {
   const limit = formatBytes(err.limit);
-  if (err.oversized.length === 0) return `文件夹整体超过上限 ${limit}，已取消导入`;
+  if (err.oversized.length === 0) {
+    const packed = typeof err.packedBytes === 'number' ? formatBytes(err.packedBytes) : '';
+    const over =
+      typeof err.packedBytes === 'number'
+        ? formatBytes(Math.max(0, err.packedBytes - err.limit))
+        : '';
+    return packed
+      ? `文件夹整体 ${packed}，超过上限 ${limit}（超出 ${over}），已取消导入`
+      : `文件夹整体超过上限 ${limit}，已取消导入`;
+  }
   const shown = err.oversized
     .slice(0, 3)
     .map((o) => `${path.basename(o.localPath)} (${formatBytes(o.size)})`)

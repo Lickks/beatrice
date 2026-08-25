@@ -82,7 +82,11 @@ export function useWorkdirUpload({
           // Nothing was uploaded — name the offenders so the user knows what to
           // remove, and don't refresh (the tree is untouched).
           const oversized = res.oversized ?? [];
-          const limitText = formatBytes(res.limit ?? 0);
+          const limitBytes = res.limit ?? 0;
+          const limitText = formatBytes(limitBytes);
+          const packedBytes = typeof res.packedBytes === 'number' ? res.packedBytes : 0;
+          const packedText = formatBytes(packedBytes);
+          const overText = formatBytes(Math.max(0, packedBytes - limitBytes));
           toast.error(
             oversized.length > 0
               ? t('ccAgent.workdirBrowse.uploadTooLarge', {
@@ -91,8 +95,11 @@ export function useWorkdirUpload({
                   files: describeOversized(oversized),
                 })
               : t('ccAgent.workdirBrowse.uploadFolderTooLarge', {
-                  defaultValue: '文件夹整体超过上限 {{limit}}，已取消上传',
+                  defaultValue:
+                    '文件夹整体 {{packed}}，超过上限 {{limit}}（超出 {{over}}），已取消上传',
                   limit: limitText,
+                  packed: packedText,
+                  over: overText,
                 }),
           );
           return;

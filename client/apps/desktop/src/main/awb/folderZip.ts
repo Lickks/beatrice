@@ -88,6 +88,8 @@ export type FolderZipTooLargeError = Error & {
   /** Files over the per-file cap; empty when the packed archive itself is too big. */
   oversized: OversizeEntry[];
   limit: number;
+  /** Packed archive size; set when the zip itself (not a single file) exceeded the cap. */
+  packedBytes?: number;
 };
 
 export function createOversizeError(
@@ -332,7 +334,12 @@ export async function packLocalFolderToZip(
         `packed folder too large (${buffer.byteLength} > ${maxZipBytes} bytes); ` +
           `exclude node_modules/build or upload fewer files`,
       ),
-      { code: 'FS_TOO_LARGE' as const, oversized: [] as OversizeEntry[], limit: maxZipBytes },
+      {
+        code: 'FS_TOO_LARGE' as const,
+        oversized: [] as OversizeEntry[],
+        limit: maxZipBytes,
+        packedBytes: buffer.byteLength,
+      },
     );
   }
 

@@ -2533,6 +2533,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
           /** 'FS_TOO_LARGE': 整批被拒，没有任何文件上传。 */
           code?: 'FS_TOO_LARGE';
           limit?: number;
+          /** Packed zip size when the archive as a whole exceeded the cap. */
+          packedBytes?: number;
           oversized?: Array<{ localPath: string; size: number }>;
           uploaded?: Array<{ relPath: string; size: number }>;
           errors?: Array<{ localPath: string; message: string }>;
@@ -4792,8 +4794,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<{ ready: true } | { ready: false; error: { code: string; message: string } }> =>
       ipcRenderer.invoke('local-db:ensure-ready', userId),
     sessions: {
-      list: (limit?: number, status?: string): Promise<unknown> =>
-        ipcRenderer.invoke('local-db:sessions:list', limit, status),
+      list: (
+        limit?: number,
+        status?: string,
+        options?: { includePinned?: boolean },
+      ): Promise<unknown> =>
+        ipcRenderer.invoke('local-db:sessions:list', limit, status, options),
       create: (body?: unknown): Promise<unknown> =>
         ipcRenderer.invoke('local-db:sessions:create', body),
       get: (id: string): Promise<unknown> => ipcRenderer.invoke('local-db:sessions:get', id),

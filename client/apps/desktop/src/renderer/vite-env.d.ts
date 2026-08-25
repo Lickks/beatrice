@@ -2474,6 +2474,8 @@ interface ElectronAPI {
           /** 'FS_TOO_LARGE': 整批被拒，没有任何文件上传。 */
           code?: 'FS_TOO_LARGE';
           limit?: number;
+          /** Packed zip size when the archive as a whole exceeded the cap. */
+          packedBytes?: number;
           oversized?: Array<{ localPath: string; size: number }>;
           uploaded?: Array<{ relPath: string; size: number }>;
           errors?: Array<{ localPath: string; message: string }>;
@@ -4217,6 +4219,7 @@ interface ElectronAPI {
       list: (
         limit?: number,
         status?: 'active' | 'archived' | 'all',
+        options?: { includePinned?: boolean },
       ) => Promise<import('@/lib/ccAgent.types').Session[]>;
       create: (body?: {
         id?: string;
