@@ -21,10 +21,12 @@ diff、split/unified diff、词级 diff、忽略空白、Markdown 与图片预�
 
 分支切换对齐 ZCode 3.8.1 的受限口径：审查工具栏分支名和会话顶栏芯片共用同一套
 pill；只列出本地 `refs/heads`，命令是 `git switch --no-guess`，创建用
-`git switch --no-guess -c`。不删、不改名、不 fetch、不点远程跟踪分支。未提交改动
-若不覆盖目标文件会跟着走；Git 报会覆盖时先提交全部未提交改动再切。Agent 正在跑、
-SSH、device-link 不能切。托管 worktree 只切当前这条工作树，切走 `cindy/<name>` 要
-确认，成功后改元数据。来源「分支」仍只负责比较基准，不是 checkout。
+`git switch --no-guess -c`。打开下拉只跑一次 `for-each-ref`，不先整页 `status`；
+点分支立刻关菜单并改 pill，切完只带回 status，审查文件列表后台刷新。不删、不改名、
+不 fetch、不点远程跟踪分支。未提交改动若不覆盖目标文件会跟着走；Git 报会覆盖时先
+提交全部未提交改动再切。Agent 正在跑、SSH、device-link 不能切。托管 worktree 只切
+当前这条工作树，切走 `cindy/<name>` 要确认，成功后改元数据。来源「分支」仍只负责
+比较基准，不是 checkout。
 
 Git 图谱对齐 ZCode 3.8.1：从分支 pill 底部打开只读对话框，一次
 `git log HEAD --branches --tags --remotes` 画出泳道。点提交只看元数据，不开

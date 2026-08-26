@@ -10,6 +10,7 @@ import {
   parseTarget,
   openReviewFile,
   readReviewData,
+  readReviewLocalBranches,
   runReviewFileStageOperation,
   runReviewSwitch,
 } from '../ipc';
@@ -243,6 +244,25 @@ describe('git-review write busy gate', () => {
 
     await expect(runReviewSwitch('s1', 'main', false, false, deps)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
     expect(deps.readStatus).not.toHaveBeenCalled();
+  });
+
+  it('lists local branches from scope without a full git status', async () => {
+    const deps: GitReviewDeps = {
+      resolveScope: vi.fn().mockResolvedValue({
+        disabledReason: null,
+        repoRoot: null,
+        branch: 'main',
+        isDetached: false,
+      } as ReviewScope),
+      readStatus: vi.fn(),
+      readDiffs: vi.fn(),
+    };
+
+    const result = await readReviewLocalBranches('s1', deps);
+    expect(result.currentBranch).toBe('main');
+    expect(result.branches).toEqual([]);
+    expect(deps.readStatus).not.toHaveBeenCalled();
+    expect(deps.readDiffs).not.toHaveBeenCalled();
   });
 
   it('rejects opening a controlled-side file with the local shell', async () => {

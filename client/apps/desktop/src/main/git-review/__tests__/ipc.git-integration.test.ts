@@ -334,6 +334,8 @@ describe('git-review branch switch', () => {
 
     expect(result.kind).toBe('switched');
     expect(result.kind === 'switched' && result.branchName).toBe('feat/x');
+    expect(result.kind === 'switched' && result.data.scope.branch).toBe('feat/x');
+    expect(result.kind === 'switched' && result.data.diffs.unstaged).toEqual([]);
     expect((await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoPath })).stdout.trim()).toBe('feat/x');
   });
 

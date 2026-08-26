@@ -241,14 +241,14 @@ export function parseLocalBranchRecords(stdout: string, currentBranch: string | 
 
 export async function listLocalBranches(
   scope: ReviewScope,
-  status: ReviewStatus,
+  currentBranch: string | null = scope.branch,
 ): Promise<ReviewLocalBranch[]> {
   if (!scope.repoRoot) return [];
   const { stdout } = await runGit(
     ['for-each-ref', 'refs/heads', `--format=${LIST_FORMAT}`],
     { cwd: scope.repoRoot },
   );
-  return parseLocalBranchRecords(stdout, status.scope.branch);
+  return parseLocalBranchRecords(stdout, currentBranch);
 }
 
 export async function switchBranch(

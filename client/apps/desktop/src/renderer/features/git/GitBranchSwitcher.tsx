@@ -24,6 +24,8 @@ import {
   defaultCheckpointMessage,
   filterLocalBranches,
   gitBranchSwitcherCompletionKind,
+  shouldShowBranchListSpinner,
+  withCurrentLocalBranch,
 } from './gitBranchSwitcherLogic';
 import { GitGraphDialog } from './GitGraphDialog';
 
@@ -88,11 +90,14 @@ export function GitBranchSwitcher({
   const [branches, setBranches] = useState<ReviewLocalBranch[]>([]);
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
+  const [optimisticLabel, setOptimisticLabel] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
   const switchingRef = useRef(false);
+  const displayLabel = optimisticLabel ?? label;
 
   const visibleBranches = useMemo(() => filterLocalBranches(branches, query), [branches, query]);
+  const listSpinner = shouldShowBranchListSpinner(loading, branches.length);
 
   const loadBranches = useCallback(async () => {
     if (!sessionId) return;
@@ -106,6 +111,15 @@ export function GitBranchSwitcher({
       setLoading(false);
     }
   }, [onError, sessionId]);
+
+  useEffect(() => {
+    setBranches([]);
+    setOptimisticLabel(null);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (optimisticLabel && label === optimisticLabel) setOptimisticLabel(null);
+  }, [label, optimisticLabel]);
 
   useEffect(() => {
     if (!open || !interactive) return;
@@ -141,7 +155,10 @@ export function GitBranchSwitcher({
           confirmText: t('rightSidebar.review.switcher.leaveManagedConfirm'),
           cancelText: t('rightSidebar.review.discard.confirm.cancel'),
         });
-        if (!ok) return false;
+        if (!ok) {
+          setOptimisticLabel(null);
+          return false;
+        }
         result = await window.electronAPI.gitReview.switch({
           ...request,
           confirmLeaveManaged: true,
@@ -161,7 +178,10 @@ export function GitBranchSwitcher({
           confirmText: t('rightSidebar.review.switcher.blockedConfirm'),
           cancelText: t('rightSidebar.review.discard.confirm.cancel'),
         });
-        if (!ok) return false;
+        if (!ok) {
+          setOptimisticLabel(null);
+          return false;
+        }
         await window.electronAPI.gitReview.commit({
           sessionId,
           message: defaultCheckpointMessage(result.branchName),
@@ -173,12 +193,13 @@ export function GitBranchSwitcher({
         });
       }
       if (reportSuccess(result)) {
-        setOpen(false);
         setCreateOpen(false);
         return true;
       }
+      setOptimisticLabel(null);
       return false;
     } catch (err) {
+      setOptimisticLabel(null);
       const message = extractIpcError(err)?.message ?? (err instanceof Error ? err.message : String(err));
       onError?.(message);
       toast.error(message);
@@ -188,6 +209,17 @@ export function GitBranchSwitcher({
       setPending(false);
     }
   }, [confirm, onError, reportSuccess, sessionId, t]);
+
+  const requestSwitch = useCallback((branchName: string, create = false) => {
+    if (!sessionId) return;
+    setOpen(false);
+    setQuery('');
+    setOptimisticLabel(branchName);
+    setBranches((current) => withCurrentLocalBranch(current, branchName));
+    void runSwitch({ sessionId, branchName, create }).then((ok) => {
+      if (!ok && create) setCreateOpen(true);
+    });
+  }, [runSwitch, sessionId]);
 
   const trigger = (
     <button
@@ -204,7 +236,7 @@ export function GitBranchSwitcher({
       )}
     >
       <GitBranch size={compact ? 12 : 13} strokeWidth={1.5} className="shrink-0 text-[var(--text-tertiary)]" />
-      <span className="min-w-0 truncate font-medium">{label}</span>
+      <span className="min-w-0 truncate font-medium">{displayLabel}</span>
       {canOpenMenu && <ChevronDown size={12} className="shrink-0 text-[var(--text-tertiary)]" />}
       {pending && <Spinner size={12} />}
     </button>
@@ -250,7 +282,7 @@ export function GitBranchSwitcher({
             />
           </label>
           <div className="mt-2 max-h-72 overflow-y-auto">
-            {loading ? (
+            {listSpinner ? (
               <div className="flex items-center justify-center py-6 text-[var(--text-tertiary)]">
                 <Spinner size={16} />
               </div>
@@ -264,7 +296,7 @@ export function GitBranchSwitcher({
                   key={branch.name}
                   type="button"
                   disabled={pending || branch.current}
-                  onClick={() => void runSwitch({ sessionId: sessionId!, branchName: branch.name })}
+                  onClick={() => requestSwitch(branch.name)}
                   className={cn(
                     'flex h-8 w-full min-w-0 items-center gap-2 rounded-[6px] px-2 text-left text-12 text-[var(--text-primary)] hover:bg-[var(--cmd-palette-item-hover)]',
                     branch.current && 'bg-[var(--surface-chip)]',
@@ -337,9 +369,7 @@ export function GitBranchSwitcher({
         onConfirm={() => {
           const name = createName.trim();
           if (!sessionId || !name) return;
-          void runSwitch({ sessionId, branchName: name, create: true }).then((ok) => {
-            if (!ok) setCreateOpen(true);
-          });
+          requestSwitch(name, true);
         }}
       />
       <GitGraphDialog

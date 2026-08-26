@@ -786,9 +786,31 @@ async function persistManagedWorktreeBranch(sessionId: string, branchName: strin
   }
 }
 
-export async function readReviewLocalBranches(
+export async function readReviewStatusSnapshot(
   sessionId: string,
   deps: GitReviewDeps = { resolveScope: resolveReviewScope, readStatus, readDiffs },
+): Promise<ReviewData> {
+  const scope = await deps.resolveScope(sessionId);
+  if (scope.disabledReason || !scope.repoRoot) {
+    return {
+      scope,
+      status: null,
+      diffs: { staged: [], unstaged: [], capped: { staged: null, unstaged: null } },
+      summary: buildDirtySummary(sessionId, scope, null),
+    };
+  }
+  const status = await deps.readStatus(scope);
+  return {
+    scope: status.scope,
+    status,
+    diffs: { staged: [], unstaged: [], capped: { staged: null, unstaged: null } },
+    summary: buildDirtySummary(sessionId, status.scope, status),
+  };
+}
+
+export async function readReviewLocalBranches(
+  sessionId: string,
+  deps: Pick<GitReviewDeps, 'resolveScope'> = { resolveScope: resolveReviewScope },
 ): Promise<ReviewLocalBranchListData> {
   const scope = await deps.resolveScope(sessionId);
   if (scope.disabledReason || !scope.repoRoot) {
@@ -801,14 +823,13 @@ export async function readReviewLocalBranches(
       branches: [],
     };
   }
-  const status = await deps.readStatus(scope);
   return {
-    scope: status.scope,
-    currentBranch: status.scope.branch,
-    isDetached: status.scope.isDetached,
-    dirtyFileCount: status.files.length,
+    scope,
+    currentBranch: scope.branch,
+    isDetached: scope.isDetached,
+    dirtyFileCount: 0,
     managedWorktreeBranch: await managedWorktreeBranchForSession(sessionId),
-    branches: await listLocalBranches(status.scope, status),
+    branches: await listLocalBranches(scope, scope.branch),
   };
 }
 
@@ -830,7 +851,7 @@ export async function runReviewSwitch(
         && branchName !== managedBranch,
       );
       if (leavingManaged && !confirmLeaveManaged) {
-        const data = await readReviewData(sessionId, deps);
+        const data = await readReviewStatusSnapshot(sessionId, deps);
         return {
           kind: 'needs-leave-managed' as const,
           data,
@@ -841,13 +862,13 @@ export async function runReviewSwitch(
       }
       const outcome = await switchBranch(status.scope, status, branchName, { create });
       if (outcome.kind === 'needs-commit') {
-        const data = await readReviewData(sessionId, deps);
+        const data = await readReviewStatusSnapshot(sessionId, deps);
         return { data, ...outcome };
       }
       if (managedBranch) {
         await persistManagedWorktreeBranch(sessionId, outcome.branchName);
       }
-      const data = await readReviewData(sessionId, deps);
+      const data = await readReviewStatusSnapshot(sessionId, deps);
       return {
         kind: outcome.kind,
         data,

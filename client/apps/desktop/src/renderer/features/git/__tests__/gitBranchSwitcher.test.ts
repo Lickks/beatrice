@@ -6,6 +6,8 @@ import {
   defaultCheckpointMessage,
   filterLocalBranches,
   gitBranchSwitcherCompletionKind,
+  shouldShowBranchListSpinner,
+  withCurrentLocalBranch,
 } from '../gitBranchSwitcherLogic';
 import type { ReviewData, ReviewLocalBranch, ReviewSwitchResult } from '@/lib/gitReview.types';
 
@@ -70,5 +72,18 @@ describe('gitBranchSwitcher helpers', () => {
       stderr: '',
       data: emptyData,
     } satisfies ReviewSwitchResult)).toBeNull();
+  });
+
+  it('keeps a cached branch list visible while a later open is loading', () => {
+    expect(shouldShowBranchListSpinner(true, 0)).toBe(true);
+    expect(shouldShowBranchListSpinner(true, 3)).toBe(false);
+    expect(shouldShowBranchListSpinner(false, 0)).toBe(false);
+  });
+
+  it('marks the optimistic current branch without dropping the cached list', () => {
+    expect(withCurrentLocalBranch([branch('main', true), branch('feat/x')], 'feat/x')).toEqual([
+      branch('main', false),
+      branch('feat/x', true),
+    ]);
   });
 });

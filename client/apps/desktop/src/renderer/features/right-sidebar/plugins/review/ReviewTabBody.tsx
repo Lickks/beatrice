@@ -1338,8 +1338,8 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
                 canWrite={canSwitchBranch}
                 writeDisabledReason={switchWriteDisabledReason || undefined}
                 className="min-w-0 flex-1 text-12 text-[var(--text-secondary)]"
-                onSwitched={(nextData) => {
-                  updateReviewDataFromWrite(nextData);
+                onSwitched={() => {
+                  refresh();
                   commitsState.refresh();
                   if (source === 'branch') branchDiffState.refresh();
                 }}

@@ -50,3 +50,17 @@ export function gitBranchSwitcherCompletionKind(
   }
   return null;
 }
+
+export function shouldShowBranchListSpinner(loading: boolean, branchCount: number): boolean {
+  return loading && branchCount === 0;
+}
+
+export function withCurrentLocalBranch(
+  branches: readonly ReviewLocalBranch[],
+  currentBranch: string | null,
+): ReviewLocalBranch[] {
+  return branches.map((branch) => ({
+    ...branch,
+    current: currentBranch !== null && branch.name === currentBranch,
+  }));
+}
