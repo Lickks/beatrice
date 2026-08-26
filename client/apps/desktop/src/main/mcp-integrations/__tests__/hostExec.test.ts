@@ -1,10 +1,22 @@
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // host-exec 只用到 logger,拽不动整个 electron 运行时;和同目录其它 main 侧测试同样处理。
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }));
+
+/**
+ * Windows 外壳选择只能在假的 win32 上验 —— CI 与开发机都是 *nix,而
+ * 「default 落到哪个 PowerShell」正是这次改动的核心。装了哪些 shell 由
+ * `installedShells` 控制。
+ */
+const installedShells = new Set<string>();
+vi.mock('../../terminal/shellResolver.js', () => ({
+  resolveShellById: (id: string) =>
+    installedShells.has(id) ? { id, command: `C:\\fake\\${id}.exe`, args: [], displayName: id } : null,
+  probeAvailableShells: () => [...installedShells].map((id) => ({ id })),
+}));
 
 import { decodeOutputBuffer } from '../../commands/builtins.js';
 import {
@@ -22,19 +34,74 @@ const UTF8_CHINESE_PATH = Buffer.from(CHINESE_PATH, 'utf8');
 
 describe('planShell', () => {
   it('wraps posix commands in sh -c', () => {
-    const plan = planShell('echo hi', 'default');
-    if (process.platform === 'win32') {
-      expect(plan.args.at(-1)).toContain('chcp 65001');
-      expect(plan.args.at(-1)).toContain('echo hi');
-    } else {
-      expect(plan).toEqual({ file: '/bin/sh', args: ['-c', 'echo hi'] });
-    }
+    if (process.platform === 'win32') return;
+    expect(planShell('echo hi', 'default')).toEqual({
+      file: '/bin/sh',
+      args: ['-c', 'echo hi'],
+      shell: 'sh',
+    });
   });
 
   it('routes powershell to a non-interactive profile-less shell', () => {
     const plan = planShell('Get-Location', 'powershell');
     expect(plan.args).toContain('-NonInteractive');
     expect(plan.args.at(-1)).toContain('Get-Location');
+  });
+});
+
+describe('planShell on Windows', () => {
+  const realPlatform = process.platform;
+  const setPlatform = (value: string) =>
+    Object.defineProperty(process, 'platform', { value, configurable: true });
+
+  beforeAll(() => setPlatform('win32'));
+  afterAll(() => setPlatform(realPlatform));
+
+  it('defaults to pwsh when it is installed', () => {
+    installedShells.clear();
+    installedShells.add('pwsh');
+    installedShells.add('powershell');
+    const plan = planShell('git status', 'default');
+    expect(plan.shell).toBe('pwsh');
+    expect(plan.args).toContain('-NonInteractive');
+  });
+
+  it('falls back to Windows PowerShell, then to cmd', () => {
+    installedShells.clear();
+    installedShells.add('powershell');
+    expect(planShell('git status', 'default').shell).toBe('powershell');
+
+    installedShells.clear();
+    const plan = planShell('git status', 'default');
+    expect(plan.shell).toBe('cmd');
+    expect(plan.args.at(-1)).toContain('chcp 65001');
+  });
+
+  it('preserves native exit codes through PowerShell -Command', () => {
+    installedShells.clear();
+    installedShells.add('pwsh');
+    // -Command 默认只回 0/1,不显式 exit 就吞掉 git / pnpm 的退出码。
+    expect(planShell('git status', 'default').args.at(-1)).toContain('exit $LASTEXITCODE');
+  });
+
+  it('errors instead of silently substituting a shell that is not installed', () => {
+    installedShells.clear();
+    installedShells.add('cmd');
+    expect(() => planShell('ls', 'gitbash')).toThrow(/not installed/);
+  });
+
+  it('resolves gitbash to a one-shot -c invocation, not the interactive --login -i', () => {
+    installedShells.clear();
+    installedShells.add('gitbash');
+    const plan = planShell('ls -la', 'gitbash');
+    expect(plan).toMatchObject({ shell: 'gitbash', args: ['-c', 'ls -la'] });
+    expect(plan.args).not.toContain('--login');
+  });
+
+  it('always reaches cmd when asked, even with PowerShell present', () => {
+    installedShells.clear();
+    installedShells.add('pwsh');
+    expect(planShell('dir /b', 'cmd').shell).toBe('cmd');
   });
 });
 
