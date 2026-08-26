@@ -442,11 +442,11 @@
         },
         "presetsUi": {
           "default": "Inter（デフォルト）",
-          "codexStyle": "システムフォント",
+          "codexStyle": "Codex スタイル",
           "harmonyOS": "HarmonyOS Sans（従来の既定）"
         },
         "presetsCode": {
-          "default": "システム等幅（デフォルト）",
+          "default": "Codex スタイル（デフォルト）",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {

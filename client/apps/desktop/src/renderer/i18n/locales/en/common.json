@@ -456,11 +456,11 @@
         },
         "presetsUi": {
           "default": "Inter (Default)",
-          "codexStyle": "System UI",
+          "codexStyle": "Codex style",
           "harmonyOS": "HarmonyOS Sans (legacy default)"
         },
         "presetsCode": {
-          "default": "System monospace (Default)",
+          "default": "Codex style (Default)",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {

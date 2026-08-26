@@ -442,11 +442,11 @@
         },
         "presetsUi": {
           "default": "Inter（預設）",
-          "codexStyle": "系統字型",
+          "codexStyle": "Codex 風格",
           "harmonyOS": "鴻蒙字型（舊版預設）"
         },
         "presetsCode": {
-          "default": "系統等寬（預設）",
+          "default": "Codex 風格（預設）",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {

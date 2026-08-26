@@ -456,11 +456,11 @@
         },
         "presetsUi": {
           "default": "Inter（默认）",
-          "codexStyle": "系统字体",
+          "codexStyle": "Codex 风格",
           "harmonyOS": "鸿蒙字体（旧版默认）"
         },
         "presetsCode": {
-          "default": "系统等宽（默认）",
+          "default": "Codex 风格（默认）",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {

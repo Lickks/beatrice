@@ -442,11 +442,11 @@
         },
         "presetsUi": {
           "default": "Inter(기본값)",
-          "codexStyle": "시스템 폰트",
+          "codexStyle": "Codex 스타일",
           "harmonyOS": "HarmonyOS Sans(기존 기본값)"
         },
         "presetsCode": {
-          "default": "시스템 모노스페이스(기본값)",
+          "default": "Codex 스타일(기본값)",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {
