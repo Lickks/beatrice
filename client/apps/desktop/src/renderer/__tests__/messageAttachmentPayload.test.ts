@@ -188,6 +188,34 @@ describe('messageAttachmentPayload', () => {
     });
   });
 
+  it('sends AWB burned annotations via local cache url, not the original uploads path', () => {
+    const burnedUrl =
+      'cindy-media://blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png';
+    const image = attachment({
+      name: 'annotated-1.png',
+      path: 'uploads/shot.png',
+      ext: '.png',
+      category: 'image',
+      mimeType: 'image/png',
+      url: burnedUrl,
+      previewUrl: burnedUrl,
+      originalName: 'annotated-1.png',
+      annotated: true,
+    });
+
+    const payload = buildUserMessageAttachmentPayload([image]);
+
+    expect(buildMakerUserContentBlocks('', undefined, payload.serializedFiles)).toEqual([
+      {
+        type: 'image',
+        path: burnedUrl,
+        mimeType: 'image/png',
+        originalName: 'annotated-1.png',
+        originalPath: 'uploads/shot.png',
+      },
+    ]);
+  });
+
   it('drops clipboard placeholders that have no real source before SDK send', () => {
     const file: SerializedAttachedFile = {
       id: 'att-empty',

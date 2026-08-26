@@ -74,9 +74,9 @@ export interface AttachedFile {
   originalName?: string;
   /**
    * AWB 远程上传的图片:上传成功后用本地原图走 cacheImageFromPath 生成的
-   * xdt-image:// session 缓存 url,**仅供输入框托盘渲染预览**。与 `url` 不同:
-   * 它不进发送(payload 发 workspace 相对路径 `path`,远端 Claude 才能 Read),
-   * 也不进 SerializedAttachedFile 持久化。缓存写失败时不设值,托盘落文件卡。
+   * 本地缓存 url(cindy-media:// / xdt-image://)。托盘渲染与标注都读它;
+   * 与 `url` 不同:未烧录前不进发送(payload 发 workspace 相对路径 `path`),
+   * 也不进 SerializedAttachedFile。缓存写失败时不设值,托盘落文件卡。
    */
   previewUrl?: string;
   /**

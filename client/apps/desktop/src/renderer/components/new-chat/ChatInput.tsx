@@ -7056,6 +7056,15 @@ function AttachmentRejectionStrip({
 
 // ── Thumbnail components (F-FI-3/4/5) — internal to ChatInput ──
 
+/** 托盘图片预览源:原版 url / AWB previewUrl / F6 base64。 */
+function composerImageSrc(file: AttachedFile): string | null {
+  if (file.category !== 'image') return null;
+  if (file.url) return file.url;
+  if (file.previewUrl) return file.previewUrl;
+  if (file.base64) return `data:${file.mimeType};base64,${file.base64}`;
+  return null;
+}
+
 /**
  * 标注编辑保存回调(惰性烧录):只把矢量笔迹写回附件——url/base64 保持原图
  * 不变,烧录位图在发送消息时由 materializeAnnotatedAttachmentsForSend 统一
@@ -7140,10 +7149,7 @@ function ThumbnailItem({
     if (file.category === 'image') {
       // 惰性烧录:托盘附件的 url/base64 恒为原图,已有笔迹由 lightbox 以矢量
       // 叠加显示(可继续编辑/撤销)。
-      const src =
-        file.url ??
-        file.previewUrl ??
-        (file.base64 ? `data:${file.mimeType};base64,${file.base64}` : null);
+      const src = composerImageSrc(file);
       if (src) setLightboxSrc(src);
       return;
     }
@@ -7159,10 +7165,10 @@ function ThumbnailItem({
   }, [file, isDownloadOnly]);
 
   // 图片缩略图恒为 56×56 方块;其余附件走横向文件卡,宽度随文件名自适应
-  // (上限 220px)。判定条件必须与下面渲染分支一致——缓存写失败、既无 url 也
-  // 无 base64 的图片同样落到文件卡分支(AWB 远程附件的 previewUrl 同属预览源)。
-  const isImageThumb =
-    file.category === 'image' && Boolean(file.url || file.previewUrl || file.base64);
+  // (上限 220px)。判定条件必须与下面渲染分支一致——缓存写失败、既无 url /
+  // previewUrl 也无 base64 的图片同样落到文件卡分支。
+  const imageSrc = composerImageSrc(file);
+  const isImageThumb = Boolean(imageSrc);
   // 副行是「类型 · 大小」;无扩展名(Makefile 之类)或 size 缺失时按存在的部分给。
   // file.size 是拖入那一刻的快照:文件在托盘期间被改写后,发出去的是新内容,卡片
   // 却还报旧字节数。缩略图复核时 main 会把当前 stat 大小一并带回,这里优先用它。
@@ -7201,10 +7207,10 @@ function ThumbnailItem({
             : `Preview ${file.name}`
         }
       >
-        {file.category === 'image' && (file.url || file.previewUrl || file.base64) ? (
+        {imageSrc ? (
           <span className="relative block h-full w-full">
             <img
-              src={file.url ?? file.previewUrl ?? `data:${file.mimeType};base64,${file.base64}`}
+              src={imageSrc}
               alt={file.name}
               className="h-full w-full rounded-lg object-cover"
               draggable={false}
@@ -7268,11 +7274,11 @@ function ThumbnailItem({
       </button>
 
       {/* Hover preview / tooltip (F-FI-4) — rendered via portal to escape overflow clipping */}
-      {file.category === 'image' && (file.url || file.base64) ? (
+      {imageSrc ? (
         <ImageHoverPreview
           open={isHovered}
           anchorRef={thumbRef}
-          src={file.url ?? `data:${file.mimeType};base64,${file.base64}`}
+          src={imageSrc}
           alt={file.name}
         />
       ) : null}
@@ -7300,10 +7306,10 @@ function ThumbnailItem({
         <ImageLightbox
           src={lightboxSrc}
           onClose={() => setLightboxSrc(null)}
-          // 托盘图片的标注编辑:惰性烧录只写回矢量笔迹,不再依赖会话缓存,
-          // 缓存附件与草稿 base64 附件统一支持。
+          // 托盘图片的标注编辑:惰性烧录只写回矢量笔迹。url / previewUrl /
+          // base64 都是可读原图,AWB 远程上传附件只有 previewUrl 也要能进笔。
           annotationEdit={
-            file.category === 'image' && (file.url || file.base64)
+            imageSrc
               ? {
                   initialStrokes: file.annotationStrokes,
                   onSave: (result) => applyAnnotationEdit(file, result, onUpdate),

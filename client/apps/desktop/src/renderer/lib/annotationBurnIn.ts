@@ -166,8 +166,10 @@ export function needsAnnotationMaterialize(files?: readonly AttachedFile[]): boo
 
 /**
  * 发送时物化:把带矢量笔迹的图片附件烧录成位图。
- * - 缓存附件(有 url):烧录图写入会话缓存成为发送 url;物化前的 url(原图)
- *   记入 annotationSourceUrl、笔迹保留——两者随消息持久化,历史图可再编辑。
+ * - 缓存附件(有 url 或 AWB previewUrl):烧录图写入会话缓存成为发送 url;
+ *   物化前的原图地址记入 annotationSourceUrl、笔迹保留——两者随消息持久化,
+ *   历史图可再编辑。AWB 发送副本必须带 url,下游 staging 才会按
+ *   cindy-media / xdt-image 再传到工作区 uploads/,远端 Claude 读到带标注的图。
  * - base64 草稿附件:烧录结果直接替换 base64 随消息走。
  * - 烧录失败:降级发原图并剥离全部标注字段(不能带着 annotated 标发一张
  *   没有圈的图误导模型),只记日志不阻塞发送。
@@ -204,8 +206,12 @@ export async function materializeAnnotatedAttachmentsForSend(
         return f;
       }
       try {
-        const source = f.url
-          ? await loadImageSourceBase64(f.url)
+        // AWB 远程上传附件只有 previewUrl(本地缓存),没有 url。发送副本必须把
+        // 烧录图写进 url,下游 AWB staging 才会按 cindy-media/xdt-image 再传到
+        // uploads/,远端 Claude 读到带标注的图;托盘附件不是这份副本,不受影响。
+        const sourceUrl = f.url ?? f.previewUrl ?? null;
+        const source = sourceUrl
+          ? await loadImageSourceBase64(sourceUrl)
           : f.base64
             ? { base64: f.base64, mimeType: f.mimeType }
             : null;
@@ -213,7 +219,7 @@ export async function materializeAnnotatedAttachmentsForSend(
         const { blob, mimeType } = await burnInAnnotations(source, strokes);
         const ext = mimeType === 'image/jpeg' ? '.jpg' : '.png';
         const name = `annotated-${Date.now()}${ext}`;
-        if (f.url) {
+        if (sourceUrl) {
           const cached = await window.electronAPI.cacheImageFromBuffer({
             sessionId,
             buffer: new Uint8Array(await blob.arrayBuffer()),
@@ -223,6 +229,7 @@ export async function materializeAnnotatedAttachmentsForSend(
           return {
             ...f,
             url: cached.url,
+            ...(f.previewUrl ? { previewUrl: cached.url } : {}),
             name,
             originalName: name,
             ext,
@@ -231,7 +238,7 @@ export async function materializeAnnotatedAttachmentsForSend(
             annotated: true,
             ...(opts?.stripAnnotationMeta
               ? { annotationSourceUrl: undefined, annotationStrokes: undefined }
-              : { annotationSourceUrl: f.url }),
+              : { annotationSourceUrl: sourceUrl }),
           };
         }
         return {

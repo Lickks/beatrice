@@ -167,6 +167,41 @@ describe('stageAwbLocalAttachments', () => {
     );
   });
 
+  it('re-uploads cindy-media burned image even when originalPath is an uploads relative path', async () => {
+    resolveCindy.mockReturnValue({
+      absPath: 'C:\\Users\\marcus\\AppData\\Roaming\\BeatriceGlobal\\cindy-media\\blobs\\f7\\x.png',
+      mimeType: 'image/png',
+      hash: 'f'.repeat(64),
+    });
+    readFile.mockResolvedValue(Buffer.from('BURNED'));
+
+    const result = await stageAwbLocalAttachments('awb://beatrice', {
+      type: 'user',
+      content: [
+        {
+          type: 'image',
+          path: 'cindy-media://blobs/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.png',
+          mimeType: 'image/png',
+          originalName: 'annotated-1.png',
+          originalPath: 'uploads/shot.png',
+        },
+      ],
+    });
+
+    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    const [, relPath, bytes] = awbUploadBytes.mock.calls[0]!;
+    expect(relPath).toMatch(/^uploads\/.+_annotated-1\.png$/);
+    expect(Buffer.from(bytes).toString()).toBe('BURNED');
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const image = (result.content as Array<{ type: string; path?: string; originalPath?: string }>).find(
+      (b) => b.type === 'image',
+    );
+    expect(image?.originalPath).toBeUndefined();
+    expect(image?.path).toBe(`/data/operators/bob/workspaces/beatrice/${relPath}`);
+  });
+
   it('promotes already-relative uploads path to remote abs without re-upload', async () => {
     const result = await stageAwbLocalAttachments('awb://beatrice', {
       type: 'user',
