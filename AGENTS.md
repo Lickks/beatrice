@@ -22,6 +22,33 @@
 
 **服务端发版：** 步骤见 [`docs/发版说明.md`](docs/发版说明.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。打之前同样先写 [`docs/发版记录.md`](docs/发版记录.md)，不要把这份记录拷进发布包。改了 `control_store.py` / `store.py` 的表结构时，必须同时改 `deploy/production/sql/init-schema-*.sql`（新环境）和对应 ALTER（已有环境），并写进 [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md)；不要只改 Python 建表。
 
+## 验证在哪台机器跑（强制）
+
+当前开发在 **Beatrice AWB 远程会话**里：代码改在 Server 侧工作区（Linux），但 Beatrice 桌面客户端跑在**用户本机 Windows**（`C:\Document\项目管理系统\beatrice`）。两台机器文件系统不互通。
+
+**验证顺序：能在远程本机验的，就在远程验完，不要动用户机器。**
+
+1. 远程可验（优先）：单文件/单包 typecheck、Python 单测、`scripts/` smoke、Server 侧行为（Docker 8788 就在远程）、纯逻辑推演
+2. 远程验不了的（Electron 桌面 UI、渲染进程行为、打包产物、Windows 特有路径/进程）→ 走下面的「推送 + 本机拉取」
+
+### 推送 + 本机拉取
+
+远程改完并 commit 后：
+
+```bash
+git push origin Beatrice          # 远程工作区
+```
+
+再用 `mcp__beatrice_host__host_exec` 在用户本机执行（`cwd` 用 `C:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
+
+```bat
+git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
+```
+
+- 用户本机装了 node / pnpm / python / docker，客户端依赖已装，可以直接跑构建和 dev
+- 本机若有未提交改动导致 `pull` 失败，**停下来问用户**，不要 `reset --hard` / `stash` / 强拉
+- 本机验完发现要改 → 回远程改、再 commit push、本机再 pull；不要直接在用户机器上改代码
+
 ## 禁止全量 typecheck（强制）
 
 **本机内存不够，禁止跑全量 typecheck**（如 `pnpm -r typecheck`、整仓 `tsc --noEmit` 等）。需要静态检查时只针对改动文件 / 单个包跑，或用编辑器内的增量检查代替。
@@ -213,6 +240,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 **每次改完 desktop / main / renderer / preload / AWB 相关代码后，必须主动重启 Beatrice 客户端，不要等用户再说「重启」。**
 
 - 范围：`client/apps/desktop/**`、`client/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
+- **客户端跑在用户本机 Windows**，下面每一步都通过 `mcp__beatrice_host__host_exec` 执行，`cwd` 用 `C:\Document\项目管理系统\beatrice`；执行前先按「验证在哪台机器跑」把改动 push 并在本机 `pull --ff-only`
 - 步骤（缺一步都会再踩 Vite 旧 chunk）：
   1. `taskkill //F //IM electron.exe //T`（已打产物时再加 `//IM Beatrice.exe`；必要时清 `electron-forge start` 相关 node 进程）
   2. **每次重启都清 Vite 缓存**，不要等报错才清：
