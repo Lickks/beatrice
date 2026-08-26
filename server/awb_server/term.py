@@ -277,6 +277,25 @@ def discover_term_hide_paths(operator: Operator | None = None) -> list[str]:
     return found
 
 
+# Dotfiles the operator's own shell config needs. The sandbox gives /term a
+# throwaway tmpfs HOME (the real one holds .claude / .ssh), so these are bound
+# back in individually — read-only, since nothing in the terminal should be
+# rewriting the rc that the next terminal will source.
+_TERM_HOME_DOTFILES = (".bashrc", ".bash_aliases", ".profile", ".inputrc")
+
+
+def term_ro_binds(home: Path, helper_dir: Path | None) -> list[str] | None:
+    """Read-only paths to expose inside the /term sandbox's tmpfs HOME."""
+    paths: list[str] = []
+    if helper_dir is not None:
+        paths.append(str(helper_dir))
+    for name in _TERM_HOME_DOTFILES:
+        p = Path(home) / name
+        if p.is_file():
+            paths.append(str(p))
+    return paths or None
+
+
 def operator_term_helper_dir(*, home_dir: Path, operator: Operator | None = None) -> Path:
     """bashrc / deny-bin 放 HOME，不放 state/ —— 终端会把整棵 state overlay 掉。"""
     return Path(home_dir) / ".awb" / "term"
@@ -594,7 +613,7 @@ class TermHost:
                 include_agent_tools=False,
                 hide_paths=hide,
                 writable_root=root,
-                extra_ro_binds=[str(helper_dir)] if helper_dir is not None else None,
+                extra_ro_binds=term_ro_binds(home, helper_dir),
             )
             # Parent keeps master only; child holds the slave.
             try:
