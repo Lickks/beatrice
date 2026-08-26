@@ -146,7 +146,7 @@ export function GitGraphDialog({
         role="dialog"
         aria-labelledby="git-graph-title"
         aria-describedby="git-graph-desc"
-        className="relative flex h-[min(78vh,720px)] w-[min(100%-2rem,64rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--popover)] text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-menu)]"
+        className="relative flex h-[min(78vh,720px)] w-[min(100%-2rem,64rem)] max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-background text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-menu)]"
       >
         <h2 id="git-graph-title" className="sr-only">{t('rightSidebar.review.graph.title')}</h2>
         <p id="git-graph-desc" className="sr-only">{t('rightSidebar.review.graph.dialogDescription')}</p>
