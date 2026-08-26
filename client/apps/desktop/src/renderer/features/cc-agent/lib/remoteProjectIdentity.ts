@@ -1,3 +1,5 @@
+import { parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
+
 /** 远程项目在 UI 中显示的机器身份,统一供项目树、搜索与筛选使用。 */
 export interface RemoteProjectMachineIdentity {
   kind: 'ssh' | 'device-link';
@@ -7,6 +9,38 @@ export interface RemoteProjectMachineIdentity {
   detail: string | null;
   /** 面向用户的单行文案:SSH 只显示别名,device-link 显示设备名。 */
   displayLabel: string;
+}
+
+/** ZCode 侧栏 SSH hover 卡片:Alias / Host / Path。 */
+export interface SshProjectConnectionTooltip {
+  alias: string | null;
+  hostLabel: string | null;
+  workspacePath: string;
+}
+
+/** Hover 卡 Host 行对齐 ZCode:始终 `user@host:port`(含默认 22)。 */
+export function formatSshTooltipHostLabel(detail: string | null | undefined): string | null {
+  const value = detail?.trim();
+  if (!value) return null;
+  const at = value.lastIndexOf('@');
+  const hostPart = at >= 0 ? value.slice(at + 1) : value;
+  return hostPart.includes(':') ? value : `${value}:22`;
+}
+
+/** `ssh://` 项目才有连接卡;AWB / 本机 / device-link 返回 null。 */
+export function resolveSshProjectConnectionTooltip(
+  project: RemoteProjectIdentitySource & { workingDir: string },
+): SshProjectConnectionTooltip | null {
+  if (project.deviceLinkDeviceId) return null;
+  const parsed = parseSshProjectWorkingDir(project.workingDir);
+  if (!parsed) return null;
+  const identity = getRemoteProjectMachineIdentity(project);
+  const alias = (identity?.label ?? parsed.host).trim() || null;
+  return {
+    alias,
+    hostLabel: formatSshTooltipHostLabel(identity?.detail),
+    workspacePath: parsed.dir,
+  };
 }
 
 interface RemoteProjectIdentitySource {

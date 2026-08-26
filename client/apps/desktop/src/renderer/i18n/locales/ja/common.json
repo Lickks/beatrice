@@ -7344,6 +7344,12 @@
           "cancel": "キャンセル"
         }
       },
+      "sshConnection": {
+        "title": "SSH接続",
+        "alias": "Alias",
+        "host": "Host",
+        "path": "Path"
+      },
       "deepLink": {
         "copied": "ディープリンクをコピーしました",
         "copyFailed": "コピーに失敗しました。手動でコピーしてください",

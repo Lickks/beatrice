@@ -117,6 +117,8 @@ export interface TipProps {
   mono?: boolean;
   /** 弹出方位,默认 top */
   side?: 'top' | 'right' | 'bottom' | 'left';
+  /** 相对 trigger 的对齐,默认 center */
+  align?: 'start' | 'center' | 'end';
   /** 延迟显示(ms),默认沿用 Provider 的 500 */
   delay?: number;
   /** 强制禁用,等价于 text 为空 */
@@ -138,6 +140,7 @@ export const Tip = React.forwardRef<unknown, TipProps>(function Tip(
     children,
     mono,
     side = 'top',
+    align,
     delay,
     disabled,
     forceOpen,
@@ -175,6 +178,7 @@ export const Tip = React.forwardRef<unknown, TipProps>(function Tip(
         </TooltipTrigger>
         <TooltipContent
           side={side}
+          align={align}
           variant={mono ? 'mono' : 'sans'}
           className={contentClassName}
         >

@@ -7344,6 +7344,12 @@
           "cancel": "취소"
         }
       },
+      "sshConnection": {
+        "title": "SSH 연결",
+        "alias": "Alias",
+        "host": "Host",
+        "path": "Path"
+      },
       "deepLink": {
         "copied": "딥 링크가 복사되었습니다",
         "copyFailed": "복사에 실패했습니다. 수동으로 복사해주세요",

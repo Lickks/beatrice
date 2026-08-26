@@ -56,7 +56,11 @@ import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS } from '../me
 import { RemoteProjectIcon } from '../RemoteProjectIcon';
 import { isDeviceLinkWriteBlocked } from '../../lib/remoteSessionWriteGuard';
 import { projectBulkArchiveActionForStatus } from '../../lib/projectBulkArchiveAction';
-import { getRemoteProjectMachineIdentity } from '../../lib/remoteProjectIdentity';
+import {
+  getRemoteProjectMachineIdentity,
+  resolveSshProjectConnectionTooltip,
+} from '../../lib/remoteProjectIdentity';
+import { SshProjectConnectionTip } from '../SshProjectConnectionTooltip';
 import {
   awbWorkspaceNameFromWorkingDir,
   isAwbWorkspaceDeletable,
@@ -170,6 +174,7 @@ export function ProjectNode({
       : '';
   const canDeleteAwbProject = isAwbWorkspaceDeletable(awbWorkspaceName);
   const remoteIdentity = getRemoteProjectMachineIdentity(project);
+  const sshConnection = resolveSshProjectConnectionTooltip(project);
   const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
   const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
   // 项目图标两态(2026-07 用户定稿,参考 MivoCanvas):收起 Folder / 展开 FolderOpen,
@@ -313,78 +318,89 @@ export function ProjectNode({
           !isEditingName && 'hover:bg-sidebar-item-hover',
         )}
       >
-        <FolderIcon
-          size={15}
-          strokeWidth={1.8}
-          className="shrink-0 text-[var(--sidebar-list-muted)]"
-        />
-        {/* 名字 + remote identity 同组占据 flex-1。远程项目常态展示机器身份,
-            避免相同 workingDir 的项目只能靠 hover 才能区分。 */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {isEditingName ? (
-            <input
-              ref={inputRef}
-              value={editValue}
-              aria-label={t('ccAgent.sidebar.projectAlias.inputLabel')}
-              onChange={(e) => setEditValue(e.target.value)}
-              onBlur={() => void commitRename()}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void commitRename();
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setIsEditingName(false);
-                }
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className={cn(
-                'min-w-0 flex-1 h-6 px-1.5 rounded',
-                'text-sm font-normal text-foreground',
-                'bg-transparent outline-none',
-                'border-[1.5px] border-[var(--focus-ring)]',
+        <SshProjectConnectionTip connection={isEditingName ? null : sshConnection}>
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <FolderIcon
+              size={15}
+              strokeWidth={1.8}
+              className="shrink-0 text-[var(--sidebar-list-muted)]"
+            />
+            {/* 名字 + remote identity 同组占据 flex-1。远程项目常态展示机器身份,
+                避免相同 workingDir 的项目只能靠 hover 才能区分。 */}
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {isEditingName ? (
+                <input
+                  ref={inputRef}
+                  value={editValue}
+                  aria-label={t('ccAgent.sidebar.projectAlias.inputLabel')}
+                  onChange={(e) => setEditValue(e.target.value)}
+                  onBlur={() => void commitRename()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void commitRename();
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setIsEditingName(false);
+                    }
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className={cn(
+                    'min-w-0 flex-1 h-6 px-1.5 rounded',
+                    'text-sm font-normal text-foreground',
+                    'bg-transparent outline-none',
+                    'border-[1.5px] border-[var(--focus-ring)]',
+                  )}
+                />
+              ) : (
+                <span className="min-w-0 flex-1 truncate">{project.displayName}</span>
               )}
-            />
-          ) : (
-            <span className="min-w-0 flex-1 truncate">{project.displayName}</span>
-          )}
-          {!isEditingName && isDeviceLink ? (
-            <Tip text={remoteIdentity?.displayLabel ?? project.deviceLinkDeviceId ?? ''}>
-              <RemoteProjectIcon
-                kind="device-link"
-                connectionStatus={project.deviceLinkConnectionStatus}
-                className="text-[var(--folder-item-icon)]"
-              />
-            </Tip>
-          ) : !isEditingName && isRemote ? (
-            <Tip text={remoteIdentity?.displayLabel ?? project.remoteHostId ?? ''}>
-              <RemoteProjectIcon
-                kind={isSshHostProject ? 'ssh-host' : 'ssh'}
-                className="text-[var(--folder-item-icon)]"
-              />
-            </Tip>
-          ) : null}
-          {!isEditingName && remoteIdentity ? (
-            <span
-              title={remoteIdentity.displayLabel}
-              className="max-w-[45%] shrink truncate text-11 text-[var(--cmd-palette-item-meta)]"
-            >
-              {remoteIdentity.displayLabel}
-            </span>
-          ) : null}
-          {/* 展开/收起指示箭头:标题右侧、hover 才渐显(参考 MivoCanvas 的
-              row-hover-arrow;仅 opacity 渐显,不做位移,守 docs/design-rules/cindy-design-system.md §14.4)。 */}
-          {!isEditingName && (
-            <Chevron
-              size={13}
-              strokeWidth={2}
-              aria-hidden
-              className="shrink-0 text-[var(--cmd-palette-item-meta)] opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100"
-            />
-          )}
-        </div>
+              {!isEditingName && isDeviceLink ? (
+                <Tip text={remoteIdentity?.displayLabel ?? project.deviceLinkDeviceId ?? ''}>
+                  <RemoteProjectIcon
+                    kind="device-link"
+                    connectionStatus={project.deviceLinkConnectionStatus}
+                    className="text-[var(--folder-item-icon)]"
+                  />
+                </Tip>
+              ) : !isEditingName && isRemote ? (
+                sshConnection ? (
+                  <RemoteProjectIcon
+                    kind={isSshHostProject ? 'ssh-host' : 'ssh'}
+                    className="text-[var(--folder-item-icon)]"
+                  />
+                ) : (
+                  <Tip text={remoteIdentity?.displayLabel ?? project.remoteHostId ?? ''}>
+                    <RemoteProjectIcon
+                      kind={isSshHostProject ? 'ssh-host' : 'ssh'}
+                      className="text-[var(--folder-item-icon)]"
+                    />
+                  </Tip>
+                )
+              ) : null}
+              {!isEditingName && remoteIdentity ? (
+                <span
+                  title={sshConnection ? undefined : remoteIdentity.displayLabel}
+                  className="max-w-[45%] shrink truncate text-11 text-[var(--cmd-palette-item-meta)]"
+                >
+                  {remoteIdentity.displayLabel}
+                </span>
+              ) : null}
+              {/* 展开/收起指示箭头:标题右侧、hover 才渐显(参考 MivoCanvas 的
+                  row-hover-arrow;仅 opacity 渐显,不做位移,守 docs/design-rules/cindy-design-system.md §14.4)。 */}
+              {!isEditingName && (
+                <Chevron
+                  size={13}
+                  strokeWidth={2}
+                  aria-hidden
+                  className="shrink-0 text-[var(--cmd-palette-item-meta)] opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100"
+                />
+              )}
+            </div>
+          </div>
+        </SshProjectConnectionTip>
         {/* 悬浮工具组——常态隐藏，hover 整行时淡入。
             stopPropagation 阻止冒泡触发 Header 的 toggle。 */}
         {!isEditingName && (

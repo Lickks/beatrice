@@ -7394,6 +7394,12 @@
           "cancel": "Cancel"
         }
       },
+      "sshConnection": {
+        "title": "SSH connection",
+        "alias": "Alias",
+        "host": "Host",
+        "path": "Path"
+      },
       "deepLink": {
         "copied": "Deep link copied",
         "copyFailed": "Copy failed, please copy manually",

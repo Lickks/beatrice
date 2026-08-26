@@ -7344,6 +7344,12 @@
           "cancel": "取消"
         }
       },
+      "sshConnection": {
+        "title": "SSH 連線",
+        "alias": "Alias",
+        "host": "Host",
+        "path": "Path"
+      },
       "deepLink": {
         "copied": "已複製深度連結",
         "copyFailed": "複製失敗，請手動複製",

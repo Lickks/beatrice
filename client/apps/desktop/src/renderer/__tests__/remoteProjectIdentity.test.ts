@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  formatSshTooltipHostLabel,
   projectDisplayLabelWithMachine,
   resolveRemoteProjectMachineIdentity,
+  resolveSshProjectConnectionTooltip,
 } from '@/features/cc-agent/lib/remoteProjectIdentity';
 import { remoteSshHostsStore } from '@/lib/remoteSshHostsStore';
 
@@ -90,6 +92,74 @@ describe('resolveRemoteProjectMachineIdentity', () => {
         },
         [sshHost('gpu-box')],
       ),
+    ).toBeNull();
+  });
+});
+
+describe('formatSshTooltipHostLabel', () => {
+  it('always appends the SSH port, including the default 22', () => {
+    expect(formatSshTooltipHostLabel('alice@10.0.0.8')).toBe('alice@10.0.0.8:22');
+    expect(formatSshTooltipHostLabel('root@example.test:2202')).toBe('root@example.test:2202');
+    expect(formatSshTooltipHostLabel(null)).toBeNull();
+  });
+});
+
+describe('resolveSshProjectConnectionTooltip', () => {
+  const sshProject = {
+    ...remoteProject,
+    workingDir: 'ssh://gpu-box/home/alice/app',
+    remoteMachineIdentity: resolveRemoteProjectMachineIdentity(remoteProject, [sshHost('gpu-box')]),
+  };
+
+  it('returns Alias / Host / Path for ssh:// projects', () => {
+    expect(resolveSshProjectConnectionTooltip(sshProject)).toEqual({
+      alias: 'gpu-box',
+      hostLabel: 'alice@10.0.0.8:22',
+      workspacePath: '/home/alice/app',
+    });
+  });
+
+  it('omits Host when the SSH registry has no endpoint, but still shows Alias and Path', () => {
+    expect(
+      resolveSshProjectConnectionTooltip({
+        ...remoteProject,
+        workingDir: 'ssh://gpu-box/srv/app',
+        remoteMachineIdentity: resolveRemoteProjectMachineIdentity(remoteProject, []),
+      }),
+    ).toEqual({
+      alias: 'gpu-box',
+      hostLabel: null,
+      workspacePath: '/srv/app',
+    });
+  });
+
+  it('does not build a connection card for AWB workspaces, local projects, or device-link', () => {
+    expect(
+      resolveSshProjectConnectionTooltip({
+        scope: 'remote',
+        remoteHostId: 'awb',
+        deviceLinkDeviceId: null,
+        deviceLinkDeviceName: null,
+        workingDir: 'awb://default',
+      }),
+    ).toBeNull();
+    expect(
+      resolveSshProjectConnectionTooltip({
+        scope: 'local',
+        remoteHostId: null,
+        deviceLinkDeviceId: null,
+        deviceLinkDeviceName: null,
+        workingDir: '/repo',
+      }),
+    ).toBeNull();
+    expect(
+      resolveSshProjectConnectionTooltip({
+        scope: 'remote',
+        remoteHostId: null,
+        deviceLinkDeviceId: 'device-123',
+        deviceLinkDeviceName: 'Office Mac',
+        workingDir: '/Users/mac/repo',
+      }),
     ).toBeNull();
   });
 });

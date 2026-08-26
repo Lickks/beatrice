@@ -7382,6 +7382,12 @@
           "cancel": "取消"
         }
       },
+      "sshConnection": {
+        "title": "SSH 连接",
+        "alias": "Alias",
+        "host": "Host",
+        "path": "Path"
+      },
       "deepLink": {
         "copied": "已复制深度链接",
         "copyFailed": "复制失败，请手动复制",

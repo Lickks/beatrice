@@ -17,6 +17,18 @@ const sessionHeaderSource = readFileSync(
 );
 
 describe('sidebar remote project icon', () => {
+  it('wraps the SSH project name and icon with the ZCode connection tooltip', () => {
+    expect(projectNodeSource).toContain(
+      "import { SshProjectConnectionTip } from '../SshProjectConnectionTooltip'",
+    );
+    expect(projectNodeSource).toContain(
+      '<SshProjectConnectionTip connection={isEditingName ? null : sshConnection}>',
+    );
+    expect(projectNodeSource).toContain(
+      'resolveSshProjectConnectionTooltip',
+    );
+  });
+
   it('uses one shared icon component for project headers and remote session rows', () => {
     expect(projectNodeSource).toContain("import { RemoteProjectIcon } from '../RemoteProjectIcon'");
     expect(sessionItemSource).toContain("import { RemoteProjectIcon } from './RemoteProjectIcon'");
