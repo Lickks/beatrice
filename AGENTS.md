@@ -22,6 +22,10 @@
 
 **服务端发版：** 步骤见 [`docs/发版说明.md`](docs/发版说明.md)。只出 CP / Node 镜像、`sql/` 和文档，不带 MySQL 镜像或运维脚本。打之前同样先写 [`docs/发版记录.md`](docs/发版记录.md)，不要把这份记录拷进发布包。改了 `control_store.py` / `store.py` 的表结构时，必须同时改 `deploy/production/sql/init-schema-*.sql`（新环境）和对应 ALTER（已有环境），并写进 [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md)；不要只改 Python 建表。
 
+## 禁止全量 typecheck（强制）
+
+**本机内存不够，禁止跑全量 typecheck**（如 `pnpm -r typecheck`、整仓 `tsc --noEmit` 等）。需要静态检查时只针对改动文件 / 单个包跑，或用编辑器内的增量检查代替。
+
 ## 先方案，后动手（强制）
 
 **只有用户明确要求动手时，才开始写代码 / 改仓库。否则先给方案，等拍板。**
