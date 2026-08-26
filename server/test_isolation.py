@@ -861,6 +861,7 @@ def test_build_bwrap_command_shape() -> None:
         assert f"--bind {root.resolve() / 'workspaces'} {root.resolve() / 'workspaces'}" in term_joined
         assert "--dir" in term_argv
         assert str(root.resolve()) in term_argv
+        assert "--perms" not in term_argv
         assert "--unshare-user" not in argv
         # Secrets must never enter the cmdline: no --setenv / --clearenv (env
         # is inherited from the wrapper so /proc/<pid>/cmdline stays clean).
@@ -918,6 +919,98 @@ def test_build_bwrap_command_shape() -> None:
         assert "--new-session" not in short_argv
         assert "--die-with-parent" in short_argv
         assert "--unshare-pid" in short_argv
+
+
+def test_build_bwrap_command_term_jail_is_single_workspace() -> None:
+    """Interactive /term sees one workspace + a throwaway HOME, nothing else.
+
+    Regression: the cwd check in ``term.resolve_workspace_root`` only validates
+    the *starting* directory. Once bash runs, ``cd ..`` walked into sibling
+    workspaces and the real HOME (.claude / .ssh). The boundary has to be the
+    mount table, so those paths must not appear as bind sources at all.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "alice"
+        home = root / "home"
+        home.mkdir(parents=True)
+        (root / "state" / "ccmgr").mkdir(parents=True)
+        target = root / "workspaces" / "proj-a"
+        sibling = root / "workspaces" / "proj-b"
+        target.mkdir(parents=True)
+        sibling.mkdir(parents=True)
+        helper = home / ".awb" / "term"
+        helper.mkdir(parents=True)
+        op = make_operator(personal_root=str(root), home_dir=str(home))
+
+        argv = build_bwrap_command(
+            op,
+            ["bash", "-i"],
+            cwd=target,
+            uid=30001,
+            gid=30001,
+            include_agent_tools=False,
+            writable_root=target,
+            extra_ro_binds=[str(helper)],
+        )
+        joined = " ".join(argv)
+
+        # The one workspace the shell was opened in is writable.
+        assert f"--bind {target} {target}" in joined
+        # Everything else in the operator tree is absent, not merely unwritable.
+        assert str(sibling) not in joined
+        assert f"{root / 'workspaces'} {root / 'workspaces'}" not in joined
+        assert f"--bind {home} {home}" not in joined
+        assert str(root / "state") not in joined
+
+        # HOME is a fresh tmpfs the operator uid can actually write to.
+        perms_idx = argv.index("--perms")
+        assert argv[perms_idx + 1] == "0777"
+        assert argv[perms_idx + 2] == "--tmpfs"
+        assert argv[perms_idx + 3] == str(home)
+
+        # bashrc / deny-bin are ro-bound back in *after* the tmpfs, and their
+        # parent is --dir declared (bwrap would otherwise auto-create it 0700
+        # root and the dropped uid could not traverse into it).
+        tmpfs_at = argv.index("--tmpfs", perms_idx)
+        helper_at = argv.index(str(helper), tmpfs_at)
+        assert argv[helper_at - 1] == "--ro-bind"
+        assert ["--dir", str(helper.parent)] == argv[helper_at - 3 : helper_at - 1]
+
+        # Fail closed on a jail that is not a strict subdir of personal_root.
+        for bad, code in (
+            (root, "isolation_sandbox_jail_too_wide"),
+            (Path(td), "isolation_sandbox_jail_escape"),
+        ):
+            try:
+                build_bwrap_command(
+                    op,
+                    ["bash"],
+                    cwd=target,
+                    uid=30001,
+                    gid=30001,
+                    include_agent_tools=False,
+                    writable_root=bad,
+                )
+            except Exception as e:  # noqa: BLE001
+                assert getattr(e, "code", "") == code
+            else:
+                raise AssertionError(f"expected {code}")
+
+        # cwd must live inside the jail or the shell cannot chdir into it.
+        try:
+            build_bwrap_command(
+                op,
+                ["bash"],
+                cwd=sibling,
+                uid=30001,
+                gid=30001,
+                include_agent_tools=False,
+                writable_root=target,
+            )
+        except Exception as e:  # noqa: BLE001
+            assert getattr(e, "code", "") == "isolation_sandbox_cwd_escape"
+        else:
+            raise AssertionError("expected isolation_sandbox_cwd_escape")
 
 
 def test_build_bwrap_command_extra_binds_for_ssh_helper() -> None:

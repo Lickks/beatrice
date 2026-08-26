@@ -703,6 +703,7 @@ def build_bwrap_command(
     readonly_personal: bool = False,
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
+    writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
     """Build ``bwrap`` argv: only personal_root is writable; minimal ro runtime.
@@ -715,6 +716,12 @@ def build_bwrap_command(
     ``include_agent_tools=False`` (interactive /term): do not bind cc-mgr /
     extra Claude paths, and overlay any ``hide_paths`` with ``/dev/null`` so a
     full ``/usr`` ro-bind cannot still expose ``claude`` for PATH lookup.
+
+    ``writable_root`` narrows the non-agent mount to a single directory under
+    ``personal_root`` (interactive /term passes its target workspace). Sibling
+    workspaces and the real HOME are then never mounted, so ``cd ..`` lands in
+    an empty ``--dir`` instead of the rest of the operator tree — the boundary
+    is the mount table, not a cwd check the shell can walk out of.
 
     ``readonly_personal=True`` mounts the operator tree read-only (quota hard
     wall for /term when the workspace is over its disk quota): in-sandbox writes
@@ -747,6 +754,30 @@ def build_bwrap_command(
             f"cwd {work} is outside personal_root {personal}",
             "isolation_sandbox_cwd_escape",
         ) from e
+
+    jail: Path | None = None
+    if writable_root is not None:
+        jail = Path(writable_root).resolve()
+        if jail == personal:
+            raise IsolationError(
+                "writable_root must be narrower than personal_root",
+                "isolation_sandbox_jail_too_wide",
+            )
+        try:
+            jail.relative_to(personal)
+        except ValueError as e:
+            raise IsolationError(
+                f"writable_root {jail} is outside personal_root {personal}",
+                "isolation_sandbox_jail_escape",
+            ) from e
+        # cwd lives inside the jail or the shell cannot chdir into it.
+        try:
+            work.relative_to(jail)
+        except ValueError as e:
+            raise IsolationError(
+                f"cwd {work} is outside writable_root {jail}",
+                "isolation_sandbox_cwd_escape",
+            ) from e
 
     # Mount/pid sandbox as root, then drop to the operator with setpriv.
     # Avoid --unshare-user/--uid: nested userns remaps break DAC on the real
@@ -845,15 +876,28 @@ def build_bwrap_command(
         args.extend([bind_flag, str(personal), str(personal)])
     else:
         # Interactive /term: do not bind state/. `--dir` makes personal_root exist
-        # as an empty node, then only home/ + workspaces/ are mounted. Overlaying
+        # as an empty node, then only what the shell needs is mounted. Overlaying
         # state/ with tmpfs would still leave a visible empty directory (`cd`
         # succeeds, `ls` empty) — that is the hole the screenshot hit.
         args.extend(["--dir", str(personal)])
-        for name in ("home", "workspaces"):
-            src = personal / name
-            if src.is_dir():
-                bind_flag = "--ro-bind" if readonly_personal else "--bind"
-                args.extend([bind_flag, str(src), str(src)])
+        bind_flag = "--ro-bind" if readonly_personal else "--bind"
+        if jail is not None:
+            # Single-workspace jail. Sibling workspaces are not mounted at all,
+            # so `cd ../other-workspace` hits an empty --dir.
+            if jail.parent != personal:
+                args.extend(["--dir", str(jail.parent)])
+            args.extend([bind_flag, str(jail), str(jail)])
+            # Throwaway HOME: bash wants a writable HOME, but the real one holds
+            # .claude / .ssh. tmpfs is root-owned by default, so set 0777 —
+            # the mount namespace is private to this one shell and only the
+            # operator uid ever runs inside it.
+            home_dir = Path(op.home_dir).resolve() if op.home_dir else personal / "home"
+            args.extend(["--perms", "0777", "--tmpfs", str(home_dir)])
+        else:
+            for name in ("home", "workspaces"):
+                src = personal / name
+                if src.is_dir():
+                    args.extend([bind_flag, str(src), str(src)])
 
     extra_ro_paths = [
         Path(raw).resolve() for raw in extra_ro_binds or () if Path(raw).exists()
@@ -937,6 +981,7 @@ def spawn_as_operator(
     hide_paths: list[str] | None = None,
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
+    writable_root: Path | None = None,
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
 ) -> subprocess.Popen:
@@ -947,7 +992,8 @@ def spawn_as_operator(
     ``include_agent_tools=False`` is for interactive /term shells: do not expose
     cc-mgr / Claude CLI tooling inside the sandbox (see ``build_bwrap_command``).
     Pass ``extra_ro_binds`` / ``extra_binds`` for non-agent daemons that still
-    need a specific bundle or socket directory.
+    need a specific bundle or socket directory. ``writable_root`` narrows the
+    operator tree to one directory (interactive /term passes its workspace).
 
     ``new_session`` defaults True for daemons and interactive shells. Short-lived
     commands that the caller ``wait()``s must pass False — ``bwrap --new-session``
@@ -1013,6 +1059,7 @@ def spawn_as_operator(
             hide_paths=hide_paths,
             extra_ro_binds=extra_ro_binds,
             extra_binds=extra_binds,
+            writable_root=writable_root,
             readonly_personal=readonly_personal,
             new_session=new_session,
         )

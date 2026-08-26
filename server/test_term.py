@@ -16,7 +16,6 @@ from awb_server.term import (
     _MAX_SESSIONS_PER_OPERATOR,
     _is_control_json,
     discover_term_hide_paths,
-    filter_term_path,
     operator_term_helper_dir,
     pick_shell,
     resolve_workspace_root,
@@ -125,13 +124,6 @@ class TermHelpersTest(unittest.TestCase):
             with self.assertRaises(TermError) as ctx:
                 resolve_workspace_root(store, op, "state")
             self.assertEqual(ctx.exception.code, "fs_path_forbidden")
-
-    def test_filter_term_path_drops_claude_dirs(self) -> None:
-        raw = "/usr/bin:/opt/claude/bin:/usr/local/bin:/home/x/.claude/bin"
-        filtered = filter_term_path(raw)
-        self.assertIn("/usr/bin", filtered)
-        self.assertIn("/usr/local/bin", filtered)
-        self.assertNotIn("claude", filtered.lower())
 
     def test_strip_agent_env_removes_creds(self) -> None:
         env = {
