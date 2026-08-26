@@ -257,12 +257,16 @@ pnpm --filter desktop run dev
 
 用 env 而不是 `--isolated` / `--passive` 命令行参数：参数要穿过 `dev-local-env.mjs` → forge → app 三层，env 由 `main/index.ts` 直接读，没有不确定性。
 
+`AWB_CONTROL_PLANE_URL` 是**构建期必填**的（`vite.main.config.ts:33` 拿不到合法 http/https URL 直接抛，Vite 配置都加载不了），不是可选项。但它只是烘焙进去的兜底默认值——登录页第一个输入框就是「服务器地址」，运行时可以改。
+
 配套约束：
 
-- **dev 连本机 Docker lab，不连生产 CP。** lab 的起法见 [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) 第 1 节；起 dev 前先确认 `curl http://127.0.0.1:8788/health` 通
+- **dev 默认连本机 Docker lab。** lab 的起法见 [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) 第 1 节；起 dev 前先确认 `curl http://127.0.0.1:8788/health` 通
+- **要复现只在生产链路才出现的现象**（订阅路径的出字节奏、真实计费、生产数据形态）时，允许在登录页把服务器地址改成生产，但必须：用专用测试账号 `devtest`（凭据见开发手册 2.1，**不要用日常账号**）、**只开新会话**、不碰用户正在用的会话
+- 同一账号同时登发行版和开发版不会互踢：隔离实例派生独立 deviceId，服务端 refresh token 按 `(用户, 设备)` 分开存
 - 服务器地址的真实优先级是 **userData 里存的登录 profile > `AWB_CONTROL_PLANE_URL`**（`main/awb/store.ts` `resolveAwbControlPlaneUrl`）。env 只是兜底默认值，所以隔离目录是这条命令成立的前提——共享 userData 时这个 env 根本不生效
-- 要验的东西依赖真实模型出字（流式、token 计费、上下文）时，lab 默认的 `AWB_ENGINE=demo` 看不出来，先在 `deploy/docker/.env.lab` 配上真订阅
-- cc-mgr 是**按会话单 attach** 的服务端策略：同一个会话被第二个客户端 attach，第一个立刻收 `client/replaced` 断流。连不同 Server 时天然不相干；万一 dev 连了生产，**绝不能打开用户正在用的那个会话**
+- lab 里 `AWB_ENGINE` 已是废弃开关（全仓只剩注释和 example 引用），真正决定引擎认证的是 `AWB_ENGINE_AUTH_MODE`；lab 没配真凭证时验不了真实出字
+- cc-mgr 是**按会话单 attach** 的服务端策略：同一个会话被第二个客户端 attach，第一个立刻收 `client/replaced` 断流
 
 ## 客户端重启（强制）
 
