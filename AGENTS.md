@@ -240,7 +240,7 @@ feat(awb): daemon no-strip-env + claude_bin capability
 
 **用户本机常驻着 Beatrice 发行版（`Beatrice.exe`，也是 `mcp__beatrice_host__host_exec` 的通道）。你起的开发版必须与它完全隔离：独立数据、独立登录、独立后端。**
 
-启动命令只有这一条（Git Bash，`client/` 目录下）：
+启动命令只有这一条（Git Bash，`client/` 目录下）。用 `host_exec` 跑时必须传 `shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... pnpm` 前缀写法在 PowerShell 里不成立：
 
 ```bash
 XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
@@ -276,7 +276,7 @@ pnpm --filter desktop run dev
 - 范围：`client/apps/desktop/**`、`client/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
 - **客户端跑在用户本机 Windows**，下面每一步都通过 `mcp__beatrice_host__host_exec` 执行，`cwd` 用 `C:\Document\项目管理系统\beatrice`；执行前先按「验证在哪台机器跑」把改动 push 并在本机 `pull --ff-only`
 - 步骤（缺一步都会再踩 Vite 旧 chunk）：
-  1. `taskkill //F //IM electron.exe //T`（必要时清 `electron-forge start` 相关 node 进程）。**绝不能杀 `Beatrice.exe`** —— 那是用户正在用的发行版，也是 `host_exec` 的通道，杀掉你就再也够不到用户的机器，只能让用户手动重开
+  1. `taskkill /F /IM electron.exe /T`（默认的 PowerShell 下就这么写；`host_exec` 传 `shell: 'gitbash'` 时要双斜杠 `//F //IM //T`，那是 MSYS 的路径转义）。必要时清 `electron-forge start` 相关 node 进程。**绝不能杀 `Beatrice.exe`** —— 那是用户正在用的发行版，也是 `host_exec` 的通道，杀掉你就再也够不到用户的机器，只能让用户手动重开
   2. **每次重启都清 Vite 缓存**，不要等报错才清：
      - `client/apps/desktop/.vite`
      - `client/apps/desktop/node_modules/.vite`
