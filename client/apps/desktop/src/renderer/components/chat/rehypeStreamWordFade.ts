@@ -76,18 +76,33 @@ const STEP_MS = 24;
  * 秒开外,骨架长时间空等(2026-08-08 实测)。
  *
  * 故改为**自适应步长**:每个 parse tick 按「剩余预算 / 本 tick 新词数」现算
- * 本 tick 的步长(封顶 STEP_MS,见 planTickStep)。消费速率自动匹配任意到达
- * 速率:慢模型恒拿 24ms(与 Codex 观感一致),快模型步长自动压小,积压永远
- * 收敛在预算内 —— 文字落后数据到达最多约 MAX_LEAD_MS + 动画时长,与模型无关。
+ * 本 tick 的步长(见 planTickStep)。快模型步长自动压小,积压收敛在预算内。
  *
  * 预算取值按**感知**定,不按节奏上限反推:逐词波浪只在到达速率低于人眼分辨
  * (约十几词/秒)时有美学价值;300 tok/s 的模型没人能看清单词级波浪,却要为
  * 大预算付出"结构骨架先画好、整表空着等文字"的代价(1200ms 预算 × 270 tok/s
- * ≈ 一整个表格的空骨架,2026-08-08 实测截图)。320ms 上限保证任何模型下可见
- * 文字落后数据到达 < 0.5s(320 + 150ms 动画),空骨架窗口压到亚秒级;慢模型
- * 每 tick 词少、远用不满预算,24ms 波浪节奏不受影响。
+ * ≈ 一整个表格的空骨架,2026-08-08 实测截图)。320ms 保证快模型下可见文字落后
+ * 数据到达 < 0.5s(320 + 150ms 动画),空骨架窗口压到亚秒级。
+ *
+ * 上游比消费更慢时本预算改为跟随到达间隔放宽(planTickStep / MAX_STEP_MS),
+ * 空骨架的顾虑在那一侧不成立 —— 词少、结构也还没长出来。
  */
 const MAX_LEAD_MS = 320;
+/**
+ * 慢速上游的步长上限(2026-08-26)。STEP_MS 只封快的一侧,消费恒不慢于 24ms/词;
+ * 当上游**比消费还慢**时,一坨字会被 24ms 一个飞快播完,然后整段空等下一坨 ——
+ * 波浪播一半停一半,观感就是「一顿一顿地成块蹦」。
+ *
+ * 实测(2026-08-26,直连 cc-mgr daemon socket 打时间戳):claude CLI 交付的
+ * text_delta 是**按大小分块**的 —— 每坨恒为 ~21 字符,与模型无关,只有间隔随
+ * 出字速度变(sonnet-5 订阅路径 591ms/坨,haiku-4.5 341ms/坨)。591ms 的一坨约
+ * 12 个中文词,24ms 步长 288ms 就播完,剩下 300ms 空窗。
+ *
+ * 故步长改为跟随**实测到达间隔**(planTickStep):把这一坨铺满到下一坨到达为止。
+ * 本常量兜住另一端 —— 上游长时间停顿后 arrivalMs 会很大,不封顶的话恢复时字会
+ * 爬着出。60ms/词 ≈ 16 词/秒,仍在人眼能读到波浪的节奏内。
+ */
+const MAX_STEP_MS = 60;
 
 interface PreviousSegment {
   content: string;
@@ -111,6 +126,12 @@ export interface WordFadeState {
   nextStartAtMs: number;
   /** 本 tick 的自适应步长(planTickStep 计算,ensureDelay 消费)。 */
   tickStepMs: number;
+  /** 上一个「有新词」的 tick 的时刻,用来测上游两次投递的间隔。 */
+  lastArrivalAtMs?: number;
+  /** 上一次测到的投递间隔。与本次取小,滤掉偶发单次卡顿。 */
+  prevGapMs?: number;
+  /** 本 tick 的超前量预算(planTickStep 计算,ensureDelay 消费)。 */
+  leadCapMs: number;
   /** 时钟注入口,仅测试用;生产恒为 performance.now。 */
   nowFn?: () => number;
 }
@@ -123,6 +144,7 @@ export function createWordFadeState(): WordFadeState {
     settled: new Set(),
     nextStartAtMs: 0,
     tickStepMs: STEP_MS,
+    leadCapMs: MAX_LEAD_MS,
   };
 }
 
@@ -340,28 +362,48 @@ function assignKeys(contents: string[], state: WordFadeState): string[] {
 /**
  * 取(必要时分配)某个 key 的开播时刻,返回**本 tick 视角的剩余 delay**。
  * timeline 队列:新 key 排在队列尾部(尾部已落到过去则立即开始),尾部按当前
- * 积压深度推进(步长由 planTickStep 现算,超前量封顶 MAX_LEAD_MS)。
+ * 积压深度推进(步长与超前量封顶均由 planTickStep 现算)。
  * 已见 key 不重排,但每个 tick 都按「开播时刻 - now」重新发剩余 delay:开播
  * 时刻已过去则为负值,CSS 负 animation-delay 从中途续播 —— react-markdown
  * 位置 key 引发的 remount 只会让动画跳回正确进度,不会从头重等(remount 免疫)。
  */
 /**
- * 每个 parse tick 开头调用:按「剩余排程预算 / 本 tick 新词数」现算本 tick
- * 的自适应步长。慢速输出(新词少、预算富余)恒拿 STEP_MS 上限,与 Codex 观感
- * 一致;快速输出(新词多)步长按比例压小,保证本 tick 排完后超前量仍在
- * MAX_LEAD_MS 预算内 —— 消费速率自动匹配任意模型的到达速率。
+ * 每个 parse tick 开头调用:现算本 tick 的自适应步长与超前量预算。
+ *
+ * 目标是让消费速率对齐上游的**实测**到达速率,两个方向都对齐:
+ *   - 上游快(新词多):步长按「剩余预算 / 新词数」压小,积压收敛在预算内,
+ *     文字落后数据到达 < MAX_LEAD_MS + 动画时长,与模型无关。
+ *   - 上游慢(投递间隔大于 STEP_MS × 词数):步长按到达间隔拉长(封顶
+ *     MAX_STEP_MS),把这一坨铺满到下一坨到达为止,不再播完空等。预算同步
+ *     放宽到一个到达周期,否则步长刚拉长又被 MAX_LEAD_MS 压回去。
+ *
+ * 两侧都由同一个 arrivalMs 驱动,快速路径的取值与本次改动前逐位相同
+ * (arrivalMs 小 → paced 落回 STEP_MS,leadCapMs 落回 MAX_LEAD_MS)。
  */
 function planTickStep(newWordCount: number, state: WordFadeState, nowMs: number): void {
   if (newWordCount <= 0) return;
+  // 上游两次投递的实测间隔。首个 tick 没有参照,按 0 处理 → 退回原有取值。
+  const gapMs = state.lastArrivalAtMs === undefined ? 0 : Math.max(nowMs - state.lastArrivalAtMs, 0);
+  // 取最近两次间隔的**较小值**:偶发的一次长卡顿不是节奏,不该拿去定步长
+  // (5s 停顿后按 5s 铺,恢复时前几个词会爬)。连着两次都慢才认定上游确实慢。
+  const arrivalMs = Math.min(gapMs, state.prevGapMs ?? 0);
+  state.prevGapMs = gapMs;
+  state.lastArrivalAtMs = nowMs;
+
+  // 单个新词没有"词与词之间"可铺,拉长步长只会把下一 tick 的队首无谓推后。
+  const paced = newWordCount < 2
+    ? STEP_MS
+    : Math.min(MAX_STEP_MS, Math.max(STEP_MS, arrivalMs / newWordCount));
   const backlog = Math.max(state.nextStartAtMs - nowMs, 0);
-  const budget = Math.max(MAX_LEAD_MS - backlog, 0);
-  state.tickStepMs = Math.min(STEP_MS, budget / newWordCount);
+  state.leadCapMs = Math.max(MAX_LEAD_MS, Math.min(arrivalMs, MAX_STEP_MS * newWordCount));
+  const budget = Math.max(state.leadCapMs - backlog, 0);
+  state.tickStepMs = Math.min(paced, budget / newWordCount);
 }
 
 function ensureDelay(key: string, state: WordFadeState, nowMs: number): number {
   let startAt = state.startAtByKey.get(key);
   if (startAt === undefined) {
-    startAt = Math.min(Math.max(state.nextStartAtMs, nowMs), nowMs + MAX_LEAD_MS);
+    startAt = Math.min(Math.max(state.nextStartAtMs, nowMs), nowMs + state.leadCapMs);
     state.startAtByKey.set(key, startAt);
     state.nextStartAtMs = startAt + state.tickStepMs;
   }

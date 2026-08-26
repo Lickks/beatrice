@@ -225,6 +225,49 @@ describe('rehypeStreamWordFade', () => {
     expect(delays[9]).toBe(216);
   });
 
+  it('慢上游:步长按实测到达间隔拉长,波浪铺满整个间隔而不是播完空等', () => {
+    const state = createWordFadeState();
+    // 上游按大小分块交付(实测 ~21 字符/坨),这里模拟一坨 12 词、591ms 一坨。
+    const burst = (n: number) =>
+      Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+    run(root(el('p', [textNode(burst(12))])), state, 0);
+    run(root(el('p', [textNode(burst(24))])), state, 591);
+    // 连着两坨都是 591ms 间隔 → 认定上游确实慢,步长按 591/12 ≈49ms 拉长。
+    const tree = root(el('p', [textNode(burst(36))]));
+    run(tree, state, 1182);
+    const delays = collectWords(tree).map((w) => w.delay);
+    const step = delays[25] - delays[24];
+    expect(step).toBeGreaterThan(40);
+    expect(step).toBeLessThanOrEqual(60);
+    // 这一坨铺到下一坨到达(591ms 后)附近才播完,中间没有空窗。
+    expect(delays[35]).toBeGreaterThan(400);
+  });
+
+  it('慢上游:步长封顶 MAX_STEP_MS,持续慢速也不会让文字爬着出', () => {
+    const state = createWordFadeState();
+    const burst = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+    // 连着两次 10s 间隔、每次 4 词:10000/4=2500ms/词,必须被 60ms 封住。
+    run(root(el('p', [textNode(burst(4))])), state, 0);
+    run(root(el('p', [textNode(burst(8))])), state, 10_000);
+    const tree = root(el('p', [textNode(burst(12))]));
+    run(tree, state, 20_000);
+    const delays = collectWords(tree).map((w) => w.delay);
+    expect(delays[9] - delays[8]).toBe(60);
+  });
+
+  it('单次卡顿不定调:一次长停顿后步长仍贴着 24ms,不会拖慢恢复', () => {
+    const state = createWordFadeState();
+    const burst = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+    run(root(el('p', [textNode(burst(4))])), state, 0);
+    run(root(el('p', [textNode(burst(8))])), state, 100);
+    // 只有这一次停了 5s,前一次间隔仍是 100ms → 取小 → 不认定上游变慢。
+    const tree = root(el('p', [textNode(burst(12))]));
+    run(tree, state, 5100);
+    const delays = collectWords(tree).map((w) => w.delay);
+    // 按 100ms 间隔定调(100/4=25ms),而不是被那次 5s 拖到 60ms 封顶。
+    expect(delays[9] - delays[8]).toBeLessThanOrEqual(25);
+  });
+
   it('自适应背压:大 tick 步长按预算压缩,超前量封顶 MAX_LEAD_MS(与模型吐词速率无关)', () => {
     const state = createWordFadeState();
     // 500 词一次性到达(超快模型):步长压到 320/500=0.64ms,总积压 ≤320ms。
