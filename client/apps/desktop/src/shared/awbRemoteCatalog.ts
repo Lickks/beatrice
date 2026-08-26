@@ -193,7 +193,7 @@ export function buildAwbCapabilitiesFromModels(
     supportsSessionAgentSwitchCas: false,
     planMode: { supported: false, reason: 'not-implemented' },
     fork: { supported: false, reason: 'not-implemented' },
-    rewind: { supported: false, reason: 'not-implemented' },
+    rewind: { supported: true },
     // Fallback catalog only (Server caps missing). Ring compact is claude-input,
     // not session_compact. This flag advertises capability, not the channel.
     manualCompact: { supported: true },

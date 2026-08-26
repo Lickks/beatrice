@@ -40,6 +40,7 @@ function makeIpcPath(): string {
 
 /** 记录 daemon 侧 SDK stopTask 被调到的 taskId(round-trip 断言用)。 */
 const stopTaskCalls: string[] = [];
+const rewindCalls: Array<{ userUuid: string; dryRun: boolean }> = [];
 
 function buildFakeFactory(): SdkQueryFactory {
   return (opts): SdkQueryLike => {
@@ -69,6 +70,15 @@ function buildFakeFactory(): SdkQueryFactory {
       async stopTask(taskId: string) {
         stopTaskCalls.push(taskId);
       },
+      async rewindFiles(userUuid: string, rewindOpts?: { dryRun?: boolean }) {
+        rewindCalls.push({ userUuid, dryRun: rewindOpts?.dryRun === true });
+        return {
+          canRewind: true,
+          filesChanged: ['src/a.ts'],
+          insertions: 2,
+          deletions: 1,
+        };
+      },
       async getContextUsage() {
         return {
           categories: [{ name: 'Messages', tokens: 42, color: 'inactive' }],
@@ -91,6 +101,7 @@ function buildFakeFactory(): SdkQueryFactory {
 
 beforeEach(async () => {
   stopTaskCalls.length = 0;
+  rewindCalls.length = 0;
   const socketPath = makeIpcPath();
   const registry = new SessionRegistry({ sdkQueryFactory: buildFakeFactory() });
   const server = new ManagerServer({
@@ -179,6 +190,19 @@ describe('RemoteQuery', () => {
     await collect(remote, 1);
     await remote.stopTask('task-abc');
     expect(stopTaskCalls).toEqual(['task-abc']);
+    await remote.close();
+  });
+
+  it('rewindFiles() round-trips through manager into SDK rewindFiles', async () => {
+    const remote = await createRemoteQuery({
+      client: ctx!.client,
+      sessionId: 's-rewind',
+      startParams: { cwd: '/w', model: 'm', env: {} },
+    });
+    await collect(remote, 1);
+    const result = await remote.rewindFiles('user-uuid-1', { dryRun: true });
+    expect(result).toMatchObject({ canRewind: true, filesChanged: ['src/a.ts'] });
+    expect(rewindCalls).toEqual([{ userUuid: 'user-uuid-1', dryRun: true }]);
     await remote.close();
   });
 

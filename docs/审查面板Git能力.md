@@ -52,7 +52,9 @@ AWB 会话的额外差异：
 - 打开审查只跑 `status` + 两次 `numstat`（可收成一批 `git_exec`），列表先出摘要；点文件再拉 patch。不按文件 `fs_stat`。流式中途不整页重拉。提交列表第一次打开「提交」子菜单才拉，只展示最近 100 条（对齐 ZCode 提交图默认页），更早的在菜单底部标明；扫过菜单不重刷、不挂 tooltip；「上一轮」也用摘要过滤，点文件再拉 patch。提交 / 分支在远程同样先出摘要，候选分支一次扫完，不按分支做 stale-risk 探测。选「分支」或换比较基准后不自动打开第一个文件，点文件才拉 patch。单文件超 1.5 万行 / 3 MiB / 8 MiB stdout 时出过大占位，不把整份 patch 丢进渲染进程。
 
 Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每轮改动后
-自动打隐藏保存点用于回滚）只支持本机会话，AWB 模式下设置项隐藏。
+自动打隐藏保存点用于回滚）只支持本机会话，AWB 模式下设置项隐藏。AWB Claude
+会话的「回到此处」走 Claude Code 原生 checkpoint（cc-mgr `query/rewindFiles`），
+不走这条 Git 保存点。SSH scratch 项目（`ssh://`）文件不在工作区，不开放 rewind。
 
 ## 与同类产品的差距
 
@@ -64,7 +66,7 @@ Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每�
 | pull / fetch | ❌ | ✅ | ❌ |
 | 提交图 / 分支树 | 只读图谱，点提交不看 diff | ✅ | ❌ |
 | AI 生成提交信息 | ✅ | ✅ | — |
-| 每轮 checkpoint 回滚 | 本机有，AWB 没有 | ✅ | ✅ |
+| 每轮 checkpoint 回滚 | 本机有；AWB Claude 有（SSH 项目除外） | ✅ | ✅ |
 | merge / rebase / stash / 冲突解决 | ❌ | ❌ | ❌ |
 
 主体能力与 Codex 桌面版同档；相比 ZCode 还差 pull。删除/改名分支、从远程建本地跟踪
@@ -76,8 +78,8 @@ Git 安全保存点（`client/apps/desktop/src/main/git-snapshot/`，agent 每�
 
 1. **fetch 与快进式拉取。** 只做 fast-forward；不能快进时明确提示用户去终端处理，
    不隐式 merge。
-2. **AWB 的每轮 checkpoint 回滚。** 把 Git 安全保存点接到 `git_exec`。建立在批量
-   `git_exec` 之上——每轮对话都打快照，按单命令成本扛不住。
+2. **Codex / Pi 的 Git 安全保存点接到 `git_exec`。** 建立在批量 `git_exec` 之上——
+   每轮对话都打快照，按单命令成本扛不住。Claude 不走这条。
 
 **不做：** merge / rebase / stash / 冲突解决。冲突解决需要完整的三方合并 UI，做
 不好比没有更危险；用户遇到冲突走内置终端。

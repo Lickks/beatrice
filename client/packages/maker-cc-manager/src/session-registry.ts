@@ -62,6 +62,20 @@ export interface SdkQueryLike extends AsyncIterable<unknown> {
   }>>;
   /** Optional — stop a single background task (SDK >= 0.2.x). */
   stopTask?(taskId: string): Promise<void>;
+  /**
+   * Optional — Claude SDK file rewind. Missing on old SDK / RemoteQuery MVP.
+   * dryRun:true 只问会动哪些文件; false 立刻把工作区退回 userUuid 那一轮。
+   */
+  rewindFiles?(
+    userUuid: string,
+    opts?: { dryRun?: boolean },
+  ): Promise<{
+    canRewind: boolean;
+    error?: string;
+    filesChanged?: string[];
+    insertions?: number;
+    deletions?: number;
+  }>;
   // streamInput(stream: AsyncIterable<...>) is implicit — we pass our queue
   // via options.prompt at construction time, not via post-construction call.
 }
@@ -814,6 +828,27 @@ export class SessionRegistry {
       throw makeRegistryError('SDK_ERROR', 'query.stopTask is not supported by this SDK');
     }
     await s.query.stopTask(taskId);
+  }
+
+  async rewindFiles(
+    sessionId: string,
+    userUuid: string,
+    opts?: { dryRun?: boolean },
+  ): Promise<{
+    canRewind: boolean;
+    error?: string;
+    filesChanged?: string[];
+    insertions?: number;
+    deletions?: number;
+  }> {
+    const s = this.get(sessionId);
+    if (!s.alive) {
+      throw makeRegistryError('SESSION_NOT_FOUND', `session ${sessionId} is no longer alive`);
+    }
+    if (!s.query.rewindFiles) {
+      throw makeRegistryError('SDK_ERROR', 'query.rewindFiles is not supported by this SDK');
+    }
+    return s.query.rewindFiles(userUuid, opts);
   }
 
   /**

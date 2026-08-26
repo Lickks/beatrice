@@ -2549,14 +2549,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       //  - inputQueue (maker-core push 的 user 消息) 没法直接给 RemoteQuery
       //    (它走 send RPC 而非 AsyncIterable consume), 这里启动一个 fire-and-forget
       //    forwarder 把 inputQueue 转成 remoteQuery.send 调用
-      //  - rewind/fork 字段 MVP 不支持；fresh rebuild 只换 Query + 不带 resume，
-      //    沿用普通 start 语义，可用于 invalid-resume 自愈
+      //  - rewind/fork 走 query/rewindFiles + 下一轮 query/start 的 resumeSessionAt /
+      //    forkSession；旧 daemon 没有该方法时 preview/commit 软拒绝。fresh rebuild
+      //    仍只换 Query + 不带 resume，可用于 invalid-resume 自愈。
       if (opts.remoteHostId && this.deps.remoteCcQueryFactory) {
-        if (extra?.resumeSessionAt || extra?.forkSession) {
-          throw new Error(
-            'rewind / forkSession are not supported on remote Claude Code sessions yet (MVP)',
-          );
-        }
         if (!opts.sessionId) {
           throw new Error('cc remote requires opts.sessionId for cc-mgr SessionRegistry routing');
         }
@@ -2566,8 +2562,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         });
         // 已知覆盖缺口(codex-connector review P1):远端会话的转录在远端 daemon
         // 磁盘、CLI 流量直连远端 endpoint(remoteEnv.ANTHROPIC_BASE_URL),本地
-        // jsonl 归一化钩子与本地 compat-proxy 响应流改写都拦不到。remote cc 是
-        // MVP(rewind/fork 均 throw,撞车主触发路径在远端不可用),但远端 kimi
+        // jsonl 归一化钩子与本地 compat-proxy 响应流改写都拦不到。远端 kimi
         // 会话一旦撞车(如中断后可见数回落)将无法自愈,持续腐蚀到会话结束。
         // 修复需扩展 cc-mgr wire protocol + 跨包共享归一化逻辑,列为 follow-up。
         if (resumeSdkSid) {
@@ -2731,7 +2726,13 @@ export class ClaudeCodeAgent extends BaseAgent {
             // commands / output styles / hooks / per-project model 等)。不透传
             // SDK 默认不读, 远端会丢用户配置, 跟本地行为分歧。
             settingSources: reviewMode ? [] : ['user', 'project', 'local'],
+            ...(enableFileCheckpointing ? { enableFileCheckpointing: true } : {}),
+            ...(finalResumeAt ? { resumeSessionAt: finalResumeAt } : {}),
+            ...(finalFork ? { forkSession: true } : {}),
           },
+          ...(enableFileCheckpointing ? { enableFileCheckpointing: true } : {}),
+          ...(finalResumeAt ? { resumeSessionAt: finalResumeAt } : {}),
+          ...(finalFork ? { forkSession: true } : {}),
         };
 
         const remoteQuery = await this.deps.remoteCcQueryFactory({
@@ -5028,6 +5029,8 @@ export class ClaudeCodeAgent extends BaseAgent {
             resumeSessionAt: resumeAt,
             resumeSdkSid: sdkSessionId,
           });
+          const staleRewindQuery = q;
+          const recordedRewindClose = canceledQueryClosePromises.get(staleRewindQuery);
           // 关键: 重建 abortController + inputQueue。老的两个在 q.close() 时已经污染
           // (controller 进 aborted 状态, queue 的 generator 还在等 waiter), 复用会让
           // 新 sdkQuery 立刻报 aborted 或抢不到新 push 的消息。先 end 老 queue 让老
@@ -5050,6 +5053,15 @@ export class ClaudeCodeAgent extends BaseAgent {
           // 3535660068 / 3535801840)。该快照既用于 replay diff,也会显式传给 buildQuery 作为
           // 新 Query 的起档 permissionMode,避免 buildQuery 再读包含 arm 态的 effectiveSdkPermissionMode()。
           const snapSdkPermissionMode = currentTurnSdkPermissionMode();
+          if (recordedRewindClose && activeRemoteQuery) {
+            try {
+              await recordedRewindClose;
+            } catch (error) {
+              log.warn('rewind rebuild waited for recorded close that rejected', {
+                error: String(error),
+              });
+            }
+          }
           // 将 turn-scoped permissionMode 显式传给 buildQuery: send 头部已经按
           // sendOpts.planMode / mutablePlanMode 决定了**本 turn**的 plan 意图, rebuild 起档
           // 不能再读包含 arm 态的 effectiveSdkPermissionMode()。否则 rewind 窗口里用户 arm
@@ -6130,14 +6142,8 @@ export class ClaudeCodeAgent extends BaseAgent {
         //    顺序很重要 —— catch 是 microtask, q.close() 同步触发, 标记必须先设上。
         pendingRewindTo = priorAssistantUuid;
         rewindTransitionQueries.add(q);
-        try {
-          q.close();
-          log.debug('commitRewindFiles: q.close() ok');
-        } catch (err) {
-          log.warn('commitRewindFiles: q.close() threw', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+        recordCanceledQueryClose(q, 'commitRewindFiles');
+        log.debug('commitRewindFiles: q.close() recorded');
         // turn 没在跑了, 清守卫标记 (rewind 必然在 idle 时调, 但兜底一把)
         turnInFlight = false;
         // bridge counter 兜底: rewind idle 时应该已经归零, 但如果上一轮 bridge 中途异常

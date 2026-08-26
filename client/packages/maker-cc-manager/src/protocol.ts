@@ -34,6 +34,9 @@
  * 0.0.19: MCP server 名 beatrice_helper → beatrice_issue、cindy_computer →
  * beatrice_computer。daemon 按 CALLBACK_MCP_SERVERS 注入回连 env,旧 bundle
  * 对不上新名字。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.20: 增加 query/rewindFiles,并把 enableFileCheckpointing / resumeSessionAt /
+ * forkSession 透传给远端 SDK。加法变更,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 3 as const;
 
@@ -44,7 +47,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.19' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.20' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -125,6 +128,7 @@ export const METHODS = {
   QUERY_GET_CONTEXT_USAGE: 'query/getContextUsage',
   QUERY_INTERRUPT: 'query/interrupt',
   QUERY_STOP_TASK: 'query/stopTask',
+  QUERY_REWIND_FILES: 'query/rewindFiles',
   QUERY_CLOSE: 'query/close',
 
   // Session (manager-level — list / attach / kill independent of Query lifecycle)
@@ -278,6 +282,18 @@ export interface QueryStartParams {
   toolGuards?: QueryToolGuard[];
   /** Any extra SDK options we want to pass through verbatim. */
   extraOptions?: Record<string, unknown>;
+  /**
+   * Claude SDK file checkpointing. Without this, rewindFiles() reports
+   * "no checkpoint". Passed through extraOptions into the daemon SDK.
+   */
+  enableFileCheckpointing?: boolean;
+  /**
+   * Rewind rebuild: resume the SDK transcript at this assistant uuid.
+   * Combined with forkSession on the next query/start after query/close.
+   */
+  resumeSessionAt?: string;
+  /** Rewind rebuild: fork a new SDK session from resumeSessionAt. */
+  forkSession?: boolean;
 }
 
 export interface QueryToolGuard {
@@ -337,6 +353,23 @@ export interface QueryStopTaskParams {
   sessionId: string;
   /** SDK task_notification 事件里的 task id。 */
   taskId: string;
+}
+
+/** query/rewindFiles — SDK Query.rewindFiles 透传(dryRun 预览或真回滚工作区文件)。 */
+export interface QueryRewindFilesParams {
+  sessionId: string;
+  /** User message uuid the SDK used as the file-checkpoint snapshot id. */
+  userUuid: string;
+  /** true = 只问会动哪些文件; false / 缺省 = 立刻回滚。 */
+  dryRun?: boolean;
+}
+
+export interface QueryRewindFilesResult {
+  canRewind: boolean;
+  error?: string;
+  filesChanged?: string[];
+  insertions?: number;
+  deletions?: number;
 }
 
 export interface QueryCloseParams {

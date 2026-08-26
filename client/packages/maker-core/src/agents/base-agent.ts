@@ -825,11 +825,11 @@ export interface AgentDeps {
    * 返回的 Query 必须满足 SDK Query interface 的子集 — ClaudeCodeAgent 实际只
    * 调:`for await of` (event 流) / `interrupt` / `setModel` /
    * `setPermissionMode` / `applyFlagSettings` / `stopTask`(可选 — 缺失时用户
-   * Stop 退化为 interrupt-only,后台 wake 任务不被连带停止)。`RemoteQuery`
-   * (`@cindy/maker-cc-manager`) 全部已实现, host 直接 cast as Query 即可。
+   * Stop 退化为 interrupt-only,后台 wake 任务不被连带停止) / `rewindFiles`。
+   * `RemoteQuery` (`@cindy/maker-cc-manager`) 已实现, host 直接 cast as Query 即可。
    *
-   * **MVP 不支持**:rewind / fork 等需要 SDK 内部重建 Query 的操作 — 远端
-   * cc-mgr daemon 协议没暴露, ClaudeCodeAgent 撞到会 throw。
+   * Fork 会话仍未接远端协议。Rewind 走 query/rewindFiles + 下一轮 query/start
+   * 的 resumeSessionAt / forkSession；旧 daemon 没有该方法时 preview/commit 软拒绝。
    *
    * 缺省 / undefined → 不支持远端 cc, 任何带 remoteHostId 的 cc session 会被拒。
    * Codex 不消费此字段 (Codex 走 `getRemoteCodexTransport`)。

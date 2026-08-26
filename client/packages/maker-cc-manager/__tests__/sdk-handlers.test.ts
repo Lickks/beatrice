@@ -32,6 +32,7 @@ interface Ctx {
 
 let ctx: Ctx | null = null;
 let latestFactoryOptions: SdkQueryFactoryOptions | null = null;
+const rewindCalls: Array<{ userUuid: string; dryRun: boolean }> = [];
 
 function makeIpcPath(): string {
   const uniq = `cc-mgr-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -79,6 +80,15 @@ function buildFakeFactory(): SdkQueryFactory {
         }));
       },
       async stopTask() {},
+      async rewindFiles(userUuid: string, rewindOpts?: { dryRun?: boolean }) {
+        rewindCalls.push({ userUuid, dryRun: rewindOpts?.dryRun === true });
+        return {
+          canRewind: true,
+          filesChanged: rewindOpts?.dryRun === true ? ['src/a.ts'] : ['src/a.ts'],
+          insertions: 1,
+          deletions: 1,
+        };
+      },
       async getContextUsage() {
         return {
           categories: [{ name: 'Messages', tokens: 42, color: 'inactive' }],
@@ -101,6 +111,7 @@ function buildFakeFactory(): SdkQueryFactory {
 
 beforeEach(async () => {
   latestFactoryOptions = null;
+  rewindCalls.length = 0;
   const socketPath = makeIpcPath();
   const registry = new SessionRegistry({ sdkQueryFactory: buildFakeFactory(), bufferCapacity: 2 });
   const server = new ManagerServer({
@@ -238,6 +249,42 @@ describe('sdk-handlers end-to-end', () => {
       clientB.dispose();
       socketB.destroy();
     }
+  });
+
+  it('query/start forwards checkpoint rewind fields into extraOptions', async () => {
+    await ctx!.client.request('query/start', {
+      sessionId: 'rewind-start',
+      cwd: '/tmp',
+      model: 'm',
+      env: {},
+      enableFileCheckpointing: true,
+      resumeSessionAt: 'assistant-uuid-1',
+      forkSession: true,
+    });
+    expect(latestFactoryOptions?.extraOptions).toMatchObject({
+      enableFileCheckpointing: true,
+      resumeSessionAt: 'assistant-uuid-1',
+      forkSession: true,
+    });
+  });
+
+  it('query/rewindFiles dryRun round-trips through the live SDK Query', async () => {
+    await ctx!.client.request('query/start', {
+      sessionId: 'rewind-live',
+      cwd: '/tmp',
+      model: 'm',
+      env: {},
+    });
+    const result = await ctx!.client.request<{
+      canRewind: boolean;
+      filesChanged?: string[];
+    }>('query/rewindFiles', {
+      sessionId: 'rewind-live',
+      userUuid: 'user-uuid-1',
+      dryRun: true,
+    });
+    expect(result).toMatchObject({ canRewind: true, filesChanged: ['src/a.ts'] });
+    expect(rewindCalls).toEqual([{ userUuid: 'user-uuid-1', dryRun: true }]);
   });
 
   it('query/start on duplicate sessionId returns SESSION_ALREADY_EXISTS', async () => {

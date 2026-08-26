@@ -629,7 +629,7 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "supportsSessionAgentSwitchCas": False,
         "planMode": {"supported": True},
         "fork": {"supported": False, "reason": "not-implemented"},
-        "rewind": {"supported": False, "reason": "not-implemented"},
+        "rewind": {"supported": True},
         # Desktop ring / AWB Claude send /compact into the live cc-mgr query
         # (claude-input).
         "manualCompact": {"supported": True},

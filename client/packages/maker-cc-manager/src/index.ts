@@ -63,6 +63,8 @@ export type {
   QueryGetContextUsageParams,
   QueryInterruptParams,
   QueryStopTaskParams,
+  QueryRewindFilesParams,
+  QueryRewindFilesResult,
   QueryCloseParams,
   SessionAttachParams,
   SessionAttachResult,

@@ -942,4 +942,100 @@ describe('Claude invalid-resume recovery', () => {
     streams[1].end();
     await collected;
   });
+
+  it('remote rewind rebuild waits for the recorded close then starts with checkpoint fields', async () => {
+    const workingDir = await makeTempDir();
+    const streams = [createControlledStream(), createControlledStream()];
+    const closeDeferred = {
+      promise: Promise.resolve(),
+      resolve: () => {},
+    } as { promise: Promise<void>; resolve: () => void };
+    closeDeferred.promise = new Promise<void>((resolve) => {
+      closeDeferred.resolve = resolve;
+    });
+    const queries = streams.map((stream, index) => ({
+      ...createFakeQuery(stream),
+      send: vi.fn(async () => {}),
+      rewindFiles: vi.fn(async () => ({
+        canRewind: true,
+        filesChanged: ['src/a.ts'],
+        insertions: 1,
+        deletions: 0,
+      })),
+      close: vi.fn(async () => {
+        if (index === 0) await closeDeferred.promise;
+        stream.end();
+      }),
+    }));
+    const startParams: Array<Record<string, unknown>> = [];
+    const remoteCcQueryFactory = vi.fn(async (options: { startParams: Record<string, unknown> }) => {
+      startParams.push(options.startParams);
+      return queries[startParams.length - 1] as never;
+    });
+    const agent = new ClaudeCodeAgent(
+      createDeps({
+        runtimeConfig: { remoteEndpoint: 'https://gateway.example' },
+        remoteCcQueryFactory,
+      }),
+    );
+    const handle = await agent.startSession({
+      sessionId: 'remote-rewind-session',
+      remoteHostId: 'awb',
+      model: 'claude-opus-4-6',
+      workingDir,
+      permissionMode: 'acceptEdits',
+    });
+    const events: AgentEvent[] = [];
+    const collected = (async () => {
+      for await (const event of handle.events()) events.push(event);
+    })();
+
+    streams[0].emit({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'remote-sdk-live',
+    });
+    await handle.send({ type: 'user', content: 'first turn', messageUuid: 'user-uuid-1' });
+    streams[0].emit({
+      type: 'assistant',
+      uuid: 'assistant-uuid-1',
+      message: { content: [{ type: 'text', text: 'ok' }] },
+      session_id: 'remote-sdk-live',
+    });
+    streams[0].emit({
+      type: 'result',
+      is_error: false,
+      result: 'ok',
+      total_cost_usd: 0,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    await waitForDone(events);
+
+    await handle.commitRewindFiles?.('user-uuid-1', 'assistant-uuid-1');
+    expect(queries[0].rewindFiles).toHaveBeenCalledWith('user-uuid-1', { dryRun: false });
+    expect(remoteCcQueryFactory).toHaveBeenCalledTimes(1);
+
+    const sendPromise = handle.send({ type: 'user', content: 'after rewind' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(remoteCcQueryFactory).toHaveBeenCalledTimes(1);
+
+    closeDeferred.resolve();
+    await sendPromise;
+    expect(remoteCcQueryFactory).toHaveBeenCalledTimes(2);
+    expect(startParams[0]?.enableFileCheckpointing).toBe(true);
+    expect(startParams[1]).toMatchObject({
+      enableFileCheckpointing: true,
+      resumeSessionAt: 'assistant-uuid-1',
+      forkSession: true,
+    });
+    expect((startParams[1]?.extraOptions as Record<string, unknown> | undefined)).toMatchObject({
+      enableFileCheckpointing: true,
+      resumeSessionAt: 'assistant-uuid-1',
+      forkSession: true,
+    });
+
+    await handle.close();
+    streams[1].end();
+    await collected;
+  });
 });

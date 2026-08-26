@@ -62,6 +62,11 @@ describe('awbProfile renderer boundary', () => {
     expect(reconstructSshProjectWorkingDir('/home/dev', 'awb')).toBeNull();
     expect(reconstructSshProjectWorkingDir('/home/dev', 'host-a', 'device-1')).toBeNull();
     expect(sshScratchWorkspaceName('ssh://测试服务器/home/dev')).toMatch(/^ssh-/);
+    expect(parseSshProjectWorkingDir('awb://demo')).toBeNull();
+    expect(parseSshProjectWorkingDir('ssh://web-1/srv/app')).toEqual({
+      host: 'web-1',
+      dir: '/srv/app',
+    });
   });
 
   it('defaults an SSH project label to the last path segment', () => {

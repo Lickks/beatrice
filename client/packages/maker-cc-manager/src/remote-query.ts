@@ -14,9 +14,8 @@
  * AsyncIterator pulls them in FIFO order. setModel/etc. issue RPC requests
  * and await the matching response.
  *
- * The returned object intentionally narrows the SDK Query interface to what
- * ClaudeCodeAgent's consumer loop actually needs. Methods like rewindFiles
- * / supportedModels / mcpServerStatus are not exposed (not MVP).
+ * The returned object covers the Query subset ClaudeCodeAgent actually calls,
+ * including rewindFiles. supportedModels / mcpServerStatus stay unexposed.
  */
 
 import { createAsyncQueue } from './async-queue.js';
@@ -25,6 +24,7 @@ import type {
   ContextUsageSnapshot,
   QueryContextUsageNotification,
   QueryEventNotification,
+  QueryRewindFilesResult,
   QueryStartParams,
   QueryStartResult,
   SessionAttachResult,
@@ -94,6 +94,11 @@ export interface RemoteQuery extends AsyncIterable<unknown> {
    * degrade gracefully (maker-core catches and warns).
    */
   stopTask(taskId: string): Promise<void>;
+  /**
+   * Forward to query/rewindFiles. Old daemons reject UNKNOWN_METHOD;
+   * callers treat that as canRewind:false.
+   */
+  rewindFiles(userUuid: string, opts?: { dryRun?: boolean }): Promise<QueryRewindFilesResult>;
   /**
    * Close: ends the local iterator and calls query/close on manager.
    * After close, send/setModel/etc. all reject. Iterator yields done.
@@ -282,6 +287,18 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     }, rpcOpts);
   }
 
+  async function rewindFiles(
+    userUuid: string,
+    rewindOpts?: { dryRun?: boolean },
+  ): Promise<QueryRewindFilesResult> {
+    if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
+    return opts.client.request<QueryRewindFilesResult>(METHODS.QUERY_REWIND_FILES, {
+      sessionId: opts.sessionId,
+      userUuid,
+      ...(rewindOpts?.dryRun === true ? { dryRun: true } : {}),
+    }, rpcOpts);
+  }
+
   async function close(): Promise<void> {
     if (closed) return;
     closed = true;
@@ -314,6 +331,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     getContextUsage,
     interrupt,
     stopTask,
+    rewindFiles,
     close,
     detach,
     [Symbol.asyncIterator]: async function* (): AsyncGenerator<unknown> {

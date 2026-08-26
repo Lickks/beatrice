@@ -91,6 +91,28 @@ describe('awbRemoteCatalog', () => {
     });
     expect(cat.defaultModel).toBe('m1');
     expect(cat.capabilities.availableModels[0]?.displayName).toBe('M1');
+    expect(cat.capabilities.rewind).toEqual({ supported: false, reason: 'not-implemented' });
+  });
+
+  it('keeps rewind supported from agent_capabilities', () => {
+    const cat = parseAwbRemoteCatalog({
+      availableModels: [
+        {
+          id: 'm1',
+          displayName: 'M1',
+          contextWindow: 1000,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'medium',
+        },
+      ],
+      hasFastMode: false,
+      effortLevels: [],
+      permissionModes: [],
+      defaultModel: 'm1',
+      source: 'gateway',
+      rewind: { supported: true },
+    });
+    expect(cat.capabilities.rewind).toEqual({ supported: true });
   });
 
   it('per-model efforts pass through to provider + capabilities', () => {
@@ -129,5 +151,7 @@ describe('awbRemoteCatalog', () => {
     const cat = fallbackAwbRemoteCatalog('x-model');
     expect(cat.providers[0]?.models['claude-code']?.[0]?.id).toBe('x-model');
     expect(cat.source).toBe('local-fallback');
+    expect(cat.capabilities.rewind).toEqual({ supported: true });
+    expect(cat.capabilities.fork).toEqual({ supported: false, reason: 'not-implemented' });
   });
 });

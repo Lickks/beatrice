@@ -56,6 +56,7 @@ import {
 import { useGitSafetyAutoSnapshotEnabledForDevice } from '@/hooks/useGitSafetySettings';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { isRemoteFileOrigin, originDeviceId, toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
+import { isAwbRemoteHostId, parseSshProjectWorkingDir } from '../../../shared/awbProfile';
 import { rewriteToRemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
 import { ImageLightbox } from './ImageLightbox';
 import {
@@ -962,14 +963,19 @@ export function UserMessage({
     [sessionFileCtx],
   );
   const { capabilities } = useAgentCapabilities(makerKind, remoteDeviceId);
-  // 远端 cc daemon 会话暂不支持 Fork/Rewind 依赖的 query rebuild (MVP),
-  // remoteHostId 非空时直接关掉这两个能力, 避免点了落到后端错误。
+  // Fork 仍要重建独立会话,远端 cc-mgr 还没接。Rewind 已接到 AWB 节点 Claude
+  // (query/rewindFiles + checkpoint rebuild); SSH scratch / device-link 仍藏。
   const isRemote = Boolean(remoteHostId);
+  const awbClaudeRewindAllowed =
+    isAwbRemoteHostId(remoteHostId) &&
+    makerKind === 'claude-code' &&
+    !parseSshProjectWorkingDir(workingDir);
+  const remoteRewindBlocked = isRemote && !awbClaudeRewindAllowed;
   const codexRewindEntryAllowed = agentKind !== 'codex' || gitSafetyAutoSnapshotEnabled;
   const forkSupported = !isRemote && (!agentKind || (capabilities?.fork?.supported ?? true));
   const rewindSupported =
     codexRewindEntryAllowed &&
-    !isRemote &&
+    !remoteRewindBlocked &&
     (!agentKind || (capabilities?.rewind?.supported ?? true));
 
   const hasImages = images && images.length > 0;

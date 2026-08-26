@@ -24,8 +24,8 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle for beatrice_issue / beatrice_computer MCP names', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.19');
+  it('bumps the daemon bundle for query/rewindFiles', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.20');
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {
@@ -43,6 +43,7 @@ describe('protocol constants', () => {
     expect(METHODS.QUERY_SEND).toBe('query/send');
     expect(METHODS.QUERY_GET_CONTEXT_USAGE).toBe('query/getContextUsage');
     expect(METHODS.QUERY_INTERRUPT).toBe('query/interrupt');
+    expect(METHODS.QUERY_REWIND_FILES).toBe('query/rewindFiles');
     expect(METHODS.SESSION_ATTACH).toBe('session/attach');
     expect(METHODS.MCP_PROXY).toBe('mcpProxy/call');
     expect(METHODS.SESSION_LIST).toBe('session/list');

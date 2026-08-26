@@ -23,6 +23,8 @@ import {
   type QueryGetContextUsageParams,
   type QueryInterruptParams,
   type QueryStopTaskParams,
+  type QueryRewindFilesParams,
+  type QueryRewindFilesResult,
   type QuerySendParams,
   type QuerySetModelParams,
   type QuerySetPermissionModeParams,
@@ -152,7 +154,15 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         ...(p.tools !== undefined ? { tools: p.tools } : {}),
         ...(toolGuards ? { toolGuards } : {}),
         ...(p.resumeSdkSessionId ? { resumeSdkSessionId: p.resumeSdkSessionId } : {}),
-        ...(p.extraOptions ? { extraOptions: p.extraOptions } : {}),
+        ...(() => {
+          const extraOptions = {
+            ...(p.extraOptions ?? {}),
+            ...(p.enableFileCheckpointing ? { enableFileCheckpointing: true } : {}),
+            ...(p.resumeSessionAt ? { resumeSessionAt: p.resumeSessionAt } : {}),
+            ...(p.forkSession ? { forkSession: true } : {}),
+          };
+          return Object.keys(extraOptions).length > 0 ? { extraOptions } : {};
+        })(),
       });
       // Auto-attach this client on start (typical flow — caller is the same
       // client that will consume events).
@@ -264,6 +274,21 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     }
   };
 
+  /* ----------------------------- query/rewindFiles ----------------------------- */
+  const queryRewindFiles: MethodHandler = async (params) => {
+    const p = (params ?? {}) as Partial<QueryRewindFilesParams>;
+    requireString(p.sessionId, 'sessionId');
+    requireString(p.userUuid, 'userUuid');
+    try {
+      const result: QueryRewindFilesResult = await registry.rewindFiles(p.sessionId!, p.userUuid!, {
+        dryRun: p.dryRun === true,
+      });
+      return result;
+    } catch (err) {
+      throw mapRegistryError(err);
+    }
+  };
+
   /* ----------------------------- query/close ----------------------------- */
   const queryClose: MethodHandler = async (params, ctx) => {
     const p = (params ?? {}) as Partial<QueryCloseParams>;
@@ -332,6 +357,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
   server.setHandler(METHODS.QUERY_GET_CONTEXT_USAGE, queryGetContextUsage);
   server.setHandler(METHODS.QUERY_INTERRUPT, queryInterrupt);
   server.setHandler(METHODS.QUERY_STOP_TASK, queryStopTask);
+  server.setHandler(METHODS.QUERY_REWIND_FILES, queryRewindFiles);
   server.setHandler(METHODS.QUERY_CLOSE, queryClose);
   server.setHandler(METHODS.SESSION_ATTACH, sessionAttach);
   server.setHandler(METHODS.SESSION_LIST, sessionList);
