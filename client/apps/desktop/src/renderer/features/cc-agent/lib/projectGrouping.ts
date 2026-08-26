@@ -10,8 +10,9 @@
  *                    组内 sessions 先按 status (active 在 archived 之上) 再按 sortTime desc
  *
  * 时间轴：
- *   - 排序唯一字段是 `updatedAt`（agent 回复落地、/clear、字段类改动）
- *   - 用户按下发送只写 `userSendAt`，不抬侧栏位置；回复完成后 `updatedAt` 才上浮
+ *   - 排序时钟 = max(userSendAt, updatedAt)（与 dateSessionGrouping 同口径）：
+ *     用户按下发送 bump userSendAt，回复落地 / /clear / 字段推进 bump updatedAt，
+ *     谁新算谁 —— 发送那一刻会话立刻上浮，不用等回复跑完
  *
  * 草稿识别（归未分类）：
  *   - workingDir 缺失 OR
@@ -97,7 +98,7 @@ export interface ProjectNode {
   segments: number;
   /** 该 Project 下所有 session，已按 status 然后 sortTime desc 排序 */
   sessions: Session[];
-  /** 组内任意 session 的最大 sortTime（userSendAt ?? updatedAt），用于 Project 间排序 */
+  /** 组内任意 session 的最大 sortTime（max(userSendAt, updatedAt)），用于 Project 间排序 */
   latestActivityAt: string;
 }
 
@@ -354,13 +355,13 @@ const toMs = (iso: string | null | undefined): number => {
 };
 
 /**
- * 侧栏近因只读 `updatedAt`（回复落地 / /clear / 字段推进）。
- * 发送只写 `userSendAt`，不抬位置。
+ * 侧栏近因 = max(userSendAt, updatedAt)：发送瞬间 bump userSendAt 立刻上浮，
+ * 回复落地 bump updatedAt 照旧上浮；任一为空自动让位给另一个（同 dateSessionGrouping）。
  */
-const sortTimeMs = (s: Session): number => toMs(s.updatedAt) || toMs(s.userSendAt);
+const sortTimeMs = (s: Session): number => Math.max(toMs(s.updatedAt), toMs(s.userSendAt));
 
 const sortTimeIso = (s: Session): string =>
-  s.updatedAt || s.userSendAt || '';
+  toMs(s.updatedAt) >= toMs(s.userSendAt) ? s.updatedAt ?? '' : s.userSendAt ?? '';
 
 export const compareSessionsBySortTimeDesc = (a: Session, b: Session): number =>
   sortTimeMs(b) - sortTimeMs(a);

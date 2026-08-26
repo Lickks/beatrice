@@ -670,7 +670,7 @@ describe('groupSessions', () => {
       userSendAt: '2026-04-18T00:00:00.000Z',
       updatedAt: '2026-04-20T00:00:00.000Z',
     });
-    // b 进 Project，sortTime = userSendAt = 4/18
+    // b 进 Project，sortTime = max(userSendAt, updatedAt) = updatedAt 4/20
     const r = groupSessions([a, b]);
     expect(r.unclassified).toHaveLength(1);
     expect(r.unclassified[0]).toBe(a);
@@ -849,6 +849,44 @@ describe('groupSessions', () => {
       });
       const r = groupSessions([aActive, aArchived, bActive]);
       expect(r.projects.map((p) => p.displayName)).toEqual(['alpha', 'beta']);
+    });
+  });
+
+  // 排序时钟 = max(userSendAt, updatedAt)：用户按下发送 userSendAt 更新，
+  // 不用等回复落地（updatedAt）——发送那一刻会话/项目当即上浮（与日期分组同口径）。
+  describe('排序时钟 = max(userSendAt, updatedAt)（发送即上浮）', () => {
+    it('userSendAt 比 updatedAt 新时，发送过的会话在组内浮到最上', () => {
+      // A 刚发送（userSendAt 4/21，updatedAt 停留在 4/15）；B 最近回复跑完（4/20）
+      const a = s({
+        title: 'a-sent',
+        workingDir: '/p/proj',
+        updatedAt: '2026-04-15T00:00:00.000Z',
+        userSendAt: '2026-04-21T00:00:00.000Z',
+      });
+      const b = s({
+        title: 'b-replied',
+        workingDir: '/p/proj',
+        updatedAt: '2026-04-20T00:00:00.000Z',
+      });
+      const r = groupSessions([a, b]);
+      expect(r.projects.map((p) => p.sessions.map((x) => x.title))).toEqual([
+        ['a-sent', 'b-replied'],
+      ]);
+    });
+
+    it('userSendAt 更新也会把所在 Project 抬到项目列表最上', () => {
+      // X 里的会话刚发送（userSendAt 4/21）；Y 里的会话最近回复跑完（4/20）
+      const x = s({
+        workingDir: '/p/xx',
+        updatedAt: '2026-04-15T00:00:00.000Z',
+        userSendAt: '2026-04-21T00:00:00.000Z',
+      });
+      const y = s({
+        workingDir: '/p/yy',
+        updatedAt: '2026-04-20T00:00:00.000Z',
+      });
+      const r = groupSessions([x, y]);
+      expect(r.projects.map((p) => p.displayName)).toEqual(['xx', 'yy']);
     });
   });
 });

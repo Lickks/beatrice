@@ -10940,8 +10940,9 @@ export function buildCreateOptsForCurrentSession(
 function touchSessionUserSend(sessionId: string, workingDir: string, wasFirst: boolean): void {
   const sendAt = new Date();
   const userSendAtIso = sendAt.toISOString();
-  // userSendAt 是用户按下发送的时刻。侧栏近因读 updatedAt,由 turn 收尾写入,
-  // 发送路径不得提前把会话顶上去(main 侧 touchUserSendInDb 同样只写 userSendAt)。
+  // userSendAt 是用户按下发送的时刻。发送路径只写 userSendAt、不 bump updatedAt
+  // (main 侧 touchUserSendInDb 同口径)；侧栏排序时钟 max(userSendAt, updatedAt)，
+  // 发送瞬间会话即上浮，回复落地由 turn 收尾 bump updatedAt 再上浮一次。
   emitPatch(
     sessionId,
     wasFirst ? { workingDir, userSendAt: userSendAtIso } : { userSendAt: userSendAtIso },
