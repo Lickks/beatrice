@@ -235,6 +235,35 @@ feat(awb): daemon no-strip-env + claude_bin capability
 - 禁止：`以前是 X，现在是 Y`、`已改为`、`（已废弃，见新方案）` 这类残留；直接删干净
 - 删除后文档保持「现状即事实」，不要留历史叙事
 
+## 开发版与发行版完全隔离（强制）
+
+**用户本机常驻着 Beatrice 发行版（`Beatrice.exe`，也是 `mcp__beatrice_host__host_exec` 的通道）。你起的开发版必须与它完全隔离：独立数据、独立登录、独立后端。**
+
+启动命令只有这一条（Git Bash，`client/` 目录下）：
+
+```bash
+XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
+AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
+pnpm --filter desktop run dev
+```
+
+三个部分缺一不可：
+
+| 部分 | 作用 | 不加会怎样 |
+|---|---|---|
+| `XDT_ISOLATED=1` + `XDT_ISOLATED_NAME=dev` | 独立 userData（`<userData>-dev2-dev`）、独立 deviceId、独立钥匙串身份、独立单例锁 | 与发行版共用同一个 SQLite 和登录态；在 dev 里切服务器会把发行版一起切走 |
+| `AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788` | 指向**用户本机的 Docker lab CP** | 隔离目录首次登录时没有兜底地址可填 |
+| `AWB_PRODUCT_MODE=1` | AWB 产品模式 | 露出一堆本机 Cindy 功能 |
+
+用 env 而不是 `--isolated` / `--passive` 命令行参数：参数要穿过 `dev-local-env.mjs` → forge → app 三层，env 由 `main/index.ts` 直接读，没有不确定性。
+
+配套约束：
+
+- **dev 连本机 Docker lab，不连生产 CP。** lab 的起法见 [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) 第 1 节；起 dev 前先确认 `curl http://127.0.0.1:8788/health` 通
+- 服务器地址的真实优先级是 **userData 里存的登录 profile > `AWB_CONTROL_PLANE_URL`**（`main/awb/store.ts` `resolveAwbControlPlaneUrl`）。env 只是兜底默认值，所以隔离目录是这条命令成立的前提——共享 userData 时这个 env 根本不生效
+- 要验的东西依赖真实模型出字（流式、token 计费、上下文）时，lab 默认的 `AWB_ENGINE=demo` 看不出来，先在 `deploy/docker/.env.lab` 配上真订阅
+- cc-mgr 是**按会话单 attach** 的服务端策略：同一个会话被第二个客户端 attach，第一个立刻收 `client/replaced` 断流。连不同 Server 时天然不相干；万一 dev 连了生产，**绝不能打开用户正在用的那个会话**
+
 ## 客户端重启（强制）
 
 **每次改完 desktop / main / renderer / preload / AWB 相关代码后，必须主动重启 Beatrice 客户端，不要等用户再说「重启」。**
@@ -242,11 +271,11 @@ feat(awb): daemon no-strip-env + claude_bin capability
 - 范围：`client/apps/desktop/**`、`client/packages/**`（被 desktop 引用）、以及会影响 Electron 主进程/preload 的改动
 - **客户端跑在用户本机 Windows**，下面每一步都通过 `mcp__beatrice_host__host_exec` 执行，`cwd` 用 `C:\Document\项目管理系统\beatrice`；执行前先按「验证在哪台机器跑」把改动 push 并在本机 `pull --ff-only`
 - 步骤（缺一步都会再踩 Vite 旧 chunk）：
-  1. `taskkill //F //IM electron.exe //T`（已打产物时再加 `//IM Beatrice.exe`；必要时清 `electron-forge start` 相关 node 进程）
+  1. `taskkill //F //IM electron.exe //T`（必要时清 `electron-forge start` 相关 node 进程）。**绝不能杀 `Beatrice.exe`** —— 那是用户正在用的发行版，也是 `host_exec` 的通道，杀掉你就再也够不到用户的机器，只能让用户手动重开
   2. **每次重启都清 Vite 缓存**，不要等报错才清：
      - `client/apps/desktop/.vite`
      - `client/apps/desktop/node_modules/.vite`
-  3. 在 `client` 目录：`AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev`
+  3. 在 `client` 目录，按上一节「开发版与发行版完全隔离」的整条命令启动
   4. 等日志出现 `Maker initialized` / `registering maker:* IPC handlers` 后再让用户验收
 - 原因：HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏/控制台红字
 - Server（Docker 8788）仅在 server 代码变更时 rebuild；纯桌面 UI 改动不必动 Docker
