@@ -55,6 +55,7 @@ export function AwbSshBrowseDialog({
 }: Props) {
   const { t } = useTranslation();
   const pathInputRef = useRef<HTMLInputElement>(null);
+  const hostSelectRef = useRef<HTMLSelectElement>(null);
   const requestSeqRef = useRef(0);
 
   const [path, setPath] = useState('');
@@ -199,7 +200,10 @@ export function AwbSshBrowseDialog({
           onEscapeKeyDown={busy ? (e) => e.preventDefault() : undefined}
           onInteractOutside={busy ? (e) => e.preventDefault() : undefined}
           onOpenAutoFocus={(e) => {
-            if (pathInputRef.current) {
+            if (hostSelectRef.current) {
+              e.preventDefault();
+              hostSelectRef.current.focus();
+            } else if (pathInputRef.current) {
               e.preventDefault();
               pathInputRef.current.focus();
             }
@@ -229,36 +233,53 @@ export function AwbSshBrowseDialog({
                 </button>
               </Dialog.Close>
             </div>
+            <p className="text-12" style={{ color: 'var(--text-tertiary)' }}>
+              {t('newChat.addRemoteProject.hint')}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-3 px-5 py-4">
+            {/* 主机选择 —— 对齐原版目标选择器:label + 全宽下拉;hosts 入口(新会话)
+                一律先选主机(单台也要选),设置页按行传入 host 时直接显示该主机。 */}
             {hosts && hosts.length > 0 && !host ? (
-              <select
-                value={activeHost?.id ?? ''}
-                onChange={(e) => handleHostChange(e.target.value)}
-                disabled={busy}
-                className="mt-2 h-8 w-full max-w-[280px] rounded-lg border bg-transparent px-2 text-13 outline-none"
-                style={{
-                  borderColor: 'var(--border-default, #d4d4d4)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {!activeHost && (
-                  <option value="" disabled>
-                    {t('settings.remoteControl.awbHosts.browseDialog.selectHost')}
-                  </option>
-                )}
-                {hostList.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.id}
-                  </option>
-                ))}
-              </select>
+              <label className="flex flex-col gap-1">
+                <span
+                  className="text-12 font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t('newChat.addRemoteProject.host')}
+                </span>
+                <select
+                  ref={hostSelectRef}
+                  value={activeHost?.id ?? ''}
+                  onChange={(e) => handleHostChange(e.target.value)}
+                  disabled={busy}
+                  className="h-9 rounded-lg border bg-transparent px-2 text-13 outline-none"
+                  style={{
+                    borderColor: 'var(--border-default)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {!activeHost && (
+                    <option value="" disabled>
+                      {t('newChat.addRemoteProject.selectTargetPlaceholder')}
+                    </option>
+                  )}
+                  <optgroup label={t('newChat.addRemoteProject.sourceGroupSsh')}>
+                    {hostList.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.id}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </label>
             ) : hostLabel ? (
               <p className="text-12" style={{ color: 'var(--text-tertiary)' }}>
                 {hostLabel}
               </p>
             ) : null}
-          </div>
 
-          <div className="flex flex-col gap-3 px-5 py-4">
             {!hostId ? (
               <div
                 className="flex min-h-[180px] items-center justify-center rounded-lg border px-4 py-10 text-12"

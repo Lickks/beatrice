@@ -2871,7 +2871,6 @@
           "listFailed": "无法列出该目录",
           "pathEmpty": "请选择一个目录",
           "alreadyAdded": "{{path}} 已经添加为项目",
-          "selectHost": "选择主机",
           "pickHostFirst": "请先在上方选择一台主机",
           "cancel": "取消",
           "add": "添加为项目",

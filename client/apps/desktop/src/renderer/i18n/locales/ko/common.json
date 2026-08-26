@@ -3086,7 +3086,6 @@
           "listFailed": "이 디렉터리를 나열할 수 없습니다",
           "pathEmpty": "디렉터리를 선택하세요",
           "alreadyAdded": "{{path}}은(는) 이미 프로젝트입니다",
-          "selectHost": "호스트 선택",
           "pickHostFirst": "먼저 위에서 호스트를 선택하세요",
           "cancel": "취소",
           "add": "프로젝트로 추가",

@@ -3086,7 +3086,6 @@
           "listFailed": "無法列出此目錄",
           "pathEmpty": "請選擇一個目錄",
           "alreadyAdded": "{{path}} 已新增為專案",
-          "selectHost": "選擇主機",
           "pickHostFirst": "請先在上方選擇一台主機",
           "cancel": "取消",
           "add": "新增為專案",

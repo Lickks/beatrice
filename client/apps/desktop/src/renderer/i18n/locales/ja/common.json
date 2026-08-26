@@ -3086,7 +3086,6 @@
           "listFailed": "このディレクトリを一覧できません",
           "pathEmpty": "ディレクトリを選択してください",
           "alreadyAdded": "{{path}} はすでにプロジェクトです",
-          "selectHost": "ホストを選択",
           "pickHostFirst": "先に上のホストを選択してください",
           "cancel": "キャンセル",
           "add": "プロジェクトとして追加",
