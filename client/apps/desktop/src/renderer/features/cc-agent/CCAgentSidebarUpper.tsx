@@ -2360,8 +2360,16 @@ function ExpandedView({
           return;
         }
       }
-      // 否则取该 project 下 updatedAt 最大的 session(sessions 已按 updatedAt desc 排好)。
-      const fallback = sessions.find(inProject);
+      // 否则取该 project 下最近活跃的 session。不能图省事拿 sessions 的首个命中:
+      // 那个数组是 DB 按 updated_at desc 给的,而侧栏排序时钟是
+      // max(userSendAt, updatedAt) —— 刚发送、还没回完的会话在侧栏排第一,却不是
+      // 数组里的第一个,点进去会打开另一条会话。
+      const fallback = sessions
+        .filter(inProject)
+        .reduce<(typeof sessions)[number] | undefined>(
+          (best, s) => (!best || sessionActivityMs(s) > sessionActivityMs(best) ? s : best),
+          undefined,
+        );
       if (fallback) {
         navigateToProjectSession(fallback.id);
         return;

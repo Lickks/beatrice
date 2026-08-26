@@ -103,8 +103,8 @@ export const sessions = sqliteTable(
     providerId: text('provider_id'),
     /**
      * 用户最近一次"按下发送"的时刻（unix ms，NULL = 从未发过）。
-     * Sidebar Project / 组内 session 排序唯一时间轴：
-     *   - 首条消息发出时由 renderer 通过 touchUserSend IPC 立刻 bump
+     * 与 updatedAt 组成 Sidebar 排序时钟 max(userSendAt, updatedAt)：
+     *   - 每次发送由 renderer / main coordinator 通过 touchUserSend 立刻 bump，会话即上浮
      *   - NULL ⟺ 草稿，由 projectGrouping 直接归到未分类
      * 不被 model/effort/title 改动等"字段类"修改触发——updatedAt 才是。
      */

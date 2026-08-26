@@ -941,8 +941,8 @@ export const SessionItem = memo(function SessionItem({
       )}
 
       {/* 右侧 WorktreeBadge + 最近活动时间 + Archive 快捷按钮。
-          时间使用 sidebar 排序同一时间轴 session.updatedAt(scheduler 自动 fire
-          也会 bump,不用 userSendAt 避免被绑定给定时任务的会话时间冻结)。
+          时间使用 sidebar 排序同一时间轴 max(userSendAt, updatedAt)(见上方
+          activityIso):scheduler 自动 fire 走 updatedAt,用户发送走 userSendAt。
           WorktreeBadge 紧贴时间左侧(仅在 WorktreeContext map 中存在 sessionId 时
           渲染), 与时间同步 hover-fade 让位给 action buttons —— 让右侧只看到一组
           视觉元素, 不和 action buttons 共存。

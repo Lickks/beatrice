@@ -713,8 +713,9 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
   // 旧实现存在 TOCTOU 竞态：两个并发调用（如 scheduler fire + 手动发送）都可能
   // 通过旧值检查后都执行 UPDATE，后写入的更早时间戳会覆盖已写入的更新值。
   // WHERE 条件由 SQLite 行锁原子执行，消除竞态窗口。
-  // 只写 userSendAt:这是「用户按下发送」的时刻。侧栏近因读 updatedAt,由
-  // touchSessionActivityInDb 在 turn 收尾写入,发送路径不得提前把会话顶上去。
+  // 只写 userSendAt:这是「用户按下发送」的时刻。侧栏排序时钟是
+  // max(userSendAt, updatedAt),这一次写入就是「发送即上浮」的落库依据;
+  // updatedAt 留给 touchSessionActivityInDb 在 turn 收尾写。
   await db
     .update(sessions)
     .set({ userSendAt: ts })
@@ -740,7 +741,7 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
   //     renderer 不会乐观更新 —— 没有这条广播,被控端 sidebar 会把控制端新建的远程会话一直
   //     当草稿挂在项目外。经 device-link tap 同时把权威 userSendAt 推给控制端,两端收敛。
   // userSendAt 按 renderer 约定用 ISO 字符串(与 sessionToCamel 的 msToIso 对齐)。
-  // patch 不含 updatedAt:侧栏近因留给 turn 收尾,避免发送瞬间把会话浮到最上面。
+  // patch 不含 updatedAt:那一半时间轴属于 turn 收尾,两者在 renderer 侧取较新者。
   if (isOwnerScopeCurrent(ownerScope)) {
     broadcastSessionPatched(
       id,
@@ -755,10 +756,14 @@ export async function touchUserSendInDb(id: string, atMs?: number): Promise<void
 /**
  * 内部 API：标记「这个会话刚被推进过」（turn 结束落地）。
  *
- * 侧栏近因读 sessions.updatedAt，agent 回复完成必须让会话浮到最上面。
- * 但 createMessage 只插 messages 行、recordSessionContextSnapshot 只写 contextTokens，
- * 两者都不碰 sessions.updated_at —— 没有这一步，回复后的新顺序只活在 renderer 内存里，
- * sessions:list 一 reseed（开新会话 / 重开窗口 / 重启）就被 DB 旧值打回。
+ * 侧栏排序时钟是 max(userSendAt, updatedAt)，agent 停下来（done / 终止型 error /
+ * status:isRunning=false）必须让会话浮到最上面。但 createMessage 只插 messages 行、
+ * recordSessionContextSnapshot 只写 contextTokens，两者都不碰 sessions.updated_at ——
+ * 没有这一步，回复后的新顺序只活在 renderer 内存里，sessions:list 一 reseed
+ * （开新会话 / 重开窗口 / 重启）就被 DB 旧值打回。
+ *
+ * 只在 turn 边界调用，不要下放到每条消息落库：turn 中间逐条 bump 会让会话在整个
+ * 执行过程中反复往上顶，用户要的是「停下来才浮起」。
  *
  * 只写 updatedAt，不碰 userSendAt：后者是「用户按下发送」的专用语义。
  * MAX 保证并发或乱序的 turn 收尾不会把时间戳往回写。
@@ -1863,6 +1868,20 @@ interface SessionListRow {
 }
 
 /**
+ * sessions:list 的排序键 = max(user_send_at, updated_at)，与侧栏排序时钟同口径
+ * (renderer projectGrouping / dateSessionGrouping)。
+ *
+ * 只按 updated_at 排会漏行:发送只 bump user_send_at,一条刚发出、updated_at 还停在
+ * 很久以前的会话在侧栏排最上,却可能被 CTE 的 `LIMIT cap` 截在窗口外 —— 表现为列表
+ * 一重拉,刚发消息的那个会话直接从侧栏消失。
+ *
+ * SQLite 双参 MAX 是标量取大(同 touchSessionActivityInDb 的写侧保护)。
+ * ponytail: 这个表达式吃不到 idx_sessions_updated_at,picked CTE 退成一次全表排序;
+ * sessions 行数远小于 messages,实测热点在聚合面。真慢了再加表达式索引。
+ */
+const SESSION_LIST_SORT_SQL = sql`MAX(COALESCE(${sessions.userSendAt}, 0), COALESCE(${sessions.updatedAt}, 0))`;
+
+/**
  * sessions:list 的行查询——**两段式**：CTE 先按排序取够 `cap` 个 id，主查询只对这批行算
  * messageCount 与 preview。
  *
@@ -1893,8 +1912,8 @@ function selectSessionListRows(
     .$with('picked')
     .as(
       cap === null
-        ? pickedBase.orderBy(desc(sessions.updatedAt))
-        : pickedBase.orderBy(desc(sessions.updatedAt)).limit(cap),
+        ? pickedBase.orderBy(desc(SESSION_LIST_SORT_SQL))
+        : pickedBase.orderBy(desc(SESSION_LIST_SORT_SQL)).limit(cap),
     );
   return db
     .with(picked)
@@ -1907,7 +1926,7 @@ function selectSessionListRows(
     .from(sessions)
     .innerJoin(picked, eq(picked.id, sessions.id))
     .where(where)
-    .orderBy(desc(sessions.updatedAt));
+    .orderBy(desc(SESSION_LIST_SORT_SQL));
 }
 
 /** 单行 SELECT + messages count：LEFT JOIN + GROUP BY 保证 0 条消息时 count 为 0。
