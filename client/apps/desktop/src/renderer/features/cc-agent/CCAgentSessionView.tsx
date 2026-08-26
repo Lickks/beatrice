@@ -4469,6 +4469,7 @@ export function CCAgentSessionView({
                     sessionInitialCostUsd={session?.totalCostUsd ?? null}
                     sessionInitialTokens={session?.totalTokenUsage ?? null}
                     remoteHostId={session?.remoteHostId ?? null}
+                    workingDir={session?.workingDir ?? null}
                     deviceLinkDeviceId={remoteDeviceId ?? null}
                     hoverActive={activeStatusHover === 'spend'}
                     onHoverActivate={() => setActiveStatusHover('spend')}

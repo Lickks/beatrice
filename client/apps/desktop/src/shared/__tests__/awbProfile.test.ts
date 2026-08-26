@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isAwbBackedSession,
   parseAwbWorkdirParts,
   parseSshProjectWorkingDir,
   reconstructSshProjectWorkingDir,
@@ -67,6 +68,17 @@ describe('awbProfile renderer boundary', () => {
       host: 'web-1',
       dir: '/srv/app',
     });
+  });
+
+  // 与 maker-ipc/register.ts 的路由判据同口径:这两类会话都跑在 Server 的 cc-mgr 上,
+  // 共用同一份 Claude 订阅额度(右栏与订阅 chip 据此放行)。
+  it('treats awb:// workspaces and ssh:// projects as Server-hosted sessions', () => {
+    expect(isAwbBackedSession('awb://demo', 'awb')).toBe(true);
+    expect(isAwbBackedSession('ssh://web-1/srv/app', 'web-1')).toBe(true);
+    expect(isAwbBackedSession('/srv/app', 'web-1')).toBe(true);
+    expect(isAwbBackedSession('C:\\Work\\repo', null)).toBe(false);
+    expect(isAwbBackedSession(null, null)).toBe(false);
+    expect(isAwbBackedSession('/srv/app', 'web-1', 'device-1')).toBe(false);
   });
 
   it('defaults an SSH project label to the last path segment', () => {

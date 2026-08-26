@@ -85,7 +85,7 @@ import {
   matchScopedWindowForModel,
   type ClaudeUsageWindow,
 } from '../../../shared/claudeSubscriptionUsage';
-import { isAwbRemoteHostId } from '../../../shared/awbProfile';
+import { isAwbBackedSession } from '../../../shared/awbProfile';
 import { useCodexRuntimeRoute } from '@/hooks/useCodexRuntimeRoute';
 import { useCodexRateLimits } from '@/hooks/useCodexRateLimits';
 import { useXaiRateLimit, type XaiRateLimitSnapshot } from '@/hooks/useXaiRateLimit';
@@ -1016,6 +1016,8 @@ interface TodaySpendChipProps {
   sessionInitialTokens?: number | null;
   /** 远端 Codex 由远端 daemon 路由,本机不能拿本地 app-server route / 账号快照来归类。 */
   remoteHostId?: string | null;
+  /** 会话 cwd。`ssh://host/dir` = Beatrice Server 托管的 SSH 项目,与 awb:// 同一份订阅。 */
+  workingDir?: string | null;
   /**
    * device-link 远程会话所属被控端 id(与 SSH remoteHostId 互斥)。非空 = turn 实际跑在
    * 被控端、消耗**被控端**账号的额度 —— 本机的 ChatGPT 账户快照 / xAI 限流快照与之无关,
@@ -1036,6 +1038,7 @@ export function TodaySpendChip({
   sessionInitialCostUsd,
   sessionInitialTokens,
   remoteHostId,
+  workingDir,
   deviceLinkDeviceId,
   hoverActive = true,
   onHoverActivate,
@@ -1064,9 +1067,11 @@ export function TodaySpendChip({
   // 时默认路由形态未定 —— 不判订阅也不放行网关 quota 读, 避免 chip 先按一种形态
   // 渲染再闪切(规则 7)。
   // 远端 Claude 会话的额度事实在远端，本机订阅 / Gateway 快照都不能用于展示。
-  // AWB 会话除外：节点代查共享订阅窗口，桌面不碰 OAuth token。
+  // Beatrice Server 托管的会话除外(awb:// 工作区与 ssh:// 项目,后者由 Server 建
+  // scratch 工作区跑 cc-mgr)：节点代查共享订阅窗口，桌面不碰 OAuth token。
   const isRemoteClaudeSession = vendorKey === 'cc' && Boolean(remoteHostId);
-  const isAwbClaudeSession = vendorKey === 'cc' && isAwbRemoteHostId(remoteHostId);
+  const isAwbClaudeSession =
+    vendorKey === 'cc' && isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId);
   // device-link 远程会话不参与默认路由观察:本机 proxy 永远看不到被控端会话的请求,
   // 用本机 OAuth / 网关 key 状态推断只会张冠李戴(形态由下方 device-link 专属分支接管)。
   const isDefaultRouteClaudeSession =

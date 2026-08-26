@@ -66,6 +66,23 @@ export function reconstructSshProjectWorkingDir(
   return buildSshProjectWorkingDir(host, dir.replace(/\/+$/, '') || '/');
 }
 
+/**
+ * 会话是否跑在 Beatrice Server 上(cc-mgr + 共享 Claude 订阅)。
+ *
+ * 与 maker-ipc/register.ts 的 `isAwbRemoteHostId(host) || sshCwd` 同口径:
+ * `ssh://host/dir` 项目由 Server 建 scratch 工作区托管,消耗的是同一份订阅额度;
+ * device-link 与本机原生 SSH(裸路径且无 host)不算。
+ */
+export function isAwbBackedSession(
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+  deviceLinkDeviceId?: string | null,
+): boolean {
+  if (deviceLinkDeviceId) return false;
+  if (isAwbRemoteHostId(remoteHostId)) return true;
+  return reconstructSshProjectWorkingDir(workingDir, remoteHostId) !== null;
+}
+
 /** Scratch AWB workspace for an `ssh://host/dir` project (Claude still needs a real cwd). */
 export function sshScratchWorkspaceName(cwd: string): string {
   const slug = cwd

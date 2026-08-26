@@ -48,7 +48,23 @@ describe('New Maker draft right sidebar', () => {
     );
   });
 
-  it('does not expose the full sidebar for dialogue, SSH, or device-link drafts', () => {
+  it('enables the right sidebar for Server-hosted SSH project drafts', () => {
+    const state = resolveNewMakerDraftRightSidebar({
+      workingDir: '  ssh://web-1/srv/app  ',
+      remoteHostId: 'web-1',
+      deviceLinkDeviceId: null,
+    });
+
+    expect(state).toEqual({
+      available: true,
+      sessionId: makeProjectDraftRightSidebarSessionId('ssh://web-1/srv/app'),
+      workdir: 'ssh://web-1/srv/app',
+      remoteHostId: 'web-1',
+      deviceLinkDeviceId: null,
+    });
+  });
+
+  it('does not expose the full sidebar for dialogue or device-link drafts', () => {
     expect(
       resolveNewMakerDraftRightSidebar({
         workingDir: null,
@@ -61,14 +77,6 @@ describe('New Maker draft right sidebar', () => {
       resolveNewMakerDraftRightSidebar({
         workingDir: '   ',
         remoteHostId: null,
-        deviceLinkDeviceId: null,
-      }),
-    ).toMatchObject({ available: false, sessionId: null, workdir: null });
-
-    expect(
-      resolveNewMakerDraftRightSidebar({
-        workingDir: '/srv/app',
-        remoteHostId: 'ssh-host',
         deviceLinkDeviceId: null,
       }),
     ).toMatchObject({ available: false, sessionId: null, workdir: null });

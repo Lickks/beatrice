@@ -240,7 +240,7 @@ describe('TodaySpendChip dashboard routing', () => {
       'isLocalClaudeSubscription && !isSubscriptionBridge && !isDeviceLinkRemote',
     );
     expect(source).toContain('useAwbClaudeSubscriptionUsage(');
-    expect(source).toContain('isAwbRemoteHostId(remoteHostId)');
+    expect(source).toContain('isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId)');
     expect(source).toContain('awbClaudeUsage.available');
     expect(source).toContain("t('quotaCard.sharedNodeNote')");
     expect(quotaHoverCardSource).toContain('data-testid="quota-shared-note"');
@@ -298,12 +298,13 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toMatch(
       /const isClaudeGateway =\s*vendorKey === 'cc'\s*&& !isAnyRemoteSession\s*&& !isSubscriptionBridge\s*&& !ccBillingFormPending/,
     );
-    // SSH 等远端 Claude 会话不显示本机订阅余量; AWB 会话改读节点共享窗口。
+    // 远端 Claude 会话不显示本机订阅余量; Server 托管会话(awb:// 与 ssh:// 项目)
+    // 改读节点共享窗口。
     expect(source).toContain(
       "const isRemoteClaudeSession = vendorKey === 'cc' && Boolean(remoteHostId);",
     );
-    expect(source).toContain(
-      "const isAwbClaudeSession = vendorKey === 'cc' && isAwbRemoteHostId(remoteHostId);",
+    expect(source).toMatch(
+      /const isAwbClaudeSession =\s*vendorKey === 'cc' && isAwbBackedSession\(workingDir, remoteHostId, deviceLinkDeviceId\);/,
     );
     expect(localeSources.every((locale) => locale.includes('"sharedNodeNote"'))).toBe(true);
     // 订阅判定: 显式选 Anthropic; 默认路由优先用 proxy 观察到的会话生效路由

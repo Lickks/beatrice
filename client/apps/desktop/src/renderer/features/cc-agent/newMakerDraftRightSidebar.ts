@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-import { isAwbRemoteHostId } from '../../../shared/awbProfile';
+import { isAwbBackedSession } from '../../../shared/awbProfile';
 import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
 
 const PROJECT_DRAFT_RSB_SESSION_PREFIX = '__new_maker_project_draft__:';
@@ -56,10 +56,10 @@ export function resolveNewMakerDraftRightSidebar(
   const workdir = input.workingDir?.trim() || null;
   const remoteHostId = input.remoteHostId ?? null;
   const deviceLinkDeviceId = input.deviceLinkDeviceId ?? null;
-  // AWB 是 Beatrice Server 逻辑远端：file-browser / terminal 已接 awb:// 与
-  // remoteHostId=awb，新建草稿页也应能打开右栏（不必先发消息建真实 session）。
-  // SSH / device-link 草稿仍无可靠 session 映射与本机 PTY cwd，继续禁用。
-  const isAwbDraft = isAwbRemoteHostId(remoteHostId);
+  // Beatrice Server 托管的远端(awb:// 工作区与 ssh:// 项目)：file-browser / terminal
+  // 已接 awb:// 与 ssh:// 路由，新建草稿页也应能打开右栏（不必先发消息建真实 session）。
+  // device-link 草稿仍无可靠 session 映射与本机 PTY cwd，继续禁用。
+  const isAwbDraft = isAwbBackedSession(workdir, remoteHostId, deviceLinkDeviceId);
   const isUnsupportedRemote = Boolean(deviceLinkDeviceId) || (Boolean(remoteHostId) && !isAwbDraft);
 
   if (!workdir || isUnsupportedRemote) {
