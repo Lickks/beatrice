@@ -47,6 +47,8 @@ EXPOSE 8788
 USER root
 ENTRYPOINT ["/entrypoint.sh"]
 
+FROM ${NODE_BASE_IMAGE} AS node-runtime
+
 FROM python-base AS execution-node
 
 ENV AWB_ROLE=execution-node \
@@ -61,13 +63,13 @@ RUN apt-get update \
     && echo 'awb ALL=(awb_*) NOPASSWD: ALL' > /etc/sudoers.d/awb-server \
     && chmod 0440 /etc/sudoers.d/awb-server
 
-RUN set -eux; \
-    if curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; then \
-      apt-get install -y --no-install-recommends nodejs; \
-    else \
-      apt-get update && apt-get install -y --no-install-recommends nodejs npm; \
-    fi; \
-    rm -rf /var/lib/apt/lists/*
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+    && node -v \
+    && npm -v
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 RUN npm config set registry "$NPM_REGISTRY" \
