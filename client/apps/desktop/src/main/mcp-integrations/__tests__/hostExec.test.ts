@@ -1,7 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+// host-exec 只用到 logger,拽不动整个 electron 运行时;和同目录其它 main 侧测试同样处理。
+vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }));
 
 import { decodeOutputBuffer } from '../../commands/builtins.js';
-import { planShell, runHostCommand } from '../host-exec.js';
+import {
+  editHostFile,
+  planShell,
+  readHostFile,
+  runHostCommand,
+  writeHostFile,
+} from '../host-exec.js';
 
 const CHINESE_PATH = '中文路径';
 /** "中文路径" 的 GBK/CP936 字节,cmd `dir` 在简体中文 Windows 上就是这套 OEM。 */
@@ -76,5 +88,60 @@ describe('runHostCommand', () => {
     expect(r.detached).toBe(true);
     expect(typeof r.pid).toBe('number');
     if (r.pid) process.kill(r.pid);
+  });
+});
+
+describe('host file tools', () => {
+  const scratch = async (name: string) => path.join(await mkdtemp(path.join(tmpdir(), 'host-fs-')), name);
+
+  it('rejects relative paths — the host has no shared cwd with the agent', async () => {
+    await expect(readHostFile('relative/file.txt')).rejects.toThrow(/absolute/);
+  });
+
+  it('round-trips text and reports the byte size', async () => {
+    const file = await scratch('note.txt');
+    await writeHostFile(file, '中文内容\n');
+    expect(await readHostFile(file)).toMatchObject({ content: '中文内容\n' });
+  });
+
+  it('creates missing parent directories on write', async () => {
+    const file = path.join(await scratch('deep'), 'a', 'b', 'c.txt');
+    await writeHostFile(file, 'ok');
+    expect(await readFile(file, 'utf8')).toBe('ok');
+  });
+
+  it('refuses binary files instead of returning mojibake', async () => {
+    const file = await scratch('blob.bin');
+    await writeFile(file, Buffer.from([0x50, 0x4b, 0x00, 0x03]));
+    await expect(readHostFile(file)).rejects.toThrow(/binary/);
+  });
+
+  it('truncates on characters, not bytes, so multibyte chars survive', async () => {
+    const file = await scratch('long.txt');
+    await writeHostFile(file, '中'.repeat(100));
+    const r = await readHostFile(file, 10);
+    expect(r.truncated).toBe(true);
+    expect(r.content).toBe('中'.repeat(10));
+  });
+
+  it('edits a unique occurrence', async () => {
+    const file = await scratch('cfg.txt');
+    await writeHostFile(file, 'port = 8788\nname = beatrice\n');
+    await editHostFile(file, 'port = 8788', 'port = 9000');
+    expect((await readHostFile(file)).content).toContain('port = 9000');
+  });
+
+  it('refuses an ambiguous oldString and reports the count', async () => {
+    const file = await scratch('dup.txt');
+    await writeHostFile(file, 'x\nx\n');
+    await expect(editHostFile(file, 'x', 'y')).rejects.toThrow(/found 2/);
+    // 原文件不能被动过
+    expect((await readHostFile(file)).content).toBe('x\nx\n');
+  });
+
+  it('refuses an oldString that is not present', async () => {
+    const file = await scratch('none.txt');
+    await writeHostFile(file, 'hello');
+    await expect(editHostFile(file, 'missing', 'y')).rejects.toThrow(/found 0/);
   });
 });
