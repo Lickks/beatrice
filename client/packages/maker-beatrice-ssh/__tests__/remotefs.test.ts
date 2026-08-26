@@ -20,6 +20,7 @@ import {
   grep,
   joinRemoteHome,
   listDir,
+  readFileChunk,
   tree,
 } from '../src/ssh2/remotefs.js';
 import type { HostEntry } from '../src/hoststore.js';
@@ -262,6 +263,75 @@ describe('grep', () => {
     await grep(pool, HOST, '/srv/app', '; rm -rf /');
 
     expect(counters.commands[0]).toContain("-e '; rm -rf /'");
+    pool.closeAll();
+  });
+});
+
+/**
+ * Chunked binary read — the transport a file download rides on.
+ *
+ * The failure this guards is silent: SFTP may satisfy a read with fewer bytes
+ * than asked for, and taking that first short read as the whole chunk corrupts
+ * every download of a file bigger than one server-side packet.
+ */
+describe('readFileChunk', () => {
+  /** SFTP stand-in whose reads never return more than `maxRead` bytes at once. */
+  function poolWithFile(content: Buffer, maxRead: number) {
+    const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    client.end = () => client.emit('close');
+    client.sftp = (cb: (err: null, sftp: unknown) => void) => {
+      const sftp = new EventEmitter() as EventEmitter & Record<string, unknown>;
+      sftp.stat = (_p: string, done: (err: null, st: unknown) => void) =>
+        done(null, { mode: 0o100644, size: content.length, mtime: 42 });
+      sftp.open = (_p: string, _flags: string, done: (err: null, h: unknown) => void) =>
+        done(null, Buffer.from('h'));
+      sftp.read = (
+        _h: unknown,
+        buf: Buffer,
+        off: number,
+        len: number,
+        pos: number,
+        done: (err: null, read: number) => void,
+      ) => {
+        const n = content.copy(buf, off, pos, Math.min(pos + Math.min(len, maxRead), content.length));
+        done(null, n);
+      };
+      sftp.close = (_h: unknown, done: (err: null) => void) => done(null);
+      cb(null, sftp);
+    };
+    return new SshPool({ home: '/home/op', connect: async () => client as unknown as Client });
+  }
+
+  it('fills the whole chunk even when the server answers with short reads', async () => {
+    const content = Buffer.from(Array.from({ length: 100 }, (_, i) => i % 256));
+    const pool = poolWithFile(content, 7);
+
+    const chunk = await readFileChunk(pool, HOST, '/srv/app/blob.bin', 0, 64);
+
+    expect(chunk.data.equals(content.subarray(0, 64))).toBe(true);
+    expect(chunk.eof).toBe(false);
+    expect(chunk.size).toBe(100);
+    pool.closeAll();
+  });
+
+  it('clamps the tail chunk to the file size and reports eof', async () => {
+    const content = Buffer.from(Array.from({ length: 100 }, (_, i) => i % 256));
+    const pool = poolWithFile(content, 64);
+
+    const chunk = await readFileChunk(pool, HOST, '/srv/app/blob.bin', 80, 64);
+
+    expect(chunk.data.equals(content.subarray(80))).toBe(true);
+    expect(chunk.eof).toBe(true);
+    pool.closeAll();
+  });
+
+  it('keeps NUL bytes instead of refusing them the way the text read does', async () => {
+    const content = Buffer.from([0x89, 0x50, 0x00, 0x00, 0x1a]);
+    const pool = poolWithFile(content, 64);
+
+    const chunk = await readFileChunk(pool, HOST, '/srv/app/logo.png', 0, 64);
+
+    expect(chunk.data.equals(content)).toBe(true);
     pool.closeAll();
   });
 });

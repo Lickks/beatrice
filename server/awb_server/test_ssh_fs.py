@@ -106,6 +106,7 @@ class SshFsForwardingTests(unittest.TestCase):
             self.router.ssh_fs_tree,
             self.router.ssh_fs_stat,
             self.router.ssh_fs_read,
+            self.router.ssh_fs_read_chunk,
             self.router.ssh_fs_write,
             self.router.ssh_fs_grep,
         ):
@@ -114,12 +115,27 @@ class SshFsForwardingTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, "bad_params")
         self.assertEqual(self.calls, [])
 
+    def test_read_chunk_forwards_offset_and_length(self) -> None:
+        self.router.ssh_fs_read_chunk(
+            self.ctx, {"host": "web-1", "path": "/srv/app/a.png", "offset": 0, "length": 1024}
+        )
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "fs_read_chunk",
+                    {"host": "web-1", "path": "/srv/app/a.png", "offset": 0, "length": 1024},
+                )
+            ],
+        )
+
     def test_every_fs_method_is_dispatchable(self) -> None:
         for name in (
             "ssh_fs_list",
             "ssh_fs_tree",
             "ssh_fs_stat",
             "ssh_fs_read",
+            "ssh_fs_read_chunk",
             "ssh_fs_write",
             "ssh_fs_grep",
         ):

@@ -49,6 +49,8 @@ export const TREE_MAX_ITEMS = 2000;
 export const TREE_MAX_DEPTH = 12;
 /** Refuse to read a file larger than this into a tool result. */
 export const READ_MAX_BYTES = 2 * 1024 * 1024;
+/** Per-chunk cap for binary reads; base64 inflates ~1.37×, still one NDJSON line. */
+export const CHUNK_MAX_BYTES = 1024 * 1024;
 
 export type RemoteEntryType = 'file' | 'dir' | 'link';
 
@@ -262,6 +264,58 @@ export async function readFile(
       content: buf.toString('utf8'),
       size,
       truncated: size > take,
+    };
+  });
+}
+
+/**
+ * Read `[offset, offset+length)` as raw bytes.
+ *
+ * Binary-safe on purpose: unlike `readFile` this never decodes utf8 and never
+ * refuses NUL bytes, so it is the transport a file download rides on. SFTP is
+ * free to return a short read, so fill the buffer in a loop — one short read
+ * silently truncating a chunk would corrupt the file being downloaded.
+ */
+export async function readFileChunk(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  offset: number,
+  length: number,
+): Promise<{ path: string; data: Buffer; eof: boolean; size: number; mtime: number }> {
+  const target = await resolveRemotePath(pool, host, path);
+  const start = Math.max(0, Math.floor(Number(offset) || 0));
+  const want = Math.min(Math.max(0, Math.floor(Number(length) || 0)), CHUNK_MAX_BYTES);
+  return pool.withSftp(host, async (sftp) => {
+    const st = await sftpCall<Stats>((cb) => sftp.stat(target, cb as never));
+    if (typeFromMode(st.mode) === 'dir') {
+      throw new SshDiagError('INTERNAL', `path is a directory: ${target}`);
+    }
+    const size = Number(st.size ?? 0);
+    const mtime = Math.floor(Number(st.mtime ?? 0));
+    const take = Math.max(0, Math.min(want, size - start));
+    const buf = Buffer.alloc(take);
+    let filled = 0;
+    if (take > 0) {
+      const handle = await sftpCall<Buffer>((cb) => sftp.open(target, 'r', cb as never));
+      try {
+        while (filled < take) {
+          const read = await sftpCall<number>((cb) =>
+            sftp.read(handle, buf, filled, take - filled, start + filled, cb as never),
+          );
+          if (!read) break;
+          filled += read;
+        }
+      } finally {
+        await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
+      }
+    }
+    return {
+      path: target,
+      data: filled === take ? buf : buf.subarray(0, filled),
+      eof: start + filled >= size,
+      size,
+      mtime,
     };
   });
 }

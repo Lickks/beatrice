@@ -22,6 +22,8 @@ export type DaemonOp =
   | 'fs_tree'
   | 'fs_stat'
   | 'fs_read'
+  /** One byte range of a file, base64 — binary-safe transport for downloads. */
+  | 'fs_read_chunk'
   | 'fs_write'
   /** Content search, using the remote's ripgrep when present. */
   | 'fs_grep'

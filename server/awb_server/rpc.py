@@ -91,6 +91,7 @@ class RpcRouter:
             "ssh_fs_tree": self.ssh_fs_tree,
             "ssh_fs_stat": self.ssh_fs_stat,
             "ssh_fs_read": self.ssh_fs_read,
+            "ssh_fs_read_chunk": self.ssh_fs_read_chunk,
             "ssh_fs_write": self.ssh_fs_write,
             "ssh_fs_grep": self.ssh_fs_grep,
             "skill_read": self.skill_read,
@@ -1404,6 +1405,14 @@ class RpcRouter:
 
     def ssh_fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         return self._ssh_fs(ctx, "fs_read", params, ("path", "max_bytes"))
+
+    def ssh_fs_read_chunk(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One byte range of a remote file, base64.
+
+        The text ``fs_read`` refuses binary and caps at 2MiB; a file download
+        needs neither restriction, so it walks the file chunk by chunk instead.
+        """
+        return self._ssh_fs(ctx, "fs_read_chunk", params, ("path", "offset", "length"))
 
     def ssh_fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         return self._ssh_fs(ctx, "fs_write", params, ("path", "content"))

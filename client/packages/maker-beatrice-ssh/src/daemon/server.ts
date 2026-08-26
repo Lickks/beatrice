@@ -197,6 +197,23 @@ class Daemon {
           maxBytes: args.max_bytes ? Number(args.max_bytes) : undefined,
         });
 
+      case 'fs_read_chunk': {
+        const chunk = await remotefs.readFileChunk(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          Number(args.offset ?? 0),
+          Number(args.length ?? 0),
+        );
+        return {
+          path: chunk.path,
+          data_b64: chunk.data.toString('base64'),
+          eof: chunk.eof,
+          size: chunk.size,
+          mtime: chunk.mtime,
+        };
+      }
+
       case 'fs_write':
         return remotefs.writeFile(
           this.pool,

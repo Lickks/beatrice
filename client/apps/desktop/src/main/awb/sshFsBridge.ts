@@ -114,6 +114,39 @@ export async function sshReadFile(workdir: string, relPath: string): Promise<Awb
   };
 }
 
+/** 单片字节数,与 helper 侧 `CHUNK_MAX_BYTES` 同值(base64 后仍是一行 NDJSON)。 */
+const SSH_DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * 分片拉回一个远端文件(二进制安全)。
+ *
+ * `sshReadFile` 是给编辑器用的文本读:拒绝二进制、2MiB 截断。下载要的是原始字节,
+ * 所以走 `ssh_fs_read_chunk` 按 offset 循环,直到 daemon 报 eof。
+ */
+export async function sshDownloadFile(
+  workdir: string,
+  relPath: string,
+  onChunk: (chunk: Buffer) => Promise<void> | void,
+): Promise<number> {
+  const scope = parseSshWorkdir(workdir);
+  const path = absPath(scope, relPath);
+  const client = getAwbClientOrThrow();
+  let offset = 0;
+  for (;;) {
+    const res = await client.rpc<{ data_b64?: string; eof?: boolean; size?: number }>(
+      'ssh_fs_read_chunk',
+      { host: scope.host, path, offset, length: SSH_DOWNLOAD_CHUNK_BYTES },
+    );
+    const chunk = Buffer.from(String(res?.data_b64 ?? ''), 'base64');
+    if (chunk.length > 0) {
+      await onChunk(chunk);
+      offset += chunk.length;
+    }
+    // 空片同样收尾:daemon 漏报 eof 时不至于原地打转。
+    if (res?.eof || chunk.length === 0) return offset;
+  }
+}
+
 export async function sshWriteFile(
   workdir: string,
   relPath: string,

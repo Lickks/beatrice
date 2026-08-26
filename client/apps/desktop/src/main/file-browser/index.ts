@@ -97,7 +97,9 @@ import {
 } from '../awb/fsBridge.js';
 import {
   isSshWorkdir,
+  parseSshWorkdir,
   resolveSshWorkdir,
+  sshDownloadFile,
   sshListDir,
   sshReadFile,
   sshScanTree,
@@ -362,8 +364,36 @@ async function fetchRemoteBigFile(
       onProgress,
     );
   }
-  if (sshProjectWorkdir(args.workdir, args.remoteHostId)) {
-    throw new Error('Downloading large files from SSH projects is not supported yet');
+  const sshProjectDir = sshProjectWorkdir(args.workdir, args.remoteHostId);
+  if (sshProjectDir) {
+    // 字节走 Server → SSH helper 的分片读;缓存键用主机 id,与 chat-file 的
+    // cacheEndpointId(origin.remoteHostId)对齐,同一文件两条入口共用一份缓存。
+    const endpointId = args.remoteHostId?.trim() || parseSshWorkdir(sshProjectDir).host;
+    return fetchRemoteFileToCache(
+      {
+        transport: 'ssh',
+        endpointId,
+        workdir: args.workdir,
+        relPath: args.relPath,
+        size: args.size,
+        mtimeMs: args.mtimeMs,
+      },
+      async (destPath, progress) => {
+        const handle = await fsPromises.open(destPath, 'wx');
+        let received = 0;
+        try {
+          await sshDownloadFile(sshProjectDir, args.relPath, async (chunk) => {
+            await handle.write(chunk);
+            received += chunk.byteLength;
+            progress(Math.min(received, args.size || received), args.size || received, 'download');
+          });
+          progress(args.size || received, args.size || received, 'download');
+        } finally {
+          await handle.close();
+        }
+      },
+      onProgress,
+    );
   }
   if (args.remoteHostId && isAwbRemoteHostId(args.remoteHostId)) {
     const context = captureBoundAwbFsContext();
@@ -1058,6 +1088,20 @@ export function registerFileBrowserIpc(): void {
           partPath: string,
           onBytes: (bytes: number) => void,
         ) => {
+          // SSH 项目先判:workdir 是 ssh:// 而 remoteHostId 为空时,不能落到本机
+          // copyContainedLocalFile 去(那会把远端路径当本机路径读)。
+          if (sshWorkdir) {
+            const handle = await fsPromises.open(partPath, 'wx');
+            try {
+              await sshDownloadFile(sshWorkdir, relPath, async (chunk) => {
+                await handle.write(chunk);
+                onBytes(chunk.byteLength);
+              });
+            } finally {
+              await handle.close();
+            }
+            return;
+          }
           if (!args.remoteHostId && !args.deviceId)
             return copyContainedLocalFile(args.workdir, relPath, partPath, onBytes);
           if (isAwbRemoteHostId(args.remoteHostId)) {
@@ -1156,7 +1200,10 @@ export function registerFileBrowserIpc(): void {
       const uploadMax = isAwb ? await getAwbUploadMaxBytes() : AWB_UPLOAD_MAX_BYTES;
       // 批次开头 ensure 一次工作区，逐文件上传不再重复打 workspace_list。
       if (isAwb) {
-        await awbEnsureWorkspaceNamed(parseAwbWorkdir(args.workdir), { createIfMissing: false });
+        const ws = parseAwbWorkdir(args.workdir);
+        // `ssh-*` 是 ssh:// 项目的 scratch 工作区(名字由 host+dir 推导,不是用户输入),
+        // 由会话创建时按需建。草稿页还没发第一条消息就拖文件时它还不存在,这里补建。
+        await awbEnsureWorkspaceNamed(ws, { createIfMissing: ws.startsWith('ssh-') });
       }
 
       type Planned = { localPath: string; relPath: string; size: number };
