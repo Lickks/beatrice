@@ -69,8 +69,9 @@ export function AwbSshBrowseDialog({
   const [selectedHostId, setSelectedHostId] = useState<string>(host?.id ?? '');
 
   const hostList = hosts && hosts.length > 0 ? hosts : host ? [host] : [];
-  const activeHost =
-    hostList.find((h) => h.id === selectedHostId) ?? hostList[0] ?? null;
+  // 没选主机就是没选 —— 不要兜底成第一台,否则界面显示着某台主机、内部却还停在
+  // 「未选」态,浏览区永远不发列目录请求。
+  const activeHost = hostList.find((h) => h.id === selectedHostId) ?? null;
   const hostId = activeHost?.id ?? '';
   const existingDirs = activeHost?.projects.map((project) => project.dir) ?? [];
   const entries = listedPath
@@ -103,12 +104,12 @@ export function AwbSshBrowseDialog({
     [hostId, t],
   );
 
-  // 打开时同步到初始主机。新会话入口(hosts, host=null)一律先停在「选择主机」态,
-  // 只有一台也要选 —— 对齐原版「先选目标再浏览」,避免用户以为在默认那台上操作。
-  // 设置页按行传入 host 才是明确语境,直接进该台目录,不用选。
+  // 打开时同步到初始主机。多台主机的新会话入口(hosts, host=null)先停在「选择主机」态,
+  // 避免用户以为在默认那台上操作;只有一台时没有可选的余地,直接选中并列目录。
+  // 设置页按行传入 host 也是明确语境,直接进该台目录。
   useEffect(() => {
     if (!open) return;
-    const pickHost = hosts && hosts.length > 0 && !host;
+    const pickHost = hosts && hosts.length > 1 && !host;
     const initialId = !pickHost ? (host?.id ?? hostList[0]?.id ?? '') : '';
     setSelectedHostId(initialId);
     requestSeqRef.current += 1;
