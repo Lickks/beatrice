@@ -30,7 +30,7 @@ describe('buildCodexSessionCapabilityRoutingPolicy', () => {
       id: 'computer-use@openai-bundled',
     },
     invocation: 'disabled',
-    replacement: { kind: 'cindy-host', id: 'cindy_computer' },
+    replacement: { kind: 'cindy-host', id: 'beatrice_computer' },
   } as const;
   const pluginReplacementRoute = {
     capabilityId: 'example',
@@ -100,7 +100,7 @@ describe('buildCodexCapabilityConfigOverrides', () => {
           invocation: 'disabled',
           replacement: {
             kind: 'cindy-host',
-            id: 'cindy_computer',
+            id: 'beatrice_computer',
           },
         },
       ],

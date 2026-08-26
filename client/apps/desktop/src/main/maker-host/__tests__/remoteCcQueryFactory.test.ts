@@ -146,11 +146,11 @@ describe('remoteCcQueryFactory cleanup wiring', () => {
 });
 
 describe('AWB helper MCP injection', () => {
-  it('injects beatrice_helper as a node-local stdio bundle, never a回连桌面的 HTTP URL', () => {
+  it('injects beatrice_issue as a node-local stdio bundle, never a回连桌面的 HTTP URL', () => {
     // 生产环境 Server 容器与桌面不同机, host.docker.internal 在 Linux Docker 上
     // 根本不解析 —— 回连型注入必然失败, 模型看不到 submit_feedback。helper 必须
     // 和 beatrice_ssh 同形态: 节点上的 stdio bundle。
-    expect(awbCcSource).toContain('BEATRICE_HELPER_MCP_SERVER');
+    expect(awbCcSource).toContain('BEATRICE_ISSUE_MCP_SERVER');
     expect(awbCcSource).toContain('/opt/awb/cc-mgr/beatrice-helper.cjs');
     expect(awbCcSource).toContain("type: 'stdio'");
     expect(awbCcSource).not.toContain('host.docker.internal');

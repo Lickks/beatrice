@@ -878,7 +878,7 @@ describe('CodexAgent capability routing', () => {
         invocation: 'disabled',
         replacement: {
           kind: 'cindy-host',
-          id: 'cindy_computer',
+          id: 'beatrice_computer',
         },
       },
     ],

@@ -73,7 +73,7 @@ export type KnownProviderName =
   | 'cindy_android'
   | 'cindy_ios_simulator'
   | 'cindy_browser'
-  | 'cindy_computer'
+  | 'beatrice_computer'
   | 'cindy_feishu_bot'
   | 'cindy_wechat'
   | 'cindy_slack'
@@ -81,7 +81,7 @@ export type KnownProviderName =
   | 'cindy_ssh'
   | 'cindy_memory'
   | 'cindy_contacts'
-  | 'beatrice_helper'
+  | 'beatrice_issue'
   | 'cindy_orca'
   | 'cindy_lsp';
 
@@ -103,7 +103,7 @@ export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
   cindy_android: 'android',
   cindy_ios_simulator: 'ios-simulator',
   cindy_browser: 'browser',
-  cindy_computer: 'computer',
+  beatrice_computer: 'computer',
   cindy_feishu_bot: 'feishu_bot',
   cindy_wechat: 'wechat',
   cindy_slack: 'slack',
@@ -111,7 +111,7 @@ export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
   cindy_ssh: 'ssh',
   cindy_memory: 'memory',
   cindy_contacts: 'contacts',
-  beatrice_helper: 'xdt_helper',
+  beatrice_issue: 'xdt_helper',
   cindy_orca: 'collab',
   cindy_lsp: 'lsp',
 };

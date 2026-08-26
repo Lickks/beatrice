@@ -20,7 +20,7 @@ describe('desktop Claude read-only allowlist', () => {
         'mcp__cindy__ghost_info',
         'mcp__cindy__ghost_forge_guide',
         'mcp__cindy_ios_simulator__list_tools',
-        'mcp__beatrice_helper__list_tools',
+        'mcp__beatrice_issue__list_tools',
         'mcp__cindy_slack__slack_status',
       ]),
     );
@@ -36,7 +36,7 @@ describe('desktop Claude read-only allowlist', () => {
         'WebSearch',
         'WebFetch',
         'mcp__cindy__ghost_call',
-        'mcp__beatrice_helper__call_tool',
+        'mcp__beatrice_issue__call_tool',
         'mcp__cindy_slack__slack_list_tools',
       ]),
     );
@@ -55,11 +55,11 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__cindy_browser__list_tools',
       'mcp__cindy_android__list_tools',
       'mcp__cindy_ios_simulator__list_tools',
-      'mcp__cindy_computer__list_tools',
+      'mcp__beatrice_computer__list_tools',
       'mcp__cindy_feishu_bot__list_tools',
       'mcp__cindy_scheduler__list_tools',
       'mcp__cindy_ssh__list_tools',
-      'mcp__beatrice_helper__list_tools',
+      'mcp__beatrice_issue__list_tools',
       'mcp__beatrice_ssh__list_tools',
       'mcp__cindy_memory__list_tools',
       'mcp__cindy_contacts__list_tools',
@@ -91,8 +91,8 @@ describe('desktop Claude read-only allowlist', () => {
     expect(getDesktopClaudeMcpAskModeTools()).toEqual(['mcp__beatrice_host__host_exec']);
     expect(getDesktopClaudeMcpSkipApprovalTools()).toEqual([
       'mcp__cindy_browser__call_tool',
-      'mcp__cindy_computer__call_tool',
-      'mcp__beatrice_helper__submit_feedback',
+      'mcp__beatrice_computer__call_tool',
+      'mcp__beatrice_issue__submit_feedback',
     ]);
     expect(getDesktopClaudeMcpSkipApprovalTools()).not.toContain(
       'mcp__beatrice_ssh__call_tool',
@@ -129,12 +129,12 @@ describe('desktop MCP approval policy', () => {
     for (const serverName of [
       'cindy_android',
       'cindy_browser',
-      'cindy_computer',
+      'beatrice_computer',
       'cindy_feishu_bot',
       'cindy_slack',
       'cindy_scheduler',
       'cindy_memory',
-      'beatrice_helper',
+      'beatrice_issue',
       'cindy_orca',
       // worker → lead 回报通道:执行边界在工具内部 fail-closed, 逐次弹窗
       // 会让远端 daemon 等审批超时断链。

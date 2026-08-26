@@ -527,7 +527,7 @@ describe('isEnabled wrap integration (provider → registry gate)', () => {
 
     expect(wrapIsEnabled('cindy_memory', workingDir)).toBe(true);
     expect(wrapIsEnabled('cindy_scheduler', workingDir)).toBe(true);
-    expect(wrapIsEnabled('beatrice_helper', workingDir)).toBe(true);
+    expect(wrapIsEnabled('beatrice_issue', workingDir)).toBe(true);
   });
 
   it('all real builtin provider names resolve to known plugin ids (no fail-open)', () => {
@@ -564,7 +564,9 @@ describe('isEnabled wrap integration (provider → registry gate)', () => {
 
   it('active builtin MCP providers stay in the first-party namespace', () => {
     expect(
-      realBuiltinProviderNames().every((name) => name.startsWith('cindy_') || name === 'beatrice_helper'),
+      realBuiltinProviderNames().every(
+        (name) => name.startsWith('cindy_') || name.startsWith('beatrice_'),
+      ),
     ).toBe(true);
   });
 });

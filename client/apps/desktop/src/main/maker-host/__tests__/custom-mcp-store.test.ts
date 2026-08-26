@@ -108,7 +108,7 @@ describe('validateCustomMcpConfig', () => {
   it('rejects ids reserved by builtin MCP servers', () => {
     const result = validateCustomMcpConfig({ ...valid, id: 'cindy_browser' }, [
       'cindy_browser',
-      'beatrice_helper',
+      'beatrice_issue',
     ]);
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.message).toContain('reserved');

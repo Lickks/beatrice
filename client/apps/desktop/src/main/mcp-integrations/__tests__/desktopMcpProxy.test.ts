@@ -125,21 +125,21 @@ describe('handleDesktopMcpProxy', () => {
     disposeDesktopMcpProxySession('s-3');
   });
 
-  it('cindy_computer 与浏览器走同一条路,按各自的 provider 解析', async () => {
+  it('beatrice_computer 与浏览器走同一条路,按各自的 provider 解析', async () => {
     const browser = buildProvider({ enabled: () => true, onCall: () => 'browser' });
     const computer = buildProvider({
       enabled: () => true,
       onCall: () => 'computer',
-      name: 'cindy_computer',
+      name: 'beatrice_computer',
     });
     setDesktopMcpProxyProviderResolver((name) =>
-      (name === 'cindy_computer' ? computer.provider : browser.provider) as never,
+      (name === 'beatrice_computer' ? computer.provider : browser.provider) as never,
     );
 
     const result = await handleDesktopMcpProxy(
       {
         sessionId: 's-8',
-        server: 'cindy_computer',
+        server: 'beatrice_computer',
         op: 'callTool',
         params: { name: 'call_tool', arguments: { name: 'computer_click' } },
       },
@@ -157,11 +157,11 @@ describe('handleDesktopMcpProxy', () => {
   });
 
   it('电脑自动化关着时的话术指向它自己的开关', async () => {
-    const computer = buildProvider({ enabled: () => false, name: 'cindy_computer' });
+    const computer = buildProvider({ enabled: () => false, name: 'beatrice_computer' });
     setDesktopMcpProxyProviderResolver(() => computer.provider as never);
 
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-9', server: 'cindy_computer', op: 'listTools' },
+      { sessionId: 's-9', server: 'beatrice_computer', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
 

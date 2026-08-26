@@ -24,8 +24,8 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle so可信 MCP 不再为审批空等两分钟', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.18');
+  it('bumps the daemon bundle for beatrice_issue / beatrice_computer MCP names', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.19');
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {

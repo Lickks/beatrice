@@ -63,7 +63,7 @@ export async function forwardSubmitFeedback(
       message: `连接 cc-mgr 失败: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  const client = new RpcClient(socket, { clientId: 'beatrice_helper' });
+  const client = new RpcClient(socket, { clientId: 'beatrice_issue' });
   try {
     await client.hello({ timeoutMs: CONNECT_TIMEOUT_MS });
     return await client.request<IssueSubmitResult>(

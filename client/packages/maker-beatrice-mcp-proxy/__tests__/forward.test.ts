@@ -119,7 +119,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpRequest unix socket', () => {
 describe('forwardMcpRequest', () => {
   it('daemon 不在时立刻返回 HOST_NOT_READY,不挂起', async () => {
     const result = await forwardMcpRequest(
-      { sockPath: tmpSock('missing'), sessionId: 's-2', server: 'cindy_computer' },
+      { sockPath: tmpSock('missing'), sessionId: 's-2', server: 'beatrice_computer' },
       'listTools',
     );
 

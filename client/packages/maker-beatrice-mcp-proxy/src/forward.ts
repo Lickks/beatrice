@@ -4,7 +4,7 @@
  * 整个 bundle 唯一的逻辑:连 unix socket → hello → mcpProxy/call → 拿结果。
  * 不认识工具、不校验参数、不碰浏览器或屏幕 —— 那些全在桌面侧,daemon 只是中转。
  *
- * 每次调用起一条独立连接。与 beatrice_helper 同样的取舍:unix socket 上
+ * 每次调用起一条独立连接。与 beatrice_issue 同样的取舍:unix socket 上
  * connect + hello 是本机内存级开销(daemon 侧每条连接只是一个 Set 成员 + 一个
  * decoder),换掉自己维护重连与半死连接的复杂度。
  */
@@ -43,7 +43,7 @@ function connect(sockPath: string): Promise<net.Socket> {
 export interface ForwardDeps {
   sockPath: string;
   sessionId: string;
-  /** 本壳代理的 MCP server 名(cindy_browser / cindy_computer)。 */
+  /** 本壳代理的 MCP server 名(cindy_browser / beatrice_computer)。 */
   server: string;
 }
 

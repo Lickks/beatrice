@@ -439,7 +439,7 @@ export async function openAwbCcManagerSession(opts: {
   onApprovalRequest?: (params: ApprovalRequestParams) => Promise<ApprovalRequestResult>;
   onOAuthRefresh?: (params: OAuthRefreshParams) => Promise<OAuthRefreshResult>;
   /**
-   * 节点上的 beatrice_helper 调了 submit_feedback。桌面在这里弹确认卡并提交 ——
+   * 节点上的 beatrice_issue 调了 submit_feedback。桌面在这里弹确认卡并提交 ——
    * /issue 的确认卡、脱敏、客户端版本/OS/界面语言只存在于桌面, 节点执行不了。
    */
   onIssueSubmit?: (params: IssueSubmitParams) => Promise<IssueSubmitResult>;

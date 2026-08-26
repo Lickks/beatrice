@@ -195,10 +195,10 @@ export function createLiziMcpProviders(
 
   if (opts.computer && selected(enabled, 'computer')) {
     providers.push({
-      name: 'cindy_computer',
+      name: 'beatrice_computer',
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'cindy_computer',
+        name: 'beatrice_computer',
         instance: createComputerMcpServer(opts.computer!, {
           sessionId: ctx.sessionId,
           getSessionContext: () => resolveLiziMcpSessionContext(ctx),
@@ -357,7 +357,7 @@ export function createLiziMcpProviders(
 
   if (opts.xdtHelper && selected(enabled, 'cindy_helper')) {
     providers.push({
-      name: 'beatrice_helper',
+      name: 'beatrice_issue',
       // 无门控:任何 cc / codex session 都能让模型查 Beatrice 自身能力。
       // 自省类工具 (get_capabilities / get_current_session_id) 全静态数据/读 ctx, 无 auth、无 IPC。
       // send_to_session 走 host 注入的 deps.sendToSession, ctx 闭包绑定 sessionId 让工具知道 dispatcher 是谁。
@@ -368,7 +368,7 @@ export function createLiziMcpProviders(
       // 协同 team 工具在独立的 cindy_orca server(可关插件)。
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'beatrice_helper',
+        name: 'beatrice_issue',
         instance: createXdtHelperMcpServer(opts.xdtHelper!, {
           agentKind: ctx.agentKind === 'codex' ? 'codex' : ctx.agentKind === 'pi' ? 'pi' : 'claude-code',
           workingDir: ctx.workingDir,

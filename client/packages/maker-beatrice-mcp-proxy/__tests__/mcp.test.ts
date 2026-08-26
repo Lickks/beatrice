@@ -95,7 +95,7 @@ describe('parseServerArg', () => {
   it('只接受协议名单内的 server 名', async () => {
     const { parseServerArg } = await import('../src/server-arg.js');
     expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_browser'])).toBe('cindy_browser');
-    expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_computer'])).toBe('cindy_computer');
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_computer'])).toBe('beatrice_computer');
     // 名单外的名字一律拒绝 —— daemon 那侧也不会认, 早失败好过起一个死壳。
     expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_memory'])).toBeNull();
     expect(parseServerArg(['node', 'x.cjs'])).toBeNull();

@@ -30,6 +30,10 @@
  * reattach 只接新 events (live-only subscription),不 replay 旧 ring buffer。
  * ring buffer 降级为纯内存 fast-path(同一 daemon 进程生命周期内的 mid-turn 续流)。
  * 断开期间跑完的输出暂不自动补回 chat(follow-up: jsonl recovery 统一 cc + codex)。
+ *
+ * 0.0.19: MCP server 名 beatrice_helper → beatrice_issue、cindy_computer →
+ * beatrice_computer。daemon 按 CALLBACK_MCP_SERVERS 注入回连 env,旧 bundle
+ * 对不上新名字。加法变更,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 3 as const;
 
@@ -40,7 +44,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.18' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.19' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -129,7 +133,7 @@ export const METHODS = {
   SESSION_KILL: 'session/kill',
 
   /**
-   * beatrice_helper 的 submit_feedback 转发入口。调用方不是 desktop, 而是节点上
+   * beatrice_issue 的 submit_feedback 转发入口。调用方不是 desktop, 而是节点上
    * 的 helper bundle (SDK 以 stdio 拉起的 MCP 子进程) —— 它连同一个 unix socket,
    * 把工具入参交给 daemon, daemon 按 sessionId 找到 attached desktop 再
    * reverse-RPC 出去 (SERVER_METHODS.ISSUE_SUBMIT)。
@@ -450,7 +454,7 @@ export interface OAuthRefreshResult {
  * helper bundle 的 MCP server 名。desktop 按这个名字注入 stdio 配置, daemon 按
  * 这个名字给它注入回连坐标 —— 两边必须同名, 所以只留这一个常量。
  */
-export const BEATRICE_HELPER_MCP_SERVER = 'beatrice_helper';
+export const BEATRICE_ISSUE_MCP_SERVER = 'beatrice_issue';
 /** bundle 从 env 读回连坐标: daemon 的 unix socket 与本会话 id。 */
 export const BEATRICE_HELPER_SOCK_ENV = 'CC_MGR_SOCK';
 export const BEATRICE_HELPER_SESSION_ENV = 'CC_MGR_SESSION_ID';
@@ -465,12 +469,12 @@ export const BEATRICE_BROWSER_MCP_SERVER = 'cindy_browser';
  * 直接操作电脑(CUA)的 MCP server 名。同样必须与本机会话逐字同名 —— 而且这项
  * 能力本身就只可能在桌面执行:节点上没有屏幕、没有鼠标、也没有辅助功能授权。
  */
-export const BEATRICE_COMPUTER_MCP_SERVER = 'cindy_computer';
+export const BEATRICE_COMPUTER_MCP_SERVER = 'beatrice_computer';
 
 /**
  * 在用户本机执行命令的 MCP server 名。与上面两个不同,它在本机会话里没有同名
  * 对应物(本机会话的 Claude 本来就跑在用户机器上,用 Bash 即可),所以取
- * beatrice_ 前缀,与 beatrice_ssh / beatrice_helper 一致。
+ * beatrice_ 前缀,与 beatrice_ssh / beatrice_issue 一致。
  */
 export const BEATRICE_HOST_MCP_SERVER = 'beatrice_host';
 
@@ -479,7 +483,7 @@ export const BEATRICE_HOST_MCP_SERVER = 'beatrice_host';
  * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
  */
 export const CALLBACK_MCP_SERVERS: readonly string[] = [
-  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,

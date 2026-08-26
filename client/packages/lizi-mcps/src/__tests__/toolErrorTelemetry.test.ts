@@ -147,7 +147,7 @@ describe('xdt-helper call_tool errorCode telemetry', () => {
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith('tool call returned errorCode', {
-      server: 'beatrice_helper',
+      server: 'beatrice_issue',
       tool: 'no_such_tool',
       errorCode: 'UNKNOWN_TOOL',
       sessionId: 'sess-xdt',
@@ -165,7 +165,7 @@ describe('xdt-helper call_tool errorCode telemetry', () => {
     });
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith('tool call returned errorCode', {
-      server: 'beatrice_helper',
+      server: 'beatrice_issue',
       tool: 'get_capabilities',
       errorCode: 'INVALID_ARGS',
       sessionId: 'sess-xdt',
@@ -200,7 +200,7 @@ describe('computer call_tool errorCode telemetry', () => {
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith('tool call returned errorCode', {
-      server: 'cindy_computer',
+      server: 'beatrice_computer',
       tool: 'get_screen_size',
       errorCode: 'COMPUTER_DRIVER_ERROR',
       sessionId: 'sess-cua',
@@ -223,7 +223,7 @@ describe('computer call_tool errorCode telemetry', () => {
     });
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith('tool call returned errorCode', {
-      server: 'cindy_computer',
+      server: 'beatrice_computer',
       tool: 'get_screen_size',
       errorCode: 'INVALID_ARGS',
       sessionId: 'sess-cua',

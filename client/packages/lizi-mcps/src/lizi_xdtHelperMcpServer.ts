@@ -4,7 +4,7 @@
  * In-process MCP server exposing xdt-maker 的基础设施自省 + session handoff 能力。
  *
  * 设计:
- *  - server name = `beatrice_helper`,essential(常开,不可被用户关闭)
+ *  - server name = `beatrice_issue`,essential(常开,不可被用户关闭)
  *  - 所有工具走 `list_tools` / `call_tool` 两个入口,渐进式发现,分五类:
  *    - 'cindy'   : 只读自省 (get_capabilities / get_current_session_id)
  *    - 'history' : 只读查询本地数据库聊天历史 (list_workdirs / list_sessions /
@@ -66,7 +66,7 @@ export type {
 // ── Entry-tool descriptions ─────────────────────────────────────────────────
 
 const D_LIST_TOOLS =
-  '探索 beatrice_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
+  '探索 beatrice_issue 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
   `传 category=cindy → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id);` +
   '传 category=control → 对话控制工具(set_current_session_title / rename_sessions);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
@@ -81,7 +81,7 @@ const D_LIST_TOOLS =
   '(协同 team 工具 start_team / create_worker 等在 cindy_orca server 直接顶层注册, 不在本入口下。)';
 
 const D_CALL_TOOL =
-  '调用 beatrice_helper 中的某个具体工具(如 get_capabilities / get_current_session_id / ' +
+  '调用 beatrice_issue 中的某个具体工具(如 get_capabilities / get_current_session_id / ' +
   'set_current_session_title / rename_sessions / send_to_session / list_workdirs / list_sessions / get_chat_history / search_chat_history / submit_feedback)。' +
   '先用 list_tools 拿工具名 + 简介。' +
   '错误码:`UNKNOWN_TOOL` = 工具名不存在;`INVALID_ARGS` = 参数 schema 校验失败(返回 schema 自纠);' +
@@ -174,7 +174,7 @@ function registerCallToolEntry(
       // 之前在这里落一条日志,否则 agent 犯错→自纠 的事件在日志里完全不存在。
       logToolResultErrorCode({
         logger: telemetry.logger,
-        server: 'beatrice_helper',
+        server: 'beatrice_issue',
         tool: name,
         result,
         sessionId: telemetry.getSessionId(),
@@ -265,7 +265,7 @@ export function createXdtHelperMcpServer(
   sessionCtx: XdtHelperMcpSessionCtx,
 ): McpServer {
   const server = new McpServer({
-    name: 'beatrice_helper',
+    name: 'beatrice_issue',
     version: '1.0.0',
   });
 

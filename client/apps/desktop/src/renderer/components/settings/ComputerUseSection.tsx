@@ -5,7 +5,7 @@
  *   - 启用开关 (复用 builtin plugin 系统, id='browser', 项目级 .claude/settings.json)
  *   - 本机浏览器探测状态 (maker.browser.status — 只探测不启动)
  *   - 未探测到时引导去 Chrome 官方下载页
- * 以及「直接操作电脑」能力 (cindy_computer MCP, machine-wide opt-in).
+ * 以及「直接操作电脑」能力 (beatrice_computer MCP, machine-wide opt-in).
  *
  * 数据流 (规则 7: 先拉数据再渲染, 无 loading 闪屏):
  *   - mount → 并行拉 plugins.getState('browser', workingDir) (取 browser 开关态)
@@ -199,7 +199,7 @@ export function ComputerUseSection({
 }: ComputerUseSectionProps) {
   const { t } = useTranslation();
   // Android 自动化靠本机 adb 连本机设备,AWB 会话的 Claude 跑在 Server 节点上
-  // (awb-cc 只注入 beatrice_ssh / beatrice_helper),cindy_android 永远到不了对面。
+  // (awb-cc 只注入 beatrice_ssh / beatrice_issue),cindy_android 永远到不了对面。
   // 产品模式下整节不渲染,mount 也不做 adb 探测。
   const androidVisible = !isAwbProductModeEnabled();
   // null = not loaded yet (blank, no flash). After load, all resolve.

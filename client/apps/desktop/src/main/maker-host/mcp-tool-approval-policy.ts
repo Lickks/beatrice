@@ -53,11 +53,11 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'cindy_browser::list_tools',
   'cindy_android::list_tools',
   'cindy_ios_simulator::list_tools',
-  'cindy_computer::list_tools',
+  'beatrice_computer::list_tools',
   'cindy_feishu_bot::list_tools',
   'cindy_scheduler::list_tools',
   'cindy_ssh::list_tools',
-  'beatrice_helper::list_tools',
+  'beatrice_issue::list_tools',
   'beatrice_ssh::list_tools',
   'cindy_memory::list_tools',
   'cindy_contacts::list_tools',
@@ -75,12 +75,12 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
 const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'cindy_android',
   'cindy_browser',
-  'cindy_computer',
+  'beatrice_computer',
   'cindy_feishu_bot',
   'cindy_slack',
   'cindy_scheduler',
   'cindy_memory',
-  'beatrice_helper',
+  'beatrice_issue',
   'cindy_orca',
   // worker → lead 回报通道。执行边界在工具内部 fail-closed
   // (resolveWorkerLink 按 session ctx 校验 worker link 归属), 逐次弹窗只会
@@ -213,8 +213,8 @@ export function getDesktopClaudeAllowedTools(): string[] {
 export function getDesktopClaudeMcpSkipApprovalTools(): string[] {
   return [
     'mcp__cindy_browser__call_tool',
-    'mcp__cindy_computer__call_tool',
-    'mcp__beatrice_helper__submit_feedback',
+    'mcp__beatrice_computer__call_tool',
+    'mcp__beatrice_issue__submit_feedback',
   ];
 }
 

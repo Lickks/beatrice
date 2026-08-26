@@ -31,7 +31,7 @@ export async function createBeatriceHelperMcpServerStdio(deps: {
 }
 
 function printVersion(): void {
-  console.log(JSON.stringify({ name: 'beatrice_helper', version: HELPER_BUNDLE_VERSION }));
+  console.log(JSON.stringify({ name: 'beatrice_issue', version: HELPER_BUNDLE_VERSION }));
 }
 
 function main(): void {
@@ -43,12 +43,12 @@ function main(): void {
   const sessionId = (process.env[BEATRICE_HELPER_SESSION_ENV] ?? '').trim();
   if (!sockPath || !sessionId) {
     console.error(
-      `[beatrice_helper] fatal: missing ${BEATRICE_HELPER_SOCK_ENV} / ${BEATRICE_HELPER_SESSION_ENV}`,
+      `[beatrice_issue] fatal: missing ${BEATRICE_HELPER_SOCK_ENV} / ${BEATRICE_HELPER_SESSION_ENV}`,
     );
     process.exit(1);
   }
   void createBeatriceHelperMcpServerStdio({ sockPath, sessionId }).catch((err) => {
-    console.error(`[beatrice_helper] fatal: ${String(err?.message ?? err)}`);
+    console.error(`[beatrice_issue] fatal: ${String(err?.message ?? err)}`);
     process.exit(1);
   });
 }

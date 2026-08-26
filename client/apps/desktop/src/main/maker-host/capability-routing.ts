@@ -14,7 +14,7 @@ const CODEX_COMPUTER_USE_REPLACEMENT_ROUTE = {
   invocation: 'disabled',
   replacement: {
     kind: 'cindy-host',
-    id: 'cindy_computer',
+    id: 'beatrice_computer',
   },
   reason: 'Beatrice owns desktop-control enablement, permissions, and execution.',
 } as const satisfies CapabilityRouteOverride;

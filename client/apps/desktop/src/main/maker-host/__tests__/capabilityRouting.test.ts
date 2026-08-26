@@ -27,7 +27,7 @@ describe('desktop Computer Use capability routing', () => {
     ]);
   });
 
-  it('disables the downstream plugin only after cindy_computer is applied', () => {
+  it('disables the downstream plugin only after beatrice_computer is applied', () => {
     const routes = computerUseRoutes(
       buildDesktopCapabilityRoutingPolicy({
         cindyComputerAvailable: true,
@@ -43,7 +43,7 @@ describe('desktop Computer Use capability routing', () => {
       invocation: 'disabled',
       replacement: {
         kind: 'cindy-host',
-        id: 'cindy_computer',
+        id: 'beatrice_computer',
       },
     });
   });

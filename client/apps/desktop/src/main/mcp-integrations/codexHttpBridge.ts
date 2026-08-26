@@ -49,7 +49,7 @@ export const REMOTE_COLLAB_SERVER_NAMES: ReadonlySet<string> = new Set([
  */
 export const REMOTE_MEMORY_SERVER_NAME = 'cindy_memory';
 /** AWB / 远端会话的产品反馈 helper。内部仍是原版 helper 确认卡。 */
-export const REMOTE_HELPER_SERVER_NAME = 'beatrice_helper';
+export const REMOTE_HELPER_SERVER_NAME = 'beatrice_issue';
 /**
  * 远端 (SSH remote-forward) 允许暴露的 server 全集 — additionalBearerTokens
  * (persistent token) 认证的请求只能访问这些 server, 鉴权层按它 scope。

@@ -511,7 +511,7 @@ export function handleCodexEnvironmentShutdownForRemote(): void {
 /**
  * 远端 Claude (含 AWB) / Codex daemon 注入本机 MCP HTTP bridge 时调用:
  * 确保 bridge 已启动并返回端口、server 名单与 bridge 实例 (per-session
- * token 注册需要)。AWB `/issue` 的 beatrice_helper 走这条桥,不依赖本机 Codex。
+ * token 注册需要)。AWB `/issue` 的 beatrice_issue 走这条桥,不依赖本机 Codex。
  * 与 prepareCodexExtraSpawnConfig 共用 getCodexExtraSpawnConfig 的 lazy+cached
  * 单例,不重复起 server;providers 未装配或 bridge 启动失败时返回 null
  * (调用方按"远端无 MCP"降级放行 session)。
@@ -1229,7 +1229,7 @@ export function getMaker(): Maker {
         get capabilityRouting() {
           return buildDesktopCapabilityRoutingPolicy({
             cindyComputerAvailable:
-              getActiveCodexBridgeServerNames()?.includes('cindy_computer') === true,
+              getActiveCodexBridgeServerNames()?.includes('beatrice_computer') === true,
           });
         },
         resolveCapabilityRouting: async ({
@@ -1249,7 +1249,7 @@ export function getMaker(): Maker {
           }
           return buildDesktopCapabilityRoutingPolicy({
             cindyComputerAvailable:
-              getActiveCodexBridgeServerNames()?.includes('cindy_computer') === true,
+              getActiveCodexBridgeServerNames()?.includes('beatrice_computer') === true,
             cindyBrowserEnabled,
             codexBrowserUseAvailable: connectedCodexBrowserUse,
             codexBrowserUseProvisioned,

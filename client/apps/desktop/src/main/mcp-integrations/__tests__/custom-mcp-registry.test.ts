@@ -77,7 +77,7 @@ describe('refreshCustomMcpProviders', () => {
   });
 
   it('skips a custom MCP whose id collides with a builtin server name', async () => {
-    const arr: McpProvider[] = [builtin('cindy_browser'), builtin('beatrice_helper')];
+    const arr: McpProvider[] = [builtin('cindy_browser'), builtin('beatrice_issue')];
     registerCustomMcpArrays(arr);
     storeMock.listCustomMcpServers.mockResolvedValue([
       config('cindy_browser'),
@@ -87,7 +87,7 @@ describe('refreshCustomMcpProviders', () => {
     await refreshCustomMcpProviders();
 
     // 撞名那个整个不装；不撞名的照常注入。
-    expect(arr.map((p) => p.name)).toEqual(['cindy_browser', 'beatrice_helper', 'safe_one']);
+    expect(arr.map((p) => p.name)).toEqual(['cindy_browser', 'beatrice_issue', 'safe_one']);
     expect(arr[0]?.toClaudeSdkConfig?.({ agentKind: 'claude-code', workingDir: '/tmp' })).toEqual({
       type: 'sdk',
     });

@@ -346,7 +346,7 @@ export interface SessionRegistryOptions {
    */
   allowDetachedOAuthRefresh?: boolean;
   /**
-   * 本 daemon 的 unix socket 绝对路径。只用于给 beatrice_helper 的 stdio MCP
+   * 本 daemon 的 unix socket 绝对路径。只用于给 beatrice_issue 的 stdio MCP
    * 注入回连坐标 —— 只有 daemon 同时知道 socket 路径和 sessionId, desktop 两
    * 者都不知道 (AWB 的 socket 在 operator 的 state 目录下, 由 Server 决定)。
    */
@@ -423,7 +423,7 @@ export class SessionRegistry {
   }
 
   /**
-   * 给回连型 bundle (CALLBACK_MCP_SERVERS: beatrice_helper / cindy_browser) 的
+   * 给回连型 bundle (CALLBACK_MCP_SERVERS: beatrice_issue / cindy_browser) 的
    * stdio 配置补上回连坐标 (socket + sessionId)。
    *
    * 为什么由 daemon 补而不是 desktop 直接写:socket 路径是 daemon 自己启动时

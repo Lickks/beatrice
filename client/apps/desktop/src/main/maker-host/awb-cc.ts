@@ -21,7 +21,7 @@
 import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
-  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
@@ -68,7 +68,7 @@ const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
 const BEATRICE_SSH_NODE_BIN = 'node';
 
 /**
- * beatrice_helper MCP bundle:与 beatrice_ssh 同侧投递(镜像内 /opt/awb/cc-mgr/)。
+ * beatrice_issue MCP bundle:与 beatrice_ssh 同侧投递(镜像内 /opt/awb/cc-mgr/)。
  * server 名从 @cindy/maker-cc-manager 取 —— daemon 按同一个常量给它注入回连坐标,
  * 两边必须同名。
  */
@@ -384,23 +384,23 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_SSH_NODE_BIN,
     args: beatriceSshArgs,
   });
-  // beatrice_helper MCP: /issue 的 submit_feedback。与 beatrice_ssh 一样是节点上
+  // beatrice_issue MCP: /issue 的 submit_feedback。与 beatrice_ssh 一样是节点上
   // 的 stdio bundle,但它不在节点上干活 —— 工具被调用后原样转发回 cc-mgr daemon,
   // daemon 再 reverse-RPC 桌面弹确认卡。确认卡、脱敏、客户端版本/OS/界面语言只存
   // 在于桌面,节点执行不了。回连坐标(socket + sessionId)由 daemon 注入 env:只有
   // 它同时知道这两个值。
-  incomingMcp[BEATRICE_HELPER_MCP_SERVER] = {
+  incomingMcp[BEATRICE_ISSUE_MCP_SERVER] = {
     type: 'stdio',
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   };
-  log.info('awb beatrice_helper MCP injected', {
+  log.info('awb beatrice_issue MCP injected', {
     sessionId,
-    server: BEATRICE_HELPER_MCP_SERVER,
+    server: BEATRICE_ISSUE_MCP_SERVER,
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
-  // 桌面能力(cindy_browser / cindy_computer):只在用户开着对应开关时注入。
+  // 桌面能力(cindy_browser / beatrice_computer):只在用户开着对应开关时注入。
   // 关着时整个不出现 —— 让模型看见一个只会回 CAPABILITY_DISABLED 的工具面
   // 毫无意义。电脑自动化默认就是关的,所以多数会话只会看到浏览器那一个。
   const injectedCapabilities: string[] = [];

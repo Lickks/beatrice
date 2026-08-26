@@ -499,7 +499,7 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
   const handlers = wireSdkHandlers(server, registry);
   getAttachedClientCtx = handlers.getAttachedClientCtx;
 
-  // beatrice_helper 的 submit_feedback 转发。调用方是节点上的 helper bundle
+  // beatrice_issue 的 submit_feedback 转发。调用方是节点上的 helper bundle
   // (另一条连到本 socket 的连接), 不是 desktop —— daemon 只按 sessionId 找到
   // attached desktop 并原样转发, 不读也不改 title/body。
   server.setHandler(METHODS.ISSUE_SUBMIT, async (params): Promise<IssueSubmitResult> => {

@@ -1,5 +1,5 @@
 /**
- * mcp.ts — beatrice_helper 的 MCP server(AWB 执行节点版)。
+ * mcp.ts — beatrice_issue 的 MCP server(AWB 执行节点版)。
  *
  * 只暴露 submit_feedback 一个工具, 且它不在本进程里做任何事:入参转发给
  * cc-mgr daemon, daemon 再 reverse-RPC 桌面弹确认卡。工具描述、字段说明与
@@ -37,7 +37,7 @@ export interface BeatriceHelperMcpDeps {
 }
 
 export function createBeatriceHelperMcpServer(deps: BeatriceHelperMcpDeps): McpServer {
-  const server = new McpServer({ name: 'beatrice_helper', version: HELPER_BUNDLE_VERSION });
+  const server = new McpServer({ name: 'beatrice_issue', version: HELPER_BUNDLE_VERSION });
 
   server.registerTool(
     SUBMIT_FEEDBACK_TOOL_NAME,
