@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "本次更新让项目导入更顺手、更新公告更好读。",
+      "intro": "本次更新带来项目文件夹导入，并修复了更新公告偶尔加载失败的问题。",
       "topics": [
         {
           "id": "workspace-import",
@@ -22,7 +22,7 @@
       ]
     },
     "en": {
-      "intro": "This update makes project imports smoother and release notes easier to read.",
+      "intro": "This release brings folder import into the workspace, plus a fix for release notes that sometimes failed to load.",
       "topics": [
         {
           "id": "workspace-import",
