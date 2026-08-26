@@ -60,7 +60,26 @@ def test_description_stamps_operator() -> None:
         body="cannot login",
         issue_type="bug",
     )
-    assert "**Beatrice operator**: `alice`" in text
+    assert "**Beatrice operator**: `Alice`" in text
     assert "**Display name**" not in text
     assert "**Public name**: Alice" in text
     assert "cannot login" in text
+
+
+def test_description_uses_username_not_user_id() -> None:
+    """节点上 name=控制面 user_id、display_name=用户名，描述必须显示用户名。"""
+    operator = Operator(
+        id="op-2",
+        name="cmxk3q9r0000abcd",
+        display_name="marcus",
+        personal_root="/tmp/marcus",
+        created_at="2026-01-01T00:00:00Z",
+    )
+    text = _build_description(
+        operator=operator,
+        public_name=None,
+        body="",
+        issue_type="bug",
+    )
+    assert "**Beatrice operator**: `marcus`" in text
+    assert "cmxk3q9r0000abcd" not in text

@@ -159,8 +159,10 @@ def _build_description(
     body: str,
     issue_type: str,
 ) -> str:
+    # 节点上 operator.name 是控制面下发的 user_id，display_name 才是用户名。
+    # 描述给人看，用用户名；awb-operator 标签仍用 id（过滤键，用户名可改）。
     stamp = [
-        f"**Beatrice operator**: `{operator.name}`",
+        f"**Beatrice operator**: `{(operator.display_name or '').strip() or operator.name}`",
     ]
     if public_name:
         stamp.append(f"**Public name**: {public_name}")
