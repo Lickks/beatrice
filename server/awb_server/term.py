@@ -104,9 +104,20 @@ case "$-" in
   *) return 0 2>/dev/null || exit 0 ;;
 esac
 
-# Prefer system profile pieces without pulling user overrides that re-add tools.
+# deny-bin sits at the front of PATH; remember it so a user rc that rewrites
+# PATH can't push the readable `claude` stub behind a real binary.
+__awb_deny_bin="${PATH%%:*}"
+
 [ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
 [ -f /etc/bashrc ] && . /etc/bashrc
+
+# The operator's own HOME, isolated per operator: their prompt, aliases and
+# PATH additions belong in their terminal, same as any other shell.
+[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+
+PATH="$__awb_deny_bin:$PATH"
+export PATH
+unset __awb_deny_bin
 """
 
 

@@ -20,6 +20,7 @@ from awb_server.term import (
     pick_shell,
     resolve_workspace_root,
     strip_agent_env,
+    write_term_bashrc,
     write_term_deny_bin,
 )
 
@@ -248,6 +249,42 @@ class TermHostLruTest(unittest.TestCase):
         self.assertIn("12", host._sessions)
         self.assertIn("15", host._sessions)
         self.assertEqual(len(host._sessions), 3)
+
+
+class TermBashrcTest(unittest.TestCase):
+    """The rcfile loads the operator's own rc but keeps the deny stub in front."""
+
+    def test_user_rc_runs_and_deny_bin_stays_first_on_path(self) -> None:
+        import os
+        import shutil
+        import subprocess
+
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash not available")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            # A user rc that both adds a dir and shoves PATH around.
+            (home / ".bashrc").write_text(
+                'export AWB_USER_RC_RAN=1\nPATH="/user/bin:$PATH"\n', encoding="utf-8"
+            )
+            deny_bin = write_term_deny_bin(root / "state")
+            rcfile = write_term_bashrc(root / "state")
+            env = {
+                "HOME": str(home),
+                "PATH": f"{deny_bin}:/usr/bin:/bin",
+                "TERM": "xterm-256color",
+            }
+            out = subprocess.run(
+                [bash, "--rcfile", str(rcfile), "-i", "-c",
+                 'printf "%s|%s" "${PATH%%:*}" "${AWB_USER_RC_RAN:-0}"'],
+                capture_output=True, text=True, env=env, timeout=20,
+            ).stdout
+            first_path, user_rc_ran = out.split("|")
+            self.assertEqual(first_path, str(deny_bin))
+            self.assertEqual(user_rc_ran, "1")
 
 
 if __name__ == "__main__":
