@@ -17,6 +17,7 @@ import { createLiziMcpProviders } from '@cindy/mcps';
 import { SettingsReader } from '../settings-reader.js';
 import { PluginRegistry } from '../plugin-registry.js';
 import {
+  AWB_HIDDEN_PLUGIN_IDS,
   BUILTIN_LIZI_MCP_IDS,
   PROVIDER_NAME_TO_PLUGIN_ID,
   pluginIdForKnownProviderName,
@@ -53,8 +54,11 @@ function createRegistry(userDataPath = tmpDir()): PluginRegistry {
   return new PluginRegistry({ settingsReader });
 }
 
+/** 本次运行实际供给的 provider name(产品模式下不含 AWB_HIDDEN_PLUGIN_IDS)。 */
 function knownProviderNames(): KnownProviderName[] {
-  return Object.keys(PROVIDER_NAME_TO_PLUGIN_ID) as KnownProviderName[];
+  return (Object.keys(PROVIDER_NAME_TO_PLUGIN_ID) as KnownProviderName[]).filter(
+    (name) => !AWB_HIDDEN_PLUGIN_IDS.has(PROVIDER_NAME_TO_PLUGIN_ID[name]),
+  );
 }
 
 function realBuiltinProviderNames(): KnownProviderName[] {
@@ -73,6 +77,7 @@ function realBuiltinProviderNames(): KnownProviderName[] {
     xdtHelper: {} as never,
     orca: {} as never,
     lsp: {} as never,
+    enabled: BUILTIN_LIZI_MCP_IDS,
   });
   return providers.map((provider) => provider.name as KnownProviderName);
 }
@@ -119,25 +124,11 @@ describe('PluginRegistry — scoped priority', () => {
     expect(state.projectOverride).toBeNull();
   });
 
-  it('enables the embedded iOS Simulator by default but respects an explicit project disable', async () => {
-    expect(registry.isEnabled('ios-simulator')).toBe(true);
-    expect(registry.isEnabled('ios-simulator', workingDir)).toBe(true);
-    await expect(registry.getEnableState('ios-simulator', workingDir)).resolves.toMatchObject({
-      effectiveEnabled: true,
-      productDefaultEnabled: true,
-      projectOverride: null,
-      userOverride: null,
-    });
-
-    writeProjectSettings(workingDir, { 'ios-simulator': false });
-    registry = createRegistry();
-
-    expect(registry.isEnabled('ios-simulator', workingDir)).toBe(false);
-    await expect(registry.getEnableState('ios-simulator', workingDir)).resolves.toMatchObject({
-      effectiveEnabled: false,
-      productDefaultEnabled: true,
-      projectOverride: { enabled: false, workingDir },
-    });
+  it('does not register the tools AWB product mode withholds', () => {
+    const ids = registry.getPlugins().map((p) => p.id);
+    for (const hidden of AWB_HIDDEN_PLUGIN_IDS) {
+      expect(ids).not.toContain(hidden);
+    }
   });
 
   it('returns true by default with workingDir', () => {
@@ -241,14 +232,12 @@ describe('PluginRegistry — scoped priority', () => {
   it('freezes only disabled ordinary plugins into a new runtime policy', async () => {
     await registry.setEnabled('ssh', false);
     await registry.setEnabled('computer', true);
-    writeProjectSettings(workingDir, { collab: false, feishu_bot: false, ssh: true });
+    writeProjectSettings(workingDir, { contacts: false, ssh: true });
 
     const disabled = registry.getDisabledRuntimePluginIds(workingDir);
-    expect(disabled).toContain('feishu_bot');
-    expect(disabled).not.toContain('collab');
+    expect(disabled).toContain('contacts');
     expect(disabled).not.toContain('ssh');
     expect(disabled).not.toContain('computer');
-    expect(disabled).not.toContain('ios-simulator');
     for (const essentialId of ESSENTIAL_PLUGIN_IDS) {
       expect(disabled).not.toContain(essentialId);
     }
@@ -467,7 +456,9 @@ describe('PluginRegistry — scoped priority', () => {
   it('getPlugins returns registered builtin descriptors', () => {
     const plugins = registry.getPlugins();
     const pluginIds = plugins.map((plugin) => plugin.id);
-    const mappedPluginIds = new Set(Object.values(PROVIDER_NAME_TO_PLUGIN_ID));
+    const mappedPluginIds = new Set(
+      Object.values(PROVIDER_NAME_TO_PLUGIN_ID).filter((id) => !AWB_HIDDEN_PLUGIN_IDS.has(id)),
+    );
 
     expect(new Set(pluginIds).size).toBe(pluginIds.length);
     for (const mappedId of mappedPluginIds) {
@@ -512,13 +503,6 @@ describe('isEnabled wrap integration (provider → registry gate)', () => {
   it('does not map a custom MCP id that matches a built-in plugin id', () => {
     expect(pluginIdForKnownProviderName('ssh')).toBeNull();
     expect(pluginIdForKnownProviderName('cindy_ssh')).toBe('ssh');
-  });
-
-  it('provider cindy_feishu_bot → feishu_bot mapping works', () => {
-    writeProjectSettings(workingDir, { feishu_bot: false });
-    registry = createRegistry();
-
-    expect(wrapIsEnabled('cindy_feishu_bot', workingDir)).toBe(false);
   });
 
   it('essential providers stay enabled even when project says false', () => {

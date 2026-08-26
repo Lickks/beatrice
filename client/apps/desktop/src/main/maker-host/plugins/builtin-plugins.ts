@@ -17,6 +17,24 @@
 import type { Plugin, PluginId } from './types.js';
 import { ESSENTIAL_PLUGIN_IDS } from './types.js';
 import type { LiziMcpId } from '@cindy/mcps';
+import { isAwbProductModeEnabled } from '../../../shared/awbProductMode.js';
+
+/**
+ * AWB 产品模式下整体不供给的内置工具 —— 既不出现在「内置工具」列表里,
+ * 也不构造对应的 MCP provider(用户看不见的开关比看得见的坏开关更糟)。
+ *
+ *   ios-simulator — 需要 macOS 宿主; AWB 会话的 agent 跑在 Linux 容器里
+ *   feishu_bot / wechat — Cindy 的 IM 出站通道, Beatrice 没有对应服务
+ *   slack — 依赖 Cindy 中心 slack-hook-server 与其 Slack App, Beatrice 没有
+ *   collab — Orca 多 Worker 编排, 其配额设置面板在产品模式已不渲染
+ */
+export const AWB_HIDDEN_PLUGIN_IDS: ReadonlySet<PluginId> = new Set([
+  'ios-simulator',
+  'feishu_bot',
+  'wechat',
+  'slack',
+  'collab',
+]);
 
 interface BuiltinPluginMeta {
   id: PluginId;
@@ -28,7 +46,7 @@ interface BuiltinPluginMeta {
  * 内置 MCP plugin，按注册顺序排列。
  * `id` 是面向用户的稳定标识，用在 settings 文件和 IPC 中。
  */
-const BUILTIN_META: BuiltinPluginMeta[] = [
+const ALL_BUILTIN_META: BuiltinPluginMeta[] = [
   { id: 'android',     name: 'Android Automation', description: 'Android adb automation — screenshots, UI dump, taps, swipes, text input, and app launch on connected devices' },
   { id: 'ios-simulator', name: 'iOS Simulator', description: 'Beatrice embedded iOS Simulator — create or attach a session-owned device, boot it in the embedded viewer, build/install/launch apps, inspect screens, and debug interactions. Prefer this for requests to open, run, test, or debug an iOS app; do not launch macOS Simulator.app unless the user explicitly asks for an external system window.' },
   { id: 'browser',     name: 'Browser',      description: 'Browser automation — isolated browsing, snapshots, screenshots, and page actions' },
@@ -64,6 +82,11 @@ const BUILTIN_META: BuiltinPluginMeta[] = [
   // 渠道退役(apiBaseUrl 清理):Slack 能力统一走 hook-control ↔ slack-hook-server,
   // hook 会话的文件回传走 xdt-file 附件链路,不再需要 bot 推送工具。
 ];
+
+/** 本次运行实际供给的内置 plugin(产品模式下已剔除 AWB_HIDDEN_PLUGIN_IDS)。 */
+const BUILTIN_META: BuiltinPluginMeta[] = isAwbProductModeEnabled()
+  ? ALL_BUILTIN_META.filter((m) => !AWB_HIDDEN_PLUGIN_IDS.has(m.id))
+  : ALL_BUILTIN_META;
 
 /**
  * @cindy/mcps/providers.ts 里的已知 MCP provider name。
