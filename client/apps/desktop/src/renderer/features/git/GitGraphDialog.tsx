@@ -217,8 +217,23 @@ export function GitGraphDialog({
                       <HeaderCell label={t('rightSidebar.review.graph.column.commit')} />
                     </div>
                     <div className="relative" style={{ height: layout.height }}>
+                      {layout.rows.map((row, index) => (
+                        <GraphRow
+                          key={row.commit.hash}
+                          commit={row.commit}
+                          index={index}
+                          selected={row.commit.hash === selectedHash}
+                          hovered={row.commit.hash === hoveredHash && row.commit.hash !== selectedHash}
+                          gridTemplate={gridTemplate}
+                          locale={i18n.language}
+                          onSelect={() => setSelectedHash((current) => (
+                            current === row.commit.hash && selected ? null : row.commit.hash
+                          ))}
+                          onHover={setHoveredHash}
+                        />
+                      ))}
                       <div
-                        className="absolute bottom-0 left-0 top-0 border-r border-[var(--border-default)] bg-[color-mix(in_srgb,var(--panel-bg)_65%,transparent)]"
+                        className="pointer-events-none absolute bottom-0 left-0 top-0 z-[1] border-r border-[var(--border-default)] bg-[color-mix(in_srgb,var(--panel-bg)_65%,transparent)]"
                         style={{ width: graphColWidth }}
                       >
                         <svg width={layout.width} height={layout.height} className="overflow-visible" aria-hidden="true">
@@ -277,21 +292,6 @@ export function GitGraphDialog({
                           })}
                         </svg>
                       </div>
-                      {layout.rows.map((row, index) => (
-                        <GraphRow
-                          key={row.commit.hash}
-                          commit={row.commit}
-                          index={index}
-                          selected={row.commit.hash === selectedHash}
-                          hovered={row.commit.hash === hoveredHash && row.commit.hash !== selectedHash}
-                          gridTemplate={gridTemplate}
-                          locale={i18n.language}
-                          onSelect={() => setSelectedHash((current) => (
-                            current === row.commit.hash && selected ? null : row.commit.hash
-                          ))}
-                          onHover={setHoveredHash}
-                        />
-                      ))}
                     </div>
                     {data.hasMore && (
                       <button
@@ -347,28 +347,30 @@ function GraphRow({
   onHover: (hash: string | null) => void;
 }) {
   const chips = commit.refs.slice(0, 4);
+  const textCell = (extra?: string) => cn(
+    'flex h-full min-w-0 items-center border-y border-transparent px-3',
+    extra,
+    selected && 'border-b-[var(--border-default)]',
+    selected && index > 0 && 'border-t-[var(--border-default)]',
+    !selected && 'group-hover:bg-[var(--surface-hover)] group-focus-visible:bg-[var(--surface-hover)]',
+    hovered && !selected && 'bg-[var(--surface-hover)]',
+  );
+  const textCellStyle = selected ? { backgroundColor: SELECTED_BG } : undefined;
   return (
     <button
       type="button"
       onClick={onSelect}
       onMouseEnter={() => onHover(commit.hash)}
       onMouseLeave={() => onHover(null)}
-      className={cn(
-        'absolute left-0 grid w-full min-w-0 items-center border-y border-transparent text-left transition-colors',
-        'hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] focus-visible:outline-none',
-        selected && 'border-b-[var(--border-default)]',
-        selected && index > 0 && 'border-t-[var(--border-default)]',
-        hovered && !selected && 'bg-[var(--surface-hover)]',
-      )}
+      className="group absolute left-0 grid w-full min-w-0 items-center text-left focus-visible:outline-none"
       style={{
         top: index * GIT_GRAPH_ROW_HEIGHT,
         height: GIT_GRAPH_ROW_HEIGHT,
         gridTemplateColumns: gridTemplate,
-        backgroundColor: selected ? SELECTED_BG : undefined,
       }}
     >
       <span />
-      <span className="flex min-w-0 items-center gap-1.5 px-3">
+      <span className={textCell('gap-1.5')} style={textCellStyle}>
         {chips.map((ref) => <RefChip key={`${ref.kind}:${ref.name}`} refInfo={ref} />)}
         {commit.parents.length > 1 && (
           <GitMerge size={12} className="shrink-0 text-[var(--git-renamed)]" />
@@ -377,24 +379,30 @@ function GraphRow({
           {commit.subject || commit.hash.slice(0, 7)}
         </span>
       </span>
-      <span className={cn(
-        'truncate border-l border-transparent px-3 text-[13px] text-[var(--text-secondary)]',
-        selected && 'border-[var(--border-default)]',
-      )}
+      <span
+        className={textCell(cn(
+          'truncate border-l border-transparent text-[13px] text-[var(--text-secondary)]',
+          selected && 'border-[var(--border-default)]',
+        ))}
+        style={textCellStyle}
       >
         {formatGraphDate(commit.authoredAtMs, locale)}
       </span>
-      <span className={cn(
-        'truncate border-l border-transparent px-3 text-[13px] font-medium text-[var(--text-secondary)]',
-        selected && 'border-[var(--border-default)]',
-      )}
+      <span
+        className={textCell(cn(
+          'truncate border-l border-transparent text-[13px] font-medium text-[var(--text-secondary)]',
+          selected && 'border-[var(--border-default)]',
+        ))}
+        style={textCellStyle}
       >
         {commit.authorName}
       </span>
-      <span className={cn(
-        'truncate border-l border-transparent px-3 font-mono text-[13px] text-[var(--text-secondary)]',
-        selected && 'border-[var(--border-default)]',
-      )}
+      <span
+        className={textCell(cn(
+          'truncate border-l border-transparent font-mono text-[13px] text-[var(--text-secondary)]',
+          selected && 'border-[var(--border-default)]',
+        ))}
+        style={textCellStyle}
       >
         {commit.hash.slice(0, 7)}
       </span>
