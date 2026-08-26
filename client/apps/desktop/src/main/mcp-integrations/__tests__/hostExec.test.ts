@@ -15,7 +15,6 @@ const installedShells = new Set<string>();
 vi.mock('../../terminal/shellResolver.js', () => ({
   resolveShellById: (id: string) =>
     installedShells.has(id) ? { id, command: `C:\\fake\\${id}.exe`, args: [], displayName: id } : null,
-  probeAvailableShells: () => [...installedShells].map((id) => ({ id })),
 }));
 
 import { decodeOutputBuffer } from '../../commands/builtins.js';
@@ -42,10 +41,13 @@ describe('planShell', () => {
     });
   });
 
-  it('routes powershell to a non-interactive profile-less shell', () => {
-    const plan = planShell('Get-Location', 'powershell');
-    expect(plan.args).toContain('-NonInteractive');
-    expect(plan.args.at(-1)).toContain('Get-Location');
+  it('routes gitbash to bash -c on posix too', () => {
+    if (process.platform === 'win32') return;
+    expect(planShell('ls -la', 'gitbash')).toEqual({
+      file: '/bin/bash',
+      args: ['-c', 'ls -la'],
+      shell: 'gitbash',
+    });
   });
 });
 
@@ -57,18 +59,13 @@ describe('planShell on Windows', () => {
   beforeAll(() => setPlatform('win32'));
   afterAll(() => setPlatform(realPlatform));
 
-  it('defaults to pwsh when it is installed', () => {
+  it('defaults to PowerShell, falling back pwsh -> powershell -> cmd', () => {
     installedShells.clear();
     installedShells.add('pwsh');
     installedShells.add('powershell');
-    const plan = planShell('git status', 'default');
-    expect(plan.shell).toBe('pwsh');
-    expect(plan.args).toContain('-NonInteractive');
-  });
+    expect(planShell('git status', 'default').shell).toBe('pwsh');
 
-  it('falls back to Windows PowerShell, then to cmd', () => {
-    installedShells.clear();
-    installedShells.add('powershell');
+    installedShells.delete('pwsh');
     expect(planShell('git status', 'default').shell).toBe('powershell');
 
     installedShells.clear();
@@ -84,12 +81,6 @@ describe('planShell on Windows', () => {
     expect(planShell('git status', 'default').args.at(-1)).toContain('exit $LASTEXITCODE');
   });
 
-  it('errors instead of silently substituting a shell that is not installed', () => {
-    installedShells.clear();
-    installedShells.add('cmd');
-    expect(() => planShell('ls', 'gitbash')).toThrow(/not installed/);
-  });
-
   it('resolves gitbash to a one-shot -c invocation, not the interactive --login -i', () => {
     installedShells.clear();
     installedShells.add('gitbash');
@@ -98,10 +89,10 @@ describe('planShell on Windows', () => {
     expect(plan.args).not.toContain('--login');
   });
 
-  it('always reaches cmd when asked, even with PowerShell present', () => {
+  it('errors instead of silently substituting when Git Bash is absent', () => {
     installedShells.clear();
     installedShells.add('pwsh');
-    expect(planShell('dir /b', 'cmd').shell).toBe('cmd');
+    expect(() => planShell('ls', 'gitbash')).toThrow(/Git Bash is not installed/);
   });
 });
 

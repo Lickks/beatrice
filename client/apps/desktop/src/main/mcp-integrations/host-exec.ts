@@ -23,7 +23,7 @@ import { z } from 'zod';
 
 import { decodeOutputBuffer } from '../commands/builtins.js';
 import { createLogger } from '../logger.js';
-import { probeAvailableShells, resolveShellById } from '../terminal/shellResolver.js';
+import { resolveShellById } from '../terminal/shellResolver.js';
 
 const log = createLogger('mcp/beatrice_host');
 
@@ -32,10 +32,17 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
 const OUTPUT_CAP_CHARS = 32_000;
 
-export type HostShell = 'default' | 'powershell' | 'pwsh' | 'cmd' | 'gitbash' | 'wsl';
+/**
+ * 只有两档。`/cmd`(commands/builtins.ts)那条一次性执行的路径连一档都不给,
+ * terminal/shellResolver 的九档下拉是给交互式 PTY 用的 —— 用户选一次坐着敲一整
+ * 个会话才值得。这里是一次性执行,cmd / pwsh / wsl 在 PowerShell 里都是一行就能
+ * 调到的东西,不值得占位;Git Bash 例外,它的 bash.exe 在 Git\\bin 下、PATH 上只有
+ * Git\\cmd\\git.exe,不特殊探测就用不了。
+ */
+export type HostShell = 'default' | 'gitbash';
 
 /** 实际落地的外壳,随结果一起回给模型 —— 它得知道自己刚才在跟谁说话。 */
-export type ResolvedHostShell = Exclude<HostShell, 'default'> | 'sh';
+export type ResolvedHostShell = 'pwsh' | 'powershell' | 'cmd' | 'gitbash' | 'sh';
 
 interface SpawnPlan {
   file: string;
@@ -56,38 +63,29 @@ function wrapForPowerShell(command: string): string {
   );
 }
 
-function requireShell(id: 'pwsh' | 'powershell' | 'gitbash' | 'wsl'): string {
-  const resolved = resolveShellById(id);
-  if (!resolved) {
-    throw new Error(
-      `shell "${id}" is not installed on the host machine; ` +
-        `available: ${probeAvailableShells().map((s) => s.id).join(', ') || 'none'}`,
-    );
-  }
-  return resolved.command;
-}
-
 /**
  * 命令行外壳的选择。Windows 默认 PowerShell(pwsh 优先,没装退 Windows PowerShell,
- * 都没有才落 cmd),非 Windows 默认 `/bin/sh`。
+ * 都没有才落 cmd —— cmd 恒在,链不会走空),非 Windows 默认 `/bin/sh`。
  *
- * 二进制位置一律问 terminal/shellResolver —— 它已经处理了 PATHEXT、COMSPEC,以及
+ * 二进制位置问 terminal/shellResolver —— 它已经处理了 PATHEXT、COMSPEC,以及
  * Git Bash 那套「PATH 上只有 Git\\cmd\\git.exe、bash.exe 在 Git\\bin 下」的探测。
  * 但它的 `args` 是交互式 PTY 的启动参数(Git Bash 是 `--login -i`),一次性执行
  * 要的是 `-c` / `/d /s /c`,所以这里只借它的 `command`。
  *
  * 编码:cmd 先 `chcp 65001` 让 git / node 这类外部工具按 UTF-8 输出(内置命令
  * `dir` 无视 chcp、仍走 OEM/GBK,由 `decodeOutputBuffer` 收齐字节后兜底);
- * PowerShell 显式把 OutputEncoding 拨到 UTF-8;Git Bash / WSL 本来就是 UTF-8。
+ * PowerShell 显式把 OutputEncoding 拨到 UTF-8;Git Bash 本来就是 UTF-8。
  */
 export function planShell(command: string, shell: HostShell): SpawnPlan {
   if (process.platform !== 'win32') {
-    if (shell === 'powershell' || shell === 'pwsh') {
-      return { file: 'pwsh', args: ['-NoProfile', '-NonInteractive', '-Command', command], shell: 'pwsh' };
-    }
     if (shell === 'gitbash') return { file: '/bin/bash', args: ['-c', command], shell: 'gitbash' };
-    if (shell === 'wsl') throw new Error('shell "wsl" is Windows-only');
     return { file: '/bin/sh', args: ['-c', command], shell: 'sh' };
+  }
+
+  if (shell === 'gitbash') {
+    const gitbash = resolveShellById('gitbash');
+    if (!gitbash) throw new Error('Git Bash is not installed on the host machine');
+    return { file: gitbash.command, args: ['-c', command], shell: 'gitbash' };
   }
 
   const psPlan = (id: 'pwsh' | 'powershell', file: string): SpawnPlan => ({
@@ -95,32 +93,15 @@ export function planShell(command: string, shell: HostShell): SpawnPlan {
     args: ['-NoProfile', '-NonInteractive', '-Command', wrapForPowerShell(command)],
     shell: id,
   });
-  const cmdPlan = (): SpawnPlan => ({
+  const pwsh = resolveShellById('pwsh');
+  if (pwsh) return psPlan('pwsh', pwsh.command);
+  const powershell = resolveShellById('powershell');
+  if (powershell) return psPlan('powershell', powershell.command);
+  return {
     file: process.env.COMSPEC || 'cmd.exe',
     args: ['/d', '/s', '/c', `chcp 65001>nul & ${command}`],
     shell: 'cmd',
-  });
-
-  switch (shell) {
-    case 'cmd':
-      return cmdPlan();
-    case 'pwsh':
-    case 'powershell':
-      return psPlan(shell, requireShell(shell));
-    case 'gitbash':
-      return { file: requireShell('gitbash'), args: ['-c', command], shell: 'gitbash' };
-    case 'wsl':
-      return { file: requireShell('wsl'), args: ['--', 'sh', '-c', command], shell: 'wsl' };
-    default: {
-      // default:PowerShell 优先。pwsh(7,跨平台那个)→ Windows PowerShell 5.1 → cmd。
-      // cmd 一定在,所以这条链不会走空。
-      const pwsh = resolveShellById('pwsh');
-      if (pwsh) return psPlan('pwsh', pwsh.command);
-      const powershell = resolveShellById('powershell');
-      if (powershell) return psPlan('powershell', powershell.command);
-      return cmdPlan();
-    }
-  }
+  };
 }
 
 /**
@@ -180,14 +161,28 @@ export interface HostExecResult {
   detached?: true;
 }
 
+/**
+ * Windows 上 Python 的 piped stdout 默认走 locale encoding(中文机器是 cp936),
+ * 不看 chcp 65001 —— 跑 python 脚本会中文乱码。与 /cmd(commands/builtins.ts)同口径
+ * 强制 UTF-8;跨平台设置无副作用。
+ */
+function childEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    PYTHONUTF8: process.env.PYTHONUTF8 ?? '1',
+    PYTHONIOENCODING: process.env.PYTHONIOENCODING ?? 'utf-8',
+  };
+}
+
 export async function runHostCommand(req: HostExecRequest): Promise<HostExecResult> {
   const { file, args, shell } = planShell(req.command, req.shell ?? 'default');
   const cwd = req.cwd?.trim() || undefined;
+  const env = childEnv();
 
   // detached:脱离本进程的进程树活下去。存在的唯一理由是「重启客户端」——
   // 杀 electron 进程树会连带杀掉执行命令的这个子进程自己,不脱离就没法自举。
   if (req.detached) {
-    const child = spawn(file, args, { cwd, detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(file, args, { cwd, env, detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
     log.info('detached spawn', { pid: child.pid, cwd, shell });
     return { stdout: '', stderr: '', exitCode: null, shell, pid: child.pid, detached: true };
@@ -203,6 +198,7 @@ export async function runHostCommand(req: HostExecRequest): Promise<HostExecResu
     // 要等它、要收它的输出。
     const child = spawn(file, args, {
       cwd,
+      env,
       windowsHide: true,
       detached: process.platform !== 'win32',
     });
@@ -335,9 +331,9 @@ const DESCRIPTION =
   '不要把工作区路径当作 cwd 传进来;需要知道本机路径就先用本工具查(如 `cd`、`pwd`)。' +
   'exitCode 非 0 会如实返回(不算工具错误),由你判断语义。' +
   '**默认外壳是 PowerShell**(Windows 上 pwsh 优先、退回 Windows PowerShell;' +
-  '非 Windows 是 /bin/sh),所以别默认写 cmd 语法(`%VAR%`、`set X=1 &&`、`dir /b`)。' +
-  '结果里的 shell 字段是这次实际用的外壳。要别的外壳就显式传 shell:' +
-  'cmd / gitbash / wsl / powershell / pwsh。' +
+  '非 Windows 是 /bin/sh),所以别默认写 cmd 语法(`%VAR%`、`set X=1 &&`、`dir /b`);' +
+  '真要 cmd 就在命令里写 `cmd /c ...`。命令是 bash 语法(`VAR=1 cmd`、`&&` 串管道等)' +
+  '时传 shell:"gitbash"。结果里的 shell 字段是这次实际用的外壳。' +
   `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s(可调,上限 ${MAX_TIMEOUT_MS / 1000}s);` +
   '超过上限的任务不要靠调大 timeoutMs 硬等,改后台跑:把输出重定向到一个**绝对路径**的' +
   '日志文件并加 detached:true,例如 `pnpm build > C:\\Temp\\build.log 2>&1`,拿到 {pid} 后' +
@@ -367,14 +363,12 @@ export function createHostExecMcpServer(): McpServer {
         .describe(`超时毫秒数,默认 ${DEFAULT_TIMEOUT_MS}`),
       input: z.string().optional().describe('写入命令 stdin 的内容(可选)'),
       shell: z
-        .enum(['default', 'powershell', 'pwsh', 'cmd', 'gitbash', 'wsl'])
+        .enum(['default', 'gitbash'])
         .optional()
         .describe(
-          '外壳。default = Windows 上 PowerShell(pwsh 优先,退回 Windows PowerShell,' +
-            '都没有才 cmd)/ 其它平台 /bin/sh。' +
-            'pwsh = PowerShell 7;powershell = Windows PowerShell 5.1;' +
-            'cmd = Command Prompt;gitbash = Git Bash(会自动找 Git\\bin\\bash.exe);' +
-            'wsl = WSL。指定的外壳没装会报错,不会静默换一个 —— 换了你写的语法就错了。',
+          '外壳。default = Windows 上 PowerShell / 其它平台 /bin/sh;' +
+            'gitbash = Git Bash(自动找到 Git\\bin\\bash.exe,它不在 PATH 上)。' +
+            '没装 Git Bash 会报错而不是静默换一个 —— 换了你写的语法就错了。',
         ),
       detached: z
         .boolean()
