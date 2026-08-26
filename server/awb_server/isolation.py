@@ -946,6 +946,10 @@ def build_bwrap_command(
             # operator uid ever runs inside it.
             home_dir = Path(op.home_dir).resolve() if op.home_dir else personal / "home"
             args.extend(["--perms", "0777", "--tmpfs", str(home_dir)])
+            # build_child_env points TMPDIR at $HOME/tmp, which the fresh tmpfs
+            # does not carry over. Without it tempfile() falls through /tmp
+            # (root-owned 0755) to the cwd and litters the user's workspace.
+            args.extend(["--perms", "0777", "--dir", str(home_dir / "tmp")])
         else:
             for name in ("home", "workspaces"):
                 src = personal / name

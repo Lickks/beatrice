@@ -967,6 +967,15 @@ def test_build_bwrap_command_term_jail_is_single_workspace() -> None:
         assert argv[perms_idx + 1] == "0777"
         assert argv[perms_idx + 2] == "--tmpfs"
         assert argv[perms_idx + 3] == str(home)
+        # TMPDIR is $HOME/tmp; the fresh tmpfs has no such dir, so it must be
+        # created writable or tempfile() falls through to the cwd and writes
+        # scratch files into the user's workspace.
+        assert argv[perms_idx + 4 : perms_idx + 8] == [
+            "--perms",
+            "0777",
+            "--dir",
+            str(home / "tmp"),
+        ]
 
         # bashrc / deny-bin are ro-bound back in *after* the tmpfs, and their
         # parent is --dir declared (bwrap would otherwise auto-create it 0700
