@@ -507,21 +507,6 @@ describe('groupSessions', () => {
     expect(r.projects).toEqual([]);
   });
 
-  it('keeps unsent dialogue warmup sessions out of the dialogue section', () => {
-    const warmup = s({
-      title: 'warmup',
-      workingDir: 'awb://default',
-      workspaceKind: 'dialogue',
-      userSendAt: null,
-      _count: { messages: 0 },
-    });
-
-    const r = groupSessions([warmup]);
-
-    expect(r.dialogues).toEqual([]);
-    expect(r.unclassified).toEqual([]);
-  });
-
   // 草稿判定：userSendAt == null（未真正发过消息）即便选了 folder 也留在未分类
   it('keeps null-userSendAt draft in unclassified even when workingDir is set', () => {
     const draft = s({ workingDir: '/p/foo', userSendAt: null });

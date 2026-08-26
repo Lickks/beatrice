@@ -1073,6 +1073,11 @@ export interface StartSessionOptions {
    */
   reviewMode?: true;
   /**
+   * 草稿页预热:提前起进程盖住打字时间,用户尚未发送。host 据此把会话行标成
+   * 对界面不可见的来源,首条消息发出时才翻正。
+   */
+  warmup?: true;
+  /**
    * Exact local files or directories that a host-owned Review may inspect in
    * addition to workingDir. Adapters must treat files as exact grants and
    * directories as subtree grants; this is narrower than extraDirs, whose

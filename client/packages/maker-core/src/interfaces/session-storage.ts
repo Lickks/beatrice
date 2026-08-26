@@ -19,6 +19,11 @@ export interface SessionMeta {
   fastMode?: boolean;
   /** Persist the host-owned Review purpose atomically with session creation. */
   reviewMode?: true;
+  /**
+   * 草稿页的预热会话:进程先起来盖住打字时间,但用户还没按发送。host 据此把行
+   * 标成不可见来源,首条消息发出时才翻成正常会话。
+   */
+  warmup?: true;
   createdAt: number;
   updatedAt: number;
   /** SDK 内部生成的 sessionId（与本地 id 不同），用于 resume */

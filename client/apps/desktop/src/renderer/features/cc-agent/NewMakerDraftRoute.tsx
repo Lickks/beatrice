@@ -2987,7 +2987,9 @@ export function NewMakerDraftRoute() {
    * AWB 草稿预热:点「新任务」后后台 maker.create-session,把 Claude spawn 盖进打字时间。
    * 发送复用同一 id;maker.createSession 对已有 id 直接复用,不会起第二个进程。
    * 只覆盖产品模式 + Claude + 非 device-link / 非 SSH 项目 / 非 worktree。
-   * 预热会话 userSendAt 仍为空,侧栏按草稿进未分类,不抬项目组。
+   * 预热会话以 source='warmup' 落库 —— 不在 DESKTOP_VISIBLE_SESSION_SOURCES 里,
+   * 发送前侧栏 / 搜索 / IM 项目列表都看不见它;用户按下发送时 promoteWarmup 翻成
+   * 'desktop',这一刻它才成为一个真任务。
    */
   const awbWarmupIdRef = useRef<string | null>(null);
   const awbWarmupKeyRef = useRef<string | null>(null);
@@ -3000,8 +3002,32 @@ export function NewMakerDraftRoute() {
     awbWarmupPromiseRef.current = null;
     return id;
   }, []);
+  /**
+   * 回收没用上的预热会话(离开草稿页、或发送时参数与预热对不上)。
+   *
+   * 必须先等在途的 createSession 落地再删:promise 还没 resolve 时 DB 行尚未写入,
+   * 删除是空操作 —— 卸载路径上曾因此把 refs 清空后什么都没删,留下一条永远回收不掉的
+   * 隐身会话(以及它已经拉起的 Claude 进程)。
+   */
+  const discardWarmupSession = useCallback(() => {
+    const pending = awbWarmupPromiseRef.current;
+    const knownId = awbWarmupIdRef.current;
+    awbWarmupIdRef.current = null;
+    awbWarmupKeyRef.current = null;
+    awbWarmupPromiseRef.current = null;
+    if (!knownId && !pending) return;
+    void Promise.resolve(pending)
+      .catch(() => null)
+      .then((resolvedId) => {
+        const id = knownId ?? resolvedId;
+        if (!id) return;
+        void window.electronAPI.maker.closeSession(id).catch(() => undefined);
+        void sessionService.setStatus(id, 'deleted').catch(() => undefined);
+      });
+  }, []);
 
   useEffect(() => {
+    if (sendInFlightRef.current) return;
     if (!isAwbProductModeEnabled()) return;
     if (capabilityAgentKind !== 'claude-code') return;
     if (isDeviceLinkDraft || isSshRemoteProjectDraft) return;
@@ -3023,9 +3049,11 @@ export function NewMakerDraftRoute() {
       chatInitialProviderId ?? '',
       (effectiveExtraDirs ?? []).join('\0'),
     ].join('|');
-    if (awbWarmupKeyRef.current === warmupKey && (awbWarmupIdRef.current || awbWarmupPromiseRef.current)) {
-      return;
-    }
+    // 进一次草稿页只预热一次:参数变了**不**删掉重建。重建会推 sessions:created /
+    // patched → forceRefreshAll → 重渲染 → 参数再抖一次,自己喂自己,整个界面反复闪
+    // (2026-08-26 实报)。参数真的变了也不亏:发送时 key 对不上就回收这条,照常走
+    // 正常建会话,只是这一次白预热。
+    if (awbWarmupKeyRef.current !== null) return;
 
     const sessionId = makeDraftSessionId();
     awbWarmupIdRef.current = sessionId;
@@ -3047,6 +3075,8 @@ export function NewMakerDraftRoute() {
         workspaceKind: resolveDraftWorkspaceKind(workingDir),
         extraDirs: effectiveExtraDirs,
         providerId: chatInitialProviderId,
+        // 用户还没按发送 —— 这一行对侧栏 / 搜索不可见,发送时才 promoteWarmup 转正。
+        warmup: true,
       } as unknown as Parameters<typeof window.electronAPI.maker.createSession>[0])
       .then((created) => {
         if (awbWarmupKeyRef.current !== warmupKey) return null;
@@ -3064,18 +3094,6 @@ export function NewMakerDraftRoute() {
         return null;
       });
     awbWarmupPromiseRef.current = promise;
-    return () => {
-      if (sendInFlightRef.current) return;
-      if (awbWarmupKeyRef.current !== warmupKey) return;
-      const leftoverId = awbWarmupIdRef.current;
-      awbWarmupIdRef.current = null;
-      awbWarmupKeyRef.current = null;
-      awbWarmupPromiseRef.current = null;
-      if (leftoverId) {
-        void window.electronAPI.maker.closeSession(leftoverId).catch(() => undefined);
-        void sessionService.setStatus(leftoverId, 'deleted').catch(() => undefined);
-      }
-    };
   }, [
     capabilityAgentKind,
     chatInitialPermissionMode,
@@ -3092,6 +3110,14 @@ export function NewMakerDraftRoute() {
     providersLoading,
     wtEnabled,
   ]);
+  // 回收只挂在**卸载**上,不跟着参数变化跑:跟着跑就成了「删一个建一个」的自激循环。
+  // 发送在途时不回收(那条会话正要转正)。
+  useEffect(() => {
+    return () => {
+      if (sendInFlightRef.current) return;
+      discardWarmupSession();
+    };
+  }, [discardWarmupSession]);
   const wtRef = useRef({
     enabled: wtEnabled,
     name: wtName,
@@ -3657,6 +3683,10 @@ export function NewMakerDraftRoute() {
               }
             }
           }
+          // 预热用不上(参数中途改过 / 走 worktree 分支)→ 就地回收。发送在途时卸载
+          // 回收会被 sendInFlight 挡掉,不在这里收就会留下一条已 spawn 的隐身会话。
+          // 取用成功时 refs 已被清空,这里是 no-op。
+          if (!warmedId) discardWarmupSession();
           const sessionId = warmedId ?? makeDraftSessionId();
           const wt = selectedWorktree;
           // 生效条件 = 勾选 && baseRepo 已就绪。上面的发送门已阻止不完整状态；
@@ -3882,10 +3912,17 @@ export function NewMakerDraftRoute() {
           }
 
           const newSession = warmedId
-            ? await sessionService.get(sessionId).then((row) => {
+            ? await (async () => {
+                // 转正:source 'warmup' → 'desktop'。落库先于本地 prepend —— 顺序反了的话
+                // sessions:list 的下一次重拉仍按 warmup 过滤掉它,刚插进侧栏的行会闪一下
+                // 又消失。
+                await sessionService.promoteWarmup(sessionId).catch((err) => {
+                  log.warn('[awb draft warmup] promote failed', err);
+                });
+                const row = await sessionService.get(sessionId);
                 sessionsStore.prependCreated(row);
                 return row;
-              })
+              })()
             : await createSession({
             id: sessionId,
             agentKind: persistedAgentKind,

@@ -195,6 +195,14 @@ export async function touchUserSend(id: string, atMs?: number): Promise<void> {
 }
 
 /**
+ * 预热会话转正：source 'warmup' → 'desktop'。草稿页提前建的会话在发送前对侧栏 /
+ * 搜索不可见，用户按下发送时调用这一口，它才成为一个真任务。幂等。
+ */
+export async function promoteWarmup(id: string): Promise<void> {
+  return wrap(window.electronAPI.localDb.sessions.promoteWarmup(id));
+}
+
+/**
  * fork-at-message：把 source session 在 messageClientId 处 fork 成新 session。
  * fork 点支持 user 消息（复制提问之前的内容）与 assistant 消息（复制含该回复
  * 所在 turn 的全部内容），语义由 main 侧按 role 分支。

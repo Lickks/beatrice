@@ -4830,6 +4830,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('local-db:sessions:update', id, patch),
       touchUserSend: (id: string, atMs?: number): Promise<void> =>
         ipcRenderer.invoke('local-db:sessions:touchUserSend', id, atMs),
+      /** 预热会话转正:source 'warmup' → 'desktop',发送那一刻才让它对界面可见。 */
+      promoteWarmup: (id: string): Promise<void> =>
+        ipcRenderer.invoke('local-db:sessions:promote-warmup', id),
       /** interrupted-turn-resume:「疑似中断」(startedAt > endedAt)的 active 会话 id。 */
       interruptedPending: (): Promise<string[]> =>
         ipcRenderer.invoke('local-db:sessions:interrupted-pending'),

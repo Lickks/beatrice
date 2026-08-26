@@ -1608,6 +1608,20 @@ export function registerSessionIpc(
   // 把 user_send_at 设为 now，并把 updated_at 一起推到 MAX。fire-and-forget，不返回 row。
   // 故意与 sessions:update 解耦——update 走 mapper 的整片字段映射，那是给"字段类改动"
   // 用的；touchUserSend 只标记"对话活跃"。
+  // 预热会话转正:草稿页为盖住 Claude spawn 提前建的行以 source='warmup' 落库,不在
+  // DESKTOP_VISIBLE_SESSION_SOURCES 里,发送前侧栏 / 搜索 / IM 项目列表都看不到它。
+  // 用户按下发送时翻成 'desktop',这一刻它才成为一个真任务。
+  // 只翻 warmup 行(其它 source 原样保留),幂等,不存在的 id 静默无操作。
+  // sender guard + 不进 device-link allowlist:纯本机 renderer 入口,不扩协议面。
+  ipcMain.handle('local-db:sessions:promote-warmup', async (event, id: unknown): Promise<void> => {
+    assertTrustedAppRendererEvent(event);
+    const sid = requireString(id, 'id');
+    await getDbClient()
+      .drizzle.update(sessions)
+      .set({ source: 'desktop' })
+      .where(and(eq(sessions.id, sid), eq(sessions.source, 'warmup')));
+  });
+
   ipcMain.handle(
     'local-db:sessions:touchUserSend',
     async (_e, id: unknown, atMs: unknown): Promise<void> => {

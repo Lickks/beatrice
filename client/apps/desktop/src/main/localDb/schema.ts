@@ -18,24 +18,9 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
-import type { SessionSource } from '../../shared/sessionSource.js';
-
-const SESSION_SOURCES = [
-  'desktop',
-  'feishu',
-  'slack',
-  'telegram',
-  'x',
-  'discord',
-  'wechat',
-  'dingtalk',
-  'wecom',
-  'scheduler',
-  'learn',
-  'review',
-  'shared',
-  'plugin',
-] as const satisfies readonly SessionSource[];
+// 列的取值直接用 shared 的正本:两处各维护一份时,新加的 source 只加一边就会让
+// 白名单查询类型对不上(2026-08-26 加 'warmup' 时踩到)。
+import { SESSION_SOURCES } from '../../shared/sessionSource.js';
 
 export const sessions = sqliteTable(
   'sessions',

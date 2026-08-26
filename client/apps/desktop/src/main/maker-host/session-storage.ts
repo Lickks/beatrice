@@ -89,7 +89,10 @@ export class DesktopSessionStorage implements SessionStorage {
       // 避免 maker.createSession (maker:create-session / scheduler / Feishu / Orca 等入口)
       // 把空白 host 原样入库,导致 renderer 按 local 分组、maker 按 remote-like 处理的分裂。
       remoteHostId: normalizeRemoteHostId(meta.remoteHostId),
-      source: meta.reviewMode === true ? 'review' : 'desktop',
+      // warmup:草稿页预热出来的行,发送前对侧栏 / 搜索不可见(不在
+      // DESKTOP_VISIBLE_SESSION_SOURCES 里),首条消息发出时翻成 'desktop'。
+      source:
+        meta.reviewMode === true ? 'review' : meta.warmup === true ? 'warmup' : 'desktop',
       createdAt: now,
       updatedAt: now,
     });
