@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   CircleAlert,
   Folder,
-  FolderPlus,
+  Globe,
   Loader2,
   MessageCircle,
   RefreshCw,
@@ -533,7 +533,8 @@ const canRemove = project.awbWorkspace
               'hover:bg-[var(--folder-item-hover)]',
             )}
           >
-            <FolderPlus size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
+            {/* AWB 工作区项目图标与侧边栏 awb:// 行一致(Globe)。 */}
+            <Globe size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
             {/* CJK label 视觉重心比 icon 偏高,nudge 1px 居中。与 chip 上 "对话" 同样处理。 */}
             <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
               {isProjectPicker
