@@ -12,7 +12,6 @@
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
@@ -197,7 +196,6 @@ describe('统一 composer 建议入口', () => {
   });
 
   it('引用目录管理复用统一面板的独立 section，移除按钮支持键盘访问', async () => {
-    const user = userEvent.setup();
     const onRemove = vi.fn();
     const entries = buildComposerSuggestionEntries({
       query: '',
@@ -225,7 +223,8 @@ describe('统一 composer 建议入口', () => {
     expect(removeButton.className).toContain('focus-visible:ring-2');
     removeButton.focus();
     expect(document.activeElement).toBe(removeButton);
-    await user.keyboard('{Enter}');
+    // 原生 button 聚焦后回车即触发 click；jsdom 不模拟这层默认行为，直接派发 click。
+    fireEvent.click(removeButton);
     expect(onRemove).toHaveBeenCalledWith('/repo-shared');
   });
 

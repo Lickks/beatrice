@@ -3466,8 +3466,8 @@ function setState(
  * 唤醒桥接对账(见 pendingTaskWake 字段注释):桥接在「wake 任务终态 → wake turn
  * 启动」的窗口里撑住 running 快照,但上游 CLI 在「后台子 agent 于主 turn 运行中完成」
  * 的时机会把 task-notification 当 mid-turn 附件消费掉,续跑 turn 永远不会来 —— 桥接
- * 便在主 turn Done 之后无限期等待,sidebar 永久转圈。桥接挂起(计数 > 0 且会话非
- * running)时起表:宽限期内 isTurnStart 照常消费计数(isRunning 翻 true 即解除);
+ * 便在主 turn Done 之后无限期等待,sidebar 永久转圈。桥接挂起(标记置位且会话非
+ * running)时起表:宽限期内 isTurnStart 照常消费标记(isRunning 翻 true 即解除);
  * 超时仍未启动则清空桥接,让 running 快照收敛为事实 —— 任务卡早已显示终态,不丢信息。
  */
 export const WAKE_BRIDGE_RECONCILE_MS = 60_000;
@@ -3482,7 +3482,7 @@ function clearWakeBridgeReconcileTimer(sessionId: string): void {
 
 function scheduleWakeBridgeReconciliation(sessionId: string): void {
   const state = sessions.get(sessionId);
-  if (!state || state.pendingTaskWake <= 0 || state.agentStatus.isRunning) {
+  if (!state || !state.pendingTaskWake || state.agentStatus.isRunning) {
     clearWakeBridgeReconcileTimer(sessionId);
     return;
   }
@@ -3493,13 +3493,8 @@ function scheduleWakeBridgeReconciliation(sessionId: string): void {
     // slice 可能已被 clearSession / LRU 逐出;setState 会重建 slice,先探测再动。
     if (!sessions.has(sessionId)) return;
     setState(sessionId, (s) => {
-      if (s.pendingTaskWake <= 0 || s.agentStatus.isRunning) return s;
-      return {
-        ...s,
-        pendingTaskWake: 0,
-        pendingTaskWakeDuringTurn: 0,
-        pendingTaskWakeStarted: false,
-      };
+      if (!s.pendingTaskWake || s.agentStatus.isRunning) return s;
+      return { ...s, pendingTaskWake: false };
     });
   }, WAKE_BRIDGE_RECONCILE_MS);
   wakeBridgeReconcileTimers.set(sessionId, timer);
