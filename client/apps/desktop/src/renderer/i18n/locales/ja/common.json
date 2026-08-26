@@ -6405,7 +6405,8 @@
       "outsideWorkdir": "このファイルはセッションの作業ディレクトリ外にあるため、リモートセッションではまだアクセスできません",
       "staleCopy": "リモート接続が利用できないため、ローカルのキャッシュ済みコピーを表示しています(最新ではない可能性があります)",
       "staleBadge": "キャッシュ済み",
-      "revealLocalCopy": "ローカルコピーをダウンロードして表示"
+      "revealLocalCopy": "ローカルコピーをダウンロードして表示",
+      "revealInSidebarBrowser": "ファイルブラウザーで表示"
     },
     "mivoAction": {
       "promptPlaceholder": "プロンプトを入力し、Enter で送信",

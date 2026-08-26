@@ -6405,7 +6405,8 @@
       "outsideWorkdir": "該檔案在任務工作目錄之外，遠端任務暫不支援訪問",
       "staleCopy": "遠端連線不可用，已顯示本地歷史副本(可能不是最新版本)",
       "staleBadge": "歷史副本",
-      "revealLocalCopy": "下載並定位本地副本"
+      "revealLocalCopy": "下載並定位本地副本",
+      "revealInSidebarBrowser": "在檔案瀏覽器中開啟"
     },
     "mivoAction": {
       "promptPlaceholder": "輸入提示詞，按 Enter 傳送",

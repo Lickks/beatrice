@@ -30,6 +30,9 @@ import { detectRenderable } from '@/lib/textPreview';
 import { isRemoteFileOrigin } from '@/lib/sessionFileOrigin';
 import { chatFileErrorText, fetchChatFileToCache } from '@/lib/remoteFileOpen';
 import { useChatSessionFile } from './ChatSessionFileContext';
+import { toWorkdirRel } from '../../../shared/workdirPath';
+import { openFileInSidebarFileBrowser } from '@/features/right-sidebar/lib/openInSidebarFileBrowser';
+import { useSidebarTargetSessionId } from '@/features/cc-agent/embeddedSessionNavigation';
 import { PlaintextEditor, type PlaintextEditorHandle } from '@/components/markdown/PlaintextEditor';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -144,6 +147,11 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
   // 远端会话:「定位 / 系统打开」操作的是缓存副本,副本未取回前按钮置灰,
   // 避免点击静默无响应(本地会话恒可用,行为不变)。
   const localActionsReady = !remoteOrigin || remoteCopy !== null;
+  // 远端会话且文件在 workdir 内:定位改走侧边栏文件浏览器(本机资源管理器只
+  // 能定位到缓存副本,跟文件在远端的真实位置无关)。不依赖缓存副本,恒可点。
+  const sidebarSessionId = useSidebarTargetSessionId(sessionFileCtx.sessionId);
+  const sidebarRelPath =
+    remoteOrigin && sidebarSessionId ? toWorkdirRel(sessionFileCtx.workingDir, filePath) : null;
 
   const handleClose = useCallback(() => {
     if (isClosingRef.current) return;
@@ -348,6 +356,16 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
   }
 
   async function showInFolder() {
+    if (sidebarSessionId && sidebarRelPath) {
+      // lightbox 盖在右侧栏前面,不关掉用户看不到定位结果。
+      handleClose();
+      try {
+        await openFileInSidebarFileBrowser(sidebarSessionId, sidebarRelPath);
+      } catch {
+        toast.error(t('chat.textLightbox.openSystemFailed'));
+      }
+      return;
+    }
     const target = remoteOrigin ? remoteCopy?.cachePath : filePath;
     if (!target) return;
     const res = await window.electronAPI.showItemInFolder({ filePath: target });
@@ -484,11 +502,11 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
                 <button
                   type="button"
                   onClick={showInFolder}
-                  disabled={!localActionsReady}
+                  disabled={!localActionsReady && !sidebarRelPath}
                   className={cn(
                     'flex h-8 w-8 items-center justify-center rounded-[6px]',
                     'transition-colors',
-                    localActionsReady
+                    localActionsReady || sidebarRelPath
                       ? 'hover:bg-[var(--msg-code-inline-bg)] cursor-pointer'
                       : 'opacity-40 cursor-not-allowed',
                   )}
@@ -497,7 +515,11 @@ export function TextLightbox({ filePath, fileName, initialLine, triggerRef, onCl
                 </button>
               </Tooltip.Trigger>
               <Tooltip.Content style={TEXT_LIGHTBOX_TOOLTIP_STYLE}>
-                {remoteOrigin ? t('chat.remoteFile.revealLocalCopy') : t('chat.lightbox.openInExplorer')}
+                {sidebarRelPath
+                  ? t('chat.remoteFile.revealInSidebarBrowser')
+                  : remoteOrigin
+                    ? t('chat.remoteFile.revealLocalCopy')
+                    : t('chat.lightbox.openInExplorer')}
               </Tooltip.Content>
             </Tooltip.Root>
             <Tooltip.Root>
