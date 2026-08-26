@@ -2872,6 +2872,8 @@
           "listFailed": "Could not list this directory",
           "pathEmpty": "Choose a directory",
           "alreadyAdded": "{{path}} is already a project",
+          "selectHost": "Select a host",
+          "pickHostFirst": "Pick a host above first",
           "cancel": "Cancel",
           "add": "Add as project",
           "added": "Added as a project"

@@ -4,10 +4,10 @@ import {
   CircleAlert,
   Folder,
   FolderPlus,
-  Globe,
   Loader2,
   MessageCircle,
   RefreshCw,
+  Server,
   X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -570,7 +570,8 @@ const canRemove = project.awbWorkspace
               'hover:bg-[var(--folder-item-hover)]',
             )}
           >
-            <Globe size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
+            {/* SSH 主机项目图标与侧边栏 ssh-host 行一致(Server);AWB 工作区才是 Globe。 */}
+            <Server size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
             <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
               {t('newChat.projectPicker.addRemoteProject')}
             </span>

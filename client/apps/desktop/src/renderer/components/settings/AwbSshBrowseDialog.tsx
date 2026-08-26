@@ -102,10 +102,13 @@ export function AwbSshBrowseDialog({
     [hostId, t],
   );
 
-  // 打开时同步到初始主机;多主机下拉切主机后重新列 `~`。
+  // 打开时同步到初始主机。多主机入口(hosts, host=null)先停在「选择主机」态:
+  // 不自动进第一台的目录 —— 对齐原版「先选目标再浏览」,避免用户以为在默认那台上操作。
+  // 单主机(设置页按行 / 只有一台)直接进,没得选。
   useEffect(() => {
     if (!open) return;
-    const initialId = host?.id ?? hostList[0]?.id ?? '';
+    const multiHostEntry = hosts && hosts.length > 0 && !host;
+    const initialId = !multiHostEntry ? (host?.id ?? hostList[0]?.id ?? '') : '';
     setSelectedHostId(initialId);
     requestSeqRef.current += 1;
     setPath('');
@@ -237,6 +240,11 @@ export function AwbSshBrowseDialog({
                   color: 'var(--text-primary)',
                 }}
               >
+                {!activeHost && (
+                  <option value="" disabled>
+                    {t('settings.remoteControl.awbHosts.browseDialog.selectHost')}
+                  </option>
+                )}
                 {hostList.map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.id}
@@ -251,6 +259,15 @@ export function AwbSshBrowseDialog({
           </div>
 
           <div className="flex flex-col gap-3 px-5 py-4">
+            {!hostId ? (
+              <div
+                className="flex min-h-[180px] items-center justify-center rounded-lg border px-4 py-10 text-12"
+                style={{ borderColor: 'var(--border-default)', color: 'var(--text-tertiary)' }}
+              >
+                {t('settings.remoteControl.awbHosts.browseDialog.pickHostFirst')}
+              </div>
+            ) : (
+            <>
             <div className="flex items-center gap-1.5">
               <input
                 ref={pathInputRef}
@@ -380,6 +397,8 @@ export function AwbSshBrowseDialog({
               )}
             </div>
 
+            </>
+            )}
           </div>
 
           <div
@@ -403,11 +422,11 @@ export function AwbSshBrowseDialog({
             <button
               type="button"
               onClick={() => void addProject()}
-              disabled={busy || loading || !path.trim()}
+              disabled={busy || loading || !hostId || !path.trim()}
               className={cn(
                 'inline-flex min-w-[96px] items-center justify-center gap-1 rounded-full px-6 py-2.5 text-13 font-medium',
                 'bg-[var(--confirm-btn-primary-bg)] text-[var(--confirm-btn-primary-text)]',
-                (busy || loading || !path.trim()) &&
+                (busy || loading || !hostId || !path.trim()) &&
                   'cursor-not-allowed opacity-60 hover:bg-[var(--confirm-btn-primary-bg)]',
               )}
             >
