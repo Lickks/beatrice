@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "contentByLocale": {
+    "zh-CN": {
+      "intro": "远程目录可以当项目用，审查能提交推送，会话里的改动也能回滚。",
+      "topics": [
+        {
+          "id": "ssh-projects",
+          "emoji": "🖥️",
+          "title": "远程目录当成项目用",
+          "text": "登记的服务器可以把某个目录加成侧栏项目，文件树和终端直接打开远端；侧栏只显示主机别名，悬停能看到主机和路径，也可以随时从侧栏移除。"
+        },
+        {
+          "id": "git-review",
+          "emoji": "🔍",
+          "title": "审查能提交也能推送",
+          "text": "远程项目也能看变更、切分支、生成提交信息并推送；打开审查不再把电脑打满，大 diff 和切分支也不会卡住。"
+        },
+        {
+          "id": "checkpoint",
+          "emoji": "⏪",
+          "title": "会话改动可回滚",
+          "text": "Claude 改过的文件可以按检查点退回去，不用自己在版本记录里翻。"
+        },
+        {
+          "id": "automation",
+          "emoji": "⚡",
+          "title": "浏览器和电脑也能交给它",
+          "text": "会话里可以直接操作浏览器和本机电脑；连着远程项目时，也可以让它在你自己的电脑上跑命令。"
+        },
+        {
+          "id": "image-tray",
+          "emoji": "🖼️",
+          "title": "图片可贴上再标注",
+          "text": "粘贴或选中的图片会先在托盘里预览、圈画，发送时才上传，不用先等传完才能看。"
+        },
+        {
+          "id": "add-project",
+          "emoji": "📁",
+          "title": "新会话直接加项目",
+          "text": "新会话下拉就能添加工作区或远程项目；加远程时先选主机，再选目录。"
+        },
+        {
+          "id": "subscription-chip",
+          "emoji": "📊",
+          "title": "订阅余量一眼看到",
+          "text": "会话里能看到节点共享的 Claude 订阅还剩多少，不用再猜这轮额度。"
+        },
+        {
+          "id": "bug-fixes",
+          "emoji": "🔧",
+          "title": "其他稳定修复",
+          "text": "文件树会把忽略项置灰；后台命令输出不再狂刷；发消息后会话立刻顶到最上；删项目侧栏马上消失；闲聊不再被插件探测卡住。"
+        }
+      ]
+    },
+    "en": {
+      "intro": "Open remote folders as projects, review and push from the panel, and rewind the files Claude changed.",
+      "topics": [
+        {
+          "id": "ssh-projects",
+          "emoji": "🖥️",
+          "title": "Remote folders become projects",
+          "text": "Add a directory on a registered server as a sidebar project. The file tree and terminal open on the remote host; the sidebar shows the host alias, hover reveals the host and path, and you can remove it anytime."
+        },
+        {
+          "id": "git-review",
+          "emoji": "🔍",
+          "title": "Review, commit, and push",
+          "text": "Remote projects can inspect changes, switch branches, generate a commit message, and push. Opening review no longer pins the CPU, and large diffs or branch switches no longer freeze the app."
+        },
+        {
+          "id": "checkpoint",
+          "emoji": "⏪",
+          "title": "Rewind session file changes",
+          "text": "Files Claude changed in a session can be rolled back to a checkpoint, without digging through git history yourself."
+        },
+        {
+          "id": "automation",
+          "emoji": "⚡",
+          "title": "Browser and computer control",
+          "text": "A session can drive the browser and your computer. From a remote project, it can also run commands on your own machine."
+        },
+        {
+          "id": "image-tray",
+          "emoji": "🖼️",
+          "title": "Annotate images before sending",
+          "text": "Pasted or attached images preview in the tray so you can mark them up first; they upload only when you send."
+        },
+        {
+          "id": "add-project",
+          "emoji": "📁",
+          "title": "Add a project from a new chat",
+          "text": "The new-chat menu can add a workspace or a remote project. Remote adds pick a host first, then a directory."
+        },
+        {
+          "id": "subscription-chip",
+          "emoji": "📊",
+          "title": "See shared subscription remaining",
+          "text": "The session chip shows how much of the node's shared Claude subscription is left, so you are not guessing the quota."
+        },
+        {
+          "id": "bug-fixes",
+          "emoji": "🔧",
+          "title": "Stability fixes",
+          "text": "Ignored files are dimmed in the tree; background command output no longer polls; a sent chat jumps to the top immediately; deleted projects leave the sidebar at once; casual chat is no longer stalled by plugin probing."
+        }
+      ]
+    }
+  }
+}
