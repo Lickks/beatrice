@@ -849,7 +849,7 @@ export function getMaker(): Maker {
       ...createDesktopMcpProviders(makerMemoryProviderDeps),
       orcaWorkerBridgeProvider,
     ];
-    // AWB 会话的能力型 MCP(cindy_browser)由节点透传回桌面执行 —— 复用上面这份
+    // AWB 会话的能力型 MCP(beatrice_browser)由节点透传回桌面执行 —— 复用上面这份
     // 已带 plugin gate 的 provider, 工具面因此只有一个事实源。
     setDesktopMcpProxyProviderResolver((name) =>
       claudeMcpProviders.find((provider) => provider.name === name),

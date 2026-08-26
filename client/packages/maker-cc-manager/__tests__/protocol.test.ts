@@ -24,8 +24,8 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(3);
   });
 
-  it('bumps the daemon bundle for query/rewindFiles', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.20');
+  it('bumps the daemon bundle for beatrice_browser MCP name', () => {
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.21');
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {

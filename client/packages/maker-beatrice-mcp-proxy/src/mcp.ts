@@ -6,7 +6,7 @@
  * 本机会话和 AWB 会话看到的工具、描述、参数校验逐字相同,浏览器 recipe、CUA
  * driver、系统授权也都不必往节点上搬(节点上也根本没有屏幕可操作)。
  *
- * 同一份壳按 `--server` 决定身份(cindy_browser / beatrice_computer),不为每个
+ * 同一份壳按 `--server` 决定身份(beatrice_browser / beatrice_computer),不为每个
  * 能力复制一份 bundle。
  *
  * 用低层 Server 而不是 McpServer:McpServer 要求先注册工具才能应答 tools/list,

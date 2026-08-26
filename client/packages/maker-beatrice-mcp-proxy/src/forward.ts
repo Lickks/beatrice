@@ -43,7 +43,7 @@ function connect(sockPath: string): Promise<net.Socket> {
 export interface ForwardDeps {
   sockPath: string;
   sessionId: string;
-  /** 本壳代理的 MCP server 名(cindy_browser / beatrice_computer)。 */
+  /** 本壳代理的 MCP server 名(beatrice_browser / beatrice_computer)。 */
   server: string;
 }
 

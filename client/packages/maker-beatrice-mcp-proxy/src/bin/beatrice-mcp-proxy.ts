@@ -3,7 +3,7 @@
  * bin/beatrice-mcp-proxy.ts — AWB 执行节点上的 stdio MCP 入口。
  *
  * Usage:
- *   beatrice-mcp-proxy.cjs --server cindy_browser    # stdio MCP server
+ *   beatrice-mcp-proxy.cjs --server beatrice_browser    # stdio MCP server
  *   beatrice-mcp-proxy.cjs --version                 # print bundle version
  *
  * 回连坐标由 cc-mgr daemon 在 spawn 时经 env 注入(见 session-registry

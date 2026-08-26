@@ -660,7 +660,7 @@ export interface AgentDeps {
    *    宿主策略短路。渐进式 server 还可利用 toolName/toolParams 区分 inner action,
    *    让查询保持无打扰而删除/外部写入逐次确认。
    *  - 同一个第一方 MCP 在两个 agent 下必须给出同一个答案。历史上 Claude 只有一份
-   *    静态 allowedTools 白名单、不查这个 hook, 结果 `cindy_browser` 之类高频 server
+   *    静态 allowedTools 白名单、不查这个 hook, 结果 `beatrice_browser` 之类高频 server
    *    的 `call_tool` 在 Codex 侧静默执行、在 Claude 侧每调用一次弹一次窗。
    *
    * 实现位置:

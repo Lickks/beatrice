@@ -536,7 +536,7 @@ async function runDaemon(socketPath: string, noStripEnv: boolean): Promise<void>
       return { ok: false, errorCode: 'HOST_NOT_READY', message };
     }
   });
-  // cindy_browser 的 listTools / callTool 透传。与 issue/submit 同形状:调用方是
+  // beatrice_browser 的 listTools / callTool 透传。与 issue/submit 同形状:调用方是
   // 节点上的 bundle, daemon 只按 sessionId 找到 attached desktop 原样转发,
   // 不解释 payload —— 浏览器和登录态都在用户的电脑上, 节点执行不了。
   server.setHandler(METHODS.MCP_PROXY, async (params): Promise<McpProxyResult> => {

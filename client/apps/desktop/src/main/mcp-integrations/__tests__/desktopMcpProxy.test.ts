@@ -40,16 +40,16 @@ function buildProvider(opts: {
     instances,
     seenContexts,
     provider: {
-      name: opts.name ?? 'cindy_browser',
+      name: opts.name ?? 'beatrice_browser',
       isEnabled: () => opts.enabled(),
       toClaudeSdkConfig: (ctx: { sessionId?: string; workingDir?: string }) => {
         seenContexts.push({ sessionId: ctx.sessionId, workingDir: ctx.workingDir });
-        const server = new McpServer({ name: opts.name ?? 'cindy_browser', version: '1.0.0' });
+        const server = new McpServer({ name: opts.name ?? 'beatrice_browser', version: '1.0.0' });
         server.tool('call_tool', '调用具体工具', { name: z.string() }, async ({ name }) => ({
           content: [{ type: 'text' as const, text: opts.onCall?.(name) ?? `called:${name}` }],
         }));
         instances.push(server);
-        return { type: 'sdk', name: opts.name ?? 'cindy_browser', instance: server };
+        return { type: 'sdk', name: opts.name ?? 'beatrice_browser', instance: server };
       },
     },
   };
@@ -65,7 +65,7 @@ describe('handleDesktopMcpProxy', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-1', server: 'cindy_browser', op: 'listTools' },
+      { sessionId: 's-1', server: 'beatrice_browser', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
 
@@ -86,7 +86,7 @@ describe('handleDesktopMcpProxy', () => {
     const result = await handleDesktopMcpProxy(
       {
         sessionId: 's-2',
-        server: 'cindy_browser',
+        server: 'beatrice_browser',
         op: 'callTool',
         params: { name: 'call_tool', arguments: { name: 'browser_navigate' } },
       },
@@ -108,7 +108,7 @@ describe('handleDesktopMcpProxy', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
     const first = await handleDesktopMcpProxy(
-      { sessionId: 's-3', server: 'cindy_browser', op: 'listTools' },
+      { sessionId: 's-3', server: 'beatrice_browser', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
     expect(first.ok).toBe(true);
@@ -116,7 +116,7 @@ describe('handleDesktopMcpProxy', () => {
     // 用户中途在设置里关掉:已经建好的实例不能再被使用。
     enabled = false;
     const second = await handleDesktopMcpProxy(
-      { sessionId: 's-3', server: 'cindy_browser', op: 'listTools' },
+      { sessionId: 's-3', server: 'beatrice_browser', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
     expect(second.ok).toBe(false);
@@ -187,7 +187,7 @@ describe('handleDesktopMcpProxy', () => {
 
   it('provider 没注册时报 HOST_NOT_READY,不抛', async () => {
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-5', server: 'cindy_browser', op: 'listTools' },
+      { sessionId: 's-5', server: 'beatrice_browser', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
 
@@ -200,11 +200,11 @@ describe('handleDesktopMcpProxy', () => {
     setDesktopMcpProxyProviderResolver(
       () =>
         ({
-          name: 'cindy_browser',
+          name: 'beatrice_browser',
           isEnabled: () => true,
           toClaudeSdkConfig: () => ({
             type: 'sdk',
-            name: 'cindy_browser',
+            name: 'beatrice_browser',
             instance: { connect: () => new Promise(() => undefined) },
           }),
         }) as never,
@@ -212,7 +212,7 @@ describe('handleDesktopMcpProxy', () => {
 
     const started = Date.now();
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-hang', server: 'cindy_browser', op: 'listTools' },
+      { sessionId: 's-hang', server: 'beatrice_browser', op: 'listTools' },
       { workingDir: 'awb://demo', listToolsTimeoutMs: 40 },
     );
     expect(Date.now() - started).toBeLessThan(1000);
@@ -229,7 +229,7 @@ describe('handleDesktopMcpProxy', () => {
 
     const call = () =>
       handleDesktopMcpProxy(
-        { sessionId: 's-6', server: 'cindy_browser', op: 'listTools' },
+        { sessionId: 's-6', server: 'beatrice_browser', op: 'listTools' },
         { workingDir: 'awb://demo' },
       );
     await call();
@@ -250,13 +250,13 @@ describe('isDesktopMcpProxyEnabled', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
     const args = { sessionId: 's-7', workingDir: 'awb://demo' };
-    expect(isDesktopMcpProxyEnabled('cindy_browser', args)).toBe(false);
+    expect(isDesktopMcpProxyEnabled('beatrice_browser', args)).toBe(false);
     enabled = true;
-    expect(isDesktopMcpProxyEnabled('cindy_browser', args)).toBe(true);
+    expect(isDesktopMcpProxyEnabled('beatrice_browser', args)).toBe(true);
   });
 
   it('provider 未注册 / server 不在白名单时为 false', () => {
-    expect(isDesktopMcpProxyEnabled('cindy_browser', { sessionId: 's', workingDir: '' })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('beatrice_browser', { sessionId: 's', workingDir: '' })).toBe(false);
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
     expect(isDesktopMcpProxyEnabled('cindy_memory', { sessionId: 's', workingDir: '' })).toBe(false);

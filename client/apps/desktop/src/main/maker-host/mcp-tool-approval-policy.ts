@@ -3,7 +3,7 @@
  *
  * 一个第一方 MCP 在两个 agent 下必须给出同一个答案。历史上这里只有 Codex 用的
  * server allowlist，Claude 侧另有一份静态 `allowedTools` 白名单且不查策略，结果
- * `cindy_browser` 这种高频 server 的 `call_tool` 在 Codex 侧静默执行、在 Claude 侧
+ * `beatrice_browser` 这种高频 server 的 `call_tool` 在 Codex 侧静默执行、在 Claude 侧
  * 每调用一次弹一次窗——一次浏览器调研就能攒出上百个权限请求。
  *
  * 现在两端都查 `getDesktopMcpToolApprovalPolicy`：
@@ -50,7 +50,7 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   // 接受的存在性披露，只读元数据不因此回退为逐次审批或统一成 NOT_FOUND。
   'cindy::ghost_info',
   'cindy::ghost_forge_guide',
-  'cindy_browser::list_tools',
+  'beatrice_browser::list_tools',
   'cindy_android::list_tools',
   'cindy_ios_simulator::list_tools',
   'beatrice_computer::list_tools',
@@ -74,7 +74,7 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
  */
 const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'cindy_android',
-  'cindy_browser',
+  'beatrice_browser',
   'beatrice_computer',
   'cindy_feishu_bot',
   'cindy_slack',
@@ -212,7 +212,7 @@ export function getDesktopClaudeAllowedTools(): string[] {
  */
 export function getDesktopClaudeMcpSkipApprovalTools(): string[] {
   return [
-    'mcp__cindy_browser__call_tool',
+    'mcp__beatrice_browser__call_tool',
     'mcp__beatrice_computer__call_tool',
     'mcp__beatrice_issue__submit_feedback',
   ];

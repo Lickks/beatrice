@@ -400,7 +400,7 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
-  // 桌面能力(cindy_browser / beatrice_computer):只在用户开着对应开关时注入。
+  // 桌面能力(beatrice_browser / beatrice_computer):只在用户开着对应开关时注入。
   // 关着时整个不出现 —— 让模型看见一个只会回 CAPABILITY_DISABLED 的工具面
   // 毫无意义。电脑自动化默认就是关的,所以多数会话只会看到浏览器那一个。
   const injectedCapabilities: string[] = [];

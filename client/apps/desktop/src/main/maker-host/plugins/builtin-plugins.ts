@@ -72,7 +72,7 @@ const BUILTIN_META: BuiltinPluginMeta[] = [
 export type KnownProviderName =
   | 'cindy_android'
   | 'cindy_ios_simulator'
-  | 'cindy_browser'
+  | 'beatrice_browser'
   | 'beatrice_computer'
   | 'cindy_feishu_bot'
   | 'cindy_wechat'
@@ -102,7 +102,7 @@ export type KnownProviderName =
 export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
   cindy_android: 'android',
   cindy_ios_simulator: 'ios-simulator',
-  cindy_browser: 'browser',
+  beatrice_browser: 'browser',
   beatrice_computer: 'computer',
   cindy_feishu_bot: 'feishu_bot',
   cindy_wechat: 'wechat',

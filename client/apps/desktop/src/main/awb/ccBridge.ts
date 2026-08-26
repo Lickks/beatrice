@@ -444,7 +444,7 @@ export async function openAwbCcManagerSession(opts: {
    */
   onIssueSubmit?: (params: IssueSubmitParams) => Promise<IssueSubmitResult>;
   /**
-   * 节点上的 cindy_browser bundle 收到 tools/list 或 tools/call。桌面在这里用
+   * 节点上的 beatrice_browser bundle 收到 tools/list 或 tools/call。桌面在这里用
    * 进程内的同名 MCP server 真正执行 —— 浏览器和登录态都在用户这台电脑上。
    */
   onMcpProxy?: (params: McpProxyParams) => Promise<McpProxyResult>;

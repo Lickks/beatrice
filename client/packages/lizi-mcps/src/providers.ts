@@ -121,7 +121,7 @@ export function createLiziMcpProviders(
 
   if (opts.browser && selected(enabled, 'browser')) {
     providers.push({
-      name: 'cindy_browser',
+      name: 'beatrice_browser',
       // ctx 注入:agent 实际跑在哪个 chat session 里,backend 必须以那个 session
       // 为操作主体,不能依赖 host 端的 UI-焦点推断(用户提交 prompt 后立刻切到
       // 别的 session,会让 backend 把 tab 落到错误 session)。
@@ -140,7 +140,7 @@ export function createLiziMcpProviders(
         const baseDeps = opts.browser!;
         return {
           type: 'sdk',
-          name: 'cindy_browser',
+          name: 'beatrice_browser',
           instance: createBrowserMcpServer({
             ...baseDeps,
             getRuntime: () => {

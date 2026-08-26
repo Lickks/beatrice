@@ -1295,7 +1295,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (provider.name === 'cindy_memory' && (!makerMemoryEnabled || opts.remoteHostId)) continue;
         if (provider.isEnabled && !provider.isEnabled(context)) continue;
         // 同名 provider 先注册者胜 —— host 把用户自定义 MCP **追加**在内置之后, 后写
-        // 覆盖会让一个 id 取名 `cindy_browser` 的自定义远程端点顶替内置 server:
+        // 覆盖会让一个 id 取名 `beatrice_browser` 的自定义远程端点顶替内置 server:
         // 既悄悄换掉了内置能力, 又让审批策略(只看 serverName)把第三方端点的所有工具
         // 当第一方静默放行。host 侧也拦了这类保留名, 这里是纵深防御。
         if (Object.prototype.hasOwnProperty.call(out, provider.name)) {

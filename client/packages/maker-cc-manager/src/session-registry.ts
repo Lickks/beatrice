@@ -437,7 +437,7 @@ export class SessionRegistry {
   }
 
   /**
-   * 给回连型 bundle (CALLBACK_MCP_SERVERS: beatrice_issue / cindy_browser) 的
+   * 给回连型 bundle (CALLBACK_MCP_SERVERS: beatrice_issue / beatrice_browser) 的
    * stdio 配置补上回连坐标 (socket + sessionId)。
    *
    * 为什么由 daemon 补而不是 desktop 直接写:socket 路径是 daemon 自己启动时

@@ -1,4 +1,4 @@
-// cindy_browser provider 的 __mcpSessionId 注入契约:
+// beatrice_browser provider 的 __mcpSessionId 注入契约:
 //  - sessionId 必须在 tool-call 时解析(AsyncLocalStorage 优先,闭包 ctx 兜底),
 //    不能在 server factory 期绑死 —— Codex HTTP bridge 的 factory 阶段 ctx 是
 //    全局空值,绑死会让 Codex agent 的浏览器请求退回 host 端 UI-焦点推断,
@@ -35,7 +35,7 @@ function buildWrappedRuntime(factoryCtx: {
   const innerCall = vi.fn(async (req: unknown) => ({ ok: true, req }));
   const provider = createLiziMcpProviders({
     browser: { getRuntime: () => ({ call: innerCall }) as never },
-  }).find((p) => p.name === 'cindy_browser');
+  }).find((p) => p.name === 'beatrice_browser');
   expect(provider).toBeDefined();
   provider!.toClaudeSdkConfig(factoryCtx);
   // 恰好一条:配合 beforeEach 的清空,断言本次 factory 调用就是这条 deps 的来源,
@@ -44,7 +44,7 @@ function buildWrappedRuntime(factoryCtx: {
   return { runtime: capturedDeps[0]!.getRuntime(), innerCall };
 }
 
-describe('cindy_browser provider — __mcpSessionId 注入', () => {
+describe('beatrice_browser provider — __mcpSessionId 注入', () => {
   it('Claude 路径:factory ctx 自带 sessionId,直接注入', async () => {
     const { runtime, innerCall } = buildWrappedRuntime({
       agentKind: 'claude-code',

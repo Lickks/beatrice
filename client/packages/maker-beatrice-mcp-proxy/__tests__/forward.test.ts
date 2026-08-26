@@ -82,7 +82,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpRequest unix socket', () => {
     });
 
     const result = await forwardMcpRequest(
-      { sockPath: sock, sessionId: 's-1', server: 'cindy_browser' },
+      { sockPath: sock, sessionId: 's-1', server: 'beatrice_browser' },
       'callTool',
       { name: 'call_tool', arguments: { name: 'browser_navigate' } },
     );
@@ -91,7 +91,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpRequest unix socket', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toEqual({
       sessionId: 's-1',
-      server: 'cindy_browser',
+      server: 'beatrice_browser',
       op: 'callTool',
       params: { name: 'call_tool', arguments: { name: 'browser_navigate' } },
     });
@@ -103,7 +103,7 @@ describe.skipIf(!hasUnixSockets)('forwardMcpRequest unix socket', () => {
 
     const started = Date.now();
     const result = await forwardMcpRequest(
-      { sockPath: sock, sessionId: 's-hang', server: 'cindy_browser' },
+      { sockPath: sock, sessionId: 's-hang', server: 'beatrice_browser' },
       'listTools',
       undefined,
       40,

@@ -98,7 +98,7 @@ function registerCallToolEntry(server: McpServer, registry: BrowserToolRegistry)
 
 export function createBrowserMcpServer(deps: BrowserMcpDeps): McpServer {
   const server = new McpServer({
-    name: 'cindy_browser',
+    name: 'beatrice_browser',
     version: '1.0.0',
   });
   const registry = new BrowserToolRegistry();

@@ -44,7 +44,7 @@ import { createBrowserBackendIpcHandlers } from './browser-backend/settings-ipc.
 
 export { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
 
-const logger = createLogger('mcp/cindy_browser');
+const logger = createLogger('mcp/beatrice_browser');
 
 /** 翻转前(≤2026-07-17)创建的受管 profile 目录名,仅用于就地改名自愈。 */
 const LEGACY_MANAGED_PROFILE = 'XDMaker';
@@ -243,7 +243,7 @@ export async function setActiveBrowserBackendKind(kind: BackendKind): Promise<vo
 }
 
 /**
- * Browser automation deps for cindy_browser MCP.
+ * Browser automation deps for beatrice_browser MCP.
  *
  * The concrete runtime is intentionally hidden behind the neutral
  * BrowserControlRuntime contract so the desktop host does not depend on an

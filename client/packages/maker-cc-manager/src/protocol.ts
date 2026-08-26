@@ -37,6 +37,9 @@
  *
  * 0.0.20: 增加 query/rewindFiles,并把 enableFileCheckpointing / resumeSessionAt /
  * forkSession 透传给远端 SDK。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.21: MCP server 名 cindy_browser → beatrice_browser。daemon 按 CALLBACK_MCP_SERVERS
+ * 注入回连 env,旧 bundle 对不上新名字。加法变更,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 3 as const;
 
@@ -47,7 +50,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.20' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.21' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -148,7 +151,7 @@ export const METHODS = {
   ISSUE_SUBMIT: 'issue/submit',
 
   /**
-   * 桌面能力 MCP 的透传入口(当前:cindy_browser)。调用方同样是节点上的 bundle,
+   * 桌面能力 MCP 的透传入口(当前:beatrice_browser)。调用方同样是节点上的 bundle,
    * 但它比 helper 更彻底 —— 连工具面都不知道:listTools / callTool 原样转给
    * daemon, daemon 找到 attached desktop 再 reverse-RPC, 由桌面的进程内 MCP
    * server 真正执行(操作用户本机的 Chrome)。
@@ -199,7 +202,7 @@ export const SERVER_METHODS = {
    */
   ISSUE_SUBMIT: 'issue/submit',
   /**
-   * 节点上的能力 bundle(cindy_browser)收到 listTools / callTool —— daemon 原样
+   * 节点上的能力 bundle(beatrice_browser)收到 listTools / callTool —— daemon 原样
    * 转给 desktop, desktop 用进程内的同名 MCP server 实际执行并回传结果。
    * daemon 全程不解释 payload。
    */
@@ -494,9 +497,9 @@ export const BEATRICE_HELPER_SESSION_ENV = 'CC_MGR_SESSION_ID';
 
 /**
  * 浏览器自动化 bundle 的 MCP server 名。必须与本机会话逐字同名 —— 工具全名
- * (`mcp__cindy_browser__call_tool`)进权限规则和提示词, 换名字等于换了一套工具。
+ * (`mcp__beatrice_browser__call_tool`)进权限规则和提示词, 换名字等于换了一套工具。
  */
-export const BEATRICE_BROWSER_MCP_SERVER = 'cindy_browser';
+export const BEATRICE_BROWSER_MCP_SERVER = 'beatrice_browser';
 
 /**
  * 直接操作电脑(CUA)的 MCP server 名。同样必须与本机会话逐字同名 —— 而且这项
@@ -539,7 +542,7 @@ export function mcpProxyForwardTimeoutMs(op: McpProxyOp): number {
 
 export interface McpProxyParams {
   sessionId: string;
-  /** 目标 MCP server 名(桌面按名字找进程内实例),当前只有 cindy_browser。 */
+  /** 目标 MCP server 名(桌面按名字找进程内实例),当前只有 beatrice_browser。 */
   server: string;
   op: McpProxyOp;
   /** MCP 请求 params 原样透传;listTools 通常为空。 */

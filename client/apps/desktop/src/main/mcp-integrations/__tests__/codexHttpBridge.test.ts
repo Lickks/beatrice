@@ -402,7 +402,7 @@ describe('codexHttpBridge', () => {
     // params._meta.threadId) alongside a well-attributed tools/call used to
     // collapse extractCodexThreadId() to undefined for the WHOLE batch, so the
     // transport ran without runWithLiziMcpSessionContext. Providers reading the
-    // context (cindy_browser's __mcpSessionId) then fell back to host-side
+    // context (beatrice_browser's __mcpSessionId) then fell back to host-side
     // UI-focus inference — the cross-session routing bug, via batches.
     bridge = await startCodexHttpBridge({
       serverFactories: { cindy_test: createTestServer },

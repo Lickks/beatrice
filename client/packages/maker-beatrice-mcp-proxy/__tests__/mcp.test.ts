@@ -20,7 +20,7 @@ vi.mock('../src/forward.js', () => ({ forwardMcpRequest }));
 
 const { createBeatriceMcpProxyServer } = await import('../src/mcp.js');
 
-async function connectShell(proxied = 'cindy_browser'): Promise<Client> {
+async function connectShell(proxied = 'beatrice_browser'): Promise<Client> {
   const server = createBeatriceMcpProxyServer({
     sockPath: '/tmp/x.sock',
     sessionId: 's-1',
@@ -94,7 +94,7 @@ describe('桌面能力 MCP 的节点壳', () => {
 describe('parseServerArg', () => {
   it('只接受协议名单内的 server 名', async () => {
     const { parseServerArg } = await import('../src/server-arg.js');
-    expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_browser'])).toBe('cindy_browser');
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_browser'])).toBe('beatrice_browser');
     expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_computer'])).toBe('beatrice_computer');
     // 名单外的名字一律拒绝 —— daemon 那侧也不会认, 早失败好过起一个死壳。
     expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_memory'])).toBeNull();

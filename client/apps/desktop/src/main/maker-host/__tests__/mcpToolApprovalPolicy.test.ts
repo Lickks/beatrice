@@ -52,7 +52,7 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__cindy__ghost_list',
       'mcp__cindy__ghost_info',
       'mcp__cindy__ghost_forge_guide',
-      'mcp__cindy_browser__list_tools',
+      'mcp__beatrice_browser__list_tools',
       'mcp__cindy_android__list_tools',
       'mcp__cindy_ios_simulator__list_tools',
       'mcp__beatrice_computer__list_tools',
@@ -90,7 +90,7 @@ describe('desktop Claude read-only allowlist', () => {
     expect(getDesktopClaudeAllowedTools()).not.toContain('mcp__beatrice_host__host_exec');
     expect(getDesktopClaudeMcpAskModeTools()).toEqual(['mcp__beatrice_host__host_exec']);
     expect(getDesktopClaudeMcpSkipApprovalTools()).toEqual([
-      'mcp__cindy_browser__call_tool',
+      'mcp__beatrice_browser__call_tool',
       'mcp__beatrice_computer__call_tool',
       'mcp__beatrice_issue__submit_feedback',
     ]);
@@ -128,7 +128,7 @@ describe('desktop MCP approval policy', () => {
   it('auto-approves only explicitly reviewed builtin servers', () => {
     for (const serverName of [
       'cindy_android',
-      'cindy_browser',
+      'beatrice_browser',
       'beatrice_computer',
       'cindy_feishu_bot',
       'cindy_slack',
@@ -339,11 +339,11 @@ describe('desktop MCP approval policy', () => {
   });
 
   it('auto-approves the browser call_tool entry that Claude used to prompt for every time', () => {
-    // 回归锚点: cindy_browser 的真实动作全部走 call_tool。Claude 侧过去只静态放行
+    // 回归锚点: beatrice_browser 的真实动作全部走 call_tool。Claude 侧过去只静态放行
     // list_tools, 于是每次 navigate / snapshot / click 都弹一次窗。
     expect(
       getDesktopMcpToolApprovalPolicy({
-        serverName: 'cindy_browser',
+        serverName: 'beatrice_browser',
         toolName: 'call_tool',
         toolParams: { name: 'browser', args: { action: 'navigate', url: 'https://example.com' } },
       }),

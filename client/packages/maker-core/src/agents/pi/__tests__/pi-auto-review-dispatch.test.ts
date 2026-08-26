@@ -1161,7 +1161,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
    */
   it('settles an in-flight permission card when the mode widens to Full access', async () => {
     const handle = await start('ask', undefined, false, {
-      serverNames: ['cindy_browser'],
+      serverNames: ['beatrice_browser'],
       // prompt(非 prompt-each-time)→ 放宽档位时接受替用户放行。
       policy: () => 'prompt',
     });
@@ -1175,7 +1175,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
       // 卡挂着不回答 —— 模拟用户没点按钮,直接去改权限档。
       return await new Promise(() => {});
     });
-    firePermissionRequest('r26', 'mcp__cindy_browser__call_tool', { name: 'browser' });
+    firePermissionRequest('r26', 'mcp__beatrice_browser__call_tool', { name: 'browser' });
     await flush();
     expect(cardShown).toBe(true);
     // 此刻还没有回帧:调用正等在卡上。
@@ -1197,11 +1197,11 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
    */
   it('denies a pending card when switching to Auto instead of rubber-stamping it', async () => {
     const handle = await start('ask', undefined, false, {
-      serverNames: ['cindy_browser'],
+      serverNames: ['beatrice_browser'],
       policy: () => 'prompt',
     });
     handle.setInteractionResolver?.(async () => await new Promise(() => {}));
-    firePermissionRequest('r28', 'mcp__cindy_browser__call_tool', { name: 'browser' });
+    firePermissionRequest('r28', 'mcp__beatrice_browser__call_tool', { name: 'browser' });
     await flush();
     await handle.setPermissionMode?.('auto');
     expect(await waitForResponse('r28')).toEqual({

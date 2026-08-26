@@ -878,7 +878,7 @@ async function readJsonBody(
  * each `tools/call` independently for exactly that reason. If such a sibling
  * were allowed to collapse the whole batch to `undefined`, a perfectly
  * well-attributed `tools/call` would run with NO AsyncLocalStorage context, and
- * every built-in provider that reads it (cindy_browser's `__mcpSessionId`,
+ * every built-in provider that reads it (beatrice_browser's `__mcpSessionId`,
  * cindy_android, …) would silently fall back to host-side UI-focus inference —
  * i.e. the cross-session routing bug, just reachable only via batches. So
  * threadId-less non-tool messages are skipped here.
