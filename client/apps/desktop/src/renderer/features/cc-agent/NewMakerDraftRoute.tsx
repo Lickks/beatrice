@@ -62,6 +62,12 @@ import { useProviderOnboarding } from '@/hooks/useProviderOnboarding';
 import { ConnectProviderCard } from '@/components/onboarding/ConnectProviderCard';
 import { InheritedSubscriptionNotice } from '@/components/onboarding/InheritedSubscriptionNotice';
 import { PromotionalGrantNotice } from '@/components/onboarding/PromotionalGrantNotice';
+import { importLocalProjectToAwb } from '@/lib/awbImportLocalProject';
+import { AwbSshBrowseDialog } from '@/components/settings/AwbSshBrowseDialog';
+import {
+  parseAwbSshBrowseHosts,
+  type AwbSshBrowseHost,
+} from '@/components/settings/awbSshBrowse';
 import { resolveDeviceLinkSubmission } from './deviceLinkCreateArgs';
 import { commitRemoteSessionHandoff } from './remoteSessionHandoff';
 import { AgentSelect } from '@/components/new-chat/AgentSelect';
@@ -88,6 +94,7 @@ import { useCCSessions } from '@/hooks/useCCSessions';
 import * as sessionService from '@/lib/sessionService';
 import { sessionsStore } from '@/lib/sessionsStore';
 import { isAwbWorkspacePath } from '@/hooks/useAwbWorkspaceProjects';
+import { parseSshProjectWorkingDir, buildSshProjectWorkingDir } from '../../../shared/awbProfile';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { catalogContainsModel } from '../../../shared/awbRemoteCatalog';
@@ -229,6 +236,8 @@ import {
   getProjectPickerDisplayName,
   useProjectPickerOptions,
 } from '@/hooks/useProjectPickerOptions';
+import { useKnownAwbProjects, refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
+import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { useDeviceLinkProjects } from '@/hooks/useDeviceLinkProjects';
 import {
   resolveFastSupported,
@@ -642,6 +651,9 @@ export function NewMakerDraftRoute() {
   const { devices: selectableDevices, loaded: selectableDevicesLoaded } = useSelectableDevices();
   const [addRemoteProjectOpen, setAddRemoteProjectOpen] = useState(false);
   const [addRemoteProjectDeviceId, setAddRemoteProjectDeviceId] = useState<string | null>(null);
+  // AWB 产品模式「添加远程项目」:走 Server SSH 主机浏览,不读本机 SSH 池。
+  const [sshBrowseOpen, setSshBrowseOpen] = useState(false);
+  const [sshBrowseHosts, setSshBrowseHosts] = useState<AwbSshBrowseHost[]>([]);
   const outletContext = useOutletContext<{
     rightSidebarCollapsed?: boolean;
     onToggleRightSidebar?: () => void;
@@ -1035,6 +1047,21 @@ export function NewMakerDraftRoute() {
     deviceId: collabEntry.policyDeviceId ?? null,
   });
   const projectPickerOptions = useProjectPickerOptions();
+  // 新会话下拉在产品模式下合并 SSH 项目(`useProjectPickerOptions` 是调度共用的共享源,
+  // 只列 AWB 工作区,不在这里加 SSH 行——调度语义保持「只选已有工作区」)。
+  const knownAwbProjects = useKnownAwbProjects();
+  const productSshProjectOptions = useMemo<FolderPickerOption[]>(() => {
+    if (!awbRequireRemoteWorkspace()) return [];
+    return knownAwbProjects
+      .filter((project) => project.host && project.workingDir.startsWith('ssh://'))
+      .map((project) => ({
+        key: `ssh:${project.workingDir}`,
+        path: project.workingDir,
+        name: project.name,
+        description: project.hostLabel ?? project.host ?? '',
+        sshProject: true,
+      }));
+  }, [knownAwbProjects]);
   /**
    * 项目 picker 的数据源随**当前设备**切换(#807 方案 B):本机 → 本机最近项目;
    * 对端 → 经隧道拉那台设备的 recent_workdirs。两者不并列显示,列表长度因此恒定。
@@ -1052,7 +1079,7 @@ export function NewMakerDraftRoute() {
   );
   const activeProjectOptions = effectiveDeviceLinkDeviceId
     ? deviceLinkProjects
-    : projectPickerOptions;
+    : [...projectPickerOptions, ...productSshProjectOptions];
   const folderPickerDeviceScope = useMemo<FolderPickerDeviceScope | undefined>(
     () =>
       effectiveDeviceLinkDeviceId
@@ -2107,11 +2134,13 @@ export function NewMakerDraftRoute() {
 
       // AWB product path: workspace picker rows are `awb://<name>`. Bind remoteHostId
       // so send/create does not hit LOCAL_WORKSPACE_DISABLED. device-link stays null host
-      // (device id carries identity); non-awb paths clear host (local / dialogue).
+      // (device id carries identity); SSH projects carry the host parsed from ssh://<host>/dir;
+      // other paths clear host (local / dialogue).
+      const sshProject = req.deviceId == null ? parseSshProjectWorkingDir(req.workingDir) : null;
       const nextRemoteHostId =
         req.deviceId == null && isAwbWorkspacePath(req.workingDir)
           ? AWB_REMOTE_HOST_ID
-          : null;
+          : sshProject?.host ?? null;
 
       patchDraft({
         // 设备字段**必须显式带上**:store 的不变量是「改 workingDir 又不带设备字段就清设备」
@@ -2644,10 +2673,59 @@ export function NewMakerDraftRoute() {
     },
     [effectiveDeviceLinkDeviceId, applyDraftTarget],
   );
-  const handleOpenRemoteProject = useCallback((deviceId?: string) => {
-    setAddRemoteProjectDeviceId(deviceId ?? null);
-    setAddRemoteProjectOpen(true);
-  }, []);
+  // 产品模式:从 Server 读 SSH 主机清单,打开 AWB 目录浏览(不是 Cindy 的本机 SSH 池)。
+  const handleOpenRemoteProject = useCallback(
+    async (deviceId?: string) => {
+      if (awbRequireRemoteWorkspace() && !deviceId) {
+        try {
+          const res = await window.electronAPI.awb.rpc('ssh_host_list', {});
+          const hosts = parseAwbSshBrowseHosts(
+            (res as { result?: unknown } | null)?.result ?? res,
+          );
+          if (hosts.length === 0) {
+            toast.warning(
+              t('ccAgent.draft.noSshHostsYet', {
+                defaultValue: '还没有 SSH 主机。请先在「远程连接」里添加主机。',
+              }),
+            );
+            setFolderPickerOpen(false);
+            navigate('/settings?tab=remote-control');
+            return;
+          }
+          setSshBrowseHosts(hosts);
+          setSshBrowseOpen(true);
+          setFolderPickerOpen(false);
+          return;
+        } catch (err) {
+          log.warn('ssh_host_list failed in draft picker', err);
+          toast.error(
+            t('ccAgent.draft.sshHostListFailed', {
+              defaultValue: '读取 SSH 主机失败，请稍后重试。',
+            }),
+          );
+          return;
+        }
+      }
+      setAddRemoteProjectDeviceId(deviceId ?? null);
+      setAddRemoteProjectOpen(true);
+    },
+    [navigate, t],
+  );
+
+  // 产品模式「选择其他项目文件夹」:上传本机目录成 AWB 工作区,并把当前草稿绑到新工作区,
+  // 人留在 /cc-agent/new(与侧栏「新建项目」的消息闭环一致,区别只是不立即建会话)。
+  const handleImportLocalFolder = useCallback(async () => {
+    const outcome = await importLocalProjectToAwb(t);
+    if (!outcome.ok) {
+      if (outcome.reason === 'unconfigured') {
+        navigate('/settings?tab=remote-control');
+      } else if (outcome.message) {
+        toast.error(outcome.message);
+      }
+      return;
+    }
+    applyDraftTarget({ workingDir: outcome.imported.workingDir });
+  }, [applyDraftTarget, navigate, t]);
   /**
    * 选工作区。设备维度已经由设备 pill 定好(#807 方案 B),所以这里**只换 workingDir** ——
    * 不再需要「选中远程行 → 异步切设备」那套隧道往返,也因此不再需要期间禁用输入框。
@@ -4765,14 +4843,21 @@ export function NewMakerDraftRoute() {
                   deviceScope={folderPickerDeviceScope}
                   onRemoveRemoteProject={removeRemoteProject}
                   hideLocalWorkspaceActions={awbRequireRemoteWorkspace()}
-                  // 仅在有可用远程目标时暴露「添加远程项目」入口(SSH ready 主机 / device-link 可控设备)。
-                  // 已经选定对端设备时无条件下发:此时浏览目标是明确的那台机器,不该再受
+                  // 产品模式:「选择其他项目文件夹」= 上传本机目录成 AWB 工作区并绑草稿。
+                  onImportLocalFolder={
+                    awbRequireRemoteWorkspace() ? handleImportLocalFolder : undefined
+                  }
+                  // 「添加远程项目」入口在产品模式下总是下发(走 AWB SSH 浏览,无主机时
+                  // 引导去设置页添加);非产品模式仍按既有 gate(SSH ready 主机 / device-link)。
+                  // 已选定对端设备时无条件下发:此时浏览目标是明确的那台机器,不该再受
                   // hasAnyRemoteTarget 影响 —— 它会在该设备离线时变 false,把「浏览文件夹」推回
                   // 本机原生对话框(见 FolderPickerPopover.handleChooseDifferent 的同款防护)。
                   onAddRemoteProject={
-                    hasAnyRemoteTarget || folderPickerDeviceScope
+                    awbRequireRemoteWorkspace()
                       ? handleOpenRemoteProject
-                      : undefined
+                      : hasAnyRemoteTarget || folderPickerDeviceScope
+                        ? handleOpenRemoteProject
+                        : undefined
                   }
                   side="bottom"
                   align="end"
@@ -5057,6 +5142,19 @@ export function NewMakerDraftRoute() {
           // 里还有一道 fail-closed 兜底,防非 UI 路径漏进 Pi+SSH。
           agentVendor={draft.vendor}
           onProjectAdded={handleRemoteProjectAdded}
+        />
+
+        {/* AWB 产品模式「添加远程项目」:Server SSH 主机目录浏览,加完刷新已知项目列表,
+            并把草稿绑到新加的 SSH 项目(人留在创建页,发首条消息时走既有 SSH 链路)。 */}
+        <AwbSshBrowseDialog
+          open={sshBrowseOpen}
+          host={null}
+          hosts={sshBrowseHosts}
+          onOpenChange={setSshBrowseOpen}
+          onAdded={refreshKnownAwbProjects}
+          onProjectAdded={(hostId, dir) => {
+            applyDraftTarget({ workingDir: buildSshProjectWorkingDir(hostId, dir) });
+          }}
         />
       </div>
     </TopRightChipStackProvider>

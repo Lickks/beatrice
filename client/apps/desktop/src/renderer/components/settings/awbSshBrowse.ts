@@ -73,3 +73,38 @@ export function parseSshListResult(raw: unknown, fallbackPath: string): AwbSshLi
     entries: Array.isArray(rec.entries) ? (rec.entries as AwbSshListResult['entries']) : [],
   };
 }
+
+export interface AwbSshBrowseHost {
+  id: string;
+  host: string;
+  port: number;
+  user: string;
+  projects: Array<{ dir: string }>;
+}
+
+/**
+ * 解析 `ssh_host_list` 返回的 hosts,只取浏览需要的字段。新会话下拉「添加远程项目」
+ * 与设置页按行打开共用同一份解析,字段缺省时给安全默认值。
+ */
+export function parseAwbSshBrowseHosts(raw: unknown): AwbSshBrowseHost[] {
+  const rec = raw && typeof raw === 'object' ? (raw as { hosts?: unknown }) : {};
+  const list = Array.isArray(rec.hosts) ? rec.hosts : [];
+  const hosts: AwbSshBrowseHost[] = [];
+  for (const item of list) {
+    const id = String((item as { id?: unknown })?.id ?? '').trim();
+    if (!id) continue;
+    const projects = Array.isArray((item as { projects?: unknown })?.projects)
+      ? ((item as { projects?: unknown }).projects as Array<Record<string, unknown>>)
+          .map((p) => ({ dir: String(p?.dir ?? '').trim() }))
+          .filter((p) => p.dir)
+      : [];
+    hosts.push({
+      id,
+      host: String((item as { host?: unknown })?.host ?? '').trim(),
+      port: Number((item as { port?: unknown })?.port ?? 22),
+      user: String((item as { user?: unknown })?.user ?? '').trim(),
+      projects,
+    });
+  }
+  return hosts;
+}

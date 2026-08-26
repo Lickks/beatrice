@@ -22,21 +22,18 @@ import {
   parentOf,
   parseSshListResult,
   type AwbSshBrowseEntry,
+  type AwbSshBrowseHost,
 } from './awbSshBrowse';
-
-export interface AwbSshBrowseHost {
-  id: string;
-  host: string;
-  port: number;
-  user: string;
-  projects: Array<{ dir: string }>;
-}
 
 interface Props {
   open: boolean;
   host: AwbSshBrowseHost | null;
+  /** 多主机入口(如新会话下拉「添加远程项目」):传了就在标题下渲染主机下拉。 */
+  hosts?: AwbSshBrowseHost[];
   onOpenChange: (open: boolean) => void;
   onAdded: () => Promise<void> | void;
+  /** `ssh_project_add` 成功后的回调,带 (hostId, dir) 供调用方绑草稿等。 */
+  onProjectAdded?: (hostId: string, dir: string) => void | Promise<void>;
 }
 
 async function rpc(method: string, params?: Record<string, unknown>): Promise<unknown> {
@@ -48,7 +45,14 @@ function errorMessage(err: unknown): string {
   return String(err instanceof Error ? err.message : err);
 }
 
-export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props) {
+export function AwbSshBrowseDialog({
+  open,
+  host,
+  hosts,
+  onOpenChange,
+  onAdded,
+  onProjectAdded,
+}: Props) {
   const { t } = useTranslation();
   const pathInputRef = useRef<HTMLInputElement>(null);
   const requestSeqRef = useRef(0);
@@ -60,9 +64,14 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
+  // 多主机模式下当前浏览的主机 id;单主机(设置页按行)恒等于 host.id。
+  const [selectedHostId, setSelectedHostId] = useState<string>(host?.id ?? '');
 
-  const hostId = host?.id ?? '';
-  const existingDirs = host?.projects.map((project) => project.dir) ?? [];
+  const hostList = hosts && hosts.length > 0 ? hosts : host ? [host] : [];
+  const activeHost =
+    hostList.find((h) => h.id === selectedHostId) ?? hostList[0] ?? null;
+  const hostId = activeHost?.id ?? '';
+  const existingDirs = activeHost?.projects.map((project) => project.dir) ?? [];
   const entries = listedPath
     ? filterBrowsableEntries(rawEntries, listedPath, showHidden)
     : [];
@@ -93,8 +102,11 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
     [hostId, t],
   );
 
+  // 打开时同步到初始主机;多主机下拉切主机后重新列 `~`。
   useEffect(() => {
-    if (!open || !hostId) return;
+    if (!open) return;
+    const initialId = host?.id ?? hostList[0]?.id ?? '';
+    setSelectedHostId(initialId);
     requestSeqRef.current += 1;
     setPath('');
     setListedPath('');
@@ -102,8 +114,22 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
     setError(null);
     setShowHidden(false);
     setBusy(false);
-    void listDir('~');
-  }, [open, hostId, listDir]);
+    if (initialId) void listDir('~');
+    // 只在 open / 外部 host / hostList 首项变化时重列;切主机走 handleHostChange。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, host?.id]);
+
+  const handleHostChange = (nextId: string) => {
+    if (nextId === selectedHostId) return;
+    setSelectedHostId(nextId);
+    requestSeqRef.current += 1;
+    setPath('');
+    setListedPath('');
+    setRawEntries([]);
+    setError(null);
+    setBusy(false);
+    if (nextId) void listDir('~');
+  };
 
   const enter = useCallback(
     (next: string) => {
@@ -140,16 +166,17 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
       await rpc('ssh_project_add', { host: hostId, dir: resolved });
       toast.success(t('settings.remoteControl.awbHosts.browseDialog.added'));
       await onAdded();
+      await onProjectAdded?.(hostId, resolved);
       onOpenChange(false);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
-  }, [existingDirs, hostId, onAdded, onOpenChange, path, t]);
+  }, [existingDirs, hostId, onAdded, onOpenChange, onProjectAdded, path, t]);
 
-  const hostLabel = host
-    ? `${host.user}@${host.host}:${host.port}`
+  const hostLabel = activeHost
+    ? `${activeHost.user}@${activeHost.host}:${activeHost.port}`
     : '';
 
   return (
@@ -185,7 +212,7 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('settings.remoteControl.awbHosts.browseDialog.title')}
-                {host ? ` · ${host.id}` : ''}
+                {activeHost ? ` · ${activeHost.id}` : ''}
               </Dialog.Title>
               <Dialog.Close asChild disabled={busy}>
                 <button
@@ -199,7 +226,24 @@ export function AwbSshBrowseDialog({ open, host, onOpenChange, onAdded }: Props)
                 </button>
               </Dialog.Close>
             </div>
-            {hostLabel ? (
+            {hostList.length > 1 ? (
+              <select
+                value={activeHost?.id ?? ''}
+                onChange={(e) => handleHostChange(e.target.value)}
+                disabled={busy}
+                className="mt-2 h-8 w-full max-w-[280px] rounded-lg border bg-transparent px-2 text-13 outline-none"
+                style={{
+                  borderColor: 'var(--border-default, #d4d4d4)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {hostList.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.id}
+                  </option>
+                ))}
+              </select>
+            ) : hostLabel ? (
               <p className="text-12" style={{ color: 'var(--text-tertiary)' }}>
                 {hostLabel}
               </p>

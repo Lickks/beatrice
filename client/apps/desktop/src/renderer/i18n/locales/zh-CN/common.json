@@ -456,11 +456,11 @@
         },
         "presetsUi": {
           "default": "Inter（默认）",
-          "codexStyle": "Codex 风格",
+          "codexStyle": "系统字体",
           "harmonyOS": "鸿蒙字体（旧版默认）"
         },
         "presetsCode": {
-          "default": "Codex 风格（默认）",
+          "default": "系统等宽（默认）",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {
@@ -709,7 +709,7 @@
       "description": "这里是 {{appName}} 的 overview，用来说明进入应用后如何开始，以及更推荐的工作方式。",
       "gettingStarted": {
         "title": "快速开始",
-        "step1": "先新建一个任务，告诉 Claude Code 或 Codex 你要完成的目标。",
+        "step1": "先新建一个任务，告诉 Claude Code 你要完成的目标。",
         "step2": "如果你的工作和项目代码有关，先选择工作目录，再让它读文件、解释代码或修改实现。",
         "step3": "把对话区当作持续推进工作的地方：提出任务、查看结果、根据结果继续推进。"
       },
@@ -729,7 +729,7 @@
       },
       "qnaTitle": "直接提问",
       "qnaDescription": "如果 overview 里没有覆盖到你的问题，可以直接问我该怎么做。",
-      "qnaPlaceholder": "例如：如何导入 codex 任务",
+      "qnaPlaceholder": "例如：如何导入历史任务",
       "qnaSend": "发送",
       "qnaPending": "正在整理答案…",
       "qnaNoAnswer": "暂时还没有可靠答案，你可以换个说法再问一次。",
@@ -2419,7 +2419,7 @@
       "title": "个性化",
       "subtitle": "自定义提示词",
       "description": "为你的助手提供额外的指令和上下文。",
-      "placeholder": "在这里输入自定义指令，会追加到 Claude / Codex 的系统提示词末尾。\n\n· 仅对 {{appName}} 内嵌的 Agent 会话生效；已有会话维持启动时快照，修改后下一个新会话才应用。\n· 想让所有 Claude Code 会话(含终端直跑、其他 IDE)硬性生效：在 ~/.claude/settings.json 里配 SessionStart hook(harness 级强制)。\n· Codex CLI 可在 ~/.codex/hooks.json 配 SessionStart hook 强制注入(harness 级，和 CC 同款)；或通过 ~/.codex/AGENTS.md 自动加载(软约束，模型可能忽略)。",
+      "placeholder": "在这里输入自定义指令，会追加到 Claude Code 的系统提示词末尾。\n\n· 仅对 {{appName}} 内嵌的 Agent 会话生效；已有会话维持启动时快照，修改后下一个新会话才应用。\n· 想让所有 Claude Code 会话(含终端直跑、其他 IDE)硬性生效：在 ~/.claude/settings.json 里配 SessionStart hook(harness 级强制)。",
       "ariaLabel": "自定义指令",
       "save": "保存",
       "overLimit": " — 已超出长度限制",
@@ -3851,7 +3851,7 @@
     },
     "mcp": {
       "title": "外部工具",
-      "subtitle": "接入你自己的远程 MCP 服务器。HTTP / Streamable HTTP 服务器 Claude 和 Codex 均可调用；SSE 仅支持 Claude。",
+      "subtitle": "接入你自己的远程 MCP 服务器。HTTP / Streamable HTTP / SSE 三种协议 Claude 均可调用。",
       "cancel": "取消",
       "save": "保存",
       "editAria": "编辑",
@@ -3875,7 +3875,7 @@
         "tokenPlaceholder": "填入鉴权 token",
         "tokenEditPlaceholder": "留空将删除已存 token",
         "tokenSaved": "已保存",
-        "tokenHelp": "用于鉴权：Claude 会作为 Authorization: Bearer 头发送；Codex 仅支持 Bearer 型鉴权。",
+        "tokenHelp": "用于鉴权：Claude 会作为 Authorization: Bearer 头发送。",
         "headers": "请求头(可选)",
         "headerNamePlaceholder": "Header 名",
         "headerValuePlaceholder": "值",
@@ -7058,7 +7058,9 @@
       "remoteProjectBanner": "在 {{device}} 的 {{project}} 中新建任务",
       "remoteDialogueBanner": "在 {{device}} 上新建对话（不绑定项目）",
       "localWorkspaceDisabled": "产品模式不支持本地项目。请用侧边栏「新建项目」上传到 AWB，或添加 SSH 远程项目。",
-      "dialogueDisabled": "产品模式已关闭无工作区对话。请用「新建项目」上传到 AWB 或添加 SSH 远程项目。"
+      "dialogueDisabled": "产品模式已关闭无工作区对话。请用「新建项目」上传到 AWB 或添加 SSH 远程项目。",
+      "noSshHostsYet": "还没有 SSH 主机。请先在「远程连接」里添加主机。",
+      "sshHostListFailed": "读取 SSH 主机失败，请稍后重试。"
     },
     "jumpSession": {
       "emptyId": "请输入要跳转的任务 ID",
@@ -7681,7 +7683,7 @@
     },
     "empty": {
       "promptHeading": "暂无自动化",
-      "promptDescription": "创建一个 cron 自动化，让 Claude Code 或 Codex 按计划执行你的 Prompt。"
+      "promptDescription": "创建一个 cron 自动化，让 Claude Code 按计划执行你的 Prompt。"
     },
     "usageLimitRecovery": {
       "name": "用量恢复后继续任务",
@@ -7856,7 +7858,7 @@
         "titleCreate": "创建自动化",
         "titleProjectCreate": "新建项目自动化",
         "titleProjectEdit": "编辑项目自动化",
-        "subtitle": "用 Claude 或 Codex 按计划运行 Prompt。",
+        "subtitle": "用 Claude 按计划运行 Prompt。",
         "subtitleFromGhost": "「{{name}}」请你新建一个自动化。选好模型后保存即可生效。",
         "save": "保存",
         "create": "创建",

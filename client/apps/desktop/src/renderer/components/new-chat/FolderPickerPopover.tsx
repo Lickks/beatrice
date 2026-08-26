@@ -50,6 +50,8 @@ export interface FolderPickerOption {
   };
   /** true = AWB Server 工作区行(`awb://<name>`)。行尾的 X 对它是「删除项目」。 */
   awbWorkspace?: boolean;
+  /** true = SSH 项目行(`ssh://<host>/<dir>`)。移除走侧栏右键,下拉不给删除。 */
+  sshProject?: boolean;
 }
 
 /**
@@ -146,6 +148,12 @@ interface FolderPickerPopoverProps {
    * and "add remote project" (SSH) entry.
    */
   hideLocalWorkspaceActions?: boolean;
+  /**
+   * AWB 产品模式下「选择其他项目文件夹」的替代动作:上传本机目录成 Server 工作区,
+   * 再把草稿绑到新工作区。传入时即便 hideLocalWorkspaceActions 也显示该入口,
+   * 点击走本回调而不是原生本机目录对话框(那会把本机路径配到远程会话上)。
+   */
+  onImportLocalFolder?: () => void | Promise<void>;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
@@ -162,6 +170,7 @@ export function FolderPickerPopover({
   onRemoveRemoteProject,
   onAddRemoteProject,
   hideLocalWorkspaceActions = false,
+  onImportLocalFolder,
   side,
   align = 'end',
   sideOffset = 4,
@@ -207,9 +216,11 @@ export function FolderPickerPopover({
   };
 
   const renderProject = (project: FolderPickerOption) => {
-    const canRemove = project.awbWorkspace
-      ? isAwbWorkspaceDeletable(awbWorkspaceNameFromWorkingDir(project.path))
-      : !project.remoteDevice || onRemoveRemoteProject !== undefined;
+const canRemove = project.awbWorkspace
+    ? isAwbWorkspaceDeletable(awbWorkspaceNameFromWorkingDir(project.path))
+    : !project.remoteDevice && !project.sshProject
+      ? true
+      : onRemoveRemoteProject !== undefined;
     return (
       /* 行容器**不可交互**(Codex review P1):选择与删除是**兄弟**控件。
          之前为了避开 <button> 里嵌 <button> 的非法 HTML,把外层改成 div[role="button"] ——
@@ -325,6 +336,13 @@ export function FolderPickerPopover({
     // 同名无关目录里建会话」。远程语境下宁可什么都不做,也绝不能开本机 picker。
     if (deviceScope) {
       onAddRemoteProject?.(deviceScope.deviceId);
+      onOpenChange(false);
+      return;
+    }
+    if (onImportLocalFolder) {
+      // AWB 产品模式:上传本机目录到 Server 工作区并绑草稿(见 NewMakerDraftRoute)。
+      // 绝不能开本机原生目录对话框把控制端路径配到 awb:// 会话上。
+      await onImportLocalFolder();
       onOpenChange(false);
       return;
     }
@@ -503,8 +521,9 @@ export function FolderPickerPopover({
           </>
         )}
 
-        {/* Choose a different folder — hidden in product mode (local workspace disabled). */}
-        {(!hideLocalWorkspaceActions || deviceScope) && (
+        {/* Choose a different folder — hidden in product mode (local workspace disabled),
+            unless the caller hooks onImportLocalFolder (AWB upload-and-bind). */}
+        {(!hideLocalWorkspaceActions || deviceScope || onImportLocalFolder) && (
           <button
             type="button"
             onClick={handleChooseDifferent}

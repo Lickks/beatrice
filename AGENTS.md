@@ -172,6 +172,8 @@ feat(awb): daemon no-strip-env + claude_bin capability
 | 新建 / 添加远程 | device-link 对端设备目标 | AWB 编译 flavor 不装载 device-link runtime；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
 | 侧栏会话菜单 | 「导出会话」.cshare | `SessionItem.canExportShare` 要求 `!remoteHostId`，AWB 行自动没这项 |
+| 侧栏会话筛选 | 「Codex」筛选档 | `ConversationSearchBox` / `SidebarFilterPopover` 的 Agent 筛选列表在产品模式过滤掉 `codex` |
+| 侧栏项目右键 | 「同步此项目的 Codex 任务」 | `ProjectNode` 产品模式不渲染该菜单项 |
 | 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |
 | Skillhub 市场 | xd 组织内部市场 | `canAccessSkillhubMarket` 只认 xd org；AWB 身份是 personal |
 | 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
