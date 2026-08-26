@@ -133,6 +133,7 @@ import { repairForkedClaudeSessionJsonl, type RepairForkedClaudeJsonlResult } fr
 import { ensureClaudeTranscriptInWorkingDir } from './transcript-relocation.js';
 import { findClaudeSessionJsonl } from './claude-projects-fs.js';
 import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js';
+import { isReadOnlyBashCommand } from './turn-change-bash.js';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
 import { translateSdkMessage, newRuntimeState, type TurnState, type RuntimeState } from './translator.js';
 import type { Effort, PermissionMode } from '../../types/common.js';
@@ -1378,6 +1379,10 @@ export class ClaudeCodeAgent extends BaseAgent {
         const toolName = (input as { tool_name?: unknown }).tool_name;
         if (typeof toolName !== 'string' || (toolName !== 'Bash' && !toolName.startsWith('mcp__'))) {
           return { continue: true };
+        }
+        if (toolName === 'Bash') {
+          const command = (input as { tool_input?: Record<string, unknown> }).tool_input?.command;
+          if (isReadOnlyBashCommand(command)) return { continue: true };
         }
         this.deps.turnChangeCapture.noteOpaqueWrite({
           sessionId: captureSessionId,
@@ -2878,8 +2883,9 @@ export class ClaudeCodeAgent extends BaseAgent {
                   });
                 }
               } else if (
-                remoteToolName === 'Bash' ||
-                remoteToolName.startsWith('mcp__')
+                remoteToolName === 'Bash'
+                  ? !isReadOnlyBashCommand((params.input ?? {}).command)
+                  : remoteToolName.startsWith('mcp__')
               ) {
                 try {
                   this.deps.turnChangeCapture.noteOpaqueWrite({
