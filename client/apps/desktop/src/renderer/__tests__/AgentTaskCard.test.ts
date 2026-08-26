@@ -248,6 +248,35 @@ describe('AgentTaskCard', () => {
     expect(stopButton(noSession.container)).toBeNull();
   });
 
+  it('opens the background tasks panel from a bash card without a panel-icon affordance', () => {
+    // 整卡已经是面板入口;右侧 PanelRight 装饰和点击行为重复,后台命令卡不再画它。
+    openBackgroundTasksTabMock.mockClear();
+    const { container } = render(
+      withPanelHost(
+        'session-1',
+        React.createElement(AgentTaskCard, {
+          sessionId: 'session-1',
+          update: {
+            provider: 'claude-code',
+            taskId: 'bash-1',
+            status: 'running',
+            title: 'pnpm test:unit',
+            taskType: 'local_bash',
+          },
+        }),
+      ),
+    );
+    const btn = headerButton(container);
+    expect(btn).not.toBeNull();
+    expect(btn!.querySelector('.lucide-panel-right')).toBeNull();
+    expect(btn!.querySelector('.lucide-chevron-right')).toBeNull();
+    expect(stopButton(container)).not.toBeNull();
+    act(() => {
+      btn!.click();
+    });
+    expect(openBackgroundTasksTabMock).toHaveBeenCalledWith('session-1', { focusTaskId: 'bash-1' });
+  });
+
   // workflow-card:整卡 = 后台任务面板入口 -------------------------------------
   const headerButton = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('button[aria-label="chat.agentTask.openInPanel"]');

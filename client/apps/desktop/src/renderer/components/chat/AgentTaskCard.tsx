@@ -6,7 +6,6 @@ import {
   ChevronRight,
   CircleStop,
   LoaderCircle,
-  PanelRight,
   Square,
   SquareTerminal,
   Workflow,
@@ -364,8 +363,8 @@ export function AgentTaskCard({ toolCall, update, result, subagentModel, session
       {...(toolCall?.clientId ? { 'data-message-client-id': toolCall.clientId } : {})}
     >
       <div className="w-full rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2">
-        {/* 头部按钮:普通卡 = 展开 toggle;workflow 卡 = 打开后台任务面板入口。
-            button 不能嵌套,停止按钮以兄弟节点挂在右侧(仅 running 时出现)。 */}
+        {/* 头部按钮:普通卡 = 展开 toggle;能进面板的 workflow / 后台命令卡整卡打开
+            后台任务面板。button 不能嵌套,停止按钮以兄弟节点挂在右侧(仅 running 时出现)。 */}
         <div className="flex w-full items-start gap-2">
         <button
           type="button"
@@ -438,13 +437,7 @@ export function AgentTaskCard({ toolCall, update, result, subagentModel, session
               </span>
             )}
           </span>
-          {canOpenInPanel ? (
-            <PanelRight
-              size={14}
-              className="mt-1 shrink-0 text-[var(--text-tertiary)]"
-              aria-hidden="true"
-            />
-          ) : (
+          {!canOpenInPanel && (
             <ChevronRight
               size={14}
               className={cn(
