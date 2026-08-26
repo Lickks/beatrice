@@ -340,9 +340,10 @@ export function getCappedDiffForSource({
 export function getNextCappedFileSelection(
   currentId: string | null,
   diffs: readonly Pick<FileDiff, 'id'>[],
+  autoSelectFirst = true,
 ): string | null {
   if (currentId && diffs.some((diff) => diff.id === currentId)) return currentId;
-  return diffs[0]?.id ?? null;
+  return autoSelectFirst ? diffs[0]?.id ?? null : null;
 }
 
 export function scrollElementIntoContainerView(
@@ -740,7 +741,8 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
     [collapsedSet, visibleDiffs],
   );
   const selectedCappedSummaryDiff = currentCapped
-    ? cappedSummaryDiffs.find((diff) => diff.id === selectedCappedFileId) ?? cappedSummaryDiffs[0] ?? null
+    ? cappedSummaryDiffs.find((diff) => diff.id === selectedCappedFileId)
+      ?? (source === 'branch' ? null : cappedSummaryDiffs[0] ?? null)
     : null;
   const expansionDiffs = currentCapped && selectedCappedSummaryDiff ? [selectedCappedSummaryDiff] : visibleDiffs;
   const cappedFileDiffRequest = selectedCappedSummaryDiff ? {
@@ -1183,7 +1185,11 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
 
   useEffect(() => {
     if (!currentCapped) return;
-    const nextId = getNextCappedFileSelection(selectedCappedFileId, cappedSummaryDiffs);
+    const nextId = getNextCappedFileSelection(
+      selectedCappedFileId,
+      cappedSummaryDiffs,
+      source !== 'branch',
+    );
     if (nextId === selectedCappedFileId) return;
     setSelectedCappedFileId(nextId);
     if (nextId && collapsedSet.has(nextId)) {
@@ -1191,12 +1197,13 @@ function GitReviewTabBody({ state, ctx, source, setSource, selectedCommitOid, se
       next.delete(nextId);
       ctx.patchState({ collapsedPaths: Array.from(next) });
     }
-  }, [cappedSummaryDiffs, collapsedSet, ctx, currentCapped, selectedCappedFileId]);
+  }, [cappedSummaryDiffs, collapsedSet, ctx, currentCapped, selectedCappedFileId, source]);
 
   useEffect(() => {
     // 切 source 后 DiffList 重挂载、nonce 去重 ref 归零;残留的
     // jumpRequest 会在切回同 source 时被重放成一次意外跳转,这里清掉。
     setJumpRequest(null);
+    setSelectedCappedFileId(null);
   }, [source]);
 
   useEffect(() => {
@@ -3603,7 +3610,11 @@ export function CappedSourceView({
         <div className="flex h-full min-h-0 min-w-0">
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             {!selectedSummaryDiff ? (
-              <CenteredState icon={<FileDiffIcon size={24} />} title={t('rightSidebar.review.emptyTitle')} desc={t('rightSidebar.review.emptyDescGit')} />
+              <CenteredState
+                icon={<FileDiffIcon size={24} />}
+                title={t('rightSidebar.review.capped.selectFileTitle')}
+                desc={t('rightSidebar.review.capped.selectFileDesc')}
+              />
             ) : loading ? (
               <CappedFileState
                 icon={<Spinner icon={RefreshCw} size={20} />}

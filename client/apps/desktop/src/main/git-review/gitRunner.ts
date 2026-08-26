@@ -53,6 +53,11 @@ export class GitRunError extends Error {
   }
 }
 
+export function isGitStdoutOverflowError(err: unknown): boolean {
+  if (!(err instanceof GitRunError)) return false;
+  return /exceeded (?:stdout limit of \d+ bytes|the \d+-byte review limit)/.test(err.message);
+}
+
 export interface GitRunOptions {
   cwd?: string;
   stdin?: string | Buffer;

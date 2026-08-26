@@ -8,7 +8,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: process.platform === 'win32' ? 60_000 : 30_000 });
 
 import { TestDirectoryTemplate } from '../../../test/vitest/testDirectoryTemplate';
-import { isSafeBranchBaseRef, listBranchBaseCandidates, readBranchDiff } from '../branchReader';
+import { isSafeBranchBaseRef, listBranchBaseCandidates, readBranchDiff, readBranchFileDiff } from '../branchReader';
+import { SINGLE_FILE_CHANGED_BYTES_THRESHOLD } from '../cappedDiff';
 import { runGit } from '../gitRunner';
 import type { ReviewScope } from '../types';
 
@@ -146,6 +147,27 @@ describe('git-review branchReader', () => {
     expect(result.capped).toMatchObject({
       reason: 'deferred',
       files: [{ path: 'feature.txt', status: 'added', additions: 1, deletions: 0 }],
+    });
+  });
+
+  it('uses blob size when a remote branch summary left changedBytes at 0', async () => {
+    const repoPath = await initRepo();
+    await fs.writeFile(path.join(repoPath, 'base.txt'), 'base\n');
+    await commitAll(repoPath, 'root');
+    await runGit(['checkout', '-b', 'feature'], { cwd: repoPath });
+    await fs.writeFile(path.join(repoPath, 'huge.txt'), `${'x'.repeat(SINGLE_FILE_CHANGED_BYTES_THRESHOLD + 1)}\n`);
+    await commitAll(repoPath, 'huge file');
+    const remoteScope = { ...scope(repoPath), source: 'remote' as const, remoteKind: 'awb' as const };
+
+    const summary = await readBranchDiff(remoteScope, 'main');
+    const diff = await readBranchFileDiff(remoteScope, 'main', { path: 'huge.txt', oldPath: null });
+
+    expect(summary.capped?.files[0]).toMatchObject({ path: 'huge.txt', changedBytes: 0 });
+    expect(diff).toMatchObject({
+      path: 'huge.txt',
+      kind: 'too-large',
+      isTooLarge: true,
+      hunks: [],
     });
   });
 

@@ -4952,7 +4952,9 @@
       "capped": {
         "notice": "差异较大，已切换为单文件预览模式：{{count}} 个文件，{{lines}} 行变更。",
         "fileLoading": "正在读取文件差异…",
-        "fileLoadFailed": "无法读取该文件差异"
+        "fileLoadFailed": "无法读取该文件差异",
+        "selectFileTitle": "选择文件查看差异",
+        "selectFileDesc": "在右侧文件树中点选一个文件，再加载它的 diff。"
       },
       "noRenderableDiff": "暂无可渲染的文本 diff",
       "staleDiff": "改动已过期，请刷新后重试。",

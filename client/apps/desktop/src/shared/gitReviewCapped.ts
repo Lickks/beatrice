@@ -19,6 +19,8 @@ export const CAPPED_DIFF_CHANGED_BYTES_THRESHOLD = 12 * 1024 * 1024;
 export const SINGLE_FILE_CHANGED_LINES_THRESHOLD = 15000;
 export const SINGLE_FILE_CHANGED_BYTES_THRESHOLD = 3 * 1024 * 1024;
 export const SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD = 1024 * 1024;
+/** Single-file patch stdout cap. Whole-range bulk reads keep their own larger limit. */
+export const SINGLE_FILE_DIFF_MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 
 // Safety valve only. Normal large diffs should enter capped mode instead of
 // surfacing a hard-reject empty state.

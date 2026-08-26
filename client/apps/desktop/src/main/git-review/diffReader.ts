@@ -5,7 +5,7 @@
  * or partially selected by later M2 operations.
  */
 
-import { runGit, GitRunError } from './gitRunner.js';
+import { runGit, GitRunError, isGitStdoutOverflowError } from './gitRunner.js';
 import { parseGitDiff, parseGitDiffs } from './diffParser.js';
 import {
   lstatReviewWorktreePath,
@@ -21,6 +21,8 @@ import {
   parseNumstat,
   readBlobSizeMap,
   readObjectSizeMap,
+  resolveSingleFileChangedBytes,
+  SINGLE_FILE_DIFF_MAX_STDOUT_BYTES,
   type ParsedNumstat,
   singleFileTooLargeReason,
 } from './cappedDiff.js';
@@ -428,7 +430,7 @@ async function readRawDiff(
   if (file.isUntracked) {
     const { stdout } = await runGit(
       ['diff', ...whitespaceArgs, '--no-ext-diff', '--patch-with-raw', '-z', '--no-color', '--no-index', '--', '/dev/null', file.path],
-      { cwd: repoRoot, allowedExitCodes: [0, 1], maxStdoutBytes: BULK_DIFF_MAX_STDOUT_BYTES },
+      { cwd: repoRoot, allowedExitCodes: [0, 1], maxStdoutBytes: SINGLE_FILE_DIFF_MAX_STDOUT_BYTES },
     );
     return stdout;
   }
@@ -436,7 +438,7 @@ async function readRawDiff(
   const args = ['diff', ...whitespaceArgs, '--no-ext-diff', '--patch-with-raw', '-z', '--no-color', '-M'];
   if (source === 'staged') args.push('--cached');
   args.push('--', ...[file.oldPath, file.path].filter((p): p is string => Boolean(p)).map(literalPathspec));
-  const { stdout } = await runGit(args, { cwd: repoRoot, maxStdoutBytes: BULK_DIFF_MAX_STDOUT_BYTES });
+  const { stdout } = await runGit(args, { cwd: repoRoot, maxStdoutBytes: SINGLE_FILE_DIFF_MAX_STDOUT_BYTES });
   return stdout;
 }
 
@@ -530,6 +532,9 @@ export async function readFileDiff(
       isUntracked: file.isUntracked,
     });
   } catch (err) {
+    if (isGitStdoutOverflowError(err)) {
+      return tooLargeDiff(source, file, classification.size, 'File is too large to render (stdout)');
+    }
     const message = err instanceof GitRunError ? err.stderr || err.message : err instanceof Error ? err.message : String(err);
     return emptyDiff(source, file, { kind: 'unrenderable', size: classification.size, error: message });
   }
@@ -558,23 +563,22 @@ export async function readCappedFileDiff(
   if (!file) return null;
   const summaries = await readDiffSummaryEntries(scope, status, source, options, [file]);
   const summary = summaries.find((item) => item.path === file.path);
-  const changedBytes = summary?.changedBytes ?? 0;
   const preReadTooLarge = singleFileTooLargeReason({
     changedLines: summary?.changedLines ?? 0,
-    changedBytes,
+    changedBytes: summary?.changedBytes ?? 0,
   });
   if (preReadTooLarge) {
-    return tooLargeDiff(source, file, changedBytes, `File is too large to render (${preReadTooLarge})`);
+    return tooLargeDiff(source, file, summary?.changedBytes ?? 0, `File is too large to render (${preReadTooLarge})`);
   }
   const diff = await readFileDiff(scope, source, file, options);
-  const maxLineBytes = maxPatchLineBytes(diff.rawPatch);
+  const changedBytes = resolveSingleFileChangedBytes(summary?.changedBytes, diff.size);
   const postReadTooLarge = singleFileTooLargeReason({
     changedLines: diff.additions + diff.deletions,
-    changedBytes: diff.size ?? changedBytes,
-    maxLineBytes,
+    changedBytes,
+    maxLineBytes: maxPatchLineBytes(diff.rawPatch),
   });
   if (postReadTooLarge) {
-    return tooLargeDiff(source, file, diff.size ?? changedBytes, `File is too large to render (${postReadTooLarge})`);
+    return tooLargeDiff(source, file, changedBytes, `File is too large to render (${postReadTooLarge})`);
   }
   return diff;
 }

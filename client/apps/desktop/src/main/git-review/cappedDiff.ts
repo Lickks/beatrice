@@ -13,6 +13,7 @@ import { runGit } from './gitRunner.js';
 import {
   SINGLE_FILE_CHANGED_BYTES_THRESHOLD,
   SINGLE_FILE_CHANGED_LINES_THRESHOLD,
+  SINGLE_FILE_DIFF_MAX_STDOUT_BYTES,
   SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD,
 } from '../../shared/gitReviewCapped.js';
 export {
@@ -25,6 +26,7 @@ export {
   CAPPED_DIFF_HARD_FILE_COUNT_GUARD,
   SINGLE_FILE_CHANGED_BYTES_THRESHOLD,
   SINGLE_FILE_CHANGED_LINES_THRESHOLD,
+  SINGLE_FILE_DIFF_MAX_STDOUT_BYTES,
   SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD,
   summarizeDiffEntries,
 } from '../../shared/gitReviewCapped.js';
@@ -235,4 +237,14 @@ export function singleFileTooLargeReason(input: {
   if (input.changedBytes > SINGLE_FILE_CHANGED_BYTES_THRESHOLD) return 'changed-bytes';
   if ((input.maxLineBytes ?? 0) > SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD) return 'max-line-bytes';
   return null;
+}
+
+/** Remote summaries skip blob sizes (0). Prefer a positive blob size over a zero placeholder. */
+export function resolveSingleFileChangedBytes(
+  summaryBytes: number | null | undefined,
+  blobSize: number | null | undefined,
+): number {
+  if (typeof summaryBytes === 'number' && summaryBytes > 0) return summaryBytes;
+  if (typeof blobSize === 'number' && blobSize > 0) return blobSize;
+  return 0;
 }

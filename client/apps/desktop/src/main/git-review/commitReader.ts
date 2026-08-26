@@ -5,7 +5,7 @@
  * git's synthetic empty tree via `diff-tree --root`.
  */
 
-import { runGit, GitRunError } from './gitRunner.js';
+import { runGit, GitRunError, isGitStdoutOverflowError } from './gitRunner.js';
 import { parseGitDiff, parseGitDiffs } from './diffParser.js';
 import { isSafeBranchBaseRef, listBranchBaseCandidates, pickDefaultBranchBaseCandidate } from './branchReader.js';
 import {
@@ -16,6 +16,8 @@ import {
   maxPatchLineBytes,
   parseNumstat,
   readBlobSizeMap,
+  resolveSingleFileChangedBytes,
+  SINGLE_FILE_DIFF_MAX_STDOUT_BYTES,
   type ParsedNumstat,
   singleFileTooLargeReason,
 } from './cappedDiff.js';
@@ -312,13 +314,13 @@ async function readRawCommitDiff(
   if (identity.firstParentOid) {
     const { stdout } = await runGit(
       ['diff', ...whitespaceArgs, '--no-ext-diff', '--patch-with-raw', '-z', '--no-color', '-M', identity.firstParentOid, identity.oid, '--', ...pathspecs],
-      { cwd: repoRoot, maxStdoutBytes: COMMIT_DIFF_MAX_STDOUT_BYTES },
+      { cwd: repoRoot, maxStdoutBytes: SINGLE_FILE_DIFF_MAX_STDOUT_BYTES },
     );
     return stdout;
   }
   const { stdout } = await runGit(
     ['diff-tree', '--root', '--no-commit-id', '-r', ...whitespaceArgs, '--no-ext-diff', '--patch-with-raw', '-z', '--no-color', '-M', identity.oid, '--', ...pathspecs],
-    { cwd: repoRoot, maxStdoutBytes: COMMIT_DIFF_MAX_STDOUT_BYTES },
+    { cwd: repoRoot, maxStdoutBytes: SINGLE_FILE_DIFF_MAX_STDOUT_BYTES },
   );
   return stdout;
 }
@@ -443,7 +445,7 @@ export async function readCommitFileDiff(
   const summaryEntries = await readCommitSummaryEntries(scope.repoRoot, identity, [change], options);
   const summary = summaryEntries[0] ?? null;
   const classification = await classifyCommitChange(scope.repoRoot, identity, change);
-  const changedBytes = summary?.changedBytes ?? classification.size ?? 0;
+  const changedBytes = resolveSingleFileChangedBytes(summary?.changedBytes, classification.size);
   const preReadTooLarge = singleFileTooLargeReason({
     changedLines: summary?.changedLines ?? 0,
     changedBytes,
@@ -478,6 +480,9 @@ export async function readCommitFileDiff(
     }
     return { commitOid: identity.oid, diff: parsed };
   } catch (err) {
+    if (isGitStdoutOverflowError(err)) {
+      return { commitOid: identity.oid, diff: tooLargeCommitDiff(change, changedBytes, 'File is too large to render (stdout)') };
+    }
     const message = err instanceof GitRunError ? err.stderr || err.message : err instanceof Error ? err.message : String(err);
     return { commitOid: identity.oid, diff: emptyCommitDiff(change, { kind: 'unrenderable', size: classification.size, error: message }) };
   }

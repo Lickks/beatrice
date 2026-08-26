@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GitRunError, runGit, runGitBuffer, withGitExecutionBackend } from '../gitRunner';
+import { GitRunError, isGitStdoutOverflowError, runGit, runGitBuffer, withGitExecutionBackend } from '../gitRunner';
 
 vi.mock('node:child_process', () => ({
   spawn: vi.fn(),
@@ -87,5 +87,36 @@ describe('git-review gitRunner', () => {
     expect(backend.run).toHaveBeenCalledWith(['status'], { cwd: '/remote/repo' });
     expect(backend.runBuffer).toHaveBeenCalledOnce();
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('recognizes local and AWB stdout overflow errors', () => {
+    const local = new GitRunError({
+      args: ['diff'],
+      cwd: '/tmp/repo',
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      message: 'git diff exceeded stdout limit of 8388608 bytes',
+    });
+    const awb = new GitRunError({
+      args: ['diff'],
+      cwd: '/data/ws',
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      message: 'Beatrice Server Git output exceeded the 8388608-byte review limit',
+    });
+    const other = new GitRunError({
+      args: ['diff'],
+      cwd: '/tmp/repo',
+      exitCode: 1,
+      stdout: '',
+      stderr: 'fatal: bad revision',
+    });
+
+    expect(isGitStdoutOverflowError(local)).toBe(true);
+    expect(isGitStdoutOverflowError(awb)).toBe(true);
+    expect(isGitStdoutOverflowError(other)).toBe(false);
+    expect(isGitStdoutOverflowError(new Error('exceeded stdout limit of 8 bytes'))).toBe(false);
   });
 });

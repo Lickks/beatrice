@@ -13,7 +13,14 @@ vi.mock('react-i18next', () => ({
 
 import { buildHunkRows, hunkActionRevealClass, PlainUnifiedDiff } from '../PlainUnifiedDiff';
 import type { FileDiff, Hunk } from '@/lib/gitReview.types';
-import { buildSplitRows, buildUnifiedRows, shouldVirtualizeDiffRows, shouldVirtualizeFileList } from '../diffRows';
+import {
+  buildSplitRows,
+  buildUnifiedRows,
+  DIFF_ROW_MAX_MIN_WIDTH_CH,
+  estimateDiffRowsMinWidthCh,
+  shouldVirtualizeDiffRows,
+  shouldVirtualizeFileList,
+} from '../diffRows';
 import {
   collectHighlightLines,
   HIGHLIGHT_MAX_DIFF_LINES,
@@ -266,6 +273,17 @@ describe('PlainUnifiedDiff hunk separators', () => {
     expect(screen.getByText(longLine)).toBeTruthy();
     expect(container.querySelector('.overflow-x-auto')).toBeTruthy();
     expect(container.querySelector('.w-max.min-w-full')).toBeTruthy();
+  });
+
+  it('caps estimated min-width so one huge line cannot inflate the layout', () => {
+    const huge = line(0, 'add', 'x'.repeat(80_000), null, 1);
+    const rows = buildUnifiedRows([{
+      ...hunk(0, 1, 1),
+      lines: [huge],
+      selectableLines: [0],
+    }]);
+
+    expect(estimateDiffRowsMinWidthCh(rows, 'unified')).toBe(DIFF_ROW_MAX_MIN_WIDTH_CH);
   });
 
   it('wraps long lines without the horizontal min-width path when word wrap is enabled', () => {

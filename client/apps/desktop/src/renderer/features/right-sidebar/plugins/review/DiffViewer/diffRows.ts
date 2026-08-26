@@ -41,6 +41,8 @@ export interface HunkActionAnchor {
 // 500-row cutoff could otherwise mount roughly a thousand diff rows at once.
 export const DIFF_ROW_VIRTUAL_THRESHOLD = 200;
 export const FILE_LIST_VIRTUAL_THRESHOLD = 100;
+/** Cap CSS min-width so one huge line cannot inflate the layout to hundreds of thousands of `ch`. */
+export const DIFF_ROW_MAX_MIN_WIDTH_CH = 240;
 
 function oldEndLine(hunk: Hunk): number {
   return hunk.oldLines > 0 ? hunk.oldStart + hunk.oldLines - 1 : hunk.oldStart;
@@ -149,7 +151,7 @@ export function estimateDiffRowsMinWidthCh(rows: readonly DiffRenderRow[], mode:
       max = Math.max(max, left + right + 32);
     }
   }
-  return max;
+  return Math.min(max, DIFF_ROW_MAX_MIN_WIDTH_CH);
 }
 
 function buildSplitRowsForHunk(hunk: Hunk): SplitDiffRow[] {

@@ -7,7 +7,7 @@
  */
 
 import { isSafeBranchBaseRef } from '../../shared/reviewBranchRef.js';
-import { runGit, GitRunError } from './gitRunner.js';
+import { runGit, GitRunError, isGitStdoutOverflowError } from './gitRunner.js';
 import { parseGitDiff, parseGitDiffs } from './diffParser.js';
 import {
   buildCappedDiffData,
@@ -18,6 +18,8 @@ import {
   maxPatchLineBytes,
   parseNumstat,
   readBlobSizeMap,
+  resolveSingleFileChangedBytes,
+  SINGLE_FILE_DIFF_MAX_STDOUT_BYTES,
   type ParsedNumstat,
   singleFileTooLargeReason,
 } from './cappedDiff.js';
@@ -662,7 +664,7 @@ async function readRawBranchDiff(
     comparison.headOid,
     '--',
     ...pathspecs,
-  ], { cwd: repoRoot, maxStdoutBytes: BRANCH_DIFF_MAX_STDOUT_BYTES });
+  ], { cwd: repoRoot, maxStdoutBytes: SINGLE_FILE_DIFF_MAX_STDOUT_BYTES });
   return stdout;
 }
 
@@ -833,7 +835,7 @@ export async function readBranchFileDiff(
   const summaryEntries = await readBranchSummaryEntries(scope.repoRoot, comparison, [change], options);
   const summary = summaryEntries[0] ?? null;
   const classification = await classifyBranchChange(scope.repoRoot, comparison, change);
-  const changedBytes = summary?.changedBytes ?? classification.size ?? 0;
+  const changedBytes = resolveSingleFileChangedBytes(summary?.changedBytes, classification.size);
   const preReadTooLarge = singleFileTooLargeReason({
     changedLines: summary?.changedLines ?? 0,
     changedBytes,
@@ -869,6 +871,9 @@ export async function readBranchFileDiff(
     }
     return parsed;
   } catch (err) {
+    if (isGitStdoutOverflowError(err)) {
+      return tooLargeBranchDiff(comparison.baseRef, change, changedBytes, 'File is too large to render (stdout)');
+    }
     const message = err instanceof GitRunError ? err.stderr || err.message : err instanceof Error ? err.message : String(err);
     return emptyFileDiff(comparison.baseRef, change, { kind: 'unrenderable', size: classification.size, error: message });
   }

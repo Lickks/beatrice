@@ -4954,7 +4954,9 @@
       "capped": {
         "notice": "Large diff: showing one file at a time ({{count}} files, {{lines}} changed lines).",
         "fileLoading": "Reading file diff…",
-        "fileLoadFailed": "Failed to read this file diff"
+        "fileLoadFailed": "Failed to read this file diff",
+        "selectFileTitle": "Select a file to preview the diff",
+        "selectFileDesc": "Pick a file in the tree to load its diff."
       },
       "noRenderableDiff": "No renderable text diff",
       "staleDiff": "The changes are out of date. Refresh and try again.",

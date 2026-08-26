@@ -7,8 +7,10 @@ import {
   CAPPED_DIFF_CHANGED_LINES_THRESHOLD,
   CAPPED_DIFF_FILE_COUNT_THRESHOLD,
   createDiffSummaryEntry,
+  resolveSingleFileChangedBytes,
   SINGLE_FILE_CHANGED_BYTES_THRESHOLD,
   SINGLE_FILE_CHANGED_LINES_THRESHOLD,
+  SINGLE_FILE_DIFF_MAX_STDOUT_BYTES,
   SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD,
   singleFileTooLargeReason,
 } from '../cappedDiff';
@@ -34,6 +36,7 @@ describe('git-review cappedDiff thresholds', () => {
     expect(SINGLE_FILE_CHANGED_LINES_THRESHOLD).toBe(15000);
     expect(SINGLE_FILE_CHANGED_BYTES_THRESHOLD).toBe(3 * 1024 * 1024);
     expect(SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD).toBe(1024 * 1024);
+    expect(SINGLE_FILE_DIFF_MAX_STDOUT_BYTES).toBe(8 * 1024 * 1024);
   });
 
   it('enters capped mode only when file count, changed lines, or changed bytes exceed Codex thresholds', () => {
@@ -100,5 +103,13 @@ describe('git-review cappedDiff thresholds', () => {
       changedBytes: 1,
       maxLineBytes: SINGLE_FILE_MAX_LINE_BYTES_THRESHOLD + 1,
     })).toBe('max-line-bytes');
+  });
+
+  it('prefers a positive blob size over a remote summary that left changedBytes at 0', () => {
+    expect(resolveSingleFileChangedBytes(0, SINGLE_FILE_CHANGED_BYTES_THRESHOLD + 1))
+      .toBe(SINGLE_FILE_CHANGED_BYTES_THRESHOLD + 1);
+    expect(resolveSingleFileChangedBytes(12, 99)).toBe(12);
+    expect(resolveSingleFileChangedBytes(0, 0)).toBe(0);
+    expect(resolveSingleFileChangedBytes(undefined, null)).toBe(0);
   });
 });

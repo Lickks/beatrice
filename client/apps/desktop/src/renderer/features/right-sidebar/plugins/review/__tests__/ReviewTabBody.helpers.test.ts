@@ -954,6 +954,17 @@ describe('ReviewTabBody capped diff helpers', () => {
     expect(getNextCappedFileSelection(null, [])).toBeNull();
   });
 
+  it('does not auto-select the first file for branch diffs', () => {
+    const diffs = [
+      diff('branch', 'a.ts', { id: 'branch:main:a.ts' }),
+      diff('branch', 'b.ts', { id: 'branch:main:b.ts' }),
+    ];
+
+    expect(getNextCappedFileSelection('branch:main:b.ts', diffs, false)).toBe('branch:main:b.ts');
+    expect(getNextCappedFileSelection('missing', diffs, false)).toBeNull();
+    expect(getNextCappedFileSelection(null, diffs, false)).toBeNull();
+  });
+
   it('converts capped summary entries into lightweight placeholder diffs for file tree and jump UI', () => {
     const placeholder = summaryEntryToPlaceholderDiff(capped.files[0]);
 
@@ -1057,6 +1068,7 @@ describe('ReviewTabBody capped diff helpers', () => {
     expect(frame?.className).toContain('flex-col');
     expect(frame?.className).toContain('overflow-hidden');
     expect(within(frame as HTMLElement).getByTestId('review-diff-list-header-left')).toBeTruthy();
+    expect(within(frame as HTMLElement).getByText('rightSidebar.review.capped.selectFileTitle')).toBeTruthy();
   });
 
   it('uses the selected capped file expansion state for the single rendered file', () => {

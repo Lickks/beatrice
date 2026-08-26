@@ -4924,7 +4924,9 @@
       "capped": {
         "notice": "差異較大，已切換為單檔案預覽模式：{{count}} 個檔案，{{lines}} 行變更。",
         "fileLoading": "正在讀取檔案差異…",
-        "fileLoadFailed": "無法讀取該檔案差異"
+        "fileLoadFailed": "無法讀取該檔案差異",
+        "selectFileTitle": "選擇檔案查看差異",
+        "selectFileDesc": "在右側檔案樹中點選一個檔案，再載入它的 diff。"
       },
       "noRenderableDiff": "暫無可渲染的文字 diff",
       "staleDiff": "改動已過期，請重新整理後重試。",
