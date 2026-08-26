@@ -26,7 +26,9 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       '自动使用该主机配置的私钥认证，命令按原样在远端 shell 执行。' +
       'exitCode 非 0 会如实返回（不算工具错误），由你判断语义。' +
       `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s（可调，上限 ${MAX_TIMEOUT_MS / 1000}s）；` +
-      '更长的任务请后台跑再用本工具轮询。' +
+      '超过上限的任务不要靠调大 timeoutMs 硬等，改后台跑：' +
+      '`nohup <cmd> >/tmp/<name>.log 2>&1 & echo $!` 拿到 pid，' +
+      '之后用 ssh_read 看日志、`kill -0 <pid>` 判是否还在跑、`kill <pid>` 停。' +
       '注意：只能连已配置的主机（id 或 hostname），不要手拼 ssh 命令行。',
     inputShape: {
       host: z
