@@ -442,11 +442,11 @@
         },
         "presetsUi": {
           "default": "Inter（デフォルト）",
-          "codexStyle": "Codex スタイル",
+          "codexStyle": "システムフォント",
           "harmonyOS": "HarmonyOS Sans（従来の既定）"
         },
         "presetsCode": {
-          "default": "Codex スタイル（デフォルト）",
+          "default": "システム等幅（デフォルト）",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {
@@ -695,7 +695,7 @@
       "description": "ここは {{appName}} の overview です。アプリに入ったあと、どう始めるかと、よりおすすめの作業スタイルを説明します。",
       "gettingStarted": {
         "title": "はじめ方",
-        "step1": "まずセッションを作成し、Claude Code または Codex に達成したいことを伝えます。",
+        "step1": "まずセッションを作成し、Claude Code に達成したいことを伝えます。",
         "step2": "コードベースに紐づく作業なら、ファイルを読んだり、コードを説明させたり、変更させる前に作業ディレクトリを選択します。",
         "step3": "チャット領域は継続的な作業スレッドとして使います。依頼し、結果を見て、そこから次の一手を進めます。"
       },
@@ -715,7 +715,7 @@
       },
       "qnaTitle": "そのまま質問する",
       "qnaDescription": "overview に載っていない内容でも、やりたいことを聞けば次に開く場所や進め方を案内します。",
-      "qnaPlaceholder": "例：Codex のセッションをインポートするには？",
+      "qnaPlaceholder": "例：過去のセッションをインポートするには？",
       "qnaSend": "送信",
       "qnaPending": "回答を準備しています…",
       "qnaNoAnswer": "まだ確実な回答がありません。表現を変えてもう一度聞いてみてください。",
@@ -2366,7 +2366,7 @@
       "title": "パーソナライズ",
       "subtitle": "カスタムプロンプト",
       "description": "アシスタントに追加の指示やコンテキストを与えます。",
-      "placeholder": "ここにカスタム指示を入力してください。Claude / Codex のシステムプロンプト末尾に追加されます。\n\n· {{appName}} の内蔵セッションのみに適用されます。既存のセッションは起動時スナップショットを保持し、変更は次回の新規セッションから有効になります。\n· すべての Claude Code セッション(ターミナルや他の IDE を含む)で強制的に有効にするには、~/.claude/settings.json に SessionStart フックを設定してください(harness レベルの強制)。\n· Codex CLI は ~/.codex/hooks.json に SessionStart フックを設定すると harness レベルで強制注入できます（CC と同等）。または ~/.codex/AGENTS.md による自動読み込み（ソフト制約、モデルが無視する場合あり）も利用できます。",
+      "placeholder": "ここにカスタム指示を入力してください。Claude Code のシステムプロンプト末尾に追加されます。\n\n· {{appName}} の内蔵セッションのみに適用されます。既存のセッションは起動時スナップショットを保持し、変更は次回の新規セッションから有効になります。\n· すべての Claude Code セッション(ターミナルや他の IDE を含む)で強制的に有効にするには、~/.claude/settings.json に SessionStart フックを設定してください(harness レベルの強制)。",
       "ariaLabel": "カスタム指示",
       "save": "保存",
       "overLimit": " — 文字数制限を超過",
@@ -3837,7 +3837,7 @@
     },
     "mcp": {
       "title": "外部ツール",
-      "subtitle": "独自のリモート MCP サーバーを接続します。HTTP / Streamable HTTP サーバーは Claude と Codex の両方で利用可能；SSE は Claude 専用です。",
+      "subtitle": "独自のリモート MCP サーバーを接続します。Claude は HTTP / Streamable HTTP / SSE のいずれのプロトコルでも呼び出せます。",
       "cancel": "キャンセル",
       "save": "保存",
       "editAria": "編集",
@@ -3861,7 +3861,7 @@
         "tokenPlaceholder": "認証トークンを入力",
         "tokenEditPlaceholder": "空欄で保存済みトークンを削除",
         "tokenSaved": "保存済み",
-        "tokenHelp": "認証に使用:Claude は Authorization: Bearer ヘッダーとして送信します。Codex は Bearer 認証のみ対応します。",
+        "tokenHelp": "認証に使用:Claude は Authorization: Bearer ヘッダーとして送信します。",
         "headers": "ヘッダー(任意)",
         "headerNamePlaceholder": "ヘッダー名",
         "headerValuePlaceholder": "値",
@@ -7643,7 +7643,7 @@
     },
     "empty": {
       "promptHeading": "自動化がまだありません",
-      "promptDescription": "cron 自動化を作成して、Claude Code または Codex にプロンプトをスケジュール実行させましょう。"
+      "promptDescription": "cron 自動化を作成して、Claude Code にプロンプトをスケジュール実行させましょう。"
     },
     "usageLimitRecovery": {
       "name": "利用上限リセット後にタスクを続行",
@@ -7818,7 +7818,7 @@
         "titleCreate": "自動化を作成",
         "titleProjectCreate": "新しいプロジェクト自動化",
         "titleProjectEdit": "プロジェクト自動化を編集",
-        "subtitle": "Claude または Codex でプロンプトをスケジュール実行します。",
+        "subtitle": "Claude でプロンプトをスケジュール実行します。",
         "subtitleFromGhost": "「{{name}}」が自動化の作成を求めています。モデルを選んで保存すると有効になります。",
         "save": "保存",
         "create": "作成",

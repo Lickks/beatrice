@@ -456,11 +456,11 @@
         },
         "presetsUi": {
           "default": "Inter (Default)",
-          "codexStyle": "Codex style",
+          "codexStyle": "System UI",
           "harmonyOS": "HarmonyOS Sans (legacy default)"
         },
         "presetsCode": {
-          "default": "Codex style (Default)",
+          "default": "System monospace (Default)",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {
@@ -709,7 +709,7 @@
       "description": "This overview explains how to get started in {{appName}} after you are already inside the app, plus the working styles that tend to work best.",
       "gettingStarted": {
         "title": "Getting started",
-        "step1": "Start by creating a session and telling Claude Code or Codex what you want to accomplish.",
+        "step1": "Start by creating a session and telling Claude Code what you want to accomplish.",
         "step2": "If your work is tied to a codebase, select a working directory before asking it to read files, explain code, or make changes.",
         "step3": "Treat the chat area as a persistent work thread: ask for work, inspect results, and keep iterating from there."
       },
@@ -729,7 +729,7 @@
       },
       "qnaTitle": "Ask directly",
       "qnaDescription": "If the overview does not cover your question, ask what you want to do and I will point you to the right path.",
-      "qnaPlaceholder": "For example: how do I import a Codex session?",
+      "qnaPlaceholder": "For example: how do I import previous sessions?",
       "qnaSend": "Send",
       "qnaPending": "Preparing an answer…",
       "qnaNoAnswer": "I do not have a reliable answer yet. Try asking again with a different wording.",
@@ -2381,7 +2381,7 @@
       "title": "Personalization",
       "subtitle": "Custom Prompts",
       "description": "Give your assistants extra instructions and context.",
-      "placeholder": "Enter your custom instructions here. They will be appended to the end of the Claude / Codex system prompt.\n\n· Applies only to {{appName}}'s built-in sessions. Existing sessions keep their startup snapshot; changes take effect on the next new session.\n· To enforce this across all Claude Code sessions (terminal, other IDEs, etc.), configure a SessionStart hook in ~/.claude/settings.json (harness-level enforcement).\n· Codex CLI: configure a SessionStart hook in ~/.codex/hooks.json for deterministic injection (same harness mechanism as CC); or use ~/.codex/AGENTS.md (auto-loaded, soft-guidance only).",
+      "placeholder": "Enter your custom instructions here. They will be appended to the end of the Claude Code system prompt.\n\n· Applies only to {{appName}}'s built-in sessions. Existing sessions keep their startup snapshot; changes take effect on the next new session.\n· To enforce this across all Claude Code sessions (terminal, other IDEs, etc.), configure a SessionStart hook in ~/.claude/settings.json (harness-level enforcement).",
       "ariaLabel": "Custom instructions",
       "save": "Save",
       "overLimit": " — over limit",
@@ -3852,7 +3852,7 @@
     },
     "mcp": {
       "title": "External tools",
-      "subtitle": "Connect your own remote MCP servers. HTTP/Streamable HTTP servers work with both Claude and Codex; SSE is Claude-only.",
+      "subtitle": "Connect your own remote MCP servers. Claude can call servers over HTTP, Streamable HTTP, or SSE.",
       "cancel": "Cancel",
       "save": "Save",
       "editAria": "Edit",
@@ -3876,7 +3876,7 @@
         "tokenPlaceholder": "Enter auth token",
         "tokenEditPlaceholder": "Leave blank to remove the saved token",
         "tokenSaved": "Saved",
-        "tokenHelp": "Used for auth: Claude sends it as an Authorization: Bearer header; Codex only supports Bearer auth.",
+        "tokenHelp": "Used for auth: Claude sends it as an Authorization: Bearer header.",
         "headers": "Headers (optional)",
         "headerNamePlaceholder": "Header name",
         "headerValuePlaceholder": "Value",
@@ -7693,7 +7693,7 @@
     },
     "empty": {
       "promptHeading": "No Automations yet",
-      "promptDescription": "Create a cron Automation to let Claude Code or Codex run your prompt on a schedule."
+      "promptDescription": "Create a cron Automation to let Claude Code run your prompt on a schedule."
     },
     "usageLimitRecovery": {
       "name": "Continue Task After Usage Resets",
@@ -7868,7 +7868,7 @@
         "titleCreate": "Create Automation",
         "titleProjectCreate": "New project automation",
         "titleProjectEdit": "Edit project automation",
-        "subtitle": "Run a prompt on a schedule with Claude or Codex.",
+        "subtitle": "Run a prompt on a schedule with Claude.",
         "subtitleFromGhost": "\"{{name}}\" is asking you to create an automation. Pick a model and save to enable it.",
         "save": "Save",
         "create": "Create",

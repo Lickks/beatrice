@@ -66,6 +66,7 @@ import {
   isAwbWorkspaceDeletable,
 } from '@/lib/awbProjectDelete';
 import { AWB_REMOTE_HOST_ID } from '../../../../../shared/awbProfile';
+import { isAwbProductModeEnabled } from '../../../../../shared/awbProductMode';
 
 const log = createLogger('ProjectNode');
 
@@ -537,16 +538,18 @@ export function ProjectNode({
               >
                 {t('ccAgent.sidebar.projectAction.copyDeepLink')}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setMenuPos(null);
-                  onLinkCodexProject(project);
-                }}
-                disabled={linkingCodexProject}
-                className={MENU_ITEM_CLASS}
-              >
-                {t('ccAgent.sidebar.projectAction.syncCodex')}
-              </DropdownMenuItem>
+              {!isAwbProductModeEnabled() && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setMenuPos(null);
+                    onLinkCodexProject(project);
+                  }}
+                  disabled={linkingCodexProject}
+                  className={MENU_ITEM_CLASS}
+                >
+                  {t('ccAgent.sidebar.projectAction.syncCodex')}
+                </DropdownMenuItem>
+              )}
             </>
           )}
           <DropdownMenuSeparator className={MENU_SEPARATOR_CLASS} />

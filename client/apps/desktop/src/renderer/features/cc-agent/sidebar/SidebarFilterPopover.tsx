@@ -43,6 +43,7 @@ import {
   MENU_SUB_CONTENT_CLASS,
 } from './menuStyles';
 import { HoverMenuAreaContext, useHoverMenuArea, useHoverOpenMenu } from './useHoverOpenMenu';
+import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 
 type Option<T extends string> = {
   value: T;
@@ -177,6 +178,9 @@ export function SidebarFilterPopover({
     useHoverOpenMenu();
 
   const statusValue = optionLabel(STATUS_OPTIONS, status, t);
+  const vendorOptions = isAwbProductModeEnabled()
+    ? VENDOR_OPTIONS.filter((option) => option.value !== 'codex')
+    : VENDOR_OPTIONS;
   const vendorValue = optionLabel(VENDOR_OPTIONS, vendor, t);
   const lastActivityValue = optionLabel(LAST_ACTIVITY_OPTIONS, lastActivity, t);
   const groupByValue = optionLabel(GROUP_BY_OPTIONS, groupBy, t);
@@ -297,7 +301,7 @@ export function SidebarFilterPopover({
         </MenuSubRow>
 
         <MenuSubRow label={t('ccAgent.sidebar.filterAgentHeading')} value={vendorValue}>
-          {VENDOR_OPTIONS.map((option) => (
+          {vendorOptions.map((option) => (
             <SelectMenuItem
               key={option.value}
               label={t(option.labelKey)}

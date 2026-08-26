@@ -50,6 +50,7 @@ import type {
   ConversationSearchStatusFilter,
 } from '../../../../shared/conversationSearch';
 import { conversationSearchTitle } from '../../../../shared/conversationSearch';
+import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 import { highlightSegments } from '../lib/highlightSegments';
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import {
@@ -735,6 +736,9 @@ export function SearchFilterMenu({
   const { t } = useTranslation();
   const localPlatform = window.electronAPI.platform;
   const statusValue = optionLabel(STATUS_OPTIONS, status, t);
+  const agentOptions = isAwbProductModeEnabled()
+    ? AGENT_OPTIONS.filter((option) => option.value !== 'codex')
+    : AGENT_OPTIONS;
   const agentValue = optionLabel(AGENT_OPTIONS, agentKind, t);
   const lastActivityValue = optionLabel(LAST_ACTIVITY_OPTIONS, lastActivity, t);
   const sortValue = optionLabel(SORT_OPTIONS, sortBy, t);
@@ -909,7 +913,7 @@ export function SearchFilterMenu({
         </MenuSubRow>
 
         <MenuSubRow label={t('ccAgent.sidebar.filterAgentHeading')} value={agentValue}>
-          {AGENT_OPTIONS.map((option) => (
+          {agentOptions.map((option) => (
             <SelectMenuItem
               key={option.value}
               label={t(option.labelKey)}

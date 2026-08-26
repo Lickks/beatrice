@@ -442,11 +442,11 @@
         },
         "presetsUi": {
           "default": "Inter(기본값)",
-          "codexStyle": "Codex 스타일",
+          "codexStyle": "시스템 폰트",
           "harmonyOS": "HarmonyOS Sans(기존 기본값)"
         },
         "presetsCode": {
-          "default": "Codex 스타일(기본값)",
+          "default": "시스템 모노스페이스(기본값)",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {
@@ -695,7 +695,7 @@
       "description": "여기는 {{appName}} overview 입니다. 앱 안에 들어온 뒤 어떻게 시작할지와, 더 추천되는 작업 방식이 무엇인지 설명합니다.",
       "gettingStarted": {
         "title": "시작하기",
-        "step1": "먼저 세션을 만들고 Claude Code 또는 Codex 에게 무엇을 하고 싶은지 알려주세요.",
+        "step1": "먼저 세션을 만들고 Claude Code 에게 무엇을 하고 싶은지 알려주세요.",
         "step2": "코드베이스와 연결된 작업이라면 파일을 읽거나 코드를 설명받고 수정하기 전에 작업 디렉터리를 선택하세요.",
         "step3": "채팅 영역을 하나의 지속적인 작업 스레드처럼 사용하세요. 작업을 요청하고, 결과를 확인하고, 그 결과를 바탕으로 계속 진행하면 됩니다."
       },
@@ -715,7 +715,7 @@
       },
       "qnaTitle": "바로 질문하기",
       "qnaDescription": "overview 에 없는 내용이라도 하고 싶은 일을 물어보면 다음에 열어야 할 곳이나 진행 방법을 안내합니다.",
-      "qnaPlaceholder": "예: Codex 세션을 어떻게 가져오나요?",
+      "qnaPlaceholder": "예: 이전 세션을 가져오는 방법은?",
       "qnaSend": "보내기",
       "qnaPending": "답변을 준비하는 중…",
       "qnaNoAnswer": "아직 확실한 답을 찾지 못했습니다. 표현을 바꿔 다시 물어보세요.",
@@ -2366,7 +2366,7 @@
       "title": "개인화",
       "subtitle": "사용자 정의 프롬프트",
       "description": "어시스턴트에 추가 지침과 컨텍스트를 제공합니다.",
-      "placeholder": "여기에 사용자 정의 지침을 입력하세요. Claude / Codex 시스템 프롬프트 끝에 추가됩니다.\n\n· {{appName}} 내장 세션에만 적용됩니다. 기존 세션은 시작 시점의 스냅샷을 유지하며, 변경 사항은 다음 새 세션부터 적용됩니다.\n· 모든 Claude Code 세션(터미널, 기타 IDE 포함)에서 강제로 적용하려면 ~/.claude/settings.json 에 SessionStart 훅을 설정하세요(harness 수준 강제).\n· Codex CLI 는 ~/.codex/hooks.json 에 SessionStart 훅을 설정하면 harness 수준 강제 주입이 가능합니다(CC와 동일). 또는 ~/.codex/AGENTS.md 자동 로드(소프트 제약, 모델이 무시할 수 있음)도 사용 가능합니다.",
+      "placeholder": "여기에 사용자 정의 지침을 입력하세요. Claude Code 시스템 프롬프트 끝에 추가됩니다.\n\n· {{appName}} 내장 세션에만 적용됩니다. 기존 세션은 시작 시점의 스냅샷을 유지하며, 변경 사항은 다음 새 세션부터 적용됩니다.\n· 모든 Claude Code 세션(터미널, 기타 IDE 포함)에서 강제로 적용하려면 ~/.claude/settings.json 에 SessionStart 훅을 설정하세요(harness 수준 강제).",
       "ariaLabel": "사용자 정의 지침",
       "save": "저장",
       "overLimit": " — 길이 제한 초과",
@@ -3837,7 +3837,7 @@
     },
     "mcp": {
       "title": "외부 도구",
-      "subtitle": "직접 만든 원격 MCP 서버를 연결합니다. HTTP / Streamable HTTP 서버는 Claude와 Codex 모두에서 사용 가능하며, SSE는 Claude 전용입니다.",
+      "subtitle": "직접 만든 원격 MCP 서버를 연결합니다. Claude는 HTTP / Streamable HTTP / SSE 프로토콜 모두에서 호출할 수 있습니다.",
       "cancel": "취소",
       "save": "저장",
       "editAria": "편집",
@@ -3861,7 +3861,7 @@
         "tokenPlaceholder": "인증 토큰 입력",
         "tokenEditPlaceholder": "비우면 저장된 토큰이 삭제됩니다",
         "tokenSaved": "저장됨",
-        "tokenHelp": "인증에 사용됩니다. Claude는 Authorization: Bearer 헤더로 전송하며, Codex는 Bearer 인증만 지원합니다.",
+        "tokenHelp": "인증에 사용됩니다. Claude는 Authorization: Bearer 헤더로 전송합니다.",
         "headers": "헤더(선택)",
         "headerNamePlaceholder": "헤더 이름",
         "headerValuePlaceholder": "값",
@@ -7643,7 +7643,7 @@
     },
     "empty": {
       "promptHeading": "자동화가 아직 없습니다",
-      "promptDescription": "cron 자동화를 만들어 Claude Code 또는 Codex로 프롬프트를 일정에 따라 실행하세요."
+      "promptDescription": "cron 자동화를 만들어 Claude Code로 프롬프트를 일정에 따라 실행하세요."
     },
     "usageLimitRecovery": {
       "name": "사용량 제한 재설정 후 작업 계속",
@@ -7818,7 +7818,7 @@
         "titleCreate": "자동화 만들기",
         "titleProjectCreate": "새 프로젝트 자동화",
         "titleProjectEdit": "프로젝트 자동화 편집",
-        "subtitle": "Claude 또는 Codex로 프롬프트를 일정에 따라 실행합니다.",
+        "subtitle": "Claude로 프롬프트를 일정에 따라 실행합니다.",
         "subtitleFromGhost": "\"{{name}}\"에서 자동화 만들기를 요청했습니다. 모델을 고르고 저장하면 적용됩니다.",
         "save": "저장",
         "create": "만들기",

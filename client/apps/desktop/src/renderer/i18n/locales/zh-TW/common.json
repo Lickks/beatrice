@@ -442,11 +442,11 @@
         },
         "presetsUi": {
           "default": "Inter（預設）",
-          "codexStyle": "Codex 風格",
+          "codexStyle": "系統字型",
           "harmonyOS": "鴻蒙字型（舊版預設）"
         },
         "presetsCode": {
-          "default": "Codex 風格（預設）",
+          "default": "系統等寬（預設）",
           "jetbrainsMono": "JetBrains Mono"
         },
         "previewSamples": {
@@ -695,7 +695,7 @@
       "description": "這裡是 {{appName}} 的 overview，用來說明進入應用後如何開始，以及更推薦的工作方式。",
       "gettingStarted": {
         "title": "快速開始",
-        "step1": "先新建一個任務，告訴 Claude Code 或 Codex 你要完成的目標。",
+        "step1": "先新建一個任務，告訴 Claude Code 你要完成的目標。",
         "step2": "如果你的工作和專案程式碼有關，先選擇工作目錄，再讓它讀檔案、解釋程式碼或修改實現。",
         "step3": "把對話區當作持續推進工作的地方：提出任務、檢視結果、根據結果繼續推進。"
       },
@@ -715,7 +715,7 @@
       },
       "qnaTitle": "直接提問",
       "qnaDescription": "如果 overview 裡沒有覆蓋到你的問題，可以直接問我該怎麼做。",
-      "qnaPlaceholder": "例如：如何匯入 codex 任務",
+      "qnaPlaceholder": "例如：如何匯入歷史任務",
       "qnaSend": "傳送",
       "qnaPending": "正在整理答案…",
       "qnaNoAnswer": "暫時還沒有可靠答案，你可以換個說法再問一次。",
@@ -2405,7 +2405,7 @@
       "title": "個性化",
       "subtitle": "自定義提示詞",
       "description": "為你的助手提供額外的指令和上下文。",
-      "placeholder": "在這裡輸入自定義指令，會追加到 Claude / Codex 的系統提示詞末尾。\n\n· 僅對 {{appName}} 內嵌的 Agent 會話生效；已有會話維持啟動時快照，修改後下一個新會話才應用。\n· 想讓所有 Claude Code 會話(含終端直跑、其他 IDE)硬性生效：在 ~/.claude/settings.json 裡配 SessionStart hook(harness 級強制)。\n· Codex CLI 可在 ~/.codex/hooks.json 配 SessionStart hook 強制注入(harness 級，和 CC 同款)；或透過 ~/.codex/AGENTS.md 自動載入(軟約束，模型可能忽略)。",
+      "placeholder": "在這裡輸入自定義指令，會追加到 Claude Code 的系統提示詞末尾。\n\n· 僅對 {{appName}} 內嵌的 Agent 會話生效；已有會話維持啟動時快照，修改後下一個新會話才應用。\n· 想讓所有 Claude Code 會話(含終端直跑、其他 IDE)硬性生效：在 ~/.claude/settings.json 裡配 SessionStart hook(harness 級強制)。",
       "ariaLabel": "自定義指令",
       "save": "儲存",
       "overLimit": " — 已超出長度限制",
@@ -3837,7 +3837,7 @@
     },
     "mcp": {
       "title": "外部工具",
-      "subtitle": "接入你自己的遠端 MCP 伺服器。HTTP / Streamable HTTP 伺服器 Claude 和 Codex 均可呼叫；SSE 僅支援 Claude。",
+      "subtitle": "接入你自己的遠端 MCP 伺服器。HTTP / Streamable HTTP / SSE 三種協定 Claude 均可呼叫。",
       "cancel": "取消",
       "save": "儲存",
       "editAria": "編輯",
@@ -3861,7 +3861,7 @@
         "tokenPlaceholder": "填入鑑權 token",
         "tokenEditPlaceholder": "留空將刪除已存 token",
         "tokenSaved": "已儲存",
-        "tokenHelp": "用於鑑權：Claude 會作為 Authorization: Bearer 頭髮送；Codex 僅支援 Bearer 型鑑權。",
+        "tokenHelp": "用於鑑權：Claude 會作為 Authorization: Bearer 頭髮送。",
         "headers": "請求頭(可選)",
         "headerNamePlaceholder": "Header 名",
         "headerValuePlaceholder": "值",
@@ -7643,7 +7643,7 @@
     },
     "empty": {
       "promptHeading": "暫無自動化",
-      "promptDescription": "建立一個 cron 自動化，讓 Claude Code 或 Codex 按計劃執行你的 Prompt。"
+      "promptDescription": "建立一個 cron 自動化，讓 Claude Code 按計劃執行你的 Prompt。"
     },
     "usageLimitRecovery": {
       "name": "用量恢復後繼續任務",
@@ -7818,7 +7818,7 @@
         "titleCreate": "建立自動化",
         "titleProjectCreate": "新建專案自動化",
         "titleProjectEdit": "編輯專案自動化",
-        "subtitle": "用 Claude 或 Codex 按計劃執行 Prompt。",
+        "subtitle": "用 Claude 按計劃執行 Prompt。",
         "subtitleFromGhost": "「{{name}}」請你新建一個自動化。選好模型後儲存即可生效。",
         "save": "儲存",
         "create": "建立",
