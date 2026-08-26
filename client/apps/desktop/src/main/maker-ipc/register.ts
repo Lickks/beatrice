@@ -1754,17 +1754,20 @@ type IpcUserMessage =
   string | { type: 'user'; content: string | Array<{ type: string; [k: string]: unknown }> };
 
 async function resolveAwbSessionWorkdir(sessionId: string): Promise<string | null> {
+  const { awbAttachmentWorkdir } = await import('../../shared/awbProfile.js');
   // Live session first (authoritative while running), then durable DB row.
   try {
     const live = getMaker().getSession(sessionId) as
       | { remoteHostId?: string | null; workDir?: string | null; workingDir?: string | null }
       | null
       | undefined;
-    if (live && isAwbRemoteHostId(live.remoteHostId ?? null)) {
-      const wd =
+    if (live) {
+      const wd = awbAttachmentWorkdir(
         (typeof live.workDir === 'string' && live.workDir.trim()) ||
-        (typeof live.workingDir === 'string' && live.workingDir.trim()) ||
-        '';
+          (typeof live.workingDir === 'string' && live.workingDir.trim()) ||
+          '',
+        live.remoteHostId ?? null,
+      );
       if (wd) return wd;
     }
   } catch {
@@ -1783,9 +1786,10 @@ async function resolveAwbSessionWorkdir(sessionId: string): Promise<string | nul
       .where(eq(sessions.id, sessionId))
       .limit(1);
     const row = rows[0];
-    if (!isAwbRemoteHostId(row?.remoteHostId ?? null)) return null;
-    const wd = typeof row?.workingDir === 'string' ? row.workingDir.trim() : '';
-    return wd || null;
+    return awbAttachmentWorkdir(
+      typeof row?.workingDir === 'string' ? row.workingDir.trim() : '',
+      row?.remoteHostId ?? null,
+    );
   } catch (err) {
     log.warn('resolve AWB workdir failed', {
       sessionId,

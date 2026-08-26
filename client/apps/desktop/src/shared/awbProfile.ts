@@ -93,6 +93,25 @@ export function sshScratchWorkspaceName(cwd: string): string {
   return `ssh-${slug || 'host'}`;
 }
 
+/**
+ * 附件落地用的 AWB 工作区 workdir(没有则 null)。
+ *
+ * `ssh://host/dir` 项目的 Claude 并不跑在远端主机上,而是跑在 Server 为它建的
+ * scratch 工作区里(awb-cc.ts `resolveAwbWorkspacePath`)。附件跟着 cwd 走:上传到
+ * 那个工作区的 `uploads/`,远端 Claude 用工作区相对路径 Read 就能打开。
+ */
+export function awbAttachmentWorkdir(
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+  deviceLinkDeviceId?: string | null,
+): string | null {
+  if (deviceLinkDeviceId) return null;
+  const sshCwd = reconstructSshProjectWorkingDir(workingDir, remoteHostId, deviceLinkDeviceId);
+  if (sshCwd) return `awb://${sshScratchWorkspaceName(sshCwd)}`;
+  if (!isAwbRemoteHostId(remoteHostId)) return null;
+  return (workingDir ?? '').trim() || null;
+}
+
 export function claudeResumeSessionId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const s = value.trim();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  awbAttachmentWorkdir,
   isAwbBackedSession,
   parseAwbWorkdirParts,
   parseSshProjectWorkingDir,
@@ -79,6 +80,24 @@ describe('awbProfile renderer boundary', () => {
     expect(isAwbBackedSession('C:\\Work\\repo', null)).toBe(false);
     expect(isAwbBackedSession(null, null)).toBe(false);
     expect(isAwbBackedSession('/srv/app', 'web-1', 'device-1')).toBe(false);
+  });
+
+  // 附件跟着 Claude 的真实 cwd 走:ssh:// 项目的 Claude 跑在 Server 的 scratch
+  // 工作区里,附件传到远端主机反而 Read 不到。
+  it('routes SSH project attachments to the scratch workspace', () => {
+    expect(awbAttachmentWorkdir('ssh://web-1/srv/app', 'web-1')).toBe(
+      `awb://${sshScratchWorkspaceName('ssh://web-1/srv/app')}`,
+    );
+    // 老会话行只存了裸路径 + host id,同样要映射到同一个工作区。
+    expect(awbAttachmentWorkdir('/srv/app', 'web-1')).toBe(
+      awbAttachmentWorkdir('ssh://web-1/srv/app', 'web-1'),
+    );
+    expect(awbAttachmentWorkdir('awb://demo', 'awb')).toBe('awb://demo');
+    expect(awbAttachmentWorkdir('awb://ws/.cindy-worktrees/x', 'awb')).toBe(
+      'awb://ws/.cindy-worktrees/x',
+    );
+    expect(awbAttachmentWorkdir('C:\\Work\\repo', null)).toBeNull();
+    expect(awbAttachmentWorkdir('/srv/app', 'web-1', 'device-1')).toBeNull();
   });
 
   it('defaults an SSH project label to the last path segment', () => {

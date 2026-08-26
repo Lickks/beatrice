@@ -281,7 +281,11 @@ import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { useConnectedSource } from '@/hooks/useConnectedSource';
 import { useProviders } from '@/hooks/useProviders';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
-import { isAwbRemoteHostId, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
+import {
+  awbAttachmentWorkdir,
+  isAwbRemoteHostId,
+  reconstructSshProjectWorkingDir,
+} from '@/../shared/awbProfile';
 import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
 import { AWB_PROVIDER_ID, catalogContainsModel } from '@/../shared/awbRemoteCatalog';
 import { chatEligibleSourcesForModel, effectiveSourceIdForModel } from '@cindy/model-providers';
@@ -1325,10 +1329,18 @@ export function ChatInput({
       window.clearTimeout(timer);
     };
   }, [isAwbSession, workingDir]);
+  // 附件上传的目标工作区。`ssh://` 项目会话映射到 Server 给它建的 scratch 工作区
+  // (Claude 的真实 cwd),其余 AWB 会话就是自己的 workingDir。
+  const attachmentWorkdirRef = useRef<string | null>(null);
+  attachmentWorkdirRef.current = awbAttachmentWorkdir(
+    workingDir,
+    remoteHostId,
+    deviceLinkDeviceId,
+  );
   /**
    * AWB: pick local files → upload into workspace `uploads/` → attach with
    * workspace-relative paths so remote Claude can Read them.
-   * Local / SSH / device-link keep the original addFiles behavior.
+   * Local / device-link keep the original addFiles behavior.
    */
   const attachComposerFiles = useCallback(
     async (fileList: FileList | readonly File[]) => {
@@ -1338,7 +1350,7 @@ export function ChatInput({
         await addFiles(files);
         return;
       }
-      const wd = workingDirRef.current?.trim();
+      const wd = attachmentWorkdirRef.current?.trim();
       if (!wd) {
         toast.warning(
           t('extraDirs.awbUploadNeedWorkspace', {
@@ -1400,7 +1412,7 @@ export function ChatInput({
         addFolderPath(folderPath);
         return;
       }
-      const wd = workingDirRef.current?.trim();
+      const wd = attachmentWorkdirRef.current?.trim();
       if (!wd) {
         toast.warning(
           t('extraDirs.awbUploadNeedWorkspace', {
