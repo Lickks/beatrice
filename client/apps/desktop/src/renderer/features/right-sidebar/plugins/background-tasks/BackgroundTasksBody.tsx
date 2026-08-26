@@ -508,8 +508,9 @@ function WorkflowDetail({
  *
  * 输出来源是 Claude Code 写的 `tasks/<taskId>.output`,在工作区之外 —— 经
  * `maker:get-task-output` 读尾部(AWB 会话由 main 侧路由到 Server RPC)。
- * 读取策略:挂载读一次;任务 running 且详情仍挂载时每 1.5s 轮询 live 输出;
- * 翻终态再读一次;外加手动刷新。null 不清空已有尾部。
+ * 读取策略:快照式 —— 挂载读一次;状态翻终态再读一次;外加手动刷新。运行中
+ * 不轮询:输出是宿主按需抓取的一次快照(与 workflow 详情同构),不为轮询给
+ * 启动回执改状态语义。null 不清空已有尾部。
  */
 function BashDetail({
   item,
@@ -532,7 +533,6 @@ function BashDetail({
   useEffect(() => {
     if (!sessionId || !taskId || !outputFile) return;
     let disposed = false;
-    let interval: ReturnType<typeof setInterval> | undefined;
     const read = (showLoading: boolean) => {
       if (showLoading) setLoading(true);
       void window.electronAPI?.maker
@@ -550,13 +550,11 @@ function BashDetail({
           if (!disposed && showLoading) setLoading(false);
         });
     };
+    // 快照式读取:挂载读一次;isTerminal 翻转 / 手动刷新(reloadTick)会重跑
+    // effect 再读一次,不做运行中轮询。
     read(true);
-    if (!isTerminal) {
-      interval = setInterval(() => read(false), 1500);
-    }
     return () => {
       disposed = true;
-      if (interval !== undefined) clearInterval(interval);
     };
   }, [sessionId, taskId, outputFile, isTerminal, reloadTick]);
 
