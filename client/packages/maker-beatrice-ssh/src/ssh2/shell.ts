@@ -62,17 +62,7 @@ export function openShell(
     void pool
       .withClient(host, (client) => {
         return new Promise<void>((done, fail) => {
-          client.shell({ term, cols, rows }, (err, stream: ClientChannel) => {
-            if (err) {
-              const diag = new SshDiagError('SSH_CONNECT_FAILED', String(err.message ?? err));
-              if (!settled) {
-                settled = true;
-                rejectShell(diag);
-              }
-              fail(diag);
-              return;
-            }
-
+          const onStream = (stream: ClientChannel) => {
             stream.on('data', (chunk: Buffer) => handlers.onData(chunk));
             // Remote stderr on a pty is usually already merged, but a server
             // may still deliver some separately; the terminal wants both.
@@ -85,12 +75,6 @@ export function openShell(
               handlers.onExit(null);
               done();
             });
-
-            if (opts.cwd) {
-              // Land in the session's directory. Sent as a command rather than
-              // an SSH request because `cd` is a shell builtin.
-              stream.write(`cd ${shellQuote(opts.cwd)}\n`);
-            }
 
             if (!settled) {
               settled = true;
@@ -120,6 +104,35 @@ export function openShell(
                 },
               });
             }
+          };
+
+          // `cd` rides the exec command line instead of being typed into the
+          // pty, so the user's first screen isn't a stray echoed `cd /path`.
+          // `-il` matches what sshd's own shell request would start, so the
+          // remote profile / rc still runs and the prompt looks like theirs.
+          const login = `exec "\${SHELL:-/bin/bash}" -il`;
+          const command = opts.cwd ? `cd ${shellQuote(opts.cwd)} 2>/dev/null; ${login}` : login;
+
+          client.exec(command, { pty: { term, cols, rows } }, (execErr, execStream) => {
+            if (!execErr) {
+              onStream(execStream);
+              return;
+            }
+            // Some sshd configs allow a shell request but not exec; that path
+            // can't carry the cwd on the command line, so it types it in.
+            client.shell({ term, cols, rows }, (err, stream: ClientChannel) => {
+              if (err) {
+                const diag = new SshDiagError('SSH_CONNECT_FAILED', String(err.message ?? err));
+                if (!settled) {
+                  settled = true;
+                  rejectShell(diag);
+                }
+                fail(diag);
+                return;
+              }
+              onStream(stream);
+              if (opts.cwd) stream.write(`cd ${shellQuote(opts.cwd)}\n`);
+            });
           });
         });
       })

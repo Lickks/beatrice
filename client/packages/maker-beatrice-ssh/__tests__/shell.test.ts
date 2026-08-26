@@ -43,12 +43,29 @@ function makeStream(): FakeStream {
   return stream;
 }
 
-function poolWith(stream: FakeStream, shellOpts: { captured?: Record<string, unknown> } = {}) {
+function poolWith(
+  stream: FakeStream,
+  shellOpts: { captured?: Record<string, unknown>; noExec?: boolean } = {},
+) {
   return new SshPool({
     home: '/home/op',
     connect: async () => {
       const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
       client.end = () => client.emit('close');
+      client.exec = (
+        command: string,
+        opts: Record<string, unknown>,
+        cb: (e: Error | null, s: unknown) => void,
+      ) => {
+        if (shellOpts.noExec) {
+          cb(new Error('exec disabled'), null);
+          return;
+        }
+        if (shellOpts.captured) {
+          Object.assign(shellOpts.captured, opts.pty as Record<string, unknown>, { command });
+        }
+        cb(null, stream);
+      };
       client.shell = (opts: Record<string, unknown>, cb: (e: null, s: unknown) => void) => {
         if (shellOpts.captured) Object.assign(shellOpts.captured, opts);
         cb(null, stream);
@@ -70,13 +87,25 @@ describe('openShell', () => {
     pool.closeAll();
   });
 
-  it('lands in the session directory with the path quoted', async () => {
+  it('lands in the session directory without echoing a cd into the pty', async () => {
     const stream = makeStream();
-    const pool = poolWith(stream);
+    const captured: Record<string, unknown> = {};
+    const pool = poolWith(stream, { captured });
 
     await openShell(pool, HOST, { cwd: "/srv/my app" }, { onData: () => {}, onExit: () => {} });
 
-    expect(stream.written[0]).toBe("cd '/srv/my app'\n");
+    expect(captured.command).toBe(`cd '/srv/my app' 2>/dev/null; exec "\${SHELL:-/bin/bash}" -il`);
+    expect(stream.written).toEqual([]);
+    pool.closeAll();
+  });
+
+  it('falls back to a shell request (typing the cd) when exec is refused', async () => {
+    const stream = makeStream();
+    const pool = poolWith(stream, { noExec: true });
+
+    await openShell(pool, HOST, { cwd: '/srv/app' }, { onData: () => {}, onExit: () => {} });
+
+    expect(stream.written).toEqual(["cd '/srv/app'\n"]);
     pool.closeAll();
   });
 
@@ -133,7 +162,8 @@ describe('openShell', () => {
       connect: async () => {
         const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
         client.end = () => client.emit('close');
-        client.shell = (_o: unknown, cb: (e: null, s: unknown) => void) => cb(null, stream);
+        client.exec = (_c: string, _o: unknown, cb: (e: null, s: unknown) => void) =>
+          cb(null, stream);
         return client as unknown as Client;
       },
     });
@@ -154,6 +184,8 @@ describe('openShell', () => {
       connect: async () => {
         const client = new EventEmitter() as EventEmitter & Record<string, unknown>;
         client.end = () => client.emit('close');
+        client.exec = (_c: string, _o: unknown, cb: (e: Error) => void) =>
+          cb(new Error('exec disabled'));
         client.shell = (_o: unknown, cb: (e: Error) => void) => cb(new Error('no pty'));
         return client as unknown as Client;
       },

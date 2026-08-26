@@ -10,7 +10,7 @@ import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, truncateOutput, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
 import { execOnRemote } from '../ssh2/connect.js';
-import { withWorkingDir } from '../target.js';
+import { shellQuote, withWorkingDir } from '../target.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -29,7 +29,10 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       '超过上限的任务不要靠调大 timeoutMs 硬等，改后台跑：' +
       '`nohup <cmd> >/tmp/<name>.log 2>&1 & echo $!` 拿到 pid，' +
       '之后用 ssh_read 看日志、`kill -0 <pid>` 判是否还在跑、`kill <pid>` 停。' +
-      '注意：只能连已配置的主机（id 或 hostname），不要手拼 ssh 命令行。',
+      '注意：只能连已配置的主机（id 或 hostname），不要手拼 ssh 命令行。' +
+      '命令默认不经过登录 shell：目标机用 nvm / conda / pyenv 之类管理工具链时，' +
+      '`node` / `python` 可能 command not found，这时带上 login=true 重试一次。' +
+      '不要默认开 login——登录脚本的 banner、提示符会混进 stdout 污染输出。',
     inputShape: {
       host: z
         .string()
@@ -40,8 +43,15 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       cwd: z.string().optional().describe('远端工作目录（绝对路径）。省略则用本会话绑定的目录。'),
       timeoutMs: z.number().int().positive().max(MAX_TIMEOUT_MS).optional().describe(`超时毫秒数，默认 ${DEFAULT_TIMEOUT_MS}`),
       input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
+      login: z
+        .boolean()
+        .optional()
+        .describe(
+          '用登录 shell 执行（`bash -lc`），加载目标机用户的 profile / rc。' +
+            '默认 false；只在缺 PATH 导致 command not found 时开。',
+        ),
     },
-    handler: async ({ host, command, cwd, timeoutMs, input }) => {
+    handler: async ({ host, command, cwd, timeoutMs, input, login }) => {
       const hosts = readHosts(home);
       const target = ctx.target();
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, target);
@@ -52,11 +62,12 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       const explicitHost = String(host ?? '').trim();
       const inheritCwd = !explicitHost || explicitHost === target?.host ? target?.cwd : undefined;
       const workingDir = cwd === undefined ? inheritCwd : String(cwd);
+      const script = withWorkingDir(String(command), workingDir);
       try {
         const run = await execOnRemote({
           host: entry,
           home,
-          command: withWorkingDir(String(command), workingDir),
+          command: login ? `bash -lc ${shellQuote(script)}` : script,
           input: input !== undefined ? String(input) : undefined,
           connectTimeoutMs: Number(timeoutMs) || DEFAULT_TIMEOUT_MS,
         });
