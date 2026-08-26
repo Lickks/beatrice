@@ -1013,6 +1013,82 @@ def test_build_bwrap_command_term_jail_is_single_workspace() -> None:
             raise AssertionError("expected isolation_sandbox_cwd_escape")
 
 
+def test_minimal_nss_hides_other_tenants(tmp_path: Path) -> None:
+    """A sandbox must not be able to enumerate other operators via /etc/passwd.
+
+    The container's real passwd carries one row per provisioned operator, so
+    binding it in leaks every tenant's name and uid to every other tenant.
+    """
+    from awb_server.isolation import OperatorIdentity, ensure_minimal_nss
+
+    if os.name == "nt":
+        pytest.skip("POSIX modes / nss layout")
+
+    ident = OperatorIdentity(
+        unix_user="awb_alice",
+        unix_uid=30001,
+        unix_gid=30001,
+        home_dir=tmp_path / "alice" / "home",
+    )
+    nss = ensure_minimal_nss(make_settings(data_dir=tmp_path), ident)
+    assert nss is not None
+
+    passwd = (nss / "passwd").read_text(encoding="utf-8")
+    group = (nss / "group").read_text(encoding="utf-8")
+    users = {line.split(":", 1)[0] for line in passwd.splitlines() if line.strip()}
+    assert users == {"root", "nobody", "awb_alice"}
+    assert {line.split(":", 1)[0] for line in group.splitlines() if line.strip()} == {
+        "root",
+        "nogroup",
+        "awb_alice",
+    }
+    # Own row must still resolve, or whoami / ls -l break inside the sandbox.
+    assert f"awb_alice:x:30001:30001::{ident.home_dir}:" in passwd
+
+    # Operator-readable, but written outside the operator tree and not
+    # operator-writable — otherwise they could edit the file about to be bound
+    # over their own /etc/passwd.
+    assert (nss / "passwd").stat().st_mode & 0o777 == 0o644
+    assert nss.stat().st_mode & 0o777 == 0o711
+    assert nss.is_relative_to(tmp_path / "nss")
+    assert not nss.is_relative_to(tmp_path / "operators")
+
+    # The generated files replace the host's, they do not sit alongside them.
+    root = tmp_path / "alice"
+    (root / "home").mkdir(parents=True, exist_ok=True)
+    (root / "workspaces" / "w").mkdir(parents=True, exist_ok=True)
+    op = make_operator(personal_root=str(root), home_dir=str(root / "home"))
+    argv = build_bwrap_command(
+        op,
+        ["bash"],
+        cwd=root / "workspaces" / "w",
+        uid=30001,
+        gid=30001,
+        include_agent_tools=False,
+        nss_dir=nss,
+    )
+    joined = " ".join(str(a) for a in argv)
+    assert f"--ro-bind {nss / 'passwd'} /etc/passwd" in joined
+    assert f"--ro-bind {nss / 'group'} /etc/group" in joined
+    assert "--ro-bind /etc/passwd /etc/passwd" not in joined
+    assert "--ro-bind /etc/group /etc/group" not in joined
+
+    # Without a generated dir we must still fall back to the container's files
+    # (a sandbox with no passwd at all breaks uid resolution outright).
+    fallback = " ".join(
+        str(a)
+        for a in build_bwrap_command(
+            op,
+            ["bash"],
+            cwd=root / "workspaces" / "w",
+            uid=30001,
+            gid=30001,
+            include_agent_tools=False,
+        )
+    )
+    assert "--ro-bind /etc/passwd /etc/passwd" in fallback
+
+
 def test_build_bwrap_command_extra_binds_for_ssh_helper() -> None:
     """SSH helper is not the agent, but still needs its bundle and socket dir."""
     with tempfile.TemporaryDirectory() as td:

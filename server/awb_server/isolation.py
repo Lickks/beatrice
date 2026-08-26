@@ -691,6 +691,50 @@ def _validate_extra_bind(path: Path, personal: Path) -> Path:
     return resolved
 
 
+def ensure_minimal_nss(settings: Settings, ident: OperatorIdentity) -> Path | None:
+    """Generate a per-operator ``/etc/passwd`` + ``/etc/group`` for the sandbox.
+
+    The container's real passwd carries one line per provisioned operator, so
+    binding it into every sandbox lets any operator enumerate every other
+    tenant (name + uid). Nothing in a sandbox needs foreign entries: only the
+    operator's own row, plus root/nobody for tools that resolve them.
+
+    Written under ``data_dir`` (root-owned, 0644 in a 0711 dir) rather than the
+    operator tree — an operator must not be able to edit the file that is about
+    to be bound over their own ``/etc/passwd``. Returns the directory holding
+    both files, or None on non-POSIX / write failure (caller then falls back to
+    the container's own files).
+    """
+    if not is_posix():
+        return None
+    home = str(ident.home_dir)
+    passwd = (
+        "root:x:0:0:root:/root:/bin/bash\n"
+        "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
+        f"{ident.unix_user}:x:{ident.unix_uid}:{ident.unix_gid}::{home}:/usr/sbin/nologin\n"
+    )
+    group = (
+        "root:x:0:\n"
+        "nogroup:x:65534:\n"
+        f"{ident.unix_user}:x:{ident.unix_gid}:\n"
+    )
+    try:
+        base = Path(settings.data_dir).resolve() / "nss" / ident.unix_user
+        base.mkdir(parents=True, exist_ok=True)
+        # 0711 on the parents: traverse a known path, never list the tenants.
+        for d in (base.parent, base):
+            os.chmod(d, 0o711)
+        for name, body in (("passwd", passwd), ("group", group)):
+            path = base / name
+            if not path.is_file() or path.read_text(encoding="utf-8") != body:
+                path.write_text(body, encoding="utf-8")
+            os.chmod(path, 0o644)
+    except OSError as e:  # pragma: no cover - host dependent
+        log.warning("minimal nss generation failed for %s: %s", ident.unix_user, e)
+        return None
+    return base
+
+
 def build_bwrap_command(
     op: Operator,
     cmd: list[str],
@@ -698,6 +742,7 @@ def build_bwrap_command(
     cwd: Path,
     uid: int,
     gid: int,
+    nss_dir: Path | None = None,
     include_agent_tools: bool = True,
     hide_paths: list[str] | None = None,
     readonly_personal: bool = False,
@@ -842,12 +887,20 @@ def build_bwrap_command(
     ):
         _ro_bind_if_exists(args, host)
 
+    # Per-operator passwd/group when generated: the container's own files list
+    # every provisioned operator, which is tenant enumeration inside a sandbox.
+    nss = Path(nss_dir) if nss_dir is not None else None
+    if nss is not None and (nss / "passwd").is_file() and (nss / "group").is_file():
+        args.extend(["--ro-bind", str(nss / "passwd"), "/etc/passwd"])
+        args.extend(["--ro-bind", str(nss / "group"), "/etc/group"])
+    else:
+        nss = None
+
     for host in (
         "/etc/resolv.conf",
         "/etc/hosts",
         "/etc/nsswitch.conf",
-        "/etc/passwd",
-        "/etc/group",
+        *(() if nss is not None else ("/etc/passwd", "/etc/group")),
         "/etc/ssl",
         "/etc/ssl/certs",
         "/etc/ca-certificates",
@@ -1060,6 +1113,7 @@ def spawn_as_operator(
             extra_ro_binds=extra_ro_binds,
             extra_binds=extra_binds,
             writable_root=writable_root,
+            nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,
             new_session=new_session,
         )
