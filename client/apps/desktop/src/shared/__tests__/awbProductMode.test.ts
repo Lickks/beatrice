@@ -7,6 +7,7 @@ import {
   awbRequireRemoteWorkspace,
   awbHideDialogueEntry,
   awbHideDeviceLinkEntry,
+  awbHiddenLocales,
   isLocalProjectWorkspaceBlocked,
   isDialogueWorkspaceBlocked,
   isAwbDefaultDialogueWorkspace,
@@ -43,6 +44,7 @@ describe('awbProductMode', () => {
     expect(m.requireRemoteWorkspace).toBe(true);
     expect(m.hideDialogueEntry).toBe(false);
     expect(m.hideDeviceLinkEntry).toBe(true);
+    expect(awbHiddenLocales()).toEqual(['ja', 'ko']);
   });
 
   it('respects AWB_PRODUCT_MODE=0', () => {
@@ -54,6 +56,7 @@ describe('awbProductMode', () => {
     expect(awbRequireRemoteWorkspace()).toBe(false);
     expect(awbHideDialogueEntry()).toBe(false);
     expect(awbHideDeviceLinkEntry()).toBe(false);
+    expect(awbHiddenLocales()).toEqual([]);
   });
 
   it('respects AWB_PRODUCT_MODE=1', () => {
@@ -61,6 +64,7 @@ describe('awbProductMode', () => {
     expect(isAwbProductModeEnabled()).toBe(true);
     expect(awbHiddenVendors()).toContain('codex');
     expect(awbRequireRemoteWorkspace()).toBe(true);
+    expect(awbHiddenLocales()).toEqual(['ja', 'ko']);
   });
 
   it('CINDY_AWB_PRODUCT alias works', () => {

@@ -136,6 +136,11 @@ export function awbHideDeviceLinkEntry(): boolean {
   return getAwbProductMode().hideDeviceLinkEntry;
 }
 
+/** Product-mode display languages hidden from Settings → Language. */
+export function awbHiddenLocales(): ReadonlyArray<'ja' | 'ko'> {
+  return isAwbProductModeEnabled() ? ['ja', 'ko'] : [];
+}
+
 /**
  * Product gate for session create: local project rows are rejected.
  * Local empty-folder dialogue is also rejected; AWB `default` dialogue is allowed.

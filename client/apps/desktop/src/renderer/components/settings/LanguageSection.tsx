@@ -4,13 +4,15 @@
  * 语言选项使用单个下拉菜单，避免未来增加语言后设置卡片被横向选项撑开。
  */
 
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown } from 'lucide-react';
 import * as Select from '@radix-ui/react-select';
 
 import { cn } from '@/lib/utils';
 import { useLocale } from '@/hooks/useLocale';
-import { SUPPORTED_LOCALES, type LocalePreference } from '@/i18n';
+import { SUPPORTED_LOCALES, type LocalePreference } from '../../../shared/locale';
+import { awbHiddenLocales } from '../../../shared/awbProductMode';
 
 // 「跟随系统」优先,英语作为第一个显式语言,其余语言按支持列表顺序排列。
 const LANGUAGE_OPTIONS: ReadonlyArray<LocalePreference> = [
@@ -19,9 +21,24 @@ const LANGUAGE_OPTIONS: ReadonlyArray<LocalePreference> = [
   ...SUPPORTED_LOCALES.filter((locale) => locale !== 'en'),
 ];
 
+function isHiddenLocale(locale: LocalePreference): locale is 'ja' | 'ko' {
+  return locale === 'ja' || locale === 'ko';
+}
+
 export function LanguageSection() {
   const { t } = useTranslation();
   const { locale, setLocale } = useLocale();
+  const hideJaKo = awbHiddenLocales().length > 0;
+  const languageOptions = hideJaKo
+    ? LANGUAGE_OPTIONS.filter((opt) => !isHiddenLocale(opt))
+    : LANGUAGE_OPTIONS;
+  const selectValue = hideJaKo && isHiddenLocale(locale) ? 'system' : locale;
+
+  useEffect(() => {
+    if (hideJaKo && isHiddenLocale(locale)) {
+      setLocale('system');
+    }
+  }, [hideJaKo, locale, setLocale]);
 
   return (
     <div className="flex flex-col gap-[14px]">
@@ -48,7 +65,10 @@ export function LanguageSection() {
           </p>
         </div>
 
-        <Select.Root value={locale} onValueChange={(value) => setLocale(value as LocalePreference)}>
+        <Select.Root
+          value={selectValue}
+          onValueChange={(value) => setLocale(value as LocalePreference)}
+        >
           <Select.Trigger
             aria-label={t('settings.language.ariaLabel')}
             className={cn(
@@ -81,7 +101,7 @@ export function LanguageSection() {
               )}
             >
               <Select.Viewport className="flex flex-col gap-[2px]">
-                {LANGUAGE_OPTIONS.map((opt) => (
+                {languageOptions.map((opt) => (
                   <Select.Item
                     key={opt}
                     value={opt}
