@@ -102,13 +102,13 @@ export function AwbSshBrowseDialog({
     [hostId, t],
   );
 
-  // 打开时同步到初始主机。多主机入口(hosts, host=null)先停在「选择主机」态:
-  // 不自动进第一台的目录 —— 对齐原版「先选目标再浏览」,避免用户以为在默认那台上操作。
-  // 单主机(设置页按行 / 只有一台)直接进,没得选。
+  // 打开时同步到初始主机。新会话入口(hosts, host=null)一律先停在「选择主机」态,
+  // 只有一台也要选 —— 对齐原版「先选目标再浏览」,避免用户以为在默认那台上操作。
+  // 设置页按行传入 host 才是明确语境,直接进该台目录,不用选。
   useEffect(() => {
     if (!open) return;
-    const multiHostEntry = hosts && hosts.length > 0 && !host;
-    const initialId = !multiHostEntry ? (host?.id ?? hostList[0]?.id ?? '') : '';
+    const pickHost = hosts && hosts.length > 0 && !host;
+    const initialId = !pickHost ? (host?.id ?? hostList[0]?.id ?? '') : '';
     setSelectedHostId(initialId);
     requestSeqRef.current += 1;
     setPath('');
@@ -229,7 +229,7 @@ export function AwbSshBrowseDialog({
                 </button>
               </Dialog.Close>
             </div>
-            {hostList.length > 1 ? (
+            {hosts && hosts.length > 0 && !host ? (
               <select
                 value={activeHost?.id ?? ''}
                 onChange={(e) => handleHostChange(e.target.value)}
