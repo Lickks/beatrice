@@ -1351,6 +1351,7 @@ export function ChatInput({
         const result = await uploadComposerFilesToAwbWorkspace({
           workdir: wd,
           files,
+          sessionId,
         });
         if (result.attachments.length > 0) {
           restoreFiles(result.attachments);
@@ -1385,7 +1386,7 @@ export function ChatInput({
         );
       }
     },
-    [addFiles, isAwbSession, restoreFiles, t],
+    [addFiles, isAwbSession, restoreFiles, sessionId, t],
   );
   addFilesRef.current = attachComposerFiles;
   /**
@@ -7139,7 +7140,10 @@ function ThumbnailItem({
     if (file.category === 'image') {
       // 惰性烧录:托盘附件的 url/base64 恒为原图,已有笔迹由 lightbox 以矢量
       // 叠加显示(可继续编辑/撤销)。
-      const src = file.url ?? (file.base64 ? `data:${file.mimeType};base64,${file.base64}` : null);
+      const src =
+        file.url ??
+        file.previewUrl ??
+        (file.base64 ? `data:${file.mimeType};base64,${file.base64}` : null);
       if (src) setLightboxSrc(src);
       return;
     }
@@ -7155,9 +7159,10 @@ function ThumbnailItem({
   }, [file, isDownloadOnly]);
 
   // 图片缩略图恒为 56×56 方块;其余附件走横向文件卡,宽度随文件名自适应
-  // (上限 220px)。判定条件必须与下面渲染分支一致——缓存写失败、既无 url 也无
-  // base64 的图片同样落到文件卡分支。
-  const isImageThumb = file.category === 'image' && Boolean(file.url || file.base64);
+  // (上限 220px)。判定条件必须与下面渲染分支一致——缓存写失败、既无 url 也
+  // 无 base64 的图片同样落到文件卡分支(AWB 远程附件的 previewUrl 同属预览源)。
+  const isImageThumb =
+    file.category === 'image' && Boolean(file.url || file.previewUrl || file.base64);
   // 副行是「类型 · 大小」;无扩展名(Makefile 之类)或 size 缺失时按存在的部分给。
   // file.size 是拖入那一刻的快照:文件在托盘期间被改写后,发出去的是新内容,卡片
   // 却还报旧字节数。缩略图复核时 main 会把当前 stat 大小一并带回,这里优先用它。
@@ -7196,10 +7201,10 @@ function ThumbnailItem({
             : `Preview ${file.name}`
         }
       >
-        {file.category === 'image' && (file.url || file.base64) ? (
+        {file.category === 'image' && (file.url || file.previewUrl || file.base64) ? (
           <span className="relative block h-full w-full">
             <img
-              src={file.url ?? `data:${file.mimeType};base64,${file.base64}`}
+              src={file.url ?? file.previewUrl ?? `data:${file.mimeType};base64,${file.base64}`}
               alt={file.name}
               className="h-full w-full rounded-lg object-cover"
               draggable={false}

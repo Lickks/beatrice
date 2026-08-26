@@ -73,6 +73,13 @@ export interface AttachedFile {
    */
   originalName?: string;
   /**
+   * AWB 远程上传的图片:上传成功后用本地原图走 cacheImageFromPath 生成的
+   * xdt-image:// session 缓存 url,**仅供输入框托盘渲染预览**。与 `url` 不同:
+   * 它不进发送(payload 发 workspace 相对路径 `path`,远端 Claude 才能 Read),
+   * 也不进 SerializedAttachedFile 持久化。缓存写失败时不设值,托盘落文件卡。
+   */
+  previewUrl?: string;
+  /**
    * image: present only as F6 fallback after a failed cache write.
    *
    * @deprecated for file attachments: as of attachment-path-passthrough, new
