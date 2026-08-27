@@ -27,6 +27,8 @@ const initialPending: PendingIssueConfirm = {
     platform: 'win32',
     arch: 'x64',
     osVersion: '10.0',
+    harness: 'Claude Code' as const,
+    modelId: 'claude-sonnet-4-5',
   },
   submissionIdentity: {
     kind: 'platform',

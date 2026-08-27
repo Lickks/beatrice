@@ -110,6 +110,7 @@ describe('submit_feedback tool', () => {
     });
     expect(submit).toHaveBeenCalledWith({
       sessionId: 'sess-1',
+      agentKind: 'claude-code',
       workingDir: '/tmp/wd',
       title: VALID_ARGS.title,
       body: VALID_ARGS.body,

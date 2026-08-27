@@ -13,6 +13,7 @@ import type { IssueConfirmDecision } from '../issueConfirmBridge';
 
 const REQ = {
   sessionId: 'sess-1',
+  agentKind: 'claude-code' as const,
   workingDir: '/repo',
   title: 'agent 整理的标题标题标题',
   body: '## 现象\nagent 整理的正文,长度足够覆盖最小要求。',
@@ -40,6 +41,7 @@ function makeDeps(over: Partial<GithubIssueSubmitServiceDeps> = {}) {
     postIssue,
     getAppVersion: () => '0.0.112',
     getOsInfo: () => ({ platform: 'darwin', arch: 'arm64', osVersion: '25.5.0' }),
+    getTurnModelId: async () => 'claude-sonnet-4-5',
     getRegion: () => 'cn',
     getFallbackLocale: () => 'en',
     getSubmitterName: () => 'Carol',

@@ -71,6 +71,7 @@ export interface SubmitGithubIssueDeps {
   /** host 回调:弹确认卡片 → 用户确认后提交到 server。 */
   submit: (req: {
     sessionId: string;
+    agentKind: 'claude-code';
     workingDir: string;
     title: string;
     body: string;
@@ -110,6 +111,7 @@ export function registerSubmitGithubIssueTool(
 
       const result = await deps.submit({
         sessionId: ctx.sessionId,
+        agentKind: ctx.agentKind,
         workingDir: ctx.workingDir,
         title: title.trim(),
         body: body.trim(),

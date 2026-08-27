@@ -8472,6 +8472,7 @@
       "anonymous": "匿名",
       "useAnonymous": "使用匿名署名",
       "envLine": "提交時將自動附加：客戶端 {{appVersion}} · {{platform}} {{arch}}（{{osVersion}}）· 介面語言 {{uiLanguage}}",
+      "runtimeLine": "Harness {{harness}} · Model ID {{modelId}}",
       "regionLine": "版本區域：{{region}}",
       "regionCodeCn": "CN",
       "regionCodeDev": "Dev",

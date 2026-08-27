@@ -466,6 +466,7 @@ export async function openAwbCcQueryFactory(opts: {
       const { submitGithubIssueForSession } = await import('../github-issue/index.js');
       return submitGithubIssueForSession({
         sessionId: params.sessionId,
+        agentKind: 'claude-code',
         workingDir: cwd || '',
         title: params.title,
         body: params.body,
