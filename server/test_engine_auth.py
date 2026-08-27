@@ -49,6 +49,9 @@ class EngineAuthTests(unittest.TestCase):
         engine_auth._clear_usage_cache()  # type: ignore[attr-defined]
         engine_auth._usage_in_flight = False  # type: ignore[attr-defined]
         engine_auth._claude_code_version = None  # type: ignore[attr-defined]
+        engine_auth._refresh_fail_token = None  # type: ignore[attr-defined]
+        engine_auth._refresh_fail_count = 0  # type: ignore[attr-defined]
+        engine_auth._refresh_fail_until = 0.0  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
     def test_default_mode_gateway(self) -> None:
@@ -420,6 +423,67 @@ class EngineAuthTests(unittest.TestCase):
         finally:
             engine_auth._request_refresh = orig  # type: ignore[assignment]
         self.assertIsNone(out)
+
+
+    def test_refresh_failure_backoff_skips_repeat_attempts(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-old", "refreshToken": "rt-blocked"})
+        calls = {"n": 0}
+
+        def rejected(_current):
+            calls["n"] += 1
+            return None, False
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = rejected  # type: ignore[assignment]
+        try:
+            self.assertIsNone(
+                engine_auth.refresh_access_token(stale_token="at-old", force=True)
+            )
+            # 冷却期内第二次 401 回调不再打 token 端点
+            self.assertIsNone(
+                engine_auth.refresh_access_token(stale_token="at-old", force=True)
+            )
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertEqual(calls["n"], 1)
+
+    def test_refresh_backoff_resets_when_token_rotates(self) -> None:
+        engine_auth.save_oauth({"accessToken": "at-1", "refreshToken": "rt-dead"})
+        calls = {"n": 0}
+
+        def rejected(_current):
+            calls["n"] += 1
+            return None, False
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = rejected  # type: ignore[assignment]
+        try:
+            self.assertIsNone(
+                engine_auth.refresh_access_token(stale_token="at-1", force=True)
+            )
+            # 宿主/别的实例换代:新 refresh token 不在冷却名单,立即恢复尝试
+            engine_auth.save_oauth({"accessToken": "at-2", "refreshToken": "rt-live"})
+            self.assertIsNone(
+                engine_auth.refresh_access_token(stale_token="at-2", force=True)
+            )
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertEqual(calls["n"], 2)
+
+    def test_request_refresh_sends_claude_code_ua(self) -> None:
+        captured: dict[str, str | None] = {}
+
+        def fake_urlopen(req, timeout=0):
+            captured["ua"] = req.get_header("User-agent")
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", None, BytesIO(b""))
+
+        with patch("awb_server.engine_auth.urllib.request.urlopen", side_effect=fake_urlopen):
+            out, invalid_grant = engine_auth._request_refresh(  # type: ignore[attr-defined]
+                {"accessToken": "at", "refreshToken": "rt", "scopes": []}
+            )
+        self.assertIsNone(out)
+        self.assertFalse(invalid_grant)
+        self.assertTrue(str(captured["ua"]).startswith("claude-code/"))
 
     # ── 原版共享宿主凭证:锁互斥 + blob 保留字段 + 刷新写回宿主 ──────────────────
 

@@ -117,6 +117,13 @@ _proactive_timer: threading.Timer | None = None
 _refresh_inflight = False
 _refresh_cond = threading.Condition(_lock)
 _refresh_secret: str | None = None
+# 同一枚 refresh token 连续被上游拒绝后的冷却(生产实测 token 端点可按来源
+# 整段拒绝、回裸 403;无冷却会在故障窗口内对同一枚 token 空砸数千次)。
+REFRESH_FAIL_BACKOFF_BASE_SEC = 5.0
+REFRESH_FAIL_BACKOFF_MAX_SEC = 300.0
+_refresh_fail_token: str | None = None
+_refresh_fail_count = 0
+_refresh_fail_until = 0.0  # time.monotonic()
 _last_write_error: str | None = None
 _usage_cache: dict[str, Any] | None = None
 _usage_cache_at: float = 0.0
@@ -871,6 +878,37 @@ def _maybe_refresh(oauth: dict[str, Any], *, block: bool) -> dict[str, Any]:
     return refreshed or oauth
 
 
+def _refresh_backoff_active(refresh_token: Any) -> bool:
+    if not refresh_token:
+        return False
+    with _lock:
+        return _refresh_fail_token == refresh_token and time.monotonic() < _refresh_fail_until
+
+
+def _note_refresh_result(refresh_token: Any, *, ok: bool) -> None:
+    """刷新结果记账:成功清零;失败对同一枚 token 指数退避(封顶 5 分钟)。
+
+    冷却只锁这一枚 token——宿主/别的实例把凭证文件换代后,新 token 不受
+    影响,下一次调用立即恢复正常刷新。
+    """
+    global _refresh_fail_token, _refresh_fail_count, _refresh_fail_until
+    with _lock:
+        if ok or not refresh_token:
+            _refresh_fail_token = None
+            _refresh_fail_count = 0
+            _refresh_fail_until = 0.0
+            return
+        if _refresh_fail_token != refresh_token:
+            _refresh_fail_token = refresh_token
+            _refresh_fail_count = 0
+        _refresh_fail_count += 1
+        delay = min(
+            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** (_refresh_fail_count - 1)),
+            REFRESH_FAIL_BACKOFF_MAX_SEC,
+        )
+        _refresh_fail_until = time.monotonic() + delay
+
+
 def refresh_access_token(
     *,
     stale_token: str | None = None,
@@ -898,6 +936,8 @@ def refresh_access_token(
         _schedule_proactive_renewal(current)
         return current
     if not current.get("refreshToken"):
+        return None if force else current
+    if _refresh_backoff_active(current.get("refreshToken")):
         return None if force else current
 
     owned = False
@@ -945,7 +985,10 @@ def refresh_access_token(
         if not latest.get("refreshToken"):
             return None if force else latest
 
+        if _refresh_backoff_active(latest.get("refreshToken")):
+            return None if force else latest
         next_oauth, invalid_grant = _request_refresh(latest)
+        _note_refresh_result(latest.get("refreshToken"), ok=next_oauth is not None)
         post = _load_oauth_raw()
         if (
             post
@@ -1052,12 +1095,20 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
     }
     if scopes:
         body["scope"] = " ".join(str(s) for s in scopes if s)
+    ua = f"claude-code/{_claude_code_version_for_ua()}"
     req = urllib.request.Request(
         CLAUDE_OAUTH_TOKEN_URL,
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": ua,
+        },
         method="POST",
     )
+    # urllib 默认 UA(Python-urllib/x)是上游按来源拒绝的典型特征;与
+    # _fetch_oauth_usage 同款,必须 add_unredirected_header 才不被默认值盖掉。
+    req.add_unredirected_header("User-Agent", ua)
     try:
         with urllib.request.urlopen(req, timeout=REFRESH_TIMEOUT_SEC) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
