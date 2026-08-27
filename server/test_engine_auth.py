@@ -64,6 +64,16 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(args[0][0], engine_auth.SETTING_MODE_KEY)
         self.assertEqual(args[0][1]["mode"], engine_auth.MODE_SUBSCRIPTION)
 
+    def test_set_mode_invalidates_both_catalogs(self) -> None:
+        from awb_server import models as modelsmod
+
+        engine_auth._catalog_cache = [{"id": "claude-sonnet-4-5"}]  # type: ignore[attr-defined]
+        engine_auth._catalog_cache_at = 1.0  # type: ignore[attr-defined]
+        modelsmod._gateway_models_cache = (1.0, ([{"id": "deepseek-v4-flash"}], None))
+        engine_auth.set_mode(engine_auth.MODE_GATEWAY, actor="admin")
+        self.assertIsNone(engine_auth._catalog_cache)
+        self.assertIsNone(modelsmod._gateway_models_cache)
+
     def test_normalize_desktop_blob(self) -> None:
         oauth = engine_auth._normalize_oauth(  # type: ignore[attr-defined]
             {

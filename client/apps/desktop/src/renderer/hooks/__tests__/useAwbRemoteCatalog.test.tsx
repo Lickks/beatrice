@@ -131,4 +131,26 @@ describe('useAwbRemoteCatalog cache', () => {
     expect(hook.result.current.authMode).toBe('claude_subscription');
     hook.unmount();
   });
+
+  it('refetches on remount so a mode switch does not keep the old list', async () => {
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({
+        result: catalog('claude-sonnet-4-5', 'anthropic', 'claude_subscription'),
+      })
+      .mockResolvedValueOnce({
+        result: catalog('deepseek-v4-flash', 'gateway', 'gateway'),
+      });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+    const first = renderHook(() => useAwbRemoteCatalog('awb'));
+    await waitFor(() => expect(first.result.current.defaultModel).toBe('claude-sonnet-4-5'));
+    first.unmount();
+
+    const second = renderHook(() => useAwbRemoteCatalog('awb'));
+    expect(second.result.current.defaultModel).toBe('claude-sonnet-4-5');
+    await waitFor(() => expect(second.result.current.defaultModel).toBe('deepseek-v4-flash'));
+    expect(second.result.current.authMode).toBe('gateway');
+    second.unmount();
+  });
 });

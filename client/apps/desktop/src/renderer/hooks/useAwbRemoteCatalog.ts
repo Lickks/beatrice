@@ -36,8 +36,8 @@ function notify(event: AwbCatalogEvent): void {
   for (const l of listeners) l(event);
 }
 
-async function fetchCatalog(): Promise<AwbRemoteCatalog> {
-  if (cache && Date.now() - cacheUpdatedAt < CACHE_TTL_MS) return cache;
+async function fetchCatalog(force = false): Promise<AwbRemoteCatalog> {
+  if (!force && cache && Date.now() - cacheUpdatedAt < CACHE_TTL_MS) return cache;
   if (inflight) return inflight;
   const startGen = gen;
   const api = window.electronAPI?.awb;
@@ -47,6 +47,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
     cacheUpdatedAt = Date.now();
     return fb;
   }
+  const hadCache = cache != null;
   const p = (async () => {
     try {
       // Prefer agent_capabilities (camelCase models + permissionModes).
@@ -82,7 +83,7 @@ async function fetchCatalog(): Promise<AwbRemoteCatalog> {
     }
   })();
   inflight = p;
-  notify({ status: 'loading' });
+  if (!hadCache) notify({ status: 'loading' });
   return p;
 }
 
@@ -160,17 +161,13 @@ export function useAwbRemoteCatalog(
     listeners.add(onEvent);
     if (cache) {
       setCatalog(cache);
-      const expired = Date.now() - cacheUpdatedAt >= CACHE_TTL_MS;
-      setLoading(expired);
+      setLoading(false);
       setError(lastError);
-      if (expired) {
-        void fetchCatalog().then((c) => {
-          setCatalog(c);
-          setLoading(false);
-        });
-      } else {
+      void fetchCatalog(true).then((c) => {
+        setCatalog(c);
+        setError(lastError);
         scheduleRefresh();
-      }
+      });
     } else {
       setLoading(true);
       void fetchCatalog().then((c) => {

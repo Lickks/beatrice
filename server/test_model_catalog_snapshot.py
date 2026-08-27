@@ -65,13 +65,71 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         def slow_fetch():
             self.calls += 1
             time.sleep(0.05)
-            return {"models": [{"id": "model-a"}]}, "node_a"
+            return {"source": "gateway", "auth_mode": "gateway", "models": [{"id": "model-a"}]}, "node_a"
 
         manager = self.manager(slow_fetch)
         self.assertTrue(manager.refresh_background())
         self.assertFalse(manager.refresh_background())
         manager.wait_for_idle(2)
         self.assertEqual(self.calls, 1)
+
+    def test_unlabeled_catalog_is_not_served_as_current_mode(self) -> None:
+        self.store.set_platform_setting(
+            "model.catalog.snapshot",
+            {
+                "by_mode": {
+                    "gateway": {
+                        "catalog": {"models": [{"id": "claude-sonnet-4-5"}]},
+                        "auth_mode": "gateway",
+                        "stale": False,
+                        "fetched_at": self.now.isoformat(timespec="seconds"),
+                        "expires_at": (self.now + timedelta(seconds=300)).isoformat(timespec="seconds"),
+                    }
+                }
+            },
+        )
+        result = self.manager(lambda: (_ for _ in ()).throw(RuntimeError("do not refresh"))).get()
+        ids = [m["id"] for m in (result["catalog"].get("models") or [])]
+        self.assertNotIn("claude-sonnet-4-5", ids)
+        self.assertFalse(result["catalog_meta"]["ready"])
+
+    def test_unlabeled_refresh_does_not_poison_gateway_after_subscription(self) -> None:
+        mode = {"value": "claude_subscription"}
+
+        def fetch():
+            self.calls += 1
+            if mode["value"] == "claude_subscription":
+                return {
+                    "source": "anthropic",
+                    "auth_mode": "claude_subscription",
+                    "models": [{"id": "claude-sonnet-4-5"}],
+                }, "node_a"
+            return {"models": [{"id": "claude-sonnet-4-5"}]}, "node_a"
+
+        manager = ModelCatalogSnapshotManager(
+            self.store,
+            fetch,
+            ttl_seconds=300,
+            now=lambda: self.now,
+            current_mode=lambda: mode["value"],
+        )
+        manager.refresh()
+        self.assertEqual(manager.get()["catalog"]["models"][0]["id"], "claude-sonnet-4-5")
+
+        mode["value"] = "gateway"
+        switched = manager.get()
+        ids = [m["id"] for m in (switched["catalog"].get("models") or [])]
+        self.assertNotIn("claude-sonnet-4-5", ids)
+        self.assertFalse(switched["catalog_meta"]["ready"])
+
+        manager.refresh()
+        after = manager.get()
+        ids = [m["id"] for m in (after["catalog"].get("models") or [])]
+        self.assertNotIn("claude-sonnet-4-5", ids)
+        self.assertEqual(after["catalog_meta"]["last_error"], "refreshed catalog has no auth_mode or source")
+
+        mode["value"] = "claude_subscription"
+        self.assertEqual(manager.get()["catalog"]["models"][0]["id"], "claude-sonnet-4-5")
 
     def test_secret_fields_are_removed(self) -> None:
         manager = self.manager(lambda: ({

@@ -137,7 +137,7 @@ function catalogMatchesAuthMode(
   const catalogMode = catalog?.auth_mode || "";
   if (catalogMode) return catalogMode === authMode;
   const catalogSource = catalog?.source || "";
-  if (!catalogSource) return true;
+  if (!catalogSource) return false;
   if (authMode === "claude_subscription") return /^(anthropic|subscription|static)/.test(catalogSource);
   return /^(gateway|fallback)/.test(catalogSource);
 }
@@ -152,7 +152,9 @@ function catalogMeta(settings: ControlSettings | null): GlobalModelCatalogMeta {
   return settings?.catalog_meta || {};
 }
 
-function hasCatalog(settings: ControlSettings | null): boolean {
+function hasCatalog(settings: ControlSettings | null, authMode?: string): boolean {
+  const mode = authMode || settings?.auth?.mode || settings?.engine?.mode || "gateway";
+  if (!catalogMatchesAuthMode(settings?.catalog, mode)) return false;
   return Boolean(settings?.catalog?.models?.length || settings?.catalog?.model_ids?.length);
 }
 
@@ -251,9 +253,13 @@ export default function SettingsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
+
   useEffect(() => {
-    if (!token || settings === null || hasCatalog(settings) || catalogPollToken.current === token) return;
-    catalogPollToken.current = token;
+    if (!token || settings === null || hasCatalog(settings, savedAuthMode)) return;
+    const pollKey = `${token}:${savedAuthMode}`;
+    if (catalogPollToken.current === pollKey) return;
+    catalogPollToken.current = pollKey;
     let cancelled = false;
     const deadline = Date.now() + 15_000;
     let timer: number | undefined;
@@ -266,7 +272,7 @@ export default function SettingsPage() {
           catalog: value.catalog,
           catalog_meta: value.catalog_meta,
         }));
-        if (!hasCatalog(value) && Date.now() < deadline) {
+        if (!hasCatalog(value, savedAuthMode) && Date.now() < deadline) {
           timer = window.setTimeout(() => void poll(), 2_000);
         }
       } catch {
@@ -280,19 +286,18 @@ export default function SettingsPage() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [token, settings !== null && !hasCatalog(settings)]);
+  }, [token, savedAuthMode, settings !== null && !hasCatalog(settings, savedAuthMode)]);
 
-  const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
   const models = useMemo(() => catalogModels(settings, savedAuthMode), [settings, savedAuthMode]);
   const modelCatalogMeta = catalogMeta(settings);
   const editingClaudeModel = isClaudeModelId(modelId);
   const catalogModeMismatch = Boolean(
-    (settings?.catalog?.source || settings?.catalog?.auth_mode) &&
+    (settings?.catalog?.models?.length || settings?.catalog?.model_ids?.length) &&
       !catalogMatchesAuthMode(settings?.catalog, savedAuthMode)
   );
   const isGatewayMode = form.authMode === "gateway";
   const canEditOverrides = savedAuthMode === "gateway";
-  const catalogPending = settings !== null && !hasCatalog(settings) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
+  const catalogPending = settings !== null && !hasCatalog(settings, savedAuthMode) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
   const permissionModes = settings?.runtime?.permission_modes?.length
     ? settings.runtime.permission_modes
     : form.permissionMode ? [form.permissionMode] : [];
@@ -547,7 +552,7 @@ export default function SettingsPage() {
       <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
-      {hasCatalog(settings) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
+      {hasCatalog(settings, savedAuthMode) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
         {modelCatalogMeta.stale ? "当前展示上一次成功目录。" : "目录快照已就绪。"}
         {modelCatalogMeta.fetched_at ? ` 获取时间：${displayTime(modelCatalogMeta.fetched_at)}。` : ""}
         {modelCatalogMeta.node_id ? ` 来源节点：${modelCatalogMeta.node_id}。` : ""}

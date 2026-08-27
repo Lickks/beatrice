@@ -432,7 +432,9 @@ def set_mode(mode: str, *, actor: str = "admin") -> str:
     if _store is None:
         raise RuntimeError("engine_auth store not configured")
     _store.set_platform_setting(SETTING_MODE_KEY, {"mode": mode}, updated_by=actor)
-    invalidate_subscription_catalog_cache()
+    from . import models as modelsmod
+
+    modelsmod.invalidate_model_catalogs()
     return mode
 
 
