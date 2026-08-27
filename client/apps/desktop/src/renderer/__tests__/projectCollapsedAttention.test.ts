@@ -252,6 +252,7 @@ describe('collapsed project attention wiring', () => {
     expect(automationGroupSource).toMatch(/useSessionsAttentionKindMap\(groupSessionIds\)/);
     expect(automationGroupSource).toMatch(/useSessionsAttentionUrgencyIdSet\(groupSessionIds\)/);
     expect(automationGroupSource).toMatch(/useRemoteSessionsPhaseMap\(groupSessionIds\)/);
+
   });
 
   it('feeds both regular and pinned project rows from their displayed children', () => {
