@@ -323,6 +323,7 @@ import {
   shouldUnpinOnScrollbarDrag,
   shouldUnpinOnUpIntent,
   shouldUnpinOnWheel,
+  resolveSendWindowHandoff,
 } from './autoFollowIntent';
 import { countUnreadAdded } from './unreadCount';
 import { NAVIGATION_KEYS, useNavigationKeyListener } from './useNavigationKeyListener';

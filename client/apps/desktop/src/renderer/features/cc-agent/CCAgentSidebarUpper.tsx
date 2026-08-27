@@ -3687,7 +3687,6 @@ function ExpandedView({
       <SidebarFilterPopover
         filter={filter}
         allKnownProjects={visibleProjectUniverse}
-        hasRemoteDevices={(remoteDeviceIndex?.size ?? 0) > 0}
         contextMenuPos={organizeMenuPos}
         onContextMenuOpenChange={(open) => {
           if (!open) setOrganizeMenuPos(null);

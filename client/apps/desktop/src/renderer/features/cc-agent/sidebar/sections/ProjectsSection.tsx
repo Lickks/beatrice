@@ -57,6 +57,10 @@ import {
   awbRequireRemoteWorkspace,
 } from '../../../../../shared/awbProductMode';
 import { useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
+import {
+  getRemoteSessionActivity,
+  useRemoteSessionActivityRevision,
+} from '@/features/device-link/remoteSessionActivityStore';
 import { useSessionAttentionUrgencySet } from '../../contexts/SessionAttentionUrgencyContext';
 import { SidebarFilterPopover } from '../SidebarFilterPopover';
 import { SectionCollapse } from '../SectionCollapse';

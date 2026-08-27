@@ -7069,14 +7069,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ? ((createOpts as { remoteHostId?: string }).remoteHostId ?? null)
         : null;
     let remoteHostIdToEnsure = sessRemoteHostId ?? coRemoteHostId;
+    // 「是不是在续聊一个已存在的会话」下面的工作区确保分支也要用,提到函数作用域;
+    // 留在下面那个 if 块里会让 7111 / 7134 两处引用越界。
+    const sessionIdForLookup =
+      (session as { id?: string } | null | undefined)?.id ??
+      (createOpts && typeof createOpts === 'object' ? (createOpts as { id?: unknown }).id : null);
     if (!remoteHostIdToEnsure) {
       // DB 兜底:live session 缺失 (lazy resume) 且调用方快照未带 remoteHostId
       // 时 (main 侧发起的 Orca worker 派活 / scheduler 等路径),从 sessions 行
       // 对齐——否则 remote worker 会以远端 workingDir 在本机 spawn。session 的
       // remoteHostId 创建后不变,进程内缓存安全。
-      const sessionIdForLookup =
-        (session as { id?: string } | null | undefined)?.id ??
-        (createOpts && typeof createOpts === 'object' ? (createOpts as { id?: unknown }).id : null);
       if (typeof sessionIdForLookup === 'string' && sessionIdForLookup) {
         remoteHostIdToEnsure = await readSessionRemoteHostIdCached(sessionIdForLookup);
       }
