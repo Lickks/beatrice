@@ -55,6 +55,14 @@ function parse(result: XdtHelperToolResult) {
 }
 
 describe('submit_feedback tool', () => {
+  it('要求按最小公开原则泛化用户原话与示例', () => {
+    const { registry } = setup();
+    const [tool] = registry.list('feedback');
+    expect(tool?.description).toContain('Bug 和功能建议都遵循最小公开原则');
+    expect(tool?.description).toContain('不要逐字复制用户消息');
+    expect(tool?.description).toContain('不能识别所有语义隐私');
+  });
+
   it('工具契约要求先澄清,但不绑定特定 agent 的提问工具', () => {
     const { registry } = setup();
     const [tool] = registry.list('feedback');
