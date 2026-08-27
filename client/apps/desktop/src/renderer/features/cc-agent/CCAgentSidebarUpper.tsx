@@ -1736,19 +1736,23 @@ function ExpandedView({
     };
   }, []);
   // 搜索结果替换同一滚动容器里的列表:打开查询时记下原 scrollTop 再滚回顶部,
-  // 清查询时还原,避免从结果中间开始看,也不把用户送回列表顶。
+  // 换关键词也滚回顶部;清查询时还原,避免从结果中间开始看,也不把用户送回列表顶。
   const searchActive = Boolean(search.trimmed);
   const searchScrollRestoreRef = useRef(0);
+  const wasSearchActiveRef = useRef(false);
   useLayoutEffect(() => {
     const el = sidebarScrollRef.current;
     if (!el) return;
     if (searchActive) {
-      searchScrollRestoreRef.current = el.scrollTop;
+      if (!wasSearchActiveRef.current) {
+        searchScrollRestoreRef.current = el.scrollTop;
+      }
       el.scrollTo({ top: 0 });
-      return;
+    } else if (wasSearchActiveRef.current) {
+      el.scrollTo({ top: searchScrollRestoreRef.current });
     }
-    el.scrollTo({ top: searchScrollRestoreRef.current });
-  }, [searchActive]);
+    wasSearchActiveRef.current = searchActive;
+  }, [searchActive, search.trimmed]);
   // 含远程会话:device-link 远程行也渲染在可选行里,bulk 选择/归档/删除必须能解析到它们
   // (否则选中远程行 → 计数加了但 archive/delete 查 sessionsById 落空、静默忽略)。
   const sessionsById = useMemo(
@@ -3439,7 +3443,10 @@ function ExpandedView({
               只钉搜索行,输入框保持同一份实例,结果替换下方列表。 */}
           <SidebarTopNav section="scrollable" />
           {searchActive ? (
-            <div data-conversation-search-surface>
+            <div
+              data-conversation-search-surface
+              onContextMenu={(event) => event.stopPropagation()}
+            >
               <SearchResultsBody
                 trimmed={search.trimmed}
                 status={search.status}
