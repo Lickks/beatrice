@@ -174,3 +174,22 @@ B 档没接的 7 条及依据：
 **subtree cherry-pick 会把大文件整份合空**（本轮踩到三次：`preload.ts`、
 `rehypeStreamWordFade.ts`、`right-sidebar-window/*`）。每接完一条都要 `git diff --stat`
 扫一眼，凡是「N 行全删」的文件都得用 `git merge-file` 三方重建。
+
+**「只搬调用、没搬定义」是本轮最高频的漏接**，而且单包 typecheck 和单测都拦不住
+（renderer 不在 `maker-core` 的 tsconfig 里，本机又禁止全量 typecheck），要到起 dev
+客户端才炸。本轮踩到五次：`resolved-app-theme.ts`、`window-theme-mode-store.ts`、
+`sessionSwitchCommands.ts` 三个模块整份没带进来，`DIALOGUE_FILTER_KEY` 常量没带，
+`AgentIslandService.notifySessionActivityConsumer` 方法体没带。
+
+接完一批、起客户端之前，先跑这两个静态扫描：
+
+1. **相对 import 是否都解析得到** —— 遍历 `git diff --name-only <基线>..HEAD` 的每个
+   `.ts/.tsx`，把 `from './x'` 解析成路径，检查 `.ts/.tsx/.js/.json/index.*` 是否存在。
+2. **`this.foo()` 是否有定义** —— 同一批文件里，被调用的方法名减去本文件的方法定义、
+   字段声明和构造器参数属性；剩下的逐个确认是不是继承自基类（`BaseAgent` 之类），
+   不是就是漏搬。
+
+另一条同源的：**上游改了 props / 函数签名时，调用方必须一起改**。本轮出过三次
+「一边换了新 API、另一边还在传旧参数」，功能等于没接（`composerStackTopOffset` →
+`bottomCenterClearanceOffset`、`morph-popover` 的 `restoreFocusTarget` 只声明没解构、
+`sidebarRightStatus` 的投影重构）。子 agent 为避让他人跳过某个文件时，尤其要复查。
