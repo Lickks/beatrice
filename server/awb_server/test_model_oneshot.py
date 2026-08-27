@@ -160,3 +160,16 @@ def test_empty_model_output_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None
     with pytest.raises(OneShotError) as e:
         run_oneshot(_Store(), _operator(), prompt="diff...")
     assert e.value.code == "upstream_failed"
+
+
+def test_rate_limit_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """限流阈值可用 env 调,坏值一律落默认——不允许把桶配成 0 或负数把功能锁死。"""
+    monkeypatch.delenv("AWB_ONESHOT_RATE_LIMIT_PER_MIN", raising=False)
+    assert model_oneshot._rate_limit_per_min() == model_oneshot.DEFAULT_RATE_LIMIT_PER_MIN
+
+    monkeypatch.setenv("AWB_ONESHOT_RATE_LIMIT_PER_MIN", "120")
+    assert model_oneshot._rate_limit_per_min() == 120
+
+    for bad in ("", "  ", "abc", "0", "-5"):
+        monkeypatch.setenv("AWB_ONESHOT_RATE_LIMIT_PER_MIN", bad)
+        assert model_oneshot._rate_limit_per_min() == model_oneshot.DEFAULT_RATE_LIMIT_PER_MIN

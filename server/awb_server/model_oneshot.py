@@ -19,6 +19,7 @@ platform gateway key, both speaking the Anthropic Messages API.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -39,7 +40,29 @@ MAX_RESPONSE_BYTES = 1_048_576
 
 #: Own bucket: assistive calls must not eat the shared per-operator RPC budget,
 #: and a stuck client must not be able to burn model spend.
-_limiter = RateLimiter(max_calls=10, window_sec=60.0)
+#:
+#: Sized for the real trigger pattern: one call per new task (title), plus
+#: pinned-card summaries and the occasional /help or hook script. A burst of
+#: task creation must not start losing titles, so the ceiling sits well above
+#: normal use and only catches a client stuck in a loop.
+#:
+#: Env-tunable because this ships as a container image: adjusting a constant
+#: would need a new build, an env change only needs a restart.
+DEFAULT_RATE_LIMIT_PER_MIN = 60
+
+
+def _rate_limit_per_min() -> int:
+    raw = (os.environ.get("AWB_ONESHOT_RATE_LIMIT_PER_MIN") or "").strip()
+    if not raw:
+        return DEFAULT_RATE_LIMIT_PER_MIN
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_RATE_LIMIT_PER_MIN
+    return value if value > 0 else DEFAULT_RATE_LIMIT_PER_MIN
+
+
+_limiter = RateLimiter(max_calls=_rate_limit_per_min(), window_sec=60.0)
 
 
 class OneShotError(Exception):
