@@ -68,6 +68,10 @@ import { PlanViewerCard } from '@/components/new-chat/PlanViewerCard';
 import { PlanActionCard } from '@/components/new-chat/PlanActionCard';
 import { InteractionPromptHost } from '@/components/interaction-portal';
 import { MessageStream } from '@/components/chat/MessageStream';
+import {
+  readSendFollowCancelGeneration,
+  tryRequestFollowLatest,
+} from '@/components/chat/autoFollowIntent';
 import { measureComposerStackTopOffset } from '@/components/chat/messageStreamIndicatorPosition';
 import { ShareSelectionBar } from '@/components/chat/ShareSelectionBar';
 import {
@@ -1227,6 +1231,18 @@ export function CCAgentSessionView({
     (clientId: string) =>
       sessionId ? makerChatStore.isLocalSentUserMessage(sessionId, clientId) : false,
     [sessionId],
+  );
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const requestFollowLatest = useCallback(
+    (sourceSessionId: string | null | undefined, startGeneration: number) => {
+      tryRequestFollowLatest({
+        sourceSessionId,
+        currentSessionId: sessionIdRef.current,
+        startGeneration,
+      });
+    },
+    [],
   );
 
   const handleOpenForkOrigin = useCallback(() => {
@@ -2602,7 +2618,12 @@ export function CCAgentSessionView({
             },
           );
           if (slashDispatch.handled) {
-            if (slashDispatch.accepted) pending.onDeferredAccepted?.();
+            if (slashDispatch.accepted) {
+              pending.onDeferredAccepted?.();
+              if (sessionId) {
+                requestFollowLatest(sessionId, readSendFollowCancelGeneration(sessionId));
+              }
+            }
             return;
           }
 
@@ -2629,6 +2650,8 @@ export function CCAgentSessionView({
                 )
               : undefined;
           const dispatch = pending.deliveryMode === 'steer' ? steerMessage : sendMessage;
+          const followStartGeneration = readSendFollowCancelGeneration(sessionId);
+          requestFollowLatest(sessionId, followStartGeneration);
           const accepted = await dispatch(
             slashDispatch.message,
             pending.model,
@@ -2665,7 +2688,9 @@ export function CCAgentSessionView({
                 }
               : undefined,
           );
-          if (accepted) pending.onDeferredAccepted?.();
+          if (accepted) {
+            pending.onDeferredAccepted?.();
+          }
         } catch (error) {
           log.warn(
             'pending send after working directory selection failed:',
@@ -2681,6 +2706,7 @@ export function CCAgentSessionView({
       session?.agentKind,
       session?.orcaRole,
       sessionId,
+      requestFollowLatest,
       sendMessage,
       steerMessage,
     ],
@@ -2808,7 +2834,12 @@ export function CCAgentSessionView({
           : await maybeDispatchDesktopSlashCommand(message, files, {
               piRuntimeRetryDelaysMs: PI_RUNTIME_SKILL_RETRY_DELAYS_MS,
             });
-      if (slashDispatch.handled) return slashDispatch.accepted;
+      if (slashDispatch.handled) {
+        if (slashDispatch.accepted && sessionId) {
+          requestFollowLatest(sessionId, readSendFollowCancelGeneration(sessionId));
+        }
+        return slashDispatch.accepted;
+      }
       message = slashDispatch.message;
       if (message !== originalMessage && opts) {
         opts = {
@@ -2934,7 +2965,9 @@ export function CCAgentSessionView({
         ...(opts?.onDeferredAccepted ? { onDeferredAccepted: opts.onDeferredAccepted } : {}),
       };
       if (deliveryMode === 'steer') {
-        return steerMessage(
+        const followStartGeneration = readSendFollowCancelGeneration(sessionId);
+        if (sessionId) requestFollowLatest(sessionId, followStartGeneration);
+        const accepted = await steerMessage(
           message,
           model,
           effort,
@@ -2944,8 +2977,11 @@ export function CCAgentSessionView({
           mentions,
           sendOptions,
         );
+        return accepted;
       }
-      return sendMessage(
+      const followStartGeneration = readSendFollowCancelGeneration(sessionId);
+      if (sessionId) requestFollowLatest(sessionId, followStartGeneration);
+      const accepted = await sendMessage(
         message,
         model,
         effort,
@@ -2955,6 +2991,7 @@ export function CCAgentSessionView({
         mentions,
         sendOptions,
       );
+      return accepted;
     },
     [
       maybeDispatchDesktopSlashCommand,
@@ -2967,6 +3004,7 @@ export function CCAgentSessionView({
       patchLocalSession,
       sendMessage,
       steerMessage,
+      requestFollowLatest,
       navigate,
       session,
       sessionId,
@@ -3437,6 +3475,8 @@ export function CCAgentSessionView({
             : undefined;
         // 必须 await:sendMessage 在设备离线 / 访问被撤销 / 远端 enqueue 拒绝时不抛错,
         // 而是 resolve false —— 不等它就丢副本,正文会从界面和磁盘上一起消失(codex P1)。
+        const followStartGeneration = readSendFollowCancelGeneration(sessionId);
+        requestFollowLatest(sessionId, followStartGeneration);
         await deliverRecoverableHandoff(sessionId, () =>
           sendMessage(
             pendingText,
@@ -3475,6 +3515,7 @@ export function CCAgentSessionView({
     historyLoaded,
     maybeDispatchDesktopSlashCommand,
     restoreRecoverableHandoff,
+    requestFollowLatest,
     sendMessage,
     session,
     sessionId,
