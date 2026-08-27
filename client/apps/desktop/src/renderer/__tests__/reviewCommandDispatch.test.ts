@@ -10,6 +10,9 @@ const sessionViewSource = readFileSync(
 const dispatchStart = sessionViewSource.indexOf('const maybeDispatchDesktopSlashCommand');
 const dispatchEnd = sessionViewSource.indexOf('const maybeShowContextUsage', dispatchStart);
 const dispatchSource = sessionViewSource.slice(dispatchStart, dispatchEnd);
+const handleSendStart = sessionViewSource.indexOf('const handleSend = useCallback');
+const handleSendEnd = sessionViewSource.indexOf('const handleStopSession', handleSendStart);
+const handleSendSource = sessionViewSource.slice(handleSendStart, handleSendEnd);
 
 describe('/review command dispatch', () => {
   it('crosses the Main boundary with this invocation attachment snapshot before returning', () => {
@@ -70,6 +73,15 @@ describe('/review command dispatch', () => {
     // requestFollowLatest,不再是单行写法)。
     expect(dispatchSource).toMatch(
       /if \(slashDispatch\.accepted\) \{?\s*pending\.onDeferredAccepted\?\.\(\);/,
+    );
+  });
+
+  it('re-consumes an accepted desktop command without overwriting newer input', () => {
+    expect(handleSendSource).toMatch(
+      /if \(slashDispatch\.handled\) \{\s+if \(slashDispatch\.accepted\) \{\s+\/\/ Desktop commands[\s\S]*?opts\?\.onDeferredAccepted\?\.\(\);/,
+    );
+    expect(handleSendSource.indexOf('opts?.onDeferredAccepted?.();')).toBeLessThan(
+      handleSendSource.indexOf('return slashDispatch.accepted;'),
     );
   });
 });

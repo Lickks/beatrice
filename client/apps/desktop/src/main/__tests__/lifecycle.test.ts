@@ -28,6 +28,7 @@ vi.mock('electron', () => ({
 
 const nativePopupWebContentsIds = vi.hoisted(() => new Set<number>());
 const resourceUsageWebContentsIds = vi.hoisted(() => new Set<number>());
+const reviewArtifactConfirmWebContentsIds = vi.hoisted(() => new Set<number>());
 
 vi.mock('../rsb-browser-bridge/native-popup-surfaces', () => ({
   isRsbNativePopupWebContentsId: (webContentsId: number) =>
@@ -38,6 +39,12 @@ vi.mock('../resource-usage-window/registry.js', () => ({
   isResourceUsageWebContentsId: (webContentsId: number) =>
     resourceUsageWebContentsIds.has(webContentsId),
 }));
+
+vi.mock('../reviewer/reviewArtifactConfirmWindowRegistry.js', () => ({
+  isReviewArtifactConfirmWebContentsId: (webContentsId: number) =>
+    reviewArtifactConfirmWebContentsIds.has(webContentsId),
+}));
+
 
 const mocks = vi.hoisted(() => ({
   logger: {
@@ -489,6 +496,7 @@ describe('installQuitHandler render-process-gone', () => {
     vi.clearAllMocks();
     nativePopupWebContentsIds.clear();
     resourceUsageWebContentsIds.clear();
+    reviewArtifactConfirmWebContentsIds.clear();
   });
 
   type RenderGoneHandler = (
@@ -573,6 +581,23 @@ describe('installQuitHandler render-process-gone', () => {
       restore();
     }
   });
+
+  it('Review artifact consent renderer crash denies locally without shutting the app down', async () => {
+    reviewArtifactConfirmWebContentsIds.add(47);
+    const { handler, app, restore } = await installAndGrabHandler();
+    try {
+      handler(undefined, { id: 47, getType: () => 'window' }, { reason: 'oom', exitCode: 5 });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(app.exit).not.toHaveBeenCalled();
+      expect(mocks.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Review artifact consent render-process-gone'),
+      );
+      expect(mocks.logger.error).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
 
   it('main window renderer crash still shuts the app down with exit(1)', async () => {
     const { handler, app, restore } = await installAndGrabHandler();
