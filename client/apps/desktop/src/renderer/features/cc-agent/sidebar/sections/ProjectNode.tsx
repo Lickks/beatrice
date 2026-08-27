@@ -66,7 +66,7 @@ import {
   awbWorkspaceNameFromWorkingDir,
   isAwbWorkspaceDeletable,
 } from '@/lib/awbProjectDelete';
-import { AWB_REMOTE_HOST_ID } from '../../../../../shared/awbProfile';
+import { AWB_REMOTE_HOST_ID, isAwbBackedSession } from '../../../../../shared/awbProfile';
 import { isAwbProductModeEnabled } from '../../../../../shared/awbProductMode';
 import type { CollapsedProjectAttentionTone } from '../projectCollapsedAttention';
 
@@ -167,6 +167,13 @@ export function ProjectNode({
   // 路径误操作或丢失 host 身份，故这些入口对 remote 一律隐藏；host-aware 版本后续单独迭代。
   const isRemote = project.scope === 'remote';
   const isAwbProject = project.remoteHostId === AWB_REMOTE_HOST_ID;
+  // 「查看文件」的准入口径:项目跑在 Beatrice Server 上(AWB 工作区 or ssh://host/dir),
+  // 文件读写有对应的 Server RPC。device-link 与本机原生裸路径 SSH 不算。
+  const isServerBackedProject = isAwbBackedSession(
+    project.workingDir,
+    project.remoteHostId,
+    project.deviceLinkDeviceId,
+  );
   // device-link 远程项目(被控设备的项目):与 SSH remote 一样隐藏本机 FS 入口,
   // 但徽标用设备 icon 而非 SSH 的 Globe,tooltip 显示设备名。
   const isDeviceLink = project.deviceLinkDeviceId != null;
@@ -534,9 +541,10 @@ export function ProjectNode({
           {/* 菜单 items 顺序:浏览 → 工具 → 危险
               [搜索, 查看文件, 在文件管理器中打开] - [复制深度链接, 同步 Codex] - [全部归档]
               与 SessionItem 风格保持一致:纯文字、无 icon。
-              AWB 项目:文件读写走 main/file-browser 的 awb 分支(fsBridge HTTP RPC),
-              「查看文件」可用;「在文件管理器中打开 / 复制深链」仍是本机语义,继续隐藏。
-              SSH remote 项目:文件入口整组隐藏,菜单收敛为 [搜索] - [全部归档]。 */}
+              Server 托管的项目(AWB 工作区 / ssh://host/dir):文件读写走 main/file-browser
+              的 fsBridge / sshFsBridge RPC,「查看文件」可用;「在文件管理器中打开 /
+              复制深链」仍是本机语义,继续隐藏,菜单为 [搜索, 查看文件] - [全部归档]。
+              device-link 被控设备项目:文件入口整组隐藏。 */}
           <DropdownMenuItem
             onClick={() => {
               setMenuPos(null);
@@ -546,7 +554,7 @@ export function ProjectNode({
           >
             {t('ccAgent.sidebar.projectAction.search')}
           </DropdownMenuItem>
-          {(!isRemote || isAwbProject) && (
+          {(!isRemote || isServerBackedProject) && (
             <DropdownMenuItem
               onClick={() => {
                 setMenuPos(null);

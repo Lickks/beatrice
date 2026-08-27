@@ -84,6 +84,7 @@ import * as sessionService from '@/lib/sessionService';
 import {
   AWB_DEFAULT_WORKDIR,
   AWB_REMOTE_HOST_ID,
+  isAwbBackedSession,
 } from '../../../shared/awbProfile';
 import { AWB_PROVIDER_ID } from '../../../shared/awbRemoteCatalog';
 import {
@@ -2446,9 +2447,14 @@ function ExpandedView({
       const inProject = (s: (typeof sessions)[number]): boolean =>
         projectIdentityKeyForSession(s) === targetProjectKey && s.status !== 'deleted';
       const navigateToProjectSession = (id: string) => {
-        // AWB 项目的文件读写走 main/file-browser 的 awb 分支(fsBridge HTTP RPC),
-        // 文件浏览页可用;SSH remote 没有 host-aware 浏览能力,仍退回对话页。
-        if (project.scope === 'remote' && project.remoteHostId !== AWB_REMOTE_HOST_ID) {
+        // Server 托管的项目(AWB 工作区 / ssh://host/dir)文件读写有对应的 Server RPC,
+        // 文件浏览页可用;device-link 被控设备没有,仍退回对话页。
+        const serverBacked = isAwbBackedSession(
+          project.workingDir,
+          project.remoteHostId,
+          project.deviceLinkDeviceId,
+        );
+        if (project.scope === 'remote' && !serverBacked) {
           navigate(`/cc-agent/${id}`);
           return;
         }
