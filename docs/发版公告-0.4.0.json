@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "contentByLocale": {
+    "zh-CN": {
+      "intro": "本次更新主体是把 Cindy 上游积累的一批稳定性与体验改进挑合进来：界面换成新的配色，修掉了登录后白屏、侧栏任务永久转圈、回答空掉就断线等几个真实故障，并收紧了几处凭证与审批的安全边界。",
+      "topics": [
+        {
+          "id": "theme",
+          "emoji": "🎨",
+          "title": "换了一套配色",
+          "text": "浅色模式改成暖象牙底，暗色模式改成中性近黑，整体更柔和、文字层次更清楚。"
+        },
+        {
+          "id": "startup",
+          "emoji": "⚡",
+          "title": "登录后不再白屏",
+          "text": "启动时清理历史附件的活儿挪到后台去做，不再挡住主界面。聊天记录多的机器上原本要等几十秒，现在直接进。"
+        },
+        {
+          "id": "spinner",
+          "emoji": "🔄",
+          "title": "任务不再永久转圈",
+          "text": "后台子任务完成得比预期晚时，侧栏会一直转圈停不下来。现在超过一分钟没等到后续动作就自动收口，转圈会停。"
+        },
+        {
+          "id": "empty-response",
+          "emoji": "↩️",
+          "title": "回答空掉能自己接上",
+          "text": "网络退化导致模型返回空内容时，以前整轮就断在那里，现在会自动重试续上，不用手动重发。"
+        },
+        {
+          "id": "loop-guard",
+          "emoji": "🛡️",
+          "title": "模型转圈会被拦下",
+          "text": "模型反复调用同几个工具停不下来时会自动中断本轮并提示，不再空转。子任务各自独立计数，不会互相误伤。"
+        },
+        {
+          "id": "chat-view",
+          "emoji": "💬",
+          "title": "会话看着更稳",
+          "text": "切走再切回不重复加载同一页历史；自动化任务之类从外部塞进来的消息不再把你正在看的位置拽到底部；删消息和跳转时位置不乱跳。"
+        },
+        {
+          "id": "nav-rail",
+          "emoji": "🧭",
+          "title": "消息导航条更好用",
+          "text": "可以拖着快速定位，预览从「本轮第一句」改成「本轮最终回答」，扫一眼就知道那轮答了什么。"
+        },
+        {
+          "id": "windows-fixes",
+          "emoji": "🪟",
+          "title": "Windows 上的几处卡顿和崩溃",
+          "text": "打开含 Markdown 文件的目录不再发卡，主窗按钮不再贴边，右侧栏浏览器打开某些网页导致的卡死也修好了；一类偶发的整体崩溃不再发生。"
+        },
+        {
+          "id": "model-picker",
+          "emoji": "🤖",
+          "title": "模型下拉的两处修复",
+          "text": "换过模型后思考档和 Fast 面板打不开的问题修好了；在任务里换过的模型，下次新建对话会沿用这次选择。"
+        },
+        {
+          "id": "automation",
+          "emoji": "⏰",
+          "title": "自动化任务",
+          "text": "来源切回默认时能真正清掉、排期文案本地化、侧栏里的分组默认收起，列表不再被占满。"
+        },
+        {
+          "id": "security",
+          "emoji": "🔒",
+          "title": "收紧了几处安全边界",
+          "text": "不再能通过 .env、符号链接或输入重定向绕开审批读取凭证；没有归类过的命令一律交给你确认；分区删除必须确认。"
+        },
+        {
+          "id": "misc",
+          "emoji": "🔧",
+          "title": "其它细节",
+          "text": "支持 Obsidian 的 ![[图片]] 预览；模型写错的公式不再被染成刺眼的红色；警告提示停留时间从 1.2 秒延长到 8 秒；提交代码不再自动带上 Claude 的共同作者署名。"
+        }
+      ]
+    },
+    "en": {
+      "intro": "This release folds in a batch of upstream stability and polish work: a new color scheme, fixes for a white screen after login, sidebar tasks that spun forever, and turns that died on an empty response — plus tighter boundaries around credentials and approvals.",
+      "topics": [
+        {
+          "id": "theme",
+          "emoji": "🎨",
+          "title": "New color scheme",
+          "text": "Light mode moves to a warm ivory base and dark mode to a neutral near-black, with softer contrast and clearer text hierarchy."
+        },
+        {
+          "id": "startup",
+          "emoji": "⚡",
+          "title": "No more white screen after login",
+          "text": "Cleaning up old attachments now happens in the background instead of blocking the main window. On machines with long histories this used to take tens of seconds."
+        },
+        {
+          "id": "spinner",
+          "emoji": "🔄",
+          "title": "Tasks stop spinning forever",
+          "text": "When a background subtask finishes later than expected, the sidebar used to spin indefinitely. It now settles on its own after a minute without follow-up activity."
+        },
+        {
+          "id": "empty-response",
+          "emoji": "↩️",
+          "title": "Empty responses resume on their own",
+          "text": "A degraded connection returning empty content used to end the turn. It is now retried automatically, so you do not have to resend."
+        },
+        {
+          "id": "loop-guard",
+          "emoji": "🛡️",
+          "title": "Tool loops get cut off",
+          "text": "A model stuck calling the same few tools is now interrupted with an explanation instead of spinning. Subtasks are counted independently."
+        },
+        {
+          "id": "chat-view",
+          "emoji": "💬",
+          "title": "Steadier conversation view",
+          "text": "Switching away and back no longer reloads the same page of history; messages injected from outside (scheduled tasks and the like) no longer yank you to the bottom; deleting and jumping keep your position."
+        },
+        {
+          "id": "nav-rail",
+          "emoji": "🧭",
+          "title": "Better message navigation rail",
+          "text": "You can drag to scrub through it, and the preview now shows the turn's final answer instead of its first line."
+        },
+        {
+          "id": "windows-fixes",
+          "emoji": "🪟",
+          "title": "Windows stalls and crashes",
+          "text": "Folders containing Markdown files no longer stutter, main window controls no longer hug the edge, and the sidebar browser no longer locks up on certain pages. One class of intermittent crash is gone."
+        },
+        {
+          "id": "model-picker",
+          "emoji": "🤖",
+          "title": "Two model picker fixes",
+          "text": "The thinking-level and Fast panel now reopens after switching models, and a model picked inside a task carries over to your next new conversation."
+        },
+        {
+          "id": "automation",
+          "emoji": "⏰",
+          "title": "Scheduled tasks",
+          "text": "Switching the source back to default now actually clears it, schedule text is localized, and sidebar groups start collapsed instead of filling the list."
+        },
+        {
+          "id": "security",
+          "emoji": "🔒",
+          "title": "Tighter security boundaries",
+          "text": "Credentials can no longer be read around approval through .env files, symlinks, or input redirection. Uncategorized commands always ask you, and partition deletion always requires confirmation."
+        },
+        {
+          "id": "misc",
+          "emoji": "🔧",
+          "title": "Other details",
+          "text": "Obsidian ![[image]] previews are supported; malformed math is no longer painted error-red; warning toasts stay up for 8 seconds instead of 1.2; commits no longer carry Claude's co-author line."
+        }
+      ]
+    }
+  }
+}

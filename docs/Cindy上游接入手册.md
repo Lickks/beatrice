@@ -2,23 +2,24 @@
 
 > 桌面代码 `client/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork（不含 Android / iOS）。本文说明：**每次要把 Cindy 新版本的功能挑进 Beatrice 时，怎么做**。
 
-## 当前基线（2026-08-16 记录）
+## 当前基线（2026-08-27 记录）
 
 | 项 | 值 |
 |---|---|
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 上游当前最新 | `v0.1.50`（分叉点之后 701 个提交，v0.1.46/48/49/50） |
+| 上游当前最新 | `351cf5bd4`（2026-08-26，tag 到 `v0.1.64-beta`），分叉点之后 1570 个提交 / 381 个 PR |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
+| 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
-> 记录方式：每次接入一批后，把上表「对齐的官方 tag / fork 点 / 上游当前最新」改为当时的最新值，并在下方「接入历史」追加一行。README 的「底座版本」节与本表保持同步。
+> 记录方式：每次接入一批后，把上表「对齐的官方 tag / 上游当前最新」改为当时的最新值，并在下方「接入历史」追加一行。README 的「底座版本」节与本表保持同步。fork 点不变——我们是挑着合，不移动分叉点。
 
 ### 接入历史
 
-| 日期 | 接入内容 | 上游基线 | 合入 commit |
+| 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
-| 2026-08-16 | （尚未接入任何上游提交） | `764d0b942` | — |
+| 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
 
 ## 为什么是「挑着合」而不是整仓 merge
 
@@ -41,14 +42,32 @@ git fetch upstream main --tags --filter=blob:none
 
 - `--filter=blob:none` 必须加：全量 pack 太大，网络不稳会传一半断掉（报 `invalid index-pack output`）。过滤后只拉 commit/tree，blob 按需小包取，断断续续也能拉完。
 - 拉完 `git rev-parse upstream/main` 即为上游最新。
-
-### 2. 看这个版本改了什么，挑「要」的
+- **必须先 unshallow**：本仓原本是 shallow clone，`.git/shallow` 的边界提交处 git 看不到父提交，`git show` 会把整棵上游树当新增，范围计算也会把 fork 点之前的老提交算进来（实测虚高到 2727 提交 / 905 PR，实际是 1570 / 381）。
 
 ```bash
-# 从分叉点看某版本区间的提交
-git log --format='%h %s' 764d0b942..v0.1.50
-# 看单个提交改了哪些文件（判断冲突面 / 跨包依赖）
-git show --stat <commit-sha>
+git fetch upstream --unshallow --filter=blob:none   # 已执行过一次，之后保持
+git rev-parse --is-shallow-repository               # 必须是 false
+```
+
+### 2. 枚举功能单元
+
+**单元是 PR，不是 first-parent 提交。** 上游会把带嵌套 merge 的特性分支合进 main，`git log --first-parent` 只看到最外层那个 merge，会漏掉一半功能（实测 `996fa57f` 标题写「Claude 工具循环护栏」，实际带进 1785 个提交，里面裹着「纯文本模型视觉桥」等整批功能）。
+
+```bash
+# 标题以 (#N) 结尾的 squash 提交 + Merge pull request #N 的 merge 提交 = 全部 PR 单元
+git log --format='%h|%cs|%s' 764d0b942..upstream/main -- apps/desktop packages
+
+# 只要落点文件（不拉 blob，秒出）——分档的主要依据
+git log --format='@@%h|%cs|%s' --name-only --no-merges 764d0b942..upstream/main -- apps/desktop packages
+
+# merge commit 上 git show 默认不出 diff，会把干净度误判成「干净」
+git diff <sha>^1 <sha>
+```
+
+### 3. 看单个提交改了什么，挑「要」的
+
+```bash
+git show <commit-sha> -- apps/desktop packages
 ```
 
 按四档筛：
@@ -62,7 +81,7 @@ git show --stat <commit-sha>
 
 「不要」不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个主题，改档并记录。
 
-### 3. 开分支，cherry-pick 选中项
+### 4. 开分支，cherry-pick 选中项
 
 ```bash
 git checkout -b sync/cindy-<版本> Beatrice
@@ -73,27 +92,36 @@ git cherry-pick -x -X subtree=client <commit-sha>
 - 一次只挑 3~5 个同主题的提交，别一次勾 20 条再开干。
 - 优先挑带 `(#issue)` 的完整修复；避开 `WIP:`、`fix: address review` 这类半成品提交。
 
-### 4. 冲突处理
+### 5. 冲突处理
 
 - 只解本批要的文件。
 - 碰到 AWB 登录 / 品牌裁剪相关文件，按我们的语义保留（例如上游改的供应商目录，我们模型走 Server catalog，就保留 catalog 口径）。
 - 解完 `git add` 后 `git cherry-pick --continue`。
 
-### 5. 验证 + 并回 + 推送
+### 6. 验证 + 并回 + 推送
+
+**基线对比是唯一可信的验收口径。** 本仓 typecheck 和单测都有大量存量失败，只看「有没有报错」必然误判——要比的是**接入前后的失败集合是否逐条一致**。
 
 ```bash
-# 类型检查（先保证 cross-env 依赖链接正常）
-pnpm --filter desktop run typecheck
+# 单包 typecheck（禁止全量，见 AGENTS.md）。分别在接入分支和 Beatrice 上跑，比对报错文件与条数
+cd client/packages/<包> && ../../node_modules/.bin/tsc --noEmit
 
+# 单测：跑改动目录下的全部测试，两边比对失败用例名（去掉耗时后 diff）
+../../node_modules/.bin/vitest run --reporter=basic <文件列表>
+```
+
+比对基线**不要用 `git worktree`**：worktree 里的 `node_modules` 只能软链回主检出，vitest 会因路径解析不一致把整个文件报成 collect 失败，看起来像「基线没这个问题」。正确做法是在主检出上 `git checkout Beatrice` 单跑，跑完切回来。
+
+```bash
 # 按 AGENTS.md「客户端重启」：杀 electron、清 .vite 缓存、重启桌面
-# 看到 "Maker initialized" / "registering maker:* IPC handlers" 才算过
+# 起来后看日志确认接入生效，而不只是「没报错」
 
 git checkout Beatrice
 git merge --no-ff sync/cindy-<版本>
 git push origin Beatrice
 ```
 
-### 6. 更新基线记录
+### 7. 更新基线记录
 
 把本文顶部「当前基线」表和 README「底座版本」节改为新基线，并在「接入历史」追加一行。
 
@@ -105,14 +133,24 @@ git push origin Beatrice
 4. **GitHub 链路不稳**：拉取失败就重试（`git fetch upstream main --filter=blob:none` 可重复执行）；不要改成本地硬编码。
 5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `pnpm install --frozen-lockfile`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
+7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <(git show HEAD:client/<路径>) <(git show <sha>^:<上游路径>) <(git show <sha>:<上游路径>)`，merge commit 用 `<sha>^1` 当 base。
+8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Codex/Pi 调用，打进来是死代码。定档前先确认这段代码在产品模式下真的会执行。
+9. **drizzle 迁移编号**：本仓 journal 止于 `0091`，上游带 `0090`/`0093`/`0095`/`0096`。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
+10. **上游测试会带进我们没有的能力**：解冲突时若「我们侧为空、上游侧有内容」就整块取 theirs，很容易把上游独有特性的用例一起带进来（实测带进 8 个依赖 `requestGracefulStop` 的用例、6 个依赖计数器型 `pendingTaskWake` 的用例）。合完先看这个提交**自己**改了哪些用例：`git show <sha> -- <测试文件> | grep '^+.*it('`。
+11. **`client/apps/mobile`**：本仓没有移动端。上游提交里的移动端文件一律丢弃，别让 cherry-pick 凭空造出这个目录。
+12. **git-lfs**：`client/.gitattributes` 用 LFS 跟踪 `native/sqlite-vec/**/*.{dll,so,dylib}` 和 `*.pen`。远端工作区的 git-lfs 装在 `~/.local/bin/git-lfs`；没装时 push 会被 pre-push hook 拦下。
 
-## 当前上游各版本概览（2026-08-16 时点）
+## 当前待接清单
 
-| 版本 | 分叉点后提交数 | 主题 |
+分叉点之后 381 个 PR 已全部逐条读过 diff 并分档，结果在
+[Cindy上游接入清单-2026-08-26.md](Cindy上游接入清单-2026-08-26.md)：
+
+| 档 | 条数 | 状态 |
 |---|---|---|
-| v0.1.46 | 54 | 主题改版、侧栏浏览器桥硬化、memory fail-closed、用量快照、飞书 |
-| v0.1.48 | 311 | 插件批准 receipt 迁移、侧栏重设计、飞书群聊、图片附件、Windows lock 硬化 |
-| v0.1.49 | 291 | auto-review、SSH remote（路线冲突）、订阅恢复、模型目录、按账号隔离 |
-| v0.1.50 | 45 | 移除地区模型过滤、Auto 审批确认卡、providers 路由 |
+| A 直接接 | 51 | **已接入**（`sync/cindy-a-tier`） |
+| B 改写后要 | 67 | 待接，改写点已逐条定位到文件 |
+| C 以后再说 | 47 | 多数卡在我们没有的上游底座 |
+| D 不要 | 214 | Pi / Codex / device-link / 移动端 / IM / 云账号 / 已藏入口 |
 
-> 四档筛选的完整清单（701 个提交逐条分档）在接入时按本文档流程生成；本仓不长期保存清单，避免与代码脱节。
+B 档里有 7 条**照抄会出事**（清单的 B1 节），其中 `ce4be56b1` 会静默关掉全部会话的
+ToolSearch、`17c9604c2` 照抄协议版本号会让 AWB 会话起不来。接 B 档前必读那一节。

@@ -27,6 +27,7 @@
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
+| 已挑合的上游改动 | 51 个 PR（截至上游 `351cf5bd4` / 2026-08-26） |
 | 桌面目录 | `client/`（产品改动直接落在本仓） |
 | 不包含 | Cindy 的 Android / iOS（已从本仓移除） |
 
