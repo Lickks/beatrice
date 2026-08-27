@@ -134,10 +134,7 @@ import { useCollapsedProjects } from './hooks/useCollapsedProjects';
 import { useOrcaLeadWorkerMap } from './hooks/useOrcaLeadWorkerMap';
 import { useOrcaWorkerAttentionWatcher } from './hooks/useOrcaWorkerAttentionWatcher';
 import { useAutomationScheduleSessionIndex } from './hooks/useAutomationScheduleSessionIndex';
-import {
-  markAllScheduleRunsReadAndSync,
-  markScheduleRunsReadAndSync,
-} from '../scheduler/lib/scheduleRunReadSync';
+import { markScheduleRunsReadAndSync } from '../scheduler/lib/scheduleRunReadSync';
 import { useSessionLifecycleActions } from './hooks/useSessionLifecycleActions';
 import { useSidebarFilter, type UseSidebarFilterReturn } from './hooks/useSidebarFilter';
 import { useHiddenProjects, type UseHiddenProjectsReturn } from './hooks/useHiddenProjects';
@@ -172,17 +169,19 @@ import {
 import { PinnedSection, type PinnedSidebarEntry } from './sidebar/sections/PinnedSection';
 import { ProjectNode as ProjectNodeView } from './sidebar/sections/ProjectNode';
 import { compareDialogueSessions, type DialogueSortBy } from './sidebar/sections/DialogueSection';
-import { ProjectsSection } from './sidebar/sections/ProjectsSection';
+import { holdSidebarViewedPriority, ProjectsSection } from './sidebar/sections/ProjectsSection';
 import { isAutomationGeneratedSession } from './lib/scheduledSessionGrouping';
 import { toStoredSessionTitle } from './lib/sessionDisplayTitle';
 import {
   getVisibleSidebarSessionIds,
   pickSessionIdAfterRemoval,
 } from './lib/sessionRemovalNavigation';
-import type {
-  AutomationScheduleAction,
-  AutomationScheduleSessionInfo,
-  AutomationSessionGroup,
+import { onRequestSessionSwitch, pickAdjacentSessionId } from './lib/sessionSwitchCommands';
+import {
+  unreadSuccessScheduleRunIds,
+  type AutomationScheduleAction,
+  type AutomationScheduleSessionInfo,
+  type AutomationSessionGroup,
 } from './lib/automationSidebarGrouping';
 import { getSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
 import {
@@ -452,68 +451,6 @@ export function CCAgentSidebarUpper() {
     return next;
   }, [scheduleSessionIndex]);
   const navigate = useNavigate();
-  const automationAttentionSessionIds = useMemo(
-    () =>
-      allSessionsForAttention
-        .filter(
-          (s) =>
-            isAutomationGeneratedSession(s) &&
-            (attentionNotifications.has(s.id) ||
-              scheduleSessionIndex.get(s.id)?.hasUnreadRun === true),
-        )
-        .map((s) => s.id),
-    [allSessionsForAttention, attentionNotifications, scheduleSessionIndex],
-  );
-  // automationAttentionSessionIds 仅供下方「全部标为已读」右键菜单使用;导航栏 /
-  // rail 的自动化入口不再显示未读 dot(未读 / 运行状态改由各 schedule 组头承载)。
-
-  // Automations 按钮右键菜单：复用 TaskListCell 的 "controlled DropdownMenu + 不可见 trigger 跟坐标"模式，
-  // state 提到 root —— 折叠/展开两个视图都用同一个 button 概念,菜单只渲染一次,避免两份重复 state。
-  const [automationsMenuPos, setAutomationsMenuPos] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const handleAutomationsContextMenu = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setAutomationsMenuPos({ x: e.clientX, y: e.clientY });
-  }, []);
-  const handleMarkAllAutomationsRead = useCallback(async () => {
-    setAutomationsMenuPos(null);
-    // 先清 done / awaiting(passive,store 对 error 免疫):这部分是纯未读标记,
-    // 展示过就算已读,不需要落库处置。
-    clearSessionAttentionMany(automationAttentionSessionIds);
-    // error 红点是未处理告警的派生投影,**必须先落库处置再清点**:此前是乐观先清、
-    // 失败只记日志,一旦 dismissPendingAlerts 拒绝或只处理了部分会话,横幅仍在库里
-    // 而红点已经消失(还连带发了 explicit 桥接 / 远程回执),正是本 PR 要消灭的割裂。
-    // 现在成功才 explicit 清,失败则重算把仍存在的告警点恢复回来。
-    try {
-      const { processed, failed } = await window.electronAPI.localDb.sessions.dismissPendingAlerts(
-        automationAttentionSessionIds,
-      );
-      // 只清 main 侧**确切回报处置成功**的会话。不能用「不在 failed 里」推断成功:
-      // 请求集合里可能有本 IPC 根本不处理的告警来源(如 WorktreeRestoreBanner 打的
-      // 红点),那些会话既不成功也不失败,误清后重算也恢复不了(worktree 告警不进
-      // 那条查询)。
-      clearSessionAttentionMany(processed, { intent: 'explicit' });
-      if (failed.length > 0) log.warn('some pending alerts were not dismissed', failed);
-    } catch (e) {
-      log.warn('dismiss pending alerts failed', e);
-    }
-    // 成功与失败都重算一次:成功路径收敛掉残留,失败路径把红点恢复成库里的真实告警。
-    void refreshPendingAlerts();
-    try {
-      const updated = await markAllScheduleRunsReadAndSync();
-      if (updated > 0) {
-        toast.success(t('ccAgent.layout.markedAsRead', { count: updated }));
-      }
-    } catch (e) {
-      toast.error(
-        t('ccAgent.layout.markAllReadFailed', {
-          error: e instanceof Error ? e.message : String(e),
-        }),
-      );
-    }
-  }, [automationAttentionSessionIds, t]);
 
   // Sidebar is rendered outside the :sessionId route, so useParams won't work.
   // Use useMatch to extract the active session id from the URL.
@@ -711,7 +648,6 @@ export function CCAgentSidebarUpper() {
           >
             <CollapsedView
               navigate={navigate}
-              onAutomationsContextMenu={handleAutomationsContextMenu}
               allSearchProjects={visibleSearchProjects}
               searchableSessionIds={visibleSearchSessionIds}
               hiddenProjectKeys={hiddenProjectKeys}
@@ -722,45 +658,6 @@ export function CCAgentSidebarUpper() {
               onReorderPinned={handleRailPinnedReorder}
             />
           </div>
-
-          {/* Automations 按钮右键菜单 —— 折叠/展开两份按钮共用此渲染。trigger 跟着 click 坐标定位。 */}
-          <DropdownMenu
-            open={automationsMenuPos !== null}
-            onOpenChange={(open) => {
-              if (!open) setAutomationsMenuPos(null);
-            }}
-          >
-            <DropdownMenuTrigger asChild>
-              <span
-                aria-hidden
-                style={{
-                  position: 'fixed',
-                  left: automationsMenuPos?.x ?? 0,
-                  top: automationsMenuPos?.y ?? 0,
-                  width: 0,
-                  height: 0,
-                  pointerEvents: 'none',
-                }}
-              />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              sideOffset={2}
-              className={cn(
-                'min-w-[180px] rounded-xl p-1 overflow-hidden',
-                'bg-[var(--cmd-palette-bg)]',
-                'border border-[var(--cmd-palette-border)]',
-                'shadow-[var(--shadow-menu)]',
-              )}
-            >
-              <DropdownMenuItem
-                onSelect={() => void handleMarkAllAutomationsRead()}
-                className="cursor-pointer text-sm text-[var(--msg-assistant-text)] hover:bg-[var(--cmd-palette-item-hover)]"
-              >
-                {t('ccAgent.layout.markAllAsRead')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       </SessionAttentionUrgencyProvider>
     </Tooltip.Provider>
@@ -880,6 +777,38 @@ function ExpandedView({
 
   const handleScheduleAction = useCallback(
     async (group: AutomationSessionGroup, action: AutomationScheduleAction) => {
+      if (action === 'mark-read') {
+        const sessionIds = group.sessions.map((session) => session.id);
+        clearSessionAttentionMany(sessionIds);
+        try {
+          const { processed, failed } = await window.electronAPI.localDb.sessions.dismissPendingAlerts(
+            sessionIds,
+          );
+          clearSessionAttentionMany(processed, { intent: 'explicit' });
+          if (failed.length > 0) log.warn('some pending alerts were not dismissed', failed);
+        } catch (e) {
+          log.warn('dismiss pending alerts failed', e);
+        }
+        void refreshPendingAlerts();
+        const unreadRunIds = sessionIds.flatMap(
+          (sessionId) => scheduleSessionIndex.get(sessionId)?.unreadRunIds ?? [],
+        );
+        if (unreadRunIds.length > 0) {
+          const { processed, failed, firstError } = await markScheduleRunsReadAndSync(unreadRunIds);
+          if (processed.length > 0) {
+            toast.success(t('ccAgent.layout.markedAsRead', { count: processed.length }));
+          }
+          if (failed.length > 0) {
+            toast.error(
+              t('ccAgent.layout.markAllReadFailed', {
+                error: firstError ?? String(failed.length),
+              }),
+            );
+          }
+        }
+        return;
+      }
+
       if (!group.scheduleId) return;
       const scheduleId = group.scheduleId;
       const scheduleName = group.title;
@@ -995,7 +924,7 @@ function ExpandedView({
         knownSessionIds: group.sessions.map((session) => session.id),
       });
     },
-    [confirmDialog, navigate, requestDeleteSchedule, t],
+    [confirmDialog, navigate, requestDeleteSchedule, scheduleSessionIndex, t],
   );
 
   const [confirm, setConfirm] = useState<ConfirmState>(CONFIRM_INITIAL);
@@ -1088,11 +1017,14 @@ function ExpandedView({
   const markAutomationSessionRunsRead = useCallback(
     (sessionId: string) => {
       const info = scheduleSessionIndex.get(sessionId);
-      if (!info?.unreadRunIds.length) return;
+      // 成功未读可以看过即已读;失败未读必须等横幅或组菜单显式「标为已读」,
+      // 否则点进去横幅立刻消失,红点又没有可处置入口。
+      const successUnreadRunIds = info ? unreadSuccessScheduleRunIds(info) : [];
+      if (successUnreadRunIds.length === 0) return;
       // …AndSync:settle 后无条件触发 renderer 本地刷新。跨实例场景下这些 runId
       // 可能在 DB 里早已被另一实例标为已读(main no-op 且不广播),没有本地刷新
       // 通道的话,这里的过期未读快照永远等不到事件、红点无法自愈。
-      void markScheduleRunsReadAndSync(info.unreadRunIds);
+      void markScheduleRunsReadAndSync(successUnreadRunIds);
     },
     [scheduleSessionIndex],
   );
@@ -1371,8 +1303,8 @@ function ExpandedView({
   );
 
   // 内联会话搜索:输入行在 SidebarTopNav 的第 4 行,状态经 ConversationSearchProvider 共享;
-  // 这里只取 search 来渲染下方的结果 overlay(query 非空时盖住置顶 + 项目 + 对话)。
-  const { search } = useConversationSearchContext();
+  // query 非空时同一份顶部导航 sticky 钉住,结果替换下方列表,不再用 overlay 盖输入框。
+  const { search, openSignal } = useConversationSearchContext();
   const gcProjectKeys = useMemo(
     () => projectUniverse.projects.map((p) => p.projectKey),
     [projectUniverse.projects],
@@ -1718,10 +1650,29 @@ function ExpandedView({
     setOrganizeMenuPos({ x: event.clientX, y: event.clientY });
   }, []);
   const [topFade, setTopFade] = useState(false);
+  const searchActive = Boolean(search.trimmed);
+  const searchActiveRef = useRef(searchActive);
+  searchActiveRef.current = searchActive;
+  // 搜索激活前持续记下列表 scrollTop:layout effect 跑时原列表已经 hidden,
+  // 那时再读会被浏览器钳成 0。
+  const lastListScrollTopRef = useRef(0);
+  // 列表还原位置只记用户自己滚出来的偏移,不记程序化打开 / focus 带出来的滚动。
+  // 「在此项目内搜索」先冻住再滚到顶部露出搜索行;没打字就点走 / 失焦则还原并解冻。
+  const freezeListScrollOnOpenRef = useRef(false);
+  const lastOpenSignalRef = useRef(openSignal);
+  if (openSignal !== lastOpenSignalRef.current) {
+    lastOpenSignalRef.current = openSignal;
+    if (openSignal > 0 && !searchActive) {
+      freezeListScrollOnOpenRef.current = true;
+    }
+  }
   useEffect(() => {
     const el = sidebarScrollRef.current;
     if (!el) return undefined;
     const update = () => {
+      if (!searchActiveRef.current && !freezeListScrollOnOpenRef.current) {
+        lastListScrollTopRef.current = el.scrollTop;
+      }
       const next = el.scrollTop > 1;
       setTopFade((prev) => (prev === next ? prev : next));
     };
@@ -1735,6 +1686,95 @@ function ExpandedView({
       ro?.disconnect();
     };
   }, []);
+  const restoreListScroll = useCallback(() => {
+    freezeListScrollOnOpenRef.current = false;
+    sidebarScrollRef.current?.scrollTo({ top: lastListScrollTopRef.current });
+  }, []);
+  // 指针手势期间不还原滚动:按下的按钮会在 click 前被滚走,第一次点击被吞。
+  // 空查询取消和有查询退出共用这一条,等 pointerup 后再还原。
+  const pointerDownRef = useRef(false);
+  const pendingRestoreRef = useRef(false);
+  const restoreListScrollAfterPointer = useCallback(() => {
+    if (pointerDownRef.current) {
+      pendingRestoreRef.current = true;
+      return;
+    }
+    pendingRestoreRef.current = false;
+    restoreListScroll();
+  }, [restoreListScroll]);
+  useEffect(() => {
+    const onPointerDown = () => {
+      pointerDownRef.current = true;
+    };
+    const onPointerEnd = () => {
+      pointerDownRef.current = false;
+      if (!pendingRestoreRef.current) return;
+      pendingRestoreRef.current = false;
+      window.setTimeout(() => restoreListScroll(), 0);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerup', onPointerEnd, true);
+    window.addEventListener('pointercancel', onPointerEnd, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+    };
+  }, [restoreListScroll]);
+  useLayoutEffect(() => {
+    if (openSignal === 0 || searchActive || !freezeListScrollOnOpenRef.current) return;
+    sidebarScrollRef.current?.scrollTo({ top: 0 });
+  }, [openSignal, searchActive]);
+  useEffect(() => {
+    if (searchActive || !freezeListScrollOnOpenRef.current) return undefined;
+    const isOutsideSearch = (event: Event) => {
+      const target = event.target as Element | null;
+      if (!target) return false;
+      if (target.closest('[data-conversation-search-surface]')) return false;
+      if (target.closest('[data-radix-popper-content-wrapper]')) return false;
+      return true;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!isOutsideSearch(event)) return;
+      restoreListScrollAfterPointer();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isOutsideSearch(event) || pointerDownRef.current) return;
+      restoreListScroll();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, [openSignal, searchActive, restoreListScroll, restoreListScrollAfterPointer]);
+  // 搜索结果替换同一滚动容器里的列表:打开 / 换词 / 换筛选时滚回顶部;
+  // 清查询时还原搜索前记下的列表位置。
+  const wasSearchActiveRef = useRef(false);
+  const searchProjectKey =
+    search.projectSelection === 'all' ? 'all' : search.projectSelection.join('\0');
+  useLayoutEffect(() => {
+    const el = sidebarScrollRef.current;
+    if (!el) return;
+    if (searchActive) {
+      freezeListScrollOnOpenRef.current = false;
+      pendingRestoreRef.current = false;
+      el.scrollTo({ top: 0 });
+    } else if (wasSearchActiveRef.current) {
+      restoreListScrollAfterPointer();
+    }
+    wasSearchActiveRef.current = searchActive;
+  }, [
+    searchActive,
+    search.trimmed,
+    search.statusFilter,
+    search.agentFilter,
+    search.lastActivityFilter,
+    search.sortBy,
+    searchProjectKey,
+    restoreListScrollAfterPointer,
+  ]);
   // 含远程会话:device-link 远程行也渲染在可选行里,bulk 选择/归档/删除必须能解析到它们
   // (否则选中远程行 → 计数加了但 archive/delete 查 sessionsById 落空、静默忽略)。
   const sessionsById = useMemo(
@@ -3396,8 +3436,9 @@ function ExpandedView({
       )}
 
       {/* 侧栏内容区:单一滚动容器(顶部导航的可滚动段 + 置顶 + 项目 + 对话一起滚动)。
-         外层 relative 承载搜索结果 overlay。「新建」仍固定在 shell 顶部;自动任务 /
-         插件 / 搜索 / 远程机器四行随列表滚走(2026-08-12 用户裁决,对齐 Codex)。 */}
+         「新建」仍固定在 shell 顶部;自动任务 / 插件 / 搜索随列表滚走
+         (2026-08-12 用户裁决,对齐 Codex)。搜索有查询时只钉搜索行,
+         结果替换下方列表 —— 输入框不卸载、也不会被结果盖住。 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={sidebarScrollRef}
@@ -3411,7 +3452,7 @@ function ExpandedView({
               scrollbarGutter: 'stable',
               // 顶部溢出渐隐:滚动后首行不再紧贴「新建」被硬切(见 topFade 注释)。
               // 24px 与右栏 TabBar 的横向 fade 同幅度,保持同一套视觉语言。
-              ...(topFade
+              ...(topFade && !search.trimmed
                 ? {
                     WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, black 24px)',
                     maskImage: 'linear-gradient(to bottom, transparent 0, black 24px)',
@@ -3420,9 +3461,24 @@ function ExpandedView({
             } as React.CSSProperties
           }
         >
-          {/* 顶部导航可滚动段:置于列表最上方,一起滚动。本组件即展开态视图
-              (rail 走 CollapsedView 自己的图标入口),无需再判折叠。 */}
+          {/* 顶部导航可滚动段:置于列表最上方,一起滚动。搜索打开时由 TopNav
+              只钉搜索行,输入框保持同一份实例,结果替换下方列表。 */}
           <SidebarTopNav section="scrollable" />
+          {searchActive ? (
+            <div
+              data-conversation-search-surface
+              onContextMenu={(event) => event.stopPropagation()}
+            >
+              <SearchResultsBody
+                trimmed={search.trimmed}
+                status={search.status}
+                results={search.results}
+                onSelect={search.handleSelect}
+              />
+            </div>
+          ) : null}
+          {/* 搜索时原列表只隐藏、不卸载:置顶段折叠等本地 state 才能保住。 */}
+          <div hidden={searchActive} className="flex flex-col gap-2">
           {remoteDeviceDirectoryStatus === 'error' && !hasVisibleSidebarContent ? (
             <RemoteSidebarLoadNotice
               kind="devices"
@@ -3585,23 +3641,8 @@ function ExpandedView({
               />
             </>
           )}
-        </div>
-        {/* 搜索结果 overlay:query 非空时盖住搜索框下方的全部空间(置顶 + 项目 + 对话)。
-            data-conversation-search-surface:标记为「搜索界面内部」——Provider 的 outside-pointerdown
-            监听据此判定,overlay 内点击 / 滚动都不收起,只有点到本标记以外才收起(见 conversationSearchContext)。 */}
-        {search.trimmed && (
-          <div
-            data-conversation-search-surface
-            className="absolute inset-0 z-20 overflow-y-auto bg-[var(--cmd-palette-bg)]"
-          >
-            <SearchResultsBody
-              trimmed={search.trimmed}
-              status={search.status}
-              results={search.results}
-              onSelect={search.handleSelect}
-            />
           </div>
-        )}
+        </div>
       </div>
 
       {/* 空白处右键的整理菜单:与段头 sliders 按钮同一个组件、同一份内容,
@@ -3697,7 +3738,6 @@ function ExpandedView({
 
 interface CollapsedProps {
   navigate: ReturnType<typeof useNavigate>;
-  onAutomationsContextMenu: (e: React.MouseEvent) => void;
   /** 全量项目(供 rail 搜索图标钮的 ConversationSearchBox 用)。 */
   allSearchProjects: ProjectNode[];
   searchableSessionIds: string[];
@@ -3721,7 +3761,6 @@ interface CollapsedProps {
  */
 function CollapsedView({
   navigate,
-  onAutomationsContextMenu,
   allSearchProjects,
   searchableSessionIds,
   hiddenProjectKeys,
@@ -3809,7 +3848,6 @@ function CollapsedView({
         variant="rail"
         active={Boolean(onScheduleMatch)}
         onClick={handleNavScheduled}
-        onContextMenu={onAutomationsContextMenu}
       />
       {/* 插件 rail 入口 —— 未读绿点与展开态 SidebarTopNav 对称(同一聚合语义:
           任一插件有未读就点亮,静态不呼吸)。 */}
