@@ -2446,7 +2446,9 @@ function ExpandedView({
       const inProject = (s: (typeof sessions)[number]): boolean =>
         projectIdentityKeyForSession(s) === targetProjectKey && s.status !== 'deleted';
       const navigateToProjectSession = (id: string) => {
-        if (project.scope === 'remote') {
+        // AWB 项目的文件读写走 main/file-browser 的 awb 分支(fsBridge HTTP RPC),
+        // 文件浏览页可用;SSH remote 没有 host-aware 浏览能力,仍退回对话页。
+        if (project.scope === 'remote' && project.remoteHostId !== AWB_REMOTE_HOST_ID) {
           navigate(`/cc-agent/${id}`);
           return;
         }

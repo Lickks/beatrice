@@ -166,6 +166,7 @@ export function ProjectNode({
   // remote 项目复用本地专属入口（在文件管理器打开 / 复制深链 / 同步 Codex）会按本机
   // 路径误操作或丢失 host 身份，故这些入口对 remote 一律隐藏；host-aware 版本后续单独迭代。
   const isRemote = project.scope === 'remote';
+  const isAwbProject = project.remoteHostId === AWB_REMOTE_HOST_ID;
   // device-link 远程项目(被控设备的项目):与 SSH remote 一样隐藏本机 FS 入口,
   // 但徽标用设备 icon 而非 SSH 的 Globe,tooltip 显示设备名。
   const isDeviceLink = project.deviceLinkDeviceId != null;
@@ -174,10 +175,9 @@ export function ProjectNode({
   // than the AWB globe.
   const isSshHostProject = project.workingDir?.startsWith('ssh://') ?? false;
   // AWB 项目在 Server 上有真身，可以整个删掉（default 兜底工作区除外）。
-  const awbWorkspaceName =
-    project.remoteHostId === AWB_REMOTE_HOST_ID
-      ? awbWorkspaceNameFromWorkingDir(project.workingDir)
-      : '';
+  const awbWorkspaceName = isAwbProject
+    ? awbWorkspaceNameFromWorkingDir(project.workingDir)
+    : '';
   const canDeleteAwbProject = isAwbWorkspaceDeletable(awbWorkspaceName);
   const remoteIdentity = getRemoteProjectMachineIdentity(project);
   const sshConnection = resolveSshProjectConnectionTooltip(project);
@@ -534,12 +534,9 @@ export function ProjectNode({
           {/* 菜单 items 顺序:浏览 → 工具 → 危险
               [搜索, 查看文件, 在文件管理器中打开] - [复制深度链接, 同步 Codex] - [全部归档]
               与 SessionItem 风格保持一致:纯文字、无 icon。
-              remote 项目隐藏「查看文件 / 在文件管理器中打开 / 复制深链 / 同步 Codex」四项:
-              前三者均按本机路径误操作或丢 host 身份;「查看文件」走本地文件 IPC、读不到远端
-              host 文件系统(只能 fallback 跳对话页,反直觉),在 host-aware 远端浏览能力落地
-              前一并屏蔽。remote 菜单收敛为 [搜索] - [全部归档]。
-              注:handleBrowseFiles 的 remote 重定向 + WorkdirBrowseRoute 路由守卫保留,
-              作为直达 /cc-agent/files/:id 的安全兜底。 */}
+              AWB 项目:文件读写走 main/file-browser 的 awb 分支(fsBridge HTTP RPC),
+              「查看文件」可用;「在文件管理器中打开 / 复制深链」仍是本机语义,继续隐藏。
+              SSH remote 项目:文件入口整组隐藏,菜单收敛为 [搜索] - [全部归档]。 */}
           <DropdownMenuItem
             onClick={() => {
               setMenuPos(null);
@@ -549,17 +546,19 @@ export function ProjectNode({
           >
             {t('ccAgent.sidebar.projectAction.search')}
           </DropdownMenuItem>
+          {(!isRemote || isAwbProject) && (
+            <DropdownMenuItem
+              onClick={() => {
+                setMenuPos(null);
+                onBrowseFiles(project);
+              }}
+              className={MENU_ITEM_CLASS}
+            >
+              {t('ccAgent.sidebar.projectAction.showFiles')}
+            </DropdownMenuItem>
+          )}
           {!isRemote && (
             <>
-              <DropdownMenuItem
-                onClick={() => {
-                  setMenuPos(null);
-                  onBrowseFiles(project);
-                }}
-                className={MENU_ITEM_CLASS}
-              >
-                {t('ccAgent.sidebar.projectAction.showFiles')}
-              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
                   setMenuPos(null);
