@@ -268,11 +268,13 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
 
   it('falls back to the model-supported xhigh when an older runtime rejects max', async () => {
     const { handle, firstQuery } = await startRewindableSession();
+
+    // setModel 现在会先 applyFlagSettings({ availableModels }) 扩白名单,
+    // 必须排在 mock 编排之前,否则那次调用会吃掉给 effort 准备的 rejection。
+    await handle.setModel?.('claude-sonnet-5');
     firstQuery.applyFlagSettings
       .mockRejectedValueOnce(new Error('invalid effortLevel: max'))
       .mockResolvedValueOnce(undefined);
-
-    await handle.setModel?.('claude-sonnet-5');
     await expect(handle.setEffort?.('max')).resolves.toBeUndefined();
 
     expect(firstQuery.applyFlagSettings.mock.calls.slice(-2)).toEqual([
@@ -423,7 +425,14 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     const rebuildArgs = sdkMock.query.mock.calls[1]?.[0] as { options: Record<string, unknown> };
     expect(rebuildArgs.options.model).toBe('claude-opus-4-6[1m]');
     // sonnet-5 fixture 窗口 500K < 1M → wire 串不带 [1m](窗口驱动规则)。
+    expect(secondQuery.applyFlagSettings).toHaveBeenCalledWith({
+      availableModels: ['claude-opus-4-6[1m]', 'claude-sonnet-5'],
+    });
     expect(secondQuery.setModel).toHaveBeenCalledWith('claude-sonnet-5');
+    // 白名单必须先扩再切模型,否则 SDK 按旧 availableModels 判定目标模型非法。
+    expect(secondQuery.applyFlagSettings.mock.invocationCallOrder[0]).toBeLessThan(
+      secondQuery.setModel.mock.invocationCallOrder[0],
+    );
 
     await handle.close();
   });

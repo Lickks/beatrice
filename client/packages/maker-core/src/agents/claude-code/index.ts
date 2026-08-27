@@ -5140,10 +5140,14 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (block.type === 'image' && typeof path === 'string' && !convertedText.includes(path)) {
           return false;
         }
+        // 渲染进程给桌面端物化出来的附件打了 pathOrigin 标记,远端必然拿不到。
+        // 这是确定信息,优先于下面按路径前缀猜的启发式(临时目录可能正好落在
+        // /data/ 之类的「远端白名单」前缀里,猜不出来)。
+        if ((block as { pathOrigin?: unknown }).pathOrigin === 'desktop-host') return true;
         return looksControllerLocalPath(path);
       });
       if (!hasInaccessibleLocalAttachment) return;
-      log.warn('cc remote: local file/image attachment not accessible on remote session', {
+      log.warn('cc remote: local attachment not accessible on remote session', {
         sessionId: opts.sessionId,
         hostId: opts.remoteHostId,
       });
