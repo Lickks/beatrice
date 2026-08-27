@@ -220,7 +220,9 @@ describe('collapsed project attention wiring', () => {
     expect(projectNodeSource).toContain(gridChrome);
     expect(sessionItemSource).toContain(gridChrome);
     const nameSpan = projectNodeSource.indexOf(
-      '<span className="min-w-0 max-w-full shrink truncate">{project.displayName}</span>',
+      // 本仓项目名用 flex-1 占位(上游是 max-w-full shrink),这里只拿它定位「名字在
+      // 尾部状态槽之前」这个顺序不变量。
+      '<span className="min-w-0 flex-1 truncate">{project.displayName}</span>',
     );
     const trailingSlot = projectNodeSource.indexOf(slotChrome);
     const indicator = projectNodeSource.indexOf(

@@ -41,6 +41,8 @@ vi.mock('@/hooks/useFontSettings', async (importOriginal) => ({
 
 vi.mock('@/hooks/useSidebarCardMode', () => ({
   useSidebarCardMode: () => ({ mode: 'text', setMode: vi.fn() }),
+  // 侧栏改版拆出的主列表视图开关,设置页同页渲染,mock 必须一起给。
+  useSidebarMainViewMode: () => ({ mode: 'text', setMode: vi.fn() }),
 }));
 
 vi.mock('@/themes/local-themes', () => ({
