@@ -24,11 +24,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import type { Session } from '@/lib/ccAgent.types';
 import type { PrStatusKind, PrStatusResult, SessionPrRef } from '@/lib/gitContext.types';
-import {
-  useSessionGitContext,
-  prStatusKey,
-  MAX_STATUS_QUERIES,
-} from '@/hooks/useSessionGitContext';
+import { useSessionGitContext } from '@/hooks/useSessionGitContext';
+import { prStatusKey, MAX_STATUS_QUERIES } from '@/lib/prStatus';
 import { GitBranchSwitcher } from '@/features/git/GitBranchSwitcher';
 import { PR_STATUS_COLOR, PR_STATUS_ICON, pickBranchLabel } from './gitContextPrVisuals';
 import { isTrustedGitHeadSource } from '@/features/git/gitBranchSwitcherLogic';
