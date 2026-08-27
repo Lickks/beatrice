@@ -261,15 +261,21 @@ export function SessionContentHeader({
       return;
     }
     const oldPinnedAt = session.pinnedAt;
+    const oldSummary = session.summary ?? null;
     const newPinnedAt = isPinned ? null : new Date().toISOString();
-    patchLocal(session.id, { pinnedAt: newPinnedAt });
+    // 取消置顶时一并清掉任务摘要:摘要只为置顶卡片生成,留着会让列表态一直
+    // 顶着上一轮的收工句(上游 #3078)。
+    patchLocal(session.id, isPinned ? { pinnedAt: null, summary: null } : { pinnedAt: newPinnedAt });
     try {
       // 远程会话:patch-meta → 广播 sessions:patched → applyPatch 更新远程分片(纯镜像)。
       await sessionService.patchMeta(session.id, { pinnedAt: newPinnedAt });
     } catch (err) {
       log.error('[session pin]', err);
       toast.error(t('ccAgent.sidebar.pinFailed'));
-      patchLocal(session.id, { pinnedAt: oldPinnedAt });
+      patchLocal(
+        session.id,
+        isPinned ? { pinnedAt: oldPinnedAt, summary: oldSummary } : { pinnedAt: oldPinnedAt },
+      );
     }
   }, [
     isPinned,
@@ -277,6 +283,7 @@ export function SessionContentHeader({
     remoteWritesBlocked,
     session.id,
     session.pinnedAt,
+    session.summary,
     showRemoteWriteBlockedToast,
     t,
   ]);
