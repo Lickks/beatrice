@@ -735,7 +735,7 @@ export function SessionCard({
                     setIsEditing(false);
                   }}
                   containerClassName="relative min-w-0 flex-1 self-stretch"
-                  inputClassName="absolute inset-x-0 top-1/2 h-6 -translate-y-1/2 text-sm font-medium text-foreground"
+                  inputClassName="absolute inset-x-0 top-1/2 h-6 -translate-y-1/2 text-13 font-semibold text-foreground"
                   activeForeground={isActive}
                 />
               ) : (
@@ -744,7 +744,7 @@ export function SessionCard({
                     title={displayTitle}
                     className={cn(
                       'min-w-0 truncate',
-                      'text-sm font-medium leading-[1.3]',
+                      'text-13 font-semibold leading-[1.3] tracking-[-0.005em]',
                       isActive ? 'text-sidebar-item-active-foreground' : 'text-foreground',
                     )}
                   >
@@ -812,7 +812,7 @@ export function SessionCard({
             data-no-drag={splitDragHandleActive ? 'true' : undefined}
             draggable={splitDragHandleActive}
             className={cn(
-              'mt-1 overflow-hidden text-xs leading-[1.45]',
+              'mt-1 overflow-hidden text-11 leading-[1.45]',
               '[display:-webkit-box] [-webkit-line-clamp:1] [-webkit-box-orient:vertical]',
               rightStatusKind !== 'time' && 'pr-5',
               awaitingText

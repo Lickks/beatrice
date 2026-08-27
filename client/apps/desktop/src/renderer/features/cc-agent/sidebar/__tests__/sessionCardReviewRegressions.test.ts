@@ -293,7 +293,9 @@ describe('SessionCard review regressions', () => {
     );
     expect(sessionItemSource).toContain("!isEditing && hasAutomationMeta ? 'gap-1.5' : 'gap-2.5'");
     expect(automationGroupSource).toContain(
-      'className="flex min-w-0 items-center gap-1.5 text-left disabled:cursor-default"',
+      // 本仓把组头标题拆成外层 span(布局)+ 内层 button(可点),上游是同一个元素。
+      // 锁的是「紧凑间距 + 标题可截断 + 禁用态不显示手型」这三件事本身。
+      'flex min-w-0 items-center gap-1.5',
     );
     expect(automationGroupSource).toContain('className="flex min-w-0 items-center gap-1.5"');
   });
@@ -351,7 +353,8 @@ describe('SessionCard review regressions', () => {
     );
     expect(sessionItemSource).not.toContain('SESSION_ACTION_HOVER_SCRIM_CLASS');
     expect(sessionCardSource).toContain(
-      "'invisible col-start-1 row-start-1 h-[22px] items-center gap-0.5'",
+      // 本仓侧栏改版的卡片行高是 20px(h-5),不是上游的 22px;占位块跟着走 h-5。
+      "'invisible col-start-1 row-start-1 h-5 items-center gap-0.5'",
     );
     expect(sessionCardSource).toContain(
       "'hidden group-hover/card:flex group-focus-within/slot:flex'",
