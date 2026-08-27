@@ -144,6 +144,8 @@ describe('isInterruptedTurnError', () => {
       'upstream unreachable',
       '502 Bad Gateway',
       'Service Unavailable',
+      'API Error: upstream stream error: terminated',
+      'upstream stream error: socket reset',
     ]) {
       expect(isInterruptedTurnError({ message }), `${message} 应自动重连`).toBe(true);
     }
@@ -173,6 +175,7 @@ describe('isInterruptedTurnError', () => {
       ['请求非法', { sdkError: 'invalid_request', message: 'prompt too long' }],
       ['codex thread', { message: 'thread not found' }],
       ['加密内容失效', { message: 'invalid encrypted content' }],
+      ['Codex 鉴权会话结束', { message: 'app_session_terminated' }],
     ] as Array<[string, Parameters<typeof isInterruptedTurnError>[0]]>) {
       expect(isInterruptedTurnError(signals), `${label} 不该自动重连`).toBe(false);
     }
