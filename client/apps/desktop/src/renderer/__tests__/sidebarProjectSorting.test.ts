@@ -68,21 +68,6 @@ describe('sidebar project sorting', () => {
     expect(sorted.map((p) => p.workingDir)).toEqual(['/p/gamma', '/p/alpha', '/p/beta']);
   });
 
-  it('sorts projects alphabetically by display name', () => {
-    const sorted = sortProjectsForSidebar(
-      [
-        project({ workingDir: '/p/zeta', displayName: 'zeta' }),
-        project({ workingDir: '/p/alpha', displayName: 'alpha' }),
-        project({ workingDir: '/p/Project 2', displayName: 'Project 2' }),
-        project({ workingDir: '/p/Project 10', displayName: 'Project 10' }),
-      ],
-      'alphabetic',
-      [],
-    );
-
-    expect(sorted.map((p) => p.displayName)).toEqual(['alpha', 'Project 2', 'Project 10', 'zeta']);
-  });
-
   it('sorts sessions by max(userSendAt, updatedAt) so agent replies re-sort', () => {
     // 排序时钟 = max(userSendAt, updatedAt)。justReplied 的用户发送更早（01-05），
     // 但 agent 回复刚落地把 updatedAt 推到 01-20，它就该算"最近有动静"。

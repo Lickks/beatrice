@@ -1,21 +1,36 @@
 ---
 id: sidebar
 title: Finding and organizing sessions
-summary: Browse, group, filter, search, and pin sessions or projects in the left sidebar.
+summary: Browse, group, filter, sort, search, and pin sessions or projects in the left sidebar.
 ---
 
-The left sidebar lists your sessions. It's the main way to navigate and organize.
+The left sidebar lists your sessions. It's the main way to navigate and organize. The **Organize sidebar** menu (the sliders icon on the **All sessions** header) holds grouping, sorting, filters, and display options.
 
-**Grouping:**
+**Grouping (independent checkboxes, freely combinable):**
 
-- Switch grouping between **by project** (working directory) and **by date** — those are the two options.
+- **Group by project** (default on) — sessions with a project fold into project rows; project rows and stray chats compete for position on the same timeline (a chat active two minutes ago sorts above a project last touched yesterday). Turn it off for a flat list.
+- **Group chats together** (default off) — collects projectless sessions into one collapsible **Chat** group instead of interleaving them.
+- Grouping **by date** has been removed.
 
-**Filtering:**
+**Sorting:**
+
+- **Recent first** (default) / **Oldest first** — one activity timeline for the whole list.
+- **Priority** — sessions waiting for your input float to the top, then running sessions, then the rest by recency. A project row inherits the highest priority among its sessions.
+- **Manual** — drag project rows to set a persistent custom order. Manual order covers **project rows only**; stray chats and the Chat group always follow by recency. Dragging is only available while Manual is selected.
+- Sorting **alphabetically** has been removed.
+
+**Filters (one row that opens a submenu):**
 
 - **Status** — active / archived / all.
 - **Project** — multi-select working directories, or "all".
 - **Agent** — Claude Code / Codex / all.
 - **Recent activity** — last 1 day / 3 days / 7 days / 30 days / all.
+- A **Reset filters** action at the bottom clears all four at once. Filters do **not** apply to the Pinned section.
+
+**Display:**
+
+- The main list has **Text** (compact single row) and **List** (two-line row with a preview) styles — List is the default. This is separate from the Pinned section's style.
+- **Session info** — choose what shows at the right edge of each row: **Time** (default), **PR status** (a monospace `#number` colored by PR state — green open / gray merged / light-gray draft / red closed; sessions without a PR show nothing), **Tokens** (compact total like `1.4M`), and **Cost** (`$`/`¥` by currency). Multi-select; selections join with a `·` separator.
 
 **Pinning:**
 
@@ -23,11 +38,15 @@ The left sidebar lists your sessions. It's the main way to navigate and organize
 - Right-click a pinned session and pick **Unpin** to remove the pin.
 - Open a project's overflow menu and pick **Pin project** to move the whole project into **Pinned**. Project pins are independent from session pins, remain available after a restart or project rename, and can be expanded or collapsed inside **Pinned**.
 - Pinned projects and sessions share one draggable order. Newly pinned items move to the front, while the other pinned items keep their relative order. Use **Unpin project** to return a project to its position under the current project sorting mode.
-- The **Pinned** section supports the same **Text**, **List**, and **Card** display modes for both sessions and projects.
+- The **Pinned** section keeps its own display style: **Text**, **List**, and **Card** — Card mode is exclusive to Pinned.
+
+**Collapse / expand all groups:**
+
+- The fold button next to the Organize button collapses or expands every group at once. The tooltip always names the next step.
 
 **Searching:**
 
-- The search box matches against the **session title only** — not message content and not the working directory path. If you can't remember a session's title, browse via project / date / agent filters instead.
+- The search box matches against the **session title only** — not message content and not the working directory path. If you can't remember a session's title, browse via project / agent filters instead.
 
 **Right-click actions:**
 
@@ -36,7 +55,7 @@ The left sidebar lists your sessions. It's the main way to navigate and organize
 
 **Removing a project from the sidebar:**
 
-- Open a local project's overflow menu and choose **Remove Project from Sidebar**. Beatrice asks for confirmation, removes the project from the sidebar, and keeps its existing sessions available in the **Chat** section. Individually pinned sessions remain in **Pinned**. Those sessions are not archived or stopped, and files on your computer are not deleted.
+- Open a local project's overflow menu and choose **Remove Project from Sidebar**. Beatrice asks for confirmation, removes the project from the sidebar, and keeps its existing sessions available as projectless chats in the main list. Individually pinned sessions remain in **Pinned**. Those sessions are not archived or stopped, and files on your computer are not deleted.
 - To restore the project, choose **Add Project** and select the same directory again. Beatrice restores the existing sessions under their original project grouping instead of creating an empty session.
 
 **Session statuses:**
@@ -46,4 +65,4 @@ The left sidebar lists your sessions. It's the main way to navigate and organize
 **Notes:**
 
 - Click the sidebar collapse arrow to shrink it to an icon-only strip — that's purely visual, you don't lose any features.
-- **Pin state, order, hidden projects, project filters, and identity-based collapse/selection state are isolated per Beatrice account.** Pin and hidden-project changes sync across open windows for the same account. Display-only preferences remain local to each window, so they don't sync between, say, a dev window and the installed app.
+- **Pin state, order, hidden projects, project filters, and identity-based collapse/selection state are isolated per Beatrice account.** Pin and hidden-project changes sync across open windows for the same account. Display-only preferences (list style, grouping toggles, sorting, session info) remain local to each window, so they don't sync between, say, a dev window and the installed app.

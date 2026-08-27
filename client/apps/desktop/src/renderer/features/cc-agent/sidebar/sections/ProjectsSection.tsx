@@ -21,25 +21,36 @@
  *   ghost / chosen / drag class 提供视觉。
  */
 
-import { useCallback, useState } from 'react';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  MessagesSquare,
+  Plus,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
-import { awbRequireRemoteWorkspace } from '../../../../../shared/awbProductMode';
 import { Tip } from '@/components/ui/tooltip';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useSidebarMainViewMode } from '@/hooks/useSidebarCardMode';
 import { ProjectNode } from './ProjectNode';
 import { UnclassifiedSection } from './UnclassifiedSection';
 import { getSessionListCollapseView } from '../../lib/sessionListCollapse';
-import { getProjectCollapseLimit } from '../../lib/sidebarCollapseConfig';
+import { getDialogueCollapseLimit, getProjectCollapseLimit } from '../../lib/sidebarCollapseConfig';
 import {
   normalizeManualProjectOrder,
   mergeVisibleReorder,
 } from '../../hooks/helpers/sidebarFilterCore';
+import { buildMainListEntries, type MainListEntry } from '../../lib/mainListModel';
+import { buildSessionSourceLabelMap } from '../../lib/sessionSourceLabel';
+import { awbRequireRemoteWorkspace } from '../../../../../shared/awbProductMode';
 import { SidebarFilterPopover } from '../SidebarFilterPopover';
 import { SectionCollapse } from '../SectionCollapse';
+import { SessionEntryList } from '../SessionEntryList';
 import { useCollapsibleShowAll } from '../hooks/useCollapsibleShowAll';
 import type { SessionClickHandler } from '../SessionItem';
 import type { ProjectNode as ProjectNodeData } from '../../lib/projectGrouping';
@@ -71,6 +82,11 @@ export interface ProjectsSectionProps {
   /** 已经按 filter.projects 过滤后、仅会被渲染的 Project 子集。 */
   projects: ProjectNodeData[];
   /**
+   * 无项目归属(workspaceKind dialogue)的可见会话(D 期混排)。
+   * 与项目行按同一口径混排;「对话归为一组」开启时收进对话组行。
+   */
+  dialogues: Session[];
+  /**
    * 未经过用户筛选、但已排除“从侧栏移除”项目的候选集。
    * 用于 SidebarFilterPopover 与来源标签；隐藏项目不能从这些入口泄漏。
    */
@@ -80,6 +96,8 @@ export interface ProjectsSectionProps {
    * 位置记忆不会因用户拖动其它可见项目而被 GC。
    */
   allProjectKeysForOrder: readonly string[];
+  /** 永久删除 AWB 项目（服务器文件 + 会话记录）。 */
+  onDeleteProject: (project: ProjectNodeData) => void;
   /** F-PJ-10：filter 完整对象传给 Popover；段内不直接读取，仅透传给子组件。 */
   filter: UseSidebarFilterReturn;
   collapsed: Set<string>;
@@ -102,8 +120,6 @@ export interface ProjectsSectionProps {
   onToggleProjectPin: (project: ProjectNodeData, currentlyPinned: boolean) => void;
   onRenameProject: (project: ProjectNodeData, alias: string) => Promise<void>;
   onRemoveFromSidebar: (project: ProjectNodeData) => void;
-  /** 永久删除 AWB 项目（服务器文件 + 会话记录）。 */
-  onDeleteProject: (project: ProjectNodeData) => void;
   onCollapseAll: () => void;
   onExpandAll: () => void;
   /** 段头新建项目：选择一个新项目目录后进入 transient draft route。 */
@@ -127,6 +143,7 @@ export interface ProjectsSectionProps {
 export function ProjectsSection({
   unclassified,
   projects,
+  dialogues,
   allKnownProjects,
   allProjectKeysForOrder,
   filter,
@@ -163,6 +180,9 @@ export function ProjectsSection({
 }: ProjectsSectionProps) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
+  // 主列表显示形态(B 期):text 紧凑行 / list 满宽两行卡。独立于置顶段的三态设置。
+  const { mode: mainViewMode } = useSidebarMainViewMode();
+  const mainSessionVariant: 'text' | 'list' = mainViewMode === 'list' ? 'list' : 'text';
   // 拖拽只在 Project 分组下才有意义；sortBy 不强制要 'manual'——用户随手拖一下
   // 我们就在 onReorder 里自动切到 manual 并持久化，避免"默认 recency 排序下永远拖不动"
   // 的反直觉体验。
@@ -196,29 +216,10 @@ export function ProjectsSection({
     [filter, projectKeysForOrderBaseline],
   );
 
-  // F-PJ-10：即使 projects 因 filter 收窄到空，也要保留段头供用户切回 Filter。
-  // 这里用原始 key 全集作为"是否有过任何 project"的判定 — 全部项目都被隐藏时
-  // 仍保留段头的 Add Project 入口，用户才能重新选择目录恢复项目。
-  // AWB 产品模式下项目从本段头的新建入口导入；空项目态也必须露出段头和 +。
-  if (
-    !awbRequireRemoteWorkspace() &&
-    allProjectKeysForOrder.length === 0 &&
-    unclassified.length === 0 &&
-    !filter.isFilterActive
-  ) {
-    return null;
-  }
-
   const SectionToggleIcon = isSectionCollapsed ? ChevronRight : ChevronDown;
   const sectionToggleLabel = isSectionCollapsed
     ? t('ccAgent.sidebar.projectsSectionToggleExpand')
     : t('ccAgent.sidebar.projectsSectionToggleCollapse');
-  // 右侧旧按钮保留 ProjectNode 级别行为：折叠/展开所有项目下面的会话。
-  const ProjectNodesToggleIcon = isAllCollapsed ? ChevronsUpDown : ChevronsDownUp;
-  const handleToggleAllProjectNodes = isAllCollapsed ? onExpandAll : onCollapseAll;
-  const projectNodesToggleLabel = isAllCollapsed
-    ? t('ccAgent.sidebar.projectsToggleExpand')
-    : t('ccAgent.sidebar.projectsToggleCollapse');
   // toggleDisabled 用 allKnownProjects（不是过滤后的 projects），避免 filter 收窄到 0 时
   // 即便没真正可折叠的目标，也保留视觉一致——但禁用按钮以避免无意义点击。
   const projectNodesToggleDisabled = allKnownProjects.length === 0;
@@ -227,25 +228,201 @@ export function ProjectsSection({
   // 文字搜索是独立面板、不在本段内联过滤,故无需为它禁用。
   const disableSessionCollapse = false;
 
-  // 项目列表本身也折叠:最多显示 10 个项目,超出收起 + 「显示全部 N 项」。与会话同一套
-  // 规则(getSessionListCollapseView):始终保留"有需关注会话"的项目、以及包含当前会话的
-  // 项目;任何排序/筛选下都生效。
+  // 混排模型(D 期):项目行 / 散排对话 / 对话组统一为顶层条目并按同一口径排序。
+  // 这有意推翻旧「Dialogue 固定段在 Projects 之后」的裁决(mainListModel.ts 文件头)。
+  const mixedEntries = useMemo(
+    () =>
+      buildMainListEntries({
+        projects,
+        dialogues,
+        groupBy: filter.groupBy,
+        groupDialogue: filter.groupDialogue,
+        sortBy: filter.sortBy,
+        manualProjectOrder: filter.manualProjectOrder,
+        priorityContext: {
+          runningSessionIds,
+          attentionSessionIds: notifications,
+        },
+      }),
+    [
+      projects,
+      dialogues,
+      filter.groupBy,
+      filter.groupDialogue,
+      filter.sortBy,
+      filter.manualProjectOrder,
+      runningSessionIds,
+      notifications,
+    ],
+  );
+
+  // 顶层条目折叠:最多显示 N 条,超出收起 + 「显示全部 N 项」。与会话同一套
+  // 规则(getSessionListCollapseView):始终保留"有需关注会话"的条目、以及包含当前会话的
+  // 条目;任何排序/筛选下都生效。
+  const entrySessions = useCallback(
+    (entry: MainListEntry): readonly Session[] =>
+      entry.kind === 'project'
+        ? entry.project.sessions
+        : entry.kind === 'dialogue-group'
+          ? entry.sessions
+          : [entry.session],
+    [],
+  );
   const {
-    visibleEntries: visibleProjectNodes,
+    visibleEntries: visibleMixedEntries,
     isOverflowing: projectsOverflow,
     totalCount: projectsTotal,
   } = getSessionListCollapseView({
-    entries: projects,
+    entries: mixedEntries,
     minVisibleCount: getProjectCollapseLimit(),
     showAll: showAllProjects,
     disableCollapse: false,
     isFiltering: false,
-    isActiveEntry: (p) => p.sessions.some((s) => s.id === activeSessionId),
-    hasAttentionEntry: (p) => p.sessions.some((s) => notifications.has(s.id)),
+    isActiveEntry: (entry) => entrySessions(entry).some((s) => s.id === activeSessionId),
+    hasAttentionEntry: (entry) => entrySessions(entry).some((s) => notifications.has(s.id)),
   });
+  // SortableList 拖拽仍只作用于项目行(手动排序收窄裁决,设计文档 §9.3):
+  // 混排下把可见条目切成「连续的项目行 run + 其间的散排条目」,项目 run 内可拖。
+  const visibleProjectNodes = visibleMixedEntries
+    .filter(
+      (entry): entry is Extract<MainListEntry, { kind: 'project' }> => entry.kind === 'project',
+    )
+    .map((entry) => entry.project);
+
+
+  // 「展开/收起所有分组」按钮:收起所有 ↔ 展开所有。组层折叠复用现有
+  // ProjectNode 折叠状态(collapsed / onCollapseAll / onExpandAll)。
+  const hasGroupLayer = visibleMixedEntries.some((entry) => entry.kind !== 'session');
+  const foldState: 'collapse-groups' | 'expand-all' | null = (() => {
+    if (!hasGroupLayer) return null;
+    if (!isAllCollapsed) return 'collapse-groups';
+    return 'expand-all';
+  })();
+  const handleFoldAll = useCallback(() => {
+    if (foldState === 'collapse-groups') {
+      onCollapseAll();
+      return;
+    }
+    onExpandAll();
+  }, [foldState, onCollapseAll, onExpandAll]);
+  const foldLabel =
+    foldState === 'collapse-groups'
+      ? t('ccAgent.sidebar.foldAll.collapseGroups')
+      : t('ccAgent.sidebar.foldAll.expandAll');
+  const FoldIcon = foldState === 'expand-all' ? ChevronsUpDown : ChevronsDownUp;
+  // 散排对话 hover 时右侧的来源标签(与时间排序视图同口径):全部标成「对话」。
+  const dialogueSourceLabelMap = useMemo(
+    () => buildSessionSourceLabelMap(dialogues, allKnownProjects, t('ccAgent.sidebar.dialogues')),
+    [dialogues, allKnownProjects, t],
+  );
+
+  // F-PJ-10：即使 projects 因 filter 收窄到空，也要保留段头供用户切回 Filter。
+  // 这里用原始 key 全集作为"是否有过任何 project"的判定 — 全部项目都被隐藏时
+  // 仍保留段头的 Add Project 入口，用户才能重新选择目录恢复项目。完全没有 project、
+  // 未分类与对话 → 整段不渲染。(早退必须在全部 hooks 之后——rules of hooks。)
+  // AWB 产品模式下项目从本段头的新建入口导入；空项目态也必须露出段头和 +。
+  if (
+    !awbRequireRemoteWorkspace() &&
+    allProjectKeysForOrder.length === 0 &&
+    unclassified.length === 0 &&
+    dialogues.length === 0 &&
+    !filter.isFilterActive
+  ) {
+    return null;
+  }
 
   // F-PJ-10：未分类区在 projects 为具体多选状态时不渲染（spec 验收第 14 条）
   const unclassifiedHidden = filter.projects !== 'all';
+
+  const renderProjectNode = (project: ProjectNodeData): ReactNode => (
+    <ProjectNode
+      key={project.projectKey}
+      project={project}
+      statusFilter={filter.status}
+      isCollapsed={collapsed.has(project.projectKey)}
+      parentSectionCollapsed={isSectionCollapsed}
+      activeSessionId={activeSessionId}
+      runningSessionIds={runningSessionIds}
+      attachedSessionIds={attachedSessionIds}
+      notifications={notifications}
+      scheduleSessionIndex={scheduleSessionIndex}
+      selectedSessionIds={selectedSessionIds}
+      disableSessionCollapse={disableSessionCollapse}
+      onToggle={onToggleProject}
+      isProjectPinned={false}
+      onToggleProjectPin={onToggleProjectPin}
+      onRenameProject={onRenameProject}
+      onRemoveFromSidebar={onRemoveFromSidebar}
+      onDeleteProject={onDeleteProject}
+      onSessionClick={onSessionClick}
+      onAction={onAction}
+      onRename={onRename}
+      onTogglePin={onTogglePin}
+      onMoveSession={onMoveSession}
+      projectOptions={projectOptions}
+      onScheduleAction={onScheduleAction}
+      sessionVariant={mainSessionVariant}
+      onCreateInProject={onCreateInProject}
+      onOpenConversationSearch={onOpenConversationSearch}
+      onOpenInExplorer={onOpenInExplorer}
+      onLinkCodexProject={onLinkCodexProject}
+      linkingCodexProject={linkingCodexProject === project.projectKey}
+      onBrowseFiles={onBrowseFiles}
+      onArchiveAll={onArchiveAll}
+    />
+  );
+
+  // 散排对话行 / 「对话」组行。散排行带来源标签(hover);对话组行 = 可折叠的
+  // 分组头 + 组内会话(折叠上限与对话段旧口径一致)。
+  const renderNonProjectEntry = (entry: MainListEntry): ReactNode => {
+    if (entry.kind === 'session') {
+      return (
+        <SessionEntryList
+          key={entry.session.id}
+          sessions={[entry.session]}
+          activeSessionId={activeSessionId}
+          runningSessionIds={runningSessionIds}
+          attachedSessionIds={attachedSessionIds}
+          notifications={notifications}
+          scheduleSessionIndex={scheduleSessionIndex}
+          selectedSessionIds={selectedSessionIds}
+          onSessionClick={onSessionClick}
+          onAction={onAction}
+          onRename={onRename}
+          onTogglePin={onTogglePin}
+          onMoveSession={onMoveSession}
+          projectOptions={projectOptions}
+          onScheduleAction={onScheduleAction}
+          sourceLabelMap={dialogueSourceLabelMap}
+          sessionVariant={mainSessionVariant}
+        />
+      );
+    }
+    if (entry.kind === 'dialogue-group') {
+      return (
+        <DialogueGroupNode
+          key="dialogue-group"
+          sessions={entry.sessions}
+          parentSectionCollapsed={isSectionCollapsed}
+          activeSessionId={activeSessionId}
+          runningSessionIds={runningSessionIds}
+          attachedSessionIds={attachedSessionIds}
+          notifications={notifications}
+          scheduleSessionIndex={scheduleSessionIndex}
+          selectedSessionIds={selectedSessionIds}
+          onSessionClick={onSessionClick}
+          onAction={onAction}
+          onRename={onRename}
+          onTogglePin={onTogglePin}
+          onMoveSession={onMoveSession}
+          projectOptions={projectOptions}
+          onScheduleAction={onScheduleAction}
+          sessionVariant={mainSessionVariant}
+        />
+      );
+    }
+    return null;
+  };
 
   return (
     <div className="flex flex-col gap-0.5 w-full">
@@ -263,7 +440,8 @@ export function ProjectsSection({
             aria-expanded={!isSectionCollapsed}
             className="text-sm font-medium text-[var(--sidebar-list-muted)] transition-colors hover:text-[var(--sidebar-nav-text)]"
           >
-            {t('ccAgent.sidebar.projects')}
+            {/* D 期改名:本段已是项目+对话的混排主列表,段头叫「全部任务」。 */}
+            {t('ccAgent.sidebar.allSessions')}
           </button>
           <div className={HEADER_HOVER_ACTION_CLASS}>
             <Tip text={sectionToggleLabel} side="bottom">
@@ -290,13 +468,14 @@ export function ProjectsSection({
         {/* 右侧:hover 才浮现的工具组(远程机器切换入口已移到侧栏顶部固定行,不在段头)。 */}
         <div className="flex items-center gap-0.5 -mt-px">
           <div className={HEADER_ACTIONS_CLASS}>
-            {!isSectionCollapsed && (
-              <Tip text={projectNodesToggleLabel} side="bottom">
+            {/* 「展开/收起所有分组」:收起所有 ↔ 展开所有,tooltip 提示下一步动作。 */}
+            {!isSectionCollapsed && foldState !== null && (
+              <Tip text={foldLabel} side="bottom">
                 <button
                   type="button"
-                  onClick={handleToggleAllProjectNodes}
+                  onClick={handleFoldAll}
                   disabled={projectNodesToggleDisabled}
-                  aria-label={projectNodesToggleLabel}
+                  aria-label={foldLabel}
                   className={cn(
                     'flex h-7 w-7 items-center justify-center rounded-md',
                     'text-[var(--sidebar-list-muted)]',
@@ -304,12 +483,15 @@ export function ProjectsSection({
                     'disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent',
                   )}
                 >
-                  <ProjectNodesToggleIcon size={14} strokeWidth={2} />
+                  <FoldIcon size={14} strokeWidth={2} />
                 </button>
               </Tip>
             )}
             {/* F-PJ-10：Filter Popover 入口。allKnownProjects 是未过滤前的 Project 全集。 */}
-            <SidebarFilterPopover filter={filter} allKnownProjects={allKnownProjects} />
+            <SidebarFilterPopover
+              filter={filter}
+              allKnownProjects={allKnownProjects}
+            />
             <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
               <button
                 type="button"
@@ -350,54 +532,40 @@ export function ProjectsSection({
             onMoveSession={onMoveSession}
             projectOptions={projectOptions}
             onScheduleAction={onScheduleAction}
+            sessionVariant={mainSessionVariant}
           />
-          {/* 折叠+溢出时 visibleProjectNodes 仅是当前子集:拖拽重排只会重排该子集,
-              持久化时隐藏项按 allKnownProjects 顺序追加、静默改写其 manual order
-              (PR #246 review)。此时禁用拖拽,点「显示全部」展开为完整列表后再拖。 */}
-          <SortableList
-            items={visibleProjectNodes}
-            getId={getProjectId}
-            onReorder={handleReorder}
-            disabled={!projectDragEnabled || (projectsOverflow && !showAllProjects)}
-            reducedMotion={reducedMotion}
-            filter="button, input, textarea, select, a, [data-no-drag], [data-project-header]"
-            className="flex flex-col gap-1"
-            renderItem={(project) => (
-              <ProjectNode
-                project={project}
-                statusFilter={filter.status}
-                isCollapsed={collapsed.has(project.projectKey)}
-                parentSectionCollapsed={isSectionCollapsed}
-                activeSessionId={activeSessionId}
-                runningSessionIds={runningSessionIds}
-                attachedSessionIds={attachedSessionIds}
-                notifications={notifications}
-                scheduleSessionIndex={scheduleSessionIndex}
-                selectedSessionIds={selectedSessionIds}
-                disableSessionCollapse={disableSessionCollapse}
-                onToggle={onToggleProject}
-                isProjectPinned={false}
-                onToggleProjectPin={onToggleProjectPin}
-                onRenameProject={onRenameProject}
-                onRemoveFromSidebar={onRemoveFromSidebar}
-                onDeleteProject={onDeleteProject}
-                onSessionClick={onSessionClick}
-                onAction={onAction}
-                onRename={onRename}
-                onTogglePin={onTogglePin}
-                onMoveSession={onMoveSession}
-                projectOptions={projectOptions}
-                onScheduleAction={onScheduleAction}
-                onCreateInProject={onCreateInProject}
-                onOpenConversationSearch={onOpenConversationSearch}
-                onOpenInExplorer={onOpenInExplorer}
-                onLinkCodexProject={onLinkCodexProject}
-                linkingCodexProject={linkingCodexProject === project.projectKey}
-                onBrowseFiles={onBrowseFiles}
-                onArchiveAll={onArchiveAll}
+          {/* 混排渲染(D / E 期):
+              - manual 排序:模型保证项目行连续在前 → 项目段整体走 SortableList 可拖,
+                其后是散排对话 / 对话组。折叠+溢出时禁用拖拽(PR #246 review 同款),
+                点「显示全部」展开为完整列表后再拖。
+              - 其它排序:项目行与散排对话按排序口径交错,不可拖(拖动意图请先切
+                「手动排序」;旧「随手一拖自动切 manual」在交错列表上会产生歧义落点,
+                D 期收窄)。 */}
+          {filter.sortBy === 'manual' ? (
+            <>
+              <SortableList
+                items={visibleProjectNodes}
+                getId={getProjectId}
+                onReorder={handleReorder}
+                disabled={!projectDragEnabled || (projectsOverflow && !showAllProjects)}
+                reducedMotion={reducedMotion}
+                filter="button, input, textarea, select, a, [data-no-drag], [data-project-header]"
+                className="flex flex-col gap-1"
+                renderItem={(project) => renderProjectNode(project)}
               />
-            )}
-          />
+              {visibleMixedEntries
+                .filter((entry) => entry.kind !== 'project')
+                .map((entry) => renderNonProjectEntry(entry))}
+            </>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {visibleMixedEntries.map((entry) =>
+                entry.kind === 'project'
+                  ? renderProjectNode(entry.project)
+                  : renderNonProjectEntry(entry),
+              )}
+            </div>
+          )}
           {projectsOverflow && (
             <button
               type="button"
@@ -411,6 +579,99 @@ export function ProjectsSection({
               {t('ccAgent.sidebar.showAllSessions', { count: projectsTotal })}
             </button>
           )}
+        </div>
+      </SectionCollapse>
+    </div>
+  );
+}
+
+/**
+ * DialogueGroupNode — 「对话」组行(D 期,「对话归为一组」开启时)。
+ * 视觉与 ProjectNode 表头同族:可折叠分组头(图标 + 「对话」+ 计数)+ 组内会话。
+ * 组内折叠上限沿用旧对话段口径(getDialogueCollapseLimit)。
+ * 标题「对话」是归属分类名(task-and-conversation-naming §2.3)。
+ */
+function DialogueGroupNode({
+  sessions,
+  parentSectionCollapsed,
+  activeSessionId,
+  runningSessionIds,
+  attachedSessionIds,
+  notifications,
+  scheduleSessionIndex,
+  selectedSessionIds,
+  onSessionClick,
+  onAction,
+  onRename,
+  onTogglePin,
+  onMoveSession,
+  projectOptions,
+  onScheduleAction,
+  sessionVariant,
+}: {
+  sessions: Session[];
+  parentSectionCollapsed: boolean;
+  activeSessionId?: string;
+  runningSessionIds: ReadonlySet<string>;
+  attachedSessionIds: ReadonlySet<string>;
+  notifications: ReadonlySet<string>;
+  scheduleSessionIndex: ReadonlyMap<string, AutomationScheduleSessionInfo>;
+  selectedSessionIds?: ReadonlySet<string>;
+  onSessionClick: SessionClickHandler;
+  onAction: (id: string, action: 'delete' | 'archive' | 'archive-now' | 'unarchive') => void;
+  onRename: (id: string, title: string) => void;
+  onTogglePin: (id: string, currentlyPinned: boolean) => void;
+  onMoveSession?: (id: string, target: SessionMoveTarget) => void;
+  projectOptions?: readonly FolderPickerOption[];
+  onScheduleAction: (group: AutomationSessionGroup, action: AutomationScheduleAction) => void;
+  sessionVariant: 'text' | 'list';
+}) {
+  const { t } = useTranslation();
+  const [collapsed, setCollapsed] = useState(false);
+  const ToggleIcon = collapsed ? ChevronRight : ChevronDown;
+  return (
+    <div className="flex w-full flex-col gap-0.5" data-no-drag>
+      <button
+        type="button"
+        onClick={() => setCollapsed((value) => !value)}
+        aria-expanded={!collapsed}
+        className={cn(
+          'group/dialogue-header flex h-7 w-full items-center gap-1.5 rounded-md px-1.5',
+          'text-[var(--sidebar-list-muted)] transition-colors hover:bg-sidebar-item-hover hover:text-[var(--sidebar-nav-text)]',
+        )}
+      >
+        <ToggleIcon size={13} strokeWidth={2} className="shrink-0" />
+        <MessagesSquare size={14} strokeWidth={2} className="shrink-0" />
+        <span className="min-w-0 truncate text-sm font-medium">
+          {t('ccAgent.sidebar.dialogues')}
+        </span>
+        <span className="ml-auto shrink-0 text-xs text-[var(--cmd-palette-item-meta)]">
+          {sessions.length}
+        </span>
+      </button>
+      <SectionCollapse collapsed={collapsed}>
+        <div className={cn('flex flex-col gap-0.5', sessionVariant === 'list' ? 'pl-3' : 'pl-0')}>
+          <SessionEntryList
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            runningSessionIds={runningSessionIds}
+            attachedSessionIds={attachedSessionIds}
+            notifications={notifications}
+            scheduleSessionIndex={scheduleSessionIndex}
+            selectedSessionIds={selectedSessionIds}
+            onSessionClick={onSessionClick}
+            onAction={onAction}
+            onRename={onRename}
+            onTogglePin={onTogglePin}
+            onMoveSession={onMoveSession}
+            projectOptions={projectOptions}
+            onScheduleAction={onScheduleAction}
+            indented
+            collapsible
+            collapseLimit={getDialogueCollapseLimit()}
+            sectionCollapsed={parentSectionCollapsed || collapsed}
+            sessionVariant={sessionVariant}
+          />
         </div>
       </SectionCollapse>
     </div>
