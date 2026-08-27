@@ -41,6 +41,7 @@
     "./payload-summary": "./src/payloadSummary.ts",
     "./path-text": "./src/pathText.ts",
     "./permission-mode": "./src/permissionMode.ts",
+    "./presentation-localization": "./src/presentationLocalization.ts",
     "./queue": "./src/queue.ts",
     "./schedule-delete": "./src/scheduleDelete.ts",
     "./schedule-events": "./src/scheduleEvents.ts",
