@@ -43,6 +43,7 @@ import { toSdkModelString } from '@cindy/maker-core';
 
 import { createLogger } from '../logger.js';
 import { getAppCapabilities } from '../appCapabilities.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 
 import { getActiveCatalog } from './active-catalog.js';
 import { isModelDisabled, isProviderDisabled } from '@cindy/model-providers';
@@ -420,10 +421,60 @@ export function generateOneShotText(
   return generateTitleViaProvider({ ...args, output: 'text' }, deps);
 }
 
+/**
+ * 模型原文 → 可落库的成品。
+ * The prompt is advisory; never persist a transcript continuation, role-labelled
+ * response, Markdown wrapper, or multiline answer. Validate the complete response
+ * before applying the historical 40-character auto-title truncation, so a bad suffix
+ * cannot hide beyond the slice boundary.
+ */
+function shapeOneShotOutput(text: string, outputMode: 'title' | 'text'): string | null {
+  if (outputMode === 'text') return text.trim().slice(0, ONESHOT_TEXT_MAX_CHARS) || null;
+  const normalized = validateTitleOutput(text, TITLE_OUTPUT_MAX_CHARS);
+  return normalized ? Array.from(normalized).slice(0, 40).join('') : null;
+}
+
+/**
+ * AWB 产品模式:本机那三条 wire 一条都不成立(没有本机订阅凭证,provider 是
+ * `awb-server`,buildTitleTarget 会直接返回 null),辅助调用统一走 Server 的
+ * `model_oneshot` —— 模型由服务端在目录里挑最便宜的一档,客户端不指定。
+ * 动态 import 的理由同 routeUnavailableNow:本模块要保持纯 node 可测。
+ */
+async function awbOneShotResult(args: OneShotRequest): Promise<TitleOneShotResult> {
+  const outputMode = args.output ?? 'title';
+  const startedAt = Date.now();
+  try {
+    const { awbModelOneShot } = await import('../awb/modelOneShot.js');
+    const raw = await awbModelOneShot({
+      prompt: args.prompt,
+      maxTokens: args.maxTokens ?? TITLE_MAX_TOKENS,
+    });
+    const body = shapeOneShotOutput(raw ?? '', outputMode);
+    if (!body) {
+      log.warn('awb oneShot returned unusable output', { output: outputMode });
+      return { status: 'failed' };
+    }
+    log.info('awb oneShot done', {
+      output: outputMode,
+      elapsedMs: Date.now() - startedAt,
+      chars: Array.from(body).length,
+    });
+    return { status: 'ok', title: body };
+  } catch (err) {
+    log.warn('awb oneShot failed', {
+      output: outputMode,
+      elapsedMs: Date.now() - startedAt,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { status: 'failed' };
+  }
+}
+
 export async function generateTitleViaProviderResult(
   args: OneShotRequest,
   deps: TitleOneShotDeps = {},
 ): Promise<TitleOneShotResult> {
+  if (isAwbProductModeEnabled()) return awbOneShotResult(args);
   const maxTokens = args.maxTokens ?? TITLE_MAX_TOKENS;
   const outputMode = args.output ?? 'title';
   // 默认走吃系统代理的 undici fetch:上游可能是境外端点(catalog routing.upstream)。
@@ -599,43 +650,27 @@ export async function generateTitleViaProviderResult(
         break;
       }
     }
-    // The prompt is advisory; never persist a transcript continuation, role-labelled
-    // response, Markdown wrapper, or multiline answer. Validate the complete response
-    // before applying the historical 40-character auto-title truncation, so a bad suffix
-    // cannot hide beyond the slice boundary.
-    if (outputMode === 'text') {
-      const body = text.trim().slice(0, ONESHOT_TEXT_MAX_CHARS);
-      if (!body) {
-        log.warn('oneShot returned empty text', { providerId, model: target.model, wire: target.wire });
-        return { status: 'failed' };
-      }
-      log.info('oneShot text done', {
-        providerId,
-        model: target.model,
-        wire: target.wire,
-        elapsedMs: Date.now() - startedAt,
-      });
-      return { status: 'ok', title: body };
-    }
-    const normalized = validateTitleOutput(text, TITLE_OUTPUT_MAX_CHARS);
-    const title = normalized ? Array.from(normalized).slice(0, 40).join('') : null;
-    if (!title) {
-      log.warn('title oneShot rejected invalid model output', {
-        providerId,
-        model: target.model,
-        wire: target.wire,
-        elapsedMs: Date.now() - startedAt,
-      });
-      return { status: 'failed' };
-    }
-    log.info('title oneShot done', {
+    const body = shapeOneShotOutput(text, outputMode);
+    const logCtx = {
       providerId,
       model: target.model,
       wire: target.wire,
       elapsedMs: Date.now() - startedAt,
-      chars: Array.from(title).length,
+    };
+    if (!body) {
+      log.warn(
+        outputMode === 'text'
+          ? 'oneShot returned empty text'
+          : 'title oneShot rejected invalid model output',
+        logCtx,
+      );
+      return { status: 'failed' };
+    }
+    log.info(outputMode === 'text' ? 'oneShot text done' : 'title oneShot done', {
+      ...logCtx,
+      chars: Array.from(body).length,
     });
-    return { status: 'ok', title };
+    return { status: 'ok', title: body };
   } catch (err) {
     log.warn('title oneShot failed', {
       providerId,

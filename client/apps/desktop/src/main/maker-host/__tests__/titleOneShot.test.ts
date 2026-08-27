@@ -23,6 +23,12 @@ vi.mock('../../appCapabilities.js', () => ({
   getAppCapabilities: mockGetAppCapabilities,
 }));
 
+// 本文件测的是本机三条 wire。产品模式默认 ON,不关掉会被 AWB 短路全部劫持
+// (AWB 分支自己的用例在 awbTitleOneShot.test.ts)。
+vi.mock('../../../shared/awbProductMode.js', () => ({
+  isAwbProductModeEnabled: () => false,
+}));
+
 // 用户停用覆盖(disable override store)在测试里可控;默认空 = 无停用。
 vi.mock('../model-disable-store.js', () => ({
   readModelDisableOverrides: mockReadModelDisableOverrides,
