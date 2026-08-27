@@ -37,7 +37,6 @@ import { useSessionAttentionKind, useSessionsAttentionKindMap } from '@/lib/sess
 import { useRemoteSessionsPhaseMap } from '@/features/device-link/remoteSessionActivityStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 import {
-  projectSidebarSessionActivity,
   resolveSidebarRightStatus,
   type SidebarRightStatusKind,
 } from './sidebarRightStatus';
@@ -246,11 +245,11 @@ export function AutomationSessionGroupItem({
   // 收起态在这个基线之上叠整组汇总,见下方 groupRightStatusKind —— 色表与图标不变,
   // 只是档位改由整组决定。
   const latestHasNotification = latestSessionId != null && notifications.has(latestSessionId);
-  const groupActivity = projectSidebarSessionActivity({
-    sessionId: latestSessionId ?? '',
-    title: latestSession?.title,
-    recordStatus: latestSession?.status,
-    liveActivity: latestLiveActivity,
+  // 上游把这段拆成 projectSidebarSessionActivity(投影出 SessionActivitySnapshot)
+  // 再喂给 resolveSidebarRightStatus,底座是本仓没有的
+  // `@cindy/maker-shared/session-activity`。本仓 resolveSidebarRightStatus 直接吃
+  // 这四个 input,判据逐条等价,所以按本仓签名直接算。
+  const latestRightStatusKind = resolveSidebarRightStatus({
     attentionKind: latestChatKind,
     isUrgentFromContext: latestUrgentFromSchedule,
     isRunning,
@@ -261,7 +260,7 @@ export function AutomationSessionGroupItem({
   // 最新一条 —— 保住「loading 与最新 session 一致」那条既有裁决。
   const groupRightStatusKind: SidebarRightStatusKind = resolveCollapsedGroupRightStatus({
     collapsed,
-    latestKind: resolveSidebarRightStatus(groupActivity),
+    latestKind: latestRightStatusKind,
     tone: collapsedAttention.tone,
   });
   const showRightStatus = groupRightStatusKind !== 'time';

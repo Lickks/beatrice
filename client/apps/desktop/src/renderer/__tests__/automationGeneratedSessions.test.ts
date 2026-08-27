@@ -803,7 +803,8 @@ describe('automation-generated sessions', () => {
 
     expect(source).toContain('setFrozen(null)');
     // 轴 1:箭头切换的是持久化 disclosure(useAutomationGroupCollapsed),不是「显示全部」。
-    expect(source).toContain('useAutomationGroupCollapsed(group.id)');
+    // 本仓多传一个 group.legacyId 做旧 key 迁移,这里只锁「折叠态由这个 hook 管」。
+    expect(source).toMatch(/useAutomationGroupCollapsed\(\s*group\.id/);
     expect(source).toContain('toggleCollapsed()');
     // 切折叠必须复位轴 2:showAll 被收起告警列表和展开历史列表共用。复位挂在
     // collapsed 变化上,覆盖 chevron 与父层「收起所有分组」,不只一条点击路径。

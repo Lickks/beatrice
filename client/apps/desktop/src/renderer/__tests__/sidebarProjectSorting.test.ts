@@ -71,25 +71,26 @@ describe('sidebar project sorting', () => {
     expect(sorted.map((p) => p.workingDir)).toEqual(['/p/gamma', '/p/alpha', '/p/beta']);
   });
 
-  // 排序时钟 = userSendAt ?? updatedAt(以用户最近一次按下发送为主键)。原先经
-  // sortSessionsForSidebar(…, 'time') 间接验证;'time'(最早优先)2026-08-12 用户
-  // 裁决删除后,直接对时钟函数断言——不变量本身没变,只是不再借道那个档位。
-  it('uses userSendAt as the sort clock, ignoring later updatedAt bumps', () => {
-    // laterSend.updatedAt 有意设得比 earlierSend 更新(模拟 agent 回复 / scheduler
-    // fire 只 bump updatedAt),验证这类改动不影响排序时钟。
-    const earlierSend = session({
-      id: 'earlier-send',
+  // 排序时钟 = max(userSendAt, updatedAt),即「这个会话最近一次有动静」——
+  // 用户按下发送 bump userSendAt,agent 回复落地 / /clear / scheduler fire bump
+  // updatedAt,取较新那个。原先经 sortSessionsForSidebar(…, 'time') 间接验证;
+  // 'time'(最早优先)2026-08-12 用户裁决删除后,直接对时钟函数断言。
+  it('takes the newer of userSendAt and updatedAt as the sort clock', () => {
+    const bumpedByAgent = session({
+      id: 'bumped-by-agent',
       userSendAt: '2026-01-05T00:00:00.000Z',
       updatedAt: '2026-01-20T00:00:00.000Z',
     });
-    const laterSend = session({
-      id: 'later-send',
+    const bumpedBySend = session({
+      id: 'bumped-by-send',
       userSendAt: '2026-01-10T00:00:00.000Z',
       updatedAt: '2026-01-10T00:00:00.000Z',
     });
 
-    expect(sessionActivityMs(earlierSend)).toBeLessThan(sessionActivityMs(laterSend));
-    expect(sessionActivityMs(laterSend)).toBe(new Date('2026-01-10T00:00:00.000Z').getTime());
+    // agent 回复只 bump updatedAt,照样算「有动静」,时钟跟到 01-20。
+    expect(sessionActivityMs(bumpedByAgent)).toBe(new Date('2026-01-20T00:00:00.000Z').getTime());
+    expect(sessionActivityMs(bumpedBySend)).toBe(new Date('2026-01-10T00:00:00.000Z').getTime());
+    expect(sessionActivityMs(bumpedBySend)).toBeLessThan(sessionActivityMs(bumpedByAgent));
   });
 
   it('uses updatedAt when userSendAt is null', () => {
