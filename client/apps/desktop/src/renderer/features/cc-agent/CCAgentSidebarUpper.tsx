@@ -84,8 +84,14 @@ import * as sessionService from '@/lib/sessionService';
 import {
   AWB_DEFAULT_WORKDIR,
   AWB_REMOTE_HOST_ID,
+  buildSshProjectWorkingDir,
   isAwbBackedSession,
 } from '../../../shared/awbProfile';
+import { AwbSshBrowseDialog } from '@/components/settings/AwbSshBrowseDialog';
+import {
+  parseAwbSshBrowseHosts,
+  type AwbSshBrowseHost,
+} from '@/components/settings/awbSshBrowse';
 import { AWB_PROVIDER_ID } from '../../../shared/awbRemoteCatalog';
 import {
   awbHideDialogueEntry,
@@ -2359,6 +2365,32 @@ function ExpandedView({
     t,
   ]);
 
+  const [sshBrowseOpen, setSshBrowseOpen] = useState(false);
+  const [sshBrowseHosts, setSshBrowseHosts] = useState<AwbSshBrowseHost[]>([]);
+
+  // 段头「添加项目 → 添加远程项目(SSH)」:读 Server SSH 主机清单再开目录浏览,
+  // 与新任务页那个入口同源(不读本机 SSH 池)。
+  const handleAddRemoteProject = useCallback(async () => {
+    try {
+      const res = await window.electronAPI.awb.rpc('ssh_host_list', {});
+      const hosts = parseAwbSshBrowseHosts((res as { result?: unknown } | null)?.result ?? res);
+      if (hosts.length === 0) {
+        toast.warning(
+          t('ccAgent.draft.noSshHostsYet', {
+            defaultValue: '还没有 SSH 主机。请先在「远程连接」里添加主机。',
+          }),
+        );
+        navigate('/settings?tab=remote-control');
+        return;
+      }
+      setSshBrowseHosts(hosts);
+      setSshBrowseOpen(true);
+    } catch (err) {
+      log.warn('load AWB ssh hosts failed', err);
+      toast.error(err instanceof Error ? err.message : t('ccAgent.sidebar.createProjectFailed'));
+    }
+  }, [navigate, t]);
+
   const handleCreateDialogue = useCallback(() => {
     if (awbHideDialogueEntry()) {
       toast.error(
@@ -3674,6 +3706,10 @@ function ExpandedView({
                 onCollapseAll={collapse.collapseAll}
                 onExpandAll={collapse.expandAll}
                 onCreateProject={handleCreateProject}
+                // SSH 远程项目走 Server 的 ssh_host_list / ssh_project_add,只在产品模式下有。
+                onAddRemoteProject={
+                  awbRequireRemoteWorkspace() ? handleAddRemoteProject : undefined
+                }
                 onCreateInProject={handleCreateInProject}
                 onOpenConversationSearch={handleOpenConversationSearch}
                 onOpenInExplorer={handleOpenInExplorer}
@@ -3773,6 +3809,25 @@ function ExpandedView({
           if (!open) setAwbDeleteTarget(null);
         }}
         onConfirm={runAwbProjectDelete}
+      />
+      {/* 段头「添加项目 → 添加远程项目(SSH)」:Server SSH 目录浏览,加完刷新项目列表
+          并带着该项目进新任务草稿页(与项目行「新建」同一条 delayed-create 路径)。 */}
+      <AwbSshBrowseDialog
+        open={sshBrowseOpen}
+        host={null}
+        hosts={sshBrowseHosts}
+        onOpenChange={setSshBrowseOpen}
+        onAdded={refreshKnownAwbProjects}
+        onProjectAdded={(hostId, dir) => {
+          handleClearSelection();
+          patchNewMakerDraft({
+            workingDir: buildSshProjectWorkingDir(hostId, dir),
+            remoteHostId: hostId,
+            deviceLinkDeviceId: null,
+            deviceLinkDeviceName: null,
+          });
+          navigate('/cc-agent/new', { state: makeNewMakerRouteState('dialogue') });
+        }}
       />
     </>
   );

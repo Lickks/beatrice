@@ -28,12 +28,20 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   MessagesSquare,
+  Plus,
   SquarePen,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS } from '../menuStyles';
 import { SortableList } from '@/components/sidebar/SortableList';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useSidebarMainViewMode } from '@/hooks/useSidebarCardMode';
@@ -137,11 +145,10 @@ export interface ProjectsSectionProps {
   onRemoveFromSidebar: (project: ProjectNodeData) => void;
   onCollapseAll: () => void;
   onExpandAll: () => void;
-  /**
-   * 段头新建项目：选择一个新项目目录后进入 transient draft route。
-   * 2026-08-12 起段头按钮暂时隐藏(见下方段头注释),prop 保留以便恢复入口。
-   */
+  /** 段头「添加项目」→「上传本机文件夹」：选目录 → 上传成 Server 工作区并开会话。 */
   onCreateProject?: () => void;
+  /** 段头「添加项目」→「添加远程项目(SSH)」：打开 Server SSH 目录浏览。 */
+  onAddRemoteProject?: () => void;
   /** delayed-create:在该 project 的 workingDir 下进 transient draft route。
    *  父层 wrapper 会处理"预填 workingDir 到 newMakerDraft store + navigate('/cc-agent/new')"。
    *  vendor 由用户在 NewMakerDraftRoute 内的 VendorSegmentedSwitcher 决定(读 draft.vendor)。 */
@@ -191,6 +198,8 @@ export function ProjectsSection({
   onDeleteProject,
   onCollapseAll,
   onExpandAll,
+  onCreateProject,
+  onAddRemoteProject,
   onCreateInProject,
   onOpenConversationSearch,
   onOpenInExplorer,
@@ -571,9 +580,47 @@ export function ProjectsSection({
               filter={filter}
               allKnownProjects={allKnownProjects}
             />
-            {/* 「新建项目」按钮 2026-08-12 暂时移除(用户裁决):同一动作(选目录 →
-                预填新任务草稿)在新任务页的工作目录选择器里仍可完成。onCreateProject
-                prop 与上游 handleCreateProject 保持接线,恢复入口只需重新渲染按钮。 */}
+            {/* 「添加项目」:本机目录上传成 Server 工作区 / 添加 SSH 远程项目,
+                与新任务页工作目录选择器里的两个入口同源。 */}
+            {(onCreateProject || onAddRemoteProject) && (
+              <DropdownMenu>
+                <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t('ccAgent.sidebar.newProject')}
+                      className={cn(
+                        'flex h-7 w-7 items-center justify-center rounded-md',
+                        'text-[var(--sidebar-list-muted)]',
+                        'transition-colors hover:text-[var(--sidebar-nav-text)]',
+                      )}
+                    >
+                      <Plus size={14} strokeWidth={2} />
+                    </button>
+                  </DropdownMenuTrigger>
+                </Tip>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={4}
+                  className={cn(MENU_CONTENT_CLASS, 'min-w-[180px] overflow-hidden')}
+                >
+                  {onCreateProject && (
+                    <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
+                      {t('ccAgent.sidebar.addProjectLocal', {
+                        defaultValue: '上传本机文件夹',
+                      })}
+                    </DropdownMenuItem>
+                  )}
+                  {onAddRemoteProject && (
+                    <DropdownMenuItem onClick={onAddRemoteProject} className={MENU_ITEM_CLASS}>
+                      {t('ccAgent.sidebar.addProjectRemote', {
+                        defaultValue: '添加远程项目（SSH）',
+                      })}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         </div>
       </div>

@@ -38,7 +38,7 @@ describe('Projects sidebar section', () => {
     );
   });
 
-  it('makes the title and adjacent hover arrow collapse the section and keeps fold before filter', () => {
+  it('makes the title and adjacent hover arrow collapse the section and keeps add-project at the far right', () => {
     const titleIndex = projectsSectionSource.indexOf("t('ccAgent.sidebar.allSessions')");
     const titleButtonIndex = projectsSectionSource.lastIndexOf('<button', titleIndex);
     const titleExpandedIndex = projectsSectionSource.indexOf(
@@ -62,6 +62,7 @@ describe('Projects sidebar section', () => {
     expect(hoverToggleExpandedIndex).toBeGreaterThan(hoverToggleIndex);
     expect(foldIndex).toBeGreaterThan(hoverToggleExpandedIndex);
     expect(filterIndex).toBeGreaterThan(foldIndex);
+    expect(projectsSectionSource.indexOf('onClick={onCreateProject}')).toBeGreaterThan(filterIndex);
   });
 
   it('hides the group fold control when the section is collapsed', () => {
@@ -70,13 +71,17 @@ describe('Projects sidebar section', () => {
     );
   });
 
-  // 2026-08-12 用户裁决:段头「新建项目」按钮暂时移除(同一动作在新任务页的工作
-  // 目录选择器仍可完成)。prop 保留但不再渲染按钮;恢复入口时把这条断言改回正向。
-  it('no longer renders the create-project button in the header action group', () => {
+  // 段头「添加项目」= 本机目录上传 + SSH 远程项目两个入口(与新任务页工作目录
+  // 选择器同源);AWB 产品模式下这是把项目加进侧栏的唯一入口。
+  it('exposes an add-project menu with local upload and SSH entries', () => {
     expect(projectsSectionSource).toContain('onCreateProject?: () => void');
-    expect(projectsSectionSource).not.toContain('onClick={onCreateProject}');
-    expect(projectsSectionSource).not.toContain("t('ccAgent.sidebar.newProject')");
-    expect(projectsSectionSource).not.toContain('<Plus size={14} strokeWidth={2} />');
+    expect(projectsSectionSource).toContain('onAddRemoteProject?: () => void');
+    expect(projectsSectionSource).toContain("t('ccAgent.sidebar.newProject')");
+    expect(projectsSectionSource).toContain('<Plus size={14} strokeWidth={2} />');
+    expect(projectsSectionSource).toContain('onClick={onCreateProject}');
+    expect(projectsSectionSource).toContain('onClick={onAddRemoteProject}');
+    // 两个回调都没传时整个 ＋ 不渲染(非产品模式 / 未接线的调用方)。
+    expect(projectsSectionSource).toContain('{(onCreateProject || onAddRemoteProject) && (');
   });
 
   it('only shows project header actions while hovering or focusing the Projects header row', () => {
