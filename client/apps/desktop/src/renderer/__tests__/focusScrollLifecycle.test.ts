@@ -409,7 +409,9 @@ describe('MessageStream focus cancellation wiring', () => {
     expect(compensation).toContain('resolveDeleteCompensationLanding(');
     expect(compensation).toContain('queryVisibleAggregateContainer(root, survivorMessageId)');
     expect(compensation).toContain('toRenderItemViewportSnapshot(');
-    expect(compensation).not.toContain('if (anchor.messageClientId && snapshotMessageGone) {');
+    expect(compensation).not.toContain(
+      'if (anchor.messageClientId && snapshotMessageGone) {',
+    );
   });
 
   it('finishes an older chip or rail navigation before starting a jump to bottom', () => {
@@ -434,9 +436,8 @@ describe('MessageStream focus cancellation wiring', () => {
       'const settleChipJump = useCallback(',
     );
     expect(takeover).toContain(
-      'deferredDeleteCompensationRef.current ||\n      chipJumpGenerationRef.current !== null ||\n      focusJumpRef.current',
+      'deferredDeleteCompensationRef.current ||\n      chipJumpGenerationRef.current !== null ||\n      focusJumpRef.current ||\n      programmaticScrollRef.current',
     );
-    expect(takeover).not.toContain('focusJumpRef.current ||\n      programmaticScrollRef.current');
     expect(takeover).toContain('unpinAutoFollowForUserUpIntent()');
     expect(takeover).toContain('if (focusJumpRef.current)');
     expect(takeover).toContain('cancelFocusJump()');

@@ -35,6 +35,7 @@ import {
   deriveAgentTaskStatus,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
+  type AgentTaskTerminalStatus,
 } from '@cindy/maker-shared/agent-task';
 import {
   findMessageTodoInsertions,
@@ -374,8 +375,8 @@ interface MessageStreamProps {
   historyWindowHasIsland?: boolean;
   /** Dynamic bottom padding (px) to reserve space for the input overlay */
   bottomPadding?: number;
-  /** Distance from the chat viewport bottom to the visible composer stack top. */
-  composerStackTopOffset?: number;
+  /** Distance from the chat viewport bottom to the topmost occupied bottom-center layer. */
+  bottomCenterClearanceOffset?: number;
   /** Content width — shared with the input overlay so chat stream + input
    *  box stay horizontally aligned (same width, same center, symmetric
    *  padding when the main area is compressed). */
@@ -466,6 +467,7 @@ type AgentTaskRenderItem = {
   toolCall?: ChatMessage;
   update?: AgentTaskUpdate;
   result?: string;
+  persistedStatus?: AgentTaskTerminalStatus;
   /** 对应 tool_result 的 createdAt(ms)。历史会话没有 live taskUpdates 时,item 的结束
    *  时间只能靠它 —— 否则跑了半小时以上的 Agent/Task 会让紧随其后的最终答复被空洞守卫
    *  误判(#676 review)。与 tool_segment 的 resultTsMap 同源。 */
@@ -1825,6 +1827,7 @@ export function buildRenderItems(
           key: `task-${msg.clientId}`,
           toolCall: msg,
           update,
+          ...(msg.agentTaskStatus ? { persistedStatus: msg.agentTaskStatus } : {}),
           ...(result !== undefined && !shouldHideToolResult(toolName, result) ? { result } : {}),
           ...(resultTsMs !== undefined ? { resultTsMs } : {}),
         });
@@ -2147,6 +2150,7 @@ function isWorkChild(it: RenderItem): it is WorkChildItem {
 function isRunningAgentTask(it: RenderItem): boolean {
   if (it.type !== 'agent_task') return false;
   const status = deriveAgentTaskStatus(it.update?.status, it.result, {
+    persistedStatus: it.persistedStatus,
     resultIsLaunchReceipt:
       subagentSpawnReceiptName(it.toolCall?.toolName, it.toolCall?.toolInput, it.result) !== undefined
       || subagentSpawnResultIndicatesRunning(it.toolCall?.toolName, it.result),
@@ -2806,6 +2810,7 @@ function renderWorkGroupChild(
         toolCall={item.toolCall}
         update={item.update}
         result={item.result}
+        persistedStatus={item.persistedStatus}
         {...(props.sessionId ? { sessionId: props.sessionId } : {})}
         subagentModel={
           item.toolCall?.toolUseId
@@ -2951,7 +2956,7 @@ export function MessageStream({
   hasMoreMessages,
   historyWindowHasIsland = false,
   bottomPadding,
-  composerStackTopOffset,
+  bottomCenterClearanceOffset,
   contentWidth,
   focusMessageClientId,
   focusMessageRequestId,
@@ -4273,14 +4278,14 @@ export function MessageStream({
   );
   // wheel/touch/键盘接管：结束当前 smooth，但让期间延期的删除补偿重放。
   const clearChipJumpSuppression = useCallback(() => {
-    // 只在打断真正的导航跳转(chip / focus / 延期删除补偿)时解除跟随。
-    // 流式 pinToBottom 也会打开 programmaticScrollRef,把它算进接管条件会让
-    // 生成期间任意滚轮或点滚动条都把跟随掐死;人已经在底部时再也产生不了
-    // 向下 scroll,跟随就恢复不了。想离开底部走 wheel / 触控 / 键盘的上滚意图。
+    // 跳底会乐观置位贴底。接管后若仍贴底：流式 ResizeObserver 会 pinToBottom 拽回
+    // 视口，延期删除重放也会被补偿 effect 直接跳过。有进行中的 chip / focus /
+    // 跳底 generation 时一律解除，不只在已有延期删除时。
     if (
       deferredDeleteCompensationRef.current ||
       chipJumpGenerationRef.current !== null ||
-      focusJumpRef.current
+      focusJumpRef.current ||
+      programmaticScrollRef.current
     ) {
       unpinAutoFollowForUserUpIntent();
     }
@@ -5546,12 +5551,12 @@ export function MessageStream({
     previousLocalFileRefsRef.current = localFileRefs;
   }, [localFileRefs]);
 
-  // chip 垂直位置：优先使用父层实测的输入框卡片顶边，避免 RunningStatusBar
-  // 出现 / 收起改变 overlay 总高度后，把按钮带进输入框。旧调用方保留历史兜底。
+  // chip 垂直位置：优先使用父层实测的底部中央避让边界。普通状态行不占中央槽，
+  // 步骤 / 接管胶囊在场时则把按钮抬到它们上方；旧调用方保留历史兜底。
   const resolvedBottomPadding = bottomPadding ?? 200;
   const indicatorBottomOffset = resolveMessageStreamIndicatorBottomOffset({
     bottomPadding,
-    composerStackTopOffset,
+    bottomCenterClearanceOffset,
   });
 
   const latestInlinePlanRendered = Boolean(
@@ -5781,6 +5786,7 @@ export function MessageStream({
                           toolCall={item.toolCall}
                           update={item.update}
                           result={item.result}
+                          persistedStatus={item.persistedStatus}
                           {...(sessionId ? { sessionId } : {})}
                           subagentModel={
                             item.toolCall?.toolUseId
