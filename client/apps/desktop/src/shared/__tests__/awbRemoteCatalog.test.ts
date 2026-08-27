@@ -30,7 +30,7 @@ describe('awbRemoteCatalog', () => {
         { id: 'bypassPermissions', display_name: 'Bypass' },
       ],
     });
-    expect(cat.defaultModel).toBe('deepseek-v4-flash');
+    expect(cat.startModel).toBe('deepseek-v4-flash');
     expect(cat.providers[0]?.connected).toBe(true);
     expect(cat.capabilities.permissionModes.some((m) => m.id === 'bypassPermissions')).toBe(
       true,
@@ -89,7 +89,7 @@ describe('awbRemoteCatalog', () => {
       defaultModel: 'm1',
       source: 'gateway',
     });
-    expect(cat.defaultModel).toBe('m1');
+    expect(cat.startModel).toBe('m1');
     expect(cat.capabilities.availableModels[0]?.displayName).toBe('M1');
     expect(cat.capabilities.rewind).toEqual({ supported: false, reason: 'not-implemented' });
   });
@@ -147,10 +147,15 @@ describe('awbRemoteCatalog', () => {
     expect(flash?.defaultEffort).toBe('high');
   });
 
-  it('fallback catalog is non-empty', () => {
-    const cat = fallbackAwbRemoteCatalog('x-model');
-    expect(cat.providers[0]?.models['claude-code']?.[0]?.id).toBe('x-model');
-    expect(cat.source).toBe('local-fallback');
+  it('fallback catalog names no model at all', () => {
+    // 以前这里会编一个模型条目顶上,模型选择器照样把它列出来、新会话默认选中 ——
+    // 网关未必供得出来,发过去就是 404。够不着 Server 时目录必须是空的。
+    const cat = fallbackAwbRemoteCatalog();
+    expect(cat.providers[0]?.models['claude-code'] ?? []).toEqual([]);
+    expect(cat.capabilities.availableModels).toEqual([]);
+    expect(cat.startModel).toBeNull();
+    expect(cat.source).toBe('unavailable');
+    expect(cat.error).toBeTruthy();
     expect(cat.capabilities.rewind).toEqual({ supported: true });
     expect(cat.capabilities.fork).toEqual({ supported: false, reason: 'not-implemented' });
   });

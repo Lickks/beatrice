@@ -1261,7 +1261,7 @@ export function ChatInput({
   // already uses). One render cycle later, props arrive and UI updates.
   // device-link 远程切换:in-flight 乐观快照(仅远程分支写入)。远程会话的 model/effort 没有本地
   // 乐观态(本地分支靠 update + 快速 refresh 隐藏延迟),必须等被控端经 sessions:patched 回流(网络
-  // 往返)才更新 props —— 期间 chip 各字段会先回落默认(`?? defaultModel` / nativeDefaultSourceId)
+  // 往返)才更新 props —— 期间 chip 各字段会先回落默认(`?? startModel` / nativeDefaultSourceId)
   // 再跳变。点击即把目标 (model, effort, provider) 乐观显示出来 + 置灰禁用 selector,props(mirror)
   // 追上目标或超时后解除;隧道失败回滚。本地会话恒为 null,行为逐字节不变(保持上方 SSoT-from-props 不变量)。
   const [pendingRemoteSwitch, setPendingRemoteSwitch] = useState<{
@@ -1473,14 +1473,14 @@ export function ChatInput({
     agentSwitchIntent?.model ??
     pendingRemoteSwitch?.model ??
     initialModel ??
-    (isAwbSession ? awbCatalog.defaultModel : null) ??
+    (isAwbSession ? awbCatalog.startModel : null) ??
     localVendorDefaults.model;
   const activeModel =
     isAwbSession &&
     requestedModel &&
     awbCatalog.capabilities &&
     !catalogContainsModel(awbCatalog, requestedModel)
-      ? (awbCatalog.defaultModel ?? requestedModel)
+      ? (awbCatalog.startModel ?? requestedModel)
       : requestedModel;
   const activeEffort =
     (agentSwitchIntent?.effort as Effort | undefined) ??

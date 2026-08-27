@@ -199,10 +199,35 @@ def _upload_max_bytes() -> int:
     return ps.upload_max_bytes()
 
 
-def _default_model_id() -> str:
+def alias_models() -> dict[str, str]:
+    """Claude Code 的模型别名路由(``ANTHROPIC_DEFAULT_{SONNET,HAIKU,OPUS}_MODEL``)。
+
+    Claude 内部按 sonnet / haiku / opus 这三个别名要模型(子代理、压缩等碎活走
+    haiku)。网关里没有这些名字,不映射的话 Claude 会拿真实的 ``claude-*-haiku-*``
+    去打网关、必然 404 —— 所以必须给出映射。
+
+    取值只认**网关此刻真有的模型**:haiku 取第一个轻量档(没有就退回第一个),
+    sonnet / opus 取第一个。管理端指定了辅助模型时,haiku 用它 —— 那本来就是
+    「一个便宜且确认能用的模型」,语义正好对上。
+
+    网关清单拿不到时返回空 dict:宁可不设,也不要把一个猜出来的模型名塞进每个
+    Claude 子进程。
+    """
     from . import platform_settings as ps
 
-    return ps.gateway_default_model() or "deepseek-v4-flash"
+    ids = gateway_model_ids()
+    if not ids:
+        return {}
+    primary = ids[0]
+    lite = next((mid for mid in ids if is_lite_model(mid)), primary)
+    pinned = ps.oneshot_model()
+    if pinned and pinned in ids:
+        lite = pinned
+    return {
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": primary,
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": primary,
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": lite,
+    }
 
 
 # Known context windows for models the gateway does NOT report (its /v1/models
@@ -526,46 +551,21 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
             "auth_mode": mode,
         }
 
-    default_id = _default_model_id()
     if force_refresh:
         models, err = _fetch_gateway_models(force_refresh=True)
     else:
         models, err = _fetch_gateway_models()
-    source = "gateway-stale" if models and err else "gateway"
-    if not models:
-        efforts = _effective_efforts(default_id, None)
-        models = [
-            {
-                "id": default_id,
-                "name": default_id,
-                "display_name": default_id,
-                "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
-                "efforts": efforts,
-                "default_effort": _effective_default_effort(default_id, efforts),
-                "mode": "chat",
-                "override": bool(_override_for(default_id)),
-            }
-        ]
-        source = "fallback"
-    # Ensure default is present and first when possible.
-    ids = {m["id"] for m in models}
-    if default_id not in ids:
-        efforts = _effective_efforts(default_id, None)
-        models.insert(
-            0,
-            {
-                "id": default_id,
-                "name": default_id,
-                "display_name": default_id,
-                "context_window": _known_context_window(default_id) or DEFAULT_CONTEXT_WINDOW,
-                "efforts": efforts,
-                "default_effort": _effective_default_effort(default_id, efforts),
-                "mode": "chat",
-                "override": bool(_override_for(default_id)),
-            },
-        )
-        ids.add(default_id)
-    # 兜底归一化：任何来源（网关 / 手工 / 默认插入）漏掉 effort 字段时补齐，
+    if models:
+        source = "gateway-stale" if err else "gateway"
+    else:
+        # 以前这里叫 fallback,因为会合成一条默认模型顶上。现在目录就是空的,
+        # 桌面据此显示「网关不可达」而不是列一个发过去会 404 的模型。
+        source = "unavailable"
+    # 网关清单就是全部事实。以前这里还会合成一条「默认模型」插到第 0 位 ——
+    # 网关供不出来时那是个假条目:模型选择器会把它列出来、新会话默认选中它,
+    # 发过去必然 404/503。清单为空时目录就是空的,由 error / source 告诉桌面
+    # 「网关不可达」,而不是拿一个编出来的模型糊过去。
+    # 兜底归一化：任何来源（网关 / 手工）漏掉 effort 字段时补齐，
     # 保证 list_models 输出永远带 per-model 档位。已带值的条目不动。
     for entry in models:
         if entry.get("efforts") is None:
@@ -575,10 +575,11 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
                 str(entry.get("id") or ""), list(entry.get("efforts") or [])
             )
     apply_admin_overrides(models, inject_missing=True)
-    models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
+    models.sort(key=lambda m: m["id"])
     return {
         "models": models,
-        "default_model": default_id,
+        # 网关模式没有「默认模型」这个概念:桌面新建会话取目录第一个。
+        "default_model": None,
         "source": source,
         "gateway_base": _gateway_base() or None,
         "error": err,

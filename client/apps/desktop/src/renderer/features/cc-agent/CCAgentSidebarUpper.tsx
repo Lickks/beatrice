@@ -2260,17 +2260,19 @@ function ExpandedView({
             importId,
           });
 
-          let defaultModel = 'deepseek-v4-flash';
+          // 起点模型取目录第一个 —— 没有「默认模型」这个概念了,也不写死某个 id:
+          // 写死的那个网关未必供得出来,发过去就是 404。取不到就留空,由会话在
+          // 首次发送时按当时的目录解析。
+          let startModel = '';
           try {
             const res = await awbApi.rpc('model_list', {});
             const body = (
               res as { result?: { default_model?: string; models?: { id?: string }[] } }
             )?.result;
-            const mid =
+            startModel =
               body?.default_model || body?.models?.find((m) => m?.id)?.id || '';
-            if (mid) defaultModel = mid;
           } catch {
-            // keep fallback
+            // 目录读不到就不指定,不编一个模型出来
           }
 
           // Session keeps the default draft title (task). Project row identity comes from
@@ -2281,7 +2283,7 @@ function ExpandedView({
             workingDir: imported.workingDir,
             workspaceKind: 'project',
             remoteHostId: AWB_REMOTE_HOST_ID,
-            model: defaultModel,
+            ...(startModel ? { model: startModel } : {}),
             providerId: AWB_PROVIDER_ID,
             permissionMode: 'bypassPermissions',
           });

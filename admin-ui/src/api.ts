@@ -352,7 +352,6 @@ export type ControlSettings = {
     api_key?: string | null;
     api_key_configured?: boolean;
     api_key_fingerprint?: string | null;
-    default_model?: string | null;
   };
   subscription?: { default_model?: string | null };
   oneshot?: { model?: string | null };
@@ -410,7 +409,6 @@ export type ControlSettingsPatch = {
   gateway_base_url?: string;
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
-  gateway_default_model?: string;
   subscription_default_model?: string;
   oneshot_model?: string;
   permission_mode?: string;

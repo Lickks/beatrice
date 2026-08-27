@@ -90,7 +90,7 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `session_create` | `workspace`, `title?`, `engine?` | 创建会话 |
 | `session_get` | `session_id` | 会话详情 |
 | `session_set_resume` | `session_id`, resume 字段 | 更新 Claude resume 绑定 |
-| `model_list` | — | 当前认证模式的节点模型目录、默认模型、`auth_mode` 和权限能力。网关与订阅目录互不合并 |
+| `model_list` | — | 当前认证模式的节点模型目录、`auth_mode` 和权限能力。网关与订阅目录互不合并。网关模式下目录**就是** `/v1/models` 的实时清单，`default_model` 恒为 `null`（没有默认模型这个概念，新会话取列表第一个）；清单拿不到时 `models` 为空、`source=unavailable`，不再合成条目顶上。订阅模式仍会给出 `default_model` |
 | `agent_capabilities` | `agent?` | Claude 能力描述，含当前 `auth_mode` |
 
 产品聊天通过节点 `/cc-mgr` WebSocket，不通过 RPC 启动 turn。

@@ -162,7 +162,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "auth_mode": os.environ.get("AWB_ENGINE_AUTH_MODE") or "gateway",
             "gateway_base_url": (os.environ.get("ANTHROPIC_BASE_URL") or "").rstrip("/") or None,
             "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
-            "gateway_default_model": os.environ.get("ANTHROPIC_MODEL") or "deepseek-v4-flash",
             "subscription_default_model": os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL") or "claude-sonnet-4-5",
             "model_overrides": {},
             "permission_mode": os.environ.get("AWB_CLAUDE_PERMISSION_MODE") or "bypassPermissions",
@@ -1020,7 +1019,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "base_url": values.get("gateway_base_url"),
                 "api_key_configured": gateway_secret["configured"],
                 "api_key_fingerprint": gateway_secret["fingerprint"],
-                "default_model": values.get("gateway_default_model"),
             },
             "subscription": {"default_model": values.get("subscription_default_model")},
             "runtime": {

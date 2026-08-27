@@ -88,6 +88,7 @@ class OneShotError(Exception):
 def _catalog() -> tuple[list[dict[str, Any]], str]:
     payload = modelsmod.list_models()
     models = payload.get("models") or []
+    # 订阅模式仍有一个默认模型(那边没有网关清单可取第一个);网关模式是 None。
     default_id = str(payload.get("default_model") or "").strip()
     return [m for m in models if isinstance(m, dict)], default_id
 
@@ -95,9 +96,9 @@ def _catalog() -> tuple[list[dict[str, Any]], str]:
 def _serveable_ids(catalog_ids: list[str]) -> list[str]:
     """目录里网关**真能路由**的那些,保持网关清单的顺序。
 
-    订阅模式没有网关清单,目录本身就是权威,原样返回。gateway 模式下目录会被
-    ``list_models`` 无条件插入一个默认模型(见 ``models.gateway_model_ids``),
-    它可能早就不在网关里了 —— 挑辅助模型时必须先把它剔掉,否则必然 503。
+    订阅模式没有网关清单,目录本身就是权威,原样返回。gateway 模式下目录还会带上
+    管理端手工添加的模型(apply_admin_overrides 的 inject_missing),那些网关不一定
+    供得出来 —— 挑辅助模型时按网关清单过一遍,别撞死在一个必然 503 的模型上。
     网关清单整个拿不到时不做过滤,宁可试一次也别把辅助功能整体判死。
     """
     if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:

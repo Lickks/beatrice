@@ -99,10 +99,14 @@ def test_gateway_refresh_marks_stale_and_first_failure_falls_back(monkeypatch) -
     assert stale["error"] == "ANTHROPIC_BASE_URL not set"
     assert "gateway-known" in {m["id"] for m in stale["models"]}
 
+    # 探测彻底失败且没有 last-known-good:目录就是空的。以前这里会合成一条
+    # 「默认模型」顶上 —— 那是个网关供不出来的假条目,模型选择器照样会列它。
     modelsmod.invalidate_gateway_models_cache()
-    fallback = modelsmod.list_models(force_refresh=True)
-    assert fallback["source"] == "fallback"
-    assert fallback["error"] == "ANTHROPIC_BASE_URL not set"
+    unavailable = modelsmod.list_models(force_refresh=True)
+    assert unavailable["source"] == "unavailable"
+    assert unavailable["models"] == []
+    assert unavailable["default_model"] is None
+    assert unavailable["error"] == "ANTHROPIC_BASE_URL not set"
 
 
 def test_subscription_force_refresh_uses_last_known_good(monkeypatch) -> None:
@@ -322,7 +326,6 @@ def test_gateway_catalog_injects_admin_overrides(monkeypatch) -> None:
             None,
         ),
     )
-    monkeypatch.setattr(modelsmod, "_default_model_id", lambda: "deepseek-v4-flash")
 
     catalog = modelsmod.list_models()
     ids = {m["id"] for m in catalog["models"]}

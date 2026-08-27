@@ -106,7 +106,8 @@ export interface UseAwbRemoteCatalogResult {
   active: boolean;
   providers: AwbRemoteCatalog['providers'];
   capabilities: AwbRemoteCatalog['capabilities'] | null;
-  defaultModel: string | null;
+  /** 新会话起点模型;目录为空时 null。 */
+  startModel: string | null;
   loading: boolean;
   error: string | null;
   source: string | null;
@@ -199,7 +200,7 @@ export function useAwbRemoteCatalog(
     active,
     providers: catalog?.providers ?? [],
     capabilities: catalog?.capabilities ?? null,
-    defaultModel: catalog?.defaultModel ?? null,
+    startModel: catalog?.startModel ?? null,
     loading,
     error,
     source: catalog?.source ?? null,

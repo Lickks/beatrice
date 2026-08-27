@@ -1,45 +1,72 @@
-"""网关清单缓存不能被 list_models 污染。
+"""网关清单缓存不能被 list_models 就地改写。
 
-``list_models`` 会往拿到的列表里 insert 默认模型、跑 admin override、再排序。
-以前它拿到的是缓存对象本身,于是「网关到底有哪些模型」这个事实被就地改写 ——
-一个网关根本没有的默认模型会出现在后续每一个读缓存的人眼里。挑辅助模型正是
-靠这个区分做的(见 model_oneshot._serveable_ids),污染了就选中一个必然 503 的
-模型。
+``list_models`` 会在拿到的列表上跑 admin override 注入、补 effort 字段、再排序。
+以前它拿到的是缓存对象本身,于是「网关到底有哪些模型」这个事实被就地污染 ——
+管理端手工加的模型会混进网关清单,下一个读缓存的人分不清哪些是网关真有的。
+挑辅助模型(model_oneshot._serveable_ids)和 Claude 的别名路由
+(models.alias_models)都靠这个区分做,污染了就会选中一个网关供不出来的模型。
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any
 
 import pytest
 
-from awb_server import engine_auth, models
+from awb_server import engine_auth, models, platform_settings as platset
 
 
 @pytest.fixture(autouse=True)
 def _gateway(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine_auth, "get_mode", lambda: "gateway")
-    monkeypatch.setattr(models, "_default_model_id", lambda: "ghost-flash")
-    monkeypatch.setattr(
-        models, "apply_admin_overrides", lambda entries, **_k: entries
-    )
+    monkeypatch.setattr(platset, "oneshot_model", lambda: "")
     monkeypatch.setattr(
         models,
         "_gateway_models_cache",
-        (time.monotonic(), ([{"id": "real-a"}, {"id": "real-b"}], None)),
+        (time.monotonic(), ([{"id": "real-a-mini"}, {"id": "real-b"}], None)),
     )
 
 
-def test_list_models_does_not_poison_the_gateway_cache() -> None:
+def test_list_models_does_not_poison_the_gateway_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    injected = [{"id": "manual-only", "name": "manual", "context_window": 1_000}]
+    monkeypatch.setattr(
+        models,
+        "apply_admin_overrides",
+        lambda entries, **_k: entries.extend(injected) or entries,
+    )
+
     before = models.gateway_model_ids()
-    assert before == ["real-a", "real-b"]
+    assert before == ["real-a-mini", "real-b"]
 
-    catalog: list[dict[str, Any]] = models.list_models()["models"]
-    # 默认模型仍然要出现在给桌面的目录里 —— 模型选择器靠它兜底显示。
-    assert "ghost-flash" in [entry["id"] for entry in catalog]
+    catalog = models.list_models()["models"]
+    assert "manual-only" in [entry["id"] for entry in catalog]
 
-    # 但网关清单必须原封不动,连调两次也不能越读越长。
+    # 手工模型进了目录,但网关清单必须原封不动,连调两次也不能越读越长。
     assert models.gateway_model_ids() == before
     models.list_models()
     assert models.gateway_model_ids() == before
+
+
+def test_alias_models_only_names_models_the_gateway_has() -> None:
+    """Claude 的 sonnet/haiku/opus 别名必须落在网关真有的模型上,否则子进程 404。"""
+    aliases = models.alias_models()
+    assert aliases["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-a-mini"
+    assert aliases["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "real-a-mini"
+    # haiku 走轻量档。
+    assert aliases["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "real-a-mini"
+
+
+def test_pinned_oneshot_model_takes_the_haiku_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platset, "oneshot_model", lambda: "real-b")
+    assert models.alias_models()["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "real-b"
+    assert models.alias_models()["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-a-mini"
+
+
+def test_no_gateway_list_means_no_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """宁可不设别名,也不要把一个猜出来的模型名塞进每个 Claude 子进程。"""
+    monkeypatch.setattr(models, "gateway_model_ids", lambda: [])
+    assert models.alias_models() == {}

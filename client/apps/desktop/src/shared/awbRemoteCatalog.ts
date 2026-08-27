@@ -73,7 +73,12 @@ export interface AwbModelListResult {
 export interface AwbRemoteCatalog {
   providers: ProviderView[];
   capabilities: AwbAgentCapabilities;
-  defaultModel: string;
+  /**
+   * 新会话的起点模型 —— 不是「默认模型」。网关模式下就是目录第一个;订阅模式
+   * Server 会给一个(那边没有网关清单可取第一个)。目录为空 = null,由调用方
+   * 提示「网关不可达」,而不是拿一个编出来的模型名顶上。
+   */
+  startModel: string | null;
   source: string;
   authMode: string | null;
   error: string | null;
@@ -229,10 +234,12 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
     // 归一化后的 descriptors：无 efforts 的模型兜底三段档位，保证 capabilities 与
     // provider 模型列表逐字节一致（都经 wireModelsToDescriptors）。
     const normalizedModels = wireModelsToDescriptors(models);
-    const defaultModel =
+    // 网关模式没有「默认模型」——Server 给 null,起点就是目录第一个。订阅模式
+    // 那边没有网关清单可取第一个,仍会给出一个 defaultModel。
+    const startModel =
       (typeof caps.defaultModel === 'string' && caps.defaultModel) ||
       caps.availableModels[0]?.id ||
-      'deepseek-v4-flash';
+      null;
     return {
       providers: [buildAwbProviderView(models)],
       capabilities: {
@@ -249,7 +256,7 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
         rewind: caps.rewind ?? { supported: false, reason: 'not-implemented' },
         manualCompact: caps.manualCompact ?? { supported: false, reason: 'not-implemented' },
       },
-      defaultModel,
+      startModel,
       source: typeof caps.source === 'string' ? caps.source : 'server',
       authMode:
         (typeof caps.auth_mode === 'string' && caps.auth_mode) ||
@@ -273,14 +280,14 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
     id: e.id,
     displayName: e.display_name || e.displayName || e.id,
   }));
-  const defaultModel = String(list.default_model || models[0]?.id || 'deepseek-v4-flash');
+  const startModel = String(list.default_model || models[0]?.id || '') || null;
   return {
     providers: [buildAwbProviderView(models)],
     capabilities: buildAwbCapabilitiesFromModels(models, {
       permissionModes: permissionModes.length ? permissionModes : undefined,
       effortLevels: effortLevels.length ? effortLevels : undefined,
     }),
-    defaultModel,
+    startModel,
     source: String(list.source || 'server'),
     authMode: typeof list.auth_mode === 'string' ? list.auth_mode : null,
     error: typeof list.error === 'string' ? list.error : null,
@@ -305,28 +312,19 @@ export function catalogContainsModel(
   );
 }
 
-export function fallbackAwbRemoteCatalog(defaultModel = 'deepseek-v4-flash'): AwbRemoteCatalog {
-  // Offline fallback must match Server KNOWN_CONTEXT_WINDOWS for the lab default
-  // model. 128K here made the context ring show 200K (SDK unknown default wins
-  // over a smaller configured window, and 128K never overrides 200K).
-  const knownWindows: Record<string, number> = {
-    'deepseek-v4-flash': 1_000_000,
-  };
-  const models: AwbModelWire[] = [
-    {
-      id: defaultModel,
-      name: defaultModel,
-      display_name: defaultModel,
-      context_window: knownWindows[defaultModel] ?? 1_000_000,
-      mode: 'chat',
-    },
-  ];
+/**
+ * Server 够不着时的空目录。以前这里会编一个模型条目顶上,那等于把一个猜出来的
+ * 模型名交给模型选择器和新会话 —— 网关未必供得出来,发过去就是 404。现在返回
+ * 空目录 + error,UI 显示「目录读取失败」,用户重试而不是撞上一次失败的发送。
+ */
+export function fallbackAwbRemoteCatalog(): AwbRemoteCatalog {
+  const models: AwbModelWire[] = [];
   return {
     providers: [buildAwbProviderView(models)],
     capabilities: buildAwbCapabilitiesFromModels(models),
-    defaultModel,
-    source: 'local-fallback',
+    startModel: null,
+    source: 'unavailable',
     authMode: null,
-    error: 'using local fallback catalog',
+    error: 'AWB catalog unavailable',
   };
 }

@@ -20,7 +20,6 @@ log = logging.getLogger("awb.platform_settings")
 KEY_PUBLIC_BASE_URL = "public.base_url"
 KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
-KEY_GATEWAY_MODEL = "gateway.default_model"
 KEY_SUB_MODEL = "subscription.default_model"
 KEY_ONESHOT_MODEL = "oneshot.model"
 KEY_PERMISSION = "runtime.permission_mode"
@@ -196,13 +195,6 @@ def gateway_api_key() -> str:
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
     return _env_str("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
-
-
-def gateway_default_model() -> str:
-    raw = _unwrap(_read(KEY_GATEWAY_MODEL))
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    return _env_str("ANTHROPIC_MODEL", "AWB_CLAUDE_MODEL") or "deepseek-v4-flash"
 
 
 def oneshot_model() -> str:
@@ -692,7 +684,6 @@ def snapshot() -> dict[str, Any]:
             "api_key": key or None,
             "api_key_configured": bool(key),
             "api_key_fingerprint": _fingerprint(key) if key else None,
-            "default_model": gateway_default_model(),
         },
         "subscription": {
             "default_model": subscription_default_model(),
@@ -739,9 +730,6 @@ def snapshot() -> dict[str, Any]:
             ),
             "gateway_base_url": _source(KEY_GATEWAY_BASE, bool(_env_str("ANTHROPIC_BASE_URL"))),
             "gateway_api_key": "db" if key_in_db else ("env" if key_in_env else "missing"),
-            "gateway_default_model": _source(
-                KEY_GATEWAY_MODEL, bool(_env_str("ANTHROPIC_MODEL", "AWB_CLAUDE_MODEL"))
-            ),
             "subscription_default_model": _source(
                 KEY_SUB_MODEL, bool(_env_str("AWB_CLAUDE_SUBSCRIPTION_MODEL"))
             ),
@@ -827,11 +815,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
                 raise ValueError("gateway_api_key too long")
             _write(KEY_GATEWAY_KEY, key, actor=actor)
             changed.append("gateway_api_key")
-
-    if "gateway_default_model" in patch and patch["gateway_default_model"] is not None:
-        mid = _normalize_model(str(patch["gateway_default_model"]), field="gateway_default_model")
-        _write(KEY_GATEWAY_MODEL, mid, actor=actor)
-        changed.append("gateway_default_model")
 
     if "oneshot_model" in patch and patch["oneshot_model"] is not None:
         # 空串 = 清除指定,回到「网关清单 + 轻量档优先」自动排候选。
@@ -991,11 +974,18 @@ def apply_to_environ() -> None:
     elif _has_db(KEY_GATEWAY_KEY):
         os.environ.pop("ANTHROPIC_API_KEY", None)
         os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
-    gmodel = gateway_default_model()
-    os.environ["ANTHROPIC_MODEL"] = gmodel
-    os.environ["ANTHROPIC_DEFAULT_SONNET_MODEL"] = gmodel
-    os.environ["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = gmodel
-    os.environ["ANTHROPIC_DEFAULT_OPUS_MODEL"] = gmodel
+    # Claude 的模型别名路由随网关实时清单走(见 models.alias_models);网关没给
+    # 清单时一个都不设 —— 与其塞一个猜出来的模型名,不如让 Claude 自己报错。
+    from . import models as _models
+
+    aliases = _models.alias_models()
+    for name in ("ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                 "ANTHROPIC_DEFAULT_HAIKU_MODEL"):
+        if name in aliases:
+            os.environ[name] = aliases[name]
+        else:
+            os.environ.pop(name, None)
+    os.environ.pop("ANTHROPIC_MODEL", None)
     os.environ["AWB_CLAUDE_SUBSCRIPTION_MODEL"] = subscription_default_model()
     os.environ["AWB_CLAUDE_PERMISSION_MODE"] = permission_mode()
     os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"] = str(ccmgr_max_live_sessions())
