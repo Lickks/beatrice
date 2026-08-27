@@ -122,9 +122,9 @@ export function GitBranchSwitcher({
   }, [label, optimisticLabel]);
 
   useEffect(() => {
-    if (!open || !interactive) return;
+    if (!open) return;
     void loadBranches();
-  }, [interactive, loadBranches, open]);
+  }, [loadBranches, open]);
 
   const reportSuccess = useCallback((result: ReviewSwitchResult) => {
     const kind = gitBranchSwitcherCompletionKind(result);
@@ -269,8 +269,6 @@ export function GitBranchSwitcher({
           sideOffset={6}
           className="w-[18rem] rounded-[12px] border border-[var(--cmd-palette-border)] bg-[var(--cmd-palette-bg)] p-2 shadow-[var(--shadow-menu)]"
         >
-          {interactive && (
-          <>
           <label className="relative block">
             <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
             <input
@@ -281,6 +279,8 @@ export function GitBranchSwitcher({
               className="h-7 w-full rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] pl-7 pr-2 text-12 text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring-soft)]"
             />
           </label>
+          {/* Tip 挂在列表容器上：blockedReason 为空时 Tip 透传，不影响可切换时的交互。 */}
+          <Tip text={interactive ? '' : blockedReason} side="right">
           <div className="mt-2 max-h-72 overflow-y-auto">
             {listSpinner ? (
               <div className="flex items-center justify-center py-6 text-[var(--text-tertiary)]">
@@ -296,9 +296,11 @@ export function GitBranchSwitcher({
                   key={branch.name}
                   type="button"
                   disabled={pending || branch.current}
-                  onClick={() => requestSwitch(branch.name)}
+                  aria-disabled={!interactive || undefined}
+                  onClick={() => { if (interactive) requestSwitch(branch.name); }}
                   className={cn(
-                    'flex h-8 w-full min-w-0 items-center gap-2 rounded-[6px] px-2 text-left text-12 text-[var(--text-primary)] hover:bg-[var(--cmd-palette-item-hover)]',
+                    'flex h-8 w-full min-w-0 items-center gap-2 rounded-[6px] px-2 text-left text-12 hover:bg-[var(--cmd-palette-item-hover)]',
+                    interactive ? 'text-[var(--text-primary)]' : 'cursor-default text-[var(--text-tertiary)]',
                     branch.current && 'bg-[var(--surface-chip)]',
                   )}
                 >
@@ -310,13 +312,7 @@ export function GitBranchSwitcher({
               ))
             )}
           </div>
-          </>
-          )}
-          {!interactive && (
-            <div className="px-2 py-2 text-11 text-[var(--text-tertiary)]">
-              {blockedReason || t('rightSidebar.review.switcher.readOnly')}
-            </div>
-          )}
+          </Tip>
           {interactive && (
           <button
             type="button"
