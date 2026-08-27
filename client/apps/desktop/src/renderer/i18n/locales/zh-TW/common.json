@@ -6145,6 +6145,7 @@
   "chat": {
     "jumpToBottom": "跳到底部",
     "prevMessageJump": "跳到上一則提問：{{preview}}",
+    "sessionLoading": "正在載入任務",
     "askUserQuestion": {
       "skippedAnswer": "已跳過",
       "pendingTitle": "等待回答",
