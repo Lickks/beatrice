@@ -205,6 +205,27 @@ export function getReviewCommitActionDisabledReason({
   return stagedCount > 0 ? null : 'no-staged';
 }
 
+/**
+ * 写闸门关掉时下拉仍要能打开:里面的「生成提交信息」是只读操作,不该被写闸门挡住。
+ * 只有正在提交时才禁用触发器。
+ */
+export function getReviewCommitDropdownTriggerDisabled(pending: boolean): boolean {
+  return pending;
+}
+
+/** 生成提交信息只看有没有可描述的改动,不受写闸门约束。 */
+export function getReviewCommitSuggestDisabled({
+  includeUnstaged,
+  stagedCount,
+  unstagedCount,
+}: {
+  includeUnstaged: boolean;
+  stagedCount: number;
+  unstagedCount: number;
+}): boolean {
+  return includeUnstaged ? stagedCount + unstagedCount === 0 : stagedCount === 0;
+}
+
 export interface ReviewCommitRunResult {
   committed: boolean;
   completed: boolean;
@@ -1765,7 +1786,7 @@ function CommitOrPushDropdown({
   const writeDisabledTooltip = writeDisabledText
     ? t('rightSidebar.review.topAction.disabledWriteGateWithReasons', { reasons: writeDisabledText })
     : t('rightSidebar.review.topAction.disabledWriteGate');
-  const triggerDisabled = (!canWrite && !pending) || pending;
+  const triggerDisabled = getReviewCommitDropdownTriggerDisabled(pending);
   const triggerTooltip = !canWrite ? writeDisabledTooltip : t('rightSidebar.review.topAction.label');
   const commitDisabledReason = getReviewCommitActionDisabledReason({
     message,
@@ -1784,10 +1805,11 @@ function CommitOrPushDropdown({
           ? t('rightSidebar.review.commit.disabledNoStaged')
           : undefined;
   const commitDisabled = pending || Boolean(commitDisabledReason);
-  // 生成只读 diff,不受写闸门约束;没有可描述的改动时才禁用。
-  const suggestDisabled = includeUnstaged
-    ? stagedCount + unstagedCount === 0
-    : stagedCount === 0;
+  const suggestDisabled = getReviewCommitSuggestDisabled({
+    includeUnstaged,
+    stagedCount,
+    unstagedCount,
+  });
   const suggestTooltip = suggestDisabled
     ? t(includeUnstaged
       ? 'rightSidebar.review.commit.disabledNoChanges'

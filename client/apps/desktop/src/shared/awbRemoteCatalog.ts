@@ -165,7 +165,9 @@ export function buildAwbProviderView(
     auth: { method: 'managed' },
     access: { kind: 'managed' },
     routing: {
-      'claude-code': { wireProtocol: 'anthropic-messages' },
+      // 合成的展示用供应商:AWB 会话由 Server 侧 cc-mgr 发起,本机不做上游路由,
+      // 所以没有 upstream 可填,也不需要本机凭证。
+      'claude-code': { wireProtocol: 'anthropic-messages', upstream: '', authStrategy: 'none' },
     },
     models: {
       'claude-code': catalogModels,
@@ -289,7 +291,14 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
 
 /** Static offline fallback when server unreachable but session is AWB-bound. */
 export function catalogContainsModel(
-  catalog: Pick<AwbRemoteCatalog, 'capabilities' | 'providers'> | null | undefined,
+  catalog:
+    | {
+        // useAwbRemoteCatalog 在目录未就绪时 capabilities 为 null,这里按可空吃。
+        capabilities?: AwbRemoteCatalog['capabilities'] | null;
+        providers?: AwbRemoteCatalog['providers'];
+      }
+    | null
+    | undefined,
   modelId: string | null | undefined,
 ): boolean {
   const id = String(modelId || '').trim();

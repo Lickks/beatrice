@@ -79,12 +79,12 @@ describe('CustomProviderRuntimeFillOverlay', () => {
         sourceDraft: draft({ requestPath: '/infer?api_key=source-secret' }),
         targets: [
           {
-            agent: 'pi',
+            agent: 'codex',
             draft: draft({ requestPath: '/infer?token=target-secret' }),
             diffs: [{ field: 'requestPath', targetState: 'conflict' }],
           },
         ],
-        selected: { pi: ['requestPath'] },
+        selected: { codex: ['requestPath'] },
       }),
     );
 
@@ -110,7 +110,7 @@ describe('CustomProviderRuntimeFillOverlay', () => {
         stage: 'confirm',
         targets: [
           {
-            agent: 'pi',
+            agent: 'codex',
             draft: draft({ modelsUrl: 'https://target.example/models' }),
             diffs: [
               { field: 'baseUrl', targetState: 'same' },
@@ -120,7 +120,7 @@ describe('CustomProviderRuntimeFillOverlay', () => {
             ],
           },
         ],
-        selected: { pi: ['baseUrl', 'requestPath', 'wireProtocol', 'modelsUrl'] },
+        selected: { codex: ['baseUrl', 'requestPath', 'wireProtocol', 'modelsUrl'] },
       }),
     );
 
@@ -162,7 +162,7 @@ describe('CustomProviderRuntimeFillOverlay', () => {
       state({
         targets: [
           {
-            agent: 'pi',
+            agent: 'codex',
             draft: draft(),
             diffs: [
               {
@@ -190,12 +190,12 @@ describe('CustomProviderRuntimeFillOverlay', () => {
       state({
         targets: [
           {
-            agent: 'pi',
+            agent: 'codex',
             draft: draft({ headersState: 'configured' }),
             diffs: [{ field: 'headers', targetState: 'conflict', implicitClear: true }],
           },
         ],
-        selected: { pi: ['headers'] },
+        selected: { codex: ['headers'] },
       }),
     );
 
@@ -208,7 +208,7 @@ describe('CustomProviderRuntimeFillOverlay', () => {
         sourceDraft: draft({ headersState: 'unknown' }),
         targets: [
           {
-            agent: 'pi',
+            agent: 'codex',
             draft: draft(),
             diffs: [
               {
@@ -232,7 +232,7 @@ describe('CustomProviderRuntimeFillOverlay', () => {
         sourceDraft: draft({ headersState: 'configured' }),
         targets: [
           {
-            agent: 'pi',
+            agent: 'codex',
             draft: draft(),
             diffs: [
               {

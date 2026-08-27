@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const awbReadFile = vi.fn();
-const ingestRemoteTurnChangeSet = vi.fn(async () => undefined);
-const beginLogicalWorkspace = vi.fn(() => ({
+const ingestRemoteTurnChangeSet = vi.fn(async (..._args: unknown[]) => undefined);
+const beginLogicalWorkspace = vi.fn((..._args: unknown[]) => ({
   finish: () => [] as string[],
 }));
 
@@ -86,7 +86,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', 'turn-1');
     expect(awbReadFile).toHaveBeenCalledTimes(2);
     expect(ingestRemoteTurnChangeSet).toHaveBeenCalledTimes(1);
-    const ingested = ingestRemoteTurnChangeSet.mock.calls[0][0] as {
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
       unifiedDiff: string;
       terminalState: string;
     };
@@ -106,7 +106,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(awbReadFile).not.toHaveBeenCalled();
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
     expect(ingestRemoteTurnChangeSet).toHaveBeenCalled();
-    const ingested = ingestRemoteTurnChangeSet.mock.calls[0][0] as {
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
       incompleteReasons: string[];
     };
     expect(ingested.incompleteReasons).toContain('opaque-tool');

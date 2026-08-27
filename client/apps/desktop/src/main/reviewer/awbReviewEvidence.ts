@@ -110,7 +110,8 @@ const DIFF_CHANGE_KIND: Record<string, FileDiff['status']> = {
   copied: 'copied',
   typechange: 'typechange',
   untracked: 'untracked',
-  unmerged: 'unmerged',
+  // 桌面 FileDiff 没有 unmerged 档,冲突态按 unknown 展示。
+  unmerged: 'unknown',
   unknown: 'unknown',
 };
 

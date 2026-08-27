@@ -28,6 +28,7 @@ import {
   createCodexModelBackfillCoordinator,
   type CodexModelBackfillCoordinator,
 } from './codex-model-backfill.js';
+import type { LiziMcpProvider } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider, type OrcaBridgeMcpDeps } from '@cindy/orca-workflow';
 import { LspServerPool, type IOSSimulatorMcpCallContext } from '@cindy/mcps';
 
@@ -866,9 +867,13 @@ export function getMaker(): Maker {
     ];
     // AWB 会话的能力型 MCP(beatrice_browser)由节点透传回桌面执行 —— 复用上面这份
     // 已带 plugin gate 的 provider, 工具面因此只有一个事实源。
-    setDesktopMcpProxyProviderResolver((name) =>
-      claudeMcpProviders.find((provider) => provider.name === name),
-    );
+    setDesktopMcpProxyProviderResolver((name) => {
+      // 透传只对能出 Claude SDK 配置的 provider 成立(McpProvider 的这个方法是可选的)。
+      const provider = claudeMcpProviders.find((candidate) => candidate.name === name);
+      return provider && typeof provider.toClaudeSdkConfig === 'function'
+        ? (provider as LiziMcpProvider)
+        : undefined;
+    });
     // agent Bash 命令的全局并发闸门(跨所有本地 cc session / worker / subagent 共享)。
     // 上限每次准入判断现读设置文件,热更即刻生效;默认 0 = 不限 = 不排队。
     const commandConcurrencyGate = createCommandConcurrencyGate({
@@ -1584,11 +1589,14 @@ export function getMaker(): Maker {
 
       // 装配第二步: 把 agents 引用挂回 manager (manager.enable() 时遍历 setMemory(false))。
       _codexAgent = codexAgent;
+      // 下面几个回调都在 codexAgent 建好之后才注册,但闭包里 TS 不认 let 的窄化,
+      // 用一个不可变引用把类型固定住。
+      const activeCodexAgent = codexAgent;
       desktopCodexAuthAdapter.setOnLogoutSuccess(async () => {
         resetProviderModelAutoRefreshCooldowns('openai');
         // auth 边界变了:「清单已在场」和「试过几次」都不再适用于下一个账号。
         resetCodexModelBackfillState();
-        await codexAgent.forceDisposeLocalHostForAuthChange('Codex desktop auth logout');
+        await activeCodexAgent.forceDisposeLocalHostForAuthChange('Codex desktop auth logout');
         clearCodexProxyAuthInjection();
         await broadcastCodexRuntimeRoute();
       });
@@ -1602,7 +1610,7 @@ export function getMaker(): Maker {
         // 必须在新 app-server 首次 model/list / Responses 请求之前清：bridge 的旧账号
         // accessToken/accountId 有 30s 内存缓存，晚清会让新 host 短暂带旧账号凭证请求。
         clearChatgptBridgeCredentialCache();
-        await codexAgent.forceDisposeLocalHostForAuthChange('Codex desktop auth login');
+        await activeCodexAgent.forceDisposeLocalHostForAuthChange('Codex desktop auth login');
         await broadcastCodexRuntimeRoute();
         // 这里刻意**不**补拉:登录路径的清单收口在 maker-ipc/auth.ts,它会在 live 拉取没
         // applied 时回退读 models_cache（cache miss 即清空,防串号）。在这里并发补拉会与那次
@@ -1632,7 +1640,7 @@ export function getMaker(): Maker {
           // 拦得住它的判据本来就有：CodexAgent 在把结果交给宿主前会校验
           // `this.hosts.get(key) !== host`（见 agents/codex/index.ts 的 model/list 收尾），
           // 只是这条路径从没让那个校验生效过。退役即补齐对称性，不需要在写入侧再加一层闸门。
-          await codexAgent.forceDisposeLocalHostForAuthChange(
+          await activeCodexAgent.forceDisposeLocalHostForAuthChange(
             `Codex credential invalidated: ${reason}`,
           );
           clearChatgptBridgeCredentialCache();

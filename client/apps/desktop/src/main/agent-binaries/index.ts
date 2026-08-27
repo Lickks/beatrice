@@ -178,12 +178,8 @@ export function getCachedBinaryStatus(kind: AgentBinaryKind): CachedBinaryStatus
 
   // packaged Linux 同步快查只看已知私有路径；不能在 renderer-facing 路径
   // 里执行 CLI --version 或 PATH shell lookup。系统 CLI 由 async prepare 发现。
-  // pi 不走 Linux runtime fallback(那条链是 cc/codex 官方 CLI 专用),Linux 上的
-  // pi 与其它平台一致:只使用 manifest 管理的 CDN 资产。
-  if (kind !== 'pi') {
-    const linuxFallbackPath = findCachedLinuxRuntimeFallbackBinary(kind);
-    if (linuxFallbackPath) return { binaryReady: true, binaryPath: linuxFallbackPath };
-  }
+  const linuxFallbackPath = findCachedLinuxRuntimeFallbackBinary(kind);
+  if (linuxFallbackPath) return { binaryReady: true, binaryPath: linuxFallbackPath };
 
   // prod / dev fallback miss: 扫 userData/<installSubdir>/<version>/<binary> + .verified
   try {
@@ -262,9 +258,7 @@ export async function prepare(
   // Linux release manifest 明确不发布 Claude/Codex 资产。这里直接走 runtime
   // fallback，不能先调 base.prepare()/manifest：离线首装会让 peek + prepare
   // 重复等待 CDN 超时，fallback 尚未开始 splash 就已经卡住。
-  // pi 例外:没有官方 CLI fallback 链,Linux 也走下方通用 manifest 路径
-  // (manifest 缺 pi 字段 → asset_missing 快速失败,由调用方降级)。
-  if (process.platform === 'linux' && app.isPackaged && kind !== 'pi') {
+  if (process.platform === 'linux' && app.isPackaged) {
     if (broadcastProgress) {
       broadcastBinaryDownloadProgress({
         progress: 0,
@@ -423,8 +417,7 @@ export async function peekNeedsDownload(kind: AgentBinaryKind): Promise<boolean>
   if (!app.isPackaged) return false;
   // Linux release 不发布 cc/codex manifest 资产。peek 只做已知私有路径的 fs 快查，
   // PATH 与版本探测统一留给可取消的 async prepare，避免 splash 前同步阻塞。
-  // pi 各平台统一走 manifest peek(可选资产:manifest 缺字段 → false)。
-  if (process.platform === 'linux' && kind !== 'pi') {
+  if (process.platform === 'linux') {
     return findCachedLinuxRuntimeFallbackBinary(kind) === null;
   }
   return getBase(kind).peekNeedsDownload();

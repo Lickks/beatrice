@@ -24,12 +24,12 @@ describe('ModelPickerOverlay', () => {
     function Harness() {
       const [open, setOpen] = useState(true);
       const [picker, setPicker] = useState<{
-        agent: 'claude-code' | 'codex' | 'pi';
+        agent: 'claude-code' | 'codex';
         models: typeof models;
         selected: Set<string>;
         query: string;
       }>({
-        agent: 'pi',
+        agent: 'codex',
         models,
         selected: new Set(['model-0']),
         query: '',

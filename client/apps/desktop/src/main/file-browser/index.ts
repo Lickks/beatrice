@@ -111,7 +111,7 @@ function sshProjectWorkdir(
   workdir: string | null | undefined,
   remoteHostId?: string | null,
 ): string | null {
-  return resolveSshWorkdir(workdir, remoteHostId) ?? (isSshWorkdir(workdir) ? workdir : null);
+  return resolveSshWorkdir(workdir, remoteHostId) ?? (isSshWorkdir(workdir) ? workdir ?? null : null);
 }
 import { awbGitCheckIgnore, awbGitStatus } from '../awb/gitStatus.js';
 import {

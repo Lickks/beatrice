@@ -441,7 +441,9 @@ export async function openAwbCcQueryFactory(opts: {
     cwd: realCwd,
     env: safeEnv,
     ...(modelForDaemon ? { model: modelForDaemon } : {}),
-    ...(Object.keys(incomingMcp).length > 0 ? { mcpServers: incomingMcp } : {}),
+    ...(Object.keys(incomingMcp).length > 0
+      ? { mcpServers: incomingMcp as QueryStartParams['mcpServers'] }
+      : {}),
     // SDK `plugins` (CLI --plugin-dir) — enabled plugins must be passed
     // explicitly; ~/.claude/plugins cache is not on the slash discovery chain.
     ...(sdkPlugins.length > 0

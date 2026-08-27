@@ -621,6 +621,8 @@ export interface SessionRowSnapshot {
   orcaRole?: 'lead' | 'worker' | null;
   /** Collab policy gate: remote session 的 codex / claude-code 均放行。 */
   agentKind?: string | null;
+  /** maker meta 缺失时(AWB 产品会话)重建 session 要用的模型。 */
+  model?: string | null;
   /** Authoritative `/clear` visibility boundary (unix ms). */
   clearedAt?: number | null;
 }
@@ -641,6 +643,7 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
       remoteHostId: sessions.remoteHostId,
       orcaRole: sessions.orcaRole,
       agentKind: sessions.agentKind,
+      model: sessions.model,
     })
     .from(sessions)
     .where(eq(sessions.id, id))

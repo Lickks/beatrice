@@ -76,8 +76,7 @@ export function isAwbWorkspacePath(path: string | null | undefined): boolean {
 }
 
 /**
- * 当前账号的 workspace_list 是唯一事实源：任何 AWB 会话的工作区不存在，
- * 就必须只读。sessionSource 仅供调用方选择专用提示文案，不影响判断。
+ * 当前账号的 workspace_list 是唯一事实源：任何 AWB 会话的工作区不存在，就必须只读。
  */
 export function isAwbForeignUserWorkspace(input: {
   workingDir: string | null | undefined;

@@ -276,7 +276,7 @@ export function CreateWorkerPopover({
       return;
     }
     const stored = readWorkerCreationPrefs();
-    const hidden = new Set(awbHiddenVendors());
+    const hidden: ReadonlySet<string> = new Set<string>(awbHiddenVendors());
     const restoredAgent =
       hidden.has(stored.lastAgent === 'claude-code' ? 'cc' : stored.lastAgent)
         ? defaultWorkerAgent

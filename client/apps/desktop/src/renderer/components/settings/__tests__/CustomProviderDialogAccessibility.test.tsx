@@ -281,36 +281,6 @@ describe('CustomProviderDialog accessibility', () => {
     });
   });
 
-  it('hides and strips a legacy request path from a Pi runtime', async () => {
-    const initial: CustomProviderConfig = {
-      id: 'legacy-pi-provider',
-      name: 'Legacy Pi provider',
-      auth: { method: 'apiKey' },
-      runtimes: {
-        pi: {
-          baseUrl: 'https://pi.example.test/v1',
-          requestPath: '/legacy-infer',
-          models: [{ id: 'pi-model', name: 'Pi Model' }],
-        },
-      },
-    };
-    customProviderMocks.readCustomProviderKey.mockResolvedValue(null);
-
-    const user = userEvent.setup();
-    render(<CustomProviderDialog initial={initial} onSaved={vi.fn()} onClose={vi.fn()} />);
-    await waitFor(() => expect(customProviderMocks.readCustomProviderKey).toHaveBeenCalled());
-
-    expect(
-      screen.queryByText('settings.providers.custom.fields.requestPath'),
-    ).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'settings.providers.custom.save' }));
-
-    await waitFor(() => expect(customProviderMocks.updateCustomProvider).toHaveBeenCalledOnce());
-    expect(
-      customProviderMocks.updateCustomProvider.mock.calls[0]?.[0].runtimes.pi?.requestPath,
-    ).toBeUndefined();
-  });
-
   it('submits an explicitly edited key as the endpoint replacement', async () => {
     const initial: CustomProviderConfig = {
       id: 'existing-provider',

@@ -850,7 +850,8 @@ export async function runReviewSwitch(
         && status.scope.branch === managedBranch
         && branchName !== managedBranch,
       );
-      if (leavingManaged && !confirmLeaveManaged) {
+      // managedBranch 一起判:leavingManaged 本就蕴含它非空,写出来才能让类型收窄。
+      if (managedBranch && leavingManaged && !confirmLeaveManaged) {
         const data = await readReviewStatusSnapshot(sessionId, deps);
         return {
           kind: 'needs-leave-managed' as const,

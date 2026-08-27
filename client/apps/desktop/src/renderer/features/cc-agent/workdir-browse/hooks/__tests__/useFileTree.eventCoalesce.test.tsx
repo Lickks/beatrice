@@ -53,7 +53,7 @@ describe('useFileTree event coalescing', () => {
     workdir: string,
     topLevelDirs: string[],
     docMode = false,
-  ): Promise<ReturnType<typeof renderHook>> {
+  ) {
     mocks.listDir.mockImplementation(async ({ relPath }: { relPath?: string }) => {
       if (relPath === '') return topLevelDirs.map(directory);
       return [];

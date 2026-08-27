@@ -47,10 +47,9 @@ function makeForm(overrides: Partial<ScheduleFormState> = {}): ScheduleFormState
 }
 
 describe('formToProjectConfig fastMode', () => {
-  it('serializes fastMode for codex and pi, omits it for claude-code (codex review)', () => {
-    // runner.ts:665:fastMode 对 Codex / Pi 生效,claude-code 忽略。
+  it('serializes fastMode for codex, omits it for claude-code', () => {
+    // runner.ts:665:fastMode 只对 Codex 生效,claude-code 忽略。
     expect(formToProjectConfig(makeForm({ agentKind: 'codex', fastMode: true }), 'c1').fastMode).toBe(true);
-    expect(formToProjectConfig(makeForm({ agentKind: 'pi', fastMode: true }), 'p1').fastMode).toBe(true);
     expect(formToProjectConfig(makeForm({ agentKind: 'claude-code', fastMode: true }), 'cc1').fastMode).toBeUndefined();
   });
 });

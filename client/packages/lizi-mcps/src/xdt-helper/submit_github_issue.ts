@@ -109,6 +109,14 @@ export function registerSubmitGithubIssueTool(
         );
       }
 
+      // issue 提交只在 Claude Code harness 下成立(确认卡片的 harness 字段是它)。
+      if (ctx.agentKind !== 'claude-code') {
+        return errorPayload(
+          'UNSUPPORTED_HARNESS',
+          `当前会话不是 Claude Code harness,${BRAND_NAME} 的 issue 确认卡片只支持 Claude Code。`,
+        );
+      }
+
       const result = await deps.submit({
         sessionId: ctx.sessionId,
         agentKind: ctx.agentKind,

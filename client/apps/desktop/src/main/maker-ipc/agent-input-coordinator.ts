@@ -243,7 +243,7 @@ export type AgentInputSendResult =
       kind: 'session-dispatch';
       source: string;
       dispatched: false;
-      reason: 'cancelled-before-dispatch';
+      reason: 'cancelled-before-dispatch' | 'provider-rejected-before-dispatch';
       message: string;
       context: string;
     };

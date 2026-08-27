@@ -534,7 +534,7 @@ export function applyRuntimeFillFields(
     target.apiKey.trim().length > 0 &&
     !selected.has('apiKey');
   const models = selected.has('models')
-    ? modelsForTarget(source.models, target.models, options.sourceAgent, options.targetAgent)
+    ? modelsForTarget(source.models)
     : target.models;
   const copyHeaders =
     selected.has('headers') &&

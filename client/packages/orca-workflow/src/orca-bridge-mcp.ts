@@ -258,7 +258,7 @@ function logOrcaSendNotDispatched(
 
 function makeOrcaDispatchToolError(
   meta: OrcaSendMeta,
-  reason: 'cancelled-before-dispatch',
+  reason: 'cancelled-before-dispatch' | 'provider-rejected-before-dispatch',
   extra?: Record<string, unknown>,
 ): OrcaToolResult {
   return text({

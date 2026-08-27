@@ -95,10 +95,7 @@ import type {
 import { SettingsTextInput } from './SettingsTextInput';
 import { CURRENT_CINDY_REGION } from '@/../shared/brandRegion';
 
-/**
- * 本面板配置 claude / codex / pi 三个 runtime。pi 是多协议 harness:BYOM 自定义/本地模型
- * 走 pi 原生 provider 直连(不过 anthropic-compat 代理),故 pi tab 额外提供显式 api 选择器。
- */
+/** 本面板配置 claude / codex 两个 runtime。 */
 type DialogAgentKind = Extract<AgentKind, 'claude-code' | 'codex'>;
 
 const AGENTS: DialogAgentKind[] = ['claude-code', 'codex'];
@@ -352,7 +349,6 @@ export function CustomProviderDialog({
   const [hasKey, setHasKey] = useState<Record<DialogAgentKind, boolean>>({
     'claude-code': false,
     codex: false,
-    pi: false,
   });
   const [saving, setSaving] = useState(false);
   // 鉴权形态：API key（默认）/ OAuth / 无鉴权（本机或受信自托管代理）。
@@ -397,13 +393,11 @@ export function CustomProviderDialog({
   const [test, setTest] = useState<Record<DialogAgentKind, TestState>>({
     'claude-code': IDLE_TEST,
     codex: IDLE_TEST,
-    pi: IDLE_TEST,
   });
   // per-runtime「获取模型列表」进行中标记（按钮瞬态 spinner）。
   const [fetchingModels, setFetchingModels] = useState<Record<DialogAgentKind, boolean>>({
     'claude-code': false,
     codex: false,
-    pi: false,
   });
   // 拉取成功后的勾选弹层：行集合 = 拉取结果 ∪ 表单已填（后者默认勾选、保留用户显示名）。
   const [runtimeFill, setRuntimeFill] = useState<RuntimeFillDialogState | null>(null);
@@ -415,7 +409,6 @@ export function CustomProviderDialog({
   >({
     'claude-code': false,
     codex: false,
-    pi: false,
   });
   const runtimeFillTriggerRef = useRef<HTMLButtonElement>(null);
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -505,14 +498,12 @@ export function CustomProviderDialog({
   const loadedKeyRef = useRef<Record<DialogAgentKind, string>>({
     'claude-code': '',
     codex: '',
-    pi: '',
   });
   // A late safeStorage response must not overwrite a key edited or copied while
   // hydration was in flight. Revisions only change for explicit key mutations.
   const keyEditRevisionRef = useRef<Record<DialogAgentKind, number>>({
     'claude-code': 0,
     codex: 0,
-    pi: 0,
   });
 
   // 已存供应商在编辑态的基线快照:端点/协议/鉴权模式取自已存配置,apiKey 取回填值,
@@ -621,7 +612,7 @@ export function CustomProviderDialog({
         }
         return next;
       });
-      setTest({ 'claude-code': IDLE_TEST, codex: IDLE_TEST, pi: IDLE_TEST });
+      setTest({ 'claude-code': IDLE_TEST, codex: IDLE_TEST });
       // 预设整体替换所有 runtime 的 models 数组(含清空未声明的 runtime),旧行号
       // 全部失效——不清空的话陈旧草稿(如 -5)会挂在无关的新行、或挂在被预设清空
       // 的 runtime 上,handleSave 的守卫拦不住"用户已经看不到"的这条草稿,表单
@@ -1015,9 +1006,9 @@ export function CustomProviderDialog({
     }
   }, [activeTab, authMode, rt, t, savedBaselineFor, initial]);
 
-  // 拉取单飞：任一 runtime（含 Pi）在途时所有 Tab 的拉取按钮都禁用——两个并发请求会竞争
+  // 拉取单飞：任一 runtime 在途时所有 Tab 的拉取按钮都禁用——两个并发请求会竞争
   // 同一个勾选弹层（后到的覆盖先开的、确认还会写进另一个 runtime），单飞直接消掉这类竞态。
-  const anyFetching = fetchingModels['claude-code'] || fetchingModels.codex || fetchingModels.pi;
+  const anyFetching = fetchingModels['claude-code'] || fetchingModels.codex;
 
   /** 获取模型列表：用当前 Tab 表单值 GET 列模型端点（key 仅内存透传），成功后开勾选弹层。 */
   const handleFetchModels = useCallback(async () => {
@@ -1028,8 +1019,7 @@ export function CustomProviderDialog({
       runtimeFill ||
       picker ||
       fetchingModels['claude-code'] ||
-      fetchingModels.codex ||
-      fetchingModels.pi
+      fetchingModels.codex
     ) return; // 单飞（按钮已禁用，兜底）
     const baseUrl = rf.baseUrl.trim();
     if (!baseUrl) {
@@ -1279,7 +1269,7 @@ export function CustomProviderDialog({
     for (const [draftKey, draftText] of Object.entries(windowDrafts)) {
       if (isCommittableWindowText(draftText)) continue;
       const sep = draftKey.lastIndexOf(':');
-      const draftAgent = draftKey.slice(0, sep) as AgentKind;
+      const draftAgent = draftKey.slice(0, sep) as DialogAgentKind;
       if (!VISIBLE_AGENTS.includes(draftAgent)) continue;
       // 该 runtime 未配置 baseUrl、或该行 id/name 为空:两者都会在下面序列化时
       // 被丢弃,不会写进最终配置,草稿再非法也不该挡住一个原本有效的保存
@@ -1611,7 +1601,7 @@ export function CustomProviderDialog({
                   type="button"
                   onClick={() => {
                     changeAuthMode(m);
-                    setTest({ 'claude-code': IDLE_TEST, codex: IDLE_TEST, pi: IDLE_TEST });
+                    setTest({ 'claude-code': IDLE_TEST, codex: IDLE_TEST });
                   }}
                   className={cn(
                     'rounded-full border px-3 py-1.5 text-12 font-medium transition-colors',

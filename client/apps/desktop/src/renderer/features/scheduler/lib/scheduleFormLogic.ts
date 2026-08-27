@@ -121,7 +121,7 @@ export interface ScheduleFormState {
   recurring: boolean;
   /** 手动模式:true → 创建后永不自动 fire,只能 Run now。UI 上需要 recurring=false 才能勾。 */
   manual: boolean;
-  agentKind: 'claude-code' | 'codex' | 'pi';
+  agentKind: 'claude-code' | 'codex';
   model: string;
   /**
    * 显式选定的来源(供应商)id。'' = 跟随该 agent 原生默认来源（no-break，与未升级
@@ -360,7 +360,6 @@ export function sessionAgentKindToScheduleAgentKind(
   kind: 'cc' | 'codex' | 'pi',
 ): ScheduleFormState['agentKind'] {
   if (kind === 'codex') return 'codex';
-  if (kind === 'pi') return 'pi';
   return 'claude-code';
 }
 
@@ -376,7 +375,10 @@ export function resolveTemplateAgentFields(
   template: Pick<ScheduleTemplate, 'agentKind' | 'model' | 'providerId' | 'effort' | 'fastMode'>,
   defaults: TemplateAgentDefaults,
 ): Pick<ScheduleFormState, 'agentKind' | 'model' | 'providerId' | 'effort' | 'fastMode'> {
-  const agentKind = template.agentKind ?? form.agentKind;
+  const agentKind: ScheduleFormState['agentKind'] =
+    template.agentKind === 'codex' || template.agentKind === 'claude-code'
+      ? template.agentKind
+      : form.agentKind;
   const agentChanged = agentKind !== form.agentKind;
   const agentPrefs = agentChanged ? defaults.getAgentPrefs(agentKind) : null;
   const templateModel = typeof template.model === 'string' ? template.model.trim() : '';
@@ -578,9 +580,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
   // 让 update patch 按「key 在 + undefined」把旧 provider_id 清成 NULL。
   base.providerId = form.providerId.trim() || undefined;
   if (form.effort && isEffortValue(form.effort)) base.effort = form.effort;
-  // fastMode 对 Codex / Pi 都生效(runner.ts:665 明确 claude-code 忽略此字段);只序列化
-  // codex 会让用户在 Pi 任务里开的 Fast 被静默丢弃(codex review)。表单侧 Fast 开关已按
-  // capability × 模型 supportsFastMode 门控,Pi 只有真支持时才可能为 true。
-  if (form.agentKind === 'codex' || form.agentKind === 'pi') base.fastMode = form.fastMode;
+  // fastMode 只对 Codex 生效(runner.ts:665 明确 claude-code 忽略此字段)。
+  if (form.agentKind === 'codex') base.fastMode = form.fastMode;
   return base;
 }

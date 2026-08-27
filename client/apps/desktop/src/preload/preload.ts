@@ -649,7 +649,7 @@ const fanOutProjectAutomationEvent = createIpcFanOut('maker:project-automation:e
 // 会话内 /goal 状态变化 push（GoalStatusUpdate）。renderer useGoalStatus 按 sessionId 过滤。
 const fanOutGoalStatusChanged = createIpcFanOut('maker:goal:status-changed');
 function createDisabledFanOut(_channel: string): FanOut {
-  const subscribe = (() => () => undefined) as FanOut;
+  const subscribe = ((_callback: IpcCallback) => () => undefined) as unknown as FanOut;
   subscribe.__reset = () => undefined;
   return subscribe;
 }

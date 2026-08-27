@@ -91,7 +91,7 @@ vi.mock('../sessionChibiToast', () => ({
     kind === 'done' ? 'success' : kind === 'error' ? 'failure' : 'neutral',
 }));
 
-const isFocusedAppContentWindow = vi.fn(() => false);
+const isFocusedAppContentWindow = vi.fn((..._args: unknown[]) => false);
 vi.mock('../windowFocusClassifier', () => ({
   isFocusedAppContentWindow: (...args: unknown[]) => isFocusedAppContentWindow(...args),
 }));

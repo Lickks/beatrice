@@ -893,6 +893,7 @@ describe('maker SEND transaction', () => {
       agentKind: 'claude-code',
       workingDir: 'awb://demo',
       remoteHostId: 'awb',
+      model: 'claude-sonnet-4-6',
     };
     const { deps } = createDeps({
       getSession: vi.fn(() => closedSession),

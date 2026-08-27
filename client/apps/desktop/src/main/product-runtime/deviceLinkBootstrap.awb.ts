@@ -33,7 +33,12 @@ export function registerDeviceLinkIpc(): void {}
 export function deviceLinkIpcDeps(): Record<string, never> {
   return {};
 }
-export async function deviceLinkHandleInvoke(): Promise<never> {
+export async function deviceLinkHandleInvoke(
+  _deps?: unknown,
+  _deviceId?: string,
+  _channel?: string,
+  _args?: unknown,
+): Promise<never> {
   throw new Error('device-link is unavailable in Beatrice');
 }
 export function setMirrorCacheReadGate(_gate: Promise<unknown>): void {}
@@ -43,5 +48,10 @@ export function getMirrorCache(): MirrorCache {
 export async function drainPurgeQueue(): Promise<{ purged: number; pending: number }> {
   return { purged: 0, pending: 0 };
 }
-export async function enqueuePurge(): Promise<void> {}
+export async function enqueuePurge(
+  _root?: string,
+  _paths?: readonly string[],
+  _barriers?: readonly string[],
+  _tombstones?: readonly string[],
+): Promise<void> {}
 export function assertCaptureHealthy(): void {}

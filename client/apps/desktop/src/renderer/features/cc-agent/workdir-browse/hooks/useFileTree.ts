@@ -342,7 +342,7 @@ async function initStore(store: FileTreeStore): Promise<void> {
 function queueParentRefresh(store: FileTreeStore, parent: string): void {
   store.refreshParents.add(parent);
   if (store.refreshTimer !== null) return;
-  store.refreshTimer = window.setTimeout(() => {
+  store.refreshTimer = setTimeout(() => {
     store.refreshTimer = null;
     void flushParentRefresh(store);
   }, EVENT_REFRESH_COALESCE_MS);

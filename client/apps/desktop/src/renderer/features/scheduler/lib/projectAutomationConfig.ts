@@ -90,8 +90,8 @@ export function formToProjectConfig(
     model: form.model.trim() || undefined,
     providerId: form.providerId.trim() || undefined,
     effort: form.effort || undefined,
-    // Codex / Pi 都生效(runner.ts:665);只认 codex 会丢弃 Pi 任务的 Fast(codex review)。
-    fastMode: (form.agentKind === 'codex' || form.agentKind === 'pi') && form.fastMode ? true : undefined,
+    // fastMode 只对 Codex 生效(runner.ts:665)。
+    fastMode: form.agentKind === 'codex' && form.fastMode ? true : undefined,
     useWorktree: form.useWorktree,
     persistentSession: form.persistentSession,
     silentWhenIdle: form.silentWhenIdle,

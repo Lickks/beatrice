@@ -127,7 +127,7 @@ describe('loadAllCommands deviceId', () => {
     const cmds = await loadAllCommands('claude-code', 'awb://demo', { sessionId: 'awb-session' });
     expect(s.listPlugins).toHaveBeenCalled();
     expect(s.listAgentSkills).toHaveBeenCalled();
-    expect(cmds.some((x) => x.name === 'plugin-cmd' && x.source === 'plugin')).toBe(true);
+    expect(cmds.some((x) => x.name === 'plugin-cmd' && x.kind === 'agent-skill' && x.source === 'plugin')).toBe(true);
     expect(cmds.some((x) => x.name === 'localskill')).toBe(true);
   });
 

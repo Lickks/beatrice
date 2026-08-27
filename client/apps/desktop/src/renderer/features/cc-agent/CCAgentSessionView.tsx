@@ -3381,10 +3381,7 @@ export function CCAgentSessionView({
         kind: 'usage-limit-recovery',
         requestId,
         sessionId,
-        agentKind:
-          session?.agentKind === 'codex' || session?.agentKind === 'pi'
-            ? session.agentKind
-            : 'claude-code',
+        agentKind: session?.agentKind === 'codex' ? 'codex' : 'claude-code',
         resetAtMs: usageLimitRecovery.resetAtMs,
       }),
     });

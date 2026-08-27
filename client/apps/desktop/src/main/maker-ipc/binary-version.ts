@@ -37,13 +37,12 @@ export interface AgentBinaryVersionResult {
 const versionCache = new Map<string, string>();
 
 function isAgentBinaryKind(value: unknown): value is AgentBinaryKind {
-  return value === 'claude-code' || value === 'codex' || value === 'pi';
+  return value === 'claude-code' || value === 'codex';
 }
 
 function resolveBinaryPath(kind: AgentBinaryKind): string | null {
   const ready = getReadyBinaryPath(kind);
   if (ready) return ready;
-  if (kind === 'pi') return null;
   const cached = getCachedBinaryStatus(kind);
   return cached.binaryReady && cached.binaryPath ? cached.binaryPath : null;
 }

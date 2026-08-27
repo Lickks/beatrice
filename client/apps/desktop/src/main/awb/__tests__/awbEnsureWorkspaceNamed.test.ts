@@ -27,6 +27,10 @@ describe('isAwbWorkspaceAlreadyExistsError', () => {
   });
 });
 
+/** 测试 mock 的具体 rpc 无法满足 `<T>(method, params?) => Promise<T>` 泛型签名。 */
+type AwbRpcClient = Parameters<typeof awbEnsureWorkspaceNamedWithClient>[0];
+const asClient = (rpc: unknown): AwbRpcClient => ({ rpc } as AwbRpcClient);
+
 describe('awbEnsureWorkspaceNamedWithClient', () => {
   it('returns when workspace already listed', async () => {
     const rpc = vi.fn(async (method: string) => {
@@ -35,7 +39,7 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       }
       throw new Error(`unexpected ${method}`);
     });
-    await awbEnsureWorkspaceNamedWithClient({ rpc }, 'agentim-recon-3');
+    await awbEnsureWorkspaceNamedWithClient(asClient(rpc), 'agentim-recon-3');
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(rpc).toHaveBeenCalledWith('workspace_list');
   });
@@ -46,7 +50,7 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       if (method === 'workspace_create') return { id: 'ws_1', name: params?.name };
       throw new Error(`unexpected ${method}`);
     });
-    await awbEnsureWorkspaceNamedWithClient({ rpc }, 'agentim-recon-3');
+    await awbEnsureWorkspaceNamedWithClient(asClient(rpc), 'agentim-recon-3');
     expect(rpc).toHaveBeenCalledWith('workspace_create', { name: 'agentim-recon-3' });
   });
 
@@ -63,7 +67,7 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       throw new Error(`unexpected ${method}`);
     });
     await expect(
-      awbEnsureWorkspaceNamedWithClient({ rpc }, 'agentim-recon-3'),
+      awbEnsureWorkspaceNamedWithClient(asClient(rpc), 'agentim-recon-3'),
     ).resolves.toBeUndefined();
   });
 
@@ -82,7 +86,7 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       throw new Error(`unexpected ${method}`);
     });
     await expect(
-      awbEnsureWorkspaceNamedWithClient({ rpc }, 'epm-platform-ai'),
+      awbEnsureWorkspaceNamedWithClient(asClient(rpc), 'epm-platform-ai'),
     ).resolves.toBeUndefined();
   });
 
@@ -94,7 +98,7 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       }
       throw new Error(`unexpected ${method}`);
     });
-    await expect(awbEnsureWorkspaceNamedWithClient({ rpc }, 'bad/name')).rejects.toMatchObject({
+    await expect(awbEnsureWorkspaceNamedWithClient(asClient(rpc), 'bad/name')).rejects.toMatchObject({
       message: 'invalid workspace name',
     });
   });
@@ -105,7 +109,7 @@ describe('awbEnsureWorkspaceNamedWithClient', () => {
       throw new Error(`unexpected ${method}`);
     });
     await expect(
-      awbEnsureWorkspaceNamedWithClient({ rpc }, 'alice-only', { createIfMissing: false }),
+      awbEnsureWorkspaceNamedWithClient(asClient(rpc), 'alice-only', { createIfMissing: false }),
     ).rejects.toMatchObject({
       code: 'AWB_WORKSPACE_NOT_FOUND',
       workspace: 'alice-only',

@@ -2755,7 +2755,7 @@ export function NewMakerDraftRoute() {
       }
       return;
     }
-    applyDraftTarget({ workingDir: outcome.imported.workingDir });
+    applyDraftTarget({ deviceId: null, deviceName: null, workingDir: outcome.imported.workingDir });
   }, [applyDraftTarget, navigate, t]);
   /**
    * 选工作区。设备维度已经由设备 pill 定好(#807 方案 B),所以这里**只换 workingDir** ——
@@ -5284,7 +5284,11 @@ export function NewMakerDraftRoute() {
           onOpenChange={setSshBrowseOpen}
           onAdded={refreshKnownAwbProjects}
           onProjectAdded={(hostId, dir) => {
-            applyDraftTarget({ workingDir: buildSshProjectWorkingDir(hostId, dir) });
+            applyDraftTarget({
+              deviceId: null,
+              deviceName: null,
+              workingDir: buildSshProjectWorkingDir(hostId, dir),
+            });
           }}
         />
       </div>

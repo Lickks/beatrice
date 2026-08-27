@@ -9,7 +9,7 @@ import {
 const STORAGE_KEY = 'workerCreationPrefs';
 const CHANGE_EVENT = 'cindy:worker-creation-prefs-changed';
 
-export type WorkerAgentKind = 'codex' | 'claude-code' | 'pi';
+export type WorkerAgentKind = 'codex' | 'claude-code';
 
 export interface WorkerAgentPrefs {
   model: string;
@@ -23,7 +23,6 @@ export interface WorkerCreationPrefs {
   lastAgent: WorkerAgentKind;
   codex: WorkerAgentPrefs;
   'claude-code': WorkerAgentPrefs;
-  pi: WorkerAgentPrefs;
   /** 新 Worker 的默认权限；UI 与 Orca tool 共用。 */
   workerPermissionMode: OrcaWorkerPermissionMode;
 }
@@ -32,8 +31,6 @@ export const DEFAULT_WORKER_CREATION_PREFS: WorkerCreationPrefs = {
   lastAgent: 'codex',
   codex: { model: 'codex/gpt-5.5', effort: 'high', fast: false, providerId: null },
   'claude-code': { model: 'claude-opus-4-7', effort: 'high', fast: false, providerId: null },
-  // pi worker 默认模型与 orcaWorkerCreationService.resolveWorkerConfig 的 pi 分支一致。
-  pi: { model: 'claude-sonnet-4-6', effort: 'high', fast: false, providerId: null },
   workerPermissionMode: DEFAULT_ORCA_WORKER_PERMISSION_MODE,
 };
 
@@ -42,7 +39,6 @@ function defaultPrefs(): WorkerCreationPrefs {
     ...DEFAULT_WORKER_CREATION_PREFS,
     codex: { ...DEFAULT_WORKER_CREATION_PREFS.codex },
     'claude-code': { ...DEFAULT_WORKER_CREATION_PREFS['claude-code'] },
-    pi: { ...DEFAULT_WORKER_CREATION_PREFS.pi },
   };
 }
 
@@ -66,14 +62,9 @@ export function readWorkerCreationPrefs(): WorkerCreationPrefs {
     };
     return {
       lastAgent:
-        parsed.lastAgent === 'claude-code'
-          ? 'claude-code'
-          : parsed.lastAgent === 'pi'
-            ? 'pi'
-            : 'codex',
+        parsed.lastAgent === 'claude-code' ? 'claude-code' : 'codex',
       codex: agentPrefs('codex'),
       'claude-code': agentPrefs('claude-code'),
-      pi: agentPrefs('pi'),
       workerPermissionMode: resolveOrcaWorkerPermissionMode(parsed.workerPermissionMode),
     };
   } catch {

@@ -520,7 +520,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     holder: EphemeralSessionHolder,
   ): Promise<FireResult> {
     if (isAwbProductModeEnabled()) {
-      const hidden = new Set(awbHiddenVendors());
+      const hidden: ReadonlySet<string> = new Set<string>(awbHiddenVendors());
       if (schedule.agentKind !== 'claude-code' && hidden.has(schedule.agentKind)) {
         const errMsg = `AWB product mode does not run ${schedule.agentKind} schedules`;
         await this.notifyFailureSilent(schedule, ctx, errMsg);

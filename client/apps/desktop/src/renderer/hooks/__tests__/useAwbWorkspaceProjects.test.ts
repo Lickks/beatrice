@@ -68,7 +68,6 @@ describe('isAwbForeignUserWorkspace', () => {
     expect(
       isAwbForeignUserWorkspace({
         workingDir: 'awb://old-alice-project',
-        sessionSource: 'desktop',
         listedNames: listed,
         listStatus: 'ready',
       }),

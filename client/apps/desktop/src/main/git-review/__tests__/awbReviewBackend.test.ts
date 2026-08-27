@@ -10,7 +10,8 @@ const awbDownloadFile = vi.fn();
 vi.mock('../../awb/gitExec.js', () => ({
   AWB_GIT_EXEC_BATCH_LIMIT: 32,
   awbGitExec: (...args: unknown[]) => awbGitExec(...args),
-  awbGitExecBatch: (...args: unknown[]) => awbGitExecBatch(...args),
+  awbGitExecBatch: (workspace: string, requests: Array<{ argv: readonly string[] }>) =>
+    awbGitExecBatch(workspace, requests),
 }));
 vi.mock('../../awb/fsBridge.js', () => ({
   awbDownloadFile: (...args: unknown[]) => awbDownloadFile(...args),

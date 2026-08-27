@@ -37,6 +37,7 @@ import { useSessionAttentionKind, useSessionsAttentionKindMap } from '@/lib/sess
 import { useRemoteSessionsPhaseMap } from '@/features/device-link/remoteSessionActivityStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 import {
+  projectSidebarSessionActivity,
   resolveSidebarRightStatus,
   type SidebarRightStatusKind,
 } from './sidebarRightStatus';
@@ -119,10 +120,7 @@ export function AutomationSessionGroupItem({
   const { t } = useTranslation();
   const navigate = useNavigate();
   // 轴 1:文件夹开/关,持久化、记忆上次展开(默认收起)。
-  const [storedCollapsed, toggleStoredCollapsed] = useAutomationGroupCollapsed(
-    group.id,
-    group.legacyId,
-  );
+  const [storedCollapsed, toggleStoredCollapsed] = useAutomationGroupCollapsed(group.id);
   const collapsed = controlledCollapsed ?? storedCollapsed;
   const toggleCollapsed = useCallback(() => {
     if (onCollapsedChange) {
@@ -248,16 +246,18 @@ export function AutomationSessionGroupItem({
   // 收起态在这个基线之上叠整组汇总,见下方 groupRightStatusKind —— 色表与图标不变,
   // 只是档位改由整组决定。
   const latestHasNotification = latestSessionId != null && notifications.has(latestSessionId);
-  // 上游把这段拆成 projectSidebarSessionActivity(投影出 SessionActivitySnapshot)
-  // 再喂给 resolveSidebarRightStatus,底座是本仓没有的
-  // `@cindy/maker-shared/session-activity`。本仓 resolveSidebarRightStatus 直接吃
-  // 这四个 input,判据逐条等价,所以按本仓签名直接算。
-  const latestRightStatusKind = resolveSidebarRightStatus({
-    attentionKind: latestChatKind,
-    isUrgentFromContext: latestUrgentFromSchedule,
-    isRunning,
-    hasAttentionNotification: latestHasNotification,
-  });
+  const latestRightStatusKind = resolveSidebarRightStatus(
+    projectSidebarSessionActivity({
+      sessionId: latestSessionId ?? '',
+      title: latestSession?.title,
+      recordStatus: latestSession?.status,
+      liveActivity: latestLiveActivity,
+      attentionKind: latestChatKind,
+      isUrgentFromContext: latestUrgentFromSchedule,
+      isRunning,
+      hasAttentionNotification: latestHasNotification,
+    }),
+  );
   // 收起态按整组汇总补足组头(展开态仍严格只看最新一条),判据见
   // resolveCollapsedGroupRightStatus。isRunning 与 vendor / Timer 呼吸不受影响,仍跟
   // 最新一条 —— 保住「loading 与最新 session 一致」那条既有裁决。

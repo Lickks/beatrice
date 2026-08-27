@@ -364,9 +364,9 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     onClose: () => log.debug('awb cc-mgr bridge closed'),
   });
 
-  let helloClose: { code: number; reason: string } | null = null;
+  const helloCloseRef: { current: { code: number; reason: string } | null } = { current: null };
   const onHelloClose = (code: unknown, reason?: unknown): void => {
-    helloClose = {
+    helloCloseRef.current = {
       code: typeof code === 'number' ? code : 0,
       reason: wsPayloadText(reason),
     };
@@ -383,8 +383,8 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     stopHeartbeat();
     client.dispose();
     const unauthorized =
-      helloClose?.code === 4401 ||
-      isAwbCcMgrUnauthorizedPayload(helloClose?.reason) ||
+      helloCloseRef.current?.code === 4401 ||
+      isAwbCcMgrUnauthorizedPayload(helloCloseRef.current?.reason) ||
       /auth_required|unauthorized/i.test(err instanceof Error ? err.message : String(err));
     if (unauthorized && !refreshed) {
       log.info('awb cc-mgr hello unauthorized; refreshing node token');
@@ -395,6 +395,7 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
     } catch {
       /* ignore */
     }
+    const helloClose = helloCloseRef.current;
     const detail = helloClose ? closeDetail(helloClose.code, helloClose.reason) : '';
     throw new AwbCcBridgeError(
       `cc-mgr hello failed: ${err instanceof Error ? err.message : String(err)}${detail}`,

@@ -1088,7 +1088,7 @@ describe('resolveManualCompactChannel(#1927 压缩通道判定,行为测试)', (
     expect(
       resolveManualCompactChannel(
         'claude-code',
-        { manualCompact: { supported: false, reason: 'disabled' } },
+        { manualCompact: { supported: false, reason: 'not-implemented' } },
         { isAwbSession: true },
       ),
     ).toBe('claude-input');

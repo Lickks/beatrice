@@ -19,6 +19,7 @@ interface GoalSessionRow {
   providerId: string | null;
   remoteHostId?: string | null;
   workingDir?: string | null;
+  model?: string | null;
 }
 
 /** Injectable seams keep the dormant-session restore ordering deterministic in tests. */
@@ -67,6 +68,8 @@ export async function restoreSessionForGoal(
           workingDir,
           remoteHostId: 'awb',
           providerId: providerId ?? 'awb-server',
+          // meta 缺失时模型只能从会话行取;行里没有就用 Server 的建库默认。
+          model: row?.model?.trim() || 'claude-sonnet-4-6',
           resumeSessionId: await resolveAwbClaudeResumeId(sessionId, workingDir, null),
         };
         const session = await deps.maker.createSession(opts);

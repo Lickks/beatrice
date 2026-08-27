@@ -6135,7 +6135,7 @@ describe('AgentInputCoordinator steer transaction', () => {
         }),
         expect.objectContaining({ shouldBroadcast: expect.any(Function) }),
       );
-      expect(h.onUserMessageQueryable).toHaveBeenCalledWith(
+      expect(h.onUserMessagePersisted).toHaveBeenCalledWith(
         sid,
         expect.objectContaining({ clientId: composer.clientId }),
       );
