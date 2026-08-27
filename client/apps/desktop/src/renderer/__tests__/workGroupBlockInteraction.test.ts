@@ -82,6 +82,15 @@ describe('WorkGroupBlock — 嵌套工作组接线静态扫描', () => {
     );
   });
 
+  it('thinking 行对外暴露视口子锚点', () => {
+    expect(source).toMatch(
+      /function ThinkingActivityRow[\s\S]*data-message-client-id=\{activity\.key\}/,
+    );
+    expect(source).toMatch(
+      /function ExpandedThinkingRow[\s\S]*data-message-client-id=\{message\.clientId\}/,
+    );
+  });
+
   it('完成态内层工作组递归复用 WorkGroupBlock', () => {
     expect(source).toMatch(/child\.kind === 'group'[\s\S]*?<WorkGroupBlock/);
   });
