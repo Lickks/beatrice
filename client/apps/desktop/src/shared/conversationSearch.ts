@@ -49,6 +49,11 @@ export interface ConversationSearchFilters {
    * filtering so search follows the exact same project grouping as the sidebar.
    */
   sessionIds?: string[] | null;
+  /**
+   * Optional project workingDir set (grouping-normalized). Project-scoped search
+   * uses this instead of a mirrored session-id window.
+   */
+  workingDirs?: string[] | null;
 }
 
 export type ConversationSearchMatchKind = 'title' | 'content' | 'both';
