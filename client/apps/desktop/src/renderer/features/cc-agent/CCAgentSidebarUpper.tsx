@@ -61,7 +61,9 @@ import {
   SWITCH_SESSION_SHORTCUT_IDS,
 } from '../../../shared/appShortcuts';
 import { setSessionOrdinalBadges } from './sidebar/sessionOrdinalBadges';
-import { useSidebarCollapsedState } from '../feature-context';
+import { useOwnTopNavScrollableRows, useSidebarCollapsedState } from '../feature-context';
+import { SidebarTopNav } from '@/components/sidebar/SidebarTopNav';
+import { SidebarFilterPopover } from './sidebar/SidebarFilterPopover';
 import { stripTrailingPathSeparators } from '../../../shared/pathText';
 import { useRefreshWorktrees } from '@/contexts/WorktreeContext';
 import {
@@ -184,9 +186,11 @@ import type {
 } from './lib/automationSidebarGrouping';
 import { getSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
 import {
+  getRemoteSessionActivity,
   useRemoteSessionActivity,
   useRemoteSessionActivityRevision,
 } from '@/features/device-link/remoteSessionActivityStore';
+import { resolveCollapsedProjectAttentionTone } from './sidebar/projectCollapsedAttention';
 import { WorkdirBrowseSidebar } from './workdir-browse/WorkdirBrowseSidebar';
 import {
   buildDocModeSwitchProjects,
@@ -400,6 +404,10 @@ export function CCAgentSidebarUpper() {
   const { t } = useTranslation();
   const localPlatform = window.electronAPI.platform;
   const isCollapsed = useSidebarCollapsedState();
+  // 展开态由本 Feature 在自己的列表滚动区里渲染顶部导航的可滚动段(自动任务 /
+  // 插件 / 搜索 / 远程机器),shell 顶部只留固定的「新建」——列表上滚时这些行一起
+  // 滚走(2026-08-12 用户裁决,对齐 Codex)。rail 态没有该滚动区,交回 shell 整块渲染。
+  useOwnTopNavScrollableRows(!isCollapsed);
   // 错误红点的派生真源:拉取存在未处理告警(中断 ∪ 未 dismissed 错误尾行)的会话
   // 并在收敛触发点重算 —— 横幅不被处置,红点就不消失。
   usePendingAlertAttention();
@@ -1075,6 +1083,7 @@ function ExpandedView({
     if (unreadScheduleSessionIds.size === 0) return notifications;
     return new Set([...notifications, ...unreadScheduleSessionIds]);
   }, [notifications, unreadScheduleSessionIds]);
+  const remoteActivityRevision = useRemoteSessionActivityRevision();
 
   const markAutomationSessionRunsRead = useCallback(
     (sessionId: string) => {
@@ -1120,6 +1129,25 @@ function ExpandedView({
     }
     return next;
   }, [effectiveRunningSessionIds, backgroundActivitySessionIds, orcaLeadWorkerMap]);
+  const collapsedAttentionToneFor = useCallback(
+    (sessions: readonly Session[]) =>
+      resolveCollapsedProjectAttentionTone({
+        sessions,
+        runningSessionIds: displayRunningSessionIds,
+        notifications: sidebarNotifications,
+        attentionKinds,
+        urgentSessionIds: urgentSet,
+        remotePhaseOf: (sessionId) => getRemoteSessionActivity(sessionId)?.phase,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
+    [
+      displayRunningSessionIds,
+      sidebarNotifications,
+      attentionKinds,
+      urgentSet,
+      remoteActivityRevision,
+    ],
+  );
 
   // 本地会话用 effectiveIncludeArchived（snapshot 实际所属桶）避免切桶时先闪空；
   // device-link 远程镜像同时持有 active / archived 两桶，必须独立按 filter.status 筛选，
@@ -1482,20 +1510,18 @@ function ExpandedView({
   );
 
   const visiblePinnedSessions = useMemo(() => {
-    // 置顶段用 allGroups.pinned(未经"最近活跃 N 天"筛选)——置顶内容不受活跃时间过滤影响,
-    // 久未活跃的置顶会话也始终显示。vendor / project 过滤仍照常生效。
-    return allGroups.pinned.filter((session) => {
-      if (vendorPredicate && !vendorPredicate(session)) return false;
-      const allowedProjects = filter.projectsAsSet;
-      if (allowedProjects === null) return true;
-      if (session.workspaceKind === 'dialogue') return false;
-      const projectKey = projectIdentityKeyForSession(session);
-      return projectKey != null && allowedProjects.has(projectKey);
-    });
-  }, [allGroups.pinned, vendorPredicate, filter.projectsAsSet]);
+    // 置顶段用 allGroups.pinned(未经"最近活跃 N 天"筛选)。
+    // **筛选一律不作用于置顶区**(设计文档 §3.3 定稿;2026-08-12 用户重申):
+    // 状态 / 项目 / Agent / 最近活跃四个维度都不过滤置顶——用户主动置顶就是
+    // 「我要一直看见它」,被筛选条件挑走会让人以为置顶丢了。置顶区只跟随设备范围
+    // (scopedSidebarSessions 之外的设备切换在上游 allGroups 已收窄)。
+    return allGroups.pinned;
+  }, [allGroups.pinned]);
 
   const visiblePinnedProjects = useMemo(() => {
-    const allowedProjects = filter.projectsAsSet;
+    // 同上:**筛选不作用于置顶区**——项目 / Agent 维度都不过滤置顶项目及其会话
+    // (设计文档 §3.3 定稿;2026-08-12 用户重申)。仍然尊重「从侧栏移除项目」,
+    // 那不是筛选而是用户对该项目的显式隐藏。
     return allProjectGroups.projects.flatMap((project) => {
       if (
         projectKeyComparisonSetHas(hiddenProjectComparisonKeys, project.projectKey, localPlatform)
@@ -1503,29 +1529,17 @@ function ExpandedView({
         return [];
       }
       if (!pinnedProjectKeys.has(project.projectKey)) return [];
-      if (allowedProjects !== null && !allowedProjects.has(project.projectKey)) return [];
-
-      const matchingSessions = vendorPredicate
-        ? project.sessions.filter(vendorPredicate)
-        : project.sessions;
-      if (vendorPredicate && matchingSessions.length === 0) return [];
 
       return [
         {
           project,
           // Individually pinned conversations stay as their own siblings in the
           // Pinned section; the project container only shows the remainder.
-          displaySessions: matchingSessions.filter((session) => session.pinnedAt == null),
+          displaySessions: project.sessions.filter((session) => session.pinnedAt == null),
         },
       ];
     });
-  }, [
-    allProjectGroups.projects,
-    hiddenProjectComparisonKeys,
-    pinnedProjectKeys,
-    filter.projectsAsSet,
-    vendorPredicate,
-  ]);
+  }, [allProjectGroups.projects, hiddenProjectComparisonKeys, localPlatform, pinnedProjectKeys]);
 
   const visiblePinnedEntries = useMemo<PinnedSidebarEntry[]>(() => {
     const entries: PinnedSidebarEntry[] = [
@@ -1687,6 +1701,40 @@ function ExpandedView({
   selectionAnchorSessionIdRef.current = selectionAnchorSessionId;
   const [bulkActionPending, setBulkActionPending] = useState<BulkSessionAction | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
+  /**
+   * 顶部溢出渐隐(2026-08-12 用户反馈):滚动后列表首行会紧贴固定的「新建」被硬切,
+   * 露出半截字。**只在真的滚动了才启用**——未滚动时不加 mask,首行 hover 胶囊 /
+   * 焦点环不会被裁(与右栏 TabBar 的 side-aware fade 同一取舍,见其 edgeFade 注释)。
+   * 用 mask-image(基于 alpha)而非叠色块:透出的是侧栏自身背景,light / dark /
+   * 任意扩展主题天然正确,不需要按主题取色。
+   */
+  /**
+   * 空白处右键打开的整理菜单(2026-08-12 用户裁决)。会话行 / 项目行 / 对话组头
+   * 都在自己的 onContextMenu 里 stopPropagation,冒泡到滚动容器的必然是空白区域。
+   */
+  const [organizeMenuPos, setOrganizeMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const handleSidebarBlankContextMenu = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    setOrganizeMenuPos({ x: event.clientX, y: event.clientY });
+  }, []);
+  const [topFade, setTopFade] = useState(false);
+  useEffect(() => {
+    const el = sidebarScrollRef.current;
+    if (!el) return undefined;
+    const update = () => {
+      const next = el.scrollTop > 1;
+      setTopFade((prev) => (prev === next ? prev : next));
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    // jsdom 无 ResizeObserver(仓库同款 guard,见 TabBar / RolePillDropdown)。
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', update);
+      ro?.disconnect();
+    };
+  }, []);
   // 含远程会话:device-link 远程行也渲染在可选行里,bulk 选择/归档/删除必须能解析到它们
   // (否则选中远程行 → 计数加了但 archive/delete 查 sessionsById 落空、静默忽略)。
   const sessionsById = useMemo(
@@ -3347,15 +3395,34 @@ function ExpandedView({
         </div>
       )}
 
-      {/* 侧栏内容区:单一滚动容器(置顶 + 项目 + 对话一起滚动)。外层 relative 承载搜索结果
-         overlay。远程机器切换入口是 shell SidebarTopNav 的末行(与新建 / 搜索同列表),
-         固定在本区上方、不随列表滚动。 */}
+      {/* 侧栏内容区:单一滚动容器(顶部导航的可滚动段 + 置顶 + 项目 + 对话一起滚动)。
+         外层 relative 承载搜索结果 overlay。「新建」仍固定在 shell 顶部;自动任务 /
+         插件 / 搜索 / 远程机器四行随列表滚走(2026-08-12 用户裁决,对齐 Codex)。 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={sidebarScrollRef}
-          className="flex flex-col gap-2 pt-2 pb-4 overflow-y-auto flex-1"
-          style={{ scrollbarGutter: 'stable' }}
+          className="flex flex-col gap-2 pt-0 pb-4 overflow-y-auto flex-1"
+          // 空白处右键 = 打开整理菜单(2026-08-12 用户裁决)。命中会话行 / 项目行 /
+          // 对话组头时不接管——那些行有各自的右键菜单,由它们 stopPropagation 后
+          // 自行处理;这里只兜「没有任何行响应」的空白区域。
+          onContextMenu={handleSidebarBlankContextMenu}
+          style={
+            {
+              scrollbarGutter: 'stable',
+              // 顶部溢出渐隐:滚动后首行不再紧贴「新建」被硬切(见 topFade 注释)。
+              // 24px 与右栏 TabBar 的横向 fade 同幅度,保持同一套视觉语言。
+              ...(topFade
+                ? {
+                    WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, black 24px)',
+                    maskImage: 'linear-gradient(to bottom, transparent 0, black 24px)',
+                  }
+                : null),
+            } as React.CSSProperties
+          }
         >
+          {/* 顶部导航可滚动段:置于列表最上方,一起滚动。本组件即展开态视图
+              (rail 走 CollapsedView 自己的图标入口),无需再判折叠。 */}
+          <SidebarTopNav section="scrollable" />
           {remoteDeviceDirectoryStatus === 'error' && !hasVisibleSidebarContent ? (
             <RemoteSidebarLoadNotice
               kind="devices"
@@ -3426,6 +3493,11 @@ function ExpandedView({
                     sessionVariant={sessionVariant}
                     statusFilter={filter.status}
                     isCollapsed={collapse.collapsed.has(project.projectKey)}
+                    collapsedAttentionTone={
+                      collapse.collapsed.has(project.projectKey)
+                        ? collapsedAttentionToneFor(displaySessions ?? project.sessions)
+                        : null
+                    }
                     parentSectionCollapsed={parentSectionCollapsed}
                     activeSessionId={activeSessionId}
                     runningSessionIds={displayRunningSessionIds}
@@ -3531,6 +3603,18 @@ function ExpandedView({
           </div>
         )}
       </div>
+
+      {/* 空白处右键的整理菜单:与段头 sliders 按钮同一个组件、同一份内容,
+          只是改用隐形定位 trigger 开在光标处(2026-08-12 用户裁决)。 */}
+      <SidebarFilterPopover
+        filter={filter}
+        allKnownProjects={visibleProjectUniverse}
+        hasRemoteDevices={(remoteDeviceIndex?.size ?? 0) > 0}
+        contextMenuPos={organizeMenuPos}
+        onContextMenuOpenChange={(open) => {
+          if (!open) setOrganizeMenuPos(null);
+        }}
+      />
 
       {/* Delete / Archive confirm dialog */}
       <ConfirmDialog

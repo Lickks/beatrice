@@ -32,7 +32,10 @@ const globalsSource = readFileSync(
 
 describe('SessionCard review regressions', () => {
   it('only draws the list top divider on the first overall entry', () => {
-    expect(sessionEntryListSource).toContain('isFirst={index === 0}');
+    // 顶线只认「本列表的整体首行」,不因中间夹了非 session 条目就重画。
+    // 2026-08-12 起额外受 showFirstDivider 约束:混排主列表把每条散排对话各渲染成
+    // 一个单条列表,若都补顶线会与上一行的底线叠成两根横线,那条路径传 false。
+    expect(sessionEntryListSource).toContain('isFirst={showFirstDivider && index === 0}');
     expect(sessionEntryListSource).not.toContain(
       "isFirst={index === 0 || entries[index - 1]?.kind !== 'session'}",
     );
@@ -54,7 +57,7 @@ describe('SessionCard review regressions', () => {
   it('plays overflowing sidebar titles only while hovered', () => {
     expect(sessionItemSource).toContain('function SidebarTitleMarquee');
     expect(sessionItemSource).toContain("container.dataset.titleOverflowing = 'true'");
-    expect(sessionItemSource).toContain("delete container.dataset.titleOverflowing");
+    expect(sessionItemSource).toContain('delete container.dataset.titleOverflowing');
     expect(globalsSource).toContain('@keyframes sidebar-title-marquee');
     expect(globalsSource).toContain(
       "sidebar-title-marquee[data-title-overflowing='true'] .sidebar-title-marquee__track",
@@ -87,7 +90,9 @@ describe('SessionCard review regressions', () => {
   });
 
   it('observes layout changes only while the title is hovered', () => {
-    expect(sessionItemSource).toContain('const resizeObserverRef = useRef<ResizeObserver | null>(null);');
+    expect(sessionItemSource).toContain(
+      'const resizeObserverRef = useRef<ResizeObserver | null>(null);',
+    );
     expect(sessionItemSource).toContain("typeof ResizeObserver === 'undefined'");
     expect(sessionItemSource).toContain('observer.observe(container);');
     expect(sessionItemSource).toContain('observer.observe(track);');
@@ -113,6 +118,22 @@ describe('SessionCard review regressions', () => {
     expect(sessionCardSource).toContain('{titlePrefixNode}');
     expect(sessionCardSource).toContain('CARD_TITLE_STATUS_SLOT_CLASS');
     expect(sessionCardSource).not.toContain('titlePrefixWidth');
+  });
+
+  it('merges remote activity into the left vendor-mark running state', () => {
+    // 远程会话的运行态原先只进右侧状态槽,左侧图标仍只看本地 running 集。
+    // 只并入 phase=running,与折叠 rail / remoteLampOf 同一口径;
+    // needs-interaction 继续由右侧 awaiting 表达。
+    expect(sessionItemSource).toContain(
+      'const leftIconRunning = isRunning || remoteActivity?.phase === \'running\'',
+    );
+    expect(sessionItemSource).toContain('isRunning={leftIconRunning}');
+    expect(sessionCardSource).toContain(
+      'const leftIconRunning = isRunning || remoteActivity?.phase === \'running\'',
+    );
+    expect(sessionCardSource).toContain('isRunning={leftIconRunning}');
+    expect(sessionCardSource).not.toContain('isRemoteSessionActivityActive');
+    expect(sessionItemSource).not.toContain('isRemoteSessionActivityActive');
   });
 
   it('keeps card preview line budgets stable across content sources', () => {
@@ -318,16 +339,18 @@ describe('SessionCard review regressions', () => {
   });
 
   it('keeps selected automation group icons, spinner, and actions in the active color system', () => {
-    expect(automationGroupSource).toContain(
-      "colorClassName={hasActiveHidden ? 'text-[var(--sidebar-item-active-foreground)]' : undefined}",
+    // 用正则容忍 prettier 折行(三元在一行还是拆成多行都算通过)。
+    expect(automationGroupSource).toMatch(
+      /colorClassName=\{\s*hasActiveHidden \? 'text-\[var\(--sidebar-item-active-foreground\)\]' : undefined\s*\}/,
     );
     // running 语义下沉到统一 Timer；组头必须透传，图标组件保持橙色优先级。
     expect(automationGroupSource).toContain('running={isRunning}');
     expect(automationTimerIconSource).toMatch(
       /isActivelyRunning[\s\S]*?\? 'text-\[var\(--status-bar-accent\)\]'/,
     );
-    expect(automationGroupSource).toContain(
-      "hasActiveHidden ? 'text-sidebar-item-active-foreground' : 'text-sidebar-action-icon'",
+    // 用正则容忍 prettier 折行(三元在一行还是拆成多行都算通过)。
+    expect(automationGroupSource).toMatch(
+      /hasActiveHidden\s*\?\s*'text-sidebar-item-active-foreground'\s*:\s*'text-sidebar-action-icon'/,
     );
     expect(automationGroupSource).toContain('actionButtonToneClassName');
     expect(automationGroupSource).toContain(

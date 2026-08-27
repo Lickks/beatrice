@@ -54,11 +54,15 @@ export type FilterVendor = 'all' | 'cc' | 'codex';
 export type FilterGroupBy = 'project' | 'flat';
 /** 最近活跃范围筛选。默认 all。 */
 export type FilterLastActivity = 'all' | '1d' | '3d' | '7d' | '30d';
-/** Sidebar 主列表排序方式。默认 recency。manual 只用于 Project 分组;
- *  priority = 等待处理 > 运行中 > 其余按最近活动(D 期新增)。
- *  （侧边栏重设计裁决：alphabetic 已删除，存量值回退到 recency。） */
-export type FilterSortBy = 'recency' | 'time' | 'manual' | 'priority';
-/** 任务行右侧信息项（复选）。顺序固定 pr → tokens → cost → time 渲染。 */
+/** Sidebar 主列表排序方式。默认 recency(菜单文案「按时间排序」= 最近活动在前)。
+ *  manual 只用于 Project 分组;priority = 等待处理 > 运行中 > 其余按最近活动(D 期新增)。
+ *  （侧边栏重设计裁决：alphabetic 与 time(旧「最早优先」)已删除，存量值回退到
+ *  recency——时间排序只保留最近优先一档。） */
+export type FilterSortBy = 'recency' | 'manual' | 'priority';
+/**
+ * 任务行右侧信息项（复选）。存储数组的顺序 = 用户勾选先后(nextTaskInfoAfterToggle
+ * 按序追加),列表行据此渲染(2026-08-12 用户裁决);菜单里四个选项的排列另有固定顺序。
+ */
 export type TaskInfoField = 'time' | 'pr' | 'tokens' | 'cost';
 export type ManualProjectDropPosition = 'before' | 'after';
 
@@ -287,16 +291,19 @@ export function persistGroupBy(groupBy: FilterGroupBy): void {
 
 /**
  * 「对话归为一组」开关(D 期):true = 无项目任务收进「对话」组;
- * false(默认,定稿)= 散排在主列表里与项目行混排。
+ * false = 散排在主列表里与项目行混排。
+ * **默认 true**(2026-08-12 用户裁决,推翻 D 期定稿的默认关):默认配置是
+ * 设备 + 项目 + 对话三层都分组。老用户与新用户同一套分组默认(用户明确要求),
+ * 差异只在显示模式(见 useSidebarCardMode)。
  */
 export function loadGroupDialogue(): boolean {
   const storage = safeStorage();
-  if (!storage) return false;
+  if (!storage) return true;
   try {
-    return storage.getItem(GROUP_DIALOGUE_KEY) === 'true';
+    return storage.getItem(GROUP_DIALOGUE_KEY) !== 'false';
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read groupDialogue:', err);
-    return false;
+    return true;
   }
 }
 
@@ -403,12 +410,14 @@ export function persistLastActivity(lastActivity: FilterLastActivity): void {
 
 const SORT_BY_VALUES: ReadonlySet<string> = new Set<FilterSortBy>([
   'recency',
-  'time',
   'manual',
   'priority',
 ]);
 
-/** 读 sortBy。已删除的 'alphabetic' 存量值不在合法集合内，自动回退 'recency'。 */
+/**
+ * 读 sortBy。已删除的 'alphabetic' / 'time'(旧「最早优先」)存量值不在合法集合内，
+ * 自动回退 'recency'——时间排序现在只保留「最近优先」一档,菜单里就叫「按时间排序」。
+ */
 export function loadSortBy(): FilterSortBy {
   const storage = safeStorage();
   if (!storage) return 'recency';

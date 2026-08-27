@@ -28,7 +28,6 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   MessagesSquare,
-  Plus,
   SquarePen,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -57,6 +56,8 @@ import {
   awbHideDialogueEntry,
   awbRequireRemoteWorkspace,
 } from '../../../../../shared/awbProductMode';
+import { useSessionAttentionKinds } from '@/lib/sessionAttentionStore';
+import { useSessionAttentionUrgencySet } from '../../contexts/SessionAttentionUrgencyContext';
 import { SidebarFilterPopover } from '../SidebarFilterPopover';
 import { SectionCollapse } from '../SectionCollapse';
 import { SessionEntryList } from '../SessionEntryList';
@@ -72,6 +73,7 @@ import type {
 import type { Session } from '@/lib/ccAgent.types';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import type { SessionMoveTarget } from '../sessionMoveTarget';
+import { resolveCollapsedProjectAttentionTone } from '../projectCollapsedAttention';
 
 const HEADER_HOVER_ACTION_CLASS = cn(
   'pointer-events-none opacity-0 transition-opacity duration-150',
@@ -131,8 +133,11 @@ export interface ProjectsSectionProps {
   onRemoveFromSidebar: (project: ProjectNodeData) => void;
   onCollapseAll: () => void;
   onExpandAll: () => void;
-  /** 段头新建项目：选择一个新项目目录后进入 transient draft route。 */
-  onCreateProject: () => void;
+  /**
+   * 段头新建项目：选择一个新项目目录后进入 transient draft route。
+   * 2026-08-12 起段头按钮暂时隐藏(见下方段头注释),prop 保留以便恢复入口。
+   */
+  onCreateProject?: () => void;
   /** delayed-create:在该 project 的 workingDir 下进 transient draft route。
    *  父层 wrapper 会处理"预填 workingDir 到 newMakerDraft store + navigate('/cc-agent/new')"。
    *  vendor 由用户在 NewMakerDraftRoute 内的 VendorSegmentedSwitcher 决定(读 draft.vendor)。 */
@@ -182,7 +187,6 @@ export function ProjectsSection({
   onDeleteProject,
   onCollapseAll,
   onExpandAll,
-  onCreateProject,
   onCreateInProject,
   onOpenConversationSearch,
   onOpenInExplorer,
@@ -243,6 +247,34 @@ export function ProjectsSection({
   // 文字搜索是独立面板、不在本段内联过滤,故无需为它禁用。
   const disableSessionCollapse = false;
 
+  // 优先级排序的 waiting 子集(等你处理:awaiting / error / 定时任务失败未读)。
+  // 整表订阅仅限本聚合组件(store 头注的性能边界):本组件本就随 notifications
+  // 整集变化重渲染,kinds 表与它同源同节拍,不额外放大。urgentSet 语义对齐
+  // SessionItem 行内状态(isUrgentFromContext 视同 error)。
+  const attentionKinds = useSessionAttentionKinds();
+  const urgentSet = useSessionAttentionUrgencySet();
+  const remoteActivityRevision = useRemoteSessionActivityRevision();
+  const collapsedAttentionToneFor = useCallback(
+    (sessions: readonly Session[]) =>
+      resolveCollapsedProjectAttentionTone({
+        sessions,
+        runningSessionIds,
+        notifications,
+        attentionKinds,
+        urgentSessionIds: urgentSet,
+        remotePhaseOf: (sessionId) => getRemoteSessionActivity(sessionId)?.phase,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 getRemoteSessionActivity 读到的整表内容
+    [runningSessionIds, notifications, attentionKinds, urgentSet, remoteActivityRevision],
+  );
+  const waitingSessionIds = useMemo(() => {
+    const waiting = new Set<string>(urgentSet);
+    for (const [sessionId, kind] of attentionKinds) {
+      if (kind === 'awaiting' || kind === 'error') waiting.add(sessionId);
+    }
+    return waiting;
+  }, [attentionKinds, urgentSet]);
+
   // 混排模型(D 期):项目行 / 散排对话 / 对话组统一为顶层条目并按同一口径排序。
   // 这有意推翻旧「Dialogue 固定段在 Projects 之后」的裁决(mainListModel.ts 文件头)。
   const mixedEntries = useMemo(
@@ -257,6 +289,7 @@ export function ProjectsSection({
         priorityContext: {
           runningSessionIds,
           attentionSessionIds: notifications,
+          waitingSessionIds,
         },
       }),
     [
@@ -268,6 +301,7 @@ export function ProjectsSection({
       filter.manualProjectOrder,
       runningSessionIds,
       notifications,
+      waitingSessionIds,
     ],
   );
 
@@ -370,6 +404,9 @@ export function ProjectsSection({
       project={project}
       statusFilter={filter.status}
       isCollapsed={collapsed.has(project.projectKey)}
+      collapsedAttentionTone={
+        collapsed.has(project.projectKey) ? collapsedAttentionToneFor(project.sessions) : null
+      }
       parentSectionCollapsed={isSectionCollapsed}
       activeSessionId={activeSessionId}
       runningSessionIds={runningSessionIds}
@@ -425,6 +462,9 @@ export function ProjectsSection({
           onScheduleAction={onScheduleAction}
           sourceLabelMap={dialogueSourceLabelMap}
           sessionVariant={mainSessionVariant}
+          // 混排下每条散排对话各是一个单条列表,若都补顶线,会与上一行的底线叠成
+          // 两根横线(2026-08-12 实机反馈)。底线已覆盖行间分割,这里只关顶线。
+          showFirstDivider={false}
         />
       );
     }
@@ -527,20 +567,9 @@ export function ProjectsSection({
               filter={filter}
               allKnownProjects={allKnownProjects}
             />
-            <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
-              <button
-                type="button"
-                onClick={onCreateProject}
-                aria-label={t('ccAgent.sidebar.newProject')}
-                className={cn(
-                  'flex h-7 w-7 items-center justify-center rounded-md',
-                  'text-[var(--sidebar-list-muted)]',
-                  'transition-colors hover:text-[var(--sidebar-nav-text)]',
-                )}
-              >
-                <Plus size={14} strokeWidth={2} />
-              </button>
-            </Tip>
+            {/* 「新建项目」按钮 2026-08-12 暂时移除(用户裁决):同一动作(选目录 →
+                预填新任务草稿)在新任务页的工作目录选择器里仍可完成。onCreateProject
+                prop 与上游 handleCreateProject 保持接线,恢复入口只需重新渲染按钮。 */}
           </div>
         </div>
       </div>

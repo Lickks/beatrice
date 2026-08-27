@@ -29,6 +29,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
+import { AttentionDot } from '@/components/sidebar/AttentionDot';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,6 +68,7 @@ import {
 } from '@/lib/awbProjectDelete';
 import { AWB_REMOTE_HOST_ID } from '../../../../../shared/awbProfile';
 import { isAwbProductModeEnabled } from '../../../../../shared/awbProductMode';
+import type { CollapsedProjectAttentionTone } from '../projectCollapsedAttention';
 
 const log = createLogger('ProjectNode');
 
@@ -79,6 +81,8 @@ export interface ProjectNodeProps {
   /** 当前会话状态筛选，决定项目菜单是批量归档还是批量恢复。 */
   statusFilter: FilterStatus;
   isCollapsed: boolean;
+  /** 折叠时汇总子任务的红/绿状态点；展开态由子任务行各自展示。 */
+  collapsedAttentionTone?: CollapsedProjectAttentionTone | null;
   /** 父级 Projects 段整体收起时,也要让项目内「显示全部」在动画后复位。 */
   parentSectionCollapsed: boolean;
   activeSessionId?: string;
@@ -128,6 +132,7 @@ export function ProjectNode({
   sessionVariant = 'text',
   statusFilter,
   isCollapsed,
+  collapsedAttentionTone = null,
   parentSectionCollapsed,
   activeSessionId,
   runningSessionIds,
@@ -295,7 +300,12 @@ export function ProjectNode({
           }
         }}
         onContextMenu={(e) => {
-          if (isEditingName) return;
+          if (isEditingName) {
+            // 同 SessionItem:编辑态放行系统可编辑菜单,但拦下冒泡,避免与滚动
+            // 容器的空白处整理菜单叠弹(2026-08-13 实机回归)。
+            e.stopPropagation();
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           setMenuPos({ x: e.clientX, y: e.clientY });
@@ -358,6 +368,9 @@ export function ProjectNode({
               ) : (
                 <span className="min-w-0 flex-1 truncate">{project.displayName}</span>
               )}
+              {!isEditingName && isCollapsed && collapsedAttentionTone ? (
+                <AttentionDot size={6} tone={collapsedAttentionTone} className="shrink-0" />
+              ) : null}
               {!isEditingName && isDeviceLink ? (
                 <Tip text={remoteIdentity?.displayLabel ?? project.deviceLinkDeviceId ?? ''}>
                   <RemoteProjectIcon

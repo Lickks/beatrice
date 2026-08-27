@@ -174,6 +174,10 @@ export function SessionCard({
           : remoteActivity.phase === 'running'
             ? ('running' as const)
             : ('done' as const);
+  // 左侧 vendor mark 呼吸原先只看本地 running 集;远程会话的运行态只进了右侧
+  // 状态槽。只并入 phase=running,与 SessionItem / 折叠 rail 同一口径;
+  // needs-interaction 继续由右侧 awaiting 表达。
+  const leftIconRunning = isRunning || remoteActivity?.phase === 'running';
   const rightStatusKind =
     remoteRightStatus ??
     resolveSidebarRightStatus({
@@ -235,9 +239,16 @@ export function SessionCard({
   const cardPreviewLineClamp = session.summary ? 3 : isRunning ? 2 : isAutomationGenerated ? 1 : 2;
   // 任务信息复选(C / C' 期):卡片右下角信息槽内容,与整理菜单同源共享状态。
   const { fields: taskInfoFields } = useTaskInfoFields();
-  const cardInfoPieces = buildSessionInfoPieces(session, taskInfoFields, activityIso, t);
   const cardPrRefs = usePrRefsForSession(session.id);
   const cardInfoPrRef = taskInfoFields.includes('pr') ? cardPrRefs[0] : undefined;
+  // 传 hasPrRef 让 PR 参与「按勾选顺序」排列(否则它恒在最前)。
+  const cardInfoPieces = buildSessionInfoPieces(
+    session,
+    taskInfoFields,
+    activityIso,
+    t,
+    cardInfoPrRef != null,
+  );
   // 勾选 pr 且行渲染时注册为 PR 消费者:注册即拉取(远程会话含引用补拉),
   // 此后 Provider 周期/聚焦统一刷新,失败自愈(与 SessionItem 同一条路径)。
   const { registerPrConsumer } = usePrActions();
@@ -549,7 +560,7 @@ export function SessionCard({
     <span className={CARD_TITLE_STATUS_SLOT_CLASS} aria-hidden>
       <SessionStatusIcon
         session={session}
-        isRunning={isRunning}
+        isRunning={leftIconRunning}
         isAttached={isAttached}
         hasAttentionNotification={hasAttentionNotification}
         isActive={isActive}
@@ -635,23 +646,31 @@ export function SessionCard({
         }
       }}
       onContextMenu={(e) => {
-        if (isEditing) return;
+        if (isEditing) {
+          // 同 SessionItem:编辑态放行系统可编辑菜单,但拦下冒泡,避免与滚动
+          // 容器的空白处整理菜单叠弹(2026-08-13 实机回归)。
+          e.stopPropagation();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         prefetchRemovalPreflight();
         setMenuPos({ x: e.clientX, y: e.clientY });
       }}
       className={cn(
-        'group/card relative w-full overflow-hidden text-left',
-        splitDragEnabled && !needsSplitDragHandle
-          ? 'cursor-grab active:cursor-grabbing'
-          : 'cursor-pointer',
+        // 侧栏任务本身是可点击导航。拖拽能力不改变 hover 光标；
+        // grab 只在真正拖动中由 Sortable / 系统拖拽态负责。
+        'group/card relative w-full overflow-hidden text-left cursor-pointer',
         variant === 'list'
           ? cn(
               // 扁平行(类 Telegram / 对话列表):无描边、无卡片底色,仅 hover/active 行底色。
               'rounded-lg',
+              // active 描边用 inset shadow 而非真实 border(与 SessionItem 同款修法):
+              // 列表行高由内容撑开,真实 border 只在选中时存在 → 该行凭空高 2px,
+              // 把下方所有行整体推移,选中/取消时列表跳动(2026-08-12 用户反馈)。
+              // inset shadow 画在盒内、不参与布局,行高与未选中时逐像素一致。
               isActive
-                ? 'bg-sidebar-item-active text-sidebar-item-active-foreground border border-[var(--sidebar-item-active-border)]'
+                ? 'bg-sidebar-item-active text-sidebar-item-active-foreground shadow-[inset_0_0_0_1px_var(--sidebar-item-active-border)]'
                 : 'hover:bg-sidebar-item-hover',
             )
           : cn(
@@ -702,10 +721,7 @@ export function SessionCard({
               data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
               data-no-drag={splitDragHandleActive ? 'true' : undefined}
               draggable={splitDragHandleActive}
-              className={cn(
-                'relative flex h-5 min-w-0 flex-1 items-center gap-0',
-                splitDragHandleActive && 'cursor-grab active:cursor-grabbing',
-              )}
+              className="relative flex h-5 min-w-0 flex-1 items-center gap-0"
             >
               <span className="flex shrink-0 items-center">{titlePrefixNode}</span>
               {isEditing ? (
@@ -798,7 +814,6 @@ export function SessionCard({
             className={cn(
               'mt-1 overflow-hidden text-11 leading-[1.45]',
               '[display:-webkit-box] [-webkit-line-clamp:1] [-webkit-box-orient:vertical]',
-              splitDragHandleActive && 'cursor-grab active:cursor-grabbing',
               rightStatusKind !== 'time' && 'pr-5',
               awaitingText
                 ? isActive
@@ -888,10 +903,7 @@ export function SessionCard({
             data-split-group-drag-handle={splitDragHandleActive ? 'true' : undefined}
             data-no-drag={splitDragHandleActive ? 'true' : undefined}
             draggable={splitDragHandleActive}
-            className={cn(
-              'relative',
-              splitDragHandleActive && 'cursor-grab active:cursor-grabbing',
-            )}
+            className="relative"
           >
             <div
               className={cn(
@@ -943,7 +955,6 @@ export function SessionCard({
                 'mt-[4px] text-11 leading-[1.4]',
                 '[display:-webkit-box] [-webkit-box-orient:vertical] overflow-hidden',
                 'text-[var(--text-secondary)]',
-                splitDragHandleActive && 'cursor-grab active:cursor-grabbing',
               )}
               style={{ WebkitLineClamp: cardPreviewLineClamp }}
             >
@@ -963,7 +974,7 @@ export function SessionCard({
           >
             <SessionStatusIcon
               session={session}
-              isRunning={isRunning}
+              isRunning={leftIconRunning}
               isAttached={isAttached}
               hasAttentionNotification={hasAttentionNotification}
               isActive={isActive}
@@ -1188,9 +1199,16 @@ function TimeActionsSlot({
   const { t } = useTranslation();
   // 任务信息复选(C / C' 期):与 SessionItem 的时间槽同源;默认仅 time 与旧渲染等价。
   const { fields: taskInfoFields } = useTaskInfoFields();
-  const infoPieces = buildSessionInfoPieces(session, taskInfoFields, activityIso, t);
   const prRefs = usePrRefsForSession(session.id);
   const infoPrRef = taskInfoFields.includes('pr') ? prRefs[0] : undefined;
+  // 传 hasPrRef 让 PR 参与「按勾选顺序」排列(否则它恒在最前)。
+  const infoPieces = buildSessionInfoPieces(
+    session,
+    taskInfoFields,
+    activityIso,
+    t,
+    infoPrRef != null,
+  );
   return (
     <div className="group/slot relative ml-auto flex h-5 shrink-0 items-center justify-end">
       {/* 默认内容:worktree + 信息槽;hover / 菜单打开 / archivePending 时淡出让位给操作钮。 */}

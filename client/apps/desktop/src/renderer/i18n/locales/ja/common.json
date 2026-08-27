@@ -7193,10 +7193,12 @@
         "all": "すべて"
       },
       "filterSortBy": {
-        "recency": "最近順",
-        "time": "時系列",
+        "recency": "時間順",
         "manual": "手動",
         "priority": "優先度"
+      },
+      "filterSortByTip": {
+        "priority": "要対応を最上位に、次に未読、実行中、残りは時間順"
       },
       "filterStatusHeading": "ステータス",
       "filterAgentHeading": "エージェント",

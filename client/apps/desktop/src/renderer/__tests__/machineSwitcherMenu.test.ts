@@ -47,13 +47,254 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(sidebarUpperSource).not.toMatch(/[^t]setSelectedMachineId\(MACHINE_ALL\)/);
   });
 
-  it('SidebarTopNav 渲染 MachineSwitcherMenu 作列表末行(与新建 / 搜索同列表,固定不滚动)', () => {
+  it('SidebarTopNav 渲染 MachineSwitcherMenu 作列表末行(与新建 / 搜索同列表)', () => {
     expect(topNavSource).toContain("from '@/features/cc-agent/sidebar/MachineSwitcherMenu'");
     // 末行:出现在 SidebarInlineSearch 之后。
     const searchIdx = topNavSource.indexOf('<SidebarInlineSearch');
     const menuIdx = topNavSource.indexOf('<MachineSwitcherMenu />');
     expect(searchIdx).toBeGreaterThanOrEqual(0);
     expect(menuIdx).toBeGreaterThan(searchIdx);
+  });
+
+  // 2026-08-12 用户裁决(对齐 Codex):任务列表向上滚动时,除「新建」外的顶部导航行
+  // 一起滚走。实现为 SidebarTopNav 分段渲染 —— Shell 只画固定段,cc-agent 在自己的
+  // 列表滚动容器最上方画可滚动段;归属由 feature-context 的开关声明,Shell 不判路由。
+  it('顶部导航分两段:新建固定,其余行进任务列表滚动区', () => {
+    const featureContextSource = read('features', 'feature-context.tsx');
+    const sidebarShellSource = read('components', 'sidebar', 'Sidebar.tsx');
+
+    // 三段渲染契约。
+    expect(topNavSource).toContain(
+      "export type SidebarTopNavSection = 'all' | 'pinned' | 'scrollable'",
+    );
+    expect(topNavSource).toContain("const showPinned = section !== 'scrollable'");
+    expect(topNavSource).toContain("const showScrollable = section !== 'pinned'");
+
+    // Shell:接管时只画固定段,否则整块五行(插件页等无长列表的视图)。
+    expect(sidebarShellSource).toContain(
+      "<SidebarTopNav section={ownsTopNavScrollableRows ? 'pinned' : 'all'} />",
+    );
+    // Shell 仍不感知路由:归属只读 context 开关(架构不变量:Shell 不 import router)。
+    // 只查 import 语句——文件头注释里本就写着「刻意不 import useLocation」。
+    expect(sidebarShellSource).toContain('useOwnsTopNavScrollableRows()');
+    expect(sidebarShellSource).not.toMatch(/^import .*from 'react-router-dom'/m);
+
+    // cc-agent:展开态声明接管,并把可滚动段画进滚动容器;rail 态交回 Shell。
+    expect(sidebarUpperSource).toContain('useOwnTopNavScrollableRows(!isCollapsed)');
+    expect(sidebarUpperSource).toContain('<SidebarTopNav section="scrollable" />');
+    const scrollRefIdx = sidebarUpperSource.indexOf('ref={sidebarScrollRef}');
+    const scrollableRowsIdx = sidebarUpperSource.indexOf('<SidebarTopNav section="scrollable" />');
+    expect(scrollRefIdx).toBeGreaterThanOrEqual(0);
+    expect(scrollableRowsIdx).toBeGreaterThan(scrollRefIdx);
+
+    // 声明语义与 useRegisterSidebarUpper 一致:卸载不复位,避免切到 /settings 时闪变。
+    expect(featureContextSource).toContain('export function useOwnTopNavScrollableRows');
+    expect(featureContextSource).toContain('export function useOwnsTopNavScrollableRows');
+  });
+
+  // 2026-08-12 用户反馈:滚动后首行紧贴固定的「新建」被硬切、露出半截字。
+  it('滚动后顶部渐隐,未滚动时不加 mask(避免裁掉首行 hover 胶囊 / 焦点环)', () => {
+    // 按需启用:与右栏 TabBar 的 side-aware fade 同一取舍(常开 mask 会裁 border)。
+    expect(sidebarUpperSource).toContain('const [topFade, setTopFade] = useState(false)');
+    expect(sidebarUpperSource).toContain('const next = el.scrollTop > 1;');
+    expect(sidebarUpperSource).toContain('...(topFade');
+    // 用 mask-image(alpha)而非叠色块:透出侧栏自身背景,双主题天然正确、无需取色。
+    expect(sidebarUpperSource).toContain(
+      "WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, black 24px)'",
+    );
+    expect(sidebarUpperSource).toContain(
+      "maskImage: 'linear-gradient(to bottom, transparent 0, black 24px)'",
+    );
+    // jsdom 无 ResizeObserver:必须带 guard,否则测试环境构造即抛。
+    expect(sidebarUpperSource).toContain("typeof ResizeObserver !== 'undefined'");
+  });
+
+  // 2026-08-12 用户裁决:整理菜单里「显示 / 任务信息」加行首图标,让选项一眼可辨。
+  it('显示与任务信息选项带图标,显示模式与置顶段菜单同字形', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    const pinnedSectionSource = read(
+      'features',
+      'cc-agent',
+      'sidebar',
+      'sections',
+      'PinnedSection.tsx',
+    );
+
+    // 显示模式:同一概念在两处菜单必须用同一个 lucide 字形(不各造一套)。
+    expect(filterSource).toContain("labelKey: 'ccAgent.sidebar.viewStyleList', Icon: AlignJustify");
+    expect(filterSource).toContain(
+      "labelKey: 'ccAgent.sidebar.viewStyleListWide', Icon: LayoutList",
+    );
+    expect(pinnedSectionSource).toContain(
+      "labelKey: 'ccAgent.sidebar.viewStyleList', Icon: AlignJustify",
+    );
+    expect(pinnedSectionSource).toContain(
+      "labelKey: 'ccAgent.sidebar.viewStyleListWide', Icon: LayoutList",
+    );
+
+    // 任务信息四项各配数据类型图标;时间用 Clock 而非 Timer(后者是自动任务专用字形)。
+    expect(filterSource).toContain("labelKey: 'ccAgent.sidebar.taskInfo.time', Icon: Clock");
+    expect(filterSource).toContain("labelKey: 'ccAgent.sidebar.taskInfo.pr', Icon: GitPullRequest");
+    expect(filterSource).toContain("labelKey: 'ccAgent.sidebar.taskInfo.tokens', Icon: Coins");
+    expect(filterSource).toContain("labelKey: 'ccAgent.sidebar.taskInfo.cost', Icon: Wallet");
+    expect(filterSource).not.toMatch(/taskInfo\.time', Icon: Timer/);
+
+    // 抽象策略段(分组 / 排序 / 筛选维度)刻意不配图标,避免为凑图标而增噪。
+    expect(filterSource).not.toMatch(/filterSortBy\.\w+', Icon:/);
+    expect(filterSource).not.toMatch(/filterGroupBy\.\w+', Icon:/);
+    expect(filterSource).not.toMatch(/filterStatus\.\w+', Icon:/);
+  });
+
+  // 2026-08-12 用户裁决:置顶段头的显示样式按钮显示**当前选中**的模式图标,
+  // 此前恒为 LayoutGrid(网格),选文字/列表时与实际状态不符。
+  it('置顶段头显示样式 trigger 的图标跟随当前模式', () => {
+    const pinnedSectionSource = read(
+      'features',
+      'cc-agent',
+      'sidebar',
+      'sections',
+      'PinnedSection.tsx',
+    );
+    // 选项表提到模块级,菜单项与 trigger 共用同一张表(不各写一份字形映射)。
+    expect(pinnedSectionSource).toContain('const VIEW_STYLE_OPTIONS');
+    expect(pinnedSectionSource).toContain('function viewStyleIcon(mode: SidebarViewMode)');
+    expect(pinnedSectionSource).toContain('const ViewStyleTriggerIcon = viewStyleIcon(mode)');
+    expect(pinnedSectionSource).toContain('<ViewStyleTriggerIcon size={13} strokeWidth={2} />');
+    // trigger 不再硬编码网格图标。
+    expect(pinnedSectionSource).not.toContain('<LayoutGrid size={13} strokeWidth={2} />');
+  });
+
+  // 2026-08-12 用户裁决:侧栏空白处右键也能开整理菜单。
+  it('侧栏空白处右键打开整理菜单(行级右键仍归各自的菜单)', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    // 同一组件两种形态:段头按钮 / 受控光标定位(隐形 fixed trigger,同 ProjectNode 做法)。
+    expect(filterSource).toContain('const isContextMode = contextMenuPos !== undefined');
+    expect(filterSource).toContain("position: 'fixed'");
+    expect(filterSource).toContain('left: contextMenuPos?.x ?? 0');
+    expect(filterSource).toContain('top: contextMenuPos?.y ?? 0');
+
+    // 滚动容器接右键;行级菜单靠自身 stopPropagation 抢先处理,这里只兜空白区。
+    expect(sidebarUpperSource).toContain('onContextMenu={handleSidebarBlankContextMenu}');
+    expect(sidebarUpperSource).toContain(
+      'setOrganizeMenuPos({ x: event.clientX, y: event.clientY })',
+    );
+    expect(sidebarUpperSource).toContain('contextMenuPos={organizeMenuPos}');
+  });
+
+  // 2026-08-13 实机回归:重命名输入框上右键,行级 handler 裸 return 让事件冒泡到
+  // 滚动容器,整理菜单和系统的剪切/粘贴菜单叠着弹。编辑态必须 stopPropagation
+  // (但不 preventDefault——系统可编辑菜单要照常出)。
+  it('行级右键在编辑态阻止冒泡,不触发空白处整理菜单', () => {
+    const files = [
+      ['features', 'cc-agent', 'sidebar', 'SessionItem.tsx'],
+      ['features', 'cc-agent', 'sidebar', 'SessionCard.tsx'],
+      ['features', 'cc-agent', 'sidebar', 'sections', 'ProjectNode.tsx'],
+    ] as const;
+    for (const parts of files) {
+      const source = read(...parts);
+      // 编辑态分支必须 stopPropagation 后再 return;裸 `if (isEditing) return` 即回归。
+      expect(source).toMatch(
+        /if \(isEditing(?:Name)?\) \{\s*\n(?:\s*\/\/[^\n]*\n)*\s*e\.stopPropagation\(\);\s*\n\s*return;/,
+      );
+      expect(source).not.toMatch(/onContextMenu=\{\(e\) => \{\s*\n\s*if \(isEditing(?:Name)?\) return;/);
+    }
+  });
+
+  // 2026-08-12 用户裁决:筛选各维度选中后菜单不关闭(常要连调几项);排序与显示
+  // 模式仍选完即关(一次一个决定)。
+  it('筛选维度选中后保持菜单打开,排序 / 显示模式仍选完即关', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    // keepOpen 走 onSelect 的 preventDefault(Radix 据此不关闭菜单)。
+    expect(filterSource).toContain('keepOpen = false');
+    expect(filterSource).toContain('if (keepOpen) event.preventDefault();');
+    // 三个筛选维度都传 keepOpen。
+    expect(filterSource).toMatch(/onSelect=\{\(\) => setStatus\(option\.value\)\}\s*\n\s*keepOpen/);
+    expect(filterSource).toMatch(/onSelect=\{\(\) => setVendor\(option\.value\)\}\s*\n\s*keepOpen/);
+    expect(filterSource).toMatch(
+      /onSelect=\{\(\) => setLastActivity\(option\.value\)\}\s*\n\s*keepOpen/,
+    );
+    // 排序 / 显示模式不传(选完即关)。
+    expect(filterSource).not.toMatch(
+      /onSelect=\{\(\) => setSortBy\(option\.value\)\}\s*\n\s*keepOpen/,
+    );
+    expect(filterSource).not.toMatch(
+      /onSelect=\{\(\) => setMainViewMode\(option\.value\)\}\s*\n\s*keepOpen/,
+    );
+  });
+
+  // 2026-08-13 用户裁决:「优先级」光看标签猜不出排序依据,需要 hover 说明。
+  it('排序的「优先级」有 hover 说明,自解释的档位不加', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    // 说明挂在选项表上(与 labelKey / Icon 同源),不在渲染处硬编码文案。
+    expect(filterSource).toMatch(
+      /value: 'priority',\s*\n\s*labelKey: 'ccAgent\.sidebar\.filterSortBy\.priority',\s*\n\s*tipKey: 'ccAgent\.sidebar\.filterSortByTip\.priority',/,
+    );
+    // recency / manual 名字自解释,不配说明——菜单不该变成说明书。
+    expect(filterSource).not.toMatch(/filterSortBy\.recency',\s*\n?\s*tipKey/);
+    expect(filterSource).not.toMatch(/filterSortBy\.manual',\s*\n?\s*tipKey/);
+    // side="right":菜单贴侧栏右缘,提示往上下会压住相邻选项。
+    expect(filterSource).toContain('<Tip text={tip} side="right">');
+    // 渲染处从选项表取,tipKey 缺省时传 undefined(Tip 据此透明透传、不挂 tooltip)。
+    expect(filterSource).toContain('tip={option.tipKey ? t(option.tipKey) : undefined}');
+  });
+
+  // 设计文档 §3.3 定稿 + 2026-08-12 用户重申:筛选不作用于置顶区。
+  it('置顶区不受项目 / Agent / 最近活跃筛选影响(归档仍按状态隐藏)', () => {
+    // 置顶会话:直接用 allGroups.pinned,不再套 vendor / project 过滤。
+    expect(sidebarUpperSource).toMatch(
+      /const visiblePinnedSessions = useMemo\(\(\) => \{[\s\S]*?return allGroups\.pinned;\s*\}, \[allGroups\.pinned\]\)/,
+    );
+    // 置顶项目:仍尊重「从侧栏移除」(用户显式隐藏),但不再按 project / vendor 过滤。
+    const pinnedProjectsBlock = sidebarUpperSource.slice(
+      sidebarUpperSource.indexOf('const visiblePinnedProjects'),
+      sidebarUpperSource.indexOf('const visiblePinnedEntries'),
+    );
+    expect(pinnedProjectsBlock).toContain('hiddenProjectComparisonKeys');
+    expect(pinnedProjectsBlock).toContain('pinnedProjectKeys.has(project.projectKey)');
+    expect(pinnedProjectsBlock).not.toContain('vendorPredicate');
+    expect(pinnedProjectsBlock).not.toContain('filter.projectsAsSet');
+    expect(pinnedProjectsBlock).not.toContain('allowedProjects');
+    // 「最近活跃」本就豁免:置顶取 allGroups(未经活跃时间收窄),不是 activityFilteredSessions。
+    expect(sidebarUpperSource).toContain('const allGroups = useProjectGroups(sidebarSessions');
+  });
+
+  // 2026-08-12 用户裁决:任务信息按用户勾选顺序显示(先勾时间再勾费用 → 时间在前)。
+  it('任务信息渲染顺序 = 勾选顺序,不再是固定的 pr → tokens → cost → time', () => {
+    const infoMetaSource = read('features', 'cc-agent', 'sidebar', 'SessionInfoMeta.tsx');
+    const filterCoreSource = read(
+      'features',
+      'cc-agent',
+      'hooks',
+      'helpers',
+      'sidebarFilterCore.ts',
+    );
+
+    // 勾选状态本身按先后追加(存储即顺序),这是整条链路的源头。
+    expect(filterCoreSource).toContain('return prev.concat(field);');
+    // 拼装遍历 fields 数组,而不是走固定的 if 序列。
+    expect(infoMetaSource).toContain('for (const field of fields)');
+    // PR 也参与排序:以 'pr' 占位进入 pieces,渲染时换成徽标。
+    expect(infoMetaSource).toContain("if (field === 'pr' && hasPrRef)");
+    expect(infoMetaSource).toContain("pieces.push({ key: 'pr', text: '' })");
+    expect(infoMetaSource).toContain("piece.key === 'pr' ?");
+    // 菜单摘要的图标串同样按勾选顺序(遍历 taskInfoFields,不是遍历选项表)。
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    expect(filterSource).toContain('{taskInfoFields.map((field) => {');
+  });
+
+  // 2026-08-12 用户裁决:任务信息行的当前选中项用图标表示,不再罗列短词。
+  it('任务信息摘要用图标串,筛选各维度行也有图标', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    // 摘要节点渲染已选项的图标(顺序见上一条:按勾选顺序);文字版留给 aria-label。
+    expect(filterSource).toContain('valueNode={');
+    expect(filterSource).toContain('aria-label={valueNode ? value : undefined}');
+    // 具体维度行配图标(状态 / 项目 / Agent / 最近活跃 / 筛选 / 任务信息)。
+    expect(filterSource).toContain('Icon={Filter}');
+    expect(filterSource).toContain('Icon={CircleDot}');
+    expect(filterSource).toContain('Icon={Folder}');
+    expect(filterSource).toContain('Icon={Bot}');
+    expect(filterSource).toContain('Icon={CalendarClock}');
+    expect(filterSource).toContain('Icon={Info}');
   });
 
   it('连接中占位页不再自带 MachineSwitcherMenu(固定行已常驻,不会被困住)', () => {
@@ -242,12 +483,44 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(menuSource).toContain('align="start"');
   });
 
-  it('SidebarFilterPopover 仍用 useHoverOpenMenu(段头 hover 开合不受本次改动影响)', () => {
+  it('SidebarFilterPopover 点击展开(2026-08-12 用户裁决,推翻早前的 hover 自动展开)', () => {
     const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
-    expect(filterSource).toContain('useHoverOpenMenu');
-    expect(filterSource).toContain('{...triggerProps}');
-    expect(filterSource).toContain('{...contentProps}');
-    expect(filterSource).toContain('HoverMenuAreaContext.Provider');
-    expect(filterSource).toContain('useHoverMenuArea');
+    // 整理菜单改回普通 Radix 点击开合:hover 机制整套摘除(MachineSwitcherMenu 仍保留 hover)。
+    // 断言按「是否真的接线」判定,不按字符串出现——文件头注释会提到 useHoverOpenMenu 这个名字。
+    expect(filterSource).not.toContain("from './useHoverOpenMenu'");
+    expect(filterSource).not.toMatch(/useHoverOpenMenu\(/);
+    expect(filterSource).not.toMatch(/useHoverMenuArea\(/);
+    expect(filterSource).not.toContain('HoverMenuAreaContext.Provider');
+    expect(filterSource).not.toContain('{...triggerProps}');
+    expect(filterSource).not.toContain('{...contentProps}');
+    // 非模态保留(侧栏常驻,不锁滚动);2026-08-12 起同一组件还支持受控光标模式
+    // (空白处右键),故 modal 与 open 分行书写,断言收窄到 modal 本身。
+    expect(filterSource).toMatch(/<DropdownMenu\s+modal=\{false\}/);
+    // 触发按钮配色与段头其余按钮统一到侧栏 token 对(此前用通用 text-tertiary,hover 不齐)。
+    expect(filterSource).toContain("'text-[var(--sidebar-list-muted)]'");
+    expect(filterSource).toContain("'transition-colors hover:text-[var(--sidebar-nav-text)]'");
+    expect(filterSource).not.toContain("'text-[var(--text-tertiary)]'");
+    // hover 不再开菜单 → 补 tooltip(与「对话」段头同款按钮一致)。
+    expect(filterSource).toContain(
+      '<Tip text={t(\'ccAgent.sidebar.organizeSidebar\')} side="bottom">',
+    );
+  });
+
+  it('整理菜单无自身标题行,且高度按可用空间收口可滚动(2026-08-12 用户裁决)', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    // 标题行去掉节约高度(与 MachineSwitcherMenu 2026-07 的「无标题行」同规);
+    // organizeSidebar 文案仍被 trigger tooltip 消费,不是孤儿 key(规则 18)。
+    const contentStart = filterSource.indexOf('<DropdownMenuContent');
+    const firstSectionHeading = filterSource.indexOf('filterGroupByHeading');
+    expect(contentStart).toBeGreaterThanOrEqual(0);
+    expect(firstSectionHeading).toBeGreaterThan(contentStart);
+    // content 打开后第一个渲染的文案就是「分组」段标题,中间没有 organizeSidebar 标题行。
+    expect(filterSource.slice(contentStart, firstSectionHeading)).not.toContain('organizeSidebar');
+    // 渲染进程画不到窗口外:菜单高度按 Radix 可用高度收口 + 纵向滚动,
+    // 否则 content 的 overflow-hidden 会把超出部分静默切掉(实机丢过「分组」整段)。
+    expect(filterSource).toContain(
+      'max-h-[calc(var(--radix-dropdown-menu-content-available-height)-0.75rem)] overflow-y-auto',
+    );
+    expect(filterSource).toContain('collisionPadding={8}');
   });
 });
