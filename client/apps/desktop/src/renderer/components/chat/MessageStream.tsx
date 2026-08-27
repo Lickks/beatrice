@@ -4278,14 +4278,14 @@ export function MessageStream({
   );
   // wheel/touch/键盘接管：结束当前 smooth，但让期间延期的删除补偿重放。
   const clearChipJumpSuppression = useCallback(() => {
-    // 只在打断真正的导航跳转(chip / focus / 延期删除补偿)时解除跟随。
-    // 流式 pinToBottom 也会打开 programmaticScrollRef,把它算进接管条件会让
-    // 生成期间任意滚轮或点滚动条都把跟随掐死;人已经在底部时再也产生不了
-    // 向下 scroll,跟随就恢复不了。想离开底部走 wheel / 触控 / 键盘的上滚意图。
+    // 跳底会乐观置位贴底。接管后若仍贴底：流式 ResizeObserver 会 pinToBottom 拽回
+    // 视口，延期删除重放也会被补偿 effect 直接跳过。有进行中的 chip / focus /
+    // 跳底 generation 时一律解除，不只在已有延期删除时。
     if (
       deferredDeleteCompensationRef.current ||
       chipJumpGenerationRef.current !== null ||
-      focusJumpRef.current
+      focusJumpRef.current ||
+      programmaticScrollRef.current
     ) {
       unpinAutoFollowForUserUpIntent();
     }
