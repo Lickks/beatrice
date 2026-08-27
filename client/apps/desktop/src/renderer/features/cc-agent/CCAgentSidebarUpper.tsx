@@ -3499,6 +3499,8 @@ function ExpandedView({
                 linkingCodexProject={linkingCodexProject}
                 onBrowseFiles={handleBrowseFiles}
                 onArchiveAll={handleArchiveAllInProject}
+                onCreateDialogue={handleCreateDialogue}
+                isCreateDialogueDisabled={dialogueCreatePending}
               />
             </>
           )}
