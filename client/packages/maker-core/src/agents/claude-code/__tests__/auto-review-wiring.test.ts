@@ -22,7 +22,11 @@ import type {
   McpToolApprovalContext,
   McpToolApprovalPolicy,
 } from '../../base-agent.js';
-import type { AutoReviewRequest } from '../../shared/auto-review-decision.js';
+import {
+  AUTO_REVIEW_CONFIRM_UNDELIVERED_CODE,
+  AUTO_REVIEW_UNAVAILABLE_CODE,
+  type AutoReviewRequest,
+} from '../../shared/auto-review-decision.js';
 import type { PermissionMode } from '../../../types/common.js';
 import type { AuthAdapter } from '../../../interfaces/auth-adapter.js';
 import type { InteractionDecision, InteractionRequest } from '../../../types/events.js';
@@ -584,9 +588,13 @@ describe('Auto-review wiring: reviewer outages surface once per session', () => 
     expect(second.behavior).toBe('deny');
     await settle();
 
-    // 两次都被拒,但只说一次 —— 逐条提示会把 Auto 退化成比 Ask 更烦的东西。
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain('[AUTO_REVIEW_UNAVAILABLE]');
+    // 两次都被拒,但每种提示只说一次 —— 逐条提示会把 Auto 退化成比 Ask 更烦的东西。
+    // 没有 resolver 时确认卡也送不出去,所以还会有一条未送达纠正,同样去重。
+    expect(notices.filter((message) => message.includes('[AUTO_REVIEW_UNAVAILABLE]'))).toHaveLength(1);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_CONFIRM_UNDELIVERED_CODE}]`)),
+    ).toHaveLength(1);
+    expect(notices).toHaveLength(2);
     await handle.close();
   });
 
@@ -652,12 +660,24 @@ describe('Auto-review wiring: reviewer outages surface once per session', () => 
     await canUseTool('Write', { file_path: '/tmp/t1.conf' }, { toolUseID: 'turn1-a' });
     await canUseTool('Write', { file_path: '/tmp/t2.conf' }, { toolUseID: 'turn1-b' });
     await settle();
-    expect(notices).toHaveLength(1); // 同一轮内两次被拒 → 仍只一条
+    // 同一轮内两次被拒 → 每种提示仍只一条
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`)),
+    ).toHaveLength(1);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_CONFIRM_UNDELIVERED_CODE}]`)),
+    ).toHaveLength(1);
 
     await handle.send({ type: 'user', content: 'Try something else then.' });
     await canUseTool('Write', { file_path: '/tmp/t3.conf' }, { toolUseID: 'turn2-a' });
     await settle();
-    expect(notices).toHaveLength(2); // 新一轮 → 重新武装
+    // 新一轮 → 重新武装
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`)),
+    ).toHaveLength(2);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_CONFIRM_UNDELIVERED_CODE}]`)),
+    ).toHaveLength(2);
     await handle.close();
   });
 
@@ -672,14 +692,24 @@ describe('Auto-review wiring: reviewer outages surface once per session', () => 
 
     await canUseTool('Write', { file_path: '/tmp/c.conf' }, { toolUseID: 'n4' });
     await settle();
-    expect(notices).toHaveLength(1);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`)),
+    ).toHaveLength(1);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_CONFIRM_UNDELIVERED_CODE}]`)),
+    ).toHaveLength(1);
 
     // 用户自己动过档位之后又回到 Auto、又不可用 → 有权再看到一次。
     await handle.setPermissionMode?.('ask');
     await handle.setPermissionMode?.('auto');
     await canUseTool('Write', { file_path: '/tmp/d.conf' }, { toolUseID: 'n5' });
     await settle();
-    expect(notices).toHaveLength(2);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_UNAVAILABLE_CODE}]`)),
+    ).toHaveLength(2);
+    expect(
+      notices.filter((message) => message.includes(`[${AUTO_REVIEW_CONFIRM_UNDELIVERED_CODE}]`)),
+    ).toHaveLength(2);
     await handle.close();
   });
 });
