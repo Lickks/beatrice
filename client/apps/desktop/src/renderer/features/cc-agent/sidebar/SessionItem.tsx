@@ -1048,6 +1048,7 @@ export const SessionItem = memo(function SessionItem({
           )}
           {sourceLabel ? (
             <span
+              title={sourceLabel}
               className={cn(
                 'min-w-0 truncate text-xs font-normal',
                 isActive
