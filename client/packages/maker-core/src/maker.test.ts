@@ -1983,7 +1983,9 @@ describe('Session turn send guard', () => {
     releaseEnd();
     await closed;
 
-    await expect(sendPromise).resolves.toEqual({ accepted: false, reason: 'cancelled-before-dispatch' });
+    await expect(sendPromise).rejects.toMatchObject({
+      code: 'TURN_DISPATCH_UNCONFIRMED',
+    });
     expect(terminalErrors).toContainEqual(expect.objectContaining({
       type: 'error',
       data: expect.objectContaining({
@@ -2071,7 +2073,11 @@ describe('Session turn send guard', () => {
       });
     });
 
-    await session.send('first');
+    // 供应商受理边界之后再取消,不能把这次 send 报成「没派发出去」——
+    // 会话已开始终止,结果是明确模糊的 TURN_DISPATCH_UNCONFIRMED。
+    await expect(session.send('first')).rejects.toMatchObject({
+      code: 'TURN_DISPATCH_UNCONFIRMED',
+    });
     await statusChanged;
     await session.abort();
 
@@ -2196,7 +2202,9 @@ describe('Session turn send guard', () => {
     const sendPromise = session.send('first');
     await closed;
     releaseSend();
-    await sendPromise;
+    await expect(sendPromise).rejects.toMatchObject({
+      code: 'TURN_DISPATCH_UNCONFIRMED',
+    });
 
     expect(terminalReasons).toEqual(['original_terminal']);
   });
@@ -2286,7 +2294,9 @@ describe('Session turn send guard', () => {
     releaseCrash();
     await closed;
 
-    await expect(secondSend).resolves.toEqual({ accepted: false, reason: 'cancelled-before-dispatch' });
+    await expect(secondSend).rejects.toMatchObject({
+      code: 'TURN_DISPATCH_UNCONFIRMED',
+    });
     expect(terminalReasons).toEqual(['prior_terminal', 'session_event_loop_crashed']);
   });
 

@@ -52,6 +52,7 @@ import type {
   TurnContinuationState,
 } from './agents/base-agent.js';
 import {
+  TurnDispatchRejectedError,
   TurnDispatchUnconfirmedError,
 } from './agents/base-agent.js';
 import type { Logger } from './interfaces/logger.js';
@@ -295,7 +296,10 @@ export interface SessionTurnLifecycleObserver {
  */
 export type SessionSendResult =
   | { accepted: true }
-  | { accepted: false; reason: 'cancelled-before-dispatch' };
+  | {
+      accepted: false;
+      reason: 'cancelled-before-dispatch' | 'provider-rejected-before-dispatch';
+    };
 
 export interface SessionTurnControlSnapshot {
   active: boolean;
@@ -603,14 +607,27 @@ export class Session {
           signal: reservation.abortController.signal,
         });
       } catch (e) {
+        if (e instanceof TurnDispatchRejectedError) {
+          // 供应商在接下任何工作之前给出了可信的拒绝。这条路径可以安全重排,
+          // 不能去武装那条为「未知派发失败」准备的模糊尾包 drain。
+          dispatchConfirmedUndispatched = true;
+          return { accepted: false, reason: 'provider-rejected-before-dispatch' };
+        }
+        // 取消不能把「明确模糊」的供应商结果降级成 cancelled-before-dispatch —— 那样
+        // 会跳过强制的传输围栏,让已被接下的工作在看不见的地方继续跑。
+        if (e instanceof TurnDispatchUnconfirmedError) throw e;
         if (reservation.cancelled) {
           return { accepted: false, reason: 'cancelled-before-dispatch' };
         }
         throw e;
       }
-      if (reservation.cancelled) {
-        return { accepted: false, reason: 'cancelled-before-dispatch' };
+      if (reservation.cancelled && (this.terminationStarted || this.closePromise)) {
+        throw new TurnDispatchUnconfirmedError(
+          `Session ${this.id} terminated before provider acceptance could be reconciled`,
+        );
       }
+      // handle.send 返回即供应商受理边界。此后再来的 signal 可以请求中断,
+      // 但不能改写历史、把这个 turn 报成没派发出去。
       turnDispatched = true;
       // turn 真正开始跑 → 起 stall 看门狗。后续每个事件都会重置它，done / 终态
       // error 会清掉它（见 armTurnStallWatchdog）。
@@ -659,7 +676,11 @@ export class Session {
         // next turn's origin/token. Reuse the existing bounded tail fence:
         // an old terminal event releases it; no tail closes the ambiguous
         // Session so Maker can rebuild before the next send.
-        this.armTerminalErrorDrain(previousTurnGeneration);
+        // 供应商明确拒绝不会产生 turn 尾包,可以立刻复用回滚后的代次;其余失败
+        // 仍保留这道有界尾包围栏,下一个 turn 才能进来。
+        if (!dispatchConfirmedUndispatched) {
+          this.armTerminalErrorDrain(previousTurnGeneration);
+        }
       }
       if (turnLifecyclePrepared && !turnDispatched) {
         try {
