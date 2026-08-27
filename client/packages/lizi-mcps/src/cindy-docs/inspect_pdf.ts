@@ -27,7 +27,7 @@ import {
   resolveSessionRoot,
 } from './_paths.js';
 import { errorPayload, okPayload } from './_payload.js';
-import type { DocsMcpSessionCtx, InspectPdfFn } from './types.js';
+import type { DocsMcpSessionCtx, InspectPdfFn, ReadRemoteFileFn } from './types.js';
 
 /** 解析超时。结构读取比渲染轻得多,15 秒足够;卡住通常意味着文件损坏。 */
 export const INSPECT_PDF_TIMEOUT_MS = 15_000;
@@ -86,6 +86,7 @@ export function registerInspectPdfTool(
   registry: DocsToolRegistry,
   sessionCtx: DocsMcpSessionCtx,
   inspectPdf: InspectPdfFn,
+  readRemoteFile?: ReadRemoteFileFn,
 ): void {
   registry.register({
     name: 'inspect_pdf',
@@ -167,6 +168,7 @@ export function registerInspectPdfTool(
               `PDF 过大: ${bytes} 字节`,
               `PDF 有 ${(bytes / 1024 / 1024).toFixed(1)} MB,超出检查上限(64 MB)。请先压缩或拆分 PDF。`,
             ),
+          readRemoteFile,
         );
         if (data.byteLength === 0) {
           return errorPayload(

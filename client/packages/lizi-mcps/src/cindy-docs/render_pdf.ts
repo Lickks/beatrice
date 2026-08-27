@@ -21,6 +21,7 @@ import {
   assertOutputExtension,
   describeOutput,
   DocsPathError,
+  isAwbRoot,
   prepareInputPath,
   prepareOutputPath,
   readInputFileWithinLimit,
@@ -33,6 +34,7 @@ import { DEFAULT_DOCS_THEME, resolveDocsTheme, type DocsThemeName } from './them
 import type {
   DocsMcpSessionCtx,
   DocsPdfPageSize,
+  ReadRemoteFileFn,
   RenderHtmlToPdfFn,
   WriteDocsOutputFn,
 } from './types.js';
@@ -1001,6 +1003,7 @@ export function registerRenderPdfTool(
   sessionCtx: DocsMcpSessionCtx,
   renderHtmlToPdf: RenderHtmlToPdfFn,
   writeDocsOutput: WriteDocsOutputFn,
+  readRemoteFile?: ReadRemoteFileFn,
 ): void {
   registry.register({
     name: 'render_pdf',
@@ -1068,67 +1071,94 @@ export function registerRenderPdfTool(
         const root = resolveSessionRoot(sessionCtx);
         assertOutputExtension(outPath, '.pdf');
         const abs = await prepareOutputPath(root, outPath, overwrite);
-        const sourcePath = hasPath ? await prepareInputPath(root, htmlPath!) : undefined;
-        const sourceDirectory = sourcePath
-          ? await captureDirectorySnapshot(path.dirname(sourcePath))
-          : undefined;
-        const initialDirectorySnapshots = sourceDirectory
-          ? new Map([[path.resolve(path.dirname(sourcePath!)), sourceDirectory]])
-          : undefined;
-        // Capture the source's canonical relative location before reading. Keep the
-        // lexical root prefix (macOS commonly exposes /var as /private/var through
-        // realpath) so later resource boundary checks use the same root spelling.
-        // The bounded reader below verifies the source identity and root again; using
-        // this stable relative location prevents a parent-path rebind from changing
-        // the resource base between the HTML snapshot and inlining.
-        const sourceSnapshotPath = sourcePath
-          ? await (async () => {
-              const [realRoot, realSource] = await Promise.all([
-                fs.realpath(root),
-                fs.realpath(sourcePath),
-              ]);
-              const relative = path.relative(realRoot, realSource);
-              if (relative.startsWith('..') || path.isAbsolute(relative)) {
-                throw new DocsPathError(
-                  'PATH_NOT_ALLOWED',
-                  `输入文件不在任务工作目录内: ${sourcePath}`,
-                  '请把 HTML 文件放在当前任务工作目录内后重试。',
-                );
-              }
-              return path.join(root, relative);
-            })()
-          : undefined;
-        const sourceBytes = sourcePath
-          ? await readInputFileWithinLimit(
-              root,
-              sourcePath,
-              RENDER_PDF_MAX_HTML_BYTES,
-              (bytes) =>
-                new DocsPathError(
-                  'FILE_TOO_LARGE',
-                  `HTML 过大: ${bytes} 字节`,
-                  `这份 HTML 有 ${(bytes / 1024 / 1024).toFixed(1)} MB,超出 PDF 渲染上限(16 MB)。请压缩内联图片/字体或拆分文档后重试。`,
-                ),
-            )
-          : undefined;
-        const sourceHtml = sourceBytes ? decodeUnicodeText(sourceBytes, 'HTML') : html!;
-        if (!sourcePath) {
-          const inlineBytes = Buffer.byteLength(sourceHtml, 'utf8');
-          if (inlineBytes > RENDER_PDF_MAX_HTML_BYTES) {
-            throw new DocsPathError(
-              'FILE_TOO_LARGE',
-              `HTML 过大: ${inlineBytes} 字节`,
-              `这份 HTML 有 ${(inlineBytes / 1024 / 1024).toFixed(1)} MB,超出 PDF 渲染上限(16 MB)。请压缩内联图片/字体或拆分文档后重试。`,
-            );
+
+        // --- AWB: 远程文件 + 跳过本机资源内联 ---
+        let snapshotHtml: string;
+        if (isAwbRoot(root)) {
+          // ponytail: AWB 跳过 inlineLocalResources(远端文件不在本机),
+          // HTML 必须自包含(内联样式/图片)。readRemoteFile 读 htmlPath。
+          let sourceHtml: string;
+          if (hasPath) {
+            const relPath = await prepareInputPath(root, htmlPath!);
+            if (!readRemoteFile) {
+              throw new DocsPathError(
+                'REMOTE_SESSION_UNSUPPORTED',
+                'AWB 会话读取远程 HTML 文件需要 readRemoteFile 回调',
+                '请改用 html 参数传入内联 HTML 源码。',
+              );
+            }
+            const sourceBytes = await readRemoteFile(root, relPath, RENDER_PDF_MAX_HTML_BYTES);
+            sourceHtml = decodeUnicodeText(sourceBytes, 'HTML');
+          } else {
+            sourceHtml = html!;
+            const inlineBytes = Buffer.byteLength(sourceHtml, 'utf8');
+            if (inlineBytes > RENDER_PDF_MAX_HTML_BYTES) {
+              throw new DocsPathError(
+                'FILE_TOO_LARGE',
+                `HTML 过大: ${inlineBytes} 字节`,
+                `这份 HTML 有 ${(inlineBytes / 1024 / 1024).toFixed(1)} MB,超出 PDF 渲染上限(16 MB)。请压缩内联图片/字体或拆分文档后重试。`,
+              );
+            }
           }
+          snapshotHtml = sourceHtml;
+        } else {
+          // --- 本机: 原有流程 ---
+          const sourcePath = hasPath ? await prepareInputPath(root, htmlPath!) : undefined;
+          const sourceDirectory = sourcePath
+            ? await captureDirectorySnapshot(path.dirname(sourcePath))
+            : undefined;
+          const initialDirectorySnapshots = sourceDirectory
+            ? new Map([[path.resolve(path.dirname(sourcePath!)), sourceDirectory]])
+            : undefined;
+          const sourceSnapshotPath = sourcePath
+            ? await (async () => {
+                const [realRoot, realSource] = await Promise.all([
+                  fs.realpath(root),
+                  fs.realpath(sourcePath),
+                ]);
+                const relative = path.relative(realRoot, realSource);
+                if (relative.startsWith('..') || path.isAbsolute(relative)) {
+                  throw new DocsPathError(
+                    'PATH_NOT_ALLOWED',
+                    `输入文件不在任务工作目录内: ${sourcePath}`,
+                    '请把 HTML 文件放在当前任务工作目录内后重试。',
+                  );
+                }
+                return path.join(root, relative);
+              })()
+            : undefined;
+          const sourceBytes = sourcePath
+            ? await readInputFileWithinLimit(
+                root,
+                sourcePath,
+                RENDER_PDF_MAX_HTML_BYTES,
+                (bytes) =>
+                  new DocsPathError(
+                    'FILE_TOO_LARGE',
+                    `HTML 过大: ${bytes} 字节`,
+                    `这份 HTML 有 ${(bytes / 1024 / 1024).toFixed(1)} MB,超出 PDF 渲染上限(16 MB)。请压缩内联图片/字体或拆分文档后重试。`,
+                  ),
+              )
+            : undefined;
+          const sourceHtml = sourceBytes ? decodeUnicodeText(sourceBytes, 'HTML') : html!;
+          if (!sourcePath) {
+            const inlineBytes = Buffer.byteLength(sourceHtml, 'utf8');
+            if (inlineBytes > RENDER_PDF_MAX_HTML_BYTES) {
+              throw new DocsPathError(
+                'FILE_TOO_LARGE',
+                `HTML 过大: ${inlineBytes} 字节`,
+                `这份 HTML 有 ${(inlineBytes / 1024 / 1024).toFixed(1)} MB,超出 PDF 渲染上限(16 MB)。请压缩内联图片/字体或拆分文档后重试。`,
+              );
+            }
+          }
+          snapshotHtml = await inlineLocalResources(
+            root,
+            sourceSnapshotPath ?? sourcePath ?? path.join(root, '__cindy_inline__.html'),
+            sourceHtml,
+            sourceDirectory,
+            initialDirectorySnapshots,
+          );
         }
-        const snapshotHtml = await inlineLocalResources(
-          root,
-          sourceSnapshotPath ?? sourcePath ?? path.join(root, '__cindy_inline__.html'),
-          sourceHtml,
-          sourceDirectory,
-          initialDirectorySnapshots,
-        );
         const palette = resolveDocsTheme((theme ?? DEFAULT_DOCS_THEME) as DocsThemeName);
         const wrapped = applyReportTemplate(snapshotHtml, palette, template);
         const userSetMargins = margins !== undefined;

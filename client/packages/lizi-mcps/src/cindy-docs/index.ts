@@ -43,6 +43,7 @@ export {
 export {
   DocsPathError,
   describeOutput,
+  isAwbRoot,
   prepareInputPath,
   prepareOutputPath,
   readInputFileWithinLimit,
@@ -60,6 +61,8 @@ export type {
   DocsPdfRenderInput,
   DocsPdfRenderOutput,
   InspectPdfFn,
+  ReadRemoteFileFn,
   RenderHtmlToPdfFn,
   WriteDocsOutputFn,
+  WriteRemoteFileFn,
 } from './types.js';

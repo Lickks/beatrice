@@ -35,7 +35,7 @@ import {
   type PptxLayoutName,
 } from './pptxMasters.js';
 import { DOCS_THEMES, resolveDocsTheme, type DocsThemeName } from './themes.js';
-import type { DocsMcpSessionCtx, WriteDocsOutputFn } from './types.js';
+import type { DocsMcpSessionCtx, ReadRemoteFileFn, WriteDocsOutputFn } from './types.js';
 
 /** 主题色板对外可见,让测试断言真实取值而不是硬编码色号(实现漂移能被测出来)。 */
 export const PPTX_THEMES = DOCS_THEMES;
@@ -452,6 +452,7 @@ export function registerMakePptxTool(
   registry: DocsToolRegistry,
   sessionCtx: DocsMcpSessionCtx,
   writeDocsOutput: WriteDocsOutputFn,
+  readRemoteFile?: ReadRemoteFileFn,
 ): void {
   registry.register({
     name: 'make_pptx',
@@ -517,6 +518,7 @@ export function registerMakePptxTool(
                   `第 ${index + 1} 页的图片过大: ${size} 字节`,
                   `图片 "${slide.imagePath}" 有 ${(size / 1024 / 1024).toFixed(1)} MB,超过单张图片上限(12 MB)。请先压缩或缩小图片。`,
                 ),
+              readRemoteFile,
             );
             const mime = detectPptxImageMime(bytes);
             if (!mime || !(await validateDecodablePptxImage(bytes))) {

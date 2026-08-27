@@ -113,6 +113,26 @@ export type InspectPdfFn = (input: {
 }) => Promise<DocsPdfInspection>;
 
 /**
+ * AWB 远程文件读取回调。从 Server workspace 拉取文件到本地 Buffer。
+ * workingDir 是 awb://... 逻辑路径,relPath 是工作目录内相对路径。
+ */
+export type ReadRemoteFileFn = (
+  workingDir: string,
+  relPath: string,
+  maxBytes: number,
+) => Promise<Buffer>;
+
+/**
+ * AWB 远程文件写入回调。把本地生成的字节推到 Server workspace。
+ * workingDir 是 awb://... 逻辑路径,relPath 是工作目录内相对路径。
+ */
+export type WriteRemoteFileFn = (
+  workingDir: string,
+  relPath: string,
+  data: Uint8Array,
+) => Promise<void>;
+
+/**
  * cindy_docs MCP server 工厂参数。
  *
  * writeDocsOutput / renderHtmlToPdf / inspectPdf 缺省 = host 没接对应能力→
@@ -124,6 +144,10 @@ export interface DocsMcpDeps {
   writeDocsOutput?: WriteDocsOutputFn;
   renderHtmlToPdf?: RenderHtmlToPdfFn;
   inspectPdf?: InspectPdfFn;
+  /** AWB: 从 Server workspace 读取文件。缺省 = AWB 会话读不了远程文件。 */
+  readRemoteFile?: ReadRemoteFileFn;
+  /** AWB: 向 Server workspace 写入文件。缺省 = AWB 会话落不了远程文件。 */
+  writeRemoteFile?: WriteRemoteFileFn;
   logger?: LiziMcpLogger;
 }
 

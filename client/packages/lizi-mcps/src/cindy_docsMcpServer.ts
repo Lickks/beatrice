@@ -185,10 +185,10 @@ export function createCindyDocsMcpServer(
 
   if (deps.writeDocsOutput) {
     registerMakeDocxTool(registry, sessionCtx, deps.writeDocsOutput);
-    registerMakePptxTool(registry, sessionCtx, deps.writeDocsOutput);
+    registerMakePptxTool(registry, sessionCtx, deps.writeDocsOutput, deps.readRemoteFile);
     registerMakeXlsxTool(registry, sessionCtx, deps.writeDocsOutput);
   }
-  registerReadSheetTool(registry, sessionCtx);
+  registerReadSheetTool(registry, sessionCtx, deps.readRemoteFile);
   // 生成工具、render_pdf / inspect_pdf 只在 host 提供对应边界回调时注册 ——
   // 没有能力的宿主里让模型看不到它们,好过看见了调用再拿到一个「不可用」。
   if (deps.renderHtmlToPdf && deps.writeDocsOutput) {
@@ -197,10 +197,11 @@ export function createCindyDocsMcpServer(
       sessionCtx,
       deps.renderHtmlToPdf,
       deps.writeDocsOutput,
+      deps.readRemoteFile,
     );
   }
   if (deps.inspectPdf) {
-    registerInspectPdfTool(registry, sessionCtx, deps.inspectPdf);
+    registerInspectPdfTool(registry, sessionCtx, deps.inspectPdf, deps.readRemoteFile);
   }
 
   registerTopLevelTools(server, registry, {

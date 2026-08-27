@@ -45,10 +45,14 @@ export class DocsPathError extends Error {
  * 解析当前 tool-call 的会话根目录。空 workingDir(未绑定会话 / 归属无法确认)
  * 与 SSH 远程会话都 fail closed —— 后者的 workingDir 是远端机器上的路径字符串,
  * 拿它当本机根会与同名本地目录互串。
+ *
+ * AWB 放行: remoteHostId === 'awb' 时 workingDir 是 awb://... 逻辑路径,
+ * 实际文件 I/O 经 fsBridge HTTP RPC 到 Server,本机无对应目录。路径边界
+ * 改为字符串级 `..` / 绝对路径钳制,真边界交 Server RPC 的工作区校验。
  */
 export function resolveSessionRoot(sessionCtx: DocsMcpSessionCtx): string {
   const ctx = resolveLiziMcpSessionContext(sessionCtx);
-  if (ctx.remoteHostId) {
+  if (ctx.remoteHostId && ctx.remoteHostId !== 'awb') {
     throw new DocsPathError(
       'REMOTE_SESSION_UNSUPPORTED',
       `远程会话(${ctx.remoteHostId})的工作目录不在本机`,
@@ -66,6 +70,11 @@ export function resolveSessionRoot(sessionCtx: DocsMcpSessionCtx): string {
   return root;
 }
 
+/** AWB 会话的 workingDir 以 awb:// 开头。 */
+export function isAwbRoot(root: string): boolean {
+  return root.startsWith('awb://');
+}
+
 /** 把 PathBoundaryError 统一翻成工具层的 PATH_NOT_ALLOWED。 */
 function toPathError(err: unknown, inputPath: string): never {
   if (err instanceof PathBoundaryError) {
@@ -79,14 +88,44 @@ function toPathError(err: unknown, inputPath: string): never {
 }
 
 /**
+ * AWB 路径字符串级钳制: 拒绝 `..` 穿越与绝对路径。
+ * 真边界由 Server RPC 的工作区校验保证。
+ */
+function assertAwbRelativePath(inputPath: string): void {
+  // ponytail: 纯字符串检查,无 symlink/realpath,AWB 文件在远端不在本机
+  const normalized = inputPath.replace(/\\/g, '/');
+  if (path.isAbsolute(normalized) || normalized.startsWith('/')) {
+    throw new DocsPathError(
+      'PATH_NOT_ALLOWED',
+      `AWB 会话只接受相对路径: "${inputPath}"`,
+      '请改用工作目录内的相对路径(例如 documents/report.pdf)。',
+    );
+  }
+  const segments = normalized.split('/');
+  if (segments.includes('..')) {
+    throw new DocsPathError(
+      'PATH_NOT_ALLOWED',
+      `路径含 ".." 穿越: "${inputPath}"`,
+      '请改用不含 ".." 的相对路径。',
+    );
+  }
+}
+
+/**
  * 校验并准备一个输出路径:边界钳制 → 覆盖判定。
- * 返回可直接写入的绝对路径。
+ * 返回可直接写入的绝对路径(本机)或相对路径(AWB)。
  */
 export async function prepareOutputPath(
   root: string,
   outPath: string,
   overwrite: boolean,
 ): Promise<string> {
+  if (isAwbRoot(root)) {
+    assertAwbRelativePath(outPath);
+    // AWB: 覆盖判定和真实存在性由 Server RPC 校验,这里只做路径合法性
+    return outPath;
+  }
+
   let abs: string;
   try {
     abs = await resolvePathInsideRoot(root, outPath);
@@ -123,8 +162,13 @@ export function assertOutputExtension(outPath: string, expectedExtension: string
   );
 }
 
-/** 校验一个读取路径:边界钳制 + 必须是普通文件。 */
+/** 校验一个读取路径:边界钳制 + 必须是普通文件。AWB 只做路径合法性检查。 */
 export async function prepareInputPath(root: string, inPath: string): Promise<string> {
+  if (isAwbRoot(root)) {
+    assertAwbRelativePath(inPath);
+    return inPath;
+  }
+
   let abs: string;
   try {
     abs = await resolvePathInsideRoot(root, inPath);
@@ -210,7 +254,15 @@ export async function readInputFileWithinLimit(
   abs: string,
   maxBytes: number,
   tooLarge: (bytes: number) => DocsPathError,
+  /** AWB: 从远程工作区读取文件的回调。本机会话不需要。 */
+  readRemoteFile?: (workingDir: string, relPath: string, maxBytes: number) => Promise<Buffer>,
 ): Promise<Buffer> {
+  if (isAwbRoot(root)) {
+    if (!readRemoteFile) {
+      throw new Error('AWB 会话需要 readRemoteFile 回调才能读取远程文件');
+    }
+    return readRemoteFile(root, abs, maxBytes);
+  }
   // 校验与读取绑定到同一个已打开文件身份，封住路径检查后父目录被换成根外
   // symlink 的窗口；身份不可用的网络盘 fail closed，不拿 0 === 0 放行。
   let canonicalPath: string;
@@ -265,6 +317,10 @@ export function describeOutput(
   abs: string,
   bytes: number,
 ): { path: string; relativePath: string; bytes: number } {
+  if (isAwbRoot(root)) {
+    // AWB: abs 就是相对路径
+    return { path: abs, relativePath: abs, bytes };
+  }
   const rel = path.relative(path.resolve(root), abs);
   return {
     path: abs,
