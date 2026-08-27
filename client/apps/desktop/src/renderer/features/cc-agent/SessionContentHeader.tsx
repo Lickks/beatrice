@@ -127,6 +127,9 @@ export function SessionContentHeader({
 }: SessionContentHeaderProps) {
   const { t } = useTranslation();
   const { sessions, patchLocal } = useCCSessions();
+  // 分叉家族要看见已归档的父/子任务，不能只扫 active 桶。与 sidebar attention
+  // / SplitGroup 同一口径，复用已有 includeArchived:'all'，不另造加载通道。
+  const { sessions: familySessions } = useCCSessions({ includeArchived: 'all' });
   const remoteProjectSessions = useRemoteProjectSessions();
   const routeSessionById = useMemo(
     () => new Map([...sessions, ...remoteProjectSessions].map((s) => [s.id, s])),
@@ -400,15 +403,19 @@ export function SessionContentHeader({
   const [shareExportOpen, setShareExportOpen] = useState(false);
   const [branchTreeOpen, setBranchTreeOpen] = useState(false);
   const allKnownSessions = useMemo(
-    () => [...sessions, ...remoteProjectSessions],
-    [remoteProjectSessions, sessions],
+    () => [...familySessions, ...remoteProjectSessions],
+    [familySessions, remoteProjectSessions],
   );
   const hasSessionFamily = useMemo(
-    () => allKnownSessions.some((item) =>
-      item.parentSessionId === session.id || item.id === session.parentSessionId),
+    () =>
+      Boolean(session.parentSessionId) ||
+      allKnownSessions.some((item) =>
+        item.parentSessionId === session.id || item.id === session.parentSessionId),
     [allKnownSessions, session.id, session.parentSessionId],
   );
-  const canShowBranchTree = !isEmpty && (session.agentKind === 'pi' || hasSessionFamily);
+  // 只给任务分叉家族保留入口：当前任务带 parentSessionId，或 all 桶里能扫到
+  // 父/子（含归档），都算家族成员。不再单凭 agentKind 露出。
+  const canShowBranchTree = !isEmpty && hasSessionFamily;
 
   /* ---- 手动压缩(pi 原生 compact)---- 长操作(LLM 摘要),压缩边界经事件流自动进聊天;
    * 回合运行中 pi 会拒绝,菜单项据 running 态禁用。compacting 状态在上方派生区声明。 */
