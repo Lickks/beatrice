@@ -1277,9 +1277,9 @@ function memorySettingsWire() {
  * runMemoryChangeWithCodexRestart。
  */
 /**
- * Maker Memory 开关翻转后的 codex bridge 失效 (review R1 P2)。cindy_memory
+ * Maker Memory 开关翻转后的 codex bridge 失效 (review R1 P2)。beatrice_memory
  * provider 的 isEnabled 在 bridge 启动时冻结 (codexEnvironment doStart 快照
- * provider 集合), 不重建的话老 bridge 缺/多 cindy_memory server — 远端 CC
+ * provider 集合), 不重建的话老 bridge 缺/多 beatrice_memory server — 远端 CC
  * 会出现 prompt 注入了 memory rules 但工具面没有 server 的失配, codex 远端
  * 漂移判定永不收敛。与 contacts / 全局插件开关同机制:best-effort shutdown,
  * 下一次使用 lazy 重建出与新开关一致的 bridge;远端失效与重注入由
@@ -7023,7 +7023,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   /**
    * stale-bridge 谓词 (review R2 P2):bridge 的 provider 集合在启动时冻结;
    * Maker Memory 开关翻转而 codex busy 时, bridge 重建被
-   * DeferredCodexRestartService 推迟, 窗口内活跃 bridge 缺 cindy_memory。
+   * DeferredCodexRestartService 推迟, 窗口内活跃 bridge 缺 beatrice_memory。
    * 远端链路 (per-session flag 钳制 / drift 判定) 必须以它为准 — 否则
    * prompt 注入与工具面失配、drift 追一个注不进去的 server 永不收敛。
    * 无活跃 bridge 时返回 false (接下来的 lazy 重建会产出与 manager 现值
@@ -7047,7 +7047,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return {
       collabEnabled: getPluginRegistry().isEnabled('collab'),
       // desired 集合要跟 ensure 实际能注入的集合同源 (stale-bridge 钳制),
-      // 不能只看 manager 现值 — 否则旧 bridge 缺 cindy_memory 时 drift 永不
+      // 不能只看 manager 现值 — 否则旧 bridge 缺 beatrice_memory 时 drift 永不
       // 收敛, 每次 live send 白跑完整 ensure。
       makerMemoryEnabled: remoteMakerMemoryEnabledForBridge(),
       token: getRemoteMcpBridgeToken(),
@@ -7253,7 +7253,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // collab 全局禁用 (Tier 4) 时按清理路径剥远端受管段 — bridge
           // 名单不反映开关 (codex-connector R20 P2)。
           isCollabEnabled: () => getPluginRegistry().isEnabled('collab'),
-          // Maker Memory 全局开着时把 cindy_memory 一并注入远端 daemon config。
+          // Maker Memory 全局开着时把 beatrice_memory 一并注入远端 daemon config。
           isMakerMemoryEnabled: () => maker.makerMemory?.isEnabled() ?? false,
         });
         if (

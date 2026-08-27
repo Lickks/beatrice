@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 import { buildJsonResult } from './_shared.js';
 import type { MemoryMcpDeps } from '../types.js';
-import type { MemoryToolRegistry } from '../cindy_memoryToolRegistry.js';
+import type { MemoryToolRegistry } from '../beatrice_memoryToolRegistry.js';
 import { classifyMemoryError } from './errors.js';
 
 export function registerSessionSearchTool(

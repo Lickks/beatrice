@@ -37,7 +37,7 @@ export interface RemoteCodexMcpRecoveryDeps {
   isCollabEnabled: () => boolean;
   /**
    * Maker Memory 全局开关。恢复路径的 ensure 同样必须透传 — 缺省 false 会
-   * 让 bridge 重建后的补刀把已注入的 cindy_memory 从远端 config 剥掉。
+   * 让 bridge 重建后的补刀把已注入的 beatrice_memory 从远端 config 剥掉。
    */
   isMakerMemoryEnabled: () => boolean;
   /**

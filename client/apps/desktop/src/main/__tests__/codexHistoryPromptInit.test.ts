@@ -64,7 +64,7 @@ function createFakeDb() {
 }
 
 describe('initializeCodexHistoryPromptState', () => {
-  it('marks legacy rows for one-time prompt restoration after the cindy_memory rename', () => {
+  it('marks legacy rows for one-time prompt restoration after the beatrice_memory rename', () => {
     const fake = createFakeDb();
     fake.sessions.set('old', null);
     fake.sessions.set('history-prompt', true);
@@ -76,7 +76,7 @@ describe('initializeCodexHistoryPromptState', () => {
     expect(fake.sessions.get('history-prompt')).toBe(false);
     expect(fake.sessions.get('proxy')).toBe(false);
     expect(fake.meta.get('codex_history_has_product_prompt_initialized_v1')).toBe('done');
-    expect(fake.meta.get('codex_history_cindy_memory_prompt_reset_v2')).toBe('done');
+    expect(fake.meta.get('codex_history_beatrice_memory_prompt_reset_v2')).toBe('done');
   });
 
   it('does not touch later rows after both one-time guards are set', () => {
@@ -91,7 +91,7 @@ describe('initializeCodexHistoryPromptState', () => {
     expect(fake.sessions.get('current-prompt')).toBe(true);
   });
 
-  it('resets existing v1 history state when upgrading to the cindy_memory prompt', () => {
+  it('resets existing v1 history state when upgrading to the beatrice_memory prompt', () => {
     const fake = createFakeDb();
     fake.meta.set('codex_history_has_product_prompt_initialized_v1', 'done');
     fake.sessions.set('legacy-prompt', true);
@@ -99,7 +99,7 @@ describe('initializeCodexHistoryPromptState', () => {
     initializeCodexHistoryPromptState(fake.db as never);
 
     expect(fake.sessions.get('legacy-prompt')).toBe(false);
-    expect(fake.meta.get('codex_history_cindy_memory_prompt_reset_v2')).toBe('done');
+    expect(fake.meta.get('codex_history_beatrice_memory_prompt_reset_v2')).toBe('done');
   });
 
   it('skips initialization when the codex history column is missing', () => {
@@ -119,6 +119,6 @@ describe('initializeCodexHistoryPromptState', () => {
 
     expect(fake.sessions.get('old')).toBeNull();
     expect(fake.meta.get('codex_history_has_product_prompt_initialized_v1')).toBeUndefined();
-    expect(fake.meta.get('codex_history_cindy_memory_prompt_reset_v2')).toBeUndefined();
+    expect(fake.meta.get('codex_history_beatrice_memory_prompt_reset_v2')).toBeUndefined();
   });
 });

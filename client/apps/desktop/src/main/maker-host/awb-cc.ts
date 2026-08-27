@@ -23,6 +23,7 @@ import {
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  BEATRICE_MEMORY_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
   type IssueSubmitParams,
@@ -89,6 +90,7 @@ const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  BEATRICE_MEMORY_MCP_SERVER,
 ];
 
 function requireAwbClient(): AwbHttpClient {
@@ -271,6 +273,12 @@ export async function openAwbCcQueryFactory(opts: {
   sessionId: string;
   startParams: Record<string, unknown>;
   vendorOptions?: Record<string, unknown>;
+  /**
+   * per-session Maker Memory 开关 (maker-core startSession 归一后透传)。
+   * 必须与 maker-core 的 prompt 注入 (rules + MEMORY.md index) 同源同值,
+   * 否则模型被 rules 引导去调一个不存在的工具。缺省 false。
+   */
+  makerMemoryEnabled?: boolean;
   onApprovalRequest?: (params: unknown) => Promise<unknown>;
   onOAuthRefresh?: (params: unknown) => Promise<unknown>;
 }): Promise<unknown> {
@@ -407,6 +415,10 @@ export async function openAwbCcQueryFactory(opts: {
   // 毫无意义。电脑自动化默认就是关的,所以多数会话只会看到浏览器那一个。
   const injectedCapabilities: string[] = [];
   for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
+    // beatrice_memory 多一道 per-session 闸门:提示词侧按 maker-core 归一后的
+    // 这个值决定注不注 rules + MEMORY.md 索引, 工具面必须同源同值。其余能力
+    // 没有 per-session 语义, 只看设置开关。
+    if (capability === BEATRICE_MEMORY_MCP_SERVER && opts.makerMemoryEnabled !== true) continue;
     if (!isDesktopMcpProxyEnabled(capability, { sessionId, workingDir: cwd ?? '' })) continue;
     incomingMcp[capability] = {
       type: 'stdio',
@@ -419,6 +431,7 @@ export async function openAwbCcQueryFactory(opts: {
     sessionId,
     candidates: PROXIED_DESKTOP_CAPABILITIES,
     injected: injectedCapabilities,
+    makerMemoryEnabled: opts.makerMemoryEnabled === true,
   });
 
   const projectNote = sshProjectNote(cwd);

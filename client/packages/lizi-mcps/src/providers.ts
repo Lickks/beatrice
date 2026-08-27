@@ -20,7 +20,7 @@ import { createWechatMcpServer } from './cindy_wechatMcpServer.js';
 import { createSlackMcpGatewayServer } from './cindy_slackMcpServer.js';
 import { createSchedulerMcpServer } from './cindy_schedulerMcpServer.js';
 import { createSshMcpServer } from './cindy_sshMcpServer.js';
-import { createCindyMemoryMcpServer } from './cindy_memoryMcpServer.js';
+import { createBeatriceMemoryMcpServer } from './beatrice_memoryMcpServer.js';
 import { createCindyContactsMcpServer } from './cindy_contactsMcpServer.js';
 import { createXdtHelperMcpServer, type XdtHelperMcpDeps } from './lizi_xdtHelperMcpServer.js';
 import { createCindyDocsMcpServer } from './cindy_docsMcpServer.js';
@@ -435,12 +435,12 @@ export function createLiziMcpProviders(
     });
   }
 
-  if (opts.memory && selected(enabled, 'cindy_memory')) {
+  if (opts.memory && selected(enabled, 'beatrice_memory')) {
     providers.push({
-      name: 'cindy_memory',
+      name: 'beatrice_memory',
       // 跟 manager.isEnabled() 同步: Maker memory 关闭时 server 整个不注册,
       // LLM 完全看不到 list_tools / call_tool, 不会主动探索 → 不浪费 token,
-      // 不让用户看到"明明关了为啥还有 mcp_cindy_memory_* 调用记录"的困惑。
+      // 不让用户看到"明明关了为啥还有 mcp_beatrice_memory_* 调用记录"的困惑。
       //
       // Claude 端: 每次 startSession 时 buildMcpServers 调本函数, manager 状态即时反映。
       // Codex 端: 第一次 host spawn 时 prepareCodexExtraSpawnConfig 调本函数, host
@@ -449,8 +449,8 @@ export function createLiziMcpProviders(
       isEnabled: () => opts.memory!.getManager().isEnabled(),
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'cindy_memory',
-        instance: createCindyMemoryMcpServer({
+        name: 'beatrice_memory',
+        instance: createBeatriceMemoryMcpServer({
           getManager: opts.memory!.getManager,
           workdir: ctx.workingDir,
           getSessionContext: () => resolveLiziMcpSessionContext(ctx),

@@ -307,7 +307,7 @@ describe('pi auto-review dispatch & spawn config (mocked pi process)', () => {
   });
 
   it('locks Review sessions to the local read-only tool surface without memory, MCP, or subagents', async () => {
-    const deps = buildDeps(undefined, false, { serverNames: ['cindy_memory', 'cindy_helper'] });
+    const deps = buildDeps(undefined, false, { serverNames: ['beatrice_memory', 'cindy_helper'] });
     deps.getGhostRosterPrompt = vi.fn(() => 'PRIVATE ROSTER');
     const explicitArtifact = path.join(agentHome, 'explicit-artifact.txt');
     const dotenvPath = path.join(cwd, '.env.local');

@@ -265,7 +265,7 @@ export interface SchedulerHookScriptService {
 }
 
 /**
- * cindy_memory MCP server 工厂参数。Claude 路径下 workdir 在
+ * beatrice_memory MCP server 工厂参数。Claude 路径下 workdir 在
  * toClaudeSdkConfig(ctx) 时按 session 绑定到 closure；Codex HTTP bridge 路径下
  * server factory 初始化时 ctx 是全局空值，tool-call 阶段通过 getSessionContext()
  * 取回当前 thread 的真实 workingDir。
@@ -463,7 +463,7 @@ export type LiziMcpId =
   | 'cindy_slack'
   | 'cindy_scheduler'
   | 'cindy_ssh'
-  | 'cindy_memory'
+  | 'beatrice_memory'
   | 'cindy_contacts'
   | 'cindy_helper'
   | 'cindy_orca'
@@ -892,7 +892,7 @@ export interface LiziMcpSessionContext {
   getSessionContext?: () => LiziMcpSessionContext | undefined;
   /**
    * SSH remote 会话的 host id (本地会话缺省)。workingDir 此时是远端机器上的
-   * 路径字符串 — cindy_memory 等按 workdir 分区的工具必须用
+   * 路径字符串 — beatrice_memory 等按 workdir 分区的工具必须用
    * buildMemoryScopeKey(workingDir, remoteHostId) 定位 store, 不得把远端路径
    * 直接当本地键 (会与本地同名路径互串)。
    */

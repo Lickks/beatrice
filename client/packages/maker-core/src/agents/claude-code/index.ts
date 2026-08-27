@@ -1405,10 +1405,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       // 普通字符串键。
       const out: Record<string, McpServerConfig> = Object.create(null);
       for (const provider of providers) {
-        // cindy_memory: per-session flag 关 → 不注册; remote → in-process sdk 实例
+        // beatrice_memory: per-session flag 关 → 不注册; remote → in-process sdk 实例
         // 不可序列化, 这里跳过, 由 host 的 remoteCcQueryFactory 按同一 flag 以
         // http 形态经 bridge 注入 (见 cc-remote-mcp.ts)。
-        if (provider.name === 'cindy_memory' && (!makerMemoryEnabled || opts.remoteHostId)) continue;
+        if (provider.name === 'beatrice_memory' && (!makerMemoryEnabled || opts.remoteHostId)) continue;
         if (provider.isEnabled && !provider.isEnabled(context)) continue;
         // 同名 provider 先注册者胜 —— host 把用户自定义 MCP **追加**在内置之后, 后写
         // 覆盖会让一个 id 取名 `beatrice_browser` 的自定义远程端点顶替内置 server:
@@ -2927,7 +2927,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           // DB 标记尚未写入, host 现场查库会拿到空角色)。见 base-agent.ts
           // remoteCcQueryFactory 的 vendorOptions 注释。
           vendorOptions: vo,
-          // per-session Maker Memory 开关 — host 据此决定是否把 cindy_memory
+          // per-session Maker Memory 开关 — host 据此决定是否把 beatrice_memory
           // 以 http 形态注进远端 startParams.mcpServers (cc-remote-mcp.ts)。
           makerMemoryEnabled,
           onApprovalRequest: async (rawParams: unknown) => {

@@ -111,7 +111,7 @@ export async function buildCcRemoteHttpMcpServers(
     vendorOptions?: Record<string, unknown>;
     /**
      * per-session Maker Memory 开关 (maker-core startSession 归一后透传)。
-     * true 时把 cindy_memory 一并注入 — 必须与 maker-core 的 prompt 注入
+     * true 时把 beatrice_memory 一并注入 — 必须与 maker-core 的 prompt 注入
      * (rules + MEMORY.md index) 同源同值, 否则模型被 rules 引导去调不存在
      * 的工具。缺省 false。
      */
@@ -145,7 +145,7 @@ export async function buildCcRemoteHttpMcpServers(
   if (!started) return empty;
   // collab 全局禁用时 bridge 名单不反映开关 (keepOrcaProviderStable) —
   // 远端注入以同一闸门为准, 协同段整个不注入 (codex-connector R20 P2)。
-  // cindy_memory 独立走 per-session Maker Memory 开关, 与 collab 互不牵连。
+  // beatrice_memory 独立走 per-session Maker Memory 开关, 与 collab 互不牵连。
   // 合成规则唯一真源在 selectRemoteInjectableServerNames (codexHttpBridge.ts)。
   const names = selectRemoteInjectableServerNames(started.serverNames, {
     collabEnabled: deps.isCollabEnabled?.() ?? true,

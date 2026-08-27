@@ -21,6 +21,7 @@ import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  BEATRICE_MEMORY_MCP_SERVER,
   MCP_PROXY_LIST_TOOLS_TIMEOUT_MS,
   type McpProxyParams,
   type McpProxyResult,
@@ -31,13 +32,19 @@ import { createLogger } from '../logger.js';
 const log = createLogger('mcp/desktopMcpProxy');
 
 /**
- * 允许被节点透传调用的 server 名单。白名单而不是黑名单:能力型 MCP 之外的
- * server(记忆、协同、意识总机)要么已有自己的远端通道,要么根本不该由节点驱动。
+ * 允许被节点透传调用的 server 名单。白名单而不是黑名单:名单外的 server
+ * (协同、意识总机)要么已有自己的远端通道,要么根本不该由节点驱动。
+ *
+ * beatrice_memory 在这里的理由与能力型 MCP 相同:记忆库是桌面 userData 下按
+ * workdir 分区的 SQLite + markdown, 节点上没有那些文件。SSH 远端会话走的是
+ * codexHttpBridge + remote-forward, AWB 的 Server 在容器里够不到桌面的
+ * 127.0.0.1, 只能走这条透传。
  */
 const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  BEATRICE_MEMORY_MCP_SERVER,
 ]);
 
 /** 能力被关时给模型的话术。按 server 分开写 —— 用户要去点的开关不是同一个。 */
@@ -48,6 +55,8 @@ const DISABLED_HINTS: Record<string, string> = {
     '用户当前关闭了电脑自动化(设置 →「自动操作」→「自动操作电脑」)。这项默认就是关的,需要用户手动打开并授权。请如实转告用户,不要重试。',
   [BEATRICE_HOST_MCP_SERVER]:
     '用户当前关闭了本机命令执行(设置 →「内置工具」→「本机命令执行」)。请如实转告用户,不要重试。',
+  [BEATRICE_MEMORY_MCP_SERVER]:
+    '用户当前关闭了 Beatrice 记忆(设置 →「个性化」→「记忆」)。请如实转告用户,不要重试。',
 };
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;

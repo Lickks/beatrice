@@ -65,7 +65,7 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   // 直接交付。四个落盘工具(make_docx/make_pptx/make_xlsx/render_pdf)不在此表。
   'cindy_docs::read_sheet',
   'cindy_docs::inspect_pdf',
-  'cindy_memory::list_tools',
+  'beatrice_memory::list_tools',
   'cindy_contacts::list_tools',
   'cindy_slack::slack_status',
 ]);
@@ -85,7 +85,7 @@ const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'cindy_feishu_bot',
   'cindy_slack',
   'cindy_scheduler',
-  'cindy_memory',
+  'beatrice_memory',
   'beatrice_issue',
   'cindy_orca',
   // worker → lead 回报通道。执行边界在工具内部 fail-closed

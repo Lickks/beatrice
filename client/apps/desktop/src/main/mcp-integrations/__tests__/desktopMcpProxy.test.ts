@@ -176,7 +176,7 @@ describe('handleDesktopMcpProxy', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-4', server: 'cindy_memory', op: 'listTools' },
+      { sessionId: 's-4', server: 'beatrice_memory', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
 
@@ -259,6 +259,6 @@ describe('isDesktopMcpProxyEnabled', () => {
     expect(isDesktopMcpProxyEnabled('beatrice_browser', { sessionId: 's', workingDir: '' })).toBe(false);
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
-    expect(isDesktopMcpProxyEnabled('cindy_memory', { sessionId: 's', workingDir: '' })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('beatrice_memory', { sessionId: 's', workingDir: '' })).toBe(false);
   });
 });

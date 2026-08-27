@@ -45,8 +45,8 @@ const log = createLogger('codex-remote-mcp');
 
 const TOKEN_ENV = 'LIZI_MCP_TOKEN';
 // 远端注入白名单的唯一真源在 codexHttpBridge.ts (bridge 鉴权层按
-// REMOTE_ALLOWED_SERVER_NAMES = 协同 + cindy_memory scope persistent token)。
-// 这里取协同别名保持本文件既有引用点不变;cindy_memory 独立走 Maker Memory
+// REMOTE_ALLOWED_SERVER_NAMES = 协同 + beatrice_memory scope persistent token)。
+// 这里取协同别名保持本文件既有引用点不变;beatrice_memory 独立走 Maker Memory
 // 全局开关 (daemon config 是 per-host 共享的, 没有 per-session 粒度)。
 const CODEX_REMOTE_MCP_SERVER_NAMES = REMOTE_COLLAB_SERVER_NAMES;
 const MANAGED_BEGIN = '# >>> cindy-remote-mcp (managed, do not edit) >>>';
@@ -654,7 +654,7 @@ export function hasPendingRemoteMcpDrift(
     collabEnabled: boolean;
     /**
      * Maker Memory 全局开关 (manager.isEnabled)。开着时 desired server 列表
-     * 含 cindy_memory — 与 ensure 内的注入集合同源, 开关翻转构成漂移。
+     * 含 beatrice_memory — 与 ensure 内的注入集合同源, 开关翻转构成漂移。
      */
     makerMemoryEnabled: boolean;
     token: string | null;
@@ -713,7 +713,7 @@ export function ensureRemoteCodexMcpBridge(
      */
     isCollabEnabled?: () => boolean;
     /**
-     * Maker Memory 全局开关 (manager.isEnabled)。开着时把 cindy_memory 一并
+     * Maker Memory 全局开关 (manager.isEnabled)。开着时把 beatrice_memory 一并
      * 写进远端 daemon config (daemon 是 per-host 共享的, 无 per-session
      * 粒度; per-session prompt 注入仍由 maker-core 按 session flag 决定,
      * withStore 在 manager 禁用时返回 MAKER_MEMORY_NOT_READY 兜底)。缺省
@@ -769,7 +769,7 @@ async function doEnsureRemoteCodexMcpBridge(
       log.warn('remote MCP injection skipped: http bridge unavailable', { host: host.id });
       return { ok: false, reason: 'bridge-unavailable' };
     }
-    // 只注入白名单 server (协同 + 开着 Maker Memory 时的 cindy_memory):
+    // 只注入白名单 server (协同 + 开着 Maker Memory 时的 beatrice_memory):
     // bridge 上还挂着其他 in-process provider (cindy_ssh 等), 全量写进远端
     // daemon config 会让远端 session 获得本机 MCP 能力, 越出边界。合成规则
     // 唯一真源在 selectRemoteInjectableServerNames (codexHttpBridge.ts, 与

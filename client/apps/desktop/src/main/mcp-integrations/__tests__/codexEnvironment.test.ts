@@ -359,7 +359,7 @@ describe('codexEnvironment', () => {
 
   it('exposes the active bridge server-name snapshot and clears it on shutdown (R2 P2)', async () => {
     // stale-bridge 钳制的数据源:活跃 bridge 的 server 集合 (启动时冻结),
-    // 远端 flag 钳制 / drift 判定用它区分「bridge 缺 cindy_memory 的窗口」
+    // 远端 flag 钳制 / drift 判定用它区分「bridge 缺 beatrice_memory 的窗口」
     // 与「无 bridge (lazy 重建在即)」。
     expect(getActiveCodexBridgeServerNames()).toBeNull(); // 未启动
 

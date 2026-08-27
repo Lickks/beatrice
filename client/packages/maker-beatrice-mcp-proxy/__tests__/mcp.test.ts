@@ -96,8 +96,10 @@ describe('parseServerArg', () => {
     const { parseServerArg } = await import('../src/server-arg.js');
     expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_browser'])).toBe('beatrice_browser');
     expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_computer'])).toBe('beatrice_computer');
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_memory'])).toBe('beatrice_memory');
     // 名单外的名字一律拒绝 —— daemon 那侧也不会认, 早失败好过起一个死壳。
-    expect(parseServerArg(['node', 'x.cjs', '--server', 'cindy_memory'])).toBeNull();
+    // beatrice_ssh 在节点上就地执行, 不透传回桌面, 是名单外的真实例子。
+    expect(parseServerArg(['node', 'x.cjs', '--server', 'beatrice_ssh'])).toBeNull();
     expect(parseServerArg(['node', 'x.cjs'])).toBeNull();
   });
 });

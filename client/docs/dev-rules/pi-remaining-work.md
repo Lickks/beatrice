@@ -106,15 +106,15 @@ onEvent 钩子。下方原设计说明保留作背景。
 
 **关键约束(调研结论)**:
 - CC 的 auto-memory / auto-dream 是 **CC 二进制内部能力**,pi 触达不到,不能复用。
-- `cindy_memory` 是 per-workdir 文件式(MEMORY.md + 分片),只有 4 类
+- `beatrice_memory` 是 per-workdir 文件式(MEMORY.md + 分片),只有 4 类
   `user/feedback/project/reference`,**没有 session/auto 命名空间**。写进去的任何东西都会被
   `rebuildIndex` 列进 MEMORY.md,而 MEMORY.md 会内联进系统提示 —— **裸转存压缩摘要 = 直接
   污染 curated 记忆 + 撑大系统提示**。
 - pi translator 的 `compact_boundary` 目前**只带 token 数,不带摘要正文**
   (`packages/maker-core/src/agents/pi/translator.ts` 的 `compaction_end`)。摘要文本留在 pi
   自己的 session JSONL 里,主进程看不到。
-- pi bridge(`cindy-bridge-source.ts`)能经已桥接的 `mcp__cindy_memory__memory_write` 调
-  cindy_memory(仅 Maker memory 模式开时),也能挂 pi 的 `session_before_compact` 钩子拿到
+- pi bridge(`cindy-bridge-source.ts`)能经已桥接的 `mcp__beatrice_memory__memory_write` 调
+  beatrice_memory(仅 Maker memory 模式开时),也能挂 pi 的 `session_before_compact` 钩子拿到
   `preparation.messagesToSummarize`(可 `serializeConversation` 成文本)。
 
 **推荐设计(不污染 curated memory)—— 二选一,动手前与 Chris 确认**:

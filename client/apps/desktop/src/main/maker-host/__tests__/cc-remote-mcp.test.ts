@@ -205,7 +205,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge', 'cindy_memory', 'cindy_ssh'],
+          serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory', 'cindy_ssh'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -363,7 +363,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     const { servers } = await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo' },
       {
-        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['cindy_memory'], bridge }),
+        ensureBridgeStarted: async () => ({ port: 38080, serverNames: ['beatrice_memory'], bridge }),
         ensureForward,
       },
     );
@@ -371,14 +371,14 @@ describe('buildCcRemoteHttpMcpServers', () => {
     expect(ensureForward).not.toHaveBeenCalled();
   });
 
-  it('injects cindy_memory alongside collab servers when the session Maker Memory flag is on, with remoteHostId in ctx', async () => {
+  it('injects beatrice_memory alongside collab servers when the session Maker Memory flag is on, with remoteHostId in ctx', async () => {
     const { bridge, registered } = fakeBridge();
     const { servers } = await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo', makerMemoryEnabled: true },
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge', 'cindy_memory', 'cindy_ssh'],
+          serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory', 'cindy_ssh'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -386,25 +386,25 @@ describe('buildCcRemoteHttpMcpServers', () => {
         synthesizeVendorOptions: async () => ({}),
       },
     );
-    expect(Object.keys(servers).sort()).toEqual(['cindy_memory', 'cindy_orca', 'orca_worker_bridge']);
-    expect(servers.cindy_memory).toEqual({
+    expect(Object.keys(servers).sort()).toEqual(['beatrice_memory', 'cindy_orca', 'orca_worker_bridge']);
+    expect(servers.beatrice_memory).toEqual({
       type: 'http',
-      url: 'http://127.0.0.1:47921/mcp/cindy_memory?session=s1',
+      url: 'http://127.0.0.1:47921/mcp/beatrice_memory?session=s1',
       headers: { Authorization: 'Bearer persistent-test-token' },
     });
-    // ctx 必须带 remoteHostId — cindy_memory 据此把远端路径隔离到
+    // ctx 必须带 remoteHostId — beatrice_memory 据此把远端路径隔离到
     // ssh:<hostId>:<path> 的独立 store。
     expect(registered.get('s1')).toMatchObject({ remoteHostId: 'host-1', workingDir: '/remote/repo' });
   });
 
-  it('injects only cindy_memory when collab is disabled but the session Maker Memory flag is on', async () => {
+  it('injects only beatrice_memory when collab is disabled but the session Maker Memory flag is on', async () => {
     const { bridge } = fakeBridge();
     const { servers } = await buildCcRemoteHttpMcpServers(
       { host: HOST, sessionId: 's1', workingDir: '/remote/repo', makerMemoryEnabled: true },
       {
         ensureBridgeStarted: async () => ({
           port: 38080,
-          serverNames: ['cindy_orca', 'orca_worker_bridge', 'cindy_memory'],
+          serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory'],
           bridge,
         }),
         ensureForward: vi.fn(async () => 47921),
@@ -413,7 +413,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
         synthesizeVendorOptions: async () => ({}),
       },
     );
-    expect(Object.keys(servers)).toEqual(['cindy_memory']);
+    expect(Object.keys(servers)).toEqual(['beatrice_memory']);
   });
 
   it('memory flag flips change the generation fingerprint (server set is part of the generation)', async () => {
@@ -421,7 +421,7 @@ describe('buildCcRemoteHttpMcpServers', () => {
     const deps = {
       ensureBridgeStarted: async () => ({
         port: 38080,
-        serverNames: ['cindy_orca', 'orca_worker_bridge', 'cindy_memory'],
+        serverNames: ['cindy_orca', 'orca_worker_bridge', 'beatrice_memory'],
         bridge,
       }),
       ensureForward: vi.fn(async () => 47921),

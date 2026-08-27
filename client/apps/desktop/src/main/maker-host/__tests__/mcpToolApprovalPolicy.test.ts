@@ -63,7 +63,7 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__beatrice_ssh__list_tools',
       'mcp__cindy_docs__read_sheet',
       'mcp__cindy_docs__inspect_pdf',
-      'mcp__cindy_memory__list_tools',
+      'mcp__beatrice_memory__list_tools',
       'mcp__cindy_contacts__list_tools',
       'mcp__cindy_slack__slack_status',
     ]);
@@ -169,7 +169,7 @@ describe('desktop MCP approval policy', () => {
       'cindy_feishu_bot',
       'cindy_slack',
       'cindy_scheduler',
-      'cindy_memory',
+      'beatrice_memory',
       'beatrice_issue',
       'cindy_orca',
       // worker → lead 回报通道:执行边界在工具内部 fail-closed, 逐次弹窗

@@ -575,7 +575,7 @@ export async function ensureCodexMcpBridgeStartedForRemote(): Promise<{
           // 恢复路径同闸门 (codex-connector R21 P1):collab 全局禁用时
           // ensure 走清理而非重注入。
           isCollabEnabled: () => getPluginRegistry().isEnabled('collab'),
-          // Maker Memory 同源闸门:开着时补刀不得把 cindy_memory 剥掉。
+          // Maker Memory 同源闸门:开着时补刀不得把 beatrice_memory 剥掉。
           isMakerMemoryEnabled: () => _maker?.makerMemory?.isEnabled() ?? false,
           detachRemoteCodexSessionsOnHost: (hostId) =>
             detachActiveRemoteCodexSessions(hostId, 'bridge-recreate-rebootstrap'),
@@ -1029,6 +1029,9 @@ export function getMaker(): Maker {
             sessionId,
             startParams: startParams as Record<string, unknown>,
             vendorOptions,
+            // 与 maker-core 的 prompt 注入同源:开着才把 beatrice_memory 透传
+            // 回桌面(记忆库在 userData 下, 节点上没有那些文件)。
+            makerMemoryEnabled,
             onApprovalRequest,
             onOAuthRefresh,
           })) as RemoteCcQuery;
