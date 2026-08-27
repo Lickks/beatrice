@@ -20,6 +20,7 @@
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
 | 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
+| 2026-08-27 | B 档 60 条（ToolSearch 白名单 + 协议 3→4、多租户隔离、Claude 译码与子代理、侧栏改版整线、输入框与消息操作、性能与存储含迁移 0092/0093、cindy_docs 走 fsBridge、cindy_helper 会话队列、Review 授权中断收尾、翻译补全） | `351cf5bd4` | `sync/cindy-b-tier` |
 
 ## 为什么是「挑着合」而不是整仓 merge
 
@@ -148,9 +149,28 @@ git push origin Beatrice
 | 档 | 条数 | 状态 |
 |---|---|---|
 | A 直接接 | 51 | **已接入**（`sync/cindy-a-tier`） |
-| B 改写后要 | 67 | 待接，改写点已逐条定位到文件 |
+| B 改写后要 | 67 | **60 条已接入**（`sync/cindy-b-tier`）；7 条判定不接或缺前置，见下 |
 | C 以后再说 | 47 | 多数卡在我们没有的上游底座 |
 | D 不要 | 214 | Pi / Codex / device-link / 移动端 / IM / 云账号 / 已藏入口 |
 
 B 档里有 7 条**照抄会出事**（清单的 B1 节），其中 `ce4be56b1` 会静默关掉全部会话的
 ToolSearch、`17c9604c2` 照抄协议版本号会让 AWB 会话起不来。接 B 档前必读那一节。
+
+B 档没接的 7 条及依据：
+
+| commit | 依据 |
+|---|---|
+| `1f11bedb1` | 把按会话模型取额度换成写死的 xd/openai/anthropic 候选链，我们三家都没有，auto-review 会退化成永远 `no_candidate`，比现状更差 |
+| `3c784a9d3` | placeholder 改走 i18n，与已手工改的 `Hi Beatrice!` 正面冲突；真要改得另起一条本仓改造 |
+| `9bd7e637c` / `3422f38e4` | 缺上游底座：本仓 `pendingTaskWake` 是布尔（上游是计数器）、`session.ts` 没有 turnControl 子系统。同类症状已由 `WAKE_BRIDGE_RECONCILE_MS` 覆盖 |
+| `42c49df72` | 辅助模型单独配置要求会话外一次性推理，cc-mgr 协议只有 `query/start` / `query/send`。前置见清单 B7 那一行 |
+| `2ccfd3038` / `3f772bece` | 右侧栏窗口 / 侧栏筛选这条线与上游结构性分叉，需单独评估 |
+
+另有 `69d417d21`（右侧栏浏览器钉会话）接入后又整条撤回：subtree cherry-pick 把
+`right-sidebar-window/controller.ts`、`MainLayout.tsx` 等五个文件合成了空文件，按三方
+合并重建时 controller 12 处真冲突——与 `3f772bece` 同一条已分叉的线，不值得为一个体验
+改进啃下来。
+
+**subtree cherry-pick 会把大文件整份合空**（本轮踩到三次：`preload.ts`、
+`rehypeStreamWordFade.ts`、`right-sidebar-window/*`）。每接完一条都要 `git diff --stat`
+扫一眼，凡是「N 行全删」的文件都得用 `git merge-file` 三方重建。
