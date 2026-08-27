@@ -190,6 +190,8 @@ describe('permission interaction IPC', () => {
       displayName: undefined,
       description: 'Allow the lizi_feishu MCP server to run tool "call_tool"?',
       suggestions,
+      // 普通审批不是 Auto 审阅故障降级来的,标记恒为 false。
+      autoReviewUnavailable: false,
     });
   });
 

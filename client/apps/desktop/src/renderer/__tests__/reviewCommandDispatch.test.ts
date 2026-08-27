@@ -19,7 +19,11 @@ describe('/review command dispatch', () => {
     expect(dispatchSource).toContain('await window.electronAPI.maker.startReview({');
     expect(dispatchSource).toContain('return { handled: true, accepted: true, message }');
     expect(dispatchSource).toContain('return { handled: true, accepted: false, message }');
-    expect(sessionViewSource).toContain('if (slashDispatch.handled) return slashDispatch.accepted');
+    // handled 之后必须原地返回 accepted,不能落到后面的普通发送路径。
+    // 自动跟随接入后这一段里多了 requestFollowLatest,不再是单行写法。
+    expect(sessionViewSource).toMatch(
+      /if \(slashDispatch\.handled\) \{[\s\S]{0,400}?return slashDispatch\.accepted;/,
+    );
     expect(dispatchSource.indexOf('.startReview({')).toBeLessThan(
       dispatchSource.indexOf('void dispatchCommand(hit'),
     );
@@ -62,6 +66,10 @@ describe('/review command dispatch', () => {
   });
 
   it('only clears a deferred composer after Main accepts the Review', () => {
-    expect(dispatchSource).toContain('if (slashDispatch.accepted) pending.onDeferredAccepted?.();');
+    // 清空延迟 composer 必须锁在 accepted 分支里(自动跟随接入后同分支里还有
+    // requestFollowLatest,不再是单行写法)。
+    expect(dispatchSource).toMatch(
+      /if \(slashDispatch\.accepted\) \{?\s*pending\.onDeferredAccepted\?\.\(\);/,
+    );
   });
 });

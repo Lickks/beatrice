@@ -30,10 +30,10 @@ describe('Projects sidebar section', () => {
     expect(projectsSectionSource).toContain(
       'const SectionToggleIcon = isSectionCollapsed ? ChevronRight : ChevronDown',
     );
-    // E 期折叠状态机:三态循环 + 图标随「下一步动作」切换。
-    expect(projectsSectionSource).toContain(
-      "'collapse-groups' | 'collapse-devices' | 'expand-all'",
-    );
+    // E 期折叠状态机 + 图标随「下一步动作」切换。AWB 不装载 device-link,
+    // 上游的 'collapse-devices' 这一态没有对应的设备分组,必须保持缺席。
+    expect(projectsSectionSource).toContain("'collapse-groups' | 'expand-all'");
+    expect(projectsSectionSource).not.toContain('collapse-devices');
     expect(projectsSectionSource).toContain(
       "const FoldIcon = foldState === 'expand-all' ? ChevronsUpDown : ChevronsDownUp",
     );

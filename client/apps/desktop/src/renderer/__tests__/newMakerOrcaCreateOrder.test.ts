@@ -192,11 +192,14 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
   });
 
   it('uses bounded Pi runtime reconciliation for ordinary sends and steering', () => {
+    // 自动跟随接入后 handled 分支不再是单行 return,末端锚点跟着改成块开头;
+    // 锚点找不到时 indexOf 会返回 -1 把切片拉到文件末尾,计数就会虚高。
+    const branchStart = sessionViewSource.indexOf('const originalMessage = message;');
+    const branchEnd = sessionViewSource.indexOf('if (slashDispatch.handled) {', branchStart);
+    expect(branchStart).toBeGreaterThan(-1);
+    expect(branchEnd).toBeGreaterThan(branchStart);
     const slashDispatchBranch = sessionViewSource
-      .slice(
-        sessionViewSource.indexOf('const originalMessage = message;'),
-        sessionViewSource.indexOf('if (slashDispatch.handled) return slashDispatch.accepted;'),
-      )
+      .slice(branchStart, branchEnd)
       .replace(/\r\n/g, '\n');
 
     expect(

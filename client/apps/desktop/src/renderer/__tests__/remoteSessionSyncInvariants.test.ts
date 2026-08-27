@@ -97,7 +97,10 @@ describe('CCAgentSessionView 接线不变式', () => {
     expect(sessionViewSrc).toContain(
       "const dispatch = pending.deliveryMode === 'steer' ? steerMessage : sendMessage;",
     );
-    expect(sessionViewSrc).toContain('if (accepted) pending.onDeferredAccepted?.();');
+    // 只有真被接收才清原 composer;上游改成块写法后不再是单行。
+    expect(sessionViewSrc).toMatch(
+      /if \(accepted\) \{?\s*pending\.onDeferredAccepted\?\.\(\);/,
+    );
     expect(sessionViewSrc).toContain(
       '...(opts?.onDeferredAccepted ? { onDeferredAccepted: opts.onDeferredAccepted } : {})',
     );
