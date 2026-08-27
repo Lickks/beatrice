@@ -30,8 +30,8 @@
  * --error-fg / --error-fg-strong(与 ErrorMessageCard 同组),不硬编码 Tailwind red。
  */
 
-import { useState } from 'react';
-import { CirclePause, Play, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertCircle, CirclePause, Play, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { ErrorBanner } from './ErrorBanner';
@@ -99,6 +99,49 @@ export function InterruptedTurnBanner({
         title={t('chat.interruptedBanner.dismissTitle')}
       >
         <X size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** 定时任务失败/中断未读:只有「标为已读」,没有继续。继续走已有的 error/中断横幅。 */
+export function UnreadFailedScheduleBanner({
+  onDismiss,
+  className,
+  style,
+}: {
+  onDismiss: () => void;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      className={cn(
+        'mx-auto flex select-none items-start gap-2 rounded-md px-3 py-2',
+        'border bg-[var(--error-bg)] border-[var(--error-border)]',
+        className,
+      )}
+      style={style}
+      data-testid="unread-failed-schedule-banner"
+      data-banner-kind="unread-failed-schedule"
+    >
+      <AlertCircle size={14} className="shrink-0 mt-[2px] text-[var(--error-fg)]" />
+      <span className="flex-1 min-w-0 text-xs break-all text-[var(--error-fg)]">
+        {t('chat.unreadFailedScheduleBanner.text')}
+      </span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className={cn(
+          'shrink-0 text-xs font-medium',
+          'text-[var(--error-fg-strong)]',
+          'hover:opacity-70 transition-opacity',
+        )}
+        title={t('chat.unreadFailedScheduleBanner.markAsReadTitle')}
+      >
+        {t('chat.unreadFailedScheduleBanner.markAsRead')}
       </button>
     </div>
   );
