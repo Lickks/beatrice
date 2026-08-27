@@ -198,7 +198,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     name=str(item.get("name") or ""),
                     public_url=str(item.get("public_url") or ""),
                     credential=str(item.get("credential") or ""),
-                    maintenance=bool(item.get("maintenance", False)),
                 )
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"invalid AWB_BOOTSTRAP_NODES_JSON: {exc}") from exc
@@ -622,7 +621,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         desired = int(_runtime_config()["revision"])
         eligible = []
         for node in _nodes():
-            if node.get("status") in {"disabled", "maintenance"}:
+            if node.get("status") == "disabled":
                 continue
             if str(node.get("config_sync_status") or "") != "applied":
                 continue
@@ -1235,7 +1234,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_create": lambda p: service.create_node(
             name=str(p.get("name") or ""),
             public_url=str(p.get("public_url") or ""),
-            maintenance=bool(p.get("maintenance", False)),
         ),
         "admin_node_get": lambda p: next(
             node for node in _nodes() if node["id"] == str(p.get("node_id") or "")
@@ -1245,7 +1243,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             name=p.get("name"),
             public_url=p.get("public_url"),
             status=p.get("status"),
-            maintenance=p.get("maintenance"),
         ),
         "admin_node_rotate_credential": lambda p: service.rotate_node_credential(
             str(p.get("node_id") or "")

@@ -8,7 +8,6 @@ const session = {
     id: 'node-1',
     url: 'https://node.example.test/',
     status: 'online',
-    maintenance: false,
   },
   node_token: 'node-token',
   node_token_expires_at: '2027-01-15T07:00:00Z',

@@ -21,7 +21,7 @@ export async function rpc<T = any>(
   return body.result as T;
 }
 
-export type NodeStatus = "online" | "offline" | "maintenance" | "degraded" | string;
+export type NodeStatus = "online" | "offline" | "degraded" | string;
 
 export type NodeResourceSnapshot = {
   cpu_percent?: number | null;
@@ -42,7 +42,6 @@ export type ControlPlaneNode = {
   name: string;
   public_url?: string | null;
   status: NodeStatus;
-  maintenance?: boolean;
   enabled?: boolean;
   version?: string | null;
   last_heartbeat_at?: string | null;
@@ -102,7 +101,7 @@ export async function getNode(token: string, nodeId: string): Promise<ControlPla
 
 export function createNode(
   token: string,
-  params: { name: string; public_url: string; maintenance: boolean }
+  params: { name: string; public_url: string }
 ) {
   return rpc<NodeCredentialResult>(token, "admin_node_create", params);
 }

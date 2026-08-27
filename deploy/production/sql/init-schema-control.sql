@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     name VARCHAR(128) NOT NULL COMMENT '管理端显示名，全局唯一',
     public_url VARCHAR(2048) NOT NULL COMMENT '客户端可达的节点地址',
     status VARCHAR(32) NOT NULL DEFAULT 'offline' COMMENT 'online / offline，心跳更新',
-    maintenance TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=维护中，不接新用户流量',
+    maintenance TINYINT(1) NOT NULL DEFAULT 0,
     server_version VARCHAR(128) NULL COMMENT '节点上报的服务端版本',
     last_heartbeat_at VARCHAR(40) NULL COMMENT '最近一次心跳时间',
     metadata_json JSON NULL COMMENT '心跳附加信息，如资源快照',

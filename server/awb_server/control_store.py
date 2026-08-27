@@ -57,7 +57,7 @@ class AuthenticationError(ControlStoreError):
 
 class ControlStoreProtocol(Protocol):
     def ping(self) -> bool: ...
-    def create_node(self, *, name: str, public_url: str, maintenance: bool = False, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]: ...
+    def create_node(self, *, name: str, public_url: str, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]: ...
     def list_nodes(self) -> list[dict[str, Any]]: ...
     def get_node(self, node_id: str) -> dict[str, Any] | None: ...
     def update_node(self, node_id: str, **changes: Any) -> dict[str, Any]: ...
@@ -256,7 +256,7 @@ class ControlStore:
     @staticmethod
     def _public_node(row: dict[str, Any]) -> dict[str, Any]:
         result = dict(row)
-        result["maintenance"] = bool(result["maintenance"])
+        result.pop("maintenance", None)
         metadata = result.pop("metadata_json", None)
         if isinstance(metadata, str):
             import json
@@ -264,7 +264,7 @@ class ControlStore:
         result["metadata"] = metadata or {}
         return result
 
-    def create_node(self, *, name: str, public_url: str, maintenance: bool = False, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]:
+    def create_node(self, *, name: str, public_url: str, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]:
         now = iso_utc()
         node_id = node_id or new_id("node_")
         credential = credential or new_opaque_token("ncred_")
@@ -272,9 +272,9 @@ class ControlStore:
             with self._conn() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                        "INSERT INTO nodes(id,name,public_url,status,maintenance,created_at,updated_at) "
-                        "VALUES (%s,%s,%s,'offline',%s,%s,%s)",
-                        (node_id, name, public_url, int(maintenance), now, now),
+                        "INSERT INTO nodes(id,name,public_url,status,created_at,updated_at) "
+                        "VALUES (%s,%s,%s,'offline',%s,%s)",
+                        (node_id, name, public_url, now, now),
                     )
                     cur.execute(
                         "INSERT INTO node_credentials(id,node_id,credential_hash,created_at) VALUES (%s,%s,%s,%s)",
@@ -301,7 +301,7 @@ class ControlStore:
 
     def update_node(self, node_id: str, **changes: Any) -> dict[str, Any]:
         allowed = {
-            "name", "public_url", "status", "maintenance", "desired_config_revision",
+            "name", "public_url", "status", "desired_config_revision",
             "applied_config_revision", "config_sync_status", "config_sync_error",
             "config_applied_at",
         }
@@ -312,8 +312,6 @@ class ControlStore:
                 raise NotFoundError(f"node not found: {node_id}")
             return node
         values["updated_at"] = iso_utc()
-        if "maintenance" in values:
-            values["maintenance"] = int(bool(values["maintenance"]))
         sql = "UPDATE nodes SET " + ",".join(f"{key}=%s" for key in values) + " WHERE id=%s"
         try:
             with self._conn() as conn:
@@ -662,7 +660,7 @@ class InMemoryControlStore:
         result.pop("password_hash", None)
         return result
 
-    def create_node(self, *, name: str, public_url: str, maintenance: bool = False, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]:
+    def create_node(self, *, name: str, public_url: str, credential: str | None = None, node_id: str | None = None) -> tuple[dict[str, Any], str]:
         with self._lock:
             if node_id is not None and node_id in self.nodes:
                 raise ConflictError(f"node id already exists: {node_id}")
@@ -671,7 +669,7 @@ class InMemoryControlStore:
             now = iso_utc()
             node = {
                 "id": node_id or new_id("node_"), "name": name, "public_url": public_url,
-                "status": "offline", "maintenance": bool(maintenance), "server_version": None,
+                "status": "offline", "server_version": None,
                 "last_heartbeat_at": None, "metadata": {}, "created_at": now, "updated_at": now,
                 "desired_config_revision": 0, "applied_config_revision": 0,
                 "config_sync_status": "pending", "config_sync_error": None,
@@ -699,12 +697,12 @@ class InMemoryControlStore:
             if "name" in changes and any(row["name"] == changes["name"] and row["id"] != node_id for row in self.nodes.values()):
                 raise ConflictError("node name already exists")
             for key in (
-                "name", "public_url", "status", "maintenance", "desired_config_revision",
+                "name", "public_url", "status", "desired_config_revision",
                 "applied_config_revision", "config_sync_status", "config_sync_error",
                 "config_applied_at",
             ):
                 if key in changes:
-                    node[key] = bool(changes[key]) if key == "maintenance" else changes[key]
+                    node[key] = changes[key]
             node["updated_at"] = iso_utc()
             return copy.deepcopy(node)
 

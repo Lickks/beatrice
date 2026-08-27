@@ -68,20 +68,20 @@ class ControlPlaneServiceTests(unittest.TestCase):
         )
         self.assertEqual(heartbeat["node"]["metadata"], {"disk_percent": 40})
 
-    def test_assignment_allows_offline_and_maintenance_with_warnings(self) -> None:
+    def test_assignment_allows_offline_with_warning(self) -> None:
         node = self.service.create_node(
-            name="maint", public_url="https://maint.example", maintenance=True
+            name="offline-node", public_url="https://offline.example"
         )["node"]
         user = self.service.create_user(
             username="alice", password="password-123", node_id=node["id"]
         )
-        self.assertEqual(user["warnings"], ["node_offline", "node_maintenance"])
+        self.assertEqual(user["warnings"], ["node_offline"])
         login = self.service.password_login(username="alice", password="password-123")
-        self.assertEqual(login["warnings"], ["node_offline", "node_maintenance"])
+        self.assertEqual(login["warnings"], ["node_offline"])
         self.assertEqual(login["node"]["id"], node["id"])
-        self.assertEqual(login["node"]["url"], "https://maint.example")
+        self.assertEqual(login["node"]["url"], "https://offline.example")
         self.assertEqual(login["node"]["status"], "offline")
-        self.assertTrue(login["node"]["maintenance"])
+        self.assertNotIn("maintenance", login["node"])
 
     def test_password_login_refresh_and_logout_rotate_opaque_session(self) -> None:
         node_created = self.service.create_node(name="node-a", public_url="https://node-a.example")

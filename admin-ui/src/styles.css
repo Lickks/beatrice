@@ -1575,19 +1575,6 @@ button.op-card:hover:not(:disabled) {
   width: 100%;
 }
 
-.node-maintenance {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.45rem;
-  width: fit-content;
-  margin-top: 0.75rem;
-}
-
-.node-maintenance input {
-  margin: 0;
-}
-
 .node-assignment-form {
   display: flex;
   align-items: flex-end;

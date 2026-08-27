@@ -1,12 +1,9 @@
 import type { ControlPlaneNode } from "../api";
 
 export function nodeStatus(node: ControlPlaneNode): { label: string; tone: string; warning: string } {
-  const status = String(node.maintenance ? "maintenance" : node.status || "offline").toLowerCase();
+  const status = String(node.status || "offline").toLowerCase();
   if (status === "online" || status === "healthy" || status === "ready") {
     return { label: "在线", tone: "ok", warning: "" };
-  }
-  if (status === "maintenance") {
-    return { label: "维护中", tone: "warn", warning: "该节点处于维护状态，分配后用户可能暂时无法使用。" };
   }
   if (status === "degraded") {
     return { label: "状态异常", tone: "warn", warning: "该节点状态异常，分配前请确认运行情况。" };

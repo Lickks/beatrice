@@ -19,7 +19,7 @@ from .node_tokens import NodeTokenSigner
 ROLE_CONTROL_PLANE = "control-plane"
 ROLE_EXECUTION_NODE = "execution-node"
 VALID_ROLES = frozenset({ROLE_CONTROL_PLANE, ROLE_EXECUTION_NODE})
-VALID_NODE_STATUSES = frozenset({"offline", "online", "maintenance", "disabled"})
+VALID_NODE_STATUSES = frozenset({"offline", "online", "disabled"})
 
 
 class ControlPlaneError(RuntimeError):
@@ -46,11 +46,10 @@ class ControlPlaneService:
     node_access_ttl_seconds: int = 15 * 60
     node_admin_ttl_seconds: int = 5 * 60
 
-    def create_node(self, *, name: str, public_url: str, maintenance: bool = False) -> dict[str, Any]:
+    def create_node(self, *, name: str, public_url: str) -> dict[str, Any]:
         node, credential = self.store.create_node(
             name=self._required(name, "name"),
             public_url=self._url(public_url),
-            maintenance=maintenance,
         )
         return {"node": node, "credential": credential, "warnings": self._node_warnings(node)}
 
@@ -61,7 +60,6 @@ class ControlPlaneService:
         name: str,
         public_url: str,
         credential: str,
-        maintenance: bool = False,
     ) -> dict[str, Any]:
         """Idempotently pre-register a development node with an explicit secret."""
         clean_id = self._required(node_id, "node_id")
@@ -89,7 +87,6 @@ class ControlPlaneService:
             node_id=clean_id,
             name=clean_name,
             public_url=self._url(public_url),
-            maintenance=maintenance,
             credential=clean_credential,
         )
         return {"node": node, "created": True, "warnings": self._node_warnings(node)}
@@ -110,7 +107,6 @@ class ControlPlaneService:
         name: str | None = None,
         public_url: str | None = None,
         status: str | None = None,
-        maintenance: bool | None = None,
     ) -> dict[str, Any]:
         changes: dict[str, Any] = {}
         if name is not None:
@@ -121,8 +117,6 @@ class ControlPlaneService:
             if status not in VALID_NODE_STATUSES:
                 raise ValidationError(f"invalid node status: {status}")
             changes["status"] = status
-        if maintenance is not None:
-            changes["maintenance"] = maintenance
         node = self.store.update_node(node_id, **changes)
         return {"node": node, "warnings": self._node_warnings(node)}
 
@@ -372,8 +366,6 @@ class ControlPlaneService:
         warnings: list[str] = []
         if node["status"] != "online":
             warnings.append("node_offline")
-        if node["maintenance"] or node["status"] == "maintenance":
-            warnings.append("node_maintenance")
         return warnings
 
     @staticmethod
@@ -394,7 +386,6 @@ class ControlPlaneService:
                 "id": node["id"],
                 "url": node["public_url"],
                 "status": node["status"],
-                "maintenance": bool(node["maintenance"]),
                 "assignment_revision": assignment_revision,
             },
             "node_token": node_token,

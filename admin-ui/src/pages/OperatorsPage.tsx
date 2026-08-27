@@ -192,7 +192,7 @@ export default function OperatorsPage() {
             <div className="form-section-title">节点分配</div>
             <NodeSelect nodes={nodes} value={homeNodeId} onChange={setHomeNodeId} required />
             <p className="muted" style={{ marginTop: ".5rem", maxWidth: 560 }}>
-              必须显式指定归属节点，不自动分配。离线或维护状态只作警告，不阻止创建。
+              必须显式指定归属节点，不自动分配。离线只作警告，不阻止创建。
             </p>
           </div>
         </form>

@@ -176,7 +176,6 @@ function addDaysISO(iso: string, n: number) {
 
 function nodeStatusLabel(status?: string) {
   if (status === "online") return "在线";
-  if (status === "maintenance") return "维护";
   if (status === "degraded") return "降级";
   if (status === "offline") return "离线";
   return status || "未知";
@@ -185,7 +184,7 @@ function nodeStatusLabel(status?: string) {
 function nodeStatusTone(status?: string, error?: string) {
   if (error) return "danger";
   if (status === "online") return "ok";
-  if (status === "maintenance" || status === "degraded") return "warn";
+  if (status === "degraded") return "warn";
   return "neutral";
 }
 
