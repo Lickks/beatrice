@@ -45,6 +45,20 @@ import {
 import type { AgentKind, Session } from '@/lib/ccAgent.types';
 import { makerChatStore } from '@/lib/makerChatStore';
 import { getSessionDisplayTitle, toStoredSessionTitle } from '../lib/sessionDisplayTitle';
+import { awbHiddenVendors } from '../../../../shared/awbProductMode';
+
+/** + 按钮可建的 agent。AWB 产品模式没接 Codex,只剩 Claude 时下面直接建、不弹菜单。 */
+const createVendors = (['cc', 'codex'] as const).filter(
+  (v) => !(awbHiddenVendors() as readonly string[]).includes(v),
+);
+
+const NEW_SESSION_BUTTON_CLASS = cn(
+  'flex size-6 items-center justify-center rounded-md',
+  'text-[var(--settings-section-desc)]',
+  'hover:bg-[var(--chat-input-chip-bg)] hover:text-foreground',
+  'data-[state=open]:bg-[var(--chat-input-chip-bg)] data-[state=open]:text-foreground',
+  'transition-colors outline-none',
+);
 
 export interface SessionTabsBarProps {
   /** 当前 URL :sessionId 指向的 session；null 表示无 active（极少出现）。 */
@@ -352,22 +366,27 @@ export function SessionTabsBar({
       {/* 右侧 + 按钮:sticky 在 tabs 区右边,不参与横向滚动。
           点击 → 弹下拉菜单(Claude / Codex);选 agent → 调用方用
           newMakerDraft 里对应 vendor 的上次 prefs + 当前 workdir 创建会话。
+          只剩一个 vendor 可选时(AWB 产品模式藏了 Codex)不弹菜单,直接建。
           border-l 与 tab 的 border-r 同色同位,把 + 区从横向滚动区视觉切开,
           避免最后一个 tab 滚到边缘时和 + 按钮糊成一坨。 */}
       {canCreateNew && (
       <div className="flex shrink-0 items-center border-l border-[var(--cmd-palette-border)] px-1.5" style={WINDOW_NO_DRAG_STYLE}>
+        {createVendors.length === 1 ? (
+          <button
+            type="button"
+            aria-label={t('ccAgent.workdirBrowse.sessionTabs.newSession')}
+            onClick={() => onCreateNew(createVendors[0])}
+            className={NEW_SESSION_BUTTON_CLASS}
+          >
+            <Plus size={14} strokeWidth={2} />
+          </button>
+        ) : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               aria-label={t('ccAgent.workdirBrowse.sessionTabs.newSession')}
-              className={cn(
-                'flex size-6 items-center justify-center rounded-md',
-                'text-[var(--settings-section-desc)]',
-                'hover:bg-[var(--chat-input-chip-bg)] hover:text-foreground',
-                'data-[state=open]:bg-[var(--chat-input-chip-bg)] data-[state=open]:text-foreground',
-                'transition-colors outline-none',
-              )}
+              className={NEW_SESSION_BUTTON_CLASS}
             >
               <Plus size={14} strokeWidth={2} />
             </button>
@@ -400,6 +419,7 @@ export function SessionTabsBar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
       </div>
       )}
     </div>
