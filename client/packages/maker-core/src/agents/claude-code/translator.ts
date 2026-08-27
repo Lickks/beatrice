@@ -655,14 +655,24 @@ export function translateSdkMessage(
         ctx.rt.subagentParentToolUseIdByTaskId.set(taskId, parentToolUseId);
         ctx.rt.confirmedSubagentTaskIds.add(taskId);
         ctx.rt.excludedSubagentTaskIds.delete(taskId);
-        ctx.rt.subagentStatusByParentToolUseId.set(parentToolUseId, status);
+        // 迟到的 async_launched 回执（status=running）不得把已有终态降级回 running：
+        // 事件乱序时（task_notification: completed 先到）这会让 Renderer 永久转圈。
+        // 状态机只允许 running → 终态，终态后到达的 launch 回执只补元数据、不改状态。
+        const previousStatus = ctx.rt.subagentStatusByParentToolUseId.get(parentToolUseId);
+        const isTerminal = previousStatus === 'completed'
+          || previousStatus === 'failed'
+          || previousStatus === 'stopped';
+        const effectiveStatus = status === 'running' && isTerminal
+          ? previousStatus!
+          : status;
+        ctx.rt.subagentStatusByParentToolUseId.set(parentToolUseId, effectiveStatus);
         if (model) {
           ctx.rt.resolvedSubagentModelByParentToolUseId.set(parentToolUseId, model);
         }
         if (actualModel) {
           ctx.rt.publishedSubagentModelByParentToolUseId.set(parentToolUseId, actualModel);
         }
-        if (status === 'running' && prompt) {
+        if (status === 'running' && prompt && !isTerminal) {
           ctx.onSubagentTaskLaunched?.({ taskId, parentToolUseId, prompt, model: actualModel });
         }
         queue.push({
@@ -671,7 +681,7 @@ export function translateSdkMessage(
             provider: 'claude-code',
             taskId,
             parentToolUseId,
-            status,
+            status: effectiveStatus,
             subagentObservation: {
               // A synchronous completed Agent result may be the first and only
               // lifecycle observation. It is authoritative to create the run,
@@ -1019,7 +1029,16 @@ function toClaudeTaskUpdate(msg: {
     status = msg.status === 'failed' || msg.status === 'stopped' ? msg.status : 'completed';
   }
   if (parentToolUseId) {
-    rt.subagentStatusByParentToolUseId.set(parentToolUseId, status);
+    // 事件乱序防线（与 user 消息回执分支同一条不变量）：终态后的 task_started /
+    // task_progress（恒 running）不得把内部终态登记降级回运行中。注意只挡 Map
+    // 回写、不改事件投影——迟到的 running 帧仍按 running 下发，由下游
+    // terminalBackgroundTaskIds 等按 taskId 的终态闩统一丢弃，两道闸口径一致。
+    const previousStatus = rt.subagentStatusByParentToolUseId.get(parentToolUseId);
+    const wouldDowngrade = status === 'running'
+      && (previousStatus === 'completed' || previousStatus === 'failed' || previousStatus === 'stopped');
+    if (!wouldDowngrade) {
+      rt.subagentStatusByParentToolUseId.set(parentToolUseId, status);
+    }
   }
   const sdkUsage = toClaudeTaskUsage(msg.usage);
   const hostUsage = msg.subtype === 'task_notification'
