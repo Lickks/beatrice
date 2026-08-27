@@ -9,13 +9,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { ipcMain, app, BrowserWindow } from 'electron';
-import { eq, ne, and, desc, count, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { eq, ne, and, desc, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 
 import { DEFAULT_DRAFT_SESSION_TITLE, normalizeAutoTitle } from '@cindy/maker-shared/session-title';
 
 import { getDbClient } from '../client/current';
+import * as currentDb from '../client/current';
 import type { DbClient } from '../client/DbClient';
 import { sessions, messages } from '../schema';
+import { buildSessionListFlightKey, runSessionListSingleFlight } from './sessionListSingleFlight';
 import { throwIpcError, requireString, requireObject } from '../../utils/ipcValidate';
 import { resolveBusinessSessionId } from '../../sessionIds';
 import { normalizeDbAgentKind } from '../../../shared/agentKindConversion';
@@ -65,6 +67,27 @@ const log = createLogger('sessions');
 const REMOTE_EDITABLE_META = new Set(['status', 'title', 'pinnedAt']);
 const initialSessionListLogged = new Set<string>();
 const SLOW_SESSION_LIST_MS = 250;
+
+function readCurrentDbClientSnapshot(): {
+  client: DbClient;
+  userId: string;
+  clientEpoch: number;
+} | null {
+  try {
+    return currentDb.getCurrentDbClientSnapshot?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readCurrentDbClientUserId(): string | null {
+  try {
+    return currentDb.getCurrentDbClientUserId?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 type OwnerScope = ReturnType<typeof broadcastTap.captureDataOwnerBroadcastScope> | null;
 type SessionRemovalCancelOperations = (sessionId: string) => Promise<void>;
 type SessionRemovalCleanup = (sessionId: string) => Promise<void>;
@@ -497,34 +520,18 @@ export async function persistSessionFields(
 const MAX_LIMIT = 1000;
 
 /**
- * LEFT JOIN 形状下 `count()` 的目标列——必须是 `messages.session_id`，不能是 `messages.id`。
- * 当前只有单行 get/update 路径（{@link selectSessionWithCount}）用这个形状。
+ * list / get / update 共用的 messageCount：标量子查询。口径是该会话的全部 messages 行数，
+ * 不过滤 role / rewind_at / cleared_at（口径要动就得连手机端卡片上的「N 条消息」一起想，
+ * 见 maker-shared/sessionList 的 messageCountLabel）。
  *
- * 三种写法只有一种可用：
- *   - `count(messages.id)`         语义对但**回表**：id 不在任何覆盖索引里，SQLite 为取它
- *                                  必须逐行读 messages 主表。消息多的会话就是读几万行。
- *   - `count(*)`                   **语义错**：LEFT JOIN 对零消息会话也补一行，数出 1 而非 0，
- *                                  会打歪 sidebar 的「单空 New Maker 草稿」判定。
- *   - `count(messages.session_id)` 语义对且免回表：session_id 是
- *                                  idx_messages_session_created 的首列。
+ * 标量子查询没有 LEFT JOIN 补的那一行空行，无匹配时聚合返回 0，所以这里用 `count(*)` 是
+ * 安全的。仍然只扫 idx_messages_session_created（session_id 是首列），不回表。
  *
- * 代价差一个数量级。这个形状原先也用在 list 路径上（`LIMIT` 在 GROUP BY 之后才生效、削不掉
- * 扫描量，于是成本正比于 messages 表**总体积**）：4.7GB / 111 万条消息的真实库上同库同数据
- * 实测冷缓存 10.2s → 1.25s、热缓存 920ms → 73ms。list 现已另走两段式（见
- * {@link selectSessionListRows}），但 get/update 每次改标题、切模型都会跑这一条。
+ * 旧的一段式 LEFT JOIN + GROUP BY 不能图快改用 `count(*)`：LEFT JOIN 会给空会话补一行，
+ * 数出 1 而非 0，打歪 sidebar 的「单空 New Maker 草稿」判定。list 已改成两段式；get/update
+ * 也走同一条标量子查询，避免切任务时把几万行 join 进单行快照。
  *
- * 由 sessionListMessageCount 回归测试守护：它在真库上对照两种写法的 query plan（覆盖索引
- * vs 回表）与空会话语义，并静态断言生产源码用的就是这一列。
- */
-const MESSAGE_COUNT_COL = messages.sessionId;
-
-/**
- * 两段式 list 里的 messageCount：标量子查询版。口径与 `count(MESSAGE_COUNT_COL)` 完全
- * 一致——该会话的全部 messages 行数，不过滤 role / rewind_at / cleared_at（口径要动就得
- * 连手机端卡片上的「N 条消息」一起想，见 maker-shared/sessionList 的 messageCountLabel）。
- *
- * 这里用 `count(*)` 反而是安全的：标量子查询没有 LEFT JOIN 补的那一行空行，无匹配时聚合
- * 返回 0。仍然只扫 idx_messages_session_created（session_id 是首列），不回表。
+ * 由 sessionListMessageCount 回归测试守护。
  */
 const SESSION_MESSAGE_COUNT_SQL = sql<number>`(
   SELECT count(*) FROM messages m WHERE m.session_id = ${sessions.id}
@@ -543,14 +550,14 @@ const SESSION_MESSAGE_COUNT_SQL = sql<number>`(
 // 见 register.ts handleSilentStopTurnEnd)不是用户消息,渲染层显示为「已自动继续」
 // 分隔卡,预览同样不能把它当最近消息展示(session.preview 经 device-link 直达手机
 // 首页,漏了会显示一条用户没发过的消息)。按落库标记过滤,不按文本——用户真发
-// 「继续」是合法消息。json_extract 对 JSON true 返回 1;非 JSON / 缺字段返回 NULL,
-// IS NOT 1 对两者都放行。
+// 「继续」是合法消息。json_extract 对 JSON true 返回 1;缺字段返回 NULL,IS NOT 1 放行。
+// 非法 JSON 必须用 CASE 挡住 json_extract,OR json_valid 不保证短路,会整句 malformed JSON。
 const LATEST_MSG_CONTENT_SQL = sql<string | null>`(
   SELECT m.content FROM messages m
   WHERE m.session_id = ${sessions.id}
     AND m.role IN ('user', 'assistant')
     AND m.rewind_at IS NULL
-    AND (m.agent_meta IS NULL OR json_extract(m.agent_meta, '$.autoResume') IS NOT 1)
+    AND (m.agent_meta IS NULL OR CASE WHEN json_valid(m.agent_meta) THEN json_extract(m.agent_meta, '$.autoResume') END IS NOT 1)
     AND (${sessions.clearedAt} IS NULL OR m.created_at > ${sessions.clearedAt})
   ORDER BY m.created_at DESC LIMIT 1
 )`.as('latest_message_content');
@@ -559,7 +566,7 @@ const LATEST_MSG_ROLE_SQL = sql<string | null>`(
   WHERE m.session_id = ${sessions.id}
     AND m.role IN ('user', 'assistant')
     AND m.rewind_at IS NULL
-    AND (m.agent_meta IS NULL OR json_extract(m.agent_meta, '$.autoResume') IS NOT 1)
+    AND (m.agent_meta IS NULL OR CASE WHEN json_valid(m.agent_meta) THEN json_extract(m.agent_meta, '$.autoResume') END IS NOT 1)
     AND (${sessions.clearedAt} IS NULL OR m.created_at > ${sessions.clearedAt})
   ORDER BY m.created_at DESC LIMIT 1
 )`.as('latest_message_role');
@@ -1012,12 +1019,16 @@ export function registerSessionIpc(
     'local-db:sessions:list',
     async (_e, limit: unknown, status: unknown, options: unknown) => {
       const startedAt = performance.now();
-      const db = getDbClient().drizzle;
+      const snapshot = readCurrentDbClientSnapshot();
+      const db = snapshot?.client.drizzle ?? getDbClient().drizzle;
+      const userId = snapshot?.userId ?? readCurrentDbClientUserId();
+      const clientEpoch = snapshot?.clientEpoch ?? 0;
       // sidebar-card-mode: 首次 list(db 必然 ready)触发一次置顶摘要回填——
       // 老置顶会话没有 turn-done 触发点。模块内部 once 守卫 + 串行 + swallow。
       void import('../../sessionTaskSummary.js').then((m) => m.backfillPinnedSessionSummaries());
       const cap = clampLimit(limit, 20);
       const includePinned = shouldIncludePinnedSessions(options);
+      const fresh = shouldBypassSessionListSingleFlight(options);
       // 支持 Sidebar Filter 的 Active/Archived/All status 过滤。
       //   - 'active' / 'archived' → WHERE status = ?
       //   - 'all' / undefined / 其它非法值 → WHERE status != 'deleted'
@@ -1025,33 +1036,49 @@ export function registerSessionIpc(
       //      listSessions 行为一致：'all' 白名单 ['active','archived']）
       const statusFilter: 'active' | 'archived' | null =
         status === 'active' || status === 'archived' ? status : null;
-      // 按 DESKTOP_VISIBLE_SESSION_SOURCES 白名单过滤 — 包含 IM 渠道
-      // (feishu/slack/discord)与本机自动化(scheduler/learn/shared);
-      // feishu 会话以「对话」分组展示(workspaceKind='dialogue')。
-      const sourceFilter = inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES);
-      const statusWhere = () =>
-        statusFilter ? eq(sessions.status, statusFilter) : ne(sessions.status, 'deleted');
-      const rows = await selectSessionListRows(db, and(sourceFilter, statusWhere()), cap);
+      const loadRows = async () => {
+        // 按 DESKTOP_VISIBLE_SESSION_SOURCES 白名单过滤 — 包含 IM 渠道
+        // (feishu/slack/discord)与本机自动化(scheduler/learn/shared);
+        // feishu 会话以「对话」分组展示(workspaceKind='dialogue')。
+        const sourceFilter = inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES);
+        const statusWhere = () =>
+          statusFilter ? eq(sessions.status, statusFilter) : ne(sessions.status, 'deleted');
+        const rows = await selectSessionListRows(db, and(sourceFilter, statusWhere()), cap);
 
-      let mergedRows = rows;
-      if (includePinned) {
-        const pinnedRows = await selectSessionListRows(
-          db,
-          and(sourceFilter, statusWhere(), isNotNull(sessions.pinnedAt)),
-          null,
+        let mergedRows = rows;
+        if (includePinned) {
+          const pinnedRows = await selectSessionListRows(
+            db,
+            and(sourceFilter, statusWhere(), isNotNull(sessions.pinnedAt)),
+            null,
+          );
+          mergedRows = mergeSessionListRows(rows, pinnedRows);
+        }
+
+        return mergedRows.map((r) =>
+          sessionToCamel({
+            ...r.session,
+            messageCount: r.messageCount,
+            latestMessageContent: r.latestMessageContent,
+            latestMessageRole: r.latestMessageRole,
+          }),
         );
-        mergedRows = mergeSessionListRows(rows, pinnedRows);
-      }
-
-      const queryFinishedAt = performance.now();
-      const result = mergedRows.map((r) =>
-        sessionToCamel({
-          ...r.session,
-          messageCount: r.messageCount,
-          latestMessageContent: r.latestMessageContent,
-          latestMessageRole: r.latestMessageRole,
-        }),
-      );
+      };
+      // key 用同一快照上的 userId + clientEpoch + 归一化参数。
+      // forceRefresh / status 重拉带 fresh，不并入写前那次查询。
+      const result =
+        userId && !fresh
+          ? await runSessionListSingleFlight(
+              buildSessionListFlightKey({
+                userId,
+                clientEpoch,
+                cap,
+                statusFilter,
+                includePinned,
+              }),
+              loadRows,
+            )
+          : await loadRows();
       const finishedAt = performance.now();
       const filter = statusFilter ?? 'all';
       const elapsedMs = Math.round(finishedAt - startedAt);
@@ -1061,8 +1088,8 @@ export function registerSessionIpc(
         cap,
         includePinned,
         rows: result.length,
-        queryElapsedMs: Math.round(queryFinishedAt - startedAt),
-        mapElapsedMs: Math.round(finishedAt - queryFinishedAt),
+        queryElapsedMs: elapsedMs,
+        mapElapsedMs: 0,
         elapsedMs,
       });
       const logScope = readSessionListLogScope() ?? 'unscoped';
@@ -1918,9 +1945,8 @@ const SESSION_LIST_SORT_SQL = sql`MAX(COALESCE(${sessions.userSendAt}, 0), COALE
  *      CTE 是单条语句、单一致性快照。
  *   2. 参数——`IN (...)` 要绑 cap 个参数（当前 MAX_LIMIT=1000），CTE 只绑一个 limit。
  *
- * messageCount 在这里是**标量子查询**里的 `count(*)`，与一段式的 `count(MESSAGE_COUNT_COL)`
- * 语义一致：无匹配行时聚合返回 0，不存在 LEFT JOIN 那个"空会话数出 1"的坑（那也是为什么
- * 一段式不能图快改用 `count(*)`）。它同样只扫 idx_messages_session_created，不回表。
+ * messageCount 在这里是**标量子查询**里的 `count(*)`：无匹配行时聚合返回 0，不存在 LEFT JOIN
+ * 那个"空会话数出 1"的坑。它同样只扫 idx_messages_session_created，不回表。
  *
  * @param where 行过滤条件，同时作用于 CTE 与主查询（CTE 决定取哪些、主查询决定算哪些）。
  * @param cap   取前 N 行；`null` = 不限（置顶补齐分支用，pinned 行数天然很少）。
@@ -1952,11 +1978,9 @@ function selectSessionListRows(
     .orderBy(desc(SESSION_LIST_SORT_SQL));
 }
 
-/** 单行 SELECT + messages count：LEFT JOIN + GROUP BY 保证 0 条消息时 count 为 0。
+/** 单行 SELECT + 标量 count / preview：与 list 同口径，不 JOIN 该会话全部消息。
  *  preview 子查询同步带出——get/update 路径返回的 Session 会整体替换 store 里的行，
- *  缺字段会把列表查询带回的 preview 冲掉。
- *  count 目标列同 list 路径走 {@link MESSAGE_COUNT_COL}：这里虽只数一个会话，但消息多的
- *  会话回表一样要读几万行主表，而 get/update 在每次改标题、切模型后都会跑。 */
+ *  缺字段会把列表查询带回的 preview 冲掉。 */
 async function selectSessionWithCount(
   db: DbClient['drizzle'],
   id: string,
@@ -1964,14 +1988,12 @@ async function selectSessionWithCount(
   const [r] = await db
     .select({
       session: sessions,
-      messageCount: count(MESSAGE_COUNT_COL),
+      messageCount: SESSION_MESSAGE_COUNT_SQL,
       latestMessageContent: LATEST_MSG_CONTENT_SQL,
       latestMessageRole: LATEST_MSG_ROLE_SQL,
     })
     .from(sessions)
-    .leftJoin(messages, eq(messages.sessionId, sessions.id))
     .where(eq(sessions.id, id))
-    .groupBy(sessions.id)
     .limit(1);
   if (!r) return undefined;
   return {
@@ -1993,6 +2015,14 @@ function shouldIncludePinnedSessions(options: unknown): boolean {
     options &&
     typeof options === 'object' &&
     (options as { includePinned?: unknown }).includePinned === true
+  );
+}
+
+function shouldBypassSessionListSingleFlight(options: unknown): boolean {
+  return !!(
+    options &&
+    typeof options === 'object' &&
+    (options as { fresh?: unknown }).fresh === true
   );
 }
 
