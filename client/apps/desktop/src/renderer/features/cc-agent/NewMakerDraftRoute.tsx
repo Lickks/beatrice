@@ -3732,18 +3732,6 @@ export function NewMakerDraftRoute() {
           // Send 流程会先 createSession (本段下方) 创建 Lead,然后立刻调 enableOrca
           // 拉起 Worker (见下方 "F-COLLAB: draft 阶段开了协同模式" 段)。
 
-          const sessionId = makeDraftSessionId();
-          const optimisticTitle = optimisticFirstMessageTitle(
-            message,
-            files,
-            mentions,
-            opts,
-            autoTitleLabels,
-          );
-          if (optimisticTitle) {
-            emitAutoTitlePreview(sessionId, optimisticTitle);
-            optimisticTitleSessionId = sessionId;
-          }
           const workingDir = selectedWorkingDir;
           const warmupKey = workingDir && effectiveRemoteHostId
             ? [
@@ -3774,6 +3762,20 @@ export function NewMakerDraftRoute() {
           // 取用成功时 refs 已被清空,这里是 no-op。
           if (!warmedId) discardWarmupSession();
           const sessionId = warmedId ?? makeDraftSessionId();
+          // 乐观标题必须挂在最终 sessionId 上 —— 预热命中时会话 id 来自
+          // takeAwbWarmupSessionId,先前那份「另起一个 id 再发预览」的写法既让
+          // 预览落到一个没人用的会话上,又和下面这行重复声明,构建直接失败。
+          const optimisticTitle = optimisticFirstMessageTitle(
+            message,
+            files,
+            mentions,
+            opts,
+            autoTitleLabels,
+          );
+          if (optimisticTitle) {
+            emitAutoTitlePreview(sessionId, optimisticTitle);
+            optimisticTitleSessionId = sessionId;
+          }
           const wt = selectedWorktree;
           // 生效条件 = 勾选 && baseRepo 已就绪。上面的发送门已阻止不完整状态；
           // 这里保留完整条件作创建副作用前的防御，且始终不改写勾选记忆。

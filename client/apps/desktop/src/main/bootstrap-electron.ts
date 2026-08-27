@@ -18,6 +18,7 @@ import {
   type WebContents,
 } from 'electron';
 import { resolveVibrancyConfig } from './vibrancyConfig';
+import { rememberResolvedAppTheme } from './resolved-app-theme.js';
 import { applyVibrancyToSecondaryWindows } from './secondary-windows';
 import { lockWindowTitle } from './windowTitle';
 import path from 'node:path';
@@ -3390,6 +3391,9 @@ const registerIpcHandlers = () => {
   }
 
   ipcMain.on('theme:apply-vibrancy', (_event, payload: { familyId: string; isDark: boolean }) => {
+    // 记下渲染进程解析出的主题:之后才创建的窗口(如 Review 授权确认窗)拿不到
+    // 渲染态,只能靠这份快照,否则会退回系统主题、和主窗口深浅不一致。
+    rememberResolvedAppTheme(payload.isDark);
     applyWindowVibrancy(payload.familyId, payload.isDark);
   });
 
