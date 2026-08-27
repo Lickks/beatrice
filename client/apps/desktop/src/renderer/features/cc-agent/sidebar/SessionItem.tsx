@@ -943,7 +943,7 @@ export const SessionItem = memo(function SessionItem({
         //   indented=true → 左 22px（Project Sessions 缩进,比顶层深一档;
         //     2026-07 用户定稿在 18px 基础上再 +4px 加深层级)
         //   indented=false → 左 12px（Pinned / Unclassified / Dialogue 段）
-        // 右侧固定槽位显示最近活动时间；hover 时 archive 快捷按钮覆盖同一槽位。
+        // 右侧信息槽按内容收缩；hover 时 archive 快捷按钮覆盖同一槽位。
         indented ? 'pl-[22px] pr-2' : 'pl-3 pr-2',
         // 注意:不加 transition-colors —— 行 bg 的 hover/active 变化要瞬时,
         // 否则归档/取消归档后 DOM 列表重排,原 hover bg 在前一个屏幕位置上要
