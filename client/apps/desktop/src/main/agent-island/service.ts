@@ -168,7 +168,8 @@ interface AgentIslandUserPromptDebugMeta {
 export interface AgentIslandServiceDeps {
   getMainWindow: () => BrowserWindow | null;
   nativeHost?: AgentIslandNativeRenderer;
-  /** Main-process upgrade window used to classify remote daemon shutdowns. */
+  /** 进程内的任务活动消费方,例如硬件状态灯。 */
+  onSessionActivityChange?: (activity: readonly AgentIslandSessionActivity[]) => void;
 }
 
 interface AgentIslandNativeRenderer {
@@ -1543,6 +1544,16 @@ export class AgentIslandService {
       }
     }
     this.sessionActivitySubscriptionCursor = next;
+  }
+
+  private notifySessionActivityConsumer(activity: readonly AgentIslandSessionActivity[]): void {
+    try {
+      this.deps.onSessionActivityChange?.(activity);
+    } catch (error) {
+      log.warn('process-local session activity consumer failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private emitSessionActivityToRenderer(): void {
