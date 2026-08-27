@@ -218,8 +218,12 @@ def alias_models() -> dict[str, str]:
     ids = gateway_model_ids()
     if not ids:
         return {}
-    primary = ids[0]
-    lite = next((mid for mid in ids if is_lite_model(mid)), primary)
+    # sonnet / opus 是大模型别名,haiku 是小模型别名 —— 按档位分,不要都取清单第一个
+    # (网关清单顺序是任意的,第一个可能正好是个 flash)。某一档为空时互相顶上。
+    lite = next((mid for mid in ids if is_lite_model(mid)), None)
+    full = next((mid for mid in ids if not is_lite_model(mid)), None)
+    primary = full or lite
+    lite = lite or primary
     pinned = ps.oneshot_model()
     if pinned and pinned in ids:
         lite = pinned

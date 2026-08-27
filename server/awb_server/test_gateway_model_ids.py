@@ -49,13 +49,26 @@ def test_list_models_does_not_poison_the_gateway_cache(
     assert models.gateway_model_ids() == before
 
 
-def test_alias_models_only_names_models_the_gateway_has() -> None:
-    """Claude 的 sonnet/haiku/opus 别名必须落在网关真有的模型上,否则子进程 404。"""
+def test_alias_models_split_by_tier() -> None:
+    """sonnet/opus 是大模型别名,haiku 是小的 —— 别把三个都指到清单第一个。
+
+    网关清单顺序是任意的:这里第一个恰好是 mini,全取第一个会让 sonnet/opus 落到
+    轻量档上。而且别名必须落在网关真有的模型上,否则 Claude 子进程 404。
+    """
     aliases = models.alias_models()
-    assert aliases["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-a-mini"
-    assert aliases["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "real-a-mini"
-    # haiku 走轻量档。
+    assert aliases["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-b"
+    assert aliases["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "real-b"
     assert aliases["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "real-a-mini"
+
+
+def test_alias_models_cover_a_single_tier_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    """网关只有轻量档时三个别名都指它,不能留空导致 Claude 去要真实 anthropic 名。"""
+    monkeypatch.setattr(models, "gateway_model_ids", lambda: ["only-mini"])
+    assert models.alias_models() == {
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "only-mini",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "only-mini",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "only-mini",
+    }
 
 
 def test_pinned_oneshot_model_takes_the_haiku_alias(
@@ -63,7 +76,8 @@ def test_pinned_oneshot_model_takes_the_haiku_alias(
 ) -> None:
     monkeypatch.setattr(platset, "oneshot_model", lambda: "real-b")
     assert models.alias_models()["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "real-b"
-    assert models.alias_models()["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-a-mini"
+    # 指定辅助模型只接管 haiku 这一档,大模型别名不受影响。
+    assert models.alias_models()["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "real-b"
 
 
 def test_no_gateway_list_means_no_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
