@@ -1178,7 +1178,10 @@ export function registerRenderPdfTool(
                 right: DEFAULT_MARGIN_INCHES,
               };
 
-        const renderInput = sourcePath
+        // 本机分支里 sourcePath 恒等于 `hasPath ? ... : undefined`,AWB 分支拿到的
+        // 也是已经校验过的远端字节 —— 两边都用 hasPath 判定即可。sourcePath 现在
+        // 只活在本机分支的块作用域里,这里不能再引用它。
+        const renderInput = hasPath
           ? {
               // The host must consume the exact bytes already checked above.
               // Local task resources have already been converted to data:
