@@ -779,8 +779,7 @@ export function AutomationSessionGroupItem({
               onMoveSession,
               projectOptions,
               indented,
-              matchIndices: matchMap?.get(session.id),
-              sourceLabel: sourceLabelMap?.get(session.id),
+              matchIndices: matchMap?.get(session.id),              sourceLabel: sourceLabelMap?.get(session.id),
             };
 
             return sessionVariant === 'list' ? (
@@ -792,8 +791,7 @@ export function AutomationSessionGroupItem({
                 hideBottomDivider={nextHighlighted}
               />
             ) : (
-              <SessionItem key={session.id} {...commonProps} insideAutomationGroup />
-            );
+              <SessionItem key={session.id} {...commonProps} insideAutomationGroup />            );
           })}
           {!showAll && childView.isOverflowing && (
             <button
