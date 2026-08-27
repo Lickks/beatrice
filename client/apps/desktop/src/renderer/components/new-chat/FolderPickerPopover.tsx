@@ -10,6 +10,7 @@ import {
   Server,
   X,
 } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -186,19 +187,29 @@ export function FolderPickerPopover({
   const effectiveProjectOptions = projectOptions ?? [];
   const recentFolders =
     open && !isProjectPicker && !hideLocalWorkspaceActions ? getRecentFolders() : [];
+  const selectionPendingRef = useRef(false);
+  const [selectionPending, setSelectionPending] = useState(false);
 
   const handleSelectPath = async (
     folderPath: string,
     source: FolderPickerSelectSource,
     option?: FolderPickerOption,
   ): Promise<void> => {
+    // The popover stays open while onSelect persists its target. Guard before
+    // the first await so a rapid second click cannot be silently rejected by
+    // the parent and then close the popover as though that newer choice won.
+    if (selectionPendingRef.current) return;
+    selectionPendingRef.current = true;
+    setSelectionPending(true);
     try {
       await onSelect(folderPath, source, option);
     } finally {
+      selectionPendingRef.current = false;
+      setSelectionPending(false);
       // Selection callbacks may persist the directory before handing a pending
       // send back to the parent. Close only after that hand-off completes so a
       // controlled popover cannot clear the pending payload first.
-    onOpenChange(false);
+      onOpenChange(false);
     }
   };
 
@@ -238,6 +249,7 @@ const canRemove = project.awbWorkspace
       >
         <button
           type="button"
+          disabled={selectionPending}
           onClick={() => handleSelectPath(project.path, 'project', project)}
           className={cn(
             'flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left',
@@ -281,6 +293,7 @@ const canRemove = project.awbWorkspace
         {canRemove && (
           <button
             type="button"
+            disabled={selectionPending}
             aria-label={
               project.awbWorkspace
                 ? t('ccAgent.sidebar.projectAction.deleteAwbProject')
@@ -386,6 +399,7 @@ const canRemove = project.awbWorkspace
           'border border-[var(--folder-picker-border)]',
         )}
         onWheel={handleFolderPickerWheel}
+        aria-busy={selectionPending}
       >
         {isProjectPicker && (
           <>
@@ -396,6 +410,7 @@ const canRemove = project.awbWorkspace
             </div>
             <button
               type="button"
+              disabled={selectionPending}
               onClick={() => handleSelectPath('', 'dialogue')}
               className={cn(
                 'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
@@ -440,6 +455,7 @@ const canRemove = project.awbWorkspace
                       {deviceScope.retry && (
                         <button
                           type="button"
+                          disabled={selectionPending}
                           onClick={deviceScope.retry}
                           className="mt-1 inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium text-[var(--error-fg-strong)] hover:bg-[var(--surface-hover)]"
                         >
@@ -462,6 +478,7 @@ const canRemove = project.awbWorkspace
                   </span>
                   <button
                     type="button"
+                    disabled={selectionPending}
                     onClick={() => {
                       onAddRemoteProject(deviceScope.deviceId);
                       onOpenChange(false);
@@ -498,6 +515,7 @@ const canRemove = project.awbWorkspace
                 <button
                   key={folder.path}
                   type="button"
+                  disabled={selectionPending}
                   onClick={() => handleSelectPath(folder.path, 'recent')}
                   className={cn(
                     'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
@@ -526,6 +544,7 @@ const canRemove = project.awbWorkspace
         {(!hideLocalWorkspaceActions || deviceScope || onImportLocalFolder) && (
           <button
             type="button"
+            disabled={selectionPending}
             onClick={handleChooseDifferent}
             className={cn(
               'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
@@ -561,6 +580,7 @@ const canRemove = project.awbWorkspace
         {isProjectPicker && onAddRemoteProject && !deviceScope && (
           <button
             type="button"
+            disabled={selectionPending}
             onClick={() => {
               onAddRemoteProject();
               onOpenChange(false);
