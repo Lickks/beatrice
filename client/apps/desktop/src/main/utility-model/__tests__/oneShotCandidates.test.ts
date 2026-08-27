@@ -11,6 +11,13 @@ vi.mock('electron', () => ({
   },
 }));
 
+// 本文件测的是**本机候选链**(读本机 key、直连 provider endpoint)。AWB 产品模式
+// 默认 ON,那条分流会在入口就把请求送去 Server RPC,本机链一行都跑不到 —— 这里
+// 显式关掉,分流本身由 awbUtilityText.test.ts 覆盖。
+vi.mock('../../../shared/awbProductMode.js', () => ({
+  isAwbProductModeEnabled: () => false,
+}));
+
 vi.mock('../UtilityModelSelection.js', () => ({
   getUtilityModelChainProfiles: vi.fn(),
 }));

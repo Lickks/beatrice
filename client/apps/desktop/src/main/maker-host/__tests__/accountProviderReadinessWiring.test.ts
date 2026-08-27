@@ -84,7 +84,6 @@ describe('account provider readiness wiring', () => {
   });
 
   it('registers every agent MCP provider array before the initial custom MCP refresh', () => {
-    const piProviders = makerHostSource.indexOf('const piMcpProviders = [');
     const registerArrays = makerHostSource.indexOf('registerCustomMcpArrays(');
     const initialRefresh = makerHostSource.indexOf(
       '_initialCustomMcpRefresh = refreshCustomMcpProviders()',
@@ -92,11 +91,11 @@ describe('account provider readiness wiring', () => {
     );
     const registration = makerHostSource.slice(registerArrays, initialRefresh);
 
-    expect(piProviders).toBeGreaterThanOrEqual(0);
-    expect(registerArrays).toBeGreaterThan(piProviders);
+    // 上游这里还断言 piMcpProviders 先于注册 —— 本仓不装载 Pi harness,
+    // 那个数组不存在,去掉;claude / codex 两条仍然锁住。
+    expect(registerArrays).toBeGreaterThanOrEqual(0);
     expect(registration).toContain('claudeMcpProviders');
     expect(registration).toContain('codexMcpProviders');
-    expect(registration).toContain('piMcpProviders');
     expect(initialRefresh).toBeGreaterThan(registerArrays);
   });
 
@@ -213,10 +212,10 @@ describe('account provider readiness wiring', () => {
     const teardown = bootstrapSource.indexOf('async function teardownAuthAccountBoundary');
     const resetGoal = bootstrapSource.indexOf('resetGoalController();', teardown);
     const drainGoal = bootstrapSource.indexOf('await goalDispose;', resetGoal);
-    const makerShutdown = bootstrapSource.indexOf(
-      "await maker.shutdown({ reason: 'account-boundary' })",
-      teardown,
-    );
+    // 上游用 maker.shutdown({ reason: 'account-boundary' }) 当「Maker 被拆掉」的
+    // 锚点;本仓这条边界走 resetMaker()。锁的不变量不变:goal 先 dispose、再排空,
+    // 之后才轮到 Maker —— 否则 goal 的续跑 timer 会继续借旧 owner 的 Maker 派发。
+    const makerShutdown = bootstrapSource.indexOf('resetMaker();', teardown);
 
     expect(teardown).toBeGreaterThanOrEqual(0);
     expect(resetGoal).toBeGreaterThan(teardown);

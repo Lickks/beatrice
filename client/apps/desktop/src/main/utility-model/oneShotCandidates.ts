@@ -17,6 +17,7 @@ import { readModelDisableOverrides } from '../maker-host/model-disable-store.js'
 import { isModelDisabled, isProviderDisabled } from '@cindy/model-providers';
 import { isProviderRouteMutationInProgress } from '../maker-host/provider-route.js';
 import { effectiveXdGatewayBaseUrl } from '../model-access/effectiveEndpoint.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
 import { readCustomProviderKey } from '../secrets/providerSecretStore.js';
 import { getUtilityModelChainProfiles } from './UtilityModelSelection.js';
 import { getUtilityModelProfile, isUtilityModelProviderKind } from '../../shared/utilityModelProfiles.js';
@@ -29,6 +30,9 @@ import type {
 } from '../../shared/utilityTextResult.js';
 
 const log = createLogger('utility-model:one-shot');
+
+/** AWB 下所有辅助调用的来源标识:诊断里用它和本机 provider 区分开。 */
+const AWB_UTILITY_PROVIDER_ID = 'awb-server';
 
 /**
  * 实现了 `Agent.oneShot` 的 agent 集合(当前 claude-code / codex)。PiAgent 继承 BaseAgent
@@ -227,6 +231,66 @@ async function resolveUtilityTextCandidates(
   return { candidates, attempts };
 }
 
+/**
+ * AWB 产品模式:桌面端手里没有任何模型凭据(聊天走 Server 上的 cc-mgr),下面
+ * 整条「读本机 key / 直连 provider endpoint」的候选链一条都走不通,结果是这些
+ * 辅助功能(起标题 / 摘要 / help 路由 / hook 脚本 / Auto 审阅)全部静默降级。
+ *
+ * 改走 Server 的 model_oneshot RPC:平台凭据只在 Server 侧使用,operator 拿自己的
+ * token 鉴权,用量记在 operator 名下,Server 侧另有独立限流桶。
+ *
+ * 模型交给 Server 决定:
+ *   - 带 model(Auto 审阅显式传会话模型)→ Server 校验它在 catalog 里后照用;
+ *   - 不带(起标题这类碎活)→ Server 落 lite 档(flash / lite / mini / haiku / nano)。
+ * 客户端不做这个分类,也就没法绕过。
+ */
+async function requestAwbServerText(
+  prompt: string,
+  opts?: UtilityTextRequestOptions,
+): Promise<UtilityTextResult> {
+  const model = opts?.model?.trim() || '';
+  // 失败诊断里只放路由元信息,不放 prompt / 响应体 / 任何凭据。
+  const attemptBase = {
+    providerId: AWB_UTILITY_PROVIDER_ID,
+    model,
+    transport: 'litellm-chat-completions' as const,
+  };
+  try {
+    const { awbModelOneShot } = await import('../awb/modelOneShot.js');
+    const text = await awbModelOneShot({
+      prompt,
+      ...(opts?.maxTokens === undefined ? {} : { maxTokens: opts.maxTokens }),
+      ...(model ? { model } : {}),
+    });
+    if (!text) {
+      return {
+        ok: false,
+        reason: 'empty_response',
+        attempts: [{ ...attemptBase, status: 'failed', reason: 'empty_response' }],
+      };
+    }
+    return {
+      ok: true,
+      text,
+      providerId: AWB_UTILITY_PROVIDER_ID,
+      model,
+      transport: 'litellm-chat-completions',
+    };
+  } catch (error) {
+    // Server 侧的限流 / 模型不在 catalog / 未登录都落这里。调用方各自有静默降级
+    // 分支,这里只留一条可诊断的日志,不抛。
+    log.warn('awb utility text failed', {
+      model: model || null,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return {
+      ok: false,
+      reason: 'all_candidates_failed',
+      attempts: [{ ...attemptBase, status: 'failed', reason: 'request_failed' }],
+    };
+  }
+}
+
 export async function requestUtilityText(
   maker: Maker,
   prompt: string,
@@ -234,6 +298,7 @@ export async function requestUtilityText(
     capability?: UtilityTextCapability;
   },
 ): Promise<UtilityTextResult> {
+  if (isAwbProductModeEnabled()) return requestAwbServerText(prompt, opts);
   const explicitProviderId = opts?.providerId?.trim()
     || inferUniqueProviderId(opts?.agentKind, opts?.model);
   if (explicitProviderId) {
