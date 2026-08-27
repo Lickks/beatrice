@@ -158,11 +158,16 @@ describe('Shared create project picker', () => {
     );
     const handler = newMakerDraftRouteSource.slice(handlerStart, handlerEnd);
 
-    expect(handler).toContain("source !== 'dialogue' && !effectiveDeviceLinkDeviceId");
+    // 上游把两个条件写成一行;本仓产品模式下 dialogue 要绑 Server default 工作区,
+    // 所以先 early-return,再由设备判据把住恢复路径。语义等价,分两步。
+    expect(handler).toMatch(/if \(source === 'dialogue'\) \{[\s\S]*?return;\s*\}/);
+    expect(handler).toContain('if (!effectiveDeviceLinkDeviceId) {');
     expect(handler).toContain('await requestSidebarProjectRestore(localProjectKey)');
     expect(handler).toContain('selectionSeq !== modePickerSelectionSeqRef.current');
+    // 恢复必须先于把新目录写进草稿(本仓 dialogue 已在上面 early-return,
+    // 这里的落点就是裸的 handleWorkingDirChange(path))。
     expect(handler.indexOf('await requestSidebarProjectRestore(localProjectKey)')).toBeLessThan(
-      handler.indexOf("handleWorkingDirChange(source === 'dialogue' ? null : path)"),
+      handler.lastIndexOf('handleWorkingDirChange(path);'),
     );
     expect(sidebarUpperSource).toContain('registerSidebarProjectRestoreHandler((projectKey) =>');
     expect(sidebarUpperSource).toContain('restoreSelectedHiddenProject({');

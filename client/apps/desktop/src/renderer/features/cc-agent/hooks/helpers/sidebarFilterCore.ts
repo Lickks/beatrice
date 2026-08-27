@@ -41,7 +41,12 @@ export const MANUAL_PROJECT_ORDER_KEY = 'cc-agent.sidebar.filter.manualProjectOr
 export const MANUAL_PINNED_ORDER_KEY = 'cc-agent.sidebar.pinnedSessionOrder';
 
 export type FilterStatus = 'active' | 'archived' | 'all';
-/** 'all' 字符串字面量 = 选中"全部"；string[] = 仅显示其中的 normalized workingDir。 */
+/**
+ * 项目筛选里的「对话」哨兵 = 无项目归属的任务。不是真实 projectKey,
+ * 不能走路径归一化,也不能被项目 GC 清掉。
+ */
+export const DIALOGUE_FILTER_KEY = 'dialogue';
+/** 'all' 字符串字面量 = 选中"全部"；string[] = 勾选的 projectKey 和/或 DIALOGUE_FILTER_KEY。 */
 export type FilterProjects = 'all' | string[];
 /** M41: vendor filter — 'all' = 全部；'cc' = 仅 Claude；'codex' = 仅 Codex。 */
 export type FilterVendor = 'all' | 'cc' | 'codex';
