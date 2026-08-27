@@ -355,6 +355,7 @@ export type ControlSettings = {
     default_model?: string | null;
   };
   subscription?: { default_model?: string | null };
+  oneshot?: { model?: string | null };
   runtime?: { permission_mode?: string; permission_modes?: string[] };
   ccmgr?: {
     max_live_sessions?: number;
@@ -411,6 +412,7 @@ export type ControlSettingsPatch = {
   clear_gateway_api_key?: boolean;
   gateway_default_model?: string;
   subscription_default_model?: string;
+  oneshot_model?: string;
   permission_mode?: string;
   ccmgr_max_live_sessions?: number;
   ccmgr_session_idle_ms?: number;

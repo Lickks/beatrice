@@ -22,6 +22,7 @@ KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
 KEY_GATEWAY_MODEL = "gateway.default_model"
 KEY_SUB_MODEL = "subscription.default_model"
+KEY_ONESHOT_MODEL = "oneshot.model"
 KEY_PERMISSION = "runtime.permission_mode"
 KEY_CCMGR_MAX = "ccmgr.max_live_sessions"
 KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
@@ -202,6 +203,19 @@ def gateway_default_model() -> str:
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
     return _env_str("ANTHROPIC_MODEL", "AWB_CLAUDE_MODEL") or "deepseek-v4-flash"
+
+
+def oneshot_model() -> str:
+    """指定辅助模型(起标题 / 摘要 / help / 审阅这类碎活)。
+
+    空 = 不指定,由 ``model_oneshot`` 按「网关清单 + 轻量档优先」自己排候选。
+    配了就排在候选链最前面,后面的兜底仍然保留 —— 指定的那个被网关下掉时不至于
+    让全部辅助功能一起哑掉。
+    """
+    raw = _unwrap(_read(KEY_ONESHOT_MODEL))
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return _env_str("AWB_ONESHOT_MODEL")
 
 
 def subscription_default_model() -> str:
@@ -683,6 +697,9 @@ def snapshot() -> dict[str, Any]:
         "subscription": {
             "default_model": subscription_default_model(),
         },
+        "oneshot": {
+            "model": oneshot_model() or None,
+        },
         "runtime": {
             "permission_mode": permission_mode(),
             "permission_modes": list(PERMISSION_MODES),
@@ -728,6 +745,7 @@ def snapshot() -> dict[str, Any]:
             "subscription_default_model": _source(
                 KEY_SUB_MODEL, bool(_env_str("AWB_CLAUDE_SUBSCRIPTION_MODEL"))
             ),
+            "oneshot_model": _source(KEY_ONESHOT_MODEL, bool(_env_str("AWB_ONESHOT_MODEL"))),
             "permission_mode": _source(
                 KEY_PERMISSION, bool(_env_str("AWB_CLAUDE_PERMISSION_MODE"))
             ),
@@ -814,6 +832,19 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         mid = _normalize_model(str(patch["gateway_default_model"]), field="gateway_default_model")
         _write(KEY_GATEWAY_MODEL, mid, actor=actor)
         changed.append("gateway_default_model")
+
+    if "oneshot_model" in patch and patch["oneshot_model"] is not None:
+        # 空串 = 清除指定,回到「网关清单 + 轻量档优先」自动排候选。
+        raw_oneshot = str(patch["oneshot_model"]).strip()
+        if raw_oneshot:
+            _write(
+                KEY_ONESHOT_MODEL,
+                _normalize_model(raw_oneshot, field="oneshot_model"),
+                actor=actor,
+            )
+        else:
+            _delete(KEY_ONESHOT_MODEL)
+        changed.append("oneshot_model")
 
     if "subscription_default_model" in patch and patch["subscription_default_model"] is not None:
         mid = _normalize_model(

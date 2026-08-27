@@ -445,9 +445,13 @@ async function awbOneShotResult(args: OneShotRequest): Promise<TitleOneShotResul
   const startedAt = Date.now();
   try {
     const { awbModelOneShot } = await import('../awb/modelOneShot.js');
+    // 不套 TITLE_MAX_TOKENS(32):那是给 haiku / gpt-mini 这类非推理模型定的,而
+    // Server 挑的轻量档常常是推理模型 —— 32 token 全花在思考上,返回一个空的 text
+    // block,整条链退化成「模型返回空响应」。缺省交给 Server(256),标题实际就十几
+    // 个 token,上限不是计费量。显式给了预算的调用方(提交信息)照传。
     const raw = await awbModelOneShot({
       prompt: args.prompt,
-      maxTokens: args.maxTokens ?? TITLE_MAX_TOKENS,
+      ...(args.maxTokens === undefined ? {} : { maxTokens: args.maxTokens }),
     });
     const body = shapeOneShotOutput(raw ?? '', outputMode);
     if (!body) {

@@ -111,7 +111,7 @@ class NodeOperations:
     SETTINGS_PATCH_KEYS = {
         "auth_mode",
         "gateway_base_url", "gateway_api_key", "clear_gateway_api_key", "gateway_default_model",
-        "subscription_default_model", "model_overrides",
+        "subscription_default_model", "oneshot_model", "model_overrides",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         "permission_mode", "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "rate_limit_enabled", "rate_limit_max",

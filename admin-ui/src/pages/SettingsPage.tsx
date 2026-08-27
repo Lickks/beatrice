@@ -30,6 +30,7 @@ type FormState = {
   gatewayKey: string;
   gatewayModel: string;
   subscriptionModel: string;
+  oneshotModel: string;
   permissionMode: string;
   maxLiveSessions: string;
   sessionIdleMinutes: string;
@@ -111,6 +112,7 @@ function toForm(settings: ControlSettings): FormState {
     gatewayKey: settings.gateway?.api_key || "",
     gatewayModel: settings.gateway?.default_model || "",
     subscriptionModel: settings.subscription?.default_model || "",
+    oneshotModel: settings.oneshot?.model || "",
     permissionMode: settings.runtime?.permission_mode || "ask",
     maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
     sessionIdleMinutes: String(Math.round((settings.ccmgr?.session_idle_ms ?? 1_800_000) / 60_000)),
@@ -338,6 +340,7 @@ export default function SettingsPage() {
       gateway_base_url: form.gatewayUrl.trim(),
       gateway_default_model: form.gatewayModel.trim(),
       subscription_default_model: form.subscriptionModel.trim(),
+      oneshot_model: form.oneshotModel.trim(),
     };
     if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
     void save(patch, "认证模式已保存");
@@ -541,6 +544,7 @@ export default function SettingsPage() {
         {isGatewayMode
           ? <label>网关默认模型<input list="global-models" value={form.gatewayModel} onChange={(event) => setField("gatewayModel", event.target.value)} /></label>
           : <label>订阅默认模型<input list="global-models" value={form.subscriptionModel} onChange={(event) => setField("subscriptionModel", event.target.value)} /></label>}
+        <label>辅助模型<input list="global-models" value={form.oneshotModel} onChange={(event) => setField("oneshotModel", event.target.value)} placeholder="留空 = 自动挑最轻量的" /><small>起标题 / 任务摘要 / help / 审阅这类碎活用。留空时按网关清单里的轻量档自动排候选；指定后它排最前，仍保留兜底。</small></label>
         <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
       </div>
       {isGatewayMode && <div className="row" style={{ marginTop: ".8rem" }}>

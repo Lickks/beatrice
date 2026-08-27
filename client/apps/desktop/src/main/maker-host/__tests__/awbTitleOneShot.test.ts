@@ -64,6 +64,14 @@ describe('awb title one-shot', () => {
     expect(h.oneShot.mock.calls[0]?.[0]).not.toHaveProperty('model');
   });
 
+  it('does not force the 32-token title budget on a reasoning model', async () => {
+    // 32 是给本机 haiku / gpt-mini 定的。Server 侧的轻量档常是推理模型,32 token
+    // 会全花在思考上、返回空 text block —— 缺省交给 Server 的预算。
+    h.oneShot.mockResolvedValue('标题');
+    await generateTitleViaProviderResult(args, deps);
+    expect(h.oneShot.mock.calls[0]?.[0]).not.toHaveProperty('maxTokens');
+  });
+
   it('keeps the title contract: single line, no wrapper, 40 chars', async () => {
     // 引号被剥掉,再按历史契约截到 40 字。
     h.oneShot.mockResolvedValue(`"${'长'.repeat(60)}"`);

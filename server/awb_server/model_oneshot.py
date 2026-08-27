@@ -19,6 +19,7 @@ platform gateway key, both speaking the Anthropic Messages API.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -31,12 +32,23 @@ from . import platform_settings as platset
 from .rate_limit import RateLimiter
 from .store import Operator, Store
 
+log = logging.getLogger("awb.oneshot")
+
 MAX_PROMPT_CHARS = 24_000
 MAX_OUTPUT_CHARS = 4_000
 DEFAULT_MAX_TOKENS = 256
 MAX_MAX_TOKENS = 1_024
 TIMEOUT_SEC = 30.0
 MAX_RESPONSE_BYTES = 1_048_576
+
+#: 一次请求最多试几个模型。网关下掉某个模型、或某个模型把预算全花在思考上一个字
+#: 不吐时,不能让全部辅助功能一起哑掉;但也不能无限试 —— 每一跳都要付延迟,而调用
+#: 方(起标题、摘要)本身就是 best-effort。
+MAX_MODEL_ATTEMPTS = 3
+
+#: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params、rate_limited 换
+#: 谁都一样,不重试。
+RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable"})
 
 #: Own bucket: assistive calls must not eat the shared per-operator RPC budget,
 #: and a stuck client must not be able to burn model spend.
@@ -80,28 +92,58 @@ def _catalog() -> tuple[list[dict[str, Any]], str]:
     return [m for m in models if isinstance(m, dict)], default_id
 
 
-def resolve_model(requested: str | None) -> str:
-    """Requested model must be in the catalog; otherwise pick the cheapest one.
+def _serveable_ids(catalog_ids: list[str]) -> list[str]:
+    """目录里网关**真能路由**的那些,保持网关清单的顺序。
 
-    "Cheapest" reuses the catalog's own lite-model pattern (flash / lite / mini /
-    haiku / nano) and falls back to the platform default.
+    订阅模式没有网关清单,目录本身就是权威,原样返回。gateway 模式下目录会被
+    ``list_models`` 无条件插入一个默认模型(见 ``models.gateway_model_ids``),
+    它可能早就不在网关里了 —— 挑辅助模型时必须先把它剔掉,否则必然 503。
+    网关清单整个拿不到时不做过滤,宁可试一次也别把辅助功能整体判死。
+    """
+    if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
+        return catalog_ids
+    gateway_ids = modelsmod.gateway_model_ids()
+    if not gateway_ids:
+        return catalog_ids
+    allowed = set(gateway_ids)
+    return [mid for mid in catalog_ids if mid in allowed]
+
+
+def resolve_model_candidates(requested: str | None) -> list[str]:
+    """按优先级排出辅助模型候选。
+
+    - 调用方**显式指定**模型(Auto 审阅用会话自己的模型)→ 只有它,不兜底:
+      偷偷换一个模型去裁决会得出与会话不符的结论。
+    - 否则:管理端指定的辅助模型排头,其后网关清单里的轻量档(flash / lite /
+      mini / haiku / nano),再其后其余模型。
     """
     models, default_id = _catalog()
-    ids = [str(m.get("id") or "") for m in models]
+    ids = [str(m.get("id") or "").strip() for m in models]
     ids = [i for i in ids if i]
     wanted = (requested or "").strip()
     if wanted:
         if wanted not in ids:
             raise OneShotError(f"model {wanted} is not in the current catalog", "model_not_found", 404)
-        return wanted
-    for model_id in ids:
-        if modelsmod.is_lite_model(model_id):
-            return model_id
-    if default_id:
-        return default_id
-    if ids:
-        return ids[0]
-    raise OneShotError("no model available", "model_not_found", 404)
+        return [wanted]
+
+    serveable = _serveable_ids(ids)
+    ordered = [m for m in serveable if modelsmod.is_lite_model(m)]
+    ordered += [m for m in serveable if not modelsmod.is_lite_model(m)]
+
+    pinned = platset.oneshot_model()
+    if pinned:
+        if pinned in serveable:
+            ordered = [pinned] + [m for m in ordered if m != pinned]
+        else:
+            log.warning(
+                "oneshot pinned model %s is not serveable by the gateway; falling back", pinned
+            )
+
+    if not ordered and default_id:
+        ordered = [default_id]
+    if not ordered:
+        raise OneShotError("no model available", "model_not_found", 404)
+    return ordered
 
 
 def _messages_target() -> tuple[str, dict[str, str]]:
@@ -154,6 +196,44 @@ def _extract_text(payload: Any) -> str:
     return "".join(parts).strip()
 
 
+def _dispatch(
+    url: str,
+    headers: dict[str, str],
+    request_model: str,
+    prompt: str,
+    max_tokens: Any,
+) -> Any:
+    """一次 Messages 调用,返回已解析的 payload。失败一律抛 OneShotError。"""
+    body = json.dumps(
+        {
+            "model": request_model,
+            "max_tokens": _clamp_max_tokens(max_tokens),
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        raise OneShotError(
+            f"model request failed with status {status}",
+            "auth_invalid" if status in (401, 403) else "upstream_failed",
+            502,
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 —— 网络/超时统一按上游不可用
+        raise OneShotError("model request failed", "upstream_unreachable", 502) from exc
+
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise OneShotError("model response too large", "upstream_failed", 502)
+    try:
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError as exc:
+        raise OneShotError("model returned invalid JSON", "upstream_failed", 502) from exc
+
+
 def _clamp_max_tokens(value: Any) -> int:
     try:
         n = int(value)
@@ -196,45 +276,39 @@ def run_oneshot(
     if not _limiter.allow(f"oneshot:{operator.id}"):
         raise OneShotError("one-shot rate limit exceeded", "rate_limited", 429)
 
-    request_model = resolve_model(None if model is None else str(model))
+    candidates = resolve_model_candidates(None if model is None else str(model))[
+        :MAX_MODEL_ATTEMPTS
+    ]
     url, headers = _messages_target()
-    body = json.dumps(
-        {
-            "model": request_model,
-            "max_tokens": _clamp_max_tokens(max_tokens),
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        separators=(",", ":"),
-    ).encode("utf-8")
-
     started = time.monotonic()
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SEC) as response:
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
-    except urllib.error.HTTPError as exc:
-        status = int(exc.code)
-        raise OneShotError(
-            f"model request failed with status {status}",
-            "auth_invalid" if status in (401, 403) else "upstream_failed",
-            502,
-        ) from exc
-    except Exception as exc:  # noqa: BLE001 —— 网络/超时统一按上游不可用
-        raise OneShotError("model request failed", "upstream_unreachable", 502) from exc
 
-    if len(raw) > MAX_RESPONSE_BYTES:
-        raise OneShotError("model response too large", "upstream_failed", 502)
-    try:
-        payload = json.loads(raw.decode("utf-8", errors="replace"))
-    except ValueError as exc:
-        raise OneShotError("model returned invalid JSON", "upstream_failed", 502) from exc
+    last_error: OneShotError | None = None
+    for attempt, request_model in enumerate(candidates):
+        try:
+            payload = _dispatch(url, headers, request_model, prompt, max_tokens)
+            text = _extract_text(payload)
+            if not text:
+                raise OneShotError("model returned an empty response", "upstream_failed", 502)
+        except OneShotError as exc:
+            last_error = exc
+            if exc.code not in RETRYABLE_CODES or attempt == len(candidates) - 1:
+                raise
+            log.warning(
+                "oneshot model %s unusable (%s); trying %s",
+                request_model,
+                exc.code,
+                candidates[attempt + 1],
+            )
+            continue
 
-    text = _extract_text(payload)
-    if not text:
-        raise OneShotError("model returned an empty response", "upstream_failed", 502)
-    _record_usage(store, operator, request_model, payload)
-    return {
-        "text": text[:MAX_OUTPUT_CHARS],
-        "model": request_model,
-        "elapsedMs": int((time.monotonic() - started) * 1000),
-    }
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        log.info("oneshot done model=%s attempt=%d elapsedMs=%d", request_model, attempt + 1, elapsed_ms)
+        _record_usage(store, operator, request_model, payload)
+        return {
+            "text": text[:MAX_OUTPUT_CHARS],
+            "model": request_model,
+            "elapsedMs": elapsed_ms,
+        }
+
+    # 循环只在 candidates 为空时落到这里,而 resolve_model_candidates 保证非空。
+    raise last_error or OneShotError("no model available", "model_not_found", 404)

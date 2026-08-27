@@ -338,6 +338,18 @@ _GATEWAY_MODELS_CACHE_TTL_SEC = 300.0
 _gateway_models_cache: tuple[float, tuple[list[dict[str, Any]], str | None]] | None = None
 
 
+def gateway_model_ids() -> list[str]:
+    """网关实时清单里的模型 id —— 网关能不能真的路由,只有它说了算。
+
+    与 ``list_models()`` 的区别是**不含**那个被无条件插到第 0 位的默认模型:默认
+    模型是给桌面模型选择器兜底显示用的,网关清单里没有它时照发必然 404/503。挑
+    辅助模型这类「随便哪个能用的都行」的场景必须用这份,不能用目录。
+    """
+    models, _ = _fetch_gateway_models()
+    ids = [str(entry.get("id") or "").strip() for entry in models if isinstance(entry, dict)]
+    return [mid for mid in ids if mid]
+
+
 def invalidate_gateway_models_cache() -> None:
     """Drop cached gateway models after endpoint credentials change."""
     global _gateway_models_cache
