@@ -25,7 +25,7 @@ describe('/review command dispatch', () => {
     // handled 之后必须原地返回 accepted,不能落到后面的普通发送路径。
     // 自动跟随接入后这一段里多了 requestFollowLatest,不再是单行写法。
     expect(sessionViewSource).toMatch(
-      /if \(slashDispatch\.handled\) \{[\s\S]{0,400}?return slashDispatch\.accepted;/,
+      /if \(slashDispatch\.handled\) \{[\s\S]{0,800}?return slashDispatch\.accepted;/,
     );
     expect(dispatchSource.indexOf('.startReview({')).toBeLessThan(
       dispatchSource.indexOf('void dispatchCommand(hit'),
