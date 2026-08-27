@@ -6104,7 +6104,16 @@
   "chat": {
     "sessionLoading": "세션 불러오는 중",
     "askUserQuestion": {
-      "skippedAnswer": "건너뜀"
+      "skippedAnswer": "건너뜀",
+      "pendingTitle": "답변 대기 중",
+      "restoreAriaLabel": "질문 카드 펼치기",
+      "minimizeAriaLabel": "질문 카드 접기",
+      "back": "뒤로",
+      "skip": "건너뛰기",
+      "next": "다음",
+      "submit": "제출",
+      "customAnswer": "다른 답변 입력…",
+      "answerPlaceholder": "답변을 입력하세요…"
     },
     "planReviewBubble": {
       "title": "계획 검토",
@@ -6160,7 +6169,8 @@
       "outputFile": "출력: {{path}}"
     },
     "planPill": {
-      "step": "{{current}} / {{total}}단계"
+      "step": "{{current}} / {{total}}단계",
+      "dismiss": "계획 닫기"
     },
     "forkOrigin": {
       "label": "원래 세션에서 생성됨"
@@ -8094,6 +8104,12 @@
       }
     },
     "builtinTemplates": {
+      "schedule": {
+        "daily": "매일 {{time}}",
+        "weekdays": "평일 {{time}}",
+        "weekly": "{{weekday}} {{time}}",
+        "monthly": "매월 {{day}}일 {{time}}"
+      },
       "categories": {
         "dev-automation": "개발 자동화",
         "info-radar": "정보 레이더",
@@ -9170,9 +9186,11 @@
       "title": "새 Worker 만들기",
       "submit": "Worker 만들기",
       "closeAria": "Worker 만들기 창 닫기",
-      "roleLabel": "역할",
-      "customRolePlaceholder": "+ 사용자 지정 역할(선택)",
-      "customRolePredefinedError": "사용자 지정 역할에는 기본 역할 이름을 사용할 수 없습니다",
+      "roleLabel": "역할 이름",
+      "roleHint": "이름일 뿐입니다. 여러 협업자를 구분하기 위한 것이며, 능력은 바뀌지 않습니다",
+      "roleHintAria": "역할 이름 설명",
+      "customRolePlaceholder": "+ 사용자 지정 역할 이름(선택)",
+      "customRolePredefinedError": "사용자 지정 역할 이름에는 기본 역할 이름을 사용할 수 없습니다",
       "agentLabel": "Agent",
       "modelLabel": "모델",
       "permissionLabel": "권한 모드",

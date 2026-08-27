@@ -6134,7 +6134,16 @@
   "chat": {
     "sessionLoading": "Loading task",
     "askUserQuestion": {
-      "skippedAnswer": "Skipped"
+      "skippedAnswer": "Skipped",
+      "pendingTitle": "Question pending",
+      "restoreAriaLabel": "Restore question prompt",
+      "minimizeAriaLabel": "Minimize question prompt",
+      "back": "Back",
+      "skip": "Skip",
+      "next": "Next",
+      "submit": "Submit",
+      "customAnswer": "Type something else…",
+      "answerPlaceholder": "Type your answer…"
     },
     "planReviewBubble": {
       "title": "Plan review",
@@ -6190,7 +6199,8 @@
       "outputFile": "Output: {{path}}"
     },
     "planPill": {
-      "step": "Step {{current}} of {{total}}"
+      "step": "Step {{current}} of {{total}}",
+      "dismiss": "Close Plan"
     },
     "forkOrigin": {
       "label": "Created from another session"
@@ -8144,6 +8154,12 @@
       }
     },
     "builtinTemplates": {
+      "schedule": {
+        "daily": "Daily at {{time}}",
+        "weekdays": "Weekdays at {{time}}",
+        "weekly": "{{weekday}} at {{time}}",
+        "monthly": "Monthly on day {{day}} at {{time}}"
+      },
       "categories": {
         "dev-automation": "Development automation",
         "info-radar": "Information radar",
@@ -9225,9 +9241,11 @@
       "title": "Create new worker",
       "submit": "Create Worker",
       "closeAria": "Close create worker dialog",
-      "roleLabel": "Role",
-      "customRolePlaceholder": "+ custom role (optional)",
-      "customRolePredefinedError": "Custom role cannot use a predefined role name",
+      "roleLabel": "Role Name",
+      "roleHint": "Just a name to tell collaborators apart. It doesn't change capabilities.",
+      "roleHintAria": "About role name",
+      "customRolePlaceholder": "+ custom role name (optional)",
+      "customRolePredefinedError": "Custom role name cannot use a predefined role name",
       "agentLabel": "Agent",
       "modelLabel": "Model",
       "permissionLabel": "Permission Mode",

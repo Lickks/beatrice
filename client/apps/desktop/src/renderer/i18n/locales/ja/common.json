@@ -6104,7 +6104,16 @@
   "chat": {
     "sessionLoading": "セッションを読み込み中",
     "askUserQuestion": {
-      "skippedAnswer": "スキップ済み"
+      "skippedAnswer": "スキップ済み",
+      "pendingTitle": "回答待ち",
+      "restoreAriaLabel": "質問カードを展開",
+      "minimizeAriaLabel": "質問カードを折りたたむ",
+      "back": "戻る",
+      "skip": "スキップ",
+      "next": "次へ",
+      "submit": "送信",
+      "customAnswer": "別の回答を入力…",
+      "answerPlaceholder": "回答を入力…"
     },
     "planReviewBubble": {
       "title": "計画レビュー",
@@ -6160,7 +6169,8 @@
       "outputFile": "出力: {{path}}"
     },
     "planPill": {
-      "step": "ステップ {{current}} / {{total}}"
+      "step": "ステップ {{current}} / {{total}}",
+      "dismiss": "計画を閉じる"
     },
     "forkOrigin": {
       "label": "元のセッションから作成"
@@ -8094,6 +8104,12 @@
       }
     },
     "builtinTemplates": {
+      "schedule": {
+        "daily": "毎日 {{time}}",
+        "weekdays": "平日 {{time}}",
+        "weekly": "{{weekday}} {{time}}",
+        "monthly": "毎月{{day}}日 {{time}}"
+      },
       "categories": {
         "dev-automation": "開発自動化",
         "info-radar": "情報レーダー",
@@ -9170,9 +9186,11 @@
       "title": "新しい Worker を作成",
       "submit": "Worker を作成",
       "closeAria": "Worker 作成ダイアログを閉じる",
-      "roleLabel": "ロール",
-      "customRolePlaceholder": "+ カスタムロール（任意）",
-      "customRolePredefinedError": "カスタムロールには既定ロール名を使用できません",
+      "roleLabel": "ロール名",
+      "roleHint": "名前だけです。複数の協働者がいるときに役割を見分けるためで、能力は変わりません",
+      "roleHintAria": "ロール名の説明",
+      "customRolePlaceholder": "+ カスタムロール名（任意）",
+      "customRolePredefinedError": "カスタムロール名には既定ロール名を使用できません",
       "agentLabel": "Agent",
       "modelLabel": "モデル",
       "permissionLabel": "権限モード",

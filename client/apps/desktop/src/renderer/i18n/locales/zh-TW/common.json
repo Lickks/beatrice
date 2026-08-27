@@ -6104,7 +6104,16 @@
   "chat": {
     "sessionLoading": "正在載入任務",
     "askUserQuestion": {
-      "skippedAnswer": "已跳過"
+      "skippedAnswer": "已跳過",
+      "pendingTitle": "等待回答",
+      "restoreAriaLabel": "展開問題卡片",
+      "minimizeAriaLabel": "收起問題卡片",
+      "back": "返回",
+      "skip": "跳過",
+      "next": "下一題",
+      "submit": "提交",
+      "customAnswer": "輸入其他回答…",
+      "answerPlaceholder": "請輸入回答…"
     },
     "planReviewBubble": {
       "title": "計劃審閱",
@@ -6159,9 +6168,10 @@
       "lastTool": "最近工具：{{tool}}",
       "outputFile": "輸出：{{path}}"
     },
-    "planPill": {
-      "step": "第 {{current}} / {{total}} 步"
-    },
+      "planPill": {
+        "step": "第 {{current}} / {{total}} 步",
+        "dismiss": "關閉計劃"
+      },
     "forkOrigin": {
       "label": "基於原任務建立"
     },
@@ -8094,6 +8104,12 @@
       }
     },
     "builtinTemplates": {
+      "schedule": {
+        "daily": "每天 {{time}}",
+        "weekdays": "工作日 {{time}}",
+        "weekly": "{{weekday}} {{time}}",
+        "monthly": "每月 {{day}} 日 {{time}}"
+      },
       "categories": {
         "dev-automation": "開發自動化",
         "info-radar": "資訊雷達",
@@ -9174,9 +9190,11 @@
       "title": "建立新 Worker",
       "submit": "建立 Worker",
       "closeAria": "關閉建立 Worker 彈窗",
-      "roleLabel": "角色",
-      "customRolePlaceholder": "+ 自定義角色（可選）",
-      "customRolePredefinedError": "自定義角色不能使用預設角色名",
+      "roleLabel": "角色名",
+      "roleHint": "只是一個名字，方便多個協作者時分辨角色，不改變能力",
+      "roleHintAria": "角色名說明",
+      "customRolePlaceholder": "+ 自定義角色名（可選）",
+      "customRolePredefinedError": "自定義角色名不能使用預設角色名",
       "agentLabel": "Agent",
       "modelLabel": "模型",
       "permissionLabel": "權限模式",
