@@ -372,7 +372,12 @@ def _fetch_gateway_models(
     if not force_refresh and _gateway_models_cache is not None:
         cached_at, value = _gateway_models_cache
         if now - cached_at < _GATEWAY_MODELS_CACHE_TTL_SEC:
-            return value
+            # 必须发拷贝:list_models 会往返回的列表里 insert 默认模型、跑
+            # apply_admin_overrides、再 sort。直接交出缓存对象等于让它把「网关到底
+            # 有哪些模型」这个事实污染掉 —— 下一个读缓存的人会看到一个网关根本没有
+            # 的模型,而这正是挑辅助模型时必须能区分开的那件事。
+            models, error = value
+            return [dict(entry) for entry in models], error
     stale = _gateway_models_cache[1][0] if _gateway_models_cache is not None else []
 
     def failed(error: str) -> tuple[list[dict[str, Any]], str]:
@@ -423,7 +428,8 @@ def _fetch_gateway_models(
     if not out:
         return failed("gateway returned no models")
     _gateway_models_cache = (now, (out, None))
-    return out, None
+    # 同上:缓存留原件,调用方拿拷贝。
+    return [dict(entry) for entry in out], None
 
 
 def _manual_override_models() -> list[dict[str, Any]]:
