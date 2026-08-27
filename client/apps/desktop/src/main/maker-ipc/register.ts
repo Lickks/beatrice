@@ -11434,6 +11434,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const sess = getStableSessionForTurnBoundary(sessionId);
       return isSessionTurnDispatchBoundaryBusy(sessionTurnActivityTracker, sessionId, sess);
     },
+    isLiveTurnRunning: (sessionId) => {
+      try {
+        const sess = getStableSessionForTurnBoundary(sessionId);
+        if (!sess) return undefined;
+        return sess.isTurnRunning();
+      } catch {
+        return undefined;
+      }
+    },
     getTurnGeneration: (sessionId) =>
       getStableSessionForTurnBoundary(sessionId)?.getTurnGeneration() ?? null,
     reconcileTurnIdle: (sessionId) => {
