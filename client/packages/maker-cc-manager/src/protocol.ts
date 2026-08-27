@@ -26,6 +26,9 @@
  * v3: toolGuards 增加 root-only，使用 SDK agent_id 阻止远端 subagent
  * 调用受保护工具。旧 daemon 无法证明调用来源，因此必须升级协议。
  *
+ * v4: root-only toolGuards 接受原生 AskUserQuestion 工具名。旧 daemon 会把它
+ * 当成无效的 root-only 工具直接拒掉,因此必须升级协议。
+ *
  * v1 (redesign): 删除 dead-session drain/archive 握手,对齐 codex 模式。
  * reattach 只接新 events (live-only subscription),不 replay 旧 ring buffer。
  * ring buffer 降级为纯内存 fast-path(同一 daemon 进程生命周期内的 mid-turn 续流)。
@@ -40,8 +43,10 @@
  *
  * 0.0.21: MCP server 名 cindy_browser → beatrice_browser。daemon 按 CALLBACK_MCP_SERVERS
  * 注入回连 env,旧 bundle 对不上新名字。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.22: root-only toolGuards 放行 AskUserQuestion(见 v4)。
  */
-export const PROTOCOL_VERSION = 3 as const;
+export const PROTOCOL_VERSION = 4 as const;
 
 /**
  * cc-mgr bundle 版本号 — 手动 bump。
@@ -50,7 +55,7 @@ export const PROTOCOL_VERSION = 3 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.21' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.22' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -300,7 +305,7 @@ export interface QueryStartParams {
 }
 
 export interface QueryToolGuard {
-  /** Exact SDK tool-name prefix, for example `mcp__plugin_x_server__`. */
+  /** Exact SDK tool name for root-only guards, or a tool-name prefix otherwise. */
   toolNamePrefix: string;
   /** Exact harness-owned MCP server id before Claude normalizes punctuation. */
   sourceServerId?: string;
