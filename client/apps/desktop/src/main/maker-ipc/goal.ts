@@ -19,6 +19,7 @@ import { throwIpcError, requireString, requireObject } from '../utils/ipcValidat
 import {
   GoalControllerInputError,
   GoalUpdateSupersededError,
+  GoalControllerDisposedError,
 } from '../goal-host/controller.js';
 import { getGoalController } from '../goal-host/index.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
@@ -84,6 +85,10 @@ export function registerGoalHandlers(): void {
     } catch (err) {
       if (err instanceof GoalControllerInputError) {
         throwIpcError('INVALID_PARAMS', err.message);
+      }
+      // 切账号 / 登出已 dispose 掉旧 controller：旧账号的 /goal 一律拒绝，不许落到新账号上。
+      if (err instanceof GoalControllerDisposedError) {
+        throwIpcError('PRECONDITION_FAILED', err.message);
       }
       throw err;
     }

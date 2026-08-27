@@ -528,8 +528,24 @@ import {
   requestProviderModelAutoRefresh,
   resetProviderModelAutoRefreshCooldowns,
 } from './maker-host/provider-model-auto-refresh.js';
-import { refreshProviderModelsAfterAccountReady } from './maker-host/account-provider-model-refresh.js';
-import { accountProviderReadinessBarrier } from './maker-host/account-provider-readiness-barrier.js';
+import {
+  discoverAccountProviderModels,
+  resetAccountProviderRuntimes,
+} from './maker-host/account-provider-model-refresh.js';
+import {
+  accountProviderReadinessBarrier,
+  shouldClearCatalogAfterJoiningPreviousScope,
+} from './maker-host/account-provider-readiness-barrier.js';
+import {
+  accountProviderReadinessArm,
+  shouldFirePendingReadinessStart,
+  shouldKeepPendingReadinessStart,
+} from './maker-host/account-provider-readiness-arm.js';
+import {
+  ensureCurrentAccountProviderReadiness,
+  setAccountProviderReadinessReadyHandler,
+  shouldStartReadinessConsumers,
+} from './maker-host/account-provider-readiness-ensure.js';
 import {
   readImDefaultSettingsState,
   resetImDefaultSettings,
@@ -589,7 +605,14 @@ import {
   readChatEmbeddingSettingsState,
   resetChatEmbeddingSettings,
   writeChatEmbeddingEnabled,
+  type ChatEmbeddingDefaultContext,
 } from './maker-host/chat-embedding-settings-store.js';
+import {
+  isChatEmbeddingOwnerStampCurrent,
+  parseChatEmbeddingOwnerStamp,
+} from './maker-host/chat-embedding-owner-stamp.js';
+import { rethrowChatEmbeddingPersistError } from './maker-host/chat-embedding-persist-error.js';
+import { createChatEmbeddingSettingsWatcher } from './maker-host/chat-embedding-settings-watcher.js';
 import {
   readGitSafetySettingsState,
   resetGitSafetySettings,
@@ -732,6 +755,7 @@ import {
   activeOwnerScopeKey,
   beginAppSessionBoundary,
   getActiveAppSession,
+  getActiveDataOwnerPushStamp,
   isAppSessionBoundaryPending,
   ownerScopedUserDataPath,
 } from './appSessionState.js';
@@ -793,7 +817,7 @@ import {
   resetSchedulerReady,
 } from './maker-ipc/schedule.js';
 import { registerProjectAutomationIpc } from './maker-ipc/project-automation.js';
-import { startGoalController, getGoalController } from './goal-host/index.js';
+import { startGoalController, getGoalController, resetGoalController, getGoalTeardownGeneration } from './goal-host/index.js';
 import { startLearnHost, getLearnController, resetLearnController } from './learn-host/index.js';
 import { fetchHubSkillReference } from './learn-host/hubReference.js';
 import { registerLearnIpc, broadcastLearnEvent } from './learn-host/registerIpc.js';
@@ -801,19 +825,33 @@ import { registerGoalHandlers, broadcastGoalStatus } from './maker-ipc/goal.js';
 import { createLogger as createSchedulerLogger } from './logger.js';
 
 let makerProviderRefreshConfigured = false;
-let startPendingAccountProviderReadiness: (() => void) | null = null;
+let startPendingAccountProviderReadiness: { ownerId: string; start: () => void } | null = null;
 
 function markMakerProviderRefreshConfigured(): void {
   makerProviderRefreshConfigured = true;
   const startPending = startPendingAccountProviderReadiness;
   startPendingAccountProviderReadiness = null;
-  startPending?.();
+  if (!startPending) return;
+  const decision = {
+    pendingOwnerId: startPending.ownerId,
+    currentOwnerId: getActiveAppSession().dataOwnerId,
+    boundaryPending: isAppSessionBoundaryPending(),
+  };
+  if (shouldFirePendingReadinessStart(decision)) {
+    startPending.start();
+    return;
+  }
+  // Same-owner Ghost repair holds the boundary while this one-shot callback
+  // fires. Put the pending start back so a later unchanged ensureReady / arm
+  // start can still launch discovery after the window closes.
+  if (shouldKeepPendingReadinessStart(decision)) {
+    startPendingAccountProviderReadiness = startPending;
+  }
 }
 
 async function waitForCurrentAccountProviderModelsReady(): Promise<void> {
-  const scopeKey = activeOwnerScopeKey();
-  const ready = await accountProviderReadinessBarrier.waitForScope(scopeKey);
-  if (!ready || activeOwnerScopeKey() !== scopeKey || isAppSessionBoundaryPending()) {
+  const ready = await ensureCurrentAccountProviderReadiness();
+  if (!ready) {
     throwIpcError(
       'PRECONDITION_FAILED',
       'Account provider models are not ready for this app session; retry.',
@@ -836,7 +874,19 @@ async function waitForCurrentAccountProviderModelsReady(): Promise<void> {
  * startScheduler 返回同一实例，WeakSet 防止 scheduler.on 重复挂 listener。切账号后
  * resetScheduler 把 _scheduler 置 null，新实例不在 WeakSet 里，会重新 attach 一次。
  */
-async function attemptStartScheduler(): Promise<void> {
+// Provider/DB readiness can trigger this entry from several places. Serialize
+// complete account-host attempts, not only Scheduler construction: when an
+// account-boundary reset supersedes an older attempt, its cleanup must finish
+// before an abort recovery starts Scheduler, GoalController, and Learn again.
+let attemptStartSchedulerBarrier: Promise<void> = Promise.resolve();
+
+function attemptStartScheduler(): Promise<void> {
+  const attempt = attemptStartSchedulerBarrier.then(() => attemptStartSchedulerOnce());
+  attemptStartSchedulerBarrier = attempt.catch(() => undefined);
+  return attempt;
+}
+
+async function attemptStartSchedulerOnce(): Promise<void> {
   // 两个前置条件必须满足才能启动：
   //   1. maker 单例已构造 (splash check-environment 完成 → registerMakerIpcsAfterSplash)
   //   2. DbClient 已 smoke 通过 (user login → renderer 触发 'local-db:ensure-ready' IPC)
@@ -864,7 +914,14 @@ async function attemptStartScheduler(): Promise<void> {
   // 触发时可能发生），_initialCustomMcpRefresh 刚启动但尚未落地；在 startScheduler 前
   // await，确保第一个 scheduler tick 能看到用户已保存的自定义 MCP 配置。
   // 若 Maker 已被 registerMakerIpcsAfterSplash 构造过，promise 早已 resolve，no-op。
+  const goalGenBefore = getGoalTeardownGeneration();
   await waitForInitialCustomMcpRefresh();
+  // If a teardown raced the await, bail out — the next account's activation
+  // pass will re-trigger attemptStartScheduler with fresh state.
+  if (getGoalTeardownGeneration() !== goalGenBefore) {
+    console.log('[bootstrap-electron] attemptStartScheduler: teardown raced await, aborting');
+    return;
+  }
   const automationGitBaselineHooks = createAutomationUserTurnGitBaselineHooks();
   try {
     const scheduler = await startScheduler({
@@ -875,6 +932,14 @@ async function attemptStartScheduler(): Promise<void> {
       logger: createSchedulerLogger('scheduler-host'),
       ...automationGitBaselineHooks,
     });
+    // startScheduler fences resets while its async startup is in flight. Keep
+    // the boundary check immediately before listener publication as a second
+    // guard so a stale generation can never make readiness visible.
+    if (getGoalTeardownGeneration() !== goalGenBefore) {
+      console.log('[bootstrap-electron] attemptStartScheduler: teardown raced scheduler start, aborting stale scheduler attach');
+      await resetScheduler();
+      return;
+    }
     // scheduler 真正 ready 后挂 listener + 喂入 readiness holder。WeakSet 按实例
     // 去重:localDb onReady 重试可能再次拿到同实例，此时 no-op；
     // 切账号后新实例不在 set 里，会重新 attach。
@@ -888,6 +953,13 @@ async function attemptStartScheduler(): Promise<void> {
     }
   } catch (err) {
     console.error('[bootstrap-electron] startScheduler failed (non-fatal):', err);
+  }
+  // A superseded startup is reported as a non-fatal error by the catch above;
+  // keep the old post-await fence as well so it cannot continue into
+  // GoalController/learn-host startup with the stale maker.
+  if (getGoalTeardownGeneration() !== goalGenBefore) {
+    console.log('[bootstrap-electron] attemptStartScheduler: teardown raced scheduler start, aborting stale account startup');
+    return;
   }
   // GoalController 与 scheduler 同就绪点启动(maker + localDb 均 ready):内部幂等
   // (_controller 已存在则直接返回),启动时 resume 所有 active goal。失败非致命。
@@ -951,12 +1023,46 @@ function isChatEmbeddingAvailable(): boolean {
   }
 }
 
+/**
+ * 对话语义索引的归属上下文。AWB 下 membershipKind 恒为 personal，没有区分度，
+ * 因此直接取 app session 的 data owner（即 operator）：设置文件按 owner 分区落盘，
+ * 跨 owner 的写入由 assertActiveOwner / assertChatEmbeddingMutationOwner fail closed 拦掉。
+ */
+function chatEmbeddingDefaultContext(): ChatEmbeddingDefaultContext {
+  const session = getActiveAppSession();
+  return {
+    mode: session.mode,
+    isAuthenticated: session.mode === 'cloud' && session.dataOwnerId !== null,
+    dataOwnerId: session.dataOwnerId,
+  };
+}
+
+function assertChatEmbeddingMutationOwner(raw: unknown): void {
+  const expected = parseChatEmbeddingOwnerStamp(raw);
+  if (!expected) {
+    throwIpcError('INVALID_PARAMS', 'chat embedding owner stamp required');
+  }
+  if (
+    !isChatEmbeddingOwnerStampCurrent(
+      expected,
+      getActiveDataOwnerPushStamp(),
+      isAppSessionBoundaryPending(),
+    )
+  ) {
+    throwIpcError(
+      'PRECONDITION_FAILED',
+      'Chat embedding setting belongs to a stale account session.',
+    );
+  }
+}
+
 function attemptStartEmbeddingHost(): void {
   // 谁都不要用就别启:插件 consumer 的标记由 ensureEmbeddingServiceForPluginVector
   // 在回调本函数之前打上,所以这里读到的是"含本次请求"的最新意向。
   const chatAvailable = isChatEmbeddingAvailable();
   setEmbeddingSourceSuspended('chat', !chatAvailable);
-  const chatEnabled = chatAvailable && readChatEmbeddingSettings().enabled;
+  const chatEnabled =
+    chatAvailable && readChatEmbeddingSettings(chatEmbeddingDefaultContext()).enabled;
   if (!chatEnabled && !isPluginVectorConsumerActive()) {
     console.log(
       '[bootstrap-electron] no embedding consumer active (chat off, no plugin vector); embeddingHost not started',
@@ -1025,15 +1131,21 @@ registerEmbeddingHostLazyStart(attemptStartEmbeddingHost);
 
 let chatEmbeddingRuntimeReconcile: Promise<void> = Promise.resolve();
 
-function scheduleChatEmbeddingRuntimeReconcile(): void {
+function scheduleChatEmbeddingRuntimeReconcile(): Promise<void> {
   // Stop new enqueue work before an async host shutdown can run. The queued
-  // reconciliation re-reads the latest catalog so rapid refreshes are last-write-wins.
+  // reconciliation re-reads the latest account, preference and catalog so rapid refreshes are
+  // last-write-wins across both provider and auth boundaries.
   const chatAvailable = isChatEmbeddingAvailable();
+  const chatEnabled =
+    chatAvailable && readChatEmbeddingSettings(chatEmbeddingDefaultContext()).enabled;
   setEmbeddingSourceSuspended('chat', !chatAvailable);
-  if (!chatAvailable) setChatEmbeddingEnabled(false);
+  if (!chatEnabled) setChatEmbeddingEnabled(false);
   chatEmbeddingRuntimeReconcile = chatEmbeddingRuntimeReconcile
     .then(async () => {
-      if (isChatEmbeddingAvailable() && readChatEmbeddingSettings().enabled) {
+      if (
+        isChatEmbeddingAvailable()
+        && readChatEmbeddingSettings(chatEmbeddingDefaultContext()).enabled
+      ) {
         attemptStartEmbeddingHost();
       } else {
         await shutdownChatEmbeddingConsumer();
@@ -1042,9 +1154,33 @@ function scheduleChatEmbeddingRuntimeReconcile(): void {
     .catch((err: unknown) => {
       createSchedulerLogger('chat-embedding-runtime').error('reconcile failed', { error: String(err) });
     });
+  return chatEmbeddingRuntimeReconcile;
 }
 
 setProviderAccessRuntimeRefreshListener(scheduleChatEmbeddingRuntimeReconcile);
+
+function broadcastChatEmbeddingSettingsChanged(): void {
+  const stamp = getActiveDataOwnerPushStamp();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(MAKER_PUSH.CHAT_EMBEDDING_CHANGED, stamp);
+    }
+  }
+}
+
+const chatEmbeddingSettingsWatcher = createChatEmbeddingSettingsWatcher(() => {
+  void scheduleChatEmbeddingRuntimeReconcile().finally(() => {
+    broadcastChatEmbeddingSettingsChanged();
+  });
+});
+
+function rebindChatEmbeddingSettingsWatcher(): void {
+  chatEmbeddingSettingsWatcher.rebind(
+    ownerScopedUserDataPath('chat-embedding-settings.json'),
+  );
+}
+
+app.once('will-quit', () => chatEmbeddingSettingsWatcher.dispose());
 
 /**
  * 「聊天嵌入」关闭时的收尾: 总是让 chat 的 enqueue 守卫立即失效; 但只有在没有插件
@@ -1122,15 +1258,29 @@ async function ensureLifecycleDbClient(userId: string) {
 }
 
 async function teardownAuthAccountBoundary(reason: string): Promise<void> {
+  // Goal 的续跑 timer 会在下面这些 await 期间继续通过**旧 owner** 的 Maker 派发。
+  // 所以第一个 await 之前先同步 dispose 掉 controller(detach listener + 清 timer),
+  // 再把它排空——排空只结算旧 owner 的落盘,不会再起新的 turn。
+  const goalDispose = resetGoalController();
   // The boundary is already marked pending by every caller. New actions now
   // fail closed; drain an action that crossed the boundary before closing its DB.
   await waitForTurnChangeSetActions();
+  try {
+    await goalDispose;
+  } catch (err) {
+    authBoundaryLog.error(`resetGoalController on ${reason} failed (non-fatal):`, err);
+  }
   skillhubAutoSyncService.cancelInFlight();
   // Custom provider routes are owner-scoped but the active catalog is process-global.
   // Clear synchronously at the boundary; the next owner's tracked readiness reloads them
   // before any Agent route can start. A failed DB read therefore stays fail-closed (empty)
   // instead of retaining the previous owner's endpoint or model entries.
   setCustomProviders([]);
+  // 旧 owner 的就绪门闩必须在这里全部作废：迟到的发现任务不得再写目录，
+  // 也不得让下一个 operator 的发送等在旧 barrier 上。
+  accountProviderReadinessArm.clear();
+  startPendingAccountProviderReadiness = null;
+  accountProviderReadinessBarrier.invalidateAdoption();
   // 远程会话的镜像冷缓存里是别的设备的聊天内容。owner 命名空间已经保证下一个账号读不到
   // 它,但登出后不该在盘上留着 —— 这里 owner 还指向**旧账号**(commitActiveAppSession 在
   // teardown 之后才切),正是唯一能清准的时机。
@@ -3511,41 +3661,61 @@ const registerIpcHandlers = () => {
     requireAppCapability('canUseBeatriceGateway', 'Chat embedding requires a Beatrice account.');
     return chatEmbeddingWire();
   });
-  ipcMain.handle(MAKER_IPC_INVOKE.CHAT_EMBEDDING_SET, async (_e, enabled: unknown) => {
-    requireAppCapability('canUseBeatriceGateway', 'Chat embedding requires a Beatrice account.');
-    if (typeof enabled !== 'boolean') {
-      throwIpcError('INVALID_PARAMS', 'chat embedding enabled required (boolean)');
-    }
-    if (enabled && !isChatEmbeddingAvailable()) {
-      throwIpcError(
-        'UNSUPPORTED_CAPABILITY',
-        'Chat embedding is not available for this account or region.',
-      );
-    }
-    // 先落盘 setting (即使后续 host 启停失败, 用户偏好已记下, 下次启动会用)
-    writeChatEmbeddingEnabled(enabled);
-    if (enabled) {
-      // ON: 交给 attemptStartEmbeddingHost —— 它会读新 settings, host 没起就起、
-      // 已被插件 consumer 起过就复用, 两种情况都补上 setupChatHistoryEmbedder +
-      // setChatEmbeddingEnabled(true) (后者第一次为 true 时写 cutoff)。
-      attemptStartEmbeddingHost();
-    } else {
-      // OFF: 先 setEnabled(false) 让 hook 守卫立即生效 (新消息不再 enqueue);
-      // 没有插件向量 consumer 时才停 Worker setInterval + reset 模块级 state。
-      await shutdownChatEmbeddingConsumer();
-    }
-    return chatEmbeddingWire();
-  });
-  ipcMain.handle(MAKER_IPC_INVOKE.CHAT_EMBEDDING_RESET, async () => {
-    requireAppCapability('canUseBeatriceGateway', 'Chat embedding requires a Beatrice account.');
-    const settings = resetChatEmbeddingSettings();
-    if (settings.enabled) {
-      attemptStartEmbeddingHost();
-    } else {
-      await shutdownChatEmbeddingConsumer();
-    }
-    return chatEmbeddingWire();
-  });
+  ipcMain.handle(
+    MAKER_IPC_INVOKE.CHAT_EMBEDDING_SET,
+    async (_e, enabled: unknown, owner: unknown) => {
+      requireAppCapability('canUseBeatriceGateway', 'Chat embedding requires a Beatrice account.');
+      if (typeof enabled !== 'boolean') {
+        throwIpcError('INVALID_PARAMS', 'chat embedding enabled required (boolean)');
+      }
+      assertChatEmbeddingMutationOwner(owner);
+      if (enabled && !isChatEmbeddingAvailable()) {
+        throwIpcError(
+          'UNSUPPORTED_CAPABILITY',
+          'Chat embedding is not available for this account or region.',
+        );
+      }
+      // 先把用户选择原子写入当前 owner；锁等待期间切号会 fail closed，不会把 A 的选择写给 B。
+      try {
+        await writeChatEmbeddingEnabled(enabled, chatEmbeddingDefaultContext());
+      } catch (error) {
+        // 写入可能在跨进程锁或 owner boundary 上失败；无论如何按磁盘最新真值 reconcile，
+        // 避免 UI 收到错误时 runtime 仍沿用旧开关。
+        await scheduleChatEmbeddingRuntimeReconcile();
+        if (!isIpcError(error)) {
+          createSchedulerLogger('chat-embedding-settings').error(
+            'Failed to save chat embedding settings',
+            { error: error instanceof Error ? error.message : String(error) },
+          );
+        }
+        rethrowChatEmbeddingPersistError(error, 'Failed to save chat embedding settings');
+      }
+      // 运行时 reconcile 总是重读最新账号。即使写入完成后立刻切号，旧请求也不会直接控制新账号。
+      await scheduleChatEmbeddingRuntimeReconcile();
+      return chatEmbeddingWire();
+    },
+  );
+  ipcMain.handle(
+    MAKER_IPC_INVOKE.CHAT_EMBEDDING_RESET,
+    async (_e, owner: unknown) => {
+      requireAppCapability('canUseBeatriceGateway', 'Chat embedding requires a Beatrice account.');
+      assertChatEmbeddingMutationOwner(owner);
+      try {
+        await resetChatEmbeddingSettings(chatEmbeddingDefaultContext());
+      } catch (error) {
+        await scheduleChatEmbeddingRuntimeReconcile();
+        if (!isIpcError(error)) {
+          createSchedulerLogger('chat-embedding-settings').error(
+            'Failed to reset chat embedding settings',
+            { error: error instanceof Error ? error.message : String(error) },
+          );
+        }
+        rethrowChatEmbeddingPersistError(error, 'Failed to reset chat embedding settings');
+      }
+      await scheduleChatEmbeddingRuntimeReconcile();
+      return chatEmbeddingWire();
+    },
+  );
 
   // Git safety settings IPC —— store 独立于 Maker 单例,提前注册以便 renderer
   // 启动时同步本地镜像。SET 只影响之后的 turn 边界,已运行 turn 不追溯。
@@ -5201,7 +5371,13 @@ const registerIpcHandlers = () => {
   });
   disposeProviderAccessAuthListener = authManager.onAuthStateChange(() => {
     refreshProviderAccessAfterAuthChange();
+    rebindChatEmbeddingSettingsWatcher();
+    // Chat embedding has an account-derived default in addition to provider availability.
+    // Reconcile on every committed auth projection so same-owner membership changes cannot
+    // leave the previous default running until an unrelated provider refresh occurs.
+    void scheduleChatEmbeddingRuntimeReconcile();
   });
+  rebindChatEmbeddingSettingsWatcher();
   // 默认插件同步不能依赖用户先打开插件页。启动时本地 owner 已经稳定则立刻
   // 复用市场快照；云端登录/切号的通知可能早于 owner boundary 释放，因此
   // 延迟到当前调用栈结束后再按已提交的新 owner 补跑一次。
@@ -6852,12 +7028,22 @@ app.on('ready', async () => {
       // Provider discovery is detached from DB read readiness for the same owner, but a
       // different owner must not replace the DB while the previous account task can still
       // update owner-scoped catalogs or agent environments.
+      const nextProviderScopeKey = activeOwnerScopeKey();
       const previousProviderTaskSettled =
-        await accountProviderReadinessBarrier.waitForPreviousScope(activeOwnerScopeKey());
+        await accountProviderReadinessBarrier.waitForPreviousScope(nextProviderScopeKey);
       // The old task may have completed its owner-scoped DB read after teardown cleared the
-      // process-global catalog. Clear once more after joining it so a failed next-owner reload
-      // cannot inherit the old endpoint/model snapshot. Same-scope ensure retries skip this.
-      if (previousProviderTaskSettled) setCustomProviders([]);
+      // process-global catalog. Clear once more after joining a *different owner* so a
+      // failed next-owner reload cannot inherit the old snapshot. Same-owner generation
+      // bumps also wait here, but must keep the current account's custom providers.
+      if (
+        shouldClearCatalogAfterJoiningPreviousScope({
+          waited: previousProviderTaskSettled,
+          currentSameOwnerAsNext:
+            accountProviderReadinessBarrier.hasSameOwnerIdentity(nextProviderScopeKey),
+        })
+      ) {
+        setCustomProviders([]);
+      }
       const user = authManager.getAuthState().user;
       if (user == null || user.id !== userId) return;
       // 首登轻量迁移(老 xdt-maker userData → Beatrice):内部自带 marker 防重入与
@@ -6908,6 +7094,11 @@ app.on('ready', async () => {
             userId,
           });
         }
+        // Same-owner generation bump also lands here. Ensure adopts a settled
+        // discovery task, starts one if it never launched (pending start was
+        // held across a Ghost boundary), and starts consumers if the original
+        // then() skipped them while boundaryPending.
+        void ensureCurrentAccountProviderReadiness();
         return;
       }
       // Phase 1.1: file worker 接管 DB 连接后,释放 main 端的 _db + optimize 定时器。
@@ -6978,12 +7169,59 @@ app.on('ready', async () => {
       //
       // 模型发现必须排在 Codex 重启序列之后：后者末尾会按 auth 边界重读
       // models_cache（cache miss 即清空防串号），并发跑会让刚发现的清单被空快照覆盖。
-      const providerScopeKey = activeOwnerScopeKey();
+      const resumeIncompleteDiscovery = async (): Promise<void> => {
+        const handle = accountProviderReadinessBarrier.currentHandle();
+        if (
+          !handle ||
+          getActiveAppSession().dataOwnerId !== userId ||
+          !accountProviderReadinessBarrier.needsIncompleteDiscoveryResume(handle.scopeKey)
+        ) {
+          return;
+        }
+        const catalogMayWrite = () =>
+          handle.isLive() &&
+          accountProviderReadinessBarrier.isCurrentAdoptable() &&
+          getActiveAppSession().dataOwnerId === userId;
+        await discoverAccountProviderModels(
+          {
+            refreshProviderModels: requestProviderModelAutoRefresh,
+            log: accountSwitchLog,
+          },
+          catalogMayWrite,
+        );
+        if (catalogMayWrite()) handle.markDiscoveryComplete();
+      };
       const startProviderReadiness = (): void => {
-        if (activeOwnerScopeKey() !== providerScopeKey || isAppSessionBoundaryPending()) return;
+        if (!makerProviderRefreshConfigured) {
+          startPendingAccountProviderReadiness = { ownerId: userId, start: startProviderReadiness };
+          return;
+        }
+        const providerScopeKey = activeOwnerScopeKey();
+        const currentOwnerId = getActiveAppSession().dataOwnerId;
+        if (!currentOwnerId || currentOwnerId !== userId) {
+          return;
+        }
+        if (isAppSessionBoundaryPending()) {
+          startPendingAccountProviderReadiness = {
+            ownerId: userId,
+            start: startProviderReadiness,
+          };
+          return;
+        }
+        if (accountProviderReadinessBarrier.needsIncompleteDiscoveryResume(providerScopeKey)) {
+          void resumeIncompleteDiscovery();
+          return;
+        }
+        if (
+          accountProviderReadinessBarrier.hasScope(providerScopeKey) ||
+          (accountProviderReadinessBarrier.hasAdoptableSameOwner(providerScopeKey) &&
+            accountProviderReadinessBarrier.isDiscoveryComplete())
+        ) {
+          return;
+        }
         const providerReadiness = accountProviderReadinessBarrier.start(
           providerScopeKey,
-          async () => {
+          async (handle) => {
             const startedAt = performance.now();
             try {
               // 自定义 MCP 与自定义供应商都只服务 Agent 路由，不应该阻塞任务列表。
@@ -7000,15 +7238,40 @@ app.on('ready', async () => {
                   error: err instanceof Error ? err.message : String(err),
                 });
               }
-              await refreshCustomProvidersIntoCatalog(
-                () => activeOwnerScopeKey() === providerScopeKey && !isAppSessionBoundaryPending(),
-              );
-              await refreshProviderModelsAfterAccountReady({
-                restartCodex: restartCodexAfterAuthModeChange,
-                shutdownCodexEnvironment,
-                refreshProviderModels: requestProviderModelAutoRefresh,
-                log: accountSwitchLog,
-              });
+              // 清理欠的是这一次 start() entry，不是进程级 boundary 标志。
+              // 同 owner 的 Ghost 自愈会跨 teardown + commit 一直举着
+              // beginAppSessionBoundary()；若用那个标志来门禁运行时重置，
+              // A→B 的 restartCodex 会永远跳过 shutdownCodexEnvironment，
+              // 而 discovery 还照样把 entry 标成完成且可收养。
+              const entryStillLive = () => handle.isLive();
+              // 目录写入随真正的 owner teardown 一起作废（invalidateAdoption）；
+              // 运行时清理则跨同 owner 换代继续欠着这一次 entry。
+              const catalogMayWrite = () =>
+                handle.isLive() && accountProviderReadinessBarrier.isCurrentAdoptable();
+              await refreshCustomProvidersIntoCatalog(catalogMayWrite);
+              // 走到 start() 就已经是新的一代（同 owner 换代走收养而不是重启）。
+              // 把重置与发现都绑到这一次 entry：后来的换代不能跳过 A→B 清理，
+              // 被替换掉的 entry 也不能把下一代标成完成。
+              if (entryStillLive()) {
+                await resetAccountProviderRuntimes(
+                  {
+                    restartCodex: restartCodexAfterAuthModeChange,
+                    shutdownCodexEnvironment,
+                    log: accountSwitchLog,
+                  },
+                  entryStillLive,
+                );
+              }
+              if (catalogMayWrite()) {
+                await discoverAccountProviderModels(
+                  {
+                    refreshProviderModels: requestProviderModelAutoRefresh,
+                    log: accountSwitchLog,
+                  },
+                  catalogMayWrite,
+                );
+                handle.markDiscoveryComplete();
+              }
             } catch (err) {
               // 与旧 LocalDbGate 屏障一致：provider readiness 是 best-effort；意外失败只记账，
               // 不把已经可读的本地 DB 误报成启动失败，也不让发送入口永久悬挂。
@@ -7031,8 +7294,20 @@ app.on('ready', async () => {
         // them only after discovery settles. The Maker lifecycle hook remains the final guard for
         // every direct create path. The scope check prevents an old completion from reviving hosts
         // after an account boundary.
+        const startedHandle = accountProviderReadinessBarrier.currentHandle();
         void providerReadiness.then(() => {
-          if (activeOwnerScopeKey() !== providerScopeKey || isAppSessionBoundaryPending()) return;
+          if (
+            !startedHandle?.isLive() ||
+            !shouldStartReadinessConsumers({
+              capturedScopeKey: providerScopeKey,
+              currentScopeKey: activeOwnerScopeKey(),
+              boundaryPending: isAppSessionBoundaryPending(),
+              adoptable: accountProviderReadinessBarrier.isCurrentAdoptable(),
+            }) ||
+            !accountProviderReadinessBarrier.markConsumersStarted()
+          ) {
+            return;
+          }
           startAccountIntegrationsAfterOwnerDbReady(userId, {
             isOwnerCurrent: (ownerId) =>
               isLocalDbOwnerCurrent(
@@ -7050,8 +7325,24 @@ app.on('ready', async () => {
       };
       // localDb 与 splash 可以任意先后完成。协调器已配置就立即开后台任务；
       // 否则只登记当前 scope 的启动闭包，不创建一个可能永久 pending 的 Promise。
+      setAccountProviderReadinessReadyHandler((ownerId) => {
+        startAccountIntegrationsAfterOwnerDbReady(ownerId, {
+          isOwnerCurrent: (id) =>
+            isLocalDbOwnerCurrent(
+              authManager.getAuthState(),
+              id,
+              isAppSessionBoundaryPending(),
+            ),
+          startHookControlAccount,
+          startImConnection,
+          log: dbClientLog,
+        });
+        attemptStartScheduler();
+        attemptStartEmbeddingHost();
+      });
+      accountProviderReadinessArm.publish(userId, startProviderReadiness, resumeIncompleteDiscovery);
       if (makerProviderRefreshConfigured) startProviderReadiness();
-      else startPendingAccountProviderReadiness = startProviderReadiness;
+      else startPendingAccountProviderReadiness = { ownerId: userId, start: startProviderReadiness };
       logStartupPhase('post-db-hooks-scheduled');
     },
   });
@@ -7578,7 +7869,7 @@ function compactionWire() {
 }
 
 function chatEmbeddingWire() {
-  const state = readChatEmbeddingSettingsState();
+  const state = readChatEmbeddingSettingsState(chatEmbeddingDefaultContext());
   const available = isChatEmbeddingAvailable();
   return {
     enabled: available && state.value.enabled,
