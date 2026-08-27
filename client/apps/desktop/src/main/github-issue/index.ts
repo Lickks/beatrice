@@ -39,9 +39,14 @@ export type { IssueConfirmDecision, IssueConfirmInteractionSnapshot } from './is
 const log = createLogger('github-issue');
 
 let bridgeHolder: IssueConfirmBridge | null = null;
+let getTurnModelIdHolder: ((sessionId: string) => Promise<string | undefined>) | null = null;
 
-export function initGithubIssueSubmit(bridge: IssueConfirmBridge): void {
+export function initGithubIssueSubmit(
+  bridge: IssueConfirmBridge,
+  getTurnModelId: (sessionId: string) => Promise<string | undefined>,
+): void {
   bridgeHolder = bridge;
+  getTurnModelIdHolder = getTurnModelId;
 }
 
 export async function submitGithubIssueForSession(
@@ -56,7 +61,8 @@ export async function submitGithubIssueForSession(
     };
   }
   const bridge = bridgeHolder;
-  if (!bridge) {
+  const getTurnModelId = getTurnModelIdHolder;
+  if (!bridge || !getTurnModelId) {
     return {
       ok: false,
       errorCode: 'HOST_NOT_READY',
@@ -125,6 +131,7 @@ export async function submitGithubIssueForSession(
         arch: process.arch,
         osVersion: os.release(),
       }),
+      getTurnModelId,
       getRegion: () => CURRENT_CINDY_REGION,
       getFallbackLocale: () => app.getLocale(),
       getSubmitterName: getCurrentMembershipDisplayName,
