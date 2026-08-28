@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `351cf5bd4`（2026-08-26，tag 到 `v0.1.64-beta`），分叉点之后 1570 个提交 / 381 个 PR |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5（19 条）；C 档剩余 12 条待接 |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、7（20 条）；C 档剩余 11 条待接 |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -27,6 +27,7 @@
 | 2026-08-28 | C 档批次 2 · 工具循环护栏按 sidechain 模型判定（`846fa0590`）：护栏适用性改为按每个 sidechain scope 的实际模型判定，DeepSeek 前缀由 `deepseek/` 放宽到 `deepseek`，修掉裸 `deepseek-v4-flash` 护栏不生效、以及 Claude 主会话挂异模型 subagent 被误判硬中断两个现存问题 | `351cf5bd4` | `sync/c-2` |
 | 2026-08-28 | C 档批次 3 · 会话层修复 8 条（`e679d626a` → `c53e06d9d` → `dc76eca5a` → `2ad9d2de3` → `584a13bd1` → `4be8eb2a3` → `67afe4914` → `d67baa871`）：排队 drain 留痕、发送后继续跟随最新消息、图片附件保留 Host 管理 URI、流中断不再误报 OpenAI API error、任务预览不跳回上一轮、status 广播用持久化真值、提问卡跨 turn 可作答、暂停回复不重复持久化。`6ccc880f4` / `e6225fb52`（上下文溢出换窗）未接，拆出单列 | `351cf5bd4` | `sync/c-3` |
 | 2026-08-28 | C 档批次 5 · UI 零碎 3 条（`52050d269` → `4a5dccb3d` → `726f52f0f`）：隔离实例落在正式 profile 启动即拒绝、DEVICE_MISMATCH 只登出本进程不删盘、侧栏 PR 徽标按行底色取色并打未解决角点、浅色侧栏玻璃 0.90→0.85。`OFFICIAL_USER_DATA_DIR_NAMES` 改为从 `BRAND_IDENTITY.userDataDirNameByRegion` 派生。`c3f1e6a57` / `adb363905` 未接（拆出单列），`612cdb7a0` 本仓已自行撤回 | `351cf5bd4` | `sync/c-5` |
+| 2026-08-29 | C 档批次 7 · 子代理任务卡（`3b8d01b86`，减法摘取不 cherry-pick）：面板改紧凑列表并拆出会话流详情，`subagent_runs` 加 returned_result / returned_result_empty / returned_result_truncated / cost_usd 四列，迁移由上游 `0093_parched_switch` 重编为 `0094`（本仓 idx 93 已占用）。丢弃 Pi 侧全部改动；全文子对话是 Pi 专有能力，AWB 恒判不支持 | `351cf5bd4` | `sync/c-7` |
 
 ## 为什么是「挑着合」而不是整仓 merge
 
