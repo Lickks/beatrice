@@ -29,7 +29,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { AwbIssueDetail, MyIssueItem, MyIssuesResult } from '@/../shared/myIssues';
 import { cn } from '@/lib/utils';
-import { InvisibleWindowDragStrip } from '@/components/layout/windowDrag';
+import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { MarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { useRegisterCCAgentSidebar } from '@/features/cc-agent/useRegisterCCAgentSidebar';
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
@@ -105,11 +105,11 @@ export function IssueTrackerFeatureLayout() {
 
   return (
     <div className="relative flex h-full w-full flex-col bg-content-area">
-      {/* mac 上本页不渲染通用 ContentHeader,顶部垫一条透明窗口拖拽条
-          (windowDrag.tsx 约定);它不吃点击,不挡下面的刷新按钮。 */}
-      <InvisibleWindowDragStrip />
-
-      <header className="flex shrink-0 items-center gap-3 px-6 pb-3 pt-8">
+      {/* mac 上本页不渲染通用 ContentHeader,顶行自己承担窗口拖拽(windowDrag.tsx 约定)。
+          必须是 header 自己 drag + 刷新按钮 no-drag:drag 区吃掉全部鼠标事件,而 no-drag
+          挖洞只对 drag 元素的**后代**生效 —— 用叠在上面的 InvisibleWindowDragStrip
+          (兄弟节点)会把刷新按钮上半截点击整个吞掉。 */}
+      <header className="flex shrink-0 items-center gap-3 px-6 pb-3 pt-8" style={WINDOW_DRAG_STYLE}>
         <h1 className="text-15 font-medium text-foreground">{t('issueTracker.list.header')}</h1>
         {data ? <ViewerLine data={data} /> : null}
         <div className="flex-1" />
@@ -117,6 +117,7 @@ export function IssueTrackerFeatureLayout() {
           type="button"
           onClick={refresh}
           disabled={loading || refreshing}
+          style={WINDOW_NO_DRAG_STYLE}
           title={t('issueTracker.mine.refresh')}
           aria-label={t('issueTracker.mine.refresh')}
           className={cn(
