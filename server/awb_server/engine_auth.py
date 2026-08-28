@@ -47,6 +47,20 @@ REFRESH_SKEW_MS = 5 * 60 * 1000
 REFRESH_TIMEOUT_SEC = 10.0
 PROACTIVE_MIN_DELAY_SEC = 30.0
 
+# 刷新委托给官方 CLI。生产实测:自己拼的 HTTP 请求(Python urllib / 裸 Node fetch /
+# curl 三者表现一致)被 token 端点的边缘防护拒掉,而同机、同账号、同一枚 token、
+# 同一出口 IP 下官方 claude CLI 刷得动。协议层已逐字对齐仍被拒,说明差异不在我们
+# 能构造的请求内容里,因此不再自己发请求:让 CLI 走它自己的续期逻辑写回共享凭证
+# 文件,节点只观察 expiresAt 是否推进。置 AWB_OAUTH_REFRESH_VIA_CLI=0 退回直发。
+REFRESH_VIA_CLI_ENV = "AWB_OAUTH_REFRESH_VIA_CLI"
+# 子进程要跑一次真实推理才触发 CLI 内部续期,比一次 HTTP 往返慢。主力是过期前
+# 5 分钟的预续期(后台线程,不占会话路径);401 同步回调偶尔超时只是这一轮返回
+# None、由 cc 侧重试,不会写坏凭证。
+REFRESH_CLI_TIMEOUT_SEC = 20.0
+# 触发 CLI 续期的最小代价调用。CLI 独立运行(不带 PROVIDER_MANAGED_BY_HOST)时会
+# 自己读凭证、按需刷新、写回同一份文件,这正是宿主 CLI 现在唯一能续上的原因。
+REFRESH_CLI_ARGS = ("-p", "ok", "--max-turns", "1")
+
 # 跨进程刷新锁(与宿主 Claude Code / Cindy host refresher 共用,proper-lockfile 语义)。
 # refresh token 轮换制:节点与宿主同时刷会互相作废,必须串行;锁名与 stale 判定
 # 对齐 cc 自己的 <configDir>/.oauth_refresh.lock。
@@ -958,8 +972,18 @@ def refresh_access_token(
         _refresh_inflight = True
         owned = True
 
-    lock = _acquire_oauth_lock()
+    lock = None
     try:
+        # CLI 路径必须在 _acquire_oauth_lock 之外:CLI 自己会去拿同一把
+        # .oauth_refresh.lock,我们先持锁就会把它锁死。_refresh_inflight 已经挡住
+        # 本进程的并发刷新,跨进程互斥由 CLI 自己遵守。
+        if _refresh_via_cli_enabled():
+            via_cli = _refresh_via_cli(latest)
+            if via_cli is not None:
+                _note_refresh_result(latest.get("refreshToken"), ok=True)
+                return via_cli
+
+        lock = _acquire_oauth_lock()
         if lock is None:
             # Everyone is refreshing now (host or another instance holds the
             # lock). Poll the store for their write-back instead of burning a
@@ -1082,6 +1106,71 @@ def _schedule_proactive_renewal(oauth: dict[str, Any] | None) -> None:
     with _lock:
         _proactive_timer = timer
     timer.start()
+
+
+def _refresh_via_cli_enabled() -> bool:
+    raw = (os.environ.get(REFRESH_VIA_CLI_ENV) or "").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _claude_binary() -> str | None:
+    import shutil
+
+    name = (os.environ.get("AWB_CLAUDE_BIN") or "claude").strip() or "claude"
+    return shutil.which(name)
+
+
+def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
+    """让官方 CLI 自己刷,再从共享凭证文件读结果。
+
+    不解析 CLI 输出——它只是触发器。判据是凭证文件里的 expiresAt 是否推进:CLI
+    与本进程写的是同一份文件,推进即成功。CLI 缺失 / 超时 / 未推进都返回 None,
+    由调用方退回直发 HTTP。
+    """
+    import subprocess
+
+    binary = _claude_binary()
+    if not binary:
+        return None
+    before = current.get("expiresAt")
+    env = dict(os.environ)
+    # CLI 必须以「独立运行」身份启动:带上 host 托管标记它就不读凭证库、等着别人
+    # 递 token,也就不会续期;注入 access token 同理。
+    for key in (
+        "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+    ):
+        env.pop(key, None)
+    config_dir = _authority_path().parent
+    env["HOME"] = str(config_dir.parent)
+    env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    try:
+        subprocess.run(
+            [binary, *REFRESH_CLI_ARGS],
+            capture_output=True,
+            text=True,
+            timeout=REFRESH_CLI_TIMEOUT_SEC,
+            check=False,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("claude oauth refresh via cli failed: %s", e)
+        return None
+    after = _load_oauth_raw()
+    if not after or not after.get("accessToken"):
+        return None
+    advanced = (
+        isinstance(after.get("expiresAt"), (int, float))
+        and isinstance(before, (int, float))
+        and after["expiresAt"] > before
+    )
+    if not advanced and after.get("accessToken") == current.get("accessToken"):
+        log.warning("claude oauth refresh via cli did not advance expiresAt")
+        return None
+    return after
 
 
 def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:

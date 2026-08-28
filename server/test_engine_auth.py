@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 import urllib.error
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from awb_server import engine_auth
@@ -33,8 +35,13 @@ class EngineAuthTests(unittest.TestCase):
                 "ANTHROPIC_API_KEY",
                 "ANTHROPIC_AUTH_TOKEN",
                 "ANTHROPIC_MODEL",
+                engine_auth.REFRESH_VIA_CLI_ENV,
+                "AWB_CLAUDE_BIN",
             )
         }
+        # 默认关掉 CLI 委托:多数用例打桩 _request_refresh,而 CLI 路径跑在它之前,
+        # 装了 claude 的机器上会走真子进程。需要 CLI 路径的用例自己开。
+        os.environ[engine_auth.REFRESH_VIA_CLI_ENV] = "0"
 
     def tearDown(self) -> None:
         for k, v in self._env_bak.items():
@@ -479,6 +486,106 @@ class EngineAuthTests(unittest.TestCase):
         finally:
             engine_auth._request_refresh = orig  # type: ignore[assignment]
         self.assertEqual(calls["n"], 2)
+
+    def _enable_cli_refresh(self) -> None:
+        os.environ[engine_auth.REFRESH_VIA_CLI_ENV] = "1"
+
+    def test_refresh_via_cli_used_when_it_advances_expiry(self) -> None:
+        """CLI 把新凭证写回共享文件 → 直接采信,不再自己发 HTTP。"""
+        self._enable_cli_refresh()
+        now_ms = int(time.time() * 1000)
+        engine_auth.save_oauth(
+            {"accessToken": "at-old", "refreshToken": "rt-1", "expiresAt": now_ms + 1000}
+        )
+        http_calls = {"n": 0}
+
+        def http_refresh(_current):
+            http_calls["n"] += 1
+            return None, False
+
+        def fake_run(_cmd, **_kw):
+            # CLI 自己写回凭证文件,正如生产里独立运行的 claude 所做的那样。
+            engine_auth.save_oauth(
+                {
+                    "accessToken": "at-new",
+                    "refreshToken": "rt-2",
+                    "expiresAt": now_ms + 8 * 3600 * 1000,
+                }
+            )
+            return MagicMock(returncode=0, stdout="ok", stderr="")
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = http_refresh  # type: ignore[assignment]
+        try:
+            with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+                with patch("subprocess.run", side_effect=fake_run):
+                    out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertIsNotNone(out)
+        assert out is not None
+        self.assertEqual(out["accessToken"], "at-new")
+        self.assertEqual(http_calls["n"], 0)
+
+    def test_refresh_falls_back_to_http_when_cli_does_not_refresh(self) -> None:
+        """CLI 没能推进 expiresAt(缺失 / 超时 / 无效)→ 退回直发 HTTP。"""
+        self._enable_cli_refresh()
+        now_ms = int(time.time() * 1000)
+        engine_auth.save_oauth(
+            {"accessToken": "at-old", "refreshToken": "rt-1", "expiresAt": now_ms + 1000}
+        )
+        http_calls = {"n": 0}
+
+        def http_refresh(_current):
+            http_calls["n"] += 1
+            return {
+                "accessToken": "at-http",
+                "refreshToken": "rt-http",
+                "expiresAt": now_ms + 8 * 3600 * 1000,
+            }, False
+
+        orig = engine_auth._request_refresh
+        engine_auth._request_refresh = http_refresh  # type: ignore[assignment]
+        try:
+            with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+                # CLI 跑了但什么都没改 → expiresAt 未推进
+                with patch("subprocess.run", return_value=MagicMock(returncode=1)):
+                    out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
+        finally:
+            engine_auth._request_refresh = orig  # type: ignore[assignment]
+        self.assertIsNotNone(out)
+        assert out is not None
+        self.assertEqual(out["accessToken"], "at-http")
+        self.assertEqual(http_calls["n"], 1)
+
+    def test_refresh_via_cli_strips_host_managed_env(self) -> None:
+        """带 PROVIDER_MANAGED_BY_HOST 的 CLI 不读凭证库,也就不会续期。"""
+        self._enable_cli_refresh()
+        captured: dict[str, Any] = {}
+        os.environ["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
+        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "at-injected"
+        try:
+            def fake_run(_cmd, **kw):
+                captured["env"] = kw.get("env") or {}
+                return MagicMock(returncode=0)
+
+            with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+                with patch("subprocess.run", side_effect=fake_run):
+                    engine_auth._refresh_via_cli(  # type: ignore[attr-defined]
+                        {"accessToken": "at", "refreshToken": "rt", "expiresAt": 1}
+                    )
+        finally:
+            os.environ.pop("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", None)
+            os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        env = captured["env"]
+        self.assertNotIn("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", env)
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)
+
+    def test_refresh_via_cli_disabled_by_env(self) -> None:
+        os.environ[engine_auth.REFRESH_VIA_CLI_ENV] = "0"
+        self.assertFalse(engine_auth._refresh_via_cli_enabled())  # type: ignore[attr-defined]
+        os.environ[engine_auth.REFRESH_VIA_CLI_ENV] = "1"
+        self.assertTrue(engine_auth._refresh_via_cli_enabled())  # type: ignore[attr-defined]
 
     def test_request_refresh_sends_claude_code_ua(self) -> None:
         captured: dict[str, str | None] = {}
