@@ -59,6 +59,15 @@ describe('sidebar remote project icon', () => {
     expect(sessionCardSource).not.toContain('Link2');
   });
 
+  it('gives a project row exactly one leading icon and no trailing badge', () => {
+    // 行首图标就说明项目类型:SSH 主机 = 云,配对设备 = 设备,AWB 与本机 = 文件夹。
+    expect(projectNodeSource).toMatch(
+      /\{isDeviceLink \? \([\s\S]{0,200}?kind="device-link"[\s\S]{0,400}?isSshHostProject \? \([\s\S]{0,200}?kind="ssh-host"[\s\S]{0,300}?<FolderIcon/,
+    );
+    // 名字右侧不再挂第二个图标 —— 项目行里不该再出现 AWB 的 globe。
+    expect(projectNodeSource).not.toContain("'ssh-host' : 'ssh'");
+  });
+
   it('renders a disconnected state through the shared remote icon', () => {
     expect(remoteProjectIconSource).toContain('MonitorOff');
     expect(remoteProjectIconSource).toContain("connectionStatus === 'disconnected'");

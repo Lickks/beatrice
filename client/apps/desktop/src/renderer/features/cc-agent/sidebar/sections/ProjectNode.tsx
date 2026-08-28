@@ -58,7 +58,6 @@ import { SidebarRightStatusIndicator } from '../SidebarRightStatusIndicator';
 import { isDeviceLinkWriteBlocked } from '../../lib/remoteSessionWriteGuard';
 import { projectBulkArchiveActionForStatus } from '../../lib/projectBulkArchiveAction';
 import {
-  getRemoteProjectMachineIdentity,
   resolveSshProjectConnectionTooltip,
 } from '../../lib/remoteProjectIdentity';
 import { SshProjectConnectionTip } from '../SshProjectConnectionTooltip';
@@ -175,18 +174,17 @@ export function ProjectNode({
     project.deviceLinkDeviceId,
   );
   // device-link 远程项目(被控设备的项目):与 SSH remote 一样隐藏本机 FS 入口,
-  // 但徽标用设备 icon 而非 SSH 的 Globe,tooltip 显示设备名。
+  // 行首图标用设备 icon。
   const isDeviceLink = project.deviceLinkDeviceId != null;
   // An `ssh://` project lives on a machine the user configured; its files are
-  // only reachable through the ssh_* tools, so it gets its own badge rather
-  // than the AWB globe.
+  // only reachable through the ssh_* tools, so it leads with the cloud icon
+  // while AWB workspaces keep the plain folder.
   const isSshHostProject = project.workingDir?.startsWith('ssh://') ?? false;
   // AWB 项目在 Server 上有真身，可以整个删掉（default 兜底工作区除外）。
   const awbWorkspaceName = isAwbProject
     ? awbWorkspaceNameFromWorkingDir(project.workingDir)
     : '';
   const canDeleteAwbProject = isAwbWorkspaceDeletable(awbWorkspaceName);
-  const remoteIdentity = getRemoteProjectMachineIdentity(project);
   const sshConnection = resolveSshProjectConnectionTooltip(project);
   const projectWritesBlocked = isDeviceLinkWriteBlocked(project);
   const bulkArchiveAction = projectBulkArchiveActionForStatus(statusFilter);
@@ -338,13 +336,31 @@ export function ProjectNode({
       >
         <SshProjectConnectionTip connection={isEditingName ? null : sshConnection}>
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <FolderIcon
-              size={15}
-              strokeWidth={1.8}
-              className="shrink-0 text-[var(--sidebar-list-muted)]"
-            />
-            {/* 名字 + remote 图标同组占据 flex-1。机器身份只走 hover(SSH 连接卡 /
-                图标 Tip),不常驻占宽 —— 项目名本身才是用户扫视时要看的。 */}
+            {/* 行首这一个图标就说明项目类型:SSH 主机是云,配对设备是设备(断连时
+                自带 MonitorOff),AWB 与本机都是文件夹。名字右侧不再挂第二个图标,
+                机器身份只走 hover(SSH 连接卡)。 */}
+            {isDeviceLink ? (
+              <RemoteProjectIcon
+                kind="device-link"
+                size={15}
+                strokeWidth={1.8}
+                connectionStatus={project.deviceLinkConnectionStatus}
+                className="text-[var(--sidebar-list-muted)]"
+              />
+            ) : isSshHostProject ? (
+              <RemoteProjectIcon
+                kind="ssh-host"
+                size={15}
+                strokeWidth={1.8}
+                className="text-[var(--sidebar-list-muted)]"
+              />
+            ) : (
+              <FolderIcon
+                size={15}
+                strokeWidth={1.8}
+                className="shrink-0 text-[var(--sidebar-list-muted)]"
+              />
+            )}
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {isEditingName ? (
                 <input
@@ -375,29 +391,6 @@ export function ProjectNode({
               ) : (
                 <span className="min-w-0 flex-1 truncate">{project.displayName}</span>
               )}
-              {!isEditingName && isDeviceLink ? (
-                <Tip text={remoteIdentity?.displayLabel ?? project.deviceLinkDeviceId ?? ''}>
-                  <RemoteProjectIcon
-                    kind="device-link"
-                    connectionStatus={project.deviceLinkConnectionStatus}
-                    className="text-[var(--folder-item-icon)]"
-                  />
-                </Tip>
-              ) : !isEditingName && isRemote ? (
-                sshConnection ? (
-                  <RemoteProjectIcon
-                    kind={isSshHostProject ? 'ssh-host' : 'ssh'}
-                    className="text-[var(--folder-item-icon)]"
-                  />
-                ) : (
-                  <Tip text={remoteIdentity?.displayLabel ?? project.remoteHostId ?? ''}>
-                    <RemoteProjectIcon
-                      kind={isSshHostProject ? 'ssh-host' : 'ssh'}
-                      className="text-[var(--folder-item-icon)]"
-                    />
-                  </Tip>
-                )
-              ) : null}
               {/* 展开/收起指示箭头:标题右侧、hover 才渐显(参考 MivoCanvas 的
                   row-hover-arrow;仅 opacity 渐显,不做位移,守 docs/design-rules/cindy-design-system.md §14.4)。 */}
               {!isEditingName && (
