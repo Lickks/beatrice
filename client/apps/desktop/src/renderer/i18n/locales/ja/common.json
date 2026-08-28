@@ -1164,6 +1164,8 @@
       }
     },
     "sessionImport": {
+      "chooseWorkspace": "ワークスペースを選択",
+      "needWorkspace": "（{{count}} 件はワークスペース未選択）",
       "title": "ローカルセッションのインポート",
       "description": "ローカルの Claude Code / Codex 履歴を読み取り専用でスキャンします。リストでチェックしたセッションのみインポートされ、スキップされた内部セッションは表示されず、インポートもされません。",
       "scan": "スキャン",
@@ -6202,6 +6204,7 @@
       },
       "stop": "このタスクを停止",
       "openInPanel": "バックグラウンドタスクパネルで開く",
+      "openInSubagentsPanel": "サブエージェントパネルで開く",
       "workflowProgressLine": "{{phase}} · {{done}}/{{total}} Agent",
       "workflowProgressCount": "{{done}}/{{total}} Agent",
       "tokens": "{{count}} tokens",

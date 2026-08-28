@@ -38,6 +38,13 @@ vi.mock('@/features/right-sidebar/lib/openBackgroundTasksTab', () => ({
   openBackgroundTasksTab: openBackgroundTasksTabMock,
 }));
 
+const { openSubagentsTabMock } = vi.hoisted(() => ({
+  openSubagentsTabMock: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@/features/right-sidebar/lib/openSubagentsTab', () => ({
+  openSubagentsTab: openSubagentsTabMock,
+}));
+
 const { getWorkflowProgressForMock } = vi.hoisted(() => ({
   getWorkflowProgressForMock: vi.fn().mockResolvedValue(null),
 }));
@@ -269,14 +276,22 @@ describe('AgentTaskCard', () => {
     expect(stopButton(noSession.container)).toBeNull();
   });
 
-  it('opens the background tasks panel from a bash card without a panel-icon affordance', () => {
-    // 整卡已经是面板入口;右侧 PanelRight 装饰和点击行为重复,后台命令卡不再画它。
+  it('keeps a bash card on the expand toggle and puts the panel entry on the side icon', () => {
+    // 后台命令卡整卡 = 就地展开(命令原文/摘要),完整输出走右上角图标进面板。
     openBackgroundTasksTabMock.mockClear();
     const { container } = render(
       withPanelHost(
         'session-1',
         React.createElement(AgentTaskCard, {
           sessionId: 'session-1',
+          toolCall: {
+            clientId: 'bash-call-1',
+            role: 'tool_use',
+            content: '',
+            toolUseId: 'tu-bash-1',
+            toolName: 'Bash',
+            toolInput: { command: 'pnpm test:unit', run_in_background: true },
+          },
           update: {
             provider: 'claude-code',
             taskId: 'bash-1',
@@ -287,15 +302,57 @@ describe('AgentTaskCard', () => {
         }),
       ),
     );
-    const btn = headerButton(container);
-    expect(btn).not.toBeNull();
-    expect(btn!.querySelector('.lucide-panel-right')).toBeNull();
-    expect(btn!.querySelector('.lucide-chevron-right')).toBeNull();
-    expect(stopButton(container)).not.toBeNull();
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    expect(toggle).not.toBeNull();
     act(() => {
-      btn!.click();
+      toggle!.click();
+    });
+    expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
+    // 展开区就地可读命令原文。
+    expect(container.textContent).toContain('pnpm test:unit');
+    expect(stopButton(container)).not.toBeNull();
+
+    const panelEntry = headerButton(container);
+    expect(panelEntry).not.toBeNull();
+    expect(panelEntry!.querySelector('.lucide-panel-right')).not.toBeNull();
+    act(() => {
+      panelEntry!.click();
     });
     expect(openBackgroundTasksTabMock).toHaveBeenCalledWith('session-1', { focusTaskId: 'bash-1' });
+  });
+
+  it('opens the subagents panel from the side icon of a subagent card', () => {
+    openSubagentsTabMock.mockClear();
+    openBackgroundTasksTabMock.mockClear();
+    const { container } = render(
+      withPanelHost(
+        'session-1',
+        React.createElement(AgentTaskCard, {
+          sessionId: 'session-1',
+          update: {
+            provider: 'claude-code',
+            taskId: 'task-1',
+            status: 'running',
+            title: 'Inspect files',
+          },
+        }),
+      ),
+    );
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    expect(toggle).not.toBeNull();
+
+    const panelEntry = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="chat.agentTask.openInSubagentsPanel"]',
+    );
+    expect(panelEntry).not.toBeNull();
+    act(() => {
+      panelEntry!.click();
+    });
+    expect(openSubagentsTabMock).toHaveBeenCalledWith('session-1', {
+      focusRunId: 'task-1',
+      focusProvider: 'claude-code',
+    });
+    expect(openBackgroundTasksTabMock).not.toHaveBeenCalled();
   });
 
   // workflow-card:整卡 = 后台任务面板入口 -------------------------------------

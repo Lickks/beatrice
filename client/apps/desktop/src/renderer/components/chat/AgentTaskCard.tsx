@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleStop,
   LoaderCircle,
+  PanelRight,
   Square,
   SquareTerminal,
   Workflow,
@@ -22,6 +23,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { AgentTaskUpdate, ChatMessage } from '@/hooks/useCCAgentChat';
 import { getWorkflowProgressFor, isRemoteSessionSticky } from '@/lib/makerTransport';
 import { openBackgroundTasksTab } from '@/features/right-sidebar/lib/openBackgroundTasksTab';
+import { openSubagentsTab } from '@/features/right-sidebar/lib/openSubagentsTab';
 import {
   extractBashTaskLaunch,
   extractWorkflowTaskId,
@@ -247,7 +249,9 @@ export function AgentTaskCard({
   ) ?? t(isWorkflow ? 'chat.agentTask.provider.workflow' : 'chat.agentTask.emptyTitle');
   const description = compactText(
     update?.description ??
-      readInputString(toolCall?.toolInput, ['prompt', 'description', 'task']),
+      // 'command':后台命令卡的展开区要能就地读到跑的是哪条命令(Bash 的正文在
+      // toolInput.command 里,其它工具没有这个键,不受影响)。
+      readInputString(toolCall?.toolInput, ['prompt', 'description', 'task', 'command']),
   );
   // codex spawn 启动卡:translator 的 tool_result_full 只放结构化数据(agentPath
   // 原文),用户可见句子在这里按 locale 组装。判据与 mobile 卡模型共用
@@ -304,22 +308,45 @@ export function AgentTaskCard({
       .finally(() => setStopping(false));
   }, [sessionId, update?.taskId]);
 
-  // workflow / 后台命令卡整卡点击 → 打开右栏后台任务面板并定位本任务。两类卡的
-  // 主视图都在面板(workflow 是进度树,bash 是命令输出),就地展开区拿不到这些数据。
-  // 条件缺一就退回传统展开交互,让 description/summary 就地可读,不做「点了没反应」
-  // 的假入口。
+  // 整卡点击的分工:workflow 卡整卡 = 打开右栏后台任务面板(它的主视图是进度树,
+  // 就地展开区拿不到);子 Agent 卡与后台命令卡整卡 = 就地展开摘要,进面板走右上角
+  // 的独立图标按钮 —— 看一眼在干嘛是高频动作,不该每次都把右栏顶开。
   //
   // panelReachable:内嵌宿主(协同 worker 面板 / workdir-browse 窄 rail / Orca
   // split)里右栏显示的是别的会话(或压根没在场),往本会话 bucket 写 tab 用户看
-  // 不到 —— 那里必须退回展开区,否则卡片既点不动、又因面板入口化丢掉了展开区。
+  // 不到 —— 那里不给面板入口,只留展开区,不做「点了没反应」的假入口。
   const bashTaskId = update?.taskId ?? (isBash ? extractBashTaskLaunch(result).taskId : undefined);
-  const panelTaskId = isWorkflow ? workflowTaskId : isBash ? bashTaskId : undefined;
   const panelReachable = useSidebarPanelReachable(sessionId);
-  const canOpenInPanel = Boolean(sessionId) && Boolean(panelTaskId) && panelReachable;
+  const canOpenInPanel =
+    isWorkflow && Boolean(sessionId) && Boolean(workflowTaskId) && panelReachable;
   const openInPanel = useCallback(() => {
-    if (!sessionId || !panelTaskId) return;
-    void openBackgroundTasksTab(sessionId, { focusTaskId: panelTaskId });
-  }, [sessionId, panelTaskId]);
+    if (!sessionId || !workflowTaskId) return;
+    void openBackgroundTasksTab(sessionId, { focusTaskId: workflowTaskId });
+  }, [sessionId, workflowTaskId]);
+
+  // 后台命令卡 → 后台任务面板(命令完整输出只在面板读得到)。
+  const canOpenBashInPanel = isBash && Boolean(sessionId) && Boolean(bashTaskId) && panelReachable;
+  const openBashInPanel = useCallback(() => {
+    if (!sessionId || !bashTaskId) return;
+    void openBackgroundTasksTab(sessionId, { focusTaskId: bashTaskId });
+  }, [sessionId, bashTaskId]);
+
+  // 子 Agent 卡 → 右栏子代理页并定位本次运行。focusRunId 接受任一稳定别名,
+  // 实时态用 taskId,历史重载回退 toolUseId(两者都在别名索引里)。
+  const subagentFocusId = update?.taskId ?? toolCall?.toolUseId;
+  const canOpenSubagentInPanel =
+    !isWorkflow &&
+    !isBash &&
+    Boolean(sessionId) &&
+    Boolean(subagentFocusId) &&
+    panelReachable;
+  const panelEntryLabel = canOpenBashInPanel
+    ? t('chat.agentTask.openInPanel')
+    : t('chat.agentTask.openInSubagentsPanel');
+  const openSubagentInPanel = useCallback(() => {
+    if (!sessionId || !subagentFocusId) return;
+    void openSubagentsTab(sessionId, { focusRunId: subagentFocusId, focusProvider: provider });
+  }, [provider, sessionId, subagentFocusId]);
 
   // workflow 摘要行:当前运行中 agent 的 phaseTitle + 已收口/总数。收口判定走
   // workflowAgentVisualState 归一(与方块条 / 面板同一词表源,done 与 failed 都算收口)。
@@ -381,8 +408,8 @@ export function AgentTaskCard({
       {...(toolCall?.clientId ? { 'data-message-client-id': toolCall.clientId } : {})}
     >
       <div className="w-full rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2">
-        {/* 头部按钮:普通卡 = 展开 toggle;能进面板的 workflow / 后台命令卡整卡打开
-            后台任务面板。button 不能嵌套,停止按钮以兄弟节点挂在右侧(仅 running 时出现)。 */}
+        {/* 头部按钮:子 Agent / 后台命令卡 = 展开 toggle;能进面板的 workflow 卡整卡打开
+            后台任务面板。button 不能嵌套,面板入口与停止按钮以兄弟节点挂在右侧。 */}
         <div className="flex w-full items-start gap-2">
         <button
           type="button"
@@ -467,6 +494,22 @@ export function AgentTaskCard({
             />
           )}
         </button>
+        {(canOpenSubagentInPanel || canOpenBashInPanel) && (
+          <button
+            type="button"
+            onClick={canOpenBashInPanel ? openBashInPanel : openSubagentInPanel}
+            title={panelEntryLabel}
+            aria-label={panelEntryLabel}
+            data-agent-task-open-panel="true"
+            className={cn(
+              'mt-[2px] inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px]',
+              'text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]',
+              'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+            )}
+          >
+            <PanelRight size={12} aria-hidden="true" />
+          </button>
+        )}
         {canStop && (
           <button
             type="button"
@@ -487,9 +530,8 @@ export function AgentTaskCard({
         )}
         </div>
 
-        {/* 能进面板的 workflow / 后台命令卡不渲染展开区(详情在后台任务面板);
-            进不去的(拿不到 taskId、内嵌宿主右栏不可达)保留展开区兜底展示
-            description/summary,不做「点了没反应」的假入口。 */}
+        {/* 能进面板的 workflow 卡不渲染展开区(主视图是面板里的进度树);进不去的
+            (拿不到 taskId、内嵌宿主右栏不可达)保留展开区兜底展示 description/summary。 */}
         {!canOpenInPanel && (
           <Collapse open={expanded}>
             <div className="mt-2 border-l-2 border-[var(--agent-actions-rail)] pl-3 text-13 leading-5 text-[var(--text-secondary)]">

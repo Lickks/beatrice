@@ -1164,6 +1164,8 @@
       }
     },
     "sessionImport": {
+      "chooseWorkspace": "選擇工作區",
+      "needWorkspace": "（{{count}} 條還沒選工作區）",
       "title": "本地任務匯入",
       "description": "只讀掃描本機 Claude Code 與 Codex 歷史。只有列表裡勾選的任務會被匯入；已跳過的內部 Agent 會話不會展示，也不會匯入。",
       "scan": "掃描",
@@ -6203,6 +6205,7 @@
       },
       "stop": "停止該任務",
       "openInPanel": "在後臺任務面板中開啟",
+      "openInSubagentsPanel": "在 Subagent 面板中開啟",
       "workflowProgressLine": "{{phase}} · {{done}}/{{total}} Agent",
       "workflowProgressCount": "{{done}}/{{total}} Agent",
       "tokens": "{{count}} tokens",

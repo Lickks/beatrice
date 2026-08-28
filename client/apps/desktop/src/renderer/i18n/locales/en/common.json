@@ -1177,6 +1177,8 @@
       }
     },
     "sessionImport": {
+      "chooseWorkspace": "Choose workspace",
+      "needWorkspace": "({{count}} still need a workspace)",
       "title": "Local Session Import",
       "description": "Read-only scan of local Claude Code and Codex history. Only checked sessions in the list will be imported; skipped internal sessions are hidden and cannot be imported.",
       "scan": "Scan",
@@ -6232,6 +6234,7 @@
       },
       "stop": "Stop this task",
       "openInPanel": "Open in the background tasks panel",
+      "openInSubagentsPanel": "Open in the Subagent panel",
       "workflowProgressLine": "{{phase}} · {{done}}/{{total}} agents",
       "workflowProgressCount": "{{done}}/{{total}} agents",
       "tokens": "{{count}} tokens",
