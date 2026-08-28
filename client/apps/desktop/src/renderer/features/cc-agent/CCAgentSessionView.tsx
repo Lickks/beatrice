@@ -131,6 +131,7 @@ import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { isAwbForeignUserWorkspace, useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
 import { isAwbRemoteHostId, parseAwbWorkdir, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
+import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
 import { useAgentCapabilities, resolveManualCompactChannel } from '@/hooks/useAgentCapabilities';
 import { useLiveErrorSourceProvider } from '@/hooks/useLiveErrorSourceProvider';
 import { resolveFastSupported } from '@/lib/providerModels';
@@ -1568,6 +1569,15 @@ export function CCAgentSessionView({
   // 用它判定会与 realAgentKind 分流不一致);remoteDeviceId 让远程 pi 取被控端能力。
   const { capabilities: realSessionCaps } = useAgentCapabilities(realAgentKind, remoteDeviceId);
   const isAwbSession = isAwbRemoteHostId(session?.remoteHostId);
+  /**
+   * 会话是否由 Beatrice Server 供给模型与鉴权 —— 比 `isAwbSession` 宽:`ssh://host/dir`
+   * 项目由 Server 建 scratch 工作区托管、走同一份额度,本机 provider catalog 里同样
+   * 没有它的来源。口径与草稿路由的 `usesAwbNodeCatalog` 一致。
+   */
+  const usesAwbNodeCatalog =
+    isAwbSession ||
+    (isAwbProductModeEnabled() &&
+      reconstructSshProjectWorkingDir(session?.workingDir, session?.remoteHostId) !== null);
   const awbProjects = useAwbWorkspaceProjects(isAwbSession);
   // 新建 learn-* / 删除临时工作区都发生在 Main/Server，不经过项目导入事件。
   // 每次切会话或 workingDir 变化重拉一次，避免新建时误判只读，也避免删除后
@@ -3008,7 +3018,9 @@ export function CCAgentSessionView({
       // 再弹出旧页面的认证对话框或导航回旧路由。
       // AWB: remoteHostId='awb' 但无 deviceLinkDeviceId。鉴权在 Server/gateway，
       // 不能用本机 provider catalog 的 vendorAuthGate（否则永远 no-source）。
-      if (!remoteDeviceId && !isAwbRemoteHostId(session?.remoteHostId)) {
+      // `ssh://host/dir` 项目同样跑在 Server 上,一起放行 —— 只认 remoteHostId==='awb'
+      // 会让 SSH 项目在产品模式下必然弹「当前模型没有可用来源」(本机目录是空的)。
+      if (!remoteDeviceId && !usesAwbNodeCatalog) {
         const authVendor = displayAgentKind === 'pi' ? 'pi' : isCodex ? 'codex' : 'cc';
         const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
           // 已建会话:suspended 来源计入(停用不打断运行中会话,门禁只看凭证连接态,
@@ -4352,8 +4364,9 @@ export function CCAgentSessionView({
 
             {/* 零可用模型引导条:与首屏引导卡共享判定与 dismiss(useProviderOnboarding),
               组件自判 visible、不可见渲染 null。device-link 远程会话不出——连接态在被控端。
-              AWB 会话模型来自 Server catalog,本机供应商目录为空时不能再提示「连接供应商」。 */}
-            {!remoteDeviceId && !isAwbRemoteHostId(session?.remoteHostId) && (
+              AWB 会话模型来自 Server catalog,本机供应商目录为空时不能再提示「连接供应商」
+              (ssh:// 项目同样跑在 Server 上,一起排除)。 */}
+            {!remoteDeviceId && !usesAwbNodeCatalog && (
               <ConnectProviderBanner style={{ width: inputWidth }} className="py-1" />
             )}
 
