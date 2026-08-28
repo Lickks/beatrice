@@ -1,4 +1,4 @@
-import { Globe, MonitorOff, MonitorSmartphone, Server } from 'lucide-react';
+import { Cloud, Globe, MonitorOff, MonitorSmartphone } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { DeviceLinkConnectionStatus } from '@/lib/ccAgent.types';
@@ -33,7 +33,7 @@ export function RemoteProjectIcon({
     : kind === 'device-link'
       ? MonitorSmartphone
       : kind === 'ssh-host'
-        ? Server
+        ? Cloud
         : Globe;
   return (
     <Icon

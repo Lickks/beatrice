@@ -41,7 +41,7 @@ describe('sidebar remote project icon', () => {
     // a user-configured box reachable only through the ssh_* tools, and `ssh`
     // (the AWB Server) keeps the globe.
     expect(remoteProjectIconSource).toContain("kind === 'device-link'\n      ? MonitorSmartphone");
-    expect(remoteProjectIconSource).toContain("kind === 'ssh-host'\n        ? Server");
+    expect(remoteProjectIconSource).toContain("kind === 'ssh-host'\n        ? Cloud");
     expect(remoteProjectIconSource).toContain('        : Globe');
     expect(sessionItemSource).toMatch(
       /const remoteIconKind = session\.deviceLinkDeviceId\s+\?\s+'device-link'\s+:\s+session\.remoteHostId\s+\?\s+'ssh'\s+:\s+null/,
