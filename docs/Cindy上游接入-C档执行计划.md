@@ -1,7 +1,9 @@
 # Cindy 上游接入 C 档执行计划
 
-**目标：** 把 [`Cindy上游接入清单-2026-08-26.md`](Cindy上游接入清单-2026-08-26.md) 的 C 档 32 条上游提交，按 8 个批次接进 `Beatrice` 分支，每批在用户本机 Windows 上逐条验证通过后才算完成。
-**目标状态：** 8 批全部合入 `Beatrice` 并 push；清单文档里对应行被删除；接入手册的「当前基线 / 接入历史」补齐 8 行；每批都有用户在本机确认过的逐条验收结论。
+**目标：** 把 [`Cindy上游接入清单-2026-08-26.md`](Cindy上游接入清单-2026-08-26.md) 的 C 档 32 条上游提交，按 8 个批次接进 `Beatrice` 分支，每批接完在用户本机 Windows 上起一次客户端做启动冒烟。
+**目标状态：** 8 批全部合入 `Beatrice` 并 push；清单文档里对应行被删除；接入手册的「当前基线 / 接入历史」补齐 8 行；8 批接完后向用户一次性交付整份逐条验收清单。
+**验收时机：** 用户验收在 8 批全部接完后一次性做。每批自己只跑到「客户端能正常起来」为止，不停下等确认。
+
 **上下文：** `client/` 是 makecindy/cindy 的桌面 fork，无共同祖先，只能用 `git cherry-pick -x -X subtree=client`。代码改在 Server 侧 Linux 工作区，客户端跑在用户本机 Windows `C:\Document\项目管理系统\beatrice`。
 
 ## 文档边界
@@ -14,18 +16,17 @@
 - 禁止兼容性操作：不写 fallback、不做新旧双读、不留旧路径 re-export、不做双写或间接适配。上游 delta 直接落在真实实现路径上。
 - 禁止「整边取舍」解冲突（`--ours` / `--theirs` 整文件），只移植上游 delta。
 - 必须启用子 agent 并行做**只读 diff 预研**（agent type `sync-intake`），主 agent 独占 git 索引做 cherry-pick、解冲突、合并。
-- 一个批次内不中途停下来问；只有触发 `/goal` Stop if 才停。批次交接点例外（见「本机验证」）。
+- 批次之间不停下来问；只有触发 `/goal` Stop if 才停。用户验收统一放到 8 批全部接完之后。
 - 全量 typecheck 禁止（本机内存不够）。只跑单包 / 指定目录。
 - commit message 说明段必须中文。
 - 不杀 `Beatrice.exe`（用户在用的发行版，也是 host_exec 通道），只杀 `electron.exe`。
 
 ## 批次定义
 
-执行顺序：**`1 → 2 → 3 → 5 → 8 → 7 → 6 → 4`**。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
+执行顺序：**`2 → 3 → 5 → 8 → 7 → 6 → 4`**（批 1 已接入）。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
 
 | 批 | 主题 | 提交 | 风险 | 分支 |
 |---|---|---|---|---|
-| 1 | 侧栏排序 | `a9241731c` → `687e6ac91` → `426c68062` → `74b08e42a` → `27878048d` → `74812cc76` → `6f5658f4b` | 中 | `sync/c-1` |
 | 2 | 工具循环护栏模型判定 | `846fa0590` | 低 | `sync/c-2` |
 | 3 | 会话层修复 | `6ccc880f4` → `e6225fb52`；`584a13bd1`、`4be8eb2a3`、`d67baa871`、`c53e06d9d`、`e679d626a`、`dc76eca5a`、`2ad9d2de3`、`67afe4914` | 中 | `sync/c-3` |
 | 5 | UI 零碎 | `4a5dccb3d`、`adb363905`、`726f52f0f`、`612cdb7a0`、`c3f1e6a57`、`52050d269` | 低 | `sync/c-5` |
@@ -34,7 +35,7 @@
 | 6 | 右侧栏拆独立窗口 | `5e7efcec7` → `917a5fc56`（+ 解锁 `3f772bece`） | 高 · 面广 | `sync/c-6` |
 | 4 | cc-mgr 协议升级 | `f37e0d21b` | 高 · 会断线 | `sync/c-4` |
 
-线内顺序不能跳、不能并。`426c68062`、`6f5658f4b` 是 merge commit，`cherry-pick` 要带 `-m 1`。
+线内顺序不能跳、不能并，且**必须按上游真实拓扑排**（用 `git merge-base --is-ancestor` 核一遍，不要照抄本表的书写顺序——批 1 就踩过：文档把 `687e6ac91` 排在第 2，实际它依赖第 4 位的 `74b08e42a`）。merge commit 的 `cherry-pick` 要带 `-m 1`。
 
 ## 每批必须手工处理的点
 
@@ -42,7 +43,6 @@
 
 | 批 | 手改点 |
 |---|---|
-| 1 | `liveTaskPriority.ts` 从 `apps/desktop/src/shared/` 迁到 `packages/maker-shared/`，中间几条的 import 以 `6f5658f4b` 的新位置为准；`ProjectsSection.tsx` 丢弃 `splitEntriesByDevice` / `collapseEntries` / `deviceSections`（本仓无设备分组层），只留优先级 hold；`projectsSidebarSection.test.ts` 里校验设备分组源码文本的断言删掉；`client/docs/product-rules/sidebar-redesign-plan.md` 保持删除；新 i18n 文案 Beatrice 化 |
 | 2 | 上游改按家族前缀匹配，本仓 catalog 是裸 `deepseek-v4-flash`（无 `deepseek/` 前缀）。接完必须确认 `claude-code/index.ts` 的 `shouldUseToolLoopGuard` 真命中裸模型名，命不中就补本仓自己的匹配 |
 | 3 | `67afe4914` 只摘引擎中立那半，Codex 分支丢弃；`makerChatStore.ts` / `register.ts` 是冲突热点，拆两次 commit 便于二分 |
 | 5 | `52050d269` 的 `OFFICIAL_USER_DATA_DIR_NAMES` 硬编码 `Cindy*`，**必须改成 `Beatrice*`**，否则开发版隔离保险静默失效 |
@@ -113,19 +113,20 @@ git 索引不能并发写，**cherry-pick / 解冲突 / 合并全部由主 agent
 - [ ] 在 `client/` 下按隔离命令起 dev（`shell: 'gitbash'`）：
       `XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 pnpm --filter desktop run dev`
 - [ ] 日志出现 `Maker initialized` / `registering maker:* IPC handlers`，无白屏、无模块解析错误
-- [ ] 输出该批**逐条**验收清单交给用户，停下等确认
+- [ ] 启动冒烟通过即进 Phase 6，**不在批次中途停下等用户验收**
 
 批 4 额外：重 build `awb-server` 镜像，容器里 `node /opt/awb/cc-mgr/cc-mgr.mjs --version` 出 `0.0.24`，动手前确认没人在跑长会话。
 
 ### Phase 6: 收尾
 
-- [ ] 用户逐条确认通过后：删掉 `Cindy上游接入清单-2026-08-26.md` 里本批对应行
+- [ ] 删掉 `Cindy上游接入清单-2026-08-26.md` 里本批对应行
 - [ ] 更新 `Cindy上游接入手册.md` 的「当前基线」表和「接入历史」追加一行
 - [ ] 文档改动单独 commit + push
+- [ ] 直接开始下一批（顺序见「批次定义」）
 
-## 本机逐条验收清单（交给用户的话术）
+## 本机逐条验收清单（8 批全部完成后一次性交付）
 
-用户要求「挨个验证」，每批 Phase 5 结尾必须输出下表对应行，一条一个可勾选动作：
+用户验收放在**全部 8 批接完之后**做一次，不再逐批打断。下表按批留档，最后一批 Phase 6 结束时整表输出，一条一个可勾选动作：
 
 | 批 | 逐条验收项 |
 |---|---|
