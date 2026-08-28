@@ -23,13 +23,13 @@
 
 ## 批次定义
 
-执行顺序：**`8 → 7 → 6 → 4 → 3 余留 → 5 余留`**（批 1、2 已接入，批 3 已接入 8/10，批 5 已接入 3/6）。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
+执行顺序：**`7 → 6 → 4`**，之后统一处理「大重构待办」：`3 余留`（上下文溢出换窗）、`5 余留`（审查面板来源 / Acrylic 缩放）、`8 余留`（推荐提示词）。批 1、2 已接入，批 3 接入 8/10，批 5 接入 3/6，批 8 未接。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
 
 | 批 | 主题 | 提交 | 风险 | 分支 |
 |---|---|---|---|---|
 | 3 余留 | 上下文溢出换窗 | `6ccc880f4` → `e6225fb52`（50 文件 / +3751 行，深度侵入 register.ts / fork.ts / agent-input-coordinator.ts） | 高 · 面广 | `sync/c-3b` |
 | 5 余留 | 审查面板来源 + Acrylic 缩放 | `c3f1e6a57`（ReviewTabBody 21 块）、`adb363905`（12 文件 49 块，超停止阈值） | 高 · 面广 | `sync/c-5b` |
-| 8 | 输入框推荐提示词 | `f97944a3b` → `1d2383b12` → `c723fd3c7` → `b62bdaf66` + 本仓自有补丁 | 中 | `sync/c-8` |
+| 8 余留 | 输入框推荐提示词 | `f97944a3b`（8 文件 36 块，ChatInput 15）→ `1d2383b12`（19 文件 15 块）→ `c723fd3c7` → `b62bdaf66` | 高 · 面广 | `sync/c-8b` |
 | 7 | 子代理任务卡 | `3b8d01b86`（减法摘取，不 pick） | 中 | `sync/c-7` |
 | 6 | 右侧栏拆独立窗口 | `5e7efcec7` → `917a5fc56`（+ 解锁 `3f772bece`） | 高 · 面广 | `sync/c-6` |
 | 4 | cc-mgr 协议升级 | `f37e0d21b` | 高 · 会断线 | `sync/c-4` |
@@ -44,7 +44,7 @@
 |---|---|
 | 3 余留 | 先接 `6ccc880f4` 再接 `e6225fb52`，两者共享 14 个文件不可拆开；三个 AWB 高改造文件逐 hunk 对齐，不适合盲 pick |
 | 5 余留 | `c3f1e6a57` 的 9 块 AWB 定制要嫁接到上游 descriptor 结构；`adb363905` 先摘纯新增文件（`shared/windowBackdrop.ts` + 6 个测试），三个 AWB 重改文件逐 hunk 合 |
-| 8 | ① `title-one-shot.ts` 的 `OneShotRequest` 扩 `systemPrompt` / `maxOutputChars` / `maxVisualChars`；② `awbOneShotResult`（`title-one-shot.ts:443`）只透传 `prompt` + `maxTokens`，`systemPrompt` 会被丢，Server `model_oneshot.py` 也只收 `prompt`/`model`/`max_tokens` —— **在 `awbOneShotResult` 里把 system 拼进 prompt，不动 Server**。产品模式在 `title-one-shot.ts:481` 短路，本机 catalog 分支到不了 |
+| 8 余留 | 推荐 overlay 的可见判据依赖 `voiceInput.draftText`，本仓无语音输入需重写；`OneShotOpts` 的五个字段与「AWB 分支把 system 段拼进 prompt、不动 Server」的改法已验证，照做即可 |
 | 7 | 不 cherry-pick，用 `git show 3b8d01b86 -- '*right-sidebar/plugins/subagents/*' \| git apply --directory=client`；丢掉 Pi 侧全部改动（本仓无 `maker-pi-manager`）；**丢掉自带的 migration `0093`**——本仓 `client/apps/desktop/drizzle/meta/_journal.json` 已占到 idx 93，要接必须重编为 `0094` 并同步改 journal |
 | 6 | **剔掉 `right-sidebar/plugins/orca-workers/*` 全部文件**（AWB 下 `collab` 在 `AWB_HIDDEN_PLUGIN_IDS`，接进来是死 UI），剔完确认 registry 注册处无悬空引用；顺手接 B8 挂起的 `3f772bece` |
 | 4 | `packages/maker-cc-manager/src/protocol.ts:53` `PROTOCOL_VERSION` 4 → **5**（上游那个 4 与本仓 `17c9604c2` 的 4 语义不同）；`:62` `CC_MGR_BUNDLE_VERSION` `0.0.23` → **`0.0.24`**，注释块追加 0.0.24 说明；bundle 烘焙在 `deploy/docker/Dockerfile:79`，要 `pnpm --filter @cindy/maker-cc-manager build` → 重 build `awb-server` 镜像 → `docker compose up -d awb-server` → 杀掉存活的 per-operator daemon |
@@ -134,7 +134,7 @@ git 索引不能并发写，**cherry-pick / 解冲突 / 合并全部由主 agent
 | 3 余留 | ① 到压缩线先压缩、满窗或压失败才换窗 |
 | 5 | ① 侧栏显示 PR 未解决评论数 ② 浅色侧栏玻璃遮盖 85% ③ dev 的 userData 落在 `-dev2-dev` 目录而非正式目录 ④ 把 dev 的 userData 指向正式目录时启动被拒绝 |
 | 5 余留 | ① Windows Acrylic 窗口缩放不卡 ② 审查面板能看出结果来自哪次改动 ③ 设置页头部与上游一致 |
-| 8 | ① 一轮回复结束后输入框出现建议 ② 按 Tab 采用 ③ 快捷键徽标正确 ④ Server 日志里 `model_oneshot` 收到的 prompt 含 system 段 |
+| 8 余留 | ① 一轮回复结束后输入框出现建议 ② 按 Tab 采用 ③ 快捷键徽标正确 ④ Server 日志里 `model_oneshot` 收到的 prompt 含 system 段 |
 | 7 | ① 子代理任务卡变紧凑 ② 点开能看到子对话全文 ③ 数据库迁移未跳号（启动无 migration 报错） |
 | 6 | ① 右侧栏能拆成独立窗口 ② 拖到第二块屏正常 ③ 关掉再开状态正确 ④ 插件面板同样可拆 ⑤ 图标按钮 hover 提示都在 ⑥ 界面上找不到协同 / Worker 面板残留入口 |
 | 4 | ① 新开 AWB 会话正常起流 ② 跑到有 subagent 的场景，反向请求不报 unknown method ③ 容器里 cc-mgr 版本是 0.0.24 |
