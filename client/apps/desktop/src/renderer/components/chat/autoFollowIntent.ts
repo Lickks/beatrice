@@ -401,8 +401,10 @@ export interface ResolveNearBottomArgs {
 /**
  * scroll 事件驱动的跟随态迁移(handleScroll 消费)。
  *
- *  - 距底 >= threshold → false。离底解除,原有行为不变 — 这也是滚动条拖拽
- *    (没有 wheel 事件可听)的解除兜底。
+ *  - 距底 >= threshold 且(已解除, 或明确上滚) → false。这是滚动条拖拽
+ *    等无 wheel 路径的解除兜底。**已在跟、却只是内容在下方长高**
+ *    (发送后首块 assistant / 工具卡撑高、迟到的程序化 scroll 事件)
+ *    不得解除 — pin / ResizeObserver 会补上。
  *  - 距底 < threshold 且原本在跟 → 保持 true。阈值带内的微小上移不在这里
  *    解除(滚动条微拖、布局收缩钳位等 scrollTop 被动上移会误伤),wheel /
  *    touch / 键盘的意图解除路径已经覆盖了真实的用户上滚。
@@ -421,7 +423,10 @@ export function resolveNearBottomOnScroll({
   directionDeadZonePx,
   atBottomPx = REPIN_AT_BOTTOM_PX,
 }: ResolveNearBottomArgs): boolean {
-  if (distanceFromBottom >= thresholdPx) return false;
+  if (distanceFromBottom >= thresholdPx) {
+    if (!wasNearBottom) return false;
+    return scrollDelta >= -directionDeadZonePx;
+  }
   if (wasNearBottom) return true;
   if (distanceFromBottom <= atBottomPx && scrollDelta >= 0) return true;
   return scrollDelta > directionDeadZonePx;
