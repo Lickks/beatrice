@@ -27,6 +27,8 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Cloud,
+  FolderOpen,
   MessagesSquare,
   Plus,
   SquarePen,
@@ -145,9 +147,9 @@ export interface ProjectsSectionProps {
   onRemoveFromSidebar: (project: ProjectNodeData) => void;
   onCollapseAll: () => void;
   onExpandAll: () => void;
-  /** 段头「添加项目」→「上传本机文件夹」：选目录 → 上传成 Server 工作区并开会话。 */
+  /** 段头 ＋ →「打开文件夹」：选本机目录 → 上传成 Server 工作区并开会话。 */
   onCreateProject?: () => void;
-  /** 段头「添加项目」→「添加远程项目(SSH)」：打开 Server SSH 目录浏览。 */
+  /** 段头 ＋ →「远程连接」：打开 Server SSH 目录浏览。 */
   onAddRemoteProject?: () => void;
   /** delayed-create:在该 project 的 workingDir 下进 transient draft route。
    *  父层 wrapper 会处理"预填 workingDir 到 newMakerDraft store + navigate('/cc-agent/new')"。
@@ -580,7 +582,7 @@ export function ProjectsSection({
               filter={filter}
               allKnownProjects={allKnownProjects}
             />
-            {/* 「添加项目」:本机目录上传成 Server 工作区 / 添加 SSH 远程项目,
+            {/* ＋ 菜单:打开文件夹(本机目录上传成 Server 工作区)/ 远程连接(SSH),
                 与新任务页工作目录选择器里的两个入口同源。 */}
             {(onCreateProject || onAddRemoteProject) && (
               <DropdownMenu>
@@ -606,16 +608,26 @@ export function ProjectsSection({
                 >
                   {onCreateProject && (
                     <DropdownMenuItem onClick={onCreateProject} className={MENU_ITEM_CLASS}>
-                      {t('ccAgent.sidebar.addProjectLocal', {
-                        defaultValue: '上传本机文件夹',
-                      })}
+                      <FolderOpen
+                        size={14}
+                        strokeWidth={1.8}
+                        className="shrink-0 text-[var(--cmd-palette-item-meta)]"
+                      />
+                      <span className="truncate">
+                        {t('ccAgent.sidebar.addProjectLocal', { defaultValue: '打开文件夹' })}
+                      </span>
                     </DropdownMenuItem>
                   )}
                   {onAddRemoteProject && (
                     <DropdownMenuItem onClick={onAddRemoteProject} className={MENU_ITEM_CLASS}>
-                      {t('ccAgent.sidebar.addProjectRemote', {
-                        defaultValue: '添加远程项目（SSH）',
-                      })}
+                      <Cloud
+                        size={14}
+                        strokeWidth={1.8}
+                        className="shrink-0 text-[var(--cmd-palette-item-meta)]"
+                      />
+                      <span className="truncate">
+                        {t('ccAgent.sidebar.addProjectRemote', { defaultValue: '远程连接' })}
+                      </span>
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
