@@ -156,6 +156,46 @@ describe('rehypeStreamWordFade', () => {
     expect(delays).toEqual([0, 16, 32, 48, 64, 80, 96, 100, 104, 108]);
   });
 
+  it('上游成坨交付时步长跟随实测到达间隔拉长，不再播完空等', () => {
+    // 订阅路径实测形态:claude CLI 每坨 ~21 字符(约 12 个词)、坨间 ~591ms。
+    const state = createWordFadeState();
+    let nowMs = 0;
+    state.timeline.nowFn = () => nowMs;
+    const scheduleBatch = (batchIndex: number) =>
+      Array.from({ length: 12 }, (_, i) => schedule(state, `wf-${batchIndex}-${i}`));
+
+    const first = scheduleBatch(0);
+    // 首坨没有可测的到达间隔,与匀速上游取值相同。
+    expect(first).toEqual([0, 16, 32, 48, 64, 80, 96, 100, 104, 108, 112, 116]);
+
+    // 第二坨只测到一次间隔;取最近两次的较小值,单次卡顿还不算节奏。
+    nowMs = 591;
+    expect(scheduleBatch(1)).toEqual(first);
+
+    // 连着两坨都是 591ms,认定上游确实慢:步长拉到 ~49ms,把这坨铺满整个间隔。
+    nowMs = 1182;
+    const paced = scheduleBatch(2);
+    expect(paced[0]).toBe(0);
+    const steps = paced.slice(1).map((d, i) => d - paced[i]);
+    for (const step of steps) expect(step).toBeGreaterThanOrEqual(45);
+    // 旧行为 11 段只铺 116ms(剩 475ms 空窗);现在铺满到下一坨到达前。
+    expect(paced.at(-1)).toBeGreaterThan(500);
+    expect(paced.at(-1)).toBeLessThan(591);
+  });
+
+  it('长停顿后恢复不按停顿时长铺字', () => {
+    const state = createWordFadeState();
+    let nowMs = 0;
+    state.timeline.nowFn = () => nowMs;
+    for (let i = 0; i < 12; i += 1) schedule(state, `wf-a-${i}`);
+    nowMs = 591;
+    for (let i = 0; i < 12; i += 1) schedule(state, `wf-b-${i}`);
+    // 一次 5s 卡顿后立刻恢复:间隔取 min(5000, 591) → 步长仍按 591ms 算,不会爬。
+    nowMs = 5591;
+    const after = Array.from({ length: 12 }, (_, i) => schedule(state, `wf-c-${i}`));
+    expect(after.at(-1)).toBeLessThan(591);
+  });
+
   it('同一 state 重跑时已见词恢复原进度，新词续接消息时间线', () => {
     const state = createWordFadeState();
     const tree1 = root(el('p', [textNode('one two')]));

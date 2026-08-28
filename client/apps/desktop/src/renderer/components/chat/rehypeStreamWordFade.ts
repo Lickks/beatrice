@@ -31,6 +31,18 @@ export interface WordFadeTimeline {
   settled: Set<string>;
   /** 下一段最早可开播的绝对时刻；同一条消息的所有 Markdown 分片共享。 */
   nextSegmentStartAtMs: number;
+  /** 上一次排新段的时刻，用来把连续的 ref 调用切成「一坨」到达批次。 */
+  lastScheduleAtMs?: number;
+  /** 当前这坨的起点时刻；与下一坨起点相减得到实测到达间隔。 */
+  batchStartAtMs?: number;
+  /** 当前这坨已排的新段数；切批时结转为下一坨的步长基数。 */
+  batchSegmentCount: number;
+  /** 上一次测到的到达间隔。与本次取小，滤掉偶发单次卡顿。 */
+  prevGapMs?: number;
+  /** 本坨步长，由 openWordFadeBatch 按实测到达间隔现算。 */
+  stepMs: number;
+  /** 本坨超前量预算，同上。 */
+  leadCapMs: number;
   /** 时钟注入口，仅测试使用。 */
   nowFn?: () => number;
 }
@@ -56,12 +68,35 @@ export const WORD_FADE_MAX_DELAY_MS = 96;
 /** 高速突发时最多让文字等待这么久；超过窗口的段同帧淡入，避免透明内容长期占位。 */
 export const WORD_FADE_MAX_VISIBLE_DELAY_MS = 160;
 const WORD_FADE_BACKLOG_STEP_MS = WORD_FADE_SEGMENT_DELAY_MS * 0.25;
+/**
+ * 上游比消费更慢时的步长上限。16ms 只封快的一侧 —— 消费恒不慢于 16ms/段;
+ * 上游成坨交付时,一坨字会被 16ms 一个飞快播完,然后整段空等下一坨,观感就是
+ * 「一顿一顿地成块蹦」。
+ *
+ * 实测(直连 cc-mgr daemon socket 打时间戳):claude CLI 交付的 text_delta 按
+ * **大小**分块 —— 每坨恒为 ~21 字符、与模型无关,只有间隔随出字速度变(订阅路径
+ * sonnet-5 约 591ms/坨)。591ms 的一坨约 12 个中文词,16ms 步长 192ms 就播完,
+ * 剩下 400ms 空窗;网关那头由 relay 重新分块、匀速交付,才看不出来。
+ *
+ * 故步长跟随实测到达间隔(openWordFadeBatch),把这一坨铺满到下一坨到达为止。
+ * 本常量兜住另一端:上游长停顿后到达间隔会很大,不封顶的话恢复时字会爬着出。
+ * 60ms/段 ≈ 16 段/秒,仍在人眼能读到波浪的节奏内。
+ */
+const WORD_FADE_MAX_STEP_MS = 60;
+/** 同一次 DOM commit 内的排段间隔远小于一帧；超过就算下一坨到达。 */
+const WORD_FADE_BATCH_GAP_MS = 8;
+/** 积压阈值与超前量预算的固定差额，保证默认预算下阈值仍是 96ms。 */
+const WORD_FADE_BACKLOG_HEADROOM_MS =
+  WORD_FADE_MAX_VISIBLE_DELAY_MS - WORD_FADE_MAX_DELAY_MS;
 
 function createWordFadeTimeline(): WordFadeTimeline {
   return {
     startAtByKey: new Map(),
     settled: new Set(),
     nextSegmentStartAtMs: 0,
+    batchSegmentCount: 0,
+    stepMs: WORD_FADE_SEGMENT_DELAY_MS,
+    leadCapMs: WORD_FADE_MAX_VISIBLE_DELAY_MS,
   };
 }
 
@@ -102,6 +137,12 @@ export function createWordFadeCandidate(committed: WordFadeState): WordFadeState
       startAtByKey: new Map(committed.timeline.startAtByKey),
       settled: new Set(committed.timeline.settled),
       nextSegmentStartAtMs: committed.timeline.nextSegmentStartAtMs,
+      lastScheduleAtMs: committed.timeline.lastScheduleAtMs,
+      batchStartAtMs: committed.timeline.batchStartAtMs,
+      batchSegmentCount: committed.timeline.batchSegmentCount,
+      prevGapMs: committed.timeline.prevGapMs,
+      stepMs: committed.timeline.stepMs,
+      leadCapMs: committed.timeline.leadCapMs,
       nowFn: committed.timeline.nowFn,
     },
     sourceStateByKey: new Map(),
@@ -188,15 +229,49 @@ export function isWordFadeSettled(state: WordFadeState, key: string): boolean {
   return state.timeline.settled.has(key);
 }
 
-function nextWordFadeStep(delayMs: number): number {
-  return delayMs < WORD_FADE_MAX_DELAY_MS
-    ? WORD_FADE_SEGMENT_DELAY_MS
+function nextWordFadeStep(delayMs: number, timeline: WordFadeTimeline): number {
+  return delayMs < timeline.leadCapMs - WORD_FADE_BACKLOG_HEADROOM_MS
+    ? timeline.stepMs
     : Math.max(1, WORD_FADE_BACKLOG_STEP_MS);
 }
 
 /**
- * DOM commit 阶段把段接入消息级连续时间线。新段正常每 16ms 开播；积压达到
- * 96ms 后步长压到 4ms，避免长批次排出明显等待。已见段只恢复原绝对时刻，
+ * 切到新一坨：按实测到达间隔现算本坨的步长与超前量预算。
+ *
+ * 两侧都由同一个 arrivalMs 驱动：上游快(间隔小)时取值落回 16ms / 160ms，与不做
+ * 自适应时逐位相同；上游成坨(间隔大)时步长按「间隔 / 上一坨段数」拉长，把这坨
+ * 铺满到下一坨到达为止。预算同步放宽到一个到达周期，否则步长刚拉长就被
+ * 160ms 的可见等待上限压回去。
+ */
+function openWordFadeBatch(timeline: WordFadeTimeline, nowMs: number): void {
+  const gapMs =
+    timeline.batchStartAtMs === undefined ? 0 : Math.max(nowMs - timeline.batchStartAtMs, 0);
+  // 取最近两次间隔的较小值:偶发的一次长卡顿不是节奏,不该拿去定步长(5s 停顿后
+  // 按 5s 铺,恢复时前几个段会爬)。连着两次都慢才认定上游确实慢。
+  const arrivalMs = Math.min(gapMs, timeline.prevGapMs ?? 0);
+  // 上一坨的段数:delta 按固定大小分块,坨与坨的段数相近,可以拿来预估本坨。
+  const segmentCount = timeline.batchSegmentCount;
+  timeline.prevGapMs = gapMs;
+  timeline.batchStartAtMs = nowMs;
+  timeline.batchSegmentCount = 0;
+  // 上一坨只有一段时没有「段与段之间」可铺,拉长只会把本坨队首无谓推后。
+  timeline.stepMs =
+    segmentCount < 2
+      ? WORD_FADE_SEGMENT_DELAY_MS
+      : Math.min(
+          WORD_FADE_MAX_STEP_MS,
+          Math.max(WORD_FADE_SEGMENT_DELAY_MS, arrivalMs / segmentCount),
+        );
+  timeline.leadCapMs = Math.max(
+    WORD_FADE_MAX_VISIBLE_DELAY_MS,
+    Math.min(arrivalMs, WORD_FADE_MAX_STEP_MS * segmentCount),
+  );
+}
+
+/**
+ * DOM commit 阶段把段接入消息级连续时间线。步长与可见等待上限由所在坨的实测
+ * 到达间隔决定(openWordFadeBatch)：匀速上游为 16ms / 160ms，积压到 96ms 后压到
+ * 4ms；成坨上游按间隔拉长，阈值与上限同比例放宽。已见段只恢复原绝对时刻，
  * remount 不重排、不重播。
  */
 export function scheduleWordFadeSegment(
@@ -208,11 +283,19 @@ export function scheduleWordFadeSegment(
   const nowMs = (timeline.nowFn ?? (() => performance.now()))();
   let startAt = timeline.startAtByKey.get(key);
   if (startAt === undefined) {
+    if (
+      timeline.lastScheduleAtMs === undefined ||
+      nowMs - timeline.lastScheduleAtMs > WORD_FADE_BATCH_GAP_MS
+    ) {
+      openWordFadeBatch(timeline, nowMs);
+    }
+    timeline.lastScheduleAtMs = nowMs;
+    timeline.batchSegmentCount += 1;
     const queuedStartAt = Math.max(timeline.nextSegmentStartAtMs, nowMs);
-    startAt = Math.min(queuedStartAt, nowMs + WORD_FADE_MAX_VISIBLE_DELAY_MS);
+    startAt = Math.min(queuedStartAt, nowMs + timeline.leadCapMs);
     const delayMs = Math.max(Math.round(startAt - nowMs), 0);
     timeline.startAtByKey.set(key, startAt);
-    timeline.nextSegmentStartAtMs = startAt + nextWordFadeStep(delayMs);
+    timeline.nextSegmentStartAtMs = startAt + nextWordFadeStep(delayMs, timeline);
   }
   const remainingDelayMs = Math.round(startAt - nowMs);
   element.style.setProperty('--wf-delay', `${remainingDelayMs}ms`);
