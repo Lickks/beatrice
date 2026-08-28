@@ -149,11 +149,13 @@ function SlidePreview({ artifact, title }: { artifact: DocumentArtifactMetadata;
     >
       <span className="min-w-0">
         <span className="mx-auto mb-3 block h-1 w-9 rounded-[9999px] bg-[var(--doc-cover-accent)]" />
-        <span className="block line-clamp-2 text-15 font-semibold leading-5 text-[var(--doc-cover-ink)]">
+        {/* 不加 `block`:Tailwind 里 display 工具排在 line-clamp 之后,会覆盖掉
+            line-clamp 的 -webkit-box,截断静默失效(同上方 DocPreview 的写法)。 */}
+        <span className="line-clamp-2 text-15 font-semibold leading-5 text-[var(--doc-cover-ink)]">
           {previewTitle}
         </span>
         {previewSubtitle && (
-          <span className="mt-1 block line-clamp-1 text-11 text-[var(--doc-cover-muted)]">
+          <span className="mt-1 line-clamp-1 text-11 text-[var(--doc-cover-muted)]">
             {previewSubtitle}
           </span>
         )}
