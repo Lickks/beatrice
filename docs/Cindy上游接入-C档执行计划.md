@@ -23,14 +23,13 @@
 
 ## 批次定义
 
-执行顺序：**`6 → 4`**，之后统一处理「大重构待办」：`3 余留`（上下文溢出换窗）、`5 余留`（审查面板来源 / Acrylic 缩放）、`8 余留`（推荐提示词）。批 1、2、7 已接入，批 3 接入 8/10，批 5 接入 3/6，批 8 未接。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
+执行顺序：**`4`**，之后统一处理「大重构待办」：`3 余留`（上下文溢出换窗）、`5 余留`（审查面板来源 / Acrylic 缩放）、`8 余留`（推荐提示词）。批 1、2、6、7 已接入，批 3 接入 8/10，批 5 接入 3/6，批 8 未接。`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
 
 | 批 | 主题 | 提交 | 风险 | 分支 |
 |---|---|---|---|---|
 | 3 余留 | 上下文溢出换窗 | `6ccc880f4` → `e6225fb52`（50 文件 / +3751 行，深度侵入 register.ts / fork.ts / agent-input-coordinator.ts） | 高 · 面广 | `sync/c-3b` |
 | 5 余留 | 审查面板来源 + Acrylic 缩放 | `c3f1e6a57`（ReviewTabBody 21 块）、`adb363905`（12 文件 49 块，超停止阈值） | 高 · 面广 | `sync/c-5b` |
 | 8 余留 | 输入框推荐提示词 | `f97944a3b`（8 文件 36 块，ChatInput 15）→ `1d2383b12`（19 文件 15 块）→ `c723fd3c7` → `b62bdaf66` | 高 · 面广 | `sync/c-8b` |
-| 6 | 右侧栏拆独立窗口 | `5e7efcec7` → `917a5fc56`（+ 解锁 `3f772bece`） | 高 · 面广 | `sync/c-6` |
 | 4 | cc-mgr 协议升级 | `f37e0d21b` | 高 · 会断线 | `sync/c-4` |
 
 线内顺序不能跳、不能并，且**必须按上游真实拓扑排**（用 `git merge-base --is-ancestor` 核一遍，不要照抄本表的书写顺序——批 1 就踩过：文档把 `687e6ac91` 排在第 2，实际它依赖第 4 位的 `74b08e42a`）。merge commit 的 `cherry-pick` 要带 `-m 1`。
@@ -44,7 +43,6 @@
 | 3 余留 | 先接 `6ccc880f4` 再接 `e6225fb52`，两者共享 14 个文件不可拆开；三个 AWB 高改造文件逐 hunk 对齐，不适合盲 pick |
 | 5 余留 | `c3f1e6a57` 的 9 块 AWB 定制要嫁接到上游 descriptor 结构；`adb363905` 先摘纯新增文件（`shared/windowBackdrop.ts` + 6 个测试），三个 AWB 重改文件逐 hunk 合 |
 | 8 余留 | 推荐 overlay 的可见判据依赖 `voiceInput.draftText`，本仓无语音输入需重写；`OneShotOpts` 的五个字段与「AWB 分支把 system 段拼进 prompt、不动 Server」的改法已验证，照做即可 |
-| 6 | **剔掉 `right-sidebar/plugins/orca-workers/*` 全部文件**（AWB 下 `collab` 在 `AWB_HIDDEN_PLUGIN_IDS`，接进来是死 UI），剔完确认 registry 注册处无悬空引用；顺手接 B8 挂起的 `3f772bece` |
 | 4 | `packages/maker-cc-manager/src/protocol.ts:53` `PROTOCOL_VERSION` 4 → **5**（上游那个 4 与本仓 `17c9604c2` 的 4 语义不同）；`:62` `CC_MGR_BUNDLE_VERSION` `0.0.23` → **`0.0.24`**，注释块追加 0.0.24 说明；bundle 烘焙在 `deploy/docker/Dockerfile:79`，要 `pnpm --filter @cindy/maker-cc-manager build` → 重 build `awb-server` 镜像 → `docker compose up -d awb-server` → 杀掉存活的 per-operator daemon |
 
 ## 通用坑（每批都过一遍）
@@ -144,7 +142,6 @@ git 索引不能并发写，**cherry-pick / 解冲突 / 合并全部由主 agent
 - [ ] 本批相关单包 `tsc --noEmit` 报错集合 == 基线集合
 - [ ] 本批相关 vitest 失败用例名集合 == 基线集合
 - [ ] `rg -n 'Cindy' <本批新增 i18n 文件>` 无残留
-- [ ] `rg -n 'orca-workers' client/apps/desktop/src` 无引用（批 6）
 - [ ] `grep -c '"idx"' client/apps/desktop/drizzle/meta/_journal.json` 与接入前一致或 +1 且编号连续（批 7）
 - [ ] 客户端启动日志含 `Maker initialized`
 
