@@ -13,6 +13,7 @@ import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopov
 import { createLogger } from '@/lib/logger';
 import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile';
 import { awbRequireRemoteWorkspace } from '../../shared/awbProductMode';
+import { sshScratchWorkspaceNames } from '@/hooks/useKnownAwbProjects';
 
 const log = createLogger('useAwbWorkspaceProjects');
 
@@ -23,7 +24,11 @@ export interface AwbWorkspaceProjectOption extends FolderPickerOption {
   awbWorkspace: true;
 }
 
-export function parseAwbWorkspaceListResult(result: unknown): string[] {
+export function parseAwbWorkspaceListResult(
+  result: unknown,
+  /** `ssh://` 项目的 scratch 工作区是管道,不是用户建的项目 —— 见 useKnownAwbProjects。 */
+  hidden: ReadonlySet<string> = new Set(),
+): string[] {
   const body =
     result && typeof result === 'object' && 'result' in (result as object)
       ? (result as { result?: unknown }).result
@@ -40,7 +45,7 @@ export function parseAwbWorkspaceListResult(result: unknown): string[] {
       row && typeof row === 'object' && typeof (row as { name?: unknown }).name === 'string'
         ? (row as { name: string }).name.trim()
         : '';
-    if (!name || seen.has(name)) continue;
+    if (!name || seen.has(name) || hidden.has(name)) continue;
     seen.add(name);
     names.push(name);
   }
@@ -146,9 +151,13 @@ export function useAwbWorkspaceProjects(enabled = true): {
           setError(null);
           return;
         }
-        const res = await api.rpc('workspace_list', {});
+        const [res, hosts] = await Promise.all([
+          api.rpc('workspace_list', {}),
+          // 拉不到就当没有 SSH 项目:scratch 工作区多露一行,好过整个下拉打不开。
+          api.rpc('ssh_host_list', {}).catch(() => null),
+        ]);
         if (cancelled || requestId !== requestIdRef.current) return;
-        const next = parseAwbWorkspaceListResult(res);
+        const next = parseAwbWorkspaceListResult(res, sshScratchWorkspaceNames(hosts));
         setNames(next);
         hasRowsRef.current = next.length > 0;
         setStatus('ready');
