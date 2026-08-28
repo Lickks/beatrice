@@ -511,3 +511,49 @@ def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
     level_ids = {e["id"] for e in caps["effortLevels"]}
     assert "max" in level_ids
     assert "xhigh" not in level_ids
+
+
+def test_disabled_model_hidden_from_clients_only(monkeypatch) -> None:
+    """停用：客户端目录 / 能力 / 别名路由都不给；管理端目录仍然列出并带标记。"""
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
+    monkeypatch.setattr(
+        modelsmod,
+        "_fetch_gateway_models",
+        lambda timeout_sec=5.0, force_refresh=False: (
+            [
+                modelsmod._normalize_model_entry({"id": "gw-opus", "name": "GW Opus"}),
+                modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"}),
+            ],
+            None,
+        ),
+    )
+    platset.set_model_override("gw-flash", disabled=True)
+
+    admin_catalog = modelsmod.list_models()
+    client_catalog = modelsmod.list_models(include_disabled=False)
+    assert {m["id"] for m in admin_catalog["models"]} == {"gw-opus", "gw-flash"}
+    assert {m["id"]: m.get("disabled") for m in admin_catalog["models"]} == {
+        "gw-opus": False,
+        "gw-flash": True,
+    }
+    assert {m["id"] for m in client_catalog["models"]} == {"gw-opus"}
+    assert {m["id"] for m in modelsmod.agent_capabilities()["availableModels"]} == {"gw-opus"}
+    # 别名路由 / 辅助模型也不该再落到停用的模型上
+    assert modelsmod.gateway_model_ids() == ["gw-opus"]
+    assert set(modelsmod.alias_models().values()) == {"gw-opus"}
+
+    # 启用后原样回来
+    platset.set_model_override("gw-flash", disabled=False)
+    assert {m["id"] for m in modelsmod.list_models(include_disabled=False)["models"]} == {
+        "gw-opus",
+        "gw-flash",
+    }
+
+
+def test_disable_keeps_other_override_fields() -> None:
+    platset.set_model_override("gw-opus", display_name="定制名", context_window=200_000)
+    platset.set_model_override("gw-opus", disabled=True)
+    entry = platset.model_overrides()["gw-opus"]
+    assert entry["display_name"] == "定制名"
+    assert entry["context_window"] == 200_000
+    assert entry["disabled"] is True

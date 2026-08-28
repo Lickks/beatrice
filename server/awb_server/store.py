@@ -21,6 +21,9 @@ from pymysql.err import IntegrityError, OperationalError
 # Product timezone for admin/ops display (China).
 _TZ = ZoneInfo("Asia/Shanghai")
 
+# Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
+SCHEMA_VERSION = 1
+
 
 def _now() -> str:
     """Local wall clock in Asia/Shanghai with explicit offset (+08:00)."""
@@ -296,6 +299,13 @@ class Store:
         self._drop_legacy_auth_tables()
         ddl = [
             """
+            CREATE TABLE IF NOT EXISTS schema_meta (
+                component VARCHAR(64) PRIMARY KEY,
+                version INT NOT NULL,
+                updated_at VARCHAR(32) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
             CREATE TABLE IF NOT EXISTS operators (
                 id VARCHAR(64) PRIMARY KEY,
                 name VARCHAR(128) NOT NULL,
@@ -350,9 +360,7 @@ class Store:
                 session_id VARCHAR(64) NOT NULL,
                 operator_id VARCHAR(64) NOT NULL,
                 status VARCHAR(32) NOT NULL,
-                input_text MEDIUMTEXT NOT NULL,
-                output_text MEDIUMTEXT NOT NULL,
-                error TEXT NULL,
+                note TEXT NULL,
                 created_at VARCHAR(32) NOT NULL,
                 finished_at VARCHAR(32) NULL,
                 input_tokens BIGINT NULL,
@@ -383,9 +391,20 @@ class Store:
                     cur.execute(stmt)
         self._drop_approvals_table()
         self._migrate_turns_usage_columns()
+        self._migrate_turns_text_columns()
         self._migrate_operator_isolation_columns()
         self._migrate_workspace_quota_column()
         self._drop_operator_control_plane_columns()
+        self._stamp_schema_version()
+
+    def _stamp_schema_version(self) -> None:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO schema_meta(component, version, updated_at) VALUES(%s,%s,%s) "
+                    "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
+                    ("execution-node", SCHEMA_VERSION, _now()),
+                )
 
     def ping(self) -> bool:
         with self._conn() as conn:
@@ -398,6 +417,28 @@ class Store:
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("DROP TABLE IF EXISTS approvals")
+
+    def _migrate_turns_text_columns(self) -> None:
+        """turns 只记用量，不落对话正文。
+
+        老库里 input_text 存的是 `[usage_report source=…]` 备注、output_text 恒为
+        空串、error 恒 NULL，改名并删掉后两列。
+        """
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'turns'",
+                    (self.mysql.database,),
+                )
+                existing = {r["COLUMN_NAME"] for r in cur.fetchall()}
+                if "input_text" in existing and "note" not in existing:
+                    cur.execute("ALTER TABLE turns CHANGE COLUMN input_text note TEXT NULL")
+                elif "input_text" in existing:
+                    cur.execute("ALTER TABLE turns DROP COLUMN input_text")
+                for column in ("output_text", "error"):
+                    if column in existing:
+                        cur.execute(f"ALTER TABLE turns DROP COLUMN {column}")
 
     def _migrate_workspace_quota_column(self) -> None:
         """Add per-operator workspace quota override on DBs created before quotas."""
@@ -1089,145 +1130,6 @@ class Store:
                     tuple(args),
                 )
 
-    def create_turn(
-        self, operator: Operator, session_id: str, input_text: str
-    ) -> dict[str, Any]:
-        sess = self.get_session(operator, session_id)
-        if not sess:
-            raise ValueError("session not found")
-        tid = new_id("turn_")
-        now = _now()
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO turns(id, session_id, operator_id, status, input_text, "
-                    "output_text, error, created_at, finished_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (tid, session_id, operator.id, "running", input_text, "", None, now, None),
-                )
-                cur.execute(
-                    "UPDATE sessions SET status = %s, updated_at = %s WHERE id = %s",
-                    ("running", now, session_id),
-                )
-        return self.get_turn(operator, tid)  # type: ignore[return-value]
-
-    def get_turn(self, operator: Operator, turn_id: str) -> dict[str, Any] | None:
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT * FROM turns WHERE id = %s AND operator_id = %s",
-                    (turn_id, operator.id),
-                )
-                row = cur.fetchone()
-        return dict(row) if row else None
-
-    def finish_turn(
-        self,
-        turn_id: str,
-        *,
-        status: str,
-        output_text: str = "",
-        error: str | None = None,
-        session_id: str | None = None,
-        usage: dict[str, Any] | None = None,
-        operator_id: str | None = None,
-    ) -> None:
-        now = _now()
-        u = self._normalize_usage(usage)
-        where = "WHERE id = %s"
-        args: list[Any] = [turn_id]
-        if operator_id is not None:
-            where += " AND operator_id = %s"
-            args.append(operator_id)
-        with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE turns SET status = %s, output_text = %s, error = %s, finished_at = %s, "
-                    "input_tokens = %s, output_tokens = %s, cache_read_tokens = %s, "
-                    "cache_creation_tokens = %s, total_cost_usd = %s, model = %s "
-                    + where,
-                    (
-                        status,
-                        output_text,
-                        error,
-                        now,
-                        u["input_tokens"],
-                        u["output_tokens"],
-                        u["cache_read_tokens"],
-                        u["cache_creation_tokens"],
-                        u["total_cost_usd"],
-                        u["model"],
-                        *args,
-                    ),
-                )
-                if session_id:
-                    sess_status = "idle" if status in ("done", "error", "interrupted") else status
-                    sess_where = "WHERE id = %s"
-                    sess_args: list[Any] = [sess_status, now, session_id]
-                    if operator_id is not None:
-                        sess_where += " AND operator_id = %s"
-                        sess_args.append(operator_id)
-                    cur.execute(
-                        f"UPDATE sessions SET status = %s, updated_at = %s {sess_where}",
-                        tuple(sess_args),
-                    )
-
-    @staticmethod
-    def _normalize_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
-        """Extract persistable fields from runtime done-payload usage summary."""
-        out: dict[str, Any] = {
-            "input_tokens": None,
-            "output_tokens": None,
-            "cache_read_tokens": None,
-            "cache_creation_tokens": None,
-            "total_cost_usd": None,
-            "model": None,
-        }
-        if not usage or not isinstance(usage, dict):
-            return out
-
-        def _num(v: Any) -> int | None:
-            if isinstance(v, bool):
-                return None
-            if isinstance(v, (int, float)):
-                return int(v)
-            return None
-
-        def _float(v: Any) -> float | None:
-            if isinstance(v, bool):
-                return None
-            if isinstance(v, (int, float)):
-                return float(v)
-            return None
-
-        inner = usage.get("usage") if isinstance(usage.get("usage"), dict) else usage
-        if not isinstance(inner, dict):
-            inner = {}
-        out["input_tokens"] = _num(inner.get("input_tokens")) or _num(inner.get("inputTokens"))
-        out["output_tokens"] = _num(inner.get("output_tokens")) or _num(inner.get("outputTokens"))
-        out["cache_read_tokens"] = _num(inner.get("cache_read_input_tokens")) or _num(
-            inner.get("cacheReadInputTokens")
-        )
-        out["cache_creation_tokens"] = _num(inner.get("cache_creation_input_tokens")) or _num(
-            inner.get("cacheCreationInputTokens")
-        )
-        out["total_cost_usd"] = _float(usage.get("total_cost_usd"))
-        if out["total_cost_usd"] is None:
-            out["total_cost_usd"] = _float(usage.get("totalCostUsd"))
-
-        model = usage.get("model")
-        if not model and isinstance(usage.get("model_usage"), dict):
-            # pick first model key if present
-            keys = list(usage["model_usage"].keys())
-            if keys:
-                model = keys[0]
-        if not model and isinstance(usage.get("modelUsage"), dict):
-            keys = list(usage["modelUsage"].keys())
-            if keys:
-                model = keys[0]
-        if isinstance(model, str) and model.strip():
-            out["model"] = model.strip()[:128]
-        return out
-
     def record_usage(
         self,
         operator: Operator,
@@ -1288,7 +1190,8 @@ class Store:
                         sess_id = s["id"]
                         break
             if not sess_id:
-                sess = self.create_session(operator, ws, title=title, engine=source or "cc-mgr")
+                # engine 是引擎名，生产固定 claude；上报来源记在 note 里。
+                sess = self.create_session(operator, ws, title=title)
                 sess_id = sess["id"]
 
         claude_resume = normalize_claude_resume_id(resume_id)
@@ -1311,18 +1214,16 @@ class Store:
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO turns(id, session_id, operator_id, status, input_text, "
-                    "output_text, error, created_at, finished_at, input_tokens, output_tokens, "
+                    "INSERT INTO turns(id, session_id, operator_id, status, note, "
+                    "created_at, finished_at, input_tokens, output_tokens, "
                     "cache_read_tokens, cache_creation_tokens, total_cost_usd, model) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         tid,
                         sess_id,
                         operator.id,
                         "done",
                         note,
-                        "",
-                        None,
                         now,
                         now,
                         int(input_tokens or 0),

@@ -86,7 +86,7 @@ class OneShotError(Exception):
 
 
 def _catalog() -> tuple[list[dict[str, Any]], str]:
-    payload = modelsmod.list_models()
+    payload = modelsmod.list_models(include_disabled=False)
     models = payload.get("models") or []
     # 订阅模式仍有一个默认模型(那边没有网关清单可取第一个);网关模式是 None。
     default_id = str(payload.get("default_model") or "").strip()

@@ -11,6 +11,12 @@
 --   不要对 beatrice_control 执行本文件。
 --   不要把本文件当升级脚本。
 
+CREATE TABLE IF NOT EXISTS schema_meta (
+    component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 execution-node',
+    version INT NOT NULL COMMENT 'Node schema 版本号，当前为 1',
+    updated_at VARCHAR(32) NOT NULL COMMENT '版本写入时间'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Node 表结构版本';
+
 CREATE TABLE IF NOT EXISTS operators (
     id VARCHAR(64) PRIMARY KEY COMMENT '节点侧用户投影 ID，通常等于 CP 的 user_id',
     name VARCHAR(128) NOT NULL COMMENT '不可变用户 ID，协议和主键关联用这个，不是登录名',
@@ -62,10 +68,8 @@ CREATE TABLE IF NOT EXISTS turns (
     id VARCHAR(64) PRIMARY KEY COMMENT '一轮问答 ID',
     session_id VARCHAR(64) NOT NULL COMMENT '所属会话 ID',
     operator_id VARCHAR(64) NOT NULL COMMENT '所属用户投影 ID，方便按人汇总用量',
-    status VARCHAR(32) NOT NULL COMMENT '该轮状态，如 running / completed / error',
-    input_text MEDIUMTEXT NOT NULL COMMENT '用户输入',
-    output_text MEDIUMTEXT NOT NULL COMMENT '模型输出文本',
-    error TEXT NULL COMMENT '失败原因；成功则为 NULL',
+    status VARCHAR(32) NOT NULL COMMENT '该轮状态，用量上报固定 done',
+    note TEXT NULL COMMENT '用量上报备注，如来源和 Claude 会话标识；不落对话正文',
     created_at VARCHAR(32) NOT NULL COMMENT '该轮开始时间',
     finished_at VARCHAR(32) NULL COMMENT '该轮结束时间',
     input_tokens BIGINT NULL COMMENT '输入 token',
@@ -79,7 +83,7 @@ CREATE TABLE IF NOT EXISTS turns (
     KEY idx_turn_op_created (operator_id, created_at),
     CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
     CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='一轮问答及 token / 费用；按人按日汇总走 idx_turn_op_created';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按轮用量与费用；按人按日汇总走 idx_turn_op_created';
 
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '节点本地设置键',
@@ -87,3 +91,7 @@ CREATE TABLE IF NOT EXISTS platform_settings (
     updated_at VARCHAR(32) NOT NULL COMMENT '最近更新时间',
     updated_by VARCHAR(128) NULL COMMENT '最后写入者'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
+
+INSERT INTO schema_meta(component, version, updated_at)
+VALUES ('execution-node', 1, UTC_TIMESTAMP())
+ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

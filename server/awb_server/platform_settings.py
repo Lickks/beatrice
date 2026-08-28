@@ -524,6 +524,8 @@ def model_overrides() -> dict[str, dict[str, Any]]:
         de = val.get("default_effort")
         if isinstance(de, str) and de.strip() in EFFORT_LEVEL_IDS:
             entry["default_effort"] = de.strip()
+        if val.get("disabled"):
+            entry["disabled"] = True
         if entry:
             out[mid] = entry
     return out
@@ -588,6 +590,8 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
                 f"model_override {model_id!r} default_effort {de!r} not in efforts {efforts}"
             )
         entry["default_effort"] = de
+    if val.get("disabled"):
+        entry["disabled"] = True
     return entry
 
 
@@ -605,6 +609,7 @@ def set_model_override(
     display_name: str | None = None,
     efforts: list[str] | None = None,
     default_effort: str | None = None,
+    disabled: bool | None = None,
     actor: str = "admin",
 ) -> None:
     """Upsert one model override. context_window may be None to keep existing."""
@@ -652,6 +657,11 @@ def set_model_override(
             entry["default_effort"] = default_effort
         else:
             entry.pop("default_effort", None)
+    if disabled is not None:
+        if disabled:
+            entry["disabled"] = True
+        else:
+            entry.pop("disabled", None)
     if not entry:
         overrides.pop(mid, None)
     else:

@@ -317,6 +317,7 @@ export type GlobalCatalogModel = {
   efforts?: string[];
   default_effort?: string | null;
   override?: boolean;
+  disabled?: boolean;
 };
 
 export type GlobalModelOverride = {
@@ -324,6 +325,7 @@ export type GlobalModelOverride = {
   context_window?: number | null;
   efforts?: string[];
   default_effort?: string | null;
+  disabled?: boolean;
 };
 
 export type GlobalModelCatalogMeta = {
@@ -496,6 +498,14 @@ export function setGlobalModelOverride(
   return rpc<ControlSettings>(token, "admin_global_model_override_set", {
     model_id: modelId,
     ...override,
+  });
+}
+
+// 停用/启用只发 disabled 一个字段，服务端按字段合并，不动显示名和窗口覆盖。
+export function setGlobalModelDisabled(token: string, modelId: string, disabled: boolean) {
+  return rpc<ControlSettings>(token, "admin_global_model_override_set", {
+    model_id: modelId,
+    disabled,
   });
 }
 

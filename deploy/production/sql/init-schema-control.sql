@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 control-plane',
-    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 2',
+    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 3',
     updated_at VARCHAR(40) NOT NULL COMMENT '版本写入时间，UTC ISO8601'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 表结构版本';
 
@@ -22,7 +22,6 @@ CREATE TABLE IF NOT EXISTS nodes (
     name VARCHAR(128) NOT NULL COMMENT '管理端显示名，全局唯一',
     public_url VARCHAR(2048) NOT NULL COMMENT '客户端可达的节点地址',
     status VARCHAR(32) NOT NULL DEFAULT 'offline' COMMENT 'online / offline，心跳更新',
-    maintenance TINYINT(1) NOT NULL DEFAULT 0,
     server_version VARCHAR(128) NULL COMMENT '节点上报的服务端版本',
     last_heartbeat_at VARCHAR(40) NULL COMMENT '最近一次心跳时间',
     metadata_json JSON NULL COMMENT '心跳附加信息，如资源快照',
@@ -92,5 +91,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 2, UTC_TIMESTAMP())
+VALUES ('control-plane', 3, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

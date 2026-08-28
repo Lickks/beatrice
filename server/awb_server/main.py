@@ -1183,14 +1183,25 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
-        entry = {
-            key: params[key]
-            for key in ("display_name", "context_window", "efforts", "default_effort")
-            if key in params and params[key] is not None
-        }
-        if not entry:
+        fields = ("display_name", "context_window", "efforts", "default_effort", "disabled")
+        present = [key for key in fields if key in params]
+        if not present:
             raise ControlPlaneError("model override fields are required")
-        overrides[model_id] = entry
+        # 合并而不是整条替换：停用/启用只发 disabled 一个字段，不应该顺手把
+        # 显示名、上下文窗口、档位覆盖清掉。显式传 null 仍然是「清掉这一项」。
+        entry = dict(overrides.get(model_id) or {})
+        for key in present:
+            if params[key] is None:
+                entry.pop(key, None)
+            else:
+                entry[key] = params[key]
+        if not entry.get("disabled"):
+            entry.pop("disabled", None)
+        if entry:
+            overrides[model_id] = entry
+        else:
+            # 覆盖被清空（例如只停用过的模型被重新启用）= 这个模型没有手动配置了。
+            overrides.pop(model_id, None)
         return _runtime_settings_set({"model_overrides": overrides})
 
     def _runtime_model_override_delete(params: dict[str, Any]) -> dict[str, Any]:

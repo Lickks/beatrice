@@ -259,6 +259,13 @@ def _override_for(model_id: str) -> dict[str, Any] | None:
     return ps.model_overrides().get(model_id)
 
 
+def is_model_disabled(model_id: str) -> bool:
+    """管理端停用的模型。停用只影响客户端可见/可用的目录，管理端目录仍然列出它
+    （否则停用之后就再也点不到「启用」）。"""
+    override = _override_for(model_id)
+    return bool(override and override.get("disabled"))
+
+
 def _effective_context_window(model_id: str, reported: Any = None) -> int:
     """Resolve context window: admin override > gateway-reported > known > default."""
     from . import platform_settings as ps
@@ -376,7 +383,9 @@ def gateway_model_ids() -> list[str]:
     """
     models, _ = _fetch_gateway_models()
     ids = [str(entry.get("id") or "").strip() for entry in models if isinstance(entry, dict)]
-    return [mid for mid in ids if mid]
+    # 停用的模型不参与别名路由 / 辅助模型挑选：管理员停用之后，子代理和碎活也不
+    # 该再打到它上面。
+    return [mid for mid in ids if mid and not is_model_disabled(mid)]
 
 
 def invalidate_gateway_models_cache() -> None:
@@ -480,6 +489,7 @@ def _manual_override_models() -> list[dict[str, Any]]:
                 "default_effort": _effective_default_effort(mid, efforts),
                 "mode": "chat",
                 "override": True,
+                "disabled": bool(ov.get("disabled")),
             }
         )
     return out
@@ -505,6 +515,8 @@ def apply_admin_overrides(
     for entry in models:
         mid = str(entry.get("id") or "")
         ov = _override_for(mid)
+        # 每个条目都带上 disabled，管理端才能稳定渲染「启用中 / 已停用」。
+        entry["disabled"] = bool(ov and ov.get("disabled"))
         if not ov:
             if ps.is_claude_model_id(mid) and entry.get("context_window"):
                 entry["context_window"] = ps.normalize_context_window(
@@ -525,12 +537,16 @@ def apply_admin_overrides(
     return models
 
 
-def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
+def list_models(*, force_refresh: bool = False, include_disabled: bool = True) -> dict[str, Any]:
     """RPC/HTTP payload: models + default + source.
 
     Branch on platform engine_auth mode:
     - gateway: probe ANTHROPIC_BASE_URL/v1/models (lab)
     - claude_subscription: official api.anthropic.com/v1/models (static fallback)
+
+    ``include_disabled=False`` 去掉管理端停用的模型 —— 客户端路径（model_list /
+    agent_capabilities / 辅助模型）用这个；管理端目录必须拿全量，否则停用之后
+    管理端也看不到它、无法再启用。
     """
     from . import engine_auth
 
@@ -540,7 +556,13 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
         models = apply_admin_overrides(
             [dict(m) for m in meta["models"]], inject_missing=False
         )
+        if not include_disabled:
+            models = [m for m in models if not m.get("disabled")]
         default_id = meta["default_model"]
+        if not include_disabled and default_id and is_model_disabled(str(default_id)):
+            # 订阅默认模型被停用：客户端不能拿到一个自己列表里没有的默认值，
+            # 退到目录里第一个还启用的模型。
+            default_id = models[0]["id"] if models else None
         models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
         st = engine_auth.status()
         return {
@@ -579,6 +601,8 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
                 str(entry.get("id") or ""), list(entry.get("efforts") or [])
             )
     apply_admin_overrides(models, inject_missing=True)
+    if not include_disabled:
+        models = [m for m in models if not m.get("disabled")]
     models.sort(key=lambda m: m["id"])
     return {
         "models": models,
@@ -596,7 +620,7 @@ def list_models(*, force_refresh: bool = False) -> dict[str, Any]:
 
 def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
     """Claude-oriented capabilities for desktop PermissionSelector / ModelSelector."""
-    catalog = list_models()
+    catalog = list_models(include_disabled=False)
     available = [
         {
             "id": m["id"],

@@ -16,7 +16,7 @@ from pymysql.err import IntegrityError
 
 from .store import MysqlConfig, hash_password, verify_password_hash
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def utc_now() -> datetime:
@@ -99,7 +99,6 @@ _SCHEMA_DDL = (
         name VARCHAR(128) NOT NULL,
         public_url VARCHAR(2048) NOT NULL,
         status VARCHAR(32) NOT NULL DEFAULT 'offline',
-        maintenance TINYINT(1) NOT NULL DEFAULT 0,
         server_version VARCHAR(128) NULL,
         last_heartbeat_at VARCHAR(40) NULL,
         metadata_json JSON NULL,
@@ -232,6 +231,9 @@ class ControlStore:
                         "ALTER TABLE nodes ADD COLUMN config_applied_at VARCHAR(40) NULL AFTER config_sync_error",
                     ):
                         cur.execute(statement)
+                if row and int(row["version"]) < 3:
+                    # nodes.maintenance 从来没有写入方，读出来第一件事就是丢掉。
+                    cur.execute("ALTER TABLE nodes DROP COLUMN maintenance")
                 cur.execute(
                     "INSERT INTO schema_meta(component, version, updated_at) VALUES (%s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
@@ -256,7 +258,6 @@ class ControlStore:
     @staticmethod
     def _public_node(row: dict[str, Any]) -> dict[str, Any]:
         result = dict(row)
-        result.pop("maintenance", None)
         metadata = result.pop("metadata_json", None)
         if isinstance(metadata, str):
             import json

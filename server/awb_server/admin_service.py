@@ -959,19 +959,25 @@ class AdminService:
             if not isinstance(default_effort_raw, str):
                 raise ValueError("default_effort must be a string")
             default_effort = default_effort_raw.strip()
+        disabled_raw = params.get("disabled")
+        disabled = None if disabled_raw is None else bool(disabled_raw)
         if (
             context_window is None
             and not display_name
             and efforts is None
             and default_effort is None
+            and disabled is None
         ):
-            raise ValueError("context_window / display_name / efforts / default_effort required")
+            raise ValueError(
+                "context_window / display_name / efforts / default_effort / disabled required"
+            )
         platset.set_model_override(
             model_id,
             context_window=context_window,
             display_name=display_name or None,
             efforts=efforts,
             default_effort=default_effort,
+            disabled=disabled,
             actor="admin",
         )
         from . import models as modelsmod
