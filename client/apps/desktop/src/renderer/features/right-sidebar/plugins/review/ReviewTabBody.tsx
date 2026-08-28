@@ -1906,16 +1906,17 @@ function CommitOrPushDropdown({
             placeholder={t('rightSidebar.review.commit.placeholder')}
             className="min-h-[92px] w-full resize-none rounded-[8px] border border-[var(--border-default)] bg-[var(--surface-elevated)] py-2 pl-2.5 pr-9 text-12 leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring-soft)]"
           />
-          <button
-            type="button"
-            onClick={runSuggest}
-            disabled={suggesting || suggestDisabled}
-            title={suggestTooltip}
-            aria-label={t('rightSidebar.review.commit.suggest')}
-            className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--cmd-palette-item-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
-          >
-            {suggesting ? <Spinner size={12} /> : <Sparkles size={12} />}
-          </button>
+          <Tip text={suggestTooltip} side="top">
+            <button
+              type="button"
+              onClick={runSuggest}
+              disabled={suggesting || suggestDisabled}
+              aria-label={t('rightSidebar.review.commit.suggest')}
+              className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--cmd-palette-item-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+            >
+              {suggesting ? <Spinner size={12} /> : <Sparkles size={12} />}
+            </button>
+          </Tip>
         </div>
         <DropdownMenuItem
           onSelect={(event) => {

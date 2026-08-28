@@ -702,8 +702,8 @@ export function ProjectsSection({
                 与新任务页工作目录选择器里的两个入口同源。 */}
             {(onCreateProject || onAddRemoteProject) && (
               <DropdownMenu>
-                <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
-                  <DropdownMenuTrigger asChild>
+                <DropdownMenuTrigger asChild>
+                  <Tip text={t('ccAgent.sidebar.newProject')} side="bottom">
                     <button
                       type="button"
                       aria-label={t('ccAgent.sidebar.newProject')}
@@ -715,8 +715,8 @@ export function ProjectsSection({
                     >
                       <Plus size={14} strokeWidth={2} />
                     </button>
-                  </DropdownMenuTrigger>
-                </Tip>
+                  </Tip>
+                </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
                   sideOffset={4}
