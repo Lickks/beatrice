@@ -645,3 +645,36 @@ describe('孤儿后台命令行的命令 / 输出文件回捞', () => {
     expect(running[0]).toMatchObject({ kind: 'bash', outputFile: '/h/tasks/bg-2.output' });
   });
 });
+
+describe('后台命令的启动回执不收口状态', () => {
+  it('update 仍 running 时,启动回执不把行判成已完成', () => {
+    const update = makeUpdate({ taskId: 'bg-3', taskType: 'local_bash', title: 'Sleep 20' });
+    const { running, completed } = listSessionTasks({
+      messages: [
+        toolUse('m1', 'tu-1', 'Bash', { command: 'sleep 20; echo done', run_in_background: true }),
+        toolResult(
+          'm2',
+          'tu-1',
+          'Command running in background with ID: bg-3. Output is being written to: /h/tasks/bg-3.output.',
+        ),
+      ],
+      taskUpdates: new Map([['tu-1', update]]),
+      isSessionStreaming: true,
+    });
+    expect(completed).toHaveLength(0);
+    expect(running[0]).toMatchObject({ kind: 'bash', status: 'running' });
+  });
+
+  it('任务事件给出终态时照常收口', () => {
+    const update = makeUpdate({ taskId: 'bg-4', taskType: 'local_bash', status: 'completed' });
+    const { completed } = listSessionTasks({
+      messages: [
+        toolUse('m1', 'tu-1', 'Bash', { command: 'sleep 1', run_in_background: true }),
+        toolResult('m2', 'tu-1', 'Command running in background with ID: bg-4.'),
+      ],
+      taskUpdates: new Map([['tu-1', update]]),
+      isSessionStreaming: true,
+    });
+    expect(completed[0]).toMatchObject({ kind: 'bash', status: 'completed' });
+  });
+});

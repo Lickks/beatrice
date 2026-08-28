@@ -427,6 +427,20 @@ export function subagentSpawnResultIndicatesRunning(
   );
 }
 
+/**
+ * 后台 Bash(`run_in_background`)的 tool_result 是启动瞬间就返回的回执
+ * (`Command running in background with ID: …`),不是命令的终态结果 —— 与异步
+ * Agent 的文字回执同理,不得据此收口一个仍在 running 的 update。命令真正的终态
+ * 只由 task 事件给出。
+ */
+export function backgroundBashResultIsLaunchReceipt(
+  toolName: string | undefined,
+  result: string | null | undefined,
+): boolean {
+  if (toolName !== 'Bash' || typeof result !== 'string') return false;
+  return /\bbackground with ID:\s*\S/.test(result);
+}
+
 export function buildAgentTaskCardModel(input: {
   toolName?: string;
   toolInput?: unknown;
@@ -439,7 +453,8 @@ export function buildAgentTaskCardModel(input: {
     persistedStatus,
     resultIsLaunchReceipt:
       subagentSpawnReceiptName(toolName, toolInput, result) !== undefined
-      || subagentSpawnResultIndicatesRunning(toolName, result),
+      || subagentSpawnResultIndicatesRunning(toolName, result)
+      || backgroundBashResultIsLaunchReceipt(toolName, result),
   });
   const provider: 'claude-code' | 'codex' | 'pi' =
     update?.provider

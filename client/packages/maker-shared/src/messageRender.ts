@@ -1,6 +1,7 @@
 import {
   type AgentTaskTerminalStatus,
   type AgentTaskUpdate,
+  backgroundBashResultIsLaunchReceipt,
   deriveAgentTaskStatus,
   findAgentTaskUpdate,
   isAgentTaskToolName,
@@ -1774,6 +1775,10 @@ function isRunningAgentTaskItem<
         item.toolCall.secondaryBody,
       ) !== undefined
         || subagentSpawnResultIndicatesRunning(
+          toolNameOf(item.toolCall.source),
+          item.toolCall.secondaryBody,
+        )
+        || backgroundBashResultIsLaunchReceipt(
           toolNameOf(item.toolCall.source),
           item.toolCall.secondaryBody,
         )),

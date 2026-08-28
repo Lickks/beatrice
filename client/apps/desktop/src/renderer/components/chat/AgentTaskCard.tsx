@@ -38,6 +38,7 @@ import { formatCompactTokens } from '@/lib/usageFormat';
 import { CODEX_SUBAGENT_EFFORTS } from '../../../shared/subagentModelSettings';
 import {
   PI_SUBAGENT_TOOL_NAME,
+  backgroundBashResultIsLaunchReceipt,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
 } from '@cindy/maker-shared/agent-task';
@@ -224,7 +225,8 @@ export function AgentTaskCard({
         persistedStatus,
         resultIsLaunchReceipt:
           subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result) !== undefined
-          || subagentSpawnResultIndicatesRunning(toolCall?.toolName, result),
+          || subagentSpawnResultIndicatesRunning(toolCall?.toolName, result)
+          || backgroundBashResultIsLaunchReceipt(toolCall?.toolName, result),
       });
   const StatusIcon = statusIcon(status);
   const statusIconClassName = cn(

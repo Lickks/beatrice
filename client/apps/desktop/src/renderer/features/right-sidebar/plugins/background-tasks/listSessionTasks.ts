@@ -17,6 +17,7 @@
  */
 
 import {
+  backgroundBashResultIsLaunchReceipt,
   deriveAgentTaskStatus,
   isAgentTaskToolName,
   subagentSpawnReceiptName,
@@ -416,7 +417,8 @@ export function listSessionTasks(input: {
         ? deriveAgentTaskStatus(update.status, resultText, {
             resultIsLaunchReceipt:
               subagentSpawnReceiptName(toolName, toolInput, resultText) !== undefined
-              || subagentSpawnResultIndicatesRunning(toolName, resultText),
+              || subagentSpawnResultIndicatesRunning(toolName, resultText)
+              || backgroundBashResultIsLaunchReceipt(toolName, resultText),
           })
         : (settled ? 'completed' : isSessionStreaming ? 'running' : 'stopped');
     const provider: SessionTaskItem['provider'] =

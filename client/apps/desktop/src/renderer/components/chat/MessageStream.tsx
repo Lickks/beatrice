@@ -32,6 +32,7 @@ import { GitFork } from 'lucide-react';
 import { SelectionQuoteButton } from './SelectionQuoteButton';
 import { useTranslation } from 'react-i18next';
 import {
+  backgroundBashResultIsLaunchReceipt,
   deriveAgentTaskStatus,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
@@ -2154,7 +2155,8 @@ function isRunningAgentTask(it: RenderItem): boolean {
     persistedStatus: it.persistedStatus,
     resultIsLaunchReceipt:
       subagentSpawnReceiptName(it.toolCall?.toolName, it.toolCall?.toolInput, it.result) !== undefined
-      || subagentSpawnResultIndicatesRunning(it.toolCall?.toolName, it.result),
+      || subagentSpawnResultIndicatesRunning(it.toolCall?.toolName, it.result)
+      || backgroundBashResultIsLaunchReceipt(it.toolCall?.toolName, it.result),
   });
   return status === 'running';
 }
