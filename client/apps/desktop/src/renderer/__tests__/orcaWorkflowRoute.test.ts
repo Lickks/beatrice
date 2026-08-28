@@ -63,18 +63,6 @@ const workerPanelSource = readTextLf(
   resolve(__dirname, '..', 'features', 'cc-agent', 'OrcaWorkerPanel.tsx'),
   'utf8',
 );
-const workersTabBodySource = readTextLf(
-  resolve(
-    __dirname,
-    '..',
-    'features',
-    'right-sidebar',
-    'plugins',
-    'orca-workers',
-    'OrcaWorkersTabBody.tsx',
-  ),
-  'utf8',
-);
 const workerSelectionHookSource = readTextLf(
   resolve(__dirname, '..', 'features', 'cc-agent', 'hooks', 'useOrcaWorkerSelection.ts'),
   'utf8',
@@ -386,9 +374,12 @@ describe('OrcaWorkflowRoute source invariants', () => {
   });
 
   it('does not navigate the detached sidebar window to settings from the worker toolbar', () => {
-    expect(workersTabBodySource).toContain("import { isSidebarWindow } from '@/lib/sidebarWindow';");
-    expect(workersTabBodySource).toContain('<OrcaWorkerPanel {...workerPanelProps} />');
-    expect(workersTabBodySource).toContain('<RoutedOrcaWorkerPanel {...workerPanelProps} />');
+    expect(workerPanelSource).toContain("import { isSidebarWindow } from '@/lib/sidebarWindow';");
+    // 上游 5e7efcec7 把设置跳转改成宿主注入 onOpenSettings：拆出去的侧栏窗口不传，
+    // 于是 settingsEnabled 在「是侧栏窗口」之外再叠一层「宿主没给导航」。不变量没变。
+    expect(workerPanelSource).toContain(
+      'settingsEnabled={!isSidebarWindow() && Boolean(onOpenSettings)}',
+    );
   });
 
   it('marks the collaboration worker chat as sidebar-embedded so it cannot replace the host route', () => {

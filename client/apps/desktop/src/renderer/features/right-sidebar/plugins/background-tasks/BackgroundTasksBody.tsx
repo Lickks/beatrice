@@ -584,15 +584,16 @@ function BashDetail({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--border-default)] px-2 py-1.5">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label={t('rightSidebar.backgroundTasks.back')}
-          title={t('rightSidebar.backgroundTasks.back')}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-        </button>
+        <Tip text={t('rightSidebar.backgroundTasks.back')} side="bottom">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={t('rightSidebar.backgroundTasks.back')}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+          </button>
+        </Tip>
         <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]">
           <SquareTerminal size={12} aria-hidden="true" />
         </span>
@@ -600,19 +601,20 @@ function BashDetail({
           {title}
         </span>
         {canRefresh && (
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={loading}
-            aria-label={t('rightSidebar.backgroundTasks.refresh')}
-            title={t('rightSidebar.backgroundTasks.refresh')}
-            className={cn(
-              'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
-              loading && 'cursor-default opacity-50',
-            )}
-          >
-            <RotateCw size={12} aria-hidden="true" />
-          </button>
+          <Tip text={t('rightSidebar.backgroundTasks.refresh')} side="bottom">
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loading}
+              aria-label={t('rightSidebar.backgroundTasks.refresh')}
+              className={cn(
+                'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+                loading && 'cursor-default opacity-50',
+              )}
+            >
+              <RotateCw size={12} aria-hidden="true" />
+            </button>
+          </Tip>
         )}
         {canStopItem(item, sessionId) && sessionId && item.update?.taskId && (
           <StopButton sessionId={sessionId} taskId={item.update.taskId} />

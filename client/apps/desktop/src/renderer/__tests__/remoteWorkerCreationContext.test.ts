@@ -40,13 +40,11 @@ describe('remote Orca Worker creation context', () => {
   it('passes the same device context through both Worker creation entry points', () => {
     const sessionView = read('features/cc-agent/CCAgentSessionView.tsx');
     const workerPanel = read('features/cc-agent/OrcaWorkerPanel.tsx');
-    const workersTabBody = read(
-      'features/right-sidebar/plugins/orca-workers/OrcaWorkersTabBody.tsx',
-    );
+    const workersPlugin = read('features/right-sidebar/plugins/orca-workers/index.tsx');
 
     expect(sessionView).toContain('deviceId={remoteDeviceId}');
     expect(workerPanel).toContain('deviceId={deviceId}');
-    expect(workersTabBody).toContain('deviceId: leadSession?.deviceLinkDeviceId');
+    expect(workersPlugin).toContain('deviceId={leadSession?.deviceLinkDeviceId}');
   });
 
   it('never uses the controller API key to gate a remote model row', () => {

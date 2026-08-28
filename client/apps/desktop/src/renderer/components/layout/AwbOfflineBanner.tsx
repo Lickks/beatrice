@@ -9,6 +9,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RefreshCcw, TriangleAlert, X } from 'lucide-react';
 
+import { Tip } from '@/components/ui/tooltip';
+
 import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 import type { AwbPublicSnapshot } from '../../../shared/awbProfile';
 
@@ -100,14 +102,16 @@ export function AwbOfflineBanner() {
         <RefreshCcw size={11} className={retrying ? 'animate-spin' : undefined} />
         {t('awbOffline.retry', { defaultValue: '重试' })}
       </button>
-      <button
-        type="button"
-        onClick={() => setDismissed(true)}
-        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover-soft)]"
-        aria-label={t('common.close', { defaultValue: '关闭' })}
-      >
-        <X size={13} />
-      </button>
+      <Tip text={t('common.close', { defaultValue: '关闭' })} side="bottom">
+        <button
+          type="button"
+          onClick={() => setDismissed(true)}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-hover-soft)]"
+          aria-label={t('common.close', { defaultValue: '关闭' })}
+        >
+          <X size={13} />
+        </button>
+      </Tip>
     </div>
   );
 }
