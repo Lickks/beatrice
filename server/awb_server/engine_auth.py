@@ -51,7 +51,7 @@ PROACTIVE_MIN_DELAY_SEC = 30.0
 # curl 三者表现一致)被 token 端点的边缘防护拒掉,而同机、同账号、同一枚 token、
 # 同一出口 IP 下官方 claude CLI 刷得动。协议层已逐字对齐仍被拒,说明差异不在我们
 # 能构造的请求内容里,因此不再自己发请求:让 CLI 走它自己的续期逻辑写回共享凭证
-# 文件,节点只观察 expiresAt 是否推进。置 AWB_OAUTH_REFRESH_VIA_CLI=0 退回直发。
+# 文件,节点只观察 access token 换没换。置 AWB_OAUTH_REFRESH_VIA_CLI=0 退回直发。
 REFRESH_VIA_CLI_ENV = "AWB_OAUTH_REFRESH_VIA_CLI"
 # 子进程要跑一次真实推理才触发 CLI 内部续期,比一次 HTTP 往返慢。主力是过期前
 # 5 分钟的预续期(后台线程,不占会话路径);401 同步回调偶尔超时只是这一轮返回
@@ -1123,16 +1123,15 @@ def _claude_binary() -> str | None:
 def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
     """让官方 CLI 自己刷,再从共享凭证文件读结果。
 
-    不解析 CLI 输出——它只是触发器。判据是凭证文件里的 expiresAt 是否推进:CLI
-    与本进程写的是同一份文件,推进即成功。CLI 缺失 / 超时 / 未推进都返回 None,
-    由调用方退回直发 HTTP。
+    不解析 CLI 输出——它只是触发器。判据是 access token 换没换:CLI 与本进程写的是
+    同一份文件,刷新必然签发新的 access token。CLI 缺失 / 超时 / 没换代都返回
+    None,由调用方退回直发 HTTP。
     """
     import subprocess
 
     binary = _claude_binary()
     if not binary:
         return None
-    before = current.get("expiresAt")
     env = dict(os.environ)
     # CLI 必须以「独立运行」身份启动:带上 host 托管标记它就不读凭证库、等着别人
     # 递 token,也就不会续期;注入 access token 同理。
@@ -1162,13 +1161,11 @@ def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
     after = _load_oauth_raw()
     if not after or not after.get("accessToken"):
         return None
-    advanced = (
-        isinstance(after.get("expiresAt"), (int, float))
-        and isinstance(before, (int, float))
-        and after["expiresAt"] > before
-    )
-    if not advanced and after.get("accessToken") == current.get("accessToken"):
-        log.warning("claude oauth refresh via cli did not advance expiresAt")
+    # 只认 access token 换代。不能拿 expiresAt 变大当判据:_normalize_oauth 会把
+    # 过小的 expiresAt 当成相对秒数(expires_in),每次读都重算成 now + N,自己就会
+    # 往前走,那样任何一次调用都会被误判成刷新成功。
+    if after.get("accessToken") == current.get("accessToken"):
+        log.warning("claude oauth refresh via cli did not rotate the access token")
         return None
     return after
 

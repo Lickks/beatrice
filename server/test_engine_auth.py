@@ -490,6 +490,32 @@ class EngineAuthTests(unittest.TestCase):
     def _enable_cli_refresh(self) -> None:
         os.environ[engine_auth.REFRESH_VIA_CLI_ENV] = "1"
 
+    def test_refresh_via_cli_rejects_unchanged_access_token(self) -> None:
+        """判据必须是 access token 换代,不能是 expiresAt 变大。
+
+        _normalize_oauth 会把过小的 expiresAt 当相对秒数,每次读都重算成 now + N,
+        自己就会往前走。以前用 expiresAt 做判据时,CLI 什么都没干也会被判成刷新
+        成功,直接把过期 token 当新的返回。
+        """
+        self._enable_cli_refresh()
+        # 宿主 blob 是权威时每次现读(生产形态),expiresAt=1 落进 expires_in 分支
+        # → 每次读都重算成 now + N,自己就会往前走。
+        self._write_host_cred(
+            "cli_probe_home",
+            {"accessToken": "at-same", "refreshToken": "rt-1", "expiresAt": 1},
+        )
+        first = engine_auth._load_oauth_raw()  # type: ignore[attr-defined]
+        time.sleep(0.01)
+        second = engine_auth._load_oauth_raw()  # type: ignore[attr-defined]
+        assert first is not None and second is not None
+        self.assertGreater(second["expiresAt"], first["expiresAt"])  # 前提成立
+
+        with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+            # CLI 跑完但没换 token
+            with patch("subprocess.run", return_value=MagicMock(returncode=0)):
+                out = engine_auth._refresh_via_cli(second)  # type: ignore[attr-defined]
+        self.assertIsNone(out)
+
     def test_refresh_via_cli_used_when_it_advances_expiry(self) -> None:
         """CLI 把新凭证写回共享文件 → 直接采信,不再自己发 HTTP。"""
         self._enable_cli_refresh()
