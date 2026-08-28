@@ -20,6 +20,7 @@ import {
   saveAwbSessionCredentials,
 } from './store.js';
 import { importLocalFolderAsWorkspace } from './importLocalFolder.js';
+import { recordAwbModelCatalog } from './modelCatalogSnapshot.js';
 import { findPluginPackageRoot, zipDirectoryContents } from '../skillhub/zipDirectory.js';
 import { validatePluginDirectory, validatePluginZip } from '../skillhub/validatePluginPackage.js';
 import {
@@ -199,6 +200,11 @@ export function registerAwbIpc(): void {
       const client = createAwbNodeClient();
       const result = await client.rpc(method, params);
       markAwbOk();
+      // 渲染进程开机就会拉一次目录 —— 顺手记下来,让 main 侧的 createOpts 对账
+      // 在第一次发送之前就有目录可查(见 modelCatalogSnapshot)。
+      if (method === 'model_list' || method === 'agent_capabilities') {
+        recordAwbModelCatalog(result);
+      }
       return { result };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
