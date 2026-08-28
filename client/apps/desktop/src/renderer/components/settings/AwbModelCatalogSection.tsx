@@ -8,9 +8,8 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, RefreshCcw, Server } from 'lucide-react';
+import { RefreshCcw, Server } from 'lucide-react';
 
-import { cn } from '@/lib/utils';
 import { Spinner } from '@/components/ui/spinner';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import type { AwbModelDescriptor } from '../../../shared/awbRemoteCatalog';
@@ -126,11 +125,6 @@ export function AwbModelCatalogSection() {
                         <span className="truncate font-medium text-[var(--settings-section-title)]">
                           {m.displayName}
                         </span>
-                          >
-                            <CheckCircle2 size={10} aria-hidden="true" />
-                            {t('settings.awb.catalog.defaultBadge')}
-                          </span>
-                        )}
                       </div>
                       <div className="mt-0.5 truncate font-mono text-11 text-[var(--settings-section-sublabel)] opacity-70">
                         {m.id}
