@@ -775,6 +775,10 @@ interface CCAgentStatusUpdate {
   contextWindow: number;
   /** Missing preserves, null clears, and a value replaces the cached session counters. */
   cacheStats?: import('@cindy/maker-core').ContextUsageData['cacheStats'] | null;
+  outputTokens?: number;
+  generationDurationMs?: number;
+  generationActive?: boolean;
+  generationReliable?: boolean;
   isRunning: boolean;
   /** Host-owned SDK boundary claim; a claimed `status(false)` is not product idle. */
   turnContinuationId?: number;
