@@ -343,8 +343,8 @@ export function ProjectNode({
               strokeWidth={1.8}
               className="shrink-0 text-[var(--sidebar-list-muted)]"
             />
-            {/* 名字 + remote identity 同组占据 flex-1。远程项目常态展示机器身份,
-                避免相同 workingDir 的项目只能靠 hover 才能区分。 */}
+            {/* 名字 + remote 图标同组占据 flex-1。机器身份只走 hover(SSH 连接卡 /
+                图标 Tip),不常驻占宽 —— 项目名本身才是用户扫视时要看的。 */}
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {isEditingName ? (
                 <input
@@ -397,14 +397,6 @@ export function ProjectNode({
                     />
                   </Tip>
                 )
-              ) : null}
-              {!isEditingName && remoteIdentity ? (
-                <span
-                  title={sshConnection ? undefined : remoteIdentity.displayLabel}
-                  className="max-w-[45%] shrink truncate text-11 text-[var(--cmd-palette-item-meta)]"
-                >
-                  {remoteIdentity.displayLabel}
-                </span>
               ) : null}
               {/* 展开/收起指示箭头:标题右侧、hover 才渐显(参考 MivoCanvas 的
                   row-hover-arrow;仅 opacity 渐显,不做位移,守 docs/design-rules/cindy-design-system.md §14.4)。 */}

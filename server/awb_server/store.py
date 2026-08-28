@@ -1548,7 +1548,11 @@ class Store:
         until = (end + timedelta(days=1)).isoformat()
         # 单日区间按小时聚合（24 根柱），多日区间按天聚合
         hourly = start == end
-        bucket = "LEFT(t.created_at, 13)" if hourly else "LEFT(t.created_at, 10)"
+        # created_at 存的是 ISO 串（"2026-08-28T10:23:45"），小时桶要把 T 归一成空格，
+        # 否则和下面零填充的 "YYYY-MM-DD HH" 对不上，单日趋势会整排是 0。
+        bucket = (
+            "REPLACE(LEFT(t.created_at, 13), 'T', ' ')" if hourly else "LEFT(t.created_at, 10)"
+        )
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(

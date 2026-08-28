@@ -1285,6 +1285,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_node_claude_credential_sync": _node_no_params_proxy("claude_credential_sync"),
         "admin_node_claude_credential_verify": _node_no_params_proxy("claude_credential_verify"),
         "admin_node_claude_credential_clear": _node_no_params_proxy("claude_credential_clear"),
+        "admin_node_claude_usage": _node_proxy("claude_usage"),
         "admin_node_session_list": _node_proxy("session_list"),
         "admin_node_process_list": _node_proxy("process_list"),
         "admin_node_session_stop": lambda p: _node_admin_call(

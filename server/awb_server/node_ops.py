@@ -178,6 +178,7 @@ class NodeOperations:
             "claude_credential_sync": lambda p: self._claude_credential_call(p, "sync"),
             "claude_credential_verify": lambda p: self._claude_credential_call(p, "verify"),
             "claude_credential_clear": lambda p: self._claude_credential_call(p, "clear"),
+            "claude_usage": self.claude_usage,
             "user_detail": self.user_detail,
             "user_workspace_list": self.user_workspace_list,
             "user_workspace_create": self.user_workspace_create,
@@ -410,6 +411,15 @@ class NodeOperations:
         except ValueError as error:
             raise NodeOpsError(str(error), "bad_params") from error
         return self.admin.model_connection_test(model_id)
+
+    def claude_usage(self, params: dict[str, Any]) -> dict[str, Any]:
+        """节点共享 Claude 订阅余量(只读,不含 token)。force 时绕过缓存重新代查。"""
+        unknown = set(params) - {"force"}
+        if unknown:
+            raise NodeOpsError("claude_usage accepts only force", "bad_params")
+        from . import engine_auth
+
+        return engine_auth.subscription_usage_snapshot(force=params.get("force") is True)
 
     def _claude_credential_call(self, params: dict[str, Any], action: str) -> dict[str, Any]:
         if params:

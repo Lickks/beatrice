@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { createLogger } from '@/lib/logger';
-import { sshProjectDisplayName } from '../../shared/awbProfile';
+import { sshProjectDisplayName, sshScratchWorkspaceName } from '../../shared/awbProfile';
 
 const log = createLogger('useKnownAwbProjects');
 
@@ -90,13 +90,24 @@ function parseSshProjects(result: unknown): KnownAwbProject[] {
   return rows;
 }
 
-function parseWorkspaces(result: unknown): KnownAwbProject[] {
+/**
+ * `ssh://host/dir` 项目的 Claude 跑在 Server 为它建的 scratch 工作区里,那个工作区
+ * 会出现在 `workspace_list` 里 —— 但它是管道,不是用户建的项目。按 SSH 项目反推出
+ * 精确名字来排除,而不是按 `ssh-` 前缀,免得误伤用户自己起名叫 `ssh-xxx` 的工作区。
+ */
+export function sshScratchWorkspaceNames(sshHostListResult: unknown): Set<string> {
+  return new Set(
+    parseSshProjects(unwrap(sshHostListResult)).map((p) => sshScratchWorkspaceName(p.workingDir)),
+  );
+}
+
+function parseWorkspaces(result: unknown, hidden: ReadonlySet<string>): KnownAwbProject[] {
   const workspaces = (result as { workspaces?: unknown } | null)?.workspaces;
   if (!Array.isArray(workspaces)) return [];
   const rows: KnownAwbProject[] = [];
   for (const raw of workspaces) {
     const name = String((raw as { name?: unknown })?.name ?? '').trim();
-    if (!name || name === FALLBACK_WORKSPACE) continue;
+    if (!name || name === FALLBACK_WORKSPACE || hidden.has(name)) continue;
     rows.push({ workingDir: `awb://${name}`, name, hostLabel: null, host: null });
   }
   return rows;
@@ -115,7 +126,10 @@ export async function refreshKnownAwbProjects(): Promise<void> {
     }),
   ]);
   // Not logged in / no Server: no known projects, not an error worth showing.
-  cache = [...parseWorkspaces(unwrap(workspaces)), ...parseSshProjects(unwrap(hosts))];
+  cache = [
+    ...parseWorkspaces(unwrap(workspaces), sshScratchWorkspaceNames(hosts)),
+    ...parseSshProjects(unwrap(hosts)),
+  ];
   for (const fn of listeners) fn(cache);
 }
 

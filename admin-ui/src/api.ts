@@ -208,6 +208,10 @@ export function getNodeClaudeAuthStatus(token: string, nodeId: string) {
   return rpc<AdminData>(token, "admin_node_claude_credential_status", nodeParams(nodeId));
 }
 
+export function getNodeClaudeUsage(token: string, nodeId: string, force = false) {
+  return rpc<AdminData>(token, "admin_node_claude_usage", nodeParams(nodeId, { force }));
+}
+
 export function refreshNodeModelCatalog(token: string, nodeId: string) {
   return rpc<AdminData>(token, "admin_node_model_catalog_refresh", nodeParams(nodeId));
 }
