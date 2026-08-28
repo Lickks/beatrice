@@ -577,11 +577,15 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(filterSource).toContain('collisionPadding={8}');
   });
 
-  it('项目顺序菜单勾选跟 resolveDisplayedProjectOrder,不回退查看端偏好', () => {
+  // AWB 不装载 device-link,项目顺序没有「主机账本」这一层:弹框勾选与 ProjectsSection
+  // 读同一份 viewer 本地态。上游按 resolveDisplayedProjectOrder 分作用域的断言不适用。
+  it('项目顺序菜单勾选与主列表同源,不引入主机作用域账本', () => {
     const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
-    expect(filterSource).toContain('resolveDisplayedProjectOrder(');
-    expect(filterSource).toContain('scopedProjectOrder: FilterProjectOrder = resolveDisplayedProjectOrder(');
-    expect(filterSource).not.toContain('hostCustom ? \'custom\' : projectOrder');
+    expect(filterSource).toContain('const scopedProjectOrder: FilterProjectOrder = projectOrder;');
+    expect(filterSource).toContain('const setProjectOrder = setViewerProjectOrder;');
+    expect(filterSource).not.toContain('resolveDisplayedProjectOrder(');
+    const sectionSource = read('features', 'cc-agent', 'sidebar', 'sections', 'ProjectsSection.tsx');
+    expect(sectionSource).toContain("filter.groupBy === 'project' && filter.projectOrder === 'custom'");
   });
 
   it('远程 GET 用 fetch fence,本机播种只在成功后按 owner 锁定', () => {
