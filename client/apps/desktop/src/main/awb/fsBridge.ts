@@ -824,13 +824,15 @@ async function awbScanWorkspaceResourcesViaTree(
 }
 
 /**
- * BFS walk AWB workspace for ChatInput `@` / `+` palette.
- * Prefers Server `fs_tree` (one RTT); falls back to concurrent `fs_list` BFS.
+ * Cache + query-filter wrapper around a full-tree fetch, shared by the AWB and
+ * SSH `@` scans: one unscoped tree per workdir fills the 30s cache, every
+ * keystroke then filters that snapshot locally instead of hitting the network.
  */
-export async function awbScanWorkspaceResources(
+export async function scanResourcesWithCache(
   workdir: string,
-  cap?: number,
-  opts?: { query?: string },
+  cap: number | undefined,
+  opts: { query?: string } | undefined,
+  fetchFullTree: (max: number) => Promise<AwbWorkspaceScanResult>,
 ): Promise<AwbWorkspaceScanResult> {
   const max = clampAwbScanCap(cap);
   // Empty cap: empty-`@` path — skip network entirely (UI does not list files).
@@ -854,13 +856,7 @@ export async function awbScanWorkspaceResources(
     };
   }
 
-  const viaTree = await awbScanWorkspaceResourcesViaTree(workdir, max);
-  const fullTree =
-    viaTree ??
-    (await awbScanWorkspaceResourcesWithDeps(workdir, max, undefined, {
-      listDir: awbListDir,
-      ensureWorkspaceNamed: awbEnsureWorkspaceNamed,
-    }));
+  const fullTree = await fetchFullTree(max);
   awbScanResultCache.set(fullKey, {
     expiresAt: now + AWB_SCAN_CACHE_TTL_MS,
     value: { items: fullTree.items.slice(), truncated: fullTree.truncated },
@@ -876,6 +872,27 @@ export async function awbScanWorkspaceResources(
     items: filtered.items,
     truncated: fullTree.truncated || filtered.truncated,
   };
+}
+
+/**
+ * BFS walk AWB workspace for ChatInput `@` / `+` palette.
+ * Prefers Server `fs_tree` (one RTT); falls back to concurrent `fs_list` BFS.
+ */
+export async function awbScanWorkspaceResources(
+  workdir: string,
+  cap?: number,
+  opts?: { query?: string },
+): Promise<AwbWorkspaceScanResult> {
+  return scanResourcesWithCache(workdir, cap, opts, async (max) => {
+    const viaTree = await awbScanWorkspaceResourcesViaTree(workdir, max);
+    return (
+      viaTree ??
+      (await awbScanWorkspaceResourcesWithDeps(workdir, max, undefined, {
+        listDir: awbListDir,
+        ensureWorkspaceNamed: awbEnsureWorkspaceNamed,
+      }))
+    );
+  });
 }
 
 /** Background warm of `@` scan cache (session open / workingDir bind). */

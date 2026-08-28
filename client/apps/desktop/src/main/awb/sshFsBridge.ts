@@ -17,7 +17,13 @@ import {
   reconstructSshProjectWorkingDir,
   SSH_WORKDIR_SCHEME,
 } from '../../shared/awbProfile.js';
-import { getAwbClientOrThrow, type AwbDirEntry, type AwbFileReadResult } from './fsBridge.js';
+import {
+  getAwbClientOrThrow,
+  scanResourcesWithCache,
+  type AwbDirEntry,
+  type AwbFileReadResult,
+  type AwbWorkspaceScanResult,
+} from './fsBridge.js';
 
 export interface SshWorkdirScope {
   /** Configured host id. */
@@ -207,4 +213,19 @@ export async function sshScanTree(
     if (items.length >= cap) break;
   }
   return { items, truncated: !!res.truncated || items.length >= cap };
+}
+
+/**
+ * `@` palette resources for an `ssh://host/dir` project.
+ *
+ * Same contract as `awbScanWorkspaceResources`: one unscoped remote tree per
+ * workdir into the shared 30s cache, then path-aware query filtering
+ * (`@src/` lists children of src) on that snapshot.
+ */
+export async function sshScanWorkspaceResources(
+  workdir: string,
+  cap?: number,
+  opts?: { query?: string },
+): Promise<AwbWorkspaceScanResult> {
+  return scanResourcesWithCache(workdir, cap, opts, (max) => sshScanTree(workdir, max));
 }

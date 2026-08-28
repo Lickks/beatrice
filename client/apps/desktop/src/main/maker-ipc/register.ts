@@ -6449,6 +6449,22 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             truncated: scanned.truncated,
           };
         }
+        // `ssh://host/dir` projects: the files live on the remote host, not in
+        // the Server scratch workspace Claude runs in. One remote `find`.
+        if (typeof workdirRaw === 'string' && workdirRaw.trim().startsWith('ssh://')) {
+          const { invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
+          const { sshScanWorkspaceResources } = await import('../awb/sshFsBridge.js');
+          const sshWorkdir = workdirRaw.trim();
+          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(sshWorkdir);
+          const scanned = await sshScanWorkspaceResources(sshWorkdir, resourceParams.cap, {
+            query: resourceParams.query,
+          });
+          return {
+            success: true,
+            items: scanned.items,
+            truncated: scanned.truncated,
+          };
+        }
         await prepareProjectSkillLinksFailSoft(resourceParams?.workingDir);
         const kind = requireAgentKind(agentKind);
         const includeProjectAgents = supportsAtProjectAgentResources(kind);
