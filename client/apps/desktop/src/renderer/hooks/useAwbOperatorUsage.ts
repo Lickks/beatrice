@@ -64,8 +64,11 @@ export type AwbOperatorUsageRecentTurn = {
 export type AwbOperatorUsage = {
   totals: AwbOperatorUsageTotals;
   series: AwbOperatorUsageSeriesPoint[];
+  /** 当天 24 小时桶，day 形如 "2026-08-28 09"。 */
+  hourly: AwbOperatorUsageSeriesPoint[];
   models: AwbOperatorUsageModelPoint[];
   dailyByModel: AwbOperatorUsageDailyModelPoint[];
+  hourlyByModel: AwbOperatorUsageDailyModelPoint[];
   recent: AwbOperatorUsageRecentTurn[];
 };
 
@@ -130,6 +133,17 @@ export function emptyAwbOperatorUsage(days: number): AwbOperatorUsage {
       sessions: 0,
     });
   }
+  const todayKey = dayKey(today);
+  const hourly: AwbOperatorUsageSeriesPoint[] = Array.from({ length: 24 }, (_, h) => ({
+    day: `${todayKey} ${String(h).padStart(2, '0')}`,
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_creation_tokens: 0,
+    total_cost_usd: 0,
+    turns: 0,
+    sessions: 0,
+  }));
   return {
     totals: {
       input_tokens: 0,
@@ -142,10 +156,52 @@ export function emptyAwbOperatorUsage(days: number): AwbOperatorUsage {
       sessions: 0,
     },
     series,
+    hourly,
     models: [],
     dailyByModel: [],
+    hourlyByModel: [],
     recent: [],
   };
+}
+
+function parseSeries(v: unknown): AwbOperatorUsageSeriesPoint[] {
+  if (!Array.isArray(v)) return [];
+  return (v as unknown[]).flatMap((p) => {
+    if (!p || typeof p !== 'object') return [];
+    const pt = p as Record<string, unknown>;
+    const day = typeof pt.day === 'string' ? pt.day : '';
+    if (!day) return [];
+    return [
+      {
+        day,
+        ...tokenBuckets(pt),
+        total_cost_usd: num(pt.total_cost_usd),
+        turns: num(pt.turns),
+        sessions: num(pt.sessions),
+      },
+    ];
+  });
+}
+
+function parseByModel(v: unknown): AwbOperatorUsageDailyModelPoint[] {
+  if (!Array.isArray(v)) return [];
+  return (v as unknown[]).flatMap((p) => {
+    if (!p || typeof p !== 'object') return [];
+    const pt = p as Record<string, unknown>;
+    const day = typeof pt.day === 'string' ? pt.day : '';
+    if (!day) return [];
+    const buckets = tokenBuckets(pt);
+    return [
+      {
+        day,
+        model: typeof pt.model === 'string' && pt.model ? pt.model : 'unknown',
+        ...buckets,
+        total_tokens: num(pt.total_tokens) || usageTokenTotal(buckets),
+        total_cost_usd: num(pt.total_cost_usd),
+        turns: num(pt.turns),
+      },
+    ];
+  });
 }
 
 export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null {
@@ -164,24 +220,8 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
       turns_with_usage: num(totals.turns_with_usage),
       sessions: num(totals.sessions),
     },
-    series: Array.isArray(r.daily)
-      ? (r.daily as unknown[]).flatMap((p) => {
-          if (!p || typeof p !== 'object') return [];
-          const pt = p as Record<string, unknown>;
-          const day = typeof pt.day === 'string' ? pt.day : '';
-          if (!day) return [];
-          const buckets = tokenBuckets(pt);
-          return [
-            {
-              day,
-              ...buckets,
-              total_cost_usd: num(pt.total_cost_usd),
-              turns: num(pt.turns),
-              sessions: num(pt.sessions),
-            },
-          ];
-        })
-      : [],
+    series: parseSeries(r.daily),
+    hourly: parseSeries(r.hourly),
     models: Array.isArray(r.models)
       ? (r.models as unknown[]).flatMap((p) => {
           if (!p || typeof p !== 'object') return [];
@@ -199,26 +239,8 @@ export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null 
           ];
         })
       : [],
-    dailyByModel: Array.isArray(r.daily_by_model)
-      ? (r.daily_by_model as unknown[]).flatMap((p) => {
-          if (!p || typeof p !== 'object') return [];
-          const pt = p as Record<string, unknown>;
-          const day = typeof pt.day === 'string' ? pt.day : '';
-          if (!day) return [];
-          const model = typeof pt.model === 'string' && pt.model ? pt.model : 'unknown';
-          const buckets = tokenBuckets(pt);
-          return [
-            {
-              day,
-              model,
-              ...buckets,
-              total_tokens: num(pt.total_tokens) || usageTokenTotal(buckets),
-              total_cost_usd: num(pt.total_cost_usd),
-              turns: num(pt.turns),
-            },
-          ];
-        })
-      : [],
+    dailyByModel: parseByModel(r.daily_by_model),
+    hourlyByModel: parseByModel(r.hourly_by_model),
     recent: Array.isArray(r.recent_turns)
       ? (r.recent_turns as unknown[]).flatMap((t) => {
           if (!t || typeof t !== 'object') return [];

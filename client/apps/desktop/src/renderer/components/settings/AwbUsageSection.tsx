@@ -35,7 +35,18 @@ function heatFill(level: number): string {
   return `color-mix(in srgb, ${HEAT_INK} ${mix}%, var(--surface-chip))`;
 }
 
-type RangeDays = 7 | 30;
+type RangeDays = 1 | 7 | 30;
+
+const RANGE_LABEL_KEY: Record<RangeDays, string> = {
+  1: 'awbUsage.page.today',
+  7: 'awbUsage.page.last7',
+  30: 'awbUsage.page.last30',
+};
+
+/** 小时桶 key 形如 "2026-08-28 09"；日桶是 "2026-08-28"。 */
+export function isHourKey(key: string): boolean {
+  return key.includes(' ');
+}
 
 function formatZhTokens(n: number, locale: string): string {
   if (!locale.toLowerCase().startsWith('zh')) return formatCompactTokens(n);
@@ -87,13 +98,23 @@ function weekdayMon0(day: string): number {
   return (new Date(y, (m ?? 1) - 1, d ?? 1).getDay() + 6) % 7;
 }
 
-function formatDayLabel(day: string, locale: string): string {
-  const [y, m, d] = day.split('-').map(Number);
+export function formatDayLabel(day: string, locale: string): string {
+  if (isHourKey(day)) {
+    const [date, hour] = day.split(' ');
+    const [, m, d] = date.split('-').map(Number);
+    if (locale.toLowerCase().startsWith('zh')) return `${m}月${d}日 ${Number(hour)}时`;
+    return `${m}/${d} ${hour}:00`;
+  }
+  const [, m, d] = day.split('-').map(Number);
   if (locale.toLowerCase().startsWith('zh')) return `${m}月${d}日`;
   return `${m}/${d}`;
 }
 
-function formatAxisDay(day: string, locale: string): string {
+export function formatAxisDay(day: string, locale: string): string {
+  if (isHourKey(day)) {
+    const hour = day.split(' ')[1];
+    return locale.toLowerCase().startsWith('zh') ? `${Number(hour)}时` : `${hour}:00`;
+  }
   const [, m, d] = day.split('-').map(Number);
   if (locale.toLowerCase().startsWith('zh')) return `${m}月${d}日`;
   return `${m}/${d}`;
@@ -256,13 +277,13 @@ function StackedBars({
   dailyByModel,
   models,
   locale,
-  range,
+  hourly,
 }: {
   series: AwbOperatorUsageSeriesPoint[];
   dailyByModel: AwbOperatorUsageDailyModelPoint[];
   models: { model: string; color: string }[];
   locale: string;
-  range: RangeDays;
+  hourly: boolean;
 }) {
   const { t } = useTranslation();
   const byDayModel = useMemo(() => {
@@ -278,12 +299,9 @@ function StackedBars({
     }
     return map;
   }, [dailyByModel]);
-  const max = Math.max(
-    1,
-    ...series.map((p) => tokensOf(p)),
-  );
-  const zoomed = range === 7;
-  const visible = zoomed ? series.slice(-7) : series;
+  const visible = series;
+  const max = Math.max(1, ...visible.map((p) => tokensOf(p)));
+  const zoomed = visible.length <= 7;
   const plotGridStyle = {
     gridTemplateColumns: `repeat(${visible.length}, minmax(0, 1fr))`,
     columnGap: zoomed ? 18 : 6,
@@ -292,11 +310,11 @@ function StackedBars({
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
       <h3 className="text-13 font-medium text-[var(--text-primary)]">
-        {t('awbUsage.trend.title')}
+        {t(hourly ? 'awbUsage.trend.titleHourly' : 'awbUsage.trend.title')}
       </h3>
       <div className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] px-3 pb-2 pt-4">
         <div
-          key={range}
+          key={`${hourly}-${visible.length}`}
           className="grid h-44 items-end"
           style={plotGridStyle}
         >
@@ -531,7 +549,7 @@ const BAR_IN_STYLE = `
 export function AwbUsageSection() {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
-  const [range, setRange] = useState<RangeDays>(30);
+  const [range, setRange] = useState<RangeDays>(1);
   const { data, status, error, refetch, isRefreshing } = useAwbOperatorUsage(
     true,
     HEATMAP_DAYS,
@@ -611,7 +629,7 @@ export function AwbUsageSection() {
           <p className="mt-1 text-12 text-[var(--text-tertiary)]">{t('awbUsage.page.rangeLabel')}</p>
         </div>
         <div className="inline-flex rounded-full border border-[var(--border-default)] p-0.5">
-          {([7, 30] as const).map((d) => (
+          {([1, 7, 30] as const).map((d) => (
             <button
               key={d}
               type="button"
@@ -623,7 +641,7 @@ export function AwbUsageSection() {
                   : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
               )}
             >
-              {t(d === 7 ? 'awbUsage.page.last7' : 'awbUsage.page.last30')}
+              {t(RANGE_LABEL_KEY[d])}
             </button>
           ))}
         </div>
@@ -692,11 +710,11 @@ export function AwbUsageSection() {
 
       <Heatmap series={view.series} today={today} locale={locale} />
       <StackedBars
-        series={view.series.slice(-30)}
-        dailyByModel={view.dailyByModel}
+        series={range === 1 ? view.hourly : windowed.series}
+        dailyByModel={range === 1 ? view.hourlyByModel : windowed.dailyByModel}
         models={windowed.models}
         locale={locale}
-        range={range}
+        hourly={range === 1}
       />
       <Donut
         models={windowed.models}

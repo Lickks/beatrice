@@ -1405,6 +1405,39 @@ class Store:
                     (op.id, since),
                 )
                 daily_model_rows = [dict(r) for r in cur.fetchall()]
+                # 「当天」档要 24 根小时柱：created_at 是 ISO 串，把 T 归一成空格好和零填充对齐
+                today_iso = datetime.now(_TZ).date().isoformat()
+                tomorrow_iso = (datetime.now(_TZ).date() + timedelta(days=1)).isoformat()
+                hour_bucket = "REPLACE(LEFT(created_at, 13), 'T', ' ')"
+                cur.execute(
+                    f"SELECT {hour_bucket} AS day, "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT session_id) AS sessions "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s "
+                    f"GROUP BY {hour_bucket} ORDER BY day",
+                    (op.id, today_iso, tomorrow_iso),
+                )
+                hourly_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    f"SELECT {hour_bucket} AS day, "
+                    "COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                    "COUNT(*) AS turns "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s "
+                    f"GROUP BY {hour_bucket}, COALESCE(NULLIF(model, ''), 'unknown') "
+                    "ORDER BY day, model",
+                    (op.id, today_iso, tomorrow_iso),
+                )
+                hourly_model_rows = [dict(r) for r in cur.fetchall()]
                 cur.execute(
                     "SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
@@ -1450,6 +1483,25 @@ class Store:
                 }
             )
 
+        hour_map = {r["day"]: r for r in hourly_rows if r.get("day")}
+        hourly: list[dict[str, Any]] = []
+        for h in range(24):
+            key = f"{today_iso} {h:02d}"
+            row = hour_map.get(key) or {}
+            hourly.append(
+                {
+                    "day": key,
+                    "input_tokens": _as_int(row.get("input_tokens")),
+                    "output_tokens": _as_int(row.get("output_tokens")),
+                    "cache_read_tokens": _as_int(row.get("cache_read_tokens")),
+                    "cache_creation_tokens": _as_int(row.get("cache_creation_tokens")),
+                    "total_tokens": _token_total(row),
+                    "total_cost_usd": float(row.get("total_cost_usd") or 0),
+                    "turns": _as_int(row.get("turns")),
+                    "sessions": _as_int(row.get("sessions")),
+                }
+            )
+
         tin = _as_int(totals.get("input_tokens"))
         tout = _as_int(totals.get("output_tokens"))
         tread = _as_int(totals.get("cache_read_tokens"))
@@ -1482,6 +1534,21 @@ class Store:
             for r in daily_model_rows
             if r.get("day")
         ]
+        hourly_by_model = [
+            {
+                "day": str(r.get("day") or ""),
+                "model": str(r.get("model") or "unknown"),
+                "input_tokens": _as_int(r.get("input_tokens")),
+                "output_tokens": _as_int(r.get("output_tokens")),
+                "cache_read_tokens": _as_int(r.get("cache_read_tokens")),
+                "cache_creation_tokens": _as_int(r.get("cache_creation_tokens")),
+                "total_tokens": _token_total(r),
+                "total_cost_usd": float(r.get("total_cost_usd") or 0),
+                "turns": _as_int(r.get("turns")),
+            }
+            for r in hourly_model_rows
+            if r.get("day")
+        ]
         return {
             "operator": op.name,
             "days": days,
@@ -1504,6 +1571,8 @@ class Store:
             },
             "daily": series,
             "daily_by_model": daily_by_model,
+            "hourly": hourly,
+            "hourly_by_model": hourly_by_model,
             "models": models,
             "recent_turns": recent,
         }

@@ -9904,6 +9904,7 @@
     "page": {
       "title": "使用统计",
       "rangeLabel": "时间范围",
+      "today": "当天",
       "last7": "最近 7 天",
       "last30": "最近 30 天"
     },
@@ -9924,6 +9925,7 @@
     },
     "trend": {
       "title": "按天 Token 趋势",
+      "titleHourly": "当天分时 Token 趋势",
       "tipHead": "{{date}} · {{tokens}} tokens"
     },
     "models": {
