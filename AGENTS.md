@@ -107,19 +107,11 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 1. **改了什么**：这一轮实际改动的用户可见结果
 2. **如何验证**：具体步骤。验证比较麻烦时，直接给出可复制的提示词、测试数据或操作路径，让用户能快速验
 
-## 开分支干活（强制）
-
-**任何改代码、修 bug、加功能的活，都先从主分支切一个新分支再动手；做完合回主分支，然后把这个分支删掉。**
-
-- 主分支是 `Beatrice`。开工前先 `git checkout Beatrice && git pull --ff-only origin Beatrice`，再 `git checkout -b <类型>/<简短描述>`（如 `fix/session-model-reset`、`feat/awb-remote-hosts`）
-- commit 都提在这个分支上，遵守「完成即提交」和中文 commit message 规则
-- 这轮活干完就自己收尾，不用问用户：`git checkout Beatrice && git merge --no-ff <分支>`，再 `git branch -d <分支>`；push 过就一并 `git push origin --delete <分支>`
-- 例外：只改文档/注释这类一句话的小改动，可以直接在主分支上提
-
 ## 完成即提交（强制）
 
 **做完一块可验收的改动后，及时 `git commit`，不要攒一堆未提交 diff 继续往下改。**
 
+- 直接提在主分支 `Beatrice` 上，不开任务分支；用户明确要求开分支时才开
 - 触发时机：功能闭环可用、bug 修完并验证、或用户明确说「提交」时
 - 粒度：一个逻辑单元一次 commit（例如「文件上传」「dotfile 路径修复」「登录刷新」分开）
 - 未要求 push 就只 commit；不要顺手 force-push / 改历史
