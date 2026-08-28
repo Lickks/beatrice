@@ -2909,6 +2909,11 @@ export class ClaudeCodeAgent extends BaseAgent {
           // options (cc-mgr.ts:106), 所以 extraOptions 是任意 SDK 字段的统一透传出口。
           extraOptions: {
             includePartialMessages: true,
+            // 跟本地分支 (下方 sdkQuery options) 同源。不透传则 cc CLI 把
+            // isBypassPermissionsModeAvailable 焊死在"起跑档是否为 bypass",
+            // 远端会话发过第一条消息之后再切「完全访问」永远被顶回来
+            // (control_response error → ChatInput 弹"权限模式切换失败")。
+            allowDangerouslySkipPermissions: !reviewMode,
             ...thinkingOpts,
             ...(currentSdkEffort ? { effort: currentSdkEffort } : {}),
             // settings 对象跟本地分支同源 — 不透传则远端 SDK 拿不到
