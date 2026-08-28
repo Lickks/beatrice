@@ -132,6 +132,11 @@ export async function update(
     title?: string;
     workingDir?: string;
     workspaceKind?: WorkspaceKind;
+    /**
+     * 换工作区时必须跟着改:`awb://` 归 `awb`,`ssh://<host>/dir` 归那台 host。
+     * 只改 workingDir 不改它,会得到 remoteHostId=awb + ssh:// 路径这种自相矛盾的行。
+     */
+    remoteHostId?: string | null;
     model?: string;
     effort?: string;
     permissionMode?: string;

@@ -228,6 +228,7 @@ import { getSessionListCollapseView } from './lib/sessionListCollapse';
 import { hasSessionSelectionModifier, type SessionClickModifiers } from './sidebar/SessionItem';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
+import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget';
 import {
   DIALOGUE_FILTER_KEY,
   projectFilterIncludes,
@@ -2829,8 +2830,11 @@ function ExpandedView({
       const oldPatch = {
         workingDir: session.workingDir,
         workspaceKind: session.workspaceKind,
+        remoteHostId: session.remoteHostId ?? null,
       };
       if (target.kind !== 'dialogue' && !targetWorkingDir) return;
+      // 上一行保证了非 dialogue 分支里它一定有值,下面的分支类型收窄不到,单独取一次。
+      const nextWorkingDir = targetWorkingDir ?? '';
       const nextPatch =
         target.kind === 'dialogue'
           ? awbRequireRemoteWorkspace() && !session.deviceLinkDeviceId
@@ -2840,7 +2844,14 @@ function ExpandedView({
                 remoteHostId: AWB_REMOTE_HOST_ID,
               }
             : { workspaceKind: 'dialogue' as const }
-          : { workingDir: targetWorkingDir, workspaceKind: 'project' as const };
+          : {
+              workingDir: nextWorkingDir,
+              // 产品模式下换工作区必须同时改 host:`awb://` 归 awb,`ssh://<host>/dir`
+              // 归那台机器。只改路径会留下 host 与路径自相矛盾的行。
+              ...(awbRequireRemoteWorkspace()
+                ? resolveAwbWorkspaceTarget(nextWorkingDir)
+                : { workspaceKind: 'project' as const }),
+            };
       patchLocal(sessionId, nextPatch);
       let expandedProjectKey: string | null = null;
       let wasExpandedProjectCollapsed = false;
@@ -2857,7 +2868,7 @@ function ExpandedView({
         // live session 上的 workDir 是 spawn 时定死的,DB 改了它不会跟着变,下一条
         // 消息还会发到旧工作区。移动被「执行中」挡过,这里关掉的必然是空闲句柄,
         // 下次发送走 lazy-create 按新 workingDir 重建。
-        if (isAwbRemoteHostId(session.remoteHostId)) {
+        if (session.remoteHostId) {
           void window.electronAPI.maker.closeSession(sessionId).catch(() => undefined);
         }
         if (target.kind !== 'dialogue') {

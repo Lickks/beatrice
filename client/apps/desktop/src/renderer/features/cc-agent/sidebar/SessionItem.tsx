@@ -84,7 +84,6 @@ import { ScheduleBindingBadge } from './ScheduleBindingBadge';
 import { SessionOrdinalBadgeKbd, useSessionOrdinalBadge } from './sessionOrdinalBadges';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
-import { isAwbRemoteHostId } from '../../../../shared/awbProfile';
 import type { SessionMoveTarget } from './sessionMoveTarget';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { RemoteProjectIcon } from './RemoteProjectIcon';
@@ -804,7 +803,7 @@ export const SessionItem = memo(function SessionItem({
           projectOptions={projectOptions}
           currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
           isDialogue={session.workspaceKind === 'dialogue'}
-          hideBrowseProject={isAwbRemoteHostId(session.remoteHostId)}
+          hideBrowseProject={Boolean(session.remoteHostId)}
           onSelectProject={handleMoveToProjectSelect}
           onBrowseProject={handleMoveToProjectBrowse}
           onMoveToDialogue={handleMoveToDialogue}

@@ -558,7 +558,7 @@ describe('session import IPC', () => {
         homes: 1, scanned: 1, inserted: 1, updated: 0,
       });
       vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
-        homes: 0, scanned: 0, inserted: 0, updated: 0,
+        roots: 0, scanned: 0, inserted: 0, updated: 0,
       });
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
@@ -591,13 +591,35 @@ describe('session import IPC', () => {
       expect(agentHandoffPending.set).toHaveBeenCalledWith('codex-abc', body.content.handoff);
     });
 
+    it('binds an SSH project target to that box, not to the awb host', async () => {
+      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini' };
+      mocks.handoffMessages = [
+        { role: 'user', content: { text: 'deploy 一下' }, createdAt: 1_779_200_000_000 },
+      ];
+      vi.mocked(importExternalCodexSessions).mockResolvedValue({
+        homes: 1, scanned: 1, inserted: 1, updated: 0,
+      });
+      vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
+        roots: 0, scanned: 0, inserted: 0, updated: 0,
+      });
+
+      const doImport = mocks.handlers.get('local-db:session-import:import');
+      await doImport?.(undefined, {
+        items: [{ source: 'codex', id: 'abc', workingDir: 'ssh://build-box/srv/app' }],
+      });
+
+      const sessionUpdate = mocks.execCalls.find((call) => call.sql.includes('UPDATE sessions'));
+      expect(sessionUpdate?.params).toContain('build-box');
+      expect(sessionUpdate?.params).not.toContain('awb');
+    });
+
     it('leaves the row alone when no workspace was chosen (non-product import path)', async () => {
       mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini' };
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 1, scanned: 1, inserted: 1, updated: 0,
       });
       vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
-        homes: 0, scanned: 0, inserted: 0, updated: 0,
+        roots: 0, scanned: 0, inserted: 0, updated: 0,
       });
 
       const doImport = mocks.handlers.get('local-db:session-import:import');
@@ -617,7 +639,7 @@ describe('session import IPC', () => {
         homes: 1, scanned: 1, inserted: 1, updated: 0,
       });
       vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
-        homes: 0, scanned: 0, inserted: 0, updated: 0,
+        roots: 0, scanned: 0, inserted: 0, updated: 0,
       });
 
       const doImport = mocks.handlers.get('local-db:session-import:import');

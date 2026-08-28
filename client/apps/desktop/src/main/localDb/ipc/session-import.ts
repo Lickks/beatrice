@@ -29,7 +29,7 @@ import {
   normalizeWorkingDirForGrouping,
   normalizeWorkingDirForStorage,
 } from '../../../shared/workingDir.js';
-import { AWB_REMOTE_HOST_ID, isAwbDefaultWorkdir } from '../../../shared/awbProfile.js';
+import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget.js';
 
 const log = createLogger('session-import');
 
@@ -162,9 +162,10 @@ export function registerSessionImportIpc(): void {
     // 非产品模式的原版导入路径(会话留在本机、由本机 CLI 续),不能动。
     let converted = 0;
     for (const item of selected) {
-      if (!item.workingDir) continue;
+      const workingDir = item.workingDir;
+      if (!workingDir) continue;
       try {
-        await convertImportedSessionToAwb(item, normalizeImportDefaults(request));
+        await convertImportedSessionToAwb({ ...item, workingDir }, normalizeImportDefaults(request));
         converted += 1;
       } catch (err) {
         log.warn('imported session conversion failed', {
@@ -241,7 +242,7 @@ export function registerSessionImportIpc(): void {
  *  4. 交接文本写成开头的 agent_switch 边界行,首次发送时由 pending-handoff 通道注入。
  */
 async function convertImportedSessionToAwb(
-  item: NormalizedImportItem,
+  item: NormalizedImportItem & { workingDir: string },
   defaults: NormalizedImportDefaults,
 ): Promise<void> {
   const sessionId = `${item.source}-${item.id}`;
@@ -263,6 +264,7 @@ async function convertImportedSessionToAwb(
     [fromDbKind, sessionId],
   );
 
+  const target = resolveAwbWorkspaceTarget(item.workingDir);
   const messages = await listMessagesForAgentHandoff(sessionId, 400);
   const handoff = messages.length
     ? buildHandoffText(messages, {
@@ -287,9 +289,9 @@ async function convertImportedSessionToAwb(
          updated_at = ?
      WHERE id = ?`,
     [
-      AWB_REMOTE_HOST_ID,
+      target.remoteHostId,
       item.workingDir,
-      isAwbDefaultWorkdir(item.workingDir) ? 'dialogue' : 'project',
+      target.workspaceKind,
       defaults.model ?? row.model,
       defaults.effort,
       defaults.permissionMode,

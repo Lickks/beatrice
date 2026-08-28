@@ -77,7 +77,8 @@ import {
 } from './sidebar/menuStyles';
 import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
 import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
-import { isAwbRemoteHostId } from '../../../shared/awbProfile';
+import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget';
+import { awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
 import { SessionBranchTreeDialog } from './SessionBranchTreeDialog';
@@ -368,18 +369,28 @@ export function SessionContentHeader({
       const oldPatch = {
         workingDir: session.workingDir,
         workspaceKind: session.workspaceKind,
+        remoteHostId: session.remoteHostId ?? null,
       };
       if (target.kind !== 'dialogue' && !targetWorkingDir) return;
+      // 上一行保证了非 dialogue 分支里它一定有值,下面的分支类型收窄不到,单独取一次。
+      const nextWorkingDir = targetWorkingDir ?? '';
       const nextPatch =
         target.kind === 'dialogue'
           ? { workspaceKind: 'dialogue' as const }
-          : { workingDir: targetWorkingDir, workspaceKind: 'project' as const };
+          : {
+              workingDir: nextWorkingDir,
+              // 产品模式下换工作区必须同时改 host:`awb://` 归 awb,`ssh://<host>/dir`
+              // 归那台机器。只改路径会留下 host 与路径自相矛盾的行。
+              ...(awbRequireRemoteWorkspace()
+                ? resolveAwbWorkspaceTarget(nextWorkingDir)
+                : { workspaceKind: 'project' as const }),
+            };
       patchLocal(session.id, nextPatch);
       try {
         await sessionService.update(session.id, nextPatch);
         // 同 CCAgentSidebarUpper.handleMoveSession:live session 的 workDir 是 spawn
         // 时定死的,不关掉下一条消息还会发到旧工作区。
-        if (isAwbRemoteHostId(session.remoteHostId)) {
+        if (session.remoteHostId) {
           void window.electronAPI.maker.closeSession(session.id).catch(() => undefined);
         }
         if (target.kind !== 'dialogue') {
@@ -810,7 +821,7 @@ export function SessionContentHeader({
                           session.workspaceKind === 'project' ? session.workingDir : null
                         }
                         isDialogue={session.workspaceKind === 'dialogue'}
-          hideBrowseProject={isAwbRemoteHostId(session.remoteHostId)}
+          hideBrowseProject={Boolean(session.remoteHostId)}
                         onSelectProject={(workingDir) =>
                           void handleMoveSession({ kind: 'project', workingDir })
                         }

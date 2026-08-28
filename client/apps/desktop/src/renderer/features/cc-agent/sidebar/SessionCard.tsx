@@ -74,7 +74,6 @@ import {
 } from '../lib/sessionDisplayTitle';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
-import { isAwbRemoteHostId } from '../../../../shared/awbProfile';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
 import { SessionRenameInput } from '../SessionRenameInput';
 import { SidebarTitleMarquee, type SessionItemProps } from './SessionItem';
@@ -543,7 +542,7 @@ export function SessionCard({
           projectOptions={projectOptions}
           currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
           isDialogue={session.workspaceKind === 'dialogue'}
-          hideBrowseProject={isAwbRemoteHostId(session.remoteHostId)}
+          hideBrowseProject={Boolean(session.remoteHostId)}
           onSelectProject={handleMoveToProjectSelect}
           onBrowseProject={handleMoveToProjectBrowse}
           onMoveToDialogue={handleMoveToDialogue}
