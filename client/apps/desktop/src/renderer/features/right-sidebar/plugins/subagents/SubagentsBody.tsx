@@ -109,8 +109,11 @@ function RunRow({ run, onOpen }: { run: SubagentRun; onOpen: (run: SubagentRun) 
         <span className="mt-0.5 block truncate text-11 leading-4 text-[var(--text-tertiary)]">
           {metadata(run, t).join(' · ')}
         </span>
+        {/* 摘要不加 `block`:Tailwind 里 display 工具排在 line-clamp 之后,`block` 会
+            覆盖掉 line-clamp 的 -webkit-box,两行截断静默失效 —— 失败 run 的整段 API
+            错误原文会把列表行撑成五六行。 */}
         {run.summary ? (
-          <span className="mt-0.5 block line-clamp-2 text-12 leading-4 text-[var(--text-secondary)]">
+          <span className="mt-0.5 line-clamp-2 text-12 leading-4 text-[var(--text-secondary)]">
             {run.summary}
           </span>
         ) : null}

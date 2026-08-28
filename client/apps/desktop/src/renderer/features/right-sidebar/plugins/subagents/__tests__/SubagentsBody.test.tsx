@@ -2,6 +2,8 @@
 
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SubagentRunDetail,
@@ -169,5 +171,17 @@ describe('SubagentsBody', () => {
       expect(screen.queryByText('initial progress')).toBeNull();
       expect(list).toHaveBeenCalledTimes(2);
     });
+  });
+  it('clamps the list-row summary instead of letting a long error grow the row', () => {
+    // jsdom 不跑 tailwind,断言源码:`block` 与 `line-clamp-*` 同现会让截断静默失效
+    // (display 工具排在 line-clamp 之后,覆盖掉 -webkit-box)。
+    const source = readFileSync(join(__dirname, '..', 'SubagentsBody.tsx'), 'utf8');
+    const clampRows = source
+      .split('\n')
+      .filter((line) => line.includes('line-clamp-'));
+    expect(clampRows.length).toBeGreaterThan(0);
+    for (const row of clampRows) {
+      expect(row).not.toMatch(/\bblock\b/);
+    }
   });
 });
