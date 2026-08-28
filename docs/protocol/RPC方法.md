@@ -22,8 +22,9 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | method | path | auth | body / result |
 |---|---|---|---|
 | `POST` | `/auth/login` | 无 | `{username, password}` → Control session、用户信息、节点地址、Node access token 和各自过期时间 |
-| `POST` | `/auth/refresh-node-token` | Control session | 刷新 Control session 和 Node access token，返回当前归属节点 |
+| `POST` | `/auth/node-token` | Control session | 刷新 Control session 和 Node access token，返回当前归属节点 |
 | `POST` | `/auth/logout` | Control session | 吊销当前 Control session |
+| `GET` | `/health`、`/ready` | 无 | 返回 `role=control-plane` 与依赖状态 |
 
 客户端向当前填写的 CP 提交账号密码。登录后，用户业务请求不经过 CP。
 
@@ -38,9 +39,23 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 
 | path | auth | notes |
 |---|---|---|
-| `/admin/` | Admin token | 唯一的 Admin Web |
-| CP `admin_*` RPC | Admin token | 用户、节点、归属、汇总用量、设置和客户端版本管理 |
-| `/client-updates/*` | 按具体资源要求 | 客户端版本清单、安装包和公告 |
+| `/admin`、`/admin/{path}` | Admin token | 唯一的 Admin Web |
+| `POST /rpc` | Admin token | CP 的 `admin_*` 方法（见下） |
+| `POST /admin/client-releases/assets` | Admin token | 上传安装包 / hotfix.zip 等发版资源 |
+| `GET /client-updates/manifest-{platform}.json` | 无 | 该平台的版本清单 |
+| `GET /client-updates/notice/{platform}/index.json`、`/{version}.json` | 无 | 更新公告索引与单版本公告 |
+| `GET /client-updates/files/{path}` | 无 | 安装包与 hotfix 文件下载 |
+
+CP `admin_*` RPC 分组：
+
+| 前缀 | 覆盖 |
+|---|---|
+| `admin_node_*` | 节点创建 / 查询 / 更新 / 轮换凭证；以及经 node admin token 代理到节点的运行时快照、资源、设置、模型目录与连通性、Claude 凭据（status / sync / verify / clear）、用量、会话与进程列表、停会话、回收孤儿 |
+| `admin_operator_*` | 用户增删改查、指派节点、重置密码、生命周期（suspend / resume / archive / set_active）；以及代理到归属节点的用户详情、工作区、配额、doctor、provision、runtime stop、用量、数据清理、会话与进程列表 |
+| `admin_usage_overview` | 跨节点用量汇总 |
+| `admin_platform_settings_*`、`admin_control_settings_*` | 全局平台设置与 CP 自身设置 |
+| `admin_global_model_*` | 全局模型目录刷新、连通性测试、override 增删 |
+| `admin_client_release_*` | 客户端版本 list / get / save / publish / withdraw |
 
 用户创建和编辑时必须显式指定节点；不自动分配，也不限制单节点人数。客户端版本只在 CP 发布。
 
@@ -69,9 +84,11 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `workspace_exec` | `workspace`, `cmd`, `cwd?` | 工作区内一次性命令 |
 | `git_status` | `workspace`, `cwd?` / `path?` | 文件树 git 装饰：`{is_git_repo, files:[{path,kind}], truncated}`。kind 为 untracked/added/modified/deleted/renamed。不含 diff |
 | `git_check_ignore` | `workspace`, `paths`，`cwd?` / `path?` | 文件树 gitignore 置灰：对已列出的相对路径跑 `git check-ignore`，返回 `{paths, truncated}`。失败空列表 |
+| `review_evidence` | `workspace`, `cwd?` / `path?` | 桌面「审查」第一眼的 git 证据（status + 带上限 diff，已脱敏）；工作树会话传 `.cindy-worktrees/<name>` |
 | `git_exec` | `workspace`，`argv` 或 `commands`（二选一），`cwd?`，`stdin?`，`timeout_sec?`，`max_stdout_bytes?` | 桌面「审查」面板的 git 通道：以 operator 身份在工作区跑白名单 git。单条返回 `{exitCode, stdoutBase64, stderr, truncated, timedOut, workspaceRoot, cwd}`；`commands` 为同形对象数组（最多 32 条），一座沙箱顺序执行，返回 `{results, workspaceRoot}`。argv 是位置参数数组（不过 shell）；读命令白名单见 `git_exec.READ_COMMANDS`，写命令为 add/apply/clean/commit/push/reset/restore/rm；`--output` / `--exec` / `--upload-pack` / `--receive-pack` / `--ext-diff` / `--textconv` 一律拒绝，`config` 只允许 `--get/--get-all`。写命令按工作区串行 |
 | `model_oneshot` | `prompt`, `model?`, `max_tokens?` | 单次文本补全，桌面所有辅助模型调用的唯一通道（会话自动起标题、重命名 Magic、置顶卡摘要、help 兜底、Auto 审阅、提交信息生成）：`{text, model, elapsedMs}`。不是聊天通道——无工具、无流式、无上下文；prompt ≤ 24000 字符、`max_tokens` ≤ 1024、输出 ≤ 4000 字符，独立限流桶缺省 60 次/分钟/operator（`AWB_ONESHOT_RATE_LIMIT_PER_MIN` 可调）。模型缺省取目录里的轻量档（flash / lite / mini / haiku / nano），token 用量以 `source=oneshot` 记进 operator 账 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
+| `fs_tree` | `workspace`, `path?`, `cap?`, `max_depth?` | 一次性整树遍历（带上限和 ignore），桌面 `@` 引用和查找器用 |
 | `fs_read` | `workspace`, `path` | 读取文本 |
 | `fs_write` | `workspace`, `path`, `content` | 写入文本 |
 | `fs_write_bytes` | `workspace`, `path`, `content_base64` | 写入二进制 |
@@ -90,10 +107,44 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 | `session_create` | `workspace`, `title?`, `engine?` | 创建会话 |
 | `session_get` | `session_id` | 会话详情 |
 | `session_set_resume` | `session_id`, resume 字段 | 更新 Claude resume 绑定 |
+| `ccmgr_status` | — | 当前用户 cc-mgr daemon 状态；admin 身份返回全节点视图 |
+| `ccmgr_ensure` | — | 确保当前用户的 cc-mgr daemon 已起，返回 socket 路径与状态 |
+| `workflow_progress_get` | `id` / `task_id` / `session_id` / `sdk_session_id`, `working_dir?` | 读 operator Claude home 里的 `wf_*.json`；记录在容器 `CLAUDE_CONFIG_DIR`，桌面本机 `~/.claude` 里没有 |
+| `task_output_get` | `task_id` / `output_file` / `path`, `tail_bytes?` | 读后台 Bash 任务 `.output` 文件末尾。文件在 operator HOME 的 Claude 临时目录（工作区之外），`fs_read` 够不着 |
+| `transcript_list` | `since_ms?`, `max_files?` | 列 operator 自己的 Claude 会话记录文件元信息（path/size/mtime） |
+| `transcript_read` | `path`, `offset?`, `max_bytes?` | 从 `offset` 起按整行增量读一个记录文件；文件已删返回 null |
 | `model_list` | — | 当前认证模式的节点模型目录、`auth_mode` 和权限能力。网关与订阅目录互不合并。网关模式下目录**就是** `/v1/models` 的实时清单，`default_model` 恒为 `null`（没有默认模型这个概念，新会话取列表第一个）；清单拿不到时 `models` 为空、`source=unavailable`，不再合成条目顶上。订阅模式仍会给出 `default_model` |
 | `agent_capabilities` | `agent?` | Claude 能力描述，含当前 `auth_mode` |
 
 产品聊天通过节点 `/cc-mgr` WebSocket，不通过 RPC 启动 turn。
+
+### 工作树
+
+桌面「工作树」面板用，托管目录固定为 `<workspace>/.cindy-worktrees/<name>`，分支 `cindy/<name>`。
+
+| method | params | result / notes |
+|---|---|---|
+| `worktree_detect` | `workspace` | 探测工作区是否是 git 仓库、能否开工作树 |
+| `worktree_branches` | `workspace` | 可选源分支列表 |
+| `worktree_suggest_name` | `workspace` | 建议一个不冲突的工作树名 |
+| `worktree_create` | `workspace`, `name`, `source_branch?` | 创建托管工作树 |
+| `worktree_remove` | `workspace`, `name` | 删除工作树目录，保留 `cindy/<name>` 分支 |
+
+### 用量
+
+| method | params | result / notes |
+|---|---|---|
+| `usage_report` | `session_id` 等会话标识、`model`、`usage`、`total_cost_usd?`、`source?` | 客户端上报一轮产品对话的模型用量（cc-mgr / 桌面路径） |
+| `operator_usage` | `days?`（缺省 30） | 登录 operator 只读自己的汇总 + 日序列 + 近期 turn。管理员口径是 CP 的 `admin_operator_usage` |
+| `claude_subscription_usage` | `refresh?` / `force?` | 节点共享 Claude 订阅余量（5h / 周限）；token 不出节点 |
+
+### 反馈 issue
+
+| method | params | result / notes |
+|---|---|---|
+| `issue_list` | — | 当前用户提交过的 issue |
+| `issue_get` | `number` | 单条 issue |
+| `issue_create` | `title`, `body`, `type`, `public_name?` | 经节点 Bot 提交到 GitLab 主仓 |
 
 ### 技能与插件
 
@@ -101,19 +152,35 @@ Control session 和 Node access token 不暴露给 renderer。Node access token 
 |---|---|
 | `skill_list`、`skill_read`、`skill_list_files` | 读取个人或项目技能 |
 | `skill_install`、`skill_install_package`、`skill_write`、`skill_uninstall` | 管理当前用户技能 |
-| `plugin_list`、`plugin_install_package`、`plugin_uninstall` | 管理当前用户 Claude 插件 |
-| `ssh_host_list`、`ssh_host_add`、`ssh_host_update`、`ssh_host_remove`、`ssh_host_test` | 管理当前用户 SSH 远程主机清单；添加前从执行节点测连 |
+| `plugin_list`、`plugin_install_package`、`plugin_uninstall`、`plugin_set_enabled` | 管理当前用户 Claude 插件（`plugin_set_enabled` 传 `name`、`enabled`） |
+
+### SSH 远程主机（beatrice_ssh）
+
+主机、私钥和已登记项目都存在当前 operator 的 `$HOME/.ssh/` 下，按用户隔离；连接从执行节点、以该 operator 身份出去。见 [ADR-0004](../adr/0004-beatrice-ssh-tool.md)。
+
+| method | params | result / notes |
+|---|---|---|
+| `ssh_host_list`、`ssh_host_add`、`ssh_host_update`、`ssh_host_remove`、`ssh_host_test` | 主机字段 | 管理主机清单；添加前从执行节点测连。list 不返回密钥或密码 |
+| `ssh_host_secret` | `id` | 单独取一台主机的凭证，供设置页回填 |
+| `ssh_project_add`、`ssh_project_remove` | `host`, `dir`, `name?` | 登记 / 摘掉 `ssh://host/dir` 项目 |
+| `ssh_target_get`、`ssh_target_set` | `session_id`，set 另传 `host`、`cwd?` | 绑定会话默认 SSH 目标；`host` 传空即解绑，未登记的 host 拒绝 |
+| `ssh_fs_list`、`ssh_fs_tree`、`ssh_fs_stat`、`ssh_fs_read`、`ssh_fs_read_chunk`、`ssh_fs_write`、`ssh_fs_grep` | `host`、`path` 等 | 远程主机文件树与编辑器通道。`ssh_fs_read` 拒绝二进制并限 2MiB；下载走 `ssh_fs_read_chunk` 按字节区间取 base64 |
 
 ## Execution Node HTTP 与 WebSocket
 
 | path | auth | notes |
 |---|---|---|
-| `GET /health` | 无 | 返回 `role=execution-node` 和 `node_id` |
+| `GET /health`、`/ready` | 无 | 返回 `role=execution-node` 和 `node_id` |
+| `GET /whoami` | Node access token | 当前用户投影，等价于 `whoami` RPC |
 | `POST /fs/upload` | Node access token | multipart 上传到当前用户 workspace |
 | `GET /fs/download` | Node access token | 下载当前用户 workspace 文件 |
 | `WebSocket /fs/watch` | Node access token | 监听当前用户 workspace 文件变化；query 为 `workspace`、`path?`，帧为 `ready` 或 `events` |
 | `WebSocket /cc-mgr` | Node access token | Claude 对话、流式结果和工具审批 |
-| 节点终端 WebSocket | Node access token | 当前用户工作区终端 |
-| `/internal/admin/*` | Node credential 或 Node admin token | CP 管理调用与节点本地应急 CLI |
+| `WebSocket /term` | Node access token | 当前用户工作区终端；query 为 `workspace`、`cols?`、`rows?` |
+| `WebSocket /ssh-term` | Node access token | 已登记 SSH 主机的交互终端；query 为 `host`、`cwd?`、`cols?`、`rows?` |
+| `POST /internal/claude/oauth/refresh` | 仅 loopback + 内部 secret | cc-mgr 撞 401 时的换票回调，只返回 access token，永不返回 refresh token |
+| `GET /internal/admin/node/status`、`/claude/status`、`/sessions`、`/credential/status` | Node credential 或 Node admin token | 节点状态只读接口 |
+| `POST /internal/admin/sessions/{id}/stop`、`/internal/admin/orphans/reap` | Node credential 或 Node admin token | 停会话、回收孤儿进程 |
+| `POST /internal/admin` | Node credential 或 Node admin token | 节点管理 RPC 总入口（CP 代理与 `awbctl` 都走这里） |
 
 Execution Node 不提供 `/admin/`、`/auth/login`、`/client-updates/*` 或全局管理 RPC。
