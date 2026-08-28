@@ -5,9 +5,20 @@ export interface ClaudeGenerationState {
   startedAt: number | null;
   durationMs: number;
   pendingToolIds: Set<string>;
-  /** 已结清的暂停 id；迟到或重复的 tool_result 不得再次改变当前计时区间。 */
+  /** 已结清的暂停 id;迟到或重复的 tool_result 不得再次改变当前计时区间。 */
   settledPauseIds: Set<string>;
   reliable: boolean;
+  /**
+   * True after this turn observed a child assistant/stream (`parent_tool_use_id`).
+   * Live tok/s then uses parent-only streamed output instead of the result
+   * aggregate, which still includes subagent tokens.
+   */
+  sawSubagent: boolean;
+  /**
+   * True after a parent assistant closed without streamed output usage.
+   * Subagent live tok/s cannot use that incomplete parent numerator.
+   */
+  parentStreamedOutputIncomplete: boolean;
   heartbeatAt: number | null;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
 }
@@ -19,6 +30,8 @@ export function newClaudeGenerationState(): ClaudeGenerationState {
     pendingToolIds: new Set(),
     settledPauseIds: new Set(),
     reliable: true,
+    sawSubagent: false,
+    parentStreamedOutputIncomplete: false,
     heartbeatAt: null,
     heartbeatTimer: null,
   };
@@ -69,6 +82,8 @@ export function resetClaudeGenerationTiming(state: ClaudeGenerationState): void 
   state.settledPauseIds.clear();
   state.durationMs = 0;
   state.reliable = true;
+  state.sawSubagent = false;
+  state.parentStreamedOutputIncomplete = false;
 }
 
 export function beginClaudeGeneration(state: ClaudeGenerationState, startedAt = Date.now()): void {
@@ -144,4 +159,12 @@ export function finalizeClaudeGeneration(
 
 export function markClaudeGenerationUnreliable(state: ClaudeGenerationState): void {
   state.reliable = false;
+}
+
+export function noteClaudeSubagent(state: ClaudeGenerationState): void {
+  state.sawSubagent = true;
+}
+
+export function noteClaudeParentStreamedOutputIncomplete(state: ClaudeGenerationState): void {
+  state.parentStreamedOutputIncomplete = true;
 }
