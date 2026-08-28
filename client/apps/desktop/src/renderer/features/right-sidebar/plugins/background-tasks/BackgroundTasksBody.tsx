@@ -216,16 +216,13 @@ function canStopItem(item: SessionTaskItem, sessionId: string | null): boolean {
 
 /**
  * 该行能否进面板内详情:workflow 恒可(详情树 / 结果兜底);bash 需要会话 +
- * taskId + 输出文件路径三者齐全,否则详情必是空壳,不如退回聊天定位。
+ * taskId —— 详情同时承载命令原文与输出,输出文件缺失时仍有命令可看,不能据此
+ * 把整行变成点不动的死行(消息流卡片的 focus 定位也不检查输出文件)。
  */
 function canOpenTaskDetail(item: SessionTaskItem, sessionId: string | null): boolean {
   if (item.kind === 'workflow') return true;
   if (item.kind !== 'bash') return false;
-  return (
-    Boolean(sessionId) &&
-    Boolean(item.update?.taskId ?? item.taskId) &&
-    Boolean(item.outputFile ?? item.update?.outputFile)
-  );
+  return Boolean(sessionId) && Boolean(item.update?.taskId ?? item.taskId);
 }
 
 /** 停止按钮:在飞防连点、失败静默,状态翻转由事件流收口(不改本地状态)。 */
@@ -605,7 +602,7 @@ function BashDetail({
             <div className="mb-1 px-1 text-11 font-medium uppercase tracking-[0.5px] text-[var(--text-tertiary)]">
               {t('rightSidebar.backgroundTasks.command')}
             </div>
-            <pre className="overflow-x-auto rounded-[8px] bg-[var(--surface-chip)] px-2 py-1.5 text-11 leading-4 text-[var(--text-secondary)]">
+            <pre className="whitespace-pre-wrap break-words rounded-[8px] bg-[var(--surface-chip)] px-2 py-1.5 text-11 leading-4 text-[var(--text-secondary)]">
               {item.command}
             </pre>
           </div>

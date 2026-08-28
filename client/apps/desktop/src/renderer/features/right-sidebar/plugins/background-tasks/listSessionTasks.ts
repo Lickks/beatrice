@@ -133,6 +133,9 @@ function deriveKind(toolName: string | undefined, update: AgentTaskUpdate | unde
   if (taskType) return KNOWN_TASK_TYPE_KIND[taskType] ?? 'other';
   if (toolName === 'Workflow') return 'workflow';
   if (toolName === 'Bash') return 'bash';
+  // taskType 缺失的孤儿(老 CLI 不下发 task_type):有输出文件的只可能是后台命令,
+  // 判成 bash 才有详情入口 —— 落到 agent 会变成一行既点不动也看不了输出的死行。
+  if (!toolName && update?.outputFile) return 'bash';
   return 'agent';
 }
 
@@ -308,13 +311,36 @@ export function listSessionTasks(input: {
   // 提取 CLI 任务 id,详情视图才能按它读 wf 记录文件。
   const settledToolUseIds = new Set<string>();
   const resultContentByToolUseId = new Map<string, unknown>();
+  // 后台 Bash 启动回执按 taskId 建索引:孤儿 update(消息里配不到发起的 toolCall)
+  // 靠它回捞命令原文与输出文件 —— 否则详情既没有命令块、也读不到输出。
+  const bashLaunchByTaskId = new Map<string, { toolUseId?: string; outputFile?: string }>();
   for (const m of messages) {
     if (m.role !== 'tool_result') continue;
+    const launch = extractBashTaskLaunch(m.content);
+    if (launch.taskId && !bashLaunchByTaskId.has(launch.taskId)) {
+      bashLaunchByTaskId.set(launch.taskId, {
+        ...(typeof m.toolUseId === 'string' && m.toolUseId ? { toolUseId: m.toolUseId } : {}),
+        ...(launch.outputFile ? { outputFile: launch.outputFile } : {}),
+      });
+    }
     if (typeof m.toolUseId === 'string' && m.toolUseId.length > 0) {
       settledToolUseIds.add(m.toolUseId);
       if (!resultContentByToolUseId.has(m.toolUseId)) {
         resultContentByToolUseId.set(m.toolUseId, m.content);
       }
+    }
+  }
+
+  // Bash 的命令原文按 toolUseId 建索引(不看 run_in_background:孤儿回捞的入口是
+  // taskId / parentToolUseId,发起行是否被识别成后台任务无关)。
+  const bashCommandByToolUseId = new Map<string, string>();
+  for (const m of messages) {
+    if (m.role !== 'tool_use') continue;
+    const { toolName, toolInput, toolUseId } = readToolCall(m);
+    if (toolName !== 'Bash' || !toolUseId) continue;
+    const command = readInputString(toolInput, ['command']);
+    if (command && !bashCommandByToolUseId.has(toolUseId)) {
+      bashCommandByToolUseId.set(toolUseId, command);
     }
   }
 
@@ -441,6 +467,15 @@ export function listSessionTasks(input: {
       }
       seenTaskIds.add(update.taskId);
       const kind = deriveKind(undefined, update);
+      // 孤儿 bash 回捞:命令原文按 parentToolUseId、否则按启动回执反查到的
+      // toolUseId 取;输出文件在事件没带 output_file 时退回回执里的路径。
+      const launch = kind === 'bash' ? bashLaunchByTaskId.get(update.taskId) : undefined;
+      const commandToolUseId = update.parentToolUseId ?? launch?.toolUseId;
+      const command =
+        kind === 'bash' && commandToolUseId
+          ? bashCommandByToolUseId.get(commandToolUseId)
+          : undefined;
+      const outputFile = kind === 'bash' ? (update.outputFile ?? launch?.outputFile) : undefined;
       items.push({
         key: update.taskId,
         taskId: update.taskId,
@@ -449,7 +484,8 @@ export function listSessionTasks(input: {
         status: update.status,
         provider: update.provider,
         update,
-        ...(kind === 'bash' && update.outputFile ? { outputFile: update.outputFile } : {}),
+        ...(outputFile ? { outputFile } : {}),
+        ...(command ? { command } : {}),
         orderIndex: orphanOrder++,
       });
     }

@@ -605,3 +605,43 @@ describe('extractBashTaskLaunch', () => {
     expect(extractBashTaskLaunch(123)).toEqual({});
   });
 });
+
+describe('孤儿后台命令行的命令 / 输出文件回捞', () => {
+  it('事件没带 output_file 时,按启动回执反查出命令原文与输出路径', () => {
+    // 发起的 Bash 行没被识别成后台任务(input 不带 run_in_background),
+    // 任务只以孤儿 update 的形态存在 —— 详情仍要拿得到命令与输出文件。
+    const orphan = makeUpdate({
+      taskId: 'bg-1',
+      taskType: 'local_bash',
+      title: 'Probe',
+    });
+    const { running } = listSessionTasks({
+      messages: [
+        toolUse('m1', 'tu-1', 'Bash', { command: 'pnpm test --watch' }),
+        toolResult(
+          'm2',
+          'tu-1',
+          'Command running in background with ID: bg-1. Output is being written to: /h/tasks/bg-1.output.',
+        ),
+      ],
+      taskUpdates: new Map([['bg-1', orphan]]),
+      isSessionStreaming: true,
+    });
+    expect(running).toHaveLength(1);
+    expect(running[0]).toMatchObject({
+      kind: 'bash',
+      command: 'pnpm test --watch',
+      outputFile: '/h/tasks/bg-1.output',
+    });
+  });
+
+  it('taskType 缺失但带 output_file 的孤儿判成 bash(否则没有详情入口)', () => {
+    const orphan = makeUpdate({ taskId: 'bg-2', outputFile: '/h/tasks/bg-2.output' });
+    const { running } = listSessionTasks({
+      messages: [],
+      taskUpdates: new Map([['bg-2', orphan]]),
+      isSessionStreaming: true,
+    });
+    expect(running[0]).toMatchObject({ kind: 'bash', outputFile: '/h/tasks/bg-2.output' });
+  });
+});
