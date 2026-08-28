@@ -1305,10 +1305,15 @@ export function ChatInput({
     sessionId && !remoteHostId ? makerChatStore.getAgentSwitchIntent(sessionId) : null;
   // AWB 必须在 activeModel / provider seed 之前判定:否则会落到本机 lastByVendor 默认模型
   // (本地 catalog 没有),trigger 显示「添加模型」且选择无法钉住。
+  // `ssh://host/dir` 规范形式:旧会话行只存了裸路径 + remoteHostId,`@` 扫描要靠
+  // 这个 scheme 才能在 main 侧路由到远端 ssh_fs_tree。
+  const sshProjectCwd = reconstructSshProjectWorkingDir(
+    workingDir,
+    remoteHostId,
+    deviceLinkDeviceId,
+  );
   const isAwbSession =
-    isAwbRemoteHostId(remoteHostId) ||
-    (isAwbProductModeEnabled() &&
-      Boolean(reconstructSshProjectWorkingDir(workingDir, remoteHostId, deviceLinkDeviceId)));
+    isAwbRemoteHostId(remoteHostId) || (isAwbProductModeEnabled() && Boolean(sshProjectCwd));
   // AWB: warm `@` file index in the background when the session binds a workspace.
   // Empty-`@` skips network; typing then hits main-process 30s cache / Server fs_tree.
   useEffect(() => {
@@ -3385,7 +3390,7 @@ export function ChatInput({
         return { kind: 'loading' };
       });
       scanAtResources(
-        workingDir ?? '',
+        sshProjectCwd ?? workingDir ?? '',
         paletteAgentKind,
         // AWB never needs empty-query full scan (handled above). Local keeps legacy cap.
         normalizedQuery ? 2000 : AT_MENTION_EMPTY_WORKSPACE_SCAN_CAP,
@@ -3432,7 +3437,16 @@ export function ChatInput({
           setAtState({ kind: 'error', message: m });
         });
     },
-    [workingDir, paletteAgentKind, isRemoteSession, isAwbSession, sessionId, deviceLinkDeviceId, t],
+    [
+      workingDir,
+      sshProjectCwd,
+      paletteAgentKind,
+      isRemoteSession,
+      isAwbSession,
+      sessionId,
+      deviceLinkDeviceId,
+      t,
+    ],
   );
 
   const syntheticAtQuery = useMemo(

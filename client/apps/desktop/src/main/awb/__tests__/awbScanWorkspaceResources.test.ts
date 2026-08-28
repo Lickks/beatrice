@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   awbScanWorkspaceResourcesWithDeps,
+  clearAwbScanResultCache,
+  scanResourcesWithCache,
   type AwbDirEntry,
 } from '../fsBridge.js';
 
@@ -224,5 +226,39 @@ describe('awbScanWorkspaceResourcesWithDeps', () => {
     });
     expect(result).toEqual({ items: [], truncated: true });
     expect(listDir).not.toHaveBeenCalled();
+  });
+});
+
+/** SSH `@` scan reuses this wrapper with `ssh_fs_tree` as the tree source. */
+describe('scanResourcesWithCache', () => {
+  const tree = {
+    items: [
+      { type: 'dir' as const, name: 'src', relPath: 'src' },
+      { type: 'file' as const, name: 'index.ts', relPath: 'src/index.ts' },
+      { type: 'file' as const, name: 'README.md', relPath: 'README.md' },
+    ],
+    truncated: false,
+  };
+
+  it('fetches the tree once per workdir and filters each query locally', async () => {
+    clearAwbScanResultCache();
+    const fetchFullTree = vi.fn(async () => tree);
+    const workdir = 'ssh://web-1/srv/app';
+
+    const first = await scanResourcesWithCache(workdir, 2000, { query: 'index' }, fetchFullTree);
+    expect(first.items.map((i) => i.relPath)).toEqual(['src/index.ts']);
+
+    // `src/` lists that directory's children; still no second round trip.
+    const scoped = await scanResourcesWithCache(workdir, 2000, { query: 'src/' }, fetchFullTree);
+    expect(scoped.items.map((i) => i.relPath)).toEqual(['src', 'src/index.ts']);
+    expect(fetchFullTree).toHaveBeenCalledTimes(1);
+  });
+
+  it('cap 0 skips the network (empty-@ fast path)', async () => {
+    clearAwbScanResultCache();
+    const fetchFullTree = vi.fn(async () => tree);
+    const result = await scanResourcesWithCache('ssh://web-1/srv/app', 0, undefined, fetchFullTree);
+    expect(result).toEqual({ items: [], truncated: false });
+    expect(fetchFullTree).not.toHaveBeenCalled();
   });
 });
