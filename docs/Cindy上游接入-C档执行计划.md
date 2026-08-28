@@ -23,11 +23,10 @@
 
 ## 批次定义
 
-执行顺序：**`2 → 3 → 5 → 8 → 7 → 6 → 4`**（批 1 已接入）。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
+执行顺序：**`3 → 5 → 8 → 7 → 6 → 4`**（批 1、2 已接入）。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
 
 | 批 | 主题 | 提交 | 风险 | 分支 |
 |---|---|---|---|---|
-| 2 | 工具循环护栏模型判定 | `846fa0590` | 低 | `sync/c-2` |
 | 3 | 会话层修复 | `6ccc880f4` → `e6225fb52`；`584a13bd1`、`4be8eb2a3`、`d67baa871`、`c53e06d9d`、`e679d626a`、`dc76eca5a`、`2ad9d2de3`、`67afe4914` | 中 | `sync/c-3` |
 | 5 | UI 零碎 | `4a5dccb3d`、`adb363905`、`726f52f0f`、`612cdb7a0`、`c3f1e6a57`、`52050d269` | 低 | `sync/c-5` |
 | 8 | 输入框推荐提示词 | `f97944a3b` → `1d2383b12` → `c723fd3c7` → `b62bdaf66` + 本仓自有补丁 | 中 | `sync/c-8` |
@@ -43,7 +42,6 @@
 
 | 批 | 手改点 |
 |---|---|
-| 2 | 上游改按家族前缀匹配，本仓 catalog 是裸 `deepseek-v4-flash`（无 `deepseek/` 前缀）。接完必须确认 `claude-code/index.ts` 的 `shouldUseToolLoopGuard` 真命中裸模型名，命不中就补本仓自己的匹配 |
 | 3 | `67afe4914` 只摘引擎中立那半，Codex 分支丢弃；`makerChatStore.ts` / `register.ts` 是冲突热点，拆两次 commit 便于二分 |
 | 5 | `52050d269` 的 `OFFICIAL_USER_DATA_DIR_NAMES` 硬编码 `Cindy*`，**必须改成 `Beatrice*`**，否则开发版隔离保险静默失效 |
 | 8 | ① `title-one-shot.ts` 的 `OneShotRequest` 扩 `systemPrompt` / `maxOutputChars` / `maxVisualChars`；② `awbOneShotResult`（`title-one-shot.ts:443`）只透传 `prompt` + `maxTokens`，`systemPrompt` 会被丢，Server `model_oneshot.py` 也只收 `prompt`/`model`/`max_tokens` —— **在 `awbOneShotResult` 里把 system 拼进 prompt，不动 Server**。产品模式在 `title-one-shot.ts:481` 短路，本机 catalog 分支到不了 |
