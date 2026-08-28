@@ -107,7 +107,7 @@ import {
   buildClaudeEnv,
   REMOTE_ROUTE_OVERRIDE_ENV_KEYS,
 } from './env-builder.js';
-import { buildClaudeFlagSettings } from './flag-settings.js';
+import { buildClaudeFlagSettings, resolveClaudeMemoryOverride } from './flag-settings.js';
 import {
   buildClaudeAskUserQuestionCallerProvenanceHooks,
   buildClaudeOrcaCallerProvenanceHooks,
@@ -1013,6 +1013,14 @@ export class ClaudeCodeAgent extends BaseAgent {
     const log = this.deps.logger.child(sid ? `s:${sid}/claude-code` : 'claude-code');
     const reviewMode = opts.reviewMode === true;
     const awbRemote = opts.remoteHostId === 'awb';
+    /**
+     * 会话是否跑在 Beatrice Server 上。`ssh://host/dir` 项目本质仍是 AWB 项目 ——
+     * Claude 跑在 Server 的 scratch 工作区里, 只是用 beatrice_ssh 工具去操作那台
+     * 远程机器, 原生记忆目录与普通 AWB 会话同属一个 operator HOME。口径与
+     * awbProfile.ts 的 isAwbBackedSession、awb-cc.ts 的
+     * `isAwbRemoteHostId(host) || sshCwd` 一致。
+     */
+    const awbBacked = awbRemote || (opts.workingDir ?? '').startsWith('ssh://');
     if (reviewMode && opts.remoteHostId && !awbRemote) {
       throw new Error('Cindy Review currently supports local Claude Code sessions only');
     }
@@ -2095,12 +2103,14 @@ export class ClaudeCodeAgent extends BaseAgent {
         // the same [1m] and legacy conversion rules. Keep the selected model
         // even when it is temporarily outside the catalog.
         availableModels: currentAvailableSdkModels(mutableModel),
-        // Do not carry the local manager's native-memory suppression across the
-        // SSH boundary: the remote host retains its own Claude memory
-        // configuration. Maker Memory on remote sessions is injected via the
-        // host bridge (prompt + http MCP), which coexists with — but does not
-        // rewrite — the remote machine's native memory settings.
-        memoryOverride: reviewMode ? false : opts.remoteHostId ? undefined : this.memoryOverride,
+        // 原生 auto-memory 的覆盖判据(四条规则与理由见 resolveClaudeMemoryOverride)。
+        memoryOverride: resolveClaudeMemoryOverride({
+          reviewMode,
+          makerMemoryEnabled,
+          awbBacked,
+          remoteHostId: opts.remoteHostId,
+          agentOverride: this.memoryOverride,
+        }),
         // Fast 模式:进 flag settings 层(= --settings),解锁 cc 二进制在 Agent SDK 通道下的
         // fast(否则二进制按 "Agent SDK 不可用" 拒绝)。是否 Opus/官方/firstParty 由二进制把关,
         // agent 层不重复硬判(规则 9:确定性逻辑就近,但 fast 的最终门槛是二进制 + 配置门控)。

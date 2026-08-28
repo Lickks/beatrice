@@ -42,6 +42,39 @@ import type { Settings } from '@anthropic-ai/claude-agent-sdk';
 import type { CapabilityRoutingPolicy } from '../../types/capability-routing.js';
 import { buildClaudeSkillOverrides } from './capability-routing.js';
 
+/**
+ * 决定本次会话要不要覆盖 Claude 的原生 auto-memory(`autoMemoryEnabled` /
+ * `autoDreamEnabled`)。undefined = 不下发字段, 让 SDK 走它自己的默认。
+ *
+ * 四条规则, 按优先级:
+ *  1. review 会话不写记忆 —— 恒 false;
+ *  2. Maker Memory 开着且这台机器归 Beatrice 管(本机 / AWB-backed) —— 压成 false。
+ *     两者是互斥单选(MemorySection 的 agent 行在 maker 开启时整行禁用), 同时开
+ *     会让模型有两个记忆入口, 同一件事记哪边取决于它当时读到哪段说明;
+ *  3. 真 SSH remote(Claude 跑在用户自己另一台机器上) —— undefined, 不改写那台
+ *     机器自己的 Claude 记忆配置。Maker Memory 经 host bridge 注入, 与之共存;
+ *  4. 其余走 agent 自己的 override(BaseAgent.setMemory / runtimeConfig.memoryEnabled)。
+ *
+ * 规则 2 刻意不看 `agentOverride`: 它在 agent 构造时从设置文件快照一次, 只有用户
+ * 手动拨开关才经 syncNativeAgentsOff 更新 —— 冷启动后没拨过开关的进程里它停在盘上
+ * 的 claudeCode(默认 true), 原生记忆会照常跑。`makerMemoryEnabled` 每次 startSession
+ * 重算, 与提示词注入 (rules + MEMORY.md) 同源同值。
+ */
+export function resolveClaudeMemoryOverride(input: {
+  reviewMode: boolean;
+  makerMemoryEnabled: boolean;
+  /** 会话是否跑在 Beatrice Server 上(含 `ssh://` 项目)。见 isAwbBackedSession。 */
+  awbBacked: boolean;
+  remoteHostId?: string | null;
+  /** BaseAgent.memoryOverride 的当前值。 */
+  agentOverride: boolean | undefined;
+}): boolean | undefined {
+  if (input.reviewMode) return false;
+  if (input.makerMemoryEnabled && (input.awbBacked || !input.remoteHostId)) return false;
+  if (input.remoteHostId) return undefined;
+  return input.agentOverride;
+}
+
 export interface ClaudeFlagSettingsInput {
   /** reasoning summary 展示开关(displayReasoning === 'summarized')。 */
   showThinkingSummaries: boolean;

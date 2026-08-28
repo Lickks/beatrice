@@ -1,6 +1,61 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildClaudeFlagSettings } from '../flag-settings.js';
+import { buildClaudeFlagSettings, resolveClaudeMemoryOverride } from '../flag-settings.js';
+
+describe('resolveClaudeMemoryOverride', () => {
+  const base = {
+    reviewMode: false,
+    makerMemoryEnabled: false,
+    awbBacked: false,
+    remoteHostId: undefined as string | undefined,
+    agentOverride: undefined as boolean | undefined,
+  };
+
+  it('Maker Memory 开着时压掉本机原生记忆 — 不看 agentOverride 的陈旧快照', () => {
+    // agentOverride=true 是冷启动后没拨过开关的常态(构造时快照盘上的 claudeCode,
+    // 默认 true)。若按它走, 本机会话会两套记忆同时在跑。
+    expect(
+      resolveClaudeMemoryOverride({ ...base, makerMemoryEnabled: true, agentOverride: true }),
+    ).toBe(false);
+  });
+
+  it('AWB 会话与 ssh:// 项目同样压掉 — 两者的 Claude 都跑在 Beatrice Server 上', () => {
+    for (const remoteHostId of ['awb', 'my-ssh-box']) {
+      expect(
+        resolveClaudeMemoryOverride({
+          ...base,
+          makerMemoryEnabled: true,
+          awbBacked: true,
+          remoteHostId,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it('真 SSH remote 不改写对方机器的记忆配置 — 即使 Maker Memory 开着', () => {
+    expect(
+      resolveClaudeMemoryOverride({
+        ...base,
+        makerMemoryEnabled: true,
+        awbBacked: false,
+        remoteHostId: 'my-ssh-box',
+        agentOverride: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('Maker Memory 关着时本机回落到 agent 自己的 override', () => {
+    expect(resolveClaudeMemoryOverride({ ...base, agentOverride: true })).toBe(true);
+    expect(resolveClaudeMemoryOverride({ ...base, agentOverride: false })).toBe(false);
+    expect(resolveClaudeMemoryOverride(base)).toBeUndefined();
+  });
+
+  it('review 会话恒不写记忆', () => {
+    expect(
+      resolveClaudeMemoryOverride({ ...base, reviewMode: true, agentOverride: true }),
+    ).toBe(false);
+  });
+});
 
 describe('buildClaudeFlagSettings', () => {
   it('恒置空 apiKeyHelper — 屏蔽用户级 helper 对 oauth-spawn 订阅鉴权的劫持(回归锚点)', () => {

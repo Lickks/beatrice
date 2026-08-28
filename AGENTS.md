@@ -340,5 +340,6 @@ pnpm --filter desktop run dev
 ## AWB 会话注意
 
 - AWB 会话 `remoteHostId === 'awb'`，模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
+- **`ssh://host/dir` 项目本质仍是 AWB 项目**：Claude 跑在 Server 建的 scratch 工作区里，消耗同一份订阅，只是用 `beatrice_ssh` 工具去操作那台远程机器 —— 不是「Claude 跑在用户另一台机器上」。判断会话是否跑在 Server 上用 `isAwbBackedSession`（`awb-cc.ts` 侧等价写法 `isAwbRemoteHostId(host) || sshCwd`），**不要只判 `remoteHostId === 'awb'`**，那会把 SSH 项目漏掉（它的 `remoteHostId` 是 ssh host id）。凡是「这台机器归不归 Beatrice 管」的决策——原生记忆抑制、env 注入、凭证边界——都按 AWB-backed 判，不按 `remoteHostId` 字面判
 - 切模型：只落本地 sessions 表，下次 cc-mgr spawn / send 的 createOpts 带上，不要当 AWB 主路径去调 `maker.setModel`
 - 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效
