@@ -8,9 +8,8 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, RefreshCcw, Server } from 'lucide-react';
+import { RefreshCcw, Server } from 'lucide-react';
 
-import { cn } from '@/lib/utils';
 import { Spinner } from '@/components/ui/spinner';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import type { AwbModelDescriptor } from '../../../shared/awbRemoteCatalog';
@@ -38,7 +37,6 @@ export function AwbModelCatalogSection() {
   const catalog = useAwbRemoteCatalog('awb');
   const models: AwbModelDescriptor[] = catalog.capabilities?.availableModels ?? [];
   const providerName = catalog.providers[0]?.name ?? t('settings.awb.title');
-  const defaultModel = catalog.defaultModel;
 
   return (
     <div className="flex flex-col gap-3">
@@ -47,7 +45,7 @@ export function AwbModelCatalogSection() {
           {t('settings.awb.catalog.title')}
         </h2>
         <p className="text-13 leading-[1.5] text-[var(--settings-section-desc)]">
-          {t('settings.awb.catalog.description', { defaultModel: defaultModel ?? '' })}
+          {t('settings.awb.catalog.description')}
         </p>
       </div>
 
@@ -117,7 +115,6 @@ export function AwbModelCatalogSection() {
                 </tr>
               ) : null}
               {models.map((m) => {
-                const isDefault = m.id === defaultModel;
                 return (
                   <tr
                     key={m.id}
@@ -128,17 +125,6 @@ export function AwbModelCatalogSection() {
                         <span className="truncate font-medium text-[var(--settings-section-title)]">
                           {m.displayName}
                         </span>
-                        {isDefault && (
-                          <span
-                            className={cn(
-                              'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-10',
-                              'bg-[var(--sidebar-item-active)] text-[var(--sidebar-item-active-foreground)]',
-                            )}
-                          >
-                            <CheckCircle2 size={10} aria-hidden="true" />
-                            {t('settings.awb.catalog.defaultBadge')}
-                          </span>
-                        )}
                       </div>
                       <div className="mt-0.5 truncate font-mono text-11 text-[var(--settings-section-sublabel)] opacity-70">
                         {m.id}

@@ -604,7 +604,13 @@ import {
   materializeQueuedOssAttachmentsDeferred,
   materializeQueuedOssAttachments,
 } from './normalizeAttachments.js';
-import { claudeResumeSessionId, isAwbRemoteHostId } from '../../shared/awbProfile.js';
+import {
+  claudeResumeSessionId,
+  isAwbBackedSession,
+  isAwbRemoteHostId,
+} from '../../shared/awbProfile.js';
+import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
+import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
 import {
@@ -6578,11 +6584,53 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   type CreateOpts = MakerSessionCreateOpts;
 
   function buildCreateOptsWithStderr(o: CreateOpts) {
+    // 所有 createOpts 都从这里过(19 处构造点:send 懒建、Orca worker 唤醒、
+    // scheduler、IM 接管…),所以模型对账放这一处就够,不必逐个改。
+    const opts = reconcileAwbSessionModel(o);
     // 把 vendor 子进程 stderr 引到主进程日志,否则 "process exited with code 1" 之类
     // 的失败信息会被默默丢掉。renderer 仍可以通过 vendorOptions 自定义,这里只在缺省时兜底。
-    return withCreateSessionStderr(o, (agentKind, line) =>
+    return withCreateSessionStderr(opts, (agentKind, line) =>
       log.warn(`[${agentKind}/stderr] ${line}`),
     );
+  }
+
+  /**
+   * 会话模型已不在 AWB 目录里时换成目录第一个,并回写 sessions 表。
+   *
+   * 输入框侧本来就会回落到目录第一个来**显示**(ChatInput 的 catalogContainsModel
+   * 分支),但 createOpts 取的是 sessions 表原值 —— 不补这一半就会「chip 显示一个、
+   * spawn 与 Auto 审阅用另一个」。回写是 fire-and-forget:本次派发已经拿到正确的值,
+   * 库慢一拍不影响这一轮;写失败只是下次再对一次账。
+   */
+  function reconcileAwbSessionModel(o: CreateOpts): CreateOpts {
+    const nextModel = reconcileSessionModel({
+      model: o.model,
+      catalogIds: getAwbModelIdsSnapshot(),
+      awbBacked: isAwbBackedSession(o.workingDir, o.remoteHostId),
+    });
+    if (!nextModel) return o;
+    log.warn('awb session model is no longer in the catalog; falling back', {
+      sessionId: o.id ?? null,
+      staleModel: o.model,
+      model: nextModel,
+    });
+    // id 可选(maker 自己生成时没有本端 row 可写)。派发用的值无论如何都要换掉,
+    // 回写只在确实有 row 时做。
+    const sessionId = o.id;
+    if (sessionId) {
+      void getDbClient()
+        .drizzle.update(sessions)
+        .set({ model: nextModel })
+        .where(eq(sessions.id, sessionId))
+        .then(() => broadcastSessionPatched(sessionId, { model: nextModel }))
+        .catch((error: unknown) => {
+          log.warn('persisting the reconciled session model failed', {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+    }
+    return { ...o, model: nextModel };
   }
 
   function isSessionRunningError(err: unknown): boolean {

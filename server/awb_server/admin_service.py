@@ -876,7 +876,7 @@ class AdminService:
 
         gateway_touch = any(
             k in changed
-            for k in ("gateway_base_url", "gateway_api_key", "gateway_default_model")
+            for k in ("gateway_base_url", "gateway_api_key")
         )
         gateway_catalog_touch = any(
             k in changed for k in ("gateway_base_url", "gateway_api_key")

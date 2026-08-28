@@ -61,8 +61,8 @@ describe('useAwbRemoteCatalog cache', () => {
     expect(rpc).toHaveBeenCalledOnce();
 
     await act(async () => pending.resolve({ result: catalog('model-a') }));
-    await waitFor(() => expect(first.result.current.defaultModel).toBe('model-a'));
-    expect(second.result.current.defaultModel).toBe('model-a');
+    await waitFor(() => expect(first.result.current.startModel).toBe('model-a'));
+    expect(second.result.current.startModel).toBe('model-a');
     first.unmount();
     second.unmount();
   });
@@ -78,11 +78,11 @@ describe('useAwbRemoteCatalog cache', () => {
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
     await act(async () => Promise.resolve());
-    expect(hook.result.current.defaultModel).toBe('model-a');
+    expect(hook.result.current.startModel).toBe('model-a');
 
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(rpc).toHaveBeenCalledTimes(2);
-    expect(hook.result.current.defaultModel).toBe('model-b');
+    expect(hook.result.current.startModel).toBe('model-b');
     hook.unmount();
   });
 
@@ -101,21 +101,24 @@ describe('useAwbRemoteCatalog cache', () => {
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
 
-    await waitFor(() => expect(hook.result.current.defaultModel).toBe('model-list'));
+    await waitFor(() => expect(hook.result.current.startModel).toBe('model-list'));
     expect(rpc.mock.calls.map(([method]) => method)).toEqual(['agent_capabilities', 'model_list']);
     expect(hook.result.current.error).toBeNull();
     hook.unmount();
   });
 
-  it('keeps the offline fallback when both RPC methods fail', async () => {
+  it('names no model when both RPC methods fail', async () => {
+    // 够不着 Server 时不能编一个模型出来:它会进模型选择器、被新会话选中,
+    // 而网关未必供得出来。目录空 + error,让用户看到失败并重试。
     const rpc = vi.fn().mockRejectedValue(new Error('offline'));
     setAwbRpc(rpc);
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
 
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
-    expect(hook.result.current.defaultModel).toBe('deepseek-v4-flash');
-    expect(hook.result.current.source).toBe('local-fallback');
+    expect(hook.result.current.startModel).toBeNull();
+    expect(hook.result.current.capabilities?.availableModels ?? []).toEqual([]);
+    expect(hook.result.current.source).toBe('unavailable');
     expect(hook.result.current.error).toBe('offline');
     hook.unmount();
   });
@@ -127,7 +130,7 @@ describe('useAwbRemoteCatalog cache', () => {
     setAwbRpc(rpc);
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const hook = renderHook(() => useAwbRemoteCatalog('awb'));
-    await waitFor(() => expect(hook.result.current.defaultModel).toBe('claude-sonnet-4-5'));
+    await waitFor(() => expect(hook.result.current.startModel).toBe('claude-sonnet-4-5'));
     expect(hook.result.current.authMode).toBe('claude_subscription');
     hook.unmount();
   });
@@ -144,12 +147,12 @@ describe('useAwbRemoteCatalog cache', () => {
     setAwbRpc(rpc);
     const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
     const first = renderHook(() => useAwbRemoteCatalog('awb'));
-    await waitFor(() => expect(first.result.current.defaultModel).toBe('claude-sonnet-4-5'));
+    await waitFor(() => expect(first.result.current.startModel).toBe('claude-sonnet-4-5'));
     first.unmount();
 
     const second = renderHook(() => useAwbRemoteCatalog('awb'));
-    expect(second.result.current.defaultModel).toBe('claude-sonnet-4-5');
-    await waitFor(() => expect(second.result.current.defaultModel).toBe('deepseek-v4-flash'));
+    expect(second.result.current.startModel).toBe('claude-sonnet-4-5');
+    await waitFor(() => expect(second.result.current.startModel).toBe('deepseek-v4-flash'));
     expect(second.result.current.authMode).toBe('gateway');
     second.unmount();
   });

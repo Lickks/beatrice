@@ -28,7 +28,6 @@ type FormState = {
   authMode: string;
   gatewayUrl: string;
   gatewayKey: string;
-  gatewayModel: string;
   subscriptionModel: string;
   oneshotModel: string;
   permissionMode: string;
@@ -110,7 +109,6 @@ function toForm(settings: ControlSettings): FormState {
     authMode: settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
-    gatewayModel: settings.gateway?.default_model || "",
     subscriptionModel: settings.subscription?.default_model || "",
     oneshotModel: settings.oneshot?.model || "",
     permissionMode: settings.runtime?.permission_mode || "ask",
@@ -338,7 +336,6 @@ export default function SettingsPage() {
     const patch: ControlSettingsPatch = {
       auth_mode: form.authMode,
       gateway_base_url: form.gatewayUrl.trim(),
-      gateway_default_model: form.gatewayModel.trim(),
       subscription_default_model: form.subscriptionModel.trim(),
       oneshot_model: form.oneshotModel.trim(),
     };
@@ -519,7 +516,7 @@ export default function SettingsPage() {
     {tab === "overview" && <>
       <section className="panel"><h3>当前状态</h3>{!settings ? <p className="muted">加载中...</p> : <dl className="node-facts">
         <div><dt>认证模式</dt><dd>{form.authMode}</dd></div><div><dt>运行状态</dt><dd>{settings.engine?.ready ? "ready" : settings.engine?.status || "-"}</dd></div>
-        <div><dt>默认模型</dt><dd>{settings.engine?.default_model || (form.authMode === "claude_subscription" ? form.subscriptionModel : form.gatewayModel) || "-"}</dd></div><div><dt>模型目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${models.length} 个`}</dd></div>
+        <div><dt>辅助模型</dt><dd>{form.oneshotModel || "自动（目录里最轻量的）"}</dd></div><div><dt>模型目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${models.length} 个`}</dd></div>
         <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
         <div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
       </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
@@ -542,7 +539,7 @@ export default function SettingsPage() {
       <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3><div className="row">
         <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
         {isGatewayMode
-          ? <label>网关默认模型<input list="global-models" value={form.gatewayModel} onChange={(event) => setField("gatewayModel", event.target.value)} /></label>
+          ? null
           : <label>订阅默认模型<input list="global-models" value={form.subscriptionModel} onChange={(event) => setField("subscriptionModel", event.target.value)} /></label>}
         <label>辅助模型<input list="global-models" value={form.oneshotModel} onChange={(event) => setField("oneshotModel", event.target.value)} placeholder="留空 = 自动挑最轻量的" /><small>起标题 / 任务摘要 / help / 审阅这类碎活用。留空时按网关清单里的轻量档自动排候选；指定后它排最前，仍保留兜底。</small></label>
         <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>

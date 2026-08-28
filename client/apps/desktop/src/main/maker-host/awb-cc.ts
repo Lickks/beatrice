@@ -39,6 +39,7 @@ import { createLogger } from '../logger.js';
 import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
+import { recordAwbModelCatalog } from '../awb/modelCatalogSnapshot.js';
 import { reconstructSshProjectWorkingDir, sshScratchWorkspaceName } from '../../shared/awbProfile.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbSessionCredentials } from '../awb/store.js';
@@ -230,6 +231,7 @@ async function resolveAwbModelContextWindowsJson(): Promise<string | undefined> 
     const list = await c.rpc<{
       models?: Array<{ id?: unknown; context_window?: unknown; contextWindow?: unknown }>;
     }>('model_list', {});
+    recordAwbModelCatalog(list);
     const entries: Record<string, number> = {};
     for (const m of list?.models ?? []) {
       const id = typeof m?.id === 'string' ? m.id.trim() : '';

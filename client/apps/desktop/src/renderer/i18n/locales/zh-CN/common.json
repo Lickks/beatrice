@@ -387,11 +387,10 @@
       "testFailed": "连接失败",
       "catalog": {
         "title": "模型目录（Beatrice Server）",
-        "description": "以下模型由 Beatrice Server 下发，随 Server 的模型列表变化。新会话默认使用「{{defaultModel}}」。",
-        "defaultBadge": "默认",
+        "description": "以下模型由 Beatrice Server 下发，随 Server 的模型列表变化。新会话使用列表中的第一个。",
         "source": "来源",
         "loading": "正在获取模型目录…",
-        "loadFailed": "获取模型目录失败，已显示离线兜底。请确认已连接 Beatrice Server。",
+        "loadFailed": "获取模型目录失败。请确认已连接 Beatrice Server。",
         "empty": "Server 未返回可用模型。",
         "modelColumn": "模型",
         "contextColumn": "上下文",

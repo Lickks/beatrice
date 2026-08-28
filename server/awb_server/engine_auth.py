@@ -1154,7 +1154,8 @@ def status() -> EngineAuthStatus:
     unused_subscription = _unused_subscription_meta() if mode == MODE_GATEWAY else {}
     if mode == MODE_GATEWAY:
         key = ps.gateway_api_key()
-        default_model = ps.gateway_default_model()
+        # 网关模式没有默认模型:目录即事实,桌面取第一个。
+        default_model = None
         if not gateway_base:
             return EngineAuthStatus(
                 mode=mode,

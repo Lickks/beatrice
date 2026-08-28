@@ -64,7 +64,6 @@ class PlatformSettingsTests(unittest.TestCase):
     def test_falls_back_to_env_and_settings(self) -> None:
         self.assertEqual(ps.gateway_base(), "http://env-gw:3000")
         self.assertEqual(ps.gateway_api_key(), "sk-env")
-        self.assertEqual(ps.gateway_default_model(), "env-model")
         self.assertEqual(ps.public_base_url(), "http://boot.local:8788")
 
     def test_db_overrides_env(self) -> None:
@@ -73,14 +72,12 @@ class PlatformSettingsTests(unittest.TestCase):
                 "public_base_url": "https://awb.example.com",
                 "gateway_base_url": "http://10.0.9.221:3000",
                 "gateway_api_key": "sk-db-secret",
-                "gateway_default_model": "deepseek-v4-flash",
             },
             actor="admin",
         )
         self.assertEqual(ps.public_base_url(), "https://awb.example.com")
         self.assertEqual(ps.gateway_base(), "http://10.0.9.221:3000")
         self.assertEqual(ps.gateway_api_key(), "sk-db-secret")
-        self.assertEqual(ps.gateway_default_model(), "deepseek-v4-flash")
         snap = ps.snapshot()
         self.assertEqual(snap["gateway"]["api_key"], "sk-db-secret")
         self.assertTrue(snap["gateway"]["api_key_configured"])
@@ -193,7 +190,6 @@ class PlatformSettingsTests(unittest.TestCase):
         ps.apply_patch(
             {
                 "gateway_base_url": "http://gw.internal:3000",
-                "gateway_default_model": "deepseek-v4-flash",
                 "permission_mode": "ask",
                 "ccmgr_max_live_sessions": 3,
             },
@@ -201,7 +197,9 @@ class PlatformSettingsTests(unittest.TestCase):
         )
         ps.apply_to_environ()
         self.assertEqual(os.environ["ANTHROPIC_BASE_URL"], "http://gw.internal:3000")
-        self.assertEqual(os.environ["ANTHROPIC_MODEL"], "deepseek-v4-flash")
+        # 「默认模型」已移除:ANTHROPIC_MODEL 不再由平台设置写,残留值要被清掉,
+        # 否则升级前配的死模型会一直跟着每个 Claude 子进程走。
+        self.assertNotIn("ANTHROPIC_MODEL", os.environ)
         self.assertEqual(os.environ["AWB_CLAUDE_PERMISSION_MODE"], "ask")
         self.assertEqual(os.environ["CC_MGR_MAX_LIVE_SESSIONS"], "3")
 
