@@ -40,6 +40,7 @@ import { openAwbCcManagerSession } from '../awb/ccBridge.js';
 import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { recordAwbModelCatalog } from '../awb/modelCatalogSnapshot.js';
+import { resolveDaemonModelWindow } from './awb-model-window.js';
 import { reconstructSshProjectWorkingDir, sshScratchWorkspaceName } from '../../shared/awbProfile.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbSessionCredentials } from '../awb/store.js';
@@ -304,11 +305,9 @@ export async function openAwbCcQueryFactory(opts: {
   //   - auth/endpoint fields (ANTHROPIC_*, CLAUDE_CODE_OAUTH_*) that belong to
   //     the DESKTOP (or a placeholder route) and must never reach the daemon —
   //     AWB gateway auth lives on the Server container (`--no-strip-env`).
-  //   - non-auth host policy: XDT_MAKER_MODEL_CONTEXT_WINDOWS (1M catalog
-  //     windows for deepseek-v4-flash etc.), CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST,
-  //     CLAUDE_CODE_DISABLE_CRON, DISABLE_TELEMETRY, subagent model default.
-  // Stripping the whole env previously dropped the context-window map → Claude
-  // Code treated unknown models as 200K (UI ring + compaction both wrong).
+  //   - non-auth host policy: XDT_MAKER_MODEL_CONTEXT_WINDOWS (maker-core's own
+  //     catalog map), CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST, CLAUDE_CODE_DISABLE_CRON,
+  //     DISABLE_TELEMETRY, subagent model default.
   // Keep the non-auth keys; drop only the sensitive auth/endpoint set.
   const SENSITIVE_ENV_KEYS = new Set([
     'ANTHROPIC_API_KEY',
@@ -350,25 +349,19 @@ export async function openAwbCcQueryFactory(opts: {
     }
   }
 
-  // Parity with Server runtime_claude._sdk_model_string: 1M models must carry
-  // Claude Code's `[1m]` wire suffix so compaction + modelUsage.contextWindow
-  // use 1M instead of the unknown-model 200K default. maker-core may omit the
-  // suffix when its desktop catalog window for the bare id is missing/low.
-  let modelForDaemon = typeof startParams.model === 'string' ? startParams.model.trim() : '';
-  if (modelForDaemon) {
-    const bare = modelForDaemon.endsWith('[1m]')
-      ? modelForDaemon.slice(0, -'[1m]'.length)
-      : modelForDaemon;
-    const window = awbWindows[bare] ?? awbWindows[modelForDaemon];
-    if (typeof window === 'number' && window >= 1_000_000) {
-      modelForDaemon = `${bare}[1m]`;
-    }
+  const { model: modelForDaemon, maxContextTokens } = resolveDaemonModelWindow(
+    typeof startParams.model === 'string' ? startParams.model : '',
+    awbWindows,
+  );
+  if (maxContextTokens !== undefined) {
+    safeEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(maxContextTokens);
   }
   log.info('awb cc-mgr start env (non-auth)', {
     sessionId,
     keys: Object.keys(safeEnv).sort(),
     hasModelContextWindows: typeof safeEnv[MODEL_CONTEXT_WINDOWS_ENV] === 'string',
     awbWindowsMerged: Boolean(awbWindowsJson),
+    maxContextTokens: safeEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS ?? null,
     model: modelForDaemon || null,
   });
 
