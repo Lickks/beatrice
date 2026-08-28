@@ -76,6 +76,8 @@ import {
   MENU_SUB_CONTENT_CLASS,
 } from './sidebar/menuStyles';
 import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
+import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
+import { isAwbRemoteHostId } from '../../../shared/awbProfile';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
 import { SessionBranchTreeDialog } from './SessionBranchTreeDialog';
@@ -153,8 +155,7 @@ export function SessionContentHeader({
   const remoteWritesBlocked =
     remoteSessionUnavailable || isRemoteSessionWriteBlocked(session);
   // 「移动到项目」/「导出会话…」可见性与 SessionItem 同条件。
-  const canMoveToProject =
-    !isEmpty && !session.remoteHostId && !session.deviceLinkDeviceId && !isArchived;
+  const canMoveToProject = !isEmpty && canMoveSessionWorkspace(session) && !isArchived;
   // Orca lead 可导出(整个协同随包);Worker 会话流不走此 header 菜单,双保险仍排除。
   const canExportShare =
     !isEmpty &&
@@ -319,7 +320,7 @@ export function SessionContentHeader({
    * 展开(collapse 是 CCAgentSidebarUpper 实例内 state,header 拿不到)。 */
   const handleMoveSession = useCallback(
     async (target: SessionMoveTarget) => {
-      if (session.remoteHostId || session.deviceLinkDeviceId) {
+      if (!canMoveSessionWorkspace(session)) {
         toast.warning(t('ccAgent.sidebar.sessionMenu.moveToProjectRemoteUnsupported'));
         return;
       }
@@ -376,6 +377,11 @@ export function SessionContentHeader({
       patchLocal(session.id, nextPatch);
       try {
         await sessionService.update(session.id, nextPatch);
+        // 同 CCAgentSidebarUpper.handleMoveSession:live session 的 workDir 是 spawn
+        // 时定死的,不关掉下一条消息还会发到旧工作区。
+        if (isAwbRemoteHostId(session.remoteHostId)) {
+          void window.electronAPI.maker.closeSession(session.id).catch(() => undefined);
+        }
         if (target.kind !== 'dialogue') {
           void recentWorkdirsStore.forceRefresh().catch(() => undefined);
         }
@@ -804,6 +810,7 @@ export function SessionContentHeader({
                           session.workspaceKind === 'project' ? session.workingDir : null
                         }
                         isDialogue={session.workspaceKind === 'dialogue'}
+          hideBrowseProject={isAwbRemoteHostId(session.remoteHostId)}
                         onSelectProject={(workingDir) =>
                           void handleMoveSession({ kind: 'project', workingDir })
                         }

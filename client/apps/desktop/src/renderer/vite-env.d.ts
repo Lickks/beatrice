@@ -4427,15 +4427,17 @@ interface ElectronAPI {
         currentProjectDirs: string[];
       }>;
       importSelected: (
-        items: Array<{ source: 'codex' | 'claude'; id: string }>,
-      ) => Promise<{ inserted: number; updated: number; scanned: number }>;
+        items: Array<{ source: 'codex' | 'claude'; id: string; workingDir?: string }>,
+        defaults?: {
+          model?: string;
+          effort?: string;
+          permissionMode?: string;
+          fastMode?: boolean;
+        },
+      ) => Promise<{ inserted: number; updated: number; scanned: number; converted: number }>;
       linkCodexProject: (
         workingDir: string,
       ) => Promise<{ matched: number; inserted: number; updated: number; scanned: number }>;
-      handoff: (request: {
-        sourceSessionId: string;
-        targetSessionId: string;
-      }) => Promise<{ handoffChars: number }>;
     };
     sessionShare: {
       export: (request: {

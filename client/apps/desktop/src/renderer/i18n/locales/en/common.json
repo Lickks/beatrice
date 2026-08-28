@@ -6989,11 +6989,6 @@
     }
   },
   "ccAgent": {
-    "importedHandoff": {
-      "readOnly": "This is imported Codex history — read-only. To carry on, hand it over to Beatrice.",
-      "continueHere": "Continue in Beatrice",
-      "failed": "Handoff failed"
-    },
     "agentStatus": {
       "thinking": "Thinking…",
       "generating": "Generating…",

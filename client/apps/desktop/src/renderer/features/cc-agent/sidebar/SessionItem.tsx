@@ -83,6 +83,8 @@ import { scheduleFocusPath } from '@/features/scheduler/lib/scheduleSessionBindi
 import { ScheduleBindingBadge } from './ScheduleBindingBadge';
 import { SessionOrdinalBadgeKbd, useSessionOrdinalBadge } from './sessionOrdinalBadges';
 import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
+import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
+import { isAwbRemoteHostId } from '../../../../shared/awbProfile';
 import type { SessionMoveTarget } from './sessionMoveTarget';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { RemoteProjectIcon } from './RemoteProjectIcon';
@@ -770,8 +772,7 @@ export const SessionItem = memo(function SessionItem({
   const canMoveToProject =
     Boolean(onMoveSession) &&
     !isEmpty &&
-    !session.remoteHostId &&
-    !session.deviceLinkDeviceId &&
+    canMoveSessionWorkspace(session) &&
     session.status !== 'archived';
 
   // 导出 .cshare 的可见性:draft 无内容、remote 转录在远端、device-link 数据在
@@ -803,6 +804,7 @@ export const SessionItem = memo(function SessionItem({
           projectOptions={projectOptions}
           currentWorkingDir={session.workspaceKind === 'project' ? session.workingDir : null}
           isDialogue={session.workspaceKind === 'dialogue'}
+          hideBrowseProject={isAwbRemoteHostId(session.remoteHostId)}
           onSelectProject={handleMoveToProjectSelect}
           onBrowseProject={handleMoveToProjectBrowse}
           onMoveToDialogue={handleMoveToDialogue}

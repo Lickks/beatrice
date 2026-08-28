@@ -6948,11 +6948,6 @@
     }
   },
   "ccAgent": {
-    "importedHandoff": {
-      "readOnly": "가져온 Codex 기록입니다. 읽기 전용이며, 이어서 작업하려면 Beatrice로 인계하세요.",
-      "continueHere": "Beatrice에서 이어서 하기",
-      "failed": "인계 실패"
-    },
     "agentStatus": {
       "thinking": "생각 중…",
       "generating": "생성 중…",

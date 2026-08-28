@@ -9,6 +9,8 @@ export interface SessionProjectMoveSubmenuProps {
   projectOptions: readonly FolderPickerOption[];
   currentWorkingDir?: string | null;
   isDialogue: boolean;
+  /** AWB 会话:目标只能是 Server 工作区,本机目录对话框对它没有意义。 */
+  hideBrowseProject?: boolean;
   onSelectProject: (workingDir: string) => void;
   onBrowseProject: () => void;
   onMoveToDialogue: () => void;
@@ -23,6 +25,7 @@ export function SessionProjectMoveSubmenu({
   projectOptions,
   currentWorkingDir,
   isDialogue,
+  hideBrowseProject = false,
   onSelectProject,
   onBrowseProject,
   onMoveToDialogue,
@@ -68,14 +71,18 @@ export function SessionProjectMoveSubmenu({
           </div>
         )}
       </div>
-      <DropdownMenuSeparator className="my-1 h-px bg-[var(--cmd-palette-border)]" />
-      <DropdownMenuItem
-        onSelect={() => onBrowseProject()}
-        className="h-8 px-3 rounded-md text-sm text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
-      >
-        <FolderPlus size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" />
-        {t('ccAgent.sidebar.sessionMenu.browseProjectFolder')}
-      </DropdownMenuItem>
+      {!hideBrowseProject && (
+        <>
+          <DropdownMenuSeparator className="my-1 h-px bg-[var(--cmd-palette-border)]" />
+          <DropdownMenuItem
+            onSelect={() => onBrowseProject()}
+            className="h-8 px-3 rounded-md text-sm text-[var(--msg-assistant-text)] focus:bg-[var(--cmd-palette-item-hover)]"
+          >
+            <FolderPlus size={16} className="mr-2 shrink-0 text-[var(--folder-item-icon)]" />
+            {t('ccAgent.sidebar.sessionMenu.browseProjectFolder')}
+          </DropdownMenuItem>
+        </>
+      )}
       <DropdownMenuSeparator className="my-1 h-px bg-[var(--cmd-palette-border)]" />
       <DropdownMenuItem
         disabled={isDialogue}

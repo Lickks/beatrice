@@ -20,6 +20,7 @@ import { buildHandoffText } from '../../maker-ipc/agentHandoff.js';
 import { agentHandoffPending } from '../../maker-ipc/agentHandoffPendingSingleton.js';
 import { createMessage, listMessagesForAgentHandoff } from './messages.js';
 import {
+  importExternalClaudeCodeMessagesForSession,
   importExternalClaudeCodeSessions,
   scanExternalClaudeCodeSessions,
 } from '../../maker-host/claude-local-sessions.js';
@@ -28,6 +29,7 @@ import {
   normalizeWorkingDirForGrouping,
   normalizeWorkingDirForStorage,
 } from '../../../shared/workingDir.js';
+import { AWB_REMOTE_HOST_ID, isAwbDefaultWorkdir } from '../../../shared/awbProfile.js';
 
 const log = createLogger('session-import');
 
@@ -62,16 +64,32 @@ interface SessionImportScanResult {
 }
 
 interface SessionImportRequest {
-  items?: Array<{ source?: unknown; id?: unknown }>;
+  items?: Array<{ source?: unknown; id?: unknown; workingDir?: unknown }>;
+  /** 产品模式:导入即转成 Beatrice 会话时,新会话沿用的模型 / 权限偏好。 */
+  defaults?: {
+    model?: unknown;
+    effort?: unknown;
+    permissionMode?: unknown;
+    fastMode?: unknown;
+  };
 }
 
 interface SessionImportScanRequest {
   force?: unknown;
 }
 
-interface SessionHandoffRequest {
-  sourceSessionId?: unknown;
-  targetSessionId?: unknown;
+interface NormalizedImportItem {
+  source: ImportSource;
+  id: string;
+  /** 非空 = 导入后转成落在该 Server 工作区的 Beatrice 会话。 */
+  workingDir: string | null;
+}
+
+interface NormalizedImportDefaults {
+  model: string | null;
+  effort: string;
+  permissionMode: string;
+  fastMode: boolean;
 }
 
 interface CodexProjectLinkRequest {
@@ -140,95 +158,29 @@ export function registerSessionImportIpc(): void {
       importExternalCodexSessions(codexIds),
       importExternalClaudeCodeSessions(claudeIds),
     ]);
+    // 产品模式:导入即转成 Beatrice 会话。带 workingDir 的条目才转——不带的是
+    // 非产品模式的原版导入路径(会话留在本机、由本机 CLI 续),不能动。
+    let converted = 0;
+    for (const item of selected) {
+      if (!item.workingDir) continue;
+      try {
+        await convertImportedSessionToAwb(item, normalizeImportDefaults(request));
+        converted += 1;
+      } catch (err) {
+        log.warn('imported session conversion failed', {
+          source: item.source,
+          id: item.id,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     invalidateSessionImportScanCache();
     return {
       inserted: codex.inserted + claude.inserted,
       updated: codex.updated + claude.updated,
       scanned: codex.scanned + claude.scanned,
+      converted,
     };
-  });
-
-  /**
-   * 把一条已导入的本机 CLI 会话交接给另一条(AWB)会话:历史压成交接文本,写成
-   * 目标会话的 agent_switch 边界行,目标会话首次发送时由 makerSendTransaction 的
-   * pending-handoff 通道前置进 wire payload。
-   *
-   * 与 session-agent-switch 的区别只在落点:那边是同一条会话原地换引擎,这边是
-   * 交接到一条新会话——本机 Codex 的 cwd 在 Server 上不存在,工作区必须换,原地
-   * 切换的停泊 / resume 语义在跨机器场景下不成立。交接文本的构造完全复用同一份
-   * buildHandoffText。
-   */
-  ipcMain.handle('local-db:session-import:handoff', async (_e, request: SessionHandoffRequest) => {
-    const sourceSessionId = typeof request?.sourceSessionId === 'string' ? request.sourceSessionId : '';
-    const targetSessionId = typeof request?.targetSessionId === 'string' ? request.targetSessionId : '';
-    if (!sourceSessionId || !targetSessionId) {
-      throwIpcError('INVALID_PARAMS', 'sourceSessionId and targetSessionId are required');
-    }
-    if (sourceSessionId === targetSessionId) {
-      throwIpcError('INVALID_PARAMS', 'source and target must differ');
-    }
-
-    const source = await getDbClient().queryOne<{ agentKind: string }>(
-      "SELECT agent_kind AS agentKind FROM sessions WHERE id = ? AND status != 'deleted' LIMIT 1",
-      [sourceSessionId],
-    );
-    if (!source) throwIpcError('NOT_FOUND', `session ${sourceSessionId} not found`);
-
-    // 导入的会话只有会话行,消息是打开时才从本机 rollout 懒加载的。交接可能发生在
-    // 用户从未打开过它的情况下(侧栏直接点),这里补一次导入,否则历史是空的。
-    if (source.agentKind === 'codex') {
-      await importExternalCodexMessagesForSession(sourceSessionId).catch((err) => {
-        log.warn('handoff: external Codex message import failed', {
-          sourceSessionId,
-          err: err instanceof Error ? err.message : String(err),
-        });
-      });
-    }
-
-    const messages = await listMessagesForAgentHandoff(sourceSessionId, 400);
-    if (messages.length === 0) {
-      throwIpcError('INVALID_PARAMS', `session ${sourceSessionId} has no history to hand off`);
-    }
-    const fromDbKind = source.agentKind === 'codex' ? 'codex' : 'cc';
-    const handoff = buildHandoffText(messages, {
-      fromLabel: fromDbKind === 'codex' ? 'Codex' : 'Claude Code',
-      toLabel: 'Claude Code',
-      // 刻意不传 sessionId:检索指引指向的是本机会话历史,而目标会话跑在 Server 上,
-      // 给它一个够不到的检索入口只会诱导无效工具调用。
-    });
-
-    // 边界行是交接的持久真源(findPendingAgentHandoff 从这里重建),内存 set 只是
-    // 免掉首发那一次 DB 回查。落库失败按 agent-switch 同口径降级,不挡交接。
-    try {
-      await createMessage(targetSessionId, {
-        clientId: `agent-switch:${createId()}`,
-        role: 'agent_switch',
-        content: {
-          fromAgentKind: fromDbKind,
-          toAgentKind: 'cc',
-          fromModel: null,
-          toModel: null,
-          fromSdkSessionId: null,
-          handoff,
-          resumed: false,
-          consumed: false,
-        },
-      });
-    } catch (err) {
-      log.warn('handoff: boundary message insert failed (degraded)', {
-        targetSessionId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
-    agentHandoffPending.set(targetSessionId, handoff);
-    log.info('session handoff prepared', {
-      sourceSessionId,
-      targetSessionId,
-      fromDbKind,
-      handoffChars: handoff.length,
-      messages: messages.length,
-    });
-    return { handoffChars: handoff.length };
   });
 
   ipcMain.handle('local-db:session-import:link-codex-project', async (_e, request: CodexProjectLinkRequest) => {
@@ -267,6 +219,119 @@ export function registerSessionImportIpc(): void {
       updated: result.updated,
       scanned: result.scanned,
     };
+  });
+}
+
+/**
+ * 把刚导入的本机 CLI 会话原地转成一条 Beatrice(AWB)会话。
+ *
+ * 为什么是原地转换而不是「只读存档 + 交接到新会话」:导入的会话在产品模式下没有
+ * 第二种归宿——本机 Codex / Claude CLI 在这里既不该被拉起,也没有对应的引擎入口。
+ * 与其留一条谁都不能用的壳子再让用户手动交接,不如导入这一步就把它变成能用的。
+ *
+ * 四件事必须在同一次里做完,少一件用户就会看到半成品:
+ *  1. 消息当场读进库(原版是打开会话时才从本机 rollout 懒加载的)。转换后 agentKind
+ *     不再是 codex,懒加载路径会直接短路,过了这个村就没这个店;顺带让会话自包含,
+ *     本机 rollout 以后被清理也不影响。
+ *  2. 历史行标上产出它们的引擎,否则它们会回落成会话当前的 cc,Codex 的历史被标成
+ *     Claude 说的话。
+ *  3. 会话行改成 cc + AWB + 用户选定的工作区,并**清空 sdk_session_id**——那是一个
+ *     Codex thread id / 本机 Claude session id,拿它去 Server 上 resume 只会解析到
+ *     别的东西或直接失败。
+ *  4. 交接文本写成开头的 agent_switch 边界行,首次发送时由 pending-handoff 通道注入。
+ */
+async function convertImportedSessionToAwb(
+  item: NormalizedImportItem,
+  defaults: NormalizedImportDefaults,
+): Promise<void> {
+  const sessionId = `${item.source}-${item.id}`;
+  const row = await getDbClient().queryOne<{ agentKind: string; model: string | null }>(
+    "SELECT agent_kind AS agentKind, model FROM sessions WHERE id = ? AND status != 'deleted' LIMIT 1",
+    [sessionId],
+  );
+  if (!row) return;
+
+  if (item.source === 'codex') {
+    await importExternalCodexMessagesForSession(sessionId);
+  } else {
+    await importExternalClaudeCodeMessagesForSession(sessionId);
+  }
+
+  const fromDbKind = row.agentKind === 'codex' ? 'codex' : 'cc';
+  await getDbClient().exec(
+    'UPDATE messages SET agent_kind = ? WHERE session_id = ? AND agent_kind IS NULL',
+    [fromDbKind, sessionId],
+  );
+
+  const messages = await listMessagesForAgentHandoff(sessionId, 400);
+  const handoff = messages.length
+    ? buildHandoffText(messages, {
+        fromLabel: fromDbKind === 'codex' ? 'Codex' : 'Claude Code',
+        toLabel: 'Claude Code',
+        // 刻意不传 sessionId:检索指引指向的是本机会话历史,而转换后的会话跑在
+        // Server 上,给它一个够不到的检索入口只会诱导无效工具调用。
+      })
+    : null;
+
+  await getDbClient().exec(
+    `UPDATE sessions
+     SET agent_kind = 'cc',
+         remote_host_id = ?,
+         working_dir = ?,
+         workspace_kind = ?,
+         sdk_session_id = NULL,
+         model = ?,
+         effort = ?,
+         permission_mode = ?,
+         fast_mode = ?,
+         updated_at = ?
+     WHERE id = ?`,
+    [
+      AWB_REMOTE_HOST_ID,
+      item.workingDir,
+      isAwbDefaultWorkdir(item.workingDir) ? 'dialogue' : 'project',
+      defaults.model ?? row.model,
+      defaults.effort,
+      defaults.permissionMode,
+      defaults.fastMode ? 1 : 0,
+      Date.now(),
+      sessionId,
+    ],
+  );
+
+  if (handoff) {
+    // 边界行是交接的持久真源(findPendingAgentHandoff 从这里重建),内存 set 只是
+    // 免掉首发那一次 DB 回查。落库失败按 agent-switch 同口径降级,不挡转换。
+    try {
+      await createMessage(sessionId, {
+        clientId: `agent-switch:${createId()}`,
+        role: 'agent_switch',
+        content: {
+          fromAgentKind: fromDbKind,
+          toAgentKind: 'cc',
+          fromModel: row.model,
+          toModel: defaults.model ?? row.model,
+          fromSdkSessionId: null,
+          handoff,
+          resumed: false,
+          consumed: false,
+        },
+      });
+    } catch (err) {
+      log.warn('imported session boundary insert failed (degraded)', {
+        sessionId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    agentHandoffPending.set(sessionId, handoff);
+  }
+
+  log.info('imported session converted to AWB', {
+    sessionId,
+    fromDbKind,
+    workingDir: item.workingDir,
+    messages: messages.length,
+    handoffChars: handoff?.length ?? 0,
   });
 }
 
@@ -376,15 +441,30 @@ function currentSessionImportScanCacheScope(): string {
   return getCurrentDbClientUserId() ?? '__no-current-db-user__';
 }
 
-function normalizeImportRequest(request: SessionImportRequest): Array<{ source: ImportSource; id: string }> {
+function normalizeImportRequest(request: SessionImportRequest): NormalizedImportItem[] {
   if (!request || !Array.isArray(request.items)) return [];
-  const out: Array<{ source: ImportSource; id: string }> = [];
+  const out: NormalizedImportItem[] = [];
   for (const item of request.items) {
     const source = item.source === 'codex' || item.source === 'claude' ? item.source : null;
     const id = typeof item.id === 'string' ? item.id : '';
-    if (source && id) out.push({ source, id });
+    // workingDir 缺省 = 原版本机导入(不转换)。空串同样按缺省处理,不能拿它去覆盖
+    // 会话的 working_dir。
+    const workingDir =
+      typeof item.workingDir === 'string' && item.workingDir.trim() ? item.workingDir.trim() : null;
+    if (source && id) out.push({ source, id, workingDir });
   }
   return out;
+}
+
+function normalizeImportDefaults(request: SessionImportRequest): NormalizedImportDefaults {
+  const raw = request?.defaults ?? {};
+  return {
+    model: typeof raw.model === 'string' && raw.model ? raw.model : null,
+    effort: typeof raw.effort === 'string' && raw.effort ? raw.effort : 'medium',
+    permissionMode:
+      typeof raw.permissionMode === 'string' && raw.permissionMode ? raw.permissionMode : 'auto',
+    fastMode: raw.fastMode === true,
+  };
 }
 
 async function readExistingSdkSessionKinds(): Promise<Map<string, 'project' | 'dialogue'>> {
