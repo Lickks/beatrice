@@ -401,6 +401,28 @@ describe('buildAgentTaskCardModel', () => {
     expect(model.status).toBe('running');
   });
 
+  it('REPRO: recognizes the launch receipt whose first line carries a metadata note', () => {
+    // 现网实测格式:首句后面直接跟一段内部元数据括号,再换行 agentId。逐字整句
+    // 匹配对不上 → 回执被当成终态结果 → 卡片刚起来就翻「已完成」并折进工作组。
+    const model = buildAgentTaskCardModel({
+      toolName: 'Agent',
+      toolInput: { run_in_background: true, prompt: 'keep working' },
+      result: [
+        'Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)',
+        'agentId: a0302ca518a08e3aa (internal ID - do not mention to user.)',
+        'The agent is working in the background. You will be notified automatically when it completes.',
+      ].join('\n'),
+      update: {
+        provider: 'claude-code',
+        taskId: 'agent-1',
+        parentToolUseId: 'agent-1',
+        status: 'running',
+      },
+    });
+
+    expect(model.status).toBe('running');
+  });
+
   it.each(['in_progress', 'in-progress', 'started', 'active'])(
     'keeps a V1 spawn running for the %s state summary',
     (state) => {

@@ -411,14 +411,12 @@ export function subagentSpawnResultIndicatesRunning(
   // Claude's asynchronous Agent tool returns a textual launch receipt while the
   // child is still running. Treat it like the structured Codex V1 receipt so a
   // paired stale `running` update does not close the task prematurely.
+  //
+  // 只认首句:回执后面跟什么(agentId 段、内部元数据括号、后续告诫段落)由 harness
+  // 决定且已改过一次,逐字整句匹配会在下次改版时静默失效 —— 那时卡片会在子 Agent
+  // 刚起来的一秒内就翻「已完成」并被折进工作组,而侧栏任务记录仍显示运行中。
   if ((toolName === 'Agent' || toolName === 'Task')
-    && (
-      trimmed === 'Async agent launched successfully.'
-      || (
-        trimmed.startsWith('Async agent launched successfully.\nagentId: ')
-        && trimmed.includes('\nThe agent is working in the background.')
-      )
-    )) {
+    && trimmed.startsWith('Async agent launched successfully.')) {
     return true;
   }
   if (toolName !== 'collab:spawnAgent') return false;
