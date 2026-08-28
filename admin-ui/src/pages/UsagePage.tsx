@@ -314,8 +314,8 @@ export default function UsagePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const nodeId = searchParams.get("node") || "";
   const operatorName = searchParams.get("op") || "";
-  const [days, setDays] = useState(30);
-  const [start, setStart] = useState(() => addDaysISO(todayISO(), -29));
+  const [days, setDays] = useState(1);
+  const [start, setStart] = useState(todayISO);
   const [end, setEnd] = useState(todayISO);
   const [data, setData] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
