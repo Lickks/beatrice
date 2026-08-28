@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { useSshProjectOptions } from '@/hooks/useSshProjectOptions';
 import { cn } from '@/lib/utils';
 
 export interface SessionProjectMoveSubmenuProps {
@@ -32,6 +33,11 @@ export function SessionProjectMoveSubmenu({
 }: SessionProjectMoveSubmenuProps) {
   const { t } = useTranslation();
   const normalizedCurrent = normalizePath(currentWorkingDir);
+  // 调用方传进来的是 `useProjectPickerOptions()`(调度共用、只列 AWB 工作区)。
+  // 「这条会话跑在哪」允许 SSH 项目,在这里并一次,三个调用点(侧栏行 / 卡片 /
+  // 会话头部)一起生效。
+  const sshProjectOptions = useSshProjectOptions();
+  const allProjectOptions = [...projectOptions, ...sshProjectOptions];
 
   return (
     <>
@@ -39,8 +45,8 @@ export function SessionProjectMoveSubmenu({
         {t('ccAgent.sidebar.sessionMenu.moveToProjectHeading')}
       </div>
       <div className="pending-queue-scroll -mr-1 max-h-[224px] overflow-x-hidden overflow-y-auto pr-1">
-        {projectOptions.length > 0 ? (
-          projectOptions.map((project) => {
+        {allProjectOptions.length > 0 ? (
+          allProjectOptions.map((project) => {
             const isCurrent = normalizePath(project.path) === normalizedCurrent;
             return (
               <DropdownMenuItem

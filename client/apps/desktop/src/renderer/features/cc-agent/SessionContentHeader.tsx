@@ -77,8 +77,7 @@ import {
 } from './sidebar/menuStyles';
 import { SessionProjectMoveSubmenu } from './sidebar/SessionProjectMoveSubmenu';
 import { canMoveSessionWorkspace } from './sidebar/canMoveSessionWorkspace';
-import { resolveAwbWorkspaceTarget } from '../../../shared/awbWorkspaceTarget';
-import { awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
+import { buildSessionMovePatch } from './sidebar/buildSessionMovePatch';
 import type { SessionMoveTarget } from './sidebar/sessionMoveTarget';
 import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
 import { SessionBranchTreeDialog } from './SessionBranchTreeDialog';
@@ -374,17 +373,12 @@ export function SessionContentHeader({
       if (target.kind !== 'dialogue' && !targetWorkingDir) return;
       // 上一行保证了非 dialogue 分支里它一定有值,下面的分支类型收窄不到,单独取一次。
       const nextWorkingDir = targetWorkingDir ?? '';
-      const nextPatch =
+      const nextPatch = buildSessionMovePatch(
         target.kind === 'dialogue'
-          ? { workspaceKind: 'dialogue' as const }
-          : {
-              workingDir: nextWorkingDir,
-              // 产品模式下换工作区必须同时改 host:`awb://` 归 awb,`ssh://<host>/dir`
-              // 归那台机器。只改路径会留下 host 与路径自相矛盾的行。
-              ...(awbRequireRemoteWorkspace()
-                ? resolveAwbWorkspaceTarget(nextWorkingDir)
-                : { workspaceKind: 'project' as const }),
-            };
+          ? { kind: 'dialogue' }
+          : { kind: 'project', workingDir: nextWorkingDir },
+        session,
+      );
       patchLocal(session.id, nextPatch);
       try {
         await sessionService.update(session.id, nextPatch);

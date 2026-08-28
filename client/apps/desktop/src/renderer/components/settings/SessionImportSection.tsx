@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronRight, Download, FileUp, RefreshCw } from 'l
 import { basename, cn } from '@/lib/utils';
 import { FolderPickerPopover } from '@/components/new-chat/FolderPickerPopover';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
-import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
+import { useSshProjectOptions } from '@/hooks/useSshProjectOptions';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { getDraft, getFastModeForModel } from '@/state/newMakerDraft';
 import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile';
@@ -71,23 +71,11 @@ export function SessionImportSection() {
   const [openPickerGroup, setOpenPickerGroup] = useState<string | null>(null);
   const productMode = awbRequireRemoteWorkspace();
   const awbWorkspaceOptions = useProjectPickerOptions();
-  // SSH 项目也是合法目标:Claude 仍跑在 Server 上,只是用 beatrice_ssh 去操作那台
-  // 远端机器。`useProjectPickerOptions` 是调度共用的源、只列 AWB 工作区,SSH 行按
-  // 新建会话下拉的同款做法在这里并进来。
-  const knownAwbProjects = useKnownAwbProjects();
-  const workspaceOptions = useMemo<FolderPickerOption[]>(() => {
-    if (!productMode) return awbWorkspaceOptions;
-    const sshOptions = knownAwbProjects
-      .filter((project) => project.host && project.workingDir.startsWith('ssh://'))
-      .map((project) => ({
-        key: `ssh:${project.workingDir}`,
-        path: project.workingDir,
-        name: project.name,
-        description: project.hostLabel ?? project.host ?? '',
-        sshProject: true,
-      }));
-    return [...awbWorkspaceOptions, ...sshOptions];
-  }, [awbWorkspaceOptions, knownAwbProjects, productMode]);
+  const sshProjectOptions = useSshProjectOptions();
+  const workspaceOptions = useMemo<FolderPickerOption[]>(
+    () => [...awbWorkspaceOptions, ...sshProjectOptions],
+    [awbWorkspaceOptions, sshProjectOptions],
+  );
   const [scanning, setScanning] = useState(false);
   const [importing, setImporting] = useState(false);
   const [shareWizardOpen, setShareWizardOpen] = useState(false);
