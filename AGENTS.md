@@ -113,8 +113,7 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 
 - 主分支是 `Beatrice`。开工前先 `git checkout Beatrice && git pull --ff-only origin Beatrice`，再 `git checkout -b <类型>/<简短描述>`（如 `fix/session-model-reset`、`feat/awb-remote-hosts`）
 - commit 都提在这个分支上，遵守「完成即提交」和中文 commit message 规则
-- 用户验收通过后：`git checkout Beatrice && git merge --no-ff <分支>`，再 `git branch -d <分支>`；push 过就一并 `git push origin --delete <分支>`
-- 合并和删分支要等用户确认这轮活干完了，不要自己判定「应该没问题」就合
+- 这轮活干完就自己收尾，不用问用户：`git checkout Beatrice && git merge --no-ff <分支>`，再 `git branch -d <分支>`；push 过就一并 `git push origin --delete <分支>`
 - 例外：只改文档/注释这类一句话的小改动，可以直接在主分支上提
 
 ## 完成即提交（强制）

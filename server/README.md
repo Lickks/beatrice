@@ -17,7 +17,6 @@ python -m awb_server --data-dir ../data --port 8788
 
 ```bash
 python smoke_fs.py           # SMOKE_FS_OK
-python test_stream_parse.py  # STREAM_PARSE_OK
 python test_isolation.py     # OS isolation unit
 python test_fs_isolation.py
 python test_admin_isolation.py
@@ -43,7 +42,6 @@ awb_server/
   rpc.py             用户 whoami / workspace_* / fs_* / session_* / usage_report
   isolation.py       per-operator uid、ensure_os_tree、spawn、doctor
   ccmgr.py           cc-mgr host（产品 Claude 路径）
-  stream_parse.py    stream-json NDJSON → text/tool pieces
   gateway_proxy.py   引擎网关本地代理（凭证不落 operator 环境）
   engine_auth.py     订阅/网关认证模式
   process_registry.py 进程登记与回收
