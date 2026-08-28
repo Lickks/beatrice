@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `351cf5bd4`（2026-08-26，tag 到 `v0.1.64-beta`），分叉点之后 1570 个提交 / 381 个 PR |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~2（8 条）；C 档剩余 24 条待接 |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3（16 条）；C 档剩余 16 条待接 |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -25,6 +25,7 @@
 | 2026-08-27 | B 档接入 61 条、落地 60 条（`69d417d21` 接入后整条撤回，另 6 条未接，依据见下表）：ToolSearch 白名单 + 协议 3→4、多租户隔离、Claude 译码与子代理、侧栏改版整线、输入框与消息操作、性能与存储含迁移 0092/0093、cindy_docs 走 fsBridge、cindy_helper 会话队列、Review 授权中断收尾、翻译补全、重选文件夹恢复隐藏项目 | `351cf5bd4` | `sync/cindy-b-tier` |
 | 2026-08-28 | C 档批次 1 · 侧栏排序整线 7 条（`a9241731c` → `426c68062` → `27878048d` → `74b08e42a` → `687e6ac91` → `74812cc76` → `6f5658f4b`）：四档优先级排序与「看完再置顶」、项目手动顺序拆成独立维度、平铺列表自动任务聚合、刚发送即按运行中排序；`liveTaskPriority` 迁入 `packages/maker-shared` | `351cf5bd4` | `sync/c-1` |
 | 2026-08-28 | C 档批次 2 · 工具循环护栏按 sidechain 模型判定（`846fa0590`）：护栏适用性改为按每个 sidechain scope 的实际模型判定，DeepSeek 前缀由 `deepseek/` 放宽到 `deepseek`，修掉裸 `deepseek-v4-flash` 护栏不生效、以及 Claude 主会话挂异模型 subagent 被误判硬中断两个现存问题 | `351cf5bd4` | `sync/c-2` |
+| 2026-08-28 | C 档批次 3 · 会话层修复 8 条（`e679d626a` → `c53e06d9d` → `dc76eca5a` → `2ad9d2de3` → `584a13bd1` → `4be8eb2a3` → `67afe4914` → `d67baa871`）：排队 drain 留痕、发送后继续跟随最新消息、图片附件保留 Host 管理 URI、流中断不再误报 OpenAI API error、任务预览不跳回上一轮、status 广播用持久化真值、提问卡跨 turn 可作答、暂停回复不重复持久化。`6ccc880f4` / `e6225fb52`（上下文溢出换窗）未接，拆出单列 | `351cf5bd4` | `sync/c-3` |
 
 ## 为什么是「挑着合」而不是整仓 merge
 

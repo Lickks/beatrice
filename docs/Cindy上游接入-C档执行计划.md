@@ -23,11 +23,11 @@
 
 ## 批次定义
 
-执行顺序：**`3 → 5 → 8 → 7 → 6 → 4`**（批 1、2 已接入）。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
+执行顺序：**`5 → 8 → 7 → 6 → 4 → 3 余留`**（批 1、2 已接入，批 3 已接入 8/10）。低中风险、用户感知强的先闭环；`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
 
 | 批 | 主题 | 提交 | 风险 | 分支 |
 |---|---|---|---|---|
-| 3 | 会话层修复 | `6ccc880f4` → `e6225fb52`；`584a13bd1`、`4be8eb2a3`、`d67baa871`、`c53e06d9d`、`e679d626a`、`dc76eca5a`、`2ad9d2de3`、`67afe4914` | 中 | `sync/c-3` |
+| 3 余留 | 上下文溢出换窗 | `6ccc880f4` → `e6225fb52`（50 文件 / +3751 行，深度侵入 register.ts / fork.ts / agent-input-coordinator.ts） | 高 · 面广 | `sync/c-3b` |
 | 5 | UI 零碎 | `4a5dccb3d`、`adb363905`、`726f52f0f`、`612cdb7a0`、`c3f1e6a57`、`52050d269` | 低 | `sync/c-5` |
 | 8 | 输入框推荐提示词 | `f97944a3b` → `1d2383b12` → `c723fd3c7` → `b62bdaf66` + 本仓自有补丁 | 中 | `sync/c-8` |
 | 7 | 子代理任务卡 | `3b8d01b86`（减法摘取，不 pick） | 中 | `sync/c-7` |
@@ -42,7 +42,7 @@
 
 | 批 | 手改点 |
 |---|---|
-| 3 | `67afe4914` 只摘引擎中立那半，Codex 分支丢弃；`makerChatStore.ts` / `register.ts` 是冲突热点，拆两次 commit 便于二分 |
+| 3 余留 | 先接 `6ccc880f4` 再接 `e6225fb52`，两者共享 14 个文件不可拆开；三个 AWB 高改造文件逐 hunk 对齐，不适合盲 pick |
 | 5 | `52050d269` 的 `OFFICIAL_USER_DATA_DIR_NAMES` 硬编码 `Cindy*`，**必须改成 `Beatrice*`**，否则开发版隔离保险静默失效 |
 | 8 | ① `title-one-shot.ts` 的 `OneShotRequest` 扩 `systemPrompt` / `maxOutputChars` / `maxVisualChars`；② `awbOneShotResult`（`title-one-shot.ts:443`）只透传 `prompt` + `maxTokens`，`systemPrompt` 会被丢，Server `model_oneshot.py` 也只收 `prompt`/`model`/`max_tokens` —— **在 `awbOneShotResult` 里把 system 拼进 prompt，不动 Server**。产品模式在 `title-one-shot.ts:481` 短路，本机 catalog 分支到不了 |
 | 7 | 不 cherry-pick，用 `git show 3b8d01b86 -- '*right-sidebar/plugins/subagents/*' \| git apply --directory=client`；丢掉 Pi 侧全部改动（本仓无 `maker-pi-manager`）；**丢掉自带的 migration `0093`**——本仓 `client/apps/desktop/drizzle/meta/_journal.json` 已占到 idx 93，要接必须重编为 `0094` 并同步改 journal |
@@ -130,7 +130,8 @@ git 索引不能并发写，**cherry-pick / 解冲突 / 合并全部由主 agent
 |---|---|
 | 1 | ① 侧栏按四档优先级排序 ② 项目可手动拖序且刷新后保留 ③ 刚发送的任务立刻按「运行中」排 ④ 自动任务在平铺列表里聚合成一组 |
 | 2 | ① 跑一个 deepseek-v4-flash 会话，工具循环护栏起作用 ② 跑一个带异模型 subagent 的 Claude 主会话，**不再**被误判硬中断 |
-| 3 | ① 到压缩线先压缩、满窗或压失败才换窗 ② 侧栏任务预览回合结束后不跳回上一轮 ③ 暂停回复不重复持久化 ④ 发送后聊天区继续自动跟随最新消息 ⑤ AskUserQuestion 在 turn 结束后仍可选 ⑥ 流中断不再报 "OpenAI API error" ⑦ 图片附件能正常发出 |
+| 3 | ① 侧栏任务预览回合结束后不跳回上一轮 ② 暂停回复不重复持久化 ③ 发送后聊天区继续自动跟随最新消息 ④ AskUserQuestion 在 turn 结束后仍可选 ⑤ 流中断不再报 "OpenAI API error" ⑥ 图片附件能正常发出 |
+| 3 余留 | ① 到压缩线先压缩、满窗或压失败才换窗 |
 | 5 | ① 侧栏显示 PR 未解决评论数 ② Windows Acrylic 窗口缩放不卡 ③ 浅色侧栏玻璃遮盖 85% ④ 审查面板能看出结果来自哪次改动 ⑤ 设置页头部与上游一致 ⑥ dev 的 userData 落在 `-dev2-dev` 目录而非正式目录 |
 | 8 | ① 一轮回复结束后输入框出现建议 ② 按 Tab 采用 ③ 快捷键徽标正确 ④ Server 日志里 `model_oneshot` 收到的 prompt 含 system 段 |
 | 7 | ① 子代理任务卡变紧凑 ② 点开能看到子对话全文 ③ 数据库迁移未跳号（启动无 migration 报错） |
