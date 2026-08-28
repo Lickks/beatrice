@@ -226,6 +226,29 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     }
   });
 
+  it('项目顺序与任务排序拆开,关分组不再改写 sortBy', () => {
+    const hookSource = read('features', 'cc-agent', 'hooks', 'useSidebarFilter.ts');
+    expect(hookSource).not.toContain('nextSortByAfterGroupByChange');
+    expect(hookSource).toContain('setProjectOrder');
+    expect(hookSource).toContain('migrateLegacyManualSort');
+  });
+
+  it('列表行也接收来源标签(平铺时项目会话不再丢项目名)', () => {
+    // 本仓 SessionCard(列表卡片变体)从未接过 sourceLabel,上游那半来自本批之外的
+    // 提交;这里只锁本仓真实具备的两条路径:紧凑行 SessionItem 与自动任务组。
+    const entryListSource = read('features', 'cc-agent', 'sidebar', 'SessionEntryList.tsx');
+    expect(entryListSource).toContain('sourceLabel={sourceLabelMap?.get(entry.session.id)}');
+    const automationGroupSource = read(
+      'features',
+      'cc-agent',
+      'sidebar',
+      'AutomationSessionGroupItem.tsx',
+    );
+    expect(automationGroupSource).toContain('sourceLabel: sourceLabelMap?.get(session.id)');
+    const itemSource = read('features', 'cc-agent', 'sidebar', 'SessionItem.tsx');
+    expect(itemSource).toContain('{sourceLabel ? (');
+  });
+
   // 2026-08-12 用户裁决:筛选各维度选中后菜单不关闭(常要连调几项);排序与显示
   // 模式仍选完即关(一次一个决定)。
   it('筛选维度选中后保持菜单打开,排序 / 显示模式仍选完即关', () => {
@@ -246,6 +269,10 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
     expect(filterSource).not.toMatch(
       /onSelect=\{\(\) => setMainViewMode\(option\.value\)\}\s*\n\s*keepOpen/,
     );
+    expect(filterSource).not.toMatch(
+      /onSelect=\{\(\) => setProjectOrder\(option\.value\)\}\s*\n\s*keepOpen/,
+    );
+    expect(filterSource).not.toContain("disabled={sortBy === 'manual'}");
   });
 
   // 2026-08-13 用户裁决:「优先级」光看标签猜不出排序依据,需要 hover 说明。
@@ -548,5 +575,27 @@ describe('远程机器切换入口并入 SidebarTopNav(置顶段上方,固定不
       'max-h-[calc(var(--radix-dropdown-menu-content-available-height)-0.75rem)] overflow-y-auto',
     );
     expect(filterSource).toContain('collisionPadding={8}');
+  });
+
+  // AWB 不装载 device-link,项目顺序没有「主机账本」这一层:弹框勾选与 ProjectsSection
+  // 读同一份 viewer 本地态。上游按 resolveDisplayedProjectOrder 分作用域的断言不适用。
+  it('项目顺序菜单勾选与主列表同源,不引入主机作用域账本', () => {
+    const filterSource = read('features', 'cc-agent', 'sidebar', 'SidebarFilterPopover.tsx');
+    expect(filterSource).toContain('const scopedProjectOrder: FilterProjectOrder = projectOrder;');
+    expect(filterSource).toContain('const setProjectOrder = setViewerProjectOrder;');
+    expect(filterSource).not.toContain('resolveDisplayedProjectOrder(');
+    const sectionSource = read('features', 'cc-agent', 'sidebar', 'sections', 'ProjectsSection.tsx');
+    expect(sectionSource).toContain("filter.groupBy === 'project' && filter.projectOrder === 'custom'");
+  });
+
+  it('远程 GET 用 fetch fence,本机播种只在成功后按 owner 锁定', () => {
+    const hookSource = read('features', 'cc-agent', 'hooks', 'useRemoteHostProjectOrders.ts');
+    expect(hookSource).toContain('createProjectOrderFetchFence');
+    expect(hookSource).toContain('shouldApplyFetch');
+    expect(hookSource).toContain('shouldSeedLocalHostProjectOrder');
+    expect(hookSource).toContain('seededLocalHostOwners.add');
+    expect(hookSource).not.toContain('localHostSeedStarted = true');
+    expect(hookSource).toContain('void load(1)');
+    expect(hookSource).toContain('attempt < 3 && entries.some(([, result]) => result.kind === \'transient\')');
   });
 });
