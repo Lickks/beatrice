@@ -6974,6 +6974,11 @@
     }
   },
   "ccAgent": {
+    "importedHandoff": {
+      "readOnly": "这是导入的 Codex 历史记录，只能查看。要接着做，交接给 Beatrice。",
+      "continueHere": "在 Beatrice 里接着做",
+      "failed": "交接失败"
+    },
     "agentStatus": {
       "thinking": "正在思考…",
       "generating": "正在生成…",

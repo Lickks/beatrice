@@ -57,6 +57,7 @@ import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { sessionsStore } from '@/lib/sessionsStore';
 import { useWorkerProjectionOwner } from './hooks/workerProjectionStore';
 import { TakeoverMask } from '@/components/new-chat/TakeoverMask';
+import { ImportedSessionHandoffBar } from './ImportedSessionHandoffBar';
 import { WorktreeCreatingOverlay } from '@/components/new-chat/WorktreeCreatingOverlay';
 import { PermissionPrompt } from '@/components/new-chat/PermissionPrompt';
 import { IssueConfirmCard } from './IssueConfirmCard';
@@ -1606,6 +1607,17 @@ export function CCAgentSessionView({
     : t('ccAgent.layout.awbForeignWorkspace', {
         defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
       });
+  /**
+   * 设置→任务导入 带进来的本机 Codex 会话:AWB 产品模式下只读。在里面继续对话会去
+   * 拉起用户本机的 Codex CLI(跑在用户电脑上、花用户自己的 Codex 额度),这正是产品
+   * 模式在所有新建入口屏蔽 codex 的原因。想接着干走下方交接条,交接到 Server 上的
+   * Claude 会话。
+   */
+  const awbImportedCodexReadOnly =
+    isAwbProductModeEnabled() && session?.agentKind === 'codex' && !session?.remoteHostId;
+  const awbImportedCodexMessage = t('ccAgent.importedHandoff.readOnly', {
+    defaultValue: '这是导入的 Codex 历史记录，只能查看。要接着做，交接给 Beatrice。',
+  });
   // AWB original path shares claude-input with local Claude Code; do not
   // synthesize Server manualCompact for the ring channel.
   // Seed the in-memory ring window from AWB Server catalog as soon as it loads.
@@ -2924,6 +2936,10 @@ export function CCAgentSessionView({
         toast.warning(awbWorkspaceReadOnlyMessage);
         return false;
       }
+      if (awbImportedCodexReadOnly) {
+        toast.warning(awbImportedCodexMessage);
+        return false;
+      }
       const deliveryMode = opts?.deliveryMode ?? 'queue';
       const navigationRequestVersion =
         deliveryMode !== 'steer' && matchNavigationCommandName(message)
@@ -3154,6 +3170,8 @@ export function CCAgentSessionView({
       sessionHandoffPreparing,
       awbWorkspaceForeign,
       awbWorkspaceReadOnlyMessage,
+      awbImportedCodexReadOnly,
+      awbImportedCodexMessage,
     ],
   );
 
@@ -4501,6 +4519,9 @@ export function CCAgentSessionView({
                     {awbWorkspaceReadOnlyMessage}
                   </div>
                 ) : null}
+                {awbImportedCodexReadOnly && sessionId ? (
+                  <ImportedSessionHandoffBar sourceSessionId={sessionId} />
+                ) : null}
                 <ChatInput
                   onSend={handleSend}
                   sessionId={sessionId}
@@ -4530,7 +4551,8 @@ export function CCAgentSessionView({
                   disabled={
                     remoteHandoffPreparing ||
                     session?.source === 'review' ||
-                    awbWorkspaceForeign
+                    awbWorkspaceForeign ||
+                    awbImportedCodexReadOnly
                   }
                   settingsLocked={session?.source === 'review'}
                   queuePaused={queuePaused}
@@ -4552,7 +4574,9 @@ export function CCAgentSessionView({
                   placeholder={
                     awbWorkspaceForeign
                       ? awbWorkspaceReadOnlyMessage
-                      : t('ccAgent.layout.chatPlaceholder')
+                      : awbImportedCodexReadOnly
+                        ? awbImportedCodexMessage
+                        : t('ccAgent.layout.chatPlaceholder')
                   }
                   folderPickerOpen={folderPickerOpen}
                   onFolderPickerOpenChange={handleFolderPickerOpenChange}

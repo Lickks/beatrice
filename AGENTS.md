@@ -173,7 +173,6 @@ feat(awb): daemon no-strip-env + claude_bin capability
 |---|---|---|
 | 设置 tab | IM 机器人 | `awbHiddenSettingsTabs` 含 `im-bot` |
 | 设置 tab | 语音输入 | `awbHiddenSettingsTabs` 含 `voice-input` |
-| 设置 tab | 任务导入 | `awbHiddenSettingsTabs` 含 `import` |
 | 通用 | 协同（Worker 软/硬上限、空闲释放） | `SettingsView` 不渲染 `CollaborationSection` |
 | 通用 | Agent 资源占用（本机并发/优先级/限核） | `SettingsView` 不渲染 `AgentResourceSection` |
 | 通用 | Git 安全保存点 | `SettingsView` 不渲染 `GitSafetySection` |

@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
     sdkSessionId: string;
     workspaceKind: string | null;
   }>,
+  /** queryOne 的返回(交接 handler 读源会话行)。 */
+  sessionRow: null as { agentKind: string } | null,
+  /** listMessagesForAgentHandoff 的返回。 */
+  handoffMessages: [] as Array<{ role: string; content: unknown; createdAt: number }>,
 }));
 
 vi.mock('electron', () => ({
@@ -42,6 +46,7 @@ vi.mock('../localDb/client/current', () => ({
     query: vi.fn(async (sql: string) =>
       sql.includes('sdk_session_id') ? mocks.sdkSessionRows : [],
     ),
+    queryOne: vi.fn(async () => mocks.sessionRow),
   }),
   getCurrentDbClientUserId: () => mocks.currentUserId,
 }));
@@ -57,6 +62,16 @@ vi.mock('../logger.js', () => ({
 vi.mock('../maker-host/codex-local-sessions.js', () => ({
   importExternalCodexSessions: vi.fn(),
   scanExternalCodexSessions: vi.fn(),
+  importExternalCodexMessagesForSession: vi.fn(async () => {}),
+}));
+
+vi.mock('../localDb/ipc/messages.js', () => ({
+  createMessage: vi.fn(async () => 'row-id'),
+  listMessagesForAgentHandoff: vi.fn(async () => mocks.handoffMessages),
+}));
+
+vi.mock('../maker-ipc/agentHandoffPendingSingleton.js', () => ({
+  agentHandoffPending: { set: vi.fn() },
 }));
 
 vi.mock('../maker-host/claude-local-sessions.js', () => ({
@@ -67,9 +82,12 @@ vi.mock('../maker-host/claude-local-sessions.js', () => ({
 import { registerSessionImportIpc } from '../localDb/ipc/session-import';
 import { getRawDb } from '../localDb/index.js';
 import {
+  importExternalCodexMessagesForSession,
   importExternalCodexSessions,
   scanExternalCodexSessions,
 } from '../maker-host/codex-local-sessions.js';
+import { createMessage } from '../localDb/ipc/messages.js';
+import { agentHandoffPending } from '../maker-ipc/agentHandoffPendingSingleton.js';
 import {
   importExternalClaudeCodeSessions,
   scanExternalClaudeCodeSessions,
@@ -106,6 +124,8 @@ describe('session import IPC', () => {
         : path.join('/tmp', 'xdt-maker-user-data');
     mocks.currentUserId = 'test-user';
     mocks.sdkSessionRows = [];
+    mocks.sessionRow = null;
+    mocks.handoffMessages = [];
     stubDb();
     registerSessionImportIpc();
   });
@@ -516,6 +536,49 @@ describe('session import IPC', () => {
       inserted: 0,
       updated: 1,
       scanned: 1,
+    });
+  });
+
+  describe('handoff to an AWB session', () => {
+    it('writes an unconsumed agent_switch boundary carrying the handoff text', async () => {
+      mocks.sessionRow = { agentKind: 'codex' };
+      mocks.handoffMessages = [
+        { role: 'user', content: { text: '把登录接口改成 JWT' }, createdAt: 1_779_200_000_000 },
+        { role: 'assistant', content: { text: '改完了 auth.ts' }, createdAt: 1_779_200_001_000 },
+      ];
+
+      const handoff = mocks.handlers.get('local-db:session-import:handoff');
+      expect(handoff).toBeDefined();
+      const result = (await handoff?.(undefined, {
+        sourceSessionId: 'codex-abc',
+        targetSessionId: 'awb-new',
+      })) as { handoffChars: number };
+
+      expect(importExternalCodexMessagesForSession).toHaveBeenCalledWith('codex-abc');
+      expect(result.handoffChars).toBeGreaterThan(0);
+
+      const [sessionId, rawBody] = vi.mocked(createMessage).mock.calls[0];
+      const body = rawBody as unknown as { role: string; content: Record<string, unknown> };
+      expect(sessionId).toBe('awb-new');
+      expect(body.role).toBe('agent_switch');
+      // consumed:false 是 findPendingAgentHandoff 重建 pending 的判据——写成 true
+      // 或漏掉,目标会话首发就不会注入交接,用户看到的是"Claude 完全不知道前情"。
+      expect(body.content.consumed).toBe(false);
+      expect(body.content.fromAgentKind).toBe('codex');
+      expect(body.content.toAgentKind).toBe('cc');
+      expect(String(body.content.handoff)).toContain('把登录接口改成 JWT');
+      expect(agentHandoffPending.set).toHaveBeenCalledWith('awb-new', body.content.handoff);
+    });
+
+    it('rejects a source session with no history instead of handing over an empty context', async () => {
+      mocks.sessionRow = { agentKind: 'codex' };
+      mocks.handoffMessages = [];
+
+      const handoff = mocks.handlers.get('local-db:session-import:handoff');
+      await expect(
+        handoff?.(undefined, { sourceSessionId: 'codex-empty', targetSessionId: 'awb-new' }),
+      ).rejects.toThrow();
+      expect(createMessage).not.toHaveBeenCalled();
     });
   });
 });

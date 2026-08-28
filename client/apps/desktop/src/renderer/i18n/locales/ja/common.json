@@ -6945,6 +6945,11 @@
     }
   },
   "ccAgent": {
+    "importedHandoff": {
+      "readOnly": "これはインポートした Codex の履歴です。閲覧のみ。続きを行うには Beatrice に引き継いでください。",
+      "continueHere": "Beatrice で続ける",
+      "failed": "引き継ぎに失敗しました"
+    },
     "agentStatus": {
       "thinking": "考え中…",
       "generating": "生成中…",

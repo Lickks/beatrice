@@ -4432,6 +4432,10 @@ interface ElectronAPI {
       linkCodexProject: (
         workingDir: string,
       ) => Promise<{ matched: number; inserted: number; updated: number; scanned: number }>;
+      handoff: (request: {
+        sourceSessionId: string;
+        targetSessionId: string;
+      }) => Promise<{ handoffChars: number }>;
     };
     sessionShare: {
       export: (request: {

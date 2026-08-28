@@ -6947,6 +6947,11 @@
     }
   },
   "ccAgent": {
+    "importedHandoff": {
+      "readOnly": "這是匯入的 Codex 歷史記錄，只能檢視。要接著做，交接給 Beatrice。",
+      "continueHere": "在 Beatrice 裡接著做",
+      "failed": "交接失敗"
+    },
     "agentStatus": {
       "thinking": "正在思考…",
       "generating": "正在生成…",

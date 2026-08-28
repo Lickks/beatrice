@@ -6,14 +6,19 @@
  */
 
 import { ipcMain } from 'electron';
+import { createId } from '@paralleldrive/cuid2';
 
 import { getCurrentDbClientUserId, getDbClient } from '../client/current.js';
 import { createLogger } from '../../logger.js';
 import { throwIpcError } from '../../utils/ipcValidate.js';
 import {
+  importExternalCodexMessagesForSession,
   importExternalCodexSessions,
   scanExternalCodexSessions,
 } from '../../maker-host/codex-local-sessions.js';
+import { buildHandoffText } from '../../maker-ipc/agentHandoff.js';
+import { agentHandoffPending } from '../../maker-ipc/agentHandoffPendingSingleton.js';
+import { createMessage, listMessagesForAgentHandoff } from './messages.js';
 import {
   importExternalClaudeCodeSessions,
   scanExternalClaudeCodeSessions,
@@ -62,6 +67,11 @@ interface SessionImportRequest {
 
 interface SessionImportScanRequest {
   force?: unknown;
+}
+
+interface SessionHandoffRequest {
+  sourceSessionId?: unknown;
+  targetSessionId?: unknown;
 }
 
 interface CodexProjectLinkRequest {
@@ -136,6 +146,89 @@ export function registerSessionImportIpc(): void {
       updated: codex.updated + claude.updated,
       scanned: codex.scanned + claude.scanned,
     };
+  });
+
+  /**
+   * 把一条已导入的本机 CLI 会话交接给另一条(AWB)会话:历史压成交接文本,写成
+   * 目标会话的 agent_switch 边界行,目标会话首次发送时由 makerSendTransaction 的
+   * pending-handoff 通道前置进 wire payload。
+   *
+   * 与 session-agent-switch 的区别只在落点:那边是同一条会话原地换引擎,这边是
+   * 交接到一条新会话——本机 Codex 的 cwd 在 Server 上不存在,工作区必须换,原地
+   * 切换的停泊 / resume 语义在跨机器场景下不成立。交接文本的构造完全复用同一份
+   * buildHandoffText。
+   */
+  ipcMain.handle('local-db:session-import:handoff', async (_e, request: SessionHandoffRequest) => {
+    const sourceSessionId = typeof request?.sourceSessionId === 'string' ? request.sourceSessionId : '';
+    const targetSessionId = typeof request?.targetSessionId === 'string' ? request.targetSessionId : '';
+    if (!sourceSessionId || !targetSessionId) {
+      throwIpcError('INVALID_PARAMS', 'sourceSessionId and targetSessionId are required');
+    }
+    if (sourceSessionId === targetSessionId) {
+      throwIpcError('INVALID_PARAMS', 'source and target must differ');
+    }
+
+    const source = await getDbClient().queryOne<{ agentKind: string }>(
+      "SELECT agent_kind AS agentKind FROM sessions WHERE id = ? AND status != 'deleted' LIMIT 1",
+      [sourceSessionId],
+    );
+    if (!source) throwIpcError('NOT_FOUND', `session ${sourceSessionId} not found`);
+
+    // 导入的会话只有会话行,消息是打开时才从本机 rollout 懒加载的。交接可能发生在
+    // 用户从未打开过它的情况下(侧栏直接点),这里补一次导入,否则历史是空的。
+    if (source.agentKind === 'codex') {
+      await importExternalCodexMessagesForSession(sourceSessionId).catch((err) => {
+        log.warn('handoff: external Codex message import failed', {
+          sourceSessionId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+
+    const messages = await listMessagesForAgentHandoff(sourceSessionId, 400);
+    if (messages.length === 0) {
+      throwIpcError('INVALID_PARAMS', `session ${sourceSessionId} has no history to hand off`);
+    }
+    const fromDbKind = source.agentKind === 'codex' ? 'codex' : 'cc';
+    const handoff = buildHandoffText(messages, {
+      fromLabel: fromDbKind === 'codex' ? 'Codex' : 'Claude Code',
+      toLabel: 'Claude Code',
+      // 刻意不传 sessionId:检索指引指向的是本机会话历史,而目标会话跑在 Server 上,
+      // 给它一个够不到的检索入口只会诱导无效工具调用。
+    });
+
+    // 边界行是交接的持久真源(findPendingAgentHandoff 从这里重建),内存 set 只是
+    // 免掉首发那一次 DB 回查。落库失败按 agent-switch 同口径降级,不挡交接。
+    try {
+      await createMessage(targetSessionId, {
+        clientId: `agent-switch:${createId()}`,
+        role: 'agent_switch',
+        content: {
+          fromAgentKind: fromDbKind,
+          toAgentKind: 'cc',
+          fromModel: null,
+          toModel: null,
+          fromSdkSessionId: null,
+          handoff,
+          resumed: false,
+          consumed: false,
+        },
+      });
+    } catch (err) {
+      log.warn('handoff: boundary message insert failed (degraded)', {
+        targetSessionId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    agentHandoffPending.set(targetSessionId, handoff);
+    log.info('session handoff prepared', {
+      sourceSessionId,
+      targetSessionId,
+      fromDbKind,
+      handoffChars: handoff.length,
+      messages: messages.length,
+    });
+    return { handoffChars: handoff.length };
   });
 
   ipcMain.handle('local-db:session-import:link-codex-project', async (_e, request: CodexProjectLinkRequest) => {

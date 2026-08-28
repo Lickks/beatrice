@@ -31,7 +31,7 @@ export type AwbProductMode = {
   hiddenVendors: ReadonlyArray<'codex'>;
   /** C2: default draft/session agent */
   defaultAgentKind: 'cc';
-  /** C7: hide settings tabs that pull users into cloud SaaS / IM / 本机 CLI 历史 */
+  /** C7: hide settings tabs that pull users into cloud SaaS / IM */
   hideSettingsTabs: ReadonlyArray<'im-bot' | 'billing' | 'voice-input' | 'import'>;
   /**
    * Product workspace policy: forbid creating/sending local project sessions
@@ -108,7 +108,7 @@ export function getAwbProductMode(): AwbProductMode {
     preferLocalMode: true,
     hiddenVendors: ['codex'],
     defaultAgentKind: 'cc',
-    hideSettingsTabs: ['im-bot', 'voice-input', 'import'],
+    hideSettingsTabs: ['im-bot', 'voice-input'],
     requireRemoteWorkspace: true,
     hideDialogueEntry: false,
     hideDeviceLinkEntry: true,

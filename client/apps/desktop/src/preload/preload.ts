@@ -4936,6 +4936,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ): Promise<unknown> => ipcRenderer.invoke('local-db:session-import:import', { items }),
       linkCodexProject: (workingDir: string): Promise<unknown> =>
         ipcRenderer.invoke('local-db:session-import:link-codex-project', { workingDir }),
+      /** 把已导入的本机 CLI 会话历史交接给另一条(AWB)会话,作为其首发注入。 */
+      handoff: (request: {
+        sourceSessionId: string;
+        targetSessionId: string;
+      }): Promise<{ handoffChars: number }> =>
+        ipcRenderer.invoke('local-db:session-import:handoff', request),
     },
     sessionShare: {
       /** 导出会话为 .cshare(main 弹保存对话框;password 可选,不落日志)。 */
