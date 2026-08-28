@@ -834,6 +834,29 @@ describe('Codex local session import', () => {
     const rows = currentTestDb().prepare('SELECT id, title FROM sessions ORDER BY id').all();
     expect(rows).toEqual([{ id: `codex-${staleThreadId}`, title: 'Stale Imported Codex Session' }]);
   });
+
+  it('drops state-DB threads whose rollout file has been cleaned up', async () => {
+    // 消息是打开会话时从 rollout 懒加载的,rollout 没了就只能导入一条打开是空白的
+    // 会话。state.db 的 threads 行不随 rollout 一起被清理,所以必须在扫描时挡掉。
+    const dbPath = createStateDb(externalHome);
+    const livePath = path.join(externalHome, 'sessions', `rollout-2026-05-13-${threadId}.jsonl`);
+    fs.mkdirSync(path.dirname(livePath), { recursive: true });
+    fs.writeFileSync(livePath, '');
+    insertThread(dbPath, threadId, livePath, { updatedAt: 2_000, title: 'Has Rollout' });
+
+    const prunedThreadId = '019dcd5a-6e54-7960-95e0-aa68117a28ff';
+    insertThread(
+      dbPath,
+      prunedThreadId,
+      path.join(externalHome, 'sessions', `rollout-2026-05-12-${prunedThreadId}.jsonl`),
+      { updatedAt: 1_000, title: 'Rollout Was Deleted' },
+    );
+
+    const scan = await scanExternalCodexSessions();
+
+    expect(scan.candidates.map((item) => item.id)).toEqual([threadId]);
+    expect(scan.rejectedCount).toBeGreaterThan(0);
+  });
 });
 
 describe('importExternalCodexMessagesForSession', () => {

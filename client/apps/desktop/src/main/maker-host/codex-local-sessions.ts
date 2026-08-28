@@ -351,6 +351,21 @@ export interface CodexExternalScanResult {
 }
 
 /** 设置导入页使用的只读扫描，不写入 xdt-maker DB。 */
+/**
+ * 记录的 rollout 是否还在磁盘上。
+ *
+ * 只判存在、不判大小:Codex 建线程时会先落一个零字节 rollout,再写 session_meta,
+ * 那种线程是活的,只是还没内容。这里要挡的是**已被清理**的历史线程。
+ */
+function isExistingRolloutFile(rolloutPath: string): boolean {
+  if (!rolloutPath) return false;
+  try {
+    return fs.statSync(rolloutPath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function scanExternalCodexSessions(): Promise<CodexExternalScanResult> {
   const homes = await discoverExternalCodexHomes();
   const candidatesById = new Map<string, CodexExternalSessionCandidate>();
@@ -369,6 +384,14 @@ export async function scanExternalCodexSessions(): Promise<CodexExternalScanResu
     for (const readResult of readResults) {
       rejectedCount += readResult.rejectedThreadIds.length;
       for (const thread of readResult.threads) {
+        // state.db 的 threads 行不随 rollout 被清理而消失:导入这种线程只会得到一条
+        // 打开是空白的会话(消息是打开时才从 rollout 懒加载的)。落盘的 transcript 才
+        // 是这个功能唯一的内容来源,读不到就不该出现在候选里。
+        // 只按记录路径判断即可:路径过期但文件还在的情形由同一轮的 rollout 扫描兜住。
+        if (!isExistingRolloutFile(thread.rolloutPath)) {
+          rejectedCount += 1;
+          continue;
+        }
         const candidate: CodexExternalSessionCandidate = {
           source: 'codex',
           id: thread.threadId,
