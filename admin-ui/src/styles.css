@@ -2340,6 +2340,23 @@ button.release-link:hover:not(:disabled) {
   accent-color: var(--ok);
 }
 
+.quota-rows {
+  display: grid;
+  gap: 0.9rem;
+  margin-top: 0.6rem;
+}
+
+.quota-row progress {
+  width: 100%;
+  height: 6px;
+  margin: 0.25rem 0;
+  accent-color: var(--text);
+}
+
+.quota-row .muted {
+  font-size: 12px;
+}
+
 .release-upload-error {
   grid-column: 1 / -1;
   font-size: 12px;
