@@ -48,7 +48,7 @@ _STOP_GRACE_SEC = 5.0
 # 3→4 之后这里没跟,一旦重 build 镜像,daemon 是 4 而这里发 3,等值握手
 # (maker-cc-manager/src/server.ts 的 protocol/hello)直接 INVALID_PROTOCOL_VERSION,
 # 资源快照整条失败。test_ccmgr.py 里有一条守卫测试盯着这个等式。
-_PROTOCOL_VERSION = 4
+_PROTOCOL_VERSION = 5
 
 
 def _oauth_refresh_child_env(port: int) -> dict[str, str]:
