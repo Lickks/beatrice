@@ -2310,6 +2310,19 @@ describe('GoalController', () => {
     expect(h.session.sends).toHaveLength(1);
   });
 
+  it('keeps the goal active when an auto-compact turn finishes mid-goal', async () => {
+    await startGoal(h);
+    // 引擎 turn 末尾静默注入的 `/compact`:无 turnOrigin,与用户插话同形,只能靠
+    // compact_boundary 认出来。
+    h.session.emit({ type: 'compact_boundary', data: { trigger: 'manual' } } as never);
+    h.session.emit({ type: 'status', data: { isRunning: false, tokenUsage: 10 } } as never);
+    h.session.emit({ type: 'done', data: {} } as never);
+    await tick();
+    const st = await h.storage.get('s1');
+    expect(st?.status).toBe('active');
+    expect(st?.turnsUsed).toBe(0);
+  });
+
   // ── applyClarificationAnswer(Option B:答完卡片即时改写目标)──
   it('applyClarificationAnswer rewrites the objective on the first turn, persists an updated marker, and emits', async () => {
     await h.storage.set(seededGoal({ status: 'active', objective: '想想', turnsUsed: 0 }));
