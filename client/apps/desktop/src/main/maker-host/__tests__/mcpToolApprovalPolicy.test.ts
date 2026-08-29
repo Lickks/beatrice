@@ -57,13 +57,14 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__cindy_ios_simulator__list_tools',
       'mcp__beatrice_computer__list_tools',
       'mcp__cindy_feishu_bot__list_tools',
-      'mcp__cindy_scheduler__list_tools',
+      'mcp__beatrice_scheduler__list_tools',
       'mcp__cindy_ssh__list_tools',
       'mcp__beatrice_issue__list_tools',
       'mcp__beatrice_ssh__list_tools',
-      'mcp__cindy_docs__read_sheet',
-      'mcp__cindy_docs__inspect_pdf',
+      'mcp__beatrice_docs__read_sheet',
+      'mcp__beatrice_docs__inspect_pdf',
       'mcp__beatrice_memory__list_tools',
+      'mcp__beatrice_helper__list_tools',
       'mcp__cindy_contacts__list_tools',
       'mcp__cindy_slack__slack_status',
     ]);
@@ -127,16 +128,16 @@ describe('desktop MCP approval policy', () => {
     );
   });
 
-  // cindy_docs 是渐进披露 server:对外只有 list_tools / call_tool。read_sheet 与
+  // beatrice_docs 是渐进披露 server:对外只有 list_tools / call_tool。read_sheet 与
   // inspect_pdf 只读会话工作目录内的文件(路径由 @cindy/mcps 确定性钳制),免审批;
   // 四个落盘工具必须继续走常规审批链 —— 一次"同意 call_tool"不能变成写盘的通行证。
   it('auto-approves only the two read-only docs tools', () => {
-    // cindy_docs 六个工具自 2026-08-21 起顶层暴露(此前藏在 call_tool 二级分派后,
+    // beatrice_docs 六个工具自 2026-08-21 起顶层暴露(此前藏在 call_tool 二级分派后,
     // 模型看不见、从没调用过)。审批因此改按 `<server>::<tool>` 精确匹配。
     for (const tool of ['read_sheet', 'inspect_pdf']) {
       expect(
         getDesktopMcpToolApprovalPolicy({
-          serverName: 'cindy_docs',
+          serverName: 'beatrice_docs',
           toolName: tool,
           toolParams: { path: 'a.pdf' },
         }),
@@ -148,7 +149,7 @@ describe('desktop MCP approval policy', () => {
     for (const tool of ['make_docx', 'make_pptx', 'make_xlsx', 'render_pdf']) {
       expect(
         getDesktopMcpToolApprovalPolicy({
-          serverName: 'cindy_docs',
+          serverName: 'beatrice_docs',
           toolName: tool,
           toolParams: { outPath: 'a.docx' },
         }),
@@ -156,9 +157,9 @@ describe('desktop MCP approval policy', () => {
       ).toBe('prompt');
     }
 
-    // 工具名读不出来时 fail closed;cindy_docs 也不在 TRUSTED_MCP_SERVERS 里,
+    // 工具名读不出来时 fail closed;beatrice_docs 也不在 TRUSTED_MCP_SERVERS 里,
     // 不按 server 整体静默。
-    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_docs' })).toBe('prompt');
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_docs' })).toBe('prompt');
   });
 
   it('auto-approves only explicitly reviewed builtin servers', () => {
@@ -168,7 +169,6 @@ describe('desktop MCP approval policy', () => {
       'beatrice_computer',
       'cindy_feishu_bot',
       'cindy_slack',
-      'cindy_scheduler',
       'beatrice_memory',
       'beatrice_issue',
       'cindy_orca',
@@ -179,6 +179,10 @@ describe('desktop MCP approval policy', () => {
     ]) {
       expect(getDesktopMcpToolApprovalPolicy({ serverName })).toBe('auto-approve');
     }
+
+    // beatrice_scheduler 建/改/删定时任务会在用户不在场时反复自动执行,不能整体
+    // 静默,已从这张表移出(见下面的 inner-call 用例)。
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler' })).toBe('prompt');
 
     // gitlab_lizi 已于 2026-07-14 退役(迁入内置意识 cindy-gitlab):
     // `<平台>_lizi` 显式白名单清空后,该名字回落到默认 prompt,不再自动放行。
@@ -430,5 +434,85 @@ describe('desktop MCP approval policy', () => {
     ).toBe('prompt');
     // 整体 server 不在 TRUSTED 表内，保持逐次确认。
     expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh' })).toBe('prompt');
+  });
+
+  it('auto-approves beatrice_scheduler read-only queries but prompts before writes', () => {
+    expect(
+      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler', toolName: 'list_tools' }),
+    ).toBe('auto-approve');
+    for (const name of ['schedule_list', 'schedule_get', 'schedule_list_runs']) {
+      expect(
+        getDesktopMcpToolApprovalPolicy({
+          serverName: 'beatrice_scheduler',
+          toolName: 'call_tool',
+          toolParams: { name, args: {} },
+        }),
+        `${name} should be auto-approved`,
+      ).toBe('auto-approve');
+    }
+    // 建/改/删/启停/立即跑/挂前置钩子都会让任务在用户不在场时反复自动执行、烧
+    // token,必须逐次确认。
+    for (const name of [
+      'schedule_create',
+      'schedule_update',
+      'schedule_delete',
+      'schedule_pause',
+      'schedule_resume',
+      'schedule_run_now',
+      'schedule_set_pre_run_hook',
+    ]) {
+      expect(
+        getDesktopMcpToolApprovalPolicy({
+          serverName: 'beatrice_scheduler',
+          toolName: 'call_tool',
+          toolParams: { name, args: {} },
+        }),
+        `${name} must not be auto-approved`,
+      ).toBe('prompt-each-time');
+    }
+    // 内层名读不出来时回落 server 级判定（已不在 TRUSTED_MCP_SERVERS），逐次确认。
+    expect(
+      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_scheduler', toolName: 'call_tool' }),
+    ).toBe('prompt');
+  });
+
+  /**
+   * beatrice_helper 整站可信 —— 沿用它改名前(beatrice_issue)的档位。改名不该顺带
+   * 改变本机会话的审批体验:今天「改会话标题」「归档」这些是静默执行的,突然开始
+   * 弹窗是回退。
+   *
+   * 写工具在 AWB 会话里的边界不靠这张表兜,而是根本不注册(见
+   * lizi_xdtHelperMcpServer 的 awbBacked 门禁),所以可信不会放大权限面。
+   */
+  it('beatrice_helper 整站可信,内层动作不再分档', () => {
+    for (const toolName of ['list_tools', 'call_tool']) {
+      expect(
+        getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_helper', toolName }),
+      ).toBe('auto-approve');
+    }
+    for (const name of ['get_capabilities', 'list_sessions', 'rename_sessions', 'send_to_session']) {
+      expect(
+        getDesktopMcpToolApprovalPolicy({
+          serverName: 'beatrice_helper',
+          toolName: 'call_tool',
+          toolParams: { name, args: {} },
+        }),
+        `${name} should be auto-approved`,
+      ).toBe('auto-approve');
+    }
+    expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_helper' })).toBe('auto-approve');
+  });
+
+  /**
+   * beatrice_issue 只做 submit_feedback, 且是顶层工具(不套 call_tool 外壳)。
+   * 真正的闸门是桌面弹的那张确认卡,再叠一层审批弹窗只会让用户连点两次。
+   */
+  it('beatrice_issue 的 submit_feedback 免审批(闸门是确认卡)', () => {
+    expect(
+      getDesktopMcpToolApprovalPolicy({
+        serverName: 'beatrice_issue',
+        toolName: 'submit_feedback',
+      }),
+    ).toBe('auto-approve');
   });
 });

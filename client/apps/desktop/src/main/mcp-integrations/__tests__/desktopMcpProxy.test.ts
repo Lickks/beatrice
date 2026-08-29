@@ -22,6 +22,11 @@ vi.mock('../../logger.js', () => ({
 }));
 
 import {
+  BEATRICE_ISSUE_MCP_SERVER,
+  CALLBACK_MCP_SERVERS,
+} from '@cindy/maker-cc-manager';
+
+import {
   disposeDesktopMcpProxySession,
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
@@ -176,7 +181,7 @@ describe('handleDesktopMcpProxy', () => {
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
     const result = await handleDesktopMcpProxy(
-      { sessionId: 's-4', server: 'beatrice_memory', op: 'listTools' },
+      { sessionId: 's-4', server: 'cindy_orca', op: 'listTools' },
       { workingDir: 'awb://demo' },
     );
 
@@ -259,6 +264,27 @@ describe('isDesktopMcpProxyEnabled', () => {
     expect(isDesktopMcpProxyEnabled('beatrice_browser', { sessionId: 's', workingDir: '' })).toBe(false);
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
-    expect(isDesktopMcpProxyEnabled('beatrice_memory', { sessionId: 's', workingDir: '' })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('cindy_orca', { sessionId: 's', workingDir: '' })).toBe(false);
+  });
+
+  /**
+   * 两份名单必须同进同退, 否则是**静默死壳**:CALLBACK_MCP_SERVERS 决定 daemon
+   * 给不给节点侧空壳注回连坐标、空壳自己认不认这个 --server 名; PROXYABLE_SERVERS
+   * 决定桌面收到请求后放不放行。只加前者 → 节点上起了个工具面, 每次调用被桌面
+   * 拒掉; 只加后者 → 桌面白等, 节点根本没这个 server。
+   *
+   * beatrice_issue 是唯一的例外: 它是节点侧 bundle 自己转发确认卡, 不走
+   * provider 透传, 所以在回连名单里但不在桌面白名单里。
+   */
+  it('回连名单与桌面透传白名单同进同退(beatrice_issue 除外)', () => {
+    const { provider } = buildProvider({ enabled: () => true });
+    setDesktopMcpProxyProviderResolver(() => provider as never);
+    for (const server of CALLBACK_MCP_SERVERS) {
+      if (server === BEATRICE_ISSUE_MCP_SERVER) continue;
+      expect(
+        isDesktopMcpProxyEnabled(server, { sessionId: 's', workingDir: '' }),
+        `${server} 在 CALLBACK_MCP_SERVERS 里但不在 PROXYABLE_SERVERS 里`,
+      ).toBe(true);
+    }
   });
 });

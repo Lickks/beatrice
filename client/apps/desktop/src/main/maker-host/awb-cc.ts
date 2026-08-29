@@ -21,9 +21,12 @@
 import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
+  BEATRICE_DOCS_MCP_SERVER,
+  BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  BEATRICE_SCHEDULER_MCP_SERVER,
   type ApprovalRequestParams,
   type ApprovalRequestResult,
   type IssueSubmitParams,
@@ -93,6 +96,9 @@ const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  BEATRICE_SCHEDULER_MCP_SERVER,
+  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_DOCS_MCP_SERVER,
 ];
 
 function requireAwbClient(): AwbHttpClient {
@@ -405,9 +411,10 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
-  // 桌面能力(beatrice_browser / beatrice_computer):只在用户开着对应开关时注入。
-  // 关着时整个不出现 —— 让模型看见一个只会回 CAPABILITY_DISABLED 的工具面
-  // 毫无意义。电脑自动化默认就是关的,所以多数会话只会看到浏览器那一个。
+  // 桌面能力(浏览器/电脑/本机命令/记忆/Scheduler/Helper/文档工具):只在用户
+  // 开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
+  // CAPABILITY_DISABLED 的工具面毫无意义。电脑自动化默认就是关的,所以多数
+  // 会话不会看到全部七个。
   const injectedCapabilities: string[] = [];
   for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
     // beatrice_memory 多一道 per-session 闸门:提示词侧按 maker-core 归一后的

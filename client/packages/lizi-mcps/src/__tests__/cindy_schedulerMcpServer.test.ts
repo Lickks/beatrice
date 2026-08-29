@@ -15,7 +15,7 @@
  *       * SCHEDULER_NOT_READY — getScheduler() 抛 'scheduler not started'
  *
  * 不 cover 的边界（仍需在 desktop 端到端验证）：
- *   - cc / codex agent 把 cindy_scheduler provider 拼进 mcpServers config 的 spawn 链
+ *   - cc / codex agent 把 beatrice_scheduler provider 拼进 mcpServers config 的 spawn 链
  *   - 真 LLM 模型在对话里能 discovery 并调用这些 tool
  *   - GUI 列表 onEvent 推送实时刷新
  */
@@ -214,7 +214,7 @@ function parseToolResult(result: { content: unknown[]; isError?: boolean }): {
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
-describe('cindy_scheduler MCP server (in-process smoke)', () => {
+describe('beatrice_scheduler MCP server (in-process smoke)', () => {
   let h: Harness;
 
   beforeEach(async () => {
@@ -747,7 +747,7 @@ describe('cindy_scheduler MCP server (in-process smoke)', () => {
   });
 });
 
-describe('cindy_scheduler MCP server — SCHEDULER_NOT_READY', () => {
+describe('beatrice_scheduler MCP server — SCHEDULER_NOT_READY', () => {
   it('returns SCHEDULER_NOT_READY when getScheduler() throws "scheduler not started"', async () => {
     const h = await makeHarness({ schedulerNotReady: true });
     const result = await h.client.callTool({
@@ -1051,6 +1051,91 @@ describe('schedule_create — bindToCurrentSession', () => {
     const env = await callCreate(registry, { targetSessionId: 'sess-explicit' });
     expect(env.ok).toBe(true);
     expect(created.input?.targetSessionId).toBe('sess-explicit');
+  });
+});
+
+// ── schedule_create: AWB-backed 会话拒绝 script 模式 ───────────────────────────
+//
+// script 模式由桌面宿主直接 spawn 命令,cwd 必须是本机真实目录;AWB / SSH 项目的
+// 工作区在 Beatrice Server 上(`awb://…` 逻辑路径),创建了每轮 fire 都会失败。
+// SSH 项目同样是 AWB 项目,必须一起覆盖。
+
+describe('schedule_create — AWB-backed 会话的 script 模式门禁', () => {
+  function setup(ctx: Partial<LiziMcpSessionContext>) {
+    const created: { input?: unknown } = {};
+    const registry = new SchedulerToolRegistry();
+    registerScheduleCreateTool(
+      registry,
+      {
+        getScheduler: () =>
+          ({
+            create: (input: unknown) => {
+              created.input = input;
+              return { id: 'new-sched' };
+            },
+          }) as never,
+      },
+      () => ({ agentKind: 'claude-code', workingDir: '/x', ...ctx }) as LiziMcpSessionContext,
+    );
+    return { created, registry };
+  }
+
+  const scriptArgs = {
+    name: 't',
+    cronExpr: '*/10 * * * *',
+    timezone: 'Asia/Shanghai',
+    recurring: true,
+    agentKind: 'claude-code',
+    notify: { desktop: true, feishu: false },
+    executionMode: 'script',
+    scriptConfig: { command: 'node check.mjs', capabilities: [] },
+  };
+
+  async function call(registry: SchedulerToolRegistry, args: Record<string, unknown>) {
+    const res = await registry.call('schedule_create', args);
+    return JSON.parse((res.content[0] as { text: string }).text) as {
+      ok: boolean;
+      code?: string;
+      message?: string;
+    };
+  }
+
+  it.each([
+    ['AWB 项目', { workingDir: 'awb://default' }],
+    ['SSH 项目', { workingDir: 'ssh://web-1/srv/app' }],
+    ['bridge 恢复的 ctx 只带 remoteHostId', { workingDir: '/x', remoteHostId: 'awb' }],
+  ])('%s 建 script 任务 → INVALID_PARAMS,不落库', async (_label, ctx) => {
+    const { created, registry } = setup(ctx);
+    const env = await call(registry, { ...scriptArgs, workingDir: ctx.workingDir });
+    expect(env.ok).toBe(false);
+    expect(env.code).toBe('INVALID_PARAMS');
+    // 话术要让模型能如实转告用户:说清为什么不行 + 两条出路。
+    expect(env.message).toMatch(/本机项目目录/);
+    expect(env.message).toMatch(/agent 模式/);
+    expect(created.input).toBeUndefined();
+  });
+
+  it('AWB 会话的 agent 模式不受影响(照常放行 awb:// 工作目录)', async () => {
+    const { created, registry } = setup({ workingDir: 'awb://default' });
+    const env = await call(registry, {
+      name: 't',
+      prompt: '看下 CI',
+      cronExpr: '*/10 * * * *',
+      timezone: 'Asia/Shanghai',
+      recurring: true,
+      agentKind: 'claude-code',
+      notify: { desktop: true, feishu: false },
+      workingDir: 'awb://default',
+    });
+    expect(env.ok).toBe(true);
+    expect(created.input).toBeDefined();
+  });
+
+  it('本机会话的 script 模式照常放行', async () => {
+    const { created, registry } = setup({ workingDir: '/repo' });
+    const env = await call(registry, { ...scriptArgs, workingDir: '/repo' });
+    expect(env.ok).toBe(true);
+    expect(created.input).toBeDefined();
   });
 });
 

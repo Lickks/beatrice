@@ -20,8 +20,11 @@ import type { LiziMcpProvider, LiziMcpSessionContext } from '@cindy/mcps';
 import {
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
+  BEATRICE_DOCS_MCP_SERVER,
+  BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  BEATRICE_SCHEDULER_MCP_SERVER,
   MCP_PROXY_LIST_TOOLS_TIMEOUT_MS,
   type McpProxyParams,
   type McpProxyResult,
@@ -45,6 +48,9 @@ const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  BEATRICE_SCHEDULER_MCP_SERVER,
+  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_DOCS_MCP_SERVER,
 ]);
 
 /** 能力被关时给模型的话术。按 server 分开写 —— 用户要去点的开关不是同一个。 */
@@ -57,6 +63,15 @@ const DISABLED_HINTS: Record<string, string> = {
     '用户当前关闭了本机命令执行(设置 →「内置工具」→「本机命令执行」)。请如实转告用户,不要重试。',
   [BEATRICE_MEMORY_MCP_SERVER]:
     '用户当前关闭了 Beatrice 记忆(设置 →「个性化」→「记忆」)。请如实转告用户,不要重试。',
+  // scheduler / xdt_helper 是 essential plugin(见 plugins/types.ts),用户没有
+  // 关它们的开关 —— 这两条正常打不到,只在 registry 异常时兜底。所以不能写成
+  // 「用户关掉了,去设置里打开」,那会把用户支去找一个不存在的按钮。
+  [BEATRICE_SCHEDULER_MCP_SERVER]:
+    '自动化任务能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
+  [BEATRICE_HELPER_MCP_SERVER]:
+    '会话查询能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
+  [BEATRICE_DOCS_MCP_SERVER]:
+    '用户当前关闭了文档工坊(设置 →「内置工具」→「文档工坊」)。请如实转告用户,不要重试。',
 };
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;

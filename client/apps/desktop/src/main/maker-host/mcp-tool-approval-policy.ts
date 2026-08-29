@@ -55,17 +55,18 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'cindy_ios_simulator::list_tools',
   'beatrice_computer::list_tools',
   'cindy_feishu_bot::list_tools',
-  'cindy_scheduler::list_tools',
+  'beatrice_scheduler::list_tools',
   'cindy_ssh::list_tools',
   'beatrice_issue::list_tools',
   'beatrice_ssh::list_tools',
-  // cindy_docs 六个工具顶层暴露(2026-08-21)。两个只读工具免审批:路径由
+  // beatrice_docs 六个工具顶层暴露(2026-08-21)。两个只读工具免审批:路径由
   // cindy-docs/_paths.ts 钳制在会话 workingDir 内,不写盘、不出境。inspect_pdf
   // 尤其要免审批 —— 它是「出完 PDF 回读自检」闭环的一步,卡审批模型就会跳过自检
   // 直接交付。四个落盘工具(make_docx/make_pptx/make_xlsx/render_pdf)不在此表。
-  'cindy_docs::read_sheet',
-  'cindy_docs::inspect_pdf',
+  'beatrice_docs::read_sheet',
+  'beatrice_docs::inspect_pdf',
   'beatrice_memory::list_tools',
+  'beatrice_helper::list_tools',
   'cindy_contacts::list_tools',
   'cindy_slack::slack_status',
 ]);
@@ -77,6 +78,10 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
  * 已完成权限 review。SSH（在已配置主机上跑任意命令）、插件宿主 `cindy`
  * （`ghost_call` 转发到第三方插件沙箱）与第三方 server 都不在表内，继续逐次确认；
  * Contacts 走 inner-tool 细粒度策略。
+ *
+ * beatrice_scheduler 同样不在表内：建/改/删定时任务是会在用户不在场时反复自动
+ * 执行、且会持续消耗 token/算力的动作，不该由模型静默拍板；只有 list/get/list_runs
+ * 这类只读查询免批（见 readBeatriceSchedulerInnerCall）。
  */
 const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'cindy_android',
@@ -84,9 +89,14 @@ const TRUSTED_MCP_SERVERS: ReadonlySet<string> = new Set([
   'beatrice_computer',
   'cindy_feishu_bot',
   'cindy_slack',
-  'cindy_scheduler',
   'beatrice_memory',
+  // beatrice_issue 只做一件事:把 /issue 的 submit_feedback 转回桌面弹确认卡。
+  // 真正的闸门是那张卡(用户可改可取消),不是审批弹窗,再叠一层只会连点两次。
   'beatrice_issue',
+  // beatrice_helper 是会话自省与历史查询。整站可信沿用它改名前(beatrice_issue)
+  // 的档位 —— 改名不该顺带改变本机会话的审批体验。AWB 会话只注册只读类目
+  // (见 lizi_xdtHelperMcpServer 的 awbBacked 门禁),可信不会放大权限面。
+  'beatrice_helper',
   'cindy_orca',
   // worker → lead 回报通道。执行边界在工具内部 fail-closed
   // (resolveWorkerLink 按 session ctx 校验 worker link 归属), 逐次弹窗只会
@@ -144,22 +154,42 @@ function readIOSSimulatorInnerCall(
 }
 
 /**
- * beatrice_ssh 的渐进式调用：list_tools+call_tool 外壳下藏着真正的 ssh 动作。
- * 读出内层 name：ssh_list_hosts / ssh_host_status（只读）应免批，ssh_exec（在已
- * 配置主机上执行任意命令）逐次确认。读不出时返回 undefined → 回落 server 级判定
- * （beatrice_ssh 不在 TRUSTED_MCP_SERVERS，会弹窗，fail 安全）。
+ * 渐进式 server（list_tools + call_tool 外壳）的内层动作名。外层 call_tool 的
+ * 描述说不清真实权限——真正要审的是 args.name 里那个动作，所以三个渐进式 server
+ * 都得先把它读出来再判档。
+ *
+ * 读不出时返回 undefined → 回落 server 级判定。这三个 server 都不在
+ * TRUSTED_MCP_SERVERS，回落即弹窗，fail 安全。
  */
-function readBeatriceSshInnerCall(
+function readProgressiveInnerToolName(
   context: McpToolApprovalContext,
-): { name: string | undefined } | undefined {
-  if (context.serverName !== 'beatrice_ssh') return undefined;
-  if (context.toolName !== 'call_tool' && context.toolName !== undefined) {
-    return undefined;
-  }
+  server: string,
+): string | undefined {
+  if (context.serverName !== server) return undefined;
+  // Codex 的 elicitation 会省略 toolName，此时按 call_tool 处理（外壳只有这一个可调动作）。
+  if (context.toolName !== 'call_tool' && context.toolName !== undefined) return undefined;
   const params = readJsonObject(context.toolParams);
   const rawName = typeof params?.name === 'string' ? params.name.trim() : '';
-  return { name: rawName || undefined };
+  return rawName || undefined;
 }
+
+/**
+ * 各渐进式 server 的免批内层动作。**只列纯只读**，其余一律逐次确认——包括没在
+ * 表里的新工具，加工具默认落进"要审"那一侧。
+ *
+ *   beatrice_ssh       只读发现 / 状态；ssh_exec（在已配置主机上跑任意命令）、
+ *                      ssh_download / ssh_upload 都要审。
+ *   beatrice_scheduler create / update / delete / pause / resume / run_now /
+ *                      set_pre_run_hook 会改变任务状态，进而在用户不在场时反复
+ *                      自动执行并持续烧 token，不该由模型静默拍板。
+ *
+ * beatrice_helper 不在这里:它整站可信(见 TRUSTED_MCP_SERVERS),不需要按内层
+ * 动作分档。
+ */
+const PROGRESSIVE_READ_ONLY_INNER_TOOLS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['beatrice_ssh', new Set(['ssh_list_hosts', 'ssh_host_status'])],
+  ['beatrice_scheduler', new Set(['schedule_list', 'schedule_get', 'schedule_list_runs'])],
+]);
 
 /**
  * 设备级动作必须自带它要操作的那条 owned instance 路由。
@@ -248,15 +278,9 @@ export function getDesktopMcpToolApprovalPolicy(
       ? 'auto-approve'
       : 'prompt-each-time';
   }
-  const beatriceSshCall = readBeatriceSshInnerCall(context);
-  if (beatriceSshCall?.name) {
-    // 只读发现 / 状态工具免批；ssh_exec（执行任意命令）、ssh_download（
-    // 远端→工作区）、ssh_upload（工作区→远端）都逐次确认。
-    const inner = beatriceSshCall.name;
-    if (inner === 'ssh_list_hosts' || inner === 'ssh_host_status') {
-      return 'auto-approve';
-    }
-    return 'prompt-each-time';
+  for (const [server, readOnly] of PROGRESSIVE_READ_ONLY_INNER_TOOLS) {
+    const inner = readProgressiveInnerToolName(context, server);
+    if (inner) return readOnly.has(inner) ? 'auto-approve' : 'prompt-each-time';
   }
   const iosSimulatorCall = readIOSSimulatorInnerCall(context);
   if (iosSimulatorCall) {

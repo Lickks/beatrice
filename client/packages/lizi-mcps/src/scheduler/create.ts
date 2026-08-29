@@ -17,6 +17,7 @@ import { z } from 'zod';
 
 import { AGENT_KIND, EFFORT, EXECUTION_MODE, SCRIPT_CAPABILITY } from './_enums.js';
 import { assertCronAndTimezoneValid, withScheduler } from './_shared.js';
+import { isAwbBackedLiziSession } from '../lizi_xdtHelperMcpServer.js';
 import type { LiziMcpSessionContext, SchedulerMcpDeps } from '../types.js';
 import type { SchedulerToolRegistry } from '../cindy_schedulerToolRegistry.js';
 import type { CreateScheduleInput } from '@cindy/maker-scheduler';
@@ -172,6 +173,20 @@ export function registerScheduleCreateTool(
         if ((input.executionMode ?? 'agent') === 'script') {
           if (!input.scriptConfig?.command?.trim()) {
             throw new Error('invalid request: executionMode="script" 需要 scriptConfig.command');
+          }
+          // AWB-backed 会话(AWB 项目 / SSH 项目)的工作目录是 `awb://…` 逻辑路径,
+          // 真实文件在 Beatrice Server 上;而 script 模式是宿主(桌面端)直接 spawn
+          // 命令、cwd 必须是本机真实目录 —— 两者对不上,创建了也只会每轮 fire 失败。
+          // 所以在这里就拒掉,并把原因写成模型能直接转告用户的话。
+          // 口径复用 isAwbBackedLiziSession: 不能写 remoteHostId === 'awb',那会把
+          // SSH 项目整类漏掉(它们同样跑在 Server 的 scratch 工作区里)。
+          if (isAwbBackedLiziSession(getSessionContext?.() ?? {})) {
+            throw new Error(
+              'invalid request: 定时任务的脚本模式(executionMode="script")需要本机项目目录,' +
+                '而当前会话的工作区在 Beatrice Server 上,宿主无法用它作为 cwd 执行脚本。' +
+                '请改用 agent 模式(executionMode 省略或 "agent",把要做的事写进 prompt),' +
+                '或在一个本机项目会话里创建这条脚本任务。',
+            );
           }
           if (!(input.workingDir ?? '').trim()) {
             throw new Error('invalid request: executionMode="script" 需要 workingDir(本地项目绝对路径)');

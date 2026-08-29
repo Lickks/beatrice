@@ -530,6 +530,24 @@ export const BEATRICE_HOST_MCP_SERVER = 'beatrice_host';
 export const BEATRICE_MEMORY_MCP_SERVER = 'beatrice_memory';
 
 /**
+ * 自动化任务的 MCP server 名。任务数据与触发时钟都在桌面 SQLite, 节点上没有
+ * 调度器, 只能透传回桌面执行。
+ */
+export const BEATRICE_SCHEDULER_MCP_SERVER = 'beatrice_scheduler';
+
+/**
+ * 会话自省 / 历史查询的 MCP server 名。会话与消息全在桌面 SQLite, 与 agent
+ * 跑在哪台机器无关。
+ */
+export const BEATRICE_HELPER_MCP_SERVER = 'beatrice_helper';
+
+/**
+ * 文档生成的 MCP server 名。渲染在桌面完成(节点镜像没有字体与 PDF 栈),
+ * 产物再经 fsBridge 传回 AWB 工作区。
+ */
+export const BEATRICE_DOCS_MCP_SERVER = 'beatrice_docs';
+
+/**
  * 回连型 bundle 的 MCP server 名集合。daemon 按这个名单注入回连坐标 env
  * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
  */
@@ -539,6 +557,9 @@ export const CALLBACK_MCP_SERVERS: readonly string[] = [
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
+  BEATRICE_SCHEDULER_MCP_SERVER,
+  BEATRICE_HELPER_MCP_SERVER,
+  BEATRICE_DOCS_MCP_SERVER,
 ];
 
 /** MCP 透传支持的两种操作 —— 就是 MCP 自身的 tools/list 与 tools/call。 */
