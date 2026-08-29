@@ -668,6 +668,7 @@ import {
 } from './orcaManualInterrupt.js';
 import { tryInjectProjectContext } from './projectContextInject.js';
 import { registerMakerSessionCreateHandler } from './sessionCreateHandler.js';
+import { applySideChatForkOrigin } from './sideChatForkOrigin.js';
 import {
   applyPendingAgentSwitchIfIdle,
   applySetModelThenCancelAgentSwitchIntent,
@@ -8224,6 +8225,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           effort: sessions.effort,
           fastMode: sessions.fastMode,
           remoteHostId: sessions.remoteHostId,
+          source: sessions.source,
+          parentSessionId: sessions.parentSessionId,
         })
         .from(sessions)
         .where(eq(sessions.id, sessionId))
@@ -8272,6 +8275,26 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           row.sdkSessionId,
         );
       }
+      // 侧边对话首启:让服务器上的 Claude 从宿主任务的转录分叉出自己的一条。
+      // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,
+      // 再决定要不要改成"分叉宿主"。
+      await applySideChatForkOrigin(row, co, async (hostSessionId) => {
+        const [host] = await db
+          .select({
+            sdkSessionId: sessions.sdkSessionId,
+            workingDir: sessions.workingDir,
+            remoteHostId: sessions.remoteHostId,
+          })
+          .from(sessions)
+          .where(eq(sessions.id, hostSessionId))
+          .limit(1);
+        if (!host) return undefined;
+        if ((host.remoteHostId ?? '').trim() === 'awb') {
+          const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+          return resolveAwbClaudeResumeId(hostSessionId, host.workingDir, host.sdkSessionId);
+        }
+        return claudeResumeSessionId(host.sdkSessionId);
+      });
     } catch {
       // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。
     }

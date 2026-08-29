@@ -18,6 +18,8 @@
  * - systemPrompt.append 由 maker-core 拼接四段(preset / engine / host产品级 / per-call)
  * - vendorOptions.source / forkSession / resumeSessionAt / extraSystemPrompt / onStderrLine
  *   仍然通过 vendorOptions 透传（与 vendor 版语义一致）
+ * - vendorOptions.forkFromSdkSessionId：侧边对话首启时从宿主任务的转录分叉。
+ *   它自带 forkSession 语义（见 buildQuery 内注释），只在本会话尚无 sdkSessionId 时生效
  *
  * 文件结构对标 codex/index.ts，方便对照阅读。
  */
@@ -137,6 +139,7 @@ import {
   resolveEffectiveCredentialModeFromAuthSource,
 } from '../credential-mode.js';
 import { repairForkedClaudeSessionJsonl, type RepairForkedClaudeJsonlResult } from './fork-jsonl-repair.js';
+import { resolveSideChatFork } from './side-chat-fork.js';
 import { ensureClaudeTranscriptInWorkingDir } from './transcript-relocation.js';
 import { findClaudeSessionJsonl } from './claude-projects-fs.js';
 import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js';
@@ -2751,8 +2754,20 @@ export class ClaudeCodeAgent extends BaseAgent {
       const currentSdkEffort = getSdkEffortForModel(mutableModel, mutableEffort);
       const baseResumeAt = vo.resumeSessionAt as string | undefined;
       const baseFork = vo.forkSession as boolean | undefined;
+      // 侧边对话首启: 从宿主任务的转录分叉出属于自己的一条。resume 目标与
+      // forkSession 由 resolveSideChatFork 一并给出, 不给调用方分开取的机会 ——
+      // 一旦 resume 了宿主转录却没 fork, 侧边对话的消息会直接写进主任务的转录。
+      // 只在自己还没有 sdkSessionId 时成立(首轮), 之后自动失效。
+      const sideChatFork = resolveSideChatFork({
+        ownSdkSessionId: sdkSessionId,
+        fresh: extra?.fresh,
+        vendorForkFrom: vo.forkFromSdkSessionId,
+      });
+      const forkFromSdkSid = sideChatFork.forkFrom;
       const finalResumeAt = extra?.fresh ? undefined : (extra?.resumeSessionAt ?? baseResumeAt);
-      const finalFork = extra?.fresh ? false : (extra?.forkSession ?? baseFork);
+      const finalFork = extra?.fresh
+        ? false
+        : (extra?.forkSession ?? (sideChatFork.forkSession ? true : baseFork));
       const mcpServers = buildMcpServers();
       // ── 智能通讯录两态段: 紧跟 buildMcpServers 求值, prompt 状态与本次 build
       // 实际生效的工具面对齐(rewind/fresh 重建同步跟随), 三种去向:
@@ -2768,8 +2783,9 @@ export class ClaudeCodeAgent extends BaseAgent {
         return registeredMcpServerNames.has('cindy_contacts') ? CONTACTS_RULES_ENABLED : '';
       })();
       // resume 优先用当前的 sdkSessionId (rewind 重启时它指向上一轮 SDK 给的 id);
+      // 其次是侧边对话要分叉的宿主转录(见上方 forkFromSdkSid, 与 forkSession 同生同灭);
       // 缺省回到 startSession 入参的 resumeSessionId (新会话首次起 query 时用)。
-      let resumeSdkSid = sdkSessionId ?? configuredResumeSessionId;
+      let resumeSdkSid = sdkSessionId ?? forkFromSdkSid ?? configuredResumeSessionId;
 
       // ── 远端 cc 分支 (Phase 4.3) ──
       // session 标了 remoteHostId 且 host 注入了 remoteCcQueryFactory → 走远端
