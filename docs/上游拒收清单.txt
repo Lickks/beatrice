@@ -1,0 +1,87 @@
+# Cindy 上游接入 —— 落点拒收清单
+#
+# 由 scripts/upstream_gate.py 读取,两个方向都用同一份:
+#   入口:挑之前判候选 commit,命中 [reject] 直接判 D 档,不进人工/AI 阅读队列
+#   出口:接完之后扫 diff,命中 [reject] 直接失败
+#
+# 路径写成**上游相对路径**(apps/... / packages/...),脚本会自动脱掉本仓的
+# client/ 前缀,所以两边通用。* 匹配任意字符(含 /),不用写 **。
+#
+# 加行的判据只有一条:**这段代码在 AWB 产品模式下不会被执行**。
+# 「看着用不上」不是判据 —— 那是 C 档,交给人判。
+# 误杀了就删掉对应行,不要绕过脚本。
+
+[reject]
+
+# ── 本仓不存在的子系统 ────────────────────────────────────────────────
+apps/mobile/*
+packages/maker-pi-manager/*
+apps/desktop/src/main/vision-bridge/*
+apps/desktop/src/main/contacts/*
+
+# ── Pi / Codex 引擎(产品模式已藏入口,scheduler runner 拒绝 codex)──────
+packages/maker-core/src/agents/pi/*
+packages/maker-core/src/agents/codex/*
+
+# ── device-link / 被控(AWB 编译 flavor 不装载 runtime)─────────────────
+packages/device-link/*
+packages/device-link-protocol/*
+apps/desktop/src/renderer/features/remote-device/*
+
+# ── IM / Cindy 云 IM 通道 ─────────────────────────────────────────────
+packages/lizi-im/*
+packages/wechat-ilink/*
+packages/slack-hook-protocol/*
+apps/desktop/src/renderer/components/feishuBot/*
+apps/desktop/src/renderer/components/settings/ImBotSection.tsx
+apps/desktop/src/renderer/components/settings/ImDefaultSettingsSection.tsx
+
+# ── 语音输入(设置 tab 与输入框按钮都已去掉)───────────────────────────
+packages/voice-input-core/*
+apps/desktop/src/main/voice-input/*
+apps/desktop/src/renderer/voice-input/*
+
+# ── iOS Simulator(内置工具已从 registry 剔除)─────────────────────────
+packages/ios-simulator-runtime/*
+
+# ── Ghost / .cindy 插件市场(/plugins 换成 AwbClaudePluginPage)─────────
+apps/desktop/src/main/ghost-panel-window/*
+packages/cindy-tools/src/ghost/*
+apps/desktop/src/renderer/features/plugin/Ghost*
+apps/desktop/src/renderer/features/plugin/*Marketplace*
+apps/desktop/src/renderer/features/plugin/MarketPluginDetailView.tsx
+
+# ── 已藏的设置项(SettingsView 在产品模式下不渲染)─────────────────────
+apps/desktop/src/renderer/components/settings/CollaborationSection.tsx
+apps/desktop/src/renderer/components/settings/AgentResourceSection.tsx
+apps/desktop/src/renderer/components/settings/GitSafetySection.tsx
+apps/desktop/src/renderer/components/settings/ExperimentalSection.tsx
+apps/desktop/src/renderer/components/settings/SubagentModelSection.tsx
+apps/desktop/src/renderer/components/settings/TerminalShellSection.tsx
+apps/desktop/src/renderer/components/settings/contacts/*
+# 读本机 ~/.ssh 的远程主机页,产品模式换成 AwbRemoteHostsSection
+apps/desktop/src/renderer/components/settings/RemoteSection.tsx
+
+
+# 命中即提示,但不自动判 D —— 这些落点能接,只是照抄一定出事。
+[warn]
+
+# 本仓改名 beatrice-brain,上游落点要人工重映射,别让 cherry-pick 造出旧目录
+apps/desktop/src/main/cindy-brain/*
+apps/desktop/src/renderer/cindy-brain/*
+
+# 迁移必须重编号(手册坑 9):本仓 journal 与上游编号已分叉
+apps/desktop/drizzle/*
+
+# subtree cherry-pick 把大文件整份合空的高发区(手册踩过三次)
+apps/desktop/src/preload/*
+
+
+# 新增行里出现这些符号 = 很可能把已藏引擎/子系统的调用一起带进来了。
+# 只提示,不判 D —— 共享枚举里合法提到 codex/pi 的地方不少。
+[content-warn]
+maker-pi-manager
+@cindy/device-link
+@cindy/voice-input-core
+@cindy/lizi-im
+ios-simulator-runtime

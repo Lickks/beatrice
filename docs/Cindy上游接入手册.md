@@ -74,22 +74,44 @@ git log --format='@@%h|%cs|%s' --name-only --no-merges 764d0b942..upstream/main 
 git diff <sha>^1 <sha>
 ```
 
-### 3. 看单个提交改了什么，挑「要」的
+### 3. 先跑落点闸门，再读剩下的 diff
+
+**不要一上来就逐条读 diff 分档。** 按落点归因的那部分是机械的，先让脚本刷掉：
+
+```bash
+git log --format=%h 764d0b942..upstream/main -- apps/desktop packages \
+  | xargs scripts/upstream_gate.py check
+```
+
+判据是 [`上游拒收清单.txt`](上游拒收清单.txt)，输出三种判定：
+
+| 判定 | 含义 | 怎么处理 |
+|---|---|---|
+| `REJECT` | 落点在产品模式下不会被执行（已藏入口 / 本仓没有的子系统 / 已换 flavor 的 runtime） | 直接进 D 档，**不用读 diff** |
+| `WARN` | 能接，但照抄一定出事（drizzle 编号、`cindy-brain` 改名、preload 合空） | 读 diff，按手册对应的坑处理 |
+| `REVIEW` | 没命中任何规则 | 读 diff，按下面四档判 |
+
+清单误杀了就删掉对应行，不要绕过脚本跑。往清单里加行的判据只有一条：**这段代码在
+AWB 产品模式下不会被执行**；「看着用不上」不是判据，那是 C 档。
+
+只对 `REVIEW` 的提交跑：
 
 ```bash
 git show <commit-sha> -- apps/desktop packages
 ```
 
-按四档筛：
-
 | 档 | 含义 | 例子 |
 |---|---|---|
-| **要** | 与 AWB 无关的纯稳定性 / 安全 / 小修复 | 内存 fail-closed、用量快照、续跑修复 |
-| **改写后要** | 功能有用，但必须接到 AWB 目录 / 账号登录 / cc-mgr 协议 | 模型目录、审批确认卡、图片附件 |
-| **以后再说** | 有用但不急，或体积大 / 冲突面大 | 插件批准 receipt、auto-review、侧栏重设计 |
-| **不要** | 与产品路线冲突 | IM（飞书/微信）、Cindy 云订阅、SSH remote、移动端 |
+| **A 要** | 与 AWB 无关的纯稳定性 / 安全 / 小修复 | 内存 fail-closed、用量快照、续跑修复 |
+| **B 改写后要** | 功能有用，但必须接到 AWB 目录 / 账号登录 / cc-mgr 协议 | 模型目录、审批确认卡、图片附件 |
+| **C 以后再说** | 有用但不急，或体积大 / 冲突面大 | 插件批准 receipt、auto-review、侧栏重设计 |
+| **D 不要** | 与产品路线冲突 | IM（飞书/微信）、Cindy 云订阅、SSH remote、移动端 |
 
-「不要」不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个主题，改档并记录。
+**默认落 C。** 要升 A/B，必须先写出「这段代码在产品模式下会被哪条路径执行」——
+不是「这个功能看着有用」。写不出执行路径的一律留 C，宁可少接。反过来的默认
+（找不到反对理由就接）是过去接进一堆用不上的功能、然后出问题的直接原因。
+
+D 档不是永远拉黑，只是默认不进 Beatrice；以后若决定吃某个主题，改档并记录。
 
 ### 4. 开分支，cherry-pick 选中项
 
@@ -109,6 +131,15 @@ git cherry-pick -x -X subtree=client <commit-sha>
 - 解完 `git add` 后 `git cherry-pick --continue`。
 
 ### 6. 验证 + 并回 + 推送
+
+先跑出口闸门。它拦的不是编译错误，是**接进来了产品模式下不执行的代码**——解冲突时
+「我们侧为空、上游侧有内容就整块取 theirs」最容易在这里漏：
+
+```bash
+scripts/upstream_gate.py diff Beatrice..HEAD    # 命中 REJECT 退出码 1
+```
+
+只对上游接入分支跑；我们自己改门禁代码（藏新入口）时命中属正常，不要跑这条。
 
 **基线对比是唯一可信的验收口径。** 本仓 typecheck 和单测都有大量存量失败，只看「有没有报错」必然误判——要比的是**接入前后的失败集合是否逐条一致**。
 
@@ -144,7 +175,7 @@ git push origin Beatrice
 5. **`cross-env` 依赖链**：若桌面 typecheck 报 `'cross-env' 不是内部或外部命令`，说明 node_modules 链接丢了，先 `pnpm install --frozen-lockfile`（需先杀掉 electron 进程再装，否则 EPERM）。
 6. **桌面重启**：合完必须按 AGENTS.md 清 Vite 缓存并完整重启，只热更新不够。
 7. **`git apply --check` 一律假报失败**：无共同祖先，它不做三方合并。判干净度只能用三方合并口径：`git merge-file --diff3 <(git show HEAD:client/<路径>) <(git show <sha>^:<上游路径>) <(git show <sha>:<上游路径>)`，merge commit 用 `<sha>^1` 当 base。
-8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Codex/Pi 调用，打进来是死代码。定档前先确认这段代码在产品模式下真的会执行。
+8. **零冲突 ≠ 能用**：上游改动可能落在 AWB 已藏的入口、被 `process.platform` 挡掉、或只被 Codex/Pi 调用，打进来是死代码。已藏入口和缺失子系统由 `scripts/upstream_gate.py` 机械拦下；`process.platform` 和「只被 Codex/Pi 调用」这两类脚本看不出来，仍要人工确认这段代码在产品模式下真的会执行。
 9. **drizzle 迁移编号**：本仓 journal 止于 `0091`，上游带 `0090`/`0093`/`0095`/`0096`。直接接会让 `schema_version` 跳号，把我们自己的迁移永久跳过。**任何带 migration 的提交都要重编号。**
 10. **上游测试会带进我们没有的能力**：解冲突时若「我们侧为空、上游侧有内容」就整块取 theirs，很容易把上游独有特性的用例一起带进来（实测带进 8 个依赖 `requestGracefulStop` 的用例、6 个依赖计数器型 `pendingTaskWake` 的用例）。合完先看这个提交**自己**改了哪些用例：`git show <sha> -- <测试文件> | grep '^+.*it('`。
 11. **`client/apps/mobile`**：本仓没有移动端。上游提交里的移动端文件一律丢弃，别让 cherry-pick 凭空造出这个目录。
