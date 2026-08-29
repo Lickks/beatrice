@@ -567,7 +567,7 @@ export function useSidebarFilter(
   const isSessionContentFiltered =
     status !== 'active' || projects !== 'all' || vendor !== 'all' || lastActivity !== 'all';
 
-  const isFilterActive = isSessionContentFiltered || groupBy !== 'project' || sortBy !== 'recency';
+  const isFilterActive = isSessionContentFiltered || groupBy !== 'project' || sortBy !== 'priority';
 
   return {
     status,

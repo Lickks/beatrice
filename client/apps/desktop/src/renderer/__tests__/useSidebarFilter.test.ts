@@ -234,8 +234,8 @@ describe('loadSortBy', () => {
   beforeEach(() => installMemoryLocalStorage());
   afterEach(() => uninstallLocalStorage());
 
-  it("defaults to 'recency' when storage is empty", () => {
-    expect(loadSortBy()).toBe('recency');
+  it("defaults to 'priority' when storage is empty", () => {
+    expect(loadSortBy()).toBe('priority');
   });
 
   it('returns persisted sort modes', () => {
@@ -245,27 +245,27 @@ describe('loadSortBy', () => {
     expect(loadSortBy()).toBe('recency');
   });
 
-  it("falls back to 'recency' on illegal value", () => {
+  it("falls back to the default on illegal value", () => {
     localStorage.setItem(SORT_BY_KEY, 'project');
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
   });
 
-  it("falls back to 'recency' on the removed 'alphabetic' legacy value", () => {
+  it("falls back to the default on the removed 'alphabetic' legacy value", () => {
     // 侧边栏重设计裁决:按名称排序已删除;老用户存量值静默回退默认。
     localStorage.setItem(SORT_BY_KEY, 'alphabetic');
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
   });
 
-  it("falls back to 'recency' on the removed 'time' (oldest-first) legacy value", () => {
-    // 2026-08-12 用户裁决:「最早优先」删除,时间排序只保留最近活动在前一档;
-    // 存量值静默回退到 recency(菜单文案「按时间排序」)。
+  it("falls back to the default on the removed 'time' (oldest-first) legacy value", () => {
+    // 「最早优先」已删除,时间排序只保留最近活动在前一档;存量 'time' 不在合法集合内,
+    // 静默回退当前默认(优先级)。
     localStorage.setItem(SORT_BY_KEY, 'time');
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
   });
 
-  it("returns 'recency' when localStorage is unavailable", () => {
+  it("returns the default when localStorage is unavailable", () => {
     uninstallLocalStorage();
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
   });
 });
 
@@ -287,7 +287,8 @@ describe('loadProjectOrder', () => {
   it("maps leftover sortBy=manual to custom when projectOrder is unset", () => {
     localStorage.setItem(SORT_BY_KEY, 'manual');
     expect(loadProjectOrder()).toBe('custom');
-    expect(loadSortBy()).toBe('recency');
+    // 'manual' 不在合法集合内,未迁移前读到的是默认档。
+    expect(loadSortBy()).toBe('priority');
   });
 });
 
@@ -295,12 +296,13 @@ describe('migrateLegacyManualSort', () => {
   beforeEach(() => installMemoryLocalStorage());
   afterEach(() => uninstallLocalStorage());
 
-  it('rewrites sortBy=manual to recency + custom project order', () => {
+  it('rewrites sortBy=manual to the default sort + custom project order', () => {
     localStorage.setItem(SORT_BY_KEY, 'manual');
     migrateLegacyManualSort();
-    expect(localStorage.getItem(SORT_BY_KEY)).toBe('recency');
+    // 写回的是当前默认档,不是写死的某一档 —— 被迁移的老用户与新用户第一屏一致。
+    expect(localStorage.getItem(SORT_BY_KEY)).toBe('priority');
     expect(localStorage.getItem(PROJECT_ORDER_KEY)).toBe('custom');
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
     expect(loadProjectOrder()).toBe('custom');
   });
 
@@ -308,7 +310,7 @@ describe('migrateLegacyManualSort', () => {
     localStorage.setItem(SORT_BY_KEY, 'manual');
     persistProjectOrder('activity');
     migrateLegacyManualSort();
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
     expect(loadProjectOrder()).toBe('activity');
   });
 
@@ -316,7 +318,7 @@ describe('migrateLegacyManualSort', () => {
     localStorage.setItem(SORT_BY_KEY, 'manual');
     persistProjectOrder('custom');
     expect(loadProjectOrder()).toBe('custom');
-    expect(loadSortBy()).toBe('recency');
+    expect(loadSortBy()).toBe('priority');
   });
 
   it('keeps sortBy=manual when projectOrder write fails so the next launch can retry', () => {

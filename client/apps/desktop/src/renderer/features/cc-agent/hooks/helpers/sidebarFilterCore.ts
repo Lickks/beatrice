@@ -446,27 +446,32 @@ export function persistLastActivity(lastActivity: FilterLastActivity): void {
 /* ============================== sortBy load/persist ============================== */
 
 const SORT_BY_VALUES: ReadonlySet<string> = new Set<FilterSortBy>(['recency', 'priority']);
+
+/** 默认排序档。loadSortBy 的兜底与 migrateLegacyManualSort 的写回共用同一个值。 */
+const DEFAULT_SORT_BY: FilterSortBy = 'priority';
 const PROJECT_ORDER_VALUES: ReadonlySet<string> = new Set<FilterProjectOrder>([
   'activity',
   'custom',
 ]);
 
 /**
- * 读 sortBy。已删除的 'alphabetic' / 'time' / 'manual' 存量值不在合法集合内，
- * 自动回退 'recency'。旧 'manual' 的项目序由 loadProjectOrder / migrateLegacyManualSort 接手。
+ * 读 sortBy。默认「优先级」——等回复 / 未读 / 运行中的任务排在前面，是工作台
+ * 语义下更有用的第一屏。已删除的 'alphabetic' / 'time' / 'manual' 存量值不在合法
+ * 集合内，自动回退默认；旧 'manual' 的项目序由 loadProjectOrder /
+ * migrateLegacyManualSort 接手。
  */
 export function loadSortBy(): FilterSortBy {
   const storage = safeStorage();
-  if (!storage) return 'recency';
+  if (!storage) return DEFAULT_SORT_BY;
   let raw: string | null = null;
   try {
     raw = storage.getItem(SORT_BY_KEY);
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read sortBy:', err);
-    return 'recency';
+    return DEFAULT_SORT_BY;
   }
   if (raw && SORT_BY_VALUES.has(raw)) return raw as FilterSortBy;
-  return 'recency';
+  return DEFAULT_SORT_BY;
 }
 
 export function persistSortBy(sortBy: FilterSortBy): void {
@@ -509,7 +514,11 @@ export function persistProjectOrder(projectOrder: FilterProjectOrder): boolean {
   }
 }
 
-/** 把存量 sortBy=manual 写成 recency + projectOrder=custom,只在存储里还是旧值时写一次。 */
+/**
+ * 把存量 sortBy=manual 写成「当前默认排序 + projectOrder=custom」,只在存储里还是
+ * 旧值时写一次。写默认值而不是写死某一档:否则默认改动之后,被迁移的老用户会
+ * 停在一个已经不是默认的排序上,和新用户看到的第一屏不一致。
+ */
 export function migrateLegacyManualSort(): void {
   const storage = safeStorage();
   if (!storage) return;
@@ -526,11 +535,11 @@ export function migrateLegacyManualSort(): void {
   // persistProjectOrder 失败会吞异常;若这时仍写 recency,下次启动既不会重试,
   // leftover 映射也丢了,已有手动序会被当成 activity。
   if (existingProjectOrder && PROJECT_ORDER_VALUES.has(existingProjectOrder)) {
-    persistSortBy('recency');
+    persistSortBy(DEFAULT_SORT_BY);
     return;
   }
   if (!persistProjectOrder('custom')) return;
-  persistSortBy('recency');
+  persistSortBy(DEFAULT_SORT_BY);
 }
 
 /* ============================== taskInfo load/persist ============================== */
