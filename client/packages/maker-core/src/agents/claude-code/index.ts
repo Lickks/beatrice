@@ -5233,16 +5233,19 @@ export class ClaudeCodeAgent extends BaseAgent {
         releaseCancellationRebuildGate?.();
       }
     }
-    // **Remote attachment guard**: 远端 session 的 cc 进程跑在 SSH/AWB host 上。
-    // 只拦「控制端本机路径」；已 stage 的工作区相对路径、远端绝对路径
-    // （/data/operators/...、/home/... 远端 home、uploads/...）一律放行。
+    // **Remote attachment guard**: 上游给真·远端 session（cc 跑在 SSH host 上）加的
+    // 拦截 —— 本机文件附件在那种会话里确实打不开。
+    //
+    // AWB-backed 会话（含 ssh:// 项目）不适用：它对标的是上游的**本地会话**，
+    // 桌面端只是 UI，附件由 stageAwbLocalAttachments 上传进工作区、图片由桌面端
+    // 直接内联，没有「远端读不到」这回事。照搬会把能用的功能拦掉。
     // converted 是 toClaudeSdkContent 的产物：图片被内联成原生 base64 image block 时
     // 转换结果里不再出现它的路径引用，此时远端根本不需要读这个文件，不告警。
     const warnIfRemoteDesktopAttachment = (
       content: UserMessage['content'],
       converted: string | ClaudeSdkContentBlock[],
     ): void => {
-      if (!opts.remoteHostId || !Array.isArray(content)) return;
+      if (!opts.remoteHostId || awbBacked || !Array.isArray(content)) return;
       const convertedText = typeof converted === 'string'
         ? converted
         : converted.map((block) => (block.type === 'text' ? block.text : '')).join('\n');

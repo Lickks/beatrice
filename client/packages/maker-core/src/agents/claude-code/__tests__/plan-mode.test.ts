@@ -508,7 +508,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     const workingDir = await makeTempDir();
     const starts: Array<Record<string, unknown>> = [];
     const fakeQuery = createFakeQuery();
-    const source = ['mcp__cindy__ghost_forge_guide', 'mcp__cindy_helper__list_tools'];
+    const source = ['mcp__cindy__ghost_forge_guide', 'mcp__beatrice_helper__list_tools'];
 
     const remoteCcQueryFactory: NonNullable<AgentDeps['remoteCcQueryFactory']> = async (args) => {
       starts.push(args.startParams);
@@ -530,7 +530,7 @@ describe('ClaudeCodeAgent plan mode', () => {
     expect(starts).toHaveLength(1);
     expect(starts[0]?.allowedTools).toEqual([
       'mcp__cindy__ghost_forge_guide',
-      'mcp__cindy_helper__list_tools',
+      'mcp__beatrice_helper__list_tools',
     ]);
     expect(starts[0]?.allowedTools).not.toBe(source);
     expect(sdkMock.query).not.toHaveBeenCalled();
@@ -626,6 +626,49 @@ describe('ClaudeCodeAgent plan mode', () => {
     expect(remoteSend.mock.calls[0]?.[0]).toMatchObject({
       message: { content: `@"${imagePath}" Inspect this` },
     });
+    expect(warn).not.toHaveBeenCalledWith(
+      'cc remote: local attachment not accessible on remote session',
+      expect.anything(),
+    );
+    await handle.close();
+  });
+
+  // AWB 会话对标上游的**本地**会话:附件由 stageAwbLocalAttachments 上传进工作区、
+  // 图片由桌面端内联,没有「远端读不到本机文件」这回事。这条守卫只适用于真·远端。
+  it('does not warn when an AWB session receives a desktop-local image', async () => {
+    const configDir = await makeTempDir();
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+    const workingDir = await makeTempDir();
+    const imagePath = path.join(workingDir, 'awb-drop.png');
+    const remoteSend = vi.fn(async () => {});
+    const fakeQuery = { ...createFakeQuery(), send: remoteSend };
+    const remoteCcQueryFactory: NonNullable<AgentDeps['remoteCcQueryFactory']> = async () =>
+      fakeQuery as never;
+    const logger = createNoopLogger();
+    const warn = vi.spyOn(logger, 'warn');
+    const agent = new ClaudeCodeAgent(createDeps({ logger, remoteCcQueryFactory }));
+    const handle = await agent.startSession({
+      sessionId: 'session-awb-desktop-image',
+      model: 'claude-opus-4-6',
+      workingDir,
+      remoteHostId: 'awb',
+      permissionMode: 'auto',
+    });
+
+    await handle.send({
+      type: 'user',
+      content: [
+        {
+          type: 'image',
+          path: imagePath,
+          mimeType: 'image/png',
+          pathOrigin: 'desktop-host',
+        },
+        { type: 'text', text: 'Inspect this' },
+      ],
+    });
+    await vi.waitFor(() => expect(remoteSend).toHaveBeenCalledTimes(1));
+
     expect(warn).not.toHaveBeenCalledWith(
       'cc remote: local attachment not accessible on remote session',
       expect.anything(),

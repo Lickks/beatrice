@@ -68,6 +68,7 @@ import { toast } from '@/lib/toast';
 import { mapIpcErrorToI18nKey } from '@/utils/ipcError';
 import { Tip } from '@/components/ui/tooltip';
 import type { AttachedFile, MentionedResource, ImageAnnotationStroke } from '@/lib/fileTypes';
+import { categorizeFile, extractExt } from '@/lib/fileTypes';
 import {
   commentPreviewTag,
   formatBrowserCommentsForSend,
@@ -338,6 +339,17 @@ const log = createLogger('ChatInput');
 // + 工具栏)的首次 commit 主线程占用;<30ms 不打,避免噪音。
 const perfLog = createLogger('perf/session-switch');
 const composerPerfLog = createLogger('perf/composer-input');
+
+/**
+ * 拖拽 / 粘贴进来的这个 File 是不是图片。扩展名与浏览器给的 mime 都认:钉钉、
+ * 微信的缓存文件常常只有其中一个可用。认不出的(无扩展名 + 空 mime)按普通文件走
+ * AWB 上传,Claude 仍能 Read 到,只是这一轮不内联。
+ */
+function isComposerImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  const ext = extractExt(file.name);
+  return ext ? categorizeFile(ext) === 'image' : false;
+}
 
 const VOICE_INPUT_LONG_PRESS_MS = 450;
 const VOICE_INPUT_SHORTCUT_DEDUPE_MS = 250;
@@ -1558,8 +1570,9 @@ export function ChatInput({
     deviceLinkDeviceId,
   );
   /**
-   * AWB: pick local files → upload into workspace `uploads/` → attach with
-   * workspace-relative paths so remote Claude can Read them.
+   * AWB: non-image files → upload into workspace `uploads/` → attach with
+   * workspace-relative paths so Claude (on the Server) can Read them.
+   * Images stay on the local attachment path so the send pipeline inlines them.
    * Local / device-link keep the original addFiles behavior.
    */
   const attachComposerFiles = useCallback(
@@ -1570,6 +1583,13 @@ export function ChatInput({
         await addFiles(files);
         return;
       }
+      // 图片走本机附件路径,与粘贴位图完全一致:发送时 stageAwbLocalAttachments
+      // 把它传进工作区,同时桌面端把图内联进消息,模型这一轮就能看见画面。
+      // AWB 对标上游的**本地**会话,本地会话对图片就是这么做的。
+      const images = files.filter(isComposerImageFile);
+      const rest = files.filter((file) => !isComposerImageFile(file));
+      if (images.length > 0) await addFiles(images);
+      if (rest.length === 0) return;
       const wd = attachmentWorkdirRef.current?.trim();
       if (!wd) {
         toast.warning(
@@ -1582,7 +1602,7 @@ export function ChatInput({
       try {
         const result = await uploadComposerFilesToAwbWorkspace({
           workdir: wd,
-          files,
+          files: rest,
         });
         if (result.attachments.length > 0) {
           restoreFiles(result.attachments);

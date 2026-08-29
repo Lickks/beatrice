@@ -450,7 +450,15 @@ export async function stageAwbLocalAttachments(
       type: block.type,
     });
 
-    block.path = remotePath;
+    // 图片保留桌面本机路径：AWB 对标上游**本地**会话，图片要像本地会话一样由
+    // 桌面端读出来内联成 image block，模型这一轮就能看见画面，而不是拿到一个
+    // 路径、还得自己去 Read（可能压根不去读）。上传照做——工作区里留一份，
+    // 用户后面还能让 Claude 再打开它。
+    // 只在路径确实是本机可读文件时才保留；读不到的（还留着 URL / 只有 base64）
+    // 必须改写成远端路径，否则内联不成、附件也丢了。
+    // 非图片（file / mention / 目录）没有内联通道，一律改写成远端路径。
+    const keepLocalPathForInline = block.type === 'image' && Boolean(localFsPathFromRef(pathStr));
+    if (!keepLocalPathForInline) block.path = remotePath;
     if (resolved.mimeType && !block.mimeType) block.mimeType = resolved.mimeType;
     delete block.base64;
     // Never forward controller absolute originalPath to the remote agent.

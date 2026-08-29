@@ -202,6 +202,25 @@ describe('stageAwbLocalAttachments', () => {
     expect(image?.path).toBe(`/data/operators/bob/workspaces/beatrice/${relPath}`);
   });
 
+  // AWB 对标上游的本地会话:图片要由桌面端内联进消息,模型这一轮就能看见画面。
+  // 所以上传照做(工作区留一份),但 path 保持本机可读路径,不改写成远端路径。
+  it('keeps a readable desktop image path so the send pipeline can inline it', async () => {
+    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+    const localPath = 'C:\\Users\\marcus\\AppData\\Roaming\\Beatrice\\cindy-media\\blobs\\f7\\x.png';
+
+    const result = await stageAwbLocalAttachments('awb://beatrice', {
+      type: 'user',
+      content: [{ type: 'image', path: localPath, mimeType: 'image/png', originalName: 'shot.png' }],
+    });
+
+    expect(awbUploadBytes).toHaveBeenCalledTimes(1);
+    if (typeof result === 'string' || typeof result.content === 'string') {
+      throw new Error('expected block message');
+    }
+    const image = (result.content as Array<{ type: string; path?: string }>)[0];
+    expect(image?.path).toBe(localPath);
+  });
+
   it('promotes already-relative uploads path to remote abs without re-upload', async () => {
     const result = await stageAwbLocalAttachments('awb://beatrice', {
       type: 'user',

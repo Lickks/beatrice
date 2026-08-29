@@ -49,28 +49,6 @@ export interface AwbComposerUploadResult {
 }
 
 /**
- * AWB 上传成功后为图片附件补本地缓存预览(cindy-media://)。
- * 预览只供托盘渲染,失败不阻塞上传(托盘保持文件卡现状)。
- *
- * 写入的是内容寻址的媒体总仓,与会话无关——sessionId 只是 IPC 的历史签名,
- * 主进程不用它。草稿态(还没有 sessionId)同样要出缩略图,否则钉钉/微信这类
- * 「复制的是文件路径而非位图」的来源粘进来就只剩一张文件卡。
- */
-async function attachLocalImagePreview(att: AttachedFile, sourcePath: string): Promise<void> {
-  if (att.category !== 'image' || !sourcePath) return;
-  try {
-    const cached = await window.electronAPI.cacheImageFromPath({
-      sessionId: '',
-      sourcePath,
-      originalName: att.originalName || att.name,
-    });
-    att.previewUrl = cached.url;
-  } catch {
-    // 预览缓存失败是纯 UI 降级,不影响附件本身
-  }
-}
-
-/**
  * Upload local absolute paths into `workdir` under `uploads/`.
  * Returns AttachedFile rows with workspace-relative paths.
  */
@@ -126,21 +104,6 @@ export async function uploadLocalPathsToAwbWorkspace(params: {
       }
     }
   }
-  // AWB 图片预览:上传用的本地原图此刻仍在磁盘,直接走 cacheImageFromPath
-  // 生成与 Cindy 原版同语义的缓存 url,托盘据此渲染缩略图。
-  // 文件名反查为主(服务端按请求路径落盘,同名即同一份);全部上传成功时
-  // uploaded 与 localPaths 同序,按下标兜底,避免服务端改名就丢缩略图。
-  const localPathByBasename = new Map<string, string>();
-  for (const p of localPaths) localPathByBasename.set(basename(p), p);
-  const positional = attachments.length === localPaths.length;
-  await Promise.all(
-    attachments.map((att, i) =>
-      attachLocalImagePreview(
-        att,
-        localPathByBasename.get(basename(att.path)) ?? (positional ? localPaths[i] : ''),
-      ),
-    ),
-  );
   return {
     attachments,
     errors: res.errors ?? [],
