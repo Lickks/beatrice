@@ -14409,6 +14409,13 @@ export const makerChatStore = {
   getRunningSnapshot,
   /** F-SB-7: Authoritative terminal-error read, immune to snapshot-generation races. */
   hasSessionTerminalError,
+  /**
+   * 后台子任务空窗读:wake 桥接挂起或仍有 wake 任务在跑时为 true。
+   * 推荐提示词的门禁用它挡住「主轮 Done 了但子任务还没回」的窗口 ——
+   * 那时上下文还不完整,预测出来的下一句只会是错的。
+   */
+  hasBackgroundAgentWork: (sessionId: string): boolean =>
+    hasBackgroundAgentWork(sessionId, getSnapshot(sessionId)),
   wasLastStopSideTask,
   ensureInitialMessages,
   reloadMessages,
