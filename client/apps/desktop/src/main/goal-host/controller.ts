@@ -329,12 +329,6 @@ interface TurnAccumulator {
   tokensThisTurn: number;
   /** Usage already sealed by claimed SDK boundaries inside this product turn. */
   continuationTokens: number;
-  /**
-   * 本轮是否出现过上下文压缩边界。引擎在 turn 末尾静默注入的 `/compact` 是一条不带
-   * turnOrigin 的独立产品 turn,与用户插话在事件层完全同形(SendOrigin 的 'user' 从未
-   * 被写入)。靠这个标记把它认出来,否则每次自动压缩都会把目标暂停成"用户插话"。
-   */
-  sawCompactBoundary: boolean;
   /** 本轮是否已 finalize(去重 done / 终止 error 双触发)。 */
   finalized: boolean;
   /** 正常 turn 换代只递增 generation，不替换整个 Goal 生命周期 owner。 */
@@ -357,7 +351,6 @@ function freshTurn(
     sawToolUse: false,
     tokensThisTurn: 0,
     continuationTokens: 0,
-    sawCompactBoundary: false,
     finalized: false,
     generation: 0,
     cancelled,
@@ -1361,7 +1354,6 @@ export class GoalController {
     turn.sawToolUse = false;
     turn.tokensThisTurn = 0;
     turn.continuationTokens = 0;
-    turn.sawCompactBoundary = false;
     turn.finalized = false;
     turn.generation += 1;
   }
@@ -1502,10 +1494,6 @@ export class GoalController {
         turn.sawToolUse = true;
         return;
       }
-      case 'compact_boundary': {
-        turn.sawCompactBoundary = true;
-        return;
-      }
       case 'status': {
         // Claude:status 的 tokenUsage 是"单 turn 累计(input+output),turn end reset"(见 events.ts
         // UsageSnapshot),per-turn 语义正确,直接用。Codex:status 是累积上下文快照(随轮次涨),
@@ -1582,12 +1570,12 @@ export class GoalController {
     }
 
     const origin: 'goal' | 'other' = event.turnOrigin?.kind === 'goal' ? 'goal' : 'other';
-    // 上下文压缩轮不是用户插话:引擎在 turn 末尾静默注入的 `/compact`(以及用户手动
-    // 压缩)是一条无 turnOrigin 的独立 turn,裁决它只会把目标误停成"用户插话"。
-    // 丢弃本轮、不计数、不改状态,续跑 timer 会在会话空闲后照常发下一轮。
-    // 只在非 goal 轮上生效 —— goal 自己轮次内触发的 SDK 压缩仍要正常裁决。
-    if (origin === 'other' && turn.sawCompactBoundary) {
-      this.deps.logger.info('[goal] ignoring context-compaction turn', { sessionId });
+    // 引擎在 turn 末尾静默注入的自动压缩轮不是用户插话:它没有 turnOrigin,与用户
+    // 发消息在事件层同形,裁决它只会把目标误停成"用户插话"。事件自带 hostAutoCompactTurn
+    // 标记(见 maker-core events.ts),据此丢弃本轮:不裁决、不计数、不改状态,续跑 timer
+    // 会在会话空闲后照常发下一轮。用户手动 `/compact` 不带标记,仍按用户接管暂停。
+    if (origin === 'other' && event.hostAutoCompactTurn) {
+      this.deps.logger.info('[goal] ignoring host auto-compact turn', { sessionId });
       this.resetTurn(sessionId);
       return;
     }

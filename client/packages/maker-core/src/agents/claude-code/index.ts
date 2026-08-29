@@ -2451,6 +2451,14 @@ export class ClaudeCodeAgent extends BaseAgent {
     // 侧取消整条 compact → user 序列。
     let activeBridgeRewindResumeAt: string | undefined;
     let bridgeCompactUsageSnapshot: ReturnType<AutoCompactController['getLatestSnapshot']> = null;
+    /**
+     * turn 末尾静默注入的自动压缩 turn 正在跑。该 turn 的事件带 hostAutoCompactTurn,
+     * 让 goal 这类自动化宿主把它与"用户插话"区分开(两者同样没有 turnOrigin)。
+     * bridge 注入的 /compact 不置位 —— 它的边界事件本来就被 queuedBridgeTurns 吞掉。
+     * 任何让该 turn 提前收场的路径(终态、abort、watchdog、query 重建)都必须清位,
+     * 否则残留标记会盖到随后的真实用户 turn 上,goal 反而漏掉真正的用户接管。
+     */
+    let hostAutoCompactInFlight = false;
     const bridgeStateActive = (): boolean =>
       queuedBridgeTurns > 0 || activeBridgeKind !== null || activeBridgeRewindResumeAt !== undefined;
     let q: Query;
@@ -2625,6 +2633,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       // 先关 turn-in-flight + 清 pending 再 interrupt: 这样 SDK drain 出 ResultMessage 时,
       // translator 的 onTurnEnd 还会再清一次 (幂等), 但中间任何 message 都不会重新 arm timer。
       turnInFlight = false;
+      hostAutoCompactInFlight = false;
       pendingToolIds.clear();
       // watchdog 上面已推过带 reason 的 terminal error, interrupt 后 drain 出的
       // is_error result 不能再触发 translator 的失败兜底(双 error banner)。
@@ -2651,7 +2660,7 @@ export class ClaudeCodeAgent extends BaseAgent {
      * 调用方在 rebuild 尾部的 "compact→user 桥接场景" 中据此把 queuedBridgeTurns++,
      * 让后续中间 turn 边界事件被 suppress、turnInFlight 跨排队 turn 保持。
      */
-    function triggerAutoCompactIfNeeded(): boolean {
+    function triggerAutoCompactIfNeeded(origin: 'idle' | 'bridge' = 'idle'): boolean {
       if (closed || turnInFlight) return false;
       if (!autoCompactController?.shouldCompactNow()) return false;
       const snapshot = autoCompactController.getLatestSnapshot();
@@ -2666,6 +2675,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       beginNewTurn();
       resetToolLoopGuards();
       turnInFlight = true;
+      if (origin === 'idle') hostAutoCompactInFlight = true;
       inputQueue.push({
         type: 'user',
         message: { role: 'user', content: '/compact' },
@@ -2688,7 +2698,7 @@ export class ClaudeCodeAgent extends BaseAgent {
     }
 
     function queueAutoCompactBridge(kind: ActiveBridgeKind, resumeAt?: string): boolean {
-      const queued = triggerAutoCompactIfNeeded();
+      const queued = triggerAutoCompactIfNeeded('bridge');
       if (!queued) return false;
       bridgeCompactUsageSnapshot = autoCompactController?.getLatestSnapshot() ?? null;
       activeBridgeKind = kind;
@@ -4055,6 +4065,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       }
     };
     const pushForwardedEvent = (event: AgentEvent): boolean => {
+      if (hostAutoCompactInFlight) event.hostAutoCompactTurn = true;
       const accepted = eventQueue.push(event);
       if (!accepted) releaseEventAccounting(event);
       return accepted;
@@ -4382,7 +4393,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       }
       turnInFlight = false;
       clearUpstreamResponseIdle();
-      triggerAutoCompactIfNeeded();
+      // 压缩轮自己收尾时不要再触发一次压缩(会连续压)。
+      const endingHostAutoCompact = hostAutoCompactInFlight;
+      hostAutoCompactInFlight = false;
+      if (!endingHostAutoCompact) triggerAutoCompactIfNeeded();
     }
     function startForwardLoop(currentQ: Query): void {
       // q 换代: 上一代 q 的 pending interrupted result 不可能从新 q drain 出来,
@@ -4396,6 +4410,8 @@ export class ClaudeCodeAgent extends BaseAgent {
       discardActiveContinuation('query_replaced');
       // q 换代 = 旧 CLI 子进程已死,其后台任务全部随之终止 —— 清表防 stale 条目
       // 让下次 abort 对不存在的任务空发 stopTask。
+      // 同理,旧 query 上未跑完的自动压缩轮已经作废,标记不能留给新 query 的第一轮。
+      hostAutoCompactInFlight = false;
       runningBackgroundTasks.clear();
       terminalBackgroundTaskIds.clear();
       void (async () => {
@@ -5813,6 +5829,9 @@ export class ClaudeCodeAgent extends BaseAgent {
         // 先清 pending 避免后续 message 被旧 id 短路 arm (onTurnEnd 会再清一次, 幂等)。
         clearUpstreamResponseIdle();
         pendingToolIds.clear();
+        // Stop 打在自动压缩轮上:该轮就此作废,标记必须立刻回收,否则会盖到下一条真实
+        // 用户消息上,goal 反而认不出用户接管。
+        hostAutoCompactInFlight = false;
         if (canceledBridgeQueries.has(q)) {
           log.debug('abort ignored because bridge query was already canceled');
           return;

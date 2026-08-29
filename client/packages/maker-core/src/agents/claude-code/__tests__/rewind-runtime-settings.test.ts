@@ -670,6 +670,49 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     await handle.close();
   });
 
+  it('marks the idle auto-compact turn with hostAutoCompactTurn, and only that turn', async () => {
+    // turn 末尾静默注入的 /compact 是一条独立 turn 且没有 turnOrigin —— 与用户插话在
+    // 事件层完全同形。goal 这类自动化宿主只能靠这个标记区分,漏标就会被误判成用户接管
+    // (goal-host/controller.ts 的 finalizeTurn)。
+    const { handle, firstQuery } = await startRewindableSession({ autoCompactThresholdPct: 50 });
+    const events: AgentEvent[] = [];
+    void (async () => {
+      try { for await (const ev of handle.events()) events.push(ev); } catch { /* ignore */ }
+    })();
+
+    await handle.send({ type: 'user', content: 'hello' });
+    // 1M 窗口用掉 600k → ratio 0.6,越过 50% 阈值。
+    firstQuery.stream.emit({
+      type: 'stream_event',
+      event: { type: 'message_delta', usage: { input_tokens: 600_000, output_tokens: 0 } },
+    });
+    firstQuery.stream.emit({
+      type: 'result',
+      stop_reason: 'end_turn',
+      total_cost_usd: 0,
+      usage: { input_tokens: 600_000, output_tokens: 10 },
+    });
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'done')).toBe(true);
+    });
+    // 用户轮次的边界不能带标记。
+    expect(events.find((e) => e.type === 'done')?.hostAutoCompactTurn).toBeUndefined();
+
+    // host 已经把 /compact 注进 inputQueue;它的 result 收尾时,整轮事件都要带标记。
+    firstQuery.stream.emit({
+      type: 'result',
+      stop_reason: 'end_turn',
+      total_cost_usd: 0,
+      usage: { input_tokens: 20_000, output_tokens: 5 },
+    });
+    await vi.waitFor(() => {
+      expect(events.filter((e) => e.type === 'done')).toHaveLength(2);
+    });
+    expect(events.filter((e) => e.type === 'done')[1]?.hostAutoCompactTurn).toBe(true);
+
+    await handle.close();
+  });
+
   it('suppresses middle-turn end-status/done while inputQueue has a queued turn', async () => {
     // 反馈原型: rebuild 尾部注入 /compact 是 SDK 独立 turn, 处理完发 status(isRunning=false)+done。
     // 这两个事件到 register.ts 会触发 turn-finalization 副作用 (idle 调度 / turn 结束回写 /

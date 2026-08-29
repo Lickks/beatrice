@@ -168,6 +168,13 @@ export interface AgentEvent {
   /** Host-owned per-turn correlation for lifecycle bookkeeping; never comes from vendor metadata. */
   turnAttemptToken?: number;
   /**
+   * 本事件属于 host 在 turn 末尾静默注入的自动压缩 turn(`/compact`)。这条 turn 是引擎
+   * 自己发起的家务,不是产品层的一轮对话:它没有 turnOrigin,与"用户插话"在事件层完全
+   * 同形(SendOrigin 的 'user' 从未被写入)。自动化宿主(goal 等)据此把它排除,不能把
+   * 引擎自己的压缩当成用户接管。用户手动 `/compact` 不带此标记 —— 那确实是用户操作。
+   */
+  hostAutoCompactTurn?: boolean;
+  /**
    * Provider-owned claim attached synchronously to a `done` boundary when that
    * boundary has an automatic continuation. Consumers pass it back to the
    * session lifecycle API; unlike a live task-map sample it cannot race later
