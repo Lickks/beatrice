@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { BrowserWindowConstructorOptions, WebContents } from 'electron';
+
+// os/path 是 import 绑定,vi.hoisted 工厂里可以直接引用;定义为函数而非顶层 const,
+// 避免撞上 vi.hoisted 提升到文件顶部时对普通 const 的 TDZ。
+const testTmpDir = () => path.join(os.tmpdir(), 'cindy-computer-permission-guide-test');
 
 const originalPlatform = process.platform;
 const VALID_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgo=';
@@ -150,7 +156,7 @@ const harness = vi.hoisted(() => {
     setDeferWindowClosedEvents: (defer: boolean) => {
       deferWindowClosedEvents = defer;
     },
-    app: { getPath: () => '/tmp/cindy-computer-permission-guide-test' },
+    app: { getPath: () => path.join(os.tmpdir(), 'cindy-computer-permission-guide-test') },
     nativeImage: {
       createFromDataURL: vi.fn(() => ({ isEmpty: () => false })),
     },
@@ -238,7 +244,7 @@ function writeDragState(state: {
   accessibility: boolean;
   screenRecording: boolean;
 }): void {
-  const directory = '/tmp/cindy-computer-permission-guide-test/computer-permission-guide';
+  const directory = path.join(testTmpDir(), 'computer-permission-guide');
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(
     `${directory}/cua-driver-drag-state-v2.json`,
@@ -336,7 +342,7 @@ describe('Electron Computer Use permission guide window', () => {
     harness.locateComputerUseSwitchTarget.mockClear();
     harness.isComputerDriverPermissionProbePaused.mockReturnValue(false);
     fs.rmSync(
-      '/tmp/cindy-computer-permission-guide-test/computer-permission-guide',
+      path.join(testTmpDir(), 'computer-permission-guide'),
       { recursive: true, force: true },
     );
     vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', 'http://127.0.0.1:5173');
