@@ -615,6 +615,7 @@ import {
 } from './normalizeAttachments.js';
 import {
   claudeResumeSessionId,
+  awbServerWorkdir,
   isAwbBackedSession,
   isAwbRemoteHostId,
 } from '../../shared/awbProfile.js';
@@ -6434,10 +6435,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         // AWB skills live on Server (operator personal HOME by default, plus
         // optional workspace project skills). Never scan the controller's local
         // FS for awb:// sessions (awb:// is not an absolute local path).
+        // ssh:// 项目同理 —— Claude 跑在 Server 的 scratch 工作区里, skill 也在
+        // Server 上; 按本机路径扫只会拿到空列表。
         const workdirRaw = skillParams?.workingDir ?? '';
-        if (typeof workdirRaw === 'string' && workdirRaw.trim().startsWith('awb://')) {
+        const skillServerWorkdir =
+          typeof workdirRaw === 'string' ? awbServerWorkdir(workdirRaw) : null;
+        if (skillServerWorkdir) {
           const { awbListSkills } = await import('../awb/fsBridge.js');
-          const remote = await awbListSkills(workdirRaw);
+          const remote = await awbListSkills(skillServerWorkdir);
           return {
             success: true,
             skills: remote.map((s) => ({
@@ -6488,10 +6493,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         // AWB workspaces are not local absolute paths (`awb://name`). Local
         // palette-scanner would fail path.isAbsolute; route through fs_list BFS.
         const workdirRaw = resourceParams?.workingDir ?? '';
-        if (typeof workdirRaw === 'string' && workdirRaw.trim().startsWith('awb://')) {
+        const resourceServerWorkdir =
+          typeof workdirRaw === 'string' ? awbServerWorkdir(workdirRaw) : null;
+        if (resourceServerWorkdir) {
           const { awbScanWorkspaceResources, invalidateAwbScanResultCache } = await import('../awb/fsBridge.js');
-          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(workdirRaw);
-          const scanned = await awbScanWorkspaceResources(workdirRaw, resourceParams.cap, {
+          if (resourceParams.forceRefresh) invalidateAwbScanResultCache(resourceServerWorkdir);
+          const scanned = await awbScanWorkspaceResources(resourceServerWorkdir, resourceParams.cap, {
             query: resourceParams.query,
           });
           return {

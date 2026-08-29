@@ -94,6 +94,37 @@ export function sshScratchWorkspaceName(cwd: string): string {
 }
 
 /**
+ * 工作目录是否落在 Beatrice Server 上。
+ *
+ * 两种拼写都算:`awb://<ws>` 是 AWB 工作区,`ssh://host/dir` 是 SSH 项目 —— 后者的
+ * Claude 也跑在 Server 上(scratch 工作区),只是用 beatrice_ssh 去操作那台远程机器。
+ * 只判 `awb://` 前缀会把 SSH 项目当成本机路径,拿去做本地 FS / git 操作必然落空。
+ *
+ * 与 `isAwbBackedSession` 的区别:那个按 (workingDir, remoteHostId) 判会话,这个只看
+ * 一个工作目录字符串 —— 调度任务、skill 扫描这些地方手上只有 workdir。
+ */
+export function isAwbBackedWorkdir(workdir: string | null | undefined): boolean {
+  const raw = (workdir ?? '').trim();
+  return raw.startsWith('awb://') || raw.startsWith(SSH_WORKDIR_SCHEME);
+}
+
+/**
+ * 换算成 Server 上的工作区 workdir(`awb://<ws>[/rel]`);不在 Server 上则 null。
+ *
+ * `ssh://host/dir` → 该项目的 scratch 工作区 `awb://ssh-<slug>`(与 awb-cc.ts 的
+ * `resolveAwbWorkspacePath` 同名)。直接把 `ssh://` 路径丢给 parseAwbWorkdir 会取
+ * 路径最后一段当工作区名,两台机器上的同名目录会撞成同一个工作区。
+ */
+export function awbServerWorkdir(workdir: string | null | undefined): string | null {
+  const raw = (workdir ?? '').trim();
+  if (!raw) return null;
+  if (raw.startsWith('awb://')) return raw;
+  const ssh = parseSshProjectWorkingDir(raw);
+  if (!ssh) return null;
+  return `awb://${sshScratchWorkspaceName(buildSshProjectWorkingDir(ssh.host, ssh.dir))}`;
+}
+
+/**
  * 附件落地用的 AWB 工作区 workdir(没有则 null)。
  *
  * `ssh://host/dir` 项目的 Claude 并不跑在远端主机上,而是跑在 Server 为它建的

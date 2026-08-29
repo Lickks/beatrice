@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { awbServerWorkdir } from '../../shared/awbProfile.js';
 import { getAwbClientOrThrow, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { awbInstallSkillPackage, awbListSkillFiles, awbListSkills, awbReadSkillFile } from '../awb/fsBridge.js';
 
@@ -33,7 +34,9 @@ export interface AwbLearnTarget {
 }
 
 export function awbLearnTarget(workdir: string): AwbLearnTarget {
-  const { workspace, rel } = parseAwbWorkdirParts(workdir);
+  // ssh:// 项目先换算成它在 Server 上的 scratch 工作区, 否则会取路径最后一段
+  // 当工作区名, 落到别人的工作区上。
+  const { workspace, rel } = parseAwbWorkdirParts(awbServerWorkdir(workdir) ?? workdir);
   return { workspace, rel };
 }
 

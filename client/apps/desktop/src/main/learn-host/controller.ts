@@ -28,6 +28,7 @@ import {
   type LearnRunStatus,
   type LearnStartRequest,
 } from '../../shared/learnTypes';
+import { isAwbBackedWorkdir } from '../../shared/awbProfile';
 import type { FileChange } from '../skillhub/snapshot';
 import { getSkillInstallLockOwner, tryAcquireSkillInstallLock } from '../skillhub/installLock';
 import { prependHandoffToUserMessage } from '../maker-ipc/agentHandoff';
@@ -352,7 +353,7 @@ export class LearnController {
     // 本地 SkillHub 页还能用 skill_install_package,但 /learn hub: 直接拒绝。
     if (req.sourceKind === 'hub' && req.originSessionId) {
       const originWorkdir = await this.deps.getSessionWorkdir(req.originSessionId).catch(() => null);
-      if (originWorkdir != null && originWorkdir.startsWith('awb://')) {
+      if (isAwbBackedWorkdir(originWorkdir)) {
         throw new LearnError('INVALID_PARAMS', 'hub source is not available for AWB sessions');
       }
     }

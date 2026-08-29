@@ -14,7 +14,11 @@
 import type { Schedule } from '@cindy/maker-scheduler';
 import { resolveFreshSourceBranch, WorktreeManager, WorktreePool } from '../worktree';
 import { getAwbHttpClientOrNull } from '../awb/ipc.js';
-import { AWB_REMOTE_HOST_ID, parseAwbWorkdirParts } from '../../shared/awbProfile.js';
+import {
+  AWB_REMOTE_HOST_ID,
+  parseAwbWorkdirParts,
+  parseSshProjectWorkingDir,
+} from '../../shared/awbProfile.js';
 
 export interface WorkdirResolveResult {
   ok: boolean;
@@ -39,6 +43,13 @@ export async function resolveWorkingDir(
   }
   if (!schedule.workingDir) {
     return { ok: false, error: 'useWorktree=true requires workingDir as base repo' };
+  }
+
+  // ssh:// 项目:仓库在那台远程机器上,Server 侧的 scratch 工作区是空的 —— 在哪边
+  // 建 worktree 都不成立。之前会掉进下面的本地 git 分支,对 `ssh://…` 报「不是 git
+  // 仓库」,任务起不来还看不出原因。这里给一句能看懂的。
+  if (parseSshProjectWorkingDir(schedule.workingDir)) {
+    return { ok: false, error: 'worktree is not supported for SSH projects yet' };
   }
 
   // AWB 工作区:worktree 建在 Server 上,逻辑路径仍是 awb://<ws>/.cindy-worktrees/<name>。

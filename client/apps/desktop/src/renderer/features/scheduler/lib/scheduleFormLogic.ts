@@ -22,7 +22,11 @@ import {
   type ProviderView,
 } from '@cindy/model-providers';
 import type { SessionReference } from '../../../../shared/sessionReference';
-import { AWB_DEFAULT_WORKDIR, AWB_REMOTE_HOST_ID } from '../../../../shared/awbProfile';
+import {
+  AWB_DEFAULT_WORKDIR,
+  AWB_REMOTE_HOST_ID,
+  parseSshProjectWorkingDir,
+} from '../../../../shared/awbProfile';
 import { awbRequireRemoteWorkspace, isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 
 /** Effort 白名单 — 与 Phase 2 mapper enum 一致;UI 提交前的最后一道关卡。 */
@@ -533,7 +537,11 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
     // 由工作区选择自动推导；旧任务编辑回填时保留原值。
     remoteHostId:
       form.remoteHostId?.trim() ||
-      (form.workingDir.trim().startsWith('awb://') ? AWB_REMOTE_HOST_ID : undefined),
+      (form.workingDir.trim().startsWith('awb://')
+        ? AWB_REMOTE_HOST_ID
+        : // ssh:// 项目也跑在 Server 上，身份取那台 host；不带身份会让建出来的
+          // 会话被当成本地会话。
+          (parseSshProjectWorkingDir(form.workingDir)?.host ?? undefined)),
     useWorktree: !isScript && form.workspaceKind === 'project' && form.useWorktree,
     persistentSession: !isScript && form.persistentSession,
     silentWhenIdle: !isScript && form.silentWhenIdle,

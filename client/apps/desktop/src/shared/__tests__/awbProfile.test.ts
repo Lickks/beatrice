@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   awbAttachmentWorkdir,
+  awbServerWorkdir,
   isAwbBackedSession,
+  isAwbBackedWorkdir,
   parseAwbWorkdirParts,
   parseSshProjectWorkingDir,
   reconstructSshProjectWorkingDir,
@@ -98,6 +100,30 @@ describe('awbProfile renderer boundary', () => {
     );
     expect(awbAttachmentWorkdir('C:\\Work\\repo', null)).toBeNull();
     expect(awbAttachmentWorkdir('/srv/app', 'web-1', 'device-1')).toBeNull();
+  });
+
+  /**
+   * 调度任务、skill 扫描这些地方手上只有一个 workdir 字符串。只认 `awb://` 前缀
+   * 会把 ssh:// 项目当本机路径,拿去做本地 FS / git 操作必然落空(实际表现是脚本
+   * 跑到用户自己电脑上、工作副本报「不是 git 仓库」)。
+   */
+  it('treats both awb:// and ssh:// workdirs as Server-side', () => {
+    expect(isAwbBackedWorkdir('awb://demo')).toBe(true);
+    expect(isAwbBackedWorkdir('  ssh://web-1/srv/app ')).toBe(true);
+    expect(isAwbBackedWorkdir('/home/dev/app')).toBe(false);
+    expect(isAwbBackedWorkdir('C:\\Work\\repo')).toBe(false);
+    expect(isAwbBackedWorkdir(null)).toBe(false);
+  });
+
+  it('maps a workdir to its Server workspace, keeping ssh hosts apart', () => {
+    expect(awbServerWorkdir('awb://demo/sub')).toBe('awb://demo/sub');
+    const a = awbServerWorkdir('ssh://web-1/srv/app');
+    const b = awbServerWorkdir('ssh://web-2/srv/app');
+    expect(a).toBe(`awb://${sshScratchWorkspaceName('ssh://web-1/srv/app')}`);
+    expect(a).not.toBe(b);
+    // 本机路径没有对应的 Server 工作区。
+    expect(awbServerWorkdir('/home/dev/app')).toBeNull();
+    expect(awbServerWorkdir('')).toBeNull();
   });
 
   it('defaults an SSH project label to the last path segment', () => {

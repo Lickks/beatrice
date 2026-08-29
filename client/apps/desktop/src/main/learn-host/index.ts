@@ -16,7 +16,7 @@ import type { Effort, Maker } from '@cindy/maker-core';
 import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
 
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
-import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile.js';
+import { AWB_REMOTE_HOST_ID, isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { emitSessionCreated } from '../localDb/ipc/sessionCreatedBroadcast.js';
 import { createLogger } from '../logger.js';
 import { getCurrentDataOwnerId } from '../authManager';
@@ -99,7 +99,8 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       // 不能在桌面本地 spawn。`opts.workingDir` 此时是本地 staging 路径(controller
       // 传入),AWB 分支覆盖为 awb:// 逻辑路径,cc-mgr 会解析成 Server 真实路径。
       const originWorkdir = originMeta?.workDir ?? null;
-      const originIsAwb = originWorkdir != null && originWorkdir.startsWith('awb://');
+      // ssh:// 项目同样跑在 Server 上, 蒸馏要走 Server 隔离目录而不是桌面本地 spawn。
+      const originIsAwb = isAwbBackedWorkdir(originWorkdir);
       let workingDir = opts.workingDir;
       let awbIsolated = false;
       if (originIsAwb && opts.runId) {
@@ -239,7 +240,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         const originWorkdir = run?.originSessionId
           ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
           : null;
-        if (originWorkdir?.workDir?.startsWith('awb://')) {
+        if (isAwbBackedWorkdir(originWorkdir?.workDir)) {
           const { listAwbInstalledSkillsIndex } = await import('./awbLearn.js');
           const { entries, truncatedCount } = await listAwbInstalledSkillsIndex();
           return formatSkillsIndexBlock(entries, truncatedCount);
@@ -258,7 +259,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         const originWorkdir = run?.originSessionId
           ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
           : null;
-        if (originWorkdir?.workDir?.startsWith('awb://')) {
+        if (isAwbBackedWorkdir(originWorkdir?.workDir)) {
           const { awbLearnTarget, awbLearnWorkdir, syncAwbDirToLocal } = await import('./awbLearn.js');
           const target = awbLearnTarget(originWorkdir.workDir);
           await syncAwbDirToLocal(
@@ -274,7 +275,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         const originWorkdir = run?.originSessionId
           ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
           : null;
-        if (originWorkdir?.workDir?.startsWith('awb://')) {
+        if (isAwbBackedWorkdir(originWorkdir?.workDir)) {
           const { awbLearnTarget, cleanupAwbLearnServerDir } = await import('./awbLearn.js');
           await cleanupAwbLearnServerDir(awbLearnTarget(originWorkdir.workDir), runId).catch(
             () => undefined,
@@ -303,7 +304,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         const originWorkdir = run?.originSessionId
           ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
           : null;
-        const isAwb = originWorkdir?.workDir != null && originWorkdir.workDir.startsWith('awb://');
+        const isAwb = isAwbBackedWorkdir(originWorkdir?.workDir);
         if (isAwb) {
           const {
             awbLearnTarget,
@@ -345,7 +346,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       const originWorkdir = run?.originSessionId
         ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
         : null;
-      const isAwb = originWorkdir?.workDir != null && originWorkdir.workDir.startsWith('awb://');
+      const isAwb = isAwbBackedWorkdir(originWorkdir?.workDir);
       if (!isAwb) {
         return [
           resolveInstalledSkillDir(name),

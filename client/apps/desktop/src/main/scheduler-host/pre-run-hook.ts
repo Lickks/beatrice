@@ -19,6 +19,7 @@
 
 import { spawn } from 'node:child_process';
 import type { PreRunHookRunResult } from '@cindy/maker-scheduler';
+import { parseSshProjectWorkingDir } from '../../shared/awbProfile';
 import { capAppend as capAppendBase, killProcessTree } from './proc-util';
 import os from 'node:os';
 
@@ -114,6 +115,23 @@ export async function executePreRunHook(input: PreRunHookInput): Promise<PreRunH
   // AWB 工作区:命令在 Server 侧 workspace_exec 里跑,不在本机 cwd 执行。
   if ((input.cwd ?? '').trim().startsWith('awb://')) {
     return executeAwbPreRunHook(input, timeoutMs, startedAt);
+  }
+  // ssh:// 项目:代码在远程机器上、Server 侧只有空 scratch 工作区,两边都不是用户
+  // 想要的执行位置;之前会掉进本机 spawn 分支,拿 `ssh://…` 当 cwd。fail-closed 拦下。
+  if (parseSshProjectWorkingDir(input.cwd)) {
+    return {
+      status: 'failed',
+      decision: 'block',
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      stdout: '',
+      stderr: 'pre-run hook is not supported for SSH projects yet',
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      timedOut: false,
+      aborted: false,
+      spawnError: 'pre-run hook is not supported for SSH projects yet',
+    };
   }
 
   // 进门先查:任务已被 pause/delete(信号已 abort)→ 不 spawn,直接返回

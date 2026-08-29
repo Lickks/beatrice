@@ -32,6 +32,7 @@ import type { LiziMcpProvider } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider, type OrcaBridgeMcpDeps } from '@cindy/orca-workflow';
 import { LspServerPool, type IOSSimulatorMcpCallContext } from '@cindy/mcps';
 
+import { isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { createMessage } from '../localDb/ipc/messages.js';
 import { getWorkerLink, updateWorkerStatus } from '../localDb/orcaTeamStore.js';
 import { cleanupSessionTempAttachments } from '../maker-ipc/normalizeAttachments.js';
@@ -889,8 +890,9 @@ export function getMaker(): Maker {
         // Local: per-path FS preimage. AWB remote: Server fs_read preimage (not full-workspace scan).
         beforeKnownFileWrite: async (input) => {
           if (input.remote) {
-            // AWB sessions use logical cwd `awb://…`; SSH remote stays no-op (original).
-            if (typeof input.cwd === 'string' && input.cwd.startsWith('awb://')) {
+            // Beatrice Server 会话(`awb://` 工作区与 `ssh://` 项目)在 Server 上取
+            // preimage;上游的真·远端会话(cc 跑在对端主机)仍 no-op。
+            if (isAwbBackedWorkdir(input.cwd)) {
               const { noteAwbRemoteToolIntent } = await import(
                 '../awb/remoteTurnChangeCapture.js'
               );
@@ -907,7 +909,7 @@ export function getMaker(): Maker {
         },
         noteOpaqueWrite: (input) => {
           if (input.remote) {
-            if (typeof input.cwd === 'string' && input.cwd.startsWith('awb://')) {
+            if (isAwbBackedWorkdir(input.cwd)) {
               void import('../awb/remoteTurnChangeCapture.js')
                 .then(({ noteAwbRemoteToolIntent }) => {
                   noteAwbRemoteToolIntent(input.sessionId, 'Bash', {});

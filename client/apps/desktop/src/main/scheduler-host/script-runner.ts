@@ -14,6 +14,7 @@ import type {
   ScriptCapability,
 } from '@cindy/maker-scheduler';
 
+import { parseSshProjectWorkingDir } from '../../shared/awbProfile';
 import { sessions } from '../localDb/schema';
 import { buildSkipResultText, executePreRunHook, formatPreRunHookFailure } from './pre-run-hook';
 import { capAppend, killProcessTree } from './proc-util';
@@ -224,6 +225,12 @@ export class ScriptScheduleRunner {
     // 仅支持一次性命令 + 超时)。带 capability 的协议脚本暂不支持,明确拒绝。
     if ((schedule.workingDir ?? '').trim().startsWith('awb://')) {
       return this.fireAwbScript(schedule, ctx, config);
+    }
+    // ssh:// 项目:代码在那台远程机器上,而 Server 侧只有一个空的 scratch 工作区 ——
+    // 两边都不是用户写这条命令时想要的执行位置。之前会掉进下面的本地分支,在用户
+    // 自己电脑上跑,cwd 还是 `ssh://…` 这种不存在的路径。明确拒绝,别猜。
+    if (parseSshProjectWorkingDir(schedule.workingDir)) {
+      throw new Error('script execution is not supported for SSH projects yet');
     }
     if (schedule.workspaceKind !== 'project' || !schedule.workingDir?.trim()) {
       throw new Error('script execution requires a local project workspace');

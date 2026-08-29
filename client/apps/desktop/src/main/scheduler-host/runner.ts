@@ -69,7 +69,11 @@ import {
   shouldCloseSessionForCredentialSwitch,
 } from '../maker-host/codex-credential-switch.js';
 import { ensureDialogueWorkspaceDir } from '../localDb/dialogueWorkspace';
-import { AWB_REMOTE_HOST_ID } from '../../shared/awbProfile.js';
+import {
+  AWB_REMOTE_HOST_ID,
+  isAwbBackedWorkdir,
+  parseSshProjectWorkingDir,
+} from '../../shared/awbProfile.js';
 import {
   awbHiddenVendors,
   isAwbProductModeEnabled,
@@ -802,15 +806,18 @@ export class MakerScheduleRunner implements ScheduleRunner {
       : isHeartbeat
         ? heartbeatModel
         : undefined;
-    // AWB 远端会话身份：工作区是 `awb://…` 时恒为 'awb'（本地会话会被
-    // requireRemoteWorkspace 政策拒掉）。SSH/device-link 远端调度暂不支持，
-    // 只认 AWB。heartbeat 复用已有 session 时以 live row 的 remoteHostId 为准
-    // （该 row 建任务时就已带身份，不需要再推导）。
+    // 会话身份从工作区推导：`awb://…` 是 'awb'，`ssh://host/dir` 项目取那台 host
+    // （它同样跑在 Server 上，只是多用 beatrice_ssh 操作远端；漏掉它建出来的会话
+    // 没有身份，会被整个客户端当本地会话处理）。本地会话会被 requireRemoteWorkspace
+    // 政策拒掉。device-link 远端调度不支持。heartbeat 复用已有 session 时以 live row
+    // 的 remoteHostId 为准（该 row 建任务时就已带身份，不需要再推导）。
     const remoteHostId = isHeartbeat
       ? undefined
       : (schedule.remoteHostId?.trim() || undefined) ??
-        (typeof workingDir === 'string' && workingDir.trim().startsWith('awb://')
-          ? 'awb'
+        (typeof workingDir === 'string'
+          ? workingDir.trim().startsWith('awb://')
+            ? AWB_REMOTE_HOST_ID
+            : (parseSshProjectWorkingDir(workingDir)?.host ?? undefined)
           : undefined);
     const explicitProviderId = schedule.providerId?.trim() ? schedule.providerId.trim() : null;
     const defaultRouteProviderId = explicitProviderId ?? (isHeartbeat ? heartbeatProviderId : null);
