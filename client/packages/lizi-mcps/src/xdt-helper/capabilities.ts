@@ -1,20 +1,22 @@
 /**
  * xdt-helper/capabilities.ts
  * ---------------------------------------------------------------------------
- * Cindy 用户视角能力清单的"单一事实源"。
+ * Beatrice 用户视角能力清单的"单一事实源"。
  *
  * 编辑规则:
  *  - one-liner 给模型用,要让模型一眼判断要不要拉 detail。控制在 ~50 字。
  *  - detail 是模型回答用户时的事实素材,不是写给用户读的。3-6 句,讲清:能做什么、
  *    用户怎么触达、当前限制(如有)。模型自己组织语言转述。
  *  - 半成品 / 未启用功能不要进这个清单(用户问的是"现在能做什么")。
+ *  - 只写 Beatrice 产品模式下用户真能看见的功能。被产品模式藏掉的入口(清单见仓库根
+ *    CLAUDE.md「AWB 产品模式：原版功能隐藏清单」)一律不进这里,否则模型会向用户
+ *    推销根本点不开的东西。
  *  - 新增 bucket 时 key 用英文短 slug,与 router 路径 / IPC channel 名近似但不强绑定。
  *
  * Bucket 分类原则:
  *  - "用户产品功能" 一类一个 bucket(ai-chat / session-management / scheduler 等)
- *  - "外部数据源 / 服务的 MCP 接入" 各自独立 bucket(jira / confluence / google-sheets / ai-art)
- *  - 飞书较特殊:"基础接入(登录/通知/MCP 文档表格等)" 与 "移动办公接管 session" 拆两个 bucket,
- *    因为后者是 Cindy 最差异化的能力,值得独立索引项让模型一眼能查到。
+ *  - Beatrice 特有的运行形态(工作区在 Server、桌面能力透传、operator 隔离)各自独立
+ *    bucket —— 这几条最容易被模型按上游常识猜错,值得单列让它一眼能查到。
  */
 
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -29,48 +31,33 @@ export interface CapabilityEntry {
 export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'about-cindy',
-    title: `${BRAND_NAME} 自身信息(产品身份 / 开源仓库 / 源码位置)`,
-    oneLiner: `${BRAND_NAME} 是什么、谁做的、开不开源、源码在哪、agent 跑在哪、版本号怎么查, 以及模型接入(官方服务 / 复用 Coding Plan / 自带 API key / 本地模型)与分区域官网下载定价。`,
+    title: `${BRAND_NAME} 自身信息(产品身份 / 运行形态)`,
+    oneLiner: `${BRAND_NAME} 是什么、agent 跑在哪、模型从哪来、版本号怎么查。问"你是谁"先查这条。`,
     detail: [
-      `【是什么】${BRAND_NAME} 是 XD Inc. 出品的开源 AI 助手(open-source AI assistant), 以桌面 / 移动客户端形态交付, 源码 https://github.com/makecindy/cindy (Apache-2.0)。官网分区域: 中国大陆 https://cindy.cn, 国际版 https://cindy.app —— 给下载 / 定价链接前先确认用户所在区域, 不要一律给国际版。`,
-      `【身份归本条, 执行位置不归】问"你是谁 / 你是什么"以本条为准, 不要用训练数据猜, 也不要凭工作目录路径或工具名反推。但 ${BRAND_NAME} 只是编排方(管会话、工具、上下文与 memory; 底层 harness 是 Claude Code 或 Codex, 可中途切换且上下文连续), 不代表代码在哪执行: agent 进程与 workdir 可能在本机, 也可能在 SSH 远程工作区的远端主机(文件与进程都在远端), 或经设备互联隧道驱动的被控桌面端。问"你跑在哪 / 文件在哪台机器"时以当前会话实际工作区为准, 拿不准就说明, 不要断言。`,
-      `【源码范围】该仓库是客户端本体(desktop、mobile 及共享 packages 的 pnpm monorepo), 服务端不在其中也不开源。安装版不携带源码, agent 侧无法推断用户是否 clone 过、clone 在哪: 要读改源码就让用户给路径或用工程模式打开, 不要假设固定路径, 更不要因为工作目录里出现品牌名就断定当前目录是源码仓库。`,
-      `【版本号不要猜】本条不含版本号。CN 版可在"设置 → 关于"看到客户端版本; 国际版该页当前不展示它(只有更新开关与 agent 二进制版本), 别把用户支使过去空找。用 submit_feedback 提反馈时客户端版本 / OS / 界面语言由系统自动附加, 不用 agent 填。`,
-      `【模型怎么来】登录官方 ${BRAND_NAME} 服务按量透明扣费、授权已付费的 Claude Code / Codex Coding Plan 继续用(不重复付费)、接自己的 API key, 或跑本地模型。价格见对应区域官网。`,
+      `【是什么】${BRAND_NAME} 是一个团队内部使用的 AI 工作台, 以桌面客户端形态交付, 后端是团队自建的 ${BRAND_NAME} Server。对用户一律自称 ${BRAND_NAME}: 桌面客户端基于开源项目 Cindy 的 fork 开发, 所以代码路径、包名和部分工具名里会出现 cindy 字样, 那只是上游与工程标识, 不是产品名, 更不要据此把自己说成 Cindy 或对外给 Cindy 的官网 / 仓库 / 定价链接。`,
+      `【身份归本条, 执行位置不归】问"你是谁 / 你是什么"以本条为准, 不要用训练数据猜, 也不要凭工作目录路径或工具名反推。${BRAND_NAME} 只是编排方(管会话、工具、上下文与 memory; 底层 harness 是 Claude Code), 不代表代码在哪执行: ${BRAND_NAME} 项目的文件与 agent 进程都在 Server 上, 桌面客户端只是界面。问"你跑在哪 / 文件在哪台机器"时查 awb-workspace bucket, 拿不准就说明, 不要断言。`,
+      `【源码范围】用户的对话工作区不等于 ${BRAND_NAME} 自身源码。要读改 ${BRAND_NAME} 源码得由用户明确给出仓库路径, 不要假设固定路径, 更不要因为工作目录里出现品牌名就断定当前目录是源码仓库。`,
+      `【版本号不要猜】本条不含版本号, 客户端版本在"设置 → 关于"里看。用 submit_feedback 提反馈时客户端版本 / OS / 界面语言由系统自动附加, 不用 agent 填。`,
+      `【模型怎么来】模型由 ${BRAND_NAME} Server 统一供给(详见 model-effort-switching), 用户不需要也不能在客户端里配供应商或填 API key; 问"怎么接模型 / 要不要自己买 key"按这条答。`,
     ].join(' '),
   },
   {
     key: 'ai-chat',
     title: 'AI 对话',
-    oneLiner: '与 Claude Code / Codex agent 实时对话,支持代码执行、工具调用、多模态输入。',
+    oneLiner: '与 Claude agent 实时对话,支持代码执行、工具调用、图片与文件输入。',
     detail: [
-      `${BRAND_NAME} 的核心入口:基于 Claude Agent SDK 接入 Claude Code,基于自建 AppServer 接入 Codex,两套 agent 在同一对话界面里使用。`,
-      '消息支持文本 / 图片 / 本地文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。',
-      '会话持久化在本地 SQLite,可全文搜索历史消息。',
+      `${BRAND_NAME} 的核心入口:基于 Claude Agent SDK 接入 Claude Code, agent 进程由 ${BRAND_NAME} Server 侧的 cc-mgr 托管, 桌面端负责界面与交互。`,
+      '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。',
+      '会话元数据与消息持久化在桌面本地 SQLite,可全文搜索历史消息;代码与工作区文件在 Server 上,不在本地。',
     ].join(' '),
   },
   {
     key: 'agent-switching',
-    title: 'Agent 切换',
-    oneLiner: '同一会话或新会话间在 Claude Code 与 Codex 之间切换。',
+    title: 'Agent 引擎',
+    oneLiner: `${BRAND_NAME} 只提供 Claude 一种 agent 引擎,没有引擎切换入口。`,
     detail: [
-      '运行时切 agent:Claude Code(Anthropic SDK)和 Codex(自建 AppServerHost,NDJSON 协议)双线接入。',
-      '支持"问题转移到另一个 agent",新 agent 继承上文继续回答。',
-      '跨厂商切换有守卫,从国产模型切回 Claude/GPT 时会提醒(避免环境变量污染)。',
-    ].join(' '),
-  },
-  {
-    key: 'collab-mode',
-    title: '协同模式(Lead + Worker 双 session 编排)',
-    oneLiner: 'Lead session 旁起一个独立完整的 Worker session, Lead 通过 worker_* MCP 工具向 Worker 派活, agent 可自行开/关。',
-    detail: [
-      `【是什么】${BRAND_NAME} 业务层在用户的 Lead session 旁边独立创建一个完整的 Worker session(独立 SDK 进程、独立对话历史、独立工具集), Lead 通过 worker_* MCP 工具向 Worker 派任务。UI 上以 split-pane 双栏呈现。`,
-      '【怎么开】用户表达"用 worker / 协同模式 / 独立 agent / 派一个 agent 帮我 X"等意图时, Lead 调 start_team 工具创建 team, 再调 create_worker 工具添加 worker。worker 创建后可通过 send_to_worker 派活, 通过 list_workers 查看所有 worker, 通过 switch_focus 切换 focused worker。',
-      '【怎么关】用户表达"够了 / 关掉 worker / 不要协同了"时, Lead 调 end_team 结束整个 team(归档所有 worker), 或调 archive_worker 归档单个 worker。Lead 自身保留可继续单 session 对话。',
-      '【硬边界】Worker session 不能再开 team(嵌套禁止, 返 WORKER_CANNOT_NEST);Claude Code / Codex / Pi 本地项目或对话 session 都可以作为 Lead 调 start_team,也都可以作为 Worker;SSH 远程 Lead 与 Worker 当前只支持 Claude Code / Codex;Worker 不能结束自己所在 team(返 WORKER_CANNOT_DISABLE);要求 Lead session 有 workingDir。',
-      '【工具归属】13 个 team 工具(start_team / create_worker / create_workers / send_to_worker / list_worker_queue / update_queued_message / cancel_queued_message / list_workers / switch_focus / idle_worker / end_team / archive_worker / list_available_models)在独立的 cindy_orca server 直接顶层注册, 对应"协同模式"可关插件(Settings → Connections → Built-in Tools)。通用 session handoff 原语 send_to_session 在 essential 的 beatrice_issue 的 handoff 类目下(走 call_tool, 常开, 供 skill 路由用)。',
-      `【与 Claude Code Task tool / Codex subagent 的区别】Task / subagent 是 agent 框架内的子任务派发机制(子 agent 跑在同一 SDK 进程内、有限工具集、生命周期短、对话历史归属父 turn);${BRAND_NAME} 协同模式是业务层的 session 级编排(Lead/Worker 都是完整独立的 ${BRAND_NAME} session, 独立进程、UI 栏位、完整工具、独立对话历史, 长生命周期, 通过 main 进程 IPC + MCP bridge 通信)。两者不互斥, Worker 内部仍可用 Task/subagent 派子任务。`,
-      '【手动入口】ChatInput「+」菜单里的「协同模式」项,开启态用橙色 UsersRound 图标与文字标识;用户也能在这里手动开/关,与本工具走同一份业务代码。',
+      '新建对话、自动化任务、Worker 创建等入口都只有 Claude 一档,界面上不存在其它引擎的选项,后端 runner 也会直接拒绝非 Claude 的引擎。',
+      '用户问"能不能换成别的 agent / 换个模型引擎"时直说只有 Claude;要换的是模型档位或推理强度,查 model-effort-switching。',
     ].join(' '),
   },
   {
@@ -78,9 +65,9 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: 'Session Handoff(把消息派给已存在的 session)',
     oneLiner: 'skill 可读当前 sessionId,并把消息 handoff 到一个既有 session,适合把同一业务对象的二次处理路由回原上下文。',
     detail: [
-      `【是什么】get_current_session_id(beatrice_issue 自省类)+ send_to_worker(cindy_orca team 工具)/ send_to_session(beatrice_issue handoff 类, 走 call_tool)配合使用。前者返回当前 ${BRAND_NAME} session 的 business id / agent_kind / working_dir, 后两者把一条控制层消息投递到指定 session;目标不在内存时会自动 resume, 投递成功即返回。`,
-      '【典型场景】自动化 skill 首次处理某个外部业务对象(issue / jira / pr / 任意自定义 key)时, 先调 get_current_session_id 拿 session_id 并把它和外部 key 做持久化绑定;后续二次处理同一对象时, 调 send_to_worker(team 内 worker)或 send_to_session(任意已知 session)把增量信息 handoff 回那个 session, 保留原始上下文、决策链和历史工具调用。',
-      '【skill 端伪代码】first_seen -> sid = get_current_session_id(); store(key, sid.session_id); later -> sid = load(key); if sid then send_to_worker / send_to_session({ target_session_id: sid, message: "...增量..." }) else fallback normal flow。',
+      `【是什么】get_current_session_id(beatrice_helper 自省类)+ send_to_session(beatrice_helper handoff 类, 走 call_tool)配合使用。前者返回当前 ${BRAND_NAME} session 的 business id / agent_kind / working_dir, 后者把一条控制层消息投递到指定 session;目标不在内存时会自动 resume, 投递成功即返回。`,
+      '【典型场景】自动化 skill 首次处理某个外部业务对象(issue / pr / 任意自定义 key)时, 先调 get_current_session_id 拿 session_id 并把它和外部 key 做持久化绑定;后续二次处理同一对象时, 调 send_to_session 把增量信息 handoff 回那个 session, 保留原始上下文、决策链和历史工具调用。',
+      '【skill 端伪代码】first_seen -> sid = get_current_session_id(); store(key, sid.session_id); later -> sid = load(key); if sid then send_to_session({ target_session_id: sid, message: "...增量..." }) else fallback normal flow。',
       '【失败码】NOT_FOUND / DELETED 通常表示绑定失效,skill 应清掉绑定并回退; ARCHIVED 表示 session 已归档,skill 自己决定是否回退或等待未来的 unarchive 能力; BUSY 表示目标 turn 正在跑,本工具不排队,skill 自己决定 retry/backoff。',
       '【边界】它不是普通聊天入口,而是 session 间 handoff 的控制层能力;不会自动关闭当前 dispatcher session,也不会替 skill 管理绑定键的存储语义。',
     ].join(' '),
@@ -89,10 +76,10 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     key: 'session-control',
     title: '会话控制面(队列 / 插话 / 停止 / 运行探针)',
     oneLiner:
-      'agent 可观察任意本机会话队列与运行状态，并控制自己投递的队列消息、same-turn 插话或请求优雅停止。',
+      'agent 可观察客户端里任意会话的队列与运行状态，并控制自己投递的队列消息、same-turn 插话或请求优雅停止。',
     detail: [
-      '【入口】cindy_helper 的 history 类 list_sessions / list_session_queue 提供 queuedCount、队列位置、来源、入队时间、正文摘要与 consuming 状态；control 类提供 update_session_queued_message、cancel_session_queued_message、steer_session、stop_session_turn、get_session_runtime。',
-      '【队列所有权】只能修改或撤回当前调用 session 自己通过 send_to_session 投递、且尚未进入 consuming 的消息；Orca、scheduler、用户或其它 session 的消息都会 fail-closed 拒绝。Orca worker 队列控制与这里复用同一底层生命周期实现。',
+      '【入口】beatrice_helper 的 history 类 list_sessions / list_session_queue 提供 queuedCount、队列位置、来源、入队时间、正文摘要与 consuming 状态；control 类提供 update_session_queued_message、cancel_session_queued_message、steer_session、stop_session_turn、get_session_runtime。',
+      '【队列所有权】只能修改或撤回当前调用 session 自己通过 send_to_session 投递、且尚未进入 consuming 的消息；调度任务、用户或其它 session 的消息都会 fail-closed 拒绝。',
       '【插话】steer_session 只对正在运行且支持 same-turn steer 的 session 生效，在 provider 的下一个输入间隙注入当前 turn；若 turn 已结束会明确失败，不会退化成下一 turn。',
       '【停止】stop_session_turn 是请求式优雅停止：当前并行工具全部收尾后才发送 provider 软中断；不关闭 transport、不重建 session、不硬杀进程，超时未确认会返回 unconfirmed。',
       '【探针】get_session_runtime 返回统一 phase、记录状态、标题工作流语义、turn generation、开始时间、最后活动时间、当前动作摘要和停止状态；动作摘要有界且不包含提示词正文、工具参数或凭证。',
@@ -114,35 +101,25 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'workdir-browser',
     title: '工程文件浏览器',
-    oneLiner: 'VSCode 风格文件树 + 搜索 + 预览,与会话侧栏自动联动切换。',
+    oneLiner: 'VSCode 风格文件树 + 搜索 + 预览,浏览的是 Server 上的工作区,不是用户本机磁盘。',
     detail: [
       '打开会话所在工程目录后,侧栏自动切到文件浏览模式。',
       '支持文件名 / 内容搜索、大文件按需加载、语法高亮、Markdown / 表格预览。',
       '上下两层 Tab:上层是打开的会话,下层是打开的文件,可平行切换。',
+      '文件树读的是 Server 上的工作区(见 awb-workspace);用户要把本机文件放进来,用侧栏的上传入口, 客户端里没有"浏览本机文件夹"的入口。',
     ].join(' '),
   },
   {
     key: 'issue-tracker',
     title: '官方反馈提交',
-    oneLiner: '/issue 命令或自然语言发起,agent 对话式整理后经确认卡片提交 GitLab issue。',
+    oneLiner: `/issue 命令或自然语言发起,agent 对话式整理后经确认卡片提交到 ${BRAND_NAME} 的 GitLab 主仓。`,
     detail: [
       '用户输入 /issue(可带初始描述)或直接说"帮我提个 issue",agent 先追问缺失或含糊的细节,不够清楚时不会急着提交。',
       'Bug 会尽量补齐复现步骤、期望/实际行为、复现频率、已尝试方法和用户同意公开的脱敏诊断摘要;功能建议会澄清使用场景、当前痛点和期望结果。',
-      '整理出结构化标题与正文后调用 submit_feedback(beatrice_issue 的 feedback 类目),系统会尽量隐藏常见密钥、个人路径和邮箱。',
-      '提交前 App 内弹系统确认卡片,用户可编辑标题/正文、确认或取消;',
-      `不需要安装或配置 GitLab 插件:默认由 ${BRAND_NAME} 官方 Bot 提交到公司 GitLab 主仓。不要去找 cindy_helper 或 GitHub。`,
+      '整理出结构化标题与正文后调用 beatrice_issue 的 submit_feedback(顶层工具,不走 call_tool 外壳),系统会尽量隐藏常见密钥、个人路径和邮箱。',
+      '提交前 App 内弹系统确认卡片,用户可编辑标题/正文、确认或取消;最终提交内容以用户确认的版本为准。',
+      `提交目标是 ${BRAND_NAME} 自己的 GitLab 主仓, 由 ${BRAND_NAME} 官方 Bot 代为提交: 用户不需要 GitLab 账号、不需要装插件、不需要配 token。不要去找 GitHub, 也不要引导用户自己去开 issue。`,
       `客户端版本 / OS / 界面语言由系统自动附加。创建后告诉用户 issue 编号即可。`,
-    ].join(' '),
-  },
-  {
-    key: 'skillhub',
-    title: 'Skill Hub(技能市场)',
-    oneLiner: '本地 skill 管理 + 官方 skill 市场,以 .md 形式扩展 agent 能力。',
-    detail: [
-      '两个页签:Local(项目级 + 全局 skill),Market(官方 skill 仓库)。',
-      'Skill 以 markdown 形式存储,可作为 /slash 命令或工具触发。',
-      '支持发布、版本管理、以及通过飞书卡片走的审核流。',
-      '让用户不用改代码就能给 agent 加新能力包。',
     ].join(' '),
   },
   {
@@ -150,10 +127,11 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '自动化调度',
     oneLiner: '按 cron 规则自动跑任务(定期分析、工单分拣等),含执行历史,agent 也能通过 MCP 工具自助管理。',
     detail: [
-      '基于 cron 表达式创建定时任务,常见用法是每天定时跑 AI 工单分拣或周报生成。',
+      '基于 cron 表达式创建定时任务,常见用法是每天定时跑一次分析、巡检或周报生成。',
       'GUI 展示任务列表、上次执行结果、失败原因。已执行项可加黑名单防重复。',
-      'agent 也能通过 MCP 工具(schedule_create / list / get / update / pause / resume / run_now / delete / list_runs)自助创建和管理调度,GUI 与 MCP 看到同一份数据。',
-      '后端 SQLite 存储,有独立 Scheduler Host 进程管理生命周期。',
+      'agent 也能通过 beatrice_scheduler 的 MCP 工具(schedule_create / list / get / update / pause / resume / run_now / delete / list_runs)自助创建和管理调度,GUI 与 MCP 看到同一份数据。',
+      '任务用的项目从已有的 Server 工作区里选,引擎固定是 Claude;任务结果目前只在客户端的执行历史里看,没有外部 IM 通知通道。',
+      '调度数据存在桌面本地 SQLite,有独立 Scheduler Host 进程管理生命周期:客户端没开着的时段不会触发。',
     ].join(' '),
   },
   {
@@ -161,7 +139,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     title: '聊天历史查询(给 LLM 自助拉本地对话数据)',
     oneLiner: 'agent 通过 MCP 工具拉本地 SQLite 里所有 session / message 原始数据,适合做用户级 memory / 知识库整理。',
     detail: [
-      `【是什么】${BRAND_NAME} 所有用户和 agent 的对话全部存在本地 SQLite(按 userId 物理隔离), 但用户原本看不到这些数据, 也无法让 agent 帮忙整理。beatrice_issue 的 history 类工具开放了五个只读查询入口, 让 agent 能拿到原始 raw data 与当前输入队列协助用户组织自己的 memory / 知识库系统。`,
+      `【是什么】${BRAND_NAME} 的对话消息存在桌面客户端本地 SQLite(按 userId 物理隔离), 但用户原本看不到这些数据, 也无法让 agent 帮忙整理。beatrice_helper 的 history 类工具开放了五个只读查询入口, 让 agent 能拿到原始 raw data 与当前输入队列协助用户组织自己的 memory / 知识库系统。`,
       '【五个工具】(1)list_workdirs: 列出所有出现过的工作目录 + session 数 / 首末活动时间; (2)list_sessions: 按 workdir / 时间段 / agent_kind 过滤 session 元数据，并附当前 queuedCount; (3)list_session_queue: 按 session_id 查看尚未消费消息的位置、来源、入队时间、正文摘要与投递状态; (4)get_chat_history: 按 session_ids / workdir / 时间段 / role "按元数据精确捞"原始消息(content / agentMeta JSON 解析后透传); (5)search_chat_history: 跨 session "按内容语义找"——自然语言 query, FTS5 全文(全量、永远可用)+ 向量语义(开启"聊天记录语义索引"后生效)RRF 融合, 返回命中 + 上下文窗口。',
       '【典型用法】"帮我总结这周和 agent 的讨论, 写成 memory 条目" → list_sessions({from: 周一 ISO}) 拿 sessionId 列表 → get_chat_history({session_ids: [...]}) 拿对话 → LLM 提炼成 memory。"我之前聊过 X / 上次怎么解决那个 bug"(只记得内容、不知道在哪) → search_chat_history({query}) 直接语义召回。"我在 xxx 项目里都聊过啥" → list_sessions({workdir}) → get_chat_history。',
       '【向量是增益不是依赖】search_chat_history 在用户没开 embedding / sqlite-vec 不可用时静默退化为纯 FTS, 搜索照常工作; 响应里 vector_used 标明向量是否生效。',
@@ -173,9 +151,9 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'memory-system',
     title: '记忆系统',
-    oneLiner: '两层记忆:跨 agent 共享的 Maker Memory + 各 agent 原生记忆,均可通过 MCP 工具读写。',
+    oneLiner: `两层记忆:跨会话共享的 ${BRAND_NAME} 记忆 + Claude Code 原生记忆,均可通过 MCP 工具读写。`,
     detail: [
-      '两层并行:(1)Maker Memory,App 级共享库,跨 session 跨 agent 全局共享,可启用 / 禁用 / 重置;(2)Agent-native 记忆,Claude 走 SDK 内置 Auto Memory,Codex 走 AppServer 实验通道。',
+      `两层并行:(1)${BRAND_NAME} 记忆(Maker Memory),App 级共享库,跨 session 全局共享,可启用 / 禁用 / 重置;(2)Claude Code 原生记忆,走 SDK 内置 Auto Memory。设置里也只有这两行。`,
       'Maker Memory 用 frontmatter + body 的 markdown 分片格式,自动维护 MEMORY.md 索引,超大时有 size 告警。',
       'agent 通过 MCP 工具操作:memory_list / read / search / write / delete,以及 memory_consolidate(瘦身)、memory_review(归纳)、session_search(跨历史 session 全文搜索)。',
       '系统提示自动注入记忆使用规则,模型主动决定何时存何时取。',
@@ -183,85 +161,53 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'model-effort-switching',
-    title: '模型 / Effort / Fast Mode 运行时切换',
-    oneLiner: '会话进行中切换 Claude 模型、推理强度、权限模式、Fast Mode。',
+    title: '模型 / Effort 运行时切换',
+    oneLiner: `会话进行中切换模型、推理强度、权限模式;模型清单由 ${BRAND_NAME} Server 统一下发。`,
     detail: [
-      '不用重开会话就能调:换 Claude 模型(如 Opus / Sonnet / Haiku 之间切)、调推理强度 effort(快答 vs 深度思考)、切权限模式(sandbox / full)、开关 Fast Mode(走 Claude 1M context 通道,只在 Opus 4.6 可用)。',
-      '修改立刻对下一条消息生效。',
+      `【模型从哪来】可选模型是 ${BRAND_NAME} Server 下发的 catalog(含各模型的上下文窗口与计费口径), 用户和 agent 都改不了这份清单; 客户端里没有"添加模型 / 连接供应商 / 填 API key"的入口, 别把用户支使去找。想要某个模型没在列表里, 那是管理员在 Server 侧配的, 让用户找管理员。`,
+      '【能切什么】不用重开会话就能换模型、调推理强度 effort(快答 vs 深度思考)、切权限模式。修改对下一条消息生效。',
+      '【订阅归属】不管是普通项目还是 SSH 项目, 跑的都是同一份 Server 侧订阅额度, 不存在"用用户自己的额度"这回事。',
     ].join(' '),
   },
   {
-    key: 'feishu-integration',
-    title: '飞书集成(基础接入)',
-    oneLiner: '飞书 OAuth 登录、IM 通知、文件上传,以及 agent 可调用的飞书 MCP 工具集。',
+    key: 'awb-workspace',
+    title: '工作区在 Server 上(含 SSH 项目)',
+    oneLiner: `${BRAND_NAME} 项目的文件与 agent 进程都在 Server 上, 不在用户本机; SSH 项目同理, 只是多一台被操作的远程机器。`,
     detail: [
-      `使用飞书 OAuth 登录 ${BRAND_NAME}。任务完成、权限超期等事件通过 IM 推送通知。`,
-      'agent 通过 MCP 工具读写飞书数据:文档(docx_search / read / append_blocks / insert_blocks / update_block)、多维表格(bitable_search / list_tables / list_fields / list_records)、Wiki 知识空间(wiki_search / read / create_node / recent_changes 等)、IM 消息(im_list_chats / read_messages / send_message)、联系人、日程、会议纪要。',
-      '支持上传图片 / 文件到飞书(im_upload_image / im_upload_file),还有跨类型全局搜索 search_and_read。',
-      '把"接管 desktop session 移动办公"这条独立能力请查 mobile-takeover bucket。',
+      `【逻辑路径】${BRAND_NAME} 项目的工作目录形如 awb://<工作区名>/<相对路径>, 这是逻辑路径不是本机磁盘路径。文件真身在 ${BRAND_NAME} Server 上, agent 进程也跑在那里。用户说"我电脑上的那个文件"时先分清: 客户端里看到的文件树是 Server 上的, 本机文件要用侧栏上传进来才存在。`,
+      `【SSH 项目也是 ${BRAND_NAME} 项目】工作目录形如 ssh://<主机>/<目录> 的项目, agent 同样跑在 Server 建的临时工作区里、烧同一份订阅, 只是额外用 beatrice_ssh 工具去操作那台目标机器。不要理解成"我跑在用户的另一台机器上": 你的进程、你的 cwd、你写的临时文件都在 Server, 要动目标机上的东西必须经 beatrice_ssh, 用普通 shell 命令是够不着的。`,
+      '【怎么判断当前是哪种】看当前工作目录前缀: awb:// 是普通项目, ssh:// 是 SSH 项目。拿不准就说明, 不要断言文件在用户本机。',
+      '【本条清单是产品全貌, 不是你当前的工具面】这两种会话里 beatrice_helper 只放行只读类目(自省与聊天历史), 会话控制与 handoff 相关的能力(session-control / session-handoff 两条)描述的是客户端里的功能, 你调不到。用户问起就说明"这个能力在客户端里有, 但当前会话我操作不了", 不要假装能做, 也不要反复试探。',
     ].join(' '),
   },
   {
-    key: 'mobile-takeover',
-    title: '飞书移动办公(接管 desktop session)',
-    oneLiner: '在飞书里发 /ctr 接管桌面端正在跑的 session,两端同屏推进、不互锁。',
+    key: 'desktop-passthrough',
+    title: '桌面能力透传(浏览器 / 桌面控制 / 本机命令)',
+    oneLiner: 'beatrice_browser / beatrice_computer / beatrice_host 的调用落回用户本机执行, 与 beatrice_ssh 的方向相反。',
     detail: [
-      '触发流程:在飞书里给 bot 发 /ctr 斜杠命令 → 弹卡片选工作区 → 选要接管的 session → 接管开始。',
-      '接管后是"路由"而非"转移":飞书消息路由到桌面同一个 session,桌面 renderer 仍能实时看到所有输出和工具调用,等于双端同屏。',
-      '桌面端正在等待用户响应的卡片(权限审批 / ask / plan)会自动搬到飞书,在手机上点完就继续推进,无需切回电脑。',
-      '桌面端不被锁,两端都能继续发消息推进同一会话,消息合并到同一处理队列按到达序处理。',
-      '退出:detach 后桌面交互监听器自动还原。当前限制:接管模式下 agent 不能用 send_file_to_user 给飞书推文件(只在原生飞书 session 可用),其他 MCP 工具(art / scheduler / google 等)无差异。',
+      '【落回本机】beatrice_browser(浏览器自动化)、beatrice_computer(桌面 GUI 操作)、beatrice_host(在用户本机执行命令)这三类工具, 调用会从 Server 透传回用户正在用的那台桌面机器执行。所以它们看到的路径是用户本机的路径(通常是 Windows), 和你自己的工作区路径完全不通: 不要把 awb:// 或 Server 上的绝对路径当成它们的参数。',
+      '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
+      '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
+    ].join(' '),
+  },
+  {
+    key: 'operator-isolation',
+    title: '账号隔离边界',
+    oneLiner: '每个用户在 Server 上有独立的 HOME / 工作区 / 运行状态, agent 读不到别人的数据。',
+    detail: [
+      `【怎么隔离】${BRAND_NAME} Server 按 operator(登录账号)分配独立的系统用户与目录树: 家目录、工作区、会话运行状态各自独立, 文件权限也按该 operator 设定。agent 以该 operator 的身份运行, 越界读写会直接失败, 不会静默降级。`,
+      '【意味着什么】用户 A 的 agent 看不到用户 B 的工作区、会话历史、配置与凭证; skill / command / MCP 配置也是各账号一份, 不共享。想协作只能显式共享内容, 不能靠"你去看看他那边"。',
+      '【别猜路径】不要凭上游经验假设某个共享全局目录存在。要找文件就在当前工作区里找, 找不到就问用户, 不要去翻其它账号的路径。',
     ].join(' '),
   },
   {
     key: 'auto-update',
-    title: '自动更新',
-    oneLiner: '后台检测新版本,断点续传 + 完整性校验 + 增量更新,不打断会话。',
+    title: '客户端更新',
+    oneLiner: '管理员在管理端"发版"页上传新版本, 客户端后台自动拉取, 不打断会话。',
     detail: [
-      '内置 cindy-updater 模块:启动和定时轮询检测版本,下载支持断点续传、SHA / MD5 校验、自动重试。',
-      '增量包传输节省带宽。',
-      '更新过程不中断当前会话,启动时若发现版本不一致会提示用户。',
-    ].join(' '),
-  },
-  {
-    key: 'jira',
-    title: 'Jira 集成',
-    oneLiner: 'agent 通过 MCP 工具搜索 / 创建 / 更新 / 流转 Jira 问题,支持多 site。',
-    detail: [
-      '基于 Atlassian OAuth 接入,与 Confluence 共用 token。',
-      'agent 工具:sites_list(发现可用 site)、projects_search、issues_search_jql(JQL 高级搜索)、issue_get(详情含字段/评论)、issue_create / issue_update、issue_add_comment、issue_list_transitions / issue_transition(走工作流)。',
-      '不需要打开 Jira 网页就能由 agent 帮你做工单的查询、归档、推进。',
-    ].join(' '),
-  },
-  {
-    key: 'confluence',
-    title: 'Confluence 集成',
-    oneLiner: 'agent 通过 MCP 工具检索 / 读 / 写 Confluence 页面、评论、附件。',
-    detail: [
-      '基于 Atlassian OAuth 接入,与 Jira 共用 token。',
-      'agent 工具:sites_list、spaces_list / space_get、pages_search / page_get / page_list_children / page_create / page_update、blogpost_get、comments_list / comment_add、attachments_list / attachment_get。',
-      '能让 agent 直接帮你查文档、生成新页面、追加评论,适合做 KB 整理和写作类任务。',
-    ].join(' '),
-  },
-  {
-    key: 'google-sheets',
-    title: 'Google Sheets 集成',
-    oneLiner: 'agent 通过 MCP 工具读取 Google Sheets 指定区间数据。',
-    detail: [
-      '基于 Google OAuth 接入。',
-      'agent 工具:sheets_read_range(按 spreadsheet ID + A1 range 读取)。',
-      '当前是只读集成,适合让 agent 拉取表格数据做分析或汇总,不能改写 Sheets。',
-    ].join(' '),
-  },
-  {
-    key: 'ai-art',
-    title: 'AI 绘画 / 视频生成',
-    oneLiner: 'agent 通过 MCP 工具做文生图、图编辑、视频生成。',
-    detail: [
-      'agent 工具:image_generate(文生图)、image_edit(多图融合 / 编辑)、video_generate(文生视频)、video_edit(参考图生视频)。',
-      '图片支持多模型(gpt-image-2 / gemini),输入可以是在线 URL 或本地路径。',
-      '视频生成基于 seedance 等供方,作为可选能力按 host 配置启用。',
-      '生成结果存到本地,可在对话里直接展示,也可上传飞书或写入文档。',
+      '客户端启动和定时轮询检查服务端有没有新版本, 有就后台下载(断点续传 + 完整性校验)。',
+      '新版本由管理员在管理端的"发版"页上传发布, 普通用户不需要也不能自己去下载安装包。',
+      '更新过程不中断当前会话; 下次启动时生效。用户问"怎么升级"就答这条, 不要让用户去官网找下载。',
     ].join(' '),
   },
 ] as const;

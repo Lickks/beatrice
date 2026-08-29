@@ -70,24 +70,41 @@ describe('capabilities data source', () => {
     }
   });
 
-  it('about-cindy 覆盖产品身份与源码仓库', () => {
+  it('about-cindy 讲 Beatrice 身份,不推销上游 Cindy 的官网与仓库', () => {
     const entry = findCapability('about-cindy');
     expect(entry).toBeDefined();
-    expect(entry!.detail).toContain('https://github.com/makecindy/cindy');
-    // 执行位置不能被写死成客户端:SSH 远程工作区下 agent 进程在远端主机。
-    expect(entry!.detail).toContain('SSH 远程工作区');
-    // 官网是区域敏感的:两个都要给,只给国际版会把大陆用户导错。
-    expect(entry!.detail).toContain('https://cindy.cn');
-    expect(entry!.detail).toContain('https://cindy.app');
+    expect(entry!.detail).toContain('Beatrice');
+    // 上游的开源仓库 / 分区域官网 / 定价页对 Beatrice 用户都不成立,给出去就是导错。
+    expect(entry!.detail).not.toContain('github.com/makecindy/cindy');
+    expect(entry!.detail).not.toContain('cindy.cn');
+    expect(entry!.detail).not.toContain('cindy.app');
   });
 
-  it('collab-mode 明确 Pi 可作本地 Lead 和 Worker，且不扩大到 SSH 远程 Pi', () => {
-    const entry = findCapability('collab-mode');
+  it('产品模式下藏掉的功能不出现在清单里', () => {
+    const keys = CAPABILITIES.map((c) => c.key);
+    for (const hidden of [
+      'collab-mode',
+      'feishu-integration',
+      'mobile-takeover',
+      'jira',
+      'confluence',
+      'google-sheets',
+      'ai-art',
+      'skillhub',
+    ]) {
+      expect(keys).not.toContain(hidden);
+    }
+    // Codex 引擎在 Beatrice 不存在,清单里不能出现让用户去切的说法。
+    expect(CAPABILITIES.every((c) => !c.oneLiner.includes('Codex'))).toBe(true);
+  });
 
-    expect(entry).toBeDefined();
-    expect(entry!.detail).toContain('Claude Code / Codex / Pi 本地项目或对话 session');
-    expect(entry!.detail).toContain('也都可以作为 Worker');
-    expect(entry!.detail).toContain('SSH 远程 Lead 与 Worker 当前只支持 Claude Code / Codex');
+  it('Beatrice 独有的运行形态有独立 bucket', () => {
+    const keys = CAPABILITIES.map((c) => c.key);
+    expect(keys).toContain('awb-workspace');
+    expect(keys).toContain('desktop-passthrough');
+    expect(keys).toContain('operator-isolation');
+    // SSH 项目同样是 Server 侧工作区,漏掉这条模型就会说"我跑在你另一台机器上"。
+    expect(findCapability('awb-workspace')!.detail).toContain('ssh://');
   });
 });
 
