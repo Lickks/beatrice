@@ -25,10 +25,7 @@ import { cn } from '@/lib/utils';
 import { normalizePersistableFavicon } from '../../../../../shared/faviconPersistence';
 import { registerTabKind } from '../../registry';
 import type { TabKindPlugin } from '../../types';
-
-const BrowserTabBody = lazy(() =>
-  import('./BrowserTabBody').then((module) => ({ default: module.BrowserTabBody })),
-);
+import { BrowserTabBody } from './BrowserTabBody';
 
 /** plugin state shape —— 反序列化口径:JSON identity 即可恢复。 */
 export interface WebBrowserState {

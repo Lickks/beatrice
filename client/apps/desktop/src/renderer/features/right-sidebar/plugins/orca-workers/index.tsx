@@ -32,7 +32,7 @@ import { createLogger } from '@/lib/logger';
 import { SidebarHostSessionProvider } from '../../lib/sidebarHostSession';
 import { registerTabKind } from '../../registry';
 import { hasTabCloseInterceptor } from '../../store';
-import type { TabKindBodyProps, TabKindPlugin } from '../../types';
+import type { TabKindPlugin } from '../../types';
 import {
   clearOrcaWorkersSelectionIntent,
   consumeOrcaWorkersFocusHint,
@@ -88,7 +88,7 @@ function OrcaWorkersTabBody({
   shellVisible = true,
 }: {
   state: OrcaWorkersState;
-  ctx: TabKindBodyProps<OrcaWorkersState>['ctx'];
+  ctx: Parameters<TabKindPlugin<OrcaWorkersState>['TabBody']>[0]['ctx'];
   active?: boolean;
   shellVisible?: boolean;
 }) {

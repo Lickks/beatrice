@@ -375,11 +375,7 @@ describe('OrcaWorkflowRoute source invariants', () => {
 
   it('does not navigate the detached sidebar window to settings from the worker toolbar', () => {
     expect(workerPanelSource).toContain("import { isSidebarWindow } from '@/lib/sidebarWindow';");
-    // 上游 5e7efcec7 把设置跳转改成宿主注入 onOpenSettings：拆出去的侧栏窗口不传，
-    // 于是 settingsEnabled 在「是侧栏窗口」之外再叠一层「宿主没给导航」。不变量没变。
-    expect(workerPanelSource).toContain(
-      'settingsEnabled={!isSidebarWindow() && Boolean(onOpenSettings)}',
-    );
+    expect(workerPanelSource).toContain('settingsEnabled={!isSidebarWindow()}');
   });
 
   it('marks the collaboration worker chat as sidebar-embedded so it cannot replace the host route', () => {

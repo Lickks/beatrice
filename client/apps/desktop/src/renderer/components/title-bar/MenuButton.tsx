@@ -2,6 +2,7 @@ import { Menu } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
+import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { checkForUpdateWithToast } from '@/lib/checkForUpdateWithToast';
 import { createLogger } from '@/lib/logger';
@@ -13,7 +14,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tip } from '@/components/ui/tooltip';
 
 export function MenuButton() {
   const { t } = useTranslation();
@@ -22,9 +22,9 @@ export function MenuButton() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
+        {/* 尺寸与 ChromeActions 的折叠按钮同规格(h-7 / 图标 15 / rounded-md),
+            与折叠态标题行图标(「…」h-7 / 15)视觉重量一致。 */}
         <Tip text={t('titleBar.menu')} side="bottom">
-          {/* 尺寸与 ChromeActions 的折叠按钮同规格(h-7 / 图标 15 / rounded-md),
-              与折叠态标题行图标(「…」h-7 / 15)视觉重量一致。 */}
           <button
             className={cn(
               'flex items-center justify-center',

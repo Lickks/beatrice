@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `351cf5bd4`（2026-08-26，tag 到 `v0.1.64-beta`），分叉点之后 1570 个提交 / 381 个 PR |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5~7（23 条）；C 档剩余 8 条待接 |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、7（20 条）；C 档剩余 8 条待接，批次 6 的 3 条已回滚转入不接 |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -28,7 +28,6 @@
 | 2026-08-28 | C 档批次 3 · 会话层修复 8 条（`e679d626a` → `c53e06d9d` → `dc76eca5a` → `2ad9d2de3` → `584a13bd1` → `4be8eb2a3` → `67afe4914` → `d67baa871`）：排队 drain 留痕、发送后继续跟随最新消息、图片附件保留 Host 管理 URI、流中断不再误报 OpenAI API error、任务预览不跳回上一轮、status 广播用持久化真值、提问卡跨 turn 可作答、暂停回复不重复持久化。`6ccc880f4` / `e6225fb52`（上下文溢出换窗）未接，拆出单列 | `351cf5bd4` | `sync/c-3` |
 | 2026-08-28 | C 档批次 5 · UI 零碎 3 条（`52050d269` → `4a5dccb3d` → `726f52f0f`）：隔离实例落在正式 profile 启动即拒绝、DEVICE_MISMATCH 只登出本进程不删盘、侧栏 PR 徽标按行底色取色并打未解决角点、浅色侧栏玻璃 0.90→0.85。`OFFICIAL_USER_DATA_DIR_NAMES` 改为从 `BRAND_IDENTITY.userDataDirNameByRegion` 派生。`c3f1e6a57` / `adb363905` 未接（拆出单列），`612cdb7a0` 本仓已自行撤回 | `351cf5bd4` | `sync/c-5` |
 | 2026-08-29 | C 档批次 7 · 子代理任务卡（`3b8d01b86`，减法摘取不 cherry-pick）：面板改紧凑列表并拆出会话流详情，`subagent_runs` 加 returned_result / returned_result_empty / returned_result_truncated / cost_usd 四列，迁移由上游 `0093_parched_switch` 重编为 `0094`（本仓 idx 93 已占用）。丢弃 Pi 侧全部改动；全文子对话是 Pi 专有能力，AWB 恒判不支持 | `351cf5bd4` | `sync/c-7` |
-| 2026-08-29 | C 档批次 6 · 右侧栏拆独立窗口 3 条（`5e7efcec7` → `3f772bece` → `917a5fc56`）：右侧栏与插件面板各自可拆成独立窗口，独立 preload、独立 webContents registry，拆出去的窗口崩溃只隔离自身；拆窗来回切时交接内存页签快照；图标按钮统一带可见 hover 提示（禁用态也可 hover / 可聚焦，禁用原因拼进无障碍名）。剔掉 orca-workers 的上游文件拆分与随之改到的 5 个测试（AWB 下 collab 恒隐藏，接进来是死 UI）；上游新的图标提示契约在本仓抓出 6 处缺提示的按钮，逐个补上 | `351cf5bd4` | `sync/c-6` |
 
 ## 为什么是「挑着合」而不是整仓 merge
 
@@ -172,10 +171,12 @@ B 档没接的 7 条及依据：
 | `3c784a9d3` | placeholder 改走 i18n，与已手工改的 `Hi Beatrice!` 正面冲突；真要改得另起一条本仓改造 |
 | `9bd7e637c` / `3422f38e4` | 缺上游底座：本仓 `pendingTaskWake` 是布尔（上游是计数器）、`session.ts` 没有 turnControl 子系统。同类症状已由 `WAKE_BRIDGE_RECONCILE_MS` 覆盖 |
 | `42c49df72` | 辅助模型单独配置要求会话外一次性推理，cc-mgr 协议只有 `query/start` / `query/send`。前置见清单 B7 那一行 |
+| `5e7efcec7` → `3f772bece` → `917a5fc56` | 右侧栏窗口这条线与上游结构性分叉。拆独立窗口本仓从 `6f5c12985` 起就有，这三条不是新增功能而是把上游重写覆盖上来：105 个已存在文件被改写 +5683/-2015，真实新增只有 189 行（两个 registry 的崩溃隔离、TabBodyErrorBoundary、ChromeIconButton）。代价是拆出去的窗口被换成上游的最小权限 preload（主 preload 815 个 IPC channel 只放行 133 个），本仓面板一调就 undefined，实机表现为「面板加载失败」。2026-08-29 接入后整批回滚（`d2ce9857f`）。图标按钮提示确有价值，已按本仓结构手工补齐真正缺失的两处，不吃这条重写 |
 
 另有 `69d417d21`（右侧栏浏览器钉会话）接入后又整条撤回：subtree cherry-pick 把
 `right-sidebar-window/controller.ts`、`MainLayout.tsx` 等五个文件合成了空文件，按三方
-合并重建时 controller 12 处真冲突，不值得为一个体验改进啃下来。
+合并重建时 controller 12 处真冲突，不值得为一个体验改进啃下来。同一条线上的
+`5e7efcec7` / `3f772bece` / `917a5fc56` 后来接过一次又整批回滚，理由见上表。
 
 **subtree cherry-pick 会把大文件整份合空**（本轮踩到三次：`preload.ts`、
 `rehypeStreamWordFade.ts`、`right-sidebar-window/*`）。每接完一条都要 `git diff --stat`

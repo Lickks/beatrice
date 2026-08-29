@@ -1044,12 +1044,12 @@ function TreeHeader({
               </button>
             </Tip>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Tip
-                  text={t('ccAgent.workdirBrowse.treeAction.upload', {
-                    defaultValue: 'Upload files or folder',
-                  })}
-                >
+              <Tip
+                text={t('ccAgent.workdirBrowse.treeAction.upload', {
+                  defaultValue: 'Upload files or folder',
+                })}
+              >
+                <DropdownMenuTrigger asChild>
                   <button
                     type="button"
                     disabled={isUploading}
@@ -1057,8 +1057,8 @@ function TreeHeader({
                   >
                     <Upload size={14} strokeWidth={2} />
                   </button>
-                </Tip>
-              </DropdownMenuTrigger>
+                </DropdownMenuTrigger>
+              </Tip>
               <DropdownMenuContent
                 align="end"
                 sideOffset={4}
