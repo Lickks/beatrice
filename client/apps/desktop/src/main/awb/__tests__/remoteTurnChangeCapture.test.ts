@@ -57,7 +57,8 @@ import {
   beginAwbRemoteTurnChangeCapture,
   clearAwbRemoteTurnChangeCapture,
   finalizeAwbRemoteTurnChangeCapture,
-  noteAwbRemoteToolIntent,
+  noteAwbRemoteOpaqueWrite,
+  recordAwbRemotePreimage,
 } from '../remoteTurnChangeCapture.js';
 
 describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
@@ -77,23 +78,22 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(beginLogicalWorkspace).toHaveBeenCalled();
   });
 
-  it('Write tool intent captures only that path, finalize diffs after', async () => {
+  it('daemon preimage captures only that path, finalize diffs after', async () => {
     await beginAwbRemoteTurnChangeCapture({
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
     });
 
-    awbReadFile
-      .mockResolvedValueOnce({ content: 'old\n', size: 4 }) // before
-      .mockResolvedValueOnce({ content: 'new\n', size: 4 }); // after
+    awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 }); // after
 
-    await noteAwbRemoteToolIntent('sess-1', 'Write', { file_path: 'src/main.go' });
-    expect(awbReadFile).toHaveBeenCalledTimes(1);
-    expect(awbReadFile).toHaveBeenCalledWith('awb://agentim-recon-3', 'src/main.go');
+    recordAwbRemotePreimage('sess-1', 'src/main.go', { exists: true, text: 'old\n' });
+    // preimage 来自 daemon,桌面不再回读 —— 回读会输给节点上的写盘。
+    expect(awbReadFile).not.toHaveBeenCalled();
 
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', 'turn-1');
-    expect(awbReadFile).toHaveBeenCalledTimes(2);
+    expect(awbReadFile).toHaveBeenCalledTimes(1);
+    expect(awbReadFile).toHaveBeenCalledWith('awb://agentim-recon-3', 'src/main.go');
     expect(ingestRemoteTurnChangeSet).toHaveBeenCalledTimes(1);
     const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
       unifiedDiff: string;
@@ -105,13 +105,13 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(ingested.unifiedDiff).toContain('new');
   });
 
-  it('Bash marks opaque without reading files', async () => {
+  it('opaque write marks the turn incomplete without reading files', async () => {
     await beginAwbRemoteTurnChangeCapture({
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
     });
-    noteAwbRemoteToolIntent('sess-1', 'Bash', { command: 'rm -rf .' });
+    noteAwbRemoteOpaqueWrite('sess-1');
     expect(awbReadFile).not.toHaveBeenCalled();
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
     expect(ingestRemoteTurnChangeSet).toHaveBeenCalled();
@@ -130,10 +130,8 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
     });
-    awbReadFile
-      .mockResolvedValueOnce({ content: 'old\n', size: 4 })
-      .mockResolvedValueOnce({ content: 'new\n', size: 4 });
-    await noteAwbRemoteToolIntent('sess-1', 'Edit', { file_path: 'src/main.go' });
+    awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
+    recordAwbRemotePreimage('sess-1', 'src/main.go', { exists: true, text: 'old\n' });
 
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
 
@@ -144,6 +142,42 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(ingested.unifiedDiff).toContain('src/main.go');
   });
 
+  // SSH 项目也跑在 Server 的 scratch 工作区里,preimage 走同一条路。
+  it('records preimage for an ssh:// project workdir', async () => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'ssh://box/srv/app',
+      anchorClientId: 'client-1',
+    });
+    awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
+    recordAwbRemotePreimage('sess-1', 'Readme.md', { exists: true, text: 'old\n' });
+
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
+
+    expect(ingestRemoteTurnChangeSet).toHaveBeenCalledTimes(1);
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
+      unifiedDiff: string;
+    };
+    expect(ingested.unifiedDiff).toContain('Readme.md');
+  });
+
+  // 读不到的文件必须显式标出来,不能像以前那样静默少一行。
+  it('marks the turn incomplete when the daemon could not read a preimage', async () => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://agentim-recon-3',
+      anchorClientId: 'client-1',
+    });
+    recordAwbRemotePreimage('sess-1', 'src/big.bin', { unreadable: 'file-too-large' });
+
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);
+
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
+      incompleteReasons: string[];
+    };
+    expect(ingested.incompleteReasons).toContain('file-too-large');
+  });
+
   // 换账号必须丢:AWB 的 workspace 路径随身份变,after 读到的会是另一个账号
   // 同名 workspace 的内容,不能落进旧会话的卡片。
   it('drops the turn when the logged-in operator changed mid-turn', async () => {
@@ -152,10 +186,8 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
     });
-    awbReadFile
-      .mockResolvedValueOnce({ content: 'old\n', size: 4 })
-      .mockResolvedValueOnce({ content: 'new\n', size: 4 });
-    await noteAwbRemoteToolIntent('sess-1', 'Edit', { file_path: 'src/main.go' });
+    awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
+    recordAwbRemotePreimage('sess-1', 'src/main.go', { exists: true, text: 'old\n' });
 
     identity.current = 'awb:someone-else';
     await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', null);

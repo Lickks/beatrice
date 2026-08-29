@@ -99,6 +99,9 @@ function parseCommand(raw: unknown): RsbWindowCommand {
   if (r.type === 'close-orca-workers-tab') {
     return { type: 'close-orca-workers-tab', sessionId: r.sessionId };
   }
+  if (r.type === 'open-side-chat') {
+    return { type: 'open-side-chat', sessionId: r.sessionId };
+  }
   if (r.type === 'open-background-tasks-tab') {
     const hasFocusTaskId =
       Object.prototype.hasOwnProperty.call(r, 'focusTaskId') && r.focusTaskId !== undefined;

@@ -200,7 +200,7 @@ describe("beatrice_helper MCP server", () => {
       const categories = (overview.categories as Array<{ name: string }>)
         .map((c) => c.name)
         .sort();
-      expect(categories).toEqual(["cindy", "history"]);
+      expect(categories).toEqual(["beatrice", "history"]);
 
       for (const category of ["control", "handoff"]) {
         const discovered = parsePayload(

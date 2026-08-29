@@ -67,8 +67,8 @@ export {
 } from './chatTransport.js';
 export {
   beginAwbRemoteTurnChangeCapture,
-  noteAwbRemoteAgentEvent,
-  noteAwbRemoteToolIntent,
+  recordAwbRemotePreimage,
+  noteAwbRemoteOpaqueWrite,
   finalizeAwbRemoteTurnChangeCapture,
   clearAwbRemoteTurnChangeCapture,
 } from './remoteTurnChangeCapture.js';

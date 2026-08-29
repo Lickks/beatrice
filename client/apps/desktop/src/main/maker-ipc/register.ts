@@ -3741,26 +3741,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
   registration.disposers.push(
     session.onEvent((event: AgentEvent) => {
       noteTurnDiffEvent(session.id, event, session.remoteHostId !== null);
-      // AWB: original local semantics = per-path preimage on Write/Edit, not full-workspace
-      // before/after snapshot (that blocked send by 20s+ on imported repos).
-      // tool_use 门禁必须留在动态 import 之外:流式每个 token delta 都会走到这里,
-      // 进去只为撞 noteAwbRemoteAgentEvent 首行的同一个 type 判断然后返回,却已经
-      // 付掉两次 import() 的 promise 链开销 —— 按 token 频率放大。
-      // ssh:// 项目同样跑在 Server 上, 改动捕获对它一样有效 —— 只认 'awb' 会让
-      // SSH 会话的聊天流里没有文件改动卡片。
-      if (
-        session.remoteHostId &&
-        event.type === 'tool_use' &&
-        isAwbBackedSession(session.workDir, session.remoteHostId)
-      ) {
-        void import('../awb/remoteTurnChangeCapture.js')
-          .then(({ noteAwbRemoteAgentEvent }) => {
-            noteAwbRemoteAgentEvent(session.id, event);
-          })
-          .catch(() => {
-            /* ignore capture-path import failures */
-          });
-      }
       ghostSessionTap.handleEvent(
         event as { type: string; data?: unknown; source?: string; turnOrigin?: { kind?: string } },
       );

@@ -282,7 +282,7 @@ describe('dynamic lizi MCP session context', () => {
     expect(getStore).toHaveBeenLastCalledWith('/home/me/proj');
   });
 
-  it('advertises Cindy as the helper self-inspection category', async () => {
+  it('advertises Beatrice as the helper self-inspection category', async () => {
     const server = createXdtHelperMcpServer(
       {},
       { agentKind: 'codex', workingDir: '', vendorOptions: {} },
@@ -290,7 +290,7 @@ describe('dynamic lizi MCP session context', () => {
 
     const listed = await tools(server).list_tools.handler({});
     expect(parse(listed as never).categories).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: 'cindy' })]),
+      expect.arrayContaining([expect.objectContaining({ name: 'beatrice' })]),
     );
   });
 

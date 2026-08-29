@@ -39,12 +39,12 @@ export type PptxLayoutName = (typeof PPTX_LAYOUT_NAMES)[number];
 export const DEFAULT_PPTX_LAYOUT: PptxLayoutName = 'content';
 
 export const PPTX_LAYOUT_IDS = {
-  cover: 'CINDY_COVER',
-  section: 'CINDY_SECTION',
-  content: 'CINDY_CONTENT',
-  comparison: 'CINDY_COMPARISON',
-  metrics: 'CINDY_METRICS',
-  image: 'CINDY_IMAGE',
+  cover: 'BEATRICE_COVER',
+  section: 'BEATRICE_SECTION',
+  content: 'BEATRICE_CONTENT',
+  comparison: 'BEATRICE_COMPARISON',
+  metrics: 'BEATRICE_METRICS',
+  image: 'BEATRICE_IMAGE',
 } as const;
 
 export interface PptxBox {

@@ -332,6 +332,18 @@ describe('right-sidebar-window IPC', () => {
     ).rejects.toThrow(/command.absPath required/);
   });
 
+  it('accepts open-side-chat', async () => {
+    // 白名单漏一条的失败方式是静默的:renderer 侧 routeSidebarCommand 被 reject,
+    // /side 敲下去什么都不发生。2026-08-29 实报。
+    const controller = makeController();
+    const { handler, mainWebContents } = registerController(controller);
+    const command = { type: 'open-side-chat', sessionId: 's1' };
+
+    await handler({ sender: mainWebContents }, { command, allowOpen: true });
+
+    expect(controller.routeCommand).toHaveBeenCalledWith({ command, allowOpen: true });
+  });
+
   it('drops commands from secondary renderers but still validates their payloads', async () => {
     const controller = makeController();
     const { handler } = registerController(controller);

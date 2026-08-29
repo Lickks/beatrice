@@ -29,6 +29,10 @@
  * v4: root-only toolGuards 接受原生 AskUserQuestion 工具名。旧 daemon 会把它
  * 当成无效的 root-only 工具直接拒掉,因此必须升级协议。
  *
+ * v5: query/start 增加 captureFileChanges,daemon 在写文件工具执行前就地取
+ * preimage 并作为合成事件回传。旧 daemon 会无声忽略该字段,桌面拿不到 preimage
+ * 就永远画不出"已更改 N 个文件"卡片,因此按不兼容升级处理。
+ *
  * v1 (redesign): 删除 dead-session drain/archive 握手,对齐 codex 模式。
  * reattach 只接新 events (live-only subscription),不 replay 旧 ring buffer。
  * ring buffer 降级为纯内存 fast-path(同一 daemon 进程生命周期内的 mid-turn 续流)。
@@ -56,8 +60,10 @@
  * (helper 的线上名此前是 beatrice_issue,现让位给独立的提 issue server)。
  * 旧 daemon 不认这三个名字、不给它们注入回连坐标,节点上起的是只会失败的空壳,
  * 所以必须 bump 让桌面触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.25: captureFileChanges(见 v5)。
  */
-export const PROTOCOL_VERSION = 4 as const;
+export const PROTOCOL_VERSION = 5 as const;
 
 /**
  * cc-mgr bundle 版本号 — 手动 bump。
@@ -66,7 +72,7 @@ export const PROTOCOL_VERSION = 4 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.24' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.25' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -82,6 +88,28 @@ export const MCP_PROXY_LIST_TOOLS_TIMEOUT_MS = 5_000;
 export const MCP_PROXY_CALL_TOOL_TIMEOUT_MS = 180_000;
 export const MCP_PROXY_LIST_TOOLS_FORWARD_TIMEOUT_MS = 8_000;
 export const MCP_PROXY_CALL_TOOL_FORWARD_TIMEOUT_MS = 195_000;
+
+/**
+ * daemon → 桌面的合成事件类型(走 query/event,混在 SDK 消息流里)。
+ *
+ * FILE_PREIMAGE: 写文件工具执行前 daemon 就地读到的原文,桌面据此算 diff。
+ * OPAQUE_WRITE: Bash / MCP 工具跑过了,文件系统影响不可预知,卡片标"可能有遗漏"。
+ *
+ * 桌面 forward loop 消费后直接丢弃,不进翻译层、不进 chat。
+ */
+export const FILE_PREIMAGE_EVENT = 'x-beatrice-file-preimage' as const;
+export const OPAQUE_WRITE_EVENT = 'x-beatrice-opaque-write' as const;
+
+export interface FilePreimageEventData {
+  /** 工具入参里的原始路径(可能是绝对路径或 cwd 相对路径)。 */
+  path: string;
+  exists?: boolean;
+  text?: string;
+  /** 超过单文件上限,没读。 */
+  tooLarge?: boolean;
+  /** 读失败的 errno / 描述。 */
+  error?: string;
+}
 
 export type RpcId = number;
 
@@ -299,6 +327,14 @@ export interface QueryStartParams {
    * host's capability-source choice.
    */
   toolGuards?: QueryToolGuard[];
+  /**
+   * 让 daemon 在写文件工具执行前就地读一份 preimage,随合成事件回传桌面。
+   *
+   * 桌面侧的"已更改 N 个文件"卡片需要改前内容。本地会话由 PreToolUse hook 同步
+   * 取,远端会话拿不到 hook(回调不可序列化),隔着网络事后追读会输给节点上的写盘,
+   * 于是整张卡片消失。改由 daemon 在同一台机器上按 hook 顺序取,不存在竞态。
+   */
+  captureFileChanges?: boolean;
   /** Any extra SDK options we want to pass through verbatim. */
   extraOptions?: Record<string, unknown>;
   /**

@@ -9,6 +9,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Session } from '@/lib/ccAgent.types';
+import {
+  DESKTOP_VISIBLE_SESSION_SOURCES,
+  SESSION_SOURCES,
+} from '../../../../../../shared/sessionSource';
 import { sideChatCreateBodyFrom } from '../createSideChatSession';
 
 function makeHost(overrides: Partial<Session> = {}): Session {
@@ -42,6 +46,16 @@ function makeHost(overrides: Partial<Session> = {}): Session {
 }
 
 describe('sideChatCreateBodyFrom', () => {
+  it('标成 side-chat 并指回宿主，才不会出现在左侧任务列表里', () => {
+    const body = sideChatCreateBodyFrom(makeHost());
+
+    expect(body.source).toBe('side-chat');
+    expect(body.parentSessionId).toBe('host-1');
+    // 侧栏 / 搜索 / 最近任务都按这份白名单过滤，side-chat 必须在外面。
+    expect(DESKTOP_VISIBLE_SESSION_SOURCES).not.toContain('side-chat');
+    expect(SESSION_SOURCES).toContain('side-chat');
+  });
+
   it('AWB 项目：工作目录、远端标识与模型配置照抄宿主', () => {
     const body = sideChatCreateBodyFrom(makeHost());
 

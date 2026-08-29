@@ -153,6 +153,7 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
         ...(mcpAskModeTools ? { mcpAskModeTools } : {}),
         ...(p.tools !== undefined ? { tools: p.tools } : {}),
         ...(toolGuards ? { toolGuards } : {}),
+        ...(p.captureFileChanges ? { captureFileChanges: true } : {}),
         ...(p.resumeSdkSessionId ? { resumeSdkSessionId: p.resumeSdkSessionId } : {}),
         ...(() => {
           const extraOptions = {

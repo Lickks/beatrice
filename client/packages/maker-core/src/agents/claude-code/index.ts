@@ -175,6 +175,13 @@ import {
   type ReviewReadGrant,
 } from '../shared/review-read-scope.js';
 
+/**
+ * daemon → 桌面的 turn-change 合成事件类型。正本在 @cindy/maker-cc-manager 的
+ * protocol.ts;maker-core 不依赖那个 package,故重复字面量。改名要两处一起改。
+ */
+const FILE_PREIMAGE_EVENT = 'x-beatrice-file-preimage';
+const OPAQUE_WRITE_EVENT = 'x-beatrice-opaque-write';
+
 type ClaudeSdkEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
@@ -2908,6 +2915,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           ...(remoteToolGuards.length > 0
             ? { toolGuards: remoteToolGuards }
             : {}),
+          // 远端会话拿不到 PreToolUse 回调(不可序列化), 由 daemon 在节点本地取
+          // preimage 回传 —— 桌面隔网追读会输给节点上的写盘, 卡片整张丢。
+          ...(this.deps.turnChangeCapture ? { captureFileChanges: true } : {}),
           systemPrompt: (() => {
             const appendText = [
               MAKER_SYSTEM_PROMPT_APPEND,
@@ -3082,53 +3092,6 @@ export class ClaudeCodeAgent extends BaseAgent {
             }
             // permission kind
             const remoteToolName = params.toolName ?? '';
-            // AWB / remote: grab per-path preimage before the tool runs (same moment
-            // as local PreToolUse). Must run even for bypassPermissions allow-fast-path.
-            // Host injects this via turnChangeCapture; remote hooks themselves do not run.
-            if (
-              this.deps.turnChangeCapture &&
-              opts.workingDir &&
-              opts.sessionId &&
-              opts.remoteHostId
-            ) {
-              const targetPath = ['file_path', 'path', 'notebook_path']
-                .map((key) => (params.input ?? {})[key])
-                .find((value): value is string => typeof value === 'string' && value.length > 0);
-              if (
-                targetPath &&
-                ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(remoteToolName)
-              ) {
-                try {
-                  await this.deps.turnChangeCapture.beforeKnownFileWrite({
-                    sessionId: opts.sessionId,
-                    provider: 'claude-code',
-                    cwd: opts.workingDir,
-                    targetPath,
-                    remote: true,
-                  });
-                } catch (captureErr) {
-                  log.warn('remote turn-change preimage failed (continuing)', {
-                    tool: remoteToolName,
-                    error: String(captureErr),
-                  });
-                }
-              } else if (
-                remoteToolName === 'Bash'
-                  ? !isReadOnlyBashCommand((params.input ?? {}).command)
-                  : remoteToolName.startsWith('mcp__')
-              ) {
-                try {
-                  this.deps.turnChangeCapture.noteOpaqueWrite({
-                    sessionId: opts.sessionId,
-                    provider: 'claude-code',
-                    cwd: opts.workingDir,
-                    remote: true,
-                  });
-                } catch {
-                  /* ignore */
-                }
-              }
-            }
             // Remote cc-manager checks the route with authoritative scoped MCP
             // provenance before forwarding canUseTool. Old managers do not add
             // this attestation, so retain the desktop-side fail-closed fallback.
@@ -4398,6 +4361,55 @@ export class ClaudeCodeAgent extends BaseAgent {
       hostAutoCompactInFlight = false;
       if (!endingHostAutoCompact) triggerAutoCompactIfNeeded();
     }
+    /**
+     * daemon 侧 turn-change 捕获的合成事件(protocol.ts 的 FILE_PREIMAGE_EVENT /
+     * OPAQUE_WRITE_EVENT)。maker-core 不依赖 maker-cc-manager, 故此处重复字面量。
+     *
+     * 远端会话没有 PreToolUse 回调, 改前内容由 daemon 在节点本地按 hook 顺序读好
+     * 回传; 桌面只负责记账, 不再隔网回读。
+     */
+    const handleRemoteTurnChangeEvent = (type: string, data: unknown): void => {
+      const capture = this.deps.turnChangeCapture;
+      if (!capture || !opts.workingDir || !opts.sessionId) return;
+      const base = {
+        sessionId: opts.sessionId,
+        provider: 'claude-code' as const,
+        cwd: opts.workingDir,
+        remote: true,
+      };
+      if (type === OPAQUE_WRITE_EVENT) {
+        try {
+          capture.noteOpaqueWrite(base);
+        } catch {
+          /* 记账失败不能影响出字 */
+        }
+        return;
+      }
+      const payload = (data ?? {}) as {
+        path?: unknown;
+        exists?: unknown;
+        text?: unknown;
+        tooLarge?: unknown;
+        error?: unknown;
+      };
+      if (typeof payload.path !== 'string' || !payload.path) return;
+      const preimage = payload.tooLarge
+        ? ({ unreadable: 'file-too-large' } as const)
+        : payload.error !== undefined
+          ? ({ unreadable: 'read-failed' } as const)
+          : {
+              exists: payload.exists === true,
+              text: typeof payload.text === 'string' ? payload.text : '',
+            };
+      void capture
+        .beforeKnownFileWrite({ ...base, targetPath: payload.path, preimage })
+        .catch((err: unknown) => {
+          log.warn('remote turn-change preimage record failed (continuing)', {
+            error: String(err),
+          });
+        });
+    };
+
     function startForwardLoop(currentQ: Query): void {
       // q 换代: 上一代 q 的 pending interrupted result 不可能从新 q drain 出来,
       // 残留的 interruptRequested 会错误抑制新 q 首个真实 is_error 终态 —— 兜底清。
@@ -4419,6 +4431,11 @@ export class ClaudeCodeAgent extends BaseAgent {
           for await (const rawMsg of currentQ) {
             if (closed) break;
             const rawType = (rawMsg as { type?: string } | null)?.type;
+            // daemon 侧 turn-change 捕获的合成事件 —— 消费掉,不进翻译层/chat。
+            if (rawType === FILE_PREIMAGE_EVENT || rawType === OPAQUE_WRITE_EVENT) {
+              handleRemoteTurnChangeEvent(rawType, (rawMsg as { data?: unknown }).data);
+              continue;
+            }
             const rawSubtype = (rawMsg as { subtype?: string } | null)?.subtype;
             const rawStatus = (rawMsg as { status?: string } | null)?.status;
             const isTerminalTaskNotification =

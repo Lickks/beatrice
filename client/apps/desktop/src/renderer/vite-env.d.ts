@@ -4281,6 +4281,10 @@ interface ElectronAPI {
          */
         remoteHostId?: string | null;
         providerId?: string | null;
+        /** 渲染端只被允许显式传 'side-chat'(右侧栏侧边对话);其余来源 main 侧拒。 */
+        source?: 'side-chat';
+        /** 派生溯源:本会话由哪条会话衍生。侧边对话用它指回宿主任务。 */
+        parentSessionId?: string | null;
       }) => Promise<import('@/lib/ccAgent.types').Session>;
       get: (id: string) => Promise<import('@/lib/ccAgent.types').Session>;
       resolveReferences: (

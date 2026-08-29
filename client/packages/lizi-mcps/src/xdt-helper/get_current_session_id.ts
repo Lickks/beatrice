@@ -20,7 +20,7 @@ export function registerGetCurrentSessionIdTool(
 ): void {
   registry.register({
     name: 'get_current_session_id',
-    category: 'cindy',
+    category: 'beatrice',
     description: DESCRIPTION,
     inputShape: {},
     handler: async () => {

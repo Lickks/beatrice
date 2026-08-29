@@ -6,7 +6,13 @@
  * invocations so we can assert they were called.
  */
 
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
+
+import { FILE_PREIMAGE_EVENT, OPAQUE_WRITE_EVENT } from '../src/protocol.js';
 
 import {
   SessionRegistry,
@@ -152,6 +158,68 @@ describe('SessionRegistry', () => {
     ]);
     expect(controlCalls[0].args).toEqual(['claude-haiku-4-5']);
     expect(controlCalls[2].args).toEqual([{ effortLevel: 'high' }]);
+  });
+
+  // 远端会话没有 PreToolUse 回调,改前内容必须由 daemon 在节点本地读 —— 桌面隔网
+  // 追读会输给写盘,卡片整张丢。
+  it('captures a file preimage on the daemon before a write tool runs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ccmgr-preimage-'));
+    await writeFile(join(dir, 'Readme.md'), 'old\n', 'utf8');
+
+    const { factory: baseFactory } = buildFakeFactory();
+    let captured: SdkQueryFactoryOptions | undefined;
+    const registry = new SessionRegistry({
+      sdkQueryFactory: (opts) => {
+        captured = opts;
+        return baseFactory(opts);
+      },
+    });
+    const events: Array<{ kind: string; payload: unknown }> = [];
+    registry.create({
+      sessionId: 's-capture',
+      cwd: dir,
+      model: 'm',
+      env: {},
+      captureFileChanges: true,
+    });
+    registry.attach('s-capture', (kind, payload) => events.push({ kind, payload }));
+    await waitFor(() => events.length >= 1);
+
+    const preToolUse = captured?.hooks?.PreToolUse?.[0]?.hooks[0];
+    // 相对路径按 cwd 解析;写入后再跑钩子也必须拿到"这一轮开始时"的内容,
+    // 所以钩子读的是磁盘当下 —— 这里先读,后面才轮到工具改。
+    await preToolUse!({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Edit',
+      tool_input: { file_path: 'Readme.md' },
+    });
+    await waitFor(() => events.length >= 2);
+    expect((events[1] as { payload: { message: unknown } }).payload.message).toMatchObject({
+      type: FILE_PREIMAGE_EVENT,
+      data: { path: 'Readme.md', exists: true, text: 'old\n' },
+    });
+
+    // 新建文件:钩子跑的时候还不存在。
+    await preToolUse!({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: join(dir, 'new.txt') },
+    });
+    await waitFor(() => events.length >= 3);
+    expect((events[2] as { payload: { message: unknown } }).payload.message).toMatchObject({
+      type: FILE_PREIMAGE_EVENT,
+      data: { exists: false, text: '' },
+    });
+
+    // Bash / MCP 的文件系统影响不可预知 —— 跑完标一笔,卡片据此说"可能有遗漏"。
+    const postToolUse = captured?.hooks?.PostToolUse?.[0]?.hooks[0];
+    await postToolUse!({ hook_event_name: 'PostToolUse', tool_name: 'Bash' });
+    await waitFor(() => events.length >= 4);
+    expect((events[3] as { payload: { message: unknown } }).payload.message).toMatchObject({
+      type: OPAQUE_WRITE_EVENT,
+    });
+
+    await rm(dir, { recursive: true, force: true });
   });
 
   it('enforces remote tool guards before permission rules while preserving explicit selection', async () => {

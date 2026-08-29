@@ -69,6 +69,13 @@ export async function create(body?: {
   /** 计划模式一级开关(与 permissionMode 正交); 草稿开着计划模式时随建会话落库。 */
   planModeEnabled?: boolean;
   agentKind?: 'cc' | 'codex' | 'pi';
+  /**
+   * 会话来源。渲染端只被允许显式传 'side-chat'（右侧栏侧边对话，不进侧栏可见白名单）；
+   * 其余来源各有自己的建会话路径，main 侧会拒。缺省 = 'desktop'。
+   */
+  source?: 'side-chat';
+  /** fork/派生溯源：本会话由哪条会话衍生而来。侧边对话用它指回宿主任务。 */
+  parentSessionId?: string | null;
   orcaRole?: OrcaRole | null;
   /** 附加只读引用目录列表 (绝对路径); main 端 mapper 会 JSON.stringify 后写库。 */
   extraDirs?: string[];

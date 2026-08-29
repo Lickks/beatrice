@@ -22,6 +22,10 @@ export type SideChatCreateBody = NonNullable<Parameters<typeof sessionService.cr
  */
 export function sideChatCreateBodyFrom(host: Session): SideChatCreateBody {
   return {
+    // 侧边对话是主任务的辅助对话,不是侧栏里一条平级任务:source='side-chat' 把它
+    // 挡在侧栏 / 搜索 / 最近任务之外,parentSessionId 留下"它挂在谁旁边"的溯源。
+    source: 'side-chat',
+    parentSessionId: host.id,
     agentKind: host.agentKind as SideChatCreateBody['agentKind'],
     ...(host.workingDir ? { workingDir: host.workingDir } : {}),
     workspaceKind: host.workspaceKind,

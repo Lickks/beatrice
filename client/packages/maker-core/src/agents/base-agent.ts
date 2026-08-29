@@ -329,6 +329,9 @@ export class CodexResumePreparationBlockedError extends Error {
   }
 }
 
+/** daemon 侧 preimage 取不到的原因,桌面据此在卡片上标"未完整记录"。 */
+export type TurnChangePreimageFailure = 'file-too-large' | 'read-failed';
+
 export interface TurnChangeCaptureHooks {
   /** Capture one known target before the provider is allowed to mutate it. */
   beforeKnownFileWrite(input: {
@@ -337,6 +340,11 @@ export interface TurnChangeCaptureHooks {
     cwd: string;
     targetPath: string;
     remote?: boolean;
+    /**
+     * 远端会话由 daemon 在节点本地取好的改前内容。给了就直接用,不要再回读一次 ——
+     * 隔着网络追读会输给节点上的写盘,读回来的已经是改后内容。
+     */
+    preimage?: { exists: boolean; text: string } | { unreadable: TurnChangePreimageFailure };
   }): Promise<void>;
   /** Record a tool whose filesystem effects cannot be known before execution. */
   noteOpaqueWrite(input: {

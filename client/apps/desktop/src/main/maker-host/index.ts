@@ -887,22 +887,17 @@ export function getMaker(): Maker {
       binaryPath: claudePath,
       logger: desktopMakerLogger,
       turnChangeCapture: {
-        // Local: per-path FS preimage. AWB remote: Server fs_read preimage (not full-workspace scan).
+        // Local: per-path FS preimage taken by the in-process PreToolUse hook.
+        // Beatrice Server 会话(`awb://` 工作区与 `ssh://` 项目):节点上的 daemon
+        // 已经就地取好 preimage 随事件回传,这里只记账。上游的真·远端会话(cc 跑在
+        // 对端主机、没有 daemon 钩子)仍 no-op。
         beforeKnownFileWrite: async (input) => {
           if (input.remote) {
-            // Beatrice Server 会话(`awb://` 工作区与 `ssh://` 项目)在 Server 上取
-            // preimage;上游的真·远端会话(cc 跑在对端主机)仍 no-op。
-            if (isAwbBackedWorkdir(input.cwd)) {
-              const { noteAwbRemoteToolIntent } = await import(
-                '../awb/remoteTurnChangeCapture.js'
-              );
-              // Tool name is not on this hook; path is enough for preimage capture.
-              // Await so canUseTool path finishes preimage before Write runs.
-              await noteAwbRemoteToolIntent(input.sessionId, 'Write', {
-                file_path: input.targetPath,
-              });
-              return;
-            }
+            if (!input.preimage || !isAwbBackedWorkdir(input.cwd)) return;
+            const { recordAwbRemotePreimage } = await import(
+              '../awb/remoteTurnChangeCapture.js'
+            );
+            recordAwbRemotePreimage(input.sessionId, input.targetPath, input.preimage);
             return;
           }
           return captureKnownFileBefore(input);
@@ -911,8 +906,8 @@ export function getMaker(): Maker {
           if (input.remote) {
             if (isAwbBackedWorkdir(input.cwd)) {
               void import('../awb/remoteTurnChangeCapture.js')
-                .then(({ noteAwbRemoteToolIntent }) => {
-                  noteAwbRemoteToolIntent(input.sessionId, 'Bash', {});
+                .then(({ noteAwbRemoteOpaqueWrite }) => {
+                  noteAwbRemoteOpaqueWrite(input.sessionId);
                 })
                 .catch(() => {});
             }

@@ -41,7 +41,7 @@ import type {
   ScriptCapability,
   PreRunHookRunResult,
 } from '@cindy/maker-scheduler';
-import { normalizeSessionSource } from '../../shared/sessionSource.js';
+import { normalizeSessionSource, type SessionSource } from '../../shared/sessionSource.js';
 import { normalizeWorkingDirForStorage } from '../../shared/workingDir.js';
 import { isSyntheticTriggerText } from '../../shared/interruptedTurn.js';
 import {
@@ -304,6 +304,11 @@ export function sessionCreateToRow(
          * create 由 renderer 透传用户在草稿里选定的来源,使新会话首个请求就走对供应商。
          */
         providerId?: string | null;
+        /**
+         * 会话来源。缺省走 schema 默认 'desktop';显式传入的当前只有 'side-chat'
+         * (右侧栏侧边对话,不进侧栏可见白名单),由 IPC 层校验后透传。
+         */
+        source?: SessionSource;
       }
     | undefined,
   now: number,
@@ -330,6 +335,7 @@ export function sessionCreateToRow(
     pinnedAt: null,
     userSendAt: null,
     agentKind: body?.agentKind ?? 'cc',
+    ...(body?.source ? { source: body.source } : {}),
     orcaRole: body?.orcaRole ?? null,
     parentSessionId: body?.parentSessionId ?? null,
     forkedAtMessageId: body?.forkedAtMessageId ?? null,

@@ -9,15 +9,13 @@
  * AWB previously did full-workspace before/after snapshots on every send, which
  * blocked first-token by 20s+ on imported repos. That is retired.
  *
- * Remote Claude runs on Server cc-mgr; local PreToolUse hooks do not run.
- * Instead we observe streamed `tool_use` events on the desktop and grab a
- * per-path preimage via Server fs_read before the write is observed as done
- * (best-effort; races mark incomplete rather than blocking chat).
+ * Remote Claude runs on Server cc-mgr; JS hook callbacks cannot cross the RPC
+ * boundary, so the daemon runs the equivalent PreToolUse hook itself and ships
+ * the preimage back (protocol v5 captureFileChanges). Desktop only does the
+ * bookkeeping and the after-read at finalize — no racy mid-turn re-read.
  */
 
 import { createTwoFilesPatch } from 'diff';
-
-import type { AgentEvent } from '@cindy/maker-core';
 
 import { createLogger } from '../logger.js';
 import {
@@ -43,9 +41,6 @@ const MAX_CAPTURED_FILES = 200;
 const MAX_CAPTURE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_CAPTURE_TOTAL_BYTES = 12 * 1024 * 1024;
 
-const KNOWN_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
-const OPAQUE_WRITE_TOOLS = new Set(['Bash']);
-
 interface CapturedAwbFile {
   relativePath: string;
   beforeExists: boolean;
@@ -62,7 +57,6 @@ interface PendingAwbCapture {
   credentialsContext: AwbCredentialsContext;
   workspaceLease: TurnChangeSetWorkspaceLease | null;
   capturedFiles: Map<string, CapturedAwbFile>;
-  captureTasks: Map<string, Promise<void>>;
   capturedBytes: number;
   incompleteReasons: Set<TurnChangeIncompleteReason>;
   finalized: boolean;
@@ -209,85 +203,31 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
     credentialsContext,
     workspaceLease,
     capturedFiles: new Map(),
-    captureTasks: new Map(),
     capturedBytes: 0,
     incompleteReasons: new Set(),
     finalized: false,
   });
 }
 
+/** daemon 侧读到的改前内容,或读不到的原因。 */
+export type AwbRemotePreimage =
+  | { exists: boolean; text: string }
+  | { unreadable: 'file-too-large' | 'read-failed' };
+
 /**
- * Capture preimage for a known write tool (Write/Edit/…). Prefer calling this
- * from remote canUseTool / approval (before the tool runs). Streamed tool_use
- * is a secondary path when permission mode never prompts.
+ * 记下 daemon 在节点本地取到的改前内容。
  *
- * Returns a Promise that settles when preimage I/O for this intent finishes
- * (callers on the canUseTool path should await so Write sees true before-state).
+ * 节点上的 PreToolUse 钩子先于工具执行、也先于权限判定(bypassPermissions 一样跑),
+ * 所以这里拿到的一定是真·改前内容,不存在跟写盘抢时间的问题。
  */
-export function noteAwbRemoteToolIntent(
+export function recordAwbRemotePreimage(
   sessionId: string,
-  toolName: string,
-  toolInput: Record<string, unknown> | undefined,
-): Promise<void> {
-  const pending = pendingBySession.get(sessionId);
-  if (!pending || pending.finalized) return Promise.resolve();
-  if (!toolName) return Promise.resolve();
-
-  if (OPAQUE_WRITE_TOOLS.has(toolName) || toolName.startsWith('mcp__')) {
-    addIncomplete(pending, 'opaque-tool');
-    return Promise.resolve();
-  }
-  if (!KNOWN_WRITE_TOOLS.has(toolName)) return Promise.resolve();
-
-  const input = toolInput ?? {};
-  const targetPath = ['file_path', 'path', 'notebook_path']
-    .map((key) => input[key])
-    .find((value): value is string => typeof value === 'string' && value.length > 0);
-  if (!targetPath) {
-    // MultiEdit may only list paths under edits[]; try that.
-    const edits = input.edits;
-    if (Array.isArray(edits)) {
-      const tasks: Promise<void>[] = [];
-      for (const edit of edits) {
-        if (!edit || typeof edit !== 'object') continue;
-        const p =
-          (edit as Record<string, unknown>).file_path ?? (edit as Record<string, unknown>).path;
-        if (typeof p === 'string' && p.length > 0) {
-          tasks.push(captureAwbKnownFileBefore(pending, p));
-        }
-      }
-      return Promise.all(tasks).then(() => undefined);
-    }
-    addIncomplete(pending, 'opaque-tool');
-    return Promise.resolve();
-  }
-
-  return captureAwbKnownFileBefore(pending, targetPath);
-}
-
-/**
- * Observe a streamed agent event. On Write/Edit tool_use, capture that path's
- * preimage (best-effort). Prefer noteAwbRemoteToolIntent from canUseTool when available.
- */
-export function noteAwbRemoteAgentEvent(sessionId: string, event: AgentEvent): void {
-  if (event.type !== 'tool_use') return;
-  const data = event.data as {
-    toolName?: unknown;
-    input?: unknown;
-  } | null;
-  const toolName = typeof data?.toolName === 'string' ? data.toolName : '';
-  const input =
-    data?.input && typeof data.input === 'object' && !Array.isArray(data.input)
-      ? (data.input as Record<string, unknown>)
-      : undefined;
-  void noteAwbRemoteToolIntent(sessionId, toolName, input);
-}
-
-async function captureAwbKnownFileBefore(
-  pending: PendingAwbCapture,
   targetPath: string,
-): Promise<void> {
-  if (pending.finalized) return;
+  preimage: AwbRemotePreimage,
+): void {
+  const pending = pendingBySession.get(sessionId);
+  if (!pending || pending.finalized) return;
+
   const relativePath = normalizeWorkspaceRelativePath(pending.workdir, targetPath);
   if (!relativePath) {
     addIncomplete(pending, 'outside-workspace');
@@ -297,49 +237,42 @@ async function captureAwbKnownFileBefore(
     addIncomplete(pending, 'sensitive-file');
     return;
   }
+  // 同一路径多次写:第一次的改前内容才是这一轮的起点。
   if (pending.capturedFiles.has(relativePath)) return;
-  const inFlight = pending.captureTasks.get(relativePath);
-  if (inFlight) return inFlight;
-
-  const generation = pending.generation;
-  const task = (async () => {
-    if (pending.capturedFiles.size >= MAX_CAPTURED_FILES) {
-      addIncomplete(pending, 'diff-too-large');
-      return;
-    }
-    const remaining = MAX_CAPTURE_TOTAL_BYTES - pending.capturedBytes;
-    if (remaining <= 0) {
-      addIncomplete(pending, 'diff-too-large');
-      return;
-    }
-    const before = await readAwbTextForCapture(pending.workdir, relativePath, remaining);
-    // Drop if this pending was replaced or finalized while reading.
-    const current = pendingBySession.get(pending.sessionId);
-    if (!current || current.generation !== generation || current.finalized) return;
-    if (typeof before === 'string') {
-      addIncomplete(current, before);
-      return;
-    }
-    const bytes = byteLength(before.text);
-    if (current.capturedBytes + bytes > MAX_CAPTURE_TOTAL_BYTES) {
-      addIncomplete(current, 'diff-too-large');
-      return;
-    }
-    current.capturedFiles.set(relativePath, {
-      relativePath,
-      beforeExists: before.exists,
-      beforeText: before.text,
-    });
-    current.capturedBytes += bytes;
-  })().finally(() => {
-    const current = pendingBySession.get(pending.sessionId);
-    if (current && current.generation === generation) {
-      current.captureTasks.delete(relativePath);
-    }
+  if ('unreadable' in preimage) {
+    addIncomplete(pending, preimage.unreadable);
+    return;
+  }
+  if (pending.capturedFiles.size >= MAX_CAPTURED_FILES) {
+    addIncomplete(pending, 'diff-too-large');
+    return;
+  }
+  if (preimage.text.includes('\0')) {
+    addIncomplete(pending, 'binary-file');
+    return;
+  }
+  const bytes = byteLength(preimage.text);
+  if (bytes > MAX_CAPTURE_FILE_BYTES) {
+    addIncomplete(pending, 'file-too-large');
+    return;
+  }
+  if (pending.capturedBytes + bytes > MAX_CAPTURE_TOTAL_BYTES) {
+    addIncomplete(pending, 'diff-too-large');
+    return;
+  }
+  pending.capturedFiles.set(relativePath, {
+    relativePath,
+    beforeExists: preimage.exists,
+    beforeText: preimage.text,
   });
+  pending.capturedBytes += bytes;
+}
 
-  pending.captureTasks.set(relativePath, task);
-  return task;
+/** Bash / MCP 跑过了:文件系统影响不可预知,卡片标"可能有遗漏"。 */
+export function noteAwbRemoteOpaqueWrite(sessionId: string): void {
+  const pending = pendingBySession.get(sessionId);
+  if (!pending || pending.finalized) return;
+  addIncomplete(pending, 'opaque-tool');
 }
 
 function createCapturedFilePatch(
@@ -363,7 +296,6 @@ function createCapturedFilePatch(
 }
 
 async function buildCapturedPatch(pending: PendingAwbCapture): Promise<string> {
-  await Promise.all([...pending.captureTasks.values()]);
   let unifiedDiff = '';
   for (const file of pending.capturedFiles.values()) {
     const remaining = MAX_CAPTURE_TOTAL_BYTES;

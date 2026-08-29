@@ -6,7 +6,7 @@
  * 设计:
  *  - server name = `beatrice_helper`,essential(常开,不可被用户关闭)
  *  - 所有工具走 `list_tools` / `call_tool` 两个入口,渐进式发现,分四类:
- *    - 'cindy'   : 只读自省 (get_capabilities / get_current_session_id)
+ *    - 'beatrice': 只读自省 (get_capabilities / get_current_session_id)
  *    - 'history' : 只读查询本地数据库聊天历史与输入队列 (list_workdirs /
  *                  list_sessions / list_session_queue / get_chat_history /
  *                  search_chat_history)
@@ -20,7 +20,7 @@
  *  - `/issue` 的 submit_feedback 拆到独立的 `beatrice_issue` server:它在 AWB 会话
  *    里是节点侧 stdio bundle、在本机会话里是 in-process server,两边同名同形。
  *    本 server 不再承载,免得同一个工具在两种会话里挂在不同 server 名下。
- *  - AWB-backed 会话(Beatrice Server 上跑的 AWB / SSH 项目)只注册 'cindy' + 'history'
+ *  - AWB-backed 会话(Beatrice Server 上跑的 AWB / SSH 项目)只注册 'beatrice' + 'history'
  *    两个只读类目,详见 createXdtHelperMcpServer 里 awbBacked 的说明。
  *
  * 为什么只读类工具走 list_tools/call_tool 入口而不直接注册:
@@ -78,7 +78,7 @@ export type {
 
 const D_LIST_TOOLS =
   '探索 beatrice_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
-  `传 category=cindy → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id);` +
+  `传 category=beatrice → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id);` +
   '传 category=control → 会话控制工具(标题/归档、本人排队消息编辑撤回、same-turn 插话、优雅停止、运行探针);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
   '(list_workdirs / list_sessions / list_session_queue / get_chat_history 按元数据捞, search_chat_history 按内容语义找),' +
@@ -100,9 +100,9 @@ const D_CALL_TOOL =
   '在返回 payload 的 errorCode 字段, 附 data.hint 引导自纠。' +
   'history 类工具返回 hasMore=true 时用响应里的 nextCursor 再次调用本工具拿下一页, 不会丢信息。';
 
-// list_tools 入口类目: cindy(自省) / control(会话控制面) / history(聊天历史) / handoff(session 间 handoff)。
+// list_tools 入口类目: beatrice(自省) / control(会话控制面) / history(聊天历史) / handoff(session 间 handoff)。
 // 协同 team 工具已拆到独立 cindy_orca server(插件开关 gate)。
-const CATEGORY_ENUM = ['cindy', 'control', 'history', 'handoff'] as const;
+const CATEGORY_ENUM = ['beatrice', 'control', 'history', 'handoff'] as const;
 
 // ── Entry tool registration ──────────────────────────────────────────────────
 
@@ -311,7 +311,7 @@ export function createXdtHelperMcpServer(
   const registry = new XdtHelperToolRegistry();
 
   /**
-   * AWB-backed 会话只放行只读类目(cindy / history), control 与 handoff
+   * AWB-backed 会话只放行只读类目(beatrice / history), control 与 handoff
    * 两类整个不注册。
    *
    * 为什么是「不注册」而不是「注册后拒绝」: 让模型看见一个只会拒绝的工具面毫无意义
@@ -328,7 +328,7 @@ export function createXdtHelperMcpServer(
    */
   const awbBacked = isAwbBackedLiziSession(resolveLiziMcpSessionContext(sessionCtx));
 
-  // 'cindy' 类: 自省 (无 host 依赖, 始终注册)。
+  // 'beatrice' 类: 自省 (无 host 依赖, 始终注册)。
   registerGetCapabilitiesTool(registry);
   registerGetCurrentSessionIdTool(registry, {
     getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),

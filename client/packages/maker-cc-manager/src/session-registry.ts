@@ -27,7 +27,12 @@ import {
   BEATRICE_HELPER_SESSION_ENV,
   BEATRICE_HELPER_SOCK_ENV,
   CALLBACK_MCP_SERVERS,
+  FILE_PREIMAGE_EVENT,
+  OPAQUE_WRITE_EVENT,
 } from './protocol.js';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, resolve as resolvePath } from 'node:path';
+
 import { createAsyncQueue, type AsyncQueue } from './async-queue.js';
 
 /* ============================== SDK-shaped types ============================== */
@@ -187,6 +192,8 @@ export interface CreateSessionOptions {
   mcpAskModeTools?: string[];
   tools?: unknown;
   toolGuards?: QueryToolGuard[];
+  /** 写文件工具执行前就地取 preimage,作为合成事件回传桌面(见 protocol v5)。 */
+  captureFileChanges?: boolean;
   resumeSdkSessionId?: string;
   extraOptions?: Record<string, unknown>;
 }
@@ -654,7 +661,7 @@ export class SessionRegistry {
           }
         : undefined;
 
-    const hooks = createToolGuardHooks(
+    const guardHooks = createToolGuardHooks(
       opts.toolGuards,
       () => sessionRef?.toolGuardSelectionText ?? '',
       () => sessionRef?.toolGuardMcpServerNames ?? EMPTY_MCP_SERVER_NAMES,
@@ -666,6 +673,15 @@ export class SessionRegistry {
           invocation: guard.invocation,
         });
       },
+    );
+
+    const hooks = mergeSdkHooks(
+      guardHooks,
+      opts.captureFileChanges
+        ? createFileCaptureHooks(opts.cwd, (message) => {
+            if (sessionRef) this.recordEvent(sessionRef, message);
+          })
+        : undefined,
     );
 
     const mcpServers = this.withHelperCallbackEnv(opts.sessionId, opts.mcpServers);
@@ -1554,6 +1570,91 @@ function findDeniedToolGuard(
     return undefined;
   }
   return guard;
+}
+
+/** 上游本地 PreToolUse 钩子认的写文件工具,原样搬过来。 */
+const KNOWN_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** preimage 单文件上限,与桌面侧 MAX_CAPTURE_FILE_BYTES 对齐。 */
+const MAX_PREIMAGE_BYTES = 10 * 1024 * 1024;
+
+function firstToolPath(toolInput: unknown): string | undefined {
+  if (!toolInput || typeof toolInput !== 'object') return undefined;
+  const input = toolInput as Record<string, unknown>;
+  return ['file_path', 'path', 'notebook_path']
+    .map((key) => input[key])
+    .find((value): value is string => typeof value === 'string' && value.length > 0);
+}
+
+/**
+ * 写文件前就地取 preimage —— 上游本地 turnChangeCaptureHook 的远端等价物。
+ *
+ * 钩子在工具执行前同步跑,且先于权限判定(bypassPermissions 也拦不住),所以拿到的
+ * 一定是改前内容。桌面隔着网络事后追读会输给这次写盘,那条路已经废弃。
+ */
+function createFileCaptureHooks(
+  cwd: string,
+  emit: (message: unknown) => void,
+): SdkHooks {
+  const capture: SdkHookCallback = async (rawInput) => {
+    if (typeof rawInput !== 'object' || rawInput === null) return { continue: true };
+    const input = rawInput as Record<string, unknown>;
+    const toolName = typeof input.tool_name === 'string' ? input.tool_name : '';
+    if (!toolName) return { continue: true };
+
+    if (input.hook_event_name === 'PreToolUse') {
+      if (!KNOWN_WRITE_TOOLS.has(toolName)) return { continue: true };
+      const targetPath = firstToolPath(input.tool_input);
+      if (!targetPath) return { continue: true };
+      const absolute = isAbsolute(targetPath) ? targetPath : resolvePath(cwd, targetPath);
+      try {
+        const buf = await readFile(absolute);
+        emit(
+          buf.byteLength > MAX_PREIMAGE_BYTES
+            ? { type: FILE_PREIMAGE_EVENT, data: { path: targetPath, tooLarge: true } }
+            : {
+                type: FILE_PREIMAGE_EVENT,
+                data: { path: targetPath, exists: true, text: buf.toString('utf8') },
+              },
+        );
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        emit({
+          type: FILE_PREIMAGE_EVENT,
+          data:
+            code === 'ENOENT'
+              ? { path: targetPath, exists: false, text: '' }
+              : { path: targetPath, error: code ?? String(err) },
+        });
+      }
+      return { continue: true };
+    }
+
+    if (
+      input.hook_event_name === 'PostToolUse' ||
+      input.hook_event_name === 'PostToolUseFailure'
+    ) {
+      if (toolName !== 'Bash' && !toolName.startsWith('mcp__')) return { continue: true };
+      emit({ type: OPAQUE_WRITE_EVENT, data: { toolName } });
+    }
+    return { continue: true };
+  };
+
+  return {
+    PreToolUse: [{ hooks: [capture] }],
+    PostToolUse: [{ hooks: [capture] }],
+    PostToolUseFailure: [{ hooks: [capture] }],
+  };
+}
+
+function mergeSdkHooks(...sets: Array<SdkHooks | undefined>): SdkHooks | undefined {
+  const merged: SdkHooks = {};
+  for (const set of sets) {
+    if (!set) continue;
+    for (const [event, matchers] of Object.entries(set)) {
+      merged[event] = [...(merged[event] ?? []), ...matchers];
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 function createToolGuardHooks(
