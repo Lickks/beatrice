@@ -132,15 +132,32 @@ function ScopedSubagentsBody({
    */
   const detailReadsInFlightRef = useRef(0);
   const transcriptReadsInFlightRef = useRef(0);
-  const selectedProviderHint = state.selectedProvider === 'pi' ? 'pi' : null;
-  const selectedRunAlias = state.selectedProvider && state.selectedProvider !== 'pi'
-    ? null
-    : (state.selectedRunId ?? null);
+  const selectedRunAlias = state.selectedRunId ?? null;
+  const selectedProviderHint = state.selectedProvider ?? null;
   const remoteDevice = ctx.deviceLinkDeviceId !== null;
 
-  // Product surface is Pi-only. Claude Code/Codex collection remains an
-  // internal compatibility layer and never participates in UI selection.
-  const selectedProvider: SubagentProvider | null = selectedRunAlias ? 'pi' : null;
+  // 上游把这个面板做成 Pi-only 产品面(claude-code / codex 只收集不展示)。
+  // AWB 没有 Pi,照抄等于面板恒空,所以按本仓原有语义从实际 run 反推 harness。
+  //
+  // 新的进入路径都会带上 harness。旧的持久化页签状态可能没有,只在当前这页
+  // 能唯一确定一个 provider 时才推断。alias→run 的解析仍由 host 按
+  // (session, provider, alias) 定界,别的 harness 里同名的 run 不会因为更新
+  // 更晚就抢过来。
+  const selectedProvider = useMemo<SubagentProvider | null>(() => {
+    if (!selectedRunAlias) return null;
+    if (selectedProviderHint) return selectedProviderHint;
+    const exact = runs.find((run) => run.id === selectedRunAlias);
+    if (exact) return exact.provider;
+    const matches = runs.filter(
+      (run) =>
+        run.logicalAgentId === selectedRunAlias ||
+        run.parentToolUseId === selectedRunAlias ||
+        run.identityAliases.includes(selectedRunAlias) ||
+        run.providerRunIds.includes(selectedRunAlias),
+    );
+    const providers = new Set(matches.map((run) => run.provider));
+    return providers.size === 1 ? matches[0]?.provider ?? null : null;
+  }, [runs, selectedProviderHint, selectedRunAlias]);
   const selectedDetail = detail && runMatchesSelection(detail, selectedProvider, selectedRunAlias)
     ? detail
     : null;
@@ -167,7 +184,8 @@ function ScopedSubagentsBody({
           setLoadState('unsupported');
           return;
         }
-        const visibleRuns = response.runs.filter((run) => run.provider === 'pi');
+        // 不按 provider 过滤:AWB 只有 claude-code / codex,滤成 Pi 等于列表恒空。
+        const visibleRuns = response.runs;
         setRuns((current) => {
           if (!append) return visibleRuns;
           const byId = new Map(current.map((run) => [run.id, run]));
