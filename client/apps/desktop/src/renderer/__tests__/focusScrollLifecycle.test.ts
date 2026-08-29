@@ -288,7 +288,7 @@ describe('MessageStream focus cancellation wiring', () => {
 
   it('replays a deferred deletion before the message navigation rail requests a fallible target', () => {
     const railJump = sourceBetween(
-      'const handleNavRailJump = useCallback((clientId: string) => {',
+      'const handleNavRailJump = useCallback(',
       'useLayoutEffect(() => {',
     );
     const cancelIndex = railJump.indexOf('cancelFocusJump();');
@@ -315,6 +315,19 @@ describe('MessageStream focus cancellation wiring', () => {
     expect(beginIndex).toBeLessThan(smoothScrollIndex);
     expect(railJumpEffect).toContain('clientId: railJumpRequest.id');
     expect(railJumpEffect).toContain('topOffset: NAV_RAIL_JUMP_TOP_OFFSET_PX');
+  });
+
+  it('records navigation intent before requesting either a current-window or off-window target', () => {
+    const railJump = sourceBetween(
+      'const handleNavRailJump = useCallback(',
+      'useLayoutEffect(() => {\n    if (!railJumpRequest) return;',
+    );
+    const unpinIndex = railJump.indexOf('isNearBottomRef.current = false;');
+    const requestIndex = railJump.indexOf(
+      'setRailJumpRequest({ id: clientId, seq: railJumpSeqRef.current });',
+    );
+    expect(unpinIndex).toBeGreaterThanOrEqual(0);
+    expect(requestIndex).toBeGreaterThan(unpinIndex);
   });
 
   it('re-resolves the saved target before consuming an earlier deferred deletion', () => {
