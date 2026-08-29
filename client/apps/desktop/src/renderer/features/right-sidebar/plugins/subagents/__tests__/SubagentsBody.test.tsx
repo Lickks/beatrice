@@ -510,7 +510,9 @@ describe('SubagentsBody', () => {
     expect(listCalls).toBe(afterUnmount);
   }, 15_000);
 
-  it('does not expose Claude or Codex runs through the new remote PI path', async () => {
+  // 上游把这个面板做成 Pi-only 产品面,原断言是「Claude / Codex 的 run 不许露出」。
+  // AWB 没有 Pi,照抄等于面板恒空,本仓已把可见性门禁去掉 —— 断言随之翻转。
+  it('exposes Claude and Codex runs through the remote path', async () => {
     currentDetail = { ...detail('remote codex'), provider: 'codex', title: 'Remote Codex run' };
     render(
       <SubagentsBody
@@ -523,7 +525,7 @@ describe('SubagentsBody', () => {
       />,
     );
     await waitFor(() => expect(deviceInvoke).toHaveBeenCalled());
-    expect(screen.queryByText('Remote Codex run')).toBeNull();
+    expect(await screen.findByText('Remote Codex run')).toBeTruthy();
   });
 
   it('renders the detail with the normal Session message components', async () => {
@@ -632,8 +634,9 @@ describe('SubagentsBody', () => {
     expect(screen.queryByText('rightSidebar.subagents.controlActions.follow_up')).toBeNull();
   });
 
+  // 同上:上游要求持久化的 claude-code / codex 选中态被丢弃,本仓要它照常打开。
   it.each(['claude-code', 'codex'] as const)(
-    'does not expose a persisted %s selection through the Pi-only sidebar',
+    'opens a persisted %s selection instead of dropping it',
     async (provider) => {
       currentDetail = {
         ...detail('legacy summary'),
@@ -654,14 +657,12 @@ describe('SubagentsBody', () => {
           }}
         />,
       );
-      await screen.findByText('rightSidebar.subagents.empty');
-      expect(container.querySelector('[data-subagent-detail-mode="legacy"]')).toBeNull();
-      expect(screen.queryByText('legacy assignment')).toBeNull();
-      expect(screen.queryByText('legacy result')).toBeNull();
-      expect(screen.queryByTestId('session-user-message')).toBeNull();
-      expect(screen.queryByTestId('session-assistant-message')).toBeNull();
-      expect(screen.queryByLabelText('rightSidebar.subagents.sendDirection')).toBeNull();
-      expect(container.textContent).not.toContain('$9.99');
+      // 非 Pi 的详情走 LegacyDetailView(DetailView 按 provider + viewFullTranscript
+      // 分流),不是 Pi durable 的 session 气泡 —— 这与批 7 之前的行为一致。
+      expect(await screen.findByText('legacy assignment')).toBeTruthy();
+      expect(screen.getByText('legacy result')).toBeTruthy();
+      expect(container.querySelector('[data-subagent-detail-mode="legacy"]')).toBeTruthy();
+      expect(container.querySelector('[data-subagent-detail-mode="pi-durable"]')).toBeNull();
     },
   );
 
