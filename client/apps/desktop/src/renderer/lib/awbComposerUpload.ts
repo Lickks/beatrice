@@ -49,18 +49,18 @@ export interface AwbComposerUploadResult {
 }
 
 /**
- * AWB 上传成功后为图片附件补本地 session 缓存预览(xdt-image://)。
+ * AWB 上传成功后为图片附件补本地缓存预览(cindy-media://)。
  * 预览只供托盘渲染,失败不阻塞上传(托盘保持文件卡现状)。
+ *
+ * 写入的是内容寻址的媒体总仓,与会话无关——sessionId 只是 IPC 的历史签名,
+ * 主进程不用它。草稿态(还没有 sessionId)同样要出缩略图,否则钉钉/微信这类
+ * 「复制的是文件路径而非位图」的来源粘进来就只剩一张文件卡。
  */
-async function attachLocalImagePreview(
-  att: AttachedFile,
-  sourcePath: string,
-  sessionId?: string,
-): Promise<void> {
-  if (att.category !== 'image' || !sessionId || !sourcePath) return;
+async function attachLocalImagePreview(att: AttachedFile, sourcePath: string): Promise<void> {
+  if (att.category !== 'image' || !sourcePath) return;
   try {
     const cached = await window.electronAPI.cacheImageFromPath({
-      sessionId,
+      sessionId: '',
       sourcePath,
       originalName: att.originalName || att.name,
     });
@@ -79,8 +79,6 @@ export async function uploadLocalPathsToAwbWorkspace(params: {
   localPaths: string[];
   /** Map local absolute path → original display name (optional). */
   nameByLocalPath?: Map<string, string>;
-  /** 传入后图片附件会尝试生成本地缓存预览 url(仅托盘渲染,不进发送/持久化)。 */
-  sessionId?: string;
 }): Promise<AwbComposerUploadResult> {
   const { workdir, localPaths, nameByLocalPath } = params;
   if (!workdir?.trim() || localPaths.length === 0) {
@@ -129,12 +127,18 @@ export async function uploadLocalPathsToAwbWorkspace(params: {
     }
   }
   // AWB 图片预览:上传用的本地原图此刻仍在磁盘,直接走 cacheImageFromPath
-  // 生成与 Cindy 原版同语义的 session 缓存 url,托盘据此渲染缩略图。
+  // 生成与 Cindy 原版同语义的缓存 url,托盘据此渲染缩略图。
+  // 文件名反查为主(服务端按请求路径落盘,同名即同一份);全部上传成功时
+  // uploaded 与 localPaths 同序,按下标兜底,避免服务端改名就丢缩略图。
   const localPathByBasename = new Map<string, string>();
   for (const p of localPaths) localPathByBasename.set(basename(p), p);
+  const positional = attachments.length === localPaths.length;
   await Promise.all(
-    attachments.map((att) =>
-      attachLocalImagePreview(att, localPathByBasename.get(basename(att.path)) ?? '', params.sessionId),
+    attachments.map((att, i) =>
+      attachLocalImagePreview(
+        att,
+        localPathByBasename.get(basename(att.path)) ?? (positional ? localPaths[i] : ''),
+      ),
     ),
   );
   return {
@@ -149,8 +153,6 @@ export async function uploadLocalPathsToAwbWorkspace(params: {
 export async function uploadComposerFilesToAwbWorkspace(params: {
   workdir: string;
   files: FileList | readonly File[];
-  /** 传入后图片附件会尝试生成本地缓存预览 url(仅托盘渲染,不进发送/持久化)。 */
-  sessionId?: string;
 }): Promise<AwbComposerUploadResult> {
   const nameByLocalPath = new Map<string, string>();
   const localPaths: string[] = [];
@@ -174,6 +176,5 @@ export async function uploadComposerFilesToAwbWorkspace(params: {
     workdir: params.workdir,
     localPaths,
     nameByLocalPath,
-    sessionId: params.sessionId,
   });
 }

@@ -1583,7 +1583,6 @@ export function ChatInput({
         const result = await uploadComposerFilesToAwbWorkspace({
           workdir: wd,
           files,
-          sessionId,
         });
         if (result.attachments.length > 0) {
           restoreFiles(result.attachments);
@@ -1618,7 +1617,7 @@ export function ChatInput({
         );
       }
     },
-    [addFiles, isAwbSession, restoreFiles, sessionId, t],
+    [addFiles, isAwbSession, restoreFiles, t],
   );
   addFilesRef.current = attachComposerFiles;
   /**
