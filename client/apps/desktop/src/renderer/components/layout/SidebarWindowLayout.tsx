@@ -10,7 +10,10 @@
  *     init / setActiveSession / popup 订阅)。
  *   - 渲染上下文(sessionId / workdir / remoteHostId / deviceLinkDeviceId)不自查 —— 主窗 MainLayout
  *     是唯一真相(草稿会话 / remote 会话语义只有主窗路由视图知道),经 main 中转:
- *     mount 时 invoke getContext 拉一次,此后订阅 context-changed 推送跟随主窗切换。
+ *     mount 时 invoke getContext 拉一次,此后订阅 context-changed 推送。
+ *     推送经 pinSidebarWindowContext 合并:**独立窗口按工作区认人** —— 主窗在同一
+ *     工作区内换会话时钉住原 sessionId(tab 与文件浏览器不重建),换项目才跟着切。
+ *     配套把主窗派发来的命令 sessionId 改写成本窗口钉住的那个。
  *   - mount 后 invoke ready() 握手:main 的 ensureOpenForAutomation(agent tab-op
  *     先开窗)等这个信号才 dispatch。
  *   - 订阅 sidebarCommands 的 visibility 请求:本窗口内 rsbBrowserBridge 执行
@@ -24,7 +27,7 @@
  * 来源路由到被控端。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PanelRight } from 'lucide-react';
 
@@ -32,6 +35,7 @@ import { RightSidebarShell } from '@/features/right-sidebar/RightSidebarShell';
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { onRequestRightSidebarVisibility } from '@/features/right-sidebar/lib/sidebarCommands';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
+import { pinSidebarWindowContext } from '@/features/right-sidebar/lib/sidebarWindowContextPin';
 import {
   closeTab,
   getBucket,
@@ -40,20 +44,13 @@ import { WindowControls } from '@/components/title-bar/WindowControls';
 import { useAppShortcut } from '@/hooks/useAppShortcut';
 import { useCloseShortcutShellOwner } from '@/hooks/useCloseWindowShortcut';
 import { createLogger } from '@/lib/logger';
+import type { RsbWindowContext } from '../../../shared/rightSidebarWindow';
 import {
   ensureGhostPanelsRegistered,
   useGhostPanelsSync,
 } from '@/beatrice-brain/ghostPanels';
 
 const log = createLogger('SidebarWindowLayout');
-
-interface SidebarWindowContext {
-  sessionId: string | null;
-  workdir: string | null;
-  remoteHostId: string | null;
-  deviceLinkDeviceId?: string | null;
-  available: boolean;
-}
 
 export function SidebarWindowLayout() {
   const { t } = useTranslation();
@@ -63,7 +60,7 @@ export function SidebarWindowLayout() {
   ensureGhostPanelsRegistered();
   useGhostPanelsSync();
   const isMac = window.electronAPI?.platform === 'darwin';
-  const [ctx, setCtx] = useState<SidebarWindowContext | null>(null);
+  const [ctx, setCtx] = useState<RsbWindowContext | null>(null);
 
   // mount:拉一次 context + 订阅跟随推送 + ready 握手。
   useEffect(() => {
@@ -76,7 +73,8 @@ export function SidebarWindowLayout() {
       })
       .catch((err) => log.warn('getContext failed', err));
     const offCtx = window.electronAPI.rightSidebarWindow.onContextChanged((next) => {
-      setCtx(next);
+      // 同工作区内主窗切会话 → 钉住原 sessionId,本窗口的 tab / 文件浏览器不重建。
+      setCtx((prev) => pinSidebarWindowContext(prev, next));
     });
     void window.electronAPI.rightSidebarWindow.ready().catch((err) => {
       log.warn('ready handshake failed', err);
@@ -88,6 +86,9 @@ export function SidebarWindowLayout() {
   }, []);
 
   const sessionId = ctx?.available ? ctx.sessionId : null;
+  // 命令重映射用(onCommand 订阅只挂一次,不能吃闭包里的旧 sessionId)。
+  const sessionIdRef = useRef<string | null>(sessionId);
+  sessionIdRef.current = sessionId;
 
   // agent tab-op 触发的可见性请求(本窗口内 rsbBrowserBridge 派发):
   //  - 'close'(最后一个 tab 被关)且目标是当前会话 → 收起 = 关本窗口
@@ -112,7 +113,12 @@ export function SidebarWindowLayout() {
   //   renderer 的 store 消费;远程会话走 memory-only,不能靠主窗 store/SQLite 同步。
   useEffect(() => {
     return window.electronAPI.rightSidebarWindow.onCommand((cmd) => {
-      void executeSidebarCommand(cmd).catch((err) => log.warn('sidebar command failed', err));
+      // 主窗按它自己的当前会话派发命令;本窗口钉在同工作区的另一个会话上时,
+      // 必须改写成本窗口的 sessionId,否则 tab 落进一个用户看不见的桶。
+      const pinned = sessionIdRef.current;
+      const target =
+        pinned && cmd.sessionId !== pinned ? ({ ...cmd, sessionId: pinned } as typeof cmd) : cmd;
+      void executeSidebarCommand(target).catch((err) => log.warn('sidebar command failed', err));
     });
   }, []);
 
