@@ -22,7 +22,7 @@
 |---|---|---|---|
 | 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
 | 2026-08-28 | `de7083def`（PR #3128）：运行中状态栏显示生成 tok/s，速率不可靠时回退累计 token | `351cf5bd4` | `Beatrice` |
-| 2026-08-27 | B 档接入 61 条、落地 60 条（`69d417d21` 接入后整条撤回，另 6 条未接，依据见下表）：ToolSearch 白名单 + 协议 3→4、多租户隔离、Claude 译码与子代理、侧栏改版整线、输入框与消息操作、性能与存储含迁移 0092/0093、cindy_docs 走 fsBridge、cindy_helper 会话队列、Review 授权中断收尾、翻译补全、重选文件夹恢复隐藏项目 | `351cf5bd4` | `sync/cindy-b-tier` |
+| 2026-08-27 | B 档接入 61 条、落地 60 条（`69d417d21` 接入后整条撤回，另 6 条未接，依据见下表）：ToolSearch 白名单 + 协议 3→4、多租户隔离、Claude 译码与子代理、侧栏改版整线、输入框与消息操作、性能与存储含迁移 0092/0093、beatrice_docs 走 fsBridge、beatrice_helper 会话队列、Review 授权中断收尾、翻译补全、重选文件夹恢复隐藏项目 | `351cf5bd4` | `sync/cindy-b-tier` |
 | 2026-08-28 | C 档批次 1 · 侧栏排序整线 7 条（`a9241731c` → `426c68062` → `27878048d` → `74b08e42a` → `687e6ac91` → `74812cc76` → `6f5658f4b`）：四档优先级排序与「看完再置顶」、项目手动顺序拆成独立维度、平铺列表自动任务聚合、刚发送即按运行中排序；`liveTaskPriority` 迁入 `packages/maker-shared` | `351cf5bd4` | `sync/c-1` |
 | 2026-08-28 | C 档批次 2 · 工具循环护栏按 sidechain 模型判定（`846fa0590`）：护栏适用性改为按每个 sidechain scope 的实际模型判定，DeepSeek 前缀由 `deepseek/` 放宽到 `deepseek`，修掉裸 `deepseek-v4-flash` 护栏不生效、以及 Claude 主会话挂异模型 subagent 被误判硬中断两个现存问题 | `351cf5bd4` | `sync/c-2` |
 | 2026-08-28 | C 档批次 3 · 会话层修复 8 条（`e679d626a` → `c53e06d9d` → `dc76eca5a` → `2ad9d2de3` → `584a13bd1` → `4be8eb2a3` → `67afe4914` → `d67baa871`）：排队 drain 留痕、发送后继续跟随最新消息、图片附件保留 Host 管理 URI、流中断不再误报 OpenAI API error、任务预览不跳回上一轮、status 广播用持久化真值、提问卡跨 turn 可作答、暂停回复不重复持久化。`6ccc880f4` / `e6225fb52`（上下文溢出换窗）未接，拆出单列 | `351cf5bd4` | `sync/c-3` |
@@ -106,6 +106,13 @@ git show <commit-sha> -- apps/desktop packages
 | **B 改写后要** | 功能有用，但必须接到 AWB 目录 / 账号登录 / cc-mgr 协议 | 模型目录、审批确认卡、图片附件 |
 | **C 以后再说** | 有用但不急，或体积大 / 冲突面大 | 插件批准 receipt、auto-review、侧栏重设计 |
 | **D 不要** | 与产品路线冲突 | IM（飞书/微信）、Cindy 云订阅、SSH remote、移动端 |
+
+**AWB 会话对应上游的「本地会话」，不是上游的「远程会话」。** 判档和改写时按这条读上游：
+Claude 跑在 Server 上，工作区、附件、`.claude/`、文件读写全在 Server，那就是 AWB 会话的
+「本机」，桌面端只是 UI。上游为 remote host（SSH）加的限制默认**不适用于 AWB**，接之前
+先问「上游本地会不会这样」——照搬 remote 分支会把 AWB 上能用的功能拦掉。踩过的坑：上游
+对远程会话一律拒收本机文件附件（`REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED`，注释自陈「完整
+修法是上传到远端」），而 AWB 早就有上传进工作区的完整链路，接进来后拖拽图片直接发不出去。
 
 **默认落 C。** 要升 A/B，必须先写出「这段代码在产品模式下会被哪条路径执行」——
 不是「这个功能看着有用」。写不出执行路径的一律留 C，宁可少接。反过来的默认

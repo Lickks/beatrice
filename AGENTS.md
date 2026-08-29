@@ -351,6 +351,9 @@ pnpm --filter desktop run dev
 | `.cindy-upstream/base` | `764d0b942`（fork 点，`v0.1.45-8`） | 判断「这是我们改的，还是上游本来就这样」 |
 
 - 上游仓根对应本仓 `client/`：本仓 `client/apps/desktop/src/main/x.ts` → `.cindy-upstream/latest/apps/desktop/src/main/x.ts`
+- **AWB 会话对应上游的「本地会话」，不是上游的「远程会话」（强制）。** 对照上游行为时看上游本地那条路径：Claude 跑在 Server 上，工作区、附件、`.claude/`、文件读写全在 Server，那就是 AWB 会话的「本机」；桌面端只是 UI。`remoteHostId === 'awb'` 是传输标识，不代表「另一台远程机器」。
+  - 上游为 remote host（SSH）加的限制**默认不适用于 AWB**，接进来前先问一句「上游本地会不会这样」。典型反例：上游对远程会话一律拒收本机文件附件（`REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED`，源码注释自陈「完整修法是上传到远端」），而 AWB 已经有把附件上传进工作区的完整链路，照搬会把能用的功能拦掉。
+  - 桌面端持有的本机文件进 AWB 会话的正确姿势：先上传到工作区 `uploads/`，之后一律按「Server 上的本地文件」对待，不要再当远程附件设限
 - 回答里必须写清参照的是哪个版本；两份不一致时说明差异出在哪一版
 - 要看中间某个版本：`git worktree add --detach .cindy-upstream/v0.1.52 v0.1.52`，看完 `git worktree remove` 删掉
 - `latest` 手动跟进，跟上游接入同频：`git fetch upstream main --tags --filter=blob:none` 后在该 worktree `git checkout <新 tag>`，并改本表的版本号
