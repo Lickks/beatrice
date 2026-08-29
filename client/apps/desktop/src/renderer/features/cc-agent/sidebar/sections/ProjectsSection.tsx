@@ -259,10 +259,7 @@ export function ProjectsSection({
   // SortableList 只在自定义项目顺序且按项目分组时挂载。
   // 折叠溢出且未点「显示全部」时禁用，避免只重排可见前缀。
   const customProjectOrder = filter.groupBy === 'project' && filter.projectOrder === 'custom';
-  // 拖拽只要求「按项目分组」。不能再叠一个 projectOrder === 'custom':切到 custom 的
-  // 动作写在 handleReorder 里,拖不动就永远执行不到,用户得先自己去筛选面板改排序 ——
-  // 而「随手一拖即表达手动排序意图、不必先切模式」正是这块原本的设计裁决。
-  const projectDragEnabled = filter.groupBy === 'project';
+  const projectDragEnabled = customProjectOrder;
   const projectKeysForOrderBaseline = allProjectKeysForOrder;
   const [isSectionCollapsed, setIsSectionCollapsed] = useState(false);
   const [showAllProjects, setShowAllProjects] = useCollapsibleShowAll(isSectionCollapsed);
