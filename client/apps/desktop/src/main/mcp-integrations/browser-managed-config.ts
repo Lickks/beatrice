@@ -6,13 +6,12 @@ import {
 } from '@cindy/browser-control-runtime';
 
 /**
- * Managed profile identity. The profile key doubles as (a) the Chrome profile
- * display name rendered in the launched browser's top-right profile button and (b)
- * the user-data-dir folder name — so it's branded "Beatrice" to make the automation
- * browser obviously distinct from the user's everyday Chrome at a glance. The runtime
- * seeds the name + color into the profile's Local State / Preferences before launch
- * (decoration re-checks the desired name every launch, so a profile dir carried over
- * with an old display name self-heals to "Beatrice" on first run).
+ * Managed profile identity. The profile key is the on-disk folder
+ * `browser/<key>/user-data`. Chrome's top-right chip follows `displayName` when
+ * set, otherwise the key. Isolated and snapshot profiles both pass
+ * `displayName: "Beatrice"` so the chip never shows the disk identifier. The runtime
+ * seeds name + color into Local State / Preferences before launch (decoration
+ * re-checks every launch, so an old chip label self-heals on first run).
  * (Same Chrome binary as the user's, so the dock/taskbar icon is unchanged.)
  *
  * ⚠️ 磁盘标识符:这是 2026-07 品牌翻转时钉死的目录名,之后【不要】再跟随
@@ -24,6 +23,15 @@ import {
  *    就地改名自愈处理。两处的 'XDMaker'/'Beatrice' 字面量与本常量保持一致。
  */
 export const MANAGED_PROFILE = 'Beatrice';
+
+/**
+ * Snapshot profile for consented "use my browser logins". Disk name is pinned
+ * like `Beatrice` — do not rename, or leftover cookie copies become unreachable
+ * and cleanup will miss them. Never overlay onto `MANAGED_PROFILE`. The Chrome
+ * chip still shows `MANAGED_PROFILE` via `displayName`; this string is not
+ * user-facing.
+ */
+export const REAL_MANAGED_PROFILE = 'Beatrice-real';
 
 /**
  * Fixed brand tint for the managed profile. This intentionally stays on the vivid
@@ -50,21 +58,24 @@ const MANAGED_DRIVER = 'openclaw' as const;
  * profile MUST define its own `cdpPort` or the runtime rejects it with "must define
  * cdpPort or cdpUrl". 18800 is the vendored default CDP port-range start.
  */
-const MANAGED_CDP_PORT = 18800;
+export const MANAGED_CDP_PORT = 18800;
 
 /**
  * Loopback CDP URL + on-disk profile used by the request-gate coordinator.
+ * Follows the active profile (isolated vs copied logins) and its CDP port.
  * Without a runtime dir (non-Electron unit tests) only the CDP URL is known.
  */
-export function managedBrowserGuardIdentity(runtimeDir: string | undefined): {
-  cdpHttpUrl: string;
-  managedUserDataDir?: string;
-} {
-  const cdpHttpUrl = `http://127.0.0.1:${MANAGED_CDP_PORT}`;
-  if (!runtimeDir) return { cdpHttpUrl };
+export function managedBrowserGuardIdentity(input: {
+  runtimeDir: string | undefined;
+  useRealProfile: boolean;
+  cdpPort?: number;
+}): { cdpHttpUrl: string; managedUserDataDir?: string } {
+  const cdpHttpUrl = `http://127.0.0.1:${input.cdpPort ?? MANAGED_CDP_PORT}`;
+  if (!input.runtimeDir) return { cdpHttpUrl };
+  const profile = input.useRealProfile ? REAL_MANAGED_PROFILE : MANAGED_PROFILE;
   return {
     cdpHttpUrl,
-    managedUserDataDir: nodePath.join(runtimeDir, 'browser', MANAGED_PROFILE, 'user-data'),
+    managedUserDataDir: nodePath.join(input.runtimeDir, 'browser', profile, 'user-data'),
   };
 }
 
@@ -73,6 +84,12 @@ export interface ManagedBrowserConfigOptions {
   proxyServer?: string;
   /** Public DNS patterns allowed for page navigation through the explicit proxy. */
   proxyAllowedHostnames?: readonly string[];
+  /** Consent-gated snapshot of the user's everyday browser logins. */
+  useRealProfile?: boolean;
+  /** Chromium binary for the snapshot profile; omitted for the isolated profile. */
+  executablePath?: string;
+  /** Override the managed CDP port (used when the copied-logins profile relocates off 18800). */
+  cdpPort?: number;
 }
 
 /**
@@ -212,11 +229,16 @@ function proxyServerToPacDirective(proxyServer: string): string {
 export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): BrowserRuntimeConfig {
   const route = parseBrowserProxyServer(options.proxyServer, options.proxyAllowedHostnames);
   const proxyServer = route.mode === 'proxied' ? route.server : undefined;
+  const useRealProfile = options.useRealProfile === true;
+  const defaultProfile = useRealProfile ? REAL_MANAGED_PROFILE : MANAGED_PROFILE;
+  const executablePath = options.executablePath;
+  const cdpPort = options.cdpPort ?? MANAGED_CDP_PORT;
   return {
     browser: {
       enabled: true,
-      defaultProfile: MANAGED_PROFILE,
+      defaultProfile,
       headless: false, // headed so the user can see + log into sites
+      ...(executablePath ? { executablePath } : {}),
       ...(proxyServer ? { extraArgs: buildProxyLaunchArgs(proxyServer, route.allowedHostnames) } : {}),
       // DIRECT keeps the product SSRF posture above: only the proxy fake-IP
       // ranges are exempt, private/loopback/metadata stay blocked.
@@ -236,10 +258,12 @@ export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): B
             allowIpv6UniqueLocalRange: true,
           },
       profiles: {
-        [MANAGED_PROFILE]: {
+        [defaultProfile]: {
           driver: MANAGED_DRIVER,
           color: DEFAULT_PROFILE_COLOR,
-          cdpPort: MANAGED_CDP_PORT,
+          cdpPort,
+          displayName: MANAGED_PROFILE,
+          ...(executablePath ? { executablePath } : {}),
         },
       },
     },

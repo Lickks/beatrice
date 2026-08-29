@@ -1312,4 +1312,52 @@ describe('ExternalChromeBackend proxy lifecycle', () => {
     });
     expect(auth.dispose).not.toHaveBeenCalled();
   });
+
+  it('attaches the proxy guard to the live Beatrice-real identity, not the isolated default', async () => {
+    let cdpHttpUrl = 'http://127.0.0.1:18800';
+    let managedUserDataDir = '/managed/browser/Beatrice/user-data';
+    const auth = { start: vi.fn(async () => {}), dispose: vi.fn(async () => {}) };
+    const closeAdoptedBrowser = vi.fn(async () => true);
+    const backend = new ExternalChromeBackend(fakeRuntime(), fakeLogger(), {
+      createRuntime: () => fakeRuntime(),
+      createProxyAuth: () => auth,
+      closeAdoptedBrowser,
+      isBrowserGone: vi.fn(async () => true),
+      cdpHttpUrl: () => cdpHttpUrl,
+      managedUserDataDir: () => managedUserDataDir,
+    });
+
+    // wrapRuntimeWithRealProfile relocates off 18800 after construction.
+    cdpHttpUrl = 'http://127.0.0.1:18801';
+    managedUserDataDir = '/managed/browser/Beatrice-real/user-data';
+    await backend.call({
+      action: 'start',
+      proxyServer: 'http://proxy-a.test:8080',
+    });
+
+    expect(auth.start).toHaveBeenCalledWith('http://127.0.0.1:18801');
+    expect(closeAdoptedBrowser).not.toHaveBeenCalled();
+  });
+
+  it('closes an inherited process using the live Beatrice-real identity', async () => {
+    const closeAdoptedBrowser = vi.fn(async () => true);
+    const backend = new ExternalChromeBackend(fakeRuntime(true), fakeLogger(), {
+      createRuntime: () => fakeRuntime(),
+      createProxyAuth: () => ({ start: vi.fn(async () => {}), dispose: vi.fn(async () => {}) }),
+      closeAdoptedBrowser,
+      isBrowserGone: vi.fn(async () => false),
+      cdpHttpUrl: () => 'http://127.0.0.1:18801',
+      managedUserDataDir: () => '/managed/browser/Beatrice-real/user-data',
+    });
+
+    await backend.call({
+      action: 'start',
+      proxyServer: 'http://proxy-a.test:8080',
+    });
+
+    expect(closeAdoptedBrowser).toHaveBeenCalledWith(
+      'http://127.0.0.1:18801',
+      '/managed/browser/Beatrice-real/user-data',
+    );
+  });
 });

@@ -2,10 +2,13 @@
 import fixPath from 'fix-path';
 import { app } from 'electron';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { exit, stderr } from 'node:process';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { refreshBrowserRuntimeConfigDir } from '@cindy/browser-control-runtime/config-dir';
 import { CURRENT_CINDY_REGION } from '../shared/brandRegion.js';
 import { resolveRegionUserDataDirName } from './regionUserData.js';
 import { createLogger, initLogger } from './logger.js';
@@ -259,6 +262,22 @@ if (devFlags.needsIsolatedDeviceId) {
   process.once('exit', cleanupDevInstance);
   app.once('will-quit', cleanupDevInstance);
 }
+
+// Pin after the last userData setPath. Vite's main bundle require()s
+// @cindy/browser-control-runtime at chunk load (before this body), so
+// CONFIG_DIR is already the ~/.xdt-maker fallback. Setting env is not
+// enough — refresh the live binding Chrome launch actually joins.
+// Installs that already ran the agent browser from that fallback keep using it,
+// so its profile (and the sites the user logged into there) stays in place.
+if (!process.env.XDT_BROWSER_RUNTIME_DIR) {
+  const userDataRuntimeDir = path.join(app.getPath('userData'), 'browser-runtime');
+  const fallbackRuntimeDir = path.join(os.homedir(), '.xdt-maker', 'browser-runtime');
+  process.env.XDT_BROWSER_RUNTIME_DIR =
+    !fs.existsSync(userDataRuntimeDir) && fs.existsSync(path.join(fallbackRuntimeDir, 'browser'))
+      ? fallbackRuntimeDir
+      : userDataRuntimeDir;
+}
+refreshBrowserRuntimeConfigDir();
 
 async function dispatch(): Promise<void> {
   const mod = await import('./bootstrap-electron.js');

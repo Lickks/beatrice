@@ -35,15 +35,25 @@ import screenRecordingPermissionIcon from '@/assets/system-settings/screen-recor
 import { toast } from '@/lib/toast';
 import { Switch } from '@/components/ui/switch';
 import { Spinner } from '@/components/ui/spinner';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { createLogger } from '@/lib/logger';
 import { BrowserBackendSubsection } from './BrowserBackendSubsection';
-import type { BrowserBackendHealth } from '../../../shared/browserBackend';
+import { BrowserRealProfileSubsection } from './BrowserRealProfileSubsection';
+import {
+  FOREIGN_AGENT_BROWSER_ERROR,
+  REAL_PROFILE_READ_DENIED,
+  type BrowserBackendHealth,
+} from '../../../shared/browserBackend';
 import {
   getComputerPermissionSwitchChecked,
   isComputerPermissionPreflightInconclusive,
   isComputerPermissionReady,
   shouldStartComputerPermissionGuide,
 } from './computerPermissionFlow';
+import {
+  confirmEnableRealProfile,
+  guideFullDiskAccessAfterReadDenied,
+} from './realProfilePermissionGuide';
 
 const log = createLogger('ComputerUseSection');
 
@@ -362,6 +372,9 @@ export function ComputerUseSection({
   const [browserBackendPending, setBrowserBackendPending] = useState(false);
   const [browserBackendRecovering, setBrowserBackendRecovering] = useState(false);
   const [browserBackendHealth, setBrowserBackendHealth] = useState<BrowserBackendHealth | null>(null);
+  const [useRealProfile, setUseRealProfile] = useState(false);
+  const [useRealProfilePending, setUseRealProfilePending] = useState(false);
+  const confirmDialog = useOptionalConfirmDialog();
   // Health can include an automatic embedded-browser recovery and therefore
   // take several seconds. Track the latest health owner so a late initial
   // probe cannot overwrite a newer user-initiated switch or recovery result.
@@ -450,6 +463,7 @@ export function ComputerUseSection({
       // 让卡片整张瘫成内置态强。
       const activeBackend = backendState?.active ?? 'external';
       setBrowserBackendKind(activeBackend);
+      setUseRealProfile(backendState?.useRealProfile === true);
       const { health: backendHealth, error: backendHealthError } = await backendHealthPromise;
       if (cancelled || browserBackendHealthSeqRef.current !== backendHealthSeq) return;
       setBrowserBackendHealth(
@@ -499,6 +513,49 @@ export function ComputerUseSection({
       }
     },
     [browserBackendKind, browserBackendPending, t],
+  );
+
+  const handleToggleRealProfile = useCallback(
+    async (next: boolean) => {
+      if (useRealProfilePending) return;
+      if (next) {
+        const confirmed = await confirmEnableRealProfile({
+          platform: window.electronAPI.platform,
+          t,
+          confirm: confirmDialog?.confirm,
+          openExternal: window.electronAPI.openExternal,
+          onOpenSettingsFailed: (result) => {
+            log.warn('open Full Disk Access settings failed', result);
+          },
+          hasDiskAccess: async () => {
+            try {
+              const result = await window.electronAPI.browserBackend.probeSourceRead?.();
+              return result?.readable === true;
+            } catch (error) {
+              log.warn('browserBackend.probeSourceRead failed', error);
+              return false;
+            }
+          },
+        });
+        if (!confirmed) return;
+      }
+      setUseRealProfilePending(true);
+      try {
+        const res = await window.electronAPI.browserBackend.setUseRealProfile(next);
+        setUseRealProfile(res.enabled);
+        toast.success(
+          res.enabled
+            ? t('settings.computerUse.realProfile.toast.enabled')
+            : t('settings.computerUse.realProfile.toast.disabled'),
+        );
+      } catch (err) {
+        log.error('browserBackend.setUseRealProfile failed', err);
+        toast.error(t('settings.computerUse.realProfile.toast.failed'));
+      } finally {
+        setUseRealProfilePending(false);
+      }
+    },
+    [confirmDialog, t, useRealProfilePending],
   );
 
   const handleRecoverBrowserBackend = useCallback(async () => {
@@ -908,9 +965,29 @@ export function ComputerUseSection({
       toast.success(t('settings.computerUse.browser.toast.openedForLogin'));
     } catch (err) {
       log.warn('browser.openForLogin failed', err);
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes(FOREIGN_AGENT_BROWSER_ERROR)) {
+        toast.error(t('settings.computerUse.browser.toast.foreignInstance'));
+        return;
+      }
+      if (message.includes(REAL_PROFILE_READ_DENIED)) {
+        if (!confirmDialog) {
+          toast.error(t('settings.computerUse.realProfile.readDeniedDescription'));
+        }
+        await guideFullDiskAccessAfterReadDenied({
+          platform: window.electronAPI.platform,
+          t,
+          confirm: confirmDialog?.confirm,
+          openExternal: window.electronAPI.openExternal,
+          onOpenSettingsFailed: (result) => {
+            log.warn('open Full Disk Access settings failed', result);
+          },
+        });
+        return;
+      }
       toast.error(t('settings.computerUse.browser.toast.openForLoginFailed'));
     }
-  }, [t]);
+  }, [confirmDialog, t]);
 
   const handleOpenComputerPermission = useCallback(
     async (url: string, granted: boolean) => {
@@ -1101,6 +1178,14 @@ export function ComputerUseSection({
             health={browserBackendHealth}
             onSelect={(kind) => void handleSelectBackend(kind)}
             onRecover={() => void handleRecoverBrowserBackend()}
+          />
+        ) : null}
+        {browserBackendKind !== null ? (
+          <BrowserRealProfileSubsection
+            enabled={useRealProfile}
+            pending={useRealProfilePending}
+            available={browserBackendKind === 'external'}
+            onToggle={(next) => void handleToggleRealProfile(next)}
           />
         ) : null}
         {/* 只在 backend === 'external' 时展示 Chrome 探测 + 登录入口。内置 webview

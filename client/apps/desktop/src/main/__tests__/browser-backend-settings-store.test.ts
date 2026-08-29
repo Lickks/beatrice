@@ -32,9 +32,26 @@ describe('browser-backend explicit preferences', () => {
 });
 
 describe('browser-backend-settings-store normalize', () => {
-  it('falls back to the default kind for missing or invalid input', () => {
-    expect(__testing.normalize(undefined)).toEqual({ kind: 'external' });
-    expect(__testing.normalize({ kind: 'rsb-webview' })).toEqual({ kind: 'rsb-webview' });
-    expect(__testing.normalize({ kind: 'not-a-kind' })).toEqual({ kind: 'external' });
+  it('defaults useRealProfile to false', () => {
+    expect(__testing.normalize(undefined)).toEqual({ kind: 'external', useRealProfile: false });
+    expect(__testing.normalize({ kind: 'rsb-webview' })).toEqual({
+      kind: 'rsb-webview',
+      useRealProfile: false,
+    });
+    expect(__testing.normalize({ kind: 'not-a-kind' })).toEqual({
+      kind: 'external',
+      useRealProfile: false,
+    });
+  });
+
+  it('only accepts an explicit true for useRealProfile', () => {
+    expect(__testing.normalize({ useRealProfile: true })).toEqual({
+      kind: 'external',
+      useRealProfile: true,
+    });
+    expect(__testing.normalize({ useRealProfile: 'true' })).toEqual({
+      kind: 'external',
+      useRealProfile: false,
+    });
   });
 });

@@ -33,12 +33,21 @@ describe('managed browser runtime config', () => {
   });
 
   it('points the CDP guard at the managed profile', () => {
-    expect(managedBrowserGuardIdentity('/runtime')).toEqual({
+    expect(managedBrowserGuardIdentity({ runtimeDir: '/runtime', useRealProfile: false })).toEqual({
       cdpHttpUrl: 'http://127.0.0.1:18800',
       managedUserDataDir: nodePath.join('/runtime', 'browser', 'Beatrice', 'user-data'),
     });
-    expect(managedBrowserGuardIdentity(undefined)).toEqual({
+    expect(managedBrowserGuardIdentity({ runtimeDir: undefined, useRealProfile: false })).toEqual({
       cdpHttpUrl: 'http://127.0.0.1:18800',
+    });
+  });
+
+  it('points the CDP guard at the copied-logins profile and its relocated port', () => {
+    expect(
+      managedBrowserGuardIdentity({ runtimeDir: '/runtime', useRealProfile: true, cdpPort: 18801 }),
+    ).toEqual({
+      cdpHttpUrl: 'http://127.0.0.1:18801',
+      managedUserDataDir: nodePath.join('/runtime', 'browser', 'Beatrice-real', 'user-data'),
     });
   });
 
@@ -281,5 +290,16 @@ describe('managed browser runtime config', () => {
     // No userinfo can appear in a launch arg — the process command line is
     // world-readable on every platform we ship.
     expect(extraArgs.join(' ')).not.toContain('@');
+  });
+
+  it('labels both isolated and snapshot profiles Beatrice on the Chrome chip', () => {
+    const isolated = buildManagedConfig().browser;
+    expect(isolated?.defaultProfile).toBe('Beatrice');
+    expect(isolated?.profiles?.Beatrice?.displayName).toBe('Beatrice');
+
+    const snapshot = buildManagedConfig({ useRealProfile: true }).browser;
+    expect(snapshot?.defaultProfile).toBe('Beatrice-real');
+    expect(snapshot?.profiles?.['Beatrice-real']?.displayName).toBe('Beatrice');
+    expect(Object.keys(snapshot?.profiles ?? {})).toEqual(['Beatrice-real']);
   });
 });

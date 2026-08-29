@@ -315,3 +315,8 @@ export function useConfirmDialog(): ConfirmDialogContextValue {
   }
   return context;
 }
+
+/** Same context as `useConfirmDialog`, but `null` outside a provider instead of throwing. */
+export function useOptionalConfirmDialog(): ConfirmDialogContextValue | null {
+  return useContext(ConfirmDialogContext);
+}

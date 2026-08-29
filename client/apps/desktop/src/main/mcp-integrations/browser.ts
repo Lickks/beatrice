@@ -11,6 +11,7 @@ import nodePath from 'node:path';
 import { app, ipcMain } from 'electron';
 import {
   createBrowserControlRuntime,
+  setBrowserControlRuntimeConfig,
   type BrowserProxyRoute,
   type BrowserControlRuntime,
 } from '@cindy/browser-control-runtime';
@@ -32,6 +33,7 @@ import { getRsbBrowserBridge } from '../rsb-browser-bridge/index.js';
 import {
   readBrowserBackendSettings,
   writeBrowserBackendKind,
+  writeBrowserUseRealProfile,
   resetBrowserBackendSettings,
   readBrowserBackendSettingsState,
 } from '../browser-backend-settings-store.js';
@@ -42,9 +44,21 @@ import {
 import { requireObject, optionalNullableString } from '../utils/ipcValidate.js';
 import {
   buildManagedConfig,
+  MANAGED_CDP_PORT,
   MANAGED_PROFILE,
   managedBrowserGuardIdentity,
+  type ManagedBrowserConfigOptions,
 } from './browser-managed-config.js';
+import {
+  assertManagedBrowserStopped,
+  cleanupCopiedLoginsThen,
+  RealProfileError,
+  managedConfigPatchBeforeStop,
+  FOREIGN_AGENT_BROWSER_ERROR,
+  probeOsSourceProfileReadAccess,
+  readCopiedLoginsCdpPort,
+  wrapRuntimeWithRealProfile,
+} from './browser-real-profile/index.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { createBrowserBackendIpcHandlers } from './browser-backend/settings-ipc.js';
 
@@ -78,6 +92,10 @@ function healLegacyManagedProfileDir(): void {
 }
 healLegacyManagedProfileDir();
 
+function realProfileRuntimeDir(): string {
+  return process.env.XDT_BROWSER_RUNTIME_DIR ?? '';
+}
+
 const browserRuntimeLogSink = (
   level: 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal',
   scope: string,
@@ -91,16 +109,104 @@ const browserRuntimeLogSink = (
   fn(`[${scope}]`, ...args);
 };
 
-/** Create an immutable-config runtime for one managed-browser launch route. */
-function createManagedRuntime(route: BrowserProxyRoute): BrowserControlRuntime {
-  return createBrowserControlRuntime({
-    config: buildManagedConfig({
-      proxyServer: route.mode === 'proxied' ? route.server : undefined,
-      proxyAllowedHostnames: route.allowedHostnames,
-    }),
-    logSink: browserRuntimeLogSink,
+/** Last proxy launch options, so real-profile applyConfig cannot drop them. */
+let lastProxyLaunch: {
+  proxyServer?: string;
+  proxyAllowedHostnames?: readonly string[];
+} = {};
+
+/** Last applied profile identity, so the CDP guard follows the copied-logins profile / relocated ports. */
+let lastManagedIdentity = {
+  useRealProfile: false,
+  cdpPort: MANAGED_CDP_PORT,
+};
+
+function rememberManagedIdentity(opts: ManagedBrowserConfigOptions): void {
+  if (typeof opts.useRealProfile === 'boolean') {
+    lastManagedIdentity.useRealProfile = opts.useRealProfile;
+    if (!opts.useRealProfile && opts.cdpPort === undefined) {
+      lastManagedIdentity.cdpPort = MANAGED_CDP_PORT;
+    }
+  }
+  if (typeof opts.cdpPort === 'number') {
+    lastManagedIdentity.cdpPort = opts.cdpPort;
+  }
+}
+
+function currentGuardIdentity(): { cdpHttpUrl: string; managedUserDataDir?: string } {
+  return managedBrowserGuardIdentity({
+    runtimeDir: realProfileRuntimeDir() || undefined,
+    useRealProfile: lastManagedIdentity.useRealProfile,
+    cdpPort: lastManagedIdentity.cdpPort,
   });
 }
+
+function applyManagedConfig(opts: ManagedBrowserConfigOptions): void {
+  if ('proxyServer' in opts || 'proxyAllowedHostnames' in opts) {
+    lastProxyLaunch = {
+      proxyServer: opts.proxyServer,
+      proxyAllowedHostnames: opts.proxyAllowedHostnames,
+    };
+  }
+  const merged = { ...lastProxyLaunch, ...opts };
+  rememberManagedIdentity(merged);
+  setBrowserControlRuntimeConfig(buildManagedConfig(merged));
+}
+
+function currentRealProfileLaunchOpts(): {
+  useRealProfile: boolean;
+  cdpPort?: number;
+} {
+  const useRealProfile = readBrowserBackendSettings().useRealProfile === true;
+  const remembered = useRealProfile ? readCopiedLoginsCdpPort(realProfileRuntimeDir()) : null;
+  return {
+    useRealProfile,
+    ...(remembered ? { cdpPort: remembered } : {}),
+  };
+}
+
+/**
+ * Consent-gated snapshot wrapper: with "use my browser logins" on, every
+ * launch first copies the system browser's login databases into the
+ * copied-logins profile, then starts the same browser binary against it.
+ */
+function wrapManagedRuntime(inner: BrowserControlRuntime) {
+  return wrapRuntimeWithRealProfile(inner, {
+    isEnabled: () => readBrowserBackendSettings().useRealProfile,
+    getRuntimeDir: realProfileRuntimeDir,
+    applyConfig: (opts) => {
+      applyManagedConfig({ ...lastProxyLaunch, ...opts });
+    },
+  });
+}
+
+/** Create an immutable-config runtime for one managed-browser launch route. */
+function createManagedRuntime(route: BrowserProxyRoute): BrowserControlRuntime {
+  lastProxyLaunch = {
+    proxyServer: route.mode === 'proxied' ? route.server : undefined,
+    proxyAllowedHostnames: route.allowedHostnames,
+  };
+  const merged = {
+    ...currentRealProfileLaunchOpts(),
+    ...lastProxyLaunch,
+  };
+  rememberManagedIdentity(merged);
+  return wrapManagedRuntime(
+    createBrowserControlRuntime({
+      config: buildManagedConfig(merged),
+      logSink: browserRuntimeLogSink,
+    }),
+  ) as BrowserControlRuntime;
+}
+
+const initialUseRealProfile = readBrowserBackendSettings().useRealProfile;
+const rememberedCopiedLoginsCdpPort = initialUseRealProfile
+  ? readCopiedLoginsCdpPort(realProfileRuntimeDir())
+  : null;
+lastManagedIdentity = {
+  useRealProfile: initialUseRealProfile === true,
+  cdpPort: rememberedCopiedLoginsCdpPort ?? MANAGED_CDP_PORT,
+};
 
 // Boots with the managed profile in direct mode (electron-free, safe at
 // module-eval). A `start` carrying `proxyServer` makes the backend stop this
@@ -108,16 +214,23 @@ function createManagedRuntime(route: BrowserProxyRoute): BrowserControlRuntime {
 // The backend owns usage tracking: quit-time dispose skips the stop when the
 // runtime saw no traffic this session.
 const directBrowserRuntime = createBrowserControlRuntime({
-  config: buildManagedConfig(),
+  config: buildManagedConfig({
+    proxyServer: undefined,
+    useRealProfile: initialUseRealProfile,
+    ...(rememberedCopiedLoginsCdpPort ? { cdpPort: rememberedCopiedLoginsCdpPort } : {}),
+  }),
   logSink: browserRuntimeLogSink,
 });
 
-const guardIdentity = managedBrowserGuardIdentity(process.env.XDT_BROWSER_RUNTIME_DIR);
-const externalChromeBackend = new ExternalChromeBackend(directBrowserRuntime, logger, {
-  createRuntime: createManagedRuntime,
-  cdpHttpUrl: guardIdentity.cdpHttpUrl,
-  managedUserDataDir: guardIdentity.managedUserDataDir,
-});
+const externalChromeBackend = new ExternalChromeBackend(
+  wrapManagedRuntime(directBrowserRuntime),
+  logger,
+  {
+    createRuntime: createManagedRuntime,
+    cdpHttpUrl: () => currentGuardIdentity().cdpHttpUrl,
+    managedUserDataDir: () => currentGuardIdentity().managedUserDataDir,
+  },
+);
 
 const externalBackend: BrowserBackend = externalChromeBackend;
 
@@ -264,6 +377,54 @@ export async function setActiveBrowserBackendKind(kind: BackendKind): Promise<vo
   await backendController.setKind(kind);
 }
 
+async function stopExternalRuntimeIfUsed(): Promise<void> {
+  const useRealProfile = readBrowserBackendSettings().useRealProfile;
+  const patch = managedConfigPatchBeforeStop({
+    rememberedCdpPort: useRealProfile ? readCopiedLoginsCdpPort(realProfileRuntimeDir()) : null,
+  });
+  if (patch) {
+    applyManagedConfig({ ...lastProxyLaunch, ...patch });
+  }
+  // Talk to the backend, not a raw runtime: it verifies process absence and
+  // resets the proxy route, which a raw runtime stop would skip.
+  const status = await externalChromeBackend.call({ action: 'status' });
+  // Do NOT gate the stop on the vendored `running` flag. That flag is CDP
+  // readiness, and an inherited copied-logins Chrome (Beatrice restarted while
+  // it stayed up) reports `running: false` with a null pid, because vendored
+  // status fills pid only from in-process state. Skipping the stop there lets
+  // the caller delete the copied-logins directory under a live browser. The
+  // backend's stop is idempotent and proves absence itself, so always issue it
+  // and require it to succeed.
+  const stop = await externalChromeBackend.call({ action: 'stop' });
+  assertManagedBrowserStopped({ status, stop });
+  if (!stop.ok) {
+    throw new RealProfileError(
+      'STOP_FAILED',
+      'Could not stop the agent browser before changing copied logins.',
+    );
+  }
+}
+
+/**
+ * Persist consent, stop the managed Chrome so the next start can switch
+ * directories, and delete the snapshot when consent is revoked. Disable only
+ * persists after the copied-logins profile is gone; a cleanup failure keeps the
+ * switch on so the user can retry. An unsuccessful or unverifiable stop also
+ * aborts so POSIX open handles cannot keep copied cookies after unlink.
+ */
+export async function setBrowserUseRealProfile(enabled: boolean): Promise<boolean> {
+  await stopExternalRuntimeIfUsed();
+  if (!enabled) {
+    cleanupCopiedLoginsThen(realProfileRuntimeDir(), () => {
+      writeBrowserUseRealProfile(false);
+    });
+  } else {
+    writeBrowserUseRealProfile(true);
+  }
+  applyManagedConfig({ ...lastProxyLaunch, useRealProfile: enabled });
+  return readBrowserBackendSettings().useRealProfile;
+}
+
 /**
  * Browser automation deps for beatrice_browser MCP.
  *
@@ -346,6 +507,7 @@ export function getBrowserBackendHealth() {
  *   - `browser-backend:reset`     → clear user override, follow current default
  *   - `browser-backend:get-health` → probe + one automatic embedded recovery
  *   - `browser-backend:recover`    → force a fresh embedded backend + verify
+ *   - `browser-backend:probe-source-read` → `{ readable }` only; skip FDA if true
  *   - `rsb-browser-bridge:set-active-session` → renderer pushes the focused
  *      sessionId; RsbWebviewBackend reads via getActiveRsbSessionId() at
  *      action time (Phase 3 dependency).
@@ -364,26 +526,37 @@ export function registerBrowserBackendIpc(): void {
       return {
         active: backendController.getCurrentBackendKind(),
         systemDefault: state.defaults.kind,
-        isOverride: state.isCustomized,
+        isOverride: state.customizedKeys.includes('kind'),
+        useRealProfile: state.value.useRealProfile,
       };
     },
     setKind: async (kind) => {
       await setActiveBrowserBackendKind(kind);
       return backendController.getCurrentBackendKind();
     },
+    setUseRealProfile: async (enabled) => {
+      return setBrowserUseRealProfile(enabled);
+    },
     reset: async () => {
+      const previous = readBrowserBackendSettings();
       const next = resetBrowserBackendSettings();
+      if (previous.useRealProfile && !next.useRealProfile) {
+        await setBrowserUseRealProfile(false);
+      }
       await setActiveBrowserBackendKind(next.kind);
       return backendController.getCurrentBackendKind();
     },
     getHealth: getBrowserBackendHealth,
     recover: recoverActiveBrowserBackend,
+    probeSourceRead: () => probeOsSourceProfileReadAccess(),
   });
   ipcMain.handle('browser-backend:get-state', handlers.getState);
   ipcMain.handle('browser-backend:set-kind', handlers.setKind);
+  ipcMain.handle('browser-backend:set-use-real-profile', handlers.setUseRealProfile);
   ipcMain.handle('browser-backend:reset', handlers.reset);
   ipcMain.handle('browser-backend:get-health', handlers.getHealth);
   ipcMain.handle('browser-backend:recover', handlers.recover);
+  ipcMain.handle('browser-backend:probe-source-read', handlers.probeSourceRead);
 
   ipcMain.handle('rsb-browser-bridge:set-active-session', (_e, payload: unknown) => {
     const obj = requireObject(payload, 'set-active-session payload');
@@ -435,7 +608,11 @@ export async function openBrowserForLogin(): Promise<void> {
   if (!running || proxyMode === 'unknown') {
     const started = await externalBackend.call({ action: 'start' });
     if (!started.ok) {
-      throw new Error(started.message ?? `browser start failed (HTTP ${started.status ?? '?'})`);
+      throw new Error(
+        started.message === FOREIGN_AGENT_BROWSER_ERROR
+          ? FOREIGN_AGENT_BROWSER_ERROR
+          : (started.message ?? `browser start failed (HTTP ${started.status ?? '?'})`),
+      );
     }
   }
   // 已有 tab 就 focus；running 且没有 tab(冷启动没有 startup window)才前台开一个

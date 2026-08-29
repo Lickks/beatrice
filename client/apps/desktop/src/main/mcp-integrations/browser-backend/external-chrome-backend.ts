@@ -27,16 +27,21 @@ interface BackendLogger {
   warn(message: string, ...args: unknown[]): void;
 }
 
+type MaybeLazy<T> = T | (() => T);
+
 export interface ExternalChromeBackendOptions {
   /** Creates a runtime after the old browser has been stopped. */
   createRuntime?: (route: BrowserProxyRoute) => BackendRuntimeShape;
-  /** Loopback CDP HTTP base used by the request-gate coordinator. */
-  cdpHttpUrl?: string;
+  /**
+   * Loopback CDP HTTP base used by the request-gate coordinator.
+   * May be lazy: the copied-logins profile can relocate off 18800 after construction.
+   */
+  cdpHttpUrl?: MaybeLazy<string>;
   /**
    * On-disk managed profile used to verify ownership before adopted-process
-   * cleanup.
+   * cleanup. May be lazy so it follows the isolated vs copied-logins profile.
    */
-  managedUserDataDir?: string;
+  managedUserDataDir?: MaybeLazy<string | undefined>;
   createProxyAuth?: (
     route: BrowserProxyRoute,
     logger: BackendLogger,
@@ -156,7 +161,15 @@ export class ExternalChromeBackend implements BrowserBackend {
   }
 
   private resolveCdpHttpUrl(): string {
-    return this.options.cdpHttpUrl ?? 'http://127.0.0.1:18800';
+    const value = this.options.cdpHttpUrl;
+    if (typeof value === 'function') return value();
+    return value ?? 'http://127.0.0.1:18800';
+  }
+
+  private resolveManagedUserDataDir(): string | undefined {
+    const value = this.options.managedUserDataDir;
+    if (typeof value === 'function') return value();
+    return value;
   }
 
   async call(request: BackendRequest): Promise<BackendResult> {
@@ -478,7 +491,7 @@ export class ExternalChromeBackend implements BrowserBackend {
 
     if (processMayExist && !this.route) {
       const cdpHttpUrl = this.resolveCdpHttpUrl();
-      const expectedUserDataDir = this.options.managedUserDataDir;
+      const expectedUserDataDir = this.resolveManagedUserDataDir();
       if (!expectedUserDataDir) {
         return {
           ok: false,
@@ -569,7 +582,7 @@ export class ExternalChromeBackend implements BrowserBackend {
           this.logger,
           onFailure,
           undefined,
-          this.options.managedUserDataDir,
+          this.resolveManagedUserDataDir(),
         );
       try {
         await coordinator.start(this.resolveCdpHttpUrl());
@@ -682,7 +695,7 @@ export class ExternalChromeBackend implements BrowserBackend {
   }
 
   private async closeAdoptedBrowserIfManaged(): Promise<boolean> {
-    const expectedUserDataDir = this.options.managedUserDataDir;
+    const expectedUserDataDir = this.resolveManagedUserDataDir();
     if (!expectedUserDataDir) return false;
     try {
       return await (this.options.closeAdoptedBrowser ?? closeAdoptedManagedBrowser)(
