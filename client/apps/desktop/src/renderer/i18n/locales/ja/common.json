@@ -4613,7 +4613,15 @@
         "resourceUsage": "リソース使用量",
         "collaboration": "コラボ",
         "unknown": "不明なタブ",
-        "ghostPanel": "プラグインパネル"
+        "ghostPanel": "プラグインパネル",
+        "sideChat": "サイドチャット"
+      },
+      "sideChat": {
+        "derivedFrom": "元のタスク：{{title}}",
+        "derivedFromUnknown": "現在のタスクから",
+        "commandDescription": "サイドチャットを開く（メインタスクはそのまま）",
+        "creating": "サイドチャットを開いています…",
+        "createFailed": "サイドチャットを開けませんでした。タブを閉じて開き直すと再試行できます"
       },
       "controls": {
         "maximizeAria": "サイドバーを最大化",

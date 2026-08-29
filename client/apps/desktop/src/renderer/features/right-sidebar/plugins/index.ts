@@ -15,6 +15,7 @@ import './ios-simulator';
 import './terminal';
 import './review';
 import './orca-workers';
+import './side-chat';
 import './subagents';
 import './background-tasks';
 import './resource-usage';

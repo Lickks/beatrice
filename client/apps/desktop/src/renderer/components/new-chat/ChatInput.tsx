@@ -148,6 +148,12 @@ import {
   planModeComposerDraftText,
   shouldPreservePlanModeComposerDraft,
 } from './planModeComposerCommand';
+import {
+  addSideChatComposerCommand,
+  consumeSideChatComposerCommand,
+  isSideChatComposerCommandText,
+} from './sideChatComposerCommand';
+import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
 import { PendingQueuePanel } from './PendingQueuePanel';
 import { SendButton } from './SendButton';
 import { FolderPickerPopover, addRecentFolder } from './FolderPickerPopover';
@@ -3541,13 +3547,27 @@ export function ChatInput({
       ? slashCommandLoadState.commands
       : EMPTY_SLASH_COMMANDS;
   const planModeCommandAvailable = planModeEntry !== undefined;
+  // 侧边对话要挂在一条真会话旁边:草稿页(还没有 sessionId)不给这个命令。
+  const sideChatCommandAvailable = Boolean(sessionId);
   const composerSlashCommands = useMemo(
     () =>
-      addPlanModeComposerCommand(
-        mergedCommands,
-        planModeCommandAvailable && slashCommandsReady ? t('planMode.menuItem') : null,
+      addSideChatComposerCommand(
+        addPlanModeComposerCommand(
+          mergedCommands,
+          planModeCommandAvailable && slashCommandsReady ? t('planMode.menuItem') : null,
+        ),
+        sideChatCommandAvailable && slashCommandsReady
+          ? t('rightSidebar.tabs.sideChat.commandDescription')
+          : null,
       ),
-    [mergedCommands, planModeCommandAvailable, slashCommandsReady, t, i18n.language],
+    [
+      mergedCommands,
+      planModeCommandAvailable,
+      sideChatCommandAvailable,
+      slashCommandsReady,
+      t,
+      i18n.language,
+    ],
   );
   const slashCommandLoadSeqRef = useRef(0);
   const piRuntimeRetryRef = useRef(0);
@@ -4184,6 +4204,7 @@ export function ChatInput({
         runEnd = parentStart + childOffset + text.length;
       });
       let planModeCommandConsumed = false;
+      let sideChatCommandConsumed = false;
       const applied = editor
         .chain()
         .focus()
@@ -4196,6 +4217,14 @@ export function ChatInput({
             planModeCommandAvailable && trigger.sigil === '/',
           );
           if (planModeCommandConsumed) return true;
+          sideChatCommandConsumed = consumeSideChatComposerCommand(
+            tr,
+            from,
+            runEnd,
+            cmd,
+            sideChatCommandAvailable && trigger.sigil === '/',
+          );
+          if (sideChatCommandConsumed) return true;
           if (trigger.sigil === '$') {
             // 意识指令:纯文本 `$命令 `(不建 chip)——发送期由 expandGhostCommand
             // 识别并追加机器指令,序列化零特判。
@@ -4217,8 +4246,20 @@ export function ChatInput({
       if (applied && planModeCommandConsumed) {
         planModeEntry?.onToggle(!planModeEntry.enabled);
       }
+      if (applied && sideChatCommandConsumed && sessionId) {
+        void openSideChatTab(sessionId).catch((err) => {
+          log.error('open side chat from /side failed', err);
+        });
+      }
     },
-    [editor, planModeCommandAvailable, planModeEntry, trigger],
+    [
+      editor,
+      planModeCommandAvailable,
+      planModeEntry,
+      sessionId,
+      sideChatCommandAvailable,
+      trigger,
+    ],
   );
 
   const resolveEffectiveAtRange = useCallback((): { from: number; to: number } | null => {
@@ -4522,6 +4563,57 @@ export function ChatInput({
         const commentsForSend = optimisticallyClearRemoteComposer
           ? commentsBeforeOptimisticClear
           : [...browserCommentsRef.current];
+        if (
+          !hostCapability &&
+          sessionId &&
+          isSideChatComposerCommandText(
+            editorText,
+            sideChatCommandAvailable,
+            slashCommandsReady ? mergedCommands : null,
+          )
+        ) {
+          const sideChatExistingDraft = sourceStorageKey
+            ? getComposerDraft(sourceStorageKey)
+            : undefined;
+          if (!editor.isDestroyed && storageKeyForDraftRef.current === sourceStorageKey) {
+            isRestoringRef.current = true;
+            try {
+              editor.commands.clearContent(true);
+            } finally {
+              isRestoringRef.current = false;
+            }
+            historyIndexRef.current = -1;
+            hydratedHistoryDocumentRef.current = null;
+            draftRef.current = null;
+          }
+          if (sourceStorageKey) {
+            // `/side` 本身不带走附件:挂着图片敲 /side 时把附件留在草稿里,
+            // 否则用户刚拖进来的东西会跟命令文本一起消失(与 /plan 同口径)。
+            if (
+              shouldPreservePlanModeComposerDraft(
+                attachmentsForSend.length,
+                commentsForSend.length,
+              )
+            ) {
+              saveComposerDraft(
+                sourceStorageKey,
+                {
+                  text: null,
+                  attachments: attachmentsForSend,
+                  quotes: sideChatExistingDraft?.quotes ?? [],
+                  browserComments: commentsForSend,
+                },
+                { silent: true },
+              );
+            } else {
+              clearComposerDraft(sourceStorageKey);
+            }
+          }
+          void openSideChatTab(sessionId).catch((err) => {
+            log.error('open side chat from /side failed', err);
+          });
+          return;
+        }
         if (
           !hostCapability &&
           isPlanModeComposerCommandText(

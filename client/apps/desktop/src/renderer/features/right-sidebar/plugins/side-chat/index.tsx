@@ -1,0 +1,164 @@
+/**
+ * side-chat plugin —— 右侧栏「侧边对话」tab。
+ *
+ * 用途:主任务跑到一半想岔开问一句,又不想污染主线。开一个 tab,里面是一条
+ * 独立任务,继承宿主会话的项目 / 工作目录 / 模型 / 来源,主任务原样不动。
+ *
+ * 会话在 TabBody 首次挂载时创建,id 存进 tab state(随 RSB 持久化),重开窗口
+ * 后原位复活。宿主会话 id 就是"承接自"的来源,不另存一份。
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { MessagesSquare } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+
+import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
+import * as sessionService from '@/lib/sessionService';
+import { createLogger } from '@/lib/logger';
+import { useDocumentVisible, useWindowVisible } from '@/hooks/useWindowVisible';
+import { SidebarHostSessionProvider } from '../../lib/sidebarHostSession';
+import { registerTabKind } from '../../registry';
+import type { TabKindHostContext, TabKindPlugin } from '../../types';
+import { createSideChatSession } from './createSideChatSession';
+import { hydrateSideChatState, type SideChatState } from './state';
+
+const log = createLogger('SideChatPlugin');
+
+function SideChatTabPillTitle({ t }: { state: SideChatState; t: TFunction }) {
+  return <>{t('rightSidebar.tabs.kinds.sideChat')}</>;
+}
+
+function SideChatTabBody({
+  state,
+  ctx,
+  active,
+  shellVisible = true,
+}: {
+  state: SideChatState;
+  ctx: TabKindHostContext;
+  active?: boolean;
+  shellVisible?: boolean;
+}) {
+  const { t } = useTranslation();
+  const windowVisible = useWindowVisible(Boolean(active && shellVisible));
+  const documentVisible = useDocumentVisible(Boolean(active && shellVisible));
+  const viewVisible = Boolean(active && shellVisible && windowVisible);
+  const chatRealtime = Boolean(active && shellVisible && documentVisible);
+
+  const [sessionId, setSessionId] = useState<string | null>(state.sessionId);
+  const [failed, setFailed] = useState(false);
+  // 建会话只允许发生一次。StrictMode 双挂载、tab 快速切换重挂载都会重跑 effect,
+  // 没有这道闸就会建出一串空任务。
+  const creatingRef = useRef(false);
+  const [hostTitle, setHostTitle] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (state.sessionId) {
+      setSessionId(state.sessionId);
+      return;
+    }
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const created = await createSideChatSession(ctx.sessionId);
+        if (cancelled) return;
+        setSessionId(created.id);
+        ctx.patchState({ sessionId: created.id } satisfies SideChatState);
+      } catch (err) {
+        log.warn('create side chat session failed', err);
+        if (!cancelled) {
+          setFailed(true);
+          // 失败后允许重试:用户关掉 tab 重开就是一次新尝试。
+          creatingRef.current = false;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // ctx 每帧新建对象,只认真正决定身份的两个字段。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx.sessionId, state.sessionId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void sessionService
+      .get(ctx.sessionId)
+      .then((host) => {
+        if (!cancelled) setHostTitle(host?.title?.trim() || null);
+      })
+      .catch(() => {
+        // 拿不到标题就只显示通用文案,不挡功能。
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx.sessionId]);
+
+  if (failed) {
+    return (
+      <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
+        {t('rightSidebar.tabs.sideChat.createFailed')}
+      </div>
+    );
+  }
+
+  if (!sessionId) {
+    return (
+      <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
+        {t('rightSidebar.tabs.sideChat.creating')}
+      </div>
+    );
+  }
+
+  return (
+    // 内嵌会话里的侧栏入口要开到宿主会话的可见桶,而不是侧边对话自己的桶。
+    <SidebarHostSessionProvider sessionId={ctx.sessionId}>
+      <div className="flex h-full min-h-0 w-full flex-col">
+        <div
+          className="shrink-0 truncate border-b px-3 py-1.5 text-xs text-muted-foreground"
+          style={{ borderColor: 'var(--border-default)' }}
+          title={hostTitle ?? undefined}
+        >
+          {hostTitle
+            ? t('rightSidebar.tabs.sideChat.derivedFrom', { title: hostTitle })
+            : t('rightSidebar.tabs.sideChat.derivedFromUnknown')}
+        </div>
+        <div className="chat-rail-compact min-h-0 flex-1">
+          <CCAgentSessionView
+            key={sessionId}
+            sessionIdProp={sessionId}
+            compact
+            compactToolbar
+            viewVisible={viewVisible}
+            chatRealtime={chatRealtime}
+            navigationMode="sidebar-embedded"
+            sidebarTargetSessionId={ctx.sessionId}
+          />
+        </div>
+      </div>
+    </SidebarHostSessionProvider>
+  );
+}
+
+const plugin: TabKindPlugin<SideChatState> = {
+  kind: 'side-chat',
+  menu: {
+    kind: 'side-chat',
+    labelKey: 'rightSidebar.tabs.kinds.sideChat',
+    icon: MessagesSquare,
+    order: 12,
+    enabled: true,
+  },
+  TabPillTitle: SideChatTabPillTitle,
+  TabBody: SideChatTabBody,
+  defaultState: () => ({ sessionId: null }),
+  hydrateState: hydrateSideChatState,
+};
+
+registerTabKind(plugin as unknown as TabKindPlugin, import.meta.hot);
+
+export { SideChatTabBody };

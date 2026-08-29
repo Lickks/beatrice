@@ -15,6 +15,7 @@ import { openBackgroundTasksTab } from './openBackgroundTasksTab';
 import { openSubagentsTab } from './openSubagentsTab';
 import { openTurnReview } from './openTurnReview';
 import { openUrlInSidebarBrowser } from './openInSidebarBrowser';
+import { openSideChatTab } from './openSideChatTab';
 
 /** 在 main 已选定的当前 renderer host 中执行命令，不自行选择宿主。 */
 export async function executeSidebarCommand(command: RsbWindowCommand): Promise<void> {
@@ -38,6 +39,10 @@ export async function executeSidebarCommand(command: RsbWindowCommand): Promise<
       searchJump: command.searchJump,
       focusTab: command.focusTab === true,
     });
+    return;
+  }
+  if (command.type === 'open-side-chat') {
+    await openSideChatTab(command.sessionId);
     return;
   }
   if (command.type === 'close-orca-workers-tab') {

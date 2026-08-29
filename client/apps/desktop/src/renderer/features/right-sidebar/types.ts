@@ -28,6 +28,7 @@ export type BuiltinTabKindId =
   | 'terminal'
   | 'review'
   | 'orca-workers'
+  | 'side-chat'
   | 'subagents'
   | 'background-tasks'
   | 'resource-usage';

@@ -21,6 +21,7 @@ import {
   FolderTree,
   Globe,
   ListTodo,
+  MessagesSquare,
   Smartphone,
   Terminal,
 } from 'lucide-react';
@@ -58,6 +59,13 @@ const MENU_ITEMS: TabKindMenuMeta[] = [
     labelKey: 'rightSidebar.tabs.kinds.fileBrowser',
     icon: FolderTree,
     order: 10,
+    enabled: true,
+  },
+  {
+    kind: 'side-chat',
+    labelKey: 'rightSidebar.tabs.kinds.sideChat',
+    icon: MessagesSquare,
+    order: 12,
     enabled: true,
   },
   {

@@ -4640,7 +4640,15 @@
         "resourceUsage": "资源用量",
         "collaboration": "协同",
         "unknown": "未知标签页",
-        "ghostPanel": "插件面板"
+        "ghostPanel": "插件面板",
+        "sideChat": "侧边对话"
+      },
+      "sideChat": {
+        "derivedFrom": "承接自：{{title}}",
+        "derivedFromUnknown": "承接自当前任务",
+        "commandDescription": "开一条侧边对话，主任务不受影响",
+        "creating": "正在开启侧边对话…",
+        "createFailed": "侧边对话开启失败，关掉这个标签页重开可以再试一次"
       },
       "controls": {
         "maximizeAria": "最大化侧栏",

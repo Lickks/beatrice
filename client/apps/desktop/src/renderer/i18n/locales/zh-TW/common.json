@@ -4638,7 +4638,15 @@
         "resourceUsage": "資源用量",
         "collaboration": "協同",
         "unknown": "未知標籤頁",
-        "ghostPanel": "插件面板"
+        "ghostPanel": "插件面板",
+        "sideChat": "側邊對話"
+      },
+      "sideChat": {
+        "derivedFrom": "承接自：{{title}}",
+        "derivedFromUnknown": "承接自目前任務",
+        "commandDescription": "開一條側邊對話，主任務不受影響",
+        "creating": "正在開啟側邊對話…",
+        "createFailed": "側邊對話開啟失敗，關掉這個標籤頁重開可以再試一次"
       },
       "controls": {
         "maximizeAria": "最大化側欄",
