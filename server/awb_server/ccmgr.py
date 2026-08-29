@@ -40,7 +40,15 @@ log = logging.getLogger("awb.ccmgr")
 _DAEMON_READY_TIMEOUT_SEC = 15.0
 _DAEMON_READY_POLL_SEC = 0.1
 _STOP_GRACE_SEC = 5.0
-_PROTOCOL_VERSION = 3
+# 必须与 client/packages/maker-cc-manager/src/protocol.ts 的 PROTOCOL_VERSION 相等。
+# 这里只用在 CcMgrHost.request() 给 daemon 发的短连接 hello 上(管理端节点资源快照
+# 走这条);桌面↔daemon 的主桥是字节管道,用的是 TS 侧常量,不吃这个数字。
+#
+# 两边都由同一次镜像构建产出,却各写各的字面量,漂了也没人拦 —— 历史上 TS 侧
+# 3→4 之后这里没跟,一旦重 build 镜像,daemon 是 4 而这里发 3,等值握手
+# (maker-cc-manager/src/server.ts 的 protocol/hello)直接 INVALID_PROTOCOL_VERSION,
+# 资源快照整条失败。test_ccmgr.py 里有一条守卫测试盯着这个等式。
+_PROTOCOL_VERSION = 4
 
 
 def _oauth_refresh_child_env(port: int) -> dict[str, str]:

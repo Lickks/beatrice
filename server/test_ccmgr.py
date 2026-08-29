@@ -369,3 +369,32 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_protocol_version_matches_cc_mgr_bundle() -> None:
+    """Python 侧的 hello 版本必须与 cc-mgr bundle 的 PROTOCOL_VERSION 相等。
+
+    两个数字由同一次镜像构建产出(bundle 烘焙在 deploy/docker/Dockerfile),却各
+    写各的字面量。握手是等值校验,对不上就是 INVALID_PROTOCOL_VERSION——而且只在
+    重 build 镜像之后才暴露,线上跑着旧 bundle 时完全看不出来。这条守卫把漂移
+    提前到提交期。
+    """
+    import re
+
+    from awb_server import ccmgr
+
+    protocol_ts = (
+        _SERVER.parent / "client" / "packages" / "maker-cc-manager" / "src" / "protocol.ts"
+    )
+    assert protocol_ts.is_file(), f"找不到 cc-mgr 协议定义: {protocol_ts}"
+    match = re.search(
+        r"^export const PROTOCOL_VERSION = (\d+) as const;$",
+        protocol_ts.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert match, "protocol.ts 里没找到 PROTOCOL_VERSION —— 声明形状变了就得同步改这条守卫"
+    assert ccmgr._PROTOCOL_VERSION == int(match.group(1)), (
+        f"ccmgr.py 的 _PROTOCOL_VERSION={ccmgr._PROTOCOL_VERSION} 与 "
+        f"protocol.ts 的 PROTOCOL_VERSION={match.group(1)} 不一致；"
+        "两边必须同时改,否则重 build 镜像后资源快照握手会失败"
+    )
