@@ -4558,9 +4558,13 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           lastReportedModelUsageBySession.set(session.id, next);
           modelUsageDeltas = deltas;
         }
-        // AWB (remoteHostId='awb'): product chat is cc-mgr, not Server turn_start.
-        // Push per-turn usage so admin accounting can attribute spend to the operator.
-        // Prefer modelUsageDeltas (true per-turn); fall back to doneData.usage.
+        // AWB backed (remoteHostId='awb' 与 ssh:// 项目): product chat is cc-mgr, not
+        // Server turn_start. Push per-turn usage so admin accounting can attribute spend
+        // to the operator. Prefer modelUsageDeltas (true per-turn); fall back to doneData.usage.
+        //
+        // 一轮里每个模型各报一条 —— 子 agent 常跑主线之外的模型 (Task 子进程内累计也在
+        // modelUsage 里), 压成一条会把它们的 token 记到主模型名下, Server 的按模型统计
+        // 就永远看不到子 agent 模型。同轮各条共用 turnGroup, Server 按它去重数轮次。
         if (
           !isContinuationBoundary &&
           session.remoteHostId &&
@@ -4578,43 +4582,62 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               : null;
           void (async () => {
             try {
-              const { isAwbRemoteHostId, decodeAwbSdkSessionId } = await import(
-                '../awb/chatTransport.js'
-              );
-              if (!isAwbRemoteHostId(session.remoteHostId)) return;
+              const { decodeAwbSdkSessionId } = await import('../awb/chatTransport.js');
+              const { isAwbBackedSession } = await import('../../shared/awbProfile.js');
+              // ssh:// 项目的 Claude 同样跑在 Server 的 cc-mgr 上、烧同一份订阅,
+              // 只按 remoteHostId==='awb' 判会把它整类漏掉 (用量页里是一片空白)。
+              if (!isAwbBackedSession(session.workDir, session.remoteHostId)) return;
               const { reportAwbTurnUsage, isReportableClaudeSessionId } = await import(
                 '../awb/usageReport.js'
               );
-              let input = 0;
-              let output = 0;
-              let cacheRead = 0;
-              let cacheCreate = 0;
-              let model: string | null = null;
+              type AwbUsageRow = {
+                model: string | null;
+                input: number;
+                output: number;
+                cacheRead: number;
+                cacheCreate: number;
+              };
+              const rows: AwbUsageRow[] = [];
               if (deltasForAwb && deltasForAwb.length > 0) {
                 for (const d of deltasForAwb) {
-                  input += Number(d.inputTokensDelta) || 0;
-                  output += Number(d.outputTokensDelta) || 0;
-                  cacheRead += Number(d.cacheReadTokensDelta) || 0;
-                  cacheCreate += Number(d.cacheCreateTokensDelta) || 0;
-                  if (!model && d.model) model = String(d.model);
+                  rows.push({
+                    model: d.model ? String(d.model) : null,
+                    input: Number(d.inputTokensDelta) || 0,
+                    output: Number(d.outputTokensDelta) || 0,
+                    cacheRead: Number(d.cacheReadTokensDelta) || 0,
+                    cacheCreate: Number(d.cacheCreateTokensDelta) || 0,
+                  });
                 }
               } else if (usageForAwb) {
-                input = Number(usageForAwb.input_tokens) || 0;
-                output = Number(usageForAwb.output_tokens) || 0;
-                cacheRead = Number(usageForAwb.cache_read_input_tokens) || 0;
-                cacheCreate = Number(usageForAwb.cache_creation_input_tokens) || 0;
+                rows.push({
+                  model: null,
+                  input: Number(usageForAwb.input_tokens) || 0,
+                  output: Number(usageForAwb.output_tokens) || 0,
+                  cacheRead: Number(usageForAwb.cache_read_input_tokens) || 0,
+                  cacheCreate: Number(usageForAwb.cache_creation_input_tokens) || 0,
+                });
               }
-              if (!model) {
+              // 罕见地 done 只带 total_cost_usd、没有任何 token 明细 —— 仍要把费用记上,
+              // 否则这一轮在 Server 账上整轮消失。
+              if (rows.length === 0) {
+                if (!turnCostForAwb) return;
+                rows.push({ model: null, input: 0, output: 0, cacheRead: 0, cacheCreate: 0 });
+              }
+              // 只有「没有 modelUsage、走 doneData.usage 兜底」的那一条才需要回退到
+              // 会话所选模型; deltas 自带模型名, 不能再拿主线模型去覆盖子 agent 那条。
+              if (rows.length === 1 && !rows[0].model) {
                 try {
-                  model = await modelPromise;
+                  rows[0].model = await modelPromise;
                 } catch {
-                  model = null;
+                  rows[0].model = null;
                 }
               }
               // 与卡片 buildClaudeTurnUsageDetails 同口径: DeepSeek 网关的 input 已含
               // 命中, 减去避免 Server 侧把同一批 token 按输入价再计一遍。
-              if (isDeepSeekModelId(model) && cacheRead > 0 && input > 0) {
-                input = Math.max(0, input - cacheRead);
+              for (const row of rows) {
+                if (isDeepSeekModelId(row.model) && row.cacheRead > 0 && row.input > 0) {
+                  row.input = Math.max(0, row.input - row.cacheRead);
+                }
               }
               // Prefer live handle id (real Claude SDK session). DB may hold awb:sess_*
               // binding marker which is not a Claude resume target.
@@ -4644,17 +4667,22 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                   /* best-effort */
                 }
               }
-              reportAwbTurnUsage({
-                desktopSessionId: session.id,
-                sdkSessionId: claudeSessionId,
-                awbSessionId,
-                inputTokens: input,
-                outputTokens: output,
-                cacheReadTokens: cacheRead,
-                cacheCreationTokens: cacheCreate,
-                totalCostUsd: turnCostForAwb,
-                model,
-                source: 'cc-mgr',
+              const turnGroup = randomUUID();
+              rows.forEach((row, index) => {
+                reportAwbTurnUsage({
+                  desktopSessionId: session.id,
+                  sdkSessionId: claudeSessionId,
+                  awbSessionId,
+                  inputTokens: row.input,
+                  outputTokens: row.output,
+                  cacheReadTokens: row.cacheRead,
+                  cacheCreationTokens: row.cacheCreate,
+                  // 费用是整轮的累计差, 拆不到模型上 —— 只挂第一条, 求和口径不变。
+                  totalCostUsd: index === 0 ? turnCostForAwb : null,
+                  model: row.model,
+                  turnGroup,
+                  source: 'cc-mgr',
+                });
               });
             } catch {
               /* never break the event loop for admin accounting */

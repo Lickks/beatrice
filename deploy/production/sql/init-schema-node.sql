@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 execution-node',
-    version INT NOT NULL COMMENT 'Node schema 版本号，当前为 1',
+    version INT NOT NULL COMMENT 'Node schema 版本号，当前为 2',
     updated_at VARCHAR(32) NOT NULL COMMENT '版本写入时间'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Node 表结构版本';
 
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS turns (
     cache_creation_tokens BIGINT NULL COMMENT '写入缓存的 token',
     total_cost_usd DOUBLE NULL COMMENT '该轮费用，美元',
     model VARCHAR(128) NULL COMMENT '实际使用的模型名',
+    turn_group VARCHAR(64) NULL COMMENT '同一轮拆出的多条模型行共用；轮次统计按它去重，NULL 的老行按行本身算一轮',
     KEY idx_turn_sess (session_id),
     KEY idx_turn_op (operator_id),
     KEY idx_turn_op_created (operator_id, created_at),
@@ -93,5 +94,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 1, UTC_TIMESTAMP())
+VALUES ('execution-node', 2, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

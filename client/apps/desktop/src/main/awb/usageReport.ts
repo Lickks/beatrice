@@ -24,8 +24,13 @@ export type AwbUsageReportPayload = {
   cacheCreationTokens?: number;
   totalCostUsd?: number | null;
   model?: string | null;
+  /** 同一轮拆出的多条模型行共用的标记, Server 按它去重数轮次。 */
+  turnGroup?: string | null;
   source?: string;
 };
+
+/** 429 / 网络抖动的补报间隔 (上报是 fire-and-forget, 丢了就再也补不回来)。 */
+const RETRY_DELAY_MS = 5_000;
 
 /** True only for a Claude CLI / SDK session id we can store as resume_id. */
 export function isReportableClaudeSessionId(value: unknown): value is string {
@@ -63,14 +68,14 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
           ? payload.awbSessionId.trim()
           : undefined;
 
-      const client = createAwbNodeClient();
-      await client.rpc('usage_report', {
+      const params = {
         desktop_session_id: payload.desktopSessionId,
         session_id: awbSessionId,
         sdk_session_id: sdkSessionId,
         resume_id: sdkSessionId,
         source: payload.source || 'cc-mgr',
         model: payload.model || undefined,
+        turn_group: payload.turnGroup || undefined,
         total_cost_usd: cost ?? undefined,
         usage: {
           input_tokens: input,
@@ -78,16 +83,34 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
           cache_read_input_tokens: cacheRead,
           cache_creation_input_tokens: cacheCreate,
         },
-      });
-      log.debug('awb usage_report ok', {
-        sessionId: payload.desktopSessionId,
-        sdkSessionId,
-        awbSessionId,
-        input,
-        output,
-        cost,
-        model: payload.model,
-      });
+      };
+      // 上报跟文件浏览 / git 状态共用节点的通用限流桶, 忙时会被 429 打回。
+      // 之前打回就直接丢, 用量对不上账; 补报一次吃掉突发。
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await createAwbNodeClient().rpc('usage_report', params);
+          log.debug('awb usage_report ok', {
+            sessionId: payload.desktopSessionId,
+            sdkSessionId,
+            awbSessionId,
+            input,
+            output,
+            cost,
+            model: payload.model,
+          });
+          return;
+        } catch (err) {
+          if (attempt >= 1) {
+            log.warn('awb usage_report failed', {
+              sessionId: payload.desktopSessionId,
+              model: payload.model,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+        }
+      }
     } catch (err) {
       log.warn('awb usage_report failed', {
         sessionId: payload.desktopSessionId,

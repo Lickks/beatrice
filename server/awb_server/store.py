@@ -22,7 +22,7 @@ from pymysql.err import IntegrityError, OperationalError
 _TZ = ZoneInfo("Asia/Shanghai")
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _now() -> str:
@@ -369,6 +369,7 @@ class Store:
                 cache_creation_tokens BIGINT NULL,
                 total_cost_usd DOUBLE NULL,
                 model VARCHAR(128) NULL,
+                turn_group VARCHAR(64) NULL,
                 KEY idx_turn_sess (session_id),
                 KEY idx_turn_op (operator_id),
                 KEY idx_turn_op_created (operator_id, created_at),
@@ -489,6 +490,8 @@ class Store:
             "cache_creation_tokens": "BIGINT NULL",
             "total_cost_usd": "DOUBLE NULL",
             "model": "VARCHAR(128) NULL",
+            # 一轮里每个模型一行，同轮共用这个值；NULL 的老行按行本身算一轮。
+            "turn_group": "VARCHAR(64) NULL",
         }
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -1144,6 +1147,7 @@ class Store:
         source: str = "cc-mgr",
         desktop_session_id: str | None = None,
         resume_id: str | None = None,
+        turn_group: str | None = None,
     ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
@@ -1216,8 +1220,9 @@ class Store:
                 cur.execute(
                     "INSERT INTO turns(id, session_id, operator_id, status, note, "
                     "created_at, finished_at, input_tokens, output_tokens, "
-                    "cache_read_tokens, cache_creation_tokens, total_cost_usd, model) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "cache_read_tokens, cache_creation_tokens, total_cost_usd, model, "
+                    "turn_group) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         tid,
                         sess_id,
@@ -1232,6 +1237,7 @@ class Store:
                         int(cache_creation_tokens or 0),
                         float(total_cost_usd) if total_cost_usd is not None else None,
                         (model or None),
+                        (turn_group or None),
                     ),
                 )
         return {
@@ -1269,10 +1275,10 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions, "
-                    "SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
-                    "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS turns_with_usage "
+                    "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
+                    "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s",
                     (op.id, since),
                 )
@@ -1284,7 +1290,7 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
                     "GROUP BY LEFT(created_at, 10) ORDER BY day",
@@ -1299,7 +1305,7 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
                     "GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
                     "ORDER BY day, model",
@@ -1317,7 +1323,7 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s "
                     f"GROUP BY {hour_bucket} ORDER BY day",
@@ -1332,7 +1338,7 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s "
                     f"GROUP BY {hour_bucket}, COALESCE(NULLIF(model, ''), 'unknown') "
                     "ORDER BY day, model",
@@ -1346,7 +1352,7 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
                     "GROUP BY COALESCE(NULLIF(model, ''), 'unknown') "
                     "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0) "
@@ -1532,11 +1538,11 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions, "
                     "COUNT(DISTINCT operator_id) AS operators, "
-                    "SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
-                    "OR total_cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS turns_with_usage "
+                    "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
+                    "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage "
                     "FROM turns WHERE created_at >= %s AND created_at < %s",
                     (since, until),
                 )
@@ -1548,7 +1554,7 @@ class Store:
                     "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns, "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
                     "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
                     f"GROUP BY {bucket} ORDER BY day",
@@ -1562,7 +1568,7 @@ class Store:
                     "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns "
+                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
                     "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
                     "GROUP BY COALESCE(NULLIF(t.model, ''), 'unknown') "
                     "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0) "
@@ -1579,7 +1585,7 @@ class Store:
                     "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
                     "COALESCE(SUM(t.cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(*) AS turns "
+                    "COUNT(DISTINCT COALESCE(t.turn_group, t.id)) AS turns "
                     "FROM turns t LEFT JOIN operators o ON o.id = t.operator_id "
                     "WHERE t.created_at >= %s AND t.created_at < %s "
                     f"GROUP BY t.operator_id, {bucket} "
@@ -1726,7 +1732,7 @@ class Store:
                 # last 24h turns by string compare on ISO local timestamps
                 since = _days_ago_iso(1)
                 cur.execute(
-                    "SELECT COUNT(*) AS n FROM turns WHERE created_at >= %s", (since,)
+                    "SELECT COUNT(DISTINCT COALESCE(turn_group, id)) AS n FROM turns WHERE created_at >= %s", (since,)
                 )
                 turns_24h = int(cur.fetchone()["n"])
         return {

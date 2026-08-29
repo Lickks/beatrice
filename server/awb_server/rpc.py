@@ -1609,6 +1609,8 @@ class RpcRouter:
             model = model.strip()[:128] or None
         else:
             model = None
+        # 同一轮拆出的多条模型行共用它；轮次统计按它去重，不然一轮多模型会把请求数放大。
+        turn_group = str(params.get("turn_group") or params.get("turnGroup") or "").strip()[:64] or None
         session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
         desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
         source = str(params.get("source") or "cc-mgr").strip() or "cc-mgr"
@@ -1643,6 +1645,7 @@ class RpcRouter:
             source=source,
             desktop_session_id=desktop_session_id,
             resume_id=resume_id,
+            turn_group=turn_group,
         )
         return {"recorded": True, **row}
 
