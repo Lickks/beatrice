@@ -70,9 +70,20 @@ export function resolveSessionRoot(sessionCtx: DocsMcpSessionCtx): string {
   return root;
 }
 
-/** AWB 会话的 workingDir 以 awb:// 开头。 */
+/**
+ * 会话的工作目录是否在 Beatrice Server 上(而不是本机磁盘)。
+ *
+ * 两种前缀都算:
+ *   awb://<工作区>/<相对路径>  普通 AWB 项目
+ *   ssh://<主机>/<目录>        SSH 项目 —— Claude 同样跑在 Server 为它建的
+ *                              scratch 工作区里,不在那台远程机器上,更不在本机
+ *
+ * 漏掉 ssh:// 的后果不是报错而是**静默写错地方**:它会掉进本机分支,把
+ * `ssh://host/dir` 当成本机路径解析,在桌面磁盘上建出一个假目录写进去,然后
+ * 报告成功。与附件链路同口径(awbProfile.ts 的 awbAttachmentWorkdir)。
+ */
 export function isAwbRoot(root: string): boolean {
-  return root.startsWith('awb://');
+  return root.startsWith('awb://') || root.startsWith('ssh://');
 }
 
 /** 把 PathBoundaryError 统一翻成工具层的 PATH_NOT_ALLOWED。 */

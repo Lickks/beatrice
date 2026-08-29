@@ -1100,9 +1100,12 @@ describe('schedule_create — AWB-backed 会话的 script 模式门禁', () => {
     };
   }
 
+  // SSH 项目不在这张表里:它的 workingDir 会先被 ssh:// 那条更根本的闸门拦下
+  // (调度引擎压根解析不了 ssh:// 工作目录),见下面「SSH 项目目录」那组用例。
+  // 这里留的是「会话在 Server 上,但工作目录本身是本机路径」的组合 —— script
+  // 模式由桌面宿主 spawn,而 agent 在 Server 上,两者对不上。
   it.each([
     ['AWB 项目', { workingDir: 'awb://default' }],
-    ['SSH 项目', { workingDir: 'ssh://web-1/srv/app' }],
     ['bridge 恢复的 ctx 只带 remoteHostId', { workingDir: '/x', remoteHostId: 'awb' }],
   ])('%s 建 script 任务 → INVALID_PARAMS,不落库', async (_label, ctx) => {
     const { created, registry } = setup(ctx);
@@ -1134,6 +1137,57 @@ describe('schedule_create — AWB-backed 会话的 script 模式门禁', () => {
   it('本机会话的 script 模式照常放行', async () => {
     const { created, registry } = setup({ workingDir: '/repo' });
     const env = await call(registry, { ...scriptArgs, workingDir: '/repo' });
+    expect(env.ok).toBe(true);
+    expect(created.input).toBeDefined();
+  });
+
+  /**
+   * 调度引擎解析工作目录时只认 awb://(scheduler-host/runner.ts 推导 remoteHostId
+   * 那段写明「SSH/device-link 远端调度暂不支持」)。ssh:// 放过去的话任务会被当成
+   * 本机会话起、cwd 是个不存在的本机路径 —— 失败得又晚又难查,所以在工具层就拦。
+   * agent 模式同样要拦, 不是只拦 script。
+   */
+  it('agent 模式也不接受 ssh:// 工作目录 → INVALID_PARAMS,不落库', async () => {
+    const { created, registry } = setup({ workingDir: 'ssh://web-1/srv/app' });
+    const env = await call(registry, {
+      name: 't',
+      prompt: '看下 CI',
+      cronExpr: '*/10 * * * *',
+      timezone: 'Asia/Shanghai',
+      recurring: true,
+      agentKind: 'claude-code',
+      notify: { desktop: true, feishu: false },
+      workingDir: 'ssh://web-1/srv/app',
+    });
+    expect(env.ok).toBe(false);
+    expect(env.code).toBe('INVALID_PARAMS');
+    expect(env.message).toMatch(/SSH 项目目录/);
+    expect(created.input).toBeUndefined();
+  });
+
+  it('SSH 会话 + 本机工作目录的 script 任务仍被 AWB 门禁拦下', async () => {
+    // 工作目录合法(本机路径), 但 agent 在 Server 上 —— script 由桌面宿主 spawn,
+    // 两者对不上。这条走的是 AWB-backed 门禁, 不是 ssh:// 工作目录那条。
+    const { created, registry } = setup({ workingDir: 'ssh://web-1/srv/app' });
+    const env = await call(registry, { ...scriptArgs, workingDir: '/repo' });
+    expect(env.ok).toBe(false);
+    expect(env.code).toBe('INVALID_PARAMS');
+    expect(env.message).toMatch(/本机项目目录/);
+    expect(created.input).toBeUndefined();
+  });
+
+  it('SSH 会话里改用普通工作区照常放行', async () => {
+    const { created, registry } = setup({ workingDir: 'ssh://web-1/srv/app' });
+    const env = await call(registry, {
+      name: 't',
+      prompt: '看下 CI',
+      cronExpr: '*/10 * * * *',
+      timezone: 'Asia/Shanghai',
+      recurring: true,
+      agentKind: 'claude-code',
+      notify: { desktop: true, feishu: false },
+      workingDir: 'awb://default',
+    });
     expect(env.ok).toBe(true);
     expect(created.input).toBeDefined();
   });

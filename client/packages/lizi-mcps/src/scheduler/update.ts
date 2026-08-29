@@ -98,6 +98,14 @@ export function registerScheduleUpdateTool(
     handler: async ({ id, bindToCurrentSession, ...patch }) =>
       withScheduler(deps, async (scheduler) => {
         let input = patch as UpdateScheduleInput;
+        // 与 schedule_create 同一条闸门:调度引擎解析工作目录时只认 awb://,
+        // 改成 SSH 项目目录会让任务被当成本机会话起、cwd 是个不存在的本机路径。
+        if ((patch as { workingDir?: string }).workingDir?.trim().startsWith('ssh://')) {
+          throw new Error(
+            'invalid request: 定时任务暂不支持 SSH 项目目录(ssh://…)作为工作目录。' +
+              '请改用一个普通 Beatrice 工作区(awb://…)或本机项目目录。',
+          );
+        }
         if ((patch as { targetSessionId?: string | null }).targetSessionId === null) {
           // JSON 边界的"解绑"表达:null → 归一成 undefined 但保留 key(storage patch
           // 按 hasOwnProperty 判定,key 在且 undefined = 清列 NULL,同 preRunHook 约定)。

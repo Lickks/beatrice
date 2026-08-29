@@ -167,6 +167,18 @@ export function registerScheduleCreateTool(
           bindToCurrentSession?: boolean;
         };
         let input = rest as CreateScheduleInput;
+        // SSH 项目目录不能当调度任务的工作目录:调度引擎解析工作目录时只认
+        // `awb://`(scheduler-host/runner.ts 里那段推导 remoteHostId 的注释写明
+        // 「SSH/device-link 远端调度暂不支持」)。放过去的话任务会被当成本机会话
+        // 起,cwd 是 `ssh://host/dir` 这个根本不存在的本机路径 —— 失败得又晚又难查。
+        // 这里提前拦下,并告诉模型能怎么办。
+        if ((input.workingDir ?? '').trim().startsWith('ssh://')) {
+          throw new Error(
+            'invalid request: 定时任务暂不支持 SSH 项目目录(ssh://…)作为工作目录。' +
+              '调度引擎只能在普通 Beatrice 工作区(awb://…)或本机项目里起任务。' +
+              '请改用一个普通工作区,或告诉用户这条任务需要手动触发。',
+          );
+        }
         // script 模式工具层前置校验(引擎也校验,这里保证报错落 INVALID_PARAMS 且
         // 消息可直接指导模型自纠;agent 模式则补回 prompt 非空校验——schema 里
         // prompt 已放宽为 optional 以兼容 script 模式)。

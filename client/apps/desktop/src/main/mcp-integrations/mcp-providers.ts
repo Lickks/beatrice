@@ -32,6 +32,21 @@ import { searchSessionsFn } from '../maker-host/session-search.js';
 import { readLspModeSettings } from '../maker-host/lsp-mode-store.js';
 import { tryGetOrcaCollabService } from '../maker-ipc/register.js';
 import { submitGithubIssueForSession } from '../github-issue/index.js';
+import { sshScratchWorkspaceName } from '../../shared/awbProfile.js';
+
+/**
+ * 文档产物要落到 Server 上的哪个工作区。
+ *
+ * SSH 项目(`ssh://host/dir`)的 Claude 并不跑在那台远程机器上,而是跑在 Server
+ * 为它建的 scratch 工作区里,所以文档跟着 cwd 走、落进那个工作区 —— 与附件链路
+ * 同一口径(awbProfile.ts 的 awbAttachmentWorkdir)。
+ *
+ * 不做这层映射的话,`ssh://` 会被 fsBridge 当成工作区名解析,写到一个不存在的
+ * 地方去。
+ */
+function serverSideDocsRoot(root: string): string {
+  return root.startsWith('ssh://') ? `awb://${sshScratchWorkspaceName(root)}` : root;
+}
 import {
   listWorkdirsForHistory,
   listSessionsForHistory,
@@ -304,7 +319,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       logger: createLogger('mcp/beatrice_docs'),
       writeDocsOutput: (async (input) => {
         if (isAwbRoot(input.root)) {
-          await awbUploadBytes(input.root, input.path, new Uint8Array(input.data));
+          await awbUploadBytes(serverSideDocsRoot(input.root), input.path, new Uint8Array(input.data));
           return;
         }
         return writeDocsOutputLocal(input);
@@ -314,7 +329,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       readRemoteFile: (async (workingDir, relPath, maxBytes) => {
         const chunks: Uint8Array[] = [];
         let totalBytes = 0;
-        await awbDownloadFile(workingDir, relPath, async (chunk) => {
+        await awbDownloadFile(serverSideDocsRoot(workingDir), relPath, async (chunk) => {
           totalBytes += chunk.byteLength;
           if (totalBytes > maxBytes) {
             throw new Error(`远程文件过大(> ${maxBytes} 字节)`);
