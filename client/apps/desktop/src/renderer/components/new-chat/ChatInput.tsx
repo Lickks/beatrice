@@ -1141,6 +1141,12 @@ export function ChatInput({
     if (deviceLinkDeviceId === undefined || runtimeAgentKind == null || !hasPredictionMessages) {
       return;
     }
+    // ssh:// 项目靠 workingDir 才认得出是 Server 承载(AWB host id 不需要)。会话数据
+    // 异步填 workingDir,未解析时按暂态保留 candidate —— dismiss 对本轮 revision
+    // 不可逆,判早了这个 ssh 会话这一轮就再也不弹了。
+    if (remoteHostId && !isAwbRemoteHostId(remoteHostId) && workingDirRef.current == null) {
+      return;
+    }
     // 上游按字面 remoteHostId 禁远程预测;Beatrice 的会话都由 Server 承载
     // (remoteHostId==='awb' 或 ssh:// 项目),照字面判会把推荐整条挡死。
     if (
