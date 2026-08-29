@@ -28,6 +28,7 @@ import {
 import type { TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
 import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
+import { awbAttachmentWorkdir } from '../../shared/awbProfile.js';
 import { awbReadFile, parseAwbWorkdir } from './fsBridge.js';
 import {
   captureAwbCredentialsContext,
@@ -76,12 +77,19 @@ function logicalWorkspaceKey(
 ): string {
   const server = credentials.nodeId.trim().toLocaleLowerCase('en-US');
   const operator = credentials.operator.trim().toLocaleLowerCase('en-US');
-  return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
+  // ssh:// 项目要先换算成 Server 上的 scratch 工作区名, 否则不同主机上的同名目录
+  // (`ssh://a/srv/app` 与 `ssh://b/srv/app`)会撞成同一个逻辑工作区。
+  const normalized = awbAttachmentWorkdir(workdir, null) ?? workdir ?? 'default';
+  return `${server}\0${operator}\0${parseAwbWorkdir(normalized)}`;
 }
 
 function resolveAwbWorkdir(workDir: string | null | undefined): string {
   const raw = typeof workDir === 'string' && workDir.trim() ? workDir.trim() : 'default';
   if (raw.startsWith('awb://')) return raw;
+  // `ssh://host/dir` 项目在 Server 上跑在 scratch 工作区(`awb://ssh-<slug>`)里 ——
+  // 原样解析会取路径最后一段当工作区名, 读到别的工作区(或 404)。
+  const sshScratch = awbAttachmentWorkdir(raw, null);
+  if (sshScratch) return sshScratch;
   return `awb://${parseAwbWorkdir(raw)}`;
 }
 

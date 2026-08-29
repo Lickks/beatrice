@@ -7,7 +7,9 @@
 
 import {
   AWB_REMOTE_HOST_ID,
+  awbAttachmentWorkdir,
   claudeResumeSessionId,
+  isAwbBackedSession,
   isAwbRemoteHostId,
   parseAwbWorkdir,
 } from '../../shared/awbProfile.js';
@@ -122,7 +124,10 @@ export function awbLogicalWorkspaceKey(
 ): string {
   const server = credentials.nodeId.trim().toLocaleLowerCase('en-US');
   const operator = credentials.operator.trim().toLocaleLowerCase('en-US');
-  return `${server}\0${operator}\0${parseAwbWorkdir(workdir || 'default')}`;
+  // ssh:// 项目要先换算成 Server 上的 scratch 工作区名, 否则不同主机上的同名目录
+  // (`ssh://a/srv/app` 与 `ssh://b/srv/app`)会撞成同一个逻辑工作区。
+  const normalized = awbAttachmentWorkdir(workdir, null) ?? workdir ?? 'default';
+  return `${server}\0${operator}\0${parseAwbWorkdir(normalized)}`;
 }
 
 /**
@@ -213,7 +218,10 @@ export async function ensureAwbServerSession(
   desktopSessionId: string,
   workdir: string | null | undefined,
 ): Promise<string> {
-  const workspace = parseAwbWorkdir(workdir || 'default');
+  // `ssh://host/dir` 项目在 Server 上的工作区是 scratch(`awb://ssh-<slug>`)。原样
+  // 解析会把路径最后一段当成工作区名, 绑到另一个(甚至不存在的)工作区上。send 路径
+  // 在外面已经归一化过, 这里兜住 goal 恢复 / `/clear` 这类直接递原始路径的入口。
+  const workspace = parseAwbWorkdir(awbAttachmentWorkdir(workdir, null) ?? workdir ?? 'default');
   // 不做 workspace_list 探测：Server session_create 对不存在的工作区返回
   // 404 且不会自动创建（createIfMissing:false 语义由 Server 侧保证），
   // 探测是纯 RPC 开销（每次 send 都会走到这里）。
@@ -339,10 +347,12 @@ export async function resolveAwbClaudeResumeId(
 
 export async function assertAwbSessionWorkspaceAvailable(desktopSessionId: string): Promise<void> {
   const binding = await readDesktopAwbBinding(desktopSessionId);
-  if (!isAwbRemoteHostId(binding.remoteHostId)) return;
+  if (!isAwbBackedSession(binding.workingDir, binding.remoteHostId)) return;
   const workingDir = binding.workingDir;
   if (!workingDir) return;
-  const workspace = parseAwbWorkdir(workingDir);
+  const workspace = parseAwbWorkdir(
+    awbAttachmentWorkdir(workingDir, binding.remoteHostId) ?? workingDir,
+  );
   // workspace_get is scoped by the current operator token. Missing or another
   // operator's same-named workspace is a hard 404 and must abort dispatch.
   await client().rpc('workspace_get', { name: workspace });

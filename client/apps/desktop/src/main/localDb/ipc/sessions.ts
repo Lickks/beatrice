@@ -28,6 +28,7 @@ import {
   normalizeRemoteHostId,
   type SessionRowWithCount,
 } from '../mapper';
+import { isAwbBackedSession } from '../../../shared/awbProfile';
 import { ensureDialogueWorkspaceDir } from '../dialogueWorkspace';
 import { recomputePrRefsForSession } from '../../git-context/prRefsStore';
 import { ensureProjectGitInitialized } from '../../git-snapshot/projectGitBootstrap';
@@ -585,6 +586,39 @@ const LATEST_MSG_ROLE_SQL = sql<string | null>`(
  * 一次瞬时 DB 失败不该永久关闭该 session 的 remote ensure 兜底(否则远端
  * session 会被按本地会话处理远端 workingDir)。
  */
+/**
+ * 「这个会话是不是跑在 Beatrice Server 上」的进程内缓存 reader。
+ *
+ * 只看 remoteHostId 会把 `ssh://host/dir` 项目整类判成普通远程会话 —— 它们的
+ * Claude 同样跑在 Server 为它建的 scratch 工作区里, 该走 AWB 那条分支。判定要
+ * (workingDir, remoteHostId) 成对才成立, 所以这里连 workingDir 一起读。
+ * 缓存语义与 createSessionRemoteHostIdReader 一致:DB 异常返回 false 且不缓存。
+ */
+export function createSessionAwbBackedReader(): (sessionId: string) => Promise<boolean> {
+  const cache = new Map<string, boolean>();
+  return async (sessionId) => {
+    const cached = cache.get(sessionId);
+    if (cached !== undefined) return cached;
+    let value: boolean;
+    try {
+      const db = getDbClient().drizzle;
+      const [row] = await db
+        .select({ remoteHostId: sessions.remoteHostId, workingDir: sessions.workingDir })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .limit(1);
+      value = isAwbBackedSession(
+        row?.workingDir ?? null,
+        normalizeRemoteHostId(row?.remoteHostId ?? null),
+      );
+    } catch {
+      return false;
+    }
+    cache.set(sessionId, value);
+    return value;
+  };
+}
+
 export function createSessionRemoteHostIdReader(): (sessionId: string) => Promise<string | null> {
   const cache = new Map<string, string | null>();
   return async (sessionId) => {

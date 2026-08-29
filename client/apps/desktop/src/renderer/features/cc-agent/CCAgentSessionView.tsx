@@ -1559,7 +1559,13 @@ export function CCAgentSessionView({
   const { providers: localProviders } = useProviders();
   const { mode: authMode, user: authUser } = useAuth();
   const { providers: deviceProviders } = useDeviceProviders(remoteDeviceId);
-  const awbCatalog = useAwbRemoteCatalog(session?.remoteHostId);
+  // `ssh://host/dir` 项目的模型同样来自 Server catalog(本机 provider 目录里根本没有
+  // 它的来源), 只按 remoteHostId 判会让 SSH 会话拿不到模型列表。口径与输入框一致。
+  const awbBackedSession =
+    isAwbRemoteHostId(session?.remoteHostId) ||
+    (isAwbProductModeEnabled() &&
+      reconstructSshProjectWorkingDir(session?.workingDir, session?.remoteHostId) !== null);
+  const awbCatalog = useAwbRemoteCatalog(awbBackedSession ? 'awb' : session?.remoteHostId);
   const providers = awbCatalog.active
     ? awbCatalog.providers
     : remoteDeviceId
@@ -1577,10 +1583,7 @@ export function CCAgentSessionView({
    * 项目由 Server 建 scratch 工作区托管、走同一份额度,本机 provider catalog 里同样
    * 没有它的来源。口径与草稿路由的 `usesAwbNodeCatalog` 一致。
    */
-  const usesAwbNodeCatalog =
-    isAwbSession ||
-    (isAwbProductModeEnabled() &&
-      reconstructSshProjectWorkingDir(session?.workingDir, session?.remoteHostId) !== null);
+  const usesAwbNodeCatalog = awbBackedSession;
   const awbProjects = useAwbWorkspaceProjects(isAwbSession);
   // 新建 learn-* / 删除临时工作区都发生在 Main/Server，不经过项目导入事件。
   // 每次切会话或 workingDir 变化重拉一次，避免新建时误判只读，也避免删除后
@@ -2105,7 +2108,8 @@ export function CCAgentSessionView({
         agentKind,
         session?.workingDir,
         {
-          skipAgentSkills: isRemoteSession && !isAwbRemoteHostId(session?.remoteHostId),
+          // ssh:// 项目的 skill 也在 Server 工作区里, 跟着 AWB 一起读。
+          skipAgentSkills: isRemoteSession && !awbBackedSession,
           sessionId: session?.id,
         },
         remoteDeviceId,
@@ -2113,7 +2117,7 @@ export function CCAgentSessionView({
     } catch {
       return [];
     }
-  }, [session?.id, session?.agentKind, session?.workingDir, session?.remoteHostId, isRemoteSession, remoteDeviceId]);
+  }, [session?.id, session?.agentKind, session?.workingDir, awbBackedSession, isRemoteSession, remoteDeviceId]);
 
   const insertHelpCard = useCallback(async () => {
     const commands = await getHelpCommandsSnapshot();
@@ -2617,8 +2621,7 @@ export function CCAgentSessionView({
             agentKind,
             workingDir,
             {
-              skipAgentSkills:
-                isRemoteSession && !isAwbRemoteHostId(session?.remoteHostId),
+              skipAgentSkills: isRemoteSession && !awbBackedSession,
               sessionId: session?.id,
               forceReload: true,
             },

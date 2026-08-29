@@ -261,6 +261,7 @@ import {
   broadcastSessionPatched,
   captureSessionRecycleScope,
   clearSessionContextInDb,
+  createSessionAwbBackedReader,
   createSessionRemoteHostIdReader,
   getSessionRowSnapshot,
   getSessionRowSnapshotStrict,
@@ -3744,13 +3745,15 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
       // tool_use 门禁必须留在动态 import 之外:流式每个 token delta 都会走到这里,
       // 进去只为撞 noteAwbRemoteAgentEvent 首行的同一个 type 判断然后返回,却已经
       // 付掉两次 import() 的 promise 链开销 —— 按 token 频率放大。
-      if (session.remoteHostId && event.type === 'tool_use') {
-        void import('../awb/chatTransport.js')
-          .then(async ({ isAwbRemoteHostId }) => {
-            if (!isAwbRemoteHostId(session.remoteHostId)) return;
-            const { noteAwbRemoteAgentEvent } = await import(
-              '../awb/remoteTurnChangeCapture.js',
-            );
+      // ssh:// 项目同样跑在 Server 上, 改动捕获对它一样有效 —— 只认 'awb' 会让
+      // SSH 会话的聊天流里没有文件改动卡片。
+      if (
+        session.remoteHostId &&
+        event.type === 'tool_use' &&
+        isAwbBackedSession(session.workDir, session.remoteHostId)
+      ) {
+        void import('../awb/remoteTurnChangeCapture.js')
+          .then(({ noteAwbRemoteAgentEvent }) => {
             noteAwbRemoteAgentEvent(session.id, event);
           })
           .catch(() => {
@@ -3976,8 +3979,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           if (session.remoteHostId) {
             void (async () => {
               try {
-                const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
-                if (!isAwbRemoteHostId(session.remoteHostId)) return;
+                if (!isAwbBackedSession(session.workDir, session.remoteHostId)) return;
                 const { finalizeAwbRemoteTurnChangeCapture } = await import(
                   '../awb/remoteTurnChangeCapture.js'
                 );
@@ -4041,8 +4043,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         if (session.remoteHostId) {
           void (async () => {
             try {
-              const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
-              if (!isAwbRemoteHostId(session.remoteHostId)) return;
+              if (!isAwbBackedSession(session.workDir, session.remoteHostId)) return;
               const { finalizeAwbRemoteTurnChangeCapture } = await import(
                 '../awb/remoteTurnChangeCapture.js'
               );
@@ -5542,8 +5543,7 @@ export async function beginTurnChangeSetAtDispatch(
   // no-ops when remote=true. Register product-turn identity only (no workspace
   // scan); per-path preimages are captured on streamed Write/Edit tool_use.
   try {
-    const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
-    if (isAwbRemoteHostId(session.remoteHostId)) {
+    if (isAwbBackedSession(session.workDir, session.remoteHostId)) {
       const { beginAwbRemoteTurnChangeCapture } = await import(
         '../awb/remoteTurnChangeCapture.js'
       );
@@ -5858,17 +5858,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       try {
         const s = maker.listActiveSessions().find((x) => x.id === sessionId);
         if (s) {
-          // AWB 会话:wf 文件在 Server 容器 operator CLAUDE_CONFIG_DIR,走 RPC。
-          if (isAwbRemoteHostId(s.remoteHostId ?? null)) {
+          // Beatrice Server 会话(含 ssh:// 项目):wf 文件在 Server 容器 operator
+          // CLAUDE_CONFIG_DIR,走 RPC。ssh:// 项目的 Claude 并不跑在那台远端主机上,
+          // 而是跑在 Server 为它建的 scratch 工作区里,记录文件同属 operator HOME。
+          if (isAwbBackedSession(s.workDir, s.remoteHostId ?? null)) {
             const { fetchAwbWorkflowProgress } = await import('../awb/chatTransport.js');
             return await fetchAwbWorkflowProgress(sessionId, taskId, s.sdkSessionId);
           }
-          // SSH 远程工作区会话(s.remoteHostId):Claude CLI 跑在 SSH 远端主机,workflow
-          // 记录文件写在**SSH 远端 HOME** 下 —— 用本机 os.homedir() 拼目录必落空,读远端
-          // 文件需经 remote-file-service,暂不支持 → 返回 null,renderer 回退到 workflow 级
-          // 卡片(其数据走事件流,SSH 下可用)。注意这不是 device-link:device-link 远程会话
-          // 不在本机 listActiveSessions,由控制端 renderer 的 makerTransport 隧道路由到被控端
-          // 执行本 handler(见 allowlist 的 maker:get-workflow-progress 准入)。
+          // 其余远程会话(本机原生 SSH 远端):Claude CLI 真跑在远端主机,记录文件在远端
+          // HOME —— 用本机 os.homedir() 拼目录必落空,读远端文件需经 remote-file-service,
+          // 暂不支持 → 返回 null,renderer 回退到 workflow 级卡片(其数据走事件流)。注意
+          // 这不是 device-link:device-link 远程会话不在本机 listActiveSessions,由控制端
+          // renderer 的 makerTransport 隧道路由到被控端执行本 handler。
           if (s.remoteHostId) return null;
           const { sdkSessionId, workDir } = s;
           // sdkSessionId 允许为空(/clear 后置空):reader 跳过精确目录直接跨目录扫描。
@@ -5899,7 +5900,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         // sdkSessionId 允许为空:/clear 会把它置 null,但旧 wf 记录文件仍在,
         // reader 会跳过精确目录直接跨目录扫描(taskId 全局唯一)。
         if (!row || !row.workingDir) return null;
-        if (isAwbRemoteHostId(row.remoteHostId)) {
+        if (isAwbBackedSession(row.workingDir, row.remoteHostId)) {
           const { fetchAwbWorkflowProgress } = await import('../awb/chatTransport.js');
           return await fetchAwbWorkflowProgress(sessionId, taskId, row.sdkSessionId);
         }
@@ -5928,24 +5929,27 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       try {
         const live = maker.listActiveSessions().find((x) => x.id === sessionId);
         let remoteHostId: string | null | undefined = live?.remoteHostId ?? null;
+        let workingDir: string | null | undefined = live?.workDir ?? null;
         if (!live) {
-          // 会话不活跃(重启后看历史):从持久化行拿归属。AWB 行的输出文件仍在
-          // Server 容器里,本机读必空,所以归属判定不能省。
+          // 会话不活跃(重启后看历史):从持久化行拿归属。Server 会话的输出文件仍在
+          // Server 容器里,本机读必空,所以归属判定不能省。ssh:// 项目要靠 workingDir
+          // 才判得出来,不能只读 remote_host_id。
           const db = getDbClient().drizzle;
           const rows = await db
-            .select({ remoteHostId: sessions.remoteHostId })
+            .select({ remoteHostId: sessions.remoteHostId, workingDir: sessions.workingDir })
             .from(sessions)
             .where(eq(sessions.id, sessionId))
             .limit(1);
           if (!rows[0]) return null;
           remoteHostId = rows[0].remoteHostId;
+          workingDir = rows[0].workingDir;
         }
-        if (isAwbRemoteHostId(remoteHostId ?? null)) {
+        if (isAwbBackedSession(workingDir ?? null, remoteHostId ?? null)) {
           const { fetchAwbTaskOutput } = await import('../awb/chatTransport.js');
           return await fetchAwbTaskOutput(sessionId, taskId, outputFile);
         }
-        // SSH 远程工作区会话:Claude CLI 跑在远端主机,输出文件在远端 HOME,
-        // 本机读必落空 → null(与 workflow 进度同口径)。
+        // 其余远程会话(本机原生 SSH 远端):Claude CLI 真跑在远端主机,输出文件在远端
+        // HOME,本机读必落空 → null(与 workflow 进度同口径)。
         if (remoteHostId) return null;
         const { readTaskOutputTail } = await import('../task-output/reader.js');
         return await readTaskOutputTail(os.homedir(), taskId, outputFile);
@@ -7130,6 +7134,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // 经过 ensureRemoteReadyForSessionStart;实现与缓存语义见 localDb/ipc/sessions.ts,
   // DB 异常不缓存 null)。
   const readSessionRemoteHostIdCached = createSessionRemoteHostIdReader();
+  // 「是否跑在 Beatrice Server 上」:ssh:// 项目也算(Claude 在 Server 的 scratch
+  // 工作区里跑),只按 remoteHostId==='awb' 判会把它整类漏掉。
+  const readSessionAwbBackedCached = createSessionAwbBackedReader();
 
   /**
    * stale-bridge 谓词 (review R2 P2):bridge 的 provider 集合在启动时冻结;
@@ -11084,7 +11091,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           }
         }
         const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
-        if (isAwbRemoteHostId(remoteHostId)) {
+        // ssh:// 项目的 Claude 也跑在 Server 上 —— 走下面的通用分支会去本机找这台
+        // SSH host(桌面侧根本没有), 上下文用量直接报错。
+        if (isAwbRemoteHostId(remoteHostId) || (await readSessionAwbBackedCached(sessionId))) {
           let live = maker.getSession(sessionId);
           if (live && (live.getStatus?.() === 'closed' || live.getStatus?.() === 'error')) {
             live = undefined;
@@ -13389,10 +13398,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         // 崩溃 → socket hang up。fire-and-forget,失败不阻塞 clear 本身(下一条消息
         // 的 resolveAwbClaudeResumeId 拿到空也自然走 fresh start)。
         try {
-          const { isAwbRemoteHostId, clearAwbServerResumeBindingForSession } =
-            await import('../awb/chatTransport.js');
-          const hostId = await readSessionRemoteHostIdCached(sid);
-          if (isAwbRemoteHostId(hostId)) {
+          const { clearAwbServerResumeBindingForSession } = await import(
+            '../awb/chatTransport.js'
+          );
+          // ssh:// 项目同样在 Server 上有 resume 绑定, 漏掉它 `/clear` 就只清了本地一半:
+          // 下一条消息又把旧 Claude 会话接回来。
+          if (await readSessionAwbBackedCached(sid)) {
             void clearAwbServerResumeBindingForSession(sid);
           }
         } catch (err) {

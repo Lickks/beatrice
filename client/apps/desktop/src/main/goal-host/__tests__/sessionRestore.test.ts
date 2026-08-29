@@ -180,6 +180,65 @@ describe('Goal dormant session restore', () => {
     );
   });
 
+  /**
+   * `ssh://host/dir` 项目的 Claude 跑在 Server 的 scratch 工作区里, resume 标识
+   * 存在 Server 侧。只按 remoteHostId==='awb' 判会让它恢复成空会话 —— 目标模式
+   * 中途重启后，之前聊的全丢。
+   */
+  it('SSH projects resume from the Server like any other AWB session', async () => {
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue({
+          ...META,
+          agentKind: 'claude-code',
+          remoteHostId: 'web-1',
+          workDir: 'ssh://web-1/srv/app',
+          sdkSessionId: null,
+        }),
+        createSession: vi.fn().mockResolvedValue(fakeSession()),
+      },
+      getSessionRow: vi.fn().mockResolvedValue({ providerId: null }),
+    });
+
+    await restoreSessionForGoal('session-1', deps);
+
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        remoteHostId: 'web-1',
+        workingDir: 'ssh://web-1/srv/app',
+        resumeSessionId: 'claude-resume-from-server',
+      }),
+    );
+  });
+
+  it('SSH product rows keep their own host id when maker meta is gone', async () => {
+    const created = { id: 'ssh-product', agentKind: 'claude-code', send: vi.fn(), onEvent: vi.fn() };
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue(null),
+        createSession: vi.fn().mockResolvedValue(created),
+      },
+      getSessionRow: vi.fn().mockResolvedValue({
+        providerId: null,
+        remoteHostId: 'web-1',
+        workingDir: 'ssh://web-1/srv/app',
+      }),
+    });
+
+    const session = await restoreSessionForGoal('ssh-product', deps);
+    expect(session).toBe(created);
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // 压成 'awb' 会让工作区解析错到别的项目上。
+        remoteHostId: 'web-1',
+        workingDir: 'ssh://web-1/srv/app',
+        resumeSessionId: 'claude-resume-from-server',
+      }),
+    );
+  });
+
   it('drops awb: binding markers from resumeSessionId', async () => {
     const deps = baseDeps({
       maker: {

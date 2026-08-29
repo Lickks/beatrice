@@ -1,6 +1,6 @@
 import type { Session, SessionMeta } from '@cindy/maker-core';
 
-import { claudeResumeSessionId } from '../../shared/awbProfile.js';
+import { claudeResumeSessionId, isAwbBackedSession } from '../../shared/awbProfile.js';
 import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { markOrcaMcpHydratedIfNeeded } from '../maker-ipc/orcaMcpHydrationCache.js';
 import { preparePersistedOrcaSessionStart } from '../maker-ipc/orcaSessionStartOptions.js';
@@ -33,10 +33,6 @@ export interface RestoreGoalSessionDeps {
   wireSession?: (session: Session) => void;
 }
 
-function isAwbRemoteHostId(id: string | null | undefined): boolean {
-  return typeof id === 'string' && id.trim() === 'awb';
-}
-
 function isAwbProviderId(id: string | null | undefined): boolean {
   return typeof id === 'string' && id.trim() === 'awb-server';
 }
@@ -58,7 +54,9 @@ export async function restoreSessionForGoal(
     const row = await (deps.getSessionRow ?? getSessionRowSnapshot)(sessionId).catch(() => null);
     const remoteHostId = row?.remoteHostId ?? null;
     const providerId = row?.providerId ?? null;
-    if (isAwbRemoteHostId(remoteHostId) || isAwbProviderId(providerId)) {
+    // `ssh://host/dir` 项目也跑在 Server 上, resume 标识同样存在 Server 侧 ——
+    // 漏掉它, 目标模式恢复出来的是空会话, 之前聊的全丢。
+    if (isAwbBackedSession(row?.workingDir, remoteHostId) || isAwbProviderId(providerId)) {
       try {
         const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
         const workingDir = row?.workingDir ?? 'awb://default';
@@ -66,7 +64,8 @@ export async function restoreSessionForGoal(
           id: sessionId,
           agentKind: 'claude-code',
           workingDir,
-          remoteHostId: 'awb',
+          // ssh:// 项目的工作区解析靠 (workingDir, remoteHostId) 这一对, 不能压成 'awb'。
+          remoteHostId: remoteHostId ?? 'awb',
           providerId: providerId ?? 'awb-server',
           // meta 缺失时模型只能从会话行取;行里没有就用 Server 的建库默认。
           model: row?.model?.trim() || 'claude-sonnet-4-6',
@@ -90,7 +89,8 @@ export async function restoreSessionForGoal(
   try {
     const row = await (deps.getSessionRow ?? getSessionRowSnapshot)(sessionId);
     let resumeSessionId = claudeResumeSessionId(meta.sdkSessionId);
-    if (!resumeSessionId && isAwbRemoteHostId(meta.remoteHostId)) {
+    const awbBacked = isAwbBackedSession(meta.workDir, meta.remoteHostId);
+    if (!resumeSessionId && awbBacked) {
       const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
       resumeSessionId = await resolveAwbClaudeResumeId(
         sessionId,
@@ -112,9 +112,8 @@ export async function restoreSessionForGoal(
       // only a missing row has no route value to pass through. Do not use
       // `row?.providerId ?? x` — that collapses intentional null into x.
       providerId: row
-        ? (row.providerId ??
-            (isAwbRemoteHostId(meta.remoteHostId) ? 'awb-server' : row.providerId))
-        : isAwbRemoteHostId(meta.remoteHostId)
+        ? (row.providerId ?? (awbBacked ? 'awb-server' : row.providerId))
+        : awbBacked
           ? 'awb-server'
           : undefined,
     };
