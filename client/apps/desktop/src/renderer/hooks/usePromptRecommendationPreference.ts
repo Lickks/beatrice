@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 
+/**
+ * 真源在 main 侧 prompt-recommendation-settings.json(按账户隔离):推荐会向 Server
+ * 发付费调用,开关不能只活在某个渲染进程的 localStorage 里。
+ *
+ * localStorage 保留为**同步镜像**:事件处理器(Tab 接受、发送链)需要同步读到开关,
+ * 而 IPC 是异步的。挂载时用 main 的值回填镜像,写入时两边一起写。
+ */
 export const PROMPT_RECOMMENDATION_KEY = 'prompt-recommendation-enabled';
 
 /** Module-level memory is the synchronous source of truth for event handlers. */
@@ -45,6 +52,8 @@ export function usePromptRecommendationPreference(): {
   const setEnabled = useCallback((next: boolean) => {
     memoryValue = next;
     setState(next);
+    // main 是真源;失败不回滚本地状态(下次挂载会从 main 重新回填)。
+    void window.electronAPI?.maker?.promptRecommendationSet?.(next).catch(() => undefined);
     try {
       // 持久化用户显式选择，与「从未自定义」明确区分。
       // 若未来版本默认值变化，显式设为 true 的用户不受影响。
@@ -65,12 +74,28 @@ export function usePromptRecommendationPreference(): {
       setState(memoryValue);
     }
     listeners.add(sync);
+    // 从 main 回填一次:localStorage 只是同步镜像,新窗口 / 换账户后可能是空或旧值。
+    let cancelled = false;
+    void window.electronAPI?.maker
+      ?.promptRecommendationGet?.()
+      .then(({ enabled: fromMain }) => {
+        if (cancelled || fromMain === memoryValue) return;
+        memoryValue = fromMain;
+        try {
+          localStorage.setItem(PROMPT_RECOMMENDATION_KEY, fromMain ? 'true' : 'false');
+        } catch {
+          // localStorage 不可用 → 镜像失效,模块级内存值仍然生效。
+        }
+        notifyPreferenceChanged(fromMain);
+      })
+      .catch(() => undefined);
     const onStorage = (event: StorageEvent) => {
       if (event.key !== PROMPT_RECOMMENDATION_KEY) return;
       syncPromptRecommendationPreferenceFromStorageValue(event.newValue);
     };
     window.addEventListener('storage', onStorage);
     return () => {
+      cancelled = true;
       listeners.delete(sync);
       window.removeEventListener('storage', onStorage);
     };

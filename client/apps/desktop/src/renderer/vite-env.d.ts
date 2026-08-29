@@ -5604,6 +5604,10 @@ interface ElectronAPI {
     ) => Promise<{ pct: number; isCustomized: boolean; defaultPct: number }>;
     compactionResetPct: () => Promise<{ pct: number; isCustomized: boolean; defaultPct: number }>;
 
+    /** 输入框推荐提示词开关。main 的 prompt-recommendation-settings.json 是真源 */
+    promptRecommendationGet: () => Promise<{ enabled: boolean }>;
+    promptRecommendationSet: (enabled: boolean) => Promise<{ enabled: boolean }>;
+
     /** LSP Beta 开关 — 控制 mcp providers 是否注入 lsp_* 工具 (默认 false) */
     lspModeGet: () => Promise<{ enabled: boolean }>;
     /** 仅对新 session 生效; 已开 session 的 mcp providers 已固化 */

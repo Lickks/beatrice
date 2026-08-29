@@ -6141,6 +6141,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       pct: number,
     ): Promise<{ pct: number; isCustomized: boolean; defaultPct: number }> =>
       ipcRenderer.invoke('maker:compaction:set-pct', pct),
+    promptRecommendationGet: (): Promise<{ enabled: boolean }> =>
+      ipcRenderer.invoke('maker:prompt-recommendation:get'),
+    promptRecommendationSet: (enabled: boolean): Promise<{ enabled: boolean }> =>
+      ipcRenderer.invoke('maker:prompt-recommendation:set', enabled),
     compactionResetPct: (): Promise<{ pct: number; isCustomized: boolean; defaultPct: number }> =>
       ipcRenderer.invoke('maker:compaction:reset-pct'),
 

@@ -369,6 +369,12 @@ export const MAKER_INVOKE = {
   COMPACTION_SET_PCT: 'maker:compaction:set-pct',
   COMPACTION_RESET_PCT: 'maker:compaction:reset-pct',
   /**
+   * 输入框推荐提示词开关 —— 存在 <userData>/prompt-recommendation-settings.json。
+   * 默认开启;关掉后 renderer 不再发起 predict-prompt,不产生 Server 调用。
+   */
+  PROMPT_RECOMMENDATION_GET: 'maker:prompt-recommendation:get',
+  PROMPT_RECOMMENDATION_SET: 'maker:prompt-recommendation:set',
+  /**
    * LSP Beta 开关 ——
    *  - GET: renderer 启动期同步 localStorage 镜像
    *  - SET: 用户 toggle 时落 <userData>/lsp-mode-settings.json, 仅对**新 session** 生效
