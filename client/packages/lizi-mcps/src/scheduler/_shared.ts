@@ -125,3 +125,26 @@ export async function withScheduler(
     return buildJsonResult({ ok: false, code, message }, true);
   }
 }
+
+/**
+ * script 模式的工作目录闸门 —— 与引擎(scheduler-host/script-runner.ts)逐条对齐。
+ *
+ * 引擎按 workingDir 分三条路:
+ *   `awb://…`   Server 的 workspace_exec 单发执行 —— **支持**
+ *   本机绝对路径 桌面宿主 spawn —— 支持
+ *   `ssh://…`   代码在那台远程机器上, Server 侧只有一个空的 scratch 工作区,
+ *               两边都不是用户写这条命令时想要的执行位置 —— 引擎明确拒绝
+ *
+ * 所以工具层只需要拦 ssh://。判据是**工作目录**不是会话类型:会话在哪跑与脚本
+ * 在哪跑是两件事,按会话判会把 awb:// 工作区的脚本任务也误伤掉(那条路一直支持)。
+ */
+export function assertScriptWorkdirSupported(workingDir: string | undefined): void {
+  if (!(workingDir ?? '').trim().startsWith('ssh://')) return;
+  throw new Error(
+    'invalid request: 脚本模式(executionMode="script")不支持 SSH 项目目录。' +
+      '这条命令要么在那台远程机器上跑、要么在 Beatrice Server 的工作区里跑,' +
+      '而 SSH 项目在 Server 侧只有一个空的临时工作区,两边都不是你要的位置。' +
+      '改用 agent 模式(把要做的事写进 prompt,让 agent 用 beatrice_ssh 去远程机器上执行),' +
+      '或者换一个普通 Beatrice 工作区建这条脚本任务。',
+  );
+}

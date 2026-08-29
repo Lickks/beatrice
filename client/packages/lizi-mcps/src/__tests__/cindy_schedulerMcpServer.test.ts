@@ -1060,7 +1060,7 @@ describe('schedule_create — bindToCurrentSession', () => {
 // 工作区在 Beatrice Server 上(`awb://…` 逻辑路径),创建了每轮 fire 都会失败。
 // SSH 项目同样是 AWB 项目,必须一起覆盖。
 
-describe('schedule_create — AWB-backed 会话的 script 模式门禁', () => {
+describe('schedule_create — script 模式的工作目录门禁', () => {
   function setup(ctx: Partial<LiziMcpSessionContext>) {
     const created: { input?: unknown } = {};
     const registry = new SchedulerToolRegistry();
@@ -1100,58 +1100,45 @@ describe('schedule_create — AWB-backed 会话的 script 模式门禁', () => {
     };
   }
 
-  // SSH 项目不在这张表里:它的 workingDir 会先被 ssh:// 那条更根本的闸门拦下
-  // (调度引擎压根解析不了 ssh:// 工作目录),见下面「SSH 项目目录」那组用例。
-  // 这里留的是「会话在 Server 上,但工作目录本身是本机路径」的组合 —— script
-  // 模式由桌面宿主 spawn,而 agent 在 Server 上,两者对不上。
+    // 判据是**工作目录**不是会话类型 —— 引擎(script-runner.ts)按 workingDir 分三条路:
+  //   awb://    Server 的 workspace_exec 单发执行 —— 支持
+  //   本机路径   桌面宿主 spawn —— 支持
+  //   ssh://    Server 侧只有空 scratch 工作区、代码在远程机器上 —— 引擎拒绝
+  // 所以工具层只拦 ssh://。曾经按「会话是不是 AWB-backed」判是错的:那会把
+  // awb:// 工作区的脚本任务也误伤掉,而那条路引擎一直支持。
   it.each([
-    ['AWB 项目', { workingDir: 'awb://default' }],
-    ['bridge 恢复的 ctx 只带 remoteHostId', { workingDir: '/x', remoteHostId: 'awb' }],
-  ])('%s 建 script 任务 → INVALID_PARAMS,不落库', async (_label, ctx) => {
+    ['AWB 会话 + awb:// 工作区', { workingDir: 'awb://default' }, 'awb://default'],
+    ['SSH 会话 + awb:// 工作区', { workingDir: 'ssh://web-1/srv/app' }, 'awb://default'],
+    ['本机会话 + 本机目录', { workingDir: '/repo' }, '/repo'],
+  ])('%s 的 script 任务照常放行', async (_label, ctx, workingDir) => {
     const { created, registry } = setup(ctx);
-    const env = await call(registry, { ...scriptArgs, workingDir: ctx.workingDir });
+    const env = await call(registry, { ...scriptArgs, workingDir });
+    expect(env.ok).toBe(true);
+    expect(created.input).toBeDefined();
+  });
+
+  it.each([
+    ['AWB 会话里指到 SSH 项目目录', { workingDir: 'awb://default' }],
+    ['SSH 会话里指到自己的项目目录', { workingDir: 'ssh://web-1/srv/app' }],
+  ])('%s 的 script 任务 → INVALID_PARAMS,不落库', async (_label, ctx) => {
+    const { created, registry } = setup(ctx);
+    const env = await call(registry, { ...scriptArgs, workingDir: 'ssh://web-1/srv/app' });
     expect(env.ok).toBe(false);
     expect(env.code).toBe('INVALID_PARAMS');
-    // 话术要让模型能如实转告用户:说清为什么不行 + 两条出路。
-    expect(env.message).toMatch(/本机项目目录/);
+    // 话术要说清为什么不行 + 两条出路(agent 模式 / 换普通工作区)。
+    expect(env.message).toMatch(/SSH 项目目录/);
     expect(env.message).toMatch(/agent 模式/);
     expect(created.input).toBeUndefined();
   });
 
-  it('AWB 会话的 agent 模式不受影响(照常放行 awb:// 工作目录)', async () => {
-    const { created, registry } = setup({ workingDir: 'awb://default' });
-    const env = await call(registry, {
-      name: 't',
-      prompt: '看下 CI',
-      cronExpr: '*/10 * * * *',
-      timezone: 'Asia/Shanghai',
-      recurring: true,
-      agentKind: 'claude-code',
-      notify: { desktop: true, feishu: false },
-      workingDir: 'awb://default',
-    });
-    expect(env.ok).toBe(true);
-    expect(created.input).toBeDefined();
-  });
-
-  it('本机会话的 script 模式照常放行', async () => {
-    const { created, registry } = setup({ workingDir: '/repo' });
-    const env = await call(registry, { ...scriptArgs, workingDir: '/repo' });
-    expect(env.ok).toBe(true);
-    expect(created.input).toBeDefined();
-  });
-
-  /**
-   * 调度引擎解析工作目录时只认 awb://(scheduler-host/runner.ts 推导 remoteHostId
-   * 那段写明「SSH/device-link 远端调度暂不支持」)。ssh:// 放过去的话任务会被当成
-   * 本机会话起、cwd 是个不存在的本机路径 —— 失败得又晚又难查,所以在工具层就拦。
-   * agent 模式同样要拦, 不是只拦 script。
-   */
-  it('agent 模式也不接受 ssh:// 工作目录 → INVALID_PARAMS,不落库', async () => {
+  // SSH 项目的工作区本质就是它在 Server 上的 scratch 工作区, agent 照样用
+  // beatrice_ssh 去操作那台远程机器 —— runner 会按那台 host 起 SSH 项目会话。
+  // agent 模式没有理由拒绝。
+  it('agent 模式接受 ssh:// 工作目录', async () => {
     const { created, registry } = setup({ workingDir: 'ssh://web-1/srv/app' });
     const env = await call(registry, {
       name: 't',
-      prompt: '看下 CI',
+      prompt: '看下那台机器的磁盘',
       cronExpr: '*/10 * * * *',
       timezone: 'Asia/Shanghai',
       recurring: true,
@@ -1159,37 +1146,8 @@ describe('schedule_create — AWB-backed 会话的 script 模式门禁', () => {
       notify: { desktop: true, feishu: false },
       workingDir: 'ssh://web-1/srv/app',
     });
-    expect(env.ok).toBe(false);
-    expect(env.code).toBe('INVALID_PARAMS');
-    expect(env.message).toMatch(/SSH 项目目录/);
-    expect(created.input).toBeUndefined();
-  });
-
-  it('SSH 会话 + 本机工作目录的 script 任务仍被 AWB 门禁拦下', async () => {
-    // 工作目录合法(本机路径), 但 agent 在 Server 上 —— script 由桌面宿主 spawn,
-    // 两者对不上。这条走的是 AWB-backed 门禁, 不是 ssh:// 工作目录那条。
-    const { created, registry } = setup({ workingDir: 'ssh://web-1/srv/app' });
-    const env = await call(registry, { ...scriptArgs, workingDir: '/repo' });
-    expect(env.ok).toBe(false);
-    expect(env.code).toBe('INVALID_PARAMS');
-    expect(env.message).toMatch(/本机项目目录/);
-    expect(created.input).toBeUndefined();
-  });
-
-  it('SSH 会话里改用普通工作区照常放行', async () => {
-    const { created, registry } = setup({ workingDir: 'ssh://web-1/srv/app' });
-    const env = await call(registry, {
-      name: 't',
-      prompt: '看下 CI',
-      cronExpr: '*/10 * * * *',
-      timezone: 'Asia/Shanghai',
-      recurring: true,
-      agentKind: 'claude-code',
-      notify: { desktop: true, feishu: false },
-      workingDir: 'awb://default',
-    });
     expect(env.ok).toBe(true);
-    expect(created.input).toBeDefined();
+    expect(created.input?.workingDir).toBe('ssh://web-1/srv/app');
   });
 });
 

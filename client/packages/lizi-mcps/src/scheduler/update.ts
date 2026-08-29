@@ -8,7 +8,11 @@
 import { z } from 'zod';
 
 import { AGENT_KIND, EFFORT, EXECUTION_MODE, SCRIPT_CAPABILITY } from './_enums.js';
-import { assertCronAndTimezoneValid, withScheduler } from './_shared.js';
+import {
+  assertCronAndTimezoneValid,
+  assertScriptWorkdirSupported,
+  withScheduler,
+} from './_shared.js';
 import type { LiziMcpSessionContext, SchedulerMcpDeps } from '../types.js';
 import type { SchedulerToolRegistry } from '../cindy_schedulerToolRegistry.js';
 import { stabilizePreRunHookForUpdate, type UpdateScheduleInput } from '@cindy/maker-scheduler';
@@ -98,13 +102,11 @@ export function registerScheduleUpdateTool(
     handler: async ({ id, bindToCurrentSession, ...patch }) =>
       withScheduler(deps, async (scheduler) => {
         let input = patch as UpdateScheduleInput;
-        // 与 schedule_create 同一条闸门:调度引擎解析工作目录时只认 awb://,
-        // 改成 SSH 项目目录会让任务被当成本机会话起、cwd 是个不存在的本机路径。
-        if ((patch as { workingDir?: string }).workingDir?.trim().startsWith('ssh://')) {
-          throw new Error(
-            'invalid request: 定时任务暂不支持 SSH 项目目录(ssh://…)作为工作目录。' +
-              '请改用一个普通 Beatrice 工作区(awb://…)或本机项目目录。',
-          );
+        // 与 schedule_create 同一条闸门:script 模式不接受 SSH 项目目录。
+        // 只在本次 patch 会让任务处于 script 形态时才判 —— agent 模式的任务
+        // 换到 SSH 项目目录是合法的(引擎按那台 host 起 SSH 项目会话)。
+        if ((patch as { executionMode?: string }).executionMode === 'script') {
+          assertScriptWorkdirSupported((patch as { workingDir?: string }).workingDir);
         }
         if ((patch as { targetSessionId?: string | null }).targetSessionId === null) {
           // JSON 边界的"解绑"表达:null → 归一成 undefined 但保留 key(storage patch
