@@ -4,7 +4,6 @@ import {
   CircleAlert,
   Cloud,
   Folder,
-  Globe,
   Loader2,
   MessageCircle,
   RefreshCw,
@@ -255,13 +254,24 @@ const canRemove = project.awbWorkspace
             'outline-none',
           )}
         >
-          <Folder
-            size={20}
-            className={cn(
-              'shrink-0 text-[var(--folder-item-icon)]',
-              project.missing && 'opacity-50',
-            )}
-          />
+          {/* 项目类型只有两种符号:SSH 项目是云,AWB / 本机项目是文件夹(与侧栏一致)。 */}
+          {project.sshProject ? (
+            <Cloud
+              size={20}
+              className={cn(
+                'shrink-0 text-[var(--folder-item-icon)]',
+                project.missing && 'opacity-50',
+              )}
+            />
+          ) : (
+            <Folder
+              size={20}
+              className={cn(
+                'shrink-0 text-[var(--folder-item-icon)]',
+                project.missing && 'opacity-50',
+              )}
+            />
+          )}
           <div className="flex min-w-0 flex-1 flex-col items-start">
             <span
               className={cn(
@@ -551,8 +561,8 @@ const canRemove = project.awbWorkspace
               'hover:bg-[var(--folder-item-hover)]',
             )}
           >
-            {/* AWB 工作区项目图标与侧边栏 awb:// 行一致(Globe)。 */}
-            <Globe size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
+            {/* AWB / 本机工作区图标与侧边栏一致(文件夹)。 */}
+            <Folder size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
             {/* CJK label 视觉重心比 icon 偏高,nudge 1px 居中。与 chip 上 "对话" 同样处理。 */}
             <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
               {isProjectPicker
@@ -590,7 +600,7 @@ const canRemove = project.awbWorkspace
               'hover:bg-[var(--folder-item-hover)]',
             )}
           >
-            {/* SSH 主机项目图标与侧边栏 ssh-host 行一致(Cloud);AWB 工作区才是 Globe。 */}
+            {/* SSH 主机项目图标与侧边栏 ssh-host 行一致(Cloud);AWB 工作区是文件夹。 */}
             <Cloud size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
             <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
               {t('newChat.projectPicker.addRemoteProject')}

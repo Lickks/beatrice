@@ -86,7 +86,6 @@ import { SessionProjectMoveSubmenu } from './SessionProjectMoveSubmenu';
 import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import type { SessionMoveTarget } from './sessionMoveTarget';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
-import { RemoteProjectIcon } from './RemoteProjectIcon';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
 import { isRemoteSessionWriteBlocked } from '../lib/remoteSessionWriteGuard';
 import { prefetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
@@ -406,14 +405,6 @@ export const SessionItem = memo(function SessionItem({
   const leftIconRunning = sessionActivity.currentTurnActive === true;
   const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
   const showRightStatus = rightStatusKind !== 'time';
-  const remoteIconKind = session.deviceLinkDeviceId
-    ? 'device-link'
-    : session.remoteHostId
-      ? 'ssh'
-      : null;
-  const remoteIconConnectionStatus = session.deviceLinkDeviceId
-    ? (session.deviceLinkConnectionStatus ?? 'connected')
-    : null;
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   // heartbeat schedule 绑定标识(targetSessionId 指向本会话);schedule 删除/过期后
@@ -1031,17 +1022,6 @@ export const SessionItem = memo(function SessionItem({
           >
             {titleContent}
           </SidebarTitleMarquee>
-          {remoteIconKind && (
-            <RemoteProjectIcon
-              kind={remoteIconKind}
-              size={12}
-              strokeWidth={1.8}
-              connectionStatus={remoteIconConnectionStatus}
-              className={cn(
-                isActive ? 'text-sidebar-item-active-foreground' : 'text-sidebar-action-icon',
-              )}
-            />
-          )}
           {sourceLabel ? (
             <span
               title={sourceLabel}

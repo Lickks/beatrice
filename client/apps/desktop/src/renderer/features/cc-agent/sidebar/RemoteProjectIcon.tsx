@@ -1,15 +1,15 @@
-import { Cloud, Globe, MonitorOff, MonitorSmartphone } from 'lucide-react';
+import { Cloud, Folder, MonitorOff, MonitorSmartphone } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { DeviceLinkConnectionStatus } from '@/lib/ccAgent.types';
+import { isAwbRemoteHostId } from '../../../../shared/awbProfile';
 
 /**
- * `ssh` is the AWB Server (a globe — somewhere out there, managed for you).
- * `ssh-host` is a machine the user owns and configured themselves, whose files
- * are only reachable through the ssh_* tools — a different thing, so a
- * different icon.
+ * 项目类型只有两种符号:AWB / 本机项目是文件夹(调用方直接渲染 Folder),
+ * `ssh-host` 是用户自己的机器、只能经 ssh_* 工具访问,用云。
+ * `device-link` 是配对设备,断连时自带 MonitorOff。
  */
-type RemoteProjectIconKind = 'device-link' | 'ssh' | 'ssh-host';
+type RemoteProjectIconKind = 'device-link' | 'ssh-host';
 
 interface RemoteProjectIconProps {
   kind: RemoteProjectIconKind;
@@ -19,7 +19,23 @@ interface RemoteProjectIconProps {
   className?: string;
 }
 
-/** Sidebar remote-project icon shared by project headers and remote session rows. */
+/** 项目列表里的类型图标:AWB / 本机是文件夹,SSH 主机是云。 */
+export function ProjectKindIcon({
+  remoteHostId,
+  size = 14,
+  strokeWidth = 2,
+  className,
+}: {
+  remoteHostId: string | null | undefined;
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+}) {
+  const Icon = remoteHostId && !isAwbRemoteHostId(remoteHostId) ? Cloud : Folder;
+  return <Icon size={size} strokeWidth={strokeWidth} className={className} aria-hidden />;
+}
+
+/** 侧栏项目行的远程类型图标。 */
 export function RemoteProjectIcon({
   kind,
   size = 14,
@@ -28,13 +44,7 @@ export function RemoteProjectIcon({
   className,
 }: RemoteProjectIconProps) {
   const disconnected = kind === 'device-link' && connectionStatus === 'disconnected';
-  const Icon = disconnected
-    ? MonitorOff
-    : kind === 'device-link'
-      ? MonitorSmartphone
-      : kind === 'ssh-host'
-        ? Cloud
-        : Globe;
+  const Icon = disconnected ? MonitorOff : kind === 'device-link' ? MonitorSmartphone : Cloud;
   return (
     <Icon
       size={size}

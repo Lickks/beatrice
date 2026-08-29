@@ -67,7 +67,6 @@ import { GitContextBadge } from './GitContextBadge';
 import { SessionRenameInput } from './SessionRenameInput';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
 import { ScheduleBindingBadge } from './sidebar/ScheduleBindingBadge';
-import { RemoteProjectIcon } from './sidebar/RemoteProjectIcon';
 import {
   MENU_CONTENT_CLASS,
   MENU_ITEM_CLASS,
@@ -83,7 +82,6 @@ import { SessionShareExportDialog } from './sidebar/SessionShareExportDialog';
 import { SessionBranchTreeDialog } from './SessionBranchTreeDialog';
 import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsStore';
 import { isRemoteSessionWriteBlocked } from './lib/remoteSessionWriteGuard';
-import { Tip } from '@/components/ui/tooltip';
 
 const log = createLogger('SessionContentHeader');
 
@@ -181,10 +179,6 @@ export function SessionContentHeader({
   const displayTitle =
     getSessionDisplayTitle(session, t('ccAgent.common.unnamedSession'))?.trim() ||
     t('ccAgent.sessionHeader.untitled');
-  const remoteIconKind = session.deviceLinkDeviceId ? 'device-link' : session.remoteHostId ? 'ssh' : null;
-  const remoteIconConnectionStatus = session.deviceLinkDeviceId
-    ? session.deviceLinkConnectionStatus ?? 'connected'
-    : null;
 
   /* ---- 行内重命名（与 SessionItem 同交互：双击进入，Enter 提交 / Esc 取消 / Blur 提交，
           输入框本体 + Magic AI 改名按钮统一在 SessionRenameInput） ---- */
@@ -630,16 +624,6 @@ export function SessionContentHeader({
           />
         </span>
       )}
-      {!isEditing && remoteIconKind && (
-        <Tip text={session.deviceLinkDeviceName ?? session.deviceLinkDeviceId ?? session.remoteHostId ?? ''}>
-          <RemoteProjectIcon
-            kind={remoteIconKind}
-            connectionStatus={remoteIconConnectionStatus}
-            className="mr-1 text-[var(--cmd-palette-item-meta)]"
-          />
-        </Tip>
-      )}
-
       {isEditing ? (
         <div style={WINDOW_NO_DRAG_STYLE}>
           <SessionRenameInput

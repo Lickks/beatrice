@@ -14,7 +14,6 @@
  *     （卡片不再出现独立的存档快捷钮）。已归档卡片保留"取消归档"快捷钮。
  *   - list 变体保留标题左侧 SessionStatusIcon / 自动化前缀；card 变体标题不带前缀，
  *     状态 / Agent / 自动化图标留在底部 meta 行
- *   - remote 会话标识复用 RemoteProjectIcon,继续区分 device-link / ssh
  *   - matchIndices 模糊搜索高亮沿用 highlightSegments
  *
  * 布局：CardMasonry 响应式分栏——单列走 SortableList,侧栏拉宽时 2/3 列走
@@ -77,7 +76,6 @@ import { canMoveSessionWorkspace } from './canMoveSessionWorkspace';
 import { SessionShareExportDialog } from './SessionShareExportDialog';
 import { SessionRenameInput } from '../SessionRenameInput';
 import { SidebarTitleMarquee, type SessionItemProps } from './SessionItem';
-import { RemoteProjectIcon } from './RemoteProjectIcon';
 import { isRemoteSessionWriteBlocked } from '../lib/remoteSessionWriteGuard';
 import { prefetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
 import { useSessionAttentionKind } from '@/lib/sessionAttentionStore';
@@ -184,14 +182,6 @@ export function SessionCard({
   const isPinned = session.pinnedAt != null;
   const isEmpty = isEmptyDraftSession(session);
   const activityIso = session.updatedAt;
-  const remoteIconKind = session.deviceLinkDeviceId
-    ? 'device-link'
-    : session.remoteHostId
-      ? 'ssh'
-      : null;
-  const remoteIconConnectionStatus = session.deviceLinkDeviceId
-    ? (session.deviceLinkConnectionStatus ?? 'connected')
-    : null;
   const remoteWritesBlocked = isRemoteSessionWriteBlocked(session);
   const isAutomationGenerated = isAutomationGeneratedSession(session);
   const boundSchedules = useSessionBoundSchedules(session.id);
@@ -760,19 +750,6 @@ export function SessionCard({
                         })
                       : displayTitle}
                   </SidebarTitleMarquee>
-                  {remoteIconKind && (
-                    <RemoteProjectIcon
-                      kind={remoteIconKind}
-                      size={12}
-                      strokeWidth={1.8}
-                      connectionStatus={remoteIconConnectionStatus}
-                      className={
-                        isActive
-                          ? 'text-sidebar-item-active-foreground'
-                          : 'text-sidebar-action-icon'
-                      }
-                    />
-                  )}
                 </div>
               )}
             </div>
@@ -982,17 +959,6 @@ export function SessionCard({
               size={11}
             />
             {renderAutomationMeta(11)}
-            {remoteIconKind && (
-              <RemoteProjectIcon
-                kind={remoteIconKind}
-                size={11}
-                strokeWidth={1.8}
-                connectionStatus={remoteIconConnectionStatus}
-                className={
-                  isActive ? 'text-sidebar-item-active-foreground' : 'text-[var(--text-tertiary)]'
-                }
-              />
-            )}
             <WorktreeBadge sessionId={session.id} size={11} className="size-3.5" />
             {/* 任务信息复选(C / C' 期):卡片版右下角与 list/text 同源;默认仅 time 与旧渲染等价。 */}
             <SessionInfoMeta

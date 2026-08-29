@@ -33,7 +33,6 @@ import {
   Filter,
   Folder,
   GitPullRequest,
-  Globe,
   Info,
   LayoutList,
   SlidersHorizontal,
@@ -79,6 +78,7 @@ import {
   MENU_SUB_CONTENT_CLASS,
 } from './menuStyles';
 import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
+import { ProjectKindIcon } from './RemoteProjectIcon';
 
 type Option<T extends string> = {
   value: T;
@@ -580,7 +580,8 @@ export function SidebarFilterPopover({
                     >
                       {project.scope === 'remote' ? (
                         <Tip text={remoteIdentity?.displayLabel ?? project.remoteHostId ?? ''}>
-                          <Globe
+                          <ProjectKindIcon
+                            remoteHostId={project.remoteHostId}
                             size={14}
                             strokeWidth={2}
                             className="shrink-0 text-[var(--folder-item-icon)]"

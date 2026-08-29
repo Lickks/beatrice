@@ -10,7 +10,6 @@ import {
 import {
   Check,
   ChevronDown,
-  Globe,
   MessageSquare,
   Search,
   SlidersHorizontal,
@@ -65,6 +64,7 @@ import {
   getRemoteProjectMachineIdentity,
   projectDisplayLabelWithMachine,
 } from '../lib/remoteProjectIdentity';
+import { ProjectKindIcon } from './RemoteProjectIcon';
 
 const DEBOUNCE_MS = 250;
 const SEMANTIC_SEARCH_DEBOUNCE_MS = 900;
@@ -887,7 +887,8 @@ export function SearchFilterMenu({
                 >
                   {project.scope === 'remote' ? (
                     <Tip text={remoteIdentity?.displayLabel ?? project.remoteHostId ?? ''}>
-                      <Globe
+                      <ProjectKindIcon
+                        remoteHostId={project.remoteHostId}
                         size={14}
                         strokeWidth={2}
                         className="shrink-0 text-[var(--folder-item-icon)]"

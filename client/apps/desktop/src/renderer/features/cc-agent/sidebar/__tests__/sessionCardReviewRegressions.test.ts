@@ -253,11 +253,11 @@ describe('SessionCard review regressions', () => {
     const re = /isActive \? 'text-sidebar-item-active-foreground'/g;
     const count = (sessionCardSource.match(re) || []).length;
     // C 期起两个时间槽的 isActive 分支并入 SessionInfoMeta(经 isActive prop 传递,
-    // 组件内应用 active-foreground),SessionCard 本体剩 title×2 + RemoteProjectIcon 等。
+    // 组件内应用 active-foreground),SessionCard 本体剩 title×2 等。
     expect(
       count,
-      'isActive conditional active-foreground ≥5(title×2+RemoteProjectIcon 等;时间槽已并入 SessionInfoMeta)',
-    ).toBeGreaterThanOrEqual(5);
+      'isActive conditional active-foreground ≥4(title×2 等;时间槽已并入 SessionInfoMeta)',
+    ).toBeGreaterThanOrEqual(4);
     // 信息槽的反白链由 SessionInfoMeta 承担:isActive 必须透传。
     expect(sessionCardSource).toMatch(/<SessionInfoMeta[\s\S]{0,200}isActive=\{isActive\}/);
 
@@ -447,9 +447,8 @@ describe('SessionCard review regressions', () => {
     expect(sessionItemSource).toContain("'text-left text-sm font-medium'");
   });
 
-  it('keeps list-mode time and remote marks on the text-mode color and size', () => {
-    expect(sessionCardSource).toContain('size={12}');
-    expect(sessionCardSource).toContain(": 'text-sidebar-action-icon'");
+  it('keeps list-mode marks on the text-mode color and size', () => {
+    expect(sessionCardSource).toContain('size={11}');
     expect(sessionItemSource).toContain('size={12}');
     expect(sessionItemSource).toContain(": 'text-sidebar-action-icon'");
   });
