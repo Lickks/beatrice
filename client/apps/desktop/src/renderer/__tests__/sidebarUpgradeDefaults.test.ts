@@ -21,10 +21,6 @@ import {
   loadTaskInfoFields,
   GROUP_DIALOGUE_KEY,
 } from '@/features/cc-agent/hooks/helpers/sidebarFilterCore';
-import {
-  getSidebarInstallVintage,
-  __testing as vintageTesting,
-} from '@/features/cc-agent/lib/sidebarInstallVintage';
 
 /* ------------ in-memory localStorage shim ------------ */
 
@@ -77,11 +73,9 @@ function resolveMainViewMode(): 'text' | 'list' {
 describe('侧边栏升级兼容性:默认配置', () => {
   beforeEach(() => {
     installMemoryLocalStorage();
-    vintageTesting.resetMemo();
   });
   afterEach(() => {
     uninstallLocalStorage();
-    vintageTesting.resetMemo();
   });
 
   it('新用户默认:项目 + 设备 + 对话三层分组,按优先级排序,任务信息只显示时间', () => {
@@ -92,9 +86,8 @@ describe('侧边栏升级兼容性:默认配置', () => {
     expect(loadTaskInfoFields()).toEqual(['time']);
   });
 
-  it('分组默认不分老新:老安装拿到同一套分组默认', () => {
+  it('分组默认不受任何存量使用痕迹影响', () => {
     localStorage.setItem('cc-agent.lastChatView.v1', '{"kind":"new"}');
-    expect(getSidebarInstallVintage()).toBe('legacy');
     expect(loadGroupBy()).toBe('project');
     expect(loadGroupDevice()).toBe(true);
     expect(loadGroupDialogue()).toBe(true);
@@ -106,53 +99,12 @@ describe('侧边栏升级兼容性:默认配置', () => {
   });
 });
 
-describe('sidebarInstallVintage:老安装识别', () => {
-  beforeEach(() => {
-    installMemoryLocalStorage();
-    vintageTesting.resetMemo();
-  });
-  afterEach(() => {
-    uninstallLocalStorage();
-    vintageTesting.resetMemo();
-  });
-
-  it('空 localStorage = 全新安装', () => {
-    expect(getSidebarInstallVintage()).toBe('fresh');
-  });
-
-  it.each(vintageTesting.LEGACY_USAGE_KEYS)('任一旧版使用痕迹即判为老安装:%s', (key) => {
-    localStorage.setItem(key, 'x');
-    expect(getSidebarInstallVintage()).toBe('legacy');
-  });
-
-  it('owner-scoped 后缀的痕迹同样命中(前缀匹配)', () => {
-    localStorage.setItem('cc-agent.sidebar.collapsedProjects:owner-1', '[]');
-    expect(getSidebarInstallVintage()).toBe('legacy');
-  });
-
-  it('判定固化后不再随新出现的痕迹翻转(避免默认值中途漂移)', () => {
-    expect(getSidebarInstallVintage()).toBe('fresh');
-    expect(localStorage.getItem(vintageTesting.INSTALL_VINTAGE_KEY)).toBe('fresh');
-    // 新用户用一阵后自然会写 lastChatView —— 不能因此变成「老用户」。
-    localStorage.setItem('cc-agent.lastChatView.v1', '{"kind":"new"}');
-    vintageTesting.resetMemo();
-    expect(getSidebarInstallVintage()).toBe('fresh');
-  });
-
-  it('localStorage 不可用时按 fresh 兜底,不抛错', () => {
-    uninstallLocalStorage();
-    expect(getSidebarInstallVintage()).toBe('fresh');
-  });
-});
-
 describe('显示模式:默认文字版,老新一致', () => {
   beforeEach(() => {
     installMemoryLocalStorage();
-    vintageTesting.resetMemo();
   });
   afterEach(() => {
     uninstallLocalStorage();
-    vintageTesting.resetMemo();
   });
 
   it('全新安装 → 文字视图', () => {
