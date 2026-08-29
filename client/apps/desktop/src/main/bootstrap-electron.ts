@@ -596,6 +596,10 @@ import {
   writeCompactionPct,
 } from './maker-host/compaction-settings-store.js';
 import {
+  readPromptRecommendationEnabled,
+  writePromptRecommendationEnabled,
+} from './maker-host/prompt-recommendation-settings-store.js';
+import {
   readSubagentModelSettings,
   readSubagentModelSettingsState,
   resetSubagentModelSettings,
@@ -3607,6 +3611,16 @@ const registerIpcHandlers = () => {
     }
     writeCompactionPct(pct);
     return compactionWire();
+  });
+
+  ipcMain.handle(MAKER_IPC_INVOKE.PROMPT_RECOMMENDATION_GET, async () => {
+    return { enabled: readPromptRecommendationEnabled() };
+  });
+  ipcMain.handle(MAKER_IPC_INVOKE.PROMPT_RECOMMENDATION_SET, async (_e, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') {
+      throwIpcError('INVALID_PARAMS', 'prompt recommendation enabled required (boolean)');
+    }
+    return { enabled: writePromptRecommendationEnabled(enabled) };
   });
 
   // Window behavior —— swallowActivationClick 保持 renderer 运行时事实标准;

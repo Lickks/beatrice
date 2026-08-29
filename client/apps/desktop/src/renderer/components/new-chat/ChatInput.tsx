@@ -137,12 +137,7 @@ import {
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { PermissionSelector } from './PermissionSelector';
 import { ExtraDirsButton, type CollaborationMenuConfig } from './ExtraDirsButton';
-import {
-  focusComposerEndNextFrame,
-  hostCapabilityForGhost,
-  placeGhostAtComposerStart,
-  placeHostCapabilityAtComposerStart,
-} from './ghostComposerPlacement';
+import { focusComposerEndNextFrame, hostCapabilityForGhost, placeGhostAtComposerStart, placeHostCapabilityAtComposerStart } from './ghostComposerPlacement';
 import { NewGoalDialog } from './NewGoalDialog';
 import { PlanModeIndicator } from './PlanModeIndicator';
 import {
@@ -263,6 +258,13 @@ import {
   resolveComposerEnterIntent,
   useComposerSendShortcutPreference,
 } from '@/hooks/useComposerSendShortcutPreference';
+import { usePromptRecommendationPreference } from '@/hooks/usePromptRecommendationPreference';
+import {
+  beginPromptRecommendationPrediction,
+  dismissPromptRecommendation,
+  resolvePromptRecommendationPrediction,
+  usePromptRecommendation,
+} from '@/lib/promptRecommendationStore';
 import { createLogger } from '@/lib/logger';
 import { createComposerDraftSaveScheduler } from '@/lib/composerDraftSaveScheduler';
 import {
@@ -270,12 +272,15 @@ import {
   shouldRefreshComposerRender,
   type ComposerRenderSnapshot,
 } from './composerRenderGate';
+import { shouldShowComposerPromptRecommendation } from './composerPromptRecommendation';
 import { createComposerFrameScheduler } from './composerFrameScheduler';
 import { serializeEditorContent, serializeEditorSlice } from './composerContentSerialization';
 import {
+  composerDocumentContainsHostCapabilityChip,
   composerDocumentContainsList,
   normalizeComposerDocumentJSON,
   plainTextToComposerDocument,
+  stripHostCapabilityChips,
 } from '@/lib/composerListDocument';
 import { useAgentCapabilities, type AgentKind } from '@/hooks/useAgentCapabilities';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
@@ -352,6 +357,16 @@ const ComposerHardBreak = HardBreak.extend({
 const TOOLBAR_DENSE_MAX_WIDTH = 520;
 const TOOLBAR_COMPACT_MAX_WIDTH = 448;
 
+// 预测去重:同一 session 在多个窗口(openSessionInNewWindow)打开时,每个 ChatInput
+// 实例都会独立检测到 turn 结束并触发 predictNextPrompt,导致重复的 provider 调用。
+// 模块级 Map<sessionId, turnGen> 跟踪正在进行的预测(renderer 端辅助跟踪),
+// 主要用于 cleanup 时防止误删其他窗口的条目。主进程级去重(main 侧 title.ts)
+// 使用 DB session.updatedAt 作为跨窗口一致的去重键,才是真正的付费调用防线。
+// 当旧 turn 的预测仍在途时新 turn 触发预测,新 turn 的 turnGen 不同,
+// 会替换旧条目并允许新预测通过(main 侧也通过 updatedAt 变化放行)。
+const _predictingSessions = new Map<string, number>();
+
+
 function isPointInsideElement(
   element: HTMLElement | null,
   clientX: number,
@@ -427,7 +442,7 @@ interface ChatInputProps {
    * 此时模型 / fast / effort / 权限档 等**能力全部从被控端读**(经隧道),控制端"忘掉"本地能力。
    * 由 CCAgentSessionView(reactive remoteDeviceId)/ NewMakerDraftRoute(目标设备)传入;本地会话 undefined。
    */
-  deviceLinkDeviceId?: string;
+  deviceLinkDeviceId?: string | null;
   /**
    * device-link「纯显示镜像」记忆 override:非空时优先于本机全局模型预设注入 ModelSelector,
    * 用于远程草稿 / 远程会话——非选中行读被控端镜像、改动经隧道写穿被控端,绝不碰控制端本地记忆
@@ -907,7 +922,7 @@ export function ChatInput({
   sessionOrcaRole,
   initialWorkingDir,
   remoteHostId,
-  deviceLinkDeviceId,
+  deviceLinkDeviceId: _deviceLinkDeviceId,
   modelMemoryOverride,
   initialModel,
   initialEffort,
@@ -967,9 +982,44 @@ export function ChatInput({
   topSlot,
   collaboration,
 }: ChatInputProps) {
+  // device-link 远程会话:null = 已确认本地会话,undefined = 所有权尚未解析,string = 远程会话。
+  // 预测守卫与插件清单用原始值区分 null vs undefined,其余下游通路照旧。
+  const deviceLinkDeviceId = _deviceLinkDeviceId;
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { preference: composerSendShortcutPreference } = useComposerSendShortcutPreference();
+  // ── 推荐提示词 ────────────────────────────────────────────────────
+  // 设置开关:通过 shared hook 订阅,与 TipsSection 同源,切换后立即生效。
+  const { enabled: recommendationEnabled } = usePromptRecommendationPreference();
+  // 推荐状态按 sessionId 存在组件外：切换 session 时同步读取各自条目，后台完成与
+  // 分屏也共享同一份结果；App 重启后自然清空，不把一次性推荐持久化成业务真相。
+  const recommendation = usePromptRecommendation(sessionId);
+  // 推荐词渲染成一层 overlay 盖在编辑器上(原生 placeholder 由 CSS 隐藏)——
+  // Tiptap Placeholder 的文本在 extension 创建时定型,运行期改不动,所以不走它。
+  const recommendedPrompt = recommendation?.phase === 'ready' ? recommendation.prompt : null;
+  // handleKeyDown 是稳定闭包,读不到本轮 render,走 ref 取当前 session 的值。
+  const recommendedPromptRef = useRef<string | null>(null);
+  recommendedPromptRef.current = recommendedPrompt;
+  const recommendationRef = useRef(recommendation);
+  recommendationRef.current = recommendation;
+  const showRecommendationRef = useRef(false);
+  const acceptPromptRecommendationRef = useRef<() => boolean>(() => false);
+  // session 切换时 ChatInput/Editor 会复用；推荐资格必须等目标草稿完成水合后再判断。
+  const [composerHydrationGeneration, setComposerHydrationGeneration] = useState(0);
+  // 完整输入框空判断:不仅检查 ProseMirror 文档是否为空,还检查附件、浏览器评论和语音稿。
+  // 避免在用户放好了附件/评论/语音稿但正文为空时,仍发起付费的 predictNextPrompt 调用。
+  const voiceDraftTextRef = useRef('');
+  const composerFullyEmptyRef = useRef<() => boolean>(() => true);
+  composerFullyEmptyRef.current = () => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return false;
+    return (
+      composerDocIsEmpty(ed.state.doc) &&
+      latestAttachmentsRef.current.length === 0 &&
+      browserCommentsRef.current.length === 0 &&
+      voiceDraftTextRef.current.length === 0
+    );
+  };
   const resolvedPlaceholder = placeholder ?? t('newChat.chatInput.defaultPlaceholder');
   const composerSendShortcutLabel = getComposerSendShortcutLabel(
     composerSendShortcutPreference,
@@ -1040,8 +1090,139 @@ export function ChatInput({
   // Tiptap editorProps can't read React state, so we use refs.
   const onStopRef = useRef(onStop);
   onStopRef.current = onStop;
+  const handleStop = useCallback(() => {
+    onStop?.();
+  }, [onStop]);
   const showStopButtonRef = useRef(showStopButton);
   showStopButtonRef.current = showStopButton;
+
+  // turnGen 继续作为 renderer 侧请求代次；跨 session / 新 turn 的真实归属由
+  // promptRecommendationStore 的 sessionId + completion revision + requestSeq 保证。
+  const turnGenRef = useRef(0);
+  const prevShowStopRender = useRef(false);
+  const prevSessionIdRef = useRef(sessionId);
+  if (prevSessionIdRef.current !== sessionId) {
+    prevSessionIdRef.current = sessionId;
+    turnGenRef.current += 1;
+    prevShowStopRender.current = false;
+    // stable key handler 在下一次 render 前也不能接受上一 session 的推荐。
+    showRecommendationRef.current = false;
+  }
+  useLayoutEffect(() => {
+    const turnStarting = showStopButton && !prevShowStopRender.current;
+    prevShowStopRender.current = showStopButton;
+    if (turnStarting) {
+      turnGenRef.current += 1;
+      showRecommendationRef.current = false;
+      if (sessionId) dismissPromptRecommendation(sessionId);
+    }
+  });
+  useEffect(() => {
+    if (!recommendationEnabled && sessionId) {
+      showRecommendationRef.current = false;
+      dismissPromptRecommendation(sessionId);
+    }
+  }, [recommendationEnabled, sessionId]);
+
+  // messages 是可选 prop。只把「是否已有历史」放进 deps，避免流式 delta 让预测 effect
+  // 每个 token 都重跑；真正素材仍由 main 从 DB 读取，renderer payload 不作为信任来源。
+  const messagesRef = useRef(messages ?? []);
+  messagesRef.current = messages ?? [];
+  const hasPredictionMessages = (messages?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!sessionId || recommendation?.phase !== 'candidate') return;
+    if (!recommendationEnabled) {
+      dismissPromptRecommendation(sessionId, recommendation.revision);
+      return;
+    }
+    // remote / review/read-only 保持原有 fail-closed 语义。deviceLinkDeviceId=undefined
+    // 是归属尚未解析的暂态，先保留 candidate；解析为本地 null 后再继续。
+    if (deviceLinkDeviceId === undefined || runtimeAgentKind == null || !hasPredictionMessages) {
+      return;
+    }
+    if (deviceLinkDeviceId !== null || remoteHostId || disabled) {
+      dismissPromptRecommendation(sessionId, recommendation.revision);
+      return;
+    }
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    // ChatInput/Editor 在 session 间复用。目标 storageKey 的草稿尚未水合时，editor 里仍是
+    // 上一 session 的正文；此时判非空会误删目标 session candidate。等水合代次推进后重试。
+    if (
+      !hasHydratedRef.current ||
+      storageKeyForDraftRef.current !== storageKey ||
+      isRestoringRef.current
+    ) {
+      return;
+    }
+    // candidate 首次进入前台时已有草稿/附件/评论/语音稿，沿用旧逻辑：不发付费调用。
+    if (!composerFullyEmptyRef.current()) {
+      dismissPromptRecommendation(sessionId, recommendation.revision);
+      return;
+    }
+
+    // 终态资格由 store 一次性给出(non-creating read):用户 Stop、终端错误、后台
+    // 子任务空窗、side-task 结束、队列还在自动续跑 —— 任一成立都不值得付这次调用。
+    const completion = makerChatStore.getPromptRecommendationCompletionStatus(sessionId);
+    if (
+      !completion ||
+      completion.turnStoppedByUser ||
+      completion.hasTerminalError ||
+      completion.sideTask ||
+      completion.hasBackgroundAgentWork ||
+      completion.hasAutoDrainingQueue
+    ) {
+      dismissPromptRecommendation(sessionId, recommendation.revision);
+      return;
+    }
+
+    const requestSeq = beginPromptRecommendationPrediction(sessionId, recommendation.revision);
+    if (requestSeq == null) return;
+    const requestSessionId = sessionId;
+    const requestRevision = recommendation.revision;
+    const requestTurnGen = turnGenRef.current;
+    const contextMsgs = messagesRef.current.slice(-20).map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
+
+    window.electronAPI.maker
+      .predictNextPrompt({
+        sessionId: requestSessionId,
+        agentKind: runtimeAgentKind,
+        messages: contextMsgs,
+        workingDir: workingDirRef.current ?? undefined,
+        turnGen: requestTurnGen,
+        completionRevision: requestRevision,
+      })
+      .then((result) => {
+        // 结果按原 session + completion revision 落入 Store；即使用户已切到其它
+        // session，也只更新原 session，切回时再展示，不污染当前输入框。
+        resolvePromptRecommendationPrediction(
+          requestSessionId,
+          requestRevision,
+          requestSeq,
+          result?.prompt ?? null,
+        );
+      })
+      .catch(() => {
+        resolvePromptRecommendationPrediction(requestSessionId, requestRevision, requestSeq, null);
+        // 预测失败静默处理:不显示推荐,也不回落任何默认文案。
+      });
+  }, [
+    composerHydrationGeneration,
+    deviceLinkDeviceId,
+    disabled,
+    hasPredictionMessages,
+    recommendation?.phase,
+    recommendation?.revision,
+    recommendationEnabled,
+    remoteHostId,
+    runtimeAgentKind,
+    sessionId,
+    storageKey,
+  ]);
+
   // F-QUEUE-DEFER: when the queue panel is expanded, esc collapses it
   // BEFORE falling through to the existing stop / history shortcuts. That
   // way the user's mental model stays consistent: esc = "back out of the
@@ -1233,8 +1414,26 @@ export function ChatInput({
   workingDirRef.current = workingDir;
   const remoteHostIdRef = useRef<string | null | undefined>(remoteHostId);
   remoteHostIdRef.current = remoteHostId;
-  const deviceLinkDeviceIdRef = useRef<string | undefined>(deviceLinkDeviceId);
+  const deviceLinkDeviceIdRef = useRef<string | null | undefined>(deviceLinkDeviceId);
   deviceLinkDeviceIdRef.current = deviceLinkDeviceId;
+  // Host capability 芯片只在「已确认本机」的 composer 里有效:SSH(remoteHostId)或
+  // device-link 远程会话若恢复本地草稿里序列化的芯片,发送路径会因
+  // TARGET_UNAVAILABLE 中断、逼用户手动删芯片。这里把「归一化 + 已确认远程剥芯片」
+  // 收口成一个入口,供草稿恢复路径统一复用。
+  // 三态:deviceLinkDeviceId = string(远程) / null(本机) / undefined(归属未解析)。
+  // 冷打开/重载时首帧归属尚未回流(undefined),不能当远程把已存本机草稿的芯片剥掉
+  // —— 只在「已确认远程」(SSH remoteHostId 或 deviceLinkDeviceId 为 string)时剥离,
+  // 未解析(undefined)时延后决定、保留芯片;随后本机(null)自然保留,若解析成远程则由
+  // 发送路径的 hostCapabilityGhost 谓词 fail-closed 兜底。
+  const normalizeRestoredComposerDraft = (
+    draftText: JSONContent | null | undefined,
+  ): JSONContent | null => {
+    if (!draftText) return null;
+    const normalized = normalizeComposerDocumentJSON(draftText);
+    const isConfirmedRemote =
+      !!remoteHostIdRef.current || typeof deviceLinkDeviceIdRef.current === 'string';
+    return isConfirmedRemote ? stripHostCapabilityChips(normalized) : normalized;
+  };
   const tRef = useRef(t);
   tRef.current = t;
   // 长文本粘贴 chip 的点击编辑目标。保存时用 nodePos + originalText 双重校验，
@@ -1543,9 +1742,9 @@ export function ChatInput({
   // isAwbSession / awbCatalog 已在 activeModel 之前计算(见上)。
   // device-link 远程会话:能力(模型 / fast / effort)从被控端读;本地会话 deviceLinkDeviceId undefined → 本地。
   // AWB: 能力由 Beatrice Server catalog 注入（见下方 activeAgentCapabilities 覆盖）。
-  const ccCaps = useAgentCapabilities('claude-code', deviceLinkDeviceId);
-  const codexCaps = useAgentCapabilities('codex', deviceLinkDeviceId);
-  const piCaps = useAgentCapabilities('pi', deviceLinkDeviceId);
+  const ccCaps = useAgentCapabilities('claude-code', deviceLinkDeviceId ?? undefined);
+  const codexCaps = useAgentCapabilities('codex', deviceLinkDeviceId ?? undefined);
+  const piCaps = useAgentCapabilities('pi', deviceLinkDeviceId ?? undefined);
   const activeAgentCapabilities =
     isAwbSession && awbCatalog.capabilities
       ? (awbCatalog.capabilities as typeof ccCaps.capabilities)
@@ -1586,7 +1785,7 @@ export function ChatInput({
   // 断链期间发出的读回会失败(catch 吞掉),断链期间被控端 / 另一控制端改的意图其
   // sessions:patched 推送也收不到 —— 恢复连接后必须重读一次,否则 composer 会一直
   // 停在过期引擎上。非 connected → connected 的每次跃迁 +1,驱动下方 effect 重跑。
-  const remoteConnStatus = useRemoteSessionConnection(deviceLinkDeviceId);
+  const remoteConnStatus = useRemoteSessionConnection(deviceLinkDeviceId ?? undefined);
   const [remoteReconnectEpoch, setRemoteReconnectEpoch] = useState(0);
   const remoteWasConnectedRef = useRef(false);
   useEffect(() => {
@@ -1672,7 +1871,7 @@ export function ChatInput({
   // 供应商连接态。effectiveSourceId / sendProviderId / dispatchSend 预检用它。device-link 远程会话 /
   // 草稿用**被控端**供应商目录(隧道); AWB 会话用 Server catalog 合成 ProviderView; 否则本机。
   const localProviders = useProviders();
-  const remoteProviders = useDeviceProviders(deviceLinkDeviceId);
+  const remoteProviders = useDeviceProviders(deviceLinkDeviceId ?? undefined);
   const providers = isAwbSession
     ? awbCatalog.providers
     : deviceLinkDeviceId
@@ -1693,7 +1892,7 @@ export function ChatInput({
   // provider 目录，且真实读取失败时 fail closed。只有结构化 unsupported 才允许旧端回退。
   const { loading: localProvidersLoading } = useConnectedSource(currentModelAgentKind, activeModel);
   const remoteModelListStatus = resolveRemoteModelListStatus({
-    deviceId: deviceLinkDeviceId,
+    deviceId: deviceLinkDeviceId ?? undefined,
     agentKind: currentModelAgentKind,
     cc: ccCaps,
     codex: codexCaps,
@@ -2201,6 +2400,23 @@ export function ChatInput({
           return true;
         }
 
+        // Tab — 填入推荐提示词(编辑器为空 + 推荐激活 + 无修饰键)。
+        // 放在 captureKey 之后:palette 打开时 Tab 归 palette。
+        // 放在 cycle-permission-mode 之前:裸 Tab 不会误触 Shift+Tab 权限轮切。
+        if (
+          event.key === 'Tab' &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.repeat &&
+          !event.isComposing &&
+          acceptPromptRecommendationRef.current()
+        ) {
+          event.preventDefault();
+          return true;
+        }
+
         // cycle-permission-mode (registry 默认 Shift+Tab, 用户可改绑) —— 输入框
         // 聚焦时轮切会话权限模式。放在 captureKey 之后: palette 打开时 Tab 归
         // palette。IME composition / repeat 跳过; 可用模式不足 2 个时不消费,
@@ -2389,6 +2605,9 @@ export function ChatInput({
       if (syntheticRangeEnd !== null && transaction.docChanged) {
         syntheticAtRangeEndRef.current = transaction.mapping.map(syntheticRangeEnd, 1);
       }
+      // 普通输入只通过 showRecommendationOverlay 隐藏 session 级推荐，不销毁它；
+      // 用户把正文重新清空时即可恢复。发送路径会在 clearContent 前同步消费 Store 条目，
+      // 因而不会复活上一轮推荐。
       if (
         !suppressListNormalizationRef.current &&
         !ed.view.composing &&
@@ -2676,9 +2895,12 @@ export function ChatInput({
   // 统一建议面板的插件条目(旧 `+` 菜单口径的并集):可用项可选,无指令或
   // Host 入口或未生效项保留展示但置灰(entry 级 disabled + 原因)。
   const pluginSuggestions = useMemo<ComposerPluginSuggestion[]>(() => {
-    // device-link 远程会话的插件运行在被控端；控制端清单既不代表远端
-    // 已安装状态，选择后也无法用本地 InstalledGhost 解析并插入命令。
-    if (deviceLinkDeviceId) return [];
+    // device-link 会话的插件运行在被控端；控制端清单既不代表远端已安装
+    // 状态，选择后也无法用本地 InstalledGhost 解析并插入命令。fail-closed：
+    // 仅 deviceLinkDeviceId === null（已确认本机）才展示；undefined（所有权
+    // 尚未解析）与 string（远程）一律隐藏，避免 bootstrap/重连窗口期把控制端
+    // 本地插件项泄漏进可能落为远程的会话。
+    if (deviceLinkDeviceId !== null) return [];
     // AWB: runtime is Server-side Claude. Local Cindy ghosts/plugins do not load
     // into the remote process — listing them would be a false selectable surface.
     if (isAwbSession) return [];
@@ -2824,6 +3046,20 @@ export function ChatInput({
     };
   }, [editor]);
 
+  // 附件 / 浏览器评论 / 输入框锁定保持「失效」语义(不同于普通文字输入的暂时隐藏)。
+  // 同步清 ref,避免稳定闭包里的 Tab 在 React 重渲染前填入已隐藏的推荐。
+  useEffect(() => {
+    const activeRecommendation = recommendationRef.current;
+    if (
+      sessionId &&
+      activeRecommendation &&
+      (attachments.length > 0 || browserComments.length > 0 || composerEditorLocked)
+    ) {
+      showRecommendationRef.current = false;
+      dismissPromptRecommendation(sessionId, activeRecommendation.revision);
+    }
+  }, [attachments.length, browserComments.length, composerEditorLocked, sessionId]);
+
   // ── composer-draft-per-session: restore on storageKey change ────────
   // Whenever the parent switches `storageKey` (= `draftKey ?? sessionId`),
   // swap the editor's content to that key's saved draft (or empty if none).
@@ -2862,7 +3098,7 @@ export function ChatInput({
         if (draftDocument && composerDocIsEmpty(editor.state.doc)) {
           isRestoringRef.current = true;
           try {
-            editor.commands.setContent(normalizeComposerDocumentJSON(draftDocument));
+            editor.commands.setContent(normalizeRestoredComposerDraft(draftDocument));
           } finally {
             isRestoringRef.current = false;
           }
@@ -2873,6 +3109,7 @@ export function ChatInput({
       editorDataOwnerRef.current = dataOwnerAtTransition;
       // composer-draft-mount-race 修复 (issue #40):放行后续 onUpdate 写 store。
       hasHydratedRef.current = true;
+      setComposerHydrationGeneration((generation) => generation + 1);
       if (
         focusOnStorageKeyChangeRef.current &&
         !disableAutofocusRef.current &&
@@ -2922,7 +3159,7 @@ export function ChatInput({
       try {
         const draft = storageKey !== undefined ? getComposerDraft(storageKey) : undefined;
         if (draft?.text) {
-          editor.commands.setContent(normalizeComposerDocumentJSON(draft.text));
+          editor.commands.setContent(normalizeRestoredComposerDraft(draft.text));
         } else {
           editor.commands.clearContent();
         }
@@ -2934,6 +3171,7 @@ export function ChatInput({
       editorDataOwnerRef.current = dataOwnerAtTransition;
       storageKeyTransitionRecoveryRef.current = null;
       hasHydratedRef.current = true;
+      setComposerHydrationGeneration((generation) => generation + 1);
 
       // Reset history-browse bookkeeping when switching sessions —
       // arrow-key history was relative to the previous session.
@@ -2990,7 +3228,7 @@ export function ChatInput({
       // "编辑器为空"一律折叠成 null。两侧判空口径必须一致,否则每次外部草稿通知都
       // 会拿一份空文档整段 setContent:doc 被原地重建,所有按位置存活的状态(语音
       // 草稿锚点等)被迫跨整篇映射(#720 后语音录音时首行多一个空行的成因)。
-      const draftDocument = draft.text ? normalizeComposerDocumentJSON(draft.text) : null;
+      const draftDocument = normalizeRestoredComposerDraft(draft.text);
       const normalizedDraftText =
         draftDocument && tiptapDocHasContent(draftDocument) ? draftDocument : null;
       const textUnchanged =
@@ -3014,10 +3252,31 @@ export function ChatInput({
     });
   }, [editor, storageKey]);
 
+  // device-link 归属解析成「已确认远程」后补剥 Host capability 芯片。草稿恢复
+  // 效果依赖 [editor, storageKey],归属从 undefined(未解析)→ 远程 string 时不会
+  // 重跑,而 normalizeRestoredComposerDraft 在未解析阶段保留了芯片(不能把已存本机
+  // 草稿的芯片当远程剥掉);这里监听归属转译,一旦确认远程就把当前编辑器内容里残留
+  // 的 Host 芯片剥掉,避免发送路径被 TARGET_UNAVAILABLE 拦截、逼用户手动删芯片。
+  const prevConfirmedRemoteRef = useRef<boolean>(false);
+  useEffect(() => {
+    const isConfirmedRemote = !!remoteHostId || typeof deviceLinkDeviceId === 'string';
+    const becameRemote = isConfirmedRemote && !prevConfirmedRemoteRef.current;
+    prevConfirmedRemoteRef.current = isConfirmedRemote;
+    if (!becameRemote || !editor) return;
+    const doc = editor.getJSON();
+    if (!composerDocumentContainsHostCapabilityChip(doc)) return;
+    isRestoringRef.current = true;
+    try {
+      editor.commands.setContent(stripHostCapabilityChips(doc));
+    } finally {
+      isRestoringRef.current = false;
+    }
+  }, [editor, remoteHostId, deviceLinkDeviceId]);
+
   // Plugin page routed entry: wait until the editor has hydrated its existing
-  // draft, then reuse the same placement path as the in-composer selectors.
-  // Command and Host-capability Plugins intentionally use separate handoff
-  // fields because only commands expand through `ghost_call`.
+  // draft, then reuse the exact same insertion/focus path as the in-composer
+  // `$` / `+` selectors. This preserves body text and replaces an existing
+  // Plugin command instead of treating the command as prefilled plain text.
   useEffect(() => {
     if (!editor || !storageKey || !hasHydratedRef.current) return;
     const draft = getComposerDraft(storageKey);
@@ -3045,6 +3304,24 @@ export function ChatInput({
       const ghost = ghostsForCommand.find(
         (candidate) => candidate.manifest.id === draft.pendingHostCapabilityGhostId,
       );
+      // 远程/未解析归属不恢复 Host capability 芯片(与 `+` 菜单和发送路径的
+      // fail-closed 同口径):SSH(remoteHostId)或 device-link(deviceLinkDeviceId
+      // !== null,含未解析)会话若恢复芯片,发送时会被 TARGET_UNAVAILABLE 拦截,
+      // 阻塞用户发送正文。仅已确认本机(deviceLinkDeviceId === null 且无
+      // remoteHostId)才恢复,否则静默丢弃芯片意图。
+      const dlDeviceId = deviceLinkDeviceIdRef.current;
+      const canPlaceHostCapability =
+        !remoteHostIdRef.current && dlDeviceId === null;
+      // 归属未解析(deviceLinkDeviceId === undefined)且非 SSH 时延后决定:不清除
+      // pendingHostCapabilityGhostId,等归属解析后 effect 重跑。若此时清除,
+      // 后续解析成本机也无法恢复芯片,Host 插件(如 iOS Simulator)的"使用"
+      // handoff 会静默丢失。
+      // SSH(remoteHostId 已解析)时:即使 dlDeviceId === undefined,SSH 会话
+      // 永远无法放置 Host capability 芯片,直接清除 pendingHostCapabilityGhostId,
+      // 避免残留芯片在后续依赖变化时延迟插入已失效的能力。
+      if (dlDeviceId === undefined && !remoteHostIdRef.current) {
+        return;
+      }
       saveComposerDraft(
         storageKey,
         {
@@ -3054,7 +3331,9 @@ export function ChatInput({
         },
         { silent: true },
       );
-      if (ghost) placeHostCapabilityAtComposerStart(editor, ghost, installedGhosts);
+      if (ghost && canPlaceHostCapability) {
+        placeHostCapabilityAtComposerStart(editor, ghost, installedGhosts);
+      }
       return;
     }
 
@@ -3068,7 +3347,7 @@ export function ChatInput({
       { silent: true },
     );
     focusComposerEndNextFrame(editor);
-  }, [editor, ghostsForCommand, installedGhosts, storageKey]);
+  }, [editor, ghostsForCommand, installedGhosts, storageKey, deviceLinkDeviceId, remoteHostId]);
 
   // browser-comment-chip:挂载 / 会话切换时从草稿恢复评论胶囊。
   useEffect(() => {
@@ -3265,7 +3544,7 @@ export function ChatInput({
           skipAgentSkills: isRemoteSession && !isAwbSession,
           sessionId,
         },
-        deviceLinkDeviceId,
+        deviceLinkDeviceId ?? undefined,
       )
         .then((cmds) => {
           if (slashCommandLoadSeqRef.current === seq) {
@@ -3969,17 +4248,11 @@ export function ChatInput({
       if (selectedItem.type === 'file-picker') return;
       if (selectedItem.type === 'plugin-command') {
         if (!selectedItem.pluginId) return;
-        const ghost = filterGhostsForWorkdir(
-          installedGhostsRef.current,
-          workingDirRef.current,
-        ).find((candidate) => candidate.manifest.id === selectedItem.pluginId);
+        const ghost = installedGhostsRef.current.find(
+          (candidate) => candidate.manifest.id === selectedItem.pluginId,
+        );
         if (!ghost?.enabled) return;
-        const useHostCapability =
-          !ghost.manifest.command &&
-          !remoteHostId &&
-          !deviceLinkDeviceId &&
-          hostCapabilityForGhost(ghost) !== null;
-        if (!ghost.manifest.command && !useHostCapability) return;
+
         editor
           .chain()
           .focus()
@@ -3988,11 +4261,16 @@ export function ChatInput({
             return true;
           })
           .run();
+
         if (ghost.manifest.command) {
           placeGhostAtComposerStart(editor, ghost, installedGhostsRef.current);
         } else {
-          placeHostCapabilityAtComposerStart(editor, ghost, installedGhostsRef.current);
+          const hostCap = hostCapabilityForGhost(ghost);
+          if (hostCap) {
+            placeHostCapabilityAtComposerStart(editor, ghost, installedGhostsRef.current);
+          }
         }
+
         closeAtPanel();
         return;
       }
@@ -4053,10 +4331,8 @@ export function ChatInput({
     },
     [
       closeAtPanel,
-      deviceLinkDeviceId,
       editor,
       effectiveAt,
-      remoteHostId,
       resolveEffectiveAtRange,
       setSyntheticAtAnchor,
     ],
@@ -4164,6 +4440,11 @@ export function ChatInput({
       if (!finishAgentSendDispatch) return;
       draftSaveSchedulerRef.current?.flush();
       dispatchSendInFlightKeysRef.current.add(sendInFlightKey);
+      // 发送新消息时立即递增 turnGen，并在任何 await / clearContent 前消费来源 session
+      // 的推荐：旧 Promise 不能落地，正文程序化清空时也不会闪回上一轮推荐。
+      turnGenRef.current += 1;
+      showRecommendationRef.current = false;
+      if (sourceSessionId) dismissPromptRecommendation(sourceSessionId);
       // Local/SSH lock the live composer only while the click-time document
       // is still on screen (reference hydration / preflight). After the
       // optimistic clear, the editor must stay editable for the next message.
@@ -4193,15 +4474,14 @@ export function ChatInput({
           serializedContent = serializeEditorContent(editor);
         }
         const {
-          text: serializedEditorText,
+          text: editorText,
           mentions,
           hasQuotes,
           agentReferences: serializedAgentReferences,
           pastedTextRanges,
           slashCommandRanges,
-          hostCapability: serializedHostCapability,
+          hostCapability,
         } = serializedContent;
-        let editorText = serializedEditorText;
         let agentReferences = serializedAgentReferences;
         const attachmentsForSend = optimisticallyClearRemoteComposer
           ? attachmentsBeforeOptimisticClear
@@ -4209,46 +4489,8 @@ export function ChatInput({
         const commentsForSend = optimisticallyClearRemoteComposer
           ? commentsBeforeOptimisticClear
           : [...browserCommentsRef.current];
-        // Resolve the structured capability atom against the current enabled,
-        // workdir-scoped Plugin roster. Draft data is presentation state only;
-        // it cannot grant a Host route after the Plugin is disabled/uninstalled.
-        const eligibleGhosts = filterGhostsForWorkdir(
-          installedGhostsRef.current,
-          workingDirRef.current,
-        );
-        const canUseLocalHostCapability = !remoteHostId && !deviceLinkDeviceId;
-        const hostCapabilityGhost =
-          serializedHostCapability && canUseLocalHostCapability
-            ? (eligibleGhosts.find(
-                (candidate) =>
-                  candidate.enabled &&
-                  candidate.manifest.id === serializedHostCapability.ghostId &&
-                  hostCapabilityForGhost(candidate) === serializedHostCapability.capability,
-              ) ?? null)
-            : null;
-        if (serializedHostCapability && !hostCapabilityGhost) {
-          toast.warning(t('newChat.pluginSetup.error.TARGET_UNAVAILABLE'));
-          return;
-        }
-        const hostCapability =
-          serializedHostCapability && hostCapabilityGhost
-            ? {
-                capability: serializedHostCapability.capability,
-                ghostId: hostCapabilityGhost.manifest.id,
-                name: hostCapabilityGhost.manifest.name,
-              }
-            : null;
-        // A capability chip is metadata, not an automatic visible prefix. Use
-        // the localized default only when the user sent the chip by itself;
-        // otherwise preserve their body byte-for-byte and avoid duplication.
-        if (hostCapability && !editorText.trim()) {
-          editorText =
-            hostCapability.capability === 'ios-simulator'
-              ? t('rightSidebar.iosSimulator.startPrompt')
-              : hostCapability.name;
-        }
         if (
-          !serializedHostCapability &&
+          !hostCapability &&
           isPlanModeComposerCommandText(
             editorText,
             planModeEntry !== undefined,
@@ -4305,8 +4547,9 @@ export function ChatInput({
         // (截图在下方并入 filesToSend,与文本块里的 "attached as a labeled image"
         // caption 对应)。
         const text = formatBrowserCommentsForSend(commentsForSend, editorText);
-        // Allow send if there is text OR attachments(纯引用 / 纯评论无输入也可发送)
-        if (!text && attachmentsForSend.length === 0) return;
+        // Allow send if there is text, attachments, or a host-capability chip
+        // (host-capability chips carry routing metadata but no visible text).
+        if (!text && attachmentsForSend.length === 0 && !hostCapability) return;
 
         // device-link 模型清单未结算或真实读取失败时禁止发送。模型选择器会同步显示
         // loading / error；这里兜住快捷键、语音等间接派发入口，避免旧快照继续路由。
@@ -4388,19 +4631,45 @@ export function ChatInput({
         // 追加"必须走 cindy 总机"的机器指令;未命中原样发送。
         // 读取 useInstalledGhosts 的最新窗口级快照。ghosts:changed 会原子更新
         // 该快照;发送路径无需同步 IPC,仍按当前工作目录执行同一禁用判定。
+        const eligibleGhosts = filterGhostsForWorkdir(
+          installedGhostsRef.current,
+          workingDirRef.current,
+        );
         const ghostCommandWord = parseGhostCommandWord(text);
-        const usedGhost = hostCapabilityGhost
-          ? hostCapabilityGhost
-          : ghostCommandWord
-            ? findGhostByCommand(eligibleGhosts, ghostCommandWord)
-            : null;
-        const textToSend = hostCapability
-          ? expandHostCapabilityInvocation(
-              text,
-              hostCapability,
-              t('rightSidebar.iosSimulator.startPrompt'),
-            )
-          : expandGhostCommand(text, eligibleGhosts);
+        // Host-capability 芯片同样计入最近插件使用(与 $command 路径对齐)：
+        // 从 eligibleGhosts 解析出仍有效(启用 + workdir + manifest 一致 + 非远程会话)
+        // 的 host 插件对象交给 usedGhost，使发送后 markUsed 能更新该插件的最近使用排序。
+        const hostCapabilityGhost =
+          hostCapability !== undefined && !remoteHostId && deviceLinkDeviceId === null
+            ? eligibleGhosts.find(
+                (g) =>
+                  g.manifest.id === hostCapability.ghostId &&
+                  g.enabled &&
+                  hostCapabilityForGhost(g) === hostCapability.capability,
+              )
+            : undefined;
+        const usedGhost = ghostCommandWord
+          ? findGhostByCommand(eligibleGhosts, ghostCommandWord)
+          : (hostCapabilityGhost ?? null);
+        const textToSend = expandGhostCommand(text, eligibleGhosts);
+        // 发送前校验 host-capability 插件仍处于启用且 workdir 可用的状态。
+        // 若用户在插入芯片后停用/卸载了该插件，芯片内序列化的 ghostId/capability
+        // 已失时效，不应再展开 Host 路由指令（fail-closed）。
+        // 额外收口(remote session + manifest 一致性)：
+        //   - SSH(remoteHostId)/device-link(deviceLinkDeviceId) 远程会话不展开控制端 Host 路由；
+        //     deviceLinkDeviceId 仅 null（已确认本机）放行，undefined（所有权未解析）fail-closed；
+        //   - 插件更新后芯片保留旧 capability 时，manifest 当前声明必须仍匹配才放行。
+        const isHostCapabilityValid = hostCapabilityGhost !== undefined;
+        // 校验失败(插件停用/卸载/超 workdir/远程会话)时不静默退化为普通文本发送:
+        // 芯片承载的是用户选择的能力路由意图,退化发送会丢失 Host 路由,仅芯片消息还会
+        // 以空文本派发,静默丢弃用户意图。直接提示并拦截,让用户修复插件状态后重发。
+        if (hostCapability && !isHostCapabilityValid) {
+          toast.warning(t('newChat.pluginSetup.error.TARGET_UNAVAILABLE'));
+          return;
+        }
+        const routedText = hostCapability
+          ? expandHostCapabilityInvocation(textToSend, hostCapability, hostCapability.name)
+          : textToSend;
         const sendSnapshot = captureComposerSendSnapshot(
           editor.getJSON(),
           latestAttachmentsRef.current,
@@ -4549,11 +4818,6 @@ export function ChatInput({
                   attachments: [...next.attachments],
                   quotes: existing?.quotes ?? [],
                   browserComments: [...next.browserComments],
-                  ...(existing?.pendingGhostId ? { pendingGhostId: existing.pendingGhostId } : {}),
-                  ...(existing?.pendingHostCapabilityGhostId
-                    ? { pendingHostCapabilityGhostId: existing.pendingHostCapabilityGhostId }
-                    : {}),
-                  ...(existing?.focusAtEnd ? { focusAtEnd: true } : {}),
                 },
                 { silent: true, preserveRemoteOptimisticRecovery: true },
               );
@@ -4770,7 +5034,7 @@ export function ChatInput({
             effortForSend = coordinator.getCommittedEffort(sessionId) ?? activeEffort;
           }
           result = await onSend(
-            textToSend,
+            routedText,
             activeModel,
             effortForSend,
             activePermissionMode,
@@ -4835,10 +5099,10 @@ export function ChatInput({
       remoteModelListStatus,
       confirmDialog,
       navigate,
-      slashCommandsReady,
-      mergedCommands,
       planModeEntry,
       captureSendFocusForRestore,
+      slashCommandsReady,
+      mergedCommands,
     ],
   );
   useEffect(() => {
@@ -4852,6 +5116,31 @@ export function ChatInput({
     },
     [onQueueSteer],
   );
+
+  const acceptPromptRecommendation = useCallback((): boolean => {
+    if (
+      !editor ||
+      editor.isDestroyed ||
+      !showRecommendationRef.current ||
+      !recommendedPromptRef.current ||
+      !composerFullyEmptyRef.current() ||
+      composerMutationLockedRef.current
+    ) {
+      return false;
+    }
+    const prompt = recommendedPromptRef.current;
+    const activeRecommendation = recommendationRef.current;
+    // 与 Tab 接受保持同一消费顺序：先撤 overlay，再同步写入正文，让本次点击
+    // 复用完整发送链；若后续预检失败，推荐词仍作为普通草稿留在输入框供重试。
+    showRecommendationRef.current = false;
+    if (sessionId && activeRecommendation) {
+      dismissPromptRecommendation(sessionId, activeRecommendation.revision);
+    }
+    editor.view.dispatch(editor.state.tr.insertText(prompt));
+    editor.commands.focus('end');
+    return true;
+  }, [editor, sessionId]);
+  acceptPromptRecommendationRef.current = acceptPromptRecommendation;
 
   const handleClickSend = useCallback(
     async (deliveryMode: MessageDeliveryMode = 'queue') => {
@@ -4955,7 +5244,7 @@ export function ChatInput({
   const modelFastSupported = useCallback(
     (targetModelId: string, providerId: string | null): boolean =>
       resolveFastSupported({
-        deviceId: deviceLinkDeviceId,
+        deviceId: deviceLinkDeviceId ?? undefined,
         deviceProviders: remoteProviders.providers,
         localProviders: localProviders.providers,
         capabilities:
@@ -5014,13 +5303,10 @@ export function ChatInput({
         opts.remoteDeviceId ?? getSessionDeviceId(sessionId) ?? deviceLinkDeviceId;
       const markModelChoice = opts.markModelChoice === true;
       if (!remoteDeviceId) {
-        const vendor =
-          agentKind === 'codex'
-            ? 'codex'
-            : agentKind === 'pi'
-              ? 'pi'
-              : 'cc';
-        const persistPrefs = markModelChoice ? patchVendorPrefs : patchVendorPrefsPreservingModelChoice;
+        const vendor = agentKind === 'codex' ? 'codex' : agentKind === 'pi' ? 'pi' : 'cc';
+        const persistPrefs = markModelChoice
+          ? patchVendorPrefs
+          : patchVendorPrefsPreservingModelChoice;
         persistPrefs(vendor, {
           // 换模才带配对并打标记。本机只改思考档 / Fast 不写回活动模型,
           // 避免未打标用户把区域默认改成当前任务模型。
@@ -5101,9 +5387,9 @@ export function ChatInput({
         });
         return;
       }
-      const sourceRemoteDeviceId = sessionId
+      const sourceRemoteDeviceId = (sessionId
         ? (deviceLinkDeviceId ?? getSessionDeviceId(sessionId))
-        : deviceLinkDeviceId;
+        : deviceLinkDeviceId) ?? undefined;
       const persisted = await persistFastModeChange(enabled, {
         remoteDeviceId: sourceRemoteDeviceId,
       });
@@ -5277,7 +5563,7 @@ export function ChatInput({
             : !!providerId &&
               !!modelMemory &&
               resolveFastSupported({
-                deviceId: deviceLinkDeviceId,
+                deviceId: deviceLinkDeviceId ?? undefined,
                 deviceProviders: remoteProviders.providers,
                 localProviders: localProviders.providers,
                 capabilities:
@@ -5351,7 +5637,7 @@ export function ChatInput({
             {
               activeProviderId: providerId,
               memoryProviderId: providerId,
-              remoteDeviceId: deviceLinkDeviceId,
+              remoteDeviceId: deviceLinkDeviceId ?? undefined,
               agentKind: targetAgentKind,
               markModelChoice: true,
             },
@@ -5400,7 +5686,7 @@ export function ChatInput({
           {
             activeProviderId: providerId,
             memoryProviderId: providerId,
-            remoteDeviceId: deviceLinkDeviceId,
+            remoteDeviceId: deviceLinkDeviceId ?? undefined,
             agentKind: targetAgentKind,
             markModelChoice: true,
           },
@@ -6315,7 +6601,11 @@ export function ChatInput({
         if (sessionId) {
           await sessionService.update(sessionId, { workingDir: folderPath });
         }
-        // Server succeeded → update UI
+        // Server succeeded → update UI。只有真实的同 session 目录修改才作废推荐；
+        // session 切换时 initialWorkingDir 水合不走这里，不能误删目标 session 的缓存。
+        turnGenRef.current += 1;
+        showRecommendationRef.current = false;
+        if (sessionId) dismissPromptRecommendation(sessionId);
         setWorkingDir(folderPath);
         onWorkingDirChange?.(folderPath);
       } catch {
@@ -6327,7 +6617,25 @@ export function ChatInput({
 
   const hasMessage = !isEditorEmpty(editor);
   renderSnapshotRef.current = composerRenderSnapshot(trigger, hasMessage);
-  const canSend = hasMessage || hasAttachments || browserComments.length > 0;
+  const hasComposerPayload = hasMessage || hasAttachments || browserComments.length > 0;
+  // 推荐 overlay 的可见判据 —— overlay 与 Tab 接受共用同一函数。
+  // 本仓 composer 无语音输入,hasVoiceDraftText 判据整条去掉(不是传 false)。
+  const showRecommendationOverlay = shouldShowComposerPromptRecommendation({
+    enabled: recommendationEnabled,
+    hydrated:
+      hasHydratedRef.current &&
+      storageKeyForDraftRef.current === storageKey &&
+      !isRestoringRef.current,
+    prompt: recommendedPrompt,
+    hasMessage,
+    hasAttachments,
+    hasBrowserComments: browserComments.length > 0,
+    mutationLocked: composerEditorLocked,
+  });
+  // handleKeyDown 的稳定闭包只按真实可见性接受 Tab,避免隐藏推荐被误填入。
+  showRecommendationRef.current = showRecommendationOverlay;
+  // 可见推荐本身就是一次可发送输入:按钮点击时会先把它同步写入正文,再走现有发送链。
+  const canSend = hasComposerPayload || showRecommendationOverlay;
   const sendButtonDisabled = Boolean(
     disabled ||
     // 空態:当前 agent 无已连接来源 → Send 禁用(设计 Q7NYAD「send 置灰」),引导用户先去连接来源。
@@ -6740,14 +7048,50 @@ export function ChatInput({
 
             {/* Editor — 用负 margin 向右破出容器的 px-[11px],让 scrollbar 贴到圆角边;
              内层 ProseMirror 加 pr-[11px] 作为文字 gutter,视觉上文字宽度与原先一致。 */}
-            <EditorContent
-              editor={editor}
-              className={cn(
-                'w-[calc(100%+11px)] -mr-[11px]',
-                // Disabled gets the same visual cue as the old textarea
-                composerEditorLocked && 'cursor-not-allowed opacity-60',
-              )}
-            />
+              <div
+                className="relative w-full"
+                // 推荐词生效时由 CSS 关掉原生 placeholder,避免两行字叠在一起。
+                data-recommendation-active={showRecommendationOverlay ? 'true' : undefined}
+              >
+                <EditorContent
+                  editor={editor}
+                  className={cn(
+                    'w-[calc(100%+11px)] -mr-[11px]',
+                    // Disabled gets the same visual cue as the old textarea
+                    composerEditorLocked && 'cursor-not-allowed opacity-60',
+                  )}
+                />
+                {/* 字号 / 行高 / 颜色与原生 placeholder 对齐,单行截断防止长句撑高输入框。
+                    py-[3px] 是镜像 .ProseMirror 的 py-[3px]:它的 -my-[3px] 会穿过这里
+                    向外折叠(relative 不建立 BFC),于是 .ProseMirror 的 border box 贴在本
+                    容器顶边、正文被自身 padding 推低 3px。overlay 不跟着补这 3px 就会高一行边距。 */}
+                {showRecommendationOverlay && (
+                  <div
+                    className={cn(
+                      'pointer-events-none absolute left-0 top-0 inline-flex max-w-full min-w-0 items-center py-[3px]',
+                      'text-15 leading-[1.467] font-normal',
+                      'text-[var(--chat-input-placeholder-subtle)]',
+                    )}
+                  >
+                    <span className="min-w-0 truncate" aria-hidden="true">
+                      {recommendedPrompt}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`${t('newChat.chatInput.recommendationShortcut')}: ${recommendedPrompt ?? ''}`}
+                      className={cn(
+                        'pointer-events-auto ml-1 inline-flex h-4 min-w-[22px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-current',
+                        'bg-transparent px-0.5 text-11 font-normal leading-none text-inherit',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
+                      )}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={acceptPromptRecommendation}
+                    >
+                      {t('newChat.chatInput.recommendationShortcut')}
+                    </button>
+                  </div>
+                )}
+            </div>
 
             {inSessionGoalEnabled && (
               <NewGoalDialog
@@ -6857,7 +7201,7 @@ export function ChatInput({
                   permissionMode={activePermissionMode}
                   onPermissionModeChange={handlePermissionModeChange}
                   vendorKey={vendorKey}
-                  deviceId={deviceLinkDeviceId}
+                  deviceId={deviceLinkDeviceId ?? undefined}
                   capabilitiesOverride={
                     isAwbSession ? awbCatalog.capabilities : null
                   }
@@ -6922,7 +7266,7 @@ export function ChatInput({
                           }
                         : undefined
                     }
-                    deviceId={deviceLinkDeviceId}
+                    deviceId={deviceLinkDeviceId ?? undefined}
                     // AWB: inject Server catalog so ModelSelector does not use empty local providers.
                     providersOverride={
                       isAwbSession ? awbCatalog.providers : undefined
@@ -6974,7 +7318,7 @@ export function ChatInput({
                   {showSecondaryStop && (
                     <SendButton
                       disabled={false}
-                      onClick={onStop ?? (() => {})}
+                      onClick={handleStop}
                       isStreaming
                       visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                     />
@@ -6983,7 +7327,7 @@ export function ChatInput({
                     {mainSlotIsStop ? (
                       <SendButton
                         disabled={false}
-                        onClick={onStop ?? (() => {})}
+                        onClick={handleStop}
                         isStreaming
                         visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                       />
