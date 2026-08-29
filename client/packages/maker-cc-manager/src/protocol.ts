@@ -49,6 +49,13 @@
  * 0.0.23: MCP server 名 cindy_memory → beatrice_memory,并把它加进
  * CALLBACK_MCP_SERVERS —— AWB 会话的记忆读写透传回桌面执行。旧 daemon 不给
  * beatrice_memory 注入回连坐标,会把它整个摘掉。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.24: CALLBACK_MCP_SERVERS 增加 beatrice_scheduler / beatrice_helper /
+ * beatrice_docs —— AWB 会话接通自动化任务、会话查询与文档工坊,三者都透传回桌面
+ * 执行。同时 cindy_scheduler / cindy_helper / cindy_docs 改名为 beatrice_ 前缀
+ * (helper 的线上名此前是 beatrice_issue,现让位给独立的提 issue server)。
+ * 旧 daemon 不认这三个名字、不给它们注入回连坐标,节点上起的是只会失败的空壳,
+ * 所以必须 bump 让桌面触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 4 as const;
 
@@ -59,7 +66,7 @@ export const PROTOCOL_VERSION = 4 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.23' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.24' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把

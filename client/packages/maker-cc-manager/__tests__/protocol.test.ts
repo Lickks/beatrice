@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CALLBACK_MCP_SERVERS,
   CC_MGR_BUNDLE_VERSION,
   PROTOCOL_VERSION,
   METHODS,
@@ -24,8 +25,36 @@ describe('protocol constants', () => {
     expect(PROTOCOL_VERSION).toBe(4);
   });
 
+  /**
+   * 这条不是"验版本号写对没",而是**改动 wire 契约时的提醒闸**:desktop 用
+   * CC_MGR_BUNDLE_VERSION(不是 bundle sha)判断远端 daemon 要不要升级。往
+   * CALLBACK_MCP_SERVERS 加 server、改 server 名、加 RPC 方法却忘了 bump,
+   * 结果是旧 daemon 照常跑、不认新名字 —— 节点上起的是只会失败的空壳,而且
+   * 没有任何报错指向版本。
+   *
+   * 所以这个断言**故意写死**:改了契约就会红,提醒你连同版本号一起改。
+   * 改完记得把这里的期望值也跟上(0.0.23 那次就漏了,红了一段时间没人管)。
+   */
   it('bumps the daemon bundle when the wire contract changes', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.22');
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.24');
+  });
+
+  /**
+   * 回连名单里的每一个 server,节点侧空壳都要认(parseServerArg 按同一份名单
+   * 校验)、daemon 都要注入回连坐标。名单是三方(desktop / daemon / bundle)的
+   * 唯一事实源,这里钉住它的内容,漏加漏删都会红。
+   */
+  it('回连名单包含全部需要桌面执行的能力', () => {
+    expect([...CALLBACK_MCP_SERVERS].sort()).toEqual([
+      'beatrice_browser',
+      'beatrice_computer',
+      'beatrice_docs',
+      'beatrice_helper',
+      'beatrice_host',
+      'beatrice_issue',
+      'beatrice_memory',
+      'beatrice_scheduler',
+    ]);
   });
 
   it('listTools 回连短超时,callTool 仍给长超时,且 bundle 略长于 daemon', () => {
