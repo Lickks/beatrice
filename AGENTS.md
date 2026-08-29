@@ -78,6 +78,8 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 
 ### 方案怎么写
 
+**先说人话，再谈代码。** 开头一两句白话讲清「现在会发生什么、为什么会这样、改完变成什么样」，让不看代码也能拍板。代码里的名字（变量、函数、事件、文件）只在需要定位时出现，不要拿它们当解释工具；非用不可时后面跟一句人话翻译。简洁但看不懂，等于没给方案。
+
 短、能拍板即可，不要写成实施清单。只讲三件事：
 
 1. **方案**：准备怎么做；有分叉时给推荐项
@@ -358,6 +360,9 @@ pnpm --filter desktop run dev
 ## AWB 会话注意
 
 - AWB 会话 `remoteHostId === 'awb'`，模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
-- **`ssh://host/dir` 项目本质仍是 AWB 项目**：Claude 跑在 Server 建的 scratch 工作区里，消耗同一份订阅，只是用 `beatrice_ssh` 工具去操作那台远程机器 —— 不是「Claude 跑在用户另一台机器上」。判断会话是否跑在 Server 上用 `isAwbBackedSession`（`awb-cc.ts` 侧等价写法 `isAwbRemoteHostId(host) || sshCwd`），**不要只判 `remoteHostId === 'awb'`**，那会把 SSH 项目漏掉（它的 `remoteHostId` 是 ssh host id）。凡是「这台机器归不归 Beatrice 管」的决策——原生记忆抑制、env 注入、凭证边界——都按 AWB-backed 判，不按 `remoteHostId` 字面判
+- **SSH 项目也是 AWB 项目，加功能 / 修 bug 必须两种都覆盖（强制）**：`ssh://host/dir` 项目的 Claude 同样跑在 Server 建的 scratch 工作区里、烧同一份订阅，只是多用 `beatrice_ssh` 工具去操作那台远程机器 —— 不是「Claude 跑在用户另一台机器上」。两者唯一的区别是 `remoteHostId`：AWB 项目是 `'awb'`，SSH 项目是 ssh host id。
+  - 做完一个改动要自问一句：**SSH 会话走到这里会怎样？** 只在 AWB 会话上验过不算验完
+  - 判定写法用 `isAwbBackedSession`（`awb-cc.ts` 侧等价写法 `isAwbRemoteHostId(host) || sshCwd`），**不要写 `remoteHostId === 'awb'`** —— 那会把 SSH 项目整类漏掉
+  - 凡是「这台机器归不归 Beatrice 管」的决策——原生记忆抑制、env 注入、凭证边界、工作区解析——一律按 AWB-backed 判，不按 `remoteHostId` 字面判
 - 切模型：只落本地 sessions 表，下次 cc-mgr spawn / send 的 createOpts 带上，不要当 AWB 主路径去调 `maker.setModel`
 - 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效
