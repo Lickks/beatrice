@@ -31,7 +31,7 @@ import { detectSensitivePath } from '../security/sensitivePath.js';
 import { awbReadFile, parseAwbWorkdir } from './fsBridge.js';
 import {
   captureAwbCredentialsContext,
-  isAwbCredentialsContextCurrent,
+  isAwbCredentialsIdentityCurrent,
   readAwbSessionCredentials,
   type AwbCredentialsContext,
 } from './store.js';
@@ -389,7 +389,11 @@ export async function finalizeAwbRemoteTurnChangeCapture(
   pending.finalized = true;
   pendingBySession.delete(sessionId);
 
-  if (!isAwbCredentialsContextCurrent(pending.credentialsContext)) {
+  // 身份闸(operator + node)而非 generation:node token 每 15 分钟续期一次,按
+  // generation 判会把跨越续期的长回合整轮丢掉 —— 用户看到的是"明明编辑了,消息
+  // 末尾的改动文件列表却是空的"。真换账号才丢:AWB 的 workspace 路径随身份变,
+  // 换人之后 after 读到的是另一个账号同名 workspace 的内容,不能落进旧会话。
+  if (!isAwbCredentialsIdentityCurrent(pending.credentialsContext)) {
     pending.workspaceLease?.finish();
     return;
   }
@@ -397,7 +401,7 @@ export async function finalizeAwbRemoteTurnChangeCapture(
   try {
     if (terminalState === 'partial') addIncomplete(pending, 'turn-failed');
     const unifiedDiff = await buildCapturedPatch(pending);
-    if (!isAwbCredentialsContextCurrent(pending.credentialsContext)) {
+    if (!isAwbCredentialsIdentityCurrent(pending.credentialsContext)) {
       pending.workspaceLease?.finish();
       return;
     }

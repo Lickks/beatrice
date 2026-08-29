@@ -203,6 +203,19 @@ export function isAwbCredentialsContextCurrent(
   return context.generation === credentialsGeneration;
 }
 
+/**
+ * 身份是否还是同一个(operator + node),而不是"凭据有没有换过一次"。
+ * node token TTL 只有 15 分钟,续期会 bump generation —— 跨越一次续期的长回合
+ * 用 `isAwbCredentialsContextCurrent` 判会被当成换了账号。跨 turn 的长任务判
+ * 身份用这个;单次 RPC 那种秒级操作继续用 generation 就够。
+ */
+export function isAwbCredentialsIdentityCurrent(
+  context: Pick<AwbCredentialsContext, 'endpointId'>,
+): boolean {
+  const credentials = readAwbSessionCredentials();
+  return credentials ? awbCacheEndpointId(credentials) === context.endpointId : false;
+}
+
 export function readAwbCredentialsGeneration(): number {
   return credentialsGeneration;
 }
