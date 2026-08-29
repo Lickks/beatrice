@@ -50,6 +50,7 @@ import {
 } from './sessionAutoTitle.js';
 import { generatePromptPrediction } from './promptPrediction.js';
 import { wasPromptPredictionSessionStopped } from './promptPredictionStopLedger.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 
 const log = createLogger('maker-ipc/title');
 
@@ -375,6 +376,18 @@ export interface RegisterMakerTitleIpcOptions {
   isSessionTurnPendingCompletion?: (sessionId: string) => boolean;
 }
 
+/**
+ * 上游按「有 remoteHostId = 本机够不到这个会话」一律禁预测。Beatrice 的会话都由
+ * Server 承载(AWB 或 ssh:// 项目),素材和 one-shot 调用走的是同一条 maker 链路,
+ * 按字面判 remoteHostId 会把预测整条挡死。只拦真正够不到的远程(device-link 等)。
+ */
+function predictionRemoteBlocked(row: {
+  remoteHostId: string | null;
+  workingDir: string | null;
+}): boolean {
+  return !!row.remoteHostId && !isAwbBackedSession(row.workingDir, row.remoteHostId);
+}
+
 async function predictPromptForCompletedRevision(
   request: PredictPromptRequest,
   options: RegisterMakerTitleIpcOptions,
@@ -397,7 +410,7 @@ async function predictPromptForCompletedRevision(
     .where(eq(sessions.id, sessionId));
   if (
     !sessionRow ||
-    sessionRow.remoteHostId ||
+    predictionRemoteBlocked(sessionRow) ||
     sessionRow.source === 'review' ||
     sessionRow.status === 'deleted' ||
     sessionRow.lastTurnEndedAt !== completionRevision ||
@@ -466,7 +479,7 @@ async function predictPromptForCompletedRevision(
       .where(eq(sessions.id, sessionId));
     if (
       !latestSessionRow ||
-      latestSessionRow.remoteHostId ||
+      predictionRemoteBlocked(latestSessionRow) ||
       latestSessionRow.source === 'review' ||
       latestSessionRow.status === 'deleted' ||
       latestSessionRow.lastTurnEndedAt !== completionRevision ||

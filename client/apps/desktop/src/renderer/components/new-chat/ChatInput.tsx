@@ -289,6 +289,7 @@ import { useProviders } from '@/hooks/useProviders';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import {
   awbAttachmentWorkdir,
+  isAwbBackedSession,
   isAwbRemoteHostId,
   reconstructSshProjectWorkingDir,
 } from '@/../shared/awbProfile';
@@ -1140,7 +1141,14 @@ export function ChatInput({
     if (deviceLinkDeviceId === undefined || runtimeAgentKind == null || !hasPredictionMessages) {
       return;
     }
-    if (deviceLinkDeviceId !== null || remoteHostId || disabled) {
+    // 上游按字面 remoteHostId 禁远程预测;Beatrice 的会话都由 Server 承载
+    // (remoteHostId==='awb' 或 ssh:// 项目),照字面判会把推荐整条挡死。
+    if (
+      deviceLinkDeviceId !== null ||
+      disabled ||
+      (remoteHostId &&
+        !isAwbBackedSession(workingDirRef.current, remoteHostId, deviceLinkDeviceId))
+    ) {
       dismissPromptRecommendation(sessionId, recommendation.revision);
       return;
     }
