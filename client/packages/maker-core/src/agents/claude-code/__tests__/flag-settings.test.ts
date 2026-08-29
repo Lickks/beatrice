@@ -44,6 +44,16 @@ describe('resolveClaudeMemoryOverride', () => {
     ).toBeUndefined();
   });
 
+  it('Maker Memory 关着时 AWB / ssh:// 会话也回落到用户手动拨的开关', () => {
+    // 这两类会话的 Claude 都跑在 Beatrice Server 上, 不是"用户另一台机器",
+    // 手动关掉 Claude Code 记忆必须真关掉。
+    for (const remoteHostId of ['awb', 'my-ssh-box']) {
+      expect(
+        resolveClaudeMemoryOverride({ ...base, awbBacked: true, remoteHostId, agentOverride: false }),
+      ).toBe(false);
+    }
+  });
+
   it('Maker Memory 关着时本机回落到 agent 自己的 override', () => {
     expect(resolveClaudeMemoryOverride({ ...base, agentOverride: true })).toBe(true);
     expect(resolveClaudeMemoryOverride({ ...base, agentOverride: false })).toBe(false);

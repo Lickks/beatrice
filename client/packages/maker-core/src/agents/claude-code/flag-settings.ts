@@ -53,7 +53,9 @@ import { buildClaudeSkillOverrides } from './capability-routing.js';
  *     会让模型有两个记忆入口, 同一件事记哪边取决于它当时读到哪段说明;
  *  3. 真 SSH remote(Claude 跑在用户自己另一台机器上) —— undefined, 不改写那台
  *     机器自己的 Claude 记忆配置。Maker Memory 经 host bridge 注入, 与之共存;
- *  4. 其余走 agent 自己的 override(BaseAgent.setMemory / runtimeConfig.memoryEnabled)。
+ *  4. 其余(本机 + AWB-backed)走 agent 自己的 override(BaseAgent.setMemory /
+ *     runtimeConfig.memoryEnabled) —— Maker Memory 关着时用户手动拨的那个 Claude
+ *     行开关, 在 AWB / `ssh://` 会话上同样要落到实处。
  *
  * 规则 2 刻意不看 `agentOverride`: 它在 agent 构造时从设置文件快照一次, 只有用户
  * 手动拨开关才经 syncNativeAgentsOff 更新 —— 冷启动后没拨过开关的进程里它停在盘上
@@ -71,7 +73,7 @@ export function resolveClaudeMemoryOverride(input: {
 }): boolean | undefined {
   if (input.reviewMode) return false;
   if (input.makerMemoryEnabled && (input.awbBacked || !input.remoteHostId)) return false;
-  if (input.remoteHostId) return undefined;
+  if (input.remoteHostId && !input.awbBacked) return undefined;
   return input.agentOverride;
 }
 
