@@ -1,6 +1,7 @@
 import { join as pathJoin } from 'node:path';
 
 import {
+  createBeatriceIssueMcpServer,
   createLiziMcpProviders,
   resolveLiziMcpSessionContext,
   type IOSSimulatorMcpAccessDecision,
@@ -245,13 +246,13 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
             {
               maker,
               fallbackDir: pathJoin(app.getPath('userData'), 'schedule-hooks'),
-              logger: createLogger('mcp/cindy_scheduler:hook-script'),
+              logger: createLogger('mcp/beatrice_scheduler:hook-script'),
             },
             input,
           );
         },
       },
-      logger: createLogger('mcp/cindy_scheduler'),
+      logger: createLogger('mcp/beatrice_scheduler'),
     },
     // cindy_ssh: agent 直接在已配置 SSH 主机上执行命令(远端零安装)。
     // ⚠️ 必须 lazy await import():静态 import remote-ssh 会形成
@@ -292,7 +293,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       logger: createLogger('mcp/cindy_lsp'),
       isUserEnabled: () => readLspModeSettings().enabled,
     },
-    // cindy_docs(文档工坊): docx / pptx / xlsx / csv 全在 @cindy/mcps 内用纯 JS 库实现,
+    // beatrice_docs(文档工坊): docx / pptx / xlsx / csv 全在 @cindy/mcps 内用纯 JS 库实现,
     // 这里只补上包里做不到的三件事 —— 都需要 electron:
     //   writeDocsOutput: 最终落盘靠 cwd 绑定的单次 utility process;
     //   renderHtmlToPdf: HTML → PDF 靠 Chromium printToPDF(隐藏窗即用即毁);
@@ -300,7 +301,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     // AWB 改造: writeDocsOutput 检测 awb:// 根目录时走 fsBridge 上传;
     //   readRemoteFile 从 Server workspace 拉取文件到本地 Buffer。
     docs: {
-      logger: createLogger('mcp/cindy_docs'),
+      logger: createLogger('mcp/beatrice_docs'),
       writeDocsOutput: (async (input) => {
         if (isAwbRoot(input.root)) {
           await awbUploadBytes(input.root, input.path, new Uint8Array(input.data));
@@ -329,7 +330,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     // 启动早期跑, 那时 registerMakerIpc 还没执行, holder 是 null; 回调真正被调时
     // (LLM 调工具时) registerMakerIpc 早已执行完毕, holder 已 ready。
     xdtHelper: {
-      logger: createLogger('mcp/cindy_helper'),
+      logger: createLogger('mcp/beatrice_helper'),
       sessionQueue: {
         listSessionQueue: wrap((service, sessionId: string) => service.listSessionQueue(sessionId)),
         listSessionQueuedCounts: wrap((service, sessionIds: string[]) =>
@@ -458,9 +459,6 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           catch (err) { const msg = err instanceof Error ? err.message : String(err); const errorCode = isDbClientNotReadyError(err) ? 'HOST_NOT_READY' : 'INTERNAL'; return { ok: false, errorCode, message: msg }; }
         },
       },
-      // submit_github_issue: 官方反馈提交(确认卡片 → serverApiFetch)。
-      // holder 同样是延迟查找，registerMakerIpc 里 init。
-      githubIssue: (req) => submitGithubIssueForSession(req),
     },
     // cindy_orca: 多 worker 协同 team 工具集。创建权限由 Main handler 实时校验。
     orca: {
@@ -543,6 +541,28 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       type: 'sdk',
       name: 'beatrice_host',
       instance: createHostExecMcpServer(),
+    }),
+  });
+
+  // beatrice_issue:`/issue` 的 submit_feedback,只做这一件事。与 beatrice_helper
+  // 严格隔离 —— 两者既不共享工具面也不共享启停。
+  //
+  // 不进 createLiziMcpProviders:那层按 provider-name → plugin-id 映射做启停,而
+  // 提反馈没有对应的可关插件(用户永远要能报障)。同理不设 gate,恒开。
+  //
+  // AWB 会话不走这个 in-process 实例 —— 它进不了远端 startParams(不可序列化),
+  // 由节点侧同名 stdio bundle 承接(见 awb-cc.ts)。两边同名同形,所以
+  // `mcp__beatrice_issue__submit_feedback` 这个全名在任何会话里都成立。
+  gated.push({
+    name: 'beatrice_issue',
+    isEnabled: () => true,
+    toClaudeSdkConfig: (ctx) => ({
+      type: 'sdk',
+      name: 'beatrice_issue',
+      instance: createBeatriceIssueMcpServer({
+        getSessionContext: () => resolveLiziMcpSessionContext(ctx),
+        submit: (req) => submitGithubIssueForSession(req),
+      }),
     }),
   });
 

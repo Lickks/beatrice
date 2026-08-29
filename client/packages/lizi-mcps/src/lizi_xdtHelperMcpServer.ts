@@ -4,20 +4,24 @@
  * In-process MCP server exposing xdt-maker 的基础设施自省 + session handoff 能力。
  *
  * 设计:
- *  - server name = `beatrice_issue`,essential(常开,不可被用户关闭)
- *  - 所有工具走 `list_tools` / `call_tool` 两个入口,渐进式发现,分五类:
+ *  - server name = `beatrice_helper`,essential(常开,不可被用户关闭)
+ *  - 所有工具走 `list_tools` / `call_tool` 两个入口,渐进式发现,分四类:
  *    - 'cindy'   : 只读自省 (get_capabilities / get_current_session_id)
  *    - 'history' : 只读查询本地数据库聊天历史与输入队列 (list_workdirs /
  *                  list_sessions / list_session_queue / get_chat_history /
  *                  search_chat_history)
  *    - 'control' : 会话状态控制 (set_current_session_title / rename_sessions /
  *                  archive_sessions / unarchive_sessions)
- *    - 'feedback': 官方反馈提交 (submit_feedback)
  *    - 'handoff' : session 间 handoff 原语 (send_to_session),供 skill 跨会话路由
  *  - send_to_session 曾经直接顶层注册;现归入 handoff 类目走 call_tool,与改名工具
  *    隔离(不同 category),避免 LLM 在"改 session 名"意图下误选它(见 issue #287)。
  *  - 协同 team 工具(start_team / create_worker / …)已拆到独立的 `cindy_orca` server
  *    (对应"协同模式"可关插件),本 server 不再承载。
+ *  - `/issue` 的 submit_feedback 拆到独立的 `beatrice_issue` server:它在 AWB 会话
+ *    里是节点侧 stdio bundle、在本机会话里是 in-process server,两边同名同形。
+ *    本 server 不再承载,免得同一个工具在两种会话里挂在不同 server 名下。
+ *  - AWB-backed 会话(Beatrice Server 上跑的 AWB / SSH 项目)只注册 'cindy' + 'history'
+ *    两个只读类目,详见 createXdtHelperMcpServer 里 awbBacked 的说明。
  *
  * 为什么只读类工具走 list_tools/call_tool 入口而不直接注册:
  *  - 直接注册时 tool name + description + inputSchema 全量进系统提示,前置成本固定
@@ -49,9 +53,7 @@ import {
   registerGetSessionRuntimeTool,
   registerGetChatHistoryTool,
   registerSearchChatHistoryTool,
-  registerSubmitGithubIssueTool,
 } from './xdt-helper/index.js';
-import type { SubmitGithubIssueDeps } from './xdt-helper/submit_github_issue.js';
 import type { SetCurrentSessionTitleDeps } from './xdt-helper/set_current_session_title.js';
 import type { RenameSessionsDeps } from './xdt-helper/rename_sessions.js';
 import type { ArchiveSessionsDeps } from './xdt-helper/archive_sessions.js';
@@ -75,14 +77,12 @@ export type {
 // ── Entry-tool descriptions ─────────────────────────────────────────────────
 
 const D_LIST_TOOLS =
-  '探索 beatrice_issue 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
+  '探索 beatrice_helper 可用工具(渐进式发现入口)。不传 category → 返回所有类目+每个类目工具数量。' +
   `传 category=cindy → ${BRAND_NAME} 自省类只读工具(get_capabilities / get_current_session_id);` +
   '传 category=control → 会话控制工具(标题/归档、本人排队消息编辑撤回、same-turn 插话、优雅停止、运行探针);' +
   '传 category=history → 只读查询本地数据库聊天历史' +
   '(list_workdirs / list_sessions / list_session_queue / get_chat_history 按元数据捞, search_chat_history 按内容语义找),' +
   '用于让用户基于自己的对话历史组织 memory / 知识库;' +
-  `传 category=feedback → 用户要给 ${BRAND_NAME} 官方提 bug / 反馈 / 功能建议时用` +
-  '(submit_feedback,先与用户对话澄清缺失细节;Bug 可在用户同意后附脱敏诊断摘要;提交前会弹系统确认卡片);' +
   '传 category=handoff → 把消息投递到一个【已知 session】, 或为外部业务对象(issue / jira / pr)新建专属 session' +
   '(send_to_session, 供 skill 绑定业务对象路由用)。' +
   '⚠️ 开协同 / 多 agent / 派 worker 干活 / 拉 agent review, 请用 cindy_orca 的 start_team / create_worker, 不要用 handoff(它不组队、不进协同分组)。' +
@@ -90,19 +90,19 @@ const D_LIST_TOOLS =
   '(协同 team 工具 start_team / create_worker 等在 cindy_orca server 直接顶层注册, 不在本入口下。)';
 
 const D_CALL_TOOL =
-  '调用 beatrice_issue 中的某个具体工具(如 get_capabilities / get_current_session_id / ' +
+  '调用 beatrice_helper 中的某个具体工具(如 get_capabilities / get_current_session_id / ' +
   'set_current_session_title / rename_sessions / send_to_session / list_session_queue / ' +
   'update_session_queued_message / cancel_session_queued_message / steer_session / ' +
-  'stop_session_turn / get_session_runtime / list_workdirs / list_sessions / get_chat_history / search_chat_history / submit_feedback)。' +
+  'stop_session_turn / get_session_runtime / list_workdirs / list_sessions / get_chat_history / search_chat_history)。' +
   '先用 list_tools 拿工具名 + 简介。' +
   '错误码:`UNKNOWN_TOOL` = 工具名不存在;`INVALID_ARGS` = 参数 schema 校验失败(返回 schema 自纠);' +
   'tool 自身的业务错(如 NO_SESSION_CONTEXT / INVALID_FILTER / HOST_NOT_READY / INTERNAL)' +
   '在返回 payload 的 errorCode 字段, 附 data.hint 引导自纠。' +
   'history 类工具返回 hasMore=true 时用响应里的 nextCursor 再次调用本工具拿下一页, 不会丢信息。';
 
-// list_tools 入口类目: cindy(自省) / control(会话控制面) / history(聊天历史) / feedback(官方反馈提交) / handoff(session 间 handoff)。
+// list_tools 入口类目: cindy(自省) / control(会话控制面) / history(聊天历史) / handoff(session 间 handoff)。
 // 协同 team 工具已拆到独立 cindy_orca server(插件开关 gate)。
-const CATEGORY_ENUM = ['cindy', 'control', 'history', 'feedback', 'handoff'] as const;
+const CATEGORY_ENUM = ['cindy', 'control', 'history', 'handoff'] as const;
 
 // ── Entry tool registration ──────────────────────────────────────────────────
 
@@ -185,7 +185,7 @@ function registerCallToolEntry(
       // 之前在这里落一条日志,否则 agent 犯错→自纠 的事件在日志里完全不存在。
       logToolResultErrorCode({
         logger: telemetry.logger,
-        server: 'beatrice_issue',
+        server: 'beatrice_helper',
         tool: name,
         result,
         sessionId: telemetry.getSessionId(),
@@ -241,14 +241,9 @@ export interface XdtHelperMcpDeps {
   /**
    * Session handoff 回调。host 注入后, send_to_session 工具注册到 handoff 类目(走
    * call_tool);不注入则工具不出现。此工具是 skill(如 maker-github-issue)做跨会话
-   * 路由的原语, 放在 essential 的 cindy_helper 下常开保证 skill 永不断。
+   * 路由的原语, 放在 essential 的 beatrice_helper 下常开保证 skill 永不断。
    */
   sendToSession?: SendToSessionCallback;
-  /**
-   * 官方反馈 issue 提交回调(弹确认卡片 → 用户确认 → POST server)。host 注入后,
-   * feedback 类工具 submit_feedback 会被注册; 不注入则不出现在 list_tools 里。
-   */
-  githubIssue?: SubmitGithubIssueDeps['submit'];
   /**
    * 当前 session 标题更新回调。host 注入后, control 类工具
    * set_current_session_title 会被注册; 不注入则不出现在 list_tools 里。
@@ -278,16 +273,60 @@ export interface XdtHelperMcpSessionCtx {
   vendorOptions?: Record<string, unknown>;
 }
 
+/**
+ * 会话是否跑在 Beatrice Server 上(cc-mgr + 共享订阅)。
+ *
+ * 口径与 desktop 的 `awbProfile.ts isAwbBackedSession`、maker-core
+ * `claude-code/index.ts` 的 `awbRemote || workingDir.startsWith('ssh://')` 一致:
+ * `ssh://host/dir` 项目本质仍是 AWB 项目 —— Claude 跑在 Server 建的 scratch 工作区里,
+ * 只是多用 beatrice_ssh 去操作那台远程机器。所以**不能**写
+ * `remoteHostId === 'awb'`,那会把 SSH 项目整类漏判成本机会话。
+ *
+ * 这里重写一份而不是复用 awbProfile: 那个模块在 apps/desktop 下, package 不能反向
+ * 依赖 app(依赖方向不变量)。
+ *
+ * 主判据是 workingDir 的 scheme 而不是 remoteHostId: Claude in-process 路径的
+ * McpProviderContext 根本不带 remoteHostId(见 maker-core interfaces/mcp-provider.ts),
+ * 只有 codex / pi bridge 恢复的 ctx 才有。而两类 AWB 会话的 workingDir 都是逻辑路径 ——
+ * AWB 项目是 `awb://<workspace>/...`, SSH 项目是 `ssh://host/dir`。
+ */
+export function isAwbBackedLiziSession(ctx: {
+  workingDir?: string;
+  remoteHostId?: string;
+}): boolean {
+  if ((ctx.remoteHostId ?? '').trim() === 'awb') return true;
+  const cwd = (ctx.workingDir ?? '').trim();
+  return cwd.startsWith('awb://') || cwd.startsWith('ssh://');
+}
+
 export function createXdtHelperMcpServer(
   deps: XdtHelperMcpDeps,
   sessionCtx: XdtHelperMcpSessionCtx,
 ): McpServer {
   const server = new McpServer({
-    name: 'beatrice_issue',
+    name: 'beatrice_helper',
     version: '1.0.0',
   });
 
   const registry = new XdtHelperToolRegistry();
+
+  /**
+   * AWB-backed 会话只放行只读类目(cindy / history), control 与 handoff
+   * 两类整个不注册。
+   *
+   * 为什么是「不注册」而不是「注册后拒绝」: 让模型看见一个只会拒绝的工具面毫无意义
+   * —— 既占系统提示成本, 又诱导它反复试错(同 awb-cc.ts PROXIED_DESKTOP_CAPABILITIES
+   * 的做法)。
+   *
+   * 为什么先只放只读: 这是第一轮接入。history 类是读自己的对话历史, 风险等同于用户
+   * 自己翻记录; control / handoff 类是「让 agent 去驱动你其它会话」(改标题、归档、
+   * 撤回排队消息、插话、停止、跨会话投递), 性质完全不同, 单独一轮再放。
+   *
+   * ctx 在这里是 factory 阶段解析的 —— Claude in-process 路径(AWB 唯一的引擎)此时
+   * ctx 已绑定; Codex HTTP bridge 的 factory ctx 为空, 但 AWB 产品模式下没有 Codex
+   * 会话, 不构成漏判。
+   */
+  const awbBacked = isAwbBackedLiziSession(resolveLiziMcpSessionContext(sessionCtx));
 
   // 'cindy' 类: 自省 (无 host 依赖, 始终注册)。
   registerGetCapabilitiesTool(registry);
@@ -295,19 +334,19 @@ export function createXdtHelperMcpServer(
     getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
   });
 
-  if (deps.setCurrentSessionTitle) {
+  if (!awbBacked && deps.setCurrentSessionTitle) {
     registerSetCurrentSessionTitleTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       setCurrentSessionTitle: deps.setCurrentSessionTitle,
     });
   }
-  if (deps.renameSessions) {
+  if (!awbBacked && deps.renameSessions) {
     registerRenameSessionsTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       renameSessions: deps.renameSessions,
     });
   }
-  if (deps.setSessionsStatus) {
+  if (!awbBacked && deps.setSessionsStatus) {
     const archiveDeps = {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       setSessionsStatus: deps.setSessionsStatus,
@@ -329,7 +368,7 @@ export function createXdtHelperMcpServer(
   if (deps.sessionQueue) {
     registerListSessionQueueTool(registry, deps.sessionQueue);
   }
-  if (deps.sessionControl) {
+  if (!awbBacked && deps.sessionControl) {
     const controlDeps: SessionControlDeps = {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       ...deps.sessionControl,
@@ -341,16 +380,8 @@ export function createXdtHelperMcpServer(
     registerGetSessionRuntimeTool(registry, controlDeps);
   }
 
-  // Feedback 类工具: 仅 host 注入了 githubIssue 回调时注册。
-  if (deps.githubIssue) {
-    registerSubmitGithubIssueTool(registry, {
-      getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
-      submit: deps.githubIssue,
-    });
-  }
-
   // send_to_session: 仅 host 注入了 sendToSession 回调时注册到 handoff 类目(走 call_tool)。
-  if (deps.sendToSession) {
+  if (!awbBacked && deps.sendToSession) {
     registerSendToSessionTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       sendToSession: deps.sendToSession,

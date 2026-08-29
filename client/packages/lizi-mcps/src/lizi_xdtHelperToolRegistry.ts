@@ -28,15 +28,12 @@ import { z } from 'zod';
  * 第三类 'control' 是会话控制面：标题 / 归档，以及跨 session 的本人队列消息控制、
  * same-turn 插话、优雅停止与只读运行探针。
  *
- * 第四类 'feedback' 是向 Beatrice 官方提交反馈的工具 (submit_feedback),
- * 有副作用但提交前由 host 弹系统确认卡片把关。
- *
- * 第五类 'handoff' 是 session 间 handoff 原语 send_to_session(投递消息到一个已知
+ * 第四类 'handoff' 是 session 间 handoff 原语 send_to_session(投递消息到一个已知
  * session,或为业务对象新建专属 session),供 skill 路由用。单独成类(不并入 control)
  * 是为了让 list_tools(control) 的"改会话标题"结果里不混入 handoff,避免 LLM 在"改名"
  * 意图下误选 send_to_session。
  */
-export type XdtHelperToolCategory = 'cindy' | 'history' | 'control' | 'feedback' | 'handoff';
+export type XdtHelperToolCategory = 'cindy' | 'history' | 'control' | 'handoff';
 
 export type XdtHelperToolContentBlock =
   | { type: 'text'; text: string }

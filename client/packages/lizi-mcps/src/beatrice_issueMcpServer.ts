@@ -1,24 +1,34 @@
 /**
- * submit_feedback —— 把 agent 整理好的用户反馈提交为 Beatrice 业务主仓的 GitLab issue。
+ * beatrice_issueMcpServer.ts —— `/issue` 的 submit_feedback,独立成一个 server。
+ * ---------------------------------------------------------------------------
+ * 这个 server 只做一件事:把 agent 整理好的用户反馈提交为 Beatrice 主仓的 GitLab
+ * issue。它与 beatrice_helper(会话自省 / 历史查询)完全隔离 —— 两者既不共享工具
+ * 面,也不共享启停。
  *
- * 流程上的确定性约束全部由 host 侧代码保证(规则 9):
- *  - 工具被调用后 host 会在 App 内弹出系统确认卡片,用户可编辑/确认/取消,
- *    确认是通往提交的唯一路径(handler 在 main 进程挂起等待)。
- *  - agent 初稿进入确认卡前会做高置信度隐私脱敏;确认卡仍展示最终公开内容,
- *    用户编辑后的内容视为用户明确确认。
- *  - host 在确认前确定并展示真实提交身份；确认后失败也不会静默切换身份。
- *  - 环境信息(客户端版本 / 版本区域 / OS / Harness / 模型 ID / 界面语言)由 host 自动
- *    附加,agent 无法也无需填写。版本区域(CN / Dev;默认 global 不标注)是构建期身份,
- *    agent 更猜不到。
- *  - 成功返回 issue 编号,agent 如实转告即可。
- * 本文件只承载工具 schema + 描述(对 LLM 的流程指引)和 host 回调的 payload 整形。
+ * **为什么必须独立**:submit_feedback 有两个消费方,且模型看到的工具全名必须逐字
+ * 相同,否则同一个 `/issue` 在两种会话里会长成两个样子:
+ *   1. 本机 / SSH 会话:本文件这个 in-process server;
+ *   2. AWB 会话:跑在执行节点上的 stdio bundle(见 awb-cc.ts 的 beatrice_issue
+ *      注入)—— 它被调用后原样转发回 cc-mgr daemon,由桌面弹确认卡。
+ * 两边都叫 `beatrice_issue`、都把 submit_feedback 作为**顶层工具**暴露(不套
+ * list_tools / call_tool 渐进式外壳),所以 `mcp__beatrice_issue__submit_feedback`
+ * 这个全名在任何会话里都成立,权限规则与提示词不必分叉。
+ *
+ * 流程上的确定性约束全部由 host 侧保证,本文件只承载 schema、描述与 payload 整形:
+ *  - 工具被调用后 host 在 App 内弹系统确认卡片,用户可编辑/确认/取消,确认是通往
+ *    提交的唯一路径(handler 在 main 进程挂起等待)。
+ *  - agent 初稿进确认卡前做高置信度隐私脱敏;确认卡展示最终公开内容,用户编辑后
+ *    的内容视为明确确认。
+ *  - host 在确认前确定并展示真实提交身份;确认后失败也不会静默切换身份。
+ *  - 环境信息(客户端版本 / 版本区域 / OS / Harness / 模型 ID / 界面语言)由 host
+ *    自动附加,agent 无法也无需填写。
  */
 
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';
 
-import type { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry.js';
-import { errorPayload, okPayload } from './_payload.js';
+import { errorPayload, okPayload } from './xdt-helper/_payload.js';
 import {
   SUBMIT_FEEDBACK_BODY_DOC,
   SUBMIT_FEEDBACK_BODY_MAX,
@@ -29,10 +39,10 @@ import {
   SUBMIT_FEEDBACK_TITLE_MIN,
   SUBMIT_FEEDBACK_TOOL_NAME,
   SUBMIT_FEEDBACK_TYPE_DOC,
-} from './submit_feedback_contract.js';
+} from './xdt-helper/submit_feedback_contract.js';
 
 /** host 确认 + 提交成功后的返回。 */
-export interface SubmitGithubIssueHostOk {
+export interface SubmitFeedbackHostOk {
   ok: true;
   issueNumber: number;
   issueUrl: string;
@@ -44,7 +54,7 @@ export interface SubmitGithubIssueHostOk {
   privacyRedacted?: boolean;
 }
 
-export type SubmitGithubIssueHostErrorCode =
+export type SubmitFeedbackHostErrorCode =
   | 'USER_CANCELLED'
   | 'CONFIRM_TIMEOUT'
   | 'HOST_NOT_READY'
@@ -52,17 +62,15 @@ export type SubmitGithubIssueHostErrorCode =
   | 'NETWORK_ERROR'
   | 'SERVER_ERROR';
 
-export interface SubmitGithubIssueHostErr {
+export interface SubmitFeedbackHostErr {
   ok: false;
-  errorCode: SubmitGithubIssueHostErrorCode;
+  errorCode: SubmitFeedbackHostErrorCode;
   message: string;
 }
 
-export type SubmitGithubIssueHostResult =
-  | SubmitGithubIssueHostOk
-  | SubmitGithubIssueHostErr;
+export type SubmitFeedbackHostResult = SubmitFeedbackHostOk | SubmitFeedbackHostErr;
 
-export interface SubmitGithubIssueDeps {
+export interface BeatriceIssueMcpDeps {
   getSessionContext: () => {
     sessionId?: string;
     agentKind: 'claude-code' | 'codex' | 'pi';
@@ -76,18 +84,16 @@ export interface SubmitGithubIssueDeps {
     title: string;
     body: string;
     type: 'bug' | 'feature';
-  }) => Promise<SubmitGithubIssueHostResult>;
+  }) => Promise<SubmitFeedbackHostResult>;
 }
 
-export function registerSubmitGithubIssueTool(
-  registry: XdtHelperToolRegistry,
-  deps: SubmitGithubIssueDeps,
-): void {
-  registry.register({
-    name: SUBMIT_FEEDBACK_TOOL_NAME,
-    category: 'feedback',
-    description: SUBMIT_FEEDBACK_DESCRIPTION,
-    inputShape: {
+export function createBeatriceIssueMcpServer(deps: BeatriceIssueMcpDeps): McpServer {
+  const server = new McpServer({ name: 'beatrice_issue', version: '1.0.0' });
+
+  server.tool(
+    SUBMIT_FEEDBACK_TOOL_NAME,
+    SUBMIT_FEEDBACK_DESCRIPTION,
+    {
       title: z
         .string()
         .min(SUBMIT_FEEDBACK_TITLE_MIN)
@@ -100,7 +106,7 @@ export function registerSubmitGithubIssueTool(
         .describe(SUBMIT_FEEDBACK_BODY_DOC),
       type: z.enum(['bug', 'feature']).describe(SUBMIT_FEEDBACK_TYPE_DOC),
     },
-    handler: async ({ title, body, type }) => {
+    async ({ title, body, type }) => {
       const ctx = deps.getSessionContext();
       if (!ctx.sessionId) {
         return errorPayload(
@@ -138,5 +144,7 @@ export function registerSubmitGithubIssueTool(
         privacy_redacted: result.privacyRedacted === true,
       });
     },
-  });
+  );
+
+  return server;
 }

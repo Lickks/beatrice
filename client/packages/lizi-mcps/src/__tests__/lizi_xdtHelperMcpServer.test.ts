@@ -17,7 +17,7 @@ function parsePayload(result: unknown): Record<string, unknown> {
   return JSON.parse(first.text) as Record<string, unknown>;
 }
 
-describe("cindy_helper MCP server", () => {
+describe("beatrice_helper MCP server", () => {
   it("dispatches a discovered send_to_session call without dropping nested arguments", async () => {
     const sendToSession = vi.fn(async () => ({
       ok: true as const,
@@ -151,6 +151,81 @@ describe("cindy_helper MCP server", () => {
         queue: [],
       });
       expect(listSessionQueue).toHaveBeenCalledWith("session-1");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  // AWB-backed 会话(Beatrice Server 托管)只放行只读类目;写类目整个不注册,
+  // 不是注册后拒绝 —— 模型不该看见一个只会拒绝的工具面。
+  // SSH 项目(`ssh://host/dir`)同样是 AWB 项目, 必须一起覆盖。
+  it.each([
+    ["AWB 项目", "awb://default"],
+    ["SSH 项目", "ssh://web-1/srv/app"],
+  ])("%s 只暴露只读类目, control 与 handoff 全部不注册", async (_label, workingDir) => {
+    const server = createXdtHelperMcpServer(
+      {
+        // 写类回调全给齐, 证明「不注册」是会话性质决定的, 不是 deps 缺失。
+        sendToSession: vi.fn(),
+        setCurrentSessionTitle: vi.fn(),
+        renameSessions: vi.fn(),
+        setSessionsStatus: vi.fn(),
+        sessionControl: {
+          updateQueuedMessage: vi.fn(),
+          cancelQueuedMessage: vi.fn(),
+          steerSession: vi.fn(),
+          stopSessionTurn: vi.fn(),
+          getSessionRuntime: vi.fn(),
+        } as never,
+        sessionQueue: {
+          listSessionQueue: vi.fn(async () => ({ ok: true as const, messages: [] })),
+          listSessionQueuedCounts: vi.fn(async () => ({ ok: true as const, counts: {} })),
+        },
+      },
+      {
+        agentKind: "claude-code",
+        workingDir,
+        sessionId: "awb-session",
+      },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "cindy-helper-awb-test", version: "0.0.0" });
+
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const overview = parsePayload(
+        await client.callTool({ name: "list_tools", arguments: {} }),
+      );
+      const categories = (overview.categories as Array<{ name: string }>)
+        .map((c) => c.name)
+        .sort();
+      expect(categories).toEqual(["cindy", "history"]);
+
+      for (const category of ["control", "handoff"]) {
+        const discovered = parsePayload(
+          await client.callTool({ name: "list_tools", arguments: { category } }),
+        );
+        expect(discovered.tools).toEqual([]);
+      }
+
+      // 只读工具照常可用。
+      const payload = parsePayload(
+        await client.callTool({
+          name: "call_tool",
+          arguments: { name: "get_current_session_id", args: {} },
+        }),
+      );
+      expect(payload.ok).toBe(true);
+
+      // 写工具连名字都不存在 → UNKNOWN_TOOL。
+      const denied = parsePayload(
+        await client.callTool({
+          name: "call_tool",
+          arguments: { name: "send_to_session", args: {} },
+        }),
+      );
+      expect(denied).toMatchObject({ ok: false, errorCode: "UNKNOWN_TOOL" });
     } finally {
       await client.close();
       await server.close();

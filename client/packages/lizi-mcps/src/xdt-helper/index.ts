@@ -4,7 +4,7 @@
  * Bundle export for the xdt-helper tool family. lizi_xdtHelperMcpServer.ts imports
  * from here and registers everything in one go (mirrors scheduler/index.ts).
  *
- * Note: handoff 工具 send_to_session 注册在 cindy_helper 的 handoff 类目(走 call_tool,essential 常开)。
+ * Note: handoff 工具 send_to_session 注册在 beatrice_helper 的 handoff 类目(走 call_tool,essential 常开)。
  * 协同 team 工具由 cindy_orca server(src/orca/)托管,通过本目录的 register*Tool 注册。
  */
 
@@ -125,14 +125,6 @@ export {
   registerSearchChatHistoryTool,
   type SearchChatHistoryToolDeps,
 } from './search_chat_history.js';
-export {
-  registerSubmitGithubIssueTool,
-  type SubmitGithubIssueDeps,
-  type SubmitGithubIssueHostResult,
-  type SubmitGithubIssueHostOk,
-  type SubmitGithubIssueHostErr,
-  type SubmitGithubIssueHostErrorCode,
-} from './submit_github_issue.js';
 export type {
   XdtHelperHistoryDeps,
   HistoryAgentKind,
