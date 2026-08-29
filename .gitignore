@@ -32,3 +32,5 @@ uploads/
 core.*
 # 发版产物统一目录（安装包/热更包/离线镜像，大体积，勿提交）
 /release/
+# Cindy 上游参照 worktree（git worktree 检出，勿提交）
+/.cindy-upstream/

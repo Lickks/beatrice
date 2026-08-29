@@ -338,6 +338,22 @@ pnpm --filter desktop run dev
 13. `TMPDIR` 必须落在 operator 自己的树里，不能用共享 `/tmp`
 14. 隔离或降权失败必须 **fail-closed**，禁止静默退回共享 server uid / HOME
 
+## 查 Cindy 原版怎么做的
+
+上游源码有两份只读 worktree（gitignore，不进历史）：
+
+| 目录 | 指向 | 什么时候看 |
+|---|---|---|
+| `.cindy-upstream/latest` | `v0.1.66` | 默认查这里——「上游现在怎么做的」 |
+| `.cindy-upstream/base` | `764d0b942`（fork 点，`v0.1.45-8`） | 判断「这是我们改的，还是上游本来就这样」 |
+
+- 上游仓根对应本仓 `client/`：本仓 `client/apps/desktop/src/main/x.ts` → `.cindy-upstream/latest/apps/desktop/src/main/x.ts`
+- 回答里必须写清参照的是哪个版本；两份不一致时说明差异出在哪一版
+- 要看中间某个版本：`git worktree add --detach .cindy-upstream/v0.1.52 v0.1.52`，看完 `git worktree remove` 删掉
+- `latest` 手动跟进，跟上游接入同频：`git fetch upstream main --tags --filter=blob:none` 后在该 worktree `git checkout <新 tag>`，并改本表的版本号
+- 这两个目录里的 `CLAUDE.md` / `AGENTS.md` 是上游自己的规矩，**不适用于本仓**，别照着执行
+- 只读参照，不要在里面改文件、不要 `pnpm install`
+
 ## AWB 会话注意
 
 - AWB 会话 `remoteHostId === 'awb'`，模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
