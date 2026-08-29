@@ -14,11 +14,7 @@
 import type { Schedule } from '@cindy/maker-scheduler';
 import { resolveFreshSourceBranch, WorktreeManager, WorktreePool } from '../worktree';
 import { getAwbHttpClientOrNull } from '../awb/ipc.js';
-import {
-  AWB_REMOTE_HOST_ID,
-  parseAwbWorkdirParts,
-  parseSshProjectWorkingDir,
-} from '../../shared/awbProfile.js';
+import { parseAwbWorkdirParts, parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 
 export interface WorkdirResolveResult {
   ok: boolean;

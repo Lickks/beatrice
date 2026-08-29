@@ -8136,6 +8136,7 @@
         "archivedBinding": "Bound session archived — restore it before saving or select another session",
         "selectPlaceholder": "— Select a session —"
       },
+      "sshProjectUnsupported": "SSH projects do not support script mode, pre-run checks, or worktrees yet — the code lives on the remote machine, so there is nowhere to run them.",
       "preRunHook": {
         "label": "Pre-run check",
         "enable": "Enable",

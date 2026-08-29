@@ -50,6 +50,20 @@ describe('resolveWorkingDir(useWorktree=true)', () => {
     );
   });
 
+  /**
+   * ssh:// 项目的仓库在远端机器上, Server 侧只有一个空的 scratch 工作区 —— 两边都
+   * 建不了 worktree。之前会掉进本地 git 分支, 对 `ssh://…` 报「不是 git 仓库」,
+   * 用户看到的是一句莫名其妙的失败。
+   */
+  it('SSH 项目直接拒绝,不去本机 git 上碰运气', async () => {
+    const ssh = { useWorktree: true, workingDir: 'ssh://web-1/srv/app' } as unknown as Schedule;
+    const res = await resolveWorkingDir(ssh, 'session-12345678');
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/SSH/i);
+    expect(mocks.detectCwd).not.toHaveBeenCalled();
+    expect(mocks.acquireWorktree).not.toHaveBeenCalled();
+  });
+
   it('freshBase 离线回退(fetch 失败/预算耗尽)→ 同样声明已尝试,池不得再开一份新预算重试', async () => {
     mocks.resolveFreshSourceBranch.mockResolvedValue({
       sourceBranch: 'origin/main',

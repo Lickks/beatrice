@@ -8113,6 +8113,7 @@
         "archivedBinding": "繫結任務已歸檔，請恢復該任務後再儲存，或重新選擇",
         "selectPlaceholder": "— 選擇一個任務 —"
       },
+      "sshProjectUnsupported": "SSH 專案暫不支援指令碼模式、前置檢查與工作副本：程式碼在遠端機器上，這幾步沒有可執行的位置。",
       "preRunHook": {
         "label": "前置檢查",
         "enable": "啟用",

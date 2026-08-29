@@ -130,6 +130,22 @@ describe('ScriptScheduleRunner', () => {
     expect(executePreRunHookMock).toHaveBeenCalledTimes(1);
   });
 
+  /**
+   * ssh:// 项目的代码在远端机器上, Server 侧只有空的 scratch 工作区 —— 两边都不是
+   * 用户写这条命令时想要的执行位置。之前会掉进本地分支, 在用户自己电脑上跑, cwd
+   * 还是 `ssh://…` 这种不存在的路径。
+   */
+  it('refuses SSH projects instead of running the command on the user machine', async () => {
+    const runner = new ScriptScheduleRunner({ broker: { call: vi.fn() }, logger: {} });
+    await expect(
+      runner.fire(
+        { ...schedule(), workingDir: 'ssh://web-1/srv/app' },
+        { runId: 'run-ssh', firedAt: 1, signal: new AbortController().signal },
+      ),
+    ).rejects.toThrow(/SSH/i);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
   it('services host calls and returns the terminal summary without an agent session', async () => {
     const child = childProcess();
     spawnMock.mockReturnValue(child);

@@ -8126,6 +8126,7 @@
         "archivedBinding": "绑定任务已归档，请恢复该任务后再保存，或重新选择",
         "selectPlaceholder": "— 选择一个任务 —"
       },
+      "sshProjectUnsupported": "SSH 项目暂不支持脚本模式、前置检查和工作副本：代码在远程机器上，这几步没有可执行的位置。",
       "preRunHook": {
         "label": "前置检查",
         "enable": "启用",

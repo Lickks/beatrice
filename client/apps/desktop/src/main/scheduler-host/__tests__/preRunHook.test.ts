@@ -37,6 +37,19 @@ describe('executePreRunHook', () => {
     expect(result.spawnError).toBeUndefined();
   });
 
+  // ssh:// 项目没有可执行的位置(代码在远端、Server 侧 scratch 是空的),
+  // 之前会拿 `ssh://…` 当 cwd 在本机 spawn。fail-closed 拦下。
+  it('SSH 项目 fail-closed,不在本机 spawn', async () => {
+    const result = await executePreRunHook({
+      command: 'node -e "process.exit(0)"',
+      cwd: 'ssh://web-1/srv/app',
+      stdinPayload: payload,
+    });
+    expect(result.decision).toBe('block');
+    expect(result.status).toBe('failed');
+    expect(result.stderr).toMatch(/SSH/i);
+  });
+
   it('exit 2 → decision skip', async () => {
     const result = await executePreRunHook({
       command: 'node -e "process.exit(2)"',

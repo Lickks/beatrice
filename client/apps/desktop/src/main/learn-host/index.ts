@@ -103,7 +103,7 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
       const originIsAwb = isAwbBackedWorkdir(originWorkdir);
       let workingDir = opts.workingDir;
       let awbIsolated = false;
-      if (originIsAwb && opts.runId) {
+      if (originIsAwb && originWorkdir && opts.runId) {
         const { awbLearnTarget, awbLearnWorkdir, ensureAwbLearnServerDir } = await import('./awbLearn.js');
         const target = awbLearnTarget(originWorkdir);
         await ensureAwbLearnServerDir(target, opts.runId);
@@ -259,9 +259,10 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         const originWorkdir = run?.originSessionId
           ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
           : null;
-        if (isAwbBackedWorkdir(originWorkdir?.workDir)) {
+        const originWorkDirPath = originWorkdir?.workDir ?? null;
+        if (originWorkDirPath && isAwbBackedWorkdir(originWorkDirPath)) {
           const { awbLearnTarget, awbLearnWorkdir, syncAwbDirToLocal } = await import('./awbLearn.js');
-          const target = awbLearnTarget(originWorkdir.workDir);
+          const target = awbLearnTarget(originWorkDirPath);
           await syncAwbDirToLocal(
             awbLearnWorkdir(target, runId),
             '',
@@ -275,9 +276,10 @@ export function startLearnHost(deps: StartLearnHostDeps): LearnController {
         const originWorkdir = run?.originSessionId
           ? await deps.maker.getSessionMeta(run.originSessionId).catch(() => null)
           : null;
-        if (isAwbBackedWorkdir(originWorkdir?.workDir)) {
+        const cleanupWorkDirPath = originWorkdir?.workDir ?? null;
+        if (cleanupWorkDirPath && isAwbBackedWorkdir(cleanupWorkDirPath)) {
           const { awbLearnTarget, cleanupAwbLearnServerDir } = await import('./awbLearn.js');
-          await cleanupAwbLearnServerDir(awbLearnTarget(originWorkdir.workDir), runId).catch(
+          await cleanupAwbLearnServerDir(awbLearnTarget(cleanupWorkDirPath), runId).catch(
             () => undefined,
           );
           // 只关闭 live cc-mgr runtime，不删除本地 sessions 行：侧栏历史保留。

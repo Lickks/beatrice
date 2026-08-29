@@ -18,6 +18,7 @@ import type { UtilityTextAttemptReason, UtilityTextFailure } from '../../../../s
 import { useFeishuBot } from '@/hooks/useFeishuBot';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
+import { parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
 import { useWecomGroupNotificationSettings } from '@/hooks/useWecomGroupNotificationSettings';
 import type { Schedule, CreateScheduleInput, ScheduleTemplate, UpdateScheduleInput } from '@cindy/maker-scheduler';
 import { applyTemplateParams } from '@cindy/maker-scheduler/template-engine';
@@ -207,6 +208,10 @@ export function ScheduleFormDialog({
   const isTemplateMode = mode === 'gallery' || !!selectedTemplate;
   // script/agent 双执行模式的唯一判别常量——所有条件渲染共用,避免散拷漂移
   const isScriptMode = (form.executionMode ?? 'agent') === 'script';
+  // ssh:// 项目:代码在远程机器上,Server 侧只有一个空的 scratch 工作区 —— 脚本模式、
+  // 前置检查、工作副本都没有可执行的位置(runner 侧同样 fail-closed)。这里不渲染,
+  // 免得用户配了一堆到点才失败。
+  const isSshProject = parseSshProjectWorkingDir(form.workingDir) !== null;
   const submitLabel = isEdit
     ? t('scheduler.editor.promptDialog.save')
     : t('scheduler.editor.promptDialog.create');
@@ -694,7 +699,12 @@ export function ScheduleFormDialog({
             {/* 项目自动化(.cindy/automations/schedules.json)的 config schema 尚无
                 executionMode/scriptConfig 字段,展示切换器会让 script 配置被静默丢弃
                 ——该形态下隐藏,项目自动化对 script 模式的支持另行迭代。 */}
-            {!isProjectAutomationMode && (
+            {!isProjectAutomationMode && isSshProject && (
+              <p className="text-12 leading-[1.4] text-[var(--cmd-palette-item-meta)]">
+                {t('scheduler.editor.sshProjectUnsupported')}
+              </p>
+            )}
+            {!isProjectAutomationMode && !isSshProject && (
             <div className="flex items-center gap-2.5">
               <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
                 {t('scheduler.editor.executionMode.label')}
@@ -1063,7 +1073,7 @@ export function ScheduleFormDialog({
             {/* 前置检查(Pre-run Hook):触发时先执行脚本,exit 0 放行 / exit 2 跳过本轮
                 (不启动 agent、零 token);报错 / 超时会阻止本轮并记录失败。
                 仅 agent 模式展示——script 模式任务本体就是脚本,再叠一层脚本闸门是套娃。 */}
-            {!isScriptMode && (
+            {!isScriptMode && !isSshProject && (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-13 leading-none text-[var(--settings-btn-secondary-text)]">
@@ -1405,7 +1415,16 @@ export function ScheduleFormDialog({
                       <ProjectChip
                         value={form.workingDir}
                         workspaceKind={form.workspaceKind}
-                        onChange={(v) => setField('workingDir', v)}
+                        onChange={(v) => {
+                          setField('workingDir', v);
+                          // 切到 ssh:// 项目时把这三项复位, 否则表单藏起来了、值还留着,
+                          // 到点执行才被 runner 拦下。
+                          if (parseSshProjectWorkingDir(v)) {
+                            setField('useWorktree', false);
+                            setField('preRunHookEnabled', false);
+                            setField('executionMode', 'agent');
+                          }
+                        }}
                         onChangeWorkspaceKind={(v) => {
                           setField('workspaceKind', v);
                           if (v === 'dialogue') setField('useWorktree', false);
@@ -1415,7 +1434,7 @@ export function ScheduleFormDialog({
                         onChangeDestination={setDestination}
                       />
                     )}
-                    {!hideWorkspaceFields && form.workspaceKind === 'project' && (
+                    {!hideWorkspaceFields && form.workspaceKind === 'project' && !isSshProject && (
                       <>
                         <div className="w-0.5 shrink-0" aria-hidden />
                         <ScheduleSettingsButton

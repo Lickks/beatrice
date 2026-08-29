@@ -344,6 +344,30 @@ function makeForm(overrides: Partial<ScheduleFormState> = {}): ScheduleFormState
 const hasKey = (obj: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(obj, key);
 
+describe('schedule session identity', () => {
+  /**
+   * ssh:// 项目也跑在 Beatrice Server 上(scratch 工作区),身份取那台 host。
+   * 不带身份的话建出来的会话 remote_host_id 为空,会被整个客户端当本地会话处理。
+   */
+  it('derives the host id from an ssh:// project workdir', () => {
+    const input = buildScheduleInput(
+      makeForm({ workspaceKind: 'project', workingDir: 'ssh://web-1/srv/app' }),
+    );
+    expect(input.remoteHostId).toBe('web-1');
+  });
+
+  it('keeps awb workspaces on the awb identity and local projects with none', () => {
+    expect(
+      buildScheduleInput(makeForm({ workspaceKind: 'project', workingDir: 'awb://demo' }))
+        .remoteHostId,
+    ).toBe('awb');
+    expect(
+      buildScheduleInput(makeForm({ workspaceKind: 'project', workingDir: '/home/dev/app' }))
+        .remoteHostId,
+    ).toBeUndefined();
+  });
+});
+
 describe('schedule timing mode conversion', () => {
   it('preserves the authoritative interval when cronExpr is stale', () => {
     const input = buildScheduleInput(makeForm({
