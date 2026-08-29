@@ -367,5 +367,8 @@ pnpm --filter desktop run dev
   - 做完一个改动要自问一句：**SSH 会话走到这里会怎样？** 只在 AWB 会话上验过不算验完
   - 判定写法用 `isAwbBackedSession`（`awb-cc.ts` 侧等价写法 `isAwbRemoteHostId(host) || sshCwd`），**不要写 `remoteHostId === 'awb'`** —— 那会把 SSH 项目整类漏掉
   - 凡是「这台机器归不归 Beatrice 管」的决策——原生记忆抑制、env 注入、凭证边界、工作区解析——一律按 AWB-backed 判，不按 `remoteHostId` 字面判
+  - **写路径前缀判断时，`awb://` 和 `ssh://` 必须同时列上（强制）**：只判 `awb://` 是最常见的漏法，而且**失败方式通常不是报错，是静默走错分支**——`ssh://host/dir` 会被当成本机路径解析，在桌面磁盘上建出一个假目录写进去然后报告成功，用户去 Server 工作区找不到文件、也看不到任何错误。落到工作区的东西一律按 SSH 项目的 scratch 工作区口径处理（`awbProfile.ts` 的 `awbAttachmentWorkdir` 是现成参照：`ssh://` → `awb://<sshScratchWorkspaceName(cwd)>`）
+  - **能力接不了 SSH 项目时要在入口拒绝，不要放进去等它烂在后面（强制）**：典型是自动化任务——调度引擎的工作目录解析只认 `awb://`，`ssh://` 放过去会被当成本机会话起、cwd 是个不存在的本机路径。这类要在工具层/入口就报错，话术说清为什么不行 + 用户能怎么办；不能让它走到引擎里再失败
+  - 新增任何前缀判断或 SSH 门禁，都要留一条测试同时覆盖 `awb://` 与 `ssh://` 两种工作目录 —— 这类回归靠人肉 review 抓不住
 - 切模型：只落本地 sessions 表，下次 cc-mgr spawn / send 的 createOpts 带上，不要当 AWB 主路径去调 `maker.setModel`
 - 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效
