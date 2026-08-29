@@ -23,14 +23,14 @@
 
 ## 批次定义
 
-执行顺序：**`4`**，之后统一处理「大重构待办」：`3 余留`（上下文溢出换窗）、`5 余留`（审查面板来源 / Acrylic 缩放）、`8 余留`（推荐提示词）。批 1、2、6、7 已接入，批 3 接入 8/10，批 5 接入 3/6，批 8 未接。`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
+执行顺序：**批 4 代码已就绪、等发布窗口**，之后统一处理「大重构待办」：`3 余留`（上下文溢出换窗）、`5 余留`（审查面板来源 / Acrylic 缩放）、`8 余留`（推荐提示词）。批 1、2、6、7 已接入，批 3 接入 8/10，批 5 接入 3/6，批 8 未接。`f37e0d21b` 会踢在线会话且要重 build 镜像，压到最后。
 
 | 批 | 主题 | 提交 | 风险 | 分支 |
 |---|---|---|---|---|
 | 3 余留 | 上下文溢出换窗 | `6ccc880f4` → `e6225fb52`（50 文件 / +3751 行，深度侵入 register.ts / fork.ts / agent-input-coordinator.ts） | 高 · 面广 | `sync/c-3b` |
 | 5 余留 | 审查面板来源 + Acrylic 缩放 | `c3f1e6a57`（ReviewTabBody 21 块）、`adb363905`（12 文件 49 块，超停止阈值） | 高 · 面广 | `sync/c-5b` |
 | 8 余留 | 输入框推荐提示词 | `f97944a3b`（8 文件 36 块，ChatInput 15）→ `1d2383b12`（19 文件 15 块）→ `c723fd3c7` → `b62bdaf66` | 高 · 面广 | `sync/c-8b` |
-| 4 | cc-mgr 协议升级 | `f37e0d21b` | 高 · 会断线 | `sync/c-4` |
+| 4 | cc-mgr 协议升级 | `f37e0d21b` | 高 · 会断线 | `sync/c-4`（**已落地、已验证、未合入**，等发布窗口） |
 
 线内顺序不能跳、不能并，且**必须按上游真实拓扑排**（用 `git merge-base --is-ancestor` 核一遍，不要照抄本表的书写顺序——批 1 就踩过：文档把 `687e6ac91` 排在第 2，实际它依赖第 4 位的 `74b08e42a`）。merge commit 的 `cherry-pick` 要带 `-m 1`。
 
@@ -43,7 +43,46 @@
 | 3 余留 | 先接 `6ccc880f4` 再接 `e6225fb52`，两者共享 14 个文件不可拆开；三个 AWB 高改造文件逐 hunk 对齐，不适合盲 pick |
 | 5 余留 | `c3f1e6a57` 的 9 块 AWB 定制要嫁接到上游 descriptor 结构；`adb363905` 先摘纯新增文件（`shared/windowBackdrop.ts` + 6 个测试），三个 AWB 重改文件逐 hunk 合 |
 | 8 余留 | 推荐 overlay 的可见判据依赖 `voiceInput.draftText`，本仓无语音输入需重写；`OneShotOpts` 的五个字段与「AWB 分支把 system 段拼进 prompt、不动 Server」的改法已验证，照做即可 |
-| 4 | `packages/maker-cc-manager/src/protocol.ts:53` `PROTOCOL_VERSION` 4 → **5**（上游那个 4 与本仓 `17c9604c2` 的 4 语义不同）；`:62` `CC_MGR_BUNDLE_VERSION` `0.0.23` → **`0.0.24`**，注释块追加 0.0.24 说明；bundle 烘焙在 `deploy/docker/Dockerfile:79`，要 `pnpm --filter @cindy/maker-cc-manager build` → 重 build `awb-server` 镜像 → `docker compose up -d awb-server` → 杀掉存活的 per-operator daemon |
+| 4 | 代码部分已全部落在 `sync/c-4`（`eb1493b1d`），逐条见下面「批次 4 现状」。剩下的只有发布动作：`pnpm --filter @cindy/maker-cc-manager build` → 重 build 执行节点镜像 → `docker compose up -d` → 杀掉存活的 per-operator daemon |
+
+## 批次 4 现状（代码已就绪，卡在发布窗口）
+
+`sync/c-4` 上 1 条 commit `eb1493b1d`，desktop / maker-core / maker-cc-manager 三包的
+tsc 与 vitest 相对基线**零回归**。没有合入 `Beatrice`，因为合入即宣告协议 5，而所有
+运行中的节点仍是 4 或 3，握手是等值校验（`maker-cc-manager/src/server.ts:203`），
+差一级就是 `INVALID_PROTOCOL_VERSION`，没有兼容区间。
+
+### 版本现状
+
+| 位置 | bundle | protocol |
+|---|---|---|
+| `sync/c-4` 上的 `protocol.ts` | 0.0.24 | 5 |
+| `Beatrice` 上的 `protocol.ts` | 0.0.23 | 4 |
+| lab `beatrice-node-a` / `-b` | 0.0.23 | 4 |
+| 共享生产执行节点 | **0.0.21** | **3** |
+
+生产节点落后两级 —— 仓库里 3→4 那次 bump 从来没推上去过。它推进时是一次性 3→5 跨版，
+新旧客户端各自都会在跨版期间握手失败。
+
+### 计划文档原先漏掉的两个改点（已在 `eb1493b1d` 里补上）
+
+1. `server/awb_server/ccmgr.py:43` 的 `_PROTOCOL_VERSION` 是**写死数字**、不引用 TS 常量。
+   不跟着改，resource-snapshot 那条 RPC 会整条 `INVALID_PROTOCOL_VERSION`。
+2. AWB 路径（`main/awb/ccBridge.ts`）原本没有 `subagent/model-access` 的 dispatch 条目。
+   `maker-cc-manager/src/client.ts:302` 对未注册方法回的是 **`UNKNOWN_METHOD` 错误**，
+   不是三态里的 `unknown`，所以验收项②按构造就过不了。回调已从 `maker-host/index.ts`
+   经 `awb-cc.ts` 透到 `ccBridge.ts`。
+
+### 发布时要做的事
+
+1. `git merge --no-ff sync/c-4` 进 `Beatrice` 并 push
+2. `pnpm --filter @cindy/maker-cc-manager build`
+3. 重 build 执行节点镜像（bundle 烘焙在 `deploy/docker/Dockerfile:79`）→ `docker compose up -d`
+4. 杀掉存活的 per-operator daemon，否则老进程不会自己换版本
+5. 容器里 `node /opt/awb/cc-mgr/cc-mgr.mjs --version` 应出 `0.0.24` / `5`
+
+**动手前必须确认没人在跑会话** —— 上一轮检查时 lab `beatrice-node-a` 上有 operator
+`marcus` 的活 daemon，且 lab 上还有另一个 operator `alice`。
 
 ## 通用坑（每批都过一遍）
 
