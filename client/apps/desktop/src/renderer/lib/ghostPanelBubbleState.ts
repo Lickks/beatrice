@@ -31,7 +31,6 @@ export type GhostPanelBubbleMap = Record<string, GhostPanelBubbleEntry>;
 
 let cache: GhostPanelBubbleMap | null = null;
 const subscribers = new Set<() => void>();
-let storageListenerWired = false;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -66,27 +65,7 @@ function load(): GhostPanelBubbleMap {
 
 function ensureLoaded(): GhostPanelBubbleMap {
   if (cache === null) cache = load();
-  ensureStorageListener();
   return cache;
-}
-
-/** Keep the in-memory mirror aligned when another BrowserWindow changes the bubble state. */
-function ensureStorageListener(): void {
-  if (storageListenerWired || typeof window === 'undefined') return;
-  storageListenerWired = true;
-  window.addEventListener('storage', (event) => {
-    if (event.storageArea !== window.localStorage || event.key !== STORAGE_KEY) return;
-    let next: unknown = {};
-    if (event.newValue) {
-      try {
-        next = JSON.parse(event.newValue);
-      } catch {
-        next = {};
-      }
-    }
-    cache = sanitize(next);
-    subscribers.forEach((cb) => cb());
-  });
 }
 
 /** 整表替换 + 持久化 + 通知(引用变化即订阅者更新信号)。 */
@@ -191,7 +170,6 @@ export function useGhostPanelBubbleState(): GhostPanelBubbleMap {
 export function __resetGhostPanelBubbleStateForTest(): void {
   cache = null;
   subscribers.clear();
-  storageListenerWired = false;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {

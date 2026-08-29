@@ -1,16 +1,12 @@
 /** Cindy-owned durable Subagent workspace tab. */
 
-import { lazy } from 'react';
 import { Bot } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import type { SubagentProvider } from '@cindy/maker-shared/subagent-workspace';
 
 import { registerTabKind } from '../../registry';
 import type { TabKindPlugin } from '../../types';
-
-const SubagentsBody = lazy(() =>
-  import('./SubagentsBody').then((module) => ({ default: module.SubagentsBody })),
-);
+import { SubagentsBody } from './SubagentsBody';
 
 export interface SubagentsState {
   selectedRunId?: string | null;

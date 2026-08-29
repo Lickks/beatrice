@@ -549,8 +549,6 @@ export function AutomationSessionGroupItem({
                 // 阻止冒泡到行级 onClick(否则一次点击既切展开又打开会话)。
                 event.stopPropagation();
                 setFrozen(null);
-                // 收起文件夹时顺手复位轴 2,下次展开从「前 5 条」开始,而不是停在「显示全部」。
-                if (!collapsed) setShowAll(false);
                 toggleCollapsed();
               }}
               aria-expanded={!collapsed}
@@ -819,8 +817,7 @@ export function AutomationSessionGroupItem({
                 hideBottomDivider={nextHighlighted}
               />
             ) : (
-              <SessionItem key={session.id} {...commonProps} insideAutomationGroup />
-            );
+              <SessionItem key={session.id} {...commonProps} insideAutomationGroup />            );
           })}
           {!showAll && childView.isOverflowing && (
             <button

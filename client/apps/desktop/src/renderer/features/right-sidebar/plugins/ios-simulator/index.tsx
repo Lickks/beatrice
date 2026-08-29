@@ -3,16 +3,12 @@
  * Apple tooling remains in main; this renderer plugin only consumes typed IPC.
  */
 
-import { lazy } from 'react';
 import { Smartphone } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { registerTabKind } from '../../registry';
 import type { TabKindPlugin } from '../../types';
-
-const IOSSimulatorTabBody = lazy(() =>
-  import('./IOSSimulatorTabBody').then((module) => ({ default: module.IOSSimulatorTabBody })),
-);
+import { IOSSimulatorTabBody } from './IOSSimulatorTabBody';
 
 export interface IOSSimulatorTabState {
   instanceId: string | null;

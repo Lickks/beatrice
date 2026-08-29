@@ -14,7 +14,7 @@ import { useRemoteProjectSessions } from '@/features/device-link/remoteProjectsS
 import { cn } from '@/lib/utils';
 import { CCAgentSessionView } from './CCAgentSessionView';
 import { isAgentIslandSupported } from '@/hooks/useAgentIslandSettings';
-import { useStopOrcaCollabWithoutNavigation } from './hooks/useStopOrcaCollab';
+import { useStopOrcaCollab } from './hooks/useStopOrcaCollab';
 import {
   clearWorkerAttention,
   useWorkerAttentionSnapshot,
@@ -54,8 +54,9 @@ export function OrcaSplitView({
     () => mergeSessionSources(localSessions, remoteSessions),
     [localSessions, remoteSessions],
   );
-  const { requestStop: requestStopCollab } = useStopOrcaCollabWithoutNavigation({
+  const { requestStop: requestStopCollab } = useStopOrcaCollab({
     leadSessionId,
+    navigateOnSuccess: false,
   });
   const {
     selectedWorkerRecord,
