@@ -21,6 +21,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useProviders } from '@/hooks/useProviders';
 import { subscribeProvidersSnapshot } from '@/lib/providersSnapshotStore';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
 import type { LocalCliDetection } from '../../shared/localCliDetect';
 import {
   dismissProviderOnboarding,
@@ -102,7 +103,10 @@ export function useProviderOnboarding(
     if (!loading && hasAnyConnected) resetProviderOnboardingDismissal();
   }, [loading, hasAnyConnected]);
 
-  const visible = !loading && !hasAnyConnected && !dismissed;
+  // AWB 产品模式下模型来自 Server catalog,本机供应商目录恒为零连接 —— 引导会在
+  // 每个新用户首屏无条件出现,而卡里每一行指向的本机供应商向导在产品模式下本就藏了。
+  const visible =
+    !isAwbProductModeEnabled() && !loading && !hasAnyConnected && !dismissed;
 
   const xdProvider = useMemo(() => providers.find((p) => p.id === 'xd'), [providers]);
 

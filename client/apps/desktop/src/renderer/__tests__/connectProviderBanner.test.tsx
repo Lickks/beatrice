@@ -14,6 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProviderView } from '@cindy/model-providers';
 
+// 引导在 AWB 产品模式下整体隐藏(useProviderOnboarding 门禁);本组覆盖原版行为。
+process.env.AWB_PRODUCT_MODE = '0';
+
 const { providersState, authState, exitLocalModeMock } = vi.hoisted(() => ({
   providersState: { providers: [] as unknown[], loading: false },
   authState: { mode: 'cloud' as string },

@@ -17,6 +17,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProviderView } from '@cindy/model-providers';
 
+// 引导在 AWB 产品模式下整体隐藏(useProviderOnboarding 门禁)。下面各用例覆盖的是
+// 原版 Cindy 行为,显式关掉产品模式;门禁本身另有单独用例。
+process.env.AWB_PRODUCT_MODE = '0';
+
 const { providersState, authState, regionState, detectState, exitLocalModeMock } = vi.hoisted(
   () => ({
     providersState: { providers: [] as unknown[], loading: false },
@@ -155,6 +159,16 @@ afterEach(() => {
 });
 
 describe('ConnectProviderCard', () => {
+  it('AWB 产品模式 → 即使零连接也不渲染(模型来自 Server catalog,本机目录恒为空)', () => {
+    process.env.AWB_PRODUCT_MODE = '1';
+    try {
+      renderCard();
+      expect(screen.queryByTestId('connect-provider-card')).toBeNull();
+    } finally {
+      process.env.AWB_PRODUCT_MODE = '0';
+    }
+  });
+
   it('global 区零连接 → 推荐行(Beatrice AI)+ 三条 OAuth 主列;点 Anthropic 落 connect=anthropic', async () => {
     await renderCardSettled();
 
