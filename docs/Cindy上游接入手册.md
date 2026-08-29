@@ -10,7 +10,7 @@
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
 | 上游当前最新 | `351cf5bd4`（2026-08-26，tag 到 `v0.1.64-beta`），分叉点之后 1570 个提交 / 381 个 PR |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、7（20 条）；C 档剩余 8 条待接，批次 6 的 3 条已回滚转入不接 |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接 |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
