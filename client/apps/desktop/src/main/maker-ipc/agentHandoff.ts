@@ -30,7 +30,7 @@ export interface BuildHandoffOptions {
   toLabel: string;
   /**
    * business 层会话 id。提供时交接文本附带「早期原文检索」指引——新引擎可用
-   * cindy_helper 的 get_chat_history / search_chat_history(带 session_ids
+   * beatrice_helper 的 get_chat_history / search_chat_history(带 session_ids
    * 定向过滤)按需检索本会话完整历史:摘要管大局、检索管细节,消除逐字窗口外
    * 的细节性失忆。两家引擎的会话都挂了该 MCP server。
    */
@@ -498,7 +498,7 @@ function assembleHandoffText(
     sections.push(
       `== Retrieving earlier verbatim history (use when needed) ==\n` +
         `Session id: ${opts.sessionId}\n` +
-        `Earlier conversation text beyond the digest above can be retrieved at any time (tools live under cindy_helper's history category):\n` +
+        `Earlier conversation text beyond the digest above can be retrieved at any time (tools live under beatrice_helper's history category):\n` +
         `- By content: search_chat_history, args {"query":"<keywords>","session_ids":["${opts.sessionId}"]}\n` +
         `- By time/role: get_chat_history, args {"session_ids":["${opts.sessionId}"],"roles":["user","assistant"]} (page through with nextCursor when hasMore)\n` +
         `When the user asks about a detail that is not in the context above, retrieve the original text before answering instead of guessing from the digest; ` +

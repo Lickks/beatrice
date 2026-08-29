@@ -101,12 +101,12 @@ export type KnownProviderName =
   | 'cindy_feishu_bot'
   | 'cindy_wechat'
   | 'cindy_slack'
-  | 'cindy_scheduler'
+  | 'beatrice_scheduler'
   | 'cindy_ssh'
   | 'beatrice_memory'
   | 'cindy_contacts'
-  | 'beatrice_issue'
-  | 'cindy_docs'
+  | 'beatrice_helper'
+  | 'beatrice_docs'
   | 'cindy_orca'
   | 'cindy_lsp';
 
@@ -132,12 +132,12 @@ export const PROVIDER_NAME_TO_PLUGIN_ID: Record<KnownProviderName, PluginId> = {
   cindy_feishu_bot: 'feishu_bot',
   cindy_wechat: 'wechat',
   cindy_slack: 'slack',
-  cindy_scheduler: 'scheduler',
+  beatrice_scheduler: 'scheduler',
   cindy_ssh: 'ssh',
   beatrice_memory: 'memory',
   cindy_contacts: 'contacts',
-  beatrice_issue: 'xdt_helper',
-  cindy_docs: 'docs',
+  beatrice_helper: 'xdt_helper',
+  beatrice_docs: 'docs',
   cindy_orca: 'collab',
   cindy_lsp: 'lsp',
 };
@@ -190,12 +190,12 @@ const PLUGIN_ID_TO_MCP_ID: Record<PluginId, LiziMcpId | undefined> = {
   feishu_bot: 'cindy_feishu_bot',
   wechat: 'cindy_wechat',
   slack: 'cindy_slack',
-  scheduler: 'cindy_scheduler',
+  scheduler: 'beatrice_scheduler',
   ssh: 'cindy_ssh',
   memory: 'beatrice_memory',
   contacts: 'cindy_contacts',
-  docs: 'cindy_docs',
-  xdt_helper: 'cindy_helper',
+  docs: 'beatrice_docs',
+  xdt_helper: 'beatrice_helper',
   collab: 'cindy_orca',
   lsp: 'cindy_lsp',
 };

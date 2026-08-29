@@ -97,7 +97,7 @@ function briefThenNotifyTurn(body: string): ChatMessage[] {
     mkTool('diff', 'Bash'),
     mkResult('diff-result', 'tu-diff', 'diff --git a/apps/mobile/app/devices/index.tsx'),
     mkAssistant('brief', body),
-    mkTool('notify', 'mcp__cindy_scheduler__schedule_notify_current_run'),
+    mkTool('notify', 'mcp__beatrice_scheduler__schedule_notify_current_run'),
     mkResult('notify-result', 'tu-notify', '{"ok":true}'),
     mkAssistant('wrap', '本轮有 3 条首次亮相的 PR 需要你决策,已触发通知。', true),
   ];

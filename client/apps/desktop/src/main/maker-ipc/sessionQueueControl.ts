@@ -33,7 +33,7 @@ type BaseControlParams = {
 };
 
 /**
- * 排队消息控制的统一事务边界。Orca 与 cindy_helper 只提供身份策略和正文重建，
+ * 排队消息控制的统一事务边界。Orca 与 beatrice_helper 只提供身份策略和正文重建，
  * 恢复后定位、consuming 拒绝、replace/remove 竞态复核都只在这里维护。
  */
 export function createSessionQueueControlService(deps: SessionQueueControlDeps) {

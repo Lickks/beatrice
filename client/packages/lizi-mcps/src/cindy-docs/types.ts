@@ -1,5 +1,5 @@
 /**
- * cindy-docs/types.ts —— cindy_docs 的 host 依赖契约。
+ * cindy-docs/types.ts —— beatrice_docs 的 host 依赖契约。
  *
  * 分层理由(写清以免后人误改):
  *  - docx / pptxgenjs / exceljs / marked 都是纯 JS,没有原生绑定、不碰 Electron,
@@ -133,7 +133,7 @@ export type WriteRemoteFileFn = (
 ) => Promise<void>;
 
 /**
- * cindy_docs MCP server 工厂参数。
+ * beatrice_docs MCP server 工厂参数。
  *
  * writeDocsOutput / renderHtmlToPdf / inspectPdf 缺省 = host 没接对应能力→
  * 对应工具不注册,与 memory 的 session_search / contacts 的系统通讯录同模式:

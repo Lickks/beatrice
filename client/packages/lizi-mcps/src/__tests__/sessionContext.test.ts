@@ -294,7 +294,7 @@ describe('dynamic lizi MCP session context', () => {
     );
   });
 
-  it('lets cindy_helper resolve the current Codex session id dynamically', async () => {
+  it('lets beatrice_helper resolve the current Codex session id dynamically', async () => {
     const server = createXdtHelperMcpServer(
       {},
       {
@@ -337,9 +337,9 @@ describe('dynamic lizi MCP session context', () => {
 
   it('fails closed when the authoritative accessor cannot resolve a session', async () => {
     const provider = createLiziMcpProviders({ xdtHelper: {} }).find(
-      (candidate) => candidate.name === 'beatrice_issue',
+      (candidate) => candidate.name === 'beatrice_helper',
     );
-    if (!provider) throw new Error('beatrice_issue provider missing');
+    if (!provider) throw new Error('beatrice_helper provider missing');
 
     const cfg = provider.toClaudeSdkConfig({
       agentKind: 'codex',
@@ -387,9 +387,9 @@ describe('dynamic lizi MCP session context', () => {
 
   it('keeps concurrent Claude Code and Codex helper calls on their own session ids', async () => {
     const provider = createLiziMcpProviders({ xdtHelper: {} }).find(
-      (candidate) => candidate.name === 'beatrice_issue',
+      (candidate) => candidate.name === 'beatrice_helper',
     );
-    if (!provider) throw new Error('beatrice_issue provider missing');
+    if (!provider) throw new Error('beatrice_helper provider missing');
 
     const claudeContext: LiziMcpSessionContext = {
       agentKind: 'claude-code' as const,
@@ -460,8 +460,8 @@ describe('dynamic lizi MCP session context', () => {
         getScheduler: () =>
           ({ resolveInflightRunForSession, silenceRun }) as never,
       },
-    }).find((candidate) => candidate.name === 'cindy_scheduler');
-    if (!provider) throw new Error('cindy_scheduler provider missing');
+    }).find((candidate) => candidate.name === 'beatrice_scheduler');
+    if (!provider) throw new Error('beatrice_scheduler provider missing');
 
     const cfg = provider.toClaudeSdkConfig({
       agentKind: 'codex',
@@ -483,7 +483,7 @@ describe('dynamic lizi MCP session context', () => {
     expect(silenceRun).toHaveBeenCalledWith('explicit-run');
   });
 
-  it('lets cindy_helper update the current session title dynamically', async () => {
+  it('lets beatrice_helper update the current session title dynamically', async () => {
     const setCurrentSessionTitle: SetCurrentSessionTitleDeps['setCurrentSessionTitle'] = vi.fn(
       async ({ sessionId, title }) => ({
         ok: true as const,

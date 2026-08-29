@@ -1,5 +1,5 @@
 /**
- * cindy_docs MCP server 测试:真 McpServer + InMemoryTransport,真文件往返。
+ * beatrice_docs MCP server 测试:真 McpServer + InMemoryTransport,真文件往返。
  *
  * 覆盖:
  *  - 六个工具顶层暴露(防回退:曾藏在二级分派后导致模型从不调用)
@@ -120,7 +120,7 @@ async function unzip(file: string, entry: string): Promise<string> {
   return found.async('string');
 }
 
-describe('cindy_docs 入口工具', () => {
+describe('beatrice_docs 入口工具', () => {
   // 防回退:六个工具必须顶层可见。曾经它们藏在 list_tools/call_tool 二级分派
   // 后面,真机上模型因此从未调用过任何一个(make_pptx 调用数 0),回了句「做不了」。
   it('六个工具全部顶层暴露,没有二级分派入口', async () => {

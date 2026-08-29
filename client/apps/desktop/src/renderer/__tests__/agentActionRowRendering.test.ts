@@ -68,7 +68,7 @@ describe('document tool result presentation', () => {
   it('shows a human hint instead of the raw JSON error payload', () => {
     expect(
       humanizeDocumentToolResult(
-        'mcp__cindy_docs__make_docx',
+        'mcp__beatrice_docs__make_docx',
         JSON.stringify({
           ok: false,
           errorCode: 'FILE_EXISTS',
@@ -84,10 +84,10 @@ describe('document tool result presentation', () => {
       errorCode: 'FILE_TOO_LARGE',
       data: { hint: '文件超过检查上限，请先压缩或拆分。' },
     });
-    expect(humanizeDocumentToolResult('mcp__cindy_docs__read_sheet', error)).toBe(
+    expect(humanizeDocumentToolResult('mcp__beatrice_docs__read_sheet', error)).toBe(
       '文件超过检查上限，请先压缩或拆分。',
     );
-    expect(humanizeDocumentToolResult('mcp:cindy_docs:inspect_pdf', error)).toBe(
+    expect(humanizeDocumentToolResult('mcp:beatrice_docs:inspect_pdf', error)).toBe(
       '文件超过检查上限，请先压缩或拆分。',
     );
   });

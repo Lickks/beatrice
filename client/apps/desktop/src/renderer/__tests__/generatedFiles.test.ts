@@ -18,7 +18,7 @@ describe('collectGeneratedFiles', () => {
       [
         {
           role: 'tool_use',
-          toolName: 'mcp__cindy_docs__make_pptx',
+          toolName: 'mcp__beatrice_docs__make_pptx',
           toolUseId: 'ppt-1',
           toolInput: {
             outPath: 'documents/roadmap.pptx',
@@ -86,7 +86,7 @@ describe('collectGeneratedFiles', () => {
 
   it('recognizes document metadata without a result for replayed tool calls', () => {
     expect(
-      extractDocumentArtifactMetadata('mcp:cindy_docs:make_docx', {
+      extractDocumentArtifactMetadata('mcp:beatrice_docs:make_docx', {
         outPath: 'documents/report.docx',
         title: '季度报告',
         subtitle: '内部版',

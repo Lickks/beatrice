@@ -2,7 +2,7 @@
  * github-issue/index.ts —— module holder + 真实依赖接线。
  *
  * register.ts 启动时调 initGithubIssueSubmit(bridge);mcp-providers.ts 通过
- * submitGithubIssueForSession 给 cindy_helper 注入 githubIssue 回调
+ * submitGithubIssueForSession 给 beatrice_helper 注入 githubIssue 回调
  * (deferred-lookup:holder 未就绪时返回 HOST_NOT_READY,模式同 OrcaCollabService)。
  */
 

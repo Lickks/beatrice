@@ -1,7 +1,7 @@
 /**
  * cindy_docsToolRegistry.ts
  * ---------------------------------------------------------------------------
- * 与 XdtHelperToolRegistry / SchedulerToolRegistry 同构:cindy_docs 的细粒度工具
+ * 与 XdtHelperToolRegistry / SchedulerToolRegistry 同构:beatrice_docs 的细粒度工具
  * 注册在这里,而不是直接挂到 McpServer 上。MCP server 会把注册结果投影成六个
  * 顶层文档工具；registry 只负责统一 schema 校验、错误格式和 handler 分派。
  *

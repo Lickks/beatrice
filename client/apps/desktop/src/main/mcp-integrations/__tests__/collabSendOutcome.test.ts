@@ -50,7 +50,7 @@ vi.mock('@cindy/mcps', () => ({
 }));
 
 vi.mock('../../maker-host/plugins/builtin-plugins.js', () => ({
-  BUILTIN_LIZI_MCP_IDS: ['cindy_orca', 'cindy_helper'],
+  BUILTIN_LIZI_MCP_IDS: ['cindy_orca', 'beatrice_helper'],
   pluginIdForProviderName: (name: string) =>
     name === 'cindy_orca'
       ? 'collab'
@@ -487,7 +487,7 @@ describe('collab send outcome semantics', () => {
     expect(mockState.collabService.createWorker).not.toHaveBeenCalled();
   });
 
-  it('exposes arbitrary session queue reads through cindy_helper without Lead ownership', async () => {
+  it('exposes arbitrary session queue reads through beatrice_helper without Lead ownership', async () => {
     mockState.collabService = createCollabService({
       listSessionQueue: vi.fn().mockResolvedValue({
         ok: true,
@@ -524,7 +524,7 @@ describe('collab send outcome semantics', () => {
     expect(mockState.collabService.listSessionQueuedCounts).toHaveBeenCalledWith(['session-1']);
   });
 
-  it('preserves retryable host-readiness errors at the cindy_helper control boundary', async () => {
+  it('preserves retryable host-readiness errors at the beatrice_helper control boundary', async () => {
     mockState.collabService = createCollabService({
       listSessionQueue: vi.fn().mockRejectedValue(new Error('DbClient not ready')),
       listSessionQueuedCounts: vi.fn().mockRejectedValue(new Error('localDb not ready')),

@@ -64,7 +64,7 @@ function setup(opts?: { sessionId?: string | undefined }) {
   return { deps, registry };
 }
 
-describe('cindy_helper session control tools', () => {
+describe('beatrice_helper session control tools', () => {
   it('updates and cancels only through the caller-bound ownership context', async () => {
     const { deps, registry } = setup();
 

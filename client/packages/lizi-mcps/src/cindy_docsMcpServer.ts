@@ -1,18 +1,18 @@
 /**
  * cindy_docsMcpServer.ts
  * ---------------------------------------------------------------------------
- * In-process MCP server:文档工坊(cindy_docs)。把「说人话要一份 PDF/Word/Excel/PPT」
+ * In-process MCP server:文档工坊(beatrice_docs)。把「说人话要一份 PDF/Word/Excel/PPT」
  * 变成真文件的一组格式原语。
  *
  * 设计:
- *  - server name = `cindy_docs`,对应 Cindy 内部可开关的 built-in provider id 'docs'。
+ *  - server name = `beatrice_docs`,对应 Cindy 内部可开关的 built-in provider id 'docs'。
  *    这里的 id 只是宿主能力开关,不是需要用户安装的外置 `.cindy` 文档插件；不做文档的
  *    用户仍可关闭它,省下入口工具的那点上下文。
  *  - **六个工具全部顶层直接注册**,不做渐进式发现(2026-08-21 真机实证后改回):
- *    伙伴会话里 cindy_docs 挂载成功、日志 instance_resolved,但 make_pptx 与
+ *    伙伴会话里 beatrice_docs 挂载成功、日志 instance_resolved,但 make_pptx 与
  *    list_tools 的调用次数都是 0 —— 模型看见的只是一个泛泛的 `list_tools` 入口,
  *    没有把「做个 PPT」和它联系起来,转头去找 python 库、没找到、回了句做不了。
- *    渐进披露适合 cindy_helper 那种几十个工具的大工具面;六个名字自解释的文档
+ *    渐进披露适合 beatrice_helper 那种几十个工具的大工具面;六个名字自解释的文档
  *    工具藏在二级分派后面,省下的上下文远不抵「能力等于不存在」的代价。
  *  - 三个类目(仍保留在 registry 里,供工具描述与测试分组用):
  *    - 'author'  : make_docx / make_pptx / make_xlsx —— 从结构化内容直接出 Office 文件
@@ -165,7 +165,7 @@ function registerTopLevelTools(
         const result = await registry.call(def.name, args);
         logToolResultErrorCode({
           logger: telemetry.logger,
-          server: 'cindy_docs',
+          server: 'beatrice_docs',
           tool: def.name,
           result,
           sessionId: telemetry.getSessionId(),
@@ -180,7 +180,7 @@ export function createCindyDocsMcpServer(
   deps: DocsMcpDeps,
   sessionCtx: DocsMcpSessionCtx,
 ): McpServer {
-  const server = new McpServer({ name: 'cindy_docs', version: '1.0.0' });
+  const server = new McpServer({ name: 'beatrice_docs', version: '1.0.0' });
   const registry = new DocsToolRegistry();
 
   if (deps.writeDocsOutput) {

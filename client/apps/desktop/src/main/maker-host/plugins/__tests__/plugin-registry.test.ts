@@ -385,7 +385,7 @@ describe('PluginRegistry — scoped priority', () => {
     }
   });
 
-  // 文档工坊(cindy_docs)的归置裁决:不是基础设施(不做文档的用户应该能关掉,
+  // 文档工坊(beatrice_docs)的归置裁决:不是基础设施(不做文档的用户应该能关掉,
   // 省下两个入口工具的上下文),也没有专属设置页,所以它必须出现在通用「内置工具」
   // 列表里、默认开启、可由用户在项目或用户默认作用域里关掉。
   it('exposes the document toolkit as a user-toggleable builtin, enabled by default', async () => {
@@ -527,7 +527,7 @@ describe('isEnabled wrap integration (provider → registry gate)', () => {
     registry = createRegistry();
 
     expect(wrapIsEnabled('beatrice_memory', workingDir)).toBe(true);
-    expect(wrapIsEnabled('cindy_scheduler', workingDir)).toBe(true);
+    expect(wrapIsEnabled('beatrice_scheduler', workingDir)).toBe(true);
     expect(wrapIsEnabled('beatrice_issue', workingDir)).toBe(true);
   });
 

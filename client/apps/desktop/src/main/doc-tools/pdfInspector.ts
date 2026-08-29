@@ -1,5 +1,5 @@
 /**
- * doc-tools/pdfInspector.ts —— cindy_docs `inspect_pdf` 的宿主实现。
+ * doc-tools/pdfInspector.ts —— beatrice_docs `inspect_pdf` 的宿主实现。
  *
  * 只是一层薄适配:把 MCP 侧的入参转成 reviewer 那条**已经打包好的**一次性 PDF
  * utility process 请求。

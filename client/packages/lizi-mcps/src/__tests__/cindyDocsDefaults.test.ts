@@ -1,5 +1,5 @@
 /**
- * cindy_docs 美观默认值:PPT 母版版式、Word 封面/标题层级/表格、Excel 色带/
+ * beatrice_docs 美观默认值:PPT 母版版式、Word 封面/标题层级/表格、Excel 色带/
  * 斑马纹/数字格式、PDF 无样式 HTML 套模板。真文件往返,不起 Electron。
  */
 

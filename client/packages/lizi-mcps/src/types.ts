@@ -204,7 +204,7 @@ export interface SlackHookMcpDeps {
 }
 
 /**
- * Host injects a `getScheduler()` accessor — the cindy_scheduler MCP server
+ * Host injects a `getScheduler()` accessor — the beatrice_scheduler MCP server
  * never holds a long-lived Scheduler reference because the host may
  * `resetScheduler()` on logout / 切账号. Each tool call dereferences
  * fresh; reset-window calls throw `'scheduler not started'` which the MCP
@@ -450,7 +450,7 @@ export type SessionSearchFn = (
 // 'cindy_slack'(与老 lizi_slack_bot 无关)2026-07-19 上线: Slack 网关工具,
 // 经 hook 通道由 slack-hook-server 以托管 user token 调 Slack 官方 MCP,
 // 接替退役的 cindy-slack 意识。
-// 'cindy_docs'(文档工坊)2026-08-19 上线: PDF / Word / Excel / PPT 的生成与
+// 'beatrice_docs'(文档工坊)2026-08-19 上线: PDF / Word / Excel / PPT 的生成与
 // 检查原语。**零系统依赖**——不走任何需要用户先装 LibreOffice / Office 的路径,
 // 对应宿主内置能力开关 id 'docs'(不是需要安装的外置 .cindy 插件)。
 export type LiziMcpId =
@@ -461,19 +461,19 @@ export type LiziMcpId =
   | 'cindy_feishu_bot'
   | 'cindy_wechat'
   | 'cindy_slack'
-  | 'cindy_scheduler'
+  | 'beatrice_scheduler'
   | 'cindy_ssh'
   | 'beatrice_memory'
   | 'cindy_contacts'
-  | 'cindy_helper'
+  | 'beatrice_helper'
   | 'cindy_orca'
-  | 'cindy_docs'
+  | 'beatrice_docs'
   | 'cindy_lsp';
 
 // ── Host-callback Result pattern ────────────────────────────────────────────
 //
 // Several MCP tools delegate to host-side business code via injected callbacks
-// (e.g. cindy_helper's sendToSession, cindy_orca's team tools, history
+// (e.g. beatrice_helper's sendToSession, cindy_orca's team tools, history
 // readers). Those callbacks return a Result variant rather than throw — host
 // can use `HOST_NOT_READY` to express "service still bootstrapping" and the
 // tool handler maps it to a business errorCode + LLM hint, instead of bubbling

@@ -239,7 +239,7 @@ export interface AgentInputQueuedMessage {
         runId?: string;
       }
     | {
-        /** cindy_helper 的 send_to_session 入队来源；只用于本人排队消息控制授权。 */
+        /** beatrice_helper 的 send_to_session 入队来源；只用于本人排队消息控制授权。 */
         kind: 'session';
         senderSessionId: string;
         /** 原始可编辑正文；单独保留以兼容未来可能加入的派发包装。 */

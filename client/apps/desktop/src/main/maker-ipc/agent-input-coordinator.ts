@@ -950,7 +950,7 @@ export class AgentInputCoordinator {
     };
   }
 
-  /** Main-only inspection view for cindy_helper; never crosses renderer/device-link IPC. */
+  /** Main-only inspection view for beatrice_helper; never crosses renderer/device-link IPC. */
   getQueueInspection(sessionId: string): SessionQueueInspectionEntry[] {
     const state = this.getState(sessionId);
     return this.projectQueueInspection(state);

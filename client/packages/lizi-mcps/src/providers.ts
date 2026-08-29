@@ -91,7 +91,7 @@ export interface CreateLiziMcpProvidersOptions {
    */
   orca?: OrcaMcpDeps;
   /**
-   * cindy_docs(文档工坊): PDF / Word / Excel / PPT 的格式转换原语。
+   * beatrice_docs(文档工坊): PDF / Word / Excel / PPT 的格式转换原语。
    * 与 xdtHelper 同款 —— 无外部账号依赖,host 仍需显式传(即使 {})才启用。
    * writeDocsOutput 缺省时生成工具不注册；renderHtmlToPdf 缺省时 render_pdf
    * 不注册(本包不 import electron,这些边界能力由 desktop main 闭包注入)。
@@ -327,18 +327,18 @@ export function createLiziMcpProviders(
     });
   }
 
-  if (opts.scheduler && selected(enabled, 'cindy_scheduler')) {
+  if (opts.scheduler && selected(enabled, 'beatrice_scheduler')) {
     providers.push({
-      name: 'cindy_scheduler',
+      name: 'beatrice_scheduler',
       // 第一版无门控：cc / codex 任何 session 都能用 schedule_* 工具。
       // 与 IPC 层 maker.schedule.* 同源（renderer 也是任何窗口都能调）。
       // 绑定 ctx 仅为 schedule_silence_current_run / schedule_notify_current_run 服务：
       // 它们据 sessionId 反查本会话当前 in-flight run,免去 agent 传 runId
       // (杜绝传参漂移 + caller-ownership)。
-      // 与 cindy_helper 同范式;codex 路径由 HTTP bridge 的 AsyncLocalStorage 补回 ctx。
+      // 与 beatrice_helper 同范式;codex 路径由 HTTP bridge 的 AsyncLocalStorage 补回 ctx。
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'cindy_scheduler',
+        name: 'beatrice_scheduler',
         instance: createSchedulerMcpServer(opts.scheduler!, {
           agentKind: ctx.agentKind === 'codex' ? 'codex' : ctx.agentKind === 'pi' ? 'pi' : 'claude-code',
           workingDir: ctx.workingDir,
@@ -365,9 +365,9 @@ export function createLiziMcpProviders(
     });
   }
 
-  if (opts.xdtHelper && selected(enabled, 'cindy_helper')) {
+  if (opts.xdtHelper && selected(enabled, 'beatrice_helper')) {
     providers.push({
-      name: 'beatrice_issue',
+      name: 'beatrice_helper',
       // 无门控:任何 cc / codex session 都能让模型查 Beatrice 自身能力。
       // 自省类工具 (get_capabilities / get_current_session_id) 全静态数据/读 ctx, 无 auth、无 IPC。
       // send_to_session 走 host 注入的 deps.sendToSession, ctx 闭包绑定 sessionId 让工具知道 dispatcher 是谁。
@@ -378,7 +378,7 @@ export function createLiziMcpProviders(
       // 协同 team 工具在独立的 cindy_orca server(可关插件)。
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'beatrice_issue',
+        name: 'beatrice_helper',
         instance: createXdtHelperMcpServer(opts.xdtHelper!, {
           agentKind: ctx.agentKind === 'codex' ? 'codex' : ctx.agentKind === 'pi' ? 'pi' : 'claude-code',
           workingDir: ctx.workingDir,
@@ -390,9 +390,9 @@ export function createLiziMcpProviders(
     });
   }
 
-  if (opts.docs && selected(enabled, 'cindy_docs')) {
+  if (opts.docs && selected(enabled, 'beatrice_docs')) {
     providers.push({
-      name: 'cindy_docs',
+      name: 'beatrice_docs',
       // 无 isEnabled 门控:plugin 系统已在 host 层(mcp-providers.ts wrap)按
       // 宿主内置能力开关 id 'docs' 已包了 isEnabled 检查,这里再加就是双重门(同 cindy_ssh / cindy_orca)。
       // ctx 闭包绑定 workingDir/sessionId —— 所有文件路径都以它为根做边界钳制;
@@ -400,7 +400,7 @@ export function createLiziMcpProviders(
       // 恢复不出来时 _paths.resolveSessionRoot 会 fail closed 返 NO_SESSION_CONTEXT。
       toClaudeSdkConfig: (ctx) => ({
         type: 'sdk',
-        name: 'cindy_docs',
+        name: 'beatrice_docs',
         instance: createCindyDocsMcpServer(opts.docs!, {
           agentKind: ctx.agentKind === 'codex' ? 'codex' : ctx.agentKind === 'pi' ? 'pi' : 'claude-code',
           workingDir: ctx.workingDir,

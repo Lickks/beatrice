@@ -1,5 +1,5 @@
 /**
- * cindy-docs/_payload.ts —— cindy_docs 工具族共享的 MCP tool result payload helper。
+ * cindy-docs/_payload.ts —— beatrice_docs 工具族共享的 MCP tool result payload helper。
  *
  * 与 xdt-helper/_payload.ts 同口径(每个 server 家族各自持有一份,不跨家族 import):
  *   - 成功: { ok: true, ...data }
