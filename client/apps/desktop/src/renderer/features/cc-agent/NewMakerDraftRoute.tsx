@@ -3381,7 +3381,11 @@ export function NewMakerDraftRoute() {
         image: t('ccAgent.autoTitle.image'),
         file: t('ccAgent.autoTitle.file'),
       };
-      void (async () => {
+      // 草稿是否真的交接出去了。ChatInput 点击瞬间就乐观清空了输入框,回 false 会被它
+      // 当成「发送被拒」→ 把点击时的文档连同一个空段落分隔符恢复回编辑器,输入框凭空
+      // 长两行再被后面的 clearComposerDraftAndNotify 收掉(用户看到发送时抖一下)。
+      let composerHandedOff = false;
+      await (async () => {
         try {
           if (isDeviceLinkDraft && !isCurrentDataOwner()) return;
           // device-link:远程草稿就绪态以被控端为准(传 deviceId 走隧道查被控端 maker:agent:status);
@@ -3689,6 +3693,7 @@ export function NewMakerDraftRoute() {
                 : {}),
             });
             opts?.onAccepted?.();
+            composerHandedOff = true;
             clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
             attachmentState.clearFiles();
             resetDraftWorkspaceAfterSend();
@@ -3830,9 +3835,10 @@ export function NewMakerDraftRoute() {
             // 保存原始 doc JSON(含 quickStartPill 等 mark),供 worktree 失败恢复时原样还原。
             const preNavDraftDoc = getComposerDraft(NEW_MAKER_DRAFT_KEY)?.text ?? null;
             navigate(`/cc-agent/${newSession.id}`, { replace: true });
-            // clearDraftAndNotify (not bare clear): onSend returned false above
-            // so ChatInput never cleared its editor — without notifying it, the
-            // unmount cleanup would snapshot the stale text back under this key.
+            // clearDraftAndNotify (not bare clear): ChatInput keeps its own draft
+            // snapshot for this key — without notifying it, the unmount cleanup
+            // would write the stale text back under this key.
+            composerHandedOff = true;
             clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
             attachmentState.clearFiles();
             resetDraftWorkspaceAfterSend();
@@ -4086,9 +4092,10 @@ export function NewMakerDraftRoute() {
           opts?.onAccepted?.();
           // 草稿已经成功移交给新会话(setPending),清掉 NEW_MAKER_DRAFT_KEY
           // 下的 store 条目,防止下次回到 /cc-agent/new 还看到本次刚发送的内容。
-          // 用 clearDraftAndNotify:上面 onSend return false,ChatInput 没清自己的
-          // 编辑器,这里必须通知它同步清空,否则 navigate 卸载时 ChatInput 的兜底
-          // effect 会把残留文本又写回 NEW_MAKER_DRAFT_KEY,撤销这次 clear。
+          // 用 clearDraftAndNotify:ChatInput 自己也存了这个 key 下的草稿快照,不通知它
+          // 同步清空,navigate 卸载时的兜底 effect 会把残留文本又写回 NEW_MAKER_DRAFT_KEY,
+          // 撤销这次 clear。
+          composerHandedOff = true;
           clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
           // 同步清空 attachmentsRef,否则 navigate 触发 unmount 时
           // useAttachments 的 cleanup effect 会把旧附件重新写回 store。
@@ -4122,9 +4129,10 @@ export function NewMakerDraftRoute() {
         }
       })();
 
-      // 返回 false:ChatInput 不清空文本/附件,让异步路径自己决定;
-      // navigate 触发后组件 unmount,文本/附件随之丢失(符合 transient 语义)。
-      return false;
+      // 交出去了(setPending / navigate 已发生)就报「已受理」,ChatInput 保持乐观清空后的
+      // 状态,不做失败恢复。没交出去(前置守卫拦下、建会话或交接抛错)才报 false,由
+      // ChatInput 把点击时的文本与附件还回输入框,不丢用户输入。
+      return composerHandedOff;
     },
     [
       effectiveWorkingDir,

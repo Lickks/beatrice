@@ -171,6 +171,25 @@ expect(capabilitySelectionBlock).toContain('!ghost?.enabled');
     expect(worktreeSendBlock).toContain('if (accepted) opts?.onAccepted?.();');
   });
 
+  it('reports the draft handoff so a successful send is not treated as a rejection', () => {
+    // 回 false = 「发送被拒」→ ChatInput 把点击时的文档连同空段落分隔符恢复回编辑器,
+    // 输入框在成功发送时凭空长两行再缩回去。交接发生过就必须回 true。
+    const sendBlock = extractBetween(
+      newMakerDraftRouteSource,
+      'let composerHandedOff = false;',
+      'return composerHandedOff;',
+    );
+
+    expect(sendBlock).toContain('await (async () => {');
+    expect(sendBlock).not.toContain('return false;');
+    // 三条交接路径(device-link / worktree / 普通建会话)都要在通知清空前先记上。
+    expect(
+      sendBlock.match(
+        /composerHandedOff = true;\n\s*(\/\/[^\n]*\n\s*)*clearComposerDraftAndNotify\(NEW_MAKER_DRAFT_KEY\);/g,
+      ),
+    ).toHaveLength(3);
+  });
+
   it('clears the live composer before awaiting local or remote send', () => {
     const optimisticClear = chatInputSource.indexOf(
       '// Click-time composer must disappear before any await that can surface',
