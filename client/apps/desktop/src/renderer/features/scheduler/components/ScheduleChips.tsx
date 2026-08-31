@@ -133,7 +133,7 @@ export function ProjectChip({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const display = useMemo(() => {
-    if (workspaceKind === 'dialogue') return t(getProjectPickerEmptyLabelKey('generic'));
+    if (workspaceKind === 'dialogue') return t(getProjectPickerEmptyLabelKey('dialogue'));
     return getProjectPickerDisplayName(value, projectOptions) ?? t('newChat.folderPicker.selectProject');
   }, [projectOptions, t, value, workspaceKind]);
 
