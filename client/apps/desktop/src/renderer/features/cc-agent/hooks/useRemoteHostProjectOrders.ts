@@ -31,7 +31,7 @@ const PENDING_LOCAL_SNAPSHOT: SyncedProjectOrderSnapshot = {
   authoritative: false,
   available: true,
   manualProjectOrder: [],
-  projectOrder: 'activity',
+  projectOrder: 'custom',
 };
 
 function selectedRemoteIds(selection: MachineSelection): string[] {

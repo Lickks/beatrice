@@ -26,7 +26,7 @@ export function sortProjectsForSidebar(
   projects: readonly ProjectNode[],
   sortBy: FilterSortBy,
   manualProjectOrder: readonly string[],
-  projectOrder: FilterProjectOrder = 'activity',
+  projectOrder: FilterProjectOrder = 'custom',
 ): ProjectNode[] {
   const withSortedSessions = projects.map((project) => ({
     ...project,

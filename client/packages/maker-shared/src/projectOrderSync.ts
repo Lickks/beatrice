@@ -21,7 +21,7 @@ export const UNAVAILABLE_PROJECT_ORDER_SNAPSHOT: SyncedProjectOrderSnapshot = {
   authoritative: false,
   available: false,
   manualProjectOrder: [],
-  projectOrder: 'activity',
+  projectOrder: 'custom',
 };
 
 export const SIDEBAR_GET_PROJECT_ORDER_CHANNEL = 'sidebar-settings:get-project-order';
@@ -32,7 +32,7 @@ const LOCAL_PREFIX = 'local:';
 const DEVICE_PREFIX = 'device:';
 
 export function parseSyncedProjectOrderMode(value: unknown): SyncedProjectOrderMode {
-  return value === 'custom' ? 'custom' : 'activity';
+  return value === 'activity' ? 'activity' : 'custom';
 }
 
 export function normalizeSyncedProjectOrderList(value: unknown): string[] {
@@ -108,7 +108,7 @@ export function resolveDisplayedProjectOrder(
       manualProjectOrder: [...hostManualProjectOrder],
     };
   }
-  return { projectOrder: 'activity', manualProjectOrder: [] };
+  return { projectOrder: 'custom', manualProjectOrder: [] };
 }
 
 /** GET 在途时若已收到更新推送 / APPLY 结果,丢弃过期 GET,避免旧快照盖住新顺序。 */

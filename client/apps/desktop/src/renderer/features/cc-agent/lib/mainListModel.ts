@@ -278,7 +278,7 @@ export function buildMainListEntries({
   groupBy,
   groupDialogue,
   sortBy,
-  projectOrder = 'activity',
+  projectOrder = 'custom',
   manualProjectOrder,
   priorityContext = EMPTY_PRIORITY_CONTEXT,
   notifications = EMPTY_SESSION_ID_SET,

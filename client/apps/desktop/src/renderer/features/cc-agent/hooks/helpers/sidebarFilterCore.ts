@@ -486,7 +486,7 @@ export function persistSortBy(sortBy: FilterSortBy): void {
 
 export function loadProjectOrder(): FilterProjectOrder {
   const storage = safeStorage();
-  if (!storage) return 'activity';
+  if (!storage) return 'custom';
   let raw: string | null = null;
   let legacySort: string | null = null;
   try {
@@ -494,12 +494,12 @@ export function loadProjectOrder(): FilterProjectOrder {
     legacySort = storage.getItem(SORT_BY_KEY);
   } catch (err) {
     log.warn('[useSidebarFilter] failed to read projectOrder:', err);
-    return 'activity';
+    return 'custom';
   }
   if (raw && PROJECT_ORDER_VALUES.has(raw)) return raw as FilterProjectOrder;
   // 旧「手动排序」是 sortBy 的一档,拆开后对应自定义项目顺序。
   if (legacySort === 'manual') return 'custom';
-  return 'activity';
+  return 'custom';
 }
 
 export function persistProjectOrder(projectOrder: FilterProjectOrder): boolean {

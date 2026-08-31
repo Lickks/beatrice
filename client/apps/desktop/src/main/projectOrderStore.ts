@@ -41,7 +41,7 @@ interface ProjectOrderShape {
 
 const DEFAULTS: ProjectOrderShape = {
   manualProjectOrder: [],
-  projectOrder: 'activity',
+  projectOrder: 'custom',
 };
 const FILE_NAME = 'project-order.json';
 const MAX_BYTES = 1024 * 1024;
