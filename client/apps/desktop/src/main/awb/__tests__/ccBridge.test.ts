@@ -72,7 +72,7 @@ describe('attachBridgeHeartbeat', () => {
     expect(ws.ping).toHaveBeenCalledTimes(1);
   });
 
-  it('terminates the socket when a ping gets no pong', () => {
+  it('terminates the socket only after two consecutive missed pongs', () => {
     vi.useFakeTimers();
     const ws = new FakeWebSocket();
     attachBridgeHeartbeat(ws);
@@ -80,7 +80,50 @@ describe('attachBridgeHeartbeat', () => {
     vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
     expect(ws.ping).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    // 第一轮丢 pong 只记账:拆桥会连带取消正在准备中的消息,代价远大于晚 25 秒发现。
+    expect(ws.terminate).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS - BRIDGE_PING_TIMEOUT_MS);
+    expect(ws.ping).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
     expect(ws.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets an isolated missed pong once the link answers again', () => {
+    vi.useFakeTimers();
+    const ws = new FakeWebSocket();
+    attachBridgeHeartbeat(ws);
+
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
+    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    expect(ws.terminate).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS - BRIDGE_PING_TIMEOUT_MS);
+    ws.emit('pong');
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
+    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    // 计数已经清零,这次又是第一轮 miss。
+    expect(ws.terminate).not.toHaveBeenCalled();
+  });
+
+  it('does not count a missed pong when the local process was frozen', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-29T17:44:00.000Z'));
+    const ws = new FakeWebSocket();
+    attachBridgeHeartbeat(ws);
+
+    // 主进程被同步操作堵住:定时器到期时挂钟已经过去远超超时窗口,pong 还躺在
+    // socket 缓冲区里没被读出来。这种情况不算链路故障。
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
+    vi.setSystemTime(new Date('2026-08-29T17:44:55.000Z'));
+    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    expect(ws.terminate).not.toHaveBeenCalled();
+
+    // 冻结那轮没记 miss,所以下一轮真丢 pong 时仍然只是第一次。
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS - BRIDGE_PING_TIMEOUT_MS);
+    vi.setSystemTime(new Date('2026-08-29T17:45:25.000Z'));
+    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    expect(ws.terminate).not.toHaveBeenCalled();
   });
 });
 

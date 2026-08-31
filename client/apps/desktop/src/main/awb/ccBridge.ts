@@ -44,6 +44,23 @@ const BRIDGE_READY_TIMEOUT_MS = 20_000;
 export const BRIDGE_PING_INTERVAL_MS = 25_000;
 /** Close the bridge if a ping gets no pong (control frames still pass). */
 export const BRIDGE_PING_TIMEOUT_MS = 10_000;
+/**
+ * 连续多少轮收不到 pong 才判定链路死了。
+ *
+ * 单轮判死太紧:掉一次 pong 就拆桥,而拆桥的代价是整条会话没了、正在准备中的
+ * 消息被取消(见 agent-input-coordinator 的 cancelled-before-dispatch)。真断线
+ * 晚一轮发现无所谓 —— 请求-响应类 RPC 自己有 15s 超时兜着。
+ */
+export const BRIDGE_PING_MAX_MISSES = 2;
+/**
+ * 超时回调实际过去的挂钟时间超过这个倍数 → 判定是本进程被卡住,不是网络断了。
+ *
+ * Electron 主进程被同步操作堵住 ≥10s 时,pong 帧其实已经在 socket 缓冲区里,
+ * 只是没人去读;主进程缓过来时 libuv 先跑 timers 再跑 poll,于是早就到期的
+ * 超时回调抢在 pong 前面执行,把一条健康连接判死。用挂钟识别这种冻结,给它
+ * 一轮机会去读那个 pong。
+ */
+export const BRIDGE_PING_STALL_FACTOR = 2;
 /** After WS open, wait this long for an immediate 4401 / auth_required kick. */
 export const BRIDGE_AUTH_SETTLE_MS = 100;
 
@@ -69,6 +86,8 @@ type BridgeSocket = {
 export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
   let stopped = false;
   let awaitingPong = false;
+  let missedPongs = 0;
+  let pingSentAt = 0;
   let pongTimer: ReturnType<typeof setTimeout> | undefined;
 
   const stop = (): void => {
@@ -82,6 +101,7 @@ export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
     if (stopped || ws.readyState !== ws.OPEN) return;
     if (typeof ws.ping !== 'function') return;
     awaitingPong = true;
+    pingSentAt = Date.now();
     try {
       ws.ping();
     } catch {
@@ -97,7 +117,20 @@ export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
     if (pongTimer !== undefined) clearTimeout(pongTimer);
     pongTimer = setTimeout(() => {
       if (stopped || !awaitingPong) return;
-      log.warn('awb cc-mgr ping timeout, closing bridge');
+      const elapsed = Date.now() - pingSentAt;
+      if (elapsed >= BRIDGE_PING_TIMEOUT_MS * BRIDGE_PING_STALL_FACTOR) {
+        // 本进程刚被卡住,pong 可能还没被读出来。不计入 miss,下一轮再看。
+        log.warn('awb cc-mgr pong check ran late, treating as local stall', { elapsed });
+        awaitingPong = false;
+        return;
+      }
+      missedPongs += 1;
+      if (missedPongs < BRIDGE_PING_MAX_MISSES) {
+        log.warn('awb cc-mgr pong missed, waiting one more round', { missedPongs });
+        awaitingPong = false;
+        return;
+      }
+      log.warn('awb cc-mgr ping timeout, closing bridge', { missedPongs });
       stop();
       try {
         ws.terminate();
@@ -111,6 +144,7 @@ export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
 
   ws.on('pong', () => {
     awaitingPong = false;
+    missedPongs = 0;
     if (pongTimer !== undefined) clearTimeout(pongTimer);
   });
   ws.on('close', () => stop());
