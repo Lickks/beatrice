@@ -8676,7 +8676,6 @@
     "groupAgent": "Agent",
     "metaPersonal": "個人",
     "metaProject": "工作區",
-    "metaPlugin": "外掛",
     "empty": "沒有符合的命令",
     "commands": {
       "help": "顯示說明卡，列出目前所有可用命令和用法。",

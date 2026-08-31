@@ -128,6 +128,7 @@ describe('SlashCommandPalette project Skill rows', () => {
     expect(screen.getByText('commandPalette.groupApp')).toBeTruthy();
     expect(screen.getByText('commandPalette.groupAgent')).toBeTruthy();
     expect(screen.getByText('commandPalette.metaPersonal')).toBeTruthy();
-    expect(screen.getByText('commandPalette.metaPlugin')).toBeTruthy();
+    // 插件组标题已经说明来源，行内不再重复一个「插件」标签。
+    expect(screen.queryByText('commandPalette.metaPlugin')).toBeNull();
   });
 });

@@ -8648,7 +8648,6 @@
     "groupAgent": "Agent",
     "metaPersonal": "個人",
     "metaProject": "ワークスペース",
-    "metaPlugin": "プラグイン",
     "empty": "一致するコマンドがありません",
     "commands": {
       "help": "利用可能なすべてのコマンドと使い方をヘルプカードに表示します。",

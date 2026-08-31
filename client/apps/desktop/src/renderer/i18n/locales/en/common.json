@@ -8700,7 +8700,6 @@
     "groupAgent": "Agent",
     "metaPersonal": "Personal",
     "metaProject": "Workspace",
-    "metaPlugin": "Plugin",
     "empty": "No matching commands",
     "commands": {
       "help": "Show the help card with every available command and usage example.",

@@ -54,10 +54,9 @@ interface SlashCommandPaletteProps {
   maxHeight?: number;
 }
 
-/** 右侧小标签：技能区分个人/工作区；分组标题已说明 App/Agent，行内不再刷 source 噪音。 */
+/** 右侧小标签：技能区分个人/工作区；分组标题已说明 App/Agent/插件，行内不再刷 source 噪音。 */
 function metaLabel(cmd: UnifiedCommand, t: (key: string) => string): string | null {
   if (cmd.kind !== 'agent-skill') return null;
-  if (cmd.source === 'plugin') return t('commandPalette.metaPlugin');
   const scope = slashCommandSkillScopeLabel(cmd);
   if (scope === 'project') return t('commandPalette.metaProject');
   if (scope === 'personal') return t('commandPalette.metaPersonal');

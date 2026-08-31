@@ -8691,7 +8691,6 @@
     "groupAgent": "Agent",
     "metaPersonal": "个人",
     "metaProject": "工作区",
-    "metaPlugin": "插件",
     "empty": "没有匹配的命令",
     "commands": {
       "help": "显示帮助卡，列出当前所有可用命令和用法。",

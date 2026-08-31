@@ -8648,7 +8648,6 @@
     "groupAgent": "Agent",
     "metaPersonal": "개인",
     "metaProject": "워크스페이스",
-    "metaPlugin": "플러그인",
     "empty": "일치하는 명령이 없습니다",
     "commands": {
       "help": "사용 가능한 모든 명령과 사용법을 도움말 카드로 표시합니다.",
