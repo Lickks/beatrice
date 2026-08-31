@@ -2792,6 +2792,18 @@
         "cannotModifyEssential": "{{name}} 是基础设施工具，不可关闭。"
       },
       "plugins": {
+        "browser": {
+          "name": "浏览器",
+          "description": "浏览器自动化 —— 独立的浏览环境，可截图、读页面结构、点击和填表。"
+        },
+        "ssh": {
+          "name": "SSH 远程",
+          "description": "在已配置的 SSH 主机上执行命令，走内置连接池（主机别名、ssh-agent / 密钥），远端不需要装任何东西。"
+        },
+        "host-exec": {
+          "name": "本机命令执行",
+          "description": "在你自己这台电脑上执行命令。远程（AWB / SSH）会话的 Agent 跑在别处，这是够到你面前这台机器的唯一途径。"
+        },
         "feishu": {
           "name": "飞书",
           "description": "飞书 IM 集成 —— 消息、文档、知识库、日历"

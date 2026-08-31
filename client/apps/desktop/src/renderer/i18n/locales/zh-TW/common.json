@@ -2803,6 +2803,18 @@
         "cannotModifyEssential": "{{name}} 是基礎設施工具，不可關閉。"
       },
       "plugins": {
+        "browser": {
+          "name": "瀏覽器",
+          "description": "瀏覽器自動化 —— 獨立的瀏覽環境，可截圖、讀頁面結構、點擊和填表。"
+        },
+        "ssh": {
+          "name": "SSH 遠端",
+          "description": "在已設定的 SSH 主機上執行指令，走內建連線池（主機別名、ssh-agent / 金鑰），遠端不需要安裝任何東西。"
+        },
+        "host-exec": {
+          "name": "本機指令執行",
+          "description": "在你自己這台電腦上執行指令。遠端（AWB / SSH）工作階段的 Agent 跑在別處，這是搆到你面前這台機器的唯一途徑。"
+        },
         "feishu": {
           "name": "飛書",
           "description": "飛書 IM 整合 —— 訊息、文件、知識庫、日曆"

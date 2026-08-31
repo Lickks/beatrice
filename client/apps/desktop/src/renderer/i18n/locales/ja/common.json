@@ -2779,6 +2779,18 @@
         "cannotModifyEssential": "{{name}} は基盤ツールのため無効化できません。"
       },
       "plugins": {
+        "browser": {
+          "name": "ブラウザ",
+          "description": "ブラウザ自動化 —— 隔離されたブラウジング、スナップショット、スクリーンショット、ページ操作"
+        },
+        "ssh": {
+          "name": "SSH リモート",
+          "description": "内蔵の接続プール（エイリアス、ssh-agent / 鍵）経由で、設定済みの SSH ホスト上でコマンドを実行します。リモート側へのインストールは不要です。"
+        },
+        "host-exec": {
+          "name": "ローカルコマンド実行",
+          "description": "ユーザー自身のデスクトップ上でシェルコマンドを実行します。エージェントが別の場所で動くリモート（AWB / SSH）セッションでは、目の前のマシンに届く唯一の手段です。"
+        },
         "feishu": {
           "name": "Feishu",
           "description": "Feishu IM 連携 — メッセージ、ドキュメント、Wiki、カレンダー"

@@ -2793,6 +2793,18 @@
         "cannotModifyEssential": "{{name}} is an essential tool and cannot be disabled."
       },
       "plugins": {
+        "browser": {
+          "name": "Browser",
+          "description": "Browser automation — isolated browsing, snapshots, screenshots, and page actions"
+        },
+        "ssh": {
+          "name": "SSH Remote",
+          "description": "Run commands on configured SSH hosts via the built-in connection pool (aliases, ssh-agent/keys) — nothing installed remotely"
+        },
+        "host-exec": {
+          "name": "Local Command Execution",
+          "description": "Run shell commands on the user's own desktop machine. For remote (AWB / SSH) sessions whose agent runs elsewhere, this is the only way to reach the machine sitting in front of the user."
+        },
         "feishu": {
           "name": "Feishu",
           "description": "Feishu IM integration — messaging, docs, wikis, and calendar access"
