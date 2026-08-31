@@ -1,0 +1,67 @@
+# AWB 产品模式：原版功能隐藏清单
+
+**AWB 产品模式（`isAwbProductModeEnabled()`，默认 ON）下，下列原版 Cindy 功能对用户不可见。** 再藏、再露出、或把某项改造成 AWB 可用时，必须同步改本清单，不要只改代码不改这里。
+
+判定原则：本机/Cindy 云/Codex 专用、对 AWB Server 会话无效或误导的入口，藏；能接到 Server 工作区且用户会用的，留或改造。
+
+## 设置页
+
+| 位置 | 隐藏内容 | 门禁 |
+|---|---|---|
+| 设置 tab | IM 机器人 | `awbHiddenSettingsTabs` 含 `im-bot` |
+| 设置 tab | 语音输入 | `awbHiddenSettingsTabs` 含 `voice-input` |
+| 通用 | 协同（Worker 软/硬上限、空闲释放） | `SettingsView` 不渲染 `CollaborationSection` |
+| 通用 | Agent 资源占用（本机并发/优先级/限核） | `SettingsView` 不渲染 `AgentResourceSection` |
+| 通用 | Git 安全保存点 | `SettingsView` 不渲染 `GitSafetySection` |
+| 通用 | 实验性功能（含 LSP Beta） | `SettingsView` 不渲染 `ExperimentalSection` |
+| 通用 | 语言下拉的日文 / 韩文 | `LanguageSection` 吃 `awbHiddenLocales()`（`ja` / `ko`）；已选这两项时回退「跟随系统」 |
+| 个性化 | 子代理默认模型（含 Codex 护栏） | `SettingsView` 不渲染 `SubagentModelSection` |
+| 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
+| 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
+| 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |
+| 个性化 · 记忆 | Codex 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
+| 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
+| 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
+| 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
+| 远程控制 · SSH | 读本机 `~/.ssh` 的 RemoteSection | `isAwbProductModeEnabled()` 时 `RemoteControlSection` 渲染 `AwbRemoteHostsSection`（读写 Server 当前 operator 的 `$HOME/.ssh`），不读本机桌面 `~/.ssh` |
+| 连接 · 内置工具 | iOS Simulator / 飞书机器人 / Personal WeChat / Slack / 协同模式 | `builtin-plugins.ts` 的 `AWB_HIDDEN_PLUGIN_IDS`：产品模式下这五个既不进 registry（工具列表里没有），也不进 `BUILTIN_LIZI_MCP_IDS`（MCP provider 根本不构造） |
+
+## 其它入口
+
+| 位置 | 隐藏内容 | 门禁 |
+|---|---|---|
+| 左上角 ≡ 菜单 | 资源用量独立窗口 | `MenuButton` 不渲染该项 |
+| 侧栏资料卡 | 下载手机版 | `UserInfoSection` `mobileDownloadEntry = null` |
+| 被控横幅 | 「正在被某设备控制」 | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
+| 新建对话 | Codex 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
+| 自动化任务 / Worker 创建 | Codex 引擎入口 | `ScheduleChips.AgentTabs`、`CreateWorkerPopover` 同样吃 `awbHiddenVendors()`；AWB 默认 Claude；runner 拒绝 codex |
+| 自动化任务表单 | 飞书 / 企微通知 | `ScheduleFormDialog` 产品模式不渲染这两项（无 Cindy IM 通道） |
+| 自动化任务 · 脚本模式 | 可调用能力（Jira / 飞书 / 派发）+ Cindy 协议说明 | `ScheduleFormDialog` 不渲染选择器；`buildScriptConfig` 强制 `capabilities=[]` |
+| 自动化任务 · 项目下拉 | 「选择其他项目文件夹」本机浏览/上传 | `ScheduleChips.ProjectChip` 产品模式传 `hideLocalWorkspaceActions`；新建工作区走侧栏上传 |
+| 模型下拉 | 「添加模型 / 连接来源」跳本机供应商页 | `ModelSelector` 在产品模式下丢掉 `onNavigateToProviders` |
+| 新建 / 添加远程 | device-link 对端设备目标 | AWB 编译 flavor 不装载 device-link runtime；本机空目录项目被 `requireRemoteWorkspace` 拦截 |
+| 新建对话首屏 / 会话顶部 | 「连接供应商」引导卡与引导条 | `useProviderOnboarding` 的 `visible` 判定含 `isAwbProductModeEnabled()`；模型来自 Server catalog，本机供应商目录恒为零连接，不加门禁则每个新用户首屏必现 |
+| 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
+| 侧栏会话菜单 | 「导出会话」.cshare | `SessionItem.canExportShare` 要求 `!remoteHostId`，AWB 行自动没这项 |
+| 侧栏会话筛选 | 「Codex」筛选档 | `ConversationSearchBox` / `SidebarFilterPopover` 的 Agent 筛选列表在产品模式过滤掉 `codex` |
+| 侧栏项目右键 | 「同步此项目的 Codex 任务」 | `ProjectNode` 产品模式不渲染该菜单项 |
+| 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |
+| Skillhub 市场 | xd 组织内部市场 | `canAccessSkillhubMarket` 只认 xd org；AWB 身份是 personal |
+| 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
+| 产品身份提示词 | 「开源 AI 助手」与 `makecindy/cindy` 源码地址 | `resolveHostIdentityPrompt()` 产品模式只留 `You are Beatrice.` |
+
+## 改这类东西时
+
+1. 藏新入口 → 在上表加一行（位置 / 隐藏内容 / 门禁文件）
+2. 某项改造成 AWB 可用并重新露出 → **删掉该行**，不要标「已恢复」
+3. 只改实现、用户仍看不见 → 清单不动
+
+上表是「现在藏了什么」的唯一事实源。
+
+## 还没做的改造（不急，动前先给方案）
+
+1. `/plugins` 与 `/skillhub` 合并为统一远程能力管理；skillhub 市场可见性从「xd org」改为「AWB 已配置」
+2. Scheduler 执行结果回推 / 通知闭环，以及调度成本展示
+3. 用量从设置 tab 提升为侧栏 / 顶栏独立入口
+
+登录页云账号状态机不处理：`renderAwbLogin()` 已经短路，代码保留、用户看不见。
