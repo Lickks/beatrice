@@ -192,6 +192,20 @@ export function parseAwbWorkdirParts(workdir: string | null | undefined): {
   return { workspace: segments[0], rel: segments.slice(1).join('/') };
 }
 
+/**
+ * 归一成 Server 上的 `awb://<ws>[/rel]`。
+ *
+ * `ssh://host/dir` 项目的 Claude 跑在 Server 为它建的 scratch 工作区里,原样按路径
+ * 解析会取最后一段当工作区名,读到别的工作区(或 404)。
+ */
+export function resolveAwbBackedWorkdir(workDir: string | null | undefined): string {
+  const raw = typeof workDir === 'string' && workDir.trim() ? workDir.trim() : 'default';
+  if (raw.startsWith('awb://')) return raw;
+  const sshScratch = awbAttachmentWorkdir(raw, null);
+  if (sshScratch) return sshScratch;
+  return `awb://${parseAwbWorkdir(raw)}`;
+}
+
 export interface AwbPublicSnapshot {
   configured: boolean;
   user: string | null;

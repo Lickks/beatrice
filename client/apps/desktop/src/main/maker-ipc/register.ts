@@ -5755,7 +5755,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const normalizedWorkDir = normalizeTurnChangeSetWorkspaceKey(meta.workDir);
       const workspaceIsBusy = (): boolean =>
         maker.listActiveSessions().some((session) => {
-          if (session.remoteHostId) return false;
+          // AWB / SSH 项目共用 Server 上的同一个工作区,同样会被别的会话写着 ——
+          // 只有真·另一台机器的远程会话才与本次补丁无关。
+          if (session.remoteHostId && !isAwbBackedSession(session.workDir, session.remoteHostId)) {
+            return false;
+          }
           const currentWorkDir = normalizeTurnChangeSetWorkspaceKey(session.workDir);
           return (
             currentWorkDir === normalizedWorkDir &&

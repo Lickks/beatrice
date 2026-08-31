@@ -26,7 +26,7 @@ import {
 import type { TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
 import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
-import { awbAttachmentWorkdir } from '../../shared/awbProfile.js';
+import { awbAttachmentWorkdir, resolveAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { awbReadFile, parseAwbWorkdir } from './fsBridge.js';
 import {
   captureAwbCredentialsContext,
@@ -75,16 +75,6 @@ function logicalWorkspaceKey(
   // (`ssh://a/srv/app` 与 `ssh://b/srv/app`)会撞成同一个逻辑工作区。
   const normalized = awbAttachmentWorkdir(workdir, null) ?? workdir ?? 'default';
   return `${server}\0${operator}\0${parseAwbWorkdir(normalized)}`;
-}
-
-function resolveAwbWorkdir(workDir: string | null | undefined): string {
-  const raw = typeof workDir === 'string' && workDir.trim() ? workDir.trim() : 'default';
-  if (raw.startsWith('awb://')) return raw;
-  // `ssh://host/dir` 项目在 Server 上跑在 scratch 工作区(`awb://ssh-<slug>`)里 ——
-  // 原样解析会取路径最后一段当工作区名, 读到别的工作区(或 404)。
-  const sshScratch = awbAttachmentWorkdir(raw, null);
-  if (sshScratch) return sshScratch;
-  return `awb://${parseAwbWorkdir(raw)}`;
 }
 
 function byteLength(value: string): number {
@@ -162,7 +152,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   workDir: string | null | undefined;
   anchorClientId: string;
 }): Promise<void> {
-  const workdir = resolveAwbWorkdir(opts.workDir);
+  const workdir = resolveAwbBackedWorkdir(opts.workDir);
   const credentials = readAwbSessionCredentials();
   if (!credentials) {
     log.warn('AWB remote turn-change skipped (no session credentials)', { sessionId: opts.sessionId });
@@ -191,6 +181,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   const workspaceLease = beginLogicalTurnChangeSetWorkspace(
     logicalWorkspaceKey(credentials, workdir),
     opts.sessionId,
+    workdir,
   );
 
   pendingBySession.set(opts.sessionId, {
@@ -370,6 +361,10 @@ export async function finalizeAwbRemoteTurnChangeCapture(
       terminalState,
       unifiedDiff,
       incompleteReasons,
+      // 改前内容来自节点上的 PreToolUse 钩子, 改后内容 finalize 时按同一批路径重读,
+      // 与本地捕获同一口径 —— 撤销/重新应用在 Server 侧 git apply 回放。
+      // ponytail: 新建文件一律按 100644 记录, 可执行位不参与回放。
+      reversibleFormat: 'exact-text-v1',
     });
   } catch (err) {
     pending.workspaceLease?.finish();

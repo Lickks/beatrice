@@ -266,9 +266,16 @@ def build_git_env(settings: Settings, operator: Operator) -> dict[str, str]:
             "LC_ALL": "C",
             # Workspaces are operator-owned but git's ownership check still
             # trips on bind-mounted trees; the sandbox already confines us.
-            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_COUNT": "3",
             "GIT_CONFIG_KEY_0": "safe.directory",
             "GIT_CONFIG_VALUE_0": "*",
+            # 桌面的「撤销 / 重新应用」把改前改后的原始字节回放成 `git apply`。
+            # operator 的 ~/.gitconfig 里若开了 autocrlf,回放会改写行尾,
+            # --check 与实际写入还会各判各的。argv 只收子命令,压在这里。
+            "GIT_CONFIG_KEY_1": "core.autocrlf",
+            "GIT_CONFIG_VALUE_1": "false",
+            "GIT_CONFIG_KEY_2": "core.safecrlf",
+            "GIT_CONFIG_VALUE_2": "false",
             # Push uses the operator's own ~/.ssh (远程控制页写入的那份).
             "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
         }

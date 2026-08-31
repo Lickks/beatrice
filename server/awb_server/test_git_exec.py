@@ -127,6 +127,15 @@ def test_git_env_has_operator_home_and_no_agent_creds(tmp_path: Path) -> None:
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert env["GIT_ASKPASS"] == ""
     assert "BatchMode=yes" in env["GIT_SSH_COMMAND"]
+    # 撤销 / 重新应用回放的是原始字节, autocrlf 必须压住; argv 只收子命令,
+    # 桌面没法用 `-c` 传,只能靠这里。
+    overrides = {
+        env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"]
+        for i in range(int(env["GIT_CONFIG_COUNT"]))
+    }
+    assert overrides["core.autocrlf"] == "false"
+    assert overrides["core.safecrlf"] == "false"
+    assert overrides["safe.directory"] == "*"
     assert not any(k.startswith(("ANTHROPIC_", "CLAUDE_")) for k in env)
 
 

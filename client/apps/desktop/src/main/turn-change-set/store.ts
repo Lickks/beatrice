@@ -24,6 +24,13 @@ import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import type { FileDiff } from '../../shared/gitReviewWire.js';
 import { parseGitDiffs } from '../git-review/diffParser.js';
 import { GitRunError, runGit } from '../git-review/gitRunner.js';
+import { awbGitExec } from '../awb/gitExec.js';
+import { awbWorkdirScope } from '../awb/fsBridge.js';
+import {
+  isAwbBackedSession,
+  isAwbBackedWorkdir,
+  resolveAwbBackedWorkdir,
+} from '../../shared/awbProfile.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
@@ -142,6 +149,8 @@ export interface IngestRemoteTurnChangeSetInput {
   terminalState: TurnChangeSetState;
   unifiedDiff: string;
   incompleteReasons?: TurnChangeIncompleteReason[];
+  /** Set only when the caller captured exact before/after text for every file. */
+  reversibleFormat?: 'exact-text-v1';
 }
 
 export interface TurnChangeSetWorkspaceLease {
@@ -546,6 +555,9 @@ function enqueueSessionWrite<T>(sessionId: string, operation: () => Promise<T>):
 }
 
 export function normalizeTurnChangeSetWorkspaceKey(cwd: string): string {
+  // Server 上的工作区没有本机路径可解析; 归一到 `awb://<ws>[/rel]` 就够唯一,
+  // 也让 `ssh://host/dir` 与它折算出的 scratch 工作区落到同一个键。
+  if (isAwbBackedWorkdir(cwd)) return resolveAwbBackedWorkdir(cwd).toLocaleLowerCase('en-US');
   const lexical = path.resolve(cwd);
   let resolved = lexical;
   try {
@@ -564,7 +576,10 @@ export function normalizeTurnChangeSetWorkspaceKey(cwd: string): string {
 export function beginLogicalTurnChangeSetWorkspace(
   workspaceKey: string,
   sessionId: string,
+  cwd: string,
 ): TurnChangeSetWorkspaceLease {
+  // 与本地捕获同一口径:捕获期间该工作区不接受撤销 / 重新应用。
+  registerPendingWorkspace(sessionId, cwd);
   const active = activeLogicalWorkspaceCaptures.get(workspaceKey) ?? new Set();
   const capture: ActiveLogicalWorkspaceCapture = { sessionId, concurrent: false };
   for (const other of active) {
@@ -579,6 +594,7 @@ export function beginLogicalTurnChangeSetWorkspace(
     finish: () => {
       if (!finished) {
         finished = true;
+        unregisterPendingWorkspace(sessionId);
         active.delete(capture);
         if (active.size === 0) activeLogicalWorkspaceCaptures.delete(workspaceKey);
       }
@@ -811,8 +827,8 @@ async function persistValue(value: PersistedTurnChangeSetV1): Promise<void> {
 }
 
 /**
- * Persists a bounded diff captured by a remote transport. Remote records are
- * review-only by construction: reversibleFormat is intentionally omitted.
+ * Persists a bounded diff captured by a remote transport. Records are review-only
+ * unless the caller proves it captured exact before/after text (reversibleFormat).
  */
 export function ingestRemoteTurnChangeSet(
   input: IngestRemoteTurnChangeSetInput,
@@ -844,6 +860,7 @@ export function ingestRemoteTurnChangeSet(
     const incompleteReasons = [...pending.incompleteReasons];
     const value: PersistedTurnChangeSetV1 = {
       version: 1,
+      reversibleFormat: input.reversibleFormat,
       id: pending.id,
       sessionId: input.sessionId,
       anchorClientId: input.anchorClientId,
@@ -1265,7 +1282,7 @@ export class TurnChangeSetActionError extends Error {
   }
 }
 
-async function loadLocalSessionWorkspace(sessionId: string): Promise<string> {
+async function loadSessionWorkspace(sessionId: string): Promise<string> {
   const rows = await getDbClient().query<{ workingDir: string; remoteHostId: string | null }>(
     `SELECT working_dir AS workingDir, remote_host_id AS remoteHostId
        FROM sessions WHERE id = ? LIMIT 1`,
@@ -1275,13 +1292,26 @@ async function loadLocalSessionWorkspace(sessionId: string): Promise<string> {
   if (!session) {
     throw new TurnChangeSetActionError('not-found', 'The owning task was not found.');
   }
-  if (session.remoteHostId) {
+  // AWB / SSH 项目的工作区在 Server 上, 补丁由 Server 侧 git apply 回放(见
+  // runPatchGit)。真·另一台机器的远程会话仍然只读。
+  if (session.remoteHostId && !isAwbBackedSession(session.workingDir, session.remoteHostId)) {
     throw new TurnChangeSetActionError('unsupported', 'Remote workspace restore is not available.');
   }
   return session.workingDir;
 }
 
 function assertTurnChangeSetWorkspace(value: PersistedTurnChangeSetV1, workingDir: string): void {
+  if (isAwbBackedWorkdir(value.cwd) || isAwbBackedWorkdir(workingDir)) {
+    // `awb://ws/rel` 是逻辑 URI, 不是本机路径 —— path.resolve 会把它拼到桌面进程的
+    // cwd 上。ssh:// 会话记录的是折算后的 scratch 工作区, 两边都要先归一。
+    if (resolveAwbBackedWorkdir(value.cwd) !== resolveAwbBackedWorkdir(workingDir)) {
+      throw new TurnChangeSetActionError(
+        'unsupported',
+        'The task workspace no longer matches the recorded patch.',
+      );
+    }
+    return;
+  }
   const expected = path.resolve(workingDir);
   const recorded = path.resolve(value.cwd);
   const matches = process.platform === 'win32'
@@ -1312,7 +1342,12 @@ async function validatePatchTargets(value: PersistedTurnChangeSetV1): Promise<vo
     for (const relativePath of [diff.oldPath, diff.path]) {
       if (!relativePath) continue;
       const target = safeRelativeTarget(value.cwd, relativePath);
-      if (!target || !await isRealTargetInsideWorkspace(value.cwd, target.absolutePath)) {
+      // Server 侧路径无法在本机 realpath; 词法遏制 + Server fs 自己的越界校验兜底。
+      const contained = target !== null && (
+        isAwbBackedWorkdir(value.cwd)
+        || await isRealTargetInsideWorkspace(value.cwd, target.absolutePath)
+      );
+      if (!target || !contained) {
         throw new TurnChangeSetActionError('unsupported', 'The recorded patch contains an unsafe path.');
       }
       const normalized = process.platform === 'win32'
@@ -1328,10 +1363,13 @@ async function validatePatchTargets(value: PersistedTurnChangeSetV1): Promise<vo
   }
 }
 
-function patchApplyArgs(revert: boolean, check: boolean): string[] {
+function patchApplyArgs(revert: boolean, check: boolean, withGlobalConfig = true): string[] {
   // The patch already records its line endings. Global autocrlf must not rewrite
   // a non-Git workspace (or make check/apply disagree with the captured bytes).
-  const args = ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', 'apply'];
+  // Server 侧的 git_exec 只收子命令开头的 argv,同样两条配置由它的 GIT_CONFIG_* 环境压掉。
+  const args = withGlobalConfig
+    ? ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', 'apply']
+    : ['apply'];
   if (revert) args.push('-R');
   if (check) args.push('--check');
   args.push('--binary', '--whitespace=nowarn', '-');
@@ -1369,17 +1407,53 @@ function directionalPatch(
   };
 }
 
+/**
+ * 在补丁所属工作区里跑 `git apply`。
+ *
+ * AWB / SSH 项目的工作区在 Server 上, 本机 git 打不到 —— 走 git_exec RPC, 由 Server
+ * 以 operator 身份在同一个工作区里执行, 冲突判定仍然是 git 自己给的。
+ */
+async function runPatchGit(
+  cwd: string,
+  revert: boolean,
+  check: boolean,
+  stdin: string,
+): Promise<void> {
+  if (!isAwbBackedWorkdir(cwd)) {
+    await runGit(patchApplyArgs(revert, check), { cwd, stdin, timeoutMs: 30_000 });
+    return;
+  }
+  const args = patchApplyArgs(revert, check, false);
+  const scope = awbWorkdirScope(resolveAwbBackedWorkdir(cwd));
+  const result = await awbGitExec({
+    workspace: scope.workspace,
+    cwd: scope.rel,
+    argv: args,
+    stdin,
+    timeoutMs: 30_000,
+  });
+  if (result.timedOut) {
+    throw new TurnChangeSetActionError('apply-failed', 'git apply timed out on Beatrice Server.');
+  }
+  if (result.exitCode !== 0) {
+    throw new GitRunError({
+      args,
+      cwd,
+      exitCode: result.exitCode,
+      stdout: '',
+      stderr: result.stderr,
+      message: result.stderr || 'git apply failed on Beatrice Server',
+    });
+  }
+}
+
 async function canApplyRecordedPatch(
   value: PersistedTurnChangeSetV1,
   revert: boolean,
 ): Promise<boolean> {
   const directed = directionalPatch(value, revert);
   try {
-    await runGit(patchApplyArgs(directed.useReverseFlag, true), {
-      cwd: value.cwd,
-      stdin: directed.patch,
-      timeoutMs: 30_000,
-    });
+    await runPatchGit(value.cwd, directed.useReverseFlag, true, directed.patch);
     return true;
   } catch (error) {
     if (isGitMissingError(error)) {
@@ -1404,11 +1478,7 @@ async function applyRecordedPatch(
 ): Promise<void> {
   const directed = directionalPatch(value, revert);
   try {
-    await runGit(patchApplyArgs(directed.useReverseFlag, false), {
-      cwd: value.cwd,
-      stdin: directed.patch,
-      timeoutMs: 30_000,
-    });
+    await runPatchGit(value.cwd, directed.useReverseFlag, false, directed.patch);
   } catch (error) {
     if (isGitMissingError(error)) {
       throw new TurnChangeSetActionError(
@@ -1447,7 +1517,7 @@ export function applyTurnChangeSetAction(
       await storageWriteChain.catch(() => undefined);
       return await enqueueSessionWrite(sessionId, async () => {
         assertOwnerScopeCurrent(ownerScope);
-        const workingDir = await loadLocalSessionWorkspace(sessionId);
+        const workingDir = await loadSessionWorkspace(sessionId);
         return enqueueWorkspaceAction(workingDir, async () => {
           assertOwnerScopeCurrent(ownerScope);
           if (pendingBySession.has(sessionId)) {

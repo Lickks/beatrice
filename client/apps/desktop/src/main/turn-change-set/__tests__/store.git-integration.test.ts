@@ -6,6 +6,9 @@ import { runGit } from '../../git-review/gitRunner';
 
 const mocks = vi.hoisted(() => ({
   userDataRoot: '',
+  /** Server 侧工作区(git_exec 的落点)。 */
+  serverWorkdir: '',
+  awbGitExecCalls: [] as Array<{ workspace: string; cwd: string; argv: string[] }>,
   query: vi.fn(),
   send: vi.fn(),
   rendererSend: vi.fn(),
@@ -20,6 +23,31 @@ vi.mock('electron', () => ({
       isDestroyed: () => false,
       webContents: { send: mocks.rendererSend },
     }],
+  },
+}));
+// git_exec RPC 的替身:记下请求,并在真实的 Server 侧目录上跑同一条 git。
+vi.mock('../../awb/gitExec.js', () => ({
+  awbGitExec: async (request: { workspace: string; cwd: string; argv: string[]; stdin?: string }) => {
+    mocks.awbGitExecCalls.push({
+      workspace: request.workspace,
+      cwd: request.cwd,
+      argv: [...request.argv],
+    });
+    const { runGit: run } = await import('../../git-review/gitRunner');
+    try {
+      await run([...request.argv], { cwd: mocks.serverWorkdir, stdin: request.stdin });
+      return { exitCode: 0, stdout: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false, workspaceRoot: mocks.serverWorkdir };
+    } catch (error) {
+      const exitCode = (error as { exitCode?: number | null }).exitCode;
+      return {
+        exitCode: typeof exitCode === 'number' ? exitCode : 1,
+        stdout: Buffer.alloc(0),
+        stderr: (error as { stderr?: string }).stderr ?? 'failed',
+        truncated: false,
+        timedOut: false,
+        workspaceRoot: mocks.serverWorkdir,
+      };
+    }
   },
 }));
 vi.mock('../../localDb/client/current.js', () => ({
@@ -52,6 +80,17 @@ import {
   waitForTurnChangeSetPersistence,
 } from '../store';
 
+const AWB_NEW_FILE_DIFF = [
+        'diff --git a/hello.txt b/hello.txt',
+        'new file mode 100644',
+        '--- /dev/null',
+        '+++ b/hello.txt',
+        '@@ -0,0 +1,2 @@',
+        '+one',
+        '+two',
+        '',
+      ].join('\n');
+
 describe('turn change-set sidecar store', () => {
   let root = '';
   let workdir = '';
@@ -61,6 +100,9 @@ describe('turn change-set sidecar store', () => {
     workdir = path.join(root, 'workspace');
     await fs.mkdir(workdir);
     mocks.userDataRoot = path.join(root, 'user-data');
+    mocks.serverWorkdir = path.join(root, 'server-workspace');
+    await fs.mkdir(mocks.serverWorkdir);
+    mocks.awbGitExecCalls.length = 0;
     mocks.query.mockReset();
     mocks.send.mockReset();
     mocks.rendererSend.mockReset();
@@ -160,20 +202,20 @@ describe('turn change-set sidecar store', () => {
   });
 
   it('marks every overlapping logical remote workspace capture concurrent', () => {
-    const first = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-1');
-    const second = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-2');
+    const first = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-1', 'awb://workspace');
+    const second = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-2', 'awb://workspace');
 
     expect(first.finish()).toEqual(['concurrent-workspace']);
     expect(second.finish()).toEqual(['concurrent-workspace']);
   });
 
   it('keeps sequential and differently keyed logical workspace captures complete', () => {
-    const first = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-1');
+    const first = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-1', 'awb://workspace');
     expect(first.finish()).toEqual([]);
 
-    const sequential = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-2');
-    const otherProfile = beginLogicalTurnChangeSetWorkspace('server-a\0operator-b\0workspace', 'session-1');
-    const otherWorkspace = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0other', 'session-1');
+    const sequential = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0workspace', 'session-2', 'awb://workspace');
+    const otherProfile = beginLogicalTurnChangeSetWorkspace('server-a\0operator-b\0workspace', 'session-1', 'awb://workspace');
+    const otherWorkspace = beginLogicalTurnChangeSetWorkspace('server-a\0operator-a\0other', 'session-1', 'awb://other');
     expect(sequential.finish()).toEqual([]);
     expect(otherProfile.finish()).toEqual([]);
     expect(otherWorkspace.finish()).toEqual([]);
@@ -1689,5 +1731,76 @@ describe('turn change-set sidecar store', () => {
       'utf8',
     );
     expect(detailRaw).not.toContain('TOKEN=');
+  });
+
+  /** 只换掉会话的工作区行,其余查询保持默认桩(锚点消息等)。 */
+  function mockSessionWorkspace(workingDir: string, remoteHostId: string | null): void {
+    mocks.query.mockImplementation(async (sql: string, params?: readonly unknown[]) => {
+      if (sql.includes('working_dir AS workingDir')) return [{ workingDir, remoteHostId }];
+      if (sql.includes('SELECT id FROM sessions')) {
+        return [{ id: String(params?.[0] ?? 'session-1') }];
+      }
+      if (sql.includes('client_id IN')) return [{ clientId: 'user-1' }, { clientId: 'user-2' }];
+      return [];
+    });
+  }
+
+  it.each([
+    { label: 'awb project', workingDir: 'awb://workspace', remoteHostId: 'awb', workspace: 'workspace' },
+    {
+      label: 'ssh project',
+      workingDir: 'ssh://box/srv/app',
+      remoteHostId: 'box',
+      workspace: 'ssh-box-srv-app',
+    },
+  ])('undoes an exact-text remote capture on the Server workspace ($label)', async (scenario) => {
+    mockSessionWorkspace(scenario.workingDir, scenario.remoteHostId);
+    await fs.writeFile(path.join(mocks.serverWorkdir, 'hello.txt'), 'one\ntwo\n', 'utf8');
+
+    await ingestRemoteTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-1',
+      provider: 'claude-code',
+      providerTurnId: 'awb-turn-undo',
+      cwd: 'awb://' + scenario.workspace,
+      createdAt: 100,
+      terminalState: 'complete',
+      unifiedDiff: AWB_NEW_FILE_DIFF,
+      reversibleFormat: 'exact-text-v1',
+    });
+
+    const [summary] = await listTurnChangeSets('session-1');
+    expect(summary?.isReversible).toBe(true);
+
+    const undone = await applyTurnChangeSetAction('session-1', summary!.id, 'undo');
+    expect(undone.changed).toBe(true);
+    expect(undone.summary.workspaceState).toBe('undone');
+    await expect(fs.access(path.join(mocks.serverWorkdir, 'hello.txt'))).rejects.toThrow();
+
+    // Server 的 argv 允许表只认子命令开头,`-c core.*` 不能出现在这里。
+    expect(mocks.awbGitExecCalls.every((call) => call.argv[0] === 'apply')).toBe(true);
+    expect(mocks.awbGitExecCalls.every((call) => call.workspace === scenario.workspace)).toBe(true);
+
+    const reapplied = await applyTurnChangeSetAction('session-1', summary!.id, 'reapply');
+    expect(reapplied.changed).toBe(true);
+    expect(await fs.readFile(path.join(mocks.serverWorkdir, 'hello.txt'), 'utf8')).toBe('one\ntwo\n');
+  });
+
+  it('refuses to restore a genuinely remote (non-Beatrice) workspace', async () => {
+    mockSessionWorkspace('/srv/app', 'device-link-1');
+    await ingestRemoteTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-1',
+      provider: 'claude-code',
+      providerTurnId: 'awb-turn-foreign',
+      cwd: 'awb://workspace',
+      createdAt: 100,
+      terminalState: 'complete',
+      unifiedDiff: AWB_NEW_FILE_DIFF,
+      reversibleFormat: 'exact-text-v1',
+    });
+    const [summary] = await listTurnChangeSets('session-1');
+    await expect(applyTurnChangeSetAction('session-1', summary!.id, 'undo'))
+      .rejects.toBeInstanceOf(TurnChangeSetActionError);
   });
 });
