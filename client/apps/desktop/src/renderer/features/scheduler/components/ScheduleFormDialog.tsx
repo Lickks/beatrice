@@ -9,7 +9,8 @@ import { toast } from '@/lib/toast';
 import * as sessionService from '@/lib/sessionService';
 import { extractIpcError } from '@/utils/ipcError';
 import { Tip } from '@/components/ui/tooltip';
-import { useAgentCapabilities } from '@/hooks/useAgentCapabilities';
+import { useAgentCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { useProviders } from '@/hooks/useProviders';
 import {
   sessionModelSupportsFastMode,
@@ -136,6 +137,33 @@ export function ScheduleFormDialog({
   const formApi = useScheduleForm(initial);
   const { form, setField, setDestination, setRunMode, selectBoundSession, applyTemplateAgentFields, reset, toInput, validate } = formApi;
   const caps = useAgentCapabilities(form.agentKind);
+  const awbCatalog = useAwbRemoteCatalog();
+  // 下拉框（ScheduleChips 的 ModelEffortChip）在 AWB 会话下按 Server catalog 展示模型，
+  // 这里的校验/展示必须用同一份数据源，否则会出现"下拉能选、保存报不可用"的假阳性
+  // （2026-08 实际踩坑：grok-4.6 只在 AWB 网关目录里，本机静态 caps 查不到）。
+  const effectiveAvailableModels = useMemo<ModelDescriptor[] | undefined>(() => {
+    if (awbCatalog.active) {
+      // capabilities 为 null 说明目录还没拉回来,此时不能当"空列表"处理——
+      // 那会让 isExplicitScheduleModelUnavailable 把"还没加载"误判成"真的不存在"。
+      if (!awbCatalog.capabilities) return undefined;
+      return awbCatalog.capabilities.availableModels.map(
+        (m): ModelDescriptor => ({
+          id: m.id,
+          displayName: m.displayName,
+          contextWindow: m.contextWindow,
+          efforts: m.efforts ?? [],
+          defaultEffort: m.defaultEffort ?? null,
+          mode: m.mode,
+          group: m.group,
+          supportsFastMode: m.supportsFastMode,
+        }),
+      );
+    }
+    return caps.capabilities?.availableModels;
+  }, [awbCatalog.active, awbCatalog.capabilities, caps.capabilities]);
+  const effectiveHasFastMode = awbCatalog.active
+    ? Boolean(awbCatalog.capabilities?.hasFastMode)
+    : Boolean(caps.capabilities?.hasFastMode);
   const { providers } = useProviders();
   // "运行会话"三态(fresh / persistent / bound)与心跳形态派生值。
   // hasRealBinding = targetSessionId 为真实会话 id(B 已绑 / C 已选 / MCP 手绑),
@@ -448,9 +476,8 @@ export function ScheduleFormDialog({
   const projectOptions = useProjectPickerOptions();
 
   const currentModel = useMemo(() => {
-    const list = caps.capabilities?.availableModels ?? [];
-    return form.model ? list.find((m) => m.id === form.model) : undefined;
-  }, [caps.capabilities, form.model]);
+    return form.model ? effectiveAvailableModels?.find((m) => m.id === form.model) : undefined;
+  }, [effectiveAvailableModels, form.model]);
 
   const currentModelEfforts = useMemo(() => {
     return resolveScheduleModelEfforts({
@@ -484,7 +511,7 @@ export function ScheduleFormDialog({
   // 唯一真相）。生效来源按 form.providerId 解析（空则该模型的默认来源）。Claude 当前 hasFastMode
   // 虽为 true，但只有模型本身支持 fast 才显示。
   const showFastModeToggle = Boolean(
-    caps.capabilities?.hasFastMode &&
+    effectiveHasFastMode &&
       currentModel &&
       sessionModelSupportsFastMode(providers, form.providerId ?? null, currentModel.id, form.agentKind),
   );
@@ -515,7 +542,7 @@ export function ScheduleFormDialog({
       (form.executionMode ?? 'agent') === 'agent'
       && isExplicitScheduleModelUnavailable(
         form.model,
-        caps.capabilities?.availableModels,
+        effectiveAvailableModels,
       )
     ) {
       toast.warning(t('scheduler.editor.validation.modelUnavailable', { model: form.model }));
