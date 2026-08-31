@@ -1,5 +1,5 @@
 /**
- * xdt-helper/list_session_queue.ts —— 查询任意本机 session 的只读输入队列。
+ * xdt-helper/list_session_queue.ts —— 查询任意会话的只读输入队列。
  *
  * 与 cindy_orca/list_worker_queue 的边界不同：本工具不要求 Lead 身份，也不暴露
  * 修改、撤回或重排能力；它只把 host 注入的队列快照压成有界摘要，供 agent 确认
@@ -36,7 +36,7 @@ export interface SessionQueueDeps {
 }
 
 const DESCRIPTION =
-  "只读列出本机任意 session 当前尚未消费的输入队列。每条返回队列位置、来源、入队时间、" +
+  "只读列出任意一条会话(本客户端侧栏里的,含 AWB / SSH 项目会话)当前尚未消费的输入队列。每条返回队列位置、来源、入队时间、" +
   "正文摘要与 consuming 状态；consuming=true 表示该条正在投递。此工具不提供修改、撤回或重排。" +
   "session_id 建议来自 list_sessions。失败码: NOT_FOUND / HOST_NOT_READY / INTERNAL。";
 
@@ -66,7 +66,7 @@ export function registerListSessionQueueTool(
         if (result.errorCode === "HOST_NOT_READY") {
           return errorPayload(
             "HOST_NOT_READY",
-            "本机 session 队列服务尚未就绪，请稍后重试。",
+            "会话队列服务尚未就绪，请稍后重试。",
           );
         }
         return errorPayload("INTERNAL", result.message);

@@ -148,7 +148,7 @@ export function registerSteerSessionTool(
     name: 'steer_session',
     category: 'control',
     description:
-      '向正在运行的本机 session 高优先级插话；消息复用该 session 的原生 same-turn steer，' +
+      '向正在运行的会话高优先级插话(本客户端侧栏里的任意一条,含 AWB / SSH 项目会话)；消息复用该 session 的原生 same-turn steer，' +
       '在 provider 的下一个输入安全间隙可见，不等待当前 turn 结束。目标不在运行或不支持时明确失败。',
     inputShape: {
       session_id: z.string().min(1).describe('目标 session id。'),
@@ -182,7 +182,7 @@ export function registerStopSessionTurnTool(
     name: 'stop_session_turn',
     category: 'control',
     description:
-      '请求另一个本机 session 的当前 turn 优雅停止。若正在执行工具，会等全部当前工具结果返回后再发送 provider 软中断；' +
+      '请求另一条会话的当前 turn 优雅停止(本客户端侧栏里的任意一条,含 AWB / SSH 项目会话)。若正在执行工具，会等全部当前工具结果返回后再发送 provider 软中断；' +
       '不会关闭 transport、重建 session 或硬杀进程。',
     inputShape: {
       session_id: z.string().min(1).describe('目标 session id。'),
@@ -210,7 +210,7 @@ export function registerGetSessionRuntimeTool(
     name: 'get_session_runtime',
     category: 'control',
     description:
-      '只读查询本机 session 的统一状态：记录生命周期、运行/等待/正常结束/出错结束、标题工作流语义、' +
+      '只读查询任意一条会话的统一状态(本客户端侧栏里的,含 AWB / SSH 项目会话)：记录生命周期、运行/等待/正常结束/出错结束、标题工作流语义、' +
       '开始时间、最后活动时间、动作摘要和优雅停止状态；' +
       '不返回提示词正文、工具参数或凭证。',
     inputShape: {

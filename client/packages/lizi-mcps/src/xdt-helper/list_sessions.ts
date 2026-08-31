@@ -122,7 +122,7 @@ export function registerListSessionsTool(
           if (countsResult.errorCode === 'HOST_NOT_READY') {
             return errorPayload(
               'HOST_NOT_READY',
-              `${BRAND_NAME} 本机 session 队列服务尚未就绪，请稍后重试。`,
+              `${BRAND_NAME} 会话队列服务尚未就绪，请稍后重试。`,
             );
           }
           return errorPayload('INTERNAL', countsResult.message);

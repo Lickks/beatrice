@@ -555,6 +555,7 @@ import { refreshCodexMcpEnvironment } from './codexMcpRefresh.js';
 import { broadcastSchedulerChanged } from './schedule.js';
 import { validateExtraDirs } from './extraDirsValidator.js';
 import {
+  handoffWorktreeSupported,
   prepareHandoffWorktree,
   shouldRecycleHandoffWorktreeOnFailure,
 } from './handoffWorktree.js';
@@ -1425,6 +1426,13 @@ type SendToSessionCreateDefaults = {
   workingDir: string;
   workspaceKind?: 'project' | 'dialogue';
   permissionMode?: 'ask' | 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+  /**
+   * 必须与 workingDir 一起继承:workingDir 是 `awb://…` / `ssh://host/dir` 这类逻辑
+   * 路径时,只有带上 remoteHostId,maker-core 才会走 remoteCcQueryFactory 到
+   * Server 上的 cc-mgr(见 claude-code/index.ts「远端 cc 分支」)。漏了它新会话会被
+   * 当成本机会话起,把逻辑路径当本机 cwd 去 spawn。
+   */
+  remoteHostId?: string;
 };
 
 type SendToSessionInternalResult =
@@ -8748,6 +8756,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           const inheritedBase: SendToSessionCreateDefaults = {
             agentKind: meta.agentKind,
             workingDir: resolvedWorkDir,
+            // workingDir 的同行者,不能只继承其中一个 —— 见类型定义处说明。
+            ...(meta.remoteHostId ? { remoteHostId: meta.remoteHostId } : {}),
             // 覆盖目录必有真实项目目录 → 归 project 工作区(标题/侧栏分组按项目
             // 语义走);未覆盖时保持缺省继承,行为不变。
             ...(workingDirOverride !== undefined ? { workspaceKind: 'project' as const } : {}),
@@ -8805,6 +8815,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // id 必须用预生成的那个(worktree 绑定已按它登记)。失败硬报 WORKTREE_UNAVAILABLE
           // ——调用方显式要隔离,静默降级会让新 session 落在共享工作树里(dispatcher 若在
           // ephemeral worktree 里跑,新 session 还会随那个 worktree 一起被回收)。
+          if (useWorktree && !handoffWorktreeSupported(meta.remoteHostId)) {
+            // 远端会话(AWB / SSH 项目)的工作区在 Server 上。prepareHandoffWorktree
+            // 走的是桌面本机 git,对 `awb://` / `ssh://` 逻辑路径只会报「不是 git
+            // 仓库」;就算侥幸建出来,新会话也会拿到一个本机 worktree 路径 + 远端
+            // remoteHostId 的矛盾组合。fail-closed。
+            return {
+              ok: false,
+              errorCode: 'WORKTREE_UNAVAILABLE',
+              message:
+                '来源会话的工作区在 Beatrice Server 上,handoff 暂不支持为新会话预建 worktree;去掉 use_worktree 重试(新会话与来源会话共享同一工作区)',
+            };
+          }
           if (useWorktree) {
             const prep = await prepareHandoffWorktree(
               {
@@ -8847,6 +8869,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           agentKind: inherited.agentKind,
           workspaceKind: inherited.workspaceKind,
           workingDir: handoffWorktree ? handoffWorktree.meta.path : inherited.workingDir,
+          ...(inherited.remoteHostId ? { remoteHostId: inherited.remoteHostId } : {}),
           model: inherited.model,
           effort: inherited.effort as CreateOpts['effort'],
           fastMode: !!inherited.fastMode,

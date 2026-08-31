@@ -104,6 +104,19 @@ export async function resolveHandoffBaseRepo(
  *    删掉会让该会话变成指向不存在目录的孤儿——BUSY 分支甚至还有 turn 正在其中跑,
  *    强删等于抽走运行中的工作目录。它随 session 正常 close 生命周期回收即可。
  */
+/**
+ * handoff 能否为新会话预建 worktree。
+ *
+ * 远端会话(AWB 项目 remoteHostId='awb'、SSH 项目 remoteHostId=<ssh host>)的工作区
+ * 在 Beatrice Server 上,`prepareHandoffWorktree` 走的却是桌面本机 git —— 对
+ * `awb://` / `ssh://` 逻辑路径只会报「不是 git 仓库」,即便建出来也是「本机 worktree
+ * 路径 + 远端 remoteHostId」的矛盾组合。所以按 remoteHostId 一刀切拒绝:它对两类
+ * 远端会话都为真,不用再去分别匹配两种路径前缀。
+ */
+export function handoffWorktreeSupported(remoteHostId: string | null | undefined): boolean {
+  return !(remoteHostId ?? '').trim();
+}
+
 export function shouldRecycleHandoffWorktreeOnFailure(sessionCreated: boolean): boolean {
   return !sessionCreated;
 }

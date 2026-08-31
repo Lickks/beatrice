@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { WorktreeMeta } from '../../worktree/types.js';
 import {
+  handoffWorktreeSupported,
   prepareHandoffWorktree,
   resolveHandoffBaseRepo,
   shouldRecycleHandoffWorktreeOnFailure,
@@ -241,5 +242,22 @@ describe('shouldRecycleHandoffWorktreeOnFailure', () => {
 
   it('session 已建成 → 绝不回收(workingDir/DB 都指着它,删了产生孤儿会话;随 session close 生命周期回收)', () => {
     expect(shouldRecycleHandoffWorktreeOnFailure(true)).toBe(false);
+  });
+});
+
+describe('handoffWorktreeSupported', () => {
+  it('本机会话(无 remoteHostId)允许预建 worktree', () => {
+    expect(handoffWorktreeSupported(undefined)).toBe(true);
+    expect(handoffWorktreeSupported(null)).toBe(true);
+    expect(handoffWorktreeSupported('  ')).toBe(true);
+  });
+
+  // AWB 项目与 SSH 项目必须一起覆盖:两者工作区都在 Server 上,只挡其中一个
+  // 会让另一类静默走到桌面本机 git。
+  it.each([
+    ['AWB 项目', 'awb'],
+    ['SSH 项目', 'web-1'],
+  ])('%s 拒绝预建 worktree', (_label, remoteHostId) => {
+    expect(handoffWorktreeSupported(remoteHostId)).toBe(false);
   });
 });
