@@ -401,14 +401,12 @@ describe('PluginRegistry — scoped priority', () => {
     expect(registry.isEnabled('docs', workingDir)).toBe(false);
   });
 
-  it('listPlugins exposes browser in the user-default scope', async () => {
+  // 「电脑使用」页独占 browser / computer / android 的开关,通用列表(含用户默认
+  // 作用域)不得再出现第二个 —— 两处状态可能不一致,用户不知道自己改的是哪个。
+  it('listPlugins hides hosted-elsewhere plugins in the user-default scope too', async () => {
     const list = await registry.listPlugins();
 
-    expect(list.find((item) => item.id === 'browser')).toMatchObject({
-      id: 'browser',
-      effectiveEnabled: true,
-      productDefaultEnabled: true,
-    });
+    expect(list.find((item) => item.id === 'browser')).toBeUndefined();
     expect(list.find((item) => item.id === 'android')).toBeUndefined();
     expect(list.find((item) => item.id === 'computer')).toBeUndefined();
     expect(list.find((item) => item.id === 'contacts')).toBeUndefined();

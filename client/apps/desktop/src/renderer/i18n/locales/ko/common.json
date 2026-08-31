@@ -2779,10 +2779,6 @@
         "cannotModifyEssential": "{{name}}은(는) 필수 도구이므로 비활성화할 수 없습니다."
       },
       "plugins": {
-        "browser": {
-          "name": "브라우저",
-          "description": "브라우저 자동화 —— 격리된 브라우징, 스냅샷, 스크린샷, 페이지 조작"
-        },
         "ssh": {
           "name": "SSH 원격",
           "description": "내장 연결 풀(별칭, ssh-agent / 키)을 통해 설정된 SSH 호스트에서 명령을 실행합니다. 원격에 설치할 것은 없습니다."

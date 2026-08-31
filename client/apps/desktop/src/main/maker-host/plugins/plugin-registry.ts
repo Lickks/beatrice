@@ -161,15 +161,9 @@ export class PluginRegistry {
     for (const plugin of this.plugins) {
       if (ESSENTIAL_PLUGIN_IDS.has(plugin.id)) continue;
       // Toggleable but surfaced in a dedicated Settings section (e.g. browser
-      // under「电脑使用」), so omit from the generic project list. Browser is
-      // also an ordinary per-conversation tool, however, and must remain
-      // configurable when this list represents the user-default scope.
-      if (
-        HOSTED_ELSEWHERE_PLUGIN_IDS.has(plugin.id)
-        && !(workingDir === undefined && plugin.id === 'browser')
-      ) {
-        continue;
-      }
+      // under「电脑使用」), so omit from the generic project list — a second
+      // toggle here can show a different state than the one users actually set.
+      if (HOSTED_ELSEWHERE_PLUGIN_IDS.has(plugin.id)) continue;
       const state = await this.getEnableState(plugin.id, workingDir);
       results.push({
         id: plugin.id,

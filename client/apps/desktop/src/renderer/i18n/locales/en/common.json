@@ -2793,10 +2793,6 @@
         "cannotModifyEssential": "{{name}} is an essential tool and cannot be disabled."
       },
       "plugins": {
-        "browser": {
-          "name": "Browser",
-          "description": "Browser automation — isolated browsing, snapshots, screenshots, and page actions"
-        },
         "ssh": {
           "name": "SSH Remote",
           "description": "Run commands on configured SSH hosts via the built-in connection pool (aliases, ssh-agent/keys) — nothing installed remotely"
