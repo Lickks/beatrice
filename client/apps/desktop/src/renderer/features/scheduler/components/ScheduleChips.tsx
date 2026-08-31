@@ -121,7 +121,6 @@ export function ProjectChip({
   projectOptions,
   disabled,
   onChangeDestination,
-  hideDialogueOption,
 }: {
   value: string;
   workspaceKind: 'project' | 'dialogue';
@@ -130,8 +129,6 @@ export function ProjectChip({
   projectOptions: readonly FolderPickerOption[];
   disabled?: boolean;
   onChangeDestination?: (v: Destination) => void;
-  /** true = 不提供「对话」选项。用于只接受真实项目目录的场景(如脚本模式)。 */
-  hideDialogueOption?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -162,7 +159,6 @@ export function ProjectChip({
       onSelect={handleSelect}
       projectOptions={projectOptions}
       hideLocalWorkspaceActions={isAwbProductModeEnabled()}
-      hideDialogueOption={hideDialogueOption}
       align="start"
       sideOffset={6}
       collisionPadding={16}

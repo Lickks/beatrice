@@ -19,7 +19,7 @@ import type { UtilityTextAttemptReason, UtilityTextFailure } from '../../../../s
 import { useFeishuBot } from '@/hooks/useFeishuBot';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
 import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
-import { parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
+import { isAwbDefaultWorkdir, parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
 import { useWecomGroupNotificationSettings } from '@/hooks/useWecomGroupNotificationSettings';
 import type { Schedule, CreateScheduleInput, ScheduleTemplate, UpdateScheduleInput } from '@cindy/maker-scheduler';
 import { applyTemplateParams } from '@cindy/maker-scheduler/template-engine';
@@ -485,6 +485,11 @@ export function ScheduleFormDialog({
     () => projectOptions.filter((option) => !option.sshProject),
     [projectOptions],
   );
+  // 脚本模式的"对话"选项绑的是 Server 默认工作区(awb://default),不是空目录 ——
+  // 那是真实可执行的位置,脚本能跑。按钮显示态直接从 workingDir 反推(而不是复用
+  // form.workspaceKind 的"未选择 = dialogue"默认语义),否则表单刚打开、还没选任何
+  // 项目时会误显示"对话"已选中。
+  const scriptWorkspaceKind = isAwbDefaultWorkdir(form.workingDir) ? 'dialogue' : 'project';
 
   const currentModel = useMemo(() => {
     return form.model ? effectiveAvailableModels?.find((m) => m.id === form.model) : undefined;
@@ -803,13 +808,12 @@ export function ScheduleFormDialog({
                   </span>
                   <ProjectChip
                     value={form.workingDir}
-                    workspaceKind="project"
+                    workspaceKind={scriptWorkspaceKind}
                     onChange={(value) => setField('workingDir', value)}
                     onChangeWorkspaceKind={() => undefined}
                     projectOptions={scriptModeProjectOptions}
                     disabled={isProjectAutomationMode}
                     onChangeDestination={() => undefined}
-                    hideDialogueOption
                   />
                 </div>
                 <label className="text-xs text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
