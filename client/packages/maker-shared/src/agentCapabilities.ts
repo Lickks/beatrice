@@ -88,6 +88,38 @@ export const MOBILE_EFFORT_LABELS: Record<string, string> = {
   ultra: '极致',
 };
 
+const ENGLISH_COMPACT_EFFORT_LABELS: Record<string, string> = {
+  auto: 'Auto',
+  balanced: 'Balanced',
+  default: 'Default',
+  extrahigh: 'Extra',
+  high: 'High',
+  low: 'Low',
+  max: 'Max',
+  maximum: 'Max',
+  medium: 'Medium',
+  minimal: 'Minimal',
+  none: 'Off',
+  off: 'Off',
+  standard: 'Standard',
+  ultra: 'Ultra',
+  xhigh: 'Extra',
+};
+
+/**
+ * Windows、macOS 与移动端模型选择器共用的英文 effort 紧凑标签。
+ * 只压缩确实偏长的标准档位(Extra High → Extra、Maximum → Max)，其余保留完整名称；
+ * 未知档位保留下发的完整显示名（没有显示名时保留完整 id），避免把 provider-specific
+ * 能力截成不可区分的短码。
+ */
+export function compactEnglishEffortLabel(effort: string, displayName?: string): string {
+  const normalizedEffort = effort.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const standardLabel = ENGLISH_COMPACT_EFFORT_LABELS[normalizedEffort];
+  if (standardLabel) return standardLabel;
+
+  return displayName?.trim() || effort;
+}
+
 const FALLBACK_EFFORT_OPTIONS: MobileChoiceOption[] = [
   { id: 'low', label: MOBILE_EFFORT_LABELS.low },
   { id: 'medium', label: MOBILE_EFFORT_LABELS.medium },
