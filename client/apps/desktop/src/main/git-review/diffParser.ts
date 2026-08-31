@@ -254,8 +254,6 @@ export function parseGitDiff(raw: string, opts: {
   let additions = 0;
   let deletions = 0;
   const headerLines: string[] = [];
-  let sawDevNullOld = false;
-  let sawDevNullNew = false;
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -297,8 +295,6 @@ export function parseGitDiff(raw: string, opts: {
       continue;
     }
     if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('similarity index ')) {
-      if (line === '--- /dev/null' || line.startsWith('--- /dev/null\t')) sawDevNullOld = true;
-      if (line === '+++ /dev/null' || line.startsWith('+++ /dev/null\t')) sawDevNullNew = true;
       headerLines.push(line);
       continue;
     }
@@ -381,12 +377,6 @@ export function parseGitDiff(raw: string, opts: {
   }
 
   const finalPath = path || opts.pathHint || '';
-  // 自建补丁(回合改动捕获)只有 `--- a/x` / `+++ b/x`, 没有 index 行也没有 mode 行 ——
-  // 缺了这条就一直是 'unknown', 可逆判定直接否掉, 结果是改已有文件的卡片永远没有
-  // 撤销按钮。两侧路径俱在、又没有任何新增/删除/改名标记, 事实就是「修改」。
-  const finalStatus = status === 'unknown' && hunks.length > 0 && !sawDevNullOld && !sawDevNullNew
-    ? 'modified'
-    : status;
   return {
     id: makeFileId(opts.source, finalPath, opts.idPrefix),
     source: opts.source,
@@ -395,7 +385,7 @@ export function parseGitDiff(raw: string, opts: {
     // untracked 文件经 `--no-index /dev/null` 读出的 patch 会带 new file mode,
     // 按 patch 解析是 'added';这里以 status 层事实为准,保证 renderer 端
     // untracked 判定(如 discard 确认文案)拿到一致的 'untracked'。
-    status: opts.isUntracked ? 'untracked' : finalStatus,
+    status: opts.isUntracked ? 'untracked' : status,
     kind: opts.kind ?? 'text',
     size: opts.size ?? null,
     additions,
