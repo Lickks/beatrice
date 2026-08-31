@@ -153,6 +153,11 @@ interface FolderPickerPopoverProps {
    * 点击走本回调而不是原生本机目录对话框(那会把本机路径配到远程会话上)。
    */
   onImportLocalFolder?: () => void | Promise<void>;
+  /**
+   * true = 不渲染「对话」快捷选项。用于只接受真实项目目录的场景(脚本模式:
+   * 脚本要在一个具体工作区里跑,"对话"不是可执行的目标)。
+   */
+  hideDialogueOption?: boolean;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
@@ -170,6 +175,7 @@ export function FolderPickerPopover({
   onAddRemoteProject,
   hideLocalWorkspaceActions = false,
   onImportLocalFolder,
+  hideDialogueOption = false,
   side,
   align = 'end',
   sideOffset = 4,
@@ -414,24 +420,30 @@ const canRemove = project.awbWorkspace
           <>
             <div className="px-3 py-2">
               <span className="text-xs font-normal text-[var(--folder-label)]">
-                {t('newChat.folderPicker.dialogueOrSelectProject')}
+                {t(
+                  hideDialogueOption
+                    ? 'newChat.folderPicker.selectProject'
+                    : 'newChat.folderPicker.dialogueOrSelectProject',
+                )}
               </span>
             </div>
-            <button
-              type="button"
-              disabled={selectionPending}
-              onClick={() => handleSelectPath('', 'dialogue')}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
-                'transition-colors outline-none',
-                'hover:bg-[var(--folder-item-hover)]',
-              )}
-            >
-              <MessageCircle size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
-              <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
-                {t('newChat.folderPicker.dialogue')}
-              </span>
-            </button>
+            {!hideDialogueOption && (
+              <button
+                type="button"
+                disabled={selectionPending}
+                onClick={() => handleSelectPath('', 'dialogue')}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-[8px] px-3 py-[10px] text-left',
+                  'transition-colors outline-none',
+                  'hover:bg-[var(--folder-item-hover)]',
+                )}
+              >
+                <MessageCircle size={20} className="shrink-0 text-[var(--folder-item-icon)]" />
+                <span className="relative top-px text-sm font-medium text-[var(--folder-item-name)]">
+                  {t('newChat.folderPicker.dialogue')}
+                </span>
+              </button>
+            )}
             <div className="px-3 pb-1 pt-3">
               <span className="text-xs font-normal text-[var(--folder-label)]">
                 {t('newChat.folderPicker.projects')}

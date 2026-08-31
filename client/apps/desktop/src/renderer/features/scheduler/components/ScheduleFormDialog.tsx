@@ -809,6 +809,7 @@ export function ScheduleFormDialog({
                     projectOptions={scriptModeProjectOptions}
                     disabled={isProjectAutomationMode}
                     onChangeDestination={() => undefined}
+                    hideDialogueOption
                   />
                 </div>
                 <label className="text-xs text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
