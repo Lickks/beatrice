@@ -18,7 +18,11 @@ type SendResult = Awaited<ReturnType<SendToSessionCallback>>;
 
 const UUID = '11111111-1111-4111-8111-111111111111';
 
-function setup(opts?: { sessionId?: string | undefined; result?: SendResult }) {
+function setup(opts?: {
+  sessionId?: string | undefined;
+  result?: SendResult;
+  workingDir?: string;
+}) {
   const sessionId = 'sessionId' in (opts ?? {}) ? opts?.sessionId : 'disp-1';
   const sendToSession = vi.fn(
     async (): Promise<SendResult> =>
@@ -36,7 +40,7 @@ function setup(opts?: { sessionId?: string | undefined; result?: SendResult }) {
     getSessionContext: () => ({
       sessionId,
       agentKind: 'claude-code',
-      workingDir: '/tmp/wd',
+      workingDir: opts?.workingDir ?? '/tmp/wd',
     }),
     sendToSession,
   });
@@ -389,5 +393,30 @@ describe('send_to_session · working_dir (#811)', () => {
       working_dir: '/nope',
     });
     expect(parse(res)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+  });
+
+  // awb:// 与 ssh:// 必须一起覆盖:SSH 项目的工作区同样在 Server 上,只判 awb://
+  // 会让 ssh:// 落到桌面本机 git,报一句误导性的"不是 git 仓库"。
+  it.each(['awb://ws/proj', 'ssh://box/srv/app'])(
+    'Server 侧工作区(%s)拒绝 use_worktree,且不打到 host',
+    async (workingDir) => {
+      const { registry, sendToSession } = setup({ workingDir });
+      const res = await registry.call('send_to_session', {
+        message: 'x',
+        use_worktree: true,
+      });
+      expect(parse(res)).toMatchObject({
+        ok: false,
+        errorCode: 'WORKTREE_UNAVAILABLE',
+      });
+      expect(sendToSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it('Server 侧工作区不带 use_worktree 时照常 handoff', async () => {
+    const { registry, sendToSession } = setup({ workingDir: 'awb://ws/proj' });
+    const res = await registry.call('send_to_session', { message: 'x' });
+    expect(parse(res)).toMatchObject({ ok: true });
+    expect(sendToSession).toHaveBeenCalled();
   });
 });

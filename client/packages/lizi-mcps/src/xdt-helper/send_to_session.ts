@@ -67,6 +67,16 @@ export type SendToSessionCallback = (params: {
   >
 >;
 
+/**
+ * 工作区是否在 Beatrice Server 上。两种前缀必须一起判:`ssh://host/dir` 项目的
+ * Claude 同样跑在 Server 建的 scratch 工作区里,只是多用 beatrice_ssh 去操作那台
+ * 远程机器 —— 只判 `awb://` 会把 SSH 项目整类漏掉。
+ */
+function isServerSideWorkdir(workingDir: string | undefined): boolean {
+  const cwd = (workingDir ?? "").trim();
+  return cwd.startsWith("awb://") || cwd.startsWith("ssh://");
+}
+
 export interface SendToSessionDeps {
   /** 解析当前 MCP 调用绑定的 session ctx(取 dispatcherSessionId)。 */
   getSessionContext: () => LiziMcpSessionContext;
@@ -191,6 +201,19 @@ export function registerSendToSessionTool(
       fast,
     }) => {
       const ctx = deps.getSessionContext();
+      // AWB / SSH 项目的工作区在 Beatrice Server 上,workingDir 是逻辑路径
+      // (`awb://…` / `ssh://host/dir`)。handoff 的 worktree 预建走的是桌面本机
+      // git(prepareHandoffWorktree 直接调 WorktreeManager,没有 awb 转发),对逻辑
+      // 路径只会报一句误导性的"不是 git 仓库"。在入口拒掉并说清补救办法。
+      // ponytail: 先拒绝;要让 AWB handoff 也能预建 worktree,得把
+      // prepareHandoffWorktree 的 detect/suggest/create 换成 awb/worktree.ts 的
+      // Server RPC 版本。
+      if (use_worktree && isServerSideWorkdir(ctx.workingDir)) {
+        return errorPayload(
+          "WORKTREE_UNAVAILABLE",
+          "当前会话的工作区在 Beatrice Server 上,handoff 暂不支持为新 session 预建 worktree。去掉 use_worktree 重试即可(新 session 与本会话共享同一个工作区)。",
+        );
+      }
       const result = await deps.sendToSession({
         targetSessionId: target_session_id,
         message,

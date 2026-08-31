@@ -157,13 +157,13 @@ describe("beatrice_helper MCP server", () => {
     }
   });
 
-  // AWB-backed 会话(Beatrice Server 托管)只放行只读类目;写类目整个不注册,
-  // 不是注册后拒绝 —— 模型不该看见一个只会拒绝的工具面。
+  // control / handoff 类工具动的是桌面本地 sessions 表与 live session,与会话
+  // 跑在哪台机器无关 —— AWB / SSH 会话必须和本机会话拿到同一套工具面。
   // SSH 项目(`ssh://host/dir`)同样是 AWB 项目, 必须一起覆盖。
   it.each([
     ["AWB 项目", "awb://default"],
     ["SSH 项目", "ssh://web-1/srv/app"],
-  ])("%s 只暴露只读类目, control 与 handoff 全部不注册", async (_label, workingDir) => {
+  ])("%s 暴露完整工具面(含 control / handoff)", async (_label, workingDir) => {
     const server = createXdtHelperMcpServer(
       {
         // 写类回调全给齐, 证明「不注册」是会话性质决定的, 不是 deps 缺失。
@@ -200,13 +200,13 @@ describe("beatrice_helper MCP server", () => {
       const categories = (overview.categories as Array<{ name: string }>)
         .map((c) => c.name)
         .sort();
-      expect(categories).toEqual(["beatrice", "history"]);
+      expect(categories).toEqual(["beatrice", "control", "handoff", "history"]);
 
       for (const category of ["control", "handoff"]) {
         const discovered = parsePayload(
           await client.callTool({ name: "list_tools", arguments: { category } }),
         );
-        expect(discovered.tools).toEqual([]);
+        expect((discovered.tools as unknown[]).length).toBeGreaterThan(0);
       }
 
       // 只读工具照常可用。
@@ -218,14 +218,14 @@ describe("beatrice_helper MCP server", () => {
       );
       expect(payload.ok).toBe(true);
 
-      // 写工具连名字都不存在 → UNKNOWN_TOOL。
-      const denied = parsePayload(
+      // 写工具真正注册了:参数校验生效(而不是 UNKNOWN_TOOL)。
+      const invalid = parsePayload(
         await client.callTool({
           name: "call_tool",
           arguments: { name: "send_to_session", args: {} },
         }),
       );
-      expect(denied).toMatchObject({ ok: false, errorCode: "UNKNOWN_TOOL" });
+      expect(invalid).toMatchObject({ ok: false, errorCode: "INVALID_ARGS" });
     } finally {
       await client.close();
       await server.close();

@@ -20,8 +20,6 @@
  *  - `/issue` 的 submit_feedback 拆到独立的 `beatrice_issue` server:它在 AWB 会话
  *    里是节点侧 stdio bundle、在本机会话里是 in-process server,两边同名同形。
  *    本 server 不再承载,免得同一个工具在两种会话里挂在不同 server 名下。
- *  - AWB-backed 会话(Beatrice Server 上跑的 AWB / SSH 项目)只注册 'beatrice' + 'history'
- *    两个只读类目,详见 createXdtHelperMcpServer 里 awbBacked 的说明。
  *
  * 为什么只读类工具走 list_tools/call_tool 入口而不直接注册:
  *  - 直接注册时 tool name + description + inputSchema 全量进系统提示,前置成本固定
@@ -273,32 +271,6 @@ export interface XdtHelperMcpSessionCtx {
   vendorOptions?: Record<string, unknown>;
 }
 
-/**
- * 会话是否跑在 Beatrice Server 上(cc-mgr + 共享订阅)。
- *
- * 口径与 desktop 的 `awbProfile.ts isAwbBackedSession`、maker-core
- * `claude-code/index.ts` 的 `awbRemote || workingDir.startsWith('ssh://')` 一致:
- * `ssh://host/dir` 项目本质仍是 AWB 项目 —— Claude 跑在 Server 建的 scratch 工作区里,
- * 只是多用 beatrice_ssh 去操作那台远程机器。所以**不能**写
- * `remoteHostId === 'awb'`,那会把 SSH 项目整类漏判成本机会话。
- *
- * 这里重写一份而不是复用 awbProfile: 那个模块在 apps/desktop 下, package 不能反向
- * 依赖 app(依赖方向不变量)。
- *
- * 主判据是 workingDir 的 scheme 而不是 remoteHostId: Claude in-process 路径的
- * McpProviderContext 根本不带 remoteHostId(见 maker-core interfaces/mcp-provider.ts),
- * 只有 codex / pi bridge 恢复的 ctx 才有。而两类 AWB 会话的 workingDir 都是逻辑路径 ——
- * AWB 项目是 `awb://<workspace>/...`, SSH 项目是 `ssh://host/dir`。
- */
-export function isAwbBackedLiziSession(ctx: {
-  workingDir?: string;
-  remoteHostId?: string;
-}): boolean {
-  if ((ctx.remoteHostId ?? '').trim() === 'awb') return true;
-  const cwd = (ctx.workingDir ?? '').trim();
-  return cwd.startsWith('awb://') || cwd.startsWith('ssh://');
-}
-
 export function createXdtHelperMcpServer(
   deps: XdtHelperMcpDeps,
   sessionCtx: XdtHelperMcpSessionCtx,
@@ -310,43 +282,25 @@ export function createXdtHelperMcpServer(
 
   const registry = new XdtHelperToolRegistry();
 
-  /**
-   * AWB-backed 会话只放行只读类目(beatrice / history), control 与 handoff
-   * 两类整个不注册。
-   *
-   * 为什么是「不注册」而不是「注册后拒绝」: 让模型看见一个只会拒绝的工具面毫无意义
-   * —— 既占系统提示成本, 又诱导它反复试错(同 awb-cc.ts PROXIED_DESKTOP_CAPABILITIES
-   * 的做法)。
-   *
-   * 为什么先只放只读: 这是第一轮接入。history 类是读自己的对话历史, 风险等同于用户
-   * 自己翻记录; control / handoff 类是「让 agent 去驱动你其它会话」(改标题、归档、
-   * 撤回排队消息、插话、停止、跨会话投递), 性质完全不同, 单独一轮再放。
-   *
-   * ctx 在这里是 factory 阶段解析的 —— Claude in-process 路径(AWB 唯一的引擎)此时
-   * ctx 已绑定; Codex HTTP bridge 的 factory ctx 为空, 但 AWB 产品模式下没有 Codex
-   * 会话, 不构成漏判。
-   */
-  const awbBacked = isAwbBackedLiziSession(resolveLiziMcpSessionContext(sessionCtx));
-
   // 'beatrice' 类: 自省 (无 host 依赖, 始终注册)。
   registerGetCapabilitiesTool(registry);
   registerGetCurrentSessionIdTool(registry, {
     getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
   });
 
-  if (!awbBacked && deps.setCurrentSessionTitle) {
+  if (deps.setCurrentSessionTitle) {
     registerSetCurrentSessionTitleTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       setCurrentSessionTitle: deps.setCurrentSessionTitle,
     });
   }
-  if (!awbBacked && deps.renameSessions) {
+  if (deps.renameSessions) {
     registerRenameSessionsTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       renameSessions: deps.renameSessions,
     });
   }
-  if (!awbBacked && deps.setSessionsStatus) {
+  if (deps.setSessionsStatus) {
     const archiveDeps = {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       setSessionsStatus: deps.setSessionsStatus,
@@ -368,7 +322,7 @@ export function createXdtHelperMcpServer(
   if (deps.sessionQueue) {
     registerListSessionQueueTool(registry, deps.sessionQueue);
   }
-  if (!awbBacked && deps.sessionControl) {
+  if (deps.sessionControl) {
     const controlDeps: SessionControlDeps = {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       ...deps.sessionControl,
@@ -381,7 +335,7 @@ export function createXdtHelperMcpServer(
   }
 
   // send_to_session: 仅 host 注入了 sendToSession 回调时注册到 handoff 类目(走 call_tool)。
-  if (!awbBacked && deps.sendToSession) {
+  if (deps.sendToSession) {
     registerSendToSessionTool(registry, {
       getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
       sendToSession: deps.sendToSession,
