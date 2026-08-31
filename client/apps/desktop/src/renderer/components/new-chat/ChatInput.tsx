@@ -500,6 +500,8 @@ interface ChatInputProps {
   disabled?: boolean;
   /** Freeze model/provider/effort/permission controls for audit-only tasks. */
   settingsLocked?: boolean;
+  /** 输入框本地注入的斜杠命令(`/side` `/plan`)变化时回调,供 `/help` 卡列全。 */
+  onComposerLocalCommandsChange?: (commands: UnifiedCommand[]) => void;
   /** When true, shows Stop button instead of Send button. */
   isStreaming?: boolean;
   /**
@@ -954,6 +956,7 @@ export function ChatInput({
   onWorkingDirChange,
   disabled,
   settingsLocked = false,
+  onComposerLocalCommandsChange,
   isStreaming = false,
   isAgentBusy,
   onStop,
@@ -3569,6 +3572,15 @@ export function ChatInput({
       i18n.language,
     ],
   );
+  // `/side` `/plan` 这类只活在输入框里的命令不进命令注册表,`/help` 卡自己拼不出来
+  // (可用性判据在本组件内)。这里把注入的那几条报给上层,帮助卡直接用。
+  const composerLocalCommands = useMemo(
+    () => composerSlashCommands.filter((command) => !mergedCommands.includes(command)),
+    [composerSlashCommands, mergedCommands],
+  );
+  useEffect(() => {
+    onComposerLocalCommandsChange?.(composerLocalCommands);
+  }, [composerLocalCommands, onComposerLocalCommandsChange]);
   const slashCommandLoadSeqRef = useRef(0);
   const piRuntimeRetryRef = useRef(0);
   useEffect(
