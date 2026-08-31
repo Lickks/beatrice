@@ -1253,7 +1253,15 @@ export class ClaudeCodeAgent extends BaseAgent {
       workDir: opts.workingDir,
       resume: opts.resumeSessionId ?? 'new',
       resumeSessionAt: (vo.resumeSessionAt as string | undefined) ?? 'none',
-      forkSession: (vo.forkSession as boolean | undefined) ?? false,
+      // 打的是"这次会不会分叉"的实际结论,不是某一个原始 vendorOption ——
+      // 侧边对话走 forkFromSdkSessionId 这条路,只看 vo.forkSession 会恒为 false,
+      // 排查时看着像"resume 了宿主却没 fork"的事故现场(2026-08-31 实际误判过一次)。
+      forkSession:
+        (vo.forkSession as boolean | undefined) ??
+        Boolean(
+          resolveSideChatFork({ ownSdkSessionId: null, vendorForkFrom: vo.forkFromSdkSessionId })
+            .forkSession,
+        ),
       claudeCodePath: binaryPath ?? 'default',
       mcpProvidersCount: this.deps.mcpProviders?.length ?? 0,
       // 网络排查标记: 让海外用户第一眼能确认 endpoint 和 debug 开关状态
