@@ -4052,7 +4052,8 @@ describe('AgentInputCoordinator send transaction', () => {
     expect(projection.queueAbortPending).toBe(false);
     expect(projection.queuePaused).toBe(true);
     expect(projection.pendingQueue).toEqual([second]);
-    expect(projection.error).toContain('cancelled-before-dispatch');
+    // 用户自己按的 Stop:横幅说的是「已停止」,不是内部的 SEND/<id>/send 坐标。
+    expect(projection.error).toBe('Stopped before the message was sent. Retry to send it.');
     expect(projection.recovery).toEqual({ kind: 'active-turn', item: first });
     expect(h.onUndispatchedUserTurn).toHaveBeenCalledWith(
       sid,
@@ -4149,8 +4150,49 @@ describe('AgentInputCoordinator send transaction', () => {
     projection = latestProjection(h.projections);
     expect(h.sendToAgent).toHaveBeenCalledTimes(1);
     expect(projection.pendingQueue).toEqual([second]);
-    expect(projection.error).toContain('cancelled-before-dispatch');
+    // 会话是自己断的(桥心跳超时 / 远端关闭),给用户能看懂的话 + 重试入口。
+    expect(projection.error).toBe(
+      'The session connection dropped before the message was sent. Retry to send it.',
+    );
     expect(projection.recovery).toEqual({ kind: 'active-turn', item: first });
+  });
+
+  // 线上实报(2026-08-29 17:44 / 19:44 日志):cc-mgr 桥 ping 超时 → 会话 closed →
+  // 还没落库的那条消息拿到 cancelled-before-dispatch,横幅曾直接显示 SEND/<id>/send。
+  it('explains a bridge drop instead of leaking SEND/<id>/send for an unpersisted queue head', async () => {
+    const h = createHarness();
+    const sid = 'bridge-drop-before-persist';
+    const first = makeItem('q-1', 'first');
+    const sendStarted = deferred<void>();
+    const sendSettled = deferred<void>();
+
+    h.sendToAgent.mockImplementationOnce(async () => {
+      sendStarted.resolve();
+      await sendSettled.promise;
+      return sessionDispatchFailure('SEND/bridge-drop-before-persist/send');
+    });
+
+    h.coordinator.enqueue(sid, first);
+    await sendStarted.promise;
+    h.setRunning(false);
+    h.coordinator.onSessionClosed(sid);
+    sendSettled.resolve();
+    await flush();
+
+    const projection = latestProjection(h.projections);
+    expect(projection.pendingQueue.map((q) => q.clientId)).toEqual(['q-1']);
+    expect(projection.recovery).toEqual({ kind: 'queue-head', clientId: 'q-1' });
+    expect(projection.error).toBe(
+      'The session connection dropped before the message was sent. Retry to send it.',
+    );
+    expect(projection.error).not.toContain('SEND/');
+    // 日志侧仍保留可定位的原始 reason / context。
+    expect(latestWarnPayload()).toEqual(
+      expect.objectContaining({
+        reason: 'cancelled-before-dispatch',
+        context: 'SEND/bridge-drop-before-persist/send',
+      }),
+    );
   });
 
   it('does not dispatch a queued turn after Stop wins during pre-send metadata lookup', async () => {

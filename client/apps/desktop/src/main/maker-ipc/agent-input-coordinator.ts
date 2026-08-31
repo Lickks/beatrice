@@ -86,6 +86,14 @@ const MAX_AUTO_RESUME_DISPATCH_ATTEMPTS = 3;
 const CREDENTIAL_SWITCH_RETRY_DELAY_MS = 10_000;
 const TERMINAL_DONE_FALLBACK_DELAY_MS = 250;
 const REWIND_BOUNDARY_POLL_INTERVAL_MS = 100;
+/**
+ * 派发前取消的两种正常原因,给用户看的文案。内部的
+ * `cancelled-before-dispatch: SEND/<id>/send` 只留在日志里 —— 它是运行时坐标,
+ * 不是用户能据此做任何事的信息。
+ */
+const STOPPED_BEFORE_SEND_MESSAGE = 'Stopped before the message was sent. Retry to send it.';
+const SESSION_CLOSED_BEFORE_SEND_MESSAGE =
+  'The session connection dropped before the message was sent. Retry to send it.';
 
 type QueuedAttachment = NonNullable<AgentInputQueuedMessage['files']>[number];
 
@@ -513,6 +521,12 @@ interface ActiveTurn {
   sendStarted: boolean;
   dispatchLifecycle: ActiveTurnDispatchLifecycle;
   pendingTerminalEvent: ActiveTurnTerminalEvent | null;
+  /**
+   * 会话在 send 结果回来之前就被关掉了（cc-mgr 桥心跳超时、远端断开）。
+   * 随后的 cancelled-before-dispatch 是这次关闭的后果，不是用户取消，也不是
+   * 供应商拒绝——用它给出能看懂的文案，而不是内部 SEND/<id>/send 串。
+   */
+  closedBeforeSendOutcome?: true;
   /** 当前 vendor turn 由哪条 Continue 合成项发起；同轮 steer 会继承它。 */
   continuationOwnerClientId: string | null;
   controlKind?: 'compact';
@@ -3876,7 +3890,18 @@ export class AgentInputCoordinator {
     // 会重试的分支同理:重试的是**新** turn,旧 error 不会再被接管。
     this.discardDeferredResumableCandidate(sessionId, active);
     const latest = this.getState(sessionId);
-    const message = sendFailureMessage(result);
+    const cancelledBeforeDispatch =
+      result.kind === 'session-dispatch' && result.reason === 'cancelled-before-dispatch';
+    // 用户自己按了 Stop:这一轮取消正是他要的结果,不该再弹一条错误横幅。
+    const cancelledByUserBoundary = cancelledBeforeDispatch && latest.queueAbortPending;
+    // 会话在 send 结果回来之前被关掉(桥心跳超时 / 远端断开)赢在 pre-dispatch 窗口。
+    const cancelledBySessionClose =
+      cancelledBeforeDispatch && active.closedBeforeSendOutcome === true;
+    const message = cancelledByUserBoundary
+      ? STOPPED_BEFORE_SEND_MESSAGE
+      : cancelledBySessionClose
+        ? SESSION_CLOSED_BEFORE_SEND_MESSAGE
+        : sendFailureMessage(result);
     const logFields = sendFailureLogFields(result);
 
     if (!active.persisted) {
@@ -3909,10 +3934,6 @@ export class AgentInputCoordinator {
         clientId: item.clientId,
         ...logFields,
       });
-      const cancelledByUserBoundary =
-        latest.queueAbortPending &&
-        result.kind === 'session-dispatch' &&
-        result.reason === 'cancelled-before-dispatch';
       if (!cancelledByUserBoundary) this.notifyRejectedUserTurn(sessionId, item);
       this.emit(sessionId);
       return;
@@ -3928,21 +3949,13 @@ export class AgentInputCoordinator {
     // 注:isPromptTracked 用的 hasQueuedItemWhere 默认不含 recovery,所以摘掉它不会影响
     // runner 的排队存活探测。
     const schedulerOrigin = this.setActiveTurnRecovery(latest, item) === 'dropped-scheduler';
-    const cancelledByUserBoundary =
-      latest.queueAbortPending &&
-      result.kind === 'session-dispatch' &&
-      result.reason === 'cancelled-before-dispatch';
     if (!cancelledByUserBoundary) this.notifyRejectedUserTurn(sessionId, item);
     this.notifyUndispatchedUserTurn(
       sessionId,
       item,
       cancelledByUserBoundary ? 'cancelled' : 'failed',
     );
-    if (
-      latest.queueAbortPending &&
-      result.kind === 'session-dispatch' &&
-      result.reason === 'cancelled-before-dispatch'
-    ) {
+    if (cancelledByUserBoundary) {
       latest.queueAbortPending = false;
     }
     log.warn(
@@ -4260,6 +4273,7 @@ export class AgentInputCoordinator {
     state: SessionInputState,
     active: ActiveTurn,
   ): void {
+    active.closedBeforeSendOutcome = true;
     recordPendingTerminalEvent(active, { type: 'done' });
     state.error = null;
     state.stickyError = null;
