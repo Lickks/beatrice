@@ -53,6 +53,7 @@ import { setRemoteReceiptDisplayReady } from '@/lib/sessionAttentionStore';
 import { shortSessionId } from '@/lib/sessionId';
 import { ChatInput } from '@/components/new-chat/ChatInput';
 import { GoalIndicator } from '@/components/new-chat/GoalIndicator';
+import { addSideChatComposerCommand } from '@/components/new-chat/sideChatComposerCommand';
 import { PinnedPlanPanel } from '@/components/new-chat/PinnedPlanPanel';
 import { sessionsStore } from '@/lib/sessionsStore';
 import { useWorkerProjectionOwner } from './hooks/workerProjectionStore';
@@ -2120,7 +2121,12 @@ export function CCAgentSessionView({
   }, [session?.id, session?.agentKind, session?.workingDir, awbBackedSession, isRemoteSession, remoteDeviceId]);
 
   const insertHelpCard = useCallback(async () => {
-    const commands = await getHelpCommandsSnapshot();
+    // `/side` 只在输入框侧注入(ChatInput),命令注册表里没有;帮助卡复用同一个
+    // adder,否则用户在面板里能用、在 /help 里看不见。
+    const commands = addSideChatComposerCommand(
+      await getHelpCommandsSnapshot(),
+      sessionId ? t('rightSidebar.tabs.sideChat.commandDescription') : null,
+    );
     insertSystemCard('help', {
       commands: commands.map((c) => ({
         name: c.name,
@@ -2129,7 +2135,7 @@ export function CCAgentSessionView({
         source: c.kind === 'agent-skill' ? c.source : c.kind,
       })),
     });
-  }, [getHelpCommandsSnapshot, insertSystemCard]);
+  }, [getHelpCommandsSnapshot, insertSystemCard, sessionId, t]);
 
   // /workflows 要在命令 handler 里读"当下"的任务表;走 ref 镜像,避免 taskUpdates
   // 高频变化把 IPC 命令监听反复重订阅。
