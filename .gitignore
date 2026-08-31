@@ -34,3 +34,6 @@ core.*
 /release/
 # Cindy 上游参照 worktree（git worktree 检出，勿提交）
 /.cindy-upstream/
+
+# Claude Code 本地设置(含机器相关 PATH),不入库
+.claude/settings.local.json
