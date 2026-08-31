@@ -602,6 +602,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
       : null);
   // deferred 下整份清单都列出来、默认全折叠,不自动选中首个:自动 hydrate 会在
   // 打开审查的瞬间打一次无人要的远端取数。分支 diff 同理(常是大集合)。
+  // 摘要模式是 AWB/SSH 的常态,批量「全部暂存 / 还原全部」照常给;
+  // 真·超大 diff 保持保护模式,不出批量条。
+  const cappedBatchDiffs = currentCapped?.reason === 'deferred' ? cappedSummaryDiffs : [];
   const cappedAutoSelectFirst = currentCapped
     ? currentCapped.reason !== 'deferred' && source !== 'branch'
     : false;
@@ -1623,13 +1626,21 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
                   actionForDiff: () => 'stage',
                   discardForDiff: (diff) => diff.source === 'unstaged',
                   hunkActionsEnabled: canUsePatchBasedReviewActions(hideWhitespace),
-                  sectionAction: null,
+                  // 批量操作只认路径,摘要占位 diff 够用;真·超大 diff 仍不给批量条,
+                  // 那是保护模式,一次动上百个文件不该是随手一点。
+                  sectionAction: cappedBatchDiffs.length > 0 ? 'stage' : null,
                   sectionPendingKey: 'stage:all',
+                  sectionDiscardVisible: cappedBatchDiffs.length > 0,
+                  sectionDiscardPendingKey: 'discard:all',
                   onFileAction: (diff) =>
                     runStageOperation('stage', [targetFromDiff(diff)], `stage:file:${diff.id}`),
                   onFileDiscard: runDiscardFileOperation,
                   onHunkAction: (diff, hunkIndex) => runHunkOperation('stage', diff, hunkIndex),
                   onHunkDiscard: runDiscardHunkOperation,
+                  onSectionAction: () =>
+                    runStageOperation('stage', cappedBatchDiffs.map(targetFromDiff), 'stage:all'),
+                  onSectionDiscard: () =>
+                    runDiscardSectionOperation(cappedBatchDiffs, 'discard:all'),
                 }
               : source === 'staged'
                 ? {
@@ -1638,7 +1649,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
                     disabledTooltip: actionWriteDisabledTooltip,
                     actionForDiff: () => 'unstage',
                     hunkActionsEnabled: canUsePatchBasedReviewActions(hideWhitespace),
-                    sectionAction: null,
+                    sectionAction: cappedBatchDiffs.length > 0 ? 'unstage' : null,
                     sectionPendingKey: 'unstage:all',
                     onFileAction: (diff) =>
                       runStageOperation(
@@ -1647,6 +1658,12 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
                         `unstage:file:${diff.id}`,
                       ),
                     onHunkAction: (diff, hunkIndex) => runHunkOperation('unstage', diff, hunkIndex),
+                    onSectionAction: () =>
+                      runStageOperation(
+                        'unstage',
+                        cappedBatchDiffs.map(targetFromDiff),
+                        'unstage:all',
+                      ),
                   }
                 : undefined
           }
@@ -3928,6 +3945,14 @@ export function CappedSourceView({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [contentWidth, setContentWidth] = useState(0);
   const activeId = selectedSummaryDiff?.id ?? null;
+  const allPending = writeAction ? writeAction.pendingKey === writeAction.sectionPendingKey : false;
+  const discardAllPending = writeAction?.sectionDiscardPendingKey
+    ? writeAction.pendingKey === writeAction.sectionDiscardPendingKey
+    : false;
+  const hasBatchActions = Boolean(
+    (writeAction?.sectionAction && writeAction.onSectionAction) ||
+      (writeAction?.sectionDiscardVisible && writeAction.onSectionDiscard),
+  );
   const listedDiffs =
     capped.reason === 'deferred'
       ? summaryDiffs
@@ -3995,7 +4020,10 @@ export function CappedSourceView({
       ) : null}
       <div ref={contentRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         <div className="flex h-full min-h-0 min-w-0">
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div className="relative min-h-0 min-w-0 flex-1">
+            <div
+              className={cn('h-full min-h-0 min-w-0 overflow-y-auto', hasBatchActions && 'pb-14')}
+            >
             {/* deferred 下整份清单都列出来(折叠态只有路径 + 加删统计),展开哪个才
               拉哪个的 patch;真·超大 diff 仍只渲染选中的那一个。 */}
             {listedDiffs.map((summary) => {
@@ -4043,6 +4071,15 @@ export function CappedSourceView({
                 icon={<FileDiffIcon size={24} />}
                 title={t('rightSidebar.review.capped.selectFileTitle')}
                 desc={t('rightSidebar.review.capped.selectFileDesc')}
+              />
+            ) : null}
+            </div>
+            {writeAction && hasBatchActions ? (
+              <BatchActionPill
+                writeAction={writeAction}
+                allPending={allPending}
+                discardAllPending={discardAllPending}
+                layout={getBatchActionLayout(contentWidth)}
               />
             ) : null}
           </div>
