@@ -479,6 +479,12 @@ export function ScheduleFormDialog({
   };
 
   const projectOptions = useProjectPickerOptions();
+  // 脚本模式的调度引擎对 ssh:// 项目 fail-closed(远程机器上没有可执行脚本的工作区),
+  // 下拉里就不给选,别让用户配出到点必然失败的任务。
+  const scriptModeProjectOptions = useMemo(
+    () => projectOptions.filter((option) => !option.sshProject),
+    [projectOptions],
+  );
 
   const currentModel = useMemo(() => {
     return form.model ? effectiveAvailableModels?.find((m) => m.id === form.model) : undefined;
@@ -800,7 +806,7 @@ export function ScheduleFormDialog({
                     workspaceKind="project"
                     onChange={(value) => setField('workingDir', value)}
                     onChangeWorkspaceKind={() => undefined}
-                    projectOptions={projectOptions}
+                    projectOptions={scriptModeProjectOptions}
                     disabled={isProjectAutomationMode}
                     onChangeDestination={() => undefined}
                   />
