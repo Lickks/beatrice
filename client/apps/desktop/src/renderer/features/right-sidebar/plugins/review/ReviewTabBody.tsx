@@ -585,9 +585,14 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     [currentCapped],
   );
   const visibleDiffs = currentCapped ? cappedSummaryDiffs : sourceState.diffs;
+  // 摘要模式(AWB / SSH 常态)进面板默认折叠:内容不在手上, 全展开等于每个文件一次请求。
+  // 本地会话仍是「进去就展开」—— 它的 diff 随首屏一起读回来了, 展开不额外要钱。
+  const deferredMode = currentCapped?.reason === 'deferred';
+  const [deferredExpandAll, setDeferredExpandAll] = useState(false);
+  const effectiveDiffsExpanded = deferredMode ? deferredExpandAll : diffsExpanded;
   const expandedSet = useMemo(
-    () => getExpandedDiffSet(visibleDiffs, diffsExpanded, diffExpansionOverrides),
-    [diffExpansionOverrides, diffsExpanded, visibleDiffs],
+    () => getExpandedDiffSet(visibleDiffs, effectiveDiffsExpanded, diffExpansionOverrides),
+    [diffExpansionOverrides, effectiveDiffsExpanded, visibleDiffs],
   );
   const entryJumpDiff = state.jumpTarget?.diffId
     ? visibleDiffs.find((diff) => diff.id === state.jumpTarget?.diffId)
@@ -614,7 +619,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
       (cappedAutoSelectFirst ? (cappedSummaryDiffs[0] ?? null) : null))
     : null;
   const expansionDiffs =
-    currentCapped && selectedCappedSummaryDiff ? [selectedCappedSummaryDiff] : visibleDiffs;
+    currentCapped && !deferredMode && selectedCappedSummaryDiff
+      ? [selectedCappedSummaryDiff]
+      : visibleDiffs;
   const cappedFileDiffRequest = selectedCappedSummaryDiff
     ? {
         source: selectedCappedSummaryDiff.source,
@@ -659,9 +666,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     () =>
       getReviewDiffExpansionAction(
         expansionDiffs.map((diff) => diff.id),
-        diffsExpanded,
+        effectiveDiffsExpanded,
       ),
-    [diffsExpanded, expansionDiffs],
+    [effectiveDiffsExpanded, expansionDiffs],
   );
   const gitApplyAvailability = useMemo(
     () => getGitApplyCopyAvailability(visibleDiffs, hideWhitespace, platform),
@@ -1163,13 +1170,13 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     (id: string) => {
       setDiffExpansionOverrides((current) => {
         const next = new Map(current);
-        const nextExpanded = !(next.get(id) ?? diffsExpanded);
-        if (nextExpanded === diffsExpanded) next.delete(id);
+        const nextExpanded = !(next.get(id) ?? effectiveDiffsExpanded);
+        if (nextExpanded === effectiveDiffsExpanded) next.delete(id);
         else next.set(id, nextExpanded);
         return next;
       });
     },
-    [diffsExpanded],
+    [effectiveDiffsExpanded],
   );
   const setDiffViewMode = useCallback(
     (mode: DiffViewMode) => {
@@ -1238,9 +1245,15 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     if (expansionAction === 'disabled') return;
     const nextDiffsExpanded = expansionAction === 'expand';
     setDiffExpansionOverrides(new Map());
+    // 摘要模式下「全部展开」是用户主动要拉全部:只在本次视图里生效, 不写进偏好,
+    // 下次进面板仍然默认折叠。
+    if (deferredMode) {
+      setDeferredExpandAll(nextDiffsExpanded);
+      return;
+    }
     if (sessionId) setReviewDiffsExpanded(sessionId, nextDiffsExpanded);
     ctx.patchState({ diffsExpanded: nextDiffsExpanded });
-  }, [ctx, expansionAction, sessionId]);
+  }, [ctx, deferredMode, expansionAction, sessionId]);
   const copyGitApplyCommand = useCallback(() => {
     const availability = getGitApplyCopyAvailability(visibleDiffs, hideWhitespace, platform);
     if (!availability.canCopy) return;
@@ -4057,6 +4070,7 @@ export function CappedSourceView({
 }) {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [contentWidth, setContentWidth] = useState(0);
   const activeId = selectedSummaryDiff?.id ?? null;
   const allPending = writeAction ? writeAction.pendingKey === writeAction.sectionPendingKey : false;
@@ -4076,6 +4090,16 @@ export function CappedSourceView({
       : selectedSummaryDiff
         ? [selectedSummaryDiff]
         : [];
+  // 文件多到一定量就虚拟滚动, 阈值与本地那条清单同一口径;摘要模式下这还顺带
+  // 保证「只有滚到的行才去取 patch」。
+  const virtualizedList = shouldVirtualizeFileList(listedDiffs.length);
+  const listVirtualizer = useVirtualizer({
+    count: listedDiffs.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: (index) => (expandedSet.has(listedDiffs[index]?.id ?? '') ? 360 : 45),
+    overscan: 8,
+    getItemKey: (index) => listedDiffs[index]?.id ?? index,
+  });
   const fileTreeVisibility = getReviewFileTreeVisibility({
     // deferred 是 AWB/SSH 的常态视图(首屏只有摘要),文件树跟随用户开关;
     // 真·超大 diff 才强制显示——那时列表只渲染选中文件,没树就没有导航。
@@ -4100,6 +4124,71 @@ export function CappedSourceView({
   }, []);
 
   const handleImagePreviewLoad = useCallback(() => undefined, []);
+
+  const renderSummaryRow = (summary: FileDiff) => {
+    if (perFileLoading) {
+      return (
+        <DeferredFileRow
+          summary={summary}
+          expanded={expandedSet.has(summary.id)}
+          request={deferredRequestFor!(summary)}
+          sessionId={deferredSessionId ?? null}
+          deviceId={deferredDeviceId ?? null}
+          refreshVersion={deferredRefreshVersion ?? 0}
+          onToggle={() => onToggleDiff(summary.id)}
+          writeAction={writeAction}
+          viewMode={viewMode}
+          wordWrap={wordWrap}
+          wordDiff={wordDiff}
+          loadImagePreview={loadImagePreview}
+          loadMarkdownPreview={loadMarkdownPreview}
+          richMarkdownPreview={richMarkdownPreview}
+          onImagePreviewLoad={handleImagePreviewLoad}
+          onOpenFile={onOpenFile}
+        />
+      );
+    }
+    // 保护模式:只有选中的那一个文件会被列出来, patch 由上层单数请求取。
+    const isActive = summary.id === activeId;
+    const patchReady = isActive && Boolean(loadedDiff);
+    const expanded = expandedSet.has(summary.id);
+    return (
+      <>
+        <FileRow
+          diff={patchReady ? (loadedDiff as FileDiff) : summary}
+          expanded={patchReady && expanded}
+          // 换文件时由 onSelectFile 负责展开(它同时触发取 patch),
+          // 再调 onToggleDiff 会把刚展开的行又折回去。
+          onToggle={() => (isActive ? onToggleDiff(summary.id) : onSelectFile(summary))}
+          writeAction={writeAction}
+          viewMode={viewMode}
+          wordWrap={wordWrap}
+          wordDiff={wordDiff}
+          loadImagePreview={loadImagePreview}
+          loadMarkdownPreview={loadMarkdownPreview}
+          richMarkdownPreview={richMarkdownPreview}
+          onImagePreviewLoad={handleImagePreviewLoad}
+          onOpenFile={onOpenFile}
+        />
+        {isActive && expanded && !patchReady ? (
+          loading ? (
+            <CappedFileState
+              icon={<Spinner icon={RefreshCw} size={20} />}
+              title={t('rightSidebar.review.capped.fileLoading')}
+              desc={summary.path}
+            />
+          ) : (
+            <CappedFileState
+              icon={<AlertTriangle size={20} />}
+              title={t('rightSidebar.review.capped.fileLoadFailed')}
+              desc={error ?? summary.path}
+            />
+          )
+        ) : null}
+      </>
+    );
+  };
+
   const showSizeNotice = capped.reason !== 'deferred';
   const notice = (topNotice || showSizeNotice) ? (
     <div className="space-y-1">
@@ -4139,73 +4228,34 @@ export function CappedSourceView({
         <div className="flex h-full min-h-0 min-w-0">
           <div className="relative min-h-0 min-w-0 flex-1">
             <div
+              ref={listRef}
               className={cn('h-full min-h-0 min-w-0 overflow-y-auto', hasBatchActions && 'pb-14')}
             >
             {/* deferred 下整份清单都列出来(折叠态只有路径 + 加删统计),展开哪个才
               拉哪个的 patch;真·超大 diff 仍只渲染选中的那一个。 */}
-            {listedDiffs.map((summary) => {
-              const isActive = summary.id === activeId;
-              const patchReady = isActive && Boolean(loadedDiff);
-              const expanded = expandedSet.has(summary.id);
-              if (perFileLoading) {
-                return (
-                  <DeferredFileRow
-                    key={summary.id}
-                    summary={summary}
-                    expanded={expanded}
-                    request={deferredRequestFor!(summary)}
-                    sessionId={deferredSessionId ?? null}
-                    deviceId={deferredDeviceId ?? null}
-                    refreshVersion={deferredRefreshVersion ?? 0}
-                    onToggle={() => onToggleDiff(summary.id)}
-                    writeAction={writeAction}
-                    viewMode={viewMode}
-                    wordWrap={wordWrap}
-                    wordDiff={wordDiff}
-                    loadImagePreview={loadImagePreview}
-                    loadMarkdownPreview={loadMarkdownPreview}
-                    richMarkdownPreview={richMarkdownPreview}
-                    onImagePreviewLoad={handleImagePreviewLoad}
-                    onOpenFile={onOpenFile}
-                  />
-                );
-              }
-              return (
-                <div key={summary.id}>
-                  <FileRow
-                    diff={patchReady ? (loadedDiff as FileDiff) : summary}
-                    expanded={patchReady && expanded}
-                    // 换文件时由 onSelectFile 负责展开(它同时触发取 patch),
-                    // 再调 onToggleDiff 会把刚展开的行又折回去。
-                    onToggle={() => (isActive ? onToggleDiff(summary.id) : onSelectFile(summary))}
-                    writeAction={writeAction}
-                    viewMode={viewMode}
-                    wordWrap={wordWrap}
-                    wordDiff={wordDiff}
-                    loadImagePreview={loadImagePreview}
-                    loadMarkdownPreview={loadMarkdownPreview}
-                    richMarkdownPreview={richMarkdownPreview}
-                    onImagePreviewLoad={handleImagePreviewLoad}
-                    onOpenFile={onOpenFile}
-                  />
-                  {isActive && expanded && !patchReady ? (
-                    loading ? (
-                      <CappedFileState
-                        icon={<Spinner icon={RefreshCw} size={20} />}
-                        title={t('rightSidebar.review.capped.fileLoading')}
-                        desc={summary.path}
-                      />
-                    ) : (
-                      <CappedFileState
-                        icon={<AlertTriangle size={20} />}
-                        title={t('rightSidebar.review.capped.fileLoadFailed')}
-                        desc={error ?? summary.path}
-                      />
-                    )
-                  ) : null}
-                </div>
-              );
-            })}
+            {virtualizedList ? (
+              <div className="relative w-full" style={{ height: listVirtualizer.getTotalSize() }}>
+                {listVirtualizer.getVirtualItems().map((item) => {
+                  const summary = listedDiffs[item.index];
+                  if (!summary) return null;
+                  return (
+                    <div
+                      key={item.key}
+                      data-index={item.index}
+                      ref={listVirtualizer.measureElement}
+                      className="absolute left-0 top-0 w-full"
+                      style={{ transform: `translateY(${item.start}px)` }}
+                    >
+                      {renderSummaryRow(summary)}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              listedDiffs.map((summary) => (
+                <div key={summary.id}>{renderSummaryRow(summary)}</div>
+              ))
+            )}
             {listedDiffs.length === 0 ? (
               <CenteredState
                 icon={<FileDiffIcon size={24} />}
