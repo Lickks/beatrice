@@ -69,6 +69,36 @@ afterAll(async () => {
 });
 
 describe('git-review diffReader', () => {
+  it('counts untracked lines on a remote scope through git instead of the local filesystem', async () => {
+    await fs.writeFile(path.join(repoPath, 'fresh.txt'), 'one\ntwo\nthree\n');
+    const status = await readStatus(scope());
+    // 远程(AWB / SSH)工作区读不到本机磁盘 —— numstat 也不覆盖未跟踪文件,
+    // 行数只能由 Server 侧 git 算。这里用同一个本地仓库冒充远程 scope。
+    const remoteScope = { ...scope(), source: 'remote' as const };
+
+    const entries = await readDiffSummaryEntries(remoteScope, status, 'unstaged');
+
+    expect(entries.find((entry) => entry.path === 'fresh.txt')).toMatchObject({
+      status: 'untracked',
+      additions: 3,
+      deletions: 0,
+    });
+  });
+
+  it('keeps a remote untracked binary file at zero lines', async () => {
+    await fs.writeFile(path.join(repoPath, 'blob.bin'), Buffer.from([0, 1, 2, 0, 3]));
+    const status = await readStatus(scope());
+    const remoteScope = { ...scope(), source: 'remote' as const };
+
+    const entries = await readDiffSummaryEntries(remoteScope, status, 'unstaged');
+
+    expect(entries.find((entry) => entry.path === 'blob.bin')).toMatchObject({
+      additions: 0,
+      deletions: 0,
+      isBinary: true,
+    });
+  });
+
   it('reads untracked files through --no-index /dev/null', async () => {
     await fs.writeFile(path.join(repoPath, 'new file.txt'), 'hello\nworld\n');
     const status = await readStatus(scope());

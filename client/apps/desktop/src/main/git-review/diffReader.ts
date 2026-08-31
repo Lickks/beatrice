@@ -382,6 +382,32 @@ async function readChangedBytesMap(
   return out;
 }
 
+
+/**
+ * 远程工作区(AWB / SSH)未跟踪文件的行数。
+ *
+ * numstat 不统计未跟踪文件, 本地那条路是把文件读进来自己数行 —— 远程读不到本机磁盘,
+ * 交给 Server 侧 git 用 `--no-index` 算。这里发出的并发命令由 AWB 的 git 后端合并成
+ * 批(一座沙箱跑多条), 不是每个文件一次 RPC。算不出来就仍然报 0, 不猜。
+ */
+async function readRemoteUntrackedNumstat(
+  repoRoot: string,
+  gitPath: string,
+  options: ReviewDiffReadOptions,
+): Promise<ParsedNumstat | null> {
+  try {
+    const whitespaceArgs = options.ignoreWhitespace ? ['-w'] : [];
+    const { stdout } = await runGit(
+      ['diff', ...whitespaceArgs, '--no-ext-diff', '--numstat', '-z', '--no-color', '--no-index', '--', '/dev/null', gitPath],
+      { cwd: repoRoot, allowedExitCodes: [0, 1], maxStdoutBytes: 64 * 1024 },
+    );
+    const parsed = parseNumstat(stdout);
+    return parsed.get(gitPath) ?? [...parsed.values()][0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readDiffSummaryEntries(
   scope: ReviewScope,
   status: ReviewStatus,
@@ -399,10 +425,13 @@ export async function readDiffSummaryEntries(
     const stats = numstat.get(file.path);
     if (options.ignoreWhitespace && changeKind(file, source) === 'modified' && !stats) return null;
     const changedBytes = remote ? 0 : (changedBytesMap.get(file.path) ?? 0);
+    const remoteUntracked = remote && file.isUntracked && !stats
+      ? await readRemoteUntrackedNumstat(scope.repoRoot!, file.path, options)
+      : null;
     const untrackedLines =
       !remote && file.isUntracked
         ? await countUntrackedTextLines(scope.repoRoot!, file.path, changedBytes)
-        : 0;
+        : (remoteUntracked?.additions ?? 0);
     return createDiffSummaryEntry({
       source,
       path: file.path,
@@ -411,7 +440,7 @@ export async function readDiffSummaryEntries(
       additions: stats?.additions ?? (file.isUntracked ? untrackedLines : 0),
       deletions: stats?.deletions ?? 0,
       changedBytes,
-      isBinary: stats?.isBinary ?? false,
+      isBinary: stats?.isBinary ?? remoteUntracked?.isBinary ?? false,
       isSubmodule: file.isSubmodule,
     });
   });

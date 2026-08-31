@@ -60,6 +60,7 @@ import type {
   ReviewCappedDiffData,
   ReviewCommit,
   ReviewDiffSummaryEntry,
+  ReviewFileDiffRequest,
   ReviewFileTarget,
   ReviewImagePreviewData,
   ReviewMarkdownPreviewData,
@@ -632,6 +633,20 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     cappedFileDiffRequest,
     reviewWriteVersion,
     deviceLinkDeviceId,
+  );
+  // 摘要模式(AWB / SSH 常态)下每个展开的文件各自取 patch —— 上面那个单数请求只够
+  // 真·超大 diff 的保护模式(一次只看一个)。
+  const deferredRequestFor = useCallback(
+    (summary: FileDiff): ReviewFileDiffRequest => ({
+      source: summary.source,
+      path: summary.path,
+      oldPath: summary.oldPath,
+      commitOid: summary.source === 'commit' ? effectiveCommitOid : null,
+      branchBaseRef:
+        summary.source === 'branch' ? (currentBranchDiffData?.baseRef ?? branchBaseRef) : null,
+      ignoreWhitespace: hideWhitespace,
+    }),
+    [branchBaseRef, currentBranchDiffData?.baseRef, effectiveCommitOid, hideWhitespace],
   );
   const cappedFileDiffData = cappedFileDiffState.data;
   const maybeCappedLoadedDiff = cappedFileDiffData?.diff ?? null;
@@ -1589,6 +1604,10 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
           loading={cappedFileDiffState.loading && !cappedLoadedDiff}
           error={localizeReviewError(cappedFileDiffState.error)}
           onSelectFile={selectCappedFile}
+          deferredRequestFor={deferredRequestFor}
+          deferredSessionId={sessionId}
+          deferredDeviceId={deviceLinkDeviceId}
+          deferredRefreshVersion={reviewWriteVersion}
           onRefresh={refreshAll}
           refreshPending={reviewRefreshPending}
           branchBaseControl={
@@ -3890,6 +3909,92 @@ function DiffViewModeToggle({
   );
 }
 
+
+/**
+ * 摘要模式下的一行:展开时才取自己的 patch, 取到的按文件缓存(折叠再展开不重取)。
+ *
+ * 并发不设客户端上限 —— AWB 的 git 后端会把同时在飞的命令合进同一座沙箱执行,
+ * 再加一层排队只会让首个文件更慢。
+ */
+function DeferredFileRow({
+  summary,
+  expanded,
+  request,
+  sessionId,
+  deviceId,
+  refreshVersion,
+  onToggle,
+  writeAction,
+  viewMode,
+  wordWrap,
+  wordDiff,
+  loadImagePreview,
+  loadMarkdownPreview,
+  richMarkdownPreview,
+  onImagePreviewLoad,
+  onOpenFile,
+}: {
+  summary: FileDiff;
+  expanded: boolean;
+  request: ReviewFileDiffRequest;
+  sessionId: string | null;
+  deviceId: string | null;
+  refreshVersion: number;
+  onToggle: () => void;
+  writeAction?: WriteActionProps;
+  viewMode: DiffViewMode;
+  wordWrap: boolean;
+  wordDiff: boolean;
+  loadImagePreview: LoadImagePreview;
+  loadMarkdownPreview: LoadMarkdownPreview;
+  richMarkdownPreview: boolean;
+  onImagePreviewLoad: () => void;
+  onOpenFile?: (diff: FileDiff) => void;
+}) {
+  const { t } = useTranslation();
+  const state = useReviewFileDiff(
+    sessionId,
+    expanded ? request : null,
+    refreshVersion,
+    deviceId,
+  );
+  const loaded = state.data?.diff ?? null;
+  const patchReady = expanded && Boolean(loaded);
+  return (
+    <div>
+      <FileRow
+        diff={patchReady ? (loaded as FileDiff) : summary}
+        expanded={patchReady}
+        onToggle={onToggle}
+        writeAction={writeAction}
+        viewMode={viewMode}
+        wordWrap={wordWrap}
+        wordDiff={wordDiff}
+        loadImagePreview={loadImagePreview}
+        loadMarkdownPreview={loadMarkdownPreview}
+        richMarkdownPreview={richMarkdownPreview}
+        onImagePreviewLoad={onImagePreviewLoad}
+        onOpenFile={onOpenFile}
+      />
+      {expanded && !patchReady ? (
+        state.loading ? (
+          <CappedFileState
+            icon={<Spinner icon={RefreshCw} size={20} />}
+            title={t('rightSidebar.review.capped.fileLoading')}
+            desc={summary.path}
+          />
+        ) : (
+          <CappedFileState
+            icon={<AlertTriangle size={20} />}
+            title={t('rightSidebar.review.capped.fileLoadFailed')}
+            desc={summary.path}
+          />
+        )
+      ) : null}
+    </div>
+  );
+}
+
 export function CappedSourceView({
   capped,
   summaryDiffs,
@@ -3915,6 +4020,10 @@ export function CappedSourceView({
   richMarkdownPreview,
   onOpenFile,
   writeAction,
+  deferredRequestFor,
+  deferredSessionId,
+  deferredDeviceId,
+  deferredRefreshVersion,
 }: {
   capped: ReviewCappedDiffData;
   summaryDiffs: FileDiff[];
@@ -3940,6 +4049,11 @@ export function CappedSourceView({
   richMarkdownPreview: boolean;
   onOpenFile?: (diff: FileDiff) => void;
   writeAction?: WriteActionProps;
+  /** 摘要模式下按文件取 patch;缺省则退回「一次只看选中的那一个」。 */
+  deferredRequestFor?: (summary: FileDiff) => ReviewFileDiffRequest;
+  deferredSessionId?: string | null;
+  deferredDeviceId?: string | null;
+  deferredRefreshVersion?: number;
 }) {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -3953,6 +4067,9 @@ export function CappedSourceView({
     (writeAction?.sectionAction && writeAction.onSectionAction) ||
       (writeAction?.sectionDiscardVisible && writeAction.onSectionDiscard),
   );
+  // 摘要模式是 AWB / SSH 的常态:整份清单都列出来, 展开几个就取几个的 patch。
+  // 真·超大 diff 的保护模式仍然一次只渲染选中的那一个。
+  const perFileLoading = capped.reason === 'deferred' && Boolean(deferredRequestFor);
   const listedDiffs =
     capped.reason === 'deferred'
       ? summaryDiffs
@@ -4030,6 +4147,29 @@ export function CappedSourceView({
               const isActive = summary.id === activeId;
               const patchReady = isActive && Boolean(loadedDiff);
               const expanded = expandedSet.has(summary.id);
+              if (perFileLoading) {
+                return (
+                  <DeferredFileRow
+                    key={summary.id}
+                    summary={summary}
+                    expanded={expanded}
+                    request={deferredRequestFor!(summary)}
+                    sessionId={deferredSessionId ?? null}
+                    deviceId={deferredDeviceId ?? null}
+                    refreshVersion={deferredRefreshVersion ?? 0}
+                    onToggle={() => onToggleDiff(summary.id)}
+                    writeAction={writeAction}
+                    viewMode={viewMode}
+                    wordWrap={wordWrap}
+                    wordDiff={wordDiff}
+                    loadImagePreview={loadImagePreview}
+                    loadMarkdownPreview={loadMarkdownPreview}
+                    richMarkdownPreview={richMarkdownPreview}
+                    onImagePreviewLoad={handleImagePreviewLoad}
+                    onOpenFile={onOpenFile}
+                  />
+                );
+              }
               return (
                 <div key={summary.id}>
                   <FileRow
