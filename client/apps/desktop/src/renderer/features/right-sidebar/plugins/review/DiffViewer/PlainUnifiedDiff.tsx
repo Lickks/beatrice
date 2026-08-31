@@ -371,6 +371,9 @@ export function PlainUnifiedDiff({
     () => useHorizontalMinWidth ? estimateDiffRowsMinWidthCh(rows, viewMode) : null,
     [rows, useHorizontalMinWidth, viewMode],
   );
+  // 行内 minWidth 会盖掉 `min-w-full`,内容比面板窄时整块就缩到内容宽度 ——
+  // 块级操作按钮按 `absolute right-0` 定位,于是压在代码行上。给个 100% 的下限。
+  const diffMinWidth = minWidthCh ? `max(100%, ${minWidthCh}ch)` : undefined;
   const noNewlineLabel = t('rightSidebar.review.noNewlineAtEof');
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -438,7 +441,7 @@ export function PlainUnifiedDiff({
       >
         <div
           className="relative min-w-full"
-          style={{ height: virtualizer.getTotalSize(), minWidth: minWidthCh ? `${minWidthCh}ch` : undefined }}
+          style={{ height: virtualizer.getTotalSize(), minWidth: diffMinWidth }}
         >
           {virtualizer.getVirtualItems().map((item) => {
             const row = rows[item.index];
@@ -469,7 +472,7 @@ export function PlainUnifiedDiff({
     >
       <div
         className={cn('min-w-full', useHorizontalMinWidth && 'w-max')}
-        style={{ minWidth: minWidthCh ? `${minWidthCh}ch` : undefined }}
+        style={{ minWidth: diffMinWidth }}
       >
         {rows.map((row) => (
           <div key={`${diff.id}-${row.key}`} className="overflow-visible">

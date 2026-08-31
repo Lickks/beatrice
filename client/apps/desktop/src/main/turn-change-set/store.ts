@@ -27,10 +27,13 @@ import { GitRunError, runGit } from '../git-review/gitRunner.js';
 import { awbGitExec } from '../awb/gitExec.js';
 import { awbWorkdirScope } from '../awb/fsBridge.js';
 import {
-  isAwbBackedSession,
   isAwbBackedWorkdir,
   resolveAwbBackedWorkdir,
 } from '../../shared/awbProfile.js';
+import {
+  WORKSPACE_RESTORE_UNSUPPORTED,
+  canRestoreSessionWorkspace,
+} from './workspaceRestoreGate.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
@@ -1294,8 +1297,8 @@ async function loadSessionWorkspace(sessionId: string): Promise<string> {
   }
   // AWB / SSH 项目的工作区在 Server 上, 补丁由 Server 侧 git apply 回放(见
   // runPatchGit)。真·另一台机器的远程会话仍然只读。
-  if (session.remoteHostId && !isAwbBackedSession(session.workingDir, session.remoteHostId)) {
-    throw new TurnChangeSetActionError('unsupported', 'Remote workspace restore is not available.');
+  if (!canRestoreSessionWorkspace(session)) {
+    throw new TurnChangeSetActionError('unsupported', WORKSPACE_RESTORE_UNSUPPORTED);
   }
   return session.workingDir;
 }

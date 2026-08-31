@@ -574,6 +574,10 @@ import {
   normalizeTurnChangeSetWorkspaceKey,
   waitForTurnChangeSetSeal,
 } from '../turn-change-set/store.js';
+import {
+  WORKSPACE_RESTORE_UNSUPPORTED,
+  canRestoreSessionWorkspace,
+} from '../turn-change-set/workspaceRestoreGate.js';
 import { registerPrecreatedWorktreeDiscardHandler } from './precreatedWorktreeDiscardHandler.js';
 import { registerNewMakerWorktreePreferenceHandler } from './newMakerWorktreePreferenceHandler.js';
 import { registerNewMakerWorktreeBranchPreferenceHandler } from './newMakerWorktreeBranchPreferenceHandler.js';
@@ -5749,8 +5753,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }
       const meta = await maker.getSessionMeta(sessionId);
       if (!meta) throwIpcError('NOT_FOUND', 'Task not found.');
-      if (meta.remoteHostId) {
-        throwIpcError('UNSUPPORTED_CAPABILITY', 'Remote workspace restore is not available.');
+      if (!canRestoreSessionWorkspace({
+        workingDir: meta.workDir,
+        remoteHostId: meta.remoteHostId,
+      })) {
+        throwIpcError('UNSUPPORTED_CAPABILITY', WORKSPACE_RESTORE_UNSUPPORTED);
       }
       const normalizedWorkDir = normalizeTurnChangeSetWorkspaceKey(meta.workDir);
       const workspaceIsBusy = (): boolean =>

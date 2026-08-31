@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createTwoFilesPatch } from 'diff';
 import { runGit } from '../../git-review/gitRunner';
 
 const mocks = vi.hoisted(() => ({
@@ -80,16 +81,39 @@ import {
   waitForTurnChangeSetPersistence,
 } from '../store';
 
-const AWB_NEW_FILE_DIFF = [
-        'diff --git a/hello.txt b/hello.txt',
-        'new file mode 100644',
-        '--- /dev/null',
-        '+++ b/hello.txt',
-        '@@ -0,0 +1,2 @@',
-        '+one',
-        '+two',
-        '',
-      ].join('\n');
+/**
+ * 与 awb/remoteTurnChangeCapture 的 createCapturedFilePatch 同一拼法 —— 手写 diff
+ * 文本会漏掉真实产物里的 `===` 分隔行与文件名后的制表符。
+ */
+function awbCapturedPatch(
+  rel: string,
+  before: { exists: boolean; text: string },
+  after: { exists: boolean; text: string },
+): string {
+  const oldName = before.exists ? `a/${rel}` : '/dev/null';
+  const newName = after.exists ? `b/${rel}` : '/dev/null';
+  const mode = !before.exists && after.exists
+    ? 'new file mode 100644\n'
+    : before.exists && !after.exists
+      ? 'deleted file mode 100644\n'
+      : '';
+  return [
+    `diff --git a/${rel} b/${rel}\n`,
+    mode,
+    createTwoFilesPatch(oldName, newName, before.text, after.text, '', '', { context: 3 }),
+  ].join('');
+}
+
+const AWB_NEW_FILE_DIFF = awbCapturedPatch(
+  'hello.txt',
+  { exists: false, text: '' },
+  { exists: true, text: 'one\ntwo\n' },
+);
+const AWB_MODIFIED_DIFF = awbCapturedPatch(
+  'hello.txt',
+  { exists: true, text: 'one\n' },
+  { exists: true, text: 'one\ntwo\n' },
+);
 
 describe('turn change-set sidecar store', () => {
   let root = '';
@@ -1802,5 +1826,32 @@ describe('turn change-set sidecar store', () => {
     const [summary] = await listTurnChangeSets('session-1');
     await expect(applyTurnChangeSetAction('session-1', summary!.id, 'undo'))
       .rejects.toBeInstanceOf(TurnChangeSetActionError);
+  });
+
+  it('undoes a modified-file capture (no index/mode line in our own patch)', async () => {
+    mockSessionWorkspace('awb://workspace', 'awb');
+    await fs.writeFile(path.join(mocks.serverWorkdir, 'hello.txt'), 'one\ntwo\n', 'utf8');
+
+    await ingestRemoteTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-1',
+      provider: 'claude-code',
+      providerTurnId: 'awb-turn-modified',
+      cwd: 'awb://workspace',
+      createdAt: 100,
+      terminalState: 'complete',
+      unifiedDiff: AWB_MODIFIED_DIFF,
+      reversibleFormat: 'exact-text-v1',
+    });
+
+    const [summary] = await listTurnChangeSets('session-1');
+    expect(summary?.files[0]?.status).toBe('modified');
+    expect(summary?.isReversible).toBe(true);
+
+    await applyTurnChangeSetAction('session-1', summary!.id, 'undo');
+    expect(await fs.readFile(path.join(mocks.serverWorkdir, 'hello.txt'), 'utf8')).toBe('one\n');
+
+    await applyTurnChangeSetAction('session-1', summary!.id, 'reapply');
+    expect(await fs.readFile(path.join(mocks.serverWorkdir, 'hello.txt'), 'utf8')).toBe('one\ntwo\n');
   });
 });
