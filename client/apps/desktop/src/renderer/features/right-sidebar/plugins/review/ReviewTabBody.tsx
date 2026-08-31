@@ -600,11 +600,14 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     (entryJumpDiff && state.jumpTarget
       ? { id: entryJumpDiff.id, nonce: state.jumpTarget.nonce }
       : null);
+  // deferred 下整份清单都列出来、默认全折叠,不自动选中首个:自动 hydrate 会在
+  // 打开审查的瞬间打一次无人要的远端取数。分支 diff 同理(常是大集合)。
+  const cappedAutoSelectFirst = currentCapped
+    ? currentCapped.reason !== 'deferred' && source !== 'branch'
+    : false;
   const selectedCappedSummaryDiff = currentCapped
     ? (cappedSummaryDiffs.find((diff) => diff.id === selectedCappedFileId) ??
-      // 分支 diff 不自动选中首个文件:分支比较常是大集合,自动 hydrate 首个文件
-      // 会在切来源的瞬间打一次无人要的远端取数。
-      (source === 'branch' ? null : (cappedSummaryDiffs[0] ?? null)))
+      (cappedAutoSelectFirst ? (cappedSummaryDiffs[0] ?? null) : null))
     : null;
   const expansionDiffs =
     currentCapped && selectedCappedSummaryDiff ? [selectedCappedSummaryDiff] : visibleDiffs;
@@ -1234,14 +1237,14 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     const nextId = getNextCappedFileSelection(
       selectedCappedFileId,
       cappedSummaryDiffs,
-      source !== 'branch',
+      cappedAutoSelectFirst,
     );
     if (nextId === selectedCappedFileId) return;
     setSelectedCappedFileId(nextId);
     if (nextId && !expandedSet.has(nextId)) {
       setDiffExpansionOverrides((current) => new Map(current).set(nextId, true));
     }
-  }, [cappedSummaryDiffs, currentCapped, expandedSet, selectedCappedFileId, source]);
+  }, [cappedAutoSelectFirst, cappedSummaryDiffs, currentCapped, expandedSet, selectedCappedFileId]);
 
   useEffect(() => {
     // 切 source 后 DiffList 重挂载、nonce 去重 ref 归零;残留的
@@ -1606,7 +1609,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
           wordDiff={wordDiff}
           expandedSet={expandedSet}
           onToggleDiff={togglePath}
-          fileTreeVisible
+          fileTreeVisible={fileTreeVisible}
           loadImagePreview={loadImagePreview}
           loadMarkdownPreview={loadMarkdownPreview}
           richMarkdownPreview={capabilities.canRichPreview && richMarkdownPreview}
@@ -3925,9 +3928,16 @@ export function CappedSourceView({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [contentWidth, setContentWidth] = useState(0);
   const activeId = selectedSummaryDiff?.id ?? null;
-  const selectedExpanded = selectedSummaryDiff ? expandedSet.has(selectedSummaryDiff.id) : false;
+  const listedDiffs =
+    capped.reason === 'deferred'
+      ? summaryDiffs
+      : selectedSummaryDiff
+        ? [selectedSummaryDiff]
+        : [];
   const fileTreeVisibility = getReviewFileTreeVisibility({
-    userVisible: fileTreeVisible,
+    // deferred 是 AWB/SSH 的常态视图(首屏只有摘要),文件树跟随用户开关;
+    // 真·超大 diff 才强制显示——那时列表只渲染选中文件,没树就没有导航。
+    userVisible: capped.reason === 'deferred' ? fileTreeVisible : true,
     containerWidth: contentWidth,
     fileCount: summaryDiffs.length,
   });
@@ -3986,48 +3996,55 @@ export function CappedSourceView({
       <div ref={contentRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         <div className="flex h-full min-h-0 min-w-0">
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-            {!selectedSummaryDiff ? (
+            {/* deferred 下整份清单都列出来(折叠态只有路径 + 加删统计),展开哪个才
+              拉哪个的 patch;真·超大 diff 仍只渲染选中的那一个。 */}
+            {listedDiffs.map((summary) => {
+              const isActive = summary.id === activeId;
+              const patchReady = isActive && Boolean(loadedDiff);
+              const expanded = expandedSet.has(summary.id);
+              return (
+                <div key={summary.id}>
+                  <FileRow
+                    diff={patchReady ? (loadedDiff as FileDiff) : summary}
+                    expanded={patchReady && expanded}
+                    // 换文件时由 onSelectFile 负责展开(它同时触发取 patch),
+                    // 再调 onToggleDiff 会把刚展开的行又折回去。
+                    onToggle={() => (isActive ? onToggleDiff(summary.id) : onSelectFile(summary))}
+                    writeAction={writeAction}
+                    viewMode={viewMode}
+                    wordWrap={wordWrap}
+                    wordDiff={wordDiff}
+                    loadImagePreview={loadImagePreview}
+                    loadMarkdownPreview={loadMarkdownPreview}
+                    richMarkdownPreview={richMarkdownPreview}
+                    onImagePreviewLoad={handleImagePreviewLoad}
+                    onOpenFile={onOpenFile}
+                  />
+                  {isActive && expanded && !patchReady ? (
+                    loading ? (
+                      <CappedFileState
+                        icon={<Spinner icon={RefreshCw} size={20} />}
+                        title={t('rightSidebar.review.capped.fileLoading')}
+                        desc={summary.path}
+                      />
+                    ) : (
+                      <CappedFileState
+                        icon={<AlertTriangle size={20} />}
+                        title={t('rightSidebar.review.capped.fileLoadFailed')}
+                        desc={error ?? summary.path}
+                      />
+                    )
+                  ) : null}
+                </div>
+              );
+            })}
+            {listedDiffs.length === 0 ? (
               <CenteredState
                 icon={<FileDiffIcon size={24} />}
                 title={t('rightSidebar.review.capped.selectFileTitle')}
                 desc={t('rightSidebar.review.capped.selectFileDesc')}
               />
-            ) : loading ? (
-              <CappedFileState
-                icon={<Spinner icon={RefreshCw} size={20} />}
-                title={t('rightSidebar.review.capped.fileLoading')}
-                desc={selectedSummaryDiff.path}
-              />
-            ) : error && !loadedDiff ? (
-              <CappedFileState
-                icon={<AlertTriangle size={20} />}
-                title={t('rightSidebar.review.capped.fileLoadFailed')}
-                desc={error}
-              />
-            ) : loadedDiff ? (
-              <FileRow
-                diff={loadedDiff}
-                expanded={selectedExpanded}
-                onToggle={() => {
-                  if (selectedSummaryDiff) onToggleDiff(selectedSummaryDiff.id);
-                }}
-                writeAction={writeAction}
-                viewMode={viewMode}
-                wordWrap={wordWrap}
-                wordDiff={wordDiff}
-                loadImagePreview={loadImagePreview}
-                loadMarkdownPreview={loadMarkdownPreview}
-                richMarkdownPreview={richMarkdownPreview}
-                onImagePreviewLoad={handleImagePreviewLoad}
-                onOpenFile={onOpenFile}
-              />
-            ) : (
-              <CappedFileState
-                icon={<AlertTriangle size={20} />}
-                title={t('rightSidebar.review.capped.fileLoadFailed')}
-                desc={selectedSummaryDiff.path}
-              />
-            )}
+            ) : null}
           </div>
           {showFileTree && (
             <ReviewFileTreeSidebar

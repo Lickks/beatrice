@@ -1296,6 +1296,48 @@ describe('ReviewTabBody capped diff helpers', () => {
     expect(within(frame as HTMLElement).getByText('rightSidebar.review.capped.selectFileTitle')).toBeTruthy();
   });
 
+  it('lists every deferred file collapsed and defers patch loading to the clicked row', () => {
+    const second = { ...capped.files[0], id: 'unstaged:b.ts', source: 'unstaged' as const, path: 'b.ts' };
+    const deferred = { ...capped, reason: 'deferred' as const, files: [capped.files[0], second] };
+    const summaryDiffs = deferred.files.map(summaryEntryToPlaceholderDiff);
+    const onSelectFile = vi.fn();
+    const props = {
+      capped: deferred,
+      summaryDiffs,
+      selectedSummaryDiff: null,
+      loadedDiff: null,
+      loading: false,
+      error: null,
+      onSelectFile,
+      onRefresh: vi.fn(),
+      refreshPending: false,
+      viewMode: 'unified' as const,
+      onViewModeChange: vi.fn(),
+      onRichMarkdownPreviewChange: vi.fn(),
+      wordWrap: false,
+      wordDiff: true,
+      expandedSet: new Set<string>(),
+      onToggleDiff: vi.fn(),
+      fileTreeVisible: false,
+      loadImagePreview: vi.fn(),
+      loadMarkdownPreview: vi.fn(),
+      richMarkdownPreview: true,
+      onOpenFile: vi.fn(),
+    };
+    render(createElement(CappedSourceView, props));
+
+    // 全部文件都在列表里、都折叠;没有一个被自动选中去拉 patch。
+    const rows = screen.getAllByRole('button', { expanded: false });
+    expect(rows).toHaveLength(2);
+    expect(screen.getAllByText('a.ts').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('b.ts').length).toBeGreaterThan(0);
+
+    // 换文件走 onSelectFile(它负责选中 + 展开 + 取 patch),不是 onToggleDiff。
+    fireEvent.click(rows[1]);
+    expect(onSelectFile).toHaveBeenCalledWith(summaryDiffs[1]);
+    expect(props.onToggleDiff).not.toHaveBeenCalled();
+  });
+
   it('uses the selected capped file expansion state for the single rendered file', () => {
     const summaryDiff = summaryEntryToPlaceholderDiff(capped.files[0]);
     const toggle = vi.fn();
