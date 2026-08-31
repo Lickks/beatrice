@@ -42,29 +42,40 @@ export class DocsPathError extends Error {
 }
 
 /**
- * 解析当前 tool-call 的会话根目录。空 workingDir(未绑定会话 / 归属无法确认)
- * 与 SSH 远程会话都 fail closed —— 后者的 workingDir 是远端机器上的路径字符串,
- * 拿它当本机根会与同名本地目录互串。
+ * 解析当前 tool-call 的会话根目录。
  *
- * AWB 放行: remoteHostId === 'awb' 时 workingDir 是 awb://... 逻辑路径,
- * 实际文件 I/O 经 fsBridge HTTP RPC 到 Server,本机无对应目录。路径边界
- * 改为字符串级 `..` / 绝对路径钳制,真边界交 Server RPC 的工作区校验。
+ * 放行两类:
+ *  - 本机会话: workingDir 是本机绝对路径,直接落盘。
+ *  - Beatrice Server 上的工作区(AWB 项目与 SSH 项目): workingDir 是 `awb://` /
+ *    `ssh://` 逻辑路径,文件 I/O 经 fsBridge HTTP RPC 到 Server,本机无对应目录。
+ *    路径边界降为字符串级 `..` / 绝对路径钳制,真边界交 Server RPC 的工作区校验。
+ *
+ * fail closed 两类:
+ *  - 空 workingDir(未绑定会话 / 归属无法确认)。
+ *  - 真正的远程会话(workingDir 是那台机器上的路径字符串): 拿它当本机根会与同名
+ *    本地目录互串。
+ *
+ * 判据是 **workingDir 的前缀**, 不是 remoteHostId。此前写的是
+ * `remoteHostId !== 'awb'` 就拒绝, SSH 项目能过纯属巧合 —— desktopMcpProxy
+ * 给所有 AWB-backed 会话都硬编码上报 `'awb'`。哪天有人把那里改成上报真实的
+ * ssh host id(看起来完全像个 bug fix), 这里会立刻开始拒绝所有 SSH 项目。
+ * 按前缀判就没有这个反向陷阱: workingDir 自己就说明了工作区在哪。
  */
 export function resolveSessionRoot(sessionCtx: DocsMcpSessionCtx): string {
   const ctx = resolveLiziMcpSessionContext(sessionCtx);
-  if (ctx.remoteHostId && ctx.remoteHostId !== 'awb') {
-    throw new DocsPathError(
-      'REMOTE_SESSION_UNSUPPORTED',
-      `远程会话(${ctx.remoteHostId})的工作目录不在本机`,
-      '文档工具只能在本机会话里生成文件。请在本地会话中重试,或让用户把内容带回本机后再生成。',
-    );
-  }
   const root = typeof ctx.workingDir === 'string' ? ctx.workingDir.trim() : '';
   if (root.length === 0) {
     throw new DocsPathError(
       'NO_SESSION_CONTEXT',
       '当前调用无法确认所属会话的工作目录',
       '本次调用没有绑定会话工作目录,无法确定文件该落在哪里。请在一个已打开工作目录的任务里重试。',
+    );
+  }
+  if (!isAwbRoot(root) && ctx.remoteHostId) {
+    throw new DocsPathError(
+      'REMOTE_SESSION_UNSUPPORTED',
+      `远程会话(${ctx.remoteHostId})的工作目录不在本机`,
+      '文档工具只能在本机会话里生成文件。请在本地会话中重试,或让用户把内容带回本机后再生成。',
     );
   }
   return root;

@@ -1252,13 +1252,40 @@ describe('路径边界与覆盖语义', () => {
     expect(result.errorCode).toBe('NO_SESSION_CONTEXT');
   });
 
-  it('远程(SSH)会话拒绝生成本地文件', async () => {
+  it('远程会话(工作目录是那台机器上的路径)拒绝生成本地文件', async () => {
     const client = await connect({}, sessionCtx({ remoteHostId: 'box-1' }));
     const result = await callTool(client, 'make_docx', {
       markdown: '# x',
       outPath: 'a.docx',
     });
     expect(result.errorCode).toBe('REMOTE_SESSION_UNSUPPORTED');
+  });
+
+  // 判据是 workingDir 前缀而不是 remoteHostId:desktopMcpProxy 给所有 AWB-backed
+  // 会话硬编码上报 'awb',哪天改成上报真实 ssh host id 也不该让 SSH 项目失效。
+  // 两种前缀 × 两种 remoteHostId 形态都钉住。
+  it.each([
+    ['AWB 项目', 'awb://ws/proj', 'awb'],
+    ['SSH 项目(代理按 awb 上报)', 'ssh://box-1/srv/app', 'awb'],
+    ['SSH 项目(上报真实 host id)', 'ssh://box-1/srv/app', 'box-1'],
+  ])('%s 的 Server 侧工作区照常放行', async (_label, workingDir, remoteHostId) => {
+    const written: Array<{ root: string; path: string }> = [];
+    const client = await connect(
+      {
+        writeDocsOutput: async ({ root, path: outputPath }) => {
+          written.push({ root, path: outputPath });
+        },
+      },
+      sessionCtx({ workingDir, remoteHostId }),
+    );
+    const result = await callTool(client, 'make_docx', {
+      markdown: '# x',
+      outPath: 'a.docx',
+    });
+    expect(result.errorCode).toBeUndefined();
+    // root 仍是逻辑路径、path 保持工作区内相对路径 —— 说明走的是 Server RPC 分支,
+    // 没有被 path.resolve 成桌面磁盘上的某处。
+    expect(written).toEqual([{ root: workingDir, path: 'a.docx' }]);
   });
 
   it('归属解析不出来时不借用构建期 ctx', async () => {
