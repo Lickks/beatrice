@@ -355,7 +355,11 @@ const rendererConfig = {
       ...CODEMIRROR_OPTIMIZE_EXCLUDES,
       ...INTERNAL_PURE_PACKAGE_EXCLUDES,
     ],
-    include: ['@tiptap/react'],
+    // highlight.js 只被 `lib/highlight.worker.ts`(module Worker)和 markdown 侧引用,
+    // dev 冷启动扫不到 —— 首次展开 diff 时才被发现, Vite 现场重新预打包并让整页
+    // reload, 与正在加载的旧 chunk 撞上就是 `chunk-*.js 404` + 白屏, 刷新也救不回来
+    // (旧优化批次的 ?v= 指纹已经作废)。启动就预打包, dev 中途不再重新优化。
+    include: ['@tiptap/react', 'highlight.js', 'highlight.js/lib/core'],
   },
   server: {
     watch: {
