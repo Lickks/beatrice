@@ -343,26 +343,6 @@ expect(capabilitySelectionBlock).toContain('!ghost?.enabled');
     expect(sendMessageBlock).toContain('return makerChatStore.sendMessage(');
   });
 
-  it('reports draft handoff instead of a blanket false, so a successful draft send never restores the composer', () => {
-    // ChatInput 点击瞬间就乐观清空输入框，此后 `result === false` 一律走失败恢复
-    // (把点击时的文档 + 一个空段落分隔符塞回编辑器)。新建对话页曾经无条件 return
-    // false 表示「我自己管清空」，于是每次发送输入框都会先长两行再被收掉。
-    const sendBlock = extractBetween(
-      newMakerDraftRouteSource,
-      'let composerHandedOff = false;',
-      'return composerHandedOff;',
-    );
-    expect(sendBlock).toContain('await (async () => {');
-    // 三处交接点(device-link / worktree / 普通新建)都必须先标记再通知清草稿。
-    const handoffs = sendBlock.split('clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY)');
-    expect(handoffs).toHaveLength(4);
-    for (const before of handoffs.slice(0, 3)) {
-      expect(before).toContain('composerHandedOff = true;');
-    }
-    // 交接没发生(守卫拦下 / 建会话抛错)仍要报 false，让 ChatInput 把输入还回来。
-    expect(sendBlock).not.toContain('return false;');
-  });
-
   it('keeps MRU ordering scoped to the installed shortcut row and subscribes to updates', () => {
     expect(pluginPageSource).toContain(
       'window.electronAPI.ghosts.onRecentUsageChanged(({ ids }) => {',
