@@ -76,6 +76,7 @@ import { GitBranchSwitcher } from '@/features/git/GitBranchSwitcher';
 import { GitGraphDialog } from '@/features/git/GitGraphDialog';
 import { canSwitchGitBranch } from '@/features/git/gitBranchSwitcherLogic';
 import { makerChatStore } from '@/lib/makerChatStore';
+import { subscribeTurnChangeSetUpdated } from '@/lib/makerTransport';
 import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
 import { openFileInSidebarFileBrowser } from '../../lib/openInSidebarFileBrowser';
 import { extractIpcError } from '@/utils/ipcError';
@@ -860,6 +861,18 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     commitsState.refresh();
     if (currentCapped) cappedFileDiffState.refresh();
   }, [cappedFileDiffState, clearOperationNotice, commitsState, currentCapped, sourceState]);
+
+  // 撤销 / 重新应用改的是同一个工作区, 但走的是另一条 IPC。上游靠「聊天有任何动静就
+  // 防抖重载」覆盖到这里, 我们把订阅收窄成了「只在一轮对话结束时重载」(避免流式期间
+  // 反复刷面板), 撤销就落在了外面 —— 补回这一半, 收窄本身保留。
+  useEffect(() => {
+    if (!sessionId) return;
+    return subscribeTurnChangeSetUpdated(sessionId, () => {
+      // 已展开文件的 patch 按 reviewWriteVersion 缓存, 不推进就还是撤销前的内容。
+      setReviewWriteVersion((version) => version + 1);
+      refreshAll();
+    });
+  }, [refreshAll, sessionId]);
 
   const messageFromOperationError = useCallback(
     (err: unknown): string => {

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   /** Server 侧工作区(git_exec 的落点)。 */
   serverWorkdir: '',
   awbGitExecCalls: [] as Array<{ workspace: string; cwd: string; argv: string[] }>,
+  awbGitExecBatchCalls: [] as string[][][],
   query: vi.fn(),
   send: vi.fn(),
   rendererSend: vi.fn(),
@@ -27,30 +28,41 @@ vi.mock('electron', () => ({
   },
 }));
 // git_exec RPC 的替身:记下请求,并在真实的 Server 侧目录上跑同一条 git。
-vi.mock('../../awb/gitExec.js', () => ({
-  awbGitExec: async (request: { workspace: string; cwd: string; argv: string[]; stdin?: string }) => {
+// 批量调用照 Server 的行为「同一座沙箱里按顺序跑」,不因前一条失败而中断。
+vi.mock('../../awb/gitExec.js', () => {
+  const runOne = async (request: { workspace: string; cwd: string; argv: string[]; stdin?: string }) => {
     mocks.awbGitExecCalls.push({
       workspace: request.workspace,
       cwd: request.cwd,
       argv: [...request.argv],
     });
     const { runGit: run } = await import('../../git-review/gitRunner');
+    const base = { stdout: Buffer.alloc(0), truncated: false, timedOut: false, workspaceRoot: mocks.serverWorkdir };
     try {
       await run([...request.argv], { cwd: mocks.serverWorkdir, stdin: request.stdin });
-      return { exitCode: 0, stdout: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false, workspaceRoot: mocks.serverWorkdir };
+      return { ...base, exitCode: 0, stderr: '' };
     } catch (error) {
       const exitCode = (error as { exitCode?: number | null }).exitCode;
       return {
+        ...base,
         exitCode: typeof exitCode === 'number' ? exitCode : 1,
-        stdout: Buffer.alloc(0),
         stderr: (error as { stderr?: string }).stderr ?? 'failed',
-        truncated: false,
-        timedOut: false,
-        workspaceRoot: mocks.serverWorkdir,
       };
     }
-  },
-}));
+  };
+  return {
+    awbGitExec: runOne,
+    awbGitExecBatch: async (
+      _workspace: string,
+      requests: Array<{ workspace: string; cwd: string; argv: string[]; stdin?: string }>,
+    ) => {
+      mocks.awbGitExecBatchCalls.push(requests.map((request) => [...request.argv]));
+      const results = [];
+      for (const request of requests) results.push(await runOne(request));
+      return results;
+    },
+  };
+});
 vi.mock('../../localDb/client/current.js', () => ({
   getDbClient: () => ({ query: mocks.query }),
 }));
@@ -127,6 +139,7 @@ describe('turn change-set sidecar store', () => {
     mocks.serverWorkdir = path.join(root, 'server-workspace');
     await fs.mkdir(mocks.serverWorkdir);
     mocks.awbGitExecCalls.length = 0;
+    mocks.awbGitExecBatchCalls.length = 0;
     mocks.query.mockReset();
     mocks.send.mockReset();
     mocks.rendererSend.mockReset();
@@ -1804,6 +1817,11 @@ describe('turn change-set sidecar store', () => {
     // Server 的 argv 允许表只认子命令开头,`-c core.*` 不能出现在这里。
     expect(mocks.awbGitExecCalls.every((call) => call.argv[0] === 'apply')).toBe(true);
     expect(mocks.awbGitExecCalls.every((call) => call.workspace === scenario.workspace)).toBe(true);
+    // 顺利路径:校验 + 实打合成一次请求(一座沙箱两条命令), 不是两趟 RPC。
+    expect(mocks.awbGitExecBatchCalls).toHaveLength(1);
+    expect(mocks.awbGitExecBatchCalls[0]).toHaveLength(2);
+    expect(mocks.awbGitExecBatchCalls[0]?.[0]).toContain('--check');
+    expect(mocks.awbGitExecBatchCalls[0]?.[1]).not.toContain('--check');
 
     const reapplied = await applyTurnChangeSetAction('session-1', summary!.id, 'reapply');
     expect(reapplied.changed).toBe(true);

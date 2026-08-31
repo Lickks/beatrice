@@ -24,7 +24,7 @@ import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import type { FileDiff } from '../../shared/gitReviewWire.js';
 import { parseGitDiffs } from '../git-review/diffParser.js';
 import { GitRunError, runGit } from '../git-review/gitRunner.js';
-import { awbGitExec } from '../awb/gitExec.js';
+import { awbGitExec, awbGitExecBatch, type AwbGitExecRequest } from '../awb/gitExec.js';
 import { awbWorkdirScope } from '../awb/fsBridge.js';
 import {
   isAwbBackedWorkdir,
@@ -1296,7 +1296,7 @@ async function loadSessionWorkspace(sessionId: string): Promise<string> {
     throw new TurnChangeSetActionError('not-found', 'The owning task was not found.');
   }
   // AWB / SSH 项目的工作区在 Server 上, 补丁由 Server 侧 git apply 回放(见
-  // runPatchGit)。真·另一台机器的远程会话仍然只读。
+  // attemptRecordedPatch)。真·另一台机器的远程会话仍然只读。
   if (!canRestoreSessionWorkspace(session)) {
     throw new TurnChangeSetActionError('unsupported', WORKSPACE_RESTORE_UNSUPPORTED);
   }
@@ -1410,44 +1410,58 @@ function directionalPatch(
   };
 }
 
-/**
- * 在补丁所属工作区里跑 `git apply`。
- *
- * AWB / SSH 项目的工作区在 Server 上, 本机 git 打不到 —— 走 git_exec RPC, 由 Server
- * 以 operator 身份在同一个工作区里执行, 冲突判定仍然是 git 自己给的。
- */
+/** 在补丁所属工作区里跑本地 `git apply`(远程走 attemptRecordedPatch 的合批路径)。 */
 async function runPatchGit(
   cwd: string,
   revert: boolean,
   check: boolean,
   stdin: string,
 ): Promise<void> {
-  if (!isAwbBackedWorkdir(cwd)) {
-    await runGit(patchApplyArgs(revert, check), { cwd, stdin, timeoutMs: 30_000 });
-    return;
+  await runGit(patchApplyArgs(revert, check), { cwd, stdin, timeoutMs: 30_000 });
+}
+
+async function attemptRecordedPatch(
+  value: PersistedTurnChangeSetV1,
+  revert: boolean,
+): Promise<{ applied: boolean; checkMs: number; applyMs: number; batched: boolean }> {
+  const directed = directionalPatch(value, revert);
+  if (!isAwbBackedWorkdir(value.cwd)) {
+    const checkStartedAt = Date.now();
+    const canApply = await canApplyRecordedPatch(value, revert);
+    const checkMs = Date.now() - checkStartedAt;
+    if (!canApply) return { applied: false, checkMs, applyMs: 0, batched: false };
+    const applyStartedAt = Date.now();
+    await applyRecordedPatch(value, revert);
+    return { applied: true, checkMs, applyMs: Date.now() - applyStartedAt, batched: false };
   }
-  const args = patchApplyArgs(revert, check, false);
-  const scope = awbWorkdirScope(resolveAwbBackedWorkdir(cwd));
-  const result = await awbGitExec({
+
+  const scope = awbWorkdirScope(resolveAwbBackedWorkdir(value.cwd));
+  const request = (check: boolean): AwbGitExecRequest => ({
     workspace: scope.workspace,
     cwd: scope.rel,
-    argv: args,
-    stdin,
+    argv: patchApplyArgs(directed.useReverseFlag, check, false),
+    stdin: directed.patch,
     timeoutMs: 30_000,
   });
-  if (result.timedOut) {
+  const startedAt = Date.now();
+  const [checkResult, applyResult] = await awbGitExecBatch(scope.workspace, [
+    request(true),
+    request(false),
+  ]);
+  const elapsedMs = Date.now() - startedAt;
+  if (checkResult.timedOut || applyResult.timedOut) {
     throw new TurnChangeSetActionError('apply-failed', 'git apply timed out on Beatrice Server.');
   }
-  if (result.exitCode !== 0) {
-    throw new GitRunError({
-      args,
-      cwd,
-      exitCode: result.exitCode,
-      stdout: '',
-      stderr: result.stderr,
-      message: result.stderr || 'git apply failed on Beatrice Server',
-    });
+  if (checkResult.exitCode !== 0) {
+    return { applied: false, checkMs: elapsedMs, applyMs: 0, batched: true };
   }
+  if (applyResult.exitCode !== 0) {
+    throw new TurnChangeSetActionError(
+      'conflict',
+      applyResult.stderr || 'The workspace changed before the patch could be applied.',
+    );
+  }
+  return { applied: true, checkMs: elapsedMs, applyMs: 0, batched: true };
 }
 
 async function canApplyRecordedPatch(
@@ -1455,6 +1469,20 @@ async function canApplyRecordedPatch(
   revert: boolean,
 ): Promise<boolean> {
   const directed = directionalPatch(value, revert);
+  if (isAwbBackedWorkdir(value.cwd)) {
+    const scope = awbWorkdirScope(resolveAwbBackedWorkdir(value.cwd));
+    const result = await awbGitExec({
+      workspace: scope.workspace,
+      cwd: scope.rel,
+      argv: patchApplyArgs(directed.useReverseFlag, true, false),
+      stdin: directed.patch,
+      timeoutMs: 30_000,
+    });
+    if (result.timedOut) {
+      throw new TurnChangeSetActionError('apply-failed', 'git apply timed out on Beatrice Server.');
+    }
+    return result.exitCode === 0;
+  }
   try {
     await runPatchGit(value.cwd, directed.useReverseFlag, true, directed.patch);
     return true;
@@ -1551,9 +1579,10 @@ export function applyTurnChangeSetAction(
           await validatePatchTargets(value);
 
           const revert = action === 'undo';
-          const canApply = await canApplyRecordedPatch(value, revert);
+          const startedAt = Date.now();
+          const attempt = await attemptRecordedPatch(value, revert);
           assertOwnerScopeCurrent(ownerScope);
-          if (!canApply) {
+          if (!attempt.applied) {
             // A workspace mutation may have succeeded immediately before a state-file write failed.
             // Heal that narrow crash window when the opposite direction proves the target state.
             const targetAlreadyApplied = await canApplyRecordedPatch(value, !revert);
@@ -1570,8 +1599,16 @@ export function applyTurnChangeSetAction(
             return { action, changed: false, summary };
           }
 
-          await applyRecordedPatch(value, revert);
           await persistWorkspaceState(sessionId, id, nextState);
+          log.debug('turn change-set patch applied', {
+            sessionId,
+            id,
+            action,
+            batched: attempt.batched,
+            checkMs: attempt.checkMs,
+            applyMs: attempt.applyMs,
+            totalMs: Date.now() - startedAt,
+          });
           const summary = toSummary(value, nextState);
           broadcastUpdated({ sessionId, summary }, ownerScope);
           return { action, changed: true, summary };
