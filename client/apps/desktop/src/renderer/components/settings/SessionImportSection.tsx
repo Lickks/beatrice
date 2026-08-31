@@ -5,8 +5,6 @@ import { Check, ChevronDown, ChevronRight, Download, FileUp, RefreshCw } from 'l
 import { basename, cn } from '@/lib/utils';
 import { FolderPickerPopover } from '@/components/new-chat/FolderPickerPopover';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
-import { useSshProjectOptions } from '@/hooks/useSshProjectOptions';
-import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { getDraft, getFastModeForModel } from '@/state/newMakerDraft';
 import { AWB_DEFAULT_WORKDIR } from '../../../shared/awbProfile';
 import { awbRequireRemoteWorkspace } from '../../../shared/awbProductMode';
@@ -70,12 +68,8 @@ export function SessionImportSection() {
   const [groupTargets, setGroupTargets] = useState<Record<string, string>>({});
   const [openPickerGroup, setOpenPickerGroup] = useState<string | null>(null);
   const productMode = awbRequireRemoteWorkspace();
-  const awbWorkspaceOptions = useProjectPickerOptions();
-  const sshProjectOptions = useSshProjectOptions();
-  const workspaceOptions = useMemo<FolderPickerOption[]>(
-    () => [...awbWorkspaceOptions, ...sshProjectOptions],
-    [awbWorkspaceOptions, sshProjectOptions],
-  );
+  // 产品模式下 SSH 项目已并在这份共享源里(见 useProjectPickerOptions)。
+  const workspaceOptions = useProjectPickerOptions();
   const [scanning, setScanning] = useState(false);
   const [importing, setImporting] = useState(false);
   const [shareWizardOpen, setShareWizardOpen] = useState(false);

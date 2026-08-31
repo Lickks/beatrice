@@ -116,6 +116,26 @@ describe('Shared create project picker', () => {
     expect(folderPickerPopoverSource).toContain("handleSelectPath('', 'dialogue')");
   });
 
+  /**
+   * SSH 项目(`ssh://host/dir`)同样是 AWB 项目 —— Claude 一样跑在 Server 上,只是多用
+   * beatrice_ssh 操作那台远端机器。所以它必须在**这一份**共享源里,而不是由调用方各自
+   * 拼一遍:此前新会话、自动化任务、移动到项目、任务导入各抄了一份构造逻辑,自动化
+   * 任务那份漏掉了,下拉里就永远看不到 SSH 项目(调度引擎其实早就支持了)。
+   */
+  it('SSH 项目并在共享源里,调用方不再各自拼一份', () => {
+    expect(projectPickerOptionsHookSource).toContain('useKnownAwbProjects');
+    expect(projectPickerOptionsHookSource).toContain("startsWith('ssh://')");
+    expect(projectPickerOptionsHookSource).toContain('sshProject: true');
+    // 反向防回退:调用方不得再自建 SSH 行(以前四处各抄一份,漏一处就少一处能选)。
+    for (const source of [
+      newMakerDraftRouteSource,
+      scheduleFormDialogSource,
+      scheduleChipsSource,
+    ]) {
+      expect(source).not.toContain('sshProject: true');
+    }
+  });
+
   it('automation form uses the same project picker source and popover', () => {
     expect(scheduleFormDialogSource).toContain('const projectOptions = useProjectPickerOptions()');
     expect(scheduleFormDialogSource).not.toContain('useProjectGroups(');

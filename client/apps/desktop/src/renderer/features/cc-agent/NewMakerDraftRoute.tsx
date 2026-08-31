@@ -242,8 +242,7 @@ import {
   getProjectPickerDisplayName,
   useProjectPickerOptions,
 } from '@/hooks/useProjectPickerOptions';
-import { useKnownAwbProjects, refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
-import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
+import { refreshKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { useDeviceLinkProjects } from '@/hooks/useDeviceLinkProjects';
 import {
   resolveFastSupported,
@@ -1059,22 +1058,8 @@ export function NewMakerDraftRoute() {
     // 路径只会读到自己的用户级开关, 可能与被控端 main 的授权相反)。
     deviceId: collabEntry.policyDeviceId ?? null,
   });
+  // 产品模式下 SSH 项目已并在这份共享源里(见 useProjectPickerOptions)。
   const projectPickerOptions = useProjectPickerOptions();
-  // 新会话下拉在产品模式下合并 SSH 项目(`useProjectPickerOptions` 是调度共用的共享源,
-  // 只列 AWB 工作区,不在这里加 SSH 行——调度语义保持「只选已有工作区」)。
-  const knownAwbProjects = useKnownAwbProjects();
-  const productSshProjectOptions = useMemo<FolderPickerOption[]>(() => {
-    if (!awbRequireRemoteWorkspace()) return [];
-    return knownAwbProjects
-      .filter((project) => project.host && project.workingDir.startsWith('ssh://'))
-      .map((project) => ({
-        key: `ssh:${project.workingDir}`,
-        path: project.workingDir,
-        name: project.name,
-        description: project.hostLabel ?? project.host ?? '',
-        sshProject: true,
-      }));
-  }, [knownAwbProjects]);
   /**
    * 项目 picker 的数据源随**当前设备**切换(#807 方案 B):本机 → 本机最近项目;
    * 对端 → 经隧道拉那台设备的 recent_workdirs。两者不并列显示,列表长度因此恒定。
@@ -1092,7 +1077,7 @@ export function NewMakerDraftRoute() {
   );
   const activeProjectOptions = effectiveDeviceLinkDeviceId
     ? deviceLinkProjects
-    : [...projectPickerOptions, ...productSshProjectOptions];
+    : projectPickerOptions;
   const folderPickerDeviceScope = useMemo<FolderPickerDeviceScope | undefined>(
     () =>
       effectiveDeviceLinkDeviceId

@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { extractDisplayName } from '@/features/cc-agent/lib/projectGrouping';
 import { useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
+import { useKnownAwbProjects } from '@/hooks/useKnownAwbProjects';
 import { useRecentWorkdirs } from '@/hooks/useRecentWorkdirs';
 import { isAwbDefaultWorkdir } from '../../shared/awbProfile';
 import { awbRequireRemoteWorkspace } from '../../shared/awbProductMode';
@@ -20,17 +21,37 @@ function toPosixPath(p: string): string {
  * Product mode (AWB): Server workspace_list → awb://<name> rows. AWB projects
  * are excluded from recent_workdirs (remote paths have no host column), so the
  * dropdown must not depend on that table or it always shows "暂无项目".
+ *
+ * 产品模式下 SSH 项目(`ssh://<host>/<dir>`)也在这份清单里:它同样是 AWB 项目 ——
+ * Claude 一样跑在 Server 上,只是多用 beatrice_ssh 去操作那台远端机器。凡是问
+ * 「这条会话/任务跑在哪个项目」的地方都该看到它,所以并在这一处,不让调用方各自
+ * 拼一遍(此前新会话、自动化任务、移动到项目、任务导入各抄了一份构造逻辑)。
+ *
+ * 注意 SSH 项目只支持 AI 任务:脚本模式 / 前置检查 / 工作副本在调度引擎侧对
+ * `ssh://` 是明确拒绝的(代码在那台远端机器上,Server 侧只有空的中转工作区)。
+ * 表单要按 isSshProjectWorkdir 把这三项置灰,别让用户建出注定失败的任务。
  */
 export function useProjectPickerOptions(): FolderPickerOption[] {
   const productMode = awbRequireRemoteWorkspace();
   const { entries } = useRecentWorkdirs();
   // Always call the hook (rules of hooks); it no-ops when product mode is off.
   const { projects: awbProjects } = useAwbWorkspaceProjects(productMode);
+  const knownAwbProjects = useKnownAwbProjects();
 
   return useMemo<FolderPickerOption[]>(() => {
     if (productMode) {
       // `default` is the product dialogue workspace, not a selectable project.
-      return awbProjects.filter((project) => !isAwbDefaultWorkdir(project.path));
+      const workspaces = awbProjects.filter((project) => !isAwbDefaultWorkdir(project.path));
+      const sshProjects = knownAwbProjects
+        .filter((project) => project.host && project.workingDir.startsWith('ssh://'))
+        .map<FolderPickerOption>((project) => ({
+          key: `ssh:${project.workingDir}`,
+          path: project.workingDir,
+          name: project.name,
+          description: project.hostLabel ?? project.host ?? '',
+          sshProject: true,
+        }));
+      return [...workspaces, ...sshProjects];
     }
     const posixAll = entries.map((entry) => toPosixPath(entry.path));
     return entries.map((entry, idx) => {
@@ -43,7 +64,7 @@ export function useProjectPickerOptions(): FolderPickerOption[] {
         missing: entry.exists === false,
       };
     });
-  }, [productMode, awbProjects, entries]);
+  }, [productMode, awbProjects, knownAwbProjects, entries]);
 }
 
 export function getProjectPickerDisplayName(
