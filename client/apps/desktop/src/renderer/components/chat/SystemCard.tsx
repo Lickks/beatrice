@@ -149,7 +149,7 @@ function CostCard({ data }: { data?: Record<string, unknown> }) {
 
 function ContextCard({ data }: { data?: Record<string, unknown> }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
   // null = session not live / unsupported; undefined = still loading
   const rawUsage = data?.usage;
