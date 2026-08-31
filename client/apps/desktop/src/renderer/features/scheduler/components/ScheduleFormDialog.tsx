@@ -284,7 +284,11 @@ export function ScheduleFormDialog({
     const hasSessionTarget = hasRealBinding(form);
     const resolveBoundSessionRoute = needsBoundSessionGenerationRouteResolution(form);
     const inheritsBoundSessionModel = usesBoundSessionGenerationModel(form);
-    const providerId = resolveBoundSessionRoute
+    // AWB 会话没有本机凭据，main 侧 requestUtilityText 一律走 Server 的
+    // model_oneshot RPC、完全不看 providerId(oneShotCandidates.ts:301)——本地
+    // 用 effectiveSourceIdForModel 去本机 providers 里找路由必然落空(那份列表
+    // 压根不含 AWB 网关模型)，会把"随便选哪个模型"都拦成模型不可用。
+    const providerId = resolveBoundSessionRoute || awbCatalog.active
       ? form.providerId.trim() || undefined
       : resolveScheduleGenerationProviderId({
         providers,
@@ -292,7 +296,7 @@ export function ScheduleFormDialog({
         model: form.model,
         agentKind: form.agentKind,
       });
-    if (!resolveBoundSessionRoute && !providerId) {
+    if (!resolveBoundSessionRoute && !awbCatalog.active && !providerId) {
       toast.warning(t('scheduler.editor.validation.modelUnavailable', { model: form.model }));
       return;
     }
@@ -335,6 +339,7 @@ export function ScheduleFormDialog({
     hookGenDesc,
     hookGenerating,
     providers,
+    awbCatalog.active,
     form.name,
     form.providerId,
     form.effort,
