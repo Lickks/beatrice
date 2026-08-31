@@ -540,6 +540,30 @@ const SESSION_MESSAGE_COUNT_SQL = sql<number>`(
 )`.as('message_count');
 
 /**
+ * 侧栏「对话」段的空壳过滤：从没发过消息、也一条消息都没有的 dialogue 会话不进列表。
+ *
+ * 这种行是建了会话但首条消息没送达留下的残骸（草稿页预热漏回收、发送中途切走、
+ * sendMessage 失败），标题永远停在哨兵值，用户看到的就是凭空冒出来的「未命名任务」。
+ * 堵每一条产生路径堵不完，在列表出口一次性挡掉。
+ *
+ * 只挡 source='desktop' 的 dialogue：project 会话的空壳是新建 AWB / SSH 项目时的工作区
+ * 锚点，必须立刻出现在「项目」段；IM / scheduler / plugin 等来源的零消息会话由渠道或
+ * 自动化显式创建，同样是功能本身（同 projectGrouping 的草稿规则豁免口径）。
+ *
+ * 判据是「一条消息都没有」而非 projectGrouping 那条 `userSendAt == null`：实测的残骸里
+ * 两种都有——按下过发送、userSendAt 落了库、消息却一条都没进去的同样是空壳。userSendAt
+ * 只用来留出落库窗口：发送瞬间 userSendAt 先写、消息行随后才落，这一小段里重拉列表不能
+ * 把用户正在用的会话抖没了。超过窗口还是零消息，就是残骸。
+ */
+const EMPTY_DIALOGUE_GRACE_MS = 60_000;
+const NOT_EMPTY_DIALOGUE_SQL = sql`(
+  ${sessions.workspaceKind} != 'dialogue'
+  OR ${sessions.source} != 'desktop'
+  OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = ${sessions.id})
+  OR ${sessions.userSendAt} > (CAST(strftime('%s','now') AS INTEGER) * 1000 - ${EMPTY_DIALOGUE_GRACE_MS})
+)`;
+
+/**
  * sidebar-card-mode：最近一条 user/assistant 消息的 content / role correlated 子查询。
  * 跳过 tool_use/tool_result/thinking 等噪音 role；rewind 软删的消息不进预览。
  * 命中 idx_messages_session_created (session_id, created_at) 索引，逐 session O(logN)。
@@ -1081,13 +1105,17 @@ export function registerSessionIpc(
         const sourceFilter = inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES);
         const statusWhere = () =>
           statusFilter ? eq(sessions.status, statusFilter) : ne(sessions.status, 'deleted');
-        const rows = await selectSessionListRows(db, and(sourceFilter, statusWhere()), cap);
+        const rows = await selectSessionListRows(
+          db,
+          and(sourceFilter, statusWhere(), NOT_EMPTY_DIALOGUE_SQL),
+          cap,
+        );
 
         let mergedRows = rows;
         if (includePinned) {
           const pinnedRows = await selectSessionListRows(
             db,
-            and(sourceFilter, statusWhere(), isNotNull(sessions.pinnedAt)),
+            and(sourceFilter, statusWhere(), NOT_EMPTY_DIALOGUE_SQL, isNotNull(sessions.pinnedAt)),
             null,
           );
           mergedRows = mergeSessionListRows(rows, pinnedRows);
