@@ -586,6 +586,7 @@ export function RightSidebarShell({
           // EmptyState 的"打开审查"入口由用户主动创建。
           <EmptyState
             onAddFileTab={() => handleAdd('file-browser')}
+            onAddSideChatTab={() => handleAdd('side-chat')}
             onAddReviewTab={() => handleAdd('review')}
             onAddSubagentsTab={() => handleAdd('subagents')}
             onAddBackgroundTasksTab={() => handleAdd('background-tasks')}

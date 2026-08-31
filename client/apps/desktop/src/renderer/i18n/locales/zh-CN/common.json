@@ -4667,6 +4667,8 @@
         "desc": "在右侧打开文件、审查、资源用量、内置浏览器或终端，与左侧对话并行工作。",
         "openFile": "打开文件",
         "fileSub": "文件",
+        "openSideChat": "开启侧边对话",
+        "sideChatSub": "带着主任务的上下文，另起一条不打扰主线",
         "openReview": "打开审查",
         "reviewSub": "审查",
         "openSubagents": "打开 Subagent",

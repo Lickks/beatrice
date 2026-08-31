@@ -4665,6 +4665,8 @@
         "desc": "在右側開啟檔案、審查、資源用量、內建瀏覽器或終端，與左側對話並行工作。",
         "openFile": "開啟檔案",
         "fileSub": "檔案",
+        "openSideChat": "開啟側邊對話",
+        "sideChatSub": "帶著主任務的上下文，另起一條不打擾主線",
         "openReview": "開啟審查",
         "reviewSub": "審查",
         "openSubagents": "開啟 Subagent",

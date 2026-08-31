@@ -4669,6 +4669,8 @@
         "desc": "Open files, review, resource usage, a built-in browser, or a terminal here to work alongside the chat on the left.",
         "openFile": "Open files",
         "fileSub": "Files",
+        "openSideChat": "Start a side chat",
+        "sideChatSub": "Carries the main task's context; the main thread stays untouched",
         "openReview": "Open review",
         "reviewSub": "Review",
         "openSubagents": "Open Subagent",

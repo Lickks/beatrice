@@ -4640,6 +4640,8 @@
         "desc": "왼쪽 채팅과 나란히 작업할 수 있도록 파일, 리뷰, 리소스 사용량, 내장 브라우저, 터미널을 여기에 여세요.",
         "openFile": "파일 열기",
         "fileSub": "파일",
+        "openSideChat": "사이드 대화 시작",
+        "sideChatSub": "메인 작업의 맥락을 이어받고, 본 흐름은 그대로",
         "openReview": "리뷰 열기",
         "reviewSub": "리뷰",
         "openSubagents": "하위 에이전트 열기",

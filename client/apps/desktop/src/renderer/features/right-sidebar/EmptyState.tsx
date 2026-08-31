@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Globe,
   ListTodo,
+  MessagesSquare,
   Terminal,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -24,6 +25,7 @@ import { cn } from '@/lib/utils';
 
 interface EmptyStateProps {
   onAddFileTab: () => void;
+  onAddSideChatTab: () => void;
   onAddBrowserTab: () => void;
   onAddTerminalTab: () => void;
   onAddReviewTab: () => void;
@@ -33,6 +35,7 @@ interface EmptyStateProps {
 
 export function EmptyState({
   onAddFileTab,
+  onAddSideChatTab,
   onAddBrowserTab,
   onAddTerminalTab,
   onAddReviewTab,
@@ -59,6 +62,14 @@ export function EmptyState({
           label={t('rightSidebar.tabs.empty.openFile')}
           sub={t('rightSidebar.tabs.empty.fileSub')}
           onClick={onAddFileTab}
+        />
+        {/* 侧边对话:顺序与 + dropdown 一致(file-browser order=10 → side-chat
+            order=12 → review order=15)。 */}
+        <ActionRow
+          icon={MessagesSquare}
+          label={t('rightSidebar.tabs.empty.openSideChat')}
+          sub={t('rightSidebar.tabs.empty.sideChatSub')}
+          onClick={onAddSideChatTab}
         />
         {/* 审查项:tabs 列表为空时(用户从未开过或手动关掉过 review tab),这里是
             用户重开 review tab 的入口。放在文件浏览器下面,顺序与 + dropdown 保持
