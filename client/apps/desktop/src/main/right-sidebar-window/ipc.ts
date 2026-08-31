@@ -100,7 +100,16 @@ function parseCommand(raw: unknown): RsbWindowCommand {
     return { type: 'close-orca-workers-tab', sessionId: r.sessionId };
   }
   if (r.type === 'open-side-chat') {
-    return { type: 'open-side-chat', sessionId: r.sessionId };
+    if (r.forkAtMessageClientId !== undefined && typeof r.forkAtMessageClientId !== 'string') {
+      throwIpcError('INVALID_PARAMS', 'command.forkAtMessageClientId must be string');
+    }
+    return {
+      type: 'open-side-chat',
+      sessionId: r.sessionId,
+      ...(r.forkAtMessageClientId
+        ? { forkAtMessageClientId: r.forkAtMessageClientId as string }
+        : {}),
+    };
   }
   if (r.type === 'open-background-tasks-tab') {
     const hasFocusTaskId =

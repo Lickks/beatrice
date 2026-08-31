@@ -15,11 +15,16 @@ import { requestRightSidebarVisibility } from './sidebarCommands';
 
 export async function openSideChatTab(
   sessionId: string,
-  options: { userInitiated?: boolean } = {},
+  options: { userInitiated?: boolean; forkAtMessageClientId?: string | null } = {},
 ): Promise<void> {
   const userInitiated = options.userInitiated !== false;
+  const forkAt = options.forkAtMessageClientId || null;
   const routeResult = await routeSidebarCommand(
-    { type: 'open-side-chat', sessionId },
+    {
+      type: 'open-side-chat',
+      sessionId,
+      ...(forkAt ? { forkAtMessageClientId: forkAt } : {}),
+    },
     { userInitiated },
   );
   if (routeResult !== 'attached') {
@@ -30,6 +35,9 @@ export async function openSideChatTab(
   // 与 openUrlInSidebarBrowser 同因:用户可能刚切到会话就敲 /side,Shell 的
   // 异步 list 还没回包,直接 addTab 会和后到的结果互相覆盖。
   await ensureHydrated(sessionId);
-  await addTab(sessionId, 'side-chat', { sessionId: null });
+  await addTab(sessionId, 'side-chat', {
+    sessionId: null,
+    ...(forkAt ? { forkAtMessageClientId: forkAt } : {}),
+  });
   requestRightSidebarVisibility('open', { sessionId, userInitiated });
 }

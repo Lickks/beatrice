@@ -56,7 +56,11 @@ import {
 import { useGitSafetyAutoSnapshotEnabledForDevice } from '@/hooks/useGitSafetySettings';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { isRemoteFileOrigin, originDeviceId, toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
-import { isAwbRemoteHostId, parseSshProjectWorkingDir } from '../../../shared/awbProfile';
+import {
+  isAwbBackedSession,
+  isAwbRemoteHostId,
+  parseSshProjectWorkingDir,
+} from '../../../shared/awbProfile';
 import { rewriteToRemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
 import { ImageLightbox } from './ImageLightbox';
 import {
@@ -983,7 +987,13 @@ export function UserMessage({
     !parseSshProjectWorkingDir(workingDir);
   const remoteRewindBlocked = isRemote && !awbClaudeRewindAllowed;
   const codexRewindEntryAllowed = agentKind !== 'codex' || gitSafetyAutoSnapshotEnabled;
-  const forkSupported = !isRemote && (!agentKind || (capabilities?.fork?.supported ?? true));
+  // AWB / SSH 会话的分叉不走本机 SDK,而是在右侧栏开一条侧边对话、由 Server 上的
+  // Claude 从该消息处分叉(见 useForkAtMessage)。所以上游那条"远程一律不给"的
+  // 门禁对它们不成立 —— 按 isAwbBackedSession 判,SSH 项目一并覆盖。
+  // device-link(另一台机器)仍走原来的远程禁用。
+  const awbBackedFork = isAwbBackedSession(workingDir, remoteHostId, remoteDeviceId);
+  const forkSupported =
+    (!isRemote || awbBackedFork) && (!agentKind || (capabilities?.fork?.supported ?? true));
   const rewindSupported =
     codexRewindEntryAllowed &&
     !remoteRewindBlocked &&

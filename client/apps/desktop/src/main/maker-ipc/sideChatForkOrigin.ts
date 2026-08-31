@@ -18,6 +18,41 @@ export interface SideChatForkRow {
   source?: string | null;
   parentSessionId?: string | null;
   sdkSessionId?: string | null;
+  /** 在宿主会话的哪条消息处分叉(messages.client_id)。空 = 从最新处。 */
+  forkedAtMessageId?: string | null;
+}
+
+/** 宿主会话的一条消息,只取定位分叉锚点要用的部分。按时间正序传入。 */
+export interface HostTranscriptMessage {
+  clientId: string;
+  role: string;
+  /** SDK 转录里的 uuid(agentMeta.uuid)。缺失 = 这条消息在转录里没有锚点。 */
+  uuid?: string | null;
+}
+
+/**
+ * 把"在哪条消息上分叉"换算成转录里的锚点 uuid。
+ *
+ * 边界跟上游按 role 分的口径一致:
+ *   - 在**提问**上分叉 → 锚点是这条提问**之前**最后一条 AI 回复(上下文不含该提问)
+ *   - 在**回复**上分叉 → 锚点就是它自己(上下文含这一轮)
+ *
+ * 找不到锚点(目标之前没有回复、或那条回复没进转录)时返回 undefined —— 调用方
+ * 退回"从最新处分叉",而不是报错:按钮点了总得有反应。
+ */
+export function resolveForkAnchorUuid(
+  messages: readonly HostTranscriptMessage[],
+  forkAtMessageClientId: string,
+): string | undefined {
+  const index = messages.findIndex((m) => m.clientId === forkAtMessageClientId);
+  if (index < 0) return undefined;
+  const target = messages[index];
+  if (target.role === 'assistant') return target.uuid || undefined;
+  for (let i = index - 1; i >= 0; i--) {
+    const candidate = messages[i];
+    if (candidate.role === 'assistant' && candidate.uuid) return candidate.uuid;
+  }
+  return undefined;
 }
 
 /**
@@ -53,10 +88,24 @@ export function withSideChatForkOrigin(
 export async function applySideChatForkOrigin(
   row: SideChatForkRow,
   co: SideChatForkTarget,
-  resolveHostResumeId: (hostSessionId: string) => Promise<string | undefined>,
+  deps: {
+    resolveHostResumeId: (hostSessionId: string) => Promise<string | undefined>;
+    /** 读宿主会话的消息(时间正序),用于定位分叉锚点。没有分叉点时不会被调用。 */
+    loadHostMessages?: (hostSessionId: string) => Promise<readonly HostTranscriptMessage[]>;
+  },
 ): Promise<void> {
   if (!shouldForkFromHostSession(row)) return;
-  const hostResumeId = await resolveHostResumeId(row.parentSessionId as string);
+  const hostSessionId = row.parentSessionId as string;
+  const hostResumeId = await deps.resolveHostResumeId(hostSessionId);
   if (!hostResumeId) return;
   co.vendorOptions = withSideChatForkOrigin(co.vendorOptions, hostResumeId);
+
+  // 从某条消息处分叉:再给一个锚点。锚点定不出来就退回"从最新处",
+  // 上一行的 forkFromSdkSessionId 已经保证了上下文本身不会丢。
+  if (!row.forkedAtMessageId || !deps.loadHostMessages) return;
+  const anchor = resolveForkAnchorUuid(
+    await deps.loadHostMessages(hostSessionId),
+    row.forkedAtMessageId,
+  );
+  if (anchor) co.vendorOptions = { ...co.vendorOptions, resumeSessionAt: anchor };
 }

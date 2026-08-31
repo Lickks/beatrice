@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   emitRefresh: vi.fn(),
   reportSessionNavigation: vi.fn(),
+  getSession: vi.fn(),
+  openSideChatTab: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -25,6 +27,11 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
 
 vi.mock('@/lib/sessionService', () => ({
   forkAtMessage: mocks.forkAtMessage,
+  get: mocks.getSession,
+}));
+
+vi.mock('@/features/right-sidebar/lib/openSideChatTab', () => ({
+  openSideChatTab: mocks.openSideChatTab,
 }));
 
 vi.mock('@/lib/composerDraftStore', () => ({
@@ -58,6 +65,8 @@ describe('useForkAtMessage introduction dialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.forkAtMessage.mockResolvedValue({ id: 'new-session' });
+    // 缺省是本机会话：走原来的「确认框 + 跳转新任务」那条路。
+    mocks.getSession.mockResolvedValue({ workingDir: '/local/project', remoteHostId: null });
   });
 
   it('introduces the feature and only creates a conversation after confirmation', async () => {
@@ -84,5 +93,25 @@ describe('useForkAtMessage introduction dialog', () => {
     expect(mocks.emitRefresh).toHaveBeenCalledTimes(1);
     expect(mocks.reportSessionNavigation).toHaveBeenCalledWith('new-session', 'new-session');
     expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/new-session');
+  });
+
+  it.each([
+    ['AWB 项目', { workingDir: 'awb://demo', remoteHostId: 'awb' }],
+    ['SSH 项目', { workingDir: 'ssh://build-box/srv/app', remoteHostId: 'build-box' }],
+  ])('%s：开侧边对话，不弹确认框、不跳转、不走本机 fork', async (_label, session) => {
+    mocks.getSession.mockResolvedValue(session);
+    const { result } = renderHook(() =>
+      useForkAtMessage({ sessionId: 'source-session', messageClientId: 'message-1' }),
+    );
+
+    await act(async () => result.current());
+
+    expect(mocks.openSideChatTab).toHaveBeenCalledWith('source-session', {
+      forkAtMessageClientId: 'message-1',
+    });
+    // 本机那条路一步都不能走：转录在 Server 上，maker:fork 复制不到。
+    expect(mocks.forkAtMessage).not.toHaveBeenCalled();
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
 });

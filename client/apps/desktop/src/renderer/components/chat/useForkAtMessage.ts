@@ -18,6 +18,9 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { toast } from '@/lib/toast';
 import { ApiError } from '@/lib/httpClient';
 import { forkAtMessage } from '@/lib/sessionService';
+import * as sessionService from '@/lib/sessionService';
+import { isAwbBackedSession } from '../../../shared/awbProfile';
+import { openSideChatTab } from '@/features/right-sidebar/lib/openSideChatTab';
 import { saveDraft as saveComposerDraft } from '@/lib/composerDraftStore';
 import type { JSONContent } from '@tiptap/core';
 import { emitRefresh as emitSessionsRefresh } from '@/lib/sessionsBus';
@@ -85,6 +88,16 @@ export function useForkAtMessage({
     }
     if (forkBlocked) {
       toast.error(t('chat.userMessage.forkBusy'));
+      return;
+    }
+    // AWB / SSH 会话:转录在 Server 上,本机复制不到,走不了下面的 maker:fork。
+    // 改为在右侧栏开一条侧边对话,由 Server 上的 Claude 从这条消息处分叉。
+    //
+    // 不弹确认框:侧边对话开在旁边、关掉就没了,主任务一个字不动 —— 下面那个
+    // 确认框是为"离开当前任务跳去新任务"准备的,这条路不成立。
+    const session = await sessionService.get(sessionId).catch(() => null);
+    if (session && isAwbBackedSession(session.workingDir, session.remoteHostId)) {
+      await openSideChatTab(sessionId, { forkAtMessageClientId: messageClientId });
       return;
     }
     const confirmed = await confirm({

@@ -39,7 +39,7 @@ import {
   CONTROLLER_CAPABILITY_SET_MODEL_EXPLICIT_PROVIDER_NULL_V1,
   DL_SESSION_REFERENCE_CAPABILITY_CHANNEL,
 } from '@cindy/device-link';
-import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { getActiveAppSession, getActiveDataOwnerPushStamp } from '../appSessionState.js';
 import { upsertRecentWorkdir } from '../localDb/ipc/recentWorkdirs.js';
@@ -8227,6 +8227,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           remoteHostId: sessions.remoteHostId,
           source: sessions.source,
           parentSessionId: sessions.parentSessionId,
+          forkedAtMessageId: sessions.forkedAtMessageId,
         })
         .from(sessions)
         .where(eq(sessions.id, sessionId))
@@ -8278,22 +8279,46 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // 侧边对话首启:让服务器上的 Claude 从宿主任务的转录分叉出自己的一条。
       // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,
       // 再决定要不要改成"分叉宿主"。
-      await applySideChatForkOrigin(row, co, async (hostSessionId) => {
-        const [host] = await db
-          .select({
-            sdkSessionId: sessions.sdkSessionId,
-            workingDir: sessions.workingDir,
-            remoteHostId: sessions.remoteHostId,
-          })
-          .from(sessions)
-          .where(eq(sessions.id, hostSessionId))
-          .limit(1);
-        if (!host) return undefined;
-        if ((host.remoteHostId ?? '').trim() === 'awb') {
-          const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
-          return resolveAwbClaudeResumeId(hostSessionId, host.workingDir, host.sdkSessionId);
-        }
-        return claudeResumeSessionId(host.sdkSessionId);
+      await applySideChatForkOrigin(row, co, {
+        resolveHostResumeId: async (hostSessionId) => {
+          const [host] = await db
+            .select({
+              sdkSessionId: sessions.sdkSessionId,
+              workingDir: sessions.workingDir,
+              remoteHostId: sessions.remoteHostId,
+            })
+            .from(sessions)
+            .where(eq(sessions.id, hostSessionId))
+            .limit(1);
+          if (!host) return undefined;
+          if ((host.remoteHostId ?? '').trim() === 'awb') {
+            const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+            return resolveAwbClaudeResumeId(hostSessionId, host.workingDir, host.sdkSessionId);
+          }
+          return claudeResumeSessionId(host.sdkSessionId);
+        },
+        loadHostMessages: async (hostSessionId) => {
+          const rows = await db
+            .select({
+              clientId: messages.clientId,
+              role: messages.role,
+              agentMeta: messages.agentMeta,
+            })
+            .from(messages)
+            .where(eq(messages.sessionId, hostSessionId))
+            .orderBy(asc(messages.createdAt), asc(sql`rowid`));
+          return rows.map((m) => {
+            let uuid: string | null = null;
+            if (m.agentMeta) {
+              try {
+                uuid = (JSON.parse(m.agentMeta) as { uuid?: string }).uuid ?? null;
+              } catch {
+                // 坏 JSON 当作没有锚点,退回"从最新处分叉"。
+              }
+            }
+            return { clientId: m.clientId, role: m.role as string, uuid };
+          });
+        },
       });
     } catch {
       // 校正读库失败按原 opts 继续(与切换功能上线前行为一致)。

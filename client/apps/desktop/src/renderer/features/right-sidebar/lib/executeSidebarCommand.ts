@@ -42,7 +42,11 @@ export async function executeSidebarCommand(command: RsbWindowCommand): Promise<
     return;
   }
   if (command.type === 'open-side-chat') {
-    await openSideChatTab(command.sessionId);
+    await openSideChatTab(command.sessionId, {
+      ...(command.forkAtMessageClientId
+        ? { forkAtMessageClientId: command.forkAtMessageClientId }
+        : {}),
+    });
     return;
   }
   if (command.type === 'close-orca-workers-tab') {

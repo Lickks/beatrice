@@ -20,8 +20,16 @@ export type SideChatCreateBody = NonNullable<Parameters<typeof sessionService.cr
  * 从宿主会话推出建侧边对话要用的入参。纯函数 —— 建会话的真实 IPC 在下面那层,
  * 这样字段继承规则可以单独测。
  */
-export function sideChatCreateBodyFrom(host: Session): SideChatCreateBody {
+export function sideChatCreateBodyFrom(
+  host: Session,
+  opts?: { forkAtMessageClientId?: string | null },
+): SideChatCreateBody {
   return {
+    // 分叉点(主任务的某条消息)。空 = 从最新处分叉。真正换算成转录里的位置由
+    // main 侧在 spawn 那一刻做 —— 渲染端不碰转录。
+    ...(opts?.forkAtMessageClientId
+      ? { forkedAtMessageId: opts.forkAtMessageClientId }
+      : {}),
     // 侧边对话是主任务的辅助对话,不是侧栏里一条平级任务:source='side-chat' 把它
     // 挡在侧栏 / 搜索 / 最近任务之外,parentSessionId 留下"它挂在谁旁边"的溯源。
     source: 'side-chat',
@@ -47,8 +55,11 @@ export function sideChatCreateBodyFrom(host: Session): SideChatCreateBody {
  * 会在侧栏留一条空任务 —— 与「新建任务后不发消息」的现有行为完全一致,不是新
  * 问题。要改成"发过消息才现身"就复用 warmup + promoteWarmup 那条链路。
  */
-export async function createSideChatSession(hostSessionId: string): Promise<Session> {
+export async function createSideChatSession(
+  hostSessionId: string,
+  opts?: { forkAtMessageClientId?: string | null },
+): Promise<Session> {
   const host = await sessionService.get(hostSessionId);
   if (!host) throw new Error(`side chat host session not found: ${hostSessionId}`);
-  return sessionService.create(sideChatCreateBodyFrom(host));
+  return sessionService.create(sideChatCreateBodyFrom(host, opts));
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   applySideChatForkOrigin,
+  resolveForkAnchorUuid,
   shouldForkFromHostSession,
   withSideChatForkOrigin,
 } from '../sideChatForkOrigin';
@@ -54,7 +55,7 @@ describe('applySideChatForkOrigin', () => {
 
   it('宿主有转录：写进 createOpts', async () => {
     const co: { vendorOptions?: Record<string, unknown> } = {};
-    await applySideChatForkOrigin(row, co, async () => 'host-sdk-id');
+    await applySideChatForkOrigin(row, co, { resolveHostResumeId: async () => 'host-sdk-id' });
 
     expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'host-sdk-id' });
   });
@@ -62,17 +63,93 @@ describe('applySideChatForkOrigin', () => {
   it('宿主从没跑过：什么都不做，侧边对话以空白会话起', async () => {
     // 拿一个不存在的 resume id 去 spawn 只会让 SDK 报 "No conversation found"。
     const co: { vendorOptions?: Record<string, unknown> } = {};
-    await applySideChatForkOrigin(row, co, async () => undefined);
+    await applySideChatForkOrigin(row, co, { resolveHostResumeId: async () => undefined });
 
     expect(co.vendorOptions).toBeUndefined();
   });
 
   it('不该分叉时连宿主都不去查', async () => {
-    const resolve = vi.fn(async () => 'host-sdk-id');
+    const resolveHostResumeId = vi.fn(async () => 'host-sdk-id');
     const co: { vendorOptions?: Record<string, unknown> } = {};
-    await applySideChatForkOrigin({ ...row, sdkSessionId: 'own-sdk' }, co, resolve);
+    await applySideChatForkOrigin({ ...row, sdkSessionId: 'own-sdk' }, co, {
+      resolveHostResumeId,
+    });
 
-    expect(resolve).not.toHaveBeenCalled();
+    expect(resolveHostResumeId).not.toHaveBeenCalled();
     expect(co.vendorOptions).toBeUndefined();
+  });
+
+  it('指定了分叉点：连锚点一起写进去', async () => {
+    const co: { vendorOptions?: Record<string, unknown> } = {};
+    await applySideChatForkOrigin({ ...row, forkedAtMessageId: 'm3' }, co, {
+      resolveHostResumeId: async () => 'host-sdk-id',
+      loadHostMessages: async () => [
+        { clientId: 'm1', role: 'user' },
+        { clientId: 'm2', role: 'assistant', uuid: 'u2' },
+        { clientId: 'm3', role: 'user' },
+      ],
+    });
+
+    expect(co.vendorOptions).toEqual({
+      forkFromSdkSessionId: 'host-sdk-id',
+      resumeSessionAt: 'u2',
+    });
+  });
+
+  it('锚点定不出来：退回从最新处分叉，上下文本身不丢', async () => {
+    const co: { vendorOptions?: Record<string, unknown> } = {};
+    await applySideChatForkOrigin({ ...row, forkedAtMessageId: 'm1' }, co, {
+      resolveHostResumeId: async () => 'host-sdk-id',
+      loadHostMessages: async () => [{ clientId: 'm1', role: 'user' }],
+    });
+
+    expect(co.vendorOptions).toEqual({ forkFromSdkSessionId: 'host-sdk-id' });
+  });
+
+  it('没有分叉点时不去读宿主消息', async () => {
+    const loadHostMessages = vi.fn(async () => []);
+    const co: { vendorOptions?: Record<string, unknown> } = {};
+    await applySideChatForkOrigin(row, co, {
+      resolveHostResumeId: async () => 'host-sdk-id',
+      loadHostMessages,
+    });
+
+    expect(loadHostMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveForkAnchorUuid', () => {
+  const transcript = [
+    { clientId: 'u1', role: 'user' },
+    { clientId: 'a1', role: 'assistant', uuid: 'uuid-a1' },
+    { clientId: 'u2', role: 'user' },
+    { clientId: 'a2', role: 'assistant', uuid: 'uuid-a2' },
+    { clientId: 'u3', role: 'user' },
+  ];
+
+  it('在提问上分叉：锚点是它之前那条回复（上下文不含该提问）', () => {
+    expect(resolveForkAnchorUuid(transcript, 'u3')).toBe('uuid-a2');
+    expect(resolveForkAnchorUuid(transcript, 'u2')).toBe('uuid-a1');
+  });
+
+  it('在回复上分叉：锚点就是它自己（上下文含这一轮）', () => {
+    expect(resolveForkAnchorUuid(transcript, 'a1')).toBe('uuid-a1');
+  });
+
+  it('第一条提问之前没有回复：没有锚点', () => {
+    expect(resolveForkAnchorUuid(transcript, 'u1')).toBeUndefined();
+  });
+
+  it('中间的回复没进转录时继续往前找', () => {
+    const withGap = [
+      { clientId: 'a0', role: 'assistant', uuid: 'uuid-a0' },
+      { clientId: 'a1', role: 'assistant', uuid: null },
+      { clientId: 'u2', role: 'user' },
+    ];
+    expect(resolveForkAnchorUuid(withGap, 'u2')).toBe('uuid-a0');
+  });
+
+  it('找不到那条消息：没有锚点', () => {
+    expect(resolveForkAnchorUuid(transcript, 'nope')).toBeUndefined();
   });
 });

@@ -50,6 +50,7 @@ import type { TurnUsageDetails } from '../../../shared/turnUsageDetails';
 import type { RegionalMoney } from '../../../shared/regionalMoney';
 import { useAgentCapabilities, type AgentKind as MakerAgentKind } from '@/hooks/useAgentCapabilities';
 import { useSessionFileOrigin } from './ChatSessionFileContext';
+import { isAwbBackedSession } from '../../../shared/awbProfile';
 import { originDeviceId } from '@/lib/sessionFileOrigin';
 import { buildSessionMessageDeepLink } from '@/lib/deepLink';
 import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
@@ -259,7 +260,15 @@ export const AssistantMessage = memo(function AssistantMessage({
     currentSessionId ? originDeviceId(sessionFileOrigin) : undefined,
   );
   const isRemote = Boolean(remoteHostId);
-  const forkSupported = !isRemote && (!agentKind || (capabilities?.fork?.supported ?? true));
+  // 与 UserMessage 同款:AWB / SSH 会话的分叉走"右侧栏侧边对话 + Server 侧分叉",
+  // 上游那条"远程一律不给"对它们不成立。device-link 仍禁用。
+  const awbBackedFork = isAwbBackedSession(
+    workingDir,
+    remoteHostId,
+    originDeviceId(sessionFileOrigin),
+  );
+  const forkSupported =
+    (!isRemote || awbBackedFork) && (!agentKind || (capabilities?.fork?.supported ?? true));
   const handleFork = useForkAtMessage({
     sessionId: currentSessionId,
     messageClientId,

@@ -45,8 +45,11 @@ export type RsbWindowCommand =
       focusTab?: boolean;
     }
   | { type: 'close-orca-workers-tab'; sessionId: string }
-  /** 从 `/side` 或右侧栏「+」开一条侧边对话。非单例:每次都是新的一条。 */
-  | { type: 'open-side-chat'; sessionId: string }
+  /**
+   * 从 `/side`、右侧栏「+」或消息旁的分叉按钮开一条侧边对话。非单例:每次都是新的一条。
+   * forkAtMessageClientId 有值 = 从主任务的那条消息处分叉;缺省 = 从最新处分叉。
+   */
+  | { type: 'open-side-chat'; sessionId: string; forkAtMessageClientId?: string }
   /** 打开/聚焦「后台任务」页签(每会话单例);focusTaskId 定位到对应 workflow 详情。 */
   | {
       type: 'open-background-tasks-tab';

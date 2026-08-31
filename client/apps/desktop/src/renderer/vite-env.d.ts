@@ -4285,6 +4285,8 @@ interface ElectronAPI {
         source?: 'side-chat';
         /** 派生溯源:本会话由哪条会话衍生。侧边对话用它指回宿主任务。 */
         parentSessionId?: string | null;
+        /** 在宿主会话的哪条消息处分叉(messages.client_id)。空 = 从最新处。 */
+        forkedAtMessageId?: string | null;
       }) => Promise<import('@/lib/ccAgent.types').Session>;
       get: (id: string) => Promise<import('@/lib/ccAgent.types').Session>;
       resolveReferences: (

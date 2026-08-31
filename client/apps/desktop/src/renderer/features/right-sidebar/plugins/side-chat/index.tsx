@@ -63,9 +63,12 @@ function SideChatTabBody({
     let cancelled = false;
     void (async () => {
       try {
-        const created = await createSideChatSession(ctx.sessionId);
+        const created = await createSideChatSession(ctx.sessionId, {
+          forkAtMessageClientId: state.forkAtMessageClientId,
+        });
         if (cancelled) return;
         setSessionId(created.id);
+        // 分叉点已经落到会话行上,tab state 不再留一份(留着只会在重开时误导)。
         ctx.patchState({ sessionId: created.id } satisfies SideChatState);
       } catch (err) {
         log.warn('create side chat session failed', err);

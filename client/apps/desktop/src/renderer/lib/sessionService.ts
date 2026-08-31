@@ -76,6 +76,8 @@ export async function create(body?: {
   source?: 'side-chat';
   /** fork/派生溯源：本会话由哪条会话衍生而来。侧边对话用它指回宿主任务。 */
   parentSessionId?: string | null;
+  /** 在宿主会话的哪条消息处分叉（messages.client_id）。空 = 从最新处分叉。 */
+  forkedAtMessageId?: string | null;
   orcaRole?: OrcaRole | null;
   /** 附加只读引用目录列表 (绝对路径); main 端 mapper 会 JSON.stringify 后写库。 */
   extraDirs?: string[];
