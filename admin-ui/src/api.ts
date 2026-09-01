@@ -514,3 +514,53 @@ export function deleteGlobalModelOverride(token: string, modelId: string) {
 export function listClientReleases(token: string) {
   return rpc<ClientReleaseList>(token, "admin_client_release_list");
 }
+
+export type ClientLogUpload = {
+  uploadCode: string;
+  day: string;
+  bytes: number;
+  node_id: string;
+  node_name?: string;
+  operator?: string;
+  receivedAt?: number;
+  deviceId?: string;
+  appVersion?: string;
+  platform?: string;
+  arch?: string;
+  osVersion?: string;
+  uiLanguage?: string;
+  reason?: string;
+  crashToken?: string;
+  crashAtMs?: number;
+  userId?: string;
+  region?: string;
+};
+
+export type ClientLogList = {
+  uploads: ClientLogUpload[];
+  /** 逐节点失败：一台离线不该让整页打不开，但要如实说出来哪台没查到。 */
+  errors: { node_id: string; error: string }[];
+};
+
+export type ClientLogDetail = {
+  uploadCode: string;
+  day: string;
+  meta: Partial<ClientLogUpload>;
+  text: string;
+  bytes: number;
+  truncated: boolean;
+};
+
+export function listClientLogs(
+  token: string,
+  params: { code?: string; operator?: string; limit?: number } = {}
+) {
+  return rpc<ClientLogList>(token, "admin_client_log_list", params);
+}
+
+export function readClientLog(
+  token: string,
+  params: { node_id: string; day: string; code: string }
+) {
+  return rpc<ClientLogDetail>(token, "admin_client_log_read", params);
+}

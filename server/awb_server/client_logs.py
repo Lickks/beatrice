@@ -221,6 +221,109 @@ def store_batch(
     )
 
 
+#: 一次 list 最多扫多少个上传目录。管理端按时间倒序看最近的，扫全量没有意义。
+MAX_LIST_SCAN = 2000
+
+#: read 返回给管理端的正文上限。超出截断并在返回里标注 —— 管理端是浏览器，
+#: 一次塞几十 MB 只会把页面卡死；真要全量就上服务器取文件。
+MAX_READ_BYTES = 4 * 1024 * 1024
+
+
+def list_uploads(
+    data_dir: Path,
+    *,
+    limit: int = 200,
+    operator: str | None = None,
+    code: str | None = None,
+) -> list[dict[str, Any]]:
+    """按接收时间倒序列出上传记录（只读 meta.json，不碰正文）。
+
+    `code` 支持大小写与缺失连字符的输入：用户是**口述**编号给管理员的，
+    要求管理员一字不差地敲回来没有道理。
+    """
+    root = _root(data_dir)
+    if not root.is_dir():
+        return []
+    wanted_operator = (operator or "").strip().lower() or None
+    wanted_code = _normalize_code_query(code)
+
+    rows: list[dict[str, Any]] = []
+    scanned = 0
+    # 目录名是 YYYY-MM-DD,倒序遍历即时间倒序,不用先全量读再排。
+    for day_dir in sorted((d for d in root.iterdir() if d.is_dir()), reverse=True):
+        for upload_dir in sorted(day_dir.iterdir(), reverse=True):
+            if scanned >= MAX_LIST_SCAN or len(rows) >= limit:
+                return rows
+            if not upload_dir.is_dir():
+                continue
+            scanned += 1
+            if wanted_code and wanted_code not in upload_dir.name.replace("-", ""):
+                continue
+            row = _read_meta(day_dir.name, upload_dir)
+            if row is None:
+                continue
+            if wanted_operator and wanted_operator not in str(row.get("operator", "")).lower():
+                continue
+            rows.append(row)
+    return rows
+
+
+def _normalize_code_query(code: str | None) -> str | None:
+    raw = (code or "").strip().upper().replace("-", "")
+    return raw or None
+
+
+def _read_meta(day: str, upload_dir: Path) -> dict[str, Any] | None:
+    logs_path = upload_dir / "logs.jsonl"
+    try:
+        size = logs_path.stat().st_size
+    except OSError:
+        # 没有正文的目录不是一条可用记录(半截写入 / 被手工删过)。
+        return None
+    meta: dict[str, Any] = {}
+    try:
+        meta = json.loads((upload_dir / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # meta 坏了不该让整条记录消失 —— 正文才是排障要的东西。
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    return {
+        **{k: v for k, v in meta.items() if k in (*_META_FIELDS, "operator", "receivedAt")},
+        "uploadCode": meta.get("uploadCode") or upload_dir.name,
+        "day": day,
+        "bytes": size,
+    }
+
+
+def read_upload(data_dir: Path, day: str, code: str) -> dict[str, Any]:
+    """读回一次上传的正文。`day` / `code` 都独立校验，不信调用方拼路径。"""
+    upload_code = _require_upload_code(code)
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day or "")):
+        raise ClientLogError("day must look like YYYY-MM-DD")
+    target = _root(data_dir) / day / upload_code
+    logs_path = target / "logs.jsonl"
+    if not logs_path.is_file():
+        raise ClientLogError(f"upload {upload_code} not found", "client_log_not_found")
+
+    size = logs_path.stat().st_size
+    with open(logs_path, "rb") as fh:
+        raw = fh.read(MAX_READ_BYTES)
+    truncated = size > len(raw)
+    if truncated:
+        # 从末尾截断可能切断最后一行,丢掉残行免得管理端解析出半条记录。
+        raw = raw.rsplit(b"\n", 1)[0]
+    meta = _read_meta(day, target) or {}
+    return {
+        "uploadCode": upload_code,
+        "day": day,
+        "meta": meta,
+        "text": raw.decode("utf-8", errors="replace"),
+        "bytes": size,
+        "truncated": truncated,
+    }
+
+
 def _write_private(path: Path, text: str) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)

@@ -167,5 +167,124 @@ class RpcIntegrationTest(unittest.TestCase):
         self.assertEqual(caught.exception.http_status, 400)
 
 
+class ListAndReadTest(unittest.TestCase):
+    """管理端查询侧：倒序、按编号/账号过滤、路径校验、截断。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self.tmp.name)
+        # 三条记录，跨两天，两个 operator。
+        for day, code, op, ts in (
+            ("2026-08-30", "AB23-CD45", "marcus", 100),
+            ("2026-09-01", "EF67-GH89", "marcus", 300),
+            ("2026-09-01", "JK23-MN45", "alice", 200),
+        ):
+            d = self.data / "client-logs" / day / code
+            d.mkdir(parents=True)
+            (d / "meta.json").write_text(
+                json.dumps({"uploadCode": code, "operator": op, "receivedAt": ts}), encoding="utf-8"
+            )
+            (d / "logs.jsonl").write_text('{"msg":"%s"}\n' % code, encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_lists_newest_first_within_day_order(self):
+        rows = client_logs.list_uploads(self.data)
+        self.assertEqual([r["uploadCode"] for r in rows][0:2], ["JK23-MN45", "EF67-GH89"])
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(r["bytes"] > 0 for r in rows))
+
+    def test_filter_by_operator(self):
+        rows = client_logs.list_uploads(self.data, operator="alice")
+        self.assertEqual([r["uploadCode"] for r in rows], ["JK23-MN45"])
+
+    def test_code_filter_tolerates_case_and_missing_dash(self):
+        # 编号是用户**口述**给管理员的,不该要求一字不差地敲回来。
+        for query in ("ef67-gh89", "EF67GH89", "ef67gh89", "EF67"):
+            rows = client_logs.list_uploads(self.data, code=query)
+            self.assertEqual([r["uploadCode"] for r in rows], ["EF67-GH89"], query)
+
+    def test_entry_without_body_is_not_listed(self):
+        (self.data / "client-logs" / "2026-09-01" / "EF67-GH89" / "logs.jsonl").unlink()
+        codes = [r["uploadCode"] for r in client_logs.list_uploads(self.data)]
+        self.assertNotIn("EF67-GH89", codes)
+
+    def test_broken_meta_still_lists_the_body(self):
+        # meta 坏了不该让整条记录消失 —— 正文才是排障要的东西。
+        (self.data / "client-logs" / "2026-09-01" / "EF67-GH89" / "meta.json").write_text("{bad", encoding="utf-8")
+        codes = [r["uploadCode"] for r in client_logs.list_uploads(self.data)]
+        self.assertIn("EF67-GH89", codes)
+
+    def test_read_returns_body(self):
+        got = client_logs.read_upload(self.data, "2026-09-01", "EF67-GH89")
+        self.assertIn("EF67-GH89", got["text"])
+        self.assertFalse(got["truncated"])
+
+    def test_read_rejects_path_traversal(self):
+        for day, code in (("../..", "AB23-CD45"), ("2026-09-01", "../../etc"), ("not-a-day", "AB23-CD45")):
+            with self.assertRaises(client_logs.ClientLogError):
+                client_logs.read_upload(self.data, day, code)
+
+    def test_read_missing_upload_reports_not_found(self):
+        with self.assertRaises(client_logs.ClientLogError) as caught:
+            client_logs.read_upload(self.data, "2026-09-01", "ZZ23-ZZ45")
+        self.assertEqual(caught.exception.code, "client_log_not_found")
+
+    def test_read_truncates_oversized_body_on_a_line_boundary(self):
+        target = self.data / "client-logs" / "2026-09-01" / "EF67-GH89" / "logs.jsonl"
+        line = '{"msg":"%s"}\n' % ("x" * 1000)
+        target.write_text(line * 6000, encoding="utf-8")  # > 4MB
+        got = client_logs.read_upload(self.data, "2026-09-01", "EF67-GH89")
+        self.assertTrue(got["truncated"])
+        # 截断不得留下半行:每一行都要能解析。
+        for raw in got["text"].splitlines():
+            json.loads(raw)
+
+    def test_list_on_empty_root(self):
+        self.assertEqual(client_logs.list_uploads(Path(self.tmp.name) / "nope"), [])
+
+
+class NodeOpsDispatchTest(unittest.TestCase):
+    """节点侧 admin 方法要能被 dispatch 到（控制面扇出就是打这两个）。"""
+
+    def setUp(self):
+        from unittest.mock import MagicMock
+        from awb_server.config import Settings
+        from awb_server.node_ops import NodeOperations
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = Path(self.tmp.name)
+        client_logs.store_batch(self.data, "marcus", {"meta": _meta(), "logs": _logs()})
+        self.ops = NodeOperations(
+            MagicMock(),
+            projections=MagicMock(),
+            resources=MagicMock(),
+            ccmgr=MagicMock(),
+            procs=MagicMock(),
+            settings=Settings(data_dir=self.data),
+            admin=MagicMock(),
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_list_dispatch(self):
+        result = self.ops.dispatch("client_log_list", {})
+        self.assertEqual([r["uploadCode"] for r in result["uploads"]], ["AB23-CD45"])
+
+    def test_read_dispatch(self):
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        result = self.ops.dispatch("client_log_read", {"day": day, "code": "AB23-CD45"})
+        self.assertIn("m0", result["text"])
+
+    def test_read_missing_becomes_node_ops_error(self):
+        from awb_server.node_ops import NodeOpsError
+
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        with self.assertRaises(NodeOpsError):
+            self.ops.dispatch("client_log_read", {"day": day, "code": "ZZ23-ZZ45"})
+
+
 if __name__ == "__main__":
     unittest.main()

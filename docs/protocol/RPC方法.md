@@ -56,6 +56,7 @@ CP `admin_*` RPC 分组：
 | `admin_platform_settings_*`、`admin_control_settings_*` | 全局平台设置与 CP 自身设置 |
 | `admin_global_model_*` | 全局模型目录刷新、连通性测试、override 增删 |
 | `admin_client_release_*` | 客户端版本 list / get / save / publish / withdraw |
+| `admin_client_log_*` | 客户端日志上报的 list / read。上报落在收到它的那个节点上，`list` 对所有节点扇出并按接收时间归并（逐节点失败进 `errors`，不让整页失败），`read` 需带 `node_id` |
 
 用户创建和编辑时必须显式指定节点；不自动分配，也不限制单节点人数。客户端版本只在 CP 发布。
 
@@ -137,6 +138,12 @@ CP `admin_*` RPC 分组：
 | `usage_report` | `session_id` 等会话标识、`model`、`usage`、`total_cost_usd?`、`source?` | 客户端上报一轮产品对话的模型用量（cc-mgr / 桌面路径） |
 | `operator_usage` | `days?`（缺省 30） | 登录 operator 只读自己的汇总 + 日序列 + 近期 turn。管理员口径是 CP 的 `admin_operator_usage` |
 | `claude_subscription_usage` | `refresh?` / `force?` | 节点共享 Claude 订阅余量（5h / 周限）；token 不出节点 |
+
+### 客户端日志上报
+
+| method | params | result / notes |
+|---|---|---|
+| `client_log_upload` | `meta`（含 `uploadCode`）、`logs[]` | 桌面端上报一批**已脱敏**日志；按上传编号落到节点的 `<data_dir>/client-logs/<日期>/<编号>/`。脱敏在客户端做，服务端只校验形状与体量 |
 
 ### 反馈 issue
 

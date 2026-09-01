@@ -688,6 +688,48 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         node_params["user_id"] = current["id"]
         return _node_admin_call(node_id, method, node_params)
 
+    def _client_log_list(params: dict[str, Any]) -> dict[str, Any]:
+        """跨节点汇总客户端日志上报。
+
+        上报落在**收到它的那个节点**上（桌面端连哪台就传哪台），管理员手里只有用户口述的
+        编号，不可能先知道是哪台。所以这里对所有节点扇出，逐台失败不影响其余（一台离线不该
+        让整页打不开——排障日志恰恰常在出事的那台上）。
+        """
+        limit = max(1, min(int(params.get("limit") or 200), 500))
+        rows: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        for node in _nodes():
+            node_id = str(node.get("id") or "")
+            if not node_id or node.get("status") == "disabled":
+                continue
+            try:
+                result = _node_admin_call(
+                    node_id,
+                    "client_log_list",
+                    {
+                        "limit": limit,
+                        "operator": params.get("operator"),
+                        "code": params.get("code"),
+                    },
+                )
+            except ControlPlaneError as error:
+                errors.append({"node_id": node_id, "error": str(error)})
+                continue
+            for row in (result or {}).get("uploads", []) or []:
+                rows.append({**row, "node_id": node_id, "node_name": node.get("name") or node_id})
+        rows.sort(key=lambda r: int(r.get("receivedAt") or 0), reverse=True)
+        return {"uploads": rows[:limit], "errors": errors}
+
+    def _client_log_read(params: dict[str, Any]) -> Any:
+        return _node_admin_call(
+            str(params.get("node_id") or ""),
+            "client_log_read",
+            {
+                "day": str(params.get("day") or ""),
+                "code": str(params.get("code") or params.get("uploadCode") or ""),
+            },
+        )
+
     def _usage_overview(params: dict[str, Any]) -> dict[str, Any]:
         from datetime import date, timedelta
 
@@ -1296,6 +1338,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "orphan_reap",
             {"max_age_sec": float(p.get("max_age_sec") or settings.orphan_max_age_sec)},
         ),
+        "admin_client_log_list": _client_log_list,
+        "admin_client_log_read": _client_log_read,
         "admin_operator_node_detail": lambda p: _operator_node_call(p, "user_detail"),
         "admin_operator_node_workspace_list": lambda p: _operator_node_call(p, "user_workspace_list"),
         "admin_operator_node_workspace_create": lambda p: _operator_node_call(p, "user_workspace_create"),

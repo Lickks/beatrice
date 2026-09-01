@@ -165,6 +165,8 @@ class NodeOperations:
             "process_list": self.process_list,
             "process_reap": self.orphan_reap,
             "ccmgr_status": self.ccmgr_status,
+            "client_log_list": self.client_log_list,
+            "client_log_read": self.client_log_read,
             "settings_get": self.settings_get,
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
@@ -327,6 +329,39 @@ class NodeOperations:
 
     def ccmgr_status(self, params: dict[str, Any]) -> Any:
         return self.ccmgr.status()
+
+    def client_log_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """本节点收到的客户端日志上报（管理端「客户端日志」页读它）。
+
+        上报落在**收到它的那个节点**上,所以这里只报本节点的;跨节点汇总由控制面扇出。
+        """
+        from pathlib import Path as _Path
+
+        from . import client_logs
+
+        limit = max(1, min(int(params.get("limit") or 200), 500))
+        return {
+            "uploads": client_logs.list_uploads(
+                _Path(self.settings.data_dir),
+                limit=limit,
+                operator=params.get("operator"),
+                code=params.get("code"),
+            )
+        }
+
+    def client_log_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        from pathlib import Path as _Path
+
+        from . import client_logs
+
+        try:
+            return client_logs.read_upload(
+                _Path(self.settings.data_dir),
+                str(params.get("day") or ""),
+                str(params.get("code") or params.get("uploadCode") or ""),
+            )
+        except client_logs.ClientLogError as error:
+            raise NodeOpsError(error.message, error.code) from error
 
     def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
         identifier = str(

@@ -24,6 +24,7 @@ override 语义见 [`configuration-and-overrides.md`](configuration-and-override
 | 体量上限 | `apps/desktop/src/main/log-upload/limits.ts` |
 | 上报目标（= 当前登录的 Server） | `apps/desktop/src/main/log-upload/logUploadTarget.ts` |
 | 服务端落盘 | `server/awb_server/client_logs.py`、RPC `client_log_upload`（`server/awb_server/rpc.py`） |
+| 管理端取用 | `admin-ui/src/pages/ClientLogsPage.tsx`、控制面 `admin_client_log_list` / `admin_client_log_read`（`server/awb_server/main.py`）、节点侧 `client_log_list` / `client_log_read`（`node_ops.py`） |
 | 待补传标记 | `apps/desktop/src/main/log-upload/pendingMarkers.ts` |
 | 崩溃判定 | `apps/desktop/src/main/lifecycle.ts`（`isFatalShutdownReason` / `onFatalShutdown`） |
 
@@ -201,6 +202,11 @@ server/awb_server/client_logs.py     ← 校验形状/体量后落 <data_dir>/cl
   落盘权限 `0o700` / `0o600`（排障物料，只有跑 Server 的身份该读得到）。
 - 服务端**不再解析正文**：脱敏在客户端做（§2 的白名单，deny-by-default）。这意味着 §2 的
   「白名单方向」不变量仍是唯一的隐私防线，服务端不构成第二道。
+- **管理端按编号取**：上报落在收到它的那个节点上，管理员手里只有用户口述的编号、不知道是
+  哪台，所以 `admin_client_log_list` 对**所有节点扇出**并按接收时间归并。逐节点失败单独返回
+  （`errors`）而不是让整个查询失败——一台离线时最需要看的日志往往恰恰在那台上，其余节点的
+  记录不该跟着看不到。编号查询容忍大小写与缺失连字符：它是**口述**来的，要求管理员一字不差
+  地敲回来没有道理。
 
 ## 5. 时序
 
