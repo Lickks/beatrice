@@ -45,7 +45,7 @@ awb_server/
   gateway_proxy.py   引擎网关本地代理（凭证不落 operator 环境）
   engine_auth.py     订阅/网关认证模式
   process_registry.py 进程登记与回收
-  rate_limit.py      每 operator 限流
+  rate_limit.py      滑动窗口限流器（仅 model_oneshot 用）
   config.py          TOML + env
   models.py          model_list / agent_capabilities catalog
   static/admin/      Admin SPA 构建产物

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 5 smoke: rate limit and process registry.
+"""Phase 5 smoke: process registry.
 
 Prints SMOKE_AWB_HARDENING_OK
 """
@@ -18,7 +18,6 @@ if str(_SERVER) not in sys.path:
 
 from awb_server.main import create_app
 from awb_server.process_registry import ProcessRegistry
-from awb_server.rate_limit import RateLimiter
 from awb_server.test_mysql_util import settings_and_signer_for_test
 
 
@@ -31,14 +30,6 @@ def main() -> int:
     except ImportError:
         print("fastapi required", file=sys.stderr)
         return 2
-
-    # --- unit: rate limiter ---
-    lim = RateLimiter(max_calls=3, window_sec=60.0)
-    assert lim.allow("k")
-    assert lim.allow("k")
-    assert lim.allow("k")
-    assert not lim.allow("k")
-    assert lim.remaining("k") == 0
 
     # --- unit: process registry reap ---
     class FakeProc:
@@ -67,9 +58,6 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="awb-hard-"))
     try:
         settings, signer = settings_and_signer_for_test(tmp, admin_token="admin-hard-token")
-        settings.rate_limit_enabled = True
-        settings.rate_limit_max = 5
-        settings.rate_limit_window_sec = 60.0
         app = create_app(settings)
         app.state.projections.upsert(
             {"user_id": "alice", "username": "alice", "display_name": "Alice", "assignment_revision": 1}
@@ -87,21 +75,6 @@ def main() -> int:
                     json={"method": "whoami", "params": {}},
                 )
                 assert r.status_code == 200, r.text
-
-            # rate limit
-            hit_429 = False
-            for _ in range(20):
-                r = client.post(
-                    "/rpc",
-                    headers={"Authorization": f"Bearer {tok}"},
-                    json={"method": "whoami", "params": {}},
-                )
-                if r.status_code == 429:
-                    hit_429 = True
-                    body = r.json()
-                    assert body.get("code") == "rate_limited"
-                    break
-            assert hit_429, "expected 429 rate_limited"
 
             # admin process list
             r = client.get(

@@ -114,8 +114,7 @@ class NodeOperations:
         "subscription_default_model", "oneshot_model", "model_overrides",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         "permission_mode", "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
-        "ccmgr_idle_reap_interval_ms", "rate_limit_enabled", "rate_limit_max",
-        "rate_limit_window_sec", "upload_max_bytes", "workspace_quota_enabled",
+        "ccmgr_idle_reap_interval_ms", "upload_max_bytes", "workspace_quota_enabled",
         "workspace_quota_bytes",
     }
     RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {"auth_mode", "public_base_url"}
@@ -392,7 +391,7 @@ class NodeOperations:
             platset._write(key, None, actor="control-plane")
         if tombstones:
             platset.apply_to_environ()
-            platset.apply_live(settings=self.settings, limiter=self.admin.limiter, admin=self.admin)
+            platset.apply_live(settings=self.settings, admin=self.admin)
         return self.admin.platform_settings_get()
 
     def usage_overview(self, params: dict[str, Any]) -> dict[str, Any]:

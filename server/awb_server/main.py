@@ -168,9 +168,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "ccmgr_max_live_sessions": int(os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS") or 5),
             "ccmgr_session_idle_ms": int(os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS") or 1_800_000),
             "ccmgr_idle_reap_interval_ms": int(os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS") or 60_000),
-            "rate_limit_enabled": bool(settings.rate_limit_enabled),
-            "rate_limit_max": int(settings.rate_limit_max),
-            "rate_limit_window_sec": float(settings.rate_limit_window_sec),
             "upload_max_bytes": int(getattr(settings, "upload_max_bytes", 500 * 1024 * 1024)),
             "workspace_quota_enabled": bool(settings.workspace_quota_enabled),
             "workspace_quota_bytes": int(settings.workspace_quota_bytes or 0),
@@ -1030,11 +1027,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "session_idle_ms": values.get("ccmgr_session_idle_ms"),
                 "idle_reap_interval_ms": values.get("ccmgr_idle_reap_interval_ms"),
             },
-            "rate_limit": {
-                "enabled": values.get("rate_limit_enabled"),
-                "max": values.get("rate_limit_max"),
-                "window_sec": values.get("rate_limit_window_sec"),
-            },
             "upload": {"max_bytes": values.get("upload_max_bytes")},
             "workspace": {
                 "quota_enabled": values.get("workspace_quota_enabled"),
@@ -1131,7 +1123,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             ("ccmgr_max_live_sessions", 1, 100),
             ("ccmgr_session_idle_ms", 10_000, 86_400_000),
             ("ccmgr_idle_reap_interval_ms", 1_000, 3_600_000),
-            ("rate_limit_max", 1, 10_000),
             ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
             ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
         ):
@@ -1139,10 +1130,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if number < low or number > high:
                 raise ControlPlaneError(f"{key} must be {low}-{high}")
             values[key] = number
-        window = float(values["rate_limit_window_sec"])
-        if window < 1 or window > 3600:
-            raise ControlPlaneError("rate_limit_window_sec must be 1-3600")
-        values["rate_limit_window_sec"] = window
         overrides = values.get("model_overrides") or {}
         if not isinstance(overrides, dict):
             raise ControlPlaneError("model_overrides must be an object")

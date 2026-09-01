@@ -31,7 +31,6 @@ class AdminService:
         self.public_base_url = (public_base_url or "").rstrip("/") or None
         self.ccmgr = ccmgr
         self.procs = process_registry
-        self.limiter = None
 
     def _repair_operator_tree(
         self,
@@ -872,7 +871,7 @@ class AdminService:
 
         changed = platset.apply_patch(patch or {}, actor="admin")
         platset.apply_to_environ()
-        platset.apply_live(settings=self.settings, limiter=self.limiter, admin=self)
+        platset.apply_live(settings=self.settings, admin=self)
 
         gateway_touch = any(
             k in changed

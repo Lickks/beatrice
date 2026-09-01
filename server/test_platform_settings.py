@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 
 from awb_server import platform_settings as ps
 from awb_server.config import Settings
-from awb_server.rate_limit import RateLimiter
 from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext, Operator
 
@@ -168,20 +167,10 @@ class PlatformSettingsTests(unittest.TestCase):
             os.environ.get("AWB_UPLOAD_MAX_BYTES"), str(200 * 1024 * 1024)
         )
 
-    def test_apply_live_updates_limiter_and_admin(self) -> None:
-        limiter = RateLimiter(max_calls=10, window_sec=5)
+    def test_apply_live_updates_settings_and_admin(self) -> None:
         admin = MagicMock()
-        ps.apply_patch(
-            {
-                "rate_limit_max": 40,
-                "rate_limit_window_sec": 20,
-                "public_base_url": "https://live.example",
-            },
-            actor="admin",
-        )
-        ps.apply_live(settings=self.settings, limiter=limiter, admin=admin)
-        self.assertEqual(limiter.max_calls, 40)
-        self.assertEqual(limiter.window_sec, 20.0)
+        ps.apply_patch({"public_base_url": "https://live.example"}, actor="admin")
+        ps.apply_live(settings=self.settings, admin=admin)
         self.assertEqual(self.settings.public_base_url, "https://live.example")
         self.assertFalse(hasattr(self.settings, "isolation_default_mode"))
         self.assertEqual(admin.public_base_url, "https://live.example")

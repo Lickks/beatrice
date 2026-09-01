@@ -17,31 +17,6 @@ from awb_server.store import Operator
 from awb_server.test_mysql_util import settings_for_test
 
 
-class SettingsBoolTests(unittest.TestCase):
-    def test_rate_limit_enabled_defaults_true(self) -> None:
-        with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertTrue(load_settings().rate_limit_enabled)
-
-    def test_rate_limit_enabled_parses_env_and_toml(self) -> None:
-        for raw in ("0", "false", "NO", "off"):
-            with self.subTest(raw=raw), mock.patch.dict(
-                os.environ, {"AWB_RATE_LIMIT_ENABLED": raw}, clear=True
-            ):
-                self.assertFalse(load_settings().rate_limit_enabled)
-        with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "server.toml"
-            config.write_text("[server]\nrate_limit_enabled = false\n", encoding="utf-8")
-            with mock.patch.dict(os.environ, {}, clear=True):
-                self.assertFalse(load_settings(config).rate_limit_enabled)
-
-    def test_rate_limit_enabled_rejects_invalid_value(self) -> None:
-        with mock.patch.dict(
-            os.environ, {"AWB_RATE_LIMIT_ENABLED": "sometimes"}, clear=True
-        ):
-            with self.assertRaisesRegex(ValueError, "must be a boolean"):
-                load_settings()
-
-
 class UserProjectionStoreTests(unittest.TestCase):
     class ProjectionStore:
         def __init__(self, operators_root: Path) -> None:
@@ -252,7 +227,6 @@ class DownloadTests(unittest.TestCase):
                 "gitlab_project_path": "group/project",
                 "gitlab_token": secret,
                 "permission_mode": "ask",
-                "rate_limit_max": 123,
                 "upload_max_bytes": 64 * 1024 * 1024,
                 "workspace_quota_enabled": True,
                 "workspace_quota_bytes": 512 * 1024 * 1024,
@@ -263,7 +237,6 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(result["gitlab"]["token"], secret)
         self.assertNotEqual(result["gitlab"]["token_fingerprint"], secret)
         self.assertEqual(result["runtime"]["permission_mode"], "ask")
-        self.assertEqual(result["rate_limit"]["max"], 123)
         self.assertEqual(result["upload"]["max_bytes"], 64 * 1024 * 1024)
         self.assertTrue(result["workspace"]["quota_enabled"])
 
@@ -278,7 +251,6 @@ class DownloadTests(unittest.TestCase):
             "gitlab_base_url": original["gitlab"]["base_url"] or "",
             "gitlab_project_path": original["gitlab"]["project_path"] or "",
             "permission_mode": original["runtime"]["permission_mode"],
-            "rate_limit_max": original["rate_limit"]["max"],
             "upload_max_bytes": original["upload"]["max_bytes"],
             "workspace_quota_enabled": original["workspace"]["quota_enabled"],
             "workspace_quota_bytes": original["workspace"]["quota_bytes"],

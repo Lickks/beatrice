@@ -35,9 +35,6 @@ type FormState = {
   maxLiveSessions: string;
   sessionIdleMinutes: string;
   reapIntervalSeconds: string;
-  rateLimitEnabled: boolean;
-  rateLimitMax: string;
-  rateLimitWindowSeconds: string;
   uploadMaxMb: string;
   workspaceQuotaEnabled: boolean;
   workspaceQuotaMb: string;
@@ -116,9 +113,6 @@ function toForm(settings: ControlSettings): FormState {
     maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
     sessionIdleMinutes: String(Math.round((settings.ccmgr?.session_idle_ms ?? 1_800_000) / 60_000)),
     reapIntervalSeconds: String(Math.round((settings.ccmgr?.idle_reap_interval_ms ?? 60_000) / 1000)),
-    rateLimitEnabled: settings.rate_limit?.enabled !== false,
-    rateLimitMax: String(settings.rate_limit?.max ?? 120),
-    rateLimitWindowSeconds: String(settings.rate_limit?.window_sec ?? 60),
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
     workspaceQuotaMb: String(Math.round((settings.workspace?.quota_bytes ?? 5 * 1024 * 1024 * 1024) / 1024 / 1024)),
@@ -372,9 +366,6 @@ export default function SettingsPage() {
     event.preventDefault();
     try {
       void save({
-        rate_limit_enabled: form.rateLimitEnabled,
-        rate_limit_max: positiveNumber(form.rateLimitMax, "限流请求数"),
-        rate_limit_window_sec: positiveNumber(form.rateLimitWindowSeconds, "限流窗口"),
         upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
         workspace_quota_enabled: form.workspaceQuotaEnabled,
         workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
@@ -587,7 +578,7 @@ export default function SettingsPage() {
     {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>默认权限模式<select value={form.permissionMode} onChange={(event) => setField("permissionMode", event.target.value)} disabled={busy}>{permissionModes.map((mode) => <option key={mode} value={mode}>{PERMISSION_LABELS[mode] || mode}</option>)}</select></label><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
       </form>}
 
-    {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>限流、上传与工作区</h3><div className="row"><label className="checkbox-inline"><input type="checkbox" checked={form.rateLimitEnabled} onChange={(event) => setField("rateLimitEnabled", event.target.checked)} />启用 RPC 限流</label><label>窗口内最大请求<input type="number" min="1" max="10000" value={form.rateLimitMax} onChange={(event) => setField("rateLimitMax", event.target.value)} /></label><label>窗口秒数<input type="number" min="1" max="3600" value={form.rateLimitWindowSeconds} onChange={(event) => setField("rateLimitWindowSeconds", event.target.value)} /></label><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
+    {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}

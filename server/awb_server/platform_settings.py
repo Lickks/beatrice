@@ -26,9 +26,6 @@ KEY_PERMISSION = "runtime.permission_mode"
 KEY_CCMGR_MAX = "ccmgr.max_live_sessions"
 KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
 KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
-KEY_RL_ENABLED = "rate_limit.enabled"
-KEY_RL_MAX = "rate_limit.max"
-KEY_RL_WINDOW = "rate_limit.window_sec"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_MODEL_OVERRIDES = "models.overrides"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
@@ -273,69 +270,6 @@ def ccmgr_idle_reap_interval_ms() -> int:
         except ValueError:
             pass
     return 60_000
-
-
-def rate_limit_enabled() -> bool:
-    raw = _unwrap(_read(KEY_RL_ENABLED))
-    if isinstance(raw, bool):
-        return raw
-    if raw is not None:
-        text = str(raw).strip().lower()
-        if text in ("1", "true", "yes", "on"):
-            return True
-        if text in ("0", "false", "no", "off"):
-            return False
-    boot = _settings_attr("rate_limit_enabled")
-    if boot is not None:
-        return bool(boot)
-    env = _env_str("AWB_RATE_LIMIT_ENABLED")
-    if env:
-        return env.lower() not in ("0", "false", "no", "off")
-    return True
-
-
-def rate_limit_max() -> int:
-    raw = _unwrap(_read(KEY_RL_MAX))
-    if raw is not None:
-        try:
-            return max(1, min(10_000, int(raw)))
-        except (TypeError, ValueError):
-            pass
-    boot = _settings_attr("rate_limit_max")
-    if boot is not None:
-        try:
-            return max(1, int(boot))
-        except (TypeError, ValueError):
-            pass
-    env = _env_str("AWB_RATE_LIMIT_MAX")
-    if env:
-        try:
-            return max(1, min(10_000, int(env)))
-        except ValueError:
-            pass
-    return 120
-
-
-def rate_limit_window_sec() -> float:
-    raw = _unwrap(_read(KEY_RL_WINDOW))
-    if raw is not None:
-        try:
-            return max(1.0, min(3600.0, float(raw)))
-        except (TypeError, ValueError):
-            pass
-    boot = _settings_attr("rate_limit_window_sec")
-    if boot is not None:
-        try:
-            return max(1.0, float(boot))
-        except (TypeError, ValueError):
-            pass
-    env = _env_str("AWB_RATE_LIMIT_WINDOW_SEC")
-    if env:
-        try:
-            return max(1.0, min(3600.0, float(env)))
-        except ValueError:
-            pass
-    return 60.0
 
 
 def upload_max_bytes() -> int:
@@ -710,11 +644,6 @@ def snapshot() -> dict[str, Any]:
             "session_idle_ms": ccmgr_session_idle_ms(),
             "idle_reap_interval_ms": ccmgr_idle_reap_interval_ms(),
         },
-        "rate_limit": {
-            "enabled": rate_limit_enabled(),
-            "max": rate_limit_max(),
-            "window_sec": rate_limit_window_sec(),
-        },
         "upload": {
             "max_bytes": upload_max_bytes(),
         },
@@ -762,11 +691,6 @@ def snapshot() -> dict[str, Any]:
                         "AWB_CC_MGR_IDLE_REAP_INTERVAL_MS", "CC_MGR_IDLE_REAP_INTERVAL_MS"
                     )
                 ),
-            ),
-            "rate_limit": _source(
-                KEY_RL_ENABLED,
-                _settings_attr("rate_limit_enabled") is not None
-                or bool(_env_str("AWB_RATE_LIMIT_ENABLED")),
             ),
             "upload_max_bytes": _source(
                 KEY_UPLOAD_MAX,
@@ -873,29 +797,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             raise ValueError("ccmgr_idle_reap_interval_ms must be 1000-3600000")
         _write(KEY_CCMGR_REAP, n, actor=actor)
         changed.append("ccmgr_idle_reap_interval_ms")
-
-    if "rate_limit_enabled" in patch and patch["rate_limit_enabled"] is not None:
-        raw = patch["rate_limit_enabled"]
-        if isinstance(raw, bool):
-            enabled = raw
-        else:
-            enabled = str(raw).strip().lower() not in ("0", "false", "no", "off")
-        _write(KEY_RL_ENABLED, enabled, actor=actor)
-        changed.append("rate_limit_enabled")
-
-    if "rate_limit_max" in patch and patch["rate_limit_max"] is not None:
-        n = int(patch["rate_limit_max"])
-        if n < 1 or n > 10_000:
-            raise ValueError("rate_limit_max must be 1-10000")
-        _write(KEY_RL_MAX, n, actor=actor)
-        changed.append("rate_limit_max")
-
-    if "rate_limit_window_sec" in patch and patch["rate_limit_window_sec"] is not None:
-        n = float(patch["rate_limit_window_sec"])
-        if n < 1 or n > 3600:
-            raise ValueError("rate_limit_window_sec must be 1-3600")
-        _write(KEY_RL_WINDOW, n, actor=actor)
-        changed.append("rate_limit_window_sec")
 
     if "upload_max_bytes" in patch and patch["upload_max_bytes"] is not None:
         n = int(patch["upload_max_bytes"])
@@ -1004,27 +905,18 @@ def apply_to_environ() -> None:
     os.environ["CC_MGR_MAX_LIVE_SESSIONS"] = str(ccmgr_max_live_sessions())
     os.environ["CC_MGR_SESSION_IDLE_MS"] = str(ccmgr_session_idle_ms())
     os.environ["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ccmgr_idle_reap_interval_ms())
-    os.environ["AWB_RATE_LIMIT_ENABLED"] = "true" if rate_limit_enabled() else "false"
-    os.environ["AWB_RATE_LIMIT_MAX"] = str(rate_limit_max())
-    os.environ["AWB_RATE_LIMIT_WINDOW_SEC"] = str(int(rate_limit_window_sec()))
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_BYTES"] = str(workspace_quota_bytes())
 
 
-def apply_live(*, settings: Any | None = None, limiter: Any | None = None, admin: Any | None = None) -> None:
-    """Mutate in-process Settings / limiter / AdminService without restart."""
+def apply_live(*, settings: Any | None = None, admin: Any | None = None) -> None:
+    """Mutate in-process Settings / AdminService without restart."""
     target = settings if settings is not None else _settings
     if target is not None:
         target.public_base_url = public_base_url()
-        target.rate_limit_enabled = rate_limit_enabled()
-        target.rate_limit_max = rate_limit_max()
-        target.rate_limit_window_sec = rate_limit_window_sec()
         target.upload_max_bytes = upload_max_bytes()
         target.workspace_quota_enabled = workspace_quota_enabled()
         target.workspace_quota_bytes = workspace_quota_bytes()
-    if limiter is not None:
-        limiter.max_calls = rate_limit_max()
-        limiter.window_sec = rate_limit_window_sec()
     if admin is not None:
         admin.public_base_url = public_base_url()

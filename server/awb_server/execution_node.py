@@ -25,7 +25,6 @@ from .node_agent import NodeAgent
 from .node_ops import NodeOperations, NodeOpsError, UserProjectionStore
 from .node_tokens import NodeTokenError, NodeTokenVerifier
 from .process_registry import ProcessRegistry
-from .rate_limit import RateLimiter
 from .resource_snapshot import ResourceSnapshotService
 from .rpc import RpcError, RpcRouter
 from .secret_filter import redact_text
@@ -133,11 +132,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     procs = ProcessRegistry()
     ccmgr = CcMgrHost(settings)
     term_host = TermHost(settings, store)
-    limiter = RateLimiter(max_calls=platset.rate_limit_max(), window_sec=platset.rate_limit_window_sec())
-    platset.apply_live(settings=settings, limiter=limiter)
-    # 用量上报单独一个宽桶：跟文件浏览 / git 状态挤同一个通用桶时，忙的会话会被 429
-    # 打回，而上报是 fire-and-forget，丢一条就永远补不回来，账目直接对不上。
-    usage_limiter = RateLimiter(max_calls=600, window_sec=60.0)
+    platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()
     router = RpcRouter(store, ccmgr=ccmgr, settings=settings)
     resources = ResourceSnapshotService(store, settings, ccmgr)
@@ -149,7 +144,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ccmgr=ccmgr,
         process_registry=procs,
     )
-    admin.limiter = limiter
     node_ops = NodeOperations(
         store,
         projections=projections,
@@ -218,12 +212,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             ):
                 return {"sub": "local-node-cli", "node_id": node_id, "aud": "local-node-ops"}
             raise HTTPException(status_code=401, detail={"error": str(error), "code": "auth_node_admin_invalid"}) from error
-
-    def _allowed(request: Request, ctx: AuthContext, bucket: RateLimiter | None = None) -> bool:
-        if not settings.rate_limit_enabled:
-            return True
-        key = f"op:{ctx.operator.id}" if ctx.operator else f"ip:{request.client.host if request.client else 'anon'}"
-        return (bucket or limiter).allow(key)
 
     def _error(error: RpcError) -> JSONResponse:
         return JSONResponse(status_code=error.http_status if error.http_status >= 400 else 400, content={"error": error.message, "code": error.code})
@@ -317,8 +305,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.post("/rpc")
     def rpc(request: Request, payload: RpcBody, ctx: AuthContext = Depends(execution_auth)) -> Any:
-        if not _allowed(request, ctx, usage_limiter if payload.method == "usage_report" else None):
-            return JSONResponse(status_code=429, content={"error": "rate limit exceeded", "code": "rate_limited"})
         try:
             return {"result": router.dispatch(ctx, payload.method, payload.params)}
         except RpcError as e:
@@ -336,8 +322,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         file: UploadFile = File(...),
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
-        if not _allowed(request, ctx):
-            return JSONResponse(status_code=429, content={"error": "rate limit exceeded", "code": "rate_limited"})
         try:
             root = router._workspace_root(ctx, {"workspace": workspace})
             rel = (path or "").replace("\\", "/").lstrip("/")
@@ -377,8 +361,6 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         path: str = Query(...),
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
-        if not _allowed(request, ctx):
-            return JSONResponse(status_code=429, content={"error": "rate limit exceeded", "code": "rate_limited"})
         try:
             root = router._workspace_root(ctx, {"workspace": workspace})
             if not path or path in (".", "/"):

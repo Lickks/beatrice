@@ -367,7 +367,6 @@ export type ControlSettings = {
     session_idle_ms?: number;
     idle_reap_interval_ms?: number;
   };
-  rate_limit?: { enabled?: boolean; max?: number; window_sec?: number };
   upload?: { max_bytes?: number };
   workspace?: {
     quota_enabled?: boolean;
@@ -421,9 +420,6 @@ export type ControlSettingsPatch = {
   ccmgr_max_live_sessions?: number;
   ccmgr_session_idle_ms?: number;
   ccmgr_idle_reap_interval_ms?: number;
-  rate_limit_enabled?: boolean;
-  rate_limit_max?: number;
-  rate_limit_window_sec?: number;
   upload_max_bytes?: number;
   workspace_quota_enabled?: boolean;
   workspace_quota_bytes?: number;

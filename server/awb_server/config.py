@@ -50,9 +50,6 @@ class Settings:
     node_heartbeat_interval_sec: float = 15.0
     node_offline_after_sec: float = 60.0
     # Phase 5 hardening
-    rate_limit_enabled: bool = True
-    rate_limit_max: int = 120
-    rate_limit_window_sec: float = 60.0
     orphan_max_age_sec: float = 3600.0
     orphan_reap_interval_sec: float = 60.0
     # cc-mgr (Node Claude SDK) hosting — original remote Claude path.
@@ -178,10 +175,6 @@ def load_settings(
                 return False
         raise ValueError(f"{name} must be a boolean (true/false, yes/no, on/off, or 1/0)")
 
-    rate_limit_enabled_raw = os.environ.get("AWB_RATE_LIMIT_ENABLED")
-    if rate_limit_enabled_raw is None:
-        rate_limit_enabled_raw = cfg.get("rate_limit_enabled", Settings.rate_limit_enabled)
-
     s = Settings(
         host=str(host or os.environ.get("AWB_HOST") or cfg.get("host") or Settings.host),
         port=int(port or os.environ.get("AWB_PORT") or cfg.get("port") or Settings.port),
@@ -196,18 +189,6 @@ def load_settings(
             or os.environ.get("AWB_ADMIN_TOKEN")
             or cfg.get("admin_token")
             or Settings.admin_token
-        ),
-        rate_limit_enabled=parse_bool(
-            rate_limit_enabled_raw,
-            name="AWB_RATE_LIMIT_ENABLED/rate_limit_enabled",
-        ),
-        rate_limit_max=int(
-            os.environ.get("AWB_RATE_LIMIT_MAX") or cfg.get("rate_limit_max") or Settings.rate_limit_max
-        ),
-        rate_limit_window_sec=float(
-            os.environ.get("AWB_RATE_LIMIT_WINDOW_SEC")
-            or cfg.get("rate_limit_window_sec")
-            or Settings.rate_limit_window_sec
         ),
         orphan_max_age_sec=float(
             os.environ.get("AWB_ORPHAN_MAX_AGE_SEC")

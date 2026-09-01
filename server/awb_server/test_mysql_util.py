@@ -86,7 +86,6 @@ def settings_and_signer_for_test(
         mysql_user=cfg.user,
         mysql_password=cfg.password,
         mysql_database=cfg.database,
-        rate_limit_enabled=False,
     )
     return settings, signer
 

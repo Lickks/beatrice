@@ -118,7 +118,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 | Control Plane Admin Web 建号 / 节点归属 / 用量 / 设置 | 完成 |
 | 账号密码登录、Node token 刷新与登出 | 完成 |
 | 建号自动 **OS 用户 + 目录树 provision**（Linux） | 完成 |
-| 限流 / 即时吊销 / 孤儿进程回收 | 完成 |
+| 即时吊销 / 孤儿进程回收 | 完成 |
 | 文件夹上传（zip 管道 + `fs_extract_archive`） | 完成 |
 | 审计子系统（`audit_events` / 审计页） | **已移除** |
 | 正式上线交付（CP/Node 镜像 / 数据库 SQL / HTTP CP） | 完成 |
@@ -157,7 +157,7 @@ bash scripts/smoke_mvp_all.sh
 ```bash
 python server/smoke_fs.py                      # SMOKE_FS_OK
 python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-python scripts/smoke_awb_hardening.py          # 限流/吊销/回收
+python scripts/smoke_awb_hardening.py          # 吊销/回收
 node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 ```
 
