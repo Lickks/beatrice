@@ -318,10 +318,14 @@ export default function SettingsPage() {
     const patch: ControlSettingsPatch = {
       auth_mode: form.authMode,
       gateway_base_url: form.gatewayUrl.trim(),
-      oneshot_model: form.oneshotModel.trim(),
     };
     if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
     void save(patch, "认证模式已保存");
+  };
+
+  const saveOneshot = (event: FormEvent) => {
+    event.preventDefault();
+    void save({ oneshot_model: form.oneshotModel.trim() }, "辅助模型已保存");
   };
 
   const saveGitlab = (event: FormEvent) => {
@@ -529,8 +533,6 @@ export default function SettingsPage() {
     {tab === "models" && <>
       <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3><div className="row">
         <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
-        <label>辅助模型<input list="global-models" value={form.oneshotModel} onChange={(event) => setField("oneshotModel", event.target.value)} placeholder="留空 = 自动挑最轻量的" /><small>起标题 / 任务摘要 / help / 审阅这类碎活用。留空时按网关清单里的轻量档自动排候选；指定后它排最前，仍保留兜底。</small></label>
-        <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
       </div>
       {isGatewayMode && <div className="row" style={{ marginTop: ".8rem" }}>
         <label style={{ flex: 1, minWidth: 260 }}>网关 Base URL<input value={form.gatewayUrl} onChange={(event) => setField("gatewayUrl", event.target.value)} placeholder="https://gateway.example.com" /></label>
@@ -538,6 +540,12 @@ export default function SettingsPage() {
       </div>}
       <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
       <p className="muted">{isGatewayMode ? "网关只用于开发联调。保存后下方目录只显示网关模型。" : "生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再保存为节点订阅认证。凭据不在这里填写。"}</p></form>
+      <form className="panel" onSubmit={saveOneshot}><h3>辅助模型</h3><div className="row">
+        <label style={{ flex: 1, minWidth: 260 }}>辅助模型<input list="global-models" value={form.oneshotModel} onChange={(event) => setField("oneshotModel", event.target.value)} placeholder="留空 = 自动挑最轻量的" /></label>
+        <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
+        <button type="submit" disabled={busy}>保存辅助模型</button>
+      </div>
+      <p className="muted">起标题 / 任务摘要 / help / 审阅这类碎活用。留空时按目录里的轻量档自动排候选；指定后它排最前，仍保留兜底。选中后要按「保存辅助模型」才生效。</p></form>
       <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}停用的模型客户端看不到也选不到，管理端仍然列出，可随时启用。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
