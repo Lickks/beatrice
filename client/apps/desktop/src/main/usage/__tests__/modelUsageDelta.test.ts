@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ClaudeOutputLagTimingGuard,
+  buildObservedTurnUsageByModel,
   computeModelUsageDeltas,
-  consumeUsageBaselineStale,
-  markUsageBaselineStale,
   type ModelUsageCumulative,
   type ModelUsageDeltaEntry,
 } from '../modelUsageDelta';
@@ -21,7 +20,7 @@ function snap(over: Partial<ModelUsageCumulative> = {}): ModelUsageCumulative {
 }
 
 describe('computeModelUsageDeltas', () => {
-  it('first report: full cumulative becomes the delta', () => {
+  it('首份报告说不清是不是全新起、又没有实测分段: 只立基线不记账', () => {
     const { next, deltas } = computeModelUsageDeltas(undefined, {
       'claude-opus-4-8': {
         costUSD: 0.5,
@@ -31,16 +30,7 @@ describe('computeModelUsageDeltas', () => {
         cacheCreationInputTokens: 400,
       },
     });
-    expect(deltas).toEqual([
-      {
-        model: 'claude-opus-4-8',
-        costUsdDelta: 0.5,
-        inputTokensDelta: 100,
-        outputTokensDelta: 200,
-        cacheReadTokensDelta: 3000,
-        cacheCreateTokensDelta: 400,
-      },
-    ]);
+    expect(deltas).toEqual([]);
     expect(next.get('claude-opus-4-8')).toEqual(snap({
       costUSD: 0.5,
       inputTokens: 100,
@@ -67,23 +57,22 @@ describe('computeModelUsageDeltas', () => {
     ]);
   });
 
-  it('cumulative reset (subprocess respawn): rebase from zero, no negative delta', () => {
+  it('累计值归零 (子进程重 spawn): 重新立基线, 不产生负数也不硬认这份累计', () => {
     const prev = new Map([['m', snap({ costUSD: 2, inputTokens: 1000, outputTokens: 500 })]]);
-    const { next, deltas } = computeModelUsageDeltas(prev, {
+    const cur = {
       m: { costUSD: 0.1, inputTokens: 50, outputTokens: 30, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
-    });
-    // 归零后整体 rebase: 本次累计全额计入 (而不是部分字段钳 0 的混合口径)
-    expect(deltas).toEqual([
-      {
-        model: 'm',
-        costUsdDelta: 0.1,
-        inputTokensDelta: 50,
-        outputTokensDelta: 30,
-        cacheReadTokensDelta: 0,
-        cacheCreateTokensDelta: 0,
-      },
-    ]);
+    };
+    const { next, deltas } = computeModelUsageDeltas(prev, cur);
+    expect(deltas).toEqual([]);
     expect(next.get('m')!.costUSD).toBe(0.1);
+
+    // 有实测分段时同一份数据照常记账 —— 归零轮不会白丢。
+    const observed = new Map([
+      ['m', { inputTokens: 50, outputTokens: 30, cacheReadTokens: 0, cacheCreateTokens: 0 }],
+    ]);
+    const { deltas: rescued } = computeModelUsageDeltas(prev, cur, observed);
+    expect(rescued[0].inputTokensDelta).toBe(50);
+    expect(rescued[0].costUsdDelta).toBe(0.1);
   });
 
   it('multi-model: independent deltas, unchanged model omitted', () => {
@@ -98,12 +87,13 @@ describe('computeModelUsageDeltas', () => {
     expect(deltas.map((d) => d.model)).toEqual(['a']);
   });
 
-  it('model absent from current report keeps its previous snapshot', () => {
+  it('本次没报的模型保留旧快照, 新出现的模型先立基线', () => {
     const prev = new Map([['stale', snap({ costUSD: 3 })]]);
     const { next, deltas } = computeModelUsageDeltas(prev, {
       fresh: { costUSD: 0.2, inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
     });
-    expect(deltas.map((d) => d.model)).toEqual(['fresh']);
+    expect(deltas).toEqual([]);
+    expect(next.get('fresh')!.costUSD).toBe(0.2);
     expect(next.get('stale')).toEqual(snap({ costUSD: 3 }));
   });
 
@@ -116,32 +106,108 @@ describe('computeModelUsageDeltas', () => {
   });
 });
 
-describe('usage baseline stale marker (reattach)', () => {
-  /** register.ts 的判定原样搬过来: 标记必须无条件消费掉, 才不会赖到下一轮。 */
-  function decide(sessionId: string, hasInMemoryBaseline: boolean): boolean {
-    return consumeUsageBaselineStale(sessionId) && !hasInMemoryBaseline;
-  }
+describe('没有基线时的三档取值 (重启后 attach 回活着的会话)', () => {
+  /** 桌面重启后 attach 回来: 累计值含整条会话, 3 轮下来 17.5 万。 */
+  const wholeSession = {
+    'grok-4.6[1m]': {
+      costUSD: 1.5,
+      inputTokens: 140000,
+      outputTokens: 181,
+      cacheReadInputTokens: 35000,
+      cacheCreationInputTokens: 0,
+    },
+  };
+  /** 本轮实测: translator 按请求攒的分段, 只含这一轮。 */
+  const observed = new Map([
+    ['grok-4.6', { inputTokens: 34958, outputTokens: 3, cacheReadTokens: 34816, cacheCreateTokens: 0 }],
+  ]);
 
-  it('reattach without an in-memory baseline: skip this turn, and only this turn', () => {
-    markUsageBaselineStale('sess-1');
-    expect(decide('sess-1', false)).toBe(true);
-    // 立完基线后的下一轮照常记账。
-    expect(decide('sess-1', true)).toBe(false);
+  it('全新起的 query: 累计值就是本轮, 全额计入', () => {
+    const { deltas } = computeModelUsageDeltas(undefined, wholeSession, undefined, {
+      cumulativeStartsAtZero: true,
+    });
+    expect(deltas[0].inputTokensDelta).toBe(140000);
+    expect(deltas[0].costUsdDelta).toBe(1.5);
   });
 
-  it('in-process reattach keeps its baseline: the turn is still billed', () => {
-    markUsageBaselineStale('sess-2');
-    expect(decide('sess-2', true)).toBe(false);
+  it('重连 + 有实测分段: 用实测值, 不碰那份累计值', () => {
+    const { deltas } = computeModelUsageDeltas(undefined, wholeSession, observed, {
+      cumulativeStartsAtZero: false,
+    });
+    expect(deltas[0].inputTokensDelta).toBe(34958);
+    expect(deltas[0].cacheReadTokensDelta).toBe(34816);
+    // 费用没有分段口径, 实测与累计又对不上 → 记 0, 不把整条会话的钱算进这一轮
+    expect(deltas[0].costUsdDelta).toBe(0);
   });
 
-  it('a session that never reattached is never skipped', () => {
-    expect(decide('sess-3', false)).toBe(false);
+  it('重连 + 没有实测分段: 整轮跳过, 绝不重记整条会话', () => {
+    const { next, deltas } = computeModelUsageDeltas(undefined, wholeSession, undefined, {
+      cumulativeStartsAtZero: false,
+    });
+    expect(deltas).toEqual([]);
+    // 基线已立好, 下一轮照常按差值记账
+    const { deltas: nextTurn } = computeModelUsageDeltas(next, {
+      'grok-4.6[1m]': {
+        costUSD: 1.6,
+        inputTokens: 175000,
+        outputTokens: 200,
+        cacheReadInputTokens: 35000,
+        cacheCreationInputTokens: 0,
+      },
+    });
+    expect(nextTurn[0].inputTokensDelta).toBe(35000);
   });
 
-  it('closing a session clears a mark it never used', () => {
-    markUsageBaselineStale('sess-4');
-    consumeUsageBaselineStale('sess-4'); // session close 的清账
-    expect(decide('sess-4', false)).toBe(false);
+  it('分段与累计逐桶相等时才认那笔钱', () => {
+    const single = {
+      'grok-4.6': {
+        costUSD: 0.2,
+        inputTokens: 100,
+        outputTokens: 10,
+        cacheReadInputTokens: 5,
+        cacheCreationInputTokens: 1,
+      },
+    };
+    const exact = new Map([
+      ['grok-4.6', { inputTokens: 100, outputTokens: 10, cacheReadTokens: 5, cacheCreateTokens: 1 }],
+    ]);
+    const { deltas } = computeModelUsageDeltas(undefined, single, exact, {
+      cumulativeStartsAtZero: false,
+    });
+    expect(deltas[0].costUsdDelta).toBe(0.2);
+  });
+});
+
+describe('buildObservedTurnUsageByModel', () => {
+  const seg = (over = {}) => ({
+    model: 'grok-4.6[1m]',
+    inputTokens: 10,
+    outputTokens: 2,
+    cacheReadTokens: 1,
+    cacheCreateTokens: 0,
+    ...over,
+  });
+
+  it('按模型合并, 并去掉网关路由后缀', () => {
+    const m = buildObservedTurnUsageByModel([seg(), seg()], true);
+    expect(m?.get('grok-4.6')).toEqual({
+      inputTokens: 20,
+      outputTokens: 4,
+      cacheReadTokens: 2,
+      cacheCreateTokens: 0,
+    });
+  });
+
+  it('分段不完整时不给值 (退回累计差口径)', () => {
+    expect(buildObservedTurnUsageByModel([seg()], false)).toBeUndefined();
+  });
+
+  it('任一分段说不清模型就整份作废', () => {
+    expect(buildObservedTurnUsageByModel([seg(), seg({ model: undefined })], true)).toBeUndefined();
+  });
+
+  it('空分段不给值', () => {
+    expect(buildObservedTurnUsageByModel([], true)).toBeUndefined();
   });
 });
 

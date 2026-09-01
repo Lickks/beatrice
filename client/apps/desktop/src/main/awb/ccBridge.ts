@@ -27,7 +27,6 @@ import type {
 } from '@cindy/maker-cc-manager';
 
 import { createLogger } from '../logger.js';
-import { markUsageBaselineStale } from '../usage/modelUsageDelta.js';
 import { refreshAwbSession } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
 
@@ -621,9 +620,6 @@ export async function openAwbCcManagerSession(opts: {
       });
 
   if (existing) {
-    // 这个 query 的 modelUsage / total_cost_usd 累计值是从会话开头攒的, 而做减法的
-    // 基线随上一个主进程一起没了 —— 不标记的话下一轮会把整条会话重记一遍。
-    markUsageBaselineStale(opts.sessionId);
     log.info('awb cc-mgr: reattached to existing session', { sessionId: opts.sessionId });
   }
 

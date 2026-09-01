@@ -24,30 +24,14 @@
  * ## 重连回来的会话没有基线
  *
  * cc-mgr daemon 是 setsid 持久化的, 桌面关掉它不死; 应用重启后 attach 回同一个还活着
- * 的 query (awb/ccBridge.ts 与 maker-host/cc-manager-client.ts 的 start-vs-attach)。
- * 那个子进程的累计值一路涨着, 而基线只活在上一个主进程的内存里 —— 拿 0 当基线, 这条
- * 会话重启前的全部 token 会被当成"这一轮"再记一遍。attach 时标记会话, 见
- * markUsageBaselineStale / consumeUsageBaselineStale。
+ * 的 query。那个子进程的累计值一路涨着, 而基线只活在上一个主进程的内存里 —— 拿 0 当
+ * 基线, 这条会话重启前的全部 token 会被当成"这一轮"再记一遍。两个来源解决它:
+ *   - done 事件的 modelUsageCumulativeStartsAtZero: 这个 query 是不是全新起的;
+ *   - done 事件的 usageSegments: 本轮各次请求的实测用量, 与累计值互相独立。
+ * 判定逻辑见 computeModelUsageDeltas 里的三档注释。
  *
- * 计算是纯函数、零 Electron 依赖 — 可直接单测; 只有 stale 标记是模块级状态
- * (跨 transport 传一个 bool, 单主进程内共享)。
+ * 纯函数、零 Electron 依赖 — 可直接单测。
  */
-
-/**
- * 重连到 daemon 上还活着的会话时打的标记: 这条会话在本进程里没有累计基线,
- * 下一轮的 delta 不可信 (会把整条会话重记一遍)。
- */
-const staleUsageBaselineSessions = new Set<string>();
-
-/** attach 到已存在的活会话时调用 (start / 全新会话不要调)。 */
-export function markUsageBaselineStale(sessionId: string): void {
-  staleUsageBaselineSessions.add(sessionId);
-}
-
-/** 一次性读取并清除标记; 会话关闭时也调它来清账 (返回值可忽略)。 */
-export function consumeUsageBaselineStale(sessionId: string): boolean {
-  return staleUsageBaselineSessions.delete(sessionId);
-}
 
 /** SDK modelUsage 单模型条目里我们关心的字段 (其余忽略)。 */
 export interface ModelUsageCumulative {
@@ -56,6 +40,17 @@ export interface ModelUsageCumulative {
   outputTokens: number;
   cacheReadInputTokens: number;
   cacheCreationInputTokens: number;
+}
+
+/**
+ * 本轮**实际观测到**的单模型用量 —— 来自 translator 按请求攒的 usageSegments,
+ * 与 SDK 那份子进程累计值互相独立。没有基线时用它顶上, 就不必整轮跳过。
+ */
+export interface ObservedModelTurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreateTokens: number;
 }
 
 /** 单模型 per-turn 增量。 */
@@ -89,12 +84,17 @@ function sanitize(raw: unknown): ModelUsageCumulative {
  *
  * @param prev    该 session 上次记录的累计快照 (首个 turn 传 undefined)
  * @param current SDK done 事件的 modelUsage (原始, 未清洗)
+ * @param observedTurnUsage 本轮按请求实测的用量 (usageSegments 完整时才传); 没有基线
+ *                时用它顶上, 避免整轮跳过
+ * @param options cumulativeStartsAtZero = 这个 query 是全新起的, 累计值本身就只含本轮
  * @returns next  = 本次累计快照 (调用方存回 map, 供下个 turn 用)
  *          deltas = 有增量的模型列表 (全 0 的模型不出现)
  */
 export function computeModelUsageDeltas(
   prev: Map<string, ModelUsageCumulative> | undefined,
   current: Record<string, unknown>,
+  observedTurnUsage?: ReadonlyMap<string, ObservedModelTurnUsage>,
+  options: { cumulativeStartsAtZero?: boolean } = {},
 ): { next: Map<string, ModelUsageCumulative>; deltas: ModelUsageDeltaEntry[] } {
   const next = new Map<string, ModelUsageCumulative>();
   const deltas: ModelUsageDeltaEntry[] = [];
@@ -113,17 +113,49 @@ export function computeModelUsageDeltas(
         cum.outputTokens < last.outputTokens ||
         cum.cacheReadInputTokens < last.cacheReadInputTokens ||
         cum.cacheCreationInputTokens < last.cacheCreationInputTokens);
-    const base = reset || last === undefined
-      ? { costUSD: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }
+    // 没有可用基线 (首轮, 或子进程重 spawn 归零)。这时累计值可能只含本轮, 也可能
+    // 含整条会话 —— 桌面重启后 attach 回还活着的 query 就是后者。分三档:
+    //   1. cumulativeStartsAtZero: 全新起的 query, 累计值本身就是本轮, 直接认;
+    //   2. 有实测分段: 用实测值, 与累计值无关 —— 重连那一轮的量因此不会丢;
+    //   3. 都没有: 基线取当前累计 (delta = 0), 少记这一轮, 也绝不把整条会话重记一遍。
+    const unbaselined = reset || last === undefined;
+    const cumulativeStartsAtZero = options.cumulativeStartsAtZero === true;
+    const observed =
+      observedTurnUsage?.get(model) ?? observedTurnUsage?.get(model.replace(/\[[^\]]*\]\s*$/, ''));
+    const observedMatchesCumulative =
+      observed !== undefined &&
+      cum.inputTokens === observed.inputTokens &&
+      cum.outputTokens === observed.outputTokens &&
+      cum.cacheReadInputTokens === observed.cacheReadTokens &&
+      cum.cacheCreationInputTokens === observed.cacheCreateTokens;
+    const base = unbaselined
+      ? cumulativeStartsAtZero
+        ? { costUSD: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }
+        : cum
       : last;
+    const useObserved = observed !== undefined && unbaselined && !cumulativeStartsAtZero;
 
     const entry: ModelUsageDeltaEntry = {
       model,
-      costUsdDelta: Math.max(0, cum.costUSD - base.costUSD),
-      inputTokensDelta: Math.max(0, cum.inputTokens - base.inputTokens),
-      outputTokensDelta: Math.max(0, cum.outputTokens - base.outputTokens),
-      cacheReadTokensDelta: Math.max(0, cum.cacheReadInputTokens - base.cacheReadInputTokens),
-      cacheCreateTokensDelta: Math.max(0, cum.cacheCreationInputTokens - base.cacheCreationInputTokens),
+      // 费用没有分段口径可用: 只有"全新起"或"实测与累计逐桶相等"才敢认这笔钱,
+      // 否则记 0 —— 宁可漏一轮的钱, 不把整条会话的钱记到一轮上。
+      costUsdDelta: unbaselined
+        ? cumulativeStartsAtZero || observedMatchesCumulative
+          ? cum.costUSD
+          : 0
+        : Math.max(0, cum.costUSD - base.costUSD),
+      inputTokensDelta: useObserved
+        ? observed.inputTokens
+        : Math.max(0, cum.inputTokens - base.inputTokens),
+      outputTokensDelta: useObserved
+        ? observed.outputTokens
+        : Math.max(0, cum.outputTokens - base.outputTokens),
+      cacheReadTokensDelta: useObserved
+        ? observed.cacheReadTokens
+        : Math.max(0, cum.cacheReadInputTokens - base.cacheReadInputTokens),
+      cacheCreateTokensDelta: useObserved
+        ? observed.cacheCreateTokens
+        : Math.max(0, cum.cacheCreationInputTokens - base.cacheCreationInputTokens),
     };
     next.set(model, cum);
     if (
@@ -211,4 +243,41 @@ export class ClaudeOutputLagTimingGuard {
     this.suppressCurrentTurnBySession.delete(sessionId);
     this.detectedInCurrentTurnBySession.delete(sessionId);
   }
+}
+
+/**
+ * 把 done 事件里的 usageSegments 按模型归并成"本轮实测用量"。
+ *
+ * fail closed: 分段不完整 (translator 已判定合计对不上 result)、不是数组、为空、
+ * 或有任何一段说不清自己跑的是哪个模型 —— 一律返回 undefined, 让调用方退回累计差
+ * 的保守口径。宁可少记一轮, 不拿一份说不清归属的数去顶账。
+ *
+ * key 去掉网关路由后缀 (如 `[1m]`): modelUsage 的 key 带后缀而流事件里的模型名
+ * 通常不带, computeModelUsageDeltas 查表时会用去后缀的名字兜一次。
+ */
+export function buildObservedTurnUsageByModel(
+  segments: unknown,
+  complete: boolean,
+): ReadonlyMap<string, ObservedModelTurnUsage> | undefined {
+  if (!complete || !Array.isArray(segments) || segments.length === 0) return undefined;
+  const byModel = new Map<string, ObservedModelTurnUsage>();
+  for (const raw of segments) {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const seg = raw as Record<string, unknown>;
+    const model = typeof seg.model === 'string' ? seg.model.replace(/\[[^\]]*\]\s*$/, '') : '';
+    if (!model) return undefined;
+    const prev = byModel.get(model) ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreateTokens: 0,
+    };
+    byModel.set(model, {
+      inputTokens: prev.inputTokens + num(seg.inputTokens),
+      outputTokens: prev.outputTokens + num(seg.outputTokens),
+      cacheReadTokens: prev.cacheReadTokens + num(seg.cacheReadTokens),
+      cacheCreateTokens: prev.cacheCreateTokens + num(seg.cacheCreateTokens),
+    });
+  }
+  return byModel;
 }

@@ -1204,12 +1204,14 @@ describe('Claude Code translator context window', () => {
     const deltaStats = (statuses[1].data as { cacheStats: ReturnType<UsageTracker['getCacheStats']> }).cacheStats;
     const doneStats = (statuses.at(-1)?.data as { cacheStats: ReturnType<UsageTracker['getCacheStats']> }).cacheStats;
 
+    // apiCalls 按**请求**计数, 不是按帧: message_start + message_delta 是同一次调用的
+    // 两帧, 合并进同一个用量分段, 只记 1 次 (旧口径按帧记成 2, 把命中率的样本量翻倍)。
     expect(startStats.turn).toMatchObject({ read: 90, uncachedInput: 10, apiCalls: 1 });
-    expect(deltaStats.turn.apiCalls).toBe(2);
-    expect(doneStats.turn).toMatchObject({ read: 90, uncachedInput: 10, apiCalls: 2 });
+    expect(deltaStats.turn.apiCalls).toBe(1);
+    expect(doneStats.turn).toMatchObject({ read: 90, uncachedInput: 10, apiCalls: 1 });
     expect(doneStats.session).toEqual(doneStats.turn);
     expect(tracker.getCacheStats().turn.apiCalls).toBe(0);
-    expect(tracker.getCacheStats().session.apiCalls).toBe(2);
+    expect(tracker.getCacheStats().session.apiCalls).toBe(1);
   });
 
   it('preserves compacted context tokens when final result usage arrives after compact_boundary', () => {

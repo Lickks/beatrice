@@ -179,6 +179,10 @@ export interface RuntimeState {
   streamStopTokenByKey: Map<string, StandaloneStopTokenHold>;
   /** Current message_start.message.id for each parent stream, used before the full envelope arrives. */
   streamRequestIdByParent: Map<string, string>;
+  /** 每条流当前那次请求的用量分段 id: message_start 建, message_delta 合并进同一段。 */
+  activeUsageSegmentByParent: Map<string, string>;
+  /** 分段 id 自增序号 (只在本 turn 内需要唯一)。 */
+  usageSegmentSeq: number;
   generation: ClaudeGenerationState;
 }
 
@@ -198,6 +202,8 @@ export function newRuntimeState(): RuntimeState {
     contextUsageRevision: 0,
     streamStopTokenByKey: new Map(),
     streamRequestIdByParent: new Map(),
+    activeUsageSegmentByParent: new Map(),
+    usageSegmentSeq: 0,
     generation: newClaudeGenerationState(),
   };
 }
@@ -543,6 +549,11 @@ interface TranslateContext {
    * 仅诊断日志用, getter 形式确保读到的是最新值 (system init 那一步会回填)。
    */
   getSdkSessionId: () => string | undefined;
+  /**
+   * 当前这个 SDK query 的 modelUsage 累计值是不是从 0 起算 (= 全新起、没走 resume)。
+   * 桌面没有上一轮基线时靠它判断: 为真才能直接把这份累计当成本轮用量。
+   */
+  modelUsageCumulativeStartsAtZero?: () => boolean;
   /**
    * 当前 session 的展示 title —— 由调用方 (register.ts) 每次 send 时透传进来,
    * 同样仅用于诊断日志, 不参与业务。允许 undefined / 跨 turn 变化。
@@ -1593,8 +1604,16 @@ function handleStreamEvent(
       const dCacheRead = usage.cache_read_input_tokens ?? 0;
       const dCacheCreate = usage.cache_creation_input_tokens ?? 0;
       // 累加进 tracker (跨多个 message_delta 会一直涨 —— 对标老 agentManager.ts:2362-2365
-      // 的 session.currentTurn{Input,Output,CacheRead,CacheCreate}Tokens += dX)
-      ctx.tracker.ingestApiCallUsage({
+      // 的 session.currentTurn{Input,Output,CacheRead,CacheCreate}Tokens += dX)。
+      // 合并进 message_start 开的那一段: 有的端点两帧都重报 input/cache, 逐字段取 max
+      // 才不会算两遍。没见过 message_start (直接来 delta) 时就地开一段。
+      const segmentId =
+        ctx.rt.activeUsageSegmentByParent.get(parentStreamKey) ??
+        `claude:${++ctx.rt.usageSegmentSeq}:${parentStreamKey}`;
+      ctx.rt.activeUsageSegmentByParent.set(parentStreamKey, segmentId);
+      ctx.tracker.upsertApiCallUsage(segmentId, {
+        id: segmentId,
+        model: streamModel ?? ctx.getModel(),
         inputTokens: dIn,
         outputTokens: dOut,
         cacheReadTokens: dCacheRead,
@@ -1639,12 +1658,17 @@ function handleStreamEvent(
       apiCallIndex: ctx.turn.apiCalls,
       usage: { in: mIn, cacheRead: mCacheRead, cacheCreate: mCacheCreate },
     });
+    // 一次请求从这里开始: 开一个新分段, 同流后续的 message_delta 合并进来。
+    const segmentId = `claude:${++ctx.rt.usageSegmentSeq}:${parentStreamKey}`;
+    ctx.rt.activeUsageSegmentByParent.set(parentStreamKey, segmentId);
     if (usage) {
       const dIn = mIn;
       const dCacheRead = mCacheRead;
       const dCacheCreate = mCacheCreate;
       if (dIn > 0 || dCacheRead > 0 || dCacheCreate > 0) {
-        ctx.tracker.ingestApiCallUsage({
+        ctx.tracker.upsertApiCallUsage(segmentId, {
+          id: segmentId,
+          model: event.message?.model ?? ctx.getModel(),
           inputTokens: dIn,
           outputTokens: 0,
           cacheReadTokens: dCacheRead,
@@ -1888,6 +1912,34 @@ function handleResult(
 
   // turn 桶快照 — endTurn 会清掉 turn 桶, 必须在调用之前先取出来给后面日志用
   const preTurnEndCacheStats = ctx.tracker.getCacheStats();
+
+  // 本轮的请求分段 —— 与 SDK 那份"子进程内累计"完全独立的第二个用量来源。桌面重启后
+  // attach 回还活着的会话时, 累计值减不出本轮增量(没有基线), 那时就靠这份分段。
+  // 只有当分段合计与本轮 result delta 逐桶相等时才敢说它"完整": 请求条数对得上不够,
+  // 有的 provider 只在终态聚合里报 cache; resume 后首个聚合还可能含历史, 对不上就
+  // fail closed, 让下游退回保守口径, 而不是拿一份残缺的分段去顶账。
+  const turnUsageSegments = ctx.tracker.getTurnUsageSegments();
+  const segmentTotals = turnUsageSegments.reduce<{
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheCreateTokens: number;
+  }>(
+    (sum, segment) => ({
+      inputTokens: sum.inputTokens + segment.inputTokens,
+      outputTokens: sum.outputTokens + segment.outputTokens,
+      cacheReadTokens: sum.cacheReadTokens + (segment.cacheReadTokens ?? 0),
+      cacheCreateTokens: sum.cacheCreateTokens + (segment.cacheCreateTokens ?? 0),
+    }),
+    { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreateTokens: 0 },
+  );
+  const usageSegmentsComplete = resultUsage
+    ? segmentTotals.inputTokens === resultUsage.inputTokens &&
+      segmentTotals.outputTokens === resultUsage.outputTokens &&
+      segmentTotals.cacheReadTokens === (resultUsage.cacheReadTokens ?? 0) &&
+      segmentTotals.cacheCreateTokens === (resultUsage.cacheCreateTokens ?? 0)
+    : false;
+
   const finalTextForLogs = msg.is_error ? redactSensitiveText(finalText) : finalText;
 
   finalizeClaudeGeneration(ctx.rt.generation);
@@ -2099,6 +2151,7 @@ function handleResult(
     // 否则下一真实 turn 会从 0 起算、把整段历史 token 全算到那一轮(Codex P2)。
     ctx.rt.lastResultUsageAggregate = aggregateBeforeThisResult;
     resetTurnState(ctx.turn);
+    ctx.rt.activeUsageSegmentByParent.clear();
     resetClaudeGenerationTiming(ctx.rt.generation);
     ctx.onTurnEnd?.();
     return;
@@ -2188,9 +2241,17 @@ function handleResult(
     msg.is_error && typeof msg.result === 'string'
       ? { ...msg, result: redactSensitiveText(msg.result) }
       : msg;
-  const resultWithAssistantMessageId = ctx.turn.lastAssistantRequestId
-    ? { ...safeResult, assistant_message_id: ctx.turn.lastAssistantRequestId }
-    : safeResult;
+  const resultWithAssistantMessageId = {
+    ...(ctx.turn.lastAssistantRequestId
+      ? { ...safeResult, assistant_message_id: ctx.turn.lastAssistantRequestId }
+      : safeResult),
+    // 用量记账的两个额外输入, 见 desktop 的 usage/modelUsageDelta.ts:
+    //   usageSegments      — 本轮各次请求的真实用量 (与 modelUsage 累计值独立)
+    //   startsAtZero       — 这个 query 是不是全新起的 (决定"没有基线时能不能直接认这份累计")
+    usageSegments: turnUsageSegments,
+    usageSegmentsComplete,
+    modelUsageCumulativeStartsAtZero: ctx.modelUsageCumulativeStartsAtZero?.() === true,
+  };
   queue.push({
     type: 'done',
     data:
@@ -2201,6 +2262,7 @@ function handleResult(
   });
   // reset turn 累积 (tracker 内部已经在 endTurn 里 reset 了 currentTurn,这里只清非 usage 状态)
   resetTurnState(ctx.turn);
+  ctx.rt.activeUsageSegmentByParent.clear();
   resetClaudeGenerationTiming(ctx.rt.generation);
   // turn 结束钩子 — agent 用来清 turnInFlight 标记 (rewind preview/commit 前置守卫读它)
   ctx.onTurnEnd?.();
