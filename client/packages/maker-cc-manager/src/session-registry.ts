@@ -316,7 +316,8 @@ export type OAuthRefreshForwarder = (
 export interface SessionRegistryOptions {
   sdkQueryFactory: SdkQueryFactory;
   /**
-   * Max events buffered per session for replay on reattach. Default 1000.
+   * Max events buffered per session for replay on reattach.
+   * See DEFAULT_BUFFER_CAPACITY for how the value is chosen.
    * Phase 5 keeps this in-memory only; later PR adds disk log so reconnect
    * across manager restart works.
    */
@@ -380,7 +381,19 @@ export interface SessionRegistryOptions {
   };
 }
 
-const DEFAULT_BUFFER_CAPACITY = 1000;
+/**
+ * 重放缓冲容量。它和"多久发现断线"是绑死的:断开期间产生的事件超出容量,
+ * 重连时 replayLossy,续传就接不上了。
+ *
+ * 跨洋 WebSocket 桥判死放宽到 ~60s、重连退避最长 ~75s 之后,最坏一次断开
+ * 能到两分多钟,1000 条不够兜。
+ *
+ * ponytail: 按条数限,不按字节。字节要逐事件量大小,而那个开销正好压在
+ * 我们要保持通畅的那个事件循环上。真撑不住内存的正解是把重放落盘
+ * (见 SessionRegistryOptions.bufferCapacity 注释里那个 follow-up),不是在
+ * 热路径上加计量。
+ */
+const DEFAULT_BUFFER_CAPACITY = 4000;
 const DEFAULT_KILL_SETTLE_WATCHDOG_MS = 10_000;
 const DEFAULT_KILL_CLOSE_GRACE_MS = 5_000;
 /** Default: hang up live Claude sessions after 30 minutes of no activity. */

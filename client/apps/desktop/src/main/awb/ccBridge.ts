@@ -46,44 +46,26 @@ const BRIDGE_READY_TIMEOUT_MS = 20_000;
  * 对端主动关闭会走 close/error,桥自己就知道。真正难办的是半开:VPN 重连 /
  * NAT 重绑定之后连接实际已死,但本地收不到 FIN 也收不到 RST,只是再也没有
  * 字节过来。而 Claude 思考中的安静轮本来就可以几分钟没有输出 —— 光看"有没有
- * 数据"永远分不清"在想"和"线断了",只有定期 ping、看 pong 回不回得来能分。
+ * 数据"永远分不清"在想"和"线断了",只有定期 ping 能分。
  *
  * 不 ping 的后果不是"多等一会儿",是这一轮永久卡死:没有任何信号触发
  * RemoteQuery 的重连续传,迭代器一直挂着。
  *
  * 保活不是留着它的理由 —— 服务端 uvicorn 默认就在 ping(ws_ping_interval=20s),
  * NAT 表项两个方向的包都会刷新,那一侧已经够了。
+ *
+ * 取值对齐上游 device-link(packages/device-link/src/client.ts startHeartbeat):
+ * 它是上游唯一一条同样要面对半开 + 弱网的链路,参数直接拿来用。
  */
-export const BRIDGE_PING_INTERVAL_MS = 25_000;
+export const BRIDGE_PING_INTERVAL_MS = 15_000;
 /**
- * Close the bridge if a ping gets no pong (control frames still pass).
+ * 连续多少个心跳周期完全没有入站帧才判死。15s × (3+1) ≈ 60s。
  *
- * **必须小于 BRIDGE_PING_INTERVAL_MS**:下一轮 ping 会 clearTimeout 掉本轮的
- * pong 计时器,所以超时窗口一旦 ≥ 心跳间隔,计时器永远等不到触发,判死逻辑
- * 整个失效。
- *
- * 跨太平洋 VPN 链路上拥塞时 pong 晚十几秒是常态,10s 会把健康连接判死
- * (2026-09-01 生产日志:14:37 ping timeout 拆桥,9s 后 reattach 成功,
- * 说明链路根本没断)。取 20s —— 在心跳间隔以内,又给足了抖动余量。
+ * 判死晚不再等于丢东西 —— 拆桥会触发 RemoteQuery 的自动续传,从断点接回来。
+ * 所以这里按"宁可晚发现"取值:误杀一条健康连接的代价(整条会话重连、在途
+ * 消息被取消)比晚一分钟发现真断线大得多。
  */
-export const BRIDGE_PING_TIMEOUT_MS = 20_000;
-/**
- * 连续多少轮收不到 pong 才判定链路死了。
- *
- * 单轮判死太紧:掉一次 pong 就拆桥,而拆桥的代价是整条会话没了、正在准备中的
- * 消息被取消(见 agent-input-coordinator 的 cancelled-before-dispatch)。真断线
- * 晚一轮发现无所谓 —— 请求-响应类 RPC 自己有 15s 超时兜着。
- */
-export const BRIDGE_PING_MAX_MISSES = 2;
-/**
- * 超时回调实际过去的挂钟时间超过这个倍数 → 判定是本进程被卡住,不是网络断了。
- *
- * Electron 主进程被同步操作堵住 ≥10s 时,pong 帧其实已经在 socket 缓冲区里,
- * 只是没人去读;主进程缓过来时 libuv 先跑 timers 再跑 poll,于是早就到期的
- * 超时回调抢在 pong 前面执行,把一条健康连接判死。用挂钟识别这种冻结,给它
- * 一轮机会去读那个 pong。
- */
-export const BRIDGE_PING_STALL_FACTOR = 2;
+export const BRIDGE_PONG_MISS_LIMIT = 3;
 /** After WS open, wait this long for an immediate 4401 / auth_required kick. */
 export const BRIDGE_AUTH_SETTLE_MS = 100;
 
@@ -108,68 +90,58 @@ type BridgeSocket = {
  */
 export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
   let stopped = false;
-  let awaitingPong = false;
-  let missedPongs = 0;
-  let pingSentAt = 0;
-  let pongTimer: ReturnType<typeof setTimeout> | undefined;
+  let misses = 0;
+  /**
+   * 最近一次收到**任何**入站帧的时刻。
+   *
+   * 用单调的 performance.now():Date.now() 会被系统对时和休眠唤醒带跳,跳一下
+   * 就足够凭空制造一次"断线"。这条没有单测 —— vitest 的假时钟把两种时间源
+   * 一起 mock 了,构造不出只有挂钟跳的场景。
+   */
+  let lastInboundAt = performance.now();
+
+  const markInbound = (): void => {
+    lastInboundAt = performance.now();
+  };
 
   const stop = (): void => {
     if (stopped) return;
     stopped = true;
     clearInterval(pingTimer);
-    if (pongTimer !== undefined) clearTimeout(pongTimer);
+  };
+
+  const die = (reason: string, detail: Record<string, unknown>): void => {
+    log.warn(`awb cc-mgr ${reason}, closing bridge`, detail);
+    stop();
+    try {
+      ws.terminate();
+    } catch {
+      /* ignore */
+    }
   };
 
   const pingTimer = setInterval(() => {
     if (stopped || ws.readyState !== ws.OPEN) return;
     if (typeof ws.ping !== 'function') return;
-    awaitingPong = true;
-    pingSentAt = Date.now();
+    const idleMs = performance.now() - lastInboundAt;
+    // pong 之外的入站帧同样证明链路在工作。出字期间 pong 排在业务帧后面晚到
+    // 是常态 —— 数据还在哗哗地来却把连接判死,是这条桥最主要的误杀来源。
+    if (idleMs <= BRIDGE_PING_INTERVAL_MS) misses = 0;
+    misses += 1;
+    if (misses > BRIDGE_PONG_MISS_LIMIT) {
+      die('bridge idle', { misses, idleMs: Math.round(idleMs) });
+      return;
+    }
     try {
       ws.ping();
     } catch {
-      log.warn('awb cc-mgr ping failed, closing bridge');
-      stop();
-      try {
-        ws.terminate();
-      } catch {
-        /* ignore */
-      }
-      return;
+      die('ping failed', {});
     }
-    if (pongTimer !== undefined) clearTimeout(pongTimer);
-    pongTimer = setTimeout(() => {
-      if (stopped || !awaitingPong) return;
-      const elapsed = Date.now() - pingSentAt;
-      if (elapsed >= BRIDGE_PING_TIMEOUT_MS * BRIDGE_PING_STALL_FACTOR) {
-        // 本进程刚被卡住,pong 可能还没被读出来。不计入 miss,下一轮再看。
-        log.warn('awb cc-mgr pong check ran late, treating as local stall', { elapsed });
-        awaitingPong = false;
-        return;
-      }
-      missedPongs += 1;
-      if (missedPongs < BRIDGE_PING_MAX_MISSES) {
-        log.warn('awb cc-mgr pong missed, waiting one more round', { missedPongs });
-        awaitingPong = false;
-        return;
-      }
-      log.warn('awb cc-mgr ping timeout, closing bridge', { missedPongs });
-      stop();
-      try {
-        ws.terminate();
-      } catch {
-        /* ignore */
-      }
-    }, BRIDGE_PING_TIMEOUT_MS);
-    pongTimer.unref?.();
   }, BRIDGE_PING_INTERVAL_MS);
   pingTimer.unref?.();
 
-  ws.on('pong', () => {
-    awaitingPong = false;
-    missedPongs = 0;
-    if (pongTimer !== undefined) clearTimeout(pongTimer);
-  });
+  ws.on('pong', markInbound);
+  ws.on('message', markInbound);
   ws.on('close', () => stop());
   return stop;
 }

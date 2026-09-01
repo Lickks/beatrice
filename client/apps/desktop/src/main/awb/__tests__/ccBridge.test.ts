@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BRIDGE_PING_INTERVAL_MS,
-  BRIDGE_PING_TIMEOUT_MS,
+  BRIDGE_PONG_MISS_LIMIT,
   attachBridgeHeartbeat,
   isAwbCcMgrUnauthorizedPayload,
   waitForAwbCcMgrPostOpen,
@@ -62,67 +62,50 @@ describe('attachBridgeHeartbeat', () => {
 
     vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
     expect(ws.ping).toHaveBeenCalledTimes(1);
-    ws.emit('pong');
-
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
-    expect(ws.terminate).not.toHaveBeenCalled();
 
     ws.emit('close', 1000, Buffer.alloc(0));
     vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * 2);
     expect(ws.ping).toHaveBeenCalledTimes(1);
   });
 
-  it('terminates the socket only after two consecutive missed pongs', () => {
+  it('stays alive on data frames alone, even if no pong ever comes back', () => {
     vi.useFakeTimers();
     const ws = new FakeWebSocket();
     attachBridgeHeartbeat(ws);
 
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    expect(ws.ping).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
-    // 第一轮丢 pong 只记账:拆桥会连带取消正在准备中的消息,代价远大于晚 25 秒发现。
-    expect(ws.terminate).not.toHaveBeenCalled();
+    // 出字期间的真实形态:业务帧源源不断,pong 排在它们后面一直没轮到。
+    // 数据还在哗哗地来却把桥拆掉,是这条链路最主要的误杀来源。
+    for (let i = 0; i < BRIDGE_PONG_MISS_LIMIT + 3; i += 1) {
+      vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
+      ws.emit('message', Buffer.from('{}'));
+    }
 
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS - BRIDGE_PING_TIMEOUT_MS);
-    expect(ws.ping).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    expect(ws.terminate).not.toHaveBeenCalled();
+  });
+
+  it('terminates only after the miss limit of fully silent cycles', () => {
+    vi.useFakeTimers();
+    const ws = new FakeWebSocket();
+    attachBridgeHeartbeat(ws);
+
+    for (let i = 0; i <= BRIDGE_PONG_MISS_LIMIT; i += 1) {
+      expect(ws.terminate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
+    }
+
     expect(ws.terminate).toHaveBeenCalledTimes(1);
   });
 
-  it('forgets an isolated missed pong once the link answers again', () => {
+  it('forgets earlier misses once anything arrives', () => {
     vi.useFakeTimers();
     const ws = new FakeWebSocket();
     attachBridgeHeartbeat(ws);
 
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
-    expect(ws.terminate).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS - BRIDGE_PING_TIMEOUT_MS);
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * 2);
     ws.emit('pong');
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
-    // 计数已经清零,这次又是第一轮 miss。
-    expect(ws.terminate).not.toHaveBeenCalled();
-  });
 
-  it('does not count a missed pong when the local process was frozen', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-29T17:44:00.000Z'));
-    const ws = new FakeWebSocket();
-    attachBridgeHeartbeat(ws);
-
-    // 主进程被同步操作堵住:定时器到期时挂钟已经过去远超超时窗口,pong 还躺在
-    // socket 缓冲区里没被读出来。这种情况不算链路故障。
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS);
-    vi.setSystemTime(new Date('2026-08-29T17:44:55.000Z'));
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
-    expect(ws.terminate).not.toHaveBeenCalled();
-
-    // 冻结那轮没记 miss,所以下一轮真丢 pong 时仍然只是第一次。
-    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS - BRIDGE_PING_TIMEOUT_MS);
-    vi.setSystemTime(new Date('2026-08-29T17:45:25.000Z'));
-    vi.advanceTimersByTime(BRIDGE_PING_TIMEOUT_MS);
+    // 计数已清零,再安静两轮也还不到判死线。
+    vi.advanceTimersByTime(BRIDGE_PING_INTERVAL_MS * 2);
     expect(ws.terminate).not.toHaveBeenCalled();
   });
 });
