@@ -86,7 +86,7 @@ CP `admin_*` RPC 分组：
 | `git_check_ignore` | `workspace`, `paths`，`cwd?` / `path?` | 文件树 gitignore 置灰：对已列出的相对路径跑 `git check-ignore`，返回 `{paths, truncated}`。失败空列表 |
 | `review_evidence` | `workspace`, `cwd?` / `path?` | 桌面「审查」第一眼的 git 证据（status + 带上限 diff，已脱敏）；工作树会话传 `.cindy-worktrees/<name>` |
 | `git_exec` | `workspace`，`argv` 或 `commands`（二选一），`cwd?`，`stdin?`，`timeout_sec?`，`max_stdout_bytes?` | 桌面「审查」面板的 git 通道：以 operator 身份在工作区跑白名单 git。单条返回 `{exitCode, stdoutBase64, stderr, truncated, timedOut, workspaceRoot, cwd}`；`commands` 为同形对象数组（最多 32 条），一座沙箱顺序执行，返回 `{results, workspaceRoot}`。argv 是位置参数数组（不过 shell）；读命令白名单见 `git_exec.READ_COMMANDS`，写命令为 add/apply/clean/commit/push/reset/restore/rm；`--output` / `--exec` / `--upload-pack` / `--receive-pack` / `--ext-diff` / `--textconv` 一律拒绝，`config` 只允许 `--get/--get-all`。写命令按工作区串行 |
-| `model_oneshot` | `prompt`, `model?`, `max_tokens?` | 单次文本补全，桌面所有辅助模型调用的唯一通道（会话自动起标题、重命名 Magic、置顶卡摘要、help 兜底、Auto 审阅、提交信息生成）：`{text, model, elapsedMs}`。不是聊天通道——无工具、无流式、无上下文；prompt ≤ 24000 字符、`max_tokens` ≤ 1024、输出 ≤ 4000 字符，独立限流桶缺省 60 次/分钟/operator（`AWB_ONESHOT_RATE_LIMIT_PER_MIN` 可调）。模型缺省取目录里的轻量档（flash / lite / mini / haiku / nano），token 用量以 `source=oneshot` 记进 operator 账 |
+| `model_oneshot` | `prompt`, `model?`, `max_tokens?` | 单次文本补全，桌面所有辅助模型调用的唯一通道（会话自动起标题、重命名 Magic、置顶卡摘要、help 兜底、Auto 审阅、提交信息生成）：`{text, model, elapsedMs}`。不是聊天通道——无工具、无流式、无上下文；prompt ≤ 24000 字符、`max_tokens` ≤ 1024、输出 ≤ 4000 字符。模型缺省取目录里的轻量档（flash / lite / mini / haiku / nano），token 用量以 `source=oneshot` 记进 operator 账 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
 | `fs_tree` | `workspace`, `path?`, `cap?`, `max_depth?` | 一次性整树遍历（带上限和 ignore），桌面 `@` 引用和查找器用 |
 | `fs_read` | `workspace`, `path` | 读取文本 |

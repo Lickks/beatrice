@@ -48,10 +48,6 @@ def _catalog(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: [m["id"] for m in CATALOG["models"]],
     )
     monkeypatch.setattr(model_oneshot.platset, "oneshot_model", lambda: "")
-    # Every test gets a fresh limiter so ordering cannot leak between them.
-    monkeypatch.setattr(
-        model_oneshot, "_limiter", model_oneshot.RateLimiter(max_calls=10, window_sec=60.0)
-    )
 
 
 def test_candidates_put_the_lite_model_first() -> None:
@@ -114,31 +110,6 @@ def test_max_tokens_is_clamped() -> None:
     assert model_oneshot._clamp_max_tokens(0) == 1
     assert model_oneshot._clamp_max_tokens(10_000) == model_oneshot.MAX_MAX_TOKENS
     assert model_oneshot._clamp_max_tokens("nope") == model_oneshot.DEFAULT_MAX_TOKENS
-
-
-def test_rate_limit_is_per_operator(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        model_oneshot, "_limiter", model_oneshot.RateLimiter(max_calls=1, window_sec=60.0)
-    )
-    # Fail after the limiter so the first call consumes the budget without
-    # needing a live upstream.
-    monkeypatch.setattr(
-        model_oneshot,
-        "_messages_target",
-        lambda: (_ for _ in ()).throw(OneShotError("no upstream", "upstream_unreachable", 503)),
-    )
-    with pytest.raises(OneShotError) as first:
-        run_oneshot(_Store(), _operator("op1"), prompt="hi")
-    assert first.value.code == "upstream_unreachable"
-
-    with pytest.raises(OneShotError) as second:
-        run_oneshot(_Store(), _operator("op1"), prompt="hi")
-    assert second.value.code == "rate_limited"
-
-    # A different operator still has its own budget.
-    with pytest.raises(OneShotError) as other:
-        run_oneshot(_Store(), _operator("op2"), prompt="hi")
-    assert other.value.code == "upstream_unreachable"
 
 
 def test_successful_call_returns_text_and_records_usage(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -292,16 +263,3 @@ def test_the_chain_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(OneShotError):
         run_oneshot(_Store(), _operator(), prompt="hi")
     assert len(seen) == model_oneshot.MAX_MODEL_ATTEMPTS
-
-
-def test_rate_limit_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    """限流阈值可用 env 调,坏值一律落默认——不允许把桶配成 0 或负数把功能锁死。"""
-    monkeypatch.delenv("AWB_ONESHOT_RATE_LIMIT_PER_MIN", raising=False)
-    assert model_oneshot._rate_limit_per_min() == model_oneshot.DEFAULT_RATE_LIMIT_PER_MIN
-
-    monkeypatch.setenv("AWB_ONESHOT_RATE_LIMIT_PER_MIN", "120")
-    assert model_oneshot._rate_limit_per_min() == 120
-
-    for bad in ("", "  ", "abc", "0", "-5"):
-        monkeypatch.setenv("AWB_ONESHOT_RATE_LIMIT_PER_MIN", bad)
-        assert model_oneshot._rate_limit_per_min() == model_oneshot.DEFAULT_RATE_LIMIT_PER_MIN

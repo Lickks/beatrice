@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 import urllib.error
 import urllib.request
@@ -29,7 +28,6 @@ from typing import Any
 from . import engine_auth
 from . import models as modelsmod
 from . import platform_settings as platset
-from .rate_limit import RateLimiter
 from .store import Operator, Store
 
 log = logging.getLogger("awb.oneshot")
@@ -46,36 +44,8 @@ MAX_RESPONSE_BYTES = 1_048_576
 #: 方(起标题、摘要)本身就是 best-effort。
 MAX_MODEL_ATTEMPTS = 3
 
-#: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params、rate_limited 换
-#: 谁都一样,不重试。
+#: 换个模型有可能好的失败。auth_invalid(401/403)、bad_params 换谁都一样,不重试。
 RETRYABLE_CODES = frozenset({"upstream_failed", "upstream_unreachable"})
-
-#: Own bucket: assistive calls must not eat the shared per-operator RPC budget,
-#: and a stuck client must not be able to burn model spend.
-#:
-#: Sized for the real trigger pattern: one call per new task (title), plus
-#: pinned-card summaries and the occasional /help or hook script. A burst of
-#: task creation must not start losing titles, so the ceiling sits well above
-#: normal use and only catches a client stuck in a loop.
-#:
-#: Env-tunable because this ships as a container image: adjusting a constant
-#: would need a new build, an env change only needs a restart.
-DEFAULT_RATE_LIMIT_PER_MIN = 60
-
-
-def _rate_limit_per_min() -> int:
-    raw = (os.environ.get("AWB_ONESHOT_RATE_LIMIT_PER_MIN") or "").strip()
-    if not raw:
-        return DEFAULT_RATE_LIMIT_PER_MIN
-    try:
-        value = int(raw)
-    except ValueError:
-        return DEFAULT_RATE_LIMIT_PER_MIN
-    return value if value > 0 else DEFAULT_RATE_LIMIT_PER_MIN
-
-
-_limiter = RateLimiter(max_calls=_rate_limit_per_min(), window_sec=60.0)
-
 
 class OneShotError(Exception):
     def __init__(self, message: str, code: str = "oneshot_failed", http_status: int = 400) -> None:
@@ -274,8 +244,6 @@ def run_oneshot(
         raise OneShotError("prompt required", "bad_params")
     if len(prompt) > MAX_PROMPT_CHARS:
         raise OneShotError(f"prompt exceeds {MAX_PROMPT_CHARS} characters", "bad_params")
-    if not _limiter.allow(f"oneshot:{operator.id}"):
-        raise OneShotError("one-shot rate limit exceeded", "rate_limited", 429)
 
     candidates = resolve_model_candidates(None if model is None else str(model))[
         :MAX_MODEL_ATTEMPTS
