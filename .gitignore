@@ -40,3 +40,17 @@ core.*
 
 # Claude Code 本地设置(含机器相关 PATH),不入库
 .claude/settings.local.json
+
+# 本机调试/打包残留，不入库
+/package.json
+/run-dev.bat
+/build-done.flag
+/BackgroundTasksBody-*.js
+/client/dev-*.err
+/client/dev-*.out
+/client/probe.txt
+/client/tc.err
+/deploy/docker/build-*.err
+/scripts/_cdp_*.py
+/generated-images/*.png
+/generated-images/*-preview.html
