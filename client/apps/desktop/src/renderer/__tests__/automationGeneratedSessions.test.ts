@@ -739,38 +739,28 @@ describe('automation-generated sessions', () => {
     expect(view.isOverflowing).toBe(true);
   });
 
-  it('exempts automation runs active within the last 24h from the collapse cap', () => {
+  // 回归:曾按「最近 24h 内有活动」豁免折叠,当天跑得多的定时任务组几乎不收。
+  it('collapses automation runs past the cap however recent they are', () => {
     const now = Date.parse('2026-01-10T12:00:00.000Z');
     const recentIso = new Date(now - 60 * 60 * 1000).toISOString();
-    const staleIso = new Date(now - 48 * 60 * 60 * 1000).toISOString();
     const group = {
       id: 'schedule:sched-recent',
       title: 'Recent',
       sessions: [
         makeSession({ id: 'primary', source: 'scheduler', userSendAt: recentIso }),
-        makeSession({ id: 'stale', source: 'scheduler', userSendAt: staleIso }),
-        makeSession({ id: 'recent', source: 'scheduler', userSendAt: recentIso }),
+        makeSession({ id: 'recent-1', source: 'scheduler', userSendAt: recentIso }),
+        makeSession({ id: 'recent-2', source: 'scheduler', userSendAt: recentIso }),
       ],
       attentionSessionIds: [],
     };
 
-    // minVisibleCount=1:全部 3 条参与,硬性只保留前 1 条(primary);传 now 时 recent 因 24h
-    // 内有活动而豁免保留,stale(48h)被折叠;不传 now(关闭 24h 豁免)则 recent 也被折叠。
-    const withNow = getAutomationGroupChildView(group, {
-      notifications: new Set(),
-      showAll: false,
-      minVisibleCount: 1,
-      nowMs: now,
-    });
-    expect(withNow.visibleSessions.map((session) => session.id)).toEqual(['primary', 'recent']);
-
-    const withoutNow = getAutomationGroupChildView(group, {
+    const view = getAutomationGroupChildView(group, {
       notifications: new Set(),
       showAll: false,
       minVisibleCount: 1,
     });
-    expect(withoutNow.visibleSessions.map((session) => session.id)).toEqual(['primary']);
-    expect(withoutNow.isOverflowing).toBe(true);
+    expect(view.visibleSessions.map((session) => session.id)).toEqual(['primary']);
+    expect(view.isOverflowing).toBe(true);
   });
 
   it('retains a clicked auto-exposed child during route transition and while active', () => {

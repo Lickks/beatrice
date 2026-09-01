@@ -4205,7 +4205,7 @@ interface RailPanelsProps {
  * 由 ExpandedView 渲染以直连其全套会话 handler(见 railPanelStore 头注);
  * 会话行 = SessionEntryList 原装(SessionItem 全量行为 + 折叠上限 +
  * 「显示全部 N 项」页脚),与展开态零差异:
- *   - 对话面板:collapseLimit = getDialogueCollapseLimit()(默认 10,24h 活动豁免);
+ *   - 对话面板:collapseLimit = getDialogueCollapseLimit()(默认 10);
  *   - 项目内会话:collapseLimit = getProjectSessionCollapseLimit()(默认 5);
  *   - 项目列表:getProjectCollapseLimit()(默认 20)纯硬性上限 + 同款页脚。
  */

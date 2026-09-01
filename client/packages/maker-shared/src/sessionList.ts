@@ -463,10 +463,9 @@ export interface RemoteSessionPreviewCollapseView {
 /**
  * 手机端「组内子列表」(首页项目组 / 自动化组展开)的折叠视图,与桌面侧栏项目组同一套
  * getSessionListCollapseView 策略:默认只显示前 limit 条,豁免以下条目不折叠 ——
- *   1. 最近 24h 内有活动(lastActivityAt 落在 SESSION_LIST_COLLAPSE_RECENT_WINDOW_MS 窗口内);
- *   2. 需关注:等待处理的交互(pendingInteractionCount)、自动化未读 run(scheduleInfo.unreadCount)、
+ *   1. 需关注:等待处理的交互(pendingInteractionCount)、自动化未读 run(scheduleInfo.unreadCount)、
  *      live activity 标记 attention 或处于 needs-interaction / error;
- *   3. 正在执行中:scheduleInfo.running、live activity running,或宿主注入的 isSessionRunning
+ *   2. 正在执行中:scheduleInfo.running、live activity running,或宿主注入的 isSessionRunning
  *      (手机端 remoteSessionStore 的运行态,数据层拿不到所以走回调)。
  * 桌面的 isActiveEntry(当前打开的会话)在手机首页无对应概念,恒为 false。
  */
@@ -474,15 +473,12 @@ export function getRemoteSessionPreviewCollapse(
   items: readonly RemoteSessionListItem[],
   options: {
     limit: number;
-    nowMs?: number;
     isSessionRunning?: (sessionId: string) => boolean;
   },
 ): RemoteSessionPreviewCollapseView {
   const { visibleEntries, hiddenCount, totalCount } = getSessionListCollapseView({
     entries: items,
     minVisibleCount: options.limit,
-    nowMs: options.nowMs ?? Date.now(),
-    getActivityMs: (item) => toMillis(item.lastActivityAt),
     showAll: false,
     disableCollapse: false,
     isFiltering: false,

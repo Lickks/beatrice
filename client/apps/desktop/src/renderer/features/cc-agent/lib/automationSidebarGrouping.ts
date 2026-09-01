@@ -65,15 +65,6 @@ export type SidebarSessionEntry =
   | { kind: 'session'; session: Session }
   | { kind: 'automation-group'; group: AutomationSessionGroup };
 
-/**
- * 条目的"最近活动"时间戳(ms):会话取自身;自动化分组取组内最新一条。
- * 供 getSessionListCollapseView 的「最近 24h 内不折叠」豁免使用。
- */
-export function getEntryActivityMs(entry: SidebarSessionEntry): number {
-  if (entry.kind === 'session') return sessionActivityMs(entry.session);
-  return entry.group.sessions.reduce((max, s) => Math.max(max, sessionActivityMs(s)), 0);
-}
-
 export type AutomationScheduleAction = 'run' | 'edit' | 'toggle-pause' | 'delete' | 'mark-read';
 
 interface ScopedAutomationGroupKey {
@@ -205,8 +196,6 @@ export interface AutomationGroupChildViewOptions {
   showAll: boolean;
   activeSessionId?: string;
   frozenVisibleSessionIds?: readonly string[] | null;
-  /** 传入当前时间 ms 即启用「最近 24h 内有活动不折叠」豁免(和普通对话一致);不传走纯硬上限。 */
-  nowMs?: number;
   /** 收起态默认展示条数,默认 5(和普通对话一致)。 */
   minVisibleCount?: number;
   /** 轴 1(文件夹开/关)的收起态。收起时只渲染 alertSessionIds 命中的运行,见下方 ⚠️。 */
@@ -223,9 +212,8 @@ export interface AutomationGroupChildViewOptions {
  * 计算自动化分组组头底下要展示哪些子运行。
  *
  * 展开态(showAll=false 且无冻结快照)复用与普通对话列表同源的
- * `getSessionListCollapseView`:默认前 N 条(默认 5)+ 传入 nowMs 时豁免最近 24h 内
- * 有活动的运行 + 需关注(未读)/运行中 + 当前打开的运行始终可见,超出由「显示全部」一次
- * 展开。**全部运行(含被组头代表的最新一条)都参与折叠并各自成行**,让最新未读也单独可见,
+ * `getSessionListCollapseView`:默认前 N 条(默认 5)+ 需关注(未读)/运行中 + 当前打开的
+ * 运行始终可见,超出由「显示全部」一次展开。**全部运行(含被组头代表的最新一条)都参与折叠并各自成行**,让最新未读也单独可见,
  * 与「显示全部」一致;组头点击打开哪条由组件单独算(getAutomationGroupPrimarySession),
  * 与列表行是"两个入口指向同一 session",不互斥。
  *
@@ -235,7 +223,7 @@ export interface AutomationGroupChildViewOptions {
  * (实测:一条被 App 重启打断、turn 从未收尾的定时任务运行)。告警行与组头红点同源
  * (alertSessionIds ← resolveCollapsedAttention),所以不可能出现「汇总说有、列表没有」。
  * 这也是折叠上限里「需关注的条目始终显示」那条不变量本来就该覆盖的路径。
- * 收起态刻意不套 24h / active 豁免:此时列表的语义是"只列要你处理的",
+ * 收起态刻意不套 active 豁免:此时列表的语义是"只列要你处理的",
  * 把非告警运行放进来会让收起形同失效。
  */
 export function getAutomationGroupChildView(
@@ -289,8 +277,6 @@ export function getAutomationGroupChildView(
     showAll: false,
     disableCollapse: false,
     isFiltering: false,
-    nowMs: options.nowMs,
-    getActivityMs: sessionActivityMs,
     isActiveEntry: (session) => session.id === options.activeSessionId,
     hasAttentionEntry: (session) =>
       options.notifications.has(session.id) ||

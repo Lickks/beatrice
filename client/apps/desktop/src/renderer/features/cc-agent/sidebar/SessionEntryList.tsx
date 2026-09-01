@@ -9,10 +9,7 @@ import type {
   AutomationSessionGroup,
   SidebarSessionEntry,
 } from '../lib/automationSidebarGrouping';
-import {
-  getEntryActivityMs,
-  groupAutomationSidebarEntries,
-} from '../lib/automationSidebarGrouping';
+import { groupAutomationSidebarEntries } from '../lib/automationSidebarGrouping';
 import { getSessionListCollapseView } from '../lib/sessionListCollapse';
 import { AutomationSessionGroupItem } from './AutomationSessionGroupItem';
 import { SessionItem } from './SessionItem';
@@ -206,16 +203,14 @@ export function SessionEntryList({
     return <SessionEntryRows entries={entries} notifications={notifications} {...props} />;
   }
 
-  // 对话段与项目内会话共用这套折叠:默认前 N 条 + 永远保留 24h 内活动 /
-  // 需关注 / 当前打开的会话;超出收起,底部「显示全部 N 个」一次展开。
+  // 对话段与项目内会话共用这套折叠:默认前 N 条 + 永远保留需关注 / 当前打开的会话;
+  // 超出收起,底部「显示全部 N 个」一次展开。
   const { visibleEntries, isOverflowing, totalCount } = getSessionListCollapseView({
     entries,
     minVisibleCount: collapseLimit,
     showAll,
     disableCollapse,
     isFiltering: false,
-    nowMs: Date.now(),
-    getActivityMs: getEntryActivityMs,
     isActiveEntry: (entry) => entryIsActive(entry, props.activeSessionId),
     hasAttentionEntry: (entry) => entryHasAttention(entry, notifications),
   });

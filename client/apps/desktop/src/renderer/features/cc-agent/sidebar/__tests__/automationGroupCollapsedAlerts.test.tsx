@@ -242,8 +242,8 @@ describe('AutomationSessionGroupItem — 收起态的未处理告警', () => {
   });
 
   it('收起态点过显示全部后再展开,不会把整组历史一次摊开', () => {
-    // 运行全部 >24h,展开态没有 24h 豁免;告警 6 条超过收起上限 5,所以能点「显示全部」。
-    // 收起态靠 urgent 提行,展开态既无 24h 也无未读 —— 只有残留 showAll 才会把第 8 条带出来。
+    // 告警 6 条超过收起上限 5,所以能点「显示全部」。收起态靠 urgent 提行,
+    // 展开态这些运行既不在前 5 也无未读 —— 只有残留 showAll 才会把第 8 条带出来。
     const staleRuns = Array.from({ length: 8 }, (_, index) => {
       const iso = new Date(
         Date.parse('2026-08-10T12:00:00.000Z') - index * 3_600_000,

@@ -908,7 +908,6 @@ describe('sessionList', () => {
 
 describe('getRemoteSessionPreviewCollapse', () => {
   const nowMs = Date.parse('2026-01-10T12:00:00.000Z');
-  // 超出 24h 豁免窗口的旧活动时间与窗口内的近期活动时间。
   const staleIso = '2026-01-05T00:00:00.000Z';
   const recentIso = '2026-01-10T11:00:00.000Z';
 
@@ -929,19 +928,20 @@ describe('getRemoteSessionPreviewCollapse', () => {
 
   it('collapses stale items beyond the limit like the desktop sidebar', () => {
     const items = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'].map((id) => listItem(id, staleIso));
-    const view = getRemoteSessionPreviewCollapse(items, { limit: 5, nowMs });
+    const view = getRemoteSessionPreviewCollapse(items, { limit: 5 });
 
     expect(view.totalCount).toBe(7);
     expect(view.hiddenCount).toBe(2);
     expect(view.visibleItems.map((item) => item.session.id)).toEqual(['s1', 's2', 's3', 's4', 's5']);
   });
 
-  it('keeps items with activity within 24h visible beyond the limit', () => {
+  // 回归:曾按「最近 24h 内有活动」豁免折叠,当天活跃的列表会几乎不收(桌面侧栏同源)。
+  it('collapses recent items beyond the limit too', () => {
     const items = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'].map((id) => listItem(id, recentIso));
-    const view = getRemoteSessionPreviewCollapse(items, { limit: 5, nowMs });
+    const view = getRemoteSessionPreviewCollapse(items, { limit: 5 });
 
-    expect(view.hiddenCount).toBe(0);
-    expect(view.visibleItems).toHaveLength(7);
+    expect(view.hiddenCount).toBe(2);
+    expect(view.visibleItems).toHaveLength(5);
   });
 
   it('keeps attention items visible: pending interaction / schedule unread / live attention', () => {
@@ -964,7 +964,7 @@ describe('getRemoteSessionPreviewCollapse', () => {
     const collapsed = listItem('s9', staleIso);
     const view = getRemoteSessionPreviewCollapse(
       [...items, pending, unread, needsInteraction, collapsed],
-      { limit: 5, nowMs },
+      { limit: 5 },
     );
 
     expect(view.visibleItems.map((item) => item.session.id)).toEqual(
@@ -993,7 +993,7 @@ describe('getRemoteSessionPreviewCollapse', () => {
     const collapsed = listItem('s9', staleIso);
     const view = getRemoteSessionPreviewCollapse(
       [...items, scheduleRunning, liveRunning, hostRunning, collapsed],
-      { limit: 5, nowMs, isSessionRunning: (sessionId) => sessionId === 's8' },
+      { limit: 5, isSessionRunning: (sessionId) => sessionId === 's8' },
     );
 
     expect(view.visibleItems.map((item) => item.session.id)).toEqual(
@@ -1028,7 +1028,7 @@ describe('getRemoteSessionPreviewCollapse', () => {
     const staleGroup = groupOf('g3', [listItem('g3-run1', staleIso), listItem('g3-run2', staleIso)]);
     const view = getRemoteSessionPreviewCollapse(
       [...items, hostRunningGroup, liveAttentionGroup, staleGroup],
-      { limit: 5, nowMs, isSessionRunning: (sessionId) => sessionId === 'g1-run2' },
+      { limit: 5, isSessionRunning: (sessionId) => sessionId === 'g1-run2' },
     );
 
     expect(view.visibleItems.map((item) => item.session.id)).toEqual(

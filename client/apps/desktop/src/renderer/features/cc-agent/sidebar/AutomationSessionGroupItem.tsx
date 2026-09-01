@@ -190,18 +190,14 @@ export function AutomationSessionGroupItem({
   );
   // 与组头红/绿未读点同源:没有未读就不提供「标为已读」,避免空操作占菜单。
   const canMarkRead = collapsedAttention.tone != null;
-  // childView 的 24h 豁免依赖实时 now,必须每次渲染直接算,不能进 useMemo —— 否则依赖项
-  // 不变时时间窗口会被冻结,跨过 24h 阈值的运行不会及时移出豁免。与普通对话列表
-  // SessionEntryList 一致(它也是 render 内直接算 getSessionListCollapseView、不 memo);
-  // 计算本身是 O(组内运行数) 的轻量过滤,无需 memo。
+  // 与普通对话列表 SessionEntryList 一致:render 内直接算,不 memo ——
+  // 计算本身是 O(组内运行数) 的轻量过滤。
   const childView = getAutomationGroupChildView(group, {
     notifications,
     runningSessionIds,
     showAll,
     activeSessionId,
     frozenVisibleSessionIds: frozen?.visibleSessionIds ?? null,
-    // 实时 now:启用「最近 24h 内有活动不折叠」豁免,和普通对话列表一致。
-    nowMs: Date.now(),
     collapsed,
     alertSessionIds,
   });
