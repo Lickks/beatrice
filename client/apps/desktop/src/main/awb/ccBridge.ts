@@ -40,7 +40,20 @@ const CONTEXT_USAGE_TIMEOUT_MS = 60_000;
 const KILL_RPC_TIMEOUT_MS = 30_000;
 /** WebSocket open + hello overall budget. */
 const BRIDGE_READY_TIMEOUT_MS = 20_000;
-/** Protocol ping so NAT / Nginx do not drop a quiet thinking turn. */
+/**
+ * 心跳间隔。这个 ping 是**半开连接的唯一探测手段**,别删。
+ *
+ * 对端主动关闭会走 close/error,桥自己就知道。真正难办的是半开:VPN 重连 /
+ * NAT 重绑定之后连接实际已死,但本地收不到 FIN 也收不到 RST,只是再也没有
+ * 字节过来。而 Claude 思考中的安静轮本来就可以几分钟没有输出 —— 光看"有没有
+ * 数据"永远分不清"在想"和"线断了",只有定期 ping、看 pong 回不回得来能分。
+ *
+ * 不 ping 的后果不是"多等一会儿",是这一轮永久卡死:没有任何信号触发
+ * RemoteQuery 的重连续传,迭代器一直挂着。
+ *
+ * 保活不是留着它的理由 —— 服务端 uvicorn 默认就在 ping(ws_ping_interval=20s),
+ * NAT 表项两个方向的包都会刷新,那一侧已经够了。
+ */
 export const BRIDGE_PING_INTERVAL_MS = 25_000;
 /**
  * Close the bridge if a ping gets no pong (control frames still pass).
