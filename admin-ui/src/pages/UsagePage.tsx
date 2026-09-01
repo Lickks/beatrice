@@ -26,6 +26,13 @@ function fmtCost(n: number) {
   return `$${Number(n || 0).toFixed(4)}`;
 }
 
+// 缓存命中率 = 缓存命中 /（缓存命中 + 缓存写入 + 未命中的 input）
+function fmtCacheHitRate(t: { input_tokens?: number; cache_read_tokens?: number; cache_creation_tokens?: number }) {
+  const read = Number(t.cache_read_tokens || 0);
+  const denom = read + Number(t.cache_creation_tokens || 0) + Number(t.input_tokens || 0);
+  return denom > 0 ? `${((read / denom) * 100).toFixed(1)}%` : "—";
+}
+
 type DailyRow = {
   day: string;
   total_tokens: number;
@@ -268,6 +275,10 @@ function KpiCards({ totals }: { totals: Totals }) {
       <div className="card">
         <div className="n">{fmt(totals.cache_creation_tokens || 0)}</div>
         <div className="l">缓存写入</div>
+      </div>
+      <div className="card">
+        <div className="n">{fmtCacheHitRate(totals)}</div>
+        <div className="l">缓存命中率</div>
       </div>
       <div className="card">
         <div className="n">{fmtCost(totals.total_cost_usd || 0)}</div>
