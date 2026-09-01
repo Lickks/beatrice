@@ -247,8 +247,8 @@ export function stopNodeSession(token: string, nodeId: string, sessionId: string
   }));
 }
 
-export function listNodeSessions(token: string, nodeId: string) {
-  return rpc<AdminData>(token, "admin_node_session_list", nodeParams(nodeId));
+export function listNodeSessions(token: string, nodeId: string, limit: number, offset: number) {
+  return rpc<AdminData>(token, "admin_node_session_list", nodeParams(nodeId, { limit, offset }));
 }
 
 export function listNodeProcesses(token: string, nodeId: string) {

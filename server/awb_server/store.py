@@ -1061,7 +1061,12 @@ class Store:
                 rows = cur.fetchall()
         return [dict(r) for r in rows]
 
-    def list_sessions_all(self, operator_name: str | None = None) -> list[dict[str, Any]]:
+    def list_sessions_all(
+        self,
+        operator_name: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
         q = (
             "SELECT s.*, w.name AS workspace_name, w.path AS workspace_path, o.name AS operator "
             "FROM sessions s "
@@ -1073,11 +1078,30 @@ class Store:
             q += " WHERE o.name = %s"
             args = (operator_name,)
         q += " ORDER BY s.updated_at DESC"
+        if limit is not None:
+            q += " LIMIT %s OFFSET %s"
+            args = args + (limit, offset)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(q, args)
                 rows = cur.fetchall()
         return [dict(r) for r in rows]
+
+    def count_sessions_all(self, operator_name: str | None = None) -> int:
+        q = (
+            "SELECT COUNT(*) AS c FROM sessions s "
+            "JOIN workspaces w ON w.id = s.workspace_id "
+            "JOIN operators o ON o.id = s.operator_id"
+        )
+        args: tuple = ()
+        if operator_name:
+            q += " WHERE o.name = %s"
+            args = (operator_name,)
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, args)
+                row = cur.fetchone()
+        return int(row["c"]) if row else 0
 
     def get_session(self, operator: Operator, session_id: str) -> dict[str, Any] | None:
         with self._conn() as conn:

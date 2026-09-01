@@ -270,11 +270,16 @@ class NodeOperations:
 
     def session_list(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params, required=False)
-        sessions = self.store.list_sessions_all(operator.name if operator else None)
+        operator_name = operator.name if operator else None
+        limit_raw = params.get("limit")
+        limit = max(1, min(int(limit_raw), 200)) if limit_raw is not None else None
+        offset = max(0, int(params.get("offset") or 0))
+        sessions = self.store.list_sessions_all(operator_name, limit=limit, offset=offset)
+        total = self.store.count_sessions_all(operator_name) if limit is not None else len(sessions)
         tracked = {str(row.get("session_id")): row for row in self.procs.list_alive()}
         for session in sessions:
             session["process"] = tracked.get(str(session.get("id")))
-        return {"sessions": sessions}
+        return {"sessions": sessions, "total": total}
 
     def session_stop(self, session_id: str) -> dict[str, Any]:
         session = next((row for row in self.store.list_sessions_all() if str(row.get("id")) == session_id), None)
