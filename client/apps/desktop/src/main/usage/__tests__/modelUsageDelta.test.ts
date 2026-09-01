@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ClaudeOutputLagTimingGuard,
   computeModelUsageDeltas,
+  consumeUsageBaselineStale,
+  markUsageBaselineStale,
   type ModelUsageCumulative,
   type ModelUsageDeltaEntry,
 } from '../modelUsageDelta';
@@ -111,6 +113,35 @@ describe('computeModelUsageDeltas', () => {
       '': { costUSD: 1 },
     });
     expect(deltas).toEqual([]);
+  });
+});
+
+describe('usage baseline stale marker (reattach)', () => {
+  /** register.ts 的判定原样搬过来: 标记必须无条件消费掉, 才不会赖到下一轮。 */
+  function decide(sessionId: string, hasInMemoryBaseline: boolean): boolean {
+    return consumeUsageBaselineStale(sessionId) && !hasInMemoryBaseline;
+  }
+
+  it('reattach without an in-memory baseline: skip this turn, and only this turn', () => {
+    markUsageBaselineStale('sess-1');
+    expect(decide('sess-1', false)).toBe(true);
+    // 立完基线后的下一轮照常记账。
+    expect(decide('sess-1', true)).toBe(false);
+  });
+
+  it('in-process reattach keeps its baseline: the turn is still billed', () => {
+    markUsageBaselineStale('sess-2');
+    expect(decide('sess-2', true)).toBe(false);
+  });
+
+  it('a session that never reattached is never skipped', () => {
+    expect(decide('sess-3', false)).toBe(false);
+  });
+
+  it('closing a session clears a mark it never used', () => {
+    markUsageBaselineStale('sess-4');
+    consumeUsageBaselineStale('sess-4'); // session close 的清账
+    expect(decide('sess-4', false)).toBe(false);
   });
 });
 

@@ -52,6 +52,7 @@ import {
 import type { RemoteHost, ExecStreamHandle } from '@cindy/maker-remote-ssh';
 
 import { createLogger } from '../logger.js';
+import { markUsageBaselineStale } from '../usage/modelUsageDelta.js';
 import { drainPersistQueue } from '../messagePersistBroadcaster.js';
 
 const log = createLogger('cc-manager-client');
@@ -494,6 +495,8 @@ export async function openCcManagerSession(opts: {
         });
 
     if (existing) {
+      // 同 awb/ccBridge.ts: 累计基线随上一个主进程没了, 不标记会把整条会话重记一遍。
+      markUsageBaselineStale(opts.sessionId);
       log.info('cc-mgr: reattached to existing session', {
         hostId: opts.host.id,
         sessionId: opts.sessionId,

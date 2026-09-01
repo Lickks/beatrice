@@ -21,8 +21,33 @@
  * 还没结算; 猜一个值会把"归属错位"升级成"金额算错"。detectOutputLag 只把可疑轮次标出
  * 来供日志定位与 TPS 可靠性门禁，不参与任何计费或 token 纠正。
  *
- * 纯函数、零 Electron 依赖 — 可直接单测。
+ * ## 重连回来的会话没有基线
+ *
+ * cc-mgr daemon 是 setsid 持久化的, 桌面关掉它不死; 应用重启后 attach 回同一个还活着
+ * 的 query (awb/ccBridge.ts 与 maker-host/cc-manager-client.ts 的 start-vs-attach)。
+ * 那个子进程的累计值一路涨着, 而基线只活在上一个主进程的内存里 —— 拿 0 当基线, 这条
+ * 会话重启前的全部 token 会被当成"这一轮"再记一遍。attach 时标记会话, 见
+ * markUsageBaselineStale / consumeUsageBaselineStale。
+ *
+ * 计算是纯函数、零 Electron 依赖 — 可直接单测; 只有 stale 标记是模块级状态
+ * (跨 transport 传一个 bool, 单主进程内共享)。
  */
+
+/**
+ * 重连到 daemon 上还活着的会话时打的标记: 这条会话在本进程里没有累计基线,
+ * 下一轮的 delta 不可信 (会把整条会话重记一遍)。
+ */
+const staleUsageBaselineSessions = new Set<string>();
+
+/** attach 到已存在的活会话时调用 (start / 全新会话不要调)。 */
+export function markUsageBaselineStale(sessionId: string): void {
+  staleUsageBaselineSessions.add(sessionId);
+}
+
+/** 一次性读取并清除标记; 会话关闭时也调它来清账 (返回值可忽略)。 */
+export function consumeUsageBaselineStale(sessionId: string): boolean {
+  return staleUsageBaselineSessions.delete(sessionId);
+}
 
 /** SDK modelUsage 单模型条目里我们关心的字段 (其余忽略)。 */
 export interface ModelUsageCumulative {

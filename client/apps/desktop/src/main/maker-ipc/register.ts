@@ -486,6 +486,7 @@ import {
 import {
   ClaudeOutputLagTimingGuard,
   computeModelUsageDeltas,
+  consumeUsageBaselineStale,
   type ModelUsageCumulative,
   type ModelUsageDeltaEntry,
 } from '../usage/modelUsageDelta.js';
@@ -4545,13 +4546,27 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           completedTurnWallClockMs ??
           (typeof doneData?.duration_ms === 'number' ? doneData.duration_ms : undefined);
         let modelUsageDeltas: ModelUsageDeltaEntry[] | undefined;
+        // 应用重启后 attach 回 daemon 上还活着的会话: 子进程的累计值一路涨着, 而基线
+        // 只活在上一个主进程的内存里。拿 0 当基线会把这条会话重启前的全部 token 当成
+        // "这一轮"再记一遍 —— 重启越频繁, 账上的量越离谱。这一轮只用来立基线、
+        // 不记账 —— 少记一轮, 与子进程重 spawn 归零时 Math.max(0,…) 的取舍一致。
+        // 进程内重连 (SSH 断线重连) 基线还在, has() 为真, 照常记账。
+        const staleUsageBaseline =
+          consumeUsageBaselineStale(session.id) &&
+          !lastReportedModelUsageBySession.has(session.id);
         if (modelUsage && typeof modelUsage === 'object') {
           const { next, deltas } = computeModelUsageDeltas(
             lastReportedModelUsageBySession.get(session.id),
             modelUsage,
           );
           lastReportedModelUsageBySession.set(session.id, next);
-          modelUsageDeltas = deltas;
+          modelUsageDeltas = staleUsageBaseline ? [] : deltas;
+        }
+        if (staleUsageBaseline) {
+          log.info(
+            `usage baseline re-seeded after reattach (session=${session.id}): ` +
+              'this turn is not billed to avoid re-reporting the whole session',
+          );
         }
         // AWB backed (remoteHostId='awb' 与 ssh:// 项目): product chat is cc-mgr, not
         // Server turn_start. Push per-turn usage so admin accounting can attribute spend
@@ -4562,6 +4577,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // 就永远看不到子 agent 模型。同轮各条共用 turnGroup, Server 按它去重数轮次。
         if (
           !isContinuationBoundary &&
+          !staleUsageBaseline &&
           session.remoteHostId &&
           typeof session.remoteHostId === 'string'
         ) {
@@ -4905,9 +4921,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               }
             }
           })();
-        } else if (typeof cumulative === 'number' && cumulative >= 0) {
+        } else if (!staleUsageBaseline && typeof cumulative === 'number' && cumulative >= 0) {
           // 窄兜底: 罕见地 done 只带 total_cost_usd、没 modelUsage —— 拆不了 daily_model_usage,
           // 但至少用累计差把总额 / session / message 记上, 别漏整轮 (review #4)。
+          // 重连立基线那一轮不能走这里: prevReportedCost 是 0, 累计差 = 整条会话的钱。
           const rawDelta = Math.max(0, cumulative - prevReportedCost);
           void (async () => {
             let resolvedModel = 'unknown';
@@ -5436,6 +5453,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           knownNonOrcaSessionIds.delete(session.id);
           lastReportedCostUsdBySession.delete(session.id);
           lastReportedModelUsageBySession.delete(session.id);
+          consumeUsageBaselineStale(session.id);
           turnModelPromiseBySession.delete(session.id);
           productTurnWallClockTracker.clear(session.id);
           productTurnUsageTargetTracker.clear(session.id);
