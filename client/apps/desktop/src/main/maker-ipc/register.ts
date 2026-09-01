@@ -4560,12 +4560,29 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             modelUsage,
           );
           lastReportedModelUsageBySession.set(session.id, next);
+          if (staleUsageBaseline) {
+            // 跳过的量 = 旧版会多记进账的量。打出来才能一次运行就看清放大有多大,
+            // 不然只知道"跳过了"、不知道跳过的是 3 万还是 3000 万。
+            const skipped = deltas.reduce(
+              (sum, d) =>
+                sum +
+                d.inputTokensDelta +
+                d.outputTokensDelta +
+                d.cacheReadTokensDelta +
+                d.cacheCreateTokensDelta,
+              0,
+            );
+            log.info(
+              `usage baseline re-seeded after reattach (session=${session.id}): ` +
+                `skipped ${skipped} tokens across ${deltas.length} model(s) — ` +
+                'this turn is not billed to avoid re-reporting the whole session',
+            );
+          }
           modelUsageDeltas = staleUsageBaseline ? [] : deltas;
-        }
-        if (staleUsageBaseline) {
+        } else if (staleUsageBaseline) {
           log.info(
             `usage baseline re-seeded after reattach (session=${session.id}): ` +
-              'this turn is not billed to avoid re-reporting the whole session',
+              'no modelUsage on this done; cost fallback skipped',
           );
         }
         // AWB backed (remoteHostId='awb' 与 ssh:// 项目): product chat is cc-mgr, not
