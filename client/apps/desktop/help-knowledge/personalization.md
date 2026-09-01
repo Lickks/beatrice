@@ -15,7 +15,6 @@ Personalization is where you give the agents standing instructions that apply to
 **Other things on this page:**
 
 - **Memory** — long-term memory across sessions (see the Memory topic).
-- **Subagent models** — choose which models the agents' subagents use.
 - **Tips** — a few functional toggles (e.g. silent encrypted retry, chat embedding).
 
 **Notes:**

@@ -8,8 +8,9 @@ The Scheduler runs prompts for you on a schedule — recurring (cron-style) or o
 **Creating a task:**
 
 - Open the Scheduler.
-- Give the task a **prompt** (what the agent should do), a **working directory** (where it runs), and a **schedule** — recurring (interval / cron) or one-time (specific datetime).
-- Pick which **agent** runs it (Claude Code or Codex) and the model / mode you want.
+- Give the task a **prompt** (what the agent should do), a **workspace** (where it runs), and a **schedule** — recurring (interval / cron) or one-time (specific datetime).
+- Pick the model / mode you want.
+- The workspace must be a **Beatrice Server workspace**. SSH projects can't be scheduled — the task is rejected rather than run in the wrong place.
 - Save. The task fires according to its schedule.
 
 **Managing existing tasks:**
@@ -24,7 +25,7 @@ The Scheduler runs prompts for you on a schedule — recurring (cron-style) or o
 
 **Notes:**
 
-- The task only fires while the desktop app is running on your machine — it's a local scheduler, not a cloud cron. Closing the app means tasks won't fire until you reopen it.
+- The task only fires while this desktop app is running — the schedule is kept locally, not on Server. Closing the app means tasks won't fire until you reopen it. (The run itself still happens on Server, like any session.)
 - Tasks run as normal sessions under the hood; you can find their resulting sessions in the sidebar (often grouped by the scheduler).
 - If you have two instances open on the same account (e.g. dev + release), they coordinate so a due task fires only once — you won't get duplicate runs.
 - A failing task shows the failure in run history but doesn't auto-pause itself — you may want to disable a chronically failing task manually.

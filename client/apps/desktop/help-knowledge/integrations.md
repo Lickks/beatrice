@@ -1,23 +1,22 @@
 ---
 id: integrations
 title: What Beatrice integrates with
-summary: Supported external services — FeiShu, Slack, Telegram, Discord, Google, Jira / Confluence, GitHub, GitLab — and what's not supported.
+summary: Supported external services — GitHub, GitLab, Google, Jira / Confluence — and what's not supported.
 ---
 At a glance, Beatrice integrates with:
 
-- **FeiShu (Lark)** — DM-style bot notifications and interaction (Settings > IM bots). See the FeiShu bot topic. (FeiShu is no longer a sign-in method for Beatrice itself.)
-- **Slack** — one binding (Settings > IM bots, the official tab) powers both directions: the Slack channel bot for receiving tasks, and agent Slack tools (search / read history / post as the bound user) available in every session.
-- **Telegram** — link your Telegram account to the official Beatrice bot under Settings > IM bots (the official tab). No bot token is required. Telegram tasks use the same local projects and Beatrice sessions as Slack, while keeping channel-specific project and model preferences separate.
-- **Discord** — a Discord bot you bring yourself (your own Discord App + bot token) under Settings > IM bots.
-- **Google** — Gmail / Calendar / Drive / Sheets, via the Filo Google plugin (Plugins > Filo Google).
-- **GitHub / GitLab** — via the Beatrice GitHub and Beatrice GitLab plugins (Plugins).
-- **The coding agents** — Claude Code and Codex can reach pay-per-token models through **Beatrice AI** in Settings > Model Providers.
+- **GitHub / GitLab** — issues, PRs / MRs, reviews, CI, releases, via the matching plugin.
+- **Google** — Gmail / Calendar / Drive / Sheets, via the Filo Google plugin.
+- **Jira / Confluence** — via the matching plugin.
+- **SSH hosts** — the agent can operate another machine over SSH (see the Remote topic).
+- **The coding agents** — Claude Code reaches models through the Beatrice Server model catalog; no per-machine provider key is needed.
 
 **Not supported:**
 
-- There is no built-in Microsoft Teams integration. For chat notifications, use the FeiShu, Slack, Telegram, or Discord bot.
-- There's no native Linear integration as a first-party feature — those would have to come via an MCP a user installs themselves.
+- There are no built-in chat-platform bots in this build. Session-finished notifications are desktop-only.
+- There's no native Linear integration as a first-party feature — that would have to come via an MCP you install yourself.
 
 **Notes:**
 
-- Most of these connections are accessed by the agents through their tools (plugins / MCPs), not directly by the desktop app. Connecting on the plugin detail page is what gives its tools access to your account.
+- These connections are used by the agent through its tools (plugins / MCPs), not directly by the desktop app. Connecting the account on the plugin's page is what gives its tools access.
+- Plugins are installed into your **Beatrice Server** account, not onto this desktop — see the Plugins topic.

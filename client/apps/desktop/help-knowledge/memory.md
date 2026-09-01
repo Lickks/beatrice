@@ -12,14 +12,14 @@ Memory lets the agents carry context across your conversations — facts about y
 
 **The Beatrice master switch (default ON):**
 
-- Turning **Beatrice** on enables a **shared, cross-agent memory** scoped to each working directory — Claude Code and Codex sessions in the same directory draw on the same memory.
+- Turning **Beatrice** on enables a **shared memory** scoped to each working directory — every session in the same directory draws on the same memory.
 - While it's on, the per-agent native toggles below are **disabled / grayed out**, because the shared memory supersedes them.
 - It's **on by default** for new installs.
 
 **Per-agent native memory (used when the master switch is OFF):**
 
-- When Beatrice is off, each agent falls back to **its own native memory** — so turning the master off does not mean "no memory," it means Claude Code and Codex each remember things their own way.
-- Separate toggles let you enable / disable native memory for **Claude Code** and **Codex** independently (these are only interactive while the master switch is off).
+- When Beatrice is off, the agent falls back to **its own native memory** — so turning the master off does not mean "no memory," it means Claude Code remembers things its own way.
+- A separate toggle enables / disables **Claude Code**'s native memory (interactive only while the master switch is off).
 
 **Resetting:**
 

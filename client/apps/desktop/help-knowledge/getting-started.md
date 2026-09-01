@@ -1,15 +1,14 @@
 ---
 id: getting-started
 title: Getting started with Beatrice
-summary: Create a session, choose an agent and working directory, send your first prompt, and iterate.
+summary: Create a session, pick a workspace, send your first prompt, and iterate. The agent runs on Beatrice Server, not on this desktop.
 ---
-Beatrice is a desktop app that runs AI coding agents (Claude Code and Codex) for you.
+Beatrice is a desktop app for working with an AI coding agent (Claude Code). The agent does **not** run on this computer — it runs on **Beatrice Server**, on files that live in your Server workspace. This desktop app is the interface.
 
 **Your first session:**
 
-- Click **+ New** in the top of the left sidebar.
-- Choose the **agent** (Claude Code or Codex).
-- For code work, choose a **working directory** — the agent runs its file ops there. (You can skip this for plain-Q&A sessions.)
+- Click **+ New** at the top of the left sidebar.
+- For code work, pick a **workspace** — that's the directory on Server where the agent reads and writes. Upload a local folder if you don't have one yet (see the Workspaces topic).
 - Optionally pick a **model** in the composer toolbar.
 - Type your goal and send.
 
@@ -21,9 +20,13 @@ Beatrice is a desktop app that runs AI coding agents (Claude Code and Codex) for
 
 **Organizing:**
 
-- All sessions are listed in the left sidebar (see the Sidebar topic). Switch between them by clicking; each session remembers its agent, model, and working directory.
+- All sessions are listed in the left sidebar (see the Sidebar topic). Switch between them by clicking; each session remembers its model and workspace.
 - Keep unrelated tasks in **separate** sessions — sharing one session for everything dilutes context.
+
+**About agents:**
+
+- Claude Code is the only engine available in this build. **Codex is not open yet** — support for it may be added later, so ignore any mention of picking Codex as an engine.
 
 **Tone tip:**
 
-- Describe the goal and context first, then what result you want. That works better than a single short command. The agents respond well to "here's what I'm trying to do, here are the constraints, here's what 'done' looks like".
+- Describe the goal and context first, then what result you want. That works better than a single short command. The agent responds well to "here's what I'm trying to do, here are the constraints, here's what 'done' looks like".

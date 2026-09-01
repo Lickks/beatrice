@@ -110,23 +110,25 @@ describe('HELP_KNOWLEDGE invariants', () => {
     }
   });
 
-  it('Beatrice AI guidance stays under providers; retired api-keys doc is gone', () => {
+  it('providers doc describes the Server catalog, not per-machine keys', () => {
     const providers = HELP_KNOWLEDGE.find((d) => d.id === 'providers');
 
     expect(providers?.tab).toBe('providers');
-    expect(providers?.title).toContain('Beatrice AI');
     expect(providers?.summary).toContain('Model Providers');
+    expect(providers?.content).toContain('read-only catalog');
 
     // 「工具密钥」(api-keys) 面板已于 2026-07-13 下架:Mivo / 搜索 key 改由
     // 对应意识详情页收单,帮助文档随面板一并退役。
     expect(HELP_KNOWLEDGE.find((d) => d.id === 'api-keys')).toBeUndefined();
   });
 
-  it('collaboration guidance includes Pi as a local lead and worker without claiming remote Pi support', () => {
-    const collaboration = HELP_KNOWLEDGE.find((d) => d.id === 'collaboration');
-
-    expect(collaboration?.content).toContain('Pi can lead in local sessions');
-    expect(collaboration?.content).toContain('Claude Code, Codex, or Pi');
-    expect(collaboration?.content).toContain('Pi sessions are local-only');
+  // 助手只按这份 KB 回答,残留的上游功能会让它把用户指向 AWB 产品模式下不存在
+  // 的入口(docs/AWB-隐藏清单.md)。gen-help-kb.mjs 的 BANNED_TERMS 是同一条闸门。
+  it('never mentions features hidden in AWB product mode', () => {
+    const banned = [/feishu|飞书/i, /\bslack\b/i, /\btelegram\b/i, /\bdiscord\b/i, /voice input/i, /device[- ]link/i];
+    for (const d of HELP_KNOWLEDGE) {
+      const text = `${d.title}\n${d.summary}\n${d.content}`;
+      for (const re of banned) expect(text).not.toMatch(re);
+    }
   });
 });

@@ -1,31 +1,25 @@
 ---
 id: remote
-title: Remote workspaces and device control
-summary: Run agents on a remote machine over SSH, and let another signed-in device (e.g. your phone) control this desktop — both in Settings > Remote & device control.
+title: SSH hosts and SSH projects
+summary: Register SSH hosts in Settings > Remote, then open a project on one — the agent still runs on Beatrice Server and reaches the host over SSH.
 tab: remote-control
 ---
-Settings > **Remote & device control** has two parts: **SSH remote workspaces** (run an agent on another machine) and **My Devices** (let other devices you're signed into control this one).
+Settings > **Remote** manages the SSH hosts your agent can operate.
 
-**SSH remote workspaces:**
+**Adding a host:**
 
-- **Add a host** with the **+** button: give it an alias, hostname (IP or domain), user, port (default 22), and an auth method (SSH agent or a key file). Hosts from your `~/.ssh/config` also show up automatically; you can re-read that file at any time.
-- Once a host connects (status dot turns green), expand it to:
-  - **Install the agents** (Claude Code / Codex) on the remote machine, and run a quick test prompt against them.
-  - **Start a remote session** — enter a working directory on the remote (defaults to `~`); the app creates the directory if needed and opens a normal session whose agent runs **on the remote machine** with that remote working directory. It appears in your sidebar like any other session.
-- The agent-facing SSH tools (via the `cindy-ssh` plugin) reuse these **same** configured hosts — if a tool reports the host isn't found, add it here first.
+- Add a host with the **+** button: alias, hostname (IP or domain), user, port (default 22), and an auth method (private key or password).
+- Hosts are stored in **your Beatrice Server account's** `~/.ssh` — not on this desktop. They follow your account to any machine you sign in from.
+- A host's status dot turns green once it connects.
 
-**My Devices (controlling this desktop from another device):**
+**SSH projects:**
 
-- **No manual pairing** — any device signed into the **same Beatrice account** is discovered automatically and appears in the list (this is how the phone app connects to your desktop).
-- The **top card is this machine**: rename it, see its relay-connection status, and toggle the master switch **"allow other devices to control this machine"**.
-- Each **other device** has two independent switches: **you control it** (outbound) and **allow it to control this machine** (inbound). You can rename devices, and delete ones that are offline.
-
-**What a controlling device can and can't do:**
-
-- A controlling device (like the phone app, which is control-only — it has no local agent or database of its own) can drive sessions: create / close / fork them, send and steer input, approve interaction prompts, switch model / effort / permission mode, rewind, manage collaboration workers and scheduled tasks, and read session / message lists.
-- It can **not** touch auth or API keys, change global settings, write the database directly, trigger updates, or run local shell / file dialogs on the controlled machine. A new remote session's working directory must be currently accessible on the controlled desktop; disconnected network drives are rejected.
+- Once a host connects, you can open a **project** on it: pick a directory on that host and a session opens with it as the working directory.
+- Important: the agent itself still runs **on Beatrice Server**, in a scratch workspace Server creates for that project — it is not a Claude process on the SSH host. It reaches the host through SSH tools (run commands, read and write files there).
+- That means an SSH project consumes the same subscription and shows up in the same usage figures as any other session. File attachments you upload land in the Server-side scratch workspace, not on the SSH host.
 
 **Notes:**
 
-- Remote project sessions **can** be the lead in a collaboration workflow — workers then run on the same remote host (see the Collaboration topic).
-- Device control works only between devices on the **same account**; the relay just routes between them — your session data isn't stored on it.
+- The agent's SSH tools reuse these **same** registered hosts — if a tool reports the host isn't found, add it here first.
+- Scheduled tasks do not support SSH projects; a scheduled task must target a Beatrice Server workspace.
+- This is not remote control of your desktop — there is no device-pairing feature in this build.

@@ -26,6 +26,25 @@ const ALLOWED_TABS = new Set([
   'remote-control',
 ]);
 
+// Features hidden in AWB product mode (docs/AWB-隐藏清单.md). The help assistant
+// answers ONLY from this KB, so a leftover upstream mention makes it point users
+// at UI that isn't there. Deny-listed in title / summary / body; `tab:` is not
+// scanned (the 'ghosts' id still routes to the Plugins page).
+const BANNED_TERMS = [
+  /feishu|lark|飞书/i,
+  /\bslack\b/i,
+  /\btelegram\b/i,
+  /\bdiscord\b/i,
+  /\bwechat\b|微信/i,
+  /microsoft teams/i,
+  /\bIM bots?\b/i,
+  /voice input|dictation/i,
+  /my devices|device[- ]link/i,
+  // `.cindy` plugin packs are gone; `.cindy-worktrees/` is still a real path.
+  /\.cindy(?![\w-])/i,
+  /\bghost\b/i,
+];
+
 function fail(msg) {
   console.error(`[gen-help-kb] ${msg}`);
   process.exit(1);
@@ -60,6 +79,11 @@ export function renderHelpKnowledgeModule() {
       fail(`${file}: tab '${tab}' not in [${[...ALLOWED_TABS].join(', ')}]`);
     }
     if (!body) fail(`${file}: empty body`);
+    const scanned = `${title}\n${summary}\n${body}`;
+    for (const re of BANNED_TERMS) {
+      const hit = scanned.match(re);
+      if (hit) fail(`${file}: mentions '${hit[0]}', hidden in AWB product mode (docs/AWB-隐藏清单.md)`);
+    }
     seen.add(id);
     docs.push({ id, title, summary, tab, content: body });
   }

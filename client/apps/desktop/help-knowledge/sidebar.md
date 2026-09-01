@@ -53,10 +53,10 @@ The left sidebar lists your sessions. It's the main way to navigate and organize
 - On a regular session: **Pin / Unpin**, **Rename**, **Move to project** (submenu), **Copy session link** (a `cindy://session/<id>` deep link), **Open in new window**, **Archive**, **Delete**.
 - On an archived session: **Rename**, **Unarchive**, **Copy session link**, **Delete**.
 
-**Removing a project from the sidebar:**
+**Removing or deleting a project:**
 
-- Open a local project's overflow menu and choose **Remove Project from Sidebar**. Beatrice asks for confirmation, removes the project from the sidebar, and keeps its existing sessions available as projectless chats in the main list. Individually pinned sessions remain in **Pinned**. Those sessions are not archived or stopped, and files on your computer are not deleted.
-- To restore the project, choose **Add Project** and select the same directory again. Beatrice restores the existing sessions under their original project grouping instead of creating an empty session.
+- **Remove from sidebar** hides the project without touching anything: its sessions stay available as projectless chats in the main list, pinned ones stay in **Pinned**, and no files are deleted.
+- **Delete project** is the destructive one — it deletes the workspace **and its files on Beatrice Server**, and can't be undone, so the confirm dialog makes you type the workspace name first.
 
 **Session statuses:**
 

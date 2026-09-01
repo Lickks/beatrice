@@ -1,52 +1,34 @@
 ---
 id: plugins
-title: Plugins (extending what the agents can do)
-summary: What plugins are, how to browse / install / enable / disable them, per-working-directory control, the permission model, and invoking one with a $command.
+title: Plugins (extending what the agent can do)
+summary: Install Claude native plugins into your Beatrice Server account from the Plugins page; they add tools and slash commands to every session.
 tab: ghosts
 ---
-Plugins (internally "意识" / Ghost) extend what the agents can do — they add AI-callable tools, dockable UI panels, and "ask Beatrice to make it" media generation. Each plugin is a self-contained `.cindy` capability pack that runs in its own isolated sandbox.
+Plugins extend what the agent can do — they add AI-callable tools and slash commands. Beatrice uses **Claude's native plugin format**; a plugin is a folder (or a packaged archive of one) containing commands, skills, agents, and MCP definitions.
+
+**Where they live:**
+
+- Plugins are installed into **your Beatrice Server account's home directory**, not onto this desktop. They follow your account, so any machine you sign in from sees the same plugin list.
+- Because the agent runs on Server, an installed plugin is available to every session immediately — there's nothing to install per project.
 
 **The Plugins page:**
 
 - Open it from the **Plugins** entry in the left sidebar.
-- Browse by origin: **all / built-in / team-shared / external**. The team-shared (enterprise) group only shows if your account belongs to an organization.
-- Each plugin has a detail page — that's where you enable it, connect an account / enter an API key, and read what it can do.
+- The page lists your installed plugins with their description and version. Click one for its detail view, which lists the slash commands it contributes.
+- Search the list by name or description.
 
-**Built-in plugins that ship with the app:**
+**Installing, enabling, uninstalling:**
 
-- **Beatrice Art** (`$cindy-art`) — generate and edit images and short videos.
-- **Beatrice Web Search** (`$cindy-web-search`) — public web search (add your own Brave or Tavily key on its detail page).
-- **Beatrice Mermaid** (`$cindy-mermaid`) — build / repair Mermaid diagrams.
-- **Beatrice GitHub** (`$cindy-github`) / **Beatrice GitLab** (`$cindy-gitlab`) — read / write issues, PRs / MRs, reviews, CI, releases.
-- **Filo Google** (`$filo-google`) — Gmail / Calendar / Drive / Sheets.
+- **Install** with the import button — pick a plugin **folder** or a packaged plugin **file** from this desktop; it is uploaded and unpacked into your Server account.
+- **Enable / disable** a plugin from its row or detail page. Disabling keeps it installed but stops the agent from seeing its tools and commands.
+- **Uninstall** removes the plugin from your Server account.
 
-**Enabling and disabling:**
+**Using a plugin:**
 
-- **Enable / disable (globally)** from the plugin's detail page. Disabling puts its tools and panel to sleep but keeps the plugin installed — its layout slot is remembered and restored when you re-enable it.
-- **Disable for one working directory only** — a plugin can be turned off just for a specific project. In that project's sessions it behaves as if it isn't installed (its tools and `$command` are unavailable there); everywhere else it stays on.
-
-**Installing:**
-
-- Install from the marketplace, or add a `.cindy` file manually (drag it in / pick it from disk).
-- Every install or update shows a **permission confirmation dialog** that lists exactly what the plugin can access (network domains, credentials it needs, tools, `$command`, panel). Nothing runs until you accept — and freshly installed plugins start **disabled** until you turn them on.
-
-**Using a plugin with `$command`:**
-
-- Type its command at the **start** of a message — e.g. `$cindy-art a poster for…`. Only enabled plugins that declare that command match.
-- You don't have to use `$command`: the agents can also pick an enabled plugin's tools on their own when a task calls for it.
-
-**The permission / sandbox model (why plugins are safe):**
-
-- A plugin's sandbox has **no filesystem, no network, and no direct system access** by default. It can only ask the host to do things it declared up front in its manifest, and the host enforces each one.
-- **Network** access is limited to a domain allowlist the plugin declares; the host proxies every request. Credentials never enter the sandbox — the host injects them only into the declared requests.
-- Because of this, a plugin **can't see your files** on its own. A file reaches a plugin only when you or the agent explicitly hand one over (an image attachment, or a directory the host passes through after an ownership check).
-
-**Configuring a plugin's account / API key:**
-
-- Do it on the plugin's **detail page**. Plugins that use a key (web-search, GitHub/GitLab tokens) have a field there; the value goes straight into the host's encrypted store and can't be read back.
-- Plugins that use OAuth (for example Filo Google) show a **Connect account** button instead.
+- The plugin's slash commands show up in the composer's `/` palette (see the Commands topic).
+- You don't have to invoke a command explicitly — the agent can also pick an enabled plugin's tools on its own when a task calls for it.
 
 **Notes:**
 
-- Enabling or disabling a plugin takes effect on the **next** agent query, not retroactively in the current turn.
-- Skills (`/` slash commands) and Plugins (`$` commands) are two tabs of the same management surface — see the Skills topic for skills.
+- Enabling or disabling takes effect on the **next** agent query, not retroactively in the current turn.
+- Skills (`/` slash commands) and plugins are managed on the same surface — see the Skills topic for skills.

@@ -1,7 +1,7 @@
 ---
 id: appearance
 title: Appearance, theme, language and notifications
-summary: Theme, theme family, fonts, display language, and desktop / FeiShu notifications — all in Settings > General.
+summary: Theme, theme family, fonts, display language, and desktop notifications — all in Settings > General.
 tab: general
 ---
 
@@ -33,7 +33,6 @@ Settings > General controls how the app looks and how it notifies you.
 **Notifications:**
 
 - **Desktop notification on session finished** — OS-level ping when an agent completes its reply.
-- **FeiShu DM on session finished** — requires the FeiShu bot to be configured (see the FeiShu bot topic).
 
 **Notes:**
 
