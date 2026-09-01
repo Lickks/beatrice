@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 
 export interface LogUploadSettingsState {
-  /** 本构建是否配置了上报目标。false = 功能整体关闭。 */
+  /** 当前是否登录着一台 Server(= 日志有地方可传)。false = 功能整体关闭。 */
   targetConfigured: boolean;
-  privacyConsentAccepted: boolean;
   crashAutoUploadEnabled: boolean;
   /** 用户是否显式设置过开关;false = 跟随当前版本默认值(默认关闭)。 */
   crashAutoUploadCustomized: boolean;
-  /** 手动上传是否可用 = 已配置目标 && 已同意隐私政策。 */
+  /** 手动上传是否可用 = 已登录。 */
   manualUploadAvailable: boolean;
   loading: boolean;
 }
 
 const INITIAL: LogUploadSettingsState = {
   targetConfigured: false,
-  privacyConsentAccepted: false,
   crashAutoUploadEnabled: false,
   crashAutoUploadCustomized: false,
   manualUploadAvailable: false,
@@ -24,7 +22,6 @@ const INITIAL: LogUploadSettingsState = {
 function normalize(payload: LogUploadSettingsPayload): LogUploadSettingsState {
   return {
     targetConfigured: payload.targetConfigured === true,
-    privacyConsentAccepted: payload.privacyConsentAccepted === true,
     crashAutoUploadEnabled: payload.crashAutoUploadEnabled === true,
     crashAutoUploadCustomized: payload.crashAutoUploadCustomized === true,
     manualUploadAvailable: payload.manualUploadAvailable === true,
@@ -35,7 +32,7 @@ function normalize(payload: LogUploadSettingsPayload): LogUploadSettingsState {
 /**
  * 客户端日志上报设置的 renderer 视图态。
  *
- * 真相在 main(`<userData>/log-upload-settings.json` + analytics 那份同意事实);
+ * 真相在 main(`<userData>/log-upload-settings.json` + 当前 AWB 登录态);
  * 这里只读快照 + 订阅广播,保证多窗口同时开着设置页时不会各说各话。
  * 初始态一律 fail closed(全 false):IPC 还没回来时不该显示成「可用 / 已开启」。
  */

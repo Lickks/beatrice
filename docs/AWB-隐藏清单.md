@@ -21,6 +21,7 @@
 | 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |
 | 个性化 · 记忆 | Codex 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
 | 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
+| 关于 | 使用统计（TapDB 埋点开关） | `AboutSection` 产品模式不渲染 `AnalyticsToggleRow`。埋点打的是上游 Cindy 的 TapDB 项目，我们看不到数据；且采集要求「已同意《隐私政策》」，而 AWB 用户走 local 会话、同意窗口在登录时就被封死 —— 这个开关拨到底也发不出一个字节 |
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
 | 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
 | 远程控制 · SSH | 读本机 `~/.ssh` 的 RemoteSection | `isAwbProductModeEnabled()` 时 `RemoteControlSection` 渲染 `AwbRemoteHostsSection`（读写 Server 当前 operator 的 `$HOME/.ssh`），不读本机桌面 `~/.ssh` |

@@ -28,14 +28,10 @@ import {
   type LogUploadSettingsPayload,
 } from '../../shared/logUpload';
 import * as authManager from '../authManager';
-import {
-  isAnalyticsConsentRecordReadable,
-  readAnalyticsSettings,
-  refreshAnalyticsSettingsFromDisk,
-} from '../analytics-settings-store';
+import { createAwbNodeClient } from '../awb/controlPlane';
+import { onAwbSessionCredentialsChanged } from '../awb/store';
 import { isFatalShutdownReason, onFatalShutdown, onQuit } from '../lifecycle';
 import { createLogger, getLogDir } from '../logger';
-import { outboundFetch } from '../maker-host/outbound-fetch';
 import { getPreviousRunReports } from '../startup-diagnostics';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
@@ -73,6 +69,7 @@ let markerStore: PendingMarkerStore | null = null;
 /** 手动上传的并发闸：同一时刻只允许一次（采集会读几 MB，重入没有意义）。 */
 let manualUploadInFlight = false;
 let startupBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+let unsubscribeSession: (() => void) | null = null;
 
 // ── 依赖装配 ────────────────────────────────────────────────────────────────
 
@@ -107,37 +104,23 @@ function ensureMarkerStore(): PendingMarkerStore {
 }
 
 /**
- * 本构建的上报目标。值由打包期注入（见 `logUploadTarget.ts`），这里只做区域交叉校验后取用。
- *
- * 不再看 `app.isPackaged`：目标是打包脚本按构建区域注入的，dev server 与本地 `pnpm dev`
- * 根本拿不到注入值 ⇒ 天然关闭。开发者要联调时显式设 `XDT_LOG_UPLOAD_TARGET`（且其中的
- * region 必须与本构建区域一致），那是一次明确的动作，不是意外。
+ * 当前上报目标 = 此刻登录的那台 Server（见 `logUploadTarget.ts`）。未登录返回 null。
  */
 function currentTarget(): LogUploadTarget | null {
-  return resolveLogUploadTarget({ region: CURRENT_CINDY_REGION });
+  return resolveLogUploadTarget();
 }
 
-/**
- * 授权闸的依赖。`refreshFromDisk` 同时刷两份 store —— 同意事实在 analytics 那份，
- * 崩溃开关在本功能自己那份，两者都可能被另一个实例改过。
- */
+/** 授权闸的依赖。只剩崩溃开关这一份 store 要现读盘。 */
 const gateDeps: ConsentGateDeps = {
   isTargetConfigured: () => currentTarget() !== null,
   refreshFromDisk: () => {
-    refreshAnalyticsSettingsFromDisk();
     refreshLogUploadSettingsFromDisk();
   },
   // ⚠️ 读不出来必须**抛**,不能返回 false(2026-08-04 review P2)。
-  // 两个 store 都基于 createOverrideSettingsFile,它读到坏 JSON 会吞掉异常并返回默认值
-  // ——于是「文件损坏」和「用户明确没同意 / 明确关掉开关」在返回值上完全一样。闸把前者
-  // 判成「明确拒绝」的后果是 runUpload 走 denied 分支**清空待补传标记**:一次设置文件
-  // 读取故障就永久丢掉一个崩溃现场。抛出来才能让闸判 `unknown`(不传、也不清、留给下次启动)。
-  readPrivacyConsentAccepted: () => {
-    if (!isAnalyticsConsentRecordReadable()) {
-      throw new Error('analytics settings record is present but unreadable');
-    }
-    return readAnalyticsSettings().privacyConsentAccepted;
-  },
+  // store 基于 createOverrideSettingsFile,它读到坏 JSON 会吞掉异常并返回默认值 —— 于是
+  // 「文件损坏」和「用户明确关掉开关」在返回值上完全一样。闸把前者判成「明确拒绝」的后果是
+  // runUpload 走 denied 分支**清空待补传标记**:一次设置文件读取故障就永久丢掉一个崩溃现场。
+  // 抛出来才能让闸判 `unknown`(不传、也不清、留给下次启动)。
   readCrashAutoUploadEnabled: () => {
     if (!isLogUploadSettingsReadable()) {
       throw new Error('log-upload settings record is present but unreadable');
@@ -222,7 +205,21 @@ function runnerDeps() {
     collect: (request: { reason: LogUploadReason; anchors: number[] }) =>
       collectLogs(collectDeps(), request),
     send: (target: LogUploadTarget, meta: LogUploadMeta, records: Parameters<typeof sendLogs>[3]) =>
-      sendLogs({ fetchImpl: outboundFetch }, target, meta, records),
+      sendLogs(
+        {
+          // 每批新建一次 client:它内部读当前 session credentials 并在 401 时自己刷 token,
+          // 长上报跨过 token 过期时间点也不会整次失败。
+          sendBatch: async (batch) => {
+            await createAwbNodeClient().rpc('client_log_upload', {
+              meta: batch.meta,
+              logs: batch.logs,
+            });
+          },
+        },
+        target,
+        meta,
+        records,
+      ),
     buildMeta,
     generateUploadCode: () => generateUploadCode((size) => crypto.randomBytes(size)),
     markers: ensureMarkerStore(),
@@ -238,14 +235,11 @@ function runnerDeps() {
 
 export function logUploadSettingsPayload(): LogUploadSettingsPayload {
   const targetConfigured = currentTarget() !== null;
-  // 展示用的读取不强制现读盘:设置页由广播驱动,自己这一侧的写入会立刻广播。
-  const privacyConsentAccepted = readAnalyticsSettings().privacyConsentAccepted;
   return {
     targetConfigured,
-    privacyConsentAccepted,
     crashAutoUploadEnabled: isCrashAutoUploadEnabled(),
     crashAutoUploadCustomized: isCrashAutoUploadCustomized(),
-    manualUploadAvailable: targetConfigured && privacyConsentAccepted,
+    manualUploadAvailable: targetConfigured,
   };
 }
 
@@ -369,10 +363,9 @@ export function scheduleStartupBackfill(): void {
 function throwForOutcome(outcome: UploadOutcome): never {
   switch (outcome.kind) {
     case 'skipped-not-configured':
-      return throwIpcError('LOG_UPLOAD_UNAVAILABLE', 'log upload target is not configured');
-    case 'skipped-no-consent':
+      return throwIpcError('LOG_UPLOAD_UNAVAILABLE', 'not signed in to a Beatrice Server');
     case 'skipped-consent-unknown':
-      return throwIpcError('PRIVACY_CONSENT_REQUIRED', 'privacy policy consent is required');
+      return throwIpcError('LOG_UPLOAD_FAILED', 'log upload settings are unreadable');
     case 'empty':
       return throwIpcError('LOG_UPLOAD_EMPTY', 'no uploadable log records were collected');
     case 'failed':
@@ -391,12 +384,16 @@ export function initLogUploadService(): void {
 
   const target = currentTarget();
   log.info(
-    `log upload ${target ? 'enabled' : 'DISABLED (no target configured for this build)'} ` +
+    `log upload ${target ? `ready (server=${target.serverUrl})` : 'idle (not signed in)'} ` +
       `region=${CURRENT_CINDY_REGION} packaged=${app.isPackaged === true}`,
   );
 
   // 崩溃即时路径。注册在 onFatalShutdown 而不是 onQuit:见 lifecycle.onFatalShutdown 注释。
   onFatalShutdown(handleFatalShutdown);
+
+  // 上报目标现在跟着登录走 —— 登录 / 登出 / 换服务器都会改变 targetConfigured。
+  // 不订阅的话,设置页只在打开那一刻取一次快照:用户登录后回到「关于」页,按钮还灰着。
+  unsubscribeSession = onAwbSessionCredentialsChanged(() => broadcastSettingsChange());
 
   ipcMain.handle('log-upload:settings-get', (event) => {
     assertTrustedAppRendererEvent(event);
@@ -459,6 +456,8 @@ export function initLogUploadService(): void {
 
   onQuit('log-upload', () => {
     ipcRegistered = false;
+    unsubscribeSession?.();
+    unsubscribeSession = null;
     if (startupBackfillTimer) {
       clearTimeout(startupBackfillTimer);
       startupBackfillTimer = null;
@@ -475,6 +474,8 @@ export const __testing = {
     ipcRegistered = false;
     markerStore = null;
     manualUploadInFlight = false;
+    unsubscribeSession?.();
+    unsubscribeSession = null;
     if (startupBackfillTimer) {
       clearTimeout(startupBackfillTimer);
       startupBackfillTimer = null;

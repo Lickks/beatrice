@@ -113,6 +113,7 @@ class RpcRouter:
             "usage_report": self.usage_report,
             "operator_usage": self.operator_usage,
             "claude_subscription_usage": self.claude_subscription_usage,
+            "client_log_upload": self.client_log_upload,
             "model_list": self.model_list,
             "issue_list": self.issue_list,
             "issue_get": self.issue_get,
@@ -205,6 +206,30 @@ class RpcRouter:
 
         force = bool(params.get("force") or params.get("refresh"))
         return engine_auth.subscription_usage_snapshot(force=force)
+
+    # --- 客户端日志上报 ---
+
+    def client_log_upload(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """接收桌面端上报的一批**已脱敏**日志，按上传编号落盘。
+
+        脱敏在客户端做（白名单，deny-by-default）；这里只校验形状与体量。
+        登录本身就是授权：能拿到 operator token 才能上报，落的也是本部署自己的磁盘。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from . import client_logs
+
+        try:
+            stored = client_logs.store_batch(
+                Path(self.settings.data_dir), ctx.operator.name, params
+            )
+        except client_logs.ClientLogError as e:
+            raise RpcError(e.message, e.code, 400) from e
+        return {
+            "uploadCode": stored.upload_code,
+            "records": stored.records,
+            "day": stored.day,
+        }
 
     # --- workspace ---
 

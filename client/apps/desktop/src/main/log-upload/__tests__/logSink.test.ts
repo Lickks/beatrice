@@ -1,22 +1,22 @@
 /**
- * 免签写入客户端的锁。
+ * 送往自建 Server 的锁。
  *
- * 重点两条：
- *  - **URL / 载荷形状**：project 走子域、logstore 走路径、原始时间戳作为普通字段携带
- *    （不依赖服务端的 `__time__`，否则崩溃时间线会被上报时刻覆盖）。
+ * 重点三条：
+ *  - **载荷形状**：原始时间戳作为普通字段携带（服务端另记 receivedAt，不覆盖它，否则崩溃
+ *    时间线失真）；每条都带 uploadCode。
  *  - **部分成功算失败**：调用方靠「确实传成功且非空」才清除待补传标记，部分成功当成功会让
  *    剩下的记录永远补不上。
+ *  - **单批超时**：RPC 通道自己不带超时，挂死的连接必须被这一层判失败，不能把上报卡住。
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { MAX_BATCH_BYTES, MAX_LOGS_PER_BATCH } from '../limits';
-import { buildTrackUrl, sendLogs, splitBatches, toWireTags } from '../logSink';
+import { BATCH_TIMEOUT_MS, MAX_BATCH_BYTES, MAX_LOGS_PER_BATCH } from '../limits';
+import { sendLogs, splitBatches, toWireTags, type LogUploadBatch } from '../logSink';
 import type { LogUploadMeta, LogUploadTarget, UploadRecord } from '../types';
 
 const TARGET: LogUploadTarget = {
-  project: 'cindy-client',
-  logstore: 'client-log',
-  endpointHost: 'cn-hangzhou.log.example.com',
+  serverUrl: 'https://node.example.com',
+  operator: 'marcus',
 };
 
 const META: LogUploadMeta = {
@@ -42,20 +42,12 @@ function record(i: number, msg = `line ${i}`): UploadRecord {
   };
 }
 
-function okResponse(status = 200): Response {
-  return { status } as Response;
-}
-
-describe('buildTrackUrl', () => {
-  it('project 走子域、logstore 走路径', () => {
-    expect(buildTrackUrl(TARGET)).toBe(
-      'https://cindy-client.cn-hangzhou.log.example.com/logstores/client-log/track',
-    );
-  });
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('toWireTags', () => {
-  it('带上后台检索需要的全部维度', () => {
+  it('带上排障需要的全部维度', () => {
     expect(toWireTags(META)).toMatchObject({
       uploadCode: 'ABCD-2345',
       userId: 'user-1',
@@ -82,13 +74,7 @@ describe('toWireTags', () => {
       crashAtMs: 1_775_000_000_000,
     });
     expect(tags.crashToken).toBe('deadbeef');
-    expect(tags.crashAtMs).toBe('1775000000000');
-  });
-
-  it('全部值都是字符串（web tracking 只接受字符串字段）', () => {
-    for (const value of Object.values(toWireTags({ ...META, crashAtMs: 1 }))) {
-      expect(typeof value).toBe('string');
-    }
+    expect(tags.crashAtMs).toBe(1_775_000_000_000);
   });
 });
 
@@ -131,12 +117,7 @@ describe('splitBatches', () => {
     const cjk = '中'.repeat(300 * 1024);
     const batches = splitBatches([record(1, cjk), record(2, cjk)], META.uploadCode);
     for (const batch of batches) {
-      const body = JSON.stringify({
-        __topic__: 'cindy-client-log',
-        __source__: 'darwin-arm64',
-        __tags__: toWireTags(META),
-        __logs__: batch,
-      });
+      const body = JSON.stringify({ meta: toWireTags(META), logs: batch });
       expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(MAX_BATCH_BYTES);
     }
   });
@@ -152,87 +133,75 @@ describe('splitBatches', () => {
 });
 
 describe('sendLogs', () => {
-  it('全部批次 2xx ⇒ ok', async () => {
-    const fetchImpl = vi.fn(async () => okResponse());
+  it('全部批次成功 ⇒ ok', async () => {
+    const sendBatch = vi.fn(async () => undefined);
     const records = Array.from({ length: MAX_LOGS_PER_BATCH + 1 }, (_, i) => record(i));
 
-    const result = await sendLogs({ fetchImpl }, TARGET, META, records);
+    const result = await sendLogs({ sendBatch }, TARGET, META, records);
 
     expect(result).toEqual({ ok: true, batches: 2, records: MAX_LOGS_PER_BATCH + 1 });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sendBatch).toHaveBeenCalledTimes(2);
   });
 
-  it('POST 到 track 端点，带 JSON content-type 与 API 版本头', async () => {
-    // 显式标注签名:否则 vi.fn 从无参实现推出 `[]` 参数元组,读 mock.calls 时无法断言。
-    const fetchImpl = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>(
-      async () => okResponse(),
-    );
-    await sendLogs({ fetchImpl }, TARGET, META, [record(1)]);
+  it('每批都带 meta 与 logs，meta 里有 uploadCode', async () => {
+    const sendBatch = vi.fn<(batch: LogUploadBatch) => Promise<void>>(async () => undefined);
+    await sendLogs({ sendBatch }, TARGET, META, [record(1)]);
 
-    const [url, init] = fetchImpl.mock.calls[0];
-    expect(url).toBe(buildTrackUrl(TARGET));
-    expect(init).toBeDefined();
-    const request = init!;
-    expect(request.method).toBe('POST');
-    const headers = request.headers as Record<string, string>;
-    expect(headers['Content-Type']).toBe('application/json');
-    expect(headers['x-log-apiversion']).toBe('0.6.0');
-    const body = JSON.parse(request.body as string);
-    expect(body.__logs__).toHaveLength(1);
-    expect(body.__tags__.uploadCode).toBe(META.uploadCode);
-    expect(body.__source__).toBe('darwin-arm64');
+    const [batch] = sendBatch.mock.calls[0];
+    expect(batch.logs).toHaveLength(1);
+    expect(batch.meta.uploadCode).toBe(META.uploadCode);
+    expect(batch.logs[0].ts).toBe('2026-08-04T10:00:01.000+08:00');
   });
 
-  /**
-   * 2026-08-04 review P1 的回归锁：PutWebtracking 的两个必选头之一是 `x-log-bodyrawsize`
-   * （未压缩正文的字节数），缺它部分区域直接 400。且必须按 **UTF-8 字节**（不是 body.length
-   * 的 UTF-16 码元），否则中文正文会报小、和真实 body 对不上。
-   */
-  it('⚠️ 带 x-log-bodyrawsize，且值 = body 的 UTF-8 字节数', async () => {
-    const fetchImpl = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>(
-      async () => okResponse(),
-    );
-    // 中文正文:UTF-8 字节数明显大于 UTF-16 码元数(body.length)。
-    await sendLogs({ fetchImpl }, TARGET, META, [record(1, '中文日志正文占多字节')]);
-
-    const init = fetchImpl.mock.calls[0][1]!;
-    const headers = init.headers as Record<string, string>;
-    const body = init.body as string;
-    expect(headers['x-log-bodyrawsize']).toBe(String(Buffer.byteLength(body, 'utf8')));
-    // 不压缩就不发 compresstype(发了服务端会按压缩解,反而坏)。
-    expect(headers['x-log-compresstype']).toBeUndefined();
-    // 证明确实按字节而非码元:两者对中文正文不相等。
-    expect(Buffer.byteLength(body, 'utf8')).toBeGreaterThan(body.length);
-    expect(headers['x-log-bodyrawsize']).not.toBe(String(body.length));
+  /** 凭证由 sendBatch 的实现持有(createAwbNodeClient),绝不能出现在载荷里。 */
+  it('⚠️ 载荷里没有任何 token 字段', async () => {
+    const sendBatch = vi.fn<(batch: LogUploadBatch) => Promise<void>>(async () => undefined);
+    await sendLogs({ sendBatch }, TARGET, META, [record(1)]);
+    const serialized = JSON.stringify(sendBatch.mock.calls[0][0]);
+    expect(serialized.toLowerCase()).not.toContain('token');
   });
 
-  it('某一批非 2xx ⇒ 整次判失败，且停止后续批次', async () => {
-    const fetchImpl = vi
-      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
-      .mockResolvedValueOnce(okResponse())
-      .mockResolvedValueOnce(okResponse(403))
-      .mockResolvedValue(okResponse());
+  it('某一批失败 ⇒ 整次判失败，且停止后续批次', async () => {
+    const sendBatch = vi
+      .fn<(batch: LogUploadBatch) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('403 forbidden'))
+      .mockResolvedValue(undefined);
     const records = Array.from({ length: MAX_LOGS_PER_BATCH * 3 }, (_, i) => record(i));
 
-    const result = await sendLogs({ fetchImpl }, TARGET, META, records);
+    const result = await sendLogs({ sendBatch }, TARGET, META, records);
 
     expect(result).toEqual({
       ok: false,
       batches: 1,
       sentRecords: MAX_LOGS_PER_BATCH,
-      status: 403,
+      status: 0,
     });
     // 第三批不该被发出去。
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sendBatch).toHaveBeenCalledTimes(2);
   });
 
   it('网络层失败 ⇒ status 0（调用方据此保留待补传标记）', async () => {
-    const fetchImpl = vi.fn(async () => {
+    const sendBatch = vi.fn(async () => {
       throw new Error('getaddrinfo ENOTFOUND');
     });
 
-    const result = await sendLogs({ fetchImpl }, TARGET, META, [record(1)]);
+    const result = await sendLogs({ sendBatch }, TARGET, META, [record(1)]);
 
     expect(result).toEqual({ ok: false, batches: 0, sentRecords: 0, status: 0 });
+  });
+
+  /**
+   * RPC 通道(`AwbHttpClient.rpc`)不传 signal、自己不带超时。没有这道闸时一个挂死的连接会把
+   * 整次上报永久卡住 —— 崩溃即时路径正跑在退出链上,卡住比传丢更糟。
+   */
+  it('⚠️ 单批挂起超过上限 ⇒ 判失败，不无限等待', async () => {
+    vi.useFakeTimers();
+    const sendBatch = vi.fn(() => new Promise<void>(() => undefined));
+
+    const pending = sendLogs({ sendBatch }, TARGET, META, [record(1)]);
+    await vi.advanceTimersByTimeAsync(BATCH_TIMEOUT_MS + 1);
+
+    expect(await pending).toEqual({ ok: false, batches: 0, sentRecords: 0, status: 0 });
   });
 });

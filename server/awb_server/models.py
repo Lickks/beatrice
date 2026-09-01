@@ -192,6 +192,13 @@ def _resolve_absolute(env_name: str, default: str) -> str | None:
 _resolve_absolute_cache: dict[tuple[str, str], str] = {}
 
 
+def _claude_code_version() -> str | None:
+    """本节点实测的 claude 版本;探不到返回 None(engine_auth 内部按进程缓存)。"""
+    from . import engine_auth
+
+    return engine_auth.detect_claude_code_version()
+
+
 def _upload_max_bytes() -> int:
     """Admin-configurable upload cap; falls back to 500MB."""
     from . import platform_settings as ps
@@ -666,6 +673,10 @@ def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
         "claude_bin": (
             _resolve_absolute("AWB_CLAUDE_BIN", "claude") or "/usr/bin/claude"
         ),
+        # 本节点 `claude --version` 的实测值,给桌面「关于」页显示。null = 没探到。
+        # 桌面端不装本机 claude(AWB 产品模式短路了 agent-binaries),自己查只会
+        # 永远显示「尚未就绪」——真正在跑的那份在这里。
+        "claude_version": _claude_code_version(),
         # Admin-configurable single-file/archive upload cap (bytes). The desktop
         # packs local folders into a zip and enforces this cap before upload.
         "upload_max_bytes": _upload_max_bytes(),

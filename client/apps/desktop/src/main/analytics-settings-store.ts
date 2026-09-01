@@ -116,8 +116,8 @@ const BOOLEAN_FIELDS = [
  * 「能解析成 object」还不够（2026-08-04 review copilot）：`createOverrideSettingsFile` 的 writer
  * 在 override 清空时**删文件**、从不落 `{}`，写入时 `normalize` 保证已知字段都是 boolean。
  * 所以盘上出现空对象、或已知字段存在却非 boolean，都不可能来自本 writer —— 是外部手改或半截
- * 写入。当成 valid 会让 `isAnalyticsConsentRecordReadable()` 误判「可读但未同意」，闸走 denied
- * 清空待补传标记；判 invalid 让闸走 `unknown`（不传也不清）。
+ * 写入。当成 valid 会让 `isAnalyticsConsentRecordReadable()` 误判「可读但未同意」；判 invalid
+ * 才能让调用方区分出「读取故障」。
  *
  * 迁移不受影响：`migrateExistingLoginAsConsented` 只在 `=== 'none'` 时迁移，而 `{}` 无论算
  * valid 还是 invalid 都 `!== 'none'`，结论一致（都不迁移）。
@@ -164,9 +164,9 @@ function probeRecordOnce(): RecordProbe {
  * 一次成功写入之后刷新探针结论（2026-08-04 review P2）。
  *
  * 若首次分类是 `invalid`，`probeRecordOnce()` 会一直返回 `invalid`，于是本会话里
- * `isAnalyticsConsentRecordReadable()` 一直判「不可读」—— 用户即便重新同意、日志上报的授权闸
- * 也仍然把它当读取故障，手动上报走 consent-required、崩溃补传卡到重启。写入成功后盘上内容
- * 就是本 writer 刚写的(合法),或 override 清空后被删(= none),据此把陈旧的 `invalid` 结论作废。
+ * `isAnalyticsConsentRecordReadable()` 一直判「不可读」，用户即便重新同意也翻不过来。写入成功后
+ * 盘上内容就是本 writer 刚写的(合法),或 override 清空后被删(= none),据此把陈旧的 `invalid`
+ * 结论作废。
  */
 function refreshProbeAfterWrite(): void {
   recordProbe = store.readState().isCustomized ? 'valid' : 'none';
@@ -180,8 +180,12 @@ function refreshProbeAfterWrite(): void {
  *
  * 为什么需要它(2026-08-04 review P2):`createOverrideSettingsFile` 读到坏 JSON 会**吞掉
  * 异常并返回默认值**,于是 `privacyConsentAccepted` 变成 `false`——与「用户明确没同意」
- * 无法区分。日志上报的授权闸据此会判成「明确拒绝」并**清空待补传标记**,一次设置文件
- * 读取故障就永久丢掉一个崩溃现场。有了这个探针,闸才能把它判成 `unknown`(不传、也不清)。
+ * 无法区分,调用方会把一次读取故障当成用户的明确表态。
+ *
+ * ⚠️ 目前**没有生产调用方**:唯一的消费者是日志上报的授权闸,而它 2026-09-01 起改判「已登录」、
+ * 不再读同意事实(见 `main/log-upload/consentGate.ts`)。留着是因为整套探针与
+ * `probeRecordOnce()` 的缓存被同模块的写入路径共用,单摘这一个函数不划算;哪天要清理
+ * analytics 模块,连同 `classifyAnalyticsContent` / `probeSettingsFileNow` 一起评估。
  *
  * 两道判据取交集:一是进程启动期那次 `probeRecordOnce()` 的结论(store 读到坏文件时会把它
  * **删掉**,现读就再也看不到了,而那次探针的结论是删除之前抓到的),二是**现读**盘上的文件
@@ -189,8 +193,8 @@ function refreshProbeAfterWrite(): void {
  *
  * ⚠️ 先跑一次 `probeRecordOnce()`(2026-08-04 review copilot):本函数原先只读 `recordProbe`
  * 的现值,若从没有别的入口触发过探针,那次「删除之前」的启动快照就丢了,损坏文件被删后现读
- * 看到「文件不存在 ⇒ 可读」,闸误判「可读但未同意」清空标记。probeRecordOnce 幂等,首次调用
- * 抓快照,之后是零成本读缓存。
+ * 看到「文件不存在 ⇒ 可读」,把读取故障误报成「可读但未同意」。probeRecordOnce 幂等,首次
+ * 调用抓快照,之后是零成本读缓存。
  */
 export function isAnalyticsConsentRecordReadable(): boolean {
   if (probeRecordOnce() === 'invalid') return false;
@@ -205,9 +209,8 @@ export function readAnalyticsSettings(): AnalyticsSettings {
 /**
  * 现读盘一次(mtime 守卫,文件没变时零开销)。
  *
- * 消费方是日志上报的授权闸:开发版与正式版共享同一份 userData,用户可能在另一个实例里
- * 刚刚撤回同意,而崩溃 / 启动这类自动路径在判定前必须看到最新值,不能用进程内的旧缓存
- * 继续上传(需求 §4.3)。
+ * 同 `isAnalyticsConsentRecordReadable()`:原消费方是日志上报的授权闸,该闸 2026-09-01 起
+ * 不再读同意事实,这个入口因此也没有生产调用方了。留着的理由与那个函数一致。
  *
  * 刻意做成**显式入口**而不是在 readAnalyticsSettings 里默认现读:既有的
  * `analytics:settings-get` 是 renderer 挂载即调的高频路径,给它加一次 stat 没有必要,

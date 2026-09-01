@@ -14,18 +14,16 @@ export type LogUploadReason = 'manual' | 'crash-immediate' | 'crash-backfill';
 
 export interface LogUploadSettingsPayload {
   /**
-   * 本构建是否配置了上报目标。false = 功能整体静默关闭（等同未启用）：
+   * 当前是否登录着一台 Server（= 日志有地方可传）。false = 功能整体关闭：
    * 入口不可用，且任何路径都不会产生一个字节。
    */
   targetConfigured: boolean;
-  /** 用户是否已明示同意《隐私政策》（复用使用统计那份事实记录，不是新的一份）。 */
-  privacyConsentAccepted: boolean;
   /** 「崩溃时自动上传日志」开关。默认关闭。 */
   crashAutoUploadEnabled: boolean;
   /** 用户是否显式设置过该开关（盘上有 override）。false = 跟随当前版本默认值。 */
   crashAutoUploadCustomized: boolean;
   /**
-   * 手动上传当前是否可用 = `targetConfigured && privacyConsentAccepted`。
+   * 手动上传当前是否可用 = `targetConfigured`（已登录）。
    * 刻意**不看**「使用统计」开关——那是行为埋点的偏好，与排障上传不是一件事。
    */
   manualUploadAvailable: boolean;

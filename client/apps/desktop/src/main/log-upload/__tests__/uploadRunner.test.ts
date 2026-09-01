@@ -18,7 +18,7 @@ import {
   type UploadRunnerDeps,
 } from '../uploadRunner';
 
-const TARGET: LogUploadTarget = { project: 'p', logstore: 'l', endpointHost: 'h.example.com' };
+const TARGET: LogUploadTarget = { serverUrl: 'https://node.example.com', operator: 'marcus' };
 
 function record(msg = 'infra line'): UploadRecord {
   return {
@@ -90,7 +90,6 @@ function harness(overrides: Partial<UploadRunnerDeps> = {}): Harness {
     gate: {
       isTargetConfigured: () => true,
       refreshFromDisk: () => undefined,
-      readPrivacyConsentAccepted: () => true,
       readCrashAutoUploadEnabled: () => true,
     },
     resolveTarget: () => TARGET,
@@ -193,34 +192,11 @@ describe('成功路径', () => {
 });
 
 describe('不该上传时：零请求 + 标记处置', () => {
-  it('未同意隐私政策 ⇒ 不采集、不发送、清空全部标记', async () => {
-    const { deps, markers, send, collect } = harness({
-      gate: {
-        isTargetConfigured: () => true,
-        refreshFromDisk: () => undefined,
-        readPrivacyConsentAccepted: () => false,
-        readCrashAutoUploadEnabled: () => true,
-      },
-    });
-
-    const outcome = await runUpload(deps, {
-      reason: 'crash-backfill',
-      anchors: [1],
-      claimed: [claim('t1')],
-    });
-
-    expect(outcome).toEqual({ kind: 'skipped-no-consent' });
-    expect(collect).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-    expect(markers.clearAll).toHaveBeenCalledTimes(1);
-  });
-
   it('崩溃开关关闭 ⇒ 零请求 + 清空标记（不得在下次启动补传）', async () => {
     const { deps, markers, send } = harness({
       gate: {
         isTargetConfigured: () => true,
         refreshFromDisk: () => undefined,
-        readPrivacyConsentAccepted: () => true,
         readCrashAutoUploadEnabled: () => false,
       },
     });
@@ -236,12 +212,11 @@ describe('不该上传时：零请求 + 标记处置', () => {
     expect(markers.clearAll).toHaveBeenCalledTimes(1);
   });
 
-  it('未配置目标 ⇒ 零请求', async () => {
+  it('未登录 ⇒ 零请求', async () => {
     const { deps, send, collect } = harness({
       gate: {
         isTargetConfigured: () => false,
         refreshFromDisk: () => undefined,
-        readPrivacyConsentAccepted: () => true,
         readCrashAutoUploadEnabled: () => true,
       },
     });
@@ -254,16 +229,15 @@ describe('不该上传时：零请求 + 标记处置', () => {
   });
 
   /**
-   * 2026-08-04 review P1：`not-configured` 不是用户撤回授权,而是这个构建传不了(无版本/dev 包
-   * 没有 config,或注入异常)。dev/正式版共享 userData —— 若清标记,用户先用没配上报的构建打开
-   * 就会把正式版还没补传的崩溃现场永久删掉。所以只 release(保留),绝不 clearAll。
+   * `not-configured` 不是用户撤回授权,而是此刻没有可传的目标(退出登录 / 凭证还没恢复 /
+   * 换服务器)。若清标记,一次「登录态还没就绪的冷启动」就会把上次崩溃的现场永久删掉。
+   * 所以只 release(保留),绝不 clearAll。
    */
-  it('⚠️ 未配置目标 + 崩溃补传：保留标记，不清空（dev/正式版共享 userData）', async () => {
+  it('⚠️ 未登录 + 崩溃补传：保留标记，不清空（登录回来还要补传）', async () => {
     const { deps, markers } = harness({
       gate: {
         isTargetConfigured: () => false,
         refreshFromDisk: () => undefined,
-        readPrivacyConsentAccepted: () => true,
         readCrashAutoUploadEnabled: () => true,
       },
     });
@@ -280,15 +254,14 @@ describe('不该上传时：零请求 + 标记处置', () => {
     expect(markers.releaseClaimed).toHaveBeenCalledTimes(2); // 两条都还原保留
   });
 
-  it('授权读不出来 ⇒ unknown：不上传但**还原**标记（不能用一次读取失败丢掉崩溃现场）', async () => {
+  it('开关读不出来 ⇒ unknown：不上传但**还原**标记（不能用一次读取失败丢掉崩溃现场）', async () => {
     const { deps, markers, send } = harness({
       gate: {
         isTargetConfigured: () => true,
         refreshFromDisk: () => undefined,
-        readPrivacyConsentAccepted: () => {
+        readCrashAutoUploadEnabled: () => {
           throw new Error('not ready');
         },
-        readCrashAutoUploadEnabled: () => true,
       },
     });
 

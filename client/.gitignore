@@ -159,11 +159,6 @@ apps/desktop/resources/ios-simulator/*.tmp
 apps/desktop/resources/ios-simulator/native/arm64/
 apps/desktop/resources/ios-simulator/native/x86_64/
 apps/desktop/resources/ios-simulator/helper/
-# 客户端日志上报目标(SLS project / logstore / 区域)。真值唯一事实源在
-# cindy-build-scripts 仓根,打包机由 sync-desktop-release-kit.sh 拷回;
-# 仓内只保留 config/log-upload.json.example。缺失时 cn/global 打包会硬失败,
-# dev 缺失则该渠道的日志上报整体关闭。
-config/log-upload.json
 .cindy-worktrees/
 # 品牌迁移前已创建的 worktree 仍需保持 ignored。
 .xdt-worktrees/

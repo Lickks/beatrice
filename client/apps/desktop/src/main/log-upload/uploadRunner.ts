@@ -19,7 +19,6 @@ import type { CollectResult, LogUploadMeta, LogUploadTarget } from './types';
 export type UploadOutcome =
   | { kind: 'uploaded'; uploadCode: string; recordCount: number }
   | { kind: 'skipped-not-configured' }
-  | { kind: 'skipped-no-consent' }
   | { kind: 'skipped-crash-auto-off' }
   | { kind: 'skipped-consent-unknown' }
   | { kind: 'skipped-throttled' }
@@ -95,24 +94,18 @@ async function runUploadInner(
 ): Promise<UploadOutcome> {
   const verdict = evaluateGate(deps.gate, request.reason);
   if (verdict.kind === 'denied') {
-    // 「未配置」不是用户撤回授权,而是**这个构建传不了**(典型:无版本 / dev 包没有
-    // config/log-upload.json,或注入短暂异常)。dev/正式版共享同一份 userData —— 若在这里
-    // 清标记,用户「先用一个没配上报的构建打开」就会把正式版还没来得及补传的崩溃现场永久删掉
-    // (2026-08-04 review P1)。所以只 release(保留标记),留给能上报的构建下次补;绝不 clearAll。
+    // 「未登录」不是用户撤回授权,而是**此刻没有可传的目标**(退出登录 / 凭证还没恢复 /
+    // 换服务器)。若在这里清标记,一次「登录态还没就绪的冷启动」就会把上次崩溃的现场永久
+    // 删掉(同 2026-08-04 review P1 的形态)。所以只 release(保留标记),等登录回来再补。
     if (verdict.reason === 'not-configured') {
       for (const claim of request.claimed) deps.markers.releaseClaimed(claim);
       return { kind: 'skipped-not-configured' };
     }
-    // 明确的用户 opt-out(未同意 / 关掉了崩溃自动上传):清掉所有待补传标记(含本次认领的)。
+    // 明确的用户 opt-out(关掉了崩溃自动上传):清掉所有待补传标记(含本次认领的)。
     // 用户关闭授权后不得在下次启动偷偷补传。
     for (const claim of request.claimed) deps.markers.resolveClaimed(claim);
     deps.markers.clearAll();
-    switch (verdict.reason) {
-      case 'no-consent':
-        return { kind: 'skipped-no-consent' };
-      case 'crash-auto-off':
-        return { kind: 'skipped-crash-auto-off' };
-    }
+    return { kind: 'skipped-crash-auto-off' };
   }
   if (verdict.kind === 'unknown') {
     // 结论不明确:不上传、不清标记,把最终判定留给下次启动的可靠读取。

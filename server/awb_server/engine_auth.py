@@ -146,6 +146,7 @@ _usage_in_flight = False
 _usage_backoff_until: float = 0.0
 _usage_backoff_sec: float = USAGE_BACKOFF_INITIAL_SEC
 _claude_code_version: str | None = None
+_claude_code_version_probed = False
 
 
 @dataclass
@@ -1717,14 +1718,19 @@ def parse_oauth_usage_response(data: Any, *, now_ms: int) -> dict[str, Any] | No
     }
 
 
-def _claude_code_version_for_ua() -> str:
-    """claude-code/<version> UA; missing version lands in an aggressive 429 bucket."""
-    global _claude_code_version
+def detect_claude_code_version() -> str | None:
+    """本节点 `claude --version` 探到的真实版本；未安装 / 探测失败返回 None。
+
+    返回 None 与返回 FALLBACK 是两件事:UA 拼装可以退回 pin(见
+    `_claude_code_version_for_ua`),但对外展示(桌面「关于」页)必须能区分
+    「服务器上装的是 X」和「服务器上根本没探到」——拿 pin 冒充实测会让用户
+    在版本不符的排障里绕远路。
+    """
+    global _claude_code_version, _claude_code_version_probed
     with _lock:
-        cached = _claude_code_version
-    if cached:
-        return cached
-    version = FALLBACK_CLAUDE_CODE_VERSION
+        if _claude_code_version_probed:
+            return _claude_code_version
+    version: str | None = None
     import shutil
     import subprocess
 
@@ -1747,7 +1753,13 @@ def _claude_code_version_for_ua() -> str:
             pass
     with _lock:
         _claude_code_version = version
+        _claude_code_version_probed = True
     return version
+
+
+def _claude_code_version_for_ua() -> str:
+    """claude-code/<version> UA; missing version lands in an aggressive 429 bucket."""
+    return detect_claude_code_version() or FALLBACK_CLAUDE_CODE_VERSION
 
 
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:

@@ -7,12 +7,20 @@ import type { CindyRegion } from '@cindy/maker-shared/brand-identity';
 
 import type { LogUploadReason } from '../../shared/logUpload';
 
-/** 上报目标：日志服务的 project + logstore + 服务区域接入域名。 */
+/**
+ * 上报目标：**当前登录的这台 Beatrice Server**。
+ *
+ * 日志回管理员自己的服务器，不经第三方——账号是管理员发的，工作区在他的机器上，
+ * 排障物料也该落在同一处。所以目标不是构建期配置，而是「此刻登录到哪台服务器」。
+ *
+ * 这两个字段只用于日志与展示；实际发送走 `createAwbNodeClient()`（它自带 token 刷新），
+ * 凭证不进这个结构，免得被顺手写进本机日志。
+ */
 export interface LogUploadTarget {
-  project: string;
-  logstore: string;
-  /** 服务区域接入域名，不含协议、不含 project 前缀。 */
-  endpointHost: string;
+  /** Server 的节点地址（`AwbSessionCredentials.nodeUrl`）。 */
+  serverUrl: string;
+  /** 当前登录的 operator 名。 */
+  operator: string;
 }
 
 /**

@@ -3,8 +3,8 @@
  *
  * 版本号:
  *   - 应用版本号:仅国内版显示,值由 window.electronAPI.appDisplayVersion 同步注入
- *   - Claude Code 版本号: spawn 当前应用使用的 binary `--version`
- *   - Codex 版本号: 同上
+ *   - Claude Code 版本号: AWB 产品模式读 Server 的 agent_capabilities.claude_version,
+ *     upstream flavor 才 spawn 本机 binary `--version`(见 useClaudeCodeVersion)
  *
  * 卡片样式与 NotificationSection / FeishuBotSection 同级 (rounded-xl / Board border)。
  */
@@ -56,26 +56,49 @@ const DESKTOP_SOCIAL_LINKS = [
   },
 ] as const;
 
-function useAgentBinaryVersion(kind: 'claude-code' | 'codex'): AgentVersionState {
+/**
+ * Claude Code 版本号。
+ *
+ * AWB 产品模式下**本机不装 claude**(agent-binaries 对 AWB 直接短路),自己查本机二进制
+ * 只会永远显示「尚未就绪」。真正在跑的那份在 Server 上,版本从 agent_capabilities
+ * 的 `claude_version` 读回;Server 探不到时该字段是 null,照旧显示「尚未就绪」而不是
+ * 拿 UA 里的 pin 冒充实测值。SSH 项目同走这台 Server,无需分支。
+ */
+function useClaudeCodeVersion(): AgentVersionState {
   const [state, setState] = useState<AgentVersionState>(INITIAL);
 
   useEffect(() => {
     let cancelled = false;
-    void window.electronAPI.maker.agent
-      .getBinaryVersion(kind)
-      .then((res) => {
-        if (cancelled) return;
-        setState({ loading: false, version: res.version, error: res.error });
+
+    const load = async (): Promise<AgentVersionState> => {
+      if (!isAwbProductModeEnabled()) {
+        const res = await window.electronAPI.maker.agent.getBinaryVersion('claude-code');
+        return { loading: false, version: res.version, error: res.error };
+      }
+      const awb = window.electronAPI.awb;
+      if (!awb) return { loading: false, version: null, error: 'binary_not_ready' };
+      const { result } = await awb.rpc('agent_capabilities', { agent: 'claude-code' });
+      const raw = (result as { claude_version?: unknown } | null)?.claude_version;
+      const version = typeof raw === 'string' ? raw.trim() : '';
+      return version
+        ? { loading: false, version }
+        : { loading: false, version: null, error: 'binary_not_ready' };
+    };
+
+    void load()
+      .then((next) => {
+        if (!cancelled) setState(next);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         const message = err instanceof Error ? err.message : String(err);
         setState({ loading: false, version: null, error: message });
       });
+
     return () => {
       cancelled = true;
     };
-  }, [kind]);
+  }, []);
 
   return state;
 }
@@ -95,8 +118,8 @@ function renderVersion(state: AgentVersionState, t: (key: string) => string): st
 
 export function AboutSection() {
   const { t } = useTranslation();
-  const claudeCode = useAgentBinaryVersion('claude-code');
-  const showCindyExternalLinks = !isAwbProductModeEnabled();
+  const claudeCode = useClaudeCodeVersion();
+  const showUpstreamCindyRows = !isAwbProductModeEnabled();
 
   return (
     <div className="flex flex-col gap-3">
@@ -129,8 +152,12 @@ export function AboutSection() {
         )}
         <AutoUpdateToggleRow />
         <Divider />
-        <AnalyticsToggleRow />
-        <Divider />
+        {showUpstreamCindyRows && (
+          <>
+            <AnalyticsToggleRow />
+            <Divider />
+          </>
+        )}
         <InfoRow
           label={t('settings.about.claudeCodeVersionLabel')}
           value={renderVersion(claudeCode, t)}
@@ -144,7 +171,7 @@ export function AboutSection() {
         <CrashAutoUploadToggleRow />
         <Divider />
         <UploadLogsRow />
-        {showCindyExternalLinks && (
+        {showUpstreamCindyRows && (
           <>
             <Divider />
             <LegalLinksRows />
@@ -158,7 +185,7 @@ export function AboutSection() {
       </h3>
       <StorageManagementCard />
 
-      {showCindyExternalLinks && <SocialLinksPanel />}
+      {showUpstreamCindyRows && <SocialLinksPanel />}
     </div>
   );
 }
@@ -531,7 +558,7 @@ function OpenLogsRow() {
 /**
  * 「崩溃时自动上传日志」开关。**默认关闭**。
  *
- * 语义是 opt-in:必须已同意《隐私政策》**且**用户显式打开,崩溃现场才会被自动送达。
+ * 语义是 opt-in:必须已登录一台 Server**且**用户显式打开,崩溃现场才会被自动送达。
  * 关掉开关会立刻清掉已有的待补传标记(main 侧做),不会在下次启动偷偷补传。
  *
  * 「恢复默认」删掉这条 override 重新跟随版本默认值;因为默认值就是关闭,用户「打开又关掉」
@@ -572,10 +599,9 @@ function CrashAutoUploadToggleRow() {
     }
   };
 
-  // 未配置上报目标 / 未同意隐私政策时开关不可用 —— 打开它也不会有任何效果,
+  // 未登录时开关不可用 —— 没有可传的服务器,打开它也不会有任何效果,
   // 让它可拨只会造成「我开了却没传」的误解。
-  const blocked = !state.targetConfigured || !state.privacyConsentAccepted;
-  const disabled = state.loading || saving || blocked;
+  const disabled = state.loading || saving || !state.targetConfigured;
 
   return (
     <div className="flex flex-col gap-1.5 px-[18px] py-4">
@@ -610,7 +636,7 @@ function CrashAutoUploadToggleRow() {
  * 「上传日志」按钮。
  *
  * 成功后必须给出上传编号(用户报障时口述给我们),所以 toast 里带编号并把它复制到剪贴板。
- * 四种失败按 IPC 错误码给可区分的文案:未配置目标 / 未同意隐私政策 / 采到 0 条 / 上传失败。
+ * 三种失败按 IPC 错误码给可区分的文案:未登录 / 采到 0 条 / 上传失败。
  */
 function UploadLogsRow() {
   const { t } = useTranslation();
@@ -634,9 +660,6 @@ function UploadLogsRow() {
         case 'LOG_UPLOAD_UNAVAILABLE':
           toast.error(t('settings.about.logUpload.errorUnavailable'));
           break;
-        case 'PRIVACY_CONSENT_REQUIRED':
-          toast.error(t('settings.about.logUpload.errorConsentRequired'));
-          break;
         case 'LOG_UPLOAD_EMPTY':
           toast.error(t('settings.about.logUpload.errorEmpty'));
           break;
@@ -651,11 +674,9 @@ function UploadLogsRow() {
     }
   };
 
-  const unavailableReason = !state.targetConfigured
-    ? t('settings.about.logUpload.unavailableNotConfigured')
-    : !state.privacyConsentAccepted
-      ? t('settings.about.logUpload.unavailableNoConsent')
-      : null;
+  const unavailableReason = state.targetConfigured
+    ? null
+    : t('settings.about.logUpload.unavailableNotConfigured');
 
   return (
     <div className="flex flex-col gap-1.5 px-[18px] py-4">

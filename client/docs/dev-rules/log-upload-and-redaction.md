@@ -22,8 +22,8 @@ override 语义见 [`configuration-and-overrides.md`](configuration-and-override
 | 来源白名单 | `apps/desktop/src/main/log-upload/sourceAllowlist.ts` |
 | 脱敏规则 | `apps/desktop/src/main/log-upload/redact.ts` |
 | 体量上限 | `apps/desktop/src/main/log-upload/limits.ts` |
-| 上报目标（构建期注入的解析侧） | `apps/desktop/src/main/log-upload/logUploadTarget.ts` |
-| 上报目标（构建期注入的校验侧） | `scripts/shared/log-upload-build-env.mjs`、配置骨架 `config/log-upload.json.example` |
+| 上报目标（= 当前登录的 Server） | `apps/desktop/src/main/log-upload/logUploadTarget.ts` |
+| 服务端落盘 | `server/awb_server/client_logs.py`、RPC `client_log_upload`（`server/awb_server/rpc.py`） |
 | 待补传标记 | `apps/desktop/src/main/log-upload/pendingMarkers.ts` |
 | 崩溃判定 | `apps/desktop/src/main/lifecycle.ts`（`isFatalShutdownReason` / `onFatalShutdown`） |
 
@@ -156,72 +156,51 @@ override 语义见 [`configuration-and-overrides.md`](configuration-and-override
 
 ## 3. 授权
 
-- 手动上传：要求已配置上报目标 **且** 已明示同意《隐私政策》。点击按钮本身即用户对这一次
+- 手动上传：要求**已登录一台 Server**（`isTargetConfigured`）。点击按钮本身即用户对这一次
   上传的意图，**不看「使用统计」开关**——那是行为埋点的偏好，与排障上传不是一件事。
 - 自动上传（崩溃）：额外要求用户显式开启「崩溃时自动上传」，该开关**默认关闭**。
-- **授权判定必须现读盘**：开发版与正式版共享 userData，用户可能在另一个实例里刚刚撤回授权。
+- **开关判定必须现读盘**：开发版与正式版共享 userData，用户可能在另一个实例里刚刚关掉它。
   判定前调 `refreshFromDisk()`（mtime 守卫，文件没变时零开销）。
-- 授权状态**读不出来时是 `unknown`，不是 `denied`**：不上传，但保留标记，把最终判定留给下次
+- 开关状态**读不出来时是 `unknown`，不是 `denied`**：不上传，但保留标记，把最终判定留给下次
   启动的可靠读取。用一次读取失败永久丢掉一个崩溃现场是不可接受的。
   ⚠️ 这条有个反直觉的实现要求：`createOverrideSettingsFile` 读到坏 JSON **会吞掉异常并返回
-  默认值**，所以「文件损坏」与「用户明确没同意 / 明确关掉开关」在返回值上一模一样。闸的
-  `readPrivacyConsentAccepted` / `readCrashAutoUploadEnabled` 因此必须先用
-  `isAnalyticsConsentRecordReadable()` / `isLogUploadSettingsReadable()` 探一次，探到「文件在但
-  解析不出来」时**抛异常**——只返回 `false` 会让闸判成 denied 并清空待补传标记。
-  这两个探针取「现读盘」与「启动期 probe 结论」的交集：store 读到坏文件时会把它删掉，
-  只现读就看不到了（设置页挂载即读一次，远早于延迟执行的启动补传，所以「启动期 probe」
-  这一半不是可选项）。
+  默认值**，所以「文件损坏」与「用户明确关掉开关」在返回值上一模一样。闸的
+  `readCrashAutoUploadEnabled` 因此必须先用 `isLogUploadSettingsReadable()` 探一次，探到
+  「文件在但解析不出来」时**抛异常**——只返回 `false` 会让闸判成 denied 并清空待补传标记。
 - **反过来也要成立：手动路径不读崩溃开关。** 上面那条「读不出来 ⇒ unknown」如果作用到手动
-  路径，就意味着「崩溃自动上传偏好文件损坏」会把用户主动点的上传一起堵掉（`unknown` 在 IPC
-  层映射成 `PRIVACY_CONSENT_REQUIRED`）——恰好是用户最需要交日志的时候。手动路径的放行条件里
+  路径，就意味着「崩溃自动上传偏好文件损坏」会把用户主动点的上传一起堵掉——恰好是用户最需要
+  交日志的时候。手动路径的放行条件里
   本来就没有这个开关，所以 `evaluateGate` 在 `reason === 'manual'` 时**连读都不读**
   （2026-08-04 review P2）。一般化的口径：**闸只读该路径判定真正需要的状态**，多读一份就多
   一份把无关故障传染成拒绝的机会。
 - 不做「上传前逐次弹窗确认」：手动路径本身就是用户点的；崩溃路径弹窗在崩溃时刻不可能可靠展示。
 
-## 4. 上报目标与区域
+## 4. 上报目标
 
-目标 = 日志服务的 project + logstore + 服务区域接入域名，**构建期注入、运行期只读**。
-
-链路（与 `config/endpoint.dev.json` / `release-regions.json` 同款约定）：
+目标 = **当前登录的那台 Beatrice Server**，运行期从会话凭证解析（`readAwbSessionCredentials`）。
+未登录 ⇒ 目标为 null ⇒ 功能整体关闭。
 
 ```
-config/log-upload.json                     ← 真值,主仓 gitignore;唯一事实源在 cindy-build-scripts
-  ↓ 打包机 sync-desktop-release-kit.sh 拷回
-scripts/shared/log-upload-build-env.mjs    ← 全量校验 + 挑出「本构建区域那一个」目标
-  ↓ apps/desktop/scripts/package-desktop.mjs 塞进 forge env
-apps/desktop/vite.main.config.ts           ← define 成 main-only process.env.XDT_LOG_UPLOAD_TARGET
+main/log-upload/logUploadTarget.ts   ← 读当前 AWB 会话,取 nodeUrl + operator;残缺一律 null
   ↓
-main/log-upload/logUploadTarget.ts         ← 解析 + 区域交叉校验;不合法一律 null
+main/log-upload/logSink.ts           ← 按批调注入的 sendBatch
+  ↓ createAwbNodeClient().rpc('client_log_upload', { meta, logs })   ← 自带 401 刷 token
+server/awb_server/client_logs.py     ← 校验形状/体量后落 <data_dir>/client-logs/<日期>/<编号>/
 ```
 
-- **仍然不进端点清单**（改成注入没有放松这一条）。两条独立理由：① 第三方域名不在
-  `REGION_ENDPOINT_DOMAIN` 内，加进去会让整份离线缓存被判不可信、连带影响离线启动出口；
-  ② 免签写入地址一旦可被**远程**改写，等于允许把用户日志改投他人的 logstore。构建期注入保留
-  了「信任锚点不可远程改」这条性质，运行期配置不行。
-- **只烘焙一个区域的目标**：cn 包里物理上不含 global 的 logstore 地址，反之亦然。这比「包里带
-  两份、运行时按 region 选」更强——后者只要选错一次就写到另一区去了，而那正是有先例的事故
-  （埋点曾因 global 构建报进国内采集端，导致国际项目缺失全部客户端数据）。
-- **区域交叉校验**：注入串里带 `region`，运行时必须与烘焙的 `VITE_CINDY_AUTH_REGION` 一致，
-  不一致视为未配置。不要删掉这一步——它是「注入链路串了」（打包机 env 残留、本地 `.env` 放了
-  另一区的目标）唯一的运行期防线，宁可不上报也不能往可能错误的 logstore 写。
-- ⚠️ **fail-closed 的位置从 typecheck 搬到了构建脚本**。值写在 TS 的
-  `Record<CindyRegion, …>` 里时，「新增区域忘了做选择」会直接编译失败。值搬进 gitignore 的
-  JSON 后那条保证没了，由 `log-upload-build-env.mjs` 的硬校验替代：**除 `dev` 外每个区域都是
-  必填**，缺失或非法一律抛错让打包失败；两个区域共用同一 project 或 logstore 同样抛错。
-  **不要把这些改成「缺失就返回空、静默关闭」**——那样一次漏配就是发版后才发现的观测能力真空。
-  新增发行区域时不需要改校验代码（`OPTIONAL_REGIONS` 只含 `dev`，其余自动必填）。
-- 配错的表现是**静默失败**（请求发出去拿个 404，日志里一行 warn，没人会注意），所以校验要严：
-  project / logstore 走 SLS 命名规则，`slsRegion` 只写区域代号（写成完整域名会被拼成
-  `<那一串>.log.aliyuncs.com`），`endpointHost` 不含协议 / 路径 / project 前缀。
-  解析侧对后三条**再校验一遍**——注入是文本替换，链路上任何一环出错都该被判成「未配置」。
-- 缺失配置时功能**整体关闭**（等同未启用）：不报错、不降级到别的目标、不产生任何字节、也不
-  写标记。dev server 与本地 `pnpm dev` 拿不到注入值 ⇒ 天然关闭；开发者显式设
-  `XDT_LOG_UPLOAD_TARGET`（且 region 一致）才会联调上报，那是一次明确动作。
-- 客户端**不得持有任何 AccessKey / 密钥**，只用免签写入。
-- 真值不进仓 ⇒ CI 与本地看不到它 ⇒ desktop 侧单测只能锁**形状**（解析、区域校验、URL 模板），
-  真值的正确性由 `scripts/__tests__/log-upload-build-env.test.mjs` 对 `.example` 与临时 fixture
-  校验，加上打包时的硬失败兜底。
+- **不经第三方**。Beatrice 是自建部署：账号由管理员发放、工作区在管理员的机器上，排障日志
+  再绕去外部 logstore 等于凭空多一个数据出境面，还要额外一套隐私告知才站得住。日志回同一台
+  服务器，授权边界就是登录本身，因此**不再叠一道「已同意《隐私政策》」**。
+- **凭证不进 `LogUploadTarget`**。该结构只有 `serverUrl` / `operator` 两个字段，且会被写进本机
+  日志；token 只活在 `createAwbNodeClient()` 内部。改这个结构时别顺手把 token 塞进来。
+- **客户端仍不持有任何长期密钥**：用的是登录换来的 operator token，与其它 RPC 同一份。
+- **单批要有超时**。`AwbHttpClient.rpc` 不传 signal、自身无超时，`logSink` 因此自己包一层
+  `BATCH_TIMEOUT_MS`。没有它时一个挂死的连接会把整次上报卡住——崩溃即时路径正跑在退出链上。
+- 服务端侧的约束：编号直接进路径，所以 `client_logs.py` **独立**校验编号形态（不信客户端）；
+  meta 与每条记录都按白名单投影，未知字段丢弃；单批 / 单编号 / 保留天数三道体量闸；
+  落盘权限 `0o700` / `0o600`（排障物料，只有跑 Server 的身份该读得到）。
+- 服务端**不再解析正文**：脱敏在客户端做（§2 的白名单，deny-by-default）。这意味着 §2 的
+  「白名单方向」不变量仍是唯一的隐私防线，服务端不构成第二道。
 
 ## 5. 时序
 
@@ -271,8 +250,8 @@ main/log-upload/logUploadTarget.ts         ← 解析 + 区域交叉校验;不�
    读到的全部——否则被 cap 挤掉的那次崩溃会被误判已覆盖、标记误清？
 7. 崩溃时刻新增的动作是否仍然同步且极短、没有进 `onQuit`？
 8. 改了上报目标的注入链路吗？除 `dev` 外每个区域仍然必填（缺失即打包失败）？跨区域共用
-   project / logstore 仍然被拒？运行期的区域交叉校验还在？
-9. 新增发行区域时，`config/log-upload.json`（cindy-build-scripts 侧的真值）是否也补了对应条目？
+   服务端仍然独立校验上传编号形态？体量闸还在？
+9. 改了 wire 形状时，`client_logs.py` 的 meta / 记录白名单是否同步？（客户端多送的字段服务端会静默丢弃）
    ——不补的话打包会失败，这是有意的。
 
 验证：`pnpm --filter desktop run typecheck` +

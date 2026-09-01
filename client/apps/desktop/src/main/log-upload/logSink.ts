@@ -1,26 +1,33 @@
 /**
- * 免签写入客户端（日志服务 web tracking）。
+ * 把采集好的日志送到**当前登录的 Beatrice Server**（`client_log_upload` RPC）。
  *
- * 客户端**不持有任何 AccessKey / 密钥**（需求 §5.3）：写入走 logstore 的 web tracking
- * 通道，靠 project + logstore 定位，不带签名。
+ * 凭证：不持有任何长期密钥。发送复用 `createAwbNodeClient()` 的 operator token
+ * （它自带 401 刷新），所以这一层拿到的是一个已经接好鉴权的 `sendBatch`。
  *
- * 时间戳：web tracking 的 `__time__` 由服务端接收时刻决定，所以**原始时间戳一律作为普通
- * 字段 `ts` 携带**（需求 §4.8「记录本身保留原始时间戳，不能用上报时刻覆盖」由此满足），
- * 不依赖 `__time__`。
+ * 时间戳：**原始时间戳一律作为普通字段 `ts` 携带**（需求 §4.8「记录本身保留原始时间戳，
+ * 不能用上报时刻覆盖」），服务端另记一个 receivedAt，两者不互相覆盖。
  *
- * 环境元数据同时写进 `__tags__`（可检索）**与每条记录的 `uploadCode` 字段**：`__tags__`
- * 的索引配置属服务端侧，客户端不该依赖一个自己看不到的配置才能被检索到。每条多一个短字段
- * 的体量代价可以接受。
+ * 环境元数据走 `meta`（服务端落进 `meta.json`），**同时**把 uploadCode 写进每条记录：
+ * 日志文件被单独拷出来看时，凭据仍在正文里。每条多一个短字段的体量代价可以接受。
  *
- * 纯逻辑：`fetchImpl` 注入，单测用内存 fake 断言 URL / 批次切分 / 失败语义。
+ * 纯逻辑：`sendBatch` 注入，单测用内存 fake 断言批次切分与失败语义。
  */
 
 import { BATCH_TIMEOUT_MS, MAX_BATCH_BYTES, MAX_LOGS_PER_BATCH } from './limits';
 import type { LogUploadMeta, LogUploadTarget, UploadRecord } from './types';
 
+/** 一批日志在 wire 上的形状，与 Server `client_log_upload` 的入参一致。 */
+export interface LogUploadBatch {
+  meta: Record<string, string | number>;
+  logs: Array<Record<string, string>>;
+}
+
 export interface LogSinkDeps {
-  /** 生产实现为 `outboundFetch`（吃系统代理）；测试注入内存 fake。 */
-  fetchImpl(input: string, init?: RequestInit): Promise<Response>;
+  /**
+   * 发一批到 Server。生产实现是 `createAwbNodeClient().rpc('client_log_upload', batch)`；
+   * 抛异常即视为该批失败（网络层或服务端拒收，调用方据此保留待补传标记）。
+   */
+  sendBatch(batch: LogUploadBatch): Promise<void>;
 }
 
 export type LogSinkResult =
@@ -40,9 +47,9 @@ function toWireLog(record: UploadRecord, uploadCode: string): Record<string, str
   };
 }
 
-/** 元数据转成 `__tags__`：全部字符串，缺失项不写（不写空串，省得后台把 '' 当有效值）。 */
-export function toWireTags(meta: LogUploadMeta): Record<string, string> {
-  const tags: Record<string, string> = {
+/** 元数据转成 wire 形状：缺失项不写（不写空串，省得后台把 '' 当有效值）。 */
+export function toWireTags(meta: LogUploadMeta): Record<string, string | number> {
+  const tags: Record<string, string | number> = {
     uploadCode: meta.uploadCode,
     deviceId: meta.deviceId,
     appVersion: meta.appVersion,
@@ -56,12 +63,8 @@ export function toWireTags(meta: LogUploadMeta): Record<string, string> {
   // 未登录时 userId 为空串:显式写一个空值反而会让后台的「有值/无值」判断变复杂,直接不写。
   if (meta.userId) tags.userId = meta.userId;
   if (meta.crashToken) tags.crashToken = meta.crashToken;
-  if (meta.crashAtMs !== undefined) tags.crashAtMs = String(meta.crashAtMs);
+  if (meta.crashAtMs !== undefined) tags.crashAtMs = meta.crashAtMs;
   return tags;
-}
-
-export function buildTrackUrl(target: LogUploadTarget): string {
-  return `https://${target.project}.${target.endpointHost}/logstores/${target.logstore}/track`;
 }
 
 /**
@@ -71,7 +74,7 @@ export function buildTrackUrl(target: LogUploadTarget): string {
 const PER_RECORD_OVERHEAD_BYTES = 1;
 
 /**
- * 留给 envelope 的字节。`__tags__` 里有 version / platform / arch / userId / crashToken
+ * 留给 envelope 的字节。`meta` 里有 version / platform / arch / userId / crashToken
  * 这些短串，几百字节量级，这里给 4KB 富余。
  */
 const ENVELOPE_RESERVE_BYTES = 4 * 1024;
@@ -113,43 +116,38 @@ export function splitBatches(
   return batches;
 }
 
-async function postBatch(
-  deps: LogSinkDeps,
-  url: string,
-  body: string,
-): Promise<{ ok: boolean; status: number }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), BATCH_TIMEOUT_MS);
-  try {
-    const res = await deps.fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        // PutWebtracking 的两个必选头(见阿里云 SLS API 文档):缺任一部分区域直接 400。
-        //   x-log-apiversion：接口版本;
-        //   x-log-bodyrawsize：**未压缩**正文的字节数。我们不压缩(不发 x-log-compresstype),
-        //     所以就是 body 的 UTF-8 字节数。必须按字节数,不能用 body.length(UTF-16 码元)。
-        'x-log-apiversion': '0.6.0',
-        'x-log-bodyrawsize': String(Buffer.byteLength(body, 'utf8')),
+/**
+ * 单批超时。RPC 通道本身不带超时（`AwbHttpClient.rpc` 不传 signal），没有这道闸时一个挂死的
+ * 连接会把整次上报永久卡住 —— 崩溃即时路径正跑在退出链上，卡住比传丢更糟。
+ *
+ * 超时只是**放弃等待**，底层请求可能仍在飞；真到了那一步，这批会被判失败、标记保留，
+ * 下次启动补传会用一个新编号再传一遍。服务器上因此可能出现两份内容相近的日志目录，
+ * 这个代价换「不卡住」是划算的。
+ */
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('log upload batch timed out')), BATCH_TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
       },
-      body,
-      signal: controller.signal,
-    });
-    return { ok: res.status >= 200 && res.status < 300, status: res.status };
-  } catch {
-    // 网络层失败(离线 / DNS / abort):status 0,调用方据此保留待补传标记。
-    return { ok: false, status: 0 };
-  } finally {
-    clearTimeout(timer);
-  }
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
 }
 
 /**
  * 发送一次上报。批次**串行**发送，任一批失败即整次判失败并停止后续批次。
  *
  * 为什么整次判失败：调用方靠「确实传成功且非空」才清除待补传标记。部分成功当成成功会让
- * 标记被清掉，剩下的记录永远补不上；当成失败最多是下次重传一遍（后台按 uploadCode 能看出
- * 是两次上报），代价小得多。
+ * 标记被清掉，剩下的记录永远补不上；当成失败最多是下次重传一遍（服务端按 uploadCode 归到
+ * 同一个目录，重传只是把同一份日志再追加一次），代价小得多。
+ *
+ * `target` 只用于日志归因——真正的地址与鉴权都在注入的 `sendBatch` 里。
  */
 export async function sendLogs(
   deps: LogSinkDeps,
@@ -157,20 +155,17 @@ export async function sendLogs(
   meta: LogUploadMeta,
   records: readonly UploadRecord[],
 ): Promise<LogSinkResult> {
-  const url = buildTrackUrl(target);
+  void target;
   const tags = toWireTags(meta);
   const batches = splitBatches(records, meta.uploadCode);
   let sentRecords = 0;
   for (let i = 0; i < batches.length; i += 1) {
-    const body = JSON.stringify({
-      __topic__: 'cindy-client-log',
-      __source__: `${meta.platform}-${meta.arch}`,
-      __tags__: tags,
-      __logs__: batches[i],
-    });
-    const res = await postBatch(deps, url, body);
-    if (!res.ok) {
-      return { ok: false, batches: i, sentRecords, status: res.status };
+    try {
+      await withTimeout(deps.sendBatch({ meta: tags, logs: batches[i] }));
+    } catch {
+      // 网络层失败与服务端拒收都收敛成 status 0:调用方只据此「保留待补传标记」,
+      // 不做分状态处理,再细分没有消费者。
+      return { ok: false, batches: i, sentRecords, status: 0 };
     }
     sentRecords += batches[i].length;
   }

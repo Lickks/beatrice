@@ -3645,7 +3645,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** 恢复默认:删掉开关 override,重新跟随当前版本默认值(默认关闭)。 */
   resetLogUploadCrashAuto: (): Promise<LogUploadSettingsPayload> =>
     ipcRenderer.invoke('log-upload:reset-crash-auto'),
-  /** 手动上传一次。失败以 IPC 错误码返回(LOG_UPLOAD_* / PRIVACY_CONSENT_REQUIRED)。 */
+  /** 手动上传一次。失败以 IPC 错误码返回(LOG_UPLOAD_*)。 */
   uploadLogsNow: (): Promise<LogUploadResult> => ipcRenderer.invoke('log-upload:upload-now'),
   onLogUploadSettingsChange: (
     callback: (payload: LogUploadSettingsPayload) => void,
@@ -3656,7 +3656,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const raw = payload as Record<string, unknown>;
       if (
         typeof raw.targetConfigured !== 'boolean' ||
-        typeof raw.privacyConsentAccepted !== 'boolean' ||
         typeof raw.crashAutoUploadEnabled !== 'boolean' ||
         typeof raw.crashAutoUploadCustomized !== 'boolean' ||
         typeof raw.manualUploadAvailable !== 'boolean'
@@ -3665,7 +3664,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }
       callback({
         targetConfigured: raw.targetConfigured,
-        privacyConsentAccepted: raw.privacyConsentAccepted,
         crashAutoUploadEnabled: raw.crashAutoUploadEnabled,
         crashAutoUploadCustomized: raw.crashAutoUploadCustomized,
         manualUploadAvailable: raw.manualUploadAvailable,
