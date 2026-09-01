@@ -236,8 +236,7 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
     // 归一化后的 descriptors：无 efforts 的模型兜底三段档位，保证 capabilities 与
     // provider 模型列表逐字节一致（都经 wireModelsToDescriptors）。
     const normalizedModels = wireModelsToDescriptors(models);
-    // 网关模式没有「默认模型」——Server 给 null,起点就是目录第一个。订阅模式
-    // 那边没有网关清单可取第一个,仍会给出一个 defaultModel。
+    // 没有「默认模型」这个概念——Server 两种认证模式都给 null,起点就是目录第一个。
     const startModel =
       (typeof caps.defaultModel === 'string' && caps.defaultModel) ||
       caps.availableModels[0]?.id ||

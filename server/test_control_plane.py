@@ -203,8 +203,8 @@ class ControlPlaneServiceTests(unittest.TestCase):
 class NodeAgentConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_config_apply_failure_is_reported_on_next_heartbeat(self) -> None:
         responses = [
-            {"runtime_config": {"revision": 4, "settings": {"permission_mode": "ask"}}},
-            {"runtime_config": {"revision": 4, "settings": {"permission_mode": "ask"}}},
+            {"runtime_config": {"revision": 4, "settings": {"ccmgr_max_live_sessions": 3}}},
+            {"runtime_config": {"revision": 4, "settings": {"ccmgr_max_live_sessions": 3}}},
         ]
         sent: list[dict] = []
 
@@ -611,13 +611,12 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 json={"method": "admin_platform_settings_set", "params": {
                     "gateway_base_url": "https://gateway.example",
                     "gateway_api_key": "secret-key",
-                    "gateway_default_model": "model-a",
-                    "subscription_default_model": "claude-sonnet-4-5",
+                    "oneshot_model": "claude-haiku-4-5",
                     "model_overrides": {"model-a": {
                         "display_name": "Model A", "context_window": 200000,
                         "efforts": ["low", "high"], "default_effort": "high",
                     }},
-                    "permission_mode": "ask", "ccmgr_max_live_sessions": 8,
+                    "ccmgr_max_live_sessions": 8,
                     "ccmgr_session_idle_ms": 120000, "ccmgr_idle_reap_interval_ms": 10000,
                     "upload_max_bytes": 10485760,
                     "workspace_quota_enabled": True, "workspace_quota_bytes": 1073741824,
@@ -629,7 +628,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(changed["gateway"]["base_url"], "https://gateway.example")
             self.assertTrue(changed["gateway"]["api_key_configured"])
             self.assertNotIn("api_key", changed["gateway"])
-            self.assertEqual(changed["runtime"]["permission_mode"], "ask")
+            # 存进去要能读回来:少拼一个键管理端就永远显示空,配了也看不见。
+            self.assertEqual(changed["oneshot"]["model"], "claude-haiku-4-5")
             self.assertEqual(changed["workspace"]["quota_bytes"], 1073741824)
             self.assertTrue(changed["gitlab"]["token_configured"])
             self.assertNotIn("token", changed["gitlab"])
@@ -708,6 +708,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             ).json()["result"]
             pushed = registered["runtime_config"]["settings"]
             self.assertNotIn("isolation_default_mode", pushed)
+            self.assertNotIn("permission_mode", pushed)
             self.assertEqual(pushed["gateway_api_key"], "secret-key")
             saved = store.get_platform_setting("runtime.config")["settings"]
             self.assertNotIn("isolation_default_mode", saved)

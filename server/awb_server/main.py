@@ -162,9 +162,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "auth_mode": os.environ.get("AWB_ENGINE_AUTH_MODE") or "gateway",
             "gateway_base_url": (os.environ.get("ANTHROPIC_BASE_URL") or "").rstrip("/") or None,
             "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
-            "subscription_default_model": os.environ.get("AWB_CLAUDE_SUBSCRIPTION_MODEL") or "claude-sonnet-4-5",
             "model_overrides": {},
-            "permission_mode": os.environ.get("AWB_CLAUDE_PERMISSION_MODE") or "bypassPermissions",
             "ccmgr_max_live_sessions": int(os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS") or 5),
             "ccmgr_session_idle_ms": int(os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS") or 1_800_000),
             "ccmgr_idle_reap_interval_ms": int(os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS") or 60_000),
@@ -1038,7 +1036,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     def _platform_settings_get() -> dict[str, Any]:
-        from .platform_settings import PERMISSION_MODES, WORKSPACE_QUOTA_BYTES_MAX, normalize_override_map
+        from .platform_settings import WORKSPACE_QUOTA_BYTES_MAX, normalize_override_map
 
         runtime = _runtime_settings_get()
         values = runtime["settings"]
@@ -1059,11 +1057,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "api_key_configured": gateway_secret["configured"],
                 "api_key_fingerprint": gateway_secret["fingerprint"],
             },
-            "subscription": {"default_model": values.get("subscription_default_model")},
-            "runtime": {
-                "permission_mode": values.get("permission_mode"),
-                "permission_modes": list(PERMISSION_MODES),
-            },
+            "oneshot": {"model": values.get("oneshot_model")},
             "ccmgr": {
                 "max_live_sessions": values.get("ccmgr_max_live_sessions"),
                 "session_idle_ms": values.get("ccmgr_session_idle_ms"),
@@ -1143,7 +1137,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         params = {key: value for key, value in params.items() if key != "node_id"}
         from .node_ops import NodeOperations
         from .platform_settings import (
-            EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN, PERMISSION_MODES,
+            EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
             normalize_context_window,
         )
@@ -1159,8 +1153,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             values["gateway_api_key"] = None
         if params.get("clear_gitlab_token"):
             values["gitlab_token"] = None
-        if values.get("permission_mode") not in PERMISSION_MODES:
-            raise ControlPlaneError("invalid permission_mode")
         for key, low, high in (
             ("ccmgr_max_live_sessions", 1, 100),
             ("ccmgr_session_idle_ms", 10_000, 86_400_000),

@@ -22,7 +22,6 @@ KEY_MAP = {
     "gateway.default_model": "gateway_default_model",
     "subscription.default_model": "subscription_default_model",
     "models.overrides": "model_overrides",
-    "runtime.permission_mode": "permission_mode",
     "ccmgr.max_live_sessions": "ccmgr_max_live_sessions",
     "ccmgr.session_idle_ms": "ccmgr_session_idle_ms",
     "ccmgr.idle_reap_interval_ms": "ccmgr_idle_reap_interval_ms",
@@ -36,7 +35,7 @@ KEY_MAP = {
 DEFAULTS = {
     "auth_mode": "gateway", "gateway_base_url": None, "gateway_api_key": None,
     "gateway_default_model": "deepseek-v4-flash", "subscription_default_model": "claude-sonnet-4-5",
-    "model_overrides": {}, "permission_mode": "bypassPermissions", "ccmgr_max_live_sessions": 5,
+    "model_overrides": {}, "ccmgr_max_live_sessions": 5,
     "ccmgr_session_idle_ms": 1_800_000, "ccmgr_idle_reap_interval_ms": 60_000,
     "upload_max_bytes": 500 * 1024 * 1024, "workspace_quota_enabled": False,
     "workspace_quota_bytes": 5 * 1024 * 1024 * 1024, "gitlab_base_url": "",

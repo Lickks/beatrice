@@ -565,16 +565,11 @@ def list_models(*, force_refresh: bool = False, include_disabled: bool = True) -
         )
         if not include_disabled:
             models = [m for m in models if not m.get("disabled")]
-        default_id = meta["default_model"]
-        if not include_disabled and default_id and is_model_disabled(str(default_id)):
-            # 订阅默认模型被停用：客户端不能拿到一个自己列表里没有的默认值，
-            # 退到目录里第一个还启用的模型。
-            default_id = models[0]["id"] if models else None
-        models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
         st = engine_auth.status()
         return {
             "models": models,
-            "default_model": default_id,
+            # 订阅模式同样没有「默认模型」：目录即事实，新会话取第一个。
+            "default_model": None,
             "source": meta.get("source") or ("subscription" if st.ready else "subscription-unconfigured"),
             "gateway_base": None,
             "error": meta.get("error") or st.error,

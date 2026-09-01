@@ -30,7 +30,6 @@ type FormState = {
   gatewayUrl: string;
   gatewayKey: string;
   oneshotModel: string;
-  permissionMode: string;
   maxLiveSessions: string;
   sessionIdleMinutes: string;
   reapIntervalSeconds: string;
@@ -56,12 +55,6 @@ const TABS: Array<{ id: TabId; label: string }> = [
 const AUTH_LABELS: Record<string, string> = {
   gateway: "gateway - 网关认证",
   claude_subscription: "claude_subscription - 节点订阅认证",
-};
-const PERMISSION_LABELS: Record<string, string> = {
-  ask: "ask - 每次询问",
-  acceptEdits: "acceptEdits - 自动接受编辑",
-  auto: "auto - 工作区内自动",
-  bypassPermissions: "bypassPermissions - 全部放行",
 };
 const EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"] as const;
 const EFFORT_LABELS: Record<string, string> = {
@@ -107,7 +100,6 @@ function toForm(settings: ControlSettings): FormState {
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
     oneshotModel: settings.oneshot?.model || "",
-    permissionMode: settings.runtime?.permission_mode || "ask",
     maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
     sessionIdleMinutes: String(Math.round((settings.ccmgr?.session_idle_ms ?? 1_800_000) / 60_000)),
     reapIntervalSeconds: String(Math.round((settings.ccmgr?.idle_reap_interval_ms ?? 60_000) / 1000)),
@@ -291,9 +283,6 @@ export default function SettingsPage() {
   const isGatewayMode = form.authMode === "gateway";
   const canEditOverrides = savedAuthMode === "gateway";
   const catalogPending = settings !== null && !hasCatalog(settings, savedAuthMode) && (modelCatalogMeta.loading || modelCatalogMeta.pending);
-  const permissionModes = settings?.runtime?.permission_modes?.length
-    ? settings.runtime.permission_modes
-    : form.permissionMode ? [form.permissionMode] : [];
   const authModes = settings?.auth?.modes?.length
     ? settings.auth.modes
     : ["gateway", "claude_subscription"];
@@ -349,7 +338,6 @@ export default function SettingsPage() {
     event.preventDefault();
     try {
       void save({
-        permission_mode: form.permissionMode,
         ccmgr_max_live_sessions: positiveNumber(form.maxLiveSessions, "最大活动会话数"),
         ccmgr_session_idle_ms: Math.round(positiveNumber(form.sessionIdleMinutes, "会话空闲时间") * 60_000),
         ccmgr_idle_reap_interval_ms: Math.round(positiveNumber(form.reapIntervalSeconds, "回收间隔") * 1000),
@@ -569,7 +557,7 @@ export default function SettingsPage() {
     </section>
     </>}
 
-    {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>默认权限模式<select value={form.permissionMode} onChange={(event) => setField("permissionMode", event.target.value)} disabled={busy}>{permissionModes.map((mode) => <option key={mode} value={mode}>{PERMISSION_LABELS[mode] || mode}</option>)}</select></label><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
+    {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
       </form>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>

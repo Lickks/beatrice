@@ -20,9 +20,7 @@ log = logging.getLogger("awb.platform_settings")
 KEY_PUBLIC_BASE_URL = "public.base_url"
 KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
-KEY_SUB_MODEL = "subscription.default_model"
 KEY_ONESHOT_MODEL = "oneshot.model"
-KEY_PERMISSION = "runtime.permission_mode"
 KEY_CCMGR_MAX = "ccmgr.max_live_sessions"
 KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
 KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
@@ -34,7 +32,6 @@ KEY_GITLAB_BASE = "gitlab.base_url"
 KEY_GITLAB_PROJECT = "gitlab.project_path"
 KEY_GITLAB_TOKEN = "gitlab.token"
 
-PERMISSION_MODES = ("ask", "acceptEdits", "auto", "bypassPermissions")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _GITLAB_PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
 
@@ -205,23 +202,6 @@ def oneshot_model() -> str:
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
     return _env_str("AWB_ONESHOT_MODEL")
-
-
-def subscription_default_model() -> str:
-    raw = _unwrap(_read(KEY_SUB_MODEL))
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    return _env_str("AWB_CLAUDE_SUBSCRIPTION_MODEL") or "claude-sonnet-4-5"
-
-
-def permission_mode() -> str:
-    raw = _unwrap(_read(KEY_PERMISSION))
-    if isinstance(raw, str) and raw.strip() in PERMISSION_MODES:
-        return raw.strip()
-    env = _env_str("AWB_CLAUDE_PERMISSION_MODE")
-    if env in PERMISSION_MODES:
-        return env
-    return "bypassPermissions"
 
 
 def ccmgr_max_live_sessions() -> int:
@@ -629,15 +609,8 @@ def snapshot() -> dict[str, Any]:
             "api_key_configured": bool(key),
             "api_key_fingerprint": _fingerprint(key) if key else None,
         },
-        "subscription": {
-            "default_model": subscription_default_model(),
-        },
         "oneshot": {
             "model": oneshot_model() or None,
-        },
-        "runtime": {
-            "permission_mode": permission_mode(),
-            "permission_modes": list(PERMISSION_MODES),
         },
         "ccmgr": {
             "max_live_sessions": ccmgr_max_live_sessions(),
@@ -669,13 +642,7 @@ def snapshot() -> dict[str, Any]:
             ),
             "gateway_base_url": _source(KEY_GATEWAY_BASE, bool(_env_str("ANTHROPIC_BASE_URL"))),
             "gateway_api_key": "db" if key_in_db else ("env" if key_in_env else "missing"),
-            "subscription_default_model": _source(
-                KEY_SUB_MODEL, bool(_env_str("AWB_CLAUDE_SUBSCRIPTION_MODEL"))
-            ),
             "oneshot_model": _source(KEY_ONESHOT_MODEL, bool(_env_str("AWB_ONESHOT_MODEL"))),
-            "permission_mode": _source(
-                KEY_PERMISSION, bool(_env_str("AWB_CLAUDE_PERMISSION_MODE"))
-            ),
             "ccmgr_max_live_sessions": _source(
                 KEY_CCMGR_MAX,
                 bool(_env_str("AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")),
@@ -762,20 +729,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         else:
             _delete(KEY_ONESHOT_MODEL)
         changed.append("oneshot_model")
-
-    if "subscription_default_model" in patch and patch["subscription_default_model"] is not None:
-        mid = _normalize_model(
-            str(patch["subscription_default_model"]), field="subscription_default_model"
-        )
-        _write(KEY_SUB_MODEL, mid, actor=actor)
-        changed.append("subscription_default_model")
-
-    if "permission_mode" in patch and patch["permission_mode"] is not None:
-        mode = str(patch["permission_mode"]).strip()
-        if mode not in PERMISSION_MODES:
-            raise ValueError(f"permission_mode must be one of {PERMISSION_MODES}")
-        _write(KEY_PERMISSION, mode, actor=actor)
-        changed.append("permission_mode")
 
     if "ccmgr_max_live_sessions" in patch and patch["ccmgr_max_live_sessions"] is not None:
         n = int(patch["ccmgr_max_live_sessions"])
@@ -897,8 +850,6 @@ def apply_to_environ() -> None:
         else:
             os.environ.pop(name, None)
     os.environ.pop("ANTHROPIC_MODEL", None)
-    os.environ["AWB_CLAUDE_SUBSCRIPTION_MODEL"] = subscription_default_model()
-    os.environ["AWB_CLAUDE_PERMISSION_MODE"] = permission_mode()
     os.environ["AWB_CC_MGR_MAX_LIVE_SESSIONS"] = str(ccmgr_max_live_sessions())
     os.environ["AWB_CC_MGR_SESSION_IDLE_MS"] = str(ccmgr_session_idle_ms())
     os.environ["AWB_CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ccmgr_idle_reap_interval_ms())

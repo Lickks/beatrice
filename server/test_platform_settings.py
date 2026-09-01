@@ -29,7 +29,6 @@ class PlatformSettingsTests(unittest.TestCase):
                 "ANTHROPIC_AUTH_TOKEN",
                 "ANTHROPIC_MODEL",
                 "AWB_PUBLIC_BASE_URL",
-                "AWB_CLAUDE_PERMISSION_MODE",
                 "AWB_CC_MGR_MAX_LIVE_SESSIONS",
                 "AWB_ISOLATION_MODE",
                 "AWB_GITLAB_BASE_URL",
@@ -140,11 +139,9 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertNotIn(secret, json.dumps(issue_payload))
         self.assertNotIn("token", issue_payload)
 
-    def test_rejects_bad_url_and_permission(self) -> None:
+    def test_rejects_bad_url(self) -> None:
         with self.assertRaises(ValueError):
             ps.apply_patch({"public_base_url": "not-a-url"}, actor="admin")
-        with self.assertRaises(ValueError):
-            ps.apply_patch({"permission_mode": "yolo"}, actor="admin")
         self.assertNotIn("isolation", ps.snapshot())
 
     def test_upload_max_bytes_default_and_db_override(self) -> None:
@@ -179,7 +176,6 @@ class PlatformSettingsTests(unittest.TestCase):
         ps.apply_patch(
             {
                 "gateway_base_url": "http://gw.internal:3000",
-                "permission_mode": "ask",
                 "ccmgr_max_live_sessions": 3,
             },
             actor="admin",
@@ -189,7 +185,6 @@ class PlatformSettingsTests(unittest.TestCase):
         # 「默认模型」已移除:ANTHROPIC_MODEL 不再由平台设置写,残留值要被清掉,
         # 否则升级前配的死模型会一直跟着每个 Claude 子进程走。
         self.assertNotIn("ANTHROPIC_MODEL", os.environ)
-        self.assertEqual(os.environ["AWB_CLAUDE_PERMISSION_MODE"], "ask")
         self.assertEqual(os.environ["CC_MGR_MAX_LIVE_SESSIONS"], "3")
 
 

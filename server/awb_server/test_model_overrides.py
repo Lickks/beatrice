@@ -110,7 +110,6 @@ def test_gateway_refresh_marks_stale_and_first_failure_falls_back(monkeypatch) -
 
 
 def test_subscription_force_refresh_uses_last_known_good(monkeypatch) -> None:
-    monkeypatch.setattr(platset, "subscription_default_model", lambda: "claude-known")
     monkeypatch.setattr(engine_auth, "load_oauth", lambda refresh_if_needed=True: {"accessToken": "x"})
     outcomes = [
         ([{"id": "claude-known", "name": "Known", "context_window": 200_000}], None),

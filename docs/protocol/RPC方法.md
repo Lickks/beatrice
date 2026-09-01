@@ -114,7 +114,7 @@ CP `admin_*` RPC 分组：
 | `task_output_get` | `task_id` / `output_file` / `path`, `tail_bytes?` | 读后台 Bash 任务 `.output` 文件末尾。文件在 operator HOME 的 Claude 临时目录（工作区之外），`fs_read` 够不着 |
 | `transcript_list` | `since_ms?`, `max_files?` | 列 operator 自己的 Claude 会话记录文件元信息（path/size/mtime） |
 | `transcript_read` | `path`, `offset?`, `max_bytes?` | 从 `offset` 起按整行增量读一个记录文件；文件已删返回 null |
-| `model_list` | — | 当前认证模式的节点模型目录、`auth_mode` 和权限能力。网关与订阅目录互不合并。网关模式下目录**就是** `/v1/models` 的实时清单，`default_model` 恒为 `null`（没有默认模型这个概念，新会话取列表第一个）；清单拿不到时 `models` 为空、`source=unavailable`，不再合成条目顶上。订阅模式仍会给出 `default_model` |
+| `model_list` | — | 当前认证模式的节点模型目录、`auth_mode` 和权限能力。网关与订阅目录互不合并。两种模式的目录都**就是**上游 `/v1/models` 的实时清单，`default_model` 恒为 `null`（没有默认模型这个概念，新会话取列表第一个）；清单拿不到时 `models` 为空、`source=unavailable`，不再合成条目顶上 |
 | `agent_capabilities` | `agent?` | Claude 能力描述，含当前 `auth_mode` |
 
 产品聊天通过节点 `/cc-mgr` WebSocket，不通过 RPC 启动 turn。

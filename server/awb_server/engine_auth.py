@@ -116,7 +116,6 @@ SUBSCRIPTION_MODELS: list[dict[str, Any]] = [
         "mode": "chat",
     },
 ]
-SUBSCRIPTION_DEFAULT_MODEL = "claude-sonnet-4-5"
 
 _lock = threading.RLock()
 _store: Any = None
@@ -155,7 +154,6 @@ class EngineAuthStatus:
     ready: bool
     status: str
     gateway_base: str | None = None
-    default_model: str | None = None
     subscription: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
 
@@ -165,7 +163,6 @@ class EngineAuthStatus:
             "ready": self.ready,
             "status": self.status,
             "gateway_base": self.gateway_base,
-            "default_model": self.default_model,
             "subscription": self.subscription,
             "error": self.error,
             "modes": list(VALID_MODES),
@@ -1241,15 +1238,12 @@ def status() -> EngineAuthStatus:
     unused_subscription = _unused_subscription_meta() if mode == MODE_GATEWAY else {}
     if mode == MODE_GATEWAY:
         key = ps.gateway_api_key()
-        # 网关模式没有默认模型:目录即事实,桌面取第一个。
-        default_model = None
         if not gateway_base:
             return EngineAuthStatus(
                 mode=mode,
                 ready=False,
                 status="missing_gateway_base",
                 gateway_base=None,
-                default_model=default_model,
                 subscription=unused_subscription,
                 error="ANTHROPIC_BASE_URL not set",
             )
@@ -1259,7 +1253,6 @@ def status() -> EngineAuthStatus:
                 ready=False,
                 status="missing_gateway_key",
                 gateway_base=gateway_base,
-                default_model=default_model,
                 subscription=unused_subscription,
                 error="ANTHROPIC_API_KEY not set",
             )
@@ -1268,7 +1261,6 @@ def status() -> EngineAuthStatus:
             ready=True,
             status="ready",
             gateway_base=gateway_base,
-            default_model=default_model,
             subscription=unused_subscription,
         )
 
@@ -1285,16 +1277,12 @@ def status() -> EngineAuthStatus:
         meta["source"] = None
     meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]
     _attach_host_store_meta(meta)
-    from . import platform_settings as ps
-
-    default_model = ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
     if not meta["configured"]:
         return EngineAuthStatus(
             mode=mode,
             ready=False,
             status="missing_credentials",
             gateway_base=None,
-            default_model=default_model,
             subscription=meta,
             error=(
                 "节点尚未同步 Claude 订阅登录。"
@@ -1310,7 +1298,6 @@ def status() -> EngineAuthStatus:
             ready=False,
             status="host_store_readonly",
             gateway_base=None,
-            default_model=default_model,
             subscription=meta,
             error=str(host_store.get("reason") or meta.get("last_write_error") or "宿主 Claude 登录目录不可写"),
         )
@@ -1319,7 +1306,6 @@ def status() -> EngineAuthStatus:
         ready=True,
         status="ready",
         gateway_base=None,
-        default_model=default_model,
         subscription=meta,
     )
 
@@ -1357,13 +1343,6 @@ def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
             del env[k]
     if oauth:
         env.update(oauth_spawn_env(oauth))
-        # Default model for subscription if not set.
-        from . import platform_settings as ps
-
-        env.setdefault(
-            "ANTHROPIC_MODEL",
-            ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL,
-        )
     else:
         for k in (
             "CLAUDE_CODE_OAUTH_TOKEN",
@@ -1484,15 +1463,15 @@ def _fetch_official_models(oauth: dict[str, Any], *, timeout_sec: float = 8.0) -
     return mapped, None
 
 
-def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dict[str, Any]], str]:
-    """Official Anthropic catalog when OAuth works; static list only as fallback."""
+def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str, Any]]:
+    """Official Anthropic catalog when OAuth works; static list only as fallback.
+
+    保持上游给的顺序(官方 /v1/models 是新的在前):没有「默认模型」这个概念,
+    新会话取第一个。
+    """
     global _catalog_cache, _catalog_cache_at, _catalog_cache_source
     global _catalog_last_error, _catalog_last_source
-    from . import platform_settings as ps
 
-    default_id = _normalize_claude_id(
-        ps.subscription_default_model() or SUBSCRIPTION_DEFAULT_MODEL
-    ) or SUBSCRIPTION_DEFAULT_MODEL
     now = time.monotonic()
     models: list[dict[str, Any]] | None = None
     source = "static"
@@ -1534,20 +1513,6 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dic
     with _lock:
         _catalog_last_source = source
         _catalog_last_error = catalog_error
-    ids = {m["id"] for m in models}
-    if default_id not in ids:
-        models.insert(
-            0,
-            {
-                "id": default_id,
-                "name": default_id,
-                "display_name": default_id,
-                "context_window": _claude_context_window(default_id),
-                "mode": "chat",
-            },
-        )
-    else:
-        models.sort(key=lambda m: (0 if m["id"] == default_id else 1, m["id"]))
     # Per-model effort metadata (official /v1/models capabilities → heuristic → default).
     from .models import _effective_default_effort, _effective_efforts
 
@@ -1556,18 +1521,17 @@ def subscription_model_catalog(*, force_refresh: bool = False) -> tuple[list[dic
             m["efforts"] = _effective_efforts(str(m["id"] or ""), m)
         if m.get("default_effort") is None:
             m["default_effort"] = _effective_default_effort(str(m["id"] or ""), list(m["efforts"]))
-    return models, default_id
+    return models
 
 
 def subscription_catalog_meta(*, force_refresh: bool = False) -> dict[str, Any]:
-    models, default_id = subscription_model_catalog(force_refresh=force_refresh)
+    models = subscription_model_catalog(force_refresh=force_refresh)
     with _lock:
         source = _catalog_last_source
         error = _catalog_last_error
     return {
         "source": source,
         "error": error,
-        "default_model": default_id,
         "model_count": len(models),
         "model_ids": [m.get("id") for m in models[:40]],
         "models": models,

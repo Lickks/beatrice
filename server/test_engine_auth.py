@@ -218,9 +218,8 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(out.get("ANTHROPIC_API_KEY"), "sk")
 
     def test_subscription_catalog(self) -> None:
-        models, default_id = engine_auth.subscription_model_catalog()
+        models = engine_auth.subscription_model_catalog()
         self.assertTrue(models)
-        self.assertTrue(default_id)
         self.assertTrue(any(m["id"].startswith("claude-") for m in models))
 
     def test_normalize_dated_claude_id(self) -> None:
@@ -268,12 +267,11 @@ class EngineAuthTests(unittest.TestCase):
         orig = engine_auth._fetch_official_models
         engine_auth._fetch_official_models = fake_fetch  # type: ignore[assignment]
         try:
-            models, default_id = engine_auth.subscription_model_catalog(force_refresh=True)
+            models = engine_auth.subscription_model_catalog(force_refresh=True)
             meta = engine_auth.subscription_catalog_meta()
         finally:
             engine_auth._fetch_official_models = orig  # type: ignore[assignment]
         self.assertTrue(any(m["id"] == "claude-opus-4-8" for m in models))
-        self.assertTrue(default_id)
         self.assertEqual(meta["source"], "anthropic")
 
     def test_auto_load_from_host_credentials(self) -> None:

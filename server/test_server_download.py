@@ -226,7 +226,6 @@ class DownloadTests(unittest.TestCase):
                 "gitlab_base_url": "https://gitlab.example.com",
                 "gitlab_project_path": "group/project",
                 "gitlab_token": secret,
-                "permission_mode": "ask",
                 "upload_max_bytes": 64 * 1024 * 1024,
                 "workspace_quota_enabled": True,
                 "workspace_quota_bytes": 512 * 1024 * 1024,
@@ -236,7 +235,6 @@ class DownloadTests(unittest.TestCase):
         result = patched.json()["result"]
         self.assertEqual(result["gitlab"]["token"], secret)
         self.assertNotEqual(result["gitlab"]["token_fingerprint"], secret)
-        self.assertEqual(result["runtime"]["permission_mode"], "ask")
         self.assertEqual(result["upload"]["max_bytes"], 64 * 1024 * 1024)
         self.assertTrue(result["workspace"]["quota_enabled"])
 
@@ -250,7 +248,6 @@ class DownloadTests(unittest.TestCase):
         restore = {
             "gitlab_base_url": original["gitlab"]["base_url"] or "",
             "gitlab_project_path": original["gitlab"]["project_path"] or "",
-            "permission_mode": original["runtime"]["permission_mode"],
             "upload_max_bytes": original["upload"]["max_bytes"],
             "workspace_quota_enabled": original["workspace"]["quota_enabled"],
             "workspace_quota_bytes": original["workspace"]["quota_bytes"],

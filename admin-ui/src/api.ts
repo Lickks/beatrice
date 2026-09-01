@@ -360,7 +360,6 @@ export type ControlSettings = {
     api_key_fingerprint?: string | null;
   };
   oneshot?: { model?: string | null };
-  runtime?: { permission_mode?: string; permission_modes?: string[] };
   ccmgr?: {
     max_live_sessions?: number;
     session_idle_ms?: number;
@@ -414,7 +413,6 @@ export type ControlSettingsPatch = {
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
   oneshot_model?: string;
-  permission_mode?: string;
   ccmgr_max_live_sessions?: number;
   ccmgr_session_idle_ms?: number;
   ccmgr_idle_reap_interval_ms?: number;
