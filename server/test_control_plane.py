@@ -34,9 +34,9 @@ class ControlPlaneServiceTests(unittest.TestCase):
             node_admin_ttl_seconds=120,
         )
 
-    def test_schema_is_v2(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, 2)
-        self.assertEqual(self.store.schema_version, 2)
+    def test_schema_is_v3(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, 3)
+        self.assertEqual(self.store.schema_version, 3)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
