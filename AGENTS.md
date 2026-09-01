@@ -25,6 +25,7 @@
 | 隔离、供给、env 注入、resume、审批、凭证 | [`docs/隔离不变量.md`](docs/隔离不变量.md)，14 条不变量破坏任一条按 P0 处理 |
 | 客户端 / 服务端发版 | [`docs/发版说明.md`](docs/发版说明.md)，打包前先写 [`docs/发版记录.md`](docs/发版记录.md) 并 commit |
 | 本地 lab 起停 | [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) |
+| 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR |
 
 发版两条硬约束：客户端安装包只走 `client/` 的 `pnpm release:package`（产出 `out/Beatrice-win32-x64`，没有就修 Forge 配置，不要手搓 NSIS）；改了 `control_store.py` / `store.py` 表结构必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
 

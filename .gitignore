@@ -35,5 +35,8 @@ core.*
 # Cindy 上游参照 worktree（git worktree 检出，勿提交）
 /.cindy-upstream/
 
+# Buzz 参照源码（频道能力的设计蓝本，独立 clone，勿提交）
+/.buzz-upstream/
+
 # Claude Code 本地设置(含机器相关 PATH),不入库
 .claude/settings.local.json
