@@ -254,45 +254,60 @@ function TrendPanel({ data, daily }: { data: Overview; daily: DailyRow[] }) {
 }
 
 function KpiCards({ totals }: { totals: Totals }) {
+  const turns = totals.turns || 0;
+  const parts = [
+    { key: "input", label: "input", value: totals.input_tokens || 0 },
+    { key: "cache_read", label: "缓存命中", value: totals.cache_read_tokens || 0 },
+    { key: "cache_creation", label: "缓存写入", value: totals.cache_creation_tokens || 0 },
+    { key: "output", label: "output", value: totals.output_tokens || 0 },
+  ];
+  const sum = parts.reduce((acc, p) => acc + p.value, 0);
   return (
-    <div className="cards">
-      <div className="card">
-        <div className="n">{fmt(totals.total_tokens || 0)}</div>
-        <div className="l">总 tokens</div>
+    <>
+      <div className="kpi-hero">
+        <div className="card">
+          <div className="n">{fmtCost(totals.total_cost_usd || 0)}</div>
+          <div className="l">cost (USD)</div>
+        </div>
+        <div className="card">
+          <div className="n" title={fmtExact(totals.total_tokens || 0)}>
+            {fmt(totals.total_tokens || 0)}
+          </div>
+          <div className="l">总 tokens</div>
+        </div>
+        <div className="card">
+          <div className="n">{totals.operators || 0}</div>
+          <div className="l">活跃账号</div>
+        </div>
       </div>
-      <div className="card">
-        <div className="n">{fmt(totals.input_tokens || 0)}</div>
-        <div className="l">input</div>
+
+      <div className="kpi-breakdown">
+        <div className="kpi-bar">
+          {parts.map((p, i) => (
+            <div
+              key={p.key}
+              className={`kpi-seg kpi-seg-${i}`}
+              style={{ width: sum > 0 ? `${(p.value / sum) * 100}%` : "0%" }}
+              title={`${p.label} ${fmtExact(p.value)}`}
+            />
+          ))}
+        </div>
+        <div className="kpi-legend">
+          {parts.map((p, i) => (
+            <span key={p.key} className="kpi-legend-item" title={fmtExact(p.value)}>
+              <i className={`kpi-seg-${i}`} />
+              {p.label}
+              <b>{fmt(p.value)}</b>
+              <em>{sum > 0 ? `${((p.value / sum) * 100).toFixed(1)}%` : "—"}</em>
+            </span>
+          ))}
+          <span className="kpi-legend-note">
+            缓存命中率 {fmtCacheHitRate(totals)} · {turns} turns
+            {turns > 0 ? ` · 平均 ${fmt((totals.total_tokens || 0) / turns)}/turn` : ""}
+          </span>
+        </div>
       </div>
-      <div className="card">
-        <div className="n">{fmt(totals.output_tokens || 0)}</div>
-        <div className="l">output</div>
-      </div>
-      <div className="card">
-        <div className="n">{fmt(totals.cache_read_tokens || 0)}</div>
-        <div className="l">缓存命中</div>
-      </div>
-      <div className="card">
-        <div className="n">{fmt(totals.cache_creation_tokens || 0)}</div>
-        <div className="l">缓存写入</div>
-      </div>
-      <div className="card">
-        <div className="n">{fmtCacheHitRate(totals)}</div>
-        <div className="l">缓存命中率</div>
-      </div>
-      <div className="card">
-        <div className="n">{fmtCost(totals.total_cost_usd || 0)}</div>
-        <div className="l">cost (USD)</div>
-      </div>
-      <div className="card">
-        <div className="n">{totals.turns || 0}</div>
-        <div className="l">turns</div>
-      </div>
-      <div className="card">
-        <div className="n">{totals.operators || 0}</div>
-        <div className="l">活跃账号</div>
-      </div>
-    </div>
+    </>
   );
 }
 

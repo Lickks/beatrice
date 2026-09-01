@@ -359,7 +359,6 @@ export type ControlSettings = {
     api_key_configured?: boolean;
     api_key_fingerprint?: string | null;
   };
-  subscription?: { default_model?: string | null };
   oneshot?: { model?: string | null };
   runtime?: { permission_mode?: string; permission_modes?: string[] };
   ccmgr?: {
@@ -414,7 +413,6 @@ export type ControlSettingsPatch = {
   gateway_base_url?: string;
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
-  subscription_default_model?: string;
   oneshot_model?: string;
   permission_mode?: string;
   ccmgr_max_live_sessions?: number;

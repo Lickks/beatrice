@@ -476,6 +476,81 @@ p code {
   margin-top: 0.15rem;
 }
 
+/* ── 用量页 KPI：3 张主卡 + 一条构成横条 ── */
+.kpi-hero {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 0.6rem;
+}
+
+.kpi-hero .n {
+  font-size: 2.1rem;
+}
+
+.kpi-breakdown {
+  margin: 0 0 1.4rem;
+}
+
+.kpi-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--chip);
+}
+
+.kpi-seg-0 {
+  background: var(--text-strong);
+}
+.kpi-seg-1 {
+  background: color-mix(in srgb, var(--text-strong) 58%, transparent);
+}
+.kpi-seg-2 {
+  background: color-mix(in srgb, var(--text-strong) 34%, transparent);
+}
+.kpi-seg-3 {
+  background: color-mix(in srgb, var(--text-strong) 18%, transparent);
+}
+
+.kpi-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.1rem;
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.kpi-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.kpi-legend-item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.kpi-legend-item b {
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-legend-item em {
+  font-style: normal;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-legend-note {
+  margin-left: auto;
+  color: var(--faint);
+}
+
 /* ── 表格 ── */
 .table-wrap {
   background: var(--panel);

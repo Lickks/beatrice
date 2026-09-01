@@ -29,7 +29,6 @@ type FormState = {
   authMode: string;
   gatewayUrl: string;
   gatewayKey: string;
-  subscriptionModel: string;
   oneshotModel: string;
   permissionMode: string;
   maxLiveSessions: string;
@@ -107,7 +106,6 @@ function toForm(settings: ControlSettings): FormState {
     authMode: settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
-    subscriptionModel: settings.subscription?.default_model || "",
     oneshotModel: settings.oneshot?.model || "",
     permissionMode: settings.runtime?.permission_mode || "ask",
     maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
@@ -331,7 +329,6 @@ export default function SettingsPage() {
     const patch: ControlSettingsPatch = {
       auth_mode: form.authMode,
       gateway_base_url: form.gatewayUrl.trim(),
-      subscription_default_model: form.subscriptionModel.trim(),
       oneshot_model: form.oneshotModel.trim(),
     };
     if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
@@ -544,9 +541,6 @@ export default function SettingsPage() {
     {tab === "models" && <>
       <form className="panel" onSubmit={saveAuth}><h3>认证模式</h3><div className="row">
         <label>认证模式<select value={form.authMode} onChange={(event) => setField("authMode", event.target.value)} disabled={busy}>{authModes.map((mode) => <option key={mode} value={mode}>{AUTH_LABELS[mode] || mode}</option>)}</select></label>
-        {isGatewayMode
-          ? null
-          : <label>订阅默认模型<input list="global-models" value={form.subscriptionModel} onChange={(event) => setField("subscriptionModel", event.target.value)} /></label>}
         <label>辅助模型<input list="global-models" value={form.oneshotModel} onChange={(event) => setField("oneshotModel", event.target.value)} placeholder="留空 = 自动挑最轻量的" /><small>起标题 / 任务摘要 / help / 审阅这类碎活用。留空时按网关清单里的轻量档自动排候选；指定后它排最前，仍保留兜底。</small></label>
         <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
       </div>
