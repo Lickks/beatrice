@@ -1043,6 +1043,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         gateway_secret = _secret_view(values.get("gateway_api_key"))
         gitlab_secret = _secret_view(values.get("gitlab_token"))
         control = _control_settings()
+        overrides = normalize_override_map(values.get("model_overrides") or {})
         result = {
             "revision": runtime["revision"],
             "updated_at": runtime.get("updated_at"),
@@ -1057,7 +1058,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "api_key_configured": gateway_secret["configured"],
                 "api_key_fingerprint": gateway_secret["fingerprint"],
             },
-            "oneshot": {"model": values.get("oneshot_model")},
             "ccmgr": {
                 "max_live_sessions": values.get("ccmgr_max_live_sessions"),
                 "session_idle_ms": values.get("ccmgr_session_idle_ms"),
@@ -1078,7 +1078,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "token_fingerprint": gitlab_secret["fingerprint"],
                 "configured": bool(values.get("gitlab_base_url") and values.get("gitlab_project_path") and gitlab_secret["configured"]),
             },
-            "model_overrides": normalize_override_map(values.get("model_overrides") or {}),
+            "model_overrides": overrides,
+            # 辅助模型是挂在模型上的标记,这里顺手挑出来给管理端总览用。
+            "oneshot": {
+                "model": next((mid for mid, ov in overrides.items() if ov.get("oneshot")), None)
+            },
             "control_session_ttl_sec": control["control_session_ttl_sec"],
             "node_access_token_ttl_sec": control["node_access_token_ttl_sec"],
             "node_admin_token_ttl_sec": control["node_admin_token_ttl_sec"],
@@ -1204,7 +1208,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
-        fields = ("display_name", "context_window", "efforts", "default_effort", "disabled")
+        fields = ("display_name", "context_window", "efforts", "default_effort", "disabled", "oneshot")
         present = [key for key in fields if key in params]
         if not present:
             raise ControlPlaneError("model override fields are required")
@@ -1218,6 +1222,18 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 entry[key] = params[key]
         if not entry.get("disabled"):
             entry.pop("disabled", None)
+        if entry.get("oneshot"):
+            # 辅助模型同一时刻只有一个:标别的就把旧的摘掉,不留两个标记互相打架。
+            for other_id, other in list(overrides.items()):
+                if other_id == model_id or not isinstance(other, dict) or "oneshot" not in other:
+                    continue
+                stripped = {k: v for k, v in other.items() if k != "oneshot"}
+                if stripped:
+                    overrides[other_id] = stripped
+                else:
+                    overrides.pop(other_id, None)
+        else:
+            entry.pop("oneshot", None)
         if entry:
             overrides[model_id] = entry
         else:

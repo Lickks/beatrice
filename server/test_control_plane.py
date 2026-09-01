@@ -611,7 +611,6 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 json={"method": "admin_platform_settings_set", "params": {
                     "gateway_base_url": "https://gateway.example",
                     "gateway_api_key": "secret-key",
-                    "oneshot_model": "claude-haiku-4-5",
                     "model_overrides": {"model-a": {
                         "display_name": "Model A", "context_window": 200000,
                         "efforts": ["low", "high"], "default_effort": "high",
@@ -628,12 +627,28 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(changed["gateway"]["base_url"], "https://gateway.example")
             self.assertTrue(changed["gateway"]["api_key_configured"])
             self.assertNotIn("api_key", changed["gateway"])
-            # 存进去要能读回来:少拼一个键管理端就永远显示空,配了也看不见。
-            self.assertEqual(changed["oneshot"]["model"], "claude-haiku-4-5")
+            self.assertIsNone(changed["oneshot"]["model"])
             self.assertEqual(changed["workspace"]["quota_bytes"], 1073741824)
             self.assertTrue(changed["gitlab"]["token_configured"])
             self.assertNotIn("token", changed["gitlab"])
             self.assertEqual(changed["sync"]["nodes"][0]["status"], "pending")
+
+            # 辅助模型是挂在模型上的标记,同一时刻只能有一个:标了 model-b,
+            # model-a 上的标记必须被摘掉,否则两个都排在候选链最前面。
+            for mid in ("model-a", "model-b"):
+                marked = client.post(
+                    "/rpc", headers=headers,
+                    json={"method": "admin_global_model_override_set",
+                          "params": {"model_id": mid, "oneshot": True}},
+                ).json()["result"]
+            self.assertEqual(marked["oneshot"]["model"], "model-b")
+            self.assertNotIn("oneshot", marked["model_overrides"]["model-a"])
+            # 存进去要能读回来:少拼一个键管理端就永远显示空,配了也看不见。
+            reread = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_platform_settings_get", "params": {}},
+            ).json()["result"]
+            self.assertEqual(reread["oneshot"]["model"], "model-b")
 
             registered = client.post(
                 "/node/register",

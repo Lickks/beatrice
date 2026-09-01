@@ -6,6 +6,7 @@ import {
   listClientReleases,
   refreshGlobalModelCatalog,
   setGlobalModelDisabled,
+  setGlobalModelOneshot,
   setGlobalModelOverride,
   testGlobalModelConnection,
   updateGlobalControlSettings,
@@ -29,7 +30,6 @@ type FormState = {
   authMode: string;
   gatewayUrl: string;
   gatewayKey: string;
-  oneshotModel: string;
   maxLiveSessions: string;
   sessionIdleMinutes: string;
   reapIntervalSeconds: string;
@@ -99,7 +99,6 @@ function toForm(settings: ControlSettings): FormState {
     authMode: settings.auth?.mode || settings.engine?.mode || "gateway",
     gatewayUrl: settings.gateway?.base_url || "",
     gatewayKey: settings.gateway?.api_key || "",
-    oneshotModel: settings.oneshot?.model || "",
     maxLiveSessions: String(settings.ccmgr?.max_live_sessions ?? 5),
     sessionIdleMinutes: String(Math.round((settings.ccmgr?.session_idle_ms ?? 1_800_000) / 60_000)),
     reapIntervalSeconds: String(Math.round((settings.ccmgr?.idle_reap_interval_ms ?? 60_000) / 1000)),
@@ -158,6 +157,12 @@ function claudeContextWindow(value: number): number {
   return value >= CLAUDE_CONTEXT_1M ? CLAUDE_CONTEXT_1M : CLAUDE_CONTEXT_STANDARD;
 }
 
+function shortWindow(value?: number): string {
+  if (!value) return "";
+  if (value >= 1_000_000) return `${Math.round(value / 1_000_000)}M`;
+  return `${Math.round(value / 1000)}K`;
+}
+
 function displayContextWindow(modelId: string, value?: number | null): number | undefined {
   if (value == null || !Number.isFinite(value) || value <= 0) return undefined;
   return isClaudeModelId(modelId) ? claudeContextWindow(value) : value;
@@ -204,6 +209,8 @@ export default function SettingsPage() {
   const [modelContextWindow, setModelContextWindow] = useState("");
   const [modelEfforts, setModelEfforts] = useState<string[]>([]);
   const [modelDefaultEffort, setModelDefaultEffort] = useState("");
+  const [modelFilter, setModelFilter] = useState("");
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const [confirmDeleteModel, setConfirmDeleteModel] = useState<string | null>(null);
   const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
 
@@ -274,6 +281,13 @@ export default function SettingsPage() {
   }, [token, savedAuthMode, settings !== null && !hasCatalog(settings, savedAuthMode)]);
 
   const models = useMemo(() => catalogModels(settings, savedAuthMode), [settings, savedAuthMode]);
+  const visibleModels = useMemo(() => {
+    const keyword = modelFilter.trim().toLowerCase();
+    if (!keyword) return models;
+    return models.filter((model) => `${model.id} ${model.display_name || ""} ${model.name || ""}`.toLowerCase().includes(keyword));
+  }, [models, modelFilter]);
+  // 选中项跟着列表走：刷新目录、切认证模式后原来那个 id 可能已经没了，直接退回第一个。
+  const selectedModel = visibleModels.find((model) => model.id === selectedModelId) || visibleModels[0];
   const modelCatalogMeta = catalogMeta(settings);
   const editingClaudeModel = isClaudeModelId(modelId);
   const catalogModeMismatch = Boolean(
@@ -321,11 +335,6 @@ export default function SettingsPage() {
     };
     if (gatewayKeyDirty && form.gatewayKey.trim()) patch.gateway_api_key = form.gatewayKey.trim();
     void save(patch, "认证模式已保存");
-  };
-
-  const saveOneshot = (event: FormEvent) => {
-    event.preventDefault();
-    void save({ oneshot_model: form.oneshotModel.trim() }, "辅助模型已保存");
   };
 
   const saveGitlab = (event: FormEvent) => {
@@ -479,6 +488,20 @@ export default function SettingsPage() {
     }
   };
 
+  const toggleOneshot = async (id: string, oneshot: boolean) => {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    try {
+      applySettings(await setGlobalModelOneshot(token, id, oneshot));
+      setNotice(oneshot ? `辅助模型已设为 ${id}` : `已取消 ${id} 的辅助模型标记`);
+    } catch (toggleError) {
+      setError(`辅助模型设置失败：admin_global_model_override_set · ${errorMessage(toggleError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const deleteModel = async (id: string) => {
     if (!token) return;
     setConfirmDeleteModel(null);
@@ -511,7 +534,7 @@ export default function SettingsPage() {
     {tab === "overview" && <>
       <section className="panel"><h3>当前状态</h3>{!settings ? <p className="muted">加载中...</p> : <dl className="node-facts">
         <div><dt>认证模式</dt><dd>{form.authMode}</dd></div><div><dt>运行状态</dt><dd>{settings.engine?.ready ? "ready" : settings.engine?.status || "-"}</dd></div>
-        <div><dt>辅助模型</dt><dd>{form.oneshotModel || "自动（目录里最轻量的）"}</dd></div><div><dt>模型目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${models.length} 个`}</dd></div>
+        <div><dt>辅助模型</dt><dd>{settings.oneshot?.model || "自动（目录里最轻量的）"}</dd></div><div><dt>模型目录</dt><dd>{catalogModeMismatch ? "与当前认证模式不一致" : `${settings.catalog?.source || "-"} · ${models.length} 个`}</dd></div>
         <div><dt>网关</dt><dd>{form.gatewayUrl || "-"}</dd></div><div><dt>对外地址</dt><dd>{form.publicUrl || "-"}</dd></div>
         <div><dt>GitLab</dt><dd>{settings.gitlab?.configured ? "已就绪" : "未完整配置"}</dd></div>
       </dl>}{settings?.engine?.error && <p className="err">{settings.engine.error}</p>}</section>
@@ -540,12 +563,6 @@ export default function SettingsPage() {
       </div>}
       <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
       <p className="muted">{isGatewayMode ? "网关只用于开发联调。保存后下方目录只显示网关模型。" : "生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再保存为节点订阅认证。凭据不在这里填写。"}</p></form>
-      <form className="panel" onSubmit={saveOneshot}><h3>辅助模型</h3><div className="row">
-        <label style={{ flex: 1, minWidth: 260 }}>辅助模型<input list="global-models" value={form.oneshotModel} onChange={(event) => setField("oneshotModel", event.target.value)} placeholder="留空 = 自动挑最轻量的" /></label>
-        <datalist id="global-models">{models.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.name || model.id}</option>)}</datalist>
-        <button type="submit" disabled={busy}>保存辅助模型</button>
-      </div>
-      <p className="muted">起标题 / 任务摘要 / help / 审阅这类碎活用。留空时按目录里的轻量档自动排候选；指定后它排最前，仍保留兜底。选中后要按「保存辅助模型」才生效。</p></form>
       <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}停用的模型客户端看不到也选不到，管理端仍然列出，可随时启用。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
@@ -556,12 +573,60 @@ export default function SettingsPage() {
         {modelCatalogMeta.last_error ? ` 最近刷新失败：${modelCatalogMeta.last_error}` : ""}
       </p>}
       {catalogStatus && <p className={catalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{catalogStatus}</p>}<p className="model-test-notice">连接测试会产生少量真实 token 消耗。</p>
-      <div className="table-wrap"><table><thead><tr><th>模型 id</th><th>显示名</th><th>上下文窗口</th><th>推理强度</th><th>来源</th><th>状态</th><th>连接状态</th><th>操作</th></tr></thead><tbody>{models.length === 0 && <tr><td colSpan={8} className="muted">{catalogModeMismatch ? "目录与当前认证模式不一致" : "目录为空"}</td></tr>}{models.map((model) => {
-        const override = canEditOverrides ? settings?.model_overrides?.[model.id] : undefined; const overridden = Boolean(canEditOverrides && (model.override || override)); const test = modelTests[model.id]; const efforts = override?.efforts || model.efforts || []; const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
-        // 停用状态与认证模式无关：订阅模式下也要能停用，所以不吃 canEditOverrides。
-        const disabled = Boolean(settings?.model_overrides?.[model.id]?.disabled ?? model.disabled);
-        return <tr key={model.id}><td><strong>{model.id}</strong></td><td>{override?.display_name || model.display_name || "-"}</td><td>{windowValue?.toLocaleString() || "-"}{overridden && <span className="badge ok" style={{ marginLeft: ".4rem" }}>已覆盖</span>}</td><td>{efforts.map((effort) => EFFORT_LABELS[effort] || effort).join(" / ") || "-"}{(override?.default_effort || model.default_effort) && <span className="muted"> · 默认 {EFFORT_LABELS[override?.default_effort || model.default_effort || ""] || override?.default_effort || model.default_effort}</span>}</td><td>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</td><td>{disabled ? <span className="badge danger">已停用</span> : <span className="badge ok">启用中</span>}</td><td>{testingModelId === model.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</td><td><div className="model-row-actions"><button type="button" className="secondary sm" disabled={Boolean(testingModelId)} onClick={() => void testModel(model.id)}><IconPlay />测试</button><button type="button" className={disabled ? "secondary sm" : "danger sm"} disabled={busy} onClick={() => void toggleModelDisabled(model.id, !disabled)}>{disabled ? "启用" : "停用"}</button>{canEditOverrides && <button type="button" className="secondary sm" disabled={busy} onClick={() => editModel(model)}>编辑</button>}{overridden && <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteModel(model.id)}>删除配置</button>}</div></td></tr>;
-      })}</tbody></table></div>{canEditOverrides && <div className="row" style={{ marginTop: "1rem" }}><button type="button" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button></div>}
+      <div className="model-browser">
+        <div className="model-browser-list">
+          <input className="model-browser-search" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
+          <div className="model-browser-items">
+            {visibleModels.length === 0 && <p className="muted model-browser-empty">{catalogModeMismatch ? "目录与当前认证模式不一致" : models.length ? "没有匹配的模型" : "目录为空"}</p>}
+            {visibleModels.map((model) => {
+              const override = settings?.model_overrides?.[model.id];
+              const off = Boolean(override?.disabled ?? model.disabled);
+              const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
+              return <button key={model.id} type="button" className={`model-browser-item${model.id === selectedModel?.id ? " active" : ""}${off ? " off" : ""}`} onClick={() => setSelectedModelId(model.id)}>
+                <span className="model-browser-item-name">{override?.oneshot && <span className="model-browser-star" title="辅助模型">★</span>}{model.display_name || model.name || model.id}</span>
+                <span className="model-browser-item-meta">{off ? "已停用" : shortWindow(windowValue)}</span>
+              </button>;
+            })}
+          </div>
+          {canEditOverrides && <button type="button" className="secondary model-browser-add" onClick={() => setModelOpen(true)}>添加 / 覆盖模型</button>}
+        </div>
+        <div className="model-browser-detail">{!selectedModel ? <p className="muted">左边选一个模型查看详情。</p> : (() => {
+          const override = settings?.model_overrides?.[selectedModel.id];
+          const overridden = Boolean(canEditOverrides && (selectedModel.override || (override && (override.display_name || override.context_window || override.efforts || override.default_effort))));
+          const off = Boolean(override?.disabled ?? selectedModel.disabled);
+          const isOneshot = Boolean(override?.oneshot);
+          const efforts = override?.efforts || selectedModel.efforts || [];
+          const defaultEffort = override?.default_effort || selectedModel.default_effort || "";
+          const windowValue = displayContextWindow(selectedModel.id, override?.context_window || selectedModel.context_window);
+          const displayName = override?.display_name || selectedModel.display_name || selectedModel.name || selectedModel.id;
+          const test = modelTests[selectedModel.id];
+          return <>
+            <div className="model-browser-head">
+              <div><h4>{displayName}</h4>{displayName !== selectedModel.id && <p className="muted mono">{selectedModel.id}</p>}</div>
+              <div className="model-browser-flags">
+                {isOneshot && <span className="badge strong">辅助模型</span>}
+                {overridden && <span className="badge ok">已覆盖</span>}
+                {off ? <span className="badge danger">已停用</span> : <span className="badge ok">启用中</span>}
+              </div>
+            </div>
+            <dl className="node-facts">
+              <div><dt>上下文窗口</dt><dd>{windowValue?.toLocaleString() || "-"}</dd></div>
+              <div><dt>推理强度</dt><dd>{efforts.length ? efforts.map((effort) => <span key={effort} className={`effort-chip${effort === defaultEffort ? " on" : ""}`}>{EFFORT_LABELS[effort] || effort}</span>) : "-"}</dd></div>
+              <div><dt>来源</dt><dd>{overridden ? "手动配置" : settings?.catalog?.source || "-"}</dd></div>
+              <div><dt>连接状态</dt><dd>{testingModelId === selectedModel.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</dd></div>
+            </dl>
+            <div className="model-browser-actions">
+              <button type="button" disabled={busy || off} onClick={() => void toggleOneshot(selectedModel.id, !isOneshot)}>{isOneshot ? "取消辅助模型" : "设为辅助模型"}</button>
+              <button type="button" className="secondary" disabled={Boolean(testingModelId)} onClick={() => void testModel(selectedModel.id)}><IconPlay />测试连接</button>
+              {canEditOverrides && <button type="button" className="secondary" disabled={busy} onClick={() => editModel(selectedModel)}>编辑</button>}
+              <span className="model-browser-spacer" />
+              <button type="button" className="secondary" disabled={busy} onClick={() => void toggleModelDisabled(selectedModel.id, !off)}>{off ? "启用" : "停用"}</button>
+              {overridden && <button type="button" className="danger" disabled={busy} onClick={() => setConfirmDeleteModel(selectedModel.id)}>删除配置</button>}
+            </div>
+            <p className="muted model-browser-hint">{isOneshot ? "起标题 / 任务摘要 / help / 审阅这类碎活优先用它。" : "辅助模型用来跑起标题 / 任务摘要 / help / 审阅这类碎活，同一时刻只能有一个；不设就自动挑目录里最轻量的。"}</p>
+          </>;
+        })()}</div>
+      </div>
     </section>
     </>}
 

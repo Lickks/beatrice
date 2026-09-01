@@ -631,13 +631,6 @@ td.mono {
   line-height: 1.45;
 }
 
-.model-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-width: max-content;
-}
-
 /* ── 按钮（客户端 pill 语言）── */
 button,
 .btn {
@@ -2505,5 +2498,178 @@ button.release-link:hover:not(:disabled) {
   * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ── 模型目录：左清单 + 右详情 ── */
+.model-browser {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) 1fr;
+  gap: 0.9rem;
+  margin: 0.9rem 0 0;
+  align-items: start;
+}
+
+.model-browser-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.6rem;
+}
+
+.model-browser-search {
+  width: 100%;
+}
+
+.model-browser-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  max-height: 26rem;
+  overflow: auto;
+}
+
+.model-browser-empty {
+  padding: 0.6rem 0.4rem;
+  margin: 0;
+}
+
+.model-browser-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.42rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  box-shadow: none;
+}
+
+.model-browser-item:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.model-browser-item.active {
+  background: var(--selected);
+  border-color: var(--border);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.model-browser-item.off .model-browser-item-name {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.model-browser-item-name {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-browser-star {
+  color: var(--warn, #d97706);
+  font-size: 12px;
+}
+
+.model-browser-item-meta {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-browser-add {
+  width: 100%;
+}
+
+.model-browser-detail {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+  box-shadow: var(--shadow-panel);
+  min-height: 12rem;
+}
+
+.model-browser-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.model-browser-head h4 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.model-browser-head p {
+  margin: 0.15rem 0 0;
+  font-size: 12px;
+}
+
+.model-browser-flags {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.effort-chip {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  margin-right: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.effort-chip.on {
+  border-color: var(--border-strong);
+  background: var(--chip);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.model-browser-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: 0.9rem;
+}
+
+.model-browser-spacer {
+  flex: 1 1 auto;
+}
+
+.model-browser-hint {
+  margin: 0.6rem 0 0;
+  font-size: 12px;
+}
+
+@media (max-width: 860px) {
+  .model-browser {
+    grid-template-columns: 1fr;
+  }
+
+  .model-browser-items {
+    max-height: 14rem;
   }
 }

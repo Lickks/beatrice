@@ -326,6 +326,7 @@ export type GlobalModelOverride = {
   efforts?: string[];
   default_effort?: string | null;
   disabled?: boolean;
+  oneshot?: boolean;
 };
 
 export type GlobalModelCatalogMeta = {
@@ -412,7 +413,6 @@ export type ControlSettingsPatch = {
   gateway_base_url?: string;
   gateway_api_key?: string;
   clear_gateway_api_key?: boolean;
-  oneshot_model?: string;
   ccmgr_max_live_sessions?: number;
   ccmgr_session_idle_ms?: number;
   ccmgr_idle_reap_interval_ms?: number;
@@ -490,6 +490,14 @@ export function setGlobalModelOverride(
   return rpc<ControlSettings>(token, "admin_global_model_override_set", {
     model_id: modelId,
     ...override,
+  });
+}
+
+// 辅助模型标记：服务端保证同一时刻只有一个模型带这个标记。
+export function setGlobalModelOneshot(token: string, modelId: string, oneshot: boolean) {
+  return rpc<ControlSettings>(token, "admin_global_model_override_set", {
+    model_id: modelId,
+    oneshot,
   });
 }
 

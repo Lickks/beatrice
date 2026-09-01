@@ -20,7 +20,6 @@ log = logging.getLogger("awb.platform_settings")
 KEY_PUBLIC_BASE_URL = "public.base_url"
 KEY_GATEWAY_BASE = "gateway.base_url"
 KEY_GATEWAY_KEY = "gateway.api_key"
-KEY_ONESHOT_MODEL = "oneshot.model"
 KEY_CCMGR_MAX = "ccmgr.max_live_sessions"
 KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
 KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
@@ -192,16 +191,20 @@ def gateway_api_key() -> str:
 
 
 def oneshot_model() -> str:
-    """指定辅助模型(起标题 / 摘要 / help / 审阅这类碎活)。
+    """被标为辅助模型的那个 id(起标题 / 摘要 / help / 审阅这类碎活用)。
 
-    空 = 不指定,由 ``model_oneshot`` 按「网关清单 + 轻量档优先」自己排候选。
-    配了就排在候选链最前面,后面的兜底仍然保留 —— 指定的那个被网关下掉时不至于
-    让全部辅助功能一起哑掉。
+    标记挂在模型覆盖上(``{"oneshot": true}``),同一时刻只有一个,由 Control Plane
+    保证。挂在模型上而不是单存一个字符串:切认证模式时另一套目录里根本没有这个
+    id,标记自然不生效,切回来又生效。
+
+    没有标记 = 由 ``model_oneshot`` 按「清单 + 轻量档优先」自己排候选。标了就排在
+    候选链最前面,后面的兜底仍然保留 —— 标的那个被上游下掉时不至于让全部辅助功能
+    一起哑掉。
     """
-    raw = _unwrap(_read(KEY_ONESHOT_MODEL))
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    return _env_str("AWB_ONESHOT_MODEL")
+    for mid, entry in model_overrides().items():
+        if isinstance(entry, dict) and entry.get("oneshot"):
+            return mid
+    return ""
 
 
 def ccmgr_max_live_sessions() -> int:
@@ -440,6 +443,8 @@ def model_overrides() -> dict[str, dict[str, Any]]:
             entry["default_effort"] = de.strip()
         if val.get("disabled"):
             entry["disabled"] = True
+        if val.get("oneshot"):
+            entry["oneshot"] = True
         if entry:
             out[mid] = entry
     return out
@@ -506,6 +511,8 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
         entry["default_effort"] = de
     if val.get("disabled"):
         entry["disabled"] = True
+    if val.get("oneshot"):
+        entry["oneshot"] = True
     return entry
 
 
@@ -642,7 +649,6 @@ def snapshot() -> dict[str, Any]:
             ),
             "gateway_base_url": _source(KEY_GATEWAY_BASE, bool(_env_str("ANTHROPIC_BASE_URL"))),
             "gateway_api_key": "db" if key_in_db else ("env" if key_in_env else "missing"),
-            "oneshot_model": _source(KEY_ONESHOT_MODEL, bool(_env_str("AWB_ONESHOT_MODEL"))),
             "ccmgr_max_live_sessions": _source(
                 KEY_CCMGR_MAX,
                 bool(_env_str("AWB_CC_MGR_MAX_LIVE_SESSIONS", "CC_MGR_MAX_LIVE_SESSIONS")),
@@ -716,19 +722,6 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
                 raise ValueError("gateway_api_key too long")
             _write(KEY_GATEWAY_KEY, key, actor=actor)
             changed.append("gateway_api_key")
-
-    if "oneshot_model" in patch and patch["oneshot_model"] is not None:
-        # 空串 = 清除指定,回到「网关清单 + 轻量档优先」自动排候选。
-        raw_oneshot = str(patch["oneshot_model"]).strip()
-        if raw_oneshot:
-            _write(
-                KEY_ONESHOT_MODEL,
-                _normalize_model(raw_oneshot, field="oneshot_model"),
-                actor=actor,
-            )
-        else:
-            _delete(KEY_ONESHOT_MODEL)
-        changed.append("oneshot_model")
 
     if "ccmgr_max_live_sessions" in patch and patch["ccmgr_max_live_sessions"] is not None:
         n = int(patch["ccmgr_max_live_sessions"])

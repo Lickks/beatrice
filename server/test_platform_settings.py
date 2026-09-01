@@ -144,6 +144,17 @@ class PlatformSettingsTests(unittest.TestCase):
             ps.apply_patch({"public_base_url": "not-a-url"}, actor="admin")
         self.assertNotIn("isolation", ps.snapshot())
 
+    def test_oneshot_model_comes_from_the_model_flag(self) -> None:
+        # 辅助模型是挂在模型覆盖上的标记,不是单独一条设置 —— 切认证模式时另一套
+        # 目录里没有这个 id,标记自然失效,不会再出现「配了但不在目录里」。
+        self.assertEqual(ps.oneshot_model(), "")
+        ps.apply_patch(
+            {"model_overrides": {"lite-a": {"oneshot": True}, "big-b": {"context_window": 200000}}},
+            actor="admin",
+        )
+        self.assertEqual(ps.oneshot_model(), "lite-a")
+        self.assertEqual(ps.snapshot()["oneshot"]["model"], "lite-a")
+
     def test_upload_max_bytes_default_and_db_override(self) -> None:
         # 默认 500MB
         self.assertEqual(ps.upload_max_bytes(), 500 * 1024 * 1024)
