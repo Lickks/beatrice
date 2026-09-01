@@ -458,6 +458,58 @@ describe('RemoteQuery', () => {
   // Verifies RpcClient.dispose() also ends the iterator (our own teardown,
   // not peer-driven). Mirrors what cc-manager-client.openCcManagerSession's
   // dispose() does when forceUpgrade soft-closes the cc session.
+  /**
+   * 跨太平洋 VPN 桥的核心回归:流断掉时不能把这一轮判成会话结束。
+   *
+   * 旧行为(不传 reopen)由下面 'iterator ends when RpcClient.dispose() runs'
+   * 守着;这里守新行为 —— 换一条连接、`sinceSeq` 续上,同一个迭代器不结束,
+   * 用户那一轮回复接着出。
+   */
+  it('reopen: reconnects on stream drop and keeps the same iterator alive', async () => {
+    const extraSockets: net.Socket[] = [];
+    const dial = async (): Promise<RpcClient> => {
+      const socket = net.connect(ctx!.socketPath);
+      extraSockets.push(socket);
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve());
+        socket.once('error', reject);
+      });
+      const client = new RpcClient(socket);
+      await client.hello();
+      return client;
+    };
+
+    const first = await dial();
+    let current = first;
+    const remote = await createRemoteQuery({
+      client: first,
+      sessionId: 's-reconnect',
+      startParams: { cwd: '/w', model: 'm', env: {} },
+      reopen: async () => {
+        current = await dial();
+        return current;
+      },
+      rpcTimeoutMs: 5_000,
+    });
+
+    // init 事件先落袋 —— 这一步让 lastSeq 有值,重连才有断点可续。
+    await collectAgent(remote, 1);
+
+    // 拔线:等价于 WebSocket 被 terminate 掉。
+    extraSockets[0].destroy();
+
+    // 退避第一档 1s,给到 10s 余量。
+    await vi.waitFor(() => expect(current).not.toBe(first), { timeout: 10_000 });
+
+    // 续上之后这一轮还能继续走:send 走的是换过的那条连接。
+    await remote.send({ type: 'user', message: 'hi' });
+    const events = await collectAgent(remote, 2, 10_000);
+    expect(JSON.stringify(events)).toContain('echo');
+
+    await remote.close();
+    for (const s of extraSockets) s.destroy();
+  }, 30_000);
+
   it('iterator ends when RpcClient.dispose() runs', async () => {
     const remote = await createRemoteQuery({
       client: ctx!.client,

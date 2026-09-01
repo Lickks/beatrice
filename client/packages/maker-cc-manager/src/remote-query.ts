@@ -68,6 +68,30 @@ export interface CreateRemoteQueryOptions extends RemoteQueryOptions {
   /** Called when the manager reports that ring-buffer replay lost events
    *  (mid-turn reattach 超出内存 buffer 容量)。jsonl recovery 会兜底, 仅用于日志。 */
   onReplayLossy?: (result: SessionAttachResult) => void;
+  /**
+   * 传了就启用「断线自动续传」:底层 RPC 流断掉时不再把这一轮判成会话结束,
+   * 而是退避重连 —— 调这个回调拿一条新的 RpcClient(调用方负责重建传输层并
+   * 重新注册 reverse-RPC handler),再用 `sinceSeq` 从断点续上,事件继续推进
+   * 同一个 messageQueue,迭代器全程不结束。
+   *
+   * 不传 = 保持旧行为(流一断就 end)。SSH / 局域网这类链路不需要。
+   */
+  reopen?: () => Promise<RpcClient>;
+}
+
+/**
+ * 重连退避节奏(ms)。累计约 75s —— 够扛穿一次 VPN 抖动或链路切换。
+ *
+ * ponytail: 固定数组,退完还连不上就按会话结束处理。要扛更长的断网再换成
+ * 无上限退避 + 显式「重连中」UI 态。
+ */
+const RECONNECT_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000, 15_000];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
 }
 
 export interface RemoteQuery extends AsyncIterable<unknown> {
@@ -130,12 +154,21 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     timeoutMs: opts.contextUsageTimeoutMs ?? 60_000,
   };
 
+  /**
+   * 当前这条 RPC 连接。断线重连会把它换成新的一条,所以下面所有 RPC 都必须
+   * 走这个变量,不能再读 `opts.client`(那是最初那条,重连后已经死了)。
+   */
+  let client = opts.client;
+  /** 最后一条收到的事件 seq —— 重连时用它 `sinceSeq` 从断点续。 */
+  let lastSeq: number | undefined;
+
   // Subscribe to notifications for this session BEFORE start/attach to avoid
   // racing the first event (init message arrives immediately after start).
-  const unsubscribe = opts.client.subscribe((n) => {
+  const onNotification = (n: { method: string; params: unknown }): void => {
     if (n.method === NOTIFICATIONS.QUERY_EVENT) {
       const evt = n.params as QueryEventNotification;
       if (evt.sessionId === opts.sessionId) {
+        lastSeq = evt.seq;
         messageQueue.push({ seq: evt.seq, message: evt.message });
       }
       return;
@@ -167,7 +200,27 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
       }
       return;
     }
-  });
+  };
+
+  let unsubscribe = client.subscribe(onNotification);
+  let unsubscribeClose = client.subscribeClose(handleStreamClose);
+
+  function resubscribe(next: RpcClient): void {
+    unsubscribe();
+    unsubscribeClose();
+    client = next;
+    unsubscribe = client.subscribe(onNotification);
+    unsubscribeClose = client.subscribeClose(handleStreamClose);
+  }
+
+  /** 放弃续传,按会话结束收尾(旧行为)。 */
+  function endStream(): void {
+    if (closed) return;
+    closed = true;
+    unsubscribe();
+    unsubscribeClose();
+    messageQueue.end();
+  }
 
   // Lifecycle: when the underlying RPC stream closes (peer hung up — daemon
   // killed by force-upgrade / SIGKILL / network blip / restart), treat it as
@@ -177,12 +230,59 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
   // The U2 fallback in ClaudeCodeAgent's startForwardLoop relies on the
   // iterator actually returning to push its error event; we deliver that
   // signal here.
-  const unsubscribeClose = opts.client.subscribeClose(() => {
-    if (!closed) {
-      closed = true;
-      messageQueue.end();
+  //
+  // 例外:配了 `reopen` 的链路(AWB 跨洋 WebSocket 桥)先试着重连续传 —— 流断
+  // 大多是网络抖动,daemon 侧会话还活着,判成结束会白丢用户正在出的那一轮。
+  function handleStreamClose(): void {
+    if (closed) return;
+    if (!opts.reopen) {
+      endStream();
+      return;
     }
-  });
+    void reconnect();
+  }
+
+  let reconnecting = false;
+
+  async function reconnect(): Promise<void> {
+    // 重连期间流又断:当前这轮循环自己会发现(attach 失败或 isClosed),
+    // 不要并发起第二条重连链。
+    if (reconnecting) return;
+    reconnecting = true;
+    try {
+      for (const delay of RECONNECT_BACKOFF_MS) {
+        if (closed) return;
+        await sleep(delay);
+        if (closed) return;
+        try {
+          resubscribe(await opts.reopen!());
+          const result = await client.request<SessionAttachResult>(
+            METHODS.SESSION_ATTACH,
+            {
+              sessionId: opts.sessionId,
+              ...(lastSeq !== undefined ? { sinceSeq: lastSeq } : {}),
+            },
+            rpcOpts,
+          );
+          if (result.contextUsage) enqueueContextUsage(result.contextUsage);
+          // 缓冲被冲掉 / 会话真没了 —— 续不上,别再重试。
+          if (result.replayLossy) {
+            opts.onReplayLossy?.(result);
+            break;
+          }
+          if (!result.alive) break;
+          // 刚续上就又断了 → 不能 return(close 回调此刻被 reconnecting 挡着),
+          // 继续下一轮退避。检查与 finally 之间没有 await,不存在竞态窗口。
+          if (!client.isClosed()) return;
+        } catch {
+          /* 这一轮没连上,退避后再试 */
+        }
+      }
+    } finally {
+      reconnecting = false;
+    }
+    endStream();
+  }
 
   function enqueueContextUsage(snapshot: ContextUsageSnapshot): void {
     if (snapshot.revision <= latestContextUsageRevision) return;
@@ -206,13 +306,13 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
       sessionId: opts.sessionId,
       ...opts.startParams,
     };
-    await opts.client.request<QueryStartResult>(METHODS.QUERY_START, params, rpcOpts);
+    await client.request<QueryStartResult>(METHODS.QUERY_START, params, rpcOpts);
   } else if (opts.attach) {
     const params = {
       sessionId: opts.sessionId,
       ...(opts.attach.sinceSeq !== undefined ? { sinceSeq: opts.attach.sinceSeq } : {}),
     };
-    const result = await opts.client.request<SessionAttachResult>(METHODS.SESSION_ATTACH, params, rpcOpts);
+    const result = await client.request<SessionAttachResult>(METHODS.SESSION_ATTACH, params, rpcOpts);
     if (result.contextUsage) {
       enqueueContextUsage(result.contextUsage);
     }
@@ -234,7 +334,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   async function send(message: unknown): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await opts.client.request(METHODS.QUERY_SEND, {
+    await client.request(METHODS.QUERY_SEND, {
       sessionId: opts.sessionId,
       message,
     }, rpcOpts);
@@ -242,7 +342,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   async function setModel(model?: string): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await opts.client.request(METHODS.QUERY_SET_MODEL, {
+    await client.request(METHODS.QUERY_SET_MODEL, {
       sessionId: opts.sessionId,
       model: model ?? '',
     }, rpcOpts);
@@ -250,7 +350,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   async function setPermissionMode(mode: string, hostPermissionMode?: string): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await opts.client.request(METHODS.QUERY_SET_PERMISSION_MODE, {
+    await client.request(METHODS.QUERY_SET_PERMISSION_MODE, {
       sessionId: opts.sessionId,
       mode: mode === 'ask' ? 'default' : mode,
       ...(hostPermissionMode ? { hostPermissionMode } : {}),
@@ -259,7 +359,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   async function applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await opts.client.request(METHODS.QUERY_APPLY_FLAG_SETTINGS, {
+    await client.request(METHODS.QUERY_APPLY_FLAG_SETTINGS, {
       sessionId: opts.sessionId,
       settings,
     }, rpcOpts);
@@ -267,21 +367,21 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
 
   async function getContextUsage(): Promise<unknown> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    return opts.client.request(METHODS.QUERY_GET_CONTEXT_USAGE, {
+    return client.request(METHODS.QUERY_GET_CONTEXT_USAGE, {
       sessionId: opts.sessionId,
     }, contextUsageOpts);
   }
 
   async function interrupt(): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await opts.client.request(METHODS.QUERY_INTERRUPT, {
+    await client.request(METHODS.QUERY_INTERRUPT, {
       sessionId: opts.sessionId,
     }, rpcOpts);
   }
 
   async function stopTask(taskId: string): Promise<void> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    await opts.client.request(METHODS.QUERY_STOP_TASK, {
+    await client.request(METHODS.QUERY_STOP_TASK, {
       sessionId: opts.sessionId,
       taskId,
     }, rpcOpts);
@@ -292,7 +392,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     rewindOpts?: { dryRun?: boolean },
   ): Promise<QueryRewindFilesResult> {
     if (closed) throw new Error(`RemoteQuery(${opts.sessionId}) is closed`);
-    return opts.client.request<QueryRewindFilesResult>(METHODS.QUERY_REWIND_FILES, {
+    return client.request<QueryRewindFilesResult>(METHODS.QUERY_REWIND_FILES, {
       sessionId: opts.sessionId,
       userUuid,
       ...(rewindOpts?.dryRun === true ? { dryRun: true } : {}),
@@ -305,7 +405,7 @@ export async function createRemoteQuery(opts: CreateRemoteQueryOptions): Promise
     unsubscribe();
     unsubscribeClose();
     try {
-      await opts.client.request(METHODS.QUERY_CLOSE, {
+      await client.request(METHODS.QUERY_CLOSE, {
         sessionId: opts.sessionId,
       }, rpcOpts);
     } catch {

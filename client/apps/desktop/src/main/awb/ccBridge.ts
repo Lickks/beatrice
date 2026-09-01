@@ -42,8 +42,18 @@ const KILL_RPC_TIMEOUT_MS = 30_000;
 const BRIDGE_READY_TIMEOUT_MS = 20_000;
 /** Protocol ping so NAT / Nginx do not drop a quiet thinking turn. */
 export const BRIDGE_PING_INTERVAL_MS = 25_000;
-/** Close the bridge if a ping gets no pong (control frames still pass). */
-export const BRIDGE_PING_TIMEOUT_MS = 10_000;
+/**
+ * Close the bridge if a ping gets no pong (control frames still pass).
+ *
+ * **必须小于 BRIDGE_PING_INTERVAL_MS**:下一轮 ping 会 clearTimeout 掉本轮的
+ * pong 计时器,所以超时窗口一旦 ≥ 心跳间隔,计时器永远等不到触发,判死逻辑
+ * 整个失效。
+ *
+ * 跨太平洋 VPN 链路上拥塞时 pong 晚十几秒是常态,10s 会把健康连接判死
+ * (2026-09-01 生产日志:14:37 ping timeout 拆桥,9s 后 reattach 成功,
+ * 说明链路根本没断)。取 20s —— 在心跳间隔以内,又给足了抖动余量。
+ */
+export const BRIDGE_PING_TIMEOUT_MS = 20_000;
 /**
  * 连续多少轮收不到 pong 才判定链路死了。
  *
@@ -484,7 +494,11 @@ export async function openAwbCcManagerSession(opts: {
    */
   onMcpProxy?: (params: McpProxyParams) => Promise<McpProxyResult>;
 }): Promise<AwbCcSessionHandle> {
-  const { ws, client, dispose } = await openAwbCcBridge();
+  /**
+   * 当前这条桥。断线重连会整条换掉(新 WebSocket + 新 RpcClient),所以后面
+   * 一律走 `transport.client`,不要把它解构成常量。
+   */
+  let transport = await openAwbCcBridge();
 
   const startParamsWithBinary: QueryStartParams = {
     ...opts.startParams,
@@ -495,88 +509,111 @@ export async function openAwbCcManagerSession(opts: {
   };
 
   // Register reverse-RPC handlers — same shapes as the SSH path.
-  client.setRequestHandler(SERVER_METHODS.APPROVAL_REQUEST, async (params) => {
-    const p = params as ApprovalRequestParams;
-    if (opts.onApprovalRequest) {
-      try {
-        return await opts.onApprovalRequest(p);
-      } catch (err) {
-        log.warn('awb approval request handler rejected', {
-          kind: p.kind,
-          error: (err as Error)?.message,
-        });
+  // 重连后必须整套重新注册:handler 挂在 RpcClient 实例上,换了连接就没了,
+  // 漏注册的表现是审批弹不出来 / MCP 代理静默拒绝,而不是报错。
+  const wireHandlers = (client: RpcClient): void => {
+    client.setRequestHandler(SERVER_METHODS.APPROVAL_REQUEST, async (params) => {
+      const p = params as ApprovalRequestParams;
+      if (opts.onApprovalRequest) {
+        try {
+          return await opts.onApprovalRequest(p);
+        } catch (err) {
+          log.warn('awb approval request handler rejected', {
+            kind: p.kind,
+            error: (err as Error)?.message,
+          });
+          return {
+            kind: p.kind,
+            behavior: 'deny',
+            reason: (err as Error)?.message ?? 'handler error',
+          } satisfies ApprovalRequestResult;
+        }
+      }
+      return {
+        kind: p.kind,
+        behavior: 'deny',
+        reason: 'no approval handler registered',
+      } satisfies ApprovalRequestResult;
+    });
+
+    client.setRequestHandler(SERVER_METHODS.ISSUE_SUBMIT, async (params) => {
+      const p = params as IssueSubmitParams;
+      if (!opts.onIssueSubmit) {
         return {
-          kind: p.kind,
-          behavior: 'deny',
-          reason: (err as Error)?.message ?? 'handler error',
-        } satisfies ApprovalRequestResult;
+          ok: false,
+          errorCode: 'HOST_NOT_READY',
+          message: 'no issue submit handler registered',
+        } satisfies IssueSubmitResult;
       }
-    }
-    return {
-      kind: p.kind,
-      behavior: 'deny',
-      reason: 'no approval handler registered',
-    } satisfies ApprovalRequestResult;
-  });
-
-  client.setRequestHandler(SERVER_METHODS.ISSUE_SUBMIT, async (params) => {
-    const p = params as IssueSubmitParams;
-    if (!opts.onIssueSubmit) {
-      return {
-        ok: false,
-        errorCode: 'HOST_NOT_READY',
-        message: 'no issue submit handler registered',
-      } satisfies IssueSubmitResult;
-    }
-    try {
-      return await opts.onIssueSubmit(p);
-    } catch (err) {
-      const message = (err as Error)?.message ?? 'issue submit handler threw';
-      log.warn('awb issue submit handler threw', { sessionId: p.sessionId, error: message });
-      return { ok: false, errorCode: 'HOST_NOT_READY', message } satisfies IssueSubmitResult;
-    }
-  });
-
-  client.setRequestHandler(SERVER_METHODS.MCP_PROXY, async (params) => {
-    const p = params as McpProxyParams;
-    if (!opts.onMcpProxy) {
-      return {
-        ok: false,
-        errorCode: 'HOST_NOT_READY',
-        message: 'no mcp proxy handler registered',
-      } satisfies McpProxyResult;
-    }
-    try {
-      return await opts.onMcpProxy(p);
-    } catch (err) {
-      const message = (err as Error)?.message ?? 'mcp proxy handler threw';
-      log.warn('awb mcp proxy handler threw', {
-        sessionId: p.sessionId,
-        server: p.server,
-        error: message,
-      });
-      return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpProxyResult;
-    }
-  });
-
-  client.setRequestHandler(SERVER_METHODS.OAUTH_REFRESH, async (params) => {
-    const p = params as OAuthRefreshParams;
-    if (opts.onOAuthRefresh) {
       try {
-        return await opts.onOAuthRefresh(p);
+        return await opts.onIssueSubmit(p);
       } catch (err) {
-        log.warn('awb oauth refresh handler rejected', {
-          sessionId: p.sessionId,
-          error: (err as Error)?.message,
-        });
-        return { token: null } satisfies OAuthRefreshResult;
+        const message = (err as Error)?.message ?? 'issue submit handler threw';
+        log.warn('awb issue submit handler threw', { sessionId: p.sessionId, error: message });
+        return { ok: false, errorCode: 'HOST_NOT_READY', message } satisfies IssueSubmitResult;
       }
+    });
+
+    client.setRequestHandler(SERVER_METHODS.MCP_PROXY, async (params) => {
+      const p = params as McpProxyParams;
+      if (!opts.onMcpProxy) {
+        return {
+          ok: false,
+          errorCode: 'HOST_NOT_READY',
+          message: 'no mcp proxy handler registered',
+        } satisfies McpProxyResult;
+      }
+      try {
+        return await opts.onMcpProxy(p);
+      } catch (err) {
+        const message = (err as Error)?.message ?? 'mcp proxy handler threw';
+        log.warn('awb mcp proxy handler threw', {
+          sessionId: p.sessionId,
+          server: p.server,
+          error: message,
+        });
+        return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpProxyResult;
+      }
+    });
+
+    client.setRequestHandler(SERVER_METHODS.OAUTH_REFRESH, async (params) => {
+      const p = params as OAuthRefreshParams;
+      if (opts.onOAuthRefresh) {
+        try {
+          return await opts.onOAuthRefresh(p);
+        } catch (err) {
+          log.warn('awb oauth refresh handler rejected', {
+            sessionId: p.sessionId,
+            error: (err as Error)?.message,
+          });
+          return { token: null } satisfies OAuthRefreshResult;
+        }
+      }
+      return { token: null } satisfies OAuthRefreshResult;
+    });
+  };
+
+  wireHandlers(transport.client);
+
+  /**
+   * 断线重连:重开一条桥、重挂 handler,交给 RemoteQuery 去 `sinceSeq` 续。
+   * 旧桥已经死了,dispose 只是清计时器和 socket,best-effort。
+   */
+  const reopen = async (): Promise<RpcClient> => {
+    log.warn('awb cc-mgr bridge dropped, reconnecting', { sessionId: opts.sessionId });
+    try {
+      transport.dispose();
+    } catch {
+      /* ignore */
     }
-    return { token: null } satisfies OAuthRefreshResult;
-  });
+    transport = await openAwbCcBridge();
+    wireHandlers(transport.client);
+    log.info('awb cc-mgr bridge reconnected', { sessionId: opts.sessionId });
+    return transport.client;
+  };
 
   // start-vs-attach: reuse the same registry reconciliation as the SSH path.
-  const list = await client.request<SessionListResult>(
+  const list = await transport.client.request<SessionListResult>(
     METHODS.SESSION_LIST,
     {},
     {
@@ -586,7 +623,7 @@ export async function openAwbCcManagerSession(opts: {
   const listedSession = list.sessions.find((s) => s.sessionId === opts.sessionId);
 
   if (listedSession && !listedSession.alive) {
-    await client
+    await transport.client
       .request(
         METHODS.SESSION_KILL,
         { sessionId: opts.sessionId },
@@ -599,7 +636,7 @@ export async function openAwbCcManagerSession(opts: {
   const existing = listedSession?.alive ? listedSession : undefined;
   const remoteQuery = existing
     ? await createRemoteQuery({
-        client,
+        client: transport.client,
         sessionId: opts.sessionId,
         attach: { sinceSeq: existing.lastSeq },
         onReplayLossy: (result) => {
@@ -608,13 +645,21 @@ export async function openAwbCcManagerSession(opts: {
             currentSeq: result.currentSeq,
           });
         },
+        reopen,
         rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
         contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
       })
     : await createRemoteQuery({
-        client,
+        client: transport.client,
         sessionId: opts.sessionId,
         startParams: startParamsWithBinary,
+        onReplayLossy: (result) => {
+          log.warn('awb cc-mgr replay buffer lossy during reconnect', {
+            sessionId: opts.sessionId,
+            currentSeq: result.currentSeq,
+          });
+        },
+        reopen,
         rpcTimeoutMs: RPC_REQUEST_TIMEOUT_MS,
         contextUsageTimeoutMs: CONTEXT_USAGE_TIMEOUT_MS,
       });
@@ -634,10 +679,10 @@ export async function openAwbCcManagerSession(opts: {
           error: err instanceof Error ? err.message : String(err),
         });
       }
-      dispose();
+      transport.dispose();
     },
     detach: async () => {
-      dispose();
+      transport.dispose();
     },
   };
 }
