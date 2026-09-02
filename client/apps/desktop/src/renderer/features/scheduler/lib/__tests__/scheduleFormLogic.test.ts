@@ -366,6 +366,23 @@ describe('schedule session identity', () => {
         .remoteHostId,
     ).toBeUndefined();
   });
+
+  /**
+   * 工作副本对 awb:// 从未生效过(引擎跳过,Server 侧副本也接不上本机回收登记表)。
+   * 开关已不渲染,存量任务编辑保存时这里负责把残留值清成 false;本机项目不受影响。
+   */
+  it('clears useWorktree for awb workspaces and keeps it for local projects', () => {
+    expect(
+      buildScheduleInput(
+        makeForm({ workspaceKind: 'project', workingDir: 'awb://demo', useWorktree: true }),
+      ).useWorktree,
+    ).toBe(false);
+    expect(
+      buildScheduleInput(
+        makeForm({ workspaceKind: 'project', workingDir: '/home/dev/app', useWorktree: true }),
+      ).useWorktree,
+    ).toBe(true);
+  });
 });
 
 describe('schedule timing mode conversion', () => {

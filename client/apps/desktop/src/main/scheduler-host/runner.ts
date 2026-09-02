@@ -543,11 +543,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
     // 之前 —— 被拦截的轮次除了跑一个脚本什么都不做,零 token 零副作用。
     // exit 0 放行;exit 2 跳过(写留痕消息后返回 skipped,engine 落 'skipped' run);
     // 其它退出码 / 超时 / spawn 失败 fail-closed：持久化检查结果并阻止 agent。
-    if (
-      schedule.preRunHook?.command?.trim() &&
-      !(schedule.workingDir ?? '').trim().startsWith('awb://') &&
-      !isAwbProductModeEnabled()
-    ) {
+    // `awb://` 工作区的 hook 由 executePreRunHook 转发到 Server workspace_exec
+    // 执行（与表单里的"测试脚本"按钮同一条路径）；`ssh://` 在那里 fail-closed。
+    if (schedule.preRunHook?.command?.trim()) {
       // cwd:heartbeat(绑定会话)任务以会话 meta.workDir 为**权威**(与步骤 3 的
       // workingDir 解析口径一致)—— schedule.workingDir 可能为空,也可能是"project
       // 任务后来改绑会话"留下的过期值,只作 meta 读不到时的回落。否则 hook 回落
@@ -769,6 +767,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
           this.deps.logger.warn?.('[runner] persist dialogue workspaceKind failed', err);
         }
       }
+      // `awb://` 工作区不支持工作副本(表单已不给这类项目显示开关;回收接不上,详见
+      // workdir-resolver 头注释)。存量任务勾了这个开关的照旧在工作区根目录跑 ——
+      // 不因为一个从未生效过的开关让任务开始失败。
     } else if (
       !isHeartbeat &&
       schedule.useWorktree &&

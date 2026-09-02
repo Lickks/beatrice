@@ -245,4 +245,27 @@ describe('MakerScheduleRunner pre-run hook cwd 解析', () => {
       }),
     );
   });
+
+  // 回归:产品模式 / `awb://` 工作区曾被 runner 整条跳过 —— 表单能配、"测试脚本"能跑
+  // 通,到点却不执行,空转轮次照烧 token。hook 在哪执行由 executePreRunHook 分派
+  // (awb:// → Server workspace_exec),runner 不再自己判。
+  it('AWB 产品模式 + awb:// 工作区 → hook 照常执行并能跳过本轮', async () => {
+    process.env.AWB_PRODUCT_MODE = '1';
+    try {
+      const { runner, maker } = createRunner(vi.fn(async () => null) as never);
+
+      const result = await runner.fire(
+        baseSchedule({ workingDir: 'awb://default', agentKind: 'claude-code' }),
+        createFireContext(),
+      );
+
+      expect(result.skipped).toBe(true);
+      expect(maker.createSession).not.toHaveBeenCalled();
+      expect(mocks.executePreRunHook).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: 'awb://default' }),
+      );
+    } finally {
+      process.env.AWB_PRODUCT_MODE = '0';
+    }
+  });
 });

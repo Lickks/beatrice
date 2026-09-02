@@ -9,12 +9,15 @@
  *
  * **不要**手动注册清理：maker-host SessionLifecycleHooks.onClose 已经会
  * 在 session 关闭时尝试池化回收或销毁 worktree。
+ *
+ * `awb://` 工作区不走这里 —— runner 直接跳过 worktree 解析（表单也不给这类项目
+ * 显示开关）。回收按本机登记表找 meta，而 Server 侧的副本进不了那张表，建了就没人
+ * 删。要支持得先让它走统一 worktree 层（`../worktree/index.ts` 已按 awb:// 分派）。
  */
 
 import type { Schedule } from '@cindy/maker-scheduler';
 import { resolveFreshSourceBranch, WorktreeManager, WorktreePool } from '../worktree';
-import { getAwbHttpClientOrNull } from '../awb/ipc.js';
-import { parseAwbWorkdirParts, parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
+import { parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 
 export interface WorkdirResolveResult {
   ok: boolean;
@@ -46,30 +49,6 @@ export async function resolveWorkingDir(
   // 仓库」,任务起不来还看不出原因。这里给一句能看懂的。
   if (parseSshProjectWorkingDir(schedule.workingDir)) {
     return { ok: false, error: 'worktree is not supported for SSH projects yet' };
-  }
-
-  // AWB 工作区:worktree 建在 Server 上,逻辑路径仍是 awb://<ws>/.cindy-worktrees/<name>。
-  if (schedule.workingDir.trim().startsWith('awb://')) {
-    const client = getAwbHttpClientOrNull();
-    if (!client) return { ok: false, error: 'AWB session not configured' };
-    const { workspace } = parseAwbWorkdirParts(schedule.workingDir);
-    const name = `sched-${sessionId.slice(0, 8)}`;
-    try {
-      const created = await client.rpc<{ path?: string; name?: string }>('worktree_create', {
-        workspace,
-        name,
-      });
-      const rel = `.cindy-worktrees/${created?.name ?? name}`;
-      return {
-        ok: true,
-        path: `awb://${workspace}/${rel}`,
-        branch: `cindy/${created?.name ?? name}`,
-        worktreeSessionId: sessionId,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { ok: false, error: `awb worktree create failed: ${msg}` };
-    }
   }
 
   const cwd = await WorktreeManager.detectCwd(schedule.workingDir);

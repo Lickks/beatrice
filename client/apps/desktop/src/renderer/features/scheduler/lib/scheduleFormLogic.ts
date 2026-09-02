@@ -542,7 +542,13 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
         : // ssh:// 项目也跑在 Server 上，身份取那台 host；不带身份会让建出来的
           // 会话被当成本地会话。
           (parseSshProjectWorkingDir(form.workingDir)?.host ?? undefined)),
-    useWorktree: !isScript && form.workspaceKind === 'project' && form.useWorktree,
+    // awb:// 工作区不支持工作副本(Server 上的副本进不了本机回收登记表,建了没人
+    // 删;runner 也跳过) —— 编辑存量任务时顺手把这个从未生效过的值清掉。
+    useWorktree:
+      !isScript &&
+      form.workspaceKind === 'project' &&
+      !form.workingDir.trim().startsWith('awb://') &&
+      form.useWorktree,
     persistentSession: !isScript && form.persistentSession,
     silentWhenIdle: !isScript && form.silentWhenIdle,
     targetSessionId: !isScript ? (form.targetSessionId.trim() || undefined) : undefined,

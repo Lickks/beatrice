@@ -240,6 +240,9 @@ export function ScheduleFormDialog({
   // 前置检查、工作副本都没有可执行的位置(runner 侧同样 fail-closed)。这里不渲染,
   // 免得用户配了一堆到点才失败。
   const isSshProject = parseSshProjectWorkingDir(form.workingDir) !== null;
+  // awb:// 工作区:工作副本建在 Server 上,但回收按本机登记表找 —— 建了没人删。
+  // 引擎侧同样跳过(runner 的 worktree 分支),这里不给开关,免得勾了等于没勾。
+  const isAwbWorkspace = form.workingDir.trim().startsWith('awb://');
   const submitLabel = isEdit
     ? t('scheduler.editor.promptDialog.save')
     : t('scheduler.editor.promptDialog.create');
@@ -1467,6 +1470,8 @@ export function ScheduleFormDialog({
                             setField('preRunHookEnabled', false);
                             setField('executionMode', 'agent');
                           }
+                          // awb:// 工作区不支持工作副本(见 workdir-resolver), 同样复位。
+                          if (v.trim().startsWith('awb://')) setField('useWorktree', false);
                         }}
                         onChangeWorkspaceKind={(v) => {
                           setField('workspaceKind', v);
@@ -1477,16 +1482,19 @@ export function ScheduleFormDialog({
                         onChangeDestination={setDestination}
                       />
                     )}
-                    {!hideWorkspaceFields && form.workspaceKind === 'project' && !isSshProject && (
-                      <>
-                        <div className="w-0.5 shrink-0" aria-hidden />
-                        <ScheduleSettingsButton
-                          cwd={form.workingDir || null}
-                          enabled={form.useWorktree}
-                          onEnabledChange={(v) => setField('useWorktree', v)}
-                        />
-                      </>
-                    )}
+                    {!hideWorkspaceFields &&
+                      form.workspaceKind === 'project' &&
+                      !isSshProject &&
+                      !isAwbWorkspace && (
+                        <>
+                          <div className="w-0.5 shrink-0" aria-hidden />
+                          <ScheduleSettingsButton
+                            cwd={form.workingDir || null}
+                            enabled={form.useWorktree}
+                            onEnabledChange={(v) => setField('useWorktree', v)}
+                          />
+                        </>
+                      )}
                     <div className="min-w-0 flex-1" />
                     {/* 有真实绑定时 agentKind 跟随绑定会话,切换只会造成 resume 错配 → 禁用 */}
                     <AgentTabs
