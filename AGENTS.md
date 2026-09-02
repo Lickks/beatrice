@@ -35,6 +35,8 @@
 
 **能在远程验完的就在远程验，不要动用户机器。** 单文件/单包 typecheck、Python 单测、`scripts/` smoke、Server 行为（Docker 8788 在远程）、纯逻辑推演都在远程。Electron 桌面 UI、渲染进程、打包产物、Windows 特有路径/进程验不了 → 走推送 + 本机拉取。
 
+**禁止在 Server 上起 Electron（强制）。** 不要在远程工作区跑 `pnpm --filter desktop run dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令。客户端是 Windows 应用，远程是无显示器的 Linux：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存并留下垃圾。桌面客户端一律用 `mcp__beatrice_host__host_exec` 在**用户本机**跑，命令见下面「开发版与发行版完全隔离」。
+
 远程 `git push origin Beatrice` 后，用 `mcp__beatrice_host__host_exec` 在本机执行（`cwd` 用 `C:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
 
 ```bat
@@ -46,6 +48,8 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 - 本机验完要改 → 回远程改、commit push、本机再 pull；不要直接在用户机器上改代码
 
 **禁止全量 typecheck**（`pnpm -r typecheck`、整仓 `tsc --noEmit` 等）：本机内存不够。只针对改动文件 / 单个包跑。
+
+`desktop` 这个包单跑也不轻：`pnpm --filter desktop typecheck` 实测峰值 5.5 GB，脚本给的堆上限是 8 GB。同一个仓库经常有多个会话在跑，撞在一起就会有人 OOM——V8 `abort()` 后内核按 `core_pattern=core` 往**当前目录**（也就是仓库里）写一份 4.7 GB 转储，2026-08-22 到 09-02 攒了 27 个共 113 GB 把盘撑满。所以：非必要不跑 desktop 全包 typecheck，跑之前先 `ps aux | grep tsc` 看有没有别人在跑；发现仓库里有 `core.<数字>` 直接删（本机没装 gdb，留着也读不了）。
 
 ## 先方案，后动手（强制）
 
@@ -113,7 +117,7 @@ fix(client): bump submodule for AWB 1M context ring
 
 **用户本机常驻着 Beatrice 发行版（`Beatrice.exe`，也是 `host_exec` 的通道）。你起的开发版必须与它完全隔离。**
 
-启动命令只有这一条（Git Bash，`client/` 目录下）。用 `host_exec` 跑时必须传 `shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... pnpm` 前缀写法在 PowerShell 里不成立：
+启动命令只有这一条，**只在用户本机执行**：`mcp__beatrice_host__host_exec`，`cwd` 用 `C:\Document\项目管理系统\beatrice\client`，`shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... pnpm` 前缀写法在 PowerShell 里不成立。不要用 `Bash` 工具跑它，那是远程 Linux：
 
 ```bash
 XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
