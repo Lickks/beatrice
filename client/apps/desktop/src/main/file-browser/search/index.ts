@@ -149,7 +149,17 @@ export function registerSearchIpc(): void {
         return { ok: true as const, searchId, replay };
       } catch (err) {
         log.warn('server-side search failed', { workdir: args.workdir, error: String(err) });
-        return { ok: false as const, message: String(err) };
+        // Server says `fs_grep_unavailable` when the node has no ripgrep; reuse
+        // the stable code the panel already maps to friendly copy.
+        const serverCode =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code ?? '')
+            : '';
+        return {
+          ok: false as const,
+          message: String(err),
+          code: serverCode === 'fs_grep_unavailable' ? 'RG_UNAVAILABLE' : undefined,
+        };
       }
     }
     if (args.remoteHostId) {

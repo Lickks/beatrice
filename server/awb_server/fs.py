@@ -748,14 +748,38 @@ def fs_tree(
     return {"path": rel or "", "items": items, "truncated": truncated}
 
 
+def _ripgrep_bin() -> str:
+    """`rg` from PATH; the env var is an escape hatch for odd deployments."""
+    return os.environ.get("AWB_RIPGREP_BIN") or "rg"
+
+
 FS_GREP_MAX_MATCHES = 2000
 """Hard ceiling on returned matches — one RPC carries the whole result."""
-FS_GREP_MAX_FILES = 20000
-"""Files opened before giving up; a workspace bigger than this returns truncated."""
 FS_GREP_MAX_FILE_BYTES = 2 * 1024 * 1024
 """Files larger than this are skipped (search is for source, not blobs)."""
 FS_GREP_MAX_LINE_BYTES = 1000
 """Long lines are cut before being sent — a minified bundle line is useless anyway."""
+FS_GREP_TIMEOUT_SECONDS = 30
+
+
+def _rg_command(pattern: str, target: Path, *, case_sensitive: bool) -> list[str]:
+    """argv for one search — never a shell string, the pattern is user input."""
+    argv = [
+        _ripgrep_bin(),
+        "--json",
+        "--no-config",
+        "--fixed-strings",
+        "--max-filesize",
+        str(FS_GREP_MAX_FILE_BYTES),
+    ]
+    if not case_sensitive:
+        argv.append("--ignore-case")
+    # rg honours .gitignore and skips hidden files on its own; these are the
+    # build dirs a workspace without a .gitignore would otherwise drown in.
+    for name in sorted(FS_TREE_IGNORE_DIRS):
+        argv += ["--glob", f"!{name}/"]
+    argv += ["--regexp", pattern, "--", str(target)]
+    return argv
 
 
 def fs_grep(
@@ -765,17 +789,18 @@ def fs_grep(
     pattern: str,
     case_sensitive: bool = False,
     max_matches: int = 200,
+    uid: int | None = None,
+    gid: int | None = None,
     personal_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Literal substring search over a workspace subtree.
+    """Literal content search over a workspace subtree, via ripgrep.
 
-    Matches the desktop search panel's payload: workdir-relative posix path,
-    1-based line number, the line's text, and **UTF-8 byte** spans for the hits
-    inside it (the renderer converts byte offsets to string indices itself).
+    Returns the desktop search panel's payload: workspace-root relative posix
+    path, 1-based line number, the line's text, and **UTF-8 byte** spans for the
+    hits inside it (the renderer converts byte offsets to string indices).
 
-    Literal, not regex — the desktop search box is a search box, and a literal
-    query can never fail to compile. Shares ``fs_tree``'s ignore set so search
-    and the file tree agree on what is part of the project.
+    Literal, not regex: the desktop search box is a search box, and a literal
+    query can never fail to compile.
     """
     start = resolve_under(root, rel or "")
     if personal_root is not None:
@@ -784,85 +809,104 @@ def fs_grep(
         raise FsError("path not found", "fs_not_found")
     if not start.is_dir():
         raise FsError("not a directory", "fs_not_dir")
-    needle = (pattern or "").encode("utf-8")
-    if not needle:
+    if not pattern:
         raise FsError("pattern required", "bad_params")
 
     limit = max(1, min(int(max_matches or 200), FS_GREP_MAX_MATCHES))
-    rx = re.compile(re.escape(needle), 0 if case_sensitive else re.IGNORECASE)
     base = start.resolve()
     # Prefix like fs_tree's: paths are workspace-root relative, so the desktop
     # strips the same worktree prefix off both.
     start_rel = (rel or "").replace("\\", "/").strip("/")
     matches: list[dict[str, Any]] = []
-    files_scanned = 0
     truncated = False
 
-    for cur_dir, dirnames, filenames in os.walk(base, topdown=True, followlinks=False):
-        if truncated:
-            break
-        # Prune in place: os.walk only skips what we remove from dirnames.
-        dirnames[:] = [
-            d
-            for d in sorted(dirnames, key=str.lower)
-            if d not in FS_TREE_IGNORE_DIRS
-            and (not d.startswith(".") or d == ".claude")
-            and not (
-                personal_root is not None
-                and is_under_operator_state(Path(cur_dir) / d, personal_root)
-            )
-        ]
-        for name in sorted(filenames, key=str.lower):
-            if name.startswith(".") and name != ".claude":
+    try:
+        proc = subprocess.Popen(
+            _rg_command(pattern, base, case_sensitive=case_sensitive),
+            cwd=str(base),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            preexec_fn=_drop_privileges_preexec(uid, gid),
+        )
+    except FileNotFoundError as e:
+        raise FsError("ripgrep not installed on this node", "fs_grep_unavailable") from e
+    except OSError as e:
+        raise FsError(f"could not start ripgrep: {e}", "fs_grep_failed") from e
+
+    assert proc.stdout is not None
+    try:
+        for raw in proc.stdout:
+            try:
+                evt = json.loads(raw)
+            except ValueError:
                 continue
-            path = Path(cur_dir) / name
-            if path.is_symlink():
+            if evt.get("type") != "match":
                 continue
-            if files_scanned >= FS_GREP_MAX_FILES:
+            hit = _rg_match_to_payload(evt.get("data") or {}, base, start_rel)
+            if hit is None:
+                continue
+            matches.append(hit)
+            if len(matches) >= limit:
                 truncated = True
                 break
-            files_scanned += 1
-            try:
-                if path.stat().st_size > FS_GREP_MAX_FILE_BYTES:
-                    continue
-                blob = path.read_bytes()
-            except OSError:
-                continue
-            if b"\0" in blob:  # binary
-                continue
-            if not rx.search(blob):  # whole-file probe before splitting lines
-                continue
-            sub = path.relative_to(base).as_posix()
-            rel_path = f"{start_rel}/{sub}" if start_rel else sub
-            for line_no, line in enumerate(blob.split(b"\n"), start=1):
-                # Spans must stay inside the text actually sent, or the renderer
-                # highlights past the end of the line it was given.
-                cut = line[:FS_GREP_MAX_LINE_BYTES].rstrip(b"\r")
-                spans = [
-                    {"start": m.start(), "end": min(m.end(), len(cut))}
-                    for m in rx.finditer(line)
-                    if m.start() < len(cut)
-                ]
-                if not spans:
-                    continue
-                matches.append(
-                    {
-                        "relPath": rel_path,
-                        "lineNumber": line_no,
-                        "lineText": cut.decode("utf-8", "replace"),
-                        "submatches": spans,
-                    }
-                )
-                if len(matches) >= limit:
-                    truncated = True
-                    break
-            if truncated:
-                break
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            _, err = proc.communicate(timeout=FS_GREP_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            _, err = proc.communicate()
+            truncated = True
+            err = b""
+    # rg exits 1 on "no matches" and 2 on a real failure; only the latter is an
+    # error, and only when we did not stop it ourselves.
+    if not truncated and proc.returncode not in (0, 1, -9):
+        raise FsError(
+            (err or b"").decode("utf-8", "replace").strip() or "ripgrep failed",
+            "fs_grep_failed",
+        )
 
+    return {"matches": matches, "truncated": truncated}
+
+
+def _rg_match_to_payload(
+    data: dict[str, Any],
+    base: Path,
+    start_rel: str,
+) -> dict[str, Any] | None:
+    """One rg ``match`` event → one search-panel row (None when unusable).
+
+    rg reports offsets in bytes within the line, which is exactly what the
+    renderer wants; spans are only clamped to the text actually sent so a cut
+    long line cannot be highlighted past its end.
+    """
+    raw_path = ((data.get("path") or {}).get("text") or "").strip()
+    line_no = data.get("line_number")
+    if not raw_path or not isinstance(line_no, int) or line_no <= 0:
+        return None
+    try:
+        sub = Path(raw_path).resolve().relative_to(base).as_posix()
+    except (OSError, ValueError):
+        return None
+    line = ((data.get("lines") or {}).get("text") or "").encode("utf-8")
+    cut = line[:FS_GREP_MAX_LINE_BYTES].rstrip(b"\r\n")
+    spans = []
+    for s in data.get("submatches") or []:
+        try:
+            begin = int(s["start"])
+            stop = min(int(s["end"]), len(cut))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if begin < stop:
+            spans.append({"start": begin, "end": stop})
+    if not spans:
+        return None
     return {
-        "matches": matches,
-        "truncated": truncated,
-        "filesScanned": files_scanned,
+        "relPath": f"{start_rel}/{sub}" if start_rel else sub,
+        "lineNumber": line_no,
+        "lineText": cut.decode("utf-8", "replace"),
+        "submatches": spans,
     }
 
 

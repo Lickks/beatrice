@@ -2,6 +2,10 @@
 # Reuses the last locally available Beatrice execution image when Docker Hub is
 # unavailable, then replaces all application code and installs current Python
 # requirements from the configured pip index.
+#
+# The base image supplies the apt packages, ripgrep included. A base built
+# before ripgrep was added still runs, but workspace search reports
+# fs_grep_unavailable until the base is rebuilt online.
 ARG LOCAL_BASE_IMAGE=awb-server:lab
 FROM ${LOCAL_BASE_IMAGE} AS current-base
 

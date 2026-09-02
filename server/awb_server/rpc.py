@@ -531,6 +531,7 @@ class RpcRouter:
         rel = str(params.get("path") or "")
         pattern = str(params.get("pattern") or "")
         max_matches = params.get("max_matches")
+        uid, gid = self._owner_ids(ctx)
         try:
             return fsmod.fs_grep(
                 root,
@@ -538,6 +539,8 @@ class RpcRouter:
                 pattern=pattern,
                 case_sensitive=bool(params.get("case_sensitive")),
                 max_matches=int(max_matches) if max_matches is not None else 200,
+                uid=uid,
+                gid=gid,
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
             )
         except fsmod.FsError as e:

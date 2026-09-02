@@ -56,10 +56,13 @@ ENV AWB_ROLE=execution-node \
     AWB_CLAUDE_BIN=claude \
     CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1
 
+# ripgrep backs fs_grep (the file tree's search box); without it the RPC
+# returns fs_grep_unavailable and search stops working — there is no fallback.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-         git procps sudo bubblewrap util-linux \
+         git procps sudo bubblewrap util-linux ripgrep \
     && rm -rf /var/lib/apt/lists/* \
+    && rg --version \
     && echo 'awb ALL=(awb_*) NOPASSWD: ALL' > /etc/sudoers.d/awb-server \
     && chmod 0440 /etc/sudoers.d/awb-server
 
