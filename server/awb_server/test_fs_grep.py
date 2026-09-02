@@ -57,7 +57,16 @@ class RgCommandTests(unittest.TestCase):
     def test_excludes_the_file_tree_ignore_dirs(self) -> None:
         argv = fsmod._rg_command("x", Path("/w"), case_sensitive=False)
         self.assertIn("!node_modules/", argv)
+        # --hidden would walk into .git without this one.
         self.assertIn("!.git/", argv)
+
+    def test_searches_hidden_files_like_the_desktop_does(self) -> None:
+        # .claude/ is a hidden dir the file tree lists; search must reach it.
+        self.assertIn("--hidden", fsmod._rg_command("x", Path("/w"), case_sensitive=False))
+
+    def test_caps_matches_per_file_so_one_file_cannot_eat_the_budget(self) -> None:
+        argv = fsmod._rg_command("x", Path("/w"), case_sensitive=False)
+        self.assertIn(f"--max-count={fsmod.FS_GREP_MAX_PER_FILE}", argv)
 
 
 class RgMatchParsingTests(unittest.TestCase):

@@ -90,7 +90,7 @@ CP `admin_*` RPC 分组：
 | `model_oneshot` | `prompt`, `model?`, `max_tokens?` | 单次文本补全，桌面所有辅助模型调用的唯一通道（会话自动起标题、重命名 Magic、置顶卡摘要、help 兜底、Auto 审阅、提交信息生成）：`{text, model, elapsedMs}`。不是聊天通道——无工具、无流式、无上下文；prompt ≤ 24000 字符、`max_tokens` ≤ 1024、输出 ≤ 4000 字符。模型缺省取目录里的轻量档（flash / lite / mini / haiku / nano），token 用量以 `source=oneshot` 记进 operator 账 |
 | `fs_list` | `workspace`, `path?` | 目录列表 |
 | `fs_tree` | `workspace`, `path?`, `cap?`, `max_depth?` | 一次性整树遍历（带上限和 ignore），桌面 `@` 引用和查找器用 |
-| `fs_grep` | `workspace`, `pattern`, `path?`, `case_sensitive?`, `max_matches?` | 工作区内容搜索，桌面文件树的放大镜用：`{matches:[{relPath,lineNumber,lineText,submatches:[{start,end}]}], truncated}`。以 operator 身份跑执行节点上的 `rg --json`（字面匹配不是正则，`submatches` 是行内 UTF-8 字节偏移，认 `.gitignore`，跳过隐藏文件、2MiB 以上文件和 `fs_tree` 的忽略目录），一次返回不流式。节点没装 ripgrep 时报 `fs_grep_unavailable` |
+| `fs_grep` | `workspace`, `pattern`, `path?`, `case_sensitive?`, `max_matches?` | 工作区内容搜索，桌面文件树的放大镜用：`{matches:[{relPath,lineNumber,lineText,submatches:[{start,end}]}], truncated}`。以 operator 身份跑执行节点上的 `rg --json`（字面匹配不是正则，`submatches` 是行内 UTF-8 字节偏移，认 `.gitignore`，搜隐藏文件，单文件最多 200 条，跳过 2MiB 以上文件和 `fs_tree` 的忽略目录），一次返回不流式。节点没装 ripgrep 时报 `fs_grep_unavailable` |
 | `fs_read` | `workspace`, `path` | 读取文本 |
 | `fs_write` | `workspace`, `path`, `content` | 写入文本 |
 | `fs_write_bytes` | `workspace`, `path`, `content_base64` | 写入二进制 |

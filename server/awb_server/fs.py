@@ -759,23 +759,37 @@ FS_GREP_MAX_FILE_BYTES = 2 * 1024 * 1024
 """Files larger than this are skipped (search is for source, not blobs)."""
 FS_GREP_MAX_LINE_BYTES = 1000
 """Long lines are cut before being sent — a minified bundle line is useless anyway."""
+FS_GREP_MAX_PER_FILE = 200
+"""Per-file ceiling, so one hit-dense file cannot eat the whole result budget."""
 FS_GREP_TIMEOUT_SECONDS = 30
 
 
 def _rg_command(pattern: str, target: Path, *, case_sensitive: bool) -> list[str]:
-    """argv for one search — never a shell string, the pattern is user input."""
+    """argv for one search — never a shell string, the pattern is user input.
+
+    Flags match the desktop's local searcher: literal query, per-file cap,
+    hidden files searched, `.gitignore` still honoured. The one deliberate
+    difference is that the desktop also restricts the search to a whitelist of
+    text extensions; that list's source of truth is TypeScript, and a second
+    copy here would drift — rg's own binary detection plus the size cap covers
+    a source workspace.
+    """
     argv = [
         _ripgrep_bin(),
         "--json",
         "--no-config",
         "--fixed-strings",
+        f"--max-count={FS_GREP_MAX_PER_FILE}",
+        # Dotfiles are part of the project (.claude/, .env.example) and the file
+        # tree lists them; .gitignore stays in effect either way.
+        "--hidden",
         "--max-filesize",
         str(FS_GREP_MAX_FILE_BYTES),
     ]
     if not case_sensitive:
         argv.append("--ignore-case")
-    # rg honours .gitignore and skips hidden files on its own; these are the
-    # build dirs a workspace without a .gitignore would otherwise drown in.
+    # The build dirs a workspace without a .gitignore would otherwise drown in
+    # — plus .git itself, which --hidden would now walk into.
     for name in sorted(FS_TREE_IGNORE_DIRS):
         argv += ["--glob", f"!{name}/"]
     argv += ["--regexp", pattern, "--", str(target)]
