@@ -119,6 +119,8 @@ class NodeOperations:
         "model_overrides",
         # {分组 id: [模型 id]}；CP 的分组表是事实，这里是推给节点的副本。
         "model_groups",
+        # 没挂组的账号落到哪个分组；空 = 不兜底 = 全放行。
+        "default_model_group_id",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "upload_max_bytes", "workspace_quota_enabled",

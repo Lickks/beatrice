@@ -517,7 +517,12 @@ export type RegisteredModel = {
   last_seen_at?: string | null;
 };
 
-export type ModelGroupList = { groups: ModelGroup[]; models: RegisteredModel[] };
+export type ModelGroupList = {
+  groups: ModelGroup[];
+  models: RegisteredModel[];
+  // "" = 不设默认分组，没挂组的账号看到全部模型。
+  default_group_id?: string;
+};
 
 export function listModelGroups(token: string) {
   return rpc<ModelGroupList>(token, "admin_model_group_list");
@@ -542,7 +547,12 @@ export function deleteModelGroup(token: string, groupId: string) {
   return rpc<ModelGroupList>(token, "admin_model_group_delete", { group_id: groupId });
 }
 
-// null = 摘掉分组，回到「没挂组 = 全放行」。
+// "" = 不设默认分组，没挂组的账号回到全放行。
+export function setDefaultModelGroup(token: string, groupId: string) {
+  return rpc<ModelGroupList>(token, "admin_model_group_set_default", { group_id: groupId });
+}
+
+// null = 摘掉分组，落到默认分组；没有默认分组就是全放行。
 export function setOperatorModelGroup(token: string, userId: string, groupId: string | null) {
   return rpc<{ user: Record<string, unknown>; warnings: string[] }>(
     token,

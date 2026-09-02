@@ -164,6 +164,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
             "model_overrides": {},
             "model_groups": {},
+            "default_model_group_id": "",
             "ccmgr_max_live_sessions": int(os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS") or 5),
             "ccmgr_session_idle_ms": int(os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS") or 1_800_000),
             "ccmgr_idle_reap_interval_ms": int(os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS") or 60_000),
@@ -1224,6 +1225,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if not isinstance(model_ids, list) or any(not isinstance(m, str) for m in model_ids):
                 raise ControlPlaneError(f"model group {group_id} must map to a list of model ids")
         values["model_groups"] = groups
+        default_group = values.get("default_model_group_id") or ""
+        if not isinstance(default_group, str):
+            raise ControlPlaneError("default_model_group_id must be a string")
+        if default_group and default_group not in groups:
+            raise ControlPlaneError(f"unknown default model group: {default_group}")
+        values["default_model_group_id"] = default_group
         desired = {
             "revision": int(current["revision"]) + 1,
             "settings": values,
@@ -1249,14 +1256,31 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             str(group["id"]): list(group.get("model_ids") or [])
             for group in store.list_model_groups()
         }
-        _runtime_settings_set({"model_groups": groups})
+        patch: dict[str, Any] = {"model_groups": groups}
+        # 默认分组被删掉时一起清空，否则运行时配置里会留一个指向不存在分组的 id。
+        current_default = str(_runtime_config()["settings"].get("default_model_group_id") or "")
+        if current_default and current_default not in groups:
+            patch["default_model_group_id"] = ""
+        _runtime_settings_set(patch)
 
     def _model_group_list(params: dict[str, Any]) -> dict[str, Any]:
         del params
         return {
             "groups": store.list_model_groups(),
             "models": store.list_model_registry(),
+            "default_group_id": str(
+                _runtime_config()["settings"].get("default_model_group_id") or ""
+            ),
         }
+
+    def _model_group_set_default(params: dict[str, Any]) -> dict[str, Any]:
+        raw = params.get("group_id") if "group_id" in params else params.get("default_group_id")
+        group_id = str(raw).strip() if raw else ""
+        if group_id and store.get_model_group(group_id) is None:
+            raise ControlPlaneError(f"model group not found: {group_id}")
+        _sync_model_groups_to_nodes()
+        _runtime_settings_set({"default_model_group_id": group_id})
+        return _model_group_list({})
 
     def _model_group_create(params: dict[str, Any]) -> dict[str, Any]:
         name = str(params.get("name") or "").strip()
@@ -1425,6 +1449,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_model_group_create": _model_group_create,
         "admin_model_group_update": _model_group_update,
         "admin_model_group_delete": _model_group_delete,
+        "admin_model_group_set_default": _model_group_set_default,
         "admin_usage_overview": _usage_overview,
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,

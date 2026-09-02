@@ -6,6 +6,7 @@ import {
   deleteModelGroup,
   getGlobalControlSettings,
   listModelGroups,
+  setDefaultModelGroup,
   listClientReleases,
   refreshGlobalModelCatalog,
   setGlobalModelOneshot,
@@ -220,6 +221,7 @@ export default function SettingsPage() {
   const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [registeredModels, setRegisteredModels] = useState<RegisteredModel[]>([]);
+  const [defaultGroupId, setDefaultGroupId] = useState("");
   const [groupsError, setGroupsError] = useState("");
   const [groupOpen, setGroupOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -234,6 +236,7 @@ export default function SettingsPage() {
       const result = await listModelGroups(token);
       setGroups(result.groups || []);
       setRegisteredModels(result.models || []);
+      setDefaultGroupId(result.default_group_id || "");
       setGroupsError("");
     } catch (loadError) {
       setGroupsError(`模型分组读取失败：admin_model_group_list · ${errorMessage(loadError)}`);
@@ -272,10 +275,28 @@ export default function SettingsPage() {
         : await createModelGroup(token, body);
       setGroups(result.groups || []);
       setRegisteredModels(result.models || []);
+      setDefaultGroupId(result.default_group_id || "");
       setNotice(`分组 ${body.name} 已保存`);
       resetGroupForm();
     } catch (saveError) {
       setGroupsError(`分组保存失败：${errorMessage(saveError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeDefaultGroup = async (groupId: string) => {
+    if (!token) return;
+    setBusy(true);
+    setGroupsError("");
+    try {
+      const result = await setDefaultModelGroup(token, groupId);
+      setGroups(result.groups || []);
+      setRegisteredModels(result.models || []);
+      setDefaultGroupId(result.default_group_id || "");
+      setNotice(groupId ? "默认分组已更新" : "已取消默认分组，没挂组的账号回到全部模型");
+    } catch (saveError) {
+      setGroupsError(`默认分组保存失败：admin_model_group_set_default · ${errorMessage(saveError)}`);
     } finally {
       setBusy(false);
     }
@@ -289,6 +310,7 @@ export default function SettingsPage() {
       const result = await deleteModelGroup(token, group.id);
       setGroups(result.groups || []);
       setRegisteredModels(result.models || []);
+      setDefaultGroupId(result.default_group_id || "");
       setNotice(`分组 ${group.name} 已删除，原先挂在它上面的账号回到全放行`);
       setConfirmDeleteGroup(null);
     } catch (deleteError) {
@@ -695,8 +717,14 @@ export default function SettingsPage() {
         })()}</div>
       </div>
     </section>
-    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型分组</h3><p className="muted">每个分组勾一批模型，再到账号页把用户挂上去。<b>没挂分组的账号能看到目录里的全部模型。</b>分组之外的模型不仅在选择器里看不到，直接发过去也会被网关代理拒掉。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
+    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型分组</h3><p className="muted">每个分组勾一批模型，再到账号页把用户挂上去。没挂分组的账号落到下面的默认分组；没设默认分组就是能看到全部模型。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
       {groupsError && <p className="err">{groupsError}</p>}
+      <div className="row" style={{ marginBottom: ".8rem" }}><label style={{ maxWidth: 360, flex: 1 }}>默认分组
+        <select value={defaultGroupId} disabled={busy} onChange={(event) => void changeDefaultGroup(event.target.value)}>
+          <option value="">不设（没挂组的账号看到全部模型）</option>
+          {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </select>
+      </label><p className="muted" style={{ flex: 2, margin: 0 }}>设了之后，没单独挂组的账号一律按这个分组算。想把某个模型对所有人藏掉，就得先设一个默认分组，否则没挂组的人照样看得到。</p></div>
       <div className="table-wrap"><table><thead><tr><th>分组</th><th>模型</th><th>账号数</th><th>操作</th></tr></thead><tbody>
         {groups.map((group) => <tr key={group.id}>
           <td><b>{group.name}</b>{group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}</td>

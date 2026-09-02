@@ -26,6 +26,7 @@ KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_MODEL_OVERRIDES = "models.overrides"
 KEY_MODEL_GROUPS = "models.groups"
+KEY_MODEL_DEFAULT_GROUP = "models.default_group"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
 KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
 KEY_GITLAB_BASE = "gitlab.base_url"
@@ -412,6 +413,12 @@ def normalize_override_map(raw: Any) -> dict[str, dict[str, Any]]:
         if entry:
             out[mid] = entry
     return out
+
+
+def default_model_group() -> str:
+    """没挂组的账号落到哪个分组；空 = 不兜底 = 全放行。"""
+    raw = _unwrap(_read(KEY_MODEL_DEFAULT_GROUP))
+    return str(raw).strip() if isinstance(raw, str) else ""
 
 
 def model_groups() -> dict[str, list[str]]:
@@ -830,6 +837,11 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             groups[gid] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
         _write(KEY_MODEL_GROUPS, groups, actor=actor)
         changed.append("model_groups")
+
+    if "default_model_group_id" in patch:
+        raw = patch["default_model_group_id"]
+        _write(KEY_MODEL_DEFAULT_GROUP, str(raw).strip() if raw else "", actor=actor)
+        changed.append("default_model_group_id")
 
     return changed
 

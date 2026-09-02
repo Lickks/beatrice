@@ -33,7 +33,7 @@ from awb_server.isolation import (  # noqa: E402
     set_gateway_proxy,
 )
 from awb_server.gateway_proxy import (  # noqa: E402
-    OPERATOR_TOKEN_PREFIX,
+    OPERATOR_DUMMY_TOKEN,
     GatewayProxy,
     GatewayProxyConfig,
     _upstream_request_body,
@@ -120,12 +120,11 @@ def test_build_child_env_proxy_strips_real_key() -> None:
     """With a gateway proxy registered, the real key must not enter child env."""
     # Fake proxy: no real bind needed for env-override unit test.
     class _FakeProxy:
-        def child_env_overrides(self, operator_id: str) -> dict[str, str]:
-            token = OPERATOR_TOKEN_PREFIX + operator_id
+        def child_env_overrides(self) -> dict[str, str]:
             return {
                 "ANTHROPIC_BASE_URL": "http://127.0.0.1:19999",
-                "ANTHROPIC_API_KEY": token,
-                "ANTHROPIC_AUTH_TOKEN": token,
+                "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+                "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
             }
 
     set_gateway_proxy(_FakeProxy())
@@ -141,11 +140,10 @@ def test_build_child_env_proxy_strips_real_key() -> None:
             "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-v4-flash",
         }
         out = build_child_env(
-            settings, unix_user="awb_alice", home_dir=home, source=source,
-            operator_id="user_alice",
+            settings, unix_user="awb_alice", home_dir=home, source=source
         )
-        assert out["ANTHROPIC_API_KEY"] == OPERATOR_TOKEN_PREFIX + "user_alice"
-        assert out["ANTHROPIC_AUTH_TOKEN"] == OPERATOR_TOKEN_PREFIX + "user_alice"
+        assert out["ANTHROPIC_API_KEY"] == OPERATOR_DUMMY_TOKEN
+        assert out["ANTHROPIC_AUTH_TOKEN"] == OPERATOR_DUMMY_TOKEN
         assert out["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:19999"
         assert "sk-REAL-MUST-NOT-LEAK" not in out.values()
         # model routing preserved
@@ -162,12 +160,11 @@ def test_build_child_env_subscription_skips_proxy() -> None:
     class _FakeProxy:
         purpose = "gateway"
 
-        def child_env_overrides(self, operator_id: str) -> dict[str, str]:
-            token = OPERATOR_TOKEN_PREFIX + operator_id
+        def child_env_overrides(self) -> dict[str, str]:
             return {
                 "ANTHROPIC_BASE_URL": "http://127.0.0.1:19999",
-                "ANTHROPIC_API_KEY": token,
-                "ANTHROPIC_AUTH_TOKEN": token,
+                "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+                "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
             }
 
     prev_store = engine_auth._store  # type: ignore[attr-defined]
@@ -191,13 +188,12 @@ def test_build_child_env_subscription_skips_proxy() -> None:
             "ANTHROPIC_MODEL": "claude-sonnet-4-5",
         }
         out = build_child_env(
-            settings, unix_user="awb_alice", home_dir=home, source=source,
-            operator_id="user_alice",
+            settings, unix_user="awb_alice", home_dir=home, source=source
         )
         assert out.get("CLAUDE_CODE_OAUTH_TOKEN") == "at-live"
         assert "ANTHROPIC_API_KEY" not in out
         assert "ANTHROPIC_BASE_URL" not in out
-        assert not any(str(v).startswith(OPERATOR_TOKEN_PREFIX) for v in out.values())
+        assert OPERATOR_DUMMY_TOKEN not in out.values()
         assert "sk-REAL-MUST-NOT-LEAK" not in out.values()
         assert "rt-hidden" not in json.dumps(out)
         assert out.get("ANTHROPIC_MODEL") == "claude-sonnet-4-5"
@@ -244,7 +240,7 @@ def test_gateway_proxy_close_does_not_recurse() -> None:
         url = proxy.start()
         req = urllib.request.Request(
             url + "/health",
-            headers={"x-api-key": OPERATOR_TOKEN_PREFIX + "probe"},
+            headers={"x-api-key": OPERATOR_DUMMY_TOKEN},
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -304,8 +300,8 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
             data=b'{"model":"foo[1m]","metadata":{"model":"nested[1m]"}}',
             headers={
                 "Content-Type": "application/json",
-                "x-api-key": OPERATOR_TOKEN_PREFIX + "probe",  # what the child would send
-                "Authorization": f"Bearer {OPERATOR_TOKEN_PREFIX}probe",
+                "x-api-key": OPERATOR_DUMMY_TOKEN,  # what the child would send
+                "Authorization": f"Bearer {OPERATOR_DUMMY_TOKEN}",
             },
             method="POST",
         )
@@ -314,7 +310,7 @@ def test_gateway_proxy_rewrites_auth_header() -> None:
             assert resp.read() == b'{"ok":true}'
         assert captured["x-api-key"] == "sk-REAL-UPSTREAM"
         assert "sk-REAL-UPSTREAM" in captured["authorization"]
-        assert not captured["x-api-key"].startswith(OPERATOR_TOKEN_PREFIX)
+        assert OPERATOR_DUMMY_TOKEN not in captured["x-api-key"]
         assert json.loads(captured["body"]) == {
             "model": "foo",
             "metadata": {"model": "nested[1m]"},
@@ -415,7 +411,7 @@ def test_gateway_proxy_forwards_sse_without_64k_buffer() -> None:
             + str(len(body)).encode("ascii")
             + b"\r\n"
             b"x-api-key: "
-            + (OPERATOR_TOKEN_PREFIX + "probe").encode("ascii")
+            + OPERATOR_DUMMY_TOKEN.encode("ascii")
             + b"\r\n"
             b"Connection: close\r\n"
             b"\r\n"
@@ -536,8 +532,8 @@ def test_subscription_proxy_injects_bearer_access_not_in_child() -> None:
             )
         )
         url = proxy.start()
-        child = proxy.child_env_overrides("user_alice")
-        assert child["ANTHROPIC_API_KEY"].startswith(OPERATOR_TOKEN_PREFIX)
+        child = proxy.child_env_overrides()
+        assert child["ANTHROPIC_API_KEY"] == OPERATOR_DUMMY_TOKEN
         assert access not in child.values()
         assert "CLAUDE_CODE_OAUTH_TOKEN" not in child
 
@@ -546,8 +542,8 @@ def test_subscription_proxy_injects_bearer_access_not_in_child() -> None:
             data=b'{"model":"claude-sonnet-4-5"}',
             headers={
                 "Content-Type": "application/json",
-                "x-api-key": OPERATOR_TOKEN_PREFIX + "probe",
-                "Authorization": f"Bearer {OPERATOR_TOKEN_PREFIX}probe",
+                "x-api-key": OPERATOR_DUMMY_TOKEN,
+                "Authorization": f"Bearer {OPERATOR_DUMMY_TOKEN}",
             },
             method="POST",
         )

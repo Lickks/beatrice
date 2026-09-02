@@ -160,18 +160,17 @@ class EngineAuthTests(unittest.TestCase):
 
     def test_finalize_child_env_subscription_ignores_leftover_proxy(self) -> None:
         """Even if a leftover proxy is registered, subscription must not use it."""
-        from awb_server.gateway_proxy import OPERATOR_TOKEN_PREFIX
+        from awb_server.gateway_proxy import OPERATOR_DUMMY_TOKEN
         from awb_server.isolation import set_gateway_proxy
 
         class _SubProxy:
             purpose = "subscription"
 
-            def child_env_overrides(self, operator_id: str) -> dict[str, str]:
-                token = OPERATOR_TOKEN_PREFIX + operator_id
+            def child_env_overrides(self) -> dict[str, str]:
                 return {
                     "ANTHROPIC_BASE_URL": "http://127.0.0.1:19998",
-                    "ANTHROPIC_API_KEY": token,
-                    "ANTHROPIC_AUTH_TOKEN": token,
+                    "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
+                    "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
                 }
 
         set_gateway_proxy(_SubProxy())
@@ -193,13 +192,13 @@ class EngineAuthTests(unittest.TestCase):
                 "ANTHROPIC_MODEL": "claude-sonnet-4-5",
                 "PATH": "/usr/bin",
             }
-            env.update(_SubProxy().child_env_overrides("user_alice"))
+            env.update(_SubProxy().child_env_overrides())
             out = engine_auth.finalize_child_env(dict(env))
             self.assertEqual(out.get("CLAUDE_CODE_OAUTH_TOKEN"), "at-live")
             self.assertNotIn("ANTHROPIC_API_KEY", out)
             self.assertNotIn("ANTHROPIC_AUTH_TOKEN", out)
             self.assertNotIn("ANTHROPIC_BASE_URL", out)
-            self.assertNotIn(OPERATOR_TOKEN_PREFIX, json.dumps(out))
+            self.assertNotIn(OPERATOR_DUMMY_TOKEN, json.dumps(out))
             self.assertNotIn("rt-must-not-appear", json.dumps(out))
             self.assertIn("user:inference", out.get("CLAUDE_CODE_OAUTH_SCOPES", ""))
             self.assertEqual(out.get("CLAUDE_CODE_SUBSCRIPTION_TYPE"), "max")

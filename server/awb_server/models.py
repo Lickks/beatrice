@@ -64,38 +64,6 @@ HEURISTIC_LITE_EFFORTS: list[str] = ["low", "medium", "high"]
 DEFAULT_EFFORT = "medium"
 
 
-def operator_may_use_model(operator_id: str | None, model_id: str) -> bool:
-    """网关代理的模型闸门：这个 operator 能不能打这个模型。
-
-    代理是服务端唯一看得到模型 id 的地方（桌面到 cc-mgr 是纯字节管道），所以真正的
-    门在这里；目录过滤只是让选择器不列出来。
-
-    失败姿态是分开的：
-    - **平台没配任何分组** → 一律放行，包括认不出人的请求（保持改造前的行为）
-    - **配了分组但认不出发请求的人** → 拒绝。token 由代理按 operator 签发，认不出
-      说明有人换了 env 想绕过分组
-    - **读 operator 失败**（DB 抖动等）→ 放行。这是产品级授权，不是隔离边界，
-      不能因为一次查询失败把所有人的会话打死
-    """
-    from . import platform_settings as ps
-
-    if not ps.model_groups():
-        return True
-    if not operator_id:
-        return False
-    store = ps._store
-    if store is None or not hasattr(store, "get_operator"):
-        return True
-    try:
-        operator = store.get_operator(operator_id)
-    except Exception:  # noqa: BLE001
-        return True
-    if operator is None:
-        return True
-    allowed = allowed_model_ids(operator)
-    return allowed is None or model_id in allowed
-
-
 def is_lite_model(model_id: str) -> bool:
     """轻量档模型（flash / lite / mini / haiku / nano）。"""
     return bool(_LITE_MODEL_PATTERN.search((model_id or "").lower()))
@@ -301,13 +269,17 @@ def _override_for(model_id: str) -> dict[str, Any] | None:
 def allowed_model_ids(operator: Any) -> set[str] | None:
     """这个 operator 能用的模型 id；``None`` = 不限制。
 
-    谁能用哪些模型，只由模型分组决定。没挂组、或挂的组在平台配置里查不到
-    （CP 还没把新分组推下来），一律返回 None 走全放行 —— 上线那一刻不能让全员断供。
+    谁能用哪些模型，只由模型分组决定。账号自己挂的组优先，没挂就落到平台的
+    默认分组；两个都没有就返回 None 走全放行 —— 上线那一刻不能让全员断供。
+
+    挂的组在平台配置里查不到（CP 还没把新分组推下来）同样按全放行处理。
     显式配成空清单的分组返回空集合，那是管理员的选择，不是没配。
     """
     from . import platform_settings as ps
 
     group_id = str(getattr(operator, "model_group_id", "") or "").strip()
+    if not group_id:
+        group_id = ps.default_model_group()
     if not group_id:
         return None
     groups = ps.model_groups()

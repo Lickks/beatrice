@@ -525,7 +525,7 @@ def _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash")) -> None:
 
 
 class _Op:
-    """够 allowed_model_ids / operator_may_use_model 用的最小 operator。"""
+    """够 allowed_model_ids 用的最小 operator。"""
 
     def __init__(self, model_group_id=None, op_id="user_alice") -> None:
         self.id = op_id
@@ -599,28 +599,30 @@ def test_model_group_subscription_mode(monkeypatch) -> None:
     }
 
 
-def test_proxy_model_guard(monkeypatch) -> None:
-    """代理闸门：认得出人按组判，认不出就拒；平台没配分组时一律放行。"""
+def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
+    """没挂组的账号落到默认分组；不设默认分组时仍是全放行。"""
     _stub_gateway(monkeypatch)
-
-    class _StoreWithOperators(_FakeStore):
-        ops = {"user_alice": _Op("mgrp_basic")}
-
-        def get_operator(self, op_id):
-            return self.ops.get(op_id)
-
-    platset.configure(store=_StoreWithOperators(), settings=None)
-
-    # 没配分组：谁都放行，包括认不出的请求
-    platset.apply_patch({"model_groups": {}}, actor="test")
-    assert modelsmod.operator_may_use_model("user_alice", "gw-opus") is True
-    assert modelsmod.operator_may_use_model(None, "gw-opus") is True
-
     platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
-    assert modelsmod.operator_may_use_model("user_alice", "gw-flash") is True
-    # 会话表里存着的老模型 id / 自制客户端：目录挡不住，这里挡得住
-    assert modelsmod.operator_may_use_model("user_alice", "gw-opus") is False
-    # 换了 env 想绕过分组
-    assert modelsmod.operator_may_use_model(None, "gw-flash") is False
-    # 查不到这个 operator：放行，不能因为一次查询失败把所有人打死
-    assert modelsmod.operator_may_use_model("user_ghost", "gw-opus") is True
+
+    # 没设默认分组：没挂组 = 全放行
+    assert {m["id"] for m in modelsmod.list_models(operator=_Op(None))["models"]} == {
+        "gw-opus",
+        "gw-flash",
+    }
+
+    platset.apply_patch({"default_model_group_id": "mgrp_basic"}, actor="test")
+    assert {m["id"] for m in modelsmod.list_models(operator=_Op(None))["models"]} == {"gw-flash"}
+    # 账号自己挂的组优先于默认分组
+    platset.apply_patch({"model_groups": {
+        "mgrp_basic": ["gw-flash"], "mgrp_full": ["gw-opus", "gw-flash"],
+    }}, actor="test")
+    assert {m["id"] for m in modelsmod.list_models(operator=_Op("mgrp_full"))["models"]} == {
+        "gw-opus",
+        "gw-flash",
+    }
+    # 清掉默认分组后回到全放行
+    platset.apply_patch({"default_model_group_id": ""}, actor="test")
+    assert {m["id"] for m in modelsmod.list_models(operator=_Op(None))["models"]} == {
+        "gw-opus",
+        "gw-flash",
+    }

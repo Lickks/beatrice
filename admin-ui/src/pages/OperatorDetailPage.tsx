@@ -71,18 +71,18 @@ export default function OperatorDetailPage() {
       const currentGroupId = String((operator as AdminData).model_group_id || "");
       const current = groups.find((group) => group.id === currentGroupId);
       return <section className="panel"><h3>模型分组</h3>
-        <p className="muted">决定这个账号在客户端能看到、能用哪些模型。<b>不挂分组 = 能看到目录里的全部模型。</b>分组在「平台设置 → 模型与认证」里维护。</p>
-        <p>当前：<b>{current ? current.name : "未挂分组（全部模型）"}</b>{current && !current.model_ids?.length && <span className="badge danger" style={{ marginLeft: ".5rem" }}>该分组是空清单，此账号没有模型可用</span>}</p>
+        <p className="muted">决定这个账号在客户端能看到、能用哪些模型。不挂分组的账号落到平台默认分组；没设默认分组就是能看到全部模型。分组在「平台设置 → 模型与认证」里维护。</p>
+        <p>当前：<b>{current ? current.name : "未挂分组（按平台默认分组）"}</b>{current && !current.model_ids?.length && <span className="badge danger" style={{ marginLeft: ".5rem" }}>该分组是空清单，此账号没有模型可用</span>}</p>
         {current?.model_ids?.length ? <p className="muted">可用模型：{current.model_ids.map((id) => <code key={id} style={{ marginRight: ".4rem" }}>{id}</code>)}</p> : null}
         <div className="row">
           <label style={{ flex: 1, maxWidth: 320 }}>分组
-            <select value={currentGroupId} disabled={busy} onChange={(event) => void action(() => setOperatorModelGroup(token!, operator.id, event.target.value || null), event.target.value ? "模型分组已更新" : "已摘掉模型分组，该账号回到全部模型", "control")}>
-              <option value="">不挂分组（全部模型）</option>
+            <select value={currentGroupId} disabled={busy} onChange={(event) => void action(() => setOperatorModelGroup(token!, operator.id, event.target.value || null), event.target.value ? "模型分组已更新" : "已摘掉模型分组，该账号按平台默认分组算", "control")}>
+              <option value="">不挂分组（按平台默认分组）</option>
               {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.model_ids?.length ? ` · ${group.model_ids.length} 个模型` : " · 空清单"}</option>)}
             </select>
           </label>
         </div>
-        <p className="muted">改完立即对新请求生效：目录会重新过滤，已经开着的会话再发消息时，网关代理会按新分组判。</p>
+        <p className="muted">改完对新拉取的模型目录生效。已经开着的会话仍带着原来选中的模型，用户重开会话或重新选模型后才会受新分组约束。</p>
       </section>;
     })()}
 

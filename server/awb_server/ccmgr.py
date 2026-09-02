@@ -273,7 +273,6 @@ class CcMgrHost:
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
             home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
             extra=extra,
-            operator_id=op.id if op else op_id,
         )
         # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
         # match the daemon's own defaults when unset: 30min idle, max 5 live.

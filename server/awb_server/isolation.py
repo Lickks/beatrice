@@ -396,7 +396,6 @@ def build_child_env(
     home_dir: Path,
     extra: dict[str, str] | None = None,
     source: dict[str, str] | None = None,
-    operator_id: str | None = None,
 ) -> dict[str, str]:
     """Build the env for a cc-mgr/Claude child from an allowlist.
 
@@ -451,7 +450,6 @@ def build_child_env(
     if (
         auth_mode != "claude_subscription"
         and proxy is not None
-        and operator_id
         and getattr(settings, "isolation_gateway_proxy", True)
         and hasattr(proxy, "child_env_overrides")
     ):
@@ -465,7 +463,7 @@ def build_child_env(
         for k in list(out.keys()):
             if k.startswith("ANTHROPIC_"):
                 del out[k]
-        out.update(proxy.child_env_overrides(operator_id))
+        out.update(proxy.child_env_overrides())
         # Preserve model name routing so Claude still picks the lab model.
         out.update(model_keys)
     # Platform engine auth overlay (gateway vs subscription finalize).
