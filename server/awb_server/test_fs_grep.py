@@ -172,6 +172,24 @@ class FsGrepProcessTests(unittest.TestCase):
             fsmod.fs_grep(self.root, pattern="x")
         self.assertEqual(caught.exception.code, "fs_grep_unavailable")
 
+    def test_one_unreadable_file_does_not_fail_the_whole_search(self) -> None:
+        # rg exits 2 on a permission error mid-walk but still finishes and emits
+        # `summary`; the matches it did find must survive.
+        stub = self.root / "rg"
+        payload = (
+            rg_match_line(f"{self.root}/a.ts", 1, "needle", [(0, 6)])
+            + '{"type":"summary","data":{}}\n'
+        )
+        stub.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"sys.stdout.write({payload!r})\n"
+            "sys.stderr.write('./secret.txt: Permission denied')\nsys.exit(2)\n"
+        )
+        stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+        os.environ["AWB_RIPGREP_BIN"] = str(stub)
+        res = fsmod.fs_grep(self.root, pattern="needle")
+        self.assertEqual(len(res["matches"]), 1)
+
     def test_ripgrep_failure_surfaces_its_stderr(self) -> None:
         stub = self.root / "rg"
         stub.write_text(

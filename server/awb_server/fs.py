@@ -834,13 +834,18 @@ def fs_grep(
         raise FsError(f"could not start ripgrep: {e}", "fs_grep_failed") from e
 
     assert proc.stdout is not None
+    completed = False
     try:
         for raw in proc.stdout:
             try:
                 evt = json.loads(raw)
             except ValueError:
                 continue
-            if evt.get("type") != "match":
+            kind = evt.get("type")
+            if kind == "summary":
+                completed = True
+                continue
+            if kind != "match":
                 continue
             hit = _rg_match_to_payload(evt.get("data") or {}, base, start_rel)
             if hit is None:
@@ -859,9 +864,12 @@ def fs_grep(
             _, err = proc.communicate()
             truncated = True
             err = b""
-    # rg exits 1 on "no matches" and 2 on a real failure; only the latter is an
-    # error, and only when we did not stop it ourselves.
-    if not truncated and proc.returncode not in (0, 1, -9):
+    # rg exits 2 for any error, including a single unreadable file in an
+    # otherwise fine walk — a workspace with one root-owned file must not fail
+    # every search. The final `summary` event is the honest signal that the
+    # search itself ran; without it (bad flags, no binary, killed early) the
+    # exit code is the whole story.
+    if not truncated and not completed and proc.returncode not in (0, 1, -9):
         raise FsError(
             (err or b"").decode("utf-8", "replace").strip() or "ripgrep failed",
             "fs_grep_failed",
