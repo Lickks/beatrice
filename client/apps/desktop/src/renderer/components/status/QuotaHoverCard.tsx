@@ -53,11 +53,32 @@ export interface QuotaHoverCardProps {
   note?: string | null;
 }
 
+/**
+ * 告警级别对应的屏幕阅读器文案 key。默认那一对说的是「套餐限额」——对
+ * Anthropic 订阅窗口成立，对管理员配的账号额度不成立(用完不是套餐满了，
+ * 是管理员给的份额用完了)，所以按行覆盖。
+ */
+interface SeverityAnnouncementKeys {
+  crit: string;
+  warn: string;
+}
+
+const DEFAULT_SEVERITY_ANNOUNCEMENTS: SeverityAnnouncementKeys = {
+  crit: 'quotaCard.limitRejected',
+  warn: 'quotaCard.limitWarning',
+};
+
+const MY_QUOTA_SEVERITY_ANNOUNCEMENTS: SeverityAnnouncementKeys = {
+  crit: 'quotaCard.myQuotaRejected',
+  warn: 'quotaCard.myQuotaWarning',
+};
+
 interface DisplayWindow {
   key: string;
   title: string;
   window: ClaudeUsageWindow;
   paceWindowMinutes?: number;
+  announcements?: SeverityAnnouncementKeys;
 }
 
 /** 额度用的 token 数很大，压成 12.3M / 456K 才塞得进卡片一行。 */
@@ -181,6 +202,7 @@ function WindowBlock({
   title,
   window,
   paceWindowMinutes,
+  announcements = DEFAULT_SEVERITY_ANNOUNCEMENTS,
   nowMs,
   paceNowMs,
   locale,
@@ -189,6 +211,7 @@ function WindowBlock({
   title: string;
   window: ClaudeUsageWindow;
   paceWindowMinutes?: number;
+  announcements?: SeverityAnnouncementKeys;
   nowMs: number;
   paceNowMs: number | null;
   locale: string | undefined;
@@ -199,9 +222,9 @@ function WindowBlock({
   const severity = effectiveQuotaSeverity(window);
   const severityAnnouncement =
     severity === 'crit'
-      ? t('quotaCard.limitRejected')
+      ? t(announcements.crit)
       : severity === 'warn'
-        ? t('quotaCard.limitWarning')
+        ? t(announcements.warn)
         : null;
   const resetAt = formatResetAt(window.resetsAt, nowMs, locale);
   // 窗口已过重置点，旧观测的节奏失真，待新快照。
@@ -446,6 +469,7 @@ export function QuotaHoverCard({
         limit: formatTokenCount(myQuota.limit),
       }),
       window: myQuota,
+      announcements: MY_QUOTA_SEVERITY_ANNOUNCEMENTS,
     });
   }
   if (isDisplayableWindow(snapshot?.fiveHour)) {
@@ -534,6 +558,7 @@ export function QuotaHoverCard({
                     title={displayWindow.title}
                     window={displayWindow.window}
                     paceWindowMinutes={displayWindow.paceWindowMinutes}
+                    announcements={displayWindow.announcements}
                     nowMs={nowMs}
                     paceNowMs={paceNowMs}
                     locale={locale}

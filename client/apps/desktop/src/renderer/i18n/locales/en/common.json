@@ -4486,6 +4486,8 @@
   "quotaCard": {
     "fiveHourLabel": "5 hours",
     "myQuotaLabel": "My quota ({{used}} / {{limit}})",
+    "myQuotaRejected": "Account quota used up; sending will be rejected",
+    "myQuotaWarning": "Approaching account quota limit",
     "weeklyLabel": "Weekly",
     "modelWeeklyLabel": "{{model}} weekly",
     "windowsRegionLabel": "Quota Windows",

@@ -4457,6 +4457,8 @@
   "quotaCard": {
     "fiveHourLabel": "5시간",
     "myQuotaLabel": "내 할당량 ({{used}} / {{limit}})",
+    "myQuotaRejected": "계정 할당량을 모두 사용했습니다. 전송이 거부됩니다",
+    "myQuotaWarning": "계정 할당량 한도에 근접했습니다",
     "weeklyLabel": "주간",
     "modelWeeklyLabel": "{{model}} 주간",
     "windowsRegionLabel": "할당량 구간 목록",

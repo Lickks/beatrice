@@ -4484,6 +4484,8 @@
   "quotaCard": {
     "fiveHourLabel": "5 小时",
     "myQuotaLabel": "我的额度（{{used}} / {{limit}}）",
+    "myQuotaRejected": "账号额度已用完，发送会被拒绝",
+    "myQuotaWarning": "接近账号额度上限",
     "weeklyLabel": "周限",
     "modelWeeklyLabel": "{{model}} 周限",
     "windowsRegionLabel": "配额窗口列表",

@@ -4457,6 +4457,8 @@
   "quotaCard": {
     "fiveHourLabel": "5 時間",
     "myQuotaLabel": "自分の割り当て（{{used}} / {{limit}}）",
+    "myQuotaRejected": "アカウントの割り当てを使い切りました。送信は拒否されます",
+    "myQuotaWarning": "アカウントの割り当て上限に近づいています",
     "weeklyLabel": "週間",
     "modelWeeklyLabel": "{{model}} 週間",
     "windowsRegionLabel": "クォータ期間の一覧",
