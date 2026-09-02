@@ -861,7 +861,16 @@ function isSendDispatched(
   return result.kind === 'session-dispatch' && result.dispatched;
 }
 
+/**
+ * AWB Server 在 cc-mgr 桥上拦下超额发送时回的错误码(protocol.ts 的
+ * RpcErrorCode)。它的 message 已经是给用户看的完整中文,前面再套两层
+ * 内部码只会让人看不懂,所以单独剥出来直接展示。
+ */
+const QUOTA_EXCEEDED_MARKER = '[QUOTA_EXCEEDED] ';
+
 function sendFailureMessage(result: AgentInputSendFailure): string {
+  const index = result.message.indexOf(QUOTA_EXCEEDED_MARKER);
+  if (index >= 0) return result.message.slice(index + QUOTA_EXCEEDED_MARKER.length);
   if (result.kind === 'host-send') return `${result.code}: ${result.message}`;
   return `${result.reason}: ${result.message}`;
 }
