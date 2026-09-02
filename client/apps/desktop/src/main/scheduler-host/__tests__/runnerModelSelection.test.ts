@@ -1078,6 +1078,29 @@ describe('MakerScheduleRunner model selection', () => {
       expect(mocks.setSessionProvider).not.toHaveBeenCalled();
     });
 
+    // 回归:AWB-backed 任务的模型来自 Server catalog,本机供应商目录里没有 awb-server,
+    // 走本机物化会把 opus-5 这类模型判成「无可用来源」,任何模型都 fire 不起来。
+    it.each([
+      ['awb:// 工作区', 'awb://default'],
+      ['ssh:// 项目', 'ssh://box/home/me/repo'],
+    ])('非 heartbeat Claude + %s → 恒用 awb-server,不查本机来源', async (_label, workingDir) => {
+      const h = createSessionHarness();
+      const resolveDefaultModelRoute = vi.fn(async () => null);
+      const harness = createRunnerHarness(h, null, { resolveDefaultModelRoute });
+
+      await fireToCompletion(
+        harness,
+        h,
+        baseSchedule({ model: 'claude-opus-5', workingDir }),
+      );
+
+      expect(resolveDefaultModelRoute).not.toHaveBeenCalled();
+      expect(harness.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ model: 'claude-opus-5', providerId: 'awb-server' }),
+      );
+      expect(mocks.setSessionProvider).toHaveBeenCalledWith('scheduler-session', 'awb-server');
+    });
+
     it('非 heartbeat + 显式 providerId → setSessionProvider 覆盖 + 落库', async () => {
       const h = createSessionHarness();
       const harness = createRunnerHarness(h);

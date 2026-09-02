@@ -74,6 +74,7 @@ import {
   isAwbBackedWorkdir,
   parseSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
+import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
 import {
   awbHiddenVendors,
   isAwbProductModeEnabled,
@@ -823,11 +824,21 @@ export class MakerScheduleRunner implements ScheduleRunner {
     const explicitProviderId = schedule.providerId?.trim() ? schedule.providerId.trim() : null;
     const defaultRouteProviderId = explicitProviderId ?? (isHeartbeat ? heartbeatProviderId : null);
     const modelHint = rawModel?.trim() ? rawModel : defaultModelFor(effectiveAgentKind);
+    // AWB-backed 任务(`awb://` 工作区与 `ssh://` 项目)跑在 Server 上,模型来自 Server
+    // catalog,本机供应商目录里没有 awb-server 这份合成来源 —— 拿本机 rail 去物化只会
+    // 把每个 Claude 模型都判成「无可用来源」。这类任务的来源恒为 awb-server。
+    const awbClaudeProviderId =
+      !isHeartbeat && effectiveAgentKind === 'claude-code' && !explicitProviderId && remoteHostId
+        ? AWB_PROVIDER_ID
+        : null;
     // Fresh Claude schedules must freeze the same provider rail the UI would use for this model.
     // Leaving providerId null delegates credential selection to the legacy auth fallback, which can
     // silently choose the Beatrice gateway even when the only usable source is an Anthropic subscription.
     const shouldMaterializeFreshClaudeProvider =
-      !isHeartbeat && effectiveAgentKind === 'claude-code' && !explicitProviderId;
+      !isHeartbeat &&
+      effectiveAgentKind === 'claude-code' &&
+      !explicitProviderId &&
+      !awbClaudeProviderId;
     let dynamicDefaultRoute: {
       model: string;
       providerId: string | null;
@@ -865,7 +876,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
     const materializedDefaultProviderId = shouldMaterializeFreshClaudeProvider
       ? (dynamicDefaultRoute?.providerId ?? null)
-      : null;
+      : awbClaudeProviderId;
     const permissionMode = defaultPermissionModeForSchedule();
     // fastMode 对 Codex / Pi 生效（claude-code agent 忽略此字段）；Claude 恒不传，
     // 确保「不影响 Claude」。heartbeat 沿用 session meta 里的 fast 态，非 heartbeat 取 schedule。
@@ -878,6 +889,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     let createProviderId =
       explicitProviderId ??
       (isHeartbeat ? heartbeatProviderId : null) ??
+      awbClaudeProviderId ??
       dynamicDefaultRoute?.providerId ??
       null;
     // 停用轴准入(PR #744 review):每次 fire 都是新的付费调用,不属于「运行中的会话
