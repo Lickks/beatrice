@@ -1,10 +1,11 @@
--- Execution Node 表结构升级：v2 → v3。
+-- Execution Node 表结构升级：1.0.0 → 1.1.0（模型分组）。schema 版本 2 → 3。
 --
 -- 对哪个库执行
 --   每个 Node 自己的库，例如 beatrice_node_01。逐库执行，不要对 beatrice_control 执行。
+--   CP 库另有 alter-control-1.0.0-to-1.1.0.sql，两份不能互换。
 --
 -- 何时执行
---   已有环境升级到本版应用镜像之前或之后都可以，每个 Node 库执行一次。
+--   已有 1.0.0 环境升级到 1.1.0 应用镜像之前或之后都可以，每个 Node 库执行一次。
 --   新环境不用执行：init-schema-node.sql 已经带 model_group_id。
 --
 -- 改了什么
