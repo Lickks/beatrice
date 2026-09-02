@@ -25,6 +25,7 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -49,6 +50,10 @@ _STOP_GRACE_SEC = 5.0
 # (maker-cc-manager/src/server.ts 的 protocol/hello)直接 INVALID_PROTOCOL_VERSION,
 # 资源快照整条失败。test_ccmgr.py 里有一条守卫测试盯着这个等式。
 _PROTOCOL_VERSION = 5
+
+# 会开新一轮、真正烧 token 的两个请求（protocol.ts 的 METHODS）。审批回包、中断、
+# 取上下文用量这些不烧 token，不进额度闸。
+_TOKEN_GATED_METHODS = ("query/start", "query/send")
 
 
 def _oauth_refresh_child_env(port: int) -> dict[str, str]:
@@ -116,6 +121,52 @@ def scrub_ndjson_block(block: bytes, secrets: tuple[str, ...]) -> tuple[bytes, i
         out.append(_redact_ndjson_bytes(block[start:], secrets))
         scrubbed += 1
     return b"".join(out), scrubbed
+
+
+# Anthropic 分类器拦下一轮时，SDK 会合成一条 assistant 消息，
+# ``message.stop_details`` 是 ``{"type":"refusal","category":"cyber",...}``。
+# 这串在正常出字里不会出现，拿它做整块预筛。
+_REFUSAL_MARK = b'"refusal"'
+
+
+def scan_refusals(block: bytes) -> list[dict[str, str]]:
+    """从一整块下行 NDJSON 里挑出官方分类器拒答。
+
+    快路径：整块没有 ``"refusal"`` 直接返回，流式出字的绝大多数帧走这里。
+    命中才逐行解析 JSON，用结构化字段确认——聊天正文里正好出现 refusal
+    这个词会过预筛，但过不了结构检查。
+    """
+    if _REFUSAL_MARK not in block:
+        return []
+    hits: list[dict[str, str]] = []
+    for line in block.split(b"\n"):
+        if _REFUSAL_MARK not in line:
+            continue
+        try:
+            msg = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(msg, dict) or msg.get("method") != "query/event":
+            continue
+        params = msg.get("params")
+        if not isinstance(params, dict):
+            continue
+        event = params.get("message")
+        inner = event.get("message") if isinstance(event, dict) else None
+        details = inner.get("stop_details") if isinstance(inner, dict) else None
+        if not isinstance(details, dict) or details.get("type") != "refusal":
+            continue
+        hits.append(
+            {
+                "session_id": str(params.get("sessionId") or ""),
+                # category 直接存原始串：官方分类还在扩（cyber / bio / …），
+                # 硬编枚举必然漏。
+                "category": str(details.get("category") or "unknown"),
+                "explanation": str(details.get("explanation") or ""),
+                "model": str(inner.get("model") or ""),
+            }
+        )
+    return hits
 
 
 class _BridgeStats:
@@ -588,12 +639,27 @@ class CcMgrHost:
     # WebSocket bridge
     # ------------------------------------------------------------------ #
 
-    async def bridge_websocket(self, websocket: WebSocket, operator: Operator) -> None:
+    async def bridge_websocket(
+        self,
+        websocket: WebSocket,
+        operator: Operator,
+        *,
+        send_gate: Callable[[], Awaitable[str | None]] | None = None,
+        on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
+    ) -> None:
         """Pipe bytes between a client WebSocket and the operator's cc-mgr socket.
 
-        The daemon speaks NDJSON RPC; this bridge is transport-only (no framing
-        knowledge), so `RpcClient` on the desktop talks to the daemon exactly as
-        it does over the SSH `nc -U` bridge.
+        The daemon speaks NDJSON RPC; downstream (daemon → client) is transport-only,
+        so `RpcClient` on the desktop talks to the daemon exactly as it does over the
+        SSH `nc -U` bridge.
+
+        ``on_refusal`` 是官方分类器拒答的观测回调：下行每帧做一次字节预筛，
+        命中才回调。只记录、不拦截。
+
+        ``send_gate`` 是发消息的准入检查（token 额度）：只有开新一轮的
+        ``query/start`` / ``query/send`` 要过它，返回非空字符串就把这条请求
+        拦下来、原地回一个 JSON-RPC error，不转发给 daemon。为此上行方向要按
+        NDJSON 切行——审批回包、中断这些不烧 token 的请求一律直接放行。
         """
         # Accept first so spawn failures become a WS close, not HTTP 500
         # "ASGI callable returned without completing handshake".
@@ -603,6 +669,55 @@ class CcMgrHost:
         # asyncio unix-socket reader/writer.
         reader, writer = await asyncio.open_unix_connection(str(sock))
 
+        async def forward(payload: bytes) -> None:
+            """按 NDJSON 切行上行；只有开新一轮的请求过额度闸，其余原样转发。"""
+            if send_gate is None:
+                writer.write(payload)
+                await writer.drain()
+                return
+            nonlocal up_buf
+            up_buf += payload
+            while True:
+                nl = up_buf.find(b"\n")
+                if nl < 0:
+                    return
+                line, up_buf = up_buf[: nl + 1], up_buf[nl + 1 :]
+                blocked = await _gate_reject(line)
+                if blocked is not None:
+                    await websocket.send_bytes(blocked)
+                    continue
+                writer.write(line)
+                await writer.drain()
+
+        async def _gate_reject(line: bytes) -> bytes | None:
+            """返回要回给客户端的 error 帧；None = 放行。"""
+            try:
+                msg = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                return None
+            if not isinstance(msg, dict) or msg.get("method") not in _TOKEN_GATED_METHODS:
+                return None
+            request_id = msg.get("id")
+            if request_id is None:
+                return None
+            assert send_gate is not None
+            try:
+                reason = await send_gate()
+            except Exception:
+                log.exception("cc-mgr send gate failed; allowing request")
+                return None
+            if not reason:
+                return None
+            log.info("cc-mgr send blocked by token quota %s", {"operator": operator.id})
+            error = {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32001, "message": reason},
+            }
+            return (json.dumps(error, ensure_ascii=False) + "\n").encode("utf-8")
+
+        up_buf = b""
+
         async def ws_to_socket() -> None:
             try:
                 while True:
@@ -611,11 +726,9 @@ class CcMgrHost:
                     if kind == "websocket.disconnect":
                         break
                     if kind == "websocket.receive" and message.get("text") is not None:
-                        writer.write(message["text"].encode("utf-8"))
-                        await writer.drain()
+                        await forward(message["text"].encode("utf-8"))
                     elif message.get("bytes") is not None:
-                        writer.write(message["bytes"])
-                        await writer.drain()
+                        await forward(message["bytes"])
             except (asyncio.CancelledError, ConnectionError, OSError):
                 pass
             finally:
@@ -647,6 +760,22 @@ class CcMgrHost:
                 stats.bytes_out += len(out)
                 stats.scrubbed_lines += scrubbed
                 stats.scrub_ns += int((t1 - t0) * 1e9)
+
+                if on_refusal is not None:
+                    for hit in scan_refusals(out):
+                        log.info(
+                            "cc-mgr compliance refusal %s",
+                            {
+                                "operator": operator.id,
+                                "session": hit["session_id"],
+                                "category": hit["category"],
+                            },
+                        )
+                        try:
+                            await on_refusal(hit)
+                        except Exception:
+                            log.exception("cc-mgr refusal record failed")
+
                 if t1 - stats.last_report_at >= _BRIDGE_STATS_REPORT_SEC:
                     stats.last_report_at = t1
                     log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))

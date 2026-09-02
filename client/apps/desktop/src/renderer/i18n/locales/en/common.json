@@ -4485,6 +4485,7 @@
   },
   "quotaCard": {
     "fiveHourLabel": "5 hours",
+    "myQuotaLabel": "My quota ({{used}} / {{limit}})",
     "weeklyLabel": "Weekly",
     "modelWeeklyLabel": "{{model}} weekly",
     "windowsRegionLabel": "Quota Windows",

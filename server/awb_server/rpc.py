@@ -201,12 +201,31 @@ class RpcRouter:
         return data
 
     def claude_subscription_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """节点共享 Claude 订阅余量（5h / 周限）。token 不出节点。"""
+        """节点共享 Claude 订阅余量（5h / 周限）+ 本账号在当前 5h 档的 token 额度。
+
+        订阅那份是全节点共用的，``myQuota`` 是登录账号自己的。两者共用同一个
+        5 小时档，桌面卡片里并排两条进度条同起同落。token 不出节点。
+        """
         require_operator(ctx)
-        from . import engine_auth
+        assert ctx.operator is not None
+        from . import engine_auth, token_quota
 
         force = bool(params.get("force") or params.get("refresh"))
-        return engine_auth.subscription_usage_snapshot(force=force)
+        snapshot = engine_auth.subscription_usage_snapshot(force=force)
+        status = token_quota.status(ctx.operator, self.store, snapshot=snapshot)
+        my_quota = (
+            {
+                # 与 fiveHour / sevenDay 同形状，桌面复用同一套解析和进度条。
+                "utilization": status["utilization"],
+                "resetsAt": status["resetsAt"],
+                "severity": None,
+                "used": status["used"],
+                "limit": status["limit"],
+            }
+            if status["limit"]
+            else None
+        )
+        return {**snapshot, "myQuota": my_quota}
 
     # --- 客户端日志上报 ---
 

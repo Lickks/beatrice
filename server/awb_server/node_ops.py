@@ -125,6 +125,8 @@ class NodeOperations:
         "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "upload_max_bytes", "workspace_quota_enabled",
         "workspace_quota_bytes",
+        # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。
+        "token_quota_5h",
     }
     RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {"auth_mode", "public_base_url"}
 
@@ -180,6 +182,7 @@ class NodeOperations:
             "settings_patch": self.settings_patch,
             "runtime_config_apply": self.runtime_config_apply,
             "usage_overview": self.usage_overview,
+            "compliance_overview": self.compliance_overview,
             "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(),
             "model_connection_test": self.model_connection_test,
             "model_override_set": self.admin.model_override_set,
@@ -449,6 +452,18 @@ class NodeOperations:
             end_date=params.get("end_date"),
         )
 
+    def compliance_overview(self, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"days", "limit"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise NodeOpsError(
+                "unsupported compliance fields: " + ", ".join(sorted(unknown)), "bad_params"
+            )
+        return self.store.compliance_overview(
+            days=int(params.get("days") or 7),
+            limit=int(params.get("limit") or 200),
+        )
+
     def model_connection_test(self, params: dict[str, Any]) -> dict[str, Any]:
         if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
             raise NodeOpsError("params must contain only string model_id", "bad_params")
@@ -500,10 +515,15 @@ class NodeOperations:
 
     def user_quota_set(self, params: dict[str, Any]) -> dict[str, Any]:
         operator = self._operator(params)
-        if "workspace_quota_bytes" not in params:
-            raise NodeOpsError("workspace_quota_bytes required", "bad_params")
+        if "workspace_quota_bytes" not in params and "token_quota_5h" not in params:
+            raise NodeOpsError(
+                "workspace_quota_bytes or token_quota_5h required", "bad_params"
+            )
         value: int | None | object = params.get("workspace_quota_bytes", UNCHANGED)
-        result = self.admin.update_operator(operator.id, workspace_quota_bytes=value)
+        tokens: int | None | object = params.get("token_quota_5h", UNCHANGED)
+        result = self.admin.update_operator(
+            operator.id, workspace_quota_bytes=value, token_quota_5h=tokens
+        )
         if result is None:
             raise NodeOpsError("user not found", "not_found")
         return result

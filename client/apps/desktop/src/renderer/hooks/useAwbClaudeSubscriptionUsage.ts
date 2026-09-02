@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type {
   ClaudeExtraUsageSnapshot,
+  ClaudeMyQuotaWindow,
   ClaudeScopedUsageWindow,
   ClaudeSubscriptionUsageSnapshot,
   ClaudeUsageWindow,
@@ -63,6 +64,17 @@ function parseExtraUsage(v: unknown): ClaudeExtraUsageSnapshot | null {
   };
 }
 
+/** 个人 token 额度：窗口形状 + used/limit；缺任一必需字段就当没配额度。 */
+function parseMyQuota(v: unknown): ClaudeMyQuotaWindow | null {
+  const window = parseWindow(v);
+  if (!window || !v || typeof v !== 'object') return null;
+  const rec = v as Record<string, unknown>;
+  const used = finiteNumber(rec.used);
+  const limit = finiteNumber(rec.limit);
+  if (used === null || limit === null || limit <= 0) return null;
+  return { ...window, used, limit };
+}
+
 export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
   snapshot: ClaudeSubscriptionUsageSnapshot | null;
   available: boolean;
@@ -74,8 +86,24 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
   const rec = raw as Record<string, unknown>;
   const available = rec.available === true;
   const reason = typeof rec.reason === 'string' ? rec.reason : null;
+  const myQuota = parseMyQuota(rec.myQuota);
   if (!available) {
-    return { snapshot: null, available: false, reason };
+    // 网关模式 / 订阅不可用时订阅窗口没有，但个人额度照样要显示。
+    if (!myQuota) return { snapshot: null, available: false, reason };
+    return {
+      available: true,
+      reason,
+      snapshot: {
+        fiveHour: null,
+        sevenDay: null,
+        scoped: [],
+        myQuota,
+        extraUsage: null,
+        subscriptionType: null,
+        source: 'awb-token-quota',
+        updatedAt: Date.now(),
+      },
+    };
   }
   const fiveHour = parseWindow(rec.fiveHour);
   const sevenDay = parseWindow(rec.sevenDay);
@@ -95,7 +123,7 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
         ];
       })
     : [];
-  if (!fiveHour && !sevenDay && scoped.length === 0) {
+  if (!fiveHour && !sevenDay && scoped.length === 0 && !myQuota) {
     return { snapshot: null, available: false, reason: reason ?? 'empty' };
   }
   const updatedAt = finiteNumber(rec.updatedAt);
@@ -106,6 +134,7 @@ export function parseAwbClaudeSubscriptionUsage(raw: unknown): {
       fiveHour,
       sevenDay,
       scoped,
+      myQuota,
       extraUsage: parseExtraUsage(rec.extraUsage),
       subscriptionType: typeof rec.subscriptionType === 'string' ? rec.subscriptionType : null,
       source: typeof rec.source === 'string' ? rec.source : 'oauth-endpoint',

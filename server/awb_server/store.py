@@ -22,7 +22,7 @@ from pymysql.err import IntegrityError, OperationalError
 _TZ = ZoneInfo("Asia/Shanghai")
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _now() -> str:
@@ -228,6 +228,8 @@ class Operator:
     created_unix: bool = False
     # 个人工作区配额覆盖（字节）：None=跟随全局, 0=不限, >0=自定义。
     workspace_quota_bytes: int | None = None
+    # 每档 5 小时的 token 上限覆盖：None=跟随全局, 0=不限, >0=自定义。
+    token_quota_5h: int | None = None
     # 模型分组 id（CP 投影下来）：None=没挂组=目录全放行。
     model_group_id: str | None = None
 
@@ -323,6 +325,7 @@ class Store:
                 lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
                 created_unix TINYINT(1) NOT NULL DEFAULT 0,
                 workspace_quota_bytes BIGINT NULL,
+                token_quota_5h BIGINT NULL,
                 updated_at VARCHAR(32) NULL,
                 model_group_id VARCHAR(64) NULL,
                 UNIQUE KEY uq_operators_name (name)
@@ -378,6 +381,18 @@ class Store:
                 KEY idx_turn_op_created (operator_id, created_at),
                 CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
                 CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS compliance_hits (
+                id VARCHAR(64) PRIMARY KEY,
+                operator_id VARCHAR(64) NOT NULL,
+                session_id VARCHAR(64) NOT NULL,
+                category VARCHAR(64) NOT NULL,
+                explanation TEXT NULL,
+                model VARCHAR(128) NULL,
+                created_at VARCHAR(32) NOT NULL,
+                KEY idx_ch_op_created (operator_id, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
             """
@@ -445,19 +460,20 @@ class Store:
                         cur.execute(f"ALTER TABLE turns DROP COLUMN {column}")
 
     def _migrate_workspace_quota_column(self) -> None:
-        """Add per-operator workspace quota override on DBs created before quotas."""
+        """Add per-operator quota override columns on DBs created before quotas."""
         with self._conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
-                    "AND COLUMN_NAME = 'workspace_quota_bytes'",
-                    (self.mysql.database,),
-                )
-                if not cur.fetchone():
+                for column in ("workspace_quota_bytes", "token_quota_5h"):
                     cur.execute(
-                        "ALTER TABLE operators ADD COLUMN workspace_quota_bytes BIGINT NULL"
+                        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                        "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'operators' "
+                        "AND COLUMN_NAME = %s",
+                        (self.mysql.database, column),
                     )
+                    if not cur.fetchone():
+                        cur.execute(
+                            f"ALTER TABLE operators ADD COLUMN {column} BIGINT NULL"
+                        )
 
     def _drop_operator_control_plane_columns(self) -> None:
         """Remove account and mode fields that belong to the Control Plane."""
@@ -724,6 +740,7 @@ class Store:
         *,
         display_name: str | None = None,
         workspace_quota_bytes: int | None | object = UNCHANGED,
+        token_quota_5h: int | None | object = UNCHANGED,
     ) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
@@ -740,6 +757,10 @@ class Store:
                 quota = int(workspace_quota_bytes)
             sets.append("workspace_quota_bytes = %s")
             vals.append(quota)
+        if token_quota_5h is not UNCHANGED:
+            tokens = None if token_quota_5h is None else int(token_quota_5h)
+            sets.append("token_quota_5h = %s")
+            vals.append(tokens)
         if not sets:
             return op
         sets.append("updated_at = %s")
@@ -861,6 +882,11 @@ class Store:
             quota = int(raw_quota) if raw_quota is not None else None
         except (TypeError, ValueError):
             quota = None
+        raw_tokens = row.get("token_quota_5h")
+        try:
+            token_quota = int(raw_tokens) if raw_tokens is not None else None
+        except (TypeError, ValueError):
+            token_quota = None
         return Operator(
             id=row["id"],
             name=row["name"],
@@ -876,6 +902,7 @@ class Store:
             lifecycle=str(row.get("lifecycle") or "active"),
             created_unix=bool(row.get("created_unix")),
             workspace_quota_bytes=quota,
+            token_quota_5h=token_quota,
             model_group_id=row.get("model_group_id") or None,
         )
 
@@ -1293,6 +1320,23 @@ class Store:
             "resume_id": claude_resume,
             "created_at": now,
         }
+
+    def token_usage_since(self, operator_id: str, since_iso: str) -> int:
+        """某账号从 ``since_iso`` 起处理的 token 总数（输入+输出+缓存读+缓存写）。
+
+        额度判定走这条：走 (operator_id, created_at) 索引，一次聚合。
+        """
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT "
+                    "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
+                    "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
+                    "AS total FROM turns WHERE operator_id = %s AND created_at >= %s",
+                    (operator_id, since_iso),
+                )
+                row = cur.fetchone() or {}
+        return _as_int(row.get("total"))
 
     def operator_usage(
         self,
@@ -1753,6 +1797,92 @@ class Store:
             "models": models,
             "per_operator": per_operator,
         }
+
+    # --- 合规命中（Anthropic 官方分类器拒答）---
+
+    def record_compliance_hit(
+        self,
+        *,
+        operator_id: str,
+        session_id: str,
+        category: str,
+        explanation: str | None = None,
+        model: str | None = None,
+    ) -> str:
+        hit_id = uuid.uuid4().hex
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO compliance_hits "
+                    "(id, operator_id, session_id, category, explanation, model, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        hit_id,
+                        operator_id,
+                        session_id[:64],
+                        category[:64],
+                        (explanation or "")[:2000] or None,
+                        (model or "")[:128] or None,
+                        _now(),
+                    ),
+                )
+        return hit_id
+
+    def compliance_overview(self, *, days: int = 7, limit: int = 200) -> dict[str, Any]:
+        """按人聚合的命中概览 + 每人最近若干条明细。
+
+        ``days<=0`` 表示不限时间窗（页面上的「全部」）。窗口只影响
+        ``recent_hits`` 这一列，``total_hits`` 始终是累计值。
+        """
+        days = max(0, min(int(days), 3650))
+        limit = max(1, min(int(limit), 1000))
+        since = _days_ago_iso(days) if days else "0000"
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT c.operator_id, "
+                    "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
+                    "COUNT(*) AS total_hits, "
+                    "SUM(CASE WHEN c.created_at >= %s THEN 1 ELSE 0 END) AS recent_hits, "
+                    "MAX(c.created_at) AS last_hit_at "
+                    "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
+                    "GROUP BY c.operator_id, operator "
+                    "HAVING recent_hits > 0 "
+                    "ORDER BY recent_hits DESC, last_hit_at DESC",
+                    (since,),
+                )
+                per_operator = [
+                    {
+                        "operator_id": str(r.get("operator_id") or ""),
+                        "operator": str(r.get("operator") or "unknown"),
+                        "total_hits": _as_int(r.get("total_hits")),
+                        "recent_hits": _as_int(r.get("recent_hits")),
+                        "last_hit_at": str(r.get("last_hit_at") or ""),
+                    }
+                    for r in cur.fetchall()
+                ]
+                cur.execute(
+                    "SELECT c.id, c.operator_id, "
+                    "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
+                    "c.session_id, c.category, c.explanation, c.model, c.created_at "
+                    "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
+                    "WHERE c.created_at >= %s ORDER BY c.created_at DESC LIMIT %s",
+                    (since, limit),
+                )
+                hits = [
+                    {
+                        "id": str(r.get("id") or ""),
+                        "operator_id": str(r.get("operator_id") or ""),
+                        "operator": str(r.get("operator") or "unknown"),
+                        "session_id": str(r.get("session_id") or ""),
+                        "category": str(r.get("category") or ""),
+                        "explanation": str(r.get("explanation") or ""),
+                        "model": str(r.get("model") or ""),
+                        "created_at": str(r.get("created_at") or ""),
+                    }
+                    for r in cur.fetchall()
+                ]
+        return {"days": days, "per_operator": per_operator, "hits": hits}
 
     # --- stats ---
 

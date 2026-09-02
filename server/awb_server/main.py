@@ -171,6 +171,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "upload_max_bytes": int(getattr(settings, "upload_max_bytes", 500 * 1024 * 1024)),
             "workspace_quota_enabled": bool(settings.workspace_quota_enabled),
             "workspace_quota_bytes": int(settings.workspace_quota_bytes or 0),
+            "token_quota_5h": int(os.environ.get("AWB_TOKEN_QUOTA_5H") or 0),
             "gitlab_base_url": (os.environ.get("AWB_GITLAB_BASE_URL") or "").rstrip("/"),
             "gitlab_project_path": (os.environ.get("AWB_GITLAB_PROJECT_PATH") or "").strip("/"),
             "gitlab_token": os.environ.get("AWB_GITLAB_TOKEN") or None,
@@ -1067,7 +1068,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     def _platform_settings_get() -> dict[str, Any]:
-        from .platform_settings import WORKSPACE_QUOTA_BYTES_MAX, normalize_override_map
+        from .platform_settings import (
+            TOKEN_QUOTA_MAX,
+            WORKSPACE_QUOTA_BYTES_MAX,
+            normalize_override_map,
+        )
 
         runtime = _runtime_settings_get()
         values = runtime["settings"]
@@ -1100,6 +1105,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "quota_bytes": values.get("workspace_quota_bytes"),
                 "quota_min_bytes": 0,
                 "quota_max_bytes": WORKSPACE_QUOTA_BYTES_MAX,
+            },
+            "token_quota": {
+                "quota_5h": values.get("token_quota_5h"),
+                "quota_max": TOKEN_QUOTA_MAX,
             },
             "isolation": {"default_mode": "os_user_sandbox"},
             "gitlab": {
@@ -1173,6 +1182,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         from .node_ops import NodeOperations
         from .platform_settings import (
             EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
+            TOKEN_QUOTA_MAX,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
             normalize_context_window,
         )
@@ -1194,8 +1204,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             ("ccmgr_idle_reap_interval_ms", 1_000, 3_600_000),
             ("upload_max_bytes", UPLOAD_MAX_BYTES_MIN, UPLOAD_MAX_BYTES_MAX),
             ("workspace_quota_bytes", 0, WORKSPACE_QUOTA_BYTES_MAX),
+            ("token_quota_5h", 0, TOKEN_QUOTA_MAX),
         ):
-            number = int(values[key])
+            # 老部署的 runtime.config 里没有后加的键，缺就按 0 处理（token 额度 0 = 不限）。
+            number = int(values.get(key) or 0)
             if number < low or number > high:
                 raise ControlPlaneError(f"{key} must be {low}-{high}")
             values[key] = number
@@ -1403,6 +1415,77 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         store.set_platform_setting("control.settings", next_values, updated_by="admin")
         return next_values
 
+    def _compliance_overview(params: dict[str, Any]) -> dict[str, Any]:
+        """把各节点的官方分类器拒答记录汇成一张按人聚合的表。"""
+        days = max(0, int(params.get("days") or 7))
+        limit = max(1, min(int(params.get("limit") or 200), 1000))
+        users_by_id = {user["id"]: user["username"] for user in store.list_users()}
+        per_operator: dict[str, dict[str, Any]] = {}
+        hits: list[dict[str, Any]] = []
+        failures: list[dict[str, str]] = []
+
+        for node in _nodes():
+            node_id = str(node.get("id") or "")
+            node_name = str(node.get("name") or node_id)
+            try:
+                data = _node_admin_call(
+                    node_id, "compliance_overview", {"days": days, "limit": limit}
+                )
+            except ControlPlaneError as error:
+                failures.append({"node_id": node_id, "name": node_name, "error": str(error)})
+                continue
+            if not isinstance(data, dict):
+                continue
+            for row in data.get("per_operator") or []:
+                if not isinstance(row, dict):
+                    continue
+                raw = str(row.get("operator") or "unknown")
+                name = users_by_id.get(raw, raw)
+                agg = per_operator.setdefault(
+                    name,
+                    {
+                        "operator": name,
+                        "operator_id": raw if raw in users_by_id else "",
+                        "total_hits": 0,
+                        "recent_hits": 0,
+                        "last_hit_at": "",
+                    },
+                )
+                agg["total_hits"] += int(row.get("total_hits") or 0)
+                agg["recent_hits"] += int(row.get("recent_hits") or 0)
+                last = str(row.get("last_hit_at") or "")
+                if last > agg["last_hit_at"]:
+                    agg["last_hit_at"] = last
+            for row in data.get("hits") or []:
+                if not isinstance(row, dict):
+                    continue
+                raw = str(row.get("operator") or "unknown")
+                hits.append(
+                    {
+                        "id": str(row.get("id") or ""),
+                        "operator": users_by_id.get(raw, raw),
+                        "node": node_name,
+                        "session_id": str(row.get("session_id") or ""),
+                        "category": str(row.get("category") or ""),
+                        "explanation": str(row.get("explanation") or ""),
+                        "model": str(row.get("model") or ""),
+                        "created_at": str(row.get("created_at") or ""),
+                    }
+                )
+
+        rows = sorted(
+            per_operator.values(),
+            key=lambda item: (item["recent_hits"], item["last_hit_at"]),
+            reverse=True,
+        )
+        hits.sort(key=lambda item: item["created_at"], reverse=True)
+        return {
+            "days": days,
+            "per_operator": rows,
+            "hits": hits[:limit],
+            "failures": failures,
+        }
+
     control_methods = {
         "whoami": lambda p: {"kind": "admin", "role": "admin"},
         "admin_node_list": lambda p: {"nodes": _nodes()},
@@ -1440,6 +1523,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_model_group_delete": _model_group_delete,
         "admin_model_group_set_default": _model_group_set_default,
         "admin_usage_overview": _usage_overview,
+        "admin_compliance_overview": _compliance_overview,
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,

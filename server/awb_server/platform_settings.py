@@ -29,6 +29,7 @@ KEY_MODEL_GROUPS = "models.groups"
 KEY_MODEL_DEFAULT_GROUP = "models.default_group"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
 KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
+KEY_TOKEN_QUOTA_5H = "token.quota_5h"
 KEY_GITLAB_BASE = "gitlab.base_url"
 KEY_GITLAB_PROJECT = "gitlab.project_path"
 KEY_GITLAB_TOKEN = "gitlab.token"
@@ -56,6 +57,8 @@ UPLOAD_MAX_BYTES_MAX = 10 * 1024 * 1024 * 1024
 DEFAULT_WORKSPACE_QUOTA_BYTES = 5 * 1024 * 1024 * 1024
 WORKSPACE_QUOTA_BYTES_MIN = 256 * 1024 * 1024
 WORKSPACE_QUOTA_BYTES_MAX = 1024 * 1024 * 1024 * 1024
+# 每档 5 小时 token 上限的合法区间。10 万亿够任何真实用量，纯粹挡手滑多打几个 0。
+TOKEN_QUOTA_MAX = 10_000_000_000_000
 
 _lock = threading.RLock()
 _store: Any = None
@@ -333,6 +336,20 @@ def workspace_quota_bytes() -> int:
         if 0 <= n <= WORKSPACE_QUOTA_BYTES_MAX:
             return n
     return DEFAULT_WORKSPACE_QUOTA_BYTES
+
+
+def token_quota_5h() -> int:
+    """没单独配的账号，每档 5 小时的默认 token 上限。0 = 不限（默认）。"""
+    raw = _unwrap(_read(KEY_TOKEN_QUOTA_5H))
+    if raw is None:
+        raw = _env_str("AWB_TOKEN_QUOTA_5H") or None
+    if raw is None:
+        return 0
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return n if 0 <= n <= TOKEN_QUOTA_MAX else 0
 
 
 def gitlab_base_url() -> str:
@@ -645,6 +662,10 @@ def snapshot() -> dict[str, Any]:
             "quota_min_bytes": WORKSPACE_QUOTA_BYTES_MIN,
             "quota_max_bytes": WORKSPACE_QUOTA_BYTES_MAX,
         },
+        "token_quota": {
+            "quota_5h": token_quota_5h(),
+            "quota_max": TOKEN_QUOTA_MAX,
+        },
         "gitlab": {
             "base_url": gitlab_base_url() or None,
             "project_path": gitlab_project_path() or None,
@@ -694,6 +715,9 @@ def snapshot() -> dict[str, Any]:
                     _settings_attr("workspace_quota_bytes")
                     or _env_str("AWB_WORKSPACE_QUOTA_BYTES")
                 ),
+            ),
+            "token_quota_5h": _source(
+                KEY_TOKEN_QUOTA_5H, bool(_env_str("AWB_TOKEN_QUOTA_5H"))
             ),
             "gitlab_base_url": _source(KEY_GITLAB_BASE, bool(_env_str("AWB_GITLAB_BASE_URL"))),
             "gitlab_project_path": _source(
@@ -812,6 +836,13 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
         _write(KEY_WS_QUOTA_BYTES, n, actor=actor)
         changed.append("workspace_quota_bytes")
 
+    if "token_quota_5h" in patch and patch["token_quota_5h"] is not None:
+        n = int(patch["token_quota_5h"])
+        if n < 0 or n > TOKEN_QUOTA_MAX:
+            raise ValueError(f"token_quota_5h must be 0-{TOKEN_QUOTA_MAX}")
+        _write(KEY_TOKEN_QUOTA_5H, n, actor=actor)
+        changed.append("token_quota_5h")
+
     if "model_overrides" in patch and patch["model_overrides"] is not None:
         raw = patch["model_overrides"]
         if not isinstance(raw, dict):
@@ -882,6 +913,7 @@ def apply_to_environ() -> None:
     os.environ["AWB_UPLOAD_MAX_BYTES"] = str(upload_max_bytes())
     os.environ["AWB_WORKSPACE_QUOTA_ENABLED"] = "true" if workspace_quota_enabled() else "false"
     os.environ["AWB_WORKSPACE_QUOTA_BYTES"] = str(workspace_quota_bytes())
+    os.environ["AWB_TOKEN_QUOTA_5H"] = str(token_quota_5h())
 
 
 def apply_live(*, settings: Any | None = None, admin: Any | None = None) -> None:

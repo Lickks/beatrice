@@ -287,6 +287,17 @@ export function setOperatorNodeWorkspaceQuota(
   }));
 }
 
+/** 每档 5 小时的 token 上限。null = 跟随全局默认值，0 = 不限。 */
+export function setOperatorNodeTokenQuota(
+  token: string,
+  userId: string,
+  tokenQuota5h: number | null
+) {
+  return rpc<AdminData>(token, "admin_operator_node_quota_set", operatorNodeParams(userId, {
+    token_quota_5h: tokenQuota5h,
+  }));
+}
+
 export function doctorOperatorNode(token: string, userId: string) {
   return rpc<AdminData>(token, "admin_operator_node_doctor", operatorNodeParams(userId));
 }
@@ -375,6 +386,10 @@ export type ControlSettings = {
     quota_min_bytes?: number;
     quota_max_bytes?: number;
   };
+  token_quota?: {
+    quota_5h?: number;
+    quota_max?: number;
+  };
   isolation?: { default_mode?: string };
   gitlab?: {
     base_url?: string | null;
@@ -421,6 +436,7 @@ export type ControlSettingsPatch = {
   upload_max_bytes?: number;
   workspace_quota_enabled?: boolean;
   workspace_quota_bytes?: number;
+  token_quota_5h?: number;
   gitlab_base_url?: string;
   gitlab_project_path?: string;
   gitlab_token?: string;

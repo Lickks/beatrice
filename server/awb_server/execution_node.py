@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import fs as fsmod
 from . import quota as quota_mod
+from . import token_quota
 from .admin_service import AdminService
 from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
 from .ccmgr import CcMgrError, CcMgrHost
@@ -447,8 +448,41 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx = await _ws_auth(websocket)
         if ctx is None or ctx.operator is None:
             return
+        operator = ctx.operator
+
+        async def send_gate() -> str | None:
+            """额度闸：返回拒发理由，None = 放行。
+
+            查订阅窗口会走网络、查用量会走 MySQL，两个都是阻塞调用，
+            必须扔到线程里，不能卡住桥的事件循环。
+            """
+
+            def check() -> str | None:
+                # 账号信息可能被管理端改过（改额度立即生效），每次重新取。
+                current = store.get_operator(operator.id) or operator
+                try:
+                    token_quota.ensure_can_send(current, store)
+                except token_quota.TokenQuotaError as err:
+                    return err.message
+                return None
+
+            return await asyncio.to_thread(check)
+
+        async def on_refusal(hit: dict[str, str]) -> None:
+            """官方分类器拒答落库。写 MySQL 是阻塞调用，扔线程里。"""
+            await asyncio.to_thread(
+                store.record_compliance_hit,
+                operator_id=operator.id,
+                session_id=hit["session_id"],
+                category=hit["category"],
+                explanation=hit["explanation"],
+                model=hit["model"],
+            )
+
         try:
-            await ccmgr.bridge_websocket(websocket, ctx.operator)
+            await ccmgr.bridge_websocket(
+                websocket, operator, send_gate=send_gate, on_refusal=on_refusal
+            )
         except CcMgrError as error:
             try:
                 await websocket.close(code=4410, reason=_safe_ccmgr_close_reason(error))

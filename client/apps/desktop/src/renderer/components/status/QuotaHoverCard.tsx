@@ -60,6 +60,14 @@ interface DisplayWindow {
   paceWindowMinutes?: number;
 }
 
+/** 额度用的 token 数很大，压成 12.3M / 456K 才塞得进卡片一行。 */
+function formatTokenCount(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '0';
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+  return String(Math.round(n));
+}
+
 const STALE_AFTER_MS = 5 * 60_000;
 const WEEKLY_WINDOW_MINUTES = 10_080;
 /** 产品定档：±5 个百分点内视为正常节奏。 */
@@ -428,6 +436,18 @@ export function QuotaHoverCard({
     : null;
 
   const windows: DisplayWindow[] = [];
+  // 个人额度排在最前：用户先关心「我还能发多少」，再关心节点整体订阅余量。
+  const myQuota = snapshot?.myQuota;
+  if (myQuota && isDisplayableWindow(myQuota)) {
+    windows.push({
+      key: 'my-quota',
+      title: t('quotaCard.myQuotaLabel', {
+        used: formatTokenCount(myQuota.used),
+        limit: formatTokenCount(myQuota.limit),
+      }),
+      window: myQuota,
+    });
+  }
   if (isDisplayableWindow(snapshot?.fiveHour)) {
     windows.push({
       key: 'five-hour',

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS operators (
     lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'provisioning / active / suspended / isolation_degraded / archived',
     created_unix TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=本节点已创建过对应 Linux 用户',
     workspace_quota_bytes BIGINT NULL COMMENT '工作区配额字节数；NULL=跟全局，0=不限，>0=该用户上限',
+    token_quota_5h BIGINT NULL COMMENT '每档 5 小时 token 上限；NULL=跟全局，0=不限，>0=该用户上限',
     updated_at VARCHAR(32) NULL COMMENT '最近更新时间',
     model_group_id VARCHAR(64) NULL COMMENT 'CP 投影下来的模型分组 id；NULL=没挂组=全放行',
     UNIQUE KEY uq_operators_name (name),
@@ -87,6 +88,17 @@ CREATE TABLE IF NOT EXISTS turns (
     CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按轮用量与费用；按人按日汇总走 idx_turn_op_created';
 
+CREATE TABLE IF NOT EXISTS compliance_hits (
+    id VARCHAR(64) PRIMARY KEY COMMENT '命中记录 ID',
+    operator_id VARCHAR(64) NOT NULL COMMENT '触发的用户投影 ID',
+    session_id VARCHAR(64) NOT NULL COMMENT '触发所在会话 ID',
+    category VARCHAR(64) NOT NULL COMMENT '官方分类原始值，如 cyber / bio',
+    explanation TEXT NULL COMMENT '官方给出的拒答说明原文',
+    model VARCHAR(128) NULL COMMENT '该轮使用的模型名',
+    created_at VARCHAR(32) NOT NULL COMMENT '命中时间',
+    KEY idx_ch_op_created (operator_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='官方安全分类器拒答命中记录；不加外键，命中必须无条件落库';
+
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '节点本地设置键',
     value_json MEDIUMTEXT NOT NULL COMMENT 'JSON 值；全局策略仍以 CP 下发为准',
@@ -95,5 +107,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 3, UTC_TIMESTAMP())
+VALUES ('execution-node', 4, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

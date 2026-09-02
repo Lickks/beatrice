@@ -1805,6 +1805,20 @@ def _fetch_oauth_usage(oauth: dict[str, Any]) -> tuple[dict[str, Any] | None | s
     return snapshot, None
 
 
+def cached_subscription_usage_snapshot() -> dict[str, Any] | None:
+    """已缓存的订阅余量，绝不发网络请求；没有缓存就返回 None。
+
+    token 额度判定要知道当前 5 小时档的边界，但它在发消息的热路径上，
+    不能为了一个未文档化的外部端点去等一次 HTTP。缓存由桌面每 3 分钟
+    拉一次的 ``subscription_usage_snapshot`` 填，这里只搭便车。
+    """
+    with _lock:
+        cached = dict(_usage_cache) if _usage_cache else None
+    if not cached:
+        return None
+    return _public_usage_snapshot(cached, subscription_type=None)
+
+
 def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
     """Node-shared Claude subscription windows. Never returns the OAuth token."""
     global _usage_cache, _usage_cache_at, _usage_cache_fingerprint

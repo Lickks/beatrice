@@ -505,6 +505,9 @@ class AdminService:
         doctor = doctor_operator(op, self.settings, store=self.store)
 
         quota = quota_mod.quota_status(op, self.settings)
+        from . import token_quota as token_quota_mod
+
+        tokens = token_quota_mod.status(op, self.store)
         return {
             "id": op.id,
             "name": op.name,
@@ -523,6 +526,11 @@ class AdminService:
             "workspace_quota_limit": quota["workspace_quota_limit"],
             "workspace_usage_bytes": quota["workspace_usage_bytes"],
             "workspace_quota_used_percent": quota["workspace_quota_used_percent"],
+            "token_quota_5h": op.token_quota_5h,
+            "token_quota_limit": tokens["limit"],
+            "token_quota_used": tokens["used"],
+            "token_quota_used_percent": tokens["utilization"],
+            "token_quota_resets_at": tokens["resetsAt"],
             "doctor": doctor,
             "workspaces": workspaces,
             "sessions": sessions[:50],
@@ -534,6 +542,7 @@ class AdminService:
         *,
         display_name: str | None = None,
         workspace_quota_bytes: int | None | object = UNCHANGED,
+        token_quota_5h: int | None | object = UNCHANGED,
     ) -> dict[str, Any] | None:
         if workspace_quota_bytes is not UNCHANGED and workspace_quota_bytes is not None:
             from .platform_settings import WORKSPACE_QUOTA_BYTES_MAX
@@ -542,10 +551,18 @@ class AdminService:
             if n < 0 or n > WORKSPACE_QUOTA_BYTES_MAX:
                 raise ValueError(f"workspace_quota_bytes must be 0-{WORKSPACE_QUOTA_BYTES_MAX}")
             workspace_quota_bytes = n
+        if token_quota_5h is not UNCHANGED and token_quota_5h is not None:
+            from .platform_settings import TOKEN_QUOTA_MAX
+
+            n = int(token_quota_5h)
+            if n < 0 or n > TOKEN_QUOTA_MAX:
+                raise ValueError(f"token_quota_5h must be 0-{TOKEN_QUOTA_MAX}")
+            token_quota_5h = n
         op = self.store.update_operator(
             name_or_id,
             display_name=display_name,
             workspace_quota_bytes=workspace_quota_bytes,
+            token_quota_5h=token_quota_5h,
         )
         if not op:
             return None
@@ -555,6 +572,7 @@ class AdminService:
             "display_name": op.display_name,
             "active": op.active,
             "workspace_quota_bytes": op.workspace_quota_bytes,
+            "token_quota_5h": op.token_quota_5h,
         }
 
     def set_active(self, name_or_id: str, active: bool) -> dict[str, Any] | None:

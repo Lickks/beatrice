@@ -45,6 +45,7 @@ type FormState = {
   uploadMaxMb: string;
   workspaceQuotaEnabled: boolean;
   workspaceQuotaMb: string;
+  tokenQuotaM: string;
   gitlabUrl: string;
   gitlabProject: string;
   gitlabToken: string;
@@ -115,6 +116,7 @@ function toForm(settings: ControlSettings): FormState {
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
     workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
     workspaceQuotaMb: String(Math.round((settings.workspace?.quota_bytes ?? 5 * 1024 * 1024 * 1024) / 1024 / 1024)),
+    tokenQuotaM: String((settings.token_quota?.quota_5h ?? 0) / 1e6),
     gitlabUrl: settings.gitlab?.base_url || "",
     gitlabProject: settings.gitlab?.project_path || "",
     gitlabToken: settings.gitlab?.token || "",
@@ -537,6 +539,7 @@ export default function SettingsPage() {
         upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
         workspace_quota_enabled: form.workspaceQuotaEnabled,
         workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
+        token_quota_5h: Math.round(Number(form.tokenQuotaM) * 1e6),
         control_session_ttl_sec: Math.round(positiveNumber(form.controlTtlDays, "Control token 有效期") * 86_400),
         node_access_token_ttl_sec: Math.round(positiveNumber(form.nodeAccessMinutes, "Node access token 有效期") * 60),
         node_admin_token_ttl_sec: Math.round(positiveNumber(form.nodeAdminMinutes, "Node admin token 有效期") * 60),
@@ -834,7 +837,7 @@ export default function SettingsPage() {
       </form>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
-      <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>
+      <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label><label>默认 token 额度（百万/5 小时，0 为不限）<input type="number" min="0" step="0.1" value={form.tokenQuotaM} onChange={(event) => setField("tokenQuotaM", event.target.value)} /></label></div>
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 

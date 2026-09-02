@@ -4483,6 +4483,7 @@
   },
   "quotaCard": {
     "fiveHourLabel": "5 小时",
+    "myQuotaLabel": "我的额度（{{used}} / {{limit}}）",
     "weeklyLabel": "周限",
     "modelWeeklyLabel": "{{model}} 周限",
     "windowsRegionLabel": "配额窗口列表",
