@@ -34,9 +34,9 @@ class ControlPlaneServiceTests(unittest.TestCase):
             node_admin_ttl_seconds=120,
         )
 
-    def test_schema_is_v2(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, 2)
-        self.assertEqual(self.store.schema_version, 2)
+    def test_schema_version_matches_store(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, 5)
+        self.assertEqual(self.store.schema_version, 5)
 
     def test_node_lifecycle_and_credential_rotation(self) -> None:
         created = self.service.create_node(name="node-a", public_url="https://node-a.example/")
@@ -527,8 +527,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 return NodeResponse({
                     "result": {
                         "catalog": {
-                            "source": "anthropic",
-                            "auth_mode": "claude_subscription",
+                            "source": "gateway",
+                            "auth_mode": "gateway",
                             "models": [{"id": "claude-sonnet-4-5"}],
                         }
                     }
@@ -587,7 +587,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 json={"method": "admin_global_model_catalog_refresh", "params": {}},
             )
             self.assertEqual(refreshed.status_code, 200, refreshed.text)
-            self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "anthropic")
+            self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "gateway")
             self.assertEqual(
                 [row["method"] for row in requests],
                 ["model_connection_test", "model_catalog_refresh"],
@@ -642,7 +642,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                           "params": {"model_id": mid, "oneshot": True}},
                 ).json()["result"]
             self.assertEqual(marked["oneshot"]["model"], "model-b")
-            self.assertNotIn("oneshot", marked["model_overrides"]["model-a"])
+            self.assertFalse(marked["model_overrides"].get("model-a", {}).get("oneshot"))
             # 存进去要能读回来:少拼一个键管理端就永远显示空,配了也看不见。
             reread = client.post(
                 "/rpc", headers=headers,
@@ -656,7 +656,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
                 json={"node_id": created["node"]["id"], "config_revision": 0},
             ).json()["result"]
             self.assertEqual(registered["runtime_config"]["settings"]["gateway_api_key"], "secret-key")
-            self.assertEqual(registered["runtime_config"]["revision"], 2)
+            # 每次改设置都会 +1；别写死数字，否则中间多一次保存这条就假红。
+            self.assertEqual(registered["runtime_config"]["revision"], reread["revision"])
 
             client.post(
                 "/node/heartbeat",
@@ -673,6 +674,70 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertEqual(status_payload["control_session_ttl_sec"], settings.control_session_ttl_sec)
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["error"], "db unavailable")
+
+    def test_model_group_http_contract(self) -> None:
+        """模型分组的 HTTP 面：增删改、绑模型、挂账号、默认分组、删组后的回落。"""
+        store = InMemoryControlStore()
+        store.sync_models([{"id": "gw-opus"}, {"id": "gw-flash"}], origin="gateway")
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ):
+            settings = Settings(
+                role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                control_signing_key_path=Path(tmp) / "signing.key",
+            )
+            client = TestClient(create_control_plane_app(settings))
+            headers = {"Authorization": "Bearer admin-test"}
+
+            def rpc(method: str, params: dict | None = None) -> dict:
+                response = client.post(
+                    "/rpc", headers=headers, json={"method": method, "params": params or {}}
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()["result"]
+
+            # 登记表里应当列出探测到的模型，供勾选
+            listed = rpc("admin_model_group_list")
+            self.assertEqual([row["id"] for row in listed["models"]], ["gw-flash", "gw-opus"])
+            self.assertEqual(listed["groups"], [])
+            self.assertEqual(listed["default_group_id"], "")
+
+            created = rpc("admin_model_group_create", {"name": "轻量", "model_ids": ["gw-flash"]})
+            group_id = created["group"]["id"]
+            self.assertEqual(created["group"]["model_ids"], ["gw-flash"])
+
+            # 绑一个登记表里没有的模型要被拒
+            rejected = client.post(
+                "/rpc", headers=headers,
+                json={"method": "admin_model_group_update",
+                      "params": {"group_id": group_id, "model_ids": ["nope"]}},
+            )
+            self.assertEqual(rejected.status_code, 404, rejected.text)
+
+            # 挂账号：分组名回填到账号视图
+            service = client.app.state.control_plane
+            node = service.create_node(name="n", public_url="https://n.example")["node"]
+            user = service.create_user(username="alice", node_id=node["id"])["user"]
+            assigned = rpc("admin_operator_set_model_group",
+                           {"user_id": user["id"], "group_id": group_id})
+            self.assertEqual(assigned["user"]["model_group_id"], group_id)
+            self.assertEqual(assigned["user"]["model_group_name"], "轻量")
+            self.assertEqual(rpc("admin_model_group_list")["groups"][0]["user_count"], 1)
+
+            # 默认分组
+            rpc("admin_model_group_set_default", {"group_id": group_id})
+            self.assertEqual(rpc("admin_model_group_list")["default_group_id"], group_id)
+
+            # 分组下发进运行时配置，节点靠它过滤
+            pushed = rpc("admin_platform_settings_get")
+            self.assertEqual(pushed["sync"]["nodes"][0]["desired_revision"], pushed["revision"])
+
+            # 删组：账号回落到没挂组，默认分组一起清空，不留悬空 id
+            removed = rpc("admin_model_group_delete", {"group_id": group_id})
+            self.assertTrue(removed["deleted"])
+            self.assertEqual(removed["groups"], [])
+            self.assertEqual(removed["default_group_id"], "")
+            self.assertIsNone(rpc("admin_operator_get", {"user_id": user["id"]})["model_group_id"])
 
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
         from awb_server.node_ops import NodeOperations
