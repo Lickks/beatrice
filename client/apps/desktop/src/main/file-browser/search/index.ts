@@ -12,14 +12,16 @@
  *  - window 关闭时 cancelAll() 清干净所有 rg 子进程。
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { ipcMain, BrowserWindow } from 'electron';
 import type { WebContents } from 'electron';
 import { RipgrepSearcher, type SearchEvent } from '@cindy/file-browser-core';
 
 import { createLogger } from '../../logger.js';
 import { getRipgrepBinaryPath } from '../../maker-host/runtime-configs.js';
-import { isAwbRemoteHostId } from '../../awb/fsBridge.js';
-import { isSshWorkdir, resolveSshWorkdir } from '../../awb/sshFsBridge.js';
+import { awbGrep, isAwbRemoteHostId } from '../../awb/fsBridge.js';
+import { isSshWorkdir, resolveSshWorkdir, sshGrep } from '../../awb/sshFsBridge.js';
 import { getRemoteFileBrowser } from '../remote-deps.js';
 
 const log = createLogger('file-browser/search');
@@ -107,17 +109,48 @@ export function registerSearchIpc(): void {
     if (!args.workdir) {
       return { ok: false as const, message: 'workdir required' };
     }
-    // AWB is not an SSH file-service host — no remote rg daemon.
-    if (
-      isAwbRemoteHostId(args.remoteHostId) ||
-      resolveSshWorkdir(args.workdir, args.remoteHostId) ||
-      isSshWorkdir(args.workdir)
-    ) {
-      return {
-        ok: false as const,
-        message: 'Search is not available for Beatrice Server workspaces yet',
-        code: 'AWB_SEARCH_UNSUPPORTED',
-      };
+    // Beatrice Server workspaces (awb:// and ssh:// projects) have no rg daemon
+    // to stream from: the Server searches in one call and the whole result comes
+    // back with the response as `replay`, which the renderer already knows how to
+    // apply. Same non-streaming shape as device-link search.
+    const sshWorkdir =
+      resolveSshWorkdir(args.workdir, args.remoteHostId) ??
+      (isSshWorkdir(args.workdir) ? args.workdir : null);
+    if (sshWorkdir || isAwbRemoteHostId(args.remoteHostId)) {
+      const searchId = randomUUID();
+      const maxMatches = Math.max(1, Math.min(args.maxMatches || 200, 2000));
+      try {
+        const found = sshWorkdir
+          ? await sshGrep(sshWorkdir, args.query, {
+              caseSensitive: args.caseSensitive,
+              maxMatches,
+            })
+          : await awbGrep(args.workdir, args.query, {
+              caseSensitive: args.caseSensitive,
+              maxMatches,
+            });
+        const replay: SearchEvent[] = found.matches.map((m) => ({
+          type: 'match' as const,
+          searchId,
+          ...m,
+        }));
+        replay.push({
+          type: 'end',
+          searchId,
+          truncated: found.truncated,
+          totalMatches: found.matches.length,
+          totalFiles: new Set(found.matches.map((m) => m.relPath)).size,
+        });
+        log.debug('server-side search done', {
+          workdir: args.workdir,
+          matches: found.matches.length,
+          truncated: found.truncated,
+        });
+        return { ok: true as const, searchId, replay };
+      } catch (err) {
+        log.warn('server-side search failed', { workdir: args.workdir, error: String(err) });
+        return { ok: false as const, message: String(err) };
+      }
     }
     if (args.remoteHostId) {
       // 远程搜索:daemon 内 spawn 远端 rg,match/end/error 经 event 帧流回,

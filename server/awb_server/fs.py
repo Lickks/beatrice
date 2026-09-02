@@ -748,6 +748,124 @@ def fs_tree(
     return {"path": rel or "", "items": items, "truncated": truncated}
 
 
+FS_GREP_MAX_MATCHES = 2000
+"""Hard ceiling on returned matches — one RPC carries the whole result."""
+FS_GREP_MAX_FILES = 20000
+"""Files opened before giving up; a workspace bigger than this returns truncated."""
+FS_GREP_MAX_FILE_BYTES = 2 * 1024 * 1024
+"""Files larger than this are skipped (search is for source, not blobs)."""
+FS_GREP_MAX_LINE_BYTES = 1000
+"""Long lines are cut before being sent — a minified bundle line is useless anyway."""
+
+
+def fs_grep(
+    root: Path,
+    *,
+    rel: str = "",
+    pattern: str,
+    case_sensitive: bool = False,
+    max_matches: int = 200,
+    personal_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Literal substring search over a workspace subtree.
+
+    Matches the desktop search panel's payload: workdir-relative posix path,
+    1-based line number, the line's text, and **UTF-8 byte** spans for the hits
+    inside it (the renderer converts byte offsets to string indices itself).
+
+    Literal, not regex — the desktop search box is a search box, and a literal
+    query can never fail to compile. Shares ``fs_tree``'s ignore set so search
+    and the file tree agree on what is part of the project.
+    """
+    start = resolve_under(root, rel or "")
+    if personal_root is not None:
+        assert_not_operator_state(start, personal_root)
+    if not start.exists():
+        raise FsError("path not found", "fs_not_found")
+    if not start.is_dir():
+        raise FsError("not a directory", "fs_not_dir")
+    needle = (pattern or "").encode("utf-8")
+    if not needle:
+        raise FsError("pattern required", "bad_params")
+
+    limit = max(1, min(int(max_matches or 200), FS_GREP_MAX_MATCHES))
+    rx = re.compile(re.escape(needle), 0 if case_sensitive else re.IGNORECASE)
+    base = start.resolve()
+    # Prefix like fs_tree's: paths are workspace-root relative, so the desktop
+    # strips the same worktree prefix off both.
+    start_rel = (rel or "").replace("\\", "/").strip("/")
+    matches: list[dict[str, Any]] = []
+    files_scanned = 0
+    truncated = False
+
+    for cur_dir, dirnames, filenames in os.walk(base, topdown=True, followlinks=False):
+        if truncated:
+            break
+        # Prune in place: os.walk only skips what we remove from dirnames.
+        dirnames[:] = [
+            d
+            for d in sorted(dirnames, key=str.lower)
+            if d not in FS_TREE_IGNORE_DIRS
+            and (not d.startswith(".") or d == ".claude")
+            and not (
+                personal_root is not None
+                and is_under_operator_state(Path(cur_dir) / d, personal_root)
+            )
+        ]
+        for name in sorted(filenames, key=str.lower):
+            if name.startswith(".") and name != ".claude":
+                continue
+            path = Path(cur_dir) / name
+            if path.is_symlink():
+                continue
+            if files_scanned >= FS_GREP_MAX_FILES:
+                truncated = True
+                break
+            files_scanned += 1
+            try:
+                if path.stat().st_size > FS_GREP_MAX_FILE_BYTES:
+                    continue
+                blob = path.read_bytes()
+            except OSError:
+                continue
+            if b"\0" in blob:  # binary
+                continue
+            if not rx.search(blob):  # whole-file probe before splitting lines
+                continue
+            sub = path.relative_to(base).as_posix()
+            rel_path = f"{start_rel}/{sub}" if start_rel else sub
+            for line_no, line in enumerate(blob.split(b"\n"), start=1):
+                # Spans must stay inside the text actually sent, or the renderer
+                # highlights past the end of the line it was given.
+                cut = line[:FS_GREP_MAX_LINE_BYTES].rstrip(b"\r")
+                spans = [
+                    {"start": m.start(), "end": min(m.end(), len(cut))}
+                    for m in rx.finditer(line)
+                    if m.start() < len(cut)
+                ]
+                if not spans:
+                    continue
+                matches.append(
+                    {
+                        "relPath": rel_path,
+                        "lineNumber": line_no,
+                        "lineText": cut.decode("utf-8", "replace"),
+                        "submatches": spans,
+                    }
+                )
+                if len(matches) >= limit:
+                    truncated = True
+                    break
+            if truncated:
+                break
+
+    return {
+        "matches": matches,
+        "truncated": truncated,
+        "filesScanned": files_scanned,
+    }
+
+
 def _read_frontmatter_description(text: str, max_len: int = 200) -> str | None:
     """Best-effort YAML frontmatter / first-line description for skill/command md."""
     if not text:

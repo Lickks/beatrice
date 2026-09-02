@@ -62,6 +62,7 @@ class RpcRouter:
             "model_oneshot": self.model_oneshot,
             "fs_list": self.fs_list,
             "fs_tree": self.fs_tree,
+            "fs_grep": self.fs_grep,
             "fs_read": self.fs_read,
             "fs_write": self.fs_write,
             "fs_write_bytes": self.fs_write_bytes,
@@ -523,6 +524,26 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
         except (TypeError, ValueError) as e:
             raise RpcError("invalid cap/max_depth", "bad_params") from e
+
+    def fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Workspace-wide content search for the desktop search panel."""
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        pattern = str(params.get("pattern") or "")
+        max_matches = params.get("max_matches")
+        try:
+            return fsmod.fs_grep(
+                root,
+                rel=rel,
+                pattern=pattern,
+                case_sensitive=bool(params.get("case_sensitive")),
+                max_matches=int(max_matches) if max_matches is not None else 200,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid max_matches", "bad_params") from e
 
     def fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)

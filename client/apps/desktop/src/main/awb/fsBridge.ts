@@ -909,6 +909,77 @@ export async function awbPrefetchWorkspaceScan(
   }
 }
 
+export interface WorkspaceGrepMatch {
+  relPath: string;
+  lineNumber: number;
+  lineText: string;
+  /** UTF-8 byte offsets within `lineText`, same units the renderer expects. */
+  submatches: Array<{ start: number; end: number }>;
+}
+
+export interface WorkspaceGrepResult {
+  matches: WorkspaceGrepMatch[];
+  truncated: boolean;
+}
+
+/** Shape one Server grep response into the search panel's match list. */
+export function parseWorkspaceGrepResponse(
+  res: {
+    matches?: Array<{
+      relPath?: string;
+      lineNumber?: number;
+      lineText?: string;
+      submatches?: Array<{ start?: number; end?: number }>;
+    }>;
+    truncated?: boolean;
+  },
+  toDisplayPath: (serverPath: string) => string,
+  maxMatches: number,
+): WorkspaceGrepResult {
+  const matches: WorkspaceGrepMatch[] = [];
+  for (const row of Array.isArray(res.matches) ? res.matches : []) {
+    const relPath = toDisplayPath(String(row?.relPath ?? '').replace(/\\/g, '/'));
+    const lineNumber = Number(row?.lineNumber) || 0;
+    if (!relPath || lineNumber <= 0) continue;
+    matches.push({
+      relPath,
+      lineNumber,
+      lineText: String(row?.lineText ?? ''),
+      submatches: (Array.isArray(row?.submatches) ? row.submatches : [])
+        .map((s) => ({ start: Number(s?.start) || 0, end: Number(s?.end) || 0 }))
+        .filter((s) => s.end > s.start),
+    });
+    if (matches.length >= maxMatches) break;
+  }
+  return { matches, truncated: !!res.truncated || matches.length >= maxMatches };
+}
+
+/**
+ * Content search across an AWB workspace (Server-side walk, one round trip).
+ *
+ * Not streaming: the Server returns the whole result and the caller replays it
+ * as search events, the same shape device-link search already uses.
+ */
+export async function awbGrep(
+  workdir: string,
+  query: string,
+  opts: { caseSensitive: boolean; maxMatches: number },
+): Promise<WorkspaceGrepResult> {
+  const scope = awbWorkdirScope(workdir);
+  await awbEnsureWorkspaceNamed(scope.workspace, { createIfMissing: false });
+  const res = await getAwbClientOrThrow().rpc<Parameters<typeof parseWorkspaceGrepResponse>[0]>(
+    'fs_grep',
+    {
+      workspace: scope.workspace,
+      path: scope.rel,
+      pattern: query,
+      case_sensitive: opts.caseSensitive,
+      max_matches: opts.maxMatches,
+    },
+  );
+  return parseWorkspaceGrepResponse(res, (p) => awbDisplayPath(scope, p), opts.maxMatches);
+}
+
 /**
  * Flattened file list for RSB / Cmd+P style finder over AWB workspace.
  * Uses the same BFS as @-scan; returns POSIX rel paths of files only.
