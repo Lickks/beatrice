@@ -5,6 +5,7 @@ import {
   type SessionSendResult,
   type UserMessage,
 } from '@cindy/maker-core';
+import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
 import {
   CODEX_RESUME_NOT_READY_WIRE_MESSAGE,
 } from '@cindy/maker-shared/agent-input-projection';
@@ -570,13 +571,23 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ),
         };
       }
+      const message = err instanceof Error ? err.message : 'lazy create failed';
+      if (message.includes(QUOTA_EXCEEDED_ERROR_CODE)) {
+        // AWB Server 在第一轮就把 query/start 拒了(额度用尽)。Maker 侧那个半成品
+        // 会话已经登记、且 turn 还挂在 in-flight 上,留着它 listActive() 会一直报
+        // isTurnRunning —— 界面停在"运行中"、发送键变成停止键,而实际什么都没在跑。
+        // 这条路没有任何可续的东西,直接收掉。
+        await deps.closeSession(sessionId).catch((closeError: unknown) => {
+          deps.log.warn('send: closing session after quota rejection failed', {
+            sessionId,
+            error: closeError instanceof Error ? closeError.message : String(closeError),
+          });
+        });
+      }
       return {
         kind: 'failure',
         result: toCompatibleMakerSendResult(
-          createHostSendFailure(
-            'LAZY_CREATE_FAILED',
-            err instanceof Error ? err.message : 'lazy create failed',
-          ),
+          createHostSendFailure('LAZY_CREATE_FAILED', message),
         ),
       };
     }

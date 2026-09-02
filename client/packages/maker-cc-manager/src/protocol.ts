@@ -120,6 +120,12 @@ export interface RpcError {
   data?: unknown;
 }
 
+/**
+ * `RpcErrorCode` 里额度那一档的字面量。AWB Server(Python)按同一个字符串发帧,
+ * 桌面按它识别「这条是额度拒发」——两侧都不要再各写一份字面量。
+ */
+export const QUOTA_EXCEEDED_ERROR_CODE = 'QUOTA_EXCEEDED';
+
 export type RpcErrorCode =
   | 'INVALID_PROTOCOL_VERSION'
   | 'UNKNOWN_METHOD'

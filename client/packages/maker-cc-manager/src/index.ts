@@ -95,7 +95,7 @@ export type {
   McpServerHttpConfig,
 } from './protocol.js';
 
-export { FILE_PREIMAGE_EVENT, OPAQUE_WRITE_EVENT } from './protocol.js';
+export { FILE_PREIMAGE_EVENT, OPAQUE_WRITE_EVENT, QUOTA_EXCEEDED_ERROR_CODE } from './protocol.js';
 export type { FilePreimageEventData } from './protocol.js';
 
 export { NDJSONDecoder, encodeMessage } from './codec.js';

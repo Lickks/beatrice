@@ -24,6 +24,7 @@
  * 它只提交 intent payload；排序、投递模式、回滚和持久化由本模块决定。
  */
 
+import { QUOTA_EXCEEDED_ERROR_CODE } from '@cindy/maker-cc-manager';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
 import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { createLogger } from '../logger.js';
@@ -866,7 +867,7 @@ function isSendDispatched(
  * RpcErrorCode)。它的 message 已经是给用户看的完整中文,前面再套两层
  * 内部码只会让人看不懂,所以单独剥出来直接展示。
  */
-const QUOTA_EXCEEDED_MARKER = '[QUOTA_EXCEEDED] ';
+const QUOTA_EXCEEDED_MARKER = `[${QUOTA_EXCEEDED_ERROR_CODE}] `;
 
 function sendFailureMessage(result: AgentInputSendFailure): string {
   const index = result.message.indexOf(QUOTA_EXCEEDED_MARKER);
