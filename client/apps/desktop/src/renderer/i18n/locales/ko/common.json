@@ -6095,7 +6095,7 @@
       "switchClaudeSubscriptionTitle": "이 세션을 Claude.ai 구독으로 전환하고 다시 시도",
       "switchingClaudeSubscription": "Claude.ai로 전환하는 중…",
       "claudeSubscriptionSwitchFailed": "Claude.ai로 전환하거나 이 세션을 다시 시도할 수 없습니다: {{msg}}",
-      "budgetModelHint": "계속 실패하면 일반 GPT 모델로 전환해 보세요.",
+      "codexAppServerRetired": "Codex 서비스가 다시 시작되었거나 교체되었습니다. 현재 요청이 중단되었으므로 다시 실행해 주세요.",
       "codexAuthMissing": "원격 Codex가 아직 로그인되지 않았습니다(401 Unauthorized). 「인증 동기화」를 클릭하여 로컬 Codex 자격 증명을 원격 Beatrice Codex home으로 푸시한 후 다시 시도하세요.",
       "codexAuthMissingAwb": "Codex가 현재 Beatrice 플랫폼 쪽에서 인증되어 있지 않습니다(401 Unauthorized). 이 자격 증명은 플랫폼이 중앙에서 관리하며 이 기기에는 없으므로 여기서 할 수 있는 로그인 작업이 없습니다 — 플랫폼이 공유 계정을 다시 연결하면 복구됩니다.",
       "codexAuthMissingLocal": "Codex 자격 증명이 없거나 만료되었습니다(401 Unauthorized). {{appName}} Settings → Codex에서 다시 로그인하거나(로그인 시 app-server가 자동 재시작) 터미널에서 `codex login` 실행 후 Settings에서 인증 모드를 한 번 전환하여 app-server를 재시작한 다음 새 세션을 시작하세요.",
