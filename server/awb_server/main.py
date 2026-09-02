@@ -1074,7 +1074,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         gateway_secret = _secret_view(values.get("gateway_api_key"))
         gitlab_secret = _secret_view(values.get("gitlab_token"))
         control = _control_settings()
-        overrides = normalize_override_map(values.get("model_overrides") or {})
+        overrides = normalize_override_map(store.model_override_map())
         result = {
             "revision": runtime["revision"],
             "updated_at": runtime.get("updated_at"),
@@ -1199,12 +1199,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if number < low or number > high:
                 raise ControlPlaneError(f"{key} must be {low}-{high}")
             values[key] = number
-        overrides = values.get("model_overrides") or {}
-        if not isinstance(overrides, dict):
-            raise ControlPlaneError("model_overrides must be an object")
+        # model_overrides 一律从 models 表重算，忽略调用方传进来的值：表是事实，
+        # 配置里那份只是推给节点的副本，留第二个写入口就会两边慢慢对不上。
+        overrides = store.model_override_map()
         for model_id, override in overrides.items():
-            if not isinstance(override, dict):
-                raise ControlPlaneError(f"model override {model_id} must be an object")
             context = override.get("context_window")
             if context is not None:
                 context = int(context)
@@ -1212,7 +1210,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     raise ControlPlaneError(f"model override {model_id} context_window is invalid")
                 override["context_window"] = normalize_context_window(str(model_id), context)
             efforts = override.get("efforts")
-            if efforts is not None and (not isinstance(efforts, list) or any(item not in EFFORT_LEVEL_IDS for item in efforts)):
+            if efforts is not None and any(item not in EFFORT_LEVEL_IDS for item in efforts):
                 raise ControlPlaneError(f"model override {model_id} efforts are invalid")
             default_effort = override.get("default_effort")
             if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
@@ -1344,49 +1342,40 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 warnings.append("node_projection_pending")
         return {"user": _user(user_id), "warnings": warnings}
 
+    def _sync_model_overrides_to_nodes() -> dict[str, Any]:
+        """把模型表算出来的 override 线格式推给节点。表是事实，配置里那份是副本。"""
+        return _runtime_settings_set({"model_overrides": store.model_override_map()})
+
+    #: 管理端字段名 → models 表列名。表里显示名分两列：探测上报的和管理员覆盖的。
+    _MODEL_FIELD_COLUMNS = {
+        "display_name": "display_name_override",
+        "context_window": "context_window",
+        "efforts": "efforts",
+        "default_effort": "default_effort",
+        "oneshot": "is_oneshot",
+    }
+
     def _runtime_model_override_set(params: dict[str, Any]) -> dict[str, Any]:
-        current = _runtime_config()
-        overrides = dict(current["settings"].get("model_overrides") or {})
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
-        fields = ("display_name", "context_window", "efforts", "default_effort", "oneshot")
-        present = [key for key in fields if key in params]
+        present = [key for key in _MODEL_FIELD_COLUMNS if key in params]
         if not present:
             raise ControlPlaneError("model override fields are required")
-        # 合并而不是整条替换：只发一个字段的调用（比如标辅助模型）不应该顺手把
-        # 显示名、上下文窗口、档位覆盖清掉。显式传 null 仍然是「清掉这一项」。
-        entry = dict(overrides.get(model_id) or {})
-        for key in present:
-            if params[key] is None:
-                entry.pop(key, None)
-            else:
-                entry[key] = params[key]
-        if entry.get("oneshot"):
-            # 辅助模型同一时刻只有一个:标别的就把旧的摘掉,不留两个标记互相打架。
-            for other_id, other in list(overrides.items()):
-                if other_id == model_id or not isinstance(other, dict) or "oneshot" not in other:
-                    continue
-                stripped = {k: v for k, v in other.items() if k != "oneshot"}
-                if stripped:
-                    overrides[other_id] = stripped
-                else:
-                    overrides.pop(other_id, None)
-        else:
-            entry.pop("oneshot", None)
-        if entry:
-            overrides[model_id] = entry
-        else:
-            # 覆盖被清空（例如只停用过的模型被重新启用）= 这个模型没有手动配置了。
-            overrides.pop(model_id, None)
-        return _runtime_settings_set({"model_overrides": overrides})
+        # 只写传进来的字段：标辅助模型这种单字段调用不该顺手清掉显示名和窗口覆盖。
+        # 显式传 null 仍然是「清掉这一项」；辅助模型的互斥由 store 保证。
+        fields = {_MODEL_FIELD_COLUMNS[key]: params[key] for key in present}
+        if fields.get("is_oneshot") is None and "oneshot" in params:
+            fields["is_oneshot"] = False
+        store.set_model_attributes(model_id, **fields)
+        return _sync_model_overrides_to_nodes()
 
     def _runtime_model_override_delete(params: dict[str, Any]) -> dict[str, Any]:
-        current = _runtime_config()
-        overrides = dict(current["settings"].get("model_overrides") or {})
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
-        overrides.pop(model_id, None)
-        return _runtime_settings_set({"model_overrides": overrides})
+        if not model_id:
+            raise ControlPlaneError("model_id is required")
+        store.clear_model_attributes(model_id)
+        return _sync_model_overrides_to_nodes()
 
     def _control_settings() -> dict[str, int]:
         return {

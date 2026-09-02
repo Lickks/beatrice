@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 control-plane',
-    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 4',
+    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 5',
     updated_at VARCHAR(40) NOT NULL COMMENT '版本写入时间，UTC ISO8601'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 表结构版本';
 
@@ -41,8 +41,13 @@ CREATE TABLE IF NOT EXISTS models (
     origin VARCHAR(32) NOT NULL DEFAULT 'gateway' COMMENT 'gateway / subscription 由探测写入，manual 为手工添加',
     first_seen_at VARCHAR(40) NOT NULL COMMENT '第一次被探测到的时间',
     last_seen_at VARCHAR(40) NULL COMMENT '最近一次被探测到的时间；久未更新说明上游不再供它',
+    display_name_override VARCHAR(128) NULL COMMENT '管理员覆盖的显示名；NULL=用探测上报的',
+    context_window INT NULL COMMENT '上下文窗口覆盖；NULL=用探测值或内置已知值',
+    efforts JSON NULL COMMENT '推理强度档位覆盖，如 ["low","medium","high"]',
+    default_effort VARCHAR(16) NULL COMMENT '默认推理强度档位覆盖',
+    is_oneshot TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=辅助模型；全表最多一行为 1，由应用保证',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型登记表，只增不删，供分组绑定引用';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型登记表与管理端属性覆盖，只增不删，供分组绑定引用';
 
 CREATE TABLE IF NOT EXISTS model_groups (
     id VARCHAR(64) PRIMARY KEY COMMENT '分组 ID，如 mgrp_…',
@@ -125,5 +130,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 4, UTC_TIMESTAMP())
+VALUES ('control-plane', 5, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

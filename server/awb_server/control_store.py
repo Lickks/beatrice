@@ -16,7 +16,7 @@ from pymysql.err import IntegrityError
 
 from .store import MysqlConfig, hash_password, verify_password_hash
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def utc_now() -> datetime:
@@ -92,10 +92,47 @@ class ControlStoreProtocol(Protocol):
     def delete_model_group(self, group_id: str) -> bool: ...
     def set_model_group_models(self, group_id: str, model_ids: list[str]) -> dict[str, Any]: ...
     def set_user_model_group(self, user_id: str, group_id: str | None) -> dict[str, Any]: ...
+    def set_model_attributes(self, model_id: str, **fields: Any) -> dict[str, Any]: ...
+    def clear_model_attributes(self, model_id: str) -> bool: ...
+    def model_override_map(self) -> dict[str, dict[str, Any]]: ...
 
 
 #: 模型来源。gateway / subscription 由探测写入，manual 是管理端手工添加的。
 MODEL_ORIGINS = ("gateway", "subscription", "manual")
+
+
+def _model_row(row: dict[str, Any]) -> dict[str, Any]:
+    """models 表的一行 → 稳定的 dict（efforts 从 JSON 列还原成 list）。"""
+    import json
+
+    out = dict(row)
+    raw = out.get("efforts")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    out["efforts"] = [str(e) for e in raw] if isinstance(raw, list) else None
+    out["is_oneshot"] = bool(out.get("is_oneshot"))
+    cw = out.get("context_window")
+    out["context_window"] = int(cw) if cw is not None else None
+    return out
+
+
+def _override_entry(row: dict[str, Any]) -> dict[str, Any]:
+    """一行模型 → 推给节点的 override 条目；没有任何覆盖时返回空 dict。"""
+    entry: dict[str, Any] = {}
+    if row.get("display_name_override"):
+        entry["display_name"] = str(row["display_name_override"])
+    if row.get("context_window"):
+        entry["context_window"] = int(row["context_window"])
+    if row.get("efforts"):
+        entry["efforts"] = list(row["efforts"])
+    if row.get("default_effort"):
+        entry["default_effort"] = str(row["default_effort"])
+    if row.get("is_oneshot"):
+        entry["oneshot"] = True
+    return entry
 
 
 _SCHEMA_DDL = (
@@ -132,6 +169,11 @@ _SCHEMA_DDL = (
         origin VARCHAR(32) NOT NULL DEFAULT 'gateway',
         first_seen_at VARCHAR(40) NOT NULL,
         last_seen_at VARCHAR(40) NULL,
+        display_name_override VARCHAR(128) NULL,
+        context_window INT NULL,
+        efforts JSON NULL,
+        default_effort VARCHAR(16) NULL,
+        is_oneshot TINYINT(1) NOT NULL DEFAULT 0,
         updated_at VARCHAR(40) NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
@@ -261,6 +303,7 @@ class ControlStore:
             conn.close()
 
     def _init_schema(self) -> None:
+        needs_override_import = False
         with self._conn() as conn:
             with conn.cursor() as cur:
                 for statement in _SCHEMA_DDL:
@@ -303,11 +346,30 @@ class ControlStore:
                             "ALTER TABLE users ADD CONSTRAINT fk_control_users_model_group "
                             "FOREIGN KEY (model_group_id) REFERENCES model_groups(id) ON DELETE SET NULL"
                         )
+                if row and int(row["version"]) < 5:
+                    # 模型属性从 runtime.config 的 JSON 搬进 models 表。
+                    cur.execute(
+                        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'models'"
+                    )
+                    have = {str(r["COLUMN_NAME"]) for r in cur.fetchall()}
+                    for name, decl in (
+                        ("display_name_override", "VARCHAR(128) NULL"),
+                        ("context_window", "INT NULL"),
+                        ("efforts", "JSON NULL"),
+                        ("default_effort", "VARCHAR(16) NULL"),
+                        ("is_oneshot", "TINYINT(1) NOT NULL DEFAULT 0"),
+                    ):
+                        if name not in have:
+                            cur.execute(f"ALTER TABLE models ADD COLUMN {name} {decl}")
+                    needs_override_import = True
                 cur.execute(
                     "INSERT INTO schema_meta(component, version, updated_at) VALUES (%s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
                     ("control-plane", SCHEMA_VERSION, iso_utc()),
                 )
+        if needs_override_import:
+            self._import_legacy_model_overrides()
 
     def ping(self) -> bool:
         with self._conn() as conn:
@@ -739,7 +801,130 @@ class ControlStore:
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT * FROM models ORDER BY id")
-                return [dict(row) for row in cur.fetchall()]
+                return [_model_row(row) for row in cur.fetchall()]
+
+    #: 管理端可覆盖的模型属性列。display_name_override 与探测上报的 display_name
+    #: 分开存：前者是管理员写的，后者是上游说的，清掉覆盖要能回到上游值。
+    MODEL_ATTRIBUTE_COLUMNS = (
+        "display_name_override",
+        "context_window",
+        "efforts",
+        "default_effort",
+        "is_oneshot",
+    )
+
+    def set_model_attributes(self, model_id: str, **fields: Any) -> dict[str, Any]:
+        """写模型属性；行不存在就按手工添加的模型建一行。
+
+        只写传进来的字段，没传的不动 —— 「设为辅助模型」这种单字段调用不该顺手把
+        显示名和窗口覆盖清掉。显式传 None 仍然是「清掉这一项」。
+        """
+        import json
+
+        mid = str(model_id or "").strip()
+        if not mid or len(mid) > 190:
+            raise ValueError("model_id is required")
+        unknown = set(fields) - set(self.MODEL_ATTRIBUTE_COLUMNS)
+        if unknown:
+            raise ValueError("unsupported model attributes: " + ", ".join(sorted(unknown)))
+        now = iso_utc()
+        values = dict(fields)
+        if "efforts" in values and values["efforts"] is not None:
+            values["efforts"] = json.dumps(list(values["efforts"]))
+        if "is_oneshot" in values:
+            values["is_oneshot"] = int(bool(values["is_oneshot"]))
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO models(id,origin,first_seen_at,last_seen_at,updated_at) "
+                    "VALUES(%s,'manual',%s,NULL,%s) ON DUPLICATE KEY UPDATE updated_at=VALUES(updated_at)",
+                    (mid, now, now),
+                )
+                if values:
+                    sets = ",".join(f"{key}=%s" for key in values)
+                    cur.execute(
+                        f"UPDATE models SET {sets}, updated_at=%s WHERE id=%s",
+                        (*values.values(), now, mid),
+                    )
+                if values.get("is_oneshot"):
+                    # 辅助模型同一时刻只有一个：标别的就把旧的摘掉。
+                    cur.execute(
+                        "UPDATE models SET is_oneshot=0, updated_at=%s WHERE id<>%s AND is_oneshot=1",
+                        (now, mid),
+                    )
+        return self.get_model(mid) or {}
+
+    def get_model(self, model_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM models WHERE id=%s", (model_id,))
+                row = cur.fetchone()
+                return _model_row(row) if row else None
+
+    def clear_model_attributes(self, model_id: str) -> bool:
+        """清掉管理端覆盖，回到探测上报的值。
+
+        手工添加、且从来没被探测到过的模型直接删行 —— 它本来就只因为这份覆盖才
+        存在，留一行空壳只会在分组勾选框里碍事。绑定它的分组行跟着 CASCADE 掉。
+        """
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT origin, last_seen_at FROM models WHERE id=%s", (model_id,))
+                row = cur.fetchone()
+                if row is None:
+                    return False
+                if str(row["origin"]) == "manual" and not row["last_seen_at"]:
+                    cur.execute("DELETE FROM models WHERE id=%s", (model_id,))
+                    return True
+                sets = ",".join(f"{col}=NULL" for col in self.MODEL_ATTRIBUTE_COLUMNS if col != "is_oneshot")
+                cur.execute(
+                    f"UPDATE models SET {sets}, is_oneshot=0, updated_at=%s WHERE id=%s",
+                    (iso_utc(), model_id),
+                )
+                return True
+
+    def model_override_map(self) -> dict[str, dict[str, Any]]:
+        """推给节点的 model_overrides 线格式 —— 从表里算出来，表才是事实。"""
+        out: dict[str, dict[str, Any]] = {}
+        for row in self.list_model_registry():
+            entry = _override_entry(row)
+            if entry:
+                out[str(row["id"])] = entry
+        return out
+
+    def _import_legacy_model_overrides(self) -> None:
+        """v4→v5：把 runtime.config 里的 model_overrides 一次性搬进 models 表。
+
+        只补空缺，不覆盖已有值，所以重复执行是安全的。
+        """
+        saved = self.get_platform_setting("runtime.config")
+        settings = saved.get("settings") if isinstance(saved, dict) else None
+        overrides = settings.get("model_overrides") if isinstance(settings, dict) else None
+        if not isinstance(overrides, dict) or not overrides:
+            return
+        existing = {str(row["id"]): row for row in self.list_model_registry()}
+        for mid, entry in overrides.items():
+            mid = str(mid or "").strip()
+            if not mid or len(mid) > 190 or not isinstance(entry, dict):
+                continue
+            if _override_entry(existing.get(mid) or {}):
+                continue  # 已经搬过了
+            fields: dict[str, Any] = {}
+            if entry.get("display_name"):
+                fields["display_name_override"] = str(entry["display_name"])[:128]
+            if entry.get("context_window"):
+                try:
+                    fields["context_window"] = int(entry["context_window"])
+                except (TypeError, ValueError):
+                    pass
+            if isinstance(entry.get("efforts"), list):
+                fields["efforts"] = [str(e) for e in entry["efforts"]]
+            if entry.get("default_effort"):
+                fields["default_effort"] = str(entry["default_effort"])[:16]
+            if entry.get("oneshot"):
+                fields["is_oneshot"] = True
+            if fields:
+                self.set_model_attributes(mid, **fields)
 
     def _group_model_ids(self, cur: Any, group_id: str) -> list[str]:
         cur.execute(
@@ -1185,11 +1370,14 @@ class InMemoryControlStore:
                 display = entry.get("display_name") or entry.get("name")
                 row = self.models.get(mid)
                 if row is None:
-                    self.models[mid] = {
+                    row = {
                         "id": mid, "display_name": str(display)[:256] if display else None,
                         "origin": origin, "first_seen_at": now, "last_seen_at": now,
                         "updated_at": now,
                     }
+                    for col in ControlStore.MODEL_ATTRIBUTE_COLUMNS:
+                        row[col] = False if col == "is_oneshot" else None
+                    self.models[mid] = row
                 else:
                     row["display_name"] = str(display)[:256] if display else None
                     row["last_seen_at"] = now
@@ -1199,6 +1387,68 @@ class InMemoryControlStore:
 
     def list_model_registry(self) -> list[dict[str, Any]]:
         return copy.deepcopy(sorted(self.models.values(), key=lambda row: row["id"]))
+
+    MODEL_ATTRIBUTE_COLUMNS = ControlStore.MODEL_ATTRIBUTE_COLUMNS
+
+    def get_model(self, model_id: str) -> dict[str, Any] | None:
+        return self._copy(self.models.get(model_id))
+
+    def set_model_attributes(self, model_id: str, **fields: Any) -> dict[str, Any]:
+        mid = str(model_id or "").strip()
+        if not mid or len(mid) > 190:
+            raise ValueError("model_id is required")
+        unknown = set(fields) - set(self.MODEL_ATTRIBUTE_COLUMNS)
+        if unknown:
+            raise ValueError("unsupported model attributes: " + ", ".join(sorted(unknown)))
+        now = iso_utc()
+        with self._lock:
+            row = self.models.get(mid)
+            if row is None:
+                row = {
+                    "id": mid, "display_name": None, "origin": "manual",
+                    "first_seen_at": now, "last_seen_at": None, "updated_at": now,
+                }
+                for col in self.MODEL_ATTRIBUTE_COLUMNS:
+                    row[col] = False if col == "is_oneshot" else None
+                self.models[mid] = row
+            for key, value in fields.items():
+                if key == "efforts":
+                    row[key] = [str(e) for e in value] if value is not None else None
+                elif key == "is_oneshot":
+                    row[key] = bool(value)
+                else:
+                    row[key] = value
+            row["updated_at"] = now
+            if row.get("is_oneshot"):
+                for other_id, other in self.models.items():
+                    if other_id != mid and other.get("is_oneshot"):
+                        other["is_oneshot"] = False
+                        other["updated_at"] = now
+            return copy.deepcopy(row)
+
+    def clear_model_attributes(self, model_id: str) -> bool:
+        with self._lock:
+            row = self.models.get(model_id)
+            if row is None:
+                return False
+            if str(row.get("origin")) == "manual" and not row.get("last_seen_at"):
+                self.models.pop(model_id)
+                for ids in self.model_group_models.values():
+                    if model_id in ids:
+                        ids.remove(model_id)
+                return True
+            for col in self.MODEL_ATTRIBUTE_COLUMNS:
+                row[col] = False if col == "is_oneshot" else None
+            row["updated_at"] = iso_utc()
+            return True
+
+    def model_override_map(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for row in self.list_model_registry():
+            entry = _override_entry(row)
+            if entry:
+                out[str(row["id"])] = entry
+        return out
 
     def _group_view(self, row: dict[str, Any]) -> dict[str, Any]:
         group = copy.deepcopy(row)

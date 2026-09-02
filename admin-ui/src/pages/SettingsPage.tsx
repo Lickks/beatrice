@@ -387,7 +387,20 @@ export default function SettingsPage() {
     };
   }, [token, savedAuthMode, settings !== null && !hasCatalog(settings, savedAuthMode)]);
 
-  const models = useMemo(() => catalogModels(settings, savedAuthMode), [settings, savedAuthMode]);
+  const models = useMemo(() => {
+    const live = catalogModels(settings, savedAuthMode);
+    // 登记表里有、这次探测没报的模型也列出来（标「最近没见到」）：网关抖一下不该
+    // 让配了覆盖、被分组勾着的模型从管理端凭空消失。按来源过滤，免得两套认证
+    // 模式的模型互相串。
+    const wanted = savedAuthMode === "claude_subscription"
+      ? new Set(["subscription"])
+      : new Set(["gateway", "manual"]);
+    const seen = new Set(live.map((model) => model.id));
+    const missing = registeredModels
+      .filter((row) => !seen.has(row.id) && wanted.has(row.origin || "gateway"))
+      .map((row) => ({ id: row.id, display_name: row.display_name, stale: true } as GlobalCatalogModel));
+    return [...live, ...missing];
+  }, [settings, savedAuthMode, registeredModels]);
   const visibleModels = useMemo(() => {
     const keyword = modelFilter.trim().toLowerCase();
     if (!keyword) return models;
@@ -676,7 +689,7 @@ export default function SettingsPage() {
               const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
               return <button key={model.id} type="button" className={`model-browser-item${model.id === selectedModel?.id ? " active" : ""}`} onClick={() => setSelectedModelId(model.id)}>
                 <span className="model-browser-item-name">{override?.oneshot && <span className="model-browser-star" title="辅助模型">★</span>}{model.display_name || model.name || model.id}</span>
-                <span className="model-browser-item-meta">{shortWindow(windowValue)}</span>
+                <span className="model-browser-item-meta">{model.stale ? "最近没见到" : shortWindow(windowValue)}</span>
               </button>;
             })}
           </div>
@@ -697,6 +710,7 @@ export default function SettingsPage() {
               <div className="model-browser-flags">
                 {isOneshot && <span className="badge strong">辅助模型</span>}
                 {overridden && <span className="badge ok">已覆盖</span>}
+                {selectedModel.stale && <span className="badge warn">最近没见到</span>}
               </div>
             </div>
             <dl className="node-facts">

@@ -317,6 +317,8 @@ export type GlobalCatalogModel = {
   efforts?: string[];
   default_effort?: string | null;
   override?: boolean;
+  // 登记表里有、这次探测没报的模型；管理端仍然列出，客户端目录里没有。
+  stale?: boolean;
 };
 
 export type GlobalModelOverride = {

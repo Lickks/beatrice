@@ -626,3 +626,96 @@ def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
         "gw-opus",
         "gw-flash",
     }
+
+
+# --- models 表：属性与派生的 override 线格式 ---
+
+
+def _mem_store():
+    from awb_server.control_store import InMemoryControlStore
+
+    store = InMemoryControlStore()
+    store.sync_models([{"id": "gw-opus", "name": "GW Opus"}], origin="gateway")
+    return store
+
+
+def test_model_attributes_partial_write_keeps_others() -> None:
+    """只发一个字段不该清掉别的覆盖 —— 「设为辅助模型」是最常见的单字段调用。"""
+    store = _mem_store()
+    store.set_model_attributes("gw-opus", display_name_override="定制名", context_window=200_000)
+    store.set_model_attributes("gw-opus", is_oneshot=True)
+    assert store.model_override_map()["gw-opus"] == {
+        "display_name": "定制名",
+        "context_window": 200_000,
+        "oneshot": True,
+    }
+
+
+def test_model_oneshot_is_exclusive() -> None:
+    store = _mem_store()
+    store.sync_models([{"id": "gw-flash"}], origin="gateway")
+    store.set_model_attributes("gw-opus", is_oneshot=True)
+    store.set_model_attributes("gw-flash", is_oneshot=True)
+    flagged = [mid for mid, ov in store.model_override_map().items() if ov.get("oneshot")]
+    assert flagged == ["gw-flash"]
+
+
+def test_manual_model_row_exists_without_probe() -> None:
+    """手工添加的模型直接落一行，不用等目录刷新就能被分组勾上。"""
+    store = _mem_store()
+    store.set_model_attributes("hand-added", context_window=128_000)
+    assert [row["id"] for row in store.list_model_registry()] == ["gw-opus", "hand-added"]
+    group = store.create_model_group(name="g")
+    assert store.set_model_group_models(group["id"], ["hand-added"])["model_ids"] == ["hand-added"]
+
+
+def test_clear_attributes_drops_unprobed_manual_row_only() -> None:
+    """删配置：探测到过的模型回到探测值留着行，纯手工加的整行删掉。"""
+    store = _mem_store()
+    store.set_model_attributes("gw-opus", display_name_override="定制名")
+    store.set_model_attributes("hand-added", context_window=128_000)
+
+    assert store.clear_model_attributes("hand-added") is True
+    assert [row["id"] for row in store.list_model_registry()] == ["gw-opus"]
+
+    assert store.clear_model_attributes("gw-opus") is True
+    assert [row["id"] for row in store.list_model_registry()] == ["gw-opus"]
+    assert store.model_override_map() == {}
+
+
+def test_probe_never_clobbers_attributes_or_drops_rows() -> None:
+    """探测只 upsert：不碰管理端覆盖，也不删这次没探到的行。"""
+    store = _mem_store()
+    store.set_model_attributes("gw-opus", display_name_override="定制名")
+    store.sync_models([{"id": "gw-new"}], origin="gateway")
+    assert {row["id"] for row in store.list_model_registry()} == {"gw-opus", "gw-new"}
+    assert store.model_override_map()["gw-opus"]["display_name"] == "定制名"
+
+
+def test_legacy_override_import_is_idempotent() -> None:
+    """v4→v5 搬迁：从 runtime.config 读旧 JSON 补进表，重复跑不覆盖已有值。"""
+    from awb_server.control_store import ControlStore, InMemoryControlStore
+
+    store = InMemoryControlStore()
+    store.sync_models([{"id": "gw-opus"}], origin="gateway")
+    store.set_platform_setting("runtime.config", {"settings": {"model_overrides": {
+        "gw-opus": {"display_name": "旧名", "context_window": 200_000},
+        "hand-added": {"context_window": 128_000, "oneshot": True},
+    }}})
+
+    # 搬迁逻辑只依赖 Protocol 上的几个方法，在内存实现上照跑。
+    ControlStore._import_legacy_model_overrides(store)
+    assert store.model_override_map() == {
+        "gw-opus": {"display_name": "旧名", "context_window": 200_000},
+        "hand-added": {"context_window": 128_000, "oneshot": True},
+    }
+    # 手工模型有了真行，来源标 manual
+    assert {row["id"]: row["origin"] for row in store.list_model_registry()} == {
+        "gw-opus": "gateway",
+        "hand-added": "manual",
+    }
+
+    # 再跑一次不覆盖：先改掉一个值，搬迁不应把它改回去
+    store.set_model_attributes("gw-opus", display_name_override="新名")
+    ControlStore._import_legacy_model_overrides(store)
+    assert store.model_override_map()["gw-opus"]["display_name"] == "新名"
