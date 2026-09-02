@@ -72,6 +72,8 @@ export type ControlPlaneOperator = {
   unix_gid?: number | null;
   workspace_count?: number;
   session_count?: number;
+  model_group_id?: string | null;
+  model_group_name?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
 };

@@ -2669,6 +2669,31 @@ button.release-link:hover:not(:disabled) {
   }
 }
 
+/* 配置引导：模型分组页顶部的三步说明 */
+.setup-steps {
+  margin: .4rem 0 .8rem;
+  padding-left: 1.2rem;
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.9;
+}
+
+/* 勾选项主标题 + 灰色副行（模型 id / 现属分组） */
+label.checkbox-inline.picker-row {
+  align-items: flex-start;
+  min-width: 15rem;
+}
+
+label.checkbox-inline.picker-row > span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.picker-sub {
+  font-size: 11px;
+}
+
 .model-group-picker {
   display: flex;
   flex-wrap: wrap;

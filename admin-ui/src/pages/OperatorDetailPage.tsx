@@ -71,7 +71,7 @@ export default function OperatorDetailPage() {
       const currentGroupId = String((operator as AdminData).model_group_id || "");
       const current = groups.find((group) => group.id === currentGroupId);
       return <section className="panel"><h3>模型分组</h3>
-        <p className="muted">决定这个账号在客户端能看到、能用哪些模型。不挂分组的账号落到平台默认分组；没设默认分组就是能看到全部模型。分组在「平台设置 → 模型与认证」里维护。</p>
+        <p className="muted">决定这个账号在客户端能看到、能用哪些模型。不挂分组的账号落到平台默认分组；没设默认分组就是能看到全部模型。分组本身在「平台设置 → 模型分组」里维护，那里也能一次挂多个账号。</p>
         <p>当前：<b>{current ? current.name : "未挂分组（按平台默认分组）"}</b>{current && !current.model_ids?.length && <span className="badge danger" style={{ marginLeft: ".5rem" }}>该分组是空清单，此账号没有模型可用</span>}</p>
         {current?.model_ids?.length ? <p className="muted">可用模型：{current.model_ids.map((id) => <code key={id} style={{ marginRight: ".4rem" }}>{id}</code>)}</p> : null}
         <div className="row">

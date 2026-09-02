@@ -8,6 +8,9 @@ import {
   listModelGroups,
   setDefaultModelGroup,
   listClientReleases,
+  listOperators,
+  setOperatorModelGroup,
+  type ControlPlaneOperator,
   refreshGlobalModelCatalog,
   setGlobalModelOneshot,
   setGlobalModelOverride,
@@ -28,7 +31,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
 import { IconPlay, IconRefresh } from "../icons";
 
-type TabId = "overview" | "connection" | "models" | "policy" | "storage";
+type TabId = "overview" | "connection" | "models" | "groups" | "policy" | "storage";
 type ModelTestView = { ok: boolean; message: string; latencyMs?: number };
 
 type FormState = {
@@ -53,6 +56,7 @@ type FormState = {
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "overview", label: "总览" },
   { id: "models", label: "模型与认证" },
+  { id: "groups", label: "模型分组" },
   { id: "connection", label: "连接" },
   { id: "policy", label: "运行策略" },
   { id: "storage", label: "安全与存储" },
@@ -229,6 +233,9 @@ export default function SettingsPage() {
   const [groupDescription, setGroupDescription] = useState("");
   const [groupModelIds, setGroupModelIds] = useState<string[]>([]);
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState<ModelGroup | null>(null);
+  const [operators, setOperators] = useState<ControlPlaneOperator[]>([]);
+  const [membersGroup, setMembersGroup] = useState<ModelGroup | null>(null);
+  const [memberIds, setMemberIds] = useState<string[]>([]);
 
   const loadGroups = useCallback(async () => {
     if (!token) return;
@@ -242,6 +249,42 @@ export default function SettingsPage() {
       setGroupsError(`模型分组读取失败：admin_model_group_list · ${errorMessage(loadError)}`);
     }
   }, [token]);
+
+  const loadOperators = useCallback(async () => {
+    if (!token) return;
+    try {
+      setOperators(await listOperators(token));
+    } catch (loadError) {
+      setGroupsError(`账号列表读取失败：admin_operator_list · ${errorMessage(loadError)}`);
+    }
+  }, [token]);
+
+  const openMembers = (group: ModelGroup) => {
+    setMembersGroup(group);
+    setMemberIds(operators.filter((op) => op.model_group_id === group.id).map((op) => op.id));
+  };
+
+  const saveMembers = async () => {
+    if (!token || !membersGroup) return;
+    const before = new Set(operators.filter((op) => op.model_group_id === membersGroup.id).map((op) => op.id));
+    const after = new Set(memberIds);
+    const changes = operators.filter((op) => before.has(op.id) !== after.has(op.id));
+    setBusy(true);
+    setGroupsError("");
+    try {
+      for (const op of changes) {
+        await setOperatorModelGroup(token, op.id, after.has(op.id) ? membersGroup.id : null);
+      }
+      setMembersGroup(null);
+      setNotice(changes.length ? `分组 ${membersGroup.name} 的成员已更新（${changes.length} 个账号）` : "成员没有变化");
+      await Promise.all([loadGroups(), loadOperators()]);
+    } catch (saveError) {
+      setGroupsError(`成员保存失败：admin_operator_set_model_group · ${errorMessage(saveError)}`);
+      await Promise.all([loadGroups(), loadOperators()]);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const resetGroupForm = () => {
     setGroupOpen(false);
@@ -351,6 +394,7 @@ export default function SettingsPage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadGroups(); }, [loadGroups]);
+  useEffect(() => { if (tab === "groups") void loadOperators(); }, [tab, loadOperators]);
 
   const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
 
@@ -408,6 +452,12 @@ export default function SettingsPage() {
   }, [models, modelFilter]);
   // 选中项跟着列表走：刷新目录、切认证模式后原来那个 id 可能已经没了，直接退回第一个。
   const selectedModel = visibleModels.find((model) => model.id === selectedModelId) || visibleModels[0];
+  const defaultGroup = groups.find((group) => group.id === defaultGroupId) || null;
+  // 分组表和弹窗都按人看得懂的名字列模型，裸 id 只在需要区分时作副行。
+  const modelLabel = (id: string) =>
+    settings?.model_overrides?.[id]?.display_name
+    || registeredModels.find((model) => model.id === id)?.display_name
+    || id;
   const modelCatalogMeta = catalogMeta(settings);
   const editingClaudeModel = isClaudeModelId(modelId);
   const catalogModeMismatch = Boolean(
@@ -669,7 +719,7 @@ export default function SettingsPage() {
       </div>}
       <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
       <p className="muted">{isGatewayMode ? "网关只用于开发联调。保存后下方目录只显示网关模型。" : "生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再保存为节点订阅认证。凭据不在这里填写。"}</p></form>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}客户端看得到哪些模型由「模型分组」决定，在账号页把用户挂到分组上。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}这里只管平台探得到哪些模型、模型长什么样；具体谁能用哪些，在「模型分组」页配。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
       {hasCatalog(settings, savedAuthMode) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
@@ -731,24 +781,53 @@ export default function SettingsPage() {
         })()}</div>
       </div>
     </section>
-    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型分组</h3><p className="muted">每个分组勾一批模型，再到账号页把用户挂上去。没挂分组的账号落到下面的默认分组；没设默认分组就是能看到全部模型。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
+    </>}
+
+    {tab === "groups" && <>
+      <section className="panel"><h3>三步配完</h3>
+        <ol className="setup-steps">
+          <li>到「模型与认证」点<b>刷新模型目录</b>。探到的模型才会登记进来，下面才勾得到。</li>
+          <li>在这里<b>新建分组</b>，勾上允许这批人用的模型。</li>
+          <li>把账号<b>挂到分组</b>上（下表「账号」列点「管理成员」），剩下没挂组的人由<b>默认分组</b>兜住。</li>
+        </ol>
+        <p className="muted">分组只决定客户端能看到、能选哪些模型。改完对新拉取的目录生效；已经开着的会话仍带着原来选中的模型，用户重开会话或重新选模型后才受新分组约束。</p>
+      </section>
       {groupsError && <p className="err">{groupsError}</p>}
-      <div className="row" style={{ marginBottom: ".8rem" }}><label style={{ maxWidth: 360, flex: 1 }}>默认分组
-        <select value={defaultGroupId} disabled={busy} onChange={(event) => void changeDefaultGroup(event.target.value)}>
-          <option value="">不设（没挂组的账号看到全部模型）</option>
-          {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-        </select>
-      </label><p className="muted" style={{ flex: 2, margin: 0 }}>设了之后，没单独挂组的账号一律按这个分组算。想把某个模型对所有人藏掉，就得先设一个默认分组，否则没挂组的人照样看得到。</p></div>
-      <div className="table-wrap"><table><thead><tr><th>分组</th><th>模型</th><th>账号数</th><th>操作</th></tr></thead><tbody>
-        {groups.map((group) => <tr key={group.id}>
-          <td><b>{group.name}</b>{group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}</td>
-          <td>{group.model_ids?.length ? group.model_ids.map((id) => <code key={id} style={{ marginRight: ".4rem" }}>{id}</code>) : <span className="badge danger">空清单，挂上的账号无模型可用</span>}</td>
-          <td>{group.user_count ?? 0}</td>
-          <td><button type="button" className="secondary sm" disabled={busy} onClick={() => editGroup(group)}>编辑</button> <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteGroup(group)}>删除</button></td>
-        </tr>)}
-        {!groups.length && <tr><td colSpan={4}><div className="empty">还没有分组，所有账号都能看到目录里的全部模型</div></td></tr>}
-      </tbody></table></div>
-    </section>
+      <section className="panel"><h3>默认分组</h3>
+        <p>{defaultGroup
+          ? <>没单独挂组的账号，按 <b>{defaultGroup.name}</b> 算 —— 能看到 <b>{defaultGroup.model_ids?.length || 0}</b> 个模型。</>
+          : <>没设默认分组：<b>没挂组的账号能看到目录里的全部模型</b>。想把某个模型对所有人藏掉，得先设一个默认分组。</>}</p>
+        <div className="row"><label style={{ maxWidth: 360, flex: 1 }}>默认分组
+          <select value={defaultGroupId} disabled={busy} onChange={(event) => void changeDefaultGroup(event.target.value)}>
+            <option value="">不设（没挂组的账号看到全部模型）</option>
+            {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+          </select>
+        </label></div>
+      </section>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>分组</h3><p className="muted">共 {groups.length} 个分组，{registeredModels.length} 个已登记模型。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
+        <div className="table-wrap"><table><thead><tr><th style={{ width: "22%" }}>分组</th><th>允许的模型</th><th style={{ width: "16%" }}>账号</th><th style={{ width: "16%" }}>操作</th></tr></thead><tbody>
+          {groups.map((group) => <tr key={group.id}>
+            <td><b>{group.name}</b>{group.id === defaultGroupId && <span className="badge strong" style={{ marginLeft: ".4rem" }}>默认</span>}{group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}</td>
+            <td>{group.model_ids?.length ? group.model_ids.map((id) => <span key={id} className="effort-chip">{modelLabel(id)}</span>) : <span className="badge danger">空清单，挂上的账号无模型可用</span>}</td>
+            <td>{group.user_count ?? 0} 个 <button type="button" className="secondary sm" disabled={busy} onClick={() => openMembers(group)}>管理成员</button></td>
+            <td><button type="button" className="secondary sm" disabled={busy} onClick={() => editGroup(group)}>编辑</button> <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteGroup(group)}>删除</button></td>
+          </tr>)}
+          {!groups.length && <tr><td colSpan={4}><div className="empty">还没有分组，所有账号都能看到目录里的全部模型</div></td></tr>}
+        </tbody></table></div>
+      </section>
+      <section className="panel"><h3>账号当前归属</h3>
+        <div className="table-wrap"><table><thead><tr><th>账号</th><th>模型分组</th><th>实际可用模型</th></tr></thead><tbody>
+          {operators.map((operator) => {
+            const effective = operator.model_group_id ? groups.find((group) => group.id === operator.model_group_id) : defaultGroup;
+            return <tr key={operator.id}>
+              <td><Link className="link" to={`/operators/${encodeURIComponent(operator.id)}`}>{operator.username}</Link></td>
+              <td>{operator.model_group_name || (defaultGroup ? <span className="muted">未挂组 · 按默认</span> : <span className="muted">未挂组</span>)}</td>
+              <td>{effective ? (effective.model_ids?.length ? `${effective.model_ids.length} 个` : <span className="badge danger">无模型可用</span>) : <span className="muted">全部模型</span>}</td>
+            </tr>;
+          })}
+          {!operators.length && <tr><td colSpan={3}><div className="empty">还没有账号</div></td></tr>}
+        </tbody></table></div>
+      </section>
     </>}
 
     {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
@@ -765,12 +844,22 @@ export default function SettingsPage() {
         <div className="row"><label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label><label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label></div>
         <label style={{ display: "block", marginTop: ".8rem" }}>这个分组能用的模型
           <div className="model-group-picker">
-            {registeredModels.map((model) => <label key={model.id} className="checkbox-inline"><input type="checkbox" checked={groupModelIds.includes(model.id)} onChange={() => setGroupModelIds((current) => current.includes(model.id) ? current.filter((item) => item !== model.id) : [...current, model.id])} /><span className="mono">{model.id}</span></label>)}
+            {registeredModels.map((model) => <label key={model.id} className="checkbox-inline picker-row"><input type="checkbox" checked={groupModelIds.includes(model.id)} onChange={() => setGroupModelIds((current) => current.includes(model.id) ? current.filter((item) => item !== model.id) : [...current, model.id])} /><span><span>{modelLabel(model.id)}</span>{modelLabel(model.id) !== model.id && <span className="mono muted picker-sub">{model.id}</span>}</span></label>)}
             {!registeredModels.length && <p className="muted">模型登记表还是空的。先在上面「刷新模型目录」探测一次，探到的模型会登记进来。</p>}
           </div>
         </label>
         <p className="muted">一个模型都不勾 = 挂上这个分组的账号没有模型可用。</p>
       </form>
+    </Modal>
+    <Modal open={membersGroup !== null} title={`管理分组成员 · ${membersGroup?.name || ""}`} onClose={() => setMembersGroup(null)} footer={<><button type="button" className="secondary" onClick={() => setMembersGroup(null)}>取消</button><button type="button" disabled={busy} onClick={() => void saveMembers()}>{busy ? "保存中..." : "保存成员"}</button></>}>
+      <p className="muted">勾上的账号挂到这个分组；取消勾选等于摘掉分组，回到{defaultGroup && defaultGroup.id !== membersGroup?.id ? `默认分组「${defaultGroup.name}」` : "全部模型"}。挂在别的分组上的账号会被改挂过来。</p>
+      <div className="model-group-picker">
+        {operators.map((operator) => {
+          const otherGroup = operator.model_group_id && operator.model_group_id !== membersGroup?.id ? operator.model_group_name || operator.model_group_id : "";
+          return <label key={operator.id} className="checkbox-inline picker-row"><input type="checkbox" checked={memberIds.includes(operator.id)} onChange={() => setMemberIds((current) => current.includes(operator.id) ? current.filter((item) => item !== operator.id) : [...current, operator.id])} /><span><span>{operator.username}</span>{otherGroup && <span className="muted picker-sub">现属 {otherGroup}</span>}</span></label>;
+        })}
+        {!operators.length && <p className="muted">还没有账号。</p>}
+      </div>
     </Modal>
     <ConfirmDialog open={confirmDeleteGroup !== null} title={`删除分组 ${confirmDeleteGroup?.name || ""}？`} body={<p className="muted">挂在这个分组上的 {confirmDeleteGroup?.user_count ?? 0} 个账号会回到「没挂组」，也就是能看到目录里的全部模型。</p>} confirmLabel="删除分组" danger busy={busy} onConfirm={() => { if (confirmDeleteGroup) void removeGroup(confirmDeleteGroup); }} onCancel={() => setConfirmDeleteGroup(null)} />
     <ConfirmDialog open={confirmDeleteModel !== null} title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`} body={<p className="muted">删除后恢复目录上报的默认值。</p>} confirmLabel="删除配置" danger busy={busy} onConfirm={() => { if (confirmDeleteModel) void deleteModel(confirmDeleteModel); }} onCancel={() => setConfirmDeleteModel(null)} />

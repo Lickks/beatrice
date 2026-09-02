@@ -131,7 +131,7 @@ export default function OperatorsPage() {
         <table>
           <thead>
             <tr>
-              <th>账号</th><th>状态</th><th>归属节点</th><th>Unix 身份</th><th>工作区</th>
+              <th>账号</th><th>状态</th><th>归属节点</th><th>模型分组</th><th>Unix 身份</th><th>工作区</th>
               <th>会话</th><th>Control sessions</th><th>最近活动</th><th>创建时间</th>
             </tr>
           </thead>
@@ -150,6 +150,7 @@ export default function OperatorsPage() {
                       </Link>
                     ) : <span className="badge danger">未分配</span>}
                   </td>
+                  <td>{operator.model_group_name || <span className="muted">未挂组</span>}</td>
                   <td className="muted">
                     {operator.unix_user ? `${operator.unix_user}(${operator.unix_uid ?? "?"})` : "未 provision"}
                   </td>
@@ -161,7 +162,7 @@ export default function OperatorsPage() {
                 </tr>
               );
             })}
-            {!rows.length && <tr><td colSpan={9}><div className="empty">暂无账号。</div></td></tr>}
+            {!rows.length && <tr><td colSpan={10}><div className="empty">暂无账号。</div></td></tr>}
           </tbody>
         </table>
       </div>
