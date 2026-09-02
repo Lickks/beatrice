@@ -350,6 +350,76 @@ export async function writeFile(
   });
 }
 
+/** Staging suffix for uploads; a dropped link leaves this, never a half target. */
+const UPLOAD_TMP_SUFFIX = '.beatrice-upload';
+
+/** Parent directory of an absolute POSIX path (`/a/b/c.txt` → `/a/b`). */
+function parentDir(abs: string): string {
+  const cut = abs.lastIndexOf('/');
+  return cut > 0 ? abs.slice(0, cut) : '/';
+}
+
+/** `mkdir -p` in one round trip — recursing over SFTP costs one per level. */
+export async function mkdirp(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+): Promise<{ path: string }> {
+  const dir = requireAbsolute(path);
+  const run = await pool.exec(host, `mkdir -p -- ${shellQuote(dir)}`);
+  if (run.exitCode !== 0) {
+    throw new SshDiagError(
+      'INTERNAL',
+      `remote mkdir failed: ${run.stderr.trim() || `exit ${run.exitCode}`}`,
+    );
+  }
+  return { path: dir };
+}
+
+/**
+ * Write one byte range of an upload into a staging file, renaming it over the
+ * target on the last chunk. Binary-safe (bytes, not utf8) and size-unbounded,
+ * which is what `writeFile` above is not — that one is the text editor's save.
+ *
+ * Stateless on purpose: each call opens the staging file itself, so a dropped
+ * connection mid-upload leaves a `.beatrice-upload` sibling and nothing else,
+ * and the retry starts from offset 0 with a fresh `w` open.
+ *
+ * ponytail: opens/closes the staging handle per chunk (3 extra round trips per
+ * chunk). Cache the handle keyed by staging path if upload speed matters.
+ */
+export async function writeFileChunk(
+  pool: SshPool,
+  host: HostEntry,
+  path: string,
+  data: Buffer,
+  offset: number,
+  last: boolean,
+): Promise<{ path: string; bytes: number; done: boolean }> {
+  const target = requireAbsolute(path);
+  const tmp = `${target}${UPLOAD_TMP_SUFFIX}`;
+  if (offset === 0) await mkdirp(pool, host, parentDir(target));
+  return pool.withSftp(host, async (sftp) => {
+    const handle = await sftpCall<Buffer>((cb) =>
+      sftp.open(tmp, offset === 0 ? 'w' : 'r+', cb as never),
+    );
+    try {
+      if (data.length > 0) {
+        await sftpCall<number>((cb) =>
+          sftp.write(handle, data, 0, data.length, offset, cb as never),
+        );
+      }
+    } finally {
+      await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
+    }
+    if (!last) return { path: target, bytes: data.length, done: false };
+    // SFTP rename fails when the target exists on many servers; remove first.
+    await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => {});
+    await sftpCall<void>((cb) => sftp.rename(tmp, target, cb as never));
+    return { path: target, bytes: data.length, done: true };
+  });
+}
+
 /** Search file contents, preferring the remote's ripgrep when it has one. */
 export async function grep(
   pool: SshPool,

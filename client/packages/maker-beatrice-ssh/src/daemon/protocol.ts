@@ -25,6 +25,10 @@ export type DaemonOp =
   /** One byte range of a file, base64 — binary-safe transport for downloads. */
   | 'fs_read_chunk'
   | 'fs_write'
+  /** One byte range of an upload, base64 — binary-safe, size-unbounded. */
+  | 'fs_write_chunk'
+  /** `mkdir -p` on the remote (upload of an empty folder). */
+  | 'fs_mkdir'
   /** Content search, using the remote's ripgrep when present. */
   | 'fs_grep'
   /** Open an interactive shell; output arrives as unsolicited pushes. */

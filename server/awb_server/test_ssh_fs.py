@@ -91,6 +91,64 @@ class SshFsForwardingTests(unittest.TestCase):
         self.router.ssh_fs_write(self.ctx, {"host": "web-1", "path": "/a", "content": "hi"})
         self.assertEqual(self.calls[0], ("fs_write", {"host": "web-1", "path": "/a", "content": "hi"}))
 
+    def test_upload_ops_are_gated_by_the_admin_switch(self) -> None:
+        """Upload writes need the platform switch; the editor's save does not."""
+        from awb_server import platform_settings as ps
+
+        original = ps.ssh_upload_enabled
+        ps.ssh_upload_enabled = lambda: False  # type: ignore[assignment]
+        try:
+            for method, params in (
+                (self.router.ssh_fs_write_chunk, {"data_b64": "aGk=", "offset": 0, "last": True}),
+                (self.router.ssh_fs_mkdir, {}),
+            ):
+                with self.assertRaises(RpcError) as raised:
+                    method(self.ctx, {"host": "web-1", "path": "/srv/app/a.bin", **params})
+                self.assertEqual(raised.exception.code, "ssh_upload_disabled")
+            self.assertEqual(self.calls, [])
+
+            # The text save stays open — it is not an upload.
+            self.router.ssh_fs_write(self.ctx, {"host": "web-1", "path": "/a", "content": "hi"})
+            self.assertEqual(self.calls[0][0], "fs_write")
+        finally:
+            ps.ssh_upload_enabled = original  # type: ignore[assignment]
+
+    def test_write_chunk_forwards_bytes_when_enabled(self) -> None:
+        from awb_server import platform_settings as ps
+
+        original = ps.ssh_upload_enabled
+        ps.ssh_upload_enabled = lambda: True  # type: ignore[assignment]
+        try:
+            self.router.ssh_fs_write_chunk(
+                self.ctx,
+                {
+                    "host": "web-1",
+                    "path": "/srv/app/a.bin",
+                    "data_b64": "aGk=",
+                    "offset": 4,
+                    "last": True,
+                },
+            )
+            self.router.ssh_fs_mkdir(self.ctx, {"host": "web-1", "path": "/srv/app/empty"})
+        finally:
+            ps.ssh_upload_enabled = original  # type: ignore[assignment]
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "fs_write_chunk",
+                    {
+                        "host": "web-1",
+                        "path": "/srv/app/a.bin",
+                        "data_b64": "aGk=",
+                        "offset": 4,
+                        "last": True,
+                    },
+                ),
+                ("fs_mkdir", {"host": "web-1", "path": "/srv/app/empty"}),
+            ],
+        )
+
     def test_grep_forwards_pattern(self) -> None:
         self.router.ssh_fs_grep(
             self.ctx, {"host": "web-1", "path": "/srv", "pattern": "boom", "max_matches": 10}

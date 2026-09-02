@@ -155,3 +155,55 @@ describe('useWorkdirUpload oversize rejection', () => {
     expect(text).toContain('超出');
   });
 });
+
+/**
+ * SSH 项目往的是用户自己的远程机器,平台管理员没打开开关时上传入口必须消失。
+ * 两种工作目录都要覆盖:只测 ssh:// 会漏掉「把 AWB 也一起关掉」这种回归。
+ */
+describe('useWorkdirUpload ssh gating', () => {
+  const tree = { refresh: vi.fn(), expandToPath: vi.fn() };
+  const rpc = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.onUploadProgress.mockReturnValue(vi.fn());
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dialog: { showOpenFile: mocks.showOpenFile },
+      fileBrowser: { onUploadProgress: mocks.onUploadProgress, uploadLocal: mocks.uploadLocal },
+      awb: { rpc },
+    };
+  });
+
+  it('allows upload without asking for awb:// and local workdirs', async () => {
+    for (const workdir of ['awb://ws', 'C:/repo']) {
+      const { result } = renderHook(() => useWorkdirUpload({ workdir, tree }));
+      await waitFor(() => expect(result.current.canUpload).toBe(true));
+    }
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('allows upload for ssh:// only when the platform switch is on', async () => {
+    rpc.mockResolvedValue({ result: { ssh_upload_enabled: true } });
+    const { result } = renderHook(() =>
+      useWorkdirUpload({ workdir: 'ssh://web-1/srv/app', remoteHostId: 'web-1', tree }),
+    );
+    await waitFor(() => expect(result.current.canUpload).toBe(true));
+    expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'claude-code' });
+  });
+
+  it('hides upload for ssh:// when the switch is off or the lookup fails', async () => {
+    for (const outcome of [
+      () => rpc.mockResolvedValue({ result: { ssh_upload_enabled: false } }),
+      () => rpc.mockResolvedValue({ result: {} }),
+      () => rpc.mockRejectedValue(new Error('offline')),
+    ]) {
+      rpc.mockReset();
+      outcome();
+      const { result } = renderHook(() =>
+        useWorkdirUpload({ workdir: 'ssh://web-1/srv/app', remoteHostId: 'web-1', tree }),
+      );
+      await waitFor(() => expect(rpc).toHaveBeenCalled());
+      expect(result.current.canUpload).toBe(false);
+    }
+  });
+});

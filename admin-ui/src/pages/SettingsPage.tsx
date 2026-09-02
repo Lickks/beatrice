@@ -43,6 +43,7 @@ type FormState = {
   sessionIdleMinutes: string;
   reapIntervalSeconds: string;
   uploadMaxMb: string;
+  uploadSshEnabled: boolean;
   workspaceQuotaEnabled: boolean;
   workspaceQuotaMb: string;
   tokenQuotaM: string;
@@ -114,6 +115,7 @@ function toForm(settings: ControlSettings): FormState {
     sessionIdleMinutes: String(Math.round((settings.ccmgr?.session_idle_ms ?? 1_800_000) / 60_000)),
     reapIntervalSeconds: String(Math.round((settings.ccmgr?.idle_reap_interval_ms ?? 60_000) / 1000)),
     uploadMaxMb: String(Math.round((settings.upload?.max_bytes ?? 500 * 1024 * 1024) / 1024 / 1024)),
+    uploadSshEnabled: settings.upload?.ssh_enabled === true,
     workspaceQuotaEnabled: settings.workspace?.quota_enabled === true,
     workspaceQuotaMb: String(Math.round((settings.workspace?.quota_bytes ?? 5 * 1024 * 1024 * 1024) / 1024 / 1024)),
     tokenQuotaM: String((settings.token_quota?.quota_5h ?? 0) / 1e6),
@@ -537,6 +539,7 @@ export default function SettingsPage() {
     try {
       void save({
         upload_max_bytes: Math.round(positiveNumber(form.uploadMaxMb, "上传上限") * 1024 * 1024),
+        upload_ssh_enabled: form.uploadSshEnabled,
         workspace_quota_enabled: form.workspaceQuotaEnabled,
         workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
         token_quota_5h: Math.round(Number(form.tokenQuotaM) * 1e6),
@@ -837,6 +840,8 @@ export default function SettingsPage() {
       </form>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
+      <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.uploadSshEnabled} onChange={(event) => setField("uploadSshEnabled", event.target.checked)} />允许上传到 SSH 项目</label></div>
+      <p className="muted">开启后，SSH 项目的文件树可以把本机文件上传到那台远程机器；关闭时上传入口不显示，服务端也会拒绝。</p>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label><label>默认 token 额度（百万/5 小时，0 为不限）<input type="number" min="0" step="0.1" value={form.tokenQuotaM} onChange={(event) => setField("tokenQuotaM", event.target.value)} /></label></div>
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}

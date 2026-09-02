@@ -1099,7 +1099,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 "session_idle_ms": values.get("ccmgr_session_idle_ms"),
                 "idle_reap_interval_ms": values.get("ccmgr_idle_reap_interval_ms"),
             },
-            "upload": {"max_bytes": values.get("upload_max_bytes")},
+            "upload": {
+                "max_bytes": values.get("upload_max_bytes"),
+                "ssh_enabled": bool(values.get("upload_ssh_enabled")),
+            },
             "workspace": {
                 "quota_enabled": values.get("workspace_quota_enabled"),
                 "quota_bytes": values.get("workspace_quota_bytes"),

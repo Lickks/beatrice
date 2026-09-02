@@ -155,6 +155,22 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertEqual(ps.oneshot_model(), "lite-a")
         self.assertEqual(ps.snapshot()["oneshot"]["model"], "lite-a")
 
+    def test_ssh_upload_defaults_off_and_db_override(self) -> None:
+        # 默认关:目标是别人的机器,要管理员明确打开
+        self.assertFalse(ps.ssh_upload_enabled())
+        self.assertFalse(ps.snapshot()["upload"]["ssh_enabled"])
+        ps.apply_patch({"upload_ssh_enabled": True}, actor="admin")
+        self.assertTrue(ps.ssh_upload_enabled())
+        snap = ps.snapshot()
+        self.assertTrue(snap["upload"]["ssh_enabled"])
+        self.assertEqual(snap["sources"]["upload_ssh_enabled"], "db")
+        ps.apply_to_environ()
+        self.assertEqual(os.environ.get("AWB_UPLOAD_SSH_ENABLED"), "true")
+        ps.apply_patch({"upload_ssh_enabled": False}, actor="admin")
+        self.assertFalse(ps.ssh_upload_enabled())
+        ps.apply_to_environ()
+        self.assertEqual(os.environ.get("AWB_UPLOAD_SSH_ENABLED"), "false")
+
     def test_upload_max_bytes_default_and_db_override(self) -> None:
         # 默认 500MB
         self.assertEqual(ps.upload_max_bytes(), 500 * 1024 * 1024)

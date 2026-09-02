@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SSH_WORKDIR_SCHEME } from '@/../shared/awbProfile';
 import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
 import { createLogger } from '@/lib/logger';
 import { toast } from '@/lib/toast';
@@ -54,8 +55,35 @@ export function useWorkdirUpload({
 }: UseWorkdirUploadOptions) {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<WorkdirUploadProgress | null>(null);
+  // SSH 项目往的是别人的机器,平台管理员没打开开关就当没有上传这回事——入口
+  // 直接不给,而不是让用户点了才吃一个报错。AWB / 本机工作区一律可传。
+  const [canUpload, setCanUpload] = useState(!workdir.startsWith(SSH_WORKDIR_SCHEME));
   const activeUploadIdRef = useRef<string | null>(null);
   const isUploading = progress !== null;
+
+  useEffect(() => {
+    if (!workdir.startsWith(SSH_WORKDIR_SCHEME)) {
+      setCanUpload(true);
+      return;
+    }
+    let live = true;
+    setCanUpload(false);
+    void (async () => {
+      try {
+        const awb = window.electronAPI.awb;
+        if (!awb) return;
+        const { result } = await awb.rpc('agent_capabilities', { agent: 'claude-code' });
+        const enabled = (result as { ssh_upload_enabled?: unknown } | null)?.ssh_upload_enabled;
+        if (live) setCanUpload(enabled === true);
+      } catch (error) {
+        // 问不到就当没开:多藏一个菜单项,好过点下去报错。
+        log.warn('ssh upload capability lookup failed', { error: String(error) });
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [workdir]);
 
   useEffect(() => window.electronAPI.fileBrowser.onUploadProgress((event) => {
     if (event.uploadId !== activeUploadIdRef.current || event.workdir !== workdir) return;
@@ -218,5 +246,5 @@ export function useWorkdirUpload({
     [runUpload],
   );
 
-  return { uploadFiles, uploadFolder, uploadPaths, progress, isUploading };
+  return { uploadFiles, uploadFolder, uploadPaths, progress, isUploading, canUpload };
 }

@@ -99,13 +99,34 @@ import {
   isSshWorkdir,
   parseSshWorkdir,
   resolveSshWorkdir,
+  sshCreateFolder,
   sshDownloadFile,
   sshListDir,
   sshReadFile,
   sshScanTree,
   sshStat,
+  sshUploadFile,
   sshWriteFile,
 } from '../awb/sshFsBridge.js';
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * SSH 上传失败的两种「不是用户的错」翻译成人话:管理端关着开关,以及执行节点
+ * 还是旧版本(没有 fs_write_chunk)。其余原样透出。
+ */
+function describeSshUploadError(err: unknown): string {
+  const text = errorText(err);
+  if (/ssh_upload_disabled|disabled by the platform admin/i.test(text)) {
+    return '平台管理员未开启「允许上传到 SSH 项目」,无法上传到远程机器';
+  }
+  if (/unknown method|unknown op/i.test(text)) {
+    return '当前 Beatrice Server 版本还不支持上传到 SSH 项目,请让管理员升级服务端';
+  }
+  return text;
+}
 
 function sshProjectWorkdir(
   workdir: string | null | undefined,
@@ -1189,15 +1210,14 @@ export function registerFileBrowserIpc(): void {
       // detect awb:// workdir so a missing host id cannot fall through to
       // local copyFile (which would create a bogus empty tree).
       const sshWorkdir = sshProjectWorkdir(args.workdir, args.remoteHostId);
-      if (sshWorkdir) {
-        return { ok: false as const, message: 'Upload to SSH projects is not supported yet' };
-      }
       const isAwb =
         isAwbRemoteHostId(args.remoteHostId) ||
         (typeof args.workdir === 'string' &&
           args.workdir.trim().toLowerCase().startsWith('awb://'));
       // Server 上传上限(Web 管理端可配置 upload.max_bytes), 打包/单文件统一用。
-      const uploadMax = isAwb ? await getAwbUploadMaxBytes() : AWB_UPLOAD_MAX_BYTES;
+      // SSH 项目的字节不落 Server, 但同一条上限对用户是同一个概念, 沿用不另立。
+      const uploadMax =
+        isAwb || sshWorkdir ? await getAwbUploadMaxBytes() : AWB_UPLOAD_MAX_BYTES;
       // 批次开头 ensure 一次工作区，逐文件上传不再重复打 workspace_list。
       if (isAwb) {
         const ws = parseAwbWorkdir(args.workdir);
@@ -1223,7 +1243,9 @@ export function registerFileBrowserIpc(): void {
       async function ensureEmptyDir(relBase: string, dirAbs: string): Promise<void> {
         if (!relBase) return;
         try {
-          if (isAwb) {
+          if (sshWorkdir) {
+            await sshCreateFolder(sshWorkdir, relBase);
+          } else if (isAwb) {
             await awbCreateFolder(args.workdir, relBase);
           } else if (!args.remoteHostId) {
             const destAbs = pathMod.join(args.workdir, ...relBase.split('/'));
@@ -1514,7 +1536,7 @@ export function registerFileBrowserIpc(): void {
         }
       }
 
-      // ── Per-file upload (AWB single files / local copy / SSH stub) ───────
+      // ── Per-file upload (SSH chunks / AWB single files / local copy) ─────
       const totalBytes = plannedFiles.reduce((sum, item) => sum + item.size, 0);
       if (plannedFiles.length > 0) {
         emitProgress({
@@ -1542,14 +1564,30 @@ export function registerFileBrowserIpc(): void {
         });
         try {
           const base = item.relPath.split('/').pop() || 'upload.bin';
-          if (isAwb) {
+          if (sshWorkdir) {
+            // 大文件按块推,进度跟着块走——一个 300MB 的包不该在进度条上一动不动。
+            let sent = 0;
+            const res = await sshUploadFile(sshWorkdir, item.relPath, item.localPath, (bytes) => {
+              sent += bytes;
+              emitProgress({
+                phase: 'uploading',
+                totalFiles: plannedFiles.length,
+                totalBytes,
+                completedFiles,
+                completedBytes: completedBytes + sent,
+                currentPath: item.relPath,
+                errors: [...errors],
+              });
+            });
+            uploaded.push(res);
+          } else if (isAwb) {
             const buf = await fsPromises.readFile(item.localPath);
             const res = await awbUploadBytes(args.workdir, item.relPath, buf, base);
             uploaded.push(res);
           } else if (args.remoteHostId) {
             errors.push({
               localPath: item.localPath,
-              message: 'binary upload to SSH remote not supported yet; use AWB session',
+              message: 'binary upload to this remote is not supported',
             });
           } else {
             const destAbs = pathMod.join(args.workdir, ...item.relPath.split('/'));
@@ -1560,7 +1598,7 @@ export function registerFileBrowserIpc(): void {
         } catch (err) {
           errors.push({
             localPath: item.localPath,
-            message: err instanceof Error ? err.message : String(err),
+            message: sshWorkdir ? describeSshUploadError(err) : errorText(err),
           });
         }
         completedFiles += 1;

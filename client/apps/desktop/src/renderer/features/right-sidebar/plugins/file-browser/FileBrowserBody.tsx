@@ -272,6 +272,7 @@ function FileBrowserBodyWithWorkdir({
     uploadPaths: handleUploadPaths,
     progress: uploadProgress,
     isUploading,
+    canUpload,
   } = useWorkdirUpload({
     workdir,
     remoteHostId,
@@ -863,6 +864,7 @@ function FileBrowserBodyWithWorkdir({
           onRefresh={handleRefresh}
           isRefreshing={isRefreshing}
           isUploading={isUploading}
+          canUpload={canUpload}
           gitEnabled={git.enabled && git.isGitRepo}
           gitChangesOnly={git.changesOnly}
           onToggleGitChangesOnly={handleToggleGitChangesOnly}
@@ -904,9 +906,9 @@ function FileBrowserBodyWithWorkdir({
                 gitChangesOnly={git.changesOnly}
                 onSelectFile={handleSelectFile}
                 onPreviewImage={handlePreviewImage}
-                onUploadFiles={isUploading ? undefined : handleUploadFiles}
-                onUploadFolder={isUploading ? undefined : handleUploadFolder}
-                onUploadDrop={isUploading ? undefined : handleUploadPaths}
+                onUploadFiles={isUploading || !canUpload ? undefined : handleUploadFiles}
+                onUploadFolder={isUploading || !canUpload ? undefined : handleUploadFolder}
+                onUploadDrop={isUploading || !canUpload ? undefined : handleUploadPaths}
                 onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
                 onDeleteFile={handleDeleteEntry}
                 onRename={handleRename}
@@ -983,6 +985,7 @@ function TreeHeader({
   onRefresh,
   isRefreshing,
   isUploading,
+  canUpload,
   gitEnabled,
   gitChangesOnly,
   onToggleGitChangesOnly,
@@ -996,6 +999,7 @@ function TreeHeader({
   onRefresh: () => void;
   isRefreshing: boolean;
   isUploading: boolean;
+  canUpload: boolean;
   gitEnabled: boolean;
   gitChangesOnly: boolean;
   onToggleGitChangesOnly: () => void;
@@ -1043,6 +1047,7 @@ function TreeHeader({
                 <ChevronsDownUp size={14} strokeWidth={2} />
               </button>
             </Tip>
+            {canUpload && (
             <DropdownMenu>
               <Tip
                 text={t('ccAgent.workdirBrowse.treeAction.upload', {
@@ -1089,6 +1094,7 @@ function TreeHeader({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            )}
             {gitEnabled ? (
               <Tip
                 text={t(

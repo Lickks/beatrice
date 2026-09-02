@@ -94,6 +94,8 @@ class RpcRouter:
             "ssh_fs_read": self.ssh_fs_read,
             "ssh_fs_read_chunk": self.ssh_fs_read_chunk,
             "ssh_fs_write": self.ssh_fs_write,
+            "ssh_fs_write_chunk": self.ssh_fs_write_chunk,
+            "ssh_fs_mkdir": self.ssh_fs_mkdir,
             "ssh_fs_grep": self.ssh_fs_grep,
             "skill_read": self.skill_read,
             "skill_list_files": self.skill_list_files,
@@ -190,12 +192,15 @@ class RpcRouter:
         """Operator 查自己的模型用量（桌面端用量面板读回）。
 
         admin_operator_usage 是管理员口径（可查任意 operator）；这里是
-        登录 operator 只读自己的汇总 + 日序列 + 近期 turn。
+        登录 operator 只读自己的用量。``slim=true`` 走桌面用量页的瘦身口径，
+        只返回它真正渲染的日/小时序列，见 store.operator_usage。
         """
         require_operator(ctx)
         assert ctx.operator is not None
         days = int(params.get("days") or 30)
-        data = self.store.operator_usage(ctx.operator.name, days=days)
+        data = self.store.operator_usage(
+            ctx.operator.name, days=days, slim=bool(params.get("slim"))
+        )
         if not data:
             raise RpcError("operator not found", "not_found", 404)
         return data
@@ -1484,6 +1489,31 @@ class RpcRouter:
 
     def ssh_fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         return self._ssh_fs(ctx, "fs_write", params, ("path", "content"))
+
+    def _require_ssh_upload(self) -> None:
+        """Gate the upload-only write ops behind the admin switch.
+
+        Server-side is the real gate — the desktop only hides the menu entries.
+        ``ssh_fs_write`` stays ungated: that one is the editor saving a file the
+        user already opened, not a local file being pushed onto the remote.
+        """
+        from . import platform_settings as ps
+
+        if not ps.ssh_upload_enabled():
+            raise RpcError(
+                "uploading to SSH projects is disabled by the platform admin",
+                "ssh_upload_disabled",
+                403,
+            )
+
+    def ssh_fs_write_chunk(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One byte range of an upload, base64. Binary-safe and size-unbounded."""
+        self._require_ssh_upload()
+        return self._ssh_fs(ctx, "fs_write_chunk", params, ("path", "data_b64", "offset", "last"))
+
+    def ssh_fs_mkdir(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        self._require_ssh_upload()
+        return self._ssh_fs(ctx, "fs_mkdir", params, ("path",))
 
     def ssh_fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         return self._ssh_fs(ctx, "fs_grep", params, ("path", "pattern", "max_matches"))

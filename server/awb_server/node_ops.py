@@ -123,7 +123,10 @@ class NodeOperations:
         "default_model_group_id",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
-        "ccmgr_idle_reap_interval_ms", "upload_max_bytes", "workspace_quota_enabled",
+        "ccmgr_idle_reap_interval_ms", "upload_max_bytes",
+        # ssh:// 项目的文件树能不能往远端机器写文件；默认关。
+        "upload_ssh_enabled",
+        "workspace_quota_enabled",
         "workspace_quota_bytes",
         # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。
         "token_quota_5h",

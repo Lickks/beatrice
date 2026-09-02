@@ -206,6 +206,13 @@ def _upload_max_bytes() -> int:
     return ps.upload_max_bytes()
 
 
+def _ssh_upload_enabled() -> bool:
+    """Admin switch for uploading into ssh:// projects; defaults to off."""
+    from . import platform_settings as ps
+
+    return ps.ssh_upload_enabled()
+
+
 def alias_models() -> dict[str, str]:
     """Claude Code 的模型别名路由(``ANTHROPIC_DEFAULT_{SONNET,HAIKU,OPUS}_MODEL``)。
 
@@ -696,6 +703,10 @@ def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> d
         # Admin-configurable single-file/archive upload cap (bytes). The desktop
         # packs local folders into a zip and enforces this cap before upload.
         "upload_max_bytes": _upload_max_bytes(),
+        # ssh:// 项目的文件树能不能上传本机文件到远端机器。默认关:目标机器不归
+        # Beatrice 管,往上写要管理员在平台设置里明确打开。桌面端据此藏入口,
+        # 真正的闸在 ssh_fs_write_chunk / ssh_fs_mkdir。
+        "ssh_upload_enabled": _ssh_upload_enabled(),
         # AWB does not support session agent switch yet. Product plan mode is
         # desktop maker.setPlanMode on the live cc-mgr Session (or persist until
         # first spawn).

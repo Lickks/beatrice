@@ -409,6 +409,7 @@ export function WorkdirBrowseSidebar({
     uploadPaths: handleUploadPaths,
     progress: uploadProgress,
     isUploading,
+    canUpload,
   } = useWorkdirUpload({
     workdir,
     remoteHostId,
@@ -886,6 +887,7 @@ export function WorkdirBrowseSidebar({
                   <ChevronsDownUp size={14} strokeWidth={2} />
                 </button>
               </Tip>
+              {canUpload && (
               <DropdownMenu>
                 <Tip
                   text={t('ccAgent.workdirBrowse.treeAction.upload', {
@@ -932,6 +934,7 @@ export function WorkdirBrowseSidebar({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              )}
               {git.enabled && git.isGitRepo ? (
                 <Tip
                   text={t(
@@ -1010,8 +1013,8 @@ export function WorkdirBrowseSidebar({
               onSelectFile={handleSelectFile}
               onNewFile={handleNewFile}
               onNewFolder={handleNewFolder}
-              onUploadFiles={isUploading ? undefined : handleUploadFiles}
-              onUploadFolder={isUploading ? undefined : handleUploadFolder}
+              onUploadFiles={isUploading || !canUpload ? undefined : handleUploadFiles}
+              onUploadFolder={isUploading || !canUpload ? undefined : handleUploadFolder}
               onDownload={isDownloading ? undefined : (relPath) => void handleDownload(relPath)}
               onDeleteFile={handleDeleteFile}
               onCopyFilePath={handleCopyFilePath}
@@ -1022,7 +1025,7 @@ export function WorkdirBrowseSidebar({
               onOpenInBrowser={remoteHostId || deviceId ? undefined : handleOpenInBrowser}
               onRename={handleRename}
               onMoveEntry={handleMoveEntry}
-              onUploadDrop={isUploading ? undefined : handleUploadPaths}
+              onUploadDrop={isUploading || !canUpload ? undefined : handleUploadPaths}
               pendingCreate={pendingCreate}
               onPendingSubmit={handlePendingSubmit}
               onPendingCancel={handlePendingCancel}

@@ -222,6 +222,19 @@ class Daemon {
           String(args.content ?? ''),
         );
 
+      case 'fs_write_chunk':
+        return remotefs.writeFileChunk(
+          this.pool,
+          this.requireSavedHost(args),
+          String(args.path || ''),
+          Buffer.from(String(args.data_b64 ?? ''), 'base64'),
+          Number(args.offset ?? 0),
+          Boolean(args.last),
+        );
+
+      case 'fs_mkdir':
+        return remotefs.mkdirp(this.pool, this.requireSavedHost(args), String(args.path || ''));
+
       case 'fs_grep':
         return remotefs.grep(
           this.pool,

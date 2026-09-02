@@ -13,6 +13,8 @@
  * connection — so expanding a folder costs one round trip, not one handshake.
  */
 
+import { promises as fsPromises } from 'node:fs';
+
 import {
   reconstructSshProjectWorkingDir,
   SSH_WORKDIR_SCHEME,
@@ -153,6 +155,55 @@ export async function sshDownloadFile(
     // 空片同样收尾:daemon 漏报 eof 时不至于原地打转。
     if (res?.eof || chunk.length === 0) return offset;
   }
+}
+
+/**
+ * 上传本机文件到远端。按块读本地文件、base64 走 `ssh_fs_write_chunk`,远端先写
+ * `.beatrice-upload` 临时文件,最后一块才 rename 到位——传一半断线不会留下半个
+ * 文件冒充成品。父目录由远端 `mkdir -p` 补。
+ *
+ * 管理端关掉「允许上传到 SSH 项目」时,Server 直接以 `ssh_upload_disabled` 拒绝。
+ */
+export async function sshUploadFile(
+  workdir: string,
+  relPath: string,
+  localPath: string,
+  onBytes?: (bytes: number) => void,
+): Promise<{ relPath: string; size: number }> {
+  const scope = parseSshWorkdir(workdir);
+  const path = absPath(scope, relPath);
+  const client = getAwbClientOrThrow();
+  const handle = await fsPromises.open(localPath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(SSH_DOWNLOAD_CHUNK_BYTES);
+    let offset = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buf, 0, buf.length, offset);
+      // 读到尾:最后一片(可能是空的)要带 last,远端才会 rename 到位。
+      const last = bytesRead < buf.length;
+      await client.rpc('ssh_fs_write_chunk', {
+        host: scope.host,
+        path,
+        data_b64: buf.subarray(0, bytesRead).toString('base64'),
+        offset,
+        last,
+      });
+      offset += bytesRead;
+      onBytes?.(bytesRead);
+      if (last) return { relPath, size: offset };
+    }
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+/** 远端 `mkdir -p`(上传空文件夹用;有文件的目录由 write_chunk 顺手建)。 */
+export async function sshCreateFolder(workdir: string, relPath: string): Promise<void> {
+  const scope = parseSshWorkdir(workdir);
+  await getAwbClientOrThrow().rpc('ssh_fs_mkdir', {
+    host: scope.host,
+    path: absPath(scope, relPath),
+  });
 }
 
 export async function sshWriteFile(

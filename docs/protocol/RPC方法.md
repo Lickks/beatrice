@@ -173,6 +173,7 @@ CP `admin_*` RPC 分组：
 | `ssh_project_add`、`ssh_project_remove` | `host`, `dir`, `name?` | 登记 / 摘掉 `ssh://host/dir` 项目 |
 | `ssh_target_get`、`ssh_target_set` | `session_id`，set 另传 `host`、`cwd?` | 绑定会话默认 SSH 目标；`host` 传空即解绑，未登记的 host 拒绝 |
 | `ssh_fs_list`、`ssh_fs_tree`、`ssh_fs_stat`、`ssh_fs_read`、`ssh_fs_read_chunk`、`ssh_fs_write`、`ssh_fs_grep` | `host`、`path` 等 | 远程主机文件树与编辑器通道。`ssh_fs_read` 拒绝二进制并限 2MiB；下载走 `ssh_fs_read_chunk` 按字节区间取 base64 |
+| `ssh_fs_write_chunk`、`ssh_fs_mkdir` | `host`、`path`，chunk 另传 `data_b64`、`offset`、`last` | 上传本机文件到远程主机。分片写远端 `.beatrice-upload` 临时文件，`last` 那片才 rename 到位。两个方法都受平台设置 `upload.ssh_enabled` 管，关着时返回 `ssh_upload_disabled`(403) |
 
 ## Execution Node HTTP 与 WebSocket
 

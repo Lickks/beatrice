@@ -379,7 +379,7 @@ export type ControlSettings = {
     session_idle_ms?: number;
     idle_reap_interval_ms?: number;
   };
-  upload?: { max_bytes?: number };
+  upload?: { max_bytes?: number; ssh_enabled?: boolean };
   workspace?: {
     quota_enabled?: boolean;
     quota_bytes?: number;
@@ -434,6 +434,7 @@ export type ControlSettingsPatch = {
   ccmgr_session_idle_ms?: number;
   ccmgr_idle_reap_interval_ms?: number;
   upload_max_bytes?: number;
+  upload_ssh_enabled?: boolean;
   workspace_quota_enabled?: boolean;
   workspace_quota_bytes?: number;
   token_quota_5h?: number;
