@@ -4,8 +4,9 @@ import {
   assignOperatorNode, cleanupOperatorNodeData, createOperatorNodeWorkspace, deleteOperator,
   doctorOperatorNode, getOperator, getOperatorNodeDetail, getOperatorNodeUsage, listNodes,
   provisionOperatorNode, resetOperatorPassword, rpc,
-  setOperatorNodeWorkspaceQuota, listOperatorNodeSessions, stopNodeSession, stopOperatorNodeRuntime, type AdminData, type ControlPlaneNode,
-  type ControlPlaneOperator,
+  setOperatorNodeWorkspaceQuota, listOperatorNodeSessions, stopNodeSession, stopOperatorNodeRuntime,
+  listModelGroups, setOperatorModelGroup, type AdminData, type ControlPlaneNode,
+  type ControlPlaneOperator, type ModelGroup,
 } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -14,9 +15,9 @@ import NodeSelect from "../components/NodeSelect";
 import PasswordModal from "../components/PasswordModal";
 import { IconBack, IconRefresh } from "../icons";
 
-type Tab = "access" | "lifecycle" | "node" | "workspace" | "isolation" | "sessions" | "usage" | "cleanup";
+type Tab = "access" | "lifecycle" | "node" | "models" | "workspace" | "isolation" | "sessions" | "usage" | "cleanup";
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "access", label: "密码与登录" }, { id: "lifecycle", label: "生命周期" }, { id: "node", label: "归属节点" },
+  { id: "access", label: "密码与登录" }, { id: "lifecycle", label: "生命周期" }, { id: "node", label: "归属节点" }, { id: "models", label: "模型分组" },
   { id: "workspace", label: "工作区与配额" }, { id: "isolation", label: "隔离" },
   { id: "sessions", label: "会话" }, { id: "usage", label: "单账号用量" },
   { id: "cleanup", label: "节点数据清理" },
@@ -38,6 +39,7 @@ export default function OperatorDetailPage() {
   const [tab, setTab] = useState<Tab>("access"); const [operator, setOperator] = useState<ControlPlaneOperator | null>(null); const [nodes, setNodes] = useState<ControlPlaneNode[]>([]); const [detail, setDetail] = useState<AdminData>({}); const [sessionData, setSessionData] = useState<AdminData>({}); const [nodeError, setNodeError] = useState("");
   const [homeNodeId, setHomeNodeId] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false); const [confirm, setConfirm] = useState<Confirm>(null); const [password, setPassword] = useState("");
   const [workspaceOpen, setWorkspaceOpen] = useState(false); const [workspaceName, setWorkspaceName] = useState(""); const [quotaMode, setQuotaMode] = useState<"global" | "custom" | "unlimited">("global"); const [quotaMb, setQuotaMb] = useState("");
+  const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [usageDays, setUsageDays] = useState(30); const [usage, setUsage] = useState<AdminData>({}); const [usageError, setUsageError] = useState(""); const [cleanupScopes, setCleanupScopes] = useState<string[]>([]);
   const applyDetail = useCallback((value: AdminData) => { setDetail(value); const quota = pick(value, "workspace_quota_bytes", "workspace.quota_bytes"); if (quota === 0) setQuotaMode("unlimited"); else if (Number(quota) > 0) { setQuotaMode("custom"); setQuotaMb(String(Math.round(Number(quota) / 1048576))); } else setQuotaMode("global"); }, []);
   const loadControl = useCallback(async () => { if (!token || !userId) return; try { const [op, nodeRows] = await Promise.all([getOperator(token, userId), listNodes(token)]); setOperator(op); setNodes(nodeRows); setHomeNodeId(op.home_node_id || ""); } catch (e) { throw new Error(controlError(e, userId)); } }, [token, userId]);
@@ -45,6 +47,7 @@ export default function OperatorDetailPage() {
   const loadUsage = useCallback(async () => { if (!token || !userId) return; try { setUsage(await getOperatorNodeUsage(token, userId, usageDays)); setUsageError(""); } catch (e) { setUsageError(`单账号用量不可用：${message(e)}`); } }, [token, userId, usageDays]);
   const refresh = useCallback(async () => { setError(""); await Promise.all([loadControl().catch((e) => setError(message(e))), loadNode(true)]); }, [loadControl, loadNode]);
   useEffect(() => { void refresh(); }, [refresh]); useEffect(() => { if (tab === "usage") void loadUsage(); }, [tab, loadUsage]);
+  useEffect(() => { if (tab !== "models" || !token) return; void listModelGroups(token).then((result) => setGroups(result.groups || [])).catch((e) => setError(message(e))); }, [tab, token]);
   const action = async (fn: () => Promise<any>, ok: string, reload: "control" | "node" | "usage" = "node") => { setBusy(true); setError(""); setNotice(""); try { await fn(); setNotice(ok); if (reload === "control") await loadControl(); else if (reload === "usage") await loadUsage(); else await loadNode(true); } catch (e) { setError(message(e)); } finally { setBusy(false); } };
   if (!operator) return <p className={error ? "err" : "muted"}>{error || "加载中…"}</p>;
   const assignedNode = nodes.find((node) => node.id === operator.home_node_id); const workspaces = rows(detail, "workspaces", "workspace.items"); const sessions = rows(sessionData, "sessions"); const doctor = obj(pick(detail, "doctor")); const totals = obj(pick(usage, "totals")); const daily = rows(usage, "daily"); const recentTurns = rows(usage, "recent_turns"); const lifecycle = lifecycleOf(operator); const controlSessions = metric(operator as AdminData, "control_sessions", "control_session_count", "login.control_sessions"); const lastLogin = metric(operator as AdminData, "last_login_at", "login.last_login_at"); const lastControlSession = metric(operator as AdminData, "last_session_at", "login.last_session_at", "last_control_session_at"); const maxDailyTokens = Math.max(1, ...daily.map((item) => Number(item.total_tokens || 0)));
@@ -63,6 +66,25 @@ export default function OperatorDetailPage() {
     {tab === "lifecycle" && <><section className="panel"><h3>账号生命周期</h3><p className="muted">当前状态：<b>{lifecycle === "active" ? "启用" : lifecycle === "suspended" ? "已停用" : "已归档"}</b>{lifecycle === "active" ? "，可正常登录和刷新节点票。" : lifecycle === "suspended" ? "，禁止登录，可恢复启用。" : "，禁止登录；工作区、会话记录和其他磁盘数据仍保留。"}</p><div className="row">{lifecycle !== "active" && <button disabled={busy} onClick={() => void setLifecycle("active")}>恢复启用</button>}{lifecycle !== "suspended" && <button className="danger" disabled={busy} onClick={() => setConfirm("suspend")}>停用账号</button>}{lifecycle !== "archived" && <button className="danger" disabled={busy} onClick={() => setConfirm("archive")}>归档账号</button>}</div></section><section className="panel danger-zone"><h3>永久删除账号</h3><p className="muted">归档用于保留磁盘数据。永久删除只删除 Control Plane 账号；节点数据仍需在“节点数据清理”中单独处理。</p><button className="danger" onClick={() => setConfirm("delete")} disabled={busy}>永久删除账号</button></section></>}
 
     {tab === "node" && <section className="panel"><h3>手工分配节点</h3><p className="resource-warning">改派只更新路由和 assignment revision，不迁移工作区或会话。节点不限分配人数；离线或维护节点仍可选择。</p><div className="node-assignment-form"><NodeSelect nodes={nodes} value={homeNodeId} onChange={setHomeNodeId} required disabled={busy} /><button disabled={busy || !homeNodeId || homeNodeId === operator.home_node_id} onClick={() => void action(() => assignOperatorNode(token!, operator.id, homeNodeId), "归属节点已更新；原节点数据未迁移。", "control")}>保存归属节点</button></div></section>}
+
+    {tab === "models" && (() => {
+      const currentGroupId = String((operator as AdminData).model_group_id || "");
+      const current = groups.find((group) => group.id === currentGroupId);
+      return <section className="panel"><h3>模型分组</h3>
+        <p className="muted">决定这个账号在客户端能看到、能用哪些模型。<b>不挂分组 = 能看到目录里的全部模型。</b>分组在「平台设置 → 模型与认证」里维护。</p>
+        <p>当前：<b>{current ? current.name : "未挂分组（全部模型）"}</b>{current && !current.model_ids?.length && <span className="badge danger" style={{ marginLeft: ".5rem" }}>该分组是空清单，此账号没有模型可用</span>}</p>
+        {current?.model_ids?.length ? <p className="muted">可用模型：{current.model_ids.map((id) => <code key={id} style={{ marginRight: ".4rem" }}>{id}</code>)}</p> : null}
+        <div className="row">
+          <label style={{ flex: 1, maxWidth: 320 }}>分组
+            <select value={currentGroupId} disabled={busy} onChange={(event) => void action(() => setOperatorModelGroup(token!, operator.id, event.target.value || null), event.target.value ? "模型分组已更新" : "已摘掉模型分组，该账号回到全部模型", "control")}>
+              <option value="">不挂分组（全部模型）</option>
+              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}{group.model_ids?.length ? ` · ${group.model_ids.length} 个模型` : " · 空清单"}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="muted">改完立即对新请求生效：目录会重新过滤，已经开着的会话再发消息时，网关代理会按新分组判。</p>
+      </section>;
+    })()}
 
     {tab === "workspace" && <><p className={nodeError ? "resource-warning" : "muted"}>{nodeError}</p><section className="panel"><h3>工作区配额</h3><p className="muted">当前用量 <b>{bytes(pick(detail, "workspace_usage_bytes", "workspace.usage_bytes"))}</b> / {pick(detail, "workspace_quota_limit", "workspace.quota_limit") ? bytes(pick(detail, "workspace_quota_limit", "workspace.quota_limit")) : "不限"}</p><div className="row"><label>账号配额<select value={quotaMode} onChange={(e) => setQuotaMode(e.target.value as typeof quotaMode)}><option value="global">跟随节点默认</option><option value="custom">自定义</option><option value="unlimited">不限</option></select></label>{quotaMode === "custom" && <label>配额（MB）<input type="number" min="1" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} /></label>}<button disabled={busy || quotaMode === "custom" && Number(quotaMb) <= 0} onClick={() => void action(() => setOperatorNodeWorkspaceQuota(token!, operator.id, quotaMode === "global" ? null : quotaMode === "unlimited" ? 0 : Number(quotaMb) * 1048576), "工作区配额已保存")}>保存配额</button><button className="secondary" onClick={() => setWorkspaceOpen(true)}>代建工作区</button></div></section><div className="table-wrap"><table><thead><tr><th>名称</th><th>路径</th><th>占用</th><th>创建时间</th></tr></thead><tbody>{workspaces.map((w, i) => <tr key={String(w.id || i)}><td>{w.name || "-"}</td><td className="mono muted">{w.path || "-"}</td><td>{bytes(w.usage_bytes)}</td><td>{time(w.created_at)}</td></tr>)}{!workspaces.length && <tr><td colSpan={4}><div className="empty">节点未返回工作区</div></td></tr>}</tbody></table></div><Modal open={workspaceOpen} title={`为 ${operator.username} 代建工作区`} onClose={() => setWorkspaceOpen(false)} footer={<><button className="secondary" onClick={() => setWorkspaceOpen(false)}>取消</button><button type="submit" form="workspace-form" disabled={busy || !workspaceName.trim()}>创建</button></>}><form id="workspace-form" onSubmit={(e: FormEvent) => { e.preventDefault(); void action(async () => { await createOperatorNodeWorkspace(token!, operator.id, workspaceName.trim()); setWorkspaceName(""); setWorkspaceOpen(false); }, "工作区已创建"); }}><label>工作区名<input autoFocus value={workspaceName} onChange={(e) => setWorkspaceName(e.target.value)} /></label></form></Modal></>}
 

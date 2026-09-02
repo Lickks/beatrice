@@ -23,6 +23,7 @@ import http.client
 import json
 import logging
 import os
+import secrets
 import socket
 import threading
 import time
@@ -35,7 +36,8 @@ from urllib.parse import urlparse
 log = logging.getLogger("awb.gateway_proxy")
 
 # Opaque token operators see; never the real key/access. Only the proxy accepts it.
-OPERATOR_DUMMY_TOKEN = "awb-proxy-token"
+# 每个 operator 一个：代理靠它认人，才能按模型分组判这次请求放不放。
+OPERATOR_TOKEN_PREFIX = "awb-proxy-"
 
 # Official Anthropic API (subscription / Claude Code default when not using a lab gateway).
 DEFAULT_ANTHROPIC_API = "https://api.anthropic.com"
@@ -43,6 +45,48 @@ DEFAULT_ANTHROPIC_API = "https://api.anthropic.com"
 KeyProvider = Callable[[], str | None]
 
 _ANTHROPIC_MESSAGES_PATHS = {"/v1/messages", "/v1/messages/count_tokens"}
+
+# 已签发的 operator token → operator id。进程内有效：代理重启会换端口，
+# 旧 token 连同旧 daemon 一起作废。
+_OPERATOR_TOKENS: dict[str, str] = {}
+_OPERATOR_TOKENS_LOCK = threading.Lock()
+
+
+def operator_proxy_token(operator_id: str) -> str:
+    """给这个 operator 签一个（进程内稳定的）代理 token。"""
+    with _OPERATOR_TOKENS_LOCK:
+        for token, owner in _OPERATOR_TOKENS.items():
+            if owner == operator_id:
+                return token
+        token = OPERATOR_TOKEN_PREFIX + secrets.token_urlsafe(24)
+        _OPERATOR_TOKENS[token] = operator_id
+        return token
+
+
+def _requested_model(method: str, path: str, content_type: str, body: bytes) -> str | None:
+    """这次请求打的是哪个模型；不是带 model 的 messages 请求就返回 None。
+
+    ``[1m]`` 后缀在这里剥掉：那是 Claude Code 的上下文提示，不是模型 id 的一部分，
+    模型分组比对的必须是目录里那个 id。
+    """
+    if (
+        method != "POST"
+        or path.split("?", 1)[0] not in _ANTHROPIC_MESSAGES_PATHS
+        or content_type.split(";", 1)[0].strip().lower() != "application/json"
+        or not body
+    ):
+        return None
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    model = payload.get("model")
+    if not isinstance(model, str) or not model.strip():
+        return None
+    model = model.strip()
+    return model[:-4] if model.endswith("[1m]") else model
 
 
 def _upstream_request_body(method: str, path: str, content_type: str, body: bytes) -> bytes:
@@ -82,6 +126,9 @@ class GatewayProxyConfig:
     bind_port: int = 0  # 0 = ephemeral
     # Label for logs: "gateway" | "subscription"
     purpose: str = "gateway"
+    # 模型分组闸门：给 (operator_id, model_id) 判这次请求放不放。operator_id 为
+    # None 表示代理认不出发请求的人。策略全在回调里，代理本身不做判断。
+    model_guard: Callable[[str | None, str], bool] | None = None
 
 
 class _ProxyHandler(BaseHTTPRequestHandler):
@@ -143,10 +190,58 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             headers["x-api-key"] = key
             headers["Authorization"] = f"Bearer {key}"
 
+    def _operator_token(self) -> str:
+        """operator 子进程发来的不透明 token（代理自己签发的那个）。"""
+        raw = (self.headers.get("x-api-key") or "").strip()
+        if raw:
+            return raw
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        return ""
+
+    def _model_gate(self, cfg: GatewayProxyConfig, body: bytes) -> bool:
+        """按模型分组判这次请求。放行返回 True，已经回过 403 的返回 False。
+
+        这里是唯一看得到模型 id 的服务端位置：桌面到 cc-mgr 的 WebSocket 是纯字节
+        管道，模型跟着 NDJSON 走，Python 侧不解析。目录过滤只挡住选择器，挡不住
+        会话表里存着的老模型 id 和自制客户端 —— 真正的门在这。
+        """
+        if cfg.model_guard is None:
+            return True
+        model = _requested_model(
+            self.command, self.path or "/", self.headers.get("Content-Type") or "", body
+        )
+        if model is None:
+            return True
+        operator_id = _OPERATOR_TOKENS.get(self._operator_token())
+        if cfg.model_guard(operator_id, model):
+            return True
+        if operator_id is None:
+            # token 是代理按 operator 签发的，认不出说明这个请求不是我们起的子进程
+            # 发的，或者有人换了 env 想绕过分组。
+            self._deny(403, "awb_operator_unknown", "请求身份无法识别，已拒绝")
+        else:
+            self._deny(403, "awb_model_not_allowed", f"当前账号的模型分组不包含 {model}")
+        return False
+
+    def _deny(self, status: int, code: str, message: str) -> None:
+        payload = json.dumps(
+            {"type": "error", "error": {"type": code, "message": message}},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def _forward(self) -> None:
         cfg = self._cfg()
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length > 0 else b""
+        if not self._model_gate(cfg, body):
+            return
         body = _upstream_request_body(
             self.command,
             self.path or "/",
@@ -376,17 +471,21 @@ class GatewayProxy:
             self._server = None
             self._thread = None
 
-    def child_env_overrides(self) -> dict[str, str]:
+    def child_env_overrides(self, operator_id: str) -> dict[str, str]:
         """Env the operator child should see instead of real credentials.
 
-        Uses API-key shaped env (BASE_URL + dummy key) so Claude Code takes the
+        Uses API-key shaped env (BASE_URL + opaque token) so Claude Code takes the
         gateway/API path against the local proxy — not the in-process OAuth path
         that would require CLAUDE_CODE_OAUTH_TOKEN in the child environ.
+
+        token 按 operator 签发：代理靠它认人，才能按模型分组判请求。子进程里只有
+        本人的那一个，不涉及别人的凭证（隔离不变量 11）。
         """
+        token = operator_proxy_token(operator_id)
         return {
             "ANTHROPIC_BASE_URL": self.listen_url,
-            "ANTHROPIC_API_KEY": OPERATOR_DUMMY_TOKEN,
-            "ANTHROPIC_AUTH_TOKEN": OPERATOR_DUMMY_TOKEN,
+            "ANTHROPIC_API_KEY": token,
+            "ANTHROPIC_AUTH_TOKEN": token,
         }
 
 
@@ -411,6 +510,11 @@ def start_from_env(
     if not base or not key:
         log.warning("gateway proxy skipped: ANTHROPIC_BASE_URL/API_KEY missing")
         return None
+    def _guard(operator_id: str | None, model_id: str) -> bool:
+        from . import models as modelsmod
+
+        return modelsmod.operator_may_use_model(operator_id, model_id)
+
     proxy = GatewayProxy(
         GatewayProxyConfig(
             upstream_base=base,
@@ -419,6 +523,7 @@ def start_from_env(
             bind_host=bind_host,
             bind_port=bind_port,
             purpose="gateway",
+            model_guard=_guard,
         )
     )
     proxy.start()

@@ -136,7 +136,7 @@ class RpcRouter:
 
     def model_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
-        return modelsmod.list_models(include_disabled=False)
+        return modelsmod.list_models(operator=ctx.operator)
 
     def model_oneshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """单次文本补全，给桌面的辅助功能（提交信息生成等）用。
@@ -165,7 +165,7 @@ class RpcRouter:
         agent = str(params.get("agent") or params.get("agent_kind") or "claude-code").strip()
         if not agent:
             agent = "claude-code"
-        return modelsmod.agent_capabilities(agent)
+        return modelsmod.agent_capabilities(agent, operator=ctx.operator)
 
     # --- identity ---
 

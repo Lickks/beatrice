@@ -317,7 +317,6 @@ export type GlobalCatalogModel = {
   efforts?: string[];
   default_effort?: string | null;
   override?: boolean;
-  disabled?: boolean;
 };
 
 export type GlobalModelOverride = {
@@ -325,7 +324,6 @@ export type GlobalModelOverride = {
   context_window?: number | null;
   efforts?: string[];
   default_effort?: string | null;
-  disabled?: boolean;
   oneshot?: boolean;
 };
 
@@ -501,12 +499,56 @@ export function setGlobalModelOneshot(token: string, modelId: string, oneshot: b
   });
 }
 
-// 停用/启用只发 disabled 一个字段，服务端按字段合并，不动显示名和窗口覆盖。
-export function setGlobalModelDisabled(token: string, modelId: string, disabled: boolean) {
-  return rpc<ControlSettings>(token, "admin_global_model_override_set", {
-    model_id: modelId,
-    disabled,
-  });
+export type ModelGroup = {
+  id: string;
+  name: string;
+  description?: string | null;
+  model_ids?: string[];
+  user_count?: number;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type RegisteredModel = {
+  id: string;
+  display_name?: string | null;
+  origin?: string;
+  first_seen_at?: string;
+  last_seen_at?: string | null;
+};
+
+export type ModelGroupList = { groups: ModelGroup[]; models: RegisteredModel[] };
+
+export function listModelGroups(token: string) {
+  return rpc<ModelGroupList>(token, "admin_model_group_list");
+}
+
+export function createModelGroup(
+  token: string,
+  body: { name: string; description?: string | null; model_ids?: string[] },
+) {
+  return rpc<ModelGroupList>(token, "admin_model_group_create", body);
+}
+
+export function updateModelGroup(
+  token: string,
+  groupId: string,
+  body: { name?: string; description?: string | null; model_ids?: string[] },
+) {
+  return rpc<ModelGroupList>(token, "admin_model_group_update", { group_id: groupId, ...body });
+}
+
+export function deleteModelGroup(token: string, groupId: string) {
+  return rpc<ModelGroupList>(token, "admin_model_group_delete", { group_id: groupId });
+}
+
+// null = 摘掉分组，回到「没挂组 = 全放行」。
+export function setOperatorModelGroup(token: string, userId: string, groupId: string | null) {
+  return rpc<{ user: Record<string, unknown>; warnings: string[] }>(
+    token,
+    "admin_operator_set_model_group",
+    { user_id: userId, group_id: groupId },
+  );
 }
 
 export function deleteGlobalModelOverride(token: string, modelId: string) {

@@ -2565,11 +2565,6 @@ button.release-link:hover:not(:disabled) {
   font-weight: 600;
 }
 
-.model-browser-item.off .model-browser-item-name {
-  color: var(--faint);
-  text-decoration: line-through;
-}
-
 .model-browser-item-name {
   display: flex;
   align-items: center;
@@ -2672,4 +2667,16 @@ button.release-link:hover:not(:disabled) {
   .model-browser-items {
     max-height: 14rem;
   }
+}
+
+.model-group-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .9rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  margin-top: .4rem;
+  padding: .6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }

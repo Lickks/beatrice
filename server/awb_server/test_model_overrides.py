@@ -512,47 +512,115 @@ def test_agent_capabilities_per_model_efforts(monkeypatch) -> None:
     assert "xhigh" not in level_ids
 
 
-def test_disabled_model_hidden_from_clients_only(monkeypatch) -> None:
-    """停用：客户端目录 / 能力 / 别名路由都不给；管理端目录仍然列出并带标记。"""
+def _stub_gateway(monkeypatch, ids=("gw-opus", "gw-flash")) -> None:
     monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_GATEWAY)
     monkeypatch.setattr(
         modelsmod,
         "_fetch_gateway_models",
         lambda timeout_sec=5.0, force_refresh=False: (
-            [
-                modelsmod._normalize_model_entry({"id": "gw-opus", "name": "GW Opus"}),
-                modelsmod._normalize_model_entry({"id": "gw-flash", "name": "GW Flash"}),
-            ],
+            [modelsmod._normalize_model_entry({"id": mid, "name": mid}) for mid in ids],
             None,
         ),
     )
-    platset.set_model_override("gw-flash", disabled=True)
 
-    admin_catalog = modelsmod.list_models()
-    client_catalog = modelsmod.list_models(include_disabled=False)
-    assert {m["id"] for m in admin_catalog["models"]} == {"gw-opus", "gw-flash"}
-    assert {m["id"]: m.get("disabled") for m in admin_catalog["models"]} == {
-        "gw-opus": False,
-        "gw-flash": True,
+
+class _Op:
+    """够 allowed_model_ids / operator_may_use_model 用的最小 operator。"""
+
+    def __init__(self, model_group_id=None, op_id="user_alice") -> None:
+        self.id = op_id
+        self.model_group_id = model_group_id
+
+
+def test_model_group_filters_client_catalog(monkeypatch) -> None:
+    """分组：挂组的人只看得到组里的模型；管理端目录不传 operator，拿全量。"""
+    _stub_gateway(monkeypatch)
+    platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
+
+    assert {m["id"] for m in modelsmod.list_models()["models"]} == {"gw-opus", "gw-flash"}
+    grouped = modelsmod.list_models(operator=_Op("mgrp_basic"))
+    assert {m["id"] for m in grouped["models"]} == {"gw-flash"}
+    caps = modelsmod.agent_capabilities(operator=_Op("mgrp_basic"))
+    assert {m["id"] for m in caps["availableModels"]} == {"gw-flash"}
+
+    # 没挂组 = 全放行
+    assert {m["id"] for m in modelsmod.list_models(operator=_Op(None))["models"]} == {
+        "gw-opus",
+        "gw-flash",
     }
-    assert {m["id"] for m in client_catalog["models"]} == {"gw-opus"}
-    assert {m["id"] for m in modelsmod.agent_capabilities()["availableModels"]} == {"gw-opus"}
-    # 别名路由 / 辅助模型也不该再落到停用的模型上
-    assert modelsmod.gateway_model_ids() == ["gw-opus"]
-    assert set(modelsmod.alias_models().values()) == {"gw-opus"}
-
-    # 启用后原样回来
-    platset.set_model_override("gw-flash", disabled=False)
-    assert {m["id"] for m in modelsmod.list_models(include_disabled=False)["models"]} == {
+    # 挂了个还没推下来的组 = 全放行，不能让全员断供
+    assert {m["id"] for m in modelsmod.list_models(operator=_Op("mgrp_unknown"))["models"]} == {
         "gw-opus",
         "gw-flash",
     }
 
 
-def test_disable_keeps_other_override_fields() -> None:
-    platset.set_model_override("gw-opus", display_name="定制名", context_window=200_000)
-    platset.set_model_override("gw-opus", disabled=True)
-    entry = platset.model_overrides()["gw-opus"]
-    assert entry["display_name"] == "定制名"
-    assert entry["context_window"] == 200_000
-    assert entry["disabled"] is True
+def test_model_group_empty_list_means_nothing(monkeypatch) -> None:
+    """显式配成空清单的分组是管理员的选择，不是没配。"""
+    _stub_gateway(monkeypatch)
+    platset.apply_patch({"model_groups": {"mgrp_none": []}}, actor="test")
+    assert modelsmod.list_models(operator=_Op("mgrp_none"))["models"] == []
+
+
+def test_model_group_does_not_touch_alias_routing(monkeypatch) -> None:
+    """别名路由 / 辅助模型是平台内部碎活，不跟分组走 —— 否则子代理都起不来。"""
+    _stub_gateway(monkeypatch)
+    platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
+    assert modelsmod.gateway_model_ids() == ["gw-opus", "gw-flash"]
+    assert set(modelsmod.alias_models().values()) == {"gw-opus", "gw-flash"}
+
+
+def test_model_group_subscription_mode(monkeypatch) -> None:
+    """订阅模式走同一条过滤：分组绑的是模型 id，与认证模式无关。"""
+    monkeypatch.setattr(engine_auth, "get_mode", lambda: engine_auth.MODE_SUBSCRIPTION)
+    monkeypatch.setattr(
+        engine_auth,
+        "subscription_catalog_meta",
+        lambda force_refresh=False: {
+            "models": [
+                {"id": "claude-opus-4-6", "name": "Opus"},
+                {"id": "claude-haiku-4-5", "name": "Haiku"},
+            ],
+            "source": "subscription",
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(
+        engine_auth,
+        "status",
+        lambda: type("S", (), {"ready": True, "error": None})(),
+    )
+    platset.apply_patch({"model_groups": {"mgrp_lite": ["claude-haiku-4-5"]}}, actor="test")
+    grouped = modelsmod.list_models(operator=_Op("mgrp_lite"))
+    assert {m["id"] for m in grouped["models"]} == {"claude-haiku-4-5"}
+    assert {m["id"] for m in modelsmod.list_models()["models"]} == {
+        "claude-opus-4-6",
+        "claude-haiku-4-5",
+    }
+
+
+def test_proxy_model_guard(monkeypatch) -> None:
+    """代理闸门：认得出人按组判，认不出就拒；平台没配分组时一律放行。"""
+    _stub_gateway(monkeypatch)
+
+    class _StoreWithOperators(_FakeStore):
+        ops = {"user_alice": _Op("mgrp_basic")}
+
+        def get_operator(self, op_id):
+            return self.ops.get(op_id)
+
+    platset.configure(store=_StoreWithOperators(), settings=None)
+
+    # 没配分组：谁都放行，包括认不出的请求
+    platset.apply_patch({"model_groups": {}}, actor="test")
+    assert modelsmod.operator_may_use_model("user_alice", "gw-opus") is True
+    assert modelsmod.operator_may_use_model(None, "gw-opus") is True
+
+    platset.apply_patch({"model_groups": {"mgrp_basic": ["gw-flash"]}}, actor="test")
+    assert modelsmod.operator_may_use_model("user_alice", "gw-flash") is True
+    # 会话表里存着的老模型 id / 自制客户端：目录挡不住，这里挡得住
+    assert modelsmod.operator_may_use_model("user_alice", "gw-opus") is False
+    # 换了 env 想绕过分组
+    assert modelsmod.operator_may_use_model(None, "gw-flash") is False
+    # 查不到这个 operator：放行，不能因为一次查询失败把所有人打死
+    assert modelsmod.operator_may_use_model("user_ghost", "gw-opus") is True

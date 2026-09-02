@@ -16,7 +16,7 @@ from pymysql.err import IntegrityError
 
 from .store import MysqlConfig, hash_password, verify_password_hash
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def utc_now() -> datetime:
@@ -83,6 +83,19 @@ class ControlStoreProtocol(Protocol):
     def revoke_user_control_sessions(self, user_id: str) -> int: ...
     def get_platform_setting(self, key: str) -> Any | None: ...
     def set_platform_setting(self, key: str, value: Any, *, updated_by: str | None = None) -> None: ...
+    def sync_models(self, entries: list[dict[str, Any]], *, origin: str) -> int: ...
+    def list_model_registry(self) -> list[dict[str, Any]]: ...
+    def list_model_groups(self) -> list[dict[str, Any]]: ...
+    def get_model_group(self, group_id: str) -> dict[str, Any] | None: ...
+    def create_model_group(self, *, name: str, description: str | None = None) -> dict[str, Any]: ...
+    def update_model_group(self, group_id: str, **changes: Any) -> dict[str, Any]: ...
+    def delete_model_group(self, group_id: str) -> bool: ...
+    def set_model_group_models(self, group_id: str, model_ids: list[str]) -> dict[str, Any]: ...
+    def set_user_model_group(self, user_id: str, group_id: str | None) -> dict[str, Any]: ...
+
+
+#: 模型来源。gateway / subscription 由探测写入，manual 是管理端手工添加的。
+MODEL_ORIGINS = ("gateway", "subscription", "manual")
 
 
 _SCHEMA_DDL = (
@@ -113,6 +126,39 @@ _SCHEMA_DDL = (
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
     """
+    CREATE TABLE IF NOT EXISTS models (
+        id VARCHAR(190) PRIMARY KEY,
+        display_name VARCHAR(256) NULL,
+        origin VARCHAR(32) NOT NULL DEFAULT 'gateway',
+        first_seen_at VARCHAR(40) NOT NULL,
+        last_seen_at VARCHAR(40) NULL,
+        updated_at VARCHAR(40) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS model_groups (
+        id VARCHAR(64) PRIMARY KEY,
+        name VARCHAR(128) NOT NULL,
+        description VARCHAR(512) NULL,
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        UNIQUE KEY uq_control_model_groups_name (name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS model_group_models (
+        group_id VARCHAR(64) NOT NULL,
+        model_id VARCHAR(190) NOT NULL,
+        created_at VARCHAR(40) NOT NULL,
+        PRIMARY KEY (group_id, model_id),
+        KEY idx_control_model_group_models_model (model_id),
+        CONSTRAINT fk_control_group_models_group FOREIGN KEY (group_id)
+            REFERENCES model_groups(id) ON DELETE CASCADE,
+        CONSTRAINT fk_control_group_models_model FOREIGN KEY (model_id)
+            REFERENCES models(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    """,
+    """
     CREATE TABLE IF NOT EXISTS users (
         id VARCHAR(64) PRIMARY KEY,
         username VARCHAR(128) NOT NULL,
@@ -120,9 +166,13 @@ _SCHEMA_DDL = (
         password_hash VARCHAR(256) NOT NULL,
         active TINYINT(1) NOT NULL DEFAULT 1,
         lifecycle VARCHAR(32) NOT NULL DEFAULT 'active',
+        model_group_id VARCHAR(64) NULL,
         created_at VARCHAR(40) NOT NULL,
         updated_at VARCHAR(40) NOT NULL,
-        UNIQUE KEY uq_control_users_username (username)
+        UNIQUE KEY uq_control_users_username (username),
+        KEY idx_control_users_model_group (model_group_id),
+        CONSTRAINT fk_control_users_model_group FOREIGN KEY (model_group_id)
+            REFERENCES model_groups(id) ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
     """
@@ -234,6 +284,25 @@ class ControlStore:
                 if row and int(row["version"]) < 3:
                     # nodes.maintenance 从来没有写入方，读出来第一件事就是丢掉。
                     cur.execute("ALTER TABLE nodes DROP COLUMN maintenance")
+                if row and int(row["version"]) < 4:
+                    # 模型分组：users 加一列指向分组。三张新表由上面的 DDL 建好，
+                    # 只有已存在的 users 需要补列和外键。
+                    cur.execute(
+                        "SELECT COUNT(*) AS n FROM information_schema.COLUMNS "
+                        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' "
+                        "AND COLUMN_NAME = 'model_group_id'"
+                    )
+                    if not int((cur.fetchone() or {}).get("n") or 0):
+                        cur.execute(
+                            "ALTER TABLE users ADD COLUMN model_group_id VARCHAR(64) NULL AFTER lifecycle"
+                        )
+                        cur.execute(
+                            "ALTER TABLE users ADD KEY idx_control_users_model_group (model_group_id)"
+                        )
+                        cur.execute(
+                            "ALTER TABLE users ADD CONSTRAINT fk_control_users_model_group "
+                            "FOREIGN KEY (model_group_id) REFERENCES model_groups(id) ON DELETE SET NULL"
+                        )
                 cur.execute(
                     "INSERT INTO schema_meta(component, version, updated_at) VALUES (%s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at)",
@@ -496,6 +565,7 @@ class ControlStore:
                 "display_name": user["display_name"],
                 "active": bool(user["active"]),
                 "lifecycle": str(user.get("lifecycle") or "active"),
+                "model_group_id": user.get("model_group_id") or None,
                 "assignment_revision": int(user["assignment_revision"]),
             }
             for user in self.list_users()
@@ -633,6 +703,173 @@ class ControlStore:
                     (key, payload, iso_utc(), updated_by),
                 )
 
+    # --- 模型登记表与分组 ---
+
+    def sync_models(self, entries: list[dict[str, Any]], *, origin: str) -> int:
+        """把一次探测的结果并进模型登记表。
+
+        只 upsert，**从不删除**：网关抖一下就把模型行删掉，会连带 CASCADE 掉分组
+        绑定，管理员配了一半的分组会凭空少几个模型。探不到的行留着，靠
+        last_seen_at 表达「最近没见到」。
+        """
+        if origin not in MODEL_ORIGINS:
+            raise ValueError(f"invalid model origin: {origin}")
+        rows = []
+        now = iso_utc()
+        for entry in entries:
+            mid = str((entry or {}).get("id") or "").strip()
+            if not mid or len(mid) > 190:
+                continue
+            display = entry.get("display_name") or entry.get("name")
+            rows.append((mid, str(display)[:256] if display else None, origin, now, now, now))
+        if not rows:
+            return 0
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO models(id,display_name,origin,first_seen_at,last_seen_at,updated_at) "
+                    "VALUES(%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+                    "display_name=VALUES(display_name),last_seen_at=VALUES(last_seen_at),"
+                    "updated_at=VALUES(updated_at)",
+                    rows,
+                )
+        return len(rows)
+
+    def list_model_registry(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM models ORDER BY id")
+                return [dict(row) for row in cur.fetchall()]
+
+    def _group_model_ids(self, cur: Any, group_id: str) -> list[str]:
+        cur.execute(
+            "SELECT model_id FROM model_group_models WHERE group_id=%s ORDER BY model_id",
+            (group_id,),
+        )
+        return [str(row["model_id"]) for row in cur.fetchall()]
+
+    def list_model_groups(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM model_groups ORDER BY name")
+                groups = [dict(row) for row in cur.fetchall()]
+                cur.execute(
+                    "SELECT group_id, model_id FROM model_group_models ORDER BY group_id, model_id"
+                )
+                bound: dict[str, list[str]] = {}
+                for row in cur.fetchall():
+                    bound.setdefault(str(row["group_id"]), []).append(str(row["model_id"]))
+                cur.execute(
+                    "SELECT model_group_id, COUNT(*) AS n FROM users "
+                    "WHERE model_group_id IS NOT NULL GROUP BY model_group_id"
+                )
+                counts = {str(row["model_group_id"]): int(row["n"]) for row in cur.fetchall()}
+        for group in groups:
+            group["model_ids"] = bound.get(group["id"], [])
+            group["user_count"] = counts.get(group["id"], 0)
+        return groups
+
+    def get_model_group(self, group_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM model_groups WHERE id=%s", (group_id,))
+                row = cur.fetchone()
+                if not row:
+                    return None
+                group = dict(row)
+                group["model_ids"] = self._group_model_ids(cur, group_id)
+                return group
+
+    def create_model_group(self, *, name: str, description: str | None = None) -> dict[str, Any]:
+        group_id = new_id("mgrp_")
+        now = iso_utc()
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO model_groups(id,name,description,created_at,updated_at) "
+                        "VALUES(%s,%s,%s,%s,%s)",
+                        (group_id, name, description, now, now),
+                    )
+        except IntegrityError as exc:
+            raise ConflictError(f"model group name already exists: {name}") from exc
+        group = self.get_model_group(group_id)
+        assert group is not None
+        return group
+
+    def update_model_group(self, group_id: str, **changes: Any) -> dict[str, Any]:
+        values = {key: changes[key] for key in ("name", "description") if key in changes}
+        if not values:
+            group = self.get_model_group(group_id)
+            if group is None:
+                raise NotFoundError(f"model group not found: {group_id}")
+            return group
+        values["updated_at"] = iso_utc()
+        sql = "UPDATE model_groups SET " + ",".join(f"{key}=%s" for key in values) + " WHERE id=%s"
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(sql, (*values.values(), group_id))
+                    if cur.rowcount == 0 and self.get_model_group(group_id) is None:
+                        raise NotFoundError(f"model group not found: {group_id}")
+        except IntegrityError as exc:
+            raise ConflictError("model group name already exists") from exc
+        group = self.get_model_group(group_id)
+        assert group is not None
+        return group
+
+    def delete_model_group(self, group_id: str) -> bool:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                # 绑定行靠 CASCADE 清掉；users.model_group_id 靠 SET NULL 落回全放行。
+                cur.execute("DELETE FROM model_groups WHERE id=%s", (group_id,))
+                return cur.rowcount > 0
+
+    def set_model_group_models(self, group_id: str, model_ids: list[str]) -> dict[str, Any]:
+        wanted = [mid for mid in dict.fromkeys(str(m).strip() for m in model_ids) if mid]
+        now = iso_utc()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM model_groups WHERE id=%s", (group_id,))
+                if cur.fetchone() is None:
+                    raise NotFoundError(f"model group not found: {group_id}")
+                if wanted:
+                    placeholders = ",".join(["%s"] * len(wanted))
+                    cur.execute(
+                        f"SELECT id FROM models WHERE id IN ({placeholders})", tuple(wanted)
+                    )
+                    known = {str(row["id"]) for row in cur.fetchall()}
+                    missing = [mid for mid in wanted if mid not in known]
+                    if missing:
+                        raise NotFoundError("unknown model ids: " + ", ".join(sorted(missing)))
+                cur.execute("DELETE FROM model_group_models WHERE group_id=%s", (group_id,))
+                if wanted:
+                    cur.executemany(
+                        "INSERT INTO model_group_models(group_id,model_id,created_at) VALUES(%s,%s,%s)",
+                        [(group_id, mid, now) for mid in wanted],
+                    )
+                cur.execute("UPDATE model_groups SET updated_at=%s WHERE id=%s", (now, group_id))
+        group = self.get_model_group(group_id)
+        assert group is not None
+        return group
+
+    def set_user_model_group(self, user_id: str, group_id: str | None) -> dict[str, Any]:
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                if group_id:
+                    cur.execute("SELECT id FROM model_groups WHERE id=%s", (group_id,))
+                    if cur.fetchone() is None:
+                        raise NotFoundError(f"model group not found: {group_id}")
+                cur.execute(
+                    "UPDATE users SET model_group_id=%s, updated_at=%s WHERE id=%s",
+                    (group_id or None, iso_utc(), user_id),
+                )
+                if cur.rowcount == 0 and self.get_user(user_id) is None:
+                    raise NotFoundError(f"user not found: {user_id}")
+        user = self.get_user(user_id)
+        assert user is not None
+        return user
+
 
 class InMemoryControlStore:
     """Behavioral test double for ControlStore; never persists plaintext secrets."""
@@ -647,6 +884,9 @@ class InMemoryControlStore:
         self.node_credentials: dict[str, dict[str, Any]] = {}
         self.control_sessions: dict[str, dict[str, Any]] = {}
         self.platform_settings: dict[str, Any] = {}
+        self.models: dict[str, dict[str, Any]] = {}
+        self.model_groups: dict[str, dict[str, Any]] = {}
+        self.model_group_models: dict[str, list[str]] = {}
 
     def ping(self) -> bool:
         return True
@@ -761,7 +1001,8 @@ class InMemoryControlStore:
             row = {
                 "id": new_id("user_"), "username": username, "display_name": display_name or username,
                 "password_hash": hash_password(password), "active": bool(active),
-                "lifecycle": "active" if active else "suspended", "created_at": now, "updated_at": now,
+                "lifecycle": "active" if active else "suspended", "model_group_id": None,
+                "created_at": now, "updated_at": now,
             }
             self.users[row["id"]] = row
             return self._public_user(row)
@@ -831,6 +1072,7 @@ class InMemoryControlStore:
                 "display_name": user["display_name"],
                 "active": bool(user["active"]),
                 "lifecycle": str(user.get("lifecycle") or "active"),
+                "model_group_id": user.get("model_group_id") or None,
                 "assignment_revision": int(user["assignment_revision"]),
             }
             for user in self.list_users()
@@ -927,3 +1169,112 @@ class InMemoryControlStore:
     ) -> None:
         del updated_by
         self.platform_settings[key] = copy.deepcopy(value)
+
+    # --- 模型登记表与分组 ---
+
+    def sync_models(self, entries: list[dict[str, Any]], *, origin: str) -> int:
+        if origin not in MODEL_ORIGINS:
+            raise ValueError(f"invalid model origin: {origin}")
+        now = iso_utc()
+        count = 0
+        with self._lock:
+            for entry in entries:
+                mid = str((entry or {}).get("id") or "").strip()
+                if not mid or len(mid) > 190:
+                    continue
+                display = entry.get("display_name") or entry.get("name")
+                row = self.models.get(mid)
+                if row is None:
+                    self.models[mid] = {
+                        "id": mid, "display_name": str(display)[:256] if display else None,
+                        "origin": origin, "first_seen_at": now, "last_seen_at": now,
+                        "updated_at": now,
+                    }
+                else:
+                    row["display_name"] = str(display)[:256] if display else None
+                    row["last_seen_at"] = now
+                    row["updated_at"] = now
+                count += 1
+        return count
+
+    def list_model_registry(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(sorted(self.models.values(), key=lambda row: row["id"]))
+
+    def _group_view(self, row: dict[str, Any]) -> dict[str, Any]:
+        group = copy.deepcopy(row)
+        group["model_ids"] = sorted(self.model_group_models.get(row["id"], []))
+        group["user_count"] = sum(
+            1 for user in self.users.values() if user.get("model_group_id") == row["id"]
+        )
+        return group
+
+    def list_model_groups(self) -> list[dict[str, Any]]:
+        return [self._group_view(row) for row in sorted(self.model_groups.values(), key=lambda r: r["name"])]
+
+    def get_model_group(self, group_id: str) -> dict[str, Any] | None:
+        row = self.model_groups.get(group_id)
+        return self._group_view(row) if row else None
+
+    def create_model_group(self, *, name: str, description: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if any(row["name"] == name for row in self.model_groups.values()):
+                raise ConflictError(f"model group name already exists: {name}")
+            now = iso_utc()
+            row = {
+                "id": new_id("mgrp_"), "name": name, "description": description,
+                "created_at": now, "updated_at": now,
+            }
+            self.model_groups[row["id"]] = row
+            self.model_group_models[row["id"]] = []
+            return self._group_view(row)
+
+    def update_model_group(self, group_id: str, **changes: Any) -> dict[str, Any]:
+        with self._lock:
+            row = self.model_groups.get(group_id)
+            if not row:
+                raise NotFoundError(f"model group not found: {group_id}")
+            if "name" in changes and any(
+                other["name"] == changes["name"] and other["id"] != group_id
+                for other in self.model_groups.values()
+            ):
+                raise ConflictError("model group name already exists")
+            for key in ("name", "description"):
+                if key in changes:
+                    row[key] = changes[key]
+            row["updated_at"] = iso_utc()
+            return self._group_view(row)
+
+    def delete_model_group(self, group_id: str) -> bool:
+        with self._lock:
+            if group_id not in self.model_groups:
+                return False
+            self.model_groups.pop(group_id)
+            self.model_group_models.pop(group_id, None)
+            for user in self.users.values():
+                if user.get("model_group_id") == group_id:
+                    user["model_group_id"] = None
+            return True
+
+    def set_model_group_models(self, group_id: str, model_ids: list[str]) -> dict[str, Any]:
+        with self._lock:
+            row = self.model_groups.get(group_id)
+            if not row:
+                raise NotFoundError(f"model group not found: {group_id}")
+            wanted = [mid for mid in dict.fromkeys(str(m).strip() for m in model_ids) if mid]
+            missing = [mid for mid in wanted if mid not in self.models]
+            if missing:
+                raise NotFoundError("unknown model ids: " + ", ".join(sorted(missing)))
+            self.model_group_models[group_id] = wanted
+            row["updated_at"] = iso_utc()
+            return self._group_view(row)
+
+    def set_user_model_group(self, user_id: str, group_id: str | None) -> dict[str, Any]:
+        with self._lock:
+            row = self.users.get(user_id)
+            if not row:
+                raise NotFoundError(f"user not found: {user_id}")
+            if group_id and group_id not in self.model_groups:
+                raise NotFoundError(f"model group not found: {group_id}")
+            row["model_group_id"] = group_id or None
+            row["updated_at"] = iso_utc()
+            return self._public_user(row)

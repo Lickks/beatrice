@@ -64,6 +64,38 @@ HEURISTIC_LITE_EFFORTS: list[str] = ["low", "medium", "high"]
 DEFAULT_EFFORT = "medium"
 
 
+def operator_may_use_model(operator_id: str | None, model_id: str) -> bool:
+    """网关代理的模型闸门：这个 operator 能不能打这个模型。
+
+    代理是服务端唯一看得到模型 id 的地方（桌面到 cc-mgr 是纯字节管道），所以真正的
+    门在这里；目录过滤只是让选择器不列出来。
+
+    失败姿态是分开的：
+    - **平台没配任何分组** → 一律放行，包括认不出人的请求（保持改造前的行为）
+    - **配了分组但认不出发请求的人** → 拒绝。token 由代理按 operator 签发，认不出
+      说明有人换了 env 想绕过分组
+    - **读 operator 失败**（DB 抖动等）→ 放行。这是产品级授权，不是隔离边界，
+      不能因为一次查询失败把所有人的会话打死
+    """
+    from . import platform_settings as ps
+
+    if not ps.model_groups():
+        return True
+    if not operator_id:
+        return False
+    store = ps._store
+    if store is None or not hasattr(store, "get_operator"):
+        return True
+    try:
+        operator = store.get_operator(operator_id)
+    except Exception:  # noqa: BLE001
+        return True
+    if operator is None:
+        return True
+    allowed = allowed_model_ids(operator)
+    return allowed is None or model_id in allowed
+
+
 def is_lite_model(model_id: str) -> bool:
     """轻量档模型（flash / lite / mini / haiku / nano）。"""
     return bool(_LITE_MODEL_PATTERN.search((model_id or "").lower()))
@@ -266,11 +298,22 @@ def _override_for(model_id: str) -> dict[str, Any] | None:
     return ps.model_overrides().get(model_id)
 
 
-def is_model_disabled(model_id: str) -> bool:
-    """管理端停用的模型。停用只影响客户端可见/可用的目录，管理端目录仍然列出它
-    （否则停用之后就再也点不到「启用」）。"""
-    override = _override_for(model_id)
-    return bool(override and override.get("disabled"))
+def allowed_model_ids(operator: Any) -> set[str] | None:
+    """这个 operator 能用的模型 id；``None`` = 不限制。
+
+    谁能用哪些模型，只由模型分组决定。没挂组、或挂的组在平台配置里查不到
+    （CP 还没把新分组推下来），一律返回 None 走全放行 —— 上线那一刻不能让全员断供。
+    显式配成空清单的分组返回空集合，那是管理员的选择，不是没配。
+    """
+    from . import platform_settings as ps
+
+    group_id = str(getattr(operator, "model_group_id", "") or "").strip()
+    if not group_id:
+        return None
+    groups = ps.model_groups()
+    if group_id not in groups:
+        return None
+    return set(groups[group_id])
 
 
 def _effective_context_window(model_id: str, reported: Any = None) -> int:
@@ -387,12 +430,13 @@ def gateway_model_ids() -> list[str]:
     与 ``list_models()`` 的区别是**不含**管理端手工添加的模型:那些网关不一定供得
     出来,照发必然 404/503。挑辅助模型、别名路由这类「随便哪个能用的都行」的场景
     必须用这份,不能用目录。
+
+    不按模型分组过滤:别名路由和辅助模型是平台内部挑一个便宜且能用的模型干碎活,
+    用户在选择器里选不到它,跟着分组走只会让某些分组的人连子代理都起不来。
     """
     models, _ = _fetch_gateway_models()
     ids = [str(entry.get("id") or "").strip() for entry in models if isinstance(entry, dict)]
-    # 停用的模型不参与别名路由 / 辅助模型挑选：管理员停用之后，子代理和碎活也不
-    # 该再打到它上面。
-    return [mid for mid in ids if mid and not is_model_disabled(mid)]
+    return [mid for mid in ids if mid]
 
 
 def invalidate_gateway_models_cache() -> None:
@@ -496,7 +540,6 @@ def _manual_override_models() -> list[dict[str, Any]]:
                 "default_effort": _effective_default_effort(mid, efforts),
                 "mode": "chat",
                 "override": True,
-                "disabled": bool(ov.get("disabled")),
             }
         )
     return out
@@ -522,8 +565,6 @@ def apply_admin_overrides(
     for entry in models:
         mid = str(entry.get("id") or "")
         ov = _override_for(mid)
-        # 每个条目都带上 disabled，管理端才能稳定渲染「启用中 / 已停用」。
-        entry["disabled"] = bool(ov and ov.get("disabled"))
         if not ov:
             if ps.is_claude_model_id(mid) and entry.get("context_window"):
                 entry["context_window"] = ps.normalize_context_window(
@@ -544,27 +585,36 @@ def apply_admin_overrides(
     return models
 
 
-def list_models(*, force_refresh: bool = False, include_disabled: bool = True) -> dict[str, Any]:
+def list_models(
+    *,
+    force_refresh: bool = False,
+    operator: Any = None,
+) -> dict[str, Any]:
     """RPC/HTTP payload: models + default + source.
 
     Branch on platform engine_auth mode:
     - gateway: probe ANTHROPIC_BASE_URL/v1/models (lab)
     - claude_subscription: official api.anthropic.com/v1/models (static fallback)
 
-    ``include_disabled=False`` 去掉管理端停用的模型 —— 客户端路径（model_list /
-    agent_capabilities / 辅助模型）用这个；管理端目录必须拿全量，否则停用之后
-    管理端也看不到它、无法再启用。
+    ``operator`` 给出时按他的模型分组过滤 —— 客户端路径（model_list /
+    agent_capabilities / 辅助模型）传;管理端目录不传,拿全量。两套认证模式走
+    同一条过滤,分组绑的是模型 id,与模式无关。
     """
     from . import engine_auth
+
+    allowed = allowed_model_ids(operator) if operator is not None else None
+
+    def _visible(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if allowed is None:
+            return entries
+        return [m for m in entries if str(m.get("id") or "") in allowed]
 
     mode = engine_auth.get_mode()
     if mode == engine_auth.MODE_SUBSCRIPTION:
         meta = engine_auth.subscription_catalog_meta(force_refresh=force_refresh)
-        models = apply_admin_overrides(
-            [dict(m) for m in meta["models"]], inject_missing=False
+        models = _visible(
+            apply_admin_overrides([dict(m) for m in meta["models"]], inject_missing=False)
         )
-        if not include_disabled:
-            models = [m for m in models if not m.get("disabled")]
         st = engine_auth.status()
         return {
             "models": models,
@@ -603,8 +653,7 @@ def list_models(*, force_refresh: bool = False, include_disabled: bool = True) -
                 str(entry.get("id") or ""), list(entry.get("efforts") or [])
             )
     apply_admin_overrides(models, inject_missing=True)
-    if not include_disabled:
-        models = [m for m in models if not m.get("disabled")]
+    models = _visible(models)
     models.sort(key=lambda m: m["id"])
     return {
         "models": models,
@@ -620,9 +669,9 @@ def list_models(*, force_refresh: bool = False, include_disabled: bool = True) -
     }
 
 
-def agent_capabilities(agent: str = "claude-code") -> dict[str, Any]:
+def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> dict[str, Any]:
     """Claude-oriented capabilities for desktop PermissionSelector / ModelSelector."""
-    catalog = list_models(include_disabled=False)
+    catalog = list_models(operator=operator)
     available = [
         {
             "id": m["id"],

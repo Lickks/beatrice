@@ -1,11 +1,13 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  createModelGroup,
   deleteGlobalModelOverride,
+  deleteModelGroup,
   getGlobalControlSettings,
+  listModelGroups,
   listClientReleases,
   refreshGlobalModelCatalog,
-  setGlobalModelDisabled,
   setGlobalModelOneshot,
   setGlobalModelOverride,
   testGlobalModelConnection,
@@ -16,7 +18,10 @@ import {
   type GlobalCatalogModel,
   type GlobalModelCatalogMeta,
   type GlobalModelOverride,
+  type ModelGroup,
+  type RegisteredModel,
 } from "../api";
+import { updateModelGroup } from "../api";
 import { useAuth } from "../auth";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
@@ -213,6 +218,85 @@ export default function SettingsPage() {
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const [confirmDeleteModel, setConfirmDeleteModel] = useState<string | null>(null);
   const [confirmClearSecret, setConfirmClearSecret] = useState<"gateway" | "gitlab" | null>(null);
+  const [groups, setGroups] = useState<ModelGroup[]>([]);
+  const [registeredModels, setRegisteredModels] = useState<RegisteredModel[]>([]);
+  const [groupsError, setGroupsError] = useState("");
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState("");
+  const [groupDescription, setGroupDescription] = useState("");
+  const [groupModelIds, setGroupModelIds] = useState<string[]>([]);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState<ModelGroup | null>(null);
+
+  const loadGroups = useCallback(async () => {
+    if (!token) return;
+    try {
+      const result = await listModelGroups(token);
+      setGroups(result.groups || []);
+      setRegisteredModels(result.models || []);
+      setGroupsError("");
+    } catch (loadError) {
+      setGroupsError(`模型分组读取失败：admin_model_group_list · ${errorMessage(loadError)}`);
+    }
+  }, [token]);
+
+  const resetGroupForm = () => {
+    setGroupOpen(false);
+    setEditingGroupId(null);
+    setGroupName("");
+    setGroupDescription("");
+    setGroupModelIds([]);
+  };
+
+  const editGroup = (group: ModelGroup) => {
+    setEditingGroupId(group.id);
+    setGroupName(group.name);
+    setGroupDescription(group.description || "");
+    setGroupModelIds(group.model_ids || []);
+    setGroupOpen(true);
+  };
+
+  const saveGroup = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!token || !groupName.trim()) return;
+    setBusy(true);
+    setGroupsError("");
+    try {
+      const body = {
+        name: groupName.trim(),
+        description: groupDescription.trim() || null,
+        model_ids: groupModelIds,
+      };
+      const result = editingGroupId
+        ? await updateModelGroup(token, editingGroupId, body)
+        : await createModelGroup(token, body);
+      setGroups(result.groups || []);
+      setRegisteredModels(result.models || []);
+      setNotice(`分组 ${body.name} 已保存`);
+      resetGroupForm();
+    } catch (saveError) {
+      setGroupsError(`分组保存失败：${errorMessage(saveError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeGroup = async (group: ModelGroup) => {
+    if (!token) return;
+    setBusy(true);
+    setGroupsError("");
+    try {
+      const result = await deleteModelGroup(token, group.id);
+      setGroups(result.groups || []);
+      setRegisteredModels(result.models || []);
+      setNotice(`分组 ${group.name} 已删除，原先挂在它上面的账号回到全放行`);
+      setConfirmDeleteGroup(null);
+    } catch (deleteError) {
+      setGroupsError(`分组删除失败：admin_model_group_delete · ${errorMessage(deleteError)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const applySettings = useCallback((value: ControlSettings) => {
     setSettings(value);
@@ -244,6 +328,7 @@ export default function SettingsPage() {
   }, [applySettings, token]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void loadGroups(); }, [loadGroups]);
 
   const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
 
@@ -474,20 +559,6 @@ export default function SettingsPage() {
     }
   };
 
-  const toggleModelDisabled = async (id: string, disabled: boolean) => {
-    if (!token) return;
-    setBusy(true);
-    setError("");
-    try {
-      applySettings(await setGlobalModelDisabled(token, id, disabled));
-      setNotice(disabled ? `模型 ${id} 已停用，客户端不再显示` : `模型 ${id} 已启用`);
-    } catch (toggleError) {
-      setError(`模型${disabled ? "停用" : "启用"}失败：admin_global_model_override_set · ${errorMessage(toggleError)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const toggleOneshot = async (id: string, oneshot: boolean) => {
     if (!token) return;
     setBusy(true);
@@ -563,7 +634,7 @@ export default function SettingsPage() {
       </div>}
       <div className="row" style={{ marginTop: ".8rem" }}><button type="submit" disabled={busy}>保存认证设置</button></div>
       <p className="muted">{isGatewayMode ? "网关只用于开发联调。保存后下方目录只显示网关模型。" : "生产节点使用 Claude 订阅：先在节点详情同步物理机登录目录，再保存为节点订阅认证。凭据不在这里填写。"}</p></form>
-      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}停用的模型客户端看不到也选不到，管理端仍然列出，可随时启用。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>当前模型目录</h3><p className="muted">{isGatewayMode ? "刷新网关目录、逐模型发送最小真实请求，并维护显示名、上下文窗口与推理强度覆盖。" : "刷新当前订阅目录，并逐模型发送最小真实请求。网关模型覆盖只在网关认证下维护。"}客户端看得到哪些模型由「模型分组」决定，在账号页把用户挂到分组上。</p></div><button type="button" className="secondary" disabled={catalogRefreshing} onClick={() => void refreshCatalog()}><IconRefresh />{catalogRefreshing ? "刷新中..." : "刷新模型目录"}</button></div>
       {catalogPending && <p className="muted">正在后台获取模型目录，其他设置可继续使用。</p>}
       {catalogModeMismatch && <p className="resource-warning">当前目录快照与认证模式不一致。等节点应用新配置后，再刷新模型目录。</p>}
       {hasCatalog(settings, savedAuthMode) && !catalogModeMismatch && <p className={modelCatalogMeta.stale || modelCatalogMeta.last_error ? "resource-warning" : "muted"}>
@@ -580,11 +651,10 @@ export default function SettingsPage() {
             {visibleModels.length === 0 && <p className="muted model-browser-empty">{catalogModeMismatch ? "目录与当前认证模式不一致" : models.length ? "没有匹配的模型" : "目录为空"}</p>}
             {visibleModels.map((model) => {
               const override = settings?.model_overrides?.[model.id];
-              const off = Boolean(override?.disabled ?? model.disabled);
               const windowValue = displayContextWindow(model.id, override?.context_window || model.context_window);
-              return <button key={model.id} type="button" className={`model-browser-item${model.id === selectedModel?.id ? " active" : ""}${off ? " off" : ""}`} onClick={() => setSelectedModelId(model.id)}>
+              return <button key={model.id} type="button" className={`model-browser-item${model.id === selectedModel?.id ? " active" : ""}`} onClick={() => setSelectedModelId(model.id)}>
                 <span className="model-browser-item-name">{override?.oneshot && <span className="model-browser-star" title="辅助模型">★</span>}{model.display_name || model.name || model.id}</span>
-                <span className="model-browser-item-meta">{off ? "已停用" : shortWindow(windowValue)}</span>
+                <span className="model-browser-item-meta">{shortWindow(windowValue)}</span>
               </button>;
             })}
           </div>
@@ -593,7 +663,6 @@ export default function SettingsPage() {
         <div className="model-browser-detail">{!selectedModel ? <p className="muted">左边选一个模型查看详情。</p> : (() => {
           const override = settings?.model_overrides?.[selectedModel.id];
           const overridden = Boolean(canEditOverrides && (selectedModel.override || (override && (override.display_name || override.context_window || override.efforts || override.default_effort))));
-          const off = Boolean(override?.disabled ?? selectedModel.disabled);
           const isOneshot = Boolean(override?.oneshot);
           const efforts = override?.efforts || selectedModel.efforts || [];
           const defaultEffort = override?.default_effort || selectedModel.default_effort || "";
@@ -606,7 +675,6 @@ export default function SettingsPage() {
               <div className="model-browser-flags">
                 {isOneshot && <span className="badge strong">辅助模型</span>}
                 {overridden && <span className="badge ok">已覆盖</span>}
-                {off ? <span className="badge danger">已停用</span> : <span className="badge ok">启用中</span>}
               </div>
             </div>
             <dl className="node-facts">
@@ -616,17 +684,28 @@ export default function SettingsPage() {
               <div><dt>连接状态</dt><dd>{testingModelId === selectedModel.id ? <span className="badge warn">测试中</span> : test ? <span className={test.ok ? "model-test-result ok" : "model-test-result err"}><span className={`badge ${test.ok ? "ok" : "danger"}`}>{test.ok ? "成功" : "失败"}</span> {test.message}{test.latencyMs !== undefined && <span className="muted"> · {test.latencyMs} ms</span>}</span> : <span className="muted">未测试</span>}</dd></div>
             </dl>
             <div className="model-browser-actions">
-              <button type="button" disabled={busy || off} onClick={() => void toggleOneshot(selectedModel.id, !isOneshot)}>{isOneshot ? "取消辅助模型" : "设为辅助模型"}</button>
+              <button type="button" disabled={busy} onClick={() => void toggleOneshot(selectedModel.id, !isOneshot)}>{isOneshot ? "取消辅助模型" : "设为辅助模型"}</button>
               <button type="button" className="secondary" disabled={Boolean(testingModelId)} onClick={() => void testModel(selectedModel.id)}><IconPlay />测试连接</button>
               {canEditOverrides && <button type="button" className="secondary" disabled={busy} onClick={() => editModel(selectedModel)}>编辑</button>}
               <span className="model-browser-spacer" />
-              <button type="button" className="secondary" disabled={busy} onClick={() => void toggleModelDisabled(selectedModel.id, !off)}>{off ? "启用" : "停用"}</button>
               {overridden && <button type="button" className="danger" disabled={busy} onClick={() => setConfirmDeleteModel(selectedModel.id)}>删除配置</button>}
             </div>
             <p className="muted model-browser-hint">{isOneshot ? "起标题 / 任务摘要 / help / 审阅这类碎活优先用它。" : "辅助模型用来跑起标题 / 任务摘要 / help / 审阅这类碎活，同一时刻只能有一个；不设就自动挑目录里最轻量的。"}</p>
           </>;
         })()}</div>
       </div>
+    </section>
+    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>模型分组</h3><p className="muted">每个分组勾一批模型，再到账号页把用户挂上去。<b>没挂分组的账号能看到目录里的全部模型。</b>分组之外的模型不仅在选择器里看不到，直接发过去也会被网关代理拒掉。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => { resetGroupForm(); setGroupOpen(true); }}>新建分组</button></div>
+      {groupsError && <p className="err">{groupsError}</p>}
+      <div className="table-wrap"><table><thead><tr><th>分组</th><th>模型</th><th>账号数</th><th>操作</th></tr></thead><tbody>
+        {groups.map((group) => <tr key={group.id}>
+          <td><b>{group.name}</b>{group.description && <p className="muted" style={{ margin: 0 }}>{group.description}</p>}</td>
+          <td>{group.model_ids?.length ? group.model_ids.map((id) => <code key={id} style={{ marginRight: ".4rem" }}>{id}</code>) : <span className="badge danger">空清单，挂上的账号无模型可用</span>}</td>
+          <td>{group.user_count ?? 0}</td>
+          <td><button type="button" className="secondary sm" disabled={busy} onClick={() => editGroup(group)}>编辑</button> <button type="button" className="danger sm" disabled={busy} onClick={() => setConfirmDeleteGroup(group)}>删除</button></td>
+        </tr>)}
+        {!groups.length && <tr><td colSpan={4}><div className="empty">还没有分组，所有账号都能看到目录里的全部模型</div></td></tr>}
+      </tbody></table></div>
     </section>
     </>}
 
@@ -639,6 +718,19 @@ export default function SettingsPage() {
     </form>}
 
     <Modal open={modelOpen} title={editingModelId ? `编辑模型 ${editingModelId}` : "添加 / 覆盖模型"} onClose={resetModelForm} footer={<><button type="button" className="secondary" onClick={resetModelForm}>取消</button><button type="submit" form="global-model-form" disabled={busy || !modelId.trim() || !modelContextWindow.trim()}>{busy ? "保存中..." : "保存"}</button></>}><form id="global-model-form" onSubmit={saveModelOverride}><div className="row"><label style={{ flex: 1 }}>模型 id<input autoFocus value={modelId} onChange={(event) => { const nextId = event.target.value; setModelId(nextId); if (isClaudeModelId(nextId)) setModelContextWindow(String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))); }} disabled={Boolean(editingModelId)} /></label><label>上下文窗口{editingClaudeModel ? <select value={String(claudeContextWindow(Number(modelContextWindow) || CLAUDE_CONTEXT_STANDARD))} onChange={(event) => setModelContextWindow(event.target.value)}><option value={String(CLAUDE_CONTEXT_STANDARD)}>200,000（标准）</option><option value={String(CLAUDE_CONTEXT_1M)}>1,000,000（1M，需 extra usage）</option></select> : <input type="number" min="1000" max="10000000" value={modelContextWindow} onChange={(event) => setModelContextWindow(event.target.value)} />}</label><label>显示名<input value={modelDisplayName} onChange={(event) => setModelDisplayName(event.target.value)} /></label></div><div className="row" style={{ marginTop: ".8rem" }}><label style={{ flex: 1 }}>推理强度档位<div className="row">{EFFORT_OPTIONS.map((effort) => <label key={effort} className="checkbox-inline"><input type="checkbox" checked={modelEfforts.includes(effort)} onChange={() => setModelEfforts((current) => current.includes(effort) ? current.filter((item) => item !== effort) : [...current, effort])} />{EFFORT_LABELS[effort]}</label>)}</div></label><label>默认档位<select value={modelDefaultEffort} onChange={(event) => setModelDefaultEffort(event.target.value)}><option value="">自动</option>{EFFORT_OPTIONS.map((effort) => <option key={effort} value={effort} disabled={!modelEfforts.includes(effort)}>{EFFORT_LABELS[effort]}</option>)}</select></label></div></form></Modal>
+    <Modal open={groupOpen} title={editingGroupId ? `编辑分组 ${groupName}` : "新建模型分组"} onClose={resetGroupForm} footer={<><button type="button" className="secondary" onClick={resetGroupForm}>取消</button><button type="submit" form="model-group-form" disabled={busy || !groupName.trim()}>{busy ? "保存中..." : "保存"}</button></>}>
+      <form id="model-group-form" onSubmit={saveGroup}>
+        <div className="row"><label style={{ flex: 1 }}>分组名<input autoFocus value={groupName} onChange={(event) => setGroupName(event.target.value)} /></label><label style={{ flex: 2 }}>说明<input value={groupDescription} onChange={(event) => setGroupDescription(event.target.value)} placeholder="可留空" /></label></div>
+        <label style={{ display: "block", marginTop: ".8rem" }}>这个分组能用的模型
+          <div className="model-group-picker">
+            {registeredModels.map((model) => <label key={model.id} className="checkbox-inline"><input type="checkbox" checked={groupModelIds.includes(model.id)} onChange={() => setGroupModelIds((current) => current.includes(model.id) ? current.filter((item) => item !== model.id) : [...current, model.id])} /><span className="mono">{model.id}</span></label>)}
+            {!registeredModels.length && <p className="muted">模型登记表还是空的。先在上面「刷新模型目录」探测一次，探到的模型会登记进来。</p>}
+          </div>
+        </label>
+        <p className="muted">一个模型都不勾 = 挂上这个分组的账号没有模型可用。</p>
+      </form>
+    </Modal>
+    <ConfirmDialog open={confirmDeleteGroup !== null} title={`删除分组 ${confirmDeleteGroup?.name || ""}？`} body={<p className="muted">挂在这个分组上的 {confirmDeleteGroup?.user_count ?? 0} 个账号会回到「没挂组」，也就是能看到目录里的全部模型。</p>} confirmLabel="删除分组" danger busy={busy} onConfirm={() => { if (confirmDeleteGroup) void removeGroup(confirmDeleteGroup); }} onCancel={() => setConfirmDeleteGroup(null)} />
     <ConfirmDialog open={confirmDeleteModel !== null} title={`删除模型 ${confirmDeleteModel || ""} 的手动配置？`} body={<p className="muted">删除后恢复目录上报的默认值。</p>} confirmLabel="删除配置" danger busy={busy} onConfirm={() => { if (confirmDeleteModel) void deleteModel(confirmDeleteModel); }} onCancel={() => setConfirmDeleteModel(null)} />
     <ConfirmDialog open={confirmClearSecret !== null} title={confirmClearSecret === "gateway" ? "清除网关 API Key？" : "清除 GitLab Token？"} body={<p className="muted">清除后依赖该凭据的全局能力会立即不可用。</p>} confirmLabel="确认清除" danger busy={busy} onConfirm={() => void clearSecret()} onCancel={() => setConfirmClearSecret(null)} />
   </div>;

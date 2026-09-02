@@ -55,8 +55,8 @@ class OneShotError(Exception):
         self.http_status = http_status
 
 
-def _catalog() -> tuple[list[dict[str, Any]], str]:
-    payload = modelsmod.list_models(include_disabled=False)
+def _catalog(operator: Any = None) -> tuple[list[dict[str, Any]], str]:
+    payload = modelsmod.list_models(operator=operator)
     models = payload.get("models") or []
     # 订阅模式仍有一个默认模型(那边没有网关清单可取第一个);网关模式是 None。
     default_id = str(payload.get("default_model") or "").strip()
@@ -80,7 +80,7 @@ def _serveable_ids(catalog_ids: list[str]) -> list[str]:
     return [mid for mid in catalog_ids if mid in allowed]
 
 
-def resolve_model_candidates(requested: str | None) -> list[str]:
+def resolve_model_candidates(requested: str | None, operator: Any = None) -> list[str]:
     """按优先级排出辅助模型候选。
 
     - 调用方**显式指定**模型(Auto 审阅用会话自己的模型)→ 只有它,不兜底:
@@ -88,7 +88,7 @@ def resolve_model_candidates(requested: str | None) -> list[str]:
     - 否则:管理端指定的辅助模型排头,其后网关清单里的轻量档(flash / lite /
       mini / haiku / nano),再其后其余模型。
     """
-    models, default_id = _catalog()
+    models, default_id = _catalog(operator)
     ids = [str(m.get("id") or "").strip() for m in models]
     ids = [i for i in ids if i]
     wanted = (requested or "").strip()
@@ -245,7 +245,7 @@ def run_oneshot(
     if len(prompt) > MAX_PROMPT_CHARS:
         raise OneShotError(f"prompt exceeds {MAX_PROMPT_CHARS} characters", "bad_params")
 
-    candidates = resolve_model_candidates(None if model is None else str(model))[
+    candidates = resolve_model_candidates(None if model is None else str(model), operator)[
         :MAX_MODEL_ATTEMPTS
     ]
     url, headers = _messages_target()

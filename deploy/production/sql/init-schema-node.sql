@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 execution-node',
-    version INT NOT NULL COMMENT 'Node schema 版本号，当前为 2',
+    version INT NOT NULL COMMENT 'Node schema 版本号，当前为 3',
     updated_at VARCHAR(32) NOT NULL COMMENT '版本写入时间'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Node 表结构版本';
 
@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS operators (
     created_unix TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=本节点已创建过对应 Linux 用户',
     workspace_quota_bytes BIGINT NULL COMMENT '工作区配额字节数；NULL=跟全局，0=不限，>0=该用户上限',
     updated_at VARCHAR(32) NULL COMMENT '最近更新时间',
+    model_group_id VARCHAR(64) NULL COMMENT 'CP 投影下来的模型分组 id；NULL=没挂组=全放行',
     UNIQUE KEY uq_operators_name (name),
     UNIQUE KEY uq_operators_unix_uid (unix_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='本节点上的用户投影、Linux 身份和工作区配额';
@@ -94,5 +95,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 2, UTC_TIMESTAMP())
+VALUES ('execution-node', 3, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

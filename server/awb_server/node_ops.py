@@ -98,6 +98,11 @@ class UserProjectionStore:
             operator = self.store.set_operator_lifecycle(operator.id, lifecycle) or operator
         elif operator.active != active:
             operator = self.store.set_operator_active(operator.id, active) or operator
+        model_group_id = payload.get("model_group_id") or None
+        if model_group_id is not None:
+            model_group_id = str(model_group_id).strip() or None
+        if model_group_id != operator.model_group_id:
+            operator = self.store.set_operator_model_group(operator.id, model_group_id) or operator
         with self._lock:
             self._revisions[user_id] = revision
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,6 +117,8 @@ class NodeOperations:
         "auth_mode",
         "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
         "model_overrides",
+        # {分组 id: [模型 id]}；CP 的分组表是事实，这里是推给节点的副本。
+        "model_groups",
         "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
         "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
         "ccmgr_idle_reap_interval_ms", "upload_max_bytes", "workspace_quota_enabled",

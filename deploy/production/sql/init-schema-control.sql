@@ -13,7 +13,7 @@
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     component VARCHAR(64) PRIMARY KEY COMMENT '组件名，当前固定 control-plane',
-    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 3',
+    version INT NOT NULL COMMENT 'CP schema 版本号，当前为 4',
     updated_at VARCHAR(40) NOT NULL COMMENT '版本写入时间，UTC ISO8601'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 表结构版本';
 
@@ -35,6 +35,36 @@ CREATE TABLE IF NOT EXISTS nodes (
     UNIQUE KEY uq_control_nodes_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='执行节点登记、心跳和配置同步';
 
+CREATE TABLE IF NOT EXISTS models (
+    id VARCHAR(190) PRIMARY KEY COMMENT '模型 id，与网关 / 订阅目录里的一致',
+    display_name VARCHAR(256) NULL COMMENT '探测上报的显示名，仅供管理端列表展示',
+    origin VARCHAR(32) NOT NULL DEFAULT 'gateway' COMMENT 'gateway / subscription 由探测写入，manual 为手工添加',
+    first_seen_at VARCHAR(40) NOT NULL COMMENT '第一次被探测到的时间',
+    last_seen_at VARCHAR(40) NULL COMMENT '最近一次被探测到的时间；久未更新说明上游不再供它',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型登记表，只增不删，供分组绑定引用';
+
+CREATE TABLE IF NOT EXISTS model_groups (
+    id VARCHAR(64) PRIMARY KEY COMMENT '分组 ID，如 mgrp_…',
+    name VARCHAR(128) NOT NULL COMMENT '分组名，全局唯一',
+    description VARCHAR(512) NULL COMMENT '分组说明',
+    created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
+    updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
+    UNIQUE KEY uq_control_model_groups_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型分组';
+
+CREATE TABLE IF NOT EXISTS model_group_models (
+    group_id VARCHAR(64) NOT NULL COMMENT '分组 ID',
+    model_id VARCHAR(190) NOT NULL COMMENT '模型 id',
+    created_at VARCHAR(40) NOT NULL COMMENT '绑定时间',
+    PRIMARY KEY (group_id, model_id),
+    KEY idx_control_model_group_models_model (model_id),
+    CONSTRAINT fk_control_group_models_group FOREIGN KEY (group_id)
+        REFERENCES model_groups(id) ON DELETE CASCADE,
+    CONSTRAINT fk_control_group_models_model FOREIGN KEY (model_id)
+        REFERENCES models(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='分组能用哪些模型';
+
 CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(64) PRIMARY KEY COMMENT '用户 ID，如 user_…，创建后不变',
     username VARCHAR(128) NOT NULL COMMENT '登录名，创建后不可改',
@@ -42,9 +72,13 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(256) NOT NULL COMMENT 'scrypt 密码哈希，不含明文',
     active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1=可登录；与 lifecycle 同步',
     lifecycle VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT 'active / suspended / archived',
+    model_group_id VARCHAR(64) NULL COMMENT '挂哪个模型分组；NULL=没挂组=目录全放行',
     created_at VARCHAR(40) NOT NULL COMMENT '创建时间',
     updated_at VARCHAR(40) NOT NULL COMMENT '最近更新时间',
-    UNIQUE KEY uq_control_users_username (username)
+    UNIQUE KEY uq_control_users_username (username),
+    KEY idx_control_users_model_group (model_group_id),
+    CONSTRAINT fk_control_users_model_group FOREIGN KEY (model_group_id)
+        REFERENCES model_groups(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 登录账号';
 
 CREATE TABLE IF NOT EXISTS user_node_assignments (
@@ -91,5 +125,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='CP 全局设置：模型目录、客户端发版、运行策略';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('control-plane', 3, UTC_TIMESTAMP())
+VALUES ('control-plane', 4, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

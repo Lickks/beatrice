@@ -163,6 +163,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "gateway_base_url": (os.environ.get("ANTHROPIC_BASE_URL") or "").rstrip("/") or None,
             "gateway_api_key": os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") or None,
             "model_overrides": {},
+            "model_groups": {},
             "ccmgr_max_live_sessions": int(os.environ.get("AWB_CC_MGR_MAX_LIVE_SESSIONS") or 5),
             "ccmgr_session_idle_ms": int(os.environ.get("AWB_CC_MGR_SESSION_IDLE_MS") or 1_800_000),
             "ccmgr_idle_reap_interval_ms": int(os.environ.get("AWB_CC_MGR_IDLE_REAP_INTERVAL_MS") or 60_000),
@@ -376,6 +377,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "workspace_count": len(disk.get("workspaces") or []),
             "session_count": int(live_sessions.get("count") or 0),
             "last_session_at": resource_user.get("last_activity_at"),
+            # 模型分组：null = 没挂组 = 目录全放行。
+            "model_group_id": user.get("model_group_id") or None,
+            "model_group_name": (
+                (store.get_model_group(str(user["model_group_id"])) or {}).get("name")
+                if user.get("model_group_id")
+                else None
+            ),
         }
 
     def _nodes() -> list[dict[str, Any]]:
@@ -469,6 +477,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "display_name": user.get("display_name") or user["username"],
             "active": bool(user.get("active", True)),
             "lifecycle": str(user.get("lifecycle") or "active"),
+            "model_group_id": user.get("model_group_id") or None,
             "assignment_revision": int(assignment["revision"]),
         }
 
@@ -627,6 +636,26 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             key=lambda node: (node.get("status") != "online", str(node.get("id") or "")),
         )
 
+    def _register_probed_models(catalog: Any) -> None:
+        """把一次探测到的模型并进 models 登记表。
+
+        登记表只增不删：分组绑定挂在它上面，网关探不到时删行会把管理员配好的分组
+        一起清掉。探不到的行留着，last_seen_at 表达「最近没见到」。
+        """
+        if not isinstance(catalog, dict):
+            return
+        entries = catalog.get("models")
+        if not isinstance(entries, list):
+            return
+        mode = str(catalog.get("auth_mode") or "gateway")
+        origin = "subscription" if mode == "claude_subscription" else "gateway"
+        try:
+            store.sync_models([m for m in entries if isinstance(m, dict)], origin=origin)
+        except Exception as error:  # noqa: BLE001 — 登记失败不该让目录刷新整个失败
+            import logging
+
+            logging.getLogger("awb.control").warning("model registry sync failed: %s", error)
+
     def _fetch_model_catalog_snapshot() -> tuple[Any, str]:
         failures: list[str] = []
         nodes = _runtime_applied_model_nodes()
@@ -639,6 +668,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             try:
                 result = _node_admin_call(node_id, "model_catalog_refresh", {})
                 catalog = result.get("catalog", result) if isinstance(result, dict) else result
+                _register_probed_models(catalog)
                 return catalog, node_id
             except ControlPlaneError as error:
                 failures.append(f"{node_id}: {error}")
@@ -1187,6 +1217,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             if default_effort is not None and default_effort not in (efforts or EFFORT_LEVEL_IDS):
                 raise ControlPlaneError(f"model override {model_id} default_effort is invalid")
         values["model_overrides"] = overrides
+        groups = values.get("model_groups") or {}
+        if not isinstance(groups, dict):
+            raise ControlPlaneError("model_groups must be an object")
+        for group_id, model_ids in groups.items():
+            if not isinstance(model_ids, list) or any(not isinstance(m, str) for m in model_ids):
+                raise ControlPlaneError(f"model group {group_id} must map to a list of model ids")
+        values["model_groups"] = groups
         desired = {
             "revision": int(current["revision"]) + 1,
             "settings": values,
@@ -1202,17 +1239,98 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             model_catalog_snapshots.mark_stale()
         return _runtime_settings_get()
 
+    def _sync_model_groups_to_nodes() -> None:
+        """把分组表的当前样子推给各节点。
+
+        表是事实，运行时配置里那份是给节点看的副本 —— 每次改完分组整体重算重推，
+        不做增量，省得两边慢慢对不上（one-api 的 abilities 就是这么长出脏数据的）。
+        """
+        groups = {
+            str(group["id"]): list(group.get("model_ids") or [])
+            for group in store.list_model_groups()
+        }
+        _runtime_settings_set({"model_groups": groups})
+
+    def _model_group_list(params: dict[str, Any]) -> dict[str, Any]:
+        del params
+        return {
+            "groups": store.list_model_groups(),
+            "models": store.list_model_registry(),
+        }
+
+    def _model_group_create(params: dict[str, Any]) -> dict[str, Any]:
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise ControlPlaneError("name is required")
+        if len(name) > 128:
+            raise ControlPlaneError("name too long")
+        description = params.get("description")
+        group = store.create_model_group(
+            name=name, description=str(description).strip()[:512] if description else None
+        )
+        if params.get("model_ids") is not None:
+            group = store.set_model_group_models(group["id"], list(params["model_ids"] or []))
+        _sync_model_groups_to_nodes()
+        return {"group": group, **_model_group_list({})}
+
+    def _model_group_update(params: dict[str, Any]) -> dict[str, Any]:
+        group_id = str(params.get("group_id") or params.get("id") or "").strip()
+        if not group_id:
+            raise ControlPlaneError("group_id is required")
+        changes: dict[str, Any] = {}
+        if params.get("name") is not None:
+            name = str(params["name"]).strip()
+            if not name or len(name) > 128:
+                raise ControlPlaneError("name is required")
+            changes["name"] = name
+        if "description" in params:
+            description = params["description"]
+            changes["description"] = str(description).strip()[:512] if description else None
+        group = store.update_model_group(group_id, **changes)
+        if params.get("model_ids") is not None:
+            group = store.set_model_group_models(group_id, list(params["model_ids"] or []))
+        _sync_model_groups_to_nodes()
+        return {"group": group, **_model_group_list({})}
+
+    def _model_group_delete(params: dict[str, Any]) -> dict[str, Any]:
+        group_id = str(params.get("group_id") or params.get("id") or "").strip()
+        if not group_id:
+            raise ControlPlaneError("group_id is required")
+        removed = store.delete_model_group(group_id)
+        if removed:
+            # 组没了，挂在它上面的用户落回「不挂组 = 全放行」，projection 要跟着推。
+            for user in store.list_users():
+                if user.get("home_node_id"):
+                    _push_user_projection(str(user["home_node_id"]), user)
+            _sync_model_groups_to_nodes()
+        return {"deleted": removed, **_model_group_list({})}
+
+    def _operator_set_model_group(params: dict[str, Any]) -> dict[str, Any]:
+        user_id = _identifier(params)
+        if not user_id:
+            raise ControlPlaneError("user_id is required")
+        raw = params.get("group_id") if "group_id" in params else params.get("model_group_id")
+        group_id = str(raw).strip() if raw else None
+        user = store.set_user_model_group(user_id, group_id)
+        assignment = store.get_user_assignment(user_id)
+        warnings: list[str] = []
+        if assignment:
+            pushed = _push_user_projection(str(assignment["node_id"]), user)
+            if isinstance(pushed, dict) and pushed.get("ok") is False:
+                warnings.append("node_projection_pending")
+        return {"user": _user(user_id), "warnings": warnings}
+
     def _runtime_model_override_set(params: dict[str, Any]) -> dict[str, Any]:
         current = _runtime_config()
         overrides = dict(current["settings"].get("model_overrides") or {})
         model_id = str(params.get("model_id") or params.get("id") or "").strip()
         if not model_id:
             raise ControlPlaneError("model_id is required")
-        fields = ("display_name", "context_window", "efforts", "default_effort", "disabled", "oneshot")
+        fields = ("display_name", "context_window", "efforts", "default_effort", "oneshot")
         present = [key for key in fields if key in params]
         if not present:
             raise ControlPlaneError("model override fields are required")
-        # 合并而不是整条替换：停用/启用只发 disabled 一个字段，不应该顺手把
+        # 合并而不是整条替换：只发一个字段的调用（比如标辅助模型）不应该顺手把
         # 显示名、上下文窗口、档位覆盖清掉。显式传 null 仍然是「清掉这一项」。
         entry = dict(overrides.get(model_id) or {})
         for key in present:
@@ -1220,8 +1338,6 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 entry.pop(key, None)
             else:
                 entry[key] = params[key]
-        if not entry.get("disabled"):
-            entry.pop("disabled", None)
         if entry.get("oneshot"):
             # 辅助模型同一时刻只有一个:标别的就把旧的摘掉,不留两个标记互相打架。
             for other_id, other in list(overrides.items()):
@@ -1303,7 +1419,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_operator_resume": lambda p: _set_lifecycle(p, "active"),
         "admin_operator_archive": lambda p: _set_lifecycle(p, "archived"),
         "admin_operator_set_active": _set_active,
+        "admin_operator_set_model_group": _operator_set_model_group,
         "admin_operator_delete": _delete_operator,
+        "admin_model_group_list": _model_group_list,
+        "admin_model_group_create": _model_group_create,
+        "admin_model_group_update": _model_group_update,
+        "admin_model_group_delete": _model_group_delete,
         "admin_usage_overview": _usage_overview,
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,

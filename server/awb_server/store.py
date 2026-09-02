@@ -22,7 +22,7 @@ from pymysql.err import IntegrityError, OperationalError
 _TZ = ZoneInfo("Asia/Shanghai")
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def _now() -> str:
@@ -228,6 +228,8 @@ class Operator:
     created_unix: bool = False
     # 个人工作区配额覆盖（字节）：None=跟随全局, 0=不限, >0=自定义。
     workspace_quota_bytes: int | None = None
+    # 模型分组 id（CP 投影下来）：None=没挂组=目录全放行。
+    model_group_id: str | None = None
 
 
 # 更新操作符：表示「未提供该字段」，区别于显式 None（清空为跟随全局）。
@@ -322,6 +324,7 @@ class Store:
                 created_unix TINYINT(1) NOT NULL DEFAULT 0,
                 workspace_quota_bytes BIGINT NULL,
                 updated_at VARCHAR(32) NULL,
+                model_group_id VARCHAR(64) NULL,
                 UNIQUE KEY uq_operators_name (name)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
@@ -529,6 +532,7 @@ class Store:
             "lifecycle": "VARCHAR(32) NOT NULL DEFAULT 'active'",
             "created_unix": "TINYINT(1) NOT NULL DEFAULT 0",
             "updated_at": "VARCHAR(32) NULL",
+            "model_group_id": "VARCHAR(64) NULL",
         }
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -749,6 +753,19 @@ class Store:
                 )
         return self.get_operator(op.id)
 
+    def set_operator_model_group(self, name_or_id: str, group_id: str | None) -> Operator | None:
+        """记下 CP 投影下来的模型分组。分组定义本身在运行时配置里，这里只存归属。"""
+        op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
+        if not op:
+            return None
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE operators SET model_group_id = %s, updated_at = %s WHERE id = %s",
+                    (group_id or None, _now(), op.id),
+                )
+        return self.get_operator(op.id)
+
     def set_operator_active(self, name_or_id: str, active: bool) -> Operator | None:
         op = self.get_operator_by_name(name_or_id) or self.get_operator(name_or_id)
         if not op:
@@ -859,6 +876,7 @@ class Store:
             lifecycle=str(row.get("lifecycle") or "active"),
             created_unix=bool(row.get("created_unix")),
             workspace_quota_bytes=quota,
+            model_group_id=row.get("model_group_id") or None,
         )
 
     def ensure_personal_root(self, op: Operator) -> Path:

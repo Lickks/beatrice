@@ -25,6 +25,7 @@ KEY_CCMGR_IDLE = "ccmgr.session_idle_ms"
 KEY_CCMGR_REAP = "ccmgr.idle_reap_interval_ms"
 KEY_UPLOAD_MAX = "upload.max_bytes"
 KEY_MODEL_OVERRIDES = "models.overrides"
+KEY_MODEL_GROUPS = "models.groups"
 KEY_WS_QUOTA_ENABLED = "workspace.quota_enabled"
 KEY_WS_QUOTA_BYTES = "workspace.quota_bytes"
 KEY_GITLAB_BASE = "gitlab.base_url"
@@ -413,6 +414,20 @@ def normalize_override_map(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+def model_groups() -> dict[str, list[str]]:
+    """CP 推下来的模型分组：{分组 id: [模型 id]}。空 dict = 平台没配分组。"""
+    raw = _unwrap(_read(KEY_MODEL_GROUPS))
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for gid, model_ids in raw.items():
+        gid = str(gid or "").strip()
+        if not gid or not isinstance(model_ids, list):
+            continue
+        out[gid] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
+    return out
+
+
 def model_overrides() -> dict[str, dict[str, Any]]:
     """Admin-configured per-model overrides: {model_id: {context_window?, display_name?}}."""
     raw = _unwrap(_read(KEY_MODEL_OVERRIDES))
@@ -441,8 +456,6 @@ def model_overrides() -> dict[str, dict[str, Any]]:
         de = val.get("default_effort")
         if isinstance(de, str) and de.strip() in EFFORT_LEVEL_IDS:
             entry["default_effort"] = de.strip()
-        if val.get("disabled"):
-            entry["disabled"] = True
         if val.get("oneshot"):
             entry["oneshot"] = True
         if entry:
@@ -509,8 +522,6 @@ def _normalize_override_entry(model_id: str, val: dict[str, Any]) -> dict[str, A
                 f"model_override {model_id!r} default_effort {de!r} not in efforts {efforts}"
             )
         entry["default_effort"] = de
-    if val.get("disabled"):
-        entry["disabled"] = True
     if val.get("oneshot"):
         entry["oneshot"] = True
     return entry
@@ -530,7 +541,6 @@ def set_model_override(
     display_name: str | None = None,
     efforts: list[str] | None = None,
     default_effort: str | None = None,
-    disabled: bool | None = None,
     actor: str = "admin",
 ) -> None:
     """Upsert one model override. context_window may be None to keep existing."""
@@ -578,11 +588,6 @@ def set_model_override(
             entry["default_effort"] = default_effort
         else:
             entry.pop("default_effort", None)
-    if disabled is not None:
-        if disabled:
-            entry["disabled"] = True
-        else:
-            entry.pop("disabled", None)
     if not entry:
         overrides.pop(mid, None)
     else:
@@ -812,6 +817,19 @@ def apply_patch(patch: dict[str, Any], *, actor: str = "admin") -> list[str]:
             normalized[mid] = _normalize_override_entry(mid, val)
         _persist_model_overrides(normalized, actor=actor)
         changed.append("model_overrides")
+
+    if "model_groups" in patch and patch["model_groups"] is not None:
+        raw = patch["model_groups"]
+        if not isinstance(raw, dict):
+            raise ValueError("model_groups must be an object of {group_id: [model_id]}")
+        groups: dict[str, list[str]] = {}
+        for gid, model_ids in raw.items():
+            gid = str(gid or "").strip()
+            if not gid or not isinstance(model_ids, list):
+                continue
+            groups[gid] = [mid for mid in (str(m).strip() for m in model_ids) if mid]
+        _write(KEY_MODEL_GROUPS, groups, actor=actor)
+        changed.append("model_groups")
 
     return changed
 
