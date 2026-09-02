@@ -27,7 +27,6 @@ import { AboutSection } from './AboutSection';
 import { UserPromptSection } from './UserPromptSection';
 import { MemorySection } from './MemorySection';
 import { CompactionSection } from './CompactionSection';
-import { PromptRecommendationSection } from './PromptRecommendationSection';
 import { TerminalShellSection } from './TerminalShellSection';
 import { LinkOpenSection } from './LinkOpenSection';
 import { StreamFadeSection } from './StreamFadeSection';
@@ -414,15 +413,6 @@ export function SettingsView() {
                 )}
                 <section className="pb-[18px]" aria-label={t('settings.sections.compaction')}>
                   <CompactionSection key={`compaction:${mode}:${dataOwnerId ?? 'none'}`} />
-                </section>
-                {/* 输入框推荐提示词开关。走辅助模型,关掉后不再产生 Server 调用。 */}
-                <section
-                  className="pb-[18px]"
-                  aria-label={t('settings.promptRecommendation.label')}
-                >
-                  <PromptRecommendationSection
-                    key={`prompt-recommendation:${dataOwnerId ?? 'none'}`}
-                  />
                 </section>
                 {!isAwbProductModeEnabled() && (
                   <section className="pb-[18px]" aria-label={t('settings.sections.terminalShell')}>
