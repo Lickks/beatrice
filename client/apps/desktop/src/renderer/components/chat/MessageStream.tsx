@@ -2074,15 +2074,16 @@ export function buildRenderItems(
     // 的后台命令卡(本 PR 之前就是这个形态),也不能把用户自己还在跑的后台命令
     // 及其停止按钮从聊天流里抹掉。翻到旧页 / 加载完历史后过滤自动恢复。
     const historyWindowIncomplete = opts?.historyWindowIncomplete === true;
-    const parentBashToolUseIds = new Set<string>();
+    const parentBashByToolUseId = new Map<string, ChatMessage>();
     for (const m of messages) {
       if (
         m.role === 'tool_use' &&
         m.toolName === 'Bash' &&
         typeof m.toolUseId === 'string' &&
-        m.toolUseId.length > 0
+        m.toolUseId.length > 0 &&
+        !parentBashByToolUseId.has(m.toolUseId)
       ) {
-        parentBashToolUseIds.add(m.toolUseId);
+        parentBashByToolUseId.set(m.toolUseId, m);
       }
     }
     const seenTaskIds = new Set<string>();
@@ -2090,7 +2091,7 @@ export function buildRenderItems(
       if (
         update.taskType === 'local_bash' &&
         !historyWindowIncomplete &&
-        !(update.parentToolUseId && parentBashToolUseIds.has(update.parentToolUseId))
+        !(update.parentToolUseId && parentBashByToolUseId.has(update.parentToolUseId))
       ) {
         continue;
       }
@@ -2103,10 +2104,19 @@ export function buildRenderItems(
         continue;
       }
       seenTaskIds.add(update.taskId);
+      // 后台命令卡的展开区要显示命令原文,而原文只在发起的 Bash 调用里
+      // (task 事件的 description 是那句话描述、prompt 为空)。把父调用挂上来,
+      // 卡片现成的 toolInput.command 读取才生效。clientId 清空:同一条 Bash 消息
+      // 已经以工具行的形态挂了一个 data-message-client-id 锚点,重复挂会让
+      // 「点后台任务面板跳聊天」的定位跳到卡片上。
+      const parentBash = update.parentToolUseId
+        ? parentBashByToolUseId.get(update.parentToolUseId)
+        : undefined;
       const item: AgentTaskRenderItem = {
         type: 'agent_task',
         key: `task-update-${primaryKey}`,
         update,
+        ...(parentBash ? { toolCall: { ...parentBash, clientId: '' } } : {}),
       };
       const itemMs = renderItemStartMs(item);
       if (itemMs === null) {

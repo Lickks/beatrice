@@ -149,6 +149,12 @@ describe('孤儿 local_bash 不进聊天流', () => {
       (it) => it.type === 'agent_task' && it.update?.taskId === 'bash-b1',
     );
     expect(card).toBeTruthy();
+    // 展开区的命令原文只能从父 Bash 调用读(task 事件不带 command),所以卡片必须
+    // 挂上父调用;clientId 清空,避免与工具行重复挂 data-message-client-id 锚点。
+    expect(card?.type === 'agent_task' && card.toolCall?.toolInput).toMatchObject({
+      command: 'sleep 60',
+    });
+    expect(card?.type === 'agent_task' && card.toolCall?.clientId).toBe('');
   });
 
   it('workflow 内部 agent 的后台 Bash(parentToolUseId 不在父会话消息里)不出聊天卡', () => {
