@@ -54,6 +54,8 @@ _PROTOCOL_VERSION = 5
 # 会开新一轮、真正烧 token 的两个请求（protocol.ts 的 METHODS）。审批回包、中断、
 # 取上下文用量这些不烧 token，不进额度闸。
 _TOKEN_GATED_METHODS = ("query/start", "query/send")
+# 必须与 protocol.ts 的 RpcErrorCode 里同名成员一致。
+_QUOTA_ERROR_CODE = "QUOTA_EXCEEDED"
 
 
 def _oauth_refresh_child_env(port: int) -> dict[str, str]:
@@ -695,7 +697,9 @@ class CcMgrHost:
                 msg = json.loads(line)
             except (ValueError, UnicodeDecodeError):
                 return None
-            if not isinstance(msg, dict) or msg.get("method") not in _TOKEN_GATED_METHODS:
+            if not isinstance(msg, dict) or msg.get("type") != "request":
+                return None
+            if msg.get("method") not in _TOKEN_GATED_METHODS:
                 return None
             request_id = msg.get("id")
             if request_id is None:
@@ -704,15 +708,18 @@ class CcMgrHost:
             try:
                 reason = await send_gate()
             except Exception:
+                # 闸自己坏了（库连不上等）不该把所有人挡死，放行并留日志。
                 log.exception("cc-mgr send gate failed; allowing request")
                 return None
             if not reason:
                 return None
             log.info("cc-mgr send blocked by token quota %s", {"operator": operator.id})
+            # 信封必须是 protocol.ts 的 RpcResponse：type/id/error，error.code 是
+            # 字符串枚举。发成 JSON-RPC 2.0 的形状客户端不认，会一路等到超时。
             error = {
-                "jsonrpc": "2.0",
+                "type": "response",
                 "id": request_id,
-                "error": {"code": -32001, "message": reason},
+                "error": {"code": _QUOTA_ERROR_CODE, "message": reason},
             }
             return (json.dumps(error, ensure_ascii=False) + "\n").encode("utf-8")
 

@@ -197,8 +197,10 @@ def test_bridge_rejects_gated_request_and_passes_the_rest() -> None:
             return None
 
     lines = [
-        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "query/send"}).encode() + b"\n",
-        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "query/interrupt"}).encode() + b"\n",
+        json.dumps({"type": "request", "id": 1, "method": "query/send", "params": {}}).encode()
+        + b"\n",
+        json.dumps({"type": "request", "id": 2, "method": "query/interrupt", "params": {}}).encode()
+        + b"\n",
     ]
     host = ccmgr.CcMgrHost.__new__(ccmgr.CcMgrHost)
     host.ensure_daemon = lambda _op: "/tmp/fake.sock"  # type: ignore[method-assign]
@@ -216,9 +218,24 @@ def test_bridge_rejects_gated_request_and_passes_the_rest() -> None:
     finally:
         asyncio.open_unix_connection = original  # type: ignore[assignment]
 
-    # 被拦的那条没有转发给 daemon，客户端收到带同一个 id 的 JSON-RPC error。
+    # 被拦的那条没有转发给 daemon，客户端收到 protocol.ts 的 RpcResponse 形状。
     assert forwarded == [lines[1]]
     assert len(sent_back) == 1
     error = json.loads(sent_back[0])
+    assert error["type"] == "response"
     assert error["id"] == 1
+    assert error["error"]["code"] == "QUOTA_EXCEEDED"
     assert error["error"]["message"] == "额度用完了"
+
+
+def test_error_code_matches_protocol_ts() -> None:
+    """错误码是跨语言常量：桌面按 protocol.ts 的字符串枚举解析。"""
+    from pathlib import Path
+
+    from awb_server.ccmgr import _QUOTA_ERROR_CODE
+
+    protocol = (
+        Path(__file__).resolve().parents[1]
+        / "client/packages/maker-cc-manager/src/protocol.ts"
+    )
+    assert f"| '{_QUOTA_ERROR_CODE}'" in protocol.read_text(encoding="utf-8")

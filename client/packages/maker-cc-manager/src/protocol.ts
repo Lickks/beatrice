@@ -132,6 +132,12 @@ export type RpcErrorCode =
   /** kill + close 升级后 consume loop 仍未退出 (daemon 病态) — 需重启 daemon。 */
   | 'SESSION_KILL_TIMEOUT'
   | 'SDK_ERROR'
+  /**
+   * 账号在当前 5 小时档的 token 额度已用尽,AWB Server 在 cc-mgr 桥上拦下了
+   * query/start / query/send —— daemon 不会收到这条请求。message 是给用户看的
+   * 中文说明(含已用量、上限和重置时间),桌面直接原样展示。
+   */
+  | 'QUOTA_EXCEEDED'
   | 'INTERNAL';
 
 export interface RpcRequest<P = unknown> {
