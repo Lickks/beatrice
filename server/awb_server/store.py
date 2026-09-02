@@ -732,7 +732,7 @@ class Store:
         vals: list[Any] = []
         if display_name is not None:
             sets.append("display_name = %s")
-            vals.append(op.name)
+            vals.append(display_name)
         if workspace_quota_bytes is not UNCHANGED:
             if workspace_quota_bytes is None:
                 quota: int | None = None
