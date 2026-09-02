@@ -14,7 +14,7 @@ beatrice-release-0.1.0/
 │   ├── init-schema-control.sql
 │   ├── init-schema-node.sql
 │   ├── alter-control-v2-to-v3.sql
-│   └── alter-node-to-v1.sql
+│   └── alter-node-0.3.0-to-1.0.0.sql
 ├── docs/
 │   └── 部署手册-生产上线.md
 ├── manifest.json

@@ -35,6 +35,7 @@ class ControlPlaneServiceTests(unittest.TestCase):
         )
 
     def test_schema_version_matches_store(self) -> None:
+        # 本分支把 CP schema 推到 5（模型分组 v4、模型属性入表 v5）。
         self.assertEqual(SCHEMA_VERSION, 5)
         self.assertEqual(self.store.schema_version, 5)
 
