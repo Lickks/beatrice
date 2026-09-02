@@ -56,10 +56,10 @@ export function ContextCapacityHover({
     : 0;
   const roundedPercentage = Math.round(percentage);
   const fillColor = percentage > 90
-    ? '#ef4444'
+    ? 'var(--quota-bar-crit)'
     : percentage > 70
-      ? '#f59e0b'
-      : 'var(--msg-tool-card-chevron)';
+      ? 'var(--quota-bar-warn)'
+      : 'var(--quota-bar-fill)';
 
   const clearTimer = useCallback((ref: typeof openTimerRef) => {
     if (ref.current) {
@@ -129,7 +129,7 @@ export function ContextCapacityHover({
   const ring: ReactNode = (
     <>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--msg-tool-card-border)" strokeWidth={strokeWidth} />
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--quota-bar-track)" strokeWidth={strokeWidth} />
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -204,22 +204,22 @@ export function ContextCapacityHover({
         onMouseEnter={() => clearTimer(closeTimerRef)}
         onMouseLeave={scheduleClose}
         data-testid="context-capacity-hover"
-        className="w-[320px] rounded-[9px] border border-white/10 bg-[#292929] px-3 py-3 text-[#ededed] shadow-xl"
+        className="w-[320px] rounded-[9px] border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-3 text-[var(--text-primary)] shadow-xl"
       >
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-13 font-medium">{t('ccAgent.layout.contextRing.capacity')}</span>
-          <span className="text-12 tabular-nums text-white/55">
+          <span className="text-12 tabular-nums text-[var(--text-secondary)]">
             {formatTokens(usedTokens)} / {formatTokens(contextWindow)} ({formatPercent(percentage)})
           </span>
         </div>
 
-        <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white/[0.07]">
-          <span className="h-full bg-[#4da3ff]" style={{ width: `${Math.min(100, percentage)}%` }} />
+        <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-[var(--quota-bar-track)]">
+          <span className="h-full" style={{ width: `${Math.min(100, percentage)}%`, backgroundColor: fillColor }} />
         </div>
 
-        <div className={cn('mt-3 flex items-center justify-between border-t border-white/10 pt-3 text-12', cacheHitRate == null && 'text-white/45')}>
+        <div className={cn('mt-3 flex items-center justify-between border-t border-[var(--border-default)] pt-3 text-12', cacheHitRate == null && 'text-[var(--text-secondary)]')}>
           <span>{t('ccAgent.layout.contextRing.averageCacheHitRate')}</span>
-          <span className="tabular-nums text-white/80">
+          <span className="tabular-nums text-[var(--text-secondary)]">
             {cacheHitRate == null ? t('ccAgent.layout.contextRing.notAvailable') : formatPercent(cacheHitRate * 100)}
           </span>
         </div>
