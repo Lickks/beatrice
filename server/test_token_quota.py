@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -150,9 +151,11 @@ def test_only_token_burning_methods_are_gated() -> None:
     assert set(_TOKEN_GATED_METHODS) == {"query/start", "query/send"}
 
 
+@pytest.mark.skipif(
+    not hasattr(asyncio, "open_unix_connection"),
+    reason="cc-mgr 桥只跑在 unix socket 上；Windows 开发机没有这个 API",
+)
 def test_bridge_rejects_gated_request_and_passes_the_rest() -> None:
-    import asyncio
-
     from awb_server import ccmgr
 
     forwarded: list[bytes] = []
