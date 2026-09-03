@@ -3,7 +3,7 @@
 多人与数字员工在同一房间协作的领域模型。本文件只定义词汇，不含实现方案。
 
 Beatrice 平台层的既有词汇（User、Workspace、Agent Session、cc-mgr、Execution Node 等）
-见 [`docs/术语表.md`](docs/术语表.md)，本文件不重复，只在需要划清边界时引用。
+见 [`docs/guides/术语表.md`](docs/guides/术语表.md)，本文件不重复，只在需要划清边界时引用。
 
 ## 设计蓝本：Buzz
 

@@ -1,6 +1,6 @@
 # Docker 多节点联调
 
-本目录用于启动一个 Control Plane 和两个 Execution Node。正式上线见 [`../../docs/部署手册-生产上线.md`](../../docs/部署手册-生产上线.md)。
+本目录用于启动一个 Control Plane 和两个 Execution Node。正式上线见 [`../../docs/guides/部署手册-生产上线.md`](../../docs/guides/部署手册-生产上线.md)。
 
 ## 拓扑
 

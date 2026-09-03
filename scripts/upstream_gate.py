@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cindy 上游接入的落点闸门。判据是 docs/上游拒收清单.txt。
+"""Cindy 上游接入的落点闸门。判据是 docs/guides/上游拒收清单.txt。
 
   入口(挑之前,对候选上游 commit 分档):
       scripts/upstream_gate.py check <sha> [<sha>...]
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RULES = ROOT / "docs" / "上游拒收清单.txt"
+RULES = ROOT / "docs" / "guides" / "上游拒收清单.txt"
 
 
 def load_rules() -> dict[str, list[str]]:

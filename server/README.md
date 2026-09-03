@@ -55,6 +55,6 @@ awb_server/
 - 建号默认：目录树 +（Linux）OS 用户 + 一次性初始密码
 - 工作区写入/导入 chown 为 operator，避免 Claude 写到错误 HOME
 - 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
-- 架构与数据归属：[`../docs/多节点统一管理架构.md`](../docs/多节点统一管理架构.md)
-- 生产部署：[`../docs/部署手册-生产上线.md`](../docs/部署手册-生产上线.md)
+- 架构与数据归属：[`../docs/guides/多节点统一管理架构.md`](../docs/guides/多节点统一管理架构.md)
+- 生产部署：[`../docs/guides/部署手册-生产上线.md`](../docs/guides/部署手册-生产上线.md)
 - 节点应急 CLI：[`../control/README.md`](../control/README.md)

@@ -34,7 +34,7 @@
 说明：
 
 - Cindy 另有一个更早的 `v1.0.0` tag（2026-07-25），**不是**本仓底座。当前线以 **v0.1.44** 为准。
-- 上游更新**按需挑选**合入 `client/`，不要整仓快进 Cindy `main`。接入流程与基线更新记录见 [docs/Cindy上游接入手册.md](docs/Cindy上游接入手册.md)。
+- 上游更新**按需挑选**合入 `client/`，不要整仓快进 Cindy `main`。接入流程与基线更新记录见 [docs/guides/Cindy上游接入手册.md](docs/guides/Cindy上游接入手册.md)。
 
 ## 架构
 
@@ -175,11 +175,11 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/术语表.md`](docs/术语表.md) | 术语（Beatrice / Cindy / AWB） |
-| [`docs/部署手册-生产上线.md`](docs/部署手册-生产上线.md) | **正式上线** |
-| [`docs/发版说明.md`](docs/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
-| [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
-| [`docs/多节点统一管理架构.md`](docs/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
+| [`docs/guides/术语表.md`](docs/guides/术语表.md) | 术语（Beatrice / Cindy / AWB） |
+| [`docs/guides/部署手册-生产上线.md`](docs/guides/部署手册-生产上线.md) | **正式上线** |
+| [`docs/release/发版说明.md`](docs/release/发版说明.md) | 服务端离线包 / 客户端安装包与热更新 / 管理端发布 |
+| [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
+| [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
 | [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
 | [`control/README.md`](control/README.md) | `awbctl` 节点应急 CLI |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |

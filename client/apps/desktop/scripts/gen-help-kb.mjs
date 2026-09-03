@@ -26,7 +26,7 @@ const ALLOWED_TABS = new Set([
   'remote-control',
 ]);
 
-// Features hidden in AWB product mode (docs/AWB-隐藏清单.md). The help assistant
+// Features hidden in AWB product mode (docs/guides/AWB-隐藏清单.md). The help assistant
 // answers ONLY from this KB, so a leftover upstream mention makes it point users
 // at UI that isn't there. Deny-listed in title / summary / body; `tab:` is not
 // scanned (the 'ghosts' id still routes to the Plugins page).
@@ -82,7 +82,7 @@ export function renderHelpKnowledgeModule() {
     const scanned = `${title}\n${summary}\n${body}`;
     for (const re of BANNED_TERMS) {
       const hit = scanned.match(re);
-      if (hit) fail(`${file}: mentions '${hit[0]}', hidden in AWB product mode (docs/AWB-隐藏清单.md)`);
+      if (hit) fail(`${file}: mentions '${hit[0]}', hidden in AWB product mode (docs/guides/AWB-隐藏清单.md)`);
     }
     seen.add(id);
     docs.push({ id, title, summary, tab, content: body });

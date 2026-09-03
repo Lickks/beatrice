@@ -85,7 +85,7 @@ STAGING_DIR=$(mktemp -d "$OUTPUT_PARENT/${RELEASE_NAME}.staging.XXXXXX")
 mkdir -p "$STAGING_DIR/images" "$STAGING_DIR/docs" "$STAGING_DIR/sql"
 
 for doc in '部署手册-生产上线.md'; do
-  cp "$REPO_ROOT/docs/$doc" "$STAGING_DIR/docs/$doc"
+  cp "$REPO_ROOT/docs/guides/$doc" "$STAGING_DIR/docs/$doc"
 done
 cp "$REPO_ROOT/deploy/production/sql/"*.sql "$STAGING_DIR/sql/"
 printf '%s\n' "$VERSION" > "$STAGING_DIR/VERSION"

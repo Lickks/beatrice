@@ -123,7 +123,7 @@ describe('HELP_KNOWLEDGE invariants', () => {
   });
 
   // 助手只按这份 KB 回答,残留的上游功能会让它把用户指向 AWB 产品模式下不存在
-  // 的入口(docs/AWB-隐藏清单.md)。gen-help-kb.mjs 的 BANNED_TERMS 是同一条闸门。
+  // 的入口(docs/guides/AWB-隐藏清单.md)。gen-help-kb.mjs 的 BANNED_TERMS 是同一条闸门。
   it('never mentions features hidden in AWB product mode', () => {
     const banned = [/feishu|飞书/i, /\bslack\b/i, /\btelegram\b/i, /\bdiscord\b/i, /voice input/i, /device[- ]link/i];
     for (const d of HELP_KNOWLEDGE) {

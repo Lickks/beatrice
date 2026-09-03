@@ -10,10 +10,14 @@
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork），包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程：AWB 接线、产品模式、账号登录 UI |
 | `server/awb_server/` | Beatrice Server：token、fs、session、cc-mgr、隔离、Admin API |
+| `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
 | `admin-ui/` | Admin Web 源码，`npm run build` 产物写进 `server/awb_server/static/admin` |
 | `control/` | `awbctl` CLI，与 Server 共用 MySQL + `data/operators/` |
 | `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd（lab ≠ 生产 env） |
-| `docs/` | 术语、runbook、协议、ADR。行为以代码为准，文档随后对齐 |
+| `docs/guides/` | 一直有效的规范与手册：隔离不变量、部署、本地开发、上游接入、术语 |
+| `docs/release/` | 发版说明、发版记录、各版本公告 JSON 与模板 |
+| `docs/incidents/` | 一次性事故存档（排查 / 热补手册），不是现行规范 |
+| `docs/adr/` `docs/protocol/` | 架构决策记录、RPC 协议。行为以代码为准，文档随后对齐 |
 | `scripts/` | 仓库级 smoke / e2e，`smoke_mvp_all` 是总闸 |
 | `data/` | 本地运行数据（gitignore），勿把真实 token 提交进 git |
 
@@ -21,11 +25,11 @@
 
 | 要改什么 | 先读 |
 |---|---|
-| 藏 / 露出任何原版 Cindy 功能入口 | [`docs/AWB-隐藏清单.md`](docs/AWB-隐藏清单.md)，**改完必须同步该清单** |
-| 隔离、供给、env 注入、resume、审批、凭证 | [`docs/隔离不变量.md`](docs/隔离不变量.md)，14 条不变量破坏任一条按 P0 处理 |
-| 客户端 / 服务端发版 | [`docs/发版说明.md`](docs/发版说明.md)，打包前先写 [`docs/发版记录.md`](docs/发版记录.md) 并 commit |
-| 接入上游 Cindy 改动 | [`docs/Cindy上游接入手册.md`](docs/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
-| 本地 lab 起停 | [`docs/开发手册-本地启动.md`](docs/开发手册-本地启动.md) |
+| 藏 / 露出任何原版 Cindy 功能入口 | [`docs/guides/AWB-隐藏清单.md`](docs/guides/AWB-隐藏清单.md)，**改完必须同步该清单** |
+| 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，14 条不变量破坏任一条按 P0 处理 |
+| 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`docs/release/发版记录.md`](docs/release/发版记录.md) 并 commit |
+| 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
+| 本地 lab 起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
 | 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR |
 
 ## 两条发版硬约束
@@ -167,7 +171,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 ```
 
 - 服务名是 `control-plane` / `execution-node-a` / `execution-node-b` / `mysql`；Admin Web 只在 CP 上
-- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[开发手册](docs/开发手册-本地启动.md)
+- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[开发手册](docs/guides/开发手册-本地启动.md)
 - 验证：强刷 `http://127.0.0.1:8788/admin/`，确认静态资源 hash 变化
 - 纯桌面 UI 改动不必动 Docker
 
