@@ -6164,6 +6164,30 @@ const registerIpcHandlers = () => {
     });
   }
 
+  const clipboardCopyLog = createLogger('media:copy-to-clipboard');
+
+  /**
+   * 剪贴板副本。缓存里的图 / 视频文件名是内部标识(uuid、内容 sha256),直接把
+   * 缓存文件放进剪贴板,用户粘到文件夹里得到的就是一串乱码名。先复制成一份
+   * 有意义名字的临时副本再进剪贴板。
+   *
+   * 每次只留最新一份:上一份对应的剪贴板内容已经被这次覆盖,没人再指向它。
+   */
+  async function stageClipboardCopy(
+    absPath: string,
+    kind: 'image' | 'video' | 'unknown',
+  ): Promise<string> {
+    const dir = path.join(app.getPath('temp'), 'beatrice-clipboard');
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    await fs.promises.mkdir(dir, { recursive: true });
+    const staged = path.join(
+      dir,
+      `${kind === 'video' ? 'video' : 'image'}-${Date.now()}${path.extname(absPath)}`,
+    );
+    await fs.promises.copyFile(absPath, staged);
+    return staged;
+  }
+
   // Right-click → "open file folder". Accepts xdt-image:// / xdt-video:// URLs
   // (resolved via the matching cache store) or an absolute file path. On
   // success, reveals the file in the OS file manager (Explorer / Finder).
@@ -6231,10 +6255,14 @@ const registerIpcHandlers = () => {
       try {
         let absPath: string | null = null;
         let kind: 'image' | 'video' | 'unknown' = 'unknown';
+        // 缓存来源的文件名是内部标识,进剪贴板前要换成有意义的名字;filePath
+        // 来源是用户认得的真实文件,原样复制。
+        let fromManagedCache = false;
         if (params?.url?.startsWith('xdt-image://')) {
           try {
             absPath = imageCacheStore.resolveSafe(params.url).absPath;
             kind = 'image';
+            fromManagedCache = true;
           } catch (err) {
             return { success: false, error: err instanceof Error ? err.message : String(err) };
           }
@@ -6242,6 +6270,7 @@ const registerIpcHandlers = () => {
           try {
             absPath = videoCacheStore.resolveSafe(params.url).absPath;
             kind = 'video';
+            fromManagedCache = true;
           } catch (err) {
             return { success: false, error: err instanceof Error ? err.message : String(err) };
           }
@@ -6251,6 +6280,7 @@ const registerIpcHandlers = () => {
             const resolved = cindyMediaBlobStore.resolveSafe(params.url);
             absPath = resolved.absPath;
             kind = resolved.mimeType.startsWith('video/') ? 'video' : 'image';
+            fromManagedCache = true;
           } catch (err) {
             return { success: false, error: err instanceof Error ? err.message : String(err) };
           }
@@ -6277,11 +6307,23 @@ const registerIpcHandlers = () => {
         //   - Linux    → image: fall back to nativeImage bitmap.
         //                video: not supported (no portable file-list format
         //                across DEs without xclip/wl-copy pre-installed).
+        // 位图分支读的是字节,文件名无关,直接用源文件。
+        let clipboardPath = absPath;
+        if (fromManagedCache && (process.platform === 'win32' || process.platform === 'darwin')) {
+          try {
+            clipboardPath = await stageClipboardCopy(absPath, kind);
+          } catch (err) {
+            // 临时副本做不出来就退回缓存文件:名字难看,但复制本身不能失败。
+            clipboardCopyLog.warn('staging failed; falling back to the cache file', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
         try {
           if (process.platform === 'win32') {
-            await copyFileToClipboardWindows(absPath);
+            await copyFileToClipboardWindows(clipboardPath);
           } else if (process.platform === 'darwin') {
-            await copyFileToClipboardMacOS(absPath);
+            await copyFileToClipboardMacOS(clipboardPath);
           } else if (kind === 'image' || kind === 'unknown') {
             const image = nativeImage.createFromPath(absPath);
             if (image.isEmpty()) {
