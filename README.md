@@ -79,16 +79,19 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   ├── production/            # 生产离线交付模板（应用镜像 / 数据库 SQL）
 │   └── docker/                # lab Compose / Dockerfile / 隔离校验脚本
 │
-├── docs/                      # 【文档】术语、协议、runbook、ADR、隔离设计
-│   ├── 术语表.md              # Beatrice / Cindy / AWB 术语
-│   ├── 部署手册-生产上线.md    # 正式上线
-│   ├── 运维手册-*.md           # Server / Admin / Beatrice
+├── docs/                      # 【文档】规范、发版、事故存档、协议、ADR
+│   ├── guides/                # 一直有效的规范与手册（隔离不变量、部署、本地开发、术语）
+│   ├── release/               # 发版说明 / 发版记录 / 各版本公告 JSON
+│   ├── incidents/             # 一次性事故存档（排查 / 热补手册）
 │   ├── protocol/              # RPC / 事件
 │   └── adr/                   # 架构决策
 │
-├── scripts/                   # 【仓库级 smoke / e2e】（不进 Docker 镜像业务路径）
+├── scripts/                   # 【仓库级脚本】（不进 Docker 镜像业务路径）
+│   ├── smoke/                 # smoke / e2e，smoke_mvp_all 是总闸
+│   ├── migrate/               # 一次性数据迁移，默认 dry-run
+│   └── upstream_gate.py       # Cindy 上游接入落点门禁
 ├── data/                      # 【本地运行数据】operators 文件树等（默认 gitignore）
-└── generated-images/          # 品牌/素材导出工作区（非运行时依赖）
+└── assets/brand/              # 品牌/素材导出工作区（非运行时依赖）
 ```
 
 | 路径 | 干什么 | 谁在用 |

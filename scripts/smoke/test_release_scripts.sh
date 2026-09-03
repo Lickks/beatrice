@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 EXPORT="$ROOT/deploy/production/offline/export-release.sh"
 SQL="$ROOT/deploy/production/sql/init-databases.sql"
 CP_SCHEMA="$ROOT/deploy/production/sql/init-schema-control.sql"

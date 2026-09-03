@@ -4,15 +4,15 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "generated-images" / "beatrice-pack"
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "beatrice-pack"
 OUT.mkdir(parents=True, exist_ok=True)
 
-HERO_SRC_PATH = ROOT / "generated-images/beatrice-refs/v3/01b-hero-looking-down.png"
+HERO_SRC_PATH = ROOT / "beatrice-refs/v3/01b-hero-looking-down.png"
 HERO = Image.open(HERO_SRC_PATH).convert("RGBA")
-ICON = Image.open(ROOT / "generated-images/beatrice-refs/v2/02-icon-red-correct.png").convert("RGBA")
-CHIBI = Image.open(ROOT / "generated-images/beatrice-refs/v2/03-chibi-correct.png").convert("RGBA")
-ISLAND = Image.open(ROOT / "generated-images/beatrice-refs/v3/05-island-faceless-hair.png").convert("RGBA")
+ICON = Image.open(ROOT / "beatrice-refs/v2/02-icon-red-correct.png").convert("RGBA")
+CHIBI = Image.open(ROOT / "beatrice-refs/v2/03-chibi-correct.png").convert("RGBA")
+ISLAND = Image.open(ROOT / "beatrice-refs/v3/05-island-faceless-hair.png").convert("RGBA")
 
 
 def fit_cover(im, size, focus=(0.5, 0.42)):

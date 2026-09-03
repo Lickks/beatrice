@@ -8,7 +8,7 @@
  * + ws) and verifies the response.
  *
  * Usage:
- *   node scripts/smoke_awb_ccmgr_bridge.mjs <server-url> <access-token>
+ *   node scripts/smoke/smoke_awb_ccmgr_bridge.mjs <server-url> <access-token>
  *
  * Requires AWB Server running with cc-mgr hosting enabled (Linux/Docker).
  */

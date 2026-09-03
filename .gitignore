@@ -8,13 +8,13 @@ admin-ui/node_modules/
 .zcode/plans/
 
 # Local brand asset previews and intermediate image exports
-generated-images/**/preview-*
-generated-images/**/inspect-*
-generated-images/**/*-cut-isnet-*
-generated-images/**/*-cut-u2net*
-generated-images/login-ocr-*
-generated-images/login-up-*
-generated-images/**/*-preview*.png
+assets/brand/**/preview-*
+assets/brand/**/inspect-*
+assets/brand/**/*-cut-isnet-*
+assets/brand/**/*-cut-u2net*
+assets/brand/login-ocr-*
+assets/brand/login-up-*
+assets/brand/**/*-preview*.png
 # built admin SPA (rebuild with: cd admin-ui && npm run build)
 server/awb_server/static/admin/assets/
 data/
@@ -52,5 +52,5 @@ core.*
 /client/tc.err
 /deploy/docker/build-*.err
 /scripts/_cdp_*.py
-/generated-images/*.png
-/generated-images/*-preview.html
+/assets/brand/*.png
+/assets/brand/*-preview.html
