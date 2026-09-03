@@ -231,16 +231,33 @@ export async function stat(
   });
 }
 
-/** Read a text file. Binary content is refused rather than mangled. */
+/**
+ * Read a text file. Binary content is refused rather than mangled.
+ *
+ * `offset` / `limit` slice by line, like the local Read tool: a 4000-line file
+ * that only needs one function around line 3000 should not cross the wire
+ * whole, and "read the next hundred lines" should not mean guessing byte
+ * offsets. The byte cap still applies first — it is what keeps a runaway file
+ * from being pulled in before there is anything to slice.
+ */
 export async function readFile(
   pool: SshPool,
   host: HostEntry,
   path: string,
-  opts: { maxBytes?: number } = {},
-): Promise<{ path: string; content: string; size: number; truncated: boolean }> {
+  opts: { maxBytes?: number; offset?: number; limit?: number } = {},
+): Promise<{
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+  /** 1-based line the returned content starts at, when sliced. */
+  startLine?: number;
+  totalLines?: number;
+}> {
   const target = requireAbsolute(path);
   const maxBytes = Math.min(Math.max(1, opts.maxBytes ?? READ_MAX_BYTES), READ_MAX_BYTES);
-  return pool.withSftp(host, async (sftp) => {
+  const sliced = opts.offset !== undefined || opts.limit !== undefined;
+  const whole = await pool.withSftp(host, async (sftp) => {
     const st = await sftpCall<Stats>((cb) => sftp.stat(target, cb as never));
     if (typeFromMode(st.mode) === 'dir') {
       throw new SshDiagError('INTERNAL', `path is a directory: ${target}`);
@@ -266,6 +283,22 @@ export async function readFile(
       truncated: size > take,
     };
   });
+
+  if (!sliced) return whole;
+
+  const lines = whole.content.split('\n');
+  // A trailing newline yields a final empty element that is not a real line.
+  const totalLines = lines.length > 0 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+  const startLine = Math.max(1, Math.floor(Number(opts.offset) || 1));
+  const limit = opts.limit === undefined ? totalLines : Math.max(0, Math.floor(Number(opts.limit)));
+  const slice = lines.slice(startLine - 1, startLine - 1 + limit);
+  return {
+    ...whole,
+    content: slice.join('\n'),
+    startLine,
+    totalLines,
+    truncated: whole.truncated || startLine - 1 + limit < totalLines,
+  };
 }
 
 /**
@@ -420,23 +453,80 @@ export async function writeFileChunk(
   });
 }
 
-/** Search file contents, preferring the remote's ripgrep when it has one. */
+/** What the caller wants back, mirroring the local Grep tool's output_mode. */
+export type GrepOutputMode = 'content' | 'files_with_matches' | 'count';
+
+export interface GrepOptions {
+  maxMatches?: number;
+  outputMode?: GrepOutputMode;
+  /** Lines of context around each match; `content` mode only. */
+  before?: number;
+  after?: number;
+  caseInsensitive?: boolean;
+  /** Treat the pattern as a literal string rather than a regex. */
+  fixedStrings?: boolean;
+  /** Only search paths matching this shell glob, e.g. `*.ts`. */
+  glob?: string;
+}
+
+const CONTEXT_MAX = 20;
+
+/**
+ * Search file contents, preferring the remote's ripgrep when it has one.
+ *
+ * The shape follows the local Grep tool deliberately: without context lines and
+ * the files-only / count modes, finding one thing costs a search plus a read
+ * plus often a second search — three round trips where one would do.
+ */
 export async function grep(
   pool: SshPool,
   host: HostEntry,
   dir: string,
   pattern: string,
-  opts: { maxMatches?: number } = {},
-): Promise<{ matches: string[]; truncated: boolean; tool: 'rg' | 'grep' }> {
+  opts: GrepOptions = {},
+): Promise<{
+  matches: string[];
+  truncated: boolean;
+  tool: 'rg' | 'grep';
+  outputMode: GrepOutputMode;
+}> {
   const root = requireAbsolute(dir);
   const max = Math.max(1, Math.min(opts.maxMatches ?? 200, 2000));
+  const mode: GrepOutputMode = opts.outputMode ?? 'content';
   const quoted = shellQuote(pattern);
   const excludes = TREE_IGNORE_DIRS.map((d) => `--exclude-dir=${shellQuote(d)}`).join(' ');
+
+  const clampContext = (n: number | undefined): number =>
+    Math.max(0, Math.min(Math.floor(Number(n) || 0), CONTEXT_MAX));
+  const before = mode === 'content' ? clampContext(opts.before) : 0;
+  const after = mode === 'content' ? clampContext(opts.after) : 0;
+
+  // Flags both tools spell the same way.
+  const shared = [
+    opts.caseInsensitive ? '-i' : '',
+    opts.fixedStrings ? '-F' : '',
+    before ? `-B ${before}` : '',
+    after ? `-A ${after}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const modeFlag = mode === 'files_with_matches' ? '-l' : mode === 'count' ? '-c' : '';
+
+  const rgGlob = opts.glob ? `--glob ${shellQuote(opts.glob)}` : '';
+  // grep has no --glob; `--include` is the same idea and is widely supported.
+  const grepGlob = opts.glob ? `--include=${shellQuote(opts.glob)}` : '';
+
+  // `grep -c` prints a line for every file it looked at, zero matches included;
+  // rg omits those. Drop them so the two tools return the same thing.
+  const dropZeroCounts = mode === 'count' ? " | grep -v ':0$'" : '';
+
   const command =
     `cd ${shellQuote(root)} 2>/dev/null || exit 66; ` +
     `if command -v rg >/dev/null 2>&1; then ` +
-    `echo RG; rg --no-heading --line-number --color never -e ${quoted} . | head -n ${max}; ` +
-    `else echo GREP; grep -rnI ${excludes} -e ${quoted} . | head -n ${max}; fi`;
+    `echo RG; rg --no-heading --line-number --color never ${shared} ${modeFlag} ${rgGlob} ` +
+    `-e ${quoted} . | head -n ${max}; ` +
+    `else echo GREP; grep -rnI ${excludes} ${shared} ${modeFlag} ${grepGlob} ` +
+    `-e ${quoted} .${dropZeroCounts} | head -n ${max}; fi`;
 
   const run = await pool.exec(host, command, { maxOutputBytes: 1024 * 1024 });
   if (run.exitCode === 66) {
@@ -445,5 +535,5 @@ export async function grep(
   const lines = run.stdout.split('\n');
   const tool = lines[0]?.trim() === 'RG' ? 'rg' : 'grep';
   const matches = lines.slice(1).filter((l) => l.trim().length > 0);
-  return { matches, truncated: matches.length >= max || run.truncated, tool };
+  return { matches, truncated: matches.length >= max || run.truncated, tool, outputMode: mode };
 }

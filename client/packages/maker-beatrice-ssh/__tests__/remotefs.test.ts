@@ -265,6 +265,56 @@ describe('grep', () => {
     expect(counters.commands[0]).toContain("-e '; rm -rf /'");
     pool.closeAll();
   });
+
+  it('translates the local Grep tool options into flags both tools accept', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'RG\n' });
+
+    await grep(pool, HOST, '/srv/app', 'hit', {
+      caseInsensitive: true,
+      fixedStrings: true,
+      before: 2,
+      after: 3,
+      glob: '*.ts',
+    });
+
+    const cmd = counters.commands[0];
+    expect(cmd).toContain('-i');
+    expect(cmd).toContain('-F');
+    expect(cmd).toContain('-B 2');
+    expect(cmd).toContain('-A 3');
+    // Same intent, different spelling per tool.
+    expect(cmd).toContain("--glob '*.ts'");
+    expect(cmd).toContain("--include='*.ts'");
+    pool.closeAll();
+  });
+
+  it('drops context lines outside content mode, where they mean nothing', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'RG\n' });
+
+    await grep(pool, HOST, '/srv/app', 'hit', {
+      outputMode: 'files_with_matches',
+      before: 5,
+      after: 5,
+    });
+
+    expect(counters.commands[0]).toContain('-l');
+    expect(counters.commands[0]).not.toContain('-B ');
+    expect(counters.commands[0]).not.toContain('-A ');
+    pool.closeAll();
+  });
+
+  it('hides the zero-match lines `grep -c` prints but `rg -c` does not', async () => {
+    const counters = newCounters();
+    const pool = poolWith(counters, { stdout: 'GREP\n./a.ts:2\n' });
+
+    const result = await grep(pool, HOST, '/srv/app', 'hit', { outputMode: 'count' });
+
+    expect(counters.commands[0]).toContain("grep -v ':0$'");
+    expect(result.outputMode).toBe('count');
+    pool.closeAll();
+  });
 });
 
 /**

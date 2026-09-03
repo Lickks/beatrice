@@ -32,6 +32,11 @@ export class ToolRegistry {
     this.tools.set(def.name, def);
   }
 
+  /** Every registered tool, for wiring them onto an MCP server directly. */
+  entries(): ToolDef[] {
+    return [...this.tools.values()];
+  }
+
   list(category?: ToolCategory): ToolSummary[] {
     const all: ToolSummary[] = [];
     for (const t of this.tools.values()) {
@@ -73,7 +78,10 @@ export class ToolRegistry {
             text: JSON.stringify({
               ok: false,
               errorCode: 'INVALID_ARGS',
-              data: { hint: '参数校验失败', schema: z.object(def.inputShape).toJSON() },
+              // No schema echo: each tool is registered on the MCP server with
+              // its own schema now, so the caller already has it and the SDK
+              // reports which field is wrong.
+              data: { hint: '参数校验失败', issues: parsed.error.issues },
             }),
           },
         ],

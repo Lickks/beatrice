@@ -116,6 +116,60 @@ describe('ssh_edit', () => {
     expect(res.content[0].text).toContain('不存在');
     expect(writes).toHaveLength(0);
   });
+
+  it('changes every occurrence when replaceAll is asked for', async () => {
+    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\nlisten 80;\n';
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    const res = await registry.call('ssh_edit', {
+      path: '/srv/app/nginx.conf',
+      oldString: 'listen 80;',
+      newString: 'listen 8080;',
+      replaceAll: true,
+    });
+
+    expect(payload(res)).toMatchObject({ ok: true, replaced: 2 });
+    expect(remoteFiles['/srv/app/nginx.conf']).toBe('listen 8080;\nlisten 8080;\n');
+  });
+
+  it('applies a batch of edits in one read-modify-write', async () => {
+    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\nroot /var/www;\nserver_name old;\n';
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    const res = await registry.call('ssh_edit', {
+      path: '/srv/app/nginx.conf',
+      edits: [
+        { oldString: 'listen 80;', newString: 'listen 8080;' },
+        { oldString: 'server_name old;', newString: 'server_name new;' },
+      ],
+    });
+
+    expect(payload(res)).toMatchObject({ ok: true, replaced: 2, edits: 2 });
+    expect(remoteFiles['/srv/app/nginx.conf']).toBe(
+      'listen 8080;\nroot /var/www;\nserver_name new;\n',
+    );
+    // The point of batching: one round trip each way, not one per edit.
+    expect(reads).toHaveLength(1);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('abandons the whole batch when one edit fails, leaving the file untouched', async () => {
+    const original = 'listen 80;\nroot /var/www;\n';
+    remoteFiles['/srv/app/nginx.conf'] = original;
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    const res = await registry.call('ssh_edit', {
+      path: '/srv/app/nginx.conf',
+      edits: [
+        { oldString: 'listen 80;', newString: 'listen 8080;' },
+        { oldString: 'nowhere in the file', newString: 'x' },
+      ],
+    });
+
+    expect(res.content[0].text).toContain('edits[1]');
+    expect(writes).toHaveLength(0);
+    expect(remoteFiles['/srv/app/nginx.conf']).toBe(original);
+  });
 });
 
 describe('path resolution', () => {
