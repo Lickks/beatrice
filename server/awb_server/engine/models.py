@@ -151,13 +151,13 @@ def mid_for(reported: Any) -> str:
 
 
 def _gateway_base() -> str:
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     return ps.gateway_base()
 
 
 def _gateway_key() -> str:
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     return ps.gateway_api_key()
 
@@ -201,14 +201,14 @@ def _claude_code_version() -> str | None:
 
 def _upload_max_bytes() -> int:
     """Admin-configurable upload cap; falls back to 500MB."""
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     return ps.upload_max_bytes()
 
 
 def _ssh_upload_enabled() -> bool:
     """Admin switch for uploading into ssh:// projects; defaults to off."""
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     return ps.ssh_upload_enabled()
 
@@ -227,7 +227,7 @@ def alias_models() -> dict[str, str]:
     网关清单拿不到时返回空 dict:宁可不设,也不要把一个猜出来的模型名塞进每个
     Claude 子进程。
     """
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     ids = gateway_model_ids()
     if not ids:
@@ -268,7 +268,7 @@ def _known_context_window(model_id: str) -> int | None:
 
 def _override_for(model_id: str) -> dict[str, Any] | None:
     """Admin-configured override entry for a model id, if any."""
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     return ps.model_overrides().get(model_id)
 
@@ -282,7 +282,7 @@ def allowed_model_ids(operator: Any) -> set[str] | None:
     挂的组在平台配置里查不到（CP 还没把新分组推下来）同样按全放行处理。
     显式配成空清单的分组返回空集合，那是管理员的选择，不是没配。
     """
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     group_id = str(getattr(operator, "model_group_id", "") or "").strip()
     if not group_id:
@@ -297,7 +297,7 @@ def allowed_model_ids(operator: Any) -> set[str] | None:
 
 def _effective_context_window(model_id: str, reported: Any = None) -> int:
     """Resolve context window: admin override > gateway-reported > known > default."""
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     override = _override_for(model_id)
     if override and override.get("context_window"):
@@ -329,7 +329,7 @@ def resolved_context_window(model_id: str) -> int | None:
     window is intentionally NOT consulted here: runtime lookup must be cheap and
     deterministic (no /v1/models probe), and matches pre-override behavior.
     """
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     override = _override_for(model_id)
     if override and override.get("context_window"):
@@ -502,7 +502,7 @@ def _fetch_gateway_models(
 
 def _manual_override_models() -> list[dict[str, Any]]:
     """Entries for admin-configured models the gateway does NOT report."""
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     overrides = ps.model_overrides()
     out: list[dict[str, Any]] = []
@@ -533,7 +533,7 @@ def apply_admin_overrides(
     Subscription mode only overlays attributes on ids already in the official
     catalog so a leftover gateway override cannot leak into the Claude list.
     """
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     ids = {str(m.get("id") or "") for m in models}
     if inject_missing:

@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from awb_server import client_logs
+from awb_server.admin import client_logs
 
 
 def _meta(code="AB23-CD45", **extra):
@@ -251,7 +251,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
     def setUp(self):
         from unittest.mock import MagicMock
         from awb_server.config import Settings
-        from awb_server.node_ops import NodeOperations
+        from awb_server.nodes.node_ops import NodeOperations
 
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
@@ -279,7 +279,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
         self.assertIn("m0", result["text"])
 
     def test_read_missing_becomes_node_ops_error(self):
-        from awb_server.node_ops import NodeOpsError
+        from awb_server.nodes.node_ops import NodeOpsError
 
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self.assertRaises(NodeOpsError):

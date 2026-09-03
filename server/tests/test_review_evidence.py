@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.review_evidence import (
+from awb_server.git.review_evidence import (
     collect_git_evidence,
     is_sensitive_path,
     parse_status_porcelain,

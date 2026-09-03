@@ -20,9 +20,9 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
-    from .store import Operator, Store
+    from ..store import Operator, Store
 
-from . import platform_settings as platset
+from ..admin import platform_settings as platset
 
 _TZ = ZoneInfo("Asia/Shanghai")
 
@@ -76,7 +76,7 @@ def current_window(snapshot: dict[str, Any] | None = None) -> tuple[str, int | N
 def _snapshot_resets_at(snapshot: dict[str, Any] | None) -> int | None:
     if snapshot is None:
         try:
-            from . import engine_auth
+            from ..engine import engine_auth
 
             # 只读缓存：额度判定在发消息的热路径上，不能等一次外部 HTTP。
             snapshot = engine_auth.cached_subscription_usage_snapshot()

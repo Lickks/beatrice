@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from awb_server import fs as fsmod
+from awb_server.workspace import fs as fsmod
 from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext
 

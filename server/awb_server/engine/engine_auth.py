@@ -1231,7 +1231,7 @@ def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bo
 
 
 def status() -> EngineAuthStatus:
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     mode = get_mode()
     gateway_base = ps.gateway_base() or None
@@ -1371,7 +1371,7 @@ def _normalize_claude_id(raw: str) -> str:
 
 
 def _claude_context_window(model_id: str, explicit: int | None = None) -> int:
-    from . import platform_settings as ps
+    from ..admin import platform_settings as ps
 
     if explicit is not None and explicit > 0:
         return ps.normalize_context_window(model_id, explicit)

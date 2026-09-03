@@ -929,7 +929,7 @@ def apply_to_environ() -> None:
         os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
     # Claude 的模型别名路由随网关实时清单走(见 models.alias_models);网关没给
     # 清单时一个都不设 —— 与其塞一个猜出来的模型名,不如让 Claude 自己报错。
-    from . import models as _models
+    from ..engine import models as _models
 
     aliases = _models.alias_models()
     for name in ("ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",

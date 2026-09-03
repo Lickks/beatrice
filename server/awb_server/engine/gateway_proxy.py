@@ -397,7 +397,7 @@ def start_from_env(
 ) -> GatewayProxy | None:
     """Start a gateway-mode proxy from platform settings / supervisor env."""
     try:
-        from . import platform_settings as ps
+        from ..admin import platform_settings as ps
 
         base = ps.gateway_base()
         key = ps.gateway_api_key()

@@ -9,10 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import quota
-from .ccmgr import CcMgrHost
-from .config import Settings
-from .store import Operator, Store
+from ..quota import disk as quota
+from ..session.ccmgr import CcMgrHost
+from ..config import Settings
+from ..store import Operator, Store
 
 _CACHE_TTL_SEC = 2.0
 _SESSION_TIMEOUT_SEC = 0.8

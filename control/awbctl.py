@@ -19,7 +19,7 @@ _SERVER = _REPO / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.admin_service import AdminService  # noqa: E402
+from awb_server.admin.admin_service import AdminService  # noqa: E402
 from awb_server.config import load_settings  # noqa: E402
 from awb_server.isolation import (  # noqa: E402
     doctor_operator,

@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from . import fs as fsmod
-from . import models as modelsmod
+from .workspace import fs as fsmod
+from .engine import models as modelsmod
 from .auth import AuthContext, require_operator
-from .ccmgr import CcMgrError, CcMgrHost
+from .session.ccmgr import CcMgrError, CcMgrHost
 from .resume_id import normalize_claude_resume_id
 from .store import USER_TURN_SOURCE, Store
-from . import worktree as worktree_mod
+from .workspace import worktree as worktree_mod
 
 
 class RpcError(Exception):
@@ -151,7 +151,7 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from .model_oneshot import OneShotError, run_oneshot
+        from .engine.model_oneshot import OneShotError, run_oneshot
 
         try:
             return run_oneshot(
@@ -214,7 +214,8 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from . import engine_auth, token_quota
+        from .engine import engine_auth
+        from .quota import token as token_quota
 
         force = bool(params.get("force") or params.get("refresh"))
         snapshot = engine_auth.subscription_usage_snapshot(force=force)
@@ -243,7 +244,7 @@ class RpcRouter:
         """
         require_operator(ctx)
         assert ctx.operator is not None
-        from . import client_logs
+        from .admin import client_logs
 
         try:
             stored = client_logs.store_batch(
@@ -262,14 +263,14 @@ class RpcRouter:
     def issue_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
-        from . import gitlab_issues
+        from .tools import gitlab_issues
 
         return gitlab_issues.list_issues(ctx.operator)
 
     def issue_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
-        from . import gitlab_issues
+        from .tools import gitlab_issues
 
         try:
             number = int(params.get("number") or 0)
@@ -280,7 +281,7 @@ class RpcRouter:
     def issue_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
-        from . import gitlab_issues
+        from .tools import gitlab_issues
 
         public_name = params.get("public_name")
         return gitlab_issues.create_issue(
@@ -355,7 +356,7 @@ class RpcRouter:
         """One-shot workspace shell for desktop /cmd. Isolation matches /term."""
         require_operator(ctx)
         assert ctx.operator is not None
-        from .workspace_exec import run_workspace_command
+        from .workspace.workspace_exec import run_workspace_command
 
         cmd = str(params.get("cmd") or params.get("cmdLine") or params.get("command") or "")
         rel = str(params.get("cwd") or params.get("path") or "")
@@ -387,7 +388,7 @@ class RpcRouter:
                 )
             except fsmod.FsError as e:
                 raise RpcError(e.message, e.code) from e
-        from .review_evidence import collect_git_evidence
+        from .git.review_evidence import collect_git_evidence
 
         uid, gid = self._owner_ids(ctx)
 
@@ -431,7 +432,7 @@ class RpcRouter:
                 )
             except fsmod.FsError as e:
                 raise RpcError(e.message, e.code) from e
-        from .git_status import collect_git_status
+        from .git.git_status import collect_git_status
 
         uid, gid = self._owner_ids(ctx)
 
@@ -460,7 +461,7 @@ class RpcRouter:
                 raise RpcError(e.message, e.code) from e
         raw_paths = params.get("paths")
         paths = raw_paths if isinstance(raw_paths, list) else []
-        from .git_status import collect_git_check_ignore
+        from .git.git_status import collect_git_check_ignore
 
         uid, gid = self._owner_ids(ctx)
 
@@ -480,7 +481,7 @@ class RpcRouter:
         require_operator(ctx)
         assert ctx.operator is not None
         root = self._workspace_root(ctx, params)
-        from .git_exec import GitExecError, run_git_exec
+        from .git.git_exec import GitExecError, run_git_exec
 
         stdin = params.get("stdin")
         try:
@@ -620,7 +621,7 @@ class RpcRouter:
         """L1 gate: reject writes that would push the personal workspace over quota."""
         if ctx.operator is None:
             return
-        from . import quota as quota_mod
+        from .quota import disk as quota_mod
 
         try:
             quota_mod.ensure_can_write(ctx.operator, self.settings, delta=delta)
@@ -631,7 +632,7 @@ class RpcRouter:
         """Drop the cached usage after a server-side write/delete changes size."""
         if ctx.operator is None:
             return
-        from . import quota as quota_mod
+        from .quota import disk as quota_mod
 
         quota_mod.invalidate(ctx.operator.personal_root)
 
@@ -835,7 +836,7 @@ class RpcRouter:
         still carry a result when the file is missing (desktop then falls
         back to the live event-stream card).
         """
-        from . import workflow_progress as wfprog
+        from .session import workflow_progress as wfprog
 
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1285,7 +1286,7 @@ class RpcRouter:
         """Lazily built per-operator SSH helper host (see sshhelper.py)."""
         helper = getattr(self, "_ssh_helper", None)
         if helper is None:
-            from .sshhelper import SshHelperHost
+            from .tools.sshhelper import SshHelperHost
 
             helper = SshHelperHost(self.settings)
             self._ssh_helper = helper
@@ -1293,7 +1294,7 @@ class RpcRouter:
 
     def _ssh_call(self, ctx: AuthContext, method: str, args: dict[str, Any] | None = None) -> Any:
         """Run one helper op for the current operator, mapping errors to RPC."""
-        from .sshhelper import SshHelperError
+        from .tools.sshhelper import SshHelperError
 
         assert ctx.operator is not None
         try:
@@ -1524,7 +1525,7 @@ class RpcRouter:
         ``ssh_fs_write`` stays ungated: that one is the editor saving a file the
         user already opened, not a local file being pushed onto the remote.
         """
-        from . import platform_settings as ps
+        from .admin import platform_settings as ps
 
         if not ps.ssh_upload_enabled():
             raise RpcError(

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from awb_server import quota as quota_mod
+from awb_server.quota import disk as quota_mod
 from awb_server.config import Settings
 from awb_server.store import Operator
 

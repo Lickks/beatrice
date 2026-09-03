@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from awb_server.config import Settings, load_settings
-from awb_server.control_plane import (
+from awb_server.nodes.control_plane import (
     ControlPlaneService,
     ImmutableUsernameError,
     LoginError,
@@ -18,8 +18,8 @@ from awb_server.control_plane import (
 )
 from awb_server.control_store import AuthenticationError, InMemoryControlStore, SCHEMA_VERSION, hash_secret
 from awb_server.main import create_control_plane_app
-from awb_server.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
-from awb_server.node_agent import NodeAgent
+from awb_server.nodes.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
+from awb_server.nodes.node_agent import NodeAgent
 
 
 class ControlPlaneServiceTests(unittest.TestCase):
@@ -741,7 +741,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertIsNone(rpc("admin_operator_get", {"user_id": user["id"]})["model_group_id"])
 
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
-        from awb_server.node_ops import NodeOperations
+        from awb_server.nodes.node_ops import NodeOperations
 
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(

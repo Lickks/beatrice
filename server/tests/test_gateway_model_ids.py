@@ -13,7 +13,8 @@ import time
 
 import pytest
 
-from awb_server import engine_auth, models, platform_settings as platset
+from awb_server.engine import engine_auth, models
+from awb_server.admin import platform_settings as platset
 
 
 @pytest.fixture(autouse=True)

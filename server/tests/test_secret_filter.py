@@ -14,7 +14,8 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server import engine_auth, secret_filter  # noqa: E402
+from awb_server.engine import engine_auth
+from awb_server import secret_filter  # noqa: E402
 
 
 class SecretFilterTests(unittest.TestCase):

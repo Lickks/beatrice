@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from awb_server import git_probe
+from awb_server.git import git_probe
 
 
 class GitEnvAllowlistTest(unittest.TestCase):
@@ -130,9 +130,9 @@ class ProbeCallersUseTheSharedRunnerTest(unittest.TestCase):
     """
 
     def test_no_probe_module_copies_the_server_env(self) -> None:
-        here = Path(__file__).resolve().parents[1] / "awb_server"
-        for name in ("git_status.py", "worktree.py", "review_evidence.py"):
-            text = (here / name).read_text(encoding="utf-8")
+        pkg = Path(__file__).resolve().parents[1] / "awb_server"
+        for name in ("git/git_status.py", "workspace/worktree.py", "git/review_evidence.py"):
+            text = (pkg / name).read_text(encoding="utf-8")
             self.assertNotIn("os.environ.copy()", text, f"{name} 又开始复制 Server 环境了")
             self.assertIn("git_probe", text, f"{name} 没走共用的 git 探针")
 

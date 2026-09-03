@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from awb_server.admin_service import AdminService
+from awb_server.admin.admin_service import AdminService
 from awb_server.isolation import remove_unix_user
 from awb_server.store import Operator
 

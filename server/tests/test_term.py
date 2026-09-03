@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 from awb_server.store import Operator, Workspace
 from awb_server.isolation import build_bwrap_command
-from awb_server.term import (
+from awb_server.session.term import (
     TermError,
     TermHost,
     TermSession,

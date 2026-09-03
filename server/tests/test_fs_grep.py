@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from awb_server import fs as fsmod
+from awb_server.workspace import fs as fsmod
 
 
 def write_stub_rg(dirpath: Path, body: str) -> Path:

@@ -7,9 +7,9 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from .admin_service import AdminService
-from .isolation import sanitize_unix_user
-from .store import UNCHANGED, Operator, Store
+from ..admin.admin_service import AdminService
+from ..isolation import sanitize_unix_user
+from ..store import UNCHANGED, Operator, Store
 
 log = logging.getLogger("awb.node-ops")
 
@@ -281,7 +281,7 @@ class NodeOperations:
         }
 
     def claude_status(self, params: dict[str, Any]) -> Any:
-        from . import engine_auth
+        from ..engine import engine_auth
         status = engine_auth.status()
         return status.to_public() if hasattr(status, "to_public") else status
 
@@ -353,7 +353,7 @@ class NodeOperations:
         """
         from pathlib import Path as _Path
 
-        from . import client_logs
+        from ..admin import client_logs
 
         limit = max(1, min(int(params.get("limit") or 200), 500))
         return {
@@ -368,7 +368,7 @@ class NodeOperations:
     def client_log_read(self, params: dict[str, Any]) -> dict[str, Any]:
         from pathlib import Path as _Path
 
-        from . import client_logs
+        from ..admin import client_logs
 
         try:
             return client_logs.read_upload(
@@ -409,7 +409,7 @@ class NodeOperations:
         return self.admin.platform_settings_set(params)
 
     def runtime_config_apply(self, params: dict[str, Any]) -> dict[str, Any]:
-        from . import platform_settings as platset
+        from ..admin import platform_settings as platset
 
         values = dict(params)
         values.pop("public_base_url", None)
@@ -473,7 +473,7 @@ class NodeOperations:
     def model_connection_test(self, params: dict[str, Any]) -> dict[str, Any]:
         if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
             raise NodeOpsError("params must contain only string model_id", "bad_params")
-        from . import platform_settings as platset
+        from ..admin import platform_settings as platset
 
         try:
             model_id = platset._normalize_model(params["model_id"], field="model_id")
@@ -486,7 +486,7 @@ class NodeOperations:
         unknown = set(params) - {"force"}
         if unknown:
             raise NodeOpsError("claude_usage accepts only force", "bad_params")
-        from . import engine_auth
+        from ..engine import engine_auth
 
         return engine_auth.subscription_usage_snapshot(force=params.get("force") is True)
 
@@ -575,7 +575,7 @@ class NodeOperations:
         if "isolation" in scopes:
             userdel_ok = True
             if operator.unix_user:
-                from .isolation import remove_unix_user
+                from ..isolation import remove_unix_user
 
                 userdel_ok = remove_unix_user(operator.unix_user)
             updated = self.store.set_operator_os_binding(

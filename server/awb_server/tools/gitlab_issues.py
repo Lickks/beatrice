@@ -17,12 +17,12 @@ import urllib.request
 from typing import Any
 from urllib.parse import quote
 
-from . import platform_settings as platset
-from .store import Operator
+from ..admin import platform_settings as platset
+from ..store import Operator
 
 
 def _rpc_error(message: str, code: str, http_status: int = 400):
-    from .rpc import RpcError
+    from ..rpc import RpcError
 
     return RpcError(message, code, http_status)
 

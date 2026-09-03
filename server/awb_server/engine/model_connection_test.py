@@ -9,7 +9,7 @@ import urllib.request
 from typing import Any
 
 from . import engine_auth
-from . import platform_settings as platset
+from ..admin import platform_settings as platset
 
 TIMEOUT_SEC = 10.0
 MAX_RESPONSE_BYTES = 1_048_576

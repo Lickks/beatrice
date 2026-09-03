@@ -15,7 +15,7 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.fs import (  # noqa: E402
+from awb_server.workspace.fs import (  # noqa: E402
     FsError,
     assert_not_operator_state,
     chown_tree_to_operator,
@@ -294,13 +294,13 @@ def test_zip_extract_chowns_tree_when_owner_given(tmp_path: Path, monkeypatch) -
         seen.append((Path(path), uid, gid))
         return 1
 
-    monkeypatch.setattr("awb_server.fs.chown_tree_to_operator", _fake_chown)
+    monkeypatch.setattr("awb_server.workspace.fs.chown_tree_to_operator", _fake_chown)
     fs_extract_archive(root, "ok.zip", owner_uid=30002, owner_gid=30002)
     assert seen == [(root.resolve(), 30002, 30002)]
 
 
 def test_mark_plugin_enabled_chowns_settings(tmp_path: Path, monkeypatch) -> None:
-    from awb_server.fs import _mark_plugin_enabled
+    from awb_server.workspace.fs import _mark_plugin_enabled
 
     home = tmp_path / "home"
     seen: list[tuple[Path, int | None, int | None]] = []
@@ -308,7 +308,7 @@ def test_mark_plugin_enabled_chowns_settings(tmp_path: Path, monkeypatch) -> Non
     def _fake_chown(path, *, uid, gid, mode=None):
         seen.append((Path(path), uid, gid))
 
-    monkeypatch.setattr("awb_server.fs.chown_path_to_operator", _fake_chown)
+    monkeypatch.setattr("awb_server.workspace.fs.chown_path_to_operator", _fake_chown)
     _mark_plugin_enabled(home, "demo-plugin", owner_uid=30001, owner_gid=30001)
     assert (home / ".claude" / "settings.json").exists()
     assert seen == [(home / ".claude" / "settings.json", 30001, 30001)]

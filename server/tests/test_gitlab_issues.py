@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awb_server.gitlab_issues import (
+from awb_server.tools.gitlab_issues import (
     _build_description,
     _infer_type,
     _map_item,

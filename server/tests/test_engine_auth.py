@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from awb_server import engine_auth
+from awb_server.engine import engine_auth
 
 
 class EngineAuthTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class EngineAuthTests(unittest.TestCase):
         self.store = MagicMock()
         self.store.get_platform_setting.return_value = None
         engine_auth.configure(store=self.store, data_dir=self.data_dir)
-        from awb_server import platform_settings as platset
+        from awb_server.admin import platform_settings as platset
 
         platset.configure(store=self.store, settings=None)
         # reset module cache
@@ -72,7 +72,7 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(args[0][1]["mode"], engine_auth.MODE_SUBSCRIPTION)
 
     def test_set_mode_invalidates_both_catalogs(self) -> None:
-        from awb_server import models as modelsmod
+        from awb_server.engine import models as modelsmod
 
         engine_auth._catalog_cache = [{"id": "claude-sonnet-4-5"}]  # type: ignore[attr-defined]
         engine_auth._catalog_cache_at = 1.0  # type: ignore[attr-defined]
@@ -160,7 +160,7 @@ class EngineAuthTests(unittest.TestCase):
 
     def test_finalize_child_env_subscription_ignores_leftover_proxy(self) -> None:
         """Even if a leftover proxy is registered, subscription must not use it."""
-        from awb_server.gateway_proxy import OPERATOR_DUMMY_TOKEN
+        from awb_server.engine.gateway_proxy import OPERATOR_DUMMY_TOKEN
         from awb_server.isolation import set_gateway_proxy
 
         class _SubProxy:
@@ -339,7 +339,7 @@ class EngineAuthTests(unittest.TestCase):
         self.assertIn("/root/.claude", err)
 
     def test_gateway_status_surfaces_unused_subscription(self) -> None:
-        from awb_server import platform_settings as platset
+        from awb_server.admin import platform_settings as platset
 
         os.environ["ANTHROPIC_BASE_URL"] = "http://gateway.example:3000"
         os.environ["ANTHROPIC_API_KEY"] = "sk-lab"
@@ -508,7 +508,7 @@ class EngineAuthTests(unittest.TestCase):
         assert first is not None and second is not None
         self.assertGreater(second["expiresAt"], first["expiresAt"])  # 前提成立
 
-        with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+        with patch("awb_server.engine.engine_auth._claude_binary", return_value="/usr/bin/claude"):
             # CLI 跑完但没换 token
             with patch("subprocess.run", return_value=MagicMock(returncode=0)):
                 out = engine_auth._refresh_via_cli(second)  # type: ignore[attr-defined]
@@ -541,7 +541,7 @@ class EngineAuthTests(unittest.TestCase):
         orig = engine_auth._request_refresh
         engine_auth._request_refresh = http_refresh  # type: ignore[assignment]
         try:
-            with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+            with patch("awb_server.engine.engine_auth._claude_binary", return_value="/usr/bin/claude"):
                 with patch("subprocess.run", side_effect=fake_run):
                     out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
         finally:
@@ -571,7 +571,7 @@ class EngineAuthTests(unittest.TestCase):
         orig = engine_auth._request_refresh
         engine_auth._request_refresh = http_refresh  # type: ignore[assignment]
         try:
-            with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+            with patch("awb_server.engine.engine_auth._claude_binary", return_value="/usr/bin/claude"):
                 # CLI 跑了但什么都没改 → expiresAt 未推进
                 with patch("subprocess.run", return_value=MagicMock(returncode=1)):
                     out = engine_auth.refresh_access_token(stale_token="at-old", force=True)
@@ -593,7 +593,7 @@ class EngineAuthTests(unittest.TestCase):
                 captured["env"] = kw.get("env") or {}
                 return MagicMock(returncode=0)
 
-            with patch("awb_server.engine_auth._claude_binary", return_value="/usr/bin/claude"):
+            with patch("awb_server.engine.engine_auth._claude_binary", return_value="/usr/bin/claude"):
                 with patch("subprocess.run", side_effect=fake_run):
                     engine_auth._refresh_via_cli(  # type: ignore[attr-defined]
                         {"accessToken": "at", "refreshToken": "rt", "expiresAt": 1}
@@ -618,7 +618,7 @@ class EngineAuthTests(unittest.TestCase):
             captured["ua"] = req.get_header("User-agent")
             raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", None, BytesIO(b""))
 
-        with patch("awb_server.engine_auth.urllib.request.urlopen", side_effect=fake_urlopen):
+        with patch("awb_server.engine.engine_auth.urllib.request.urlopen", side_effect=fake_urlopen):
             out, invalid_grant = engine_auth._request_refresh(  # type: ignore[attr-defined]
                 {"accessToken": "at", "refreshToken": "rt", "scopes": []}
             )
@@ -868,7 +868,7 @@ class EngineAuthTests(unittest.TestCase):
             captured["user-agent"] = req.get_header("User-agent") or ""
             return _Resp()
 
-        with patch("awb_server.engine_auth.urllib.request.urlopen", side_effect=fake_urlopen):
+        with patch("awb_server.engine.engine_auth.urllib.request.urlopen", side_effect=fake_urlopen):
             out = engine_auth.subscription_usage_snapshot()
         self.assertTrue(out["available"])
         self.assertEqual(out["fiveHour"]["utilization"], 40)
@@ -910,7 +910,7 @@ class EngineAuthTests(unittest.TestCase):
                 fp=BytesIO(b""),
             )
 
-        with patch("awb_server.engine_auth.urllib.request.urlopen", side_effect=boom):
+        with patch("awb_server.engine.engine_auth.urllib.request.urlopen", side_effect=boom):
             out = engine_auth.subscription_usage_snapshot(force=True)
         self.assertTrue(out["available"])
         self.assertEqual(out["fiveHour"]["utilization"], 12)

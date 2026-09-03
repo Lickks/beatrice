@@ -29,8 +29,8 @@ from typing import Any
 
 from . import engine_auth
 from . import models as modelsmod
-from . import platform_settings as platset
-from .store import INTERNAL_ONESHOT_SOURCE, Operator, Store
+from ..admin import platform_settings as platset
+from ..store import INTERNAL_ONESHOT_SOURCE, Operator, Store
 
 log = logging.getLogger("awb.oneshot")
 

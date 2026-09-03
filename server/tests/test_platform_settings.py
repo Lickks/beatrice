@@ -7,7 +7,7 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
-from awb_server import platform_settings as ps
+from awb_server.admin import platform_settings as ps
 from awb_server.config import Settings
 from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext, Operator
@@ -133,7 +133,7 @@ class PlatformSettingsTests(unittest.TestCase):
         self.assertNotIn(secret, json.dumps(public_payload))
         self.assertNotIn("token", public_payload)
 
-        with patch("awb_server.gitlab_issues._request", return_value=[]) as request:
+        with patch("awb_server.tools.gitlab_issues._request", return_value=[]) as request:
             issue_payload = router.dispatch(ctx, "issue_list", {})
         self.assertEqual(request.call_args.args[2], secret)
         self.assertNotIn(secret, json.dumps(issue_payload))

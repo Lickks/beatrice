@@ -11,7 +11,7 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.workflow_progress import (  # noqa: E402
+from awb_server.session.workflow_progress import (  # noqa: E402
     derive_workflows_dir,
     extract_workflow_progress,
     read_workflow_progress_for_session,

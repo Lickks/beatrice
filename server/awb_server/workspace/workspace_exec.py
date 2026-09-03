@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from . import fs as fsmod
-from .config import Settings
-from .isolation import IsolationError, operator_identity, spawn_as_operator
-from .store import Operator
-from .term import (
+from ..config import Settings
+from ..isolation import IsolationError, operator_identity, spawn_as_operator
+from ..store import Operator
+from ..session.term import (
     build_term_env,
     discover_term_hide_paths,
     pick_shell,

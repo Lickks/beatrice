@@ -29,9 +29,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .config import Settings
-from .isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
-from .store import Operator
+from ..config import Settings
+from ..isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
+from ..store import Operator
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -60,7 +60,7 @@ _QUOTA_ERROR_CODE = "QUOTA_EXCEEDED"
 
 def _oauth_refresh_child_env(port: int) -> dict[str, str]:
     """Loopback refresh URL + daemon secret. URL is not a credential."""
-    from . import engine_auth
+    from ..engine import engine_auth
 
     return {
         "AWB_OAUTH_REFRESH_URL": (
@@ -74,7 +74,7 @@ def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
     """Redact secret substrings in one NDJSON line (or leftover buffer)."""
     if not chunk or not secrets:
         return chunk
-    from .secret_filter import redact_json_line
+    from ..secret_filter import redact_json_line
 
     nl = chunk.endswith(b"\n")
     try:
@@ -306,7 +306,7 @@ class CcMgrHost:
         """
         extra: dict[str, str] = {}
         try:
-            from . import platform_settings as ps
+            from ..admin import platform_settings as ps
 
             extra["CC_MGR_SESSION_IDLE_MS"] = str(ps.ccmgr_session_idle_ms())
             extra["CC_MGR_MAX_LIVE_SESSIONS"] = str(ps.ccmgr_max_live_sessions())
@@ -746,7 +746,7 @@ class CcMgrHost:
                     pass
 
         async def socket_to_ws() -> None:
-            from .secret_filter import collect_secret_values
+            from ..secret_filter import collect_secret_values
 
             secrets = collect_secret_values()
             stats = _BridgeStats()

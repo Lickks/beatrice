@@ -13,8 +13,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from awb_server.auth import authenticate
 from awb_server.execution_node import _execution_node_readiness
 from awb_server.main import _control_plane_readiness, normalize_role, route_available
-from awb_server.node_agent import NodeAgent
-from awb_server.node_tokens import NodeTokenSigner, NodeTokenVerifier
+from awb_server.nodes.node_agent import NodeAgent
+from awb_server.nodes.node_tokens import NodeTokenSigner, NodeTokenVerifier
 from awb_server.store import Operator
 
 

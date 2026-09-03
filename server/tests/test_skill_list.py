@@ -10,7 +10,7 @@ import io
 import json
 import zipfile
 
-from awb_server.fs import (
+from awb_server.workspace.fs import (
     FsError,
     ensure_claude_skill_dirs,
     install_claude_plugin_package,

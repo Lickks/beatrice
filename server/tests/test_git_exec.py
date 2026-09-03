@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.git_exec import (
+from awb_server.git.git_exec import (
     GitExecError,
     build_git_env,
     is_write_command,
@@ -163,7 +163,7 @@ def test_run_git_exec_rejects_denied_argv_before_spawn(tmp_path: Path) -> None:
 def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from awb_server.config import Settings
     from awb_server.store import Operator
-    import awb_server.git_exec as git_exec_mod
+    import awb_server.git.git_exec as git_exec_mod
 
     class _Proc:
         returncode = 0
@@ -199,7 +199,7 @@ def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.M
 def test_run_git_exec_batch_one_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from awb_server.config import Settings
     from awb_server.store import Operator
-    import awb_server.git_exec as git_exec_mod
+    import awb_server.git.git_exec as git_exec_mod
     import json
 
     spawns: list[list[str]] = []
@@ -260,7 +260,7 @@ def test_run_git_exec_batch_rejects_denied_before_spawn(
 ) -> None:
     from awb_server.config import Settings
     from awb_server.store import Operator
-    import awb_server.git_exec as git_exec_mod
+    import awb_server.git.git_exec as git_exec_mod
 
     monkeypatch.setattr(
         git_exec_mod,

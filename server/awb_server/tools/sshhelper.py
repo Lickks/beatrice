@@ -29,8 +29,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .config import Settings
-from .isolation import Operator, ensure_os_tree, spawn_as_operator
+from ..config import Settings
+from ..isolation import Operator, ensure_os_tree, spawn_as_operator
 
 log = logging.getLogger("awb.sshhelper")
 
@@ -161,7 +161,7 @@ class SshHelperHost:
         log_handle = log_file.open("a", encoding="utf-8")
         if op.unix_user:
             try:
-                from .fs import chown_path_to_operator
+                from ..workspace.fs import chown_path_to_operator
 
                 chown_path_to_operator(
                     log_file, uid=op.unix_uid, gid=op.unix_gid, mode=0o600

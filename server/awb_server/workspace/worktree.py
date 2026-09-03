@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .fs import FsError, chown_tree_to_operator
-from .git_probe import run_git
+from ..git.git_probe import run_git
 
 MANAGED_WORKTREE_DIR_NAME = ".cindy-worktrees"
 BRANCH_PREFIX = "cindy"

@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .store import Operator
+    from ..store import Operator
 
-from . import platform_settings as platset
+from ..admin import platform_settings as platset
 
 # personal_root -> (checked_at_monotonic, bytes)
 _usage_cache: dict[str, tuple[float, int]] = {}

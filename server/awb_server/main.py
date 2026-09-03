@@ -90,7 +90,7 @@ def _control_plane_readiness(
 
 
 def create_control_plane_app(settings: Settings) -> FastAPI:
-    from .control_plane import ControlPlaneError, ControlPlaneService
+    from .nodes.control_plane import ControlPlaneError, ControlPlaneService
     from .control_store import (
         AuthenticationError,
         ConflictError,
@@ -99,9 +99,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         NotFoundError,
         iso_utc,
     )
-    from .node_tokens import NodeTokenSigner, load_or_create_private_key
-    from .model_catalog_snapshot import ModelCatalogSnapshotManager
-    from .client_release import (
+    from .nodes.node_tokens import NodeTokenSigner, load_or_create_private_key
+    from .engine.model_catalog_snapshot import ModelCatalogSnapshotManager
+    from .admin.client_release import (
         ClientReleaseError,
         ClientReleaseService,
         content_type,
@@ -148,7 +148,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
 
     def _runtime_config() -> dict[str, Any]:
-        from .node_ops import NodeOperations
+        from .nodes.node_ops import NodeOperations
 
         saved = store.get_platform_setting("runtime.config")
         if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
@@ -1115,7 +1115,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     def _platform_settings_get() -> dict[str, Any]:
-        from .platform_settings import (
+        from .admin.platform_settings import (
             TOKEN_QUOTA_MAX,
             WORKSPACE_QUOTA_BYTES_MAX,
             normalize_override_map,
@@ -1229,8 +1229,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         params = {key: value for key, value in params.items() if key != "node_id"}
-        from .node_ops import NodeOperations
-        from .platform_settings import (
+        from .nodes.node_ops import NodeOperations
+        from .admin.platform_settings import (
             EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
             TOKEN_QUOTA_MAX,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,

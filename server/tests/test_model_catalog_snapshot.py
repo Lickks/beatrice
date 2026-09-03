@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from awb_server.model_catalog_snapshot import ModelCatalogSnapshotManager
+from awb_server.engine.model_catalog_snapshot import ModelCatalogSnapshotManager
 from awb_server.control_store import InMemoryControlStore
 
 

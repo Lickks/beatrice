@@ -3,15 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .config import Settings
-from .isolation import (
+from ..config import Settings
+from ..isolation import (
     allocate_unix_uid,
     doctor_operator,
     ensure_unix_user,
     is_posix,
     repair_os_tree,
 )
-from .store import UNCHANGED, Operator, Store
+from ..store import UNCHANGED, Operator, Store
 
 
 class AdminService:
@@ -55,7 +55,7 @@ class AdminService:
                     raise
         if op.unix_uid is not None and op.unix_gid is not None:
             try:
-                from .fs import chown_path_to_operator, chown_tree_to_operator
+                from ..workspace.fs import chown_path_to_operator, chown_tree_to_operator
 
                 chown_path_to_operator(
                     Path(existing.path),
@@ -324,7 +324,7 @@ class AdminService:
         userdel_error = ""
         if op.unix_user:
             try:
-                from .isolation import remove_unix_user
+                from ..isolation import remove_unix_user
 
                 userdel_ok = remove_unix_user(op.unix_user)
                 if not userdel_ok:
@@ -488,7 +488,7 @@ class AdminService:
     def list_operator_quotas(self) -> dict[str, Any]:
         """本节点全部账号的 5 小时额度与本档用量。管理端额度总表用。"""
         from . import platform_settings as platset
-        from . import token_quota as token_quota_mod
+        from ..quota import token as token_quota_mod
 
         window_start, resets_at = token_quota_mod.current_window()
         used_by_id = self.store.token_usage_since_all(window_start)
@@ -515,7 +515,7 @@ class AdminService:
         }
 
     def get_operator(self, name_or_id: str) -> dict[str, Any] | None:
-        from . import quota as quota_mod
+        from ..quota import disk as quota_mod
 
         op = self.store.get_operator_by_name(name_or_id) or self.store.get_operator(name_or_id)
         if not op:
@@ -534,7 +534,7 @@ class AdminService:
         doctor = doctor_operator(op, self.settings, store=self.store)
 
         quota = quota_mod.quota_status(op, self.settings)
-        from . import token_quota as token_quota_mod
+        from ..quota import token as token_quota_mod
 
         tokens = token_quota_mod.status(op, self.store)
         return {
@@ -644,8 +644,8 @@ class AdminService:
     # ------------------------------------------------------------------ #
 
     def engine_auth_get(self) -> dict[str, Any]:
-        from . import engine_auth
-        from . import models as modelsmod
+        from ..engine import engine_auth
+        from ..engine import models as modelsmod
 
         st = engine_auth.status()
         out = st.to_public()
@@ -665,14 +665,14 @@ class AdminService:
         return out
 
     def engine_auth_set(self, mode: str) -> dict[str, Any]:
-        from . import engine_auth
-        from . import gateway_proxy as gp
-        from .isolation import get_gateway_proxy, set_gateway_proxy
+        from ..engine import engine_auth
+        from ..engine import gateway_proxy as gp
+        from ..isolation import get_gateway_proxy, set_gateway_proxy
 
         prev = engine_auth.get_mode()
         new_mode = engine_auth.set_mode(mode, actor="admin")
         if prev != new_mode:
-            from . import models as modelsmod
+            from ..engine import models as modelsmod
 
             modelsmod.invalidate_model_catalogs()
         restarted = 0
@@ -722,7 +722,7 @@ class AdminService:
         return out
 
     def claude_auth_update(self, oauth: Any) -> dict[str, Any]:
-        from . import engine_auth
+        from ..engine import engine_auth
 
         engine_auth.save_oauth(oauth, actor="admin")
         restarted = 0
@@ -738,8 +738,8 @@ class AdminService:
 
     def claude_auth_sync_host(self) -> dict[str, Any]:
         """Copy Claude login from the Node process filesystem into the platform store."""
-        from . import engine_auth
-        from .isolation import get_gateway_proxy, set_gateway_proxy
+        from ..engine import engine_auth
+        from ..isolation import get_gateway_proxy, set_gateway_proxy
 
         meta = engine_auth.sync_from_host_login(actor="admin")
         restarted = 0
@@ -766,7 +766,7 @@ class AdminService:
         return out
 
     def claude_auth_clear(self) -> dict[str, Any]:
-        from . import engine_auth
+        from ..engine import engine_auth
 
         engine_auth.clear_oauth(actor="admin")
         restarted = 0
@@ -782,7 +782,7 @@ class AdminService:
 
     def claude_auth_verify(self) -> dict[str, Any]:
         """Best-effort credential check (no secret echo)."""
-        from . import engine_auth
+        from ..engine import engine_auth
 
         st = engine_auth.status()
         result: dict[str, Any] = st.to_public()
@@ -818,9 +818,9 @@ class AdminService:
     # ------------------------------------------------------------------ #
 
     def _restart_gateway_proxy(self) -> str:
-        from . import engine_auth
-        from . import gateway_proxy as gp
-        from .isolation import get_gateway_proxy, set_gateway_proxy
+        from ..engine import engine_auth
+        from ..engine import gateway_proxy as gp
+        from ..isolation import get_gateway_proxy, set_gateway_proxy
 
         if not getattr(self.settings, "isolation_gateway_proxy", True):
             return "proxy_disabled"
@@ -854,7 +854,7 @@ class AdminService:
             return 0
 
     def _probe_gateway(self, *, force_refresh: bool = False) -> dict[str, Any]:
-        from . import models as modelsmod
+        from ..engine import models as modelsmod
 
         models, err = modelsmod._fetch_gateway_models(force_refresh=force_refresh)
         return {
@@ -865,7 +865,7 @@ class AdminService:
         }
 
     def model_catalog_refresh(self) -> dict[str, Any]:
-        from . import models as modelsmod
+        from ..engine import models as modelsmod
 
         catalog = modelsmod.list_models(force_refresh=True)
         source = str(catalog.get("source") or "")
@@ -878,13 +878,13 @@ class AdminService:
         }
 
     def model_connection_test(self, model_id: str) -> dict[str, Any]:
-        from .model_connection_test import test_model_connection
+        from ..engine.model_connection_test import test_model_connection
 
         return test_model_connection(model_id)
 
     def platform_settings_get(self, *, refresh_subscription: bool = False) -> dict[str, Any]:
-        from . import engine_auth
-        from . import models as modelsmod
+        from ..engine import engine_auth
+        from ..engine import models as modelsmod
         from . import platform_settings as platset
 
         out = platset.snapshot()
@@ -913,7 +913,7 @@ class AdminService:
         return out
 
     def platform_settings_set(self, patch: dict[str, Any]) -> dict[str, Any]:
-        from . import models as modelsmod
+        from ..engine import models as modelsmod
         from . import platform_settings as platset
 
         changed = platset.apply_patch(patch or {}, actor="admin")
@@ -1022,7 +1022,7 @@ class AdminService:
             default_effort=default_effort,
             actor="admin",
         )
-        from . import models as modelsmod
+        from ..engine import models as modelsmod
 
         modelsmod.invalidate_gateway_models_cache()
         out = self.platform_settings_get()
@@ -1037,7 +1037,7 @@ class AdminService:
         if not model_id:
             raise ValueError("model_id required")
         removed = platset.delete_model_override(model_id, actor="admin")
-        from . import models as modelsmod
+        from ..engine import models as modelsmod
 
         modelsmod.invalidate_gateway_models_cache()
         out = self.platform_settings_get()

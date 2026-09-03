@@ -9,7 +9,7 @@
 |---|---|
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork），包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程：AWB 接线、产品模式、账号登录 UI |
-| `server/awb_server/` | Beatrice Server：token、fs、session、cc-mgr、隔离、Admin API |
+| `server/awb_server/` | Beatrice Server。顶层只放入口（`main` / `execution_node` / `rpc`）和地基（`config` / `store` / `control_store` / `auth` / `isolation` / `secret_filter`）；功能在子包 `nodes` `admin` `workspace` `session` `engine` `git` `quota` `tools` 里 |
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
 | `admin-ui/` | Admin Web 源码，`npm run build` 产物写进 `server/awb_server/static/admin` |
 | `control/` | `awbctl` CLI，与 Server 共用 MySQL + `data/operators/` |

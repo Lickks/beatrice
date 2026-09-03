@@ -12,25 +12,25 @@ from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Q
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import fs as fsmod
-from . import quota as quota_mod
-from . import token_quota
-from .admin_service import AdminService
+from .workspace import fs as fsmod
+from .quota import disk as quota_mod
+from .quota import token as token_quota
+from .admin.admin_service import AdminService
 from .auth import AuthContext, authenticate, extract_bearer, require_operator, secrets_equal
-from .ccmgr import CcMgrError, CcMgrHost
+from .session.ccmgr import CcMgrError, CcMgrHost
 from .config import Settings
-from .fs_watch import FsWatchError, WorkspaceWatchHost
-from .gateway_proxy import start_from_env as start_gateway_proxy
+from .workspace.fs_watch import FsWatchError, WorkspaceWatchHost
+from .engine.gateway_proxy import start_from_env as start_gateway_proxy
 from .isolation import harden_data_dir, probe_host_sandbox, set_gateway_proxy
-from .node_agent import NodeAgent
-from .node_ops import NodeOperations, NodeOpsError, UserProjectionStore
-from .node_tokens import NodeTokenError, NodeTokenVerifier
-from .process_registry import ProcessRegistry
-from .resource_snapshot import ResourceSnapshotService
+from .nodes.node_agent import NodeAgent
+from .nodes.node_ops import NodeOperations, NodeOpsError, UserProjectionStore
+from .nodes.node_tokens import NodeTokenError, NodeTokenVerifier
+from .session.process_registry import ProcessRegistry
+from .nodes.resource_snapshot import ResourceSnapshotService
 from .rpc import RpcError, RpcRouter
 from .secret_filter import redact_text
 from .store import Store
-from .term import TermError, TermHost
+from .session.term import TermError, TermHost
 
 
 class RpcBody(BaseModel):
@@ -110,8 +110,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     harden_data_dir(settings)
     store = Store(settings.mysql_config(), settings.operators_root)
 
-    from . import engine_auth
-    from . import platform_settings as platset
+    from .engine import engine_auth
+    from .admin import platform_settings as platset
 
     engine_auth.configure(store=store, data_dir=settings.data_dir)
     platset.configure(store=store, settings=settings)
@@ -512,7 +512,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             await websocket.send_json({"error": "host query required", "code": "bad_params"})
             await websocket.close(code=4400)
             return
-        from .sshhelper import SshHelperError, SshHelperHost, bridge_terminal_websocket
+        from .tools.sshhelper import SshHelperError, SshHelperHost, bridge_terminal_websocket
 
         helper = getattr(app.state, "ssh_helper", None)
         if helper is None:

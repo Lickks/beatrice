@@ -67,7 +67,7 @@ def collect_secret_values(extra: dict[str, str] | None = None) -> tuple[str, ...
     for key in SECRET_ENV_KEYS:
         _add(found, src.get(key) or os.environ.get(key))
     try:
-        from . import engine_auth
+        from .engine import engine_auth
 
         oauth = engine_auth.load_oauth(refresh_if_needed=False)
         _add(found, engine_auth.oauth_refresh_secret())

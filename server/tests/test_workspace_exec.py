@@ -6,12 +6,12 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from awb_server import fs as fsmod
+from awb_server.workspace import fs as fsmod
 from awb_server.config import Settings
 from awb_server.rpc import RpcRouter
 from awb_server.store import AuthContext
 from test_mysql_util import store_for_test
-from awb_server.workspace_exec import (
+from awb_server.workspace.workspace_exec import (
     clip_output,
     resolve_exec_cwd,
     run_workspace_command,
@@ -98,7 +98,7 @@ class WorkspaceExecPureTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "awb_server.workspace_exec.operator_identity",
+                "awb_server.workspace.workspace_exec.operator_identity",
                 return_value=type(
                     "Identity",
                     (),
@@ -110,7 +110,7 @@ class WorkspaceExecPureTests(unittest.TestCase):
                     },
                 )(),
             ),
-            mock.patch("awb_server.workspace_exec.spawn_as_operator", side_effect=_fake_spawn),
+            mock.patch("awb_server.workspace.workspace_exec.spawn_as_operator", side_effect=_fake_spawn),
         ):
             result = run_workspace_command(Settings(), op, self.root, "echo ok")
         self.assertEqual(result["exitCode"], 0)
@@ -155,7 +155,7 @@ class WorkspaceExecRpcTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "awb_server.workspace_exec.operator_identity",
+                "awb_server.workspace.workspace_exec.operator_identity",
                 return_value=type(
                     "Identity",
                     (),
@@ -167,7 +167,7 @@ class WorkspaceExecRpcTests(unittest.TestCase):
                     },
                 )(),
             ),
-            mock.patch("awb_server.workspace_exec.spawn_as_operator", return_value=_Proc()),
+            mock.patch("awb_server.workspace.workspace_exec.spawn_as_operator", return_value=_Proc()),
         ):
             result = self.router.dispatch(
                 self.ctx,

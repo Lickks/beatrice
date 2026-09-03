@@ -32,7 +32,7 @@ from awb_server.isolation import (  # noqa: E402
     sanitize_unix_user,
     set_gateway_proxy,
 )
-from awb_server.gateway_proxy import (  # noqa: E402
+from awb_server.engine.gateway_proxy import (  # noqa: E402
     OPERATOR_DUMMY_TOKEN,
     GatewayProxy,
     GatewayProxyConfig,
@@ -155,7 +155,7 @@ def test_build_child_env_proxy_strips_real_key() -> None:
 
 def test_build_child_env_subscription_skips_proxy() -> None:
     """Subscription must not inherit dummy proxy BASE_URL / lab gateway key."""
-    from awb_server import engine_auth
+    from awb_server.engine import engine_auth
 
     class _FakeProxy:
         purpose = "gateway"

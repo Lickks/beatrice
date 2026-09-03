@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from .control_store import (
+from ..control_store import (
     AuthenticationError,
     ConflictError,
     ControlStoreProtocol,

@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from .git_probe import drop_privileges_preexec, run_git
+from ..git.git_probe import drop_privileges_preexec, run_git
 
 
 class FsError(Exception):
@@ -224,7 +224,7 @@ def _reject_special_file(target: Path, *, op: str = "access") -> None:
 def _default_archive_max_bytes() -> int:
     """Admin-configurable upload cap; falls back to 500MB when settings are unavailable."""
     try:
-        from . import platform_settings as platset
+        from ..admin import platform_settings as platset
 
         return platset.upload_max_bytes()
     except Exception:  # noqa: BLE001 - settings not configured yet (tests/bootstrap)
@@ -2327,7 +2327,7 @@ def _claude_transcripts_root(
     personal_root: Path | str | None,
 ) -> Path | None:
     """``<operator home>/.xdt-server/v1/claude-home/projects``，不存在时 None。"""
-    from .workflow_progress import resolve_claude_config_dir
+    from ..session.workflow_progress import resolve_claude_config_dir
 
     home = _operator_home_dir(
         Path(personal_root) if personal_root is not None else None,
