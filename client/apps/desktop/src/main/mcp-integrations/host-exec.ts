@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { decodeOutputBuffer } from '../commands/builtins.js';
 import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
+import { HostCommandShell, planResidentShell } from './host-shell.js';
 
 const log = createLogger('mcp/beatrice_host');
 
@@ -171,6 +172,57 @@ function childEnv(): NodeJS.ProcessEnv {
     ...process.env,
     PYTHONUTF8: process.env.PYTHONUTF8 ?? '1',
     PYTHONIOENCODING: process.env.PYTHONIOENCODING ?? 'utf-8',
+  };
+}
+
+/**
+ * 常驻外壳,懒起、按会话持有(见 createHostExecMcpServer 的闭包)。
+ *
+ * 不是所有调用都能走它:`detached` 要的就是「脱离本进程活下去」,常驻外壳给不了;
+ * `gitbash` 一次性只要 44ms,不值得再养一条常驻进程;Windows 上只有 cmd 时
+ * planResidentShell 返回 null。这几种退回原来的一次性 spawn。
+ */
+export interface HostShellHolder {
+  run(req: HostExecRequest): Promise<HostExecResult> | null;
+  close(): void;
+}
+
+export function createHostShellHolder(): HostShellHolder {
+  let shell: HostCommandShell | null = null;
+  const plan = planResidentShell();
+  return {
+    run(req) {
+      if (!plan || req.detached || (req.shell ?? 'default') === 'gitbash') return null;
+      if (!shell) shell = new HostCommandShell(plan, childEnv(), OUTPUT_CAP_CHARS);
+      const timeout = Math.min(
+        Math.max(Number(req.timeoutMs) || DEFAULT_TIMEOUT_MS, 1),
+        MAX_TIMEOUT_MS,
+      );
+      return shell
+        .run(req.command, { cwd: req.cwd?.trim() || undefined, input: req.input, timeoutMs: timeout })
+        .then((r) => ({
+          shell: plan.shell,
+          stdout: r.stdout,
+          stderr: r.stderr,
+          exitCode: r.exitCode,
+          ...(r.truncated ? { truncated: true as const } : {}),
+        }))
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          const timedOut = message.includes('exceeded');
+          return {
+            shell: plan.shell,
+            stdout: '',
+            stderr: message,
+            exitCode: null,
+            ...(timedOut ? { timedOut: true as const } : {}),
+          };
+        });
+    },
+    close() {
+      shell?.close();
+      shell = null;
+    },
   };
 }
 
@@ -330,6 +382,10 @@ const DESCRIPTION =
   '服务器上,本工具跑在用户面前那台桌面(通常是 Windows)。两边的文件路径互不相通,' +
   '不要把工作区路径当作 cwd 传进来;需要知道本机路径就先用本工具查(如 `cd`、`pwd`)。' +
   'exitCode 非 0 会如实返回(不算工具错误),由你判断语义。' +
+  '**命令跑在这台机器的一条常驻外壳里,状态在多次调用之间保留**:`cd` 换的目录、' +
+  '`$env:` / `export` 设的变量、激活的虚拟环境都对后续命令有效,不需要每条都写全路径。' +
+  '同一会话的命令按调用顺序串行执行(和你的 Bash 工具一样),要并行就自己转后台。' +
+  '超时会重置这条外壳(工作目录和已设变量随之丢失);命令里写 `exit` 也会结束它。' +
   '**默认外壳是 PowerShell**(Windows 上 pwsh 优先、退回 Windows PowerShell;' +
   '非 Windows 是 /bin/sh),所以别默认写 cmd 语法(`%VAR%`、`set X=1 &&`、`dir /b`);' +
   '真要 cmd 就在命令里写 `cmd /c ...`。命令是 bash 语法(`VAR=1 cmd`、`&&` 串管道等)' +
@@ -347,6 +403,10 @@ export function createHostExecMcpServer(): McpServer {
     { name: 'beatrice_host', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
+  // 一个会话一条常驻外壳:这个实例是按会话建的(见 mcp-providers.ts),所以
+  // 两个会话的 cd / 环境变量不会互相串。
+  const resident = createHostShellHolder();
+  server.server.onclose = () => resident.close();
 
   server.tool(
     'host_exec',
@@ -382,7 +442,8 @@ export function createHostExecMcpServer(): McpServer {
     },
     async (args) => {
       try {
-        const result = await runHostCommand(args as HostExecRequest);
+        const req = args as HostExecRequest;
+        const result = (await resident.run(req)) ?? (await runHostCommand(req));
         return payload({ ...result });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
