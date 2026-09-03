@@ -58,7 +58,7 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
   - 漏签不要重新造一份提交：用 `git commit --amend -s --no-edit` 或
     `git rebase --signoff <base>` 补签后 `git push --force-with-lease`。
 - **提交前测试门禁（硬性要求）**：无论是提 PR 还是直接 commit，提交前都必须在本地跑完
-  仓库根 `pnpm test:unit`（全部单元测试），并对本次改动涉及的每个 package 跑
+  **本次改动影响范围内**的单元测试，并对改动涉及的每个 package 跑
   `pnpm --filter <包名> run --if-present typecheck`（`<包名>` 用该 package 在
   `package.json` 里的 `name`，如 `desktop`、`@cindy/maker-core`；没有 `typecheck`
   script 的 package 该步自动跳过），全部通过后才允许提交；任何一项失败都不得提交，
@@ -66,6 +66,14 @@ worktree 会话契约、直推 `main` 的额外门禁与 review 严重度口径�
   宿主删除／归档会话时自动存的内容快照（见第 1 节），以及会话必须收尾、测试却来不及
   修好时的收尾 commit——后者 commit message 必须标注 `WIP`，且在门禁通过前不得
   push、不得提 PR。
+  - **影响范围怎么定**：从这次改动的符号出发，`grep` 出直接引用它们的测试文件，用
+    `pnpm --filter <包名> exec vitest run <文件…>` 跑这些文件。改到 package 的公共
+    导出、跨模块契约或共享基建时，范围放大到该 package 的整个 tier。
+  - **不要「保险起见」跑全仓**。十行改动跑一轮全量既拖慢迭代，又把该看的失败淹没在
+    既有失败里——真出问题时你分不清哪条是自己弄红的。范围判断是提交者的责任，不是
+    可以用「全跑一遍」绕过的活。
+  - **什么时候才跑全仓 `pnpm test:unit`**：改动跨多个 package、动了构建／schema／
+    协议／测试基建，或者发版打包前。此外一律按影响范围跑。
   - **完整单测的外层超时**：`pnpm test:unit` 是全仓完整门禁，正常执行可能超过数分钟。
     调用它的 agent／自动化工具不得使用 120 秒或更短的绝对超时；未知当前耗时时，外层
     兜底超时至少设为 15 分钟。工具支持后台运行或 yielded process handle 时优先使用该

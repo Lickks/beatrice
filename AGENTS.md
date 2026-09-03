@@ -107,6 +107,8 @@ fix(client): bump submodule for AWB 1M context ring
 
 **禁止全量 typecheck**（`pnpm -r typecheck`、整仓 `tsc --noEmit` 等）：本机内存不够，只针对改动文件 / 单个包跑。`pnpm --filter desktop typecheck` 单跑也不轻（实测峰值 5.5 GB，堆上限 8 GB），多个会话撞在一起会 OOM，V8 `abort()` 会往当前目录（也就是仓库里）写 4.7 GB core dump。所以：非必要不跑 desktop 全包 typecheck，跑之前先 `ps aux | grep tsc` 看有没有别人在跑；仓库里发现 `core.<数字>` 直接删（没装 gdb，留着也读不了）。
 
+**同理，别为一个小改动跑全量单测**（`pnpm test:unit`、`test-workspaces.mjs` 全包）：desktop 全包一轮十分钟起，既拖时间，又把该看的失败埋进既有失败里。正确做法是 `grep` 出直接引用改动符号的测试文件，只跑这几个。跨 package、动构建 / schema / 协议，或发版打包前，才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
+
 ### 改动同步到本机
 
 下面每一件事的前提。远程 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `D:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
