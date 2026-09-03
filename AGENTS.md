@@ -95,11 +95,13 @@ fix(client): bump submodule for AWB 1M context ring
 - 禁止 `以前是 X，现在是 Y` / `已改为` / `（已废弃，见新方案）` 这类残留
 - 文档保持「现状即事实」，不要留历史叙事
 
-## 两台机器：代码在远程，客户端在本机（强制）
+## 在哪跑：代码在远程，跑起来的东西都在本机（强制）
 
-代码改在 Server 侧工作区（Linux，你的 `Bash` 工具在这里），Beatrice 桌面客户端跑在**用户本机 Windows**（`C:\Document\项目管理系统\beatrice`，你的 `mcp__beatrice_host__host_exec` 通到这里）。两台机器文件系统不互通。
+- **代码改在远程**（Linux，你的 `Bash` 工具在这里）
+- **要跑起来的东西都在用户本机 Windows**（`C:\Document\项目管理系统\beatrice`，`host_exec` 通到这里）：Beatrice 桌面客户端，以及 lab 的四个 Docker 容器——CP `8788`、执行节点 `8789`/`8790`、MySQL `3306`。**远程没装 docker**
+- **两台机器文件系统不互通**，远程改完必须 push，本机 pull 之后才验得了
 
-**能在远程验完的就在远程验，不要动用户机器。** 单文件/单包 typecheck、Python 单测、`scripts/` smoke、Server 行为（Docker 8788 在远程）、纯逻辑推演都在远程。Electron 桌面 UI、渲染进程、打包产物、Windows 特有路径/进程验不了 → 走推送 + 本机拉取。
+远程只能验单文件/单包 typecheck、Python 单测、纯逻辑推演。**其余一律 push + 本机拉取后验**：桌面 UI、渲染进程、打包产物、Windows 路径/进程，Server 行为和 admin-ui 也一样——lab 在本机，不在远程。
 
 **禁止在 Server 上起 Electron。** 不要在远程工作区跑 `pnpm --filter desktop run dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令。客户端是 Windows 应用，远程是无显示器的 Linux：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存并留下垃圾。
 
@@ -107,13 +109,13 @@ fix(client): bump submodule for AWB 1M context ring
 
 ### 改动同步到本机
 
-远程 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `C:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
+下面每一件事的前提。远程 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `C:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
 
 ```bat
 git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 ```
 
-- 本机装了 node / pnpm / python / docker，依赖已装，可直接跑构建和 dev
+- 本机 node / pnpm / python / docker 和依赖都装好了，拉完直接能构建、起 dev、起 lab
 - 本机有未提交改动导致 `pull` 失败 → **停下来问用户**，不要 `reset --hard` / `stash` / 强拉
 - 本机验完要改 → 回远程改、commit push、本机再 pull；不要直接在用户机器上改代码
 
@@ -137,17 +139,17 @@ pnpm --filter desktop run dev
 | `AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788` | 指向**本机 Docker lab CP** | 隔离目录首次登录没有兜底地址可填 |
 | `AWB_PRODUCT_MODE=1` | AWB 产品模式 | 露出一堆本机 Cindy 功能 |
 
-用 env 而不是 `--isolated` / `--passive` 参数：参数要穿过 `dev-local-env.mjs` → forge → app 三层，env 由 `main/index.ts` 直接读。`AWB_CONTROL_PLANE_URL` 是**构建期必填**（`vite.main.config.ts` 拿不到合法 URL 直接抛），但它只是烘焙进去的兜底默认值——真实优先级是 **userData 里存的登录 profile > env**（`main/awb/store.ts` 的 `resolveAwbControlPlaneUrl`），所以隔离目录是这条命令成立的前提。
+用 env 不用 `--isolated` / `--passive` 参数：参数要穿过 `dev-local-env.mjs` → forge → app 三层才到得了，env 由 `main/index.ts` 直接读。`AWB_CONTROL_PLANE_URL` 构建期必填，但只是兜底默认值——真实优先级是 **userData 里存的登录 profile > env**（`main/awb/store.ts` 的 `resolveAwbControlPlaneUrl`），所以隔离目录是这条命令成立的前提。
 
-- **dev 默认连本机 Docker lab**；起 dev 前先确认 `curl http://127.0.0.1:8788/health` 通
+- 起 dev 前先确认本机 lab 通：`curl http://127.0.0.1:8788/health`
 - 要复现只在生产链路才出现的现象（订阅出字节奏、真实计费、生产数据形态）时，允许在登录页把地址改成生产，但必须用专用测试账号 `devtest`（凭据见开发手册 2.1，**不要用日常账号**）、**只开新会话**、不碰用户正在用的会话
 - 同一账号同时登发行版和开发版不会互踢：隔离实例派生独立 deviceId，refresh token 按 `(用户, 设备)` 分存
 
-### 客户端重启
+### 改完必须主动重启，不要等用户说「重启」
 
-**每次改完 `client/apps/desktop/**`、被 desktop 引用的 `client/packages/**`、或影响 Electron 主进程/preload 的代码后，必须主动重启客户端，不要等用户说「重启」。** HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏。
+都在本机、都走 `host_exec`，前提是改动已经 push 并在本机 pull 过。
 
-先按上面 push 并在本机 `pull --ff-only`，然后每步都用 `host_exec` 执行：
+**客户端**——改了 `client/apps/desktop/**`、被 desktop 引用的 `client/packages/**`、或任何影响 Electron 主进程/preload 的代码。HMR 对 main/preload/IPC 注册不可靠；预打包 hash 过期后 renderer 会白屏：
 
 1. `taskkill /F /IM electron.exe /T`（`shell: 'gitbash'` 时要双斜杠 `//F //IM //T`）。必要时清 `electron-forge start` 相关 node 进程。**绝不能杀 `Beatrice.exe`** —— 那是用户正在用的发行版，也是 `host_exec` 的通道，杀掉就再也够不到用户机器
 2. **每次都清 Vite 缓存**，不要等报错才清：`client/apps/desktop/.vite`、`client/apps/desktop/node_modules/.vite`
@@ -156,13 +158,15 @@ pnpm --filter desktop run dev
 
 下列控制台报错都是同一类 Vite 旧缓存，按上面清缓存重跑，不要半热更硬撑：`Failed to fetch dynamically imported module: .../App.tsx`、`chunk-*.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）、`The file does not exist at ".../node_modules/.vite/deps/chunk-*.js"`、`Cannot find module './chatTransport-xxxx.js'`。
 
-## Server 重启（强制）
+**Server / admin-ui**——改了 `server/awb_server/**`，或改了 `admin-ui/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效：
 
-**改完 Server 侧代码或 admin-ui 产物后必须主动重启，不要 build 完不重启就宣称完成。**
+```bash
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
+```
 
-- 范围：`server/awb_server/**`（Python、static）；`admin-ui/` 改源码并 `npm run build` 后——只 build 不重启 = 管理端页面还是旧的
-- Docker（8788）：`docker compose restart awb-server`；改过 Dockerfile/依赖才 rebuild。裸跑：重启对应 server 进程
-- 验证：强刷管理端页面，确认静态资源 hash 变化
+- 服务名是 `control-plane` / `execution-node-a` / `execution-node-b` / `mysql`；Admin Web 只在 CP 上
+- 只改 `server/**` 时 pip 层命中缓存，约 1–3 分钟；完整命令、健康检查、裸跑 Server 见[开发手册](docs/开发手册-本地启动.md)
+- 验证：强刷 `http://127.0.0.1:8788/admin/`，确认静态资源 hash 变化
 - 纯桌面 UI 改动不必动 Docker
 
 ## Linux 文件权限（强制）
