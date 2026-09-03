@@ -94,17 +94,19 @@ type BridgeSocket = {
 export function attachBridgeHeartbeat(ws: BridgeSocket, label = 'awb cc-mgr'): () => void {
   let stopped = false;
   let misses = 0;
-  /**
-   * 最近一次收到**任何**入站帧的时刻。
-   *
-   * 用单调的 performance.now():Date.now() 会被系统对时和休眠唤醒带跳,跳一下
-   * 就足够凭空制造一次"断线"。这条没有单测 —— vitest 的假时钟把两种时间源
-   * 一起 mock 了,构造不出只有挂钟跳的场景。
-   */
+  /** 最近一次收到**任何**入站帧的时刻,只用于判死时把静默时长写进日志。 */
   let lastInboundAt = performance.now();
 
   const markInbound = (): void => {
     lastInboundAt = performance.now();
+    // pong 之外的入站帧同样证明链路在工作。出字期间 pong 排在业务帧后面晚到
+    // 是常态 —— 数据还在哗哗地来却把连接判死,是这条桥最主要的误杀来源。
+    //
+    // 清零必须挂在收帧这一侧,不能在 tick 里拿"距上次收帧多久"跟心跳周期比:
+    // pong 是在上一次 tick **之后**几毫秒才到的,而下一次 tick 又整整晚 15s,
+    // 算出来永远是"15 秒零几毫秒",恒大于周期,计数器只涨不落,60s 必误杀。
+    // 局域网 RTT 越小越稳定触发 —— 网越快死得越勤。
+    misses = 0;
   };
 
   const stop = (): void => {
@@ -126,13 +128,9 @@ export function attachBridgeHeartbeat(ws: BridgeSocket, label = 'awb cc-mgr'): (
   const pingTimer = setInterval(() => {
     if (stopped || ws.readyState !== ws.OPEN) return;
     if (typeof ws.ping !== 'function') return;
-    const idleMs = performance.now() - lastInboundAt;
-    // pong 之外的入站帧同样证明链路在工作。出字期间 pong 排在业务帧后面晚到
-    // 是常态 —— 数据还在哗哗地来却把连接判死,是这条桥最主要的误杀来源。
-    if (idleMs <= BRIDGE_PING_INTERVAL_MS) misses = 0;
     misses += 1;
     if (misses > BRIDGE_PONG_MISS_LIMIT) {
-      die('bridge idle', { misses, idleMs: Math.round(idleMs) });
+      die('bridge idle', { misses, idleMs: Math.round(performance.now() - lastInboundAt) });
       return;
     }
     try {
