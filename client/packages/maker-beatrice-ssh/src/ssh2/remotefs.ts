@@ -156,17 +156,36 @@ const TREE_SENTINEL = '---beatrice-ssh-files---';
  * busybox hosts are common, while `-type` and `-prune` are portable. Both
  * passes still travel in one command, so this stays one round trip.
  */
-export function buildTreeCommand(dir: string, maxDepth: number, cap: number): string {
+export function buildTreeCommand(
+  dir: string,
+  maxDepth: number,
+  cap: number,
+  glob?: string,
+): string {
   const prune = TREE_IGNORE_DIRS.map((name) => `-name ${shellQuote(name)}`).join(' -o ');
   // Skip dot entries too, matching the AWB scanner, but keep `.claude`.
   const skip = `\\( \\( ${prune} -o \\( -name '.*' ! -name '.claude' ! -name '.' \\) \\) -prune \\) -o`;
   const depth = `-maxdepth ${Math.max(1, Math.floor(maxDepth))}`;
   const limit = `head -n ${Math.max(1, Math.floor(cap))}`;
+  // Translate a Glob-tool pattern into what find understands. `-path` matches
+  // with fnmatch, where `*` already crosses `/`, so `**/` (Glob's "any number
+  // of directories, including none") is simply dropped — leaving it in would
+  // force at least one directory level and silently miss `src/a.ts` for
+  // `src/**/*.ts`. A pattern with no `/` left is a plain name match, which
+  // find applies at every depth on its own.
+  const pattern = glob?.trim().replace(/\*\*\//g, '');
+  const nameTest = !pattern
+    ? ''
+    : pattern.includes('/')
+      ? `-path ${shellQuote(pattern.startsWith('./') ? pattern : `./${pattern}`)} `
+      : `-name ${shellQuote(pattern)} `;
   return (
     `cd ${shellQuote(dir)} 2>/dev/null || exit 66; ` +
+    // Directories are listed unfiltered: a glob selects files, and dropping
+    // their parent directories would make the result unreadable.
     `{ find . ${depth} ${skip} -type d -print | ${limit}; ` +
     `echo ${shellQuote(TREE_SENTINEL)}; ` +
-    `find . ${depth} ${skip} -type f -print | ${limit}; }`
+    `find . ${depth} ${skip} -type f ${nameTest}-print | ${limit}; }`
   );
 }
 
@@ -185,13 +204,13 @@ export async function tree(
   pool: SshPool,
   host: HostEntry,
   path: string,
-  opts: { cap?: number; maxDepth?: number } = {},
+  opts: { cap?: number; maxDepth?: number; glob?: string } = {},
 ): Promise<{ path: string; items: RemoteTreeItem[]; truncated: boolean }> {
   const dir = requireAbsolute(path);
   const cap = Math.min(Math.max(1, opts.cap ?? TREE_MAX_ITEMS), TREE_MAX_ITEMS);
   const maxDepth = Math.min(Math.max(1, opts.maxDepth ?? TREE_MAX_DEPTH), TREE_MAX_DEPTH);
 
-  const run = await pool.exec(host, buildTreeCommand(dir, maxDepth, cap), {
+  const run = await pool.exec(host, buildTreeCommand(dir, maxDepth, cap, opts.glob), {
     maxOutputBytes: 4 * 1024 * 1024,
   });
   if (run.exitCode === 66) {
@@ -249,6 +268,7 @@ export async function readFile(
   path: string;
   content: string;
   size: number;
+  mtime: number;
   truncated: boolean;
   /** 1-based line the returned content starts at, when sliced. */
   startLine?: number;
@@ -280,6 +300,7 @@ export async function readFile(
       path: target,
       content: buf.toString('utf8'),
       size,
+      mtime: Math.floor(Number(st.mtime ?? 0)),
       truncated: size > take,
     };
   });
@@ -353,10 +374,21 @@ export async function readFileChunk(
   });
 }
 
+/** SFTP's way of saying a path component does not exist. */
+function isMissingPath(err: unknown): boolean {
+  const e = err as { code?: number; message?: string };
+  // 2 = SSH_FX_NO_SUCH_FILE.
+  return e?.code === 2 || /no such file/i.test(String(e?.message ?? ''));
+}
+
 /**
  * Write a file atomically: content lands in a sibling temp file that is then
  * renamed over the target, so a dropped connection cannot leave a half-written
  * config behind on a live machine.
+ *
+ * A missing parent directory is created and the write retried, matching
+ * `writeFileChunk` below. Done on failure rather than up front: `mkdir -p`
+ * costs a round trip, and the directory almost always already exists.
  */
 export async function writeFile(
   pool: SshPool,
@@ -367,20 +399,29 @@ export async function writeFile(
   const target = requireAbsolute(path);
   const data = Buffer.from(content, 'utf8');
   const tmp = `${target}.beatrice-tmp`;
-  return pool.withSftp(host, async (sftp) => {
-    const handle = await sftpCall<Buffer>((cb) => sftp.open(tmp, 'w', cb as never));
-    try {
-      if (data.length > 0) {
-        await sftpCall<number>((cb) => sftp.write(handle, data, 0, data.length, 0, cb as never));
+  const attempt = (): Promise<{ path: string; bytes: number }> =>
+    pool.withSftp(host, async (sftp) => {
+      const handle = await sftpCall<Buffer>((cb) => sftp.open(tmp, 'w', cb as never));
+      try {
+        if (data.length > 0) {
+          await sftpCall<number>((cb) => sftp.write(handle, data, 0, data.length, 0, cb as never));
+        }
+      } finally {
+        await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
       }
-    } finally {
-      await sftpCall<void>((cb) => sftp.close(handle, cb as never)).catch(() => {});
-    }
-    // SFTP rename fails when the target exists on many servers; remove first.
-    await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => {});
-    await sftpCall<void>((cb) => sftp.rename(tmp, target, cb as never));
-    return { path: target, bytes: data.length };
-  });
+      // SFTP rename fails when the target exists on many servers; remove first.
+      await sftpCall<void>((cb) => sftp.unlink(target, cb as never)).catch(() => {});
+      await sftpCall<void>((cb) => sftp.rename(tmp, target, cb as never));
+      return { path: target, bytes: data.length };
+    });
+
+  try {
+    return await attempt();
+  } catch (err) {
+    if (!isMissingPath(err)) throw err;
+    await mkdirp(pool, host, parentDir(target));
+    return attempt();
+  }
 }
 
 /** Staging suffix for uploads; a dropped link leaves this, never a half target. */

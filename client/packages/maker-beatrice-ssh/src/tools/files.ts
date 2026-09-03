@@ -36,6 +36,59 @@ interface EditSpec {
   replaceAll?: boolean;
 }
 
+/**
+ * What each file looked like when this session last read it.
+ *
+ * `ssh_write` replaces a whole file, so writing one nobody looked at throws
+ * away whatever was there. The local Write tool guards this by refusing to
+ * write a file that has not been Read; on a customer's machine the same guard
+ * buys more, because the other writer may be a person or a running service
+ * rather than us.
+ *
+ * ponytail: mtime is second-granular on many filesystems, so two writes inside
+ * the same second look identical. Size is checked alongside it to catch the
+ * common cases. Ask the remote for a content hash if that is ever not enough.
+ */
+type SeenFiles = Map<string, { mtime: number; size: number }>;
+
+const seenKey = (hostId: string, abs: string): string => `${hostId}:${abs}`;
+
+function recordSeen(
+  seen: SeenFiles,
+  hostId: string,
+  abs: string,
+  stat: { mtime: number; size: number },
+): void {
+  seen.set(seenKey(hostId, abs), { mtime: stat.mtime, size: stat.size });
+}
+
+/**
+ * Decide whether a whole-file overwrite is safe. Returns the reason to refuse,
+ * or null to go ahead.
+ */
+async function overwriteBlocker(
+  seenFiles: SeenFiles,
+  pool: ToolContext['pool'],
+  entry: HostEntry,
+  abs: string,
+): Promise<string | null> {
+  let current: { mtime: number; size: number };
+  try {
+    current = await remotefs.stat(pool, entry, abs);
+  } catch {
+    // Nothing there to destroy — creating a new file is always fine.
+    return null;
+  }
+  const seen = seenFiles.get(seenKey(entry.id, abs));
+  if (!seen) {
+    return `${abs} 已经存在，但本会话没有读过它。先用 ssh_read 看一眼再写，避免覆盖掉不知道的内容（要改其中一段用 ssh_edit）。`;
+  }
+  if (seen.mtime !== current.mtime || seen.size !== current.size) {
+    return `${abs} 在你读过之后被改动了（远端 mtime/大小已变），拒绝覆盖。重新 ssh_read 确认当前内容后再写。`;
+  }
+  return null;
+}
+
 interface Resolved {
   entry: HostEntry;
   /** Resolve a user-supplied path against the session's working directory. */
@@ -75,6 +128,9 @@ function isToolResult(value: Resolved | ToolResult): value is ToolResult {
 
 export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): void {
   const { pool } = ctx;
+  // Scoped to this tool set, which is scoped to the MCP process — one Claude
+  // session's view of the remote files it has looked at.
+  const seenFiles: SeenFiles = new Map();
 
   registry.register({
     name: 'ssh_list',
@@ -101,18 +157,30 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
     description:
       '一次往返列出远端子树（远端跑 find，不是逐层展开）。' +
       '默认跳过 .git/node_modules 等重目录与点文件，返回扁平 items:[{name,type,relPath}]。' +
-      `默认上限 ${remotefs.TREE_MAX_ITEMS} 项、深度 ${remotefs.TREE_MAX_DEPTH}；truncated=true 表示被截断。`,
+      `默认上限 ${remotefs.TREE_MAX_ITEMS} 项、深度 ${remotefs.TREE_MAX_DEPTH}；truncated=true 表示被截断。` +
+      '**按文件名找东西时传 glob**（本机 Glob 工具的位置，如 `*.ts`、`**/*.test.ts`、' +
+      '`src/**/*.py`）：过滤发生在远端，不要整棵树拉回来自己筛，也不要退回 ssh_exec find。' +
+      '按文件内容找用 ssh_grep。',
     inputShape: {
       host: HOST_ARG,
       path: PATH_ARG('子树根目录'),
+      glob: z
+        .string()
+        .optional()
+        .describe(
+          '只返回匹配该模式的文件，如 `*.ts` 或 `src/**/*.py`。目录始终完整返回。' +
+            '注意含 `/` 的模式按整路径匹配，其中 `*` 会跨越目录分隔符，' +
+            '所以 `src/*.ts` 也会命中 `src/deep/c.ts`；只要直接子级请配合 maxDepth。',
+        ),
       cap: z.number().int().positive().max(remotefs.TREE_MAX_ITEMS).optional().describe('最多返回多少项'),
       maxDepth: z.number().int().positive().max(remotefs.TREE_MAX_DEPTH).optional().describe('最大深度'),
     },
-    handler: async ({ host, path: p, cap, maxDepth }) => {
+    handler: async ({ host, path: p, glob, cap, maxDepth }) => {
       const call = resolveCall(ctx, host);
       if (isToolResult(call)) return call;
       try {
         const res = await remotefs.tree(pool, call.entry, call.abs(String(p)), {
+          glob: glob === undefined ? undefined : String(glob),
           cap: cap === undefined ? undefined : Number(cap),
           maxDepth: maxDepth === undefined ? undefined : Number(maxDepth),
         });
@@ -148,6 +216,7 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
           offset: offset === undefined ? undefined : Number(offset),
           limit: limit === undefined ? undefined : Number(limit),
         });
+        recordSeen(seenFiles, call.entry.id, res.path, { mtime: res.mtime, size: res.size });
         return okPayload({ host: call.entry.id, ...res });
       } catch (err) {
         return mapSshError(err);
@@ -160,7 +229,9 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
     category: 'ssh',
     description:
       '把内容整体写入远端文件（先写临时文件再 rename，断线不会留下半截文件）。' +
-      '会覆盖原有内容；只改其中一段用 ssh_edit。',
+      '父目录不存在会自动创建。会覆盖原有内容；只改其中一段用 ssh_edit。' +
+      '**覆盖已存在的文件前必须先 ssh_read 过它**：没读过、或读过之后远端又被改动，' +
+      '都会被拒绝——目标机上可能有别人或别的服务在写同一个文件。新建文件不受此限制。',
     inputShape: {
       host: HOST_ARG,
       path: PATH_ARG('要写入的远端文件'),
@@ -170,7 +241,13 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
       const call = resolveCall(ctx, host);
       if (isToolResult(call)) return call;
       try {
-        const res = await remotefs.writeFile(pool, call.entry, call.abs(String(p)), String(content));
+        const abs = call.abs(String(p));
+        const blocked = await overwriteBlocker(seenFiles, pool, call.entry, abs);
+        if (blocked) return errorPayload('INTERNAL', blocked);
+        const res = await remotefs.writeFile(pool, call.entry, abs, String(content));
+        // The file we just wrote is now the version this session has seen.
+        const after = await remotefs.stat(pool, call.entry, abs).catch(() => null);
+        if (after) recordSeen(seenFiles, call.entry.id, abs, after);
         return okPayload({ host: call.entry.id, ...res });
       } catch (err) {
         return mapSshError(err);
@@ -249,6 +326,11 @@ export function registerFileTools(registry: ToolRegistry, ctx: ToolContext): voi
           replaced += edit.replaceAll ? occurrences : 1;
         }
         const res = await remotefs.writeFile(pool, call.entry, abs, content);
+        // No overwrite guard here: this tool read the file moments ago and
+        // matched exact text in it, so it cannot be blindly clobbering. Record
+        // the result so a later ssh_write on the same file is not refused.
+        const after = await remotefs.stat(pool, call.entry, abs).catch(() => null);
+        if (after) recordSeen(seenFiles, call.entry.id, abs, after);
         return okPayload({ host: call.entry.id, ...res, replaced, edits: batch.length });
       } catch (err) {
         return mapSshError(err);

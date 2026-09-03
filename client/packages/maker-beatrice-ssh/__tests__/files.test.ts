@@ -19,8 +19,17 @@ const HOSTS: HostEntry[] = [
 
 /** Remote files, keyed by absolute path — the fake machine's disk. */
 let remoteFiles: Record<string, string> = {};
+/** mtime per path; bumped on write so staleness checks have something to see. */
+let remoteMtimes: Record<string, number> = {};
+let clock = 1_000;
 let reads: string[] = [];
 let writes: Array<{ path: string; content: string }> = [];
+
+/** Write straight to the fake disk, as somebody else on the box would. */
+function remoteChange(p: string, content: string): void {
+  remoteFiles[p] = content;
+  remoteMtimes[p] = (clock += 1);
+}
 
 vi.mock('../src/ssh2/remotefs.js', async () => {
   const actual = await vi.importActual<typeof import('../src/ssh2/remotefs.js')>(
@@ -32,11 +41,21 @@ vi.mock('../src/ssh2/remotefs.js', async () => {
       reads.push(p);
       if (!(p in remoteFiles)) throw new Error(`no such file: ${p}`);
       const content = remoteFiles[p];
-      return { path: p, content, size: content.length, truncated: false };
+      return {
+        path: p,
+        content,
+        size: content.length,
+        mtime: remoteMtimes[p] ?? 0,
+        truncated: false,
+      };
+    },
+    stat: async (_pool: unknown, _host: HostEntry, p: string) => {
+      if (!(p in remoteFiles)) throw new Error(`no such file: ${p}`);
+      return { path: p, type: 'file', size: remoteFiles[p].length, mtime: remoteMtimes[p] ?? 0 };
     },
     writeFile: async (_pool: unknown, _host: HostEntry, p: string, content: string) => {
       writes.push({ path: p, content });
-      remoteFiles[p] = content;
+      remoteChange(p, content);
       return { path: p, bytes: content.length };
     },
     listDir: async (_pool: unknown, _host: HostEntry, p: string) => ({ path: p, entries: [] }),
@@ -69,13 +88,14 @@ function payload(res: { content: Array<{ text: string }> }): Record<string, unkn
 
 beforeEach(() => {
   remoteFiles = {};
+  remoteMtimes = {};
   reads = [];
   writes = [];
 });
 
 describe('ssh_edit', () => {
   it('replaces a unique occurrence', async () => {
-    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\nroot /var/www;\n';
+    remoteChange('/srv/app/nginx.conf', 'listen 80;\nroot /var/www;\n');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     const res = await registry.call('ssh_edit', {
@@ -89,7 +109,7 @@ describe('ssh_edit', () => {
   });
 
   it('refuses an ambiguous edit instead of changing the first match', async () => {
-    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\nlisten 80;\n';
+    remoteChange('/srv/app/nginx.conf', 'listen 80;\nlisten 80;\n');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     const res = await registry.call('ssh_edit', {
@@ -104,7 +124,7 @@ describe('ssh_edit', () => {
   });
 
   it('reports a missing oldString rather than writing anything', async () => {
-    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\n';
+    remoteChange('/srv/app/nginx.conf', 'listen 80;\n');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     const res = await registry.call('ssh_edit', {
@@ -118,7 +138,7 @@ describe('ssh_edit', () => {
   });
 
   it('changes every occurrence when replaceAll is asked for', async () => {
-    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\nlisten 80;\n';
+    remoteChange('/srv/app/nginx.conf', 'listen 80;\nlisten 80;\n');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     const res = await registry.call('ssh_edit', {
@@ -133,7 +153,7 @@ describe('ssh_edit', () => {
   });
 
   it('applies a batch of edits in one read-modify-write', async () => {
-    remoteFiles['/srv/app/nginx.conf'] = 'listen 80;\nroot /var/www;\nserver_name old;\n';
+    remoteChange('/srv/app/nginx.conf', 'listen 80;\nroot /var/www;\nserver_name old;\n');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     const res = await registry.call('ssh_edit', {
@@ -155,7 +175,7 @@ describe('ssh_edit', () => {
 
   it('abandons the whole batch when one edit fails, leaving the file untouched', async () => {
     const original = 'listen 80;\nroot /var/www;\n';
-    remoteFiles['/srv/app/nginx.conf'] = original;
+    remoteChange('/srv/app/nginx.conf', original);
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     const res = await registry.call('ssh_edit', {
@@ -172,9 +192,80 @@ describe('ssh_edit', () => {
   });
 });
 
+/**
+ * Whole-file overwrite is the one operation here that can destroy work nobody
+ * asked about — including work done by a person or a service on the far side.
+ */
+describe('ssh_write overwrite guard', () => {
+  it('creates a file that does not exist yet without ceremony', async () => {
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    const res = await registry.call('ssh_write', { path: '/srv/app/new.conf', content: 'a' });
+
+    expect(payload(res)).toMatchObject({ ok: true });
+    expect(remoteFiles['/srv/app/new.conf']).toBe('a');
+  });
+
+  it('refuses to overwrite a file this session never read', async () => {
+    remoteChange('/srv/app/nginx.conf', 'important config\n');
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    const res = await registry.call('ssh_write', { path: '/srv/app/nginx.conf', content: 'x' });
+
+    expect(res.content[0].text).toContain('没有读过');
+    expect(writes).toHaveLength(0);
+    expect(remoteFiles['/srv/app/nginx.conf']).toBe('important config\n');
+  });
+
+  it('allows the overwrite once the file has been read', async () => {
+    remoteChange('/srv/app/nginx.conf', 'old\n');
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    await registry.call('ssh_read', { path: '/srv/app/nginx.conf' });
+    const res = await registry.call('ssh_write', { path: '/srv/app/nginx.conf', content: 'new\n' });
+
+    expect(payload(res)).toMatchObject({ ok: true });
+    expect(remoteFiles['/srv/app/nginx.conf']).toBe('new\n');
+  });
+
+  it('refuses when the remote changed between the read and the write', async () => {
+    remoteChange('/srv/app/nginx.conf', 'old\n');
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+    await registry.call('ssh_read', { path: '/srv/app/nginx.conf' });
+
+    // Somebody else edits the file on the box.
+    remoteChange('/srv/app/nginx.conf', 'theirs\n');
+
+    const res = await registry.call('ssh_write', { path: '/srv/app/nginx.conf', content: 'mine\n' });
+
+    expect(res.content[0].text).toContain('被改动');
+    expect(writes).toHaveLength(0);
+    expect(remoteFiles['/srv/app/nginx.conf']).toBe('theirs\n');
+  });
+
+  it('does not make ssh_edit ask for a read it already did itself', async () => {
+    remoteChange('/srv/app/nginx.conf', 'listen 80;\n');
+    const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
+
+    const edited = await registry.call('ssh_edit', {
+      path: '/srv/app/nginx.conf',
+      oldString: 'listen 80;',
+      newString: 'listen 8080;',
+    });
+    expect(payload(edited)).toMatchObject({ ok: true });
+
+    // And the edit leaves the file writable, since it is now the seen version.
+    const written = await registry.call('ssh_write', {
+      path: '/srv/app/nginx.conf',
+      content: 'rewritten\n',
+    });
+    expect(payload(written)).toMatchObject({ ok: true });
+  });
+});
+
 describe('path resolution', () => {
   it('resolves a relative path against the session working directory', async () => {
-    remoteFiles['/srv/app/conf/nginx.conf'] = 'a';
+    remoteChange('/srv/app/conf/nginx.conf', 'a');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     await registry.call('ssh_read', { path: 'conf/nginx.conf' });
@@ -183,7 +274,7 @@ describe('path resolution', () => {
   });
 
   it('leaves an absolute path alone', async () => {
-    remoteFiles['/etc/hosts'] = 'a';
+    remoteChange('/etc/hosts', 'a');
     const registry = await registryFor({ host: 'web-1', cwd: '/srv/app' });
 
     await registry.call('ssh_read', { path: '/etc/hosts' });

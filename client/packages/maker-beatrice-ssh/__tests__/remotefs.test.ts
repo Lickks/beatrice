@@ -106,6 +106,26 @@ describe('buildTreeCommand', () => {
   it('clamps a caller-supplied depth to at least one level', () => {
     expect(buildTreeCommand('/srv', 0, 10)).toContain('-maxdepth 1');
   });
+
+  it('matches a bare glob by name, so it applies at every depth', () => {
+    expect(buildTreeCommand('/srv', 5, 100, '*.ts')).toContain("-name '*.ts'");
+  });
+
+  it("drops `**/`, which find's -path would otherwise read as a required level", () => {
+    // `src/**/*.ts` has to reach src/a.ts as well as src/deep/c.ts. In fnmatch
+    // `*` already crosses `/`, so keeping `**/` would demand one directory.
+    const cmd = buildTreeCommand('/srv', 5, 100, 'src/**/*.ts');
+    expect(cmd).toContain("-path './src/*.ts'");
+    expect(cmd).not.toContain('**');
+  });
+
+  it('leaves directories unfiltered so matched files keep their parents', () => {
+    const [dirPass, filePass] = buildTreeCommand('/srv', 5, 100, '*.ts').split(
+      '---beatrice-ssh-files---',
+    );
+    expect(dirPass).not.toContain("-name '*.ts'");
+    expect(filePass).toContain("-name '*.ts'");
+  });
 });
 
 describe('tree', () => {

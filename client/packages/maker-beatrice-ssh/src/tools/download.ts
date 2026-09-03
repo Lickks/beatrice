@@ -50,6 +50,8 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       try {
         const local = assertWithinWorkspace(String(localPath));
         const remote = String(remotePath);
+        // `logs/access.log` should not fail because `logs/` isn't there yet.
+        fs.mkdirSync(path.dirname(local), { recursive: true });
         await pool.withSftp(entry, (sftp) => sftpGet(sftp, remote, local));
         // Size comes from the local file we just wrote — the remote SFTP
         // session cannot stat a path on this machine.
