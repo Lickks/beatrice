@@ -99,6 +99,19 @@ export function isAwbForeignUserWorkspace(input: {
 }
 
 /**
+ * 最近一次成功的列表,跨组件实例共享。
+ *
+ * 每个新挂载的实例本来都从 `idle` 开始、要等一次网络往返才 `ready`,等待期间调用方
+ * 只能干等(典型是首条 `/learn` 这类桌面斜杠命令的派发闸)。列表按账号,同一时刻所有
+ * 实例看到的本该是同一份,所以新实例直接用它起步,后台照常重拉覆盖。
+ *
+ * 换账号时由 `awb:changed` 清空(login / logout 都会广播)。清空与广播之间有一个极短
+ * 窗口,恰在此时挂载的实例会读到上一个账号的列表;后果是一次本该拦下的派发被放行,
+ * 随后在 Server 侧失败 —— 权衡见这段注释,不要在这里堆账号分桶。
+ */
+let cachedWorkspaceNames: string[] | null = null;
+
+/**
  * 刷新时机全部由事件驱动:导入本地文件夹(进度事件)、删除工作区与 learn 工作区
  * 建/删(main 的 `broadcastAwbWorkspaceChanged` 走 awb:changed)。列表按账号,与
  * 会话无关 —— 不要再加「切会话重拉一次」那种轮询,它没有对应的变化源。
@@ -114,12 +127,15 @@ export function useAwbWorkspaceProjects(enabled = true): {
   const productMode = awbRequireRemoteWorkspace();
   const active = enabled && productMode;
 
-  const [names, setNames] = useState<string[]>([]);
-  const [status, setStatus] = useState<AwbWorkspaceProjectsStatus>('idle');
+  const seeded = active ? cachedWorkspaceNames : null;
+  const [names, setNames] = useState<string[]>(() => seeded ?? []);
+  const [status, setStatus] = useState<AwbWorkspaceProjectsStatus>(() =>
+    seeded ? 'ready' : 'idle',
+  );
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const requestIdRef = useRef(0);
-  const hasRowsRef = useRef(false);
+  const hasRowsRef = useRef((seeded?.length ?? 0) > 0);
 
   useEffect(() => {
     if (!active) {
@@ -145,6 +161,7 @@ export function useAwbWorkspaceProjects(enabled = true): {
         const snap = await api.get();
         if (!snap?.configured) {
           if (cancelled || requestId !== requestIdRef.current) return;
+          cachedWorkspaceNames = [];
           setNames([]);
           hasRowsRef.current = false;
           setStatus('ready');
@@ -158,6 +175,7 @@ export function useAwbWorkspaceProjects(enabled = true): {
         ]);
         if (cancelled || requestId !== requestIdRef.current) return;
         const next = parseAwbWorkspaceListResult(res, sshScratchWorkspaceNames(hosts));
+        cachedWorkspaceNames = next;
         setNames(next);
         hasRowsRef.current = next.length > 0;
         setStatus('ready');
@@ -197,6 +215,8 @@ export function useAwbWorkspaceProjects(enabled = true): {
     const api = window.electronAPI?.awb;
     if (!api?.onChanged) return undefined;
     return api.onChanged(() => {
+      // 登录 / 登出也走这条通道 —— 缓存可能属于上一个账号，先丢再重拉。
+      cachedWorkspaceNames = null;
       setRetryNonce((n) => n + 1);
     });
   }, [active]);
