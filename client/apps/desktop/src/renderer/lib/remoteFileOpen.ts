@@ -8,8 +8,7 @@
  *
  *   - 取回超过 600ms 才弹「正在从远端获取」toast(缓存命中秒回时零打扰),
  *     完成即撤;
- *   - 失败按 code 分流文案:SSH workdir 外(本期明确不支持)/ 文件不存在 /
- *     取回失败;
+ *   - 失败按 code 分流文案:不在用户自己的空间内 / 文件不存在 / 取回失败;
  *   - 断线兜底拿到历史副本(stale)时以 warning 提示「可能不是最新版本」。
  *
  * 所有函数只在 origin 为远程时可用;local 来源的调用属于编码错误(调用方应
@@ -25,11 +24,11 @@ export type RemoteFileOrigin = Exclude<SessionFileOrigin, { kind: 'local' }>;
 
 export type ChatFileFetchOutcome =
   | { ok: true; cachePath: string; stale: boolean; size: number }
-  | { ok: false; code: 'BAD_ARGS' | 'OUTSIDE_WORKDIR' | 'NOT_FOUND' | 'FETCH_FAILED'; message?: string };
+  | { ok: false; code: 'BAD_ARGS' | 'OUTSIDE_SCOPE' | 'NOT_FOUND' | 'FETCH_FAILED'; message?: string };
 
 /** 失败 code → i18n 文案。 */
 export function chatFileErrorText(code: Exclude<ChatFileFetchOutcome, { ok: true }>['code']): string {
-  if (code === 'OUTSIDE_WORKDIR') return i18n.t('chat.remoteFile.outsideWorkdir');
+  if (code === 'OUTSIDE_SCOPE') return i18n.t('chat.remoteFile.outsideScope');
   if (code === 'NOT_FOUND') return i18n.t('chat.remoteFile.notFound');
   return i18n.t('chat.remoteFile.fetchFailed');
 }

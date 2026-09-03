@@ -56,6 +56,7 @@ import {
   statChatFile,
   type ChatFileDeps,
   type ChatFileFetchArgs,
+  type ChatFileOrigin,
 } from './chat-file.js';
 import { isTransientDeviceExportStatusError } from './device-export-status-error.js';
 import { makeSshChunkExecutor } from './ssh-media.js';
@@ -80,6 +81,9 @@ import {
   awbReadFile,
   awbDownloadFile,
   awbDownloadFileWithContext,
+  awbPersonalDownloadWithContext,
+  awbPersonalStatWithContext,
+  isAwbOutOfScopeError,
   captureBoundAwbFsContext,
   awbWriteFile,
   awbUploadBytes,
@@ -101,10 +105,12 @@ import {
   resolveSshWorkdir,
   sshCreateFolder,
   sshDownloadFile,
+  sshDownloadFileAbs,
   sshListDir,
   sshReadFile,
   sshScanTree,
   sshStat,
+  sshStatAbs,
   sshUploadFile,
   sshWriteFile,
 } from '../awb/sshFsBridge.js';
@@ -469,6 +475,79 @@ async function fetchRemoteBigFile(
   throw new Error('fetch-remote requires remoteHostId or deviceId');
 }
 
+// ── 会话工作目录之外的绝对路径(聊天里点文件)────────────────────────────────
+// Claude 常往工作目录之外写文件——AWB 会话写进 operator 个人根的别处
+// (`~/.claude/skills`、`~/tmp`、另一个工作区),SSH 项目写进那台机器上项目目录之外
+// 的路径。两种都还在用户自己的地盘上,不该因为「算不出相对路径」就打不开。
+// 边界由远端判:AWB 交给 Server 的个人根归属校验,SSH 交给那台机器上的 SSH 凭证。
+
+/** `null` = 这条路径不在可访问范围内(或该传输没有绝对路径通道)。 */
+async function statOutsideWorkdir(
+  origin: ChatFileOrigin,
+  workdir: string,
+  absPath: string,
+): Promise<{ type: 'file' | 'directory'; size: number; mtimeMs: number } | null> {
+  if (origin.kind !== 'ssh') return null;
+  if (isAwbRemoteHostId(origin.remoteHostId)) {
+    try {
+      return await awbPersonalStatWithContext(captureBoundAwbFsContext(), absPath);
+    } catch (err) {
+      if (isAwbOutOfScopeError(err)) return null;
+      throw err;
+    }
+  }
+  const sshProjectDir = sshProjectWorkdir(workdir, origin.remoteHostId);
+  // 上游 device-link SSH 主机的 stat 通道是 workdir 相对的,没有绝对路径入口。
+  if (!sshProjectDir) return null;
+  return sshStatAbs(sshProjectDir, absPath);
+}
+
+async function fetchOutsideWorkdirFile(
+  args: {
+    origin: ChatFileOrigin;
+    workdir: string;
+    absPath: string;
+    size: number;
+    mtimeMs: number;
+  },
+  onProgress: (received: number, total: number, phase?: 'upload' | 'download') => void,
+): Promise<string> {
+  const { origin, workdir, absPath, size, mtimeMs } = args;
+  if (origin.kind !== 'ssh') throw new Error('fetch-outside requires an ssh origin');
+  const isAwb = isAwbRemoteHostId(origin.remoteHostId);
+  const context = isAwb ? captureBoundAwbFsContext() : null;
+  const sshProjectDir = isAwb ? null : sshProjectWorkdir(workdir, origin.remoteHostId);
+  if (!isAwb && !sshProjectDir) throw new Error('fetch-outside has no channel for this host');
+  return fetchRemoteFileToCache(
+    {
+      transport: 'ssh',
+      endpointId: context ? context.endpointId : origin.remoteHostId,
+      // device workdir 外同款 identity:workdir 空 + 绝对路径作 relPath。
+      workdir: '',
+      relPath: absPath.replace(/\\/g, '/'),
+      size,
+      mtimeMs,
+    },
+    async (destPath, progress) => {
+      const handle = await fsPromises.open(destPath, 'wx');
+      let received = 0;
+      const write = async (chunk: Uint8Array) => {
+        await handle.write(chunk);
+        received += chunk.byteLength;
+        progress(Math.min(received, size || received), size || received, 'download');
+      };
+      try {
+        if (context) await awbPersonalDownloadWithContext(context, absPath, write);
+        else await sshDownloadFileAbs(sshProjectDir!, absPath, write);
+        progress(size || received, size || received, 'download');
+      } finally {
+        await handle.close();
+      }
+    },
+    onProgress,
+  );
+}
+
 /**
  * Register all file-browser IPC handlers. Idempotent — safe to call once
  * during bootstrap. The handlers themselves are stateless beyond the
@@ -572,6 +651,8 @@ export function registerFileBrowserIpc(): void {
         workdir,
         relPath,
       }),
+    statOutside: statOutsideWorkdir,
+    fetchOutside: fetchOutsideWorkdirFile,
     fetchBigFile: fetchRemoteBigFile,
     deviceMediaFetch: async (deviceId, url) => {
       const res = await remoteInvoke(deviceId, DL_MEDIA_FETCH_CHANNEL, [{ url }]);

@@ -206,6 +206,55 @@ export async function awbDownloadFile(
   return awbDownloadFileWithContext(captureBoundAwbFsContext(), workdir, relPath, onChunk);
 }
 
+// ── 工作区之外、个人根之内 ────────────────────────────────────────────────────
+// Claude 常往工作区之外、但仍属于同一个 operator 的地方写文件(`~/.claude/skills`、
+// `~/tmp`、另一个工作区)。fs_* 的根钉在单个工作区上够不着这些路径,所以按绝对路径
+// 走 personal_* 通道,归属由 Server 判定(个人根之外 / `state` 运行时目录 →
+// `fs_path_escape`)。只读:写入仍然只走工作区接口。
+
+export async function awbPersonalStatWithContext(
+  context: BoundAwbFsContext,
+  absPath: string,
+): Promise<{ type: 'file' | 'directory'; size: number; mtimeMs: number }> {
+  assertBoundAwbFsContextCurrent(context);
+  const res = await context.client.rpc<{ type?: string; size?: number; mtime?: number }>(
+    'personal_stat',
+    { path: absPath },
+  );
+  return {
+    type: res.type === 'dir' || res.type === 'directory' ? 'directory' : 'file',
+    size: Number(res.size) || 0,
+    mtimeMs: (Number(res.mtime) || 0) * (Number(res.mtime) > 1e12 ? 1 : 1000),
+  };
+}
+
+export async function awbPersonalDownloadWithContext(
+  context: BoundAwbFsContext,
+  absPath: string,
+  onChunk: (chunk: Uint8Array) => Promise<void>,
+): Promise<void> {
+  assertBoundAwbFsContextCurrent(context);
+  const response = await context.client.fsDownload(null, absPath);
+  assertBoundAwbFsContextCurrent(context);
+  const reader = response.body!.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      assertBoundAwbFsContextCurrent(context);
+      if (value?.byteLength) await onChunk(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** True when the Server refused a path as outside the operator's own space. */
+export function isAwbOutOfScopeError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^(FS_PATH_ESCAPE|FS_PATH_FORBIDDEN|FS_PATH_INVALID)$/i.test(code);
+}
+
 export function isAwbNotFoundError(error: unknown): boolean {
   const candidate = error as { code?: unknown; status?: unknown } | null;
   const code = typeof candidate?.code === 'string' ? candidate.code.toUpperCase() : '';

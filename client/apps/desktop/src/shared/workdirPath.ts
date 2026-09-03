@@ -8,8 +8,9 @@
  * 无 node:path 依赖,双环境可用;不触文件系统。
  *
  * AWB 会话 workdir 是逻辑名(`awb://default` / `default`),真实文件在 Server 上是
- * `/data/operators/<op>/workspaces/<name>/...`。chat 文件卡 / 预览需要把后者
- * 换回 workspace 相对路径再走 fs_stat/fs_download;本文件一并覆盖。
+ * `/data/operators/<op>/workspaces/<name>/...`;SSH 项目 workdir 带 scheme
+ * (`ssh://<host>/<dir>`),而工具输出里是那台机器上的裸绝对路径。chat 文件卡 /
+ * 预览需要把两者都换回 workdir 相对路径再走远端 stat/download,本文件一并覆盖。
  */
 
 const WIN_ABS_RE = /^[A-Za-z]:[\\/]/;
@@ -91,6 +92,30 @@ export function toAwbWorkdirRel(workspaceName: string, absPath: string): string 
   return null;
 }
 
+/**
+ * SSH 项目 workdir(`ssh://<host>/<dir>`)→ 项目目录内相对路径。
+ *
+ * 会话存的 workingDir 带 scheme,而工具输出里的路径是那台机器上的裸绝对路径
+ * (`/srv/app/a.txt`);resolveToolFilePath 也可能把相对路径 join 成
+ * `ssh://<host>/srv/app/a.txt`。两种形态都收,host 不同则不认。
+ */
+export function toSshWorkdirRel(workdir: string, absPath: string): string | null {
+  if (!workdir.startsWith('ssh://')) return null;
+  const rest = workdir.slice('ssh://'.length);
+  const slash = rest.indexOf('/');
+  if (slash < 0) return null;
+  const host = rest.slice(0, slash);
+  const root = rest.slice(slash);
+  let target = absPath.replace(/\\/g, '/');
+  if (target.startsWith('ssh://')) {
+    const t = target.slice('ssh://'.length);
+    const tSlash = t.indexOf('/');
+    if (tSlash < 0 || t.slice(0, tSlash) !== host) return null;
+    target = t.slice(tSlash);
+  }
+  return toWorkdirRelPosix(root, dropDotSegments(target));
+}
+
 /** POSIX:绝对路径 → workdir 相对路径;不在 workdir 内(含 workdir 自身)/
  *  `..` 逃逸 / 非绝对 → null。 */
 export function toWorkdirRelPosix(workdir: string, absPath: string): string | null {
@@ -115,6 +140,9 @@ export function toWorkdirRel(workdir: string, absPath: string): string | null {
   const awbName = parseAwbWorkspaceName(workdir);
   if (awbName) {
     return toAwbWorkdirRel(awbName, absPath);
+  }
+  if (workdir.startsWith('ssh://')) {
+    return toSshWorkdirRel(workdir, absPath);
   }
   if (workdir.startsWith('/')) {
     return toWorkdirRelPosix(workdir, dropDotSegments(absPath));

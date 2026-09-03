@@ -16,7 +16,7 @@ from . import fs as fsmod
 from . import quota as quota_mod
 from . import token_quota
 from .admin_service import AdminService
-from .auth import AuthContext, authenticate, extract_bearer, secrets_equal
+from .auth import AuthContext, authenticate, extract_bearer, require_operator, secrets_equal
 from .ccmgr import CcMgrError, CcMgrHost
 from .config import Settings
 from .fs_watch import FsWatchError, WorkspaceWatchHost
@@ -358,17 +358,24 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     @app.get("/fs/download")
     def fs_download(
         request: Request,
-        workspace: str = Query(...),
         path: str = Query(...),
+        workspace: str | None = Query(None),
         ctx: AuthContext = Depends(execution_auth),
     ) -> Any:
         try:
-            root = router._workspace_root(ctx, {"workspace": workspace})
             if not path or path in (".", "/"):
                 raise fsmod.FsError("path required", "fs_path_invalid")
-            target = fsmod.resolve_under(root, path)
-            if ctx.operator:
-                fsmod.assert_not_operator_state(target, ctx.operator.personal_root)
+            if workspace:
+                root = router._workspace_root(ctx, {"workspace": workspace})
+                target = fsmod.resolve_under(root, path)
+                if ctx.operator:
+                    fsmod.assert_not_operator_state(target, ctx.operator.personal_root)
+            else:
+                # 无 workspace = 工作区之外但仍属于本 operator 的绝对路径（聊天里
+                # 点文件用）。归属与 state 排除都由 resolve_under_personal 判定。
+                require_operator(ctx)
+                assert ctx.operator is not None
+                target = fsmod.resolve_under_personal(ctx.operator.personal_root, path)
             if not target.exists():
                 raise fsmod.FsError("path not found", "fs_not_found")
             if not target.is_file():

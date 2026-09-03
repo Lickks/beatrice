@@ -3,7 +3,8 @@
  * ---------------------------------------------------------------------------
  * 锁四件事:
  *  1. toWorkdirRel 的 POSIX / Windows 两风格换算与 `..` 逃逸拒绝;
- *  2. ssh:workdir 内走 stat + fetchBigFile,workdir 外 OUTSIDE_WORKDIR;
+ *  2. ssh:workdir 内走 stat + fetchBigFile,workdir 外走绝对路径通道
+ *     (statOutside / fetchOutside),只有远端说不在范围内才 OUTSIDE_SCOPE;
  *  3. device:workdir 内走 deviceStat + fetchBigFile,workdir 外走 media:fetch
  *     任意绝对路径通道落缓存;
  *  4. 失败语义:stat 失败 → NOT_FOUND;取回失败 → stale 兜底命中回历史副本
@@ -36,6 +37,8 @@ function makeDeps(overrides: Partial<ChatFileDeps> = {}): ChatFileDeps {
   return {
     sshStat: vi.fn().mockResolvedValue({ type: 'file', size: 10, mtimeMs: 1000 }),
     deviceStat: vi.fn().mockResolvedValue({ type: 'file', size: 10, mtimeMs: 1000 }),
+    statOutside: vi.fn().mockResolvedValue({ type: 'file', size: 7, mtimeMs: 2000 }),
+    fetchOutside: vi.fn().mockResolvedValue('/cache/outside.bin'),
     fetchBigFile: vi.fn().mockResolvedValue('/cache/copy.bin'),
     deviceMediaFetch: vi.fn().mockResolvedValue({ ossKey: 'k1', size: 20 }),
     downloadToFile: vi.fn().mockResolvedValue(undefined),
@@ -99,6 +102,25 @@ describe('toWorkdirRel', () => {
     expect(toWorkdirRel('awb://default', '/data/operators/alice/workspaces/default/../secret')).toBeNull();
     expect(toWorkdirRel('awb://default', '/data/operators/alice/workspaces/default')).toBeNull();
     expect(toWorkdirRel('awb://default', 'awb://other/a.md')).toBeNull();
+    // operator HOME 里的文件不在任何 workspace 内 → 走 workdir 外分支
+    expect(
+      toWorkdirRel('awb://default', '/data/operators/alice/home/.claude/skills/foo/SKILL.md'),
+    ).toBeNull();
+  });
+
+  it('SSH 项目:ssh://host/dir workdir + 远端裸绝对路径 → 项目内相对路径', () => {
+    expect(toWorkdirRel('ssh://web-1/srv/app', '/srv/app/conf/a.yml')).toBe('conf/a.yml');
+    expect(toWorkdirRel('ssh://web-1/srv/app/', '/srv/app/a.txt')).toBe('a.txt');
+    expect(toWorkdirRel('ssh://web-1/srv/app', '/srv/app/./a.txt')).toBe('a.txt');
+    // join 回 scheme 形态(resolveToolFilePath)
+    expect(toWorkdirRel('ssh://web-1/srv/app', 'ssh://web-1/srv/app/a.txt')).toBe('a.txt');
+    // 项目目录外 / 别的主机 / 逃逸 / 目录自身 → null(交给 workdir 外分支)
+    expect(toWorkdirRel('ssh://web-1/srv/app', '/etc/nginx/nginx.conf')).toBeNull();
+    expect(toWorkdirRel('ssh://web-1/srv/app', 'ssh://web-2/srv/app/a.txt')).toBeNull();
+    expect(toWorkdirRel('ssh://web-1/srv/app', '/srv/app/../secret')).toBeNull();
+    expect(toWorkdirRel('ssh://web-1/srv/app', '/srv/app')).toBeNull();
+    // 前缀相似但不同目录不误判
+    expect(toWorkdirRel('ssh://web-1/srv/app', '/srv/app2/a.txt')).toBeNull();
   });
 });
 
@@ -157,6 +179,48 @@ describe('statChatFile / fetchChatFile — AWB workdir (ssh origin + awb://)', (
       relPath: '项目总结.md',
     });
   });
+
+  it('工作区之外但仍在个人目录内(~/.claude/skills):照常 stat + 取回', async () => {
+    const skill = '/data/operators/alice/home/.claude/skills/foo/SKILL.md';
+    const deps = makeDeps();
+    const res = await fetchChatFile({ origin, workdir: 'awb://default', absPath: skill }, noop, deps);
+    expect(res).toEqual({ ok: true, cachePath: '/cache/outside.bin', stale: false, size: 7 });
+    expect(deps.statOutside).toHaveBeenCalledWith(origin, 'awb://default', skill);
+    expect(deps.sshStat).not.toHaveBeenCalled();
+    expect(await statChatFile({ origin, workdir: 'awb://default', absPath: skill }, deps)).toBe('file');
+  });
+
+  it('别的 operator / state 运行时目录:Server 拒绝 → OUTSIDE_SCOPE,chip 不点亮', async () => {
+    const deps = makeDeps({ statOutside: vi.fn().mockResolvedValue(null) });
+    const other = '/data/operators/bob/home/notes.txt';
+    expect(await fetchChatFile({ origin, workdir: 'awb://default', absPath: other }, noop, deps)).toEqual({
+      ok: false,
+      code: 'OUTSIDE_SCOPE',
+    });
+    expect(await statChatFile({ origin, workdir: 'awb://default', absPath: other }, deps)).toBe('nonfile');
+  });
+});
+
+describe('statChatFile / fetchChatFile — SSH 项目(ssh://host/dir)', () => {
+  const origin = { kind: 'ssh', remoteHostId: 'web-1' } as const;
+  const workdir = 'ssh://web-1/srv/app';
+
+  it('项目目录内:走 workdir 相对链路(与侧边栏共用缓存桶)', async () => {
+    const deps = makeDeps();
+    const res = await fetchChatFile({ origin, workdir, absPath: '/srv/app/conf/a.yml' }, noop, deps);
+    expect(res).toEqual({ ok: true, cachePath: '/cache/copy.bin', stale: false, size: 10 });
+    expect(deps.sshStat).toHaveBeenCalledWith('web-1', workdir, 'conf/a.yml');
+    expect(deps.statOutside).not.toHaveBeenCalled();
+  });
+
+  it('项目目录外(Claude 改的系统配置):走绝对路径通道', async () => {
+    const deps = makeDeps();
+    const res = await fetchChatFile({ origin, workdir, absPath: '/etc/nginx/nginx.conf' }, noop, deps);
+    expect(res).toEqual({ ok: true, cachePath: '/cache/outside.bin', stale: false, size: 7 });
+    expect(deps.statOutside).toHaveBeenCalledWith(origin, workdir, '/etc/nginx/nginx.conf');
+    expect(deps.sshStat).not.toHaveBeenCalled();
+    expect(await statChatFile({ origin, workdir, absPath: '/etc/nginx/nginx.conf' }, deps)).toBe('file');
+  });
 });
 
 describe('fetchChatFile — ssh 来源', () => {
@@ -173,12 +237,52 @@ describe('fetchChatFile — ssh 来源', () => {
     );
   });
 
-  it('workdir 外 → OUTSIDE_WORKDIR,不发任何远端请求', async () => {
+  it('workdir 外:走绝对路径通道取回(Claude 常往项目目录外写文件)', async () => {
     const deps = makeDeps();
-    const res = await fetchChatFile({ origin, workdir: '/w', absPath: '/etc/hosts' }, noop, deps);
-    expect(res).toEqual({ ok: false, code: 'OUTSIDE_WORKDIR' });
+    const res = await fetchChatFile({ origin, workdir: '/w', absPath: '/etc/nginx/a.conf' }, noop, deps);
+    expect(res).toEqual({ ok: true, cachePath: '/cache/outside.bin', stale: false, size: 7 });
+    expect(deps.statOutside).toHaveBeenCalledWith(origin, '/w', '/etc/nginx/a.conf');
+    expect(deps.fetchOutside).toHaveBeenCalledWith(
+      { origin, workdir: '/w', absPath: '/etc/nginx/a.conf', size: 7, mtimeMs: 2000 },
+      noop,
+    );
+    // workdir 相对的那条链路一步都不该走
     expect(deps.sshStat).not.toHaveBeenCalled();
     expect(deps.fetchBigFile).not.toHaveBeenCalled();
+  });
+
+  it('workdir 外 + 远端说不在范围内 → OUTSIDE_SCOPE,不取回', async () => {
+    const deps = makeDeps({ statOutside: vi.fn().mockResolvedValue(null) });
+    const res = await fetchChatFile({ origin, workdir: '/w', absPath: '/etc/shadow' }, noop, deps);
+    expect(res).toEqual({ ok: false, code: 'OUTSIDE_SCOPE' });
+    expect(deps.fetchOutside).not.toHaveBeenCalled();
+  });
+
+  it('workdir 外:stat 不存在 → NOT_FOUND;链路断 → stale 兜底(缓存 identity 用绝对路径)', async () => {
+    const enoent = makeDeps({
+      statOutside: vi.fn().mockRejectedValue(new Error('ENOENT: no such file or directory')),
+      findStale: vi.fn().mockResolvedValue('/cache/old.conf'),
+    });
+    expect(
+      await fetchChatFile({ origin, workdir: '/w', absPath: '/etc/nginx/a.conf' }, noop, enoent),
+    ).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+    expect(enoent.findStale).not.toHaveBeenCalled();
+
+    const linkDown = makeDeps({
+      statOutside: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('channel closed'), { code: 'CHANNEL_CLOSED' })),
+      findStale: vi.fn().mockResolvedValue('/cache/old.conf'),
+    });
+    expect(
+      await fetchChatFile({ origin, workdir: '/w', absPath: '/etc/nginx/a.conf' }, noop, linkDown),
+    ).toEqual({ ok: true, cachePath: '/cache/old.conf', stale: true, size: -1 });
+    expect(linkDown.findStale).toHaveBeenCalledWith({
+      transport: 'ssh',
+      endpointId: 'h1',
+      workdir: '',
+      relPath: '/etc/nginx/a.conf',
+    });
   });
 
   it('stat 真 ENOENT / 目录 → NOT_FOUND(不走 stale)', async () => {
@@ -355,12 +459,27 @@ describe('statChatFile — chip 点亮预检', () => {
     expect(await statChatFile({ origin: ssh, workdir: '/w', absPath: '/w/x.txt' }, linkDown)).toBe('unknown');
   });
 
-  it('ssh workdir 外 → nonfile(点了也是 OUTSIDE_WORKDIR);device workdir 外 → unknown(无 stat 通道)', async () => {
+  it('ssh workdir 外:绝对路径 stat 到就点亮;device workdir 外 → unknown(无 stat 通道)', async () => {
     const deps = makeDeps();
-    expect(await statChatFile({ origin: ssh, workdir: '/w', absPath: '/etc/hosts' }, deps)).toBe('nonfile');
+    expect(await statChatFile({ origin: ssh, workdir: '/w', absPath: '/etc/nginx/a.conf' }, deps)).toBe('file');
+    expect(deps.statOutside).toHaveBeenCalledWith(ssh, '/w', '/etc/nginx/a.conf');
     expect(await statChatFile({ origin: dev, workdir: '/w', absPath: '/etc/hosts' }, deps)).toBe('unknown');
     expect(deps.sshStat).not.toHaveBeenCalled();
     expect(deps.deviceStat).not.toHaveBeenCalled();
+  });
+
+  it('ssh workdir 外:远端说不在范围内 → nonfile;链路断 → unknown(乐观点亮)', async () => {
+    const denied = makeDeps({ statOutside: vi.fn().mockResolvedValue(null) });
+    expect(await statChatFile({ origin: ssh, workdir: '/w', absPath: '/etc/shadow' }, denied)).toBe('nonfile');
+
+    const linkDown = makeDeps({
+      statOutside: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('channel closed'), { code: 'CHANNEL_CLOSED' })),
+    });
+    expect(await statChatFile({ origin: ssh, workdir: '/w', absPath: '/etc/nginx/a.conf' }, linkDown)).toBe(
+      'unknown',
+    );
   });
 });
 

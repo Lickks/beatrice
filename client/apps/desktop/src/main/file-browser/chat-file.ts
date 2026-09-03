@@ -9,10 +9,17 @@
  *
  * 分流规则(与 DESIGN 决策 D4 一致):
  *   - ssh  + workdir 内 → file-service stat + 分片拉取(与侧边栏共享缓存桶);
- *   - ssh  + workdir 外 → OUTSIDE_WORKDIR(file-service 铁律,本期明确占位);
+ *   - ssh  + workdir 外 → 绝对路径通道(statOutside / fetchOutside):AWB 会话按
+ *     operator 个人根判定,SSH 项目按该机器上的 SSH 凭证判定;超出这个范围由
+ *     远端拒绝,统一回 OUTSIDE_SCOPE。identity 与 device 同款(workdir 空 +
+ *     绝对路径作 relPath);
  *   - device + workdir 内 → 被控端 stat + exportFile 两段式(OSS 中转);
  *   - device + workdir 外 → media:fetch 任意绝对路径通道(xdt-file://?path=)
  *     上 OSS 后直下落缓存(identity 无 mtime,以 path+size 去重)。
+ *
+ * 「workdir 外」不等于「不可访问」:Claude 常往会话工作目录之外、但仍属于同一个
+ * operator / 同一台机器的地方写文件,那些文件和工作区内的文件是同一份数据。真正的
+ * 边界(别的 operator、`state` 运行时目录、没有凭证的机器)由远端判,不在这里猜。
  *
  * abs→rel 换算只在这里做一次(单一实现点):POSIX 与 Windows(device 被控端
  * 可能是 Windows)两种风格按 workdir 形态判定;`..` 段一律拒绝。
@@ -44,11 +51,11 @@ export interface ChatFileFetchArgs {
 
 /**
  * 返回形态走规则 13 的 `{success}` 例外:失败时 renderer 需要按 code 分流降级
- * UX(workdir 外占位 / 不存在 / 可重试失败),throw 编码反而丢结构。
+ * UX(不在可访问范围内 / 不存在 / 可重试失败),throw 编码反而丢结构。
  */
 export type ChatFileFetchResult =
   | { ok: true; cachePath: string; stale: boolean; size: number }
-  | { ok: false; code: 'BAD_ARGS' | 'OUTSIDE_WORKDIR' | 'NOT_FOUND' | 'FETCH_FAILED'; message?: string };
+  | { ok: false; code: 'BAD_ARGS' | 'OUTSIDE_SCOPE' | 'NOT_FOUND' | 'FETCH_FAILED'; message?: string };
 
 /** 远端 stat 结果(file-service 与 device-op statEntry 同形投影)。 */
 export interface ChatFileStat {
@@ -73,6 +80,19 @@ export interface ChatFileDeps {
       remoteHostId?: string | null;
       deviceId?: string | null;
     },
+    onProgress: FetchProgressFn,
+  ): Promise<string>;
+  /**
+   * ssh workdir 外:按绝对路径 stat。
+   *
+   * 返回 `null` = 远端明确说这条路径不在可访问范围内(个人根之外 / 该传输没有
+   * 绝对路径通道)→ OUTSIDE_SCOPE。不存在与链路错误照常 throw,由 classifyStatError
+   * 分流,别把「这次没问到」变成「确定不可访问」。
+   */
+  statOutside(origin: ChatFileOrigin, workdir: string, absPath: string): Promise<ChatFileStat | null>;
+  /** ssh workdir 外:按绝对路径取回字节到 destPath。 */
+  fetchOutside(
+    args: { origin: ChatFileOrigin; workdir: string; absPath: string; size: number; mtimeMs: number },
     onProgress: FetchProgressFn,
   ): Promise<string>;
   /** device workdir 外:被控端 media:fetch(任意绝对路径上 OSS)。 */
@@ -101,7 +121,7 @@ export function buildDevicePathUrl(absPath: string): string {
  * 远端路径存在性判定(chip 点亮预检):
  *  - file      → 是文件,chip 点亮,点击走文件打开链路;
  *  - directory → 是目录,chip 点亮,点击定位进侧边栏文件浏览器;
- *  - nonfile   → 确定不可点(不存在 / SSH workdir 外),保持纯文本;
+ *  - nonfile   → 确定不可点(不存在 / 远端说不在可访问范围内),保持纯文本;
  *  - unknown   → 无法判定(链路断 / device workdir 外无 stat 通道),由 renderer
  *                乐观按文件点亮——点击链路自带 NOT_FOUND / stale 兜底。
  */
@@ -121,17 +141,19 @@ function classifyStatError(err: unknown): ChatFileStatVerdict {
  */
 export async function statChatFile(
   args: ChatFileFetchArgs,
-  deps: Pick<ChatFileDeps, 'sshStat' | 'deviceStat'>,
+  deps: Pick<ChatFileDeps, 'sshStat' | 'deviceStat' | 'statOutside'>,
 ): Promise<ChatFileStatVerdict> {
   const { origin, workdir, absPath } = args ?? ({} as ChatFileFetchArgs);
   if (!workdir || !absPath || !origin) return 'nonfile';
   const relPath = toWorkdirRel(workdir, absPath);
   if (origin.kind === 'ssh') {
     if (!origin.remoteHostId) return 'nonfile';
-    // workdir 外:点击也只会得到 OUTSIDE_WORKDIR 提示,不点亮。
-    if (!relPath) return 'nonfile';
     try {
-      const stat = await deps.sshStat(origin.remoteHostId, workdir, relPath);
+      // workdir 外走绝对路径通道;远端说不在范围内(null)才保持纯文本。
+      const stat = relPath
+        ? await deps.sshStat(origin.remoteHostId, workdir, relPath)
+        : await deps.statOutside(origin, workdir, absPath);
+      if (!stat) return 'nonfile';
       return stat.type === 'file' ? 'file' : stat.type === 'directory' ? 'directory' : 'nonfile';
     } catch (err) {
       return classifyStatError(err);
@@ -161,6 +183,43 @@ async function staleFallback(
 }
 
 /**
+ * ssh(含 AWB)workdir 外:按绝对路径 stat + 取回。
+ *
+ * 缓存 identity 与 device workdir 外同款(workdir 空 + 绝对路径作 relPath),
+ * 但这里 stat 拿得到真实 size/mtime,所以远端文件变了缓存自然失效。
+ */
+async function fetchOutsideWorkdir(
+  args: ChatFileFetchArgs,
+  endpointId: string,
+  onProgress: FetchProgressFn,
+  deps: ChatFileDeps,
+): Promise<ChatFileFetchResult> {
+  const { origin, workdir, absPath } = args;
+  const cacheRel = absPath.replace(/\\/g, '/');
+  const identity = { transport: 'ssh' as const, endpointId, workdir: '', relPath: cacheRel };
+  let stat: ChatFileStat | null;
+  try {
+    stat = await deps.statOutside(origin, workdir, absPath);
+  } catch (err) {
+    if (classifyStatError(err) === 'nonfile') {
+      return { ok: false, code: 'NOT_FOUND', message: String(err) };
+    }
+    return staleFallback(deps, identity, err);
+  }
+  if (!stat) return { ok: false, code: 'OUTSIDE_SCOPE' };
+  if (stat.type !== 'file') return { ok: false, code: 'NOT_FOUND' };
+  try {
+    const cachePath = await deps.fetchOutside(
+      { origin, workdir, absPath, size: stat.size, mtimeMs: stat.mtimeMs },
+      onProgress,
+    );
+    return { ok: true, cachePath, stale: false, size: stat.size };
+  } catch (err) {
+    return staleFallback(deps, identity, err);
+  }
+}
+
+/**
  * 聊天文件取回主编排。见文件头分流规则;所有失败路径都返回结构化 code,
  * 不 throw(renderer 按 code 分流降级 UX)。
  */
@@ -185,7 +244,7 @@ export async function fetchChatFile(
   const endpointId = deps.cacheEndpointId(origin);
 
   if (origin.kind === 'ssh') {
-    if (!relPath) return { ok: false, code: 'OUTSIDE_WORKDIR' };
+    if (!relPath) return fetchOutsideWorkdir(args, endpointId, onProgress, deps);
     let stat: ChatFileStat;
     try {
       stat = await deps.sshStat(origin.remoteHostId, workdir, relPath);

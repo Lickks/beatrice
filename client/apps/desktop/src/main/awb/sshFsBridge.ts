@@ -139,13 +139,34 @@ export async function sshDownloadFile(
   onChunk: (chunk: Buffer) => Promise<void> | void,
 ): Promise<number> {
   const scope = parseSshWorkdir(workdir);
-  const path = absPath(scope, relPath);
+  return downloadRemotePath(scope.host, absPath(scope, relPath), onChunk);
+}
+
+/**
+ * 同上,但目标在项目目录之外——聊天里点 Claude 刚改过的远程文件用它。
+ *
+ * 服务端的 `ssh_fs_*` 收的本来就是那台机器上的绝对路径、不做目录限制;能读到什么
+ * 由这台机器上的 SSH 凭证决定,和 Claude 在会话里读写它们是同一份权限。
+ */
+export async function sshDownloadFileAbs(
+  workdir: string,
+  remotePath: string,
+  onChunk: (chunk: Buffer) => Promise<void> | void,
+): Promise<number> {
+  return downloadRemotePath(parseSshWorkdir(workdir).host, remotePath, onChunk);
+}
+
+async function downloadRemotePath(
+  host: string,
+  path: string,
+  onChunk: (chunk: Buffer) => Promise<void> | void,
+): Promise<number> {
   const client = getAwbClientOrThrow();
   let offset = 0;
   for (;;) {
     const res = await client.rpc<{ data_b64?: string; eof?: boolean; size?: number }>(
       'ssh_fs_read_chunk',
-      { host: scope.host, path, offset, length: SSH_DOWNLOAD_CHUNK_BYTES },
+      { host, path, offset, length: SSH_DOWNLOAD_CHUNK_BYTES },
     );
     const chunk = Buffer.from(String(res?.data_b64 ?? ''), 'base64');
     if (chunk.length > 0) {
@@ -224,9 +245,24 @@ export async function sshStat(
   relPath: string,
 ): Promise<{ type: 'file' | 'directory'; size: number; mtimeMs: number }> {
   const scope = parseSshWorkdir(workdir);
+  return statRemotePath(scope.host, absPath(scope, relPath));
+}
+
+/** 同上,但目标在项目目录之外(见 `sshDownloadFileAbs`)。 */
+export async function sshStatAbs(
+  workdir: string,
+  remotePath: string,
+): Promise<{ type: 'file' | 'directory'; size: number; mtimeMs: number }> {
+  return statRemotePath(parseSshWorkdir(workdir).host, remotePath);
+}
+
+async function statRemotePath(
+  host: string,
+  path: string,
+): Promise<{ type: 'file' | 'directory'; size: number; mtimeMs: number }> {
   const res = await getAwbClientOrThrow().rpc<{ type?: string; size?: number; mtime?: number }>(
     'ssh_fs_stat',
-    { host: scope.host, path: absPath(scope, relPath) },
+    { host, path },
   );
   return {
     type: res.type === 'dir' ? 'directory' : 'file',

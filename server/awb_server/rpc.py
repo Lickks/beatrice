@@ -70,6 +70,7 @@ class RpcRouter:
             "fs_rename": self.fs_rename,
             "fs_delete": self.fs_delete,
             "fs_extract_archive": self.fs_extract_archive,
+            "personal_stat": self.personal_stat,
             "skill_list": self.skill_list,
             "skill_install": self.skill_install,
             "skill_install_package": self.skill_install_package,
@@ -583,6 +584,22 @@ class RpcRouter:
                 rel,
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
             )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def personal_stat(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Stat one absolute path inside the operator's personal root.
+
+        桌面聊天里点文件用它。Claude 常往工作区之外、但仍属于这个 operator 的地方
+        写东西（``~/.claude/skills``、``~/tmp``、另一个工作区），``fs_stat`` 的根钉在
+        单个工作区上够不着。归属判定在 :func:`fsmod.resolve_under_personal`：个人根
+        之外和 ``state`` 运行时目录一律 ``fs_path_escape``。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        try:
+            return fsmod.personal_stat(ctx.operator.personal_root, path)
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
 

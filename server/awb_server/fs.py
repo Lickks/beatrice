@@ -165,6 +165,44 @@ def resolve_under(
     return target
 
 
+def resolve_under_personal(personal_root: Path | str, abs_path: str) -> Path:
+    """Resolve an absolute path that must land inside the operator's personal root.
+
+    工作区之外、但仍属于这个 operator 的文件（``~/.claude/skills``、``~/tmp``、
+    另一个工作区）没有第二个所有者，聊天里点开它们和点开工作区内的文件是同一件事。
+    工作区接口的根钉在单个工作区上，够不着这些路径，所以这里按个人根目录判定：
+    符号链接先解析，落在 ``state`` 运行时目录或个人根之外一律拒绝。
+
+    只读路径用。写入仍然只走工作区接口。
+    """
+    root = Path(personal_root).expanduser().resolve()
+    text = (abs_path or "").replace("\\", "/").strip()
+    if not text.startswith("/"):
+        raise FsError("absolute path required", "fs_path_invalid")
+    try:
+        target = Path(text).resolve()
+        target.relative_to(root)
+    except (OSError, ValueError) as e:
+        raise FsError("path outside personal root", "fs_path_escape") from e
+    assert_not_operator_state(target, root)
+    return target
+
+
+def personal_stat(personal_root: Path | str, abs_path: str) -> dict[str, Any]:
+    """Type/size/mtime of one path inside the operator's personal root."""
+    target = resolve_under_personal(personal_root, abs_path)
+    if not target.exists():
+        raise FsError("path not found", "fs_not_found")
+    _reject_special_file(target, op="read")
+    st = target.stat()
+    return {
+        "path": target.as_posix(),
+        "type": "dir" if target.is_dir() else "file",
+        "size": int(st.st_size),
+        "mtime": st.st_mtime,
+    }
+
+
 def _reject_special_file(target: Path, *, op: str = "access") -> None:
     """Reject FIFOs, device nodes and sockets through the FS API.
 

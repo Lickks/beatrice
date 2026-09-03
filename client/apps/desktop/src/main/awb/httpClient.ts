@@ -329,9 +329,16 @@ export class AwbHttpClient {
     });
   }
 
-  async fsDownload(workspace: string, path: string): Promise<Response> {
+  /**
+   * Stream one file's bytes.
+   *
+   * `workspace` null = `path` is an absolute path outside any workspace but still
+   * inside the operator's own personal root (chat-file fetch); the Server decides
+   * whether it is in scope and answers `fs_path_escape` when it is not.
+   */
+  async fsDownload(workspace: string | null, path: string): Promise<Response> {
     return this.withNodeRefresh(async () => {
-      const query = new URLSearchParams({ workspace, path });
+      const query = new URLSearchParams(workspace ? { workspace, path } : { path });
       const res = await nodeRequest(`${joinUrl(this.serverUrl, '/fs/download')}?${query}`, {
         headers: this.authHeaders(),
       });

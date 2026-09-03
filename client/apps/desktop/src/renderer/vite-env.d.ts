@@ -2623,7 +2623,7 @@ interface ElectronAPI {
       | { ok: true; cachePath: string; stale: boolean; size: number }
       | {
           ok: false;
-          code: 'BAD_ARGS' | 'OUTSIDE_WORKDIR' | 'NOT_FOUND' | 'FETCH_FAILED';
+          code: 'BAD_ARGS' | 'OUTSIDE_SCOPE' | 'NOT_FOUND' | 'FETCH_FAILED';
           message?: string;
         }
     >;
