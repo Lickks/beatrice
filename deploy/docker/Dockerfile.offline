@@ -13,7 +13,7 @@ WORKDIR /opt/awb
 COPY server/requirements.txt /opt/awb/server/requirements.txt
 RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
 COPY server/awb_server /opt/awb/server/awb_server
-COPY control /opt/awb/control
+COPY server/cli /opt/awb/control
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \

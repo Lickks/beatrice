@@ -65,7 +65,7 @@ CONTROL_TAG="beatrice-control-plane:$VERSION"
 NODE_TAG="beatrice-execution-node:$VERSION"
 
 printf 'Building Admin UI...\n'
-(cd "$REPO_ROOT/admin-ui" && npm ci && npm run build)
+(cd "$REPO_ROOT/server/admin-ui" && npm ci && npm run build)
 printf 'Building cc-mgr bundle...\n'
 (cd "$REPO_ROOT/client" && pnpm --filter @cindy/maker-cc-manager bundle)
 printf 'Building node MCP bundles...\n'

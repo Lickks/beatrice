@@ -18,12 +18,12 @@ export AWB_NODE_CREDENTIAL='node-ops-secret'
 ## 应急命令
 
 ```bash
-python control/awbctl.py node status
-python control/awbctl.py claude status
-python control/awbctl.py session list
-python control/awbctl.py session stop SESSION_ID
-python control/awbctl.py orphan reap
-python control/awbctl.py credential status
+python server/cli/awbctl.py node status
+python server/cli/awbctl.py claude status
+python server/cli/awbctl.py session list
+python server/cli/awbctl.py session stop SESSION_ID
+python server/cli/awbctl.py orphan reap
+python server/cli/awbctl.py credential status
 ```
 
 | 命令 | 用途 |
@@ -40,10 +40,10 @@ python control/awbctl.py credential status
 Linux 本地隔离修复命令保留用于节点应急：
 
 ```bash
-python control/awbctl.py operator doctor USER_ID
-python control/awbctl.py operator ensure-os USER_ID --unix-uid 30001
-python control/awbctl.py operator provision-os USER_ID
-python control/awbctl.py operator ensure-root USER_ID
+python server/cli/awbctl.py operator doctor USER_ID
+python server/cli/awbctl.py operator ensure-os USER_ID --unix-uid 30001
+python server/cli/awbctl.py operator provision-os USER_ID
+python server/cli/awbctl.py operator ensure-root USER_ID
 ```
 
 这些命令只修复本节点已有用户投影和目录，不改变 CP 的用户账号或节点归属。

@@ -11,8 +11,8 @@
 | `client/apps/desktop/` | 桌面主工程：AWB 接线、产品模式、账号登录 UI |
 | `server/awb_server/` | Beatrice Server。顶层只放入口（`main` / `execution_node` / `rpc`）和地基（`config` / `store` / `control_store` / `auth` / `isolation` / `secret_filter`）；功能在子包 `nodes` `admin` `workspace` `session` `engine` `git` `quota` `tools` 里 |
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
-| `admin-ui/` | Admin Web 源码，`npm run build` 产物写进 `server/awb_server/static/admin` |
-| `control/` | `awbctl` CLI，与 Server 共用 MySQL + `data/operators/` |
+| `server/admin-ui/` | Admin Web 源码，`npm run build` 产物写进 `server/awb_server/static/admin` |
+| `server/cli/` | `awbctl` CLI，与 Server 共用 MySQL + `data/operators/` |
 | `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd（lab ≠ 生产 env） |
 | `docs/guides/` | 一直有效的规范与手册：隔离不变量、部署、本地开发、上游接入、术语 |
 | `docs/release/` | 发版说明、发版记录、各版本公告 JSON 与模板 |
@@ -165,7 +165,7 @@ pnpm --filter desktop run dev
 
 下列控制台报错都是同一类 Vite 旧缓存，按上面清缓存重跑，不要半热更硬撑：`Failed to fetch dynamically imported module: .../App.tsx`、`chunk-*.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）、`The file does not exist at ".../node_modules/.vite/deps/chunk-*.js"`、`Cannot find module './chatTransport-xxxx.js'`。
 
-**Server / admin-ui**——改了 `server/awb_server/**`，或改了 `admin-ui/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效：
+**Server / admin-ui**——改了 `server/awb_server/**`，或改了 `server/admin-ui/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效：
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d

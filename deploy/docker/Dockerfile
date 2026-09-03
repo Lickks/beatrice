@@ -10,9 +10,9 @@ ARG NODE_BASE_IMAGE=node:22-bookworm-slim
 
 FROM ${NODE_BASE_IMAGE} AS admin-ui-build
 WORKDIR /opt/awb/admin-ui
-COPY admin-ui/package.json admin-ui/package-lock.json ./
+COPY server/admin-ui/package.json server/admin-ui/package-lock.json ./
 RUN npm ci
-COPY admin-ui/ ./
+COPY server/admin-ui/ ./
 RUN npm run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
@@ -83,7 +83,7 @@ COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
-COPY control /opt/awb/control
+COPY server/cli /opt/awb/control
 RUN rm -rf /opt/awb/server/awb_server/static/admin \
     && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \

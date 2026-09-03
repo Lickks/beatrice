@@ -62,4 +62,4 @@ awb_server/
 - 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
 - 架构与数据归属：[`../docs/guides/多节点统一管理架构.md`](../docs/guides/多节点统一管理架构.md)
 - 生产部署：[`../docs/guides/部署手册-生产上线.md`](../docs/guides/部署手册-生产上线.md)
-- 节点应急 CLI：[`../control/README.md`](../control/README.md)
+- 节点应急 CLI：[`../server/cli/README.md`](../server/cli/README.md)

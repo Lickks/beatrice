@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   base: "/admin/",
   build: {
-    outDir: path.resolve(__dirname, "../server/awb_server/static/admin"),
+    outDir: path.resolve(__dirname, "../awb_server/static/admin"),
     emptyOutDir: true,
   },
   server: {

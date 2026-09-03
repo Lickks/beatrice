@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 node_modules/
 client/node_modules/
-admin-ui/node_modules/
+server/admin-ui/node_modules/
 .zcode/plans/
 
 # Local brand asset previews and intermediate image exports
