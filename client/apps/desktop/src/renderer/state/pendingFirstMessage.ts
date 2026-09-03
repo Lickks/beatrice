@@ -72,8 +72,9 @@ export function consumePending(sessionId: string): PendingPayload | null {
   return v;
 }
 
-export function hasPending(sessionId: string): boolean {
-  return map.has(sessionId);
+/** 只读:消费前需要先看一眼正文性质(是否桌面斜杠命令)时用,不动 map。 */
+export function peekPending(sessionId: string): PendingPayload | null {
+  return map.get(sessionId) ?? null;
 }
 
 // ─── pendingGoal —— 跨路由把「远程草稿的新建目标」递交给真实 SessionView ────────

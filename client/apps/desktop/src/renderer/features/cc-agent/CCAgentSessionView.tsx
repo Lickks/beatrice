@@ -211,6 +211,7 @@ import { makerApiForSticky } from '@/lib/makerTransport';
 import {
   consumePending,
   consumePendingGoal,
+  peekPending,
   deliverRecoverableHandoff,
   takeRecoverableHandoff,
   type RecoverableHandoffKind,
@@ -239,6 +240,7 @@ import { getCollaborationStartErrorMessage } from './collaborationErrors';
 import { useCollabProjectPolicy } from './hooks/useCollabProjectPolicy';
 import { resolveCollabEntryPolicy } from './collabEntryPolicy';
 import { consumePendingRemoteCollab } from './remoteCollabHandoff';
+import { shouldDeferPendingFirstMessage } from './pendingFirstMessageGate';
 import { shouldFallbackVendorModel } from './lib/vendorModelFallback';
 import { localizeAgentStatus } from './lib/localizeAgentStatus';
 import { createSessionRefreshSequence } from './lib/sessionRefreshSequence';
@@ -3533,10 +3535,18 @@ export function CCAgentSessionView({
     if (!sessionId || !historyLoaded || !session) return;
     const workingDir = session.workingDir;
     if (!workingDir) return;
-    // AWB delayed-create 必须等 workspace_list 权威结果；缺失时不消费 pending，
-    // 更不能先派发 /cmd /goal /learn 等有副作用的斜杠命令。
-    if (isAwbSession && awbProjects.status !== 'ready') return;
-    if (awbWorkspaceForeign) return;
+    // 只有桌面斜杠命令要等 workspace_list 权威结果，普通正文直接发(理由见
+    // pendingFirstMessageGate)。
+    if (
+      shouldDeferPendingFirstMessage({
+        isAwbSession,
+        workspaceListReady: awbProjects.status === 'ready',
+        workspaceForeign: awbWorkspaceForeign,
+        pendingText: peekPending(sessionId)?.text,
+      })
+    ) {
+      return;
+    }
     if (pendingConsumedRef.current) return;
     const pending = consumePending(sessionId);
     if (!pending) {
