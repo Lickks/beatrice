@@ -10,11 +10,12 @@
  * 点「发送」时执行,取消对**对话历史**零副作用(原样恢复),比 Codex 的
  * "确认瞬间就裁历史"更安全。
  *
- * 发送时序:若 renderer 仍观察到 sessionRunning(点铅笔的 stop 还在收尾),
- * 先经 onRequestStop 再补一次中断(幂等保险),挂起等 idle(spinner 常亮),
- * 翻 false 后由 effect 接力提交,15s 超时兜底报错退回编辑态。main 侧
- * isTurnRunning 与 renderer 状态的毫秒级尾差由
- * commitEditAndResendWithRunningRetry 的有限重试消化。
+ * 发送时序:点发送直接提交,停止由 main 侧编排负责——rewindCommit(stopIfRunning)
+ * 在一次 IPC 里做完"停止 → 等到权威 idle → 回滚",全程持有 input lock。
+ * renderer 不再自己判断 turn 停没停:isStreaming 是 stopSession 乐观清出来的,
+ * 按它接力提交会在慢停止(AWB / SSH 每一跳过 Server)时把重发挤进中断落地
+ * 之前,新 turn 刚起就被打死。停不下来时 main 回 SESSION_RUNNING,提交链路
+ * 另有兜底超时,两者都退回编辑态、文本不丢。
  *
  * 文件回滚提示:mount 时静默跑一次 rewindPreview(dryRun),上一轮有文件改动
  * 时在按钮左侧给一行小字("发送将撤销上一轮 N 个文件的改动"),不弹完整
@@ -40,14 +41,10 @@ import {
   readSendFollowCancelGeneration,
   tryRequestFollowLatest,
 } from '@/components/chat/autoFollowIntent';
-import { commitEditAndResendWithRunningRetry } from '@/lib/editLastUserMessage';
+import { commitEditAndResend } from '@/lib/editLastUserMessage';
 import type { RewindDraftImage } from '@/lib/rewindDraftAttachments';
 import type { FileRef, PastedTextRange, SlashCommandRange } from '@/lib/imageRef';
 import type { AgentInputReference } from '../../../shared/agentInputQueue';
-
-// 运行中发送的等待兜底:stop 发出后 renderer 迟迟观察不到 idle(远端断链、
-// stop 丢失等)时,超过该时长报错退回编辑态,不让 spinner 永转。
-const STOP_WAIT_TIMEOUT_MS = 15_000;
 
 interface UserMessageEditBoxProps {
   sessionId: string;
@@ -74,12 +71,9 @@ interface UserMessageEditBoxProps {
   pastedTextRanges?: readonly PastedTextRange[];
   /** 原消息 slash range；undefined 表示旧消息缺少显式 marker，空数组也需保留。 */
   slashCommandRanges?: readonly SlashCommandRange[];
-  /** 会话是否有 in-flight turn(renderer 视角)。发送时若为 true,先经
-   *  onRequestStop 中断,再挂起等它翻 false 后提交。 */
+  /** 会话是否有 in-flight turn(renderer 视角)。只用于门控 rewindPreview
+   *  ——发送时序不看它,停止由 main 侧 rewindCommit(stopIfRunning) 负责。 */
   sessionRunning?: boolean;
-  /** 发送时中断运行中 turn 的回调(UserMessage 注入,Stop 按钮同款语义,
-   *  含"有队列则暂停队列"分支)。 */
-  onRequestStop: () => void;
   /** 取消编辑(未发生任何副作用)。 */
   onCancel: () => void;
   /** rewind + 重发已成功发起,父组件退出编辑态。 */
@@ -111,7 +105,6 @@ export function UserMessageEditBox({
   pastedTextRanges,
   slashCommandRanges,
   sessionRunning,
-  onRequestStop,
   onCancel,
   onSent,
   onCommitOverride,
@@ -122,9 +115,6 @@ export function UserMessageEditBox({
   // state 版本驱动 UI(按钮 disable / spinner);ref 版本是同步防重入守卫——
   // rewindCommit 不幂等(第二次会打在已软删的消息上),不能赌 state 更新时序。
   const submittingRef = useRef(false);
-  // 运行中发送的挂起标记:等 sessionRunning 翻 false 后由 effect 接力提交。
-  const pendingSendRef = useRef(false);
-  const waitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // null = preview 未返回/失败(不显示提示);number = 上一轮改动的文件数。
   const [rollbackFileCount, setRollbackFileCount] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -171,8 +161,7 @@ export function UserMessageEditBox({
   const hasAttachments = (images?.length ?? 0) > 0 || (files?.length ?? 0) > 0;
   const canSend = (text.trim().length > 0 || hasAttachments) && !submitting;
 
-  // 真正执行 rewind + 重发。前提:renderer 已观察到会话 idle(main 侧守卫的
-  // 毫秒级尾差由 WithRunningRetry 内部有限重试消化)。
+  // 真正执行 rewind + 重发。turn 还在跑也照发:main 侧会先把它停稳再回滚。
   const doCommit = useCallback(async () => {
     try {
       const visibleTextUnchanged = text === initialText;
@@ -207,7 +196,7 @@ export function UserMessageEditBox({
           ...(preservedSlashCommandRanges !== undefined ? { slashCommandRanges: preservedSlashCommandRanges } : {}),
         });
       } else {
-        await commitEditAndResendWithRunningRetry({
+        await commitEditAndResend({
           sessionId,
           clientId: messageClientId,
           text: submitText,
@@ -226,7 +215,9 @@ export function UserMessageEditBox({
     } catch (err) {
       const code = err instanceof ApiError ? err.code : 'UNKNOWN';
       const msg =
-        code === 'SESSION_RUNNING'
+        // 两者都是"没能把当前 turn 停下来":SESSION_RUNNING 是 main 等停超时后
+        // 的权威答复,EDIT_COMMIT_TIMEOUT 是提交链路整体挂死的兜底。同一文案。
+        code === 'SESSION_RUNNING' || code === 'EDIT_COMMIT_TIMEOUT'
           ? t('chat.userMessage.editStopTimeout')
           : code === 'EDIT_QUEUE_NOT_EMPTY'
             ? t('chat.userMessage.editQueueNotEmpty')
@@ -248,43 +239,8 @@ export function UserMessageEditBox({
     if (!canSend || submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
-    if (sessionRunning) {
-      // 点铅笔时 UserMessage 已发出中断;走到这里说明 stop 还在收尾(或极端
-      // 情况下丢失),再补一次(幂等保险),挂起等 renderer 观察到 idle
-      // (sessionRunning 翻 false → 下方 effect 接力提交)。15s 兜底:stop
-      // 一直没生效(远端断链等)则报错退回编辑态,文本不丢。
-      onRequestStop();
-      pendingSendRef.current = true;
-      waitTimeoutRef.current = setTimeout(() => {
-        if (!pendingSendRef.current) return;
-        pendingSendRef.current = false;
-        submittingRef.current = false;
-        setSubmitting(false);
-        toast.error(t('chat.userMessage.editStopTimeout'));
-      }, STOP_WAIT_TIMEOUT_MS);
-      return;
-    }
     void doCommit();
-  }, [canSend, sessionRunning, onRequestStop, doCommit, t]);
-
-  // 等待停止的接力:sessionRunning 翻 false 且有挂起发送 → 提交。
-  useEffect(() => {
-    if (sessionRunning || !pendingSendRef.current) return;
-    pendingSendRef.current = false;
-    if (waitTimeoutRef.current) {
-      clearTimeout(waitTimeoutRef.current);
-      waitTimeoutRef.current = null;
-    }
-    void doCommit();
-  }, [sessionRunning, doCommit]);
-
-  // 卸载时清理等待定时器(挂起的发送随组件一起消亡,不落孤儿 toast)。
-  useEffect(
-    () => () => {
-      if (waitTimeoutRef.current) clearTimeout(waitTimeoutRef.current);
-    },
-    [],
-  );
+  }, [canSend, doCommit]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

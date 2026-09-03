@@ -6,8 +6,9 @@
  * 区别只在最后一步:不落草稿,直接 send。
  *
  * 步骤(顺序有讲究):
- *   1. rewindCommit — 后端软删 target 及其之后的消息、重置 token、Claude 设
- *      pendingRewindTo(下一次 send 触发三件套重启)。await 返回时 DB 事务已完成。
+ *   1. rewindCommit(stopIfRunning) — main 侧一次做完"停止 → 等到权威 idle →
+ *      软删 target 及其之后的消息 + 重置 token + Claude 设 pendingRewindTo"。
+ *      await 返回时 turn 已确定停稳、DB 事务已完成,重发不会被迟到的中断打死。
  *   2. emitSessionPatch — sidebar 镜像 token 归零 / sdkSessionId 可能变化。
  *   3. dropMessagesFromClientId — 内存里按同一软删语义裁掉旧段(不走
  *      reloadMessages 的"清空 + 异步重拉",避免和乐观气泡竞态闪烁)。
@@ -16,8 +17,8 @@
  *      原消息附件经 buildRewindDraftAttachments 原样重建。
  *
  * 失败面:
- *   - 第 1 步抛错(SESSION_RUNNING / NO_LIVE_QUERY 等)→ 整体未发生,调用方保持
- *     编辑态让用户重试。
+ *   - 第 1 步抛错(SESSION_RUNNING / NO_LIVE_QUERY / EDIT_COMMIT_TIMEOUT 等)→
+ *     整体未发生,调用方保持编辑态让用户重试。
  *   - 重发入队失败(远端错误等)→ rewind 已 commit、旧消息已软删,编辑
  *     文本**不能丢**:落 composer 草稿兜底(saveDraft 非 silent,已挂载的
  *     ChatInput 会收到通知立即回填),与 Rewind 按钮的"预填输入框"UX 收敛到
@@ -88,6 +89,8 @@ export interface CommitEditAndResendDeps {
   ) => void;
   /** 会话是否有排队中的未派发消息(pendingQueue 非空)。 */
   hasPendingQueue: (sessionId: string) => boolean;
+  /** rewindCommit 的兜底超时(ms);缺省见 REWIND_COMMIT_TIMEOUT_MS。 */
+  rewindCommitTimeoutMs?: number;
   /** DB 真值:会话最新一条 user 消息的 clientId(无则 null)。 */
   fetchLatestUserMessageClientId: (sessionId: string) => Promise<string | null>;
   /**
@@ -117,8 +120,17 @@ const defaultDeps: CommitEditAndResendDeps = {
   // fetchLatestUserMessageClientId)到 IPC 落地之间存在 TOCTOU 窗口(自动化 /
   // goal runner / 第二控制端可能追加新 user 消息),main 在 SDK 副作用前与软删
   // 事务前各校验一次,超越则抛 REWIND_TARGET_NOT_LATEST。
+  //
+  // stopIfRunning: 与 Rewind 按钮同一条 main 侧编排(withSessionInputStoppedForRewind)
+  // ——停止、等到**权威** idle、回滚在一次 IPC 里做完,全程持有 input lock。
+  // renderer 侧的 isStreaming 是 stopSession 乐观清出来的,不是 turn 真停了的
+  // 证据;按它判断 idle 就会在 AWB / SSH 会话(每一跳都过 Server,停止往返
+  // 数百 ms 起)上把重发挤进中断落地之前,新 turn 刚起就被上一次的 stop 打死。
   rewindCommit: (sessionId, clientId) =>
-    rewindCommitService(sessionId, clientId, { requireLatestUser: true }),
+    rewindCommitService(sessionId, clientId, {
+      requireLatestUser: true,
+      stopIfRunning: true,
+    }),
   emitPatch: emitSessionPatch,
   dropMessagesFromClientId: (sessionId, clientId) =>
     makerChatStore.dropMessagesFromClientId(sessionId, clientId),
@@ -133,6 +145,32 @@ const defaultDeps: CommitEditAndResendDeps = {
   fetchLatestUserMessageClientId: (sessionId) => fetchLatestUserMessageClientIdViaDb(sessionId),
   expandForSend: defaultExpandForSend,
 };
+
+/**
+ * rewindCommit 兜底超时。
+ *
+ * main 侧正常最坏路径 ≈ 30s(等 turn 停稳 15s + 停稳后的 SESSION_RUNNING 重试
+ * 窗口 15s),留一倍余量:超时只该在**真挂起**时触发,不能把 main 正在正常
+ * 等待的路径误判成死。
+ *
+ * 为什么必须有:commit 链路下游的 SDK 控制请求(rewindFiles / query rebuild)
+ * 没有自己的超时,transport 半死时会永不 settle —— 没有这道兜底,发送按钮就
+ * 是永久 spinner:点不动、没报错、编辑态也退不出去。
+ */
+export const REWIND_COMMIT_TIMEOUT_MS = 45_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new ApiError('EDIT_COMMIT_TIMEOUT', 0, 'rewind commit timed out')),
+        ms,
+      );
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 type LatestUserRow = {
   id: string;
@@ -224,7 +262,10 @@ export async function commitEditAndResend(
     throw new ApiError('EDIT_NOT_LAST_MESSAGE', 0, 'target is no longer the latest user message');
   }
 
-  const session = await deps.rewindCommit(opts.sessionId, opts.clientId);
+  const session = await withTimeout(
+    deps.rewindCommit(opts.sessionId, opts.clientId),
+    deps.rewindCommitTimeoutMs ?? REWIND_COMMIT_TIMEOUT_MS,
+  );
 
   deps.emitPatch(opts.sessionId, {
     sdkSessionId: session.sdkSessionId,
@@ -270,54 +311,4 @@ export async function commitEditAndResend(
     return false;
   }
   return true;
-}
-
-/** 重试节奏(编辑自动停止场景专用,见 commitEditAndResendWithRunningRetry)。 */
-export interface RunningRetryOptions {
-  /** SESSION_RUNNING 时的额外重试次数(不含首次)。默认见 RUNNING_RETRY_DEFAULTS。 */
-  attempts?: number;
-  /** 每次重试间隔 ms。默认见 RUNNING_RETRY_DEFAULTS。 */
-  delayMs?: number;
-  /** 可注入的 sleep(测试用假时钟)。 */
-  sleep?: (ms: number) => Promise<void>;
-}
-
-/**
- * 默认重试预算 ≈ 15s(20 × 750ms),与 UserMessageEditBox 的
- * STOP_WAIT_TIMEOUT_MS 同量级——这不是巧合而是契约:stopSession 会**乐观**
- * 清掉 renderer 的 isStreaming(bot review 指出),EditBox 的"等 idle 再提交"
- * 等待机制因此几乎总被跳过,慢停止(远端会话 / 长工具调用收尾)的整个窗口
- * 实际由这里的 SESSION_RUNNING 重试独自扛。空闲路径零额外延迟(只在
- * SESSION_RUNNING 时才睡)。
- */
-export const RUNNING_RETRY_DEFAULTS = { attempts: 20, delayMs: 750 } as const;
-
-const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/**
- * edit-last-message(运行中编辑):带 SESSION_RUNNING 重试的提交。
- *
- * 点编辑会自动 stop 当前 turn,发送侧先等 renderer 的 isStreaming 翻 false 再
- * 调本函数;但 renderer 状态与 main 侧 isTurnRunning 守卫之间仍有毫秒级尾差
- * (stop 的 done 事件 fan-out 先于 turnInFlight 清理到达是可能的),所以对
- * SESSION_RUNNING 做有限次短间隔重试,把这段尾差确定性地消化掉,而不是把
- * 偶发失败甩给用户重点一次。其它错误码不重试,原样抛出。
- */
-export async function commitEditAndResendWithRunningRetry(
-  opts: CommitEditAndResendOptions,
-  deps: CommitEditAndResendDeps = defaultDeps,
-  retry: RunningRetryOptions = {},
-): Promise<boolean> {
-  const attempts = retry.attempts ?? RUNNING_RETRY_DEFAULTS.attempts;
-  const delayMs = retry.delayMs ?? RUNNING_RETRY_DEFAULTS.delayMs;
-  const sleep = retry.sleep ?? defaultSleep;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await commitEditAndResend(opts, deps);
-    } catch (err) {
-      const isRunning = err instanceof ApiError && err.code === 'SESSION_RUNNING';
-      if (!isRunning || attempt >= attempts) throw err;
-      await sleep(delayMs);
-    }
-  }
 }

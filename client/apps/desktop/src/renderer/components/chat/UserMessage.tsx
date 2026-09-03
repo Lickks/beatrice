@@ -1302,8 +1302,8 @@ export function UserMessage({
   // 点编辑 = 立即中断运行中的 turn(产品决策,对齐 2026-07 的 Codex 调研:
   // 用户点编辑的意图就是"停下来我要改",且 interrupt 终止性、无恢复原语,
   // 取消编辑后 AI **不会**继续工作——Codex 同语义,用户已知悉接受)。
-  // 发送侧不依赖这里的 stop 已完成:EditBox 会等 sessionRunning 翻 false 再
-  // 提交(含超时兜底 + 发送时再补一次 stop 的保险),两端解耦。
+  // 这里的 stop 只为"点编辑就停下来"这个即时反馈,发送侧不依赖它完成:
+  // rewindCommit(stopIfRunning) 会在 main 侧自己停稳再回滚,两端解耦。
   //
   // 队列门槛:有排队中的消息时拒绝进入编辑(toast 说明)。排队消息是针对
   // rewind 前的旧上下文写的,而编辑重发只会追加到 paused 队列尾部——Continue
@@ -1503,7 +1503,6 @@ export function UserMessage({
                 pastedTextRanges={pastedTextRanges}
                 slashCommandRanges={slashCommandRanges}
                 sessionRunning={sessionRunning}
-                onRequestStop={stopForEdit}
                 onCancel={exitEditing}
                 onSent={exitEditing}
                 {...(isBlocked

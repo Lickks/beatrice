@@ -21,7 +21,12 @@ vi.mock('@/lib/makerTransport', () => ({
   listMessagesFor: vi.fn(async () => []),
 }));
 vi.mock('@/lib/makerChatStore', () => ({
-  makerChatStore: { sendMessage: vi.fn(), dropMessagesFromClientId: vi.fn() },
+  makerChatStore: {
+    sendMessage: vi.fn(),
+    dropMessagesFromClientId: vi.fn(),
+    // 默认 deps 的 hasPendingQueue 读它;显式传 deps 的用例走不到这里。
+    getSnapshot: vi.fn(() => ({ pendingQueue: [] })),
+  },
 }));
 vi.mock('@/lib/sessionsBus', () => ({
   emitPatch: vi.fn(),
@@ -46,9 +51,8 @@ vi.mock('@/lib/httpClient', () => ({
 
 import {
   commitEditAndResend,
-  commitEditAndResendWithRunningRetry,
   fetchLatestUserMessageClientIdViaDb,
-  RUNNING_RETRY_DEFAULTS,
+  REWIND_COMMIT_TIMEOUT_MS,
   type CommitEditAndResendDeps,
 } from '@/lib/editLastUserMessage';
 import { listMessagesFor as listMessagesMock } from '@/lib/makerTransport';
@@ -436,53 +440,56 @@ describe('fetchLatestUserMessageClientIdViaDb', () => {
   });
 });
 
-describe('commitEditAndResendWithRunningRetry', () => {
+describe('rewindCommit 兜底超时', () => {
   const OPTS = { sessionId: SESSION_ID, clientId: CLIENT_ID, text: 'x', fallbackWorkingDir: '/repo' };
-  const running = () => new ApiError('SESSION_RUNNING', 0, 'turn in flight');
 
-  it('SESSION_RUNNING 重试后成功(stop 尾差场景),sleep 走注入假时钟', async () => {
+  it('rewindCommit 永不 settle → 超时抛 EDIT_COMMIT_TIMEOUT,不重发(回归:发送按钮永久转圈)', async () => {
+    // commit 链路下游的 SDK 控制请求没有自己的超时,transport 半死时整条 IPC
+    // 永不返回。没有这道兜底 UI 就是永久 spinner:点不动、无报错、退不出编辑态。
     const { deps } = makeDeps();
-    (deps.rewindCommit as unknown as Mock)
-      .mockRejectedValueOnce(running())
-      .mockRejectedValueOnce(running());
-    const sleeps: number[] = [];
-    await commitEditAndResendWithRunningRetry(OPTS, deps, {
-      attempts: 4,
-      delayMs: 250,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-      },
+    (deps.rewindCommit as unknown as Mock).mockImplementation(() => new Promise(() => {}));
+    deps.rewindCommitTimeoutMs = 10;
+    await expect(commitEditAndResend(OPTS, deps)).rejects.toMatchObject({
+      code: 'EDIT_COMMIT_TIMEOUT',
     });
-    expect(deps.rewindCommit).toHaveBeenCalledTimes(3);
-    expect(sleeps).toEqual([250, 250]);
-    expect(deps.sendMessage).toHaveBeenCalledTimes(1);
-  });
-
-  it('重试耗尽仍 SESSION_RUNNING → 抛出,未发生重发', async () => {
-    const { deps } = makeDeps();
-    (deps.rewindCommit as unknown as Mock).mockRejectedValue(running());
-    await expect(
-      commitEditAndResendWithRunningRetry(OPTS, deps, { attempts: 2, sleep: async () => {} }),
-    ).rejects.toMatchObject({ code: 'SESSION_RUNNING' });
-    expect(deps.rewindCommit).toHaveBeenCalledTimes(3); // 首次 + 2 次重试
     expect(deps.sendMessage).not.toHaveBeenCalled();
+    expect(deps.dropMessagesFromClientId).not.toHaveBeenCalled();
+    expect(deps.saveDraftFallback).not.toHaveBeenCalled();
   });
 
-  it('默认重试预算 ≈ 15s,与 EditBox 停止等待兜底同量级(stopSession 乐观清 isStreaming,慢停止全靠这里扛)', () => {
-    const span = RUNNING_RETRY_DEFAULTS.attempts * RUNNING_RETRY_DEFAULTS.delayMs;
-    expect(span).toBeGreaterThanOrEqual(14_000);
-    expect(span).toBeLessThanOrEqual(16_000);
+  it('默认超时留足 main 的正常最坏路径(等停 15s + 停稳后重试 15s)', () => {
+    expect(REWIND_COMMIT_TIMEOUT_MS).toBeGreaterThan(30_000);
   });
+});
 
-  it('非 SESSION_RUNNING 错误不重试,原样抛出', async () => {
-    const { deps } = makeDeps();
-    (deps.rewindCommit as unknown as Mock).mockRejectedValue(
-      new ApiError('NO_LIVE_QUERY', 0, 'not active'),
-    );
-    await expect(
-      commitEditAndResendWithRunningRetry(OPTS, deps, { attempts: 4, sleep: async () => {} }),
-    ).rejects.toMatchObject({ code: 'NO_LIVE_QUERY' });
-    expect(deps.rewindCommit).toHaveBeenCalledTimes(1);
+describe('main 侧权威停止(stopIfRunning)', () => {
+  it('默认 deps 的 rewindCommit 同时带 requireLatestUser 与 stopIfRunning', async () => {
+    // 回归:编辑重发曾走"界面乐观认为已停 → 直接回滚重发"的旧编排,慢停止
+    // (AWB / SSH 每一跳过 Server)时重发会挤在中断落地之前,新 turn 刚起就被
+    // 上一次的 stop 打死。停止必须由 main 在同一次 IPC 里确认。
+    const { rewindCommit: rewindCommitService } = await import('@/lib/sessionService');
+    const svc = rewindCommitService as unknown as Mock;
+    svc.mockReset();
+    svc.mockResolvedValue(fakeSession());
+    // 默认 deps 的最新校验走 DB:让它看到 target 就是最新一条 user 消息,
+    // 否则会在 rewindCommit 之前就被 EDIT_NOT_LAST_MESSAGE 拦下。
+    (listMessagesMock as unknown as Mock).mockResolvedValue([
+      { id: 'row-1', clientId: CLIENT_ID, role: 'user', createdAt: 1 },
+    ]);
+    const mod = await import('@/lib/editLastUserMessage');
+    // 默认 deps 是模块私有的,经公开入口(不传 deps)间接断言。
+    await mod
+      .commitEditAndResend({
+        sessionId: SESSION_ID,
+        clientId: CLIENT_ID,
+        text: 'edited',
+        fallbackWorkingDir: '/repo',
+      })
+      .catch(() => undefined);
+    expect(svc).toHaveBeenCalledWith(SESSION_ID, CLIENT_ID, {
+      requireLatestUser: true,
+      stopIfRunning: true,
+    });
   });
 });
 

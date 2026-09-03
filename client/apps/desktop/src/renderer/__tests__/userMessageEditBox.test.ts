@@ -40,19 +40,20 @@ vi.mock('@/lib/sessionService', () => ({
 }));
 
 vi.mock('@/lib/editLastUserMessage', () => ({
-  commitEditAndResendWithRunningRetry: vi.fn(async () => true),
+  commitEditAndResend: vi.fn(async () => true),
 }));
 
 import { toast } from '@/lib/toast';
+import { ApiError } from '@/lib/httpClient';
 import { rewindPreview } from '@/lib/sessionService';
-import { commitEditAndResendWithRunningRetry } from '@/lib/editLastUserMessage';
+import { commitEditAndResend } from '@/lib/editLastUserMessage';
 import {
   readFollowLatestRequestKey,
   bumpSendFollowCancelGeneration,
 } from '../components/chat/autoFollowIntent';
 import { UserMessageEditBox } from '../components/chat/UserMessageEditBox';
 
-const commitMock = commitEditAndResendWithRunningRetry as unknown as ReturnType<typeof vi.fn>;
+const commitMock = commitEditAndResend as unknown as ReturnType<typeof vi.fn>;
 const previewMock = rewindPreview as unknown as ReturnType<typeof vi.fn>;
 
 function renderBox(overrides: Partial<Parameters<typeof UserMessageEditBox>[0]> = {}) {
@@ -62,7 +63,6 @@ function renderBox(overrides: Partial<Parameters<typeof UserMessageEditBox>[0]> 
     initialText: 'original text',
     workingDir: '/repo',
     sessionRunning: false,
-    onRequestStop: vi.fn(),
     onCancel: vi.fn(),
     onSent: vi.fn(),
     ...overrides,
@@ -85,7 +85,7 @@ afterEach(() => {
 });
 
 describe('UserMessageEditBox — idle 发送', () => {
-  it('idle 时点发送:直接提交(不触发 onRequestStop),成功后 onSent', async () => {
+  it('idle 时点发送:直接提交,成功后 onSent', async () => {
     const { props, textarea, sendBtn } = renderBox();
     fireEvent.change(textarea, { target: { value: 'edited' } });
     fireEvent.click(sendBtn);
@@ -98,7 +98,6 @@ describe('UserMessageEditBox — idle 发送', () => {
       text: 'edited',
       fallbackWorkingDir: '/repo',
     });
-    expect(props.onRequestStop).not.toHaveBeenCalled();
   });
 
   it('编辑重发在派发时就请求跟底，不等受理，等待期间上翻也不撤票', async () => {
@@ -295,33 +294,38 @@ describe('UserMessageEditBox — idle 发送', () => {
   });
 });
 
-describe('UserMessageEditBox — 运行中发送(停止时机在发送时刻)', () => {
-  it('running 时点发送:先 onRequestStop,不提交;sessionRunning 翻 false 后接力提交', async () => {
-    const { props, sendBtn, rerender } = renderBox({ sessionRunning: true });
+describe('UserMessageEditBox — 运行中发送(停止交给 main 侧编排)', () => {
+  it('running 时点发送:立即提交,不在 renderer 等 idle(回归:等乐观 isStreaming 会让重发挤在中断之前)', async () => {
+    const { props, sendBtn } = renderBox({ sessionRunning: true });
     fireEvent.click(sendBtn);
 
-    expect(props.onRequestStop).toHaveBeenCalledTimes(1);
-    expect(commitMock).not.toHaveBeenCalled();
-
-    // stop 完成 → renderer 观察到 idle → effect 接力提交
-    rerender(createElement(UserMessageEditBox, { ...props, sessionRunning: false }));
+    // turn 还在跑也照发 —— rewindCommit(stopIfRunning) 会在 main 侧先停稳再回滚。
     await waitFor(() => expect(commitMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(props.onSent).toHaveBeenCalledTimes(1));
   });
 
-  it('等待停止超时(15s):toast 报错、退回编辑态、不提交', async () => {
-    vi.useFakeTimers();
+  it('main 停不下来(SESSION_RUNNING):toast 报错、退回编辑态、文本不丢', async () => {
+    commitMock.mockRejectedValueOnce(new ApiError('SESSION_RUNNING', 0, 'still running'));
+    const { props, sendBtn, textarea } = renderBox({ sessionRunning: true });
+    fireEvent.click(sendBtn);
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('chat.userMessage.editStopTimeout'),
+    );
+    expect(props.onSent).not.toHaveBeenCalled();
+    expect(textarea.value).toBe('original text');
+    expect(sendBtn.disabled).toBe(false);
+  });
+
+  it('提交链路整体挂死(EDIT_COMMIT_TIMEOUT):同一"没能停下来"文案,不永久转圈', async () => {
+    commitMock.mockRejectedValueOnce(new ApiError('EDIT_COMMIT_TIMEOUT', 0, 'timed out'));
     const { props, sendBtn } = renderBox({ sessionRunning: true });
     fireEvent.click(sendBtn);
-    expect(props.onRequestStop).toHaveBeenCalledTimes(1);
 
-    act(() => {
-      vi.advanceTimersByTime(15_000);
-    });
-    expect(toast.error).toHaveBeenCalledWith('chat.userMessage.editStopTimeout');
-    expect(commitMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('chat.userMessage.editStopTimeout'),
+    );
     expect(props.onSent).not.toHaveBeenCalled();
-    // 兜底后守卫复位:发送按钮回到可用态
     expect(sendBtn.disabled).toBe(false);
   });
 
@@ -335,11 +339,10 @@ describe('UserMessageEditBox — 运行中发送(停止时机在发送时刻)', 
 });
 
 describe('UserMessageEditBox — 取消与键盘', () => {
-  it('取消不产生额外副作用:onCancel 触发,不再 stop、不提交(点铅笔时的中断由 UserMessage 负责,取消后 AI 不恢复是既定语义)', () => {
+  it('取消不产生额外副作用:onCancel 触发,不提交(点铅笔时的中断由 UserMessage 负责,取消后 AI 不恢复是既定语义)', () => {
     const { props, cancelBtn } = renderBox({ sessionRunning: true });
     fireEvent.click(cancelBtn);
     expect(props.onCancel).toHaveBeenCalledTimes(1);
-    expect(props.onRequestStop).not.toHaveBeenCalled();
     expect(commitMock).not.toHaveBeenCalled();
   });
 
