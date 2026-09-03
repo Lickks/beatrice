@@ -279,6 +279,30 @@ export function isTransientNetworkError(err: unknown): boolean {
   }
 }
 
+/**
+ * 识别 Node 在「socket 已 destroy 后又收到数据」时自己抛的 RangeError。
+ *
+ * `onStreamRead` 的第一个分支要求 `nread > 0 && !stream.destroyed`; socket 被
+ * destroy 时若还有字节在路上, 这个分支跳过, 落到末尾拿**正数** nread 去造
+ * ErrnoException, 而 getSystemErrorName 只收负整数 → ERR_OUT_OF_RANGE。这是
+ * Node 自身的缺陷, 异常从 libuv 读回调里冒出来, socket 的 'error' 监听器接不到,
+ * 直接落到 uncaughtException。
+ *
+ * 历史案例: 1.0.0 的桥心跳因定时器漂移每 60s 误判一次空闲, 拿 ws.terminate()
+ * (= socket.destroy()) 硬拆连接; 服务端那一刻还在写就踩中, lifecycle 把它当致命
+ * 异常 → 用户挂机回来发现 App 没了。频率那半边已由心跳修复消掉, 这里挡的是
+ * 剩下所有 terminate 路径 (重连 / 关桥 / 终端桥 / 文件监听 / 语音输入)。
+ *
+ * 判据必须是 code + 栈两条同时命中: ERR_OUT_OF_RANGE 本身是常见编程错误
+ * (典型: 越界读 Buffer), 只认 code 等于把一整类真 bug 静默吞掉。
+ */
+export function isDestroyedSocketReadError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if ((err as NodeJS.ErrnoException).code !== 'ERR_OUT_OF_RANGE') return false;
+  const stack = (err as Error).stack;
+  return typeof stack === 'string' && stack.includes('onStreamRead');
+}
+
 // dev 终端镜像的单行上限。终端只是人眼实时观察通道,超长行(典型:透传大 payload
 // 的 debug dump)全量镜像毫无阅读价值,却要在 main event loop 上做整行拷贝、且
 // Windows console 消费极慢会持续堆积内核缓冲;截断到 8KiB,完整内容永远在日志文件里。

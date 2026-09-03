@@ -44,6 +44,7 @@ import {
   createLogger,
   disableDevTerminalMirror,
   isBrokenStdioError,
+  isDestroyedSocketReadError,
   isTransientNetworkError,
 } from './logger';
 import { noteQuitDisposersCompleted, noteShutdownBegin } from './startup-diagnostics';
@@ -608,6 +609,13 @@ export function installQuitHandler(timeoutMs = 2000): void {
     if (isTransientNetworkError(err)) {
       log.error('ignored transient network error (no shutdown)', err);
       broadcastTransientNetworkErrorTip(err);
+      return;
+    }
+    // socket 已 destroy 后又收到数据, Node 自己抛的 RangeError。socket 此时已经
+    // 处在终态、上层各自有重连逻辑, 没有任何东西需要这里去收拾 —— 一个读回调里
+    // 冒出来的错误不该有权限杀掉整个 App。判据见 isDestroyedSocketReadError。
+    if (isDestroyedSocketReadError(err)) {
+      log.error('ignored destroyed-socket read error (no shutdown)', err);
       return;
     }
     // arm-first(review P1):只在确定退出的分支布防——上面 broken-stdio /
