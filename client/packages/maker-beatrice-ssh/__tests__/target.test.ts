@@ -103,7 +103,7 @@ describe('resolveHostOrTarget', () => {
 
 describe('ssh_exec working directory', () => {
   it('inherits the session cwd, but not onto a different machine', async () => {
-    const calls: Array<{ host: string; command: string }> = [];
+    const calls: Array<{ host: string; command: string; cwd?: string }> = [];
 
     const { registerExecTool } = await import('../src/tools/exec.js');
     const { ToolRegistry } = await import('../src/tools/registry.js');
@@ -116,11 +116,14 @@ describe('ssh_exec working directory', () => {
     const registry = new ToolRegistry();
     const { SshPool } = await import('../src/ssh2/pool.js');
     const pool = new SshPool({ home });
-    // ssh_exec runs on the pooled connection now, so the seam is pool.exec.
-    vi.spyOn(pool, 'exec').mockImplementation(async (host: HostEntry, command: string) => {
-      calls.push({ host: host.id, command });
-      return { stdout: '', stderr: '', exitCode: 0, truncated: false };
-    });
+    // ssh_exec runs in the host's long-lived shell, so the seam is pool.run,
+    // and the directory travels as `cwd` rather than a `cd …&&` prefix.
+    vi.spyOn(pool, 'run').mockImplementation(
+      async (host: HostEntry, command: string, opts?: { cwd?: string }) => {
+        calls.push({ host: host.id, command, cwd: opts?.cwd });
+        return { stdout: '', stderr: '', exitCode: 0, truncated: false };
+      },
+    );
     registerExecTool(registry, {
       home,
       sessionId: 's1',
@@ -129,10 +132,10 @@ describe('ssh_exec working directory', () => {
     });
 
     await registry.call('ssh_exec', { command: 'ls' });
-    expect(calls[0]).toEqual({ host: 'web-1', command: "cd '/srv/app' && ls" });
+    expect(calls[0]).toEqual({ host: 'web-1', command: 'ls', cwd: '/srv/app' });
 
     // Explicitly targeting another host must not carry web-1's directory over.
     await registry.call('ssh_exec', { host: 'db-2', command: 'ls' });
-    expect(calls[1]).toEqual({ host: 'db-2', command: 'ls' });
+    expect(calls[1]).toEqual({ host: 'db-2', command: 'ls', cwd: undefined });
   });
 });

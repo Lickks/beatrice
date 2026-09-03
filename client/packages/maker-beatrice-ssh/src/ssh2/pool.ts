@@ -25,6 +25,7 @@
 import type { Client, SFTPWrapper } from 'ssh2';
 
 import type { HostEntry } from '../hoststore.js';
+import { CommandShell } from './command-shell.js';
 import { SshDiagError, openClient, runExec, type SshExecResult } from './connect.js';
 
 /** Close a connection after this long with no in-flight operations. */
@@ -36,6 +37,8 @@ interface PoolEntry {
   client: Client;
   sftp: SFTPWrapper | null;
   sftpPending: Promise<SFTPWrapper> | null;
+  /** Long-lived shell for `run`, opened on first use. */
+  shell: CommandShell | null;
   /** Operations currently running on this connection. */
   inFlight: number;
   lastUsed: number;
@@ -88,6 +91,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 export class SshPool {
   private readonly entries = new Map<string, PoolEntry>();
   private readonly pending = new Map<string, Promise<PoolEntry>>();
+  /** Tail of each host's shell queue, so `run` calls take turns. */
+  private readonly shellQueue = new Map<string, Promise<void>>();
   private readonly opts: Required<SshPoolOptions>;
   private reaper: ReturnType<typeof setInterval> | null = null;
   private closed = false;
@@ -138,6 +143,8 @@ export class SshPool {
   private evict(key: string, entry: PoolEntry): void {
     entry.dead = true;
     this.entries.delete(key);
+    entry.shell?.close();
+    entry.shell = null;
     try {
       entry.client.end();
     } catch {
@@ -147,10 +154,18 @@ export class SshPool {
 
   private async connect(host: HostEntry, secret?: string): Promise<PoolEntry> {
     const client = await this.opts.connect(host, secret);
+    // Nagle is catastrophic here and invisible in a throughput test. Our
+    // traffic is small request/response pairs, so the kernel holds each write
+    // waiting for a delayed ACK: measured against a host 0.4ms away, a command
+    // took 42ms with Nagle on and 0.8ms with it off. That is the difference
+    // between "the remote session feels slow" and "it doesn't".
+    const withNoDelay = client as Client & { setNoDelay?: (on: boolean) => void };
+    if (typeof withNoDelay.setNoDelay === 'function') withNoDelay.setNoDelay(true);
     const entry: PoolEntry = {
       client,
       sftp: null,
       sftpPending: null,
+      shell: null,
       inFlight: 0,
       lastUsed: this.opts.now(),
       dead: false,
@@ -159,6 +174,8 @@ export class SshPool {
       entry.dead = true;
       entry.sftp = null;
       entry.sftpPending = null;
+      entry.shell?.close();
+      entry.shell = null;
       if (this.entries.get(host.id) === entry) this.entries.delete(host.id);
     };
     client.on('close', drop);
@@ -251,7 +268,57 @@ export class SshPool {
   }
 
   /**
-   * Convenience: run one command on the pooled connection.
+   * Run a command in this host's long-lived shell — the fast path, and the one
+   * that keeps `cd` / `export` / `source venv/bin/activate` alive between
+   * calls (see command-shell.ts for the measurements).
+   *
+   * Calls are serialized per host: one shell means one command at a time, the
+   * same shape as Claude Code's own Bash tool. That is deliberate — a second
+   * path (a fallback exec channel) would run without the state the first one
+   * set up, and "did my `export` apply?" is exactly the kind of question a
+   * tool should never leave open. Commands that must overlap are backgrounded
+   * with `&`, which now survives because the shell does.
+   *
+   * `ssh_tree` / `ssh_grep` stay on `exec` for that reason: they are internal,
+   * must not queue behind somebody's five minute build, and have no business
+   * seeing a `cd` a user command left behind.
+   */
+  async run(
+    host: HostEntry,
+    command: string,
+    opts: { cwd?: string; input?: string; timeoutMs?: number; secret?: string } = {},
+  ): Promise<SshExecResult> {
+    const entry = await this.acquire(host, opts.secret);
+    if (!entry.shell) entry.shell = new CommandShell(entry.client);
+    const shell = entry.shell;
+    // Chain onto whatever is already queued for this host. Failures are
+    // absorbed so one command's error cannot break the queue for the next.
+    const turn = this.shellQueue.get(host.id) ?? Promise.resolve();
+    const mine = turn.then(async () => {
+      entry.inFlight += 1;
+      try {
+        return await shell.run(command, {
+          cwd: opts.cwd,
+          input: opts.input,
+          timeoutMs: opts.timeoutMs,
+        });
+      } finally {
+        entry.inFlight -= 1;
+        entry.lastUsed = this.opts.now();
+      }
+    });
+    this.shellQueue.set(
+      host.id,
+      mine.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return mine;
+  }
+
+  /**
+   * Convenience: run one command on a dedicated exec channel.
    *
    * Deliberately never retried. When a connection drops mid-command we cannot
    * tell whether the remote already ran it, so a transparent retry could

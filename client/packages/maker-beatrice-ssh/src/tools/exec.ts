@@ -9,7 +9,6 @@ import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, truncateOutput, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
-import { shellQuote, withWorkingDir } from '../target.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -22,16 +21,18 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
     category: 'ssh',
     description:
       '在已配置的 SSH 主机上执行一条命令并返回 {stdout, stderr, exitCode}。' +
-      '自动使用该主机配置的私钥认证，命令按原样在远端 shell 执行。' +
       'exitCode 非 0 会如实返回（不算工具错误），由你判断语义。' +
+      '**命令跑在该主机的常驻登录 shell 里，状态在多次调用之间保留**：' +
+      '`cd` 换的目录、`export` 的变量、`source venv/bin/activate` 都对后续命令有效，' +
+      '不需要每条都写 `cd xxx && `。profile / rc 已在 shell 启动时加载过，' +
+      'nvm / conda / pyenv 管的 node、python 直接可用。' +
+      '同一主机的命令按调用顺序串行执行（和本机 Bash 工具一样）。' +
       `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s（可调，上限 ${MAX_TIMEOUT_MS / 1000}s）；` +
-      '超过上限的任务不要靠调大 timeoutMs 硬等，改后台跑：' +
-      '`nohup <cmd> >/tmp/<name>.log 2>&1 & echo $!` 拿到 pid，' +
+      '超时会重置该主机的 shell（工作目录和已导出变量随之丢失）。' +
+      '长任务不要靠调大 timeoutMs 硬等，直接后台跑：`<cmd> >/tmp/<name>.log 2>&1 & echo $!` ' +
+      '拿到 pid（shell 常驻，后台任务不会随命令返回而被杀），' +
       '之后用 ssh_read 看日志、`kill -0 <pid>` 判是否还在跑、`kill <pid>` 停。' +
-      '注意：只能连已配置的主机（id 或 hostname），不要手拼 ssh 命令行。' +
-      '命令默认不经过登录 shell：目标机用 nvm / conda / pyenv 之类管理工具链时，' +
-      '`node` / `python` 可能 command not found，这时带上 login=true 重试一次。' +
-      '不要默认开 login——登录脚本的 banner、提示符会混进 stdout 污染输出。',
+      '注意：只能连已配置的主机（id 或 hostname），不要手拼 ssh 命令行。',
     inputShape: {
       host: z
         .string()
@@ -39,18 +40,17 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
         .optional()
         .describe('主机 id 或 hostname/IP（须已配置）。省略则用本会话绑定的 SSH 目标。'),
       command: z.string().min(1).describe('要在远端执行的命令（原样传入远端 shell）'),
-      cwd: z.string().optional().describe('远端工作目录（绝对路径）。省略则用本会话绑定的目录。'),
-      timeoutMs: z.number().int().positive().max(MAX_TIMEOUT_MS).optional().describe(`超时毫秒数，默认 ${DEFAULT_TIMEOUT_MS}`),
-      input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
-      login: z
-        .boolean()
+      cwd: z
+        .string()
         .optional()
         .describe(
-          '用登录 shell 执行（`bash -lc`），加载目标机用户的 profile / rc。' +
-            '默认 false；只在缺 PATH 导致 command not found 时开。',
+          '远端起始工作目录（绝对路径）。省略则用本会话绑定的目录。' +
+            '只在与 shell 当前所在目录不同时才切换，所以命令自己 `cd` 过去的位置不会被重置。',
         ),
+      timeoutMs: z.number().int().positive().max(MAX_TIMEOUT_MS).optional().describe(`超时毫秒数，默认 ${DEFAULT_TIMEOUT_MS}`),
+      input: z.string().optional().describe('写入远端命令 stdin 的内容（可选）'),
     },
-    handler: async ({ host, command, cwd, timeoutMs, input, login }) => {
+    handler: async ({ host, command, cwd, timeoutMs, input }) => {
       const hosts = readHosts(home);
       const target = ctx.target();
       const resolved = resolveHostOrTarget(hosts, host as string | undefined, target);
@@ -61,12 +61,12 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       const explicitHost = String(host ?? '').trim();
       const inheritCwd = !explicitHost || explicitHost === target?.host ? target?.cwd : undefined;
       const workingDir = cwd === undefined ? inheritCwd : String(cwd);
-      const script = withWorkingDir(String(command), workingDir);
       try {
-        // Pooled: a coding session runs dozens of commands on the same host,
-        // and a connection per command means a TCP handshake plus a key
-        // exchange before every single one.
-        const run = await pool.exec(entry, login ? `bash -lc ${shellQuote(script)}` : script, {
+        // The host's long-lived shell: `cwd` is a starting point rather than a
+        // per-command prefix, so a `cd` this command does is still in effect
+        // for the next one.
+        const run = await pool.run(entry, String(command), {
+          cwd: workingDir,
           input: input !== undefined ? String(input) : undefined,
           timeoutMs: Number(timeoutMs) || DEFAULT_TIMEOUT_MS,
         });
