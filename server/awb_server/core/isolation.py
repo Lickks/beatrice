@@ -437,7 +437,7 @@ def build_child_env(
     # a dummy gateway key/proxy URL that would dual-auth Claude Code.
     auth_mode = "gateway"
     try:
-        from .engine import engine_auth as _engine_auth
+        from ..engine import engine_auth as _engine_auth
 
         auth_mode = _engine_auth.get_mode()
     except Exception:
@@ -468,7 +468,7 @@ def build_child_env(
         out.update(model_keys)
     # Platform engine auth overlay (gateway vs subscription finalize).
     try:
-        from .engine import engine_auth
+        from ..engine import engine_auth
 
         out = engine_auth.finalize_child_env(out)
     except Exception:
@@ -540,7 +540,7 @@ def _choose_sandbox_backend(settings: Settings, *, required: bool) -> str:
     return "none"
 
 
-_LIBEXEC_DIR = Path(__file__).resolve().parent / "libexec"
+_LIBEXEC_DIR = Path(__file__).resolve().parents[1] / "libexec"
 
 
 def _ro_bind_if_exists(args: list[str], host_path: str, dest: str | None = None) -> None:
@@ -1062,7 +1062,7 @@ def spawn_as_operator(
     start but the operator tree is mounted read-only (L3, EROFS on writes).
     """
     # L2/L3: quota check before any process spawn.
-    from .quota import disk as quota_mod
+    from ..quota import disk as quota_mod
 
     quota_over = enforce_workspace_quota and quota_mod.over_quota(op, settings)
     if include_agent_tools and quota_over:
@@ -1349,7 +1349,7 @@ def repair_os_tree(
 ) -> OperatorIdentity:
     """Provision fixed directories, then repair managed subtree ownership."""
     ident = ensure_os_tree(op, settings)
-    from .workspace.fs import chown_tree_to_operator, repair_ssh_tree_to_operator
+    from ..workspace.fs import chown_tree_to_operator, repair_ssh_tree_to_operator
 
     root = Path(op.personal_root).resolve()
     for path in (

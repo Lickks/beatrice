@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .config import Settings, load_settings
+from ..core.config import Settings, load_settings
 
 
 CONTROL_PLANE_ROLES = {"control-plane", "control_plane", "control"}
@@ -90,8 +90,8 @@ def _control_plane_readiness(
 
 
 def create_control_plane_app(settings: Settings) -> FastAPI:
-    from .nodes.control_plane import ControlPlaneError, ControlPlaneService
-    from .control_store import (
+    from ..nodes.control_plane import ControlPlaneError, ControlPlaneService
+    from ..core.control_store import (
         AuthenticationError,
         ConflictError,
         ControlStore,
@@ -99,9 +99,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         NotFoundError,
         iso_utc,
     )
-    from .nodes.node_tokens import NodeTokenSigner, load_or_create_private_key
-    from .engine.model_catalog_snapshot import ModelCatalogSnapshotManager
-    from .admin.client_release import (
+    from ..nodes.node_tokens import NodeTokenSigner, load_or_create_private_key
+    from ..engine.model_catalog_snapshot import ModelCatalogSnapshotManager
+    from ..admin.client_release import (
         ClientReleaseError,
         ClientReleaseService,
         content_type,
@@ -148,7 +148,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         )
 
     def _runtime_config() -> dict[str, Any]:
-        from .nodes.node_ops import NodeOperations
+        from ..nodes.node_ops import NodeOperations
 
         saved = store.get_platform_setting("runtime.config")
         if isinstance(saved, dict) and isinstance(saved.get("settings"), dict):
@@ -227,7 +227,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             return JSONResponse(status_code=400, content={"error": str(e), "code": e.code})
 
     def _require_admin(authorization: str | None) -> None:
-        from .auth import secrets_equal
+        from ..core.auth import secrets_equal
 
         if not secrets_equal(_bearer(authorization), settings.admin_token):
             raise HTTPException(status_code=401, detail={"error": "admin token required", "code": "auth_admin_required"})
@@ -1115,7 +1115,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         }
 
     def _platform_settings_get() -> dict[str, Any]:
-        from .admin.platform_settings import (
+        from ..admin.platform_settings import (
             TOKEN_QUOTA_MAX,
             WORKSPACE_QUOTA_BYTES_MAX,
             normalize_override_map,
@@ -1229,8 +1229,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         params = {key: value for key, value in params.items() if key != "node_id"}
-        from .nodes.node_ops import NodeOperations
-        from .admin.platform_settings import (
+        from ..nodes.node_ops import NodeOperations
+        from ..admin.platform_settings import (
             EFFORT_LEVEL_IDS, MODEL_CONTEXT_MAX, MODEL_CONTEXT_MIN,
             TOKEN_QUOTA_MAX,
             UPLOAD_MAX_BYTES_MAX, UPLOAD_MAX_BYTES_MIN, WORKSPACE_QUOTA_BYTES_MAX,
@@ -1733,7 +1733,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                 response.headers["Content-Range"] = f"bytes */{locals().get('size', 0)}"
             return response
 
-    static_admin = Path(__file__).resolve().parent / "static" / "admin"
+    static_admin = Path(__file__).resolve().parents[1] / "static" / "admin"
     assets = static_admin / "assets"
     if assets.is_dir():
         app.mount("/admin/assets", StaticFiles(directory=str(assets)), name="admin-assets")

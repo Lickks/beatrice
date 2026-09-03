@@ -64,11 +64,11 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
 │
 ├── server/                    # 【Beatrice Server】FastAPI 应用协议
-│   ├── awb_server/            # 顶层是入口与地基；功能在 nodes/ admin/ workspace/
-│   │                          # session/ engine/ git/ quota/ tools/ 子包里
-│   ├── admin-ui/              # Admin Web（React），构建产物 → awb_server/static/admin/
-│   ├── cli/                   # awbctl 应急 CLI（账号 / 节点 / workspace / doctor）
-│   ├── tests/                 # Server 全部 Python 用例
+│   ├── awb_server/            # app/ 入口 · core/ 地基 · nodes/ admin/ workspace/
+│   │                          # session/ engine/ git/ quota/ tools/ 功能
+│   ├── admin-ui/              # Admin Web（React），只有 CP 有，构建产物 → static/admin/
+│   ├── cli/                   # awbctl 节点应急 CLI（只有 Node 有）
+│   ├── tests/                 # Server 全部 Python 用例 + smoke_fs
 │   └── requirements.txt
 │
 ├── deploy/                    # 【部署底稿】
@@ -156,7 +156,7 @@ bash scripts/smoke/smoke_mvp_all.sh
 分项 smoke（节选）：
 
 ```bash
-python server/smoke_fs.py                      # SMOKE_FS_OK
+python server/tests/smoke_fs.py                      # SMOKE_FS_OK
 python scripts/smoke/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
 python scripts/smoke/smoke_awb_hardening.py          # 吊销/回收
 node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK

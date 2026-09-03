@@ -7,7 +7,7 @@ from typing import Callable
 
 from fastapi import Header, HTTPException, Request
 
-from .nodes.node_tokens import NodeTokenError, NodeTokenVerifier
+from ..nodes.node_tokens import NodeTokenError, NodeTokenVerifier
 from .store import AuthContext, Store
 
 

@@ -3,15 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..config import Settings
-from ..isolation import (
+from ..core.config import Settings
+from ..core.isolation import (
     allocate_unix_uid,
     doctor_operator,
     ensure_unix_user,
     is_posix,
     repair_os_tree,
 )
-from ..store import UNCHANGED, Operator, Store
+from ..core.store import UNCHANGED, Operator, Store
 
 
 class AdminService:
@@ -324,7 +324,7 @@ class AdminService:
         userdel_error = ""
         if op.unix_user:
             try:
-                from ..isolation import remove_unix_user
+                from ..core.isolation import remove_unix_user
 
                 userdel_ok = remove_unix_user(op.unix_user)
                 if not userdel_ok:
@@ -667,7 +667,7 @@ class AdminService:
     def engine_auth_set(self, mode: str) -> dict[str, Any]:
         from ..engine import engine_auth
         from ..engine import gateway_proxy as gp
-        from ..isolation import get_gateway_proxy, set_gateway_proxy
+        from ..core.isolation import get_gateway_proxy, set_gateway_proxy
 
         prev = engine_auth.get_mode()
         new_mode = engine_auth.set_mode(mode, actor="admin")
@@ -739,7 +739,7 @@ class AdminService:
     def claude_auth_sync_host(self) -> dict[str, Any]:
         """Copy Claude login from the Node process filesystem into the platform store."""
         from ..engine import engine_auth
-        from ..isolation import get_gateway_proxy, set_gateway_proxy
+        from ..core.isolation import get_gateway_proxy, set_gateway_proxy
 
         meta = engine_auth.sync_from_host_login(actor="admin")
         restarted = 0
@@ -820,7 +820,7 @@ class AdminService:
     def _restart_gateway_proxy(self) -> str:
         from ..engine import engine_auth
         from ..engine import gateway_proxy as gp
-        from ..isolation import get_gateway_proxy, set_gateway_proxy
+        from ..core.isolation import get_gateway_proxy, set_gateway_proxy
 
         if not getattr(self.settings, "isolation_gateway_proxy", True):
             return "proxy_disabled"

@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from awb_server.rpc import RpcError, RpcRouter
-from awb_server.store import AuthContext
+from awb_server.app.rpc import RpcError, RpcRouter
+from awb_server.core.store import AuthContext
 
 
 class SshFsForwardingTests(unittest.TestCase):

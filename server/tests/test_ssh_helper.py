@@ -13,7 +13,7 @@ import pytest
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="SSH helper daemon uses AF_UNIX")
 
-from awb_server.config import Settings
+from awb_server.core.config import Settings
 from awb_server.tools.sshhelper import SshHelperError, SshHelperHost
 
 

@@ -16,9 +16,9 @@ _SERVER = Path(__file__).resolve().parents[2] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.control_store import InMemoryControlStore
-from awb_server.main import create_control_plane_app
-from awb_server.config import Settings
+from awb_server.core.control_store import InMemoryControlStore
+from awb_server.app.main import create_control_plane_app
+from awb_server.core.config import Settings
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -46,7 +46,7 @@ def main() -> int:
             control_signing_key_path=tmp / "signing.key",
         )
         admin = "admin-api-token"
-        with patch("awb_server.control_store.ControlStore", return_value=store), TestClient(
+        with patch("awb_server.core.control_store.ControlStore", return_value=store), TestClient(
             create_control_plane_app(settings)
         ) as client:
             node = _rpc(

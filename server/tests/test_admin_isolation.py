@@ -15,9 +15,9 @@ if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
 from awb_server.admin.admin_service import AdminService  # noqa: E402
-from awb_server.config import Settings  # noqa: E402
+from awb_server.core.config import Settings  # noqa: E402
 from awb_server.nodes.node_ops import NodeOperations, UserProjectionStore  # noqa: E402
-from awb_server.store import Store  # noqa: E402
+from awb_server.core.store import Store  # noqa: E402
 from test_mysql_util import settings_for_test  # noqa: E402
 
 _lock = threading.Lock()

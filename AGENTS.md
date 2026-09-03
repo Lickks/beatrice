@@ -9,7 +9,7 @@
 |---|---|
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork），包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程：AWB 接线、产品模式、账号登录 UI |
-| `server/awb_server/` | Beatrice Server。顶层只放入口（`main` / `execution_node` / `rpc`）和地基（`config` / `store` / `control_store` / `auth` / `isolation` / `secret_filter`）；功能在子包 `nodes` `admin` `workspace` `session` `engine` `git` `quota` `tools` 里 |
+| `server/awb_server/` | Beatrice Server，包里只有子包没有散文件：`app/` 入口（CP 应用 / Node 应用 / RPC 路由）、`core/` 地基（config auth store control_store isolation secret_filter resume_id）、功能在 `nodes` `admin` `workspace` `session` `engine` `git` `quota` `tools` 里 |
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
 | `server/admin-ui/` | Admin Web 源码，`npm run build` 产物写进 `server/awb_server/static/admin` |
 | `server/cli/` | `awbctl` CLI，与 Server 共用 MySQL + `data/operators/` |
@@ -36,7 +36,7 @@
 ## 两条发版硬约束
 
 - 客户端安装包只走 `client/` 的 `pnpm release:package`（产出 `out/Beatrice-win32-x64`）。产物不对就修 Forge 配置，不要手搓 NSIS。
-- 改了 `control_store.py` / `store.py` 的表结构，必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
+- 改了 `core/control_store.py` / `core/store.py` 的表结构，必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
 
 ## 先方案，后动手（强制）
 

@@ -16,7 +16,7 @@ python -m awb_server --data-dir ../data --port 8788
 ## Smoke
 
 ```bash
-python smoke_fs.py                    # SMOKE_FS_OK
+python tests/smoke_fs.py                    # SMOKE_FS_OK
 python -m pytest tests/test_isolation.py       # OS isolation unit
 python -m pytest tests/test_fs_isolation.py
 python -m pytest tests/test_admin_isolation.py
@@ -32,28 +32,34 @@ python -m pytest tests/test_admin_isolation.py
 
 ```text
 awb_server/
-  # 入口
-  main.py            FastAPI: /health /auth /rpc /cc-mgr /admin /fs/*
-  execution_node.py  执行节点角色入口
-  rpc.py             用户 whoami / workspace_* / fs_* / session_* / usage_report
-  # 地基（谁都要用）
-  config.py          TOML + env
-  auth.py            Admin token 与 Node token 校验
-  store.py           节点 MySQL：账号、工作区、会话、turn 用量等
-  control_store.py   控制面 MySQL
-  isolation.py       per-operator uid、ensure_os_tree、spawn、doctor
-  secret_filter.py   出站内容里的凭证过滤
-  # 功能
-  nodes/       登录、节点归属、短期 Node token、节点运维与资源快照
-  admin/       建号 + OS provision、平台设置、客户端发版与日志上报
+  app/         入口三件：main(CP 应用) execution_node(Node 应用) rpc(RPC 路由表)
+  core/        地基：config auth store control_store isolation secret_filter resume_id
+  nodes/       多节点管理：登录、节点归属、短期 Node token、节点运维与资源快照
+  admin/       管理端服务：建号 + OS provision、平台设置、客户端发版与日志上报
   workspace/   Personal Root / workspace 沙箱、文件监听、命令执行、worktree
   session/     cc-mgr host、终端、进程登记与回收、workflow 进度
   engine/      订阅/网关认证、模型 catalog、网关本地代理、一次性补全
   git/         审查面板的 git 执行、状态、探针与证据
   quota/       disk.py 磁盘配额 / token.py 订阅 token 预算
   tools/       MCP 工具服务端（beatrice_ssh、beatrice_issue）
-  static/admin/      Admin SPA 构建产物
+  libexec/     以 operator 身份跑的辅助脚本（按包根定位，别挪）
+  static/admin/  Admin SPA 构建产物（只有 CP 镜像有，Node 镜像会删掉）
 ```
+
+`python -m awb_server` 是唯一启动入口（systemd 与容器 entrypoint 都用它），
+角色由 `AWB_ROLE` 决定：control-plane 起 `app/main.py` 的应用，execution-node
+起 `app/execution_node.py` 的应用。
+
+## 谁跑在哪
+
+| | Control Plane | Execution Node |
+|---|---|---|
+| 应用 | `app/main.py` | `app/execution_node.py` |
+| 独有代码 | `nodes/control_plane.py`、`core/control_store.py` | 绝大部分功能子包 |
+| `admin-ui/` | 有（挂 `/admin/`） | 无（镜像构建时删掉） |
+| `cli/`（awbctl） | 无 | 有（`/opt/awb/control`，本地应急） |
+
+其余代码两个角色都会加载——CP 和 Node 是**部署角色**，不是两套代码。
 
 ## 运维注意
 

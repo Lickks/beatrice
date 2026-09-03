@@ -7,9 +7,9 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from awb_server.workspace import fs as fsmod
-from awb_server.config import Settings
-from awb_server.rpc import RpcRouter
-from awb_server.store import AuthContext
+from awb_server.core.config import Settings
+from awb_server.app.rpc import RpcRouter
+from awb_server.core.store import AuthContext
 from test_mysql_util import store_for_test
 from awb_server.workspace.workspace_exec import (
     clip_output,

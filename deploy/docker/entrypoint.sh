@@ -52,7 +52,7 @@ for i in $(seq 1 60); do
 import os
 import pymysql
 
-from awb_server.store import MysqlConfig
+from awb_server.core.store import MysqlConfig
 
 config = MysqlConfig.from_parts(
     host=os.environ["AWB_MYSQL_HOST"],

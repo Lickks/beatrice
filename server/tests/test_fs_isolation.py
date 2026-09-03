@@ -369,8 +369,8 @@ def test_operator_state_rejected(tmp_path: Path) -> None:
 def test_rpc_rejects_workspace_pointing_at_state() -> None:
     import tempfile
 
-    from awb_server.rpc import RpcError, RpcRouter
-    from awb_server.store import AuthContext, Operator, Workspace
+    from awb_server.app.rpc import RpcError, RpcRouter
+    from awb_server.core.store import AuthContext, Operator, Workspace
 
     with tempfile.TemporaryDirectory() as td:
         personal = Path(td) / "alice"

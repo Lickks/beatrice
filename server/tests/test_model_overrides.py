@@ -632,7 +632,7 @@ def test_default_model_group_catches_ungrouped(monkeypatch) -> None:
 
 
 def _mem_store():
-    from awb_server.control_store import InMemoryControlStore
+    from awb_server.core.control_store import InMemoryControlStore
 
     store = InMemoryControlStore()
     store.sync_models([{"id": "gw-opus", "name": "GW Opus"}], origin="gateway")
@@ -694,7 +694,7 @@ def test_probe_never_clobbers_attributes_or_drops_rows() -> None:
 
 def test_legacy_override_import_is_idempotent() -> None:
     """v4→v5 搬迁：从 runtime.config 读旧 JSON 补进表，重复跑不覆盖已有值。"""
-    from awb_server.control_store import ControlStore, InMemoryControlStore
+    from awb_server.core.control_store import ControlStore, InMemoryControlStore
 
     store = InMemoryControlStore()
     store.sync_models([{"id": "gw-opus"}], origin="gateway")

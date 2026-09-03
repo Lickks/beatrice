@@ -9,8 +9,8 @@ from unittest.mock import patch
 import pytest
 
 from awb_server.quota import disk as quota_mod
-from awb_server.config import Settings
-from awb_server.store import Operator
+from awb_server.core.config import Settings
+from awb_server.core.store import Operator
 
 _ENV_KEYS = ("AWB_WORKSPACE_QUOTA_ENABLED", "AWB_WORKSPACE_QUOTA_BYTES")
 

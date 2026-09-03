@@ -35,9 +35,9 @@ from pathlib import Path
 from typing import Any
 
 from ..workspace import fs as fsmod
-from ..config import Settings
-from ..isolation import IsolationError, operator_identity, spawn_as_operator
-from ..store import Operator
+from ..core.config import Settings
+from ..core.isolation import IsolationError, operator_identity, spawn_as_operator
+from ..core.store import Operator
 from ..session.term import build_term_env, discover_term_hide_paths
 
 #: Read-only subcommands used by the review panel's readers.

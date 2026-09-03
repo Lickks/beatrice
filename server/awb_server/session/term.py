@@ -39,16 +39,16 @@ from typing import TYPE_CHECKING, Any
 # resolve). Production AWB Server runs on Linux/Docker.
 
 
-from ..config import Settings
+from ..core.config import Settings
 from ..workspace.fs import FsError, assert_not_operator_state
-from ..isolation import (
+from ..core.isolation import (
     IsolationError,
     build_child_env,
     ensure_os_tree,
     operator_identity,
     spawn_as_operator,
 )
-from ..store import Operator, Store
+from ..core.store import Operator, Store
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket

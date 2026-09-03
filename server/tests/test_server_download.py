@@ -9,11 +9,11 @@ from unittest import mock
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
-from awb_server.config import load_settings
-from awb_server.main import create_app
+from awb_server.core.config import load_settings
+from awb_server.app.main import create_app
 from awb_server.nodes.node_ops import NodeOpsError, UserProjectionStore
 from awb_server.nodes.node_tokens import NodeTokenSigner
-from awb_server.store import Operator
+from awb_server.core.store import Operator
 from test_mysql_util import settings_for_test
 
 

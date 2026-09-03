@@ -10,7 +10,7 @@ from awb_server.tools.gitlab_issues import (
     issue_web_url,
     operator_label,
 )
-from awb_server.store import Operator
+from awb_server.core.store import Operator
 
 
 def _operator() -> Operator:

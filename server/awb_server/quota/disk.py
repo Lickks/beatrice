@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ..store import Operator
+    from ..core.store import Operator
 
 from ..admin import platform_settings as platset
 

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
-    from ..store import Operator, Store
+    from ..core.store import Operator, Store
 
 from ..admin import platform_settings as platset
 

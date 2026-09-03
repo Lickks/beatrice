@@ -16,7 +16,7 @@ _SERVER = Path(__file__).resolve().parents[2] / "server"
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.main import create_app
+from awb_server.app.main import create_app
 from awb_server.session.process_registry import ProcessRegistry
 from awb_server.test_mysql_util import settings_and_signer_for_test
 

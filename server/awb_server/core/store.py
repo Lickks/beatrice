@@ -969,7 +969,7 @@ class Store:
         # Isolation: Claude runs as operator uid. Workspace created by root server
         # must be chowned so the agent can write README etc. under cwd (not $HOME/docs).
         try:
-            from .workspace.fs import chown_path_to_operator
+            from ..workspace.fs import chown_path_to_operator
 
             chown_path_to_operator(
                 ws_path,

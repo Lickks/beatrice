@@ -29,8 +29,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..config import Settings
-from ..isolation import Operator, ensure_os_tree, spawn_as_operator
+from ..core.config import Settings
+from ..core.isolation import Operator, ensure_os_tree, spawn_as_operator
 
 log = logging.getLogger("awb.sshhelper")
 

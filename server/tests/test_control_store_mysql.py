@@ -5,8 +5,8 @@ import os
 import pymysql
 import pytest
 
-from awb_server.control_store import ControlStore, NotFoundError
-from awb_server.store import MysqlConfig
+from awb_server.core.control_store import ControlStore, NotFoundError
+from awb_server.core.store import MysqlConfig
 from test_mysql_util import mysql_from_env, unique_db_name
 
 

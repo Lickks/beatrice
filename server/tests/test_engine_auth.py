@@ -136,7 +136,7 @@ class EngineAuthTests(unittest.TestCase):
 
     def test_finalize_child_env_subscription(self) -> None:
         """Subscription injects native OAuth and strips all gateway/proxy env."""
-        from awb_server.isolation import set_gateway_proxy
+        from awb_server.core.isolation import set_gateway_proxy
 
         set_gateway_proxy(None)
         self.store.get_platform_setting.return_value = {
@@ -161,7 +161,7 @@ class EngineAuthTests(unittest.TestCase):
     def test_finalize_child_env_subscription_ignores_leftover_proxy(self) -> None:
         """Even if a leftover proxy is registered, subscription must not use it."""
         from awb_server.engine.gateway_proxy import OPERATOR_DUMMY_TOKEN
-        from awb_server.isolation import set_gateway_proxy
+        from awb_server.core.isolation import set_gateway_proxy
 
         class _SubProxy:
             purpose = "subscription"

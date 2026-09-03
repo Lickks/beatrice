@@ -111,9 +111,9 @@ class RpcIntegrationTest(unittest.TestCase):
 
     def setUp(self):
         from unittest.mock import MagicMock
-        from awb_server.config import Settings
-        from awb_server.rpc import RpcRouter
-        from awb_server.store import AuthContext, Operator
+        from awb_server.core.config import Settings
+        from awb_server.app.rpc import RpcRouter
+        from awb_server.core.store import AuthContext, Operator
 
         self.tmp = tempfile.TemporaryDirectory()
         self.router = RpcRouter(
@@ -147,7 +147,7 @@ class RpcIntegrationTest(unittest.TestCase):
         # 上报是 operator 行为；admin token 不该能借这条路径往磁盘写。
         # require_operator 抛 HTTPException(403),与其它 operator 方法一致。
         from fastapi import HTTPException
-        from awb_server.store import AuthContext
+        from awb_server.core.store import AuthContext
 
         with self.assertRaises(HTTPException):
             self.router.dispatch(
@@ -158,7 +158,7 @@ class RpcIntegrationTest(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "client-logs").exists())
 
     def test_bad_payload_becomes_rpc_error_not_crash(self):
-        from awb_server.rpc import RpcError
+        from awb_server.app.rpc import RpcError
 
         with self.assertRaises(RpcError) as caught:
             self.router.dispatch(
@@ -250,7 +250,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
 
     def setUp(self):
         from unittest.mock import MagicMock
-        from awb_server.config import Settings
+        from awb_server.core.config import Settings
         from awb_server.nodes.node_ops import NodeOperations
 
         self.tmp = tempfile.TemporaryDirectory()

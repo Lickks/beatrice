@@ -10,10 +10,10 @@ from unittest.mock import patch
 import pytest
 
 from awb_server.session.ccmgr import CcMgrHost
-from awb_server.config import Settings
+from awb_server.core.config import Settings
 from awb_server.nodes.resource_snapshot import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
-from awb_server.rpc import RpcRouter
-from awb_server.store import AuthContext, Operator, Workspace
+from awb_server.app.rpc import RpcRouter
+from awb_server.core.store import AuthContext, Operator, Workspace
 
 
 class FakeProc:

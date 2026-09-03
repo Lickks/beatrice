@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from awb_server.nodes.node_ops import NodeOperations
-from awb_server.store import Store
+from awb_server.core.store import Store
 
 
 class _FakeCursor:

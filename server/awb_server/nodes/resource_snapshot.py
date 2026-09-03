@@ -11,8 +11,8 @@ from typing import Any
 
 from ..quota import disk as quota
 from ..session.ccmgr import CcMgrHost
-from ..config import Settings
-from ..store import Operator, Store
+from ..core.config import Settings
+from ..core.store import Operator, Store
 
 _CACHE_TTL_SEC = 2.0
 _SESSION_TIMEOUT_SEC = 0.8

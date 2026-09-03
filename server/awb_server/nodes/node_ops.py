@@ -8,8 +8,8 @@ from threading import Lock
 from typing import Any
 
 from ..admin.admin_service import AdminService
-from ..isolation import sanitize_unix_user
-from ..store import UNCHANGED, Operator, Store
+from ..core.isolation import sanitize_unix_user
+from ..core.store import UNCHANGED, Operator, Store
 
 log = logging.getLogger("awb.node-ops")
 
@@ -575,7 +575,7 @@ class NodeOperations:
         if "isolation" in scopes:
             userdel_ok = True
             if operator.unix_user:
-                from ..isolation import remove_unix_user
+                from ..core.isolation import remove_unix_user
 
                 userdel_ok = remove_unix_user(operator.unix_user)
             updated = self.store.set_operator_os_binding(

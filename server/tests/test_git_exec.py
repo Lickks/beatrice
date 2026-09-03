@@ -104,8 +104,8 @@ def test_resolve_exec_cwd_stays_inside_workspace(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(os.name == "nt", reason="operator_identity requires POSIX")
 def test_git_env_has_operator_home_and_no_agent_creds(tmp_path: Path) -> None:
-    from awb_server.config import Settings
-    from awb_server.store import Operator
+    from awb_server.core.config import Settings
+    from awb_server.core.store import Operator
 
     home = tmp_path / "home"
     home.mkdir()
@@ -140,8 +140,8 @@ def test_git_env_has_operator_home_and_no_agent_creds(tmp_path: Path) -> None:
 
 
 def test_run_git_exec_rejects_denied_argv_before_spawn(tmp_path: Path) -> None:
-    from awb_server.config import Settings
-    from awb_server.store import Operator
+    from awb_server.core.config import Settings
+    from awb_server.core.store import Operator
 
     op = Operator(
         id="op1",
@@ -161,8 +161,8 @@ def test_run_git_exec_rejects_denied_argv_before_spawn(tmp_path: Path) -> None:
 
 
 def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from awb_server.config import Settings
-    from awb_server.store import Operator
+    from awb_server.core.config import Settings
+    from awb_server.core.store import Operator
     import awb_server.git.git_exec as git_exec_mod
 
     class _Proc:
@@ -197,8 +197,8 @@ def test_run_git_exec_disables_new_session(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_run_git_exec_batch_one_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from awb_server.config import Settings
-    from awb_server.store import Operator
+    from awb_server.core.config import Settings
+    from awb_server.core.store import Operator
     import awb_server.git.git_exec as git_exec_mod
     import json
 
@@ -258,8 +258,8 @@ def test_run_git_exec_batch_one_sandbox(tmp_path: Path, monkeypatch: pytest.Monk
 def test_run_git_exec_batch_rejects_denied_before_spawn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from awb_server.config import Settings
-    from awb_server.store import Operator
+    from awb_server.core.config import Settings
+    from awb_server.core.store import Operator
     import awb_server.git.git_exec as git_exec_mod
 
     monkeypatch.setattr(

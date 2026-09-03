@@ -29,9 +29,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..config import Settings
-from ..isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
-from ..store import Operator
+from ..core.config import Settings
+from ..core.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
+from ..core.store import Operator
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -74,7 +74,7 @@ def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
     """Redact secret substrings in one NDJSON line (or leftover buffer)."""
     if not chunk or not secrets:
         return chunk
-    from ..secret_filter import redact_json_line
+    from ..core.secret_filter import redact_json_line
 
     nl = chunk.endswith(b"\n")
     try:
@@ -746,7 +746,7 @@ class CcMgrHost:
                     pass
 
         async def socket_to_ws() -> None:
-            from ..secret_filter import collect_secret_values
+            from ..core.secret_filter import collect_secret_values
 
             secrets = collect_secret_values()
             stats = _BridgeStats()

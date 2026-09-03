@@ -11,7 +11,7 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.resume_id import (  # noqa: E402
+from awb_server.core.resume_id import (  # noqa: E402
     is_real_claude_resume_id,
     normalize_claude_resume_id,
 )
