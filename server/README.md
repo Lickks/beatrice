@@ -20,9 +20,8 @@ python smoke_fs.py                    # SMOKE_FS_OK
 python -m pytest tests/test_isolation.py       # OS isolation unit
 python -m pytest tests/test_fs_isolation.py
 python -m pytest tests/test_admin_isolation.py
-# 仓库根：
-# python scripts/smoke_awb_os_isolation.py
-# python scripts/smoke_mvp_all.sh
+# 仓库根总闸：
+# bash scripts/smoke/smoke_mvp_all.sh
 ```
 
 ## Product chat

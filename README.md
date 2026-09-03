@@ -147,8 +147,8 @@ cd server && python -m awb_server --data-dir ../data --port 8788
 ### 自动化验收
 
 ```bash
-bash scripts/smoke_mvp_all.sh
-# Windows: pwsh scripts/smoke_mvp_all.ps1
+bash scripts/smoke/smoke_mvp_all.sh
+# Windows: pwsh scripts/smoke/smoke_mvp_all.ps1
 # 期望最后一行: SMOKE_MVP_ALL_OK
 ```
 
@@ -156,9 +156,9 @@ bash scripts/smoke_mvp_all.sh
 
 ```bash
 python server/smoke_fs.py                      # SMOKE_FS_OK
-python scripts/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
-python scripts/smoke_awb_hardening.py          # 吊销/回收
-node scripts/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
+python scripts/smoke/smoke_admin_api.py              # SMOKE_ADMIN_API_OK
+python scripts/smoke/smoke_awb_hardening.py          # 吊销/回收
+node scripts/smoke/smoke_awb_product_mode.mjs        # SMOKE_AWB_PRODUCT_MODE_OK
 ```
 
 ### 启动 Beatrice 桌面

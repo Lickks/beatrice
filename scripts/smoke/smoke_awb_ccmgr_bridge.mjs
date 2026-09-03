@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '..');
+const repoRoot = path.resolve(here, '..', '..');
 const require = createRequire(path.join(repoRoot, 'client', 'apps', 'desktop', 'package.json'));
 const { WebSocket } = require('ws');
 

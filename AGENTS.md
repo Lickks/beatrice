@@ -18,7 +18,8 @@
 | `docs/release/` | 发版说明、发版记录、各版本公告 JSON 与模板 |
 | `docs/incidents/` | 一次性事故存档（排查 / 热补手册），不是现行规范 |
 | `docs/adr/` `docs/protocol/` | 架构决策记录、RPC 协议。行为以代码为准，文档随后对齐 |
-| `scripts/` | 仓库级 smoke / e2e，`smoke_mvp_all` 是总闸 |
+| `scripts/smoke/` | 仓库级 smoke / e2e，`smoke_mvp_all` 是总闸 |
+| `scripts/migrate/` | 一次性数据迁移脚本，默认 dry-run |
 | `data/` | 本地运行数据（gitignore），勿把真实 token 提交进 git |
 
 ## 按需必读（改到对应领域前先读）
