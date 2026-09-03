@@ -17,7 +17,7 @@ vi.mock('../../terminal/shellResolver.js', () => ({
     installedShells.has(id) ? { id, command: `C:\\fake\\${id}.exe`, args: [], displayName: id } : null,
 }));
 
-import { decodeOutputBuffer } from '../../commands/builtins.js';
+import { decodeOutputBuffer } from '../../commands/decodeOutput.js';
 import {
   editHostFile,
   planShell,
