@@ -15,8 +15,8 @@
  */
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 
+import { claimFreeName } from '../../shared/attachmentNaming.js';
 import { createLogger } from '../logger.js';
 import * as cindyMediaBlobStore from '../cindy-media/blobStore.js';
 import * as imageCacheStore from '../imageCacheStore.js';
@@ -25,8 +25,10 @@ import {
   awbExtractArchive,
   awbCreateFolder,
   awbEnsureWorkspaceNamed,
+  awbListDir,
   getAwbUploadMaxBytes,
   getAwbClientOrThrow,
+  isAwbNotFoundError,
   parseAwbWorkdir,
 } from './fsBridge.js';
 import {
@@ -168,9 +170,18 @@ export function isControllerLocalAttachmentRef(ref: string): boolean {
   return false;
 }
 
+/**
+ * 上传名清洗:只去掉路径分隔符、控制字符和 Windows 非法字符(副本会被下载回
+ * 桌面),其余原样保留——中文 / 日文 / 西里尔文件名都要能活下来。
+ */
 function sanitizeBasename(name: string): string {
   const base = name.replace(/\\/g, '/').split('/').pop() || 'attachment.bin';
-  const cleaned = base.replace(/[^\w.\-()+@ ]+/g, '_').replace(/\s+/g, ' ').trim();
+  const cleaned = base
+    // eslint-disable-next-line no-control-regex
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/[. ]+$/, '')
+    .trim();
   return cleaned.slice(0, 120) || 'attachment.bin';
 }
 
@@ -253,18 +264,37 @@ async function resolveLocalBytes(
   return null;
 }
 
-function stagedRelPath(name: string): string {
-  const unique = `${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`;
-  return `${AWB_STAGED_UPLOAD_DIR}/${unique}_${sanitizeBasename(name)}`;
+/**
+ * `uploads/` 里已占用的名字。附件用原名落盘,重名时按 `名字 (2).ext` 让号——
+ * 用户和远端 Claude 看到的都得是那个文件本来的名字。整条消息只列一次目录。
+ */
+async function loadTakenUploadNames(workdir: string): Promise<Set<string>> {
+  try {
+    const entries = await awbListDir(workdir, AWB_STAGED_UPLOAD_DIR);
+    return new Set(entries.map((e) => e.name));
+  } catch (err) {
+    // uploads/ 还不存在是最常见的情况(工作区第一次收附件)。
+    if (!isAwbNotFoundError(err)) {
+      log.debug('listing uploads/ for name collision check failed; uploading under plain names', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return new Set();
+  }
+}
+
+function stagedRelPath(name: string, taken: Set<string>): string {
+  return `${AWB_STAGED_UPLOAD_DIR}/${claimFreeName(sanitizeBasename(name), taken)}`;
 }
 
 async function stageLocalDirectory(
   workdir: string,
   localDir: string,
   displayName: string,
+  taken: Set<string>,
 ): Promise<string> {
   const base = sanitizeBasename(displayName || path.basename(localDir) || 'folder');
-  const destRel = stagedRelPath(base);
+  const destRel = stagedRelPath(base, taken);
   const packed = await packLocalFolderToZip(localDir, {
     skipDirNames: FOLDER_ZIP_UPLOAD_SKIP_DIR_NAMES,
   });
@@ -314,6 +344,13 @@ export async function stageAwbLocalAttachments(
     if (workspaceAbsRoot !== undefined) return workspaceAbsRoot;
     workspaceAbsRoot = await resolveAwbWorkspaceAbsRoot(workdir);
     return workspaceAbsRoot;
+  };
+
+  // 只在真有附件要暂存时才列 uploads/;纯文本消息不多打一次 RPC。
+  let takenUploadNames: Set<string> | undefined;
+  const ensureTakenUploadNames = async (): Promise<Set<string>> => {
+    if (!takenUploadNames) takenUploadNames = await loadTakenUploadNames(workdir);
+    return takenUploadNames;
   };
 
   for (const raw of content) {
@@ -366,7 +403,12 @@ export async function stageAwbLocalAttachments(
             (typeof block.originalName === 'string' && block.originalName) ||
             (typeof block.name === 'string' && block.name) ||
             path.basename(localPath);
-          const relPath = await stageLocalDirectory(workdir, localPath, displayName);
+          const relPath = await stageLocalDirectory(
+            workdir,
+            localPath,
+            displayName,
+            await ensureTakenUploadNames(),
+          );
           const root = await ensureWorkspaceAbsRoot();
           const remotePath = toRemoteAgentPath(relPath, root);
           log.info('staged local directory into AWB workspace', {
@@ -424,7 +466,7 @@ export async function stageAwbLocalAttachments(
       );
     }
 
-    const relPath = stagedRelPath(resolved.name);
+    const relPath = stagedRelPath(resolved.name, await ensureTakenUploadNames());
     try {
       await awbUploadBytes(workdir, relPath, resolved.bytes, resolved.name);
     } catch (err) {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const awbUploadBytes = vi.hoisted(() => vi.fn());
+const awbListDir = vi.hoisted(() => vi.fn());
 const getAwbClientOrThrow = vi.hoisted(() => vi.fn());
 const resolveCindy = vi.hoisted(() => vi.fn());
 const resolveXdt = vi.hoisted(() => vi.fn());
@@ -17,6 +18,8 @@ vi.mock('../../logger.js', () => ({
 
 vi.mock('../fsBridge.js', () => ({
   awbUploadBytes,
+  awbListDir,
+  isAwbNotFoundError: (e: unknown) => (e as { code?: string } | null)?.code === 'NOT_FOUND',
   awbEnsureWorkspaceNamed: vi.fn(async () => {}),
   AWB_UPLOAD_MAX_BYTES: 100 * 1024 * 1024,
   getAwbUploadMaxBytes: vi.fn(async () => 100 * 1024 * 1024),
@@ -88,6 +91,8 @@ describe('isControllerLocalAttachmentRef', () => {
 describe('stageAwbLocalAttachments', () => {
   beforeEach(() => {
     awbUploadBytes.mockReset();
+    awbListDir.mockReset();
+    awbListDir.mockResolvedValue([]);
     getAwbClientOrThrow.mockReset();
     resolveCindy.mockReset();
     resolveXdt.mockReset();
@@ -126,7 +131,7 @@ describe('stageAwbLocalAttachments', () => {
     expect(awbUploadBytes).toHaveBeenCalledTimes(1);
     const [workdir, relPath, bytes, name] = awbUploadBytes.mock.calls[0]!;
     expect(workdir).toBe('awb://beatrice');
-    expect(relPath).toMatch(/^uploads\/.+_shot\.png$/);
+    expect(relPath).toBe('uploads/shot.png');
     expect(Buffer.from(bytes).toString()).toBe('PNGDATA');
     expect(name).toBe('shot.png');
 
@@ -190,7 +195,7 @@ describe('stageAwbLocalAttachments', () => {
 
     expect(awbUploadBytes).toHaveBeenCalledTimes(1);
     const [, relPath, bytes] = awbUploadBytes.mock.calls[0]!;
-    expect(relPath).toMatch(/^uploads\/.+_annotated-1\.png$/);
+    expect(relPath).toBe('uploads/annotated-1.png');
     expect(Buffer.from(bytes).toString()).toBe('BURNED');
     if (typeof result === 'string' || typeof result.content === 'string') {
       throw new Error('expected block message');
@@ -235,6 +240,67 @@ describe('stageAwbLocalAttachments', () => {
     expect(file?.path).toBe(
       '/data/operators/bob/workspaces/beatrice/uploads/note.md',
     );
+  });
+
+  it('keeps non-ASCII filenames intact', async () => {
+    resolveCindy.mockReturnValue({
+      absPath: '/tmp/x.png',
+      mimeType: 'image/png',
+      hash: 'a'.repeat(64),
+    });
+    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+
+    await stageAwbLocalAttachments('awb://beatrice', {
+      type: 'user',
+      content: [
+        {
+          type: 'image',
+          path: 'cindy-media://blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png',
+          mimeType: 'image/png',
+          originalName: '截图 2026.png',
+        },
+      ],
+    });
+
+    expect(awbUploadBytes.mock.calls[0]![1]).toBe('uploads/截图 2026.png');
+  });
+
+  it('numbers around names already taken in uploads/ and within the same message', async () => {
+    awbListDir.mockResolvedValue([{ name: 'shot.png', type: 'file', size: 1, mtimeMs: 0 }]);
+    resolveCindy.mockReturnValue({
+      absPath: '/tmp/x.png',
+      mimeType: 'image/png',
+      hash: 'a'.repeat(64),
+    });
+    readFile.mockResolvedValue(Buffer.from('PNGDATA'));
+
+    const block = {
+      type: 'image' as const,
+      path: 'cindy-media://blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png',
+      mimeType: 'image/png',
+      originalName: 'shot.png',
+    };
+    await stageAwbLocalAttachments('awb://beatrice', {
+      type: 'user',
+      content: [block, { ...block }],
+    });
+
+    // uploads/shot.png 已存在 → 两个附件各自让号,谁都不覆盖谁。
+    expect(awbUploadBytes.mock.calls.map((c: unknown[]) => c[1])).toEqual([
+      'uploads/shot (2).png',
+      'uploads/shot (3).png',
+    ]);
+    // 目录只列一次。
+    expect(awbListDir).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not list uploads/ when the message has nothing to stage', async () => {
+    await stageAwbLocalAttachments('awb://beatrice', {
+      type: 'user',
+      content: [{ type: 'text', text: '没有附件' }],
+    });
+
+    expect(awbListDir).not.toHaveBeenCalled();
   });
 
   it('throws when upload fails', async () => {
