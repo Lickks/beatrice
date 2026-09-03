@@ -159,16 +159,41 @@ describe('SshPool', () => {
 
   it('never re-runs a command when the connection drops', async () => {
     const { pool, clients } = makePool();
-    // Warm the pool, then make every exec look like a mid-command disconnect.
+    // Warm the pool, then make every exec look like a mid-command disconnect
+    // (a dropped socket, not a refused channel — those are queued, not retried).
     await pool.withClient(HOST, async () => 'warm');
-    clients[0].onExec = () => new Error('Channel open failure');
+    clients[0].onExec = () => new Error('read ECONNRESET');
 
-    await expect(pool.exec(HOST, 'git push', { timeoutMs: 1000 })).rejects.toThrow(
-      /Channel open failure/,
-    );
+    await expect(pool.exec(HOST, 'git push', { timeoutMs: 1000 })).rejects.toThrow(/ECONNRESET/);
 
     // One attempt only: retrying could push twice and report a single success.
     expect(clients[0].execCalls).toBe(1);
+    expect(clients).toHaveLength(1);
+    pool.closeAll();
+  });
+
+  it('waits for a channel slot instead of failing when sshd is at MaxSessions', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm');
+
+    // sshd refuses the first two channel opens, then a slot frees up.
+    let refusals = 2;
+    clients[0].onExec = () => {
+      if (refusals > 0) {
+        refusals -= 1;
+        return new Error('(SSH) Channel open failure: open failed');
+      }
+      const stream = new HangingStream();
+      queueMicrotask(() => stream.emit('close', 0));
+      return stream;
+    };
+
+    const res = await pool.exec(HOST, 'ls', { timeoutMs: 5000 });
+
+    expect(res.exitCode).toBe(0);
+    expect(clients[0].execCalls).toBe(3);
+    // A full channel table is not a broken connection — it must survive.
+    expect(pool.size()).toBe(1);
     expect(clients).toHaveLength(1);
     pool.closeAll();
   });

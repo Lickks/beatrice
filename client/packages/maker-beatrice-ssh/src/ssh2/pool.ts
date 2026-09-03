@@ -54,15 +54,36 @@ export interface SshPoolOptions {
   connect?: (host: HostEntry, secret?: string) => Promise<Client>;
 }
 
+/**
+ * sshd refused to open another channel on a healthy connection — `MaxSessions`
+ * (default 10) is full. Distinct from a lost connection in both directions:
+ * the connection must NOT be evicted, and the command definitively never
+ * started, so waiting for a free slot is safe.
+ */
+function isChannelExhausted(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /channel open failure|open failed|resource shortage|administratively prohibited/i.test(
+    msg,
+  );
+}
+
 /** Thrown operations get one retry; this marks the ones worth retrying. */
 function isConnectionLost(err: unknown): boolean {
+  if (isChannelExhausted(err)) return false;
   if (err instanceof SshDiagError) {
     // Auth and host-key failures are terminal — retrying just fails slower.
     return err.code === 'SSH_CONNECT_FAILED';
   }
   const msg = err instanceof Error ? err.message : String(err ?? '');
-  return /not connected|closed|ECONNRESET|EPIPE|channel open failure/i.test(msg);
+  return /not connected|closed|ECONNRESET|EPIPE/i.test(msg);
 }
+
+/** How long to wait between attempts when every channel slot is taken. */
+const CHANNEL_RETRY_MS = 100;
+/** Cap on waiting for a slot, so a saturated host fails loudly, not silently. */
+const CHANNEL_WAIT_BUDGET_MS = 30_000;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export class SshPool {
   private readonly entries = new Map<string, PoolEntry>();
@@ -238,22 +259,42 @@ export class SshPool {
    * directory is safe to repeat; running a command is not. The caller gets the
    * connection error and decides.
    */
-  exec(
+  async exec(
     host: HostEntry,
     command: string,
     opts: { input?: string; maxOutputBytes?: number; timeoutMs?: number; secret?: string } = {},
   ): Promise<SshExecResult> {
-    return this.withClient(
-      host,
-      (client) =>
-        runExec(client, command, {
-          input: opts.input,
-          maxOutputBytes: opts.maxOutputBytes,
-          timeoutMs: opts.timeoutMs,
-        }),
-      opts.secret,
-      { retryOnConnectionLost: false },
-    );
+    // Real clock: `now` is injectable for the reaper's tests, and a frozen
+    // clock here would turn a saturated host into an infinite loop.
+    const waitBudgetMs = Math.min(opts.timeoutMs ?? CHANNEL_WAIT_BUDGET_MS, CHANNEL_WAIT_BUDGET_MS);
+    const waitUntil = Date.now() + waitBudgetMs;
+    for (;;) {
+      try {
+        return await this.withClient(
+          host,
+          (client) =>
+            runExec(client, command, {
+              input: opts.input,
+              maxOutputBytes: opts.maxOutputBytes,
+              timeoutMs: opts.timeoutMs,
+            }),
+          opts.secret,
+          { retryOnConnectionLost: false },
+        );
+      } catch (err) {
+        // Sharing one connection means sharing its channel budget. Queue for a
+        // slot rather than failing: before pooling, each command brought its
+        // own connection and this ceiling did not exist.
+        if (!isChannelExhausted(err)) throw err;
+        if (Date.now() >= waitUntil) {
+          throw new SshDiagError(
+            'SSH_CONNECT_FAILED',
+            `no free SSH channel on ${host.id} after ${waitBudgetMs}ms — too many commands running at once (sshd MaxSessions). Run fewer in parallel, or background the long ones.`,
+          );
+        }
+        await sleep(CHANNEL_RETRY_MS);
+      }
+    }
   }
 
   /** Convenience: run `fn` against the pooled connection's SFTP session. */
