@@ -195,6 +195,7 @@ import {
   updateMessageContent,
 } from '../localDb/ipc/messages.js';
 import { invalidateWorkersByLeadSingleFlight } from '../localDb/ipc/orcaWorkerListSingleFlight.js';
+import { sessionExportBaseName } from '../localDb/ipc/session-share.js';
 import { messageToCamel } from '../localDb/mapper.js';
 import { visibleMessageTextForConversationSearch } from '../localDb/conversationSearch.pure.js';
 import { buildReviewPrompt } from '../reviewer/reviewPrompt.js';
@@ -13961,7 +13962,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 主进程弹原生保存对话框选落盘位置(renderer 只发起,不碰文件系统)。
     const parent =
       BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined;
-    const defaultPath = path.join(app.getPath('documents'), 'cindy-session.html');
+    // 默认名用会话标题(与会话分享导出同一套清洗):导出多个会话后还能分得清
+    // 哪个是哪个。
+    const defaultPath = path.join(
+      app.getPath('documents'),
+      `${await sessionExportBaseName(sessionId)}.html`,
+    );
     const picked = await dialog.showSaveDialog(parent!, {
       title: 'Export session to HTML',
       defaultPath,

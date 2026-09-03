@@ -81,9 +81,8 @@ export function registerSessionShareIpc(): void {
 
       const targetWin = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
       if (!targetWin) return { status: 'canceled' };
-      const title = await readSessionTitle(sessionId);
       const result = await dialog.showSaveDialog(targetWin, {
-        defaultPath: `${sanitizeFilename(title)}${SHARE_FILE_EXT}`,
+        defaultPath: `${await sessionExportBaseName(sessionId)}${SHARE_FILE_EXT}`,
         filters: [{ name: `${BRAND_NAME} Session Share`, extensions: [SHARE_FILE_EXT.slice(1)] }],
       });
       if (result.canceled || !result.filePath) return { status: 'canceled' };
@@ -282,6 +281,11 @@ async function readSessionTitle(sessionId: string): Promise<string> {
     [sessionId],
   );
   return row?.title || 'session';
+}
+
+/** 会话导出的默认文件名主干(不含扩展名):会话标题清洗后的结果。 */
+export async function sessionExportBaseName(sessionId: string): Promise<string> {
+  return sanitizeFilename(await readSessionTitle(sessionId));
 }
 
 /** 标题转安全文件名:去掉两端空白与路径/非法字符,过长截断,空了兜底。 */
