@@ -7,7 +7,7 @@
  * dropdown must list them from Server instead of the local recent table.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FolderPickerOption } from '@/components/new-chat/FolderPickerPopover';
 import { createLogger } from '@/lib/logger';
@@ -98,11 +98,15 @@ export function isAwbForeignUserWorkspace(input: {
   return !input.listedNames.includes(name);
 }
 
+/**
+ * 刷新时机全部由事件驱动:导入本地文件夹(进度事件)、删除工作区与 learn 工作区
+ * 建/删(main 的 `broadcastAwbWorkspaceChanged` 走 awb:changed)。列表按账号,与
+ * 会话无关 —— 不要再加「切会话重拉一次」那种轮询,它没有对应的变化源。
+ */
 export function useAwbWorkspaceProjects(enabled = true): {
   projects: AwbWorkspaceProjectOption[];
   status: AwbWorkspaceProjectsStatus;
   error: string | null;
-  retry: () => void;
 } {
   // Product mode is the only consumer that needs Server workspaces as the
   // primary project list; keep the hook no-op when disabled so non-product
@@ -116,10 +120,6 @@ export function useAwbWorkspaceProjects(enabled = true): {
   const [retryNonce, setRetryNonce] = useState(0);
   const requestIdRef = useRef(0);
   const hasRowsRef = useRef(false);
-
-  const retry = useCallback(() => {
-    setRetryNonce((n) => n + 1);
-  }, []);
 
   useEffect(() => {
     if (!active) {
@@ -190,7 +190,8 @@ export function useAwbWorkspaceProjects(enabled = true): {
     });
   }, [active]);
 
-  // Profile import/clear should re-list (or empty) workspaces.
+  // Profile import/clear 与 Server 侧工作区增删(learn 建/删、删除工作区)共用这条
+  // 通道 —— main 的 broadcastAwbWorkspaceChanged 也走 awb:changed。
   useEffect(() => {
     if (!active) return undefined;
     const api = window.electronAPI?.awb;
@@ -202,7 +203,7 @@ export function useAwbWorkspaceProjects(enabled = true): {
 
   const projects = useMemo(() => toAwbWorkspaceProjectOptions(names), [names]);
 
-  return { projects, status, error, retry };
+  return { projects, status, error };
 }
 
 // Keep AWB_REMOTE_HOST_ID referenced so callers can pair path + host consistently.

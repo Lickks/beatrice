@@ -1587,13 +1587,6 @@ export function CCAgentSessionView({
    */
   const usesAwbNodeCatalog = awbBackedSession;
   const awbProjects = useAwbWorkspaceProjects(isAwbSession);
-  // 新建 learn-* / 删除临时工作区都发生在 Main/Server，不经过项目导入事件。
-  // 每次切会话或 workingDir 变化重拉一次，避免新建时误判只读，也避免删除后
-  // 继续沿用旧列表让输入框保持可用。
-  useEffect(() => {
-    if (!isAwbSession || !session?.workingDir) return;
-    awbProjects.retry();
-  }, [isAwbSession, sessionId, session?.workingDir, awbProjects.retry]);
   const awbWorkspaceForeign = useMemo(() => {
     if (!isAwbSession) return false;
     return isAwbForeignUserWorkspace({
