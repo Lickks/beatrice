@@ -54,6 +54,7 @@ import type { ChatDisplaySnapshot } from '@/components/chat/ChatDisplaySnapshotC
 import type { AttachedFile, MentionedResource } from '@/lib/fileTypes';
 import type { PastedTextRange, SlashCommandRange } from '@/lib/imageRef';
 import type { AgentInputReference } from '@cindy/maker-shared/agent-input-projection';
+import { computeAgentBusy } from '@/lib/agentBusy';
 import { createLogger } from '@/lib/logger';
 import { isRemoteSessionSticky } from '@/lib/makerTransport';
 import type { UsageLimitRecoveryHint } from '@/lib/usageLimitRecovery';
@@ -745,13 +746,16 @@ export function useCCAgentChat(
   // 这个窗口里 SDK 可能已经上报 done / isRunning=false；只看运行态会把 Stop
   // 换成不可用的 Send，用户就失去取消这次插话的入口。
   const hasPendingSteer = lightState.steeringQueueClientIds.length > 0;
-  const isAgentBusy =
-    lightState.isStreaming ||
-    lightState.agentStatus.isRunning ||
-    hasPendingSteer ||
+  const isAgentBusy = computeAgentBusy({
+    isStreaming: lightState.isStreaming,
+    isRunning: lightState.agentStatus.isRunning,
+    hasPendingSteer,
     // 唤醒桥接与 wake 任务的空窗折算(含远程会话豁免)统一在 hasBackgroundAgentWork 里。
-    (sessionId != null && makerChatStore.hasBackgroundAgentWork(sessionId)) ||
-    (pendingQueueLength > 0 && !lightState.queuePaused);
+    hasBackgroundWork: sessionId != null && makerChatStore.hasBackgroundAgentWork(sessionId),
+    pendingQueueLength,
+    queuePaused: lightState.queuePaused,
+    errorRetryText: lightState.errorRetryText,
+  });
 
   const setQueueExpanded = useCallback(
     (expanded: boolean) => {
