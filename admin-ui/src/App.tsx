@@ -10,7 +10,8 @@ import NodeDetailPage from "./pages/NodeDetailPage";
 import ResourcesPage from "./pages/ResourcesPage";
 import ClientReleasesPage from "./pages/ClientReleasesPage";
 import ClientLogsPage from "./pages/ClientLogsPage";
-import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconUsage, IconUsers } from "./icons";
+import CompliancePage from "./pages/CompliancePage";
+import { IconBrand, IconBox, IconDownload, IconLogout, IconServer, IconSettings, IconStop, IconUsage, IconUsers } from "./icons";
 
 function Shell({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -35,6 +36,10 @@ function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/usage">
             <IconUsage />
             用量
+          </NavLink>
+          <NavLink to="/compliance">
+            <IconStop />
+            合规审查
           </NavLink>
           <NavLink to="/resources">
             <IconServer />
@@ -106,6 +111,14 @@ export default function App() {
         element={
           <Private>
             <NodeDetailPage />
+          </Private>
+        }
+      />
+      <Route
+        path="/compliance"
+        element={
+          <Private>
+            <CompliancePage />
           </Private>
         }
       />

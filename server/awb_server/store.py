@@ -22,7 +22,7 @@ from pymysql.err import IntegrityError, OperationalError
 _TZ = ZoneInfo("Asia/Shanghai")
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 3
 
 
 def _now() -> str:
