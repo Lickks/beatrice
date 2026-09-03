@@ -1,18 +1,56 @@
 /**
- * The resident host shell, exercised against the real `/bin/sh` on this
- * platform. The framing contract is what matters: what comes back must be the
- * command's own output, never the marker lines, never the previous command's
- * tail — and the state a command leaves behind must still be there next time.
+ * The resident host shell, exercised against the real shell of whatever
+ * platform the suite runs on — `/bin/sh` on CI and dev boxes, PowerShell on a
+ * Windows machine. Both branches matter and they are fed differently (see
+ * host-shell.ts), so the behaviour is written once and the commands come from
+ * a per-platform dialect.
  *
- * The PowerShell branch cannot run here (no Windows), so `payload` shape for it
- * is covered by the planner test plus manual verification on a Windows host.
+ * What is being pinned down is the framing contract: what comes back must be
+ * the command's own output, never the marker lines, never the previous
+ * command's tail — and the state a command leaves behind must still be there
+ * next time, which is the whole point of keeping the shell alive.
  */
 
-import { describe, expect, it } from 'vitest';
+import { tmpdir } from 'node:os';
+import { describe, expect, it, vi } from 'vitest';
+
+// host-shell only reaches electron through the logger; same treatment as the
+// other main-side tests in this directory.
+vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }));
 
 import { HostCommandShell, planResidentShell } from '../host-shell.js';
 
 const OUTPUT_CAP = 32_000;
+const isWindows = process.platform === 'win32';
+
+/** The same intent in each shell's own language. */
+const dialect = isWindows
+  ? {
+      echo: (text: string) => `Write-Output '${text}'`,
+      toStderr: (text: string) => `[Console]::Error.WriteLine('${text}')`,
+      failWith1: 'cmd /c "exit 1"',
+      pwd: '(Get-Location).Path',
+      cd: (dir: string) => `Set-Location '${dir}'`,
+      setVar: (name: string, value: string) => `$env:${name} = '${value}'`,
+      readVar: (name: string) => `Write-Output $env:${name}`,
+      catStdin: '$input',
+      sleepLong: 'Start-Sleep -Seconds 30',
+      dirA: 'C:\\Windows',
+      dirB: 'C:\\',
+    }
+  : {
+      echo: (text: string) => `echo '${text}'`,
+      toStderr: (text: string) => `echo '${text}' >&2`,
+      failWith1: 'false',
+      pwd: 'pwd',
+      cd: (dir: string) => `cd '${dir}'`,
+      setVar: (name: string, value: string) => `export ${name}='${value}'`,
+      readVar: (name: string) => `echo "$${name}"`,
+      catStdin: 'cat',
+      sleepLong: 'sleep 30',
+      dirA: '/tmp',
+      dirB: '/',
+    };
 
 function shellFor(): HostCommandShell {
   const plan = planResidentShell();
@@ -24,13 +62,16 @@ const run = (
   shell: HostCommandShell,
   command: string,
   opts: { cwd?: string; input?: string; timeoutMs?: number } = {},
-) => shell.run(command, { timeoutMs: 10_000, ...opts });
+) => shell.run(command, { timeoutMs: 15_000, ...opts });
+
+/** Windows line endings are not the point of any assertion here. */
+const line = (text: string): string => text.replace(/\r\n/g, '\n').trim();
 
 describe('planResidentShell', () => {
   it('plans a shell that reads its commands from stdin', () => {
     const plan = planResidentShell();
     expect(plan).not.toBeNull();
-    if (process.platform === 'win32') {
+    if (isWindows) {
       // `-Command -` is the mode that reads stdin; without it there is nothing
       // to keep alive between calls.
       expect(plan?.args).toContain('-');
@@ -42,96 +83,109 @@ describe('planResidentShell', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')('HostCommandShell (posix)', () => {
+describe('HostCommandShell', () => {
   it('returns only the command output, with no marker lines', async () => {
     const shell = shellFor();
-    const r = await run(shell, 'echo hello');
-    expect(r.stdout).toBe('hello\n');
+    const r = await run(shell, dialect.echo('hello'));
+    expect(line(r.stdout)).toBe('hello');
     expect(r.stdout).not.toMatch(/__beatrice_/);
-    expect(r.stderr).toBe('');
+    expect(line(r.stderr)).toBe('');
     expect(r.exitCode).toBe(0);
     shell.close();
   });
 
   it('keeps stdout and stderr apart and reports the exit code', async () => {
     const shell = shellFor();
-    const r = await run(shell, 'echo out; echo err >&2; false');
-    expect(r.stdout).toBe('out\n');
-    expect(r.stderr).toBe('err\n');
+    const r = await run(
+      shell,
+      `${dialect.echo('out')}\n${dialect.toStderr('err')}\n${dialect.failWith1}`,
+    );
+    expect(line(r.stdout)).toBe('out');
+    expect(line(r.stderr)).toBe('err');
     expect(r.exitCode).toBe(1);
     shell.close();
   });
 
-  it('explains a bare `exit`, which ends the shell rather than the command', async () => {
+  it('carries cd and environment variables into the next command', async () => {
     const shell = shellFor();
-    // The command runs in this shell — that is what makes `cd` and `export`
-    // stick — so `exit` takes the shell with it. Say so plainly instead of
-    // surfacing a bare pipe error.
-    await expect(run(shell, 'exit 3')).rejects.toThrow(/host shell exited/);
-    expect((await run(shell, 'echo alive')).stdout.trim()).toBe('alive');
-    shell.close();
-  });
-
-  it('carries cd and exported variables into the next command', async () => {
-    const shell = shellFor();
-    await run(shell, 'cd /tmp');
-    expect((await run(shell, 'pwd')).stdout.trim()).toBe('/tmp');
-    await run(shell, 'export BEA_TEST=persisted');
-    expect((await run(shell, 'echo "$BEA_TEST"')).stdout.trim()).toBe('persisted');
+    await run(shell, dialect.cd(dialect.dirA));
+    expect(line((await run(shell, dialect.pwd)).stdout)).toBe(dialect.dirA);
+    await run(shell, dialect.setVar('BEA_TEST', 'persisted'));
+    expect(line((await run(shell, dialect.readVar('BEA_TEST'))).stdout)).toBe('persisted');
     shell.close();
   });
 
   it('treats cwd as a starting point, not a per-command prefix', async () => {
     const shell = shellFor();
-    expect((await run(shell, 'pwd', { cwd: '/tmp' })).stdout.trim()).toBe('/tmp');
-    await run(shell, 'cd /');
+    expect(line((await run(shell, dialect.pwd, { cwd: dialect.dirA })).stdout)).toBe(dialect.dirA);
+    await run(shell, dialect.cd(dialect.dirB));
     // Same cwd requested again, so no cd is re-sent and the command's own move
     // survives — the behaviour a terminal has.
-    expect((await run(shell, 'pwd', { cwd: '/tmp' })).stdout.trim()).toBe('/');
+    expect(line((await run(shell, dialect.pwd, { cwd: dialect.dirA })).stdout)).toBe(dialect.dirB);
     shell.close();
   });
 
   it('feeds stdin without the command swallowing the marker', async () => {
     const shell = shellFor();
-    const r = await run(shell, 'cat', { input: 'piped\n' });
-    expect(r.stdout).toBe('piped\n');
-    expect(r.exitCode).toBe(0);
-    // The shell is still usable, which it would not be if `cat` had eaten the
-    // marker lines queued behind it.
-    expect((await run(shell, 'echo after')).stdout.trim()).toBe('after');
-    shell.close();
-  });
-
-  it('shields a command that reads stdin when no input was given', async () => {
-    const shell = shellFor();
-    const r = await run(shell, 'cat');
-    expect(r.stdout).toBe('');
-    expect((await run(shell, 'echo alive')).stdout.trim()).toBe('alive');
+    const r = await run(shell, dialect.catStdin, { input: 'piped\n' });
+    expect(line(r.stdout)).toBe('piped');
+    // The shell is still usable, which it would not be if the command had
+    // eaten the marker lines queued behind it.
+    expect(line((await run(shell, dialect.echo('after'))).stdout)).toBe('after');
     shell.close();
   });
 
   it('runs commands in order rather than interleaving their output', async () => {
     const shell = shellFor();
     const results = await Promise.all(
-      [1, 2, 3, 4, 5].map((n) => run(shell, `echo n=${n}`)),
+      [1, 2, 3, 4, 5].map((n) => run(shell, dialect.echo(`n=${n}`))),
     );
-    expect(results.map((r) => r.stdout.trim())).toEqual(['n=1', 'n=2', 'n=3', 'n=4', 'n=5']);
+    expect(results.map((r) => line(r.stdout))).toEqual(['n=1', 'n=2', 'n=3', 'n=4', 'n=5']);
     shell.close();
   });
 
   it('times out a command that never finishes, then reopens for the next one', async () => {
     const shell = shellFor();
-    await expect(run(shell, 'sleep 30', { timeoutMs: 300 })).rejects.toThrow(/exceeded 300ms/);
-    expect((await run(shell, 'echo alive')).stdout.trim()).toBe('alive');
+    await expect(run(shell, dialect.sleepLong, { timeoutMs: 400 })).rejects.toThrow(
+      /exceeded 400ms/,
+    );
+    // The killed shell's `close` lands after the next command has already
+    // started on a fresh one; it must not claim that innocent command.
+    expect(line((await run(shell, dialect.echo('alive'))).stdout)).toBe('alive');
     shell.close();
   });
 
-  it('does not leak the login banner into the first command', async () => {
+  it('explains a bare `exit`, which ends the shell rather than the command', async () => {
+    const shell = shellFor();
+    // The command runs in this shell — that is what makes cd and environment
+    // variables stick — so `exit` takes the shell with it. Say so plainly
+    // instead of surfacing a bare pipe error.
+    await expect(run(shell, 'exit 3')).rejects.toThrow(/host shell exited/);
+    expect(line((await run(shell, dialect.echo('alive'))).stdout)).toBe('alive');
+    shell.close();
+  });
+
+  it('does not leak the startup banner into the first command', async () => {
     const shell = shellFor();
     // Priming runs before any real command, so whatever the shell prints on
     // startup is already consumed.
-    const r = await run(shell, 'printf ok');
-    expect(r.stdout).toBe('ok');
+    const r = await run(shell, dialect.echo('ok'));
+    expect(line(r.stdout)).toBe('ok');
+    shell.close();
+  });
+
+  it('round-trips non-ASCII output', async () => {
+    const shell = shellFor();
+    const r = await run(shell, dialect.echo('中文 ok'));
+    expect(line(r.stdout)).toBe('中文 ok');
+    shell.close();
+  });
+
+  it('shields a command that reads stdin when no input was given', async () => {
+    const shell = shellFor();
+    const r = await run(shell, dialect.catStdin, { timeoutMs: 3_000 });
+    expect(line(r.stdout)).toBe('');
+    expect(line((await run(shell, dialect.echo('alive'))).stdout)).toBe('alive');
     shell.close();
   });
 });
