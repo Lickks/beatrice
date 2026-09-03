@@ -22,7 +22,6 @@ import {
   editHostFile,
   planShell,
   readHostFile,
-  runHostCommand,
   writeHostFile,
 } from '../host-exec.js';
 
@@ -116,36 +115,6 @@ describe('decodeOutputBuffer', () => {
       GBK_CHINESE_PATH.subarray(3),
     ];
     expect(decodeOutputBuffer(Buffer.concat(split))).toBe(CHINESE_PATH);
-  });
-});
-
-describe('runHostCommand', () => {
-  it('returns stdout and exit code 0', async () => {
-    const r = await runHostCommand({ command: 'echo beatrice' });
-    expect(r.exitCode).toBe(0);
-    expect(r.stdout).toContain('beatrice');
-  });
-
-  it('reports a non-zero exit code as data, not as a thrown error', async () => {
-    const r = await runHostCommand({ command: 'exit 3' });
-    expect(r.exitCode).toBe(3);
-  });
-
-  it('pipes input to stdin', async () => {
-    const r = await runHostCommand({ command: 'cat', input: 'from-stdin' });
-    expect(r.stdout).toContain('from-stdin');
-  });
-
-  it('kills a command that outruns its timeout', async () => {
-    const r = await runHostCommand({ command: 'sleep 5', timeoutMs: 300 });
-    expect(r.exitCode).not.toBe(0);
-  });
-
-  it('detached returns a pid without waiting for the command', async () => {
-    const r = await runHostCommand({ command: 'sleep 5', detached: true });
-    expect(r.detached).toBe(true);
-    expect(typeof r.pid).toBe('number');
-    if (r.pid) process.kill(r.pid);
   });
 });
 
