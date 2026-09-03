@@ -76,16 +76,32 @@ describe('buildFtsMatch', () => {
     expect(buildFtsMatch('-*:()')).toBeNull();
   });
 
-  it('CJK 连续串作为整体 token(unicode61 分词特性)', () => {
-    expect(buildFtsMatch('登录报错')).toBe('"登录报错"');
+  it('CJK 整句切成滑动 3 字窗口(整句子串匹配过严, 命中率靠窗口 OR 撑)', () => {
+    expect(buildFtsMatch('登录报错')).toBe('"登录报" OR "录报错"');
   });
 
-  it('中英混合: 各自成 token', () => {
-    expect(buildFtsMatch('修复 login 问题')).toBe('"修复" OR "login" OR "问题"');
+  it('CJK 句中片段可召回 —— 这正是 unicode61 整句一个 token 搜不到的场景', () => {
+    const match = buildFtsMatch('以后别再这样')!;
+    expect(match.split(' OR ')).toContain('"以后别"');
   });
 
-  it('token 数封顶 32, 防超长 MATCH', () => {
-    const many = Array.from({ length: 50 }, (_, i) => `t${i}`).join(' ');
+  it('粘连的中英混排按书写系统切开, 拉丁片段整段保留', () => {
+    // unicode61 下「通过vpn隧道」是一个 token, "vpn" 搜不到
+    expect(buildFtsMatch('通过vpn隧道')).toBe('"vpn"');
+  });
+
+  it('中英混合: 拉丁词整段, 中文切窗口', () => {
+    expect(buildFtsMatch('修复 login 报错原因')).toBe('"login" OR "报错原" OR "错原因"');
+  });
+
+  it('短于 3 码点的片段丢弃(trigram 查不了), 全丢则 null', () => {
+    // "修复" / "问题" 都是 2 字, 只剩 login
+    expect(buildFtsMatch('修复 login 问题')).toBe('"login"');
+    expect(buildFtsMatch('PR CI')).toBeNull();
+  });
+
+  it('片段数封顶 32, 防超长 MATCH', () => {
+    const many = Array.from({ length: 50 }, (_, i) => `tok${i}`).join(' ');
     const out = buildFtsMatch(many)!;
     expect(out.split(' OR ')).toHaveLength(32);
   });

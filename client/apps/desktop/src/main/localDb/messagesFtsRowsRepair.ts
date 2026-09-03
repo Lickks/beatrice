@@ -2,8 +2,22 @@ import type Database from 'better-sqlite3';
 
 const FTS_ROLE_WHITELIST = "('user', 'assistant', 'ask_user', 'plan_review')";
 
+/**
+ * 与 0095 migration 必须逐字一致 —— 这里建的表和那边建的表是同一张。
+ * trigram 支持子串匹配, 中文没有词边界也查得动(unicode61 会把整句当一个 token)。
+ */
+const FTS_TOKENIZE = 'trigram';
+
 function tableExists(db: Database.Database, name: string): boolean {
   return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).get(name);
+}
+
+/** 现存 messages_fts 是否已经用当前分词器建的; 否则内容再对也得重建。 */
+function ftsTokenizerCurrent(db: Database.Database): boolean {
+  const row = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='messages_fts'`)
+    .get() as { sql?: string } | undefined;
+  return typeof row?.sql === 'string' && row.sql.includes(`tokenize='${FTS_TOKENIZE}'`);
 }
 
 function isConstraintError(error: unknown): boolean {
@@ -34,7 +48,7 @@ function rebuildFts(db: Database.Database): void {
       session_id UNINDEXED,
       role UNINDEXED,
       content,
-      tokenize='porter unicode61'
+      tokenize='${FTS_TOKENIZE}'
     );
   `);
   db.exec(`
@@ -173,7 +187,13 @@ export function repairMessagesFtsRows(db: Database.Database): void {
     createRowsTable(db);
     if (!tableExists(db, 'messages')) return;
 
-    if (!tableExists(db, 'messages_fts') || !reuseExistingFtsRows(db)) rebuildFts(db);
+    if (
+      !tableExists(db, 'messages_fts') ||
+      !ftsTokenizerCurrent(db) ||
+      !reuseExistingFtsRows(db)
+    ) {
+      rebuildFts(db);
+    }
     createTriggers(db);
   });
   run();

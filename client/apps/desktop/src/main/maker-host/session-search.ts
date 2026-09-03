@@ -18,6 +18,7 @@
 
 import type { SessionSearchOptions, SessionSearchHit, SessionSearchFn } from '@cindy/mcps';
 
+import { buildFtsMatch } from '../localDb/chatHistorySearch.pure.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
 
@@ -32,7 +33,10 @@ export const searchSessionsFn: SessionSearchFn = async (
 ): Promise<SessionSearchHit[]> => {
   if (!query || query.trim().length === 0) return [];
   const limit = Math.max(1, Math.min(opts.limit ?? DEFAULT_LIMIT, 50));
-  const escapedQuery = `"${query.trim().replace(/"/g, '""')}"`;
+  // 与 chatHistorySearch 的 FTS arm 共用一个构造器 —— 同一张 trigram 索引, 整串引号包裹
+  // 会退化成"整条 query 必须原样出现"的子串匹配, 自然语言 query 基本必然落空。
+  const escapedQuery = buildFtsMatch(query);
+  if (!escapedQuery) return [];
 
   try {
     getDbClient();

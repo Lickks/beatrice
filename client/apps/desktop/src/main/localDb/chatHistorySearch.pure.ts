@@ -50,17 +50,51 @@ export function fuseRRF(
   );
 }
 
+/** trigram 索引的最小可查片段长度(码点)。短于此的片段进不了索引。 */
+const TRIGRAM_MIN = 3;
+/** MATCH 表达式的片段数上限, 防超长查询。 */
+const MAX_MATCH_TOKENS = 32;
+
+// 不靠空格分词的书写系统: 它们的连续串是整句而非单词, 必须切片才查得动。
+const CJK_CHARS = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const CJK_SPLIT = new RegExp(`([${CJK_CHARS}]+)`, 'u');
+const IS_CJK = new RegExp(`^[${CJK_CHARS}]`, 'u');
+
 /**
- * 把自然语言 query 转成 FTS5 MATCH 表达式: 抽取字母/数字/CJK 连续 run 作为 token,
- * 每个 token 用双引号包裹(中和 FTS 操作符 - * : ( ) " 等防注入/语法错), OR 连接
- * 最大化词法召回(相关度交给 bm25 + RRF 裁决)。无有效 token → null(跳过 FTS arm)。
+ * 把自然语言 query 转成 FTS5 MATCH 表达式。
  *
- * 注: messages_fts 用 porter unicode61 分词, CJK 连续串会被当作整体 token,
- * 故 CJK 的细粒度词法匹配有限——这正是向量 arm 补位的场景。
+ * messages_fts 用 trigram 分词(0095 起), 引号串按**子串**匹配而非整 token 相等:
+ *  - 非 CJK 片段本身就是词, 整段包裹即可("vpn" 能命中「通过vpn隧道」这种粘连串)
+ *  - CJK 片段是整句, 整句子串匹配过严, 切成滑动 3 字窗口 OR 起来最大化召回,
+ *    相关度交给 bm25 + RRF 裁决
+ * 双引号包裹同时中和 FTS 操作符 - * : ( ) " 等(防注入/语法错)。
+ * 无有效片段 → null(跳过 FTS arm)。
+ *
+ * ponytail: trigram 查不了短于 3 码点的片段("PR"、"CI"、单个汉字), 这类片段直接丢弃;
+ * 真要覆盖得再挂一张 unicode61 影子表或换 ICU 分词器。
  */
 export function buildFtsMatch(query: string): string | null {
-  const tokens = query.match(/[\p{L}\p{N}]+/gu);
-  if (!tokens || tokens.length === 0) return null;
-  const uniq = [...new Set(tokens)].slice(0, 32);
-  return uniq.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ');
+  const runs = query.match(/[\p{L}\p{N}]+/gu);
+  if (!runs) return null;
+
+  const grams = new Set<string>();
+  for (const run of runs) {
+    for (const segment of run.split(CJK_SPLIT)) {
+      const chars = [...segment];
+      if (chars.length < TRIGRAM_MIN) continue;
+      if (!IS_CJK.test(segment)) {
+        grams.add(segment);
+        continue;
+      }
+      for (let i = 0; i + TRIGRAM_MIN <= chars.length; i += 1) {
+        grams.add(chars.slice(i, i + TRIGRAM_MIN).join(''));
+      }
+    }
+  }
+  if (grams.size === 0) return null;
+
+  return [...grams]
+    .slice(0, MAX_MATCH_TOKENS)
+    .map((g) => `"${g.replace(/"/g, '""')}"`)
+    .join(' OR ');
 }
