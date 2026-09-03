@@ -4,13 +4,14 @@
  */
 
 import path from 'node:path';
+import fs from 'node:fs';
 import { z } from 'zod';
 
 import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
-import { downloadOnRemote } from '../ssh2/connect.js';
+import { sftpGet } from '../ssh2/connect.js';
 
 function assertWithinWorkspace(rel: string): string {
   const target = path.resolve(rel);
@@ -23,7 +24,7 @@ function assertWithinWorkspace(rel: string): string {
 }
 
 export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): void {
-  const { home } = ctx;
+  const { home, pool } = ctx;
   registry.register({
     name: 'ssh_download',
     category: 'ssh',
@@ -48,17 +49,16 @@ export function registerDownloadTool(registry: ToolRegistry, ctx: ToolContext): 
       const entry = resolved.entry;
       try {
         const local = assertWithinWorkspace(String(localPath));
-        const run = await downloadOnRemote({
-          host: entry,
-          home,
-          remotePath: String(remotePath),
-          localPath: local,
-        });
+        const remote = String(remotePath);
+        await pool.withSftp(entry, (sftp) => sftpGet(sftp, remote, local));
+        // Size comes from the local file we just wrote — the remote SFTP
+        // session cannot stat a path on this machine.
+        const bytes = fs.statSync(local).size;
         return okPayload({
           host: entry.id,
-          remotePath: String(remotePath),
+          remotePath: remote,
           localPath: local,
-          bytes: run.bytes,
+          bytes,
         });
       } catch (err) {
         return mapSshError(err);

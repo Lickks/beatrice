@@ -15,12 +15,45 @@ import type { HostEntry } from '../src/hoststore.js';
 
 const HOST: HostEntry = { id: 'web-1', host: '10.0.0.1', port: 22, user: 'deploy', auth: 'key' };
 
+/** A command channel that never finishes, so only a timeout can end it. */
+class HangingStream extends EventEmitter {
+  readonly stderr = new EventEmitter();
+  signalled: string | null = null;
+  closed = false;
+  write(): void {}
+  end(): void {}
+  signal(name: string): void {
+    this.signalled = name;
+  }
+  close(): void {
+    this.closed = true;
+  }
+}
+
 /** Minimal stand-in for an ssh2 Client: emits events, records `end()`. */
 class FakeClient extends EventEmitter {
   ended = false;
+  execCalls = 0;
+  lastStream: HangingStream | null = null;
+  /** Set to hand `exec` a channel; default is a command that never returns. */
+  onExec: ((command: string) => HangingStream | Error) | null = null;
   end(): void {
     this.ended = true;
     this.emit('close');
+  }
+  exec(
+    command: string,
+    _opts: unknown,
+    cb: (err: Error | null, stream?: unknown) => void,
+  ): void {
+    this.execCalls += 1;
+    const result = this.onExec ? this.onExec(command) : new HangingStream();
+    if (result instanceof Error) {
+      cb(result);
+      return;
+    }
+    this.lastStream = result;
+    cb(null, result);
   }
 }
 
@@ -109,6 +142,34 @@ describe('SshPool', () => {
 
     expect(pool.size()).toBe(0);
     expect(clients[0].ended).toBe(true);
+    pool.closeAll();
+  });
+
+  it('times out a command that never finishes, instead of hanging forever', async () => {
+    const { pool, clients } = makePool();
+
+    await expect(pool.exec(HOST, 'sleep infinity', { timeoutMs: 20 })).rejects.toMatchObject({
+      code: 'EXEC_TIMEOUT',
+    });
+
+    // The channel is released even though the remote process may live on.
+    expect(clients[0].lastStream?.closed).toBe(true);
+    pool.closeAll();
+  });
+
+  it('never re-runs a command when the connection drops', async () => {
+    const { pool, clients } = makePool();
+    // Warm the pool, then make every exec look like a mid-command disconnect.
+    await pool.withClient(HOST, async () => 'warm');
+    clients[0].onExec = () => new Error('Channel open failure');
+
+    await expect(pool.exec(HOST, 'git push', { timeoutMs: 1000 })).rejects.toThrow(
+      /Channel open failure/,
+    );
+
+    // One attempt only: retrying could push twice and report a single success.
+    expect(clients[0].execCalls).toBe(1);
+    expect(clients).toHaveLength(1);
     pool.closeAll();
   });
 

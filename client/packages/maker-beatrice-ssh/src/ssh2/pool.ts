@@ -179,9 +179,13 @@ export class SshPool {
     host: HostEntry,
     fn: (client: Client, entry: { sftp(): Promise<SFTPWrapper> }) => Promise<T>,
     secret?: string,
+    opts: { retryOnConnectionLost?: boolean } = {},
   ): Promise<T> {
+    // A dead connection is still always evicted; `retryOnConnectionLost: false`
+    // only stops us from re-running `fn` on the fresh one (see `exec`).
+    const maxAttempts = opts.retryOnConnectionLost === false ? 1 : 2;
     let lastErr: unknown;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const entry = await this.acquire(host, secret);
       entry.inFlight += 1;
       try {
@@ -225,17 +229,30 @@ export class SshPool {
     return pending;
   }
 
-  /** Convenience: run one command on the pooled connection. */
+  /**
+   * Convenience: run one command on the pooled connection.
+   *
+   * Deliberately never retried. When a connection drops mid-command we cannot
+   * tell whether the remote already ran it, so a transparent retry could
+   * execute `git push` or `npm install` twice and report one success. Reading a
+   * directory is safe to repeat; running a command is not. The caller gets the
+   * connection error and decides.
+   */
   exec(
     host: HostEntry,
     command: string,
-    opts: { input?: string; maxOutputBytes?: number; secret?: string } = {},
+    opts: { input?: string; maxOutputBytes?: number; timeoutMs?: number; secret?: string } = {},
   ): Promise<SshExecResult> {
     return this.withClient(
       host,
       (client) =>
-        runExec(client, command, { input: opts.input, maxOutputBytes: opts.maxOutputBytes }),
+        runExec(client, command, {
+          input: opts.input,
+          maxOutputBytes: opts.maxOutputBytes,
+          timeoutMs: opts.timeoutMs,
+        }),
       opts.secret,
+      { retryOnConnectionLost: false },
     );
   }
 

@@ -104,18 +104,6 @@ describe('resolveHostOrTarget', () => {
 describe('ssh_exec working directory', () => {
   it('inherits the session cwd, but not onto a different machine', async () => {
     const calls: Array<{ host: string; command: string }> = [];
-    vi.doMock('../src/ssh2/connect.js', async () => {
-      const actual = await vi.importActual<typeof import('../src/ssh2/connect.js')>(
-        '../src/ssh2/connect.js',
-      );
-      return {
-        ...actual,
-        execOnRemote: async (opts: { host: HostEntry; command: string }) => {
-          calls.push({ host: opts.host.id, command: opts.command });
-          return { stdout: '', stderr: '', exitCode: 0, truncated: false };
-        },
-      };
-    });
 
     const { registerExecTool } = await import('../src/tools/exec.js');
     const { ToolRegistry } = await import('../src/tools/registry.js');
@@ -127,11 +115,17 @@ describe('ssh_exec working directory', () => {
 
     const registry = new ToolRegistry();
     const { SshPool } = await import('../src/ssh2/pool.js');
+    const pool = new SshPool({ home });
+    // ssh_exec runs on the pooled connection now, so the seam is pool.exec.
+    vi.spyOn(pool, 'exec').mockImplementation(async (host: HostEntry, command: string) => {
+      calls.push({ host: host.id, command });
+      return { stdout: '', stderr: '', exitCode: 0, truncated: false };
+    });
     registerExecTool(registry, {
       home,
       sessionId: 's1',
       target: () => ({ host: 'web-1', cwd: '/srv/app' }),
-      pool: new SshPool({ home }),
+      pool,
     });
 
     await registry.call('ssh_exec', { command: 'ls' });
@@ -140,7 +134,5 @@ describe('ssh_exec working directory', () => {
     // Explicitly targeting another host must not carry web-1's directory over.
     await registry.call('ssh_exec', { host: 'db-2', command: 'ls' });
     expect(calls[1]).toEqual({ host: 'db-2', command: 'ls' });
-
-    vi.doUnmock('../src/ssh2/connect.js');
   });
 });

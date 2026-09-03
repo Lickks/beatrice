@@ -11,7 +11,7 @@ import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
-import { uploadOnRemote } from '../ssh2/connect.js';
+import { sftpPut, sftpStat } from '../ssh2/connect.js';
 
 function assertWithinWorkspace(rel: string): string {
   const target = path.resolve(rel);
@@ -27,7 +27,7 @@ function assertWithinWorkspace(rel: string): string {
 }
 
 export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): void {
-  const { home } = ctx;
+  const { home, pool } = ctx;
   registry.register({
     name: 'ssh_upload',
     category: 'ssh',
@@ -52,17 +52,16 @@ export function registerUploadTool(registry: ToolRegistry, ctx: ToolContext): vo
       const entry = resolved.entry;
       try {
         const local = assertWithinWorkspace(String(localPath));
-        const run = await uploadOnRemote({
-          host: entry,
-          home,
-          localPath: local,
-          remotePath: String(remotePath),
+        const remote = String(remotePath);
+        const bytes = await pool.withSftp(entry, async (sftp) => {
+          await sftpPut(sftp, local, remote);
+          return (await sftpStat(sftp, remote)).size;
         });
         return okPayload({
           host: entry.id,
           localPath: local,
-          remotePath: String(remotePath),
-          bytes: run.bytes,
+          remotePath: remote,
+          bytes,
         });
       } catch (err) {
         return mapSshError(err);

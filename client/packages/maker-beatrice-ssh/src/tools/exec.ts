@@ -9,7 +9,6 @@ import { readHosts } from '../hoststore.js';
 import { resolveHostOrTarget } from './resolve.js';
 import { mapSshError, okPayload, truncateOutput, type ToolContext } from './_shared.js';
 import type { ToolRegistry } from './registry.js';
-import { execOnRemote } from '../ssh2/connect.js';
 import { shellQuote, withWorkingDir } from '../target.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -17,7 +16,7 @@ const MAX_TIMEOUT_MS = 600_000;
 const OUTPUT_CAP_CHARS = 32_000;
 
 export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void {
-  const { home } = ctx;
+  const { home, pool } = ctx;
   registry.register({
     name: 'ssh_exec',
     category: 'ssh',
@@ -64,12 +63,12 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       const workingDir = cwd === undefined ? inheritCwd : String(cwd);
       const script = withWorkingDir(String(command), workingDir);
       try {
-        const run = await execOnRemote({
-          host: entry,
-          home,
-          command: login ? `bash -lc ${shellQuote(script)}` : script,
+        // Pooled: a coding session runs dozens of commands on the same host,
+        // and a connection per command means a TCP handshake plus a key
+        // exchange before every single one.
+        const run = await pool.exec(entry, login ? `bash -lc ${shellQuote(script)}` : script, {
           input: input !== undefined ? String(input) : undefined,
-          connectTimeoutMs: Number(timeoutMs) || DEFAULT_TIMEOUT_MS,
+          timeoutMs: Number(timeoutMs) || DEFAULT_TIMEOUT_MS,
         });
         const stdout = truncateOutput(run.stdout);
         const stderr = truncateOutput(run.stderr);

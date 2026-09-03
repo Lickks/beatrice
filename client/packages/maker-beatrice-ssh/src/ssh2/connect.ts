@@ -4,12 +4,12 @@
  * Auth is key-based or password (both read from $HOME/.ssh/keys/<id>); no
  * agent forwarding, no bare system `ssh` exec.
  *
- * Two lifetimes live here: the one-shot helpers (`execOnRemote`,
- * `downloadOnRemote`, `uploadOnRemote`) open and close a connection per call,
- * while `openClient` + `runExec` let the pool (`pool.ts`) keep a connection
- * alive across many operations. Anything that issues more than one round trip
- * per user action must go through the pool — a file tree that reconnects per
- * directory is unusable.
+ * Two lifetimes live here: `execOnRemote` opens and closes a connection per
+ * call, while `openClient` + `runExec` / `sftpGet` / `sftpPut` let the pool
+ * (`pool.ts`) keep a connection alive across many operations. Only genuine
+ * one-shots — a connectivity probe, a "can we reach this host at all" check —
+ * belong on the one-shot path: everything a session issues repeatedly must go
+ * through the pool, or every call pays a TCP handshake plus a key exchange.
  */
 
 import { createHash } from 'node:crypto';
@@ -129,62 +129,93 @@ export function openClient(
 /**
  * Run one command on an already-open client. Does NOT close the client —
  * the caller owns its lifetime (one-shot callers close, the pool reuses).
+ *
+ * `timeoutMs` bounds the command itself, not just the connect: without it a
+ * remote process that never exits leaves the caller waiting forever, which the
+ * user experiences as a hung session rather than a timeout.
  */
 export function runExec(
   client: Client,
   command: string,
-  opts: { input?: string; maxOutputBytes?: number } = {},
+  opts: { input?: string; maxOutputBytes?: number; timeoutMs?: number } = {},
 ): Promise<SshExecResult> {
-  const { input } = opts;
+  const { input, timeoutMs } = opts;
   const maxOutputBytes = opts.maxOutputBytes ?? 512 * 1024;
 
-  {
-    return new Promise<SshExecResult>((resolve, reject) => {
-      client.exec(command, { pty: false }, (err, stream) => {
-        if (err) {
-          reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
-          return;
-        }
-        let stdout = '';
-        let stderr = '';
-        let stdoutTruncated = false;
-        let stderrTruncated = false;
-        let done = false;
+  return new Promise<SshExecResult>((resolve, reject) => {
+    client.exec(command, { pty: false }, (err, stream) => {
+      if (err) {
+        reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
+        return;
+      }
+      let stdout = '';
+      let stderr = '';
+      let stdoutTruncated = false;
+      let stderrTruncated = false;
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
 
-        const append = (buf: Buffer, acc: string, truncated: boolean): [string, boolean] => {
-          if (truncated || acc.length >= maxOutputBytes) return [acc, acc.length >= maxOutputBytes];
-          const remaining = maxOutputBytes - acc.length;
-          if (remaining <= 0) return [acc, true];
-          const take = buf.subarray(0, Math.min(remaining, buf.length));
-          return [acc + take.toString('utf8'), buf.length > remaining];
-        };
+      /** Run the first outcome that arrives and ignore the rest. */
+      const settle = (emit: () => void): void => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        emit();
+      };
 
-        stream.on('data', (d: Buffer) => {
-          [stdout, stdoutTruncated] = append(d, stdout, stdoutTruncated);
-        });
-        stream.stderr.on('data', (d: Buffer) => {
-          [stderr, stderrTruncated] = append(d, stderr, stderrTruncated);
-        });
-        stream.on('close', (code: number | null) => {
-          if (done) return;
-          done = true;
+      const append = (buf: Buffer, acc: string, truncated: boolean): [string, boolean] => {
+        if (truncated || acc.length >= maxOutputBytes) return [acc, acc.length >= maxOutputBytes];
+        const remaining = maxOutputBytes - acc.length;
+        if (remaining <= 0) return [acc, true];
+        const take = buf.subarray(0, Math.min(remaining, buf.length));
+        return [acc + take.toString('utf8'), buf.length > remaining];
+      };
+
+      stream.on('data', (d: Buffer) => {
+        [stdout, stdoutTruncated] = append(d, stdout, stdoutTruncated);
+      });
+      stream.stderr.on('data', (d: Buffer) => {
+        [stderr, stderrTruncated] = append(d, stderr, stderrTruncated);
+      });
+      stream.on('close', (code: number | null) => {
+        settle(() =>
           resolve({
             stdout,
             stderr,
             exitCode: code,
             truncated: stdoutTruncated || stderrTruncated,
-          });
-        });
-        stream.on('error', (e: Error) => {
-          if (done) return;
-          done = true;
-          reject(new SshDiagError('SSH_CONNECT_FAILED', String(e?.message ?? e)));
-        });
-        if (input) stream.write(input);
-        stream.end();
+          }),
+        );
       });
+      stream.on('error', (e: Error) => {
+        settle(() => reject(new SshDiagError('SSH_CONNECT_FAILED', String(e?.message ?? e))));
+      });
+
+      if (timeoutMs && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          settle(() => {
+            // Best effort only: OpenSSH does not implement the SSH "signal"
+            // request, so closing the channel is what actually frees our side.
+            // A detached remote process can outlive this — the tool description
+            // tells Claude to background long jobs and poll instead.
+            try {
+              stream.signal('KILL');
+            } catch { /* not supported by this server */ }
+            try {
+              stream.close();
+            } catch { /* channel already gone */ }
+            reject(
+              new SshDiagError('EXEC_TIMEOUT', `command exceeded ${timeoutMs}ms on the remote host`),
+            );
+          });
+        }, timeoutMs);
+        timer.unref?.();
+      }
+
+      if (input) stream.write(input);
+      stream.end();
     });
-  }
+  });
 }
 
 /** Open an ssh2 Client and run one command; always closes the connection. */
@@ -202,58 +233,52 @@ export async function execOnRemote(
   }
 }
 
-export interface TransferResult {
-  bytes: number;
-}
-
 function toTransferDiag(err: unknown): SshDiagError {
   const msg = err instanceof Error ? err.message : String(err);
   // SFTP 常见错误是可读文本；统一归为连接/传输失败。
   return new SshDiagError('SSH_CONNECT_FAILED', msg);
 }
 
-/** Download a remote file to a local path via SFTP (streamed, binary-safe). */
-export async function downloadOnRemote(
-  opts: ConnectOptions & { remotePath: string; localPath: string },
-): Promise<TransferResult> {
-  const client = await openClient(opts);
-  try {
-    const sftp = await new Promise<import('ssh2').SFTPWrapper>((resolve, reject) => {
-      client.sftp((err, sftp) => (err ? reject(toTransferDiag(err)) : resolve(sftp)));
-    });
-    await new Promise<void>((resolve, reject) => {
-      sftp.fastGet(opts.remotePath, opts.localPath, (err) =>
-        err ? reject(toTransferDiag(err)) : resolve(),
-      );
-    });
-    const stat = await new Promise<import('ssh2').Stats>((resolve, reject) => {
-      sftp.stat(opts.localPath, (err, st) => (err ? reject(toTransferDiag(err)) : resolve(st)));
-    });
-    return { bytes: stat.size };
-  } finally {
-    client.end();
-  }
+/**
+ * SFTP primitives against an already-open session (the pool owns it).
+ *
+ * `fastGet` / `fastPut` open their own parallel read/write handles over that
+ * one SFTP channel, so transfers still stream in chunks without needing a
+ * connection of their own.
+ */
+
+/** Download a remote file to a local path (streamed, binary-safe). */
+export function sftpGet(
+  sftp: import('ssh2').SFTPWrapper,
+  remotePath: string,
+  localPath: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    sftp.fastGet(remotePath, localPath, (err) =>
+      err ? reject(toTransferDiag(err)) : resolve(),
+    );
+  });
 }
 
-/** Upload a local file to a remote path via SFTP (streamed, binary-safe). */
-export async function uploadOnRemote(
-  opts: ConnectOptions & { localPath: string; remotePath: string },
-): Promise<TransferResult> {
-  const client = await openClient(opts);
-  try {
-    const sftp = await new Promise<import('ssh2').SFTPWrapper>((resolve, reject) => {
-      client.sftp((err, sftp) => (err ? reject(toTransferDiag(err)) : resolve(sftp)));
-    });
-    await new Promise<void>((resolve, reject) => {
-      sftp.fastPut(opts.localPath, opts.remotePath, (err) =>
-        err ? reject(toTransferDiag(err)) : resolve(),
-      );
-    });
-    const stat = await new Promise<import('ssh2').Stats>((resolve, reject) => {
-      sftp.stat(opts.remotePath, (err, st) => (err ? reject(toTransferDiag(err)) : resolve(st)));
-    });
-    return { bytes: stat.size };
-  } finally {
-    client.end();
-  }
+/** Upload a local file to a remote path (streamed, binary-safe). */
+export function sftpPut(
+  sftp: import('ssh2').SFTPWrapper,
+  localPath: string,
+  remotePath: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    sftp.fastPut(localPath, remotePath, (err) =>
+      err ? reject(toTransferDiag(err)) : resolve(),
+    );
+  });
+}
+
+/** Stat a path **on the remote host**. */
+export function sftpStat(
+  sftp: import('ssh2').SFTPWrapper,
+  remotePath: string,
+): Promise<import('ssh2').Stats> {
+  return new Promise<import('ssh2').Stats>((resolve, reject) => {
+    sftp.stat(remotePath, (err, st) => (err ? reject(toTransferDiag(err)) : resolve(st)));
+  });
 }
