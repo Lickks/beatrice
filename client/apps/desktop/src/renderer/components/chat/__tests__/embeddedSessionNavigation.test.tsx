@@ -552,6 +552,27 @@ describe('sidebar-embedded session navigation boundary', () => {
     );
     expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/session-f');
   });
+
+  // 界面上没有裸 id 的出口:`@` 提及历史任务给的是 markdown 深链,右键
+  // 「复制任务链接」给的是裸深链。两种都必须能跳,否则命令等于不可用。
+  it.each([
+    ['@ 提及形态', '[未命名任务](cindy://session/session-g)', 'session-g'],
+    ['复制任务链接形态', 'cindy://session/session-g?device=dev-1', 'session-g'],
+    ['标题带方括号', '[[草稿] 计划](cindy://session/session-g)', 'session-g'],
+    ['历史 scheme', 'xdt-maker://session/session-g', 'session-g'],
+    ['非深链原样透传', 'session-g', 'session-g'],
+  ])('/jump-session 接受 %s', async (_label, arg, expectedId) => {
+    const t = ((key: string) => key) as never;
+    await expect(
+      tryHandleNavigationCommand(`/jump-session ${arg}`, {
+        navigate: mocks.navigate,
+        t,
+      }),
+    ).resolves.toBe(true);
+
+    expect(mocks.getSession).toHaveBeenCalledWith(expectedId);
+    expect(mocks.navigate).toHaveBeenCalledWith(`/cc-agent/${expectedId}`);
+  });
 });
 
 describe('session navigation interaction policy', () => {
