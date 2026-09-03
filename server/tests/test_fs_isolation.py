@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-_SERVER = Path(__file__).resolve().parent
+_SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext, Operator, Workspace
-from awb_server.test_mysql_util import store_for_test
+from test_mysql_util import store_for_test
 
 
 class _StubStore:

@@ -130,7 +130,7 @@ class ProbeCallersUseTheSharedRunnerTest(unittest.TestCase):
     """
 
     def test_no_probe_module_copies_the_server_env(self) -> None:
-        here = Path(__file__).parent
+        here = Path(__file__).resolve().parents[1] / "awb_server"
         for name in ("git_status.py", "worktree.py", "review_evidence.py"):
             text = (here / name).read_text(encoding="utf-8")
             self.assertNotIn("os.environ.copy()", text, f"{name} 又开始复制 Server 环境了")

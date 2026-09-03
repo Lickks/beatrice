@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from .client_release import (
+from awb_server.client_release import (
     ClientReleaseError,
     ClientReleaseService,
     compare_semver,

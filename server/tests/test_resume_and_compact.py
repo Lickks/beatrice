@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-_SERVER = Path(__file__).resolve().parent
+_SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
@@ -15,7 +15,7 @@ from awb_server.resume_id import (  # noqa: E402
     is_real_claude_resume_id,
     normalize_claude_resume_id,
 )
-from awb_server.test_mysql_util import store_for_test  # noqa: E402
+from test_mysql_util import store_for_test  # noqa: E402
 
 
 def test_fake_resume_prefix_rejected() -> None:

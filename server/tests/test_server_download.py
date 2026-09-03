@@ -14,7 +14,7 @@ from awb_server.main import create_app
 from awb_server.node_ops import NodeOpsError, UserProjectionStore
 from awb_server.node_tokens import NodeTokenSigner
 from awb_server.store import Operator
-from awb_server.test_mysql_util import settings_for_test
+from test_mysql_util import settings_for_test
 
 
 class UserProjectionStoreTests(unittest.TestCase):

@@ -10,7 +10,7 @@ from awb_server import fs as fsmod
 from awb_server.config import Settings
 from awb_server.rpc import RpcRouter
 from awb_server.store import AuthContext
-from awb_server.test_mysql_util import store_for_test
+from test_mysql_util import store_for_test
 from awb_server.workspace_exec import (
     clip_output,
     resolve_exec_cwd,

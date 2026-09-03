@@ -273,7 +273,7 @@ def test_error_code_matches_protocol_ts() -> None:
     from awb_server.ccmgr import _QUOTA_ERROR_CODE
 
     protocol = (
-        Path(__file__).resolve().parents[1]
+        Path(__file__).resolve().parents[2]
         / "client/packages/maker-cc-manager/src/protocol.ts"
     )
     assert f"| '{_QUOTA_ERROR_CODE}'" in protocol.read_text(encoding="utf-8")

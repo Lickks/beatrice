@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from awb_server import fs as fsmod
 from awb_server.rpc import RpcError, RpcRouter
 from awb_server.store import AuthContext, Store
-from awb_server.test_mysql_util import store_for_test
+from test_mysql_util import store_for_test
 
 
 class FsRenameTests(unittest.TestCase):

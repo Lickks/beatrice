@@ -7,7 +7,7 @@ import pytest
 
 from awb_server.control_store import ControlStore, NotFoundError
 from awb_server.store import MysqlConfig
-from awb_server.test_mysql_util import mysql_from_env, unique_db_name
+from test_mysql_util import mysql_from_env, unique_db_name
 
 
 def test_node_updates_allow_mysql_noop_rowcount() -> None:

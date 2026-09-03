@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
-_SERVER = Path(__file__).resolve().parent
+_SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
@@ -18,7 +18,7 @@ from awb_server.admin_service import AdminService  # noqa: E402
 from awb_server.config import Settings  # noqa: E402
 from awb_server.node_ops import NodeOperations, UserProjectionStore  # noqa: E402
 from awb_server.store import Store  # noqa: E402
-from awb_server.test_mysql_util import settings_for_test  # noqa: E402
+from test_mysql_util import settings_for_test  # noqa: E402
 
 _lock = threading.Lock()
 

@@ -16,10 +16,10 @@ python -m awb_server --data-dir ../data --port 8788
 ## Smoke
 
 ```bash
-python smoke_fs.py           # SMOKE_FS_OK
-python test_isolation.py     # OS isolation unit
-python test_fs_isolation.py
-python test_admin_isolation.py
+python smoke_fs.py                    # SMOKE_FS_OK
+python -m pytest tests/test_isolation.py       # OS isolation unit
+python -m pytest tests/test_fs_isolation.py
+python -m pytest tests/test_admin_isolation.py
 # 仓库根：
 # python scripts/smoke_awb_os_isolation.py
 # python scripts/smoke_mvp_all.sh
