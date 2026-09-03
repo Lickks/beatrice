@@ -21,7 +21,7 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { decodeOutputBuffer } from '../commands/builtins.js';
+import { decodeOutputBuffer } from '../commands/decodeOutput.js';
 import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
 import { HostCommandShell, planResidentShell } from './host-shell.js';

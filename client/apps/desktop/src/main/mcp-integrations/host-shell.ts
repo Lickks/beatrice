@@ -31,7 +31,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 
-import { decodeOutputBuffer } from '../commands/builtins.js';
+import { decodeOutputBuffer } from '../commands/decodeOutput.js';
 import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
 
