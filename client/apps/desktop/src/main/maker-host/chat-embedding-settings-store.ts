@@ -2,8 +2,9 @@
  * chat-embedding-settings-store —— 对话语义索引开关的 main 端持久化真值。
  *
  * 新设置按 data owner 落在 <userData>/owners/<ownerKey>/chat-embedding-settings.json。
- * 文件只记录用户明确拨动的 override；有效默认值由当前稳定账号决定：企业组织账号开，
- * 个人账号 / 本地模式 / 未登录关。恢复默认只删除 override，不快照当时的账号默认。
+ * 文件只记录用户明确拨动的 override；有效默认值由当前稳定账号决定：已签入的账号（云账号
+ * 或 AWB operator）开，未签入的本地模式 / 未登录关。恢复默认只删除 override，不快照当时
+ * 的账号默认。
  *
  * 旧版把设置写在 <userData>/chat-embedding-settings.json，且系统默认 true，因此只有
  * enabled:false 能证明用户明确关闭过。升级时把这份 opt-out 归给第一个稳定云账号；
@@ -43,8 +44,9 @@ export interface ChatEmbeddingSettings {
 
 export interface ChatEmbeddingDefaultContext {
   mode: AppSessionMode;
+  /** 当前是否有已签入、有归属的账号（cloud 会话，或 AWB 产品模式下的 local 会话）。 */
   isAuthenticated: boolean;
-  /** 当前 data owner（AWB 下即 operator id）。 */
+  /** 当前 data owner；local 会话（含 AWB）用保留常量，cloud 会话用已验证的 membership id。 */
   dataOwnerId: string | null;
 }
 
@@ -60,9 +62,10 @@ type LegacyClaimRead =
 type LegacyChoiceRead = 'missing' | 'disabled' | 'not-disabled' | 'blocked';
 
 export function resolveChatEmbeddingDefault(context: ChatEmbeddingDefaultContext): boolean {
-  // AWB 下 membershipKind 恒为 personal，无区分度；有稳定 data owner（operator）即默认开，
-  // 未登录 / 无 owner 关闭，保证签出状态不会把上一位 operator 的对话继续嵌入。
-  return context.mode === 'cloud' && context.isAuthenticated && context.dataOwnerId !== null;
+  // 有稳定归属的已签入账号即默认开。cloud 与 AWB 会话（mode 恒为 local）的区分度都不在
+  // 这里，判据统一由调方装配进 isAuthenticated；未登录 / 无 owner 关闭，保证签出状态不会
+  // 把上一位 operator 的对话继续嵌入。
+  return context.isAuthenticated && context.dataOwnerId !== null;
 }
 
 function settingsFilePath(): string {

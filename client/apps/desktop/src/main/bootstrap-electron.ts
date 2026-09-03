@@ -1030,15 +1030,23 @@ function isChatEmbeddingAvailable(): boolean {
 }
 
 /**
- * 对话语义索引的归属上下文。AWB 下 membershipKind 恒为 personal，没有区分度，
- * 因此直接取 app session 的 data owner（即 operator）：设置文件按 owner 分区落盘，
- * 跨 owner 的写入由 assertActiveOwner / assertChatEmbeddingMutationOwner fail closed 拦掉。
+ * 对话语义索引的归属上下文。设置文件按 app session 的 data owner 分区落盘，跨 owner
+ * 的写入由 assertActiveOwner / assertChatEmbeddingMutationOwner fail closed 拦掉。
+ *
+ * `isAuthenticated` 的含义是"当前有一个已签入、有归属的账号"，两条路都算：
+ *   - cloud 会话（上游 Cindy 云账号）
+ *   - AWB 产品模式下的 local 会话 —— AWB 登录只合成 `awb:<operator>` 身份，不建 cloud
+ *     会话，而 local 会话又只在持有 AWB session 凭据时才进入（见 awb/productBootstrap），
+ *     所以"产品模式 + local"等价于"operator 已签入"
+ * 上游本地模式（未开产品模式）没有账号归属，保持关闭。
  */
 function chatEmbeddingDefaultContext(): ChatEmbeddingDefaultContext {
   const session = getActiveAppSession();
+  const signedIn =
+    session.mode === 'cloud' || (isAwbProductModeEnabled() && session.mode === 'local');
   return {
     mode: session.mode,
-    isAuthenticated: session.mode === 'cloud' && session.dataOwnerId !== null,
+    isAuthenticated: signedIn && session.dataOwnerId !== null,
     dataOwnerId: session.dataOwnerId,
   };
 }

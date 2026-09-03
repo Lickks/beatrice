@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe('chat embedding account defaults', () => {
-  it('enables only a cloud session that already has a stable data owner', async () => {
+  it('enables only a signed-in session that already has a stable data owner', async () => {
     const { resolveChatEmbeddingDefault } = await loadStore();
 
     expect(resolveChatEmbeddingDefault(ownerAContext)).toBe(true);
@@ -80,6 +80,14 @@ describe('chat embedding account defaults', () => {
     expect(
       resolveChatEmbeddingDefault({ mode: 'signed-out', isAuthenticated: false, dataOwnerId: null }),
     ).toBe(false);
+  });
+
+  it('enables an AWB operator session — its mode is local but it is signed in', async () => {
+    const { resolveChatEmbeddingDefault } = await loadStore();
+
+    expect(
+      resolveChatEmbeddingDefault({ mode: 'local', isAuthenticated: true, dataOwnerId: 'local-v1' }),
+    ).toBe(true);
   });
 
   it('keeps explicit choices isolated per owner and reset follows the current account default', async () => {
