@@ -101,6 +101,7 @@ import type {
   HookSessionRunner,
 } from './dispatcher.js';
 import { resolveHookSessionConfig, type ResolvedHookSessionConfig } from './defaults.js';
+import { claimFreeName } from '../../shared/attachmentNaming.js';
 import { decodeAttachments, sanitizeAttachmentName } from './attachments.js';
 import {
   cancelHookInteraction,
@@ -921,9 +922,12 @@ export function createMakerHookSessionRunner(deps: {
         } else
           try {
             await fs.mkdir(attachDir, { recursive: true });
+            // 用原名落盘:这些文件会以 chip 出现在会话里,用户「定位 / 复制」
+            // 看到的就是这个名字。重名才让号,不给每个文件都戴随机前缀。
+            const taken = new Set(await fs.readdir(attachDir).catch(() => [] as string[]));
             for (const file of plainFiles) {
               const safeName = sanitizeAttachmentName(file.name);
-              const absPath = path.join(attachDir, `${randomUUID().slice(0, 8)}-${safeName}`);
+              const absPath = path.join(attachDir, claimFreeName(safeName, taken));
               try {
                 await fs.writeFile(absPath, file.bytes);
                 fileBlocks.push({ type: 'file', path: absPath, mimeType: file.mimeType });
