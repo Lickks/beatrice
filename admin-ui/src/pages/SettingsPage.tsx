@@ -9,7 +9,10 @@ import {
   setDefaultModelGroup,
   listClientReleases,
   listOperators,
+  listTokenQuotas,
   setOperatorModelGroup,
+  setOperatorNodeTokenQuota,
+  type TokenQuotaRow,
   type ControlPlaneOperator,
   refreshGlobalModelCatalog,
   setGlobalModelOneshot,
@@ -31,7 +34,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Modal from "../components/Modal";
 import { IconPlay, IconRefresh } from "../icons";
 
-type TabId = "overview" | "connection" | "models" | "groups" | "policy" | "storage";
+type TabId = "overview" | "connection" | "models" | "groups" | "quota" | "policy" | "storage";
 type ModelTestView = { ok: boolean; message: string; latencyMs?: number };
 
 type FormState = {
@@ -59,6 +62,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "overview", label: "总览" },
   { id: "models", label: "模型与认证" },
   { id: "groups", label: "模型分组" },
+  { id: "quota", label: "token 额度" },
   { id: "connection", label: "连接" },
   { id: "policy", label: "运行策略" },
   { id: "storage", label: "安全与存储" },
@@ -94,6 +98,14 @@ const TEST_ERROR_LABELS: Record<string, string> = {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** token 数按中文量级显示，与账号详情页一致 */
+function tokens(value: unknown): string {
+  const n = Number(value || 0);
+  if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(2)}亿`;
+  if (n >= 10_000) return `${(n / 10_000).toFixed(2)}万`;
+  return String(n);
 }
 
 function positiveNumber(value: string, label: string): number {
@@ -240,6 +252,51 @@ export default function SettingsPage() {
   const [operators, setOperators] = useState<ControlPlaneOperator[]>([]);
   const [membersGroup, setMembersGroup] = useState<ModelGroup | null>(null);
   const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [quotaRows, setQuotaRows] = useState<TokenQuotaRow[]>([]);
+  const [quotaResetsAt, setQuotaResetsAt] = useState<number | null>(null);
+  const [quotaNodeErrors, setQuotaNodeErrors] = useState<Array<{ node_id: string; node_name?: string; error: string }>>([]);
+  const [quotaError, setQuotaError] = useState("");
+  const [quotaSelection, setQuotaSelection] = useState<string[]>([]);
+  const [bulkMode, setBulkMode] = useState<"global" | "custom" | "unlimited">("global");
+  const [bulkQuotaM, setBulkQuotaM] = useState("");
+
+  const loadQuotas = useCallback(async () => {
+    if (!token) return;
+    try {
+      const result = await listTokenQuotas(token);
+      setQuotaRows(result.operators || []);
+      setQuotaResetsAt(result.resets_at ?? null);
+      setQuotaNodeErrors(result.errors || []);
+      setQuotaError("");
+    } catch (loadError) {
+      setQuotaError(`额度读取失败：admin_token_quota_list · ${errorMessage(loadError)}`);
+    }
+  }, [token]);
+
+  const applyBulkQuota = async () => {
+    if (!token || !quotaSelection.length) return;
+    const value = bulkMode === "global" ? null : bulkMode === "unlimited" ? 0 : Math.round(Number(bulkQuotaM) * 1e6);
+    setBusy(true);
+    setQuotaError("");
+    const failures: string[] = [];
+    try {
+      for (const userId of quotaSelection) {
+        try {
+          await setOperatorNodeTokenQuota(token, userId, value);
+        } catch (saveError) {
+          const row = quotaRows.find((item) => item.user_id === userId);
+          failures.push(`${row?.username || userId}（${errorMessage(saveError)}）`);
+        }
+      }
+      const done = quotaSelection.length - failures.length;
+      setNotice(`已更新 ${done} 个账号的额度`);
+      if (failures.length) setQuotaError(`${failures.length} 个账号没改成：${failures.join("；")}`);
+      setQuotaSelection([]);
+      await loadQuotas();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const loadGroups = useCallback(async () => {
     if (!token) return;
@@ -399,6 +456,7 @@ export default function SettingsPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadGroups(); }, [loadGroups]);
   useEffect(() => { if (tab === "groups") void loadOperators(); }, [tab, loadOperators]);
+  useEffect(() => { if (tab === "quota") void loadQuotas(); }, [tab, loadQuotas]);
 
   const savedAuthMode = settings?.auth?.mode || settings?.engine?.mode || "gateway";
 
@@ -542,7 +600,6 @@ export default function SettingsPage() {
         upload_ssh_enabled: form.uploadSshEnabled,
         workspace_quota_enabled: form.workspaceQuotaEnabled,
         workspace_quota_bytes: Math.round(Number(form.workspaceQuotaMb) * 1024 * 1024),
-        token_quota_5h: Math.round(Number(form.tokenQuotaM) * 1e6),
         control_session_ttl_sec: Math.round(positiveNumber(form.controlTtlDays, "Control token 有效期") * 86_400),
         node_access_token_ttl_sec: Math.round(positiveNumber(form.nodeAccessMinutes, "Node access token 有效期") * 60),
         node_admin_token_ttl_sec: Math.round(positiveNumber(form.nodeAdminMinutes, "Node admin token 有效期") * 60),
@@ -550,6 +607,12 @@ export default function SettingsPage() {
     } catch (validationError) {
       setError(errorMessage(validationError));
     }
+  };
+
+  const saveDefaultTokenQuota = (event: FormEvent) => {
+    event.preventDefault();
+    void save({ token_quota_5h: Math.round(Number(form.tokenQuotaM) * 1e6) }, "默认 token 额度已保存")
+      .then(() => loadQuotas());
   };
 
   const clearSecret = async () => {
@@ -836,13 +899,54 @@ export default function SettingsPage() {
       </section>
     </>}
 
+    {tab === "quota" && <>
+      <section className="panel"><h3>token 额度是怎么算的</h3>
+        <p className="muted">全节点共用一份订阅，这里限的是「每一档 5 小时里，单个账号最多能烧多少 token」（输入 + 输出 + 缓存读写）。超额后该账号发不出新消息，正在跑的那一轮不打断。窗口跟订阅自己的 5 小时档同起同落{quotaResetsAt ? `，本档 ${new Date(quotaResetsAt * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置` : "；拿不到订阅快照时按最近 5 小时滚动统计"}。</p>
+      </section>
+      {quotaError && <p className="err">{quotaError}</p>}
+      {quotaNodeErrors.map((item) => <p className="resource-warning" key={item.node_id}>节点 {item.node_name || item.node_id} 读取失败，它上面的账号额度和用量这次没取到：{item.error}</p>)}
+      <form className="panel" onSubmit={saveDefaultTokenQuota}><h3>平台默认上限</h3>
+        <p className="muted">没单独设过的账号都按这个值算。0 = 不限。</p>
+        <div className="row"><label>默认额度（百万 token / 5 小时）<input type="number" min="0" step="0.1" value={form.tokenQuotaM} onChange={(event) => setField("tokenQuotaM", event.target.value)} /></label><button type="submit" disabled={busy}>保存默认额度</button></div>
+      </form>
+      <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>账号额度</h3><p className="muted">共 {quotaRows.length} 个账号，{quotaRows.filter((row) => row.token_quota_5h != null).length} 个设了单独上限。按本档用量占比排序。</p></div><button type="button" className="secondary" disabled={busy} onClick={() => void loadQuotas()}><IconRefresh />刷新</button></div>
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <label>选中账号设为<select value={bulkMode} onChange={(event) => setBulkMode(event.target.value as typeof bulkMode)}><option value="global">跟随平台默认</option><option value="custom">自定义上限</option><option value="unlimited">不限</option></select></label>
+          {bulkMode === "custom" && <label>每档上限（百万 token）<input type="number" min="0.1" step="0.1" value={bulkQuotaM} onChange={(event) => setBulkQuotaM(event.target.value)} /></label>}
+          <button type="button" disabled={busy || !quotaSelection.length || (bulkMode === "custom" && Number(bulkQuotaM) <= 0)} onClick={() => void applyBulkQuota()}>应用到选中的 {quotaSelection.length} 个账号</button>
+        </div>
+        <div className="table-wrap"><table><thead><tr>
+          <th style={{ width: "3%" }}><input type="checkbox" checked={quotaSelection.length > 0 && quotaSelection.length === quotaRows.filter((row) => !row.node_missing).length} onChange={(event) => setQuotaSelection(event.target.checked ? quotaRows.filter((row) => !row.node_missing).map((row) => row.user_id) : [])} /></th>
+          <th style={{ width: "22%" }}>账号</th><th style={{ width: "20%" }}>生效上限</th><th style={{ width: "20%" }}>本档已用</th><th>占比</th>
+        </tr></thead><tbody>
+          {quotaRows.map((row) => {
+            const percent = row.token_quota_used_percent;
+            return <tr key={row.user_id}>
+              <td><input type="checkbox" disabled={row.node_missing} checked={quotaSelection.includes(row.user_id)} onChange={() => setQuotaSelection((current) => current.includes(row.user_id) ? current.filter((item) => item !== row.user_id) : [...current, row.user_id])} /></td>
+              <td><Link className="link" to={`/operators/${encodeURIComponent(row.user_id)}`}>{row.username}</Link>{row.lifecycle && row.lifecycle !== "active" && <span className="badge" style={{ marginLeft: ".4rem" }}>{row.lifecycle === "archived" ? "已归档" : "已停用"}</span>}</td>
+              <td>{row.node_missing
+                ? <span className="muted">未下发到节点</span>
+                : row.token_quota_5h == null
+                  ? <span className="muted">跟随默认 · {row.token_quota_limit ? `${tokens(row.token_quota_limit)}` : "不限"}</span>
+                  : row.token_quota_5h === 0
+                    ? <>不限<span className="badge" style={{ marginLeft: ".4rem" }}>单独设置</span></>
+                    : <>{tokens(row.token_quota_5h)}<span className="badge" style={{ marginLeft: ".4rem" }}>单独设置</span></>}</td>
+              <td>{row.node_missing ? "-" : tokens(row.token_quota_used)}</td>
+              <td>{percent == null ? <span className="muted">{row.node_missing ? "-" : "不限"}</span> : <span className={percent >= 100 ? "badge danger" : percent >= 80 ? "badge strong" : undefined}>{percent}%</span>}</td>
+            </tr>;
+          })}
+          {!quotaRows.length && <tr><td colSpan={5}><div className="empty">还没有账号</div></td></tr>}
+        </tbody></table></div>
+      </section>
+    </>}
+
     {tab === "policy" && <form className="panel" onSubmit={savePolicy}><h3>权限与会话调度</h3><div className="row"><label>最大活动会话数<input type="number" min="1" max="100" value={form.maxLiveSessions} onChange={(event) => setField("maxLiveSessions", event.target.value)} /></label><label>会话空闲挂断（分钟）<input type="number" min="1" max="1440" value={form.sessionIdleMinutes} onChange={(event) => setField("sessionIdleMinutes", event.target.value)} /></label><label>回收间隔（秒）<input type="number" min="1" max="3600" value={form.reapIntervalSeconds} onChange={(event) => setField("reapIntervalSeconds", event.target.value)} /></label><button type="submit" disabled={busy}>保存运行策略</button></div>
       </form>}
 
     {tab === "storage" && <form className="panel" onSubmit={saveStorage}><h3>上传与工作区</h3><div className="row"><label>上传上限（MB）<input type="number" min="1" max="10240" value={form.uploadMaxMb} onChange={(event) => setField("uploadMaxMb", event.target.value)} /></label></div>
       <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.uploadSshEnabled} onChange={(event) => setField("uploadSshEnabled", event.target.checked)} />允许上传到 SSH 项目</label></div>
       <p className="muted">开启后，SSH 项目的文件树可以把本机文件上传到那台远程机器；关闭时上传入口不显示，服务端也会拒绝。</p>
-      <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label><label>默认 token 额度（百万/5 小时，0 为不限）<input type="number" min="0" step="0.1" value={form.tokenQuotaM} onChange={(event) => setField("tokenQuotaM", event.target.value)} /></label></div>
+      <div className="row" style={{ marginTop: ".8rem" }}><label className="checkbox-inline"><input type="checkbox" checked={form.workspaceQuotaEnabled} onChange={(event) => setField("workspaceQuotaEnabled", event.target.checked)} />启用个人工作区配额</label><label>默认配额（MB，0 为不限）<input type="number" min="0" max="1048576" value={form.workspaceQuotaMb} onChange={(event) => setField("workspaceQuotaMb", event.target.value)} /></label></div>
       <h3 style={{ marginTop: "1.2rem" }}>Token 有效期</h3><div className="row"><label>Control token（天）<input type="number" min="0.01" step="0.01" value={form.controlTtlDays} onChange={(event) => setField("controlTtlDays", event.target.value)} /></label><label>Node access token（分钟）<input type="number" min="1" value={form.nodeAccessMinutes} onChange={(event) => setField("nodeAccessMinutes", event.target.value)} /></label><label>Node admin token（分钟）<input type="number" min="1" value={form.nodeAdminMinutes} onChange={(event) => setField("nodeAdminMinutes", event.target.value)} /></label><button type="submit" disabled={busy}>保存安全与存储设置</button></div>
     </form>}
 

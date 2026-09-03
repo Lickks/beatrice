@@ -298,6 +298,32 @@ export function setOperatorNodeTokenQuota(
   }));
 }
 
+export type TokenQuotaRow = {
+  user_id: string;
+  username: string;
+  lifecycle?: string;
+  node_id?: string;
+  /** 账号还没下发到执行节点：没有覆盖值，也读不到用量 */
+  node_missing?: boolean;
+  /** 个人覆盖：null = 跟随默认，0 = 不限，>0 = 自定义 */
+  token_quota_5h?: number | null;
+  /** 生效上限；null = 不限 */
+  token_quota_limit?: number | null;
+  token_quota_used: number;
+  token_quota_used_percent?: number | null;
+};
+
+export type TokenQuotaList = {
+  operators: TokenQuotaRow[];
+  resets_at?: number | null;
+  errors?: Array<{ node_id: string; node_name?: string; error: string }>;
+};
+
+/** 全账号的 5 小时额度与本档用量（跨节点扇出）。 */
+export function listTokenQuotas(token: string) {
+  return rpc<TokenQuotaList>(token, "admin_token_quota_list");
+}
+
 export function doctorOperatorNode(token: string, userId: string) {
   return rpc<AdminData>(token, "admin_operator_node_doctor", operatorNodeParams(userId));
 }

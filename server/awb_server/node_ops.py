@@ -199,6 +199,7 @@ class NodeOperations:
             "user_workspace_list": self.user_workspace_list,
             "user_workspace_create": self.user_workspace_create,
             "user_quota_set": self.user_quota_set,
+            "user_quota_list": lambda p: self.admin.list_operator_quotas(),
             "user_doctor": self.user_doctor,
             "user_provision": self.user_provision,
             "user_runtime_stop": self.user_runtime_stop,

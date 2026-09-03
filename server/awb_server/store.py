@@ -1338,6 +1338,23 @@ class Store:
                 row = cur.fetchone() or {}
         return _as_int(row.get("total"))
 
+    def token_usage_since_all(self, since_iso: str) -> dict[str, int]:
+        """全账号从 ``since_iso`` 起的 token 总数，口径同 ``token_usage_since``。
+
+        管理端额度总表用：一次 GROUP BY 顶掉逐账号查询。没有用量的账号不在返回里。
+        """
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT operator_id, "
+                    "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
+                    "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
+                    "AS total FROM turns WHERE created_at >= %s GROUP BY operator_id",
+                    (since_iso,),
+                )
+                rows = cur.fetchall() or []
+        return {str(row.get("operator_id")): _as_int(row.get("total")) for row in rows}
+
     def operator_usage(
         self,
         operator_name: str,

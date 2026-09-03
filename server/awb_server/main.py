@@ -750,6 +750,53 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         rows.sort(key=lambda r: int(r.get("receivedAt") or 0), reverse=True)
         return {"uploads": rows[:limit], "errors": errors}
 
+    def _token_quota_list(params: dict[str, Any]) -> dict[str, Any]:
+        """跨节点汇总每个账号的 5 小时 token 额度与本档用量。
+
+        额度存在账号归属的那台执行节点上（CP 只存平台默认值），所以按节点扇出。
+        逐台失败不影响其余：一台离线不该让整张额度表打不开。还没下发到节点的账号
+        照样列出来，只是没有覆盖值也没有用量。
+        """
+        users = store.list_users()
+        by_node: dict[str, dict[str, Any]] = {}
+        errors: list[dict[str, str]] = []
+        resets_at: int | None = None
+        for node in _nodes():
+            node_id = str(node.get("id") or "")
+            if not node_id or node.get("status") == "disabled":
+                continue
+            try:
+                result = _node_admin_call(node_id, "user_quota_list", {}) or {}
+            except ControlPlaneError as error:
+                errors.append(
+                    {"node_id": node_id, "node_name": str(node.get("name") or node_id), "error": str(error)}
+                )
+                continue
+            resets_at = resets_at or result.get("resets_at")
+            for row in result.get("operators") or []:
+                if isinstance(row, dict) and row.get("name"):
+                    by_node.setdefault(node_id, {})[str(row["name"])] = row
+
+        rows: list[dict[str, Any]] = []
+        for user in users:
+            node_id = str(user.get("home_node_id") or "")
+            node_row = by_node.get(node_id, {}).get(str(user["id"]))
+            rows.append(
+                {
+                    "user_id": user["id"],
+                    "username": user.get("username") or user["id"],
+                    "lifecycle": user.get("lifecycle") or "active",
+                    "node_id": node_id,
+                    "node_missing": node_row is None,
+                    "token_quota_5h": (node_row or {}).get("token_quota_5h"),
+                    "token_quota_limit": (node_row or {}).get("token_quota_limit"),
+                    "token_quota_used": (node_row or {}).get("token_quota_used") or 0,
+                    "token_quota_used_percent": (node_row or {}).get("token_quota_used_percent"),
+                }
+            )
+        rows.sort(key=lambda r: (-(r["token_quota_used_percent"] or 0), -r["token_quota_used"], r["username"]))
+        return {"operators": rows, "resets_at": resets_at, "errors": errors}
+
     def _client_log_read(params: dict[str, Any]) -> Any:
         return _node_admin_call(
             str(params.get("node_id") or ""),
@@ -1528,6 +1575,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_model_group_delete": _model_group_delete,
         "admin_model_group_set_default": _model_group_set_default,
         "admin_usage_overview": _usage_overview,
+        "admin_token_quota_list": _token_quota_list,
         "admin_compliance_overview": _compliance_overview,
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,

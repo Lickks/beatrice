@@ -31,12 +31,14 @@ def _clean_settings_state():
         os.environ["AWB_TOKEN_QUOTA_5H"] = env_bak
 
 
-def _op(*, token_quota_5h: int | None = None) -> Operator:
+def _op(
+    *, op_id: str = "op_1", name: str = "alice", token_quota_5h: int | None = None
+) -> Operator:
     return Operator(
-        id="op_1",
-        name="alice",
-        display_name="Alice",
-        personal_root="/tmp/op_1",
+        id=op_id,
+        name=name,
+        display_name=name.title(),
+        personal_root=f"/tmp/{op_id}",
         created_at="2026-01-01T00:00:00+08:00",
         token_quota_5h=token_quota_5h,
     )
@@ -141,6 +143,42 @@ def test_status_reports_percent_and_window() -> None:
     assert got["utilization"] == 25.0
     assert got["resetsAt"] == snap["fiveHour"]["resetsAt"]
     assert got["exceeded"] is False
+
+
+# --- 管理端额度总表 ------------------------------------------------------- #
+
+
+def test_list_operator_quotas_resolves_each_row() -> None:
+    """管理端总表：三种上限来源各自算对，用量按一次聚合分发到人头上。"""
+    from awb_server.admin_service import AdminService
+
+    os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
+
+    class _BulkStore:
+        def list_operators(self) -> list[Operator]:
+            return [
+                _op(),  # 跟随默认 1000
+                _op(op_id="op_2", name="bob", token_quota_5h=200),  # 自定义
+                _op(op_id="op_3", name="carol", token_quota_5h=0),  # 不限
+            ]
+
+        def token_usage_since_all(self, since_iso: str) -> dict[str, int]:
+            return {"op_1": 500, "op_3": 10**9}
+
+    admin = AdminService.__new__(AdminService)
+    admin.store = _BulkStore()  # type: ignore[assignment]
+    result = admin.list_operator_quotas()
+
+    assert result["default_limit"] == 1000
+    rows = {row["name"]: row for row in result["operators"]}
+    assert rows["alice"]["token_quota_limit"] == 1000
+    assert rows["alice"]["token_quota_used"] == 500
+    assert rows["alice"]["token_quota_used_percent"] == 50.0
+    assert rows["bob"]["token_quota_limit"] == 200
+    # 没用量的账号也要在表里，不能被聚合结果的缺行漏掉。
+    assert rows["bob"]["token_quota_used"] == 0
+    assert rows["carol"]["token_quota_limit"] is None
+    assert rows["carol"]["token_quota_used_percent"] is None
 
 
 # --- 桥上的闸 ------------------------------------------------------------- #

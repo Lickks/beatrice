@@ -939,6 +939,73 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertIn("unavailable", failed["error"])
             self.assertEqual(result["node_failures"][0]["node_id"], created["node-b"]["id"])
 
+    def test_token_quota_list_merges_nodes_and_survives_one_failure(self) -> None:
+        """额度总表：按节点扇出，一台挂了不影响其余，没下发到节点的账号照样列出来。"""
+        import json
+        import urllib.error
+
+        class NodeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def read(self):
+                return json.dumps({"result": self.payload}).encode()
+
+        store = InMemoryControlStore()
+        alice_id = ""
+
+        def urlopen(request, timeout=0):
+            if "node-b.example" in request.full_url:
+                raise urllib.error.URLError("timed out")
+            return NodeResponse({
+                "operators": [{
+                    "id": "op_1", "name": alice_id, "lifecycle": "active",
+                    "token_quota_5h": 200, "token_quota_limit": 200,
+                    "token_quota_used": 100, "token_quota_used_percent": 50.0,
+                }],
+                "resets_at": 1_800_000_000,
+                "default_limit": 1000,
+            })
+
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "awb_server.control_store.ControlStore", return_value=store
+        ), patch("awb_server.main.urllib.request.urlopen", side_effect=urlopen):
+            settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
+                                control_signing_key_path=Path(tmp) / "signing.key")
+            client = TestClient(create_control_plane_app(settings))
+            service = client.app.state.control_plane
+            nodes = {name: service.create_node(name=name, public_url=f"https://{name}.example")["node"]
+                     for name in ("node-a", "node-b")}
+            alice_id = service.create_user(
+                username="alice", password="password-123", node_id=nodes["node-a"]["id"]
+            )["user"]["id"]
+            # bob 挂在 node-a 上，但节点还没有他的行 —— 只投影了 alice。
+            service.create_user(username="bob", password="password-123", node_id=nodes["node-a"]["id"])
+            # carol 在挂了的 node-b 上，读不到额度但不能从表里消失。
+            service.create_user(username="carol", password="password-123", node_id=nodes["node-b"]["id"])
+
+            result = client.post("/rpc", headers={"Authorization": "Bearer admin-test"}, json={
+                "method": "admin_token_quota_list", "params": {},
+            }).json()["result"]
+
+        rows = {row["username"]: row for row in result["operators"]}
+        self.assertEqual(set(rows), {"alice", "bob", "carol"})
+        self.assertEqual(rows["alice"]["token_quota_5h"], 200)
+        self.assertEqual(rows["alice"]["token_quota_used_percent"], 50.0)
+        self.assertFalse(rows["alice"]["node_missing"])
+        self.assertTrue(rows["bob"]["node_missing"])
+        self.assertTrue(rows["carol"]["node_missing"])
+        self.assertEqual(result["resets_at"], 1_800_000_000)
+        self.assertEqual(result["errors"][0]["node_id"], nodes["node-b"]["id"])
+        # 用量高的排前面，管理员一眼看见谁快超了。
+        self.assertEqual(result["operators"][0]["username"], "alice")
+
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(

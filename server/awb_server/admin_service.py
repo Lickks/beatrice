@@ -485,6 +485,35 @@ class AdminService:
     def list_operators(self) -> list[dict[str, Any]]:
         return self.store.operator_counts()
 
+    def list_operator_quotas(self) -> dict[str, Any]:
+        """本节点全部账号的 5 小时额度与本档用量。管理端额度总表用。"""
+        from . import platform_settings as platset
+        from . import token_quota as token_quota_mod
+
+        window_start, resets_at = token_quota_mod.current_window()
+        used_by_id = self.store.token_usage_since_all(window_start)
+        rows = []
+        for op in self.store.list_operators():
+            limit = token_quota_mod.resolved_limit(op)
+            used = used_by_id.get(op.id, 0)
+            rows.append(
+                {
+                    "id": op.id,
+                    "name": op.name,
+                    "lifecycle": op.lifecycle or "active",
+                    "token_quota_5h": op.token_quota_5h,
+                    "token_quota_limit": limit,
+                    "token_quota_used": used,
+                    "token_quota_used_percent": round(used * 100.0 / limit, 1) if limit else None,
+                }
+            )
+        return {
+            "operators": rows,
+            "window_start": window_start,
+            "resets_at": resets_at,
+            "default_limit": platset.token_quota_5h(),
+        }
+
     def get_operator(self, name_or_id: str) -> dict[str, Any] | None:
         from . import quota as quota_mod
 
