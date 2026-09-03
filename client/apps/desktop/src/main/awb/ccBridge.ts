@@ -87,8 +87,11 @@ type BridgeSocket = {
 /**
  * Send WebSocket protocol pings while the bridge is open.
  * Control frames are not RPC bytes, so the unix-socket pipe is unchanged.
+ *
+ * `label` 只进日志文案。终端桥(termBridge)共用这个心跳,两条桥的判死必须能在
+ * 日志里分开数 —— 混在同一句里,「聊天桥今天断了多少次」这个排查信号就废了。
  */
-export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
+export function attachBridgeHeartbeat(ws: BridgeSocket, label = 'awb cc-mgr'): () => void {
   let stopped = false;
   let misses = 0;
   /**
@@ -111,7 +114,7 @@ export function attachBridgeHeartbeat(ws: BridgeSocket): () => void {
   };
 
   const die = (reason: string, detail: Record<string, unknown>): void => {
-    log.warn(`awb cc-mgr ${reason}, closing bridge`, detail);
+    log.warn(`${label} ${reason}, closing bridge`, detail);
     stop();
     try {
       ws.terminate();

@@ -13,6 +13,7 @@
 import type { IPty, IDisposable } from 'node-pty';
 
 import { createLogger } from '../logger.js';
+import { attachBridgeHeartbeat } from './ccBridge.js';
 import { refreshAwbSession } from './controlPlane.js';
 import { readAwbSessionCredentials } from './store.js';
 
@@ -247,6 +248,18 @@ export async function openAwbTermPty(
     throw err;
   }
 
+  // 半开连接是这条桥唯一会「无声卡死」的失效方式:VPN 重连 / NAT 重绑定 /
+  // 中间设备掐长连接之后,本地既收不到 FIN 也收不到 RST,readyState 一直是
+  // OPEN —— 于是 write() 那句 `readyState !== OPEN` 的早退永远不成立,按键被
+  // 原样 send 进一根死管子,用户看到的就是「敲一个字母,终端不动了」,没有
+  // 报错也没有退出提示。定期 ping 是分辨「对面没输出」和「线断了」的唯一手段。
+  //
+  // 判死后 terminate() 触发 'close' → emitExit,PtyManager 照常上报退出,
+  // 渲染端弹「进程已退出 + Restart」。这里不自动重连:服务端 bridge_websocket
+  // 在 WS 断开时会 session.close() 杀掉 shell,连回去也不是原来那个终端,
+  // 假装恢复只会骗人。
+  const stopHeartbeat = attachBridgeHeartbeat(ws, 'awb term');
+
   log.info('awb term ready', {
     safe: { workspace, sshHost, pid, cols: currentCols, rows: currentRows },
   });
@@ -286,6 +299,7 @@ export async function openAwbTermPty(
     },
     kill(_signal?: string) {
       if (closed) return;
+      stopHeartbeat();
       try {
         ws.close();
       } catch {
@@ -309,6 +323,7 @@ export async function openAwbTermPty(
     disposeRemote() {
       if (closed) return;
       closed = true;
+      stopHeartbeat();
       try {
         ws.close();
       } catch {
