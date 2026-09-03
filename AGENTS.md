@@ -98,7 +98,7 @@ fix(client): bump submodule for AWB 1M context ring
 ## 在哪跑：代码在远程，跑起来的东西都在本机（强制）
 
 - **代码改在远程**（Linux，你的 `Bash` 工具在这里）
-- **要跑起来的东西都在用户本机 Windows**（`C:\Document\项目管理系统\beatrice`，`host_exec` 通到这里）：Beatrice 桌面客户端，以及 lab 的四个 Docker 容器——CP `8788`、执行节点 `8789`/`8790`、MySQL `3306`。**远程没装 docker**
+- **要跑起来的东西都在用户本机 Windows**（`D:\Document\项目管理系统\beatrice`，`host_exec` 通到这里）：Beatrice 桌面客户端，以及 lab 的四个 Docker 容器——CP `8788`、执行节点 `8789`/`8790`、MySQL `3306`。**远程没装 docker**
 - **两台机器文件系统不互通**，远程改完必须 push，本机 pull 之后才验得了
 
 远程只能验单文件/单包 typecheck、Python 单测、纯逻辑推演。**其余一律 push + 本机拉取后验**：桌面 UI、渲染进程、打包产物、Windows 路径/进程，Server 行为和 admin-ui 也一样——lab 在本机，不在远程。
@@ -109,7 +109,7 @@ fix(client): bump submodule for AWB 1M context ring
 
 ### 改动同步到本机
 
-下面每一件事的前提。远程 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `C:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
+下面每一件事的前提。远程 `git push origin Beatrice` 后，用 `host_exec` 在本机执行（`cwd` 用 `D:\Document\项目管理系统\beatrice`，**不要**传远程工作区路径）：
 
 ```bat
 git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
@@ -123,7 +123,7 @@ git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 
 **用户本机常驻着 Beatrice 发行版（`Beatrice.exe`，也是 `host_exec` 的通道）。你起的开发版必须与它完全隔离。**
 
-启动命令只有这一条，用 `host_exec` 执行，`cwd` 用 `C:\Document\项目管理系统\beatrice\client`，`shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... pnpm` 前缀写法在 PowerShell 里不成立：
+启动命令只有这一条，用 `host_exec` 执行，`cwd` 用 `D:\Document\项目管理系统\beatrice\client`，`shell: 'gitbash'`——默认外壳是 PowerShell，下面这种 `VAR=1 ... pnpm` 前缀写法在 PowerShell 里不成立：
 
 ```bash
 XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
