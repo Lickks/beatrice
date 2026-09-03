@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from .git_probe import drop_privileges_preexec, run_git
+
 
 class FsError(Exception):
     def __init__(self, message: str, code: str = "fs_error") -> None:
@@ -275,32 +277,6 @@ def exclude_awb_upload_tmp(
         return False
 
 
-def _drop_privileges_preexec(
-    uid: int | None,
-    gid: int | None,
-) -> Callable[[], None] | None:
-    """Build a ``preexec_fn`` that drops the child to the operator uid/gid.
-
-    Returns ``None`` when the caller has no operator identity or the platform
-    lacks ``setuid`` (tests on non-POSIX hosts), in which case the child simply
-    inherits the server's identity.
-    """
-    if uid is None or gid is None or not hasattr(os, "setuid"):
-        return None
-    target_uid = int(uid)
-    target_gid = int(gid)
-
-    def _drop() -> None:  # pragma: no cover - child process
-        os.setgid(target_gid)
-        try:
-            os.setgroups([target_gid])
-        except (AttributeError, OSError):
-            pass
-        os.setuid(target_uid)
-
-    return _drop
-
-
 def _git_as_operator(
     repo_root: Path,
     *args: str,
@@ -313,27 +289,14 @@ def _git_as_operator(
     would immediately re-create ``.git/index`` and every restored file as
     root:root, so the operator's Claude could no longer write them. Dropping
     privileges here keeps ownership correct without a second full-tree chown.
-
-    ``safe.directory`` is injected process-locally (same rationale as
-    ``worktree._git_subprocess_env``) and HOME is cleared so no host gitconfig
-    (notably ``core.autocrlf``) leaks into the operator's repo.
     """
-    env = os.environ.copy()
-    env["GIT_CONFIG_COUNT"] = "1"
-    env["GIT_CONFIG_KEY_0"] = "safe.directory"
-    env["GIT_CONFIG_VALUE_0"] = "*"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env.pop("HOME", None)
-    env.pop("XDG_CONFIG_HOME", None)
-
-    return subprocess.run(
-        ["git", "-C", str(repo_root), *args],
-        capture_output=True,
-        text=True,
+    return run_git(
+        repo_root,
+        list(args),
+        uid=uid,
+        gid=gid,
         timeout=GIT_NORMALIZE_TIMEOUT_SECONDS,
-        env=env,
-        preexec_fn=_drop_privileges_preexec(uid, gid),
-        check=False,
+        text=True,
     )
 
 
@@ -878,7 +841,7 @@ def fs_grep(
             cwd=str(base),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            preexec_fn=_drop_privileges_preexec(uid, gid),
+            preexec_fn=drop_privileges_preexec(uid, gid),
         )
     except FileNotFoundError as e:
         raise FsError("ripgrep not installed on this node", "fs_grep_unavailable") from e

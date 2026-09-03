@@ -11,11 +11,13 @@ unstaged 补丁 + 分支 diff + 上限与脱敏标记），桌面复用现有 bu
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .git_probe import run_git
 
 # 与桌面 isReviewSensitiveCredentialPath 对齐的简化凭证路径规则。
 # 命中即从证据中排除（不进入 prompt、不进入摘要的正文）。
@@ -42,35 +44,37 @@ def is_sensitive_path(path: str) -> bool:
     return bool(_SENSITIVE_PATH_RE.search(path.replace("\\", "/")))
 
 
-def _git_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env["GIT_CONFIG_COUNT"] = "1"
-    env["GIT_CONFIG_KEY_0"] = "safe.directory"
-    env["GIT_CONFIG_VALUE_0"] = "*"
-    return env
+@dataclass(frozen=True)
+class _GitRunner:
+    """绑定了仓库与 operator 身份的只读 git 执行器。
 
+    身份跟着执行器走而不是逐个函数传参：这一份证据要跑十几条 git，每条都带
+    uid/gid 参数只会让人漏掉一条——漏掉的那条就是以 root 跑在用户仓库里。
+    降权与环境白名单见 git_probe。
+    """
 
-def _git(root: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
-    """运行只读 git 命令。工作区可能混合属主，注入进程级 safe.directory。"""
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=str(root),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=_git_env(),
-    )
-    if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or "").strip() or f"git {' '.join(args)} 失败")
-    return proc
+    root: Path
+    uid: int | None
+    gid: int | None
 
+    def raw(self, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+        """跑一条 git，不判退出码（调用方自己认哪些码算成功）。"""
+        return run_git(
+            self.root, list(args), uid=self.uid, gid=self.gid, timeout=timeout, text=True
+        )
 
-def _run_git_optional(root: Path, *args: str) -> str:
-    """跑 git 命令，失败返回空串（证据尽力而为，不因单条命令失败而放弃整份证据）。"""
-    try:
-        return _git(root, *args).stdout
-    except RuntimeError:
-        return ""
+    def run(self, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+        proc = self.raw(*args, timeout=timeout)
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or "").strip() or f"git {' '.join(args)} 失败")
+        return proc
+
+    def optional(self, *args: str) -> str:
+        """失败返回空串（证据尽力而为，不因单条命令失败而放弃整份证据）。"""
+        try:
+            return self.run(*args).stdout
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            return ""
 
 
 # ── porcelain v1 status 解析 ──────────────────────────────────────────────
@@ -216,10 +220,10 @@ def _build_file_diff(
     return diff
 
 
-def _read_diffs(root: Path, source: str, extra_args: list[str]) -> dict[str, Any]:
+def _read_diffs(git: _GitRunner, source: str, extra_args: list[str]) -> dict[str, Any]:
     """读取一个 diff bucket（staged/unstaged）。返回 {diffs, capped, omitted}。"""
-    numstat = _parse_numstat(_run_git_optional(root, "diff", *extra_args, "--numstat"))
-    patch_text = _run_git_optional(root, "diff", *extra_args, "--no-color")
+    numstat = _parse_numstat(git.optional("diff", *extra_args, "--numstat"))
+    patch_text = git.optional("diff", *extra_args, "--no-color")
     blocks = _split_patch_blocks(patch_text)
     diffs: list[dict[str, Any]] = []
     omitted_sensitive: list[str] = []
@@ -280,7 +284,7 @@ def _read_diffs(root: Path, source: str, extra_args: list[str]) -> dict[str, Any
 
 
 def _read_untracked_diffs(
-    root: Path,
+    git: _GitRunner,
     paths: list[str],
     omitted_sensitive: list[str],
 ) -> list[dict[str, Any]]:
@@ -293,14 +297,7 @@ def _read_untracked_diffs(
         if is_sensitive_path(path):
             omitted_sensitive.append(path)
             continue
-        proc = subprocess.run(
-            ["git", "diff", "--no-index", "--no-color", "--", "/dev/null", path],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=_git_env(),
-        )
+        proc = git.raw("diff", "--no-index", "--no-color", "--", "/dev/null", path)
         if proc.returncode not in (0, 1):
             continue
         patch = proc.stdout.strip()
@@ -328,31 +325,31 @@ def _read_untracked_diffs(
     return diffs
 
 
-def _read_branch_evidence(root: Path) -> dict[str, Any] | None:
+def _read_branch_evidence(git: _GitRunner) -> dict[str, Any] | None:
     """树干净时的分支 diff：取 upstream，退化为 origin/<default> / 本地 main。
 
     与桌面 loadReviewBranchEvidence 一致：只在工作区无未提交变更时读分支，
     避免用「最近一轮」冒充整条分支。
     """
-    head = _run_git_optional(root, "rev-parse", "HEAD").strip()
-    branch = _run_git_optional(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
+    head = git.optional("rev-parse", "HEAD").strip()
+    branch = git.optional("symbolic-ref", "--quiet", "--short", "HEAD").strip()
     if not head or not branch:
         return None
-    upstream = _run_git_optional(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").strip()
+    upstream = git.optional("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").strip()
     base_ref = upstream or ""
     if not base_ref:
         for candidate in ("origin/main", "origin/master", "main", "master"):
-            if _run_git_optional(root, "rev-parse", "--verify", "--quiet", candidate):
+            if git.optional("rev-parse", "--verify", "--quiet", candidate):
                 base_ref = candidate
                 break
     if not base_ref:
         return None
-    base_oid = _run_git_optional(root, "rev-parse", base_ref).strip()
-    merge_base = _run_git_optional(root, "merge-base", base_ref, "HEAD").strip()
+    base_oid = git.optional("rev-parse", base_ref).strip()
+    merge_base = git.optional("merge-base", base_ref, "HEAD").strip()
     if not base_oid or not merge_base:
         return None
-    numstat = _parse_numstat(_run_git_optional(root, "diff", "--numstat", merge_base, "HEAD"))
-    patch_text = _run_git_optional(root, "diff", "--no-color", merge_base, "HEAD")
+    numstat = _parse_numstat(git.optional("diff", "--numstat", merge_base, "HEAD"))
+    patch_text = git.optional("diff", "--no-color", merge_base, "HEAD")
     blocks = _split_patch_blocks(patch_text)
     diffs: list[dict[str, Any]] = []
     omitted_sensitive: list[str] = []
@@ -409,9 +406,15 @@ def _read_branch_evidence(root: Path) -> dict[str, Any] | None:
     }
 
 
-def collect_git_evidence(root: Path) -> dict[str, Any]:
+def collect_git_evidence(
+    root: Path,
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, Any]:
     """收集 AWB 评审证据。任何阶段失败都返回 disabled 摘要而非抛错。"""
     root = Path(root).resolve()
+    git = _GitRunner(root, uid, gid)
     out: dict[str, Any] = {
         "dirty": False,
         "total_files": 0,
@@ -430,24 +433,24 @@ def collect_git_evidence(root: Path) -> dict[str, Any]:
         "is_git_repo": False,
     }
     try:
-        _git(root, "rev-parse", "--is-inside-work-tree")
+        git.run("rev-parse", "--is-inside-work-tree")
     except RuntimeError:
         out["disabled_reason"] = "non-git"
         out["disabled_message"] = "当前工作区不是 git 仓库"
         return out
     try:
-        toplevel = _git(root, "rev-parse", "--show-toplevel").stdout.strip()
+        toplevel = git.run("rev-parse", "--show-toplevel").stdout.strip()
     except RuntimeError:
         out["disabled_reason"] = "git-unavailable"
         out["disabled_message"] = "无法读取 git 仓库根目录"
         return out
     out["repo_root"] = toplevel
     out["is_git_repo"] = True
-    out["head_oid"] = _run_git_optional(root, "rev-parse", "HEAD").strip() or None
-    branch = _run_git_optional(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
+    out["head_oid"] = git.optional("rev-parse", "HEAD").strip() or None
+    branch = git.optional("symbolic-ref", "--quiet", "--short", "HEAD").strip()
     out["branch_name"] = branch or None
 
-    status_text = _run_git_optional(root, "status", "--porcelain=v1")
+    status_text = git.optional("status", "--porcelain=v1")
     entries = parse_status_porcelain(status_text)
     staged_entries = [e for e in entries if e["index"] not in ("", "?", " ") and not e["untracked"]]
     unstaged_entries = [
@@ -461,11 +464,11 @@ def collect_git_evidence(root: Path) -> dict[str, Any]:
     out["untracked_files"] = len(untracked_entries)
     out["dirty"] = len(entries) > 0
 
-    staged = _read_diffs(root, "staged", ["--cached"])
-    unstaged = _read_diffs(root, "unstaged", [])
+    staged = _read_diffs(git, "staged", ["--cached"])
+    unstaged = _read_diffs(git, "unstaged", [])
     untracked_omitted: list[str] = []
     untracked_diffs = _read_untracked_diffs(
-        root,
+        git,
         [e["path"] for e in untracked_entries],
         untracked_omitted,
     )
@@ -493,5 +496,5 @@ def collect_git_evidence(root: Path) -> dict[str, Any]:
     out["sensitive_files_omitted"] = omitted_sensitive
 
     if not out["dirty"]:
-        out["branch"] = _read_branch_evidence(root)
+        out["branch"] = _read_branch_evidence(git)
     return out

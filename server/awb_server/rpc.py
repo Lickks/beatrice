@@ -389,8 +389,10 @@ class RpcRouter:
                 raise RpcError(e.message, e.code) from e
         from .review_evidence import collect_git_evidence
 
+        uid, gid = self._owner_ids(ctx)
+
         try:
-            return collect_git_evidence(target)
+            return collect_git_evidence(target, uid=uid, gid=gid)
         except Exception as e:  # noqa: BLE001 —— 证据读取尽力而为，失败给摘要而非 500
             return {
                 "dirty": False,
@@ -431,8 +433,10 @@ class RpcRouter:
                 raise RpcError(e.message, e.code) from e
         from .git_status import collect_git_status
 
+        uid, gid = self._owner_ids(ctx)
+
         try:
-            return collect_git_status(target)
+            return collect_git_status(target, uid=uid, gid=gid)
         except Exception:  # noqa: BLE001 —— 装饰失败就空着，文件树照常
             return {"is_git_repo": False, "files": [], "truncated": False}
 
@@ -458,8 +462,10 @@ class RpcRouter:
         paths = raw_paths if isinstance(raw_paths, list) else []
         from .git_status import collect_git_check_ignore
 
+        uid, gid = self._owner_ids(ctx)
+
         try:
-            return collect_git_check_ignore(target, [str(p) for p in paths])
+            return collect_git_check_ignore(target, [str(p) for p in paths], uid=uid, gid=gid)
         except Exception:  # noqa: BLE001 —— 置灰失败就当没有 ignored
             return {"paths": [], "truncated": False}
 
@@ -950,22 +956,25 @@ class RpcRouter:
     def worktree_detect(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Probe the workspace root for git/worktree eligibility (DetectCwdResp)."""
         root = self._workspace_root(ctx, params)
+        uid, gid = self._owner_ids(ctx)
         try:
-            return worktree_mod.detect(root)
+            return worktree_mod.detect(root, uid=uid, gid=gid)
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
 
     def worktree_branches(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
+        uid, gid = self._owner_ids(ctx)
         try:
-            return worktree_mod.list_branches(root)
+            return worktree_mod.list_branches(root, uid=uid, gid=gid)
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
 
     def worktree_suggest_name(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         root = self._workspace_root(ctx, params)
+        uid, gid = self._owner_ids(ctx)
         try:
-            return {"name": worktree_mod.suggest_name(root)}
+            return {"name": worktree_mod.suggest_name(root, uid=uid, gid=gid)}
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
 
@@ -990,8 +999,9 @@ class RpcRouter:
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
+        uid, gid = self._owner_ids(ctx)
         try:
-            return {"removed": worktree_mod.remove(root, name)}
+            return {"removed": worktree_mod.remove(root, name, uid=uid, gid=gid)}
         except worktree_mod.WorktreeError as e:
             raise RpcError(e.message, e.kind) from e
 

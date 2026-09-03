@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .fs import FsError, chown_tree_to_operator
+from .git_probe import run_git
 
 MANAGED_WORKTREE_DIR_NAME = ".cindy-worktrees"
 BRANCH_PREFIX = "cindy"
@@ -55,33 +56,23 @@ class WorktreeError(Exception):
         self.message = message
 
 
-def _git_subprocess_env() -> dict[str, str]:
-    """Process-local git config so Server probes work on mixed-ownership imports.
+def _git(
+    root: Path,
+    *args: str,
+    uid: int | None,
+    gid: int | None,
+    timeout: int = 60,
+) -> subprocess.CompletedProcess[str]:
+    """Run a git command inside the workspace as the operator.
 
-    Folder import extracts as root into an operator-owned workspace. Git 2.35+
-    then rejects ``rev-parse`` with ``dubious ownership``. Desktop retries via
-    ``safe.directory``; Server git only runs against already-resolved workspace
-    paths, so inject the same exception for this child process only — never
-    write the host global gitconfig.
+    Never as root: ``.git/config`` in the workspace is fully user-controlled and
+    git executes several of its keys. ``git worktree add`` also checks out a
+    whole tree — as root every restored file would land root-owned and the
+    operator's Claude could no longer write it. Demotion and the env allowlist
+    both live in :mod:`git_probe`.
     """
-    env = os.environ.copy()
-    env["GIT_CONFIG_COUNT"] = "1"
-    env["GIT_CONFIG_KEY_0"] = "safe.directory"
-    env["GIT_CONFIG_VALUE_0"] = "*"
-    return env
-
-
-def _git(root: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
-    """Run a git command inside the workspace. Raises WorktreeError on failure."""
     try:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=_git_subprocess_env(),
-        )
+        proc = run_git(root, list(args), uid=uid, gid=gid, timeout=timeout, text=True)
     except FileNotFoundError:
         raise WorktreeError("git 未安装", "git_not_installed") from None
     except subprocess.TimeoutExpired:
@@ -111,7 +102,7 @@ def validate_worktree_name(name: str) -> str | None:
     return None
 
 
-def detect(root: Path) -> dict[str, Any]:
+def detect(root: Path, *, uid: int | None = None, gid: int | None = None) -> dict[str, Any]:
     """Probe workspace for git eligibility (desktop DetectCwdResp semantics)."""
     root = Path(root).resolve()
     out: dict[str, Any] = {
@@ -122,13 +113,13 @@ def detect(root: Path) -> dict[str, Any]:
         "repo_root": None,
     }
     try:
-        _git(root, "--version")
+        _git(root, "--version", uid=uid, gid=gid)
     except WorktreeError:
         out["git_installed"] = False
         return out
 
     try:
-        proc = _git(root, "rev-parse", "--show-toplevel")
+        proc = _git(root, "rev-parse", "--show-toplevel", uid=uid, gid=gid)
         toplevel = proc.stdout.strip()
         if toplevel:
             out["is_git_repo"] = True
@@ -141,7 +132,7 @@ def detect(root: Path) -> dict[str, Any]:
         return out
 
     try:
-        proc = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+        proc = _git(root, "rev-parse", "--abbrev-ref", "HEAD", uid=uid, gid=gid)
         branch = proc.stdout.strip()
         if branch and branch != "HEAD":
             out["current_branch"] = branch
@@ -149,8 +140,8 @@ def detect(root: Path) -> dict[str, Any]:
         pass
 
     try:
-        git_dir = _git(root, "rev-parse", "--git-dir").stdout.strip()
-        git_common = _git(root, "rev-parse", "--git-common-dir").stdout.strip()
+        git_dir = _git(root, "rev-parse", "--git-dir", uid=uid, gid=gid).stdout.strip()
+        git_common = _git(root, "rev-parse", "--git-common-dir", uid=uid, gid=gid).stdout.strip()
         if git_dir and git_common and git_dir != git_common:
             out["is_inside_worktree"] = True
     except WorktreeError:
@@ -158,18 +149,18 @@ def detect(root: Path) -> dict[str, Any]:
     return out
 
 
-def list_branches(root: Path) -> dict[str, Any]:
-    proc = _git(root, "branch", "--format=%(refname:short)")
+def list_branches(root: Path, *, uid: int | None = None, gid: int | None = None) -> dict[str, Any]:
+    proc = _git(root, "branch", "--format=%(refname:short)", uid=uid, gid=gid)
     branches = [b.strip() for b in proc.stdout.splitlines() if b.strip()]
     current = ""
     try:
-        current = _git(root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        current = _git(root, "rev-parse", "--abbrev-ref", "HEAD", uid=uid, gid=gid).stdout.strip()
     except WorktreeError:
         pass
     return {"branches": branches, "current": current}
 
 
-def _taken_names(root: Path) -> set[str]:
+def _taken_names(root: Path, *, uid: int | None, gid: int | None) -> set[str]:
     """Worktree names already in use (existing dirs + cindy/* branches)."""
     taken: set[str] = set()
     wt_dir = root / MANAGED_WORKTREE_DIR_NAME
@@ -178,7 +169,7 @@ def _taken_names(root: Path) -> set[str]:
             if child.is_dir():
                 taken.add(child.name)
     try:
-        proc = _git(root, "branch", "--format=%(refname:short)")
+        proc = _git(root, "branch", "--format=%(refname:short)", uid=uid, gid=gid)
         for line in proc.stdout.splitlines():
             b = line.strip()
             marker = f"{BRANCH_PREFIX}/"
@@ -191,8 +182,8 @@ def _taken_names(root: Path) -> set[str]:
     return taken
 
 
-def suggest_name(root: Path) -> str:
-    taken = _taken_names(root)
+def suggest_name(root: Path, *, uid: int | None = None, gid: int | None = None) -> str:
+    taken = _taken_names(root, uid=uid, gid=gid)
     idx = 0
     while idx < 10000:
         name = f"{_ADJECTIVES[idx % len(_ADJECTIVES)]}-{_SURNAMES[(idx // len(_ADJECTIVES)) % len(_SURNAMES)]}"
@@ -233,7 +224,7 @@ def create(
     if err:
         raise WorktreeError(f"worktree 名称非法: {err}", "unknown")
 
-    taken = _taken_names(root)
+    taken = _taken_names(root, uid=uid, gid=gid)
     if name in taken:
         raise WorktreeError(f"worktree 名称已存在: {name}", "unknown")
 
@@ -242,7 +233,7 @@ def create(
         branches = list_branches(root)["branches"]
         if source_branch not in branches:
             try:
-                _git(root, "rev-parse", "--verify", f"{source_branch}^{{commit}}")
+                _git(root, "rev-parse", "--verify", f"{source_branch}^{{commit}}", uid=uid, gid=gid)
             except WorktreeError:
                 raise WorktreeError(f"源分支 {source_branch} 不存在", "unknown") from None
 
@@ -255,7 +246,7 @@ def create(
         args = ["worktree", "add", "-b", branch, str(wt_path)]
         if source_branch and source_branch != "HEAD":
             args.append(source_branch)
-        _git(root, *args)
+        _git(root, *args, uid=uid, gid=gid)
     except WorktreeError as e:
         raise WorktreeError(f"git worktree add 失败: {e.message}", "git_error") from None
 
@@ -268,7 +259,7 @@ def create(
     }
 
 
-def remove(root: Path, name: str) -> bool:
+def remove(root: Path, name: str, *, uid: int | None = None, gid: int | None = None) -> bool:
     """Remove a managed worktree directory; keep its branch.
 
     Only removes directories that live under ``<root>/.cindy-worktrees/`` and are
@@ -287,13 +278,13 @@ def remove(root: Path, name: str) -> bool:
 
     if not wt_path.exists():
         try:
-            _git(root, "worktree", "prune")
+            _git(root, "worktree", "prune", uid=uid, gid=gid)
         except WorktreeError:
             pass
         return True
 
     try:
-        _git(root, "worktree", "remove", "--force", str(wt_path))
+        _git(root, "worktree", "remove", "--force", str(wt_path), uid=uid, gid=gid)
         return True
     except WorktreeError:
         pass
@@ -303,7 +294,7 @@ def remove(root: Path, name: str) -> bool:
 
         shutil.rmtree(wt_path)
         try:
-            _git(root, "worktree", "prune")
+            _git(root, "worktree", "prune", uid=uid, gid=gid)
         except WorktreeError:
             pass
         return not wt_path.exists()

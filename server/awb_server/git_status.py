@@ -7,10 +7,11 @@ result so the file tree never depends on this RPC.
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 from typing import Any
+
+from .git_probe import run_git
 
 MAX_STDOUT_BYTES = 512 * 1024
 MAX_FILES = 4000
@@ -30,28 +31,27 @@ KIND_PRIORITY = {
 _EMPTY = {"is_git_repo": False, "files": [], "truncated": False}
 
 
-def _git_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env["GIT_CONFIG_COUNT"] = "1"
-    env["GIT_CONFIG_KEY_0"] = "safe.directory"
-    env["GIT_CONFIG_VALUE_0"] = "*"
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    return env
-
-
 def _run(
     root: Path,
     args: list[str],
     timeout: int,
+    *,
+    uid: int | None,
+    gid: int | None,
     stdin: bytes | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=str(root),
-        input=stdin,
-        capture_output=True,
+    """以 operator 身份跑一条只读 git（降权与环境白名单见 git_probe)。
+
+    ``GIT_OPTIONAL_LOCKS=0``：文件树装饰是旁路读，不该为了刷新 index 去抢仓库锁。
+    """
+    return run_git(
+        root,
+        args,
+        uid=uid,
+        gid=gid,
         timeout=timeout,
-        env=_git_env(),
+        stdin=stdin,
+        extra_env={"GIT_OPTIONAL_LOCKS": "0"},
     )
 
 
@@ -125,22 +125,24 @@ def merge_status_files(pairs: list[tuple[str, str]]) -> list[dict[str, str]]:
     return [{"path": path, "kind": kind} for path, kind in sorted(by_path.items())]
 
 
-def _status_bytes(root: Path, untracked: str) -> bytes:
+def _status_bytes(root: Path, untracked: str, *, uid: int | None, gid: int | None) -> bytes:
     proc = _run(
         root,
         ["status", "--porcelain=v1", f"--untracked-files={untracked}", "-z"],
         STATUS_TIMEOUT_SEC,
+        uid=uid,
+        gid=gid,
     )
     if proc.returncode not in (0, 1):
         return b""
     return proc.stdout or b""
 
 
-def collect_git_status(root: Path) -> dict[str, Any]:
+def collect_git_status(root: Path, *, uid: int | None = None, gid: int | None = None) -> dict[str, Any]:
     """Read-only porcelain map for file-tree decorations."""
     root = Path(root).resolve()
     try:
-        probe = _run(root, ["rev-parse", "--is-inside-work-tree"], PROBE_TIMEOUT_SEC)
+        probe = _run(root, ["rev-parse", "--is-inside-work-tree"], PROBE_TIMEOUT_SEC, uid=uid, gid=gid)
     except (OSError, subprocess.TimeoutExpired):
         return dict(_EMPTY)
     if probe.returncode != 0 or probe.stdout.strip() != b"true":
@@ -150,7 +152,7 @@ def collect_git_status(root: Path) -> dict[str, Any]:
     # --untracked-files=normal：未跟踪目录收成一条 `?? dir/`，跟踪目录不会
     # 被合成 U（ZCode 同款：跟踪父目录只有子文件脏时着色+圆点）。
     try:
-        blob = _status_bytes(root, "normal")
+        blob = _status_bytes(root, "normal", uid=uid, gid=gid)
     except (OSError, subprocess.TimeoutExpired):
         return {"is_git_repo": True, "files": [], "truncated": True}
 
@@ -176,22 +178,28 @@ def _norm_ignore_path(raw: str) -> str:
     return "/".join(parts)
 
 
-def _is_git_work_tree(root: Path) -> bool:
+def _is_git_work_tree(root: Path, *, uid: int | None, gid: int | None) -> bool:
     try:
-        probe = _run(root, ["rev-parse", "--is-inside-work-tree"], PROBE_TIMEOUT_SEC)
+        probe = _run(root, ["rev-parse", "--is-inside-work-tree"], PROBE_TIMEOUT_SEC, uid=uid, gid=gid)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return probe.returncode == 0 and probe.stdout.strip() == b"true"
 
 
-def collect_git_check_ignore(root: Path, paths: list[str]) -> dict[str, Any]:
+def collect_git_check_ignore(
+    root: Path,
+    paths: list[str],
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> dict[str, Any]:
     """Return which listed paths ``git check-ignore`` marks ignored.
 
     Same contract as ZCode ``getIgnoredPaths``: porcelain status is a
     separate map; this only answers ignore. Failures collapse to empty.
     """
     root = Path(root).resolve()
-    if not _is_git_work_tree(root):
+    if not _is_git_work_tree(root, uid=uid, gid=gid):
         return {"paths": [], "truncated": False}
 
     seen: set[str] = set()
@@ -233,6 +241,8 @@ def collect_git_check_ignore(root: Path, paths: list[str]) -> dict[str, Any]:
             root,
             ["check-ignore", "-z", "--stdin"],
             CHECK_IGNORE_TIMEOUT_SEC,
+            uid=uid,
+            gid=gid,
             stdin=payload,
         )
     except (OSError, subprocess.TimeoutExpired):
