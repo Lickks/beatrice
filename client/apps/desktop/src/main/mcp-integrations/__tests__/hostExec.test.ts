@@ -149,8 +149,10 @@ describe('runHostCommand', () => {
   });
 });
 
+/** 每个用例一个全新临时目录,互不干扰。 */
+const scratch = async (name: string) => path.join(await mkdtemp(path.join(tmpdir(), 'host-fs-')), name);
+
 describe('host file tools', () => {
-  const scratch = async (name: string) => path.join(await mkdtemp(path.join(tmpdir(), 'host-fs-')), name);
 
   it('rejects relative paths — the host has no shared cwd with the agent', async () => {
     await expect(readHostFile('relative/file.txt')).rejects.toThrow(/absolute/);
@@ -185,14 +187,16 @@ describe('host file tools', () => {
   it('edits a unique occurrence', async () => {
     const file = await scratch('cfg.txt');
     await writeHostFile(file, 'port = 8788\nname = beatrice\n');
-    await editHostFile(file, 'port = 8788', 'port = 9000');
+    await editHostFile(file, [{ oldString: 'port = 8788', newString: 'port = 9000' }]);
     expect((await readHostFile(file)).content).toContain('port = 9000');
   });
 
   it('refuses an ambiguous oldString and reports the count', async () => {
     const file = await scratch('dup.txt');
     await writeHostFile(file, 'x\nx\n');
-    await expect(editHostFile(file, 'x', 'y')).rejects.toThrow(/found 2/);
+    await expect(editHostFile(file, [{ oldString: 'x', newString: 'y' }])).rejects.toThrow(
+      /出现 2 次/,
+    );
     // 原文件不能被动过
     expect((await readHostFile(file)).content).toBe('x\nx\n');
   });
@@ -200,6 +204,113 @@ describe('host file tools', () => {
   it('refuses an oldString that is not present', async () => {
     const file = await scratch('none.txt');
     await writeHostFile(file, 'hello');
-    await expect(editHostFile(file, 'missing', 'y')).rejects.toThrow(/found 0/);
+    await expect(editHostFile(file, [{ oldString: 'missing', newString: 'y' }])).rejects.toThrow(
+      /不存在/,
+    );
+  });
+
+  it('changes every occurrence when replaceAll is asked for', async () => {
+    const file = await scratch('all.txt');
+    await writeHostFile(file, 'x\nx\n');
+    const r = await editHostFile(file, [{ oldString: 'x', newString: 'y', replaceAll: true }]);
+    expect(r.replaced).toBe(2);
+    expect((await readHostFile(file)).content).toBe('y\ny\n');
+  });
+
+  it('applies a batch of edits in one read-modify-write', async () => {
+    const file = await scratch('batch.txt');
+    await writeHostFile(file, 'a = 1\nb = 2\nc = 3\n');
+    const r = await editHostFile(file, [
+      { oldString: 'a = 1', newString: 'a = 9' },
+      { oldString: 'c = 3', newString: 'c = 7' },
+    ]);
+    expect(r).toMatchObject({ replaced: 2, edits: 2 });
+    expect((await readHostFile(file)).content).toBe('a = 9\nb = 2\nc = 7\n');
+  });
+
+  it('abandons the whole batch when one edit fails, leaving the file untouched', async () => {
+    const file = await scratch('atomic.txt');
+    const original = 'a = 1\nb = 2\n';
+    await writeHostFile(file, original);
+    await expect(
+      editHostFile(file, [
+        { oldString: 'a = 1', newString: 'a = 9' },
+        { oldString: 'nowhere', newString: 'x' },
+      ]),
+    ).rejects.toThrow(/edits\[1\]/);
+    expect((await readHostFile(file)).content).toBe(original);
+  });
+});
+
+/**
+ * 整份覆盖是唯一一个能悄悄毁掉别人工作的操作 —— 而这里的「别人」可能是用户
+ * 本人或他机器上正在跑的程序。
+ */
+describe('host_write overwrite guard', () => {
+  it('creates a file that does not exist yet without ceremony', async () => {
+    const file = await scratch('brand-new.txt');
+    await writeHostFile(file, 'a');
+    expect(await readFile(file, 'utf8')).toBe('a');
+  });
+
+  it('refuses to overwrite a file this session never read', async () => {
+    const file = await scratch('untouched.txt');
+    await writeFile(file, 'important\n');
+    await expect(writeHostFile(file, 'clobber')).rejects.toThrow(/没有读过/);
+    expect(await readFile(file, 'utf8')).toBe('important\n');
+  });
+
+  it('allows the overwrite once the file has been read', async () => {
+    const file = await scratch('read-first.txt');
+    await writeFile(file, 'old\n');
+    await readHostFile(file);
+    await writeHostFile(file, 'new\n');
+    expect(await readFile(file, 'utf8')).toBe('new\n');
+  });
+
+  it('refuses when the file changed between the read and the write', async () => {
+    const file = await scratch('raced.txt');
+    await writeFile(file, 'old\n');
+    await readHostFile(file);
+    // Somebody else edits it; a different size is enough to notice even when
+    // mtime granularity is coarse.
+    await writeFile(file, 'theirs, and longer\n');
+    await expect(writeHostFile(file, 'mine')).rejects.toThrow(/被改动/);
+    expect(await readFile(file, 'utf8')).toBe('theirs, and longer\n');
+  });
+
+  it('does not make host_edit ask for a read it already did itself', async () => {
+    const file = await scratch('edit-then-write.txt');
+    await writeFile(file, 'a = 1\n');
+    await editHostFile(file, [{ oldString: 'a = 1', newString: 'a = 2' }]);
+    // The edit leaves the file as the version this session has seen.
+    await writeHostFile(file, 'rewritten\n');
+    expect(await readFile(file, 'utf8')).toBe('rewritten\n');
+  });
+});
+
+describe('host_read slicing', () => {
+  it('returns the requested lines with their position in the file', async () => {
+    const file = await scratch('lines.txt');
+    await writeHostFile(file, Array.from({ length: 200 }, (_, i) => String(i + 1)).join('\n') + '\n');
+    const r = await readHostFile(file, undefined, { offset: 100, limit: 3 });
+    expect(r.content).toBe('100\n101\n102');
+    expect(r).toMatchObject({ startLine: 100, totalLines: 200, truncated: true });
+  });
+
+  it('reads to the end without claiming truncation', async () => {
+    const file = await scratch('tail.txt');
+    await writeHostFile(file, 'a\nb\nc\n');
+    const r = await readHostFile(file, undefined, { offset: 2 });
+    expect(r.content).toBe('b\nc\n');
+    expect(r.truncated).toBeUndefined();
+  });
+
+  it('still reads the whole file when no slice is asked for', async () => {
+    const file = await scratch('whole.txt');
+    await writeHostFile(file, 'a\nb\n');
+    const r = await readHostFile(file);
+    expect(r.content).toBe('a\nb\n');
+    expect(r.startLine).toBeUndefined();
   });
 });

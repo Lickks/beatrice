@@ -25,6 +25,7 @@ import { decodeOutputBuffer } from '../commands/decodeOutput.js';
 import { createLogger } from '../logger.js';
 import { resolveShellById } from '../terminal/shellResolver.js';
 import { HostCommandShell, planResidentShell } from './host-shell.js';
+import { globHostFiles, grepHostFiles, type GrepOptions } from './host-search.js';
 
 const log = createLogger('mcp/beatrice_host');
 
@@ -313,9 +314,36 @@ export interface HostReadResult {
   content: string;
   size: number;
   truncated?: true;
+  /** 传了切片时才有:内容从第几行开始、整份文件共几行。 */
+  startLine?: number;
+  totalLines?: number;
 }
 
-export async function readHostFile(filePath: string, maxChars?: number): Promise<HostReadResult> {
+/**
+ * 本会话看到过的每个文件长什么样。
+ *
+ * host_write 是整份覆盖,写一个没人看过的文件等于把原内容直接丢掉。本机 Write
+ * 工具用「必须先 Read 过」挡这件事;在用户自己的电脑上更值得挡 —— 另一个写者
+ * 可能是用户本人或正在跑的程序,而不只是我们。
+ *
+ * ponytail: mtime 在部分文件系统上只到秒,同一秒内的两次写看起来一样,所以连
+ * 大小一起比。真不够用时再改成比内容哈希。
+ */
+export type SeenHostFiles = Map<string, { mtimeMs: number; size: number }>;
+
+/**
+ * 作用域是**一个会话**(由 createHostExecMcpServer 建),不是整个桌面进程:
+ * 桌面上可能同时开着几个会话,A 读过的文件不该让 B 有资格覆盖 —— 那正是这道
+ * 保护要挡的情况。省略时落到这个模块级的默认 map,只有直接调函数的测试会走到。
+ */
+const defaultSeenHostFiles: SeenHostFiles = new Map();
+
+export async function readHostFile(
+  filePath: string,
+  maxChars?: number,
+  slice: { offset?: number; limit?: number } = {},
+  seenHostFiles: SeenHostFiles = defaultSeenHostFiles,
+): Promise<HostReadResult> {
   const target = requireAbsolute(filePath);
   const info = await stat(target);
   if (!info.isFile()) throw new Error(`not a regular file: ${target}`);
@@ -329,12 +357,67 @@ export async function readHostFile(filePath: string, maxChars?: number): Promise
   if (buf.includes(0)) {
     throw new Error(`looks like a binary file (contains NUL): ${target}`);
   }
+  seenHostFiles.set(target, { mtimeMs: info.mtimeMs, size: info.size });
   // 先整段解码再按字符截断:先切字节会把多字节字符切成两半,
   // decodeOutputBuffer 的 fatal utf-8 会因此整段掉进 GB18030 分支变成乱码。
   const text = decodeOutputBuffer(buf);
   const cap = Math.max(1, Math.min(Number(maxChars) || DEFAULT_READ_CAP_CHARS, OUTPUT_CAP_CHARS));
-  if (text.length <= cap) return { content: text, size: info.size };
-  return { content: text.slice(0, cap), size: info.size, truncated: true };
+
+  const sliced = slice.offset !== undefined || slice.limit !== undefined;
+  if (!sliced) {
+    if (text.length <= cap) return { content: text, size: info.size };
+    return { content: text.slice(0, cap), size: info.size, truncated: true };
+  }
+
+  const lines = text.split('\n');
+  // 末尾换行会切出一个空元素,它不是真的一行。
+  const totalLines = lines.length > 0 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+  const startLine = Math.max(1, Math.floor(Number(slice.offset) || 1));
+  const limit = slice.limit === undefined ? totalLines : Math.max(0, Math.floor(Number(slice.limit)));
+  const body = lines.slice(startLine - 1, startLine - 1 + limit).join('\n');
+  const capped = body.length > cap;
+  return {
+    content: capped ? body.slice(0, cap) : body,
+    size: info.size,
+    startLine,
+    totalLines,
+    ...(capped || startLine - 1 + limit < totalLines ? { truncated: true as const } : {}),
+  };
+}
+
+/**
+ * 整份覆盖是否安全。返回拒绝理由,或 null 表示可以写。
+ */
+async function hostOverwriteBlocker(
+  target: string,
+  seenHostFiles: SeenHostFiles,
+): Promise<string | null> {
+  let current: { mtimeMs: number; size: number };
+  try {
+    const info = await stat(target);
+    if (!info.isFile()) return null; // 目录之类的交给写入自己报错
+    current = { mtimeMs: info.mtimeMs, size: info.size };
+  } catch {
+    return null; // 文件不存在 —— 新建永远安全
+  }
+  const seen = seenHostFiles.get(target);
+  if (!seen) {
+    return `${target} 已经存在，但本会话没有读过它。先用 host_read 看一眼再写，避免覆盖掉不知道的内容（要改其中一段用 host_edit）。`;
+  }
+  if (seen.mtimeMs !== current.mtimeMs || seen.size !== current.size) {
+    return `${target} 在你读过之后被改动了（mtime/大小已变），拒绝覆盖。重新 host_read 确认当前内容后再写。`;
+  }
+  return null;
+}
+
+/** 写完把这份记为「本会话看到过的版本」,后续 host_write 才不会被自己挡下。 */
+async function rememberAfterWrite(target: string, seenHostFiles: SeenHostFiles): Promise<void> {
+  try {
+    const info = await stat(target);
+    seenHostFiles.set(target, { mtimeMs: info.mtimeMs, size: info.size });
+  } catch {
+    seenHostFiles.delete(target);
+  }
 }
 
 /** 先写临时文件再 rename,断电/崩溃不会在原路径留下半截内容。 */
@@ -345,33 +428,59 @@ async function writeAtomically(target: string, content: string): Promise<void> {
   await rename(tmp, target);
 }
 
-export async function writeHostFile(filePath: string, content: string): Promise<{ bytes: number }> {
+export async function writeHostFile(
+  filePath: string,
+  content: string,
+  seenHostFiles: SeenHostFiles = defaultSeenHostFiles,
+): Promise<{ bytes: number }> {
   const target = requireAbsolute(filePath);
+  const blocked = await hostOverwriteBlocker(target, seenHostFiles);
+  if (blocked) throw new Error(blocked);
   await writeAtomically(target, content);
+  await rememberAfterWrite(target, seenHostFiles);
   return { bytes: Buffer.byteLength(content, 'utf8') };
+}
+
+/** host_edit 的一处替换。 */
+export interface HostEditSpec {
+  oldString: string;
+  newString: string;
+  replaceAll?: boolean;
 }
 
 export async function editHostFile(
   filePath: string,
-  oldString: string,
-  newString: string,
-): Promise<{ bytes: number }> {
+  edits: HostEditSpec[],
+  seenHostFiles: SeenHostFiles = defaultSeenHostFiles,
+): Promise<{ bytes: number; replaced: number; edits: number }> {
   const target = requireAbsolute(filePath);
   const buf = await readFile(target);
   if (buf.includes(0)) throw new Error(`looks like a binary file (contains NUL): ${target}`);
-  const text = decodeOutputBuffer(buf);
-  const occurrences = text.split(oldString).length - 1;
-  if (occurrences !== 1) {
-    throw new Error(
-      `oldString must appear exactly once, found ${occurrences} — ` +
-        (occurrences === 0
-          ? 'check whitespace/line endings'
-          : 'include more surrounding context to disambiguate'),
-    );
+  // 这里不设覆盖保护:本工具刚读过这份文件,并按原文精确匹配,不可能是盲覆盖。
+  let text = decodeOutputBuffer(buf);
+  let replaced = 0;
+  // 整批先在内存里应用完再落盘 —— 中途失败必须让文件保持原样,而不是改了一半。
+  for (const [i, edit] of edits.entries()) {
+    const where = edits.length > 1 ? `edits[${i}] 的 ` : '';
+    const occurrences = text.split(edit.oldString).length - 1;
+    if (occurrences === 0) {
+      throw new Error(
+        `${where}oldString 在文件中不存在（检查空白与行尾），文件未被修改`,
+      );
+    }
+    if (occurrences > 1 && edit.replaceAll !== true) {
+      throw new Error(
+        `${where}oldString 出现 ${occurrences} 次，不唯一。请带上更多上下文，或开 replaceAll（文件未被修改）`,
+      );
+    }
+    text = edit.replaceAll
+      ? text.split(edit.oldString).join(edit.newString)
+      : text.replace(edit.oldString, edit.newString);
+    replaced += edit.replaceAll ? occurrences : 1;
   }
-  const next = text.replace(oldString, newString);
-  await writeAtomically(target, next);
-  return { bytes: Buffer.byteLength(next, 'utf8') };
+  await writeAtomically(target, text);
+  await rememberAfterWrite(target, seenHostFiles);
+  return { bytes: Buffer.byteLength(text, 'utf8'), replaced, edits: edits.length };
 }
 
 /* ------------------------------ MCP server ------------------------------ */
@@ -407,6 +516,8 @@ export function createHostExecMcpServer(): McpServer {
   // 两个会话的 cd / 环境变量不会互相串。
   const resident = createHostShellHolder();
   server.server.onclose = () => resident.close();
+  // 同上:一个会话一份「看过哪些文件」的记录,不与桌面上其它会话共用。
+  const seenFiles: SeenHostFiles = new Map();
 
   server.tool(
     'host_exec',
@@ -470,6 +581,8 @@ export function createHostExecMcpServer(): McpServer {
     'host_read',
     '读**用户本机**的文本文件,返回 {content, size, truncated}。' +
       '二进制文件会报错而不是返回乱码;超长内容按 maxChars 截断(truncated=true)。' +
+      'offset / limit 按行切片(和你的 Read 工具一样):只要某个函数附近几十行时,' +
+      '不要整文件读回来再自己找;传了切片会额外返回 {startLine, totalLines}。' +
       '比 host_exec 跑 `type` / `cat` 可靠:不受命令输出的编码与截断影响。' +
       HOST_PATH_NOTE,
     {
@@ -480,35 +593,114 @@ export function createHostExecMcpServer(): McpServer {
         .positive()
         .optional()
         .describe(`返回的最大字符数,默认(也是上限)${OUTPUT_CAP_CHARS}`),
+      offset: z.number().int().positive().optional().describe('从第几行开始读(1 起)'),
+      limit: z.number().int().positive().optional().describe('最多读多少行'),
     },
-    async ({ path: filePath, maxChars }) => fileTool('host_read', () => readHostFile(filePath, maxChars)),
+    async ({ path: filePath, maxChars, offset, limit }) =>
+      fileTool('host_read', () => readHostFile(filePath, maxChars, { offset, limit }, seenFiles)),
   );
 
   server.tool(
     'host_write',
     '把内容整体写入**用户本机**的文件(先写临时文件再 rename,不会留下半截文件)。' +
       '会覆盖原有内容;只改其中一段用 host_edit。父目录不存在会自动创建。' +
+      '**覆盖已存在的文件前必须先 host_read 过它**:没读过、或读过之后文件又被改动,' +
+      '都会被拒绝 —— 这是用户自己的电脑,另一个写者可能是他本人或正在跑的程序。' +
+      '新建文件不受此限制。' +
       HOST_PATH_NOTE,
     {
       path: z.string().min(1).describe('用户本机文件的绝对路径'),
       content: z.string().describe('写入的完整内容(UTF-8)'),
     },
-    async ({ path: filePath, content }) => fileTool('host_write', () => writeHostFile(filePath, content)),
+    async ({ path: filePath, content }) =>
+      fileTool('host_write', () => writeHostFile(filePath, content, seenFiles)),
   );
 
   server.tool(
     'host_edit',
     '把**用户本机**文件里的 oldString 精确替换成 newString(读-替换-写,无需处理 shell 转义)。' +
-      'oldString 必须在文件中唯一出现,否则报错并告知实际出现次数 —— 不唯一时请带上更多上下文,' +
-      '不要退回用 host_exec 拼 sed / PowerShell。' +
+      'oldString 默认必须唯一出现,否则报错并告知实际出现次数 —— 不唯一时带上更多上下文,' +
+      '或确认要全改时开 replaceAll;不要退回用 host_exec 拼 sed / PowerShell。' +
+      '**同一个文件要改多处时用 edits 一次传完**:每处单独一轮读-改-写是纯浪费,' +
+      '而且中途失败会留下改了一半的文件。edits 按顺序应用,任一处匹配失败则整批放弃、' +
+      '文件保持原样。' +
       HOST_PATH_NOTE,
     {
       path: z.string().min(1).describe('用户本机文件的绝对路径'),
-      oldString: z.string().min(1).describe('要被替换的原文(须在文件中唯一出现)'),
-      newString: z.string().describe('替换成的新文本'),
+      oldString: z.string().min(1).optional().describe('要被替换的原文(单处改动时用;与 edits 二选一)'),
+      newString: z.string().optional().describe('替换成的新文本(与 oldString 配对)'),
+      replaceAll: z.boolean().optional().describe('替换全部出现处,而不是要求唯一'),
+      edits: z
+        .array(
+          z.object({
+            oldString: z.string().min(1).describe('要被替换的原文'),
+            newString: z.string().describe('替换成的新文本'),
+            replaceAll: z.boolean().optional().describe('这一处是否替换全部出现'),
+          }),
+        )
+        .min(1)
+        .optional()
+        .describe('同一文件的多处改动,按顺序应用(与 oldString/newString 二选一)'),
     },
-    async ({ path: filePath, oldString, newString }) =>
-      fileTool('host_edit', () => editHostFile(filePath, oldString, newString)),
+    async ({ path: filePath, oldString, newString, replaceAll, edits }) =>
+      fileTool('host_edit', () => {
+        const batch: HostEditSpec[] =
+          (edits as HostEditSpec[] | undefined) ??
+          [{ oldString: String(oldString ?? ''), newString: String(newString ?? ''), replaceAll: replaceAll === true }];
+        if (!batch[0]?.oldString) {
+          throw new Error('需要 oldString + newString，或者一个非空的 edits 数组');
+        }
+        return editHostFile(filePath, batch, seenFiles);
+      }),
+  );
+
+  server.tool(
+    'host_glob',
+    '在**用户本机**按文件名找文件(你的 Glob 工具在这台机器上的位置)。' +
+      '从 path 往下走,只回匹配 pattern 的文件相对路径;跳过 .git / node_modules 等重目录与点目录。' +
+      '模式支持 `*`(不跨目录)、`**`(跨任意层,含零层)、`?`;不含 `/` 的模式按文件名匹配,' +
+      '在任意深度都生效(如 `*.ts`)。按文件内容找用 host_grep。' +
+      HOST_PATH_NOTE,
+    {
+      path: z.string().min(1).describe('起始目录的绝对路径'),
+      pattern: z.string().min(1).describe('如 `*.ts`、`**/*.test.ts`、`src/**/*.py`'),
+      cap: z.number().int().positive().max(2000).optional().describe('最多返回多少个文件,默认 500'),
+      maxDepth: z.number().int().positive().max(12).optional().describe('最大目录深度,默认 12'),
+    },
+    async ({ path: root, pattern, cap, maxDepth }) =>
+      fileTool('host_glob', () =>
+        globHostFiles(requireAbsolute(root), String(pattern), { cap, maxDepth }),
+      ),
+  );
+
+  server.tool(
+    'host_grep',
+    '在**用户本机**按内容搜文件(你的 Grep 工具在这台机器上的位置)。' +
+      '跳过 .git / node_modules 等重目录、点目录、二进制文件与超大文件。' +
+      'outputMode 选 content(默认,"路径:行号:内容")/ files_with_matches(只要文件名,先摸清范围时用)/ ' +
+      'count(每个文件命中几条);before / after 带上下文行,别再为了看上下文补一次 host_read;' +
+      'glob 限定文件、caseInsensitive 忽略大小写、fixedStrings 把 pattern 当字面量而不是正则。' +
+      '不要退回用 host_exec 拼 findstr / Select-String。' +
+      HOST_PATH_NOTE,
+    {
+      path: z.string().min(1).describe('搜索起始目录的绝对路径'),
+      pattern: z.string().min(1).describe('正则(默认)或字面量(开 fixedStrings)'),
+      maxMatches: z.number().int().positive().max(2000).optional().describe('最多返回多少条,默认 200'),
+      outputMode: z
+        .enum(['content', 'files_with_matches', 'count'])
+        .optional()
+        .describe('返回形态,默认 content'),
+      before: z.number().int().min(0).max(20).optional().describe('每条匹配前几行上下文(仅 content)'),
+      after: z.number().int().min(0).max(20).optional().describe('每条匹配后几行上下文(仅 content)'),
+      caseInsensitive: z.boolean().optional().describe('忽略大小写'),
+      fixedStrings: z.boolean().optional().describe('把 pattern 当字面量,不当正则'),
+      glob: z.string().optional().describe('只搜匹配该 glob 的文件,如 `*.ts`'),
+      maxDepth: z.number().int().positive().max(12).optional().describe('最大目录深度,默认 12'),
+    },
+    async ({ path: root, pattern, ...rest }) =>
+      fileTool('host_grep', () =>
+        grepHostFiles(requireAbsolute(root), String(pattern), rest as GrepOptions),
+      ),
   );
 
   return server;
