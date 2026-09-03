@@ -7,10 +7,13 @@
  *  - device:被控端 exportFile 上传 OSS → 本端 presign-get 流式直下(bytes
  *    不经 relay),下载完 best-effort 删中转对象。
  *
- * 缓存:userData/remote-file-cache/<sha1(identity)>-<basename>,identity =
- * transport+端点+workdir+relPath+size+mtimeMs——远端文件变了 identity 即变,
- * 天然失效;命中直接复用(2GB 不用重拉)。LRU 按字节上限逐出(atime 用
+ * 缓存:userData/remote-file-cache/<版本目录>/<远端原文件名>,版本目录 =
+ * sha1(transport+端点+workdir+relPath)-size-mtimeMs——远端文件变了版本目录即
+ * 变,天然失效;命中直接复用(2GB 不用重拉)。LRU 按字节上限逐出(atime 用
  * 文件 mtime 近似:命中时 touch)。
+ *
+ * 内部标识只出现在目录名上:副本会被「定位 / 复制 / 用默认程序打开」直接端到
+ * 用户面前,文件名必须就是远端那个名字。
  *
  * 并发:同 identity 的取回去重(inflight map);进度回调节流到 ~10Hz 由
  * caller 侧完成(这里每片/每 chunk 都回调)。
@@ -131,12 +134,16 @@ function prefixHashFor(id: Pick<RemoteFileIdentity, 'transport' | 'endpointId' |
 /**
  * basename 消毒:远端 POSIX 文件名可合法包含 Windows 路径组件禁用字符
  * (`:` `?` `*` `<` `>` `"` `|` 及控制字符),直接拼进本地缓存路径会在
- * Windows 控制端创建 .part 文件时失败。唯一性由 hash 前缀保证,这段只是
+ * Windows 控制端创建 .part 文件时失败。唯一性由版本目录保证,这段只是
  * 展示/扩展名用途,统一替换成 `_` 并去掉 Windows 禁止的结尾点/空格。
+ *
+ * 文件名独立成段、没有前缀兜底,所以 Windows 设备名(`CON` / `NUL.txt` 等)
+ * 也要改写——落盘会直接失败。`.` / `..` 被结尾点规则清空,由调用方回退。
  */
 function sanitizeBaseName(name: string): string {
   // eslint-disable-next-line no-control-regex
-  return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
+  const cleaned = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 
 /** 截短到 maxLen 且**保留扩展名**:缓存副本的应用内预览(xdt-file:// 白名单、
@@ -152,10 +159,21 @@ function shortenKeepExt(name: string, maxLen: number): string {
 }
 
 function cachePathFor(id: RemoteFileIdentity): string {
-  // 两段式:<路径身份>-<size>-<mtime 取整>-<basename>。版本段变 = 新文件;
-  // 前缀段稳定 = 断线时可按它找"最近一次成功取回的副本"。
+  // 版本目录 `<路径身份>-<size>-<mtime 取整>` 变 = 新版本;前缀段稳定 = 断线时
+  // 可按它找"最近一次成功取回的副本"。文件名保持远端原名给用户看。
   const base = shortenKeepExt(sanitizeBaseName(path.basename(id.relPath)) || 'file', 80);
-  return path.join(cacheDir(), `${prefixHashFor(id)}-${id.size}-${Math.round(id.mtimeMs)}-${base}`);
+  return path.join(
+    cacheDir(),
+    `${prefixHashFor(id)}-${id.size}-${Math.round(id.mtimeMs)}`,
+    base,
+  );
+}
+
+/** 版本目录里的成品副本(`.part` 是取回中的临时文件,不算);不是目录返回 null。 */
+async function completedCopyIn(versionDir: string): Promise<string | null> {
+  const names = await fs.readdir(versionDir).catch(() => [] as string[]);
+  const name = names.find((n) => !n.endsWith('.part'));
+  return name ? path.join(versionDir, name) : null;
 }
 
 /** 断线兜底:按路径身份前缀找最近的已缓存副本(可能不是最新版本)。 */
@@ -171,11 +189,12 @@ export async function findStaleCached(
   }
   let best: { p: string; mtimeMs: number } | null = null;
   for (const n of names) {
-    if (!n.startsWith(prefix) || n.endsWith('.part')) continue;
+    if (!n.startsWith(prefix)) continue;
+    const copy = await completedCopyIn(path.join(cacheDir(), n));
+    if (!copy) continue;
     try {
-      const full = path.join(cacheDir(), n);
-      const st = await fs.stat(full);
-      if (st.isFile() && (!best || st.mtimeMs > best.mtimeMs)) best = { p: full, mtimeMs: st.mtimeMs };
+      const st = await fs.stat(copy);
+      if (st.isFile() && (!best || st.mtimeMs > best.mtimeMs)) best = { p: copy, mtimeMs: st.mtimeMs };
     } catch {
       // 竞态删除,忽略
     }
@@ -202,7 +221,7 @@ export async function putCachedContent(id: RemoteFileIdentity, content: string):
     } catch {
       // miss → 写入
     }
-    await fs.mkdir(cacheDir(), { recursive: true });
+    await fs.mkdir(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.part`;
     await fs.writeFile(tmp, content, 'utf8');
     await fs.rename(tmp, dest);
@@ -240,7 +259,7 @@ export async function fetchRemoteFileToCache(
     } catch {
       // miss
     }
-    await fs.mkdir(cacheDir(), { recursive: true });
+    await fs.mkdir(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.part`;
     try {
       await executor(tmp, onProgress);
@@ -253,18 +272,20 @@ export async function fetchRemoteFileToCache(
     } finally {
       await fs.rm(tmp, { force: true }).catch(() => undefined);
     }
-    // 新版本落地即清同路径旧版本(前缀同、文件名不同):被更新文件的历史
-    // 副本不再占位等 LRU,断线兜底也只会捞到最新成功副本。
+    // 新版本落地即清同路径旧版本目录:被更新文件的历史副本不再占位等 LRU,
+    // 断线兜底也只会捞到最新成功副本。
     void (async () => {
       const prefix = `${prefixHashFor(id)}-`;
+      const currentDir = path.dirname(dest);
       const names = await fs.readdir(cacheDir()).catch(() => [] as string[]);
       for (const n of names) {
-        // .part 是并发取回(同路径新版本)的活跃临时文件,删了会让那次
-        // rename 失败、更新中的文件回落旧内容——只清已完成的旧版本副本。
-        if (n.endsWith('.part')) continue;
-        if (n.startsWith(prefix) && path.join(cacheDir(), n) !== dest) {
-          await fs.rm(path.join(cacheDir(), n), { force: true }).catch(() => undefined);
-        }
+        const full = path.join(cacheDir(), n);
+        if (!n.startsWith(prefix) || full === currentDir) continue;
+        // 目录里有 .part = 另一个版本正在取回,删了会让那次 rename 失败、
+        // 更新中的文件回落旧内容——只清已完成的旧版本副本。
+        const inner = await fs.readdir(full).catch(() => [] as string[]);
+        if (inner.some((f) => f.endsWith('.part'))) continue;
+        await fs.rm(full, { recursive: true, force: true }).catch(() => undefined);
       }
       await evictLru(dest);
     })().catch((err) => log.warn('cache cleanup failed', { error: String(err) }));
@@ -329,42 +350,61 @@ async function evictLru(protectPath?: string): Promise<void> {
   } catch {
     return;
   }
-  const files: Array<{ p: string; size: number; mtimeMs: number }> = [];
+  const versions: Array<{ dir: string; size: number; mtimeMs: number }> = [];
   let total = 0;
   for (const n of names) {
-    if (n.endsWith('.part')) continue;
-    const full = path.join(dir, n);
+    const versionDir = path.join(dir, n);
+    const copy = await completedCopyIn(versionDir);
+    if (!copy) continue;
     try {
-      const st = await fs.stat(full);
+      const st = await fs.stat(copy);
       if (!st.isFile()) continue;
       total += st.size;
       // 保护文件计入 total,但不进删除候选。
-      if (protectPath && full === protectPath) continue;
-      files.push({ p: full, size: st.size, mtimeMs: st.mtimeMs });
+      if (protectPath && copy === protectPath) continue;
+      versions.push({ dir: versionDir, size: st.size, mtimeMs: st.mtimeMs });
     } catch {
       // 竞态删除,忽略
     }
   }
   if (total <= MAX_CACHE_BYTES) return;
-  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
-  for (const f of files) {
+  versions.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  for (const v of versions) {
     if (total <= MAX_CACHE_BYTES) break;
     try {
-      await fs.rm(f.p, { force: true });
-      total -= f.size;
-      log.info('cache evicted', { file: path.basename(f.p), size: f.size });
+      await fs.rm(v.dir, { recursive: true, force: true });
+      total -= v.size;
+      log.info('cache evicted', { dir: path.basename(v.dir), size: v.size });
     } catch {
       // 打开中被占用等,下轮再试
     }
   }
 }
 
-/** 启动清扫:补上"上次会话超容量但没再取回"的场景,顺带清残留 .part。 */
+/**
+ * 启动清扫:补上"上次会话超容量但没再取回"的场景,并清掉残留 .part。
+ * 缓存根下只应有版本目录,散落的普通文件是上一版扁平命名留下的副本——新布局
+ * 永远不会再命中它们,evictLru 也不认,原地删掉,否则会一直占着 4GB 上限。
+ */
 export async function sweepCacheOnStartup(): Promise<void> {
-  const names = await fs.readdir(cacheDir()).catch(() => [] as string[]);
-  for (const n of names) {
-    if (n.endsWith('.part')) {
-      await fs.rm(path.join(cacheDir(), n), { force: true }).catch(() => undefined);
+  const root = cacheDir();
+  let entries: Array<{ name: string; isDirectory(): boolean }>;
+  try {
+    entries = await fs.readdir(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(root, entry.name);
+    if (!entry.isDirectory()) {
+      await fs.rm(full, { force: true }).catch(() => undefined);
+      continue;
+    }
+    const inner = await fs.readdir(full).catch(() => [] as string[]);
+    for (const name of inner) {
+      if (name.endsWith('.part')) {
+        await fs.rm(path.join(full, name), { force: true }).catch(() => undefined);
+      }
     }
   }
   await evictLru().catch(() => undefined);

@@ -126,7 +126,9 @@ export function extForMimeType(mimeType: string): string {
 
 /**
  * 另存为对话框的建议文件名。
- * - 本地源:取源文件 basename;
+ * - 本地文件源:取源文件 basename;
+ * - 图片缓存源:缓存文件名是内部的 `<uuid>-<时间戳>`,给用户看没有意义,
+ *   只沿用它的扩展名,名字用时间戳名;
  * - http 源:取 URL pathname 的末段(带图片扩展名才可信,否则回退时间戳名);
  * - data 源:时间戳名 + mime 推导扩展名。
  * `now` 由调用方传入,保持纯函数可测。
@@ -136,8 +138,12 @@ export function suggestSaveFileName(
   resolvedAbsPath: string | null,
   now: number,
 ): string {
-  if ((source.kind === 'image-cache' || source.kind === 'local-file') && resolvedAbsPath) {
+  if (source.kind === 'local-file' && resolvedAbsPath) {
     return path.basename(resolvedAbsPath);
+  }
+  if (source.kind === 'image-cache' && resolvedAbsPath) {
+    const ext = path.extname(resolvedAbsPath).toLowerCase();
+    return `image-${now}${IMAGE_EXTS.has(ext) ? ext : '.png'}`;
   }
   if (source.kind === 'http') {
     try {

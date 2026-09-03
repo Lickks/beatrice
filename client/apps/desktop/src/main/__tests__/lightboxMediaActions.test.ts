@@ -92,10 +92,20 @@ describe('classifyLightboxMediaUrl', () => {
 describe('suggestSaveFileName', () => {
   const NOW = 1720000000000;
 
-  it('uses the source file basename for local sources', () => {
+  it('uses the source file basename for local-file sources', () => {
     expect(
-      suggestSaveFileName({ kind: 'image-cache', url: 'xdt-image://s/i.png' }, '/cache/s/i.png', NOW),
-    ).toBe('i.png');
+      suggestSaveFileName({ kind: 'local-file', absPath: '/pics/holiday.jpg' }, '/pics/holiday.jpg', NOW),
+    ).toBe('holiday.jpg');
+  });
+
+  it('replaces the internal cache filename with a timestamp name, keeping the extension', () => {
+    expect(
+      suggestSaveFileName(
+        { kind: 'image-cache', url: 'xdt-image://s/i.webp' },
+        '/cache/s/2f1c-9b40-1720000000000.webp',
+        NOW,
+      ),
+    ).toBe(`image-${NOW}.webp`);
   });
 
   it('uses the URL basename for http sources when it looks like an image', () => {
@@ -224,7 +234,7 @@ describe('saveAs', () => {
     });
     expect(result).toEqual({ canceled: false, savedPath: '/downloads/out.png' });
     expect(deps.showSaveDialog).toHaveBeenCalledWith({
-      defaultPath: path.join('/downloads', 'i.png'),
+      defaultPath: path.join('/downloads', 'image-1720000000000.png'),
     });
     expect(deps.copyFile).toHaveBeenCalledWith('/cache/s/i.png', '/downloads/out.png');
   });
