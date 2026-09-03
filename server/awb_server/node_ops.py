@@ -462,8 +462,10 @@ class NodeOperations:
             raise NodeOpsError(
                 "unsupported compliance fields: " + ", ".join(sorted(unknown)), "bad_params"
             )
+        raw_days = params.get("days")
         return self.store.compliance_overview(
-            days=int(params.get("days") or 7),
+            # days=0 是「全部」，不能用 `or 7` 兜底——0 会被当成没传。
+            days=int(7 if raw_days is None else raw_days),
             limit=int(params.get("limit") or 200),
         )
 

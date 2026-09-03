@@ -1420,7 +1420,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
 
     def _compliance_overview(params: dict[str, Any]) -> dict[str, Any]:
         """把各节点的官方分类器拒答记录汇成一张按人聚合的表。"""
-        days = max(0, int(params.get("days") or 7))
+        raw_days = params.get("days")
+        # days=0 是「全部」，不能用 `or 7` 兜底——0 会被当成没传。
+        days = max(0, int(7 if raw_days is None else raw_days))
         limit = max(1, min(int(params.get("limit") or 200), 1000))
         users_by_id = {user["id"]: user["username"] for user in store.list_users()}
         per_operator: dict[str, dict[str, Any]] = {}
