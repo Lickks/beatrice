@@ -24,6 +24,47 @@ _TZ = ZoneInfo("Asia/Shanghai")
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
 SCHEMA_VERSION = 3
 
+#: 唯一「算在用户自己账上」的记账来源。用户可见口径——桌面用量页、5 小时额度——
+#: 只认它，其余一律当平台内部辅助调用：不显示、不扣额度。
+#:
+#: 方向是白名单，不是「等于 oneshot 就排除」：以后再加语义索引、记忆审阅这类内部
+#: 调用，不用回来改这里就自动落在内部一侧。判定看的是**谁发起的调用**，不是哪个
+#: 模型答的，所以辅助模型换成任何一档都不影响口径。
+USER_TURN_SOURCE = "cc-mgr"
+
+#: 服务端自己写的辅助调用来源（``model_oneshot``）。客户端不得自称——来源决定要不要
+#: 扣额度，rpc.usage_report 因此忽略客户端传的来源。
+INTERNAL_ONESHOT_SOURCE = "oneshot"
+
+
+def usage_note(
+    source: str,
+    desktop_session_id: str | None = None,
+    claude_resume: str | None = None,
+) -> str:
+    """``turns.note`` 的正文：来源标签 + 会话标识。不落对话正文。
+
+    这里的格式和 :data:`USER_TURN_NOTE_LIKE` 是同一条不变量的两半，必须一起改。
+    """
+    note = f"[usage_report source={source}]"
+    if desktop_session_id:
+        note += f" desktop_session={desktop_session_id}"
+    if claude_resume:
+        note += f" claude_session={claude_resume}"
+    return note
+
+
+#: 匹配用户对话行的 note。``]`` 收尾，免得来源名以 ``cc-mgr`` 开头的其他来源被误算
+#: 进来；MySQL LIKE 只有 ``%`` 和 ``_`` 是通配符，这段模式里都没有。
+USER_TURN_NOTE_LIKE = f"%source={USER_TURN_SOURCE}]%"
+
+#: 拼进 WHERE 的片段（含前导 AND）。模式来自模块常量，不含外部输入。
+#:
+#: ``%`` 必须写成 ``%%``：pymysql 带参数执行时先做一次 Python ``%`` 格式化，裸 ``%s``
+#: 会被当成占位符吃掉一个参数。**只能拼进带参数的查询**，无参数查询里 ``%%`` 不会被
+#: 还原。
+_USER_TURNS_ONLY = " AND note LIKE '" + USER_TURN_NOTE_LIKE.replace("%", "%%") + "'"
+
 
 def _now() -> str:
     """Local wall clock in Asia/Shanghai with explicit offset (+08:00)."""
@@ -1213,7 +1254,7 @@ class Store:
         total_cost_usd: float | None = None,
         model: str | None = None,
         session_id: str | None = None,
-        source: str = "cc-mgr",
+        source: str = USER_TURN_SOURCE,
         desktop_session_id: str | None = None,
         resume_id: str | None = None,
         turn_group: str | None = None,
@@ -1253,15 +1294,13 @@ class Store:
                     break
 
         if not sess_id:
-            title = "usage"
-            if desktop_session_id:
-                title = f"usage:{desktop_session_id[:48]}"
-            # Reuse open usage session for this desktop id when possible
-            if desktop_session_id:
-                for s in self.list_sessions(operator):
-                    if str(s.get("title") or "") == title:
-                        sess_id = s["id"]
-                        break
+            title = f"usage:{desktop_session_id[:48]}" if desktop_session_id else "usage"
+            # 按标题复用记账会话。辅助调用不带会话号，不复用就每次上报新建一条空会话，
+            # 把 sessions 表和管理端会话列表撑满。
+            for s in self.list_sessions(operator):
+                if str(s.get("title") or "") == title:
+                    sess_id = s["id"]
+                    break
             if not sess_id:
                 # engine 是引擎名，生产固定 claude；上报来源记在 note 里。
                 sess = self.create_session(operator, ws, title=title)
@@ -1279,11 +1318,7 @@ class Store:
 
         tid = new_id("turn_")
         now = _now()
-        note = f"[usage_report source={source}]"
-        if desktop_session_id:
-            note += f" desktop_session={desktop_session_id}"
-        if claude_resume:
-            note += f" claude_session={claude_resume}"
+        note = usage_note(source, desktop_session_id, claude_resume)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -1324,7 +1359,8 @@ class Store:
     def token_usage_since(self, operator_id: str, since_iso: str) -> int:
         """某账号从 ``since_iso`` 起处理的 token 总数（输入+输出+缓存读+缓存写）。
 
-        额度判定走这条：走 (operator_id, created_at) 索引，一次聚合。
+        额度判定走这条：走 (operator_id, created_at) 索引，一次聚合。只算用户自己的
+        对话——平台内部的辅助调用（起标题、任务摘要之类）不该啃用户额度。
         """
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -1332,7 +1368,8 @@ class Store:
                     "SELECT "
                     "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
                     "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
-                    "AS total FROM turns WHERE operator_id = %s AND created_at >= %s",
+                    "AS total FROM turns WHERE operator_id = %s AND created_at >= %s"
+                    + _USER_TURNS_ONLY,
                     (operator_id, since_iso),
                 )
                 row = cur.fetchone() or {}
@@ -1349,7 +1386,9 @@ class Store:
                     "SELECT operator_id, "
                     "COALESCE(SUM(COALESCE(input_tokens,0) + COALESCE(output_tokens,0) + "
                     "COALESCE(cache_read_tokens,0) + COALESCE(cache_creation_tokens,0)),0) "
-                    "AS total FROM turns WHERE created_at >= %s GROUP BY operator_id",
+                    "AS total FROM turns WHERE created_at >= %s"
+                    + _USER_TURNS_ONLY
+                    + " GROUP BY operator_id",
                     (since_iso,),
                 )
                 rows = cur.fetchall() or []
@@ -1368,6 +1407,10 @@ class Store:
         ``slim`` 是桌面用量页的口径：它只渲染日/小时两组序列，totals、models、
         recent_turns 一个都不读，按天×模型也只看最近 30 天。带上它就跳过那三条
         扫满 ``days`` 的聚合，按天×模型也收窄——管理端仍走默认的全量口径。
+
+        ``slim`` 同时把平台内部的辅助调用整个排除：用户在用量页只该看见自己的对话，
+        不该在饼图里撞见一个自己从没选过的辅助模型。管理端的全量口径照旧带上它们，
+        排查成本要靠那份数。
         """
         op = self.get_operator_by_name(operator_name)
         if not op:
@@ -1376,6 +1419,7 @@ class Store:
         recent_limit = max(1, min(int(recent_limit), 100))
         since = _days_ago_iso(days)
         by_model_since = _days_ago_iso(min(days, 30)) if slim else since
+        user_only = _USER_TURNS_ONLY if slim else ""
         with self._conn() as conn:
             with conn.cursor() as cur:
                 totals: dict[str, Any] = {}
@@ -1404,8 +1448,9 @@ class Store:
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s "
-                    "GROUP BY LEFT(created_at, 10) ORDER BY day",
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s"
+                    + user_only
+                    + " GROUP BY LEFT(created_at, 10) ORDER BY day",
                     (op.id, since),
                 )
                 daily_rows = [dict(r) for r in cur.fetchall()]
@@ -1418,8 +1463,9 @@ class Store:
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s "
-                    "GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s"
+                    + user_only
+                    + " GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
                     "ORDER BY day, model",
                     (op.id, by_model_since),
                 )
@@ -1437,8 +1483,9 @@ class Store:
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
                     "COUNT(DISTINCT session_id) AS sessions "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s "
-                    f"GROUP BY {hour_bucket} ORDER BY day",
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s"
+                    + user_only
+                    + f" GROUP BY {hour_bucket} ORDER BY day",
                     (op.id, today_iso, tomorrow_iso),
                 )
                 hourly_rows = [dict(r) for r in cur.fetchall()]
@@ -1451,8 +1498,9 @@ class Store:
                     "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
                     "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s "
-                    f"GROUP BY {hour_bucket}, COALESCE(NULLIF(model, ''), 'unknown') "
+                    "FROM turns WHERE operator_id = %s AND created_at >= %s AND created_at < %s"
+                    + user_only
+                    + f" GROUP BY {hour_bucket}, COALESCE(NULLIF(model, ''), 'unknown') "
                     "ORDER BY day, model",
                     (op.id, today_iso, tomorrow_iso),
                 )

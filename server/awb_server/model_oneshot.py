@@ -9,8 +9,10 @@ streaming, no conversation state, no system prompt injection. Everything is
 capped (prompt size, max_tokens, output length, timeout) and rate limited on a
 bucket of its own so it can never become a general-purpose model proxy.
 
-Token usage is recorded against the operator (``source="oneshot"``) so this
-spend shows up in the same place as cc-mgr turns.
+Token usage is recorded against the operator with an internal source tag
+(``store.INTERNAL_ONESHOT_SOURCE``), so admin sees the spend while the user-facing
+views — desktop usage page, 5-hour token quota — leave it out entirely: it is the
+product's own bookkeeping, not something the user asked for or should pay for.
 
 The auth branch mirrors ``model_connection_test`` — subscription OAuth or the
 platform gateway key, both speaking the Anthropic Messages API.
@@ -28,7 +30,7 @@ from typing import Any
 from . import engine_auth
 from . import models as modelsmod
 from . import platform_settings as platset
-from .store import Operator, Store
+from .store import INTERNAL_ONESHOT_SOURCE, Operator, Store
 
 log = logging.getLogger("awb.oneshot")
 
@@ -225,7 +227,7 @@ def _record_usage(store: Store, operator: Operator, model: str, payload: Any) ->
             cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
             cache_creation_tokens=int(usage.get("cache_creation_input_tokens") or 0),
             model=model,
-            source="oneshot",
+            source=INTERNAL_ONESHOT_SOURCE,
         )
     except Exception:  # noqa: BLE001 —— 记账失败不该让功能本身失败
         pass

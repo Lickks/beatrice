@@ -9,7 +9,7 @@ from . import models as modelsmod
 from .auth import AuthContext, require_operator
 from .ccmgr import CcMgrError, CcMgrHost
 from .resume_id import normalize_claude_resume_id
-from .store import Store
+from .store import USER_TURN_SOURCE, Store
 from . import worktree as worktree_mod
 
 
@@ -1711,7 +1711,9 @@ class RpcRouter:
         turn_group = str(params.get("turn_group") or params.get("turnGroup") or "").strip()[:64] or None
         session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
         desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
-        source = str(params.get("source") or "cc-mgr").strip() or "cc-mgr"
+        # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
+        # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
+        source = USER_TURN_SOURCE
         # Real Claude SDK session uuid (for admin + compact). Accept several aliases.
         resume_id = normalize_claude_resume_id(
             params.get("resume_id")

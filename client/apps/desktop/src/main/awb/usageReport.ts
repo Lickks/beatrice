@@ -26,7 +26,6 @@ export type AwbUsageReportPayload = {
   model?: string | null;
   /** 同一轮拆出的多条模型行共用的标记, Server 按它去重数轮次。 */
   turnGroup?: string | null;
-  source?: string;
 };
 
 /** 429 / 网络抖动的补报间隔 (上报是 fire-and-forget, 丢了就再也补不回来)。 */
@@ -73,7 +72,6 @@ export function reportAwbTurnUsage(payload: AwbUsageReportPayload): void {
         session_id: awbSessionId,
         sdk_session_id: sdkSessionId,
         resume_id: sdkSessionId,
-        source: payload.source || 'cc-mgr',
         model: payload.model || undefined,
         turn_group: payload.turnGroup || undefined,
         total_cost_usd: cost ?? undefined,
