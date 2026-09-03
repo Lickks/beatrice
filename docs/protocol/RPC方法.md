@@ -137,7 +137,7 @@ CP `admin_*` RPC 分组：
 | method | params | result / notes |
 |---|---|---|
 | `usage_report` | `session_id` 等会话标识、`model`、`usage`、`total_cost_usd?`、`source?` | 客户端上报一轮产品对话的模型用量（cc-mgr / 桌面路径） |
-| `operator_usage` | `days?`（缺省 30） | 登录 operator 只读自己的汇总 + 日序列 + 近期 turn。管理员口径是 CP 的 `admin_operator_usage` |
+| `operator_usage` | `days?`（缺省 30）、`slim?` | 登录 operator 只读自己的用量。`slim` 是桌面用量页口径：只回 `daily` / `daily_by_model`（收窄到 30 天）/ `hourly` / `hourly_by_model`，跳过 totals、models、recent_turns 三条扫满 `days` 的聚合。管理员口径是 CP 的 `admin_operator_usage` |
 | `claude_subscription_usage` | `refresh?` / `force?` | 节点共享 Claude 订阅余量（5h / 周限）；token 不出节点 |
 
 ### 客户端日志上报

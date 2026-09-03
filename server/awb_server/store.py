@@ -1344,31 +1344,40 @@ class Store:
         *,
         days: int = 30,
         recent_limit: int = 20,
+        slim: bool = False,
     ) -> dict[str, Any] | None:
-        """Per-operator model token usage: totals + daily series + recent turns."""
+        """Per-operator model token usage: totals + daily series + recent turns.
+
+        ``slim`` 是桌面用量页的口径：它只渲染日/小时两组序列，totals、models、
+        recent_turns 一个都不读，按天×模型也只看最近 30 天。带上它就跳过那三条
+        扫满 ``days`` 的聚合，按天×模型也收窄——管理端仍走默认的全量口径。
+        """
         op = self.get_operator_by_name(operator_name)
         if not op:
             return None
         days = max(1, min(int(days), 280))
         recent_limit = max(1, min(int(recent_limit), 100))
         since = _days_ago_iso(days)
+        by_model_since = _days_ago_iso(min(days, 30)) if slim else since
         with self._conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
-                    "COUNT(DISTINCT session_id) AS sessions, "
-                    "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
-                    "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s",
-                    (op.id, since),
-                )
-                totals = dict(cur.fetchone() or {})
+                totals: dict[str, Any] = {}
+                if not slim:
+                    cur.execute(
+                        "SELECT "
+                        "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns, "
+                        "COUNT(DISTINCT session_id) AS sessions, "
+                        "COUNT(DISTINCT CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL "
+                        "OR total_cost_usd IS NOT NULL THEN COALESCE(turn_group, id) END) AS turns_with_usage "
+                        "FROM turns WHERE operator_id = %s AND created_at >= %s",
+                        (op.id, since),
+                    )
+                    totals = dict(cur.fetchone() or {})
                 cur.execute(
                     "SELECT LEFT(created_at, 10) AS day, "
                     "COALESCE(SUM(input_tokens),0) AS input_tokens, "
@@ -1395,7 +1404,7 @@ class Store:
                     "FROM turns WHERE operator_id = %s AND created_at >= %s "
                     "GROUP BY LEFT(created_at, 10), COALESCE(NULLIF(model, ''), 'unknown') "
                     "ORDER BY day, model",
-                    (op.id, since),
+                    (op.id, by_model_since),
                 )
                 daily_model_rows = [dict(r) for r in cur.fetchall()]
                 # 「当天」档要 24 根小时柱：created_at 是 ISO 串，把 T 归一成空格好和零填充对齐
@@ -1431,29 +1440,32 @@ class Store:
                     (op.id, today_iso, tomorrow_iso),
                 )
                 hourly_model_rows = [dict(r) for r in cur.fetchall()]
-                cur.execute(
-                    "SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model, "
-                    "COALESCE(SUM(input_tokens),0) AS input_tokens, "
-                    "COALESCE(SUM(output_tokens),0) AS output_tokens, "
-                    "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
-                    "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
-                    "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
-                    "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
-                    "FROM turns WHERE operator_id = %s AND created_at >= %s "
-                    "GROUP BY COALESCE(NULLIF(model, ''), 'unknown') "
-                    "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0) "
-                    "+ COALESCE(SUM(cache_read_tokens),0) + COALESCE(SUM(cache_creation_tokens),0)) DESC",
-                    (op.id, since),
-                )
-                model_rows = [dict(r) for r in cur.fetchall()]
-                cur.execute(
-                    "SELECT id, session_id, status, created_at, finished_at, "
-                    "input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
-                    "total_cost_usd, model "
-                    "FROM turns WHERE operator_id = %s ORDER BY created_at DESC LIMIT %s",
-                    (op.id, recent_limit),
-                )
-                recent = [dict(r) for r in cur.fetchall()]
+                model_rows: list[dict[str, Any]] = []
+                recent: list[dict[str, Any]] = []
+                if not slim:
+                    cur.execute(
+                        "SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                        "COALESCE(SUM(input_tokens),0) AS input_tokens, "
+                        "COALESCE(SUM(output_tokens),0) AS output_tokens, "
+                        "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
+                        "COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, "
+                        "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
+                        "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
+                        "FROM turns WHERE operator_id = %s AND created_at >= %s "
+                        "GROUP BY COALESCE(NULLIF(model, ''), 'unknown') "
+                        "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0) "
+                        "+ COALESCE(SUM(cache_read_tokens),0) + COALESCE(SUM(cache_creation_tokens),0)) DESC",
+                        (op.id, since),
+                    )
+                    model_rows = [dict(r) for r in cur.fetchall()]
+                    cur.execute(
+                        "SELECT id, session_id, status, created_at, finished_at, "
+                        "input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+                        "total_cost_usd, model "
+                        "FROM turns WHERE operator_id = %s ORDER BY created_at DESC LIMIT %s",
+                        (op.id, recent_limit),
+                    )
+                    recent = [dict(r) for r in cur.fetchall()]
 
         # fill missing days with zeros for stable charts (Asia/Shanghai calendar days)
         day_map = {r["day"]: r for r in daily_rows if r.get("day")}
@@ -1542,33 +1554,40 @@ class Store:
             for r in hourly_model_rows
             if r.get("day")
         ]
-        return {
+        payload: dict[str, Any] = {
             "operator": op.name,
             "days": days,
             "since": since,
-            "totals": {
-                "input_tokens": tin,
-                "output_tokens": tout,
-                "total_tokens": _token_total(
-                    input_tokens=tin,
-                    output_tokens=tout,
-                    cache_read_tokens=tread,
-                    cache_creation_tokens=tcreate,
-                ),
-                "cache_read_tokens": tread,
-                "cache_creation_tokens": tcreate,
-                "total_cost_usd": float(totals.get("total_cost_usd") or 0),
-                "turns": _as_int(totals.get("turns")),
-                "turns_with_usage": _as_int(totals.get("turns_with_usage")),
-                "sessions": _as_int(totals.get("sessions")),
-            },
             "daily": series,
             "daily_by_model": daily_by_model,
             "hourly": hourly,
             "hourly_by_model": hourly_by_model,
-            "models": models,
-            "recent_turns": recent,
         }
+        if slim:
+            return payload
+        payload.update(
+            {
+                "totals": {
+                    "input_tokens": tin,
+                    "output_tokens": tout,
+                    "total_tokens": _token_total(
+                        input_tokens=tin,
+                        output_tokens=tout,
+                        cache_read_tokens=tread,
+                        cache_creation_tokens=tcreate,
+                    ),
+                    "cache_read_tokens": tread,
+                    "cache_creation_tokens": tcreate,
+                    "total_cost_usd": float(totals.get("total_cost_usd") or 0),
+                    "turns": _as_int(totals.get("turns")),
+                    "turns_with_usage": _as_int(totals.get("turns_with_usage")),
+                    "sessions": _as_int(totals.get("sessions")),
+                },
+                "models": models,
+                "recent_turns": recent,
+            }
+        )
+        return payload
 
     def usage_overview(
         self,

@@ -3,7 +3,7 @@
  * 时间范围切换、6 张统计卡、活跃热力图、按天堆叠柱、模型环图。
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Flame, MessageSquare, RefreshCcw, Sparkles, CalendarDays, Users } from 'lucide-react';
 
@@ -110,6 +110,24 @@ export function formatDayLabel(day: string, locale: string): string {
   return `${m}/${d}`;
 }
 
+export function monthLabel(monthKey: string, locale: string): string {
+  const m = Number(monthKey.split('-')[1]);
+  if (locale.toLowerCase().startsWith('zh')) return `${m}月`;
+  return new Date(2000, m - 1, 1).toLocaleString(locale, { month: 'short' });
+}
+
+/** 热力图每一列按它第一天所属的月份归段,给月份轴用。 */
+export function monthSegments(cols: string[][]): { key: string; start: number; span: number }[] {
+  const out: { key: string; start: number; span: number }[] = [];
+  cols.forEach((col, i) => {
+    const key = col[0].slice(0, 7);
+    const last = out[out.length - 1];
+    if (last && last.key === key) last.span += 1;
+    else out.push({ key, start: i, span: 1 });
+  });
+  return out;
+}
+
 export function formatAxisDay(day: string, locale: string): string {
   if (isHourKey(day)) {
     const hour = day.split(' ')[1];
@@ -201,17 +219,33 @@ function Heatmap({
     return 4;
   };
 
-  const start = shiftDay(today, -((HEAT_WEEKS - 1) * 7 + weekdayMon0(today)));
-  const cols: string[][] = [];
-  let cursor = start;
-  for (let c = 0; c < HEAT_WEEKS; c += 1) {
-    const col: string[] = [];
-    for (let r = 0; r < 7; r += 1) {
-      col.push(cursor);
-      cursor = shiftDay(cursor, 1);
+  const cols = useMemo(() => {
+    let cursor = shiftDay(today, -((HEAT_WEEKS - 1) * 7 + weekdayMon0(today)));
+    const out: string[][] = [];
+    for (let c = 0; c < HEAT_WEEKS; c += 1) {
+      const col: string[] = [];
+      for (let r = 0; r < 7; r += 1) {
+        col.push(cursor);
+        cursor = shiftDay(cursor, 1);
+      }
+      out.push(col);
     }
-    cols.push(col);
-  }
+    return out;
+  }, [today]);
+
+  const months = useMemo(() => monthSegments(cols), [cols]);
+
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{ day: string; x: number; y: number } | null>(null);
+  const handleCellOver = (e: React.MouseEvent<HTMLDivElement>) => {
+    const cell = (e.target as HTMLElement).closest?.('[data-day]') as HTMLElement | null;
+    const grid = gridRef.current;
+    const day = cell?.dataset.day;
+    if (!cell || !grid || !day) return;
+    const c = cell.getBoundingClientRect();
+    const g = grid.getBoundingClientRect();
+    setHover({ day, x: c.left - g.left + c.width / 2, y: c.top - g.top });
+  };
 
   return (
     <div className="rounded-xl bg-[var(--surface-elevated)] px-4 py-4">
@@ -227,45 +261,63 @@ function Heatmap({
           <span>{t('awbUsage.heatmap.more')}</span>
         </div>
       </div>
+      {/*
+       * 280 个格子共用一个 tooltip:hover 事件在网格上做委托,只用 data-day 定位。
+       * 原先每格包一层 <Tip>(内部展开成 Provider + Root + Trigger + Content),
+       * 280 格 ≈ 1120 个组件,整页挂载实测 504ms,其中 277ms 花在这里。
+       */}
       <div
-        className="grid w-full overflow-visible"
+        ref={gridRef}
+        className="relative grid w-full overflow-visible"
+        style={{
+          gridTemplateColumns: `repeat(${HEAT_WEEKS}, minmax(0, 1fr))`,
+          gap: HEAT_GAP,
+        }}
+        onMouseOver={handleCellOver}
+        onMouseLeave={() => setHover(null)}
+      >
+        {cols.map((col) => (
+          <div key={col[0]} className="grid grid-rows-7 overflow-visible" style={{ gap: HEAT_GAP }}>
+            {col.map((day) => (
+              <span
+                key={day}
+                data-day={day}
+                className="block aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--text-primary)_28%,transparent)]"
+                style={{ background: heatFill(levelOf((byDay.get(day)?.tokens ?? 0))) }}
+              />
+            ))}
+          </div>
+        ))}
+        {hover ? (
+          <div
+            role="tooltip"
+            className="pointer-events-none absolute z-[60] -translate-x-1/2 -translate-y-full select-none whitespace-nowrap rounded-xl bg-[var(--tooltip-bg)] px-2.5 py-1.5 text-13 leading-snug text-[var(--tooltip-text)] shadow-lg animate-fade-in"
+            style={{ left: hover.x, top: hover.y - 6 }}
+          >
+            {t('awbUsage.heatmap.tip', {
+              date: formatDayLabel(hover.day, locale),
+              tokens: formatZhTokens(byDay.get(hover.day)?.tokens ?? 0, locale),
+              turns: byDay.get(hover.day)?.turns ?? 0,
+            })}
+          </div>
+        ) : null}
+      </div>
+      {/* 月份轴:同一套列模板,每个月落在它自己那几列的起点 */}
+      <div
+        className="mt-2 grid w-full"
         style={{
           gridTemplateColumns: `repeat(${HEAT_WEEKS}, minmax(0, 1fr))`,
           gap: HEAT_GAP,
         }}
       >
-        {cols.map((col) => (
-          <div key={col[0]} className="grid grid-rows-7 overflow-visible" style={{ gap: HEAT_GAP }}>
-            {col.map((day) => {
-              const cell = byDay.get(day) ?? { tokens: 0, turns: 0 };
-              const level = levelOf(cell.tokens);
-              const swatch = (
-                <span
-                  className="block aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-150 hover:z-10 hover:scale-125 hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--text-primary)_28%,transparent)]"
-                  style={{
-                    background: heatFill(level),
-                  }}
-                />
-              );
-              return (
-                <Tip
-                  key={day}
-                  delay={150}
-                  text={
-                    <span className="whitespace-nowrap">
-                      {t('awbUsage.heatmap.tip', {
-                        date: formatDayLabel(day, locale),
-                        tokens: formatZhTokens(cell.tokens, locale),
-                        turns: cell.turns,
-                      })}
-                    </span>
-                  }
-                >
-                  {swatch}
-                </Tip>
-              );
-            })}
-          </div>
+        {months.map((m) => (
+          <span
+            key={m.key}
+            className="truncate text-10 leading-4 text-[var(--text-tertiary)]"
+            style={{ gridColumn: `${m.start + 1} / span ${m.span}` }}
+          >
+            {monthLabel(m.key, locale)}
+          </span>
         ))}
       </div>
     </div>

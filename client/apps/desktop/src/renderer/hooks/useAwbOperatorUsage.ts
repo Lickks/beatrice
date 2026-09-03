@@ -1,22 +1,13 @@
 /**
  * useAwbOperatorUsage — 读回 AWB Server 的 operator 个人模型用量。
  *
- * Server `operator_usage` 返回 totals / daily / daily_by_model / models / recent_turns。
+ * 走 `operator_usage` 的 slim 口径：只要用量页真正渲染的 daily / daily_by_model /
+ * hourly / hourly_by_model 四组序列。totals、models、recent_turns 是管理端口径，
+ * 页面一个都不读，别再要回来——那三条要扫满 280 天。
  * rpc 经 preload 包成 { result }，解包范式与 useAwbRemoteCatalog 一致。
  */
 
 import { useEffect, useRef, useState } from 'react';
-
-export type AwbOperatorUsageTotals = {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_creation_tokens: number;
-  total_cost_usd: number;
-  turns: number;
-  turns_with_usage: number;
-  sessions: number;
-};
 
 export type AwbUsageTokenBuckets = {
   input_tokens: number;
@@ -32,13 +23,6 @@ export type AwbOperatorUsageSeriesPoint = AwbUsageTokenBuckets & {
   sessions: number;
 };
 
-export type AwbOperatorUsageModelPoint = AwbUsageTokenBuckets & {
-  model: string;
-  total_tokens: number;
-  total_cost_usd: number;
-  turns: number;
-};
-
 export type AwbOperatorUsageDailyModelPoint = AwbUsageTokenBuckets & {
   day: string;
   model: string;
@@ -47,29 +31,12 @@ export type AwbOperatorUsageDailyModelPoint = AwbUsageTokenBuckets & {
   turns: number;
 };
 
-export type AwbOperatorUsageRecentTurn = {
-  id: string;
-  session_id: string | null;
-  status: string | null;
-  created_at: string | null;
-  finished_at: string | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  cache_read_tokens: number | null;
-  cache_creation_tokens: number | null;
-  total_cost_usd: number | null;
-  model: string | null;
-};
-
 export type AwbOperatorUsage = {
-  totals: AwbOperatorUsageTotals;
   series: AwbOperatorUsageSeriesPoint[];
   /** 当天 24 小时桶，day 形如 "2026-08-28 09"。 */
   hourly: AwbOperatorUsageSeriesPoint[];
-  models: AwbOperatorUsageModelPoint[];
   dailyByModel: AwbOperatorUsageDailyModelPoint[];
   hourlyByModel: AwbOperatorUsageDailyModelPoint[];
-  recent: AwbOperatorUsageRecentTurn[];
 };
 
 export type AwbOperatorUsageState = {
@@ -83,14 +50,6 @@ const MIN_REFRESH_FEEDBACK_MS = 400;
 
 function num(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-}
-
-function nullableNum(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-}
-
-function nullableStr(v: unknown): string | null {
-  return typeof v === 'string' ? v : null;
 }
 
 function tokenBuckets(pt: Record<string, unknown>): AwbUsageTokenBuckets {
@@ -144,24 +103,7 @@ export function emptyAwbOperatorUsage(days: number): AwbOperatorUsage {
     turns: 0,
     sessions: 0,
   }));
-  return {
-    totals: {
-      input_tokens: 0,
-      output_tokens: 0,
-      cache_read_tokens: 0,
-      cache_creation_tokens: 0,
-      total_cost_usd: 0,
-      turns: 0,
-      turns_with_usage: 0,
-      sessions: 0,
-    },
-    series,
-    hourly,
-    models: [],
-    dailyByModel: [],
-    hourlyByModel: [],
-    recent: [],
-  };
+  return { series, hourly, dailyByModel: [], hourlyByModel: [] };
 }
 
 function parseSeries(v: unknown): AwbOperatorUsageSeriesPoint[] {
@@ -207,63 +149,13 @@ function parseByModel(v: unknown): AwbOperatorUsageDailyModelPoint[] {
 export function parseAwbOperatorUsage(result: unknown): AwbOperatorUsage | null {
   if (!result || typeof result !== 'object') return null;
   const r = result as Record<string, unknown>;
-  const totals = r.totals as Record<string, unknown> | undefined;
-  if (!totals || typeof totals !== 'object') return null;
+  // daily 是 slim 口径的必备字段；缺了说明不是一份用量载荷。
+  if (!Array.isArray(r.daily)) return null;
   return {
-    totals: {
-      input_tokens: num(totals.input_tokens),
-      output_tokens: num(totals.output_tokens),
-      cache_read_tokens: num(totals.cache_read_tokens),
-      cache_creation_tokens: num(totals.cache_creation_tokens),
-      total_cost_usd: num(totals.total_cost_usd),
-      turns: num(totals.turns),
-      turns_with_usage: num(totals.turns_with_usage),
-      sessions: num(totals.sessions),
-    },
     series: parseSeries(r.daily),
     hourly: parseSeries(r.hourly),
-    models: Array.isArray(r.models)
-      ? (r.models as unknown[]).flatMap((p) => {
-          if (!p || typeof p !== 'object') return [];
-          const pt = p as Record<string, unknown>;
-          const model = typeof pt.model === 'string' && pt.model ? pt.model : 'unknown';
-          const buckets = tokenBuckets(pt);
-          return [
-            {
-              model,
-              ...buckets,
-              total_tokens: num(pt.total_tokens) || usageTokenTotal(buckets),
-              total_cost_usd: num(pt.total_cost_usd),
-              turns: num(pt.turns),
-            },
-          ];
-        })
-      : [],
     dailyByModel: parseByModel(r.daily_by_model),
     hourlyByModel: parseByModel(r.hourly_by_model),
-    recent: Array.isArray(r.recent_turns)
-      ? (r.recent_turns as unknown[]).flatMap((t) => {
-          if (!t || typeof t !== 'object') return [];
-          const turn = t as Record<string, unknown>;
-          const id = typeof turn.id === 'string' ? turn.id : '';
-          if (!id) return [];
-          return [
-            {
-              id,
-              session_id: nullableStr(turn.session_id),
-              status: nullableStr(turn.status),
-              created_at: nullableStr(turn.created_at),
-              finished_at: nullableStr(turn.finished_at),
-              input_tokens: nullableNum(turn.input_tokens),
-              output_tokens: nullableNum(turn.output_tokens),
-              cache_read_tokens: nullableNum(turn.cache_read_tokens),
-              cache_creation_tokens: nullableNum(turn.cache_creation_tokens),
-              total_cost_usd: nullableNum(turn.total_cost_usd),
-              model: nullableStr(turn.model),
-            },
-          ];
-        })
-      : [],
   };
 }
 
@@ -330,7 +222,7 @@ export function useAwbOperatorUsage(
           setState({ data: null, status: 'idle', error: null });
           return;
         }
-        const res = await api.rpc('operator_usage', { days });
+        const res = await api.rpc('operator_usage', { days, slim: true });
         const raw = (res as { result?: unknown })?.result ?? res;
         if (cancelled || requestId !== requestIdRef.current) return;
         const data = parseAwbOperatorUsage(raw);
