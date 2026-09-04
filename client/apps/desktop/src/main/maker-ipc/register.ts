@@ -4716,7 +4716,6 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
                   totalCostUsd: index === 0 ? turnCostForAwb : null,
                   model: row.model,
                   turnGroup,
-                  source: 'cc-mgr',
                 });
               });
             } catch {
@@ -5055,6 +5054,40 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         turnModelPromiseBySession.delete(session.id);
         const usage = (event.data as { usage?: unknown } | undefined)?.usage;
         if (usage) recordCodexTurnUsage(usage);
+        // AWB backed (awb:// 工作区与 ssh:// 项目): 往 Server 推一次平台侧计量。
+        // 下面那一大段全是**本机账本**(聊天框费用角标、daily_model_usage、调度器
+        // 成本), 跟管理端用量是两条独立管道 —— 只有 usage_report 会进 Server 的
+        // turns 表。少了它, codex 出字一切正常但管理端一条 codex 记录都没有。
+        // Claude 侧的同一件事在上面 `event.source === 'claude-code'` 那个分支里。
+        if (!isContinuationBoundary && usage && typeof usage === 'object' && session.remoteHostId) {
+          void (async () => {
+            try {
+              const { isAwbBackedSession } = await import('../../shared/awbProfile.js');
+              if (!isAwbBackedSession(session.workDir, session.remoteHostId)) return;
+              const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
+              const { codexUsageToTokens } = await import('../turnCostBroadcaster.js');
+              const tokens = codexUsageToTokens(usage as Parameters<typeof codexUsageToTokens>[0]);
+              reportAwbTurnUsage({
+                // 不带 awbSessionId: codex 会话不走 Server 的 session_create(桌面
+                // 直连 /codex-app-server 桥), 没有 sess_* 可绑。Server 的
+                // record_usage 对这种情况本来就按 desktop_session_id 归桶复用同一
+                // 条记账会话, 不会每轮新建。
+                desktopSessionId: session.id,
+                inputTokens: tokens.inputTokens,
+                outputTokens: tokens.outputTokens,
+                cacheReadTokens: tokens.cacheReadTokens,
+                cacheCreationTokens: tokens.cacheCreateTokens,
+                // codex SDK 不报 cost。平台按 token 计量(决策 4: 展示口径走限流
+                // 百分比, 计量口径继续用 turns 表的 token 累计), 这里不编一个价。
+                totalCostUsd: null,
+                model: await modelPromise.catch(() => null),
+                turnGroup: randomUUID(),
+              });
+            } catch {
+              /* never break the event loop for admin accounting */
+            }
+          })();
+        }
         // 按模型记账: codex done.data.usage 是 **per-turn 增量语义** (maker-core
         // codexDoneUsage 契约: promptTokens=本 turn 未命中输入, completionTokens=输出+推理
         // 合并, cachedTokens=命中缓存; 整 turn 没收到 tokenUsage/updated 时全 0)。
