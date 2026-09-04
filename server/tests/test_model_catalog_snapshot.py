@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from awb_cp.model_catalog import ModelCatalogSnapshotManager
+from awb_cp.model_catalog import ENGINE_CLAUDE, ENGINE_CODEX, ModelCatalogSnapshotManager
 from awb_cp.control_store import InMemoryControlStore
 
 
@@ -176,6 +176,96 @@ class ModelCatalogSnapshotTests(unittest.TestCase):
         mode["value"] = "gateway"
         back = manager.get()
         self.assertEqual(back["catalog"]["models"][0]["id"], "deepseek-v4-flash")
+
+
+class ModelCatalogEngineDimensionTests(unittest.TestCase):
+    """engine 维度分桶不能串味:claude / codex 两份目录必须互不可见。"""
+
+    def setUp(self) -> None:
+        self.store = InMemoryControlStore()
+        self.now = datetime(2026, 8, 18, 12, 0, tzinfo=timezone.utc)
+
+    def _manager(self, fetch, *, engine: str) -> ModelCatalogSnapshotManager:
+        return ModelCatalogSnapshotManager(
+            self.store,
+            fetch,
+            ttl_seconds=300,
+            now=lambda: self.now,
+            engine=engine,
+        )
+
+    def test_claude_and_codex_share_store_without_leaking_models(self) -> None:
+        claude_mgr = self._manager(
+            lambda: (
+                {"source": "gateway", "auth_mode": "gateway", "engine": "claude", "models": [{"id": "claude-x"}]},
+                "node_a",
+            ),
+            engine=ENGINE_CLAUDE,
+        )
+        codex_mgr = self._manager(
+            lambda: (
+                {"source": "gateway", "auth_mode": "gateway", "engine": "codex", "models": [{"id": "codex-y"}]},
+                "node_a",
+            ),
+            engine=ENGINE_CODEX,
+        )
+
+        claude_mgr.refresh()
+        codex_mgr.refresh()
+
+        claude_ids = [m["id"] for m in claude_mgr.get()["catalog"]["models"]]
+        codex_ids = [m["id"] for m in codex_mgr.get()["catalog"]["models"]]
+        self.assertEqual(claude_ids, ["claude-x"])
+        self.assertEqual(codex_ids, ["codex-y"])
+        self.assertNotIn("codex-y", claude_ids)
+        self.assertNotIn("claude-x", codex_ids)
+
+        # 同一份 store 换一个新实例读回来也一样分得开(不是进程内缓存凑巧对了)。
+        reread_claude = self._manager(lambda: (_ for _ in ()).throw(RuntimeError("no refetch")), engine=ENGINE_CLAUDE)
+        reread_codex = self._manager(lambda: (_ for _ in ()).throw(RuntimeError("no refetch")), engine=ENGINE_CODEX)
+        self.assertEqual([m["id"] for m in reread_claude.get()["catalog"]["models"]], ["claude-x"])
+        self.assertEqual([m["id"] for m in reread_codex.get()["catalog"]["models"]], ["codex-y"])
+
+    def test_wrong_engine_fetch_is_rejected_not_served(self) -> None:
+        # claude 实例的 fetch_catalog 接错了源,返回了 codex 的数据。
+        claude_mgr = self._manager(
+            lambda: (
+                {"source": "gateway", "auth_mode": "gateway", "engine": "codex", "models": [{"id": "codex-y"}]},
+                "node_a",
+            ),
+            engine=ENGINE_CLAUDE,
+        )
+        claude_mgr.refresh()
+        result = claude_mgr.get()
+        ids = [m["id"] for m in (result["catalog"].get("models") or [])]
+        self.assertNotIn("codex-y", ids)
+        self.assertFalse(result["catalog_meta"]["ready"])
+        self.assertIn("engine=codex", result["catalog_meta"]["last_error"] or "")
+
+    def test_missing_engine_tag_defaults_to_this_instance_engine(self) -> None:
+        # 向后兼容:engine 维度上线前写入的数据没有 "engine" 键,按本实例的引擎解释,
+        # 不当成"取不到就退回 claude"的运行时兜底 —— codex 实例照样能正常收进自己的桶。
+        codex_mgr = self._manager(
+            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "legacy-model"}]}, "node_a"),
+            engine=ENGINE_CODEX,
+        )
+        codex_mgr.refresh()
+        result = codex_mgr.get()
+        self.assertTrue(result["catalog_meta"]["ready"])
+        self.assertEqual(result["catalog_meta"]["engine"], "codex")
+        self.assertEqual(result["catalog"]["models"][0]["id"], "legacy-model")
+
+    def test_default_engine_is_claude(self) -> None:
+        # engine kwarg 不传时行为与加入这个维度之前完全一致。
+        manager = ModelCatalogSnapshotManager(
+            self.store,
+            lambda: ({"source": "gateway", "auth_mode": "gateway", "models": [{"id": "model-a"}]}, "node_a"),
+            ttl_seconds=300,
+            now=lambda: self.now,
+        )
+        self.assertEqual(manager.engine, ENGINE_CLAUDE)
+        manager.refresh()
+        self.assertEqual(manager.get()["catalog_meta"]["engine"], "claude")
 
 
 if __name__ == "__main__":

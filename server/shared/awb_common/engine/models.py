@@ -45,14 +45,57 @@ CLAUDE_EFFORTS: list[dict[str, str]] = [
     {"id": "high", "display_name": "High"},
 ]
 
+# Codex 的权限模型是 approval policy + sandbox mode，不是 Claude 那套
+# ask/acceptEdits/auto/bypassPermissions 四档。桌面侧 maker permissionMode 选择器对
+# codex 只暴露 3 档（没有 acceptEdits），且展示文案不同 —— 取值抄自
+# client/packages/maker-core/src/agents/codex/index.ts 的 CODEX_PERMISSION_MODES，
+# 这是 codex 引擎真实接受、desktop 会原样发回来的 id，不是照 Claude 编的。
+CODEX_PERMISSION_MODES: list[dict[str, str]] = [
+    {
+        "id": "ask",
+        "display_name": "Default permissions",
+        "description": "工作区内可读写，需要更多权限时询问",
+    },
+    {
+        "id": "auto",
+        "display_name": "Auto",
+        "description": "工作区沙箱内自动执行，越界操作交给自动审查器；高风险操作可能拒绝或询问",
+    },
+    {
+        "id": "bypassPermissions",
+        "display_name": "Full access",
+        "description": "可改任意文件、跑联网命令，免询问；风险高",
+    },
+]
+
+# Codex 的 reasoning effort 档位，同样抄自 index.ts 的 CODEX_EFFORTS —— 6 档
+# (low/medium/high/xhigh/max/ultra)，没有「minimal」：协议层 ReasoningEffort 虽然
+# 定义了 minimal，但 index.ts 的 clampEffortForCodex 会把 minimal 收敛到 low
+# （只有两个白名单模型例外），因此不作为通用可选档位下发。
+CODEX_EFFORTS: list[dict[str, str]] = [
+    {"id": "low", "display_name": "Low", "description": "Fast responses with minimal reasoning"},
+    {"id": "medium", "display_name": "Medium", "description": "Balanced reasoning depth"},
+    {"id": "high", "display_name": "High", "description": "Deeper reasoning for harder tasks"},
+    {"id": "xhigh", "display_name": "Extra High", "description": "Extended reasoning budget"},
+    {"id": "max", "display_name": "Max", "description": "Very high reasoning budget (model-dependent)"},
+    {"id": "ultra", "display_name": "Ultra", "description": "Maximum reasoning budget (model-dependent)"},
+]
+
+# 本节点 codex 二进制的固定安装路径（codex-rs managed_install 的硬约束，
+# 与 /opt/awb/cc-mgr 平级），跨组契约 §1 定死的路径，AWB_CODEX_BIN 可覆盖。
+CODEX_DEFAULT_BIN = "/opt/awb/codex/packages/standalone/current/codex"
+
 # 全量合法档位（CLAUDE_EFFORTS 之外追加 xhigh / max —— Claude Code 支持、桌面端
-# maker-core 的 CLAUDE_EFFORTS 同款）。网关只上报子集时从这份表里取 displayName。
+# maker-core 的 CLAUDE_EFFORTS 同款；ultra 是 codex 专属上限，见 CODEX_EFFORTS）。
+# 网关只上报子集时从这份表里取 displayName；per-model 校验(_valid_efforts)也认它，
+# 两个引擎共用同一份「合法 id 全集」，不是只给 Claude 用的表。
 EFFORT_LEVELS: dict[str, str] = {
     "low": "Low",
     "medium": "Medium",
     "high": "High",
     "xhigh": "Extra High",
     "max": "Max",
+    "ultra": "Ultra",
 }
 
 # 按模型 id 的启发式档位兜底（网关 capabilities 缺失时）。轻量模型(flash / lite /
@@ -197,6 +240,47 @@ def _claude_code_version() -> str | None:
     from awb_common.engine import engine_auth
 
     return engine_auth.detect_claude_code_version()
+
+
+# "" 哨兵 = 探过但没探到，与 _resolve_absolute_cache 同款写法（models.py 已有的
+# 轻量缓存惯例），不引入新的锁：探测结果对同一容器是幂等的，竞态最多多跑一次
+# 子进程，不影响正确性。
+_codex_version_cache: dict[str, str] = {}
+_CODEX_VERSION_CACHE_KEY = "codex_version"
+
+
+def _codex_version() -> str | None:
+    """本节点实测的 `codex --version`；探不到返回 None，与 `_claude_code_version()`
+    同款降级语义——桌面「关于」页据此显示「尚未就绪」，不能拿别的值冒充探测成功。
+
+    不经 engine_auth/codex_auth 转手：这只是"跑一下二进制读版本号"，不涉及订阅
+    凭证，不需要过凭证边界那层。
+    """
+    hit = _codex_version_cache.get(_CODEX_VERSION_CACHE_KEY)
+    if hit is not None:
+        return hit or None
+    import subprocess
+
+    version: str | None = None
+    binary = _resolve_absolute("AWB_CODEX_BIN", CODEX_DEFAULT_BIN)
+    if binary:
+        try:
+            proc = subprocess.run(
+                [binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            text = (proc.stdout or proc.stderr or "").strip()
+            for token in text.replace(",", " ").split():
+                if token[:1].isdigit() and "." in token:
+                    version = token.lstrip("v")
+                    break
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _codex_version_cache[_CODEX_VERSION_CACHE_KEY] = version or ""
+    return version
 
 
 def _upload_max_bytes() -> int:
@@ -568,6 +652,7 @@ def list_models(
     *,
     force_refresh: bool = False,
     operator: Any = None,
+    engine: str = "claude",
 ) -> dict[str, Any]:
     """RPC/HTTP payload: models + default + source.
 
@@ -578,7 +663,14 @@ def list_models(
     ``operator`` 给出时按他的模型分组过滤 —— 客户端路径（model_list /
     agent_capabilities / 辅助模型）传;管理端目录不传,拿全量。两套认证模式走
     同一条过滤,分组绑的是模型 id,与模式无关。
+
+    ``engine="codex"`` 整段委派给 `_list_codex_models` —— 一份独立的平行实现，
+    不在下面的 Claude 实现里加 if 分支。默认值 "claude" 保持所有既有调用方
+    （rpc.py / model_oneshot.py / admin_service.py 都不传这个新参数）行为不变。
     """
+    if engine == "codex":
+        return _list_codex_models(force_refresh=force_refresh, operator=operator)
+
     from awb_common.engine import engine_auth
 
     allowed = allowed_model_ids(operator) if operator is not None else None
@@ -648,8 +740,73 @@ def list_models(
     }
 
 
+def _list_codex_models(*, force_refresh: bool = False, operator: Any = None) -> dict[str, Any]:
+    """Codex 版 list_models —— 与上面的 Claude 实现平行、互不改写。
+
+    目前只接了网关模式:codex 与 Claude 共用同一个 lab 网关
+    (ANTHROPIC_BASE_URL/ANTHROPIC_API_KEY)，B 组的出口 proxy 只是换成
+    codex 走的 Responses API 协议、不换目标，所以模型名录同源，直接复用
+    `_fetch_gateway_models()` 的缓存结果，不重新打一次探测请求。
+
+    订阅模式的官方目录解析器归 `codex_auth.py`（不在本组 scope，且截至本次改动
+    尚未落地）—— 这里如实返回空目录 + 明确 error，不编造数据，也不允许悄悄退回
+    Claude 的目录（那是 CLAUDE.md 明令禁止的「读不到就退回 claude」兜底）。
+
+    admin 手工「添加模型」覆盖表(`platform_settings.model_overrides`)目前是不分
+    engine 的单一全局字典；对它做 `inject_missing=True` 会把管理员为 Claude 添加
+    的手工模型注入进 codex 目录（反之亦然），本阶段先不接，避免两个引擎的目录
+    串味。
+    """
+    from awb_common.engine import engine_auth
+
+    allowed = allowed_model_ids(operator) if operator is not None else None
+
+    def _visible(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if allowed is None:
+            return entries
+        return [m for m in entries if str(m.get("id") or "") in allowed]
+
+    mode = engine_auth.get_mode()
+    if mode == engine_auth.MODE_SUBSCRIPTION:
+        return {
+            "models": [],
+            "default_model": None,
+            "source": "subscription-unconfigured",
+            "gateway_base": None,
+            "error": "codex subscription catalog not implemented",
+            "permission_modes": CODEX_PERMISSION_MODES,
+            "effort_levels": CODEX_EFFORTS,
+            "engine": "codex",
+            "auth_mode": mode,
+        }
+
+    models, err = _fetch_gateway_models(force_refresh=force_refresh)
+    models = _visible([dict(m) for m in models])
+    models.sort(key=lambda m: m["id"])
+    source = "unavailable" if not models else ("gateway-stale" if err else "gateway")
+    return {
+        "models": models,
+        # 网关模式没有「默认模型」这个概念:桌面新建会话取目录第一个。
+        "default_model": None,
+        "source": source,
+        "gateway_base": _gateway_base() or None,
+        "error": err,
+        "permission_modes": CODEX_PERMISSION_MODES,
+        "effort_levels": CODEX_EFFORTS,
+        "engine": "codex",
+        "auth_mode": mode,
+    }
+
+
 def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> dict[str, Any]:
-    """Claude-oriented capabilities for desktop PermissionSelector / ModelSelector."""
+    """Claude-oriented capabilities for desktop PermissionSelector / ModelSelector.
+
+    ``agent == "codex"`` delegates entirely to `_codex_agent_capabilities` — a
+    parallel implementation, not a branch inside the Claude body below.
+    """
+    if agent == "codex":
+        return _codex_agent_capabilities(operator=operator)
+
     catalog = list_models(operator=operator)
     available = [
         {
@@ -718,4 +875,65 @@ def agent_capabilities(agent: str = "claude-code", *, operator: Any = None) -> d
         # Desktop ring / AWB Claude send /compact into the live cc-mgr query
         # (claude-input).
         "manualCompact": {"supported": True},
+    }
+
+
+def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
+    """Codex 版 agent_capabilities —— 与上面的 Claude 实现平行、互不改写。
+
+    ``permissionModes`` / ``effortLevels`` 取值来自 CODEX_PERMISSION_MODES /
+    CODEX_EFFORTS（approval policy + sandbox mode 语义，low/medium/high/xhigh/
+    max/ultra 档位），不是 Claude 的 ask/acceptEdits/auto/bypassPermissions 四档。
+    """
+    catalog = list_models(operator=operator, engine="codex")
+    codex_effort_ids = [e["id"] for e in CODEX_EFFORTS]
+    available = [
+        {
+            "id": m["id"],
+            "displayName": m.get("display_name") or m.get("name") or m["id"],
+            "contextWindow": int(m.get("context_window") or DEFAULT_CONTEXT_WINDOW),
+            "efforts": m.get("efforts") or codex_effort_ids,
+            "defaultEffort": m.get("default_effort") or DEFAULT_EFFORT,
+            "mode": m.get("mode") or "chat",
+            "group": "china" if "deepseek" in m["id"].lower() else "ungrouped",
+            "supportsFastMode": False,
+        }
+        for m in catalog["models"]
+    ]
+    return {
+        "agent": "codex",
+        "availableModels": available,
+        "hasFastMode": False,
+        # 固定取 CODEX_EFFORTS 全集，不像 Claude 分支那样按「目录里有没有模型报告
+        # 这个档位」二次收窄 —— codex 网关目录目前是共享的 Claude 名录镜像（见
+        # `_list_codex_models`），用它反推档位可用性没有意义。
+        "effortLevels": [{"id": e["id"], "displayName": e["display_name"]} for e in CODEX_EFFORTS],
+        "permissionModes": [
+            {
+                "id": p["id"],
+                "displayName": p["display_name"],
+                "description": p.get("description"),
+            }
+            for p in CODEX_PERMISSION_MODES
+        ],
+        "defaultModel": catalog["default_model"],
+        "source": catalog["source"],
+        "auth_mode": catalog.get("auth_mode"),
+        "gateway_base": catalog.get("gateway_base"),
+        "error": catalog.get("error"),
+        # 本节点 codex 二进制路径，对齐 claude_bin 给桌面 codex-cc.ts 的二进制解析用。
+        "codex_bin": _resolve_absolute("AWB_CODEX_BIN", CODEX_DEFAULT_BIN) or CODEX_DEFAULT_BIN,
+        # 本节点 `codex --version` 实测值；探不到是 None，桌面「关于」页据此显示
+        # 「尚未就绪」而不是编一个版本号 —— 对齐 claude_version 的降级语义。
+        "codex_version": _codex_version(),
+        "upload_max_bytes": _upload_max_bytes(),
+        "ssh_upload_enabled": _ssh_upload_enabled(),
+        "supportsSessionAgentSwitch": False,
+        "supportsSessionAgentSwitchCas": False,
+        # AWB 侧尚未接 codex 的 plan mode / fork / rollback / compact 桥接，如实报
+        # 不支持，不要提前声明成 True 让桌面走一条服务端还没搭好的路。
+        "planMode": {"supported": False, "reason": "not-implemented"},
+        "fork": {"supported": False, "reason": "not-implemented"},
+        "rewind": {"supported": False, "reason": "not-implemented"},
+        "manualCompact": {"supported": False, "reason": "not-implemented"},
     }

@@ -12,6 +12,16 @@ MODE_GATEWAY = "gateway"
 MODE_SUBSCRIPTION = "claude_subscription"
 VALID_MODES = (MODE_GATEWAY, MODE_SUBSCRIPTION)
 
+# engine 是与 mode 正交的另一个维度：mode 是平台级的单一运行时开关（同一时刻
+# 全平台只处在一种模式），engine 不是——两个引擎同时跑，一个管理员可能同时想
+# 看 Claude 和 Codex 各自的目录。因此 engine 不像 mode 那样走 current_mode()
+# 运行时回调，而是构造时固定在实例上（见 ModelCatalogSnapshotManager.engine）：
+# 每个引擎一份独立的 manager 实例，共享同一份 store，互不覆盖对方的桶。
+ENGINE_CLAUDE = "claude"
+ENGINE_CODEX = "codex"
+VALID_ENGINES = (ENGINE_CLAUDE, ENGINE_CODEX)
+DEFAULT_ENGINE = ENGINE_CLAUDE
+
 
 class SnapshotStore(Protocol):
     def get_platform_setting(self, key: str) -> Any | None: ...
@@ -37,6 +47,22 @@ def infer_catalog_mode(catalog: Any) -> str | None:
     return None
 
 
+def infer_catalog_engine(catalog: Any) -> str | None:
+    """Map a stored catalog payload to claude | codex.
+
+    ``None`` when the payload does not self-describe a valid engine — legacy
+    data written before this dimension existed, or a malformed fetch. Callers
+    treat ``None`` as "assume it belongs to whichever engine this manager
+    instance serves" (see ``ModelCatalogSnapshotManager._refresh_once``), not
+    as "silently show it as claude" — the two are different call sites with
+    different correctness requirements.
+    """
+    if not isinstance(catalog, dict):
+        return None
+    engine = str(catalog.get("engine") or "").strip().lower()
+    return engine if engine in VALID_ENGINES else None
+
+
 class ModelCatalogSnapshotManager:
     """Persist last-success catalogs per auth mode; never serve the other mode."""
 
@@ -48,12 +74,15 @@ class ModelCatalogSnapshotManager:
         ttl_seconds: int = MODEL_CATALOG_SNAPSHOT_TTL_SECONDS,
         now: Callable[[], datetime] | None = None,
         current_mode: Callable[[], str] | None = None,
+        engine: str = DEFAULT_ENGINE,
     ) -> None:
         self.store = store
         self.fetch_catalog = fetch_catalog
         self.ttl_seconds = ttl_seconds
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._current_mode = current_mode or (lambda: MODE_GATEWAY)
+        # 固定在实例上,不是每次调用传参——见上面 ENGINE_* 常量旁的说明。
+        self.engine = engine if engine in VALID_ENGINES else DEFAULT_ENGINE
         self._lock = threading.Lock()
         self._loading = False
         self._idle = threading.Event()
@@ -62,11 +91,11 @@ class ModelCatalogSnapshotManager:
     def get(self) -> dict[str, Any]:
         mode = self._mode()
         state = self._load_state()
-        snapshot = self._bucket(state, mode)
+        snapshot = self._bucket(state, mode, self.engine)
         if self._is_stale(snapshot) or not self._matches_mode(snapshot, mode):
             self.refresh_background()
             state = self._load_state()
-            snapshot = self._bucket(state, mode)
+            snapshot = self._bucket(state, mode, self.engine)
         return self._response(snapshot, mode)
 
     def refresh(self) -> dict[str, Any]:
@@ -78,7 +107,7 @@ class ModelCatalogSnapshotManager:
                 self._idle.clear()
         if not owner:
             self._idle.wait()
-            snapshot = self._bucket(self._load_state(), mode)
+            snapshot = self._bucket(self._load_state(), mode, self.engine)
             if snapshot.get("last_error") and (
                 self._is_stale(snapshot) or not self._matches_mode(snapshot, mode)
             ):
@@ -88,7 +117,7 @@ class ModelCatalogSnapshotManager:
             self._refresh_once()
         finally:
             self._finish_refresh()
-        return self._response(self._bucket(self._load_state(), mode), mode)
+        return self._response(self._bucket(self._load_state(), mode, self.engine), mode)
 
     def refresh_background(self) -> bool:
         with self._lock:
@@ -107,9 +136,9 @@ class ModelCatalogSnapshotManager:
     def mark_stale(self) -> None:
         mode = self._mode()
         state = self._load_state()
-        snapshot = self._bucket(state, mode)
+        snapshot = self._bucket(state, mode, self.engine)
         snapshot["stale"] = True
-        self._put_bucket(state, mode, snapshot)
+        self._put_bucket(state, mode, self.engine, snapshot)
         self._save_state(state, updated_by="runtime-config")
         self.refresh_background()
 
@@ -135,21 +164,42 @@ class ModelCatalogSnapshotManager:
             catalog, node_id = self.fetch_catalog()
             catalog = self._without_secrets(catalog)
             fetched_mode = infer_catalog_mode(catalog)
+            # 缺失 engine 标注按"这就是我这个实例要的引擎"解释(与历史数据 /
+            # 手工构造 payload 的向后兼容——engine 维度上线前平台只跑 Claude)。
+            # 但显式标了别的引擎就必须当真:那不是缺失,是接错了源。
+            fetched_engine = infer_catalog_engine(catalog) or self.engine
             now = self._utc_now()
             state = self._load_state()
             if fetched_mode is None:
-                current = self._bucket(state, mode)
+                current = self._bucket(state, mode, self.engine)
                 current.update(
                     stale=True,
                     last_error="refreshed catalog has no auth_mode or source",
                     last_error_at=now.isoformat(timespec="seconds"),
                 )
-                self._put_bucket(state, mode, current)
+                self._put_bucket(state, mode, self.engine, current)
+                self._save_state(state, updated_by="model-catalog-refresh")
+                return
+            if fetched_engine != self.engine:
+                # fetch_catalog() 返回了别的引擎的数据——这不是"取不到就退回自己"
+                # 的运行时兜底,是调用方接错了源;如实记错误,绝不把它当成本实例
+                # 的目录存下去(否则就是 claude/codex 目录串味)。
+                current = self._bucket(state, mode, self.engine)
+                current.update(
+                    stale=True,
+                    last_error=(
+                        f"refreshed catalog is engine={fetched_engine}, "
+                        f"this manager serves engine={self.engine}"
+                    ),
+                    last_error_at=now.isoformat(timespec="seconds"),
+                )
+                self._put_bucket(state, mode, self.engine, current)
                 self._save_state(state, updated_by="model-catalog-refresh")
                 return
             self._put_bucket(
                 state,
                 fetched_mode,
+                self.engine,
                 {
                     "catalog": catalog,
                     "auth_mode": fetched_mode,
@@ -162,23 +212,23 @@ class ModelCatalogSnapshotManager:
                 },
             )
             if fetched_mode != mode:
-                current = self._bucket(state, mode)
+                current = self._bucket(state, mode, self.engine)
                 current.update(
                     stale=True,
                     last_error=f"refreshed catalog is {fetched_mode}, current mode is {mode}",
                     last_error_at=now.isoformat(timespec="seconds"),
                 )
-                self._put_bucket(state, mode, current)
+                self._put_bucket(state, mode, self.engine, current)
             self._save_state(state, updated_by="model-catalog-refresh")
         except Exception as exc:
             state = self._load_state()
-            snapshot = self._bucket(state, mode)
+            snapshot = self._bucket(state, mode, self.engine)
             snapshot.update(
                 stale=True,
                 last_error=str(exc),
                 last_error_at=self._utc_now().isoformat(timespec="seconds"),
             )
-            self._put_bucket(state, mode, snapshot)
+            self._put_bucket(state, mode, self.engine, snapshot)
             self._save_state(state, updated_by="model-catalog-refresh")
             raise
 
@@ -198,6 +248,7 @@ class ModelCatalogSnapshotManager:
                 "loading": loading,
                 "pending": stale,
                 "auth_mode": mode,
+                "engine": self.engine,
                 "fetched_at": None if mismatch else snapshot.get("fetched_at"),
                 "expires_at": None if mismatch else snapshot.get("expires_at"),
                 "node_id": None if mismatch else snapshot.get("node_id"),
@@ -240,21 +291,30 @@ class ModelCatalogSnapshotManager:
         )
 
     @staticmethod
-    def _bucket(state: dict[str, Any], mode: str) -> dict[str, Any]:
+    def _bucket(state: dict[str, Any], mode: str, engine: str) -> dict[str, Any]:
+        # by_mode 分桶不变;engine 是嵌进去的第二层——mode 仍是最外层,不新增
+        # 一个平行的 by_engine 顶层结构。
         by_mode = state.get("by_mode")
         if not isinstance(by_mode, dict):
             return {}
-        bucket = by_mode.get(mode)
+        by_engine = by_mode.get(mode)
+        if not isinstance(by_engine, dict):
+            return {}
+        bucket = by_engine.get(engine)
         return copy.deepcopy(bucket) if isinstance(bucket, dict) else {}
 
     @staticmethod
-    def _put_bucket(state: dict[str, Any], mode: str, snapshot: dict[str, Any]) -> None:
+    def _put_bucket(state: dict[str, Any], mode: str, engine: str, snapshot: dict[str, Any]) -> None:
         by_mode = state.setdefault("by_mode", {})
         if not isinstance(by_mode, dict):
             by_mode = {}
             state["by_mode"] = by_mode
+        by_engine = by_mode.setdefault(mode, {})
+        if not isinstance(by_engine, dict):
+            by_engine = {}
+            by_mode[mode] = by_engine
         snapshot["auth_mode"] = mode
-        by_mode[mode] = snapshot
+        by_engine[engine] = snapshot
 
     @staticmethod
     def _matches_mode(snapshot: dict[str, Any], mode: str) -> bool:
