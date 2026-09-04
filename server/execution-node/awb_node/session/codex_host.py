@@ -481,7 +481,12 @@ class CodexHost:
         sock = self.ensure_daemon(operator)
 
         try:
-            inner = await unix_connect(str(sock), uri="ws://localhost/")
+            # compression=None 是必须的，不是调优。websockets 客户端默认在握手里
+            # 提议 permessage-deflate 扩展，而 codex 的 WS server 不接受这个扩展 ——
+            # 它既不回 101 也不回错误，直接把连接关掉，客户端只看到
+            # "did not receive a valid HTTP response"。实测：同一个 socket 手写
+            # 不带扩展的 Upgrade 报文会正常回 101 Switching Protocols。
+            inner = await unix_connect(str(sock), uri="ws://localhost/", compression=None)
         except Exception as e:  # noqa: BLE001 — surfaced as CodexError; caller (app.py) closes the WS
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 

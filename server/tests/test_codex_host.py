@@ -417,3 +417,25 @@ class _FakeMonkeypatch:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_inner_ws_client_disables_permessage_deflate() -> None:
+    """内层 WS 客户端必须显式 compression=None。
+
+    这条是实测踩出来的：websockets 客户端默认在握手里提议 permessage-deflate，
+    而 codex 的 WS server 不接受这个扩展——它既不回 101 也不回错误码，直接把
+    连接关掉，客户端只看到 "did not receive a valid HTTP response"。表现是桥
+    接受了外层连接后一声不响地断开，节点日志里只有一行 "connection open"。
+
+    上面那条 unix_serve 端到端用例抓不到它：两端都是 websockets 库，deflate
+    自己跟自己协商得通。所以这里直接断言参数本身。
+    """
+    import inspect
+
+    from awb_node.session import codex_host as mod
+
+    src = inspect.getsource(mod.CodexHost.bridge_websocket)
+    assert "unix_connect(" in src
+    assert "compression=None" in src, (
+        "内层 unix_connect 必须传 compression=None，否则 codex 会拒握手"
+    )
