@@ -99,8 +99,9 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 |---|---|---|
 | `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
 | `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
-| `server/control-plane/frontend/` | 管理员建号、节点归属、隔离 Doctor、用量 | 管理员 |
-| `server/cli/` | 无 UI 时的 CLI 供给（与 Admin 同库） | 运维 / 自动化 |
+| `server/control-plane/` | 控制面：Admin Web 前端 + 后端（建号、节点归属、隔离 Doctor、用量） | 管理员 |
+| `server/execution-node/` | 执行节点：跑 Claude 的后端 + `awbctl` 应急 CLI | 运维 / 自动化 |
+| `server/shared/` | 两个角色都加载的公共后端代码 | 后端开发 |
 | `deploy/` | lab 与生产部署样例（Compose / TOML / systemd） | 运维 |
 | `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
 | `scripts/` | 一键 smoke、契约测试 | CI / 本地验收 |
