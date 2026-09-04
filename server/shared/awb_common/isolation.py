@@ -141,6 +141,9 @@ def probe_host_sandbox() -> dict[str, Any]:
         "/proc",
         "--dev",
         "/dev",
+        # 同 build_bwrap_command：1777，不是 --tmpfs 默认的 0755 root。
+        "--perms",
+        "1777",
         "--tmpfs",
         "/tmp",
     ]
@@ -888,8 +891,19 @@ def build_bwrap_command(
             "/proc",
             "--dev",
             "/dev",
+            # /tmp 与 /var/tmp 必须是 1777（跟真实系统一致），不能用 bwrap
+            # --tmpfs 的默认 0755 root。默认值下 operator 在 /tmp 里连 mkdir 都
+            # 不行，而 codex 为每次工具执行会**嵌套起自己的 bwrap**，那层要在
+            # /tmp 下建工作目录，于是每条命令都死在
+            #   bwrap: Can't mkdir /tmp/.git: Permission denied
+            # 表现是 codex 能正常出字、却一个工具都跑不了（本机 lab 实测）。
+            # Claude 不嵌套沙箱，所以这个默认值一直没暴露问题。
+            "--perms",
+            "1777",
             "--tmpfs",
             "/tmp",
+            "--perms",
+            "1777",
             "--tmpfs",
             "/var/tmp",
             "--tmpfs",

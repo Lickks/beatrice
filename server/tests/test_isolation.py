@@ -880,7 +880,14 @@ def test_build_bwrap_command_shape() -> None:
         assert f"--bind {root.resolve() / 'workspaces'} {root.resolve() / 'workspaces'}" in term_joined
         assert "--dir" in term_argv
         assert str(root.resolve()) in term_argv
-        assert "--perms" not in term_argv
+        # 非 jail 的 /term 不该给 HOME 铺 0777 tmpfs（那是单工作区 jail 才做的
+        # 事，见 build_bwrap_command 里 writable_root 那支）。原来这里断言的是
+        # 「整个 argv 里没有 --perms」，拿它当上面那件事的代理；现在 /tmp 与
+        # /var/tmp 合法地带了 --perms 1777（嵌套沙箱要在 /tmp 里 mkdir），代理
+        # 失效，收窄成直接断言 HOME 没有被 tmpfs 盖掉。
+        home_path = str((root / "home").resolve())
+        assert f"--tmpfs {home_path}" not in term_joined
+        assert "0777" not in term_argv
         assert "--unshare-user" not in argv
         # Secrets must never enter the cmdline: no --setenv / --clearenv (env
         # is inherited from the wrapper so /proc/<pid>/cmdline stays clean).
@@ -982,10 +989,15 @@ def test_build_bwrap_command_term_jail_is_single_workspace() -> None:
         assert str(root / "state") not in joined
 
         # HOME is a fresh tmpfs the operator uid can actually write to.
-        perms_idx = argv.index("--perms")
-        assert argv[perms_idx + 1] == "0777"
-        assert argv[perms_idx + 2] == "--tmpfs"
-        assert argv[perms_idx + 3] == str(home)
+        # 扫描 `--perms 0777 --tmpfs <home>` 这个精确四元组来定位，不能取第一个
+        # --perms —— /tmp 与 /var/tmp 现在也带 --perms 1777（嵌套沙箱要在 /tmp
+        # 里 mkdir），排在 HOME 前面；home 路径本身在 argv 里也不止出现一次。
+        want = ["--perms", "0777", "--tmpfs", str(home)]
+        perms_idx = next(
+            (i for i in range(len(argv) - 3) if argv[i : i + 4] == want),
+            -1,
+        )
+        assert perms_idx >= 0, f"没找到 HOME 的 0777 tmpfs 挂载：{want}"
         # TMPDIR is $HOME/tmp; the fresh tmpfs has no such dir, so it must be
         # created writable or tempfile() falls through to the cwd and writes
         # scratch files into the user's workspace.
@@ -1478,3 +1490,47 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_sandbox_tmp_is_world_writable_for_nested_sandboxes() -> None:
+    """/tmp 与 /var/tmp 必须挂成 1777，不能吃 bwrap --tmpfs 的默认 0755 root。
+
+    codex 为每次工具执行会嵌套起自己的 bwrap，那层要在 /tmp 下建工作目录。
+    默认 0755 下 operator mkdir 不了，每条命令都死在
+        bwrap: Can't mkdir /tmp/.git: Permission denied
+    表现是 codex 能正常出字、却一个工具都跑不了——本机 lab 实测踩到过。
+    Claude 不嵌套沙箱，所以这个默认值一直没暴露，改回去也不会有别的用例变红。
+    """
+    import awb_common.isolation as iso
+
+    op = _operator_for_tmp_perms_test()
+    argv = iso.build_bwrap_command(
+        op, ["/bin/true"], cwd=Path(op.personal_root), uid=30003, gid=30003
+    )
+    for mount in ("/tmp", "/var/tmp"):
+        idx = argv.index(mount)
+        assert argv[idx - 1] == "--tmpfs", f"{mount} 应当是 tmpfs"
+        assert argv[idx - 2] == "1777", f"{mount} 的 --perms 必须是 1777，实际 {argv[idx - 2]}"
+        assert argv[idx - 3] == "--perms", f"{mount} 前面必须有 --perms"
+
+
+def _operator_for_tmp_perms_test():
+    import tempfile
+
+    from awb_common.store import Operator
+
+    root = tempfile.mkdtemp(prefix="awb-tmp-perms-")
+    (Path(root) / "home").mkdir(parents=True, exist_ok=True)
+    (Path(root) / "workspaces").mkdir(parents=True, exist_ok=True)
+    return Operator(
+        id="op_tmpperms",
+        name="tmpperms",
+        display_name="tmpperms",
+        personal_root=root,
+        created_at="1970-01-01T00:00:00Z",
+        unix_user="awb_tmpperms",
+        unix_uid=30003,
+        unix_gid=30003,
+        home_dir=str(Path(root) / "home"),
+        created_unix=True,
+    )
