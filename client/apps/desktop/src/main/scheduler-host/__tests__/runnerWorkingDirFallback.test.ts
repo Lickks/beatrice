@@ -300,6 +300,28 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
   // 也会复位,但**存量行**可能还留着 useWorktree=true —— 那时去建本机 worktree 会拿
   // 一个桌面磁盘上的路径当 cwd,而会话其实跑在 Server 上,失败方式是静默走错目录。
   // awb:// 与 ssh:// 必须同时覆盖:只判 awb:// 是这类漏判最常见的形状。
+  // 方案 §10.3 点名的风险:「自动化任务能建、一 fire 就炸」——执行侧的闸没跟 UI
+  // 同步放开。这条把一整轮 codex fire 跑到 createSession，钉住交给引擎的关键参数。
+  it.each([
+    ['awb:// 工作区', 'awb://default', 'awb'],
+    ['ssh:// 项目', 'ssh://box/srv/app', 'box'],
+  ])('%s 上的 Codex 任务 fire 得动', async (_label, workingDir, expectedHost) => {
+    const h = createSessionHarness();
+    const { runner, createSession } = createRunnerHarness(h.session);
+
+    await fireToCompletion(runner, baseSchedule({ workingDir, agentKind: 'codex' }), h);
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    const opts = createSession.mock.calls[0][0] as Record<string, unknown>;
+    expect(opts.agentKind).toBe('codex');
+    expect(opts.workingDir).toBe(workingDir);
+    // 会话身份必须从工作区推导出来:漏掉的话建出来的会话没有身份,会被整个客户端
+    // 当本机会话处理(cwd 是一个不存在的桌面路径)。
+    expect(opts.remoteHostId).toBe(expectedHost);
+    // headless 只有 bypass 可行(runner 强制),不能落成会卡审批的档位。
+    expect(opts.permissionMode).toBe('bypassPermissions');
+  });
+
   it.each([
     ['awb:// 工作区', 'awb://default'],
     ['ssh:// 项目', 'ssh://box/srv/app'],
