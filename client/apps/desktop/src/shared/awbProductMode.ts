@@ -3,7 +3,6 @@
  *
  * When enabled, the Beatrice fork behaves as a Workbench client:
  *   C1 — prefer local app session (no Beatrice cloud login hard dependency)
- *   C2 — hide Codex / Pi as primary agent entries (Claude-only default UI)
  *   C7 — hide IM bot tab and cloud billing surface from settings chrome
  *   (billing tab itself stays reachable: it shows the operator's AWB usage)
  *   Workspace — require remote host (AWB/SSH); dialogue binds AWB `default`;
@@ -27,8 +26,8 @@ export type AwbProductMode = {
   enabled: boolean;
   /** C1: auto-enter local mode when signed-out (skip cloud gate) */
   preferLocalMode: boolean;
-  /** C2: vendors hidden from primary agent switcher */
-  hiddenVendors: ReadonlyArray<'codex'>;
+  /** No engine is hidden from the primary agent switcher — Claude and Codex both ship on Server. */
+  hiddenVendors: readonly [];
   /** C2: default draft/session agent */
   defaultAgentKind: 'cc';
   /** C7: hide settings tabs that pull users into cloud SaaS / IM */
@@ -106,7 +105,7 @@ export function getAwbProductMode(): AwbProductMode {
   return {
     enabled: true,
     preferLocalMode: true,
-    hiddenVendors: ['codex'],
+    hiddenVendors: [],
     defaultAgentKind: 'cc',
     hideSettingsTabs: ['im-bot', 'voice-input'],
     requireRemoteWorkspace: true,
@@ -119,7 +118,7 @@ export function awbHiddenSettingsTabs(): ReadonlyArray<string> {
   return getAwbProductMode().hideSettingsTabs;
 }
 
-export function awbHiddenVendors(): ReadonlyArray<'codex'> {
+export function awbHiddenVendors(): readonly [] {
   return getAwbProductMode().hiddenVendors;
 }
 

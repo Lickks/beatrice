@@ -137,7 +137,7 @@ export function ScheduleFormDialog({
   const formApi = useScheduleForm(initial);
   const { form, setField, setDestination, setRunMode, selectBoundSession, applyTemplateAgentFields, reset, toInput, validate } = formApi;
   const caps = useAgentCapabilities(form.agentKind);
-  const awbCatalog = useAwbRemoteCatalog();
+  const awbCatalog = useAwbRemoteCatalog(undefined, form.agentKind);
   // 下拉框（ScheduleChips 的 ModelEffortChip）在 AWB 会话下按 Server catalog 展示模型，
   // 这里的校验/展示必须用同一份数据源，否则会出现"下拉能选、保存报不可用"的假阳性
   // （2026-08 实际踩坑：grok-4.6 只在 AWB 网关目录里，本机静态 caps 查不到）。

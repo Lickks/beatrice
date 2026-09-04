@@ -12,7 +12,7 @@
  * 跟 UserPromptSection 同视觉栈 (settings-* css var token), Memory 主标题用同
  * 的 16/medium, 卡片 bg/border 用 settings-theme-card-* token。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RotateCcw, Sparkles } from 'lucide-react';
 
@@ -25,7 +25,6 @@ import { CodexMark } from '@/components/icons/CodexMark';
 import { createLogger } from '@/lib/logger';
 import { useMemorySettings } from '@/hooks/useMemorySettings';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
-import { isAwbProductModeEnabled } from '../../../shared/awbProductMode';
 
 const log = createLogger('MemorySection');
 
@@ -50,11 +49,6 @@ const ALL_AGENTS: readonly AgentDescriptor[] = [
   },
 ] as const;
 
-function visibleMemoryAgents(): readonly AgentDescriptor[] {
-  if (!isAwbProductModeEnabled()) return ALL_AGENTS;
-  return ALL_AGENTS.filter((agent) => agent.kind === 'claude-code');
-}
-
 interface MemorySlotState {
   /** undefined = 加载中; null = 不支持 (NotSupported / IPC 异常) */
   enabled: boolean | null | undefined;
@@ -67,7 +61,7 @@ const INITIAL: MemorySlotState = { enabled: undefined, pending: false };
 export function MemorySection() {
   const { confirm } = useConfirmDialog();
   const { t } = useTranslation();
-  const agents = useMemo(() => visibleMemoryAgents(), []);
+  const agents = ALL_AGENTS;
   // Maker Memory 启用时，下方运行时的原生 toggle 强制 disable + 视觉变灰。
   // (manager.enable() 在 maker-core 层会自动调 setMemory(false), 这里 UI 防止用户
   // 在状态不同步的窗口里点击 toggle 引发误解)。

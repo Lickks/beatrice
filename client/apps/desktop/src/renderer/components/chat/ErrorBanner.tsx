@@ -69,11 +69,18 @@ interface ErrorBannerProps {
   /** 当前 session 的 agent kind。codex 的 401 / Missing bearer 必须 hide Retry,
    *  否则 retry 撞同一个 in-memory auth retry-loop 产生重复失败 turn。 */
   agentKind?: 'cc' | 'codex' | 'pi';
-  /** 当前 session 的远端 host id;非空 + agentKind='codex' 时显「同步登录态」按钮。
-   *  本地 codex 401 仍 hide Retry, 但只能提示用户去自己 fix login (没有 sync 入口)。 */
+  /** 当前 session 的远端 host id;非空 + agentKind='codex' + 非 AWB 会话时显
+   *  「同步登录态」按钮。本地 codex 401 仍 hide Retry, 但只能提示用户去自己
+   *  fix login (没有 sync 入口)。 */
   remoteHostId?: string;
   /** device-link 被控端设备 id。非空表示 turn 不在本机执行，本机认证恢复入口必须禁用。 */
   deviceLinkDeviceId?: string | null;
+  /** 当前 session 是否跑在 Beatrice Server 上(awb:// 或 ssh:// 项目均算,调用方按
+   *  isAwbBackedSession 判定后传入)。AWB 的 codex 401 是平台凭证问题,既不能引导
+   *  `codex login`(桌面没有可执行的登录动作),也不能给「同步登录态」按钮(那是把
+   *  本机 auth.json 推给远端机器,AWB 凭证根本不在桌面)——两条现有 401 分支都不
+   *  适用,必须单独判定走只说明状态的第三条分支。 */
+  isAwbSession?: boolean;
   /** 当前 session 的 model id。折扣版 GPT (budget, `codex/` 前缀) 报错时,在通用
    *  错误文案后追加一句「可切到普通版 GPT 试试」的引导 (折扣版走 gateway, 偶发
    *  限流/不可用时,普通版往往能正常出)。仅对没有专属引导的通用错误分支生效,
@@ -122,6 +129,7 @@ export function ErrorBanner({
   agentKind,
   remoteHostId,
   deviceLinkDeviceId,
+  isAwbSession = false,
   modelId,
   providerId,
   onSwitchToClaudeSubscription,
@@ -175,9 +183,13 @@ export function ErrorBanner({
     !isAnyRemoteSession &&
     !silentEncryptedRetryEnabled &&
     isInvalidEncryptedContentError(error);
-  // Codex 401 auth-missing detection 分三层:
+  // Codex 401 auth-missing detection 分四层:
   //  - isCodexAuthMissing: codex session + 401/Missing bearer pattern。
-  //  - isCodexRemoteAuthMissing: 远端 codex + 上面命中 → 显「同步登录态」按钮。
+  //  - isCodexAwbAuthMissing: AWB 会话(isAwbSession, awb:// 与 ssh:// 项目都算)命中
+  //    → 只说明"平台侧凭证问题", 不给 codex login 引导也不给「同步登录态」按钮
+  //    (AWB 凭证在 Server, 桌面既不能读也不能写, 两个动作都没有对象可操作)。
+  //  - isCodexRemoteAuthMissing: **非 AWB** 的远端 codex(真实 SSH remote host)+
+  //    上面命中 → 显「同步登录态」按钮(把本机 auth.json 推给那台远端机器)。
   //  - isCodexLocalOAuthAuthMissing: 本地 codex + oauth-bearer spawn(走订阅) + 401 → hide
   //    Retry + 引导 user codex login。**env-key spawn(走网关)不命中**: 网关 401 通常是 gateway
   //    key 过期 / rate-limit / proxy 故障, makerChatStore 已经在 401 时自动 refresh
@@ -209,7 +221,8 @@ export function ErrorBanner({
   // "Unauthorized file system access" 等非 HTTP-auth 误伤。
   const isCodexAuthMissing =
     agentKind === 'codex' && isCodexOpenAiSource && /\b401\b|Missing bearer/i.test(error);
-  const isCodexRemoteAuthMissing = isCodexAuthMissing && !!remoteHostId;
+  const isCodexAwbAuthMissing = isCodexAuthMissing && isAwbSession;
+  const isCodexRemoteAuthMissing = isCodexAuthMissing && !!remoteHostId && !isAwbSession;
   const isCodexLocalOAuthAuthMissing =
     isCodexAuthMissing && !isAnyRemoteSession && codexAuthInjection === 'oauth-bearer';
   // 明确的 OpenAI token/session invalidation 不可直接 Retry。Codex 路径不再要求当前
@@ -281,6 +294,7 @@ export function ErrorBanner({
     isCodexThreadStale ||
     showInvalidEncryptedContentRecovery ||
     (isCodexRemoteAuthMissing && !syncedSinceError) ||
+    isCodexAwbAuthMissing ||
     openAiReconnectRequired ||
     isCodexLocalOAuthAuthMissing;
   const safeRetryText = !hideRetry && retryText ? retryText : null;
@@ -310,6 +324,10 @@ export function ErrorBanner({
     displayError = syncedSinceError
       ? t('chat.errorBanner.codexAuthSynced')
       : t('chat.errorBanner.codexAuthMissing');
+  } else if (isCodexAwbAuthMissing) {
+    // 平台侧凭证问题:不给 codex login 引导、不给「同步登录态」按钮 —— 两者在
+    // AWB 会话下都没有可操作的对象(§1.4/§10.4)。纯状态说明,等平台侧恢复。
+    displayError = t('chat.errorBanner.codexAuthMissingAwb');
   } else if (isOpenAiConnectionExpired) {
     displayError = openAiConnectionRecoveredSinceError
       ? t('chatgptAuthRecovery.recovered')

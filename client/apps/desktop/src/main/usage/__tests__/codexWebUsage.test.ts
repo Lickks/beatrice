@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CodexWebUsageUnauthorizedError,
   codexWebUsageResponseToSnapshot,
+  fetchAwbCodexSubscriptionUsageSnapshot,
   fetchCodexWebUsageSnapshot,
 } from '../codexWebUsage';
 
@@ -132,5 +133,37 @@ describe('codexWebUsageResponseToSnapshot', () => {
       fetchFn,
       timeoutMs: 1000,
     })).resolves.toBeNull();
+  });
+});
+
+describe('fetchAwbCodexSubscriptionUsageSnapshot', () => {
+  it('parses the node RPC result with the same wham/usage shape', async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      plan_type: 'pro',
+      rate_limit: {
+        primary_window: { limit_window_seconds: 18_000, used_percent: 42, reset_at: 1_781_425_380 },
+      },
+    });
+
+    const snapshot = await fetchAwbCodexSubscriptionUsageSnapshot(rpc);
+
+    expect(rpc).toHaveBeenCalledWith('codex_subscription_usage', {});
+    expect(snapshot).toMatchObject({
+      source: 'openai-web',
+      planType: 'pro',
+      primary: { usedPercent: 42, windowMinutes: 300 },
+    });
+  });
+
+  it('returns null without throwing when the node has no subscription object (gateway mode)', async () => {
+    const rpc = vi.fn().mockRejectedValue(new Error('rpc codex_subscription_usage returned empty result'));
+
+    await expect(fetchAwbCodexSubscriptionUsageSnapshot(rpc)).resolves.toBeNull();
+  });
+
+  it('returns null for a non-object RPC result instead of throwing', async () => {
+    const rpc = vi.fn().mockResolvedValue(null);
+
+    await expect(fetchAwbCodexSubscriptionUsageSnapshot(rpc)).resolves.toBeNull();
   });
 });

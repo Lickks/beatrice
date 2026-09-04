@@ -75,11 +75,7 @@ import {
   parseSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
 import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
-import {
-  awbHiddenVendors,
-  isAwbProductModeEnabled,
-  resolveProductDialogueWorkingDir,
-} from '../../shared/awbProductMode.js';
+import { resolveProductDialogueWorkingDir } from '../../shared/awbProductMode.js';
 import { AcceptedCallbackDispatchCancelled } from '../maker-ipc/acceptedCallbackRunner.js';
 import {
   wireSessionToIpc,
@@ -524,15 +520,6 @@ export class MakerScheduleRunner implements ScheduleRunner {
     ctx: FireContext,
     holder: EphemeralSessionHolder,
   ): Promise<FireResult> {
-    if (isAwbProductModeEnabled()) {
-      const hidden: ReadonlySet<string> = new Set<string>(awbHiddenVendors());
-      if (schedule.agentKind !== 'claude-code' && hidden.has(schedule.agentKind)) {
-        const errMsg = `AWB product mode does not run ${schedule.agentKind} schedules`;
-        await this.notifyFailureSilent(schedule, ctx, errMsg);
-        throw new Error(errMsg);
-      }
-    }
-
     // 1. effort 白名单
     if (schedule.effort && !ALLOWED_EFFORT.has(schedule.effort)) {
       const errMsg = `invalid effort: ${schedule.effort}`;

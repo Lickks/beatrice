@@ -1714,7 +1714,12 @@ export function ChatInput({
     [addFolderPath, isAwbSession, t],
   );
   addFolderPathRef.current = attachComposerFolderPath;
-  const awbCatalog = useAwbRemoteCatalog(isAwbSession ? 'awb' : remoteHostId);
+  // agent 维度必须显式传:目录缓存按 agent 分 key,不传会落到默认的 claude-code
+  // 目录,codex 会话就会读到 Claude 的模型/能力(实际发生过的 bug)。
+  const awbCatalog = useAwbRemoteCatalog(
+    isAwbSession ? 'awb' : remoteHostId,
+    vendorKeyToAgentKind(vendorKey),
+  );
   const requestedModel =
     agentSwitchIntent?.model ??
     pendingRemoteSwitch?.model ??

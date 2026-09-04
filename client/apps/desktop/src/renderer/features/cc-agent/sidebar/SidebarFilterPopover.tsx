@@ -77,7 +77,6 @@ import {
   MENU_SEPARATOR_CLASS,
   MENU_SUB_CONTENT_CLASS,
 } from './menuStyles';
-import { isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
 import { ProjectKindIcon } from './RemoteProjectIcon';
 
 type Option<T extends string> = {
@@ -351,11 +350,7 @@ export function SidebarFilterPopover({
   const { mode: mainViewMode, setMode: setMainViewMode } = useSidebarMainViewMode();
 
   const statusValue = optionLabel(STATUS_OPTIONS, status, t);
-  // AWB 产品模式已藏 Codex:Agent 筛选列表同步去掉该档。
-  const vendorOptions = isAwbProductModeEnabled()
-    ? VENDOR_OPTIONS.filter((option) => option.value !== 'codex')
-    : VENDOR_OPTIONS;
-  const vendorValue = optionLabel(vendorOptions, vendor, t);
+  const vendorValue = optionLabel(VENDOR_OPTIONS, vendor, t);
   const lastActivityValue = optionLabel(LAST_ACTIVITY_OPTIONS, lastActivity, t);
   const groupByValue = t(
     groupBy === 'project'
@@ -613,7 +608,7 @@ export function SidebarFilterPopover({
               value={vendorValue}
               Icon={Bot}
             >
-              {vendorOptions.map((option) => (
+              {VENDOR_OPTIONS.map((option) => (
                 <SelectMenuItem
                   key={option.value}
                   label={t(option.labelKey)}

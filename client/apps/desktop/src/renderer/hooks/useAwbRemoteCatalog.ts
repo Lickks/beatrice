@@ -1,8 +1,13 @@
 /**
  * useAwbRemoteCatalog — fetch Beatrice Server model_list / agent_capabilities
- * when the active session is bound to remoteHostId === 'awb'.
+ * when the active session is bound to the AWB remote host (isAwbRemoteHostId).
  *
  * Mirrors useDeviceProviders' cache+inflight pattern but talks AWB RPC, not device-link.
+ *
+ * 缓存按 agent 分 key(见 `entries` Map)——Claude 与 Codex 的模型目录、权限档、
+ * effort 档完全不同,共用一份缓存会把其中一个引擎的目录污染成另一个的(实际发生过:
+ * 早期实现把 `agent_capabilities` 写死成 'claude-code',AWB 下 Codex 会话读到的
+ * 是 Claude 的能力快照)。调用方不传 agent 时回落 'claude-code',与历史行为一致。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -14,89 +19,119 @@ import {
 } from '../../shared/awbRemoteCatalog';
 import { isAwbRemoteHostId } from '../../shared/awbProfile';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
+import type { AgentKind } from './useAgentCapabilities';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('useAwbRemoteCatalog');
 
 const CACHE_TTL_MS = 60_000;
-let cache: AwbRemoteCatalog | null = null;
-let cacheUpdatedAt = 0;
-let inflight: Promise<AwbRemoteCatalog> | null = null;
-let gen = 0;
-/** 最近一次拉取失败的原因；缓存里存的是兜底目录时靠它如实告诉用户读取失败。 */
-let lastError: string | null = null;
-const listeners = new Set<(event: AwbCatalogEvent) => void>();
+/** 调用方不指定 agent 时的回落值,与历史上写死的 'claude-code' 保持一致。 */
+const DEFAULT_AGENT: AgentKind = 'claude-code';
 
 export type AwbCatalogEvent =
   | { status: 'loading' }
   | { status: 'ready'; catalog: AwbRemoteCatalog }
   | { status: 'error'; error: string; catalog: AwbRemoteCatalog };
 
-function notify(event: AwbCatalogEvent): void {
-  for (const l of listeners) l(event);
+interface CatalogCacheEntry {
+  cache: AwbRemoteCatalog | null;
+  cacheUpdatedAt: number;
+  inflight: Promise<AwbRemoteCatalog> | null;
+  gen: number;
+  /** 最近一次拉取失败的原因；缓存里存的是兜底目录时靠它如实告诉用户读取失败。 */
+  lastError: string | null;
+  listeners: Set<(event: AwbCatalogEvent) => void>;
 }
 
-async function fetchCatalog(force = false): Promise<AwbRemoteCatalog> {
-  if (!force && cache && Date.now() - cacheUpdatedAt < CACHE_TTL_MS) return cache;
-  if (inflight) return inflight;
-  const startGen = gen;
+/** 每个 agent 一份独立缓存条目,惰性创建。 */
+const entries = new Map<AgentKind, CatalogCacheEntry>();
+
+function entryFor(agent: AgentKind): CatalogCacheEntry {
+  let entry = entries.get(agent);
+  if (!entry) {
+    entry = {
+      cache: null,
+      cacheUpdatedAt: 0,
+      inflight: null,
+      gen: 0,
+      lastError: null,
+      listeners: new Set(),
+    };
+    entries.set(agent, entry);
+  }
+  return entry;
+}
+
+function notify(entry: CatalogCacheEntry, event: AwbCatalogEvent): void {
+  for (const l of entry.listeners) l(event);
+}
+
+async function fetchCatalog(agent: AgentKind, force = false): Promise<AwbRemoteCatalog> {
+  const entry = entryFor(agent);
+  if (!force && entry.cache && Date.now() - entry.cacheUpdatedAt < CACHE_TTL_MS) return entry.cache;
+  if (entry.inflight) return entry.inflight;
+  const startGen = entry.gen;
   const api = window.electronAPI?.awb;
   if (!api?.rpc) {
     const fb = fallbackAwbRemoteCatalog();
-    cache = fb;
-    cacheUpdatedAt = Date.now();
+    entry.cache = fb;
+    entry.cacheUpdatedAt = Date.now();
     return fb;
   }
-  const hadCache = cache != null;
+  const hadCache = entry.cache != null;
   const p = (async () => {
     try {
       // Prefer agent_capabilities (camelCase models + permissionModes).
       let result: unknown;
       try {
-        const caps = await api.rpc('agent_capabilities', { agent: 'claude-code' });
+        const caps = await api.rpc('agent_capabilities', { agent });
         result = (caps as { result?: unknown })?.result ?? caps;
       } catch {
         const list = await api.rpc('model_list', {});
         result = (list as { result?: unknown })?.result ?? list;
       }
       const catalog = parseAwbRemoteCatalog(result);
-      if (startGen === gen) {
-        cache = catalog;
-        cacheUpdatedAt = Date.now();
-        inflight = null;
-        lastError = null;
-        notify({ status: 'ready', catalog });
+      if (startGen === entry.gen) {
+        entry.cache = catalog;
+        entry.cacheUpdatedAt = Date.now();
+        entry.inflight = null;
+        entry.lastError = null;
+        notify(entry, { status: 'ready', catalog });
       }
       return catalog;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      log.warn('AWB catalog fetch failed, using fallback', { err: msg });
+      log.warn('AWB catalog fetch failed, using fallback', { err: msg, agent });
       const catalog = fallbackAwbRemoteCatalog();
-      if (startGen === gen) {
-        cache = catalog;
-        cacheUpdatedAt = Date.now();
-        inflight = null;
-        lastError = msg;
-        notify({ status: 'error', error: msg, catalog });
+      if (startGen === entry.gen) {
+        entry.cache = catalog;
+        entry.cacheUpdatedAt = Date.now();
+        entry.inflight = null;
+        entry.lastError = msg;
+        notify(entry, { status: 'error', error: msg, catalog });
       }
       return catalog;
     }
   })();
-  inflight = p;
-  if (!hadCache) notify({ status: 'loading' });
+  entry.inflight = p;
+  if (!hadCache) notify(entry, { status: 'loading' });
   return p;
 }
 
-export function evictAwbRemoteCatalog(): void {
-  gen += 1;
-  cache = null;
-  cacheUpdatedAt = 0;
-  inflight = null;
-  lastError = null;
+/** 不传 agent 时清空全部引擎的缓存;传了只清那一个。 */
+export function evictAwbRemoteCatalog(agent?: AgentKind | null): void {
+  const targets = agent ? [entries.get(agent)].filter((e): e is CatalogCacheEntry => !!e) : [...entries.values()];
+  for (const entry of targets) {
+    entry.gen += 1;
+    entry.cache = null;
+    entry.cacheUpdatedAt = 0;
+    entry.inflight = null;
+    entry.lastError = null;
+  }
 }
 
-export function prefetchAwbRemoteCatalog(): void {
-  void fetchCatalog().catch(() => {
+export function prefetchAwbRemoteCatalog(agent: AgentKind = DEFAULT_AGENT): void {
+  void fetchCatalog(agent).catch(() => {
     /* notified */
   });
 }
@@ -118,13 +153,18 @@ export interface UseAwbRemoteCatalogResult {
 
 export function useAwbRemoteCatalog(
   remoteHostId?: string | null,
+  /** 目标引擎;不传回落 'claude-code'(历史默认值)。 */
+  agent?: AgentKind | null,
 ): UseAwbRemoteCatalogResult {
+  const resolvedAgent: AgentKind = agent ?? DEFAULT_AGENT;
   const active = remoteHostId === undefined ? isAwbProductModeEnabled() : isAwbRemoteHostId(remoteHostId);
   const [catalog, setCatalog] = useState<AwbRemoteCatalog | null>(() =>
-    active ? cache : null,
+    active ? entryFor(resolvedAgent).cache : null,
   );
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() => (active ? lastError : null));
+  const [error, setError] = useState<string | null>(() =>
+    active ? entryFor(resolvedAgent).lastError : null,
+  );
 
   useEffect(() => {
     if (!active) {
@@ -133,13 +173,14 @@ export function useAwbRemoteCatalog(
       setError(null);
       return undefined;
     }
+    const entry = entryFor(resolvedAgent);
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleRefresh = (): void => {
       if (refreshTimer) clearTimeout(refreshTimer);
-      if (!cacheUpdatedAt) return;
-      const delay = Math.max(0, cacheUpdatedAt + CACHE_TTL_MS - Date.now());
+      if (!entry.cacheUpdatedAt) return;
+      const delay = Math.max(0, entry.cacheUpdatedAt + CACHE_TTL_MS - Date.now());
       refreshTimer = setTimeout(() => {
-        void fetchCatalog().finally(scheduleRefresh);
+        void fetchCatalog(resolvedAgent).finally(scheduleRefresh);
       }, delay);
     };
     const onEvent = (event: AwbCatalogEvent): void => {
@@ -159,42 +200,42 @@ export function useAwbRemoteCatalog(
       setError(null);
       scheduleRefresh();
     };
-    listeners.add(onEvent);
-    if (cache) {
-      setCatalog(cache);
+    entry.listeners.add(onEvent);
+    if (entry.cache) {
+      setCatalog(entry.cache);
       setLoading(false);
-      setError(lastError);
-      void fetchCatalog(true).then((c) => {
+      setError(entry.lastError);
+      void fetchCatalog(resolvedAgent, true).then((c) => {
         setCatalog(c);
-        setError(lastError);
+        setError(entry.lastError);
         scheduleRefresh();
       });
     } else {
       setLoading(true);
-      void fetchCatalog().then((c) => {
+      void fetchCatalog(resolvedAgent).then((c) => {
         setCatalog(c);
         setLoading(false);
         scheduleRefresh();
       });
     }
     return () => {
-      listeners.delete(onEvent);
+      entry.listeners.delete(onEvent);
       if (refreshTimer) clearTimeout(refreshTimer);
     };
-  }, [active]);
+  }, [active, resolvedAgent]);
 
   const refetch = useCallback(() => {
     if (!active) return;
-    evictAwbRemoteCatalog();
+    evictAwbRemoteCatalog(resolvedAgent);
     setLoading(true);
     setError(null);
-    void fetchCatalog()
+    void fetchCatalog(resolvedAgent)
       .then((c) => {
         setCatalog(c);
-        setError(lastError);
+        setError(entryFor(resolvedAgent).lastError);
       })
       .finally(() => setLoading(false));
-  }, [active]);
+  }, [active, resolvedAgent]);
 
   return {
     active,

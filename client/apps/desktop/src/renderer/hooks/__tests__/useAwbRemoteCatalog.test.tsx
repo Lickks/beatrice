@@ -135,6 +135,28 @@ describe('useAwbRemoteCatalog cache', () => {
     hook.unmount();
   });
 
+  it('keeps a separate cache per agent so Codex never reuses Claude catalog', async () => {
+    const rpc = vi.fn((method: string, params?: Record<string, unknown>) => {
+      if (method !== 'agent_capabilities') return Promise.reject(new Error('unsupported'));
+      const agent = params?.agent;
+      return Promise.resolve({
+        result: catalog(agent === 'codex' ? 'gpt-5.5-codex' : 'claude-sonnet-4-5'),
+      });
+    });
+    setAwbRpc(rpc);
+    const { useAwbRemoteCatalog } = await import('../useAwbRemoteCatalog');
+
+    const claude = renderHook(() => useAwbRemoteCatalog('awb', 'claude-code'));
+    const codex = renderHook(() => useAwbRemoteCatalog('awb', 'codex'));
+
+    await waitFor(() => expect(claude.result.current.startModel).toBe('claude-sonnet-4-5'));
+    await waitFor(() => expect(codex.result.current.startModel).toBe('gpt-5.5-codex'));
+    expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'claude-code' });
+    expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'codex' });
+    claude.unmount();
+    codex.unmount();
+  });
+
   it('refetches on remount so a mode switch does not keep the old list', async () => {
     const rpc = vi
       .fn()

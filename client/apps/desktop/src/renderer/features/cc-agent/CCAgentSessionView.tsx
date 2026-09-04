@@ -1567,7 +1567,12 @@ export function CCAgentSessionView({
     isAwbRemoteHostId(session?.remoteHostId) ||
     (isAwbProductModeEnabled() &&
       reconstructSshProjectWorkingDir(session?.workingDir, session?.remoteHostId) !== null);
-  const awbCatalog = useAwbRemoteCatalog(awbBackedSession ? 'awb' : session?.remoteHostId);
+  // displayAgentKind(而非 realAgentKind):目录喂给模型选择器等 UI,跨引擎切换意图
+  // 在途时应立刻反映目标引擎的目录,与下方 sessionCaps 的取法一致。
+  const awbCatalog = useAwbRemoteCatalog(
+    awbBackedSession ? 'awb' : session?.remoteHostId,
+    displayAgentKind,
+  );
   const providers = awbCatalog.active
     ? awbCatalog.providers
     : remoteDeviceId
@@ -4273,6 +4278,7 @@ export function CCAgentSessionView({
                   agentKind={session?.agentKind}
                   remoteHostId={session?.remoteHostId ?? undefined}
                   deviceLinkDeviceId={remoteDeviceId}
+                  isAwbSession={awbBackedSession}
                   modelId={session?.model}
                   providerId={session?.providerId}
                   onViewBalance={canAccessBilling ? handleViewBalance : undefined}
@@ -4337,6 +4343,7 @@ export function CCAgentSessionView({
                 agentKind={session?.agentKind}
                 remoteHostId={session?.remoteHostId ?? undefined}
                 deviceLinkDeviceId={remoteDeviceId}
+                isAwbSession={awbBackedSession}
                 modelId={session?.model}
                 providerId={session?.providerId}
                 onSwitchToClaudeSubscription={

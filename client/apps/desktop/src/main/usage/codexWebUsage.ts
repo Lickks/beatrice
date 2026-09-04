@@ -119,6 +119,33 @@ export function codexWebUsageResponseToSnapshot(
   };
 }
 
+/**
+ * AWB 会话的 ChatGPT 订阅用量 —— 桌面不持票,改走节点 RPC `codex_subscription_usage`
+ * 代查平台共享的那份订阅(见 docs/guides/Codex接入方案.md §3.5)。RPC 返回形状与
+ * chatgpt.com/backend-api/wham/usage 同形,复用同一份 codexWebUsageResponseToSnapshot
+ * 解析 —— 渲染侧因此不用区分数据来源。
+ *
+ * `rpc` 由调用方注入(main/maker-ipc/usage.ts 用 AwbHttpClient.rpc 绑定),本文件
+ * 不直接依赖 AWB 会话/凭证基建,保持与 fetchCodexWebUsageSnapshot 同等的可测试性。
+ * 节点代查不到对象(网关模式下没有订阅事实)或请求失败都归为正常空态,不抛错——
+ * 这不是认证失败,调用方不需要走 CodexWebUsageUnauthorizedError 的清缓存分支。
+ */
+export async function fetchAwbCodexSubscriptionUsageSnapshot(
+  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
+): Promise<RateLimitSnapshot | null> {
+  let raw: unknown;
+  try {
+    raw = await rpc('codex_subscription_usage', {});
+  } catch (err) {
+    log.warn('AWB codex subscription usage RPC failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return codexWebUsageResponseToSnapshot(raw as CodexWebUsageResponse);
+}
+
 export async function fetchCodexWebUsageSnapshot(
   opts: {
     accessToken: string;

@@ -1122,6 +1122,11 @@ export function TodaySpendChip({
     && awbClaudeUsage.available;
   const isClaudeSubscription = isLocalClaudeSubscription || isAwbClaudeSubscriptionForm;
   const isRemoteCodexSession = vendorKey === 'codex' && Boolean(remoteHostId);
+  // Beatrice Server 托管的 Codex 会话(awb:// 与 ssh:// 项目)同 isAwbClaudeSession 一样
+  // 需要从 isAnyRemoteSession 的一刀切里单独放出来 —— 额度事实虽在远端,但节点代查
+  // 能把同一份 ChatGPT 订阅限流快照读回来,不是"远程会话一律不读"的那类。
+  const isAwbCodexSession =
+    vendorKey === 'codex' && isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId);
   const isCodexBudgetModel = typeof modelId === 'string' && modelId.startsWith('codex/');
   const isCodexGatewayBudgetModel =
     isCodexBudgetModel && (providerId == null || providerId === 'xd');
@@ -1221,7 +1226,7 @@ export function TodaySpendChip({
   const {
     snapshot: codexRateLimits,
     refresh: refreshCodexRateLimits,
-  } = useCodexRateLimits(isCodexOauth && !isAnyRemoteSession);
+  } = useCodexRateLimits(isCodexOauth && (!isAnyRemoteSession || isAwbCodexSession));
   // xAI 限流快照同为本机 main 抓的 —— 远程会话(SSH / device-link)同样抑制,回落价值估算。
   const xaiRateLimit = useXaiRateLimit(usesXaiQuotaForm && !isAnyRemoteSession);
   // 只有实际 Gateway 会话读取同一把 XD key 的 LiteLLM quota。订阅与自定义供应商

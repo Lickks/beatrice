@@ -11,6 +11,8 @@ import path from 'node:path';
 
 import type { Maker } from '@cindy/maker-core';
 import { createLogger } from '../logger.js';
+import { isAwbProductModeEnabled } from '../../shared/awbProductMode.js';
+import { getAwbHttpClientOrNull } from '../awb/ipc.js';
 import { getCachedBinaryStatus } from '../agent-binaries/index.js';
 import {
   readClaudeAccountUsageSnapshot,
@@ -27,6 +29,7 @@ import { getGatewayModelPricing } from '../usage/modelPricing.js';
 import { getReferenceModelPricing } from '../usage/referenceModelPricing.js';
 import {
   CodexWebUsageUnauthorizedError,
+  fetchAwbCodexSubscriptionUsageSnapshot,
   fetchCodexWebUsageSnapshot,
 } from '../usage/codexWebUsage.js';
 import { emptyUsageHistoryPayload, readUsageHistory } from '../usage/usageHistory.js';
@@ -38,6 +41,7 @@ import {
   readCodexAccountUsageSnapshot,
   recordClaudeSubscriptionUsageSnapshot,
   recordCodexAccountUsageSnapshot,
+  type RateLimitSnapshot,
 } from '../usageBroadcaster.js';
 import { desktopCodexAuthAdapter } from '../maker-host/auth-adapters.js';
 import { readClaudeAiOAuth } from '../maker-host/claude-credentials-store.js';
@@ -180,13 +184,45 @@ const readCodexAccountUsageSnapshotWithWebRefresh = createCodexAccountUsageSnaps
 });
 
 /**
- * 触发 ChatGPT 订阅额度(wham/usage)后台刷新 —— 复用带 web-refresh 的 reader:拉到新快照即
- * recordSnapshot → 广播 usage:codex-account-changed(reader 内部 10s 节流 + in-flight 去重)。
- * 供 claude-code 框架下 `chatgpt/` bridge 轮结束后调用,让底部 chip 的 ChatGPT 额度实时更新
- * (bridge 轮不产生 codex account_usage 事件,需主动触发)。fire-and-forget。
+ * AWB 会话的 Codex 账号用量读取 —— 桌面不持票,节点 RPC `codex_subscription_usage`
+ * 代查平台共享订阅。拿到快照才广播 usage:codex-account-changed,让其它挂载的 chip
+ * (若有)同步刷新;拿不到(网关模式 / 节点不可达)一律回落空态,不抛给调用方。
+ */
+async function readAwbCodexAccountUsageSnapshot(): Promise<RateLimitSnapshot | null> {
+  const client = getAwbHttpClientOrNull();
+  if (!client) return null;
+  const snapshot = await fetchAwbCodexSubscriptionUsageSnapshot((method, params) =>
+    client.rpc<unknown>(method, params),
+  );
+  if (snapshot) {
+    try {
+      await recordCodexAccountUsageSnapshot(snapshot);
+    } catch (err) {
+      log.warn(
+        'awb codex subscription usage record failed:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+  return snapshot;
+}
+
+/**
+ * 按平台模式选用量读取器:AWB 产品模式走节点代查,upstream flavor 保留本机直连
+ * chatgpt.com 的 web-refresh reader。选择只发生一次(进程内平台模式不会中途切换)。
+ */
+const codexAccountUsageReader: () => Promise<RateLimitSnapshot | null> = isAwbProductModeEnabled()
+  ? readAwbCodexAccountUsageSnapshot
+  : readCodexAccountUsageSnapshotWithWebRefresh;
+
+/**
+ * 触发 ChatGPT 订阅额度后台刷新 —— 拉到新快照即 recordSnapshot → 广播
+ * usage:codex-account-changed(本机 reader 内部还带 10s 节流 + in-flight 去重)。
+ * 供 claude-code 框架下 `chatgpt/` bridge 轮结束后调用,让底部 chip 的 ChatGPT 额度
+ * 实时更新(bridge 轮不产生 codex account_usage 事件,需主动触发)。fire-and-forget。
  */
 export function triggerCodexAccountUsageRefresh(): void {
-  void readCodexAccountUsageSnapshotWithWebRefresh().catch(() => {
+  void codexAccountUsageReader().catch(() => {
     /* best-effort: 失败保留上一次快照, 不影响 turn 收尾 */
   });
 }
@@ -210,7 +246,7 @@ export function registerMakerUsageIpc(maker: Maker): void {
 
   registerMakerUsageHandlers(createElectronIpcHandlerRegistry(), {
     readAgentTodayUsage,
-    readCodexAccountUsageSnapshot: readCodexAccountUsageSnapshotWithWebRefresh,
+    readCodexAccountUsageSnapshot: codexAccountUsageReader,
     // Bind recovery confirmation to the exact owner, marker and OAuth credential observed before
     // this account-level RPC. A stale response still returns its usage payload but cannot consume a
     // newer recovery state.

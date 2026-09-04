@@ -74,6 +74,63 @@ describe('ErrorBanner Codex xAI auth classification', () => {
   });
 });
 
+describe('ErrorBanner Codex 401 on Beatrice Server (AWB) sessions', () => {
+  // awb:// 项目 —— remoteHostId 字面值就是 'awb'。
+  it('shows the platform-credential message for an awb:// session, not the sync-login button', () => {
+    render(createElement(ErrorBanner, {
+      error: '401 Unauthorized from Codex',
+      retryText: 'retry-token',
+      onRetry: vi.fn(),
+      agentKind: 'codex',
+      modelId: 'gpt-5.4',
+      remoteHostId: 'awb',
+      isAwbSession: true,
+    }));
+
+    expect(screen.queryByTitle('chat.errorBanner.retryTitle')).toBeNull();
+    expect(screen.getByText('chat.errorBanner.codexAuthMissingAwb')).toBeTruthy();
+    expect(screen.queryByText('chat.errorBanner.codexAuthMissing')).toBeNull();
+    expect(screen.queryByText('chat.errorBanner.codexAuthMissingLocal')).toBeNull();
+    expect(screen.queryByTitle('chat.errorBanner.syncAuthTitle')).toBeNull();
+  });
+
+  // ssh:// 项目 —— remoteHostId 是那台 SSH host 的 id, 不是字面 'awb', 但会话
+  // 仍跑在 Beatrice Server 上(调用方按 isAwbBackedSession 判定后传 isAwbSession)。
+  it('shows the platform-credential message for an ssh:// Beatrice project, not the sync-login button', () => {
+    render(createElement(ErrorBanner, {
+      error: '401 Unauthorized from Codex',
+      retryText: 'retry-token',
+      onRetry: vi.fn(),
+      agentKind: 'codex',
+      modelId: 'gpt-5.4',
+      remoteHostId: 'ssh-host-7',
+      isAwbSession: true,
+    }));
+
+    expect(screen.queryByTitle('chat.errorBanner.retryTitle')).toBeNull();
+    expect(screen.getByText('chat.errorBanner.codexAuthMissingAwb')).toBeTruthy();
+    expect(screen.queryByText('chat.errorBanner.codexAuthMissing')).toBeNull();
+    expect(screen.queryByTitle('chat.errorBanner.syncAuthTitle')).toBeNull();
+  });
+
+  // 真实(非 Beatrice)SSH remote host 不受影响:仍走既有「同步登录态」分支。
+  it('keeps the sync-login button for a genuine non-AWB SSH remote host', () => {
+    render(createElement(ErrorBanner, {
+      error: '401 Unauthorized from Codex',
+      retryText: 'retry-token',
+      onRetry: vi.fn(),
+      agentKind: 'codex',
+      modelId: 'gpt-5.4',
+      remoteHostId: 'ssh-host-7',
+    }));
+
+    expect(screen.queryByTitle('chat.errorBanner.retryTitle')).toBeNull();
+    expect(screen.getByText('chat.errorBanner.codexAuthMissing')).toBeTruthy();
+    expect(screen.queryByText('chat.errorBanner.codexAuthMissingAwb')).toBeNull();
+    expect(screen.getByTitle('chat.errorBanner.syncAuthTitle')).toBeTruthy();
+  });
+});
+
 describe('ErrorBanner network retry guidance', () => {
   it('shows Codex reconnect progress while the turn keeps running', () => {
     render(createElement(ErrorBanner, {

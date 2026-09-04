@@ -3,8 +3,9 @@
  *
  * 版本号:
  *   - 应用版本号:仅国内版显示,值由 window.electronAPI.appDisplayVersion 同步注入
- *   - Claude Code 版本号: AWB 产品模式读 Server 的 agent_capabilities.claude_version,
- *     upstream flavor 才 spawn 本机 binary `--version`(见 useClaudeCodeVersion)
+ *   - Claude Code / Codex 版本号: AWB 产品模式读 Server 的 agent_capabilities 的
+ *     claude_version / codex_version,upstream flavor 才 spawn 本机 binary `--version`
+ *     (见 useAgentVersion)
  *
  * 卡片样式与 NotificationSection / FeishuBotSection 同级 (rounded-xl / Board border)。
  */
@@ -57,28 +58,29 @@ const DESKTOP_SOCIAL_LINKS = [
 ] as const;
 
 /**
- * Claude Code 版本号。
+ * Claude Code / Codex 版本号,同一套取法平行两份。
  *
- * AWB 产品模式下**本机不装 claude**(agent-binaries 对 AWB 直接短路),自己查本机二进制
- * 只会永远显示「尚未就绪」。真正在跑的那份在 Server 上,版本从 agent_capabilities
- * 的 `claude_version` 读回;Server 探不到时该字段是 null,照旧显示「尚未就绪」而不是
- * 拿 UA 里的 pin 冒充实测值。SSH 项目同走这台 Server,无需分支。
+ * AWB 产品模式下**本机不装引擎二进制**(agent-binaries 对 AWB 直接短路),自己查本机
+ * 二进制只会永远显示「尚未就绪」。真正在跑的那份在 Server 上,版本从 agent_capabilities
+ * 的 `claude_version` / `codex_version` 读回;Server 探不到时该字段是 null,照旧显示
+ * 「尚未就绪」而不是拿 UA 里的 pin 冒充实测值。SSH 项目同走这台 Server,无需分支。
  */
-function useClaudeCodeVersion(): AgentVersionState {
+function useAgentVersion(agentKind: 'claude-code' | 'codex'): AgentVersionState {
   const [state, setState] = useState<AgentVersionState>(INITIAL);
+  const versionField = agentKind === 'codex' ? 'codex_version' : 'claude_version';
 
   useEffect(() => {
     let cancelled = false;
 
     const load = async (): Promise<AgentVersionState> => {
       if (!isAwbProductModeEnabled()) {
-        const res = await window.electronAPI.maker.agent.getBinaryVersion('claude-code');
+        const res = await window.electronAPI.maker.agent.getBinaryVersion(agentKind);
         return { loading: false, version: res.version, error: res.error };
       }
       const awb = window.electronAPI.awb;
       if (!awb) return { loading: false, version: null, error: 'binary_not_ready' };
-      const { result } = await awb.rpc('agent_capabilities', { agent: 'claude-code' });
-      const raw = (result as { claude_version?: unknown } | null)?.claude_version;
+      const { result } = await awb.rpc('agent_capabilities', { agent: agentKind });
+      const raw = (result as Record<string, unknown> | null)?.[versionField];
       const version = typeof raw === 'string' ? raw.trim() : '';
       return version
         ? { loading: false, version }
@@ -98,9 +100,17 @@ function useClaudeCodeVersion(): AgentVersionState {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [agentKind, versionField]);
 
   return state;
+}
+
+function useClaudeCodeVersion(): AgentVersionState {
+  return useAgentVersion('claude-code');
+}
+
+function useCodexVersion(): AgentVersionState {
+  return useAgentVersion('codex');
 }
 
 const SEMVER_RE = /\d+\.\d+\.\d+(?:[-+.\w]*)?/;
@@ -119,6 +129,7 @@ function renderVersion(state: AgentVersionState, t: (key: string) => string): st
 export function AboutSection() {
   const { t } = useTranslation();
   const claudeCode = useClaudeCodeVersion();
+  const codex = useCodexVersion();
   const showUpstreamCindyRows = !isAwbProductModeEnabled();
 
   return (
@@ -162,6 +173,12 @@ export function AboutSection() {
           label={t('settings.about.claudeCodeVersionLabel')}
           value={renderVersion(claudeCode, t)}
           dim={!claudeCode.version}
+        />
+        <Divider />
+        <InfoRow
+          label={t('settings.about.codexVersionLabel')}
+          value={renderVersion(codex, t)}
+          dim={!codex.version}
         />
         <Divider />
         <DebugLogToggleRow />

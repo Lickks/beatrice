@@ -38,7 +38,7 @@ describe('awbProductMode', () => {
     const m = getAwbProductMode();
     expect(m.enabled).toBe(true);
     expect(m.preferLocalMode).toBe(true);
-    expect(m.hiddenVendors).toEqual(['codex']);
+    expect(m.hiddenVendors).toEqual([]);
     expect(m.hideSettingsTabs).toEqual(['im-bot', 'voice-input']);
     expect(m.defaultAgentKind).toBe('cc');
     expect(m.requireRemoteWorkspace).toBe(true);
@@ -62,7 +62,7 @@ describe('awbProductMode', () => {
   it('respects AWB_PRODUCT_MODE=1', () => {
     process.env.AWB_PRODUCT_MODE = '1';
     expect(isAwbProductModeEnabled()).toBe(true);
-    expect(awbHiddenVendors()).toContain('codex');
+    expect(awbHiddenVendors()).toEqual([]);
     expect(awbRequireRemoteWorkspace()).toBe(true);
     expect(awbHiddenLocales()).toEqual(['ja', 'ko']);
   });

@@ -148,8 +148,15 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(preloadSource).toContain('getCodexRateLimits: (): Promise<MobileCodexRateLimitsResult>');
     expect(preloadSource).toContain("ipcRenderer.invoke('maker:usage:codex-rate-limits')");
     expect(rendererTypesSource).toContain('getCodexRateLimits: () => Promise<');
-    // 仅本机 Codex OAuth 会话读取本机账号数据;远程 / bridge 不张冠李戴。
-    expect(source).toContain('useCodexRateLimits(isCodexOauth && !isAnyRemoteSession)');
+    // 本机与 Beatrice Server 托管(AWB awb:// / ssh:// 项目)的 Codex OAuth 会话
+    // 读取账号数据;真实 SSH remote host / device-link 远程会话仍不张冠李戴。
+    expect(source).toContain('const isAwbCodexSession =');
+    expect(source).toContain(
+      "vendorKey === 'codex' && isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId)",
+    );
+    expect(source).toContain(
+      'useCodexRateLimits(isCodexOauth && (!isAnyRemoteSession || isAwbCodexSession))',
+    );
     // 复用 Mobile 的中性汇总字段；Desktop 按当前界面语言渲染 label / 次数 / 本地时间。
     expect(source).toContain('summarizeCodexRateLimitReset');
     // 复用 chip 现有 tick 时间基准,跨日时本地时间文案会重新格式化。

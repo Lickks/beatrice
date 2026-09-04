@@ -1193,6 +1193,7 @@ export function NewMakerDraftRoute() {
   } = useDeviceProviders(effectiveDeviceLinkDeviceId);
   const awbCatalog = useAwbRemoteCatalog(
     usesAwbNodeCatalog ? AWB_REMOTE_HOST_ID : effectiveRemoteHostId,
+    capabilityAgentKind,
   );
   const providers = usesAwbNodeCatalog
     ? awbCatalog.providers

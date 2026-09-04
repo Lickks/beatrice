@@ -157,6 +157,7 @@ export function ErrorTailErrorBanner({
   agentKind,
   remoteHostId,
   deviceLinkDeviceId,
+  isAwbSession,
   modelId,
   providerId,
   onSwitchToClaudeSubscription,
@@ -178,6 +179,8 @@ export function ErrorTailErrorBanner({
   agentKind?: 'cc' | 'codex' | 'pi';
   remoteHostId?: string;
   deviceLinkDeviceId?: string | null;
+  /** 语义与 ErrorBanner 同名 prop 一致:该 session 是否跑在 Beatrice Server 上。 */
+  isAwbSession?: boolean;
   modelId?: string;
   providerId?: string | null;
   onSwitchToClaudeSubscription?: () => Promise<void>;
@@ -204,6 +207,7 @@ export function ErrorTailErrorBanner({
       agentKind={agentKind}
       remoteHostId={remoteHostId}
       deviceLinkDeviceId={deviceLinkDeviceId}
+      isAwbSession={isAwbSession}
       modelId={modelId}
       providerId={providerId}
       onSwitchToClaudeSubscription={onSwitchToClaudeSubscription}
