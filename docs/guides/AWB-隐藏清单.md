@@ -2,7 +2,9 @@
 
 **AWB 产品模式（`isAwbProductModeEnabled()`，默认 ON）下，下列原版 Cindy 功能对用户不可见。** 再藏、再露出、或把某项改造成 AWB 可用时，必须同步改本清单，不要只改代码不改这里。
 
-判定原则：本机/Cindy 云/Codex 专用、对 AWB Server 会话无效或误导的入口，藏；能接到 Server 工作区且用户会用的，留或改造。
+判定原则：本机 / Cindy 云专属、对 AWB Server 会话无效或误导的入口，藏；能接到 Server 工作区且用户会用的，留或改造。
+
+**引擎不是判据，数据源才是。** Codex 已作为引擎接入（ADR-0012），不再有 vendor 级整体屏蔽。上表里剩下的 Codex 条目全是**本机专有能力级**屏蔽——藏的理由是那个入口的数据源只可能在用户桌面（本机 rollout 文件、本机 OAuth token、本机 codex CLI），AWB 下没有对应物，不是「Codex 不配有」。
 
 ## 设置页
 
@@ -19,8 +21,6 @@
 | 个性化 | 智能通讯录整节 | `SettingsView` 不渲染 `ContactsSection` |
 | 个性化 | 默认终端 shell | `SettingsView` 不渲染 `TerminalShellSection` |
 | 自动操作 | Android 自动化整节（开关 / 设备 / ADB 路径） | `ComputerUseSection` 产品模式不渲染 Android 卡片，mount 也不做 adb 探测 |
-| 个性化 · 记忆 | Codex 记忆行 | `MemorySection` 只留 Beatrice + Claude Code |
-| 关于 | Codex 版本号 | `AboutSection` 不显示 Codex 行 |
 | 关于 | 使用统计（TapDB 埋点开关） | `AboutSection` 产品模式不渲染 `AnalyticsToggleRow`。埋点打的是上游 Cindy 的 TapDB 项目，我们看不到数据；且采集要求「已同意《隐私政策》」，而 AWB 用户走 local 会话、同意窗口在登录时就被封死 —— 这个开关拨到底也发不出一个字节 |
 | 关于 | Cindy 服务条款、隐私协议与社交渠道 | `AboutSection` 产品模式不渲染法律和社交入口 |
 | 远程控制 | 「我的设备」（device-link） | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
@@ -34,8 +34,6 @@
 | 左上角 ≡ 菜单 | 资源用量独立窗口 | `MenuButton` 不渲染该项 |
 | 侧栏资料卡 | 下载手机版 | `UserInfoSection` `mobileDownloadEntry = null` |
 | 被控横幅 | 「正在被某设备控制」 | AWB 编译 flavor 不装载 device-link runtime 与 IPC |
-| 新建对话 | Codex 引擎入口 | `awbHiddenVendors()` → `AgentSelect` |
-| 自动化任务 / Worker 创建 | Codex 引擎入口 | `ScheduleChips.AgentTabs`、`CreateWorkerPopover` 同样吃 `awbHiddenVendors()`；AWB 默认 Claude；runner 拒绝 codex |
 | 自动化任务表单 | 飞书 / 企微通知 | `ScheduleFormDialog` 产品模式不渲染这两项（无 Cindy IM 通道） |
 | 自动化任务 · 脚本模式 | 可调用能力（Jira / 飞书 / 派发）+ Cindy 协议说明 | `ScheduleFormDialog` 不渲染选择器；`buildScriptConfig` 强制 `capabilities=[]` |
 | 自动化任务 · 项目下拉 | 「选择其他项目文件夹」本机浏览/上传 | `ScheduleChips.ProjectChip` 产品模式传 `hideLocalWorkspaceActions`；新建工作区走侧栏上传 |
@@ -44,8 +42,11 @@
 | 新建对话首屏 / 会话顶部 | 「连接供应商」引导卡与引导条 | `useProviderOnboarding` 的 `visible` 判定含 `isAwbProductModeEnabled()`；模型来自 Server catalog，本机供应商目录恒为零连接，不加门禁则每个新用户首屏必现 |
 | 会话输入框 | 麦克风 / 语音输入按钮 | `ChatInput` 已去掉语音 UI（设置 tab 也藏了） |
 | 侧栏会话菜单 | 「导出会话」.cshare | `SessionItem.canExportShare` 要求 `!remoteHostId`，AWB 行自动没这项 |
-| 侧栏会话筛选 | 「Codex」筛选档 | `ConversationSearchBox` / `SidebarFilterPopover` 的 Agent 筛选列表在产品模式过滤掉 `codex` |
-| 侧栏项目右键 | 「同步此项目的 Codex 任务」 | `ProjectNode` 产品模式不渲染该菜单项 |
+| 侧栏项目右键 | 「同步此项目的 Codex 任务」 | 读的是桌面本机 rollout 文件，AWB 下 codex 跑在 Server，本机没有对应数据源；`ProjectNode` 产品模式不渲染该菜单项 |
+| 会话报错卡 | Codex 401 的「去跑 `codex login`」引导 | AWB 凭证在 Server 侧，桌面不持票，用户没有可执行的修复动作；`ErrorBanner` 对 AWB 会话走单独分支，只说明状态 |
+| 会话报错卡 | Codex 401 的「同步登录态」按钮 | 该动作是把本机 auth.json 推到远端机器，与平台共享凭证模型冲突（ADR-0012）；对 AWB 会话屏蔽 |
+| 用量展示 | 本机 codex 限流直连 `chatgpt.com/backend-api/wham/usage` | 要本机 OAuth token。余量本身要显示，但走节点 RPC `codex_subscription_usage` 代查 |
+| 设置 · 账号 | 桌面侧 codex 凭证对账（auth-link / 失效标记 / 账号指纹 / OAuth 就绪度） | 建立在「桌面装了系统级 codex CLI」这个前提上，AWB 下没有对账对象 |
 | 插件页 | Ghost / .cindy 插件市场 | `router` 换成 `AwbClaudePluginPage` |
 | Skillhub 市场 | xd 组织内部市场 | `canAccessSkillhubMarket` 只认 xd org；AWB 身份是 personal |
 | 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |

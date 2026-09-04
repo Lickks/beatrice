@@ -12,6 +12,7 @@
 | Node admin token | CP | CP 调节点管理接口 | 短期按次使用 |
 | Admin token | CP 部署配置 | CP Admin Web 和管理 API | CP 运维侧 |
 | Claude OAuth | Claude | 节点执行 Claude | 仅归属节点 |
+| ChatGPT 订阅 | OpenAI | 节点执行 Codex | 主凭证仅归属节点；投给 operator 的是只含 access token 与账号 id 的派生副本，经 bwrap ro-bind 覆盖进 `$CODEX_HOME/auth.json`，operator 读得到、写不动、删不掉 |
 
 Control session 和 Node access token 不暴露给 renderer。Node access token 含用户、节点和 assignment revision，只能访问签发时的归属节点。
 
@@ -110,15 +111,16 @@ CP `admin_*` RPC 分组：
 | `session_get` | `session_id` | 会话详情 |
 | `session_set_resume` | `session_id`, resume 字段 | 更新 Claude resume 绑定 |
 | `ccmgr_status` | — | 当前用户 cc-mgr daemon 状态；admin 身份返回全节点视图 |
+| `codex_status` | — | 当前用户 codex app-server daemon 状态；判活探 socket 能否 connect，不查进程表 |
 | `ccmgr_ensure` | — | 确保当前用户的 cc-mgr daemon 已起，返回 socket 路径与状态 |
 | `workflow_progress_get` | `id` / `task_id` / `session_id` / `sdk_session_id`, `working_dir?` | 读 operator Claude home 里的 `wf_*.json`；记录在容器 `CLAUDE_CONFIG_DIR`，桌面本机 `~/.claude` 里没有 |
 | `task_output_get` | `task_id` / `output_file` / `path`, `tail_bytes?` | 读后台 Bash 任务 `.output` 文件末尾。文件在 operator HOME 的 Claude 临时目录（工作区之外），`fs_read` 够不着 |
 | `transcript_list` | `since_ms?`, `max_files?` | 列 operator 自己的 Claude 会话记录文件元信息（path/size/mtime） |
 | `transcript_read` | `path`, `offset?`, `max_bytes?` | 从 `offset` 起按整行增量读一个记录文件；文件已删返回 null |
 | `model_list` | — | 当前认证模式的节点模型目录、`auth_mode` 和权限能力。网关与订阅目录互不合并。两种模式的目录都**就是**上游 `/v1/models` 的实时清单，`default_model` 恒为 `null`（没有默认模型这个概念，新会话取列表第一个）；清单拿不到时 `models` 为空、`source=unavailable`，不再合成条目顶上 |
-| `agent_capabilities` | `agent?` | Claude 能力描述，含当前 `auth_mode` |
+| `agent_capabilities` | `agent?` | 指定引擎的能力描述，含当前 `auth_mode`。`agent='claude-code'` 返回 `claude_bin` / `claude_version`，`agent='codex'` 返回 `codex_bin` / `codex_version`；探不到二进制时返回明确的未就绪，不合成版本号 |
 
-产品聊天通过节点 `/cc-mgr` WebSocket，不通过 RPC 启动 turn。
+产品聊天通过节点 WebSocket 桥，不通过 RPC 启动 turn：Claude 走 `/cc-mgr`（NDJSON cc-mgr 协议），Codex 走 `/codex-app-server`（codex app-server 的 JSON-RPC，**不带 `jsonrpc` 字段**）。两条桥共用同一套 `_ws_auth()`。
 
 ### 工作树
 
@@ -139,6 +141,7 @@ CP `admin_*` RPC 分组：
 | `usage_report` | `session_id` 等会话标识、`model`、`usage`、`total_cost_usd?` | 客户端上报一轮产品对话的模型用量（cc-mgr / 桌面路径）。来源固定记成用户对话，客户端不能自选——来源决定要不要扣额度 |
 | `operator_usage` | `days?`（缺省 30）、`slim?` | 登录 operator 只读自己的用量。`slim` 是桌面用量页口径：只回 `daily` / `daily_by_model`（收窄到 30 天）/ `hourly` / `hourly_by_model`，跳过 totals、models、recent_turns 三条扫满 `days` 的聚合。管理员口径是 CP 的 `admin_operator_usage` |
 | `claude_subscription_usage` | `refresh?` / `force?` | 节点共享 Claude 订阅余量（5h / 周限）；token 不出节点 |
+| `codex_subscription_usage` | `refresh?` / `force?` | 节点代查 Codex 订阅余量，返回形状与上游 `wham/usage` 一致（`rate_limit.primary_window` / `secondary_window` + `plan_type` + `credits`）；桌面不持票。口径是 OpenAI 的限流百分比窗口，不是 Claude 的 5 小时账单窗口。网关模式下没有订阅余量对象，返回不适用 |
 
 ### 客户端日志上报
 
@@ -185,6 +188,7 @@ CP `admin_*` RPC 分组：
 | `GET /fs/download` | Node access token | 下载当前用户 workspace 文件 |
 | `WebSocket /fs/watch` | Node access token | 监听当前用户 workspace 文件变化；query 为 `workspace`、`path?`，帧为 `ready` 或 `events` |
 | `WebSocket /cc-mgr` | Node access token | Claude 对话、流式结果和工具审批 |
+| `WebSocket /codex-app-server` | Node access token | Codex 对话与流式结果；审批封装在 app-server 协议里，无反向 RPC |
 | `WebSocket /term` | Node access token | 当前用户工作区终端；query 为 `workspace`、`cols?`、`rows?` |
 | `WebSocket /ssh-term` | Node access token | 已登记 SSH 主机的交互终端；query 为 `host`、`cwd?`、`cols?`、`rows?` |
 | `POST /internal/claude/oauth/refresh` | 仅 loopback + 内部 secret | cc-mgr 撞 401 时的换票回调，只返回 access token，永不返回 refresh token |
