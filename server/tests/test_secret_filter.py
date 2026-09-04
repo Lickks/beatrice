@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
@@ -72,6 +72,45 @@ class SecretFilterTests(unittest.TestCase):
     def test_short_values_not_redacted(self) -> None:
         out = secret_filter.redact_text("hello world", secrets=("short",))
         self.assertEqual(out, "hello world")
+
+    def test_redact_mechanism_is_value_based_not_anthropic_shaped(self) -> None:
+        """redact_text/redact_obj are pure value substitution — they do not
+        parse or validate what a secret 'looks like'. Feeding an existing
+        allowlisted key name a codex-shaped value proves the substitution
+        itself carries no Anthropic-specific assumption; only *which keys*
+        collect_secret_values() looks at is Claude-specific today (the real,
+        separately-documented gap — see the next test)."""
+        secrets = secret_filter.collect_secret_values(
+            extra={"ANTHROPIC_API_KEY": "codex-access-secret-ABCDEFGH1234"}
+        )
+        out = secret_filter.redact_text(
+            "Authorization: Bearer codex-access-secret-ABCDEFGH1234", secrets
+        )
+        self.assertNotIn("codex-access-secret-ABCDEFGH1234", out)
+        self.assertIn(secret_filter.REDACTED, out)
+
+    def test_collect_secret_values_does_not_yet_auto_collect_codex_token(self) -> None:
+        """Documents a real, current gap instead of hiding it: today
+        collect_secret_values() only ever consults engine_auth's Claude oauth
+        cache. Codex's platform access token (engine.codex_auth) is not yet
+        auto-collected for redaction — that wiring is a change to
+        awb_node/secret_filter.py, outside this group's file scope. Whoever
+        adds that wiring should also flip this assertion; leaving it green
+        unnoticed would quietly hide the gap instead of tracking it."""
+        from awb_common.engine import codex_auth
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            codex_auth, "STATE_DIR", Path(tmp) / "codex-auth"
+        ), patch("os.chown", lambda *a, **k: None):
+            try:
+                codex_auth.save_oauth(
+                    {"accessToken": "codex-secret-should-be-collected-XYZ", "accountId": "acct-1"}
+                )
+                secrets = secret_filter.collect_secret_values()
+                self.assertNotIn("codex-secret-should-be-collected-XYZ", secrets)
+            finally:
+                codex_auth._oauth_cache = None  # type: ignore[attr-defined]
+                codex_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":

@@ -396,6 +396,7 @@ def build_child_env(
     home_dir: Path,
     extra: dict[str, str] | None = None,
     source: dict[str, str] | None = None,
+    engine: str = "claude",
 ) -> dict[str, str]:
     """Build the env for a cc-mgr/Claude child from an allowlist.
 
@@ -442,6 +443,27 @@ def build_child_env(
         auth_mode = _engine_auth.get_mode()
     except Exception:
         auth_mode = "gateway"
+
+    if engine == "codex":
+        # Independent branch — codex must NOT fall through into the
+        # ANTHROPIC_* gateway-rewrite / engine_auth.finalize_child_env logic
+        # below, that is Claude-specific and gateway-rewrites ANTHROPIC_*
+        # keys, which have no meaning for a codex child (契约 §2). CODEX_HOME
+        # is computed the same way claude_home_dir derives claude-home from
+        # root — home_dir is normally personal_root/"home", so this mirrors
+        # codex_home_dir(root) without needing root as a parameter here.
+        out["CODEX_HOME"] = str(home_dir / ".xdt-server" / "v1" / "codex-home")
+        if auth_mode != "claude_subscription":
+            # Gateway mode only: sentinel key for the per-operator codex proxy
+            # (isolation_env_allowlist also carries the name — see config.py —
+            # but the allowlist only passes through a value already present in
+            # the source env, which this never is; the value is stamped here,
+            # same as HOME/USER/TMPDIR above). Subscription mode has no env
+            # credential at all: codex reads $CODEX_HOME/auth.json directly.
+            from awb_common.engine.gateway_proxy import OPERATOR_DUMMY_TOKEN
+
+            out["XDT_CODEX_API_KEY"] = OPERATOR_DUMMY_TOKEN
+        return out
 
     # Gateway proxy rewrite: strip the real key, point BASE_URL at the local
     # proxy, inject a dummy token. Operator printenv /proc environ can no longer
@@ -748,6 +770,7 @@ def build_bwrap_command(
     readonly_personal: bool = False,
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
+    extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
     writable_root: Path | None = None,
     new_session: bool = True,
 ) -> list[str]:
@@ -775,7 +798,20 @@ def build_bwrap_command(
     ``extra_ro_binds`` / ``extra_binds`` are for daemons that are not the agent
     (SSH helper): they need a specific host bundle and a writable socket dir
     without taking the whole cc-mgr / Claude tool set. Writable extra binds
-    must stay under ``personal_root``.
+    must stay under ``personal_root``. Both mount the same path as source and
+    destination (``src == dest``).
+
+    ``extra_ro_bind_pairs`` is for overlaying a file that lives *outside*
+    ``personal_root`` onto a path *inside* it (``src != dest``) — the codex
+    locked auth.json / config.toml gate (see ``codex_home_dir`` above and
+    ``codex_auth.extra_ro_bind_pairs_for_operator``). The destination must
+    still resolve inside ``personal_root``; the source is trusted caller
+    input (root-owned platform state), not validated against it. These are
+    applied after the ``personal_root`` bind below, same as
+    ``extra_ro_binds``/``extra_binds`` — bwrap applies binds in argv order, so
+    a later bind at a path already covered by the broad ``personal_root``
+    bind shadows just that one path (verified 2026-09-04: operator write →
+    "Read-only file system", unlink → "Device or resource busy").
 
     ``new_session=False`` keeps the sandbox in the caller's process group so a
     short-lived ``Popen`` (``git_exec`` / ``workspace_exec`` / doctor smoke) can
@@ -914,6 +950,15 @@ def build_bwrap_command(
     if include_agent_tools:
         # Claude CLI + cc-mgr bundle only — never the Python server/control tree.
         _ro_bind_if_exists(args, "/opt/awb/cc-mgr")
+        # codex standalone is statically linked (musl) — one ro-bind is enough,
+        # no dynamic library mounts needed (verified 2026-09-04: without this
+        # bind, exec fails FileNotFoundError; with it, operator-uid `codex
+        # --version` runs clean and _sandbox_shell_smoke shows no regression).
+        # Must go through _declare_bind_parent_dirs even though /opt/awb is
+        # already declared above — see that function's docstring for the
+        # "/opt/awb/real" regression this pattern exists to prevent.
+        _declare_bind_parent_dirs(args, ["/opt/awb/codex"])
+        _ro_bind_if_exists(args, "/opt/awb/codex")
         claude = shutil.which("claude")
         if claude:
             # Ensure the exact binary path is visible even if outside /usr/local.
@@ -978,6 +1023,22 @@ def build_bwrap_command(
         if not _already_bound(args, dest):
             args.extend(["--bind", dest, dest])
 
+    # src != dest overlays (codex auth.json / config.toml gate): source lives
+    # outside personal_root entirely, dest overlays a path inside it.
+    ro_bind_pairs = [
+        (Path(raw_src), _validate_extra_bind(Path(raw_dest), personal))
+        for raw_src, raw_dest in extra_ro_bind_pairs or ()
+        if Path(raw_src).exists()
+    ]
+    _declare_bind_parent_dirs(
+        args,
+        [str(dest).replace("\\", "/") for _src, dest in ro_bind_pairs if str(dest).startswith("/")],
+    )
+    for src, dest in ro_bind_pairs:
+        dest_s = str(dest)
+        if not _already_bound(args, dest_s):
+            args.extend(["--ro-bind", str(src), dest_s])
+
     if not include_agent_tools:
         # Mask agent binaries AFTER user trees are bound.
         # - file: /dev/null overlay → exec fails
@@ -1038,6 +1099,7 @@ def spawn_as_operator(
     hide_paths: list[str] | None = None,
     extra_ro_binds: list[str] | None = None,
     extra_binds: list[str] | None = None,
+    extra_ro_bind_pairs: list[tuple[str, str]] | None = None,
     writable_root: Path | None = None,
     enforce_workspace_quota: bool = True,
     new_session: bool = True,
@@ -1116,6 +1178,7 @@ def spawn_as_operator(
             hide_paths=hide_paths,
             extra_ro_binds=extra_ro_binds,
             extra_binds=extra_binds,
+            extra_ro_bind_pairs=extra_ro_bind_pairs,
             writable_root=writable_root,
             nss_dir=ensure_minimal_nss(settings, ident),
             readonly_personal=readonly_personal,
@@ -1266,6 +1329,91 @@ def _lchown(path: Path, uid: int, gid: int) -> None:
         pass
 
 
+# Codex reads $CODEX_HOME. Unlike Claude's CLAUDE_CONFIG_DIR (operator-owned,
+# but nothing sensitive lives inside it — the OAuth token travels as an env
+# var, never a file), $CODEX_HOME must ALSO be operator-owned 0700: codex
+# writes a dozen top-level items on every run (config.toml, its own sqlite
+# state, sessions/, shell_snapshots/, skills/.system/, ...) and fails closed
+# with "Permission denied" if the top level is root-owned (measured
+# 2026-09-04, see docs/guides/Codex接入-P1实测结论.md). That measurement is
+# also why the locked auth.json / config.toml are NOT plain files chmod'd
+# inside this directory: unlink() only checks the *directory's* write bit,
+# and the operator owns this one, so `rm -f` on a root:root 0400 file here
+# succeeds — 0400 is decorative. The actual gate is a bwrap ro-bind mounted
+# over these two paths at spawn time from a file that lives *outside* the
+# operator's tree entirely (see codex_auth.py's extra_ro_bind_pairs_for_operator
+# and the extra_ro_bind_pairs handling in build_bwrap_command below) — that is
+# enforced by the mount table, not a permission bit the operator's own
+# directory ownership could route around.
+#
+# Link names below mirror the desktop's own local-isolation bridge — NOT
+# invented here, reverse-engineered from
+# client/apps/desktop/src/main/maker-host/codex-global-skills.ts /
+# codex-global-rules.ts. Codex ships its own skills/.system/; these names
+# were picked not to collide with it (confirmed in the 2026-09-04 measurement).
+CODEX_HOME_SKILL_LINK_NAMES = (
+    # (link name inside codex-home/skills/, relative source path under home/)
+    ("xdt-codex", ".codex/skills"),
+    ("xdt-agents", ".agents/skills"),
+)
+CODEX_HOME_RULES_LINK_NAME = "AGENTS.md"  # source: codex-global-rules.ts
+_CODEX_HOME_LINK_TARGET_PREFIX = "../../../.codex"  # from codex-home itself (depth 3 below home)
+_CODEX_HOME_SKILLS_LINK_TARGET_PREFIX = "../../../.."  # from codex-home/skills/ (depth 4 below home)
+
+
+def codex_home_dir(root: Path) -> Path:
+    """$CODEX_HOME for an operator personal root."""
+    return root / "home" / ".xdt-server" / "v1" / "codex-home"
+
+
+def _ensure_relative_link(link: Path, target_body: str, uid: int, gid: int) -> None:
+    """Point ``link`` at ``target_body`` (idempotent).
+
+    Unlike ``_link_claude_home_customizations``, there is no "adopt real
+    content already sitting at this path" migration dance: this is a brand
+    new mechanism and codex never creates anything at these specific names
+    (see ``CODEX_HOME_SKILL_LINK_NAMES``), so a real file/dir already at one
+    of these paths is an unexpected conflict to fail loudly on, not legacy
+    content to preserve.
+    """
+    if link.is_symlink():
+        try:
+            current = os.readlink(link)
+        except OSError:
+            current = ""
+        if current == target_body:
+            _lchown(link, uid, gid)
+            return
+        link.unlink()
+    elif link.exists():
+        raise IsolationError(
+            f"codex-home link path is not managed: {link}",
+            "isolation_path_symlink",
+        )
+    os.symlink(target_body, link)
+    _lchown(link, uid, gid)
+
+
+def _link_codex_home_customizations(root: Path, uid: int, gid: int) -> None:
+    """Point codex-home/{AGENTS.md, skills/xdt-codex, skills/xdt-agents} at the
+    operator's own ``.codex/*`` and the cross-engine shared ``.agents/skills``
+    (the same directory Claude's SkillHub installs already land in)."""
+    home = codex_home_dir(root)
+    _ensure_relative_link(
+        home / CODEX_HOME_RULES_LINK_NAME,
+        f"{_CODEX_HOME_LINK_TARGET_PREFIX}/{CODEX_HOME_RULES_LINK_NAME}",
+        uid,
+        gid,
+    )
+    for name, target in CODEX_HOME_SKILL_LINK_NAMES:
+        _ensure_relative_link(
+            home / "skills" / name,
+            f"{_CODEX_HOME_SKILLS_LINK_TARGET_PREFIX}/{target}",
+            uid,
+            gid,
+        )
+
+
 def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     """Create and own the fixed per-operator sandbox directory tree."""
     ident = operator_identity(op, settings)
@@ -1277,6 +1425,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         root / "workspaces",
         root / "state",
         root / "state" / "ccmgr",
+        root / "state" / "codex",
         root / "state" / "tmux-logs",
         root / "home" / "tmp",
         root / "home" / ".claude",
@@ -1284,6 +1433,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         root / "home" / ".claude" / "commands",
         root / "home" / ".claude" / "agents",
         root / "home" / ".claude" / "plugins",
+        root / "home" / ".codex",
+        root / "home" / ".codex" / "skills",
         root / "home" / ".agents",
         root / "home" / ".agents" / "skills",
         root / "home" / ".ssh",
@@ -1292,6 +1443,8 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
         root / "home" / ".xdt-server",
         root / "home" / ".xdt-server" / "v1",
         root / "home" / ".xdt-server" / "v1" / "claude-home",
+        root / "home" / ".xdt-server" / "v1" / "codex-home",
+        root / "home" / ".xdt-server" / "v1" / "codex-home" / "skills",
     )
     for path in managed_dirs:
         if path.is_symlink():
@@ -1324,6 +1477,7 @@ def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
     for path in managed_dirs:
         _chown(path, 0o700)
     _link_claude_home_customizations(root, uid, gid)
+    _link_codex_home_customizations(root, uid, gid)
     # SSH private-key dir must be 700; the dir itself is already covered above.
     for ssh_dir in (root / "home" / ".ssh", root / "home" / ".ssh" / "keys", root / "home" / ".ssh" / "private"):
         _chown(ssh_dir, 0o700)
@@ -1355,6 +1509,7 @@ def repair_os_tree(
     for path in (
         root / "home" / "tmp",
         root / "home" / ".claude",
+        root / "home" / ".codex",
         root / "home" / ".agents",
         root / "home" / ".xdt-server",
         root / "state",

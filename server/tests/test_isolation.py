@@ -666,6 +666,23 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     assert ssh_home in touched
     assert workspace_file not in touched
 
+    # $CODEX_HOME must be chowned to the OPERATOR (not left root-owned): codex
+    # writes a dozen top-level items on every run and fails closed with
+    # "Permission denied" if the top level is root-only (measured 2026-09-04,
+    # docs/guides/Codex接入-P1实测结论.md). The auth.json/config.toml gate
+    # lives elsewhere (a bwrap ro-bind, not directory ownership) — see
+    # test_build_bwrap_command_codex_extra_ro_bind_pairs below.
+    from awb_common.isolation import codex_home_dir
+
+    codex_home = codex_home_dir(root)
+    assert codex_home.is_dir()
+    assert codex_home in touched
+    assert (codex_home / "skills").is_dir()
+    assert (codex_home / "skills") in touched
+    codex_customization = root / "home" / ".codex"
+    assert codex_customization.is_dir()
+    assert codex_customization in touched
+
 
 def test_doctor_reports_unix_uid_collision() -> None:
     class _Store:
@@ -1147,6 +1164,253 @@ def test_build_bwrap_command_extra_binds_for_ssh_helper() -> None:
             assert e.code == "isolation_sandbox_bind_escape"
         else:
             raise AssertionError("expected isolation_sandbox_bind_escape")
+
+
+def test_codex_home_customization_links(tmp_path: Path) -> None:
+    """codex-home/{AGENTS.md, skills/xdt-codex, skills/xdt-agents} must be
+    *relative* symlinks resolving to the operator's own .codex/* and the
+    cross-engine shared .agents/skills — names reverse-engineered from the
+    desktop's codex-global-{skills,rules}.ts, not guessed (see isolation.py
+    module comment above codex_home_dir)."""
+    if os.name == "nt":
+        pytest.skip("codex-home customization uses POSIX symlinks")
+    from awb_common.isolation import (
+        CODEX_HOME_RULES_LINK_NAME,
+        CODEX_HOME_SKILL_LINK_NAMES,
+        _link_codex_home_customizations,
+        codex_home_dir,
+    )
+
+    root = tmp_path / "alice"
+    home = codex_home_dir(root)
+    (home / "skills").mkdir(parents=True)
+    (root / "home" / ".codex" / "skills").mkdir(parents=True)
+    (root / "home" / ".agents" / "skills").mkdir(parents=True)
+    (root / "home" / ".codex" / "AGENTS.md").write_text("# rules", encoding="utf-8")
+
+    uid, gid = os.getuid(), os.getgid()
+    _link_codex_home_customizations(root, uid, gid)
+
+    rules_link = home / CODEX_HOME_RULES_LINK_NAME
+    assert rules_link.is_symlink()
+    assert rules_link.resolve() == (root / "home" / ".codex" / "AGENTS.md").resolve()
+    assert rules_link.read_text(encoding="utf-8") == "# rules"
+
+    for name, target in CODEX_HOME_SKILL_LINK_NAMES:
+        link = home / "skills" / name
+        assert link.is_symlink()
+        assert link.resolve() == (root / "home" / target).resolve()
+
+    # Idempotent: calling again with the same layout changes nothing and
+    # does not raise (operator provisioning / doctor-fix re-runs this).
+    _link_codex_home_customizations(root, uid, gid)
+    assert rules_link.is_symlink()
+
+    # A real foreign file already sitting at the link path is an unexpected
+    # conflict (this is a brand-new mechanism, not a migration target like
+    # Claude's), and must fail loudly rather than silently delete it.
+    foreign = home / "skills" / "someone-elses-real-dir"
+    foreign.mkdir()
+    from awb_common.isolation import IsolationError, _ensure_relative_link
+
+    with pytest.raises(IsolationError):
+        _ensure_relative_link(foreign, "../../../../.codex/skills", uid, gid)
+
+
+def test_build_bwrap_command_codex_ro_bind(monkeypatch) -> None:
+    """codex standalone is statically linked (musl, verified 2026-09-04) —
+    the sandbox only needs this one ro-bind, but skipping it entirely makes
+    codex unexecutable inside the sandbox (measured: FileNotFoundError).
+
+    /opt/awb/codex is not actually installed in this test environment (it is
+    only present inside the built execution-node image), so this monkeypatch
+    simulates its presence — mirrors _ro_bind_if_exists's own "deny by
+    absence" contract without depending on real image layout.
+    """
+    orig_exists = Path.exists
+
+    def _fake_exists(self: Path, *a: object, **kw: object) -> bool:
+        if str(self) == "/opt/awb/codex":
+            return True
+        return orig_exists(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "exists", _fake_exists)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "alice"
+        (root / "home").mkdir(parents=True)
+        (root / "workspaces" / "default").mkdir(parents=True)
+        op = make_operator(personal_root=str(root), home_dir=str(root / "home"))
+        cwd = root / "workspaces" / "default"
+        argv = build_bwrap_command(op, ["codex", "--version"], cwd=cwd, uid=30001, gid=30001)
+        joined = " ".join(argv)
+        assert "--ro-bind /opt/awb/codex /opt/awb/codex" in joined
+        declared_dirs = {
+            argv[i + 1] for i, a in enumerate(argv) if a == "--dir" and i + 1 < len(argv)
+        }
+        assert "/opt/awb" in declared_dirs
+
+
+def test_build_bwrap_command_codex_extra_ro_bind_pairs() -> None:
+    """The metering-backdoor gate's mechanism (契约 §1 / P1 实测): a platform
+    file living OUTSIDE personal_root gets ro-bind-mounted onto a path INSIDE
+    it, positioned after the personal_root --bind so it shadows just that one
+    path. Real EROFS/EBUSY enforcement needs a live bwrap+root exec (measured
+    separately, docs/guides/Codex接入-P1实测结论.md); this proves the argv
+    this function builds is the one that measurement was run against."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "alice"
+        (root / "home").mkdir(parents=True)
+        (root / "workspaces" / "default").mkdir(parents=True)
+        op = make_operator(personal_root=str(root), home_dir=str(root / "home"))
+        cwd = root / "workspaces" / "default"
+
+        outside = Path(td) / "platform-state" / "op_1.auth.json"
+        outside.parent.mkdir(parents=True)
+        outside.write_text("{}", encoding="utf-8")
+        from awb_common.isolation import codex_home_dir
+
+        dest = codex_home_dir(root) / "auth.json"
+
+        argv = build_bwrap_command(
+            op,
+            ["codex"],
+            cwd=cwd,
+            uid=30001,
+            gid=30001,
+            extra_ro_bind_pairs=[(str(outside), str(dest))],
+        )
+        joined = " ".join(argv)
+        assert f"--ro-bind {outside.resolve()} {dest}" in joined
+
+        # The overlay bind must come strictly after the broad personal_root
+        # bind — bwrap applies binds in argv order, and a later bind at an
+        # already-covered path is what shadows it (verified 2026-09-04:
+        # without this ordering the overlay has no effect).
+        personal_bind_idx = argv.index("--bind")
+        overlay_idx = argv.index("--ro-bind", argv.index(str(outside.resolve())) - 1)
+        assert overlay_idx > personal_bind_idx
+
+        declared_dirs = {
+            argv[i + 1] for i, a in enumerate(argv) if a == "--dir" and i + 1 < len(argv)
+        }
+        assert str(dest.parent) in declared_dirs
+
+        # A source that does not exist yet (e.g. gateway mode's absent
+        # auth.json) is silently omitted, not bound as a broken link.
+        missing_src = Path(td) / "platform-state" / "does-not-exist.json"
+        argv2 = build_bwrap_command(
+            op,
+            ["codex"],
+            cwd=cwd,
+            uid=30001,
+            gid=30001,
+            extra_ro_bind_pairs=[(str(missing_src), str(dest))],
+        )
+        assert str(missing_src) not in " ".join(argv2)
+
+        # Destination must still resolve inside personal_root — fail closed
+        # exactly like the existing extra_binds validation, not a new rule.
+        try:
+            build_bwrap_command(
+                op,
+                ["codex"],
+                cwd=cwd,
+                uid=30001,
+                gid=30001,
+                extra_ro_bind_pairs=[(str(outside), str(Path(td) / "elsewhere.json"))],
+            )
+        except IsolationError as e:
+            assert e.code == "isolation_sandbox_bind_escape"
+        else:
+            raise AssertionError("expected isolation_sandbox_bind_escape")
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() != 0, reason="requires real root (CAP_SETUID) to fork+drop uid")
+def test_codex_derived_auth_json_root_write_operator_read(tmp_path: Path, monkeypatch) -> None:
+    """The 'root writes, operator reads' proof CLAUDE.md requires, for the
+    codex metering gate specifically: root (uid 0) writes the derived
+    auth.json at 0440 (root:<operator's own gid>) OUTSIDE the operator's
+    tree; a process at the operator's real (uid, gid) must be able to READ
+    it, but never WRITE, DELETE, or CHMOD it. This is the file-permission
+    layer only (module docstring point 1 in codex_auth.py: the *real* gate
+    against the operator's own $CODEX_HOME ownership is the bwrap ro-bind
+    tested in test_build_bwrap_command_codex_extra_ro_bind_pairs; the actual
+    EROFS/EBUSY-from-a-busy-mount behavior was independently measured in a
+    live bwrap sandbox on 2026-09-04, docs/guides/Codex接入-P1实测结论.md).
+
+    This sandbox and most CI runners are not root, so this environment-probes
+    (os.geteuid() != 0, not "config missing") and skips rather than faking a
+    pass — when it *does* run as root it exercises real uid boundaries via
+    fork()+setresuid(), never mocking permission checks.
+    """
+    from awb_common.engine import codex_auth
+
+    monkeypatch.setattr(codex_auth, "STATE_DIR", tmp_path / "codex-auth")
+    operator_gid = 64222
+    other_gid = 64223
+    path = codex_auth.write_derived_auth_json(
+        "op_root_read_test",
+        gid=operator_gid,
+        access_token="at-live-secret",
+        account_id="acct-1",
+        id_token="idt-live-secret",
+    )
+    # Test-only: STATE_DIR itself is 0700 in production (no operator can even
+    # traverse to it — the operator only ever reaches this content via the
+    # bwrap ro-bind at $CODEX_HOME/auth.json). Loosening just the traverse
+    # bit here isolates and proves the FILE's own permission bits, which is
+    # what this test is about; the directory-traversal half of the guarantee
+    # needs no fork test — it is a plain stat() fact, asserted below too.
+    os.chmod(path.parent, 0o711)
+
+    st = path.stat()
+    assert st.st_uid == 0
+    assert st.st_gid == operator_gid
+    assert (st.st_mode & 0o777) == 0o440
+
+    def _run_as(uid: int, gid: int, fn) -> tuple[bool, str]:
+        read_fd, write_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(read_fd)
+            try:
+                os.setresgid(gid, gid, gid)
+                os.setresuid(uid, uid, uid)
+                result = fn()
+                payload = "OK:" + (result if isinstance(result, str) else "")
+            except Exception as e:  # noqa: BLE001
+                payload = f"ERR:{type(e).__name__}:{e}"
+            os.write(write_fd, payload.encode("utf-8"))
+            os.close(write_fd)
+            os._exit(0)  # noqa: SLF001
+        os.close(write_fd)
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(read_fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        os.close(read_fd)
+        os.waitpid(pid, 0)
+        text = b"".join(chunks).decode("utf-8", "replace")
+        ok, _, rest = text.partition(":")
+        return ok == "OK", rest
+
+    ok, result = _run_as(64100, operator_gid, lambda: path.read_text(encoding="utf-8"))
+    assert ok, result
+    assert json.loads(result)["tokens"]["access_token"] == "at-live-secret"
+
+    ok, _result = _run_as(64101, other_gid, lambda: path.read_text(encoding="utf-8"))
+    assert not ok, "a different operator's gid must not be able to read this file"
+
+    ok, _result = _run_as(64100, operator_gid, lambda: (path.write_text("x", encoding="utf-8"), "")[1])
+    assert not ok, "operator must not be able to overwrite the derived auth.json in place"
+
+    ok, _result = _run_as(64100, operator_gid, lambda: (os.chmod(path, 0o600), "")[1])
+    assert not ok, "operator must not be able to chmod a file it does not own"
+
+    ok, _result = _run_as(64100, operator_gid, lambda: (path.unlink(), "")[1])
+    assert not ok, "operator must not be able to delete the derived auth.json"
 
 
 def test_harden_data_dir_modes() -> None:

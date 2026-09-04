@@ -86,6 +86,12 @@ class Settings:
         "AWB_OAUTH_REFRESH_SECRET",
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
+        # Codex — build_child_env stamps both explicitly for engine="codex"
+        # children; listed here for the allowlist's own bookkeeping (Codex
+        # 接入跨组契约 §2). Do NOT add an "OPENAI_*" prefix pass-through: only
+        # these two exact names are permitted.
+        "CODEX_HOME",
+        "XDT_CODEX_API_KEY",
     )
     isolation_env_anthropic_prefix: bool = True  # allow ANTHROPIC_* gateway creds
     # When True (default), operator children do NOT receive the real gateway key.

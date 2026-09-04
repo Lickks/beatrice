@@ -1,20 +1,27 @@
-"""Local Anthropic-compatible gateway proxy for OS isolation.
+"""Local gateway-mode proxy for OS isolation (Claude/Anthropic + Codex/OpenAI).
 
 Purpose: keep the real shared gateway API key out of operator processes
-(cc-mgr / Claude). Product path is **gateway mode only**.
+(cc-mgr / Claude, codex daemons). Product path is **gateway mode only**.
 
-Children see:
+Claude children see:
   ANTHROPIC_BASE_URL=http://127.0.0.1:<proxy_port>
   ANTHROPIC_API_KEY=<dummy opaque token>
+
+Codex children see only the sentinel key as an env var
+(``codex_child_env_overrides`` / ``XDT_CODEX_API_KEY``) — the loopback URL
+itself travels via the locked ``config.toml`` a codex daemon spawn writes
+(engine.codex_auth), not an env var, since codex has no BASE_URL-shaped env
+convention.
 
 The proxy (running in the supervisor process) rewrites outbound requests to
 the real lab gateway and injects the real key. Reading /proc/<pid>/environ or
 printenv inside the operator sandbox therefore cannot export the real key.
 
 Claude subscription mode does **not** use this proxy: children receive
-CLAUDE_CODE_OAUTH_TOKEN and talk to api.anthropic.com directly.
-``start_subscription_proxy`` remains as unused lab leftover and is not
-started by create_app / Admin mode switch.
+CLAUDE_CODE_OAUTH_TOKEN and talk to api.anthropic.com directly. Codex
+subscription mode likewise does not use this proxy: it connects to
+chatgpt.com directly using the locked, ro-bind-mounted auth.json (see
+engine.codex_auth's module docstring).
 """
 
 from __future__ import annotations
@@ -36,9 +43,6 @@ log = logging.getLogger("awb.gateway_proxy")
 
 # Opaque token operators see; never the real key/access. Only the proxy accepts it.
 OPERATOR_DUMMY_TOKEN = "awb-proxy-token"
-
-# Official Anthropic API (subscription / Claude Code default when not using a lab gateway).
-DEFAULT_ANTHROPIC_API = "https://api.anthropic.com"
 
 KeyProvider = Callable[[], str | None]
 
@@ -145,6 +149,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _forward(self) -> None:
         cfg = self._cfg()
+        # WebSocket upgrade must never reach the upstream gateway as a plain
+        # HTTP passthrough. This is codex's own designed recovery chain, not a
+        # shortcut: app-server hits an error → evicts its pre-warmed WS →
+        # next upgrade attempt must get a clean 426 → codex falls back to HTTP
+        # itself, driven by its own recoveryRules (codex-gateway-config.ts:
+        # 119-127, 契约 §3). Implementing WS passthrough here would bypass
+        # that fallback instead of triggering it.
+        if (self.headers.get("Upgrade") or "").strip():
+            self.send_error(426, "Upgrade Required")
+            return
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length > 0 else b""
         body = _upstream_request_body(
@@ -425,44 +439,71 @@ def start_from_env(
     return proxy
 
 
-def start_subscription_proxy(
+_codex_proxies: dict[str, GatewayProxy] = {}
+_codex_proxies_lock = threading.Lock()
+
+
+def ensure_codex_proxy_for_operator(
+    operator_id: str,
     *,
     bind_host: str = "127.0.0.1",
     bind_port: int = 0,
-    upstream_base: str | None = None,
-    key_provider: KeyProvider | None = None,
 ) -> GatewayProxy | None:
-    """Start a subscription-mode proxy: OAuth access injected only on the way out."""
-    base = (upstream_base or os.environ.get("AWB_CLAUDE_API_BASE") or DEFAULT_ANTHROPIC_API).strip().rstrip("/")
-    if key_provider is None:
-        # Lazy import to avoid circular imports at module load.
-        from awb_common.engine import engine_auth
+    """Get-or-create this operator's gateway-mode codex loopback proxy.
 
-        def _provider() -> str | None:
-            oauth = engine_auth.load_oauth(refresh_if_needed=True)
-            if not oauth:
-                return None
-            at = oauth.get("accessToken")
-            return str(at).strip() if isinstance(at, str) else None
+    One instance PER OPERATOR (not one shared instance like Claude's gateway
+    proxy) so the outbound channel can be attributed and metered per person —
+    see 隔离不变量 #8-10 and 接入方案 §3.4 / 决策 3. Uses the same shared lab
+    gateway credentials as Claude's proxy (``ps.gateway_base()`` /
+    ``ps.gateway_api_key()`` — one configured gateway, both engines);
+    codex's traffic differs only in wire shape (OpenAI-compatible Responses
+    API under a different path), which this proxy forwards path-and-body
+    verbatim regardless of purpose. Returns None (logged) when the platform
+    has not configured gateway credentials yet — mirrors ``start_from_env``'s
+    existing "not configured" handling, not a new fallback branch.
+    """
+    with _codex_proxies_lock:
+        existing = _codex_proxies.get(operator_id)
+        if existing is not None:
+            return existing
+        from awb_common.admin import platform_settings as ps
 
-        key_provider = _provider
-
-    # Probe once so we fail early if no credentials.
-    probe = key_provider()
-    if not probe:
-        log.warning("subscription proxy skipped: no OAuth access token available")
-        return None
-
-    proxy = GatewayProxy(
-        GatewayProxyConfig(
-            upstream_base=base,
-            upstream_key="",
-            key_provider=key_provider,
-            auth_style="bearer",
-            bind_host=bind_host,
-            bind_port=bind_port,
-            purpose="subscription",
+        base = ps.gateway_base()
+        key = ps.gateway_api_key()
+        if not base or not key:
+            log.warning(
+                "codex gateway proxy skipped for operator %s: gateway base/key missing", operator_id
+            )
+            return None
+        proxy = GatewayProxy(
+            GatewayProxyConfig(
+                upstream_base=base,
+                upstream_key=key,
+                auth_style="api_key",
+                bind_host=bind_host,
+                bind_port=bind_port,
+                purpose="codex",
+            )
         )
-    )
-    proxy.start()
-    return proxy
+        proxy.start()
+        _codex_proxies[operator_id] = proxy
+        return proxy
+
+
+def stop_codex_proxy_for_operator(operator_id: str) -> None:
+    with _codex_proxies_lock:
+        proxy = _codex_proxies.pop(operator_id, None)
+    if proxy is not None:
+        proxy.stop()
+
+
+def codex_child_env_overrides() -> dict[str, str]:
+    """Env override for a codex child in gateway mode — the sentinel key only.
+
+    Deliberately NOT a purpose branch on ``GatewayProxy.child_env_overrides``
+    (that method is Claude/Anthropic-shaped: it stamps BASE_URL + a dummy
+    key). Codex takes its upstream URL from the locked
+    ``model_providers.<id>.base_url`` in config.toml (engine.codex_auth), not
+    from an env var — only the sentinel API key travels as env (契约 §2).
+    """
+    return {"XDT_CODEX_API_KEY": OPERATOR_DUMMY_TOKEN}

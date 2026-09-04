@@ -25,6 +25,7 @@ FROM current-base AS control-plane
 ENV AWB_ROLE=control-plane PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/control-plane
 COPY server/control-plane/awb_cp /opt/awb/server/control-plane/awb_cp
 RUN rm -rf /opt/awb/cc-mgr \
+    && rm -rf /opt/awb/codex \
     && rm -f /usr/local/bin/claude
 EXPOSE 8788
 USER root

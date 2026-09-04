@@ -84,6 +84,24 @@ RUN npm config set registry "$NPM_REGISTRY" \
     && npm install -g @anthropic-ai/claude-code \
     && claude --version
 
+# codex standalone from the official installer (GitHub release tarball), NOT
+# the npm @openai/codex package — that package does not produce the managed
+# standalone layout codex-rs's managed_install.rs checks for at this exact
+# path. Version/sha256 pinned here should track client/tools/codex/latest.json
+# (the desktop's own pin); keep both in sync when bumping.
+ARG CODEX_VERSION=0.145.0
+ARG CODEX_SHA256=bfaf13c9ba34f2ad764e4a916c49cf7177aeba329cf0f719e2227566fc8d662a
+RUN mkdir -p /opt/awb/codex/packages/standalone/current \
+    && curl -fsSL -o /tmp/codex.tar.gz \
+         "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-x86_64-unknown-linux-musl.tar.gz" \
+    && echo "${CODEX_SHA256}  /tmp/codex.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/codex.tar.gz -C /opt/awb/codex/packages/standalone/current \
+    && mv /opt/awb/codex/packages/standalone/current/codex-x86_64-unknown-linux-musl \
+          /opt/awb/codex/packages/standalone/current/codex \
+    && chmod +x /opt/awb/codex/packages/standalone/current/codex \
+    && rm -f /tmp/codex.tar.gz \
+    && /opt/awb/codex/packages/standalone/current/codex --version
+
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs

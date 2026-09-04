@@ -916,5 +916,59 @@ class EngineAuthTests(unittest.TestCase):
         self.assertEqual(out["fiveHour"]["utilization"], 12)
 
 
+class CodexSharedModeContractTests(unittest.TestCase):
+    """Codex 接入跨组契约 §6: engine_auth.mode is a single platform-wide
+    toggle shared by both engines — codex_auth.py must never introduce its
+    own mode value or its own storage key. These are regression guards on
+    that contract, not a re-test of engine_auth's own (untouched) behavior.
+    """
+
+    def setUp(self) -> None:
+        # Save/restore _store and _data_dir (not just _oauth_cache): a mock
+        # left behind here would leak "subscription mode" into every other
+        # test file that reads engine_auth.get_mode() without configuring
+        # its own store first — mirrors test_isolation.py's
+        # test_build_child_env_subscription_skips_proxy, the existing
+        # blessed pattern for this exact hazard.
+        self._prev_store = engine_auth._store  # type: ignore[attr-defined]
+        self._prev_data_dir = engine_auth._data_dir  # type: ignore[attr-defined]
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmpdir.name)
+        self.store = MagicMock()
+        self.store.get_platform_setting.return_value = None
+        engine_auth.configure(store=self.store, data_dir=self.data_dir)
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+
+    def tearDown(self) -> None:
+        engine_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
+        engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        engine_auth._store = self._prev_store  # type: ignore[attr-defined]
+        engine_auth._data_dir = self._prev_data_dir  # type: ignore[attr-defined]
+        self._tmpdir.cleanup()
+
+    def test_codex_auth_reuses_the_exact_same_mode_constant(self) -> None:
+        from awb_common.engine import codex_auth
+
+        self.assertIs(codex_auth.MODE_SUBSCRIPTION, engine_auth.MODE_SUBSCRIPTION)
+        # The stored value stays "claude_subscription" by design (方案 §3.5:
+        # "不要为了好看去改这个字符串,它是已落库的平台设置") — codex reads the
+        # SAME already-persisted setting, it does not get its own.
+        self.assertEqual(engine_auth.MODE_SUBSCRIPTION, "claude_subscription")
+
+    def test_codex_auth_status_follows_engine_auth_set_mode(self) -> None:
+        from awb_common.engine import codex_auth
+
+        with patch.object(codex_auth, "STATE_DIR", self.data_dir / "codex-auth"):
+            self.assertEqual(engine_auth.get_mode(), engine_auth.MODE_GATEWAY)
+            self.assertEqual(codex_auth.status()["mode"], engine_auth.MODE_GATEWAY)
+
+            engine_auth.set_mode(engine_auth.MODE_SUBSCRIPTION, actor="admin")
+            self.store.get_platform_setting.return_value = {"mode": engine_auth.MODE_SUBSCRIPTION}
+            self.assertEqual(codex_auth.status()["mode"], engine_auth.MODE_SUBSCRIPTION)
+            # No platform ChatGPT credential configured yet — must report not
+            # ready, not silently claim readiness.
+            self.assertFalse(codex_auth.status()["ready"])
+
+
 if __name__ == "__main__":
     unittest.main()
