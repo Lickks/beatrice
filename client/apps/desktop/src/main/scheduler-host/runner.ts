@@ -755,14 +755,15 @@ export class MakerScheduleRunner implements ScheduleRunner {
           this.deps.logger.warn?.('[runner] persist dialogue workspaceKind failed', err);
         }
       }
-      // `awb://` 工作区不支持工作副本(表单已不给这类项目显示开关;回收接不上,详见
-      // workdir-resolver 头注释)。存量任务勾了这个开关的照旧在工作区根目录跑 ——
-      // 不因为一个从未生效过的开关让任务开始失败。
-    } else if (
-      !isHeartbeat &&
-      schedule.useWorktree &&
-      !(typeof workingDir === 'string' && workingDir.trim().startsWith('awb://'))
-    ) {
+      // Server 上跑的项目(`awb://` 工作区与 `ssh://host/dir`)都不支持工作副本
+      // (表单已不给这两类显示开关、切过去时也会复位;回收接不上,详见 workdir-resolver
+      // 头注释)。存量任务勾了这个开关的照旧在工作区根目录跑 —— 不因为一个从未生效
+      // 过的开关让任务开始失败。
+      //
+      // 只判 `awb://` 会把 `ssh://` 项目漏掉:那样存量的 ssh 行会去建**本机** worktree,
+      // 拿到一个桌面磁盘上的路径当 cwd,而会话其实跑在 Server 上 —— 失败方式是静默
+      // 走错目录,不是报错。
+    } else if (!isHeartbeat && schedule.useWorktree && !isAwbBackedWorkdir(workingDir)) {
       const wt = await resolveWorkingDir(schedule, sessionId);
       if (!wt.ok) {
         const errMsg = `worktree create failed: ${wt.error}`;

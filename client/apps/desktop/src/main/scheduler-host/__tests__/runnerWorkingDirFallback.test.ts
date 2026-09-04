@@ -295,4 +295,21 @@ describe('MakerScheduleRunner workingDir fallback(未指定目录回退 dialogue
       expect.objectContaining({ workingDir: '/wt/dir' }),
     );
   });
+
+  // 跑在 Beatrice Server 上的项目不建工作副本。表单已经不给这两类显示开关、切过去
+  // 也会复位,但**存量行**可能还留着 useWorktree=true —— 那时去建本机 worktree 会拿
+  // 一个桌面磁盘上的路径当 cwd,而会话其实跑在 Server 上,失败方式是静默走错目录。
+  // awb:// 与 ssh:// 必须同时覆盖:只判 awb:// 是这类漏判最常见的形状。
+  it.each([
+    ['awb:// 工作区', 'awb://default'],
+    ['ssh:// 项目', 'ssh://box/srv/app'],
+  ])('%s 的存量 useWorktree=true 不建本机工作副本', async (_label, workingDir) => {
+    const h = createSessionHarness();
+    const { runner, createSession } = createRunnerHarness(h.session);
+
+    await fireToCompletion(runner, baseSchedule({ workingDir, useWorktree: true }), h);
+
+    expect(mocks.resolveWorkingDir).not.toHaveBeenCalled();
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ workingDir }));
+  });
 });
