@@ -13,6 +13,9 @@ WORKDIR /opt/awb
 COPY server/requirements.txt /opt/awb/server/requirements.txt
 RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
 COPY server/shared/awb_common /opt/awb/server/shared/awb_common
+# 沙箱包装脚本的 shebang 容不下 CRLF（内核会去找 "sh\r"），
+# 无论构建机的 git 怎么配置都在这里兜一道。
+RUN sed -i 's/\r$//' /opt/awb/server/shared/awb_common/libexec/*.sh
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \
