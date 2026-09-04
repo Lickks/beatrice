@@ -562,6 +562,10 @@ import {
   shouldRecycleHandoffWorktreeOnFailure,
 } from './handoffWorktree.js';
 import { validateHandoffWorkingDir } from './handoffWorkingDir.js';
+import {
+  type AwbWorkspaceProbe,
+  validateAwbHandoffWorkingDir,
+} from './awbHandoffWorkingDir.js';
 import { registerProjectPluginPolicyHandlers } from './projectPluginPolicyHandlers.js';
 import {
   TURN_CHANGE_SET_DETAIL_ID_LIMIT,
@@ -912,6 +916,26 @@ import { normalizeWorkingDirForStorage } from '../../shared/workingDir.js';
 import { openMainWindowSession } from '../deepLink.js';
 
 const log = createLogger('maker-ipc');
+
+/**
+ * send_to_session 的 working_dir 覆盖在 AWB / SSH 会话上要靠 Server 判定路径存在。
+ * fsBridge 走动态 import(与本文件其它 awb 调用同款),校验模块本身保持纯注入、可测。
+ */
+async function createAwbWorkspaceProbe(): Promise<AwbWorkspaceProbe> {
+  const { getAwbClientOrThrow, awbStat } = await import('../awb/fsBridge.js');
+  return {
+    async listWorkspaces() {
+      const res = await getAwbClientOrThrow().rpc<{
+        workspaces?: Array<{ name?: string; path?: string }>;
+      }>('workspace_list');
+      return (res?.workspaces ?? [])
+        .filter((w): w is { name: string; path: string } => !!w?.name && !!w?.path)
+        .map((w) => ({ name: w.name, path: w.path }));
+    },
+    // rel 非空才会被调用 —— awbStat 对空 rel 直接返回 directory 而不问 Server。
+    statRel: (workspace, rel) => awbStat(`awb://${workspace}`, rel),
+  };
+}
 
 async function prepareProjectSkillLinksFailSoft(workingDir: unknown): Promise<boolean> {
   // Slash/@ palettes are read-only device-link surfaces. Their remote invokes must not
@@ -8759,17 +8783,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           // 也从覆盖后的目录(校验器规范化后的形态)解析。
           let resolvedWorkDir = meta.workDir;
           if (workingDirOverride !== undefined) {
-            // 远程 SSH 会话的 workDir 是远端路径,本机 stat 校验对它无意义
-            // (本机恰好同名目录会假阳性、远端合法目录会假阴性)——fail-closed
-            // 拒绝,待远程校验通道具备后再放开。
-            if (meta.remoteHostId) {
-              return {
-                ok: false,
-                errorCode: 'INVALID_ARGS',
-                message: 'working_dir 暂不支持远程任务(远端路径无法在本机校验)',
-              };
-            }
-            const checked = await validateHandoffWorkingDir(workingDirOverride);
+            // 校验落在「够得着这个路径的那一侧」:AWB / SSH 项目的工作区在 Server 上,
+            // 桌面端 stat 对它无意义(本机同名目录假阳性、Server 合法目录假阴性),
+            // 走 Server 的工作区账本 + fs RPC;本机会话保持原有的本地 stat。
+            const checked = isAwbBackedSession(meta.workDir, meta.remoteHostId)
+              ? await validateAwbHandoffWorkingDir(workingDirOverride, await createAwbWorkspaceProbe())
+              : await validateHandoffWorkingDir(workingDirOverride);
             if (!checked.ok) {
               return { ok: false, errorCode: 'INVALID_ARGS', message: checked.message };
             }
