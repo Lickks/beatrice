@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Callable
 
@@ -11,6 +12,8 @@ from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_common.resume_id import normalize_claude_resume_id
 from awb_common.store import USER_TURN_SOURCE, Store
 from awb_node.workspace import worktree as worktree_mod
+
+log = logging.getLogger("awb.rpc")
 
 
 class RpcError(Exception):
@@ -117,6 +120,7 @@ class RpcRouter:
             "usage_report": self.usage_report,
             "operator_usage": self.operator_usage,
             "claude_subscription_usage": self.claude_subscription_usage,
+            "codex_subscription_usage": self.codex_subscription_usage,
             "client_log_upload": self.client_log_upload,
             "model_list": self.model_list,
             "issue_list": self.issue_list,
@@ -233,6 +237,43 @@ class RpcRouter:
             else None
         )
         return {**snapshot, "myQuota": my_quota}
+
+    def codex_subscription_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """节点代查 Codex(ChatGPT)订阅余量,形状对齐
+        ``chatgpt.com/backend-api/wham/usage``(契约 §4):
+        ``rate_limit.primary_window`` / ``secondary_window`` + ``plan_type`` +
+        ``credits``。桌面侧解析与渲染读这个形状,不改。
+
+        与 ``claude_subscription_usage`` 的关键差别:目前既没有网关模式下的
+        "订阅余量对象"(codex 网关模式下这个概念本身不适用),订阅模式也还没有
+        平台侧 ChatGPT 主凭证的存取通道(那是 engine_auth 的新增面,不在本组
+        scope、也还没有其他组落地——见交接汇报)。两种情况都必须如实报告
+        "不可用"并留日志,禁止伪造 0 值或让异常裸着往外抛(契约 §6)。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_common.engine import engine_auth
+
+        unavailable = {
+            "available": False,
+            "reason": "",
+            "rate_limit": None,
+            "plan_type": None,
+            "credits": None,
+        }
+        if engine_auth.get_mode() != engine_auth.MODE_SUBSCRIPTION:
+            unavailable["reason"] = "gateway_mode_no_subscription"
+            log.info(
+                "codex_subscription_usage unavailable: gateway mode has no subscription object (operator=%s)",
+                ctx.operator.id,
+            )
+            return unavailable
+        unavailable["reason"] = "codex_usage_source_not_configured"
+        log.info(
+            "codex_subscription_usage unavailable: no ChatGPT subscription usage source wired yet (operator=%s)",
+            ctx.operator.id,
+        )
+        return unavailable
 
     # --- 客户端日志上报 ---
 

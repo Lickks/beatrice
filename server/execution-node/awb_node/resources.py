@@ -11,6 +11,7 @@ from typing import Any
 
 from awb_common.quota import disk as quota
 from awb_node.session.ccmgr import CcMgrHost
+from awb_node.session.codex_host import CodexHost
 from awb_common.config import Settings
 from awb_common.store import Operator, Store
 
@@ -160,6 +161,7 @@ class ResourceSnapshotService:
         settings: Settings,
         ccmgr: CcMgrHost | None,
         *,
+        codex: CodexHost | None = None,
         proc_root: Path = Path("/proc"),
         cgroup_root: Path = Path("/sys/fs/cgroup"),
         cache_ttl: float = _CACHE_TTL_SEC,
@@ -167,6 +169,7 @@ class ResourceSnapshotService:
         self.store = store
         self.settings = settings
         self.ccmgr = ccmgr
+        self.codex = codex
         self.proc_root = proc_root
         self.cgroup_root = cgroup_root
         self.cache_ttl = cache_ttl
@@ -174,6 +177,9 @@ class ResourceSnapshotService:
         self._cached: tuple[float, dict[str, Any]] | None = None
         self._cpu_sample: tuple[float, int, str] | None = None
         self._process_samples: dict[str, tuple[float, int]] = {}
+        # codex 用独立的 CPU tick 采样表,不能跟 claude(ccmgr)的共用一份——
+        # 否则两条进程树的 delta 会互相污染,CPU% 全乱套。
+        self._codex_process_samples: dict[str, tuple[float, int]] = {}
 
     def snapshot(self, *, refresh: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -220,9 +226,17 @@ class ResourceSnapshotService:
 
         operators = self.store.list_operators()
         daemon_by_operator = self._daemon_pids()
+        codex_daemon_by_operator = self._daemon_pids_for(self.codex)
         sessions = self._live_sessions(daemon_by_operator)
         operator_rows = [
-            self._operator_snapshot(op, daemon_by_operator.get(op.id), sessions.get(op.id), now, cpu_capacity)
+            self._operator_snapshot(
+                op,
+                daemon_by_operator.get(op.id),
+                sessions.get(op.id),
+                now,
+                cpu_capacity,
+                codex_root_pid=codex_daemon_by_operator.get(op.id),
+            )
             for op in operators
         ]
         return {
@@ -267,9 +281,14 @@ class ResourceSnapshotService:
         return round(min(100.0, delta / _CLOCK_TICKS / elapsed / capacity_cores * 100), 1)
 
     def _daemon_pids(self) -> dict[str, int]:
-        if self.ccmgr is None:
+        return self._daemon_pids_for(self.ccmgr)
+
+    def _daemon_pids_for(self, host: CcMgrHost | CodexHost | None) -> dict[str, int]:
+        """Shared by ccmgr (claude) and codex — both hosts' ``status()`` share
+        the same ``{"daemons": [{"operator","pid","alive","socket"}]}`` shape."""
+        if host is None:
             return {}
-        status = self.ccmgr.status()
+        status = host.status()
         return {
             str(row["operator"]): int(row["pid"])
             for row in status.get("daemons", [])
@@ -304,6 +323,8 @@ class ResourceSnapshotService:
         sessions: dict[str, Any] | None,
         now: float,
         cpu_capacity: float,
+        *,
+        codex_root_pid: int | None = None,
     ) -> dict[str, Any]:
         ticks, rss_bytes, process_count = (
             _process_tree(self.proc_root, root_pid) if root_pid is not None else (0, 0, 0)
@@ -323,6 +344,26 @@ class ResourceSnapshotService:
                 ),
                 1,
             )
+
+        codex_ticks, codex_rss_bytes, codex_process_count = (
+            _process_tree(self.proc_root, codex_root_pid) if codex_root_pid is not None else (0, 0, 0)
+        )
+        codex_previous = self._codex_process_samples.get(op.id)
+        self._codex_process_samples[op.id] = (now, codex_ticks)
+        codex_cpu_percent = None
+        if codex_previous and now > codex_previous[0] and codex_ticks >= codex_previous[1]:
+            codex_cpu_percent = round(
+                min(
+                    100.0,
+                    (codex_ticks - codex_previous[1])
+                    / _CLOCK_TICKS
+                    / (now - codex_previous[0])
+                    / cpu_capacity
+                    * 100,
+                ),
+                1,
+            )
+
         workspaces = [
             {"id": ws.id, "name": ws.name, "path": ws.path, "usage_bytes": quota.cached_usage(ws.path)}
             for ws in self.store.list_workspaces(op)
@@ -354,6 +395,21 @@ class ResourceSnapshotService:
                 "process_count": process_count,
                 "live_sessions": sessions
                 or {"available": root_pid is None, "count": 0, "sessions": []},
+            },
+            "codex": {
+                "daemon_pid": codex_root_pid,
+                "cpu_percent": codex_cpu_percent,
+                "rss_bytes": codex_rss_bytes,
+                "process_count": codex_process_count,
+                # codex app-server 的会话级 live-count 依赖协议层支持,还没接
+                # (见 codex_host.py 模块说明 / 接入方案待拍板 #4)。如实报告
+                # "不可用",不伪造 0 值。
+                "live_sessions": {
+                    "available": False,
+                    "count": None,
+                    "sessions": [],
+                    "reason": "codex_session_list_not_implemented",
+                },
             },
             "disk": {
                 "total_usage_bytes": quota_info["workspace_usage_bytes"],

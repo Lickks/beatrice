@@ -18,6 +18,7 @@ from awb_common.quota import token as token_quota
 from awb_common.admin.admin_service import AdminService
 from awb_common.auth import AuthContext, authenticate, extract_bearer, require_operator, secrets_equal
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
+from awb_node.session.codex_host import CodexError, CodexHost
 from awb_common.config import Settings
 from awb_node.workspace.fs_watch import FsWatchError, WorkspaceWatchHost
 from awb_common.engine.gateway_proxy import start_from_env as start_gateway_proxy
@@ -46,10 +47,13 @@ class OAuthRefreshBody(BaseModel):
 _WS_CLOSE_REASON_MAX_BYTES = 123
 
 
-def _safe_ccmgr_close_reason(error: CcMgrError) -> str:
+def _safe_ccmgr_close_reason(error: CcMgrError | CodexError) -> str:
+    """Redact + single-line + utf8-bounded close reason for an agent-daemon
+    startup error. Engine-agnostic despite the name (shared by /cc-mgr and
+    /codex-app-server) — the name stays as-is to avoid an unrelated rename."""
     reason = re.sub(r"\s+", " ", redact_text(str(error))).strip()
     if not reason:
-        reason = "cc-mgr startup failed"
+        reason = "agent daemon startup failed"
     encoded = reason.encode("utf-8")
     if len(encoded) <= _WS_CLOSE_REASON_MAX_BYTES:
         return reason
@@ -76,6 +80,11 @@ def _execution_node_readiness(
     )
     bundle = getattr(settings, "cc_mgr_bundle", None)
     claude_bin = os.environ.get("AWB_CLAUDE_BIN") or "claude"
+    # codex-rs managed_install 硬约束的路径(契约 §1);字面量与
+    # session/codex_host.py 的 _DEFAULT_CODEX_BIN 重复,是刻意的一行常量,不为
+    # 它单开一个跨模块依赖(该探针要能像 claude_binary 一样直接 patch
+    # awb_node.app.shutil.which 来测)。
+    codex_bin = os.environ.get("AWB_CODEX_BIN") or "/opt/awb/codex/packages/standalone/current/codex"
     dependencies: dict[str, Any] = {
         "database": False,
         "token_verifier": verifier is not None,
@@ -86,6 +95,9 @@ def _execution_node_readiness(
             and Path(bundle).is_file()
         ),
         "claude_binary": shutil.which(claude_bin) is not None,
+        # 探针存在,但**不进 required**——加进去会让所有还没配 codex 的现有
+        # 节点立刻变 not-ready(契约 §3.7)。
+        "codex_binary": Path(codex_bin).is_file() or shutil.which(codex_bin) is not None,
         "node_agent": {
             "started": agent._task is not None and not agent._task.done(),
             "registered": agent.last_response is not None,
@@ -132,11 +144,12 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     procs = ProcessRegistry()
     ccmgr = CcMgrHost(settings)
+    codex_host = CodexHost(settings)
     term_host = TermHost(settings, store)
     platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()
     router = RpcRouter(store, ccmgr=ccmgr, settings=settings)
-    resources = ResourceSnapshotService(store, settings, ccmgr)
+    resources = ResourceSnapshotService(store, settings, ccmgr, codex=codex_host)
     projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
     admin = AdminService(
         store,
@@ -179,6 +192,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     app.state.projections = projections
     app.state.procs = procs
     app.state.ccmgr = ccmgr
+    app.state.codex = codex_host
     app.state.term = term_host
     app.state.gateway_proxy = gateway_proxy
     app.state.fs_watch = watch_host
@@ -246,6 +260,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         await node_agent.stop()
         term_host.stop_all()
         ccmgr.stop_all()
+        codex_host.stop_all()
         if gateway_proxy is not None:
             gateway_proxy.stop()
             set_gateway_proxy(None)
@@ -501,6 +516,27 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
             except Exception:
                 pass
 
+    @app.websocket("/codex-app-server")
+    async def codex_app_server(websocket: WebSocket) -> None:
+        ctx = await _ws_auth(websocket)
+        if ctx is None or ctx.operator is None:
+            return
+        try:
+            await codex_host.bridge_websocket(websocket, ctx.operator)
+        except CodexError as error:
+            # _safe_ccmgr_close_reason 只是"redact + 单行 + utf8 定长截断"的通用
+            # 工具,名字带 ccmgr 是历史遗留,逻辑跟具体引擎无关,两个 WS 端点
+            # 共用不算越界(契约:共用 WS 骨架与脱敏工具)。
+            try:
+                await websocket.close(code=4410, reason=_safe_ccmgr_close_reason(error))
+            except Exception:
+                pass
+        except WebSocketDisconnect:
+            try:
+                await websocket.close(code=4410)
+            except Exception:
+                pass
+
     @app.websocket("/ssh-term")
     async def ssh_term(websocket: WebSocket) -> None:
         ctx = await _ws_auth(websocket)
@@ -575,6 +611,14 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     def claude_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
         _admin_auth(request, authorization)
         return ops("claude_status")
+
+    @app.get("/internal/admin/codex/status")
+    def codex_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
+        # 直接查 codex_host,不走 node_ops.dispatch("codex_status")——
+        # NodeOperations 定义在 awb_common/node_ops.py,不在本组 scope 内
+        # (跨组接口缺口,见交接汇报)。这条路由独立实现同样的运维可见性。
+        _admin_auth(request, authorization)
+        return codex_host.status()
 
     @app.get("/internal/admin/sessions")
     def sessions(
