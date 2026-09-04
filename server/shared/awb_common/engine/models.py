@@ -885,6 +885,8 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
     CODEX_EFFORTS（approval policy + sandbox mode 语义，low/medium/high/xhigh/
     max/ultra 档位），不是 Claude 的 ask/acceptEdits/auto/bypassPermissions 四档。
     """
+    from awb_common.engine import engine_auth
+
     catalog = list_models(operator=operator, engine="codex")
     codex_effort_ids = [e["id"] for e in CODEX_EFFORTS]
     available = [
@@ -926,6 +928,19 @@ def _codex_agent_capabilities(*, operator: Any = None) -> dict[str, Any]:
         # 本节点 `codex --version` 实测值；探不到是 None，桌面「关于」页据此显示
         # 「尚未就绪」而不是编一个版本号 —— 对齐 claude_version 的降级语义。
         "codex_version": _codex_version(),
+        # codex 的出站是否经 loopback proxy。桌面 codex-cc.ts 读它，maker-core 用
+        # 它开 recoveryRules（encrypted_content 等三条 strip+重试）—— 没有 proxy
+        # 撞上那类上游错误就是硬失败，所以这个布尔值必须由服务端给准。
+        #
+        # 判据是「平台是否配置成让 codex 走 proxy」，不是「此刻该 operator 的
+        # proxy 进程起没起」：proxy 是 daemon spawn 时按 operator 懒创建的
+        # (gateway_proxy.ensure_codex_proxy_for_operator)，而这条 RPC 会在任何
+        # 会话起来之前就被调用，问「进程在不在」必然答 False，反而把 recoveryRules
+        # 永久关死。网关模式 + 网关凭证已配 = 之后每个 codex daemon 都会挂 proxy。
+        "codex_proxy_active": (
+            catalog.get("auth_mode") == engine_auth.MODE_GATEWAY
+            and bool(catalog.get("gateway_base"))
+        ),
         "upload_max_bytes": _upload_max_bytes(),
         "ssh_upload_enabled": _ssh_upload_enabled(),
         "supportsSessionAgentSwitch": False,

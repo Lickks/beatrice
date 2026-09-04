@@ -86,6 +86,21 @@ def test_codex_agent_capabilities_returns_bin_and_version() -> None:
     assert "claude_version" not in caps
 
 
+def test_codex_capabilities_report_proxy_active_for_recovery_rules() -> None:
+    """codex_proxy_active 必须存在且是 bool。
+
+    桌面 codex-cc.ts 读这个字段，maker-core 用它开 recoveryRules（encrypted_content
+    等三条 strip + 透明重试）。字段缺失时桌面侧 fail-closed 当 false，撞上那类上游
+    错误就变成硬失败 —— 而且是静默的：没有报错，只是恢复能力少了一块。所以这条
+    断言存在的意义是防止字段被摘掉或改名。
+    """
+    caps = modelsmod.agent_capabilities(agent="codex")
+    assert "codex_proxy_active" in caps
+    assert isinstance(caps["codex_proxy_active"], bool)
+    # Claude 侧不该长出这个字段（它走自己那套 gateway proxy 判定）。
+    assert "codex_proxy_active" not in modelsmod.agent_capabilities(agent="claude-code")
+
+
 def test_claude_agent_capabilities_unaffected() -> None:
     caps = modelsmod.agent_capabilities(agent="claude-code")
     assert caps["agent"] == "claude-code"
