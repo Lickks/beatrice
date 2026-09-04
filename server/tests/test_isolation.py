@@ -646,10 +646,12 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     monkeypatch.setattr(
         iso.os,
         "chown",
-        lambda path, uid, gid: touched.append(Path(path)),
+        # 实现用 follow_symlinks=False 防止跟着符号链接改到共享目录，
+        # 假实现必须一起收下，否则测试挡的是自己而不是回归。
+        lambda path, uid, gid, **_kw: touched.append(Path(path)),
         raising=False,
     )
-    monkeypatch.setattr(Path, "chmod", lambda self, mode: None)
+    monkeypatch.setattr(Path, "chmod", lambda self, mode, **_kw: None)
     monkeypatch.setattr(iso, "harden_data_dir", lambda _settings: None)
 
     if os.name == "nt":

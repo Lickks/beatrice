@@ -25,7 +25,7 @@ mustContain('client/apps/desktop/src/shared/awbProductMode.ts', [
   'isAwbProductModeEnabled',
   'preferLocalMode',
   "hiddenVendors: ['codex']",
-  "hideSettingsTabs: ['im-bot', 'voice-input', 'import']",
+  "hideSettingsTabs: ['im-bot', 'voice-input']",
 ]);
 mustContain('client/apps/desktop/src/main/awb/productBootstrap.ts', [
   'maybeEnterAwbLocalMode',
