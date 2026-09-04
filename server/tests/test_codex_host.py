@@ -439,3 +439,95 @@ def test_inner_ws_client_disables_permessage_deflate() -> None:
     assert "compression=None" in src, (
         "内层 unix_connect 必须传 compression=None，否则 codex 会拒握手"
     )
+
+
+# ── 工作目录门禁（cwd 必须落在本 operator 的工作区根里）──────────────────────
+#
+# codex 只认绝对路径，虚拟路径会让它回
+# `-32600 AbsolutePathBuf deserialized without a base path`（实测：桌面
+# LAZY_CREATE_FAILED / thread/start failed，一条消息都发不出去）。真实路径由桌面侧
+# resolveAwbWorkspacePath 解出——那边知道 awb:// / ssh:// 各自对应哪个工作区。桥这边
+# 只管确认它没越界：不验等于让改过的客户端自己点名 cwd。
+
+
+def test_workdir_accepts_path_inside_operator_workspaces() -> None:
+    codex_host.assert_workdir_within_operator(
+        "/data/operators/x", "/data/operators/x/workspaces/default"
+    )
+    codex_host.assert_workdir_within_operator(
+        "/data/operators/x", "/data/operators/x/workspaces/proj/.cindy-worktrees/w1"
+    )
+
+
+def test_workdir_rejects_virtual_and_relative() -> None:
+    """awb:// / ssh:// 这类虚拟路径必须在桥这里就被挡下,而不是漏到 codex 那边报天书。"""
+    for bad in ("awb://default", "ssh://host/dir", "default", ""):
+        try:
+            codex_host.assert_workdir_within_operator("/data/operators/x", bad)
+        except CodexError as e:
+            assert e.code == "codex_workdir_unsupported", bad
+        else:  # pragma: no cover
+            raise AssertionError(f"应当拒绝: {bad!r}")
+
+
+def test_workdir_rejects_escape() -> None:
+    for bad in (
+        "/etc",
+        "/data/operators/other/workspaces/default",
+        "/data/operators/x/home/.xdt-server",
+        "/data/operators/x/workspaces/../home",
+    ):
+        try:
+            codex_host.assert_workdir_within_operator("/data/operators/x", bad)
+        except CodexError as e:
+            assert e.code == "codex_workdir_escape", bad
+        else:  # pragma: no cover
+            raise AssertionError(f"应当拒绝越界: {bad!r}")
+
+
+def test_check_frame_covers_cwd_and_workspace_roots() -> None:
+    for method in ("thread/start", "thread/resume"):
+        ok: dict[str, Any] = {
+            "id": 2,
+            "method": method,
+            "params": {
+                "cwd": "/data/operators/x/workspaces/default",
+                "runtimeWorkspaceRoots": ["/data/operators/x/workspaces/default"],
+            },
+        }
+        assert codex_host.check_workdir_frame(ok, "/data/operators/x") is True
+
+        # runtimeWorkspaceRoots 也要验 —— 只验 cwd 会留一条把别处目录挂进沙箱的口子
+        bad: dict[str, Any] = {
+            "id": 2,
+            "method": method,
+            "params": {
+                "cwd": "/data/operators/x/workspaces/default",
+                "runtimeWorkspaceRoots": ["/etc"],
+            },
+        }
+        try:
+            codex_host.check_workdir_frame(bad, "/data/operators/x")
+        except CodexError as e:
+            assert e.code == "codex_workdir_escape"
+        else:  # pragma: no cover
+            raise AssertionError("runtimeWorkspaceRoots 越界应当被拒")
+
+
+def test_check_frame_leaves_other_methods_alone() -> None:
+    """桥对 thread/start|resume 之外的方法仍是纯中继。"""
+    frame: dict[str, Any] = {"id": 3, "method": "turn/start", "params": {"threadId": "t"}}
+    assert codex_host.check_workdir_frame(frame, "/data/operators/x") is False
+
+
+def test_bridge_answers_bad_workdir_with_rpc_error_not_disconnect() -> None:
+    """越界要回 JSON-RPC error，不能闷掉连接。
+
+    直接断连的话桌面只看到 socket 掉线，日志里看不出是路径的问题——这正是
+    这次排查花掉最多时间的那种失败形态。
+    """
+    import inspect
+
+    src = inspect.getsource(CodexHost.bridge_websocket)
+    assert "check_workdir_frame" in src, "桥必须接上工作目录门禁"
+    assert "-32602" in src, "越界要回 JSON-RPC error 给桌面"

@@ -44,6 +44,7 @@ guesses — see the handoff report for the full trail):
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -133,6 +134,56 @@ class CodexError(RuntimeError):
     def __init__(self, message: str, code: str = "codex_error") -> None:
         super().__init__(message)
         self.code = code
+
+
+#: 带工作目录、需要校验的入站方法。codex 只认绝对路径（虚拟路径会让它回
+#: ``-32600 AbsolutePathBuf deserialized without a base path``），路径由桌面侧的
+#: ``resolveAwbWorkspacePath`` 解出来——那边知道 ``awb://`` / ``ssh://`` 各自对应哪个
+#: 工作区，也负责给 ``ssh://`` 项目建 scratch 工作区。桥这边只管一件事：**确认它没
+#: 越出这个 operator 的工作区根**。桥是 operator 送进来的东西，不验等于让改过的
+#: 客户端自己点名 cwd。
+_WORKDIR_METHODS = ("thread/start", "thread/resume")
+
+
+def assert_workdir_within_operator(personal_root: Path | str, workdir: str) -> None:
+    """确认 ``workdir`` 落在 ``<personal_root>/workspaces/`` 里，否则抛 CodexError。"""
+    raw = (workdir or "").strip()
+    workspaces_root = (Path(personal_root) / "workspaces").resolve()
+    if not raw.startswith("/"):
+        raise CodexError(
+            f"codex workdir must be an absolute path under the operator workspace root, "
+            f"got: {raw[:120]!r}",
+            "codex_workdir_unsupported",
+        )
+    try:
+        Path(raw).resolve().relative_to(workspaces_root)
+    except ValueError as error:
+        raise CodexError(
+            f"codex workdir escapes the operator workspace root: {raw[:120]!r}",
+            "codex_workdir_escape",
+        ) from error
+
+
+def check_workdir_frame(frame: dict[str, Any], personal_root: Path | str) -> bool:
+    """校验一帧 JSON-RPC 里的 ``cwd`` / ``runtimeWorkspaceRoots``。
+
+    返回是否校验过（即这帧是否带工作目录）。非 thread/start|resume 的帧返回
+    False——桥对其余方法仍是纯中继。
+    """
+    if frame.get("method") not in _WORKDIR_METHODS:
+        return False
+    params = frame.get("params")
+    if not isinstance(params, dict):
+        return False
+    checked = False
+    if isinstance(params.get("cwd"), str):
+        assert_workdir_within_operator(personal_root, params["cwd"])
+        checked = True
+    for root in params.get("runtimeWorkspaceRoots") or []:
+        if isinstance(root, str):
+            assert_workdir_within_operator(personal_root, root)
+            checked = True
+    return checked
 
 
 def _is_unix_socket_available() -> bool:
@@ -526,6 +577,38 @@ class CodexHost:
         except Exception as e:  # noqa: BLE001 — surfaced as CodexError; caller (app.py) closes the WS
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 
+        async def send_text_upstream(text: str) -> None:
+            """把一行入站文本转给 codex，thread/start|resume 先校验工作目录。
+
+            越界就回一条 JSON-RPC error 给桌面并**不**转发。直接断连的话桌面
+            只看到 socket 掉线，排查时看不出是路径的问题。
+            """
+            try:
+                frame = json.loads(text)
+            except (ValueError, TypeError):
+                await inner.send(text)
+                return
+            if not isinstance(frame, dict):
+                await inner.send(text)
+                return
+            try:
+                check_workdir_frame(frame, operator.personal_root)
+            except CodexError as error:
+                request_id = frame.get("id")
+                if request_id is None:
+                    raise
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "id": request_id,
+                            "error": {"code": -32602, "message": str(error), "data": {"code": error.code}},
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                return
+            await inner.send(text)
+
         async def ws_to_socket() -> None:
             try:
                 while True:
@@ -534,7 +617,7 @@ class CodexHost:
                     if kind == "websocket.disconnect":
                         break
                     if kind == "websocket.receive" and message.get("text") is not None:
-                        await inner.send(message["text"])
+                        await send_text_upstream(message["text"])
                     elif message.get("bytes") is not None:
                         await inner.send(message["bytes"])
             except (asyncio.CancelledError, ConnectionError, OSError, ConnectionClosed):

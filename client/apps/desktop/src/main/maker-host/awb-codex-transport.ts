@@ -19,15 +19,21 @@
  * 只读了 ccBridge.ts 的写法, 未改动该文件。
  *
  * 协议本身 (thread/start / item/updated / ...) 由 maker-core 的 codex client 在
- * transport 之上说话, 这层只搬 NDJSON 字节, 不解析 method、不做 cwd/MCP 改写 ——
- * `getRemoteCodexTransport(remoteHostId)` 只拿得到 remoteHostId, 没有 per-session
- * 上下文, session 级别的 cwd 解析 / MCP 注入不属于这一层 (见 codex-cc.ts 的
- * `resolveAwbWorkspacePath` / `openAwbCodexSession`, 留给上游调用方在构造
- * `opts.workingDir` 时使用)。
+ * transport 之上说话, 这层基本只搬 NDJSON 字节。**唯一的例外是工作目录**:
+ * thread/start / thread/resume 的 `cwd` 与 `runtimeWorkspaceRoots` 带的是桌面口径的
+ * `awb://<工作区>` / `ssh://host/dir`, 而 codex 只认绝对路径 —— 原样发过去它回
+ * `-32600 Invalid request: AbsolutePathBuf deserialized without a base path`,
+ * 桌面一条消息都发不出去 (实测: LAZY_CREATE_FAILED / thread/start failed)。
+ *
+ * 为什么翻在这一层: `getRemoteCodexTransport(remoteHostId)` 拿不到 per-session 上下文,
+ * 但**帧本身**带着 cwd, 而且这里正是「桌面口径 → Server 口径」的协议边界, 与 Server
+ * 侧桥的越界校验 (`codex_host.check_workdir_frame`) 一一对应。换成改
+ * `opts.workingDir` 会波及附件目录、MCP 代理门禁等一大票按 `awb://` 判的地方。
  */
 
 import { readAwbSessionCredentials } from '../awb/store.js';
 import { refreshAwbSession } from '../awb/controlPlane.js';
+import { resolveAwbWorkspacePath } from './awb-cc.js';
 
 import type {
   CodexAppServerCloseHandler as CloseHandler,
@@ -67,6 +73,45 @@ type State = 'connecting' | 'open' | 'closed';
 
 const DEFAULT_READY_TIMEOUT_MS = 20_000;
 
+/** 带工作目录、需要翻译的出站方法。其余方法原样搬字节。 */
+const WORKDIR_METHODS = new Set(['thread/start', 'thread/resume']);
+
+/**
+ * 把一行出站 NDJSON 里的 `cwd` / `runtimeWorkspaceRoots` 从桌面口径翻成 Server 上的
+ * 真实绝对路径。不是这两个方法、或解析不出 JSON，就原样返回。
+ *
+ * `resolveAwbWorkspacePath` 同时吃 `awb://<ws>[/rel]` 与 `ssh://host/dir`（后者会先
+ * 确保 scratch 工作区存在），所以 SSH 项目与 AWB 项目走同一条路 —— 只判 `awb://`
+ * 会把 SSH 项目整类漏掉。
+ */
+export async function translateWorkdirLine(line: string): Promise<string> {
+  let frame: unknown;
+  try {
+    frame = JSON.parse(line);
+  } catch {
+    return line;
+  }
+  if (!frame || typeof frame !== 'object') return line;
+  const f = frame as { method?: unknown; params?: unknown };
+  if (typeof f.method !== 'string' || !WORKDIR_METHODS.has(f.method)) return line;
+  const params = f.params;
+  if (!params || typeof params !== 'object') return line;
+  const p = params as { cwd?: unknown; runtimeWorkspaceRoots?: unknown };
+
+  let changed = false;
+  if (typeof p.cwd === 'string') {
+    p.cwd = await resolveAwbWorkspacePath(p.cwd);
+    changed = true;
+  }
+  if (Array.isArray(p.runtimeWorkspaceRoots)) {
+    p.runtimeWorkspaceRoots = await Promise.all(
+      p.runtimeWorkspaceRoots.map((r) => (typeof r === 'string' ? resolveAwbWorkspacePath(r) : r)),
+    );
+    changed = true;
+  }
+  return changed ? JSON.stringify(frame) : line;
+}
+
 /**
  * 同步返回一个 Transport (state='connecting'); WS 连接 + 鉴权在后台跑,成功后
  * 翻 state='open' 并 drain pendingWrites,失败则 fireClose。
@@ -82,6 +127,9 @@ export function createAwbCodexTransport(opts: AwbCodexTransportOptions): Transpo
 
   let state: State = 'connecting';
   let ws: WsLike | null = null;
+  /** 跨 await 读 state。直接读会被 TS 按同函数内的前一次判断收窄——而 state 是被
+   *  别的闭包(fireClose / connect)改的,await 期间完全可能已经变了。 */
+  const currentState = (): State => state;
 
   const fireClose = (reason: string): void => {
     if (state === 'closed') return;
@@ -196,11 +244,18 @@ export function createAwbCodexTransport(opts: AwbCodexTransportOptions): Transpo
   });
 
   return {
-    writeLine(line: string): Promise<void> {
+    async writeLine(raw: string): Promise<void> {
       if (state === 'closed') {
-        return Promise.reject(new Error('AwbCodexTransport.writeLine after close'));
+        throw new Error('AwbCodexTransport.writeLine after close');
       }
-      if (state === 'connecting') {
+      // 翻译放在排队之前:thread/start 恰恰是连上之后的第一帧,常在 connecting
+      // 阶段就排进 pendingWrites,翻在 drain 那侧会漏掉它。
+      const line = await translateWorkdirLine(raw);
+      // await 期间可能已经断了 —— 重新判一次,不要往死掉的 socket 上写。
+      if (currentState() === 'closed') {
+        throw new Error('AwbCodexTransport.writeLine after close');
+      }
+      if (currentState() === 'connecting') {
         return new Promise<void>((resolve, reject) => {
           pendingWrites.push({ line, resolve, reject });
         });
