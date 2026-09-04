@@ -32,7 +32,7 @@ import type { LiziMcpProvider } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider, type OrcaBridgeMcpDeps } from '@cindy/orca-workflow';
 import { LspServerPool, type IOSSimulatorMcpCallContext } from '@cindy/mcps';
 
-import { isAwbBackedWorkdir } from '../../shared/awbProfile.js';
+import { isAwbBackedSession, isAwbBackedWorkdir, isAwbRemoteHostId } from '../../shared/awbProfile.js';
 import { createMessage } from '../localDb/ipc/messages.js';
 import { getWorkerLink, updateWorkerStatus } from '../localDb/orcaTeamStore.js';
 import { cleanupSessionTempAttachments } from '../maker-ipc/normalizeAttachments.js';
@@ -73,6 +73,8 @@ import { desktopMakerLogger } from './logger-adapter.js';
 import { resolveSessionCcDebugFile } from '../logger.js';
 import { resetProviderModelAutoRefreshCooldowns } from './provider-model-auto-refresh.js';
 import { createSshDaemonTransport } from './codex-remote-transport.js';
+import { createAwbCodexTransport } from './awb-codex-transport.js';
+import { resolveAwbCodexProxyActive } from './codex-cc.js';
 import { getRemoteSshPool } from '../remote-ssh/index.js';
 import { getRemoteAgentProxyEnv, reconcileCodexAgentProxyEnv } from '../remote-ssh/agent-proxy.js';
 import { openCcManagerSession } from './cc-manager-client.js';
@@ -170,7 +172,7 @@ import {
   getCodexExtraSpawnConfig,
   registerCodexMcpThreadContext,
   setCodexEnvironmentShutdownHook,
-  unregisterCodexMcpThreadContext,
+  unregisterCodexMcpThreadContext as unregisterCodexMcpThreadContextImpl,
 } from '../mcp-integrations/codexEnvironment.js';
 import type { CodexHttpBridge } from '../mcp-integrations/codexHttpBridge.js';
 import { setRemoteMcpBridgeTokenRotatedHook } from '../mcp-integrations/remoteMcpBridgeToken.js';
@@ -396,6 +398,84 @@ export function refreshProviderAccessAfterAuthChange(): void {
  * api_key 变更时 dispose 重建 app-server。getMaker() 构造后回填,resetMaker() 清空。
  */
 let _codexAgent: CodexAgent | null = null;
+/**
+ * 决策 7: threadId → 该 thread 是否 AWB-backed (awb:// 或 ssh:// project)。
+ *
+ * `prepareCodexResumeSession` 的钩子签名只有 `(threadId: string)`(maker-core
+ * base-agent.ts, 不在本组 scope 改), 单靠 threadId 判不出 AWB-backed —— 借道
+ * `registerCodexMcpThreadContext` 钩子, 它在 thread 创建时**同时**拿到
+ * threadId + workingDir + remoteHostId, 在这里记一笔供 prepareCodexResumeSession
+ * 之后查。`unregisterCodexMcpThreadContext` 时对称清掉, 避免无界增长。
+ *
+ * 用途: prepareExternalCodexSessionForResume 只认桌面本机的 getDesktopCodexHome(),
+ * AWB thread 的 rollout 只存在于 Server 的 $CODEX_HOME/sessions/(契约 §1),
+ * 桌面本机搜索注定找不到——现状是搜一圈静默返回 undefined。查到 AWB-backed 后
+ * 直接跳过这次搜索, 把"静默找不到"换成"明确记日志跳过", 语义上等价于
+ * "AWB 会话的落点就是 Server 自己的 $CODEX_HOME, 桌面侧无需 prepare"。
+ *
+ * 局限(如实记录, 不是本次改动能解决的): `forkSdkSession`(唯一真正调用
+ * prepareCodexResumeSession 的路径, `agents/codex/index.ts:11281`)对**任何**
+ * thread 都用桌面本机的一次性 host(`getHost(undefined, ...)`, 不看
+ * remoteHostId)。AWB thread 的 rollout 只存在于 Server, 桌面本机 fork 依然会
+ * 在 thread/fork RPC 那步失败——这个改动只保证 prepare 阶段不做无意义/可能
+ * 误导的桌面本机搜索, 不能让"fork 一个 AWB 会话的消息"整体跑通, 那需要
+ * maker-core 层面让 fork 也走远端 host, 不在本组 scope。
+ */
+const codexThreadAwbBacked = new Map<string, boolean>();
+
+/** 供 registerCodexMcpThreadContext 钩子调用 —— 记录一个 thread 是否 AWB-backed。 */
+export function markCodexThreadAwbBacked(
+  threadId: string,
+  workingDir: string | undefined,
+  remoteHostId: string | undefined,
+): void {
+  codexThreadAwbBacked.set(threadId, isAwbBackedSession(workingDir, remoteHostId));
+}
+
+/** 供 unregisterCodexMcpThreadContext 钩子调用 —— 对称清掉, 防止无界增长。 */
+export function clearCodexThreadAwbBacked(threadId: string): void {
+  codexThreadAwbBacked.delete(threadId);
+}
+
+/** 供 prepareCodexResumeSession 包装用 —— 未见过的 threadId 一律当非 AWB(不改变现状)。 */
+export function isCodexThreadAwbBacked(threadId: string): boolean {
+  return codexThreadAwbBacked.get(threadId) === true;
+}
+
+/**
+ * codex 远端 transport 路由判据: AWB-backed (含 awb:// 工作区与 ssh://project 两种)
+ * 与「上游原生 SSH remote host」二选一。契约红线: 不能写字面量比较 remoteHostId,
+ * 必须走判据函数。
+ *
+ * 判据抄 remote-claude-route.ts 的 resolveRemoteClaudeRoute (`:83-87`), 而不是只判
+ * `isAwbRemoteHostId`:`getRemoteCodexTransport(remoteHostId)` 只拿得到这一个参数,
+ * 没有 workingDir, 但 ssh://project 会话的 remoteHostId 是真实 ssh host id、不是
+ * 'awb', 单判 isAwbRemoteHostId 会把这一整类漏判成"上游原生 SSH"落进
+ * getRemoteSshPool() —— 而**产品模式下那个池子查不到**: pool 是从桌面本机
+ * `~/.ssh/config` hydrate 的(remote-ssh/index.ts), 产品模式下用户添加 SSH host
+ * 走的是 `AwbRemoteHostsSection`, 读写的是 Server 当前 operator 的 `$HOME/.ssh`
+ * (AWB-隐藏清单.md), 两边对不上号, 查不到直接 fail-loud「not found in pool」。
+ *
+ * 所以不需要 workingDir: 产品模式这个维度就足够区分 —— 产品模式下任何非空
+ * remoteHostId 都只可能来自 Server 侧的 SSH host 配置, 一律按 AWB-backed 处理;
+ * 非产品模式(上游原生桌面, 没有 AWB 概念)才真正对应 pool 里那台机器, 保持
+ * 落 SSH pool 分支不变。见 CLAUDE.md「SSH 项目也是 AWB 项目」。导出供测试直接
+ * 覆盖 awb:// 与 ssh://project 两种工作目录对应的 remoteHostId 取值。
+ */
+export function isAwbCodexRemoteHost(remoteHostId: string): boolean {
+  return isAwbRemoteHostId(remoteHostId) || (isAwbProductModeEnabled() && Boolean(remoteHostId));
+}
+
+/**
+ * `prepareCodexExtraSpawnConfig` 的 `codexProxyActive` 判据: AWB-backed 时查
+ * Server per-operator proxy 的真实状态(§4.5 决策 3), 真实 SSH remote host 恒
+ * false(那条 proxy 概念还没搬过去, 维持改动前行为)。导出供测试直接覆盖两条
+ * 分支, 不用真的起一个 Maker。
+ */
+export async function resolveCodexRemoteProxyActive(remoteHostId: string): Promise<boolean> {
+  if (!isAwbCodexRemoteHost(remoteHostId)) return false;
+  return resolveAwbCodexProxyActive();
+}
 /**
  * 桌面 MCP providers 的模块级引用 —— 供 ensureCodexMcpBridgeStartedForRemote()
  * 在远端 Claude / AWB helper 与远端 Codex daemon 注入链路里懒启动 HTTP bridge。
@@ -1345,10 +1425,19 @@ export function getMaker(): Maker {
             // The remote daemon owns its own CODEX_HOME and Chrome companion.
             // Do not let the local Desktop platform or local companion probe
             // disable a remote runtime that is already configured there.
+            //
+            // codexProxyActive 曾经对任何 remoteHostId 硬编码 false —— 对真实 SSH
+            // remote host 是对的(那条 proxy 概念还没搬过去), 但对 AWB 是错的:
+            // AWB 下 codex 的出口 proxy per-operator 起在 Server 上(§4.5 决策 3),
+            // 硬按 false 会让 maker-core 侧 `!remoteHostId` 那个旧判断即使去掉也是
+            // no-op —— 桌面这边先把它按死了。这里只查"活不活"这一个布尔值, 不拼
+            // `-c model_providers.*` 参数(那些到不了远端 daemon, extraArgs 在远程
+            // transport 分支整段不消费, 必须由 Server spawn 时写进 config.toml)。
+            const codexProxyActive = await resolveCodexRemoteProxyActive(ctx.remoteHostId);
             return {
               extraArgs: [],
               extraEnv: {},
-              codexProxyActive: false,
+              codexProxyActive,
               codexBrowserUseAvailable: true,
             };
           }
@@ -1503,6 +1592,9 @@ export function getMaker(): Maker {
           const disabledPluginIds =
             readDisabledBuiltinPluginIds(vendorOptions) ??
             getPluginRegistry().getDisabledRuntimePluginIds(workingDir);
+          // 决策 7 的 AWB-backed 记账, 与 registerCodexMcpThreadContext 同一时刻
+          // 拿到 workingDir + remoteHostId, 见 codexThreadAwbBacked 注释。
+          markCodexThreadAwbBacked(threadId, workingDir, remoteHostId);
           registerCodexMcpThreadContext(threadId, {
             agentKind: 'codex',
             sessionId,
@@ -1518,8 +1610,23 @@ export function getMaker(): Maker {
             },
           });
         },
-        unregisterCodexMcpThreadContext,
-        prepareCodexResumeSession: prepareExternalCodexSessionForResume,
+        unregisterCodexMcpThreadContext: (threadId, expectedSessionInstanceId) => {
+          clearCodexThreadAwbBacked(threadId);
+          unregisterCodexMcpThreadContextImpl(threadId, expectedSessionInstanceId);
+        },
+        prepareCodexResumeSession: async (threadId) => {
+          if (isCodexThreadAwbBacked(threadId)) {
+            // AWB thread 的 rollout 只在 Server 的 $CODEX_HOME/sessions/ 落地
+            // (契约 §1), 桌面本机没有对应文件可 prepare —— 跳过搜索, 明确记日志
+            // 而不是让 prepareExternalCodexSessionForResume 静默搜一圈找不到。
+            desktopMakerLogger.debug(
+              'codex resume prepare skipped: AWB-backed thread lands on Server $CODEX_HOME',
+              { threadId },
+            );
+            return undefined;
+          }
+          return prepareExternalCodexSessionForResume(threadId);
+        },
         registerCodexSystemPromptForThread: ({ sessionId, threadId, text }) =>
           registerCodexProxyComposed(sessionId, threadId, text),
         armCodexHttpRecovery,
@@ -1540,11 +1647,17 @@ export function getMaker(): Maker {
         // 详见 AgentDeps.getMcpToolApprovalPolicy。
         getMcpToolApprovalPolicy: getDesktopMcpToolApprovalPolicy,
         getMcpToolApprovalPresentation: getDesktopMcpToolApprovalPresentation,
-        // 远端 Codex (P2): 给 session 标 remoteHostId 的, CodexAgent 通过这个钩子拿
-        // 远端 transport — SSH 连接已有 ConnectionPool (remote-ssh feature 起的) 管,
-        // 这里包一层把 RemoteHost + SshDaemonTransport 装起来。
+        // 远端 Codex: 给 session 标 remoteHostId 的, CodexAgent 通过这个钩子拿远端
+        // transport。两条路由(判据见 isAwbCodexRemoteHost, 抄 remote-claude-route.ts):
+        //   - AWB-backed (awb:// 工作区, 或产品模式下的任何 ssh://project):
+        //     Beatrice Server 的 /codex-app-server WS 桥(契约 §4), createAwbCodexTransport。
+        //   - 上游原生 SSH remote host(非产品模式): ConnectionPool (remote-ssh
+        //     feature 起的) 管的 RemoteHost + SshDaemonTransport, 逻辑不变。
         // 远端机器没在 pool / 未连接 → 抛错, CodexAgent 把它当 startSession 失败传上去。
         getRemoteCodexTransport: (remoteHostId) => {
+          if (isAwbCodexRemoteHost(remoteHostId)) {
+            return createAwbCodexTransport({ logger: desktopMakerLogger });
+          }
           const remoteHost = getRemoteSshPool().get(remoteHostId);
           if (!remoteHost) {
             throw new Error(

@@ -69,17 +69,19 @@ const DEFAULT_CLAUDE_BIN = '/usr/bin/claude';
  * it reads only that user's $HOME/.ssh. `node` is the cc-mgr node (on PATH in
  * the sandbox).
  */
-const BEATRICE_SSH_MCP_SERVER = 'beatrice_ssh';
-const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
-const BEATRICE_SSH_NODE_BIN = 'node';
+// 下面这组 bundle 路径常量导出给 codex-cc.ts 复用(契约 §11:MCP 供给投递机制对两个
+// 引擎完全共用,路径统一在 /opt/awb/cc-mgr/) —— 不要在 codex-cc.ts 里重抄一份字面量。
+export const BEATRICE_SSH_MCP_SERVER = 'beatrice_ssh';
+export const BEATRICE_SSH_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-ssh.cjs';
+export const BEATRICE_SSH_NODE_BIN = 'node';
 
 /**
  * beatrice_issue MCP bundle:与 beatrice_ssh 同侧投递(镜像内 /opt/awb/cc-mgr/)。
  * server 名从 @cindy/maker-cc-manager 取 —— daemon 按同一个常量给它注入回连坐标,
  * 两边必须同名。
  */
-const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
-const BEATRICE_HELPER_NODE_BIN = 'node';
+export const BEATRICE_HELPER_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-helper.cjs';
+export const BEATRICE_HELPER_NODE_BIN = 'node';
 
 /**
  * 桌面能力型 MCP 的透传 bundle:同样投在 /opt/awb/cc-mgr/,但它比 helper 更彻底
@@ -87,11 +89,11 @@ const BEATRICE_HELPER_NODE_BIN = 'node';
  * 屏幕、鼠标都在用户那台电脑上)。同一份 bundle 按 `--server` 决定代理谁,
  * server 名与本机会话逐字相同,工具全名因此不变。
  */
-const BEATRICE_PROXY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs';
-const BEATRICE_PROXY_NODE_BIN = 'node';
+export const BEATRICE_PROXY_BUNDLE_PATH = '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs';
+export const BEATRICE_PROXY_NODE_BIN = 'node';
 
 /** 可透传回桌面的能力。加新能力时这里和协议的 CALLBACK_MCP_SERVERS 一起改。 */
-const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
+export const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_BROWSER_MCP_SERVER,
   BEATRICE_COMPUTER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
@@ -101,7 +103,12 @@ const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_DOCS_MCP_SERVER,
 ];
 
-function requireAwbClient(): AwbHttpClient {
+/**
+ * Exported for codex-cc.ts: codex's AWB glue needs the same `agent_capabilities`
+ * / `workspace_get` RPC client, and awb-cc.ts is its one canonical home (avoid a
+ * second copy of the "no session configured" error shape).
+ */
+export function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
   if (!p) throw new AwbHttpError('AWB session not configured', 'not_configured');
   return createAwbNodeClient();
@@ -174,8 +181,11 @@ function appendToSystemPrompt(existing: unknown, note: string): unknown {
  * the cc-mgr daemon needs as the SDK `cwd`. A worktree session's workingDir is
  * `awb://<ws>/.cindy-worktrees/<name>` — the daemon must land inside that
  * worktree so agent edits stay isolated.
+ *
+ * Exported (engine-agnostic — 契约 §5): codex-cc.ts imports this exact function
+ * instead of re-implementing `awb://` / `ssh://` → real-path resolution.
  */
-async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<string> {
+export async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<string> {
   if (cwd?.startsWith('ssh://')) {
     const scratch = sshScratchWorkspaceName(cwd);
     const { awbEnsureWorkspaceNamed } = await import('../awb/fsBridge.js');
@@ -483,6 +493,10 @@ export async function openAwbCcQueryFactory(opts: {
       const { submitGithubIssueForSession } = await import('../github-issue/index.js');
       return submitGithubIssueForSession({
         sessionId: params.sessionId,
+        // 这里恒为 'claude-code' 是正确的, 不是漏参数化: onIssueSubmit 是 cc-mgr
+        // WS 协议的 reverse-RPC handler, 本函数(openAwbCcQueryFactory)只服务 Claude
+        // 会话。Codex 走独立协议 (app-server), 没有等价的 reverse-RPC 通道可以
+        // 落到这个 handler 上 —— 见 codex-cc.ts 头部注释。
         agentKind: 'claude-code',
         workingDir: cwd || '',
         title: params.title,

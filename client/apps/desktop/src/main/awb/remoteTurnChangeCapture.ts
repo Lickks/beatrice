@@ -23,7 +23,7 @@ import {
   ingestRemoteTurnChangeSet,
   type TurnChangeSetWorkspaceLease,
 } from '../turn-change-set/store.js';
-import type { TurnChangeIncompleteReason } from '../../shared/turnChangeSet.js';
+import type { TurnChangeIncompleteReason, TurnChangeProvider } from '../../shared/turnChangeSet.js';
 import { TURN_CHANGE_SET_MAX_DIFF_BYTES } from '../../shared/turnChangeSet.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
 import { awbAttachmentWorkdir, resolveAwbBackedWorkdir } from '../../shared/awbProfile.js';
@@ -52,6 +52,8 @@ interface PendingAwbCapture {
   workdir: string;
   workspaceName: string;
   anchorClientId: string;
+  /** 落 turn_change_sets 的 provider 归属; 缺省 'claude-code' (调用方尚未改造前的既有行为)。 */
+  agentKind: TurnChangeProvider;
   createdAt: number;
   generation: number;
   credentialsContext: AwbCredentialsContext;
@@ -151,6 +153,12 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   sessionId: string;
   workDir: string | null | undefined;
   anchorClientId: string;
+  /**
+   * 本次改动集归属的 agent。可选、缺省 'claude-code' —— 现有调用方 (maker-ipc/
+   * register.ts) 还没有按 agentKind 分流, 补这个字段是给 codex 接线时用的,
+   * 不改变任何既有 Claude 会话的行为。
+   */
+  agentKind?: TurnChangeProvider;
 }): Promise<void> {
   const workdir = resolveAwbBackedWorkdir(opts.workDir);
   const credentials = readAwbSessionCredentials();
@@ -189,6 +197,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
     workdir,
     workspaceName: parseAwbWorkdir(workdir),
     anchorClientId: opts.anchorClientId,
+    agentKind: opts.agentKind ?? 'claude-code',
     createdAt: Date.now(),
     generation,
     credentialsContext,
@@ -354,7 +363,7 @@ export async function finalizeAwbRemoteTurnChangeCapture(
     await ingestRemoteTurnChangeSet({
       sessionId,
       anchorClientId: pending.anchorClientId,
-      provider: 'claude-code',
+      provider: pending.agentKind,
       providerTurnId: providerTurnId ?? null,
       cwd: pending.workdir,
       createdAt: pending.createdAt,
