@@ -56,7 +56,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
-from awb_common.isolation import build_child_env, ensure_os_tree, spawn_as_operator
+from awb_common.engine import codex_auth
+from awb_common.engine.gateway_proxy import ensure_codex_proxy_for_operator
+from awb_common.isolation import (
+    build_child_env,
+    ensure_os_tree,
+    operator_identity,
+    spawn_as_operator,
+)
 from awb_common.store import Operator
 
 if TYPE_CHECKING:
@@ -311,6 +318,34 @@ class CodexHost:
         ensure_os_tree(op, self._settings)
         child_env = self._build_daemon_env(op, operator_id)
 
+        # 凭证与 provider 锁：每次 spawn 前把该 operator 的 auth.json / config.toml
+        # 按当前 engine_auth 模式写到平台侧（operator 树之外），再用 ro-bind 覆盖进
+        # $CODEX_HOME。
+        #
+        # 这两步缺一不可，而且**不能靠文件权限代替**：$CODEX_HOME 必须归 operator
+        # （codex 每轮要在顶层写十几项，只读会让它自己起不来），而 unlink 只看目录
+        # 写权限——放在里面的文件不管什么 mode，operator 都能删掉重写。实测过：
+        # 不挂 ro-bind 时 operator 能直接改 config.toml 换 provider、能写自己的
+        # auth.json，平台计量就绕过去了。
+        ident = operator_identity(op, self._settings)
+        gateway_url = None
+        proxy = ensure_codex_proxy_for_operator(operator_id)
+        if proxy is not None:
+            gateway_url = proxy.listen_url
+        codex_auth.sync_credentials_for_operator(
+            operator_id, gid=ident.unix_gid, gateway_base_url=gateway_url
+        )
+        ro_bind_pairs = codex_auth.extra_ro_bind_pairs_for_operator(
+            Path(op.personal_root), operator_id
+        )
+        if not ro_bind_pairs:
+            # 走到这里说明 sync 没落下任何可挂的文件——继续 spawn 等于让 codex
+            # 跑在一份 operator 自己可改的 config 上，计量闸形同虚设。宁可起不来。
+            raise CodexError(
+                "codex 凭证锁未就绪：没有可 ro-bind 的 config.toml / auth.json，拒绝 spawn",
+                "codex_credential_lock_missing",
+            )
+
         try:
             proc = spawn_as_operator(
                 self._settings,
@@ -322,6 +357,7 @@ class CodexHost:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 extra_ro_binds=[_CODEX_INSTALL_ROOT],
+                extra_ro_bind_pairs=ro_bind_pairs,
             )
         except Exception as e:
             log_handle.close()
