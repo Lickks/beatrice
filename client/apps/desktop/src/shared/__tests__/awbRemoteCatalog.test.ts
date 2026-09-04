@@ -1,3 +1,4 @@
+import { connectedProvidersForAgent } from '@cindy/model-providers';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -189,6 +190,18 @@ describe('awbRemoteCatalog', () => {
     expect(claude.routing['claude-code']?.wireProtocol).toBe('anthropic-messages');
     expect(claude.logoKind).toBe('anthropic');
     expect(claude.models.codex).toBeUndefined();
+  });
+
+  // 界面上「暂无可用来源」的判据就是 connectedProvidersForAgent 返回空。直接钉住
+  // 这条链路，而不是只断言合成来源的字段 —— 字段对了但判定不认，用户看到的还是空态。
+  it('the synthetic provider passes the model selector source gate', () => {
+    const codex = buildAwbProviderView([{ id: 'gpt-5.4' }], 'codex');
+    const claude = buildAwbProviderView([{ id: 'claude-opus-5' }], 'claude-code');
+    expect(connectedProvidersForAgent([codex], 'codex')).toHaveLength(1);
+    expect(connectedProvidersForAgent([claude], 'claude-code')).toHaveLength(1);
+    // 互不冒充。
+    expect(connectedProvidersForAgent([codex], 'claude-code')).toHaveLength(0);
+    expect(connectedProvidersForAgent([claude], 'codex')).toHaveLength(0);
   });
 
   it('rejects engines the Server has no catalog for', () => {
