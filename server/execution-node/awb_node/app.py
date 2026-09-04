@@ -148,7 +148,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
     term_host = TermHost(settings, store)
     platset.apply_live(settings=settings)
     watch_host = WorkspaceWatchHost()
-    router = RpcRouter(store, ccmgr=ccmgr, settings=settings)
+    router = RpcRouter(store, ccmgr=ccmgr, codex=codex_host, settings=settings)
     resources = ResourceSnapshotService(store, settings, ccmgr, codex=codex_host)
     projections = UserProjectionStore(store, settings.data_dir / "user-projections.json")
     admin = AdminService(

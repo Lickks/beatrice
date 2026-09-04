@@ -42,10 +42,12 @@ class RpcRouter:
         store: Store,
         ccmgr: CcMgrHost | None = None,
         *,
+        codex: Any | None = None,
         settings: Any | None = None,
     ) -> None:
         self.store = store
         self.ccmgr = ccmgr
+        self.codex = codex
         self.settings = settings
         if self.settings is None:
             from awb_common.config import Settings
@@ -129,6 +131,7 @@ class RpcRouter:
             "agent_capabilities": self.agent_capabilities,
             "ccmgr_status": self.ccmgr_status,
             "ccmgr_ensure": self.ccmgr_ensure,
+            "codex_status": self.codex_status,
         }
     def set_ccmgr(self, ccmgr: CcMgrHost) -> None:
         self.ccmgr = ccmgr
@@ -1826,6 +1829,21 @@ class RpcRouter:
         require_operator(ctx)
         assert ctx.operator is not None
         return self.ccmgr.status(ctx.operator.id)
+
+    def codex_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """codex daemon 状态，与 ccmgr_status 同形、同鉴权口径。
+
+        operator 身份只看得到自己那一个 daemon，admin 才拿全量——这条不是
+        对称性洁癖：少了它，operator 面能查 Claude daemon 却查不到 codex 的，
+        排查「会话起不来」时两个引擎的可观测性不对等。
+        """
+        if not self.codex:
+            raise RpcError("codex not configured", "codex_unavailable", 500)
+        if ctx.kind == "admin":
+            return self.codex.status()
+        require_operator(ctx)
+        assert ctx.operator is not None
+        return self.codex.status(ctx.operator.id)
 
     def ccmgr_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
