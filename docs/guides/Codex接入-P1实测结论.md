@@ -113,13 +113,83 @@ shell_snapshots/     skills/              state_5.sqlite       tmp/
 
 ---
 
+## 派生 auth.json 的字段规格：方案写错了
+
+方案 §1.2 / §3.4b 规定派生 auth.json「只写 `tokens.access_token` + `tokens.account_id`」。**实测这个形状 codex 解析不了**：
+
+```
+missing field `id_token` at line 1 column 68
+```
+
+三种 `sandbox_mode` 下一致，会话直接起不来。照方案字面实现，订阅模式 100% 跑不通。
+
+- 派生 auth.json **至少还要带 `tokens.id_token`**。
+- **完整的必需字段集本轮验不出来** —— 没有真实 ChatGPT 订阅账号，只能确认「缺 id_token 会被拒」，不能确认「补上 id_token 就够」。实现里把字段集写成显式白名单常量并注明这一点，收进未验清单。
+- 这个失败是 fail-loud 的（codex 打出明确错误行），**不要包起来**：不 try/except 吞掉，也不在解析失败时回退网关模式。
+
+「仍然禁止把平台那份整个 dump 过去」这条不变，白名单机制不变，只是白名单多一项。
+
+## codex 自带沙箱在 bwrap 内可用，不与外层打架
+
+接入前担心的一处：codex 在 Linux 上用 landlock/seccomp 自建沙箱，而我们让它跑在 bwrap 里，双层沙箱可能冲突。**实测三档全部按预期工作**：
+
+| `sandbox_mode` | 让它写一个文件 | 结果 |
+|---|---|---|
+| `read-only` | 拒绝，回「Cannot create files in this read-only workspace」 | 正确 |
+| `workspace-write` | 文件落盘，属主 = operator | 正确 |
+| `danger-full-access` | 文件落盘 | 正确 |
+
+所以 codex 的 approval policy + sandbox mode 那套权限档在 AWB 下是能用的，**不需要为了绕开嵌套沙箱强制 `danger-full-access`**。
+
+## 网关模式的 config.toml 实测可用形状
+
+以下这份已端到端出字（沙箱内、operator 身份、经网关）：
+
+```toml
+model = "gpt-5.4"
+model_provider = "awbgw"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+
+[model_providers.awbgw]
+name = "AWB Gateway"
+base_url = "<ANTHROPIC_BASE_URL>/v1"
+wire_api = "responses"
+env_key = "XDT_CODEX_API_KEY"
+```
+
+`base_url` 必须带 `/v1`；`wire_api` 必须是 `responses`。
+
+## app-server 的线上协议：真 WebSocket，不是裸 NDJSON
+
+`codex app-server --listen` 一个 flag 同时支持 `unix://PATH` 与 `ws://IP:PORT`，两种绑定共用同一个 WS server 实现。**unix socket 这条腿一样要走 HTTP Upgrade + RFC6455 帧**：直连发裸 NDJSON 的表现是「接受连接后立刻关闭、零字节返回」。
+
+对照证据：`client/apps/desktop/src/main/maker-host/codex-remote-transport.ts`（与上游 v0.1.66 零差异）在 SSH 路径上连到 `codex app-server proxy --sock` 的字节流之后，显式做了 `Sec-WebSocket-Key` / `computeWsAccept` 握手再发 JSON-RPC。
+
+stdio 模式（`--stdio`）则是裸 NDJSON，实测回帧（注意**没有 `jsonrpc` 字段**）：
+
+```json
+{"id":1,"result":{"userAgent":"…/0.145.0 (Debian 12.0.0; x86_64) …","codexHome":"/data/operators/<op>/home/.xdt-server/v1/codex-home","platformFamily":"unix","platformOs":"linux"}}
+```
+
+`result.codexHome` 可作「daemon 确实以该 operator 的 CODEX_HOME 起来了」的隔离证据。
+
+## 恒定的非致命告警，不要为它写兜底
+
+codex 每次启动都会打这两行之一，**都不影响运行**：
+
+```
+WARNING: proceeding, even though we could not create PATH aliases: Permission denied (os error 13)
+WARNING: failed to clean up stale arg0 temp dirs: Permission denied (os error 13)
+```
+
 ## 仍未实测（订阅模式，需要真实 ChatGPT 订阅账号）
 
 本轮全程使用**网关模式**。下列三项代码照方案写全，但**没有任何实测支撑，上线前必须补**：
 
 | # | 未验的东西 | 拿到订阅号后怎么补 |
 |---|---|---|
-| 1 | 只含 `access_token` + `account_id` 的派生 auth.json 能不能让 codex 真出字 | 按本文档 G1 的端到端跑法，把 provider 换成 `requires_openai_auth=true` 直连 `chatgpt.com/backend-api/codex` |
+| 1 | 派生 auth.json 的**完整必需字段集**。已确认缺 `id_token` 会被拒；**补上 `id_token` 之后是否就够，验不出来** | 按本文档 G1 的端到端跑法，把 provider 换成 `requires_openai_auth=true` 直连 `chatgpt.com/backend-api/codex`，逐字段试到能出字 |
 | 2 | codex 拿不到 refresh_token、又写不回 auth.json 时的失败方式（干净报错 / 崩溃 / 静默降级） | 用一张过期 access token 跑一轮，看是否是可识别的 401 |
 | 3 | 四个 sqlite 与 `logs_2.sqlite` 里会不会落凭证明文或请求体 | 真出字后 dump 这几个库检查 |
 
