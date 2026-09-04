@@ -7398,9 +7398,17 @@ export function ChatInput({
                     // session-agent-switch:已建会话提供显式两步引擎切换(列表顶部
                     // Claude/Codex 分段,先选 Agent 再选模型)。device-link 远程会话同样
                     // 支持(隧道到被控端执行,与手机端同一套 channel),入口按被控端能力位
-                    // 门控。草稿(无 sessionId)与 SSH 远程会话仍不传。
+                    // 门控。草稿(无 sessionId)仍不传。
+                    //
+                    // AWB-backed 会话(awb:// 工作区与 ssh:// 项目)必须放行:两个引擎都跑
+                    // 在同一台 Beatrice Server 上、共用同一个工作区,切引擎跟本机会话是
+                    // 同一件事。按 `!remoteHostId` 一刀切会把它们跟真·上游 SSH remote
+                    // 一起连坐掉——上游原生 SSH remote 才是另一套引擎生命周期,继续不支持。
                     agentSwitch={
-                      sessionId && vendorKey && !remoteHostId && sessionAgentSwitchSupported
+                      sessionId &&
+                      vendorKey &&
+                      (!remoteHostId || isAwbSession) &&
+                      sessionAgentSwitchSupported
                         ? {
                             currentVendor: vendorKey,
                             confirmBrowseSwitch: confirmAgentBrowseSwitch,
