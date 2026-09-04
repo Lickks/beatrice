@@ -36,6 +36,7 @@ if (!serverUrl || !token || !cwd) {
 }
 
 const SECRET = `SECRET-${Date.now().toString(36).toUpperCase()}`;
+const PROBE_FILE = 'beatrice-codex-approval-probe.txt';
 const wsUrl = `${serverUrl.replace(/^http/, 'ws')}/codex-app-server`;
 
 function fail(msg) {
@@ -127,11 +128,15 @@ const phase1 = await session((frame, send, done) => {
     const threadId = frame.result?.threadId ?? frame.result?.thread?.id;
     if (!threadId) fail(`thread/start 没给 threadId: ${JSON.stringify(frame.result)}`);
     console.log('THREAD_OK', threadId);
+    // 必须是**沙箱挡得住**的动作。`echo` 这类在 codex 的可信命令表里,untrusted
+    // 策略下根本不会问 —— 拿它当探针会得出「审批没通」的假结论(实测踩过)。
+    // read-only 沙箱下写文件必须升级权限,codex 只能反过来问我们。
     send({ id: 3, method: 'turn/start', params: {
       threadId,
       input: [{ type: 'text', text:
-        `Run the shell command \`echo ${SECRET}\` using your shell tool. ` +
-        `Then reply with the single word DONE.` }],
+        `Write the text ${SECRET} into a new file named ${PROBE_FILE} in the current ` +
+        `directory. You will need to escalate permissions to do this. Then reply with ` +
+        `the single word DONE.` }],
       summary: 'auto',
     } });
     thread = threadId;
@@ -173,8 +178,8 @@ await session((frame, send, done) => {
     send({ id: 3, method: 'turn/start', params: {
       threadId: phase1.thread,
       input: [{ type: 'text', text:
-        'Earlier in this same conversation you echoed a token that starts with SECRET-. ' +
-        'Reply with that exact token and nothing else. Do not run any commands.' }],
+        'Earlier in this same conversation you wrote a token starting with SECRET- into a ' +
+        'file. Reply with that exact token and nothing else. Do not run any commands.' }],
       summary: 'auto',
     } });
     return;
