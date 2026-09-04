@@ -12,7 +12,7 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.session.process_registry import ProcessRegistry  # noqa: E402
+from awb_node.session.process_registry import ProcessRegistry  # noqa: E402
 
 
 def _sleep_proc(duration: float = 5.0) -> subprocess.Popen:

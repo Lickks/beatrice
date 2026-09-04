@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.core.isolation import (
+from awb_common.isolation import (
     CLAUDE_HOME_LINKED_DIRS,
     _link_claude_home_customizations,
     claude_home_dir,

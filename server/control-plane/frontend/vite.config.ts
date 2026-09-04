@@ -1,0 +1,19 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import path from "node:path";
+
+export default defineConfig({
+  plugins: [react()],
+  base: "/admin/",
+  build: {
+    outDir: path.resolve(__dirname, "../awb_cp/static/admin"),
+    emptyOutDir: true,
+  },
+  server: {
+    port: 5179,
+    proxy: {
+      "/rpc": "http://127.0.0.1:8788",
+      "/health": "http://127.0.0.1:8788",
+    },
+  },
+});

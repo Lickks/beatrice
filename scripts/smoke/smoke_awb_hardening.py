@@ -13,12 +13,13 @@ import tempfile
 from pathlib import Path
 
 _SERVER = Path(__file__).resolve().parents[2] / "server"
-if str(_SERVER) not in sys.path:
-    sys.path.insert(0, str(_SERVER))
+for _p in (_SERVER / "shared", _SERVER / "control-plane", _SERVER / "execution-node", _SERVER / "tests"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
-from awb_server.app.main import create_app
-from awb_server.session.process_registry import ProcessRegistry
-from awb_server.test_mysql_util import settings_and_signer_for_test
+from awb_common.cli import create_app
+from awb_node.session.process_registry import ProcessRegistry
+from test_mysql_util import settings_and_signer_for_test
 
 
 def main() -> int:

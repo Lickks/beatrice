@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from awb_server.core.store import Store
+from awb_common.store import Store
 
 
 class _FakeCursor:

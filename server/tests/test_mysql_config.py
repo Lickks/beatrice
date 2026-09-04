@@ -3,9 +3,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from awb_server.core.config import load_settings
-from awb_server.core.control_store import ControlStore
-from awb_server.core.store import MysqlConfig, Store
+from awb_common.config import load_settings
+from awb_cp.control_store import ControlStore
+from awb_common.store import MysqlConfig, Store
 
 
 def test_create_database_defaults_false(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,7 +91,7 @@ def test_create_database_connection_keeps_tls_and_omits_schema(tmp_path: Path) -
     connection = MagicMock()
     connection.cursor.return_value.__enter__.return_value = MagicMock()
 
-    with patch("awb_server.core.control_store.pymysql.connect", return_value=connection) as connect:
+    with patch("awb_cp.control_store.pymysql.connect", return_value=connection) as connect:
         ControlStore._ensure_database(MagicMock(mysql=config))
 
     kwargs = connect.call_args.kwargs

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.git.git_status import (
+from awb_node.git.git_status import (
     collect_git_check_ignore,
     collect_git_status,
     merge_status_files,

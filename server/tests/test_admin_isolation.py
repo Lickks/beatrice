@@ -14,10 +14,10 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.admin.admin_service import AdminService  # noqa: E402
-from awb_server.core.config import Settings  # noqa: E402
-from awb_server.nodes.node_ops import NodeOperations, UserProjectionStore  # noqa: E402
-from awb_server.core.store import Store  # noqa: E402
+from awb_common.admin.admin_service import AdminService  # noqa: E402
+from awb_common.config import Settings  # noqa: E402
+from awb_common.node_ops import NodeOperations, UserProjectionStore  # noqa: E402
+from awb_common.store import Store  # noqa: E402
 from test_mysql_util import settings_for_test  # noqa: E402
 
 _lock = threading.Lock()
@@ -39,14 +39,14 @@ def _sandbox_provision(
     doctor_ok: bool = True,
 ):
     with (
-        mock.patch("awb_server.admin.admin_service.is_posix", return_value=True),
+        mock.patch("awb_common.admin.admin_service.is_posix", return_value=True),
         mock.patch(
-            "awb_server.admin.admin_service.ensure_unix_user",
+            "awb_common.admin.admin_service.ensure_unix_user",
             return_value=(user, uid, uid),
         ),
-        mock.patch("awb_server.admin.admin_service.repair_os_tree", return_value=None),
+        mock.patch("awb_common.admin.admin_service.repair_os_tree", return_value=None),
         mock.patch(
-            "awb_server.admin.admin_service.doctor_operator",
+            "awb_common.admin.admin_service.doctor_operator",
             return_value={"ok": doctor_ok, "checks": []},
         ),
     ):
@@ -73,7 +73,7 @@ def test_create_operator_always_provisions_sandbox() -> None:
 def test_create_operator_fails_closed_without_posix() -> None:
     with tempfile.TemporaryDirectory() as td:
         svc, _, _ = _service(Path(td))
-        with mock.patch("awb_server.admin.admin_service.is_posix", return_value=False):
+        with mock.patch("awb_common.admin.admin_service.is_posix", return_value=False):
             try:
                 svc.create_operator("alice", "Alice")
             except ValueError as error:
@@ -232,7 +232,7 @@ def test_reconcile_provisions_active_and_skips_archived() -> None:
             return {"ok": True}
 
         with (
-            mock.patch("awb_server.admin.admin_service.is_posix", return_value=True),
+            mock.patch("awb_common.admin.admin_service.is_posix", return_value=True),
             mock.patch.object(svc, "provision_operator", side_effect=provision),
         ):
             result = svc.reconcile_operator_unix_users()
@@ -272,12 +272,12 @@ def test_repair_duplicate_unix_uids_keeps_oldest() -> None:
                     ("2026-08-15T17:18:58+08:00", "marcus"),
                 )
         with (
-            mock.patch("awb_server.admin.admin_service.allocate_unix_uid", return_value=30004),
+            mock.patch("awb_common.admin.admin_service.allocate_unix_uid", return_value=30004),
             mock.patch(
-                "awb_server.admin.admin_service.ensure_unix_user",
+                "awb_common.admin.admin_service.ensure_unix_user",
                 return_value=("awb_marcus", 30004, 30004),
             ),
-            mock.patch("awb_server.admin.admin_service.repair_os_tree", return_value=None),
+            mock.patch("awb_common.admin.admin_service.repair_os_tree", return_value=None),
         ):
             result = svc.repair_duplicate_unix_uids()
         assert result["ok"] is True
@@ -397,7 +397,7 @@ def test_projection_upsert_retries_failed_provision() -> None:
             "assignment_revision": 1,
         }
         with (
-            mock.patch("awb_server.nodes.node_ops.os") as posix_os,
+            mock.patch("awb_common.node_ops.os") as posix_os,
             mock.patch.object(
                 svc,
                 "provision_operator",

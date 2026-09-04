@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from awb_server.admin.admin_service import AdminService
-from awb_server.core.isolation import remove_unix_user
-from awb_server.core.store import Operator
+from awb_common.admin.admin_service import AdminService
+from awb_common.isolation import remove_unix_user
+from awb_common.store import Operator
 
 
 def _op(root: Path, *, unix_user: str | None = None) -> Operator:
@@ -73,7 +73,7 @@ def test_admin_delete_operator_runs_userdel_when_bound(tmp_path: Path) -> None:
     store.get_operator.return_value = op
     store.delete_operator.return_value = op
 
-    with patch("awb_server.core.isolation.remove_unix_user", return_value=True) as m:
+    with patch("awb_common.isolation.remove_unix_user", return_value=True) as m:
         res = _admin(store).delete_operator("alice")
 
     m.assert_called_once_with("awb_alice")
@@ -91,7 +91,7 @@ def test_admin_delete_operator_reports_userdel_failure(tmp_path: Path) -> None:
     store.get_operator.return_value = op
     store.delete_operator.return_value = op
 
-    with patch("awb_server.core.isolation.remove_unix_user", return_value=False):
+    with patch("awb_common.isolation.remove_unix_user", return_value=False):
         res = _admin(store).delete_operator("alice")
 
     # userdel 失败只告警，不影响整体删除结果。

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.workspace.worktree import (
+from awb_node.workspace.worktree import (
     create,
     detect,
     list_branches,
@@ -96,7 +96,7 @@ def test_create_and_remove_roundtrip(git_repo: Path) -> None:
 
 
 def test_create_invalid_name(git_repo: Path) -> None:
-    from awb_server.workspace.worktree import WorktreeError
+    from awb_node.workspace.worktree import WorktreeError
 
     with pytest.raises(WorktreeError):
         create(git_repo, "../evil", "main")
@@ -107,7 +107,7 @@ def test_create_invalid_name(git_repo: Path) -> None:
 
 
 def test_create_missing_source_branch(git_repo: Path) -> None:
-    from awb_server.workspace.worktree import WorktreeError
+    from awb_node.workspace.worktree import WorktreeError
 
     with pytest.raises(WorktreeError):
         create(git_repo, "echo", "no-such-branch")

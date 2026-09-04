@@ -7,10 +7,10 @@ import urllib.error
 
 import pytest
 
-from awb_server.engine import engine_auth
-from awb_server.engine import model_connection_test as probe
-from awb_server.admin import platform_settings as platset
-from awb_server.admin.admin_service import AdminService
+from awb_common.engine import engine_auth
+from awb_common.engine import model_connection_test as probe
+from awb_common.admin import platform_settings as platset
+from awb_common.admin.admin_service import AdminService
 
 
 class _FakeStore:

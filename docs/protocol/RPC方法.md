@@ -1,6 +1,6 @@
 # Beatrice 核心接口
 
-接口实现以 `server/awb_server` 为准。Control Plane 与 Execution Node 对外能力严格分离。
+接口实现以 `server/shared/awb_common` 为准。Control Plane 与 Execution Node 对外能力严格分离。
 
 ## 凭证边界
 

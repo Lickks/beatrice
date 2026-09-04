@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from awb_server.admin import client_logs
+from awb_common.admin import client_logs
 
 
 def _meta(code="AB23-CD45", **extra):
@@ -111,9 +111,9 @@ class RpcIntegrationTest(unittest.TestCase):
 
     def setUp(self):
         from unittest.mock import MagicMock
-        from awb_server.core.config import Settings
-        from awb_server.app.rpc import RpcRouter
-        from awb_server.core.store import AuthContext, Operator
+        from awb_common.config import Settings
+        from awb_node.rpc import RpcRouter
+        from awb_common.store import AuthContext, Operator
 
         self.tmp = tempfile.TemporaryDirectory()
         self.router = RpcRouter(
@@ -147,7 +147,7 @@ class RpcIntegrationTest(unittest.TestCase):
         # 上报是 operator 行为；admin token 不该能借这条路径往磁盘写。
         # require_operator 抛 HTTPException(403),与其它 operator 方法一致。
         from fastapi import HTTPException
-        from awb_server.core.store import AuthContext
+        from awb_common.store import AuthContext
 
         with self.assertRaises(HTTPException):
             self.router.dispatch(
@@ -158,7 +158,7 @@ class RpcIntegrationTest(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "client-logs").exists())
 
     def test_bad_payload_becomes_rpc_error_not_crash(self):
-        from awb_server.app.rpc import RpcError
+        from awb_node.rpc import RpcError
 
         with self.assertRaises(RpcError) as caught:
             self.router.dispatch(
@@ -250,8 +250,8 @@ class NodeOpsDispatchTest(unittest.TestCase):
 
     def setUp(self):
         from unittest.mock import MagicMock
-        from awb_server.core.config import Settings
-        from awb_server.nodes.node_ops import NodeOperations
+        from awb_common.config import Settings
+        from awb_common.node_ops import NodeOperations
 
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
@@ -279,7 +279,7 @@ class NodeOpsDispatchTest(unittest.TestCase):
         self.assertIn("m0", result["text"])
 
     def test_read_missing_becomes_node_ops_error(self):
-        from awb_server.nodes.node_ops import NodeOpsError
+        from awb_common.node_ops import NodeOpsError
 
         day = time.strftime("%Y-%m-%d", time.gmtime())
         with self.assertRaises(NodeOpsError):

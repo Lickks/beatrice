@@ -1,0 +1,825 @@
+"""cc-mgr (Node Claude SDK) hosting for AWB Server.
+
+The original Cindy remote-Claude path is `maker-core.remoteCcQueryFactory`
+→ a `cc-mgr` daemon (Node SDK, `canUseTool` reverse-RPC). AWB bypassed it with
+`claude -p`; this module brings the original daemon back into the AWB stack:
+
+    Desktop (RpcClient over WebSocket)
+      → AWB Server `/cc-mgr` WebSocket bridge
+      → cc-mgr daemon unix socket (one daemon per operator)
+      → @anthropic-ai/claude-agent-sdk query(canUseTool)
+
+Each operator gets its own daemon + socket so sessions / approvals stay
+operator-isolated (the cc-mgr SessionRegistry routes by sessionId, and AWB is
+multi-tenant).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import signal
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from awb_common.config import Settings
+from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
+from awb_common.store import Operator
+
+if TYPE_CHECKING:
+    from starlette.websockets import WebSocket
+
+log = logging.getLogger("awb.ccmgr")
+
+_DAEMON_READY_TIMEOUT_SEC = 15.0
+_DAEMON_READY_POLL_SEC = 0.1
+_STOP_GRACE_SEC = 5.0
+# 必须与 client/packages/maker-cc-manager/src/protocol.ts 的 PROTOCOL_VERSION 相等。
+# 这里只用在 CcMgrHost.request() 给 daemon 发的短连接 hello 上(管理端节点资源快照
+# 走这条);桌面↔daemon 的主桥是字节管道,用的是 TS 侧常量,不吃这个数字。
+#
+# 两边都由同一次镜像构建产出,却各写各的字面量,漂了也没人拦 —— 历史上 TS 侧
+# 3→4 之后这里没跟,一旦重 build 镜像,daemon 是 4 而这里发 3,等值握手
+# (maker-cc-manager/src/server.ts 的 protocol/hello)直接 INVALID_PROTOCOL_VERSION,
+# 资源快照整条失败。test_ccmgr.py 里有一条守卫测试盯着这个等式。
+_PROTOCOL_VERSION = 5
+
+# 会开新一轮、真正烧 token 的两个请求（protocol.ts 的 METHODS）。审批回包、中断、
+# 取上下文用量这些不烧 token，不进额度闸。
+_TOKEN_GATED_METHODS = ("query/start", "query/send")
+# 必须与 protocol.ts 的 RpcErrorCode 里同名成员一致。
+_QUOTA_ERROR_CODE = "QUOTA_EXCEEDED"
+
+
+def _oauth_refresh_child_env(port: int) -> dict[str, str]:
+    """Loopback refresh URL + daemon secret. URL is not a credential."""
+    from awb_common.engine import engine_auth
+
+    return {
+        "AWB_OAUTH_REFRESH_URL": (
+            f"http://127.0.0.1:{int(port)}/internal/claude/oauth/refresh"
+        ),
+        "AWB_OAUTH_REFRESH_SECRET": engine_auth.oauth_refresh_secret(),
+    }
+
+
+def _redact_ndjson_bytes(chunk: bytes, secrets: tuple[str, ...]) -> bytes:
+    """Redact secret substrings in one NDJSON line (or leftover buffer)."""
+    if not chunk or not secrets:
+        return chunk
+    from awb_node.secret_filter import redact_json_line
+
+    nl = chunk.endswith(b"\n")
+    try:
+        text = chunk.decode("utf-8")
+    except UnicodeDecodeError:
+        text = chunk.decode("utf-8", errors="replace")
+    ended = text.endswith("\n")
+    body = text[:-1] if ended else text
+    out = redact_json_line(body, secrets)
+    if nl or ended:
+        out += "\n"
+    return out.encode("utf-8")
+
+
+def scrub_ndjson_block(block: bytes, secrets: tuple[str, ...]) -> tuple[bytes, int]:
+    """脱敏一整块 NDJSON（若干条以 ``\\n`` 结尾的完整行）。
+
+    快路径：整块做一次字节级子串扫描，没有任何 secret 就原样返回。secret 值
+    都是 base64 / URL-safe 字符集，``json.dumps`` 不会对它们做转义，所以「JSON
+    文本里出现该 secret」必然等价于「原始字节里出现该 secret」——预检不会漏。
+
+    慢路径（确实命中）才按行走 ``_redact_ndjson_bytes``，逐行 JSON 解析 +
+    结构化脱敏，判定口径跟以前完全一致。
+
+    调用方必须只传完整行：一条 NDJSON 行永远整条落在同一个 block 里，secret
+    不会被切在两个 block 中间，快路径因此是安全的。
+
+    :returns: ``(处理后的字节, 走了慢路径的行数)``
+    """
+    if not block or not secrets:
+        return block, 0
+    if not any(s.encode("utf-8") in block for s in secrets):
+        return block, 0
+
+    out: list[bytes] = []
+    scrubbed = 0
+    start = 0
+    while True:
+        nl = block.find(b"\n", start)
+        if nl < 0:
+            break
+        out.append(_redact_ndjson_bytes(block[start : nl + 1], secrets))
+        scrubbed += 1
+        start = nl + 1
+    if start < len(block):  # 防御：调用方本应只传完整行
+        out.append(_redact_ndjson_bytes(block[start:], secrets))
+        scrubbed += 1
+    return b"".join(out), scrubbed
+
+
+# Anthropic 分类器拦下一轮时，SDK 会合成一条 assistant 消息，
+# ``message.stop_details`` 是 ``{"type":"refusal","category":"cyber",...}``。
+# 这串在正常出字里不会出现，拿它做整块预筛。
+_REFUSAL_MARK = b'"refusal"'
+
+
+def scan_refusals(block: bytes) -> list[dict[str, str]]:
+    """从一整块下行 NDJSON 里挑出官方分类器拒答。
+
+    快路径：整块没有 ``"refusal"`` 直接返回，流式出字的绝大多数帧走这里。
+    命中才逐行解析 JSON，用结构化字段确认——聊天正文里正好出现 refusal
+    这个词会过预筛，但过不了结构检查。
+    """
+    if _REFUSAL_MARK not in block:
+        return []
+    hits: list[dict[str, str]] = []
+    for line in block.split(b"\n"):
+        if _REFUSAL_MARK not in line:
+            continue
+        try:
+            msg = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(msg, dict) or msg.get("method") != "query/event":
+            continue
+        params = msg.get("params")
+        if not isinstance(params, dict):
+            continue
+        event = params.get("message")
+        inner = event.get("message") if isinstance(event, dict) else None
+        details = inner.get("stop_details") if isinstance(inner, dict) else None
+        if not isinstance(details, dict) or details.get("type") != "refusal":
+            continue
+        hits.append(
+            {
+                "session_id": str(params.get("sessionId") or ""),
+                # category 直接存原始串：官方分类还在扩（cyber / bio / …），
+                # 硬编枚举必然漏。
+                "category": str(details.get("category") or "unknown"),
+                "explanation": str(details.get("explanation") or ""),
+                "model": str(inner.get("model") or ""),
+            }
+        )
+    return hits
+
+
+class _BridgeStats:
+    """cc-mgr 下行流的观测计数器（纯统计，不影响转发行为）。"""
+
+    __slots__ = ("frames", "bytes_out", "scrubbed_lines", "scrub_ns", "started_at", "last_report_at")
+
+    def __init__(self) -> None:
+        now = time.perf_counter()
+        self.frames = 0
+        self.bytes_out = 0
+        self.scrubbed_lines = 0
+        self.scrub_ns = 0
+        self.started_at = now
+        self.last_report_at = now
+
+    def snapshot(self, operator_id: str, *, final: bool) -> dict[str, Any]:
+        elapsed = max(time.perf_counter() - self.started_at, 1e-9)
+        return {
+            "operator": operator_id,
+            "final": final,
+            "elapsed_s": round(elapsed, 2),
+            "frames": self.frames,
+            "mb_out": round(self.bytes_out / 1_048_576, 3),
+            "scrubbed_lines": self.scrubbed_lines,
+            "scrub_ms": round(self.scrub_ns / 1e6, 1),
+            "scrub_pct": round(100.0 * self.scrub_ns / 1e9 / elapsed, 1),
+        }
+
+
+_BRIDGE_STATS_REPORT_SEC = 30.0
+
+
+class CcMgrError(RuntimeError):
+    def __init__(self, message: str, code: str = "ccmgr_error") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _is_unix_socket_available() -> bool:
+    # Unix sockets are required for the cc-mgr daemon bridge. Windows dev
+    # (AWB_ENGINE=demo/claude process mode) doesn't need it; Docker does.
+    return hasattr(os, "uname") or os.name == "posix"
+
+
+class CcMgrHost:
+    """Manage per-operator cc-mgr daemon processes + WebSocket bridges."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._procs: dict[str, subprocess.Popen] = {}
+        self._op_refs: dict[str, Operator] = {}
+        self._lock = threading.Lock()
+        # Serializes the whole ensure_daemon spawn flow per host. Two WS
+        # requests racing in concurrently both see "not running" and would
+        # each spawn a daemon — the second one's unlink() steals the socket
+        # path the first one bound, leaving two live listeners and making the
+        # bridge connect to a dead one (hello hangs).
+        self._spawn_lock = threading.Lock()
+
+    # ------------------------------------------------------------------ #
+    # Config / capability
+    # ------------------------------------------------------------------ #
+
+    @property
+    def enabled(self) -> bool:
+        if not self._settings.cc_mgr_enabled:
+            return False
+        if not _is_unix_socket_available():
+            return False
+        bundle = self._settings.cc_mgr_bundle
+        return bundle is not None and bundle.is_file()
+
+    @property
+    def node_bin(self) -> str:
+        return self._settings.cc_mgr_node
+
+    @property
+    def bundle(self) -> Path:
+        bundle = self._settings.cc_mgr_bundle
+        if bundle is None or not bundle.is_file():
+            raise CcMgrError(
+                f"cc-mgr bundle not found: {bundle or '(unset AWB_CC_MGR_BUNDLE)'}",
+                "ccmgr_bundle_missing",
+            )
+        return bundle
+
+    def socket_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        # Per-operator socket lives under the operator's own state tree so the
+        # daemon (running as the operator uid) can write it — never a shared
+        # supervisor-owned dir that would break os_user isolation.
+        if op is not None and op.home_dir:
+            return Path(op.home_dir).parent / "state" / "ccmgr" / f"{operator_id}.sock"
+        return self._settings.cc_mgr_dir / f"{operator_id}.sock"
+
+    def log_path(self, operator_id: str, op: Operator | None = None) -> Path:
+        if op is not None and op.home_dir:
+            return Path(op.home_dir).parent / "state" / "ccmgr" / f"{operator_id}.log"
+        return self._settings.cc_mgr_log_dir / f"{operator_id}.log"
+
+    # ------------------------------------------------------------------ #
+    # Daemon lifecycle
+    # ------------------------------------------------------------------ #
+
+    def _daemon_socket_alive(self, sock: Path) -> bool:
+        """True when something is still listening on this operator's cc-mgr socket.
+
+        ``_procs`` only tracks daemons this Server process spawned. After a
+        restart the table is empty while the unix socket is still live; treating
+        that as "not running" used to SIGTERM the live daemon and drop every
+        attached session at once. Probe the socket instead of the Popen table.
+        """
+        if not sock.exists():
+            return False
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(0.4)
+                conn.connect(str(sock))
+            return True
+        except OSError:
+            return False
+
+    def _daemon_running(self, operator_id: str, op: Operator | None = None) -> bool:
+        # 必须用带 op 的 socket 路径判断：spawn 用的路径是 operator 自己的
+        # state 树（home_dir.parent/state/ccmgr），不带 op 的 cc_mgr_dir 路径
+        # 从来不存在，会导致每次 WS 都误判「未运行」而重复冷 spawn。
+        return self._daemon_socket_alive(self.socket_path(operator_id, op))
+
+    def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
+        """Allowlisted env for a cc-mgr daemon (never the full server env).
+
+        Only allowlisted keys + ANTHROPIC_* gateway creds + CC_MGR_* session
+        policy pass through; AWB_MYSQL_*/AWB_ADMIN_TOKEN/control-plane config
+        are dropped so Claude-side `printenv` cannot exfiltrate them.
+        """
+        extra: dict[str, str] = {}
+        try:
+            from awb_common.admin import platform_settings as ps
+
+            extra["CC_MGR_SESSION_IDLE_MS"] = str(ps.ccmgr_session_idle_ms())
+            extra["CC_MGR_MAX_LIVE_SESSIONS"] = str(ps.ccmgr_max_live_sessions())
+            extra["CC_MGR_IDLE_REAP_INTERVAL_MS"] = str(ps.ccmgr_idle_reap_interval_ms())
+        except Exception:
+            for var in (
+                "CC_MGR_SESSION_IDLE_MS",
+                "CC_MGR_MAX_LIVE_SESSIONS",
+                "CC_MGR_IDLE_REAP_INTERVAL_MS",
+            ):
+                server_var = f"AWB_{var}"
+                if os.environ.get(server_var):
+                    extra[var] = os.environ[server_var]
+        extra.update(_oauth_refresh_child_env(self._settings.port))
+        child_env = build_child_env(
+            self._settings,
+            unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
+            home_dir=Path(op.home_dir) if (op and op.home_dir) else self._settings.cc_mgr_dir,
+            extra=extra,
+        )
+        # Session idle / cap policy (read by cc-mgr SessionRegistry). Defaults
+        # match the daemon's own defaults when unset: 30min idle, max 5 live.
+        if "CC_MGR_SESSION_IDLE_MS" not in child_env:
+            child_env["CC_MGR_SESSION_IDLE_MS"] = extra.get("CC_MGR_SESSION_IDLE_MS", "1800000")
+        if "CC_MGR_MAX_LIVE_SESSIONS" not in child_env:
+            child_env["CC_MGR_MAX_LIVE_SESSIONS"] = extra.get("CC_MGR_MAX_LIVE_SESSIONS", "5")
+        if "CC_MGR_IDLE_REAP_INTERVAL_MS" not in child_env:
+            child_env["CC_MGR_IDLE_REAP_INTERVAL_MS"] = extra.get(
+                "CC_MGR_IDLE_REAP_INTERVAL_MS", "60000"
+            )
+        if "AWB_OAUTH_REFRESH_URL" not in child_env:
+            child_env["AWB_OAUTH_REFRESH_URL"] = extra["AWB_OAUTH_REFRESH_URL"]
+        if "AWB_OAUTH_REFRESH_SECRET" not in child_env:
+            child_env["AWB_OAUTH_REFRESH_SECRET"] = extra["AWB_OAUTH_REFRESH_SECRET"]
+        return child_env
+
+    def ensure_daemon(self, operator: Operator | str) -> Path:
+        """Idempotently start the operator's cc-mgr daemon; return socket path.
+
+        Accepts either an ``Operator`` (product path: per-uid identity + env
+        allowlist) or a bare operator id string (status/legacy path, runs as the
+        server user with allowlisted env).
+        """
+        if isinstance(operator, str):
+            op_id = operator
+            op = None
+        else:
+            op_id = operator.id
+            op = operator
+        if not self.enabled:
+            raise CcMgrError("cc-mgr hosting disabled", "ccmgr_disabled")
+        sock = self.socket_path(op_id, op)
+        # Serialize the check+spawn so concurrent WS bridges can't both decide
+        # the daemon is missing and spawn a second listener on the same path.
+        with self._spawn_lock:
+            if self._daemon_running(op_id, op):
+                return sock
+
+            # Socket is gone or not accepting. Only then tear down leftovers
+            # (this process's Popen, or a listener bound to a dead inode) and
+            # spawn. A connectable socket must not reach SIGTERM — that is the
+            # "two sessions die in the same second" path.
+            self.stop_daemon(op_id)
+            self._kill_stale_daemons(op_id, sock)
+            return self._spawn_daemon(op_id, op, sock)
+
+    def _spawn_daemon(self, operator_id: str, op: Operator | None, sock: Path) -> Path:
+        """Spawn a fresh cc-mgr daemon for the operator and wait for its socket.
+
+        Called with ``self._spawn_lock`` held (from ``ensure_daemon``) so two
+        concurrent WS bridges can never spawn two daemons on the same path.
+        """
+        self._settings.cc_mgr_dir.mkdir(parents=True, exist_ok=True)
+        self._settings.cc_mgr_log_dir.mkdir(parents=True, exist_ok=True)
+        # Per-operator state dir for socket/log; chown to the operator so the
+        # os_user daemon can write it (EACCES otherwise on /data owned by awb).
+        sock_dir = sock.parent
+        sock_dir.mkdir(parents=True, exist_ok=True)
+        if op is None:
+            raise CcMgrError("operator is required for sandboxed cc-mgr", "ccmgr_operator_required")
+        if op.unix_user:
+            import pwd  # noqa: PLC0415
+
+            try:
+                entry = pwd.getpwnam(op.unix_user)
+                os.chown(sock_dir, entry.pw_uid, entry.pw_gid)
+                sock_dir.chmod(0o700)
+            except (KeyError, PermissionError, OSError):
+                pass
+        # Stale socket from a previous daemon crash — cc-mgr removes it on clean
+        # start, but a hard-killed daemon leaves the file behind.
+        try:
+            if sock.exists():
+                sock.unlink()
+        except OSError:
+            pass
+
+        cmd = [
+            self.node_bin,
+            str(self.bundle),
+            "daemon",
+            "--socket",
+            str(sock),
+            "--log-file",
+            str(self.log_path(operator_id, op)),
+            # AWB-hosted mode: the daemon inherits allowlisted env from
+            # build_child_env (gateway dummy+proxy, or subscription OAuth).
+            # The desktop never holds credentials, so cc-mgr must NOT strip
+            # inherited env (SSH path keeps the default strip behavior).
+            "--no-strip-env",
+        ]
+        log_file = self.log_path(operator_id, op)
+        log_handle = log_file.open("a", encoding="utf-8")
+        log.info("spawning cc-mgr daemon", {"operator": operator_id, "socket": str(sock)})
+
+        # Per-operator HOME + allowlisted env. Never inherit the server env
+        # wholesale: AWB_MYSQL_*/AWB_ADMIN_TOKEN and control-plane config must
+        # not leak into the cc-mgr/Claude process (prompt-proxy exfiltration).
+        ensure_os_tree(op, self._settings)
+        child_env = self._build_daemon_env(op, operator_id)
+
+        try:
+            proc = spawn_as_operator(
+                self._settings,
+                op,
+                cmd,
+                cwd=Path(op.personal_root),
+                env=child_env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+            )
+        except Exception as e:
+            log_handle.close()
+            if isinstance(e, CcMgrError):
+                raise
+            raise CcMgrError(f"failed to spawn cc-mgr daemon: {e}", "ccmgr_spawn_failed") from e
+
+        with self._lock:
+            self._procs[operator_id] = proc
+            if op is not None:
+                self._op_refs[operator_id] = op
+
+        deadline = time.time() + _DAEMON_READY_TIMEOUT_SEC
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                tail = self._tail_log(operator_id, 20)
+                with self._lock:
+                    self._procs.pop(operator_id, None)
+                raise CcMgrError(
+                    f"cc-mgr daemon exited early (exit={proc.returncode}); log tail:\n{tail}",
+                    "ccmgr_exited",
+                )
+            if sock.exists():
+                log.info("cc-mgr daemon ready", {"operator": operator_id})
+                return sock
+            time.sleep(_DAEMON_READY_POLL_SEC)
+
+        tail = self._tail_log(operator_id, 20)
+        self.stop_daemon(operator_id)
+        raise CcMgrError(
+            f"cc-mgr daemon did not become ready in {_DAEMON_READY_TIMEOUT_SEC}s; log tail:\n{tail}",
+            "ccmgr_timeout",
+        )
+
+    def _tail_log(self, operator_id: str, lines: int = 20) -> str:
+        with self._lock:
+            op = self._op_refs.get(operator_id)
+        p = self.log_path(operator_id, op)
+        try:
+            if not p.is_file():
+                return "(no log)"
+            with p.open("r", encoding="utf-8", errors="replace") as f:
+                return "".join(f.readlines()[-lines:]).strip()[:2000]
+        except OSError:
+            return "(log unreadable)"
+
+    def stop_daemon(self, operator_id: str) -> bool:
+        with self._lock:
+            proc = self._procs.pop(operator_id, None)
+            op = self._op_refs.pop(operator_id, None)
+        if proc is None:
+            return False
+        log.info("stopping cc-mgr daemon", {"operator": operator_id})
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=_STOP_GRACE_SEC)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+        try:
+            self.socket_path(operator_id, op).unlink()
+        except OSError:
+            pass
+        return True
+
+    def _kill_stale_daemons(self, operator_id: str, sock: Path) -> None:
+        """Kill cc-mgr daemons still listening on this operator's socket path.
+
+        Daemons spawned by the pre-fix ``_daemon_running`` bug can survive a
+        Server restart (the ``_procs`` table is empty then) and keep their
+        unlinked socket inode bound. A fresh daemon binding the same path then
+        leaves multiple listeners, and the bridge may connect to a dead one.
+        Match them by command line and signal them; the Server runs as root so
+        it can signal processes inside the per-operator bwrap tree.
+        """
+        try:
+            out = subprocess.run(
+                ["pgrep", "-f", f"cc-mgr.mjs daemon --socket {sock}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return
+        if out.returncode != 0 or not out.stdout.strip():
+            return
+        for pid_str in out.stdout.split():
+            try:
+                pid = int(pid_str)
+            except ValueError:
+                continue
+            if pid == os.getpid():
+                continue
+            try:
+                os.kill(pid, signal.SIGTERM)
+                log.info("killed stale cc-mgr daemon", {"operator": operator_id, "pid": pid})
+            except (OSError, ProcessLookupError):
+                pass
+
+    def stop_all(self) -> int:
+        stopped = 0
+        for operator_id in list(self._procs.keys()):
+            if self.stop_daemon(operator_id):
+                stopped += 1
+        return stopped
+
+    def status(self, only_operator_id: str | None = None) -> dict[str, Any]:
+        if not self.enabled:
+            return {"enabled": False, "reason": "disabled-or-no-bundle", "daemons": []}
+        daemons = []
+        with self._lock:
+            for operator_id, proc in sorted(self._procs.items()):
+                if only_operator_id is not None and operator_id != only_operator_id:
+                    continue
+                daemons.append(
+                    {
+                        "operator": operator_id,
+                        "pid": proc.pid,
+                        "alive": proc.poll() is None,
+                        "socket": str(self.socket_path(operator_id, self._op_refs.get(operator_id))),
+                    }
+                )
+        return {"enabled": True, "daemons": daemons}
+
+    def request(
+        self,
+        operator_id: str,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 1.0,
+    ) -> Any:
+        """Send one short-lived request to an already-running operator daemon."""
+        with self._lock:
+            proc = self._procs.get(operator_id)
+            op = self._op_refs.get(operator_id)
+        if proc is None or proc.poll() is not None:
+            raise CcMgrError("cc-mgr daemon not running", "ccmgr_not_running")
+        sock_path = self.socket_path(operator_id, op)
+        if not sock_path.exists():
+            raise CcMgrError("cc-mgr socket unavailable", "ccmgr_socket_unavailable")
+
+        deadline = time.monotonic() + max(0.05, timeout)
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(max(0.05, timeout))
+                conn.connect(str(sock_path))
+                with conn.makefile("rb") as reader:
+                    self._socket_rpc(
+                        conn,
+                        reader,
+                        1,
+                        "protocol/hello",
+                        {
+                            "protocolVersion": _PROTOCOL_VERSION,
+                            "clientId": "awb-server-resource-snapshot",
+                        },
+                        deadline,
+                    )
+                    return self._socket_rpc(conn, reader, 2, method, params or {}, deadline)
+        except CcMgrError:
+            raise
+        except (OSError, TimeoutError, ValueError, json.JSONDecodeError) as e:
+            raise CcMgrError(f"cc-mgr request failed: {e}", "ccmgr_request_failed") from e
+
+    @staticmethod
+    def _socket_rpc(
+        conn: socket.socket,
+        reader: Any,
+        request_id: int,
+        method: str,
+        params: dict[str, Any],
+        deadline: float,
+    ) -> Any:
+        payload = {"type": "request", "id": request_id, "method": method, "params": params}
+        conn.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CcMgrError(f"cc-mgr request timed out: {method}", "ccmgr_timeout")
+            conn.settimeout(remaining)
+            line = reader.readline()
+            if not line:
+                raise CcMgrError("cc-mgr closed request connection", "ccmgr_disconnected")
+            message = json.loads(line)
+            if message.get("type") != "response" or message.get("id") != request_id:
+                continue
+            error = message.get("error")
+            if error:
+                raise CcMgrError(
+                    str(error.get("message") or f"cc-mgr request failed: {method}"),
+                    str(error.get("code") or "ccmgr_rpc_error"),
+                )
+            return message.get("result")
+
+    # ------------------------------------------------------------------ #
+    # WebSocket bridge
+    # ------------------------------------------------------------------ #
+
+    async def bridge_websocket(
+        self,
+        websocket: WebSocket,
+        operator: Operator,
+        *,
+        send_gate: Callable[[], Awaitable[str | None]] | None = None,
+        on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
+    ) -> None:
+        """Pipe bytes between a client WebSocket and the operator's cc-mgr socket.
+
+        The daemon speaks NDJSON RPC; downstream (daemon → client) is transport-only,
+        so `RpcClient` on the desktop talks to the daemon exactly as it does over the
+        SSH `nc -U` bridge.
+
+        ``on_refusal`` 是官方分类器拒答的观测回调：下行每帧做一次字节预筛，
+        命中才回调。只记录、不拦截。
+
+        ``send_gate`` 是发消息的准入检查（token 额度）：只有开新一轮的
+        ``query/start`` / ``query/send`` 要过它，返回非空字符串就把这条请求
+        拦下来、原地回一个 JSON-RPC error，不转发给 daemon。为此上行方向要按
+        NDJSON 切行——审批回包、中断这些不烧 token 的请求一律直接放行。
+        """
+        # Accept first so spawn failures become a WS close, not HTTP 500
+        # "ASGI callable returned without completing handshake".
+        await websocket.accept()
+        sock = self.ensure_daemon(operator)
+
+        # asyncio unix-socket reader/writer.
+        reader, writer = await asyncio.open_unix_connection(str(sock))
+
+        async def forward(payload: bytes) -> None:
+            """按 NDJSON 切行上行；只有开新一轮的请求过额度闸，其余原样转发。"""
+            if send_gate is None:
+                writer.write(payload)
+                await writer.drain()
+                return
+            nonlocal up_buf
+            up_buf += payload
+            while True:
+                nl = up_buf.find(b"\n")
+                if nl < 0:
+                    return
+                line, up_buf = up_buf[: nl + 1], up_buf[nl + 1 :]
+                blocked = await _gate_reject(line)
+                if blocked is not None:
+                    await websocket.send_bytes(blocked)
+                    continue
+                writer.write(line)
+                await writer.drain()
+
+        async def _gate_reject(line: bytes) -> bytes | None:
+            """返回要回给客户端的 error 帧；None = 放行。"""
+            try:
+                msg = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                return None
+            if not isinstance(msg, dict) or msg.get("type") != "request":
+                return None
+            if msg.get("method") not in _TOKEN_GATED_METHODS:
+                return None
+            request_id = msg.get("id")
+            if request_id is None:
+                return None
+            assert send_gate is not None
+            try:
+                reason = await send_gate()
+            except Exception:
+                # 闸自己坏了（库连不上等）不该把所有人挡死，放行并留日志。
+                log.exception("cc-mgr send gate failed; allowing request")
+                return None
+            if not reason:
+                return None
+            log.info("cc-mgr send blocked by token quota %s", {"operator": operator.id})
+            # 信封必须是 protocol.ts 的 RpcResponse：type/id/error，error.code 是
+            # 字符串枚举。发成 JSON-RPC 2.0 的形状客户端不认，会一路等到超时。
+            error = {
+                "type": "response",
+                "id": request_id,
+                "error": {"code": _QUOTA_ERROR_CODE, "message": reason},
+            }
+            return (json.dumps(error, ensure_ascii=False) + "\n").encode("utf-8")
+
+        up_buf = b""
+
+        async def ws_to_socket() -> None:
+            try:
+                while True:
+                    message = await websocket.receive()
+                    kind = message.get("type")
+                    if kind == "websocket.disconnect":
+                        break
+                    if kind == "websocket.receive" and message.get("text") is not None:
+                        await forward(message["text"].encode("utf-8"))
+                    elif message.get("bytes") is not None:
+                        await forward(message["bytes"])
+            except (asyncio.CancelledError, ConnectionError, OSError):
+                pass
+            finally:
+                try:
+                    writer.close()
+                    await writer.wait_closed()
+                except (asyncio.CancelledError, ConnectionError, OSError):
+                    pass
+
+        async def socket_to_ws() -> None:
+            from awb_node.secret_filter import collect_secret_values
+
+            secrets = collect_secret_values()
+            stats = _BridgeStats()
+            perf = time.perf_counter
+            log.debug(
+                "cc-mgr bridge armed %s",
+                {"operator": operator.id, "secrets": len(secrets)},
+            )
+
+            async def emit(block: bytes) -> None:
+                """脱敏并转发一整块完整行，一次一帧。"""
+                t0 = perf()
+                out, scrubbed = scrub_ndjson_block(block, secrets)
+                t1 = perf()
+                await websocket.send_bytes(out)
+
+                stats.frames += 1
+                stats.bytes_out += len(out)
+                stats.scrubbed_lines += scrubbed
+                stats.scrub_ns += int((t1 - t0) * 1e9)
+
+                if on_refusal is not None:
+                    for hit in scan_refusals(out):
+                        log.info(
+                            "cc-mgr compliance refusal %s",
+                            {
+                                "operator": operator.id,
+                                "session": hit["session_id"],
+                                "category": hit["category"],
+                            },
+                        )
+                        try:
+                            await on_refusal(hit)
+                        except Exception:
+                            log.exception("cc-mgr refusal record failed")
+
+                if t1 - stats.last_report_at >= _BRIDGE_STATS_REPORT_SEC:
+                    stats.last_report_at = t1
+                    log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=False))
+
+            buf = b""
+            try:
+                while True:
+                    chunk = await reader.read(64 * 1024)
+                    if not chunk:
+                        if buf:
+                            await emit(buf)
+                        break
+                    buf += chunk
+                    # 一次 read 里拿到的所有完整行合成一帧下发。逐行一帧会在
+                    # 流式（每个 token 一行）时把 await / WS 帧放大到 token 频率；
+                    # 桌面 NDJSONDecoder 按字节流切行，一帧多行完全等价。
+                    nl = buf.rfind(b"\n")
+                    if nl < 0:
+                        continue
+                    block, buf = buf[: nl + 1], buf[nl + 1 :]
+                    await emit(block)
+            except (asyncio.CancelledError, ConnectionError, OSError):
+                pass
+            finally:
+                if stats.frames:
+                    log.info("cc-mgr bridge perf %s", stats.snapshot(operator.id, final=True))
+                try:
+                    await websocket.close()
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+        try:
+            await asyncio.gather(ws_to_socket(), socket_to_ws())
+        except asyncio.CancelledError:
+            pass
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass

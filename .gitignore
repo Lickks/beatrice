@@ -54,3 +54,4 @@ core.*
 /scripts/_cdp_*.py
 /assets/brand/*.png
 /assets/brand/*-preview.html
+.pytest_cache/

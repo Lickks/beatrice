@@ -9,17 +9,17 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from awb_server.core.config import Settings, load_settings
-from awb_server.nodes.control_plane import (
+from awb_common.config import Settings, load_settings
+from awb_cp.service import (
     ControlPlaneService,
     ImmutableUsernameError,
     LoginError,
     ValidationError,
 )
-from awb_server.core.control_store import AuthenticationError, InMemoryControlStore, SCHEMA_VERSION, hash_secret
-from awb_server.app.main import create_control_plane_app
-from awb_server.nodes.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
-from awb_server.nodes.node_agent import NodeAgent
+from awb_cp.control_store import AuthenticationError, InMemoryControlStore, SCHEMA_VERSION, hash_secret
+from awb_cp.app import create_control_plane_app
+from awb_common.node_tokens import NodeTokenError, NodeTokenSigner, NodeTokenVerifier
+from awb_node.agent import NodeAgent
 
 
 class ControlPlaneServiceTests(unittest.TestCase):
@@ -284,7 +284,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         store = InMemoryControlStore()
         store.ping = lambda: (_ for _ in ()).throw(RuntimeError("database unavailable"))  # type: ignore[method-assign]
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
+            "awb_cp.control_store.ControlStore", return_value=store
         ):
             settings = Settings(
                 role="control-plane",
@@ -301,7 +301,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
     def test_admin_create_and_username_login_contract(self) -> None:
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore",
+            "awb_cp.control_store.ControlStore",
             return_value=store,
         ):
             settings = Settings(
@@ -420,8 +420,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             return NodeResponse({"result": {"method": body["method"], "params": body["params"]}})
 
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
-        ), patch("awb_server.app.main.urllib.request.urlopen", side_effect=urlopen):
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
             settings = Settings(
                 role="control-plane",
                 data_dir=Path(tmp),
@@ -537,8 +537,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             return NodeResponse({"result": {"ok": True, "model_id": body["params"]["model_id"]}})
 
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
-        ), patch("awb_server.app.main.urllib.request.urlopen", side_effect=urlopen):
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
             settings = Settings(
                 role="control-plane",
                 data_dir=Path(tmp),
@@ -597,7 +597,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
     def test_global_runtime_config_sync_and_failure_status(self) -> None:
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
+            "awb_cp.control_store.ControlStore", return_value=store
         ):
             settings = Settings(
                 role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
@@ -681,7 +681,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
         store = InMemoryControlStore()
         store.sync_models([{"id": "gw-opus"}, {"id": "gw-flash"}], origin="gateway")
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
+            "awb_cp.control_store.ControlStore", return_value=store
         ):
             settings = Settings(
                 role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
@@ -741,11 +741,11 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             self.assertIsNone(rpc("admin_operator_get", {"user_id": user["id"]})["model_group_id"])
 
     def test_runtime_config_strips_retired_isolation_default_mode(self) -> None:
-        from awb_server.nodes.node_ops import NodeOperations
+        from awb_common.node_ops import NodeOperations
 
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
+            "awb_cp.control_store.ControlStore", return_value=store
         ):
             settings = Settings(
                 role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
@@ -808,8 +808,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
-        ), patch("awb_server.app.main.urllib.request.urlopen", return_value=NodeResponse()):
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", return_value=NodeResponse()):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -854,8 +854,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
-        ), patch("awb_server.app.main.urllib.request.urlopen", side_effect=urlopen):
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -916,8 +916,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
 
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
-        ), patch("awb_server.app.main.urllib.request.urlopen", side_effect=urlopen):
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -974,8 +974,8 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             })
 
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore", return_value=store
-        ), patch("awb_server.app.main.urllib.request.urlopen", side_effect=urlopen):
+            "awb_cp.control_store.ControlStore", return_value=store
+        ), patch("awb_cp.app.urllib.request.urlopen", side_effect=urlopen):
             settings = Settings(role="control-plane", data_dir=Path(tmp), admin_token="admin-test",
                                 control_signing_key_path=Path(tmp) / "signing.key")
             client = TestClient(create_control_plane_app(settings))
@@ -1009,7 +1009,7 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
     def test_admin_node_list_flattens_resource_snapshot(self) -> None:
         store = InMemoryControlStore()
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "awb_server.core.control_store.ControlStore",
+            "awb_cp.control_store.ControlStore",
             return_value=store,
         ):
             settings = Settings(

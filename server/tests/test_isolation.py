@@ -15,8 +15,8 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.core.config import Settings  # noqa: E402
-from awb_server.core.isolation import (  # noqa: E402
+from awb_common.config import Settings  # noqa: E402
+from awb_common.isolation import (  # noqa: E402
     HOST_SANDBOX_APPARMOR_CODE,
     IsolationError,
     allocate_unix_uid,
@@ -32,13 +32,13 @@ from awb_server.core.isolation import (  # noqa: E402
     sanitize_unix_user,
     set_gateway_proxy,
 )
-from awb_server.engine.gateway_proxy import (  # noqa: E402
+from awb_common.engine.gateway_proxy import (  # noqa: E402
     OPERATOR_DUMMY_TOKEN,
     GatewayProxy,
     GatewayProxyConfig,
     _upstream_request_body,
 )
-from awb_server.core.store import Operator  # noqa: E402
+from awb_common.store import Operator  # noqa: E402
 
 
 def make_settings(**kwargs) -> Settings:
@@ -155,7 +155,7 @@ def test_build_child_env_proxy_strips_real_key() -> None:
 
 def test_build_child_env_subscription_skips_proxy() -> None:
     """Subscription must not inherit dummy proxy BASE_URL / lab gateway key."""
-    from awb_server.engine import engine_auth
+    from awb_common.engine import engine_auth
 
     class _FakeProxy:
         purpose = "gateway"
@@ -620,7 +620,7 @@ def test_ensure_os_tree_repairs_managed_xdt_dirs_without_scanning_workspace(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import awb_server.core.isolation as iso
+    import awb_common.isolation as iso
 
     root = tmp_path / "alice"
     workspace_file = root / "workspaces" / "demo" / "large.bin"
@@ -710,7 +710,7 @@ def test_classify_sandbox_host_failure_generic() -> None:
 
 
 def test_probe_host_sandbox_skips_non_posix() -> None:
-    import awb_server.core.isolation as iso
+    import awb_common.isolation as iso
 
     orig = iso.is_posix
     iso.is_posix = lambda: False
@@ -723,7 +723,7 @@ def test_probe_host_sandbox_skips_non_posix() -> None:
 
 
 def test_probe_host_sandbox_classifies_apparmor_output() -> None:
-    import awb_server.core.isolation as iso
+    import awb_common.isolation as iso
 
     class _Completed:
         returncode = 1
@@ -748,7 +748,7 @@ def test_probe_host_sandbox_classifies_apparmor_output() -> None:
 
 def test_doctor_sandbox_shell_smoke_ok() -> None:
     """sandbox_shell_exec passes when a probe command runs under the sandbox."""
-    import awb_server.core.isolation as iso
+    import awb_common.isolation as iso
 
     op = make_operator(
         personal_root=tempfile.gettempdir(),
@@ -774,7 +774,7 @@ def test_doctor_sandbox_shell_smoke_ok() -> None:
 
 def test_doctor_sandbox_shell_smoke_fails_on_exit() -> None:
     """Non-zero probe exit (e.g. Permission denied) fails sandbox_shell_exec."""
-    import awb_server.core.isolation as iso
+    import awb_common.isolation as iso
 
     op = make_operator(
         personal_root=tempfile.gettempdir(),
@@ -800,7 +800,7 @@ def test_doctor_sandbox_shell_smoke_fails_on_exit() -> None:
 
 def test_doctor_sandbox_shell_smoke_skipped_non_posix() -> None:
     """Non-POSIX hosts skip the sandbox probe (no bwrap sandbox there)."""
-    import awb_server.core.isolation as iso
+    import awb_common.isolation as iso
 
     op = make_operator()
     orig = iso.is_posix
@@ -836,7 +836,7 @@ def test_build_bwrap_command_shape() -> None:
         assert "--reuid=30001" in after
         assert "--regid=30001" in after
         assert after[-2:] == ["echo", "hi"]
-        from awb_server.core.isolation import wrap_undumpable
+        from awb_common.isolation import wrap_undumpable
 
         if wrap_undumpable(["echo", "hi"]) != ["echo", "hi"]:
             assert any(str(x).endswith("awb-undumpable.py") for x in after)
@@ -1028,7 +1028,7 @@ def test_minimal_nss_hides_other_tenants(tmp_path: Path) -> None:
     The container's real passwd carries one row per provisioned operator, so
     binding it in leaks every tenant's name and uid to every other tenant.
     """
-    from awb_server.core.isolation import OperatorIdentity, ensure_minimal_nss
+    from awb_common.isolation import OperatorIdentity, ensure_minimal_nss
 
     if os.name == "nt":
         pytest.skip("POSIX modes / nss layout")

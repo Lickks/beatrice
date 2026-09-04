@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from awb_server.engine import model_oneshot
-from awb_server.engine.model_oneshot import OneShotError, resolve_model_candidates, run_oneshot
-from awb_server.core.store import Operator
+from awb_node import model_oneshot
+from awb_node.model_oneshot import OneShotError, resolve_model_candidates, run_oneshot
+from awb_common.store import Operator
 
 CATALOG = {
     "models": [

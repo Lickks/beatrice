@@ -9,7 +9,7 @@ Beatrice Server — FastAPI application protocol（HTTP/WS + Bearer token）。
 ```bash
 export AWB_MYSQL_HOST=127.0.0.1 AWB_MYSQL_USER=awb AWB_MYSQL_PASSWORD=awbpass AWB_MYSQL_DATABASE=awb
 pip install -r requirements.txt
-python -m awb_server --data-dir ../data --port 8788
+PYTHONPATH=shared:control-plane python -m awb_cp --data-dir ../data --port 8788
 # Admin SPA: http://127.0.0.1:8788/admin/
 ```
 
@@ -31,35 +31,56 @@ python -m pytest tests/test_admin_isolation.py
 ## Layout
 
 ```text
-awb_server/
-  app/         入口三件：main(CP 应用) execution_node(Node 应用) rpc(RPC 路由表)
-  core/        地基：config auth store control_store isolation secret_filter resume_id
-  nodes/       多节点管理：登录、节点归属、短期 Node token、节点运维与资源快照
-  admin/       管理端服务：建号 + OS provision、平台设置、客户端发版与日志上报
-  workspace/   Personal Root / workspace 沙箱、文件监听、命令执行、worktree
-  session/     cc-mgr host、终端、进程登记与回收、workflow 进度
-  engine/      订阅/网关认证、模型 catalog、网关本地代理、一次性补全
-  git/         审查面板的 git 执行、状态、探针与证据
-  quota/       disk.py 磁盘配额 / token.py 订阅 token 预算
-  tools/       MCP 工具服务端（beatrice_ssh、beatrice_issue）
-  libexec/     以 operator 身份跑的辅助脚本（按包根定位，别挪）
-  static/admin/  Admin SPA 构建产物（只有 CP 镜像有，Node 镜像会删掉）
+server/
+  control-plane/
+    frontend/           Admin Web（React）；npm run build → awb_cp/static/admin/
+    awb_cp/
+      app.py            CP 应用：/health /auth /admin /client-updates /internal 代理
+      service.py        登录、Control session、节点归属
+      control_store.py  控制面 MySQL
+      model_catalog.py  模型目录快照
+      client_release.py 客户端发版与热更
+      static/admin/     前端构建产物（只有 CP 镜像里有）
+  execution-node/
+    awb_node/
+      app.py            Node 应用
+      rpc.py            whoami / workspace_* / fs_* / session_* / usage_report
+      workspace/        Personal Root / workspace 沙箱、文件监听、命令执行、worktree
+      session/          cc-mgr host、终端、进程登记与回收、workflow 进度
+      git/              审查面板的 git 执行、状态、探针与证据
+      tools/            MCP 工具服务端（beatrice_ssh、beatrice_issue）
+      agent.py resources.py secret_filter.py model_oneshot.py
+    cli/                awbctl 应急 CLI
+  shared/awb_common/
+      config.py auth.py store.py isolation.py ownership.py resume_id.py
+      roles.py          CP / Node 角色判定与路由可用性
+      cli.py            两个角色共用的命令行入口
+      node_tokens.py node_ops.py
+      admin/            建号 + OS provision、平台设置、客户端日志上报
+      engine/           订阅/网关认证、模型 catalog、网关本地代理
+      quota/            disk.py 磁盘配额 / token.py 订阅 token 预算
+      libexec/          以 operator 身份跑的辅助脚本
+  tests/                全部 Python 用例 + smoke_fs
 ```
 
-`python -m awb_server` 是唯一启动入口（systemd 与容器 entrypoint 都用它），
-角色由 `AWB_ROLE` 决定：control-plane 起 `app/main.py` 的应用，execution-node
-起 `app/execution_node.py` 的应用。
+两个角色各有自己的启动入口：`python -m awb_cp`、`python -m awb_node`。
+`AWB_ROLE` 仍要设对——入口自报的角色与配置不符会直接拒绝启动，避免用错
+入口静默跑成另一个角色。
+
+PYTHONPATH 要带上 `shared` 和本角色那一层，例如节点：
+`PYTHONPATH=shared:execution-node python -m awb_node`。
 
 ## 谁跑在哪
 
 | | Control Plane | Execution Node |
 |---|---|---|
-| 应用 | `app/main.py` | `app/execution_node.py` |
-| 独有代码 | `nodes/control_plane.py`、`core/control_store.py` | 绝大部分功能子包 |
-| `admin-ui/` | 有（挂 `/admin/`） | 无（镜像构建时删掉） |
-| `cli/`（awbctl） | 无 | 有（`/opt/awb/control`，本地应急） |
+| 应用 | `awb_cp/app.py` | `awb_node/app.py` |
+| 后端包 | `awb_cp/` | `awb_node/` |
+| 前端 | `control-plane/frontend/` | 无 |
+| awbctl | 无 | `execution-node/cli/`（容器里在 `/opt/awb/control`） |
 
-其余代码两个角色都会加载——CP 和 Node 是**部署角色**，不是两套代码。
+`shared/awb_common/` 两个角色都加载；镜像只拷本角色那一个包，所以 CP 镜像里
+没有 `awb_node`，Node 镜像里也没有 `awb_cp`。
 
 ## 运维注意
 
@@ -68,4 +89,4 @@ awb_server/
 - 审计子系统已移除；限流 / 吊销 / 孤儿回收仍在
 - 架构与数据归属：[`../docs/guides/多节点统一管理架构.md`](../docs/guides/多节点统一管理架构.md)
 - 生产部署：[`../docs/guides/部署手册-生产上线.md`](../docs/guides/部署手册-生产上线.md)
-- 节点应急 CLI：[`../server/cli/README.md`](../server/cli/README.md)
+- 节点应急 CLI：[`../server/execution-node/cli/README.md`](../server/execution-node/cli/README.md)

@@ -7,9 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock
 
-from awb_server.core.store import Operator, Workspace
-from awb_server.core.isolation import build_bwrap_command
-from awb_server.session.term import (
+from awb_common.store import Operator, Workspace
+from awb_common.isolation import build_bwrap_command
+from awb_node.session.term import (
     TermError,
     TermHost,
     TermSession,

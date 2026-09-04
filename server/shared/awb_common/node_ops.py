@@ -1,0 +1,625 @@
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+from threading import Lock
+from typing import Any
+
+from awb_common.admin.admin_service import AdminService
+from awb_common.isolation import sanitize_unix_user
+from awb_common.store import UNCHANGED, Operator, Store
+
+log = logging.getLogger("awb.node-ops")
+
+
+class NodeOpsError(ValueError):
+    def __init__(self, message: str, code: str = "node_operation_failed") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class UserProjectionStore:
+    def __init__(self, store: Store, path: Path) -> None:
+        self.store = store
+        self.path = path
+        self._lock = Lock()
+        self._revisions = self._load()
+
+    def _load(self) -> dict[str, int]:
+        try:
+            value = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(key): int(revision) for key, revision in value.items() if int(revision) > 0}
+
+    def revision(self, user_id: str) -> int | None:
+        with self._lock:
+            return self._revisions.get(user_id)
+
+    def reconcile(self, active_user_ids: set[str]) -> None:
+        with self._lock:
+            removed = set(self._revisions) - active_user_ids
+            for user_id in removed:
+                self._revisions.pop(user_id, None)
+                operator = self.store.get_operator_by_name(user_id)
+                if operator is not None and operator.active:
+                    self.store.set_operator_active(operator.id, False)
+            if removed:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                temp = self.path.with_suffix(".tmp")
+                temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
+                temp.replace(self.path)
+
+    def upsert(self, payload: dict[str, Any]) -> Operator:
+        user_id = str(payload.get("user_id") or payload.get("id") or "").strip()
+        username = str(payload.get("username") or "").strip()
+        revision = int(payload.get("assignment_revision") or 0)
+        if not user_id or not username or revision < 1:
+            raise NodeOpsError(
+                "user_id, username, and positive assignment_revision are required",
+                "bad_params",
+            )
+        if username in {".", ".."} or "/" in username or "\\" in username:
+            raise NodeOpsError("invalid username path", "bad_params")
+        operators_root = self.store.operators_root.resolve()
+        personal_root = (operators_root / username).resolve()
+        try:
+            personal_root.relative_to(operators_root)
+        except ValueError as error:
+            raise NodeOpsError("invalid username path", "bad_params") from error
+        if personal_root.parent != operators_root:
+            raise NodeOpsError("invalid username path", "bad_params")
+        display_name = str(
+            payload.get("display_name") or username or payload.get("name") or user_id
+        ).strip()
+        active = bool(payload.get("active", True))
+        lifecycle = str(payload.get("lifecycle") or ("active" if active else "suspended"))
+        operator = self.store.get_operator_by_name(user_id)
+        if lifecycle not in {"active", "suspended", "archived"}:
+            raise NodeOpsError("invalid user lifecycle", "bad_params")
+        if lifecycle == "archived":
+            existing = self.store.get_operator_by_name(user_id)
+            if existing is None:
+                raise NodeOpsError("archived_unprojected", "archived_unprojected")
+            operator = existing
+        elif operator is None:
+            operator = self.store.create_operator(
+                user_id,
+                display_name,
+                personal_root=personal_root,
+                unix_user=sanitize_unix_user(username),
+                home_dir=str(personal_root / "home"),
+            )
+        if display_name and display_name != operator.display_name:
+            operator = self.store.update_operator(operator.id, display_name=display_name) or operator
+        if operator.lifecycle != lifecycle:
+            operator = self.store.set_operator_lifecycle(operator.id, lifecycle) or operator
+        elif operator.active != active:
+            operator = self.store.set_operator_active(operator.id, active) or operator
+        model_group_id = payload.get("model_group_id") or None
+        if model_group_id is not None:
+            model_group_id = str(model_group_id).strip() or None
+        if model_group_id != operator.model_group_id:
+            operator = self.store.set_operator_model_group(operator.id, model_group_id) or operator
+        with self._lock:
+            self._revisions[user_id] = revision
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            temp.write_text(json.dumps(self._revisions, sort_keys=True), encoding="utf-8")
+            temp.replace(self.path)
+        return operator
+
+
+class NodeOperations:
+    SETTINGS_PATCH_KEYS = {
+        "auth_mode",
+        "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
+        "model_overrides",
+        # {分组 id: [模型 id]}；CP 的分组表是事实，这里是推给节点的副本。
+        "model_groups",
+        # 没挂组的账号落到哪个分组；空 = 不兜底 = 全放行。
+        "default_model_group_id",
+        "gitlab_base_url", "gitlab_project_path", "gitlab_token", "clear_gitlab_token",
+        "ccmgr_max_live_sessions", "ccmgr_session_idle_ms",
+        "ccmgr_idle_reap_interval_ms", "upload_max_bytes",
+        # ssh:// 项目的文件树能不能往远端机器写文件；默认关。
+        "upload_ssh_enabled",
+        "workspace_quota_enabled",
+        "workspace_quota_bytes",
+        # 没单独配额度的账号，每档 5 小时的默认 token 上限；0 = 不限。
+        "token_quota_5h",
+    }
+    RUNTIME_CONFIG_KEYS = SETTINGS_PATCH_KEYS | {"auth_mode", "public_base_url"}
+
+    @classmethod
+    def filter_runtime_settings(cls, settings: dict[str, Any]) -> dict[str, Any]:
+        """Drop retired keys such as isolation_default_mode before apply/push."""
+        return {key: value for key, value in settings.items() if key in cls.RUNTIME_CONFIG_KEYS}
+
+    def __init__(
+        self,
+        store: Store,
+        *,
+        projections: UserProjectionStore,
+        resources: Any,
+        ccmgr: Any,
+        procs: Any,
+        settings: Any,
+        admin: AdminService | None = None,
+    ) -> None:
+        self.store = store
+        self.projections = projections
+        self.resources = resources
+        self.ccmgr = ccmgr
+        self.procs = procs
+        self.settings = settings
+        self.admin = admin or AdminService(
+            store,
+            public_base_url=str(getattr(settings, "public_base_url", "") or ""),
+            settings=settings,
+            ccmgr=ccmgr,
+            process_registry=procs,
+        )
+        self._provision_retry: set[str] = set()
+
+    def dispatch(self, method: str, params: dict[str, Any] | None) -> Any:
+        values = params or {}
+        handlers = {
+            "user_projection_upsert": self.user_projection_upsert,
+            "node_status": self.node_status,
+            "claude_status": self.claude_status,
+            "session_list": self.session_list,
+            "session_stop": lambda p: self.session_stop(str(p.get("session_id") or "")),
+            "orphan_reap": self.orphan_reap,
+            "credential_status": self.credential_status,
+            "resource_snapshot": self.resource_snapshot,
+            "subscription_status": self.claude_status,
+            "process_list": self.process_list,
+            "process_reap": self.orphan_reap,
+            "ccmgr_status": self.ccmgr_status,
+            "client_log_list": self.client_log_list,
+            "client_log_read": self.client_log_read,
+            "settings_get": self.settings_get,
+            "settings_patch": self.settings_patch,
+            "runtime_config_apply": self.runtime_config_apply,
+            "usage_overview": self.usage_overview,
+            "compliance_overview": self.compliance_overview,
+            "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(),
+            "model_connection_test": self.model_connection_test,
+            "model_override_set": self.admin.model_override_set,
+            "model_override_delete": self.admin.model_override_delete,
+            "claude_credential_status": lambda p: self._claude_credential_call(p, "status"),
+            "claude_credential_sync": lambda p: self._claude_credential_call(p, "sync"),
+            "claude_credential_verify": lambda p: self._claude_credential_call(p, "verify"),
+            "claude_credential_clear": lambda p: self._claude_credential_call(p, "clear"),
+            "claude_usage": self.claude_usage,
+            "user_detail": self.user_detail,
+            "user_workspace_list": self.user_workspace_list,
+            "user_workspace_create": self.user_workspace_create,
+            "user_quota_set": self.user_quota_set,
+            "user_quota_list": lambda p: self.admin.list_operator_quotas(),
+            "user_doctor": self.user_doctor,
+            "user_provision": self.user_provision,
+            "user_runtime_stop": self.user_runtime_stop,
+            "user_lifecycle_set": self.user_lifecycle_set,
+            "user_usage": self.user_usage,
+            "user_data_cleanup": self.user_data_cleanup,
+        }
+        handler = handlers.get(method)
+        if handler is None:
+            raise NodeOpsError(f"unknown node operation {method}", "unknown_method")
+        try:
+            return handler(values)
+        except NodeOpsError:
+            raise
+        except ValueError as error:
+            raise NodeOpsError(str(error), "bad_params") from error
+
+    def user_projection_reconcile(self, active_user_ids: set[str]) -> None:
+        removed = set(self.projections._revisions) - active_user_ids
+        for user_id in removed:
+            operator = self.store.get_operator_by_name(user_id)
+            if operator is not None and operator.active:
+                self.admin._stop_operator_runtime(operator)
+        self.projections.reconcile(active_user_ids)
+
+    def _needs_os_provision(self, operator: Operator) -> bool:
+        if operator.lifecycle == "archived":
+            return False
+        if operator.id in self._provision_retry:
+            return True
+        if not operator.unix_user or operator.unix_uid is None or operator.unix_gid is None:
+            return True
+        return self.store.get_workspace(operator, "default") is None
+
+    def user_projection_upsert(self, params: dict[str, Any]) -> dict[str, Any]:
+        user_id = str(params.get("user_id") or params.get("id") or "").strip()
+        lifecycle = str(params.get("lifecycle") or ("active" if params.get("active", True) else "suspended"))
+        if lifecycle == "archived" and self.store.get_operator_by_name(user_id) is None:
+            return {
+                "operator_id": None,
+                "name": user_id,
+                "skipped": "archived_unprojected",
+                "provision": None,
+                "default_workspace": None,
+            }
+        operator = self.projections.upsert(params)
+        provision: dict[str, Any] | None = None
+        if os.name == "posix" and operator.lifecycle != "archived" and self._needs_os_provision(operator):
+            provision = self.admin.provision_operator(operator.id)
+            if not provision.get("ok"):
+                self._provision_retry.add(operator.id)
+                raise NodeOpsError(
+                    str(provision.get("error") or "operator provision failed"),
+                    str(provision.get("code") or "isolation_error"),
+                )
+            self._provision_retry.discard(operator.id)
+            operator = self.store.get_operator(operator.id) or operator
+        default_workspace = None
+        if operator.lifecycle != "archived":
+            default_workspace = self.admin.ensure_default_workspace(operator)
+        return {
+            "operator_id": operator.id,
+            "name": operator.name,
+            "display_name": operator.display_name,
+            "active": operator.active,
+            "provision": provision,
+            "default_workspace": default_workspace,
+        }
+
+    def node_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "role": "execution-node",
+            "node_id": str(getattr(self.settings, "node_id", "") or ""),
+            "node_name": str(getattr(self.settings, "node_name", "") or ""),
+            "public_url": str(getattr(self.settings, "node_public_url", "") or ""),
+            "processes": len(self.procs.list_alive()),
+            "ccmgr": self.ccmgr.status(),
+        }
+
+    def claude_status(self, params: dict[str, Any]) -> Any:
+        from awb_common.engine import engine_auth
+        status = engine_auth.status()
+        return status.to_public() if hasattr(status, "to_public") else status
+
+    def session_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params, required=False)
+        operator_name = operator.name if operator else None
+        limit_raw = params.get("limit")
+        limit = max(1, min(int(limit_raw), 200)) if limit_raw is not None else None
+        offset = max(0, int(params.get("offset") or 0))
+        sessions = self.store.list_sessions_all(operator_name, limit=limit, offset=offset)
+        total = self.store.count_sessions_all(operator_name) if limit is not None else len(sessions)
+        tracked = {str(row.get("session_id")): row for row in self.procs.list_alive()}
+        for session in sessions:
+            session["process"] = tracked.get(str(session.get("id")))
+        return {"sessions": sessions, "total": total}
+
+    def session_stop(self, session_id: str) -> dict[str, Any]:
+        session = next((row for row in self.store.list_sessions_all() if str(row.get("id")) == session_id), None)
+        if session is None:
+            raise NodeOpsError("session not found", "not_found")
+        killed = sum(
+            1 for process in self.procs.list_alive()
+            if str(process.get("session_id")) == session_id and self.procs.kill_turn(str(process["turn_id"]))
+        )
+        notified = 0
+        for daemon in self.ccmgr.status().get("daemons", []):
+            if daemon.get("alive"):
+                try:
+                    self.ccmgr.request(str(daemon.get("operator") or ""), "session/kill", {"sessionId": session_id})
+                    notified += 1
+                except Exception:
+                    pass
+        self.store.update_session(session_id, status="interrupted", operator_id=str(session.get("operator_id") or "") or None)
+        return {"ok": True, "session_id": session_id, "killed_processes": killed, "notified_daemons": notified}
+
+    def orphan_reap(self, params: dict[str, Any]) -> dict[str, Any]:
+        max_age = params.get("max_age_sec")
+        if max_age is None:
+            max_age = getattr(self.settings, "orphan_max_age_sec", 3600.0)
+        max_age = float(max_age)
+        if max_age <= 0:
+            raise NodeOpsError("max_age_sec must be positive", "bad_params")
+        return {"ok": True, "reaped": self.procs.reap_orphans(max_age_sec=max_age)}
+
+    def credential_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        configured = bool(str(getattr(self.settings, "node_credential", "") or ""))
+        return {"ok": configured, "configured": configured, "node_id": str(getattr(self.settings, "node_id", "") or ""), "control_plane_url": str(getattr(self.settings, "control_plane_url", "") or ""), "rotation_owner": "control-plane"}
+
+    def resource_snapshot(self, params: dict[str, Any]) -> Any:
+        return self.resources.snapshot(refresh=bool(params.get("refresh")))
+
+    def process_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params, required=False)
+        processes = self.procs.list_alive()
+        if operator:
+            processes = [
+                row for row in processes
+                if str(row.get("operator_id") or "") == operator.id
+            ]
+        return {"processes": processes}
+
+    def ccmgr_status(self, params: dict[str, Any]) -> Any:
+        return self.ccmgr.status()
+
+    def client_log_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        """本节点收到的客户端日志上报（管理端「客户端日志」页读它）。
+
+        上报落在**收到它的那个节点**上,所以这里只报本节点的;跨节点汇总由控制面扇出。
+        """
+        from pathlib import Path as _Path
+
+        from awb_common.admin import client_logs
+
+        limit = max(1, min(int(params.get("limit") or 200), 500))
+        return {
+            "uploads": client_logs.list_uploads(
+                _Path(self.settings.data_dir),
+                limit=limit,
+                operator=params.get("operator"),
+                code=params.get("code"),
+            )
+        }
+
+    def client_log_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        from pathlib import Path as _Path
+
+        from awb_common.admin import client_logs
+
+        try:
+            return client_logs.read_upload(
+                _Path(self.settings.data_dir),
+                str(params.get("day") or ""),
+                str(params.get("code") or params.get("uploadCode") or ""),
+            )
+        except client_logs.ClientLogError as error:
+            raise NodeOpsError(error.message, error.code) from error
+
+    def _operator(self, params: dict[str, Any], *, required: bool = True) -> Operator | None:
+        identifier = str(
+            params.get("user_id")
+            or params.get("operator_id")
+            or params.get("operator")
+            or params.get("name")
+            or ""
+        ).strip()
+        if not identifier:
+            if required:
+                raise NodeOpsError("user_id required", "bad_params")
+            return None
+        operator = self.store.get_operator(identifier) or self.store.get_operator_by_name(identifier)
+        if operator is None:
+            raise NodeOpsError("user not found", "not_found")
+        return operator
+
+    def settings_get(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.admin.platform_settings_get(
+            refresh_subscription=bool(params.get("refresh_subscription"))
+        )
+
+    def settings_patch(self, params: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(params) - self.SETTINGS_PATCH_KEYS
+        if unknown:
+            fields = ", ".join(sorted(unknown))
+            raise NodeOpsError(f"unsupported settings fields: {fields}", "bad_params")
+        return self.admin.platform_settings_set(params)
+
+    def runtime_config_apply(self, params: dict[str, Any]) -> dict[str, Any]:
+        from awb_common.admin import platform_settings as platset
+
+        values = dict(params)
+        values.pop("public_base_url", None)
+        unknown = set(values) - self.RUNTIME_CONFIG_KEYS
+        if unknown:
+            log.warning("ignoring unknown runtime config fields: %s", ", ".join(sorted(unknown)))
+            for key in unknown:
+                values.pop(key, None)
+        auth_mode = values.pop("auth_mode", None)
+        tombstones: list[str] = []
+        if values.get("gateway_base_url") is None:
+            values.pop("gateway_base_url", None)
+            tombstones.append(platset.KEY_GATEWAY_BASE)
+        if values.get("gateway_api_key") is None:
+            values.pop("gateway_api_key", None)
+            tombstones.append(platset.KEY_GATEWAY_KEY)
+        if values.get("gitlab_base_url") is None:
+            values.pop("gitlab_base_url", None)
+            tombstones.append(platset.KEY_GITLAB_BASE)
+        if values.get("gitlab_project_path") is None:
+            values.pop("gitlab_project_path", None)
+            tombstones.append(platset.KEY_GITLAB_PROJECT)
+        if values.get("gitlab_token") is None:
+            values.pop("gitlab_token", None)
+            tombstones.append(platset.KEY_GITLAB_TOKEN)
+        if auth_mode is not None:
+            self.admin.engine_auth_set(str(auth_mode))
+        self.admin.platform_settings_set(values)
+        for key in tombstones:
+            platset._write(key, None, actor="control-plane")
+        if tombstones:
+            platset.apply_to_environ()
+            platset.apply_live(settings=self.settings, admin=self.admin)
+        return self.admin.platform_settings_get()
+
+    def usage_overview(self, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"days", "start_date", "end_date"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise NodeOpsError("unsupported usage fields: " + ", ".join(sorted(unknown)), "bad_params")
+        return self.store.usage_overview(
+            days=int(params.get("days") or 30),
+            start_date=params.get("start_date"),
+            end_date=params.get("end_date"),
+        )
+
+    def compliance_overview(self, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"days", "limit"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise NodeOpsError(
+                "unsupported compliance fields: " + ", ".join(sorted(unknown)), "bad_params"
+            )
+        raw_days = params.get("days")
+        return self.store.compliance_overview(
+            # days=0 是「全部」，不能用 `or 7` 兜底——0 会被当成没传。
+            days=int(7 if raw_days is None else raw_days),
+            limit=int(params.get("limit") or 200),
+        )
+
+    def model_connection_test(self, params: dict[str, Any]) -> dict[str, Any]:
+        if set(params) != {"model_id"} or not isinstance(params.get("model_id"), str):
+            raise NodeOpsError("params must contain only string model_id", "bad_params")
+        from awb_common.admin import platform_settings as platset
+
+        try:
+            model_id = platset._normalize_model(params["model_id"], field="model_id")
+        except ValueError as error:
+            raise NodeOpsError(str(error), "bad_params") from error
+        return self.admin.model_connection_test(model_id)
+
+    def claude_usage(self, params: dict[str, Any]) -> dict[str, Any]:
+        """节点共享 Claude 订阅余量(只读,不含 token)。force 时绕过缓存重新代查。"""
+        unknown = set(params) - {"force"}
+        if unknown:
+            raise NodeOpsError("claude_usage accepts only force", "bad_params")
+        from awb_common.engine import engine_auth
+
+        return engine_auth.subscription_usage_snapshot(force=params.get("force") is True)
+
+    def _claude_credential_call(self, params: dict[str, Any], action: str) -> dict[str, Any]:
+        if params:
+            raise NodeOpsError("claude credential operations do not accept credential payloads", "bad_params")
+        handlers = {
+            "status": self.admin.engine_auth_get,
+            "sync": self.admin.claude_auth_sync_host,
+            "verify": self.admin.claude_auth_verify,
+            "clear": self.admin.claude_auth_clear,
+        }
+        return handlers[action]()
+
+    def user_detail(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        result = self.admin.get_operator(operator.id)
+        if result is None:
+            raise NodeOpsError("user not found", "not_found")
+        return result
+
+    def user_workspace_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        return {"workspaces": self.store.list_workspaces_all(operator.name)}
+
+    def user_workspace_create(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        name = str(params.get("workspace_name") or params.get("name") or "").strip()
+        if not name:
+            raise NodeOpsError("workspace_name required", "bad_params")
+        return self.admin.create_workspace(operator.name, name)
+
+    def user_quota_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        if "workspace_quota_bytes" not in params and "token_quota_5h" not in params:
+            raise NodeOpsError(
+                "workspace_quota_bytes or token_quota_5h required", "bad_params"
+            )
+        value: int | None | object = params.get("workspace_quota_bytes", UNCHANGED)
+        tokens: int | None | object = params.get("token_quota_5h", UNCHANGED)
+        result = self.admin.update_operator(
+            operator.id, workspace_quota_bytes=value, token_quota_5h=tokens
+        )
+        if result is None:
+            raise NodeOpsError("user not found", "not_found")
+        return result
+
+    def user_doctor(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        return self.admin.operator_doctor(operator.id)
+
+    def user_provision(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        result = self.admin.provision_operator(operator.id)
+        if not result.get("ok") and result.get("code") == "isolation_unix_user_missing":
+            rebound = self.admin.rebind_operator_unix(operator.id)
+            if not rebound.get("ok"):
+                return rebound
+            result = self.admin.provision_operator(operator.id)
+            result["rebound"] = rebound
+        if not result.get("ok") and result.get("code") == "not_found":
+            raise NodeOpsError("user not found", "not_found")
+        return result
+
+    def user_usage(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        days = max(1, min(int(params.get("days") or 30), 280))
+        return self.store.operator_usage(operator.name, days=days)
+
+    def user_data_cleanup(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        scopes_raw = params.get("scopes")
+        if not isinstance(scopes_raw, list):
+            raise NodeOpsError("scopes must be a list", "bad_params")
+        scopes = {str(scope) for scope in scopes_raw}
+        allowed = {"runtime", "sessions", "workspaces", "isolation"}
+        if not scopes or scopes - allowed:
+            raise NodeOpsError("unsupported or empty cleanup scopes", "bad_params")
+        stopped = self.admin._stop_operator_runtime(operator) if "runtime" in scopes or scopes & {"sessions", "workspaces"} else {}
+        deleted: dict[str, Any] = {}
+        if "workspaces" in scopes:
+            deleted.update(self.store.clear_operator_workspaces(operator))
+        elif "sessions" in scopes:
+            deleted.update(self.store.clear_operator_sessions(operator))
+        isolation: dict[str, Any] | None = None
+        if "isolation" in scopes:
+            userdel_ok = True
+            if operator.unix_user:
+                from awb_common.isolation import remove_unix_user
+
+                userdel_ok = remove_unix_user(operator.unix_user)
+            updated = self.store.set_operator_os_binding(
+                operator.id,
+                unix_user=None,
+                unix_uid=None,
+                unix_gid=None,
+                home_dir=str(Path(operator.personal_root) / "home"),
+                created_unix=False,
+            )
+            isolation = {
+                "userdel_ok": userdel_ok,
+                "binding_cleared": updated is not None,
+            }
+        return {
+            "ok": True,
+            "user_id": operator.name,
+            "scopes": sorted(scopes),
+            "stopped": stopped,
+            "deleted": deleted,
+            "isolation": isolation,
+        }
+
+    def user_lifecycle_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        lifecycle = str(params.get("lifecycle") or "").strip().lower()
+        if lifecycle == "suspended":
+            return self.admin.suspend_operator(operator.id, reason=str(params.get("reason") or ""))
+        if lifecycle == "archived":
+            return self.admin.archive_operator(operator.id)
+        if lifecycle == "active":
+            if operator.lifecycle == "archived":
+                provision = self.admin.provision_operator(operator.id)
+                if not provision.get("ok"):
+                    raise NodeOpsError(str(provision.get("error") or "user provision failed"), str(provision.get("code") or "node_operation_failed"))
+            return self.admin.resume_operator(operator.id)
+        raise NodeOpsError("lifecycle must be active, suspended, or archived", "bad_params")
+
+    def user_runtime_stop(self, params: dict[str, Any]) -> dict[str, Any]:
+        operator = self._operator(params)
+        stopped = self.admin._stop_operator_runtime(operator)
+        return {
+            "ok": True,
+            "user_id": operator.name,
+            "operator_id": operator.id,
+            "stopped": stopped,
+        }

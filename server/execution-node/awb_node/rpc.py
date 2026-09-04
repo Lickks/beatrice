@@ -1,0 +1,1807 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Callable
+
+from awb_node.workspace import fs as fsmod
+from awb_common.engine import models as modelsmod
+from awb_common.auth import AuthContext, require_operator
+from awb_node.session.ccmgr import CcMgrError, CcMgrHost
+from awb_common.resume_id import normalize_claude_resume_id
+from awb_common.store import USER_TURN_SOURCE, Store
+from awb_node.workspace import worktree as worktree_mod
+
+
+class RpcError(Exception):
+    def __init__(self, message: str, code: str = "rpc_error", http_status: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.http_status = http_status
+
+
+#: 兜底工作区，所有 ensure 路径都指向它，删掉会连环报错。
+PROTECTED_WORKSPACE_NAMES = frozenset({"default"})
+
+
+def _params(params: Any) -> dict[str, Any]:
+    if params is None:
+        return {}
+    if not isinstance(params, dict):
+        raise RpcError("params must be object", "bad_params")
+    return params
+
+
+class RpcRouter:
+    def __init__(
+        self,
+        store: Store,
+        ccmgr: CcMgrHost | None = None,
+        *,
+        settings: Any | None = None,
+    ) -> None:
+        self.store = store
+        self.ccmgr = ccmgr
+        self.settings = settings
+        if self.settings is None:
+            from awb_common.config import Settings
+
+            self.settings = Settings()
+        self._methods: dict[str, Callable[[AuthContext, dict[str, Any]], Any]] = {
+            "whoami": self.whoami,
+            "workspace_list": self.workspace_list,
+            "workspace_create": self.workspace_create,
+            "workspace_delete": self.workspace_delete,
+            "workspace_get": self.workspace_get,
+            "workspace_exec": self.workspace_exec,
+            "review_evidence": self.review_evidence,
+            "git_status": self.git_status,
+            "git_check_ignore": self.git_check_ignore,
+            "git_exec": self.git_exec,
+            "model_oneshot": self.model_oneshot,
+            "fs_list": self.fs_list,
+            "fs_tree": self.fs_tree,
+            "fs_grep": self.fs_grep,
+            "fs_read": self.fs_read,
+            "fs_write": self.fs_write,
+            "fs_write_bytes": self.fs_write_bytes,
+            "fs_mkdir": self.fs_mkdir,
+            "fs_rename": self.fs_rename,
+            "fs_delete": self.fs_delete,
+            "fs_extract_archive": self.fs_extract_archive,
+            "personal_stat": self.personal_stat,
+            "skill_list": self.skill_list,
+            "skill_install": self.skill_install,
+            "skill_install_package": self.skill_install_package,
+            "skill_uninstall": self.skill_uninstall,
+            "plugin_list": self.plugin_list,
+            "plugin_install_package": self.plugin_install_package,
+            "plugin_uninstall": self.plugin_uninstall,
+            "plugin_set_enabled": self.plugin_set_enabled,
+            "ssh_host_list": self.ssh_host_list,
+            "ssh_host_add": self.ssh_host_add,
+            "ssh_host_update": self.ssh_host_update,
+            "ssh_host_remove": self.ssh_host_remove,
+            "ssh_host_test": self.ssh_host_test,
+            "ssh_host_secret": self.ssh_host_secret,
+            "ssh_project_add": self.ssh_project_add,
+            "ssh_project_remove": self.ssh_project_remove,
+            "ssh_target_get": self.ssh_target_get,
+            "ssh_target_set": self.ssh_target_set,
+            "ssh_fs_list": self.ssh_fs_list,
+            "ssh_fs_tree": self.ssh_fs_tree,
+            "ssh_fs_stat": self.ssh_fs_stat,
+            "ssh_fs_read": self.ssh_fs_read,
+            "ssh_fs_read_chunk": self.ssh_fs_read_chunk,
+            "ssh_fs_write": self.ssh_fs_write,
+            "ssh_fs_write_chunk": self.ssh_fs_write_chunk,
+            "ssh_fs_mkdir": self.ssh_fs_mkdir,
+            "ssh_fs_grep": self.ssh_fs_grep,
+            "skill_read": self.skill_read,
+            "skill_list_files": self.skill_list_files,
+            "skill_write": self.skill_write,
+            "session_list": self.session_list,
+            "session_create": self.session_create,
+            "session_get": self.session_get,
+            "session_set_resume": self.session_set_resume,
+            "workflow_progress_get": self.workflow_progress_get,
+            "task_output_get": self.task_output_get,
+            "transcript_list": self.transcript_list,
+            "transcript_read": self.transcript_read,
+            "worktree_detect": self.worktree_detect,
+            "worktree_branches": self.worktree_branches,
+            "worktree_suggest_name": self.worktree_suggest_name,
+            "worktree_create": self.worktree_create,
+            "worktree_remove": self.worktree_remove,
+            "usage_report": self.usage_report,
+            "operator_usage": self.operator_usage,
+            "claude_subscription_usage": self.claude_subscription_usage,
+            "client_log_upload": self.client_log_upload,
+            "model_list": self.model_list,
+            "issue_list": self.issue_list,
+            "issue_get": self.issue_get,
+            "issue_create": self.issue_create,
+            "agent_capabilities": self.agent_capabilities,
+            "ccmgr_status": self.ccmgr_status,
+            "ccmgr_ensure": self.ccmgr_ensure,
+        }
+    def set_ccmgr(self, ccmgr: CcMgrHost) -> None:
+        self.ccmgr = ccmgr
+
+    def dispatch(self, ctx: AuthContext, method: str, params: Any) -> Any:
+        handler = self._methods.get(method)
+        if not handler:
+            status = 404 if method.startswith("admin_") else 400
+            raise RpcError(f"unknown method {method}", "unknown_method", status)
+        return handler(ctx, _params(params))
+
+    # --- models / capabilities (gateway probe) ---
+
+    def model_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        return modelsmod.list_models(operator=ctx.operator)
+
+    def model_oneshot(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """单次文本补全，给桌面的辅助功能（提交信息生成等）用。
+
+        params: prompt（必填），model / max_tokens 可选。返回
+        `{text, model, elapsedMs}`。不是聊天通道：无工具、无流式、无上下文，
+        prompt / max_tokens / 输出长度都有上限，并走独立限流桶。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.model_oneshot import OneShotError, run_oneshot
+
+        try:
+            return run_oneshot(
+                self.store,
+                ctx.operator,
+                prompt=params.get("prompt"),
+                model=params.get("model"),
+                max_tokens=params.get("max_tokens") or params.get("maxTokens"),
+            )
+        except OneShotError as e:
+            raise RpcError(e.message, e.code, e.http_status) from e
+
+    def agent_capabilities(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        agent = str(params.get("agent") or params.get("agent_kind") or "claude-code").strip()
+        if not agent:
+            agent = "claude-code"
+        return modelsmod.agent_capabilities(agent, operator=ctx.operator)
+
+    # --- identity ---
+
+    def whoami(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        if ctx.kind == "admin":
+            return {"kind": "admin", "role": "admin"}
+        require_operator(ctx)
+        op = ctx.operator
+        assert op is not None
+        return {
+            "kind": "operator",
+            "operator_id": op.id,
+            "name": op.name,
+            "display_name": op.display_name,
+            "personal_root": op.personal_root,
+        }
+
+    # --- usage ---
+
+    def operator_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Operator 查自己的模型用量（桌面端用量面板读回）。
+
+        admin_operator_usage 是管理员口径（可查任意 operator）；这里是
+        登录 operator 只读自己的用量。``slim=true`` 走桌面用量页的瘦身口径，
+        只返回它真正渲染的日/小时序列，见 store.operator_usage。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        days = int(params.get("days") or 30)
+        data = self.store.operator_usage(
+            ctx.operator.name, days=days, slim=bool(params.get("slim"))
+        )
+        if not data:
+            raise RpcError("operator not found", "not_found", 404)
+        return data
+
+    def claude_subscription_usage(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """节点共享 Claude 订阅余量（5h / 周限）+ 本账号在当前 5h 档的 token 额度。
+
+        订阅那份是全节点共用的，``myQuota`` 是登录账号自己的。两者共用同一个
+        5 小时档，桌面卡片里并排两条进度条同起同落。token 不出节点。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_common.engine import engine_auth
+        from awb_common.quota import token as token_quota
+
+        force = bool(params.get("force") or params.get("refresh"))
+        snapshot = engine_auth.subscription_usage_snapshot(force=force)
+        status = token_quota.status(ctx.operator, self.store, snapshot=snapshot)
+        my_quota = (
+            {
+                # 与 fiveHour / sevenDay 同形状，桌面复用同一套解析和进度条。
+                "utilization": status["utilization"],
+                "resetsAt": status["resetsAt"],
+                "severity": None,
+                "used": status["used"],
+                "limit": status["limit"],
+            }
+            if status["limit"]
+            else None
+        )
+        return {**snapshot, "myQuota": my_quota}
+
+    # --- 客户端日志上报 ---
+
+    def client_log_upload(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """接收桌面端上报的一批**已脱敏**日志，按上传编号落盘。
+
+        脱敏在客户端做（白名单，deny-by-default）；这里只校验形状与体量。
+        登录本身就是授权：能拿到 operator token 才能上报，落的也是本部署自己的磁盘。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_common.admin import client_logs
+
+        try:
+            stored = client_logs.store_batch(
+                Path(self.settings.data_dir), ctx.operator.name, params
+            )
+        except client_logs.ClientLogError as e:
+            raise RpcError(e.message, e.code, 400) from e
+        return {
+            "uploadCode": stored.upload_code,
+            "records": stored.records,
+            "day": stored.day,
+        }
+
+    # --- workspace ---
+
+    def issue_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.tools import gitlab_issues
+
+        return gitlab_issues.list_issues(ctx.operator)
+
+    def issue_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.tools import gitlab_issues
+
+        try:
+            number = int(params.get("number") or 0)
+        except (TypeError, ValueError) as e:
+            raise RpcError("number required", "bad_params") from e
+        return gitlab_issues.get_issue(ctx.operator, number)
+
+    def issue_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.tools import gitlab_issues
+
+        public_name = params.get("public_name")
+        return gitlab_issues.create_issue(
+            ctx.operator,
+            title=str(params.get("title") or ""),
+            body=str(params.get("body") or params.get("description") or ""),
+            issue_type=str(params.get("type") or ""),
+            public_name=str(public_name).strip() if isinstance(public_name, str) else None,
+        )
+
+    def workspace_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        items = self.store.list_workspaces(ctx.operator)
+        return {
+            "workspaces": [
+                {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+                for w in items
+            ]
+        }
+
+    def workspace_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            w = self.store.create_workspace(ctx.operator, name)
+        except ValueError as e:
+            raise RpcError(str(e), "workspace_error") from e
+        return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+
+    def workspace_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """永久删除当前 operator 自己的工作区（账本行 + 磁盘目录）。
+
+        不可逆，所以要求 ``confirm_name`` 与目标工作区名全等；``default`` 永不可删。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        key = str(params.get("name") or params.get("id") or "").strip()
+        if not key:
+            raise RpcError("name or id required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        if w.name in PROTECTED_WORKSPACE_NAMES:
+            raise RpcError(f"workspace {w.name} cannot be deleted", "forbidden", 403)
+        confirm = str(params.get("confirm_name") or "").strip()
+        if confirm != w.name:
+            raise RpcError("confirm_name must match workspace name", "bad_params")
+        try:
+            deleted = self.store.delete_workspace(ctx.operator, w.id)
+        except ValueError as e:
+            raise RpcError(str(e), "workspace_error") from e
+        if not deleted:
+            raise RpcError("workspace not found", "not_found", 404)
+        return {"id": deleted.id, "name": deleted.name, "deleted": True}
+
+    def workspace_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        key = str(params.get("name") or params.get("id") or "").strip()
+        if not key:
+            raise RpcError("name or id required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        return {"id": w.id, "name": w.name, "path": w.path, "created_at": w.created_at}
+
+    def workspace_exec(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One-shot workspace shell for desktop /cmd. Isolation matches /term."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        from awb_node.workspace.workspace_exec import run_workspace_command
+
+        cmd = str(params.get("cmd") or params.get("cmdLine") or params.get("command") or "")
+        rel = str(params.get("cwd") or params.get("path") or "")
+        root = self._workspace_root(ctx, params)
+        return run_workspace_command(
+            self.settings,
+            ctx.operator,
+            root,
+            cmd,
+            rel_cwd=rel,
+        )
+
+    def review_evidence(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """AWB /review 第一眼 git 证据（status + 带上限 diff，脱敏）。
+
+        params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
+        子目录，工作树会话传 `.cindy-worktrees/<name>`）。返回结构对齐桌面
+        ReviewWorkspaceEvidence，桌面直接喂给 buildReviewPrompt。
+        """
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("cwd") or params.get("path") or "").strip()
+        target = root
+        if rel and rel not in (".", "/"):
+            try:
+                target = fsmod.resolve_under(
+                    root,
+                    rel,
+                    personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                )
+            except fsmod.FsError as e:
+                raise RpcError(e.message, e.code) from e
+        from awb_node.git.review_evidence import collect_git_evidence
+
+        uid, gid = self._owner_ids(ctx)
+
+        try:
+            return collect_git_evidence(target, uid=uid, gid=gid)
+        except Exception as e:  # noqa: BLE001 —— 证据读取尽力而为，失败给摘要而非 500
+            return {
+                "dirty": False,
+                "total_files": 0,
+                "staged_files": 0,
+                "unstaged_files": 0,
+                "untracked_files": 0,
+                "disabled_reason": "unknown",
+                "disabled_message": str(e)[:500],
+                "diffs": {"staged": [], "unstaged": []},
+                "capped": {"staged": None, "unstaged": None},
+                "sensitive_files_omitted": 0,
+                "branch": None,
+                "head_oid": None,
+                "branch_name": None,
+                "repo_root": None,
+                "is_git_repo": False,
+            }
+
+    def git_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """File-tree decorations: porcelain kind map, no diffs.
+
+        params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
+        子目录，工作树会话传 `.cindy-worktrees/<name>`）。失败返回空列表，
+        不把文件树打挂。
+        """
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("cwd") or params.get("path") or "").strip()
+        target = root
+        if rel and rel not in (".", "/"):
+            try:
+                target = fsmod.resolve_under(
+                    root,
+                    rel,
+                    personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                )
+            except fsmod.FsError as e:
+                raise RpcError(e.message, e.code) from e
+        from awb_node.git.git_status import collect_git_status
+
+        uid, gid = self._owner_ids(ctx)
+
+        try:
+            return collect_git_status(target, uid=uid, gid=gid)
+        except Exception:  # noqa: BLE001 —— 装饰失败就空着，文件树照常
+            return {"is_git_repo": False, "files": [], "truncated": False}
+
+    def git_check_ignore(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """File-tree ignored greying: ``git check-ignore`` on listed paths.
+
+        params: workspace / workspace_name（必填），cwd / path 可选（工作区相对
+        子目录），paths 为工作树相对路径数组。失败返回空列表，不把文件树打挂。
+        """
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("cwd") or params.get("path") or "").strip()
+        target = root
+        if rel and rel not in (".", "/"):
+            try:
+                target = fsmod.resolve_under(
+                    root,
+                    rel,
+                    personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                )
+            except fsmod.FsError as e:
+                raise RpcError(e.message, e.code) from e
+        raw_paths = params.get("paths")
+        paths = raw_paths if isinstance(raw_paths, list) else []
+        from awb_node.git.git_status import collect_git_check_ignore
+
+        uid, gid = self._owner_ids(ctx)
+
+        try:
+            return collect_git_check_ignore(target, [str(p) for p in paths], uid=uid, gid=gid)
+        except Exception:  # noqa: BLE001 —— 置灰失败就当没有 ignored
+            return {"paths": [], "truncated": False}
+
+    def git_exec(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """桌面「审查」面板的 git 执行通道（读 + 写，以 operator 身份）。
+
+        params: workspace / workspace_name（必填），argv 或 commands（二选一），
+        cwd（工作区相对子目录，工作树会话传 `.cindy-worktrees/<name>`），
+        stdin / timeout_sec / max_stdout_bytes 可选。commands 是同白名单的
+        argv 数组，一座沙箱里顺序执行。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = self._workspace_root(ctx, params)
+        from awb_node.git.git_exec import GitExecError, run_git_exec
+
+        stdin = params.get("stdin")
+        try:
+            return run_git_exec(
+                self.settings,
+                ctx.operator,
+                root,
+                argv=params.get("argv"),
+                commands=params.get("commands"),
+                rel_cwd=str(params.get("cwd") or params.get("path") or ""),
+                stdin=stdin if stdin is None else str(stdin),
+                timeout_sec=params.get("timeout_sec") or params.get("timeoutSec"),
+                max_stdout_bytes=params.get("max_stdout_bytes") or params.get("maxStdoutBytes"),
+            )
+        except GitExecError as e:
+            raise RpcError(e.message, e.code) from e
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    # --- fs ---
+
+    def _workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ws_key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        if not ws_key:
+            raise RpcError("workspace required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, ws_key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        root = Path(w.path).resolve()
+        personal = Path(ctx.operator.personal_root).resolve()
+        try:
+            root.relative_to(personal)
+        except ValueError as e:
+            raise RpcError("workspace outside personal root", "fs_path_escape") from e
+        try:
+            fsmod.assert_not_operator_state(root, personal)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        return root
+
+    def fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        try:
+            return fsmod.fs_list(
+                root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_tree(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One-shot workspace walk for desktop @ / finder (cap + ignore)."""
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        cap = params.get("cap")
+        max_depth = params.get("max_depth")
+        try:
+            return fsmod.fs_tree(
+                root,
+                rel=rel,
+                cap=int(cap) if cap is not None else fsmod.FS_TREE_MAX_ITEMS,
+                max_depth=int(max_depth)
+                if max_depth is not None
+                else fsmod.FS_TREE_MAX_DEPTH,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid cap/max_depth", "bad_params") from e
+
+    def fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Workspace-wide content search for the desktop search panel."""
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        pattern = str(params.get("pattern") or "")
+        max_matches = params.get("max_matches")
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return fsmod.fs_grep(
+                root,
+                rel=rel,
+                pattern=pattern,
+                case_sensitive=bool(params.get("case_sensitive")),
+                max_matches=int(max_matches) if max_matches is not None else 200,
+                uid=uid,
+                gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid max_matches", "bad_params") from e
+
+    def fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        if not rel:
+            raise RpcError("path required", "bad_params")
+        try:
+            return fsmod.fs_read(
+                root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def personal_stat(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Stat one absolute path inside the operator's personal root.
+
+        桌面聊天里点文件用它。Claude 常往工作区之外、但仍属于这个 operator 的地方
+        写东西（``~/.claude/skills``、``~/tmp``、另一个工作区），``fs_stat`` 的根钉在
+        单个工作区上够不着。归属判定在 :func:`fsmod.resolve_under_personal`：个人根
+        之外和 ``state`` 运行时目录一律 ``fs_path_escape``。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        try:
+            return fsmod.personal_stat(ctx.operator.personal_root, path)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _owner_ids(self, ctx: AuthContext) -> tuple[int | None, int | None]:
+        """Operator unix uid/gid so Claude (non-root) can write workspace files."""
+        op = ctx.operator
+        if op is None:
+            return None, None
+        return op.unix_uid, op.unix_gid
+
+    def _quota_check(self, ctx: AuthContext, delta: int = 0) -> None:
+        """L1 gate: reject writes that would push the personal workspace over quota."""
+        if ctx.operator is None:
+            return
+        from awb_common.quota import disk as quota_mod
+
+        try:
+            quota_mod.ensure_can_write(ctx.operator, self.settings, delta=delta)
+        except quota_mod.QuotaError as e:
+            raise RpcError(e.message, e.code, 403) from e
+
+    def _quota_invalidate(self, ctx: AuthContext) -> None:
+        """Drop the cached usage after a server-side write/delete changes size."""
+        if ctx.operator is None:
+            return
+        from awb_common.quota import disk as quota_mod
+
+        quota_mod.invalidate(ctx.operator.personal_root)
+
+    @staticmethod
+    def _payload_delta(raw: Any) -> int:
+        """Approx decoded byte length of a base64 string / bytes payload."""
+        if isinstance(raw, (bytes, bytearray)):
+            return len(raw)
+        if isinstance(raw, str):
+            import base64
+
+            try:
+                return len(base64.b64decode(raw))
+            except Exception:
+                return len(raw)
+        return 0
+
+    def fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        if "content" not in params:
+            raise RpcError("content required", "bad_params")
+        content = params.get("content")
+        if not isinstance(content, str):
+            raise RpcError("content must be string", "bad_params")
+        self._quota_check(ctx, len(content.encode("utf-8")))
+        uid, gid = self._owner_ids(ctx)
+        try:
+            result = fsmod.fs_write(
+                root,
+                rel,
+                content,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def fs_write_bytes(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Write base64-encoded binary content into workspace path."""
+        import base64
+
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        if not rel:
+            raise RpcError("path required", "bad_params")
+        b64 = params.get("content_base64")
+        if b64 is None:
+            b64 = params.get("content")
+        if not isinstance(b64, str):
+            raise RpcError("content_base64 required (base64 string)", "bad_params")
+        try:
+            data = base64.b64decode(b64, validate=False)
+        except Exception as e:
+            raise RpcError("invalid base64 content", "bad_params") from e
+        # soft cap: 50 MiB decoded (multipart upload preferred for larger)
+        if len(data) > 50 * 1024 * 1024:
+            raise RpcError("file too large for fs_write_bytes (max 50MiB)", "fs_too_large", 413)
+        self._quota_check(ctx, len(data))
+        uid, gid = self._owner_ids(ctx)
+        try:
+            result = fsmod.fs_write_bytes(
+                root,
+                rel,
+                data,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def fs_mkdir(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return fsmod.fs_mkdir(
+                root,
+                rel,
+                owner_uid=uid,
+                owner_gid=gid,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def fs_rename(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        from_rel = str(params.get("from_path") or params.get("from") or "")
+        to_rel = str(params.get("to_path") or params.get("to") or "")
+        if not from_rel or not to_rel:
+            raise RpcError("from_path and to_path required", "bad_params")
+        try:
+            return fsmod.fs_rename(
+                root,
+                from_rel,
+                to_rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            status = 409 if e.code == "fs_target_exists" else 400
+            if e.code == "fs_not_found":
+                status = 404
+            raise RpcError(e.message, e.code, status) from e
+
+    def fs_delete(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or "")
+        try:
+            result = fsmod.fs_delete(
+                root,
+                rel,
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def fs_extract_archive(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Extract a workspace-relative .zip into the workspace (optionally under dest_prefix)."""
+        root = self._workspace_root(ctx, params)
+        rel = str(params.get("path") or params.get("archive") or "").strip()
+        if not rel:
+            raise RpcError("path required (workspace-relative .zip)", "bad_params")
+        dest_prefix = str(params.get("dest_prefix") or params.get("dest") or "").strip()
+        delete_archive = bool(params.get("delete_archive") or params.get("delete") or False)
+        # Compressed upload size and expanded bytes share the platform upload cap;
+        # personal workspace quota is checked before and during extraction.
+        upload_limit = fsmod._default_archive_max_bytes()
+        self._quota_check(ctx, 0)
+        uid, gid = self._owner_ids(ctx)
+        try:
+            result = fsmod.fs_extract_archive(
+                root,
+                rel,
+                dest_prefix=dest_prefix,
+                delete_archive=delete_archive,
+                max_bytes=upload_limit,
+                capacity_check=lambda delta: self._quota_check(ctx, delta),
+                personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                owner_uid=uid,
+                owner_gid=gid,
+            )
+        except fsmod.FsError as e:
+            status = 413 if e.code == "fs_too_large" else 400
+            if e.code == "fs_not_found":
+                status = 404
+            raise RpcError(e.message, e.code, status) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    # --- sessions / turns ---
+
+    def session_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        return {"sessions": self.store.list_sessions(ctx.operator)}
+
+    def session_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ws_key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        if not ws_key:
+            raise RpcError("workspace required", "bad_params")
+        w = self.store.get_workspace(ctx.operator, ws_key)
+        if not w:
+            raise RpcError("workspace not found", "not_found", 404)
+        title = str(params.get("title") or "")
+        engine = str(params.get("engine") or "claude")
+        try:
+            return self.store.create_session(ctx.operator, w, title=title, engine=engine)
+        except ValueError as e:
+            raise RpcError(str(e), "session_error") from e
+
+    def session_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        s = self.store.get_session(ctx.operator, sid)
+        if not s:
+            raise RpcError("session not found", "not_found", 404)
+        return s
+
+    def workflow_progress_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Read a Claude workflow ``wf_*.json`` from the operator Claude home.
+
+        Desktop ``/workflows`` and AgentTaskCard use this on AWB sessions
+        (``remoteHostId === 'awb'``) because the record lives in the container
+        ``CLAUDE_CONFIG_DIR``, not the operator's laptop ``~/.claude``.
+
+        Returns ``{"progress": <tree>|null}`` so the HTTP RPC envelope can
+        still carry a result when the file is missing (desktop then falls
+        back to the live event-stream card).
+        """
+        from awb_node.session import workflow_progress as wfprog
+
+        require_operator(ctx)
+        assert ctx.operator is not None
+        task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
+        if not task_id:
+            raise RpcError("task_id required", "bad_params")
+
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        working_dir = str(params.get("working_dir") or params.get("workingDir") or "").strip()
+        sdk_session_id = normalize_claude_resume_id(
+            params.get("sdk_session_id") or params.get("sdkSessionId")
+        )
+
+        if sid:
+            sess = self.store.get_session(ctx.operator, sid)
+            if not sess:
+                raise RpcError("session not found", "not_found", 404)
+            ws_path = str(sess.get("workspace_path") or "").strip()
+            if ws_path:
+                working_dir = ws_path
+            if not sdk_session_id:
+                sdk_session_id = normalize_claude_resume_id(sess.get("resume_id"))
+
+        config_dir = wfprog.resolve_claude_config_dir(ctx.operator.home_dir)
+        if config_dir is None or not working_dir:
+            return {"progress": None}
+        return {
+            "progress": wfprog.read_workflow_progress_for_session(
+                config_dir,
+                working_dir,
+                sdk_session_id,
+                task_id,
+            )
+        }
+
+    def task_output_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Read the tail of a background Bash task's ``.output`` file.
+
+        Desktop 的「后台任务」面板用它展示 ``run_in_background`` 命令的输出：
+        文件在容器 operator HOME 的 Claude 临时目录下（工作区之外），``fs_read``
+        够不着。路径来自任务事件的 ``output_file``，由 :func:`fsmod.read_task_output`
+        做 HOME 归属 + ``tasks/<taskId>.output`` 形状校验。
+
+        返回 ``{"output": {...}|null}``：文件尚未落盘时 null，桌面据此显示
+        「暂无输出」而不是报错。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        task_id = str(params.get("task_id") or params.get("taskId") or "").strip()
+        path = str(params.get("path") or params.get("output_file") or "").strip()
+        tail = params.get("tail_bytes") or params.get("tailBytes")
+        try:
+            return {
+                "output": fsmod.read_task_output(
+                    path,
+                    task_id,
+                    home_dir=ctx.operator.home_dir,
+                    personal_root=ctx.operator.personal_root,
+                    tail_bytes=int(tail) if tail else fsmod.TASK_OUTPUT_TAIL_BYTES,
+                )
+            }
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid tail_bytes", "bad_params") from e
+
+    def transcript_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """列出 operator 自己的 Claude 会话记录文件元信息。
+
+        桌面 Skillhub 的 skill 用量统计用它取样：AWB 会话跑在容器里，记录写在
+        operator HOME 的 ``claude-home/projects`` 下，桌面本机 ``~/.claude`` 里
+        什么都没有。只返回 path/size/mtime，内容由 ``transcript_read`` 增量取。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        since = params.get("since_ms") or params.get("sinceMs") or 0
+        limit = params.get("max_files") or params.get("maxFiles") or 0
+        try:
+            return fsmod.list_claude_transcripts(
+                home_dir=ctx.operator.home_dir,
+                personal_root=ctx.operator.personal_root,
+                since_ms=int(since or 0),
+                max_files=int(limit or fsmod.TRANSCRIPT_LIST_MAX_FILES),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid since_ms/max_files", "bad_params") from e
+
+    def transcript_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """从 ``offset`` 起增量读取一个会话记录文件（整行边界对齐）。
+
+        返回 ``{"transcript": {...}|null}``：文件已被删除时 null，桌面据此丢掉
+        该文件的索引，而不是把整轮刷新判成失败。
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        offset = params.get("offset") or 0
+        max_bytes = params.get("max_bytes") or params.get("maxBytes") or 0
+        try:
+            return {
+                "transcript": fsmod.read_claude_transcript(
+                    path,
+                    home_dir=ctx.operator.home_dir,
+                    personal_root=ctx.operator.personal_root,
+                    offset=int(offset or 0),
+                    max_bytes=int(max_bytes or fsmod.TRANSCRIPT_READ_MAX_BYTES),
+                )
+            }
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        except (TypeError, ValueError) as e:
+            raise RpcError("invalid offset/max_bytes", "bad_params") from e
+
+    # --- git worktree (Cindy-parity isolation inside a workspace) ---
+
+    def worktree_detect(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Probe the workspace root for git/worktree eligibility (DetectCwdResp)."""
+        root = self._workspace_root(ctx, params)
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return worktree_mod.detect(root, uid=uid, gid=gid)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_branches(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return worktree_mod.list_branches(root, uid=uid, gid=gid)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_suggest_name(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        root = self._workspace_root(ctx, params)
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return {"name": worktree_mod.suggest_name(root, uid=uid, gid=gid)}
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def worktree_create(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Create a managed worktree ``<ws>/.cindy-worktrees/<name>`` (branch cindy/<name>)."""
+        root = self._workspace_root(ctx, params)
+        name = str(params.get("name") or "").strip()
+        source_branch = str(params.get("source_branch") or "").strip() or "HEAD"
+        # git worktree add 会全量 checkout：已超限直接拒绝，避免瞬间写爆配额。
+        self._quota_check(ctx, 0)
+        uid, gid = self._owner_ids(ctx)
+        try:
+            result = worktree_mod.create(root, name, source_branch, uid=uid, gid=gid)
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def worktree_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Remove a managed worktree directory; keep its cindy/<name> branch."""
+        root = self._workspace_root(ctx, params)
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        uid, gid = self._owner_ids(ctx)
+        try:
+            return {"removed": worktree_mod.remove(root, name, uid=uid, gid=gid)}
+        except worktree_mod.WorktreeError as e:
+            raise RpcError(e.message, e.kind) from e
+
+    def session_set_resume(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Bind a real Claude SDK session uuid onto an AWB session row.
+
+        Desktop original-path (cc-mgr / remote SDK) learns the Claude resume id
+        from SDK ``session_id`` events. Persist it here for Server-side resume
+        bookkeeping.
+
+        Passing an explicit ``resume_id: null`` (or empty string) **clears** the
+        binding instead of setting one — desktop ``/clear`` uses this so the next
+        message starts a fresh Claude session instead of resuming a stale uuid
+        (``No conversation found`` → SDK crash → socket hang up).
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        sid = str(params.get("session_id") or params.get("id") or "").strip()
+        if not sid:
+            raise RpcError("session_id required", "bad_params")
+        s = self.store.get_session(ctx.operator, sid)
+        if not s:
+            raise RpcError("session not found", "not_found", 404)
+        raw = params.get(
+            "resume_id", params.get("resumeId", params.get("sdk_session_id"))
+        )
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            self.store.update_session(
+                sid, clear_resume_id=True, operator_id=ctx.operator.id
+            )
+            return {"id": sid, "resume_id": None, "updated": True, "cleared": True}
+        resume = normalize_claude_resume_id(raw)
+        if not resume:
+            raise RpcError("real Claude resume_id required", "bad_params")
+        prev = normalize_claude_resume_id(s.get("resume_id"))
+        if prev == resume:
+            return {"id": sid, "resume_id": resume, "updated": False}
+        self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)
+        return {"id": sid, "resume_id": resume, "updated": True}
+
+    def _operator_home(self, ctx: AuthContext) -> Path:
+        """Operator personal HOME (skills default install target)."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        op = ctx.operator
+        if op.home_dir:
+            return Path(op.home_dir).expanduser().resolve()
+        return (Path(op.personal_root).resolve() / "home")
+
+    def _optional_workspace_root(self, ctx: AuthContext, params: dict[str, Any]) -> Path | None:
+        """Workspace root when ``workspace`` is provided; None otherwise."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        ws_key = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+        if not ws_key:
+            return None
+        return self._workspace_root(ctx, params)
+
+    def skill_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """List operator personal (+ optional workspace) Claude skills/commands.
+
+        Default scope is **user** (``$HOME/.claude/{skills,commands}`` under the
+        operator personal root). Pass ``scopes: ["user","project"]`` and a
+        ``workspace`` to also include workspace project skills. Project wins on
+        name collision (same as local palette-scanner).
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        raw_scopes = params.get("scopes")
+        scopes: list[str] | None
+        if raw_scopes is None:
+            # Default: personal always; add project when workspace is present.
+            ws_hint = str(params.get("workspace") or params.get("workspace_name") or "").strip()
+            scopes = ["user", "project"] if ws_hint else ["user"]
+        elif isinstance(raw_scopes, str):
+            scopes = [raw_scopes]
+        elif isinstance(raw_scopes, (list, tuple)):
+            scopes = [str(s) for s in raw_scopes]
+        else:
+            raise RpcError("scopes must be string or string[]", "bad_params")
+
+        workspace_root: Path | None = None
+        if any(str(s).strip().lower() in ("project", "workspace") for s in scopes):
+            workspace_root = self._optional_workspace_root(ctx, params)
+            # Workspace missing but project requested: still return personal.
+            if workspace_root is None and "user" not in {
+                str(s).strip().lower() for s in scopes
+            }:
+                scopes = ["user", *scopes]
+
+        try:
+            return fsmod.list_claude_skills(
+                workspace_root,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                scopes=scopes,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_install(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Install a skill into operator personal HOME by default.
+
+        params:
+          - skill_md (required): full SKILL.md text
+          - name?: override folder/name (else frontmatter name)
+          - scope?: ``user`` (default) | ``project``
+          - workspace?: required when scope=project
+          - overwrite?: bool (default false)
+        """
+        require_operator(ctx)
+        assert ctx.operator is not None
+        skill_md = params.get("skill_md") or params.get("content")
+        if not isinstance(skill_md, str) or not skill_md.strip():
+            raise RpcError("skill_md required", "bad_params")
+        scope = str(params.get("scope") or "user").strip().lower() or "user"
+        name = params.get("name")
+        overwrite = bool(params.get("overwrite") or False)
+        workspace_root: Path | None = None
+        if scope in ("project", "workspace"):
+            workspace_root = self._optional_workspace_root(ctx, params)
+            if workspace_root is None:
+                raise RpcError("workspace required for project scope", "bad_params")
+        uid, gid = self._owner_ids(ctx)
+        try:
+            # Ensure personal skill dirs exist before write.
+            fsmod.ensure_claude_skill_dirs(
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                owner_uid=uid,
+                owner_gid=gid,
+            )
+            return fsmod.install_claude_skill(
+                name=str(name).strip() if name else None,
+                skill_md=skill_md,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                workspace_root=workspace_root,
+                scope=scope,
+                overwrite=overwrite,
+                owner_uid=uid,
+                owner_gid=gid,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _personal_home_kwargs(self, ctx: AuthContext) -> dict[str, Any]:
+        assert ctx.operator is not None
+        uid, gid = self._owner_ids(ctx)
+        return {
+            "personal_root": Path(ctx.operator.personal_root),
+            "home_dir": Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            "owner_uid": uid,
+            "owner_gid": gid,
+        }
+
+    def skill_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Install a zip skill package into operator personal HOME."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        archive = params.get("archive_base64") or params.get("archive")
+        if not archive:
+            raise RpcError("archive_base64 required", "bad_params")
+        name = params.get("name")
+        overwrite = bool(params.get("overwrite") or False)
+        self._quota_check(ctx, self._payload_delta(archive))
+        try:
+            result = fsmod.install_claude_skill_package(
+                archive=archive if isinstance(archive, (bytes, str)) else str(archive),
+                name=str(name).strip() if name else None,
+                overwrite=overwrite,
+                **self._personal_home_kwargs(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def skill_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return fsmod.uninstall_claude_skill(
+                name=name,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def plugin_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        try:
+            return fsmod.list_claude_plugins(
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def plugin_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        archive = params.get("archive_base64") or params.get("archive")
+        if not archive:
+            raise RpcError("archive_base64 required", "bad_params")
+        name = params.get("name")
+        overwrite = bool(params.get("overwrite") or False)
+        self._quota_check(ctx, self._payload_delta(archive))
+        try:
+            result = fsmod.install_claude_plugin_package(
+                archive=archive if isinstance(archive, (bytes, str)) else str(archive),
+                name=str(name).strip() if name else None,
+                overwrite=overwrite,
+                **self._personal_home_kwargs(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def plugin_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return fsmod.uninstall_claude_plugin(
+                name=name,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    # ── beatrice_ssh: per-operator SSH host inventory ─────────────────────────
+
+    def _ssh_home(self, ctx: AuthContext) -> tuple[Path, Path]:
+        """Return (personal_root, ssh_dir) for the current operator."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        root = Path(ctx.operator.personal_root).resolve()
+        ssh_dir = root / "home" / ".ssh"
+        return root, ssh_dir
+
+    def _ssh_owner(self, ctx: AuthContext) -> dict[str, int | None]:
+        assert ctx.operator is not None
+        return {"uid": ctx.operator.unix_uid, "gid": ctx.operator.unix_gid}
+
+    def ssh_host_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        return {"hosts": fsmod.list_ssh_hosts(ssh_dir)}
+
+    def ssh_host_secret(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.get_ssh_host_secret(ssh_dir, id=str(payload.get("id") or ""))
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _ssh_repair(self, ctx: AuthContext, ssh_dir: Path) -> None:
+        """Heal legacy root-owned files under the operator's ~/.ssh.
+
+        Older builds ran the probe as root, leaving a 0600 root-owned
+        known_hosts.json the operator's own processes could not write.
+        """
+        owner = self._ssh_owner(ctx)
+        try:
+            fsmod.repair_ssh_tree_to_operator(ssh_dir, uid=owner["uid"], gid=owner["gid"])
+        except OSError:
+            pass
+
+    @property
+    def ssh_helper(self) -> Any:
+        """Lazily built per-operator SSH helper host (see sshhelper.py)."""
+        helper = getattr(self, "_ssh_helper", None)
+        if helper is None:
+            from awb_node.tools.sshhelper import SshHelperHost
+
+            helper = SshHelperHost(self.settings)
+            self._ssh_helper = helper
+        return helper
+
+    def _ssh_call(self, ctx: AuthContext, method: str, args: dict[str, Any] | None = None) -> Any:
+        """Run one helper op for the current operator, mapping errors to RPC."""
+        from awb_node.tools.sshhelper import SshHelperError
+
+        assert ctx.operator is not None
+        try:
+            return self.ssh_helper.call(ctx.operator, method, args or {})
+        except SshHelperError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def _ssh_probe(self, ctx: AuthContext, payload: dict[str, Any], ssh_dir: Path) -> Any:
+        """Credential + reachability check, run inside the operator's sandbox.
+
+        The helper owns the SSH connection, so the TOFU host key it records
+        lands in the operator's own known_hosts.json — never root's.
+
+        Input is validated here rather than in the helper: malformed input
+        should fail immediately, not after a doomed connection attempt.
+        """
+        host = str(payload.get("host") or "")
+        port = int(payload.get("port") or 22)
+        user = str(payload.get("user") or "")
+        auth = str(payload.get("auth") or "key")
+        secret = str(payload.get("secret") or "")
+        try:
+            fsmod._validate_ssh_host("probe", host, port, user)
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        if not fsmod._is_valid_auth(auth, secret):
+            raise RpcError("secret required for chosen auth method", "ssh_missing_secret")
+
+        return self._ssh_call(
+            ctx,
+            "probe",
+            {
+                "host": host,
+                "port": port,
+                "user": user,
+                "auth": auth,
+                "secret": secret,
+                "home": str(ssh_dir.parent),
+            },
+        )
+
+    def _ssh_release(self, ctx: AuthContext, host_id: str) -> None:
+        """Drop the pooled connection for a host whose credentials just changed."""
+        if not host_id:
+            return
+        try:
+            self._ssh_call(ctx, "release", {"host": host_id})
+        except RpcError:
+            # A helper that is down has no pooled connection to invalidate.
+            pass
+
+    def ssh_host_test(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        secret = str(payload.get("secret") or "")
+        host_id = str(payload.get("id") or "").strip()
+        if not secret and host_id:
+            secret_path = fsmod._ssh_secret_path(ssh_dir, host_id)
+            try:
+                secret = secret_path.read_text(encoding="utf-8")
+            except OSError:
+                secret = ""
+            payload = {**payload, "secret": secret}
+            if not payload.get("host"):
+                existing = next((h for h in fsmod.list_ssh_hosts(ssh_dir) if h["id"] == host_id), None)
+                if existing:
+                    payload = {**payload, **existing}
+        self._ssh_repair(ctx, ssh_dir)
+        return self._ssh_probe(ctx, payload, ssh_dir)
+
+    def ssh_host_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        self._ssh_repair(ctx, ssh_dir)
+        self._ssh_probe(ctx, payload, ssh_dir)
+        try:
+            return fsmod.add_ssh_host(
+                ssh_dir,
+                id=str(payload.get("id") or ""),
+                host=str(payload.get("host") or ""),
+                port=int(payload.get("port") or 22),
+                user=str(payload.get("user") or ""),
+                auth=str(payload.get("auth") or "key"),
+                secret=str(payload.get("secret") or ""),
+                **self._ssh_owner(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def ssh_host_update(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        self._ssh_repair(ctx, ssh_dir)
+        host_id = str(payload.get("id") or "").strip()
+        secret = str(payload.get("secret") or "")
+        if not secret:
+            try:
+                secret = fsmod._ssh_secret_path(ssh_dir, host_id).read_text(encoding="utf-8")
+            except OSError:
+                secret = ""
+        self._ssh_probe(ctx, {**payload, "secret": secret}, ssh_dir)
+        try:
+            result = fsmod.update_ssh_host(
+                ssh_dir,
+                id=host_id,
+                host=str(payload.get("host") or ""),
+                port=int(payload.get("port") or 22),
+                user=str(payload.get("user") or ""),
+                auth=str(payload.get("auth") or "key"),
+                secret=str(payload.get("secret") or ""),
+                new_id=str(payload.get("new_id") or payload.get("id") or ""),
+                **self._ssh_owner(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        # Address or credentials may have moved; a pooled connection to the old
+        # target would keep serving the stale host.
+        self._ssh_release(ctx, host_id)
+        return result
+
+    # ── beatrice_ssh: directories opened as sidebar projects ──────────────────
+
+    def ssh_project_add(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.add_ssh_project(
+                ssh_dir,
+                host_id=str(payload.get("host") or "").strip(),
+                directory=str(payload.get("dir") or ""),
+                name=str(payload.get("name") or ""),
+                **self._ssh_owner(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def ssh_project_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        try:
+            return fsmod.remove_ssh_project(
+                ssh_dir,
+                host_id=str(payload.get("host") or "").strip(),
+                directory=str(payload.get("dir") or ""),
+                **self._ssh_owner(ctx),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    # ── beatrice_ssh: remote filesystem (file tree / editor) ──────────────────
+
+    def _ssh_fs(self, ctx: AuthContext, op: str, params: dict[str, Any], keys: tuple[str, ...]) -> Any:
+        """Forward one fs op to the helper, passing only the keys it accepts.
+
+        The helper owns the connection pool, so a file tree that expands ten
+        directories pays one SSH handshake, not ten.
+        """
+        require_operator(ctx)
+        payload = _params(params)
+        host = str(payload.get("host") or "").strip()
+        if not host:
+            raise RpcError("host required", "bad_params")
+        args: dict[str, Any] = {"host": host}
+        for key in keys:
+            if payload.get(key) is not None:
+                args[key] = payload[key]
+        if "path" in args:
+            args["path"] = self._ssh_expand_path(ctx, host, str(args["path"]))
+        return self._ssh_call(ctx, op, args)
+
+    def _ssh_expand_path(self, ctx: AuthContext, host: str, path: str) -> str:
+        """Turn ``~`` / empty into the remote ``$HOME`` so a directory browser can start there.
+
+        The helper's SFTP ops still require an absolute POSIX path. Expanding
+        here keeps older helper bundles working: one ``echo $HOME`` on the
+        pooled connection, then the original fs op.
+        """
+        raw = str(path or "").strip()
+        if raw.startswith("/") and not raw.startswith("/~"):
+            return raw
+        if raw in ("~", "~/"):
+            suffix = ""
+        elif raw.startswith("~/"):
+            suffix = raw[2:]
+        else:
+            raise RpcError("remote path must be absolute", "bad_params")
+        home = self._ssh_remote_home(ctx, host)
+        if not suffix:
+            return home
+        return f"{home.rstrip('/')}/{suffix.lstrip('/')}"
+
+    def _ssh_remote_home(self, ctx: AuthContext, host: str) -> str:
+        result = self._ssh_call(ctx, "exec", {"host": host, "command": "printf %s \"$HOME\""})
+        if not isinstance(result, dict):
+            raise RpcError("could not resolve remote home", "bad_params")
+        home = str(result.get("stdout") or "").strip()
+        if not home.startswith("/") or "\n" in home or "\0" in home:
+            raise RpcError("could not resolve remote home", "bad_params")
+        return home.rstrip("/") or "/"
+
+    def ssh_fs_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_list", params, ("path",))
+
+    def ssh_fs_tree(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_tree", params, ("path", "cap", "max_depth"))
+
+    def ssh_fs_stat(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_stat", params, ("path",))
+
+    def ssh_fs_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_read", params, ("path", "max_bytes"))
+
+    def ssh_fs_read_chunk(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One byte range of a remote file, base64.
+
+        The text ``fs_read`` refuses binary and caps at 2MiB; a file download
+        needs neither restriction, so it walks the file chunk by chunk instead.
+        """
+        return self._ssh_fs(ctx, "fs_read_chunk", params, ("path", "offset", "length"))
+
+    def ssh_fs_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_write", params, ("path", "content"))
+
+    def _require_ssh_upload(self) -> None:
+        """Gate the upload-only write ops behind the admin switch.
+
+        Server-side is the real gate — the desktop only hides the menu entries.
+        ``ssh_fs_write`` stays ungated: that one is the editor saving a file the
+        user already opened, not a local file being pushed onto the remote.
+        """
+        from awb_common.admin import platform_settings as ps
+
+        if not ps.ssh_upload_enabled():
+            raise RpcError(
+                "uploading to SSH projects is disabled by the platform admin",
+                "ssh_upload_disabled",
+                403,
+            )
+
+    def ssh_fs_write_chunk(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """One byte range of an upload, base64. Binary-safe and size-unbounded."""
+        self._require_ssh_upload()
+        return self._ssh_fs(ctx, "fs_write_chunk", params, ("path", "data_b64", "offset", "last"))
+
+    def ssh_fs_mkdir(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        self._require_ssh_upload()
+        return self._ssh_fs(ctx, "fs_mkdir", params, ("path",))
+
+    def ssh_fs_grep(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        return self._ssh_fs(ctx, "fs_grep", params, ("path", "pattern", "max_matches"))
+
+    # ── beatrice_ssh: per-session default target ──────────────────────────────
+
+    def _ssh_target_path(self, ctx: AuthContext, session_id: str) -> Path:
+        """Where the session's bound target lives, next to the helper socket.
+
+        The beatrice_ssh MCP reads this file on every tool call, so a retarget
+        from the UI takes effect without restarting the session.
+        """
+        assert ctx.operator is not None
+        if not session_id or "/" in session_id or "\\" in session_id or session_id in (".", ".."):
+            raise RpcError("session_id required", "bad_params")
+        state = Path(ctx.operator.home_dir).parent / "state" / "ssh" / "targets"
+        return state / f"{session_id}.json"
+
+    def ssh_target_get(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        payload = _params(params)
+        target_path = self._ssh_target_path(ctx, str(payload.get("session_id") or "").strip())
+        try:
+            data = json.loads(target_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"target": None}
+        host = str(data.get("host") or "").strip() if isinstance(data, dict) else ""
+        if not host:
+            return {"target": None}
+        cwd = str(data.get("cwd") or "").strip()
+        return {"target": {"host": host, **({"cwd": cwd} if cwd else {})}}
+
+    def ssh_target_set(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Bind (or, with an empty host, unbind) this session's SSH target."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+        payload = _params(params)
+        target_path = self._ssh_target_path(ctx, str(payload.get("session_id") or "").strip())
+        host = str(payload.get("host") or "").strip()
+        cwd = str(payload.get("cwd") or "").strip()
+
+        if not host:
+            target_path.unlink(missing_ok=True)
+            return {"target": None}
+
+        _, ssh_dir = self._ssh_home(ctx)
+        known = {h["id"] for h in fsmod.list_ssh_hosts(ssh_dir)}
+        if host not in known:
+            raise RpcError(f'host "{host}" is not configured', "ssh_host_not_found")
+        if cwd and not cwd.startswith("/"):
+            raise RpcError("cwd must be an absolute path", "bad_params")
+
+        owner = self._ssh_owner(ctx)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target = {"host": host, **({"cwd": cwd} if cwd else {})}
+        target_path.write_text(json.dumps(target, ensure_ascii=False), encoding="utf-8")
+        # Set modes independently of ownership: chown_path_to_operator is a
+        # no-op when uid/gid are unknown, and permissions must not depend on
+        # whether we happened to know them.
+        target_path.parent.chmod(0o700)
+        target_path.chmod(0o600)
+        # The MCP reads this as the operator; a root-owned file would be unreadable.
+        fsmod.chown_path_to_operator(target_path.parent, uid=owner["uid"], gid=owner["gid"])
+        fsmod.chown_path_to_operator(target_path, uid=owner["uid"], gid=owner["gid"])
+        return {"target": target}
+
+    def ssh_host_remove(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        _, ssh_dir = self._ssh_home(ctx)
+        payload = _params(params)
+        host_id = str(payload.get("id") or "")
+        try:
+            result = fsmod.remove_ssh_host(ssh_dir, id=host_id, **self._ssh_owner(ctx))
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._ssh_release(ctx, host_id)
+        return result
+
+    def plugin_set_enabled(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        name = str(params.get("name") or "").strip()
+        if not name:
+            raise RpcError("name required", "bad_params")
+        try:
+            return fsmod.set_claude_plugin_enabled(
+                name=name,
+                enabled=bool(params.get("enabled")),
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_read(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        if not path:
+            raise RpcError("path required", "bad_params")
+        try:
+            return fsmod.read_personal_skill_file(
+                path,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                strip_frontmatter=bool(params.get("strip_frontmatter")),
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_list_files(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        if not path:
+            raise RpcError("path required", "bad_params")
+        try:
+            return fsmod.list_personal_skill_dir(
+                path,
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+
+    def skill_write(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        path = str(params.get("path") or "").strip()
+        if not path:
+            raise RpcError("path required", "bad_params")
+        if "content" not in params or not isinstance(params.get("content"), str):
+            raise RpcError("content required", "bad_params")
+        self._quota_check(ctx, len(params["content"].encode("utf-8")))
+        uid, gid = self._owner_ids(ctx)
+        try:
+            result = fsmod.write_personal_skill_file(
+                path,
+                params["content"],
+                personal_root=Path(ctx.operator.personal_root),
+                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                owner_uid=uid,
+                owner_gid=gid,
+            )
+        except fsmod.FsError as e:
+            raise RpcError(e.message, e.code) from e
+        self._quota_invalidate(ctx)
+        return result
+
+    def usage_report(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """Operator reports one product turn's model usage (cc-mgr / desktop path)."""
+        require_operator(ctx)
+        assert ctx.operator is not None
+
+        def _int(v: Any) -> int:
+            try:
+                n = int(v or 0)
+                return n if n >= 0 else 0
+            except (TypeError, ValueError):
+                return 0
+
+        def _float(v: Any) -> float | None:
+            if v is None or v == "":
+                return None
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        usage = params.get("usage") if isinstance(params.get("usage"), dict) else params
+        input_tokens = _int(
+            usage.get("input_tokens")
+            if isinstance(usage, dict)
+            else None
+        ) or _int(usage.get("inputTokens") if isinstance(usage, dict) else None)
+        output_tokens = _int(
+            usage.get("output_tokens") if isinstance(usage, dict) else None
+        ) or _int(usage.get("outputTokens") if isinstance(usage, dict) else None)
+        cache_read = _int(
+            usage.get("cache_read_input_tokens") if isinstance(usage, dict) else None
+        ) or _int(usage.get("cacheReadInputTokens") if isinstance(usage, dict) else None)
+        cache_create = _int(
+            usage.get("cache_creation_input_tokens") if isinstance(usage, dict) else None
+        ) or _int(
+            usage.get("cacheCreationInputTokens") if isinstance(usage, dict) else None
+        )
+        cost = _float(params.get("total_cost_usd"))
+        if cost is None and isinstance(usage, dict):
+            cost = _float(usage.get("total_cost_usd")) or _float(usage.get("costUsd"))
+        model = params.get("model") or (usage.get("model") if isinstance(usage, dict) else None)
+        if isinstance(model, str):
+            model = model.strip()[:128] or None
+        else:
+            model = None
+        # 同一轮拆出的多条模型行共用它；轮次统计按它去重，不然一轮多模型会把请求数放大。
+        turn_group = str(params.get("turn_group") or params.get("turnGroup") or "").strip()[:64] or None
+        session_id = str(params.get("session_id") or params.get("awb_session_id") or "").strip() or None
+        desktop_session_id = str(params.get("desktop_session_id") or "").strip() or None
+        # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
+        # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
+        source = USER_TURN_SOURCE
+        # Real Claude SDK session uuid (for admin + compact). Accept several aliases.
+        resume_id = normalize_claude_resume_id(
+            params.get("resume_id")
+            or params.get("resumeId")
+            or params.get("sdk_session_id")
+            or params.get("sdkSessionId")
+            or params.get("claude_session_id")
+            or params.get("claudeSessionId")
+        )
+
+        if (
+            input_tokens == 0
+            and output_tokens == 0
+            and cache_read == 0
+            and cache_create == 0
+            and cost is None
+        ):
+            return {"recorded": False, "reason": "empty_usage"}
+
+        row = self.store.record_usage(
+            ctx.operator,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read,
+            cache_creation_tokens=cache_create,
+            total_cost_usd=cost,
+            model=model,
+            session_id=session_id,
+            source=source,
+            desktop_session_id=desktop_session_id,
+            resume_id=resume_id,
+            turn_group=turn_group,
+        )
+        return {"recorded": True, **row}
+
+    def ccmgr_status(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        if not self.ccmgr:
+            raise RpcError("cc-mgr not configured", "ccmgr_unavailable", 500)
+        if ctx.kind == "admin":
+            return self.ccmgr.status()
+        require_operator(ctx)
+        assert ctx.operator is not None
+        return self.ccmgr.status(ctx.operator.id)
+
+    def ccmgr_ensure(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        require_operator(ctx)
+        assert ctx.operator is not None
+        if not self.ccmgr:
+            raise RpcError("cc-mgr not configured", "ccmgr_unavailable", 500)
+        if not self.ccmgr.enabled:
+            raise RpcError(
+                "cc-mgr disabled (bundle missing or unix sockets unavailable)",
+                "ccmgr_disabled",
+            )
+        try:
+            sock = self.ccmgr.ensure_daemon(ctx.operator)
+        except CcMgrError as e:
+            raise RpcError(str(e), e.code, 500) from e
+        return {
+            "operator": ctx.operator.id,
+            "socket": str(sock),
+            "status": self.ccmgr.status(),
+        }

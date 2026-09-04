@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from awb_server.workspace.fs import (
+from awb_node.workspace.fs import (
     exclude_awb_upload_tmp,
     fs_extract_archive,
     normalize_imported_git_worktree,

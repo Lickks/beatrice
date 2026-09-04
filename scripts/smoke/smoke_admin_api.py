@@ -13,12 +13,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 _SERVER = Path(__file__).resolve().parents[2] / "server"
-if str(_SERVER) not in sys.path:
-    sys.path.insert(0, str(_SERVER))
+for _p in (_SERVER / "shared", _SERVER / "control-plane", _SERVER / "execution-node", _SERVER / "tests"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
-from awb_server.core.control_store import InMemoryControlStore
-from awb_server.app.main import create_control_plane_app
-from awb_server.core.config import Settings
+from awb_cp.control_store import InMemoryControlStore
+from awb_cp.app import create_control_plane_app
+from awb_common.config import Settings
 
 
 def _rpc(client, token: str, method: str, params: dict | None = None):
@@ -46,7 +47,7 @@ def main() -> int:
             control_signing_key_path=tmp / "signing.key",
         )
         admin = "admin-api-token"
-        with patch("awb_server.core.control_store.ControlStore", return_value=store), TestClient(
+        with patch("awb_cp.control_store.ControlStore", return_value=store), TestClient(
             create_control_plane_app(settings)
         ) as client:
             node = _rpc(

@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
-from awb_server.admin import platform_settings as platset
-from awb_server.quota import token as token_quota
-from awb_server.session.ccmgr import _TOKEN_GATED_METHODS
-from awb_server.core.store import Operator
+from awb_common.admin import platform_settings as platset
+from awb_common.quota import token as token_quota
+from awb_node.session.ccmgr import _TOKEN_GATED_METHODS
+from awb_common.store import Operator
 
 
 @pytest.fixture(autouse=True)
@@ -150,7 +150,7 @@ def test_status_reports_percent_and_window() -> None:
 
 def test_list_operator_quotas_resolves_each_row() -> None:
     """管理端总表：三种上限来源各自算对，用量按一次聚合分发到人头上。"""
-    from awb_server.admin.admin_service import AdminService
+    from awb_common.admin.admin_service import AdminService
 
     os.environ["AWB_TOKEN_QUOTA_5H"] = "1000"
 
@@ -194,7 +194,7 @@ def test_only_token_burning_methods_are_gated() -> None:
     reason="cc-mgr 桥只跑在 unix socket 上；Windows 开发机没有这个 API",
 )
 def test_bridge_rejects_gated_request_and_passes_the_rest() -> None:
-    from awb_server.session import ccmgr
+    from awb_node.session import ccmgr
 
     forwarded: list[bytes] = []
     sent_back: list[bytes] = []
@@ -270,7 +270,7 @@ def test_error_code_matches_protocol_ts() -> None:
     """错误码是跨语言常量：桌面按 protocol.ts 的字符串枚举解析。"""
     from pathlib import Path
 
-    from awb_server.session.ccmgr import _QUOTA_ERROR_CODE
+    from awb_node.session.ccmgr import _QUOTA_ERROR_CODE
 
     protocol = (
         Path(__file__).resolve().parents[2]

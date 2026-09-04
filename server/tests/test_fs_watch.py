@@ -6,7 +6,7 @@ from typing import Any
 
 from watchfiles import Change
 
-from awb_server.workspace.fs_watch import WorkspaceWatchFilter, WorkspaceWatchHost, _relative_event
+from awb_node.workspace.fs_watch import WorkspaceWatchFilter, WorkspaceWatchHost, _relative_event
 
 
 class FakeWebSocket:

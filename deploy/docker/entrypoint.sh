@@ -8,15 +8,18 @@ export AWB_MYSQL_PORT="${AWB_MYSQL_PORT:-3306}"
 export AWB_MYSQL_USER="${AWB_MYSQL_USER:-awb}"
 export AWB_MYSQL_PASSWORD="${AWB_MYSQL_PASSWORD:-awbpass}"
 export AWB_MYSQL_DATABASE="${AWB_MYSQL_DATABASE:?AWB_MYSQL_DATABASE is required}"
-export PYTHONPATH="/opt/awb/server:${PYTHONPATH:-}"
+# 三个角色包各在一个目录下：shared 两边都要，另外两个各自只有本角色的镜像里有。
+export PYTHONPATH="/opt/awb/server/shared:/opt/awb/server/control-plane:/opt/awb/server/execution-node:${PYTHONPATH:-}"
 
 case "$AWB_ROLE" in
   control-plane)
+    AWB_ENTRY_MODULE=awb_cp
     mkdir -p "$AWB_DATA_DIR/client-releases" "$AWB_DATA_DIR/signing"
     chown -R awb:awb "$AWB_DATA_DIR"
     chmod 0750 "$AWB_DATA_DIR/client-releases" "$AWB_DATA_DIR/signing"
     ;;
   execution-node)
+    AWB_ENTRY_MODULE=awb_node
     export AWB_NODE_ID="${AWB_NODE_ID:?AWB_NODE_ID is required}"
     export AWB_NODE_NAME="${AWB_NODE_NAME:-$AWB_NODE_ID}"
     export AWB_NODE_PUBLIC_URL="${AWB_NODE_PUBLIC_URL:?AWB_NODE_PUBLIC_URL is required}"
@@ -52,7 +55,7 @@ for i in $(seq 1 60); do
 import os
 import pymysql
 
-from awb_server.core.store import MysqlConfig
+from awb_common.store import MysqlConfig
 
 config = MysqlConfig.from_parts(
     host=os.environ["AWB_MYSQL_HOST"],
@@ -79,7 +82,7 @@ PY
   sleep 2
 done
 
-exec python -m awb_server \
+exec python -m "$AWB_ENTRY_MODULE" \
   --host 0.0.0.0 \
   --port "${AWB_PORT:-8788}" \
   --data-dir "$AWB_DATA_DIR" \

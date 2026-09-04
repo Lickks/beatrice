@@ -13,8 +13,8 @@ import pytest
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="SSH helper daemon uses AF_UNIX")
 
-from awb_server.core.config import Settings
-from awb_server.tools.sshhelper import SshHelperError, SshHelperHost
+from awb_common.config import Settings
+from awb_node.tools.sshhelper import SshHelperError, SshHelperHost
 
 
 def _operator(tmp_path: Path) -> SimpleNamespace:
@@ -106,7 +106,7 @@ def test_socket_lives_under_the_operator_state_tree(tmp_path: Path) -> None:
 
 def test_spawn_binds_bundle_and_socket_dir(tmp_path: Path, monkeypatch) -> None:
     """Helper sandbox must see beatrice-ssh.cjs and state/ssh, not the agent tree."""
-    from awb_server.tools import sshhelper as sshhelper_mod
+    from awb_node.tools import sshhelper as sshhelper_mod
 
     op = _operator(tmp_path)
     bundle = tmp_path / "beatrice-ssh.cjs"
@@ -138,7 +138,7 @@ def test_spawn_binds_bundle_and_socket_dir(tmp_path: Path, monkeypatch) -> None:
 
 def test_spawn_chowns_helper_log_to_operator(tmp_path: Path, monkeypatch) -> None:
     """A root-owned helper.log would fail the B7 permission check."""
-    from awb_server.tools import sshhelper as sshhelper_mod
+    from awb_node.tools import sshhelper as sshhelper_mod
 
     op = _operator(tmp_path)
     bundle = tmp_path / "beatrice-ssh.cjs"
@@ -157,7 +157,7 @@ def test_spawn_chowns_helper_log_to_operator(tmp_path: Path, monkeypatch) -> Non
     def _chown(path, *, uid, gid, mode=None):
         chowned.append((Path(path), uid, gid, mode))
 
-    monkeypatch.setattr("awb_server.workspace.fs.chown_path_to_operator", _chown)
+    monkeypatch.setattr("awb_common.ownership.chown_path_to_operator", _chown)
 
     helper._spawn(op, helper.socket_path(op))
     log_file = helper.log_path(op)

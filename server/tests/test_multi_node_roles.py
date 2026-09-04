@@ -10,12 +10,12 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from awb_server.core.auth import authenticate
-from awb_server.app.execution_node import _execution_node_readiness
-from awb_server.app.main import _control_plane_readiness, normalize_role, route_available
-from awb_server.nodes.node_agent import NodeAgent
-from awb_server.nodes.node_tokens import NodeTokenSigner, NodeTokenVerifier
-from awb_server.core.store import Operator
+from awb_common.auth import authenticate
+from awb_node.app import _execution_node_readiness
+from awb_cp.app import _control_plane_readiness, normalize_role, route_available
+from awb_node.agent import NodeAgent
+from awb_common.node_tokens import NodeTokenSigner, NodeTokenVerifier
+from awb_common.store import Operator
 
 
 class ReadinessTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class ReadinessTests(unittest.TestCase):
             )
             agent = SimpleNamespace(_task=None, last_response=None)
             with patch.dict(os.environ, {"AWB_CLAUDE_BIN": "claude-test"}), patch(
-                "awb_server.app.execution_node.shutil.which", return_value="/bin/claude-test"
+                "awb_node.app.shutil.which", return_value="/bin/claude-test"
             ):
                 ready, dependencies = _execution_node_readiness(
                     settings, self.Store(), object(), agent
@@ -73,7 +73,7 @@ class ReadinessTests(unittest.TestCase):
             )
 
             with patch.dict(os.environ, {"AWB_CLAUDE_BIN": "claude-test"}), patch(
-                "awb_server.app.execution_node.shutil.which", return_value=None
+                "awb_node.app.shutil.which", return_value=None
             ):
                 ready, dependencies = _execution_node_readiness(
                     settings, self.Store(), object(), agent

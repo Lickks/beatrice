@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-import awb_server.workspace.fs as fsmod
-from awb_server.workspace.fs import (
+import awb_node.workspace.fs as fsmod
+from awb_node.workspace.fs import (
     FsError,
     _ssh_secret_path,
     add_ssh_host,

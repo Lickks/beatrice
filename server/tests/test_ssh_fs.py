@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from awb_server.app.rpc import RpcError, RpcRouter
-from awb_server.core.store import AuthContext
+from awb_node.rpc import RpcError, RpcRouter
+from awb_common.store import AuthContext
 
 
 class SshFsForwardingTests(unittest.TestCase):
@@ -93,7 +93,7 @@ class SshFsForwardingTests(unittest.TestCase):
 
     def test_upload_ops_are_gated_by_the_admin_switch(self) -> None:
         """Upload writes need the platform switch; the editor's save does not."""
-        from awb_server.admin import platform_settings as ps
+        from awb_common.admin import platform_settings as ps
 
         original = ps.ssh_upload_enabled
         ps.ssh_upload_enabled = lambda: False  # type: ignore[assignment]
@@ -114,7 +114,7 @@ class SshFsForwardingTests(unittest.TestCase):
             ps.ssh_upload_enabled = original  # type: ignore[assignment]
 
     def test_write_chunk_forwards_bytes_when_enabled(self) -> None:
-        from awb_server.admin import platform_settings as ps
+        from awb_common.admin import platform_settings as ps
 
         original = ps.ssh_upload_enabled
         ps.ssh_upload_enabled = lambda: True  # type: ignore[assignment]

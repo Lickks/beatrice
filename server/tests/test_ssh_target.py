@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from awb_server.workspace import fs as fsmod
-from awb_server.app.rpc import RpcError, RpcRouter
-from awb_server.core.store import AuthContext
+from awb_node.workspace import fs as fsmod
+from awb_node.rpc import RpcError, RpcRouter
+from awb_common.store import AuthContext
 
 
 class SshTargetTests(unittest.TestCase):

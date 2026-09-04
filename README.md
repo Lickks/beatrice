@@ -64,10 +64,13 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 │   └── …                      # 上游 Cindy 工程结构；包名仍多 @cindy/*
 │
 ├── server/                    # 【Beatrice Server】FastAPI 应用协议
-│   ├── awb_server/            # app/ 入口 · core/ 地基 · nodes/ admin/ workspace/
-│   │                          # session/ engine/ git/ quota/ tools/ 功能
-│   ├── admin-ui/              # Admin Web（React），只有 CP 有，构建产物 → static/admin/
-│   ├── cli/                   # awbctl 节点应急 CLI（只有 Node 有）
+│   ├── control-plane/         # 控制面：前端 + 后端
+│   │   ├── frontend/          #   Admin Web（React），构建产物 → awb_cp/static/admin/
+│   │   └── awb_cp/            #   后端包：登录、节点归属、控制面库、客户端发版
+│   ├── execution-node/        # 执行节点：只有后端
+│   │   ├── awb_node/          #   后端包：RPC、工作区、会话、git、MCP 工具
+│   │   └── cli/               #   awbctl 应急 CLI
+│   ├── shared/awb_common/     # 两个角色都加载：配置、鉴权、节点库、隔离、配额、引擎
 │   ├── tests/                 # Server 全部 Python 用例 + smoke_fs
 │   └── requirements.txt
 │
@@ -96,7 +99,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 |---|---|---|
 | `client/` | 用户侧桌面客户端（账号登录、聊天、文件树、审批） | 终端用户 / 桌面开发 |
 | `server/` | 鉴权、工作区 FS、会话、cc-mgr、隔离、Admin API | 服务器 / 后端开发 |
-| `server/admin-ui/` | 管理员建号、节点归属、隔离 Doctor、用量 | 管理员 |
+| `server/control-plane/frontend/` | 管理员建号、节点归属、隔离 Doctor、用量 | 管理员 |
 | `server/cli/` | 无 UI 时的 CLI 供给（与 Admin 同库） | 运维 / 自动化 |
 | `deploy/` | lab 与生产部署样例（Compose / TOML / systemd） | 运维 |
 | `docs/` | 说明与 runbook；实现以代码为准 | 所有人 |
@@ -107,7 +110,7 @@ beatrice/                      # 本仓：Beatrice 桌面 + Server + Admin
 
 - 产品窗口叫 **Beatrice**；桌面代码在 `client/`。上游开源项目仍叫 **Cindy**。
 - 包名 `@cindy/*` 是 monorepo 工程标识，**不是**要求用户改口叫 Cindy。
-- `server/admin-ui/` 是管理端；用户日常用的是 `client/` 桌面，不是这个 Web。
+- `server/control-plane/frontend/` 是管理端；用户日常用的是 `client/` 桌面，不是这个 Web。
 
 ## 能力现状（2026-08）
 
@@ -138,8 +141,8 @@ cp deploy/docker/.env.lab.example deploy/docker/.env.lab
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d
 
 # 或裸机
-python server/cli/awbctl.py --data-dir ./data operator create alice
-cd server && python -m awb_server --data-dir ../data --port 8788
+python server/execution-node/cli/awbctl.py --data-dir ./data operator create alice
+cd server && PYTHONPATH=shared:control-plane python -m awb_cp --data-dir ../data --port 8788
 # Admin: http://127.0.0.1:8788/admin/
 ```
 
@@ -182,7 +185,7 @@ AWB_PRODUCT_MODE=1 pnpm --filter desktop run dev
 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) | 本地拉起 Server + 桌面客户端做开发验证 |
 | [`docs/guides/多节点统一管理架构.md`](docs/guides/多节点统一管理架构.md) | CP / Node 职责、账号与节点、凭证、数据归属 |
 | [`docs/protocol/RPC方法.md`](docs/protocol/RPC方法.md) | RPC 一览 |
-| [`server/cli/README.md`](server/cli/README.md) | `awbctl` 节点应急 CLI |
+| [`server/execution-node/cli/README.md`](server/execution-node/cli/README.md) | `awbctl` 节点应急 CLI |
 | [`deploy/docker/README.md`](deploy/docker/README.md) | Docker lab |
 | [`docs/adr/0002-Cindy底座主路径.md`](docs/adr/0002-Cindy底座主路径.md) | ADR：以 Cindy 为 UI 底座 → 产品品牌 Beatrice |
 | [`docs/adr/0003-应用协议非SSH.md`](docs/adr/0003-应用协议非SSH.md) | ADR：应用协议非 SSH |

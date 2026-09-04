@@ -1,0 +1,365 @@
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from awb_common.quota import disk as quota
+from awb_node.session.ccmgr import CcMgrHost
+from awb_common.config import Settings
+from awb_common.store import Operator, Store
+
+_CACHE_TTL_SEC = 2.0
+_SESSION_TIMEOUT_SEC = 0.8
+_PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+_CLOCK_TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _read_int(path: Path) -> int | None:
+    raw = _read_text(path)
+    try:
+        return int(raw) if raw is not None else None
+    except ValueError:
+        return None
+
+
+def _proc_cpu_total(proc_root: Path) -> int | None:
+    raw = _read_text(proc_root / "stat")
+    if not raw:
+        return None
+    first = raw.splitlines()[0].split()
+    if len(first) < 6 or first[0] != "cpu":
+        return None
+    try:
+        ticks = [int(value) for value in first[1:]]
+        return sum(ticks) - ticks[3] - ticks[4]
+    except ValueError:
+        return None
+
+
+def _proc_memory(proc_root: Path) -> tuple[int | None, int | None]:
+    raw = _read_text(proc_root / "meminfo")
+    if not raw:
+        return None, None
+    values: dict[str, int] = {}
+    for line in raw.splitlines():
+        key, _, value = line.partition(":")
+        try:
+            values[key] = int(value.strip().split()[0]) * 1024
+        except (ValueError, IndexError):
+            continue
+    total = values.get("MemTotal")
+    available = values.get("MemAvailable")
+    return total, (total - available if total is not None and available is not None else None)
+
+
+def _cgroup_v2_dir(proc_root: Path, cgroup_root: Path) -> Path | None:
+    if not (cgroup_root / "cgroup.controllers").exists():
+        return None
+    raw = _read_text(proc_root / "self" / "cgroup")
+    if not raw:
+        return None
+    for line in raw.splitlines():
+        if line.startswith("0::"):
+            relative = line[3:].lstrip("/")
+            return cgroup_root / relative
+    return None
+
+
+def _cpu_limit_cores(cgroup_dir: Path | None) -> float | None:
+    if cgroup_dir is None:
+        return None
+    raw = _read_text(cgroup_dir / "cpu.max")
+    if not raw:
+        return None
+    parts = raw.split()
+    if len(parts) != 2 or parts[0] == "max":
+        return None
+    try:
+        quota_us, period_us = int(parts[0]), int(parts[1])
+        return quota_us / period_us if quota_us > 0 and period_us > 0 else None
+    except ValueError:
+        return None
+
+
+def _cgroup_cpu_usage(cgroup_dir: Path | None) -> int | None:
+    if cgroup_dir is None:
+        return None
+    raw = _read_text(cgroup_dir / "cpu.stat")
+    if not raw:
+        return None
+    for line in raw.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "usage_usec":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
+def _process_stat(proc_root: Path, pid: int) -> tuple[int, int, int] | None:
+    raw = _read_text(proc_root / str(pid) / "stat")
+    if not raw:
+        return None
+    end = raw.rfind(")")
+    if end < 0:
+        return None
+    fields = raw[end + 2 :].split()
+    try:
+        return int(fields[1]), int(fields[11]) + int(fields[12]), int(fields[21])
+    except (ValueError, IndexError):
+        return None
+
+
+def _process_tree(proc_root: Path, root_pid: int) -> tuple[int, int, int]:
+    stats: dict[int, tuple[int, int, int]] = {}
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return 0, 0, 0
+    for entry in entries:
+        if entry.name.isdigit():
+            stat = _process_stat(proc_root, int(entry.name))
+            if stat is not None:
+                stats[int(entry.name)] = stat
+    children: dict[int, list[int]] = {}
+    for pid, (ppid, _ticks, _rss_pages) in stats.items():
+        children.setdefault(ppid, []).append(pid)
+    pending = [root_pid]
+    seen: set[int] = set()
+    ticks = rss_pages = 0
+    while pending:
+        pid = pending.pop()
+        if pid in seen or pid not in stats:
+            continue
+        seen.add(pid)
+        _ppid, proc_ticks, proc_rss = stats[pid]
+        ticks += proc_ticks
+        rss_pages += max(0, proc_rss)
+        pending.extend(children.get(pid, ()))
+    return ticks, rss_pages * _PAGE_SIZE, len(seen)
+
+
+class ResourceSnapshotService:
+    def __init__(
+        self,
+        store: Store,
+        settings: Settings,
+        ccmgr: CcMgrHost | None,
+        *,
+        proc_root: Path = Path("/proc"),
+        cgroup_root: Path = Path("/sys/fs/cgroup"),
+        cache_ttl: float = _CACHE_TTL_SEC,
+    ) -> None:
+        self.store = store
+        self.settings = settings
+        self.ccmgr = ccmgr
+        self.proc_root = proc_root
+        self.cgroup_root = cgroup_root
+        self.cache_ttl = cache_ttl
+        self._lock = threading.Lock()
+        self._cached: tuple[float, dict[str, Any]] | None = None
+        self._cpu_sample: tuple[float, int, str] | None = None
+        self._process_samples: dict[str, tuple[float, int]] = {}
+
+    def snapshot(self, *, refresh: bool = False) -> dict[str, Any]:
+        with self._lock:
+            now = time.monotonic()
+            if not refresh and self._cached and now - self._cached[0] <= self.cache_ttl:
+                return self._cached[1]
+            result = self._collect(now)
+            self._cached = (time.monotonic(), result)
+            return result
+
+    def _collect(self, now: float) -> dict[str, Any]:
+        cgroup_dir = _cgroup_v2_dir(self.proc_root, self.cgroup_root)
+        cpu_limit = _cpu_limit_cores(cgroup_dir)
+        host_cpus = os.cpu_count() or 1
+        cpu_capacity = cpu_limit or float(host_cpus)
+        cgroup_cpu = _cgroup_cpu_usage(cgroup_dir)
+        host_cpu = _proc_cpu_total(self.proc_root)
+        cpu_counter = cgroup_cpu if cgroup_cpu is not None else host_cpu
+        cpu_source = "cgroup_v2" if cgroup_cpu is not None else "proc"
+        cpu_percent = self._cpu_percent(now, cpu_counter, cpu_source, cpu_capacity)
+
+        host_mem_total, host_mem_used = _proc_memory(self.proc_root)
+        cg_mem_used = _read_int(cgroup_dir / "memory.current") if cgroup_dir else None
+        cg_mem_max_raw = _read_text(cgroup_dir / "memory.max") if cgroup_dir else None
+        try:
+            cg_mem_total = int(cg_mem_max_raw) if cg_mem_max_raw and cg_mem_max_raw != "max" else None
+        except ValueError:
+            cg_mem_total = None
+        memory_source = "cgroup_v2" if cg_mem_used is not None else "proc"
+        memory_total = cg_mem_total or host_mem_total
+        memory_used = cg_mem_used if cg_mem_used is not None else host_mem_used
+
+        try:
+            disk = shutil.disk_usage(self.settings.data_dir)
+            disk_info: dict[str, Any] = {
+                "available": True,
+                "path": str(self.settings.data_dir),
+                "total_bytes": disk.total,
+                "used_bytes": disk.used,
+                "free_bytes": disk.free,
+            }
+        except OSError as e:
+            disk_info = {"available": False, "path": str(self.settings.data_dir), "error": str(e)}
+
+        operators = self.store.list_operators()
+        daemon_by_operator = self._daemon_pids()
+        sessions = self._live_sessions(daemon_by_operator)
+        operator_rows = [
+            self._operator_snapshot(op, daemon_by_operator.get(op.id), sessions.get(op.id), now, cpu_capacity)
+            for op in operators
+        ]
+        return {
+            "cached_at": datetime.now(timezone.utc).isoformat(),
+            "system": {
+                "cpu": {
+                    "available": cpu_counter is not None,
+                    "source": cpu_source,
+                    "usage_percent": cpu_percent,
+                    "capacity_cores": round(cpu_capacity, 3),
+                    "host_logical_cpus": host_cpus,
+                },
+                "memory": {
+                    "available": memory_total is not None and memory_used is not None,
+                    "source": memory_source,
+                    "total_bytes": memory_total,
+                    "used_bytes": memory_used,
+                    "available_bytes": (
+                        memory_total - memory_used
+                        if memory_total is not None and memory_used is not None
+                        else None
+                    ),
+                },
+                "disk": disk_info,
+            },
+            "operators": operator_rows,
+        }
+
+    def _cpu_percent(
+        self, now: float, counter: int | None, source: str, capacity_cores: float
+    ) -> float | None:
+        previous = self._cpu_sample
+        self._cpu_sample = (now, counter, source) if counter is not None else None
+        if counter is None or previous is None or previous[2] != source:
+            return None
+        elapsed = now - previous[0]
+        delta = counter - previous[1]
+        if elapsed <= 0 or delta < 0:
+            return None
+        if source == "cgroup_v2":
+            return round(min(100.0, delta / 1_000_000 / elapsed / capacity_cores * 100), 1)
+        return round(min(100.0, delta / _CLOCK_TICKS / elapsed / capacity_cores * 100), 1)
+
+    def _daemon_pids(self) -> dict[str, int]:
+        if self.ccmgr is None:
+            return {}
+        status = self.ccmgr.status()
+        return {
+            str(row["operator"]): int(row["pid"])
+            for row in status.get("daemons", [])
+            if row.get("alive") and row.get("pid") is not None
+        }
+
+    def _live_sessions(self, daemon_by_operator: dict[str, int]) -> dict[str, dict[str, Any]]:
+        if self.ccmgr is None or not daemon_by_operator:
+            return {}
+        results: dict[str, dict[str, Any]] = {}
+        workers = min(8, len(daemon_by_operator))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="resource-sessions") as pool:
+            futures = {
+                pool.submit(self.ccmgr.request, op_id, "session/list", {}, timeout=_SESSION_TIMEOUT_SEC): op_id
+                for op_id in daemon_by_operator
+            }
+            for future in as_completed(futures):
+                op_id = futures[future]
+                try:
+                    payload = future.result()
+                    listed = payload.get("sessions", []) if isinstance(payload, dict) else []
+                    live = [row for row in listed if isinstance(row, dict) and row.get("alive", True)]
+                    results[op_id] = {"available": True, "count": len(live), "sessions": live}
+                except Exception as e:  # per-daemon degradation is part of the API
+                    results[op_id] = {"available": False, "count": None, "sessions": [], "error": str(e)}
+        return results
+
+    def _operator_snapshot(
+        self,
+        op: Operator,
+        root_pid: int | None,
+        sessions: dict[str, Any] | None,
+        now: float,
+        cpu_capacity: float,
+    ) -> dict[str, Any]:
+        ticks, rss_bytes, process_count = (
+            _process_tree(self.proc_root, root_pid) if root_pid is not None else (0, 0, 0)
+        )
+        previous = self._process_samples.get(op.id)
+        self._process_samples[op.id] = (now, ticks)
+        cpu_percent = None
+        if previous and now > previous[0] and ticks >= previous[1]:
+            cpu_percent = round(
+                min(
+                    100.0,
+                    (ticks - previous[1])
+                    / _CLOCK_TICKS
+                    / (now - previous[0])
+                    / cpu_capacity
+                    * 100,
+                ),
+                1,
+            )
+        workspaces = [
+            {"id": ws.id, "name": ws.name, "path": ws.path, "usage_bytes": quota.cached_usage(ws.path)}
+            for ws in self.store.list_workspaces(op)
+        ]
+        quota_info = quota.quota_status(op, self.settings)
+        session_rows = sessions.get("sessions", []) if sessions else []
+        last_activity = max(
+            (
+                str(row.get("lastEventAt") or row.get("startedAt"))
+                for row in session_rows
+                if row.get("lastEventAt") or row.get("startedAt")
+            ),
+            default=None,
+        )
+        return {
+            "operator_id": op.name,
+            "local_id": op.id,
+            "name": op.name,
+            "display_name": op.display_name,
+            "unix_user": op.unix_user,
+            "unix_uid": op.unix_uid,
+            "unix_gid": op.unix_gid,
+            "active": op.active,
+            "last_activity_at": last_activity,
+            "claude": {
+                "daemon_pid": root_pid,
+                "cpu_percent": cpu_percent,
+                "rss_bytes": rss_bytes,
+                "process_count": process_count,
+                "live_sessions": sessions
+                or {"available": root_pid is None, "count": 0, "sessions": []},
+            },
+            "disk": {
+                "total_usage_bytes": quota_info["workspace_usage_bytes"],
+                "quota_enabled": quota_info["workspace_quota_enabled"],
+                "quota_bytes": quota_info["workspace_quota_limit"],
+                "quota_used_percent": quota_info["workspace_quota_used_percent"],
+                "workspaces": workspaces,
+            },
+        }

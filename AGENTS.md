@@ -9,10 +9,10 @@
 |---|---|
 | `client/` | Beatrice 桌面（Electron monorepo，上游 Cindy fork），包名多 `@cindy/*` |
 | `client/apps/desktop/` | 桌面主工程：AWB 接线、产品模式、账号登录 UI |
-| `server/awb_server/` | Beatrice Server，包里只有子包没有散文件：`app/` 入口（CP 应用 / Node 应用 / RPC 路由）、`core/` 地基（config auth store control_store isolation secret_filter resume_id）、功能在 `nodes` `admin` `workspace` `session` `engine` `git` `quota` `tools` 里 |
+| `server/control-plane/` | 控制面：`frontend/` Admin Web（React，`npm run build` 产物写进 `awb_cp/static/admin`）+ `awb_cp/` 后端包（登录、节点归属、控制面库、模型目录、客户端发版） |
+| `server/execution-node/` | 执行节点：`awb_node/` 后端包（RPC、工作区、会话、git、MCP 工具、节点运维）+ `cli/` awbctl 应急 CLI |
+| `server/shared/awb_common/` | 两个角色都加载：config auth store isolation ownership roles cli node_tokens node_ops，以及 `admin/` `engine/` `quota/` |
 | `server/tests/` | Server 全部 Python 用例，`cd server && python -m pytest` |
-| `server/admin-ui/` | Admin Web 源码，`npm run build` 产物写进 `server/awb_server/static/admin` |
-| `server/cli/` | `awbctl` CLI，与 Server 共用 MySQL + `data/operators/` |
 | `deploy/` | lab Compose、生产 Dockerfile / 发版脚本 / SQL、systemd（lab ≠ 生产 env） |
 | `docs/guides/` | 一直有效的规范与手册：隔离不变量、部署、本地开发、上游接入、术语 |
 | `docs/release/` | 发版说明、发版记录、各版本公告 JSON 与模板 |
@@ -36,7 +36,7 @@
 ## 两条发版硬约束
 
 - 客户端安装包只走 `client/` 的 `pnpm release:package`（产出 `out/Beatrice-win32-x64`）。产物不对就修 Forge 配置，不要手搓 NSIS。
-- 改了 `core/control_store.py` / `core/store.py` 的表结构，必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
+- 改了 `awb_cp/control_store.py` / `awb_common/store.py` 的表结构，必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
 
 ## 先方案，后动手（强制）
 
@@ -165,7 +165,7 @@ pnpm --filter desktop run dev
 
 下列控制台报错都是同一类 Vite 旧缓存，按上面清缓存重跑，不要半热更硬撑：`Failed to fetch dynamically imported module: .../App.tsx`、`chunk-*.js` 404（控制台会把 `chunk-LGZAREDU` 截成 `EDU.js`）、`The file does not exist at ".../node_modules/.vite/deps/chunk-*.js"`、`Cannot find module './chatTransport-xxxx.js'`。
 
-**Server / admin-ui**——改了 `server/awb_server/**`，或改了 `server/admin-ui/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效：
+**Server / admin-ui**——改了 `server/{shared,control-plane,execution-node}/**`，或改了 `server/control-plane/frontend/` 源码。Server 代码是**打进镜像**的，所以必须重新构建，`restart` 不生效：
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d

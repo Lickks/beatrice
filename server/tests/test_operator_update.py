@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from unittest.mock import MagicMock
 
-from awb_server.core.store import Operator, Store
+from awb_common.store import Operator, Store
 
 
 def _store_with_capture(op: Operator) -> tuple[Store, list[tuple[str, tuple]]]:

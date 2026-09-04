@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 import pytest
 
-from awb_server.session.ccmgr import CcMgrHost
-from awb_server.core.config import Settings
-from awb_server.nodes.resource_snapshot import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
-from awb_server.app.rpc import RpcRouter
-from awb_server.core.store import AuthContext, Operator, Workspace
+from awb_node.session.ccmgr import CcMgrHost
+from awb_common.config import Settings
+from awb_node.resources import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
+from awb_node.rpc import RpcRouter
+from awb_common.store import AuthContext, Operator, Workspace
 
 
 class FakeProc:
@@ -135,7 +135,7 @@ def _fixture(tmp_path: Path, *, fail_sessions: bool = False):
 
 def test_resource_snapshot_uses_cgroup_and_aggregates_operator(tmp_path: Path) -> None:
     service, store, _ccmgr, cg = _fixture(tmp_path)
-    with patch("awb_server.quota.disk.platset.workspace_quota_enabled", return_value=False):
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
         first = service.snapshot()
         assert first["system"]["cpu"]["source"] == "cgroup_v2"
         assert first["system"]["cpu"]["capacity_cores"] == 2.0
@@ -160,7 +160,7 @@ def test_resource_snapshot_uses_cgroup_and_aggregates_operator(tmp_path: Path) -
         assert service.snapshot() is first
         assert store.operator_calls == 1
         (cg / "cpu.stat").write_text("usage_usec 3000000\n", encoding="utf-8")
-        with patch("awb_server.nodes.resource_snapshot.time.monotonic", return_value=2.0):
+        with patch("awb_node.resources.time.monotonic", return_value=2.0):
             service._cpu_sample = (1.0, 1_000_000, "cgroup_v2")
             refreshed = service.snapshot(refresh=True)
         assert refreshed["system"]["cpu"]["usage_percent"] == 100.0
@@ -175,7 +175,7 @@ def test_proc_cpu_counter_excludes_idle_and_iowait(tmp_path: Path) -> None:
 
 def test_session_list_failure_degrades_per_operator(tmp_path: Path) -> None:
     service, _store, _ccmgr, _cg = _fixture(tmp_path, fail_sessions=True)
-    with patch("awb_server.quota.disk.platset.workspace_quota_enabled", return_value=False):
+    with patch("awb_common.quota.disk.platset.workspace_quota_enabled", return_value=False):
         sessions = service.snapshot()["operators"][0]["claude"]["live_sessions"]
     assert sessions["available"] is False
     assert sessions["count"] is None

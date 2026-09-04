@@ -12,15 +12,15 @@ FROM ${LOCAL_BASE_IMAGE} AS current-base
 WORKDIR /opt/awb
 COPY server/requirements.txt /opt/awb/server/requirements.txt
 RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
-COPY server/awb_server /opt/awb/server/awb_server
-COPY server/cli /opt/awb/control
+COPY server/shared/awb_common /opt/awb/server/shared/awb_common
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \
     && chown -R awb:awb /opt/awb
 
 FROM current-base AS control-plane
-ENV AWB_ROLE=control-plane PYTHONPATH=/opt/awb/server
+ENV AWB_ROLE=control-plane PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/control-plane
+COPY server/control-plane/awb_cp /opt/awb/server/control-plane/awb_cp
 RUN rm -rf /opt/awb/cc-mgr \
     && rm -f /usr/local/bin/claude
 EXPOSE 8788
@@ -28,13 +28,14 @@ USER root
 ENTRYPOINT ["/entrypoint.sh"]
 
 FROM current-base AS execution-node
-ENV AWB_ROLE=execution-node PYTHONPATH=/opt/awb/server AWB_CLAUDE_BIN=claude
+ENV AWB_ROLE=execution-node PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node AWB_CLAUDE_BIN=claude
+COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
+COPY server/execution-node/cli /opt/awb/control
 COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
-RUN rm -rf /opt/awb/server/awb_server/static/admin \
-    && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
+RUN node /opt/awb/cc-mgr/cc-mgr.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \

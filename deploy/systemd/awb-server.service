@@ -7,7 +7,10 @@ Type=simple
 User=awb
 WorkingDirectory=/opt/awb
 Environment=AWB_CONFIG=/opt/awb/deploy/config.toml
-ExecStart=/opt/awb/.venv/bin/python -m awb_server --config /opt/awb/deploy/config.toml
+Environment=PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node
+# 这份 unit 起的是执行节点；控制面把模块换成 awb_cp、PYTHONPATH 换成
+# shared:control-plane。两个角色不共用一个入口模块。
+ExecStart=/opt/awb/.venv/bin/python -m awb_node --config /opt/awb/deploy/config.toml
 Restart=on-failure
 RestartSec=3
 

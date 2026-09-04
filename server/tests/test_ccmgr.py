@@ -14,10 +14,10 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_server.session.ccmgr import CcMgrError, CcMgrHost, scrub_ndjson_block  # noqa: E402
-from awb_server.core.config import Settings  # noqa: E402
-from awb_server.app.execution_node import _safe_ccmgr_close_reason  # noqa: E402
-from awb_server.core.store import Operator  # noqa: E402
+from awb_node.session.ccmgr import CcMgrError, CcMgrHost, scrub_ndjson_block  # noqa: E402
+from awb_common.config import Settings  # noqa: E402
+from awb_node.app import _safe_ccmgr_close_reason  # noqa: E402
+from awb_common.store import Operator  # noqa: E402
 
 
 def make_host(data_dir: Path, *, bundle: Path | None = None, enabled: bool = True) -> CcMgrHost:
@@ -381,7 +381,7 @@ def test_protocol_version_matches_cc_mgr_bundle() -> None:
     """
     import re
 
-    from awb_server.session import ccmgr
+    from awb_node.session import ccmgr
 
     protocol_ts = (
         _SERVER.parent / "client" / "packages" / "maker-cc-manager" / "src" / "protocol.ts"

@@ -7,7 +7,7 @@ Claude Code 把它写成一条合成 assistant 消息，``stop_details`` 是
 
 import json
 
-from awb_server.session.ccmgr import scan_refusals
+from awb_node.session.ccmgr import scan_refusals
 
 
 def _frame(message: dict) -> bytes:

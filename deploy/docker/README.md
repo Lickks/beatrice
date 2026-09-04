@@ -86,5 +86,5 @@ docker exec -it awb-execution-node-a \
 - CP 与各节点不得共用数据库或数据目录。
 - 节点公开地址必须能被 Beatrice 访问，不能填写 Docker service name。
 - 单节点用户数不设产品限制，由管理员按资源情况手工分配。
-- 节点不部署 Admin Web；本地故障处理使用 `server/cli/awbctl.py`。
+- 节点不部署 Admin Web；本地故障处理使用 `server/execution-node/cli/awbctl.py`。
 - 生产环境不得使用 `.env.lab` 的示例密钥和密码。

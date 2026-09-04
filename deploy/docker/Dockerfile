@@ -10,9 +10,9 @@ ARG NODE_BASE_IMAGE=node:22-bookworm-slim
 
 FROM ${NODE_BASE_IMAGE} AS admin-ui-build
 WORKDIR /opt/awb/admin-ui
-COPY server/admin-ui/package.json server/admin-ui/package-lock.json ./
+COPY server/control-plane/frontend/package.json server/control-plane/frontend/package-lock.json ./
 RUN npm ci
-COPY server/admin-ui/ ./
+COPY server/control-plane/frontend/ ./
 RUN npm run build -- --outDir /opt/awb/admin-ui/dist --emptyOutDir \
     && test -f /opt/awb/admin-ui/dist/index.html
 
@@ -21,7 +21,7 @@ FROM ${BASE_IMAGE} AS python-base
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     AWB_DATA_DIR=/data \
-    PYTHONPATH=/opt/awb/server
+    PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/control-plane:/opt/awb/server/execution-node
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates curl gosu \
@@ -33,7 +33,7 @@ RUN apt-get update \
 WORKDIR /opt/awb
 COPY server/requirements.txt /opt/awb/server/requirements.txt
 RUN pip install --no-cache-dir -r /opt/awb/server/requirements.txt
-COPY server/awb_server /opt/awb/server/awb_server
+COPY server/shared/awb_common /opt/awb/server/shared/awb_common
 COPY deploy/docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh \
     && chmod +x /entrypoint.sh \
@@ -41,8 +41,10 @@ RUN sed -i 's/\r$//' /entrypoint.sh \
 
 FROM python-base AS control-plane
 ENV AWB_ROLE=control-plane
-COPY --from=admin-ui-build /opt/awb/admin-ui/dist /opt/awb/server/awb_server/static/admin
-RUN test -f /opt/awb/server/awb_server/static/admin/index.html
+COPY server/control-plane/awb_cp /opt/awb/server/control-plane/awb_cp
+COPY --from=admin-ui-build /opt/awb/admin-ui/dist /opt/awb/server/control-plane/awb_cp/static/admin
+RUN test -f /opt/awb/server/control-plane/awb_cp/static/admin/index.html \
+    && chown -R awb:awb /opt/awb/server
 EXPOSE 8788
 USER root
 ENTRYPOINT ["/entrypoint.sh"]
@@ -83,9 +85,9 @@ COPY client/packages/maker-cc-manager/dist/cc-mgr.mjs /opt/awb/cc-mgr/cc-mgr.mjs
 COPY client/packages/maker-beatrice-ssh/dist/beatrice-ssh.cjs /opt/awb/cc-mgr/beatrice-ssh.cjs
 COPY client/packages/maker-beatrice-helper/dist/beatrice-helper.cjs /opt/awb/cc-mgr/beatrice-helper.cjs
 COPY client/packages/maker-beatrice-mcp-proxy/dist/beatrice-mcp-proxy.cjs /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs
-COPY server/cli /opt/awb/control
-RUN rm -rf /opt/awb/server/awb_server/static/admin \
-    && node /opt/awb/cc-mgr/cc-mgr.mjs --version \
+COPY server/execution-node/awb_node /opt/awb/server/execution-node/awb_node
+COPY server/execution-node/cli /opt/awb/control
+RUN node /opt/awb/cc-mgr/cc-mgr.mjs --version \
     && node /opt/awb/cc-mgr/beatrice-ssh.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-helper.cjs --version \
     && node /opt/awb/cc-mgr/beatrice-mcp-proxy.cjs --version \

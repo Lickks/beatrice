@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from awb_server.core.store import (
+from awb_common.store import (
     INTERNAL_ONESHOT_SOURCE,
     USER_TURN_NOTE_LIKE,
     USER_TURN_SOURCE,

@@ -1,0 +1,1892 @@
+"""Platform engine auth: gateway (lab) vs shared Claude subscription.
+
+Mode is runtime-switchable from Admin Web. Subscription credentials use the
+same claudeAiOauth shape as Claude Code (access + refresh + scopes).
+
+Login and credential ownership are on the **Execution Node process filesystem**
+(the container's `/root/.claude` after mounting the Docker host login directory).
+This is not the operator laptop, and not an unmounted Docker-host home path.
+
+Gateway children talk to the lab key via the local gateway proxy.
+Subscription children receive CLAUDE_CODE_OAUTH_* access env (never the
+refresh token) and talk to api.anthropic.com directly — no local/lab proxy.
+
+Access-token lifetime is owned here, matching Cindy's host refresher:
+spawn injects the current access token without waiting; mid-turn 401s call
+``refresh_access_token(stale_token=...)`` on loopback and retry the same turn.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import logging
+import os
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("awb.engine_auth")
+
+MODE_GATEWAY = "gateway"
+MODE_SUBSCRIPTION = "claude_subscription"
+VALID_MODES = (MODE_GATEWAY, MODE_SUBSCRIPTION)
+
+SETTING_MODE_KEY = "engine_auth.mode"
+
+# Align with Cindy / Claude Code prod OAuth client.
+CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+CLAUDE_OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
+REFRESH_SKEW_MS = 5 * 60 * 1000
+REFRESH_TIMEOUT_SEC = 10.0
+PROACTIVE_MIN_DELAY_SEC = 30.0
+
+# 刷新委托给官方 CLI。生产实测:自己拼的 HTTP 请求(Python urllib / 裸 Node fetch /
+# curl 三者表现一致)被 token 端点的边缘防护拒掉,而同机、同账号、同一枚 token、
+# 同一出口 IP 下官方 claude CLI 刷得动。协议层已逐字对齐仍被拒,说明差异不在我们
+# 能构造的请求内容里,因此不再自己发请求:让 CLI 走它自己的续期逻辑写回共享凭证
+# 文件,节点只观察 access token 换没换。置 AWB_OAUTH_REFRESH_VIA_CLI=0 退回直发。
+REFRESH_VIA_CLI_ENV = "AWB_OAUTH_REFRESH_VIA_CLI"
+# 子进程要跑一次真实推理才触发 CLI 内部续期,比一次 HTTP 往返慢。主力是过期前
+# 5 分钟的预续期(后台线程,不占会话路径);401 同步回调偶尔超时只是这一轮返回
+# None、由 cc 侧重试,不会写坏凭证。
+REFRESH_CLI_TIMEOUT_SEC = 20.0
+# 触发 CLI 续期的最小代价调用。CLI 独立运行(不带 PROVIDER_MANAGED_BY_HOST)时会
+# 自己读凭证、按需刷新、写回同一份文件,这正是宿主 CLI 现在唯一能续上的原因。
+REFRESH_CLI_ARGS = ("-p", "ok", "--max-turns", "1")
+
+# 跨进程刷新锁(与宿主 Claude Code / Cindy host refresher 共用,proper-lockfile 语义)。
+# refresh token 轮换制:节点与宿主同时刷会互相作废,必须串行;锁名与 stale 判定
+# 对齐 cc 自己的 <configDir>/.oauth_refresh.lock。
+LOCK_FILENAME = ".oauth_refresh.lock"
+LOCK_STALE_MS = 10_000
+LOCK_TOUCH_INTERVAL_MS = 4_000
+LOCK_RETRY_MAX = 5
+LOCK_RETRY_BASE_DELAY_MS = 1_000
+LOCK_LOSER_POLL_ATTEMPTS = 6
+LOCK_LOSER_POLL_INTERVAL_MS = 0.5
+
+ANTHROPIC_API_BASE = "https://api.anthropic.com"
+ANTHROPIC_VERSION = "2023-06-01"
+ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
+CATALOG_TTL_SEC = 300.0
+CLAUDE_OAUTH_USAGE_URL = f"{ANTHROPIC_API_BASE}/api/oauth/usage"
+CLAUDE_OAUTH_USAGE_TIMEOUT_SEC = 5.0
+# 未文档化端点；Cindy / 社区经验 ≥180s 才稳，高频会持续 429。
+USAGE_CACHE_TTL_SEC = 180.0
+USAGE_BACKOFF_INITIAL_SEC = 5 * 60.0
+USAGE_BACKOFF_MAX_SEC = 30 * 60.0
+# UA 缺版本会落进激进限流桶；拿不到 claude --version 时用 pin。
+FALLBACK_CLAUDE_CODE_VERSION = "2.1.186"
+
+# Fallback only when official /v1/models is unreachable or OAuth is missing.
+SUBSCRIPTION_MODELS: list[dict[str, Any]] = [
+    {
+        "id": "claude-opus-4-6",
+        "name": "Claude Opus 4.6",
+        "display_name": "Claude Opus 4.6",
+        "context_window": 200_000,
+        "mode": "chat",
+    },
+    {
+        "id": "claude-sonnet-4-6",
+        "name": "Claude Sonnet 4.6",
+        "display_name": "Claude Sonnet 4.6",
+        "context_window": 200_000,
+        "mode": "chat",
+    },
+    {
+        "id": "claude-sonnet-4-5",
+        "name": "Claude Sonnet 4.5",
+        "display_name": "Claude Sonnet 4.5",
+        "context_window": 200_000,
+        "mode": "chat",
+    },
+    {
+        "id": "claude-haiku-4-5",
+        "name": "Claude Haiku 4.5",
+        "display_name": "Claude Haiku 4.5",
+        "context_window": 200_000,
+        "mode": "chat",
+    },
+]
+
+_lock = threading.RLock()
+_store: Any = None
+_data_dir: Path | None = None
+_oauth_cache: dict[str, Any] | None = None
+_catalog_cache: list[dict[str, Any]] | None = None
+_catalog_cache_at: float = 0.0
+_catalog_cache_source: str = "static"
+_catalog_last_source: str = "static"
+_catalog_last_error: str | None = None
+_proactive_timer: threading.Timer | None = None
+_refresh_inflight = False
+_refresh_cond = threading.Condition(_lock)
+_refresh_secret: str | None = None
+# 同一枚 refresh token 连续被上游拒绝后的冷却(生产实测 token 端点可按来源
+# 整段拒绝、回裸 403;无冷却会在故障窗口内对同一枚 token 空砸数千次)。
+REFRESH_FAIL_BACKOFF_BASE_SEC = 5.0
+REFRESH_FAIL_BACKOFF_MAX_SEC = 300.0
+_refresh_fail_token: str | None = None
+_refresh_fail_count = 0
+_refresh_fail_until = 0.0  # time.monotonic()
+_last_write_error: str | None = None
+_usage_cache: dict[str, Any] | None = None
+_usage_cache_at: float = 0.0
+_usage_cache_fingerprint: str | None = None
+_usage_in_flight = False
+_usage_backoff_until: float = 0.0
+_usage_backoff_sec: float = USAGE_BACKOFF_INITIAL_SEC
+_claude_code_version: str | None = None
+_claude_code_version_probed = False
+
+
+@dataclass
+class EngineAuthStatus:
+    mode: str
+    ready: bool
+    status: str
+    gateway_base: str | None = None
+    subscription: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+
+    def to_public(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "ready": self.ready,
+            "status": self.status,
+            "gateway_base": self.gateway_base,
+            "subscription": self.subscription,
+            "error": self.error,
+            "modes": list(VALID_MODES),
+        }
+
+
+def configure(*, store: Any, data_dir: Path) -> None:
+    """Wire Store + data_dir once at process start."""
+    global _store, _data_dir
+    with _lock:
+        _store = store
+        _data_dir = Path(data_dir)
+        _ensure_secrets_dir()
+    _cancel_proactive_renewal()
+    _log_authority_probe()
+
+
+def _ensure_secrets_dir() -> Path:
+    if _data_dir is None:
+        raise RuntimeError("engine_auth not configured")
+    d = _data_dir / "secrets"
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(d, 0o700)
+    except OSError:
+        pass
+    return d
+
+
+def secrets_path() -> Path:
+    return _ensure_secrets_dir() / "claude_subscription.json"
+
+
+def claude_config_dirs() -> list[Path]:
+    """Candidate Claude Code config dirs inside this Node process filesystem.
+
+    Docker production logs in on the physical host, then bind-mounts that
+    whole ``~/.claude`` directory into the container (typically
+    ``/root/.claude``). Scanning never walks the Docker host home unless it
+    is mounted here.
+
+    Order:
+    1. CLAUDE_CONFIG_DIR (explicit)
+    2. $HOME/.claude for current process (container often root → /root/.claude)
+    3. Common service homes (/root, /home/awb, /home/claude)
+    """
+    out: list[Path] = []
+    seen: set[str] = set()
+
+    def add(p: Path | None) -> None:
+        if p is None:
+            return
+        try:
+            key = str(p.resolve())
+        except OSError:
+            key = str(p)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(p)
+
+    env_dir = (os.environ.get("CLAUDE_CONFIG_DIR") or "").strip()
+    if env_dir:
+        add(Path(env_dir))
+    home = (os.environ.get("HOME") or "").strip()
+    if home:
+        add(Path(home) / ".claude")
+    for base in ("/root", "/home/awb", "/home/claude"):
+        add(Path(base) / ".claude")
+    return out
+
+
+def host_credentials_candidates() -> list[Path]:
+    """Paths Claude Code may write after `claude auth login` on this host."""
+    paths: list[Path] = []
+    for d in claude_config_dirs():
+        paths.append(d / ".credentials.json")
+        paths.append(d / "credentials.json")
+    return paths
+
+
+class _OAuthLockHandle:
+    """Cross-process refresh lock: mkdir = held, stale → claimable, touch keeps alive."""
+
+    __slots__ = ("_path", "_ino", "_touch_stop", "_compromised")
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._ino: int | None = None
+        try:
+            self._ino = path.stat().st_ino
+        except OSError:
+            pass
+        self._compromised = False
+        self._touch_stop = threading.Event()
+        thread = threading.Thread(
+            target=self._touch_loop,
+            name="awb-oauth-lock-touch",
+            daemon=True,
+        )
+        thread.start()
+
+    def _touch_loop(self) -> None:
+        while not self._touch_stop.wait(LOCK_TOUCH_INTERVAL_MS / 1000.0):
+            try:
+                st = self._path.stat()
+                if self._ino is not None and st.st_ino != self._ino:
+                    self._compromised = True
+                    return
+                now = time.time()
+                os.utime(self._path, (now, now))
+            except OSError:
+                self._compromised = True
+                return
+
+    def is_compromised(self) -> bool:
+        return self._compromised
+
+    def release(self) -> None:
+        self._touch_stop.set()
+        if self._compromised:
+            return
+        try:
+            st = self._path.stat()
+            if self._ino is not None and st.st_ino != self._ino:
+                return
+            self._path.rmdir()
+        except OSError:
+            pass
+
+
+def _try_acquire_lock_once(lock_dir: Path) -> bool:
+    p = lock_dir / LOCK_FILENAME
+    try:
+        p.mkdir()
+        return True
+    except FileExistsError:
+        pass
+    except OSError:
+        return False
+    try:
+        st = p.stat()
+    except OSError:
+        return False
+    if time.time() * 1000 - st.st_mtime * 1000 <= LOCK_STALE_MS:
+        return False  # healthy holder is refreshing
+    # Stale lock takeover: rename claims atomically, compare mtime on the tomb.
+    tomb = lock_dir / f".oauth_refresh.stale-{os.getpid()}-{time.time_ns():x}"
+    try:
+        os.rename(p, tomb)
+    except OSError:
+        return False
+    claimed = None
+    try:
+        claimed = tomb.stat()
+    except OSError:
+        claimed = None
+    if claimed is None or claimed.st_mtime != st.st_mtime:
+        # Claimed a healthy lock rebuilt in between — give it back.
+        try:
+            os.rename(tomb, p)
+        except OSError:
+            pass
+        return False
+    try:
+        tomb.rmdir()
+    except OSError:
+        pass
+    try:
+        p.mkdir()
+        return True
+    except OSError:
+        return False
+
+
+def _acquire_oauth_lock() -> _OAuthLockHandle | None:
+    """Lock the authoritative credential store against concurrent refreshers.
+
+    Lock dir is the same directory as the authoritative credential file, so the
+    host Claude Code and this Node share one lock (proper-lockfile semantics).
+    """
+    lock_dir = _authority_path().parent
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    for attempt in range(LOCK_RETRY_MAX + 1):
+        if _try_acquire_lock_once(lock_dir):
+            return _OAuthLockHandle(lock_dir / LOCK_FILENAME)
+        if attempt < LOCK_RETRY_MAX:
+            time.sleep(LOCK_RETRY_BASE_DELAY_MS / 1000.0 + attempt * 0.25)
+    log.warning("oauth refresh lock acquire timed out (holder still refreshing)")
+    return None
+
+
+def read_host_claude_oauth() -> tuple[dict[str, Any] | None, Path | None, str | None]:
+    """Read claudeAiOauth from host Claude login store. No manual paste.
+
+    Returns (oauth, path, error).
+    """
+    tried: list[str] = []
+    inaccessible: list[str] = []
+    for path in host_credentials_candidates():
+        tried.append(str(path))
+        try:
+            if not path.is_file():
+                continue
+        except OSError as error:
+            inaccessible.append(f"{path}: {error}")
+            continue
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+            if not text:
+                continue
+            data = json.loads(text)
+        except (OSError, json.JSONDecodeError) as e:
+            log.warning("host claude credentials unreadable %s: %s", path, e)
+            continue
+        try:
+            oauth = _normalize_oauth(data)
+        except ValueError as e:
+            log.warning("host claude credentials invalid %s: %s", path, e)
+            continue
+        return oauth, path, None
+    detail = (
+        "节点进程内未找到 Claude 登录文件。"
+        "同步只扫描容器内路径，默认看不见 Docker 宿主机家目录。"
+        "请把物理机登录目录整目录挂到容器 /root/.claude 后再同步。"
+        " tried: " + ", ".join(tried)
+    )
+    if inaccessible:
+        detail += "; inaccessible: " + "; ".join(inaccessible)
+    return None, None, detail
+
+
+def sync_from_host_login(*, actor: str = "admin") -> dict[str, Any]:
+    """Copy host Claude login (claudeAiOauth) into platform secret store."""
+    oauth, path, err = read_host_claude_oauth()
+    if not oauth:
+        raise ValueError(err or "host Claude login not found")
+    meta = save_oauth(oauth, actor=actor)
+    meta["source"] = "host_claude_login"
+    meta["host_path"] = str(path) if path else None
+    return meta
+
+
+def get_mode() -> str:
+    raw = None
+    if _store is not None:
+        try:
+            raw = _store.get_platform_setting(SETTING_MODE_KEY)
+        except Exception as e:  # noqa: BLE001
+            log.warning("read engine_auth.mode failed: %s", e)
+    if isinstance(raw, dict):
+        raw = raw.get("mode")
+    mode = str(raw or MODE_GATEWAY).strip().lower()
+    if mode not in VALID_MODES:
+        return MODE_GATEWAY
+    return mode
+
+
+def invalidate_subscription_catalog_cache() -> None:
+    """Drop in-process Anthropic catalog so a mode switch cannot reuse it."""
+    global _catalog_cache, _catalog_cache_at, _catalog_cache_source
+    global _catalog_last_source, _catalog_last_error
+    with _lock:
+        _catalog_cache = None
+        _catalog_cache_at = 0.0
+        _catalog_cache_source = "static"
+        _catalog_last_source = "static"
+        _catalog_last_error = None
+    _clear_usage_cache()
+
+
+def set_mode(mode: str, *, actor: str = "admin") -> str:
+    mode = str(mode or "").strip().lower()
+    if mode not in VALID_MODES:
+        raise ValueError(f"mode must be one of {VALID_MODES}")
+    if _store is None:
+        raise RuntimeError("engine_auth store not configured")
+    _store.set_platform_setting(SETTING_MODE_KEY, {"mode": mode}, updated_by=actor)
+    from awb_common.engine import models as modelsmod
+
+    modelsmod.invalidate_model_catalogs()
+    return mode
+
+
+def _fingerprint(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def _normalize_oauth(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("oauth payload must be an object")
+    # Accept desktop blob wrapper or bare claudeAiOauth.
+    if "claudeAiOauth" in raw and isinstance(raw["claudeAiOauth"], dict):
+        raw = raw["claudeAiOauth"]
+    if "claude_ai_oauth" in raw and isinstance(raw["claude_ai_oauth"], dict):
+        raw = raw["claude_ai_oauth"]
+
+    def pick(*keys: str) -> Any:
+        for k in keys:
+            if k in raw and raw[k] is not None:
+                return raw[k]
+        return None
+
+    access = pick("accessToken", "access_token", "token")
+    if not isinstance(access, str) or not access.strip():
+        raise ValueError("accessToken required")
+    access = access.strip()
+    refresh = pick("refreshToken", "refresh_token")
+    if refresh is not None:
+        refresh = str(refresh).strip() or None
+    expires = pick("expiresAt", "expires_at", "expires_in")
+    expires_at: int | None = None
+    if isinstance(expires, (int, float)):
+        # expires_in (seconds) vs expiresAt (ms epoch). Heuristic: < 10y seconds → in.
+        n = int(expires)
+        if n < 10_000_000_000:  # seconds or short lifetime
+            # If looks like duration (< 30 days), treat as expires_in.
+            if n < 30 * 24 * 3600:
+                expires_at = int(time.time() * 1000) + n * 1000
+            else:
+                expires_at = n * 1000 if n < 10_000_000_000 else n
+        else:
+            expires_at = n
+    scopes_raw = pick("scopes", "scope")
+    scopes: list[str] = []
+    if isinstance(scopes_raw, str):
+        scopes = [s for s in scopes_raw.split(" ") if s]
+    elif isinstance(scopes_raw, list):
+        scopes = [str(s) for s in scopes_raw if str(s).strip()]
+    sub_type = pick("subscriptionType", "subscription_type")
+    rate = pick("rateLimitTier", "rate_limit_tier")
+    return {
+        "accessToken": access,
+        "refreshToken": refresh,
+        "expiresAt": expires_at,
+        "scopes": scopes,
+        "subscriptionType": str(sub_type) if sub_type else None,
+        "rateLimitTier": str(rate) if rate else None,
+    }
+
+
+def _host_credential_blob_path() -> Path | None:
+    """First readable mounted host credential file (authoritative when present)."""
+    for cand in host_credentials_candidates():
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _authority_path() -> Path:
+    """Authoritative credential file: mounted host ~/.claude blob or platform copy."""
+    host_path = _host_credential_blob_path()
+    if host_path is not None:
+        return host_path
+    return secrets_path()
+
+
+def _classify_store_error(exc: OSError) -> str:
+    code = getattr(exc, "errno", None)
+    if code in {errno.EROFS, errno.EACCES, errno.EPERM}:
+        return (
+            "宿主 Claude 登录目录不可写。"
+            "节点刷新必须写回同一份 ~/.claude/.credentials.json 并创建 "
+            ".oauth_refresh.lock；请把该目录读写挂进容器 /root/.claude，不要用 :ro。"
+        )
+    return f"宿主 Claude 登录目录写回失败: {exc}"
+
+
+def _set_last_write_error(message: str | None) -> None:
+    global _last_write_error
+    _last_write_error = message
+
+
+def _probe_authority_store() -> dict[str, Any]:
+    """Non-destructive probe of the authoritative credential store."""
+    host_path = _host_credential_blob_path()
+    if host_path is None:
+        return {
+            "mounted": False,
+            "path": None,
+            "readable": False,
+            "writable": False,
+            "reason": None,
+        }
+    readable = False
+    try:
+        host_path.read_text(encoding="utf-8")
+        readable = True
+    except OSError as e:
+        return {
+            "mounted": True,
+            "path": str(host_path),
+            "readable": False,
+            "writable": False,
+            "reason": f"宿主凭据不可读: {e}",
+        }
+    lock_dir = host_path.parent
+    probe = lock_dir / f".oauth_write_probe.{os.getpid()}"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as e:
+        return {
+            "mounted": True,
+            "path": str(host_path),
+            "readable": readable,
+            "writable": False,
+            "reason": _classify_store_error(e),
+        }
+    return {
+        "mounted": True,
+        "path": str(host_path),
+        "readable": True,
+        "writable": True,
+        "reason": None,
+    }
+
+
+def _log_authority_probe() -> None:
+    probe = _probe_authority_store()
+    if not probe["mounted"]:
+        return
+    if probe["writable"]:
+        log.info("host Claude login store writable at %s", probe["path"])
+        return
+    log.error("host Claude login store not writable at %s: %s", probe["path"], probe["reason"])
+
+
+def _write_authority_blob(oauth: dict[str, Any], *, actor: str) -> None:
+    """Write oauth into the authoritative credential file, keeping other blob
+    fields (mcpOAuth etc.) intact — same store Claude Code shares on the host."""
+    path = _authority_path()
+    blob: dict[str, Any] = {}
+    orig_uid: int | None = None
+    orig_gid: int | None = None
+    try:
+        st = path.stat()
+        orig_uid, orig_gid = st.st_uid, st.st_gid
+        text = path.read_text(encoding="utf-8").strip()
+        if text:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                blob = parsed
+    except (OSError, json.JSONDecodeError):
+        pass
+    blob["claudeAiOauth"] = oauth
+    if actor:
+        blob["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        blob["updated_by"] = actor
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        # 节点可能以 root 运行:写回宿主挂载文件必须保留原属主,否则宿主的 Claude Code
+        # 会因属主变成 root 而读不了这份共享凭证。
+        chown = getattr(os, "chown", None)
+        if orig_uid is not None and orig_gid is not None and chown is not None:
+            try:
+                chown(tmp, orig_uid, orig_gid)
+            except OSError as e:
+                log.warning("keep credential file owner failed: %s", e)
+        tmp.replace(path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except TypeError:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        message = _classify_store_error(e)
+        _set_last_write_error(message)
+        log.error("%s", message)
+        raise OSError(message) from e
+    _set_last_write_error(None)
+
+
+def load_oauth(*, refresh_if_needed: bool = True) -> dict[str, Any] | None:
+    """Load platform subscription oauth.
+
+    Resolution order:
+    1. Mounted host ``~/.claude`` credential blob, read live
+    2. Platform copy at data/secrets/claude_subscription.json (lab / no mount)
+
+    ``refresh_if_needed=True`` (spawn / catalog) never blocks on the token
+    endpoint. An already-expired access token is still returned so the caller
+    can start; mid-turn 401 uses ``refresh_access_token(force=True)``.
+    """
+    oauth = _load_oauth_raw()
+    if oauth is None:
+        return None
+    if refresh_if_needed:
+        oauth = _maybe_refresh(oauth, block=False)
+    return oauth
+
+
+def _load_oauth_raw() -> dict[str, Any] | None:
+    """Read the current secret without talking to Anthropic.
+
+    Authoritative source is the mounted host ``~/.claude`` credential blob when
+    present: read it fresh on every call (the host Claude Code refreshes in
+    place, so only a live read observes its newest access token) and never
+    copy it into the platform store — a second refresh token copy is exactly
+    the two-consumer conflict this module avoids.
+    """
+    blob_path = _host_credential_blob_path()
+    if blob_path is not None:
+        try:
+            text = blob_path.read_text(encoding="utf-8").strip()
+            if not text:
+                return None
+            data = json.loads(text)
+            oauth = _normalize_oauth(data)
+            return oauth
+        except (OSError, json.JSONDecodeError, ValueError) as e:
+            log.warning("host subscription secret unreadable %s: %s", blob_path, e)
+            return None
+    global _oauth_cache
+    with _lock:
+        if _oauth_cache is not None:
+            return dict(_oauth_cache)
+        path = secrets_path()
+        oauth = None
+        if path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8")
+                data = json.loads(text)
+                oauth = _normalize_oauth(data)
+                _oauth_cache = dict(oauth)
+            except (OSError, json.JSONDecodeError, ValueError) as e:
+                log.warning("read subscription secret failed: %s", e)
+                oauth = None
+        return dict(oauth) if oauth else None
+
+
+def save_oauth(raw: Any, *, actor: str = "admin") -> dict[str, Any]:
+    global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
+    oauth = _normalize_oauth(raw)
+    if _host_credential_blob_path() is not None:
+        # 权威是宿主挂载文件:写回宿主 blob,保留 mcpOAuth 等其它字段。
+        _write_authority_blob(oauth, actor=actor)
+    else:
+        path = secrets_path()
+        payload = {
+            "claudeAiOauth": oauth,
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "updated_by": actor,
+        }
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    with _lock:
+        _oauth_cache = dict(oauth)
+        _catalog_cache = None
+        _catalog_cache_at = 0.0
+        _catalog_last_error = None
+    _clear_usage_cache()
+    _schedule_proactive_renewal(oauth)
+    return public_subscription_meta(oauth)
+
+
+def clear_oauth(*, actor: str = "admin") -> None:
+    global _oauth_cache, _catalog_cache, _catalog_cache_at, _catalog_last_error
+    host_path = _host_credential_blob_path()
+    if host_path is not None:
+        # 权威是宿主文件:只移除 claudeAiOauth,保留 blob 其它字段(mcpOAuth 等)。
+        blob: dict[str, Any] = {}
+        try:
+            text = host_path.read_text(encoding="utf-8").strip()
+            if text:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    blob = parsed
+        except (OSError, json.JSONDecodeError):
+            pass
+        blob.pop("claudeAiOauth", None)
+        if actor:
+            blob["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+            blob["updated_by"] = actor
+        tmp = host_path.with_name(f".{host_path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        try:
+            chown_fn = getattr(os, "chown", None)
+            if chown_fn is not None:
+                st = host_path.stat()
+                chown_fn(tmp, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        try:
+            tmp.replace(host_path)
+            try:
+                os.chmod(host_path, 0o600)
+            except OSError:
+                pass
+        except OSError as e:
+            try:
+                tmp.unlink(missing_ok=True)
+            except TypeError:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            message = _classify_store_error(e)
+            _set_last_write_error(message)
+            log.error("%s", message)
+            raise OSError(message) from e
+        _set_last_write_error(None)
+    else:
+        path = secrets_path()
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError as e:
+            log.warning("clear subscription secret failed: %s", e)
+    with _lock:
+        _oauth_cache = None
+        _catalog_cache = None
+        _catalog_cache_at = 0.0
+        _catalog_last_error = None
+    _clear_usage_cache()
+    _cancel_proactive_renewal()
+
+
+def _attach_host_store_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    probe = _probe_authority_store()
+    meta["host_store"] = probe
+    if _last_write_error:
+        meta["last_write_error"] = _last_write_error
+    return meta
+
+
+def _unused_subscription_meta() -> dict[str, Any]:
+    """Surface a synced Claude login even while the node still runs as gateway."""
+    oauth = load_oauth(refresh_if_needed=False)
+    meta = public_subscription_meta(oauth)
+    if not meta.get("configured"):
+        return _attach_host_store_meta(meta)
+    if _host_credential_blob_path() is not None:
+        meta["source"] = "host_claude_login"
+    else:
+        meta["source"] = "platform_secret"
+    meta["unused_in_gateway"] = True
+    return _attach_host_store_meta(meta)
+
+
+def public_subscription_meta(oauth: dict[str, Any] | None) -> dict[str, Any]:
+    if not oauth or not oauth.get("accessToken"):
+        return {
+            "configured": False,
+            "has_refresh": False,
+            "expires_at": None,
+            "scopes": [],
+            "subscription_type": None,
+            "rate_limit_tier": None,
+            "token_fingerprint": None,
+        }
+    return {
+        "configured": True,
+        "has_refresh": bool(oauth.get("refreshToken")),
+        "expires_at": oauth.get("expiresAt"),
+        "scopes": list(oauth.get("scopes") or []),
+        "subscription_type": oauth.get("subscriptionType"),
+        "rate_limit_tier": oauth.get("rateLimitTier"),
+        "token_fingerprint": _fingerprint(str(oauth["accessToken"])),
+    }
+
+
+def oauth_spawn_env(oauth: dict[str, Any]) -> dict[str, str]:
+    """Same shape as Cindy claudeOAuthSpawnEnv — access only, no refresh."""
+    env: dict[str, str] = {"CLAUDE_CODE_OAUTH_TOKEN": str(oauth["accessToken"])}
+    scopes = oauth.get("scopes") or []
+    if isinstance(scopes, list) and scopes:
+        env["CLAUDE_CODE_OAUTH_SCOPES"] = " ".join(str(s) for s in scopes if s)
+    if oauth.get("subscriptionType"):
+        env["CLAUDE_CODE_SUBSCRIPTION_TYPE"] = str(oauth["subscriptionType"])
+    if oauth.get("rateLimitTier"):
+        env["CLAUDE_CODE_RATE_LIMIT_TIER"] = str(oauth["rateLimitTier"])
+    # cc 401 callback whitelist (Cindy applyOAuthSpawnEntrypointGate).
+    env["CLAUDE_CODE_ENTRYPOINT"] = "claude-vscode"
+    env.setdefault("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1")
+    return env
+
+
+def _expiring_soon(oauth: dict[str, Any], *, now_ms: int | None = None) -> bool:
+    expires_at = oauth.get("expiresAt")
+    if not isinstance(expires_at, (int, float)):
+        return False
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    return expires_at - now_ms <= REFRESH_SKEW_MS
+
+
+def _maybe_refresh(oauth: dict[str, Any], *, block: bool) -> dict[str, Any]:
+    """Spawn-path refresh: never return None; background-refresh when not blocking."""
+    if not _expiring_soon(oauth) or not oauth.get("refreshToken"):
+        _schedule_proactive_renewal(oauth)
+        return oauth
+    if not block:
+        _kick_background_refresh()
+        return oauth
+    refreshed = refresh_access_token(force=False)
+    return refreshed or oauth
+
+
+def _refresh_backoff_active(refresh_token: Any) -> bool:
+    if not refresh_token:
+        return False
+    with _lock:
+        return _refresh_fail_token == refresh_token and time.monotonic() < _refresh_fail_until
+
+
+def _note_refresh_result(refresh_token: Any, *, ok: bool) -> None:
+    """刷新结果记账:成功清零;失败对同一枚 token 指数退避(封顶 5 分钟)。
+
+    冷却只锁这一枚 token——宿主/别的实例把凭证文件换代后,新 token 不受
+    影响,下一次调用立即恢复正常刷新。
+    """
+    global _refresh_fail_token, _refresh_fail_count, _refresh_fail_until
+    with _lock:
+        if ok or not refresh_token:
+            _refresh_fail_token = None
+            _refresh_fail_count = 0
+            _refresh_fail_until = 0.0
+            return
+        if _refresh_fail_token != refresh_token:
+            _refresh_fail_token = refresh_token
+            _refresh_fail_count = 0
+        _refresh_fail_count += 1
+        delay = min(
+            REFRESH_FAIL_BACKOFF_BASE_SEC * (2 ** (_refresh_fail_count - 1)),
+            REFRESH_FAIL_BACKOFF_MAX_SEC,
+        )
+        _refresh_fail_until = time.monotonic() + delay
+
+
+def refresh_access_token(
+    *,
+    stale_token: str | None = None,
+    force: bool = False,
+) -> dict[str, Any] | None:
+    """Cindy-aligned getValidOAuth, serialized against every other refresher.
+
+    The refresh token is rotation-based and shared with the host Claude Code /
+    other Beatrice instances, so all refreshers take the same cross-process
+    lock (proper-lockfile semantics on the authoritative store directory),
+    re-read inside the lock, and only refresh if nobody else already moved the
+    token on. A lock holder that times out polls the store for the winner's
+    write-back instead of burning another rotation.
+
+    ``force=True`` is the 401 path: still verifies the store has not already
+    rotated before refreshing. Failure returns None — never the known-bad token.
+    """
+    global _refresh_inflight
+    current = _load_oauth_raw()
+    if not current or not current.get("accessToken"):
+        return None
+    if stale_token and current.get("accessToken") != stale_token:
+        return current
+    if not force and not _expiring_soon(current):
+        _schedule_proactive_renewal(current)
+        return current
+    if not current.get("refreshToken"):
+        return None if force else current
+    if _refresh_backoff_active(current.get("refreshToken")):
+        return None if force else current
+
+    owned = False
+    with _refresh_cond:
+        while _refresh_inflight:
+            _refresh_cond.wait()
+        latest = _load_oauth_raw()
+        if not latest or not latest.get("accessToken"):
+            return None
+        if stale_token and latest.get("accessToken") != stale_token:
+            return latest
+        if not force and not _expiring_soon(latest):
+            return latest
+        if not latest.get("refreshToken"):
+            return None if force else latest
+        _refresh_inflight = True
+        owned = True
+
+    lock = None
+    try:
+        # CLI 路径必须在 _acquire_oauth_lock 之外:CLI 自己会去拿同一把
+        # .oauth_refresh.lock,我们先持锁就会把它锁死。_refresh_inflight 已经挡住
+        # 本进程的并发刷新,跨进程互斥由 CLI 自己遵守。
+        if _refresh_via_cli_enabled():
+            via_cli = _refresh_via_cli(latest)
+            if via_cli is not None:
+                _note_refresh_result(latest.get("refreshToken"), ok=True)
+                return via_cli
+
+        lock = _acquire_oauth_lock()
+        if lock is None:
+            # Everyone is refreshing now (host or another instance holds the
+            # lock). Poll the store for their write-back instead of burning a
+            # second rotation — the winner usually lands within a second or two.
+            for _ in range(LOCK_LOSER_POLL_ATTEMPTS + 1):
+                time.sleep(LOCK_LOSER_POLL_INTERVAL_MS)
+                polled = _load_oauth_raw()
+                if not polled or not polled.get("accessToken"):
+                    continue
+                if stale_token and polled.get("accessToken") != stale_token:
+                    return polled
+                if not _expiring_soon(polled):
+                    return polled
+            return None if force else latest
+        if lock.is_compromised():
+            return None if force else latest
+        # 锁内重读:别人若已换代,直接用,不再消耗一次轮换。
+        latest = _load_oauth_raw()
+        if not latest or not latest.get("accessToken"):
+            return None
+        if stale_token and latest.get("accessToken") != stale_token:
+            return latest
+        if not force and not _expiring_soon(latest):
+            return latest
+        if not latest.get("refreshToken"):
+            return None if force else latest
+
+        if _refresh_backoff_active(latest.get("refreshToken")):
+            return None if force else latest
+        next_oauth, invalid_grant = _request_refresh(latest)
+        _note_refresh_result(latest.get("refreshToken"), ok=next_oauth is not None)
+        post = _load_oauth_raw()
+        if (
+            post
+            and (
+                post.get("accessToken") != latest.get("accessToken")
+                or post.get("refreshToken") != latest.get("refreshToken")
+            )
+        ):
+            return post
+        if next_oauth is None:
+            if invalid_grant:
+                log.error("claude oauth refresh token revoked by server (invalid_grant)")
+            return None if force else latest
+        try:
+            save_oauth(next_oauth, actor="system-refresh")
+        except Exception as e:  # noqa: BLE001
+            log.error("persist refreshed oauth failed: %s", e)
+            return None if force else latest
+        return next_oauth
+    finally:
+        if lock is not None:
+            lock.release()
+        if owned:
+            with _refresh_cond:
+                _refresh_inflight = False
+                _refresh_cond.notify_all()
+
+
+def get_fresh_access_token(stale_token: str | None = None) -> str | None:
+    """401 callback helper: force-refresh and return only the access token."""
+    oauth = refresh_access_token(stale_token=stale_token, force=True)
+    token = oauth.get("accessToken") if oauth else None
+    if not isinstance(token, str) or not token.strip():
+        return None
+    return token.strip()
+
+
+def oauth_refresh_secret() -> str:
+    """Daemon-only shared secret for the loopback refresh endpoint."""
+    global _refresh_secret
+    with _lock:
+        if not _refresh_secret:
+            _refresh_secret = secrets.token_urlsafe(24)
+        return _refresh_secret
+
+
+def _kick_background_refresh() -> None:
+    with _lock:
+        if _refresh_inflight:
+            return
+    thread = threading.Thread(
+        target=_background_refresh_worker,
+        name="awb-oauth-refresh",
+        daemon=True,
+    )
+    thread.start()
+
+
+def _background_refresh_worker() -> None:
+    try:
+        refresh_access_token(force=False)
+    except Exception as e:  # noqa: BLE001
+        log.warning("background oauth refresh failed: %s", e)
+
+
+def _cancel_proactive_renewal() -> None:
+    global _proactive_timer
+    with _lock:
+        timer = _proactive_timer
+        _proactive_timer = None
+    if timer is not None:
+        timer.cancel()
+
+
+def _schedule_proactive_renewal(oauth: dict[str, Any] | None) -> None:
+    global _proactive_timer
+    if not oauth or not oauth.get("refreshToken"):
+        return
+    expires_at = oauth.get("expiresAt")
+    if not isinstance(expires_at, (int, float)):
+        return
+    delay_sec = max(
+        (expires_at - int(time.time() * 1000) - REFRESH_SKEW_MS) / 1000.0,
+        PROACTIVE_MIN_DELAY_SEC,
+    )
+    _cancel_proactive_renewal()
+    timer = threading.Timer(delay_sec, _kick_background_refresh)
+    timer.daemon = True
+    with _lock:
+        _proactive_timer = timer
+    timer.start()
+
+
+def _refresh_via_cli_enabled() -> bool:
+    raw = (os.environ.get(REFRESH_VIA_CLI_ENV) or "").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _claude_binary() -> str | None:
+    import shutil
+
+    name = (os.environ.get("AWB_CLAUDE_BIN") or "claude").strip() or "claude"
+    return shutil.which(name)
+
+
+def _refresh_via_cli(current: dict[str, Any]) -> dict[str, Any] | None:
+    """让官方 CLI 自己刷,再从共享凭证文件读结果。
+
+    不解析 CLI 输出——它只是触发器。判据是 access token 换没换:CLI 与本进程写的是
+    同一份文件,刷新必然签发新的 access token。CLI 缺失 / 超时 / 没换代都返回
+    None,由调用方退回直发 HTTP。
+    """
+    import subprocess
+
+    binary = _claude_binary()
+    if not binary:
+        return None
+    env = dict(os.environ)
+    # CLI 必须以「独立运行」身份启动:带上 host 托管标记它就不读凭证库、等着别人
+    # 递 token,也就不会续期;注入 access token 同理。
+    for key in (
+        "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+    ):
+        env.pop(key, None)
+    config_dir = _authority_path().parent
+    env["HOME"] = str(config_dir.parent)
+    env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    try:
+        subprocess.run(
+            [binary, *REFRESH_CLI_ARGS],
+            capture_output=True,
+            text=True,
+            timeout=REFRESH_CLI_TIMEOUT_SEC,
+            check=False,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("claude oauth refresh via cli failed: %s", e)
+        return None
+    after = _load_oauth_raw()
+    if not after or not after.get("accessToken"):
+        return None
+    # 只认 access token 换代。不能拿 expiresAt 变大当判据:_normalize_oauth 会把
+    # 过小的 expiresAt 当成相对秒数(expires_in),每次读都重算成 now + N,自己就会
+    # 往前走,那样任何一次调用都会被误判成刷新成功。
+    if after.get("accessToken") == current.get("accessToken"):
+        log.warning("claude oauth refresh via cli did not rotate the access token")
+        return None
+    return after
+
+
+def _request_refresh(current: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+    """POST refresh_token. Returns (oauth, invalid_grant)."""
+    refresh = current.get("refreshToken")
+    if not refresh:
+        return None, False
+    scopes = current.get("scopes") or []
+    body: dict[str, Any] = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh,
+        "client_id": CLAUDE_OAUTH_CLIENT_ID,
+    }
+    if scopes:
+        body["scope"] = " ".join(str(s) for s in scopes if s)
+    ua = f"claude-code/{_claude_code_version_for_ua()}"
+    req = urllib.request.Request(
+        CLAUDE_OAUTH_TOKEN_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": ua,
+        },
+        method="POST",
+    )
+    # urllib 默认 UA(Python-urllib/x)是上游按来源拒绝的典型特征;与
+    # _fetch_oauth_usage 同款,必须 add_unredirected_header 才不被默认值盖掉。
+    req.add_unredirected_header("User-Agent", ua)
+    try:
+        with urllib.request.urlopen(req, timeout=REFRESH_TIMEOUT_SEC) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        error_code = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")
+            parsed = json.loads(err_body)
+            if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+                error_code = parsed["error"]
+        except Exception:  # noqa: BLE001
+            pass
+        log.warning("claude oauth refresh HTTP %s%s", e.code, f" {error_code}" if error_code else "")
+        return None, error_code == "invalid_grant"
+    except Exception as e:  # noqa: BLE001
+        log.warning("claude oauth refresh failed: %s", e)
+        return None, False
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None, False
+    access = data.get("access_token")
+    if not isinstance(access, str) or not access.strip():
+        return None, False
+    next_oauth = dict(current)
+    next_oauth["accessToken"] = access.strip()
+    if data.get("refresh_token"):
+        next_oauth["refreshToken"] = str(data["refresh_token"])
+    if isinstance(data.get("expires_in"), (int, float)):
+        next_oauth["expiresAt"] = int(time.time() * 1000) + int(data["expires_in"]) * 1000
+    if isinstance(data.get("scope"), str) and data["scope"].strip():
+        next_oauth["scopes"] = [s for s in data["scope"].split(" ") if s]
+    return next_oauth, False
+
+
+def status() -> EngineAuthStatus:
+    from awb_common.admin import platform_settings as ps
+
+    mode = get_mode()
+    gateway_base = ps.gateway_base() or None
+    unused_subscription = _unused_subscription_meta() if mode == MODE_GATEWAY else {}
+    if mode == MODE_GATEWAY:
+        key = ps.gateway_api_key()
+        if not gateway_base:
+            return EngineAuthStatus(
+                mode=mode,
+                ready=False,
+                status="missing_gateway_base",
+                gateway_base=None,
+                subscription=unused_subscription,
+                error="ANTHROPIC_BASE_URL not set",
+            )
+        if not key:
+            return EngineAuthStatus(
+                mode=mode,
+                ready=False,
+                status="missing_gateway_key",
+                gateway_base=gateway_base,
+                subscription=unused_subscription,
+                error="ANTHROPIC_API_KEY not set",
+            )
+        return EngineAuthStatus(
+            mode=mode,
+            ready=True,
+            status="ready",
+            gateway_base=gateway_base,
+            subscription=unused_subscription,
+        )
+
+    oauth = load_oauth(refresh_if_needed=True)
+    meta = public_subscription_meta(oauth)
+    host_oauth, host_path, host_err = read_host_claude_oauth()
+    meta["host_login_available"] = bool(host_oauth)
+    meta["host_path"] = str(host_path) if host_path else None
+    if _host_credential_blob_path() is not None and meta.get("configured"):
+        meta["source"] = "host_claude_login"
+    elif secrets_path().is_file() and meta.get("configured"):
+        meta["source"] = "platform_secret"
+    else:
+        meta["source"] = None
+    meta["host_candidates"] = [str(p) for p in host_credentials_candidates()[:6]]
+    _attach_host_store_meta(meta)
+    if not meta["configured"]:
+        return EngineAuthStatus(
+            mode=mode,
+            ready=False,
+            status="missing_credentials",
+            gateway_base=None,
+            subscription=meta,
+            error=(
+                "节点尚未同步 Claude 订阅登录。"
+                "在物理机执行 claude auth login，把整个 ~/.claude 目录挂到容器 "
+                "/root/.claude，再点「从节点 Claude 登录同步」。"
+                + (f" ({host_err})" if host_err else "")
+            ),
+        )
+    host_store = meta.get("host_store") or {}
+    if host_store.get("mounted") and not host_store.get("writable"):
+        return EngineAuthStatus(
+            mode=mode,
+            ready=False,
+            status="host_store_readonly",
+            gateway_base=None,
+            subscription=meta,
+            error=str(host_store.get("reason") or meta.get("last_write_error") or "宿主 Claude 登录目录不可写"),
+        )
+    return EngineAuthStatus(
+        mode=mode,
+        ready=True,
+        status="ready",
+        gateway_base=None,
+        subscription=meta,
+    )
+
+
+def finalize_child_env(env: dict[str, str]) -> dict[str, str]:
+    """Adjust child env for the active engine auth mode.
+
+    Gateway: leave ANTHROPIC_* (possibly proxy-rewritten) alone.
+    Subscription: inject CLAUDE_CODE_OAUTH_* and strip gateway secrets so Claude
+    Code does not dual-auth against a lab gateway or local auth proxy.
+    """
+    mode = get_mode()
+    if mode != MODE_SUBSCRIPTION:
+        # Ensure leftover OAuth tokens from a previous mode do not stick around
+        # if present in allowlist/extra by accident.
+        for k in (
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_SCOPES",
+            "CLAUDE_CODE_SUBSCRIPTION_TYPE",
+            "CLAUDE_CODE_RATE_LIMIT_TIER",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
+        ):
+            env.pop(k, None)
+        return env
+
+    oauth = load_oauth(refresh_if_needed=True)
+    # Drop gateway credentials / proxy rewrites; subscription talks to Anthropic
+    # via Claude Code's native OAuth path (no ANTHROPIC_BASE_URL).
+    for k in list(env.keys()):
+        if k.startswith("ANTHROPIC_"):
+            # Keep only non-secret model routing aliases if operator set them.
+            if k in ("ANTHROPIC_MODEL",) or k.startswith("ANTHROPIC_DEFAULT_"):
+                continue
+            del env[k]
+    if oauth:
+        env.update(oauth_spawn_env(oauth))
+    else:
+        for k in (
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_SCOPES",
+            "CLAUDE_CODE_SUBSCRIPTION_TYPE",
+            "CLAUDE_CODE_RATE_LIMIT_TIER",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL",
+        ):
+            env.pop(k, None)
+    return env
+
+
+def _normalize_claude_id(raw: str) -> str:
+    """Strip routing suffix and dated alias: claude-opus-4-8-20260401 → claude-opus-4-8."""
+    mid = str(raw or "").strip()
+    if not mid:
+        return ""
+    if mid.endswith("]"):
+        cut = mid.rfind("[")
+        if cut > 0:
+            mid = mid[:cut]
+    if len(mid) > 9 and mid[-9] == "-" and mid[-8:].isdigit() and mid[-8:].startswith("20"):
+        mid = mid[:-9]
+    return mid
+
+
+def _claude_context_window(model_id: str, explicit: int | None = None) -> int:
+    from awb_common.admin import platform_settings as ps
+
+    if explicit is not None and explicit > 0:
+        return ps.normalize_context_window(model_id, explicit)
+    from awb_common.engine import models as modelsmod
+
+    known = modelsmod._known_context_window(model_id)
+    if known:
+        return ps.normalize_context_window(model_id, known)
+    return ps.CLAUDE_CONTEXT_STANDARD
+
+
+def _map_official_models(items: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("type") not in (None, "model"):
+            continue
+        mid = _normalize_claude_id(str(raw.get("id") or raw.get("model") or ""))
+        if not mid.startswith("claude") or mid in seen:
+            continue
+        seen.add(mid)
+        name = str(raw.get("display_name") or raw.get("name") or mid).strip() or mid
+        explicit = raw.get("max_input_tokens") or raw.get("context_window")
+        try:
+            ctx = int(explicit) if explicit is not None else None
+        except (TypeError, ValueError):
+            ctx = None
+        from awb_common.engine.models import _effective_default_effort, _effective_efforts
+
+        efforts = _effective_efforts(mid, raw)
+        out.append(
+            {
+                "id": mid,
+                "name": name,
+                "display_name": name,
+                "context_window": _claude_context_window(mid, ctx),
+                "efforts": efforts,
+                "default_effort": _effective_default_effort(mid, efforts),
+                "mode": "chat",
+            }
+        )
+    return out
+
+def _fetch_official_models(oauth: dict[str, Any], *, timeout_sec: float = 8.0) -> tuple[list[dict[str, Any]], str | None]:
+    token = str(oauth.get("accessToken") or "").strip()
+    if not token:
+        return [], "missing_oauth"
+    url: str | None = f"{ANTHROPIC_API_BASE}/v1/models?limit=1000"
+    items: list[Any] = []
+    for _page in range(5):
+        if not url:
+            break
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {token}",
+                "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_OAUTH_BETA,
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            return [], f"anthropic HTTP {e.code}"
+        except Exception as e:  # noqa: BLE001
+            return [], f"anthropic probe failed: {e}"
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            return [], "anthropic returned non-JSON"
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            return [], "anthropic payload shape unexpected"
+        items.extend(payload["data"])
+        if payload.get("has_more") and payload.get("last_id"):
+            url = (
+                f"{ANTHROPIC_API_BASE}/v1/models?limit=1000"
+                f"&after_id={payload['last_id']}"
+            )
+        else:
+            url = None
+    mapped = _map_official_models(items)
+    if not mapped:
+        return [], "anthropic catalog empty"
+    return mapped, None
+
+
+def subscription_model_catalog(*, force_refresh: bool = False) -> list[dict[str, Any]]:
+    """Official Anthropic catalog when OAuth works; static list only as fallback.
+
+    保持上游给的顺序(官方 /v1/models 是新的在前):没有「默认模型」这个概念,
+    新会话取第一个。
+    """
+    global _catalog_cache, _catalog_cache_at, _catalog_cache_source
+    global _catalog_last_error, _catalog_last_source
+
+    now = time.monotonic()
+    models: list[dict[str, Any]] | None = None
+    source = "static"
+    catalog_error: str | None = None
+    with _lock:
+        if (
+            not force_refresh
+            and _catalog_cache
+            and now - _catalog_cache_at < CATALOG_TTL_SEC
+        ):
+            models = [dict(m) for m in _catalog_cache]
+            source = _catalog_cache_source
+    if models is None:
+        oauth = load_oauth(refresh_if_needed=True)
+        err: str | None = "missing_oauth"
+        live: list[dict[str, Any]] = []
+        if oauth:
+            live, err = _fetch_official_models(oauth)
+        if live:
+            models = live
+            source = "anthropic"
+            with _lock:
+                _catalog_cache = [dict(m) for m in live]
+                _catalog_cache_at = now
+                _catalog_cache_source = source
+        else:
+            if err:
+                log.warning("official subscription catalog unavailable: %s", err)
+            catalog_error = err
+            with _lock:
+                stale = [dict(m) for m in _catalog_cache] if _catalog_cache else []
+                stale_source = _catalog_cache_source
+            if stale:
+                models = stale
+                source = f"{stale_source}-stale"
+            else:
+                models = [dict(m) for m in SUBSCRIPTION_MODELS]
+                source = f"static:{err}" if err else "static"
+    with _lock:
+        _catalog_last_source = source
+        _catalog_last_error = catalog_error
+    # Per-model effort metadata (official /v1/models capabilities → heuristic → default).
+    from awb_common.engine.models import _effective_default_effort, _effective_efforts
+
+    for m in models:
+        if m.get("efforts") is None:
+            m["efforts"] = _effective_efforts(str(m["id"] or ""), m)
+        if m.get("default_effort") is None:
+            m["default_effort"] = _effective_default_effort(str(m["id"] or ""), list(m["efforts"]))
+    return models
+
+
+def subscription_catalog_meta(*, force_refresh: bool = False) -> dict[str, Any]:
+    models = subscription_model_catalog(force_refresh=force_refresh)
+    with _lock:
+        source = _catalog_last_source
+        error = _catalog_last_error
+    return {
+        "source": source,
+        "error": error,
+        "model_count": len(models),
+        "model_ids": [m.get("id") for m in models[:40]],
+        "models": models,
+    }
+
+
+def _clear_usage_cache() -> None:
+    global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
+    global _usage_backoff_until, _usage_backoff_sec
+    with _lock:
+        _usage_cache = None
+        _usage_cache_at = 0.0
+        _usage_cache_fingerprint = None
+        _usage_backoff_until = 0.0
+        _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+
+
+def _to_finite_number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n == n and n not in (float("inf"), float("-inf")) else None
+
+
+def _clamp_percent(value: float) -> float:
+    return min(100.0, max(0.0, value))
+
+
+def _to_epoch_seconds(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value == value and value > 0:
+        return int(value)
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            from datetime import datetime
+
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return int(parsed.timestamp())
+        except ValueError:
+            return None
+    return None
+
+
+def _optional_str(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _parse_limit_window(entry: dict[str, Any]) -> dict[str, Any] | None:
+    percent = _to_finite_number(entry.get("percent"))
+    if percent is None:
+        return None
+    return {
+        "utilization": _clamp_percent(percent),
+        "resetsAt": _to_epoch_seconds(entry.get("resets_at")),
+        "severity": _optional_str(entry.get("severity")),
+    }
+
+
+def _parse_legacy_window(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    utilization = _to_finite_number(value.get("utilization"))
+    if utilization is None:
+        return None
+    return {
+        "utilization": _clamp_percent(utilization),
+        "resetsAt": _to_epoch_seconds(value.get("resets_at")),
+        "severity": None,
+    }
+
+
+def _parse_extra_usage(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    is_enabled = value.get("is_enabled") is True
+    utilization = _to_finite_number(value.get("utilization"))
+    used_credits = _to_finite_number(value.get("used_credits"))
+    monthly_limit = _to_finite_number(value.get("monthly_limit"))
+    if not is_enabled and utilization is None and used_credits is None:
+        return None
+    return {
+        "isEnabled": is_enabled,
+        "utilization": None if utilization is None else _clamp_percent(utilization),
+        "usedCredits": used_credits,
+        "monthlyLimit": monthly_limit,
+    }
+
+
+def parse_oauth_usage_response(data: Any, *, now_ms: int) -> dict[str, Any] | None:
+    """Parse GET /api/oauth/usage JSON. Fail-safe: unknown fields skipped."""
+    if not isinstance(data, dict):
+        return None
+    five_hour: dict[str, Any] | None = None
+    seven_day: dict[str, Any] | None = None
+    scoped: list[dict[str, Any]] = []
+    limits = data.get("limits") if isinstance(data.get("limits"), list) else []
+    for raw in limits:
+        if not isinstance(raw, dict):
+            continue
+        window = _parse_limit_window(raw)
+        if window is None:
+            continue
+        kind = _optional_str(raw.get("kind"))
+        if kind == "session":
+            five_hour = window
+        elif kind == "weekly_all":
+            seven_day = window
+        elif kind == "weekly_scoped":
+            scope = raw.get("scope") if isinstance(raw.get("scope"), dict) else None
+            model = scope.get("model") if scope and isinstance(scope.get("model"), dict) else None
+            display_name = _optional_str(model.get("display_name")) if model else None
+            if display_name:
+                scoped.append(
+                    {
+                        **window,
+                        "modelDisplayName": display_name,
+                        "modelId": _optional_str(model.get("id")) if model else None,
+                    }
+                )
+    if five_hour is None:
+        five_hour = _parse_legacy_window(data.get("five_hour"))
+    if seven_day is None:
+        seven_day = _parse_legacy_window(data.get("seven_day"))
+    if not scoped:
+        for raw, display_name in (
+            (data.get("seven_day_opus"), "Opus"),
+            (data.get("seven_day_sonnet"), "Sonnet"),
+        ):
+            window = _parse_legacy_window(raw)
+            if window:
+                scoped.append({**window, "modelDisplayName": display_name, "modelId": None})
+    if five_hour is None and seven_day is None and not scoped:
+        return None
+    return {
+        "fiveHour": five_hour,
+        "sevenDay": seven_day,
+        "scoped": scoped,
+        "extraUsage": _parse_extra_usage(data.get("extra_usage")),
+        "source": "oauth-endpoint",
+        "updatedAt": now_ms,
+    }
+
+
+def detect_claude_code_version() -> str | None:
+    """本节点 `claude --version` 探到的真实版本；未安装 / 探测失败返回 None。
+
+    返回 None 与返回 FALLBACK 是两件事:UA 拼装可以退回 pin(见
+    `_claude_code_version_for_ua`),但对外展示(桌面「关于」页)必须能区分
+    「服务器上装的是 X」和「服务器上根本没探到」——拿 pin 冒充实测会让用户
+    在版本不符的排障里绕远路。
+    """
+    global _claude_code_version, _claude_code_version_probed
+    with _lock:
+        if _claude_code_version_probed:
+            return _claude_code_version
+    version: str | None = None
+    import shutil
+    import subprocess
+
+    binary = shutil.which((os.environ.get("AWB_CLAUDE_BIN") or "claude").strip() or "claude")
+    if binary:
+        try:
+            proc = subprocess.run(
+                [binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            text = (proc.stdout or proc.stderr or "").strip()
+            for token in text.replace(",", " ").split():
+                if token[:1].isdigit() and "." in token:
+                    version = token.lstrip("v")
+                    break
+        except (OSError, subprocess.SubprocessError):
+            pass
+    with _lock:
+        _claude_code_version = version
+        _claude_code_version_probed = True
+    return version
+
+
+def _claude_code_version_for_ua() -> str:
+    """claude-code/<version> UA; missing version lands in an aggressive 429 bucket."""
+    return detect_claude_code_version() or FALLBACK_CLAUDE_CODE_VERSION
+
+
+def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
+    payload = {
+        "available": False,
+        "reason": reason,
+        "shared": True,
+        "fiveHour": None,
+        "sevenDay": None,
+        "scoped": [],
+        "extraUsage": None,
+        "subscriptionType": None,
+        "source": None,
+        "updatedAt": None,
+    }
+    payload.update(extra)
+    return payload
+
+
+def _public_usage_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    subscription_type: str | None,
+) -> dict[str, Any]:
+    return {
+        "available": True,
+        "reason": None,
+        "shared": True,
+        "fiveHour": snapshot.get("fiveHour"),
+        "sevenDay": snapshot.get("sevenDay"),
+        "scoped": list(snapshot.get("scoped") or []),
+        "extraUsage": snapshot.get("extraUsage"),
+        "subscriptionType": subscription_type,
+        "source": snapshot.get("source") or "oauth-endpoint",
+        "updatedAt": snapshot.get("updatedAt"),
+    }
+
+
+def _fetch_oauth_usage(oauth: dict[str, Any]) -> tuple[dict[str, Any] | None | str, str | None]:
+    """Returns (snapshot | 'empty' | None, error_reason)."""
+    token = str(oauth.get("accessToken") or "").strip()
+    if not token:
+        return None, "missing_credentials"
+    version = _claude_code_version_for_ua()
+    ua = f"claude-code/{version}"
+    req = urllib.request.Request(
+        CLAUDE_OAUTH_USAGE_URL,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "anthropic-beta": ANTHROPIC_OAUTH_BETA,
+            "User-Agent": ua,
+        },
+        method="GET",
+    )
+    # urllib 默认 UA 会盖掉 headers 里的 User-Agent；未文档化端点缺这个会进激进 429 桶。
+    req.add_unredirected_header("User-Agent", ua)
+    try:
+        with urllib.request.urlopen(req, timeout=CLAUDE_OAUTH_USAGE_TIMEOUT_SEC) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return None, "unauthorized"
+        if e.code == 429:
+            return None, "rate_limited"
+        log.warning("claude subscription usage HTTP %s", e.code)
+        return None, f"http_{e.code}"
+    except Exception as e:  # noqa: BLE001
+        log.warning("claude subscription usage fetch failed: %s", e)
+        return None, "error"
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return None, "error"
+    snapshot = parse_oauth_usage_response(payload, now_ms=int(time.time() * 1000))
+    if snapshot is None:
+        return "empty", "empty"
+    snapshot["subscriptionType"] = oauth.get("subscriptionType")
+    return snapshot, None
+
+
+def cached_subscription_usage_snapshot() -> dict[str, Any] | None:
+    """已缓存的订阅余量，绝不发网络请求；没有缓存就返回 None。
+
+    token 额度判定要知道当前 5 小时档的边界，但它在发消息的热路径上，
+    不能为了一个未文档化的外部端点去等一次 HTTP。缓存由桌面每 3 分钟
+    拉一次的 ``subscription_usage_snapshot`` 填，这里只搭便车。
+    """
+    with _lock:
+        cached = dict(_usage_cache) if _usage_cache else None
+    if not cached:
+        return None
+    return _public_usage_snapshot(cached, subscription_type=None)
+
+
+def subscription_usage_snapshot(*, force: bool = False) -> dict[str, Any]:
+    """Node-shared Claude subscription windows. Never returns the OAuth token."""
+    global _usage_cache, _usage_cache_at, _usage_cache_fingerprint
+    global _usage_in_flight, _usage_backoff_until, _usage_backoff_sec
+    if get_mode() != MODE_SUBSCRIPTION:
+        return _unavailable("gateway")
+    oauth = load_oauth(refresh_if_needed=True)
+    if not oauth or not oauth.get("accessToken"):
+        _clear_usage_cache()
+        return _unavailable("missing_credentials")
+    fingerprint = _fingerprint(str(oauth["accessToken"]))
+    subscription_type = (
+        str(oauth["subscriptionType"]) if oauth.get("subscriptionType") else None
+    )
+    now = time.monotonic()
+    with _lock:
+        if _usage_cache_fingerprint and _usage_cache_fingerprint != fingerprint:
+            _usage_cache = None
+            _usage_cache_at = 0.0
+            _usage_cache_fingerprint = None
+            _usage_backoff_until = 0.0
+            _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+        cached = dict(_usage_cache) if _usage_cache else None
+        cached_at = _usage_cache_at
+        backoff_until = _usage_backoff_until
+        in_flight = _usage_in_flight
+        fresh = cached is not None and (now - cached_at) < USAGE_CACHE_TTL_SEC
+        if cached and not force and (fresh or in_flight):
+            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        if not force and now < backoff_until:
+            if cached:
+                return _public_usage_snapshot(cached, subscription_type=subscription_type)
+            return _unavailable("rate_limited")
+        if in_flight and cached:
+            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        _usage_in_flight = True
+    try:
+        snapshot, reason = _fetch_oauth_usage(oauth)
+        if snapshot == "empty":
+            _clear_usage_cache()
+            return _unavailable("empty")
+        if isinstance(snapshot, dict):
+            with _lock:
+                _usage_cache = dict(snapshot)
+                _usage_cache_at = time.monotonic()
+                _usage_cache_fingerprint = fingerprint
+                _usage_backoff_until = 0.0
+                _usage_backoff_sec = USAGE_BACKOFF_INITIAL_SEC
+            return _public_usage_snapshot(
+                snapshot,
+                subscription_type=subscription_type,
+            )
+        if reason == "unauthorized":
+            _clear_usage_cache()
+            return _unavailable("unauthorized")
+        if reason == "rate_limited":
+            with _lock:
+                delay = _usage_backoff_sec
+                _usage_backoff_until = time.monotonic() + delay
+                _usage_backoff_sec = min(delay * 2.0, USAGE_BACKOFF_MAX_SEC)
+            if cached:
+                return _public_usage_snapshot(cached, subscription_type=subscription_type)
+            return _unavailable("rate_limited")
+        if cached:
+            return _public_usage_snapshot(cached, subscription_type=subscription_type)
+        return _unavailable(reason or "error")
+    finally:
+        with _lock:
+            _usage_in_flight = False
+
+

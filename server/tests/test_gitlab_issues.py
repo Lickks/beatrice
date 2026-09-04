@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from awb_server.tools.gitlab_issues import (
+from awb_node.tools.gitlab_issues import (
     _build_description,
     _infer_type,
     _map_item,
@@ -10,7 +10,7 @@ from awb_server.tools.gitlab_issues import (
     issue_web_url,
     operator_label,
 )
-from awb_server.core.store import Operator
+from awb_common.store import Operator
 
 
 def _operator() -> Operator:

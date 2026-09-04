@@ -30,10 +30,10 @@ fi
 echo "OK: DAC blocks alice -> bob file"
 
 echo "== 4. spawn_as_operator drops uid + stamps HOME =="
-PYTHONPATH=/opt/awb/server python - <<'EOF'
-from awb_server.isolation import spawn_as_operator, build_child_env
-from awb_server.config import Settings
-from awb_server.store import Operator
+PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
+from awb_common.isolation import spawn_as_operator, build_child_env
+from awb_common.config import Settings
+from awb_common.store import Operator
 from pathlib import Path
 import os
 
@@ -53,10 +53,10 @@ print("OK: spawn uid=30001, HOME stamped, file owner correct")
 EOF
 
 echo "== 5. env allowlist drops DB/admin secrets =="
-PYTHONPATH=/opt/awb/server python - <<'EOF'
+PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
 import os
-from awb_server.isolation import build_child_env
-from awb_server.config import Settings
+from awb_common.isolation import build_child_env
+from awb_common.config import Settings
 from pathlib import Path
 os.environ["AWB_MYSQL_PASSWORD"]="super-secret-db-pass"
 os.environ["AWB_ADMIN_TOKEN"]="admin-token-secret"
@@ -68,10 +68,10 @@ print("OK: child env carries no DB/admin secrets")
 EOF
 
 echo "== 6. doctor_operator on real provisioned identity =="
-PYTHONPATH=/opt/awb/server python - <<'EOF'
-from awb_server.isolation import doctor_operator
-from awb_server.config import Settings
-from awb_server.store import Operator
+PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
+from awb_common.isolation import doctor_operator
+from awb_common.config import Settings
+from awb_common.store import Operator
 from pathlib import Path
 s = Settings(data_dir=Path("/data"))
 op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
@@ -87,10 +87,10 @@ echo "== 7. bwrap sandbox: only personal_root visible =="
 if ! command -v bwrap >/dev/null 2>&1; then
   echo "FAIL: bwrap missing"; exit 1
 fi
-PYTHONPATH=/opt/awb/server python - <<'EOF'
-from awb_server.isolation import spawn_as_operator, build_child_env
-from awb_server.config import Settings
-from awb_server.store import Operator
+PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
+from awb_common.isolation import spawn_as_operator, build_child_env
+from awb_common.config import Settings
+from awb_common.store import Operator
 from pathlib import Path
 import os, subprocess
 

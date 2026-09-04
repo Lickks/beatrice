@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from awb_server.workspace import fs as fsmod
+from awb_node.workspace import fs as fsmod
 
 
 class ClaudeTranscriptTests(unittest.TestCase):

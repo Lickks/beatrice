@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from awb_server.app.rpc import RpcError, RpcRouter
-from awb_server.core.store import AuthContext, Operator, Workspace
+from awb_node.rpc import RpcError, RpcRouter
+from awb_common.store import AuthContext, Operator, Workspace
 from test_mysql_util import store_for_test
 
 
