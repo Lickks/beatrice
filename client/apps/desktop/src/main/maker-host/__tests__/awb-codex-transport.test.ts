@@ -191,7 +191,11 @@ describe('工作目录翻译 (thread/start · thread/resume)', () => {
   // 这层不翻的后果是整条链路死掉:codex 只认绝对路径,收到 `awb://default` 回
   // `-32600 Invalid request: AbsolutePathBuf deserialized without a base path`,
   // 桌面表现为 LAZY_CREATE_FAILED、一条消息都发不出去。
-  it.each(['thread/start', 'thread/resume'])('%s 的 cwd 翻成 Server 真实路径', async (method) => {
+  // 按字段翻、不按方法白名单翻:turn/start 与 thread/fork 也带 cwd。实测踩过
+  // 「只翻了 thread/start,turn/start 照样 -32600」。
+  it.each(['thread/start', 'thread/resume', 'thread/fork', 'turn/start'])(
+    '%s 的 cwd 翻成 Server 真实路径',
+    async (method) => {
     const t = createAwbCodexTransport({ logger: makeLogger() as never });
     await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     latestSocket().open();
@@ -200,10 +204,11 @@ describe('工作目录翻译 (thread/start · thread/resume)', () => {
     await t.writeLine(
       JSON.stringify({ id: 2, method, params: { cwd: 'awb://myws', approvalPolicy: 'never' } }),
     );
-    const sent = JSON.parse(latestSocket().sent.at(-1)!);
-    expect(sent.params.cwd).toBe('/data/operators/marcus/workspaces/myws');
-    expect(sent.params.approvalPolicy).toBe('never');
-  });
+      const sent = JSON.parse(latestSocket().sent.at(-1)!);
+      expect(sent.params.cwd).toBe('/data/operators/marcus/workspaces/myws');
+      expect(sent.params.approvalPolicy).toBe('never');
+    },
+  );
 
   it('SSH 项目的 ssh:// 工作目录同样翻得动', async () => {
     const t = createAwbCodexTransport({ logger: makeLogger() as never });
@@ -249,7 +254,7 @@ describe('工作目录翻译 (thread/start · thread/resume)', () => {
     expect(sent.params.cwd).toBe('/data/operators/marcus/workspaces/queued');
   });
 
-  it('其它方法原样搬字节', async () => {
+  it('不带路径字段的帧原样搬字节', async () => {
     const t = createAwbCodexTransport({ logger: makeLogger() as never });
     await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
     latestSocket().open();
@@ -257,5 +262,32 @@ describe('工作目录翻译 (thread/start · thread/resume)', () => {
     const raw = JSON.stringify({ id: 3, method: 'turn/start', params: { threadId: 't' } });
     await t.writeLine(raw);
     expect(latestSocket().sent.at(-1)).toBe(raw);
+
+    // 回给 codex 的 response 不带 method,不该被当成请求处理
+    const resp = JSON.stringify({ id: 4, result: { decision: 'accept' } });
+    await t.writeLine(resp);
+    expect(latestSocket().sent.at(-1)).toBe(resp);
+  });
+
+  it('skills/list 的 cwds 与 perCwdExtraUserRoots[].cwd 也翻', async () => {
+    const t = createAwbCodexTransport({ logger: makeLogger() as never });
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
+    latestSocket().open();
+
+    await t.writeLine(
+      JSON.stringify({
+        id: 5,
+        method: 'skills/list',
+        params: {
+          cwds: ['awb://a'],
+          perCwdExtraUserRoots: [{ cwd: 'ssh://box/srv/app', extraUserRoots: [] }],
+        },
+      }),
+    );
+    const sent = JSON.parse(latestSocket().sent.at(-1)!);
+    expect(sent.params.cwds).toEqual(['/data/operators/marcus/workspaces/a']);
+    expect(sent.params.perCwdExtraUserRoots[0].cwd).toBe(
+      '/data/operators/marcus/workspaces/ssh-scratch',
+    );
   });
 });

@@ -136,13 +136,19 @@ class CodexError(RuntimeError):
         self.code = code
 
 
-#: 带工作目录、需要校验的入站方法。codex 只认绝对路径（虚拟路径会让它回
-#: ``-32600 AbsolutePathBuf deserialized without a base path``），路径由桌面侧的
+#: params 里承载工作目录的字段。**按字段验，不按方法白名单验**——thread/start、
+#: thread/resume、thread/fork、turn/start、skills/list 都带其中一部分，按方法列会漏
+#: （客户端侧就踩过：只翻了 thread/start，turn/start 照样报同一条天书错误）。协议
+#: 以后加方法也不用回来改这里。
+#:
+#: codex 只认绝对路径（虚拟路径会让它回
+#: ``-32600 AbsolutePathBuf deserialized without a base path``），真实路径由桌面侧的
 #: ``resolveAwbWorkspacePath`` 解出来——那边知道 ``awb://`` / ``ssh://`` 各自对应哪个
 #: 工作区，也负责给 ``ssh://`` 项目建 scratch 工作区。桥这边只管一件事：**确认它没
 #: 越出这个 operator 的工作区根**。桥是 operator 送进来的东西，不验等于让改过的
 #: 客户端自己点名 cwd。
-_WORKDIR_METHODS = ("thread/start", "thread/resume")
+_WORKDIR_STRING_FIELDS = ("cwd",)
+_WORKDIR_ARRAY_FIELDS = ("runtimeWorkspaceRoots", "cwds")
 
 
 def assert_workdir_within_operator(personal_root: Path | str, workdir: str) -> None:
@@ -165,23 +171,31 @@ def assert_workdir_within_operator(personal_root: Path | str, workdir: str) -> N
 
 
 def check_workdir_frame(frame: dict[str, Any], personal_root: Path | str) -> bool:
-    """校验一帧 JSON-RPC 里的 ``cwd`` / ``runtimeWorkspaceRoots``。
+    """校验一帧 JSON-RPC 的 params 里所有工作目录字段。
 
-    返回是否校验过（即这帧是否带工作目录）。非 thread/start|resume 的帧返回
-    False——桥对其余方法仍是纯中继。
+    返回是否验过（即这帧是否带工作目录）。不带路径的帧返回 False——桥对它们
+    仍是纯中继。
     """
-    if frame.get("method") not in _WORKDIR_METHODS:
+    # 只验**入站请求**（带 method）。回给 codex 的 response 不带路径。
+    if not isinstance(frame.get("method"), str):
         return False
     params = frame.get("params")
     if not isinstance(params, dict):
         return False
     checked = False
-    if isinstance(params.get("cwd"), str):
-        assert_workdir_within_operator(personal_root, params["cwd"])
-        checked = True
-    for root in params.get("runtimeWorkspaceRoots") or []:
-        if isinstance(root, str):
-            assert_workdir_within_operator(personal_root, root)
+    for key in _WORKDIR_STRING_FIELDS:
+        if isinstance(params.get(key), str):
+            assert_workdir_within_operator(personal_root, params[key])
+            checked = True
+    for key in _WORKDIR_ARRAY_FIELDS:
+        for root in params.get(key) or []:
+            if isinstance(root, str):
+                assert_workdir_within_operator(personal_root, root)
+                checked = True
+    # skills/list 的 perCwdExtraUserRoots 是 {cwd, extraUserRoots} 数组，cwd 在里层。
+    for entry in params.get("perCwdExtraUserRoots") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("cwd"), str):
+            assert_workdir_within_operator(personal_root, entry["cwd"])
             checked = True
     return checked
 

@@ -486,7 +486,9 @@ def test_workdir_rejects_escape() -> None:
 
 
 def test_check_frame_covers_cwd_and_workspace_roots() -> None:
-    for method in ("thread/start", "thread/resume"):
+    # 按字段验、不按方法白名单验:turn/start 也带 cwd + runtimeWorkspaceRoots,
+    # thread/fork 也带。实测踩过「只覆盖 thread/start,turn/start 照样炸」。
+    for method in ("thread/start", "thread/resume", "thread/fork", "turn/start"):
         ok: dict[str, Any] = {
             "id": 2,
             "method": method,
@@ -514,10 +516,31 @@ def test_check_frame_covers_cwd_and_workspace_roots() -> None:
             raise AssertionError("runtimeWorkspaceRoots 越界应当被拒")
 
 
-def test_check_frame_leaves_other_methods_alone() -> None:
-    """桥对 thread/start|resume 之外的方法仍是纯中继。"""
+def test_check_frame_leaves_pathless_frames_alone() -> None:
+    """不带路径字段的帧仍是纯中继(不因为方法名而误判)。"""
     frame: dict[str, Any] = {"id": 3, "method": "turn/start", "params": {"threadId": "t"}}
     assert codex_host.check_workdir_frame(frame, "/data/operators/x") is False
+    # 回给 codex 的 response 不带 method,也不该被当成请求验
+    resp: dict[str, Any] = {"id": 4, "result": {"decision": "accept"}}
+    assert codex_host.check_workdir_frame(resp, "/data/operators/x") is False
+
+
+def test_check_frame_covers_skills_list_nested_cwd() -> None:
+    """skills/list 的 cwds 与 perCwdExtraUserRoots[].cwd 也要验。"""
+    frame: dict[str, Any] = {
+        "id": 5,
+        "method": "skills/list",
+        "params": {
+            "cwds": ["/data/operators/x/workspaces/a"],
+            "perCwdExtraUserRoots": [{"cwd": "/etc", "extraUserRoots": []}],
+        },
+    }
+    try:
+        codex_host.check_workdir_frame(frame, "/data/operators/x")
+    except CodexError as e:
+        assert e.code == "codex_workdir_escape"
+    else:  # pragma: no cover
+        raise AssertionError("perCwdExtraUserRoots 里的越界 cwd 应当被拒")
 
 
 def test_bridge_answers_bad_workdir_with_rpc_error_not_disconnect() -> None:

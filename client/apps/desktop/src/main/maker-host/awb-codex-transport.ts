@@ -73,12 +73,18 @@ type State = 'connecting' | 'open' | 'closed';
 
 const DEFAULT_READY_TIMEOUT_MS = 20_000;
 
-/** 带工作目录、需要翻译的出站方法。其余方法原样搬字节。 */
-const WORKDIR_METHODS = new Set(['thread/start', 'thread/resume']);
+/**
+ * 出站 params 里承载工作目录的字段。**按字段翻，不按方法白名单翻**:
+ * thread/start、thread/resume、thread/fork、turn/start、skills/list 都带其中一部分,
+ * 漏掉任何一个的表现都是同一条天书报错 —— 实测就踩过「只翻了 thread/start,
+ * turn/start 照样 -32600」。协议以后加方法也不用回来改这里。
+ */
+const WORKDIR_STRING_FIELDS = ['cwd'] as const;
+const WORKDIR_ARRAY_FIELDS = ['runtimeWorkspaceRoots', 'cwds'] as const;
 
 /**
- * 把一行出站 NDJSON 里的 `cwd` / `runtimeWorkspaceRoots` 从桌面口径翻成 Server 上的
- * 真实绝对路径。不是这两个方法、或解析不出 JSON，就原样返回。
+ * 把一行出站 NDJSON 里的工作目录字段从桌面口径翻成 Server 上的真实绝对路径。
+ * 没有 params、解析不出 JSON、或一个路径字段都没有，就原样返回。
  *
  * `resolveAwbWorkspacePath` 同时吃 `awb://<ws>[/rel]` 与 `ssh://host/dir`（后者会先
  * 确保 scratch 工作区存在），所以 SSH 项目与 AWB 项目走同一条路 —— 只判 `awb://`
@@ -93,19 +99,38 @@ export async function translateWorkdirLine(line: string): Promise<string> {
   }
   if (!frame || typeof frame !== 'object') return line;
   const f = frame as { method?: unknown; params?: unknown };
-  if (typeof f.method !== 'string' || !WORKDIR_METHODS.has(f.method)) return line;
+  // 只翻**出站请求**(带 method)。回给 codex 的 response(审批 decision 等)不带路径。
+  if (typeof f.method !== 'string') return line;
   const params = f.params;
-  if (!params || typeof params !== 'object') return line;
-  const p = params as { cwd?: unknown; runtimeWorkspaceRoots?: unknown };
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return line;
+  const p = params as Record<string, unknown>;
 
   let changed = false;
-  if (typeof p.cwd === 'string') {
-    p.cwd = await resolveAwbWorkspacePath(p.cwd);
-    changed = true;
+  for (const key of WORKDIR_STRING_FIELDS) {
+    if (typeof p[key] === 'string') {
+      p[key] = await resolveAwbWorkspacePath(p[key] as string);
+      changed = true;
+    }
   }
-  if (Array.isArray(p.runtimeWorkspaceRoots)) {
-    p.runtimeWorkspaceRoots = await Promise.all(
-      p.runtimeWorkspaceRoots.map((r) => (typeof r === 'string' ? resolveAwbWorkspacePath(r) : r)),
+  for (const key of WORKDIR_ARRAY_FIELDS) {
+    const arr = p[key];
+    if (Array.isArray(arr)) {
+      p[key] = await Promise.all(
+        arr.map((r) => (typeof r === 'string' ? resolveAwbWorkspacePath(r) : r)),
+      );
+      changed = true;
+    }
+  }
+  // skills/list 的 perCwdExtraUserRoots 是 { cwd, extraUserRoots } 数组,cwd 在里层。
+  const perCwd = p.perCwdExtraUserRoots;
+  if (Array.isArray(perCwd)) {
+    p.perCwdExtraUserRoots = await Promise.all(
+      perCwd.map(async (entry) => {
+        if (!entry || typeof entry !== 'object') return entry;
+        const e = entry as Record<string, unknown>;
+        if (typeof e.cwd === 'string') e.cwd = await resolveAwbWorkspacePath(e.cwd);
+        return e;
+      }),
     );
     changed = true;
   }
