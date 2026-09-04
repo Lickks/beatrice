@@ -19,9 +19,8 @@ packages/maker-pi-manager/*
 apps/desktop/src/main/vision-bridge/*
 apps/desktop/src/main/contacts/*
 
-# ── Pi / Codex 引擎(产品模式已藏入口,scheduler runner 拒绝 codex)──────
+# ── Pi 引擎(产品模式已藏入口)─────────────────────────────────────────
 packages/maker-core/src/agents/pi/*
-packages/maker-core/src/agents/codex/*
 
 # ── device-link / 被控(AWB 编译 flavor 不装载 runtime)─────────────────
 packages/device-link/*
@@ -76,9 +75,15 @@ apps/desktop/drizzle/*
 # subtree cherry-pick 把大文件整份合空的高发区(手册踩过三次)
 apps/desktop/src/preload/*
 
+# Codex 引擎正在接入 AWB(见 docs/guides/Codex接入方案.md)。上游改动能接,
+# 但传输选择、凭证/鉴权、远程分支这几处本仓有自己的实现,照抄会覆盖掉。
+packages/maker-core/src/agents/codex/*
+apps/desktop/src/main/maker-host/codex-remote-transport.ts
+apps/desktop/src/main/maker-host/codex-gateway-config.ts
+
 
 # 新增行里出现这些符号 = 很可能把已藏引擎/子系统的调用一起带进来了。
-# 只提示,不判 D —— 共享枚举里合法提到 codex/pi 的地方不少。
+# 只提示,不判 D —— 共享枚举里合法提到 pi 的地方不少。
 [content-warn]
 maker-pi-manager
 @cindy/device-link
