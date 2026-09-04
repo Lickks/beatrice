@@ -24,12 +24,17 @@ class AdminService:
         public_base_url: str | None = None,
         settings: Settings | None = None,
         ccmgr: Any | None = None,
+        codex: Any | None = None,
         process_registry: Any | None = None,
     ) -> None:
         self.store = store
         self.settings = settings or Settings()
         self.public_base_url = (public_base_url or "").rstrip("/") or None
         self.ccmgr = ccmgr
+        # 两个引擎的 daemon 都要能被 admin 停掉。切认证模式时只停 cc-mgr 会把运行中的
+        # codex daemon 留在旧凭证 / 旧 provider 配置上 —— 它们的 config.toml 与凭证锁
+        # 是 spawn 时下发的，不停就不会重下发。
+        self.codex = codex
         self.procs = process_registry
 
     def _repair_operator_tree(
@@ -676,11 +681,22 @@ class AdminService:
 
             modelsmod.invalidate_model_catalogs()
         restarted = 0
-        if self.ccmgr is not None and prev != new_mode:
-            try:
-                restarted = int(self.ccmgr.stop_all() or 0)
-            except Exception:  # noqa: BLE001
-                restarted = 0
+        codex_restarted = 0
+        if prev != new_mode:
+            if self.ccmgr is not None:
+                try:
+                    restarted = int(self.ccmgr.stop_all() or 0)
+                except Exception:  # noqa: BLE001
+                    restarted = 0
+            # codex daemon 同样要停。它的 provider 锁(config.toml 的 ro-bind)与
+            # 网关 proxy 地址都是 spawn 时下发的，不停的话切完模式仍按旧模式出字，
+            # 而且下面那段刚把 gateway proxy 换掉了 —— 老 daemon 指向的是已经停掉的
+            # 那个 proxy，表现是切完之后 codex 会话静默失败。
+            if self.codex is not None:
+                try:
+                    codex_restarted = int(self.codex.stop_all() or 0)
+                except Exception:  # noqa: BLE001
+                    codex_restarted = 0
         # Subscription is native OAuth (no local proxy). Gateway keeps the lab
         # key proxy so operator children never see the real ANTHROPIC_API_KEY.
         proxy_note = "unchanged"
@@ -713,10 +729,11 @@ class AdminService:
         st = engine_auth.status()
         out = st.to_public()
         out["daemons_stopped"] = restarted
+        out["codex_daemons_stopped"] = codex_restarted
         out["proxy"] = proxy_note
         out["note"] = (
-            "cc-mgr daemons stopped; next operator activity will respawn with the new auth mode"
-            if restarted
+            "engine daemons stopped; next operator activity will respawn with the new auth mode"
+            if restarted or codex_restarted
             else "mode updated"
         )
         return out

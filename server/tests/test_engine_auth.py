@@ -970,5 +970,58 @@ class CodexSharedModeContractTests(unittest.TestCase):
             self.assertFalse(codex_auth.status()["ready"])
 
 
+class EngineAuthSetStopsBothEngines(unittest.TestCase):
+    """切认证模式必须把**两个**引擎的 daemon 都停掉。
+
+    只停 cc-mgr 的话，运行中的 codex daemon 还带着旧凭证和旧 provider 配置——
+    它的 config.toml ro-bind 锁与网关 proxy 地址都是 spawn 时下发的，不停就不会
+    重下发。而 engine_auth_set 紧接着就把 gateway proxy 换掉了，老 daemon 指向的
+    是已经停掉的那个 proxy，表现是切完模式后 codex 会话静默失败。
+    """
+
+    def test_stops_ccmgr_and_codex_daemons(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import engine_auth as ea
+
+        store = MagicMock()
+        store.get_platform_setting.return_value = None
+        ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
+
+        ccmgr = MagicMock()
+        ccmgr.stop_all.return_value = 2
+        codex = MagicMock()
+        codex.stop_all.return_value = 3
+        settings = MagicMock()
+        settings.isolation_gateway_proxy = False
+
+        admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
+        out = admin.engine_auth_set(ea.MODE_SUBSCRIPTION)
+
+        ccmgr.stop_all.assert_called_once()
+        codex.stop_all.assert_called_once()
+        self.assertEqual(out["daemons_stopped"], 2)
+        self.assertEqual(out["codex_daemons_stopped"], 3)
+
+    def test_no_mode_change_stops_nothing(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import engine_auth as ea
+
+        store = MagicMock()
+        store.get_platform_setting.return_value = {"mode": ea.MODE_GATEWAY}
+        ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
+
+        ccmgr = MagicMock()
+        codex = MagicMock()
+        settings = MagicMock()
+        settings.isolation_gateway_proxy = False
+
+        admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
+        out = admin.engine_auth_set(ea.MODE_GATEWAY)
+
+        ccmgr.stop_all.assert_not_called()
+        codex.stop_all.assert_not_called()
+        self.assertEqual(out["codex_daemons_stopped"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

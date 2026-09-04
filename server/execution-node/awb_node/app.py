@@ -156,6 +156,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         public_base_url=str(getattr(settings, "public_base_url", "") or ""),
         settings=settings,
         ccmgr=ccmgr,
+        codex=codex_host,
         process_registry=procs,
     )
     node_ops = NodeOperations(

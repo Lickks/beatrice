@@ -162,6 +162,7 @@ class NodeOperations:
             public_base_url=str(getattr(settings, "public_base_url", "") or ""),
             settings=settings,
             ccmgr=ccmgr,
+            codex=codex,
             process_registry=procs,
         )
         self._provision_retry: set[str] = set()
