@@ -6,13 +6,14 @@ import {
   catalogContainsModel,
   fallbackAwbRemoteCatalog,
   parseAwbRemoteCatalog,
+  toAwbCatalogAgent,
 } from '../awbRemoteCatalog';
 
 describe('awbRemoteCatalog', () => {
   it('builds connected synthetic provider', () => {
     const p = buildAwbProviderView([
       { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', context_window: 64_000 },
-    ]);
+    ], 'claude-code');
     expect(p.id).toBe(AWB_PROVIDER_ID);
     expect(p.connected).toBe(true);
     expect(p.agents).toContain('claude-code');
@@ -29,7 +30,7 @@ describe('awbRemoteCatalog', () => {
         { id: 'ask', display_name: 'Ask' },
         { id: 'bypassPermissions', display_name: 'Bypass' },
       ],
-    });
+    }, 'claude-code');
     expect(cat.startModel).toBe('deepseek-v4-flash');
     expect(cat.providers[0]?.connected).toBe(true);
     expect(cat.capabilities.permissionModes.some((m) => m.id === 'bypassPermissions')).toBe(
@@ -56,7 +57,7 @@ describe('awbRemoteCatalog', () => {
       hasFastMode: false,
       effortLevels: [],
       permissionModes: [],
-    });
+    }, 'claude-code');
     expect(caps.authMode).toBe('claude_subscription');
     expect(catalogContainsModel(caps, 'claude-sonnet-4-5')).toBe(true);
     expect(catalogContainsModel(caps, 'deepseek-v4-flash')).toBe(false);
@@ -66,7 +67,7 @@ describe('awbRemoteCatalog', () => {
       default_model: 'deepseek-v4-flash',
       source: 'gateway',
       auth_mode: 'gateway',
-    });
+    }, 'claude-code');
     expect(list.authMode).toBe('gateway');
     expect(catalogContainsModel(list, 'deepseek-v4-flash')).toBe(true);
     expect(catalogContainsModel(list, 'claude-sonnet-4-5')).toBe(false);
@@ -88,7 +89,7 @@ describe('awbRemoteCatalog', () => {
       permissionModes: [{ id: 'auto', displayName: 'Auto' }],
       defaultModel: 'm1',
       source: 'gateway',
-    });
+    }, 'claude-code');
     expect(cat.startModel).toBe('m1');
     expect(cat.capabilities.availableModels[0]?.displayName).toBe('M1');
     expect(cat.capabilities.rewind).toEqual({ supported: false, reason: 'not-implemented' });
@@ -111,7 +112,7 @@ describe('awbRemoteCatalog', () => {
       defaultModel: 'm1',
       source: 'gateway',
       rewind: { supported: true },
-    });
+    }, 'claude-code');
     expect(cat.capabilities.rewind).toEqual({ supported: true });
   });
 
@@ -135,7 +136,7 @@ describe('awbRemoteCatalog', () => {
       permissionModes: [],
       defaultModel: 'opus',
       source: 'gateway',
-    });
+    }, 'claude-code');
     const providerModel = cat.providers[0]?.models['claude-code']?.find((m) => m.id === 'opus');
     expect(providerModel?.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
     expect(providerModel?.defaultEffort).toBe('high');
@@ -150,7 +151,7 @@ describe('awbRemoteCatalog', () => {
   it('fallback catalog names no model at all', () => {
     // 以前这里会编一个模型条目顶上,模型选择器照样把它列出来、新会话默认选中 ——
     // 网关未必供得出来,发过去就是 404。够不着 Server 时目录必须是空的。
-    const cat = fallbackAwbRemoteCatalog();
+    const cat = fallbackAwbRemoteCatalog('claude-code');
     expect(cat.providers[0]?.models['claude-code'] ?? []).toEqual([]);
     expect(cat.capabilities.availableModels).toEqual([]);
     expect(cat.startModel).toBeNull();
@@ -158,5 +159,43 @@ describe('awbRemoteCatalog', () => {
     expect(cat.error).toBeTruthy();
     expect(cat.capabilities.rewind).toEqual({ supported: true });
     expect(cat.capabilities.fork).toEqual({ supported: false, reason: 'not-implemented' });
+  });
+
+  // 目录是按引擎向 Server 取的,合成来源必须挂回同一个引擎名下。挂错了模型选择器
+  // 按当前引擎找来源会一个都找不到 —— 界面上就是「暂无可用来源」空态。
+  it('files the catalog under the engine it was fetched for', () => {
+    const codex = parseAwbRemoteCatalog(
+      {
+        availableModels: [{ id: 'gpt-5.4', displayName: 'GPT-5.4', contextWindow: 400_000 }],
+        hasFastMode: false,
+        effortLevels: [],
+        permissionModes: [{ id: 'auto', displayName: '自动审批' }],
+        defaultModel: 'gpt-5.4',
+        source: 'gateway',
+      },
+      'codex',
+    );
+    const p = codex.providers[0];
+    expect(p?.agents).toEqual(['codex']);
+    expect(p?.models.codex?.[0]?.id).toBe('gpt-5.4');
+    expect(p?.routing.codex?.wireProtocol).toBe('openai-responses');
+    // 不能同时冒充 claude —— 那会让 Claude 的选择器列出 codex 的模型。
+    expect(p?.models['claude-code']).toBeUndefined();
+    expect(p?.agents).not.toContain('claude-code');
+
+    // Claude 侧逐字段不变（回归）。
+    const claude = buildAwbProviderView([{ id: 'claude-opus-5' }], 'claude-code');
+    expect(claude.agents).toEqual(['claude-code']);
+    expect(claude.routing['claude-code']?.wireProtocol).toBe('anthropic-messages');
+    expect(claude.logoKind).toBe('anthropic');
+    expect(claude.models.codex).toBeUndefined();
+  });
+
+  it('rejects engines the Server has no catalog for', () => {
+    expect(toAwbCatalogAgent('codex')).toBe('codex');
+    expect(toAwbCatalogAgent('claude-code')).toBe('claude-code');
+    // pi 不在 Server 上跑。折成 'claude-code' 就是把别的引擎的目录顶上去。
+    expect(toAwbCatalogAgent('pi')).toBeNull();
+    expect(toAwbCatalogAgent(null)).toBeNull();
   });
 });

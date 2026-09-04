@@ -15,18 +15,19 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   fallbackAwbRemoteCatalog,
   parseAwbRemoteCatalog,
+  toAwbCatalogAgent,
+  type AwbCatalogAgent,
   type AwbRemoteCatalog,
 } from '../../shared/awbRemoteCatalog';
 import { isAwbRemoteHostId } from '../../shared/awbProfile';
 import { isAwbProductModeEnabled } from '../../shared/awbProductMode';
-import type { AgentKind } from './useAgentCapabilities';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('useAwbRemoteCatalog');
 
 const CACHE_TTL_MS = 60_000;
 /** 调用方不指定 agent 时的回落值,与历史上写死的 'claude-code' 保持一致。 */
-const DEFAULT_AGENT: AgentKind = 'claude-code';
+const DEFAULT_AGENT: AwbCatalogAgent = 'claude-code';
 
 export type AwbCatalogEvent =
   | { status: 'loading' }
@@ -44,9 +45,9 @@ interface CatalogCacheEntry {
 }
 
 /** 每个 agent 一份独立缓存条目,惰性创建。 */
-const entries = new Map<AgentKind, CatalogCacheEntry>();
+const entries = new Map<AwbCatalogAgent, CatalogCacheEntry>();
 
-function entryFor(agent: AgentKind): CatalogCacheEntry {
+function entryFor(agent: AwbCatalogAgent): CatalogCacheEntry {
   let entry = entries.get(agent);
   if (!entry) {
     entry = {
@@ -66,14 +67,14 @@ function notify(entry: CatalogCacheEntry, event: AwbCatalogEvent): void {
   for (const l of entry.listeners) l(event);
 }
 
-async function fetchCatalog(agent: AgentKind, force = false): Promise<AwbRemoteCatalog> {
+async function fetchCatalog(agent: AwbCatalogAgent, force = false): Promise<AwbRemoteCatalog> {
   const entry = entryFor(agent);
   if (!force && entry.cache && Date.now() - entry.cacheUpdatedAt < CACHE_TTL_MS) return entry.cache;
   if (entry.inflight) return entry.inflight;
   const startGen = entry.gen;
   const api = window.electronAPI?.awb;
   if (!api?.rpc) {
-    const fb = fallbackAwbRemoteCatalog();
+    const fb = fallbackAwbRemoteCatalog(agent);
     entry.cache = fb;
     entry.cacheUpdatedAt = Date.now();
     return fb;
@@ -90,7 +91,7 @@ async function fetchCatalog(agent: AgentKind, force = false): Promise<AwbRemoteC
         const list = await api.rpc('model_list', {});
         result = (list as { result?: unknown })?.result ?? list;
       }
-      const catalog = parseAwbRemoteCatalog(result);
+      const catalog = parseAwbRemoteCatalog(result, agent);
       if (startGen === entry.gen) {
         entry.cache = catalog;
         entry.cacheUpdatedAt = Date.now();
@@ -102,7 +103,7 @@ async function fetchCatalog(agent: AgentKind, force = false): Promise<AwbRemoteC
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       log.warn('AWB catalog fetch failed, using fallback', { err: msg, agent });
-      const catalog = fallbackAwbRemoteCatalog();
+      const catalog = fallbackAwbRemoteCatalog(agent);
       if (startGen === entry.gen) {
         entry.cache = catalog;
         entry.cacheUpdatedAt = Date.now();
@@ -119,7 +120,7 @@ async function fetchCatalog(agent: AgentKind, force = false): Promise<AwbRemoteC
 }
 
 /** 不传 agent 时清空全部引擎的缓存;传了只清那一个。 */
-export function evictAwbRemoteCatalog(agent?: AgentKind | null): void {
+export function evictAwbRemoteCatalog(agent?: AwbCatalogAgent | null): void {
   const targets = agent ? [entries.get(agent)].filter((e): e is CatalogCacheEntry => !!e) : [...entries.values()];
   for (const entry of targets) {
     entry.gen += 1;
@@ -130,7 +131,7 @@ export function evictAwbRemoteCatalog(agent?: AgentKind | null): void {
   }
 }
 
-export function prefetchAwbRemoteCatalog(agent: AgentKind = DEFAULT_AGENT): void {
+export function prefetchAwbRemoteCatalog(agent: AwbCatalogAgent = DEFAULT_AGENT): void {
   void fetchCatalog(agent).catch(() => {
     /* notified */
   });
@@ -153,11 +154,16 @@ export interface UseAwbRemoteCatalogResult {
 
 export function useAwbRemoteCatalog(
   remoteHostId?: string | null,
-  /** 目标引擎;不传回落 'claude-code'(历史默认值)。 */
-  agent?: AgentKind | null,
+  /** 目标引擎;不传回落 'claude-code'(历史默认值)。Server 供不出目录的引擎(pi)一律 inactive。 */
+  agent?: string | null,
 ): UseAwbRemoteCatalogResult {
-  const resolvedAgent: AgentKind = agent ?? DEFAULT_AGENT;
-  const active = remoteHostId === undefined ? isAwbProductModeEnabled() : isAwbRemoteHostId(remoteHostId);
+  // 不传 = 沿用历史默认;传了但 Server 供不出(pi) = 这条链路对该会话不适用,
+  // 而不是拿 Claude 的目录顶上。
+  const serverAgent = agent == null ? DEFAULT_AGENT : toAwbCatalogAgent(agent);
+  const resolvedAgent: AwbCatalogAgent = serverAgent ?? DEFAULT_AGENT;
+  const active =
+    serverAgent !== null &&
+    (remoteHostId === undefined ? isAwbProductModeEnabled() : isAwbRemoteHostId(remoteHostId));
   const [catalog, setCatalog] = useState<AwbRemoteCatalog | null>(() =>
     active ? entryFor(resolvedAgent).cache : null,
   );

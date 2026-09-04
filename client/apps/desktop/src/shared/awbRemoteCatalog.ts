@@ -4,9 +4,23 @@
  * agent_capabilities so AWB sessions do not depend on the local provider catalog.
  */
 
-import type { ProviderView } from '@cindy/model-providers';
+import type { AgentKind, ProviderView } from '@cindy/model-providers';
 
 export const AWB_PROVIDER_ID = 'awb-server';
+
+/** Beatrice Server 供得出目录的引擎。Pi 不在 Server 上跑,所以不在这里。 */
+export type AwbCatalogAgent = Extract<AgentKind, 'claude-code' | 'codex'>;
+
+/**
+ * 收窄到 Server 供得出目录的引擎;供不出的返回 null。
+ *
+ * 不能把供不出的引擎悄悄折成 'claude-code' —— 那正是本文件修过的那个 bug 的形状
+ * (一个引擎的目录被当成另一个引擎的用)。null 的语义是「AWB 目录对这个会话不适用」,
+ * 由调用方据此关掉整条 AWB 目录链路。
+ */
+export function toAwbCatalogAgent(agent: string | null | undefined): AwbCatalogAgent | null {
+  return agent === 'claude-code' || agent === 'codex' ? agent : null;
+}
 
 export interface AwbModelDescriptor {
   id: string;
@@ -148,8 +162,26 @@ function wireModelsToDescriptors(models: AwbModelWire[]): AwbModelDescriptor[] {
   return out;
 }
 
+/** 各引擎在网关上游实际说的 wire protocol —— Claude 走 Messages,Codex 走 Responses。 */
+const AGENT_WIRE_PROTOCOL: Record<AwbCatalogAgent, 'anthropic-messages' | 'openai-responses'> = {
+  'claude-code': 'anthropic-messages',
+  codex: 'openai-responses',
+};
+
+const AGENT_LOGO_KIND: Record<AwbCatalogAgent, 'anthropic' | 'openai'> = {
+  'claude-code': 'anthropic',
+  codex: 'openai',
+};
+
+/**
+ * `agent` 决定合成来源声明支持哪个引擎。目录本身是**按引擎**向 Server 取的
+ * (`agent_capabilities({agent})`),所以这里必须把模型挂在同一个引擎名下 ——
+ * 挂错了,`connectedProvidersForAgent(providers, 'codex')` 一个来源都找不到,
+ * 模型选择器直接是「暂无可用来源」空态。
+ */
 export function buildAwbProviderView(
   models: AwbModelWire[],
+  agent: AwbCatalogAgent,
   opts?: { name?: string },
 ): ProviderView {
   const catalogModels = wireModelsToDescriptors(models).map((d) => ({
@@ -166,19 +198,19 @@ export function buildAwbProviderView(
     id: AWB_PROVIDER_ID,
     name: opts?.name || 'Beatrice Server',
     source: 'user',
-    agents: ['claude-code'],
+    agents: [agent],
     auth: { method: 'managed' },
     access: { kind: 'managed' },
     routing: {
-      // 合成的展示用供应商:AWB 会话由 Server 侧 cc-mgr 发起,本机不做上游路由,
+      // 合成的展示用供应商:AWB 会话由 Server 侧的引擎进程发起,本机不做上游路由,
       // 所以没有 upstream 可填,也不需要本机凭证。
-      'claude-code': { wireProtocol: 'anthropic-messages', upstream: '', authStrategy: 'none' },
+      [agent]: { wireProtocol: AGENT_WIRE_PROTOCOL[agent], upstream: '', authStrategy: 'none' },
     },
     models: {
-      'claude-code': catalogModels,
+      [agent]: catalogModels,
     },
     connected: true,
-    logoKind: 'anthropic',
+    logoKind: AGENT_LOGO_KIND[agent],
   };
 }
 
@@ -189,6 +221,9 @@ export function buildAwbCapabilitiesFromModels(
     effortLevels?: AwbNamedDescriptor[];
   },
 ): AwbAgentCapabilities {
+  // 注意:这里的 DEFAULT_PERMISSION_MODES 是 Claude 那套四档,只在 Server 没给
+  // permission_modes 时才顶上。Codex 的档位一律由 Server 的 agent_capabilities
+  // 带回来(§10.2 第 3 步验的就是这个),不走这个兜底。
   return {
     availableModels: wireModelsToDescriptors(models),
     hasFastMode: false,
@@ -209,8 +244,11 @@ export function buildAwbCapabilitiesFromModels(
 
 /**
  * Accept either model_list wire shape or agent_capabilities (camelCase models).
+ *
+ * `agent` 是这份 payload 是**向哪个引擎要的** —— 调用方(useAwbRemoteCatalog)
+ * 按引擎分缓存、分别拉取,合成来源必须挂回同一个引擎名下。
  */
-export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
+export function parseAwbRemoteCatalog(raw: unknown, agent: AwbCatalogAgent): AwbRemoteCatalog {
   if (!raw || typeof raw !== 'object') {
     throw new Error('invalid AWB catalog payload');
   }
@@ -242,7 +280,7 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
       caps.availableModels[0]?.id ||
       null;
     return {
-      providers: [buildAwbProviderView(models)],
+      providers: [buildAwbProviderView(models, agent)],
       capabilities: {
         availableModels: normalizedModels,
         hasFastMode: !!caps.hasFastMode,
@@ -283,7 +321,7 @@ export function parseAwbRemoteCatalog(raw: unknown): AwbRemoteCatalog {
   }));
   const startModel = String(list.default_model || models[0]?.id || '') || null;
   return {
-    providers: [buildAwbProviderView(models)],
+    providers: [buildAwbProviderView(models, agent)],
     capabilities: buildAwbCapabilitiesFromModels(models, {
       permissionModes: permissionModes.length ? permissionModes : undefined,
       effortLevels: effortLevels.length ? effortLevels : undefined,
@@ -325,10 +363,10 @@ export function catalogContainsModel(
  * 模型名交给模型选择器和新会话 —— 网关未必供得出来,发过去就是 404。现在返回
  * 空目录 + error,UI 显示「目录读取失败」,用户重试而不是撞上一次失败的发送。
  */
-export function fallbackAwbRemoteCatalog(): AwbRemoteCatalog {
+export function fallbackAwbRemoteCatalog(agent: AwbCatalogAgent): AwbRemoteCatalog {
   const models: AwbModelWire[] = [];
   return {
-    providers: [buildAwbProviderView(models)],
+    providers: [buildAwbProviderView(models, agent)],
     capabilities: buildAwbCapabilitiesFromModels(models),
     startModel: null,
     source: 'unavailable',
