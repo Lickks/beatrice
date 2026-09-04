@@ -169,12 +169,28 @@ import {
 } from '../../contacts/system-prompt.js';
 import { MemoryFlushController } from '../../memory/flush-controller.js';
 import { buildMemoryScopeKey } from '../../memory/storage.js';
+
+/**
+ * AWB Server 的 remoteHostId 取值。与 apps/desktop 的 `shared/awbProfile.ts`
+ * `AWB_REMOTE_HOST_ID` 同值 —— maker-core 不能 import desktop(依赖方向单向),
+ * 所以在这里独立声明一份。
+ *
+ * 存在的意义是让「判 AWB」这件事有一个可 grep 的符号:仓库门禁禁止散落的、
+ * 直接拿 remoteHostId 和这个值做相等比较的写法,因为那样会漏掉 `ssh://` 项目
+ * (它们的 remoteHostId 是真实 ssh host id)。判会话是否跑在 Server 上一律用
+ * startSession 顶部算出的 `awbBacked`,不要直接拿这个常量去比。
+ */
+const AWB_REMOTE_HOST_ID = 'awb';
 import { CODEX_AGENT_COMMANDS } from './commands.js';
 import {
   canReuseCodexHostForCredentialMode,
   resolveAgentCredentialMode,
   resolveEffectiveCredentialModeFromAuthSource,
 } from '../credential-mode.js';
+// resolveClaudeMemoryOverride 的四条规则(review / Maker Memory / 真 SSH / 其余走
+// agentOverride)与 Claude 专属逻辑无关,codex 直接复用同一份判据,不平行写第二份
+// (两份判据漂移的后果是记忆静默双写)。
+import { resolveClaudeMemoryOverride as resolveCodexMemoryOverride } from '../claude-code/flag-settings.js';
 import {
   Method,
   codexErrorInfoTag,
@@ -1314,24 +1330,39 @@ function userMessageText(content: UserMessage['content']): string {
  * Rust 端读到的就是缩好的文件, 显著节省 vision token。
  *
  * 远程 http(s):// 图片不动 (resizer 不抓远程图)。失败安全降级回原 path。
+ *
+ * `awbBacked`(调用方从 startSession 顶部同名变量透传, 见该处注释)为真时跳过
+ * resizer: 此时 block.path 已经是 stageAwbLocalAttachments 上传后的 Server 绝对
+ * 路径, 不是桌面本机路径 —— resizer 对着它 fs.stat 在桌面上必然落空(白跑一次
+ * IO), 更坏的是桌面若恰好存在同名路径, 会把桌面本地的缩略图缓存路径塞进
+ * payload, Server 读不到, 模型静默看不见图。原样透传路径, 交给 Server 自己读、
+ * 自己缩。
+ *
+ * 未来若要为真 SSH remote host 补等价的"远端路径不可本地读"守卫, 判断顺序必须
+ * 是 `if (!remoteHostId || awbBacked) return;`(不拦本地也不拦 AWB-backed)——
+ * 顺序反了会把 AWB / ssh:// 项目的附件整个拦掉, 是本次接入里最容易漏改的一处
+ * (方案 §2.5.1 #12)。
  */
 export async function toAppServerInput(
   content: UserMessage['content'],
   workingDir?: string,
+  awbBacked?: boolean,
 ): Promise<UserInput[]> {
   if (typeof content === 'string') {
     return [{ type: 'text', text: content }];
   }
 
-  const resizer = getDefaultImageResizer();
+  const resizer = awbBacked ? null : getDefaultImageResizer();
   // 同 turn 多张本地图并发缩, semaphore 在 resizer 内部控并发上限
   const localImageJobs = new Map<number, Promise<string>>();
-  content.forEach((block, idx) => {
-    if (block.type !== 'image') return;
-    const raw = block.path;
-    if (raw.startsWith('http://') || raw.startsWith('https://')) return;
-    localImageJobs.set(idx, resizer.process(stripFileUrl(raw)));
-  });
+  if (resizer) {
+    content.forEach((block, idx) => {
+      if (block.type !== 'image') return;
+      const raw = block.path;
+      if (raw.startsWith('http://') || raw.startsWith('https://')) return;
+      localImageJobs.set(idx, resizer.process(stripFileUrl(raw)));
+    });
+  }
   const resizedPaths = new Map<number, string>();
   for (const [idx, p] of localImageJobs) {
     resizedPaths.set(idx, await p);
@@ -1751,6 +1782,22 @@ export class CodexAgent extends BaseAgent {
   private hostCredentialModeSwitches = new Map<string, Promise<void>>();
 
   /**
+   * 当前登记在 `hosts` 里、AWB-backed(含 ssh:// 项目)的 host key 集合。
+   *
+   * 存在的理由: `hosts` 按 `hostKey(remoteHostId)` 分桶, `remote:awb`(纯 awb:// 会话)
+   * 与每个 ssh:// 项目各自的 `remote:<sshHostId>` 是不同的 key, 但它们在 Server 上
+   * 共用**同一个 per-operator codex daemon**(见 startSession 顶部 awbBacked 注释)。
+   * 平台轮换网关 key / ChatGPT 订阅 token 时, beginLocalHostCredentialChange 必须能
+   * 把这些 key 一起纳入切换 —— 只处理字面的 'local' 会让 AWB/ssh:// 会话静默留在
+   * 已失效的旧连接上。真 SSH 的 `remote:<hostId>` 不登记进这张表(那台机器有自己的
+   * 用户配置, 与本机凭证轮换无关)。
+   *
+   * 由 createHost 在 `this.hosts.set(key, host)` 的同时维护; retireHostKey /
+   * shutdownHostForCredentialModeChangeUnlocked / dispose 负责清除。
+   */
+  private awbBackedHostKeys = new Set<string>();
+
+  /**
    * app-server 启动时返回的 $CODEX_HOME 绝对路径 (InitializeResponse.codexHome)。
    * 用来推 codex 自家 memory 数据目录 (<CODEX_HOME>/memories/), 进而把它加进 turn/start
    * 的 sandboxPolicy.workspaceWrite.writableRoots, 让 codex 内置 MemoryTool 写
@@ -2012,6 +2059,18 @@ export class CodexAgent extends BaseAgent {
     }
   }
 
+  /**
+   * 平台侧本地凭证状态变化(网关 key 轮换 / ChatGPT 订阅 token 刷新 / 切换
+   * 网关⇄订阅模式)时的两段式协调入口:先拿 guard 确认没人在用、再 finalize 收掉。
+   *
+   * 受影响的不只是字面的 'local' —— AWB-backed 的 remote host(纯 awb:// 会话的
+   * `remote:awb`、每个 ssh:// 项目各自的 `remote:<sshHostId>`)都桥接同一个
+   * per-operator daemon, 必须与 'local' 一起纳入本次切换, 否则遗漏的 key 会静默
+   * 留在已失效的旧连接上(下次 send 报 thread not found 或直接断流, 且没有任何
+   * 提示指向"凭证轮换"这个真实原因)。真 SSH remote host(非 AWB-backed)跑在
+   * 它自己的机器上, 用它自己的用户配置, 与本次轮换无关, 不纳入
+   * (`awbBackedHostKeys` 的登记/清除见该字段注释)。
+   */
   async beginLocalHostCredentialChange(
     reason = 'CodexAgent local credential state changed',
   ): Promise<{
@@ -2019,31 +2078,43 @@ export class CodexAgent extends BaseAgent {
     finalize(): Promise<void>;
     release(): void;
   }> {
-    const key = hostKey();
-    await this.waitForHostCredentialModeSwitch(key);
+    const keys = [hostKey(), ...this.awbBackedHostKeys];
+    await Promise.all(keys.map((key) => this.waitForHostCredentialModeSwitch(key)));
 
-    let releaseSwitch!: () => void;
-    const switchPromise = new Promise<void>((resolve) => {
-      releaseSwitch = resolve;
-    });
-    this.hostCredentialModeSwitches.set(key, switchPromise);
+    // 逐 key 建 switch guard —— 中间不 await, 避免"等完全部旧 switch 清空"到
+    // "全部新 switch 登记完毕"之间出现空窗, 让某个 key 的新 getHost 抢在登记前跑过去。
+    const releaseSwitches: Array<() => void> = [];
+    const switchPromises: Promise<void>[] = [];
+    for (const key of keys) {
+      let releaseSwitch!: () => void;
+      const switchPromise = new Promise<void>((resolve) => {
+        releaseSwitch = resolve;
+      });
+      this.hostCredentialModeSwitches.set(key, switchPromise);
+      switchPromises.push(switchPromise);
+      releaseSwitches.push(releaseSwitch);
+    }
     let released = false;
 
     const cleanup = (): void => {
       if (released) return;
       released = true;
-      if (this.hostCredentialModeSwitches.get(key) === switchPromise) {
-        this.hostCredentialModeSwitches.delete(key);
-      }
-      releaseSwitch();
+      keys.forEach((key, i) => {
+        if (this.hostCredentialModeSwitches.get(key) === switchPromises[i]) {
+          this.hostCredentialModeSwitches.delete(key);
+        }
+        releaseSwitches[i]!();
+      });
     };
 
-    const activeUseCount = (): number => {
+    const keyActiveUseCount = (key: string): number => {
       const host = this.hosts.get(key);
       return host
         ? this.hostActiveUseCount(key, host)
         : (this.hostSessionBindingLeases.get(key) ?? 0);
     };
+    const activeUseCount = (): number =>
+      keys.reduce((sum, key) => sum + keyActiveUseCount(key), 0);
 
     return {
       assertIdle: () => {
@@ -2057,7 +2128,9 @@ export class CodexAgent extends BaseAgent {
       finalize: async () => {
         if (released) return;
         try {
-          await this.disposeLocalHostForCredentialChangeUnlocked(key, reason);
+          await Promise.all(
+            keys.map((key) => this.disposeLocalHostForCredentialChangeUnlocked(key, reason)),
+          );
         } finally {
           cleanup();
         }
@@ -2111,6 +2184,7 @@ export class CodexAgent extends BaseAgent {
     this.hostCredentialModes.delete(key);
     this.hostEffectiveCredentialModes.delete(key);
     this.memoryOverridePushedByHost.delete(key);
+    this.awbBackedHostKeys.delete(key);
     this.bumpHostGeneration(key);
     if (key === hostKey()) this.codexHome = null;
     this.createHostSeqByKey.delete(key);
@@ -2131,9 +2205,21 @@ export class CodexAgent extends BaseAgent {
       ignoreBindingLeases?: number;
       keyOverride?: string;
       hostPurpose?: 'control-plane' | 'review';
+      /**
+       * 会话是否跑在 Beatrice Server 上(含 ssh:// 项目)。见 startSession 顶部
+       * awbBacked 的完整注释。AWB-backed 与本地共享同一套"单例进程 + 复用仲裁 +
+       * 凭证切换协调"语义 —— 只有真 SSH(remoteHostId 为真但 awbBacked 为假)才
+       * 保留旧的"远程 = 另一台机器,本机设施一概不适用"短路。
+       */
+      awbBacked?: boolean;
     } = {},
   ): Promise<AppServerHost> {
     const key = opts.keyOverride ?? hostKey(remoteHostId);
+    const awbBacked = opts.awbBacked === true;
+    // 真 SSH(remoteHostId 为真且非 awbBacked)才是"另一台机器,本机复用仲裁不适用"
+    // ——AWB-backed 会话与本地一样必须走下面完整的复用/凭证切换协调, 否则平台轮换
+    // 网关 key / ChatGPT 订阅 token 后, 桌面会无条件复用挂在已失效 daemon 上的 host。
+    const remoteNotAwb = Boolean(remoteHostId) && !awbBacked;
     // spawnMode = 调用方原始诉求(undefined 保持 adapter fallback,spawn 行为不变)。
     // 复用判定分两级(review P2:归一化解析走 getState、含 reconcile/fs,不允许进
     // 无条件路径):
@@ -2142,7 +2228,7 @@ export class CodexAgent extends BaseAgent {
     //   仲裁路径:快路径不等时,才把隐式诉求懒解析成归一化形态(同一次 getHost 内
     //           memo,显式诉求无需解析),与登记的归一化形态(createHost 时零额外
     //           IO 推出)做 canReuseCodexHostForCredentialMode 同族比较。
-    const spawnMode = remoteHostId ? undefined : credentialMode;
+    const spawnMode = remoteNotAwb ? undefined : credentialMode;
     let requestedEffectiveMemo: { value: AgentCredentialMode | undefined } | null =
       remoteHostId || credentialMode ? { value: spawnMode } : null;
     const resolveRequestedEffective = async (): Promise<AgentCredentialMode | undefined> => {
@@ -2166,13 +2252,13 @@ export class CodexAgent extends BaseAgent {
       return true;
     };
     while (true) {
-      if (!remoteHostId) await this.waitForHostCredentialModeSwitch(key);
+      if (!remoteNotAwb) await this.waitForHostCredentialModeSwitch(key);
 
       const existing = this.hosts.get(key);
       if (existing) {
         const currentMode = this.hostCredentialModes.get(key);
         const currentEffective = this.hostEffectiveCredentialModes.get(key);
-        if (remoteHostId || (await canReuseRegistered(existing, currentMode, currentEffective))) {
+        if (remoteNotAwb || (await canReuseRegistered(existing, currentMode, currentEffective))) {
           return existing;
         }
         await this.shutdownHostForCredentialModeChange(
@@ -2200,11 +2286,11 @@ export class CodexAgent extends BaseAgent {
           !inflight.credentialModeResolved &&
           spawnMode === 'oauth-bearer' &&
           inflight.credentialMode === 'gateway-key';
-        if (remoteHostId || mayResolveAsOauthSuperset || (mayReuseInflight && (
+        if (remoteNotAwb || mayResolveAsOauthSuperset || (mayReuseInflight && (
           inflight.credentialMode === spawnMode ||
           this.canReuseHostCredentialMode(inflight.credentialMode, await resolveRequestedEffective())
         ))) {
-          if (remoteHostId) return inflight.promise;
+          if (remoteNotAwb) return inflight.promise;
           let inflightHost: AppServerHost;
           try {
             inflightHost = await inflight.promise;
@@ -2270,6 +2356,7 @@ export class CodexAgent extends BaseAgent {
           }
         },
         opts.hostPurpose,
+        awbBacked,
       ).finally(() => {
         // 成功: this.hosts 已赋值, 后续走快路径; 失败: 清掉 promise 让下次调用能重试
         const current = this.hostPromises.get(key);
@@ -2278,7 +2365,10 @@ export class CodexAgent extends BaseAgent {
       inflightEntry = {
         promise,
         credentialMode: spawnMode,
-        credentialModeResolved: remoteHostId !== undefined || spawnMode !== 'gateway-key',
+        // 保留原始 `remoteHostId !== undefined` 写法(而非 remoteNotAwb/Boolean(remoteHostId)):
+        // 这条只在跨形态仲裁里当"诉求是否已经是确定形态"的记账用, 与 hostKey 对空串的
+        // local 折叠是两件事, 不借 remoteNotAwb 简化避免悄悄改变空串 remoteHostId 的语义。
+        credentialModeResolved: (remoteHostId !== undefined && !awbBacked) || spawnMode !== 'gateway-key',
         generation,
       };
       this.hostPromises.set(key, inflightEntry);
@@ -2431,6 +2521,7 @@ export class CodexAgent extends BaseAgent {
     generation: number,
     onSpawnCredentialModeResolved?: (mode: AgentCredentialMode | undefined) => void,
     hostPurpose?: 'control-plane' | 'review',
+    awbBacked = false,
   ): Promise<AppServerHost> {
     const seq = (this.createHostSeqByKey.get(key) ?? 0) + 1;
     this.createHostSeqByKey.set(key, seq);
@@ -2496,12 +2587,18 @@ export class CodexAgent extends BaseAgent {
       const upgradedToSuperset = spawnCredentialMode !== credentialMode;
       onSpawnCredentialModeResolved?.(spawnCredentialMode);
       const authOptions = spawnCredentialMode ? { credentialMode: spawnCredentialMode } : undefined;
-      const state =
-        spawnCredentialMode === 'gateway-key' && requestedGatewayState
-          ? requestedGatewayState
-          : await this.deps.auth.getState(authOptions);
+      // AWB-backed 会话(含 ssh:// 项目)的凭证在 Server 上, 桌面不持票 —— 桌面鉴权门
+      // 对它没有对象(桌面在 AWB 产品模式下既没有本机 codex OAuth 也没有 XD 网关 key,
+      // 硬查 auth.getState 必然 authenticated:false, 会把所有 AWB codex 会话堵死在
+      // "未登录"这条本来该指向 Server 侧问题的错误上)。真正的凭证失败由 Server 侧
+      // 结构化 401 经下方 host 的 onAuthInvalidated 回调收口。
+      const state = awbBacked
+        ? ({ authenticated: true, authSource: 'api-key' } as const)
+        : (spawnCredentialMode === 'gateway-key' && requestedGatewayState
+            ? requestedGatewayState
+            : await this.deps.auth.getState(authOptions));
       assertCurrentGeneration('auth');
-      if (!state.authenticated) {
+      if (!awbBacked && !state.authenticated) {
         throw new AgentNotAuthenticatedError('codex', `codex not authenticated: ${state.errorReason ?? 'no_credentials'}`);
       }
       effectiveMode =
@@ -2532,7 +2629,13 @@ export class CodexAgent extends BaseAgent {
           extraArgs = cfg.extraArgs;
           buildSessionMcpConfig = cfg.buildSessionMcpConfig;
           subagentModelFallback = cfg.subagentModelFallback;
-          codexProxyActive = cfg.codexProxyActive === true && !remoteHostId;
+          // 决策 3: proxy 每 operator 一份, 跟着 codex 进程搬到 Server —— AWB-backed
+          // (含 ssh:// 项目)与本地一样有 proxy 可用, 只有真 SSH 才没有(那台机器有没有
+          // 自己的 loopback proxy 与本 host 无关)。extraArgs/env 在远端分支整段不消费
+          // (下方 createTransport 的 remoteHostId 分支只传 provider(remoteHostId), 不带
+          // env/extraArgs——Server 自己写 config.toml), 这里只把"proxy 活着"这个布尔值
+          // 透传给 host, 供 turn/thread 装配判断走 WS 还是 registry 注入通道。
+          codexProxyActive = cfg.codexProxyActive === true && (!remoteHostId || awbBacked);
           // Remote daemons own their browser companion and its CODEX_HOME;
           // preserve the host-provided availability snapshot instead of
           // forcing every remote target into the local fail-closed state.
@@ -2668,6 +2771,11 @@ export class CodexAgent extends BaseAgent {
     // 登记超集归一化后的实际 spawn 形态,供后续复用仲裁。
     this.hostCredentialModes.set(key, spawnCredentialMode);
     this.hostEffectiveCredentialModes.set(key, effectiveMode);
+    // 登记这个 host key 是否 AWB-backed —— beginLocalHostCredentialChange(平台轮换
+    // 网关 key / ChatGPT 订阅 token 时的入口)与 setMemory 都要靠这张表在多个 remote:*
+    // key 里挑出"共用同一个 per-operator daemon"的那些, 真 SSH 的 remote:* key 不登记。
+    if (awbBacked) this.awbBackedHostKeys.add(key);
+    else this.awbBackedHostKeys.delete(key);
     return host;
   }
 
@@ -2811,6 +2919,21 @@ export class CodexAgent extends BaseAgent {
     const sid = opts.sessionId ?? '';
     const log = this.deps.logger.child(sid ? `s:${sid}/codex` : 'codex');
     const reviewMode = opts.reviewMode === true;
+    const awbRemote = opts.remoteHostId === AWB_REMOTE_HOST_ID;
+    /**
+     * 会话是否跑在 Beatrice Server 上。`ssh://host/dir` 项目本质仍是 AWB 项目 ——
+     * codex 跑在 Server 建的 scratch 工作区里, 只是用 beatrice_ssh 工具去操作那台
+     * 远程机器, 原生记忆目录与普通 AWB 会话同属一个 operator HOME。口径与
+     * claude-code/index.ts 的同名变量、awbProfile.ts 的 isAwbBackedSession、
+     * awb-cc.ts 的 `isAwbRemoteHostId(host) || sshCwd` 一致。
+     *
+     * codex 没有 claude-code 侧 resolveRemoteClaudeRoute 那层"远程路由物化"兜底 ——
+     * 下面每一处鉴权 / 复用 / 推送判定都直接用 awbBacked 短路, 不能照抄 claude-code
+     * `:1094-1101` 那种只比 host id 的写法(那条能成立恰恰是靠
+     * resolveRemoteClaudeRoute 给所有产品模式远程会话物化出占位路由; codex 没有
+     * 这一层, 照抄会让 ssh:// 项目的 codex 会话 100% 起不来)。
+     */
+    const awbBacked = awbRemote || (opts.workingDir ?? '').startsWith('ssh://');
     if (reviewMode && opts.remoteHostId) {
       throw new Error('Cindy Review currently supports local Codex sessions only');
     }
@@ -2823,6 +2946,7 @@ export class CodexAgent extends BaseAgent {
       workDir: opts.workingDir,
       resume: opts.resumeSessionId ?? 'new',
       remoteHostId: opts.remoteHostId ?? null,
+      awbBacked,
       reviewMode,
       mcpProvidersCount: this.deps.mcpProviders?.length ?? 0,
     });
@@ -3669,7 +3793,18 @@ export class CodexAgent extends BaseAgent {
       ...(!reviewMode && shouldRegisterAskUserDynamicTool(opts) ? [ASK_USER_DYNAMIC_TOOL] : []),
       ...(!reviewMode ? hostDynamicTools : []),
     ];
-    const credentialMode = opts.remoteHostId
+    // AWB-backed(含 ssh:// 项目)与本地一样要传真实凭证模式 —— 真 SSH 才保持
+    // undefined(远端机器自己的凭证, 参数由该机器自己的 codex 决定)。
+    //
+    // 取值仍走与本地会话完全相同的 resolveAgentCredentialMode(providerId/model
+    // 启发式), **不要**为 AWB 发明一个 providerId 哨兵(例如 'awb-server')喂给它
+    // ——那会落进"任意非空 providerId → provider-oauth"分支, 而 provider-oauth
+    // 是桌面 loopback proxy 专属形态, 与 AWB 网关/订阅两态语义无关。精确区分平台
+    // 当前处于网关还是订阅模式, 依赖 Server engine_auth.mode 的取值经某个 RPC 面
+    // 暴露给桌面 —— 目前尚无这样的接口, 这里先按已有入参(opts.providerId/model)
+    // 透传, 解析不出的会话得到 undefined, 交由 getHost 的 auth-fallback 复用仲裁
+    // (resolveEffectiveLocalCredentialMode)兜底, 不是"不传"。
+    const credentialMode = (opts.remoteHostId && !awbBacked)
       ? undefined
       : resolveAgentCredentialMode({
           agentKind: 'codex',
@@ -3679,7 +3814,7 @@ export class CodexAgent extends BaseAgent {
     const currentHostKey = reviewMode ? localReviewHostKey(sid) : hostKey(opts.remoteHostId);
     let releaseHostBindingLease: (() => void) | null = null;
     const acquireHostBindingLeaseIfNeeded = (): void => {
-      if (opts.remoteHostId || releaseHostBindingLease) return;
+      if ((opts.remoteHostId && !awbBacked) || releaseHostBindingLease) return;
       releaseHostBindingLease = this.acquireHostSessionBindingLease(currentHostKey);
     };
     const releaseHostBindingLeaseIfNeeded = (): void => {
@@ -3688,13 +3823,18 @@ export class CodexAgent extends BaseAgent {
       release?.();
     };
     const getSessionHost = async (): Promise<AppServerHost> => {
-      if (opts.remoteHostId) return await this.getHost(opts.remoteHostId, credentialMode);
-      // 本地会话先等已有 credential switch 完成，再占用 startup reservation。否则
-      // session 已拿到旧 host、但尚未 thread/start 订阅时，credential 切换看不到它。
+      if (opts.remoteHostId && !awbBacked) {
+        return await this.getHost(opts.remoteHostId, credentialMode);
+      }
+      // 本地会话 / AWB-backed 会话都先等已有 credential switch 完成，再占用 startup
+      // reservation。否则 session 已拿到旧 host、但尚未 thread/start 订阅时，credential
+      // 切换看不到它 —— AWB-backed 与本地共享同一套"单例进程 + 凭证切换协调"语义
+      // (见上方 awbBacked 注释: codex app-server 是全 app/全 operator 共享的单例进程)。
       await this.waitForHostCredentialModeSwitch(currentHostKey);
       acquireHostBindingLeaseIfNeeded();
       return await this.getHost(opts.remoteHostId, credentialMode, {
         ignoreBindingLeases: 1,
+        awbBacked,
         ...(reviewMode
           ? { keyOverride: currentHostKey, hostPurpose: 'review' as const }
           : {}),
@@ -4056,12 +4196,23 @@ export class CodexAgent extends BaseAgent {
     // memory 覆盖只在 host 起来后能 push (RPC); 第一次 startSession 触发, 后续 setMemory 自己 push。
     // 普通会话失败仍降级继续；Review 的“无记忆”是安全边界，关闭失败必须拒绝启动。
     assertCurrentHost('memory override');
-    if (!opts.remoteHostId) {
+    // AWB-backed(含 ssh:// 项目)与本地一样要推 memoryOverride —— 它们的 codex
+    // app-server 跑在同一个 per-operator daemon 上, 与本地会话是同一套"单例进程"
+    // 语义(真 SSH 才是另一台机器, 不该动它自己的 memories 配置)。
+    if (!opts.remoteHostId || awbBacked) {
       try {
         await this.ensureMemoryOverridePushed(
           host,
           currentHostKey,
-          reviewMode ? false : undefined,
+          // 四条规则(review / Maker Memory 开且本机管辖 / 真 SSH 不碰 / 其余走
+          // agentOverride)与 Claude 逐字同源, 复用同一份判据见文件头 import 注释。
+          resolveCodexMemoryOverride({
+            reviewMode,
+            makerMemoryEnabled,
+            awbBacked,
+            remoteHostId: opts.remoteHostId,
+            agentOverride: this.memoryOverride,
+          }),
         );
       } catch (e) {
         if (reviewMode) {
@@ -4685,19 +4836,19 @@ export class CodexAgent extends BaseAgent {
         await assertReviewMessageContentPaths(content, opts.workingDir, reviewReadGrants);
         // Review never resolves leading slash text as a user/project Skill. Its
         // prompt and evidence must stay independent from task customizations.
-        return toAppServerInput(content, opts.workingDir);
+        return toAppServerInput(content, opts.workingDir, awbBacked);
       }
-      if (typeof content !== 'string') return toAppServerInput(content, opts.workingDir);
+      if (typeof content !== 'string') return toAppServerInput(content, opts.workingDir, awbBacked);
 
       const slash = parseLeadingSlashToken(content.trim());
-      if (!slash) return toAppServerInput(content, opts.workingDir);
+      if (!slash) return toAppServerInput(content, opts.workingDir, awbBacked);
 
       try {
         const { skills } = await this.listSkillsForCwd(opts.workingDir, false);
         const skill = skills.find(
           (item) => item.enabled && item.name.toLowerCase() === slash.name.toLowerCase(),
         );
-        if (!skill) return toAppServerInput(content, opts.workingDir);
+        if (!skill) return toAppServerInput(content, opts.workingDir, awbBacked);
 
         const inputs: UserInput[] = [{ type: 'skill', name: skill.name, path: skill.path }];
         const prompt = slash.rest.trim() || skill.interface?.defaultPrompt?.trim() || '';
@@ -4708,7 +4859,7 @@ export class CodexAgent extends BaseAgent {
           name: slash.name,
           error: String(err),
         });
-        return toAppServerInput(content, opts.workingDir);
+        return toAppServerInput(content, opts.workingDir, awbBacked);
       }
     };
 
@@ -9704,6 +9855,9 @@ export class CodexAgent extends BaseAgent {
               // 定位本次请求实际打的上游 (codex 的出口随会话 provider 变), 查不到就
               // 返回 null 而不是拿「最近一条」凑。读取按 best-effort: 诊断绝不能反过来
               // 把已经在收口的错误路径搞崩。
+              // AWB-backed 这道门暂不放开(依赖 proxy 搬到 Server 才能拿到 Server 侧的
+              // 出站路径事实, 见 §4.5) —— 但下面 isRemote 已经先把 AWB 从"真 SSH"里摘出,
+              // buildBackendUnreachableMessage 不会再用 SSH 代理隧道那条文案误导。
               let outboundPath = null as OutboundPathFact | null;
               if (!opts.remoteHostId && this.deps.getOutboundPathFact) {
                 try {
@@ -9717,7 +9871,8 @@ export class CodexAgent extends BaseAgent {
                 }
               }
               const message = buildBackendUnreachableMessage({
-                isRemote: Boolean(opts.remoteHostId),
+                isRemote: Boolean(opts.remoteHostId) && !awbBacked,
+                isAwbBacked: awbBacked,
                 remoteHostId: opts.remoteHostId,
                 retryCount: decision.retryCount,
                 elapsedMs: decision.elapsedMs,
@@ -11394,6 +11549,7 @@ export class CodexAgent extends BaseAgent {
     this.hostEffectiveCredentialModes.clear();
     this.hostSessionBindingLeases.clear();
     this.hostCredentialModeSwitches.clear();
+    this.awbBackedHostKeys.clear();
     // 进程重启后 server 端 in-memory enablement 会丢, 重置 push flag 让下次 ensure 再 push 一次
     this.memoryOverridePushedByHost.clear();
     // codexHome 也跟着 host 走: 下次 ensureStarted() 会用新 server 的返回值重新填,
@@ -11532,6 +11688,7 @@ export class CodexAgent extends BaseAgent {
     this.hostEffectiveCredentialModes.delete(key);
     this.hostSessionBindingLeases.delete(key);
     this.memoryOverridePushedByHost.delete(key);
+    this.awbBackedHostKeys.delete(key);
     if (key === hostKey()) this.codexHome = null;
     this.createHostSeqByKey.delete(key);
     this.bumpHostGeneration(key);
@@ -11592,9 +11749,12 @@ export class CodexAgent extends BaseAgent {
     this.memoryOverride = enabled;
     // 立即 push, 让所有 live thread 通过 server 端 reload_user_config 拿到新值
     try {
+      // 本地 + AWB-backed remote(见 awbBackedHostKeys 注释)都接收 Maker Memory 推送 ——
+      // 二者是同一个 per-operator 单例 daemon。真 SSH 的 remote:* host 仍然排除:
+      // 那台机器有自己的用户配置, 不该被本机的 memories 开关连带覆盖。
       const localSessionHosts = Array.from(this.hosts.entries()).filter(
         ([key]) =>
-          !key.startsWith('remote:') &&
+          (!key.startsWith('remote:') || this.awbBackedHostKeys.has(key)) &&
           !isLocalControlPlaneHostKey(key) &&
           !isLocalForkHostKey(key) &&
           !isLocalReviewHostKey(key),
@@ -11604,8 +11764,9 @@ export class CodexAgent extends BaseAgent {
         return { effective: 'next-session' };
       }
       await Promise.all(localSessionHosts.map(async ([key, host]) => {
-        // Only thread-serving local hosts receive Maker Memory. Remote hosts own
-        // their native setting; model-list control-plane hosts have no live threads.
+        // Thread-serving local + AWB-backed hosts receive Maker Memory (same
+        // per-operator daemon). True-remote hosts own their native setting;
+        // model-list control-plane hosts have no live threads.
         await host.request(Method.ExperimentalFeatureEnablementSet, {
           enablement: { memories: enabled },
         });

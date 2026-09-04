@@ -153,14 +153,23 @@ export class TurnRetryTracker {
 
 /**
  * 升级时合成给用户的终态错误消息。保留末次原始错误 (截断) 作为诊断锚点;
- * 按 local/remote 给出不同的排查指向 (remote 才有 SSH 代理隧道入口)。
+ * 按 local/AWB-backed/remote 给出不同的排查指向 (真 SSH remote 才有 SSH 代理隧道
+ * 入口)。
  *
  * `outboundPath` 只在**本地**场景附加: 远端 daemon 在远端机器上自己出网, 本机的
  * 出站代理判定与它无关 —— 把本机快照报给远端故障会指错方向 (agentProxy 未开时
  * 远端根本不经本机)。远端仍走原有的 SSH 代理隧道引导。
+ *
+ * `isAwbBacked` 必须先于 `isRemote` 判断: AWB-backed(含 ssh:// 项目)的 codex
+ * daemon 跑在 Beatrice Server 上, 既不是"本机直连"(desktop 的出站代理判定与它
+ * 无关, 不该附 outboundPath)、也不是"用户自己另一台 SSH 机器"(AWB 产品模式下
+ * 设置面板换成了 AwbRemoteHostsSection, 根本没有"Settings → SSH remote hosts →
+ * Route agent traffic via local proxy"这个选项——把排查指向不存在的 UI 比不给
+ * 建议更糟)。这里只陈述"Server 连不上 chatgpt.com"这个事实, 不给不存在的操作。
  */
 export function buildBackendUnreachableMessage(opts: {
   isRemote: boolean;
+  isAwbBacked?: boolean;
   remoteHostId?: string;
   retryCount: number;
   elapsedMs: number;
@@ -172,6 +181,13 @@ export function buildBackendUnreachableMessage(opts: {
   const head =
     `Codex backend unreachable — the daemon retried ${opts.retryCount} times over ${elapsedS}s ` +
     `without success (last error: "${last}").`;
+  if (opts.isAwbBacked) {
+    return (
+      `${head}\nThe Beatrice server that runs this session cannot reach the Codex backend ` +
+      `(chatgpt.com) right now. This is not your machine's network — retrying in a moment is ` +
+      `the only useful action on this side.`
+    );
+  }
   if (!opts.isRemote) {
     // 有实测出站事实就用它替掉通用猜测清单 —— 后者把四种原因并列, 等于没有指向。
     if (opts.outboundPath) {

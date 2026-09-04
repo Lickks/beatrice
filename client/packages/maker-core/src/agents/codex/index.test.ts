@@ -23615,3 +23615,68 @@ describe('CodexAgent compaction storm escalation', () => {
     await handle.close();
   });
 });
+
+describe('CodexAgent AWB-backed sessions', () => {
+  // AWB-backed 会话(含 ssh:// 项目)的凭证在 Server 上, 桌面不持票 —— 桌面鉴权门
+  // 对它没有对象。这两条覆盖 index.ts createHost 里对 awbBacked 的鉴权短路:
+  // desktop-local auth 恒不可用时, 'awb' 与 ssh:// 项目仍必须能起会话, 不得抛
+  // AgentNotAuthenticatedError(那会把用户导向 codex login, 正是要堵死的计量后门)。
+  function unauthenticatedAuth(): AuthAdapter {
+    return {
+      async getState() {
+        return { authenticated: false, errorReason: 'no_key' };
+      },
+      async triggerLogin() { return { authenticated: true }; },
+      async logout() {},
+      async getAuthEnv() { return {}; },
+    };
+  }
+
+  function remoteTransportDeps(): Partial<AgentDeps> {
+    return {
+      getRemoteCodexTransport: vi.fn(() => {
+        const transport = new MockCodexTransport();
+        createdTransports.push(transport);
+        return transport;
+      }),
+    };
+  }
+
+  it('starts a pure awb:// session despite desktop-local auth reporting unauthenticated', async () => {
+    const agent = new CodexAgent(createDeps({}, {
+      auth: unauthenticatedAuth(),
+      ...remoteTransportDeps(),
+    }));
+
+    const handle = await agent.startSession({
+      sessionId: 'session-awb-no-desktop-auth',
+      model: 'gpt-5.4',
+      workingDir: 'awb://default',
+      remoteHostId: 'awb',
+    });
+    expect(createdTransports).toHaveLength(1);
+
+    await handle.close();
+    await agent.dispose();
+  });
+
+  it('starts an ssh:// project session despite desktop-local auth reporting unauthenticated', async () => {
+    const agent = new CodexAgent(createDeps({}, {
+      auth: unauthenticatedAuth(),
+      ...remoteTransportDeps(),
+    }));
+
+    // ssh:// 项目的 remoteHostId 字面值是那个 ssh host id, 不是 'awb' —— awbBacked
+    // 靠 workingDir 的 ssh:// 前缀识别(见 index.ts startSession 顶部注释)。
+    const handle = await agent.startSession({
+      sessionId: 'session-ssh-project-no-desktop-auth',
+      model: 'gpt-5.4',
+      workingDir: 'ssh://web-1/srv/app',
+      remoteHostId: 'web-1',
+    });
+    expect(createdTransports).toHaveLength(1);
+
+    await handle.close();
+    await agent.dispose();
+  });
+});
