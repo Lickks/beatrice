@@ -14,4 +14,11 @@ Run-Step "product mode C1/C2/C7" "node scripts/smoke/smoke_awb_product_mode.mjs"
 Run-Step "phase5 hardening" "python scripts/smoke/smoke_awb_hardening.py"
 Run-Step "admin api" "python scripts/smoke/smoke_admin_api.py"
 
+if ($env:AWB_SMOKE_SERVER_URL -and $env:AWB_SMOKE_TOKEN) {
+  Run-Step "codex bridge" "node scripts/smoke/smoke_awb_codex_bridge.mjs $env:AWB_SMOKE_SERVER_URL $env:AWB_SMOKE_TOKEN"
+} else {
+  Write-Host "!! NOT EXERCISED: codex bridge needs AWB_SMOKE_SERVER_URL + AWB_SMOKE_TOKEN"
+  Write-Host "!! 本轮没有验证 codex 桥连通性，不要把下面的 OK 读成它通过了"
+}
+
 Write-Host "SMOKE_MVP_ALL_OK"
