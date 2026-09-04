@@ -20,7 +20,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 
 const resolveAwbCodexProxyActive = vi.fn(async () => true);
 vi.mock('../codex-cc.js', () => ({
-  resolveAwbCodexProxyActive: (...args: unknown[]) => resolveAwbCodexProxyActive(...args),
+  resolveAwbCodexProxyActive: () => resolveAwbCodexProxyActive(),
 }));
 
 import {

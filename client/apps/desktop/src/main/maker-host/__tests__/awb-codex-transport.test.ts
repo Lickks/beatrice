@@ -50,12 +50,25 @@ vi.mock('../../awb/store.js', () => ({
 
 const refreshAwbSession = vi.fn(async () => {});
 vi.mock('../../awb/controlPlane.js', () => ({
-  refreshAwbSession: (...args: unknown[]) => refreshAwbSession(...args),
+  refreshAwbSession: () => refreshAwbSession(),
 }));
 
-function makeLogger() {
-  const child = (): ReturnType<typeof makeLogger> => makeLogger();
-  return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child };
+type TestLogger = {
+  debug: ReturnType<typeof vi.fn>;
+  info: ReturnType<typeof vi.fn>;
+  warn: ReturnType<typeof vi.fn>;
+  error: ReturnType<typeof vi.fn>;
+  child: () => TestLogger;
+};
+
+function makeLogger(): TestLogger {
+  return {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => makeLogger(),
+  };
 }
 
 function latestSocket(): FakeWebSocket {

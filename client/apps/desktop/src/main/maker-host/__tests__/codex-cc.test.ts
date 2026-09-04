@@ -27,9 +27,9 @@ vi.mock('@cindy/maker-cc-manager', () => ({
   BEATRICE_MEMORY_MCP_SERVER: 'beatrice_memory',
 }));
 
-const isDesktopMcpProxyEnabled = vi.fn(() => true);
+const isDesktopMcpProxyEnabled = vi.fn((capability: string): boolean => Boolean(capability));
 vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
-  isDesktopMcpProxyEnabled: (...args: unknown[]) => isDesktopMcpProxyEnabled(...args),
+  isDesktopMcpProxyEnabled: (capability: string) => isDesktopMcpProxyEnabled(capability),
 }));
 
 vi.mock('../../logger.js', () => ({
