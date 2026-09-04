@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   } as SessionUsageMoney,
   openExternal: vi.fn(() => Promise.resolve()),
   refreshCodexRateLimits: vi.fn(),
+  /** Server catalog 报的 codex 认证模式:'gateway' | 'claude_subscription'。 */
+  awbCodexAuthMode: 'gateway' as string | null,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -27,6 +29,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options: Record<string, string | number> = {}) => {
       const templates: Record<string, string> = {
         'todaySpend.openClaudeUsage': '打开 Claude 用量页面',
+        'todaySpend.openCodexUsage': '打开 Codex 用量限制页面',
         'todaySpend.claude.weeklyLabel': '周限',
         'todaySpend.claude.windowSegment': '{{label}} 剩余 {{remaining}}',
         'todaySpend.sessionCostLabel': '本任务 {{cost}}',
@@ -100,6 +103,19 @@ vi.mock('@/hooks/useAwbClaudeSubscriptionUsage', () => ({
     reason: null,
     status: 'idle',
     refresh: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useAwbRemoteCatalog', () => ({
+  useAwbRemoteCatalog: () => ({
+    active: true,
+    providers: [],
+    capabilities: null,
+    startModel: null,
+    loading: false,
+    error: null,
+    source: 'gateway',
+    authMode: mocks.awbCodexAuthMode,
+    refetch: vi.fn(),
   }),
 }));
 vi.mock('@/hooks/useCodexRuntimeRoute', () => ({
@@ -192,6 +208,7 @@ beforeEach(() => {
     subscriptionType: 'max',
     sevenDay: { utilization: 34, resetsAt: Date.now() / 1000 + 86_400 },
   };
+  mocks.awbCodexAuthMode = 'gateway';
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
     value: { openExternal: mocks.openExternal },
@@ -677,5 +694,36 @@ describe('TodaySpendChip Claude subscription popover', () => {
     fireEvent.mouseEnter(legacyChip as HTMLElement);
     act(() => vi.advanceTimersByTime(1_000));
     expect(screen.queryByTestId('quota-hover-card')).toBeNull();
+  });
+});
+
+describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
+  // 上游原生 SSH remote 的 codex 跑在用户自己那台机器上、烧他自己的 ChatGPT 订阅，
+  // 所以「有 remoteHostId 就当订阅」对它成立。AWB 不成立：网关模式下平台用的是网关
+  // key，operator 名下根本没有 ChatGPT 订阅——照搬会显示订阅额度形态，还给一个
+  // chatgpt.com 看板链接，指向用户没有的订阅。
+  function renderAwbCodexChip() {
+    return render(
+      <TodaySpendChip
+        vendorKey="codex"
+        providerId={null}
+        modelId="deepseek-v4-flash-0731"
+        sessionId="session-codex"
+        remoteHostId="awb"
+        workingDir="awb://default"
+      />,
+    );
+  }
+
+  it('网关模式：不给 chatgpt.com 看板链接', () => {
+    mocks.awbCodexAuthMode = 'gateway';
+    renderAwbCodexChip();
+    expect(screen.queryByRole('button', { name: '打开 Codex 用量限制页面' })).toBeNull();
+  });
+
+  it('订阅模式：也不跳外部看板（订阅是平台的，不是这个用户的）', () => {
+    mocks.awbCodexAuthMode = 'claude_subscription';
+    renderAwbCodexChip();
+    expect(screen.queryByRole('button', { name: '打开 Codex 用量限制页面' })).toBeNull();
   });
 });

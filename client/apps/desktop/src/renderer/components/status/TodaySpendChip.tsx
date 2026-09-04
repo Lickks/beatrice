@@ -80,6 +80,7 @@ import {
   type ClaudeSubscriptionUsageSnapshot,
 } from '@/hooks/useClaudeSubscriptionUsage';
 import { useAwbClaudeSubscriptionUsage } from '@/hooks/useAwbClaudeSubscriptionUsage';
+import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import {
   isClaudeSubscriptionAlerting,
   matchScopedWindowForModel,
@@ -1121,12 +1122,22 @@ export function TodaySpendChip({
     && !isSubscriptionBridge
     && awbClaudeUsage.available;
   const isClaudeSubscription = isLocalClaudeSubscription || isAwbClaudeSubscriptionForm;
-  const isRemoteCodexSession = vendorKey === 'codex' && Boolean(remoteHostId);
   // Beatrice Server 托管的 Codex 会话(awb:// 与 ssh:// 项目)同 isAwbClaudeSession 一样
   // 需要从 isAnyRemoteSession 的一刀切里单独放出来 —— 额度事实虽在远端,但节点代查
   // 能把同一份 ChatGPT 订阅限流快照读回来,不是"远程会话一律不读"的那类。
   const isAwbCodexSession =
     vendorKey === 'codex' && isAwbBackedSession(workingDir, remoteHostId, deviceLinkDeviceId);
+  // AWB 的 codex 走订阅还是网关,是 **Server 侧事实**,读 catalog 的 auth_mode,不靠猜。
+  // 网关模式下平台用的是网关 key,operator 名下根本没有 ChatGPT 订阅。
+  const awbCodexCatalog = useAwbRemoteCatalog(isAwbCodexSession ? 'awb' : null, 'codex');
+  const awbCodexUsesSubscription = awbCodexCatalog.authMode === 'claude_subscription';
+  // 上游原生 SSH remote 的 codex 跑在用户自己那台机器上、烧他自己的 ChatGPT 订阅,
+  // 所以"有 remoteHostId 就当订阅"对它成立。**但 AWB 不成立** —— 照搬会在网关模式下
+  // 显示订阅额度形态、还给一个 chatgpt.com 看板链接,指向用户根本没有的订阅。
+  const isRemoteCodexSession =
+    vendorKey === 'codex'
+    && Boolean(remoteHostId)
+    && (!isAwbCodexSession || awbCodexUsesSubscription);
   const isCodexBudgetModel = typeof modelId === 'string' && modelId.startsWith('codex/');
   const isCodexGatewayBudgetModel =
     isCodexBudgetModel && (providerId == null || providerId === 'xd');
@@ -1376,7 +1387,9 @@ export function TodaySpendChip({
   // codex-oauth / cc+chatgpt bridge → ChatGPT 用量看板; cc+xai bridge → xAI 账户页;
   // cc Claude 订阅 → claude.ai 用量页; 其余(cc 网关 / codex-api)→ 暂无看板(null,见文件头 TODO)。
   // device-link 远程会话额度属于被控端账号,本机浏览器打开的看板是控制端自己的账号 → 不跳。
-  const usageDashboardUrl: string | null = isDeviceLinkRemote || isAwbClaudeSubscriptionForm
+  const usageDashboardUrl: string | null = isDeviceLinkRemote
+    || isAwbClaudeSubscriptionForm
+    || isAwbCodexSession
     ? null
     : usesXaiQuotaForm
       ? XAI_ACCOUNT_URL
@@ -1387,7 +1400,9 @@ export function TodaySpendChip({
           : null;
   // 看板链接行文案:与 usageDashboardUrl 一一对应;网关账号无看板 → null
   // (tooltip 不显示"打开看板"行,chip 也不可点)。AWB 节点共享订阅不跳 claude.ai。
-  const usageDashboardLabel: string | null = isDeviceLinkRemote || isAwbClaudeSubscriptionForm
+  const usageDashboardLabel: string | null = isDeviceLinkRemote
+    || isAwbClaudeSubscriptionForm
+    || isAwbCodexSession
     ? null
     : usesXaiQuotaForm
       ? t('todaySpend.openXaiUsage')
