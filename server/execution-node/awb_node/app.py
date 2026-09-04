@@ -163,6 +163,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         projections=projections,
         resources=resources,
         ccmgr=ccmgr,
+        codex=codex_host,
         procs=procs,
         settings=settings,
         admin=admin,

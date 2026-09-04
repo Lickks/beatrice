@@ -145,6 +145,7 @@ class NodeOperations:
         projections: UserProjectionStore,
         resources: Any,
         ccmgr: Any,
+        codex: Any,
         procs: Any,
         settings: Any,
         admin: AdminService | None = None,
@@ -153,6 +154,7 @@ class NodeOperations:
         self.projections = projections
         self.resources = resources
         self.ccmgr = ccmgr
+        self.codex = codex
         self.procs = procs
         self.settings = settings
         self.admin = admin or AdminService(
@@ -179,6 +181,7 @@ class NodeOperations:
             "process_list": self.process_list,
             "process_reap": self.orphan_reap,
             "ccmgr_status": self.ccmgr_status,
+            "codex_status": self.codex_status,
             "client_log_list": self.client_log_list,
             "client_log_read": self.client_log_read,
             "settings_get": self.settings_get,
@@ -278,6 +281,7 @@ class NodeOperations:
             "public_url": str(getattr(self.settings, "node_public_url", "") or ""),
             "processes": len(self.procs.list_alive()),
             "ccmgr": self.ccmgr.status(),
+            "codex": self.codex.status(),
         }
 
     def claude_status(self, params: dict[str, Any]) -> Any:
@@ -314,8 +318,32 @@ class NodeOperations:
                     notified += 1
                 except Exception:
                     pass
+        # codex 侧没有等价的「按会话中断」通道，如实报告而不是静默算 0：
+        # cc-mgr 的 session/kill 是它自家 NDJSON 协议的一个方法，CodexHost 只有
+        # 进程级的 stop_daemon；codex 的中断是 app-server 协议里的 turn/interrupt，
+        # 既要 threadId（node_ops 这层拿不到，会话行里只有 session_id），又要一次
+        # WS 往返。而 stop_daemon 会连带停掉该 operator 的**所有** codex 会话，
+        # 比不停更糟。所以这里只统计「有几个活着的 codex daemon 没被通知到」，
+        # 让调用方看得见这条链路的缺口。
+        codex_not_notified = sum(
+            1 for daemon in self.codex.status().get("daemons", []) if daemon.get("alive")
+        )
+        if codex_not_notified:
+            log.warning(
+                "session_stop: %d 个 codex daemon 未被通知（turn/interrupt 通道未接），"
+                "session_id=%s；进程已杀、会话已标记 interrupted，但 codex daemon 内的"
+                "该轮可能仍在跑",
+                codex_not_notified,
+                session_id,
+            )
         self.store.update_session(session_id, status="interrupted", operator_id=str(session.get("operator_id") or "") or None)
-        return {"ok": True, "session_id": session_id, "killed_processes": killed, "notified_daemons": notified}
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "killed_processes": killed,
+            "notified_daemons": notified,
+            "codex_daemons_not_notified": codex_not_notified,
+        }
 
     def orphan_reap(self, params: dict[str, Any]) -> dict[str, Any]:
         max_age = params.get("max_age_sec")
@@ -345,6 +373,9 @@ class NodeOperations:
 
     def ccmgr_status(self, params: dict[str, Any]) -> Any:
         return self.ccmgr.status()
+
+    def codex_status(self, params: dict[str, Any]) -> Any:
+        return self.codex.status()
 
     def client_log_list(self, params: dict[str, Any]) -> dict[str, Any]:
         """本节点收到的客户端日志上报（管理端「客户端日志」页读它）。
