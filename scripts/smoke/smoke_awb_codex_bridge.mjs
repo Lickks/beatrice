@@ -47,7 +47,8 @@ const timeout = setTimeout(() => {
 }, 30_000);
 
 function send(id, method, params) {
-  ws.send(`${JSON.stringify({ id, method, params })}\n`);
+  // 消息式传输：桥两侧都是 WebSocket，一帧一条 JSON，不加 NDJSON 的换行。
+  ws.send(JSON.stringify({ id, method, params }));
 }
 
 ws.on('open', () => {
@@ -63,13 +64,10 @@ function fail(msg) {
   process.exit(1);
 }
 
-let buffer = '';
 ws.on('message', (data) => {
-  buffer += Buffer.isBuffer(data) ? data.toString('utf8') : String(data);
-  let idx;
-  while ((idx = buffer.indexOf('\n')) >= 0) {
-    const line = buffer.slice(0, idx);
-    buffer = buffer.slice(idx + 1);
+  const text = Buffer.isBuffer(data) ? data.toString('utf8') : String(data);
+  // 一帧通常就是一条 JSON；按换行切一次，顺带容纳一帧里塞了多条的情况。
+  for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let frame;
     try {
