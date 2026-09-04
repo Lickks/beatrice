@@ -23,8 +23,8 @@ override 语义见 [`configuration-and-overrides.md`](configuration-and-override
 | 脱敏规则 | `apps/desktop/src/main/log-upload/redact.ts` |
 | 体量上限 | `apps/desktop/src/main/log-upload/limits.ts` |
 | 上报目标（= 当前登录的 Server） | `apps/desktop/src/main/log-upload/logUploadTarget.ts` |
-| 服务端落盘 | `server/awb_server/client_logs.py`、RPC `client_log_upload`（`server/awb_server/rpc.py`） |
-| 管理端取用 | `admin-ui/src/pages/ClientLogsPage.tsx`、控制面 `admin_client_log_list` / `admin_client_log_read`（`server/awb_server/main.py`）、节点侧 `client_log_list` / `client_log_read`（`node_ops.py`） |
+| 服务端落盘 | `server/shared/awb_common/admin/client_logs.py`、RPC `client_log_upload`（`server/execution-node/awb_node/rpc.py`） |
+| 管理端取用 | `server/control-plane/frontend/src/pages/ClientLogsPage.tsx`、控制面 `admin_client_log_list` / `admin_client_log_read`（`server/control-plane/awb_cp/app.py`）、节点侧 `client_log_list` / `client_log_read`（`node_ops.py`） |
 | 待补传标记 | `apps/desktop/src/main/log-upload/pendingMarkers.ts` |
 | 崩溃判定 | `apps/desktop/src/main/lifecycle.ts`（`isFatalShutdownReason` / `onFatalShutdown`） |
 
@@ -186,7 +186,7 @@ main/log-upload/logUploadTarget.ts   ← 读当前 AWB 会话,取 nodeUrl + oper
   ↓
 main/log-upload/logSink.ts           ← 按批调注入的 sendBatch
   ↓ createAwbNodeClient().rpc('client_log_upload', { meta, logs })   ← 自带 401 刷 token
-server/awb_server/client_logs.py     ← 校验形状/体量后落 <data_dir>/client-logs/<日期>/<编号>/
+server/shared/awb_common/admin/client_logs.py     ← 校验形状/体量后落 <data_dir>/client-logs/<日期>/<编号>/
 ```
 
 - **不经第三方**。Beatrice 是自建部署：账号由管理员发放、工作区在管理员的机器上，排障日志

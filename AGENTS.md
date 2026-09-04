@@ -38,6 +38,14 @@
 - 客户端安装包只走 `client/` 的 `pnpm release:package`（产出 `out/Beatrice-win32-x64`）。产物不对就修 Forge 配置，不要手搓 NSIS。
 - 改了 `awb_cp/control_store.py` / `awb_common/store.py` 的表结构，必须同步改 `deploy/production/sql/init-schema-*.sql` 和对应 ALTER，不要只改 Python 建表。
 
+## 动 `server/**` 目录结构时，`client/` 也要 grep 一遍
+
+`client/` 是上游 fork，内容审计默认不做——但它**引用服务端路径的地方不在豁免之列**：文档表格、注释里的协议出处、集成测试里 spawn 的模块名和 `awbctl` 路径。这些跟着服务端一起烂，靠跑客户端测试也发现不了（集成测试没有 Server 就跳过）。
+
+改完服务端目录结构，至少 grep 一遍：`awb_server`、`awb_cp`、`awb_node`、`awb_common`、`admin-ui`、`server/cli`、`python -m awb`。
+
+**测试「跳过」不等于「通过」。** 判活条件写错会让整套用例静默 skip，里面烂掉多久都没人知道——重构后如果某套集成测试从头到尾没报错也没跑过，先确认它是真的不满足条件，还是判活的路径本身算错了。
+
 ## 先方案，后动手（强制）
 
 **只有用户明确要求动手时，才开始写代码 / 改仓库。否则先给方案，等拍板。** 这是硬闸门，优先级高于「需求已经够清楚」「改起来很快」。

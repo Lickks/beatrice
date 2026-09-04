@@ -24,9 +24,22 @@ import WebSocket from 'ws';
 
 import { RpcClient, METHODS } from '../src/index.js';
 
-const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)), '..');
+// __tests__ → maker-cc-manager → packages → client → 仓库根，四级。
+// 少算两级会让下面所有路径（含 bundle 探测）全部落空，测试则静默 skip 而不是报错。
+const repoRoot = path.resolve(
+  fileURLToPath(new URL('.', import.meta.url)),
+  '..',
+  '..',
+  '..',
+  '..',
+);
 const serverRoot = path.join(repoRoot, 'server');
-const awbctl = path.join(repoRoot, 'control', 'awbctl.py');
+// 三个角色包各在一层：shared 两边都要，节点再加 execution-node。
+const serverPythonPath = [
+  path.join(serverRoot, 'shared'),
+  path.join(serverRoot, 'execution-node'),
+].join(path.delimiter);
+const awbctl = path.join(serverRoot, 'execution-node', 'cli', 'awbctl.py');
 const bundleCandidates = [
   process.env.AWB_CC_MGR_BUNDLE,
   path.join(repoRoot, 'client', 'packages', 'maker-cc-manager', 'dist', 'cc-mgr.mjs'),
@@ -34,7 +47,17 @@ const bundleCandidates = [
 
 const bundle = bundleCandidates.find((p) => fs.existsSync(p));
 const hasUnixSockets = process.platform !== 'win32';
-const available = Boolean(bundle) && hasUnixSockets;
+
+// 这套用例现在跑不起来，而且**不是**因为环境缺东西：它靠
+// `awbctl operator create` + `awbctl token issue` 准备账号和令牌，
+// 而 awbctl 早就不提供这两条了——建号与签发 Node token 都归控制面。
+// 重新启用要把这两步换成走控制面 Admin API + 登录分配流程。
+//
+// 在此之前显式停用，而不是让它继续「看起来是环境不满足所以跳过」：
+// 此前 repoRoot 少算两级，bundle 探测永远落空，这套用例静默跳过了很久，
+// 里面的路径烂掉也没人发现。
+const FIXTURE_NEEDS_CONTROL_PLANE = true;
+const available = Boolean(bundle) && hasUnixSockets && !FIXTURE_NEEDS_CONTROL_PLANE;
 
 describe('AWB Server cc-mgr WebSocket bridge', () => {
   let server: ReturnType<typeof spawn> | null = null;
@@ -115,12 +138,16 @@ describe('AWB Server cc-mgr WebSocket bridge', () => {
     base = `http://127.0.0.1:${port}`;
     server = spawn(
       'python',
-      ['-m', 'awb_server', '--data-dir', dataDir, '--port', String(port), '--host', '127.0.0.1'],
+      ['-m', 'awb_node', '--data-dir', dataDir, '--port', String(port), '--host', '127.0.0.1'],
       {
         cwd: serverRoot,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
+          PYTHONPATH: serverPythonPath,
+          // 入口自报 execution-node，与 AWB_ROLE 不符会被 cli.run 拒绝启动；
+          // settings.role 默认是 control-plane，所以这里必须显式给。
+          AWB_ROLE: 'execution-node',
           AWB_ENGINE: 'demo',
           AWB_CC_MGR_BUNDLE: bundle!,
           AWB_CC_MGR_ENABLED: 'true',

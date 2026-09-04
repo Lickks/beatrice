@@ -4,7 +4,7 @@
  * Implements a node-pty-compatible surface (write/resize/kill/onData/onExit)
  * so PtyManager can treat AWB shells like local PTYs.
  *
- * Protocol (server/awb_server/term.py):
+ * Protocol (server/execution-node/awb_node/session/term.py):
  *   - binary/text → raw PTY I/O
  *   - JSON text `{"type":"resize",...}` control frames
  *   - server may send `{"type":"ready","pid":N}` / `{"type":"exit",...}`
