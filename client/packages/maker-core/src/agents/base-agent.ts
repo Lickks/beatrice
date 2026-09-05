@@ -631,7 +631,6 @@ export interface AgentDeps {
     sessionId: string;
     remoteHostId: string;
     workingDir: string;
-    makerMemoryEnabled: boolean;
   }) => Promise<{ config?: Record<string, unknown>; developerInstructionsAppend?: string }>;
 
   /**

@@ -1709,18 +1709,13 @@ export function getMaker(): Maker {
         // 侧算 awbBacked 的口径逐字一致(remoteHostId='awb' 或 ssh:// 工作目录);
         // 判成非 AWB 说明两侧口径漂了, 直接抛而不是静默交一份空配置 —— 没有 MCP
         // 供给的 SSH 项目会话是功能性失效(模型在空 scratch 目录里改文件然后报成功)。
-        prepareRemoteCodexSession: async ({
-          sessionId,
-          remoteHostId,
-          workingDir,
-          makerMemoryEnabled,
-        }) => {
+        prepareRemoteCodexSession: async ({ sessionId, remoteHostId, workingDir }) => {
           if (!isAwbBackedSession(workingDir, remoteHostId)) {
             throw new Error(
               `prepareRemoteCodexSession called for a non-AWB-backed session (remoteHostId="${remoteHostId}", workingDir="${workingDir}")`,
             );
           }
-          return openAwbCodexSession({ sessionId, workingDir, makerMemoryEnabled });
+          return openAwbCodexSession({ sessionId, workingDir });
         },
       });
 

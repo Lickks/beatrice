@@ -2961,7 +2961,15 @@ export class CodexAgent extends BaseAgent {
     let makerMemoryIndex = '';
     let memoryFlushController: MemoryFlushController | null = null;
     // opts.makerMemoryEnabled 优先 (per-session, renderer 透传); fallback 到 runtimeConfig。
-    const makerMemoryFlag = reviewMode
+    //
+    // AWB-backed 会话恒关: Maker Memory 的读写工具面在 AWB 下靠 beatrice_memory
+    // 这个**回连型 bundle** 提供, 而它要连回 cc-mgr daemon 再 reverse-RPC 到桌面 ——
+    // codex 走官方 app-server 协议, 那条反向通道根本不存在(见 codex-cc.ts
+    // buildAwbCodexMcpServersConfig 的注释与实测)。开着的后果是三重错:提示词里
+    // 塞了一整套让模型去调 beatrice_memory 的规则、工具面上没有这个 server、
+    // 还会按 resolveCodexMemoryOverride 把 codex 自己的原生 memories 一并关掉,
+    // 于是这个会话彻底没有任何记忆。关掉后原生 memories 回到用户自己的开关。
+    const makerMemoryFlag = reviewMode || awbBacked
       ? false
       : opts.makerMemoryEnabled ?? this.deps.runtimeConfig.makerMemoryEnabled ?? false;
     const makerMemory = this.deps.makerMemory;
@@ -5009,7 +5017,6 @@ export class CodexAgent extends BaseAgent {
         sessionId: sid,
         remoteHostId: opts.remoteHostId ?? AWB_REMOTE_HOST_ID,
         workingDir: opts.workingDir,
-        makerMemoryEnabled,
       });
       assertCurrentHost('awb codex session prepare');
       awbCodexSessionConfig = prepared.config ?? {};

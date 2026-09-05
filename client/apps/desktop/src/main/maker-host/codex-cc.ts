@@ -17,18 +17,11 @@
  */
 
 import {
-  BEATRICE_HELPER_BUNDLE_PATH,
-  BEATRICE_HELPER_NODE_BIN,
-  BEATRICE_PROXY_BUNDLE_PATH,
-  BEATRICE_PROXY_NODE_BIN,
   BEATRICE_SSH_BUNDLE_PATH,
   BEATRICE_SSH_MCP_SERVER,
   BEATRICE_SSH_NODE_BIN,
-  PROXIED_DESKTOP_CAPABILITIES,
   requireAwbClient,
 } from './awb-cc.js';
-import { BEATRICE_ISSUE_MCP_SERVER, BEATRICE_MEMORY_MCP_SERVER } from '@cindy/maker-cc-manager';
-import { isDesktopMcpProxyEnabled } from '../mcp-integrations/desktopMcpProxy.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('maker-host/codex-cc');
@@ -59,38 +52,35 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * beatrice_* MCP 供给, 产出 codex `ThreadStartParams.config` 的扁平点号键
  * (`mcp_servers.<name>.command` / `.args`) —— 与 capability-routing.ts 的
  * `mcp_servers.<name>.enabled`、codexEnvironment.ts 的 `mcp_servers.<name>.url`
- * 同一种写法。bundle 路径与能力开关判据整段复用 awb-cc.ts
- * (`isDesktopMcpProxyEnabled` / `PROXIED_DESKTOP_CAPABILITIES`), MCP 是通用协议,
- * 两个引擎共用同一批 server (契约 §11)。
+ * 同一种写法。
  *
- * beatrice_ssh 带 `--session <sessionId>`, 与 awb-cc.ts 逐字一致: bundle 读这个
- * 会话已绑定的 SSH 目标 (下面的 `bindSshSessionTarget` 写入), ssh_* 工具才能默认
- * 本项目的主机与目录, 不必让用户在每条提示里重述机器。
+ * **只给 beatrice_ssh。** Claude 那边还注入 beatrice_issue 与七个桌面能力代理,
+ * codex 这边不能照抄: 那些是**回连型 bundle**, 起来后要按 env 里的
+ * `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon, 再由 daemon
+ * reverse-RPC 到桌面执行(确认卡、浏览器、屏幕、记忆都只存在于用户那台电脑上)。
+ * codex 走的是官方 app-server 协议, `/codex-app-server` 桥是纯字节转发, 既没有
+ * daemon 也没有反向通道, 这两个 env 无从注入 —— bundle 会当场 exit(1), 会话里
+ * 留下一个工具面恒为空的 server。实测确认: 注进去 tools 数为 0。
+ *
+ * 口径与 cc-mgr 自己的处理一致(session-registry.ts `withHelperCallbackEnv`):
+ * 拿不到回连坐标就整个摘掉, 不留必失败的工具。
+ *
+ * beatrice_ssh 不受此限 —— 它就在节点上以 operator 身份干活, 读的是该 operator
+ * 自己的 `$HOME/.ssh`, 不需要回连桌面。`--session <sessionId>` 与 awb-cc.ts 逐字
+ * 一致: bundle 据此读会话已绑定的 SSH 目标(下面 `bindSshSessionTarget` 写入),
+ * ssh_* 工具才能默认本项目的主机与目录。
  */
 export function buildAwbCodexMcpServersConfig(opts: {
   sessionId: string;
-  workingDir: string;
-  makerMemoryEnabled?: boolean;
 }): Record<string, unknown> {
-  const config: Record<string, unknown> = {
+  return {
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`]: BEATRICE_SSH_NODE_BIN,
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.args`]: [
       BEATRICE_SSH_BUNDLE_PATH,
       '--session',
       opts.sessionId,
     ],
-    [`mcp_servers.${BEATRICE_ISSUE_MCP_SERVER}.command`]: BEATRICE_HELPER_NODE_BIN,
-    [`mcp_servers.${BEATRICE_ISSUE_MCP_SERVER}.args`]: [BEATRICE_HELPER_BUNDLE_PATH],
   };
-  for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
-    if (capability === BEATRICE_MEMORY_MCP_SERVER && opts.makerMemoryEnabled !== true) continue;
-    if (!isDesktopMcpProxyEnabled(capability, { sessionId: opts.sessionId, workingDir: opts.workingDir })) {
-      continue;
-    }
-    config[`mcp_servers.${capability}.command`] = BEATRICE_PROXY_NODE_BIN;
-    config[`mcp_servers.${capability}.args`] = [BEATRICE_PROXY_BUNDLE_PATH, '--server', capability];
-  }
-  return config;
 }
 
 /**
@@ -153,14 +143,9 @@ function sshProjectNote(cwd: string | undefined): string {
 export async function openAwbCodexSession(opts: {
   sessionId: string;
   workingDir: string;
-  makerMemoryEnabled?: boolean;
 }): Promise<{ config: Record<string, unknown>; developerInstructionsAppend: string }> {
   await bindSshSessionTarget(opts.sessionId, opts.workingDir);
-  const config = buildAwbCodexMcpServersConfig({
-    sessionId: opts.sessionId,
-    workingDir: opts.workingDir,
-    makerMemoryEnabled: opts.makerMemoryEnabled,
-  });
+  const config = buildAwbCodexMcpServersConfig({ sessionId: opts.sessionId });
   const developerInstructionsAppend = sshProjectNote(opts.workingDir);
   log.info('awb codex session prepared', {
     sessionId: opts.sessionId,

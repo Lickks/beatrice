@@ -23748,6 +23748,40 @@ describe('CodexAgent AWB-backed sessions', () => {
     await agent.dispose();
   });
 
+  it('AWB-backed 会话不加载 Maker Memory —— 工具面在 codex 下根本给不出来', async () => {
+    // beatrice_memory 是回连型 bundle(要 CC_MGR_SOCK + CC_MGR_SESSION_ID 连回
+    // cc-mgr daemon),codex 的 app-server 桥没有那条反向通道。开着的后果是三重错:
+    // 提示词塞了一整套调 beatrice_memory 的规则、工具面上没有这个 server、还会
+    // 按 resolveCodexMemoryOverride 把 codex 原生 memories 一并关掉 —— 会话彻底
+    // 没有任何记忆。这条钉住 awbBacked 恒关。
+    const debugMessages: string[] = [];
+    const spyLogger: Logger = {
+      trace() {}, debug(msg: string) { debugMessages.push(msg); }, info() {},
+      warn() {}, error() {}, fatal() {},
+      child() { return spyLogger; },
+    };
+    const agent = new CodexAgent(createDeps({ makerMemoryEnabled: true }, {
+      auth: unauthenticatedAuth(),
+      logger: spyLogger,
+      makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
+      ...remoteTransportDeps(),
+    } as never));
+
+    const handle = await agent.startSession({
+      sessionId: 'session-awb-memory-off',
+      model: 'gpt-5.4',
+      workingDir: 'ssh://web-1/srv/app',
+      remoteHostId: 'web-1',
+      makerMemoryEnabled: true,
+    });
+    expect(debugMessages).not.toContain('maker memory loaded for session');
+    const params = threadStartParams(createdTransports[0]);
+    const dev = String(params.developerInstructions ?? '');
+    expect(dev).not.toContain('MEMORY-INDEX');
+    await handle.close();
+    await agent.dispose();
+  });
+
   it('starts an ssh:// project session despite desktop-local auth reporting unauthenticated', async () => {
     const agent = new CodexAgent(createDeps({}, {
       auth: unauthenticatedAuth(),

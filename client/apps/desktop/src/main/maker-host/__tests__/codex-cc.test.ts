@@ -17,23 +17,7 @@ vi.mock('../awb-cc.js', () => ({
   BEATRICE_SSH_MCP_SERVER: 'beatrice_ssh',
   BEATRICE_SSH_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-ssh.cjs',
   BEATRICE_SSH_NODE_BIN: 'node',
-  BEATRICE_HELPER_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-helper.cjs',
-  BEATRICE_HELPER_NODE_BIN: 'node',
-  BEATRICE_PROXY_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
-  BEATRICE_PROXY_NODE_BIN: 'node',
-  PROXIED_DESKTOP_CAPABILITIES: ['beatrice_memory', 'beatrice_browser'],
   requireAwbClient: () => ({ rpc: rpcMock }),
-}));
-
-vi.mock('@cindy/maker-cc-manager', () => ({
-  BEATRICE_ISSUE_MCP_SERVER: 'beatrice_issue',
-  BEATRICE_MEMORY_MCP_SERVER: 'beatrice_memory',
-}));
-
-const isDesktopMcpProxyEnabled = vi.fn((capability: string): boolean => Boolean(capability));
-vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
-  isDesktopMcpProxyEnabled: (capability: string, ctx: { sessionId: string; workingDir: string }) =>
-    isDesktopMcpProxyEnabled(capability, ctx),
 }));
 
 vi.mock('../../logger.js', () => ({
@@ -43,14 +27,12 @@ vi.mock('../../logger.js', () => ({
 beforeEach(() => {
   rpcMock.mockClear();
   rpcMock.mockResolvedValue({});
-  isDesktopMcpProxyEnabled.mockReset();
-  isDesktopMcpProxyEnabled.mockReturnValue(false);
 });
 
 describe('buildAwbCodexMcpServersConfig', () => {
   it('产出 codex 扁平点号键, beatrice_ssh 必须带 --session <sessionId>', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const out = buildAwbCodexMcpServersConfig({ sessionId: 's1', workingDir: 'awb://default' });
+    const out = buildAwbCodexMcpServersConfig({ sessionId: 's1' });
     // 嵌套 { command, args } 没有消费点 —— 只有扁平键会被 ThreadStartParams.config 认。
     expect(out.beatrice_ssh).toBeUndefined();
     expect(out['mcp_servers.beatrice_ssh.command']).toBe('node');
@@ -59,16 +41,36 @@ describe('buildAwbCodexMcpServersConfig', () => {
       '--session',
       's1',
     ]);
-    expect(out['mcp_servers.beatrice_issue.command']).toBe('node');
-    expect(out['mcp_servers.beatrice_issue.args']).toEqual([
-      '/opt/awb/cc-mgr/beatrice-helper.cjs',
-    ]);
+  });
+
+  it('只给 beatrice_ssh —— 回连型 bundle 一个都不能下发', async () => {
+    // beatrice_issue 与七个桌面能力代理都要靠 CC_MGR_SOCK + CC_MGR_SESSION_ID
+    // 连回 cc-mgr daemon, codex 的 app-server 桥没有那条反向通道, bundle 起来
+    // 就 exit(1)。实测过: 下发它们只会在会话里留下工具面恒为空的 server。
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const keys = Object.keys(buildAwbCodexMcpServersConfig({ sessionId: 's1' }));
+    const servers = new Set(
+      keys.map((k) => k.split('.')[1]).filter((n): n is string => Boolean(n)),
+    );
+    expect([...servers]).toEqual(['beatrice_ssh']);
+    for (const dead of [
+      'beatrice_issue',
+      'beatrice_memory',
+      'beatrice_browser',
+      'beatrice_computer',
+      'beatrice_host',
+      'beatrice_scheduler',
+      'beatrice_helper',
+      'beatrice_docs',
+    ]) {
+      expect(servers.has(dead)).toBe(false);
+    }
   });
 
   it('--session 跟的是本次会话 id, 不是写死的常量', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const a = buildAwbCodexMcpServersConfig({ sessionId: 'sess-a', workingDir: 'awb://x' });
-    const b = buildAwbCodexMcpServersConfig({ sessionId: 'sess-b', workingDir: 'awb://x' });
+    const a = buildAwbCodexMcpServersConfig({ sessionId: 'sess-a' });
+    const b = buildAwbCodexMcpServersConfig({ sessionId: 'sess-b' });
     expect(a['mcp_servers.beatrice_ssh.args']).toEqual([
       '/opt/awb/cc-mgr/beatrice-ssh.cjs',
       '--session',
@@ -79,47 +81,6 @@ describe('buildAwbCodexMcpServersConfig', () => {
       '--session',
       'sess-b',
     ]);
-  });
-
-  it('makerMemoryEnabled=false 时跳过 beatrice_memory, 其余按开关注入', async () => {
-    isDesktopMcpProxyEnabled.mockImplementation((capability: string) => capability === 'beatrice_browser');
-    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const out = buildAwbCodexMcpServersConfig({
-      sessionId: 's1',
-      workingDir: 'awb://default',
-      makerMemoryEnabled: false,
-    });
-    expect(out['mcp_servers.beatrice_memory.command']).toBeUndefined();
-    expect(out['mcp_servers.beatrice_browser.args']).toEqual([
-      '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
-      '--server',
-      'beatrice_browser',
-    ]);
-  });
-
-  it('makerMemoryEnabled=true 且开关打开时注入 beatrice_memory', async () => {
-    isDesktopMcpProxyEnabled.mockReturnValue(true);
-    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const out = buildAwbCodexMcpServersConfig({
-      sessionId: 's1',
-      workingDir: 'awb://default',
-      makerMemoryEnabled: true,
-    });
-    expect(out['mcp_servers.beatrice_memory.args']).toEqual([
-      '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
-      '--server',
-      'beatrice_memory',
-    ]);
-  });
-
-  it('能力开关按桌面口径工作目录判, 不是翻过的 Server 路径', async () => {
-    isDesktopMcpProxyEnabled.mockReturnValue(false);
-    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    buildAwbCodexMcpServersConfig({ sessionId: 's1', workingDir: 'ssh://box/srv/app' });
-    expect(isDesktopMcpProxyEnabled).toHaveBeenCalledWith(
-      expect.any(String),
-      { sessionId: 's1', workingDir: 'ssh://box/srv/app' },
-    );
   });
 });
 
