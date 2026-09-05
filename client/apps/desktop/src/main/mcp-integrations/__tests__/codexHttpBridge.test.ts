@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getLiziMcpSessionContext } from '@cindy/mcps';
 
@@ -144,6 +146,19 @@ describe('remote injection shared pure functions (R4 P3)', () => {
     expect(result.pathname).toBe('/mcp/cindy_orca');
     expect(result.searchParams.get('session')).toBe('session / 1');
     expect(result.searchParams.get('instance')).toBe('instance?1');
+  });
+});
+
+describe('codexHttpBridge 监听面', () => {
+  // 桥只服务本机 codex 子进程,以及经 SSH remote-forward 在**远端** loopback 落地的
+  // 远端 daemon —— 两者都从 127.0.0.1 进来。对外监听会把这套 MCP 工具面连同它的
+  // bearer token 暴露到局域网,而这里没有任何生产路径需要它。
+  const source = readFileSync(resolve(__dirname, '..', 'codexHttpBridge.ts'), 'utf8');
+
+  it('只绑 loopback', () => {
+    expect(source).toContain("httpServer.listen(0, '127.0.0.1')");
+    expect(source).not.toContain('0.0.0.0');
+    expect(source).not.toContain('192.168.65.');
   });
 });
 
