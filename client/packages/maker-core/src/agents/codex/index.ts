@@ -401,6 +401,12 @@ function buildCodexDeveloperInstructions(parts: {
   ghostRosterPrompt?: string;
   runtimeSystemPrompt?: string;
   makerMemoryIndex?: string;
+  /**
+   * AWB-backed 会话的项目说明(SSH 项目:告诉模型自己的 Read/Write 只作用于 Server
+   * 上的 scratch 目录,项目文件要用 beatrice_ssh)。紧邻 userPrompt 之前,优先级高于
+   * host runtime prompt —— 走错工具的代价是"改不到任何东西但也不报错"。
+   */
+  awbProjectNote?: string;
   userPrompt?: string;
 }): string {
   return [
@@ -410,6 +416,7 @@ function buildCodexDeveloperInstructions(parts: {
     parts.ghostRosterPrompt,
     parts.runtimeSystemPrompt,
     parts.makerMemoryIndex,
+    parts.awbProjectNote,
     parts.userPrompt,
   ]
     .filter((s): s is string => !!s && s.trim().length > 0)
@@ -4695,6 +4702,14 @@ export class CodexAgent extends BaseAgent {
       );
     }
 
+    /**
+     * AWB-backed 会话的 `mcp_servers.*` 扁平配置与 SSH 项目提示,由
+     * `deps.prepareRemoteCodexSession` 在 thread/start 之前填好(见下方调用点)。
+     * 本地会话恒为空 —— 它们的 MCP 走 `host.getSessionMcpConfig` 那条本机桥。
+     */
+    let awbCodexSessionConfig: Record<string, unknown> = {};
+    let awbCodexProjectNote = '';
+
     function currentThreadWorkspaceConfig(): Pick<
       ThreadStartParams,
       | 'approvalPolicy'
@@ -4720,6 +4735,7 @@ export class CodexAgent extends BaseAgent {
             }
           : {}),
         ...(reviewMode ? {} : host.getSessionMcpConfig(opts.sessionInstanceId)),
+        ...awbCodexSessionConfig,
       };
       const shared = {
         approvalPolicy,
@@ -4897,6 +4913,10 @@ export class CodexAgent extends BaseAgent {
     /**
      * proxy 的 registry 注入通道本 thread 是否可用。
      *
+     * AWB-backed 会话一律不可用:那条出口 proxy 起在 Beatrice Server 上、per operator
+     * 一份,桌面的 registry 注入永远到不了它。放行会让产品提示词既不写进
+     * developerInstructions、也没人读走 registry,静默丢失。
+     *
      * 除 host 侧条件外还要求**本 thread 不走 WebSocket**:proxy 的 WS 通道只做 socket
      * 级透传、看不到请求体,registry 注入不会生效。这类 thread 必须改走 codex 原生的
      * developerInstructions 字段(下面 thread/start 与 thread/resume 的
@@ -4908,6 +4928,7 @@ export class CodexAgent extends BaseAgent {
      */
     const isCodexProxyChannelReady = (): boolean =>
       hostUsesCodexProxy
+      && !awbBacked
       && !threadUsesWebSocket
       && typeof this.deps.registerCodexSystemPromptForThread === 'function';
 
@@ -4967,6 +4988,24 @@ export class CodexAgent extends BaseAgent {
     const ghostRosterPrompt = opts.remoteHostId || reviewMode
       ? ''
       : (this.deps.getGhostRosterPrompt?.({ workingDir: opts.workingDir }) ?? '');
+    // AWB-backed 会话的 thread/start 前置:MCP 供给 + ssh_target 绑定 + SSH 项目提示。
+    // 必须在 developerInstructions 拼装与首次 currentThreadWorkspaceConfig() 之前跑完。
+    if (awbBacked) {
+      if (!this.deps.prepareRemoteCodexSession) {
+        throw new Error(
+          'AWB-backed codex session requested but host did not provide prepareRemoteCodexSession',
+        );
+      }
+      const prepared = await this.deps.prepareRemoteCodexSession({
+        sessionId: sid,
+        remoteHostId: opts.remoteHostId ?? AWB_REMOTE_HOST_ID,
+        workingDir: opts.workingDir,
+        makerMemoryEnabled,
+      });
+      assertCurrentHost('awb codex session prepare');
+      awbCodexSessionConfig = prepared.config ?? {};
+      awbCodexProjectNote = prepared.developerInstructionsAppend ?? '';
+    }
     const developerInstructions = buildCodexDeveloperInstructions({
       makerMemoryRules,
       contactsRules,
@@ -4974,6 +5013,7 @@ export class CodexAgent extends BaseAgent {
       runtimeSystemPrompt: this.deps.runtimeConfig.systemPrompt,
       makerMemoryIndex,
       userPrompt: reviewMode ? undefined : opts.userPrompt,
+      awbProjectNote: awbCodexProjectNote,
     });
     const useProxyChannel = isCodexProxyChannelReady();
     let threadId: string;

@@ -603,6 +603,26 @@ export interface AgentDeps {
   getRemoteCodexTransport?: (remoteHostId: string) => import('./codex/app-server/transport.js').Transport;
 
   /**
+   * Codex 专用:AWB-backed 会话(`awb://` 工作区与 `ssh://` 项目)在 thread/start 前
+   * 的一次性准备。`getRemoteCodexTransport` 是字节级、拿不到 per-session 上下文,
+   * 而 MCP 供给、SSH 工具绑定、SSH 项目系统提示这三件事都要 sessionId + workingDir,
+   * 所以单开这个钩子 —— 它是 codex 侧对标 Claude `openAwbCcQueryFactory` 的位置。
+   *
+   * 返回的 `config` 按 codex 的扁平点号键(`mcp_servers.<name>.command` /
+   * `.args`)合进 `ThreadStartParams.config`;`developerInstructionsAppend` 追加到
+   * 产品提示词末尾。host 实现内部还会做 `ssh_target_set` 绑定等副作用。
+   *
+   * 失败必须抛 —— 拿不到 MCP 供给的 codex 会话在 SSH 项目上是功能性失效
+   * (模型会在 Server 的空 scratch 目录里 Read/Write 然后报告成功)。
+   */
+  prepareRemoteCodexSession?: (args: {
+    sessionId: string;
+    remoteHostId: string;
+    workingDir: string;
+    makerMemoryEnabled: boolean;
+  }) => Promise<{ config?: Record<string, unknown>; developerInstructionsAppend?: string }>;
+
+  /**
    * Codex 专用:读**这个 thread 本次实际出口**的出站代理路径判定,用于把「后端不可达」
    * 的通用猜测换成实测事实(走了哪个代理 / 确认直连 / 配了但用不了 / 判定没问出来)。
    *
