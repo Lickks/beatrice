@@ -378,9 +378,32 @@ this file lives only on 10.0.9.227, not in the Server scratch workspace
 
 实测发现并修掉的三个真缺陷：
 
-1. **codex 下发了八个必然起不来的 MCP server**（`beatrice_issue` + 七个桌面能力代理）。它们是回连型 bundle，要靠 `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon，而 codex 的 app-server 桥没有反向通道，bundle 当场 `exit(1)`，会话里留下工具面恒为空的 server。按 cc-mgr 自己的既有裁决摘掉，只留 `beatrice_ssh`。连带修掉 Maker Memory 的三重错（提示词注入了、工具面没有、原生 memories 还被关掉 → 该类会话彻底没有任何记忆）。
+1. **codex 下发了八个必然起不来的 MCP server**（`beatrice_issue` + 七个桌面能力代理）。它们是回连型 bundle，要靠 `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon，而 codex 的 app-server 桥没有反向通道，bundle 当场 `exit(1)`，会话里留下工具面恒为空的 server。**已按 Claude 的做法补齐回连通道让它们真的能用**，见下节。
 2. **`@` 扫描看不到 `.codex` / `.agents`**。客户端白名单其实是对的，但它只兜 `fs_list` BFS 那条 fallback；真正跑的是 `fs_tree` 快路，可见性由服务端决定，而服务端只放 `.claude`。
 3. **`isAwbBackedSession` 对 `awb://` 与 `ssh://` 不对称**：后者按 workingDir 判，前者只认 `remoteHostId`，调用方漏带就整条会话被当成本机。
+
+### 6. codex 的桌面能力回连通道（2026-09-05）
+
+缺的不是那条链本身，而是链上的两环。Claude 的链路是：desktop 把 stdio 配置塞进 `query/start` → cc-mgr daemon 给回连型 bundle 注入 `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` → bundle 连回同一个 unix socket → daemon 按 sessionId 找到 attached desktop 做 reverse-RPC。codex 的 thread 跑在官方 app-server 里，daemon 名下没有对应的 SDK 会话（`session/attach` 直接 `SESSION_NOT_FOUND`），于是既没有路由、也没人注 env。
+
+补法：
+
+- cc-mgr 新增 `callback/attach`（bundle 版本 0.0.26）：只登记 `attachedCtxBySession` 路由，不碰 registry、不建会话、不发 query 事件，并把 daemon 侧算好的整份回连 env 返回给调用方。
+- 桌面在 codex 会话开场时单开一条 `/cc-mgr` WS 调它，把 env 按 codex 的扁平点号键写进 `ThreadStartParams.config` 的 `mcp_servers.<name>.env`（codex 原生支持）。
+- 回连坐标仍然只有 daemon 算一次（`buildCallbackEnv`），两个引擎共用，不各写一份。
+
+可行性的关键是 codex 的 bwrap 把整个 `personal_root` 绑进沙箱，`state/ccmgr/<op>.sock` 在里面够得到。
+
+本机 lab 实测（账号 marcus，走真实 composer 路径）：
+
+```
+PASS X1  codex 会话的工具面上出现桌面能力 MCP — 9/9: beatrice_ssh beatrice_issue
+         beatrice_memory beatrice_browser beatrice_computer beatrice_host
+         beatrice_scheduler beatrice_helper beatrice_docs
+PASS X2  beatrice_memory 真能写进桌面的记忆库并读回来 — 记忆写入 + 检索命中
+```
+
+X2 是整条链的端到端证据：文件真的落到了桌面 userData 下的 `maker-memory/<scope>/project_e2e-cap-probe.md`，不是回声。Maker Memory 随之恢复，归一后的 flag 经 `prepareRemoteCodexSession` 决定注不注 `beatrice_memory` 的工具面 —— 与提示词侧注不注 rules + `MEMORY.md` 索引同源同值。
 
 **D1 一度被判为缺陷，复验后不成立 —— 是测试脚手架走错了发送路径。**
 
@@ -398,6 +421,6 @@ this file lives only on 10.0.9.227, not in the Server scratch workspace
 
 **踩到的坑记在这里**：走 `input.enqueue` 时 `createOpts` 必须带 `providerId: 'awb-server'`。漏掉会让新会话按另一种凭证形态去要共享的 `remote:awb` host，触发 host 重启协调，被已挂载的会话挡住并报 `LAZY_CREATE_FAILED: Cannot switch Codex credential mode`。渲染层始终带这个字段，所以产品路径不会踩到。
 
-### 6. 只能在本机验的部分
+### 7. 只能在本机验的部分
 
 MCP 供给、`ssh_target_set` 绑定、扁平键被 codex daemon 吃下去这三条已由「实机验收」覆盖。仍未实机验的只剩两处：`send_gate` 拒发时 codex 客户端看到的错误形态（要把某个 operator 的额度打满才触发得到），以及桌面 Electron UI 上的完整八步走查（本轮走的是协议层直连，发的字节与桌面一致，但没点过界面）。
