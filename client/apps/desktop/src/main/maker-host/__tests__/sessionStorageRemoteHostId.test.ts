@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   updateSet: null as Record<string, unknown> | null,
   updateReturning: [] as Array<{ id: string }>,
   whereCalled: false,
+  selectRows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('../../localDb/client/current.js', () => ({
@@ -25,6 +26,11 @@ vi.mock('../../localDb/client/current.js', () => ({
           h.captured = row;
           return Promise.resolve();
         },
+      }),
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: async () => h.selectRows }),
+        }),
       }),
       update: () => ({
         set: (patch: Record<string, unknown>) => {
@@ -154,6 +160,76 @@ describe('DesktopSessionStorage.create workingDir 规范化', () => {
     });
     expect(h.captured?.workingDir).toBe('D:/repo/project');
     expect(created.workDir).toBe('D:/repo/project');
+  });
+});
+
+/**
+ * sdk_session_id 这一列在两种引擎下装的是两样东西:
+ *   - Claude: `awb:<serverSessionId>`,桌面 ↔ Server session 行的持久绑定,被
+ *     live SDK uuid 覆盖会打断 compact(Server session 为空 → no_resume)。
+ *   - Codex: thread id,冷启动 resume 全靠它;`awb:` 绑定优先会让它永远写不进去。
+ * 两种工作目录(`awb://` 工作区与 `ssh://` 项目)各留一条 —— 按 remoteHostId 比
+ * 'awb' 会把 SSH 项目整类漏掉。
+ */
+describe('DesktopSessionStorage.update sdkSessionId', () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: 's1',
+    title: 't',
+    workingDir: 'awb://myws',
+    workspaceKind: 'project',
+    model: 'claude',
+    effort: 'high',
+    permissionMode: 'ask',
+    fastMode: false,
+    status: 'active',
+    source: 'desktop',
+    sdkSessionId: 'awb:server-sess-1',
+    agentKind: 'cc',
+    parentSessionId: null,
+    remoteHostId: 'awb',
+    createdAt: 1,
+    updatedAt: 1,
+    ...over,
+  });
+
+  beforeEach(() => {
+    h.updateSet = null;
+  });
+
+  it('Claude + awb:// 工作区: 保留 awb: 绑定, 不写 SDK uuid', async () => {
+    h.selectRows = [row({})];
+    await new DesktopSessionStorage().update('s1', { sdkSessionId: 'uuid-from-sdk' });
+    expect(h.updateSet).not.toHaveProperty('sdkSessionId');
+  });
+
+  it('Claude + ssh:// 项目 (remoteHostId 是真实 host id): 同样保留 awb: 绑定', async () => {
+    h.selectRows = [row({ workingDir: 'ssh://box/srv/app', remoteHostId: 'box' })];
+    await new DesktopSessionStorage().update('s1', { sdkSessionId: 'uuid-from-sdk' });
+    expect(h.updateSet).not.toHaveProperty('sdkSessionId');
+  });
+
+  it('Codex + awb:// 工作区: threadId 必须落库, 不被 awb: 绑定挡住', async () => {
+    h.selectRows = [row({ agentKind: 'codex' })];
+    await new DesktopSessionStorage().update('s1', { sdkSessionId: 'thread-uuid' });
+    expect(h.updateSet?.sdkSessionId).toBe('thread-uuid');
+  });
+
+  it('Codex + ssh:// 项目: threadId 同样落库', async () => {
+    h.selectRows = [row({ agentKind: 'codex', workingDir: 'ssh://box/srv/app', remoteHostId: 'box' })];
+    await new DesktopSessionStorage().update('s1', { sdkSessionId: 'thread-uuid' });
+    expect(h.updateSet?.sdkSessionId).toBe('thread-uuid');
+  });
+
+  it('本机 Claude 会话: 照常写入', async () => {
+    h.selectRows = [row({ workingDir: '/repo', remoteHostId: null, sdkSessionId: 'old-uuid' })];
+    await new DesktopSessionStorage().update('s1', { sdkSessionId: 'new-uuid' });
+    expect(h.updateSet?.sdkSessionId).toBe('new-uuid');
+  });
+
+  it('重新写入一个 awb: 绑定不被挡(换绑 Server session 行)', async () => {
+    h.selectRows = [row({})];
+    await new DesktopSessionStorage().update('s1', { sdkSessionId: 'awb:server-sess-2' });
+    expect(h.updateSet?.sdkSessionId).toBe('awb:server-sess-2');
   });
 });
 

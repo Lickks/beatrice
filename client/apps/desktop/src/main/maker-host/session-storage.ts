@@ -13,6 +13,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 
 import { dbToMakerAgentKind, makerToDbAgentKind } from '../../shared/agentKindConversion.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 
 import type {
   AgentKind,
@@ -132,16 +133,25 @@ export class DesktopSessionStorage implements SessionStorage {
     if (patch.title !== undefined) updateFields.title = patch.title;
     if (patch.model !== undefined) updateFields.model = patch.model;
     if (patch.sdkSessionId !== undefined) {
-      // AWB remote sessions store `awb:<serverSessionId>` in sdk_session_id as the
-      // durable desktop→Server binding. maker-core also emits the live Claude SDK
-      // uuid on `session_id` events — that uuid is Server `resume_id`, NOT this
-      // column. Overwriting the binding with the Claude uuid broke compact
-      // (ensureAwbServerSession lost the mapping → empty Server session → no_resume).
+      // AWB-backed 会话的 sdk_session_id 存 `awb:<serverSessionId>` —— 桌面 session
+      // 与 Server session 行的持久绑定(attachAwbServerSession 写入,与 agentKind 无关)。
+      //
+      // Claude:maker-core 还会在 `session_id` 事件里给出 live SDK uuid,那是 Server
+      // 的 resume_id、不是这一列。用它覆盖绑定会打断 compact(ensureAwbServerSession
+      // 丢掉映射 → Server session 为空 → no_resume),所以保留绑定。
+      //
+      // Codex:这一列存的是 thread id,冷启动 resume 全靠它。绑定优先会让 threadId
+      // 永远写不进去,下次开会话只能从头开始 —— 所以 codex 一律写入。
+      //
+      // 判据走 isAwbBackedSession 而不是比 host id:`ssh://` 项目的 remoteHostId 是
+      // 真实 ssh host id,按 host id 判会把这一整类漏掉,Claude 的 awb: 绑定照样被
+      // SDK uuid 覆盖。
       const current = await this.get(id);
       const existingId = current?.sdkSessionId;
       const nextId = patch.sdkSessionId;
       const preserveAwbBinding =
-        current?.remoteHostId === 'awb' &&
+        current?.agentKind === 'claude-code' &&
+        isAwbBackedSession(current.workDir, current.remoteHostId) &&
         typeof existingId === 'string' &&
         existingId.startsWith('awb:') &&
         typeof nextId === 'string' &&

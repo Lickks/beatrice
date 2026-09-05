@@ -17,6 +17,7 @@ import {
   CodexAgent,
   configureDefaultImageResizer,
   type AutoReviewRequest,
+  type CodexAppServerTransport,
   type McpProvider,
 } from '@cindy/maker-core';
 import {
@@ -74,7 +75,7 @@ import { resolveSessionCcDebugFile } from '../logger.js';
 import { resetProviderModelAutoRefreshCooldowns } from './provider-model-auto-refresh.js';
 import { createSshDaemonTransport } from './codex-remote-transport.js';
 import { createAwbCodexTransport } from './awb-codex-transport.js';
-import { resolveAwbCodexProxyActive } from './codex-cc.js';
+import { openAwbCodexSession, resolveAwbCodexProxyActive } from './codex-cc.js';
 import { getRemoteSshPool } from '../remote-ssh/index.js';
 import { getRemoteAgentProxyEnv, reconcileCodexAgentProxyEnv } from '../remote-ssh/agent-proxy.js';
 import { openCcManagerSession } from './cc-manager-client.js';
@@ -475,6 +476,58 @@ export function isAwbCodexRemoteHost(remoteHostId: string): boolean {
 export async function resolveCodexRemoteProxyActive(remoteHostId: string): Promise<boolean> {
   if (!isAwbCodexRemoteHost(remoteHostId)) return false;
   return resolveAwbCodexProxyActive();
+}
+
+/**
+ * `deps.getRemoteCodexTransport` 的实现: 给 session 标了 remoteHostId 的,
+ * CodexAgent 通过这个钩子拿远端 transport。两条路由(判据见 isAwbCodexRemoteHost):
+ *   - AWB-backed (awb:// 工作区, 或产品模式下的任何 ssh://project):
+ *     Beatrice Server 的 /codex-app-server WS 桥(契约 §4), createAwbCodexTransport。
+ *   - 上游原生 SSH remote host(非产品模式): ConnectionPool (remote-ssh feature 起的)
+ *     管的 RemoteHost + SshDaemonTransport, 逻辑不变。
+ * 远端机器没在 pool / 未连接 → 抛错, CodexAgent 把它当 startSession 失败传上去。
+ *
+ * 提到模块级(而不是留在 getMaker 的 deps 字面量里)是为了让这条分流本身可测:
+ * 判据被改回只比 host id 时, SSH 项目会 100% 落进查不到的 pool, 而只测
+ * `isAwbCodexRemoteHost` 抓不到"闭包里另写了一份判据"。
+ */
+export function createRemoteCodexTransport(remoteHostId: string): CodexAppServerTransport {
+  if (isAwbCodexRemoteHost(remoteHostId)) {
+    return createAwbCodexTransport({ logger: desktopMakerLogger });
+  }
+  const remoteHost = getRemoteSshPool().get(remoteHostId);
+  if (!remoteHost) {
+    throw new Error(
+      `remote SSH host "${remoteHostId}" not found in pool — connect it first under Settings → Remote`,
+    );
+  }
+  if (remoteHost.getStatus() !== 'ready') {
+    throw new Error(
+      `remote SSH host "${remoteHostId}" is not connected (status=${remoteHost.getStatus()}) — connect it under Settings → Remote first`,
+    );
+  }
+  return createSshDaemonTransport({
+    remoteHost,
+    logger: desktopMakerLogger,
+    // 「Agent 流量走本地 Proxy」: pref 开启时先建 SSH 反向隧道 + 对账
+    // codex daemon 的 env marker (漂移 → 重写 + 重启 daemon), 然后才让
+    // transport 探活/拉起 daemon。pref 关闭时 reconcile 是幂等 no-op。
+    beforeDaemonProbe: async () => {
+      // markerChanged && !daemonRestarted = 旧 daemon 活着跑旧 env —
+      // 继续 probe 会 attach 到 stale daemon, UI 报 tunnel active 而
+      // codex 流量走旧路由 (codex R10 P1): 按 bootstrap 失败抛出, 让
+      // session start 显式报错, 而不是静默复用。
+      // deferredForLiveTurn (host 上有别的 turn 在跑) 则放行 attach:
+      // 这正是「不 mid-turn 杀 daemon」的代价 — 新 session 暂用旧
+      // env, turn-done 挂钩补刀后自愈。
+      const reconciled = await reconcileCodexAgentProxyEnv(remoteHost);
+      if (reconciled.markerChanged && !reconciled.daemonRestarted) {
+        throw new Error(
+          'codex daemon survived pkill after agent-proxy env change; refusing to attach the stale daemon (retry or restart the host)',
+        );
+      }
+    },
+  });
 }
 /**
  * 桌面 MCP providers 的模块级引用 —— 供 ensureCodexMcpBridgeStartedForRemote()
@@ -1430,9 +1483,12 @@ export function getMaker(): Maker {
             // remote host 是对的(那条 proxy 概念还没搬过去), 但对 AWB 是错的:
             // AWB 下 codex 的出口 proxy per-operator 起在 Server 上(§4.5 决策 3),
             // 硬按 false 会让 maker-core 侧 `!remoteHostId` 那个旧判断即使去掉也是
-            // no-op —— 桌面这边先把它按死了。这里只查"活不活"这一个布尔值, 不拼
-            // `-c model_providers.*` 参数(那些到不了远端 daemon, extraArgs 在远程
-            // transport 分支整段不消费, 必须由 Server spawn 时写进 config.toml)。
+            // no-op —— 桌面这边先把它按死了。这里只查"活不活"这一个布尔值。
+            //
+            // extraArgs 留空是因为 spawn 参数属于**起进程**那一侧: 远端 daemon 由
+            // Server 拉起, 桌面这次调用根本不在同一台机器上。per-session 的配置
+            // (MCP 供给等)走 `prepareRemoteCodexSession` → `ThreadStartParams.config`
+            // 的扁平点号键下发, 不经 config.toml、也不经 spawn 参数。
             const codexProxyActive = await resolveCodexRemoteProxyActive(ctx.remoteHostId);
             return {
               extraArgs: [],
@@ -1647,50 +1703,24 @@ export function getMaker(): Maker {
         // 详见 AgentDeps.getMcpToolApprovalPolicy。
         getMcpToolApprovalPolicy: getDesktopMcpToolApprovalPolicy,
         getMcpToolApprovalPresentation: getDesktopMcpToolApprovalPresentation,
-        // 远端 Codex: 给 session 标 remoteHostId 的, CodexAgent 通过这个钩子拿远端
-        // transport。两条路由(判据见 isAwbCodexRemoteHost, 抄 remote-claude-route.ts):
-        //   - AWB-backed (awb:// 工作区, 或产品模式下的任何 ssh://project):
-        //     Beatrice Server 的 /codex-app-server WS 桥(契约 §4), createAwbCodexTransport。
-        //   - 上游原生 SSH remote host(非产品模式): ConnectionPool (remote-ssh
-        //     feature 起的) 管的 RemoteHost + SshDaemonTransport, 逻辑不变。
-        // 远端机器没在 pool / 未连接 → 抛错, CodexAgent 把它当 startSession 失败传上去。
-        getRemoteCodexTransport: (remoteHostId) => {
-          if (isAwbCodexRemoteHost(remoteHostId)) {
-            return createAwbCodexTransport({ logger: desktopMakerLogger });
-          }
-          const remoteHost = getRemoteSshPool().get(remoteHostId);
-          if (!remoteHost) {
+        getRemoteCodexTransport: createRemoteCodexTransport,
+        // AWB-backed codex 会话在 thread/start 之前的一次性准备(MCP 供给 +
+        // ssh_target 绑定 + SSH 项目提示)。判据用 isAwbBackedSession, 与 maker-core
+        // 侧算 awbBacked 的口径逐字一致(remoteHostId='awb' 或 ssh:// 工作目录);
+        // 判成非 AWB 说明两侧口径漂了, 直接抛而不是静默交一份空配置 —— 没有 MCP
+        // 供给的 SSH 项目会话是功能性失效(模型在空 scratch 目录里改文件然后报成功)。
+        prepareRemoteCodexSession: async ({
+          sessionId,
+          remoteHostId,
+          workingDir,
+          makerMemoryEnabled,
+        }) => {
+          if (!isAwbBackedSession(workingDir, remoteHostId)) {
             throw new Error(
-              `remote SSH host "${remoteHostId}" not found in pool — connect it first under Settings → Remote`,
+              `prepareRemoteCodexSession called for a non-AWB-backed session (remoteHostId="${remoteHostId}", workingDir="${workingDir}")`,
             );
           }
-          if (remoteHost.getStatus() !== 'ready') {
-            throw new Error(
-              `remote SSH host "${remoteHostId}" is not connected (status=${remoteHost.getStatus()}) — connect it under Settings → Remote first`,
-            );
-          }
-          return createSshDaemonTransport({
-            remoteHost,
-            logger: desktopMakerLogger,
-            // 「Agent 流量走本地 Proxy」: pref 开启时先建 SSH 反向隧道 + 对账
-            // codex daemon 的 env marker (漂移 → 重写 + 重启 daemon), 然后才让
-            // transport 探活/拉起 daemon。pref 关闭时 reconcile 是幂等 no-op。
-            beforeDaemonProbe: async () => {
-              // markerChanged && !daemonRestarted = 旧 daemon 活着跑旧 env —
-              // 继续 probe 会 attach 到 stale daemon, UI 报 tunnel active 而
-              // codex 流量走旧路由 (codex R10 P1): 按 bootstrap 失败抛出, 让
-              // session start 显式报错, 而不是静默复用。
-              // deferredForLiveTurn (host 上有别的 turn 在跑) 则放行 attach:
-              // 这正是「不 mid-turn 杀 daemon」的代价 — 新 session 暂用旧
-              // env, turn-done 挂钩补刀后自愈。
-              const reconciled = await reconcileCodexAgentProxyEnv(remoteHost);
-              if (reconciled.markerChanged && !reconciled.daemonRestarted) {
-                throw new Error(
-                  'codex daemon survived pkill after agent-proxy env change; refusing to attach the stale daemon (retry or restart the host)',
-                );
-              }
-            },
-          });
+          return openAwbCodexSession({ sessionId, workingDir, makerMemoryEnabled });
         },
       });
 

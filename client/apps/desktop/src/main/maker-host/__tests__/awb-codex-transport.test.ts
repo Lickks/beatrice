@@ -241,6 +241,76 @@ describe('工作目录翻译 (thread/start · thread/resume)', () => {
     ]);
   });
 
+  it('runtimeWorkspaceRoots 里的桌面绝对路径原样透传, 不当工作区名解析', async () => {
+    // 无条件翻的后果是静默走错分支:`/home/dev/ref` 会被取最后一段当工作区名,
+    // 解析成 `/data/operators/.../ref` —— 不报错, 直接指到另一个目录。
+    const t = createAwbCodexTransport({ logger: makeLogger() as never });
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
+    latestSocket().open();
+
+    await t.writeLine(
+      JSON.stringify({
+        id: 2,
+        method: 'thread/start',
+        params: {
+          cwd: 'awb://a',
+          runtimeWorkspaceRoots: ['awb://a', '/home/dev/ref', 'C:\\Users\\dev\\ref'],
+        },
+      }),
+    );
+    const sent = JSON.parse(latestSocket().sent.at(-1)!);
+    expect(sent.params.runtimeWorkspaceRoots).toEqual([
+      '/data/operators/marcus/workspaces/a',
+      '/home/dev/ref',
+      'C:\\Users\\dev\\ref',
+    ]);
+  });
+
+  it('params.config 里作为 object key 出现的工作目录也翻 (awb:// 与 ssh:// 各一条)', async () => {
+    // maker-core 的 readonlyReferencesConfig 用 `{ [工作目录]: {...} }` 描述可写范围。
+    // key 留在桌面口径 → codex 匹配不上任何真实路径, 整个 profile 的可写范围落空。
+    const t = createAwbCodexTransport({ logger: makeLogger() as never });
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));
+    latestSocket().open();
+
+    await t.writeLine(
+      JSON.stringify({
+        id: 2,
+        method: 'thread/start',
+        params: {
+          cwd: 'awb://a',
+          config: {
+            'permissions.readonly_references': {
+              filesystem: {
+                ':root': 'read',
+                'awb://a': { '.': 'write', '.git': 'read' },
+                'ssh://box/srv/app': { '.': 'write' },
+              },
+            },
+            'mcp_servers.beatrice_ssh.command': 'node',
+            'mcp_servers.beatrice_ssh.args': ['/opt/awb/cc-mgr/beatrice-ssh.cjs', '--session', 's1'],
+          },
+        },
+      }),
+    );
+    const fs = JSON.parse(latestSocket().sent.at(-1)!).params.config[
+      'permissions.readonly_references'
+    ].filesystem;
+    expect(fs['/data/operators/marcus/workspaces/a']).toEqual({ '.': 'write', '.git': 'read' });
+    expect(fs['/data/operators/marcus/workspaces/ssh-scratch']).toEqual({ '.': 'write' });
+    expect(fs['awb://a']).toBeUndefined();
+    expect(fs['ssh://box/srv/app']).toBeUndefined();
+    // 非路径的配置键与哨兵一律原样保留。
+    expect(fs[':root']).toBe('read');
+    const config = JSON.parse(latestSocket().sent.at(-1)!).params.config;
+    expect(config['mcp_servers.beatrice_ssh.command']).toBe('node');
+    expect(config['mcp_servers.beatrice_ssh.args']).toEqual([
+      '/opt/awb/cc-mgr/beatrice-ssh.cjs',
+      '--session',
+      's1',
+    ]);
+  });
+
   it('连接就绪前排队的帧也翻 (thread/start 常在 connecting 阶段就发出)', async () => {
     const t = createAwbCodexTransport({ logger: makeLogger() as never });
     await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBe(1));

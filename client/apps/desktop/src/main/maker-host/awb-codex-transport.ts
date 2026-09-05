@@ -33,6 +33,7 @@
 
 import { readAwbSessionCredentials } from '../awb/store.js';
 import { refreshAwbSession } from '../awb/controlPlane.js';
+import { isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { resolveAwbWorkspacePath } from './awb-cc.js';
 
 import type {
@@ -83,12 +84,40 @@ const WORKDIR_STRING_FIELDS = ['cwd'] as const;
 const WORKDIR_ARRAY_FIELDS = ['runtimeWorkspaceRoots', 'cwds'] as const;
 
 /**
+ * 只翻**桌面口径**的工作目录（`awb://<ws>[/rel]` 与 `ssh://host/dir`），其余原样透传。
+ *
+ * 两个前缀都要判：只判 `awb://` 会把 SSH 项目整类漏掉。反过来无条件翻也是错的 ——
+ * `runtimeWorkspaceRoots` 里混着用户加的桌面绝对路径（本机参考目录），
+ * `resolveAwbWorkspacePath` 会把 `/home/dev/ref` 的最后一段当工作区名解析成
+ * `/data/operators/awb/workspaces/ref`，不报错，直接指到另一个目录。
+ */
+async function translateWorkdir(value: string): Promise<string> {
+  return isAwbBackedWorkdir(value) ? resolveAwbWorkspacePath(value) : value;
+}
+
+/**
+ * `params.config` 里工作目录是作为 **object key** 出现的：codex 的
+ * `permissions.<profile>.filesystem` 用 `{ [工作目录]: { '.': 'write', … } }` 描述可写
+ * 范围（maker-core 的 `readonlyReferencesConfig`）。key 留在桌面口径，codex 匹配不上
+ * 任何真实路径，整个 profile 的可写范围落空。
+ *
+ * 只翻本身就是工作目录的 key，所以 `mcp_servers.beatrice_ssh.command` 这类扁平配置键
+ * 原样保留。
+ */
+async function translateWorkdirKeys(value: unknown): Promise<unknown> {
+  if (Array.isArray(value)) return Promise.all(value.map(translateWorkdirKeys));
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const translatedKey = isAwbBackedWorkdir(key) ? await resolveAwbWorkspacePath(key) : key;
+    out[translatedKey] = await translateWorkdirKeys(child);
+  }
+  return out;
+}
+
+/**
  * 把一行出站 NDJSON 里的工作目录字段从桌面口径翻成 Server 上的真实绝对路径。
  * 没有 params、解析不出 JSON、或一个路径字段都没有，就原样返回。
- *
- * `resolveAwbWorkspacePath` 同时吃 `awb://<ws>[/rel]` 与 `ssh://host/dir`（后者会先
- * 确保 scratch 工作区存在），所以 SSH 项目与 AWB 项目走同一条路 —— 只判 `awb://`
- * 会把 SSH 项目整类漏掉。
  */
 export async function translateWorkdirLine(line: string): Promise<string> {
   let frame: unknown;
@@ -108,7 +137,7 @@ export async function translateWorkdirLine(line: string): Promise<string> {
   let changed = false;
   for (const key of WORKDIR_STRING_FIELDS) {
     if (typeof p[key] === 'string') {
-      p[key] = await resolveAwbWorkspacePath(p[key] as string);
+      p[key] = await translateWorkdir(p[key] as string);
       changed = true;
     }
   }
@@ -116,7 +145,7 @@ export async function translateWorkdirLine(line: string): Promise<string> {
     const arr = p[key];
     if (Array.isArray(arr)) {
       p[key] = await Promise.all(
-        arr.map((r) => (typeof r === 'string' ? resolveAwbWorkspacePath(r) : r)),
+        arr.map((r) => (typeof r === 'string' ? translateWorkdir(r) : r)),
       );
       changed = true;
     }
@@ -128,10 +157,14 @@ export async function translateWorkdirLine(line: string): Promise<string> {
       perCwd.map(async (entry) => {
         if (!entry || typeof entry !== 'object') return entry;
         const e = entry as Record<string, unknown>;
-        if (typeof e.cwd === 'string') e.cwd = await resolveAwbWorkspacePath(e.cwd);
+        if (typeof e.cwd === 'string') e.cwd = await translateWorkdir(e.cwd);
         return e;
       }),
     );
+    changed = true;
+  }
+  if (p.config && typeof p.config === 'object') {
+    p.config = await translateWorkdirKeys(p.config);
     changed = true;
   }
   return changed ? JSON.stringify(frame) : line;

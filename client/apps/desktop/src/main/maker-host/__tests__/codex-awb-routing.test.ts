@@ -19,11 +19,33 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 
 const resolveAwbCodexProxyActive = vi.fn(async () => true);
+const openAwbCodexSession = vi.fn(async () => ({ config: {}, developerInstructionsAppend: '' }));
 vi.mock('../codex-cc.js', () => ({
   resolveAwbCodexProxyActive: () => resolveAwbCodexProxyActive(),
+  openAwbCodexSession: (opts: unknown) => openAwbCodexSession(opts as never),
+}));
+
+// 分流的两个出口各换成哨兵, 断言"这次走的是哪一条"而不是真的去连谁。
+const createAwbCodexTransport = vi.fn(() => ({ kind: 'awb' }));
+vi.mock('../awb-codex-transport.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createAwbCodexTransport: () => createAwbCodexTransport(),
+}));
+
+const createSshDaemonTransport = vi.fn(() => ({ kind: 'ssh' }));
+vi.mock('../codex-remote-transport.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createSshDaemonTransport: () => createSshDaemonTransport(),
+}));
+
+const sshPoolGet = vi.fn((_id: string): { getStatus: () => string } | undefined => undefined);
+vi.mock('../../remote-ssh/index.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getRemoteSshPool: () => ({ get: sshPoolGet }),
 }));
 
 import {
+  createRemoteCodexTransport,
   isAwbCodexRemoteHost,
   markCodexThreadAwbBacked,
   clearCodexThreadAwbBacked,
@@ -62,6 +84,61 @@ describe('isAwbCodexRemoteHost (getRemoteCodexTransport 分流判据)', () => {
   it('ssh://project 会话(remoteHostId 是真实 ssh host id) + 产品模式关 → 落回 SSH pool', () => {
     withProductMode(false, () => {
       expect(isAwbCodexRemoteHost('my-remote-box')).toBe(false);
+    });
+  });
+});
+
+/**
+ * 只测 `isAwbCodexRemoteHost` 抓不到"闭包里另写了一份判据"——判据函数留着不动、
+ * `getRemoteCodexTransport` 里改成单判 host id,照样全绿而 SSH 项目 100% 落进
+ * 查不到的 pool。所以这里测的是**分流本身**:哪一条 transport 被造出来。
+ */
+describe('createRemoteCodexTransport (getRemoteCodexTransport 的实现)', () => {
+  beforeEach(() => {
+    createAwbCodexTransport.mockClear();
+    createSshDaemonTransport.mockClear();
+    sshPoolGet.mockReset();
+    sshPoolGet.mockReturnValue(undefined);
+  });
+
+  it("awb:// 工作区会话 (remoteHostId='awb') → AWB WS 桥, 不碰 SSH pool", () => {
+    withProductMode(true, () => {
+      expect(createRemoteCodexTransport('awb')).toEqual({ kind: 'awb' });
+    });
+    expect(createAwbCodexTransport).toHaveBeenCalledTimes(1);
+    expect(sshPoolGet).not.toHaveBeenCalled();
+  });
+
+  it('产品模式下的 ssh://project 会话 → 同样走 AWB WS 桥, 不查 pool', () => {
+    // 判据被改回单判 isAwbRemoteHostId 时这条必红:会落进 pool、查不到直接抛
+    // 「not found in pool」—— 产品模式的 SSH host 配置在 Server 侧, 本机 pool 里没有。
+    withProductMode(true, () => {
+      expect(createRemoteCodexTransport('my-remote-box')).toEqual({ kind: 'awb' });
+    });
+    expect(createAwbCodexTransport).toHaveBeenCalledTimes(1);
+    expect(sshPoolGet).not.toHaveBeenCalled();
+  });
+
+  it('非产品模式的真实 SSH remote host → 走 pool 里的 SshDaemonTransport', () => {
+    sshPoolGet.mockReturnValue({ getStatus: () => 'ready' });
+    withProductMode(false, () => {
+      expect(createRemoteCodexTransport('my-remote-box')).toEqual({ kind: 'ssh' });
+    });
+    expect(sshPoolGet).toHaveBeenCalledWith('my-remote-box');
+    expect(createAwbCodexTransport).not.toHaveBeenCalled();
+  });
+
+  it('非产品模式 + 机器不在 pool 里 → fail-loud, 不静默降级到 AWB 桥', () => {
+    withProductMode(false, () => {
+      expect(() => createRemoteCodexTransport('my-remote-box')).toThrow(/not found in pool/);
+    });
+    expect(createAwbCodexTransport).not.toHaveBeenCalled();
+  });
+
+  it('非产品模式 + 机器没连上 → fail-loud', () => {
+    sshPoolGet.mockReturnValue({ getStatus: () => 'connecting' });
+    withProductMode(false, () => {
+      expect(() => createRemoteCodexTransport('my-remote-box')).toThrow(/is not connected/);
     });
   });
 });

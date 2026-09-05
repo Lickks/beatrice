@@ -76,7 +76,9 @@ export async function resolveRemoteClaudeRoute(opts: {
   //   - loopback env → REMOTE_COMPAT_MODE_UNSUPPORTED
   // AWB must NOT be treated as an XD-gateway session. Match either:
   //   - providerId === 'awb-server' (canonical createOpts / catalog id), or
-  //   - remoteHostId === 'awb' (durable session row; older rows may lack providerId)
+  //   - isAwbRemoteHostId(remoteHostId) (durable session row; older rows may lack
+  //     providerId), or any remote host at all in product mode — an `ssh://` project's
+  //     host id is a real ssh host, and it is AWB-backed just the same.
   // Return a non-null placeholder route so those guards are skipped; the desktop's
   // AWB remoteCcQueryFactory blanks env and maps cwd to the Server-side path.
   // The daemon inherits the Server container's gateway config (--no-strip-env).
