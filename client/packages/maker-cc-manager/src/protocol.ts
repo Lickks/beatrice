@@ -62,6 +62,12 @@
  * 所以必须 bump 让桌面触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
  *
  * 0.0.25: captureFileChanges(见 v5)。
+ *
+ * 0.0.26: 增加 callback/attach —— 只登记回连路由、不建 SDK 会话。codex 会话
+ * 的 agent 跑在另一个 daemon(官方 app-server)上,本 daemon 名下没有它的
+ * session,但节点上的回连型 bundle 仍然连本 socket。旧 daemon 不认这个方法,
+ * codex 会话拿不到回连坐标,那八个 bundle 起来就 exit(1)。加法变更,不 bump
+ * PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 5 as const;
 
@@ -72,7 +78,7 @@ export const PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.25' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.26' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -216,9 +222,38 @@ export const METHODS = {
    * 透传而不是重新声明 schema, 是为了让工具面只有桌面一个事实源。
    */
   MCP_PROXY: 'mcpProxy/call',
+
+  /**
+   * 只登记回连路由的 attach —— 给「agent 不跑在本 daemon 上」的会话用。
+   *
+   * `session/attach` 要求 registry 里有一个由 query/start 建出来的 SDK 会话;
+   * codex 会话的 agent 跑在官方 app-server 里,本 daemon 名下没有它。但节点上
+   * 那些回连型 bundle 仍然是连本 socket 的(它们只认 CC_MGR_SOCK),所以 daemon
+   * 还是要能按 sessionId 找到桌面。这个方法就补这一件事:把调用方这条连接登记
+   * 成该 sessionId 的 attached desktop,不碰 registry、不建会话、不发 query 事件。
+   *
+   * 返回值带上 bundle 需要的整份 env —— 回连坐标只有 daemon 同时知道(socket
+   * 路径是它自己 listen 的那个),Claude 那边由 daemon 直接注入子进程 env,codex
+   * 那边没有 daemon 在链路里,只能由桌面写进 ThreadStartParams.config,所以这里
+   * 把同一份 env 交出去。两条路径共用 buildCallbackEnv,不会各写一份。
+   *
+   * 断开即失效:socket 关闭时 onClientDisconnected 会清掉这条连接名下的所有
+   * 路由,不需要显式 detach。
+   */
+  CALLBACK_ATTACH: 'callback/attach',
 } as const;
 
 export type MethodName = (typeof METHODS)[keyof typeof METHODS];
+
+/** `callback/attach` 入参。 */
+export interface CallbackAttachParams {
+  sessionId: string;
+}
+
+/** `callback/attach` 结果:节点上回连型 bundle 需要的完整子进程 env。 */
+export interface CallbackAttachResult {
+  env: Record<string, string>;
+}
 
 /**
  * manager → client notification names.

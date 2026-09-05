@@ -474,7 +474,8 @@ export class SessionRegistry {
       (name) => typeof mcpServers[name] === 'object' && mcpServers[name] !== null,
     );
     if (present.length === 0) return mcpServers;
-    if (!this.ccMgrSocketPath) {
+    const callbackEnv = this.buildCallbackEnv(sessionId);
+    if (!callbackEnv) {
       // 没有 socket 路径就注入不了回连坐标 —— bundle 起来也只会返回
       // HOST_NOT_READY。留着它徒增一个必失败的工具, 不如整个摘掉。
       const rest = { ...mcpServers };
@@ -484,29 +485,39 @@ export class SessionRegistry {
       }
       return rest;
     }
-    // 一旦给 stdio server 显式指定 env, MCP 传输层就不保证再继承 daemon 的
-    // 环境 —— 而 command 是裸 `node`, 少了 PATH 直接 spawn 不到。把子进程真正
-    // 需要的几项显式带上, 不整份透传 process.env(节点上有网关密钥等不该进
-    // 这个纯转发子进程的东西)。
-    const inherited: Record<string, string> = {};
-    for (const key of ['PATH', 'HOME', 'LANG', 'NODE_OPTIONS']) {
-      const value = process.env[key];
-      if (typeof value === 'string' && value !== '') inherited[key] = value;
-    }
     const next = { ...mcpServers };
     for (const name of present) {
       const cfg = next[name] as { env?: Record<string, string> };
       next[name] = {
         ...cfg,
-        env: {
-          ...inherited,
-          ...(cfg.env ?? {}),
-          [BEATRICE_HELPER_SOCK_ENV]: this.ccMgrSocketPath,
-          [BEATRICE_HELPER_SESSION_ENV]: sessionId,
-        },
+        env: { ...callbackEnv, ...(cfg.env ?? {}), ...pickCallbackCoordinates(callbackEnv) },
       };
     }
     return next;
+  }
+
+  /**
+   * 回连型 bundle 子进程需要的完整 env;没有 socket 路径时返回 null。
+   *
+   * 两个消费方共用这一份:Claude 走 withHelperCallbackEnv 直接注进 stdio 配置;
+   * codex 的 agent 不跑在本 daemon 上, 由桌面经 callback/attach 取回同一份 env
+   * 写进 ThreadStartParams.config。别在任何一侧另抄一份 —— 回连坐标漂了的失败
+   * 方式是 bundle 静默 exit(1), 会话里只留一个工具面恒为空的 server。
+   */
+  buildCallbackEnv(sessionId: string): Record<string, string> | null {
+    if (!this.ccMgrSocketPath) return null;
+    // 一旦给 stdio server 显式指定 env, MCP 传输层就不保证再继承 daemon 的
+    // 环境 —— 而 command 是裸 `node`, 少了 PATH 直接 spawn 不到。把子进程真正
+    // 需要的几项显式带上, 不整份透传 process.env(节点上有网关密钥等不该进
+    // 这个纯转发子进程的东西)。
+    const env: Record<string, string> = {};
+    for (const key of ['PATH', 'HOME', 'LANG', 'NODE_OPTIONS']) {
+      const value = process.env[key];
+      if (typeof value === 'string' && value !== '') env[key] = value;
+    }
+    env[BEATRICE_HELPER_SOCK_ENV] = this.ccMgrSocketPath;
+    env[BEATRICE_HELPER_SESSION_ENV] = sessionId;
+    return env;
   }
 
   create(opts: CreateSessionOptions): SessionState {
@@ -1583,6 +1594,17 @@ function findDeniedToolGuard(
     return undefined;
   }
   return guard;
+}
+
+/**
+ * 回连坐标那两项 —— 调用方自带的 env 不得覆盖它们(覆盖了 bundle 就连去别处)。
+ * 所以它们在 merge 顺序里排最后。
+ */
+function pickCallbackCoordinates(env: Record<string, string>): Record<string, string> {
+  return {
+    [BEATRICE_HELPER_SOCK_ENV]: env[BEATRICE_HELPER_SOCK_ENV]!,
+    [BEATRICE_HELPER_SESSION_ENV]: env[BEATRICE_HELPER_SESSION_ENV]!,
+  };
 }
 
 /** 上游本地 PreToolUse 钩子认的写文件工具,原样搬过来。 */

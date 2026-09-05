@@ -72,6 +72,8 @@ export type {
   QueryCloseParams,
   SessionAttachParams,
   SessionAttachResult,
+  CallbackAttachParams,
+  CallbackAttachResult,
   SessionListParams,
   SessionListEntry,
   SessionListResult,

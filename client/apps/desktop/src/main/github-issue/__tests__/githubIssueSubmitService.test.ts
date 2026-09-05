@@ -86,6 +86,8 @@ describe('submitGithubIssueWithConfirm', () => {
         platform: 'darwin',
         arch: 'arm64',
         osVersion: '25.5.0',
+        harness: 'Claude Code',
+        modelId: 'claude-sonnet-4-5',
         region: 'cn',
       },
       { platform: PLATFORM_IDENTITY },

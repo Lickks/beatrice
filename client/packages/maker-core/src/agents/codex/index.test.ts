@@ -23748,11 +23748,13 @@ describe('CodexAgent AWB-backed sessions', () => {
     await agent.dispose();
   });
 
-  // beatrice_memory 是回连型 bundle(要 CC_MGR_SOCK + CC_MGR_SESSION_ID 连回
-  // cc-mgr daemon),codex 的 app-server 桥没有那条反向通道。开着的后果是三重错:
-  // 提示词塞了一整套调 beatrice_memory 的规则、工具面上没有这个 server、还会
-  // 按 resolveCodexMemoryOverride 把 codex 原生 memories 一并关掉 —— 会话彻底
-  // 没有任何记忆。这条钉住 awbBacked 恒关。
+  // Maker Memory 在 AWB-backed 会话上与本机同权:记忆库在桌面 userData 下,读写
+  // 靠 beatrice_memory 这个回连型 bundle 透传回桌面,codex 的回连通道由
+  // codex-cc.ts 单开一条 cc-mgr 连接建立。
+  //
+  // 这条钉的是**提示词与工具面同源同值**:提示词注了 MEMORY.md 索引,就必须把
+  // 同一个归一后的 flag 交给 host 去注 beatrice_memory 的工具面。两边不一致的
+  // 失败方式是模型被告知有记忆却调不到工具 —— 不报错,只是记不住任何东西。
   //
   // 两种工作目录都要覆盖:`awb://` 项目的 remoteHostId 是字面量 'awb',`ssh://`
   // 项目的是那台主机自己的 id,判据只认后者就会漏掉一整类会话。
@@ -23760,16 +23762,32 @@ describe('CodexAgent AWB-backed sessions', () => {
     ['awb://', 'awb://default', 'awb'],
     ['ssh://', 'ssh://web-1/srv/app', 'web-1'],
   ] as const) {
-    it(`AWB-backed 会话(${label})不加载 Maker Memory —— 工具面在 codex 下根本给不出来`, async () => {
-      const debugMessages: string[] = [];
-      const spyLogger: Logger = {
-        trace() {}, debug(msg: string) { debugMessages.push(msg); }, info() {},
-        warn() {}, error() {}, fatal() {},
-        child() { return spyLogger; },
-      };
+    it(`AWB-backed 会话(${label})照常加载 Maker Memory,并把同一个 flag 交给 host`, async () => {
       const agent = new CodexAgent(createDeps({ makerMemoryEnabled: true }, {
         auth: unauthenticatedAuth(),
-        logger: spyLogger,
+        makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
+        ...remoteTransportDeps(),
+      } as never));
+
+      const handle = await agent.startSession({
+        sessionId: `session-awb-memory-on-${remoteHostId}`,
+        model: 'gpt-5.4',
+        workingDir,
+        remoteHostId,
+        makerMemoryEnabled: true,
+      });
+      const params = threadStartParams(createdTransports[0]);
+      expect(String(params.developerInstructions ?? '')).toContain('MEMORY-INDEX');
+      expect(preparedRemoteSession).toHaveBeenCalledWith(
+        expect.objectContaining({ workingDir, makerMemoryEnabled: true }),
+      );
+      await handle.close();
+      await agent.dispose();
+    });
+
+    it(`AWB-backed 会话(${label})关掉 Maker Memory 时提示词与工具面一起关`, async () => {
+      const agent = new CodexAgent(createDeps({ makerMemoryEnabled: false }, {
+        auth: unauthenticatedAuth(),
         makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
         ...remoteTransportDeps(),
       } as never));
@@ -23779,12 +23797,13 @@ describe('CodexAgent AWB-backed sessions', () => {
         model: 'gpt-5.4',
         workingDir,
         remoteHostId,
-        makerMemoryEnabled: true,
+        makerMemoryEnabled: false,
       });
-      expect(debugMessages).not.toContain('maker memory loaded for session');
       const params = threadStartParams(createdTransports[0]);
-      const dev = String(params.developerInstructions ?? '');
-      expect(dev).not.toContain('MEMORY-INDEX');
+      expect(String(params.developerInstructions ?? '')).not.toContain('MEMORY-INDEX');
+      expect(preparedRemoteSession).toHaveBeenCalledWith(
+        expect.objectContaining({ workingDir, makerMemoryEnabled: false }),
+      );
       await handle.close();
       await agent.dispose();
     });

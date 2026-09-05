@@ -2,8 +2,8 @@
  * codex-cc.ts = `deps.prepareRemoteCodexSession` 的桌面实现。
  *
  * 断言口径:验的是**发出去的那份 config 本身**(codex 扁平点号键的字面形状),
- * 不是"某个 mock 被拼进了字符串"—— 键名拼错、`--session` 丢了、SSH 项目提示
- * 写成 Claude 的工具名, 这些才是真正会让远端会话功能性失效的东西。
+ * 不是"某个 mock 被拼进了字符串"—— 键名拼错、`--session` 丢了、回连 env 没跟上、
+ * SSH 项目提示写成 Claude 的工具名, 这些才是真正会让远端会话功能性失效的东西。
  *
  * `./awb-cc.js` 里只 mock 掉需要网络的 `requireAwbClient`, bundle 路径常量给真值:
  * 路径写错就是 MCP 起不来, 用 mock 值断言等于什么都没测。
@@ -12,27 +12,100 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const rpcMock = vi.fn(async () => ({}));
+const openCallbackBridgeMock = vi.fn();
+const isProxyEnabledMock = vi.fn((_server: string) => true);
+const disposeProxySessionMock = vi.fn();
+
+/** cc-mgr daemon 会给出的那份回连 env(含继承项 + 两个坐标)。 */
+const CALLBACK_ENV = {
+  PATH: '/usr/bin:/bin',
+  HOME: '/data/operators/alice/home',
+  CC_MGR_SOCK: '/data/operators/alice/state/ccmgr/op_alice.sock',
+  CC_MGR_SESSION_ID: 's1',
+};
 
 vi.mock('../awb-cc.js', () => ({
   BEATRICE_SSH_MCP_SERVER: 'beatrice_ssh',
   BEATRICE_SSH_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-ssh.cjs',
   BEATRICE_SSH_NODE_BIN: 'node',
+  BEATRICE_HELPER_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-helper.cjs',
+  BEATRICE_HELPER_NODE_BIN: 'node',
+  BEATRICE_PROXY_BUNDLE_PATH: '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
+  BEATRICE_PROXY_NODE_BIN: 'node',
+  PROXIED_DESKTOP_CAPABILITIES: [
+    'beatrice_browser',
+    'beatrice_computer',
+    'beatrice_host',
+    'beatrice_memory',
+    'beatrice_scheduler',
+    'beatrice_helper',
+    'beatrice_docs',
+  ],
   requireAwbClient: () => ({ rpc: rpcMock }),
+}));
+
+vi.mock('../../awb/ccBridge.js', () => ({
+  openAwbCcCallbackBridge: openCallbackBridgeMock,
+}));
+
+vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
+  isDesktopMcpProxyEnabled: isProxyEnabledMock,
+  handleDesktopMcpProxy: vi.fn(),
+  disposeDesktopMcpProxySession: disposeProxySessionMock,
 }));
 
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
+const disposeBridgeMock = vi.fn();
+
 beforeEach(() => {
   rpcMock.mockClear();
   rpcMock.mockResolvedValue({});
+  disposeBridgeMock.mockClear();
+  disposeProxySessionMock.mockClear();
+  isProxyEnabledMock.mockClear();
+  isProxyEnabledMock.mockReturnValue(true);
+  openCallbackBridgeMock.mockReset();
+  openCallbackBridgeMock.mockResolvedValue({
+    env: CALLBACK_ENV,
+    dispose: disposeBridgeMock,
+  });
 });
 
+/** config 里出现过的 MCP server 名。 */
+function serversOf(config: Record<string, unknown>): string[] {
+  return [
+    ...new Set(
+      Object.keys(config)
+        .map((k) => k.split('.')[1])
+        .filter((n): n is string => Boolean(n)),
+    ),
+  ];
+}
+
+const ALL_CALLBACK_SERVERS = [
+  'beatrice_issue',
+  'beatrice_browser',
+  'beatrice_computer',
+  'beatrice_host',
+  'beatrice_memory',
+  'beatrice_scheduler',
+  'beatrice_helper',
+  'beatrice_docs',
+];
+
 describe('buildAwbCodexMcpServersConfig', () => {
+  const base = {
+    sessionId: 's1',
+    workingDir: 'awb://ws',
+    makerMemoryEnabled: true,
+  };
+
   it('产出 codex 扁平点号键, beatrice_ssh 必须带 --session <sessionId>', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const out = buildAwbCodexMcpServersConfig({ sessionId: 's1' });
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
     // 嵌套 { command, args } 没有消费点 —— 只有扁平键会被 ThreadStartParams.config 认。
     expect(out.beatrice_ssh).toBeUndefined();
     expect(out['mcp_servers.beatrice_ssh.command']).toBe('node');
@@ -43,34 +116,75 @@ describe('buildAwbCodexMcpServersConfig', () => {
     ]);
   });
 
-  it('只给 beatrice_ssh —— 回连型 bundle 一个都不能下发', async () => {
-    // beatrice_issue 与七个桌面能力代理都要靠 CC_MGR_SOCK + CC_MGR_SESSION_ID
-    // 连回 cc-mgr daemon, codex 的 app-server 桥没有那条反向通道, bundle 起来
-    // 就 exit(1)。实测过: 下发它们只会在会话里留下工具面恒为空的 server。
+  it('回连可用时把 beatrice_issue 与七个桌面能力代理一起下发', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const keys = Object.keys(buildAwbCodexMcpServersConfig({ sessionId: 's1' }));
-    const servers = new Set(
-      keys.map((k) => k.split('.')[1]).filter((n): n is string => Boolean(n)),
-    );
-    expect([...servers]).toEqual(['beatrice_ssh']);
-    for (const dead of [
-      'beatrice_issue',
-      'beatrice_memory',
-      'beatrice_browser',
-      'beatrice_computer',
-      'beatrice_host',
-      'beatrice_scheduler',
-      'beatrice_helper',
-      'beatrice_docs',
-    ]) {
-      expect(servers.has(dead)).toBe(false);
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
+    const servers = serversOf(out);
+    for (const name of ALL_CALLBACK_SERVERS) expect(servers).toContain(name);
+    expect(servers).toContain('beatrice_ssh');
+  });
+
+  it('每个回连型 server 都带上 daemon 给的回连 env —— 少一个就是必失败的工具', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
+    for (const name of ALL_CALLBACK_SERVERS) {
+      expect(out[`mcp_servers.${name}.env`]).toEqual(CALLBACK_ENV);
     }
+    // beatrice_ssh 在节点上自食其力, 不需要回连坐标。
+    expect(out['mcp_servers.beatrice_ssh.env']).toBeUndefined();
+  });
+
+  it('bundle 路径与 --server 参数按能力分开, 不是同一个壳', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
+    expect(out['mcp_servers.beatrice_issue.args']).toEqual([
+      '/opt/awb/cc-mgr/beatrice-helper.cjs',
+    ]);
+    expect(out['mcp_servers.beatrice_browser.args']).toEqual([
+      '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
+      '--server',
+      'beatrice_browser',
+    ]);
+    expect(out['mcp_servers.beatrice_docs.args']).toEqual([
+      '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
+      '--server',
+      'beatrice_docs',
+    ]);
+  });
+
+  it('拿不到回连 env 时只剩 beatrice_ssh —— 不留必失败的工具', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null });
+    expect(serversOf(out)).toEqual(['beatrice_ssh']);
+  });
+
+  it('Maker Memory 关着时不下发 beatrice_memory, 其余能力照旧', async () => {
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({
+      ...base,
+      makerMemoryEnabled: false,
+      callbackEnv: CALLBACK_ENV,
+    });
+    const servers = serversOf(out);
+    expect(servers).not.toContain('beatrice_memory');
+    expect(servers).toContain('beatrice_browser');
+    expect(servers).toContain('beatrice_issue');
+  });
+
+  it('设置里关掉的桌面能力整个不出现', async () => {
+    isProxyEnabledMock.mockImplementation((name: string) => name !== 'beatrice_computer');
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const servers = serversOf(
+      buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV }),
+    );
+    expect(servers).not.toContain('beatrice_computer');
+    expect(servers).toContain('beatrice_browser');
   });
 
   it('--session 跟的是本次会话 id, 不是写死的常量', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
-    const a = buildAwbCodexMcpServersConfig({ sessionId: 'sess-a' });
-    const b = buildAwbCodexMcpServersConfig({ sessionId: 'sess-b' });
+    const a = buildAwbCodexMcpServersConfig({ ...base, sessionId: 'sess-a', callbackEnv: null });
+    const b = buildAwbCodexMcpServersConfig({ ...base, sessionId: 'sess-b', callbackEnv: null });
     expect(a['mcp_servers.beatrice_ssh.args']).toEqual([
       '/opt/awb/cc-mgr/beatrice-ssh.cjs',
       '--session',
@@ -100,21 +214,54 @@ describe('resolveAwbCodexProxyActive', () => {
 });
 
 describe('openAwbCodexSession', () => {
-  it('awb:// 会话: 只给 MCP config, 不追加 SSH 项目提示, 不发 ssh_target_set', async () => {
+  const base = { makerMemoryEnabled: true };
+
+  it('awb:// 会话: 开回连桥并下发全套 MCP, 不追加 SSH 项目提示, 不发 ssh_target_set', async () => {
     const { openAwbCodexSession } = await import('../codex-cc.js');
-    const out = await openAwbCodexSession({ sessionId: 's1', workingDir: 'awb://myws' });
+    const out = await openAwbCodexSession({ ...base, sessionId: 's1', workingDir: 'awb://myws' });
+    expect(openCallbackBridgeMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 's1' }),
+    );
     expect(out.config['mcp_servers.beatrice_ssh.args']).toEqual([
       '/opt/awb/cc-mgr/beatrice-ssh.cjs',
       '--session',
       's1',
     ]);
+    expect(out.config['mcp_servers.beatrice_memory.env']).toEqual(CALLBACK_ENV);
     expect(out.developerInstructionsAppend).toBe('');
     expect(rpcMock).not.toHaveBeenCalled();
   });
 
+  it('回连桥起不来时会话照常起, 只是不下发桌面能力', async () => {
+    openCallbackBridgeMock.mockRejectedValueOnce(new Error('daemon too old'));
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const out = await openAwbCodexSession({ ...base, sessionId: 's9', workingDir: 'awb://myws' });
+    expect(serversOf(out.config)).toEqual(['beatrice_ssh']);
+  });
+
+  it('同一 sessionId 重开先收掉上一条桥', async () => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    await openAwbCodexSession({ ...base, sessionId: 'dup', workingDir: 'awb://myws' });
+    expect(disposeBridgeMock).not.toHaveBeenCalled();
+    await openAwbCodexSession({ ...base, sessionId: 'dup', workingDir: 'awb://myws' });
+    expect(disposeBridgeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('closeAwbCodexCallbackBridge 同时收桥与进程内 MCP 实例', async () => {
+    const { openAwbCodexSession, closeAwbCodexCallbackBridge } = await import('../codex-cc.js');
+    await openAwbCodexSession({ ...base, sessionId: 'bye', workingDir: 'awb://myws' });
+    closeAwbCodexCallbackBridge('bye');
+    expect(disposeBridgeMock).toHaveBeenCalledTimes(1);
+    expect(disposeProxySessionMock).toHaveBeenCalledWith('bye');
+  });
+
   it('ssh:// 项目: 绑定 ssh_target_set 并追加 codex 口径的项目提示', async () => {
     const { openAwbCodexSession } = await import('../codex-cc.js');
-    const out = await openAwbCodexSession({ sessionId: 's2', workingDir: 'ssh://box/srv/app' });
+    const out = await openAwbCodexSession({
+      ...base,
+      sessionId: 's2',
+      workingDir: 'ssh://box/srv/app',
+    });
     expect(rpcMock).toHaveBeenCalledWith('ssh_target_set', {
       session_id: 's2',
       host: 'box',
@@ -132,10 +279,25 @@ describe('openAwbCodexSession', () => {
     expect(note).not.toContain('Glob');
   });
 
+  it('ssh:// 项目同样拿到回连型 MCP —— 桌面能力与工作目录形态无关', async () => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const out = await openAwbCodexSession({
+      ...base,
+      sessionId: 's4',
+      workingDir: 'ssh://box/srv/app',
+    });
+    const servers = serversOf(out.config);
+    for (const name of ALL_CALLBACK_SERVERS) expect(servers).toContain(name);
+  });
+
   it('ssh_target_set 失败不影响会话: 照常返回 config 与提示', async () => {
     rpcMock.mockRejectedValueOnce(new Error('rpc down'));
     const { openAwbCodexSession } = await import('../codex-cc.js');
-    const out = await openAwbCodexSession({ sessionId: 's3', workingDir: 'ssh://box/srv/app' });
+    const out = await openAwbCodexSession({
+      ...base,
+      sessionId: 's3',
+      workingDir: 'ssh://box/srv/app',
+    });
     expect(out.config['mcp_servers.beatrice_ssh.args']).toContain('s3');
     expect(out.developerInstructionsAppend).not.toBe('');
   });

@@ -17,14 +17,50 @@
  */
 
 import {
+  BEATRICE_HELPER_BUNDLE_PATH,
+  BEATRICE_HELPER_NODE_BIN,
+  BEATRICE_PROXY_BUNDLE_PATH,
+  BEATRICE_PROXY_NODE_BIN,
   BEATRICE_SSH_BUNDLE_PATH,
   BEATRICE_SSH_MCP_SERVER,
   BEATRICE_SSH_NODE_BIN,
+  PROXIED_DESKTOP_CAPABILITIES,
   requireAwbClient,
 } from './awb-cc.js';
+import {
+  BEATRICE_ISSUE_MCP_SERVER,
+  BEATRICE_MEMORY_MCP_SERVER,
+} from '@cindy/maker-cc-manager';
+import { openAwbCcCallbackBridge } from '../awb/ccBridge.js';
+import {
+  disposeDesktopMcpProxySession,
+  handleDesktopMcpProxy,
+  isDesktopMcpProxyEnabled,
+} from '../mcp-integrations/desktopMcpProxy.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('maker-host/codex-cc');
+
+/**
+ * 每个 AWB-backed codex 会话一条回连桥。会话重开(rewind / 换模型重建 thread)会
+ * 对同一个 sessionId 再调一次 prepare —— 旧桥必须先收掉,否则 daemon 侧同一个
+ * sessionId 的路由被新连接顶掉后,旧 WS 还挂着白占一条连接。
+ */
+const callbackBridges = new Map<string, { dispose: () => void }>();
+
+/** 会话结束时收掉回连桥与进程内 MCP 实例。register.ts 的 session disposer 调它。 */
+export function closeAwbCodexCallbackBridge(sessionId: string): void {
+  const bridge = callbackBridges.get(sessionId);
+  if (bridge) {
+    callbackBridges.delete(sessionId);
+    try {
+      bridge.dispose();
+    } catch {
+      /* ignore */
+    }
+  }
+  disposeDesktopMcpProxySession(sessionId);
+}
 
 /**
  * AWB-backed codex 会话的出口 proxy 就绪状态(契约 §4.5/决策 3: proxy 起在
@@ -54,26 +90,33 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
  * `mcp_servers.<name>.enabled`、codexEnvironment.ts 的 `mcp_servers.<name>.url`
  * 同一种写法。
  *
- * **只给 beatrice_ssh。** Claude 那边还注入 beatrice_issue 与七个桌面能力代理,
- * codex 这边不能照抄: 那些是**回连型 bundle**, 起来后要按 env 里的
- * `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon, 再由 daemon
- * reverse-RPC 到桌面执行(确认卡、浏览器、屏幕、记忆都只存在于用户那台电脑上)。
- * codex 走的是官方 app-server 协议, `/codex-app-server` 桥是纯字节转发, 既没有
- * daemon 也没有反向通道, 这两个 env 无从注入 —— bundle 会当场 exit(1), 会话里
- * 留下一个工具面恒为空的 server。实测确认: 注进去 tools 数为 0。
+ * 供给与 Claude 一份名单(awb-cc.ts 同名逻辑):
  *
- * 口径与 cc-mgr 自己的处理一致(session-registry.ts `withHelperCallbackEnv`):
- * 拿不到回连坐标就整个摘掉, 不留必失败的工具。
+ * - `beatrice_ssh` 就在节点上以 operator 身份干活, 读该 operator 自己的
+ *   `$HOME/.ssh`, 不回连桌面。`--session <sessionId>` 让 bundle 读到本会话已绑定
+ *   的 SSH 目标(见 `bindSshSessionTarget`), ssh_* 工具才能默认本项目的主机与目录。
+ * - `beatrice_issue` 与七个桌面能力代理是**回连型 bundle**: 起来后按 env 里的
+ *   `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon, 由 daemon reverse-RPC
+ *   到桌面执行(确认卡、浏览器、屏幕、记忆、自动化任务都只存在于用户那台电脑上)。
  *
- * beatrice_ssh 不受此限 —— 它就在节点上以 operator 身份干活, 读的是该 operator
- * 自己的 `$HOME/.ssh`, 不需要回连桌面。`--session <sessionId>` 与 awb-cc.ts 逐字
- * 一致: bundle 据此读会话已绑定的 SSH 目标(下面 `bindSshSessionTarget` 写入),
- * ssh_* 工具才能默认本项目的主机与目录。
+ * codex 与 Claude 的差别只在**回连 env 由谁注入**: Claude 的 query/start 经过
+ * cc-mgr, daemon 自己就把 env 塞进子进程; codex 走官方 app-server, 链路里没有
+ * daemon, 所以桌面先经 `callback/attach` 从 daemon 取回同一份 env(那是唯一知道
+ * socket 路径的地方), 再按 codex 的扁平点号键写进 `ThreadStartParams.config`。
+ * `mcp_servers.<name>.env` 是 codex 原生支持的配置项(见 config.toml 的
+ * `[mcp_servers.<name>.env]`)。
+ *
+ * 拿不到回连 env 时(daemon 太老 / 没配 socket 路径)只下发 beatrice_ssh —— 口径与
+ * cc-mgr 的 `withHelperCallbackEnv` 一致: 不留必失败的工具。
  */
 export function buildAwbCodexMcpServersConfig(opts: {
   sessionId: string;
+  workingDir: string;
+  /** cc-mgr 侧算好的回连 env;null = 回连不可用,只下发 beatrice_ssh。 */
+  callbackEnv: Record<string, string> | null;
+  makerMemoryEnabled: boolean;
 }): Record<string, unknown> {
-  return {
+  const config: Record<string, unknown> = {
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.command`]: BEATRICE_SSH_NODE_BIN,
     [`mcp_servers.${BEATRICE_SSH_MCP_SERVER}.args`]: [
       BEATRICE_SSH_BUNDLE_PATH,
@@ -81,6 +124,35 @@ export function buildAwbCodexMcpServersConfig(opts: {
       opts.sessionId,
     ],
   };
+  const { callbackEnv } = opts;
+  if (!callbackEnv) return config;
+
+  const addCallbackServer = (name: string, command: string, args: string[]): void => {
+    config[`mcp_servers.${name}.command`] = command;
+    config[`mcp_servers.${name}.args`] = args;
+    config[`mcp_servers.${name}.env`] = { ...callbackEnv };
+  };
+
+  addCallbackServer(BEATRICE_ISSUE_MCP_SERVER, BEATRICE_HELPER_NODE_BIN, [
+    BEATRICE_HELPER_BUNDLE_PATH,
+  ]);
+  // 桌面能力:只在用户开着对应开关时下发。关着时整个不出现 —— 让模型看见一个
+  // 只会回 CAPABILITY_DISABLED 的工具面毫无意义。判据与 Claude 逐字同源。
+  for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
+    // beatrice_memory 多一道 per-session 闸门:提示词侧按 maker-core 归一后的
+    // 这个值决定注不注 rules + MEMORY.md 索引, 工具面必须同源同值。
+    if (capability === BEATRICE_MEMORY_MCP_SERVER && !opts.makerMemoryEnabled) continue;
+    if (!isDesktopMcpProxyEnabled(capability, {
+      sessionId: opts.sessionId,
+      workingDir: opts.workingDir,
+    })) continue;
+    addCallbackServer(capability, BEATRICE_PROXY_NODE_BIN, [
+      BEATRICE_PROXY_BUNDLE_PATH,
+      '--server',
+      capability,
+    ]);
+  }
+  return config;
 }
 
 /**
@@ -143,14 +215,59 @@ function sshProjectNote(cwd: string | undefined): string {
 export async function openAwbCodexSession(opts: {
   sessionId: string;
   workingDir: string;
+  /** 与提示词侧同一个归一后的值(maker-core 已按 AWB / review 归一)。 */
+  makerMemoryEnabled: boolean;
 }): Promise<{ config: Record<string, unknown>; developerInstructionsAppend: string }> {
   await bindSshSessionTarget(opts.sessionId, opts.workingDir);
-  const config = buildAwbCodexMcpServersConfig({ sessionId: opts.sessionId });
+
+  // 同一 sessionId 重开(rewind / 重建 thread)先收掉上一条桥。
+  closeAwbCodexCallbackBridge(opts.sessionId);
+  let callbackEnv: Record<string, string> | null = null;
+  try {
+    const bridge = await openAwbCcCallbackBridge({
+      sessionId: opts.sessionId,
+      // 确认卡 + 提交完全复用本机那条链路(脱敏、环境信息、双身份、取消 reason、
+      // 超时、账本记账),这里只把 workingDir 与引擎补回去 —— 节点侧的 bundle
+      // 不知道桌面的 awb:// 工作目录, 也不知道自己服务的是哪个引擎。
+      onIssueSubmit: async (params) => {
+        const { submitGithubIssueForSession } = await import('../github-issue/index.js');
+        return submitGithubIssueForSession({
+          sessionId: params.sessionId,
+          agentKind: 'codex',
+          workingDir: opts.workingDir,
+          title: params.title,
+          body: params.body,
+          type: params.type,
+        });
+      },
+      onMcpProxy: async (params) =>
+        handleDesktopMcpProxy(params, { workingDir: opts.workingDir }),
+    });
+    callbackBridges.set(opts.sessionId, bridge);
+    callbackEnv = bridge.env;
+  } catch (err) {
+    // 回连桥起不来不该让整个会话失败 —— beatrice_ssh 与模型本身都不依赖它。
+    // 但要留一条明确的日志:失败方式否则就是「那七八个工具凭空少了」。
+    log.warn('awb codex callback bridge unavailable — 桌面能力 MCP 本次不下发', {
+      sessionId: opts.sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  const config = buildAwbCodexMcpServersConfig({
+    sessionId: opts.sessionId,
+    workingDir: opts.workingDir,
+    callbackEnv,
+    makerMemoryEnabled: opts.makerMemoryEnabled,
+  });
   const developerInstructionsAppend = sshProjectNote(opts.workingDir);
   log.info('awb codex session prepared', {
     sessionId: opts.sessionId,
     workingDir: opts.workingDir,
-    configKeys: Object.keys(config),
+    callbackBridge: callbackEnv !== null,
+    mcpServers: [...new Set(
+      Object.keys(config).map((k) => k.split('.')[1]).filter((n): n is string => Boolean(n)),
+    )],
     sshProjectNote: developerInstructionsAppend.length > 0,
   });
   return { config, developerInstructionsAppend };

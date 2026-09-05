@@ -11,10 +11,18 @@
 
 import { Duplex } from 'node:stream';
 
-import { RpcClient, createRemoteQuery, METHODS, SERVER_METHODS } from '@cindy/maker-cc-manager';
+import {
+  RpcClient,
+  createRemoteQuery,
+  METHODS,
+  SERVER_METHODS,
+  BEATRICE_HELPER_SOCK_ENV,
+} from '@cindy/maker-cc-manager';
 import type {
   ApprovalRequestParams,
   ApprovalRequestResult,
+  CallbackAttachParams,
+  CallbackAttachResult,
   IssueSubmitParams,
   IssueSubmitResult,
   McpProxyParams,
@@ -443,6 +451,136 @@ export async function openAwbCcBridge(refreshed = false): Promise<{
       client.dispose();
       try {
         ws.terminate();
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
+/** 回连专用桥的句柄。`env` 直接写进引擎侧的 MCP server 配置。 */
+export interface AwbCcCallbackBridgeHandle {
+  /** 节点上回连型 bundle 的子进程 env(含 CC_MGR_SOCK + CC_MGR_SESSION_ID)。 */
+  env: Record<string, string>;
+  dispose: () => void;
+}
+
+/**
+ * 只为「回连」开一条 cc-mgr 桥 —— 给 agent 不跑在 cc-mgr 上的会话用(当前:codex)。
+ *
+ * codex 的 agent 在官方 app-server 里,不经 cc-mgr;但它在节点上拉起的那些回连型
+ * MCP bundle(beatrice_issue + 七个桌面能力代理)只认 `CC_MGR_SOCK`,连的仍是
+ * cc-mgr 的 unix socket。所以桌面要另开一条连接,做两件事:
+ *
+ *   1. `callback/attach` 把 sessionId 登记到这条连接上 —— daemon 收到 bundle 的
+ *      `mcpProxy/call` / `issue/submit` 时才知道该 reverse-RPC 给谁;
+ *   2. 拿回 daemon 侧算好的整份回连 env,由调用方写进 codex 的 MCP 配置(Claude
+ *      那边这一步由 daemon 直接注进子进程,codex 链路里没有 daemon,只能这样传)。
+ *
+ * 掉线会自动重连并重新 attach:掉了不重连的表现不是报错,而是这个会话的桌面能力
+ * 工具从某一刻起全部返回 HOST_NOT_READY。
+ */
+export async function openAwbCcCallbackBridge(opts: {
+  sessionId: string;
+  onIssueSubmit: (params: IssueSubmitParams) => Promise<IssueSubmitResult>;
+  onMcpProxy: (params: McpProxyParams) => Promise<McpProxyResult>;
+}): Promise<AwbCcCallbackBridgeHandle> {
+  let disposed = false;
+  let transport = await openAwbCcBridge();
+
+  const wireHandlers = (client: RpcClient): void => {
+    client.setRequestHandler(SERVER_METHODS.ISSUE_SUBMIT, async (params) => {
+      const p = params as IssueSubmitParams;
+      try {
+        return await opts.onIssueSubmit(p);
+      } catch (err) {
+        const message = (err as Error)?.message ?? 'issue submit handler threw';
+        log.warn('awb callback issue submit handler threw', {
+          sessionId: p.sessionId,
+          error: message,
+        });
+        // 与 Claude 那条路同码:桌面这一端没能把这次提交办成,对模型的语义是
+        // 「宿主没准备好」,不是「用户取消了」。
+        return { ok: false, errorCode: 'HOST_NOT_READY', message } satisfies IssueSubmitResult;
+      }
+    });
+    client.setRequestHandler(SERVER_METHODS.MCP_PROXY, async (params) => {
+      const p = params as McpProxyParams;
+      try {
+        return await opts.onMcpProxy(p);
+      } catch (err) {
+        const message = (err as Error)?.message ?? 'mcp proxy handler threw';
+        log.warn('awb callback mcp proxy handler threw', {
+          sessionId: p.sessionId,
+          server: p.server,
+          error: message,
+        });
+        return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpProxyResult;
+      }
+    });
+  };
+
+  const attach = async (): Promise<Record<string, string>> => {
+    const result = await transport.client.request<CallbackAttachResult>(
+      METHODS.CALLBACK_ATTACH,
+      { sessionId: opts.sessionId } satisfies CallbackAttachParams,
+      { timeoutMs: RPC_REQUEST_TIMEOUT_MS },
+    );
+    const env = result?.env;
+    if (!env || typeof env[BEATRICE_HELPER_SOCK_ENV] !== 'string') {
+      throw new AwbCcBridgeError(
+        'cc-mgr callback/attach returned no回连 env (daemon too old?)',
+        'hello_failed',
+      );
+    }
+    return env;
+  };
+
+  const watchForReconnect = (): void => {
+    transport.ws.on('close', () => {
+      if (disposed) return;
+      void (async () => {
+        for (let attempt = 0; attempt < 5 && !disposed; attempt += 1) {
+          await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 15_000)));
+          if (disposed) return;
+          try {
+            transport = await openAwbCcBridge();
+            wireHandlers(transport.client);
+            await attach();
+            watchForReconnect();
+            log.info('awb cc-mgr callback bridge reconnected', { sessionId: opts.sessionId });
+            return;
+          } catch (err) {
+            log.warn('awb cc-mgr callback bridge reconnect failed', {
+              sessionId: opts.sessionId,
+              attempt: attempt + 1,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        if (!disposed) {
+          log.error('awb cc-mgr callback bridge gave up reconnecting — 桌面能力工具将全部不可用', {
+            sessionId: opts.sessionId,
+          });
+        }
+      })();
+    });
+  };
+
+  wireHandlers(transport.client);
+  const env = await attach();
+  watchForReconnect();
+  log.info('awb cc-mgr callback bridge attached', {
+    sessionId: opts.sessionId,
+    sock: env[BEATRICE_HELPER_SOCK_ENV],
+  });
+
+  return {
+    env,
+    dispose: () => {
+      disposed = true;
+      try {
+        transport.dispose();
       } catch {
         /* ignore */
       }

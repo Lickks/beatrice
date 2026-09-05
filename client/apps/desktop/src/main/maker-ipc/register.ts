@@ -3776,6 +3776,19 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
           /* ignore dispose-time import failures */
         });
     }
+    // codex 的桌面能力回连桥挂在 codex-cc 的模块级表里(Claude 的等价物是
+    // openAwbCcQueryFactory 返回的 close, 由 RemoteQuery 自己带走)。会话结束不收
+    // 的话, 一条 /cc-mgr WS 与该会话名下的进程内 MCP 实例(浏览器标签页归属、CUA
+    // driver 会话)都会一直挂着。
+    if (session.agentKind === 'codex' && isAwbBackedSession(session.workDir, session.remoteHostId)) {
+      void import('../maker-host/codex-cc.js')
+        .then(({ closeAwbCodexCallbackBridge }) => {
+          closeAwbCodexCallbackBridge(session.id);
+        })
+        .catch(() => {
+          /* ignore dispose-time import failures */
+        });
+    }
   });
   registration.disposers.push(
     session.onEvent((event: AgentEvent) => {

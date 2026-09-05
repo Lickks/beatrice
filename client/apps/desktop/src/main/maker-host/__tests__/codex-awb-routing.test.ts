@@ -19,7 +19,10 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 
 const resolveAwbCodexProxyActive = vi.fn(async () => true);
-const openAwbCodexSession = vi.fn(async () => ({ config: {}, developerInstructionsAppend: '' }));
+const openAwbCodexSession = vi.fn(async (_opts?: unknown) => ({
+  config: {},
+  developerInstructionsAppend: '',
+}));
 vi.mock('../codex-cc.js', () => ({
   resolveAwbCodexProxyActive: () => resolveAwbCodexProxyActive(),
   openAwbCodexSession: (opts: unknown) => openAwbCodexSession(opts as never),

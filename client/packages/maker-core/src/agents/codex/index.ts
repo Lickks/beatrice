@@ -2962,14 +2962,16 @@ export class CodexAgent extends BaseAgent {
     let memoryFlushController: MemoryFlushController | null = null;
     // opts.makerMemoryEnabled 优先 (per-session, renderer 透传); fallback 到 runtimeConfig。
     //
-    // AWB-backed 会话恒关: Maker Memory 的读写工具面在 AWB 下靠 beatrice_memory
-    // 这个**回连型 bundle** 提供, 而它要连回 cc-mgr daemon 再 reverse-RPC 到桌面 ——
-    // codex 走官方 app-server 协议, 那条反向通道根本不存在(见 codex-cc.ts
-    // buildAwbCodexMcpServersConfig 的注释与实测)。开着的后果是三重错:提示词里
-    // 塞了一整套让模型去调 beatrice_memory 的规则、工具面上没有这个 server、
-    // 还会按 resolveCodexMemoryOverride 把 codex 自己的原生 memories 一并关掉,
-    // 于是这个会话彻底没有任何记忆。关掉后原生 memories 回到用户自己的开关。
-    const makerMemoryFlag = reviewMode || awbBacked
+    // AWB-backed 会话与本机同权:记忆库在桌面的 userData 下, 节点上没有那些文件,
+    // 读写靠 beatrice_memory 这个回连型 bundle 透传回桌面执行。codex 的回连通道
+    // 由 codex-cc.ts 的 openAwbCcCallbackBridge 单开一条 cc-mgr 连接建立(Claude
+    // 走的是同一个 daemon, 只是它的 query/start 本来就经过那里)。
+    //
+    // 这个归一后的值同时决定两件事, 必须同源同值:提示词里注不注 rules +
+    // MEMORY.md 索引, 以及 host 注不注 beatrice_memory 的工具面(经
+    // prepareRemoteCodexSession 透传)。两边不一致的失败方式是模型被告知有记忆、
+    // 却调不到工具。
+    const makerMemoryFlag = reviewMode
       ? false
       : opts.makerMemoryEnabled ?? this.deps.runtimeConfig.makerMemoryEnabled ?? false;
     const makerMemory = this.deps.makerMemory;
@@ -5017,6 +5019,7 @@ export class CodexAgent extends BaseAgent {
         sessionId: sid,
         remoteHostId: opts.remoteHostId ?? AWB_REMOTE_HOST_ID,
         workingDir: opts.workingDir,
+        makerMemoryEnabled,
       });
       assertCurrentHost('awb codex session prepare');
       awbCodexSessionConfig = prepared.config ?? {};

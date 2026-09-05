@@ -15,6 +15,12 @@
 import {
   METHODS,
   NOTIFICATIONS,
+  SERVER_METHODS,
+  mcpProxyDesktopTimeoutMs,
+  type IssueSubmitParams,
+  type IssueSubmitResult,
+  type McpProxyParams,
+  type McpProxyResult,
   type ClientReplacedNotification,
   type QueryContextUsageNotification,
   type QueryApplyFlagSettingsParams,
@@ -31,6 +37,8 @@ import {
   type QueryStartParams,
   type QueryStartResult,
   type QueryToolGuard,
+  type CallbackAttachParams,
+  type CallbackAttachResult,
   type SessionAttachParams,
   type SessionAttachResult,
   type SessionClosedNotification,
@@ -56,6 +64,16 @@ interface ClientSubscriptions {
   /** sessionId → notify callback we registered for this client. */
   bySession: Map<string, AttachedNotify>;
 }
+
+/**
+ * daemon → desktop 的 submit_feedback 转发超时。三层关系必须保持:
+ *   确认卡 9min (desktop HOST_CONFIRM_TIMEOUT_MS)
+ *     < 本超时 9.5min
+ *       < SDK 的 MCP 工具 deadline 10min
+ * 中间这层短了, 用户还在编辑正文通道就先断;长了则外层 MCP 先超时,
+ * 用户拿到的是通用超时而不是结构化的 CONFIRM_TIMEOUT。
+ */
+const ISSUE_SUBMIT_FORWARD_TIMEOUT_MS = 570_000;
 
 import type { ClientCtx } from './server.js';
 
@@ -335,6 +353,33 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
     }
   };
 
+  /* ---------------------------- callback/attach ---------------------------- */
+  /**
+   * 只登记回连路由 —— agent 不跑在本 daemon 上的会话(当前:codex)走这条。
+   *
+   * 与 session/attach 的区别是它**不碰 registry**:那边要求先有 query/start 建出
+   * 的 SDK 会话, 而 codex 的 thread 在官方 app-server 里, 本 daemon 名下查无此人。
+   * 但节点上的回连型 bundle 只认 CC_MGR_SOCK, 连的仍是本 socket, 所以 daemon 还
+   * 是要能按 sessionId 找到桌面 —— 这里补的就是这一条路由。
+   *
+   * 不发 query 事件、不订阅、不 replay。断开即失效(onClientDisconnected 清路由)。
+   */
+  const callbackAttach: MethodHandler = async (params, ctx) => {
+    const p = (params ?? {}) as Partial<CallbackAttachParams>;
+    requireString(p.sessionId, 'sessionId');
+    const env = registry.buildCallbackEnv(p.sessionId!);
+    if (!env) {
+      // socket 路径都没有, 给了 env 也是错的坐标。明确失败, 让桌面别下发那些 bundle。
+      throw Object.assign(new Error('cc-mgr socket path not configured'), {
+        code: 'INVALID_PARAMS',
+      });
+    }
+    const oldCtx = attachedCtxBySession.get(p.sessionId!);
+    if (oldCtx && oldCtx !== ctx) server.rejectPendingForCtx(oldCtx);
+    attachedCtxBySession.set(p.sessionId!, ctx as unknown as ClientCtx);
+    return { env } satisfies CallbackAttachResult;
+  };
+
   /* ----------------------------- session/list ----------------------------- */
   const sessionList: MethodHandler = async () => {
     const result: SessionListResult = { sessions: registry.list() };
@@ -361,6 +406,76 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
   server.setHandler(METHODS.QUERY_REWIND_FILES, queryRewindFiles);
   server.setHandler(METHODS.QUERY_CLOSE, queryClose);
   server.setHandler(METHODS.SESSION_ATTACH, sessionAttach);
+  server.setHandler(METHODS.CALLBACK_ATTACH, callbackAttach);
+
+  /* ------------------ 回连型 bundle → daemon → desktop 转发 ------------------ */
+  // 调用方是节点上的 bundle(另一条连到本 socket 的连接), 不是 desktop。daemon
+  // 只按 sessionId 找到 attached desktop 并原样转发, 不读也不改 payload ——
+  // 确认卡、浏览器、屏幕、记忆都只存在于用户那台电脑上, 节点执行不了。
+  //
+  // 两个引擎共用这一份:Claude 的路由来自 query/start 的自动 attach, codex 的
+  // 来自 callback/attach。转发逻辑不该按引擎分叉。
+  const forwardToDesktop = async <R>(
+    sessionId: string,
+    method: string,
+    params: unknown,
+    timeoutMs: number,
+    unavailableMessage: string,
+  ): Promise<R | { ok: false; errorCode: string; message: string }> => {
+    const ctx = attachedCtxBySession.get(sessionId);
+    if (!ctx || ctx.socket.destroyed) {
+      // 桌面没连上(还没 attach / 已断线)。不挂起等一个不会来的响应, 直接给
+      // 结构化失败, 由模型如实转告用户。
+      return { ok: false, errorCode: 'HOST_NOT_READY', message: unavailableMessage };
+    }
+    try {
+      return await server.sendRequest<R>(ctx, method, params, { timeoutMs });
+    } catch (err) {
+      const message = (err as Error)?.message ?? `${method} forward failed`;
+      return { ok: false, errorCode: 'HOST_NOT_READY', message };
+    }
+  };
+
+  server.setHandler(METHODS.ISSUE_SUBMIT, async (params): Promise<IssueSubmitResult> => {
+    const p = (params ?? {}) as Partial<IssueSubmitParams>;
+    const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
+    if (!sessionId) {
+      return { ok: false, errorCode: 'HOST_NOT_READY', message: 'issue/submit missing sessionId' };
+    }
+    return (await forwardToDesktop<IssueSubmitResult>(
+      sessionId,
+      SERVER_METHODS.ISSUE_SUBMIT,
+      {
+        sessionId,
+        title: String(p.title ?? ''),
+        body: String(p.body ?? ''),
+        type: p.type === 'feature' ? 'feature' : 'bug',
+      } satisfies IssueSubmitParams,
+      ISSUE_SUBMIT_FORWARD_TIMEOUT_MS,
+      'Beatrice 桌面端未连接到本会话,无法弹出提交确认卡片。',
+    )) as IssueSubmitResult;
+  });
+
+  server.setHandler(METHODS.MCP_PROXY, async (params): Promise<McpProxyResult> => {
+    const p = (params ?? {}) as Partial<McpProxyParams>;
+    const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
+    const mcpServer = typeof p.server === 'string' ? p.server : '';
+    const op = p.op === 'listTools' || p.op === 'callTool' ? p.op : null;
+    if (!sessionId || !mcpServer || !op) {
+      return {
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: 'mcpProxy/call missing sessionId / server / op',
+      };
+    }
+    return (await forwardToDesktop<McpProxyResult>(
+      sessionId,
+      SERVER_METHODS.MCP_PROXY,
+      { sessionId, server: mcpServer, op, params: p.params } satisfies McpProxyParams,
+      mcpProxyDesktopTimeoutMs(op),
+      'Beatrice 桌面端未连接到本会话,无法操作你电脑上的浏览器。',
+    )) as McpProxyResult;
+  });
   server.setHandler(METHODS.SESSION_LIST, sessionList);
   server.setHandler(METHODS.SESSION_KILL, sessionKill);
 

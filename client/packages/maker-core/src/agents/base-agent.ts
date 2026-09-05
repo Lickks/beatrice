@@ -631,6 +631,12 @@ export interface AgentDeps {
     sessionId: string;
     remoteHostId: string;
     workingDir: string;
+    /**
+     * 归一后的 Maker Memory 开关(review / per-session / runtimeConfig 都算过了)。
+     * host 据此决定注不注 `beatrice_memory` 的工具面 —— 必须与提示词侧注不注
+     * rules + MEMORY.md 索引同源同值,否则模型被告知有记忆却调不到工具。
+     */
+    makerMemoryEnabled: boolean;
   }) => Promise<{ config?: Record<string, unknown>; developerInstructionsAppend?: string }>;
 
   /**
