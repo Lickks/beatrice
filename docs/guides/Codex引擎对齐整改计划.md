@@ -382,7 +382,11 @@ this file lives only on 10.0.9.227, not in the Server scratch workspace
 2. **`@` 扫描看不到 `.codex` / `.agents`**。客户端白名单其实是对的，但它只兜 `fs_list` BFS 那条 fallback；真正跑的是 `fs_tree` 快路，可见性由服务端决定，而服务端只放 `.claude`。
 3. **`isAwbBackedSession` 对 `awb://` 与 `ssh://` 不对称**：后者按 workingDir 判，前者只认 `remoteHostId`，调用方漏带就整条会话被当成本机。
 
-**未闭环的一条（D1）**：codex 会话改完文件后 `listTurnChangeSets` 恒为空，日志只留一句 `turn change-set has no visible user anchor`。已定位到 `beginTurnChangeSetAtDispatch` 在 `maker:send` 的 lazy-create 分支上**根本没有被调用**（加了 info 级诊断日志后确认调用次数为 0，而 `noteTurnDiffEvent` 仍会建出一个无 anchor 的 pending 并在 finalize 时被丢弃）。改动集的接线本身（store 层）有单测覆盖且通过，缺口在派发层的路由，属于 `maker-ipc` 发送事务的结构问题，超出本轮范围，留诊断日志备查。
+**未闭环的一条（D1）**：codex 会话改完文件后 `listTurnChangeSets` 恒为空，日志只留一句 `turn change-set has no visible user anchor`。
+
+定位结论：`beginTurnChangeSetAtDispatch` 在 `maker:send` 这条路上**一次都没有被调用**。做法是给它的判据点加一条 info 级诊断日志（`turn change-set dispatch decision`，已提交），重启客户端后跑多轮 codex 会话，该日志出现次数恒为 0；与此同时 `noteTurnDiffEvent` 照常建出一个 `anchorClientId` 为 null 的 pending，finalize 时被丢弃 —— 这正是那句 warning 的来源。
+
+**这不是 codex 特有的**：`beginTurnChangeSetAtDispatch` 位于任何引擎分支之前，是引擎无关的派发前置；它没被调用意味着走这条发送路由的会话都拿不到改动集。store 层的接线本身有单测覆盖并通过（`store.git-integration.test.ts` 里包含 codex AWB 的 anchor 用例），缺口在 `maker-ipc` 发送事务的路由结构上，不在本计划的六组任务范围内。诊断日志留在代码里供后续排查。
 
 ### 6. 只能在本机验的部分
 
