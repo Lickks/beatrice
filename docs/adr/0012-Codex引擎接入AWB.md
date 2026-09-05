@@ -107,6 +107,11 @@ codex 的余量事实是 OpenAI 的限流百分比窗口，不是 Claude 订阅�
 **在补完这三项之前，订阅模式不得上线。** 实现里这三块的失败路径都做成了可观察的
 （有日志、有明确错误），不吞异常、不静默降级。
 
+凭证通道本身已就绪：派生凭证的落盘位置从镜像可写层挪进 `AWB_DATA_DIR` 卷
+（`codex_auth.STATE_DIR`，与 `engine_auth` 同口径），脱敏也纳入了 ChatGPT 的
+access / refresh / id 三个 token。这只是把上线前的准备工作补齐，**上面三项未实测
+的结论不受影响**。
+
 ### 与桌面本地 codex 的边界要说清楚
 
 client 里有大量上游自带的「本机 codex CLI + 用户自己 ChatGPT 登录」代码，与 AWB 的

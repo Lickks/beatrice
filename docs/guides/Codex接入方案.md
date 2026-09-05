@@ -581,7 +581,9 @@ SSH 版是「改远端 `config.toml` 受管段 + `ssh -R` 把远端 loopback 端
 
 ### 判活条件（CLAUDE.md「测试跳过不等于通过」）
 
-给 codex 用例加 `skipif` 时要小心。参照 `test_git_import_normalize.py:24` 那种 `shutil.which(...) is None` 的环境探测写法，**不要写成「配置缺失就默认跳过」**——那会让产品模式的必经路径长期不被测。现有 `smoke_awb_ccmgr_bridge.mjs` 是硬连接式的，codex 版同样应该硬连接。
+给 codex 用例加 `skipif` 时要小心。参照 `test_git_import_normalize.py:24` 那种 `shutil.which(...) is None` 的环境探测写法，**不要写成「配置缺失就默认跳过」**——那会让产品模式的必经路径长期不被测。
+
+两座桥的 smoke（`smoke_awb_ccmgr_bridge.mjs` / `smoke_awb_codex_bridge.mjs`）脚本本身是硬连接式的：连不上、握不了手、拿不到 per-operator 的 codexHome 一律非零退出，没有「环境不满足就跳过」的分支。总闸 `smoke_mvp_all` 也按同一口径收口——两座桥任何一座没跑到就不打印 `SMOKE_MVP_ALL_OK` 且退出码非零。
 
 ### 客户端
 

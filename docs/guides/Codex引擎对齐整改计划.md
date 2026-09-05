@@ -216,7 +216,7 @@ codex_host.py:298 _build_daemon_env()
 
 需要的两处接线：`base-agent.ts` 新增 `prepareRemoteCodexSession` 钩子（`getRemoteCodexTransport` 是字节级、拿不到 per-session 上下文），以及 `isCodexProxyChannelReady()` 加 `!awbBacked` —— 那条出口 proxy 起在 Server 上，桌面的 registry 注入到不了它，不排除会让产品提示词静默丢失。
 
-- [ ] **实机验证**：本机 lab 起一个 `ssh://` 项目的 codex 会话，确认能用 `beatrice_ssh` 读到远端主机上的真实文件
+- [x] **实机验证**：本机 lab 的 `ssh://` 项目 codex 会话用 `beatrice_ssh.ssh_read` 读到了远端主机上的真实文件（证据见文末「实机验收」）
 
 ### Phase 2 · 阻断级（A 组）
 
@@ -274,13 +274,84 @@ codex_host.py:298 _build_daemon_env()
 - [ ] 本机端到端（`host_exec`，`D:\Document\项目管理系统\beatrice`）：AWB 项目与 SSH 项目各起一个 codex 会话，验通 §10.2 八步；**重点补验第 7 步冷启动 resume**（本轮扫描发现 threadId 可能从未落库，与既有验收结论冲突）
 - [ ] `git log --oneline` —— 每条 commit 说明为中文
 
-## 最终报告要求
+## 最终报告
 
 | 模块 | 子 agent | 修改范围 | 关键变更 | 验证结果 | 遗留项及原因 |
 |---|---|---|---|---|---|
+| 桥接层 | S1 | `main/maker-host/**` 5 文件 + 5 测试 | `openAwbCodexSession` 从零调用点接进 `prepareRemoteCodexSession`；MCP 描述改产扁平点号键、`beatrice_ssh` 补 `--session`；新增 `ssh_target_set` 绑定与 SSH 项目提示（按 codex 真实工具面 `shell`/`apply_patch` 写，不照抄 Claude 工具名）；transport 只翻 `awb://`/`ssh://` 前缀并下钻 `params.config` 的路径 key；`session-storage` 绑定保护改按 agentKind + AWB-backed | 91 passed（6 文件）。判据换回窄判实测会红：transport 1 条、session-storage 2 条 | 删掉 `resolveAwbCodexBin`/`realCwd`（自称就绪校验却吞错回默认值，且零消费点）与 `stripSensitiveCodexEnv`（零调用的投机代码） |
+| 引擎与包 | S2 | `packages/maker-core`、`packages/maker-beatrice-ssh` | claude-code 7 处 `awbRemote`→`awbBacked`（含 send/steer 图片内联判定——SSH 项目发图片原本静默退化成纯文本路径）；鉴权门 2 处保留 host-id 语义并说明理由；远端不透传桌面 `extraDirs`（顺带堵住误触发 `readonly-references` 把读权限放宽到 `:root`）；remotefs 放行 `.codex` + `.agents` | codex `index.test.ts` 471、claude-code `__tests__` 604、maker-beatrice-ssh 93，全绿 | `pi/index.ts` 无同类字面量，不在红线范围 |
+| 桌面上层 | S3 | `main/{maker-ipc,goal-host,turn-change-set,awb,commands,skillhub}/**` | 改动集补 codex 本地身份登记（只改 gate 是死代码，AWB 会话从未落过 anchorClientId）；`modelCatalogSnapshot` 按 agent 分 key；`/cmd` 同时判 `ssh://`；`sessionRestore` 按会话实际引擎；`.codex`/`.agents` 可见性；codex 计量判定抠成纯函数并补测试 | 408 passed（29 文件） | `session-import` 的 `agent_kind='cc'` 实测为**有意设计**，不改（依据：`convertImportedSessionToAwb` 函数头注释 + `buildHandoffText` 的 `fromLabel/toLabel` 已显式声明「Codex → Claude Code」） |
+| 渲染与公共层 | S4 | `src/{renderer,shared,preload}/**` | `MessageStream` 展示侧与采集侧同口径（SSH 项目改动卡片原本录了看不到）；compact 判据收紧成只看 agentKind（原来 codex 按钮可点、弹框、空转）；`TodaySpendChip.popover` 两条同字面断言改成能抓翻转；两个从未被收集的测试文件移进 `__tests__/` | 113 passed（6 文件，含基线两份 76→77） | `ChatInput.tsx:1556` 的 `@` 预热内层窄判仍只判 `awb://`（纯预热优化，真实 `@` 走另一条已支持 `ssh://` 的路径）；`claudeResumeSessionId` 命名与多引擎现状错位，改它要动 main 十余处调用点 |
+| 执行节点 | S5 | `execution-node/**` | `build_child_env` 补 `engine="codex"`（此前 codex 走 Claude 分支，拿得到 `CLAUDE_CODE_OAUTH_TOKEN`）；`/codex-app-server` 接上 `send_gate` 与 `on_refusal`；`codex_subscription_usage` 补 `myQuota`；resume 按 `sessions.engine` 分流到 `is_real_codex_resume_id` | pytest 677 passed / 0 failed | `turn/steer` 是否也该过闸没有实测依据，留白并写进注释 |
+| 共享服务端与部署 | S6 | `shared/**`、`control-plane/**`、`deploy/**`、`scripts/smoke/**` | 账号停用/归档/删号/凭证轮换四条路径同时停 codex daemon 与 proxy；`_restart_gateway_proxy` 与 `engine_auth_set` 重建 `_codex_proxies`；`codex_auth.STATE_DIR` 从 `AWB_DATA_DIR` 派生；控制面平行构造 codex 目录快照；smoke 两座桥未跑到不再打印总闸 OK | pytest 677 passed / 0 failed；smoke 实跑退出码 1、`SMOKE_MVP_ALL_OK` 出现 0 次 | Admin Web 前端没有 codex 目录 UI（只打通后端数据链路，前端是独立工作量） |
+| 跨界与收口 | 主 agent | maker-core 契约、`mcp-integrations`、`terminal`、`help-knowledge`、`docs/**` | 新增 `prepareRemoteCodexSession` 钩子并把返回值合进 `ThreadStartParams.config` / `developerInstructions`；`isCodexProxyChannelReady` 加 `!awbBacked`；codex MCP 桥收回 `127.0.0.1`；`isolation.py` 的 codex 分支清掉 `ANTHROPIC_*`；`usage_report` 服务端派生引擎；`stop_daemon` 内收 proxy；`secret_filter` 纳入 ChatGPT 三个 token | 见下方基线对比 | SkillHub 授权扫描的 4 条既存红（`.pi/skills` 授权路径，与本计划无关） |
 
-报告末尾另附三项：
+### 1. Phase 1 通道选型结论
 
-1. **Phase 1 通道选型结论**：选了哪条、另外两条为什么不行、实机验证证据。
-2. **基线对比**：服务端 pytest 三个数字的前后对比；客户端各测试文件的前后对比。
-3. **本计划范围外的遗留**：上游追平清单（约 12,000 行）、Cindy Review 产品决策、订阅模式实测三项 —— 逐条说明为什么没做。
+**选 ① `ThreadStartParams.config` 的扁平点号键**，理由与另两条的失败方式见上文「Phase 1」表。
+
+需要的两处接线是本计划新增的：`base-agent.ts` 的 `prepareRemoteCodexSession` 钩子（`getRemoteCodexTransport` 是字节级、拿不到 per-session 上下文），以及 `isCodexProxyChannelReady()` 的 `!awbBacked` —— 后者是排查通道时才发现的一条独立断链：AWB 会话的 `codexProxyActive` 为真且不走 WebSocket 时，产品提示词会被判去走桌面 proxy 的 registry 注入通道，而那条 proxy 起在 Server 上，桌面注入永远到不了它 —— 既不写 `developerInstructions`、也没人读走 registry，提示词静默丢失。
+
+服务端零改动即可承载：`/codex-app-server` 是字节透传桥，`config` 原样过；`/opt/awb/cc-mgr`（`beatrice_*` bundle 所在）本来就在 codex daemon 的 bwrap 沙箱 ro-bind 列表里（`isolation.py:966`）。
+
+### 2. 基线对比
+
+| | 前 | 后 |
+|---|---|---|
+| 服务端 pytest | 658 passed / **1 failed** / 1 skipped | **678 passed / 0 failed** / 1 skipped |
+| `todaySpendChip.test.ts` | 15 passed / **3 failed** | 18 passed / 0 failed |
+| `sessionAgentSwitchRemoteRouting.test.ts` | 57 passed / **1 failed** | 59 passed / 0 failed |
+
+服务端排除 8 个走 `test_mysql_util` 的文件（远程无 MySQL/Docker）。基线那条 failed 是 `test_model_catalog_snapshot.py::…::test_unlabeled_refresh_does_not_poison_gateway_after_subscription`，全量并发下的线程竞态，单跑 3/3 绿；现在整体不再复现。
+
+新增覆盖（全绿）：maker-host 91、桌面上层 408、渲染层 113、maker-core codex 471 / claude-code 604 / maker-beatrice-ssh 93、mcp-integrations 23、terminal 37。
+
+顺带修掉两处**与 codex 无关的既存缺陷**，因为它们会污染上面的数字：`test_secret_filter.setUp` 用 `engine_auth.configure` 装了订阅模式的假 store 却从不还原（同进程后跑的用例全读到它，`test_isolation` 的网关用例只是按文件名顺序侥幸跑在前）；`registerIpcUsage.test.ts` 的 mock 漏了 `setTranscriptProviderResolver`，整个 describe 在注册阶段就抛（14 条全红，补上后 10 条恢复）。
+
+### 3. 本计划范围外的遗留
+
+1. **上游追平（约 12,000 行）** —— `codex-proxy-host.ts` +1163、`codex-subagent-config.ts` +250、`agents/codex/index.ts` +1839、整文件缺失的 `yielded-exec-cell.ts` / `codexPlanState.ts` 等。这是「上游跑了我们停着」，与「两个引擎不同形」是两条独立的轴；本仓已有既定流程（`Cindy上游接入手册.md` + `sync-intake` 子 agent）。混进来会让 Done when 无法机械判定。**单独排一次。**
+2. **Cindy Review 对 codex 的产品范围决策** —— 现状是入口显式报错（`register.ts:7796`），体面且非静默。开不开洞是产品决定，不是对齐缺陷。
+3. **订阅模式上线** —— ADR-0012 的三项未实测结论继续成立。本计划只补了凭证写入通道与落盘位置（`STATE_DIR` 挪进 `AWB_DATA_DIR` 卷、脱敏纳入 ChatGPT 三个 token），**完成后订阅模式仍不得上线。**
+
+### 4. 实机验收（本机 lab，2026-09-05）
+
+`ssh://` 项目的 codex 会话真的用 `beatrice_ssh` 读到了远端主机上的文件。
+
+准备：`docker compose … up --build -d` 重建 lab（四个容器 healthy）→ 给 lab operator 注册 SSH 主机 `labhost`（10.0.9.227:13002）→ 在远端建标记文件 `/home/dev/codex-align-check/PROOF.txt`。
+
+会话侧发的字节与桌面 `prepareRemoteCodexSession` 现在产出的完全一致（扁平 `mcp_servers.*` + 项目说明），只是绕开 Electron UI 直连 `/codex-app-server`：
+
+```
+[scratch workspace] /data/operators/alice/workspaces/ssh-labhost-home-dev-codex-align-check
+[ssh_target_set]    {"target":{"host":"labhost","cwd":"/home/dev/codex-align-check"}}
+[initialize]        codexHome = /data/operators/alice/home/.xdt-server/v1/codex-home
+[thread/start]      ok  threadId = 01a06f53-27d9-7200-8761-d57723d4e1f7  model = gpt-5.6-sol
+[mcpServerStatus/list] beatrice_ssh v0.0.1 —— ssh_exec / ssh_read / ssh_write / ssh_edit /
+                       ssh_list / ssh_tree / ssh_grep / ssh_upload / ssh_download / ssh_list_hosts
+```
+
+`thread/start` 接受了 `config` 里的扁平键，codex daemon 据此把 `beatrice_ssh` 装了起来 —— MCP 供给链四端全通。随后一轮真实对话：
+
+```
+--- item/completed [mcpToolCall] ---
+{ "server": "beatrice_ssh", "tool": "ssh_read", "status": "completed",
+  "arguments": { "path": "/home/dev/codex-align-check/PROOF.txt" },
+  "result": { "content": [{ "type": "text", "text":
+     "{\"ok\":true,\"host\":\"labhost\",\"path\":\"/home/dev/codex-align-check/PROOF.txt\",
+       \"content\":\"CODEX_SSH_PROOF_20260905_A7F3\\nthis file lives only on 10.0.9.227,
+       not in the Server scratch workspace\\n\",\"size\":102,\"truncated\":false}" }] },
+  "durationMs": 169 }
+
+--- item/completed [agentMessage] ---
+CODEX_SSH_PROOF_20260905_A7F3
+this file lives only on 10.0.9.227, not in the Server scratch workspace
+```
+
+**注意 `arguments` 里只有 `path`、没有 `host`** —— 模型没被告知主机名，工具自己用上了本次新增的 `ssh_target_set` 会话绑定。读回的正是只存在于 10.0.9.227 上、不在 Server scratch 工作区里的那份内容。
+
+验完清理：删掉远端 `authorized_keys` 里的临时公钥与标记目录、移除 lab operator 的 `labhost`、删掉本机与远程的临时文件。**lab 账号 `alice` 的密码在验收时被 admin 重置过**（原密码不可恢复），需要的话在 lab 管理端再重置一次。
+
+### 5. 只能在本机验的部分
+
+MCP 供给、`ssh_target_set` 绑定、扁平键被 codex daemon 吃下去这三条已由「实机验收」覆盖。仍未实机验的只剩两处：`send_gate` 拒发时 codex 客户端看到的错误形态（要把某个 operator 的额度打满才触发得到），以及桌面 Electron UI 上的完整八步走查（本轮走的是协议层直连，发的字节与桌面一致，但没点过界面）。
