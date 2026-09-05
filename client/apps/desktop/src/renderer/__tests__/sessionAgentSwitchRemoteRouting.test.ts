@@ -684,9 +684,11 @@ describe('ChatInput 的入口门控与调用路由', () => {
     expect(source).not.toContain('window.electronAPI.maker.switchSessionAgent(');
   });
 
-  it('入口按被控端能力位门控:device-link 不再被排除,SSH 远程仍排除', () => {
-    expect(source).toContain(
-      'sessionId && vendorKey && !remoteHostId && sessionAgentSwitchSupported',
+  it('入口按被控端能力位门控:device-link 与 AWB-backed 不再被排除,上游 SSH 远程仍排除', () => {
+    // AWB-backed(awb:// 工作区与 ssh:// 项目)两个引擎跑在同一台 Server、共用工作区,
+    // 切引擎与本机会话同义;只有上游原生 SSH remote 才是另一套引擎生命周期。
+    expect(source).toMatch(
+      /sessionId &&\s*vendorKey &&\s*\(!remoteHostId \|\| isAwbSession\) &&\s*sessionAgentSwitchSupported/,
     );
     expect(source).toContain('ccCaps.capabilities?.supportsSessionAgentSwitch === true');
     expect(source).toContain('ccCaps.capabilities.supportsSessionAgentSwitchCas === true');

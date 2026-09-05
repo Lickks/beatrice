@@ -52,7 +52,9 @@ describe('TodaySpendChip dashboard routing', () => {
     expect(source).toMatch(
       /usesXaiQuotaForm\s*\?\s*XAI_ACCOUNT_URL\s*:\s*isCodexOauth \|\| isChatgptBridge\s*\?\s*CODEX_USAGE_DASHBOARD_URL\s*:\s*isLocalClaudeSubscription\s*\?\s*CLAUDE_USAGE_DASHBOARD_URL\s*:\s*null/,
     );
-    expect(source).toContain('isDeviceLinkRemote || isAwbClaudeSubscriptionForm');
+    expect(source).toMatch(
+      /isDeviceLinkRemote\s*\|\|\s*isAwbClaudeSubscriptionForm\s*\|\|\s*isAwbCodexSession/,
+    );
     expect(source).toContain('todaySpend.openCodexUsage');
     expect(source).toContain('todaySpend.openXaiUsage');
     expect(source).toContain('todaySpend.openClaudeUsage');
@@ -117,17 +119,19 @@ describe('TodaySpendChip dashboard routing', () => {
     );
     // 渲染走专属分支:估算价值 / 累计 cost 有哪个显哪个,不显示本机限额窗口
     expect(source).toContain('if (isDeviceLinkRemote) {');
-    // 看板链接对 device-link / AWB 节点共享订阅都落 null
+    // 看板链接对 device-link / AWB 节点共享订阅 / AWB Codex 都落 null
     // (额度属于被控端或节点账号,本机浏览器打开的是操作者自己的号)
     expect(source).toMatch(
-      /usageDashboardUrl: string \| null = isDeviceLinkRemote \|\| isAwbClaudeSubscriptionForm\s*\?\s*null/,
+      /usageDashboardUrl: string \| null = isDeviceLinkRemote\s*\|\|\s*isAwbClaudeSubscriptionForm\s*\|\|\s*isAwbCodexSession\s*\?\s*null/,
     );
   });
 
   it('does not classify remote Codex sessions from the local runtime route', () => {
     expect(source).toContain('remoteHostId?: string | null');
-    expect(source).toContain(
-      "const isRemoteCodexSession = vendorKey === 'codex' && Boolean(remoteHostId);",
+    // AWB 托管的 codex 例外:订阅还是网关是 Server 侧事实(catalog auth_mode),
+    // 不能跟上游原生 SSH remote 一样"有 remoteHostId 就当订阅"。
+    expect(source).toMatch(
+      /const isRemoteCodexSession =\s*vendorKey === 'codex'\s*&& Boolean\(remoteHostId\)\s*&& \(!isAwbCodexSession \|\| awbCodexUsesSubscription\);/,
     );
     // SSH(remoteHostId)与 device-link(deviceLinkDeviceId)远程会话都抑制本机账户快照读取
     expect(source).toContain('deviceLinkDeviceId?: string | null');
