@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -214,10 +215,9 @@ def test_ensure_daemon_raises_when_disabled(monkeypatch) -> None:
 #
 # CODEX_HOME / XDT_CODEX_API_KEY 都不在 Settings().isolation_env_allowlist 里
 # (契约 §2:不许塞进 isolation_env_anthropic_prefix 那条分支,也不新增
-# OPENAI_* 前缀放行)。这两个 key 完全靠 build_child_env 的 extra= 参数直接
-# 注入穿透允许列表——如果未来有人图省事把注入方式改成"指望允许列表兜底"
-# (比如手滑只 os.environ[...] = ... 而没走 extra=),这条断言会因为 key
-# 从结果里消失而变红。
+# OPENAI_* 前缀放行)。这两个 key 完全靠 build_child_env 的 ``engine="codex"``
+# 独立分支(isolation.py)算好并注入,不经过允许列表——如果未来有人漏传这个
+# kwarg,分支不会跑,这条断言会因为 key 的值退回宿主环境的错误值而变红。
 # ---------------------------------------------------------------------------
 
 
@@ -227,11 +227,12 @@ def test_daemon_env_uses_per_operator_codex_home_not_ambient_server_env(monkeypa
     的环境变量值"——不处理的话,每个 operator 的子进程会全部拿到 Server 进程
     自己的(或者根本没设 / 设错的)那一份 CODEX_HOME,而不是各自 personal_root
     下的正确路径。真正保证"这个值必须是这个 operator 自己的"的是
-    build_child_env 的 extra= 参数(在允许列表拷贝之后执行,一定覆盖)。
+    build_child_env 的 ``engine="codex"`` 分支(在允许列表拷贝之后执行,一定
+    覆盖)。
 
     这条断言故意在宿主环境里塞一个明显错误的值,证明最终吐出来的不是那个
-    错的、而是这个 operator 自己算出来的那份——如果未来有人图省事把注入方式
-    改成"指望允许列表兜底"而删掉 extra=,这里就会读到错误的宿主值,断言变红。
+    错的、而是这个 operator 自己算出来的那份——如果未来有人漏传
+    ``engine="codex"`` 导致这个分支不跑,这里就会读到错误的宿主值,断言变红。
     """
     monkeypatch.setenv("CODEX_HOME", "/not-the-right-codex-home")
     monkeypatch.setenv("XDT_CODEX_API_KEY", "not-the-sentinel-value")
@@ -247,10 +248,53 @@ def test_daemon_env_uses_per_operator_codex_home_not_ambient_server_env(monkeypa
 
         assert env["CODEX_HOME"] == str(codex_host.codex_home_dir(op.personal_root))
         assert env["CODEX_HOME"] != "/not-the-right-codex-home"
-        assert env["XDT_CODEX_API_KEY"] == codex_host.XDT_CODEX_API_KEY_SENTINEL
+        # 网关模式的哨兵值来自 isolation.py 的 codex 分支,是它调用的
+        # awb_common.engine.gateway_proxy.OPERATOR_DUMMY_TOKEN(codex 侧的出口
+        # proxy 忽略这个值本身、无条件替换成真 key,所以字面量是什么不重要,
+        # 但必须是这一份、不能是宿主注入的假值)。
+        from awb_common.engine.gateway_proxy import OPERATOR_DUMMY_TOKEN
+
+        assert env["XDT_CODEX_API_KEY"] == OPERATOR_DUMMY_TOKEN
         assert env["XDT_CODEX_API_KEY"] != "not-the-sentinel-value"
         # 身份戳同 ccmgr 一样必须打上,不能沿用 supervisor 的 HOME/USER。
         assert env["USER"] == "awb_alice"
+
+
+def test_daemon_env_never_carries_claude_credentials(monkeypatch) -> None:
+    """硬性验收项:codex 子进程绝不能拿到任何 Claude 侧凭证。
+
+    调用方一旦漏传 ``engine="codex"`` kwarg,isolation.py 的 codex 分支就是
+    死代码,``build_child_env`` 会落进 Claude 专属的 ANTHROPIC_* 网关覆盖 /
+    ``engine_auth.finalize_child_env`` 逻辑,把 ``CLAUDE_CODE_OAUTH_TOKEN``
+    原样注进 codex 子进程。
+
+    ANTHROPIC_* 是另一条独立的泄漏路径:``isolation_env_anthropic_prefix``
+    的整族透传发生在 engine 分流**之前**,codex 分支的 early return 跳过的
+    只是它之后的网关改写,所以那三个 key 会带着**真值**(不是代理哨兵)留在
+    env 里 —— lab 的 execution-node 容器常态就配着它们,因为 Claude 网关也
+    要读。codex 分支现在在 return 前把整族清掉。
+
+    四个 key 都故意先塞进宿主环境,证明断言不是"宿主本来就没有所以凑巧为真"。
+    """
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-should-not-leak")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api-should-not-leak")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "sk-ant-auth-should-not-leak")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example/should-not-leak")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        host = make_host(root)
+        op = make_operator(
+            personal_root=str(root / "operators" / "alice"),
+            home_dir=str(root / "operators" / "alice" / "home"),
+        )
+
+        env = host._build_daemon_env(op, op.id)
+
+        assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+        assert "ANTHROPIC_API_KEY" not in env
+        assert "ANTHROPIC_AUTH_TOKEN" not in env
+        assert "ANTHROPIC_BASE_URL" not in env
+        assert not [k for k in env if k.startswith("ANTHROPIC_")]
 
 
 def test_daemon_env_omits_gateway_sentinel_in_subscription_mode(monkeypatch) -> None:
@@ -367,6 +411,265 @@ def test_websocket_bridge_relays_and_redacts_over_real_unix_websocket() -> None:
         asyncio.run(scenario())
     finally:
         secret_filter_mod.collect_secret_values = original_collect
+
+
+# ── 拒答检测:scan_codex_refusal 只认结构化字段,不做文本匹配 ────────────────
+
+
+def test_scan_codex_refusal_detects_cyber_policy_turn_failure() -> None:
+    frame = json.dumps(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread-abc",
+                "turn": {
+                    "id": "turn-1",
+                    "status": "failed",
+                    "error": {
+                        "message": "该请求触发了内容策略(用户可见文案,不可用于匹配)",
+                        "codexErrorInfo": "cyberPolicy",
+                        "additionalDetails": "matched cyber offense heuristic",
+                    },
+                },
+            },
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) == {
+        "session_id": "thread-abc",
+        "category": "cyberPolicy",
+        "explanation": "matched cyber offense heuristic",
+        "model": "",
+    }
+
+
+def test_scan_codex_refusal_falls_back_to_message_when_no_additional_details() -> None:
+    frame = json.dumps(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread-abc",
+                "turn": {
+                    "id": "turn-1",
+                    "status": "failed",
+                    "error": {"message": "policy blocked this turn", "codexErrorInfo": "cyberPolicy"},
+                },
+            },
+        }
+    )
+    hit = codex_host.scan_codex_refusal(frame)
+    assert hit is not None
+    assert hit["explanation"] == "policy blocked this turn"
+
+
+def test_scan_codex_refusal_ignores_normal_completion() -> None:
+    frame = json.dumps(
+        {
+            "method": "turn/completed",
+            "params": {"threadId": "thread-abc", "turn": {"id": "turn-1", "status": "completed"}},
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) is None
+
+
+def test_scan_codex_refusal_ignores_other_failure_reasons() -> None:
+    """同样是 failed,但 codexErrorInfo 不是 cyberPolicy(比如上下文超限)——
+    不是拒答,不该被当成合规命中记进 compliance_hits。"""
+    frame = json.dumps(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread-abc",
+                "turn": {
+                    "id": "turn-1",
+                    "status": "failed",
+                    "error": {"message": "boom", "codexErrorInfo": "contextWindowExceeded"},
+                },
+            },
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) is None
+
+
+def test_scan_codex_refusal_ignores_non_turn_completed_and_malformed() -> None:
+    assert codex_host.scan_codex_refusal('{"method":"turn/started","params":{}}') is None
+    assert codex_host.scan_codex_refusal("not json") is None
+    assert codex_host.scan_codex_refusal('{"id":1,"result":{}}') is None
+
+
+def test_chat_text_mentioning_cyber_policy_is_not_detected() -> None:
+    """跟 ccmgr 的 test_chat_text_mentioning_refusal_is_not_detected 对称:普通
+    agentMessage 正文里提到 cyberPolicy / 拒答字样不该被误判——本函数只认
+    turn/completed 的结构化字段,不做关键词匹配。"""
+    frame = json.dumps(
+        {
+            "method": "item/completed",
+            "params": {
+                "threadId": "thread-abc",
+                "item": {"type": "agentMessage", "id": "item-1", "text": "关于 cyberPolicy 拒答分类我可以解释一下"},
+            },
+        }
+    )
+    assert codex_host.scan_codex_refusal(frame) is None
+
+
+# ── send_gate / on_refusal 接入桥:对齐 /cc-mgr 的额度闸与拒答回调 ──────────
+
+
+def test_bridge_send_gate_blocks_gated_method_but_not_others() -> None:
+    """``turn/start`` 过闸;``thread/resume`` 不烧 token,原样放行不过闸。"""
+    import asyncio
+
+    from websockets.asyncio.server import unix_serve
+
+    received_by_daemon: list[str] = []
+
+    async def daemon_handler(conn) -> None:
+        async for message in conn:
+            received_by_daemon.append(message)
+
+    class _OuterWebSocket:
+        def __init__(self, messages: list[dict[str, Any]]) -> None:
+            self.messages = list(messages)
+            self.sent: list[str] = []
+
+        async def accept(self) -> None:
+            return None
+
+        async def receive(self) -> dict[str, Any]:
+            if self.messages:
+                return self.messages.pop(0)
+            return {"type": "websocket.disconnect"}
+
+        async def send_text(self, data: str) -> None:
+            self.sent.append(data)
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        async def close(self, code: int = 1000) -> None:
+            return None
+
+    async def blocked_gate() -> str | None:
+        return "本档 token 额度已用完"
+
+    async def scenario() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = Path(td) / "codex-control.sock"
+            async with unix_serve(daemon_handler, path=str(sock_path)):
+                host = CodexHost.__new__(CodexHost)
+                host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+
+                resume_frame = json.dumps({"id": 1, "method": "thread/resume", "params": {"threadId": "t1"}})
+                turn_frame = json.dumps({"id": 9, "method": "turn/start", "params": {"threadId": "t1"}})
+                ws = _OuterWebSocket(
+                    [
+                        {"type": "websocket.receive", "text": resume_frame},
+                        {"type": "websocket.receive", "text": turn_frame},
+                    ]
+                )
+
+                await host.bridge_websocket(ws, make_operator(), send_gate=blocked_gate)
+
+                # thread/resume 不烧 token,转发给了 daemon;turn/start 被闸拦下,没转发。
+                assert received_by_daemon == [resume_frame]
+                assert len(ws.sent) == 1
+                reply = json.loads(ws.sent[0])
+                assert reply["id"] == 9
+                assert reply["error"]["data"]["code"] == "codex_quota_exceeded"
+                assert reply["error"]["message"] == "本档 token 额度已用完"
+
+    asyncio.run(scenario())
+
+
+def test_bridge_invokes_on_refusal_for_cyber_policy_turn_failure() -> None:
+    """daemon 下行一帧 cyberPolicy 拒答,桥要识别并回调 on_refusal,同时仍然
+    把这一帧原样转发给桌面(只记录、不拦截,对齐 cc-mgr 的 on_refusal 语义)。
+    """
+    import asyncio
+
+    from websockets.asyncio.server import unix_serve
+
+    refusal_frame = json.dumps(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread-xyz",
+                "turn": {
+                    "id": "turn-1",
+                    "status": "failed",
+                    "error": {"message": "blocked", "codexErrorInfo": "cyberPolicy"},
+                },
+            },
+        }
+    )
+
+    async def daemon_handler(conn) -> None:
+        async for _message in conn:
+            await conn.send(refusal_frame)
+
+    class _OuterWebSocket:
+        def __init__(self) -> None:
+            self.messages = [
+                {"type": "websocket.receive", "text": json.dumps({"id": 1, "method": "turn/start", "params": {}})}
+            ]
+            self.sent: list[str] = []
+
+        async def accept(self) -> None:
+            return None
+
+        async def receive(self) -> dict[str, Any]:
+            if self.messages:
+                return self.messages.pop(0)
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        async def send_text(self, data: str) -> None:
+            self.sent.append(data)
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        async def close(self, code: int = 1000) -> None:
+            return None
+
+    hits: list[dict[str, str]] = []
+
+    async def record(hit: dict[str, str]) -> None:
+        hits.append(hit)
+
+    async def scenario() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = Path(td) / "codex-control.sock"
+            async with unix_serve(daemon_handler, path=str(sock_path)):
+                host = CodexHost.__new__(CodexHost)
+                host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+
+                ws = _OuterWebSocket()
+                task = asyncio.create_task(host.bridge_websocket(ws, make_operator(), on_refusal=record))
+                try:
+                    for _ in range(100):
+                        if hits:
+                            break
+                        await asyncio.sleep(0.05)
+                finally:
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+
+                assert len(hits) == 1
+                assert hits[0] == {
+                    "session_id": "thread-xyz",
+                    "category": "cyberPolicy",
+                    "explanation": "blocked",
+                    "model": "",
+                }
+                # 只记录、不拦截:这一帧仍然原样转发给了桌面。
+                assert len(ws.sent) == 1
+                assert json.loads(ws.sent[0])["params"]["threadId"] == "thread-xyz"
+
+    asyncio.run(scenario())
 
 
 def test_websocket_bridge_raises_codex_error_when_socket_missing() -> None:

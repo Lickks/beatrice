@@ -70,6 +70,33 @@ def test_record_usage_persists_claude_resume() -> None:
     assert next_session["resume_id"] == next_resume_id
 
 
+def test_record_usage_writes_actual_engine_on_fallback_session() -> None:
+    """兜底记账会话(没有可绑定的 session_id / desktop_session_id 时新建的
+    "usage" 桶)过去恒为 engine='claude',codex 上报的用量会被记成 claude 的
+    会话。record_usage 现在按调用方传入的 engine 写,默认值仍是 'claude'
+    (保持既有调用方不传这个新参数时行为不变)。"""
+    tmp = Path(tempfile.mkdtemp(prefix="awb-usage-engine-"))
+    store = store_for_test(tmp / "ops")
+    operator = store.create_operator("carol", "Carol")
+    store.create_workspace(operator, "default")
+
+    default_row = store.record_usage(operator, input_tokens=1, output_tokens=1)
+    default_session = store.get_session(operator, default_row["session_id"])
+    assert default_session is not None
+    assert default_session["engine"] == "claude"
+
+    codex_row = store.record_usage(
+        operator,
+        input_tokens=5,
+        output_tokens=2,
+        desktop_session_id="d1111111-2222-3333-4444-555555555555",
+        engine="codex",
+    )
+    codex_session = store.get_session(operator, codex_row["session_id"])
+    assert codex_session is not None
+    assert codex_session["engine"] == "codex"
+
+
 if __name__ == "__main__":
     test_fake_resume_prefix_rejected()
     test_real_resume_accepted()

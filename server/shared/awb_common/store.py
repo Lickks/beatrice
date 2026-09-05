@@ -40,17 +40,22 @@ INTERNAL_ONESHOT_SOURCE = "oneshot"
 def usage_note(
     source: str,
     desktop_session_id: str | None = None,
-    claude_resume: str | None = None,
+    session_resume: str | None = None,
+    engine: str = "claude",
 ) -> str:
     """``turns.note`` 的正文：来源标签 + 会话标识。不落对话正文。
 
     这里的格式和 :data:`USER_TURN_NOTE_LIKE` 是同一条不变量的两半，必须一起改。
+
+    会话标识的标签跟引擎走：Claude 那侧是 CLI ``--resume`` 的 uuid，codex 那侧是
+    app-server 的 threadId，两者不是一回事，管理端读到 ``claude_session=<threadId>``
+    会照着去查一条不存在的 Claude 会话。
     """
     note = f"[usage_report source={source}]"
     if desktop_session_id:
         note += f" desktop_session={desktop_session_id}"
-    if claude_resume:
-        note += f" claude_session={claude_resume}"
+    if session_resume:
+        note += f" {'codex' if engine == 'codex' else 'claude'}_session={session_resume}"
     return note
 
 
@@ -1258,6 +1263,7 @@ class Store:
         desktop_session_id: str | None = None,
         resume_id: str | None = None,
         turn_group: str | None = None,
+        engine: str = "claude",
     ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
@@ -1267,7 +1273,11 @@ class Store:
         When a real Claude ``resume_id`` (SDK session uuid) is provided, persist it on
         the bound AWB session so admin can show the true Claude session.
         """
-        from awb_common.resume_id import normalize_claude_resume_id
+        from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
+
+        normalize_resume = (
+            normalize_codex_resume_id if engine == "codex" else normalize_claude_resume_id
+        )
 
         # Prefer binding to an existing AWB session when provided; else create a
         # synthetic workspace/session bucket for usage-only accounting.
@@ -1302,23 +1312,22 @@ class Store:
                     sess_id = s["id"]
                     break
             if not sess_id:
-                # engine 是引擎名，生产固定 claude；上报来源记在 note 里。
-                sess = self.create_session(operator, ws, title=title)
+                sess = self.create_session(operator, ws, title=title, engine=engine)
                 sess_id = sess["id"]
 
-        claude_resume = normalize_claude_resume_id(resume_id)
-        if claude_resume and sess_id:
-            # Keep admin / compact aligned with the live Claude transcript.
+        session_resume = normalize_resume(resume_id)
+        if session_resume and sess_id:
+            # 让 admin / compact 与该会话真实的 transcript 对齐。
             prev = None
             bound = self.get_session(operator, sess_id)
             if bound:
-                prev = normalize_claude_resume_id(bound.get("resume_id"))
-            if prev != claude_resume:
-                self.update_session(sess_id, resume_id=claude_resume)
+                prev = normalize_resume(bound.get("resume_id"))
+            if prev != session_resume:
+                self.update_session(sess_id, resume_id=session_resume)
 
         tid = new_id("turn_")
         now = _now()
-        note = usage_note(source, desktop_session_id, claude_resume)
+        note = usage_note(source, desktop_session_id, session_resume, engine)
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -1352,7 +1361,7 @@ class Store:
             "output_tokens": int(output_tokens or 0),
             "total_cost_usd": float(total_cost_usd) if total_cost_usd is not None else None,
             "model": model,
-            "resume_id": claude_resume,
+            "resume_id": session_resume,
             "created_at": now,
         }
 

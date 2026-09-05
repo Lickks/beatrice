@@ -53,12 +53,16 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
 from awb_common.engine import codex_auth
-from awb_common.engine.gateway_proxy import ensure_codex_proxy_for_operator
+from awb_common.engine.gateway_proxy import (
+    ensure_codex_proxy_for_operator,
+    stop_codex_proxy_for_operator,
+)
 from awb_common.isolation import (
     build_child_env,
     ensure_os_tree,
@@ -97,12 +101,6 @@ _CODEX_INSTALL_ROOT = "/opt/awb/codex"
 # 真正验证过、能生效的锁法是"目录整体归 operator(0700)+ 单独对 auth.json
 # 做 bwrap ro-bind 覆盖"(覆写 EROFS、删除 EBUSY),不是目录级只读。
 _CODEX_HOME_REL = ("home", ".xdt-server", "v1", "codex-home")
-
-# 网关模式哨兵 key 的环境变量名 + 值(契约 §2)。值恒为纯哨兵串,不复用任何
-# 内部凭证;真 key 由 Server 出口 proxy(codex 用途实例)换,不进子进程 env。
-XDT_CODEX_API_KEY_ENV = "XDT_CODEX_API_KEY"
-XDT_CODEX_API_KEY_SENTINEL = "OPERATOR_DUMMY_TOKEN"
-
 
 def resolve_codex_bin() -> str:
     """Resolve the codex standalone binary path (env override, else managed-install default)."""
@@ -200,6 +198,81 @@ def check_workdir_frame(frame: dict[str, Any], personal_root: Path | str) -> boo
     return checked
 
 
+# ── 额度闸:上行开新一轮的请求要过 token 额度 ──────────────────────────────
+#
+# codex 的会话模型只有一种「开一轮真正调模型」的请求:``turn/start``
+# (``thread/start`` / ``thread/resume`` / ``thread/fork`` 只是建 / 续 / 分支
+# 会话容器,不直接产生模型调用)。对齐 cc-mgr 桥的 ``_TOKEN_GATED_METHODS =
+# ("query/start", "query/send")``——那两个是 Claude SDK 里"开新一轮"和"发
+# 后续消息"两种入口,codex 侧的续聊同样走 ``turn/start``(带既有 threadId),
+# 不需要第二个方法名。``turn/steer``(运行中途插话)是否也该计入额度闸,
+# 协议语义还没验证过,故意不猜,留给以后有实测结论再补。
+_CODEX_TOKEN_GATED_METHODS = ("turn/start",)
+_CODEX_QUOTA_ERROR_CODE = "codex_quota_exceeded"
+
+
+# ── 拒答检测:codex 协议里没有 Claude 那种独立分类器结构 ──────────────────
+#
+# Claude 的 ccmgr.scan_refusals() 认的是 Anthropic 自己classifier 产出的
+# ``message.stop_details == {"type": "refusal", "category": ..., ...}``——
+# 一段跟模型输出完全独立、协议保证的结构化字段。codex 没有这一层:
+# 2026-09 调研确认 codex-rs 的 ``ContentItem`` 枚举只有
+# InputText/InputImage/InputAudio/OutputText 四种,没有 Refusal 变体
+# (github.com/openai/codex 的 protocol/src/models.rs);上游 issue #4297
+# 也证实模型的拒答文本就是一条普通 agentMessage,harness 把它当成正常完成
+# 的 turn,不做特殊标记。本仓 client 侧已实测过的 item 类型枚举
+# (packages/maker-core/src/agents/codex/translator.ts)同样没有 refusal
+# case,印证协议里确实没有这个概念——所以这里**不**照抄 Claude 的字段名去
+# 匹配一个不存在的结构,也不做「文本关键词命中」这种会跟正常聊天内容
+# 混淆的猜测式匹配(ccmgr 自己的
+# test_chat_text_mentioning_refusal_is_not_detected 就是在防这类假阳性)。
+#
+# 协议里唯一 schema 承诺的稳定拒答信号,是 OpenAI Responses API 自己的
+# 安全策略分类在 codex-rs 里的结构化落点:``turn/completed`` 通知里
+# ``turn.status == "failed"`` + ``turn.error.codexErrorInfo == "cyberPolicy"``
+# ——``CodexErrorInfo`` 是 schema 正本
+# ``codex-rs/app-server-protocol/schema/json/v2/ErrorNotification.json``
+# 转录到 ``agents/codex/app-server/protocol.ts`` 的稳定契约,不是文案匹配
+# (那份文件本身的注释也解释了为什么不能用 ``error.message``:那是硬编码的
+# 用户可见文案,不是 API 契约)。其余拒答类别目前没有结构化信号,只能落在
+# agentMessage 纯文本里,协议层面无法可靠区分,不在本函数范围内。
+_CODEX_REFUSAL_ERROR_INFO = "cyberPolicy"
+
+
+def scan_codex_refusal(text: str) -> dict[str, str] | None:
+    """从下行的一帧 codex app-server JSON-RPC 消息里识别结构化拒答信号。
+
+    codex 的控制 socket 是真 WebSocket(见模块 docstring),``async for raw in
+    inner`` 拿到的每个文本帧就是一条完整 JSON-RPC 消息,不像 cc-mgr 那样需要
+    先按 NDJSON 换行切块——所以这里一帧只可能对应至多一个 hit,不需要像
+    ``ccmgr.scan_refusals`` 那样返回 list。
+    """
+    try:
+        frame = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(frame, dict) or frame.get("method") != "turn/completed":
+        return None
+    params = frame.get("params")
+    if not isinstance(params, dict):
+        return None
+    turn = params.get("turn")
+    if not isinstance(turn, dict) or turn.get("status") != "failed":
+        return None
+    error = turn.get("error")
+    if not isinstance(error, dict) or error.get("codexErrorInfo") != _CODEX_REFUSAL_ERROR_INFO:
+        return None
+    return {
+        "session_id": str(params.get("threadId") or ""),
+        "category": _CODEX_REFUSAL_ERROR_INFO,
+        "explanation": str(error.get("additionalDetails") or error.get("message") or ""),
+        # codex 的 turn/completed 通知不带 model 字段(usage 也是走单独的
+        # thread/tokenUsage/updated 通知)——协议里确实没有,如实留空,不
+        # 硬凑一个假值。
+        "model": "",
+    }
+
+
 def _is_unix_socket_available() -> bool:
     return hasattr(os, "uname") or os.name == "posix"
 
@@ -276,38 +349,19 @@ class CodexHost:
     def _build_daemon_env(self, op: Operator | None, op_id: str) -> dict[str, str]:
         """Allowlisted env for a codex daemon (never the full server env).
 
-        CODEX_HOME / XDT_CODEX_API_KEY 走 ``build_child_env`` 的 ``extra``
-        参数直接注入,不依赖 ``settings.isolation_env_allowlist``——那份允许
-        列表和 ``isolation_env_anthropic_prefix`` 分支是另一部分收口的地方
-        (契约 §2:"不要塞进 isolation_env_anthropic_prefix 那条分支"),这里
-        用 ``extra`` 绕开对它的依赖,是 ccmgr.py 给 ``AWB_OAUTH_REFRESH_URL``
-        用的同一手法,不是新发明。
+        CODEX_HOME / XDT_CODEX_API_KEY 由 ``build_child_env`` 的
+        ``engine="codex"`` 独立分支(isolation.py)算好并注入——那条分支不依赖
+        ``settings.isolation_env_allowlist``,也不会走 Claude 专属的
+        ANTHROPIC_* 网关覆盖 / ``CLAUDE_CODE_OAUTH_TOKEN``(契约 §2)。这里
+        不需要再自己算一份 extra 兜底。
         """
         home = Path(op.home_dir) if (op and op.home_dir) else self._settings.data_dir / "codex" / "home-fallback"
-        personal_root = Path(op.personal_root) if (op and op.personal_root) else home.parent
-
-        extra: dict[str, str] = {"CODEX_HOME": str(codex_home_dir(personal_root))}
-
-        from awb_common.engine import engine_auth
-
-        if engine_auth.get_mode() != engine_auth.MODE_SUBSCRIPTION:
-            # 网关模式:哨兵 key,真 key 由 Server 出口 proxy(codex 用途实例)
-            # 换,不进子进程 env。订阅模式直连 $CODEX_HOME/auth.json,不需要它。
-            extra[XDT_CODEX_API_KEY_ENV] = XDT_CODEX_API_KEY_SENTINEL
-
-        child_env = build_child_env(
+        return build_child_env(
             self._settings,
             unix_user=(op.unix_user if op else self._settings.isolation_user_prefix + "op"),
             home_dir=home,
-            extra=extra,
+            engine="codex",
         )
-        # build_child_env 内部的 gateway/subscription overlay 只认 ANTHROPIC_*
-        # 前缀,不会碰这两个 key,但以防万一(未来那段逻辑改了忘记排除),
-        # overlay 之后再确认一次没被挤掉——保险丝而非常规路径。
-        child_env.setdefault("CODEX_HOME", extra["CODEX_HOME"])
-        if XDT_CODEX_API_KEY_ENV in extra:
-            child_env.setdefault(XDT_CODEX_API_KEY_ENV, extra[XDT_CODEX_API_KEY_ENV])
-        return child_env
 
     def ensure_daemon(self, operator: Operator | str) -> Path:
         """Idempotently start the operator's codex daemon; return socket path.
@@ -487,6 +541,11 @@ class CodexHost:
             self.socket_path(operator_id, op).unlink()
         except OSError:
             pass
+        # daemon 起来时 spawn 路径给这个 operator 建了一份出口 proxy(见
+        # _spawn_daemon 的 ensure_codex_proxy_for_operator)。收在这里而不是各个
+        # 调用方:stop_all、就绪超时兜底、凭证轮换重启三条路径都落到本函数,
+        # 只在账号停用那一处加调用会漏掉后两条,proxy 会一直挂着。
+        stop_codex_proxy_for_operator(operator_id)
         return True
 
     def _kill_stale_daemons(self, operator_id: str, sock: Path) -> None:
@@ -553,7 +612,14 @@ class CodexHost:
     # WebSocket bridge
     # ------------------------------------------------------------------ #
 
-    async def bridge_websocket(self, websocket: WebSocket, operator: Operator) -> None:
+    async def bridge_websocket(
+        self,
+        websocket: WebSocket,
+        operator: Operator,
+        *,
+        send_gate: Callable[[], Awaitable[str | None]] | None = None,
+        on_refusal: Callable[[dict[str, str]], Awaitable[None]] | None = None,
+    ) -> None:
         """Relay JSON-RPC messages between a client WebSocket and the
         operator's codex app-server control socket.
 
@@ -568,10 +634,14 @@ class CodexHost:
         Starlette already).
 
         Not needed here (unlike cc-mgr): a ``canUseTool`` reverse-RPC channel
-        (codex's approvals live inside its own JSON-RPC), and a token-quota
-        send-gate (codex's billing model isn't decided yet — see the
-        handoff report; the method names to gate on aren't known, so this
-        does not guess at them).
+        (codex's approvals live inside its own JSON-RPC).
+
+        ``send_gate`` 是发消息的准入检查(token 额度):只有 ``turn/start``
+        (见 ``_CODEX_TOKEN_GATED_METHODS``)要过它,返回非空字符串就把这条
+        请求拦下来、原地回一个 JSON-RPC error,不转发给 daemon。
+
+        ``on_refusal`` 是 codex 结构化拒答信号(见 ``scan_codex_refusal``)的
+        观测回调:下行每帧做一次识别,命中才回调。只记录、不拦截。
         """
         from websockets.asyncio.client import unix_connect
         from websockets.exceptions import ConnectionClosed
@@ -592,10 +662,11 @@ class CodexHost:
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 
         async def send_text_upstream(text: str) -> None:
-            """把一行入站文本转给 codex，thread/start|resume 先校验工作目录。
+            """把一行入站文本转给 codex，thread/start|resume 先校验工作目录，
+            ``turn/start`` 再过一遍 token 额度闸。
 
-            越界就回一条 JSON-RPC error 给桌面并**不**转发。直接断连的话桌面
-            只看到 socket 掉线，排查时看不出是路径的问题。
+            越界 / 超额都回一条 JSON-RPC error 给桌面并**不**转发。直接断连的
+            话桌面只看到 socket 掉线，排查时看不出是路径还是额度的问题。
             """
             try:
                 frame = json.loads(text)
@@ -621,6 +692,31 @@ class CodexHost:
                     )
                 )
                 return
+            if send_gate is not None and frame.get("method") in _CODEX_TOKEN_GATED_METHODS:
+                request_id = frame.get("id")
+                if request_id is not None:
+                    try:
+                        reason = await send_gate()
+                    except Exception:
+                        # 闸自己坏了(库连不上等)不该把所有人挡死，放行并留日志。
+                        log.exception("codex send gate failed; allowing request")
+                        reason = None
+                    if reason:
+                        log.info("codex send blocked by token quota %s", {"operator": operator.id})
+                        await websocket.send_text(
+                            json.dumps(
+                                {
+                                    "id": request_id,
+                                    "error": {
+                                        "code": -32000,
+                                        "message": reason,
+                                        "data": {"code": _CODEX_QUOTA_ERROR_CODE},
+                                    },
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        return
             await inner.send(text)
 
         async def ws_to_socket() -> None:
@@ -650,8 +746,20 @@ class CodexHost:
                         # 二进制帧原样转发——redact_json_line 只认文本 JSON,
                         # 结构化脱敏用不上;codex 协议目前也不预期走二进制帧。
                         await websocket.send_bytes(bytes(raw))
-                    else:
-                        await websocket.send_text(redact_json_line(raw, secrets))
+                        continue
+                    out = redact_json_line(raw, secrets)
+                    await websocket.send_text(out)
+                    if on_refusal is not None:
+                        hit = scan_codex_refusal(out)
+                        if hit is not None:
+                            log.info(
+                                "codex compliance refusal %s",
+                                {"operator": operator.id, "session": hit["session_id"], "category": hit["category"]},
+                            )
+                            try:
+                                await on_refusal(hit)
+                            except Exception:
+                                log.exception("codex refusal record failed")
             except (asyncio.CancelledError, ConnectionError, OSError, ConnectionClosed):
                 pass
             finally:

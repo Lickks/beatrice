@@ -25,6 +25,12 @@ class SecretFilterTests(unittest.TestCase):
         self.store.get_platform_setting.return_value = {
             "mode": engine_auth.MODE_SUBSCRIPTION
         }
+        # engine_auth.configure 写的是模块级 _store / _data_dir。不还原的话,同一
+        # 进程里后跑的用例全都会读到这份订阅模式的假 store —— build_child_env 于是
+        # 不再注入 ANTHROPIC_*,test_isolation 的网关用例按文件名顺序侥幸跑在前面
+        # 才没炸。存下来在 tearDown 还原。
+        self._prev_engine_auth_store = engine_auth._store  # type: ignore[attr-defined]
+        self._prev_engine_auth_data_dir = engine_auth._data_dir  # type: ignore[attr-defined]
         engine_auth.configure(store=self.store, data_dir=Path(self._tmpdir.name))
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
         secret_filter._cached = None  # type: ignore[attr-defined]
@@ -38,6 +44,8 @@ class SecretFilterTests(unittest.TestCase):
     def tearDown(self) -> None:
         engine_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
         engine_auth._oauth_cache = None  # type: ignore[attr-defined]
+        engine_auth._store = self._prev_engine_auth_store  # type: ignore[attr-defined]
+        engine_auth._data_dir = self._prev_engine_auth_data_dir  # type: ignore[attr-defined]
         secret_filter._cached = None  # type: ignore[attr-defined]
         self._tmpdir.cleanup()
 
@@ -77,9 +85,7 @@ class SecretFilterTests(unittest.TestCase):
         """redact_text/redact_obj are pure value substitution — they do not
         parse or validate what a secret 'looks like'. Feeding an existing
         allowlisted key name a codex-shaped value proves the substitution
-        itself carries no Anthropic-specific assumption; only *which keys*
-        collect_secret_values() looks at is Claude-specific today (the real,
-        separately-documented gap — see the next test)."""
+        itself carries no Anthropic-specific assumption."""
         secrets = secret_filter.collect_secret_values(
             extra={"ANTHROPIC_API_KEY": "codex-access-secret-ABCDEFGH1234"}
         )
@@ -89,14 +95,11 @@ class SecretFilterTests(unittest.TestCase):
         self.assertNotIn("codex-access-secret-ABCDEFGH1234", out)
         self.assertIn(secret_filter.REDACTED, out)
 
-    def test_collect_secret_values_does_not_yet_auto_collect_codex_token(self) -> None:
-        """Documents a real, current gap instead of hiding it: today
-        collect_secret_values() only ever consults engine_auth's Claude oauth
-        cache. Codex's platform access token (engine.codex_auth) is not yet
-        auto-collected for redaction — that wiring is a change to
-        awb_node/secret_filter.py, outside this group's file scope. Whoever
-        adds that wiring should also flip this assertion; leaving it green
-        unnoticed would quietly hide the gap instead of tracking it."""
+    def test_collect_secret_values_auto_collects_codex_token(self) -> None:
+        """Codex 的平台 ChatGPT 凭证与 Claude 那份同等敏感,同样必须自动脱敏。
+
+        access / refresh / id 三个 token 都要收:account_id 是从 idToken 解出来
+        的,泄漏它等于泄漏平台账号身份。"""
         from awb_common.engine import codex_auth
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(
@@ -104,11 +107,22 @@ class SecretFilterTests(unittest.TestCase):
         ), patch("os.chown", lambda *a, **k: None):
             try:
                 codex_auth.save_oauth(
-                    {"accessToken": "codex-secret-should-be-collected-XYZ", "accountId": "acct-1"}
+                    {
+                        "accessToken": "codex-secret-should-be-collected-XYZ",
+                        "refreshToken": "codex-refresh-should-be-collected-XYZ",
+                        "accountId": "acct-1",
+                    }
                 )
+                secret_filter._cached = None  # type: ignore[attr-defined]
                 secrets = secret_filter.collect_secret_values()
-                self.assertNotIn("codex-secret-should-be-collected-XYZ", secrets)
+                self.assertIn("codex-secret-should-be-collected-XYZ", secrets)
+                self.assertIn("codex-refresh-should-be-collected-XYZ", secrets)
+                out = secret_filter.redact_text(
+                    "Authorization: Bearer codex-secret-should-be-collected-XYZ", secrets
+                )
+                self.assertNotIn("codex-secret-should-be-collected-XYZ", out)
             finally:
+                secret_filter._cached = None  # type: ignore[attr-defined]
                 codex_auth._oauth_cache = None  # type: ignore[attr-defined]
                 codex_auth._cancel_proactive_renewal()  # type: ignore[attr-defined]
 

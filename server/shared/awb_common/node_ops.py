@@ -190,7 +190,9 @@ class NodeOperations:
             "runtime_config_apply": self.runtime_config_apply,
             "usage_overview": self.usage_overview,
             "compliance_overview": self.compliance_overview,
-            "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(),
+            "model_catalog_refresh": lambda p: self.admin.model_catalog_refresh(
+                engine=str(p.get("engine") or "claude")
+            ),
             "model_connection_test": self.model_connection_test,
             "model_override_set": self.admin.model_override_set,
             "model_override_delete": self.admin.model_override_delete,

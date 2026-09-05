@@ -9,7 +9,7 @@ from awb_node.workspace import fs as fsmod
 from awb_common.engine import models as modelsmod
 from awb_common.auth import AuthContext, require_operator
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
-from awb_common.resume_id import normalize_claude_resume_id
+from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
 from awb_common.store import USER_TURN_SOURCE, Store
 from awb_node.workspace import worktree as worktree_mod
 
@@ -252,10 +252,31 @@ class RpcRouter:
         平台侧 ChatGPT 主凭证的存取通道(那是 engine_auth 的新增面,不在本组
         scope、也还没有其他组落地——见交接汇报)。两种情况都必须如实报告
         "不可用"并留日志,禁止伪造 0 值或让异常裸着往外抛(契约 §6)。
+
+        ``myQuota``(本账号在当前 5 小时档的 token 额度)不受上面这条限制:
+        它是平台自己的额度闸(``token_quota``),按 operator 汇总 ``turns``
+        表用量,跟 codex 有没有 ChatGPT 订阅快照无关——两个引擎烧的是同一个
+        每人 5 小时预算(见 ``/codex-app-server`` 的 ``send_gate``)。这里没有
+        codex 自己的订阅窗口可对齐,直接用 ``token_quota.status`` 的滚动窗口
+        退化口径(不传 snapshot)。
         """
         require_operator(ctx)
         assert ctx.operator is not None
         from awb_common.engine import engine_auth
+        from awb_common.quota import token as token_quota
+
+        status = token_quota.status(ctx.operator, self.store)
+        my_quota = (
+            {
+                "utilization": status["utilization"],
+                "resetsAt": status["resetsAt"],
+                "severity": None,
+                "used": status["used"],
+                "limit": status["limit"],
+            }
+            if status["limit"]
+            else None
+        )
 
         unavailable = {
             "available": False,
@@ -263,6 +284,7 @@ class RpcRouter:
             "rate_limit": None,
             "plan_type": None,
             "credits": None,
+            "myQuota": my_quota,
         }
         if engine_auth.get_mode() != engine_auth.MODE_SUBSCRIPTION:
             unavailable["reason"] = "gateway_mode_no_subscription"
@@ -1051,15 +1073,17 @@ class RpcRouter:
             raise RpcError(e.message, e.kind) from e
 
     def session_set_resume(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """Bind a real Claude SDK session uuid onto an AWB session row.
+        """Bind a real engine session/thread identifier onto an AWB session row.
 
-        Desktop original-path (cc-mgr / remote SDK) learns the Claude resume id
-        from SDK ``session_id`` events. Persist it here for Server-side resume
-        bookkeeping.
+        Desktop original-path (cc-mgr / codex app-server) learns the resume id
+        from the engine's own session-id events. Persist it here for
+        Server-side resume bookkeeping. Format differs by ``sessions.engine``:
+        Claude 是 SDK session uuid,codex 是 app-server ``threadId``——按session
+        自己的 engine 分流校验/归一化,不按调用方声明的字段名猜。
 
         Passing an explicit ``resume_id: null`` (or empty string) **clears** the
         binding instead of setting one — desktop ``/clear`` uses this so the next
-        message starts a fresh Claude session instead of resuming a stale uuid
+        message starts a fresh session instead of resuming a stale id
         (``No conversation found`` → SDK crash → socket hang up).
         """
         require_operator(ctx)
@@ -1078,10 +1102,11 @@ class RpcRouter:
                 sid, clear_resume_id=True, operator_id=ctx.operator.id
             )
             return {"id": sid, "resume_id": None, "updated": True, "cleared": True}
-        resume = normalize_claude_resume_id(raw)
+        normalize = normalize_codex_resume_id if s.get("engine") == "codex" else normalize_claude_resume_id
+        resume = normalize(raw)
         if not resume:
-            raise RpcError("real Claude resume_id required", "bad_params")
-        prev = normalize_claude_resume_id(s.get("resume_id"))
+            raise RpcError("real resume_id required", "bad_params")
+        prev = normalize(s.get("resume_id"))
         if prev == resume:
             return {"id": sid, "resume_id": resume, "updated": False}
         self.store.update_session(sid, resume_id=resume, operator_id=ctx.operator.id)
@@ -1786,14 +1811,27 @@ class RpcRouter:
         # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
         # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
         source = USER_TURN_SOURCE
-        # Real Claude SDK session uuid (for admin + compact). Accept several aliases.
-        resume_id = normalize_claude_resume_id(
+        # 引擎同样服务端派生,不听客户端:绑定的会话行是唯一真源。没绑到会话时
+        # (纯记账桶)按 claude 记 —— 与 record_usage 的默认一致。
+        engine = "claude"
+        if session_id:
+            bound = self.store.get_session(ctx.operator, session_id)
+            if bound and str(bound.get("engine") or "").strip() == "codex":
+                engine = "codex"
+        # 会话的 resume 标识(admin 展示 + compact 用)。两个引擎的口径不同:
+        # Claude 是 CLI --resume 的 uuid,codex 是 app-server 的 threadId。
+        raw_resume = (
             params.get("resume_id")
             or params.get("resumeId")
             or params.get("sdk_session_id")
             or params.get("sdkSessionId")
             or params.get("claude_session_id")
             or params.get("claudeSessionId")
+        )
+        resume_id = (
+            normalize_codex_resume_id(raw_resume)
+            if engine == "codex"
+            else normalize_claude_resume_id(raw_resume)
         )
 
         if (
@@ -1818,6 +1856,7 @@ class RpcRouter:
             desktop_session_id=desktop_session_id,
             resume_id=resume_id,
             turn_group=turn_group,
+            engine=engine,
         )
         return {"recorded": True, **row}
 

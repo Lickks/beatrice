@@ -83,12 +83,20 @@ class AdminService:
         }
 
     def _stop_operator_runtime(self, op: Operator) -> dict[str, Any]:
-        """Stop the operator's live processes + cc-mgr daemon.
+        """Stop the operator's live processes + both engines' daemons.
 
-        Called on suspend/archive so a deactivated operator cannot keep running
-        turns (burning subscription quota) or leave orphaned processes.
+        Called on suspend/archive/delete so a deactivated operator cannot keep
+        running turns (burning subscription quota) or leave orphaned processes.
+        Codex gets the same treatment as cc-mgr: leaving its daemon alive here
+        also leaves that operator's codex loopback proxy (gateway_proxy._codex_proxies)
+        running, so it is torn down explicitly rather than relying on
+        ``self.codex.stop_daemon`` alone.
         """
-        stopped: dict[str, Any] = {"killed_turns": 0, "ccmgr_daemon": False}
+        stopped: dict[str, Any] = {
+            "killed_turns": 0,
+            "ccmgr_daemon": False,
+            "codex_daemon": False,
+        }
         if self.procs is not None:
             stopped["killed_turns"] = self.procs.kill_operator(op.id)
         if self.ccmgr is not None:
@@ -96,6 +104,17 @@ class AdminService:
                 stopped["ccmgr_daemon"] = self.ccmgr.stop_daemon(op.id)
             except Exception:  # noqa: BLE001
                 stopped["ccmgr_daemon"] = False
+        if self.codex is not None:
+            try:
+                stopped["codex_daemon"] = self.codex.stop_daemon(op.id)
+            except Exception:  # noqa: BLE001
+                stopped["codex_daemon"] = False
+        try:
+            from awb_common.engine.gateway_proxy import stop_codex_proxy_for_operator
+
+            stop_codex_proxy_for_operator(op.id)
+        except Exception:  # noqa: BLE001
+            pass
         return stopped
 
     def create_operator(
@@ -708,6 +727,14 @@ class AdminService:
                 except Exception:  # noqa: BLE001
                     pass
             set_gateway_proxy(None)
+            # 每个 operator 一份的 codex proxy 不会随 self.codex.stop_all() 一起
+            # 清掉(那只杀 daemon 进程,proxy 是独立的模块级缓存) —— 不清的话
+            # ensure_codex_proxy_for_operator 下次会把这个已停用模式的旧 proxy
+            # 对象原样命中缓存返回,codex 会话继续指向失效的出口。
+            try:
+                gp.stop_all_codex_proxies()
+            except Exception:  # noqa: BLE001
+                pass
             if new_mode == engine_auth.MODE_SUBSCRIPTION:
                 proxy_note = "subscription_direct_oauth"
             else:
@@ -848,6 +875,14 @@ class AdminService:
             except Exception:  # noqa: BLE001
                 pass
             set_gateway_proxy(None)
+        # 每个 operator 一份的 codex 出口 proxy 同样指向旧的 gateway base/key,
+        # 只重启 Claude 那一份会让 codex 会话继续经旧 proxy 出站。全部停掉,
+        # 下一次 codex daemon (重新)spawn 时 ensure_codex_proxy_for_operator
+        # 会用当前 gateway 配置懒创建新的。
+        try:
+            gp.stop_all_codex_proxies()
+        except Exception:  # noqa: BLE001
+            pass
         if engine_auth.get_mode() == engine_auth.MODE_SUBSCRIPTION:
             return "subscription_direct_oauth"
         bind_host = getattr(self.settings, "isolation_gateway_proxy_host", "127.0.0.1")
@@ -863,12 +898,22 @@ class AdminService:
         return f"proxy={new_proxy.purpose}:{new_proxy.listen_url}"
 
     def _stop_all_daemons(self) -> int:
-        if self.ccmgr is None:
-            return 0
-        try:
-            return int(self.ccmgr.stop_all() or 0)
-        except Exception:  # noqa: BLE001
-            return 0
+        """Stop every live daemon on both engines (platform_settings_set rotates
+        the shared gateway credentials, so a codex daemon left running here
+        would keep serving turns against the old key/proxy — same reasoning as
+        ``_stop_operator_runtime``)."""
+        stopped = 0
+        if self.ccmgr is not None:
+            try:
+                stopped += int(self.ccmgr.stop_all() or 0)
+            except Exception:  # noqa: BLE001
+                pass
+        if self.codex is not None:
+            try:
+                stopped += int(self.codex.stop_all() or 0)
+            except Exception:  # noqa: BLE001
+                pass
+        return stopped
 
     def _probe_gateway(self, *, force_refresh: bool = False) -> dict[str, Any]:
         from awb_common.engine import models as modelsmod
@@ -881,10 +926,10 @@ class AdminService:
             "error": err,
         }
 
-    def model_catalog_refresh(self) -> dict[str, Any]:
+    def model_catalog_refresh(self, *, engine: str = "claude") -> dict[str, Any]:
         from awb_common.engine import models as modelsmod
 
-        catalog = modelsmod.list_models(force_refresh=True)
+        catalog = modelsmod.list_models(force_refresh=True, engine=engine)
         source = str(catalog.get("source") or "")
         return {
             "catalog": catalog,

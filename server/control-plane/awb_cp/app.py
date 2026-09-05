@@ -84,7 +84,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         iso_utc,
     )
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
-    from awb_cp.model_catalog import ModelCatalogSnapshotManager
+    from awb_cp.model_catalog import ENGINE_CODEX, ModelCatalogSnapshotManager
     from awb_cp.client_release import (
         ClientReleaseError,
         ClientReleaseService,
@@ -663,12 +663,47 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             + (": " + "; ".join(failures) if failures else "")
         )
 
+    def _fetch_codex_model_catalog_snapshot() -> tuple[Any, str]:
+        # 与 _fetch_model_catalog_snapshot 平行——唯一区别是 model_catalog_refresh
+        # 这条节点 RPC 多传一个 engine=codex(node_ops.py 已按这个键转发给
+        # AdminService.model_catalog_refresh),节点侧返回的目录本身已经带
+        # engine="codex" 标注(_list_codex_models),ModelCatalogSnapshotManager
+        # 靠这个标注分桶,不需要在这里另做区分。
+        failures: list[str] = []
+        nodes = _runtime_applied_model_nodes()
+        if not nodes:
+            raise ControlPlaneError(
+                "no execution node has applied the current runtime config for model catalog refresh"
+            )
+        for node in nodes:
+            node_id = str(node.get("id") or "")
+            try:
+                result = _node_admin_call(node_id, "model_catalog_refresh", {"engine": ENGINE_CODEX})
+                catalog = result.get("catalog", result) if isinstance(result, dict) else result
+                _register_probed_models(catalog)
+                return catalog, node_id
+            except ControlPlaneError as error:
+                failures.append(f"{node_id}: {error}")
+        raise ControlPlaneError(
+            "no execution node accepted codex model catalog refresh"
+            + (": " + "; ".join(failures) if failures else "")
+        )
+
     model_catalog_snapshots = ModelCatalogSnapshotManager(
         store,
         _fetch_model_catalog_snapshot,
         current_mode=lambda: str((_runtime_config()["settings"] or {}).get("auth_mode") or "gateway"),
     )
+    # 独立实例、独立桶(见 model_catalog.py 顶部 ENGINE_* 注释)——两个引擎同时跑,
+    # 一份 codex 目录刷新绝不能覆盖 Claude 那份,反之亦然。
+    codex_model_catalog_snapshots = ModelCatalogSnapshotManager(
+        store,
+        _fetch_codex_model_catalog_snapshot,
+        current_mode=lambda: str((_runtime_config()["settings"] or {}).get("auth_mode") or "gateway"),
+        engine=ENGINE_CODEX,
+    )
     app.state.model_catalog_snapshots = model_catalog_snapshots
+    app.state.codex_model_catalog_snapshots = codex_model_catalog_snapshots
 
     def _node_proxy(method: str):
         return lambda params: _node_admin_call(
@@ -1162,6 +1197,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "node_admin_token_ttl_sec": control["node_admin_token_ttl_sec"],
         }
         result.update(model_catalog_snapshots.get())
+        codex_snapshot = codex_model_catalog_snapshots.get()
+        result["codex_catalog"] = codex_snapshot["catalog"]
+        result["codex_catalog_meta"] = codex_snapshot["catalog_meta"]
         return result
 
     def _platform_settings_set(params: dict[str, Any]) -> dict[str, Any]:
@@ -1190,7 +1228,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             "auth_mode", "gateway_base_url", "gateway_api_key", "clear_gateway_api_key",
             "model_overrides",
         }:
+            # 网关地址/key 变了,两个引擎共用同一个 lab 网关探测结果,codex 的
+            # 缓存目录同样失效——只标 Claude 那份会让管理端 codex 目录继续显示
+            # 换 key 之前探到的旧数据。
             model_catalog_snapshots.mark_stale()
+            codex_model_catalog_snapshots.mark_stale()
         return _platform_settings_get()
 
     def _global_model_call(method: str, params: dict[str, Any]) -> Any:
@@ -1210,6 +1252,13 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
     def _global_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
         refreshed = model_catalog_snapshots.refresh()
         return {**_platform_settings_get(), **refreshed}
+
+    def _global_codex_model_catalog_refresh(params: dict[str, Any]) -> dict[str, Any]:
+        refreshed = codex_model_catalog_snapshots.refresh()
+        out = _platform_settings_get()
+        out["codex_catalog"] = refreshed["catalog"]
+        out["codex_catalog_meta"] = refreshed["catalog_meta"]
+        return out
 
     def _runtime_settings_set(params: dict[str, Any]) -> dict[str, Any]:
         params = {key: value for key, value in params.items() if key != "node_id"}
@@ -1564,6 +1613,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_platform_settings_get": lambda p: _platform_settings_get(),
         "admin_platform_settings_set": _platform_settings_set,
         "admin_global_model_catalog_refresh": _global_model_catalog_refresh,
+        "admin_global_codex_model_catalog_refresh": _global_codex_model_catalog_refresh,
         "admin_global_model_connection_test": lambda p: _global_model_call(
             "model_connection_test", {"model_id": str(p.get("model_id") or "")}
         ),

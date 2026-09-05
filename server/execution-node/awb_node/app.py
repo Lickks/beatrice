@@ -523,8 +523,36 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         ctx = await _ws_auth(websocket)
         if ctx is None or ctx.operator is None:
             return
+        operator = ctx.operator
+
+        async def send_gate() -> str | None:
+            """额度闸：返回拒发理由，None = 放行。对齐 /cc-mgr 的同名闭包。"""
+
+            def check() -> str | None:
+                current = store.get_operator(operator.id) or operator
+                try:
+                    token_quota.ensure_can_send(current, store)
+                except token_quota.TokenQuotaError as err:
+                    return err.message
+                return None
+
+            return await asyncio.to_thread(check)
+
+        async def on_refusal(hit: dict[str, str]) -> None:
+            """codex 结构化拒答落库。对齐 /cc-mgr 的同名闭包。"""
+            await asyncio.to_thread(
+                store.record_compliance_hit,
+                operator_id=operator.id,
+                session_id=hit["session_id"],
+                category=hit["category"],
+                explanation=hit["explanation"],
+                model=hit["model"],
+            )
+
         try:
-            await codex_host.bridge_websocket(websocket, ctx.operator)
+            await codex_host.bridge_websocket(
+                websocket, operator, send_gate=send_gate, on_refusal=on_refusal
+            )
         except CodexError as error:
             # _safe_ccmgr_close_reason 只是"redact + 单行 + utf8 定长截断"的通用
             # 工具,名字带 ccmgr 是历史遗留,逻辑跟具体引擎无关,两个 WS 端点

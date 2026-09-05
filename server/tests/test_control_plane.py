@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -589,9 +590,13 @@ class ControlPlaneHttpContractTests(unittest.TestCase):
             )
             self.assertEqual(refreshed.status_code, 200, refreshed.text)
             self.assertEqual(refreshed.json()["result"]["catalog"]["source"], "gateway")
+            # admin_platform_settings_get(合并进 _global_model_catalog_refresh 的
+            # 返回值)顺带读一次 codex 目录快照;codex 桶第一次读到是空的,会在
+            # 后台线程里补一次探测——等它落地再断言,避免和后台线程抢时序。
+            client.app.state.codex_model_catalog_snapshots.wait_for_idle(2)
             self.assertEqual(
-                [row["method"] for row in requests],
-                ["model_connection_test", "model_catalog_refresh"],
+                Counter(row["method"] for row in requests),
+                Counter({"model_connection_test": 1, "model_catalog_refresh": 2}),
             )
 
     def test_global_runtime_config_sync_and_failure_status(self) -> None:

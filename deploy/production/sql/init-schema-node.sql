@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     operator_id VARCHAR(64) NOT NULL COMMENT '所属用户投影 ID',
     workspace_id VARCHAR(64) NOT NULL COMMENT '所属工作区 ID',
     title VARCHAR(512) NOT NULL DEFAULT '' COMMENT '会话标题',
-    engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '引擎，生产固定 claude',
+    engine VARCHAR(64) NOT NULL DEFAULT 'claude' COMMENT '引擎：claude 或 codex',
     resume_id VARCHAR(256) NULL COMMENT 'Claude Code resume 标识；空则无法续聊',
     status VARCHAR(32) NOT NULL DEFAULT 'idle' COMMENT 'idle / running 等会话状态',
     created_at VARCHAR(32) NOT NULL COMMENT '创建时间',

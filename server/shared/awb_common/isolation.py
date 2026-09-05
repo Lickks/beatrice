@@ -456,6 +456,13 @@ def build_child_env(
         # root — home_dir is normally personal_root/"home", so this mirrors
         # codex_home_dir(root) without needing root as a parameter here.
         out["CODEX_HOME"] = str(home_dir / ".xdt-server" / "v1" / "codex-home")
+        # 上面的 isolation_env_anthropic_prefix 透传发生在分流之前，会把 Server 进程
+        # 自己的 ANTHROPIC_API_KEY / _BASE_URL / _AUTH_TOKEN（Claude 网关本来就要读
+        # 它们）原样拷进 out。Claude 分支随后会用代理地址与哨兵值改写掉这些真值，
+        # codex 分支提前 return 则不会 —— 结果是真·网关 key 进了 codex 子进程。
+        # codex 用不到任何 ANTHROPIC_* 变量，整族清掉。
+        for key in [k for k in out if k.startswith("ANTHROPIC_")]:
+            del out[key]
         if auth_mode != "claude_subscription":
             # Gateway mode only: sentinel key for the per-operator codex proxy
             # (isolation_env_allowlist also carries the name — see config.py —

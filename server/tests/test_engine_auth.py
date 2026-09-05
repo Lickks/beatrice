@@ -1022,6 +1022,115 @@ class EngineAuthSetStopsBothEngines(unittest.TestCase):
         codex.stop_all.assert_not_called()
         self.assertEqual(out["codex_daemons_stopped"], 0)
 
+    def test_mode_switch_stops_stale_codex_proxies(self) -> None:
+        """engine_auth_set 换网关 proxy 时必须把每个 operator 的 codex proxy
+        缓存(gateway_proxy._codex_proxies)一起清空——它不会随
+        ``self.codex.stop_all()`` 一起消失(那只杀 daemon 进程,proxy 是独立
+        的模块级缓存),不清的话 ensure_codex_proxy_for_operator 下次会把这个
+        已经失效的旧 proxy 对象原样命中缓存返回。"""
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import engine_auth as ea
+        from awb_common.engine import gateway_proxy as gp
+
+        store = MagicMock()
+        store.get_platform_setting.return_value = None
+        ea.configure(store=store, data_dir=Path(tempfile.mkdtemp()))
+
+        ccmgr = MagicMock()
+        codex = MagicMock()
+        settings = MagicMock()
+        settings.isolation_gateway_proxy = True
+
+        fake_proxy = MagicMock()
+        with gp._codex_proxies_lock:  # noqa: SLF001
+            gp._codex_proxies["op_stale"] = fake_proxy  # noqa: SLF001
+        try:
+            admin = AdminService(store, settings=settings, ccmgr=ccmgr, codex=codex)
+            admin.engine_auth_set(ea.MODE_SUBSCRIPTION)
+            fake_proxy.stop.assert_called_once()
+            self.assertNotIn("op_stale", gp._codex_proxies)  # noqa: SLF001
+        finally:
+            with gp._codex_proxies_lock:  # noqa: SLF001
+                gp._codex_proxies.pop("op_stale", None)  # noqa: SLF001
+
+
+class StopOperatorRuntimeStopsBothEngines(unittest.TestCase):
+    """suspend / archive / delete 必须把两个引擎都停干净。
+
+    只停 cc-mgr daemon 会让运行中的 codex daemon 继续跑(账号已停用还在烧
+    额度);只停 codex daemon 而不清它的出口 proxy,该 operator 的
+    gateway_proxy._codex_proxies 缓存也会一直挂着。
+    """
+
+    def test_stops_ccmgr_codex_daemon_and_codex_proxy(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.engine import gateway_proxy as gp
+        from awb_common.store import Operator
+
+        op = Operator(
+            id="op_suspend_1",
+            name="alice",
+            display_name="Alice",
+            personal_root="/tmp/does-not-matter",
+            created_at="2026-01-01T00:00:00+08:00",
+        )
+        ccmgr = MagicMock()
+        ccmgr.stop_daemon.return_value = True
+        codex = MagicMock()
+        codex.stop_daemon.return_value = True
+
+        fake_proxy = MagicMock()
+        with gp._codex_proxies_lock:  # noqa: SLF001
+            gp._codex_proxies[op.id] = fake_proxy  # noqa: SLF001
+        try:
+            admin = AdminService(MagicMock(), ccmgr=ccmgr, codex=codex)
+            stopped = admin._stop_operator_runtime(op)  # noqa: SLF001
+
+            ccmgr.stop_daemon.assert_called_once_with(op.id)
+            codex.stop_daemon.assert_called_once_with(op.id)
+            fake_proxy.stop.assert_called_once()
+            self.assertNotIn(op.id, gp._codex_proxies)  # noqa: SLF001
+            self.assertTrue(stopped["ccmgr_daemon"])
+            self.assertTrue(stopped["codex_daemon"])
+        finally:
+            with gp._codex_proxies_lock:  # noqa: SLF001
+                gp._codex_proxies.pop(op.id, None)  # noqa: SLF001
+
+    def test_no_codex_host_configured_is_a_noop_not_an_error(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+        from awb_common.store import Operator
+
+        op = Operator(
+            id="op_suspend_2",
+            name="bob",
+            display_name="Bob",
+            personal_root="/tmp/does-not-matter",
+            created_at="2026-01-01T00:00:00+08:00",
+        )
+        admin = AdminService(MagicMock(), ccmgr=MagicMock())
+        stopped = admin._stop_operator_runtime(op)  # noqa: SLF001
+        self.assertFalse(stopped["codex_daemon"])
+
+
+class StopAllDaemonsStopsBothEngines(unittest.TestCase):
+    """platform_settings_set 轮换网关凭证时调用的 _stop_all_daemons 必须把两个
+    引擎的存量 daemon 都算进去,否则留着的 codex daemon 会继续用旧 key 出站。"""
+
+    def test_sums_ccmgr_and_codex_stop_all(self) -> None:
+        from awb_common.admin.admin_service import AdminService
+
+        ccmgr = MagicMock()
+        ccmgr.stop_all.return_value = 2
+        codex = MagicMock()
+        codex.stop_all.return_value = 5
+
+        admin = AdminService(MagicMock(), ccmgr=ccmgr, codex=codex)
+        total = admin._stop_all_daemons()  # noqa: SLF001
+
+        ccmgr.stop_all.assert_called_once()
+        codex.stop_all.assert_called_once()
+        self.assertEqual(total, 7)
+
 
 if __name__ == "__main__":
     unittest.main()

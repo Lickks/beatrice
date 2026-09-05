@@ -376,5 +376,36 @@ class WriteDerivedAuthJsonValidationTests(unittest.TestCase):
         self.assertIn("id_token", ctx.exception.message)
 
 
+class StateDirDerivesFromAwbDataDirTests(unittest.TestCase):
+    """STATE_DIR must live under AWB_DATA_DIR (a mounted volume), not a
+    hardcoded /opt/awb path (the image's writable layer, wiped on every
+    rebuild — see docker-compose.yml's beatrice-node-*-data volume)."""
+
+    def setUp(self) -> None:
+        self._prev = os.environ.get("AWB_DATA_DIR")
+
+    def tearDown(self) -> None:
+        if self._prev is None:
+            os.environ.pop("AWB_DATA_DIR", None)
+        else:
+            os.environ["AWB_DATA_DIR"] = self._prev
+
+    def test_derives_from_awb_data_dir_env(self) -> None:
+        os.environ["AWB_DATA_DIR"] = "/data"
+        self.assertEqual(codex_auth._codex_auth_root(), Path("/data/codex-auth"))
+
+    def test_falls_back_to_relative_data_when_unset(self) -> None:
+        """Same default Settings.data_dir itself uses (config.py) when
+        AWB_DATA_DIR is not set — local/dev runs without Docker, not a new
+        fallback branch of its own."""
+        os.environ.pop("AWB_DATA_DIR", None)
+        self.assertEqual(codex_auth._codex_auth_root(), Path("./data/codex-auth"))
+
+    def test_never_resolves_under_the_image_install_root(self) -> None:
+        os.environ["AWB_DATA_DIR"] = "/data"
+        root = codex_auth._codex_auth_root()
+        self.assertFalse(str(root).startswith("/opt/awb"))
+
+
 if __name__ == "__main__":
     unittest.main()

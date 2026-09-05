@@ -497,6 +497,20 @@ def stop_codex_proxy_for_operator(operator_id: str) -> None:
         proxy.stop()
 
 
+def stop_all_codex_proxies() -> int:
+    """Stop every operator's codex loopback proxy (gateway credentials rotated
+    or platform switched away from gateway mode). Callers that respawn a
+    codex daemon afterward lazily recreate a fresh proxy via
+    ``ensure_codex_proxy_for_operator`` pointed at the current upstream
+    base/key — this function only tears down the stale ones."""
+    with _codex_proxies_lock:
+        proxies = list(_codex_proxies.values())
+        _codex_proxies.clear()
+    for proxy in proxies:
+        proxy.stop()
+    return len(proxies)
+
+
 def codex_child_env_overrides() -> dict[str, str]:
     """Env override for a codex child in gateway mode — the sentinel key only.
 

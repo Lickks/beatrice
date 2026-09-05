@@ -75,8 +75,28 @@ PROACTIVE_MIN_DELAY_SEC = 30.0
 REFRESH_FAIL_BACKOFF_BASE_SEC = 5.0
 REFRESH_FAIL_BACKOFF_MAX_SEC = 300.0
 
+def _codex_auth_root() -> Path:
+    """State root, derived from ``AWB_DATA_DIR`` — same env var
+    ``engine_auth.py``'s ``_ensure_secrets_dir`` resolves through Settings.data_dir
+    (config.py). ``/opt/awb`` is the image's install root (baked into the
+    container layer, wiped on every rebuild); ``AWB_DATA_DIR`` is the mounted
+    volume (``deploy/docker/docker-compose.yml``'s ``beatrice-node-*-data``).
+    A hardcoded ``/opt/awb/state`` path would silently drop every operator's
+    codex platform credential (the ChatGPT oauth blob, per-operator derived
+    auth.json/config.toml) on every redeploy.
+
+    codex_auth has no ``configure()`` hook (module docstring point 2: no
+    cross-process dual-writer to arbitrate), so this reads the env var
+    directly rather than mirroring engine_auth's injected ``_data_dir`` —
+    the env var is already how Settings.data_dir itself resolves
+    ``AWB_DATA_DIR`` when no ``--data-dir`` CLI override is given.
+    """
+    root = (os.environ.get("AWB_DATA_DIR") or "").strip()
+    return (Path(root) if root else Path("./data")) / "codex-auth"
+
+
 # Root-owned, outside every operator's tree — see module docstring point 1.
-STATE_DIR = Path("/opt/awb/state/codex-auth")
+STATE_DIR = _codex_auth_root()
 
 
 @dataclass

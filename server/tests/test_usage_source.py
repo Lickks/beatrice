@@ -39,6 +39,22 @@ def test_user_turn_note_matches_with_session_suffixes() -> None:
     assert matches_user_turn(note)
 
 
+def test_session_label_follows_engine() -> None:
+    """codex 的会话标识是 app-server 的 threadId,不是 Claude 的 --resume uuid。
+
+    标成 ``claude_session=`` 会让管理端照着去查一条不存在的 Claude 会话。
+    两种引擎的 note 都必须仍然算用户对话(额度过滤不受标签影响)。
+    """
+    thread = "11111111-2222-3333-4444-555555555555"
+    claude_note = usage_note(USER_TURN_SOURCE, "desk_abc", thread)
+    codex_note = usage_note(USER_TURN_SOURCE, "desk_abc", thread, "codex")
+    assert f"claude_session={thread}" in claude_note
+    assert f"codex_session={thread}" in codex_note
+    assert "claude_session" not in codex_note
+    assert matches_user_turn(claude_note)
+    assert matches_user_turn(codex_note)
+
+
 def test_oneshot_note_is_excluded() -> None:
     assert not matches_user_turn(usage_note(INTERNAL_ONESHOT_SOURCE))
 

@@ -37,6 +37,7 @@ from awb_common.engine.gateway_proxy import (  # noqa: E402
     GatewayProxy,
     GatewayProxyConfig,
     _upstream_request_body,
+    stop_all_codex_proxies,
 )
 from awb_common.store import Operator  # noqa: E402
 
@@ -484,6 +485,36 @@ def test_gateway_proxy_preserves_non_json_and_invalid_json() -> None:
         _upstream_request_body("POST", "/v1/messages", "application/json", invalid)
         is invalid
     )
+
+
+def test_stop_all_codex_proxies_stops_and_clears_every_entry() -> None:
+    """网关凭证轮换 / 认证模式切换后重建 codex 出口 proxy 的关键前提:每个
+    operator 一份的 proxy 缓存(_codex_proxies)必须被清空,否则
+    ensure_codex_proxy_for_operator 会把已经失效的旧实例原样命中缓存返回。"""
+    from awb_common.engine import gateway_proxy as gp
+    from unittest.mock import MagicMock
+
+    fake_a, fake_b = MagicMock(), MagicMock()
+    with gp._codex_proxies_lock:  # noqa: SLF001
+        gp._codex_proxies["op_a"] = fake_a  # noqa: SLF001
+        gp._codex_proxies["op_b"] = fake_b  # noqa: SLF001
+    try:
+        stopped = stop_all_codex_proxies()
+        assert stopped == 2
+        fake_a.stop.assert_called_once()
+        fake_b.stop.assert_called_once()
+        assert gp._codex_proxies == {}  # noqa: SLF001
+    finally:
+        with gp._codex_proxies_lock:  # noqa: SLF001
+            gp._codex_proxies.clear()  # noqa: SLF001
+
+
+def test_stop_all_codex_proxies_empty_is_a_noop() -> None:
+    from awb_common.engine import gateway_proxy as gp
+
+    with gp._codex_proxies_lock:  # noqa: SLF001
+        gp._codex_proxies.clear()  # noqa: SLF001
+    assert stop_all_codex_proxies() == 0
 
 
 def test_subscription_proxy_injects_bearer_access_not_in_child() -> None:
