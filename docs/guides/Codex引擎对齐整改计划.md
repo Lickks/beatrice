@@ -352,6 +352,38 @@ this file lives only on 10.0.9.227, not in the Server scratch workspace
 
 验完清理：删掉远端 `authorized_keys` 里的临时公钥与标记目录、移除 lab operator 的 `labhost`、删掉本机与远程的临时文件。**lab 账号 `alice` 的密码在验收时被 admin 重置过**（原密码不可恢复），需要的话在 lab 管理端再重置一次。
 
-### 5. 只能在本机验的部分
+### 5. 本机 lab 端到端实测（2026-09-05，账号 marcus）
+
+在用户本机 lab 上把整轮接入的功能逐条跑通。协议层直连 `/codex-app-server`，客户端层通过 DevTools 协议驱动真实开发版渲染进程调 `window.electronAPI`（走的是完整客户端代码，不是点像素）。
+
+| 组 | 用例 | 结果 |
+|---|---|---|
+| A | AWB codex 会话加载 `beatrice_ssh` 并可用（11 个工具） | ✅ |
+| A | SSH 项目会话真读写远端主机文件；`ssh_target_set` 绑定生效（3/3 次调用不带 host） | ✅ |
+| A | 项目提示词到位（全程未误用本地 shell） | ✅ |
+| B1 | codex daemon 环境零 `ANTHROPIC_*` / `CLAUDE_*`；对照组：节点容器自身**有**这三个 key | ✅ |
+| B2 | 额度闸：超额时 `turn/start` 被拒（`codex_quota_exceeded`），`thread/start` 不受影响 | ✅ |
+| B3 | 拒答检测：真拒答帧命中，普通完成 / 其它错误 / 聊天提及全不误报；落库后管理端可见 | ✅ |
+| B4 | 停用账号同时停掉 codex daemon 与其 proxy，别人的 proxy 不受连坐 | ✅ |
+| B5 | 轮换网关地址后两个引擎的 proxy 都被换掉，换回后懒重建 | ✅ |
+| B6/B7/B9 | 脱敏含 ChatGPT 三个 token；`STATE_DIR` 在 `/data/codex-auth`；哨兵值收敛为 `awb-proxy-token` | ✅ |
+| B8 | 运行中的客户端 MCP 桥只监听 `127.0.0.1` | ✅ |
+| C3 | codex threadId 落库；**重启客户端后续上同一 thread，模型准确复述上一轮** | ✅ |
+| C4/C6 | 模型目录按 agent 分 key；会话行引擎为 codex、模型未被硬编码 | ✅ |
+| D3/D4 | 技能按引擎分流（codex 看得到共享目录、看不到 `.claude` 专属）；`@` 扫描放行 `.codex` / `.agents` | ✅ |
+| D5 | AWB codex 不提供手动压缩通道 | ✅ |
+| D7/D8/D9 | `myQuota` 有值；resume 按引擎分流且占位符被拒；记账 note 标 `codex_session`，引擎服务端派生、客户端谎报无效 | ✅ |
+| D10 | 客户端构建产物里帮助知识库已无「Codex 未开放」 | ✅ |
+| D1 | **codex 会话的改动集仍不生成** | ❌ 见下 |
+
+实测发现并修掉的三个真缺陷：
+
+1. **codex 下发了八个必然起不来的 MCP server**（`beatrice_issue` + 七个桌面能力代理）。它们是回连型 bundle，要靠 `CC_MGR_SOCK` + `CC_MGR_SESSION_ID` 连回 cc-mgr daemon，而 codex 的 app-server 桥没有反向通道，bundle 当场 `exit(1)`，会话里留下工具面恒为空的 server。按 cc-mgr 自己的既有裁决摘掉，只留 `beatrice_ssh`。连带修掉 Maker Memory 的三重错（提示词注入了、工具面没有、原生 memories 还被关掉 → 该类会话彻底没有任何记忆）。
+2. **`@` 扫描看不到 `.codex` / `.agents`**。客户端白名单其实是对的，但它只兜 `fs_list` BFS 那条 fallback；真正跑的是 `fs_tree` 快路，可见性由服务端决定，而服务端只放 `.claude`。
+3. **`isAwbBackedSession` 对 `awb://` 与 `ssh://` 不对称**：后者按 workingDir 判，前者只认 `remoteHostId`，调用方漏带就整条会话被当成本机。
+
+**未闭环的一条（D1）**：codex 会话改完文件后 `listTurnChangeSets` 恒为空，日志只留一句 `turn change-set has no visible user anchor`。已定位到 `beginTurnChangeSetAtDispatch` 在 `maker:send` 的 lazy-create 分支上**根本没有被调用**（加了 info 级诊断日志后确认调用次数为 0，而 `noteTurnDiffEvent` 仍会建出一个无 anchor 的 pending 并在 finalize 时被丢弃）。改动集的接线本身（store 层）有单测覆盖且通过，缺口在派发层的路由，属于 `maker-ipc` 发送事务的结构问题，超出本轮范围，留诊断日志备查。
+
+### 6. 只能在本机验的部分
 
 MCP 供给、`ssh_target_set` 绑定、扁平键被 codex daemon 吃下去这三条已由「实机验收」覆盖。仍未实机验的只剩两处：`send_gate` 拒发时 codex 客户端看到的错误形态（要把某个 operator 的额度打满才触发得到），以及桌面 Electron UI 上的完整八步走查（本轮走的是协议层直连，发的字节与桌面一致，但没点过界面）。
