@@ -23632,14 +23632,34 @@ describe('CodexAgent AWB-backed sessions', () => {
     };
   }
 
+  /** 最近一次 remoteTransportDeps() 造出来的 prepareRemoteCodexSession spy。 */
+  let preparedRemoteSession: ReturnType<typeof vi.fn>;
+
   function remoteTransportDeps(): Partial<AgentDeps> {
+    preparedRemoteSession = vi.fn(async () => ({
+      config: {
+        'mcp_servers.beatrice_ssh.command': 'node',
+        'mcp_servers.beatrice_ssh.args': ['/opt/awb/cc-mgr/beatrice-ssh.cjs', '--session', 'sid'],
+      },
+      developerInstructionsAppend: '项目文件在远程主机上',
+    }));
     return {
       getRemoteCodexTransport: vi.fn(() => {
         const transport = new MockCodexTransport();
         createdTransports.push(transport);
         return transport;
       }),
+      prepareRemoteCodexSession: preparedRemoteSession as unknown as AgentDeps['prepareRemoteCodexSession'],
     };
+  }
+
+  /** 从 transport 记下的原始 NDJSON 里取出 thread/start 的 params。 */
+  function threadStartParams(transport: MockCodexTransport): Record<string, unknown> {
+    for (const line of transport.lines) {
+      const frame = JSON.parse(line) as { method?: string; params?: Record<string, unknown> };
+      if (frame.method === 'thread/start') return frame.params ?? {};
+    }
+    throw new Error('thread/start was never sent');
   }
 
   it('starts a pure awb:// session despite desktop-local auth reporting unauthenticated', async () => {
@@ -23655,6 +23675,20 @@ describe('CodexAgent AWB-backed sessions', () => {
       remoteHostId: 'awb',
     });
     expect(createdTransports).toHaveLength(1);
+
+    expect(preparedRemoteSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-awb-no-desktop-auth',
+        remoteHostId: 'awb',
+        workingDir: 'awb://default',
+      }),
+    );
+    // MCP 供给必须真的进 thread/start.config —— 这是 codex 侧唯一的下发通道。
+    const params = threadStartParams(createdTransports[0]);
+    expect(params.config).toMatchObject({
+      'mcp_servers.beatrice_ssh.command': 'node',
+    });
+    expect(params.developerInstructions).toContain('项目文件在远程主机上');
 
     await handle.close();
     await agent.dispose();
@@ -23675,6 +23709,21 @@ describe('CodexAgent AWB-backed sessions', () => {
       remoteHostId: 'web-1',
     });
     expect(createdTransports).toHaveLength(1);
+
+    // ssh:// 项目同样要拿到 MCP 供给:它的 cwd 是 Server 上的空 scratch 工作区,
+    // 没有 beatrice_ssh 就够不到项目文件,模型会在 scratch 目录里读写然后报告成功。
+    expect(preparedRemoteSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-ssh-project-no-desktop-auth',
+        remoteHostId: 'web-1',
+        workingDir: 'ssh://web-1/srv/app',
+      }),
+    );
+    const params = threadStartParams(createdTransports[0]);
+    expect(params.config).toMatchObject({
+      'mcp_servers.beatrice_ssh.command': 'node',
+    });
+    expect(params.developerInstructions).toContain('项目文件在远程主机上');
 
     await handle.close();
     await agent.dispose();
