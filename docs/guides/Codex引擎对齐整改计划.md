@@ -374,7 +374,7 @@ this file lives only on 10.0.9.227, not in the Server scratch workspace
 | D5 | AWB codex 不提供手动压缩通道 | ✅ |
 | D7/D8/D9 | `myQuota` 有值；resume 按引擎分流且占位符被拒；记账 note 标 `codex_session`，引擎服务端派生、客户端谎报无效 | ✅ |
 | D10 | 客户端构建产物里帮助知识库已无「Codex 未开放」 | ✅ |
-| D1 | **codex 会话的改动集仍不生成** | ❌ 见下 |
+| D1 | codex 会话的改动集落库、`state=complete`、diff 可读、可回滚 | ✅ |
 
 实测发现并修掉的三个真缺陷：
 
@@ -382,11 +382,21 @@ this file lives only on 10.0.9.227, not in the Server scratch workspace
 2. **`@` 扫描看不到 `.codex` / `.agents`**。客户端白名单其实是对的，但它只兜 `fs_list` BFS 那条 fallback；真正跑的是 `fs_tree` 快路，可见性由服务端决定，而服务端只放 `.claude`。
 3. **`isAwbBackedSession` 对 `awb://` 与 `ssh://` 不对称**：后者按 workingDir 判，前者只认 `remoteHostId`，调用方漏带就整条会话被当成本机。
 
-**未闭环的一条（D1）**：codex 会话改完文件后 `listTurnChangeSets` 恒为空，日志只留一句 `turn change-set has no visible user anchor`。
+**D1 一度被判为缺陷，复验后不成立 —— 是测试脚手架走错了发送路径。**
 
-定位结论：`beginTurnChangeSetAtDispatch` 在 `maker:send` 这条路上**一次都没有被调用**。做法是给它的判据点加一条 info 级诊断日志（`turn change-set dispatch decision`，已提交），重启客户端后跑多轮 codex 会话，该日志出现次数恒为 0；与此同时 `noteTurnDiffEvent` 照常建出一个 `anchorClientId` 为 null 的 pending，finalize 时被丢弃 —— 这正是那句 warning 的来源。
+第一轮测试用 `window.electronAPI.maker.send()` 发消息，改动集恒为空，日志只留一句 `turn change-set has no visible user anchor`。但 `maker:send` 是**直发通道**：`makerSendTransaction` 里 `onAccepted` 仅在带 `persistUserMessage` 时才装，直发不带，于是 `beforeDispatchUserTurn` → `beginTurnChangeSetAtDispatch` 整条钩子链都不挂。改动集的锚点按设计只在**可持久化的用户消息边界**上建立，直发没有这个边界，自然没有锚点。渲染层从不调 `maker.send`，composer 一律走 `maker:input:enqueue`。
 
-**这不是 codex 特有的**：`beginTurnChangeSetAtDispatch` 位于任何引擎分支之前，是引擎无关的派发前置；它没被调用意味着走这条发送路由的会话都拿不到改动集。store 层的接线本身有单测覆盖并通过（`store.git-integration.test.ts` 里包含 codex AWB 的 anchor 用例），缺口在 `maker-ipc` 发送事务的路由结构上，不在本计划的六组任务范围内。诊断日志留在代码里供后续排查。
+改用真实 composer 路径（`input.enqueue`，与渲染层 `makerChatStore` 同一形状）复验，AWB codex 会话的改动集完全正常：
+
+```json
+{"provider":"codex","cwd":"awb://default","state":"complete","incompleteReasons":[],
+ "anchorClientId":"cid-ug61i5rz","providerTurnId":"01a06fcc-...","isReversible":true,
+ "files":[{"path":"changeset-probe.txt","status":"added","additions":1,"deletions":0}]}
+```
+
+`getTurnChangeSets` 能读出完整 unified diff（含本轮写入的标记行）。dispatch 判据日志也证实走对了分支：`agentKind=codex workDir=awb://default remoteHostId=awb awbBacked=true`。
+
+**踩到的坑记在这里**：走 `input.enqueue` 时 `createOpts` 必须带 `providerId: 'awb-server'`。漏掉会让新会话按另一种凭证形态去要共享的 `remote:awb` host，触发 host 重启协调，被已挂载的会话挡住并报 `LAZY_CREATE_FAILED: Cannot switch Codex credential mode`。渲染层始终带这个字段，所以产品路径不会踩到。
 
 ### 6. 只能在本机验的部分
 

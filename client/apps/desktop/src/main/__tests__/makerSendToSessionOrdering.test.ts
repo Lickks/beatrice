@@ -343,7 +343,11 @@ describe('sendToSession ordering', () => {
     expect(changeSetBlock).toContain('anchorClientId,');
     expect(changeSetBlock).toContain('provider: session.agentKind,');
     expect(changeSetBlock).toContain('cwd: session.workDir,');
-    expect(changeSetBlock).toContain('remote: session.remoteHostId !== null,');
+    // AWB-backed(awb:// 与 ssh://)会话的 remote 恒为 false：远程 preimage 通道
+    // 已经在上面登记过，这一步只落本地身份(anchorClientId)。codex 靠它把
+    // turn_diff 算好的整份 diff 挂到本轮用户消息上，漏了就整张卡片被丢弃。
+    expect(changeSetBlock).toContain('remote: awbBacked ? false : session.remoteHostId !== null,');
+    expect(changeSetBlock).toContain("if (session.agentKind !== 'codex') return;");
     const firstSeal = changeSetBlock.indexOf('await waitForTurnChangeSetSeal(session.id);');
     const finalize = changeSetBlock.indexOf("await finalizeTurnChangeSet(session.id, null, 'partial');");
     const secondSeal = changeSetBlock.indexOf('await waitForTurnChangeSetSeal(session.id);', firstSeal + 1);

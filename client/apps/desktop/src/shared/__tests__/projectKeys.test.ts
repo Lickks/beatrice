@@ -5,10 +5,10 @@ import { projectKeyComparisonKey } from '../projectKeys';
 describe('projectKeyComparisonKey', () => {
   it('case-folds local Windows drive paths after normalizing separators', () => {
     expect(projectKeyComparisonKey('local:C:\\Repo\\Beatrice\\', 'win32')).toBe(
-      'local:c:/repo/cindy',
+      'local:c:/repo/beatrice',
     );
-    expect(projectKeyComparisonKey('local:c:/repo/cindy', 'win32')).toBe(
-      'local:c:/repo/cindy',
+    expect(projectKeyComparisonKey('local:c:/repo/beatrice', 'win32')).toBe(
+      'local:c:/repo/beatrice',
     );
   });
 

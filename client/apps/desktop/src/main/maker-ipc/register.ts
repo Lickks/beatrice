@@ -5613,15 +5613,6 @@ export async function beginTurnChangeSetAtDispatch(
   // no-ops when remote=true. Register product-turn identity only (no workspace
   // scan); per-path preimages are captured on streamed Write/Edit tool_use.
   const awbBacked = isAwbBackedSession(session.workDir, session.remoteHostId);
-  // 这条路径的失败方式是**静默**的:判据一旦漂了,改动集在 dispatch 时就被按
-  // 「远程会话」清掉,后面只剩一句 "no visible user anchor",看不出是谁判错的。
-  log.info('turn change-set dispatch decision', {
-    sessionId: session.id,
-    agentKind: session.agentKind,
-    workDir: session.workDir,
-    remoteHostId: session.remoteHostId,
-    awbBacked,
-  });
   if (awbBacked) {
     try {
       const { beginAwbRemoteTurnChangeCapture } = await import(
