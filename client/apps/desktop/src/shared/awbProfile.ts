@@ -81,6 +81,11 @@ export function isAwbBackedSession(
 ): boolean {
   if (deviceLinkDeviceId) return false;
   if (isAwbRemoteHostId(remoteHostId)) return true;
+  // `awb://<ws>` 只可能是 Server 上的工作区,判据不该依赖调用方记得带
+  // remoteHostId —— 两种前缀必须同等成立(`ssh://` 由下面那行覆盖)。
+  // 实测过漏判的代价:改动集在 dispatch 时按"远程会话"被整个清掉,codex 的
+  // turn_diff 落不了库,界面上一张改动卡片都没有,而且不报错。
+  if ((workingDir ?? '').trim().startsWith('awb://')) return true;
   return reconstructSshProjectWorkingDir(workingDir, remoteHostId) !== null;
 }
 

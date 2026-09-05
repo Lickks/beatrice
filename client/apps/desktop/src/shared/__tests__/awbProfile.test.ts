@@ -84,6 +84,21 @@ describe('awbProfile renderer boundary', () => {
     expect(isAwbBackedSession('/srv/app', 'web-1', 'device-1')).toBe(false);
   });
 
+  // 两种前缀必须同等成立:`ssh://` 一直是按 workingDir 判的,`awb://` 从前只认
+  // remoteHostId —— 调用方漏带就整条会话被当成本机。实测过的代价:改动集在
+  // dispatch 时按"远程会话"被清掉,codex 的 turn_diff 落不了库且不报错。
+  it('treats a bare awb:// workingDir as Server-hosted even without remoteHostId', () => {
+    expect(isAwbBackedSession('awb://demo', undefined)).toBe(true);
+    expect(isAwbBackedSession('awb://demo', null)).toBe(true);
+    expect(isAwbBackedSession('awb://demo/.cindy-worktrees/wt', null)).toBe(true);
+    expect(isAwbBackedSession('ssh://web-1/srv/app', null)).toBe(true);
+    // device-link 仍然一票否决,放宽前缀不能把它带进来
+    expect(isAwbBackedSession('awb://demo', null, 'device-1')).toBe(false);
+    // 本机路径不受影响
+    expect(isAwbBackedSession('/home/dev/repo', null)).toBe(false);
+    expect(isAwbBackedSession('C:\\Work\\repo', null)).toBe(false);
+  });
+
   // 附件跟着 Claude 的真实 cwd 走:ssh:// 项目的 Claude 跑在 Server 的 scratch
   // 工作区里,附件传到远端主机反而 Read 不到。
   it('routes SSH project attachments to the scratch workspace', () => {
