@@ -574,6 +574,13 @@ const AWB_SCAN_IGNORE_DIRS = new Set([
   'coverage',
 ]);
 
+/**
+ * `@` 扫描里放行显示的 dot 目录:.claude / .codex 各自的引擎专属配置与技能目录,
+ * .agents 是两者共享的 skill 目录(shared-global-skills.ts / codex-global-skills.ts /
+ * skillhub/installService.ts 的 discoveryRoot 约定)。其余 dot 目录/文件一律隐藏。
+ */
+const AWB_SCAN_VISIBLE_DOT_DIRS = new Set(['.claude', '.codex', '.agents']);
+
 const AWB_SCAN_MAX_ITEMS = 2_000;
 const AWB_SCAN_MAX_DEPTH = 12;
 /** Parallel fs_list per BFS wave — sequential ~120ms/dir makes empty-@ feel multi-second. */
@@ -762,8 +769,12 @@ export async function awbScanWorkspaceResourcesWithDeps(
           truncated = true;
           break;
         }
-        // Keep .claude (agents) like local scanner; hide other dot dirs/files.
-        if (ent.name.startsWith('.') && ent.name !== '.claude') continue;
+        // Keep .claude / .codex / .agents like local scanner; hide other dot
+        // dirs/files. .agents/skills 是 Claude 与 Codex 共享的 skill 目录(见
+        // shared-global-skills.ts / codex-global-skills.ts / installService.ts
+        // 的 discoveryRoot 约定),.codex 是 Codex 自己的引擎目录 —— 只放行
+        // .claude 会让 AWB 的 `@` 扫描在 Codex 会话里看不到这两类目录。
+        if (ent.name.startsWith('.') && !AWB_SCAN_VISIBLE_DOT_DIRS.has(ent.name)) continue;
 
         const rel = (ent.relPath || joinRel(cur, ent.name)).replace(/\\/g, '/');
         if (ent.type === 'directory') {
@@ -1356,6 +1367,18 @@ export function isAwbRemoteSkillPath(p: string | undefined | null): boolean {
     n.includes('/.claude/commands/') ||
     n.includes('/.agents/skills/')
   );
+}
+
+/**
+ * `skill_list` 返回的条目是否来自 `.agents/skills`(Claude 与 Codex 共享的 skill
+ * 目录)。Server 的 `list_claude_skills` 同时扫描 `.claude/skills` 与
+ * `.agents/skills`、按 name 合并、后者覆盖前者(见 awb_node/workspace/fs.py);
+ * zip 包安装(`skill_install_package`)会在 `.agents/skills/<name>` 建一个指回
+ * `.claude/skills/<name>` 的符号链接,让同一份内容两边都能发现。命中这条即代表
+ * Codex 也读得到 —— 单个 skill_md 文本安装(`skill_install`)不建这个链接,不命中。
+ */
+export function isAwbSharedAgentsSkillPath(p: string | undefined | null): boolean {
+  return (p ?? '').replace(/\\/g, '/').includes('/.agents/skills/');
 }
 
 export async function awbReadSkillFile(

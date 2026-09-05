@@ -55,6 +55,29 @@ describe('awbScanWorkspaceResourcesWithDeps', () => {
     expect(listDir).not.toHaveBeenCalledWith('awb://demo', 'node_modules');
   });
 
+  it('shows .claude / .codex / .agents but hides other dot dirs', async () => {
+    const listDir = vi.fn(async (_workdir: string, relPath = '') => {
+      if (relPath === '') {
+        return [
+          entry('.claude', '.claude', 'directory'),
+          entry('.codex', '.codex', 'directory'),
+          entry('.agents', '.agents', 'directory'),
+          entry('.git', '.git', 'directory'),
+          entry('.env', '.env', 'file'),
+        ];
+      }
+      return [];
+    });
+
+    const result = await awbScanWorkspaceResourcesWithDeps('awb://demo', 2000, undefined, {
+      listDir,
+    });
+    const paths = result.items.map((i) => i.relPath).sort();
+    expect(paths).toEqual(['.agents', '.claude', '.codex']);
+    // .git 是忽略目录(不显示也不下钻),.env 是普通隐藏文件 —— 都不该出现。
+    expect(listDir).not.toHaveBeenCalledWith('awb://demo', '.git');
+  });
+
   it('filters by query (name / path / fuzzy)', async () => {
     const listDir = vi.fn(async (_workdir: string, relPath = '') => {
       if (relPath === '') {

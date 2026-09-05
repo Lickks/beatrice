@@ -204,6 +204,84 @@ describe('turn change-set sidecar store', () => {
     });
   });
 
+  /**
+   * register.ts 的 beginTurnChangeSetAtDispatch 对 AWB-backed(awb:// / ssh://)
+   * codex 会话额外补一次 remote:false 的本地登记(只记 anchorClientId,不扫盘),
+   * 因为 codex 的 turn_diff 事件自带 app-server 算好的整份 diff、不依赖本机 FS。
+   * 这里直接在 cwd 是逻辑工作区字符串(而非真实目录)时复现同一条链路,证明
+   * anchorClientId 落得住、noteTurnDiffEvent 不会被"远程"误判跳过。
+   */
+  it('persists a native Codex patch for an AWB logical workspace cwd', async () => {
+    await beginTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-1',
+      provider: 'codex',
+      cwd: 'awb://demo-workspace',
+      remote: false,
+    });
+    noteTurnDiffEvent(
+      'session-1',
+      {
+        type: 'turn_diff',
+        source: 'codex',
+        data: {
+          turnId: 'turn-awb-1',
+          cwd: 'awb://demo-workspace',
+          diff: [
+            'diff --git a/a.ts b/a.ts',
+            '--- a/a.ts',
+            '+++ b/a.ts',
+            '@@ -1 +1 @@',
+            '-old',
+            '+new',
+            '',
+          ].join('\n'),
+        },
+      },
+      false,
+    );
+    finalizeTurnChangeSet('session-1', 'turn-awb-1', 'complete');
+
+    await vi.waitFor(async () => expect(await listTurnChangeSets('session-1')).toHaveLength(1));
+    const [summary] = await listTurnChangeSets('session-1');
+    expect(summary).toMatchObject({
+      anchorClientId: 'user-1',
+      provider: 'codex',
+      providerTurnId: 'turn-awb-1',
+      state: 'complete',
+      additions: 1,
+      deletions: 1,
+    });
+  });
+
+  it('drops a native Codex patch when noteTurnDiffEvent is told the session is unsupported-remote', async () => {
+    await beginTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-1',
+      provider: 'codex',
+      cwd: 'awb://demo-workspace',
+      remote: false,
+    });
+    // 未经修复前 register.ts 会传 remoteHostId !== null(对 AWB 会话恒为 true),
+    // 这里直接钉住"remote=true 时整段原生 diff 被吞"这个旧行为的边界,防止改回去。
+    noteTurnDiffEvent(
+      'session-1',
+      {
+        type: 'turn_diff',
+        source: 'codex',
+        data: {
+          turnId: 'turn-awb-2',
+          cwd: 'awb://demo-workspace',
+          diff: 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n',
+        },
+      },
+      true,
+    );
+    await finalizeTurnChangeSet('session-1', 'turn-awb-2', 'complete');
+
+    expect(await listTurnChangeSets('session-1')).toHaveLength(0);
+  });
+
   it('persists a remote unified diff as reviewable but non-reversible', async () => {
     await ingestRemoteTurnChangeSet({
       sessionId: 'session-1',

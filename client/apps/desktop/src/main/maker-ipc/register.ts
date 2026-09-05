@@ -3779,7 +3779,14 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
   });
   registration.disposers.push(
     session.onEvent((event: AgentEvent) => {
-      noteTurnDiffEvent(session.id, event, session.remoteHostId !== null);
+      // codex 的 turn_diff 事件自带 app-server 算好的整份 diff,不依赖本机 FS ——
+      // AWB-backed(awb:// 与 ssh://)不该被当成"没法处理的远程"跳过,只有真正
+      // 既非本机、也不在 Server 上的会话(理论上不存在,防御性保留)才需要跳过。
+      noteTurnDiffEvent(
+        session.id,
+        event,
+        session.remoteHostId !== null && !isAwbBackedSession(session.workDir, session.remoteHostId),
+      );
       ghostSessionTap.handleEvent(
         event as { type: string; data?: unknown; source?: string; turnOrigin?: { kind?: string } },
       );
@@ -5059,35 +5066,31 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
         // 成本), 跟管理端用量是两条独立管道 —— 只有 usage_report 会进 Server 的
         // turns 表。少了它, codex 出字一切正常但管理端一条 codex 记录都没有。
         // Claude 侧的同一件事在上面 `event.source === 'claude-code'` 那个分支里。
-        if (!isContinuationBoundary && usage && typeof usage === 'object' && session.remoteHostId) {
-          void (async () => {
-            try {
-              const { isAwbBackedSession } = await import('../../shared/awbProfile.js');
-              if (!isAwbBackedSession(session.workDir, session.remoteHostId)) return;
-              const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
-              const { codexUsageToTokens } = await import('../turnCostBroadcaster.js');
-              const tokens = codexUsageToTokens(usage as Parameters<typeof codexUsageToTokens>[0]);
-              reportAwbTurnUsage({
-                // 不带 awbSessionId: codex 会话不走 Server 的 session_create(桌面
-                // 直连 /codex-app-server 桥), 没有 sess_* 可绑。Server 的
-                // record_usage 对这种情况本来就按 desktop_session_id 归桶复用同一
-                // 条记账会话, 不会每轮新建。
-                desktopSessionId: session.id,
-                inputTokens: tokens.inputTokens,
-                outputTokens: tokens.outputTokens,
-                cacheReadTokens: tokens.cacheReadTokens,
-                cacheCreationTokens: tokens.cacheCreateTokens,
-                // codex SDK 不报 cost。平台按 token 计量(决策 4: 展示口径走限流
-                // 百分比, 计量口径继续用 turns 表的 token 累计), 这里不编一个价。
-                totalCostUsd: null,
-                model: await modelPromise.catch(() => null),
-                turnGroup: randomUUID(),
-              });
-            } catch {
-              /* never break the event loop for admin accounting */
-            }
-          })();
-        }
+        void (async () => {
+          try {
+            const { buildAwbCodexUsageReport } = await import('./codexUsageReporting.js');
+            const report = buildAwbCodexUsageReport({
+              isContinuationBoundary,
+              usage,
+              sessionId: session.id,
+              workDir: session.workDir,
+              remoteHostId: session.remoteHostId,
+            });
+            if (!report) return;
+            const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
+            reportAwbTurnUsage({
+              ...report,
+              // 不带 awbSessionId: codex 会话不走 Server 的 session_create(桌面
+              // 直连 /codex-app-server 桥), 没有 sess_* 可绑。Server 的
+              // record_usage 对这种情况本来就按 desktop_session_id 归桶复用同一
+              // 条记账会话, 不会每轮新建。
+              model: await modelPromise.catch(() => null),
+              turnGroup: randomUUID(),
+            });
+          } catch {
+            /* never break the event loop for admin accounting */
+          }
+        })();
         // 按模型记账: codex done.data.usage 是 **per-turn 增量语义** (maker-core
         // codexDoneUsage 契约: promptTokens=本 turn 未命中输入, completionTokens=输出+推理
         // 合并, cachedTokens=命中缓存; 整 turn 没收到 tokenUsage/updated 时全 0)。
@@ -5609,8 +5612,9 @@ export async function beginTurnChangeSetAtDispatch(
   // AWB remote workspaces are not local FS paths — local beginTurnChangeSet
   // no-ops when remote=true. Register product-turn identity only (no workspace
   // scan); per-path preimages are captured on streamed Write/Edit tool_use.
-  try {
-    if (isAwbBackedSession(session.workDir, session.remoteHostId)) {
+  const awbBacked = isAwbBackedSession(session.workDir, session.remoteHostId);
+  if (awbBacked) {
+    try {
       const { beginAwbRemoteTurnChangeCapture } = await import(
         '../awb/remoteTurnChangeCapture.js'
       );
@@ -5618,21 +5622,26 @@ export async function beginTurnChangeSetAtDispatch(
         sessionId: session.id,
         workDir: session.workDir,
         anchorClientId,
+        agentKind: session.agentKind,
       });
-      return;
+    } catch (err) {
+      log.warn('AWB remote turn-change begin failed (continuing without file card)', {
+        sessionId: session.id,
+        err: err instanceof Error ? err.message : String(err),
+      });
     }
-  } catch (err) {
-    log.warn('AWB remote turn-change begin failed (continuing without file card)', {
-      sessionId: session.id,
-      err: err instanceof Error ? err.message : String(err),
-    });
+    // Claude/Pi 的改动完全走上面的远程 preimage 通道,这里到此为止。Codex 的
+    // turn_diff 事件自带 app-server 算好的整份 diff(见 noteTurnDiffEvent),远程
+    // preimage 通道收不到任何东西 —— 但落库仍要靠下面的本地身份(anchorClientId),
+    // 所以 codex 继续往下走一次 remote:false 的本地登记(不扫盘,只记身份)。
+    if (session.agentKind !== 'codex') return;
   }
   await beginTurnChangeSet({
     sessionId: session.id,
     anchorClientId,
     provider: session.agentKind,
     cwd: session.workDir,
-    remote: session.remoteHostId !== null,
+    remote: awbBacked ? false : session.remoteHostId !== null,
   });
 }
 
@@ -6514,11 +6523,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const skillServerWorkdir =
           typeof workdirRaw === 'string' ? awbServerWorkdir(workdirRaw) : null;
         if (skillServerWorkdir) {
-          const { awbListSkills } = await import('../awb/fsBridge.js');
+          const { awbListSkills, isAwbSharedAgentsSkillPath } = await import('../awb/fsBridge.js');
           const remote = await awbListSkills(skillServerWorkdir);
+          // skill_list 是不分引擎的一份合并结果:`.claude/commands` 永远是 Claude
+          // 专属(Server 从不扫 `.agents/commands`),`.claude/skills` 里的技能只有
+          // 通过 `.agents/skills` 共享目录被同名发现时 Codex 才读得到 —— 不按引擎
+          // 过滤会让 codex 会话在 / 面板里看到一堆它实际打不开的 Claude 技能。
+          const visible =
+            kind === 'codex'
+              ? remote.filter((s) => s.kind !== 'command' && isAwbSharedAgentsSkillPath(s.path))
+              : remote;
           return {
             success: true,
-            skills: remote.map((s) => ({
+            skills: visible.map((s) => ({
               name: s.name,
               description: s.description,
               // palette: command md → source 'user'; SKILL.md folder → 'skill'
@@ -6752,7 +6769,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   function reconcileAwbSessionModel(o: CreateOpts): CreateOpts {
     const nextModel = reconcileSessionModel({
       model: o.model,
-      catalogIds: getAwbModelIdsSnapshot(),
+      // 按这次建 opts 的 agentKind 取快照 —— 裸的全局键会让 codex 与 claude-code
+      // 的目录互相覆盖,对着另一个 agent 的目录做「是否在目录里」判断。
+      catalogIds: getAwbModelIdsSnapshot(o.agentKind),
       awbBacked: isAwbBackedSession(o.workingDir, o.remoteHostId),
     });
     if (!nextModel) return o;

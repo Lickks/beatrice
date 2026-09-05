@@ -181,6 +181,67 @@ describe('Goal dormant session restore', () => {
   });
 
   /**
+   * meta 缺失(AWB 产品会话在本进程内从未活化过)时,引擎只能从会话行的 agentKind
+   * 取。之前这里硬编码 'claude-code',会把 Codex 目标错存成 claude-code —— goal
+   * controller 随后按 ensured.agentKind 存 GoalState.agentKind,再据此读账号配额
+   * (getAccountLimit),读错账号会让 Codex 限流的 reset/auto-resume 全部错位。
+   */
+  it('AWB product sessions restore with the row agentKind (codex), not a hardcoded default', async () => {
+    const created = {
+      id: 'awb-codex',
+      agentKind: 'codex',
+      remoteHostId: 'awb',
+      send: vi.fn(),
+      onEvent: vi.fn(),
+    };
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue(null),
+        createSession: vi.fn().mockResolvedValue(created),
+      },
+      getSessionRow: vi.fn().mockResolvedValue({
+        providerId: 'awb-server',
+        remoteHostId: 'awb',
+        workingDir: 'awb://default',
+        agentKind: 'codex',
+      }),
+    });
+
+    const session = await restoreSessionForGoal('awb-codex', deps);
+    expect(session).toBe(created);
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentKind: 'codex',
+        // 没有会话行里的 model 时按引擎兜底,不能沿用 Claude 的 sonnet 默认。
+        model: 'gpt-5.5',
+      }),
+    );
+  });
+
+  it('AWB product sessions keep a row model even when the agent is codex', async () => {
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue(null),
+        createSession: vi.fn().mockResolvedValue({ id: 'awb-codex-2', agentKind: 'codex' }),
+      },
+      getSessionRow: vi.fn().mockResolvedValue({
+        providerId: 'awb-server',
+        remoteHostId: 'awb',
+        workingDir: 'awb://default',
+        agentKind: 'codex',
+        model: 'gpt-5-codex',
+      }),
+    });
+
+    await restoreSessionForGoal('awb-codex-2', deps);
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentKind: 'codex', model: 'gpt-5-codex' }),
+    );
+  });
+
+  /**
    * `ssh://host/dir` 项目的 Claude 跑在 Server 的 scratch 工作区里, resume 标识
    * 存在 Server 侧。只按 remoteHostId==='awb' 判会让它恢复成空会话 —— 目标模式
    * 中途重启后，之前聊的全丢。

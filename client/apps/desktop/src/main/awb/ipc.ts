@@ -1,6 +1,8 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import fs from 'node:fs';
 
+import type { AgentKind } from '@cindy/maker-core';
+
 import type { AwbPublicSnapshot } from '../../shared/awbProfile.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
@@ -201,9 +203,16 @@ export function registerAwbIpc(): void {
       const result = await client.rpc(method, params);
       markAwbOk();
       // 渲染进程开机就会拉一次目录 —— 顺手记下来,让 main 侧的 createOpts 对账
-      // 在第一次发送之前就有目录可查(见 modelCatalogSnapshot)。
+      // 在第一次发送之前就有目录可查(见 modelCatalogSnapshot)。按 agent 分 key:
+      // 从这次请求的 params 取,取不到(如 model_list 目前不带 agent)时让
+      // recordAwbModelCatalog 的默认值兜底,不要在这里再猜一次。
       if (method === 'model_list' || method === 'agent_capabilities') {
-        recordAwbModelCatalog(result);
+        const agentParam = params.agent;
+        const agent: AgentKind | undefined =
+          agentParam === 'codex' || agentParam === 'claude-code' || agentParam === 'pi'
+            ? agentParam
+            : undefined;
+        recordAwbModelCatalog(result, agent);
       }
       return { result };
     } catch (e) {

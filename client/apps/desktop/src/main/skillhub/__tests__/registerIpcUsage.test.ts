@@ -75,10 +75,15 @@ vi.mock('../snapshot', () => ({
 const getLocalSkillUsageSummary = vi.fn();
 const getLocalSkillUsageDiagnosisContext = vi.fn();
 const requestLocalSkillUsageAnalyticsRefresh = vi.fn();
+const setTranscriptProviderResolver = vi.fn();
+
 vi.mock('../usageIndexer', () => ({
   getLocalSkillUsageDiagnosisContext,
   getLocalSkillUsageSummary,
   requestLocalSkillUsageAnalyticsRefresh,
+  // registerSkillhubIpc 启动时就装 AWB 的 transcript provider 解析器,
+  // mock 里少一个导出会让整个 describe 在注册阶段就抛,而不是某条断言失败。
+  setTranscriptProviderResolver,
 }));
 
 vi.mock('../installService', () => installServiceMocks);

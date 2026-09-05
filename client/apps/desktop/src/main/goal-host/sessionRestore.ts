@@ -1,6 +1,8 @@
 import type { Session, SessionMeta } from '@cindy/maker-core';
 
 import { claudeResumeSessionId, isAwbBackedSession } from '../../shared/awbProfile.js';
+import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
+import { defaultModelFor } from '../scheduler-host/model-defaults.js';
 import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { markOrcaMcpHydratedIfNeeded } from '../maker-ipc/orcaMcpHydrationCache.js';
 import { preparePersistedOrcaSessionStart } from '../maker-ipc/orcaSessionStartOptions.js';
@@ -20,6 +22,9 @@ interface GoalSessionRow {
   remoteHostId?: string | null;
   workingDir?: string | null;
   model?: string | null;
+  /** DB 形态('cc' | 'codex' | 'pi' 等,见 agentKindConversion) —— meta 缺失时按会话
+   *  实际引擎恢复,不能假定 claude-code。 */
+  agentKind?: string | null;
 }
 
 /** Injectable seams keep the dormant-session restore ordering deterministic in tests. */
@@ -60,15 +65,19 @@ export async function restoreSessionForGoal(
       try {
         const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
         const workingDir = row?.workingDir ?? 'awb://default';
+        // meta 缺失时引擎只能从会话行取;行里没有(防御)才落 claude-code —— 硬编码
+        // 会把 Codex 目标错存成 claude-code,后续 getAccountLimit 之类按 agentKind
+        // 读账号配额的逻辑全部读错(同类问题 controller.ts ensureSession 已踩过)。
+        const agentKind = dbToMakerAgentKind(row?.agentKind);
         const opts: MakerSessionCreateOpts = {
           id: sessionId,
-          agentKind: 'claude-code',
+          agentKind,
           workingDir,
           // ssh:// 项目的工作区解析靠 (workingDir, remoteHostId) 这一对, 不能压成 'awb'。
           remoteHostId: remoteHostId ?? 'awb',
           providerId: providerId ?? 'awb-server',
-          // meta 缺失时模型只能从会话行取;行里没有就用 Server 的建库默认。
-          model: row?.model?.trim() || 'claude-sonnet-4-6',
+          // meta 缺失时模型只能从会话行取;行里没有就按引擎用 Server 的建库默认。
+          model: row?.model?.trim() || defaultModelFor(agentKind),
           resumeSessionId: await resolveAwbClaudeResumeId(sessionId, workingDir, null),
         };
         const session = await deps.maker.createSession(opts);

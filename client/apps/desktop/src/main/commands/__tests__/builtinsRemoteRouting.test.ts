@@ -210,6 +210,34 @@ describe('/cmd 远程路由', () => {
     expect(sentPayloads().at(-1)).toMatchObject({ command: 'cmd', result: remoteResult });
   });
 
+  it('ssh:// 项目走 workspace_exec(scratch 工作区),不当本机路径 spawn、不走 device-link', async () => {
+    const remoteResult = {
+      cmdLine: 'ls -la',
+      cwd: '/data/operators/alice/workspaces/ssh-myhost-srv-app',
+      exitCode: 0,
+      stdout: 'ok',
+      stderr: '',
+      elapsedMs: 6,
+      timedOut: false,
+    };
+    h.awbRpc.mockResolvedValue(remoteResult);
+    const { registry, remoteInvoke } = makeHarness();
+    await registry.execute('cmd', {
+      sessionId: 'ssh-1',
+      workingDir: 'ssh://myhost/srv/app',
+      args: 'ls -la',
+    });
+    expect(remoteInvoke).not.toHaveBeenCalled();
+    // ssh://host/dir 先换算成它的 Server scratch 工作区(awb://ssh-<slug>)再拆
+    // workspace/cwd —— 只判 awb:// 前缀会漏掉这条分支,把 ssh:// 当本机路径 spawn。
+    expect(h.awbRpc).toHaveBeenCalledWith('workspace_exec', {
+      workspace: 'ssh-myhost-srv-app',
+      cmd: 'ls -la',
+      cwd: '',
+    });
+    expect(sentPayloads().at(-1)).toMatchObject({ command: 'cmd', result: remoteResult });
+  });
+
   it('awb:// worktree 相对路径作为 cwd 传给 Server', async () => {
     h.awbRpc.mockResolvedValue({
       cmdLine: 'pwd',

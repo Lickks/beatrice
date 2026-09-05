@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process';
 import { BrowserWindow, webContents } from 'electron';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import { createLogger } from '../logger.js';
 import { decodeOutputBuffer } from './decodeOutput.js';
@@ -392,13 +393,17 @@ export function registerBuiltinDesktopCommands(
         broadcastDesktopCommand({ ...buildPayload('cmd', ctx), result });
         return;
       }
-      // AWB: workingDir is awb://<workspace>[/rel]. Never spawn locally against
-      // that logical path — run once on Server with /term isolation.
+      // AWB-backed: workingDir 是 awb://<workspace>[/rel] 或 ssh://host/dir。
+      // 两者都不是桌面本机路径 —— 前者是 Server 工作区,后者的 Claude 也跑在
+      // Server 的 scratch 工作区里,只是用 beatrice_ssh 去操作那台远程机器。只判
+      // awb:// 会让 ssh:// 落到下面的本机 spawn 分支,当成本机路径建个假目录。
       const awbWorkdir = (ctx.workingDir ?? '').trim();
-      if (awbWorkdir.startsWith('awb://')) {
-        const { parseAwbWorkdirParts } = await import('../../shared/awbProfile.js');
+      if (isAwbBackedWorkdir(awbWorkdir)) {
+        const { parseAwbWorkdirParts, awbServerWorkdir } = await import('../../shared/awbProfile.js');
         const { getAwbClientOrThrow } = await import('../awb/fsBridge.js');
-        const { workspace, rel } = parseAwbWorkdirParts(awbWorkdir);
+        // ssh://host/dir → 换算成它的 Server scratch 工作区(awb://ssh-<slug>);
+        // awb:// 原样透传。parseAwbWorkdirParts 本身不认识 ssh:// scheme。
+        const { workspace, rel } = parseAwbWorkdirParts(awbServerWorkdir(awbWorkdir) ?? awbWorkdir);
         log.info('/cmd awb exec ▶', { cmdLine, workspace, rel, sessionId: ctx.sessionId ?? '<none>' });
         let result: CmdExecutionResult;
         try {

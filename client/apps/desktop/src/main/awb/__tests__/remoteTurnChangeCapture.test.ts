@@ -142,6 +142,26 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(ingested.unifiedDiff).toContain('src/main.go');
   });
 
+  // register.ts 的 beginTurnChangeSetAtDispatch 现在把 session.agentKind 转发
+  // 给这里;缺了这一步,codex 的改动集会被落成 provider:'claude-code'(默认值)。
+  it('tags the ingested change set with the caller-supplied agentKind', async () => {
+    await beginAwbRemoteTurnChangeCapture({
+      sessionId: 'sess-1',
+      workDir: 'awb://agentim-recon-3',
+      anchorClientId: 'client-1',
+      agentKind: 'codex',
+    });
+    awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
+    recordAwbRemotePreimage('sess-1', 'src/main.go', { exists: true, text: 'old\n' });
+
+    await finalizeAwbRemoteTurnChangeCapture('sess-1', 'complete', 'turn-1');
+
+    const ingested = ingestRemoteTurnChangeSet.mock.calls[0]?.[0] as unknown as {
+      provider: string;
+    };
+    expect(ingested.provider).toBe('codex');
+  });
+
   // SSH 项目也跑在 Server 的 scratch 工作区里,preimage 走同一条路。
   it('records preimage for an ssh:// project workdir', async () => {
     await beginAwbRemoteTurnChangeCapture({

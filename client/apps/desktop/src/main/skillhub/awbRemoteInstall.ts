@@ -16,6 +16,7 @@ import {
   awbUninstallSkill,
   awbWriteSkillFile,
   isAwbRemoteSkillPath,
+  isAwbSharedAgentsSkillPath,
 } from '../awb/fsBridge.js';
 import type { Skill } from './scanner.js';
 import { findSkillPackageRoot, zipDirectoryContents } from './zipDirectory.js';
@@ -40,11 +41,22 @@ export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbList
     const urlKey = `${kind}:${scope}:${item.name}`;
     const abs = item.path || `awb://personal/.claude/${kind === 'command' ? 'commands' : 'skills'}/${item.name}`;
     const mdPath = item.path || abs;
+    // commands 永远是 Claude 专属(Server 从不扫 .agents/commands)。skill 目录里
+    // 只有落在共享的 .agents/skills 下(zip 包安装会在那里建符号链接回
+    // .claude/skills)才是 Codex 也读得到的 —— 单个 skill_md 文本安装不建这个
+    // 链接,仍然只属于 Claude。engine 保留 'claude-code' 不变(discovery 走的是
+    // Claude 取向的 skill_list RPC),linkedEngines 才是"谁能用"的真实来源。
+    const sharedWithCodex = kind === 'skill' && isAwbSharedAgentsSkillPath(item.path);
     return {
       id: `claude-code:${urlKey}`,
       urlKey,
       engine: 'claude-code',
-      linkedEngines: [{ engine: 'claude-code', label: 'Claude' }],
+      linkedEngines: sharedWithCodex
+        ? [
+            { engine: 'claude-code', label: 'Claude' },
+            { engine: 'codex', label: 'Codex' },
+          ]
+        : [{ engine: 'claude-code', label: 'Claude' }],
       kind,
       scope,
       name: item.name,
