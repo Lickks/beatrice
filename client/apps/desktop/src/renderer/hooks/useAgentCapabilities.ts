@@ -135,24 +135,27 @@ export interface AgentCapabilities {
 
 /**
  * 手动压缩调用通道判定 —— 上下文环压缩入口与请求分流的唯一判据(#1927 / #1933 review):
- *   - AWB 原版路径(remoteHostId=awb + cc-mgr)与本地/SSH Claude Code 相同 →
+ *   - agentKind === 'claude-code'(本地 / SSH / AWB 跑的都是同一个 agentKind)→
  *     `claude-input`(inputCoordinator 发 `/compact` 进 live query)。
  *   - 其余 agent 声明 manualCompact.supported(pi)→ `compact-session`
  *     (capability-aware 通用通道 maker:compact-session);
  *   - 其余(Codex 等无手动压缩能力)→ null = 无入口。
  *
-* 历史: AWB 曾强制 compact-session(Server session_compact + claude -p)。
-	 * 全迁 cc-mgr 后 live Session 已是原版 query，与本地一致走 claude-input。
-	 */
+ * 历史: AWB 曾强制 compact-session(Server session_compact + claude -p)。
+ * 全迁 cc-mgr 后 live Session 已是原版 query，与本地一致走 claude-input。
+ * 曾经额外接一个 isAwbSession 参数，单独成立也短路成 claude-input —— 但 AWB 原版
+ * 路径的 agentKind 本就恒为 claude-code，单独判 isAwbSession 对 claude-code 是
+ * 多余判断，对 AWB/SSH 的 Codex、Pi 却是错误判断：会把只有 Claude Code CLI 认识的
+ * `/compact` 输入通道发给不认识它的 agent —— 压缩按钮可点、确认框会弹，最终静默
+ * 空转。现在只看 agentKind，该参数已删除。
+ */
 export type CompactChannel = 'claude-input' | 'compact-session';
 
 export function resolveManualCompactChannel(
   agentKind: AgentKind | null | undefined,
   capabilities: Pick<AgentCapabilities, 'manualCompact'> | null | undefined,
-  opts?: { isAwbSession?: boolean },
 ): CompactChannel | null {
-  // AWB original path uses claude-code agentKind; same compact channel as local.
-  if (opts?.isAwbSession || agentKind === 'claude-code') return 'claude-input';
+  if (agentKind === 'claude-code') return 'claude-input';
   if (capabilities?.manualCompact?.supported) return 'compact-session';
   return null;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { uniqueCustomProviderId } from './customProviderId';
+import { uniqueCustomProviderId } from '../customProviderId';
 
 describe('uniqueCustomProviderId', () => {
   it('generates a stable non-generic id for a pure Chinese name', () => {

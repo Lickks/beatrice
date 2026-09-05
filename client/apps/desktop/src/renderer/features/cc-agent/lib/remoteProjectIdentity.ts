@@ -1,4 +1,4 @@
-import { parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
+import { isAwbRemoteHostId, parseSshProjectWorkingDir } from '../../../../shared/awbProfile';
 
 /** 远程项目在 UI 中显示的机器身份,统一供项目树、搜索与筛选使用。 */
 export interface RemoteProjectMachineIdentity {
@@ -75,7 +75,9 @@ export function resolveRemoteProjectMachineIdentity(
 
   if (!project.remoteHostId) return null;
   // AWB synthetic host is not SSH; keep compact "awb" badge like product UI.
-  if (project.remoteHostId === 'awb') {
+  // (真实 SSH host id 走下面的 sshHosts 查找,显示 user@hostname——不能用更宽的
+  // isAwbBackedSession/isAwbBackedWorkdir 代替,那会把 ssh:// 项目也误判成 AWB。)
+  if (isAwbRemoteHostId(project.remoteHostId)) {
     return {
       kind: 'ssh',
       label: 'awb',

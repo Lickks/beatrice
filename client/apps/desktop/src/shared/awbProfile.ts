@@ -67,10 +67,11 @@ export function reconstructSshProjectWorkingDir(
 }
 
 /**
- * 会话是否跑在 Beatrice Server 上(cc-mgr + 共享 Claude 订阅)。
+ * 会话是否跑在 Beatrice Server 上(cc-mgr 托管,消耗 Server 侧共享额度池)。
+ * 与具体引擎无关——Claude Code / Codex / Pi 走这条路径判据相同。
  *
  * 与 maker-ipc/register.ts 的 `isAwbRemoteHostId(host) || sshCwd` 同口径:
- * `ssh://host/dir` 项目由 Server 建 scratch 工作区托管,消耗的是同一份订阅额度;
+ * `ssh://host/dir` 项目由 Server 建 scratch 工作区托管,消耗的是同一份额度;
  * device-link 与本机原生 SSH(裸路径且无 host)不算。
  */
 export function isAwbBackedSession(
@@ -83,7 +84,7 @@ export function isAwbBackedSession(
   return reconstructSshProjectWorkingDir(workingDir, remoteHostId) !== null;
 }
 
-/** Scratch AWB workspace for an `ssh://host/dir` project (Claude still needs a real cwd). */
+/** Scratch AWB workspace for an `ssh://host/dir` project (the agent process still needs a real cwd). */
 export function sshScratchWorkspaceName(cwd: string): string {
   const slug = cwd
     .slice(SSH_WORKDIR_SCHEME.length)
@@ -127,9 +128,10 @@ export function awbServerWorkdir(workdir: string | null | undefined): string | n
 /**
  * 附件落地用的 AWB 工作区 workdir(没有则 null)。
  *
- * `ssh://host/dir` 项目的 Claude 并不跑在远端主机上,而是跑在 Server 为它建的
+ * `ssh://host/dir` 项目的 agent 并不跑在远端主机上,而是跑在 Server 为它建的
  * scratch 工作区里(awb-cc.ts `resolveAwbWorkspacePath`)。附件跟着 cwd 走:上传到
- * 那个工作区的 `uploads/`,远端 Claude 用工作区相对路径 Read 就能打开。
+ * 那个工作区的 `uploads/`,远端 agent(Claude Code / Codex / Pi)用工作区相对路径
+ * Read 就能打开。
  */
 export function awbAttachmentWorkdir(
   workingDir: string | null | undefined,

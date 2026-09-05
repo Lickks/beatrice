@@ -4,8 +4,13 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ClaudeSubscriptionUsageSnapshot } from '../../../../shared/claudeSubscriptionUsage';
+import { DEFAULT_USAGE_CURRENCY } from '../../../../shared/regionalMoney';
 import type { RegionalMoney } from '../../../../shared/regionalMoney';
 import type { SessionUsageMoney } from '@/hooks/useSessionUsageMoney';
+
+// 与 TodaySpendChip.tsx 内部 DEFAULT_MONEY_SYMBOL 同一公式(该常量未导出)——没有任何
+// 额度/会话金额数据时,chip 用它当空态占位符。
+const AWB_CODEX_EMPTY_MONEY_SYMBOL = DEFAULT_USAGE_CURRENCY === 'CNY' ? '¥' : '$';
 
 const mocks = vi.hoisted(() => ({
   claudeSnapshot: null as ClaudeSubscriptionUsageSnapshot | null,
@@ -715,15 +720,28 @@ describe('AWB Codex 会话的额度形态按 Server 认证模式判', () => {
     );
   }
 
-  it('网关模式：不给 chatgpt.com 看板链接', () => {
+  // 下面两条此前都只断言「没有 chatgpt.com 看板按钮」——这件事在两种模式下本就应该
+  // 一样(订阅额度也是平台的，不是这个用户的，两种模式都不该跳外部看板)，awbCodexUsesSubscription
+  // 反转成另一种模式也不会让这条断言失败，等于没测出两种模式的差异。
+  // 两种模式的真实差异在 chip label：useAccountUsage 在这两条用例里恒为 null（见
+  // 顶部 mock），网关模式落到 isCodexApi 分支的空态兜底文案
+  // t('todaySpend.codex.unavailableLabel')（测试的 i18n mock 对未登记 key 原样返回
+  // key 本身，见顶部 templates），订阅模式落到 usesCodexQuotaForm 分支、没有可展示的
+  // 窗口段/会话金额时只渲染裸货币符号占位符——两者互斥，可以互相区分。
+  it('网关模式：不给 chatgpt.com 看板链接，chip 落回网关空态兜底文案', () => {
     mocks.awbCodexAuthMode = 'gateway';
     renderAwbCodexChip();
     expect(screen.queryByRole('button', { name: '打开 Codex 用量限制页面' })).toBeNull();
+    expect(screen.getByText('todaySpend.codex.unavailableLabel')).toBeTruthy();
   });
 
-  it('订阅模式：也不跳外部看板（订阅是平台的，不是这个用户的）', () => {
+  it('订阅模式：也不跳外部看板（订阅是平台的，不是这个用户的），chip 不落回网关空态文案', () => {
     mocks.awbCodexAuthMode = 'claude_subscription';
     renderAwbCodexChip();
     expect(screen.queryByRole('button', { name: '打开 Codex 用量限制页面' })).toBeNull();
+    // 订阅形态走 windowSegments,没有额度快照(useAccountUsage 恒 null)也没有会话
+    // 金额时只渲染货币符号占位符——与网关形态的空态文案不同,能抓到两种模式互换。
+    expect(screen.queryByText('todaySpend.codex.unavailableLabel')).toBeNull();
+    expect(screen.getByText(AWB_CODEX_EMPTY_MONEY_SYMBOL)).toBeTruthy();
   });
 });

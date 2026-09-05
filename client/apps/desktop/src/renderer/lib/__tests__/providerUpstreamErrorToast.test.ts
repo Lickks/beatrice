@@ -15,9 +15,9 @@ vi.mock('@/i18n', () => ({
   },
 }));
 
-vi.mock('./toast', () => ({ toast: toastMocks }));
+vi.mock('../toast', () => ({ toast: toastMocks }));
 
-import { handleProviderUpstreamError } from './providerUpstreamErrorToast';
+import { handleProviderUpstreamError } from '../providerUpstreamErrorToast';
 
 describe('handleProviderUpstreamError', () => {
   beforeEach(() => {

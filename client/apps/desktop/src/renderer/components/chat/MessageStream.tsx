@@ -336,7 +336,7 @@ import { useAutomaticHistoryLoadBudget } from './useAutomaticHistoryLoadBudget';
 import { collectAssistantTurnUsageDetails } from '@/lib/userTurnUsage';
 import type { TurnUsageDetails } from '../../../shared/turnUsageDetails';
 import { hasReviewableTurnChanges, type TurnChangeSetSummary } from '../../../shared/turnChangeSet';
-import { isAwbRemoteHostId } from '../../../shared/awbProfile';
+import { isAwbBackedSession } from '../../../shared/awbProfile';
 
 interface MessageStreamProps {
   /** Active session id — used to reset scroll state on session switch. */
@@ -2948,6 +2948,37 @@ export function groupWorkRuns(items: RenderItem[], isSessionStreaming: boolean):
 // agent 出图(art / 飞书拉图等)统一走 ChatImageView('tool-output' variant),
 // 与用户上传图共用一份组件,样式/交互/错误降级集中维护。
 
+/**
+ * turn-change-set(逐轮改动卡片)是否允许在这个会话上订阅 / 展示。
+ *
+ * 必须与采集侧(main 的 turn-change-set store,按 isAwbBackedSession 口径产出摘要)
+ * 同一判据 —— 这里曾经判 isAwbRemoteHostId(窄口径,只认 remoteHostId==='awb'),
+ * SSH 项目的 remoteHostId 是具体 host id 不是 'awb',于是采集侧已经记下的改动摘要
+ * 在这里被判成不允许展示,卡片"录了看不到"。
+ *
+ * isDeviceLinkSticky 由调用方传入 isRemoteSessionSticky(sessionId) 的结果 ——
+ * 该判定依赖全局会话注册表(与 relay 重连时序有关),不适合放进这个纯函数。
+ *
+ * 返回类型是 `sessionId is string` 类型谓词:调用方原本靠内联 `!sessionId ||`
+ * 让 TS 把后续代码里的 sessionId 收窄成 string,换成函数调用后若只声明 boolean
+ * 会丢掉这次收窄,后面 subscribeTurnChangeSetUpdated(sessionId, …) 等调用会报
+ * "string | undefined 不能赋给 string"。
+ */
+export function isTurnChangeSetsEnabledForSession(
+  sessionId: string | null | undefined,
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+  isDeviceLinkSticky: boolean,
+): sessionId is string {
+  if (!sessionId) return false;
+  const remoteChangeSetsAllowed = remoteHostId === null || isAwbBackedSession(workingDir, remoteHostId);
+  if (!remoteChangeSetsAllowed) return false;
+  // Exact patches fail closed for device-link controlled sessions (2 MiB frame
+  // limit; see subscribeTurnChangeSetUpdated) — unless the underlying session is
+  // itself AWB/SSH-backed, whose patches route through the local push path.
+  return !isDeviceLinkSticky || isAwbBackedSession(workingDir, remoteHostId);
+}
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -3165,8 +3196,8 @@ export function MessageStream({
 
   const [turnChangeSets, setTurnChangeSets] = useState<TurnChangeSetSummary[]>([]);
   useEffect(() => {
-    const remoteChangeSetsAllowed = remoteHostId === null || isAwbRemoteHostId(remoteHostId);
-    if (!sessionId || !remoteChangeSetsAllowed || (isRemoteSessionSticky(sessionId) && !isAwbRemoteHostId(remoteHostId))) {
+    const deviceLinkSticky = !!sessionId && isRemoteSessionSticky(sessionId);
+    if (!isTurnChangeSetsEnabledForSession(sessionId, workingDir, remoteHostId, deviceLinkSticky)) {
       setTurnChangeSets([]);
       return;
     }
@@ -3197,7 +3228,7 @@ export function MessageStream({
       cancelled = true;
       off();
     };
-  }, [remoteHostId, sessionId]);
+  }, [remoteHostId, sessionId, workingDir]);
 
   // 「用户实际看得见的那份序列」。turn 边界与 last-user 这类**可见 UI 派生**统一吃它,
   // 否则被隐藏的子代理行会被当成 turn 边界或「最后一条 user 消息」,让可见气泡丢掉编辑

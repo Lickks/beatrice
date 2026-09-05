@@ -1612,8 +1612,6 @@ export function CCAgentSessionView({
     : t('ccAgent.layout.awbForeignWorkspace', {
         defaultValue: '当前账号没有这个工作区，只能查看历史，不能继续对话',
       });
-  // AWB original path shares claude-input with local Claude Code; do not
-  // synthesize Server manualCompact for the ring channel.
   // Seed the in-memory ring window from AWB Server catalog as soon as it loads.
   // Without this, status stays at SDK-default 200K until a status event + catalog
   // hit both land (and handleModelDidChange used local getModelById, which misses
@@ -1640,11 +1638,8 @@ export function CCAgentSessionView({
     awbCatalog.capabilities?.availableModels,
   ]);
   const compactChannel = useMemo(
-    () =>
-      resolveManualCompactChannel(realAgentKind, realSessionCaps, {
-        isAwbSession,
-      }),
-    [realAgentKind, realSessionCaps, isAwbSession],
+    () => resolveManualCompactChannel(realAgentKind, realSessionCaps),
+    [realAgentKind, realSessionCaps],
   );
   // 最新 channel 的可变镜像:useCallback 闭包在创建后固定捕获 compactChannel,确认框
   // await 期间同会话切换 agent(跨窗口/远程,sessionId 不变)会产生新 render 但旧 async

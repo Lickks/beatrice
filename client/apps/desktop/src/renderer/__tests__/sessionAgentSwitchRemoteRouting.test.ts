@@ -1077,24 +1077,19 @@ describe('resolveManualCompactChannel(#1927 压缩通道判定,行为测试)', (
     ).toBe('claude-input');
   });
 
-  it('AWB 原版路径(cc-mgr)→ claude-input，与本地 Claude Code 同一通道', () => {
+  it('AWB 原版路径(cc-mgr)→ claude-input，与本地 / SSH Claude Code 同一通道', () => {
     // Full migration: AWB live Session is remoteCcQueryFactory → /compact on the
     // same query. Server session_compact is LEGACY-only and not the ring channel.
+    // AWB/SSH 原版路径的 agentKind 恒为 'claude-code' —— 判据只看 agentKind,
+    // 不再需要单独的 isAwbSession 标志(该参数已删除,见函数注释)。
     expect(
-      resolveManualCompactChannel('claude-code', { manualCompact: { supported: true } }, {
-        isAwbSession: true,
+      resolveManualCompactChannel('claude-code', { manualCompact: { supported: true } }),
+    ).toBe('claude-input');
+    // manualCompact flag does not demote claude-code off claude-input.
+    expect(
+      resolveManualCompactChannel('claude-code', {
+        manualCompact: { supported: false, reason: 'not-implemented' },
       }),
-    ).toBe('claude-input');
-    expect(
-      resolveManualCompactChannel('claude-code', null, { isAwbSession: true }),
-    ).toBe('claude-input');
-    // manualCompact flag does not demote AWB/claude-code off claude-input.
-    expect(
-      resolveManualCompactChannel(
-        'claude-code',
-        { manualCompact: { supported: false, reason: 'not-implemented' } },
-        { isAwbSession: true },
-      ),
     ).toBe('claude-input');
   });
 
@@ -1114,5 +1109,16 @@ describe('resolveManualCompactChannel(#1927 压缩通道判定,行为测试)', (
     // 能力快照未命中(缓存未就绪)保守关闭入口,而不是猜能力。
     expect(resolveManualCompactChannel('pi', null)).toBeNull();
     expect(resolveManualCompactChannel(undefined, null)).toBeNull();
+  });
+
+  it('回归钉住:AWB Codex 会话不得落到 claude-input(#1927 followup 修复)', () => {
+    // 修复前:调用方按 { isAwbSession: true } 传参,codex/pi 只要挂在 AWB 上就会被
+    // isAwbSession 单独短路成 claude-input —— 压缩按钮可点、确认框会弹,最终 Codex
+    // 进程根本不认识 `/compact` 输入,静默空转。现在 isAwbSession 参数已删除,
+    // AWB/SSH/本地的 codex 都只看 agentKind,统一得不到 claude-input。
+    expect(resolveManualCompactChannel('codex', null)).not.toBe('claude-input');
+    expect(
+      resolveManualCompactChannel('codex', { manualCompact: { supported: false } }),
+    ).toBeNull();
   });
 });
