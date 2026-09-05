@@ -4,6 +4,8 @@ const CLAUDE_GENERATION_SUSPEND_GAP_MS = 30_000;
 export interface ClaudeGenerationState {
   startedAt: number | null;
   durationMs: number;
+  /** Model time sampled with the latest parent output usage. */
+  outputDurationMs: number;
   pendingToolIds: Set<string>;
   /** 已结清的暂停 id;迟到或重复的 tool_result 不得再次改变当前计时区间。 */
   settledPauseIds: Set<string>;
@@ -27,6 +29,7 @@ export function newClaudeGenerationState(): ClaudeGenerationState {
   return {
     startedAt: null,
     durationMs: 0,
+    outputDurationMs: 0,
     pendingToolIds: new Set(),
     settledPauseIds: new Set(),
     reliable: true,
@@ -81,6 +84,7 @@ export function resetClaudeGenerationTiming(state: ClaudeGenerationState): void 
   state.pendingToolIds.clear();
   state.settledPauseIds.clear();
   state.durationMs = 0;
+  state.outputDurationMs = 0;
   state.reliable = true;
   state.sawSubagent = false;
   state.parentStreamedOutputIncomplete = false;
