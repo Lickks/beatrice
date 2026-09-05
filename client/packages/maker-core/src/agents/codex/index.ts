@@ -40,6 +40,7 @@ import {
   type RefreshLocalModelsOptions,
   type SendOptions,
   type TurnPermissionPolicy,
+  AWB_REMOTE_HOST_ID,
 } from '../base-agent.js';
 import type { AgentCredentialMode } from '../../interfaces/auth-adapter.js';
 import type {
@@ -170,17 +171,6 @@ import {
 import { MemoryFlushController } from '../../memory/flush-controller.js';
 import { buildMemoryScopeKey } from '../../memory/storage.js';
 
-/**
- * AWB Server 的 remoteHostId 取值。与 apps/desktop 的 `shared/awbProfile.ts`
- * `AWB_REMOTE_HOST_ID` 同值 —— maker-core 不能 import desktop(依赖方向单向),
- * 所以在这里独立声明一份。
- *
- * 存在的意义是让「判 AWB」这件事有一个可 grep 的符号:仓库门禁禁止散落的、
- * 直接拿 remoteHostId 和这个值做相等比较的写法,因为那样会漏掉 `ssh://` 项目
- * (它们的 remoteHostId 是真实 ssh host id)。判会话是否跑在 Server 上一律用
- * startSession 顶部算出的 `awbBacked`,不要直接拿这个常量去比。
- */
-const AWB_REMOTE_HOST_ID = 'awb';
 import { CODEX_AGENT_COMMANDS } from './commands.js';
 import {
   canReuseCodexHostForCredentialMode,
@@ -3729,6 +3719,25 @@ export class CodexAgent extends BaseAgent {
     let mutableEffort: Effort = opts.effort ?? 'high';
     let mutablePermissionMode: PermissionMode = reviewMode ? 'ask' : opts.permissionMode ?? 'ask';
     let mutableExtraDirs = [...(opts.extraDirs ?? [])];
+    /**
+     * 桌面参考目录只在本机会话里有意义 —— AWB / ssh:// 会话的 codex 都跑在 Server
+     * 建的 scratch 工作区里, 桌面本机绝对路径(用户拖进来的文件夹)在那边根本不
+     * 存在。远端会话统一把它当"没配置额外目录"处理, 而不是原样送过去:
+     *  - 不送进 workspaceRoots(下方 runtimeWorkspaceRoots)—— 送了 codex 只会报
+     *    "路径不存在 / 不在允许范围", 或更糟地误把同名远端路径纳入允许范围;
+     *  - 不因此触发 readonly-references 权限档(下方 shouldUseReadonlyReferencesProfile)
+     *    —— 该档 `:root: read` 会把远端 codex 的读权限意外放宽到整个根文件系统,
+     *    纯粹因为桌面本机存量配置里恰好有 extraDirs, 跟这个远端会话毫无关系;
+     *  - 不因为这份本机存量配置卡掉远端 app-server 版本闸(下方 mutableExtraDirs.length
+     *    > 0 && !readonlyReferenceDirsSupported 那道 throw)—— 那道闸本就是为保护
+     *    一个远端会话用不上的功能。
+     * 与 claude-code/index.ts:2988-2993"不透传 extraDirs 到远端"同一决策, 只是
+     * claude-code 有本地/远端两条独立分支、按分支物理省略字段; codex 只有一条统一
+     * 装配路径, 所以在源头把 mutableExtraDirs 短路成空数组, 而不是逐个下游分别改。
+     * 与 mutableExtraDirs 本身保持函数而非一次性快照同理: setExtraDirs 运行时可改
+     * mutableExtraDirs, 这里也用函数每次重新读最新值, 不缓存。
+     */
+    const effectiveExtraDirs = (): string[] => (opts.remoteHostId ? [] : mutableExtraDirs);
     const reviewReadGrants = reviewMode
       ? await buildReviewReadGrants(opts.workingDir, opts.reviewReadPaths ?? [])
       : [];
@@ -4087,7 +4096,7 @@ export class CodexAgent extends BaseAgent {
         `Cindy Review requires Codex permission profiles from app-server 0.144.6 or newer (current: ${initResp.userAgent ?? 'unknown'})`,
       );
     }
-    if (mutableExtraDirs.length > 0 && !readonlyReferenceDirsSupported) {
+    if (effectiveExtraDirs().length > 0 && !readonlyReferenceDirsSupported) {
       releaseHostBindingLeaseIfNeeded();
       throw new Error(
         `Codex reference directories require app-server 0.144.6 or newer (current: ${initResp.userAgent ?? 'unknown'})`,
@@ -4123,7 +4132,7 @@ export class CodexAgent extends BaseAgent {
       ? []
       : [joinCodexHome('memories')];
     const runtimeWorkspaceRoots = (): string[] =>
-      reviewMode ? [opts.workingDir] : [opts.workingDir, ...mutableExtraDirs];
+      reviewMode ? [opts.workingDir] : [opts.workingDir, ...effectiveExtraDirs()];
     // Auto-review 传给 core 的会话平台(决定是否抹平 macOS /private firmlink)。远端会话的 host
     // process.platform 不代表远端 OS(host 可能 macOS、远端 Linux)——远端 OS 未接入前保守传 'linux'
     // 关掉抹平 → fail-closed(不把远端 /private/tmp 误当 /tmp 区内)。本地用真实 process.platform。
@@ -4697,7 +4706,7 @@ export class CodexAgent extends BaseAgent {
       return (
         reviewMode ||
         (readonlyReferenceDirsSupported &&
-          mutableExtraDirs.length > 0 &&
+          effectiveExtraDirs().length > 0 &&
           mutablePermissionMode !== 'bypassPermissions')
       );
     }
@@ -5373,7 +5382,7 @@ export class CodexAgent extends BaseAgent {
         log.debug('unused thread replaced with read-only reference profile', {
           previousThreadId,
           threadId,
-          referenceRoots: mutableExtraDirs.length,
+          referenceRoots: effectiveExtraDirs().length,
         });
       } finally {
         if (!inheritedHostBindingLease) releaseHostBindingLeaseIfNeeded();
@@ -5434,7 +5443,7 @@ export class CodexAgent extends BaseAgent {
         threadMayHaveRollout = true;
         log.debug('read-only reference profile restored before turn/start', {
           threadId,
-          referenceRoots: mutableExtraDirs.length,
+          referenceRoots: effectiveExtraDirs().length,
         });
       })();
     };

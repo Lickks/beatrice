@@ -99,6 +99,23 @@ describe('buildTreeCommand', () => {
     expect(cmd).toContain('-prune');
   });
 
+  it('hides dot-directories from the walk, except the ones a user browses into', () => {
+    const cmd = buildTreeCommand('/srv/app', 5, 100);
+    // Generic dot-entries (.env, .idea, ...) stay hidden from the walk.
+    expect(cmd).toContain("-name '.*'");
+    // Claude Code (`.claude`), Codex (`.codex`), and the cross-engine
+    // `.agents/skills` directory (see maker-core/src/agents/codex/
+    // customization-scanner.ts and maker-core/src/agents/pi/
+    // customization-scanner.ts — both scan `{workingDir}/.agents/skills` as a
+    // project-scope skill source) are real project content a user, or the
+    // desktop's file picker / @ mention, needs to browse into for an SSH
+    // project the same way they can for an AWB one. All three are carved out
+    // of the dot-file prune; nothing else is.
+    expect(cmd).toContain("! -name '.claude'");
+    expect(cmd).toContain("! -name '.codex'");
+    expect(cmd).toContain("! -name '.agents'");
+  });
+
   it('quotes the directory so a path with spaces still works', () => {
     expect(buildTreeCommand('/srv/my app', 3, 10)).toContain("cd '/srv/my app'");
   });

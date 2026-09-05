@@ -355,6 +355,18 @@ export interface TurnChangeCaptureHooks {
   }): void;
 }
 
+/**
+ * AWB Server 的 remoteHostId 取值。与 apps/desktop 的 `shared/awbProfile.ts`
+ * `AWB_REMOTE_HOST_ID` 同值 —— maker-core 不能 import desktop(依赖方向单向),
+ * 所以在这里独立声明一份,两个引擎共用。
+ *
+ * 存在的意义是让「判 AWB」这件事有一个可 grep 的符号:仓库门禁禁止散落的、
+ * 直接拿 remoteHostId 和这个字面量做相等比较的写法,因为那样会漏掉 `ssh://` 项目
+ * (它们的 remoteHostId 是真实 ssh host id)。判会话是否跑在 Server 上一律用
+ * startSession 顶部算出的 `awbBacked`,不要直接拿这个常量去比。
+ */
+export const AWB_REMOTE_HOST_ID = 'awb';
+
 export interface AgentDeps {
   /** Optional low-I/O, provider-neutral turn change recorder supplied by the host. */
   turnChangeCapture?: TurnChangeCaptureHooks;

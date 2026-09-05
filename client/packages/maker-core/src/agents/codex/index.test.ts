@@ -2961,6 +2961,60 @@ describe('CodexAgent reference directories', () => {
       extraDirs: ['/shared-old'],
     })).rejects.toThrow('require app-server 0.144.6 or newer');
   });
+
+  it('genuinely-remote session(非 AWB-backed)的桌面 extraDirs 既不进 workspace roots 也不触发 readonly-references 权限档', async () => {
+    // mutableExtraDirs 是桌面本机存量配置(用户在别的会话里拖进来的文件夹), 对跑在
+    // remoteHostId 指向的另一台机器上的 codex 进程毫无意义:
+    //  - 送进 runtimeWorkspaceRoots 只会让远端 codex 报"路径不存在";
+    //  - 更隐蔽的是 shouldUseReadonlyReferencesProfile 会因为 extraDirs 非空而
+    //    误套上 readonly-references 权限档, 该档 `:root: read` 反而把远端 codex
+    //    的读权限从默认沙箱放宽到整个根文件系统, 跟这个会话有没有配置参考目录
+    //    毫无关系(见 readonlyReferencesConfig 定义)。
+    // 用带版本号的 mock userAgent 让 readonlyReferenceDirsSupported 为 true,
+    // 这样两个字段在"支持该特性"的前提下仍然不出现, 才能说明是 extraDirs 被
+    // 正确挡在源头, 而不是版本判定顺带把它们一起关掉了。
+    const getRemoteCodexTransport = vi.fn(() => {
+      const transport = new MockCodexTransport();
+      transport.setMockResponse(Method.Initialize, {
+        result: {
+          userAgent: 'mock-codex/0.144.6',
+          codexHome: '/tmp/mock-codex-home',
+          platformOs: 'linux',
+          defaultModel: 'gpt-5.4',
+          logFile: '/tmp/mock-codex.log',
+        },
+      });
+      createdTransports.push(transport);
+      return transport;
+    });
+    const agent = new CodexAgent(createDeps({}, { getRemoteCodexTransport }));
+
+    const handle = await agent.startSession({
+      sessionId: 'session-remote-extra-dirs',
+      model: 'gpt-5.4',
+      workingDir: '/repo',
+      remoteHostId: 'remote-host-1',
+      extraDirs: ['/shared-a'],
+    });
+
+    const transport = createdTransports[0];
+    const parsedLines = () =>
+      transport.lines.map((line) => JSON.parse(line) as {
+        method?: string;
+        params?: Record<string, unknown>;
+      });
+    const startReq = parsedLines().find((line) => line.method === Method.ThreadStart);
+    expect(startReq?.params?.runtimeWorkspaceRoots).toEqual(['/repo']);
+    expect(startReq?.params ? 'permissions' in startReq.params : true).toBe(false);
+    expect(startReq?.params?.sandbox).toBeDefined();
+
+    await handle.send({ type: 'user', content: 'read the repo' });
+    const turnReq = parsedLines().find((line) => line.method === Method.TurnStart);
+    expect(turnReq?.params?.runtimeWorkspaceRoots).toEqual(['/repo']);
+    expect(turnReq?.params ? 'permissions' in turnReq.params : true).toBe(false);
+
+    await handle.close();
+  });
 });
 
 describe('CodexAgent.listCustomizations', () => {

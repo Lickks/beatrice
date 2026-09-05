@@ -163,8 +163,13 @@ export function buildTreeCommand(
   glob?: string,
 ): string {
   const prune = TREE_IGNORE_DIRS.map((name) => `-name ${shellQuote(name)}`).join(' -o ');
-  // Skip dot entries too, matching the AWB scanner, but keep `.claude`.
-  const skip = `\\( \\( ${prune} -o \\( -name '.*' ! -name '.claude' ! -name '.' \\) \\) -prune \\) -o`;
+  // Skip dot entries too, matching the AWB scanner, but keep the engine project
+  // dirs a user would actually want to browse into: `.claude` (Claude Code),
+  // `.codex` (Codex), and `.agents` (`.agents/skills` is a skill directory
+  // shared by the Codex and Pi engines at the project level — see
+  // maker-core/src/agents/codex/customization-scanner.ts and
+  // maker-core/src/agents/pi/customization-scanner.ts).
+  const skip = `\\( \\( ${prune} -o \\( -name '.*' ! -name '.claude' ! -name '.codex' ! -name '.agents' ! -name '.' \\) \\) -prune \\) -o`;
   const depth = `-maxdepth ${Math.max(1, Math.floor(maxDepth))}`;
   const limit = `head -n ${Math.max(1, Math.floor(cap))}`;
   // Translate a Glob-tool pattern into what find understands. `-path` matches

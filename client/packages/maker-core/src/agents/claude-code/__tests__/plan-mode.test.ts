@@ -502,6 +502,81 @@ describe('ClaudeCodeAgent plan mode', () => {
     await handle.close();
   });
 
+  it('Cindy Review 门槛与只读放行按 awbBacked 口径统一处理 awb:// 与 ssh:// 项目', async () => {
+    // reviewMode 的落地判据(门槛 / reviewReadGrants / 只读工具放行)全部从字面量
+    // awbRemote 改成 awbBacked 之后, AWB 与 ssh:// 项目必须拿到完全相同的待遇:
+    // 门槛不拒绝、reviewReadGrants 为空、只读工具靠 awbBacked 直接放行 —— 不落进
+    // 本地路径白名单匹配(那套白名单对 awb:// / ssh:// 的 workingDir 本来就没有
+    // 意义, 拿空 grants 去匹配只会全部 deny, Review 变得不可用)。
+    // 用默认 deps(不注入 remoteCcQueryFactory)让会话走本地 sdk query 分支, 才能
+    // 直接摸到 reviewReadOnlyHook 本体断言。
+    for (const { remoteHostId, workingDir } of [
+      { remoteHostId: 'awb', workingDir: 'awb://default' },
+      { remoteHostId: 'my-ssh-host', workingDir: 'ssh://my-ssh-host/project' },
+    ] as const) {
+      const configDir = await makeTempDir();
+      process.env.CLAUDE_CONFIG_DIR = configDir;
+      sdkMock.query.mockReturnValue(createFakeQuery());
+
+      const agent = new ClaudeCodeAgent(createDeps());
+      const handle = await agent.startSession({
+        sessionId: `session-review-${remoteHostId}`,
+        model: 'claude-opus-4-6',
+        workingDir,
+        permissionMode: 'bypassPermissions',
+        remoteHostId,
+        reviewMode: true,
+      });
+      const queryOptions = sdkMock.query.mock.calls.at(-1)?.[0]?.options as {
+        hooks?: {
+          PreToolUse?: Array<{
+            hooks: Array<(input: Record<string, unknown>) => Promise<Record<string, unknown>>>;
+          }>;
+        };
+      } | undefined;
+      const reviewHook = queryOptions?.hooks?.PreToolUse?.[0]?.hooks[0];
+      if (!reviewHook) throw new Error(`expected Review read-only hook for ${remoteHostId}`);
+
+      await expect(
+        reviewHook({
+          hook_event_name: 'PreToolUse',
+          tool_name: 'Read',
+          tool_input: { file_path: 'whatever' },
+        }),
+      ).resolves.toEqual({
+        continue: true,
+        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
+      });
+      await expect(
+        reviewHook({
+          hook_event_name: 'PreToolUse',
+          tool_name: 'Bash',
+          tool_input: { command: 'ls' },
+        }),
+      ).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+
+      await handle.close();
+    }
+  });
+
+  it('Cindy Review 仍拒绝真·远端会话(remoteHostId 非 awb 且 workingDir 无 ssh:// 前缀)', async () => {
+    // 与上一条相反的边界: 上游"真·远端"会话(cc 跑在别的机器上, 本机文件读不到)
+    // 既不是字面量 awb, workingDir 也没有 ssh:// 前缀, awbBacked 必须是 false,
+    // 门槛应该继续拒绝 —— 证明这次改动只是把 awbRemote 换成更宽的 awbBacked,
+    // 没有连带放宽成"只要带 remoteHostId 就一律放行"。
+    const agent = new ClaudeCodeAgent(createDeps());
+    await expect(
+      agent.startSession({
+        sessionId: 'session-review-real-remote',
+        model: 'claude-opus-4-6',
+        workingDir: '/mnt/real-remote-host/project',
+        permissionMode: 'bypassPermissions',
+        remoteHostId: 'real-remote-host',
+        reviewMode: true,
+      }),
+    ).rejects.toThrow('Cindy Review currently supports local Claude Code sessions only');
+  });
+
   it('passes the same allowedTools snapshot to remote cc-manager start params', async () => {
     const configDir = await makeTempDir();
     process.env.CLAUDE_CONFIG_DIR = configDir;
@@ -673,6 +748,52 @@ describe('ClaudeCodeAgent plan mode', () => {
       'cc remote: local attachment not accessible on remote session',
       expect.anything(),
     );
+    await handle.close();
+  });
+
+  it('ssh:// 项目的图片附件与 AWB 一样内联为原生 image block, 不再退化成路径引用', async () => {
+    // 修复前 readImagePathsLocally 只看字面量 awbRemote, ssh:// 项目会被当成
+    // "真·远端"处理, 图片读不到本机字节, 退化成 `@"path"` 文本引用, Claude 完全
+    // 看不到图片内容 —— 静默丢功能而非报错。ssh:// 项目的附件与 AWB 一样在上传前
+    // 就在桌面本机(见 warnIfRemoteDesktopAttachment 同款判定), 必须内联。
+    const configDir = await makeTempDir();
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+    const workingDir = await makeTempDir();
+    const imagePath = path.join(workingDir, 'ssh-project-drop.png');
+    const imageBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await fs.writeFile(imagePath, Buffer.from(imageBase64, 'base64'));
+    const remoteSend = vi.fn(async () => {});
+    const fakeQuery = { ...createFakeQuery(), send: remoteSend };
+    const remoteCcQueryFactory: NonNullable<AgentDeps['remoteCcQueryFactory']> = async () =>
+      fakeQuery as never;
+    const agent = new ClaudeCodeAgent(createDeps({ remoteCcQueryFactory }));
+    const handle = await agent.startSession({
+      sessionId: 'session-ssh-project-image',
+      model: 'claude-opus-4-6',
+      workingDir: 'ssh://ssh-project-host/project',
+      remoteHostId: 'ssh-project-host',
+      permissionMode: 'auto',
+    });
+
+    await handle.send({
+      type: 'user',
+      content: [
+        { type: 'image', path: imagePath, mimeType: 'image/png', pathOrigin: 'desktop-host' },
+        { type: 'text', text: 'Inspect this' },
+      ],
+    });
+    await vi.waitFor(() => expect(remoteSend).toHaveBeenCalledTimes(1));
+
+    const sentContent = (remoteSend.mock.calls[0]?.[0] as { message?: { content?: unknown } })
+      ?.message?.content;
+    expect(sentContent).toEqual([
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data: imageBase64 },
+      },
+      { type: 'text', text: 'Inspect this' },
+    ]);
     await handle.close();
   });
 

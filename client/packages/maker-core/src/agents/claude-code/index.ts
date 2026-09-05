@@ -61,6 +61,7 @@ import {
   type OneShotOptions,
   type SendOptions,
   type TurnPermissionPolicy,
+  AWB_REMOTE_HOST_ID,
 } from '../base-agent.js';
 import { SYSTEM_PROMPT_APPEND as MAKER_SYSTEM_PROMPT_APPEND } from './system-prompt-append.js';
 import { MAKER_MEMORY_RULES } from '../../memory/system-prompt.js';
@@ -1030,19 +1031,31 @@ export class ClaudeCodeAgent extends BaseAgent {
     const sid = opts.sessionId ?? '';
     const log = this.deps.logger.child(sid ? `s:${sid}/claude-code` : 'claude-code');
     const reviewMode = opts.reviewMode === true;
-    const awbRemote = opts.remoteHostId === 'awb';
+    const awbRemote = opts.remoteHostId === AWB_REMOTE_HOST_ID;
     /**
      * 会话是否跑在 Beatrice Server 上。`ssh://host/dir` 项目本质仍是 AWB 项目 ——
      * Claude 跑在 Server 的 scratch 工作区里, 只是用 beatrice_ssh 工具去操作那台
      * 远程机器, 原生记忆目录与普通 AWB 会话同属一个 operator HOME。口径与
      * awbProfile.ts 的 isAwbBackedSession、awb-cc.ts 的
      * `isAwbRemoteHostId(host) || sshCwd` 一致。
+     *
+     * 下面「本地文件系统」相关的判定(Cindy Review 门槛、路径白名单构建、附件是否
+     * 内联)一律用 awbBacked —— AWB 与 ssh:// 的 workingDir 都不是桌面本机可寻址的
+     * 路径,两者对待方式必须一致。只有鉴权分支(见下方 authState)例外:SSH 项目
+     * 经 resolveRemoteClaudeRoute 物化出自己的路由与凭证,不能套用 AWB 专属的
+     * "Server 兜底鉴权"捷径,那里必须留字面量 awbRemote。
      */
     const awbBacked = awbRemote || (opts.workingDir ?? '').startsWith('ssh://');
-    if (reviewMode && opts.remoteHostId && !awbRemote) {
+    // Cindy Review 只拒绝上游"真·远端"会话(cc 跑在别的机器上,本机文件读不到)。
+    // AWB 与 ssh:// 项目按 CLAUDE.md 的约定都属于"本地会话",此前只放行 awbRemote
+    // 会把 ssh:// 项目错误地当成远端会话拒掉 —— SSH 项目走到这里应该和 AWB 一样
+    // 被允许,而不是被当成需要本机路径的远端会话拒绝。
+    if (reviewMode && opts.remoteHostId && !awbBacked) {
       throw new Error('Cindy Review currently supports local Claude Code sessions only');
     }
-    const reviewReadGrants = reviewMode && !awbRemote
+    // 同理:AWB / ssh:// 的 workingDir 不是真实本机路径,建不出有意义的本地路径
+    // 白名单;此前 ssh:// 项目会拿 `ssh://host/dir` 当本机根去扫描,徒劳无功。
+    const reviewReadGrants = reviewMode && !awbBacked
       ? await buildReviewReadGrants(opts.workingDir, opts.reviewReadPaths ?? [])
       : [];
     // 开 debug 时让每个 session 的 cc 子进程写到各自 session 目录的 raw 文件 (host 注入
@@ -1094,11 +1107,15 @@ export class ClaudeCodeAgent extends BaseAgent {
     // Other remoteHostId sessions (SSH) materialize a real route via
     // resolveRemoteClaudeRoute and pass the gate with their own credential;
     // AWB's route is "the Server owns auth".
-    const authState =
-      opts.remoteHostId === 'awb'
-        ? ({ authenticated: true, authSource: 'api-key' } as const)
-        : await this.deps.auth.getState(authOptions);
-    if (opts.remoteHostId !== 'awb' && !authState.authenticated) {
+    // 这里故意留字面量语义的 awbRemote、不改 awbBacked:SSH 项目虽然也是
+    // AWB-backed 会话,但凭证形态不同 —— 它必须经上面的 resolveRemoteClaudeRoute
+    // 物化出自己的路由 + 凭证,走 else 分支真实调用 auth.getState 校验;改成
+    // awbBacked 会让 SSH 会话也走"假定已鉴权"这条 AWB 专属捷径,跳过本该做的
+    // 凭证校验。
+    const authState = awbRemote
+      ? ({ authenticated: true, authSource: 'api-key' } as const)
+      : await this.deps.auth.getState(authOptions);
+    if (!awbRemote && !authState.authenticated) {
       throw new AgentNotAuthenticatedError(
         'claude-code',
         `claude-code not authenticated: ${authState.errorReason ?? 'no_key'}`,
@@ -1546,7 +1563,11 @@ export class ClaudeCodeAgent extends BaseAgent {
       if (input.hook_event_name !== 'PreToolUse') return { continue: true };
       const pre = input as PreToolUseHookInput;
       const toolName = pre.tool_name;
-      if (awbRemote && isReadOnlyClaudeTool(toolName)) {
+      // AWB / ssh:// 会话都没有 reviewReadGrants(上面按 awbBacked 跳过了构建),
+      // 只读内省工具直接放行;不改成 awbBacked 的话 ssh:// 项目会落进下面
+      // resolveReviewReadToolInput,拿空 grants 去匹配必然全部 deny,Review 在
+      // SSH 项目里变得不可用。
+      if (awbBacked && isReadOnlyClaudeTool(toolName)) {
         return {
           continue: true,
           hookSpecificOutput: {
@@ -5692,20 +5713,21 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
         let userInputAccepted = false;
         try {
-          if (reviewMode && !awbRemote) {
+          if (reviewMode && !awbBacked) {
             await assertReviewMessageContentPaths(
               message.content,
               opts.workingDir,
               reviewReadGrants,
             );
           }
-          // SSH 图片路径属于远端主机，不能在桌面端压缩或读取；保留路径引用交给远端 SDK。
-          // AWB 会话的附件由控制端本机持有(上传前就在桌面上),恒为远端却必须内联,
-          // 否则永远走不到 base64 image block 分支。
+          // AWB-backed 会话(含 ssh:// 项目)的图片附件都由桌面端在上传前就本机
+          // 持有(与 warnIfRemoteDesktopAttachment 同款判定),恒为"远端会话"却必须
+          // 内联,否则永远走不到 base64 image block 分支;只有上游真·远端会话
+          // (cc 跑在别的机器上)才需要把路径原样交给远端 SDK 去读。
           const content = await toClaudeSdkContent(
             message.content,
             undefined,
-            !opts.remoteHostId || awbRemote,
+            !opts.remoteHostId || awbBacked,
           );
           if (sendOpts?.signal?.aborted) {
             throw new Error('Claude send cancelled before acceptance');
@@ -5775,18 +5797,19 @@ export class ClaudeCodeAgent extends BaseAgent {
           logTitle: lastSendTitle,
         });
 
-        if (reviewMode && !awbRemote) {
+        if (reviewMode && !awbBacked) {
           await assertReviewMessageContentPaths(
             message.content,
             opts.workingDir,
             reviewReadGrants,
           );
         }
-        // steer 与 send 保持同一来源边界：SSH 图片路径只由远端 SDK 读取,AWB 一律内联。
+        // steer 与 send 保持同一来源边界：AWB-backed(含 ssh:// 项目)一律内联,只有
+        // 上游真·远端会话才把图片路径原样交给远端 SDK 去读。
         const content = await toClaudeSdkContent(
           message.content,
           undefined,
-          !opts.remoteHostId || awbRemote,
+          !opts.remoteHostId || awbBacked,
         );
         if (sendOpts?.signal?.aborted) {
           throw new Error('Claude steer cancelled before acceptance');
