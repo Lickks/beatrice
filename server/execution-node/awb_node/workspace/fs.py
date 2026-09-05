@@ -602,6 +602,12 @@ FS_TREE_IGNORE_DIRS = frozenset(
     }
 )
 
+#: `@` 扫描里放行的点目录。两个引擎各自的配置/技能目录都要出现——`.agents`
+#: 是它们共享的 skill 目录。只放 `.claude` 会让 Codex 会话在 `@` 里看不到自己的
+#: 目录，而桌面侧的 `fs_tree` 路径不做二次过滤（fsBridge 的白名单只兜 fs_list
+#: BFS 那条 fallback），这里漏了就是用户可见的功能缺失。
+FS_TREE_VISIBLE_DOT_DIRS = frozenset({".claude", ".codex", ".agents"})
+
 FS_TREE_MAX_ITEMS = 2000
 FS_TREE_MAX_DEPTH = 12
 
@@ -617,7 +623,8 @@ def fs_tree(
     """One-shot BFS listing for desktop @ / RSB (avoids N× fs_list RTT).
 
     Returns flattened ``items`` with ``type`` ``file``|``dir`` and posix
-    ``relPath``. Dot dirs/files are skipped except ``.claude``.
+    ``relPath``. Dot dirs/files are skipped except
+    :data:`FS_TREE_VISIBLE_DOT_DIRS`.
     """
     start = resolve_under(root, rel or "")
     if personal_root is not None:
@@ -650,7 +657,7 @@ def fs_tree(
                 truncated = True
                 break
             name = ent.name
-            if name.startswith(".") and name != ".claude":
+            if name.startswith(".") and name not in FS_TREE_VISIBLE_DOT_DIRS:
                 continue
             if personal_root is not None:
                 try:

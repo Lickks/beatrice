@@ -38,6 +38,32 @@ class FsTreeTests(unittest.TestCase):
             self.assertNotIn(".git", paths)
             self.assertFalse(res["truncated"])
 
+    def test_surfaces_both_engines_dot_dirs(self) -> None:
+        """`@` 扫描必须同时放行两个引擎的点目录与它们共享的 .agents。
+
+        桌面侧走的是 fs_tree 这条路(fsBridge 的白名单只兜 fs_list BFS 那条
+        fallback),所以这里漏了就是 Codex 会话在 `@` 里看不到自己的技能目录 ——
+        实测过:只放 .claude 时客户端拿到的清单里 .codex / .agents 直接消失。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for engine_dir in (".claude", ".codex", ".agents"):
+                (root / engine_dir / "skills" / "demo").mkdir(parents=True)
+                (root / engine_dir / "skills" / "demo" / "SKILL.md").write_text(
+                    "x", encoding="utf-8"
+                )
+            # 其它点目录仍要藏住 —— 放行是白名单,不是"点目录全放开"
+            (root / ".awb-upload-tmp").mkdir()
+            (root / ".awb-upload-tmp" / "junk").write_text("x", encoding="utf-8")
+            (root / ".env").write_text("SECRET=1", encoding="utf-8")
+
+            paths = {item["relPath"] for item in fsmod.fs_tree(root, cap=2000)["items"]}
+            for engine_dir in (".claude", ".codex", ".agents"):
+                self.assertIn(engine_dir, paths)
+                self.assertIn(f"{engine_dir}/skills/demo/SKILL.md", paths)
+            self.assertNotIn(".awb-upload-tmp", paths)
+            self.assertNotIn(".env", paths)
+
     def test_cap_truncates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
