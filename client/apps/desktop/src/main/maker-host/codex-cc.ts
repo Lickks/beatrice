@@ -34,33 +34,6 @@ import { createLogger } from '../logger.js';
 const log = createLogger('maker-host/codex-cc');
 
 /**
- * codex 专属敏感 env key 黑名单 —— awb-cc.ts 的 SENSITIVE_ENV_KEYS 是 Anthropic
- * 专属 (ANTHROPIC_* / CLAUDE_CODE_*), 不适用于 codex。codex 的 `StartSessionOptions`
- * 今天没有通用 `env` 透传字段 (远端路径 `env`/`extraArgs` 不参与, 见
- * `agents/codex/index.ts:2582` 附近注释), 这份黑名单为将来任何携带 env 形状数据
- * 的调用点 (例如 vendorOptions 里塞了 env 覆盖) 提供统一的过滤口径,避免桌面/
- * 网关侧的 OpenAI 凭证被透传进 AWB 会话。
- */
-export const CODEX_SENSITIVE_ENV_KEYS = new Set([
-  'OPENAI_API_KEY',
-  'OPENAI_BASE_URL',
-  'OPENAI_ORG_ID',
-  'OPENAI_PROJECT_ID',
-  'CODEX_HOME',
-  'CODEX_API_KEY',
-]);
-
-/** Strip codex-sensitive keys from a caller-supplied env-shaped record. */
-export function stripSensitiveCodexEnv(env: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (CODEX_SENSITIVE_ENV_KEYS.has(key)) continue;
-    out[key] = value;
-  }
-  return out;
-}
-
-/**
  * AWB-backed codex 会话的出口 proxy 就绪状态(契约 §4.5/决策 3: proxy 起在
  * Server、per operator 一份, 桌面不持有、不拼 `-c` 参数, 只需要知道它活不活)。
  *

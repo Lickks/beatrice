@@ -47,18 +47,6 @@ beforeEach(() => {
   isDesktopMcpProxyEnabled.mockReturnValue(false);
 });
 
-describe('stripSensitiveCodexEnv', () => {
-  it('过滤 OPENAI_*/CODEX_* 敏感 key, 保留其余', async () => {
-    const { stripSensitiveCodexEnv } = await import('../codex-cc.js');
-    const out = stripSensitiveCodexEnv({
-      OPENAI_API_KEY: 'sk-leak',
-      CODEX_HOME: '/home/x/.codex',
-      SOME_HARMLESS_FLAG: '1',
-    });
-    expect(out).toEqual({ SOME_HARMLESS_FLAG: '1' });
-  });
-});
-
 describe('buildAwbCodexMcpServersConfig', () => {
   it('产出 codex 扁平点号键, beatrice_ssh 必须带 --session <sessionId>', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
