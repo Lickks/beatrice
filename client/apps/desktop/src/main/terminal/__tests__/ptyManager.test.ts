@@ -14,6 +14,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { IPty } from 'node-pty';
 import type { WebContents } from 'electron';
 
@@ -699,5 +701,24 @@ describe('PtyManager fallback owner transfer (RSB 子窗口销毁不杀 PTY)', (
     mainWin.__triggerDestroyed();
     expect(pty.__killed).toBe(true);
     expect(mgr.has('t1')).toBe(false);
+  });
+});
+
+describe('PtyManager 远端路由', () => {
+  // ssh://host/dir 项目的终端也落在 Beatrice Server 上(scratch 工作区),
+  // 与 awb:// 工作区同一条后端。只判 host id 会把 SSH 项目整类扔进
+  // 「不支持的远端主机」那条 throw —— 失败方式是用户打不开终端且看不出为什么。
+  const source = readFileSync(resolve(__dirname, '..', 'ptyManager.ts'), 'utf8');
+
+  it('ssh:// 与 awb:// 都走 AWB 后端,未支持主机的 throw 排在两者之后', () => {
+    const sshBranch = source.indexOf('reconstructSshProjectWorkingDir(opts.cwd, remoteHostId)');
+    const awbBranch = source.indexOf('isAwbRemoteHostId(remoteHostId)');
+    const unsupportedThrow = source.indexOf('remote terminal backend not supported yet');
+    expect(sshBranch).toBeGreaterThan(-1);
+    expect(awbBranch).toBeGreaterThan(-1);
+    expect(unsupportedThrow).toBeGreaterThan(awbBranch);
+    expect(awbBranch).toBeGreaterThan(sshBranch);
+    // 判据必须走 awbProfile 的共享函数,不能退回字面量比较。
+    expect(source).not.toMatch(/remoteHostId\s*[!=]==\s*'awb'/);
   });
 });

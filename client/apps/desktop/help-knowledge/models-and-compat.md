@@ -17,5 +17,5 @@ You pick the model a session uses from the **model dropdown in the composer tool
 **Notes:**
 
 - The dropdown has no "add a model" or "connect a provider" entry: the catalog is decided on the Server side, not per machine (see the Providers topic).
-- Codex is not a selectable engine in this build — see the Getting started topic.
+- The model list follows the session's **engine** — Claude Code and Codex have separate catalogs, both decided on the Server side.
 - Model choice affects what you spend; see the Usage topic.

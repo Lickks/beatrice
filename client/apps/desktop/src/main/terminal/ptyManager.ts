@@ -389,20 +389,21 @@ export class PtyManager {
     const cols = opts.cols && opts.cols > 0 ? opts.cols : DEFAULT_COLS;
     const rows = opts.rows && opts.rows > 0 ? opts.rows : DEFAULT_ROWS;
     const remoteHostId = opts.remoteHostId?.trim() || null;
-    const { reconstructSshProjectWorkingDir } = await import('../../shared/awbProfile.js');
+    const { isAwbRemoteHostId, reconstructSshProjectWorkingDir } = await import(
+      '../../shared/awbProfile.js'
+    );
+    // ssh:// 项目也跑在 Beatrice Server 上(scratch 工作区),与 awb:// 工作区同一条后端。
     const sshCwd = reconstructSshProjectWorkingDir(opts.cwd, remoteHostId);
     if (sshCwd) {
       return this.spawnAwbSession({ ...opts, cwd: sshCwd }, cols, rows);
     }
-
-    if (remoteHostId && remoteHostId !== 'awb') {
+    if (isAwbRemoteHostId(remoteHostId)) {
+      return this.spawnAwbSession(opts, cols, rows);
+    }
+    if (remoteHostId) {
       throw new Error(
         `remote terminal backend not supported yet for host: ${remoteHostId} (MVP supports AWB only)`,
       );
-    }
-
-    if (remoteHostId === 'awb') {
-      return this.spawnAwbSession(opts, cols, rows);
     }
 
     const resolved = resolveShellForCreate(opts.shellPref ?? null);

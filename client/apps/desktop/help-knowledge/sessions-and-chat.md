@@ -31,4 +31,4 @@ Each **session** is a persistent chat thread driven by one agent. All your chats
 **Notes:**
 
 - The agent runs on **Beatrice Server**; the session list itself is stored locally on this desktop, per signed-in user. It doesn't sync to another machine automatically, but the workspace and its files do follow your account.
-- Claude Code is the only engine available in this build; **Codex is not open yet**.
+- A session is driven by **one engine** — Claude Code or Codex — chosen when you create it and switchable later. Both run on Beatrice Server against the same workspace.
