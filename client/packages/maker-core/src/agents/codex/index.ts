@@ -41,6 +41,7 @@ import {
   type SendOptions,
   type TurnPermissionPolicy,
   AWB_REMOTE_HOST_ID,
+  isAwbBackedSession,
 } from '../base-agent.js';
 import type { AgentCredentialMode } from '../../interfaces/auth-adapter.js';
 import type {
@@ -3055,23 +3056,22 @@ export class CodexAgent extends BaseAgent {
     const sid = opts.sessionId ?? '';
     const log = this.deps.logger.child(sid ? `s:${sid}/codex` : 'codex');
     const reviewMode = opts.reviewMode === true;
-    const awbRemote = opts.remoteHostId === AWB_REMOTE_HOST_ID;
     /**
-     * 会话是否跑在 Beatrice Server 上。`ssh://host/dir` 项目本质仍是 AWB 项目 ——
-     * codex 跑在 Server 建的 scratch 工作区里, 只是用 beatrice_ssh 工具去操作那台
-     * 远程机器, 原生记忆目录与普通 AWB 会话同属一个 operator HOME。口径与
-     * claude-code/index.ts 的同名变量、awbProfile.ts 的 isAwbBackedSession、
-     * awb-cc.ts 的 `isAwbRemoteHostId(host) || sshCwd` 一致。
+     * 会话是否跑在 Beatrice Server 上。判据是两个引擎共用的 `isAwbBackedSession`
+     * (base-agent.ts),这里不再自己拼三条臂 —— `ssh://host/dir` 项目本质仍是 AWB
+     * 项目:codex 跑在 Server 建的 scratch 工作区里, 只是用 beatrice_ssh 工具去操作
+     * 那台远程机器, 原生记忆目录与普通 AWB 会话同属一个 operator HOME。
      *
      * codex 没有 claude-code 侧 resolveRemoteClaudeRoute 那层"远程路由物化"兜底 ——
-     * 下面每一处鉴权 / 复用 / 推送判定都直接用 awbBacked 短路, 不能照抄 claude-code
-     * `:1094-1101` 那种只比 host id 的写法(那条能成立恰恰是靠
-     * resolveRemoteClaudeRoute 给所有产品模式远程会话物化出占位路由; codex 没有
-     * 这一层, 照抄会让 ssh:// 项目的 codex 会话 100% 起不来)。
+     * 下面每一处鉴权 / 复用 / 推送判定都直接用 awbBacked 短路, 不能退回成只比
+     * host id(那样 ssh:// 项目的 codex 会话 100% 起不来)。
      */
-    const awbBacked = awbRemote || (opts.workingDir ?? '').startsWith('ssh://');
-    if (reviewMode && opts.remoteHostId) {
-      throw new Error('Cindy Review currently supports local Codex sessions only');
+    const awbBacked = isAwbBackedSession(opts.workingDir, opts.remoteHostId);
+    // Beatrice Review 只拒绝上游"真·远端"会话(codex 跑在别的机器上,本机文件读不到)。
+    // AWB 与 ssh:// 项目按 CLAUDE.md 的约定都属于"本地会话",一律放行 —— 同一个工作区
+    // Claude 能 Review、Codex 报错是纯粹的引擎间不对称。
+    if (reviewMode && opts.remoteHostId && !awbBacked) {
+      throw new Error('Beatrice Review currently supports local Codex sessions only');
     }
 
     log.info('startSession', {
@@ -4250,7 +4250,12 @@ export class CodexAgent extends BaseAgent {
      * mutableExtraDirs, 这里也用函数每次重新读最新值, 不缓存。
      */
     const effectiveExtraDirs = (): string[] => (opts.remoteHostId ? [] : mutableExtraDirs);
-    const reviewReadGrants = reviewMode
+    // AWB / ssh:// 的 workingDir 不是真实本机路径,建不出有意义的本地路径白名单 ——
+    // 拿 `awb://default` 或 `ssh://host/dir` 当本机根去 realpath 是徒劳的。空 grants
+    // 不会削弱 Review 的只读边界:下面 reviewPermissionsConfig 的 `:workspace_roots`
+    // 已经把工作区整个收成 read,而工作区正是 Review 的目标。判据与 claude-code
+    // 侧同源(claude-code/index.ts 的 reviewReadGrants 同位置)。
+    const reviewReadGrants = reviewMode && !awbBacked
       ? await buildReviewReadGrants(opts.workingDir, opts.reviewReadPaths ?? [])
       : [];
     const reviewReadPaths = reviewReadGrants.map((grant) => grant.realPath);
@@ -5443,7 +5448,13 @@ export class CodexAgent extends BaseAgent {
 
     const toTurnInput = async (content: UserMessage['content']): Promise<UserInput[]> => {
       if (reviewMode) {
-        await assertReviewMessageContentPaths(content, opts.workingDir, reviewReadGrants);
+        // AWB-backed 会话的附件路径已经是 stageAwbLocalAttachments 上传后的 Server
+        // 绝对路径,拿桌面 fs 去 realpath 必然落空 —— 空 grants 下这道校验会把每一个
+        // 附件都拒掉,Review 在 AWB / ssh:// 项目里直接不可用。与 claude-code 侧
+        // `reviewMode && !awbBacked` 同源。
+        if (!awbBacked) {
+          await assertReviewMessageContentPaths(content, opts.workingDir, reviewReadGrants);
+        }
         // Review never resolves leading slash text as a user/project Skill. Its
         // prompt and evidence must stay independent from task customizations.
         return toAppServerInput(content, opts.workingDir, awbBacked);
@@ -5605,6 +5616,17 @@ export class CodexAgent extends BaseAgent {
       assertCurrentHost('awb codex session prepare');
       awbCodexSessionConfig = prepared.config ?? {};
       awbCodexProjectNote = prepared.developerInstructionsAppend ?? '';
+      // 回连桥起不来时 host 只下发 beatrice_ssh。提示词与工具面必须同源同值:
+      // 留着 rules + MEMORY.md 索引会让模型去调一个不存在的 beatrice_memory,
+      // 失败方式是模型反复重试一个永远不会出现的工具,而不是任何可读的报错。
+      if (makerMemoryEnabled && prepared.makerMemoryAvailable === false) {
+        makerMemoryRules = '';
+        makerMemoryIndex = '';
+        log.warn('maker memory tool面 unavailable for this AWB codex session — 提示词侧同步撤回', {
+          sessionId: sid,
+          workingDir: opts.workingDir,
+        });
+      }
     }
     const developerInstructions = buildCodexDeveloperInstructions({
       makerMemoryRules,

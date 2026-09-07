@@ -101,6 +101,7 @@ import {
   refreshCatalogDerivedModels,
   resolveVerifiedContextWindow,
 } from './catalog-to-descriptors.js';
+import { getAwbModelContextWindow } from '../awb/modelCatalogSnapshot.js';
 import { clearChatgptBridgeCredentialCache } from './anthropic-responses-bridge-host.js';
 import {
   getDesktopSelectableCatalog,
@@ -1443,8 +1444,15 @@ export function getMaker(): Maker {
         // 把 app-server 上报的上下文窗口收敛到该**路由**真实上限。每次调用读 live 目录:
         // 模型发现 / 切账号 / 自定义 provider 增删改都要即时反映。按 providerId 定夺而不是
         // 让 agent 按 id 回查 availableModels —— 那张表去重后 provider 归属已丢。
+        // AWB 会话的模型清单权威在 Server(`model_list` 的 context_window,operator 可配
+        // 1M 窗口),桌面目录里往往根本没有那条裸 id。Claude 侧把这份窗口经
+        // XDT_MAKER_MODEL_CONTEXT_WINDOWS / `[1m]` 后缀交给节点 CLI(awb-model-window.ts),
+        // codex 没有等价通道 —— app-server 报的是它对目录外模型假设的默认值,照它画圆环
+        // 会「才两成就压缩」。所以 Server 目录有值时以它为准,没有再回落桌面目录。
+        // 非 AWB 场景这张表恒空(从没读过 Server 目录),行为与改动前逐字一致。
         resolveVerifiedContextWindow: (providerId, modelId) =>
-          resolveVerifiedContextWindow(getDesktopSelectableCatalog(), 'codex', providerId, modelId),
+          getAwbModelContextWindow('codex', modelId)
+          ?? resolveVerifiedContextWindow(getDesktopSelectableCatalog(), 'codex', providerId, modelId),
         onCodexLocalModelsListed: (models) => {
           setDiscoveredCodexModels(mapCodexAppServerModelsToCatalog(models));
         },

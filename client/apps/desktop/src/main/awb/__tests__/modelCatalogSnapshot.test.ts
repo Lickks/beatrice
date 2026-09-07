@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   extractAwbModelIds,
+  getAwbModelContextWindow,
   getAwbModelIdsSnapshot,
   recordAwbModelCatalog,
   resetAwbModelCatalogSnapshot,
@@ -59,11 +60,59 @@ describe('modelCatalogSnapshot', () => {
     expect(getAwbModelIdsSnapshot('codex')).toEqual(['gpt-5-codex']);
   });
 
+  // Server 下发的上下文窗口是 codex 侧 resolveVerifiedContextWindow 的权威来源:
+  // app-server 对目录外模型(折扣路由、国产模型)报的是它自己假设的默认值,照它
+  // 画上下文圆环会「才两成就压缩」。
+  it('records Server context windows per agent and matches both bare and [1m] ids', () => {
+    recordAwbModelCatalog(
+      { models: [{ id: 'deepseek-v4-flash', context_window: 1_000_000 }] },
+      'codex',
+    );
+    recordAwbModelCatalog(
+      { models: [{ id: 'claude-sonnet-4-6', contextWindow: 200_000 }] },
+      'claude-code',
+    );
+
+    expect(getAwbModelContextWindow('codex', 'deepseek-v4-flash')).toBe(1_000_000);
+    expect(getAwbModelContextWindow('codex', 'deepseek-v4-flash[1m]')).toBe(1_000_000);
+    expect(getAwbModelContextWindow('claude-code', 'claude-sonnet-4-6')).toBe(200_000);
+    // 跨 agent 不串味,未知模型与未读过目录的 agent 都返回「不知道」。
+    expect(getAwbModelContextWindow('claude-code', 'deepseek-v4-flash')).toBeNull();
+    expect(getAwbModelContextWindow('codex', 'gpt-5.5')).toBeNull();
+    expect(getAwbModelContextWindow('pi', 'anything')).toBeNull();
+  });
+
+  it('ignores non-positive / unparseable windows and never invents one', () => {
+    recordAwbModelCatalog(
+      {
+        models: [
+          { id: 'no-window' },
+          { id: 'zero', context_window: 0 },
+          { id: 'garbage', context_window: 'lots' },
+        ],
+      },
+      'codex',
+    );
+    expect(getAwbModelContextWindow('codex', 'no-window')).toBeNull();
+    expect(getAwbModelContextWindow('codex', 'zero')).toBeNull();
+    expect(getAwbModelContextWindow('codex', 'garbage')).toBeNull();
+  });
+
+  it('a later payload without windows does not keep serving the previous ones', () => {
+    recordAwbModelCatalog({ models: [{ id: 'a', context_window: 300_000 }] }, 'codex');
+    // agent_capabilities 这类回包只带 id,不带窗口 —— 读侧必须如实说「不知道」,
+    // 而不是留着上一次 model_list 的旧窗口去画一个可能已经变了的圆环。
+    recordAwbModelCatalog({ availableModels: [{ id: 'a' }] }, 'codex');
+    expect(getAwbModelIdsSnapshot('codex')).toEqual(['a']);
+    expect(getAwbModelContextWindow('codex', 'a')).toBeNull();
+  });
+
   it('resetAwbModelCatalogSnapshot clears every agent', () => {
     recordAwbModelCatalog({ models: [{ id: 'claude-sonnet-4-6' }] }, 'claude-code');
     recordAwbModelCatalog({ models: [{ id: 'gpt-5-codex' }] }, 'codex');
     resetAwbModelCatalogSnapshot();
     expect(getAwbModelIdsSnapshot('claude-code')).toBeNull();
     expect(getAwbModelIdsSnapshot('codex')).toBeNull();
+    expect(getAwbModelContextWindow('codex', 'gpt-5-codex')).toBeNull();
   });
 });

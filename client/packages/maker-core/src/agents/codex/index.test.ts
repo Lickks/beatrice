@@ -28870,6 +28870,97 @@ describe('CodexAgent AWB-backed sessions', () => {
     });
   }
 
+  // Review 门禁此前是「有 remoteHostId 就拒」,同一个工作区 Claude 能 Review、
+  // Codex 直接抛错。AWB 与 ssh:// 项目按 CLAUDE.md 都算「本地会话」,必须放行;
+  // 同时它们的 workingDir 不是桌面可寻址路径,本地读白名单一条都不该建
+  // (拿 `awb://default` 去 realpath 是徒劳的,空 grants 又会让附件全被拒)。
+  for (const [label, workingDir, remoteHostId] of [
+    ['awb://', 'awb://default', 'awb'],
+    ['ssh://', 'ssh://web-1/srv/app', 'web-1'],
+  ] as const) {
+    it(`AWB-backed 会话(${label})能进 Review,且不建本地读白名单`, async () => {
+      const agent = new CodexAgent(createDeps({}, {
+        auth: unauthenticatedAuth(),
+        ...remoteTransportDeps(),
+      }));
+      const host = installFakeHost(
+        agent,
+        (method) => {
+          if (method === Method.TurnStart) return { turn: { id: 'turn-review-awb' } };
+          if (method === Method.ExperimentalFeatureEnablementSet) return {};
+          return undefined;
+        },
+        { userAgent: 'mock-codex/0.145.0' },
+      );
+
+      const handle = await agent.startSession({
+        sessionId: `session-review-${remoteHostId}`,
+        model: 'gpt-5.5',
+        workingDir,
+        remoteHostId,
+        permissionMode: 'bypassPermissions',
+        reviewMode: true,
+        // 桌面上根本不存在的路径:旧实现会拿它去 realpath 建 grants。
+        reviewReadPaths: [`${workingDir}/evidence.md`],
+      });
+
+      const threadStart = host.request.mock.calls.find(
+        ([method]) => method === Method.ThreadStart,
+      )?.[1] as Record<string, unknown> | undefined;
+      expect(threadStart?.permissions).toBe('cindy-review-readonly');
+      const profile = (threadStart?.config as Record<string, unknown> | undefined)?.[
+        'permissions.cindy-review-readonly'
+      ] as { filesystem?: Record<string, unknown> } | undefined;
+      // 只剩固定的 `:` 前缀根键 —— reviewReadPaths 没有变成任何一条额外的本机路径授权。
+      // Review 的只读边界仍然成立: `:workspace_roots` 已经把工作区整个收成 read,
+      // 而工作区正是 Review 的目标。
+      expect(Object.keys(profile?.filesystem ?? {})).toEqual([
+        ':root',
+        ':minimal',
+        ':tmpdir',
+        ':slash_tmp',
+        ':workspace_roots',
+      ]);
+
+      await handle.close();
+      await agent.dispose();
+    });
+  }
+
+  // 回连桥起不来时 host 只下发 beatrice_ssh。提示词侧必须同步撤回,否则模型被告知
+  // 有记忆、去调一个不存在的 beatrice_memory —— 失败方式是反复重试而不是任何报错。
+  it('回连桥失败导致 memory 工具面缺失时,提示词里的记忆规则与索引一起撤回', async () => {
+    const agent = new CodexAgent(createDeps({ makerMemoryEnabled: true }, {
+      auth: unauthenticatedAuth(),
+      makerMemory: { async getStore() { return { async getIndex() { return 'MEMORY-INDEX'; } }; } },
+      getRemoteCodexTransport: vi.fn(() => {
+        const transport = new MockCodexTransport();
+        createdTransports.push(transport);
+        return transport;
+      }),
+      prepareRemoteCodexSession: (async () => ({
+        config: { 'mcp_servers.beatrice_ssh.command': 'node' },
+        developerInstructionsAppend: '',
+        makerMemoryAvailable: false,
+      })) as unknown as AgentDeps['prepareRemoteCodexSession'],
+    } as never));
+
+    const handle = await agent.startSession({
+      sessionId: 'session-awb-memory-bridge-down',
+      model: 'gpt-5.4',
+      workingDir: 'awb://default',
+      remoteHostId: 'awb',
+      makerMemoryEnabled: true,
+    });
+    const params = threadStartParams(createdTransports[0]);
+    const instructions = String(params.developerInstructions ?? '');
+    expect(instructions).not.toContain('MEMORY-INDEX');
+    expect(instructions).not.toContain('Maker Memory');
+
+    await handle.close();
+    await agent.dispose();
+  });
+
   it('starts an ssh:// project session despite desktop-local auth reporting unauthenticated', async () => {
     const agent = new CodexAgent(createDeps({}, {
       auth: unauthenticatedAuth(),

@@ -237,6 +237,29 @@ describe('openAwbCodexSession', () => {
     const { openAwbCodexSession } = await import('../codex-cc.js');
     const out = await openAwbCodexSession({ ...base, sessionId: 's9', workingDir: 'awb://myws' });
     expect(serversOf(out.config)).toEqual(['beatrice_ssh']);
+    // 报的是「工具面上真有没有」而不是「该不该有」:入参 makerMemoryEnabled 是 true,
+    // 但桥挂了 beatrice_memory 根本没下发。maker-core 据此撤回提示词里的记忆规则 ——
+    // 少了这个字段,模型会被告知有记忆、去调一个不存在的工具,而且不报任何错。
+    expect(out.makerMemoryAvailable).toBe(false);
+  });
+
+  it('回连可用且 Maker Memory 开着时如实报告工具面已有 beatrice_memory', async () => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const out = await openAwbCodexSession({ ...base, sessionId: 's10', workingDir: 'awb://myws' });
+    expect(serversOf(out.config)).toContain('beatrice_memory');
+    expect(out.makerMemoryAvailable).toBe(true);
+  });
+
+  it('Maker Memory 关着时报 false —— 与提示词侧同一个归一值', async () => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const out = await openAwbCodexSession({
+      ...base,
+      sessionId: 's11',
+      workingDir: 'awb://myws',
+      makerMemoryEnabled: false,
+    });
+    expect(serversOf(out.config)).not.toContain('beatrice_memory');
+    expect(out.makerMemoryAvailable).toBe(false);
   });
 
   it('同一 sessionId 重开先收掉上一条桥', async () => {

@@ -217,7 +217,11 @@ export async function openAwbCodexSession(opts: {
   workingDir: string;
   /** 与提示词侧同一个归一后的值(maker-core 已按 AWB / review 归一)。 */
   makerMemoryEnabled: boolean;
-}): Promise<{ config: Record<string, unknown>; developerInstructionsAppend: string }> {
+}): Promise<{
+  config: Record<string, unknown>;
+  developerInstructionsAppend: string;
+  makerMemoryAvailable: boolean;
+}> {
   await bindSshSessionTarget(opts.sessionId, opts.workingDir);
 
   // 同一 sessionId 重开(rewind / 重建 thread)先收掉上一条桥。
@@ -261,14 +265,21 @@ export async function openAwbCodexSession(opts: {
     makerMemoryEnabled: opts.makerMemoryEnabled,
   });
   const developerInstructionsAppend = sshProjectNote(opts.workingDir);
+  // 报「工具面上真有没有」而不是「该不该有」:回连桥失败、或桌面能力开关关着,
+  // beatrice_memory 都不会进 config。maker-core 据此同步撤回提示词里的记忆规则。
+  const makerMemoryAvailable = Object.prototype.hasOwnProperty.call(
+    config,
+    `mcp_servers.${BEATRICE_MEMORY_MCP_SERVER}.command`,
+  );
   log.info('awb codex session prepared', {
     sessionId: opts.sessionId,
     workingDir: opts.workingDir,
     callbackBridge: callbackEnv !== null,
+    makerMemoryAvailable,
     mcpServers: [...new Set(
       Object.keys(config).map((k) => k.split('.')[1]).filter((n): n is string => Boolean(n)),
     )],
     sshProjectNote: developerInstructionsAppend.length > 0,
   });
-  return { config, developerInstructionsAppend };
+  return { config, developerInstructionsAppend, makerMemoryAvailable };
 }

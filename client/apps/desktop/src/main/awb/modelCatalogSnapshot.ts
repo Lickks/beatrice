@@ -25,6 +25,39 @@ const log = createLogger('awb:model-catalog-snapshot');
 
 /** 目前只有 claude-code / codex 会写入(走 AWB model_list / agent_capabilities);pi 永远读到 null。 */
 const modelIdsByAgent = new Map<AgentKind, string[]>();
+/**
+ * 同一份目录里 Server 下发的上下文窗口(token 数),按 agent 分桶。
+ *
+ * Claude 侧把它经 `XDT_MAKER_MODEL_CONTEXT_WINDOWS` / `[1m]` 后缀交给节点上的 CLI
+ * (`maker-host/awb-model-window.ts`);codex 没有等价通道 —— app-server 自己报的
+ * `modelContextWindow` 对目录外模型(折扣路由、国产模型)是它假设的默认值。这张表
+ * 是 codex 侧 `resolveVerifiedContextWindow` 的 Server 权威来源,缺它时上下文圆环
+ * 会照小窗口画、auto-compact 也按错的天花板触发。
+ */
+const contextWindowsByAgent = new Map<AgentKind, Map<string, number>>();
+
+/** 从一份 model_list / agent_capabilities 结果里取出 `id → context_window`(只收正整数)。 */
+function extractAwbContextWindows(payload: unknown): Map<string, number> {
+  const windows = new Map<string, number>();
+  if (!payload || typeof payload !== 'object') return windows;
+  const body = payload as { models?: unknown; availableModels?: unknown };
+  const list = Array.isArray(body.models)
+    ? body.models
+    : Array.isArray(body.availableModels)
+      ? body.availableModels
+      : [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as { id?: unknown; context_window?: unknown; contextWindow?: unknown };
+    const id = String(row.id ?? '').trim();
+    if (!id) continue;
+    const raw = row.context_window ?? row.contextWindow;
+    const window = typeof raw === 'number' ? raw : Number(raw);
+    if (!Number.isFinite(window) || window <= 0) continue;
+    windows.set(id, Math.floor(window));
+  }
+  return windows;
+}
 
 /** 从一份 model_list / agent_capabilities 结果里取出有序模型 id。非法输入返回 []。 */
 export function extractAwbModelIds(payload: unknown): string[] {
@@ -61,6 +94,9 @@ export function recordAwbModelCatalog(payload: unknown, agent: AgentKind = 'clau
   const prev = modelIdsByAgent.get(agent) ?? null;
   const changed = prev === null || prev.join(' ') !== ids.join(' ');
   modelIdsByAgent.set(agent, ids);
+  // 窗口与 id 同一份载荷、同一次覆盖:agent_capabilities 这类不带窗口的回包会写入
+  // 一张空表,读侧据此如实返回「不知道」,而不是留着上一次 model_list 的旧窗口。
+  contextWindowsByAgent.set(agent, extractAwbContextWindows(payload));
   if (changed) log.debug('awb model catalog snapshot updated', { agent, count: ids.length });
 }
 
@@ -69,7 +105,27 @@ export function getAwbModelIdsSnapshot(agent: AgentKind = 'claude-code'): string
   return modelIdsByAgent.get(agent) ?? null;
 }
 
+/**
+ * Server 目录下发的该模型上下文窗口;没读到过目录、或这条目录项没带窗口 → null
+ * (= 不知道,调用方保持原有判定,不要估算)。
+ *
+ * 同时按裸 id 与 `[1m]` 后缀查:两种写法在会话表与 wire 上都出现过,与 Claude 侧
+ * `resolveAwbModelContextWindowsJson` 同时登记两把键是同一个理由。
+ */
+export function getAwbModelContextWindow(
+  agent: AgentKind,
+  modelId: string | null | undefined,
+): number | null {
+  const windows = contextWindowsByAgent.get(agent);
+  if (!windows) return null;
+  const trimmed = (modelId ?? '').trim();
+  if (!trimmed) return null;
+  const bare = trimmed.endsWith('[1m]') ? trimmed.slice(0, -'[1m]'.length) : trimmed;
+  return windows.get(trimmed) ?? windows.get(bare) ?? null;
+}
+
 /** 换账号 / 切认证模式后作废,避免拿上一个租户的目录去对账。 */
 export function resetAwbModelCatalogSnapshot(): void {
   modelIdsByAgent.clear();
+  contextWindowsByAgent.clear();
 }

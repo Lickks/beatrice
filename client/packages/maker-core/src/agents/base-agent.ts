@@ -688,7 +688,19 @@ export interface AgentDeps {
      * rules + MEMORY.md 索引同源同值,否则模型被告知有记忆却调不到工具。
      */
     makerMemoryEnabled: boolean;
-  }) => Promise<{ config?: Record<string, unknown>; developerInstructionsAppend?: string }>;
+  }) => Promise<{
+    config?: Record<string, unknown>;
+    developerInstructionsAppend?: string;
+    /**
+     * `beatrice_memory` 这次**真的**下发到工具面了没有。
+     *
+     * 入参 `makerMemoryEnabled` 只是「该不该给」;回连桥起不来时 host 会退成只下发
+     * `beatrice_ssh`,这个字段是那次退化的唯一出口。调用方据此把提示词里的 rules 与
+     * MEMORY.md 索引一起撤掉 —— 否则模型被告知有记忆、去调一个不存在的工具。
+     * host 不实现(旧版)时按入参处理,与改动前一致。
+     */
+    makerMemoryAvailable?: boolean;
+  }>;
 
   /**
    * Codex 专用:读**这个 thread 本次实际出口**的出站代理路径判定,用于把「后端不可达」
