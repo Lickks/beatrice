@@ -714,7 +714,7 @@ client 里有大量上游自带的「本机 codex CLI + 用户自己 ChatGPT 登
 | 2 | 任何引导「去跑 `codex login`」的提示 | AWB 的凭证在 Server 侧，桌面不该有登录入口 |
 | 3 | 会话报错卡里的「同步登录态」按钮 | `ErrorBanner` 远端分支那个按钮调的是 `syncCodexAuth(remoteHostId)`——**把本机 auth.json 推到远端机器**，正是 §1.4 否决掉的做法。文案骨架可以复用，这个动作必须对 AWB 会话屏蔽 |
 | 4 | 本机 codex 用量 / 限流展示（`codexWebUsage`） | 它直连 `chatgpt.com/backend-api/wham/usage` 且要本机 OAuth token。用量本身要有（见 10.1 第 10 项），但必须走节点代查，不是这条 |
-| 5 | 侧栏项目右键 · 「同步此项目的 Codex 任务」 | **待定**：如果它读的是桌面本机的 rollout 文件，继续藏；如果能改成读 Server 侧 codex 会话，就属于"改造后露出"。接入时按实际数据源判 |
+| 5 | 侧栏项目右键 · 「同步此项目的 Codex 任务」 | 它读的是桌面本机的 rollout 文件，AWB 下没有对应物。AWB 与 `ssh://` 项目的「更多操作」菜单里都没有这一项 |
 
 第 2、3 项是**方案被绕开的信号**，比"多了个没用的按钮"严重得多：
 

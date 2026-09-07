@@ -103,14 +103,11 @@
 
 ### 3.1 立刻咬人的
 
-| # | 问题 | 证据 | 后果 |
-|---|---|---|---|
-| 2 | **上游追平一行没做** | `git diff fe7b73e0f..HEAD` 对 `codex-proxy-host.ts` / `codex-subagent-config.ts` / `subagent-live-cards.ts` 为空 | 见 §3.5 |
+已清空。
 
 ### 3.2 判据漂移
 
-`awbBacked` 判据已收敛到 `base-agent.ts` 的 `isAwbBackedSession`，claude-code 侧调用它。
-`codex/index.ts:2933` 仍留着自己那份两臂副本，由引擎本体那一组改调用点。
+已清空。`awbBacked` 判据收敛在 `base-agent.ts` 的 `isAwbBackedSession`，两个引擎都调它。
 
 ### 3.3 服务端边界
 
@@ -129,37 +126,15 @@
 
 ### 3.5 上游追平缺口（F 组）
 
-| 文件 | 上游演进 | 我方 | 内容 |
-|---|---|---|---|
-| `maker-host/codex-proxy-host.ts` | +1163 | 仅品牌 | `subagentRoute` 锁定、DeepSeek V4 工具清洗、Kimi Coding、xAI/Grok Responses、`needsExecFunctionAdapter` |
-| `maker-host/__tests__/codexProxyHost.test.ts` | +2199 | 0 | 配套 |
-| `maker-host/codex-subagent-config.ts` | +250 | 仅品牌 | 8 个新导出（`resolveCodexSubagentRoutingProfile` 等） |
-| `maker-host/__tests__/codex-subagent-config.test.ts` | +653 | 0 | 配套 |
-| `agents/codex/subagent-live-cards.ts` + test | +277 / +254 | 0 | `lockSubagentModel`、`ThreadModelSource` 优先级、修 shutdown 误标 stopped |
-| `agents/codex/index.ts` | +1839 | +412 | **三方合并，最硬的一块** |
-| `agents/codex/index.test.ts` | +5482 | +546 | 配套 |
-| `maker-host/codex-credential-switch.ts` | +74 | +13 | `isCodexThreadModelProviderIdentityMismatch` —— thread provider 与预期路由不一致时强制 close+resume，**与 AWB 凭证轮换直接相关** |
-| `agents/codex/translator.ts` + test | +30 / +154 | 0 | 三处真实 bug：空 receiver 占位卡永远 running、`reasoningEffort` 不透传、citation 边界 |
-| `agents/codex/app-server/host.ts` | +28 | 0 | `subagentRoute` / `codexOpenAiWebSocketsEnabled` 字段 |
-| `agents/codex/app-server/stdioTransport.ts` | +2 | 0 | `windowsHide: true`，Windows 上会跳控制台窗口 |
-| `localDb/codexHistoryPromptInit.ts` | +33 | 0 | prompt 版本号重放机制 |
-| `beatrice-brain/codexImageClient.ts` | +96 | 0 | abort signal + 请求日志脱敏 |
-| `agents/codex/yielded-exec-cell.ts` + test | 整文件缺失 | — | 检测 `functions.exec` 长跑 yield，防误判「已完成」 |
-| `localDb/codexPlanState.ts` | 整文件缺失 | — | 计划模式跨重启持久化，**需 drizzle 迁移** |
-| `maker-host/__tests__/codexExecFunctionAdapter.e2e.test.ts` | 整文件缺失 | — | 配套 |
-| `maker-host/__tests__/codexAuthIsolatedSandbox.test.ts` | 整文件缺失 | — | 配套 |
-| `maker-host/codex-gateway-config.ts` | +14 | 仅品牌 | 按子线程单独 426 降级 |
-| `__tests__/usageBroadcasterCodexAccount.test.ts` | +327 | 0 | 用量/限流水合健壮性 |
+已清空。codex 引擎线按文件追平到 v0.1.66，接入历史记在
+[`Cindy上游接入手册.md`](Cindy上游接入手册.md)。
 
 ### 3.6 功能缺口
 
 | # | 缺口 | 位置 | 后果 |
 |---|---|---|---|
-| 14 | Codex Review 门禁没对 AWB 开洞 | `codex/index.ts:2934`；`:3751` 的 `reviewReadGrants` 缺 `!awbBacked`，是第二颗雷 | 同一工作区 Claude 能 Review，Codex 报错 |
 | 15 | codex daemon 无会话上限 / idle 回收 | `codex_host.py:349-364` 不传 `extra`；Claude 有三个 `CC_MGR_*` env | 管理端两项设置对 codex 不生效 |
 | 18 | codex 目录不吃管理员覆盖表 | `models.py:783-785` 无 `apply_admin_overrides` | 同一模型 id 在两种会话里显示不同上下文窗口与显示名 |
-| 19 | callback bridge 失败静默降级 | `codex-cc.ts:248-255` 只 warn；而 `MAKER_MEMORY_RULES` 已在 `codex/index.ts:2974` 先注入 | 提示词承诺了 memory，模型去调不存在的工具 |
-| 20 | 无 Server 模型窗口下发 | Claude 有 `awb-model-window.ts`；codex 无对应物 | 上下文环可能误报，auto-compact 打错天花板 |
 | 23 | 侧边对话分叉 Codex 引擎级未接 | codex 不消费 `forkFromSdkSessionId` | 不是 AWB 专属，本地 codex 一样 |
 
 ### 3.8 意外收获：Pi 引擎
@@ -179,9 +154,8 @@
 | 序 | 组 | 条目 | 理由 |
 |---|---|---|---|
 | 1 | 服务端边界 | #10 #11 | 删号残留与 STATE_DIR 口径，与认证模式无关 |
-| 2 | 功能缺口 | #14 #19 #20 | 用户可感知 |
-| 3 | 上游追平 | §3.5 | 量最大，但与前面互不阻塞 |
-| 4 | 第三个引擎 | §3.8 | Pi 完全没做 AWB 适配 |
+| 2 | 功能缺口 | #15 #18 #23 | 管理端设置对 codex 不生效、目录不吃覆盖表、侧边分叉未接 |
+| 3 | 第三个引擎 | §3.8 | Pi 完全没做 AWB 适配 |
 
 **不在本计划内**：订阅模式四条（原 #5 #7 #8 #9）已移入 [`Codex订阅模式接入待办.md`](Codex订阅模式接入待办.md)，等有真实 ChatGPT 订阅账号再做 —— 那几条的结论都要真账号才验得了，代码审查判不了。
 
@@ -198,7 +172,7 @@
 - 禁止 `git stash`（本工作区有并发会话）；禁止在 Server 上起 Electron
 - commit 说明必须中文，直接提在 `Beatrice` 分支，一个逻辑单元一次
 - 行为改变后删除旧注释与旧文档条目，不留「已改为」「已废弃」
-- 改 `store.py` / `control_store.py` 表结构必须同步 `deploy/production/sql/init-schema-*.sql`（#24 会触发此条）
+- 改 `store.py` / `control_store.py` 表结构必须同步 `deploy/production/sql/init-schema-*.sql`
 
 ---
 
@@ -232,7 +206,7 @@ S2 与 S8 拥有的文件同时出现在 §3.5（上游追平）与 §3.6（功�
 - [ ] `node scripts/smoke/smoke_awb_product_mode.mjs` 退出码 0
 - [ ] `bash scripts/smoke/smoke_mvp_all.sh` 能走到并打印 `SMOKE_MVP_ALL_OK`（需 `AWB_SMOKE_SERVER_URL` + `AWB_SMOKE_TOKEN`，token 取自 CP `/auth/login` 返回的 `node_token`）
 - [ ] `cd server && python -m pytest`（排除 8 个需 MySQL 的文件）0 failed
-- [ ] `git grep "awbBacked = awbRemote"` 只剩 `agents/codex/index.ts` 那一处
+- [ ] `git grep "awbBacked = awbRemote"` 代码零命中
 - [ ] `git grep -n -A3 "isAwbWorktreeInput"` 显示 `ssh://` 已覆盖
 - [ ] 逐条列出新增测试名称及其覆盖的前缀（`awb://` / `ssh://`）
 - [ ] 改表结构时确认 `init-schema-node.sql` 同步且补了 ALTER
@@ -264,7 +238,7 @@ S2 与 S8 拥有的文件同时出现在 §3.5（上游追平）与 §3.6（功�
 这么排的三个理由：
 
 - Goal 2 会大改 `agents/codex/index.ts`，在它之前验 Goal 1 的改动会被推翻重来
-- 有跨 goal 的验收项（如 `git grep "awbBacked = awbRemote"` 零命中要 Goal 1 与 Goal 2 都落地）
+- 有跨 goal 的验收项（如判据收敛要 Goal 1 与 Goal 2 都落地才成立）
 - 每轮 E2E 要 push → 本机 pull → docker 重建 → 杀 electron → 清 Vite → 等 IPC handlers，跑三遍是纯粹的浪费
 
 **代价要认**：缺陷在三层改动叠完之后才暴露，归因变难。缓解办法是三条 goal 的 commit 粒度保持「一个逻辑单元一次」，E2E 出问题时用 `git log -p <文件>` 能定位到具体那次改动。
