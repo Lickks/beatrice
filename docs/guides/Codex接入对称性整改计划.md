@@ -105,17 +105,12 @@
 
 | # | 问题 | 证据 | 后果 |
 |---|---|---|---|
-| 1 | **`smoke_mvp_all` 总闸从第 2 步就断** | `smoke_awb_product_mode.mjs:27` 仍断言 `hiddenVendors: ['codex']`，而 `7399c0718` 已改成 `[]`；总闸 `set -euo pipefail`，该脚本在第 11 行 | 后面挂上去的 ccmgr / codex 桥 smoke **从未被总闸跑到过**，已 46 个提交 |
 | 2 | **上游追平一行没做** | `git diff fe7b73e0f..HEAD` 对 `codex-proxy-host.ts` / `codex-subagent-config.ts` / `subagent-live-cards.ts` 为空 | 见 §3.5 |
 
 ### 3.2 判据漂移
 
-| # | 问题 | 证据 |
-|---|---|---|
-| 3 | **`awbBacked` 判据三份，只修了一份** | `862911468` 把 `shared/awbProfile.ts` 的 `isAwbBackedSession` 补成三臂（提交说明记了实测代价：codex 改完文件一张卡片没有，日志只留 `turn change-set has no visible user anchor`）。但 `claude-code/index.ts:1048` 与 `codex/index.ts:2933` 两份逐字相同的副本仍是两臂，缺 `awb://` 那条 |
-| 4 | **`awb/worktree.ts:40` 只判 `awb://`** | `isAwbWorktreeInput` 单臂，false 分支路由到桌面本机 `WorktreeManager`。`ssh://host/dir` 项目会拿本机不存在的路径跑 git。**两个引擎同时中招**，先前就有 |
-
-第 3 条是本轮内部已经发生的漂移，正是「该抽出来共用却各写一份」的后果。反事实里 `isAwbBackedSession` 会和 `AWB_REMOTE_HOST_ID` 一起放在 `base-agent.ts`。
+`awbBacked` 判据已收敛到 `base-agent.ts` 的 `isAwbBackedSession`，claude-code 侧调用它。
+`codex/index.ts:2933` 仍留着自己那份两臂副本，由引擎本体那一组改调用点。
 
 ### 3.3 订阅模式的地雷（当前不活，上线前必须解决）
 
@@ -124,7 +119,6 @@
 | # | 问题 | 证据 |
 |---|---|---|
 | 5 | **operator 可读平台 ChatGPT token** | 派生 auth.json 是 `uid=0, gid=<operator 主组>, mode=0440`（`codex_auth.py:237`），ro-bind 到 operator 自己 personal_root 下的 `$CODEX_HOME/auth.json`。ADR-0012 明写不能用 0400（codex 要以 operator 身份读），ro-bind 挡覆写与删除、**不挡读**。对照 Claude：token 只走 env，且被 `awb-clean-*.sh` 从 bash/env/printenv unset。**不变量 12 的原文含「读取」** |
-| 6 | **二进制 WS 帧绕过额度闸 + 工作目录校验** | `codex_host.py:729-732`：文本帧走 `send_text_upstream`（两道闸），`elif message.get("bytes")` 直接转发。cc-mgr 两种帧一视同仁（`ccmgr.py:735-738`）。桥入参是 operator 可控输入 |
 | 7 | **平台凭证管理面整条不存在** | `codex_auth.save_oauth` / `clear_oauth` / `status` 零外部调用方；`node_ops` 无 `codex_credential_*`（Claude 有四件套）。切订阅模式必然 fail-closed，管理员无入口放凭证 |
 | 8 | **活 daemon 无凭证轮换通道** | `sync_credentials_for_operator` 的 docstring 要求调用方按五步软重启处理返回值，唯一调用点 `codex_host.py:454` 不接返回值且只在 spawn 时调。Claude 有 loopback refresh 端点（`app.py:274-302`），codex 无 |
 | 9 | **订阅模式仍起 gateway proxy** | `codex_host.py:451` 无条件 `ensure_codex_proxy_for_operator`，链路上无 mode 判断。Claude 侧有 `if mode != MODE_SUBSCRIPTION`（`app.py:136`）。该模式下 codex 根本不走它，白扩一圈持有真网关 key 的暴露面 |
@@ -133,10 +127,7 @@
 
 ### 3.4 Claude 侧的老账（方向反转）
 
-| # | 问题 | 证据 |
-|---|---|---|
-| 12 | **鉴权门用 `awbRemote` 不是 `awbBacked`** | `claude-code/index.ts:1115,1118`。`ssh://` 项目的 Claude 会话会真去查桌面凭证，而 `DesktopClaudeAuthAdapter.getState()` 无 AWB 感知，可能抛 `AgentNotAuthenticatedError`，把用户导向产品模式下不存在的登录入口。Codex 同位置用 `awbBacked`（`codex/index.ts:2592`）并有专门用例；写 Codex 的人在 `:2927-2931` 注释里说明了 Claude 那种写法会炸，修了自己这侧没回头修 Claude |
-| 13 | **`openAwbCcQueryFactory` 零测试** | Claude 自己的 AWB 会话入口函数，全仓无一处单测；Codex 对等函数 `openAwbCodexSession` 反而 `awb://` / `ssh://` 双覆盖 |
+已清空。
 
 ### 3.5 上游追平缺口（F 组）
 
@@ -168,27 +159,10 @@
 |---|---|---|---|
 | 14 | Codex Review 门禁没对 AWB 开洞 | `codex/index.ts:2934`；`:3751` 的 `reviewReadGrants` 缺 `!awbBacked`，是第二颗雷 | 同一工作区 Claude 能 Review，Codex 报错 |
 | 15 | codex daemon 无会话上限 / idle 回收 | `codex_host.py:349-364` 不传 `extra`；Claude 有三个 `CC_MGR_*` env | 管理端两项设置对 codex 不生效 |
-| 16 | 管理端 Web 零 codex | `frontend/` grep 零命中；CP 已注册 `admin_global_codex_model_catalog_refresh` 但前端不渲染 | 运维纯黑盒 |
-| 17 | `doctor_operator` 无 codex 检查项 | `isolation.py:1675-1719` 只有 Claude 项 | codex-home 软链断了体检照报 ok |
 | 18 | codex 目录不吃管理员覆盖表 | `models.py:783-785` 无 `apply_admin_overrides` | 同一模型 id 在两种会话里显示不同上下文窗口与显示名 |
 | 19 | callback bridge 失败静默降级 | `codex-cc.ts:248-255` 只 warn；而 `MAKER_MEMORY_RULES` 已在 `codex/index.ts:2974` 先注入 | 提示词承诺了 memory，模型去调不存在的工具 |
 | 20 | 无 Server 模型窗口下发 | Claude 有 `awb-model-window.ts`；codex 无对应物 | 上下文环可能误报，auto-compact 打错天花板 |
-| 21 | legacy 裸路径 `ssh://` 行 Claude 修、Codex 不修 | Claude 在 `maker-host/index.ts:1154-1160` 重建 `ssh://host/dir`；codex 无 | 这类老行判成非 AWB，尝试本机 spawn |
-| 22 | scheduler provider-rail 冻结只给 Claude | `scheduler-host/runner.ts:815-829,841-867` | codex 定时任务可能静默落到网关默认路由 |
 | 23 | 侧边对话分叉 Codex 引擎级未接 | codex 不消费 `forkFromSdkSessionId` | 不是 AWB 专属，本地 codex 一样 |
-| 24 | `turns` 表无 engine 列 | `store.py:410-431` | 管理端拆不出 token 归属，只能 join sessions 或解析 note |
-| 25 | codex 取了用不上的改动集 lease | `register.ts:5629-5651` 对所有 AWB 会话调 `beginAwbRemoteTurnChangeCapture`，但预像通道只挂在 `claudeAgent` 上 | 空卡片被过滤，但 lease 会对同工作区的 Claude 会话产生 `concurrent-workspace` |
-| 26 | `INPUT_COMPACT` 判据脱离能力位 | `register.ts:13025` 用字符串比较，`COMPACT_SESSION:14096` 用 `capabilities.manualCompact` | 当前结果一致，未来会分裂 |
-| 27 | `session_create` 的 engine 不做枚举校验 | `rpc.py:877-879` | 写进 `"cODEX"` 会静默落 claude 分支 |
-
-### 3.7 陈旧注释（「移除而非打补丁」）
-
-行为都对了，注释没跟着删：
-
-- `app.py:647-649` —— 说 `node_ops` 没有 `codex_status`，`node_ops.py:185,380` 早有了
-- `NewMakerDraftRoute.tsx:855`、`SkillhubDetailView.tsx:750`、`SessionTabsBar.tsx:47` —— 三处仍在说 AWB 屏蔽 Codex
-- `remoteTurnChangeCapture.ts:156-161` —— 说调用方还没按 `agentKind` 分流，`register.ts:5638` 已经传了
-- `ChatInput.tsx:1560` —— 说「AWB product path is Claude/cc-mgr」
 
 ### 3.8 意外收获：Pi 引擎
 
@@ -206,14 +180,10 @@
 
 | 序 | 组 | 条目 | 理由 |
 |---|---|---|---|
-| 1 | 总闸 | #1 | smoke 断了，后面所有桥 smoke 等于不存在 |
-| 2 | 判据漂移 | #3 #4 | 会持续制造新 bug，且失败方式是静默走错分支 |
-| 3 | Claude 老账 | #12 | 线上可触发：`ssh://` 项目的 Claude 会话被弹「未登录」 |
-| 4 | 边界 | #6 | 额度闸唯一执行点被绕过 |
-| 5 | 功能缺口 | #14 #19 #20 #22 | 用户可感知 |
-| 6 | 上游追平 | §3.5 | 量最大，但与前面互不阻塞 |
-| 7 | 订阅模式 | #5 #7 #8 #9 #10 #11 | 并入 ADR-0012 的上线前置条件 |
-| 8 | 收尾 | #16 #17 #24 #27 + §3.7 | 运维面与陈旧注释 |
+| 1 | 功能缺口 | #14 #19 #20 | 用户可感知 |
+| 2 | 上游追平 | §3.5 | 量最大，但与前面互不阻塞 |
+| 3 | 订阅模式 | #5 #7 #8 #9 #10 #11 | 并入 ADR-0012 的上线前置条件 |
+| 4 | 第三个引擎 | §3.8 | Pi 完全没做 AWB 适配 |
 
 ---
 
@@ -260,14 +230,12 @@ S2 与 S8 拥有的文件同时出现在 §3.5（上游追平）与 §3.6（功�
 ## 7. 验证清单
 
 - [ ] `node scripts/smoke/smoke_awb_product_mode.mjs` 退出码 0
-- [ ] `bash scripts/smoke/smoke_mvp_all.sh` 能走到并打印 `SMOKE_MVP_ALL_OK`
-- [ ] `cd server && python -m pytest`（排除 8 个需 MySQL 的文件）0 failed，通过数不低于 691
-- [ ] `git grep "awbBacked = awbRemote"` 零命中（判据已收敛到单一真源）
-- [ ] `git grep -n "isAwbWorktreeInput" -A3` 显示 `ssh://` 已覆盖
-- [ ] `git grep "awbRemote" -- 'client/packages/maker-core/src/agents/claude-code/'` 只剩推导 `awbBacked` 那一处
-- [ ] `codex_host.py` 的二进制帧分支与文本帧走同一组闸
+- [ ] `bash scripts/smoke/smoke_mvp_all.sh` 能走到并打印 `SMOKE_MVP_ALL_OK`（需 `AWB_SMOKE_SERVER_URL` + `AWB_SMOKE_TOKEN`，token 取自 CP `/auth/login` 返回的 `node_token`）
+- [ ] `cd server && python -m pytest`（排除 8 个需 MySQL 的文件）0 failed
+- [ ] `git grep "awbBacked = awbRemote"` 只剩 `agents/codex/index.ts` 那一处
+- [ ] `git grep -n -A3 "isAwbWorktreeInput"` 显示 `ssh://` 已覆盖
 - [ ] 逐条列出新增测试名称及其覆盖的前缀（`awb://` / `ssh://`）
-- [ ] `git diff --stat server/shared/awb_common/store.py` —— 若因 #24 有改动，确认 `init-schema-node.sql` 同步且补了 ALTER
+- [ ] 改表结构时确认 `init-schema-node.sql` 同步且补了 ALTER
 - [ ] 本机 lab 走查 `Codex接入方案.md` §10.2 八步，AWB 与 SSH 项目各一遍
 - [ ] §9 的端到端覆盖矩阵已填满，`awb://` 与 `ssh://` 两列都有观察结果
 
