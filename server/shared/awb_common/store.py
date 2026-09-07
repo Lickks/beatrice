@@ -437,6 +437,7 @@ class Store:
                 id VARCHAR(64) PRIMARY KEY,
                 operator_id VARCHAR(64) NOT NULL,
                 session_id VARCHAR(64) NOT NULL,
+                engine VARCHAR(64) NOT NULL DEFAULT '',
                 category VARCHAR(64) NOT NULL,
                 explanation TEXT NULL,
                 model VARCHAR(128) NULL,
@@ -462,6 +463,7 @@ class Store:
         self._migrate_turns_text_columns()
         self._migrate_operator_isolation_columns()
         self._migrate_workspace_quota_column()
+        self._migrate_compliance_engine_column()
         self._drop_operator_control_plane_columns()
         self._stamp_schema_version()
 
@@ -523,6 +525,31 @@ class Store:
                         cur.execute(
                             f"ALTER TABLE operators ADD COLUMN {column} BIGINT NULL"
                         )
+
+    def _migrate_compliance_engine_column(self) -> None:
+        """给 compliance_hits 补 engine 列。
+
+        两个引擎的拒答语义完全不同：Claude 那侧 ``category`` 是 Anthropic 官方
+        安全分类器的原始值（cyber / bio / …），codex 那侧是 app-server 回的
+        结构化错误标识，而且协议里根本不带模型名。混在一张表里而不标引擎的话，
+        管理端既解释不了空白的模型列，也说不清一条命中该按谁的口径追。
+
+        老行没有引擎信息，留空串（不是 ``claude``）——1.1.0 起这张表就同时收
+        两种来源，把历史行一律记成 claude 是编数据。
+        """
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'compliance_hits' "
+                    "AND COLUMN_NAME = 'engine'",
+                    (self.mysql.database,),
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        "ALTER TABLE compliance_hits "
+                        "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT '' AFTER session_id"
+                    )
 
     def _drop_operator_control_plane_columns(self) -> None:
         """Remove account and mode fields that belong to the Control Plane."""
@@ -1544,7 +1571,7 @@ class Store:
                 recent: list[dict[str, Any]] = []
                 if not slim:
                     cur.execute(
-                        "SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model, "
+                        "SELECT engine, COALESCE(NULLIF(model, ''), 'unknown') AS model, "
                         "COALESCE(SUM(input_tokens),0) AS input_tokens, "
                         "COALESCE(SUM(output_tokens),0) AS output_tokens, "
                         "COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens, "
@@ -1552,7 +1579,7 @@ class Store:
                         "COALESCE(SUM(total_cost_usd),0) AS total_cost_usd, "
                         "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
                         "FROM turns WHERE operator_id = %s AND created_at >= %s "
-                        "GROUP BY COALESCE(NULLIF(model, ''), 'unknown') "
+                        "GROUP BY engine, COALESCE(NULLIF(model, ''), 'unknown') "
                         "ORDER BY (COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0) "
                         "+ COALESCE(SUM(cache_read_tokens),0) + COALESCE(SUM(cache_creation_tokens),0)) DESC",
                         (op.id, since),
@@ -1613,6 +1640,7 @@ class Store:
         tcreate = _as_int(totals.get("cache_creation_tokens"))
         models = [
             {
+                "engine": str(r["engine"]),
                 "model": str(r.get("model") or "unknown"),
                 "input_tokens": _as_int(r.get("input_tokens")),
                 "output_tokens": _as_int(r.get("output_tokens")),
@@ -1767,7 +1795,8 @@ class Store:
                 )
                 daily_rows = [dict(r) for r in cur.fetchall()]
                 cur.execute(
-                    "SELECT COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
+                    "SELECT t.engine AS engine, "
+                    "COALESCE(NULLIF(t.model, ''), 'unknown') AS model, "
                     "COALESCE(SUM(t.input_tokens),0) AS input_tokens, "
                     "COALESCE(SUM(t.output_tokens),0) AS output_tokens, "
                     "COALESCE(SUM(t.cache_read_tokens),0) AS cache_read_tokens, "
@@ -1775,7 +1804,7 @@ class Store:
                     "COALESCE(SUM(t.total_cost_usd),0) AS total_cost_usd, "
                     "COUNT(DISTINCT COALESCE(turn_group, id)) AS turns "
                     "FROM turns t WHERE t.created_at >= %s AND t.created_at < %s "
-                    "GROUP BY COALESCE(NULLIF(t.model, ''), 'unknown') "
+                    "GROUP BY t.engine, COALESCE(NULLIF(t.model, ''), 'unknown') "
                     "ORDER BY (COALESCE(SUM(t.input_tokens),0) + COALESCE(SUM(t.output_tokens),0) "
                     "+ COALESCE(SUM(t.cache_read_tokens),0) + COALESCE(SUM(t.cache_creation_tokens),0)) DESC",
                     (since, until),
@@ -1875,8 +1904,11 @@ class Store:
             op_map.values(), key=lambda e: e["total_tokens"], reverse=True
         )
 
+        # 按 (engine, model) 出：管理端要能说清「这笔钱烧在哪个引擎上」。模型 id
+        # 不跨引擎，所以多这一维不会把同一个模型拆成两条。
         models = [
             {
+                "engine": str(r["engine"]),
                 "model": str(r.get("model") or "unknown"),
                 **_bucket_tokens(r),
                 "total_cost_usd": float(r.get("total_cost_usd") or 0),
@@ -1917,28 +1949,37 @@ class Store:
             "per_operator": per_operator,
         }
 
-    # --- 合规命中（Anthropic 官方分类器拒答）---
+    # --- 合规命中（引擎侧安全策略拒答）---
 
     def record_compliance_hit(
         self,
         *,
         operator_id: str,
         session_id: str,
+        engine: str,
         category: str,
         explanation: str | None = None,
         model: str | None = None,
     ) -> str:
+        """记一条拒答。``engine`` 必填且必须是已知引擎。
+
+        ``category`` 的取值空间跟引擎走，两边不通用，所以没有引擎就读不懂这一行。
+        codex 那侧协议不带模型名，``model`` 会是空 —— 那是协议事实，不是漏采。
+        """
+        if engine not in VALID_ENGINES:
+            raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
         hit_id = uuid.uuid4().hex
         with self._conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "INSERT INTO compliance_hits "
-                    "(id, operator_id, session_id, category, explanation, model, created_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    "(id, operator_id, session_id, engine, category, explanation, model, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                     (
                         hit_id,
                         operator_id,
                         session_id[:64],
+                        engine,
                         category[:64],
                         (explanation or "")[:2000] or None,
                         (model or "")[:128] or None,
@@ -1983,7 +2024,7 @@ class Store:
                 cur.execute(
                     "SELECT c.id, c.operator_id, "
                     "COALESCE(o.name, CONCAT('op#', c.operator_id)) AS operator, "
-                    "c.session_id, c.category, c.explanation, c.model, c.created_at "
+                    "c.session_id, c.engine, c.category, c.explanation, c.model, c.created_at "
                     "FROM compliance_hits c LEFT JOIN operators o ON o.id = c.operator_id "
                     "WHERE c.created_at >= %s ORDER BY c.created_at DESC LIMIT %s",
                     (since, limit),
@@ -1994,6 +2035,8 @@ class Store:
                         "operator_id": str(r.get("operator_id") or ""),
                         "operator": str(r.get("operator") or "unknown"),
                         "session_id": str(r.get("session_id") or ""),
+                        # 补列之前写进来的老行是空串：那时没记引擎，不是 claude。
+                        "engine": str(r.get("engine") or ""),
                         "category": str(r.get("category") or ""),
                         "explanation": str(r.get("explanation") or ""),
                         "model": str(r.get("model") or ""),

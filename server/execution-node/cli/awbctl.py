@@ -179,6 +179,10 @@ def cmd_claude_status(args: argparse.Namespace) -> int:
     return _node_ops_request(args, "GET", "claude/status")[0]
 
 
+def cmd_codex_status(args: argparse.Namespace) -> int:
+    return _node_ops_request(args, "GET", "codex/status")[0]
+
+
 def cmd_session_list(args: argparse.Namespace) -> int:
     return _node_ops_request(args, "GET", "sessions")[0]
 
@@ -358,6 +362,12 @@ def build_parser() -> argparse.ArgumentParser:
     claude_sub = claude.add_subparsers(dest="claude_cmd", required=True)
     c = claude_sub.add_parser("status", help="show Claude credential and runtime status")
     c.set_defaults(func=cmd_claude_status, node_ops_command=True)
+
+    # 与 claude 平行：应急排查时只有一个引擎查得到，等于另一个引擎的故障只能靠猜。
+    codex = sub.add_parser("codex", help="Codex runtime diagnostics")
+    codex_sub = codex.add_subparsers(dest="codex_cmd", required=True)
+    c = codex_sub.add_parser("status", help="show Codex daemon and runtime status")
+    c.set_defaults(func=cmd_codex_status, node_ops_command=True)
 
     session = sub.add_parser("session", help="inspect and stop node sessions")
     session_sub = session.add_subparsers(dest="session_cmd", required=True)

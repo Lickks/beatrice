@@ -842,7 +842,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         days = (end - start).days + 1
         users_by_id = {user["id"]: user["username"] for user in store.list_users()}
         daily_map: dict[str, dict[str, Any]] = {}
-        model_map: dict[str, dict[str, Any]] = {}
+        model_map: dict[tuple[str, str], dict[str, Any]] = {}
         operator_map: dict[str, dict[str, Any]] = {}
         operator_nodes: dict[str, set[str]] = {}
         per_node: list[dict[str, Any]] = []
@@ -935,6 +935,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     continue
                 copied.append(
                     {
+                        "engine": str(row.get("engine") or ""),
                         "model": str(row.get("model") or "unknown"),
                         "input_tokens": int(row.get("input_tokens") or 0),
                         "output_tokens": int(row.get("output_tokens") or 0),
@@ -1028,11 +1029,14 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                     target[field] += int(row.get(field) or 0)
                 target["total_cost_usd"] += float(row.get("total_cost_usd") or 0)
             for row in node_models:
-                key = str(row["model"])
+                # 跨节点合并的键带上引擎：同名模型不会跨引擎，但空模型名（codex
+                # 协议不回模型）会，按 model 单键合并会把两个引擎的量堆成一条。
+                key = (str(row["engine"]), str(row["model"]))
                 target = model_map.setdefault(
                     key,
                     {
-                        "model": key,
+                        "engine": key[0],
+                        "model": key[1],
                         "input_tokens": 0,
                         "output_tokens": 0,
                         "cache_read_tokens": 0,
@@ -1500,7 +1504,11 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         return next_values
 
     def _compliance_overview(params: dict[str, Any]) -> dict[str, Any]:
-        """把各节点的官方分类器拒答记录汇成一张按人聚合的表。"""
+        """把各节点的引擎侧拒答记录汇成一张按人聚合的表。
+
+        明细带 ``engine``：两个引擎的 ``category`` 取值空间和模型字段口径都不同，
+        不标引擎就读不懂那一行。
+        """
         raw_days = params.get("days")
         # days=0 是「全部」，不能用 `or 7` 兜底——0 会被当成没传。
         days = max(0, int(7 if raw_days is None else raw_days))
@@ -1552,6 +1560,7 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
                         "operator": users_by_id.get(raw, raw),
                         "node": node_name,
                         "session_id": str(row.get("session_id") or ""),
+                        "engine": str(row.get("engine") or ""),
                         "category": str(row.get("category") or ""),
                         "explanation": str(row.get("explanation") or ""),
                         "model": str(row.get("model") or ""),

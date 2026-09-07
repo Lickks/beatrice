@@ -222,7 +222,8 @@ class NodeAgentConfigTests(unittest.IsolatedAsyncioTestCase):
             control_plane_url="https://control.example", node_credential="credential",
         )
         agent = NodeAgent(
-            settings, snapshot=lambda: {}, subscription_status=lambda: {}, live_sessions=lambda: [],
+            settings, snapshot=lambda: {}, subscription_status=lambda: {}, engine_status=lambda: {},
+            live_sessions=lambda: [],
             apply_runtime_config=fail_apply, transport=transport,
         )
         await agent.register_once()

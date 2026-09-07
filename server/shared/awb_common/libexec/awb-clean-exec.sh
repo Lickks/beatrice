@@ -1,14 +1,13 @@
 #!/opt/awb/real/sh
 # Generic overlay: strip platform credentials, then exec the real binary
 # whose basename matches $0 (bound under /opt/awb/real/).
-unset CLAUDE_CODE_OAUTH_TOKEN
-unset CLAUDE_CODE_OAUTH_SCOPES
-unset CLAUDE_CODE_SUBSCRIPTION_TYPE
-unset CLAUDE_CODE_RATE_LIMIT_TIER
-unset ANTHROPIC_API_KEY
-unset ANTHROPIC_AUTH_TOKEN
-unset AWB_OAUTH_REFRESH_SECRET
-unset AWB_OAUTH_REFRESH_URL
+# Fail closed: no credential list means we cannot guarantee the strip, and a
+# shell that refuses to start beats one that prints the platform's tokens.
+if ! . /opt/awb/libexec/awb-secret-env.sh; then
+  echo "awb-clean-exec: /opt/awb/libexec/awb-secret-env.sh unreadable" >&2
+  exit 127
+fi
+awb_strip_secret_env
 
 name="${0##*/}"
 real="/opt/awb/real/${name}"

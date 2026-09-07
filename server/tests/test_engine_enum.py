@@ -170,6 +170,53 @@ def test_usage_report_keeps_claude_for_claude_bound_session() -> None:
     assert store.recorded["engine"] == ENGINE_CLAUDE
 
 
+def test_usage_report_passes_bound_engine_through_verbatim() -> None:
+    """引擎取绑定会话行的原值。写成「是不是 codex」的二选一，等于把将来任何第三个
+    引擎都静默记成 claude —— 不报错，只是账全记到 Claude 头上。"""
+    desktop_id = "0f3a6f4c-6c6e-4a1b-8a3f-3f2a8b1c9d0e"
+    rows = [{"id": "sess_x", "title": desktop_id, "engine": "gemini"}]
+    store = _usage_report(
+        rows,
+        {
+            "desktop_session_id": desktop_id,
+            "usage": {"input_tokens": 7, "output_tokens": 2},
+        },
+    )
+    assert store.recorded["engine"] == "gemini"
+
+
+def test_session_create_requires_engine() -> None:
+    """缺 engine 就拒。缺省成 claude 的话，codex 会话会带着 engine='claude' 落库，
+    之后每一处按它分流的判断都静默走进 Claude 分支。"""
+    from awb_node.rpc import RpcError, RpcRouter
+
+    operator, workspace = _operator_and_workspace()
+
+    class _WorkspaceStore:
+        def get_workspace(self, _operator, _key):
+            return workspace
+
+        def create_session(self, _operator, _workspace, *, title, engine):
+            return {"id": "sess_1", "title": title, "engine": engine}
+
+    router = RpcRouter.__new__(RpcRouter)
+    router.store = _WorkspaceStore()  # type: ignore[attr-defined]
+    ctx = AuthContext(kind="operator", operator=operator)
+
+    for params in ({"workspace": "default"}, {"workspace": "default", "engine": "  "}):
+        try:
+            router.session_create(ctx, params)
+        except RpcError as e:
+            assert e.code == "bad_params", e
+        else:  # pragma: no cover
+            raise AssertionError(f"缺 engine 应当被拒: {params!r}")
+
+    created = router.session_create(
+        ctx, {"workspace": "default", "engine": ENGINE_CODEX}
+    )
+    assert created["engine"] == ENGINE_CODEX
+
+
 def test_find_session_by_desktop_id_matches_truncated_title() -> None:
     """建行时 title 截到 48 字符，解析必须两种形态都认。"""
     operator, _ = _operator_and_workspace()
@@ -197,6 +244,8 @@ if __name__ == "__main__":
     test_production_sql_matches_python_schema()
     test_usage_report_derives_codex_engine_without_awb_session_id()
     test_usage_report_keeps_claude_for_claude_bound_session()
+    test_usage_report_passes_bound_engine_through_verbatim()
+    test_session_create_requires_engine()
     test_find_session_by_desktop_id_matches_truncated_title()
     test_client_passes_engine_on_session_create()
     print("ok")

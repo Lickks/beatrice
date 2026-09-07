@@ -301,54 +301,131 @@ def test_scrub_block_no_secrets_configured_is_passthrough() -> None:
     assert scrub_ndjson_block(block, ()) == (block, 0)
 
 
-def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:
-    class _WebSocket:
-        def __init__(self) -> None:
-            self.messages = [
-                {"type": "websocket.receive", "text": '{"model":"foo[1m]"}\n'},
-                {"type": "websocket.disconnect"},
-            ]
+class _BridgeWebSocket:
+    """桥测试用的外层 WS 假实现：吐完预置消息就报 disconnect。"""
 
-        async def accept(self) -> None:
-            return None
+    def __init__(self, messages: list[dict]) -> None:
+        self.messages = [*messages, {"type": "websocket.disconnect"}]
+        self.sent: list[bytes] = []
 
-        async def receive(self) -> dict[str, str]:
-            return self.messages.pop(0)
+    async def accept(self) -> None:
+        return None
 
-        async def close(self) -> None:
-            return None
+    async def receive(self) -> dict:
+        return self.messages.pop(0)
 
-    class _Reader:
-        async def read(self, size: int) -> bytes:
-            return b""
+    async def send_bytes(self, data: bytes) -> None:
+        self.sent.append(data)
 
-    class _Writer:
-        def __init__(self) -> None:
-            self.data = b""
+    async def close(self) -> None:
+        return None
 
-        def write(self, data: bytes) -> None:
-            self.data += data
 
-        async def drain(self) -> None:
-            return None
+class _BridgeReader:
+    async def read(self, size: int) -> bytes:
+        return b""
 
-        def close(self) -> None:
-            return None
 
-        async def wait_closed(self) -> None:
-            return None
+class _BridgeWriter:
+    def __init__(self) -> None:
+        self.data = b""
 
-    async def open_connection(path: str) -> tuple[_Reader, _Writer]:
-        return _Reader(), writer
+    def write(self, data: bytes) -> None:
+        self.data += data
 
-    writer = _Writer()
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    async def wait_closed(self) -> None:
+        return None
+
+
+def _run_bridge(monkeypatch, messages: list[dict], *, operator=None):
+    """跑一遍上行桥，返回 (转给 daemon 的字节, 回给桌面的帧)。"""
+    writer = _BridgeWriter()
+
+    async def open_connection(path: str):
+        return _BridgeReader(), writer
+
     monkeypatch.setattr(asyncio, "open_unix_connection", open_connection, raising=False)
     host = CcMgrHost.__new__(CcMgrHost)
     monkeypatch.setattr(host, "ensure_daemon", lambda operator: Path("/tmp/ccmgr.sock"))
+    ws = _BridgeWebSocket(messages)
+    asyncio.run(host.bridge_websocket(ws, operator or make_operator()))
+    return writer.data, ws.sent
 
-    asyncio.run(host.bridge_websocket(_WebSocket(), make_operator()))
 
-    assert writer.data == b'{"model":"foo[1m]"}\n'
+def test_websocket_bridge_preserves_runtime_model_hint(monkeypatch) -> None:
+    forwarded, sent = _run_bridge(
+        monkeypatch, [{"type": "websocket.receive", "text": '{"model":"foo[1m]"}\n'}]
+    )
+
+    assert forwarded == b'{"model":"foo[1m]"}\n'
+    assert sent == []
+
+
+# ── 工作目录门禁（Claude 侧）───────────────────────────────────────────────
+#
+# cc-mgr 桥转发的是 operator 可控输入。帧级不验的话，改过的桌面可以把会话 cwd
+# 指向沙箱内任意路径 —— 包括 fs RPC 明令拒绝的 state/ 运行时树 —— 也绕开工作区
+# 配额与改动集口径。门禁本身的用例在 test_workdir_guard.py，这里验的是「桥确实
+# 接上了它，而且拒绝时回的是可读的 error 帧而不是断流」。
+
+
+def _query_start(cwd: str, request_id: int = 1) -> bytes:
+    frame = {
+        "type": "request",
+        "id": request_id,
+        "method": "query/start",
+        "params": {"sessionId": "s1", "cwd": cwd, "model": "m", "env": {}},
+    }
+    return (json.dumps(frame) + "\n").encode("utf-8")
+
+
+def test_bridge_forwards_query_start_inside_workspaces(monkeypatch) -> None:
+    line = _query_start("/data/operators/alice/workspaces/proj")
+    forwarded, sent = _run_bridge(
+        monkeypatch, [{"type": "websocket.receive", "bytes": line}]
+    )
+
+    assert forwarded == line
+    assert sent == []
+
+
+def test_bridge_rejects_query_start_outside_workspaces(monkeypatch) -> None:
+    forwarded, sent = _run_bridge(
+        monkeypatch,
+        [{"type": "websocket.receive", "bytes": _query_start("/etc", request_id=9)}],
+    )
+
+    assert forwarded == b"", "越界的 cwd 不能转给 daemon"
+    assert len(sent) == 1
+    reply = json.loads(sent[0])
+    # 信封必须是 protocol.ts 的 RpcResponse，error.code 是字符串枚举 —— 发成
+    # JSON-RPC 2.0 的形状客户端不认，会一路等到超时。
+    assert reply["type"] == "response"
+    assert reply["id"] == 9
+    assert reply["error"]["code"] == "INVALID_PARAMS"
+    assert "/etc" in reply["error"]["message"]
+
+
+def test_bridge_rejects_query_start_pointing_at_operator_state(monkeypatch) -> None:
+    """state/ 是运行时树（socket / 日志），fs RPC 已经明令拒绝，会话 cwd 同样不许进。"""
+    forwarded, sent = _run_bridge(
+        monkeypatch,
+        [
+            {
+                "type": "websocket.receive",
+                "bytes": _query_start("/data/operators/alice/state/ccmgr", request_id=5),
+            }
+        ],
+    )
+
+    assert forwarded == b""
+    assert json.loads(sent[0])["id"] == 5
 
 
 def main() -> int:

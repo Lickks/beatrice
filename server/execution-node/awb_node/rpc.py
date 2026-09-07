@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from awb_node.workspace import fs as fsmod
-from awb_common.engine import DEFAULT_ENGINE, models as modelsmod
+from awb_common.engine import models as modelsmod
 from awb_common.auth import AuthContext, require_operator
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
@@ -26,6 +26,11 @@ class RpcError(Exception):
 
 #: 兜底工作区，所有 ensure 路径都指向它，删掉会连环报错。
 PROTECTED_WORKSPACE_NAMES = frozenset({"default"})
+
+#: 桌面侧的 agent 名。与 ``awb_common.engine.VALID_ENGINES``（``claude`` /
+#: ``codex``，落库那一列的口径）不是同一套字面量：Claude 的 agent 叫
+#: ``claude-code``。凡是「这条请求是哪个引擎的」都用这一套，且一律必填。
+AGENT_KINDS = ("claude-code", "codex")
 
 
 def _params(params: Any) -> dict[str, Any]:
@@ -172,10 +177,18 @@ class RpcRouter:
             raise RpcError(e.message, e.code, e.http_status) from e
 
     def agent_capabilities(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """一个引擎的模型目录 / 权限档 / 二进制路径。
+
+        ``agent`` 必填（``claude-code`` | ``codex``）。缺省成 claude-code 的话，
+        codex 会话会拿到一份 Claude 的模型表和权限档，界面上看起来正常，选中的
+        模型在 codex 那边根本不存在 —— 失败发生在发第一条消息的时候，离这里很远。
+        """
         require_operator(ctx)
-        agent = str(params.get("agent") or params.get("agent_kind") or "claude-code").strip()
-        if not agent:
-            agent = "claude-code"
+        agent = str(params.get("agent") or params.get("agent_kind") or "").strip()
+        if agent not in AGENT_KINDS:
+            raise RpcError(
+                f"agent required, one of: {' | '.join(AGENT_KINDS)}", "bad_params"
+            )
         return modelsmod.agent_capabilities(agent, operator=ctx.operator)
 
     # --- identity ---
@@ -874,9 +887,13 @@ class RpcRouter:
         if not w:
             raise RpcError("workspace not found", "not_found", 404)
         title = str(params.get("title") or "")
-        # 合法性由 store.create_session 校验（未知取值抛 ValueError → session_error），
-        # 不在这里补第二道判断。
-        engine = str(params.get("engine") or DEFAULT_ENGINE)
+        # engine 必填：缺省成 claude 的话，一条 codex 会话会带着 engine='claude' 落库，
+        # 之后每一处按它分流的判断（用量归属、resume id 归一化）都静默走进 Claude 分支
+        # ——不报错，只是全程记错账。合法性由 store.create_session 校验（未知取值抛
+        # ValueError → session_error），不在这里补第二道判断。
+        engine = str(params.get("engine") or "").strip()
+        if not engine:
+            raise RpcError("engine required", "bad_params")
         try:
             return self.store.create_session(ctx.operator, w, title=title, engine=engine)
         except ValueError as e:
@@ -972,18 +989,24 @@ class RpcRouter:
             raise RpcError("invalid tail_bytes", "bad_params") from e
 
     def transcript_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """列出 operator 自己的 Claude 会话记录文件元信息。
+        """列出 operator 自己的某个引擎的会话记录文件元信息。
 
         桌面 Skillhub 的 skill 用量统计用它取样：AWB 会话跑在容器里，记录写在
-        operator HOME 的 ``claude-home/projects`` 下，桌面本机 ``~/.claude`` 里
-        什么都没有。只返回 path/size/mtime，内容由 ``transcript_read`` 增量取。
+        operator HOME 里（Claude 是 ``claude-home/projects``，codex 是
+        ``codex-home/{sessions,archived_sessions}``），桌面本机什么都没有。
+        只返回 path/size/mtime，内容由 ``transcript_read`` 增量取。
+
+        params:
+          - agent (**required**): ``claude-code`` | ``codex``。**没有默认值**：
+            默认成 claude 的话，codex 会话的技能用量恒为 0，看起来像"没人用技能"。
         """
         require_operator(ctx)
         assert ctx.operator is not None
         since = params.get("since_ms") or params.get("sinceMs") or 0
         limit = params.get("max_files") or params.get("maxFiles") or 0
         try:
-            return fsmod.list_claude_transcripts(
+            return fsmod.list_agent_transcripts(
+                agent=str(params.get("agent") or "").strip(),
                 home_dir=ctx.operator.home_dir,
                 personal_root=ctx.operator.personal_root,
                 since_ms=int(since or 0),
@@ -999,6 +1022,8 @@ class RpcRouter:
 
         返回 ``{"transcript": {...}|null}``：文件已被删除时 null，桌面据此丢掉
         该文件的索引，而不是把整轮刷新判成失败。
+
+        ``agent`` 与 ``transcript_list`` 同义、同样必填——可读范围按它选根目录。
         """
         require_operator(ctx)
         assert ctx.operator is not None
@@ -1007,8 +1032,9 @@ class RpcRouter:
         max_bytes = params.get("max_bytes") or params.get("maxBytes") or 0
         try:
             return {
-                "transcript": fsmod.read_claude_transcript(
+                "transcript": fsmod.read_agent_transcript(
                     path,
+                    agent=str(params.get("agent") or "").strip(),
                     home_dir=ctx.operator.home_dir,
                     personal_root=ctx.operator.personal_root,
                     offset=int(offset or 0),
@@ -1133,15 +1159,20 @@ class RpcRouter:
         return self._workspace_root(ctx, params)
 
     def skill_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
-        """List operator personal (+ optional workspace) Claude skills/commands.
+        """List operator personal (+ optional workspace) skills/commands for one engine.
 
-        Default scope is **user** (``$HOME/.claude/{skills,commands}`` under the
-        operator personal root). Pass ``scopes: ["user","project"]`` and a
-        ``workspace`` to also include workspace project skills. Project wins on
-        name collision (same as local palette-scanner).
+        params:
+          - agent (**required**): ``claude-code`` | ``codex``。决定扫哪套目录：
+            Claude 是 ``.claude/{skills,commands}`` + ``.agents/skills``，codex 是
+            ``.codex/skills`` + ``.agents/skills``（不含 ``.claude/commands`` ——
+            那是 Claude 专属的 slash 命令格式）。**没有默认值**：给了默认值，codex
+            会话会拿到一份跑不了的 Claude 命令表，而调用方察觉不到自己漏传了。
+          - scopes?: 默认 **user**；传 ``["user","project"]`` 并给 ``workspace``
+            才含工作区技能。同名冲突 project 赢（与本机 palette-scanner 一致）。
         """
         require_operator(ctx)
         assert ctx.operator is not None
+        agent = str(params.get("agent") or "").strip()
         raw_scopes = params.get("scopes")
         scopes: list[str] | None
         if raw_scopes is None:
@@ -1165,8 +1196,9 @@ class RpcRouter:
                 scopes = ["user", *scopes]
 
         try:
-            return fsmod.list_claude_skills(
+            return fsmod.list_agent_skills(
                 workspace_root,
+                agent=agent,
                 personal_root=Path(ctx.operator.personal_root),
                 home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
                 scopes=scopes,
@@ -1821,8 +1853,14 @@ class RpcRouter:
         bound = self.store.get_session(ctx.operator, session_id) if session_id else None
         if bound is None and desktop_session_id:
             bound = self.store.find_session_by_desktop_id(ctx.operator, desktop_session_id)
-        # 没绑到会话时(纯记账桶)按 claude 记 —— 与 record_usage 的默认一致。
-        engine = "codex" if bound and str(bound.get("engine") or "").strip() == "codex" else "claude"
+        # 绑到会话就原样取那一行的 engine：写成「是不是 codex」的二选一，等于把将来
+        # 任何第三个引擎都静默记成 claude。
+        #
+        # 绑不到会话时(纯记账桶)引擎确实未知，这里仍然记成 claude —— 表达「未知」需要
+        # awb_common.engine.VALID_ENGINES 多一个成员，那在本模块的改动范围之外。
+        engine = str(bound.get("engine") or "").strip() if bound else ""
+        if not engine:
+            engine = "claude"
         # 会话的 resume 标识(admin 展示 + compact 用)。两个引擎的口径不同:
         # Claude 是 CLI --resume 的 uuid,codex 是 app-server 的 threadId。
         raw_resume = (

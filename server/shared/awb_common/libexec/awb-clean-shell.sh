@@ -2,14 +2,13 @@
 # Overlay for /bin/bash and /bin/sh inside the operator sandbox.
 # Unset platform credentials so Bash/printenv children cannot export them.
 # Real interpreter lives at /opt/awb/real/{bash,sh} (bound from the host).
-unset CLAUDE_CODE_OAUTH_TOKEN
-unset CLAUDE_CODE_OAUTH_SCOPES
-unset CLAUDE_CODE_SUBSCRIPTION_TYPE
-unset CLAUDE_CODE_RATE_LIMIT_TIER
-unset ANTHROPIC_API_KEY
-unset ANTHROPIC_AUTH_TOKEN
-unset AWB_OAUTH_REFRESH_SECRET
-unset AWB_OAUTH_REFRESH_URL
+# Fail closed: no credential list means we cannot guarantee the strip, and a
+# shell that refuses to start beats one that prints the platform's tokens.
+if ! . /opt/awb/libexec/awb-secret-env.sh; then
+  echo "awb-clean-shell: /opt/awb/libexec/awb-secret-env.sh unreadable" >&2
+  exit 127
+fi
+awb_strip_secret_env
 
 name="${0##*/}"
 real="/opt/awb/real/${name}"

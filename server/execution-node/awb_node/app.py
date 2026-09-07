@@ -68,6 +68,50 @@ def _node_token_verifier(settings: Settings) -> NodeTokenVerifier | None:
     return NodeTokenVerifier.from_pem(pem) if pem else None
 
 
+#: 每个引擎跑得起来需要哪些探针全为真（``_engine_probes`` 的 key）。
+#: cc-mgr 是 Node daemon + Claude CLI 两件套，codex 只有一个 standalone 二进制。
+_ENGINE_REQUIRED_PROBES = {
+    "claude-code": ("cc_mgr_bundle", "claude_binary"),
+    "codex": ("codex_binary",),
+}
+
+
+def _engine_probes(settings: Settings) -> dict[str, bool]:
+    """两个引擎在本节点的运行时探针。``/ready`` 与心跳同用一份，别各写各的。"""
+    bundle = getattr(settings, "cc_mgr_bundle", None)
+    claude_bin = os.environ.get("AWB_CLAUDE_BIN") or "claude"
+    # codex-rs managed_install 硬约束的路径(契约 §1);字面量与
+    # session/codex_host.py 的 _DEFAULT_CODEX_BIN 重复,是刻意的一行常量,不为
+    # 它单开一个跨模块依赖(该探针要能像 claude_binary 一样直接 patch
+    # awb_node.app.shutil.which 来测)。
+    codex_bin = os.environ.get("AWB_CODEX_BIN") or "/opt/awb/codex/packages/standalone/current/codex"
+    return {
+        "cc_mgr_bundle": bool(
+            getattr(settings, "cc_mgr_enabled", False)
+            and bundle
+            and Path(bundle).is_file()
+        ),
+        "claude_binary": shutil.which(claude_bin) is not None,
+        "codex_binary": Path(codex_bin).is_file() or shutil.which(codex_bin) is not None,
+    }
+
+
+def _engine_readiness(settings: Settings) -> dict[str, dict[str, Any]]:
+    """每个引擎在本节点能不能跑（心跳的 ``engines`` 字段）。
+
+    心跳只带 ``subscription``（Claude 的凭证状态）的话，控制面分不清哪台节点装了
+    codex —— 派活时只能猜。``missing`` 列的是没过的探针名，为空即就绪。
+    """
+    probes = _engine_probes(settings)
+    return {
+        engine: {
+            "ready": all(probes[name] for name in required),
+            "missing": [name for name in required if not probes[name]],
+        }
+        for engine, required in _ENGINE_REQUIRED_PROBES.items()
+    }
+
+
 def _execution_node_readiness(
     settings: Settings,
     store: Any,
@@ -78,26 +122,13 @@ def _execution_node_readiness(
         str(getattr(settings, field, "") or "").strip()
         for field in ("node_id", "node_name", "node_public_url", "node_management_url")
     )
-    bundle = getattr(settings, "cc_mgr_bundle", None)
-    claude_bin = os.environ.get("AWB_CLAUDE_BIN") or "claude"
-    # codex-rs managed_install 硬约束的路径(契约 §1);字面量与
-    # session/codex_host.py 的 _DEFAULT_CODEX_BIN 重复,是刻意的一行常量,不为
-    # 它单开一个跨模块依赖(该探针要能像 claude_binary 一样直接 patch
-    # awb_node.app.shutil.which 来测)。
-    codex_bin = os.environ.get("AWB_CODEX_BIN") or "/opt/awb/codex/packages/standalone/current/codex"
     dependencies: dict[str, Any] = {
         "database": False,
         "token_verifier": verifier is not None,
         "node_identity": identity,
-        "cc_mgr_bundle": bool(
-            getattr(settings, "cc_mgr_enabled", False)
-            and bundle
-            and Path(bundle).is_file()
-        ),
-        "claude_binary": shutil.which(claude_bin) is not None,
-        # 探针存在,但**不进 required**——加进去会让所有还没配 codex 的现有
-        # 节点立刻变 not-ready(契约 §3.7)。
-        "codex_binary": Path(codex_bin).is_file() or shutil.which(codex_bin) is not None,
+        # codex_binary 探针存在,但**不进 required**——加进去会让所有还没配 codex
+        # 的现有节点立刻变 not-ready(契约 §3.7)。
+        **_engine_probes(settings),
         "node_agent": {
             "started": agent._task is not None and not agent._task.done(),
             "registered": agent.last_response is not None,
@@ -176,6 +207,7 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
         settings,
         snapshot=lambda: resources.snapshot(refresh=True),
         subscription_status=engine_auth.status,
+        engine_status=lambda: _engine_readiness(settings),
         live_sessions=lambda: [row for row in store.list_sessions_all() if row.get("status") == "running"],
         usage_overview=store.usage_overview,
         apply_runtime_config=lambda payload: node_ops.dispatch("runtime_config_apply", payload),

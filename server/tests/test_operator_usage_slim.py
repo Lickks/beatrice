@@ -74,8 +74,8 @@ def test_slim_只跑四条查询():
     joined = _joined(log)
     assert "turns_with_usage" not in joined  # totals 那条
     assert "ORDER BY created_at DESC" not in joined  # recent_turns 那条
-    # models 那条只按 model 分组、不带天；daily_by_model 的 GROUP BY 前面还有日期
-    assert "GROUP BY COALESCE(NULLIF(model" not in joined
+    # models 那条按 (engine, model) 分组、不带天；daily_by_model 的 GROUP BY 前面是日期
+    assert "GROUP BY engine, COALESCE(NULLIF(model" not in joined
 
 
 def test_全量口径仍然跑满七条():
@@ -84,7 +84,7 @@ def test_全量口径仍然跑满七条():
     joined = _joined(log)
     assert "turns_with_usage" in joined
     assert "ORDER BY created_at DESC" in joined
-    assert "GROUP BY COALESCE(NULLIF(model" in joined
+    assert "GROUP BY engine, COALESCE(NULLIF(model" in joined
 
 
 def test_slim_把按天乘模型收到三十天_按天汇总仍是整段():

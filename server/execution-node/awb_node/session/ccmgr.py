@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from awb_common.config import Settings
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
 from awb_common.store import Operator
+from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -56,6 +57,17 @@ _PROTOCOL_VERSION = 5
 _TOKEN_GATED_METHODS = ("query/start", "query/send")
 # 必须与 protocol.ts 的 RpcErrorCode 里同名成员一致。
 _QUOTA_ERROR_CODE = "QUOTA_EXCEEDED"
+_WORKDIR_ERROR_CODE = "INVALID_PARAMS"
+
+# params 里承载工作目录的字段（protocol.ts 的 QueryStartParams）。``cwd`` 是 SDK
+# 工作目录，``additionalDirectories`` 是 SDK 的 cwd 之外可访问范围——两者都决定
+# Claude 能读写哪儿，都要钉在工作区根里。
+#
+# 名字与 codex 侧不同是协议本身的差异，不是可以互相套用的白名单：cc-mgr 没有
+# runtimeWorkspaceRoots / cwds，codex 没有 additionalDirectories。递归查找覆盖了
+# ``extraOptions``——daemon 把它 spread 到 SDK options 的最后一位
+# （bin/cc-mgr.ts），``extraOptions.cwd`` 会盖掉顶层 ``cwd``，只验顶层等于没验。
+_WORKDIR_FIELDS = frozenset({"cwd", "additionalDirectories"})
 
 
 def _oauth_refresh_child_env(port: int) -> dict[str, str]:
@@ -658,10 +670,13 @@ class CcMgrHost:
         ``on_refusal`` 是官方分类器拒答的观测回调：下行每帧做一次字节预筛，
         命中才回调。只记录、不拦截。
 
+        上行方向按 NDJSON 切行，每行先过工作目录门禁（``_WORKDIR_FIELDS`` 必须
+        落在本 operator 的工作区根里），再看要不要过额度闸。
+
         ``send_gate`` 是发消息的准入检查（token 额度）：只有开新一轮的
         ``query/start`` / ``query/send`` 要过它，返回非空字符串就把这条请求
-        拦下来、原地回一个 JSON-RPC error，不转发给 daemon。为此上行方向要按
-        NDJSON 切行——审批回包、中断这些不烧 token 的请求一律直接放行。
+        拦下来、原地回一个 JSON-RPC error，不转发给 daemon——审批回包、中断这些
+        不烧 token 的请求一律直接放行。
         """
         # Accept first so spawn failures become a WS close, not HTTP 500
         # "ASGI callable returned without completing handshake".
@@ -672,11 +687,7 @@ class CcMgrHost:
         reader, writer = await asyncio.open_unix_connection(str(sock))
 
         async def forward(payload: bytes) -> None:
-            """按 NDJSON 切行上行；只有开新一轮的请求过额度闸，其余原样转发。"""
-            if send_gate is None:
-                writer.write(payload)
-                await writer.drain()
-                return
+            """按 NDJSON 切行上行：每行先过工作目录门禁，开新一轮的请求再过额度闸。"""
             nonlocal up_buf
             up_buf += payload
             while True:
@@ -684,12 +695,45 @@ class CcMgrHost:
                 if nl < 0:
                     return
                 line, up_buf = up_buf[: nl + 1], up_buf[nl + 1 :]
-                blocked = await _gate_reject(line)
+                blocked = _workdir_reject(line)
+                if blocked is None and send_gate is not None:
+                    blocked = await _gate_reject(line)
                 if blocked is not None:
                     await websocket.send_bytes(blocked)
                     continue
                 writer.write(line)
                 await writer.drain()
+
+        def _workdir_reject(line: bytes) -> bytes | None:
+            """工作目录门禁：返回要回给客户端的 error 帧；None = 放行。
+
+            越界回一条 RpcResponse.error 而不是断连——只断流的话桌面看到的是
+            socket 掉线，日志里看不出是哪个字段的哪个路径出的界。帧里没有请求 id
+            时回不了 error，只能抛出去让 app.py 带原因关连接。
+            """
+            try:
+                msg = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                return None
+            if not isinstance(msg, dict):
+                return None
+            try:
+                check_workdir_frame(msg, operator.personal_root, fields=_WORKDIR_FIELDS)
+            except WorkdirEscape as error:
+                request_id = msg.get("id")
+                if request_id is None:
+                    raise CcMgrError(str(error), error.code) from error
+                log.warning(
+                    "cc-mgr blocked out-of-workspace workdir %s",
+                    {"operator": operator.id, "code": error.code},
+                )
+                reply = {
+                    "type": "response",
+                    "id": request_id,
+                    "error": {"code": _WORKDIR_ERROR_CODE, "message": str(error)},
+                }
+                return (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
+            return None
 
         async def _gate_reject(line: bytes) -> bytes | None:
             """返回要回给客户端的 error 帧；None = 放行。"""

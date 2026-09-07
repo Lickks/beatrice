@@ -70,6 +70,7 @@ from awb_common.isolation import (
     spawn_as_operator,
 )
 from awb_common.store import Operator
+from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -137,7 +138,9 @@ class CodexError(RuntimeError):
 #: params 里承载工作目录的字段。**按字段验，不按方法白名单验**——thread/start、
 #: thread/resume、thread/fork、turn/start、skills/list 都带其中一部分，按方法列会漏
 #: （客户端侧就踩过：只翻了 thread/start，turn/start 照样报同一条天书错误）。协议
-#: 以后加方法也不用回来改这里。
+#: 以后加方法也不用回来改这里。``skills/list`` 的 ``perCwdExtraUserRoots[].cwd``
+#: 由 workdir_guard 的递归找到，这里不用单列；同一项里的 ``extraUserRoots`` 是技能
+#: 目录（在 $CODEX_HOME 下，本来就不在工作区里），**故意不列**。
 #:
 #: codex 只认绝对路径（虚拟路径会让它回
 #: ``-32600 AbsolutePathBuf deserialized without a base path``），真实路径由桌面侧的
@@ -145,57 +148,7 @@ class CodexError(RuntimeError):
 #: 工作区，也负责给 ``ssh://`` 项目建 scratch 工作区。桥这边只管一件事：**确认它没
 #: 越出这个 operator 的工作区根**。桥是 operator 送进来的东西，不验等于让改过的
 #: 客户端自己点名 cwd。
-_WORKDIR_STRING_FIELDS = ("cwd",)
-_WORKDIR_ARRAY_FIELDS = ("runtimeWorkspaceRoots", "cwds")
-
-
-def assert_workdir_within_operator(personal_root: Path | str, workdir: str) -> None:
-    """确认 ``workdir`` 落在 ``<personal_root>/workspaces/`` 里，否则抛 CodexError。"""
-    raw = (workdir or "").strip()
-    workspaces_root = (Path(personal_root) / "workspaces").resolve()
-    if not raw.startswith("/"):
-        raise CodexError(
-            f"codex workdir must be an absolute path under the operator workspace root, "
-            f"got: {raw[:120]!r}",
-            "codex_workdir_unsupported",
-        )
-    try:
-        Path(raw).resolve().relative_to(workspaces_root)
-    except ValueError as error:
-        raise CodexError(
-            f"codex workdir escapes the operator workspace root: {raw[:120]!r}",
-            "codex_workdir_escape",
-        ) from error
-
-
-def check_workdir_frame(frame: dict[str, Any], personal_root: Path | str) -> bool:
-    """校验一帧 JSON-RPC 的 params 里所有工作目录字段。
-
-    返回是否验过（即这帧是否带工作目录）。不带路径的帧返回 False——桥对它们
-    仍是纯中继。
-    """
-    # 只验**入站请求**（带 method）。回给 codex 的 response 不带路径。
-    if not isinstance(frame.get("method"), str):
-        return False
-    params = frame.get("params")
-    if not isinstance(params, dict):
-        return False
-    checked = False
-    for key in _WORKDIR_STRING_FIELDS:
-        if isinstance(params.get(key), str):
-            assert_workdir_within_operator(personal_root, params[key])
-            checked = True
-    for key in _WORKDIR_ARRAY_FIELDS:
-        for root in params.get(key) or []:
-            if isinstance(root, str):
-                assert_workdir_within_operator(personal_root, root)
-                checked = True
-    # skills/list 的 perCwdExtraUserRoots 是 {cwd, extraUserRoots} 数组，cwd 在里层。
-    for entry in params.get("perCwdExtraUserRoots") or []:
-        if isinstance(entry, dict) and isinstance(entry.get("cwd"), str):
-            assert_workdir_within_operator(personal_root, entry["cwd"])
-            checked = True
-    return checked
+_WORKDIR_FIELDS = frozenset({"cwd", "runtimeWorkspaceRoots", "cwds"})
 
 
 # ── 额度闸:上行开新一轮的请求要过 token 额度 ──────────────────────────────
@@ -662,8 +615,8 @@ class CodexHost:
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 
         async def send_text_upstream(text: str) -> None:
-            """把一行入站文本转给 codex，thread/start|resume 先校验工作目录，
-            ``turn/start`` 再过一遍 token 额度闸。
+            """把一行入站文本转给 codex：先按字段校验工作目录，``turn/start``
+            再过一遍 token 额度闸。
 
             越界 / 超额都回一条 JSON-RPC error 给桌面并**不**转发。直接断连的
             话桌面只看到 socket 掉线，排查时看不出是路径还是额度的问题。
@@ -677,11 +630,16 @@ class CodexHost:
                 await inner.send(text)
                 return
             try:
-                check_workdir_frame(frame, operator.personal_root)
-            except CodexError as error:
+                check_workdir_frame(frame, operator.personal_root, fields=_WORKDIR_FIELDS)
+            except WorkdirEscape as error:
                 request_id = frame.get("id")
                 if request_id is None:
-                    raise
+                    # 没有 id 就回不了 error —— 换成 CodexError 让 app.py 带原因关连接。
+                    raise CodexError(str(error), error.code) from error
+                log.warning(
+                    "codex bridge blocked out-of-workspace workdir %s",
+                    {"operator": operator.id, "code": error.code},
+                )
                 await websocket.send_text(
                     json.dumps(
                         {

@@ -17,7 +17,7 @@ from awb_node.workspace.fs import (
     install_claude_skill,
     install_claude_skill_package,
     list_claude_plugins,
-    list_claude_skills,
+    list_agent_skills,
     list_personal_skill_dir,
     parse_plugin_manifest,
     read_personal_skill_file,
@@ -44,7 +44,7 @@ def _write_skill(root: Path, name: str, description: str) -> None:
     )
 
 
-def test_list_claude_skills_default_user_scope(tmp_path: Path) -> None:
+def test_list_agent_skills_default_user_scope(tmp_path: Path) -> None:
     home = tmp_path / "home"
     personal = tmp_path
     (personal / "home").mkdir()
@@ -56,8 +56,9 @@ def test_list_claude_skills_default_user_scope(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    res = list_claude_skills(
+    res = list_agent_skills(
         None,
+        agent="claude-code",
         personal_root=personal,
         home_dir=home,
     )
@@ -73,7 +74,7 @@ def test_list_claude_skills_default_user_scope(tmp_path: Path) -> None:
     assert names["hello"]["kind"] == "command"
 
 
-def test_list_claude_skills_project_overrides_user(tmp_path: Path) -> None:
+def test_list_agent_skills_project_overrides_user(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
@@ -84,8 +85,9 @@ def test_list_claude_skills_project_overrides_user(tmp_path: Path) -> None:
     _write_skill(ws, "shared", "From workspace")
     _write_skill(ws, "ws-only", "Workspace only")
 
-    res = list_claude_skills(
+    res = list_agent_skills(
         ws,
+        agent="claude-code",
         personal_root=personal,
         home_dir=home,
         scopes=["user", "project"],
@@ -96,7 +98,7 @@ def test_list_claude_skills_project_overrides_user(tmp_path: Path) -> None:
     assert names["ws-only"]["scope"] == "project"
 
 
-def test_list_claude_skills_user_only_ignores_workspace(tmp_path: Path) -> None:
+def test_list_agent_skills_user_only_ignores_workspace(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
@@ -105,8 +107,9 @@ def test_list_claude_skills_user_only_ignores_workspace(tmp_path: Path) -> None:
     _write_skill(home, "personal-only", "P")
     _write_skill(ws, "ws-hidden", "W")
 
-    res = list_claude_skills(
+    res = list_agent_skills(
         ws,
+        agent="claude-code",
         personal_root=personal,
         home_dir=home,
         scopes=["user"],
@@ -116,16 +119,16 @@ def test_list_claude_skills_user_only_ignores_workspace(tmp_path: Path) -> None:
     assert "ws-hidden" not in names
 
 
-def test_list_claude_skills_empty(tmp_path: Path) -> None:
+def test_list_agent_skills_empty(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
     home.mkdir(parents=True)
-    res = list_claude_skills(None, personal_root=personal, home_dir=home)
+    res = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     assert res["skills"] == []
     assert res["commands"] == []
 
 
-def test_list_claude_skills_agents_layout(tmp_path: Path) -> None:
+def test_list_agent_skills_agents_layout(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"
     agents = home / ".agents" / "skills" / "agents-skill"
@@ -134,10 +137,124 @@ def test_list_claude_skills_agents_layout(tmp_path: Path) -> None:
         "---\ndescription: Agents layout skill\n---\n\nbody\n",
         encoding="utf-8",
     )
-    res = list_claude_skills(None, personal_root=personal, home_dir=home)
+    res = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     names = {s["name"]: s for s in res["skills"]}
     assert "agents-skill" in names
     assert names["agents-skill"]["scope"] == "user"
+
+
+# ── 双引擎:agent 必填，两套目录各扫各的 ──────────────────────────────────────
+#
+# 只扫 .claude 的话,codex 原生技能在桌面技能面板里根本不出现,而 codex 会话反被塞
+# 一堆跑不了的 Claude /commands。
+
+
+def _write_codex_skill(root: Path, name: str, description: str) -> None:
+    skill_dir = root / ".codex" / "skills" / name
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n",
+        encoding="utf-8",
+    )
+
+
+def test_list_agent_skills_requires_agent(tmp_path: Path) -> None:
+    """缺参数 / 取值非法一律报错,不给默认值。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    for bad in ("", "claude", "Codex", "pi"):
+        with pytest.raises(FsError) as ei:
+            list_agent_skills(None, agent=bad, personal_root=personal, home_dir=home)
+        assert ei.value.code == "skill_agent_invalid", bad
+    with pytest.raises(TypeError):
+        list_agent_skills(None, personal_root=personal, home_dir=home)  # type: ignore[call-arg]
+
+
+def test_list_agent_skills_codex_sees_codex_dir(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    _write_codex_skill(home, "codex-native", "Codex native skill")
+    _write_skill(home, "claude-only", "Claude only skill")
+
+    res = list_agent_skills(None, agent="codex", personal_root=personal, home_dir=home)
+    names = {s["name"] for s in res["skills"]}
+    assert "codex-native" in names
+    assert "claude-only" not in names, "codex 不该看到 .claude 下的技能"
+
+    claude = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
+    claude_names = {s["name"] for s in claude["skills"]}
+    assert "claude-only" in claude_names
+    assert "codex-native" not in claude_names
+
+
+def test_list_agent_skills_codex_excludes_claude_commands(tmp_path: Path) -> None:
+    """.claude/commands 是 Claude 专属的 slash 命令格式,列给 codex 只会是死链接。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    commands = home / ".claude" / "commands"
+    commands.mkdir(parents=True)
+    (commands / "hello.md").write_text(
+        "---\ndescription: Hello command\n---\n\nSay hi\n", encoding="utf-8"
+    )
+    codex_commands = home / ".codex" / "commands"
+    codex_commands.mkdir(parents=True)
+    (codex_commands / "nope.md").write_text(
+        "---\ndescription: Not a codex concept\n---\n\nx\n", encoding="utf-8"
+    )
+
+    res = list_agent_skills(None, agent="codex", personal_root=personal, home_dir=home)
+    assert res["skills"] == []
+    assert res["commands"] == []
+
+
+def test_list_agent_skills_shared_agents_dir_visible_to_both(tmp_path: Path) -> None:
+    """.agents/skills 是两个引擎共享的目录(isolation 把它软链进 codex-home)。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    shared = home / ".agents" / "skills" / "shared-skill"
+    shared.mkdir(parents=True)
+    (shared / "SKILL.md").write_text(
+        "---\nname: shared-skill\ndescription: Shared\n---\n\nbody\n", encoding="utf-8"
+    )
+
+    for agent in ("claude-code", "codex"):
+        res = list_agent_skills(None, agent=agent, personal_root=personal, home_dir=home)
+        assert {s["name"] for s in res["skills"]} == {"shared-skill"}, agent
+
+
+def test_codex_skill_listed_by_skill_list_is_also_readable(tmp_path: Path) -> None:
+    """skill_list 列得出来、skill_read 打不开的话，用户看到的是"点了没反应"。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    _write_codex_skill(home, "codex-native", "Codex native skill")
+
+    listed = list_agent_skills(None, agent="codex", personal_root=personal, home_dir=home)
+    path = next(s["path"] for s in listed["skills"] if s["name"] == "codex-native")
+
+    body = read_personal_skill_file(path, personal_root=personal, home_dir=home)
+    assert "# codex-native" in body["content"]
+    entries = list_personal_skill_dir(
+        str(Path(path).parent.as_posix()), personal_root=personal, home_dir=home
+    )
+    assert {e["name"] for e in entries["entries"]} == {"SKILL.md"}
+
+
+def test_list_agent_skills_codex_project_scope(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    ws = personal / "workspaces" / "demo"
+    ws.mkdir(parents=True)
+    _write_codex_skill(ws, "ws-codex", "Workspace codex skill")
+
+    res = list_agent_skills(
+        ws, agent="codex", personal_root=personal, home_dir=home, scopes=["user", "project"]
+    )
+    names = {s["name"]: s for s in res["skills"]}
+    assert names["ws-codex"]["scope"] == "project"
 
 
 def test_install_claude_skill_defaults_to_user(tmp_path: Path) -> None:
@@ -157,7 +274,7 @@ def test_install_claude_skill_defaults_to_user(tmp_path: Path) -> None:
     assert dest.is_file()
     assert "Installed skill" in dest.read_text(encoding="utf-8")
 
-    listed = list_claude_skills(None, personal_root=personal, home_dir=home)
+    listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     assert any(s["name"] == "demo-install" for s in listed["skills"])
 
 
@@ -221,7 +338,7 @@ def test_install_skill_package_and_uninstall(tmp_path: Path) -> None:
     dest = home / ".claude" / "skills" / "zip-skill"
     assert (dest / "SKILL.md").is_file()
     assert (dest / "helper.py").is_file()
-    listed = list_claude_skills(None, personal_root=personal, home_dir=home)
+    listed = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     assert any(s["name"] == "zip-skill" for s in listed["skills"])
     gone = uninstall_claude_skill(name="zip-skill", personal_root=personal, home_dir=home)
     assert gone["uninstalled"] is True
@@ -292,7 +409,7 @@ def test_plugin_list_exports_commands_not_skills(tmp_path: Path) -> None:
     assert cmd_names["plugin-skill"]["runtime_command_name"] == "demo-plugin:plugin-skill"
     assert cmd_names["plugin-cmd"]["runtime_command_name"] == "demo-plugin:plugin-cmd"
 
-    skills = list_claude_skills(None, personal_root=personal, home_dir=home)
+    skills = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     skill_names = {s["name"] for s in skills["skills"]}
     assert "personal-skill" in skill_names
     assert "plugin-skill" not in skill_names
@@ -487,7 +604,7 @@ def test_plugin_ledger_v2_array_and_personal_skill_wins(tmp_path: Path) -> None:
 
     listed = list_claude_plugins(personal_root=personal, home_dir=home)
     assert {c["name"] for c in listed["commands"]} == {"ponytail"}
-    skills = list_claude_skills(None, personal_root=personal, home_dir=home)
+    skills = list_agent_skills(None, agent="claude-code", personal_root=personal, home_dir=home)
     names = {s["name"]: s for s in skills["skills"]}
     assert "keep-me" in names
     assert "ponytail" not in names

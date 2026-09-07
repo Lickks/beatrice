@@ -1,10 +1,12 @@
 /**
- * 合规审查页 —— 谁触发了 Anthropic 官方安全分类器。
+ * 合规审查页 —— 谁被引擎侧的安全策略拦下过。
  *
  * 只观测，不做任何处置。默认按人聚合而不是流水账：一个人连触发十几次的时候，
  * 流水账会把其他人挤出屏幕，恰好把最该被看见的信息淹掉。点一行展开该账号的明细。
  *
- * 命中来自 cc-mgr 下行流，逐节点存在各自的库里，由控制面扇出汇总。
+ * 命中来自两条下行流（cc-mgr 与 codex app-server），逐节点存在各自的库里，
+ * 由控制面扇出汇总。明细必须显示引擎：两侧的分类取值空间不通用，codex 那侧
+ * 协议还不带模型名，不标引擎就读不懂那一行。
  */
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "../api";
@@ -16,11 +18,14 @@ type Hit = {
   operator: string;
   node: string;
   session_id: string;
+  engine: string;
   category: string;
   explanation: string;
   model: string;
   created_at: string;
 };
+
+const ENGINE_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
 
 type Row = {
   operator: string;
@@ -42,6 +47,11 @@ const RANGES = [
   { days: 30, label: "近 30 天" },
   { days: 0, label: "全部" },
 ];
+
+function engineLabel(engine: string): string {
+  // 空串 = 补 engine 列之前写进来的老行，那时确实没记，别硬猜成 Claude。
+  return ENGINE_LABELS[engine] || engine || "未记录";
+}
 
 function time(value: string): string {
   if (!value) return "不可用";
@@ -86,7 +96,9 @@ export default function CompliancePage() {
         <div>
           <h1 className="page-title">合规审查</h1>
           <p className="page-desc">
-            Anthropic 官方安全分类器拦下某一轮时，这里记一条。注意其中一部分对用户本人也是
+            引擎侧的安全策略拦下某一轮时，这里记一条：Claude 走 Anthropic 官方分类器，
+            Codex 走 app-server 回的结构化拒答，两边的分类取值不通用，所以明细里标了引擎。
+            注意其中一部分对用户本人也是
             <strong>无感的</strong>——被拦后客户端可能换个模型重来一遍，他只看到一个正常答案。
             账号级的处置（官方告警、风控、封号）走带外通道，这里看不到。
           </p>
@@ -170,19 +182,24 @@ export default function CompliancePage() {
                           <thead>
                             <tr>
                               <th>时间</th>
+                              <th>引擎</th>
                               <th>分类</th>
                               <th>模型</th>
                               <th>会话</th>
                               <th>节点</th>
-                              <th>官方说明</th>
+                              <th>拒答说明</th>
                             </tr>
                           </thead>
                           <tbody>
                             {detail.map((hit) => (
                               <tr key={hit.id}>
                                 <td>{time(hit.created_at)}</td>
+                                <td>{engineLabel(hit.engine)}</td>
                                 <td>{hit.category}</td>
-                                <td>{hit.model || "不可用"}</td>
+                                <td>
+                                  {hit.model ||
+                                    (hit.engine === "codex" ? "协议不提供" : "不可用")}
+                                </td>
                                 <td>{hit.session_id}</td>
                                 <td>{hit.node}</td>
                                 <td className="muted">{hit.explanation || "不可用"}</td>

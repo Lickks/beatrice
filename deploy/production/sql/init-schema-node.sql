@@ -92,13 +92,14 @@ CREATE TABLE IF NOT EXISTS turns (
 CREATE TABLE IF NOT EXISTS compliance_hits (
     id VARCHAR(64) PRIMARY KEY COMMENT '命中记录 ID',
     operator_id VARCHAR(64) NOT NULL COMMENT '触发的用户投影 ID',
-    session_id VARCHAR(64) NOT NULL COMMENT '触发所在会话 ID',
-    category VARCHAR(64) NOT NULL COMMENT '官方分类原始值，如 cyber / bio',
-    explanation TEXT NULL COMMENT '官方给出的拒答说明原文',
-    model VARCHAR(128) NULL COMMENT '该轮使用的模型名',
+    session_id VARCHAR(64) NOT NULL COMMENT '触发所在会话 ID，claude 是会话号 / codex 是 threadId',
+    engine VARCHAR(64) NOT NULL DEFAULT '' COMMENT '拒答来自哪个引擎：claude / codex；空串=补列之前写的老行，那时没记',
+    category VARCHAR(64) NOT NULL COMMENT '分类原始值，口径跟引擎走：claude 是 Anthropic 安全分类器的 cyber / bio 等，codex 是 app-server 回的结构化错误标识',
+    explanation TEXT NULL COMMENT '引擎给出的拒答说明原文',
+    model VARCHAR(128) NULL COMMENT '该轮使用的模型名；codex 协议不带模型名，那侧恒为空',
     created_at VARCHAR(32) NOT NULL COMMENT '命中时间',
     KEY idx_ch_op_created (operator_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='官方安全分类器拒答命中记录；不加外键，命中必须无条件落库';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='引擎侧安全策略拒答命中记录；不加外键，命中必须无条件落库';
 
 CREATE TABLE IF NOT EXISTS platform_settings (
     setting_key VARCHAR(128) PRIMARY KEY COMMENT '节点本地设置键',

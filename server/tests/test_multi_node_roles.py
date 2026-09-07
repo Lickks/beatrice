@@ -11,7 +11,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from awb_common.auth import authenticate
-from awb_node.app import _execution_node_readiness
+from awb_node.app import _engine_readiness, _execution_node_readiness
 from awb_cp.app import _control_plane_readiness, normalize_role, route_available
 from awb_node.agent import NodeAgent
 from awb_common.node_tokens import NodeTokenSigner, NodeTokenVerifier
@@ -80,6 +80,40 @@ class ReadinessTests(unittest.TestCase):
                 )
             self.assertFalse(ready)
             self.assertFalse(dependencies["claude_binary"])
+
+    def test_engine_readiness_reports_each_engine_separately(self) -> None:
+        """控制面靠心跳的 engines 分辨哪台节点能起 codex —— 两个引擎各判各的。"""
+        with tempfile.TemporaryDirectory() as td:
+            bundle = Path(td) / "cc-mgr.mjs"
+            bundle.write_text("x", encoding="utf-8")
+            settings = SimpleNamespace(cc_mgr_enabled=True, cc_mgr_bundle=bundle)
+            codex = Path(td) / "codex"
+            codex.write_text("x", encoding="utf-8")
+
+            # 两个引擎都装齐
+            with patch.dict(
+                os.environ,
+                {"AWB_CLAUDE_BIN": "claude-test", "AWB_CODEX_BIN": str(codex)},
+            ), patch("awb_node.app.shutil.which", return_value="/bin/claude-test"):
+                engines = _engine_readiness(settings)
+            self.assertEqual(
+                engines,
+                {
+                    "claude-code": {"ready": True, "missing": []},
+                    "codex": {"ready": True, "missing": []},
+                },
+            )
+
+            # 只缺 codex：Claude 仍然就绪，codex 明确报缺哪一项
+            with patch.dict(
+                os.environ,
+                {"AWB_CLAUDE_BIN": "claude-test", "AWB_CODEX_BIN": str(Path(td) / "nope")},
+            ), patch("awb_node.app.shutil.which", return_value=None):
+                engines = _engine_readiness(settings)
+            self.assertTrue(engines["claude-code"]["ready"] is False)
+            self.assertEqual(engines["claude-code"]["missing"], ["claude_binary"])
+            self.assertFalse(engines["codex"]["ready"])
+            self.assertEqual(engines["codex"]["missing"], ["codex_binary"])
 
 
 class RoleRoutingTests(unittest.TestCase):
@@ -208,6 +242,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             settings,
             snapshot=lambda: {"system": {"cpu": {"usage_percent": 10}}},
             subscription_status=lambda: {"ready": True},
+            engine_status=lambda: {"claude-code": {"ready": True, "missing": []}},
             live_sessions=lambda: [{"id": "sess-1", "status": "running"}],
             projection_upsert=lambda projection: projections.append(projection),
             transport=transport,
@@ -222,6 +257,10 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[0][1]["node_id"], "node-1")
         self.assertEqual(calls[0][1]["management_url"], "http://worker:8788")
         self.assertEqual(calls[1][1]["subscription"], {"ready": True})
+        # 心跳必须带每个引擎的就绪状态，否则控制面只看得到 Claude 的凭证。
+        self.assertEqual(
+            calls[1][1]["engines"], {"claude-code": {"ready": True, "missing": []}}
+        )
         self.assertEqual(calls[1][1]["live_sessions"][0]["id"], "sess-1")
         self.assertEqual(calls[1][2], "credential-1")
         self.assertEqual(len(projections), 2)
@@ -242,6 +281,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             settings,
             snapshot=lambda: {},
             subscription_status=lambda: {},
+            engine_status=lambda: {},
             live_sessions=lambda: [],
             projection_upsert=lambda projection: None,
             projection_reconcile=lambda active: reconciled.append(active),
@@ -280,6 +320,7 @@ class NodeAgentTests(unittest.IsolatedAsyncioTestCase):
             settings,
             snapshot=lambda: {},
             subscription_status=lambda: {},
+            engine_status=lambda: {},
             live_sessions=lambda: [],
             projection_upsert=upsert,
             projection_reconcile=lambda active: reconciled.append(active),

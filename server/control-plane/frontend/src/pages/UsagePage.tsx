@@ -44,6 +44,7 @@ type DailyRow = {
 };
 
 type ModelRow = {
+  engine: string;
   model: string;
   total_tokens: number;
   total_cost_usd: number;
@@ -311,23 +312,57 @@ function KpiCards({ totals }: { totals: Totals }) {
   );
 }
 
+const ENGINE_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
+
+function engineLabel(engine: string): string {
+  return ENGINE_LABELS[engine] || engine || "未记录引擎";
+}
+
+/** 按引擎汇总模型行——「这笔钱烧在哪个引擎上」的直接答案。 */
+function engineTotals(models: ModelRow[]) {
+  const byEngine = new Map<string, { engine: string; total_tokens: number; total_cost_usd: number }>();
+  for (const row of models) {
+    const entry = byEngine.get(row.engine) || {
+      engine: row.engine,
+      total_tokens: 0,
+      total_cost_usd: 0,
+    };
+    entry.total_tokens += row.total_tokens || 0;
+    entry.total_cost_usd += row.total_cost_usd || 0;
+    byEngine.set(row.engine, entry);
+  }
+  return [...byEngine.values()].sort((a, b) => b.total_tokens - a.total_tokens);
+}
+
 function ModelList({ models }: { models: ModelRow[] }) {
   const maxModel = Math.max(1, ...models.map((row) => row.total_tokens || 0));
+  const engines = engineTotals(models);
   return (
     <div className="panel">
       <h3>模型消耗</h3>
       {models.length ? (
-        <div className="rank-list">
-          {models.map((row) => (
-            <RankBar
-              key={row.model}
-              label={row.model}
-              sub={`${fmtExact(row.total_tokens)} tokens · ${fmtCost(row.total_cost_usd)} · ${row.turns || 0} turns`}
-              value={row.total_tokens}
-              max={maxModel}
-            />
-          ))}
-        </div>
+        <>
+          <div className="kpi-legend">
+            {engines.map((row) => (
+              <span className="kpi-legend-item" key={row.engine}>
+                {engineLabel(row.engine)}
+                <b>{fmt(row.total_tokens)}</b>
+                <em>{fmtCost(row.total_cost_usd)}</em>
+              </span>
+            ))}
+          </div>
+          <div className="rank-list">
+            {models.map((row) => (
+              <RankBar
+                key={`${row.engine}:${row.model}`}
+                label={row.model}
+                sub={`${engineLabel(row.engine)} · ${fmtExact(row.total_tokens)} tokens · ${fmtCost(row.total_cost_usd)} · ${row.turns || 0} turns`}
+                value={row.total_tokens}
+                max={maxModel}
+              />
+            ))}
+          </div>
+        </>
       ) : (
         <div className="empty">暂无模型用量</div>
       )}

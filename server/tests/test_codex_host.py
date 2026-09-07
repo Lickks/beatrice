@@ -751,99 +751,9 @@ def test_inner_ws_client_disables_permessage_deflate() -> None:
 # LAZY_CREATE_FAILED / thread/start failed，一条消息都发不出去）。真实路径由桌面侧
 # resolveAwbWorkspacePath 解出——那边知道 awb:// / ssh:// 各自对应哪个工作区。桥这边
 # 只管确认它没越界：不验等于让改过的客户端自己点名 cwd。
-
-
-def test_workdir_accepts_path_inside_operator_workspaces() -> None:
-    codex_host.assert_workdir_within_operator(
-        "/data/operators/x", "/data/operators/x/workspaces/default"
-    )
-    codex_host.assert_workdir_within_operator(
-        "/data/operators/x", "/data/operators/x/workspaces/proj/.cindy-worktrees/w1"
-    )
-
-
-def test_workdir_rejects_virtual_and_relative() -> None:
-    """awb:// / ssh:// 这类虚拟路径必须在桥这里就被挡下,而不是漏到 codex 那边报天书。"""
-    for bad in ("awb://default", "ssh://host/dir", "default", ""):
-        try:
-            codex_host.assert_workdir_within_operator("/data/operators/x", bad)
-        except CodexError as e:
-            assert e.code == "codex_workdir_unsupported", bad
-        else:  # pragma: no cover
-            raise AssertionError(f"应当拒绝: {bad!r}")
-
-
-def test_workdir_rejects_escape() -> None:
-    for bad in (
-        "/etc",
-        "/data/operators/other/workspaces/default",
-        "/data/operators/x/home/.xdt-server",
-        "/data/operators/x/workspaces/../home",
-    ):
-        try:
-            codex_host.assert_workdir_within_operator("/data/operators/x", bad)
-        except CodexError as e:
-            assert e.code == "codex_workdir_escape", bad
-        else:  # pragma: no cover
-            raise AssertionError(f"应当拒绝越界: {bad!r}")
-
-
-def test_check_frame_covers_cwd_and_workspace_roots() -> None:
-    # 按字段验、不按方法白名单验:turn/start 也带 cwd + runtimeWorkspaceRoots,
-    # thread/fork 也带。实测踩过「只覆盖 thread/start,turn/start 照样炸」。
-    for method in ("thread/start", "thread/resume", "thread/fork", "turn/start"):
-        ok: dict[str, Any] = {
-            "id": 2,
-            "method": method,
-            "params": {
-                "cwd": "/data/operators/x/workspaces/default",
-                "runtimeWorkspaceRoots": ["/data/operators/x/workspaces/default"],
-            },
-        }
-        assert codex_host.check_workdir_frame(ok, "/data/operators/x") is True
-
-        # runtimeWorkspaceRoots 也要验 —— 只验 cwd 会留一条把别处目录挂进沙箱的口子
-        bad: dict[str, Any] = {
-            "id": 2,
-            "method": method,
-            "params": {
-                "cwd": "/data/operators/x/workspaces/default",
-                "runtimeWorkspaceRoots": ["/etc"],
-            },
-        }
-        try:
-            codex_host.check_workdir_frame(bad, "/data/operators/x")
-        except CodexError as e:
-            assert e.code == "codex_workdir_escape"
-        else:  # pragma: no cover
-            raise AssertionError("runtimeWorkspaceRoots 越界应当被拒")
-
-
-def test_check_frame_leaves_pathless_frames_alone() -> None:
-    """不带路径字段的帧仍是纯中继(不因为方法名而误判)。"""
-    frame: dict[str, Any] = {"id": 3, "method": "turn/start", "params": {"threadId": "t"}}
-    assert codex_host.check_workdir_frame(frame, "/data/operators/x") is False
-    # 回给 codex 的 response 不带 method,也不该被当成请求验
-    resp: dict[str, Any] = {"id": 4, "result": {"decision": "accept"}}
-    assert codex_host.check_workdir_frame(resp, "/data/operators/x") is False
-
-
-def test_check_frame_covers_skills_list_nested_cwd() -> None:
-    """skills/list 的 cwds 与 perCwdExtraUserRoots[].cwd 也要验。"""
-    frame: dict[str, Any] = {
-        "id": 5,
-        "method": "skills/list",
-        "params": {
-            "cwds": ["/data/operators/x/workspaces/a"],
-            "perCwdExtraUserRoots": [{"cwd": "/etc", "extraUserRoots": []}],
-        },
-    }
-    try:
-        codex_host.check_workdir_frame(frame, "/data/operators/x")
-    except CodexError as e:
-        assert e.code == "codex_workdir_escape"
-    else:  # pragma: no cover
-        raise AssertionError("perCwdExtraUserRoots 里的越界 cwd 应当被拒")
+#
+# 门禁本身（含 codex 的字段集）的用例在 tests/test_workdir_guard.py，两座桥共用
+# 一份实现就共用一组用例；这里只留 codex 桥怎么把门禁的结果发回桌面。
 
 
 def test_bridge_answers_bad_workdir_with_rpc_error_not_disconnect() -> None:
@@ -948,7 +858,7 @@ def test_bridge_binary_frame_passes_workdir_gate() -> None:
     assert len(ws.sent) == 1
     reply = json.loads(ws.sent[0])
     assert reply["id"] == 7
-    assert reply["error"]["data"]["code"] == "codex_workdir_escape"
+    assert reply["error"]["data"]["code"] == "workdir_escape"
 
 
 def test_bridge_binary_frame_within_workspace_is_forwarded() -> None:

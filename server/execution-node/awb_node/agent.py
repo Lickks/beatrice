@@ -47,6 +47,7 @@ class NodeAgent:
         *,
         snapshot: Callable[[], dict[str, Any]],
         subscription_status: Callable[[], Any],
+        engine_status: Callable[[], dict[str, Any]],
         live_sessions: Callable[[], list[dict[str, Any]]],
         usage_overview: Callable[..., dict[str, Any]] | None = None,
         apply_runtime_config: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -58,6 +59,7 @@ class NodeAgent:
         self.settings = settings
         self.snapshot = snapshot
         self.subscription_status = subscription_status
+        self.engine_status = engine_status
         self.live_sessions = live_sessions
         self.usage_overview = usage_overview
         self.apply_runtime_config = apply_runtime_config
@@ -154,6 +156,9 @@ class NodeAgent:
             **self._identity(),
             "resources": self.snapshot(),
             "subscription": subscription,
+            # 每个引擎在本节点的就绪状态：{engine: {"ready": bool, "missing": [探针名]}}。
+            # subscription 只讲 Claude 的凭证，控制面靠 engines 才知道哪台节点能起 codex。
+            "engines": self.engine_status(),
             "live_sessions": self.live_sessions(),
             "config_revision": self.config_revision,
             "config_sync_status": self.config_sync_status,

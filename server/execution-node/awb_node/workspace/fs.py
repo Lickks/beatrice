@@ -20,6 +20,7 @@ from awb_common.ownership import (
     repair_ssh_tree_to_operator,
 )
 from awb_node.git.git_probe import drop_privileges_preexec, run_git
+from awb_node.session.workflow_progress import REMOTE_CLAUDE_CONFIG_SEGMENTS
 
 
 class FsError(Exception):
@@ -1026,23 +1027,50 @@ def _normalize_skill_scopes(scopes: list[str] | tuple[str, ...] | None) -> list[
     return out or ["user"]
 
 
-def list_claude_skills(
+#: 每个引擎的技能布局：``(引擎自己的目录名, 是否扫 slash 命令)``。
+#:
+#: ``commands`` 只属于 Claude —— 那是 Claude Code 的 slash 命令格式，codex 不认，
+#: 列给 codex 会话只会在技能面板里塞一堆点了跑不了的东西。``.agents/skills`` 是
+#: 两个引擎共享的目录（isolation 供给 codex-home 时把它软链了过去），所以两边都扫。
+_AGENT_SKILL_LAYOUT = {
+    "claude-code": (".claude", True),
+    "codex": (".codex", False),
+}
+
+
+def _agent_skill_layout(agent: str) -> tuple[str, bool]:
+    """引擎名 → 技能布局。缺参数 / 不认识一律报错，不给默认值。
+
+    给默认值的代价是静默的：codex 会话拿到一份 Claude 的技能目录，看起来"有技能"
+    但一个都跑不了，而调用方永远不知道自己漏传了参数。
+    """
+    layout = _AGENT_SKILL_LAYOUT.get(str(agent or "").strip())
+    if layout is None:
+        valid = " | ".join(sorted(_AGENT_SKILL_LAYOUT))
+        raise FsError(f"agent required, one of: {valid}", "skill_agent_invalid")
+    return layout
+
+
+def list_agent_skills(
     workspace_root: Path | None = None,
     *,
+    agent: str,
     personal_root: Path | None = None,
     home_dir: Path | None = None,
     scopes: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """
-    List Claude Code skills/commands for an AWB operator.
+    List one engine's skills/commands for an AWB operator.
 
     Default install/list surface is **personal** (operator HOME)::
 
-        <personal_root>/home/.claude/{skills,commands}
+        <personal_root>/home/<engine dir>/skills  +  <personal_root>/home/.agents/skills
 
     Optional project scope (workspace)::
 
-        <workspace>/.claude/{skills,commands}
+        <workspace>/<engine dir>/skills  +  <workspace>/.agents/skills
+
+    ``agent`` 决定引擎目录与要不要扫 slash 命令，见 ``_AGENT_SKILL_LAYOUT``。
 
     Scope values in results:
       - ``user``   — operator personal (maps to Claude/desktop palette ``global``)
@@ -1051,6 +1079,7 @@ def list_claude_skills(
     Merge order (later wins, matches local palette-scanner): user first, then
     project overwrites same name. Within one scope, skills overwrite commands.
     """
+    engine_dir, with_commands = _agent_skill_layout(agent)
     wanted = _normalize_skill_scopes(scopes)
     # If caller only asked for project but forgot workspace, still try user so
     # AWB sessions are never left with an empty personal catalog by accident.
@@ -1061,17 +1090,19 @@ def list_claude_skills(
     discovered: list[dict[str, Any]] = []
 
     if "user" in wanted and home is not None:
-        claude_home = home / ".claude"
-        # Personal skills: scan both Claude layout and shared agents layout.
-        discovered.extend(_scan_command_files(claude_home / "commands", "user"))
-        discovered.extend(_scan_skill_dirs(claude_home / "skills", "user"))
+        engine_home = home / engine_dir
+        # Personal skills: scan both the engine layout and the shared agents layout.
+        if with_commands:
+            discovered.extend(_scan_command_files(engine_home / "commands", "user"))
+        discovered.extend(_scan_skill_dirs(engine_home / "skills", "user"))
         discovered.extend(_scan_skill_dirs(home / ".agents" / "skills", "user"))
 
     if "project" in wanted and workspace_root is not None:
         root = Path(workspace_root).resolve()
-        claude_ws = root / ".claude"
-        discovered.extend(_scan_command_files(claude_ws / "commands", "project"))
-        discovered.extend(_scan_skill_dirs(claude_ws / "skills", "project"))
+        engine_ws = root / engine_dir
+        if with_commands:
+            discovered.extend(_scan_command_files(engine_ws / "commands", "project"))
+        discovered.extend(_scan_skill_dirs(engine_ws / "skills", "project"))
         discovered.extend(_scan_skill_dirs(root / ".agents" / "skills", "project"))
 
     # Later entries win (project over user; skill over command within push order).
@@ -1474,7 +1505,7 @@ def install_claude_skill_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
-    # Keep list_claude_skills dual-layout in sync.
+    # Keep list_agent_skills dual-layout in sync（也让 codex 侧看得见这个技能）。
     agents_dest = home / ".agents" / "skills" / skill_name
     try:
         if agents_dest.exists() or agents_dest.is_symlink():
@@ -1816,7 +1847,7 @@ def list_claude_plugins(
 
     ``plugins`` is the management catalog (directory import + official ledger).
     ``commands`` is the ``/`` palette catalog: enabled plugins' skills/commands.
-    This is intentionally separate from ``list_claude_skills``.
+    This is intentionally separate from ``list_agent_skills``.
     """
     home = _operator_home_dir(personal_root, home_dir)
     if home is None:
@@ -2032,9 +2063,13 @@ def set_claude_plugin_enabled(
     return {"name": plugin_name, "enabled": bool(enabled)}
 
 
+#: 技能面板能打开 / 编辑的个人目录。必须覆盖 ``list_agent_skills`` 会列出来的每一
+#: 处 —— 列得出来却打不开，用户看到的是"点了没反应"。``.codex/commands`` 不在其中：
+#: codex 没有 slash 命令这个概念，skill_list 也不列它。
 _PERSONAL_SKILL_PREFIXES = (
     ".claude/skills/",
     ".claude/commands/",
+    ".codex/skills/",
     ".agents/skills/",
 )
 
@@ -2270,81 +2305,117 @@ TRANSCRIPT_LIST_MAX_FILES = 2000
 TRANSCRIPT_READ_MAX_BYTES = 4 * 1024 * 1024
 
 
-def _claude_transcripts_root(
+#: ``$CODEX_HOME`` 相对 operator HOME 的落点，与 ``session/codex_host.py`` 的
+#: ``_CODEX_HOME_REL``（那份相对 personal_root，多一段 ``home``）同一处目录。
+_CODEX_HOME_SEGMENTS = (".xdt-server", "v1", "codex-home")
+
+#: 每个引擎的会话记录（transcript / rollout）目录，相对 operator HOME。
+#:
+#: Claude Code 写 ``<claude config dir>/projects/<slug>/<uuid>.jsonl``，子代理在
+#: ``<uuid>/subagents/*.jsonl``；codex 写 ``$CODEX_HOME/sessions/<年>/<月>/<日>/
+#: rollout-<日期>-<threadId>.jsonl``，归档的挪到 ``archived_sessions/`` 下同样形状
+#: （见 maker-core codex agent 的 findRolloutPath 与 codex-local-sessions）。所以
+#: codex 是两个根，不是一个。
+_AGENT_TRANSCRIPT_DIRS = {
+    "claude-code": ((*REMOTE_CLAUDE_CONFIG_SEGMENTS, "projects"),),
+    "codex": (
+        (*_CODEX_HOME_SEGMENTS, "sessions"),
+        (*_CODEX_HOME_SEGMENTS, "archived_sessions"),
+    ),
+}
+
+
+def _is_within(target: Path, root: Path) -> bool:
+    """``target`` 是否落在 ``root`` 里。root 还不存在时按字面路径比。"""
+    try:
+        target.relative_to(root.resolve() if root.exists() else root)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _agent_transcript_roots(
+    agent: str,
     home_dir: Path | str | None,
     personal_root: Path | str | None,
-) -> Path | None:
-    """``<operator home>/.xdt-server/v1/claude-home/projects``，不存在时 None。"""
-    from awb_node.session.workflow_progress import resolve_claude_config_dir
+) -> list[Path]:
+    """一个引擎的会话记录根目录们。operator HOME 取不到时返回空 list。
 
+    ``agent`` 缺失 / 不认识一律报错，不给默认值：默认成 claude 的话，codex 会话的
+    技能用量统计会静默地恒为 0，看起来像"没人用技能"而不是像一个 bug。
+    """
+    dirs = _AGENT_TRANSCRIPT_DIRS.get(str(agent or "").strip())
+    if dirs is None:
+        valid = " | ".join(sorted(_AGENT_TRANSCRIPT_DIRS))
+        raise FsError(f"agent required, one of: {valid}", "transcript_agent_invalid")
     home = _operator_home_dir(
         Path(personal_root) if personal_root is not None else None,
         Path(home_dir) if home_dir is not None else None,
     )
     if home is None:
-        return None
-    config_dir = resolve_claude_config_dir(home)
-    if config_dir is None:
-        return None
-    return config_dir / "projects"
+        return []
+    return [home.joinpath(*segments) for segments in dirs]
 
 
-def list_claude_transcripts(
+def list_agent_transcripts(
     *,
+    agent: str,
     home_dir: Path | str | None,
     personal_root: Path | str | None = None,
     since_ms: int = 0,
     max_files: int = TRANSCRIPT_LIST_MAX_FILES,
 ) -> dict[str, Any]:
-    """列出 operator 自己的 Claude 会话记录文件（skill 用量统计的样本源）。
+    """列出 operator 自己的某个引擎的会话记录文件（skill 用量统计的样本源）。
 
-    Claude Code 把每次会话写成 ``<config dir>/projects/<slug>/<uuid>.jsonl``，
-    子代理在 ``<uuid>/subagents/*.jsonl``。桌面的 skill 用量索引器要按
-    ``(path, size, mtime)`` 做增量，所以这里只返回元信息，不返回内容。
+    桌面的 skill 用量索引器要按 ``(path, size, mtime)`` 做增量，所以这里只返回
+    元信息，不返回内容。
 
-    可读范围钉死在 operator 自己 HOME 里的 ``claude-home/projects``：目录不存在
-    时返回空列表而不是报错（新 operator 还没跑过会话是常态）。
+    可读范围钉死在 operator 自己 HOME 里的引擎记录目录（见
+    ``_AGENT_TRANSCRIPT_DIRS``）：目录不存在时返回空列表而不是报错（新 operator
+    还没跑过会话是常态）。
     """
-    root = _claude_transcripts_root(home_dir, personal_root)
-    if root is None:
+    roots = _agent_transcript_roots(agent, home_dir, personal_root)
+    if not roots:
         raise FsError("operator home unavailable", "fs_path_forbidden")
-    if not root.is_dir():
-        return {"root": str(root), "files": [], "truncated": False}
 
     cap = max(1, min(int(max_files or TRANSCRIPT_LIST_MAX_FILES), TRANSCRIPT_LIST_MAX_FILES))
     floor_ms = max(0, int(since_ms or 0))
     files: list[dict[str, Any]] = []
     truncated = False
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if not Path(dirpath, d).is_symlink())
-        for name in sorted(filenames):
-            if not name.endswith(".jsonl"):
-                continue
-            target = Path(dirpath, name)
-            if target.is_symlink():
-                continue
-            try:
-                st = target.stat()
-            except OSError:
-                continue
-            if not stat.S_ISREG(st.st_mode):
-                continue
-            mtime_ms = int(st.st_mtime * 1000)
-            if floor_ms and mtime_ms < floor_ms:
-                continue
-            if len(files) >= cap:
-                truncated = True
+    for root in roots:
+        if truncated or not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if not Path(dirpath, d).is_symlink())
+            for name in sorted(filenames):
+                if not name.endswith(".jsonl"):
+                    continue
+                target = Path(dirpath, name)
+                if target.is_symlink():
+                    continue
+                try:
+                    st = target.stat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                mtime_ms = int(st.st_mtime * 1000)
+                if floor_ms and mtime_ms < floor_ms:
+                    continue
+                if len(files) >= cap:
+                    truncated = True
+                    break
+                files.append({"path": str(target), "size": st.st_size, "mtimeMs": mtime_ms})
+            if truncated:
                 break
-            files.append({"path": str(target), "size": st.st_size, "mtimeMs": mtime_ms})
-        if truncated:
-            break
     files.sort(key=lambda item: item["mtimeMs"], reverse=True)
-    return {"root": str(root), "files": files, "truncated": truncated}
+    return {"roots": [str(r) for r in roots], "files": files, "truncated": truncated}
 
 
-def read_claude_transcript(
+def read_agent_transcript(
     abs_path: str,
     *,
+    agent: str,
     home_dir: Path | str | None,
     personal_root: Path | str | None = None,
     offset: int = 0,
@@ -2356,9 +2427,9 @@ def read_claude_transcript(
     返回的内容按最后一个换行截断，``nextOffset`` 指向下一次的起点，保证客户端
     永远拿到整行、不会把半行喂给解析器。
 
-    可读范围与 :func:`list_claude_transcripts` 相同：必须是 operator 自己
-    ``claude-home/projects`` 下的 ``.jsonl`` 常规文件，形状不符一律
-    ``fs_path_forbidden``，不构成任意文件读取。文件不存在返回 ``None``。
+    可读范围与 :func:`list_agent_transcripts` 相同：必须是 operator 自己该引擎
+    记录目录下的 ``.jsonl`` 常规文件，形状不符一律 ``fs_path_forbidden``，不构成
+    任意文件读取。文件不存在返回 ``None``。
 
     ``offset`` 大于当前大小说明文件被重写/轮转过，此时从 0 重读并置
     ``reset=True``，让桌面丢掉该文件的旧解析结果。
@@ -2366,8 +2437,8 @@ def read_claude_transcript(
     raw = str(abs_path or "").strip()
     if not raw:
         raise FsError("path required", "bad_params")
-    root = _claude_transcripts_root(home_dir, personal_root)
-    if root is None:
+    roots = _agent_transcript_roots(agent, home_dir, personal_root)
+    if not roots:
         raise FsError("operator home unavailable", "fs_path_forbidden")
 
     target = Path(raw)
@@ -2377,10 +2448,8 @@ def read_claude_transcript(
         target = target.resolve()
     except OSError as e:
         raise FsError("path not resolvable", "fs_path_invalid") from e
-    try:
-        target.relative_to(root.resolve() if root.exists() else root)
-    except ValueError as e:
-        raise FsError("path escapes claude transcripts root", "fs_path_escape") from e
+    if not any(_is_within(target, root) for root in roots):
+        raise FsError("path escapes agent transcripts root", "fs_path_escape")
     if target.suffix != ".jsonl":
         raise FsError("not a transcript file", "fs_path_forbidden")
     if personal_root is not None:
