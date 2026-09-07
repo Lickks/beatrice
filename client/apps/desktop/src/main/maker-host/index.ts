@@ -33,7 +33,12 @@ import type { LiziMcpProvider } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider, type OrcaBridgeMcpDeps } from '@cindy/orca-workflow';
 import { LspServerPool, type IOSSimulatorMcpCallContext } from '@cindy/mcps';
 
-import { isAwbBackedSession, isAwbBackedWorkdir, isAwbRemoteHostId } from '../../shared/awbProfile.js';
+import {
+  isAwbBackedSession,
+  isAwbBackedWorkdir,
+  isAwbRemoteHostId,
+  reconstructSshProjectWorkingDir,
+} from '../../shared/awbProfile.js';
 import { createMessage } from '../localDb/ipc/messages.js';
 import { getWorkerLink, updateWorkerStatus } from '../localDb/orcaTeamStore.js';
 import { cleanupSessionTempAttachments } from '../maker-ipc/normalizeAttachments.js';
@@ -1146,7 +1151,6 @@ export function getMaker(): Maker {
         // Everything above the transport is the standard cc-mgr protocol:
         // canUseTool → approval/request reverse-RPC → desktop interactionRouter.
         const { isAwbRemoteHostId } = await import('../awb/chatTransport.js');
-        const { reconstructSshProjectWorkingDir } = await import('../../shared/awbProfile.js');
         const startCwd =
           startParams && typeof startParams === 'object'
             ? (startParams as { cwd?: unknown }).cwd
@@ -1715,12 +1719,17 @@ export function getMaker(): Maker {
           workingDir,
           makerMemoryEnabled,
         }) => {
-          if (!isAwbBackedSession(workingDir, remoteHostId)) {
+          // 老会话行把远端路径存成裸的 `/srv/app` 加真实 ssh host id,没有 ssh://
+          // 前缀。Claude 侧在 remoteCcQueryFactory 里做同一次重建;codex 不做的话这个
+          // 裸路径会被当成桌面本机路径:ssh_target 绑不上、scratch 工作区名也解析成
+          // 路径最后一段,两台机器上的同名目录还会撞成同一个工作区。
+          const cwd = reconstructSshProjectWorkingDir(workingDir, remoteHostId) ?? workingDir;
+          if (!isAwbBackedSession(cwd, remoteHostId)) {
             throw new Error(
               `prepareRemoteCodexSession called for a non-AWB-backed session (remoteHostId="${remoteHostId}", workingDir="${workingDir}")`,
             );
           }
-          return openAwbCodexSession({ sessionId, workingDir, makerMemoryEnabled });
+          return openAwbCodexSession({ sessionId, workingDir: cwd, makerMemoryEnabled });
         },
       });
 

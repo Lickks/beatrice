@@ -1,0 +1,162 @@
+/**
+ * `openAwbCcQueryFactory` —— Claude 自己的 AWB 会话入口。
+ *
+ * Codex 的对等函数 `openAwbCodexSession` 早有 `awb://` / `ssh://` 双覆盖，Claude 这侧
+ * 一直是零测试。这里按同一口径钉住四件事，两种前缀各走一遍：
+ *   1. 交给 daemon 的 cwd 是 Server 上的真实绝对路径，不是桌面口径的逻辑路径
+ *   2. `ssh://` 项目要绑 ssh_target、要注入「文件在远程主机上」的系统提示；
+ *      `awb://` 工作区两样都不做
+ *   3. 桌面的鉴权 env 一个都不能过去（AWB 的网关配置在 Server 容器里）
+ *   4. beatrice_ssh / beatrice_issue 两个 MCP 无条件注入
+ *
+ * 只 mock 网络与 Electron 侧，路径解析用真实实现（同 awb-workspace-path.test.ts）。
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const rpc = vi.fn();
+const openAwbCcManagerSession = vi.fn();
+
+vi.mock('../../awb/store.js', () => ({
+  readAwbSessionCredentials: () => ({
+    nodeUrl: 'http://node.example',
+    nodeAccessToken: 'token-1',
+    nodeId: 'node-1',
+    operator: 'marcus',
+  }),
+}));
+
+vi.mock('../../awb/controlPlane.js', () => ({
+  createAwbNodeClient: () => ({ rpc }),
+}));
+
+vi.mock('../../awb/fsBridge.js', async () => {
+  const profile = await vi.importActual<typeof import('../../../shared/awbProfile.js')>(
+    '../../../shared/awbProfile.js',
+  );
+  return {
+    parseAwbWorkdir: profile.parseAwbWorkdir,
+    parseAwbWorkdirParts: profile.parseAwbWorkdirParts,
+    awbEnsureWorkspaceNamed: vi.fn(async () => ({ name: 'ok' })),
+    awbListPlugins: vi.fn(async () => ({ plugins: [] })),
+  };
+});
+
+vi.mock('../../awb/ccBridge.js', () => ({ openAwbCcManagerSession }));
+vi.mock('../../awb/modelCatalogSnapshot.js', () => ({ recordAwbModelCatalog: vi.fn() }));
+vi.mock('../../mcp-integrations/desktopMcpProxy.js', () => ({
+  disposeDesktopMcpProxySession: vi.fn(),
+  handleDesktopMcpProxy: vi.fn(),
+  isDesktopMcpProxyEnabled: vi.fn(() => false),
+}));
+vi.mock('../../logger.js', () => ({
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+}));
+
+type StartParams = {
+  cwd?: string;
+  env?: Record<string, string>;
+  systemPrompt?: unknown;
+  mcpServers?: Record<string, unknown>;
+};
+
+function rpcRouter(workspacePath: string) {
+  return async (method: string) => {
+    if (method === 'workspace_get') return { path: workspacePath };
+    if (method === 'agent_capabilities') return { claude_bin: '/usr/bin/claude' };
+    if (method === 'model_list') return { models: [] };
+    if (method === 'ssh_target_set') return { ok: true };
+    return {};
+  };
+}
+
+async function openSession(cwd: string, workspacePath: string): Promise<StartParams> {
+  rpc.mockImplementation(rpcRouter(workspacePath));
+  openAwbCcManagerSession.mockResolvedValue({
+    remoteQuery: {},
+    dispose: vi.fn(async () => {}),
+  });
+  const { openAwbCcQueryFactory } = await import('../awb-cc.js');
+  await openAwbCcQueryFactory({
+    sessionId: 'sess-1',
+    startParams: {
+      cwd,
+      model: 'claude-opus-4-6',
+      env: {
+        // 桌面鉴权:一个都不能过去
+        ANTHROPIC_API_KEY: 'sk-desktop',
+        CLAUDE_CODE_OAUTH_TOKEN: 'oauth-desktop',
+        ANTHROPIC_BASE_URL: 'http://desktop.invalid',
+        CLAUDE_CONFIG_DIR: '/home/dev/.claude',
+        // 非鉴权的 host 策略:必须留下
+        CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
+      },
+      systemPrompt: 'BASE PROMPT',
+    },
+  });
+  return openAwbCcManagerSession.mock.calls.at(-1)?.[0]?.startParams as StartParams;
+}
+
+beforeEach(() => {
+  rpc.mockReset();
+  openAwbCcManagerSession.mockReset();
+});
+
+describe('openAwbCcQueryFactory', () => {
+  it('awb:// 工作区:cwd 换成 Server 真实路径,不绑 ssh_target、不加远程主机提示', async () => {
+    const startParams = await openSession(
+      'awb://myws',
+      '/data/operators/marcus/workspaces/myws',
+    );
+
+    expect(startParams.cwd).toBe('/data/operators/marcus/workspaces/myws');
+    expect(rpc.mock.calls.map((c) => c[0])).not.toContain('ssh_target_set');
+    expect(startParams.systemPrompt).toBe('BASE PROMPT');
+  });
+
+  it('ssh:// 项目:cwd 落到 scratch 工作区,绑 ssh_target,并注入远程主机提示', async () => {
+    const startParams = await openSession(
+      'ssh://web-1/srv/app',
+      '/data/operators/marcus/workspaces/ssh-web-1-srv-app',
+    );
+
+    expect(startParams.cwd).toBe('/data/operators/marcus/workspaces/ssh-web-1-srv-app');
+    const bind = rpc.mock.calls.find((c) => c[0] === 'ssh_target_set');
+    expect(bind?.[1]).toEqual({ session_id: 'sess-1', host: 'web-1', cwd: '/srv/app' });
+    // 提示必须说清「你自己的 Read/Write 改不到本项目文件」——这正是静默改错地方的来源
+    expect(String(startParams.systemPrompt)).toContain('BASE PROMPT');
+    expect(String(startParams.systemPrompt)).toContain('web-1');
+    expect(String(startParams.systemPrompt)).toContain('beatrice_ssh');
+  });
+
+  it('两种前缀都不把桌面鉴权 env 传给 daemon,非鉴权策略保留', async () => {
+    for (const [cwd, path] of [
+      ['awb://myws', '/data/operators/marcus/workspaces/myws'],
+      ['ssh://web-1/srv/app', '/data/operators/marcus/workspaces/ssh-web-1-srv-app'],
+    ] as const) {
+      const startParams = await openSession(cwd, path);
+      const env = startParams.env ?? {};
+      for (const key of [
+        'ANTHROPIC_API_KEY',
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'ANTHROPIC_BASE_URL',
+        'CLAUDE_CONFIG_DIR',
+      ]) {
+        expect(env).not.toHaveProperty(key);
+      }
+      expect(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe('1');
+    }
+  });
+
+  it('两种前缀都注入 beatrice_ssh 与 beatrice_issue', async () => {
+    for (const [cwd, path] of [
+      ['awb://myws', '/data/operators/marcus/workspaces/myws'],
+      ['ssh://web-1/srv/app', '/data/operators/marcus/workspaces/ssh-web-1-srv-app'],
+    ] as const) {
+      const startParams = await openSession(cwd, path);
+      const servers = startParams.mcpServers ?? {};
+      expect(Object.keys(servers)).toContain('beatrice_ssh');
+      expect(Object.keys(servers)).toContain('beatrice_issue');
+    }
+  });
+});
