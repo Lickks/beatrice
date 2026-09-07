@@ -122,7 +122,12 @@ describe('maker SEND transaction', () => {
       outcome: { kind: 'session-dispatch', source: 'maker-ipc', dispatched: true },
     });
 
-    expect(deps.ensureRemoteReadyForSessionStart).toHaveBeenCalledWith({ session, createOpts: undefined });
+    // sessionId 必须原样递下去:AWB 的会话绑定只认它,漏了就静默不绑。
+    expect(deps.ensureRemoteReadyForSessionStart).toHaveBeenCalledWith({
+      session,
+      createOpts: undefined,
+      sessionId: 'session-1',
+    });
     expect(deps.prepareSendUserMessage).toHaveBeenCalledWith('session-1', { type: 'user', content: 'hello' });
     expect(session.send).toHaveBeenCalledWith(
       { type: 'user', content: 'hello' },
@@ -974,6 +979,7 @@ describe('maker SEND transaction', () => {
     expect(deps.ensureRemoteReadyForSessionStart).toHaveBeenCalledWith({
       session: undefined,
       createOpts: undefined,
+      sessionId: 'missing-session',
     });
     expect(deps.bootstrapSession).not.toHaveBeenCalled();
   });

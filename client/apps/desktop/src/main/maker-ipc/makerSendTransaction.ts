@@ -117,6 +117,7 @@ export interface MakerSendTransactionDeps {
   ensureRemoteReadyForSessionStart(params: {
     session?: { agentKind: AgentKind; remoteHostId: string | null } | null;
     createOpts?: unknown;
+    sessionId?: string | null;
   }): Promise<void>;
   checkWorkDirExists(
     sessionId: string,
@@ -620,7 +621,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (sess?.isTurnRunning()) {
         throwIpcError('SESSION_RUNNING', `Session ${sessionId} is already running a turn`);
       }
-      await deps.ensureRemoteReadyForSessionStart({ session: sess, createOpts });
+      // sessionId 必须显式带上:live 快照与 createOpts 都不保证有 id,而 AWB 的
+      // 会话绑定只认它。
+      await deps.ensureRemoteReadyForSessionStart({ session: sess, createOpts, sessionId });
 
       if (sess) {
         const ok = await deps.checkWorkDirExists(

@@ -7290,8 +7290,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   async function ensureRemoteReadyForSessionStart(params: {
     session?: { agentKind: AgentKind; remoteHostId: string | null } | null;
     createOpts?: unknown;
+    /**
+     * 调用方已知的会话号。live send 的 `session` 快照与 send 传来的 createOpts
+     * 都不一定带 id,而 AWB 绑定非它不可 —— 拿不到就静默不绑,后果是管理端看不到
+     * 这条会话、compact 没有 resume_id、用量落进 usage: 记账桶。
+     */
+    sessionId?: string | null;
   }): Promise<{ remoteCodexDaemonRebootstrapped: true } | void> {
     const { session, createOpts } = params;
+    const callerSessionId =
+      typeof params.sessionId === 'string' && params.sessionId ? params.sessionId : null;
     // Remote SSH auto-reconnect 前置: 拿 host 是否要联网在 maker-core 之前确定,
     // 避免 remote transport hook 同步抛 "not found in pool"。ensureRemoteHostReady
     // 是幂等的, 已 ready 直接返回。
@@ -7340,8 +7348,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           (createOpts && typeof createOpts === 'object'
             ? (createOpts as { agentKind?: unknown }).agentKind
             : undefined) ??
-          (typeof sessionIdForLookup === 'string' && sessionIdForLookup
-            ? getSessionDbAgentKind(sessionIdForLookup)
+          (callerSessionId ?? (typeof sessionIdForLookup === 'string' ? sessionIdForLookup : null)
+            ? getSessionDbAgentKind(
+                callerSessionId ?? (sessionIdForLookup as string),
+              )
             : null)) === 'codex'
           ? 'codex'
           : 'claude';
@@ -7393,6 +7403,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // the desktop session to a durable Server session.
       {
         const sessionIdForAttach =
+          callerSessionId ??
           (session as { id?: string } | null | undefined)?.id ??
           (createOpts && typeof createOpts === 'object'
             ? (createOpts as { id?: unknown }).id
