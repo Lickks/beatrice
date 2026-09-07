@@ -385,10 +385,23 @@ export async function clearCodexAuthBoundaryStateBeforeLogin(
  * Windows: 用 icacls 把文件权限收紧为"仅当前用户 Full"。
  * 失败仅 stderr 告警, 不抛 —— userData ACL + 0o600 已经是双保险, icacls 是第三道。
  */
+export function resolveWindowsAclPrincipal(
+  env: Partial<Pick<NodeJS.ProcessEnv, 'USERDOMAIN' | 'USERNAME'>> = process.env,
+  fallbackUsername = os.userInfo().username,
+): string {
+  const username = env.USERNAME?.trim() || fallbackUsername.trim();
+  const domain = env.USERDOMAIN?.trim();
+  if (!domain || username.includes('\\') || username.includes('@')) return username;
+  return `${domain}\\${username}`;
+}
+
 async function tightenAclWindows(file: string): Promise<void> {
-  const username = process.env.USERNAME ?? os.userInfo().username;
+  const principal = resolveWindowsAclPrincipal();
   try {
-    await execFileP('icacls', [file, '/inheritance:r', '/grant:r', `${username}:F`]);
+    // 先落当前用户的显式 ACE，再移除继承。若 principal 解析失败，第一步会失败，
+    // 文件仍保留原继承权限，不能出现“收紧失败反而把当前用户锁在门外”的半提交状态。
+    await execFileP('icacls', [file, '/grant:r', `${principal}:F`]);
+    await execFileP('icacls', [file, '/inheritance:r']);
   } catch (err) {
     credPathLog.warn('icacls failed', { file, error: (err as Error).message });
   }
@@ -962,6 +975,33 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
 
   /** reconcile 真正的执行体 —— 只经由 reconcileWithSystemCodex(AfterLogin) 调用, 不直接对外。 */
   private async runReconcileWithSystemCodex(): Promise<void> {
+    // dev 沙箱凭证隔离(XDT_ISOLATED_AUTH=1,仅非 packaged 生效):完全不与本机
+    // ~/.codex 协调 —— 不建共享硬链;当前 auth.json 若已是与系统文件同 inode 的
+    // 硬链,解除本沙箱这一端(系统文件与其它实例的链接不受影响),让沙箱回到
+    // 未登录、之后的登录写独立文件。背景:共享硬链下沙箱内登录/登出会改写
+    // 正式实例与本机 CLI 共用的凭证(2026-08-13 Chris 实测:沙箱一登录,本机
+    // OAuth 全被退登),隔离沙箱要可安全测登录必须掐掉这条共享。
+    if (!app.isPackaged && process.env.XDT_ISOLATED_AUTH === '1') {
+      const isolatedMyAuth = path.join(this.codexHome, 'auth.json');
+      const isolatedSystemAuth = getSystemCodexAuthPath();
+      try {
+        if (existsSync(isolatedMyAuth) && existsSync(isolatedSystemAuth)) {
+          const [sysStat, myStat] = await Promise.all([
+            fsp.stat(isolatedSystemAuth),
+            fsp.stat(isolatedMyAuth),
+          ]);
+          if (sysStat.ino === myStat.ino && sysStat.dev === myStat.dev) {
+            await fsp.unlink(isolatedMyAuth);
+            log.info('isolated-auth: detached shared codex auth hardlink for this sandbox');
+          }
+        }
+      } catch (err) {
+        log.warn('isolated-auth: failed to detach shared codex auth hardlink', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
     this.ensureInvalidationMarkerLoaded();
     if (this.suppressSystemCodexReconcile) {
       const marker = readInvalidatedSystemCodexAuthMarker(this.codexHome);
@@ -1299,7 +1339,7 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
   /**
    * A successful account-level RPC proves only the credential captured before that RPC. Compare
    * the proof again before mutating the durable recovery boundary so a late response cannot clear
-   * a newer login, invalidation or Beatrice owner. Persistence failures are fail-soft for the usage
+   * a newer login, invalidation or Cindy owner. Persistence failures are fail-soft for the usage
    * read but fail-closed for recovery: the pending reason remains authoritative.
    */
   private confirmRecoveryVerified(proof: CodexRecoveryVerificationProof): boolean {
@@ -1627,7 +1667,7 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
       this.oauthInvalidatedReason ?? this.oauthRecoveryRequiredReason;
     const finalizedCredentialScope = detectFinalizedCodexLoginCredentialScope(this.codexHome);
     // marker 写盘失败时内存 suppress 是唯一安全边界。登录成功不能因为磁盘上恰好没有
-    // marker 就自动把同账号系统 token 链回来，覆盖刚拿到的 Beatrice 凭证。
+    // marker 就自动把同账号系统 token 链回来，覆盖刚拿到的 Cindy 凭证。
     const missingMarkerFailClosed =
       this.suppressSystemCodexReconcile &&
       readInvalidatedSystemCodexAuthMarker(this.codexHome) === null;
@@ -1635,7 +1675,7 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
       priorRecoveryRequiredReason ?? (missingMarkerFailClosed ? 'token_revoked' : null);
     if (missingMarkerFailClosed) {
       // 不记录新 local auth 的 fingerprint：这份 sentinel 只挡系统回灌，不能把刚登录成功的
-      // Beatrice token 自己也标成失效。来源改为 unknown，因为 marker IO 失败后已无法证明这次
+      // Cindy token 自己也标成失效。来源改为 unknown，因为 marker IO 失败后已无法证明这次
       // 新凭证仍与原系统登录共享。
       const restored = writeInvalidatedSystemCodexAuthMarker(
         this.codexHome,
@@ -1881,7 +1921,7 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
       }
     }
     // 只有用户显式登出才留下跨 provider 的 revoked 标记。服务端 token invalidation 只是
-    // 清掉当前坏凭证，不能阻止用户在 ChatGPT App 重新登录后被 Beatrice 自动认领。
+    // 清掉当前坏凭证，不能阻止用户在 ChatGPT App 重新登录后被 Cindy 自动认领。
     try {
       unbindNativeProviderAuth(
         'openai',
@@ -2033,7 +2073,7 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
       (!existsSync(localAuthPath) || shouldSuppressLocalCodexAuth(this.codexHome, localAuthPath))
     ) {
       // 显式 logout 已经完成后，旧 host/request 的迟到 401 不能重新弹“请登录”。新一次
-      // Beatrice 登录会写入不同的 local auth，届时 shouldSuppressLocal=false，真实的新凭证
+      // Cindy 登录会写入不同的 local auth，届时 shouldSuppressLocal=false，真实的新凭证
       // invalidation 仍会正常进入下面的收口。
       log.info('ignoring stale Codex invalidation after explicit disconnect', { reason });
       return;
@@ -2069,7 +2109,7 @@ export class DesktopCodexAuthAdapter implements AuthAdapter {
       try {
         // Without the fingerprint marker we cannot safely auto-claim a future system credential:
         // persist the existing provider revocation as a coarser cross-restart boundary instead.
-        // Recovery then requires an explicit Beatrice login, so the user-facing source becomes unknown.
+        // Recovery then requires an explicit Cindy login, so the user-facing source becomes unknown.
         unbindNativeProviderAuth('openai', { revoked: true });
         durableFallbackCommitted = isNativeProviderAuthRevoked('openai');
         if (durableFallbackCommitted) {
