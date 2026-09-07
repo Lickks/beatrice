@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "contentByLocale": {
     "zh-CN": {
-      "intro": "本次更新带来文件内容搜索、中文聊天记录搜索和服务器项目上传，并修了动不动断线、第一条消息卡住、文件名被改掉这些问题。",
+      "intro": "本次更新带来文件内容搜索、中文聊天记录搜索和服务器项目上传，并修了服务器项目对话断片、动不动断线、第一条消息卡住、文件名被改掉这些问题。",
       "topics": [
         {
           "id": "file-search",
@@ -30,6 +30,13 @@
           "emoji": "🖥️",
           "title": "服务器项目可以上传文件",
           "text": "服务器项目的文件树能直接往里面传文件。远端读写、搜索、建文件夹也补齐了，改文件时不会轻易把整份盖掉。",
+          "contributors": ["Marcus"]
+        },
+        {
+          "id": "ssh-context",
+          "emoji": "🧵",
+          "title": "服务器项目的对话不会再断片",
+          "text": "隔一段时间回来接着聊，它有时候已经把前面说过的忘光了，之前定下来的结论要重新讲一遍。现在会接着原来那条对话往下走。只有服务器项目会碰到这个问题，普通项目不受影响。",
           "contributors": ["Marcus"]
         },
         {
@@ -133,7 +140,7 @@
       ]
     },
     "en": {
-      "intro": "This release brings search inside project files, working Chinese chat search, and uploads into server projects, plus fixes for surprise disconnects, a stuck first bubble, and files that lost their names.",
+      "intro": "This release brings search inside project files, working Chinese chat search, and uploads into server projects, plus fixes for server-project chats losing their context, surprise disconnects, a stuck first bubble, and files that lost their names.",
       "topics": [
         {
           "id": "file-search",
@@ -161,6 +168,13 @@
           "emoji": "🖥️",
           "title": "Upload into a server project",
           "text": "The file tree on a server project can take uploads. Remote read, write, search, and creating folders are filled in, without casually overwriting a whole file.",
+          "contributors": ["Marcus"]
+        },
+        {
+          "id": "ssh-context",
+          "emoji": "🧵",
+          "title": "Server-project chats keep their context",
+          "text": "Coming back to a server-project chat after a break could start it from scratch, with everything you had already settled forgotten. It now picks up the same conversation. Only server projects were affected.",
           "contributors": ["Marcus"]
         },
         {
