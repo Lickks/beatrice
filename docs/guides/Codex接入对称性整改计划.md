@@ -269,6 +269,7 @@ S2 与 S8 拥有的文件同时出现在 §3.5（上游追平）与 §3.6（功�
 - [ ] 逐条列出新增测试名称及其覆盖的前缀（`awb://` / `ssh://`）
 - [ ] `git diff --stat server/shared/awb_common/store.py` —— 若因 #24 有改动，确认 `init-schema-node.sql` 同步且补了 ALTER
 - [ ] 本机 lab 走查 `Codex接入方案.md` §10.2 八步，AWB 与 SSH 项目各一遍
+- [ ] §9 的端到端覆盖矩阵已填满，`awb://` 与 `ssh://` 两列都有观察结果
 
 ---
 
@@ -281,4 +282,107 @@ S2 与 S8 拥有的文件同时出现在 §3.5（上游追平）与 §3.6（功�
 
 1. `agents/codex/index.ts` 三方合并中，我方 412 行 AWB 适配的逐条去向（保留 / 被上游覆盖 / 需重写）
 2. 每条新增测试的名称与它覆盖的前缀
-3. 未修复项清单，每条给原因与触发的约束条款
+3. §9 的端到端覆盖矩阵（完整，不折叠）
+4. 未修复项清单，每条给原因与触发的约束条款
+
+---
+
+## 9. 端到端验收规程（强制，每个 goal 都要走完）
+
+### 9.0 为什么单测不够
+
+实测教训两条，都发生在本仓：
+
+- codex 会话在 AWB 下**一条消息都发不出去**（`awb://default` 当路径直传给 app-server），单测全绿，只有从桌面端真发一条消息才暴露
+- SSH 项目的自动化任务 fire 成功、工作区解析正确、`status: success` —— 但那个任务只 echo 了一下路径，**没调用任何工具**，所以没碰到工具面的洞
+
+**判据：验收动作必须真的走到被改动的那条代码路径上。**「测试通过」「任务 fire 成功」「smoke 绿了」都不算数。
+
+### 9.1 在哪跑
+
+- 代码改在**远程**（`Bash` 工具所在的 Linux）
+- **跑起来的东西全在用户本机 Windows**：`D:\Document\项目管理系统\beatrice`，走 `host_exec`。桌面客户端、lab 的四个 Docker 容器（CP `8788`、节点 `8789`/`8790`、MySQL `3306`）都在那儿
+- 远程**没装 docker**，起不了 lab；**禁止在远程起 Electron**
+
+所以顺序是 **改完 → commit → push → 本机拉 → 重建 → 走查**。E2E 发现问题 → **回远程改 → 再 push → 本机再拉 → 再验**。
+
+**不要在用户机器上直接改代码。**
+
+### 9.2 同步到本机
+
+```bash
+# 远程
+git push origin Beatrice
+
+# 本机（host_exec，cwd = D:\Document\项目管理系统\beatrice）
+git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
+```
+
+本机有未提交改动导致 `pull` 失败 → **停下来问用户**，不要 `reset --hard` / `stash` / 强拉。
+
+### 9.3 重建
+
+改了什么就重建什么，`restart` 对 Server 不生效（代码是打进镜像的）：
+
+| 改动面 | 重建动作 |
+|---|---|
+| `server/**` | `docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.lab up --build -d`（只改 server 时 pip 层命中缓存，约 1–3 分钟） |
+| `server/control-plane/frontend/` | 同上；验证强刷 `http://127.0.0.1:8788/admin/`，确认静态资源 hash 变化 |
+| `client/apps/desktop/**`、被 desktop 引用的 `client/packages/**` | 杀 electron → 清 Vite 缓存 → 重起 dev（见下） |
+
+起 dev 前先确认 lab 通：`curl http://127.0.0.1:8788/health`。
+
+重起客户端三步，缺一不可：
+
+1. `taskkill /F /IM electron.exe /T`（`shell: 'gitbash'` 时双斜杠 `//F //IM //T`）。**绝不能杀 `Beatrice.exe`** —— 那是用户正在用的发行版，也是 `host_exec` 的通道，杀掉就再也够不到用户机器
+2. **每次都清** `client/apps/desktop/.vite` 与 `client/apps/desktop/node_modules/.vite`，不要等报错才清
+3. 在 `client` 目录起（`shell: 'gitbash'`）：
+
+```bash
+XDT_ISOLATED=1 XDT_ISOLATED_NAME=dev \
+AWB_PRODUCT_MODE=1 AWB_CONTROL_PLANE_URL=http://127.0.0.1:8788 \
+pnpm --filter desktop run dev
+```
+
+等日志刷出 `registering maker:* IPC handlers` 那批行再开始验。控制台出现 `Failed to fetch dynamically imported module`、`chunk-*.js` 404、`Cannot find module './chatTransport-xxxx.js'` 都是同一类 Vite 旧缓存，回第 2 步重来，不要半热更硬撑。
+
+### 9.4 覆盖矩阵（每个 goal 必须填满）
+
+对本 goal 改动的**每一条**给一行：
+
+| 条目 | 触发路径（怎么走到这行代码） | AWB 项目观察结果 | SSH 项目观察结果 | 证据 |
+|---|---|---|---|---|
+
+规则：
+
+- **`awb://` 与 `ssh://` 两列都必须填。** CLAUDE.md 硬约束：只在 AWB 项目验过不算验完
+- 「不适用」要写明理由，不能留空
+- **触发路径**要具体到「点了哪个按钮 / 发了什么消息 / 调了哪个工具」。写不出触发路径，说明这条根本没被验到
+- **证据** = 界面观察描述 / 日志片段 / Server 工作区里的文件内容 / 数据库行 / RPC 返回值。**不接受「应该可以」「逻辑上没问题」**
+
+### 9.5 基线走查（无论改了什么都要走一遍）
+
+`Codex接入方案.md` §10.2 八步，**AWB 项目与 SSH 项目各一遍**：
+
+1. 新建对话 → 引擎选 Codex → 选工作区
+2. 模型下拉有真实列表，不是空的
+3. 权限档是 codex 那套（approval / sandbox），**不是** Claude 的 `ask / acceptEdits / auto / bypassPermissions`
+4. 发一条消息 → **真出字**
+5. 让它读写工作区文件 → 去 Server 工作区确认文件真的落了
+6. 触发一次需要审批的操作 → 审批卡弹出、点了生效
+7. 关掉会话重开 → 能 resume，历史还在
+8. 管理端看用量 → 这一轮消耗记上了
+
+SSH 项目那遍额外验：文件落在 Server 的 scratch 工作区，**操作远程机器走 `beatrice_ssh` 工具**。
+
+再加 §10.4 五处「仍不该看到 Codex」逐个确认（`codex login` 引导、「同步登录态」按钮、本机用量直连、子代理默认模型节、项目右键同步 Codex 任务）。
+
+### 9.6 收尾回归
+
+E2E 走完后回远程跑一次回归并贴汇总行：
+
+- `cd server && python -m pytest`（排除 8 个需 MySQL 的文件）
+- `bash scripts/smoke/smoke_mvp_all.sh`
+- 客户端只跑 `rg` 出的直接相关测试文件
+
+出现新增 failed **不许通过改测试或加 skip 来「修复」**。
