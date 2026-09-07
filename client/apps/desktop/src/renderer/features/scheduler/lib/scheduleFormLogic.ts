@@ -25,6 +25,7 @@ import type { SessionReference } from '../../../../shared/sessionReference';
 import {
   AWB_DEFAULT_WORKDIR,
   AWB_REMOTE_HOST_ID,
+  isAwbBackedWorkdir,
   parseSshProjectWorkingDir,
 } from '../../../../shared/awbProfile';
 import { awbRequireRemoteWorkspace, isAwbProductModeEnabled } from '../../../../shared/awbProductMode';
@@ -542,12 +543,13 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
         : // ssh:// 项目也跑在 Server 上，身份取那台 host；不带身份会让建出来的
           // 会话被当成本地会话。
           (parseSshProjectWorkingDir(form.workingDir)?.host ?? undefined)),
-    // awb:// 工作区不支持工作副本(Server 上的副本进不了本机回收登记表,建了没人
-    // 删;runner 也跳过) —— 编辑存量任务时顺手把这个从未生效过的值清掉。
+    // Server 工作区(`awb://` 与 `ssh://host/dir` 项目)不支持工作副本:Server 上的
+    // 副本进不了本机回收登记表,建了没人删;runner 也跳过 —— 编辑存量任务时顺手把
+    // 这个从未生效过的值清掉。
     useWorktree:
       !isScript &&
       form.workspaceKind === 'project' &&
-      !form.workingDir.trim().startsWith('awb://') &&
+      !isAwbBackedWorkdir(form.workingDir) &&
       form.useWorktree,
     persistentSession: !isScript && form.persistentSession,
     silentWhenIdle: !isScript && form.silentWhenIdle,

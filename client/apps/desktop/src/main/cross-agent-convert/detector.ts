@@ -14,6 +14,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'js-yaml';
 
+import { isAwbBackedWorkdir } from '../../shared/awbProfile.js';
 import type {
   AgentKind,
   DetectResult,
@@ -94,6 +95,18 @@ async function isConvertibleClaudeAgentFile(p: string): Promise<boolean> {
 export async function detect(input: DetectInput): Promise<DetectResult> {
   const wd = input.workingDir;
   if (!wd) return { items: [] };
+  // `awb://<ws>` 与 `ssh://host/dir` 的工作区都在 Beatrice Server 上,下面全是
+  // node:fs —— `path.join('awb://default', '.claude')` 会在桌面进程 cwd 下解析成
+  // 一个不存在的相对路径,每一项都判成"没有",静默返回空清单。这类目录要真做互转
+  // 得走 fsBridge,没做之前在入口拒绝,不假装"检查过了、没东西要转"。
+  if (isAwbBackedWorkdir(wd)) {
+    throw new Error(
+      `[CROSS_AGENT_REMOTE_UNSUPPORTED] 跨引擎配置互转只能在桌面本机目录上做,` +
+        `${wd} 的 .claude / .codex 在 Beatrice Server 上,桌面进程读不到。` +
+        `需要互转就在会话里直接让 agent 改工作区里的 CLAUDE.md / AGENTS.md / ` +
+        `.mcp.json 这些文件。`,
+    );
+  }
 
   const items: MigrationItem[] = [];
   const direction: MigrationDirection = input.agentKind === 'claude-code' ? 'to-claude' : 'to-codex';

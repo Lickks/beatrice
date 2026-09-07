@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { dbToMakerAgentKind } from '@/../shared/agentKindConversion';
 import { SSH_WORKDIR_SCHEME } from '@/../shared/awbProfile';
 import { fileBrowserApiFor } from '@/lib/fileBrowserTransport';
 import { createLogger } from '@/lib/logger';
+import * as sessionService from '@/lib/sessionService';
 import { toast } from '@/lib/toast';
 
 import { basename, formatBytes } from '../lib/fileMeta';
@@ -25,6 +27,8 @@ export interface WorkdirUploadProgress {
 
 interface UseWorkdirUploadOptions {
   workdir: string;
+  /** 会话 id —— `ssh://` 工作区据此问 Server「这条会话的引擎允不允许上传」。 */
+  sessionId?: string | null;
   remoteHostId?: string | null;
   deviceId?: string | null;
   tree: Pick<UseFileTreeReturn, 'refresh' | 'expandToPath'>;
@@ -48,6 +52,7 @@ function createUploadId(): string {
 /** Shared local-picker → workdir upload flow used by both file-browser surfaces. */
 export function useWorkdirUpload({
   workdir,
+  sessionId = null,
   remoteHostId = null,
   deviceId = null,
   tree,
@@ -71,8 +76,13 @@ export function useWorkdirUpload({
     void (async () => {
       try {
         const awb = window.electronAPI.awb;
-        if (!awb) return;
-        const { result } = await awb.rpc('agent_capabilities', { agent: 'claude-code' });
+        if (!awb || !sessionId) return;
+        // 能力包按引擎问:这条会话跑 Codex 就问 Codex 的,不能一律拿 Claude 的
+        // 能力包替它作答。会话行是引擎的唯一真源(agent_kind)。
+        const session = await sessionService.get(sessionId);
+        const { result } = await awb.rpc('agent_capabilities', {
+          agent: dbToMakerAgentKind(session?.agentKind),
+        });
         const enabled = (result as { ssh_upload_enabled?: unknown } | null)?.ssh_upload_enabled;
         if (live) setCanUpload(enabled === true);
       } catch (error) {
@@ -83,7 +93,7 @@ export function useWorkdirUpload({
     return () => {
       live = false;
     };
-  }, [workdir]);
+  }, [sessionId, workdir]);
 
   useEffect(() => window.electronAPI.fileBrowser.onUploadProgress((event) => {
     if (event.uploadId !== activeUploadIdRef.current || event.workdir !== workdir) return;

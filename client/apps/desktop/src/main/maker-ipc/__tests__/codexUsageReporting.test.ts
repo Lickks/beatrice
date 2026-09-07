@@ -24,6 +24,7 @@ function ctx(overrides: Partial<Parameters<typeof buildAwbCodexUsageReport>[0]> 
     sessionId: 'sess-1',
     workDir: 'awb://demo',
     remoteHostId: 'awb',
+    sdkSessionId: '11111111-2222-3333-4444-555555555555',
     ...overrides,
   };
 }
@@ -32,6 +33,9 @@ describe('buildAwbCodexUsageReport', () => {
   it('maps codex usage into the AWB report payload for an awb:// session', () => {
     expect(buildAwbCodexUsageReport(ctx())).toEqual({
       desktopSessionId: 'sess-1',
+      // threadId 必须报上去:Server 按它写 sessions.resume_id,是 codex 会话冷启动
+      // 唯一一份还活着的 resume 标识(本地那份被 attach 的 awb: 绑定盖掉了)。
+      sdkSessionId: '11111111-2222-3333-4444-555555555555',
       inputTokens: 100,
       outputTokens: 40,
       cacheReadTokens: 5,
@@ -44,7 +48,17 @@ describe('buildAwbCodexUsageReport', () => {
     const report = buildAwbCodexUsageReport(
       ctx({ workDir: 'ssh://box/srv/app', remoteHostId: 'box' }),
     );
-    expect(report).toMatchObject({ desktopSessionId: 'sess-1', inputTokens: 100 });
+    expect(report).toMatchObject({
+      desktopSessionId: 'sess-1',
+      inputTokens: 100,
+      sdkSessionId: '11111111-2222-3333-4444-555555555555',
+    });
+  });
+
+  it('carries a null threadId through instead of inventing one', () => {
+    expect(buildAwbCodexUsageReport(ctx({ sdkSessionId: undefined }))).toMatchObject({
+      sdkSessionId: null,
+    });
   });
 
   it('does not report a continuation boundary (not a product-visible new turn)', () => {

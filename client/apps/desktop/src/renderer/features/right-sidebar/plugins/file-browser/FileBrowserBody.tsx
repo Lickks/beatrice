@@ -275,6 +275,7 @@ function FileBrowserBodyWithWorkdir({
     canUpload,
   } = useWorkdirUpload({
     workdir,
+    sessionId: ctx.sessionId,
     remoteHostId,
     deviceId,
     tree,

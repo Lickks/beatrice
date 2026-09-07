@@ -11,7 +11,7 @@ import type {
 } from '@/lib/gitReview.types';
 import { extractIpcError } from '@/utils/ipcError';
 import { buildCappedDiffData, buildDeferredDiffData } from '../../../../../shared/gitReviewCapped';
-import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
+import { isAwbBackedSession } from '../../../../../shared/awbProfile';
 import type { ReviewSourceDescriptor } from '../../../../../shared/reviewSource';
 import type { TurnChangeSetDetail } from '../../../../../shared/turnChangeSet';
 import { useLastTurnFilter } from './useLastTurnFilter';
@@ -116,9 +116,11 @@ export function useReviewSource(
     hideWhitespace: boolean;
     deviceLinkDeviceId: string | null | undefined;
     remoteHostId: string | null;
+    /** 会话工作目录 —— `ssh://host/dir` 项目只能靠它认出自己也跑在 Server 上。 */
+    workingDir: string | null;
   },
 ): ReviewSourceData {
-  const { hideWhitespace, deviceLinkDeviceId, remoteHostId } = opts;
+  const { hideWhitespace, deviceLinkDeviceId, remoteHostId, workingDir } = opts;
   const gitDeviceLinkDeviceId = deviceLinkDeviceId ?? null;
   const gitSessionId = descriptor.kind === 'turn-set' ? null : sessionId;
   const branchBaseRef = descriptor.kind === 'branch' ? descriptor.baseRef : null;
@@ -234,8 +236,12 @@ export function useReviewSource(
     if (descriptor.kind !== 'turn-set' || !turnKey) return;
     let cancelled = false;
     // AWB 会话的变更集由 Server 侧记录、经同一条 maker IPC 取回,和本机会话等价;
-    // 其余远程(device-link / 非 AWB ssh host)拿不到轮次快照,维持只读提示。
-    const remoteTurnReviewAllowed = remoteHostId === null || isAwbRemoteHostId(remoteHostId);
+    // `ssh://host/dir` 项目同走那台 Server,判据必须与展示侧的
+    // isTurnChangeSetsEnabledForSession 一致 —— 否则改动卡片看得见、点进来却是
+    // 一张永远刷不出内容的报错页。其余远程(device-link / 真远端 host)拿不到
+    // 轮次快照,维持只读提示。
+    const remoteTurnReviewAllowed =
+      remoteHostId === null || isAwbBackedSession(workingDir, remoteHostId);
     if (!sessionId || !remoteTurnReviewAllowed || deviceLinkDeviceId !== null) {
       setTurnState({
         key: turnKey,
@@ -280,6 +286,7 @@ export function useReviewSource(
     turnKey,
     turnReloadToken,
     turnTargetSessionId,
+    workingDir,
   ]);
 
   const refreshTurn = useCallback(() => setTurnReloadToken((value) => value + 1), []);

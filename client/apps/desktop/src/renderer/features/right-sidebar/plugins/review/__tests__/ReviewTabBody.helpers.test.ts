@@ -101,13 +101,16 @@ function branchDiffData(baseRef: string): ReviewBranchDiffData {
 }
 
 describe('ReviewTabBody Last turn actions', () => {
-  it('offers file opening for local and Beatrice Server tasks, not SSH or device-link', () => {
-    expect(shouldOfferReviewOpenFile(null, null)).toBe(true);
-    // AWB opens the same Server file in the sidebar file browser, not a local copy.
-    expect(shouldOfferReviewOpenFile('awb', null)).toBe(true);
-    expect(shouldOfferReviewOpenFile('ssh-host', null)).toBe(false);
-    expect(shouldOfferReviewOpenFile(null, 'device-id')).toBe(false);
-    expect(shouldOfferReviewOpenFile('awb', 'device-id')).toBe(false);
+  it('offers file opening for local and Beatrice Server tasks, not a real remote host or device-link', () => {
+    expect(shouldOfferReviewOpenFile('C:/repo', null, null)).toBe(true);
+    // Server 会话在侧栏文件浏览器里打开同一个 Server 文件,不是本机副本。
+    // `ssh://host/dir` 项目与 `awb://` 工作区同为 Server 会话,两种前缀都要放行。
+    expect(shouldOfferReviewOpenFile('awb://ws', 'awb', null)).toBe(true);
+    expect(shouldOfferReviewOpenFile('ssh://web-1/srv/app', 'web-1', null)).toBe(true);
+    // 真远端主机(没有 ssh:// 工作目录也重建不出来)仍旧不给入口。
+    expect(shouldOfferReviewOpenFile(null, 'ssh-host', null)).toBe(false);
+    expect(shouldOfferReviewOpenFile('C:/repo', null, 'device-id')).toBe(false);
+    expect(shouldOfferReviewOpenFile('awb://ws', 'awb', 'device-id')).toBe(false);
   });
 
   it('keeps Last turn as a read-only source while other sources retain file actions', () => {

@@ -224,30 +224,43 @@ export function registerSessionImportIpc(): void {
 }
 
 /**
- * 把刚导入的本机 CLI 会话原地转成一条 Beatrice(AWB)会话。
+ * 把刚导入的本机 CLI 会话原地转成一条 Beatrice(AWB)会话,引擎保持不变:
+ * 本机 Codex 会话转成 AWB Codex 会话,本机 Claude 会话转成 AWB Claude 会话。
  *
  * 为什么是原地转换而不是「只读存档 + 交接到新会话」:导入的会话在产品模式下没有
- * 第二种归宿——本机 Codex / Claude CLI 在这里既不该被拉起,也没有对应的引擎入口。
- * 与其留一条谁都不能用的壳子再让用户手动交接,不如导入这一步就把它变成能用的。
+ * 第二种归宿——本机 Codex / Claude CLI 在这里都不该被拉起。与其留一条谁都不能用的
+ * 壳子再让用户手动交接,不如导入这一步就把它变成能用的。
  *
  * 四件事必须在同一次里做完,少一件用户就会看到半成品:
- *  1. 消息当场读进库(原版是打开会话时才从本机 rollout 懒加载的)。转换后 agentKind
- *     不再是 codex,懒加载路径会直接短路,过了这个村就没这个店;顺带让会话自包含,
- *     本机 rollout 以后被清理也不影响。
- *  2. 历史行标上产出它们的引擎,否则它们会回落成会话当前的 cc,Codex 的历史被标成
- *     Claude 说的话。
- *  3. 会话行改成 cc + AWB + 用户选定的工作区,并**清空 sdk_session_id**——那是一个
+ *  1. 消息当场读进库(原版是打开会话时才从本机 rollout 懒加载的)。下面会清空
+ *     sdk_session_id,懒加载路径从此直接短路,过了这个村就没这个店;顺带让会话
+ *     自包含,本机 rollout 以后被清理也不影响。
+ *  2. 历史行标上产出它们的引擎,否则它们会回落成会话当前值,来源信息丢失。
+ *  3. 会话行改成 AWB + 用户选定的工作区,并**清空 sdk_session_id**——那是一个
  *     Codex thread id / 本机 Claude session id,拿它去 Server 上 resume 只会解析到
  *     别的东西或直接失败。
- *  4. 交接文本写成开头的 agent_switch 边界行,首次发送时由 pending-handoff 通道注入。
+ *  4. 交接文本写成开头的 agent_switch 边界行,首次发送时由 pending-handoff 通道注入
+ *     ——Server 上那条会话没有任何原生历史可 resume,全靠这段文本续上。
+ *
+ * 模型 / 权限偏好(defaults)只对 Claude 会话生效:它取自 renderer 的 Claude 草稿,
+ * 套到 Codex 会话上会写进一个 Claude 模型 id 和 Claude 的权限档位。Codex 会话沿用
+ * 导入时从 rollout 读到的自己那份。
  */
 async function convertImportedSessionToAwb(
   item: NormalizedImportItem & { workingDir: string },
   defaults: NormalizedImportDefaults,
 ): Promise<void> {
   const sessionId = `${item.source}-${item.id}`;
-  const row = await getDbClient().queryOne<{ agentKind: string; model: string | null }>(
-    "SELECT agent_kind AS agentKind, model FROM sessions WHERE id = ? AND status != 'deleted' LIMIT 1",
+  const row = await getDbClient().queryOne<{
+    agentKind: string;
+    model: string | null;
+    effort: string | null;
+    permissionMode: string | null;
+    fastMode: number | null;
+  }>(
+    `SELECT agent_kind AS agentKind, model, effort,
+            permission_mode AS permissionMode, fast_mode AS fastMode
+     FROM sessions WHERE id = ? AND status != 'deleted' LIMIT 1`,
     [sessionId],
   );
   if (!row) return;
@@ -264,20 +277,25 @@ async function convertImportedSessionToAwb(
     [fromDbKind, sessionId],
   );
 
+  const engineLabel = fromDbKind === 'codex' ? 'Codex' : 'Claude Code';
   const target = resolveAwbWorkspaceTarget(item.workingDir);
   const messages = await listMessagesForAgentHandoff(sessionId, 400);
   const handoff = messages.length
     ? buildHandoffText(messages, {
-        fromLabel: fromDbKind === 'codex' ? 'Codex' : 'Claude Code',
-        toLabel: 'Claude Code',
+        // 引擎不变,换的是机器:本机那条原生会话留在用户电脑上,Server 上这条是
+        // 全新的,只能靠这段文本把上下文续过去。
+        fromLabel: engineLabel,
+        toLabel: engineLabel,
         // 刻意不传 sessionId:检索指引指向的是本机会话历史,而转换后的会话跑在
         // Server 上,给它一个够不到的检索入口只会诱导无效工具调用。
       })
     : null;
+  // defaults 来自 renderer 的 Claude 草稿偏好,只能套给 Claude 会话。
+  const applyDefaults = fromDbKind === 'cc';
 
   await getDbClient().exec(
     `UPDATE sessions
-     SET agent_kind = 'cc',
+     SET agent_kind = ?,
          remote_host_id = ?,
          working_dir = ?,
          workspace_kind = ?,
@@ -289,13 +307,14 @@ async function convertImportedSessionToAwb(
          updated_at = ?
      WHERE id = ?`,
     [
+      fromDbKind,
       target.remoteHostId,
       item.workingDir,
       target.workspaceKind,
-      defaults.model ?? row.model,
-      defaults.effort,
-      defaults.permissionMode,
-      defaults.fastMode ? 1 : 0,
+      applyDefaults ? (defaults.model ?? row.model) : row.model,
+      applyDefaults ? defaults.effort : row.effort,
+      applyDefaults ? defaults.permissionMode : row.permissionMode,
+      applyDefaults ? (defaults.fastMode ? 1 : 0) : (row.fastMode ?? 0),
       Date.now(),
       sessionId,
     ],
@@ -310,9 +329,9 @@ async function convertImportedSessionToAwb(
         role: 'agent_switch',
         content: {
           fromAgentKind: fromDbKind,
-          toAgentKind: 'cc',
+          toAgentKind: fromDbKind,
           fromModel: row.model,
-          toModel: defaults.model ?? row.model,
+          toModel: applyDefaults ? (defaults.model ?? row.model) : row.model,
           fromSdkSessionId: null,
           handoff,
           resumed: false,

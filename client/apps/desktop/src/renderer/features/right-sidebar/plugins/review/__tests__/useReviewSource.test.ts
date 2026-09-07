@@ -93,7 +93,12 @@ describe('useReviewSource', () => {
       useReviewSource(
         { kind: 'turn-set', targetSessionId: 'worker-session', changeSetIds: ['set-1'] },
         'host-session',
-        { hideWhitespace: false, deviceLinkDeviceId: null, remoteHostId: null },
+        {
+          hideWhitespace: false,
+          deviceLinkDeviceId: null,
+          remoteHostId: null,
+          workingDir: 'C:/repo',
+        },
       ),
     );
 
@@ -106,12 +111,17 @@ describe('useReviewSource', () => {
     expect(mocks.useReviewBranchDiff).toHaveBeenCalledWith(null, null, false, false, null);
   });
 
-  it('fails closed for remote historical snapshots without calling the local IPC', async () => {
+  it('fails closed for a genuinely remote host without calling the local IPC', async () => {
     const { result } = renderHook(() =>
       useReviewSource(
         { kind: 'turn-set', targetSessionId: null, changeSetIds: ['set-1'] },
         'host-session',
-        { hideWhitespace: false, deviceLinkDeviceId: null, remoteHostId: 'ssh-host' },
+        {
+          hideWhitespace: false,
+          deviceLinkDeviceId: null,
+          remoteHostId: 'ssh-host',
+          workingDir: null,
+        },
       ),
     );
 
@@ -120,12 +130,37 @@ describe('useReviewSource', () => {
     expect(mocks.getTurnChangeSets).not.toHaveBeenCalled();
   });
 
+  // 采集侧按 isAwbBackedSession 记录改动摘要,展示侧窄一档就会「录了看不到」：
+  // 改动卡片点进来是一张永远刷不出内容的报错页。两种 Server 工作目录都要覆盖。
+  it.each([
+    ['awb://ws', 'awb'],
+    ['ssh://web-1/srv/app', 'web-1'],
+  ])('loads turn change sets for a Server-backed session (%s)', async (workingDir, remoteHostId) => {
+    mocks.getTurnChangeSets.mockResolvedValue([{ id: 'set-1', state: 'complete', diffs: [] }]);
+    const { result } = renderHook(() =>
+      useReviewSource(
+        { kind: 'turn-set', targetSessionId: null, changeSetIds: ['set-1'] },
+        'host-session',
+        { hideWhitespace: false, deviceLinkDeviceId: null, remoteHostId, workingDir },
+      ),
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBeNull();
+    expect(mocks.getTurnChangeSets).toHaveBeenCalledWith('host-session', ['set-1']);
+  });
+
   it('fails closed while device-link ownership is unresolved', async () => {
     const { result } = renderHook(() =>
       useReviewSource(
         { kind: 'turn-set', targetSessionId: null, changeSetIds: ['set-1'] },
         'host-session',
-        { hideWhitespace: false, deviceLinkDeviceId: undefined, remoteHostId: null },
+        {
+          hideWhitespace: false,
+          deviceLinkDeviceId: undefined,
+          remoteHostId: null,
+          workingDir: 'C:/repo',
+        },
       ),
     );
 

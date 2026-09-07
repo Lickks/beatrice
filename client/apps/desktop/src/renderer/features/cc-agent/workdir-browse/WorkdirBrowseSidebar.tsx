@@ -412,6 +412,7 @@ export function WorkdirBrowseSidebar({
     canUpload,
   } = useWorkdirUpload({
     workdir,
+    sessionId,
     remoteHostId,
     deviceId,
     tree,

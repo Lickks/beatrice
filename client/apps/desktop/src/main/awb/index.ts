@@ -60,6 +60,7 @@ export {
   clearAwbSessionMap,
   decodeAwbSdkSessionId,
   resolveAwbClaudeResumeId,
+  resolveAwbCodexResumeId,
   awbLogicalWorkspaceKey,
   buildAwbTurnMessageText,
   AWB_REMOTE_HOST_ID as AWB_REMOTE_HOST_ID_FROM_TRANSPORT,

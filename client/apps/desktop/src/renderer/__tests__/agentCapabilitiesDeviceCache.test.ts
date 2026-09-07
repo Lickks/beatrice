@@ -307,7 +307,7 @@ describe('useAgentCapabilities deviceId-aware cache', () => {
 
   it.each([
     { label: '空数组', value: [] },
-    { label: '未知 agent', value: ['pi'] },
+    { label: '未知 agent', value: ['gemini'] },
     { label: '重复 agent', value: ['codex', 'codex'] },
   ])('newSessionDefault 非法（$label）时整份 capabilities fail closed', async ({ value }) => {
     const invoke = vi.fn(async () => ({
@@ -543,5 +543,52 @@ describe('useAgentCapabilities deviceId-aware cache', () => {
     expect(mod.getCachedCapabilities('codex', 'dev-1')?.availableModels[0].displayName).toBe(
       'fresh:codex',
     );
+  });
+});
+
+/**
+ * newSessionDefault 的三层类型(此处校验器 / shared/modelAccess / maker-core
+ * capabilities)必须同为三选一。校验器窄一档不是"少认一个标记",而是让
+ * parseAgentCapabilities 对**整份 payload** 抛错 —— 模型下拉与权限档一起空掉。
+ * host 确实会给 pi tab 的模型带上 ['pi'](见 maker-host/catalog-to-descriptors)。
+ */
+describe('parseAgentCapabilities newSessionDefault', () => {
+  const withFlag = (newSessionDefault: unknown) => ({
+    availableModels: [
+      {
+        id: 'm',
+        displayName: 'M',
+        contextWindow: 1,
+        efforts: [],
+        defaultEffort: null,
+        newSessionDefault,
+      },
+    ],
+    hasFastMode: false,
+    effortLevels: [],
+    permissionModes: [],
+  });
+
+  it.each([['claude-code'], ['codex'], ['pi']])('accepts the %s marker', async (agent) => {
+    vi.stubGlobal('window', {
+      electronAPI: { maker: { getCapabilities: vi.fn(async () => withFlag([agent])) } },
+    });
+    const mod = await import('@/hooks/useAgentCapabilities');
+    await mod.preloadAllCapabilities();
+    expect(mod.getCachedCapabilities('claude-code')?.availableModels[0].newSessionDefault).toEqual([
+      agent,
+    ]);
+  });
+
+  it('still rejects unknown agents and duplicates', async () => {
+    for (const bad of [['gemini'], [], ['codex', 'codex']]) {
+      vi.resetModules();
+      vi.stubGlobal('window', {
+        electronAPI: { maker: { getCapabilities: vi.fn(async () => withFlag(bad)) } },
+      });
+      const mod = await import('@/hooks/useAgentCapabilities');
+      await mod.preloadAllCapabilities();
+      expect(mod.getCachedCapabilities('claude-code')).toBeNull();
+    }
   });
 });

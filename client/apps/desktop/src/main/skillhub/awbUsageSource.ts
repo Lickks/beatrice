@@ -11,7 +11,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-import { awbListTranscripts, awbReadTranscriptChunk } from '../awb/fsBridge.js';
+import { awbListTranscripts, awbReadTranscriptChunk, type AwbRpcAgent } from '../awb/fsBridge.js';
 import { createLogger } from '../logger.js';
 import type { SourceStat, TranscriptProvider, TranscriptSource } from './usageIndexer';
 import { recentWindowStartMs } from './usageWindow';
@@ -51,14 +51,33 @@ function sdkSessionIdFromRemoteFile(filePath: string): string {
   return `${basename}-${suffix}`;
 }
 
+/**
+ * 从 Server 路径判定引擎。两个 rollout 根是分开的:`claude-home/projects/…` 与
+ * `codex-home/{sessions,archived_sessions}/…`。
+ *
+ * 不靠列表缓存 —— `readTranscriptFile` 可能在缓存过期后单独被调到。认不出来就抛:
+ * 猜一个引擎会让这条记录被算进另一个引擎的技能用量,而那是**静默**记错账,
+ * 正是这一整轮在清的东西。
+ */
+function agentForRemoteTranscript(filePath: string): AwbRpcAgent {
+  if (filePath.includes('/codex-home/')) return 'codex';
+  if (filePath.includes('/claude-home/')) return 'claude-code';
+  throw new Error(`awbUsage: 认不出这条 transcript 属于哪个引擎: ${filePath}`);
+}
+
+/** 两个引擎各列一次:codex 的记录在另一个 rollout 根下,只问 Claude 会永远是 0。 */
 async function fetchRemoteStats(sinceMs: number): Promise<Map<string, SourceStat>> {
-  const listed = await awbListTranscripts({ sinceMs });
-  if (listed.truncated) {
+  const listed = await Promise.all(
+    (['claude-code', 'codex'] as const).map((agent) => awbListTranscripts(agent, { sinceMs })),
+  );
+  if (listed.some((r) => r.truncated)) {
     log.warn('[awbUsage] transcript list truncated by server cap; usage stats may miss old sessions');
   }
   const byPath = new Map<string, SourceStat>();
-  for (const file of listed.files) {
-    byPath.set(file.path, { mtimeMs: file.mtimeMs, sizeBytes: file.sizeBytes });
+  for (const res of listed) {
+    for (const file of res.files) {
+      byPath.set(file.path, { mtimeMs: file.mtimeMs, sizeBytes: file.sizeBytes });
+    }
   }
   statCache = { fetchedAt: Date.now(), byPath };
   return byPath;
@@ -66,11 +85,12 @@ async function fetchRemoteStats(sinceMs: number): Promise<Map<string, SourceStat
 
 /** 拼回整个文件：分析器是跨行有状态的，必须拿到完整 transcript。 */
 async function readRemoteTranscript(filePath: string): Promise<string> {
+  const agent = agentForRemoteTranscript(filePath);
   const parts: string[] = [];
   let offset = 0;
   let total = 0;
   for (;;) {
-    const chunk = await awbReadTranscriptChunk(filePath, offset);
+    const chunk = await awbReadTranscriptChunk(agent, filePath, offset);
     if (!chunk) break;
     if (chunk.reset) {
       // 文件被重写/轮转：丢掉已读部分从头来，不能把两段拼成一份假 transcript。
@@ -117,10 +137,13 @@ export const awbTranscriptProvider: TranscriptProvider = {
       }
       budget -= stat.sizeBytes;
       const sdkSessionId = sdkSessionIdFromRemoteFile(filePath);
+      // 引擎按 rollout 根判,不再无条件盖 claude-code —— 盖错的表现是 codex 会话
+      // 的技能用量恒为 0,界面上看起来像"这个技能没人用过"。
+      const agentKind = agentForRemoteTranscript(filePath);
       sources.push({
-        agentKind: 'claude-code',
+        agentKind,
         rawFilePath: filePath,
-        sessionId: `claude-${sdkSessionId}`,
+        sessionId: `${agentKind === 'codex' ? 'codex' : 'claude'}-${sdkSessionId}`,
         sdkSessionId,
         mtimeMs: stat.mtimeMs,
         sizeBytes: stat.sizeBytes,

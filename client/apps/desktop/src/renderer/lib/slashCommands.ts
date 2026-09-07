@@ -5,7 +5,8 @@
  *   - desktop       : main 进程 DesktopCommandRegistry, 通过 IPC 拉取
  *   - agent-builtin : agent 子类硬编码白名单, 通过 IPC 拉取
  *   - agent-skill   : agent 用户/项目目录扫描, 通过 IPC 拉取（AWB 走 skill_list）
- *   - agent-plugin  : AWB 仅此路径, 走独立 plugin_list.commands, 不混进 skill_list
+ *   - agent-plugin  : Server 会话的 Claude Code 专属, 走独立 plugin_list.commands,
+ *                     不混进 skill_list(装的是 Claude 原生 `~/.claude/plugins`)
  *
  * 合并成 UnifiedCommand[] 给 SlashCommandPalette 渲染。
  * dispatch 时按 cmd.kind 分流:
@@ -19,6 +20,7 @@
 
 import type { UnifiedCommand, AgentKind } from '@cindy/maker-core';
 
+import { isAwbBackedWorkdir } from '@/../shared/awbProfile';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('SlashCommands');
@@ -415,9 +417,12 @@ export async function loadAllCommands(
           : api.listAgentSkills(agentKind, skillParams)
       ).catch(() => ({ success: false }))
     : Promise.resolve({ success: true, skills: [] });
-  const isAwbWorkdir =
-    typeof workingDir === 'string' && workingDir.trim().startsWith('awb://');
-  const pluginP: Promise<UnifiedCommand[]> = isAwbWorkdir
+  // 插件装在 Server 上 operator 的个人 `~/.claude/plugins`,只有 Claude Code 认识它们
+  // ——codex 会话 merge 进来会得到一串选得中、发出去却不被识别的命令。
+  // 工作目录按 isAwbBackedWorkdir 判:`ssh://host/dir` 项目的 agent 同样跑在这台
+  // Server 上,只判 `awb://` 会让 SSH 项目一条插件命令都看不到。
+  const usesServerPlugins = isAwbBackedWorkdir(workingDir) && agentKind === 'claude-code';
+  const pluginP: Promise<UnifiedCommand[]> = usesServerPlugins
     ? window.electronAPI.awb
         .listPlugins()
         .then((res) =>

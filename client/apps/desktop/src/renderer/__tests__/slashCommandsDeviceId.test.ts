@@ -131,9 +131,27 @@ describe('loadAllCommands deviceId', () => {
     expect(cmds.some((x) => x.name === 'localskill')).toBe(true);
   });
 
-  it('非 AWB workdir 不请求 plugin_list', async () => {
+  it('ssh:// 项目同样拉 plugin_list —— agent 跑在同一台 Server 上', async () => {
+    const s = stubElectron();
+    const cmds = await loadAllCommands('claude-code', 'ssh://web-1/srv/app', {
+      sessionId: 'ssh-session',
+    });
+    expect(s.listPlugins).toHaveBeenCalled();
+    expect(cmds.some((x) => x.name === 'plugin-cmd')).toBe(true);
+  });
+
+  it('非 Server workdir 不请求 plugin_list', async () => {
     const s = stubElectron();
     await loadAllCommands('claude-code', '/w', { sessionId: 'local-session' });
     expect(s.listPlugins).not.toHaveBeenCalled();
+  });
+
+  it('codex 会话不 merge Claude 插件命令(awb:// 与 ssh:// 都不拉)', async () => {
+    for (const workdir of ['awb://demo', 'ssh://web-1/srv/app']) {
+      const s = stubElectron();
+      const cmds = await loadAllCommands('codex', workdir, { sessionId: 'codex-session' });
+      expect(s.listPlugins).not.toHaveBeenCalled();
+      expect(cmds.some((x) => x.name === 'plugin-cmd')).toBe(false);
+    }
   });
 });

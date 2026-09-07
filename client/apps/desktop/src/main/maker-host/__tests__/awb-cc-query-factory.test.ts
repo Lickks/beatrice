@@ -136,6 +136,31 @@ describe('openAwbCcQueryFactory', () => {
     expect(String(startParams.systemPrompt)).toContain('beatrice_ssh');
   });
 
+  // 拆解走 awbProfile 的 parseSshProjectWorkingDir 正本。手抄版不去尾斜杠、也不拒
+  // host='awb',两条都会静默走错:前者把带斜杠的目录写进 ssh_target,后者去绑一台
+  // 根本不存在的 ssh 主机,还给模型一段「文件在远程主机上」的假提示。
+  it('ssh:// 拆解去尾斜杠; host 为 awb 时不当 SSH 项目', async () => {
+    const trailing = await openSession(
+      'ssh://web-1/srv/app/',
+      '/data/operators/marcus/workspaces/ssh-web-1-srv-app',
+      'web-1',
+    );
+    expect(rpc.mock.calls.find((c) => c[0] === 'ssh_target_set')?.[1]).toEqual({
+      session_id: 'sess-1',
+      host: 'web-1',
+      cwd: '/srv/app',
+    });
+    expect(String(trailing.systemPrompt)).toContain('/srv/app 目录下');
+
+    rpc.mockClear();
+    const awbHost = await openSession(
+      'ssh://awb/srv/app',
+      '/data/operators/marcus/workspaces/ssh-awb-srv-app',
+    );
+    expect(rpc.mock.calls.map((c) => c[0])).not.toContain('ssh_target_set');
+    expect(awbHost.systemPrompt).toBe('BASE PROMPT');
+  });
+
   it('两种前缀都不把桌面鉴权 env 传给 daemon,非鉴权策略保留', async () => {
     for (const [cwd, path] of [
       ['awb://myws', '/data/operators/marcus/workspaces/myws'],

@@ -330,11 +330,15 @@ export async function attachAwbServerSession(
 }
 
 /**
- * Claude `--resume` uuid for an AWB desktop session.
- * Never returns the `awb:<serverId>` binding marker.
- * Looks up Server sessions.resume_id after ensuring the desktop↔Server bind.
+ * Server `sessions.resume_id` 的读回。engine 决定两件事,都不可含糊:
+ * 取哪一种标识(Claude 是 `--resume` uuid,codex 是 app-server threadId),
+ * 以及 —— 会话行还不存在时 —— 用哪个引擎把它建出来。
+ *
+ * 过滤器两个引擎共用:`awb:` / `resume_` / `usage:` / 占位符是 AWB 会话桥自己的
+ * 约定,与引擎无关(服务端 `awb_common/resume_id.py` 同一份口径)。
  */
-export async function resolveAwbClaudeResumeId(
+async function resolveAwbServerResumeId(
+  engine: AwbSessionEngine,
   desktopSessionId: string,
   workdir: string | null | undefined,
   localSdkSessionId?: string | null,
@@ -342,20 +346,48 @@ export async function resolveAwbClaudeResumeId(
   const local = claudeResumeSessionId(localSdkSessionId);
   if (local) return local;
   try {
-    // 这条路径按定义只服务 Claude 会话(取的是 `--resume` uuid)。
-    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, 'claude');
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, engine);
     const sess = await client().rpc<{ resume_id?: string | null }>('session_get', {
       session_id: awbSessionId,
     });
     return claudeResumeSessionId(sess?.resume_id);
   } catch (err) {
-    log.warn('resolveAwbClaudeResumeId failed', {
+    log.warn('resolve AWB resume id failed', {
       desktopSessionId,
+      engine,
       err: err instanceof Error ? err.message : String(err),
     });
     if (isAwbNotFound(err)) throw err;
     return undefined;
   }
+}
+
+/**
+ * Claude `--resume` uuid for an AWB desktop session.
+ * Never returns the `awb:<serverId>` binding marker.
+ * Looks up Server sessions.resume_id after ensuring the desktop↔Server bind.
+ */
+export function resolveAwbClaudeResumeId(
+  desktopSessionId: string,
+  workdir: string | null | undefined,
+  localSdkSessionId?: string | null,
+): Promise<string | undefined> {
+  return resolveAwbServerResumeId('claude', desktopSessionId, workdir, localSdkSessionId);
+}
+
+/**
+ * Codex `thread/resume` 的 threadId。
+ *
+ * 本地那份靠不住:AWB 会话每次 attach 都会把 `sessions.sdk_session_id` 写成
+ * `awb:<serverSessionId>` 绑定,codex 的 threadId 会被盖掉,冷启动只剩 Server
+ * 这一份(每轮由 usage_report 写回)。
+ */
+export function resolveAwbCodexResumeId(
+  desktopSessionId: string,
+  workdir: string | null | undefined,
+  localSdkSessionId?: string | null,
+): Promise<string | undefined> {
+  return resolveAwbServerResumeId('codex', desktopSessionId, workdir, localSdkSessionId);
 }
 
 export async function assertAwbSessionWorkspaceAvailable(desktopSessionId: string): Promise<void> {

@@ -228,3 +228,30 @@ describe('detect — hooks', () => {
     expect(r.items.find((i) => i.kind === 'hooks')).toBeUndefined();
   });
 });
+
+/**
+ * Server 上的工作区(`awb://` 与 `ssh://` 项目)桌面进程读不到:node:fs 会把
+ * `awb://default` 当相对路径在桌面 cwd 下解析,四项全判成"没有"、静默返回空清单。
+ * 接不了就在入口拒绝,不能假装检查过了。
+ */
+describe('detect — Server 上的工作区', () => {
+  it.each([
+    ['awb://default'],
+    ['awb://demo/sub/dir'],
+    ['ssh://build-box/srv/app'],
+  ])('%s → 显式报错而不是空清单', async (workingDir) => {
+    await expect(detect({ workingDir, agentKind: 'claude-code' })).rejects.toThrow(
+      /CROSS_AGENT_REMOTE_UNSUPPORTED/,
+    );
+    await expect(detect({ workingDir, agentKind: 'codex' })).rejects.toThrow(
+      /CROSS_AGENT_REMOTE_UNSUPPORTED/,
+    );
+  });
+
+  it('本机目录不受影响', async () => {
+    await fs.writeFile(path.join(tmpDir, 'AGENTS.md'), '# agents');
+    await expect(detect({ workingDir: tmpDir, agentKind: 'claude-code' })).resolves.toMatchObject({
+      items: [expect.objectContaining({ kind: 'agents-md' })],
+    });
+  });
+});

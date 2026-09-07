@@ -14,7 +14,13 @@ const mocks = vi.hoisted(() => ({
     workspaceKind: string | null;
   }>,
   /** queryOne 的返回(转换时读源会话行)。 */
-  sessionRow: null as { agentKind: string; model?: string | null } | null,
+  sessionRow: null as {
+    agentKind: string;
+    model?: string | null;
+    effort?: string | null;
+    permissionMode?: string | null;
+    fastMode?: number | null;
+  } | null,
   /** 转换写库时收到的 exec 调用。 */
   execCalls: [] as Array<{ sql: string; params: unknown[] }>,
   /** listMessagesForAgentHandoff 的返回。 */
@@ -549,7 +555,13 @@ describe('session import IPC', () => {
 
   describe('import converts the session to an AWB session', () => {
     it('rewrites the row, marks history with its origin engine and arms the handoff', async () => {
-      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini' };
+      mocks.sessionRow = {
+        agentKind: 'codex',
+        model: 'gpt-5.4-mini',
+        effort: 'high',
+        permissionMode: 'agent',
+        fastMode: 0,
+      };
       mocks.handoffMessages = [
         { role: 'user', content: { text: '把登录接口改成 JWT' }, createdAt: 1_779_200_000_000 },
         { role: 'assistant', content: { text: '改完了 auth.ts' }, createdAt: 1_779_200_001_000 },
@@ -568,7 +580,7 @@ describe('session import IPC', () => {
       })) as { converted: number };
 
       expect(result.converted).toBe(1);
-      // 消息必须在转换前读进库:转换后 agentKind 不再是 codex,懒加载路径直接短路。
+      // 消息必须在转换前读进库:转换会清空 sdk_session_id,懒加载路径从此直接短路。
       expect(importExternalCodexMessagesForSession).toHaveBeenCalledWith('codex-abc');
 
       const updates = mocks.execCalls.map((call) => call.sql);
@@ -581,18 +593,66 @@ describe('session import IPC', () => {
       expect(sessionUpdate?.params).toContain('awb');
       expect(sessionUpdate?.params).toContain('awb://demo');
       expect(sessionUpdate?.params).toContain('project');
+      // 引擎不变:AWB codex 是一等引擎,转成 cc 会把这条会话交给另一个引擎接着聊。
+      expect(sessionUpdate?.params).toContain('codex');
+      expect(sessionUpdate?.params).not.toContain('cc');
+      // defaults 是 renderer 的 Claude 草稿偏好,套到 codex 会话上就是一个 Claude
+      // 模型 id + Claude 的权限档位。
+      expect(sessionUpdate?.params).toContain('gpt-5.4-mini');
+      expect(sessionUpdate?.params).not.toContain('claude-opus-5');
 
       const [boundarySessionId, rawBody] = vi.mocked(createMessage).mock.calls[0];
       const body = rawBody as unknown as { role: string; content: Record<string, unknown> };
       expect(boundarySessionId).toBe('codex-abc');
       expect(body.role).toBe('agent_switch');
       expect(body.content.consumed).toBe(false);
+      expect(body.content.toAgentKind).toBe('codex');
+      expect(body.content.toModel).toBe('gpt-5.4-mini');
       expect(String(body.content.handoff)).toContain('把登录接口改成 JWT');
       expect(agentHandoffPending.set).toHaveBeenCalledWith('codex-abc', body.content.handoff);
     });
 
+    it('keeps a Claude import on cc and applies the draft defaults', async () => {
+      mocks.sessionRow = {
+        agentKind: 'cc',
+        model: 'sonnet',
+        effort: 'medium',
+        permissionMode: 'auto',
+        fastMode: 0,
+      };
+      mocks.handoffMessages = [
+        { role: 'user', content: { text: '继续查那个 bug' }, createdAt: 1_779_200_000_000 },
+      ];
+      vi.mocked(importExternalCodexSessions).mockResolvedValue({
+        homes: 0, scanned: 0, inserted: 0, updated: 0,
+      });
+      vi.mocked(importExternalClaudeCodeSessions).mockResolvedValue({
+        roots: 1, scanned: 1, inserted: 1, updated: 0,
+      });
+
+      const doImport = mocks.handlers.get('local-db:session-import:import');
+      await doImport?.(undefined, {
+        items: [{ source: 'claude', id: 'abc', workingDir: 'awb://demo' }],
+        defaults: { model: 'claude-opus-5', effort: 'high', permissionMode: 'auto' },
+      });
+
+      const sessionUpdate = mocks.execCalls.find((call) => call.sql.includes('UPDATE sessions'));
+      expect(sessionUpdate?.params).toContain('cc');
+      expect(sessionUpdate?.params).toContain('claude-opus-5');
+      const [, rawBody] = vi.mocked(createMessage).mock.calls[0];
+      const body = rawBody as unknown as { content: Record<string, unknown> };
+      expect(body.content.fromAgentKind).toBe('cc');
+      expect(body.content.toAgentKind).toBe('cc');
+    });
+
     it('binds an SSH project target to that box, not to the awb host', async () => {
-      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini' };
+      mocks.sessionRow = {
+        agentKind: 'codex',
+        model: 'gpt-5.4-mini',
+        effort: 'high',
+        permissionMode: 'agent',
+        fastMode: 0,
+      };
       mocks.handoffMessages = [
         { role: 'user', content: { text: 'deploy 一下' }, createdAt: 1_779_200_000_000 },
       ];
@@ -611,10 +671,13 @@ describe('session import IPC', () => {
       const sessionUpdate = mocks.execCalls.find((call) => call.sql.includes('UPDATE sessions'));
       expect(sessionUpdate?.params).toContain('build-box');
       expect(sessionUpdate?.params).not.toContain('awb');
+      // `ssh://` 项目同样跑在 Server 上,引擎判定与 `awb://` 是同一条。
+      expect(sessionUpdate?.params).toContain('codex');
+      expect(sessionUpdate?.params).not.toContain('cc');
     });
 
     it('leaves the row alone when no workspace was chosen (non-product import path)', async () => {
-      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini' };
+      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini', effort: 'high', permissionMode: 'agent', fastMode: 0 };
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 1, scanned: 1, inserted: 1, updated: 0,
       });
@@ -633,7 +696,7 @@ describe('session import IPC', () => {
     });
 
     it('converts a history-less session without arming a handoff', async () => {
-      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini' };
+      mocks.sessionRow = { agentKind: 'codex', model: 'gpt-5.4-mini', effort: 'high', permissionMode: 'agent', fastMode: 0 };
       mocks.handoffMessages = [];
       vi.mocked(importExternalCodexSessions).mockResolvedValue({
         homes: 1, scanned: 1, inserted: 1, updated: 0,

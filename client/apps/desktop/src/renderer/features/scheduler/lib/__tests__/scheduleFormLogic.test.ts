@@ -368,15 +368,22 @@ describe('schedule session identity', () => {
   });
 
   /**
-   * 工作副本对 awb:// 从未生效过(引擎跳过,Server 侧副本也接不上本机回收登记表)。
-   * 开关已不渲染,存量任务编辑保存时这里负责把残留值清成 false;本机项目不受影响。
+   * 工作副本对 Server 工作区从未生效过(引擎跳过,Server 侧副本也接不上本机回收
+   * 登记表)。开关已不渲染,存量任务编辑保存时这里负责把残留值清成 false;本机项目
+   * 不受影响。`ssh://host/dir` 项目也跑在 Server 上,只判 `awb://` 会把它漏掉。
    */
-  it('clears useWorktree for awb workspaces and keeps it for local projects', () => {
-    expect(
-      buildScheduleInput(
-        makeForm({ workspaceKind: 'project', workingDir: 'awb://demo', useWorktree: true }),
-      ).useWorktree,
-    ).toBe(false);
+  it.each(['awb://demo', 'ssh://web-1/srv/app'])(
+    'clears useWorktree for Server workspaces (%s)',
+    (workingDir) => {
+      expect(
+        buildScheduleInput(
+          makeForm({ workspaceKind: 'project', workingDir, useWorktree: true }),
+        ).useWorktree,
+      ).toBe(false);
+    },
+  );
+
+  it('keeps useWorktree for local projects', () => {
     expect(
       buildScheduleInput(
         makeForm({ workspaceKind: 'project', workingDir: '/home/dev/app', useWorktree: true }),

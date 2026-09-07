@@ -1,7 +1,10 @@
 import type { Session, SessionMeta } from '@cindy/maker-core';
 
 import { claudeResumeSessionId, isAwbBackedSession } from '../../shared/awbProfile.js';
-import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
+import {
+  dbToMakerAgentKind,
+  type MakerAgentKindWire,
+} from '../../shared/agentKindConversion.js';
 import { defaultModelFor } from '../scheduler-host/model-defaults.js';
 import { getSessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { markOrcaMcpHydratedIfNeeded } from '../maker-ipc/orcaMcpHydrationCache.js';
@@ -43,6 +46,30 @@ function isAwbProviderId(id: string | null | undefined): boolean {
 }
 
 /**
+ * 按引擎取 Server 上的 resume 标识:Claude 是 `--resume` uuid,codex 是 app-server
+ * 的 threadId,两条不通用。
+ *
+ * 必须分流的第二个理由更隐蔽:这一步会先于 attach 把 Server 会话行建出来,建行时
+ * 写死的 engine 决定了该会话此后每一轮 token 记在谁头上 —— 不分引擎地走 Claude
+ * 那条,休眠的 Codex 目标恢复后所有用量在管理端都算成 Claude,且不报错。
+ *
+ * pi 在 Server 上没有 resume 通道,一律不建行。
+ */
+async function resolveAwbResumeIdForEngine(
+  agentKind: MakerAgentKindWire,
+  sessionId: string,
+  workingDir: string,
+  localSdkSessionId: string | null,
+): Promise<string | undefined> {
+  if (agentKind === 'pi') return undefined;
+  const { resolveAwbClaudeResumeId, resolveAwbCodexResumeId } = await import(
+    '../awb/chatTransport.js'
+  );
+  const resolve = agentKind === 'codex' ? resolveAwbCodexResumeId : resolveAwbClaudeResumeId;
+  return resolve(sessionId, workingDir, localSdkSessionId);
+}
+
+/**
  * Resume a dormant Goal session with the same persisted Orca context as SEND.
  * AWB uses the live maker Session (remoteCcQueryFactory → cc-mgr), same as chat.
  */
@@ -63,7 +90,6 @@ export async function restoreSessionForGoal(
     // 漏掉它, 目标模式恢复出来的是空会话, 之前聊的全丢。
     if (isAwbBackedSession(row?.workingDir, remoteHostId) || isAwbProviderId(providerId)) {
       try {
-        const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
         const workingDir = row?.workingDir ?? 'awb://default';
         // meta 缺失时引擎只能从会话行取;行里没有(防御)才落 claude-code —— 硬编码
         // 会把 Codex 目标错存成 claude-code,后续 getAccountLimit 之类按 agentKind
@@ -78,7 +104,12 @@ export async function restoreSessionForGoal(
           providerId: providerId ?? 'awb-server',
           // meta 缺失时模型只能从会话行取;行里没有就按引擎用 Server 的建库默认。
           model: row?.model?.trim() || defaultModelFor(agentKind),
-          resumeSessionId: await resolveAwbClaudeResumeId(sessionId, workingDir, null),
+          resumeSessionId: await resolveAwbResumeIdForEngine(
+            agentKind,
+            sessionId,
+            workingDir,
+            null,
+          ),
         };
         const session = await deps.maker.createSession(opts);
         (deps.wireSession ?? wireSessionToIpc)(session);
@@ -100,11 +131,11 @@ export async function restoreSessionForGoal(
     let resumeSessionId = claudeResumeSessionId(meta.sdkSessionId);
     const awbBacked = isAwbBackedSession(meta.workDir, meta.remoteHostId);
     if (!resumeSessionId && awbBacked) {
-      const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
-      resumeSessionId = await resolveAwbClaudeResumeId(
+      resumeSessionId = await resolveAwbResumeIdForEngine(
+        meta.agentKind,
         sessionId,
         meta.workDir,
-        meta.sdkSessionId,
+        meta.sdkSessionId ?? null,
       );
     }
     const opts: MakerSessionCreateOpts = {

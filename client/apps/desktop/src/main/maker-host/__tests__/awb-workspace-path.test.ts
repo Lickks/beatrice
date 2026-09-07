@@ -117,4 +117,44 @@ describe('resolveAwbWorkspacePath', () => {
       '/data/operators/awb/workspaces/myws/sub',
     );
   });
+
+  // codex 是逐帧解析(出站帧里每个工作目录字段/键各一次), 不缓存就是每帧阻塞
+  // 若干条 RPC。两种前缀各钉一条 —— `ssh://` 省下的不止 workspace_get, 还有
+  // 建 scratch 工作区那一趟。
+  it('同一个 awb:// 工作目录第二次解析不再发 workspace_get', async () => {
+    rpc.mockResolvedValue({ path: '/data/operators/marcus/workspaces/cached-ws' });
+    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
+    await expect(resolveAwbWorkspacePath('awb://cached-ws')).resolves.toBe(
+      '/data/operators/marcus/workspaces/cached-ws',
+    );
+    await expect(resolveAwbWorkspacePath('awb://cached-ws')).resolves.toBe(
+      '/data/operators/marcus/workspaces/cached-ws',
+    );
+    expect(rpc.mock.calls.filter((c) => c[0] === 'workspace_get')).toHaveLength(1);
+  });
+
+  it('同一个 ssh:// 工作目录第二次解析既不重建 scratch 也不再发 workspace_get', async () => {
+    rpc.mockResolvedValue({ path: '/data/operators/marcus/workspaces/ssh-cached-srv-app' });
+    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
+    await expect(resolveAwbWorkspacePath('ssh://cached/srv/app')).resolves.toBe(
+      '/data/operators/marcus/workspaces/ssh-cached-srv-app',
+    );
+    await expect(resolveAwbWorkspacePath('ssh://cached/srv/app')).resolves.toBe(
+      '/data/operators/marcus/workspaces/ssh-cached-srv-app',
+    );
+    expect(awbEnsureWorkspaceNamed).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls.filter((c) => c[0] === 'workspace_get')).toHaveLength(1);
+  });
+
+  it('兜底路径不进缓存 —— 一次网络抖动不该固化成整段时间的错路径', async () => {
+    rpc.mockRejectedValue(new Error('node offline'));
+    const { resolveAwbWorkspacePath } = await import('../awb-cc.js');
+    await expect(resolveAwbWorkspacePath('awb://flaky')).resolves.toBe(
+      '/data/operators/awb/workspaces/flaky',
+    );
+    rpc.mockResolvedValue({ path: '/data/operators/marcus/workspaces/flaky' });
+    await expect(resolveAwbWorkspacePath('awb://flaky')).resolves.toBe(
+      '/data/operators/marcus/workspaces/flaky',
+    );
+  });
 });

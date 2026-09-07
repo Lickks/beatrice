@@ -31,6 +31,7 @@ import {
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
 } from '@cindy/maker-cc-manager';
+import { parseSshProjectWorkingDir } from '../../shared/awbProfile.js';
 import { openAwbCcCallbackBridge } from '../awb/ccBridge.js';
 import {
   disposeDesktopMcpProxySession,
@@ -170,16 +171,13 @@ export function buildAwbCodexMcpServersConfig(opts: {
  * bundle 读的是 Server 上同一张会话绑定表。
  */
 async function bindSshSessionTarget(sessionId: string, cwd: string | undefined): Promise<void> {
-  if (!cwd?.startsWith('ssh://')) return;
-  const rest = cwd.slice('ssh://'.length);
-  const slash = rest.indexOf('/');
-  const host = slash < 0 ? rest : rest.slice(0, slash);
-  const dir = slash < 0 ? '' : rest.slice(slash);
+  const target = parseSshProjectWorkingDir(cwd);
+  if (!target) return;
   try {
     await requireAwbClient().rpc('ssh_target_set', {
       session_id: sessionId,
-      host,
-      cwd: dir,
+      host: target.host,
+      cwd: target.dir,
     });
   } catch (err) {
     // 会话照常可用; ssh_* 工具只是需要模型显式带上 host。
@@ -197,11 +195,9 @@ async function bindSshSessionTarget(sessionId: string, cwd: string | undefined):
  * 命令走 `shell`、改文件走 `apply_patch`, 读文件也是用 `shell` 跑 cat/sed/rg。
  */
 function sshProjectNote(cwd: string | undefined): string {
-  if (!cwd?.startsWith('ssh://')) return '';
-  const rest = cwd.slice('ssh://'.length);
-  const slash = rest.indexOf('/');
-  const host = slash < 0 ? rest : rest.slice(0, slash);
-  const dir = slash < 0 ? '/' : rest.slice(slash);
+  const target = parseSshProjectWorkingDir(cwd);
+  if (!target) return '';
+  const { host, dir } = target;
   return (
     `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
     '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +

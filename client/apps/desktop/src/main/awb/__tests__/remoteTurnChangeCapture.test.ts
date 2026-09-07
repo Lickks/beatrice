@@ -73,6 +73,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
     expect(awbReadFile).not.toHaveBeenCalled();
     expect(beginLogicalWorkspace).toHaveBeenCalled();
@@ -83,6 +84,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
 
     awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 }); // after
@@ -110,6 +112,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
     noteAwbRemoteOpaqueWrite('sess-1');
     expect(awbReadFile).not.toHaveBeenCalled();
@@ -129,6 +132,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
     awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
     recordAwbRemotePreimage('sess-1', 'src/main.go', { exists: true, text: 'old\n' });
@@ -142,8 +146,8 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
     expect(ingested.unifiedDiff).toContain('src/main.go');
   });
 
-  // register.ts 的 beginTurnChangeSetAtDispatch 把 session.agentKind 转发给这里;
-  // 缺了这一步,改动集会一律被落成 provider:'claude-code'(默认值)。
+  // register.ts 的 beginTurnChangeSetAtDispatch 把 session.agentKind 转发给这里,
+  // 改动集的引擎归属只认这个值。
   it('tags the ingested change set with the caller-supplied agentKind', async () => {
     await beginAwbRemoteTurnChangeCapture({
       sessionId: 'sess-1',
@@ -168,6 +172,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'ssh://box/srv/app',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
     awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
     recordAwbRemotePreimage('sess-1', 'Readme.md', { exists: true, text: 'old\n' });
@@ -187,6 +192,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
     recordAwbRemotePreimage('sess-1', 'src/big.bin', { unreadable: 'file-too-large' });
 
@@ -205,6 +211,7 @@ describe('remoteTurnChangeCapture (per-path, original semantics)', () => {
       sessionId: 'sess-1',
       workDir: 'awb://agentim-recon-3',
       anchorClientId: 'client-1',
+      agentKind: 'claude-code',
     });
     awbReadFile.mockResolvedValueOnce({ content: 'new\n', size: 4 });
     recordAwbRemotePreimage('sess-1', 'src/main.go', { exists: true, text: 'old\n' });

@@ -44,7 +44,11 @@ import { AwbHttpClient, AwbHttpError } from '../awb/httpClient.js';
 import { createAwbNodeClient } from '../awb/controlPlane.js';
 import { recordAwbModelCatalog } from '../awb/modelCatalogSnapshot.js';
 import { resolveDaemonModelWindow } from './awb-model-window.js';
-import { reconstructSshProjectWorkingDir, sshScratchWorkspaceName } from '../../shared/awbProfile.js';
+import {
+  parseSshProjectWorkingDir,
+  reconstructSshProjectWorkingDir,
+  sshScratchWorkspaceName,
+} from '../../shared/awbProfile.js';
 import { awbListPlugins, parseAwbWorkdir, parseAwbWorkdirParts } from '../awb/fsBridge.js';
 import { readAwbSessionCredentials } from '../awb/store.js';
 import {
@@ -122,16 +126,13 @@ export function requireAwbClient(): AwbHttpClient {
  * its workingDir in hand.
  */
 async function bindSshSessionTarget(sessionId: string, cwd: string | undefined): Promise<void> {
-  if (!cwd?.startsWith('ssh://')) return;
-  const rest = cwd.slice('ssh://'.length);
-  const slash = rest.indexOf('/');
-  const host = slash < 0 ? rest : rest.slice(0, slash);
-  const dir = slash < 0 ? '' : rest.slice(slash);
+  const target = parseSshProjectWorkingDir(cwd);
+  if (!target) return;
   try {
     await requireAwbClient().rpc('ssh_target_set', {
       session_id: sessionId,
-      host,
-      cwd: dir,
+      host: target.host,
+      cwd: target.dir,
     });
   } catch (err) {
     // The session still works; ssh_* tools just need an explicit host.
@@ -147,11 +148,9 @@ async function bindSshSessionTarget(sessionId: string, cwd: string | undefined):
  * ordinary AWB sessions.
  */
 function sshProjectNote(cwd: string | undefined): string | null {
-  if (!cwd?.startsWith('ssh://')) return null;
-  const rest = cwd.slice('ssh://'.length);
-  const slash = rest.indexOf('/');
-  const host = slash < 0 ? rest : rest.slice(0, slash);
-  const dir = slash < 0 ? '/' : rest.slice(slash);
+  const target = parseSshProjectWorkingDir(cwd);
+  if (!target) return null;
+  const { host, dir } = target;
   return (
     `本项目的文件在远程主机 ${host} 的 ${dir} 目录下，不在你的当前工作目录里。\n` +
     '读写这些文件必须用 beatrice_ssh 的 ssh_read / ssh_write / ssh_edit / ssh_list / ' +
@@ -177,22 +176,43 @@ function appendToSystemPrompt(existing: unknown, note: string): unknown {
 }
 
 /**
- * Map `awb://<workspace>[/rel]` (desktop workingDir) → the Server-side real path
- * the cc-mgr daemon needs as the SDK `cwd`. A worktree session's workingDir is
- * `awb://<ws>/.cindy-worktrees/<name>` — the daemon must land inside that
- * worktree so agent edits stay isolated.
+ * 桌面口径工作目录 → Server 真实路径的记忆化。
  *
- * Exported (engine-agnostic — 契约 §5): codex-cc.ts imports this exact function
- * instead of re-implementing `awb://` / `ssh://` → real-path resolution.
+ * Claude 每会话只解析一次,codex 是**逐帧**解析(awb-codex-transport.ts 翻出站帧,
+ * `params.config` 里每个工作目录 key 各一次),没有这层就是每帧阻塞若干条
+ * `workspace_get`;`ssh://` 还要多一次 `workspace_list`/`workspace_create`。
+ *
+ * TTL 而不是显式失效:同一个工作区被多个会话共用,按会话清会误伤别的会话。
+ * 工作区被删、换账号这些变化最多 stale 这么久,代价只是几条多余的 RPC。
  */
-export async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<string> {
+const WORKSPACE_PATH_TTL_MS = 60_000;
+const workspacePathCache = new Map<string, { path: string; at: number }>();
+
+function cachedWorkspacePath(key: string): string | undefined {
+  const hit = workspacePathCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at >= WORKSPACE_PATH_TTL_MS) {
+    workspacePathCache.delete(key);
+    return undefined;
+  }
+  return hit.path;
+}
+
+/**
+ * 真正去问 Server。`fromServer=false` 表示走的是猜路径兜底 —— 调用方据此
+ * 不写缓存,免得一次网络抖动被固化成整段时间里的错路径。
+ */
+async function lookupAwbWorkspacePath(
+  cwd: string | undefined,
+): Promise<{ path: string; fromServer: boolean }> {
   if (cwd?.startsWith('ssh://')) {
     const scratch = sshScratchWorkspaceName(cwd);
     const { awbEnsureWorkspaceNamed } = await import('../awb/fsBridge.js');
     await awbEnsureWorkspaceNamed(scratch, { createIfMissing: true });
-    return resolveAwbWorkspacePath(`awb://${scratch}`);
+    return lookupAwbWorkspacePath(`awb://${scratch}`);
   }
   const { workspace, rel } = parseAwbWorkdirParts(cwd || 'default');
+  const withRel = (base: string): string => (rel ? `${base}/${rel}` : base);
   const c = requireAwbClient();
   try {
     // workspace_get takes name|id (fs_* take workspace); retry both spellings.
@@ -201,8 +221,7 @@ export async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<
       (await c.rpc<{ path?: string }>('workspace_get', { id: workspace }));
     const p = got?.path;
     if (typeof p === 'string' && p.trim()) {
-      const base = p.trim().replace(/\/+$/, '');
-      return rel ? `${base}/${rel}` : base;
+      return { path: withRel(p.trim().replace(/\/+$/, '')), fromServer: true };
     }
   } catch (err) {
     log.warn('awb workspace_get failed (falling back to workspace name as path)', {
@@ -213,8 +232,25 @@ export async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<
   // Best-effort fallback: daemon-side default workspace dir for this operator.
   // The daemon's SessionRegistry only uses cwd as the SDK workdir; a wrong but
   // existing dir is preferable to a hard failure when workspace_get is flaky.
-  const base = `/data/operators/awb/workspaces/${workspace}`;
-  return rel ? `${base}/${rel}` : base;
+  return { path: withRel(`/data/operators/awb/workspaces/${workspace}`), fromServer: false };
+}
+
+/**
+ * Map `awb://<workspace>[/rel]` (desktop workingDir) → the Server-side real path
+ * the cc-mgr daemon needs as the SDK `cwd`. A worktree session's workingDir is
+ * `awb://<ws>/.cindy-worktrees/<name>` — the daemon must land inside that
+ * worktree so agent edits stay isolated.
+ *
+ * Exported (engine-agnostic — 契约 §5): codex-cc.ts imports this exact function
+ * instead of re-implementing `awb://` / `ssh://` → real-path resolution.
+ */
+export async function resolveAwbWorkspacePath(cwd: string | undefined): Promise<string> {
+  const cacheKey = cwd || 'default';
+  const cached = cachedWorkspacePath(cacheKey);
+  if (cached !== undefined) return cached;
+  const got = await lookupAwbWorkspacePath(cwd);
+  if (got.fromServer) workspacePathCache.set(cacheKey, { path: got.path, at: Date.now() });
+  return got.path;
 }
 
 /** Resolve the `claude` shim path on the AWB Server. */

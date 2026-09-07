@@ -77,7 +77,7 @@ import { GitGraphDialog } from '@/features/git/GitGraphDialog';
 import { canSwitchGitBranch } from '@/features/git/gitBranchSwitcherLogic';
 import { makerChatStore } from '@/lib/makerChatStore';
 import { subscribeTurnChangeSetUpdated } from '@/lib/makerTransport';
-import { isAwbRemoteHostId } from '../../../../../shared/awbProfile';
+import { isAwbBackedSession } from '../../../../../shared/awbProfile';
 import { openFileInSidebarFileBrowser } from '../../lib/openInSidebarFileBrowser';
 import { extractIpcError } from '@/utils/ipcError';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -178,13 +178,15 @@ export function shouldShowBranchBaseLabel(
 }
 
 export function shouldOfferReviewOpenFile(
+  workingDir: string | null,
   remoteHostId: string | null,
   deviceLinkDeviceId: string | null,
 ): boolean {
   if (deviceLinkDeviceId !== null) return false;
-  // AWB 会话没有可由控制端 shell 打开的本机文件,改为在侧边栏文件浏览器里打开
-  // 同一个 Server 文件(可编辑并回写),而不是打开一份下载的临时副本。
-  return remoteHostId === null || isAwbRemoteHostId(remoteHostId);
+  // Server 会话(AWB 工作区与 `ssh://host/dir` 项目)没有可由控制端 shell 打开的
+  // 本机文件,改为在侧边栏文件浏览器里打开同一个 Server 文件(可编辑并回写),
+  // 而不是打开一份下载的临时副本。openReviewFile 必须按同一判据分流。
+  return remoteHostId === null || isAwbBackedSession(workingDir, remoteHostId);
 }
 
 export type ReviewCommitActionDisabledReason =
@@ -502,6 +504,7 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
     hideWhitespace,
     deviceLinkDeviceId: ctx.deviceLinkDeviceId,
     remoteHostId: ctx.remoteHostId,
+    workingDir: ctx.workdir,
   });
   const data = sourceState.reviewData;
   const loading = sourceState.loading;
@@ -757,9 +760,9 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
   const openReviewFile = useCallback(
     (diff: FileDiff) => {
       if (!sessionId) return;
-      // AWB 会话没有可由控制端 shell 打开的本机文件,改为在侧边栏文件浏览器里打开
-      // 同一个 Server 文件(可编辑并回写),而不是打开一份下载的临时副本。
-      const open = isAwbRemoteHostId(ctx.remoteHostId)
+      // Server 会话没有可由控制端 shell 打开的本机文件,改为在侧边栏文件浏览器里
+      // 打开同一个 Server 文件(可编辑并回写),而不是打开一份下载的临时副本。
+      const open = isAwbBackedSession(ctx.workdir, ctx.remoteHostId)
         ? openFileInSidebarFileBrowser(sessionId, diff.path)
         : window.electronAPI.gitReview.openFile({ sessionId, path: diff.path });
       void Promise.resolve(open).catch((err) => {
@@ -768,11 +771,12 @@ export function ReviewTabBody({ state, ctx }: ReviewTabBodyProps) {
         toast.error(t('rightSidebar.review.openFileFailed', { error: message }));
       });
     },
-    [ctx.remoteHostId, sessionId, t],
+    [ctx.remoteHostId, ctx.workdir, sessionId, t],
   );
-  // device-link 与 SSH 工作区都没有可由控制端 shell 打开的本机文件。
+  // device-link 与真远端主机都没有可由控制端 shell 打开的本机文件。
   const openFileHandler =
-    capabilities.canOpenFile && shouldOfferReviewOpenFile(ctx.remoteHostId, deviceLinkDeviceId)
+    capabilities.canOpenFile &&
+    shouldOfferReviewOpenFile(ctx.workdir, ctx.remoteHostId, deviceLinkDeviceId)
       ? openReviewFile
       : undefined;
   // 次级视图(提交 / 分支 / 单文件)错误串的 OVERSIZE 标记 → 可读文案;其余原样。

@@ -52,7 +52,7 @@ interface PendingAwbCapture {
   workdir: string;
   workspaceName: string;
   anchorClientId: string;
-  /** 落 turn_change_sets 的 provider 归属; 缺省 'claude-code' (调用方尚未改造前的既有行为)。 */
+  /** 落 turn_change_sets 的 provider 归属。 */
   agentKind: TurnChangeProvider;
   createdAt: number;
   generation: number;
@@ -153,8 +153,8 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   sessionId: string;
   workDir: string | null | undefined;
   anchorClientId: string;
-  /** 本次改动集归属的 agent。可选、缺省 'claude-code'。 */
-  agentKind?: TurnChangeProvider;
+  /** 本次改动集归属的 agent。必填:归属只能由调用方给,猜一个就是把改动记到别的引擎名下。 */
+  agentKind: TurnChangeProvider;
 }): Promise<void> {
   const workdir = resolveAwbBackedWorkdir(opts.workDir);
   const credentials = readAwbSessionCredentials();
@@ -193,7 +193,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
     workdir,
     workspaceName: parseAwbWorkdir(workdir),
     anchorClientId: opts.anchorClientId,
-    agentKind: opts.agentKind ?? 'claude-code',
+    agentKind: opts.agentKind,
     createdAt: Date.now(),
     generation,
     credentialsContext,

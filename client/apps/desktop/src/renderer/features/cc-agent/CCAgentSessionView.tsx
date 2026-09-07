@@ -131,7 +131,13 @@ import { canAccessBillingSettings } from '@/components/settings/billingVisibilit
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import { useAwbRemoteCatalog } from '@/hooks/useAwbRemoteCatalog';
 import { isAwbForeignUserWorkspace, useAwbWorkspaceProjects } from '@/hooks/useAwbWorkspaceProjects';
-import { isAwbRemoteHostId, parseAwbWorkdir, reconstructSshProjectWorkingDir } from '@/../shared/awbProfile';
+import {
+  claudeResumeSessionId,
+  isAwbBackedSession,
+  isAwbRemoteHostId,
+  parseAwbWorkdir,
+  reconstructSshProjectWorkingDir,
+} from '@/../shared/awbProfile';
 import { isAwbProductModeEnabled } from '@/../shared/awbProductMode';
 import { useAgentCapabilities, resolveManualCompactChannel } from '@/hooks/useAgentCapabilities';
 import { useLiveErrorSourceProvider } from '@/hooks/useLiveErrorSourceProvider';
@@ -1396,10 +1402,11 @@ export function CCAgentSessionView({
   useEffect(() => {
     let cancelled = false;
     const agentKind = dbToMakerAgentKind(session?.agentKind);
-    // SSH remote 显式禁用控制端本机 skill 扫描；本地无 workingDir 时 Claude 仍扫全局 skills。
-    // AWB(remoteHostId=awb): 走 Server skill_list（默认个人 HOME skills，可选 workspace），不能 skip。
+    // 真远端 host 显式禁用控制端本机 skill 扫描；本地无 workingDir 时 Claude 仍扫全局 skills。
+    // Server 会话(AWB 工作区与 `ssh://host/dir` 项目): 走 Server skill_list（默认个人 HOME
+    // skills，可选 workspace），不能 skip —— 漏判会让 SSH 项目的 `/` 面板永远没有技能。
     const wd = session?.workingDir;
-    const isAwb = isAwbRemoteHostId(session?.remoteHostId);
+    const isServerBacked = isAwbBackedSession(session?.workingDir, session?.remoteHostId);
     // 先同步清空:切换会话(尤其 local→remote)时 loadAllCommands 是异步的,清空可避免
     // 刷新完成前 getHelpCommandsSnapshot / desktop 命令识别复用上一个项目的本地 skills。
     setAllCommands([]);
@@ -1411,7 +1418,7 @@ export function CCAgentSessionView({
       agentKind,
       wd,
       {
-        skipAgentSkills: isRemoteSession && !isAwb,
+        skipAgentSkills: isRemoteSession && !isServerBacked,
         sessionId: session?.id,
       },
       remoteDeviceId,
@@ -2884,8 +2891,12 @@ export function CCAgentSessionView({
             extraDirs: session.extraDirs ?? [],
             displayReasoning: 'summarized' as const,
             ...(session.remoteHostId ? { remoteHostId: session.remoteHostId } : {}),
-            ...(session.sdkSessionId && !isAwbRemoteHostId(session.remoteHostId)
-              ? { resumeSessionId: session.sdkSessionId }
+            // resume id 一律过 claudeResumeSessionId(与 makerChatStore 同口径):
+            // Server 会话的 sdkSessionId 是 `awb:<serverSessionId>` 绑定串,原样当
+            // resume id 送进去只会解析到别的东西。`ssh://` 项目同样存这种串,只判
+            // remoteHostId 会把它整类漏掉。
+            ...(claudeResumeSessionId(session.sdkSessionId)
+              ? { resumeSessionId: claudeResumeSessionId(session.sdkSessionId) }
               : {}),
           }
         : undefined;
@@ -4587,11 +4598,14 @@ export function CCAgentSessionView({
                   onComposerDropHandled={resetFullAreaDragState}
                   vendorKey={normalizeDbAgentKind(displayAgentKind)}
                   extraDirs={session?.extraDirs ?? []}
-                  // AWB Server 会话没有本机 extraDirs 语义:「添加目录」会开控制端
-                  // 原生目录对话框,选出的本机路径对 Server workspace 无意义。
+                  // Server 会话没有本机 extraDirs 语义:「添加目录」会开控制端原生目录
+                  // 对话框,选出的本机路径对 Server workspace 无意义。`ssh://host/dir`
+                  // 项目一字不差地成立(agent 跑在 Server 的 scratch 工作区里),所以按
+                  // AWB-backed 判 —— 只判 remoteHostId 会让 SSH 项目留着这个入口,
+                  // 目录芯片挂上去但 Server 上的 agent 永远看不见,而且不报错。
                   // 不传 onChange → + 菜单隐藏引用目录段(与 device-link 远程草稿同契约)。
                   onExtraDirsChange={
-                    isAwbRemoteHostId(session?.remoteHostId)
+                    isAwbBackedSession(session?.workingDir, session?.remoteHostId)
                       ? undefined
                       : handleExtraDirsChange
                   }

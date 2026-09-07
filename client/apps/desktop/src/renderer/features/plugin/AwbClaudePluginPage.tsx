@@ -143,6 +143,8 @@ export function AwbClaudePluginPage() {
               <h1 className="text-28 font-medium leading-tight text-[var(--text-primary)]">插件</h1>
               <p className="mt-2 max-w-2xl text-14 leading-6 text-[var(--text-secondary)]">
                 Claude Code 原生插件，安装到当前 AWB 账号的个人目录（~/.claude/plugins）。
+                这里的插件命令只在 Claude Code 会话里出现；Codex 不支持插件，它的
+                「/」面板不会列出这些命令。
               </p>
             </div>
             <div className="mt-1 flex shrink-0 items-center gap-2">

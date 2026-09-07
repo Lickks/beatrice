@@ -1072,15 +1072,24 @@ export interface AwbRemoteSkill {
   kind?: 'skill' | 'command' | string;
 }
 
+/** 服务端 skill_list / transcript_* 的引擎取值。RPC 侧必填,没有默认值。 */
+export type AwbRpcAgent = 'claude-code' | 'codex';
+
 /**
- * List Claude skills/commands from Server for AWB `/` palette.
+ * 从 Server 列出某个引擎的技能 / 命令,供 AWB 的 `/` 面板用。
  *
- * Default surface is **operator personal** (`$HOME/.claude/{skills,commands}`
- * under personal_root). When `workdir` is `awb://…`, also include that
- * workspace's project skills (project wins on name collision).
- * Remote-only — never reads the controller's local `~/.claude`.
+ * 默认面是 **operator 个人**目录,`workdir` 是 `awb://…` 时叠加该工作区的项目技能
+ * (同名时项目胜出)。只读远端 —— 从不碰控制端本机的 `~/.claude`。
+ *
+ * `agent` 决定扫哪几个目录:`claude-code` → `.claude/{skills,commands}` +
+ * `.agents/skills`;`codex` → `.codex/skills` + `.agents/skills`(没有 commands,
+ * 那是 Claude 专属的 slash 命令格式)。两者互不为超集,所以**盘点类入口要用
+ * `awbListAllSkills` 取并集**,只问一个引擎会让另一个引擎独有的技能凭空消失。
  */
-export async function awbListSkills(workdir: string): Promise<AwbRemoteSkill[]> {
+export async function awbListSkills(
+  workdir: string,
+  agent: AwbRpcAgent,
+): Promise<AwbRemoteSkill[]> {
   const workspace = parseAwbWorkdir(workdir);
   await awbEnsureWorkspaceNamed(workspace, { createIfMissing: false });
   const client = getAwbClientOrThrow();
@@ -1089,6 +1098,7 @@ export async function awbListSkills(workdir: string): Promise<AwbRemoteSkill[]> 
     commands?: Array<Record<string, unknown>>;
     default_scope?: string;
   }>('skill_list', {
+    agent,
     workspace,
     // Personal first; project optional overlay for this session workspace.
     scopes: ['user', 'project'],
@@ -1123,6 +1133,24 @@ export async function awbListSkills(workdir: string): Promise<AwbRemoteSkill[]> 
       } satisfies AwbRemoteSkill;
     })
     .filter((x): x is AwbRemoteSkill => !!x);
+}
+
+/**
+ * 盘点用:两个引擎的技能并集,按 name 去重。
+ *
+ * 管理面板与技能蒸馏索引要的是「这个账号装了什么」,不是「当前引擎看得见什么」。
+ * 共享目录 `.agents/skills` 的技能两边都会返回,按 name 覆盖即可 —— 同名同物。
+ *
+ * 单个引擎查失败不吞:两条都失败才算失败,一条失败会让面板缺半边而无从察觉。
+ */
+export async function awbListAllSkills(workdir: string): Promise<AwbRemoteSkill[]> {
+  const [cc, codex] = await Promise.all([
+    awbListSkills(workdir, 'claude-code'),
+    awbListSkills(workdir, 'codex'),
+  ]);
+  const merged = new Map<string, AwbRemoteSkill>();
+  for (const s of [...cc, ...codex]) merged.set(s.name, s);
+  return [...merged.values()];
 }
 
 /**
@@ -1441,17 +1469,25 @@ export interface AwbTranscriptChunk {
 }
 
 /**
- * List the operator's Claude transcripts on Server (`claude-home/projects`).
+ * 列出该 operator 在 Server 上某个引擎的会话记录。
  *
- * AWB 会话跑在容器里，记录不在桌面本机 `~/.claude`，所以 skill 用量索引器必须
- * 从这里取样。只返回 path/size/mtime，内容按需增量取。
+ * AWB 会话跑在容器里,记录不在桌面本机,所以 skill 用量索引器必须从这里取样。
+ * 只返回 path/size/mtime,内容按需增量取。
+ *
+ * `agent` 决定读哪个 rollout 根:`claude-code` → `claude-home/projects`;
+ * `codex` → `codex-home/{sessions,archived_sessions}`。两个引擎的记录格式与目录
+ * 分层都不同,不存在"读一个就够"。
  */
-export async function awbListTranscripts(opts?: {
-  sinceMs?: number;
-  maxFiles?: number;
-}): Promise<{ files: AwbTranscriptFile[]; truncated: boolean }> {
+export async function awbListTranscripts(
+  agent: AwbRpcAgent,
+  opts?: {
+    sinceMs?: number;
+    maxFiles?: number;
+  },
+): Promise<{ files: AwbTranscriptFile[]; truncated: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ files?: unknown; truncated?: unknown }>('transcript_list', {
+    agent,
     ...(opts?.sinceMs ? { since_ms: Math.floor(opts.sinceMs) } : {}),
     ...(opts?.maxFiles ? { max_files: Math.floor(opts.maxFiles) } : {}),
   });
@@ -1473,11 +1509,13 @@ export async function awbListTranscripts(opts?: {
 
 /** Read one transcript from `offset`; content is always cut at a line boundary. */
 export async function awbReadTranscriptChunk(
+  agent: AwbRpcAgent,
   remotePath: string,
   offset = 0,
 ): Promise<AwbTranscriptChunk | null> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ transcript?: Record<string, unknown> | null }>('transcript_read', {
+    agent,
     path: remotePath,
     offset: Math.max(0, Math.floor(offset)),
   });

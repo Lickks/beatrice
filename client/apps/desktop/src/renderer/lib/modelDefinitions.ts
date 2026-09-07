@@ -25,11 +25,12 @@ export interface ModelDefinition {
   /** 选择器里默认是否可见;缺省 ⇒ 可见(见 getDefaultModelForVendor)。 */
   defaultEnabled?: boolean;
   /**
-   * 该模型是哪些 wire agent 的**新对话默认种子**(源自目录 newSessionDefault,与 sortOrder
+   * 该模型是哪些 agent 的**新对话默认种子**(源自目录 newSessionDefault,与 sortOrder
    * 解耦)。缺省 = 不作为默认。getDefaultModelForVendor / newSessionDefaultModelId 据它选默认;
-   * pi 按 'claude-code' 口径判定(见 wireAgentForVendor)。
+   * 选默认时 pi 按 'claude-code' 口径判定(见 wireAgentForVendor),但标记本身可以是 'pi'
+   * —— 与 ModelDescriptor.newSessionDefault 同为三选一,窄一档会让 toLegacy 透传断掉。
    */
-  newSessionDefault?: ('claude-code' | 'codex')[];
+  newSessionDefault?: ('claude-code' | 'codex' | 'pi')[];
 }
 
 function toLegacy(m: ModelDescriptor, vendorKey: 'cc' | 'codex' | 'pi'): ModelDefinition {

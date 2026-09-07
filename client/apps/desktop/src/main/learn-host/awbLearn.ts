@@ -16,7 +16,7 @@ import path from 'node:path';
 
 import { awbServerWorkdir } from '../../shared/awbProfile.js';
 import { getAwbClientOrThrow, parseAwbWorkdirParts } from '../awb/fsBridge.js';
-import { awbInstallSkillPackage, awbListSkillFiles, awbListSkills, awbReadSkillFile } from '../awb/fsBridge.js';
+import { awbInstallSkillPackage, awbListSkillFiles, awbListAllSkills, awbReadSkillFile } from '../awb/fsBridge.js';
 
 /** 独立蒸馏工作区名前缀（顶层 workspace，不挂在用户项目下）。 */
 export const AWB_LEARN_WORKSPACE_PREFIX = 'learn-';
@@ -122,7 +122,7 @@ export async function listAwbInstalledSkillsIndex(): Promise<{
   entries: Array<{ name: string; description: string; absolutePath: string }>;
   truncatedCount: number;
 }> {
-  const remote = await awbListSkills('awb://default').catch(() => []);
+  const remote = await awbListAllSkills('awb://default').catch(() => []);
   const entries = remote
     .filter((s) => s.kind !== 'command')
     .map((s) => ({
@@ -139,7 +139,7 @@ export async function pullAwbSkillToCache(
   cacheDir: string,
 ): Promise<string | null> {
   const client = getAwbClientOrThrow();
-  const remote = await awbListSkills('awb://default').catch(() => []);
+  const remote = await awbListAllSkills('awb://default').catch(() => []);
   const skill = remote.find((s) => s.name === name);
   if (!skill || !skill.path) return null;
   await fs.promises.mkdir(cacheDir, { recursive: true });

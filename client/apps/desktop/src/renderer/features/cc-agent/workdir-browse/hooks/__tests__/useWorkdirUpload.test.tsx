@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   toastError: vi.fn(),
+  sessionGet: vi.fn(),
 }));
 
 // Interpolates {{placeholders}} like i18next does, so assertions can check the
@@ -26,6 +27,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/fileBrowserTransport', () => ({ fileBrowserApiFor: () => ({ uploadLocal: mocks.uploadLocal }) }));
 vi.mock('@/lib/toast', () => ({ toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: mocks.toastError } }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
+vi.mock('@/lib/sessionService', () => ({ get: mocks.sessionGet }));
 
 import { useWorkdirUpload } from '../useWorkdirUpload';
 
@@ -167,6 +169,7 @@ describe('useWorkdirUpload ssh gating', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.onUploadProgress.mockReturnValue(vi.fn());
+    mocks.sessionGet.mockResolvedValue({ id: 'ssh-session', agentKind: 'cc' });
     (window as unknown as { electronAPI: unknown }).electronAPI = {
       dialog: { showOpenFile: mocks.showOpenFile },
       fileBrowser: { onUploadProgress: mocks.onUploadProgress, uploadLocal: mocks.uploadLocal },
@@ -176,7 +179,9 @@ describe('useWorkdirUpload ssh gating', () => {
 
   it('allows upload without asking for awb:// and local workdirs', async () => {
     for (const workdir of ['awb://ws', 'C:/repo']) {
-      const { result } = renderHook(() => useWorkdirUpload({ workdir, tree }));
+      const { result } = renderHook(() =>
+        useWorkdirUpload({ workdir, sessionId: 'ssh-session', tree }),
+      );
       await waitFor(() => expect(result.current.canUpload).toBe(true));
     }
     expect(rpc).not.toHaveBeenCalled();
@@ -185,10 +190,31 @@ describe('useWorkdirUpload ssh gating', () => {
   it('allows upload for ssh:// only when the platform switch is on', async () => {
     rpc.mockResolvedValue({ result: { ssh_upload_enabled: true } });
     const { result } = renderHook(() =>
-      useWorkdirUpload({ workdir: 'ssh://web-1/srv/app', remoteHostId: 'web-1', tree }),
+      useWorkdirUpload({
+        workdir: 'ssh://web-1/srv/app',
+        sessionId: 'ssh-session',
+        remoteHostId: 'web-1',
+        tree,
+      }),
     );
     await waitFor(() => expect(result.current.canUpload).toBe(true));
     expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'claude-code' });
+  });
+
+  // 能力包按会话真实引擎问 —— Codex 会话不能拿 Claude 的能力包替它作答。
+  it('asks for the session engine capability pack', async () => {
+    mocks.sessionGet.mockResolvedValue({ id: 'ssh-session', agentKind: 'codex' });
+    rpc.mockResolvedValue({ result: { ssh_upload_enabled: true } });
+    const { result } = renderHook(() =>
+      useWorkdirUpload({
+        workdir: 'ssh://web-1/srv/app',
+        sessionId: 'ssh-session',
+        remoteHostId: 'web-1',
+        tree,
+      }),
+    );
+    await waitFor(() => expect(result.current.canUpload).toBe(true));
+    expect(rpc).toHaveBeenCalledWith('agent_capabilities', { agent: 'codex' });
   });
 
   it('hides upload for ssh:// when the switch is off or the lookup fails', async () => {
@@ -200,7 +226,12 @@ describe('useWorkdirUpload ssh gating', () => {
       rpc.mockReset();
       outcome();
       const { result } = renderHook(() =>
-        useWorkdirUpload({ workdir: 'ssh://web-1/srv/app', remoteHostId: 'web-1', tree }),
+        useWorkdirUpload({
+          workdir: 'ssh://web-1/srv/app',
+          sessionId: 'ssh-session',
+          remoteHostId: 'web-1',
+          tree,
+        }),
       );
       await waitFor(() => expect(rpc).toHaveBeenCalled());
       expect(result.current.canUpload).toBe(false);

@@ -11,7 +11,7 @@ import {
   awbInstallSkill,
   awbInstallSkillPackage,
   awbListSkillFiles,
-  awbListSkills,
+  awbListAllSkills,
   awbReadSkillFile,
   awbUninstallSkill,
   awbWriteSkillFile,
@@ -34,7 +34,7 @@ export function requireAwbRemoteSkillTarget(): void {
   }
 }
 
-export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbListSkills>>): Skill[] {
+export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbListAllSkills>>): Skill[] {
   return remote.map((item) => {
     const kind = item.kind === 'command' ? 'command' : 'skill';
     const scope = item.scope === 'project' ? 'project' : 'global';
@@ -78,7 +78,7 @@ export function mapAwbSkillsToSkillhub(remote: Awaited<ReturnType<typeof awbList
 }
 
 export async function scanAwbRemoteSkills(): Promise<{ skills: Skill[]; sources: unknown[] }> {
-  const remote = await awbListSkills('awb://default');
+  const remote = await awbListAllSkills('awb://default');
   return { skills: mapAwbSkillsToSkillhub(remote), sources: [] };
 }
 

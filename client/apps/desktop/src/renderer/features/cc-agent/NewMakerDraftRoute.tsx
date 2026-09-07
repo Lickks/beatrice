@@ -1226,12 +1226,14 @@ export function NewMakerDraftRoute() {
    *   · 模型级 `excludeSubscriptionDirect`:订阅直连(chatgpt/ 、xai/)的 bridge 只挂本地
    *     compat-proxy。必须逐模型判,同一供应商可能既有可路由模型又有订阅直连模型。
    * device-link 草稿以被控端镜像为准,整段不校准(被控端跑完整 app,两道排除都不适用)。
+   * 两道排除都按 `usesAwbNodeCatalog` 放行:`ssh://host/dir` 项目的模型来自同一份
+   * Server catalog(见上方定义),套本机 proxy 的排除规则会把它能用的模型剔干净。
    */
   const calibrationProviders = useMemo(() => {
     const base = filterChatBridgedCodexProviders(
       providers,
       capabilityAgentKind,
-      !!effectiveRemoteHostId && !isAwbRemoteHostId(effectiveRemoteHostId),
+      !!effectiveRemoteHostId && !usesAwbNodeCatalog,
     );
     // 逐模型过滤要落在**候选本身**，而不是只落在「挑哪个模型」那一步：来源解析
     // (effectiveSourceIdForModel) 吃的是同一份候选，若这里不剔除，被排除的条目仍会让它
@@ -1247,7 +1249,7 @@ export function NewMakerDraftRoute() {
             isModelSelectableForNewRoute(m, { userProvider: p.source === 'user' }) &&
             !(
               effectiveRemoteHostId &&
-              !isAwbRemoteHostId(effectiveRemoteHostId) &&
+              !usesAwbNodeCatalog &&
               isSubscriptionDirectModel(m.id)
             ),
         );
@@ -1255,7 +1257,7 @@ export function NewMakerDraftRoute() {
         return { ...p, models: { ...p.models, [capabilityAgentKind]: kept } };
       })
       .filter((p) => (p.models[capabilityAgentKind] ?? []).length > 0);
-  }, [providers, capabilityAgentKind, effectiveRemoteHostId]);
+  }, [providers, capabilityAgentKind, effectiveRemoteHostId, usesAwbNodeCatalog]);
   /**
    * **自动**选择用的候选:再剔掉清单发现失败的供应商。
    *
@@ -3023,9 +3025,10 @@ export function NewMakerDraftRoute() {
   }, []);
 
   /**
-   * AWB 草稿预热:点「新任务」后后台 maker.create-session,把 Claude spawn 盖进打字时间。
+   * AWB 草稿预热:点「新任务」后后台 maker.create-session,把 agent spawn 盖进打字时间。
    * 发送复用同一 id;maker.createSession 对已有 id 直接复用,不会起第二个进程。
-   * 只覆盖产品模式 + Claude + 非 device-link / 非 SSH 项目 / 非 worktree。
+   * 预热与引擎无关(createSession 对 Claude / Codex 是同一条路径),只覆盖产品模式 +
+   * 非 device-link / 非 SSH 项目 / 非 worktree。
    * 预热会话以 source='warmup' 落库 —— 不在 DESKTOP_VISIBLE_SESSION_SOURCES 里,
    * 发送前侧栏 / 搜索 / IM 项目列表都看不见它;用户按下发送时 promoteWarmup 翻成
    * 'desktop',这一刻它才成为一个真任务。
@@ -3068,7 +3071,6 @@ export function NewMakerDraftRoute() {
   useEffect(() => {
     if (sendInFlightRef.current) return;
     if (!isAwbProductModeEnabled()) return;
-    if (capabilityAgentKind !== 'claude-code') return;
     if (isDeviceLinkDraft || isSshRemoteProjectDraft) return;
     if (wtEnabled) return;
     if (providersLoading) return;

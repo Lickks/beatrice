@@ -14,7 +14,10 @@ const log = createLogger('awb/usageReport');
 
 export type AwbUsageReportPayload = {
   desktopSessionId: string;
-  /** Real Claude SDK session uuid (not awb:sess_* binding marker). */
+  /**
+   * 会话的 resume 标识:Claude 是 SDK session uuid,codex 是 app-server threadId。
+   * 不收 `awb:sess_*` 绑定标记。Server 按会话行的 engine 归一化后写 resume_id。
+   */
   sdkSessionId?: string | null;
   /** Optional AWB Server session id (sess_...) when desktop already bound one. */
   awbSessionId?: string | null;
@@ -31,7 +34,11 @@ export type AwbUsageReportPayload = {
 /** 429 / 网络抖动的补报间隔 (上报是 fire-and-forget, 丢了就再也补不回来)。 */
 const RETRY_DELAY_MS = 5_000;
 
-/** True only for a Claude CLI / SDK session id we can store as resume_id. */
+/**
+ * True only for a real engine session id we can store as resume_id。过滤的是
+ * AWB 会话桥自己的占位与绑定标记(`awb:` / `resume_` / `usage:` / `<pending>`),
+ * 两个引擎共用 —— 与服务端 `awb_common/resume_id.py` 同一份口径。
+ */
 export function isReportableClaudeSessionId(value: unknown): value is string {
   return claudeResumeSessionId(value) !== undefined;
 }

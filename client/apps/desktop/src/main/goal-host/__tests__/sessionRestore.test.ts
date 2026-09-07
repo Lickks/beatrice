@@ -1,9 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session, SessionMeta } from '@cindy/maker-core';
 
+/** 两个引擎各一条 resume 解析,断言时要能分辨哪一条被调用 —— 这正是曾经的缺陷:
+ *  codex 会话走了 Claude 那条,Server 会话行被建成 engine='claude'。 */
+type ResumeArgs = [sessionId: string, workdir: string, localSdkSessionId: string | null];
+const resolveAwbClaudeResumeId = vi.fn(async (..._args: ResumeArgs) => 'claude-resume-from-server');
+const resolveAwbCodexResumeId = vi.fn(async (..._args: ResumeArgs) => 'codex-resume-from-server');
+
 vi.mock('../../awb/chatTransport.js', () => ({
-  resolveAwbClaudeResumeId: vi.fn(async () => 'claude-resume-from-server'),
+  resolveAwbClaudeResumeId: (...args: ResumeArgs) => resolveAwbClaudeResumeId(...args),
+  resolveAwbCodexResumeId: (...args: ResumeArgs) => resolveAwbCodexResumeId(...args),
 }));
 
 import { restoreSessionForGoal, type RestoreGoalSessionDeps } from '../sessionRestore';
@@ -48,6 +55,11 @@ function baseDeps(overrides: Partial<RestoreGoalSessionDeps> = {}): RestoreGoalS
 }
 
 describe('Goal dormant session restore', () => {
+  beforeEach(() => {
+    resolveAwbClaudeResumeId.mockClear();
+    resolveAwbCodexResumeId.mockClear();
+  });
+
   it('prepares persisted Orca context before entering Maker singleflight', async () => {
     const order: string[] = [];
     const deps = baseDeps({
@@ -185,6 +197,10 @@ describe('Goal dormant session restore', () => {
    * 取。之前这里硬编码 'claude-code',会把 Codex 目标错存成 claude-code —— goal
    * controller 随后按 ensured.agentKind 存 GoalState.agentKind,再据此读账号配额
    * (getAccountLimit),读错账号会让 Codex 限流的 reset/auto-resume 全部错位。
+   *
+   * resume 标识同样按引擎分流:走 Claude 那条不只是拿错 id,它还会先于 attach 把
+   * Server 会话行按 engine='claude' 建出来,这条 codex 会话之后每一轮 token 在管理端
+   * 都记到 Claude 头上。
    */
   it('AWB product sessions restore with the row agentKind (codex), not a hardcoded default', async () => {
     const created = {
@@ -215,8 +231,65 @@ describe('Goal dormant session restore', () => {
         agentKind: 'codex',
         // 没有会话行里的 model 时按引擎兜底,不能沿用 Claude 的 sonnet 默认。
         model: 'gpt-5.5',
+        resumeSessionId: 'codex-resume-from-server',
       }),
     );
+    expect(resolveAwbClaudeResumeId).not.toHaveBeenCalled();
+  });
+
+  /** `ssh://` 项目的 codex 与 `awb://` 同一条判据,漏掉它整类都会记到 Claude 头上。 */
+  it('SSH codex product rows resolve the codex resume id, not the Claude one', async () => {
+    const created = { id: 'ssh-codex', agentKind: 'codex', send: vi.fn(), onEvent: vi.fn() };
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue(null),
+        createSession: vi.fn().mockResolvedValue(created),
+      },
+      getSessionRow: vi.fn().mockResolvedValue({
+        providerId: null,
+        remoteHostId: 'web-1',
+        workingDir: 'ssh://web-1/srv/app',
+        agentKind: 'codex',
+      }),
+    });
+
+    await restoreSessionForGoal('ssh-codex', deps);
+
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentKind: 'codex',
+        workingDir: 'ssh://web-1/srv/app',
+        resumeSessionId: 'codex-resume-from-server',
+      }),
+    );
+    expect(resolveAwbClaudeResumeId).not.toHaveBeenCalled();
+    expect(resolveAwbCodexResumeId).toHaveBeenCalledWith('ssh-codex', 'ssh://web-1/srv/app', null);
+  });
+
+  /** pi 在 Server 上没有 resume 通道:碰任一条都会凭空建出一条引擎错的会话行。 */
+  it('does not touch either resume channel for a pi session', async () => {
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue(null),
+        createSession: vi.fn().mockResolvedValue({ id: 'awb-pi', agentKind: 'pi' }),
+      },
+      getSessionRow: vi.fn().mockResolvedValue({
+        providerId: 'awb-server',
+        remoteHostId: 'awb',
+        workingDir: 'awb://default',
+        agentKind: 'pi',
+      }),
+    });
+
+    await restoreSessionForGoal('awb-pi', deps);
+
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentKind: 'pi', resumeSessionId: undefined }),
+    );
+    expect(resolveAwbClaudeResumeId).not.toHaveBeenCalled();
+    expect(resolveAwbCodexResumeId).not.toHaveBeenCalled();
   });
 
   it('AWB product sessions keep a row model even when the agent is codex', async () => {
@@ -298,6 +371,33 @@ describe('Goal dormant session restore', () => {
         resumeSessionId: 'claude-resume-from-server',
       }),
     );
+  });
+
+  /**
+   * attach 会把 codex 的 threadId 写成 `awb:<serverSessionId>` 绑定,所以 meta 里
+   * 拿不到本地 resume —— 只能回 Server 取,而且必须走 codex 那条。
+   */
+  it('resolves the codex resume id when maker meta only holds the awb: binding', async () => {
+    const deps = baseDeps({
+      maker: {
+        getSession: vi.fn(),
+        getSessionMeta: vi.fn().mockResolvedValue({
+          ...META,
+          agentKind: 'codex',
+          remoteHostId: 'awb',
+          workDir: 'awb://ws',
+          sdkSessionId: 'awb:sess_bound',
+        }),
+        createSession: vi.fn().mockResolvedValue(fakeSession()),
+      },
+    });
+
+    await restoreSessionForGoal('session-1', deps);
+
+    expect(deps.maker.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentKind: 'codex', resumeSessionId: 'codex-resume-from-server' }),
+    );
+    expect(resolveAwbClaudeResumeId).not.toHaveBeenCalled();
   });
 
   it('drops awb: binding markers from resumeSessionId', async () => {

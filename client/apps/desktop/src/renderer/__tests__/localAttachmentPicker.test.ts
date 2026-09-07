@@ -25,11 +25,12 @@ describe('canUseLocalAttachmentPicker', () => {
     ).toBe(true);
   });
 
-  it('rejects SSH and device-link execution contexts', () => {
+  it('rejects a real remote host and device-link execution contexts', () => {
     expect(
       canUseLocalAttachmentPicker({
-        sessionId: 'session-ssh',
+        sessionId: 'session-remote',
         runtimeAgentKind: 'claude-code',
+        workingDir: null,
         remoteHostId: 'ssh-host',
       }),
     ).toBe(false);
@@ -41,13 +42,22 @@ describe('canUseLocalAttachmentPicker', () => {
     ).toBe(false);
   });
 
-  it('allows AWB sessions so composer can pick local files for remote upload', () => {
-    expect(
-      canUseLocalAttachmentPicker({
-        sessionId: 'session-awb',
-        runtimeAgentKind: 'claude-code',
-        remoteHostId: 'awb',
-      }),
-    ).toBe(true);
-  });
+  // 上传链路(ChatInput → awbAttachmentWorkdir → fileBrowser.uploadLocal)对两种
+  // Server 工作目录都通,入口不该只对 awb:// 开。
+  it.each([
+    ['awb://ws', 'awb'],
+    ['ssh://web-1/srv/app', 'web-1'],
+  ])(
+    'allows Server-backed sessions so composer can pick local files for upload (%s)',
+    (workingDir, remoteHostId) => {
+      expect(
+        canUseLocalAttachmentPicker({
+          sessionId: 'session-server',
+          runtimeAgentKind: 'claude-code',
+          workingDir,
+          remoteHostId,
+        }),
+      ).toBe(true);
+    },
+  );
 });

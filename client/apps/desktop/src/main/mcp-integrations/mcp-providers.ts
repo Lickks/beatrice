@@ -47,6 +47,24 @@ import { sshScratchWorkspaceName } from '../../shared/awbProfile.js';
 function serverSideDocsRoot(root: string): string {
   return root.startsWith('ssh://') ? `awb://${sshScratchWorkspaceName(root)}` : root;
 }
+
+/**
+ * `LiziMcpSessionContext.agentKind` 是宽 string —— 那个类型服务所有 lizi MCP,
+ * 多数只把它当日志字段。beatrice_issue 不同:确认卡片的 harness 字段按它分支,
+ * 只有这三种引擎成立。
+ *
+ * 认不出来就抛:塞一个默认值会让确认卡片带着假 harness 提交到 GitLab,而这里
+ * 抛出去会原样变成 tool-call 的错误消息,加引擎时立刻就撞上。
+ */
+const ISSUE_AGENT_KINDS = ['claude-code', 'codex', 'pi'] as const;
+
+function narrowIssueAgentKind(agentKind: string): (typeof ISSUE_AGENT_KINDS)[number] {
+  const known = ISSUE_AGENT_KINDS.find((kind) => kind === agentKind);
+  if (!known) {
+    throw new Error(`beatrice_issue: unknown agentKind ${JSON.stringify(agentKind)}`);
+  }
+  return known;
+}
 import {
   listWorkdirsForHistory,
   listSessionsForHistory,
@@ -575,7 +593,10 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       type: 'sdk',
       name: 'beatrice_issue',
       instance: createBeatriceIssueMcpServer({
-        getSessionContext: () => resolveLiziMcpSessionContext(ctx),
+        getSessionContext: () => {
+          const resolved = resolveLiziMcpSessionContext(ctx);
+          return { ...resolved, agentKind: narrowIssueAgentKind(resolved.agentKind) };
+        },
         submit: (req) => submitGithubIssueForSession(req),
       }),
     }),

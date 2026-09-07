@@ -1388,12 +1388,6 @@ export function ChatInput({
   addFilesRef.current = addFiles;
   const addFolderPathRef = useRef(addFolderPath);
   addFolderPathRef.current = addFolderPath;
-  const localAttachmentPickerEnabled = canUseLocalAttachmentPicker({
-    sessionId,
-    runtimeAgentKind,
-    remoteHostId,
-    deviceLinkDeviceId,
-  });
   const suggestionFileInputRef = useRef<HTMLInputElement>(null);
 
   // ── 「+」合成打开统一建议面板(Codex 模式)────────────────────────────
@@ -1440,6 +1434,15 @@ export function ChatInput({
   const lastComposerSelectionFromRef = useRef<number | null>(null);
   const internalMentionDragActiveRef = useRef(false);
   const [workingDir, setWorkingDir] = useState<string | null>(initialWorkingDir ?? null);
+  // 必须算在 workingDir 之后:`ssh://host/dir` 项目靠 workingDir 才认得出自己也跑在
+  // Server 上,只看 remoteHostId 会把它当真远端主机、把「添加文件」入口整个藏掉。
+  const localAttachmentPickerEnabled = canUseLocalAttachmentPicker({
+    sessionId,
+    runtimeAgentKind,
+    workingDir,
+    remoteHostId,
+    deviceLinkDeviceId,
+  });
   const [internalFolderOpen, setInternalFolderOpen] = useState(false);
 
   // Ref bridge for Tiptap handlePaste(粘贴管线):editorProps 闭包只建一次,

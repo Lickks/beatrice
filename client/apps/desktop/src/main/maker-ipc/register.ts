@@ -5089,6 +5089,8 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
               sessionId: session.id,
               workDir: session.workDir,
               remoteHostId: session.remoteHostId,
+              sdkSessionId:
+                typeof session.sdkSessionId === 'string' ? session.sdkSessionId : null,
             });
             if (!report) return;
             const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
@@ -6539,16 +6541,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const skillServerWorkdir =
           typeof workdirRaw === 'string' ? awbServerWorkdir(workdirRaw) : null;
         if (skillServerWorkdir) {
-          const { awbListSkills, isAwbSharedAgentsSkillPath } = await import('../awb/fsBridge.js');
-          const remote = await awbListSkills(skillServerWorkdir);
-          // skill_list 是不分引擎的一份合并结果:`.claude/commands` 永远是 Claude
-          // 专属(Server 从不扫 `.agents/commands`),`.claude/skills` 里的技能只有
-          // 通过 `.agents/skills` 共享目录被同名发现时 Codex 才读得到 —— 不按引擎
-          // 过滤会让 codex 会话在 / 面板里看到一堆它实际打不开的 Claude 技能。
-          const visible =
-            kind === 'codex'
-              ? remote.filter((s) => s.kind !== 'command' && isAwbSharedAgentsSkillPath(s.path))
-              : remote;
+          const { awbListSkills } = await import('../awb/fsBridge.js');
+          // 按引擎问 Server 要目录集:codex 拿 `.codex/skills` + `.agents/skills`,
+          // Claude 拿 `.claude/{skills,commands}` + `.agents/skills`。过滤在服务端
+          // 做,这里不再二次筛 —— 此前客户端只放共享目录,把 codex 自己
+          // `.codex/skills` 下的技能一并挡掉了。
+          // Pi 在本 fork 里没有 host(见 docs/guides/AWB-隐藏清单.md),走不到这条
+          // 分支;真走到了按 Claude 的目录集列,与它此前的行为一致。
+          const skillAgent = kind === 'codex' ? 'codex' : 'claude-code';
+          const visible = await awbListSkills(skillServerWorkdir, skillAgent);
           return {
             success: true,
             skills: visible.map((s) => ({

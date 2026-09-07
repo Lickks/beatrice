@@ -22,6 +22,8 @@ export interface CodexAwbUsageReportContext {
   sessionId: string;
   workDir: string | null | undefined;
   remoteHostId: string | null | undefined;
+  /** 本轮 codex app-server 的 threadId(`session.sdkSessionId`);未就绪时是 '<pending>'。 */
+  sdkSessionId: string | null | undefined;
 }
 
 /**
@@ -42,6 +44,10 @@ export function buildAwbCodexUsageReport(
   const tokens = codexUsageToTokens(ctx.usage as Parameters<typeof codexUsageToTokens>[0]);
   return {
     desktopSessionId: ctx.sessionId,
+    // threadId 是 codex 的 resume 标识, Server 按会话行的 engine 归一化后存进
+    // sessions.resume_id。不报它, 冷启动的 codex 会话在 Server 上永远没有 resume
+    // 可取 —— 本地那份已被 attach 的 `awb:` 绑定盖掉, 结果是静默开一条新对话。
+    sdkSessionId: ctx.sdkSessionId ?? null,
     inputTokens: tokens.inputTokens,
     outputTokens: tokens.outputTokens,
     cacheReadTokens: tokens.cacheReadTokens,

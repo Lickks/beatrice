@@ -15,8 +15,10 @@
  * 交给库处理。
  *
  * 鉴权: 与 awb/ccBridge.ts 的 `/cc-mgr` 桥同一套 —— `Authorization: Bearer
- * <nodeAccessToken>`, 401/4401 时刷新一次 node token 重连 (`refreshAwbSession`)。
- * 只读了 ccBridge.ts 的写法, 未改动该文件。
+ * <nodeAccessToken>`, 票据过期时刷新一次 node token 重连 (`refreshAwbSession`)。
+ * 节点对**所有** WS 端点都是先 `accept()` 再 `auth_required` + `close(4401)`
+ * (`awb_node/app.py` 的 `_ws_auth`), 所以握手永远是 101, 鉴权失败只会在 open
+ * **之后**才到 —— 判定必须等这脚 kick, 详见 connect() 里的 settle 窗口。
  *
  * 协议本身 (thread/start / item/updated / ...) 由 maker-core 的 codex client 在
  * transport 之上说话, 这层基本只搬 NDJSON 字节。**唯一的例外是工作目录**:
@@ -73,6 +75,13 @@ export interface AwbCodexTransportOptions {
 type State = 'connecting' | 'open' | 'closed';
 
 const DEFAULT_READY_TIMEOUT_MS = 20_000;
+
+/**
+ * open 之后再等这么久, 看节点会不会把过期票据踢掉 (`auth_required` + close 4401)。
+ * 与 ccBridge.ts 的 `BRIDGE_AUTH_SETTLE_MS` 同值同用途 —— 那边是 Claude 桥, 这边是
+ * codex 桥, 面对的是节点上同一段 `_ws_auth`。
+ */
+const AUTH_KICK_SETTLE_MS = 100;
 
 /**
  * 出站 params 里承载工作目录的字段。**按字段翻，不按方法白名单翻**:
@@ -235,14 +244,23 @@ export function createAwbCodexTransport(opts: AwbCodexTransportOptions): Transpo
 
     const outcome = await new Promise<'ready' | 'unauthorized' | 'closed'>((resolve) => {
       let settled = false;
+      let authKickTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (r: 'ready' | 'unauthorized' | 'closed'): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearTimeout(authKickTimer);
         resolve(r);
       };
       const timer = setTimeout(() => finish('closed'), readyTimeoutMs);
-      socket.on('open', () => finish('ready'));
+      // open 不等于就绪:节点先 accept 再踢过期票据,所以要留一个 settle 窗口。
+      // 直接在 open 里判 ready 的后果是 4401 落到下面那个 open 后的 close 处理里,
+      // 被当成「对端关了连接」就地断流 —— node token 过期后 codex 会话停在那儿
+      // 不动,而同一时刻 Claude 侧刷完 token 自己接回来了。
+      socket.on('open', () => {
+        authKickTimer = setTimeout(() => finish('ready'), AUTH_KICK_SETTLE_MS);
+        authKickTimer.unref?.();
+      });
       socket.on('unexpected-response', (_req, res) => finish(res.statusCode === 401 ? 'unauthorized' : 'closed'));
       socket.on('error', () => finish('closed'));
       socket.on('close', (code) => finish(code === 4401 ? 'unauthorized' : 'closed'));

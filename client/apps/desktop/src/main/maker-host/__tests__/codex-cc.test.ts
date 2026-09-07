@@ -327,6 +327,34 @@ describe('openAwbCodexSession', () => {
     }
   });
 
+  // 拆解走 awbProfile 的 parseSshProjectWorkingDir 正本。手抄版不去尾斜杠、也不拒
+  // host='awb',两条都会静默走错:前者把带斜杠的目录写进 ssh_target,后者去绑一台
+  // 根本不存在的 ssh 主机,还给模型一段「文件在远程主机上」的假提示。
+  it('ssh:// 拆解去尾斜杠; host 为 awb 时不当 SSH 项目', async () => {
+    const { openAwbCodexSession } = await import('../codex-cc.js');
+    const trailing = await openAwbCodexSession({
+      ...base,
+      sessionId: 's5',
+      workingDir: 'ssh://box/srv/app/',
+      remoteHostId: 'box',
+    });
+    expect(rpcMock).toHaveBeenCalledWith('ssh_target_set', {
+      session_id: 's5',
+      host: 'box',
+      cwd: '/srv/app',
+    });
+    expect(trailing.developerInstructionsAppend).toContain('/srv/app 目录下');
+
+    rpcMock.mockClear();
+    const awbHost = await openAwbCodexSession({
+      ...base,
+      sessionId: 's6',
+      workingDir: 'ssh://awb/srv/app',
+    });
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(awbHost.developerInstructionsAppend).toBe('');
+  });
+
   it('ssh_target_set 失败不影响会话: 照常返回 config 与提示', async () => {
     rpcMock.mockRejectedValueOnce(new Error('rpc down'));
     const { openAwbCodexSession } = await import('../codex-cc.js');

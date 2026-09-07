@@ -1,6 +1,6 @@
 /**
  * AwbCodexTransport — 只测通用 transport 骨架 (state 三态机 / pendingWrites
- * 队列 / fan-out / 幂等 close / 401 重连), 不依赖真实 codex app-server。
+ * 队列 / fan-out / 幂等 close / 4401 刷 token 重连), 不依赖真实 codex app-server。
  * 参照 awb/__tests__/termBridge.test.ts 对 `ws` 的 mock 手法。
  *
  * connect() 内部先 `readAwbSessionCredentials()` 再 `await import('ws')`,
@@ -174,16 +174,41 @@ describe('createAwbCodexTransport', () => {
     expect(ws.terminate).toHaveBeenCalledTimes(1);
   });
 
-  it('401 时刷新一次 node token 并用新 socket 重连', async () => {
+  // 节点对**所有** WS 端点都是先 accept()、再 auth_required + close(4401)
+  // (awb_node/app.py 的 _ws_auth),握手永远是 101 —— 鉴权失败只会在 open 之后到。
+  // 这是 node token 过期(久置 / 休眠唤醒)时真正走的那条路径。
+  it('open 之后被 4401 踢掉:刷新一次 node token 并用新 socket 重连', async () => {
     const { ws: firstWs } = await openTransport();
 
-    firstWs.emit('unexpected-response', {}, { statusCode: 401 });
+    firstWs.emit('open');
+    firstWs.emit('close', 4401, Buffer.from('{"error":"unauthorized","code":"auth_required"}'));
 
     await vi.waitFor(() => {
       expect(FakeWebSocket.instances).toHaveLength(2);
     });
     expect(refreshAwbSession).toHaveBeenCalledTimes(1);
     expect(firstWs.terminate).toHaveBeenCalled();
+  });
+
+  it('刷新之后还被 4401 踢掉就断流,不无限重连', async () => {
+    const { transport, ws: firstWs } = await openTransport();
+    const closes: string[] = [];
+    transport.onClose((info) => closes.push(info.reason));
+
+    firstWs.emit('open');
+    firstWs.emit('close', 4401, Buffer.alloc(0));
+    const secondWs = await vi.waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      return latestSocket();
+    });
+
+    secondWs.emit('open');
+    secondWs.emit('close', 4401, Buffer.alloc(0));
+    await vi.waitFor(() => {
+      expect(closes).toEqual(['unauthorized']);
+    });
+    expect(refreshAwbSession).toHaveBeenCalledTimes(1);
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 });
 
