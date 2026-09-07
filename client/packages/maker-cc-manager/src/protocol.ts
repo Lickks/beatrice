@@ -38,27 +38,27 @@
  * ring buffer 降级为纯内存 fast-path(同一 daemon 进程生命周期内的 mid-turn 续流)。
  * 断开期间跑完的输出暂不自动补回 chat(follow-up: jsonl recovery 统一 cc + codex)。
  *
- * 0.0.19: MCP server 名 beatrice_helper → beatrice_issue、cindy_computer →
- * beatrice_computer。daemon 按 CALLBACK_MCP_SERVERS 注入回连 env,旧 bundle
- * 对不上新名字。加法变更,不 bump PROTOCOL_VERSION。
+ * 0.0.19: 提 issue 的 server 定名 beatrice_issue,桌面能力代理定名
+ * beatrice_computer。daemon 按 CALLBACK_MCP_SERVERS 注入回连 env,早于本版的
+ * bundle 对不上这两个名字。加法变更,不 bump PROTOCOL_VERSION。
  *
  * 0.0.20: 增加 query/rewindFiles,并把 enableFileCheckpointing / resumeSessionAt /
  * forkSession 透传给远端 SDK。加法变更,不 bump PROTOCOL_VERSION。
  *
- * 0.0.21: MCP server 名 cindy_browser → beatrice_browser。daemon 按 CALLBACK_MCP_SERVERS
- * 注入回连 env,旧 bundle 对不上新名字。加法变更,不 bump PROTOCOL_VERSION。
+ * 0.0.21: 浏览器 server 定名 beatrice_browser。daemon 按 CALLBACK_MCP_SERVERS
+ * 注入回连 env,早于本版的 bundle 对不上这个名字。加法变更,不 bump PROTOCOL_VERSION。
  *
  * 0.0.22: root-only toolGuards 放行 AskUserQuestion(见 v4)。
  *
- * 0.0.23: MCP server 名 cindy_memory → beatrice_memory,并把它加进
- * CALLBACK_MCP_SERVERS —— AWB 会话的记忆读写透传回桌面执行。旧 daemon 不给
- * beatrice_memory 注入回连坐标,会把它整个摘掉。加法变更,不 bump PROTOCOL_VERSION。
+ * 0.0.23: 记忆 server 定名 beatrice_memory,并把它加进 CALLBACK_MCP_SERVERS ——
+ * AWB 会话的记忆读写透传回桌面执行。早于本版的 daemon 不给 beatrice_memory
+ * 注入回连坐标,会把它整个摘掉。加法变更,不 bump PROTOCOL_VERSION。
  *
  * 0.0.24: CALLBACK_MCP_SERVERS 增加 beatrice_scheduler / beatrice_helper /
  * beatrice_docs —— AWB 会话接通自动化任务、会话查询与文档工坊,三者都透传回桌面
- * 执行。同时 cindy_scheduler / cindy_helper / cindy_docs 改名为 beatrice_ 前缀
- * (helper 的线上名此前是 beatrice_issue,现让位给独立的提 issue server)。
- * 旧 daemon 不认这三个名字、不给它们注入回连坐标,节点上起的是只会失败的空壳,
+ * 执行。三者同时定名到 beatrice_ 前缀(beatrice_helper 是会话查询,提 issue 已由
+ * 独立的 beatrice_issue 承担)。
+ * 早于本版的 daemon 不认这三个名字、不给它们注入回连坐标,节点上起的是只会失败的空壳,
  * 所以必须 bump 让桌面触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
  *
  * 0.0.25: captureFileChanges(见 v5)。

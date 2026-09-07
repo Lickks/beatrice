@@ -2,15 +2,15 @@
 
 > 桌面代码 `client/` 是 [makecindy/cindy](https://github.com/makecindy/cindy) 的桌面 fork（不含 Android / iOS）。本文说明：**每次要把 Cindy 新版本的功能挑进 Beatrice 时，怎么做**。
 
-## 当前基线（2026-08-28 记录）
+## 当前基线（2026-09-07 记录）
 
 | 项 | 值 |
 |---|---|
 | 上游仓库 | [github.com/makecindy/cindy](https://github.com/makecindy/cindy) |
 | 对齐的官方 tag | **[v0.1.44](https://github.com/makecindy/cindy/releases/tag/v0.1.44)**（2026-08-11） |
 | fork 点（上游 `main`） | `764d0b942`（2026-08-12，即 `v0.1.45-8`） |
-| 上游当前最新 | `351cf5bd4`（2026-08-26，tag 到 `v0.1.64-beta`），分叉点之后 1570 个提交 / 381 个 PR |
-| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接 |
+| 上游当前最新 | `57a266872`（2026-08-27，tag `v0.1.66`），只读 worktree 在 `.cindy-upstream/latest` |
+| 已接入进度 | A 档 51 条、B 档 60 条、C 档批次 1~3、5、5b、7、8（25 条）；C 档已无待接，批次 6 的 3 条回滚、批次 4 与上下文换窗 / Acrylic 转入不接。另外 codex 引擎线已按文件追平到 `v0.1.66`（见接入历史 2026-09-07） |
 | 桌面目录 | `client/`（本仓直接存放，非 submodule） |
 | 本地 remote | `upstream`，已 unshallow（`git rev-parse --is-shallow-repository` 必须是 `false`） |
 
@@ -20,6 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
+| 2026-09-07 | Codex 引擎线整线追平（按文件而非按 PR，判据见 `Codex接入对称性整改计划.md` §3.5）：`agents/codex/**`、`maker-host/codex-*`、三个 bridge 包、`model-providers` 整包 + catalog JSON、`provider-route` / `active-catalog` / `provider-access-policy` / `model-plane` 依赖链；新增 `yielded-exec-cell.ts`、`localDb/codexPlanState.ts`（drizzle 0096）、`codexExecFunctionAdapter.e2e.test.ts`、`codexAuthIsolatedSandbox.test.ts`。本仓没有的两个上游子系统按门禁口径剔除：视觉桥、本机 Ollama / local-connect | `57a266872`（`v0.1.66`） | `Beatrice` |
 | 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
 | 2026-08-28 | `de7083def`（PR #3128）：运行中状态栏显示生成 tok/s，速率不可靠时回退累计 token | `351cf5bd4` | `Beatrice` |
 | 2026-08-27 | B 档接入 61 条、落地 60 条（`69d417d21` 接入后整条撤回，另 6 条未接，依据见下表）：ToolSearch 白名单 + 协议 3→4、多租户隔离、Claude 译码与子代理、侧栏改版整线、输入框与消息操作、性能与存储含迁移 0092/0093、beatrice_docs 走 fsBridge、beatrice_helper 会话队列、Review 授权中断收尾、翻译补全、重选文件夹恢复隐藏项目 | `351cf5bd4` | `sync/cindy-b-tier` |
