@@ -47,7 +47,7 @@ import { makerChatStore } from '@/lib/makerChatStore';
 import { getSessionDisplayTitle, toStoredSessionTitle } from '../lib/sessionDisplayTitle';
 import { awbHiddenVendors } from '../../../../shared/awbProductMode';
 
-/** + 按钮可建的 agent。AWB 产品模式没接 Codex,只剩 Claude 时下面直接建、不弹菜单。 */
+/** + 按钮可建的 agent。产品模式藏掉的引擎不出现;只剩一个时下面直接建、不弹菜单。 */
 const createVendors = (['cc', 'codex'] as const).filter(
   (v) => !(awbHiddenVendors() as readonly string[]).includes(v),
 );

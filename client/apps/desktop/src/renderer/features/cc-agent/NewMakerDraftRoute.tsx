@@ -852,8 +852,8 @@ export function NewMakerDraftRoute() {
     effectiveDeviceLinkDeviceId,
   );
   const hiddenSwitcherVendors = useMemo<MakerVendor[]>(() => {
-    // AWB product mode (C2): hide Codex primary entries even if runtimes exist.
-    // Workbench default engine surface is Claude Code only.
+    // 产品模式当前不藏任何引擎（awbHiddenVendors 恒空）：Claude 与 Codex 都在
+    // Server 上。留着这一支是为了「藏引擎」这件事只有一个开关。
     const productHidden = new Set<MakerVendor>(awbHiddenVendors());
     if (!availableAgentsLoaded) return [...productHidden];
     return (['cc', 'codex'] as const).filter(

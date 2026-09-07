@@ -1557,7 +1557,8 @@ export function ChatInput({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
-      // AWB product path is Claude/cc-mgr; agentKind only affects local agent merge.
+      // agentKind 只影响本机 agent 定义的合并;awb:// 工作区的索引来自 Server,
+      // 两个引擎拿到的是同一份,这里传哪个都一样。
       void window.electronAPI.maker
         .scanAtResources('claude-code', {
           workingDir: wd,

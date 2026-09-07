@@ -153,11 +153,7 @@ export async function beginAwbRemoteTurnChangeCapture(opts: {
   sessionId: string;
   workDir: string | null | undefined;
   anchorClientId: string;
-  /**
-   * 本次改动集归属的 agent。可选、缺省 'claude-code' —— 现有调用方 (maker-ipc/
-   * register.ts) 还没有按 agentKind 分流, 补这个字段是给 codex 接线时用的,
-   * 不改变任何既有 Claude 会话的行为。
-   */
+  /** 本次改动集归属的 agent。可选、缺省 'claude-code'。 */
   agentKind?: TurnChangeProvider;
 }): Promise<void> {
   const workdir = resolveAwbBackedWorkdir(opts.workDir);

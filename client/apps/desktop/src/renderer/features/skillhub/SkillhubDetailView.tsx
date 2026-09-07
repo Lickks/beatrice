@@ -747,7 +747,7 @@ const DIAGNOSIS_AGENT_OPTIONS: ReadonlyArray<{
   { kind: 'codex', vendor: 'codex', icon: SquareTerminal, labelKey: 'skillhub.detail.usageDiagnosisCodex' },
 ];
 
-/** 产品模式隐藏的引擎（AWB：codex / pi）在这里也不能露出——选了也跑不起来。 */
+/** 产品模式隐藏的引擎在这里也不能露出——选了也跑不起来。 */
 function visibleDiagnosisAgentOptions(): typeof DIAGNOSIS_AGENT_OPTIONS {
   const hidden = new Set<string>(awbHiddenVendors());
   return DIAGNOSIS_AGENT_OPTIONS.filter((option) => !hidden.has(option.vendor));

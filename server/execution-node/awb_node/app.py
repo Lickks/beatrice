@@ -644,11 +644,8 @@ def create_execution_node_app(settings: Settings) -> FastAPI:
 
     @app.get("/internal/admin/codex/status")
     def codex_status(request: Request, authorization: str | None = Header(default=None)) -> Any:
-        # 直接查 codex_host,不走 node_ops.dispatch("codex_status")——
-        # NodeOperations 定义在 awb_common/node_ops.py,不在本组 scope 内
-        # (跨组接口缺口,见交接汇报)。这条路由独立实现同样的运维可见性。
         _admin_auth(request, authorization)
-        return codex_host.status()
+        return ops("codex_status")
 
     @app.get("/internal/admin/sessions")
     def sessions(
