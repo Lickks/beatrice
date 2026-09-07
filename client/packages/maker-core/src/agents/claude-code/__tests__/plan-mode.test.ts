@@ -503,8 +503,8 @@ describe('ClaudeCodeAgent plan mode', () => {
   });
 
   it('Cindy Review 门槛与只读放行按 awbBacked 口径统一处理 awb:// 与 ssh:// 项目', async () => {
-    // reviewMode 的落地判据(门槛 / reviewReadGrants / 只读工具放行)全部从字面量
-    // awbRemote 改成 awbBacked 之后, AWB 与 ssh:// 项目必须拿到完全相同的待遇:
+    // reviewMode 的落地判据(门槛 / reviewReadGrants / 只读工具放行)全部走 awbBacked,
+    // AWB 与 ssh:// 项目必须拿到完全相同的待遇:
     // 门槛不拒绝、reviewReadGrants 为空、只读工具靠 awbBacked 直接放行 —— 不落进
     // 本地路径白名单匹配(那套白名单对 awb:// / ssh:// 的 workingDir 本来就没有
     // 意义, 拿空 grants 去匹配只会全部 deny, Review 变得不可用)。
@@ -562,8 +562,7 @@ describe('ClaudeCodeAgent plan mode', () => {
   it('Cindy Review 仍拒绝真·远端会话(remoteHostId 非 awb 且 workingDir 无 ssh:// 前缀)', async () => {
     // 与上一条相反的边界: 上游"真·远端"会话(cc 跑在别的机器上, 本机文件读不到)
     // 既不是字面量 awb, workingDir 也没有 ssh:// 前缀, awbBacked 必须是 false,
-    // 门槛应该继续拒绝 —— 证明这次改动只是把 awbRemote 换成更宽的 awbBacked,
-    // 没有连带放宽成"只要带 remoteHostId 就一律放行"。
+    // 门槛应该继续拒绝 —— awbBacked 不等于"只要带 remoteHostId 就一律放行"。
     const agent = new ClaudeCodeAgent(createDeps());
     await expect(
       agent.startSession({
@@ -751,11 +750,11 @@ describe('ClaudeCodeAgent plan mode', () => {
     await handle.close();
   });
 
-  it('ssh:// 项目的图片附件与 AWB 一样内联为原生 image block, 不再退化成路径引用', async () => {
-    // 修复前 readImagePathsLocally 只看字面量 awbRemote, ssh:// 项目会被当成
-    // "真·远端"处理, 图片读不到本机字节, 退化成 `@"path"` 文本引用, Claude 完全
-    // 看不到图片内容 —— 静默丢功能而非报错。ssh:// 项目的附件与 AWB 一样在上传前
-    // 就在桌面本机(见 warnIfRemoteDesktopAttachment 同款判定), 必须内联。
+  it('ssh:// 项目的图片附件与 AWB 一样内联为原生 image block', async () => {
+    // readImagePathsLocally 按 awbBacked 判: ssh:// 项目的附件与 AWB 一样在上传前
+    // 就在桌面本机(见 warnIfRemoteDesktopAttachment 同款判定), 必须内联。当成
+    // "真·远端"处理会读不到本机字节, 退化成 `@"path"` 文本引用, Claude 完全看不到
+    // 图片内容 —— 静默丢功能而非报错。
     const configDir = await makeTempDir();
     process.env.CLAUDE_CONFIG_DIR = configDir;
     const workingDir = await makeTempDir();

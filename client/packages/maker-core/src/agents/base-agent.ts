@@ -363,9 +363,38 @@ export interface TurnChangeCaptureHooks {
  * 存在的意义是让「判 AWB」这件事有一个可 grep 的符号:仓库门禁禁止散落的、
  * 直接拿 remoteHostId 和这个字面量做相等比较的写法,因为那样会漏掉 `ssh://` 项目
  * (它们的 remoteHostId 是真实 ssh host id)。判会话是否跑在 Server 上一律用
- * startSession 顶部算出的 `awbBacked`,不要直接拿这个常量去比。
+ * 下面的 `isAwbBackedSession`,不要直接拿这个常量去比。
  */
 export const AWB_REMOTE_HOST_ID = 'awb';
+
+/**
+ * 会话是否跑在 Beatrice Server 上(cc-mgr / codex daemon 托管,烧同一份 Server 侧额度)。
+ * **所有引擎的唯一判据** —— claude-code / codex / pi 走到这里问的是同一个问题,不许
+ * 各自在 startSession 里再写一份。
+ *
+ * 三条臂缺一不可:
+ *   - `remoteHostId === 'awb'` —— AWB 工作区会话的常规拼写
+ *   - `awb://<ws>` —— 只可能是 Server 上的工作区,判据不该依赖调用方记得带 remoteHostId
+ *   - `ssh://host/dir` —— SSH 项目的 agent 同样跑在 Server 建的 scratch 工作区里,只是
+ *     多用 beatrice_ssh 去操作那台远程机器;它的 remoteHostId 是真实 ssh host id
+ *
+ * 各写一份的代价实测过两次:漏 `awb://` 那条臂,改动集在 dispatch 时按「远程会话」被
+ * 整个清掉,界面上一张卡片都没有且不报错;漏 `ssh://` 那条臂,SSH 项目被当成桌面本机
+ * 会话,拿本机不存在的路径去跑 git / 查桌面凭证。两种失败都是静默走错分支。
+ *
+ * 与 apps/desktop `shared/awbProfile.ts` 的同名函数同口径 —— maker-core 不能 import
+ * desktop(依赖方向单向)。桌面那份在这三条臂之外还要否掉 device-link 会话、并重建
+ * 老会话行里的裸路径,那两件事在 maker-core 侧没有对象:device-link 不落到引擎,
+ * 裸路径由 host 在 `maker-host/index.ts` 重建成 `ssh://` 后才进 startSession。
+ */
+export function isAwbBackedSession(
+  workingDir: string | null | undefined,
+  remoteHostId: string | null | undefined,
+): boolean {
+  if (typeof remoteHostId === 'string' && remoteHostId.trim() === AWB_REMOTE_HOST_ID) return true;
+  const cwd = (workingDir ?? '').trim();
+  return cwd.startsWith('awb://') || cwd.startsWith('ssh://');
+}
 
 export interface AgentDeps {
   /** Optional low-I/O, provider-neutral turn change recorder supplied by the host. */

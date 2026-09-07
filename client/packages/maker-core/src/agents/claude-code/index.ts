@@ -61,7 +61,7 @@ import {
   type OneShotOptions,
   type SendOptions,
   type TurnPermissionPolicy,
-  AWB_REMOTE_HOST_ID,
+  isAwbBackedSession,
 } from '../base-agent.js';
 import { SYSTEM_PROMPT_APPEND as MAKER_SYSTEM_PROMPT_APPEND } from './system-prompt-append.js';
 import { MAKER_MEMORY_RULES } from '../../memory/system-prompt.js';
@@ -1031,30 +1031,23 @@ export class ClaudeCodeAgent extends BaseAgent {
     const sid = opts.sessionId ?? '';
     const log = this.deps.logger.child(sid ? `s:${sid}/claude-code` : 'claude-code');
     const reviewMode = opts.reviewMode === true;
-    const awbRemote = opts.remoteHostId === AWB_REMOTE_HOST_ID;
     /**
-     * 会话是否跑在 Beatrice Server 上。`ssh://host/dir` 项目本质仍是 AWB 项目 ——
-     * Claude 跑在 Server 的 scratch 工作区里, 只是用 beatrice_ssh 工具去操作那台
-     * 远程机器, 原生记忆目录与普通 AWB 会话同属一个 operator HOME。口径与
-     * awbProfile.ts 的 isAwbBackedSession、awb-cc.ts 的
-     * `isAwbRemoteHostId(host) || sshCwd` 一致。
+     * 会话是否跑在 Beatrice Server 上。判据是两个引擎共用的 `isAwbBackedSession`
+     * (base-agent.ts),这里不再自己拼 —— 此前 claude-code 与 codex 各留了一份两臂
+     * 副本,漏掉 `awb://` 那条臂,桌面侧补齐时没同步到引擎侧。
      *
      * 下面「本地文件系统」相关的判定(Cindy Review 门槛、路径白名单构建、附件是否
-     * 内联)一律用 awbBacked —— AWB 与 ssh:// 的 workingDir 都不是桌面本机可寻址的
-     * 路径,两者对待方式必须一致。只有鉴权分支(见下方 authState)例外:SSH 项目
-     * 经 resolveRemoteClaudeRoute 物化出自己的路由与凭证,不能套用 AWB 专属的
-     * "Server 兜底鉴权"捷径,那里必须留字面量 awbRemote。
+     * 内联)与鉴权门一律用 awbBacked —— AWB 与 ssh:// 的 workingDir 都不是桌面本机
+     * 可寻址的路径,凭证也同样在 Server 上,两者对待方式必须一致。
      */
-    const awbBacked = awbRemote || (opts.workingDir ?? '').startsWith('ssh://');
+    const awbBacked = isAwbBackedSession(opts.workingDir, opts.remoteHostId);
     // Cindy Review 只拒绝上游"真·远端"会话(cc 跑在别的机器上,本机文件读不到)。
-    // AWB 与 ssh:// 项目按 CLAUDE.md 的约定都属于"本地会话",此前只放行 awbRemote
-    // 会把 ssh:// 项目错误地当成远端会话拒掉 —— SSH 项目走到这里应该和 AWB 一样
-    // 被允许,而不是被当成需要本机路径的远端会话拒绝。
+    // AWB 与 ssh:// 项目按 CLAUDE.md 的约定都属于"本地会话",一律放行。
     if (reviewMode && opts.remoteHostId && !awbBacked) {
       throw new Error('Cindy Review currently supports local Claude Code sessions only');
     }
     // 同理:AWB / ssh:// 的 workingDir 不是真实本机路径,建不出有意义的本地路径
-    // 白名单;此前 ssh:// 项目会拿 `ssh://host/dir` 当本机根去扫描,徒劳无功。
+    // 白名单 —— 拿 `ssh://host/dir` 当本机根去扫描是徒劳的。
     const reviewReadGrants = reviewMode && !awbBacked
       ? await buildReviewReadGrants(opts.workingDir, opts.reviewReadPaths ?? [])
       : [];
@@ -1100,22 +1093,19 @@ export class ClaudeCodeAgent extends BaseAgent {
             model: opts.model,
           });
     const authOptions = credentialMode ? { credentialMode } : undefined;
-    // Beatrice Server (remoteHostId='awb'): gateway auth lives on the AWB
-    // Server (cc-mgr daemon spawned with --no-strip-env inherits the container's
-    // ANTHROPIC_*). The desktop holds no Claude credential for this session type
-    // — auth is Server-side, so the desktop auth gate must not reject it.
-    // Other remoteHostId sessions (SSH) materialize a real route via
-    // resolveRemoteClaudeRoute and pass the gate with their own credential;
-    // AWB's route is "the Server owns auth".
-    // 这里故意留字面量语义的 awbRemote、不改 awbBacked:SSH 项目虽然也是
-    // AWB-backed 会话,但凭证形态不同 —— 它必须经上面的 resolveRemoteClaudeRoute
-    // 物化出自己的路由 + 凭证,走 else 分支真实调用 auth.getState 校验;改成
-    // awbBacked 会让 SSH 会话也走"假定已鉴权"这条 AWB 专属捷径,跳过本该做的
-    // 凭证校验。
-    const authState = awbRemote
+    // AWB-backed 会话(含 ssh:// 项目)的凭证在 Beatrice Server 上,桌面不持票:
+    // cc-mgr daemon 以 --no-strip-env spawn,继承容器里的 ANTHROPIC_*。桌面在产品
+    // 模式下既没有本机 Claude OAuth 也没有网关 key,硬查 auth.getState 必然
+    // authenticated:false,会把会话堵死在"未登录"上,并把用户导向产品模式下根本
+    // 不存在的登录入口。真正的凭证失败由 Server 侧结构化 401 收口。
+    //
+    // 判据与 codex 侧一致(codex/index.ts 同位置也用 awbBacked):SSH 项目的
+    // resolveRemoteClaudeRoute 在产品模式下只物化出占位路由,并不代表桌面上有一份
+    // 可校验的凭证,拿它当"SSH 有自己的凭证"的依据是错的。
+    const authState = awbBacked
       ? ({ authenticated: true, authSource: 'api-key' } as const)
       : await this.deps.auth.getState(authOptions);
-    if (!awbRemote && !authState.authenticated) {
+    if (!awbBacked && !authState.authenticated) {
       throw new AgentNotAuthenticatedError(
         'claude-code',
         `claude-code not authenticated: ${authState.errorReason ?? 'no_key'}`,
