@@ -713,7 +713,7 @@
       "description": "This overview explains how to get started in {{appName}} after you are already inside the app, plus the working styles that tend to work best.",
       "gettingStarted": {
         "title": "Getting started",
-        "step1": "Start by creating a session and telling Claude Code what you want to accomplish.",
+        "step1": "Start by creating a session and telling Claude Code or Codex what you want to accomplish.",
         "step2": "If your work is tied to a codebase, select a working directory before asking it to read files, explain code, or make changes.",
         "step3": "Treat the chat area as a persistent work thread: ask for work, inspect results, and keep iterating from there."
       },
@@ -2394,7 +2394,7 @@
     },
     "compaction": {
       "title": "Context compaction",
-      "description": "Control when Claude Code automatically compacts context.",
+      "description": "Control when Claude Code automatically compacts context. Codex manages context compaction on its own, so this setting does not affect it.",
       "card": {
         "label": "Compaction trigger threshold",
         "badge": "Claude Code only",
@@ -7897,7 +7897,7 @@
     },
     "empty": {
       "promptHeading": "No Automations yet",
-      "promptDescription": "Create a cron Automation to let Claude Code run your prompt on a schedule."
+      "promptDescription": "Create a cron Automation to let Claude Code or Codex run your prompt on a schedule."
     },
     "usageLimitRecovery": {
       "name": "Continue Task After Usage Resets",
@@ -8072,7 +8072,7 @@
         "titleCreate": "Create Automation",
         "titleProjectCreate": "New project automation",
         "titleProjectEdit": "Edit project automation",
-        "subtitle": "Run a prompt on a schedule with Claude.",
+        "subtitle": "Run a prompt on a schedule with Claude or Codex.",
         "subtitleFromGhost": "\"{{name}}\" is asking you to create an automation. Pick a model and save to enable it.",
         "save": "Save",
         "create": "Create",

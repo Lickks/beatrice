@@ -700,7 +700,7 @@
       "description": "這裡是 {{appName}} 的 overview，用來說明進入應用後如何開始，以及更推薦的工作方式。",
       "gettingStarted": {
         "title": "快速開始",
-        "step1": "先新建一個任務，告訴 Claude Code 你要完成的目標。",
+        "step1": "先新建一個任務，告訴 Claude Code 或 Codex 你要完成的目標。",
         "step2": "如果你的工作和專案程式碼有關，先選擇工作目錄，再讓它讀檔案、解釋程式碼或修改實現。",
         "step3": "把對話區當作持續推進工作的地方：提出任務、檢視結果、根據結果繼續推進。"
       },
@@ -2404,7 +2404,7 @@
     },
     "compaction": {
       "title": "上下文壓縮",
-      "description": "控制 Claude Code 何時自動壓縮上下文。",
+      "description": "控制 Claude Code 何時自動壓縮上下文。Codex 的上下文壓縮由它自己管理，不受這裡影響。",
       "card": {
         "label": "壓縮觸發閾值",
         "badge": "僅 Claude Code",
@@ -7874,7 +7874,7 @@
     },
     "empty": {
       "promptHeading": "暫無自動化",
-      "promptDescription": "建立一個 cron 自動化，讓 Claude Code 按計劃執行你的 Prompt。"
+      "promptDescription": "建立一個 cron 自動化，讓 Claude Code 或 Codex 按計劃執行你的 Prompt。"
     },
     "usageLimitRecovery": {
       "name": "用量恢復後繼續任務",
@@ -8049,7 +8049,7 @@
         "titleCreate": "建立自動化",
         "titleProjectCreate": "新建專案自動化",
         "titleProjectEdit": "編輯專案自動化",
-        "subtitle": "用 Claude 按計劃執行 Prompt。",
+        "subtitle": "用 Claude 或 Codex 按計劃執行 Prompt。",
         "subtitleFromGhost": "「{{name}}」請你新建一個自動化。選好模型後儲存即可生效。",
         "save": "儲存",
         "create": "建立",

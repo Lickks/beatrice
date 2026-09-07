@@ -700,7 +700,7 @@
       "description": "여기는 {{appName}} overview 입니다. 앱 안에 들어온 뒤 어떻게 시작할지와, 더 추천되는 작업 방식이 무엇인지 설명합니다.",
       "gettingStarted": {
         "title": "시작하기",
-        "step1": "먼저 세션을 만들고 Claude Code 에게 무엇을 하고 싶은지 알려주세요.",
+        "step1": "먼저 세션을 만들고 Claude Code 또는 Codex에게 무엇을 하고 싶은지 알려주세요.",
         "step2": "코드베이스와 연결된 작업이라면 파일을 읽거나 코드를 설명받고 수정하기 전에 작업 디렉터리를 선택하세요.",
         "step3": "채팅 영역을 하나의 지속적인 작업 스레드처럼 사용하세요. 작업을 요청하고, 결과를 확인하고, 그 결과를 바탕으로 계속 진행하면 됩니다."
       },
@@ -2380,7 +2380,7 @@
     },
     "compaction": {
       "title": "컨텍스트 압축",
-      "description": "Claude Code가 언제 컨텍스트를 자동 압축할지 제어합니다.",
+      "description": "Claude Code가 언제 컨텍스트를 자동 압축할지 제어합니다. Codex의 컨텍스트 압축은 Codex가 자체적으로 관리하므로 이 설정의 영향을 받지 않습니다.",
       "card": {
         "label": "압축 트리거 임계값",
         "badge": "Claude Code 전용",
@@ -7846,7 +7846,7 @@
     },
     "empty": {
       "promptHeading": "자동화가 아직 없습니다",
-      "promptDescription": "cron 자동화를 만들어 Claude Code로 프롬프트를 일정에 따라 실행하세요."
+      "promptDescription": "cron 자동화를 만들어 Claude Code 또는 Codex로 프롬프트를 일정에 따라 실행하세요."
     },
     "usageLimitRecovery": {
       "name": "사용량 제한 재설정 후 작업 계속",
@@ -8021,7 +8021,7 @@
         "titleCreate": "자동화 만들기",
         "titleProjectCreate": "새 프로젝트 자동화",
         "titleProjectEdit": "프로젝트 자동화 편집",
-        "subtitle": "Claude로 프롬프트를 일정에 따라 실행합니다.",
+        "subtitle": "Claude 또는 Codex로 프롬프트를 일정에 따라 실행합니다.",
         "subtitleFromGhost": "\"{{name}}\"에서 자동화 만들기를 요청했습니다. 모델을 고르고 저장하면 적용됩니다.",
         "save": "저장",
         "create": "만들기",

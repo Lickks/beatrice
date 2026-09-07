@@ -700,7 +700,7 @@
       "description": "ここは {{appName}} の overview です。アプリに入ったあと、どう始めるかと、よりおすすめの作業スタイルを説明します。",
       "gettingStarted": {
         "title": "はじめ方",
-        "step1": "まずセッションを作成し、Claude Code に達成したいことを伝えます。",
+        "step1": "まずセッションを作成し、Claude Code または Codex に達成したいことを伝えます。",
         "step2": "コードベースに紐づく作業なら、ファイルを読んだり、コードを説明させたり、変更させる前に作業ディレクトリを選択します。",
         "step3": "チャット領域は継続的な作業スレッドとして使います。依頼し、結果を見て、そこから次の一手を進めます。"
       },
@@ -2380,7 +2380,7 @@
     },
     "compaction": {
       "title": "コンテキスト圧縮",
-      "description": "Claude Code がいつ自動的にコンテキストを圧縮するかを制御します。",
+      "description": "Claude Code がいつ自動的にコンテキストを圧縮するかを制御します。Codex のコンテキスト圧縮は Codex 自身が管理するため、この設定の影響を受けません。",
       "card": {
         "label": "圧縮トリガーしきい値",
         "badge": "Claude Code のみ",
@@ -7846,7 +7846,7 @@
     },
     "empty": {
       "promptHeading": "自動化がまだありません",
-      "promptDescription": "cron 自動化を作成して、Claude Code にプロンプトをスケジュール実行させましょう。"
+      "promptDescription": "cron 自動化を作成して、Claude Code または Codex にプロンプトをスケジュール実行させましょう。"
     },
     "usageLimitRecovery": {
       "name": "利用上限リセット後にタスクを続行",
@@ -8021,7 +8021,7 @@
         "titleCreate": "自動化を作成",
         "titleProjectCreate": "新しいプロジェクト自動化",
         "titleProjectEdit": "プロジェクト自動化を編集",
-        "subtitle": "Claude でプロンプトをスケジュール実行します。",
+        "subtitle": "Claude または Codex でプロンプトをスケジュール実行します。",
         "subtitleFromGhost": "「{{name}}」が自動化の作成を求めています。モデルを選んで保存すると有効になります。",
         "save": "保存",
         "create": "作成",

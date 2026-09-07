@@ -9,7 +9,7 @@ The Scheduler runs prompts for you on a schedule — recurring (cron-style) or o
 
 - Open the Scheduler.
 - Give the task a **prompt** (what the agent should do), a **workspace** (where it runs), and a **schedule** — recurring (interval / cron) or one-time (specific datetime).
-- Pick the model / mode you want.
+- Pick which **engine** runs it (Claude Code or Codex) plus the model / mode you want. The model list and the permission modes change with the engine.
 - The workspace must be a **Beatrice Server workspace**. SSH projects can't be scheduled — the task is rejected rather than run in the wrong place.
 - Save. The task fires according to its schedule.
 
