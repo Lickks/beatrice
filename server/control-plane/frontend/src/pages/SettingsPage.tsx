@@ -14,6 +14,7 @@ import {
   setOperatorNodeTokenQuota,
   type TokenQuotaRow,
   type ControlPlaneOperator,
+  refreshGlobalCodexModelCatalog,
   refreshGlobalModelCatalog,
   setGlobalModelOneshot,
   setGlobalModelOverride,
@@ -224,6 +225,8 @@ export default function SettingsPage() {
   const [showGitlabToken, setShowGitlabToken] = useState(false);
   const [catalogRefreshing, setCatalogRefreshing] = useState(false);
   const [catalogStatus, setCatalogStatus] = useState("");
+  const [codexCatalogRefreshing, setCodexCatalogRefreshing] = useState(false);
+  const [codexCatalogStatus, setCodexCatalogStatus] = useState("");
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
   const [modelTests, setModelTests] = useState<Record<string, ModelTestView>>({});
   const testLock = useRef(false);
@@ -641,6 +644,27 @@ export default function SettingsPage() {
     }
   };
 
+  // Codex 目录是独立的一桶（CP 按 mode × engine 分桶，两份互不覆盖），刷新走它自己
+  // 那条节点 RPC。不合并到上面那次刷新：一次失败不该把另一个引擎的目录也带成陈旧。
+  const refreshCodexCatalog = async () => {
+    if (!token || codexCatalogRefreshing) return;
+    setCodexCatalogRefreshing(true);
+    setCodexCatalogStatus("");
+    try {
+      const result = await refreshGlobalCodexModelCatalog(token);
+      setSettings((current) => ({
+        ...(current || result),
+        codex_catalog: result.codex_catalog,
+        codex_catalog_meta: result.codex_catalog_meta,
+      }));
+      setCodexCatalogStatus("Codex 模型目录已刷新");
+    } catch (refreshError) {
+      setCodexCatalogStatus(`刷新失败：${errorMessage(refreshError)}`);
+    } finally {
+      setCodexCatalogRefreshing(false);
+    }
+  };
+
   const testModel = async (id: string) => {
     if (!token || !id || testLock.current) return;
     testLock.current = true;
@@ -849,6 +873,29 @@ export default function SettingsPage() {
           </>;
         })()}</div>
       </div>
+    </section>
+
+    <section className="panel"><div className="row" style={{ justifyContent: "space-between" }}><div><h3>Codex 模型目录</h3><p className="muted">Codex 会话的模型来自这份独立目录，与上面的 Claude 目录互不覆盖。这里只读：Codex 目录不吃「添加 / 覆盖模型」的覆盖表。</p></div><button type="button" className="secondary" disabled={codexCatalogRefreshing} onClick={() => void refreshCodexCatalog()}><IconRefresh />{codexCatalogRefreshing ? "刷新中..." : "刷新 Codex 目录"}</button></div>
+      {(() => {
+        const meta = settings?.codex_catalog_meta || {};
+        const catalog = settings?.codex_catalog;
+        const list: GlobalCatalogModel[] = catalog?.models?.length
+          ? catalog.models
+          : (catalog?.model_ids || []).map((id) => ({ id }));
+        return <>
+          <p className={meta.stale || meta.last_error ? "resource-warning" : "muted"}>
+            {meta.ready === false && !meta.last_error ? "还没探过 Codex 目录。" : meta.stale ? "当前展示上一次成功目录。" : "目录快照已就绪。"}
+            {meta.fetched_at ? ` 获取时间：${displayTime(meta.fetched_at)}。` : ""}
+            {meta.node_id ? ` 来源节点：${meta.node_id}。` : ""}
+            {catalog?.source ? ` 来源：${catalog.source}。` : ""}
+            {meta.last_error ? ` 最近刷新失败：${meta.last_error}` : ""}
+          </p>
+          {codexCatalogStatus && <p className={codexCatalogStatus.startsWith("刷新失败") ? "err" : "ok"}>{codexCatalogStatus}</p>}
+          {list.length === 0
+            ? <p className="muted">目录为空。点右上「刷新 Codex 目录」探测一次。</p>
+            : <ul className="mono">{list.map((model) => <li key={model.id}>{model.display_name || model.name || model.id}{(model.display_name || model.name) ? ` · ${model.id}` : ""}{model.context_window ? ` · ${shortWindow(model.context_window)}` : ""}</li>)}</ul>}
+        </>;
+      })()}
     </section>
     </>}
 

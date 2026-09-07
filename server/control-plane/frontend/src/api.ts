@@ -436,6 +436,9 @@ export type ControlSettings = {
   model_overrides?: Record<string, GlobalModelOverride>;
   catalog?: GlobalModelCatalog;
   catalog_meta?: GlobalModelCatalogMeta;
+  // Codex 目录与 Claude 那份互不覆盖（CP 按 mode × engine 二维分桶）。
+  codex_catalog?: GlobalModelCatalog;
+  codex_catalog_meta?: GlobalModelCatalogMeta;
   engine?: {
     mode?: string;
     ready?: boolean;
@@ -519,6 +522,10 @@ export function updateGlobalControlSettings(token: string, patch: ControlSetting
 
 export function refreshGlobalModelCatalog(token: string) {
   return rpc<ControlSettings>(token, "admin_global_model_catalog_refresh");
+}
+
+export function refreshGlobalCodexModelCatalog(token: string) {
+  return rpc<ControlSettings>(token, "admin_global_codex_model_catalog_refresh");
 }
 
 export function testGlobalModelConnection(token: string, modelId: string) {
