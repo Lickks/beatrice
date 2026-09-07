@@ -74,7 +74,7 @@ import {
   isAwbBackedWorkdir,
   parseSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
-import { AWB_PROVIDER_ID } from '../../shared/awbRemoteCatalog.js';
+import { AWB_PROVIDER_ID, toAwbCatalogAgent } from '../../shared/awbRemoteCatalog.js';
 import { resolveProductDialogueWorkingDir } from '../../shared/awbProductMode.js';
 import { AcceptedCallbackDispatchCancelled } from '../maker-ipc/acceptedCallbackRunner.js';
 import {
@@ -814,9 +814,17 @@ export class MakerScheduleRunner implements ScheduleRunner {
     const modelHint = rawModel?.trim() ? rawModel : defaultModelFor(effectiveAgentKind);
     // AWB-backed 任务(`awb://` 工作区与 `ssh://` 项目)跑在 Server 上,模型来自 Server
     // catalog,本机供应商目录里没有 awb-server 这份合成来源 —— 拿本机 rail 去物化只会
-    // 把每个 Claude 模型都判成「无可用来源」。这类任务的来源恒为 awb-server。
-    const awbClaudeProviderId =
-      !isHeartbeat && effectiveAgentKind === 'claude-code' && !explicitProviderId && remoteHostId
+    // 把每个模型都判成「无可用来源」。这类任务的来源恒为 awb-server。
+    //
+    // 两个引擎同等:Server catalog 供得出目录的就钉住(toAwbCatalogAgent)。只钉 Claude
+    // 的话,AWB 上的 codex 定时任务 providerId 留空,静默落到网关默认路由 —— 与用户在
+    // 界面里手动开这个会话拿到的来源不是同一个,而且不报错。Pi 不在 Server 上跑,
+    // toAwbCatalogAgent 返回 null,照旧走本机 rail。
+    const awbProviderId =
+      !isHeartbeat &&
+      toAwbCatalogAgent(effectiveAgentKind) !== null &&
+      !explicitProviderId &&
+      remoteHostId
         ? AWB_PROVIDER_ID
         : null;
     // Fresh Claude schedules must freeze the same provider rail the UI would use for this model.
@@ -826,7 +834,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       !isHeartbeat &&
       effectiveAgentKind === 'claude-code' &&
       !explicitProviderId &&
-      !awbClaudeProviderId;
+      !awbProviderId;
     let dynamicDefaultRoute: {
       model: string;
       providerId: string | null;
@@ -864,7 +872,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
     const materializedDefaultProviderId = shouldMaterializeFreshClaudeProvider
       ? (dynamicDefaultRoute?.providerId ?? null)
-      : awbClaudeProviderId;
+      : awbProviderId;
     const permissionMode = defaultPermissionModeForSchedule();
     // fastMode 对 Codex / Pi 生效（claude-code agent 忽略此字段）；Claude 恒不传，
     // 确保「不影响 Claude」。heartbeat 沿用 session meta 里的 fast 态，非 heartbeat 取 schedule。
@@ -877,7 +885,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     let createProviderId =
       explicitProviderId ??
       (isHeartbeat ? heartbeatProviderId : null) ??
-      awbClaudeProviderId ??
+      awbProviderId ??
       dynamicDefaultRoute?.providerId ??
       null;
     // 停用轴准入(PR #744 review):每次 fire 都是新的付费调用,不属于「运行中的会话

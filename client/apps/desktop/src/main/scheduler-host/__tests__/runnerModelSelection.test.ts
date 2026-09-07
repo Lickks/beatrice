@@ -1101,6 +1101,45 @@ describe('MakerScheduleRunner model selection', () => {
       expect(mocks.setSessionProvider).toHaveBeenCalledWith('scheduler-session', 'awb-server');
     });
 
+    // 同一条规矩对 codex 成立:只钉 Claude 的话,AWB 上的 codex 定时任务 providerId
+    // 留空,静默落到网关默认路由 —— 与用户手动开这个会话拿到的来源不是同一个,不报错。
+    it.each([
+      ['awb:// 工作区', 'awb://default'],
+      ['ssh:// 项目', 'ssh://box/home/me/repo'],
+    ])('非 heartbeat Codex + %s → 恒用 awb-server', async (_label, workingDir) => {
+      const h = createSessionHarness();
+      const resolveDefaultModelRoute = vi.fn(async () => null);
+      const harness = createRunnerHarness(h, null, { resolveDefaultModelRoute });
+
+      await fireToCompletion(
+        harness,
+        h,
+        baseSchedule({ agentKind: 'codex', model: 'gpt-5.5', workingDir }),
+      );
+
+      expect(harness.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ model: 'gpt-5.5', providerId: 'awb-server' }),
+      );
+      expect(mocks.setSessionProvider).toHaveBeenCalledWith('scheduler-session', 'awb-server');
+    });
+
+    // Pi 不在 Server 上跑,Server catalog 供不出它的目录,不能跟着钉 awb-server。
+    it('非 heartbeat Pi + awb:// 工作区 → 不钉 awb-server', async () => {
+      const h = createSessionHarness();
+      const harness = createRunnerHarness(h);
+
+      await fireToCompletion(
+        harness,
+        h,
+        baseSchedule({ agentKind: 'pi', model: 'pi-model', workingDir: 'awb://default' }),
+      );
+
+      expect(harness.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ providerId: null }),
+      );
+      expect(mocks.setSessionProvider).not.toHaveBeenCalled();
+    });
+
     it('非 heartbeat + 显式 providerId → setSessionProvider 覆盖 + 落库', async () => {
       const h = createSessionHarness();
       const harness = createRunnerHarness(h);
