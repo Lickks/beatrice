@@ -13,7 +13,9 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const rpcMock = vi.fn(async () => ({}));
 const openCallbackBridgeMock = vi.fn();
-const isProxyEnabledMock = vi.fn((_server: string) => true);
+const isProxyEnabledMock = vi.fn(
+  (_server: string, _opts: { sessionId: string; workingDir: string; agentKind: string; remoteHostId: string | undefined }) => true,
+);
 const disposeProxySessionMock = vi.fn();
 
 /** cc-mgr daemon 会给出的那份回连 env(含继承项 + 两个坐标)。 */
@@ -100,6 +102,7 @@ describe('buildAwbCodexMcpServersConfig', () => {
   const base = {
     sessionId: 's1',
     workingDir: 'awb://ws',
+    remoteHostId: 'awb',
     makerMemoryEnabled: true,
   };
 
@@ -214,7 +217,9 @@ describe('resolveAwbCodexProxyActive', () => {
 });
 
 describe('openAwbCodexSession', () => {
-  const base = { makerMemoryEnabled: true };
+  // remoteHostId 是裸会话值:AWB 项目 'awb',ssh:// 项目下面各用例覆盖成真实 host id。
+  // 它一路进桌面能力 MCP 的 ctx,压错值会让记忆 scope key 与提示词侧分叉。
+  const base = { remoteHostId: 'awb', makerMemoryEnabled: true };
 
   it('awb:// 会话: 开回连桥并下发全套 MCP, 不追加 SSH 项目提示, 不发 ssh_target_set', async () => {
     const { openAwbCodexSession } = await import('../codex-cc.js');
@@ -284,6 +289,7 @@ describe('openAwbCodexSession', () => {
       ...base,
       sessionId: 's2',
       workingDir: 'ssh://box/srv/app',
+      remoteHostId: 'box',
     });
     expect(rpcMock).toHaveBeenCalledWith('ssh_target_set', {
       session_id: 's2',
@@ -308,9 +314,17 @@ describe('openAwbCodexSession', () => {
       ...base,
       sessionId: 's4',
       workingDir: 'ssh://box/srv/app',
+      remoteHostId: 'box',
     });
     const servers = serversOf(out.config);
     for (const name of ALL_CALLBACK_SERVERS) expect(servers).toContain(name);
+    // 会话身份要原样递到闸门:remoteHostId 被压成 'awb' 时,按 workdir 分区的工具
+    // (beatrice_memory)算出的 scope key 会与提示词侧分叉,记忆读写落两个库。
+    // 这里钉的是「传下去了没有」;两侧 key 是否真的一致由
+    // mcp-integrations/__tests__/desktopMcpProxy.test.ts 钉。
+    for (const call of isProxyEnabledMock.mock.calls) {
+      expect(call[1]).toMatchObject({ agentKind: 'codex', remoteHostId: 'box' });
+    }
   });
 
   it('ssh_target_set 失败不影响会话: 照常返回 config 与提示', async () => {
@@ -320,6 +334,7 @@ describe('openAwbCodexSession', () => {
       ...base,
       sessionId: 's3',
       workingDir: 'ssh://box/srv/app',
+      remoteHostId: 'box',
     });
     expect(out.config['mcp_servers.beatrice_ssh.args']).toContain('s3');
     expect(out.developerInstructionsAppend).not.toBe('');

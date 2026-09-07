@@ -70,7 +70,13 @@ function rpcRouter(workspacePath: string) {
   };
 }
 
-async function openSession(cwd: string, workspacePath: string): Promise<StartParams> {
+async function openSession(
+  cwd: string,
+  workspacePath: string,
+  // 裸会话 remoteHostId:AWB 项目 'awb',ssh:// 项目是真实 host id。它一路进桌面
+  // 能力 MCP 的 ctx,压错值会让记忆 scope key 与提示词侧分叉。
+  remoteHostId: string | undefined = 'awb',
+): Promise<StartParams> {
   rpc.mockImplementation(rpcRouter(workspacePath));
   openAwbCcManagerSession.mockResolvedValue({
     remoteQuery: {},
@@ -79,6 +85,7 @@ async function openSession(cwd: string, workspacePath: string): Promise<StartPar
   const { openAwbCcQueryFactory } = await import('../awb-cc.js');
   await openAwbCcQueryFactory({
     sessionId: 'sess-1',
+    remoteHostId,
     startParams: {
       cwd,
       model: 'claude-opus-4-6',

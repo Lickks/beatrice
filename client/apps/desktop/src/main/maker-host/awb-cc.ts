@@ -290,6 +290,12 @@ async function resolveAwbSdkPlugins(): Promise<Array<{ type: 'local'; path: stri
 
 export async function openAwbCcQueryFactory(opts: {
   sessionId: string;
+  /**
+   * maker-core 传下来的裸会话 remoteHostId(AWB 项目 'awb',SSH 项目是 ssh host
+   * id,缺省时 undefined)。桌面能力 MCP 的 ctx 必须拿它原样构造 —— 它与提示词侧
+   * buildMemoryScopeKey 的入参是同一个值,在这里补默认值会让记忆读写分叉。
+   */
+  remoteHostId: string | undefined;
   startParams: Record<string, unknown>;
   vendorOptions?: Record<string, unknown>;
   /**
@@ -431,7 +437,16 @@ export async function openAwbCcQueryFactory(opts: {
     // 这个值决定注不注 rules + MEMORY.md 索引, 工具面必须同源同值。其余能力
     // 没有 per-session 语义, 只看设置开关。
     if (capability === BEATRICE_MEMORY_MCP_SERVER && opts.makerMemoryEnabled !== true) continue;
-    if (!isDesktopMcpProxyEnabled(capability, { sessionId, workingDir: cwd ?? '' })) continue;
+    if (
+      !isDesktopMcpProxyEnabled(capability, {
+        sessionId,
+        workingDir: cwd ?? '',
+        agentKind: 'claude-code',
+        remoteHostId: opts.remoteHostId,
+      })
+    ) {
+      continue;
+    }
     incomingMcp[capability] = {
       type: 'stdio',
       command: BEATRICE_PROXY_NODE_BIN,
@@ -504,10 +519,15 @@ export async function openAwbCcQueryFactory(opts: {
         type: params.type,
       });
     },
-    // 桌面能力的 tools/list / tools/call 落回桌面本机执行。workingDir 同样
-    // 由这里补回去 —— plugin gate 的项目层判定要用它。
+    // 桌面能力的 tools/list / tools/call 落回桌面本机执行。会话身份由这里补
+    // 回去 —— 节点侧的 bundle 不知道桌面的工作目录, 也不知道自己服务的是哪个
+    // 引擎、哪台远端主机。
     onMcpProxy: async (params: McpProxyParams): Promise<McpProxyResult> =>
-      handleDesktopMcpProxy(params, { workingDir: cwd ?? '' }),
+      handleDesktopMcpProxy(params, {
+        workingDir: cwd ?? '',
+        agentKind: 'claude-code',
+        remoteHostId: opts.remoteHostId,
+      }),
   });
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.

@@ -112,6 +112,12 @@ export async function resolveAwbCodexProxyActive(): Promise<boolean> {
 export function buildAwbCodexMcpServersConfig(opts: {
   sessionId: string;
   workingDir: string;
+  /**
+   * maker-core 传下来的裸会话 remoteHostId。与提示词侧 buildMemoryScopeKey 的
+   * 入参同一个值,不得在此补默认值 —— 详见 desktopMcpProxy 的
+   * DesktopMcpSessionIdentity。
+   */
+  remoteHostId: string | undefined;
   /** cc-mgr 侧算好的回连 env;null = 回连不可用,只下发 beatrice_ssh。 */
   callbackEnv: Record<string, string> | null;
   makerMemoryEnabled: boolean;
@@ -145,6 +151,8 @@ export function buildAwbCodexMcpServersConfig(opts: {
     if (!isDesktopMcpProxyEnabled(capability, {
       sessionId: opts.sessionId,
       workingDir: opts.workingDir,
+      agentKind: 'codex',
+      remoteHostId: opts.remoteHostId,
     })) continue;
     addCallbackServer(capability, BEATRICE_PROXY_NODE_BIN, [
       BEATRICE_PROXY_BUNDLE_PATH,
@@ -215,6 +223,11 @@ function sshProjectNote(cwd: string | undefined): string {
 export async function openAwbCodexSession(opts: {
   sessionId: string;
   workingDir: string;
+  /**
+   * maker-core 传下来的裸会话 remoteHostId(AWB 项目 'awb',SSH 项目是 ssh host
+   * id,缺省时 undefined)。与提示词侧 buildMemoryScopeKey 的入参是同一个值。
+   */
+  remoteHostId: string | undefined;
   /** 与提示词侧同一个归一后的值(maker-core 已按 AWB / review 归一)。 */
   makerMemoryEnabled: boolean;
 }): Promise<{
@@ -245,7 +258,11 @@ export async function openAwbCodexSession(opts: {
         });
       },
       onMcpProxy: async (params) =>
-        handleDesktopMcpProxy(params, { workingDir: opts.workingDir }),
+        handleDesktopMcpProxy(params, {
+          workingDir: opts.workingDir,
+          agentKind: 'codex',
+          remoteHostId: opts.remoteHostId,
+        }),
     });
     callbackBridges.set(opts.sessionId, bridge);
     callbackEnv = bridge.env;
@@ -261,6 +278,7 @@ export async function openAwbCodexSession(opts: {
   const config = buildAwbCodexMcpServersConfig({
     sessionId: opts.sessionId,
     workingDir: opts.workingDir,
+    remoteHostId: opts.remoteHostId,
     callbackEnv,
     makerMemoryEnabled: opts.makerMemoryEnabled,
   });

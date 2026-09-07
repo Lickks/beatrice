@@ -28922,6 +28922,15 @@ describe('CodexAgent AWB-backed sessions', () => {
         ':workspace_roots',
       ]);
 
+      // Review 线程不该有工具面 —— 与 claude-code 的 `mcpProviders = reviewMode ? []`
+      // 同一条约定。此前本地那条 MCP 按 reviewMode 清空了、AWB 这份没跟着清,于是
+      // 复核线程照样拿到 beatrice_ssh(含 ssh_exec / ssh_write / ssh_upload)。
+      expect(preparedRemoteSession).not.toHaveBeenCalled();
+      const reviewConfigKeys = Object.keys(
+        (threadStart?.config as Record<string, unknown> | undefined) ?? {},
+      );
+      expect(reviewConfigKeys.filter((k) => k.startsWith('mcp_servers.'))).toEqual([]);
+
       await handle.close();
       await agent.dispose();
     });

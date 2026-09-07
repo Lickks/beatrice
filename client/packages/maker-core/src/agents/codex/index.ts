@@ -40,7 +40,6 @@ import {
   type RefreshLocalModelsOptions,
   type SendOptions,
   type TurnPermissionPolicy,
-  AWB_REMOTE_HOST_ID,
   isAwbBackedSession,
 } from '../base-agent.js';
 import type { AgentCredentialMode } from '../../interfaces/auth-adapter.js';
@@ -5601,7 +5600,12 @@ export class CodexAgent extends BaseAgent {
       : (this.deps.getGhostRosterPrompt?.({ workingDir: opts.workingDir }) ?? '');
     // AWB-backed 会话的 thread/start 前置:MCP 供给 + ssh_target 绑定 + SSH 项目提示。
     // 必须在 developerInstructions 拼装与首次 currentThreadWorkspaceConfig() 之前跑完。
-    if (awbBacked) {
+    //
+    // review 线程整段跳过,与 claude-code/index.ts 的 `mcpProviders = reviewMode ? []`
+    // 同一条约定:复核只读 diff,不该拿到工具面。下游 currentThreadWorkspaceConfig()
+    // 里本地那条 MCP 已经按 reviewMode 清空了,AWB 这份不跟着清就等于把
+    // beatrice_ssh(含 ssh_exec / ssh_write / ssh_upload)交给了复核线程。
+    if (awbBacked && !reviewMode) {
       if (!this.deps.prepareRemoteCodexSession) {
         throw new Error(
           'AWB-backed codex session requested but host did not provide prepareRemoteCodexSession',
@@ -5609,7 +5613,8 @@ export class CodexAgent extends BaseAgent {
       }
       const prepared = await this.deps.prepareRemoteCodexSession({
         sessionId: sid,
-        remoteHostId: opts.remoteHostId ?? AWB_REMOTE_HOST_ID,
+        // 裸值,不补默认:与上方 memoryScopeKey 的入参必须是同一个,详见钩子注释。
+        remoteHostId: opts.remoteHostId,
         workingDir: opts.workingDir,
         makerMemoryEnabled,
       });

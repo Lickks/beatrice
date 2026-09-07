@@ -680,7 +680,16 @@ export interface AgentDeps {
    */
   prepareRemoteCodexSession?: (args: {
     sessionId: string;
-    remoteHostId: string;
+    /**
+     * 会话的**裸** remoteHostId,不补默认值。`awb://` 工作目录在它缺省时
+     * `isAwbBackedSession` 同样成立,所以这里可能是 undefined。
+     *
+     * host 拿它构造桌面能力 MCP 的会话 ctx,而按 workdir 分区的工具经
+     * `buildMemoryScopeKey(workingDir, remoteHostId)` 定位 store —— 与本文件
+     * 下游 startSession 里注入 rules + MEMORY.md 索引用的是同一对入参。中途补一个
+     * `?? 'awb'` 会让工具侧与提示词侧算出两个 key,记忆读写落进两个库且不报错。
+     */
+    remoteHostId: string | undefined;
     workingDir: string;
     /**
      * 归一后的 Maker Memory 开关(review / per-session / runtimeConfig 都算过了)。

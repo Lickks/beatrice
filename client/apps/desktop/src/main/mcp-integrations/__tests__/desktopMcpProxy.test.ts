@@ -25,6 +25,7 @@ import {
   BEATRICE_ISSUE_MCP_SERVER,
   CALLBACK_MCP_SERVERS,
 } from '@cindy/maker-cc-manager';
+import { buildMemoryScopeKey } from '@cindy/maker-core';
 
 import {
   disposeDesktopMcpProxySession,
@@ -40,15 +41,30 @@ function buildProvider(opts: {
   name?: string;
 }) {
   const instances: McpServer[] = [];
-  const seenContexts: Array<{ sessionId?: string; workingDir?: string }> = [];
+  const seenContexts: Array<{
+    sessionId?: string;
+    workingDir?: string;
+    agentKind?: string;
+    remoteHostId?: string;
+  }> = [];
   return {
     instances,
     seenContexts,
     provider: {
       name: opts.name ?? 'beatrice_browser',
       isEnabled: () => opts.enabled(),
-      toClaudeSdkConfig: (ctx: { sessionId?: string; workingDir?: string }) => {
-        seenContexts.push({ sessionId: ctx.sessionId, workingDir: ctx.workingDir });
+      toClaudeSdkConfig: (ctx: {
+        sessionId?: string;
+        workingDir?: string;
+        agentKind?: string;
+        remoteHostId?: string;
+      }) => {
+        seenContexts.push({
+          sessionId: ctx.sessionId,
+          workingDir: ctx.workingDir,
+          agentKind: ctx.agentKind,
+          remoteHostId: ctx.remoteHostId,
+        });
         const server = new McpServer({ name: opts.name ?? 'beatrice_browser', version: '1.0.0' });
         server.tool('call_tool', '调用具体工具', { name: z.string() }, async ({ name }) => ({
           content: [{ type: 'text' as const, text: opts.onCall?.(name) ?? `called:${name}` }],
@@ -71,7 +87,7 @@ describe('handleDesktopMcpProxy', () => {
 
     const result = await handleDesktopMcpProxy(
       { sessionId: 's-1', server: 'beatrice_browser', op: 'listTools' },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
     expect(result.ok).toBe(true);
@@ -95,7 +111,7 @@ describe('handleDesktopMcpProxy', () => {
         op: 'callTool',
         params: { name: 'call_tool', arguments: { name: 'browser_navigate' } },
       },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
     expect(result.ok).toBe(true);
@@ -103,7 +119,12 @@ describe('handleDesktopMcpProxy', () => {
     const payload = result.payload as { content: Array<{ text: string }> };
     expect(payload.content[0]?.text).toBe('ran:browser_navigate');
     // provider 拿到的是本会话的 ctx —— 浏览器 backend 靠它决定标签页归属。
-    expect(seenContexts[0]).toEqual({ sessionId: 's-2', workingDir: 'awb://demo' });
+    expect(seenContexts[0]).toEqual({
+      sessionId: 's-2',
+      workingDir: 'awb://demo',
+      agentKind: 'claude-code',
+      remoteHostId: 'awb',
+    });
     disposeDesktopMcpProxySession('s-2');
   });
 
@@ -114,7 +135,7 @@ describe('handleDesktopMcpProxy', () => {
 
     const first = await handleDesktopMcpProxy(
       { sessionId: 's-3', server: 'beatrice_browser', op: 'listTools' },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
     expect(first.ok).toBe(true);
 
@@ -122,7 +143,7 @@ describe('handleDesktopMcpProxy', () => {
     enabled = false;
     const second = await handleDesktopMcpProxy(
       { sessionId: 's-3', server: 'beatrice_browser', op: 'listTools' },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
     expect(second.ok).toBe(false);
     if (second.ok) throw new Error('unreachable');
@@ -148,7 +169,7 @@ describe('handleDesktopMcpProxy', () => {
         op: 'callTool',
         params: { name: 'call_tool', arguments: { name: 'computer_click' } },
       },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
     expect(result.ok).toBe(true);
@@ -167,7 +188,7 @@ describe('handleDesktopMcpProxy', () => {
 
     const result = await handleDesktopMcpProxy(
       { sessionId: 's-9', server: 'beatrice_computer', op: 'listTools' },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
     expect(result.ok).toBe(false);
@@ -182,7 +203,7 @@ describe('handleDesktopMcpProxy', () => {
 
     const result = await handleDesktopMcpProxy(
       { sessionId: 's-4', server: 'cindy_orca', op: 'listTools' },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
     expect(result.ok).toBe(false);
@@ -193,7 +214,7 @@ describe('handleDesktopMcpProxy', () => {
   it('provider 没注册时报 HOST_NOT_READY,不抛', async () => {
     const result = await handleDesktopMcpProxy(
       { sessionId: 's-5', server: 'beatrice_browser', op: 'listTools' },
-      { workingDir: 'awb://demo' },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
     );
 
     expect(result.ok).toBe(false);
@@ -218,7 +239,7 @@ describe('handleDesktopMcpProxy', () => {
     const started = Date.now();
     const result = await handleDesktopMcpProxy(
       { sessionId: 's-hang', server: 'beatrice_browser', op: 'listTools' },
-      { workingDir: 'awb://demo', listToolsTimeoutMs: 40 },
+      { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb', listToolsTimeoutMs: 40 },
     );
     expect(Date.now() - started).toBeLessThan(1000);
     expect(result.ok).toBe(false);
@@ -235,7 +256,7 @@ describe('handleDesktopMcpProxy', () => {
     const call = () =>
       handleDesktopMcpProxy(
         { sessionId: 's-6', server: 'beatrice_browser', op: 'listTools' },
-        { workingDir: 'awb://demo' },
+        { workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' },
       );
     await call();
     await call();
@@ -254,17 +275,17 @@ describe('isDesktopMcpProxyEnabled', () => {
     const { provider } = buildProvider({ enabled: () => enabled });
     setDesktopMcpProxyProviderResolver(() => provider as never);
 
-    const args = { sessionId: 's-7', workingDir: 'awb://demo' };
+    const args = { sessionId: 's-7', workingDir: 'awb://demo', agentKind: 'claude-code', remoteHostId: 'awb' };
     expect(isDesktopMcpProxyEnabled('beatrice_browser', args)).toBe(false);
     enabled = true;
     expect(isDesktopMcpProxyEnabled('beatrice_browser', args)).toBe(true);
   });
 
   it('provider 未注册 / server 不在白名单时为 false', () => {
-    expect(isDesktopMcpProxyEnabled('beatrice_browser', { sessionId: 's', workingDir: '' })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('beatrice_browser', { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined })).toBe(false);
     const { provider } = buildProvider({ enabled: () => true });
     setDesktopMcpProxyProviderResolver(() => provider as never);
-    expect(isDesktopMcpProxyEnabled('cindy_orca', { sessionId: 's', workingDir: '' })).toBe(false);
+    expect(isDesktopMcpProxyEnabled('cindy_orca', { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined })).toBe(false);
   });
 
   /**
@@ -282,9 +303,73 @@ describe('isDesktopMcpProxyEnabled', () => {
     for (const server of CALLBACK_MCP_SERVERS) {
       if (server === BEATRICE_ISSUE_MCP_SERVER) continue;
       expect(
-        isDesktopMcpProxyEnabled(server, { sessionId: 's', workingDir: '' }),
+        isDesktopMcpProxyEnabled(server, { sessionId: 's', workingDir: '', agentKind: 'claude-code', remoteHostId: undefined }),
         `${server} 在 CALLBACK_MCP_SERVERS 里但不在 PROXYABLE_SERVERS 里`,
       ).toBe(true);
     }
   });
+});
+
+/**
+ * 记忆 scope key 两侧同源。
+ *
+ * agent 启动注入 rules + MEMORY.md 索引时算的是
+ * `buildMemoryScopeKey(opts.workingDir, opts.remoteHostId)`
+ * (claude-code/index.ts、codex/index.ts);而 beatrice_memory 的工具调用算的是
+ * `buildMemoryScopeKey(ctx.workingDir, ctx.remoteHostId)`(lizi-mcps 的 withStore)。
+ * 两边必须逐字相同 —— 目录名对完整 key 取 sha256(memory/storage.ts),不同就是
+ * 两个库:模型开场读到的记忆和它写进去的记忆再也碰不到面,且全程无报错。
+ *
+ * 这条曾经真的坏过:ctx 把 remoteHostId 压成 'awb',于是 SSH 项目的工具侧算出
+ * `ssh:awb:ssh://…`、提示词侧算出 `ssh:<host>:ssh://…`。窄判 review 抓不住,
+ * 只有把两侧的 key 摆在一起断言才会红。
+ */
+describe('记忆 scope key 与提示词侧同源', () => {
+  const cases: Array<{
+    label: string;
+    workingDir: string;
+    remoteHostId: string | undefined;
+    agentKind: string;
+  }> = [
+    { label: 'AWB 项目', workingDir: 'awb://default', remoteHostId: 'awb', agentKind: 'claude-code' },
+    {
+      label: 'SSH 项目',
+      workingDir: 'ssh://labhost/home/dev/app',
+      remoteHostId: 'labhost',
+      agentKind: 'codex',
+    },
+    {
+      // isAwbBackedSession 对 `awb://` 工作目录在 remoteHostId 缺省时同样成立,
+      // 所以这个组合是可达的 —— 此时提示词侧的 key 是裸 workingDir。
+      label: 'AWB 项目但引擎未带 remoteHostId',
+      workingDir: 'awb://default',
+      remoteHostId: undefined,
+      agentKind: 'codex',
+    },
+  ];
+
+  for (const c of cases) {
+    it(`${c.label}:工具侧与 agent 侧算出同一个 key`, async () => {
+      const { provider, seenContexts } = buildProvider({ enabled: () => true });
+      setDesktopMcpProxyProviderResolver(() => provider as never);
+
+      const sessionId = `scope-${c.label}`;
+      const result = await handleDesktopMcpProxy(
+        { sessionId, server: 'beatrice_browser', op: 'listTools' },
+        { workingDir: c.workingDir, agentKind: c.agentKind, remoteHostId: c.remoteHostId },
+      );
+      expect(result.ok).toBe(true);
+
+      const ctx = seenContexts[0];
+      expect(ctx).toBeDefined();
+      // agent 侧:startSession 里那一行。
+      const agentSideKey = buildMemoryScopeKey(c.workingDir, c.remoteHostId);
+      // 工具侧:lizi-mcps withStore 拿 ctx 现算的那一行。
+      const toolSideKey = buildMemoryScopeKey(ctx!.workingDir!, ctx!.remoteHostId);
+      expect(toolSideKey).toBe(agentSideKey);
+      expect(ctx!.agentKind).toBe(c.agentKind);
+
+      disposeDesktopMcpProxySession(sessionId);
+    });
+  }
 });

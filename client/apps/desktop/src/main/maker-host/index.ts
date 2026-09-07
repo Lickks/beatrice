@@ -1167,6 +1167,9 @@ export function getMaker(): Maker {
           const { openAwbCcQueryFactory } = await import('./awb-cc.js');
           return (await openAwbCcQueryFactory({
             sessionId,
+            // 裸值原样递下去:桌面能力 MCP 的 ctx 要用它算记忆 scope key,与
+            // maker-core 提示词侧同源。补 'awb' 会让 SSH 项目两边分叉。
+            remoteHostId,
             startParams: startParams as Record<string, unknown>,
             vendorOptions,
             // 与 maker-core 的 prompt 注入同源:开着才把 beatrice_memory 透传
@@ -1737,7 +1740,12 @@ export function getMaker(): Maker {
               `prepareRemoteCodexSession called for a non-AWB-backed session (remoteHostId="${remoteHostId}", workingDir="${workingDir}")`,
             );
           }
-          return openAwbCodexSession({ sessionId, workingDir: cwd, makerMemoryEnabled });
+          return openAwbCodexSession({
+            sessionId,
+            workingDir: cwd,
+            remoteHostId,
+            makerMemoryEnabled,
+          });
         },
       });
 

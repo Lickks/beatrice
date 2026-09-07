@@ -92,12 +92,12 @@ export function setDesktopMcpProxyProviderResolver(resolver: McpProxyProviderRes
  */
 export function isDesktopMcpProxyEnabled(
   server: string,
-  opts: { sessionId: string; workingDir: string },
+  opts: DesktopMcpSessionIdentity & { sessionId: string },
 ): boolean {
   if (!PROXYABLE_SERVERS.has(server)) return false;
   const provider = resolveProvider(server);
   if (!provider) return false;
-  const ctx = buildSessionContext(opts.sessionId, opts.workingDir);
+  const ctx = buildSessionContext(opts.sessionId, opts);
   return provider.isEnabled?.(ctx) ?? true;
 }
 
@@ -113,14 +113,37 @@ function entryKey(sessionId: string, server: string): string {
   return `${sessionId}::${server}`;
 }
 
-function buildSessionContext(sessionId: string, workingDir: string): LiziMcpSessionContext {
+/**
+ * 会话身份。两个字段都必须是**引擎侧那条会话自己的值**,不能在这里编。
+ *
+ * `remoteHostId` 尤其要紧:按 workdir 分区的工具(beatrice_memory)经
+ * `buildMemoryScopeKey(workingDir, remoteHostId)` 定位 store,而 agent 启动注入
+ * rules + MEMORY.md 索引时用的是同一个函数、同一对入参
+ * (claude-code/index.ts、codex/index.ts 的 memoryScopeKey)。这里压成 'awb' 会让
+ * SSH 项目两边算出不同的 key —— 目录名对完整 key 取 sha256(memory/storage.ts),
+ * 于是模型开场读到的记忆和它写进去的记忆落在两个库里,全程无报错。
+ *
+ * 所以传下来的必须是引擎的裸 `opts.remoteHostId`,**不要**在中途 `?? 'awb'`:
+ * `awb://` 工作目录在 remoteHostId 缺省时 isAwbBackedSession 同样成立,补一个
+ * 默认值就会和提示词侧再次分叉。
+ */
+export interface DesktopMcpSessionIdentity {
+  workingDir: string;
+  /** 'claude-code' | 'codex' | 'pi' —— 会话真实引擎,provider 闸门按它分流。 */
+  agentKind: string;
+  /** AWB 项目是 'awb';SSH 项目是 ssh host id;引擎未带时是 undefined。 */
+  remoteHostId: string | undefined;
+}
+
+function buildSessionContext(
+  sessionId: string,
+  identity: DesktopMcpSessionIdentity,
+): LiziMcpSessionContext {
   const ctx: LiziMcpSessionContext = {
-    agentKind: 'cc',
-    workingDir,
+    agentKind: identity.agentKind,
+    workingDir: identity.workingDir,
     sessionId,
-    // AWB 会话的 host id。provider 里按 workdir 分区的工具靠它区分远端与本地
-    // 同名路径;浏览器不分区,但 ctx 形状要与本机路径保持一致。
-    remoteHostId: 'awb',
+    remoteHostId: identity.remoteHostId,
   };
   // 本机 in-process 路径的语义:accessor 返回的就是闭包绑定的这一个 ctx。
   ctx.getSessionContext = () => ctx;
@@ -214,7 +237,7 @@ async function ensureEntry(
  */
 export async function handleDesktopMcpProxy(
   params: McpProxyParams,
-  opts: { workingDir: string; listToolsTimeoutMs?: number },
+  opts: DesktopMcpSessionIdentity & { listToolsTimeoutMs?: number },
 ): Promise<McpProxyResult> {
   const { sessionId, server, op } = params;
   const started = Date.now();
@@ -226,7 +249,7 @@ export async function handleDesktopMcpProxy(
   if (!provider) {
     return failure('HOST_NOT_READY', `desktop provider not registered: ${server}`);
   }
-  const ctx = buildSessionContext(sessionId, opts.workingDir);
+  const ctx = buildSessionContext(sessionId, opts);
   // 每次调用现问一次闸门:用户中途关掉浏览器自动化, 已存活的会话也要立刻被拒。
   if (provider.isEnabled && !provider.isEnabled(ctx)) {
     return failure(
