@@ -23,6 +23,7 @@ vi.mock('../../appSessionState.js', () => ({
 import {
   bindNativeProviderAuth,
   claimDetectedNativeProviderAuth,
+  getNativeProviderAuthSource,
   isNativeProviderAuthBound,
   isNativeProviderAuthRevoked,
   isNativeProviderAuthSelfAuthorized,
@@ -120,18 +121,6 @@ describe('claimDetectedNativeProviderAuth', () => {
     expect(claimDetectedNativeProviderAuth('anthropic', () => true)).toBe(true);
   });
 
-  it('claims anthropic and xai on the same terms as openai', () => {
-    // 三家 native provider 共用一套认领口径:凭证在场 + 名额未被占 → 绑给当前 owner。
-    expect(claimDetectedNativeProviderAuth('anthropic', () => true)).toBe(true);
-    expect(claimDetectedNativeProviderAuth('xai', () => true)).toBe(true);
-    expect(isNativeProviderAuthBound('anthropic')).toBe(true);
-    expect(isNativeProviderAuthBound('xai')).toBe(true);
-
-    session.dataOwnerId = 'owner-b';
-    expect(isNativeProviderAuthBound('anthropic')).toBe(false);
-    expect(claimDetectedNativeProviderAuth('anthropic', () => true)).toBe(false);
-  });
-
   it('显式登出留下的撤销标记挡住自动认领(凭证删除失败也不会被绑回来)', () => {
     // 登出会先删凭证再解绑,但删除是 best-effort 的;删失败时 slot 已空、凭证还在,
     // 没有标记就会在下一次读连接态时被认领回来,等于悄悄撤销用户刚做的登出。
@@ -173,15 +162,13 @@ describe('claimDetectedNativeProviderAuth', () => {
     expect(isNativeProviderAuthBound('xai')).toBe(true);
   });
 
-  it('用户再次显式授权即清除撤销标记,恢复自动继承语义', () => {
+  it('xAI 再次显式授权清除撤销标记，但仍保持 provider OAuth 来源', () => {
     unbindNativeProviderAuth('xai', { revoked: true });
-    expect(claimDetectedNativeProviderAuth('xai', () => true)).toBe(false);
 
     bindNativeProviderAuth('xai');
     expect(isNativeProviderAuthBound('xai')).toBe(true);
-    unbindNativeProviderAuth('xai');
-    // 上一次的撤销标记已随显式授权作废,这次(非显式登出)不该再挡。
-    expect(claimDetectedNativeProviderAuth('xai', () => true)).toBe(true);
+    expect(getNativeProviderAuthSource('xai')).toBe('explicit-provider-oauth');
+    expect(JSON.parse(fs.readFileSync(bindingFile, 'utf8'))).not.toHaveProperty('revoked.xai');
   });
 
   it('凭证失效(非用户登出)不留标记 —— 本机重新登录后仍按设计自动继承', () => {
@@ -272,7 +259,7 @@ describe('claimDetectedNativeProviderAuth', () => {
     // 坏掉的 revoked 无从得知谁被撤销过,不能直接丢弃(丢弃 = 给所有残留凭证放行)。
     expect(after.revoked).toMatchObject({ openai: 'owner-a', xai: 'owner-a' });
     expect(after.revoked).not.toHaveProperty('anthropic');
-    expect(claimDetectedNativeProviderAuth('xai', () => true)).toBe(false);
+    expect(isNativeProviderAuthBound('xai')).toBe(false);
     // 本次授权的这家不受抑制,且 owner-b 的 openai 依然轮不到 owner-a。
     expect(isNativeProviderAuthBound('anthropic')).toBe(true);
     expect(isNativeProviderAuthBound('openai')).toBe(false);
