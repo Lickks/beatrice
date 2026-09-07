@@ -593,6 +593,13 @@ export interface AgentDeps {
    * Codex 专用：登记本机 stdio app-server 的 PID 与职责。
    * 返回 disposer 时会跟随 transport close 调用；远端 SSH transport 不触发。
    */
+  /**
+   * Codex-only host policy: disable local app-server plugin runtimes even when
+   * dynamic spawn configuration degrades after a non-fatal preparation error.
+   * Remote transports own their runtime and ignore this local policy.
+   */
+  disableCodexPluginRuntime?: boolean;
+
   registerLocalCodexAppServerProcess?: (
     info: CodexAppServerProcessRegistration,
   ) => void | (() => void);
@@ -1389,6 +1396,11 @@ export interface AgentSessionHandle {
   /** Codex-only: 当前会话绑定的 app-server host 是否经 loopback proxy 出口。 */
   readonly codexProxyActive?: boolean;
   /**
+   * Codex-only: thread/start 或 thread/resume 响应确认的实际 model provider。
+   * 这是 thread 级冻结身份，不随 thread/settings/update 的模型切换改变。
+   */
+  readonly codexThreadModelProviderId?: string;
+  /**
    * Codex-only: start/resume 成功后,产品 prompt 这一次到底有没有进入
    * codex thread history。Maker 用这个事实更新 host 持久化 bit,避免再从
    * 全局 proxy 状态反推。其它 agent 不设置。
@@ -1556,6 +1568,8 @@ export interface AgentSessionHandle {
 
   /** 当前 maker 进程内记录的 Fast mode 状态；不支持的 agent 不实现。 */
   getFastMode?(): boolean;
+  /** 当前 maker 进程内记录的思考强度；固定强度模型可返回 null。 */
+  getEffort?(): Effort | null;
 
   // ── Rewind ────────────────────────────────────────────────────────────────
   // Claude 走 SDK message uuid + file checkpoint；Codex 走 app-server thread/rollback

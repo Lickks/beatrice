@@ -25,18 +25,19 @@
 import type { UsageSnapshot } from '../../types/events.js';
 
 /**
- * 一次 provider 请求的用量 (或上游能给出的最窄可信边界)。
+ * One provider request (or the narrowest reliable upstream usage boundary).
  *
- * 分段清单存在的理由: turn 结束时 SDK 报的 modelUsage 是**子进程内累计**, 桌面要靠
- * 上一轮的基线做减法才能得出本轮增量; 而应用重启后 attach 回还活着的会话时基线没了,
- * 减不出来。分段是与那份累计值完全独立的第二个来源 —— 本轮每次 API call 桌面都亲眼
- * 看到过, 合计起来就是本轮真实用量。
+ * Pricing consumers must price each segment independently before summing a
+ * turn. In particular, long-context bands are request-scoped: selecting a
+ * band from the turn aggregate overcharges turns made of many smaller calls.
  */
 export interface UsageSegment {
-  /** 只在所属 turn 内稳定; 用于合并同一请求被拆成多帧的上报。 */
+  /** Stable only within the owning turn; used to merge split provider frames. */
   id?: string;
-  /** provider 报出实际模型时带上 (子 agent 常跑主线之外的模型)。 */
+  /** Actual model for this request when the provider exposes it. */
   model?: string;
+  /** Request price variant. Fast maps to the gateway priority tariff. */
+  priceVariant?: 'standard' | 'priority' | 'fast' | 'batch';
   /** 输入 token (不含 cache) */
   inputTokens: number;
   outputTokens: number;
@@ -44,6 +45,12 @@ export interface UsageSegment {
   cacheReadTokens?: number;
   /** 写入缓存的 token (Anthropic cache_creation_input_tokens) */
   cacheCreateTokens?: number;
+  /** Provider diagnostic subset; never add this to outputTokens again. */
+  reasoningTokens?: number;
+  /** Provider-reported request cost, used only on routes where that value is authoritative. */
+  costUsd?: number;
+  /** Upstream emitted a terminal request usage frame covering every token bucket. */
+  complete?: boolean;
 }
 
 export class UsageTracker {
@@ -51,6 +58,11 @@ export class UsageTracker {
   // 每次 ingestApiCallUsage 累加, endTurn 后由 resetCurrentTurn 清零。
   // 老链路对标: agentManager.ts:2362-2365 currentTurn{Input,Output,CacheRead,CacheCreate}Tokens
   private currentTurn = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
+
+  // Request/segment boundaries for request-scoped pricing. This list follows
+  // the same turn lifecycle as currentTurn and is copied before exposure.
+  private currentTurnSegments: UsageSegment[] = [];
+  private currentTurnSegmentIndex = new Map<string, number>();
 
   // ── 最后一次 API call 快照 ─────────────────────────────────────────────────
   // 用于 contextTokens (圆环): 反映"自动压缩后真实 context 占用",而非整 turn 累计。
@@ -89,11 +101,6 @@ export class UsageTracker {
   private turnCache = { read: 0, create: 0, uncachedInput: 0, apiCalls: 0 };
   private sessionCache = { read: 0, create: 0, uncachedInput: 0, apiCalls: 0 };
 
-  // ── 本 turn 的请求边界 ────────────────────────────────────────────────────
-  // 与 currentTurn 同步维护 (currentTurn 是它们的合计), endTurn / beginTurn 一起清。
-  private currentTurnSegments: UsageSegment[] = [];
-  private currentTurnSegmentIndex = new Map<string, number>();
-
   /**
    * SDK 报告一次 API call 的 usage 时调 (claude-code: message_delta;
    * codex: 在 turn.completed 或类似事件提取后映射)。
@@ -104,9 +111,10 @@ export class UsageTracker {
   }
 
   /**
-   * 同一个请求被拆成多帧时合并成一段。Claude 通常在 message_start 报 input/cache、
-   * 在 message_delta 报 output; 有的兼容端点两帧都把 input/cache 重报一遍。逐字段取
-   * max: 既拿到该请求的最终快照, 又不会把重报的部分算两遍。
+   * Merge split frames for one provider request. Claude commonly reports the
+   * input/cache side at message_start and output at message_delta; some
+   * compatible endpoints repeat input/cache on both frames. Field-wise max
+   * preserves the final request snapshot without double counting repeats.
    */
   upsertApiCallUsage(segmentId: string, usage: UsageSegment): void {
     if (!segmentId) {
@@ -123,15 +131,22 @@ export class UsageTracker {
       ...existing,
       ...usage,
       id: segmentId,
-      // 请求身份由第一帧定死: 请求已经发出去了, 之后运行期改设置不能反过来改它的归属。
+      // Request identity is fixed by the first frame. Runtime settings may
+      // change before a terminal frame arrives, but that must not re-price an
+      // already-dispatched request.
       model: existing.model ?? usage.model,
+      priceVariant: existing.priceVariant ?? usage.priceVariant,
       inputTokens: Math.max(existing.inputTokens, usage.inputTokens),
       outputTokens: Math.max(existing.outputTokens, usage.outputTokens),
       cacheReadTokens: Math.max(existing.cacheReadTokens ?? 0, usage.cacheReadTokens ?? 0),
       cacheCreateTokens: Math.max(existing.cacheCreateTokens ?? 0, usage.cacheCreateTokens ?? 0),
+      reasoningTokens: Math.max(existing.reasoningTokens ?? 0, usage.reasoningTokens ?? 0),
+      costUsd: Math.max(existing.costUsd ?? 0, usage.costUsd ?? 0),
+      ...(existing.complete !== undefined || usage.complete !== undefined
+        ? { complete: existing.complete === true || usage.complete === true }
+        : {}),
     };
     this.currentTurnSegments[existingIndex] = merged;
-    // 只把"这一帧比上一帧多出来的部分"记进 currentTurn / cache 桶。
     this.applyUsageDelta(
       {
         inputTokens: merged.inputTokens - existing.inputTokens,
@@ -161,10 +176,13 @@ export class UsageTracker {
       outputTokens: Math.max(0, usage.outputTokens),
       cacheReadTokens: Math.max(0, usage.cacheReadTokens ?? 0),
       cacheCreateTokens: Math.max(0, usage.cacheCreateTokens ?? 0),
+      ...(usage.reasoningTokens !== undefined
+        ? { reasoningTokens: Math.max(0, usage.reasoningTokens) }
+        : {}),
+      ...(usage.costUsd !== undefined ? { costUsd: Math.max(0, usage.costUsd) } : {}),
     };
-    if (normalized.id) {
+    if (normalized.id)
       this.currentTurnSegmentIndex.set(normalized.id, this.currentTurnSegments.length);
-    }
     this.currentTurnSegments.push(normalized);
     this.applyUsageDelta(normalized, true);
   }
@@ -280,13 +298,19 @@ export class UsageTracker {
    * input/output 再 reset — Codex 链路的调用方只有 contextTokens 可给 (降级值),
    * 所以 done 事件要在 endTurn 之前用本方法取走真实 per-turn 累计
    * (来自每次 tokenUsage/updated 的 ingestApiCallUsage 累加)。
-   * 语义: input = 未命中缓存输入, output = 输出+推理合并, cacheRead = 命中缓存。
+   * 语义: input = 未命中缓存输入, output = provider 的计费 output（reasoning 若为
+   * 子集不重复相加）, cacheRead = 命中缓存。
    */
-  getTurnUsage(): { input: number; output: number; cacheRead: number; cacheCreate: number } {
+  getTurnUsage(): {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheCreate: number;
+  } {
     return { ...this.currentTurn };
   }
 
-  /** 本 turn 的请求边界清单 (防御性拷贝)。 */
+  /** Current turn's provider request boundaries, returned as defensive copies. */
   getTurnUsageSegments(): UsageSegment[] {
     return this.currentTurnSegments.map((segment) => ({ ...segment }));
   }
@@ -394,8 +418,20 @@ export class UsageTracker {
    *   (1-2 次的 hitRate 不能代表 session 长期表现)。
    */
   getCacheStats(): {
-    turn: { read: number; create: number; uncachedInput: number; apiCalls: number; hitRate: number | null };
-    session: { read: number; create: number; uncachedInput: number; apiCalls: number; hitRate: number | null };
+    turn: {
+      read: number;
+      create: number;
+      uncachedInput: number;
+      apiCalls: number;
+      hitRate: number | null;
+    };
+    session: {
+      read: number;
+      create: number;
+      uncachedInput: number;
+      apiCalls: number;
+      hitRate: number | null;
+    };
   } {
     const calc = (b: { read: number; create: number; uncachedInput: number }): number | null => {
       const denom = b.read + b.create + b.uncachedInput;
