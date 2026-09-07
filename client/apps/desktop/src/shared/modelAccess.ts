@@ -178,7 +178,7 @@ export interface ModelAccessGatewayModel extends ModelGroupPricing {
    */
   currency?: 'USD' | 'CNY';
   /** 进哪些 runtime tab;缺省 = 仅 claude-code(网关 /v1/messages 翻译覆盖面最广)。 */
-  agents?: ('claude-code' | 'codex')[];
+  agents?: ('claude-code' | 'codex' | 'pi')[];
   name?: string;
   group?: string;
   description?: string;
@@ -196,9 +196,9 @@ export interface ModelAccessGatewayModel extends ModelGroupPricing {
   /**
    * 该模型是哪些 agent 的**新对话默认种子**（源自协议 ListModels v2 的 newSessionDefault，
    * 服务端权威、按区域下发)。与 sortOrder / defaultEnabled 独立;客户端据它选新对话默认。
-   * 缺省 = 不作为任何 agent 的默认。pi 由客户端从 'claude-code' 投影(见 active-catalog)。
+   * 缺省 = 不作为任何 agent 的默认。
    */
-  newSessionDefault?: ('claude-code' | 'codex')[];
+  newSessionDefault?: ('claude-code' | 'codex' | 'pi')[];
   /**
    * 展示图标 id(AI Gateway 侧登记,见 @cindy/model-providers CatalogModel.icon /
    * resolveModelIconKind);缺省或未知值客户端回落来源供应商标。
@@ -216,6 +216,6 @@ export interface ModelAccessGatewayModel extends ModelGroupPricing {
  * remain a runtime-parser concern.
  */
 export interface ModelAccessModelsResponse {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3 | 4;
   models: ModelAccessGatewayModel[];
 }
