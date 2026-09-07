@@ -1,14 +1,17 @@
 /**
  * 冷 lazy-create 时 resume 标识的恢复口径 —— AWB / SSH 两种工作目录都要覆盖。
  *
- * AWB-backed 会话的本地 `sessions.sdk_session_id` 存的是 `awb:<serverSessionId>`
- * 绑定(session-storage 刻意不让 SDK uuid 覆盖它),真正的 Claude `--resume` uuid
- * 只在 Server 的 `sessions.resume_id` 上。所以冷启动必须回 Server 取。
+ * AWB-backed 会话的本地 `sessions.sdk_session_id` 会被写成 `awb:<serverSessionId>`
+ * 绑定(attach 每次 send 都写),真正的 Claude `--resume` uuid 只在 Server 的
+ * `sessions.resume_id` 上(每轮由 usage_report 写回)。所以这一列停在绑定上时,
+ * resume 只能回 Server 取 —— 本地那行 claudeResumeSessionId 必然过滤成 undefined。
  *
  * 这里钉的是「按什么判要不要回 Server 取」:必须是 isAwbBackedSession,不能是
  * `remoteHostId === 'awb'` —— 后者会把 `ssh://host/dir` 项目整类漏掉(它的
- * remoteHostId 是真实 ssh host id)。漏掉的后果是静默的:cc-mgr 空闲回收或客户端
- * 重启之后再发消息,开出来的是一条全新对话,之前聊的全部丢失且不报错。
+ * remoteHostId 是真实 ssh host id)。漏掉的后果是静默的:会话被回收(cc-mgr 默认
+ * 30 分钟空闲回收)或客户端重启之后再发消息,开出来的是一条全新对话,之前聊的全部
+ * 丢失且不报错。典型触发是额度超限:那一次 send 已经把绑定写回去了,却因为被拒发
+ * 而拿不到新的 SDK uuid 覆盖它,等额度恢复回来时这一列正停在绑定上。
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
