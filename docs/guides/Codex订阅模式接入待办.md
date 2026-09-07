@@ -18,7 +18,7 @@
 
 ## 待办
 
-### T1 · operator 可读平台 ChatGPT token（隔离不变量 12）
+### T1 · operator 可读平台 ChatGPT token（隔离不变量 13）
 
 派生 auth.json 是 `uid=0, gid=<operator 主组>, mode=0440`（`codex_auth.py:237`），ro-bind 到 operator 自己 personal_root 下的 `$CODEX_HOME/auth.json`。而 personal_root 在沙箱里是整棵可读写 bind 进去的（`isolation.py:993-995`）。
 

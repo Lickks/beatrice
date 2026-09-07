@@ -52,6 +52,22 @@
 | 登录页 | Cindy 云账号/社交/SSO | `renderAwbLogin()` 短路（代码保留，用户看不到） |
 | 产品身份提示词 | 「开源 AI 助手」与 `makecindy/cindy` 源码地址 | `resolveHostIdentityPrompt()` 产品模式只留 `You are Beatrice.` |
 
+## 整体移除，不是产品模式屏蔽
+
+下面这项不在上面的表里，因为它不受 `isAwbProductModeEnabled()` 控制 —— 是从 fork 里整个拿掉的，产品模式关掉也不会回来。单列在这里，免得下一个人把它当成漏掉的适配去补。
+
+| 项 | 移除到什么程度 | 提交 |
+|---|---|---|
+| **Pi 引擎** | `main/maker-host/pi-host.ts` 及其 6 个测试整文件删除；从二进制下载、Maker 注册、引擎选择器（`SELECTABLE_VENDORS` 只剩 `['cc','codex']`）三处摘掉 | `4b1ba2e63` |
+
+留在仓里的 Pi 痕迹是**有意不清的**：`packages/maker-core/src/agents/pi/` 整目录还在（删了会让上游追平每次都打架），`packages/model-providers` 里上游新增的 Pi 目录跟着上游走。这些代码在本仓够不到 —— 没有 host、选择器里也没有入口。
+
+所以：
+
+- 看到公共层的类型写成 `'claude-code' | 'codex'` 二选一而不含 `'pi'`，**那是对的**，不要"顺手补齐"
+- 例外是**校验器**：拒绝 `'pi'` 会让整个 payload 抛错而不是丢一项，那是真 bug（`useAgentCapabilities` 的 `isOptionalNewSessionDefault` 踩过）。类型收窄可以，校验时遇到 `'pi'` 要能安全忽略
+- 真要把 Pi 接回来，那是一次与 Codex 接入同等规模的工作，先写 ADR
+
 ## 改这类东西时
 
 1. 藏新入口 → 在上表加一行（位置 / 隐藏内容 / 门禁文件）

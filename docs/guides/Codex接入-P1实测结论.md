@@ -105,7 +105,7 @@ shell_snapshots/     skills/              state_5.sqlite       tmp/
 
 因此 **$CODEX_HOME 必须归 operator（0700）**，不能整体只读。隔离靠的是「目录归 operator、单个凭证文件用挂载压只读」这个组合。
 
-### 隔离不变量 12 的复核
+### 隔离不变量 13 的复核
 
 顶层出现 `memories_1.sqlite` / `logs_2.sqlite` / `state_5.sqlite` / `goals_1.sqlite` 四个 sqlite。
 它们落在 operator 自己的 personal_root 内，**不跨 operator、不落共享目录**，符合不变量。

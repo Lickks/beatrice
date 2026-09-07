@@ -27,7 +27,7 @@
 | 要改什么 | 先读 |
 |---|---|
 | 藏 / 露出任何原版 Cindy 功能入口 | [`docs/guides/AWB-隐藏清单.md`](docs/guides/AWB-隐藏清单.md)，**改完必须同步该清单** |
-| 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，14 条不变量破坏任一条按 P0 处理 |
+| 隔离、供给、env 注入、resume、审批、凭证 | [`docs/guides/隔离不变量.md`](docs/guides/隔离不变量.md)，15 条不变量破坏任一条按 P0 处理 |
 | 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`docs/release/发版记录.md`](docs/release/发版记录.md) 并 commit |
 | 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
 | 本地 lab 起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
@@ -208,19 +208,30 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 
 ## AWB 会话注意
 
-**AWB 会话对应上游的「本地会话」，不是「远程会话」（强制）。** Claude 跑在 Server 上，工作区、附件、`.claude/`、文件读写全在 Server，那就是 AWB 会话的「本机」；桌面端只是 UI。`remoteHostId === 'awb'` 是传输标识，不代表另一台远程机器。
+**AWB 会话对应上游的「本地会话」，不是「远程会话」（强制）。** agent 跑在 Server 上，工作区、附件、agent 配置目录（`.claude/` `.codex/` `.agents/`）、文件读写全在 Server，那就是 AWB 会话的「本机」；桌面端只是 UI。`remoteHostId === 'awb'` 是传输标识，不代表另一台远程机器。
 
 - 上游为 remote host（SSH）加的限制**默认不适用于 AWB**，接进来前先问「上游本地会不会这样」。典型反例：上游对远程会话一律拒收本机文件附件（`REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED`），而 AWB 已有把附件上传进工作区的完整链路，照搬会把能用的功能拦掉
 - 本机文件进 AWB 会话的正确姿势：先上传到工作区 `uploads/`，之后一律按「Server 上的本地文件」对待
-- AWB 会话模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），不要用本机供应商空目录挡发送/选模型
-- 切模型：只落本地 sessions 表，下次 cc-mgr spawn / send 的 createOpts 带上，不要调 `maker.setModel`
-- 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效
-- cc-mgr 按会话单 attach：同一会话被第二个客户端 attach，第一个立刻收 `client/replaced` 断流
+- AWB 会话模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），**按引擎分桶**，不要用本机供应商空目录挡发送/选模型
+- 切模型：只落本地 sessions 表，下次 spawn / send 的 createOpts 带上，不要调 `maker.setModel`
+- 切权限：有 live Session 时走 `maker.setPermissionMode`；未 spawn 时只落库，首次发送由 createOpts 生效。**两个引擎的权限档不是一套**：Claude 是 `ask / acceptEdits / auto / bypassPermissions`，Codex 是 approval / sandbox 那套
+- 按会话单 attach：同一会话被第二个客户端 attach，第一个立刻收 `client/replaced` 断流
 - lab 里 `AWB_ENGINE` 是废弃开关，真正决定引擎认证的是 `AWB_ENGINE_AUTH_MODE`；lab 没配真凭证时验不了真实出字
+
+### 两个引擎，不是一个（强制）
+
+**Beatrice 托管 Claude Code 与 Codex 两个引擎，写任何东西之前先问：另一个引擎走到这里会怎样？**
+
+历史包袱要知道：fork 时 Codex 被摘掉过，此后很长一段时间只给 Claude 做 AWB/SSH 适配，Codex 才装回来。所以本仓里**引擎中立的公共层被写死成 Claude** 是一类反复出现的缺陷，不是偶然。
+
+- 判据函数、RPC、数据表、配置目录、文案，凡是名字里不带引擎的，就该真的对两个引擎成立。写死 `agent: 'claude-code'`、`engine='claude'`、`agentKind: 'cc'`、只扫 `.claude/`、只 unset `ANTHROPIC_*`，都是同一个形状
+- **缺省成 claude 比报错更危险**：`?? 'claude-code'` 这类兜底不会让任何测试变红，只会让下一个漏传参数的调用点静默把 codex 记成 Claude。参数该必填就必填
+- 反向也要查：Codex 侧有几处比 Claude 做得更细（出口 proxy per-operator、桥上行工作目录越界校验）。那些是 Claude 侧的老账，同样算「不同形」
+- 两个引擎各写一份平行实现是允许的（协议本就不同），但**同一段算法出现两遍就是债** —— 抽引擎中立的第三份，不要写 if-engine 分支
 
 ### SSH 项目也是 AWB 项目（强制）
 
-**加功能 / 修 bug 必须两种都覆盖。** `ssh://host/dir` 项目的 Claude 同样跑在 Server 建的 scratch 工作区里、烧同一份订阅，只是多用 `beatrice_ssh` 工具去操作那台远程机器——不是「Claude 跑在用户另一台机器上」。唯一区别是 `remoteHostId`：AWB 项目是 `'awb'`，SSH 项目是 ssh host id。
+**加功能 / 修 bug 必须两种都覆盖。** `ssh://host/dir` 项目的 agent 同样跑在 Server 建的 scratch 工作区里、烧同一份订阅，只是多用 `beatrice_ssh` 工具去操作那台远程机器——不是「agent 跑在用户另一台机器上」。两个引擎都是这样。唯一区别是 `remoteHostId`：AWB 项目是 `'awb'`，SSH 项目是 ssh host id。
 
 - 做完一个改动自问：**SSH 会话走到这里会怎样？** 只在 AWB 会话上验过不算验完
 - 判定写 `isAwbBackedSession`（`client/apps/desktop/src/shared/awbProfile.ts`；`main/maker-host/awb-cc.ts` 侧等价写法 `isAwbRemoteHostId(host) || sshCwd`），**不要写 `remoteHostId === 'awb'`**——那会把 SSH 项目整类漏掉

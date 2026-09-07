@@ -59,7 +59,7 @@ G1 取代了原来的 P1.1 —— 前置闸的意义是「地基不成立就别�
 |---|---|---|---|
 | 1 | 只含 `access_token` + `account_id`、root 属主 0400 的派生 auth.json 能不能让 codex 出字 | 上游两种模式都没有先例——落的都是完整、可写、operator 属主的 auth.json。codex 撞上写不动的文件是干净报错还是崩溃，纯属未知 | 原 `顺序 §P1.1` 整条 |
 | 2 | `codex login` 在 0400 下确实被堵住 | **这是计量后门**。堵不住就意味着 operator 能用自己的号跑，绕过平台计量 | 原 `顺序 §P1.2` 后半 |
-| 3 | codex 往 CODEX_HOME 写什么（401 响应体 / 调试日志 / session 记录） | 关系到隔离不变量 12 | 原 `顺序 §P1.2` 前半 |
+| 3 | codex 往 CODEX_HOME 写什么（401 响应体 / 调试日志 / session 记录） | 关系到隔离不变量 13 | 原 `顺序 §P1.2` 前半 |
 
 **第 2 条在网关模式下同样成立，且这一轮就能测。** 网关模式没有 auth.json，但 operator 照样可以自己跑 `codex login` 写一份、再把 provider 改成 ChatGPT 直连——绕过的是同一个计量。所以堵后门不能只靠文件权限，本轮要在**配置层锁死 provider**或**网络层限制出站 host**，并在网关模式下实测「operator 自己 login 之后仍然走不通」。
 

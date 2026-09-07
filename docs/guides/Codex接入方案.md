@@ -132,7 +132,7 @@ AWB 侧的对应动作：平台刷新主凭证 → root 重写 auth.json → 走
 
 | 方案 | 否决理由 |
 |---|---|
-| 把平台 auth.json 整份写进每个 operator 的 CODEX_HOME（上游本地模式管 `userData/codex-home/` 的做法） | 官方格式带 refresh token，直接破隔离不变量 12。上游本地落 0600、属主等于跑 codex 的用户，因为那是**单用户**产品——文件里就是你自己的号。多租户下 operator 能读走 refresh token，也能覆盖它绕过计量 |
+| 把平台 auth.json 整份写进每个 operator 的 CODEX_HOME（上游本地模式管 `userData/codex-home/` 的做法） | 官方格式带 refresh token，直接破隔离不变量 13。上游本地落 0600、属主等于跑 codex 的用户，因为那是**单用户**产品——文件里就是你自己的号。多租户下 operator 能读走 refresh token，也能覆盖它绕过计量 |
 | 照搬上游 SSH 的「同步登录态」按钮 / 整份推送 / 远端 `pkill`（`maker-remote-ssh/src/bootstrap/installer.ts:543`） | 那整套是「把我的号推到我另一台机器」，AWB 不是这个场景（见 §1.0）。参照本地模式，不参照它 |
 | 订阅模式也走出口 proxy 换 Authorization | 多一跳、多一个必须自证按人隔离的共享组件，且与 Claude 订阅路径不同构。直连没有这些成本 |
 | auth.json 交给 operator 自己管（属主 operator） | `codex login` 立刻成为绕过平台计量的通道 |

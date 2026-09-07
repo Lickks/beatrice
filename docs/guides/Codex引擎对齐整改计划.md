@@ -33,7 +33,7 @@
 - **测试跳过不等于通过**：`skipif` 只能写环境探测（如 `shutil.which(...) is None`），不得写成「配置缺失就默认跳过」。
 - **Linux 权限是功能正确性的一部分**：任何 root 写入 operator 树的路径，必须显式设 UID/GID 与 mode，并补一条「root 写入后 operator 身份可读写」的测试。
 - **改了 `store.py` / `control_store.py` 表结构必须同步 `deploy/production/sql/init-schema-*.sql`。本计划不应触发此条，触发即 Stop。**
-- **隔离不变量 14 条**（`docs/guides/隔离不变量.md`）破坏任一条按 P0，立即 Stop。
+- **隔离不变量 15 条**（`docs/guides/隔离不变量.md`）破坏任一条按 P0，立即 Stop。
 
 ### 工具环境注意
 
