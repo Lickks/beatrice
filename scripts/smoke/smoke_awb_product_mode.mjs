@@ -24,7 +24,7 @@ function mustContain(file, needles) {
 mustContain('client/apps/desktop/src/shared/awbProductMode.ts', [
   'isAwbProductModeEnabled',
   'preferLocalMode',
-  "hiddenVendors: ['codex']",
+  'hiddenVendors: readonly []',
   "hideSettingsTabs: ['im-bot', 'voice-input']",
 ]);
 mustContain('client/apps/desktop/src/main/awb/productBootstrap.ts', [
