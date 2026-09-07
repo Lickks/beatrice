@@ -7426,6 +7426,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               err: err instanceof Error ? err.message : String(err),
             });
           }
+        } else {
+          // 会话号拿不到就没法绑,而不绑的后果全是静默的:管理端看不到这条会话、
+          // compact 拿不到 resume_id、用量落进 usage: 记账桶且引擎记成 claude。
+          log.warn('AWB session attach skipped: no session id', {
+            workingDirForAttach,
+            remoteHostId: remoteHostIdToEnsure,
+          });
         }
       }
       return;
@@ -8422,12 +8429,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (!co.providerId || co.providerId === 'xd') {
           co.providerId = 'awb-server';
         }
-        const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
-        co.resumeSessionId = await resolveAwbClaudeResumeId(
-          sessionId,
-          co.workingDir,
-          row.sdkSessionId,
-        );
+        // 只对 Claude 生效:它取的是 `--resume` uuid,codex 的 resume 标识是
+        // sdkSessionId 里的 threadId、另一条路。此前不分引擎地调,后果有两个,
+        // 都不报错:codex 会话被塞进一个按 Claude 口径解析的 resumeSessionId;
+        // 而且这一步会先于 attach 把 Server 会话行建出来 —— 建行时写死
+        // engine='claude',codex 的 token 从此全记到 Claude 头上。
+        if (co.agentKind === 'claude-code') {
+          const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+          co.resumeSessionId = await resolveAwbClaudeResumeId(
+            sessionId,
+            co.workingDir,
+            row.sdkSessionId,
+          );
+        }
       }
       // 侧边对话首启:让服务器上的 Claude 从宿主任务的转录分叉出自己的一条。
       // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,

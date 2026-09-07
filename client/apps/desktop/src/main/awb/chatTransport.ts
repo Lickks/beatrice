@@ -243,6 +243,8 @@ export async function ensureAwbServerSession(
       awbSessionId,
       workspace,
       source,
+      // 建行时用的引擎:管理端的 token 归属全靠它,记错了没有任何报错。
+      engine,
     });
     return awbSessionId;
   };
