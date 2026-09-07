@@ -1,8 +1,9 @@
 /**
- * isAwbSharedAgentsSkillPath —— `.agents/skills` 是 Claude 与 Codex 共享的 skill
- * 目录(Server 端 `list_claude_skills` 同时扫描 `.claude/skills` 与
- * `.agents/skills`;`skill_install_package` 会在 `.agents/skills/<name>` 建符号
- * 链接指回 `.claude/skills/<name>`)。命中即代表 Codex 也读得到。
+ * isAwbSharedAgentsSkillPath —— `.agents/skills` 是两个引擎共享的 skill 目录。
+ *
+ * 列表侧已经不靠它分流了:Server 的 `list_agent_skills` 按 `agent` 参数选目录集。
+ * 这条判据留给安装侧 —— `skill_install_package` 会在 `.agents/skills/<name>` 建符号
+ * 链接指回 `.claude/skills/<name>`,命中即代表两个引擎都读得到。
  */
 import { describe, expect, it } from 'vitest';
 

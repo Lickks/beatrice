@@ -29,7 +29,8 @@
  *
  * 为什么翻在这一层: `getRemoteCodexTransport(remoteHostId)` 拿不到 per-session 上下文,
  * 但**帧本身**带着 cwd, 而且这里正是「桌面口径 → Server 口径」的协议边界, 与 Server
- * 侧桥的越界校验 (`codex_host.check_workdir_frame`) 一一对应。换成改
+ * 侧桥的越界校验 (`session/workdir_guard.py` 的 check_workdir_frame,两座桥共用)
+ * 一一对应。换成改
  * `opts.workingDir` 会波及附件目录、MCP 代理门禁等一大票按 `awb://` 判的地方。
  */
 

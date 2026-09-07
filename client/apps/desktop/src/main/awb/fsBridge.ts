@@ -292,6 +292,12 @@ export async function getAwbUploadMaxBytes(): Promise<number> {
   }
   try {
     const client = createAwbNodeClient();
+    // 上传上限是**平台级**设置(服务端从 settings 读,不按引擎分桶),缓存键也只有
+    // (nodeId, operator)。`agent` 只是 agent_capabilities 的必填参数,对这一项取值
+    // 无意义,所以固定传一个而不是把引擎接进来 —— 接进来会让人以为它是 per-engine 的。
+    //
+    // 服务端哪天真按引擎分桶 upload_max_bytes,这里必须同时改两处:传会话实际引擎,
+    // 且缓存键加上引擎。只改前者会拿到上一个引擎缓存住的值。
     const caps = await client.rpc<{ upload_max_bytes?: unknown }>('agent_capabilities', {
       agent: 'claude-code',
     });
@@ -1398,12 +1404,17 @@ export function isAwbRemoteSkillPath(p: string | undefined | null): boolean {
 }
 
 /**
- * `skill_list` 返回的条目是否来自 `.agents/skills`(Claude 与 Codex 共享的 skill
- * 目录)。Server 的 `list_claude_skills` 同时扫描 `.claude/skills` 与
- * `.agents/skills`、按 name 合并、后者覆盖前者(见 awb_node/workspace/fs.py);
- * zip 包安装(`skill_install_package`)会在 `.agents/skills/<name>` 建一个指回
- * `.claude/skills/<name>` 的符号链接,让同一份内容两边都能发现。命中这条即代表
- * Codex 也读得到 —— 单个 skill_md 文本安装(`skill_install`)不建这个链接,不命中。
+ * `skill_list` 返回的条目是否来自 `.agents/skills` —— 两个引擎共享的 skill 目录。
+ *
+ * Server 的 `list_agent_skills` 现在按 `agent` 参数选目录集(claude-code →
+ * `.claude/{skills,commands}` + `.agents/skills`;codex → `.codex/skills` +
+ * `.agents/skills`,见 awb_node/workspace/fs.py),所以「这条技能对方引擎看不看得到」
+ * 已经由服务端决定,列表侧不需要再按路径二次过滤。
+ *
+ * 本判据留给**安装侧**:zip 包安装(`skill_install_package`)会在
+ * `.agents/skills/<name>` 建一个指回 `.claude/skills/<name>` 的符号链接,让同一份
+ * 内容两个引擎都发现得了;单份 SKILL.md 文本安装(`skill_install`)不建这个链接,
+ * 装出来的技能对 codex 不可见。命中这条即代表两边都读得到。
  */
 export function isAwbSharedAgentsSkillPath(p: string | undefined | null): boolean {
   return (p ?? '').replace(/\\/g, '/').includes('/.agents/skills/');

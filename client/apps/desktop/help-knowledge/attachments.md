@@ -23,8 +23,14 @@ You can give the agent more than plain text. Because the agent runs on Beatrice 
 - Scope: the picker scans the session's **workspace** — the same directory the agent works in.
 - Matching is fuzzy, with a boost for prefix matches on the filename.
 
+**In an SSH project:**
+
+- Attaching works the same way, but the file lands in that project's **scratch workspace on Beatrice Server** — *not* on the remote machine.
+- So the agent opens it with its own file tools (relative to its working directory), not with the `beatrice_ssh` tools it uses for the remote machine's files. If you need the file *on* the remote host, ask the agent to upload it there after attaching.
+
 **Notes:**
 
 - To let the agent work on a whole codebase, upload it as a workspace rather than attaching files one by one (see the Workspaces topic).
+- There is no "extra reference directory" option for these sessions. The agent runs on Server, so a folder picked from this desktop would not exist for it — the entry is hidden rather than accepting a path the agent can never read.
 - Image attachments are sent with that user message only; they're not implicitly re-included on subsequent turns.
 - The `@`-mention just inserts a reference string into your prompt — it's the agent's job to actually open / read the referenced item.
