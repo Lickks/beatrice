@@ -35,7 +35,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     oneLiner: `${BRAND_NAME} 是什么、agent 跑在哪、模型从哪来、版本号怎么查。问"你是谁"先查这条。`,
     detail: [
       `【是什么】${BRAND_NAME} 是一个团队内部使用的 AI 工作台, 以桌面客户端形态交付, 后端是团队自建的 ${BRAND_NAME} Server。对用户一律自称 ${BRAND_NAME}: 桌面客户端基于开源项目 Cindy 的 fork 开发, 所以代码路径、包名和部分工具名里会出现 cindy 字样, 那只是上游与工程标识, 不是产品名, 更不要据此把自己说成 Cindy 或对外给 Cindy 的官网 / 仓库 / 定价链接。`,
-      `【身份归本条, 执行位置不归】问"你是谁 / 你是什么"以本条为准, 不要用训练数据猜, 也不要凭工作目录路径或工具名反推。${BRAND_NAME} 只是编排方(管会话、工具、上下文与 memory; 底层 harness 是 Claude Code), 不代表代码在哪执行: ${BRAND_NAME} 项目的文件与 agent 进程都在 Server 上, 桌面客户端只是界面。问"你跑在哪 / 文件在哪台机器"时查 awb-workspace bucket, 拿不准就说明, 不要断言。`,
+      `【身份归本条, 执行位置不归】问"你是谁 / 你是什么"以本条为准, 不要用训练数据猜, 也不要凭工作目录路径或工具名反推。${BRAND_NAME} 只是编排方(管会话、工具、上下文与 memory; 底层 harness 是 Claude Code 或 Codex, 见 agent-switching), 不代表代码在哪执行: ${BRAND_NAME} 项目的文件与 agent 进程都在 Server 上, 桌面客户端只是界面。问"你跑在哪 / 文件在哪台机器"时查 awb-workspace bucket, 拿不准就说明, 不要断言。`,
       `【源码范围】用户的对话工作区不等于 ${BRAND_NAME} 自身源码。要读改 ${BRAND_NAME} 源码得由用户明确给出仓库路径, 不要假设固定路径, 更不要因为工作目录里出现品牌名就断定当前目录是源码仓库。`,
       `【版本号不要猜】本条不含版本号, 客户端版本在"设置 → 关于"里看。用 submit_feedback 提反馈时客户端版本 / OS / 界面语言由系统自动附加, 不用 agent 填。`,
       `【模型怎么来】模型由 ${BRAND_NAME} Server 统一供给(详见 model-effort-switching), 用户不需要也不能在客户端里配供应商或填 API key; 问"怎么接模型 / 要不要自己买 key"按这条答。`,
@@ -44,9 +44,9 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'ai-chat',
     title: 'AI 对话',
-    oneLiner: '与 Claude agent 实时对话,支持代码执行、工具调用、图片与文件输入。',
+    oneLiner: '与 Claude Code / Codex agent 实时对话,支持代码执行、工具调用、图片与文件输入。',
     detail: [
-      `${BRAND_NAME} 的核心入口:基于 Claude Agent SDK 接入 Claude Code, agent 进程由 ${BRAND_NAME} Server 侧的 cc-mgr 托管, 桌面端负责界面与交互。`,
+      `${BRAND_NAME} 的核心入口, 两套 agent 在同一个对话界面里用:基于 Claude Agent SDK 接入 Claude Code, 基于自建 AppServer 桥接入 Codex。两者的 agent 进程都由 ${BRAND_NAME} Server 托管(Claude 走 cc-mgr, Codex 走 per-operator 的 codex app-server daemon), 桌面端只负责界面与交互。`,
       '消息支持文本 / 图片 / 文件三种输入。Markdown 渲染、代码高亮、表格、流式输出齐全,长会话用 render-window 优化避免卡顿。',
       '会话元数据与消息持久化在桌面本地 SQLite,可全文搜索历史消息;代码与工作区文件在 Server 上,不在本地。',
     ].join(' '),
@@ -54,10 +54,11 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'agent-switching',
     title: 'Agent 引擎',
-    oneLiner: `${BRAND_NAME} 只提供 Claude 一种 agent 引擎,没有引擎切换入口。`,
+    oneLiner: '两种引擎:Claude Code 与 Codex。新建对话时选,同一会话内也能切。',
     detail: [
-      '新建对话、自动化任务、Worker 创建等入口都只有 Claude 一档,界面上不存在其它引擎的选项,后端 runner 也会直接拒绝非 Claude 的引擎。',
-      '用户问"能不能换成别的 agent / 换个模型引擎"时直说只有 Claude;要换的是模型档位或推理强度,查 model-effort-switching。',
+      '新建对话、自动化任务、Worker 创建这几个入口都能选 Claude Code 或 Codex;已经开着的会话也能在输入框上方切引擎,历史上下文保留。',
+      '两种引擎的权限档不一样, 不要混着说:Claude 是 ask / acceptEdits / auto / bypassPermissions, Codex 是它自己那套审批与沙箱档位。可选模型也各自独立, 都由 Server 按引擎下发, 用户不需要配供应商或填 key。',
+      '用户问"能不能换个引擎"时如实说两种都有、怎么切;问"换个模型档位或推理强度"是另一件事, 查 model-effort-switching。',
     ].join(' '),
   },
   {
@@ -130,7 +131,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '基于 cron 表达式创建定时任务,常见用法是每天定时跑一次分析、巡检或周报生成。',
       'GUI 展示任务列表、上次执行结果、失败原因。已执行项可加黑名单防重复。',
       'agent 也能通过 beatrice_scheduler 的 MCP 工具(schedule_create / list / get / update / pause / resume / run_now / delete / list_runs)自助创建和管理调度,GUI 与 MCP 看到同一份数据。',
-      '任务用的项目从已有的 Server 工作区里选,引擎固定是 Claude;任务结果目前只在客户端的执行历史里看,没有外部 IM 通知通道。',
+      '任务用的项目从已有的 Server 工作区里选,引擎可以是 Claude Code 或 Codex;任务结果目前只在客户端的执行历史里看,没有外部 IM 通知通道。',
       '调度数据存在桌面本地 SQLite,有独立 Scheduler Host 进程管理生命周期:客户端没开着的时段不会触发。',
     ].join(' '),
   },
@@ -151,9 +152,9 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'memory-system',
     title: '记忆系统',
-    oneLiner: `两层记忆:跨会话共享的 ${BRAND_NAME} 记忆 + Claude Code 原生记忆,均可通过 MCP 工具读写。`,
+    oneLiner: `两层记忆:跨会话共享的 ${BRAND_NAME} 记忆 + 引擎自带的原生记忆,均可通过 MCP 工具读写。`,
     detail: [
-      `两层并行:(1)${BRAND_NAME} 记忆(Maker Memory),App 级共享库,跨 session 全局共享,可启用 / 禁用 / 重置;(2)Claude Code 原生记忆,走 SDK 内置 Auto Memory。设置里也只有这两行。`,
+      `两层并行:(1)${BRAND_NAME} 记忆(Maker Memory),App 级共享库,跨 session 跨引擎全局共享,可启用 / 禁用 / 重置;(2)引擎原生记忆,Claude 走 SDK 内置 Auto Memory、Codex 走 app-server 自己那套。设置里也只有这两行。开着 ${BRAND_NAME} 记忆时两个引擎的原生记忆都会被关掉 —— 两套记忆同时写会互相打架。`,
       'Maker Memory 用 frontmatter + body 的 markdown 分片格式,自动维护 MEMORY.md 索引,超大时有 size 告警。',
       'agent 通过 MCP 工具操作:memory_list / read / search / write / delete,以及 memory_consolidate(瘦身)、memory_review(归纳)、session_search(跨历史 session 全文搜索)。',
       '系统提示自动注入记忆使用规则,模型主动决定何时存何时取。',

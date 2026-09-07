@@ -94,8 +94,6 @@ describe('capabilities data source', () => {
     ]) {
       expect(keys).not.toContain(hidden);
     }
-    // Codex 引擎在 Beatrice 不存在,清单里不能出现让用户去切的说法。
-    expect(CAPABILITIES.every((c) => !c.oneLiner.includes('Codex'))).toBe(true);
   });
 
   it('Beatrice 独有的运行形态有独立 bucket', () => {
@@ -167,5 +165,36 @@ describe('get_capabilities tool', () => {
     } finally {
       await h.cleanup();
     }
+  });
+});
+
+/**
+ * 引擎中立性:这份清单是模型回答"你是谁 / 能做什么"的事实源, 说错了就是当着用户
+ * 的面否认一个真实存在的功能。
+ *
+ * 历史教训:摘掉 Codex 那阵子, 这里被改成「只提供 Claude 一种 agent 引擎」「后端
+ * runner 会直接拒绝非 Claude 的引擎」;Codex 装回来之后没人回头改, 于是 codex 会话
+ * 跑着的同时, 模型被自己的能力清单告知 Codex 不存在。下次再摘/装引擎, 这条会红。
+ */
+describe('能力清单不得断言某个引擎不存在', () => {
+  const ALL_TEXT = CAPABILITIES.map((c) => `${c.title} ${c.oneLiner} ${c.detail}`).join('\n');
+
+  it.each([
+    ['只有 Claude'],
+    ['固定是 Claude'],
+    ['Claude 一档'],
+    ['拒绝非 Claude'],
+    ['没有引擎切换'],
+    ['只提供 Claude'],
+  ])('不出现「%s」这类否认性措辞', (phrase) => {
+    expect(ALL_TEXT).not.toContain(phrase);
+  });
+
+  it('agent-switching 条目同时讲清两个引擎', () => {
+    const entry = findCapability('agent-switching');
+    expect(entry).toBeDefined();
+    const text = `${entry!.oneLiner} ${entry!.detail}`;
+    expect(text).toContain('Claude');
+    expect(text).toContain('Codex');
   });
 });
