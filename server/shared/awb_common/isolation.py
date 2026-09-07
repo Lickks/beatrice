@@ -1415,24 +1415,32 @@ def _ensure_relative_link(link: Path, target_body: str, uid: int, gid: int) -> N
     _lchown(link, uid, gid)
 
 
+def codex_home_links(root: Path) -> tuple[tuple[Path, str], ...]:
+    """codex-home 里由我们建的软链：``(链接路径, 期望的 target body)``。
+
+    建链和体检共用这一份。分开各写一份的话，改了目标路径体检照旧报 ok ——
+    软链断掉的表现是 codex 看不见 skills / AGENTS.md，不报错。
+    """
+    home = codex_home_dir(root)
+    links: list[tuple[Path, str]] = [
+        (
+            home / CODEX_HOME_RULES_LINK_NAME,
+            f"{_CODEX_HOME_LINK_TARGET_PREFIX}/{CODEX_HOME_RULES_LINK_NAME}",
+        )
+    ]
+    for name, target in CODEX_HOME_SKILL_LINK_NAMES:
+        links.append(
+            (home / "skills" / name, f"{_CODEX_HOME_SKILLS_LINK_TARGET_PREFIX}/{target}")
+        )
+    return tuple(links)
+
+
 def _link_codex_home_customizations(root: Path, uid: int, gid: int) -> None:
     """Point codex-home/{AGENTS.md, skills/xdt-codex, skills/xdt-agents} at the
     operator's own ``.codex/*`` and the cross-engine shared ``.agents/skills``
     (the same directory Claude's SkillHub installs already land in)."""
-    home = codex_home_dir(root)
-    _ensure_relative_link(
-        home / CODEX_HOME_RULES_LINK_NAME,
-        f"{_CODEX_HOME_LINK_TARGET_PREFIX}/{CODEX_HOME_RULES_LINK_NAME}",
-        uid,
-        gid,
-    )
-    for name, target in CODEX_HOME_SKILL_LINK_NAMES:
-        _ensure_relative_link(
-            home / "skills" / name,
-            f"{_CODEX_HOME_SKILLS_LINK_TARGET_PREFIX}/{target}",
-            uid,
-            gid,
-        )
+    for link, target_body in codex_home_links(root):
+        _ensure_relative_link(link, target_body, uid, gid)
 
 
 def ensure_os_tree(op: Operator, settings: Settings) -> OperatorIdentity:
@@ -1681,6 +1689,16 @@ def doctor_operator(
                 "dir_home_xdt_claude_home",
                 root / "home" / ".xdt-server" / "v1" / "claude-home",
             ),
+            # Codex 侧与 Claude 对称：$CODEX_HOME 必须 operator 自有 0700，否则
+            # codex 一起手就 "Permission denied"；.codex / .agents 是它读 skills
+            # 与规则的来源，state/codex 放控制 socket。
+            ("dir_home_codex", root / "home" / ".codex"),
+            ("dir_home_codex_skills", root / "home" / ".codex" / "skills"),
+            ("dir_home_agents", root / "home" / ".agents"),
+            ("dir_home_agents_skills", root / "home" / ".agents" / "skills"),
+            ("dir_state_codex", root / "state" / "codex"),
+            ("dir_home_xdt_codex_home", codex_home_dir(root)),
+            ("dir_home_xdt_codex_home_skills", codex_home_dir(root) / "skills"),
         ):
             if not managed_dir.is_dir() or managed_dir.is_symlink():
                 _check(check_name, False, "missing or symlink")
@@ -1714,6 +1732,26 @@ def doctor_operator(
                     check_name,
                     target_ok and owner_ok and resolved_ok,
                     f"-> {body} uid={st.st_uid} resolves={resolved_ok}",
+                )
+            except OSError:
+                _check(check_name, False, "readlink failed")
+        # codex-home/{AGENTS.md, skills/xdt-*} 同理:断了 codex 看不见全局 skills
+        # 与规则，而且不报错 —— 体检不查这几条就照样报 ok。
+        # 这里只验链本身(指向 + 属主):AGENTS.md 指向的 .codex/AGENTS.md 在用户写
+        # 全局规则之前本来就不存在，要求它可解析会让正常账号体检报红。链接目标的
+        # 那两个目录由上面的 dir_home_codex_skills / dir_home_agents_skills 覆盖。
+        for link, target_body in codex_home_links(root):
+            check_name = f"link_codex_home_{link.name}"
+            if not link.is_symlink():
+                _check(check_name, False, "missing or not a symlink")
+                continue
+            try:
+                body = os.readlink(link)
+                st = link.lstat()
+                _check(
+                    check_name,
+                    body == target_body and st.st_uid == ident.unix_uid,
+                    f"-> {body} uid={st.st_uid}",
                 )
             except OSError:
                 _check(check_name, False, "readlink failed")
