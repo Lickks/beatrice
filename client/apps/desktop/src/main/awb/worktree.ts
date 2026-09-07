@@ -8,16 +8,24 @@
  * `worktree_*` RPC methods, mapping the Server physical path back to the AWB
  * logical path (`awb://<ws>/.cindy-worktrees/<name>`) for desktop-side storage.
  *
- * Routing rule: when `worktree:*` IPC input (cwd / baseRepo) starts with
- * `awb://`, `main/worktree/index.ts` dispatches here instead of the local
- * WorktreeManager. Everything else keeps the local/SSH/device-link behavior.
+ * Routing rule: when `worktree:*` IPC input (cwd / baseRepo) is Server-side
+ * (`awb://` workspace or `ssh://` project), `main/worktree/index.ts` dispatches
+ * here instead of the local WorktreeManager. Desktop-local paths and
+ * device-link keep the local WorktreeManager behavior.
+ *
+ * SSH projects reach here only to be turned away: their repository lives on the
+ * remote machine, which neither the desktop nor the Server can run
+ * `git worktree` against. Letting them fall through to the local WorktreeManager
+ * would run git against a desktop path that does not exist.
  */
 
 import {
   AWB_REMOTE_HOST_ID,
+  isAwbBackedWorkdir,
   isAwbRemoteHostId,
   parseAwbWorkdir,
   parseAwbWorkdirParts,
+  SSH_WORKDIR_SCHEME,
 } from '../../shared/awbProfile';
 import type {
   CreateWorktreeReq,
@@ -36,10 +44,19 @@ import { readAwbSessionCredentials } from './store';
 
 const log = createLogger('awb/worktree');
 
-/** True when a worktree IPC input is an AWB logical path (`awb://…`). */
+/** True when a worktree IPC input lives on the Server rather than this desktop. */
 export function isAwbWorktreeInput(input: string | null | undefined): boolean {
-  return typeof input === 'string' && input.trim().startsWith('awb://');
+  // `awb://` 工作区与 `ssh://` 项目都在 Server 侧,本机 git 对两者都跑不通。
+  return isAwbBackedWorkdir(input);
 }
+
+/** SSH 项目的仓库在远程机器上,桌面与 Server 都够不到它去建 worktree。 */
+function isSshProjectInput(input: string | null | undefined): boolean {
+  return typeof input === 'string' && input.trim().startsWith(SSH_WORKDIR_SCHEME);
+}
+
+const SSH_PROJECT_WORKTREE_MESSAGE =
+  'SSH 项目的仓库在那台远程机器上,Beatrice 无法为它创建 worktree。请直接在远程机器上建 worktree,或改用 AWB 工作区项目。';
 
 function requireAwbClient(): AwbHttpClient {
   const p = readAwbSessionCredentials();
@@ -72,6 +89,16 @@ function toWorktreeError(err: unknown): WorktreeError {
  * logical paths (branch list / suggest / create all re-dispatch on `awb://`).
  */
 export async function awbDetectCwd(cwd: string): Promise<DetectCwdResp> {
+  // SSH 项目:报「不是 git 仓库」,界面据此不提供 worktree 入口。不能拿它的 scratch
+  // 工作区去探测 —— 那个目录跟用户的远程仓库不是一回事,探出来的分支会张冠李戴。
+  if (isSshProjectInput(cwd)) {
+    return {
+      isGitRepo: false,
+      isInsideWorktree: false,
+      gitInstalled: true,
+      supportsRecoveryKeyDiscard: false,
+    };
+  }
   const { workspace } = parseAwbWorkdirParts(cwd);
   const client = requireAwbClient();
   const res = await client.rpc<{
@@ -127,6 +154,7 @@ export async function awbSessionGitContext(workdir: string | null | undefined): 
 
 /** `worktree:list-branches` for `awb://` baseRepo. */
 export async function awbListBranches(baseRepo: string): Promise<ListBranchesResp> {
+  if (isSshProjectInput(baseRepo)) throw new Error(SSH_PROJECT_WORKTREE_MESSAGE);
   const { workspace } = parseAwbWorkdirParts(baseRepo);
   const client = requireAwbClient();
   const res = await client.rpc<{
@@ -141,6 +169,7 @@ export async function awbListBranches(baseRepo: string): Promise<ListBranchesRes
 
 /** `worktree:suggest-name` for `awb://` baseRepo. */
 export async function awbSuggestName(baseRepo: string): Promise<SuggestNameResp> {
+  if (isSshProjectInput(baseRepo)) throw new Error(SSH_PROJECT_WORKTREE_MESSAGE);
   const { workspace } = parseAwbWorkdirParts(baseRepo);
   const client = requireAwbClient();
   const res = await client.rpc<{ name?: string }>('worktree_suggest_name', { workspace });
@@ -155,6 +184,9 @@ export async function awbSuggestName(baseRepo: string): Promise<SuggestNameResp>
  * (logical path + baseRepo) so badges / session view / recycle all keep working.
  */
 export async function awbCreateWorktree(req: CreateWorktreeReq): Promise<CreateWorktreeResp> {
+  if (isSshProjectInput(req.baseRepo)) {
+    return { ok: false, error: { kind: 'unknown', message: SSH_PROJECT_WORKTREE_MESSAGE } };
+  }
   const { workspace } = parseAwbWorkdirParts(req.baseRepo);
   const client = requireAwbClient();
   try {

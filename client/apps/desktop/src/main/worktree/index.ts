@@ -44,6 +44,8 @@ export * from './types';
 // AWB 工作区在 Server 上: `awb://` 逻辑路径的 worktree 操作全部转发到
 // Server RPC(worktree:detect-cwd / list-branches / suggest-name / create),
 // 本机 git 对 awb:// 路径必然误报"不是 git 仓库"。
+// `ssh://host/dir` 项目同样不归本机 git 管,一并转过去 —— 由 awb/worktree.ts 在入口
+// 明确拒绝(仓库在远程机器上,两侧都建不了 worktree)。
 import {
   awbCreateWorktree,
   awbDetectCwd,
