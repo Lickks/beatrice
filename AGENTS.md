@@ -68,15 +68,44 @@
 
 按选定方案改。中途发现方案要改，停下来同步，不要默默换方案继续写。做完用能验收的话说清楚：**改了什么**（用户可见结果）、**如何验证**（具体步骤；验证麻烦时直接给可复制的提示词、测试数据或操作路径）。
 
+## 每个任务一个 worktree（强制）
+
+**这个仓库常有多个会话并行。要动文件就先进自己的 worktree，别在主工作区 `/data/operators/marcus/workspaces/beatrice-repo-only` 直接改。** 否则你的 `git add` 会把别人写了一半的文件扫进 commit，你的 checkout 会把别人的树在脚下换掉。
+
+用 `EnterWorktree` 建（落在 `.claude/worktrees/`），合回去之后 `ExitWorktree` 清掉。纯问答、只读排查不用建。
+
+基线取的是**远端** `origin/Beatrice`，不是主工作区的本地 `Beatrice`——主工作区有没 push 的 commit 就带不进新 worktree，你会在一个缺了几个提交的树上开工。建之前先确认 `git rev-list --count origin/Beatrice..Beatrice` 是 0，不是 0 就先把主工作区推上去。
+
+新 worktree 只有 git 跟踪的文件，这三样被 gitignore 的东西不会跟过来：
+
+| 缺什么 | 后果 | 怎么办 |
+|---|---|---|
+| `.claude/settings.local.json` | 里面是机器相关的 `PATH` / `PNPM_HOME`，缺了 pnpm、node 都找不到 | 进去先 `command -v pnpm`，没有就照主工作区那份 export `env.PATH` |
+| `client/node_modules`（2.0G） | client 的 typecheck / vitest 跑不了 | 只动 `server/**` 不用管——python 和 pytest 是系统级的，直接能跑；要动 client 才 `pnpm install`（store 共享，基本走硬链接） |
+| `.cindy-upstream/` `.buzz-upstream/` | 查上游、查 Buzz 的目录是空的 | 别在 worktree 里重建，直接读主工作区的绝对路径 |
+
+**`git stash` 依然禁止。** worktree 的 HEAD 和 index 各自独立，但 `refs/stash` 是全仓共享的（`git rev-parse --git-path refs/stash` 在哪个 worktree 里都指向同一个文件），并发会话照样互相弹走。
+
 ## 完成即提交（强制）
 
 **做完一块可验收的改动后及时 `git commit`，不要攒一堆未提交 diff 继续往下改。**
 
-- 直接提在主分支 `Beatrice`，不开任务分支；用户明确要求才开
+- 提在自己 worktree 的分支上。不要 checkout `Beatrice`——主工作区占着它，git 也不允许第二个 worktree 检出同一分支
 - 触发：功能闭环可用、bug 修完并验证、或用户说「提交」
 - 粒度：一个逻辑单元一次 commit
-- 未要求 push 就只 commit；不要顺手 force-push / 改历史
 - 提交前自检：相关 smoke/手测过、无关文件别塞进 commit
+
+### 合回 Beatrice
+
+不用 merge，在自己的 worktree 里直接推：
+
+```bash
+git fetch origin && git rebase origin/Beatrice && git push origin HEAD:Beatrice
+```
+
+- `origin/Beatrice` 就是并发的排队点：ref 更新是原子的，两个会话同时推，晚的那个被拒 `non-fast-forward`，重新 fetch + rebase 再推即可。**任何情况下不要 `--force`**
+- 用户没要求就别推，commit 攒在 worktree 分支上；但没合回去之前不要 `ExitWorktree` 删 worktree
+- **要上本机验证就必须先合回 `Beatrice`**——本机只跟 `Beatrice` 这一个分支，而且那边是单例（一个 checkout、一套 lab 容器、一个 dev Electron），验证得排队，并行不了
 
 ## Git Commit 语言（强制 · 覆盖英文默认）
 
@@ -192,7 +221,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 
 ## 查 Cindy 原版怎么做的
 
-上游源码有两份只读 worktree（gitignore，不进历史）：
+上游源码有两份只读 worktree（gitignore，不进历史），**只存在于主工作区**——在任务 worktree 里下表的路径是空的，加上主工作区前缀 `/data/operators/marcus/workspaces/beatrice-repo-only/` 去读，别就地重建：
 
 | 目录 | 指向 | 什么时候看 |
 |---|---|---|
