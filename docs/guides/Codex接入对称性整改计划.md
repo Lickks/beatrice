@@ -112,18 +112,17 @@
 `awbBacked` 判据已收敛到 `base-agent.ts` 的 `isAwbBackedSession`，claude-code 侧调用它。
 `codex/index.ts:2933` 仍留着自己那份两臂副本，由引擎本体那一组改调用点。
 
-### 3.3 订阅模式的地雷（当前不活，上线前必须解决）
+### 3.3 服务端边界
 
-网关模式是产品路径，那边派生 auth.json 被 `remove_derived_auth_json` 删掉且不挂载，所以下列当前均不生效。但 ADR-0012 已写明订阅模式未经实测不得上线，这几条应并入那份前置条件。
+订阅模式专属的四条（operator 可读平台 token、凭证管理面缺失、活 daemon 无轮换通道、订阅模式仍起 proxy）已移出本计划，见 [`Codex订阅模式接入待办.md`](Codex订阅模式接入待办.md) —— 那些要有真实 ChatGPT 订阅账号才能验，现在没有。
+
+下面三条**在网关模式下同样成立**，留在本计划里：
 
 | # | 问题 | 证据 |
 |---|---|---|
-| 5 | **operator 可读平台 ChatGPT token** | 派生 auth.json 是 `uid=0, gid=<operator 主组>, mode=0440`（`codex_auth.py:237`），ro-bind 到 operator 自己 personal_root 下的 `$CODEX_HOME/auth.json`。ADR-0012 明写不能用 0400（codex 要以 operator 身份读），ro-bind 挡覆写与删除、**不挡读**。对照 Claude：token 只走 env，且被 `awb-clean-*.sh` 从 bash/env/printenv unset。**不变量 12 的原文含「读取」** |
-| 7 | **平台凭证管理面整条不存在** | `codex_auth.save_oauth` / `clear_oauth` / `status` 零外部调用方；`node_ops` 无 `codex_credential_*`（Claude 有四件套）。切订阅模式必然 fail-closed，管理员无入口放凭证 |
-| 8 | **活 daemon 无凭证轮换通道** | `sync_credentials_for_operator` 的 docstring 要求调用方按五步软重启处理返回值，唯一调用点 `codex_host.py:454` 不接返回值且只在 spawn 时调。Claude 有 loopback refresh 端点（`app.py:274-302`），codex 无 |
-| 9 | **订阅模式仍起 gateway proxy** | `codex_host.py:451` 无条件 `ensure_codex_proxy_for_operator`，链路上无 mode 判断。Claude 侧有 `if mode != MODE_SUBSCRIPTION`（`app.py:136`）。该模式下 codex 根本不走它，白扩一圈持有真网关 key 的暴露面 |
-| 10 | **删号不清 codex-auth 派生文件** | `admin_service.delete_operator` 与 `user_data_cleanup` 都不碰 `<data_dir>/codex-auth/<op>.auth.json`。root:0700 目录内，是残留不是泄漏 |
-| 11 | **`STATE_DIR` 口径与 `Settings.data_dir` 不一** | `codex_auth.py:94-99` import 时只读 `AWB_DATA_DIR`，而 `Settings.data_dir` 优先级是 `--data-dir > AWB_DATA_DIR > config.toml > 默认`。Docker 无影响；`deploy/config.example.toml:28` 那种裸机部署下同机双节点会共用一个 codex-auth 目录 |
+| 6 | **二进制 WS 帧绕过额度闸 + 工作目录校验** | `codex_host.py:729-732`：文本帧走 `send_text_upstream`（两道闸），`elif message.get("bytes")` 直接转发。cc-mgr 两种帧一视同仁（`ccmgr.py:735-738`）。桥入参是 operator 可控输入。**额度闸与模式无关，网关模式下同样被绕过** |
+| 10 | **删号不清 codex-auth 派生文件** | `admin_service.delete_operator` 与 `user_data_cleanup` 都不碰 `<data_dir>/codex-auth/<op>.*`。**网关模式下 `<op>.config.toml` 同样残留**（那份不含密钥，是配置残留不是泄漏）；auth.json 那一半只在订阅模式下存在。修在 `delete_operator` 一处，两种模式一起覆盖 |
+| 11 | **`STATE_DIR` 口径与 `Settings.data_dir` 不一** | `codex_auth.py:94-99` import 时只读 `AWB_DATA_DIR`，而 `Settings.data_dir` 优先级是 `--data-dir > AWB_DATA_DIR > config.toml > 默认`。Docker 无影响；`deploy/config.example.toml:28` 那种裸机部署下同机双节点会共用一个 codex-auth 目录。**`config.toml` 也落在这个目录，与模式无关** |
 
 ### 3.4 Claude 侧的老账（方向反转）
 
@@ -180,10 +179,12 @@
 
 | 序 | 组 | 条目 | 理由 |
 |---|---|---|---|
-| 1 | 功能缺口 | #14 #19 #20 | 用户可感知 |
-| 2 | 上游追平 | §3.5 | 量最大，但与前面互不阻塞 |
-| 3 | 订阅模式 | #5 #7 #8 #9 #10 #11 | 并入 ADR-0012 的上线前置条件 |
+| 1 | 服务端边界 | #6 #10 #11 | 额度闸被绕过，与认证模式无关 |
+| 2 | 功能缺口 | #14 #19 #20 | 用户可感知 |
+| 3 | 上游追平 | §3.5 | 量最大，但与前面互不阻塞 |
 | 4 | 第三个引擎 | §3.8 | Pi 完全没做 AWB 适配 |
+
+**不在本计划内**：订阅模式四条（原 #5 #7 #8 #9）已移入 [`Codex订阅模式接入待办.md`](Codex订阅模式接入待办.md)，等有真实 ChatGPT 订阅账号再做 —— 那几条的结论都要真账号才验得了，代码审查判不了。
 
 ---
 
