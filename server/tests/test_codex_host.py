@@ -857,3 +857,122 @@ def test_bridge_answers_bad_workdir_with_rpc_error_not_disconnect() -> None:
     src = inspect.getsource(CodexHost.bridge_websocket)
     assert "check_workdir_frame" in src, "桥必须接上工作目录门禁"
     assert "-32602" in src, "越界要回 JSON-RPC error 给桌面"
+
+
+# ── 二进制帧:与文本帧走同一组闸 ─────────────────────────────────────────────
+#
+# 桥的入参是 operator 可控输入。只给文本帧验工作目录、过额度闸的话，把同一份
+# JSON-RPC 换成二进制帧发出来就整个绕过去了。
+
+
+class _BridgeWebSocket:
+    """桥测试用的外层 WS 假实现：吐完预置消息就报 disconnect。"""
+
+    def __init__(self, messages: list[dict[str, Any]]) -> None:
+        self.messages = list(messages)
+        self.sent: list[Any] = []
+
+    async def accept(self) -> None:
+        return None
+
+    async def receive(self) -> dict[str, Any]:
+        if self.messages:
+            return self.messages.pop(0)
+        return {"type": "websocket.disconnect"}
+
+    async def send_text(self, data: str) -> None:
+        self.sent.append(data)
+
+    async def send_bytes(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    async def close(self, code: int = 1000) -> None:
+        return None
+
+
+def _run_bridge(messages: list[dict[str, Any]], *, send_gate=None) -> tuple[list[str], _BridgeWebSocket]:
+    """起一个假 codex daemon，把 messages 灌进桥，返回 (daemon 收到的, 外层 WS)。"""
+    import asyncio
+
+    from websockets.asyncio.server import unix_serve
+
+    received_by_daemon: list[str] = []
+
+    async def daemon_handler(conn) -> None:
+        async for message in conn:
+            received_by_daemon.append(message)
+
+    async def scenario() -> _BridgeWebSocket:
+        with tempfile.TemporaryDirectory() as td:
+            sock_path = Path(td) / "codex-control.sock"
+            async with unix_serve(daemon_handler, path=str(sock_path)):
+                host = CodexHost.__new__(CodexHost)
+                host.ensure_daemon = lambda operator: sock_path  # type: ignore[method-assign]
+                ws = _BridgeWebSocket(messages)
+                await host.bridge_websocket(ws, make_operator(), send_gate=send_gate)
+                return ws
+
+    ws = asyncio.run(scenario())
+    return received_by_daemon, ws
+
+
+def test_bridge_binary_frame_passes_token_quota_gate() -> None:
+    """二进制帧里的 turn/start 一样要被额度闸拦下，并回 JSON-RPC error。"""
+
+    async def blocked_gate() -> str | None:
+        return "本档 token 额度已用完"
+
+    turn_frame = json.dumps({"id": 42, "method": "turn/start", "params": {"threadId": "t1"}})
+    received, ws = _run_bridge(
+        [{"type": "websocket.receive", "bytes": turn_frame.encode("utf-8")}],
+        send_gate=blocked_gate,
+    )
+
+    assert received == [], "被额度闸拦下的二进制帧不能转给 daemon"
+    assert len(ws.sent) == 1
+    reply = json.loads(ws.sent[0])
+    assert reply["id"] == 42
+    assert reply["error"]["data"]["code"] == "codex_quota_exceeded"
+
+
+def test_bridge_binary_frame_passes_workdir_gate() -> None:
+    """二进制帧里的越界 cwd 一样要被工作目录门禁拦下。"""
+    escape_frame = json.dumps(
+        {"id": 7, "method": "thread/start", "params": {"cwd": "/etc"}}
+    )
+    received, ws = _run_bridge(
+        [{"type": "websocket.receive", "bytes": escape_frame.encode("utf-8")}]
+    )
+
+    assert received == [], "越界的二进制帧不能转给 daemon"
+    assert len(ws.sent) == 1
+    reply = json.loads(ws.sent[0])
+    assert reply["id"] == 7
+    assert reply["error"]["data"]["code"] == "codex_workdir_escape"
+
+
+def test_bridge_binary_frame_within_workspace_is_forwarded() -> None:
+    """过了闸的二进制帧照常转发，不是一刀切拒绝二进制。"""
+    ok_frame = json.dumps(
+        {
+            "id": 3,
+            "method": "thread/start",
+            "params": {"cwd": "/data/operators/alice/workspaces/proj"},
+        }
+    )
+    received, ws = _run_bridge(
+        [{"type": "websocket.receive", "bytes": ok_frame.encode("utf-8")}]
+    )
+
+    assert received == [ok_frame]
+    assert ws.sent == []
+
+
+def test_bridge_drops_undecodable_binary_frame() -> None:
+    """解不成文本就过不了闸 —— fail-closed，丢弃不转发。"""
+    received, ws = _run_bridge(
+        [{"type": "websocket.receive", "bytes": b"\xff\xfe\x00\x01"}]
+    )
+
+    assert received == []
+    assert ws.sent == []

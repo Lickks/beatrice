@@ -726,10 +726,24 @@ class CodexHost:
                     kind = message.get("type")
                     if kind == "websocket.disconnect":
                         break
-                    if kind == "websocket.receive" and message.get("text") is not None:
+                    if kind != "websocket.receive":
+                        continue
+                    if message.get("text") is not None:
                         await send_text_upstream(message["text"])
                     elif message.get("bytes") is not None:
-                        await inner.send(message["bytes"])
+                        # 二进制帧与文本帧走同一组闸。桥的入参是 operator 可控输入,
+                        # 只给文本帧验工作目录 + 过额度闸的话,把同一份 JSON-RPC 换成
+                        # 二进制帧发出来就整个绕过去了。
+                        try:
+                            payload = bytes(message["bytes"]).decode("utf-8")
+                        except UnicodeDecodeError:
+                            # 解不成文本就过不了闸 —— fail-closed,丢弃不转发。
+                            log.warning(
+                                "codex bridge dropped undecodable binary frame %s",
+                                {"operator": operator.id},
+                            )
+                            continue
+                        await send_text_upstream(payload)
             except (asyncio.CancelledError, ConnectionError, OSError, ConnectionClosed):
                 pass
             finally:
