@@ -629,6 +629,7 @@ import {
   awbServerWorkdir,
   isAwbBackedSession,
   isAwbRemoteHostId,
+  reconstructSshProjectWorkingDir,
 } from '../../shared/awbProfile.js';
 import { getAwbModelIdsSnapshot } from '../awb/modelCatalogSnapshot.js';
 import { reconcileSessionModel } from '../awb/reconcileSessionModel.js';
@@ -8396,6 +8397,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           effort: sessions.effort,
           fastMode: sessions.fastMode,
           remoteHostId: sessions.remoteHostId,
+          // AWB-backed 判据要用它:createOpts 里的 workingDir 是调用方快照,
+          // 可能为空;为空时按 host id 判会把 ssh:// 项目漏成本机会话。
+          workingDir: sessions.workingDir,
           source: sessions.source,
           parentSessionId: sessions.parentSessionId,
           forkedAtMessageId: sessions.forkedAtMessageId,
@@ -8435,24 +8439,40 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const effectiveRemote = (co.remoteHostId ?? rowRemote).trim();
       // Same identity as shared isAwbRemoteHostId — keep inline to avoid a
       // top-level awb import cycle from this mega-module.
+      // 身份钉死只给真 AWB 会话:ssh:// 项目的工作区解析靠 (workingDir, remoteHostId)
+      // 这一对,把 host id 压成 'awb' 会让它找不到自己的 scratch 工作区。
       if (effectiveRemote === 'awb') {
         co.remoteHostId = 'awb';
         if (!co.providerId || co.providerId === 'xd') {
           co.providerId = 'awb-server';
         }
-        // 只对 Claude 生效:它取的是 `--resume` uuid,codex 的 resume 标识是
-        // sdkSessionId 里的 threadId、另一条路。此前不分引擎地调,后果有两个,
-        // 都不报错:codex 会话被塞进一个按 Claude 口径解析的 resumeSessionId;
-        // 而且这一步会先于 attach 把 Server 会话行建出来 —— 建行时写死
-        // engine='claude',codex 的 token 从此全记到 Claude 头上。
-        if (co.agentKind === 'claude-code') {
-          const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
-          co.resumeSessionId = await resolveAwbClaudeResumeId(
-            sessionId,
-            co.workingDir,
-            row.sdkSessionId,
-          );
-        }
+      }
+      // resume 标识存在 Server 侧:AWB-backed 会话的本地 sdk_session_id 是
+      // `awb:<serverSessionId>` 绑定,上面那行 claudeResumeSessionId 必然过滤成
+      // undefined,只能回 Server 取。ssh:// 项目同样跑在 Server 的 cc-mgr 上、
+      // 同样只存绑定 —— 判据必须走 isAwbBackedSession,按 host id 判会把它整类
+      // 漏掉:cc-mgr 空闲回收(默认 30 分钟)或客户端重启后的冷 lazy-create 拿不到
+      // resume,直接开一条全新对话,之前聊的全丢且不报错。
+      //
+      // 只对 Claude 生效:它取的是 `--resume` uuid,codex 的 resume 标识是
+      // sdkSessionId 里的 threadId、另一条路。此前不分引擎地调,后果有两个,
+      // 都不报错:codex 会话被塞进一个按 Claude 口径解析的 resumeSessionId;
+      // 而且这一步会先于 attach 把 Server 会话行建出来 —— 建行时写死
+      // engine='claude',codex 的 token 从此全记到 Claude 头上。
+      const reconcileWorkingDir = co.workingDir || row.workingDir || '';
+      if (
+        co.agentKind === 'claude-code' &&
+        isAwbBackedSession(reconcileWorkingDir, effectiveRemote)
+      ) {
+        const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
+        co.resumeSessionId = await resolveAwbClaudeResumeId(
+          sessionId,
+          // 归一成 `ssh://host/dir`:下游按它换算 scratch 工作区名,老会话行里的
+          // 裸绝对路径直接递过去会被当成 awb:// 工作区名解析。
+          reconstructSshProjectWorkingDir(reconcileWorkingDir, effectiveRemote) ??
+            reconcileWorkingDir,
+          row.sdkSessionId,
+        );
       }
       // 侧边对话首启:让服务器上的 Claude 从宿主任务的转录分叉出自己的一条。
       // 放在 resume 校正之后 —— 两者都以 DB 行为真源,顺序上先定自己的 resume,
@@ -8469,9 +8489,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             .where(eq(sessions.id, hostSessionId))
             .limit(1);
           if (!host) return undefined;
-          if ((host.remoteHostId ?? '').trim() === 'awb') {
+          // 与上面同一条判据:宿主是 ssh:// 项目时,它的 resume 标识同样只在
+          // Server 上,按 host id 判会让侧边对话分叉不到宿主转录(静默开白板)。
+          if (isAwbBackedSession(host.workingDir, host.remoteHostId)) {
             const { resolveAwbClaudeResumeId } = await import('../awb/chatTransport.js');
-            return resolveAwbClaudeResumeId(hostSessionId, host.workingDir, host.sdkSessionId);
+            return resolveAwbClaudeResumeId(
+              hostSessionId,
+              reconstructSshProjectWorkingDir(host.workingDir, host.remoteHostId) ??
+                host.workingDir,
+              host.sdkSessionId,
+            );
           }
           return claudeResumeSessionId(host.sdkSessionId);
         },
