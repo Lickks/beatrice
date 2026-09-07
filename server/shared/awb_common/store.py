@@ -1126,6 +1126,22 @@ class Store:
 
     # --- sessions / turns ---
 
+    def find_session_by_desktop_id(
+        self, operator: Operator, desktop_session_id: str
+    ) -> dict[str, Any] | None:
+        """桌面会话 id → 它绑定的会话行。
+
+        桌面侧 attach 时把自己的 session id 写进 `title`（建行时截到 48 字符），
+        这是两边唯一的关联键。记账挑桶和引擎派生都要认同一条行，所以解析只留这
+        一份实现。
+        """
+        wanted = desktop_session_id[:48]
+        for s in self.list_sessions(operator):
+            title = str(s.get("title") or "")
+            if title == wanted or title == desktop_session_id:
+                return s
+        return None
+
     def create_session(
         self,
         operator: Operator,
@@ -1307,12 +1323,9 @@ class Store:
         # Prefer the durable desktop→AWB session (title = desktop id) over the
         # synthetic usage: bucket when desktop_session_id is known.
         if not sess_id and desktop_session_id:
-            desktop_title = desktop_session_id[:48]
-            for s in self.list_sessions(operator):
-                title = str(s.get("title") or "")
-                if title == desktop_title or title == desktop_session_id:
-                    sess_id = s["id"]
-                    break
+            bound = self.find_session_by_desktop_id(operator, desktop_session_id)
+            if bound:
+                sess_id = bound["id"]
 
         if not sess_id:
             title = f"usage:{desktop_session_id[:48]}" if desktop_session_id else "usage"

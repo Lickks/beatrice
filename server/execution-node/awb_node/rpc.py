@@ -1813,13 +1813,16 @@ class RpcRouter:
         # 来源决定用户口径（用量页可见性 + 5 小时额度），所以不听客户端的：改过的
         # 客户端每轮报一个内部来源就能白嫖额度。客户端上报的一律是用户对话。
         source = USER_TURN_SOURCE
-        # 引擎同样服务端派生,不听客户端:绑定的会话行是唯一真源。没绑到会话时
-        # (纯记账桶)按 claude 记 —— 与 record_usage 的默认一致。
-        engine = "claude"
-        if session_id:
-            bound = self.store.get_session(ctx.operator, session_id)
-            if bound and str(bound.get("engine") or "").strip() == "codex":
-                engine = "codex"
+        # 引擎同样服务端派生,不听客户端:绑定的会话行是唯一真源。codex 的用量上报
+        # 不带 awb_session_id(桌面直连 /codex-app-server 桥,那一轮没有 sess_* 可
+        # 引用),所以还要按 desktop_session_id 找那条行 —— 只认 session_id 会让每
+        # 一条 codex turn 都落成 claude,管理端拆不出归属。解析与 record_usage 挑
+        # 记账会话共用 find_session_by_desktop_id。
+        bound = self.store.get_session(ctx.operator, session_id) if session_id else None
+        if bound is None and desktop_session_id:
+            bound = self.store.find_session_by_desktop_id(ctx.operator, desktop_session_id)
+        # 没绑到会话时(纯记账桶)按 claude 记 —— 与 record_usage 的默认一致。
+        engine = "codex" if bound and str(bound.get("engine") or "").strip() == "codex" else "claude"
         # 会话的 resume 标识(admin 展示 + compact 用)。两个引擎的口径不同:
         # Claude 是 CLI --resume 的 uuid,codex 是 app-server 的 threadId。
         raw_resume = (

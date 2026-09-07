@@ -206,6 +206,9 @@ export function buildAwbTurnMessageText(message: unknown): string {
   return base ? `${base}\n\n${attachmentBlock}` : attachmentBlock;
 }
 
+/** Server `sessions.engine` 的取值域。两个引擎,由 store.create_session 校验。 */
+export type AwbSessionEngine = 'claude' | 'codex';
+
 /**
  * Resolve (or create) the durable AWB Server session for a desktop session.
  *
@@ -213,10 +216,15 @@ export function buildAwbTurnMessageText(message: unknown): string {
  * 1. process map
  * 2. local DB sdkSessionId (`awb:<id>`) + Server session_get
  * 3. only then session_create (and persist the binding)
+ *
+ * `engine` 只在第 3 步(真正新建)生效,但每个调用方都必须给:Server 的
+ * `usage_report` 按这条会话行派生 `turns.engine`,建行时不带引擎就全落 claude,
+ * codex 会话的 token 在管理端被记到 Claude 头上。
  */
 export async function ensureAwbServerSession(
   desktopSessionId: string,
   workdir: string | null | undefined,
+  engine: AwbSessionEngine,
 ): Promise<string> {
   // `ssh://host/dir` 项目在 Server 上的工作区是 scratch(`awb://ssh-<slug>`)。原样
   // 解析会把路径最后一段当成工作区名, 绑到另一个(甚至不存在的)工作区上。send 路径
@@ -292,6 +300,7 @@ export async function ensureAwbServerSession(
   const sess = await c.rpc<{ id: string }>('session_create', {
     workspace,
     title: desktopSessionId.slice(0, 48),
+    engine,
   });
   return remember(sess.id, binding.awbSessionId ? 'recreate-after-miss' : 'create');
 }
@@ -303,9 +312,10 @@ export async function ensureAwbServerSession(
 export async function attachAwbServerSession(
   desktopSessionId: string,
   workdir: string | null | undefined,
+  engine: AwbSessionEngine,
 ): Promise<{ awbSessionId: string } | null> {
   try {
-    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir);
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, engine);
     return { awbSessionId };
   } catch (err) {
     log.warn('attachAwbServerSession failed', {
@@ -330,7 +340,8 @@ export async function resolveAwbClaudeResumeId(
   const local = claudeResumeSessionId(localSdkSessionId);
   if (local) return local;
   try {
-    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir);
+    // 这条路径按定义只服务 Claude 会话(取的是 `--resume` uuid)。
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, 'claude');
     const sess = await client().rpc<{ resume_id?: string | null }>('session_get', {
       session_id: awbSessionId,
     });
@@ -380,9 +391,10 @@ export async function clearAwbSessionMap(desktopSessionId?: string): Promise<voi
 export async function clearAwbServerResumeBinding(
   desktopSessionId: string,
   workdir: string | null | undefined,
+  engine: AwbSessionEngine,
 ): Promise<void> {
   try {
-    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir);
+    const awbSessionId = await ensureAwbServerSession(desktopSessionId, workdir, engine);
     await client().rpc('session_set_resume', {
       session_id: awbSessionId,
       resume_id: null,
@@ -429,7 +441,15 @@ export async function clearAwbServerResumeBindingForSession(
       // No Server binding — nothing to unbind (fresh session).
       return;
     }
-    await clearAwbServerResumeBinding(desktopSessionId, binding.workingDir);
+    // 到这里绑定行已存在,ensureAwbServerSession 走复用不会新建;engine 取 DB 里
+    // 的权威 agentKind,别让「万一新建」把一条 codex 会话记成 claude。
+    // 懒加载:messagePersistBroadcaster 反向依赖本模块,顶层 import 会成环。
+    const { getSessionDbAgentKind } = await import('../messagePersistBroadcaster.js');
+    await clearAwbServerResumeBinding(
+      desktopSessionId,
+      binding.workingDir,
+      getSessionDbAgentKind(desktopSessionId) === 'codex' ? 'codex' : 'claude',
+    );
   } catch (err) {
     log.warn('clearAwbServerResumeBindingForSession failed (non-fatal)', {
       desktopSessionId,

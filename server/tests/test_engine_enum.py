@@ -22,7 +22,7 @@ from awb_common.engine import (  # noqa: E402
     ENGINE_CODEX,
     VALID_ENGINES,
 )
-from awb_common.store import Operator, Store, Workspace  # noqa: E402
+from awb_common.store import AuthContext, Operator, Store, Workspace  # noqa: E402
 
 
 def _operator_and_workspace() -> tuple[Operator, Workspace]:
@@ -105,9 +105,98 @@ def test_production_sql_matches_python_schema() -> None:
     assert "'execution-node', 4," in alter_text
 
 
+class _StubStore:
+    """只实现 usage_report 会碰到的三个方法。"""
+
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.rows = rows
+        self.recorded: dict[str, object] = {}
+
+    def list_sessions(self, _operator: Operator) -> list[dict[str, object]]:
+        return self.rows
+
+    def get_session(self, _operator: Operator, session_id: str) -> dict[str, object] | None:
+        return next((r for r in self.rows if r["id"] == session_id), None)
+
+    def find_session_by_desktop_id(
+        self, operator: Operator, desktop_session_id: str
+    ) -> dict[str, object] | None:
+        return Store.find_session_by_desktop_id(self, operator, desktop_session_id)  # type: ignore[arg-type]
+
+    def record_usage(self, _operator: Operator, **kwargs: object) -> dict[str, object]:
+        self.recorded = kwargs
+        return {"id": "turn_1", "engine": kwargs.get("engine")}
+
+
+def _usage_report(rows: list[dict[str, object]], params: dict[str, object]) -> _StubStore:
+    from awb_node.rpc import RpcRouter
+
+    router = RpcRouter.__new__(RpcRouter)
+    store = _StubStore(rows)
+    router.store = store  # type: ignore[attr-defined]
+    operator, _ = _operator_and_workspace()
+    router.usage_report(AuthContext(kind="operator", operator=operator), params)
+    return store
+
+
+def test_usage_report_derives_codex_engine_without_awb_session_id() -> None:
+    """codex 的用量上报不带 awb_session_id —— 引擎必须靠 desktop_session_id 找回来。
+
+    只认 session_id 的话，codex 会话的每一轮都记成 claude，管理端拆不出 token 归属，
+    而且 resume_id 会走 Claude 的归一化函数。失败方式不是报错，是数据全错。
+    """
+    desktop_id = "e644299e-5cb9-422b-9729-82ec9c09ff65"
+    rows = [{"id": "sess_codex", "title": desktop_id, "engine": ENGINE_CODEX}]
+    store = _usage_report(
+        rows,
+        {
+            "desktop_session_id": desktop_id,
+            "usage": {"input_tokens": 100, "output_tokens": 20},
+        },
+    )
+    assert store.recorded["engine"] == ENGINE_CODEX
+
+
+def test_usage_report_keeps_claude_for_claude_bound_session() -> None:
+    desktop_id = "4a57d17d-8cff-4134-900d-ee38f537fcc2"
+    rows = [{"id": "sess_cc", "title": desktop_id, "engine": ENGINE_CLAUDE}]
+    store = _usage_report(
+        rows,
+        {
+            "desktop_session_id": desktop_id,
+            "usage": {"input_tokens": 5, "output_tokens": 1},
+        },
+    )
+    assert store.recorded["engine"] == ENGINE_CLAUDE
+
+
+def test_find_session_by_desktop_id_matches_truncated_title() -> None:
+    """建行时 title 截到 48 字符，解析必须两种形态都认。"""
+    operator, _ = _operator_and_workspace()
+    long_id = "x" * 60
+    store = _StubStore([{"id": "sess_long", "title": long_id[:48], "engine": ENGINE_CODEX}])
+    assert store.find_session_by_desktop_id(operator, long_id)["id"] == "sess_long"
+    assert store.find_session_by_desktop_id(operator, "nope") is None
+
+
+def test_client_passes_engine_on_session_create() -> None:
+    """桌面建 Server 会话行时必须带 engine —— 不带就全落 claude，服务端派生跟着错。"""
+    ts = (
+        _SERVER.parent
+        / "client/apps/desktop/src/main/awb/chatTransport.ts"
+    ).read_text(encoding="utf-8")
+    assert "'session_create', {" in ts
+    create_call = ts.split("'session_create', {", 1)[1].split("})", 1)[0]
+    assert "engine," in create_call, "session_create 调用要带 engine"
+
+
 if __name__ == "__main__":
     test_engine_constants_are_single_sourced()
     test_create_session_rejects_unknown_engine_before_touching_db()
     test_turns_engine_column_declared_migrated_and_written()
     test_production_sql_matches_python_schema()
+    test_usage_report_derives_codex_engine_without_awb_session_id()
+    test_usage_report_keeps_claude_for_claude_bound_session()
+    test_find_session_by_desktop_id_matches_truncated_title()
+    test_client_passes_engine_on_session_create()
     print("ok")

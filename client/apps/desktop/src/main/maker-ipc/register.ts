@@ -5093,10 +5093,10 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
             const { reportAwbTurnUsage } = await import('../awb/usageReport.js');
             reportAwbTurnUsage({
               ...report,
-              // 不带 awbSessionId: codex 会话不走 Server 的 session_create(桌面
-              // 直连 /codex-app-server 桥), 没有 sess_* 可绑。Server 的
-              // record_usage 对这种情况本来就按 desktop_session_id 归桶复用同一
-              // 条记账会话, 不会每轮新建。
+              // 不带 awbSessionId: 这一轮走的是桌面直连 /codex-app-server 桥,
+              // 手上没有 sess_*。Server 的 record_usage 对这种情况按
+              // desktop_session_id 找 attach 时建的那条会话行(引擎也从它派生),
+              // 归桶复用同一条, 不会每轮新建。
               model: await modelPromise.catch(() => null),
               turnGroup: randomUUID(),
             });
@@ -7330,6 +7330,21 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       (createOpts as { workingDir?: string }).workingDir = sshCwd;
     }
     if (isAwbRemoteHostId(remoteHostIdToEnsure) || sshCwd) {
+      // Server 会话行的 engine。`usage_report` 按这条行派生 turns.engine —— 建行时
+      // 不带引擎,codex 会话的每一轮都会记到 Claude 头上,管理端拆不出归属。
+      // agentKind 三个来源与 lazy-create 的 reconcile 同源:live 快照 → createOpts
+      // → DB 行(另一个窗口切过 agent 时前两者会过期)。Server 的枚举只有
+      // claude / codex,pi 不做 AWB,到不了这个分支。
+      const engineForAttach =
+        (session?.agentKind ??
+          (createOpts && typeof createOpts === 'object'
+            ? (createOpts as { agentKind?: unknown }).agentKind
+            : undefined) ??
+          (typeof sessionIdForLookup === 'string' && sessionIdForLookup
+            ? getSessionDbAgentKind(sessionIdForLookup)
+            : null)) === 'codex'
+          ? 'codex'
+          : 'claude';
       let workingDirForAttach: string | null | undefined;
       if (createOpts && typeof createOpts === 'object') {
         const mutableCreateOpts = createOpts as {
@@ -7385,7 +7400,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (typeof sessionIdForAttach === 'string' && sessionIdForAttach) {
           try {
             const { attachAwbServerSession } = await import('../awb/chatTransport.js');
-            await attachAwbServerSession(sessionIdForAttach, workingDirForAttach);
+            await attachAwbServerSession(
+              sessionIdForAttach,
+              workingDirForAttach,
+              engineForAttach,
+            );
           } catch (err) {
             // 换号 / 工作区失效的拦截点：Server 的 session_get 与 session_create
             // 都是按 operator 隔离的存在性检查（sessions.workspace_id 外键 +
