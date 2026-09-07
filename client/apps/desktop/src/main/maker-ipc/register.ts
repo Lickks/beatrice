@@ -5626,7 +5626,13 @@ export async function beginTurnChangeSetAtDispatch(
   // no-ops when remote=true. Register product-turn identity only (no workspace
   // scan); per-path preimages are captured on streamed Write/Edit tool_use.
   const awbBacked = isAwbBackedSession(session.workDir, session.remoteHostId);
-  if (awbBacked) {
+  // 远程 preimage 通道靠 cc-mgr 协议 v5 的 PreToolUse 钩子把改前内容随事件回传,
+  // 只有 claudeAgent 接了(maker-host/index.ts 的 turnChangeCapture)。codex 的整份
+  // diff 由 app-server 的 turn_diff 事件带来(见 noteTurnDiffEvent),它起远程捕获
+  // 只会拿走该逻辑工作区的 lease、然后一条 preimage 都收不到:自己的空卡片被过滤
+  // 掉,同工作区并行的 Claude 会话却因此被标成 concurrent-workspace。所以 codex
+  // 直接走下面那次 remote:false 的本地登记(不扫盘,只记 anchorClientId)。
+  if (awbBacked && session.agentKind !== 'codex') {
     try {
       const { beginAwbRemoteTurnChangeCapture } = await import(
         '../awb/remoteTurnChangeCapture.js'
@@ -5643,11 +5649,7 @@ export async function beginTurnChangeSetAtDispatch(
         err: err instanceof Error ? err.message : String(err),
       });
     }
-    // Claude/Pi 的改动完全走上面的远程 preimage 通道,这里到此为止。Codex 的
-    // turn_diff 事件自带 app-server 算好的整份 diff(见 noteTurnDiffEvent),远程
-    // preimage 通道收不到任何东西 —— 但落库仍要靠下面的本地身份(anchorClientId),
-    // 所以 codex 继续往下走一次 remote:false 的本地登记(不扫盘,只记身份)。
-    if (session.agentKind !== 'codex') return;
+    return;
   }
   await beginTurnChangeSet({
     sessionId: session.id,
@@ -13035,8 +13037,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throwIpcError('INVALID_PARAMS', 'createOpts required');
       }
       const typedCreateOpts = createOpts as AgentInputCreateOpts;
-      if (typedCreateOpts.agentKind !== 'claude-code') {
-        throwIpcError('INVALID_PARAMS', 'compact only supports claude-code sessions');
+      if (!AgentInputCoordinator.supportsInputCompact(typedCreateOpts.agentKind)) {
+        throwIpcError(
+          'INVALID_PARAMS',
+          `compact is not an input-level slash command for ${typedCreateOpts.agentKind}`,
+        );
       }
       return inputCoordinator.compact(
         sid,
@@ -14087,7 +14092,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (instructions !== undefined && typeof instructions !== 'string') {
         throwIpcError('INVALID_PARAMS', 'instructions must be a string when provided');
       }
-      // AWB compact is claude-input (/compact on live cc-mgr query), same as local.
+      // 这条是 maker-core 的原生压缩能力(pi 的 compact RPC)。Claude / Codex 把
+      // /compact 当内置斜杠命令走 INPUT_COMPACT,判据在
+      // AgentInputCoordinator.supportsInputCompact,两条不要互相照抄。
       const sess = maker.getSession(sessionId);
       if (!sess) {
         log.debug('compact-session: session not found, no-op', { sessionId });

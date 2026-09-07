@@ -1580,6 +1580,19 @@ export class AgentInputCoordinator {
     return this.getProjection(sessionId);
   }
 
+  /**
+   * 这条路径把 `/compact` 当成一条普通用户输入派发给 agent（见 dispatchCompact），
+   * 所以只有把 `/compact` 实现成内置斜杠命令的引擎能走它。
+   *
+   * 另一条压缩入口 `MAKER_INVOKE.COMPACT_SESSION` 判的是 maker-core 的
+   * `capabilities.manualCompact`（pi 的原生 compact RPC），两者不是一回事。判据分开
+   * 写在各自的 IPC handler 里会静默分裂 —— 这里是「哪些引擎吃输入式 /compact」的
+   * 唯一一处，handler 只调它。
+   */
+  static supportsInputCompact(agentKind: string | null | undefined): boolean {
+    return agentKind === 'claude-code';
+  }
+
   async compact(
     sessionId: string,
     createOpts: AgentInputCreateOpts,

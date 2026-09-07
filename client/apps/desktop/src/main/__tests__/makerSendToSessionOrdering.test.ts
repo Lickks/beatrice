@@ -343,11 +343,12 @@ describe('sendToSession ordering', () => {
     expect(changeSetBlock).toContain('anchorClientId,');
     expect(changeSetBlock).toContain('provider: session.agentKind,');
     expect(changeSetBlock).toContain('cwd: session.workDir,');
-    // AWB-backed(awb:// 与 ssh://)会话的 remote 恒为 false：远程 preimage 通道
-    // 已经在上面登记过，这一步只落本地身份(anchorClientId)。codex 靠它把
-    // turn_diff 算好的整份 diff 挂到本轮用户消息上，漏了就整张卡片被丢弃。
+    // AWB-backed(awb:// 与 ssh://)会话的 remote 恒为 false：这一步只落本地身份
+    // (anchorClientId)。codex 靠它把 turn_diff 算好的整份 diff 挂到本轮用户消息上，
+    // 漏了就整张卡片被丢弃。Claude/Pi 走上面的远程 preimage 通道后直接 return；
+    // codex 没有那条通道，不进那个分支（见 awbTurnChangeDispatchRouting.test.ts）。
     expect(changeSetBlock).toContain('remote: awbBacked ? false : session.remoteHostId !== null,');
-    expect(changeSetBlock).toContain("if (session.agentKind !== 'codex') return;");
+    expect(changeSetBlock).toContain("if (awbBacked && session.agentKind !== 'codex') {");
     const firstSeal = changeSetBlock.indexOf('await waitForTurnChangeSetSeal(session.id);');
     const finalize = changeSetBlock.indexOf("await finalizeTurnChangeSet(session.id, null, 'partial');");
     const secondSeal = changeSetBlock.indexOf('await waitForTurnChangeSetSeal(session.id);', firstSeal + 1);
