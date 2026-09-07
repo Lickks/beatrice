@@ -255,7 +255,19 @@ S2 与 S8 拥有的文件同时出现在 §3.5（上游追平）与 §3.6（功�
 
 ---
 
-## 9. 端到端验收规程（强制，每个 goal 都要走完）
+## 9. 端到端验收规程（三条 goal 全部落地后，单独走一遍）
+
+**执行时机：Goal 1 / 2 / 3 全部 push 完成之后，作为独立的第四个 goal 一次性走完，覆盖整份计划的全部改动。**
+
+三条实施 goal 各自只在远程做**可离线验证**的部分：`pytest`、`smoke`、`rg` 出的相关客户端测试文件、`git grep` 断言。它们**不做**本机重建与走查 —— 那些留给这一节。
+
+这么排的三个理由：
+
+- Goal 2 会大改 `agents/codex/index.ts`，在它之前验 Goal 1 的改动会被推翻重来
+- 有跨 goal 的验收项（如 `git grep "awbBacked = awbRemote"` 零命中要 Goal 1 与 Goal 2 都落地）
+- 每轮 E2E 要 push → 本机 pull → docker 重建 → 杀 electron → 清 Vite → 等 IPC handlers，跑三遍是纯粹的浪费
+
+**代价要认**：缺陷在三层改动叠完之后才暴露，归因变难。缓解办法是三条 goal 的 commit 粒度保持「一个逻辑单元一次」，E2E 出问题时用 `git log -p <文件>` 能定位到具体那次改动。
 
 ### 9.0 为什么单测不够
 
@@ -314,9 +326,9 @@ pnpm --filter desktop run dev
 
 等日志刷出 `registering maker:* IPC handlers` 那批行再开始验。控制台出现 `Failed to fetch dynamically imported module`、`chunk-*.js` 404、`Cannot find module './chatTransport-xxxx.js'` 都是同一类 Vite 旧缓存，回第 2 步重来，不要半热更硬撑。
 
-### 9.4 覆盖矩阵（每个 goal 必须填满）
+### 9.4 覆盖矩阵（必须覆盖整份计划，不是某一个 goal）
 
-对本 goal 改动的**每一条**给一行：
+对 §3.1–§3.7 里**每一条已落地的改动**给一行。三条 goal 的报告合起来就是这张表的条目清单，逐条对；某条被三条 goal 都判为「不修」的，在表里写明原因，不要跳过：
 
 | 条目 | 触发路径（怎么走到这行代码） | AWB 项目观察结果 | SSH 项目观察结果 | 证据 |
 |---|---|---|---|---|
