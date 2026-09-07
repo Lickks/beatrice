@@ -120,7 +120,6 @@
 
 | # | 问题 | 证据 |
 |---|---|---|
-| 6 | **二进制 WS 帧绕过额度闸 + 工作目录校验** | `codex_host.py:729-732`：文本帧走 `send_text_upstream`（两道闸），`elif message.get("bytes")` 直接转发。cc-mgr 两种帧一视同仁（`ccmgr.py:735-738`）。桥入参是 operator 可控输入。**额度闸与模式无关，网关模式下同样被绕过** |
 | 10 | **删号不清 codex-auth 派生文件** | `admin_service.delete_operator` 与 `user_data_cleanup` 都不碰 `<data_dir>/codex-auth/<op>.*`。**网关模式下 `<op>.config.toml` 同样残留**（那份不含密钥，是配置残留不是泄漏）；auth.json 那一半只在订阅模式下存在。修在 `delete_operator` 一处，两种模式一起覆盖 |
 | 11 | **`STATE_DIR` 口径与 `Settings.data_dir` 不一** | `codex_auth.py:94-99` import 时只读 `AWB_DATA_DIR`，而 `Settings.data_dir` 优先级是 `--data-dir > AWB_DATA_DIR > config.toml > 默认`。Docker 无影响；`deploy/config.example.toml:28` 那种裸机部署下同机双节点会共用一个 codex-auth 目录。**`config.toml` 也落在这个目录，与模式无关** |
 
@@ -179,7 +178,7 @@
 
 | 序 | 组 | 条目 | 理由 |
 |---|---|---|---|
-| 1 | 服务端边界 | #6 #10 #11 | 额度闸被绕过，与认证模式无关 |
+| 1 | 服务端边界 | #10 #11 | 删号残留与 STATE_DIR 口径，与认证模式无关 |
 | 2 | 功能缺口 | #14 #19 #20 | 用户可感知 |
 | 3 | 上游追平 | §3.5 | 量最大，但与前面互不阻塞 |
 | 4 | 第三个引擎 | §3.8 | Pi 完全没做 AWB 适配 |
