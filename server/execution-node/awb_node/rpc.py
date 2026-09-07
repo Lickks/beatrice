@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from awb_node.workspace import fs as fsmod
-from awb_common.engine import models as modelsmod
+from awb_common.engine import DEFAULT_ENGINE, models as modelsmod
 from awb_common.auth import AuthContext, require_operator
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost
 from awb_common.resume_id import normalize_claude_resume_id, normalize_codex_resume_id
@@ -874,7 +874,9 @@ class RpcRouter:
         if not w:
             raise RpcError("workspace not found", "not_found", 404)
         title = str(params.get("title") or "")
-        engine = str(params.get("engine") or "claude")
+        # 合法性由 store.create_session 校验（未知取值抛 ValueError → session_error），
+        # 不在这里补第二道判断。
+        engine = str(params.get("engine") or DEFAULT_ENGINE)
         try:
             return self.store.create_session(ctx.operator, w, title=title, engine=engine)
         except ValueError as e:

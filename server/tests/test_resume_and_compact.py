@@ -96,6 +96,40 @@ def test_record_usage_writes_actual_engine_on_fallback_session() -> None:
     assert codex_session is not None
     assert codex_session["engine"] == "codex"
 
+    # turns 自己也要带 engine：管理端拆 token 归属不该被迫 join sessions 或解析 note。
+    assert default_row["engine"] == "claude"
+    assert codex_row["engine"] == "codex"
+    with store._conn() as conn:  # noqa: SLF001 — 直接读列，验的就是落库形态
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, engine FROM turns WHERE id IN (%s, %s)",
+                (default_row["turn_id"], codex_row["turn_id"]),
+            )
+            by_id = {r["id"]: r["engine"] for r in cur.fetchall()}
+    assert by_id[default_row["turn_id"]] == "claude"
+    assert by_id[codex_row["turn_id"]] == "codex"
+
+
+def test_create_session_rejects_unknown_engine() -> None:
+    """engine 不校验的话 "cODEX" 会原样落库，之后每处按 engine == "codex" 分流的
+    判断都静默走进 claude 分支——不报错，只是全程用错引擎。"""
+    tmp = Path(tempfile.mkdtemp(prefix="awb-engine-enum-"))
+    store = store_for_test(tmp / "ops")
+    operator = store.create_operator("dave", "Dave")
+    ws = store.create_workspace(operator, "default")
+
+    for bad in ("cODEX", "Claude", "gpt", ""):
+        try:
+            store.create_session(operator, ws, title="t", engine=bad)
+        except ValueError as e:
+            assert "engine" in str(e)
+        else:  # pragma: no cover
+            raise AssertionError(f"engine={bad!r} 应当被拒")
+
+    for good in ("claude", "codex"):
+        row = store.create_session(operator, ws, title="t", engine=good)
+        assert row["engine"] == good
+
 
 if __name__ == "__main__":
     test_fake_resume_prefix_rejected()

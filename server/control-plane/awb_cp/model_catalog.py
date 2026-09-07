@@ -5,6 +5,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
 
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
+
 
 MODEL_CATALOG_SNAPSHOT_KEY = "model.catalog.snapshot"
 MODEL_CATALOG_SNAPSHOT_TTL_SECONDS = 300
@@ -17,10 +19,7 @@ VALID_MODES = (MODE_GATEWAY, MODE_SUBSCRIPTION)
 # 看 Claude 和 Codex 各自的目录。因此 engine 不像 mode 那样走 current_mode()
 # 运行时回调，而是构造时固定在实例上（见 ModelCatalogSnapshotManager.engine）：
 # 每个引擎一份独立的 manager 实例，共享同一份 store，互不覆盖对方的桶。
-ENGINE_CLAUDE = "claude"
-ENGINE_CODEX = "codex"
-VALID_ENGINES = (ENGINE_CLAUDE, ENGINE_CODEX)
-DEFAULT_ENGINE = ENGINE_CLAUDE
+# 取值本身在 awb_common.engine，两个角色共用。
 
 
 class SnapshotStore(Protocol):

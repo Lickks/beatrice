@@ -18,11 +18,13 @@ import pymysql
 from pymysql.cursors import DictCursor
 from pymysql.err import IntegrityError, OperationalError
 
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
+
 # Product timezone for admin/ops display (China).
 _TZ = ZoneInfo("Asia/Shanghai")
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: 唯一「算在用户自己账上」的记账来源。用户可见口径——桌面用量页、5 小时额度——
 #: 只认它，其余一律当平台内部辅助调用：不显示、不扣额度。
@@ -422,6 +424,7 @@ class Store:
                 total_cost_usd DOUBLE NULL,
                 model VARCHAR(128) NULL,
                 turn_group VARCHAR(64) NULL,
+                engine VARCHAR(64) NOT NULL DEFAULT 'claude',
                 KEY idx_turn_sess (session_id),
                 KEY idx_turn_op (operator_id),
                 KEY idx_turn_op_created (operator_id, created_at),
@@ -557,6 +560,9 @@ class Store:
             "model": "VARCHAR(128) NULL",
             # 一轮里每个模型一行，同轮共用这个值；NULL 的老行按行本身算一轮。
             "turn_group": "VARCHAR(64) NULL",
+            # 这一轮烧在哪个引擎上。没有这列的话管理端拆不出 token 归属，只能 join
+            # sessions 或去解析 note 文本。老行没有引擎信息，按 claude 记。
+            "engine": "VARCHAR(64) NOT NULL DEFAULT 'claude'",
         }
         with self._conn() as conn:
             with conn.cursor() as cur:
@@ -1125,10 +1131,15 @@ class Store:
         operator: Operator,
         workspace: Workspace,
         title: str = "",
-        engine: str = "claude",
+        engine: str = DEFAULT_ENGINE,
     ) -> dict[str, Any]:
         if workspace.operator_id != operator.id:
             raise ValueError("workspace not owned by operator")
+        # engine 不做枚举校验的话，"cODEX" 这种写法会原样落库，之后每一处按
+        # `engine == "codex"` 分流的判断都静默走进 claude 分支——不报错，只是全程
+        # 用错引擎。取值来自客户端，必须在写库前挡住。
+        if engine not in VALID_ENGINES:
+            raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
         sid = new_id("sess_")
         now = _now()
         with self._conn() as conn:
@@ -1263,7 +1274,7 @@ class Store:
         desktop_session_id: str | None = None,
         resume_id: str | None = None,
         turn_group: str | None = None,
-        engine: str = "claude",
+        engine: str = DEFAULT_ENGINE,
     ) -> dict[str, Any]:
         """Record one product turn's model usage for an operator (cc-mgr path).
 
@@ -1334,8 +1345,8 @@ class Store:
                     "INSERT INTO turns(id, session_id, operator_id, status, note, "
                     "created_at, finished_at, input_tokens, output_tokens, "
                     "cache_read_tokens, cache_creation_tokens, total_cost_usd, model, "
-                    "turn_group) "
-                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "turn_group, engine) "
+                    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         tid,
                         sess_id,
@@ -1351,6 +1362,7 @@ class Store:
                         float(total_cost_usd) if total_cost_usd is not None else None,
                         (model or None),
                         (turn_group or None),
+                        engine,
                     ),
                 )
         return {
@@ -1362,6 +1374,7 @@ class Store:
             "total_cost_usd": float(total_cost_usd) if total_cost_usd is not None else None,
             "model": model,
             "resume_id": session_resume,
+            "engine": engine,
             "created_at": now,
         }
 

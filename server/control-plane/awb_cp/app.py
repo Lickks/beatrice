@@ -84,7 +84,8 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         iso_utc,
     )
     from awb_common.node_tokens import NodeTokenSigner, load_or_create_private_key
-    from awb_cp.model_catalog import ENGINE_CODEX, ModelCatalogSnapshotManager
+    from awb_common.engine import ENGINE_CODEX
+    from awb_cp.model_catalog import ModelCatalogSnapshotManager
     from awb_cp.client_release import (
         ClientReleaseError,
         ClientReleaseService,
