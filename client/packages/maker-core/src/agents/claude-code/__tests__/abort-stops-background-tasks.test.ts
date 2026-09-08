@@ -502,12 +502,24 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
       // 快进越过宽限窗口且无任何续跑活动:契约失守 → 取消 claim 并补合成终态。
       await vi.advanceTimersByTimeAsync(WAKE_CONTRACT_GRACE_MS + 1_000);
       await vi.advanceTimersByTimeAsync(0);
-      expect(events.filter(isProductTerminal).length).toBe(1);
+      // isProductTerminal 把 { type: 'error', data: { isTerminal: true } } 与终态 done
+      // 都算一次"产品终态"(upstream_response_idle_timeout 等既有同款 error+done 配对
+      // 就是这么算的)——契约失守新增的 error 提示事件让这里从 1 变成 2。
+      expect(events.filter(isProductTerminal).length).toBe(2);
       expect(
         events.find(
           (event) => event.type === 'done' && event.turnContinuationId === undefined,
         )?.data,
       ).toMatchObject({ reason: 'turn_continuation_cancelled' });
+      // 契约失守必须给用户留一条可见提示(否则对话就那么静默停在那——2026-09 事故形态),
+      // 走标准 error 事件管线(与 upstream_response_idle_timeout 等同款,见 register.ts 的
+      // onTurnErrorEvent 持久化路径)。
+      const wakeContractErrorEvents = events.filter((event) => event.type === 'error');
+      expect(wakeContractErrorEvents).toHaveLength(1);
+      expect(wakeContractErrorEvents[0]?.data).toMatchObject({
+        reason: 'wake_contract_unfulfilled',
+        isTerminal: true,
+      });
       expect(handle.beginTurnContinuationWait?.(continuationId)).toBeNull();
       expect(handle.isTurnRunning?.()).toBe(false);
       // 对账不是用户 Stop:不得触碰 stopTask / interrupt。
@@ -672,6 +684,8 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await waitFor(() => events.filter(isProductTerminal).length === 1, 'cancellation terminal observed');
     expect(handle.beginTurnContinuationWait?.(continuationId)).toBeNull();
     expect(handle.isTurnRunning?.()).toBe(false);
+    // 用户主动 graceful stop 已经有自己的 UX,不应该额外弹一条"出错了"提示。
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(0);
 
     stream.end();
     await handle.close().catch(() => undefined);
@@ -735,6 +749,9 @@ describe('ClaudeCodeAgent abort stops background wake tasks', () => {
     await expect(stop).resolves.toBeUndefined();
     expect(events.filter(isProductTerminal)).toHaveLength(1);
     expect(handle.isTurnRunning?.()).toBe(false);
+    // provider 侧 stopped 通知走的是同一条取消路径,同样是系统发起而非契约失守,
+    // 不应该产生用户可见的 error 提示。
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(0);
 
     stream.end();
     await handle.close().catch(() => undefined);

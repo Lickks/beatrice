@@ -4049,6 +4049,18 @@ export class ClaudeCodeAgent extends BaseAgent {
           continuationId: current.id,
           tasks: [...current.tasks.entries()],
         });
+        // 契约失守是唯一需要用户可见提示的取消原因 —— 其余走 emitCancelledContinuationBoundary
+        // 的取消(user_stop / user_stop_task / graceful_stop / task_notification_stopped)都是
+        // 用户或系统主动发起的停止,各自已有 UX,必须继续保持静默。
+        eventQueue.push({
+          type: 'error',
+          data: {
+            message: '后台子任务已完成,但没有在预期时间内自动继续这一轮对话,已收尾。可以直接发消息继续。',
+            isTerminal: true,
+            reason: 'wake_contract_unfulfilled',
+          },
+          source: 'claude-code',
+        });
         cancelActiveContinuation('wake_contract_unfulfilled');
         emitCancelledContinuationBoundary(current, 'wake_contract_unfulfilled');
       }, WAKE_CONTRACT_GRACE_MS);
