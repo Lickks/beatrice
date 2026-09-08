@@ -3,7 +3,6 @@
 - 状态：Accepted
 - 日期：2026-09-04
 - 相关：部分推翻 ADR-0002 第 5 条「弱化 Codex/IM」；沿用 ADR-0003 的隔离基座
-- 依据：[`Codex接入-P1实测结论.md`](../guides/Codex接入-P1实测结论.md)（前置闸实测）、[`Codex接入方案.md`](../guides/Codex接入方案.md)（设计）
 
 ## 背景
 

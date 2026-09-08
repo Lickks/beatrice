@@ -20,7 +20,7 @@
 
 | 日期 | 接入内容 | 上游基线 | 合入分支 |
 |---|---|---|---|
-| 2026-09-07 | Codex 引擎线整线追平（按文件而非按 PR，判据见 `Codex接入对称性整改计划.md` §3.5）：`agents/codex/**`、`maker-host/codex-*`、三个 bridge 包、`model-providers` 整包 + catalog JSON、`provider-route` / `active-catalog` / `provider-access-policy` / `model-plane` 依赖链；新增 `yielded-exec-cell.ts`、`localDb/codexPlanState.ts`（drizzle 0096）、`codexExecFunctionAdapter.e2e.test.ts`、`codexAuthIsolatedSandbox.test.ts`。本仓没有的两个上游子系统按门禁口径剔除：视觉桥、本机 Ollama / local-connect | `57a266872`（`v0.1.66`） | `Beatrice` |
+| 2026-09-07 | Codex 引擎线整线追平（按文件而非按 PR）：`agents/codex/**`、`maker-host/codex-*`、三个 bridge 包、`model-providers` 整包 + catalog JSON、`provider-route` / `active-catalog` / `provider-access-policy` / `model-plane` 依赖链；新增 `yielded-exec-cell.ts`、`localDb/codexPlanState.ts`（drizzle 0096）、`codexExecFunctionAdapter.e2e.test.ts`、`codexAuthIsolatedSandbox.test.ts`。本仓没有的两个上游子系统按门禁口径剔除：视觉桥、本机 Ollama / local-connect | `57a266872`（`v0.1.66`） | `Beatrice` |
 | 2026-08-27 | A 档 51 条（Claude 引擎护栏、启动与 Windows 稳定性、会话与消息流、模型与来源、自动化任务与 MCP、界面细节、主题色阶改版） | `351cf5bd4` | `sync/cindy-a-tier` |
 | 2026-08-28 | `de7083def`（PR #3128）：运行中状态栏显示生成 tok/s，速率不可靠时回退累计 token | `351cf5bd4` | `Beatrice` |
 | 2026-08-27 | B 档接入 61 条、落地 60 条（`69d417d21` 接入后整条撤回，另 6 条未接，依据见下表）：ToolSearch 白名单 + 协议 3→4、多租户隔离、Claude 译码与子代理、侧栏改版整线、输入框与消息操作、性能与存储含迁移 0092/0093、beatrice_docs 走 fsBridge、beatrice_helper 会话队列、Review 授权中断收尾、翻译补全、重选文件夹恢复隐藏项目 | `351cf5bd4` | `sync/cindy-b-tier` |

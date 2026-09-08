@@ -1,7 +1,6 @@
 # Codex 订阅模式接入 — 待办
 
 **状态：** 挂起，等有真实 ChatGPT 订阅账号再做。
-**来源：** 从 [`Codex接入对称性整改计划.md`](Codex接入对称性整改计划.md) §3.3 抽出。
 **相关决策：** [`ADR-0012`](../adr/0012-Codex引擎接入AWB.md) 的「订阅模式未经实测，补验前不得上线」。
 
 ## 为什么挂起
@@ -61,7 +60,7 @@ ADR-0012 第 4 条明写「**mode 不能是 0400**，codex 以 operator 身份�
 - root 写入 operator 树的路径必须显式设 UID/GID 与 mode，补一条「root 写入后 operator 可读写」的测试，并在容器里 `stat` 验属主
 - 新增 node_ops RPC 命名与 Claude 平行：`codex_credential_{status,sync,verify,clear}`
 - 禁止兼容性操作：不写 fallback/default/unknown，不做双写或间接适配
-- 端到端验收按 `Codex接入对称性整改计划.md` §9 的规程走，但重点在 `docker exec` 实测：网关模式下 auth.json 确实不存在也不挂载、切模式后 daemon 与 proxy 真的重建、以 operator 身份 `stat` / `cat` 验证 T1 的结论
+- 端到端验收重点在 `docker exec` 实测：网关模式下 auth.json 确实不存在也不挂载、切模式后 daemon 与 proxy 真的重建、以 operator 身份 `stat` / `cat` 验证 T1 的结论
 
 ## 前置条件
 
