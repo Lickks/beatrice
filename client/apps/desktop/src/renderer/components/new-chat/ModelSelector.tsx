@@ -583,10 +583,12 @@ interface ModelSelectorProps {
    */
   providersOverride?: ProviderView[];
   /**
-   * AWB / 测试注入:覆盖 Claude 能力(模型 + permission/effort 元数据)。
-   * 仅在 vendorKey=cc / agentKind=claude-code 路径消费。
+   * AWB / 测试注入:按引擎覆盖能力(模型 + permission/effort 元数据)。key 缺失的引擎
+   * 落回本机 useAgentCapabilities —— session-agent-switch 浏览态需要同时看到 Claude
+   * 与 Codex 两桶,只覆盖当前引擎会让浏览另一引擎时空桶(见 useAwbRemoteCatalog 按
+   * agent 分缓存的说明)。
    */
-  capabilitiesOverride?: AgentCapabilities | null;
+  capabilitiesOverride?: Partial<Record<'claude-code' | 'codex', AgentCapabilities | null>> | null;
   /**
    * SSH 远程会话(remoteHostId)传 true:隐藏订阅直连模型(chatgpt/ / xai/)——bridge 只挂在
    * 本地 compat-proxy,远程模式不经它,选了必失败(见 selectVisibleModels 同名参数)。
@@ -685,7 +687,7 @@ interface ModelSelectorContentProps {
   deviceId?: string;
   /** AWB 等远程 catalog 注入(语义同 ModelSelectorProps)。 */
   providersOverride?: ProviderView[];
-  capabilitiesOverride?: AgentCapabilities | null;
+  capabilitiesOverride?: Partial<Record<'claude-code' | 'codex', AgentCapabilities | null>> | null;
   /** SSH 远程会话隐藏订阅直连模型(语义同 ModelSelectorProps 同名字段)。 */
   excludeSubscriptionDirect?: boolean;
   /** SSH 远程会话隐藏 Chat 桥接的 Codex 供应商模型(语义同 ModelSelectorProps 同名字段)。 */
@@ -929,11 +931,16 @@ function ModelSelectorContentView({
   };
   // 同时拉三个 agent —— vendorKey 不传时把三边模型一起展示。hooks 必须按固定顺序调用。
   const ccLocal = useAgentCapabilities('claude-code', deviceId);
-  const codex = useAgentCapabilities('codex', deviceId);
+  const codexLocal = useAgentCapabilities('codex', deviceId);
   const pi = useAgentCapabilities('pi', deviceId);
-  const cc = capabilitiesOverride
-    ? { capabilities: capabilitiesOverride, loading: false, error: null }
+  // session-agent-switch 浏览态两个引擎都要能覆盖:按 key 分别落回本机 hook,不能像
+  // 历史实现那样把 override 整体塞进 cc 桶(那样浏览 Codex 时读到的是本机空能力)。
+  const cc = capabilitiesOverride?.['claude-code']
+    ? { capabilities: capabilitiesOverride['claude-code'], loading: false, error: null }
     : ccLocal;
+  const codex = capabilitiesOverride?.codex
+    ? { capabilities: capabilitiesOverride.codex, loading: false, error: null }
+    : codexLocal;
   // 本机折扣 GPT 仍按本机 API key gate；device-link 必须只看被控端 provider 状态。
   // 旧被控端不支持 provider:list 时按远端 capabilities 退化，不得误用控制端 key。
   const { hasSavedKey } = useApiKey();
@@ -2494,11 +2501,15 @@ export function ModelSelector({
 
   const agentKind = vendorKeyToAgentKind(vendorKey);
   const ccLocal = useAgentCapabilities('claude-code', deviceId);
-  const codex = useAgentCapabilities('codex', deviceId);
+  const codexLocal = useAgentCapabilities('codex', deviceId);
   const pi = useAgentCapabilities('pi', deviceId);
-  const cc = capabilitiesOverride
-    ? { capabilities: capabilitiesOverride, loading: false, error: null }
+  // 语义同 ModelSelectorContentView 的同名赋值:按引擎分别落回本机 hook。
+  const cc = capabilitiesOverride?.['claude-code']
+    ? { capabilities: capabilitiesOverride['claude-code'], loading: false, error: null }
     : ccLocal;
+  const codex = capabilitiesOverride?.codex
+    ? { capabilities: capabilitiesOverride.codex, loading: false, error: null }
+    : codexLocal;
   const gatewayPricing = useGatewayModelPricing();
   const referencePricing = useReferenceModelPricing();
   // trigger 的来源 icon / 当前模型也按来源取:device-link 用被控端供应商目录(否则控制端本地

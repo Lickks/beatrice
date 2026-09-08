@@ -1725,10 +1725,18 @@ export function ChatInput({
   addFolderPathRef.current = attachComposerFolderPath;
   // agent 维度必须显式传:目录缓存按 agent 分 key,不传会落到默认的 claude-code
   // 目录,codex 会话就会读到 Claude 的模型/能力(实际发生过的 bug)。
-  const awbCatalog = useAwbRemoteCatalog(
-    isAwbSession ? 'awb' : remoteHostId,
-    vendorKeyToAgentKind(vendorKey),
-  );
+  // session-agent-switch 浏览态要能看到两个引擎的模型,只拉当前引擎会让浏览另一
+  // 引擎时选择器读到空 providers/capabilities(暂无可用来源)。两路都拉,hook 内部
+  // 按 agent 分缓存,不会互相污染,当前引擎不变时也不产生额外请求。
+  const awbCatalogCc = useAwbRemoteCatalog(isAwbSession ? 'awb' : remoteHostId, 'claude-code');
+  const awbCatalogCodex = useAwbRemoteCatalog(isAwbSession ? 'awb' : remoteHostId, 'codex');
+  const awbCatalog = vendorKeyToAgentKind(vendorKey) === 'codex' ? awbCatalogCodex : awbCatalogCc;
+  const awbCatalogProviders = isAwbSession
+    ? [...awbCatalogCc.providers, ...awbCatalogCodex.providers]
+    : awbCatalog.providers;
+  const awbCapabilitiesByAgent = isAwbSession
+    ? { 'claude-code': awbCatalogCc.capabilities, codex: awbCatalogCodex.capabilities }
+    : null;
   const requestedModel =
     agentSwitchIntent?.model ??
     pendingRemoteSwitch?.model ??
@@ -7427,12 +7435,19 @@ export function ChatInput({
                     }
                     deviceId={deviceLinkDeviceId ?? undefined}
                     // AWB: inject Server catalog so ModelSelector does not use empty local providers.
+                    // 两个引擎的目录都传(见上方 awbCatalogProviders/awbCapabilitiesByAgent 注释):
+                    // 浏览态切到另一引擎 tab 时,选择器要能读到那个引擎的来源,不只是当前引擎。
                     providersOverride={
-                      isAwbSession ? awbCatalog.providers : undefined
+                      isAwbSession ? awbCatalogProviders : undefined
                     }
                     capabilitiesOverride={
                       isAwbSession
-                        ? (awbCatalog.capabilities as import('@/hooks/useAgentCapabilities').AgentCapabilities | null)
+                        ? (awbCapabilitiesByAgent as Partial<
+                            Record<
+                              'claude-code' | 'codex',
+                              import('@/hooks/useAgentCapabilities').AgentCapabilities | null
+                            >
+                          > | null)
                         : undefined
                     }
                     // SSH 远程会话隐藏订阅直连模型(chatgpt/ / xai/):bridge 只挂在本地 compat-proxy,

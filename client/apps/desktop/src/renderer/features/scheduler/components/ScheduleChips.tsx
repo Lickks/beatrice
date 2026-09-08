@@ -1251,9 +1251,11 @@ export function ModelEffortChip({
           onFastModeChange={onChangeFast}
           onDismiss={() => setOpenWithoutAutoRefresh(false)}
           providersOverride={awbCatalog.active ? awbCatalog.providers : undefined}
+          // ModelSelector 的 capabilitiesOverride 按引擎分桶(claude-code/codex),这里没有
+          // session-agent-switch 浏览态,单值按当前 agentKind 装进对应 key 即可。
           capabilitiesOverride={
             awbCatalog.active
-              ? (awbCatalog.capabilities as import('@/hooks/useAgentCapabilities').AgentCapabilities | null)
+              ? { [agentKind as 'claude-code' | 'codex']: awbCatalog.capabilities }
               : undefined
           }
           currentProviderId={providerId || null}
