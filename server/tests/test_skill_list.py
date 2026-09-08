@@ -308,6 +308,47 @@ def test_install_claude_skill_project_scope(tmp_path: Path) -> None:
     assert dest.is_file()
 
 
+def test_install_claude_skill_links_into_agents_dir(tmp_path: Path) -> None:
+    """单文件 SKILL.md 安装也要建 .agents/skills 软链接，Codex 才看得见（package 安装已经有这个逻辑）。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    body = "---\nname: text-install\ndescription: Text install\n---\n\n# T\n"
+    install_claude_skill(skill_md=body, personal_root=personal, home_dir=home)
+
+    link = home / ".agents" / "skills" / "text-install"
+    assert link.is_symlink()
+    assert (link / "SKILL.md").is_file()
+
+    for agent in ("claude-code", "codex"):
+        listed = list_agent_skills(None, agent=agent, personal_root=personal, home_dir=home)
+        assert any(s["name"] == "text-install" for s in listed["skills"]), agent
+
+
+def test_install_claude_skill_project_scope_links_into_agents_dir(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    ws = personal / "workspaces" / "demo"
+    ws.mkdir(parents=True)
+    body = "---\nname: proj-text\ndescription: Project text install\n---\n\n# P\n"
+    install_claude_skill(
+        skill_md=body,
+        personal_root=personal,
+        home_dir=home,
+        workspace_root=ws,
+        scope="project",
+    )
+
+    link = ws / ".agents" / "skills" / "proj-text"
+    assert link.is_symlink()
+
+    res = list_agent_skills(
+        ws, agent="codex", personal_root=personal, home_dir=home, scopes=["user", "project"]
+    )
+    assert any(s["name"] == "proj-text" for s in res["skills"])
+
+
 def test_ensure_claude_skill_dirs(tmp_path: Path) -> None:
     personal = tmp_path / "op"
     home = personal / "home"

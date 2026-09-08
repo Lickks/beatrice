@@ -1255,17 +1255,17 @@ def install_claude_skill(
     skill_name = _validate_skill_name(raw_name)
 
     if scope_norm == "user":
-        home = _operator_home_dir(personal_root, home_dir)
-        if home is None:
+        root = _operator_home_dir(personal_root, home_dir)
+        if root is None:
             raise FsError("operator home not available", "skill_home_missing")
-        base = home / ".claude" / "skills"
         scope_out = "user"
     else:
         if workspace_root is None:
             raise FsError("workspace required for project scope", "skill_workspace_required")
-        base = Path(workspace_root).resolve() / ".claude" / "skills"
+        root = Path(workspace_root).resolve()
         scope_out = "project"
 
+    base = root / ".claude" / "skills"
     dest_dir = base / skill_name
     dest_file = dest_dir / "SKILL.md"
     if dest_dir.exists() and not overwrite:
@@ -1277,6 +1277,14 @@ def install_claude_skill(
         chown_path_to_operator(p, uid=owner_uid, gid=owner_gid, mode=0o755)
     dest_file.write_text(body, encoding="utf-8")
     chown_path_to_operator(dest_file, uid=owner_uid, gid=owner_gid, mode=0o644)
+
+    _sync_agents_skill_symlink(
+        dest_dir,
+        root / ".agents" / "skills" / skill_name,
+        overwrite=overwrite,
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
+    )
 
     return {
         "name": skill_name,
@@ -1525,6 +1533,29 @@ def _replace_dir(dest_dir: Path, *, overwrite: bool) -> None:
             dest_dir.unlink()
 
 
+def _sync_agents_skill_symlink(
+    dest: Path,
+    agents_dest: Path,
+    *,
+    overwrite: bool,
+    owner_uid: int | None,
+    owner_gid: int | None,
+) -> None:
+    """Keep list_agent_skills dual-layout in sync（也让 codex 侧看得见这个技能）。"""
+    try:
+        if agents_dest.exists() or agents_dest.is_symlink():
+            if agents_dest.is_symlink() or agents_dest.is_file():
+                agents_dest.unlink()
+            elif agents_dest.is_dir() and overwrite:
+                shutil.rmtree(agents_dest)
+        if not agents_dest.exists():
+            agents_dest.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(dest, agents_dest, target_is_directory=True)
+            chown_path_to_operator(agents_dest, uid=owner_uid, gid=owner_gid)
+    except OSError:
+        pass
+
+
 def install_claude_skill_package(
     *,
     archive: bytes | str,
@@ -1569,20 +1600,13 @@ def install_claude_skill_package(
         owner_uid=owner_uid,
         owner_gid=owner_gid,
     )
-    # Keep list_agent_skills dual-layout in sync（也让 codex 侧看得见这个技能）。
-    agents_dest = home / ".agents" / "skills" / skill_name
-    try:
-        if agents_dest.exists() or agents_dest.is_symlink():
-            if agents_dest.is_symlink() or agents_dest.is_file():
-                agents_dest.unlink()
-            elif agents_dest.is_dir() and overwrite:
-                shutil.rmtree(agents_dest)
-        if not agents_dest.exists():
-            agents_dest.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(dest, agents_dest, target_is_directory=True)
-            chown_path_to_operator(agents_dest, uid=owner_uid, gid=owner_gid)
-    except OSError:
-        pass
+    _sync_agents_skill_symlink(
+        dest,
+        home / ".agents" / "skills" / skill_name,
+        overwrite=overwrite,
+        owner_uid=owner_uid,
+        owner_gid=owner_gid,
+    )
     return {
         "name": skill_name,
         "scope": "user",
