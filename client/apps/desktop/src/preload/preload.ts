@@ -959,7 +959,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   awb: {
     get: (): Promise<import('../shared/awbProfile').AwbPublicSnapshot> =>
       ipcRenderer.invoke('awb:get'),
-    listPlugins: (): Promise<{
+    listPlugins: (
+      agent: 'claude-code' | 'codex',
+    ): Promise<{
       plugins: Array<{
         name: string;
         description?: string;
@@ -978,18 +980,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
         plugin?: string;
         runtimeCommandName?: string;
       }>;
-    }> => ipcRenderer.invoke('awb:plugin-list'),
-    importPlugin: (params?: {
+    }> => ipcRenderer.invoke('awb:plugin-list', agent),
+    importPlugin: (params: {
+      agent: 'claude-code' | 'codex';
       mode?: 'file' | 'folder';
     }): Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }> =>
-      ipcRenderer.invoke('awb:plugin-import', params ?? {}),
-    uninstallPlugin: (name: string): Promise<{ name: string; uninstalled: boolean }> =>
-      ipcRenderer.invoke('awb:plugin-uninstall', name),
+      ipcRenderer.invoke('awb:plugin-import', params),
+    uninstallPlugin: (
+      name: string,
+      agent: 'claude-code' | 'codex',
+    ): Promise<{ name: string; uninstalled: boolean }> =>
+      ipcRenderer.invoke('awb:plugin-uninstall', name, agent),
     setPluginEnabled: (
       name: string,
       enabled: boolean,
+      agent: 'claude-code' | 'codex',
     ): Promise<{ name: string; enabled: boolean }> =>
-      ipcRenderer.invoke('awb:plugin-set-enabled', { name, enabled }),
+      ipcRenderer.invoke('awb:plugin-set-enabled', { name, enabled, agent }),
     login: (
       operator: string,
       password: string,

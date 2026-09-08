@@ -319,24 +319,31 @@ export function registerAwbIpc(): void {
     }
   });
 
-  ipcMain.handle('awb:plugin-list', async (event) => {
+  function requirePluginAgent(raw: unknown): 'claude-code' | 'codex' {
+    if (raw === 'claude-code' || raw === 'codex') return raw;
+    throwIpcError('INVALID_PARAMS', 'agent must be claude-code or codex');
+  }
+
+  ipcMain.handle('awb:plugin-list', async (event, agentRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
-    return awbListPlugins();
+    return awbListPlugins(requirePluginAgent(agentRaw));
   });
 
-  ipcMain.handle('awb:plugin-import', async (event, raw?: { mode?: unknown }) => {
+  ipcMain.handle('awb:plugin-import', async (event, raw?: { mode?: unknown; agent?: unknown }) => {
     assertTrustedAppRendererEvent(event);
     if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
+    const agent = requirePluginAgent(raw?.agent);
     const win = BrowserWindow.fromWebContents(event.sender);
+    const engineLabel = agent === 'codex' ? 'Codex' : 'Claude';
     const pickFolder = raw && typeof raw === 'object' && raw.mode === 'folder';
     const dialogOpts: Electron.OpenDialogOptions = pickFolder
       ? {
-          title: '选择 Claude 插件文件夹',
+          title: `选择 ${engineLabel} 插件文件夹`,
           properties: ['openDirectory'],
         }
       : {
-          title: '选择 Claude 插件压缩包',
+          title: `选择 ${engineLabel} 插件压缩包`,
           properties: ['openFile'],
           filters: [{ name: 'Plugin zip', extensions: ['zip'] }],
         };
@@ -351,22 +358,22 @@ export function registerAwbIpc(): void {
     let zipBytes: Buffer;
     if (st.isDirectory()) {
       const root = await findPluginPackageRoot(selected);
-      await validatePluginDirectory(root);
+      await validatePluginDirectory(root, agent);
       zipBytes = await zipDirectoryContents(root);
     } else {
       zipBytes = await fs.promises.readFile(selected);
-      await validatePluginZip(zipBytes);
+      await validatePluginZip(zipBytes, agent);
     }
-    const installed = await awbInstallPluginPackage({ zipBytes, overwrite: true });
+    const installed = await awbInstallPluginPackage({ agent, zipBytes, overwrite: true });
     return { canceled: false, ...installed };
   });
 
-  ipcMain.handle('awb:plugin-uninstall', async (event, nameRaw: unknown) => {
+  ipcMain.handle('awb:plugin-uninstall', async (event, nameRaw: unknown, agentRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
     if (!readAwbSessionCredentials()) throwIpcError('PRECONDITION_FAILED', 'AWB session not configured');
     const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
     if (!name) throwIpcError('INVALID_PARAMS', 'name required');
-    return awbUninstallPlugin(name);
+    return awbUninstallPlugin(name, requirePluginAgent(agentRaw));
   });
 
   ipcMain.handle('awb:plugin-set-enabled', async (event, raw: unknown) => {
@@ -375,7 +382,7 @@ export function registerAwbIpc(): void {
     const params = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
     const name = typeof params.name === 'string' ? params.name.trim() : '';
     if (!name) throwIpcError('INVALID_PARAMS', 'name required');
-    return awbSetPluginEnabled(name, Boolean(params.enabled));
+    return awbSetPluginEnabled(name, Boolean(params.enabled), requirePluginAgent(params.agent));
   });
 }
 

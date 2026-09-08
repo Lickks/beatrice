@@ -87,7 +87,11 @@ export function AwbClaudePluginDetailView({
   const { scrolled, onScroll } = usePluginDetailScrolled();
   const enabled = plugin.enabled !== false;
   const initial = plugin.name.trim().charAt(0).toUpperCase() || '?';
-  const sourceLabel = plugin.marketplace?.trim() || '远程个人';
+  // "beatrice-local" 是 Codex 插件走本地导入时的内部 marketplace 占位符
+  // (fs.py _CODEX_PLUGIN_LOCAL_MARKETPLACE)，不是用户认得出来的来源名。
+  const rawMarketplace = plugin.marketplace?.trim();
+  const sourceLabel =
+    rawMarketplace && rawMarketplace !== 'beatrice-local' ? rawMarketplace : '远程个人';
   const tools = plugin.manifestSummary?.tools ?? [];
   const hooks = plugin.manifestSummary?.hooks ?? [];
   const hasDeclaredSurface = tools.length > 0 || hooks.length > 0;

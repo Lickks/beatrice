@@ -1327,12 +1327,12 @@ function mapRemotePluginCommand(item: Record<string, unknown>): AwbRemotePluginC
   };
 }
 
-export async function awbListPlugins(): Promise<AwbPluginListResult> {
+export async function awbListPlugins(agent: AwbRpcAgent): Promise<AwbPluginListResult> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{
     plugins?: Array<Record<string, unknown>>;
     commands?: Array<Record<string, unknown>>;
-  }>('plugin_list', {});
+  }>('plugin_list', { agent });
   const plugins = (Array.isArray(res.plugins) ? res.plugins : [])
     .map((item) => mapRemotePlugin(item))
     .filter((x): x is AwbRemotePlugin => !!x);
@@ -1343,12 +1343,14 @@ export async function awbListPlugins(): Promise<AwbPluginListResult> {
 }
 
 export async function awbInstallPluginPackage(opts: {
+  agent: AwbRpcAgent;
   zipBytes: Uint8Array | Buffer;
   name?: string;
   overwrite?: boolean;
 }): Promise<{ name: string; path?: string; installed: boolean }> {
   const client = getAwbClientOrThrow();
   const params: Record<string, unknown> = {
+    agent: opts.agent,
     archive_base64: toArchiveBase64(opts.zipBytes),
     overwrite: Boolean(opts.overwrite),
   };
@@ -1367,10 +1369,12 @@ export async function awbInstallPluginPackage(opts: {
 
 export async function awbUninstallPlugin(
   name: string,
+  agent: AwbRpcAgent,
 ): Promise<{ name: string; uninstalled: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ name?: string; uninstalled?: boolean }>('plugin_uninstall', {
     name,
+    agent,
   });
   return {
     name: String(res.name ?? name).trim(),
@@ -1381,11 +1385,13 @@ export async function awbUninstallPlugin(
 export async function awbSetPluginEnabled(
   name: string,
   enabled: boolean,
+  agent: AwbRpcAgent,
 ): Promise<{ name: string; enabled: boolean }> {
   const client = getAwbClientOrThrow();
   const res = await client.rpc<{ name?: string; enabled?: boolean }>('plugin_set_enabled', {
     name,
     enabled: Boolean(enabled),
+    agent,
   });
   return {
     name: String(res.name ?? name).trim(),

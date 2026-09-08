@@ -9,6 +9,13 @@ export interface ValidPluginManifest {
   description: string;
 }
 
+export type PluginAgent = 'claude-code' | 'codex';
+
+/** manifest 所在的约定子目录名——两个引擎的插件包格式不同,只有这一处不同。 */
+function manifestFolderName(agent: PluginAgent): '.claude-plugin' | '.codex-plugin' {
+  return agent === 'codex' ? '.codex-plugin' : '.claude-plugin';
+}
+
 export function parsePluginManifestJson(text: string): ValidPluginManifest {
   let data: unknown;
   try {
@@ -31,16 +38,20 @@ export function parsePluginManifestJson(text: string): ValidPluginManifest {
   return { name, description };
 }
 
-function folderOfManifest(relPath: string): string {
+function folderOfManifest(relPath: string, agent: PluginAgent): string {
   const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
-  if (parts.length >= 2 && parts[parts.length - 2] === '.claude-plugin') {
+  if (parts.length >= 2 && parts[parts.length - 2] === manifestFolderName(agent)) {
     return parts.length >= 3 ? parts[parts.length - 3]! : '';
   }
   return parts.length >= 2 ? parts[parts.length - 2]! : '';
 }
 
-export async function validatePluginZip(zipBytes: Buffer): Promise<ValidPluginManifest> {
+export async function validatePluginZip(
+  zipBytes: Buffer,
+  agent: PluginAgent,
+): Promise<ValidPluginManifest> {
   const zip = await JSZip.loadAsync(zipBytes);
+  const manifestDir = manifestFolderName(agent);
   const candidates = Object.keys(zip.files)
     .map((n) => n.replace(/\\/g, '/'))
     .filter((n) => !zip.files[n]?.dir && n.split('/').pop()?.toLowerCase() === 'plugin.json');
@@ -48,24 +59,27 @@ export async function validatePluginZip(zipBytes: Buffer): Promise<ValidPluginMa
     throw new Error('压缩包里没有 plugin.json');
   }
   candidates.sort((a, b) => {
-    const ap = a.includes('/.claude-plugin/plugin.json') ? 0 : 1;
-    const bp = b.includes('/.claude-plugin/plugin.json') ? 0 : 1;
+    const ap = a.includes(`/${manifestDir}/plugin.json`) ? 0 : 1;
+    const bp = b.includes(`/${manifestDir}/plugin.json`) ? 0 : 1;
     return ap - bp || a.split('/').length - b.split('/').length;
   });
   const chosen = candidates[0]!;
   const text = await zip.files[chosen]!.async('string');
   const parsed = parsePluginManifestJson(text);
-  const folder = folderOfManifest(chosen);
+  const folder = folderOfManifest(chosen, agent);
   if (folder && folder.toLowerCase() !== parsed.name.toLowerCase()) {
     throw new Error(`plugin.json name "${parsed.name}" 与目录名 "${folder}" 不一致`);
   }
   return parsed;
 }
 
-export async function validatePluginDirectory(rootDir: string): Promise<ValidPluginManifest> {
+export async function validatePluginDirectory(
+  rootDir: string,
+  agent: PluginAgent,
+): Promise<ValidPluginManifest> {
   const abs = path.resolve(rootDir);
   const candidates = [
-    path.join(abs, '.claude-plugin', 'plugin.json'),
+    path.join(abs, manifestFolderName(agent), 'plugin.json'),
     path.join(abs, 'plugin.json'),
   ];
   const hit = candidates.find((p) => fs.existsSync(p));

@@ -1124,7 +1124,7 @@ interface ElectronAPI {
   /** Beatrice Server session credentials（账号登录，Token+HTTP）。不是 SSH。 */
   awb: {
     get: () => Promise<import('../shared/awbProfile').AwbPublicSnapshot>;
-    listPlugins: () => Promise<{
+    listPlugins: (agent: 'claude-code' | 'codex') => Promise<{
       plugins: Array<{
         name: string;
         description?: string;
@@ -1146,13 +1146,18 @@ interface ElectronAPI {
         runtimeCommandName?: string;
       }>;
     }>;
-    importPlugin: (params?: {
+    importPlugin: (params: {
+      agent: 'claude-code' | 'codex';
       mode?: 'file' | 'folder';
     }) => Promise<{ canceled: boolean; name?: string; path?: string; installed?: boolean }>;
-    uninstallPlugin: (name: string) => Promise<{ name: string; uninstalled: boolean }>;
+    uninstallPlugin: (
+      name: string,
+      agent: 'claude-code' | 'codex',
+    ) => Promise<{ name: string; uninstalled: boolean }>;
     setPluginEnabled: (
       name: string,
       enabled: boolean,
+      agent: 'claude-code' | 'codex',
     ) => Promise<{ name: string; enabled: boolean }>;
     login: (
       operator: string,

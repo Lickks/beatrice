@@ -319,7 +319,7 @@ async function resolveAwbModelContextWindowsJson(): Promise<string | undefined> 
  */
 async function resolveAwbSdkPlugins(): Promise<Array<{ type: 'local'; path: string }>> {
   try {
-    const listed = await awbListPlugins();
+    const listed = await awbListPlugins('claude-code');
     return (Array.isArray(listed.plugins) ? listed.plugins : [])
       .filter((p) => p.enabled !== false && typeof p.path === 'string' && p.path.trim())
       .map((p) => ({ type: 'local' as const, path: p.path as string }));

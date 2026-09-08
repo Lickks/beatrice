@@ -417,14 +417,16 @@ export async function loadAllCommands(
           : api.listAgentSkills(agentKind, skillParams)
       ).catch(() => ({ success: false }))
     : Promise.resolve({ success: true, skills: [] });
-  // 插件装在 Server 上 operator 的个人 `~/.claude/plugins`,只有 Claude Code 认识它们
-  // ——codex 会话 merge 进来会得到一串选得中、发出去却不被识别的命令。
+  // 这里取的是插件导出的自定义 slash 命令,不是插件本身装没装。Codex 插件包没有
+  // Claude 那种 commands/ 目录(官方结构只有 skills/.app.json/.mcp.json/hooks.json/
+  // assets),plugin_list 对 codex 恒返回空 commands——merge 进来也是白 merge,
+  // 索性只在 Claude Code 会话查这一路。
   // 工作目录按 isAwbBackedWorkdir 判:`ssh://host/dir` 项目的 agent 同样跑在这台
   // Server 上,只判 `awb://` 会让 SSH 项目一条插件命令都看不到。
   const usesServerPlugins = isAwbBackedWorkdir(workingDir) && agentKind === 'claude-code';
   const pluginP: Promise<UnifiedCommand[]> = usesServerPlugins
     ? window.electronAPI.awb
-        .listPlugins()
+        .listPlugins('claude-code')
         .then((res) =>
           (Array.isArray(res.commands) ? res.commands : []).flatMap((item) => {
             const name = String(item?.name ?? '').trim();
