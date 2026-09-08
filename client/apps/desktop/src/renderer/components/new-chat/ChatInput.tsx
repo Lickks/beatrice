@@ -1538,8 +1538,6 @@ export function ChatInput({
   // SessionChatState 独立槽位,登记/撤销通过 setState 驱动重渲染,不会改真实
   // agentKind reducer 路由。device-link 远程会话同样适用:意图的权威态在被控端
   // main,控制端 store 里这份是它的镜像(登记时乐观写、重连时读回、push 回流覆盖)。
-  const agentSwitchIntent =
-    sessionId && !remoteHostId ? makerChatStore.getAgentSwitchIntent(sessionId) : null;
   // AWB 必须在 activeModel / provider seed 之前判定:否则会落到本机 lastByVendor 默认模型
   // (本地 catalog 没有),trigger 显示「添加模型」且选择无法钉住。
   // `ssh://host/dir` 规范形式:旧会话行只存了裸路径 + remoteHostId,`@` 扫描要靠
@@ -1551,6 +1549,13 @@ export function ChatInput({
   );
   const isAwbSession =
     isAwbRemoteHostId(remoteHostId) || (isAwbProductModeEnabled() && Boolean(sshProjectCwd));
+  // AWB 会话 remoteHostId 恒真(='awb'),与真·SSH remote 一起按 `!remoteHostId` 一刀切
+  // 会把 AWB 会话的切换意图漏读成 null(参见下方 ModelSelector 的 agentSwitch 入口显示
+  // 条件同样要放行 isAwbSession)。
+  const agentSwitchIntent =
+    sessionId && (!remoteHostId || isAwbSession)
+      ? makerChatStore.getAgentSwitchIntent(sessionId)
+      : null;
   // AWB: warm `@` file index in the background when the session binds a workspace.
   // Empty-`@` skips network; typing then hits main-process 30s cache / Server fs_tree.
   useEffect(() => {
