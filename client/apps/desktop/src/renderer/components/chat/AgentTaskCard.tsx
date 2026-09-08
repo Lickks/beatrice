@@ -453,7 +453,6 @@ export function AgentTaskCard({
   const meta = useMemo(() => {
     const parts: Array<{ key: string; text: string }> = [
       { key: 'provider', text: providerLabel },
-      { key: 'status', text: t(`chat.agentTask.status.${status}`) },
     ];
     if (typeof update?.usage?.totalTokens === 'number') {
       parts.push({
@@ -466,7 +465,7 @@ export function AgentTaskCard({
     }
     if (duration) parts.push({ key: 'duration', text: duration });
     return parts;
-  }, [duration, providerLabel, status, t, update?.usage?.totalTokens, update?.usage?.toolUses]);
+  }, [duration, providerLabel, t, update?.usage?.totalTokens, update?.usage?.toolUses]);
 
   return (
     // data-message-client-id:MessageStream 的消息级 focus(后台任务面板行点击 /
@@ -493,22 +492,21 @@ export function AgentTaskCard({
                   : t('chat.agentTask.showDetails'),
               })}
         >
-          <span className="mt-[2px] inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]">
+          <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-chip)] text-[var(--text-secondary)]">
             <AvatarIcon size={14} aria-hidden="true" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Spinner
-                icon={StatusIcon}
-                size={14}
-                spinning={status === 'running'}
-                className={statusIconClassName}
-              />
-              <span className="truncate text-14 font-medium leading-5 text-[var(--text-primary)]">
+            <span className="flex min-w-0 items-center gap-2">
+              {isSubagentCard && <span className="shrink-0 text-11 text-[var(--text-secondary)]">{t('rightSidebar.tabs.kinds.subagents')}</span>}
+              <span className="min-w-0 flex-1 truncate text-14 font-medium leading-[1.428571] text-[var(--text-primary)]">
                 {title}
               </span>
+              <span className={cn('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-12 leading-[1.333333]', statusIconClassName)}>
+                <Spinner icon={StatusIcon} size={12} spinning={status === 'running'} />
+                {t(`chat.agentTask.status.${status}`)}
+              </span>
             </span>
-            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 leading-4 text-[var(--text-tertiary)]">
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12 leading-[1.333333] text-[var(--text-tertiary)]">
               {meta.map((part) => (
                 <Fragment key={part.key}>
                   <span>{part.text}</span>
@@ -519,7 +517,7 @@ export function AgentTaskCard({
                       data-agent-task-model-chip="true"
                       // 字体不特殊处理:size / weight / color 全部继承 meta 行
                       // (text-12 / normal / --text-tertiary),只保留 chip 的底色与圆角。
-                      className="inline-flex items-center rounded-[4px] bg-[var(--surface-chip)] px-1.5 py-0.5"
+                      className="inline-flex items-center rounded-full bg-[var(--surface-chip)] px-1.5 py-0.5"
                     >
                       {chipLabel}
                     </span>
@@ -556,7 +554,7 @@ export function AgentTaskCard({
               size={14}
               className={cn(
                 'mt-1 shrink-0 text-[var(--text-tertiary)]',
-                'transition-transform duration-[var(--motion-fast,150ms)]',
+                'transition-transform duration-[var(--motion-fast,150ms)] motion-reduce:transition-none',
                 expanded && 'rotate-90',
               )}
               aria-hidden="true"
@@ -571,7 +569,7 @@ export function AgentTaskCard({
             aria-label={panelEntryLabel}
             data-agent-task-open-panel="true"
             className={cn(
-              'mt-[2px] inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px]',
+              'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
               'text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]',
               'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
             )}
@@ -588,7 +586,7 @@ export function AgentTaskCard({
             aria-label={t('chat.agentTask.stop')}
             data-agent-task-stop="true"
             className={cn(
-              'mt-[2px] inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px]',
+              'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
               'text-[var(--text-secondary)] hover:bg-[var(--surface-chip)] hover:text-[var(--text-primary)]',
               'transition-colors disabled:cursor-not-allowed disabled:opacity-50',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',

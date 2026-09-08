@@ -527,6 +527,9 @@ describe('buildAgentTaskCardModel', () => {
     expect(model.totalTokens).toBe(1200);
     expect(model.toolUses).toBe(3);
     expect(model.durationMs).toBe(4200);
+    // 本仓的 codex 标题走 codexSubagentDisplayName(agentPath 叶段 → 分词 → 首字母
+    // 大写),不是上游这条提交的简单裁剪,'/root/survey_startup' 展示为 'Survey startup'。
+    expect(model.title).toBe('Survey startup');
   });
 
   it('leaves future rich collab:spawn results (agentsStates summaries) untouched', () => {
