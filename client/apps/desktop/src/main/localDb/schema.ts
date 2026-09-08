@@ -1383,16 +1383,20 @@ export const customProviders = sqliteTable(
 );
 
 /**
- * 用户自定义 MCP 服务器配置（远程 http/sse 型）。
+ * 用户自定义 MCP 服务器配置（远程 http/sse，或本机命令 stdio）。
  *
  * 与 `customProviders` 同源设计：db 文件按 userId 切片，故本表天然账号隔离、无 owner 列。
- * 一条记录 = 一个可被 Claude Code / Codex 两个 agent 共同调用的远程 MCP server。
+ * 一条记录 = 一个可被 Claude Code / Codex 两个 agent 共同调用的 MCP server。
  *
  * 密钥**不在本表**：可选 bearer token 单独存 safeStorage（`mcp_token_<id>`，见
  * `customMcpSecretStorageKey`），由 CustomMcpProvider 在 resolve 时注入，绝不入库/回传明文。
+ * stdio 的 command/args/env 不是密钥（用户自己填的本机命令参数），直接明文存本表。
  *
  * 「配了就生效」：列表里存在即注入 agent，删除即停用，不做 per-server toggle。
- * 仅支持远程 transport（http/sse）——stdio 在 Codex 侧当前无法表达，不在范围内。
+ *
+ * url/headers 与 command/args/env 是按 transport 互斥使用的两组列：一条记录只填其中
+ * 一组，另一组写占位值（''/'{}'/'[]'，不是 NULL）——url/headers 历史上是
+ * `.notNull()`，占位值让 stdio 分支不用改这两列的约束，本表只新增三个可空列。
  */
 export const customMcpServers = sqliteTable(
   'custom_mcp_servers',
@@ -1401,12 +1405,18 @@ export const customMcpServers = sqliteTable(
     id: text('id').primaryKey(),
     /** 展示名。 */
     name: text('name').notNull(),
-    /** transport 类型：'http' | 'sse'。 */
+    /** transport 类型：'http' | 'sse' | 'stdio'。 */
     transport: text('transport').notNull(),
-    /** 远程 MCP 端点 URL（http(s)）。 */
+    /** 远程 MCP 端点 URL（http(s)）。仅 http/sse 使用，stdio 行为 ''。 */
     url: text('url').notNull(),
-    /** 额外请求头 JSON：'{"X-Foo":"bar"}'。不含鉴权 token（走 safeStorage）。反序列化失败兜底 {}。 */
+    /** 额外请求头 JSON：'{"X-Foo":"bar"}'。仅 http/sse 使用，stdio 行为 '{}'。反序列化失败兜底 {}。 */
     headers: text('headers').notNull().default('{}'),
+    /** 本机命令。仅 stdio 使用，http/sse 行为 NULL。 */
+    command: text('command'),
+    /** 命令参数 JSON 数组：'["--foo","bar"]'。仅 stdio 使用，http/sse 行为 NULL。 */
+    args: text('args'),
+    /** 命令的额外环境变量 JSON：'{"FOO":"bar"}'。仅 stdio 使用，http/sse 行为 NULL。 */
+    env: text('env'),
     /** 列表展示排序（升序）。 */
     sortOrder: integer('sort_order').notNull().default(0),
     createdAt: integer('created_at').notNull(),

@@ -118,8 +118,8 @@ export function McpServerDialog({ initial, existingIds, onSaved, onClose }: McpS
   const headerKeyRef = useRef(0);
   const [headers, setHeaders] = useState<HeaderRow[]>(() => {
     const initRows =
-      initial && Object.keys(initial.headers).length > 0
-        ? Object.entries(initial.headers).map(([n, v]) => ({ name: n, value: v }))
+      initial && Object.keys(initial.headers ?? {}).length > 0
+        ? Object.entries(initial.headers ?? {}).map(([n, v]) => ({ name: n, value: v }))
         : [{ name: '', value: '' }];
     return initRows.map((r) => ({ ...r, _key: headerKeyRef.current++ }));
   });

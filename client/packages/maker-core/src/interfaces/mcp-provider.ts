@@ -61,6 +61,23 @@ export interface CodexHttpMcpServerConfig {
   envHttpHeaders?: Record<string, string>;
 }
 
+/**
+ * A local command Codex's own app-server spawns directly — Codex's config.toml
+ * has native `mcp_servers.<name>.command/args/env` support, the same shape
+ * Claude Code's SDK takes for `type: 'stdio'`. This does NOT go through the
+ * host's HTTP bridge (that bridge exists only to expose in-process JS
+ * `type: 'sdk'` providers to Codex's separate process; a real external binary
+ * needs no bridge on either engine).
+ */
+export interface CodexStdioMcpServerConfig {
+  type: 'stdio';
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export type CodexMcpServerConfig = CodexHttpMcpServerConfig | CodexStdioMcpServerConfig;
+
 export interface McpProvider {
   /** MCP server 唯一名（host 自定义） */
   name: string;
@@ -72,8 +89,8 @@ export interface McpProvider {
    * ClaudeCodeAgent 在使用点按 SDK 类型收窄。
    */
   toClaudeSdkConfig?(context: McpProviderContext): unknown | null;
-  /** 返回 Codex app-server 可直接消费的远程 MCP 配置；in-process SDK server 仍走 host HTTP bridge。 */
-  toCodexMcpConfig?(context: McpProviderContext): CodexHttpMcpServerConfig | null;
+  /** 返回 Codex app-server 可直接消费的 MCP 配置（远程 http 或本机 stdio）；in-process SDK server 仍走 host HTTP bridge。 */
+  toCodexMcpConfig?(context: McpProviderContext): CodexMcpServerConfig | null;
   /** Provider 需要额外注入给 agent 子进程的 env，例如远程 MCP bearer token。 */
   getExtraEnv?(context: McpProviderContext): Promise<Record<string, string> | null> | Record<string, string> | null;
 }

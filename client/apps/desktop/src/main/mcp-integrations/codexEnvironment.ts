@@ -34,6 +34,21 @@ function tomlDottedKeySegment(key: string): string {
   return `"${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+/**
+ * 转义成 TOML basic string 的内容(不含首尾引号),供 `-c key="<value>"` override
+ * 使用。command/args/env 的值来自用户在自定义 MCP 表单里自己填的本机命令,
+ * 不像 url 那样天然不含引号/反斜杠(尤其 Windows 路径,`C:\...\blender.exe`)——
+ * 不转义会产出损坏的 TOML,或者更糟,被拼进去的内容改写了下一个 key。
+ */
+function tomlStringValue(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t');
+}
+
 export interface CodexExtraSpawnConfig {
   /** 拼到 codex spawn 的 extraArgs 里：-c 'mcp_servers.xxx.url=...' 等 */
   extraArgs: string[];
@@ -274,6 +289,11 @@ async function doStart(
     string,
     { url: string; bearerTokenEnvVar?: string; envHttpHeaders?: Record<string, string> }
   > = Object.create(null);
+  // 本机命令型 provider(目前只有用户自定义的 stdio 自定义 MCP)。直接原样带 command/
+  // args/env,不走 bridge —— Codex 的 config.toml 原生认这个形状,不是"in-process JS
+  // 对象需要一座桥"那种问题。
+  const stdioServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }> =
+    Object.create(null);
   const extraEnv: Record<string, string> = {};
   for (const provider of opts.mcpProviders) {
     if (provider.isEnabled && !provider.isEnabled(ctx)) continue;
@@ -297,6 +317,16 @@ async function doStart(
             : {}),
         };
       }
+      continue;
+    }
+    if (codexConfig?.type === 'stdio') {
+      stdioServers[provider.name] = {
+        command: codexConfig.command,
+        ...(codexConfig.args && codexConfig.args.length > 0 ? { args: codexConfig.args } : {}),
+        ...(codexConfig.env && Object.keys(codexConfig.env).length > 0
+          ? { env: codexConfig.env }
+          : {}),
+      };
       continue;
     }
 
@@ -338,7 +368,11 @@ async function doStart(
     if (pluginId) pluginIdByServerName[provider.name] = pluginId;
   }
 
-  if (Object.keys(serverFactories).length === 0 && Object.keys(remoteHttpServers).length === 0) {
+  if (
+    Object.keys(serverFactories).length === 0 &&
+    Object.keys(remoteHttpServers).length === 0 &&
+    Object.keys(stdioServers).length === 0
+  ) {
     throw new Error('codexEnvironment: no MCP server instances available from providers');
   }
 
@@ -380,6 +414,23 @@ async function doStart(
     extraArgs.push('-c', `mcp_servers.${name}.startup_timeout_sec=${MCP_TIMEOUT_SEC}`);
     extraArgs.push('-c', `mcp_servers.${name}.tool_timeout_sec=${MCP_TIMEOUT_SEC}`);
   }
+  // 本机命令 MCP：command/args/env 原样写进 config.toml，用户自己填的本机命令，
+  // 不是需要 env-var 间接的密钥。
+  for (const [name, cfg] of Object.entries(stdioServers)) {
+    extraArgs.push('-c', `mcp_servers.${name}.command="${tomlStringValue(cfg.command)}"`);
+    if (cfg.args && cfg.args.length > 0) {
+      const argsLiteral = cfg.args.map((a) => `"${tomlStringValue(a)}"`).join(',');
+      extraArgs.push('-c', `mcp_servers.${name}.args=[${argsLiteral}]`);
+    }
+    for (const [envKey, envValue] of Object.entries(cfg.env ?? {})) {
+      extraArgs.push(
+        '-c',
+        `mcp_servers.${name}.env.${tomlDottedKeySegment(envKey)}="${tomlStringValue(envValue)}"`,
+      );
+    }
+    extraArgs.push('-c', `mcp_servers.${name}.startup_timeout_sec=${MCP_TIMEOUT_SEC}`);
+    extraArgs.push('-c', `mcp_servers.${name}.tool_timeout_sec=${MCP_TIMEOUT_SEC}`);
+  }
   for (const name of bridgeServerNames) {
     const url = bridge!.url(name);
     // TOML 字符串值必须带双引号 (codex `-c` 解析时按 TOML literal)；
@@ -392,8 +443,9 @@ async function doStart(
 
   log.info('codex MCP bridge wired', {
     port: bridge?.port ?? null,
-    servers: [...bridgeServerNames, ...Object.keys(remoteHttpServers)],
+    servers: [...bridgeServerNames, ...Object.keys(remoteHttpServers), ...Object.keys(stdioServers)],
     remoteHttpServers: Object.keys(remoteHttpServers),
+    stdioServers: Object.keys(stdioServers),
     extraArgsCount: extraArgs.length,
   });
 

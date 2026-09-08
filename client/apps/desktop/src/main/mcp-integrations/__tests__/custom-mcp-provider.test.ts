@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { McpProviderContext } from '@cindy/maker-core';
+import type { CodexHttpMcpServerConfig, McpProviderContext } from '@cindy/maker-core';
 import type { CustomMcpConfig } from '../../../shared/customMcp.js';
 import { CustomMcpProvider } from '../custom-mcp-provider.js';
 
@@ -76,7 +76,7 @@ describe('CustomMcpProvider', () => {
     // URL.href preserves backslashes in query strings; TOML treats them as escape chars
     // inside quoted strings, producing malformed config or a different URL in Codex.
     const p = make({ url: 'https://example.com/mcp?x=\\&y=1' });
-    const config = p.toCodexMcpConfig(ctx)!;
+    const config = p.toCodexMcpConfig(ctx) as CodexHttpMcpServerConfig;
     expect(config.url).not.toContain('\\');
     expect(config.url).toContain('%5C');
   });
@@ -147,7 +147,7 @@ describe('CustomMcpProvider', () => {
 
   it('a user-provided Authorization header suppresses the bearer token (mirrors Claude)', () => {
     const p = make({ headers: { authorization: 'Bearer mine' } }, 'secret');
-    const codex = p.toCodexMcpConfig(ctx)!;
+    const codex = p.toCodexMcpConfig(ctx) as CodexHttpMcpServerConfig;
     // 不叠加 bearer_token_env_var,Authorization 走 env_http_headers。
     expect(codex.bearerTokenEnvVar).toBeUndefined();
     expect(codex.envHttpHeaders).toEqual({
@@ -168,5 +168,49 @@ describe('CustomMcpProvider', () => {
     const dash = make({ headers: { 'x-a': '1' } }).getExtraEnv(ctx) as Record<string, string>;
     const under = make({ headers: { x_a: '1' } }).getExtraEnv(ctx) as Record<string, string>;
     expect(Object.keys(dash)[0]).not.toBe(Object.keys(under)[0]);
+  });
+});
+
+describe('CustomMcpProvider — stdio transport', () => {
+  function makeStdio(config: Partial<CustomMcpConfig> = {}): CustomMcpProvider {
+    const full: CustomMcpConfig = {
+      id: 'blender',
+      name: 'Blender',
+      transport: 'stdio',
+      command: 'uvx',
+      args: ['blender-mcp'],
+      env: { BLENDER_PORT: '9876' },
+      ...config,
+    };
+    return new CustomMcpProvider(full, () => null);
+  }
+
+  it('toClaudeSdkConfig returns the raw command untouched — same shape a local SDK spawns directly', () => {
+    expect(makeStdio().toClaudeSdkConfig(ctx)).toEqual({
+      type: 'stdio',
+      command: 'uvx',
+      args: ['blender-mcp'],
+      env: { BLENDER_PORT: '9876' },
+    });
+  });
+
+  it('toClaudeSdkConfig omits empty args/env rather than emitting []/{}', () => {
+    expect(makeStdio({ args: undefined, env: undefined }).toClaudeSdkConfig(ctx)).toEqual({
+      type: 'stdio',
+      command: 'uvx',
+    });
+  });
+
+  it('toCodexMcpConfig mirrors the same stdio shape — no HTTP bridge involved', () => {
+    expect(makeStdio().toCodexMcpConfig(ctx)).toEqual({
+      type: 'stdio',
+      command: 'uvx',
+      args: ['blender-mcp'],
+      env: { BLENDER_PORT: '9876' },
+    });
+  });
+
+  it('getExtraEnv is null for stdio — env values are returned literally in toCodexMcpConfig, not via env-var indirection', () => {
+    expect(makeStdio().getExtraEnv(ctx)).toBeNull();
   });
 });

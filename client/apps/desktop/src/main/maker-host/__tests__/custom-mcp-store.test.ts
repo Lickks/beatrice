@@ -26,6 +26,9 @@ const CREATE_SQL = `
     transport TEXT NOT NULL,
     url TEXT NOT NULL,
     headers TEXT NOT NULL DEFAULT '{}',
+    command TEXT,
+    args TEXT,
+    env TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -91,7 +94,7 @@ describe('validateCustomMcpConfig', () => {
   });
 
   it('rejects invalid transport', () => {
-    expect(validateCustomMcpConfig({ ...valid, transport: 'stdio' }).ok).toBe(false);
+    expect(validateCustomMcpConfig({ ...valid, transport: 'websocket' }).ok).toBe(false);
   });
 
   it('rejects non-http(s) / malformed url', () => {
@@ -166,6 +169,46 @@ describe('validateCustomMcpConfig', () => {
   });
 });
 
+const validStdio: CustomMcpConfig = {
+  id: 'blender',
+  name: 'Blender',
+  transport: 'stdio',
+  command: 'uvx',
+  args: ['blender-mcp'],
+  env: { BLENDER_PORT: '9876' },
+};
+
+describe('validateCustomMcpConfig — stdio transport', () => {
+  it('accepts a minimal stdio config (command only)', () => {
+    expect(validateCustomMcpConfig({ id: 'blender', name: 'Blender', transport: 'stdio', command: 'uvx' })).toEqual({
+      ok: true,
+    });
+  });
+
+  it('accepts a full stdio config with args and env', () => {
+    expect(validateCustomMcpConfig(validStdio)).toEqual({ ok: true });
+  });
+
+  it('rejects a missing or empty command', () => {
+    expect(validateCustomMcpConfig({ ...validStdio, command: undefined }).ok).toBe(false);
+    expect(validateCustomMcpConfig({ ...validStdio, command: '   ' }).ok).toBe(false);
+  });
+
+  it('does not require url for stdio (unlike http/sse)', () => {
+    const { url: _url, ...withoutUrl } = { ...validStdio, url: undefined };
+    expect(validateCustomMcpConfig(withoutUrl)).toEqual({ ok: true });
+  });
+
+  it('rejects non-string args', () => {
+    expect(validateCustomMcpConfig({ ...validStdio, args: ['ok', 42] }).ok).toBe(false);
+    expect(validateCustomMcpConfig({ ...validStdio, args: 'not-an-array' }).ok).toBe(false);
+  });
+
+  it('rejects non-string env values', () => {
+    expect(validateCustomMcpConfig({ ...validStdio, env: { PORT: 9876 } }).ok).toBe(false);
+  });
+});
+
 describe('custom-mcp-store CRUD', () => {
   it('creates, lists, gets, updates, deletes', async () => {
     mountDb();
@@ -209,5 +252,30 @@ describe('custom-mcp-store CRUD', () => {
     raw?.close();
     mountDb();
     expect(await listCustomMcpServers()).toEqual([]);
+  });
+
+  it('round-trips a stdio config (command/args/env), leaving url/headers empty', async () => {
+    mountDb();
+    await createCustomMcpServer(validStdio);
+    const got = await getCustomMcpServer('blender');
+    expect(got).toEqual({
+      id: 'blender',
+      name: 'Blender',
+      transport: 'stdio',
+      command: 'uvx',
+      args: ['blender-mcp'],
+      env: { BLENDER_PORT: '9876' },
+    });
+
+    const updated = await updateCustomMcpServer('blender', {
+      ...validStdio,
+      args: ['blender-mcp', '--verbose'],
+      env: {},
+    });
+    expect(updated?.args).toEqual(['blender-mcp', '--verbose']);
+    expect(updated?.env).toEqual({});
+
+    await deleteCustomMcpServer('blender');
+    expect(await getCustomMcpServer('blender')).toBeNull();
   });
 });

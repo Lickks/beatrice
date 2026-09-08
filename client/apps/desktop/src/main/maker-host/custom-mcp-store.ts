@@ -14,6 +14,8 @@
 
 import { asc, eq, sql } from 'drizzle-orm';
 
+import { PROXYABLE_MCP_SERVER_NAME_RE } from '@cindy/maker-cc-manager';
+
 import { getDbClient } from '../localDb/client/current.js';
 import { customMcpServers } from '../localDb/schema.js';
 import {
@@ -25,8 +27,14 @@ import {
 export { MCP_TRANSPORTS };
 export type { CustomMcpConfig, McpTransport };
 
-/** MCP id slug 规则（与 safeStorage key 名 `mcp_token_<id>` 合法字符对齐）。 */
-export const CUSTOM_MCP_ID_RE = /^[a-z0-9_-]+$/;
+/**
+ * MCP id slug 规则(与 safeStorage key 名 `mcp_token_<id>` 合法字符对齐)。
+ *
+ * 事实源在 @cindy/maker-cc-manager 的 PROXYABLE_MCP_SERVER_NAME_RE —— 节点侧的
+ * 纯壳 bundle(parseServerArg)按同一份规则校验 `--server` 值,这里的规则一旦
+ * 单独漂了,用户存得进本地 DB 的 id 到了 AWB 会话里反而会被节点拒收。
+ */
+export const CUSTOM_MCP_ID_RE = PROXYABLE_MCP_SERVER_NAME_RE;
 
 /**
  * slug 正则允许下划线，于是 `__proto__` / `constructor` 这类名字是合法 id，而 server 名
@@ -46,6 +54,9 @@ export function isUnsafeMcpServerId(id: string): boolean {
 }
 const MAX_ID_LEN = 40;
 const MAX_NAME_LEN = 60;
+const MAX_COMMAND_LEN = 500;
+const MAX_ARGS_COUNT = 64;
+const MAX_ARG_LEN = 4000;
 const HTTP_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /**
@@ -101,6 +112,35 @@ export function validateCustomMcpConfig(
     return invalid(`transport must be one of ${MCP_TRANSPORTS.join('|')}`);
   }
 
+  if (c.transport === 'stdio') {
+    if (typeof c.command !== 'string' || c.command.trim().length === 0) {
+      return invalid('command required for stdio transport');
+    }
+    if (c.command.length > MAX_COMMAND_LEN) {
+      return invalid(`command too long (max ${MAX_COMMAND_LEN})`);
+    }
+    if (c.args !== undefined) {
+      if (!Array.isArray(c.args) || c.args.some((a) => typeof a !== 'string')) {
+        return invalid('args must be a string array');
+      }
+      if (c.args.length > MAX_ARGS_COUNT) return invalid(`too many args (max ${MAX_ARGS_COUNT})`);
+      if ((c.args as string[]).some((a) => a.length > MAX_ARG_LEN)) {
+        return invalid(`an arg is too long (max ${MAX_ARG_LEN})`);
+      }
+    }
+    if (c.env !== undefined) {
+      if (!c.env || typeof c.env !== 'object' || Array.isArray(c.env)) {
+        return invalid('env must be an object');
+      }
+      for (const [k, v] of Object.entries(c.env as Record<string, unknown>)) {
+        if (typeof k !== 'string' || typeof v !== 'string') {
+          return invalid('env must be string→string');
+        }
+      }
+    }
+    return { ok: true };
+  }
+
   if (typeof c.url !== 'string' || c.url.trim().length === 0) return invalid('url required');
   try {
     const u = new URL(c.url);
@@ -131,24 +171,39 @@ export function validateCustomMcpConfig(
   return { ok: true };
 }
 
-/** 规整配置（trim、裁剪 headers）。 */
-function normalizeConfig(config: CustomMcpConfig): CustomMcpConfig {
-  const headers: Record<string, string> = {};
-  for (const [k, v] of Object.entries(config.headers ?? {})) {
+/** trim 一份 string→string record 的 key(空 key 丢弃),值原样保留。 */
+function trimRecordKeys(record: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(record ?? {})) {
     const key = k.trim();
-    if (key.length > 0) headers[key] = v;
+    if (key.length > 0) out[key] = v;
+  }
+  return out;
+}
+
+/** 规整配置(trim、裁剪 headers/env/args)。按 transport 分支,两组字段互不产出。 */
+function normalizeConfig(config: CustomMcpConfig): CustomMcpConfig {
+  if (config.transport === 'stdio') {
+    return {
+      id: config.id,
+      name: config.name.trim(),
+      transport: config.transport,
+      command: (config.command ?? '').trim(),
+      args: [...(config.args ?? [])],
+      env: trimRecordKeys(config.env),
+    };
   }
   return {
     id: config.id,
     name: config.name.trim(),
     transport: config.transport,
-    url: config.url.trim(),
-    headers,
+    url: (config.url ?? '').trim(),
+    headers: trimRecordKeys(config.headers),
   };
 }
 
-/** 安全解析 headers JSON（坏数据兜底 {}）。 */
-function parseHeaders(raw: string): Record<string, string> {
+/** 安全解析一份 JSON string→string record(坏数据兜底 {}）。供 headers/env 共用。 */
+function parseStringRecord(raw: string): Record<string, string> {
   let v: unknown;
   try {
     v = JSON.parse(raw);
@@ -163,15 +218,71 @@ function parseHeaders(raw: string): Record<string, string> {
   return out;
 }
 
+/** 安全解析 args JSON 数组(坏数据兜底 []）。 */
+function parseArgs(raw: string): string[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(v)) return [];
+  return v.filter((a): a is string => typeof a === 'string');
+}
+
 function rowToConfig(row: typeof customMcpServers.$inferSelect): CustomMcpConfig {
+  const transport = (MCP_TRANSPORTS.includes(row.transport as McpTransport)
+    ? row.transport
+    : 'http') as McpTransport;
+  const id = row.id;
+  const name = row.name;
+  if (transport === 'stdio') {
+    return {
+      id,
+      name,
+      transport,
+      command: row.command ?? '',
+      args: parseArgs(row.args ?? '[]'),
+      env: parseStringRecord(row.env ?? '{}'),
+    };
+  }
   return {
-    id: row.id,
-    name: row.name,
-    transport: (MCP_TRANSPORTS.includes(row.transport as McpTransport)
-      ? row.transport
-      : 'http') as McpTransport,
+    id,
+    name,
+    transport,
     url: row.url,
-    headers: parseHeaders(row.headers),
+    headers: parseStringRecord(row.headers),
+  };
+}
+
+/**
+ * 规整配置 → 数据列。两个 transport 分支互斥使用各自的列,另一组写占位值
+ * (空字符串 / '{}' / '[]')而不是 NULL —— url/headers 两列历史上是
+ * `.notNull()`,占位值让新增 stdio 分支不用碰这两列的约束,迁移只需新增三个
+ * 可空列(command/args/env)。
+ */
+function configToColumns(c: CustomMcpConfig): {
+  url: string;
+  headers: string;
+  command: string | null;
+  args: string | null;
+  env: string | null;
+} {
+  if (c.transport === 'stdio') {
+    return {
+      url: '',
+      headers: '{}',
+      command: c.command ?? '',
+      args: JSON.stringify(c.args ?? []),
+      env: JSON.stringify(c.env ?? {}),
+    };
+  }
+  return {
+    url: c.url ?? '',
+    headers: JSON.stringify(c.headers ?? {}),
+    command: null,
+    args: null,
+    env: null,
   };
 }
 
@@ -216,8 +327,7 @@ export async function createCustomMcpServer(
     id: c.id,
     name: c.name,
     transport: c.transport,
-    url: c.url,
-    headers: JSON.stringify(c.headers),
+    ...configToColumns(c),
     sortOrder: nextOrder,
     createdAt: now,
     updatedAt: now,
@@ -247,8 +357,7 @@ export async function updateCustomMcpServer(
     .set({
       name: c.name,
       transport: c.transport,
-      url: c.url,
-      headers: JSON.stringify(c.headers),
+      ...configToColumns(c),
       updatedAt: now,
     })
     .where(eq(customMcpServers.id, id));

@@ -2,25 +2,35 @@
  * custom-mcp-provider —— 把一条用户自定义 MCP 配置(custom-mcp-store 的 CustomMcpConfig)
  * 适配成 maker-core 的 `McpProvider`,让同一份配置同时被 Claude Code 与 Codex 调用。
  *
- * 仅支持远程 transport(http/sse):
+ * 两种 transport 分组:
+ *
+ * 远程(http/sse):
  *   - Claude:`toClaudeSdkConfig` 返回原生 { type:'http'|'sse', url, headers }
  *     (本地 cc 直用;纯 JSON 也能存活 remote cc 的可序列化过滤)。
  *   - Codex:`toCodexMcpConfig` 返回 { type:'http', url, bearerTokenEnvVar? }
  *     (codex 远程 MCP 统一走 http 分支;sse 也交给它)。
+ *   - 鉴权:可选 bearer token 存 safeStorage(mcp_token_<id>),由注入的 tokenReader 读取。
+ *     Claude 合成 Authorization: Bearer <token> 进 headers;Codex 侧 token 不能进
+ *     process args,通过 getExtraEnv 注入 env var(CUSTOM_MCP_<id>_TOKEN),
+ *     toCodexMcpConfig.bearerTokenEnvVar 指向它。自定义 header 同样走 env
+ *     (CUSTOM_MCP_<id>_HDR_<name>),避免密钥类 header 暴露在 codex 子进程的
+ *     process args 里。
  *
- * 鉴权:可选 bearer token 存 safeStorage(mcp_token_<id>),由注入的 tokenReader 读取。
- *   - Claude:合成 Authorization: Bearer <token> 进 headers。
- *   - Codex:token 不能进 process args,通过 getExtraEnv 注入 env var(CUSTOM_MCP_<id>_TOKEN),
- *     toCodexMcpConfig.bearerTokenEnvVar 指向它;缺 env 时 codexEnvironment 会跳过该 server。
- *   - 自定义 header:Codex 侧同样走 env——每个 header 值注入一个 CUSTOM_MCP_<id>_HDR_<name>
- *     env var,toCodexMcpConfig.envHttpHeaders 把 header 名映射到该 env var 名,
- *     codexEnvironment 序列化成 mcp_servers.<name>.env_http_headers.<header>="<envVar>"。
- *     用 env_http_headers 而非静态 http_headers,是为了让密钥类 header(如 API key)
- *     不暴露在 codex 子进程的 process args 里(与 bearer token 同款保护)。
+ * 本机命令(stdio):
+ *   - Claude:`toClaudeSdkConfig` 返回原生 { type:'stdio', command, args, env }
+ *     —— 本地会话里 SDK 直接 spawn,在用户自己这台机器上执行,和"本机装了
+ *     Claude Code 自己配了这个 MCP"是同一件事;远端(AWB/SSH)会话里这条原始
+ *     配置会被桌面另一层改写成回连型代理 bundle 调用,不在本文件的职责内
+ *     (见 maker-host/awb-cc.ts)。
+ *   - Codex:`toCodexMcpConfig` 返回 { type:'stdio', command, args, env } ——
+ *     Codex 的 config.toml 原生支持 mcp_servers.<name>.command/args/env,不需要
+ *     像 in-process SDK provider 那样借桥。env 是用户自己填的本机命令参数
+ *     (不是 safeStorage 里的密钥),直接明文返回,codexEnvironment 原样写进
+ *     TOML,无需 getExtraEnv 那层 env-var 引用间接。
  */
 
 import type {
-  CodexHttpMcpServerConfig,
+  CodexMcpServerConfig,
   McpProvider,
   McpProviderContext,
 } from '@cindy/maker-core';
@@ -98,6 +108,16 @@ export class CustomMcpProvider implements McpProvider {
   }
 
   toClaudeSdkConfig(_context: McpProviderContext): unknown {
+    if (this.config.transport === 'stdio') {
+      return {
+        type: 'stdio',
+        command: this.config.command ?? '',
+        ...(this.config.args && this.config.args.length > 0 ? { args: this.config.args } : {}),
+        ...(this.config.env && Object.keys(this.config.env).length > 0
+          ? { env: this.config.env }
+          : {}),
+      };
+    }
     const headers = this.buildHeaders();
     return {
       type: this.config.transport, // 'http' | 'sse'
@@ -106,7 +126,17 @@ export class CustomMcpProvider implements McpProvider {
     };
   }
 
-  toCodexMcpConfig(_context: McpProviderContext): CodexHttpMcpServerConfig | null {
+  toCodexMcpConfig(_context: McpProviderContext): CodexMcpServerConfig | null {
+    if (this.config.transport === 'stdio') {
+      return {
+        type: 'stdio',
+        command: this.config.command ?? '',
+        ...(this.config.args && this.config.args.length > 0 ? { args: this.config.args } : {}),
+        ...(this.config.env && Object.keys(this.config.env).length > 0
+          ? { env: this.config.env }
+          : {}),
+      };
+    }
     // Codex 只支持 Streamable HTTP transport；SSE 协议不兼容，跳过（null = 不注入 Codex）。
     // Claude 侧走 toClaudeSdkConfig，支持 sse，不受此限制。
     if (this.config.transport === 'sse') return null;
@@ -126,17 +156,19 @@ export class CustomMcpProvider implements McpProvider {
       // Additionally percent-encode backslashes: URL.href preserves them in
       // query/fragment, but TOML treats backslash as an escape char inside
       // quoted strings, which would corrupt the generated -c override.
-      url: new URL(this.config.url).href.replace(/\\/g, '%5C'),
+      url: new URL(this.config.url ?? '').href.replace(/\\/g, '%5C'),
       ...(useBearer ? { bearerTokenEnvVar: tokenEnvVar(this.config.id) } : {}),
       ...(Object.keys(envHttpHeaders).length > 0 ? { envHttpHeaders } : {}),
     };
   }
 
   getExtraEnv(_context: McpProviderContext): Record<string, string> | null {
+    // stdio 的 env 是用户自己填的本机命令参数，已经在 toCodexMcpConfig 里明文
+    // 直接返回，不走这条"敏感值→env var 引用"的间接层。
     // SSE MCPs are not registered in Codex (toCodexMcpConfig returns null), so
     // neither their token nor their custom headers should be injected into the
     // Codex app-server environment.
-    if (this.config.transport === 'sse') return null;
+    if (this.config.transport === 'stdio' || this.config.transport === 'sse') return null;
     const headers = this.config.headers ?? {};
     const token = this.tokenReader(this.config.id);
     const env: Record<string, string> = {};
