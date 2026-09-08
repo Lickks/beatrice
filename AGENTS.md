@@ -3,6 +3,19 @@
 > 产品名：**Beatrice**。桌面客户端目录：**`client/`**（Cindy 开源桌面 fork，不含 Android / iOS）。
 > 对用户口头一律称 Beatrice；路径/包名里的 Cindy 是上游与工程标识。
 
+协作方式、提交规范、这台机器的形态见全局约定 `~/.claude/CLAUDE.md`，本文件只写 Beatrice 特有的。
+
+## Beatrice 已上线，有真实用户在用
+
+开发工作本身就跑在 Beatrice 上，平台已经有不少人在用。下列几类一律按「线上有人」判，不能只看代码是否干净：
+
+- 数据库 schema 变更、本地 SQLite migration —— 必须自带从旧版数据的迁移
+- 插件、凭证、登录态、已保存偏好 —— 升级后用户什么都不做就应该照旧可用，不得要求重装 / 重新授权
+- 跨端 wire protocol、device-link —— 新旧客户端会共存
+- 发版前的验证得实打实，不能拿「本地能跑」代替
+
+有疑虑的破坏性改动先停下来问，不要自己拍板。
+
 ## 仓库地图（先认路）
 
 | 路径 | 职责 |
@@ -22,6 +35,7 @@
 | `scripts/smoke/` | 仓库级 smoke / e2e，`smoke_mvp_all` 是总闸 |
 | `scripts/migrate/` | 一次性数据迁移脚本，默认 dry-run |
 | `data/` | 本地运行数据（gitignore），勿把真实 token 提交进 git |
+| `交付物/` | 给业务负责人的对外材料。**产出目录，不是工作输入**——查现状、找设计依据时跳过它，事实源是 `docs/` 和代码。只有用户点名要改里面某份文件时才动 |
 
 ## 按需必读（改到对应领域前先读）
 
@@ -32,7 +46,7 @@
 | 客户端 / 服务端发版 | [`docs/release/发版说明.md`](docs/release/发版说明.md)，打包前先写 [`CHANGELOG.md`](CHANGELOG.md) 并 commit |
 | 接入上游 Cindy 改动 | [`docs/guides/Cindy上游接入手册.md`](docs/guides/Cindy上游接入手册.md)，门禁在 `scripts/upstream_gate.py`，成规模的接入交给 `sync-intake` 子 agent |
 | 本地 lab 起停 | [`docs/guides/开发手册-本地启动.md`](docs/guides/开发手册-本地启动.md) |
-| 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR |
+| 频道、数字员工（多人多 agent 协作） | [`CONTEXT.md`](CONTEXT.md)，**行为以 `.buzz-upstream/` 的 Buzz 为准**，偏离要记 ADR。回答任何这类设计问题前，先起 Explore 子 agent 去 `.buzz-upstream/` 查证，要**文件路径 + 行号 + 关键代码**，不接受泛泛描述；能照抄 Buzz 的直接照抄，只有我们和 Buzz 不一样的地方才值得拿去问用户 |
 
 ## 两条发版硬约束
 
@@ -45,83 +59,30 @@
 
 改完服务端目录结构，至少 grep 一遍：`awb_server`、`awb_cp`、`awb_node`、`awb_common`、`admin-ui`、`server/cli`、`python -m awb`。
 
-**测试「跳过」不等于「通过」。** 判活条件写错会让整套用例静默 skip，里面烂掉多久都没人知道——重构后如果某套集成测试从头到尾没报错也没跑过，先确认它是真的不满足条件，还是判活的路径本身算错了。
+## 在哪跑：Beatrice 的本机环境
 
-## 先方案，后动手（强制）
+远程 / 本机的分工、内存约束、`git stash` 禁令见全局约定，这里只记 Beatrice 特有的。
 
-**只有用户明确要求动手时，才开始写代码 / 改仓库。否则先给方案，等拍板。** 这是硬闸门，优先级高于「需求已经够清楚」「改起来很快」。
-
-命中下列才允许改文件、跑改状态的命令、提交：
-
-- 直接下令：`做` / `改` / `修` / `实现` / `落地` / `写代码` / `动手` / `开干` / `按这个做`
-- 对已给方案拍板：`按方案做` / `用 A` / `就这个` / `可以，动手` / `批准`
-- 范围锁死的修补令：`把 X 改成 Y` / `修这个 bug`
-
-没有动手令时只输出方案，**不要** `Edit` / `Write`、不要「顺手先改一版」。需求讨论、选型、架构、复盘，以及 `怎么做` / `帮我看看` / `评估一下` / `能不能` / `要不要`，都属于要先给方案。给方案前可以读代码、搜仓库、跑只读检查；禁止把「先探路」做成「先落地」。
-
-### 方案怎么写
-
-**先说人话，再谈代码。** 开头一两句白话讲清「现在会发生什么、为什么、改完变成什么样」，让不看代码也能拍板。代码里的名字只在需要定位时出现，非用不可时后面跟一句人话翻译。简洁但看不懂，等于没给方案。
-
-短、能拍板即可，不写实施清单。只讲四件事：**方案**（有分叉给推荐项）、**改动范围**（粗粒度到客户端/服务端/数据库，不列文件函数）、**对现有功能的影响**、**预期效果**。末尾等拍板。
-
-### 动手之后
-
-按选定方案改。中途发现方案要改，停下来同步，不要默默换方案继续写。做完用能验收的话说清楚：**改了什么**（用户可见结果）、**如何验证**（具体步骤；验证麻烦时直接给可复制的提示词、测试数据或操作路径）。
-
-## 完成即提交（强制）
-
-**做完一块可验收的改动后及时 `git commit`，不要攒一堆未提交 diff 继续往下改。**
-
-- 直接提在主分支 `Beatrice`，不开任务分支；用户明确要求才开
-- 触发：功能闭环可用、bug 修完并验证、或用户说「提交」
-- 粒度：一个逻辑单元一次 commit
-- 未要求 push 就只 commit；不要顺手 force-push / 改历史
-- 提交前自检：相关 smoke/手测过、无关文件别塞进 commit
-
-## Git Commit 语言（强制 · 覆盖英文默认）
-
-**所有 commit 的可读说明必须用中文。** 优先级高于 agent 训练里的英文 conventional commit 习惯。
-
-- subject 说明段必须中文：`type(scope): 中文说明改了什么`
-- 有 body 时 body 必须中文，写清改了什么、为什么改
-- 允许英文保留：`type`/`scope`、路径、API/类名/符号、模型名、专有名词
-- 用户说「提交」时直接按中文写，不要先写英文再翻译
-
-```text
-# 正确
-fix(client): 同步 AWB 1M 上下文圆环子模块
-
-AWB 圆环改用 Server catalog 窗口，修复 deepseek-v4-flash 显示 200K。
-
-# 错误（禁止）
-fix(client): bump submodule for AWB 1M context ring
-```
-
-`git commit` 前自检：subject 冒号后有中文吗？body 以中文叙述为主吗？整段能被当成英文开源项目默认 message → 重写。
-
-## 移除而非打补丁（强制）
-
-**方案/行为改变后，旧的说法、注释、文档条目必须直接删除，不要保留并标注「改成 xxx / 已修复 / 已废弃」。**
-
-- 改了功能 → 连同相关注释、文档章节、清单条目一起删，不留新旧并存
-- 条目一旦完成或不再成立，直接删掉，不标「已修复」占位
-- 禁止 `以前是 X，现在是 Y` / `已改为` / `（已废弃，见新方案）` 这类残留
-- 文档保持「现状即事实」，不要留历史叙事
-
-## 在哪跑：代码在远程，跑起来的东西都在本机（强制）
-
-- **代码改在远程**（Linux，你的 `Bash` 工具在这里）
-- **要跑起来的东西都在用户本机 Windows**（`D:\Document\项目管理系统\beatrice`，`host_exec` 通到这里）：Beatrice 桌面客户端，以及 lab 的四个 Docker 容器——CP `8788`、执行节点 `8789`/`8790`、MySQL `3306`。**远程没装 docker**
-- **两台机器文件系统不互通**，远程改完必须 push，本机 pull 之后才验得了
-
-远程只能验单文件/单包 typecheck、Python 单测、纯逻辑推演。**其余一律 push + 本机拉取后验**：桌面 UI、渲染进程、打包产物、Windows 路径/进程，Server 行为和 admin-ui 也一样——lab 在本机，不在远程。
+- 本机仓库路径 `D:\Document\项目管理系统\beatrice`；桌面客户端和 lab 的四个 Docker 容器都在本机——CP `8788`、执行节点 `8789`/`8790`、MySQL `3306`
+- 远程只能验单文件/单包 typecheck、Python 单测、纯逻辑推演。**其余一律 push + 本机拉取后验**：桌面 UI、渲染进程、打包产物、Windows 路径/进程，Server 行为和 admin-ui 也一样——lab 在本机，不在远程
 
 **禁止在 Server 上起 Electron。** 不要在远程工作区跑 `pnpm --filter desktop run dev`、`electron-forge start`、`npx electron .` 或任何拉起桌面客户端的命令。客户端是 Windows 应用，远程是无显示器的 Linux：起不来，起来了也不是用户要验的那个环境，只会白白吃掉内存并留下垃圾。
 
-**禁止全量 typecheck**（`pnpm -r typecheck`、整仓 `tsc --noEmit` 等）：本机内存不够，只针对改动文件 / 单个包跑。`pnpm --filter desktop typecheck` 单跑也不轻（实测峰值 5.5 GB，堆上限 8 GB），多个会话撞在一起会 OOM，V8 `abort()` 会往当前目录（也就是仓库里）写 4.7 GB core dump。所以：非必要不跑 desktop 全包 typecheck，跑之前先 `ps aux | grep tsc` 看有没有别人在跑；仓库里发现 `core.<数字>` 直接删（没装 gdb，留着也读不了）。
+`pnpm --filter desktop typecheck` 单跑实测峰值 5.5 GB、堆上限 8 GB，非必要不跑 desktop 全包。全量单测（`pnpm test:unit`、`test-workspaces.mjs` 全包）一轮十分钟起，还会把该看的失败埋进既有失败里；跨 package、动构建 / schema / 协议，或发版打包前才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
 
-**同理，别为一个小改动跑全量单测**（`pnpm test:unit`、`test-workspaces.mjs` 全包）：desktop 全包一轮十分钟起，既拖时间，又把该看的失败埋进既有失败里。正确做法是 `grep` 出直接引用改动符号的测试文件，只跑这几个。跨 package、动构建 / schema / 协议，或发版打包前，才跑全量。细则见 `client/docs/dev-rules/development-workflow.md`。
+### Server 测试怎么跑
+
+`server/tests/` 一个入口，`cd server && python -m pytest`。远程没有 MySQL / Docker / 起着的执行节点，但**排除 8 个依赖外部服务的文件后其余可以整跑**，十几秒跑完，够当结构性改动的回归网：
+
+```bash
+cd server && python -m pytest -q -p no:cacheprovider \
+  --ignore=tests/test_admin_isolation.py --ignore=tests/test_fs_rename.py \
+  --ignore=tests/test_control_store_mysql.py --ignore=tests/test_server_download.py \
+  --ignore=tests/test_workspace_exec.py --ignore=tests/test_resume_and_compact.py \
+  --ignore=tests/test_workspace_delete.py --ignore=tests/test_mysql_config.py
+```
+
+小改动只跑 `grep` 出的相关文件；动结构 / 改 import / 拆包先 `--collect-only` 验所有 import，再按上面的排除清单跑全量——这类回归靠 grep 找不全。
 
 ### 改动同步到本机
 
@@ -131,9 +92,7 @@ fix(client): bump submodule for AWB 1M context ring
 git fetch origin && git checkout Beatrice && git pull --ff-only origin Beatrice
 ```
 
-- 本机 node / pnpm / python / docker 和依赖都装好了，拉完直接能构建、起 dev、起 lab
-- 本机有未提交改动导致 `pull` 失败 → **停下来问用户**，不要 `reset --hard` / `stash` / 强拉
-- 本机验完要改 → 回远程改、commit push、本机再 pull；不要直接在用户机器上改代码
+本机 node / pnpm / python / docker 和依赖都装好了，拉完直接能构建、起 dev、起 lab。
 
 ### 起开发版：必须与发行版完全隔离
 
