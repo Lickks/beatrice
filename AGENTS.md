@@ -171,6 +171,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 **AWB 会话对应上游的「本地会话」，不是「远程会话」（强制）。** agent 跑在 Server 上，工作区、附件、agent 配置目录（`.claude/` `.codex/` `.agents/`）、文件读写全在 Server，那就是 AWB 会话的「本机」；桌面端只是 UI。`remoteHostId === 'awb'` 是传输标识，不代表另一台远程机器。
 
 - 上游为 remote host（SSH）加的限制**默认不适用于 AWB**，接进来前先问「上游本地会不会这样」。典型反例：上游对远程会话一律拒收本机文件附件（`REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED`），而 AWB 已有把附件上传进工作区的完整链路，照搬会把能用的功能拦掉
+- **Beatrice 没有「本地项目」这个东西，产品模式下只有 AWB / SSH 两种。** 桌面 `file-browser`（`main/file-browser/index.ts`）表面是三路由：AWB → SSH remote → 本机磁盘直接 spawn 打包的 `rg`，但第三路在产品模式下不可达——`AWB_PRODUCT_MODE=1` 时唯一能选本机文件夹的入口（`CCAgentSidebarUpper.tsx` 的目录选择器）只是把选中的本机目录整体 zip 上传成 AWB 工作区，之后这个会话的 `workdir`/`remoteHostId` 照样是 AWB 口径。本机磁盘直查 + 打包 rg 那条路是上游 Cindy 遗留的死代码，不要拿它当「Beatrice 有本地项目搜索」的例子
 - 本机文件进 AWB 会话的正确姿势：先上传到工作区 `uploads/`，之后一律按「Server 上的本地文件」对待
 - AWB 会话模型/来源来自 Server catalog（`awb-server` 合成 ProviderView），**按引擎分桶**，不要用本机供应商空目录挡发送/选模型
 - 切模型：只落本地 sessions 表，下次 spawn / send 的 createOpts 带上，不要调 `maker.setModel`

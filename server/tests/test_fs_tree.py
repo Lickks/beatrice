@@ -73,6 +73,28 @@ class FsTreeTests(unittest.TestCase):
             self.assertEqual(len(res["items"]), 5)
             self.assertTrue(res["truncated"])
 
+    def test_empty_dir_survives(self) -> None:
+        """`fd --type d` reports directories directly, so an empty one still
+        shows up — unlike a files-only walk (e.g. `rg --files`), which would
+        never see a directory with nothing in it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "empty").mkdir()
+            paths = {item["relPath"] for item in fsmod.fs_tree(root, cap=2000)["items"]}
+            self.assertIn("empty", paths)
+
+    def test_gitignored_file_still_shown(self) -> None:
+        """The file tree shows the workspace as it actually is, not a search
+        index — `.gitignore` must not hide anything from it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".gitignore").write_text("generated/\n", encoding="utf-8")
+            (root / "generated").mkdir()
+            (root / "generated" / "out.js").write_text("x", encoding="utf-8")
+            paths = {item["relPath"] for item in fsmod.fs_tree(root, cap=2000)["items"]}
+            self.assertIn("generated", paths)
+            self.assertIn("generated/out.js", paths)
+
     def test_missing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

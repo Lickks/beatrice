@@ -613,6 +613,63 @@ FS_TREE_MAX_ITEMS = 2000
 FS_TREE_MAX_DEPTH = 12
 
 
+def _fd_bin() -> str:
+    """`fdfind` from PATH (Debian/Ubuntu package name for `fd`); env var escape hatch."""
+    return os.environ.get("AWB_FD_BIN") or "fdfind"
+
+
+def _fd_command(
+    target: Path,
+    *,
+    kind: str,
+    max_depth: int,
+    hidden: bool,
+    extra_excludes: tuple[str, ...] = (),
+) -> list[str]:
+    """argv for one `fd` walk rooted at ``target``. ``kind`` is ``"d"`` or ``"f"``."""
+    argv = [
+        _fd_bin(),
+        "--type",
+        kind,
+        "--no-ignore",  # workspace tree shows gitignored content too, like fs_list
+        "--max-depth",
+        str(max_depth),
+        "--print0",
+    ]
+    if hidden:
+        argv.append("--hidden")
+    for name in sorted(FS_TREE_IGNORE_DIRS):
+        argv += ["--exclude", name]
+    for name in extra_excludes:
+        argv += ["--exclude", name]
+    argv += [".", str(target)]
+    return argv
+
+
+def _fd_run(argv: list[str], *, cwd: Path, uid: int | None, gid: int | None) -> list[str]:
+    """Run one `fd` invocation, return non-empty NUL-separated stdout entries."""
+    try:
+        proc = subprocess.run(
+            argv,
+            cwd=str(cwd),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            preexec_fn=drop_privileges_preexec(uid, gid),
+            timeout=FS_GREP_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError as e:
+        raise FsError("fd not installed on this node", "fs_tree_unavailable") from e
+    except subprocess.TimeoutExpired:
+        return []
+    if proc.returncode not in (0, 1):
+        raise FsError(
+            proc.stderr.decode("utf-8", "replace").strip() or "fd failed",
+            "fs_tree_failed",
+        )
+    raw = proc.stdout.decode("utf-8", "replace")
+    return [p for p in raw.split("\0") if p]
+
+
 def fs_tree(
     root: Path,
     *,
@@ -620,12 +677,21 @@ def fs_tree(
     cap: int = FS_TREE_MAX_ITEMS,
     max_depth: int = FS_TREE_MAX_DEPTH,
     personal_root: Path | str | None = None,
+    uid: int | None = None,
+    gid: int | None = None,
 ) -> dict[str, Any]:
-    """One-shot BFS listing for desktop @ / RSB (avoids N× fs_list RTT).
+    """One-shot workspace walk for desktop @ / RSB, backed by `fd`.
 
     Returns flattened ``items`` with ``type`` ``file``|``dir`` and posix
     ``relPath``. Dot dirs/files are skipped except
-    :data:`FS_TREE_VISIBLE_DOT_DIRS`.
+    :data:`FS_TREE_VISIBLE_DOT_DIRS`, whose contents are walked separately with
+    ``--hidden`` (the main walk runs without it, so `fd` never wastes time
+    descending into unrelated dot dirs like ``.idea``/``.vscode``).
+
+    `fd` runs in parallel and prunes ignored dirs at the traversal level (never
+    descends into them), unlike the previous single-threaded `os.scandir` BFS.
+    Results are sorted shallowest-first before truncation so a large workspace
+    loses deep entries first, matching the old BFS truncation order.
     """
     start = resolve_under(root, rel or "")
     if personal_root is not None:
@@ -641,60 +707,58 @@ def fs_tree(
         return {"path": rel or "", "items": [], "truncated": True}
 
     base = start.resolve()
-    items: list[dict[str, str]] = []
-    truncated = False
-    # queue: (abs_dir, rel_posix, depth)
     start_rel = (rel or "").replace("\\", "/").strip("/")
-    queue: list[tuple[Path, str, int]] = [(base, start_rel, 0)]
 
-    while queue and len(items) < max_items:
-        cur_abs, cur_rel, depth = queue.pop(0)
+    _TYPE_NAMES = {"d": "dir", "f": "file"}
+
+    def _to_items(kind: str, paths: list[str]) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        for p in paths:
+            try:
+                child_rel = Path(p).resolve().relative_to(base).as_posix()
+            except (OSError, ValueError):
+                continue
+            if personal_root is not None and is_under_operator_state(Path(p), personal_root):
+                continue
+            name = child_rel.rsplit("/", 1)[-1]
+            full_rel = f"{start_rel}/{child_rel}" if start_rel else child_rel
+            out.append({"type": _TYPE_NAMES[kind], "name": name, "relPath": full_rel})
+        return out
+
+    items: list[dict[str, str]] = []
+    items += _to_items("d", _fd_run(_fd_command(base, kind="d", max_depth=depth_limit, hidden=False), cwd=base, uid=uid, gid=gid))
+    items += _to_items("f", _fd_run(_fd_command(base, kind="f", max_depth=depth_limit, hidden=False), cwd=base, uid=uid, gid=gid))
+
+    # Visible dot dirs (.claude/.codex/.agents) are walked separately with
+    # --hidden, scoped to their own subtree so the main walk stays clean.
+    for dot_name in sorted(FS_TREE_VISIBLE_DOT_DIRS):
+        dot_dir = base / dot_name
         try:
-            entries = sorted(os.scandir(cur_abs), key=lambda e: e.name.lower())
+            if not dot_dir.is_dir():
+                continue
         except OSError:
             continue
-        for ent in entries:
-            if len(items) >= max_items:
-                truncated = True
-                break
-            name = ent.name
-            if name.startswith(".") and name not in FS_TREE_VISIBLE_DOT_DIRS:
-                continue
-            if personal_root is not None:
-                try:
-                    child_abs_check = Path(ent.path).resolve()
-                except OSError:
-                    child_abs_check = Path(ent.path)
-                if is_under_operator_state(child_abs_check, personal_root):
-                    continue
-            child_rel = f"{cur_rel}/{name}" if cur_rel else name
-            try:
-                is_dir = ent.is_dir(follow_symlinks=False)
-            except OSError:
-                continue
-            if is_dir:
-                if name in FS_TREE_IGNORE_DIRS:
-                    continue
-                items.append({"type": "dir", "name": name, "relPath": child_rel})
-                if depth < depth_limit:
-                    try:
-                        child_abs = Path(ent.path).resolve()
-                        child_abs.relative_to(base)
-                    except (OSError, ValueError):
-                        continue
-                    queue.append((child_abs, child_rel, depth + 1))
-                else:
-                    truncated = True
-            else:
-                try:
-                    if ent.is_symlink():
-                        continue
-                except OSError:
-                    continue
-                items.append({"type": "file", "name": name, "relPath": child_rel})
+        items.append({"type": "dir", "name": dot_name, "relPath": f"{start_rel}/{dot_name}" if start_rel else dot_name})
+        sub_depth = depth_limit - 1
+        if sub_depth <= 0:
+            continue
+        for kind in ("d", "f"):
+            items += _to_items(
+                kind,
+                _fd_run(
+                    _fd_command(dot_dir, kind=kind, max_depth=sub_depth, hidden=True),
+                    cwd=dot_dir,
+                    uid=uid,
+                    gid=gid,
+                ),
+            )
 
-    if len(items) >= max_items and queue:
-        truncated = True
+    # Shallowest-first so truncation drops deep entries before top-level ones —
+    # matches the old level-by-level BFS's truncation order.
+    items.sort(key=lambda it: (it["relPath"].count("/"), it["relPath"]))
+    truncated = len(items) > max_items
+    if truncated:
+        items = items[:max_items]
     return {"path": rel or "", "items": items, "truncated": truncated}
 
 

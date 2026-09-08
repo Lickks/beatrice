@@ -622,6 +622,7 @@ class RpcRouter:
         rel = str(params.get("path") or "")
         cap = params.get("cap")
         max_depth = params.get("max_depth")
+        uid, gid = self._owner_ids(ctx)
         try:
             return fsmod.fs_tree(
                 root,
@@ -631,6 +632,8 @@ class RpcRouter:
                 if max_depth is not None
                 else fsmod.FS_TREE_MAX_DEPTH,
                 personal_root=Path(ctx.operator.personal_root) if ctx.operator else None,
+                uid=uid,
+                gid=gid,
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e
