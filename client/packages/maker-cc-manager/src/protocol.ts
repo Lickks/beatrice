@@ -234,6 +234,14 @@ export const METHODS = {
   MCP_PROXY: 'mcpProxy/call',
 
   /**
+   * 用户自定义本机 MCP 的原样字节隧道入口(见 {@link McpStreamParams})。调用方
+   * 同样是节点上的纯壳,但这条通道只搬运一行行原始 MCP JSON-RPC 消息,不解释
+   * 语义 —— 因为壳这次代理的不是 Beatrice 自己写的固定几个能力,是用户随便配
+   * 的任意本机命令,协议里用了什么消息类型壳无从预判,只能整条搬。
+   */
+  MCP_STREAM: 'mcpStream/call',
+
+  /**
    * 只登记回连路由的 attach —— 给「agent 不跑在本 daemon 上」的会话用。
    *
    * `session/attach` 要求 registry 里有一个由 query/start 建出来的 SDK 会话;
@@ -308,6 +316,12 @@ export const SERVER_METHODS = {
    * daemon 全程不解释 payload。
    */
   MCP_PROXY: 'mcpProxy/call',
+  /**
+   * 用户自定义本机 MCP 的原样字节隧道 —— daemon 原样转给 desktop, desktop
+   * 真正 spawn 用户配置的本机命令, push 写子进程 stdin、pull 读子进程 stdout
+   * 的下一行。daemon 全程不解释内容。
+   */
+  MCP_STREAM: 'mcpStream/call',
 } as const;
 
 export type ServerMethodName = (typeof SERVER_METHODS)[keyof typeof SERVER_METHODS];
@@ -761,6 +775,66 @@ export type McpProxyResult =
         | 'CALL_FAILED';
       message: string;
     };
+
+/**
+ * 原样字节隧道(用户自定义本机 MCP 专用)。与 {@link McpProxyOp} 的
+ * listTools/callTool 语义转发不同 —— 这里 daemon 和纯壳都不解释内容,只搬运
+ * MCP 协议原始的一行 JSON-RPC 消息,换来完整协议保真度(resources、
+ * notifications、sampling 等 tools/list、tools/call 之外的消息都能passthrough),
+ * 代价是节点侧多一跳"长轮询"而不是真正的推送 —— 这条通道复用已经验证过的
+ * mcpProxy/call 请求-响应转发机制(forwardToDesktop),不新增连接方向。
+ *
+ * push:纯壳把从 stdin 读到的一整行转给桌面,写进真实子进程的 stdin。
+ * pull:纯壳长轮询式地问"子进程的 stdout 有新的一行吗",没有就等到超时——
+ * 超时不算错误, 纯壳立刻重新 pull, 对上层看起来就是持续在线的推送。
+ */
+export type McpStreamOp = 'push' | 'pull';
+
+export interface McpStreamParams {
+  sessionId: string;
+  /** 用户自定义本机 MCP 的 id。 */
+  server: string;
+  op: McpStreamOp;
+  /** push 专属:一整行 MCP JSON-RPC 消息(不含末尾换行符)。 */
+  line?: string;
+}
+
+export type McpStreamResult =
+  | { ok: true; op: 'push' }
+  /** line === null 表示长轮询超时、没有新数据 —— 不是错误,调用方应立即重新 pull。 */
+  | { ok: true; op: 'pull'; line: string | null }
+  | {
+      ok: false;
+      errorCode:
+        /** 桌面没连上 / 没注册处理器 / daemon socket 不可用。 */
+        | 'HOST_NOT_READY'
+        /** 桌面在, 但这个能力当前是关的。 */
+        | 'CAPABILITY_DISABLED'
+        /** 真实子进程已经退出(崩溃或正常退出)—— 会话结束, 纯壳应据此退出。 */
+        | 'STREAM_CLOSED'
+        /** 桌面执行时抛了(比如 spawn 失败)。 */
+        | 'CALL_FAILED';
+      message: string;
+    };
+
+/** push 应该很快(只是写一次子进程 stdin)。 */
+export const MCP_STREAM_PUSH_TIMEOUT_MS = 10_000;
+/**
+ * pull 是长轮询,真实子进程可能正在处理一次耗时的 tool call —— 超时不代表
+ * 出错,只代表"这一轮没等到,你再来一次",所以给一个适中的值:太短会让重试
+ * 过于频繁,太长会让"子进程已经没了"这种情况迟迟发现不了。
+ */
+export const MCP_STREAM_PULL_TIMEOUT_MS = 60_000;
+export const MCP_STREAM_PUSH_FORWARD_TIMEOUT_MS = 15_000;
+export const MCP_STREAM_PULL_FORWARD_TIMEOUT_MS = 65_000;
+
+export function mcpStreamDesktopTimeoutMs(op: McpStreamOp): number {
+  return op === 'push' ? MCP_STREAM_PUSH_TIMEOUT_MS : MCP_STREAM_PULL_TIMEOUT_MS;
+}
+
+export function mcpStreamForwardTimeoutMs(op: McpStreamOp): number {
+  return op === 'push' ? MCP_STREAM_PUSH_FORWARD_TIMEOUT_MS : MCP_STREAM_PULL_FORWARD_TIMEOUT_MS;
+}
 
 export interface IssueSubmitParams {
   sessionId: string;

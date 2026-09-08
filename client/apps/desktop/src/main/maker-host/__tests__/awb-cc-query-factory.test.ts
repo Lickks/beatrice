@@ -191,4 +191,23 @@ describe('openAwbCcQueryFactory', () => {
       expect(Object.keys(servers)).toContain('beatrice_issue');
     }
   });
+
+  it('用户自定义本机 MCP(stdio)被改写成代理 bundle 调用,不是原始命令直接交给执行节点', async () => {
+    const { setAwbCustomStdioMcpIds } = await import('../awb-cc.js');
+    setAwbCustomStdioMcpIds(() => ['blender']);
+    try {
+      const startParams = await openSession('awb://myws', '/data/operators/marcus/workspaces/myws');
+      const entry = (startParams.mcpServers ?? {}).blender as
+        | { type?: string; command?: string; args?: string[] }
+        | undefined;
+      expect(entry).toEqual({
+        type: 'stdio',
+        command: 'node',
+        args: ['/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs', '--server', 'blender'],
+      });
+    } finally {
+      // 不泄漏给同一个 test worker 里的其它用例。
+      setAwbCustomStdioMcpIds(() => []);
+    }
+  });
 });

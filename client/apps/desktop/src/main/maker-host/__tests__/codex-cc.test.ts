@@ -17,6 +17,8 @@ const isProxyEnabledMock = vi.fn(
   (_server: string, _opts: { sessionId: string; workingDir: string; agentKind: string; remoteHostId: string | undefined }) => true,
 );
 const disposeProxySessionMock = vi.fn();
+/** 默认没有用户自定义的本机 stdio MCP —— 各用例按需 mockReturnValue 覆盖。 */
+const listCustomStdioMcpIdsMock = vi.fn((): string[] => []);
 
 /** cc-mgr daemon 会给出的那份回连 env(含继承项 + 两个坐标)。 */
 const CALLBACK_ENV = {
@@ -43,6 +45,7 @@ vi.mock('../awb-cc.js', () => ({
     'beatrice_helper',
     'beatrice_docs',
   ],
+  listAwbCustomStdioMcpIds: listCustomStdioMcpIdsMock,
   requireAwbClient: () => ({ rpc: rpcMock }),
 }));
 
@@ -69,6 +72,8 @@ beforeEach(() => {
   disposeProxySessionMock.mockClear();
   isProxyEnabledMock.mockClear();
   isProxyEnabledMock.mockReturnValue(true);
+  listCustomStdioMcpIdsMock.mockClear();
+  listCustomStdioMcpIdsMock.mockReturnValue([]);
   openCallbackBridgeMock.mockReset();
   openCallbackBridgeMock.mockResolvedValue({
     env: CALLBACK_ENV,
@@ -153,6 +158,28 @@ describe('buildAwbCodexMcpServersConfig', () => {
       '--server',
       'beatrice_docs',
     ]);
+  });
+
+  it('用户自定义本机 MCP(stdio)同样走代理 bundle, 不是原始命令', async () => {
+    listCustomStdioMcpIdsMock.mockReturnValue(['blender']);
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
+    expect(serversOf(out)).toContain('blender');
+    // 不是用户填的 uvx / blender-mcp 之类的原始命令 —— 执行节点摸不到用户的 Blender。
+    expect(out['mcp_servers.blender.command']).toBe('node');
+    expect(out['mcp_servers.blender.args']).toEqual([
+      '/opt/awb/cc-mgr/beatrice-mcp-proxy.cjs',
+      '--server',
+      'blender',
+    ]);
+    expect(out['mcp_servers.blender.env']).toEqual(CALLBACK_ENV);
+  });
+
+  it('拿不到回连 env 时用户自定义本机 MCP 也不下发 —— 同样是必失败的工具', async () => {
+    listCustomStdioMcpIdsMock.mockReturnValue(['blender']);
+    const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
+    const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: null });
+    expect(serversOf(out)).not.toContain('blender');
   });
 
   it('拿不到回连 env 时只剩 beatrice_ssh —— 不留必失败的工具', async () => {

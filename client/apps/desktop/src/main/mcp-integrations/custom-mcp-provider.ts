@@ -97,6 +97,11 @@ export class CustomMcpProvider implements McpProvider {
     this.tokenReader = tokenReader;
   }
 
+  /** 供装配层按 transport 筛选(比如挑出 stdio 类型去接 AWB 字节隧道),不用为此另建一份名单。 */
+  get transport(): CustomMcpConfig['transport'] {
+    return this.config.transport;
+  }
+
   /** 合成 Claude 端使用的 headers(用户 headers + 可选 Bearer)。 */
   private buildHeaders(): Record<string, string> | undefined {
     const headers: Record<string, string> = { ...this.config.headers };

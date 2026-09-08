@@ -173,6 +173,9 @@ import {
 } from '../mcp-integrations/custom-mcp-registry.js';
 import { cleanupComputerDriverSession } from '../mcp-integrations/computer.js';
 import { setDesktopMcpProxyProviderResolver } from '../mcp-integrations/desktopMcpProxy.js';
+import { setCustomStdioMcpResolver } from '../mcp-integrations/customMcpStream.js';
+import { CustomMcpProvider } from '../mcp-integrations/custom-mcp-provider.js';
+import { setAwbCustomStdioMcpIds } from './awb-cc.js';
 import { createPluginRegistry, resetPluginRegistry } from './plugins/index.js';
 import {
   getActiveCodexBridgeServerNames,
@@ -1014,6 +1017,33 @@ export function getMaker(): Maker {
         ? (provider as LiziMcpProvider)
         : undefined;
     });
+    // AWB/SSH 会话里用户自定义的本机命令(stdio)类型 MCP:同一份 claudeMcpProviders
+    // 数组按 transport 筛出来的 CustomMcpProvider 既是"这个 id 存在"的事实源
+    // (awb-cc.ts 的 listAwbCustomStdioMcpIds),也是"真正该 spawn 什么命令"的
+    // 事实源(customMcpStream.ts 的 resolver)——两处读同一个数组、同一次刷新,
+    // 不会漂。dummy context 里的字段对 stdio 分支的 toClaudeSdkConfig 未使用。
+    const findStdioCustomMcpProvider = (name: string): CustomMcpProvider | undefined =>
+      claudeMcpProviders.find(
+        (candidate): candidate is CustomMcpProvider =>
+          candidate instanceof CustomMcpProvider && candidate.name === name && candidate.transport === 'stdio',
+      );
+    setCustomStdioMcpResolver((name) => {
+      const provider = findStdioCustomMcpProvider(name);
+      if (!provider) return undefined;
+      const cfg = provider.toClaudeSdkConfig({ agentKind: 'claude-code', workingDir: '' }) as
+        | { type?: string; command?: string; args?: string[]; env?: Record<string, string> }
+        | null;
+      if (!cfg || cfg.type !== 'stdio' || typeof cfg.command !== 'string') return undefined;
+      return { command: cfg.command, args: cfg.args, env: cfg.env };
+    });
+    setAwbCustomStdioMcpIds(() =>
+      claudeMcpProviders
+        .filter(
+          (candidate): candidate is CustomMcpProvider =>
+            candidate instanceof CustomMcpProvider && candidate.transport === 'stdio',
+        )
+        .map((provider) => provider.name),
+    );
     // agent Bash 命令的全局并发闸门(跨所有本地 cc session / worker / subagent 共享)。
     // 上限每次准入判断现读设置文件,热更即刻生效;默认 0 = 不限 = 不排队。
     const commandConcurrencyGate = createCommandConcurrencyGate({

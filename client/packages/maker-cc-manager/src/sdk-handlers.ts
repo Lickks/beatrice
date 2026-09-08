@@ -17,10 +17,13 @@ import {
   NOTIFICATIONS,
   SERVER_METHODS,
   mcpProxyDesktopTimeoutMs,
+  mcpStreamDesktopTimeoutMs,
   type IssueSubmitParams,
   type IssueSubmitResult,
   type McpProxyParams,
   type McpProxyResult,
+  type McpStreamParams,
+  type McpStreamResult,
   type ClientReplacedNotification,
   type QueryContextUsageNotification,
   type QueryApplyFlagSettingsParams,
@@ -475,6 +478,26 @@ export function wireSdkHandlers(server: ManagerServer, registry: SessionRegistry
       mcpProxyDesktopTimeoutMs(op),
       'Beatrice 桌面端未连接到本会话,无法操作你电脑上的浏览器。',
     )) as McpProxyResult;
+  });
+  server.setHandler(METHODS.MCP_STREAM, async (params): Promise<McpStreamResult> => {
+    const p = (params ?? {}) as Partial<McpStreamParams>;
+    const sessionId = typeof p.sessionId === 'string' ? p.sessionId : '';
+    const mcpServer = typeof p.server === 'string' ? p.server : '';
+    const op = p.op === 'push' || p.op === 'pull' ? p.op : null;
+    if (!sessionId || !mcpServer || !op) {
+      return {
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: 'mcpStream/call missing sessionId / server / op',
+      };
+    }
+    return (await forwardToDesktop<McpStreamResult>(
+      sessionId,
+      SERVER_METHODS.MCP_STREAM,
+      { sessionId, server: mcpServer, op, ...(p.line !== undefined ? { line: p.line } : {}) } satisfies McpStreamParams,
+      mcpStreamDesktopTimeoutMs(op),
+      'Beatrice 桌面端未连接到本会话,无法操作你配置的本机 MCP。',
+    )) as McpStreamResult;
   });
   server.setHandler(METHODS.SESSION_LIST, sessionList);
   server.setHandler(METHODS.SESSION_KILL, sessionKill);

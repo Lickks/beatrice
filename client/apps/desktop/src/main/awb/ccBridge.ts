@@ -27,6 +27,8 @@ import type {
   IssueSubmitResult,
   McpProxyParams,
   McpProxyResult,
+  McpStreamParams,
+  McpStreamResult,
   OAuthRefreshParams,
   OAuthRefreshResult,
   QueryStartParams,
@@ -484,6 +486,7 @@ export async function openAwbCcCallbackBridge(opts: {
   sessionId: string;
   onIssueSubmit: (params: IssueSubmitParams) => Promise<IssueSubmitResult>;
   onMcpProxy: (params: McpProxyParams) => Promise<McpProxyResult>;
+  onMcpStream: (params: McpStreamParams) => Promise<McpStreamResult>;
 }): Promise<AwbCcCallbackBridgeHandle> {
   let disposed = false;
   let transport = await openAwbCcBridge();
@@ -516,6 +519,20 @@ export async function openAwbCcCallbackBridge(opts: {
           error: message,
         });
         return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpProxyResult;
+      }
+    });
+    client.setRequestHandler(SERVER_METHODS.MCP_STREAM, async (params) => {
+      const p = params as McpStreamParams;
+      try {
+        return await opts.onMcpStream(p);
+      } catch (err) {
+        const message = (err as Error)?.message ?? 'mcp stream handler threw';
+        log.warn('awb callback mcp stream handler threw', {
+          sessionId: p.sessionId,
+          server: p.server,
+          error: message,
+        });
+        return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpStreamResult;
       }
     });
   };
@@ -617,6 +634,11 @@ export async function openAwbCcManagerSession(opts: {
    * 进程内的同名 MCP server 真正执行 —— 浏览器和登录态都在用户这台电脑上。
    */
   onMcpProxy?: (params: McpProxyParams) => Promise<McpProxyResult>;
+  /**
+   * 节点上代理用户自定义本机 MCP 的壳收到 push 或 pull。桌面在这里真正 spawn
+   * 用户配置的本机命令,原样搬运字节 —— 见 mcp-integrations/customMcpStream.ts。
+   */
+  onMcpStream?: (params: McpStreamParams) => Promise<McpStreamResult>;
 }): Promise<AwbCcSessionHandle> {
   /**
    * 当前这条桥。断线重连会整条换掉(新 WebSocket + 新 RpcClient),所以后面
@@ -697,6 +719,28 @@ export async function openAwbCcManagerSession(opts: {
           error: message,
         });
         return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpProxyResult;
+      }
+    });
+
+    client.setRequestHandler(SERVER_METHODS.MCP_STREAM, async (params) => {
+      const p = params as McpStreamParams;
+      if (!opts.onMcpStream) {
+        return {
+          ok: false,
+          errorCode: 'HOST_NOT_READY',
+          message: 'no mcp stream handler registered',
+        } satisfies McpStreamResult;
+      }
+      try {
+        return await opts.onMcpStream(p);
+      } catch (err) {
+        const message = (err as Error)?.message ?? 'mcp stream handler threw';
+        log.warn('awb mcp stream handler threw', {
+          sessionId: p.sessionId,
+          server: p.server,
+          error: message,
+        });
+        return { ok: false, errorCode: 'CALL_FAILED', message } satisfies McpStreamResult;
       }
     });
 

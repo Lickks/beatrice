@@ -535,4 +535,30 @@ describe('sdk-handlers end-to-end', () => {
     });
     expect(usage).toMatchObject({ totalTokens: 42, model: 'm-context' });
   });
+
+  describe('mcpStream/call', () => {
+    it('rejects a request missing sessionId / server / op with a structured error', async () => {
+      expect(await ctx!.client.request('mcpStream/call', { sessionId: 's1', server: 'blender' })).toEqual({
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: expect.stringContaining('missing'),
+      });
+    });
+
+    // 本测试文件没有第二条"desktop"连接去 session/attach, 所以 forwardToDesktop
+    // 必然找不到 attached ctx —— 这条路径本身就是 MCP_PROXY 复用的同一段代码,
+    // 这里钉住的是 MCP_STREAM 走的是同一套"桌面没连上就结构化拒绝, 不挂起"行为。
+    it('returns HOST_NOT_READY (not a hang) when no desktop is attached', async () => {
+      const result = await ctx!.client.request('mcpStream/call', {
+        sessionId: 's1',
+        server: 'blender',
+        op: 'pull',
+      });
+      expect(result).toEqual({
+        ok: false,
+        errorCode: 'HOST_NOT_READY',
+        message: expect.any(String),
+      });
+    });
+  });
 });

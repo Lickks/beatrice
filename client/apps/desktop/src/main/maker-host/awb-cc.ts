@@ -58,6 +58,10 @@ import {
   handleDesktopMcpProxy,
   isDesktopMcpProxyEnabled,
 } from '../mcp-integrations/desktopMcpProxy.js';
+import {
+  disposeCustomMcpStreamSession,
+  handleDesktopMcpStream,
+} from '../mcp-integrations/customMcpStream.js';
 
 const log = createLogger('maker-host/awb-cc');
 
@@ -113,6 +117,24 @@ export const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
 ];
+
+let getAwbCustomStdioMcpIds: () => readonly string[] = () => [];
+
+/**
+ * 由 maker-host 注册 —— 当前 stdio 类型的自定义 MCP id 列表(从已刷新的
+ * CustomMcpProvider 数组按 transport 筛出来,和 setDesktopMcpProxyProviderResolver
+ * 同一个数据源、同一种接线方式)。这些 id 的 mcpServers 条目要在下面被改写成
+ * 回连型代理 bundle 调用,不能原样把用户填的本机命令交给执行节点——那边没有
+ * 用户的 Blender、没有用户配的任何本机应用。
+ */
+export function setAwbCustomStdioMcpIds(getter: () => readonly string[]): void {
+  getAwbCustomStdioMcpIds = getter;
+}
+
+/** codex-cc.ts 读同一份列表 —— 两个引擎必须看到完全相同的一组自定义本机 MCP。 */
+export function listAwbCustomStdioMcpIds(): readonly string[] {
+  return getAwbCustomStdioMcpIds();
+}
 
 /**
  * Exported for codex-cc.ts: codex's AWB glue needs the same `agent_capabilities`
@@ -504,6 +526,19 @@ export async function openAwbCcQueryFactory(opts: {
     makerMemoryEnabled: opts.makerMemoryEnabled === true,
   });
 
+  // 用户自定义的本机命令(stdio)类型 MCP:通用 provider 管线(buildMcpServers)
+  // 已经把它们的原始配置(真实 command/args/env)写进了 incomingMcp——那条配置
+  // 假设"运行在跟目标应用同一台机器上",原样交给执行节点会在容器里 spawn 一个
+  // 连不到用户任何东西的空进程。这里按 id 覆写成回连型代理 bundle 调用,和内置
+  // 七个能力走同一条通道,只是"配了就生效",不需要额外开关。
+  for (const id of getAwbCustomStdioMcpIds()) {
+    incomingMcp[id] = {
+      type: 'stdio',
+      command: BEATRICE_PROXY_NODE_BIN,
+      args: [BEATRICE_PROXY_BUNDLE_PATH, '--server', id],
+    };
+  }
+
   const projectNote = sshProjectNote(cwd);
   await bindSshSessionTarget(sessionId, cwd);
   const startParamsForDaemon: QueryStartParams = {
@@ -571,14 +606,19 @@ export async function openAwbCcQueryFactory(opts: {
         agentKind: 'claude-code',
         remoteHostId: opts.remoteHostId,
       }),
+    // 用户自定义本机 MCP 的原样字节隧道。不需要会话身份(workingDir / agentKind
+    // 等)——真正 spawn 哪条本机命令只看 server 这个自定义 MCP id 本身。
+    onMcpStream: handleDesktopMcpStream,
   });
 
   // Mirror the SSH path: transport disposer chains into remoteQuery.close.
   return Object.assign(remoteQuery, {
     close: async () => {
       // 会话结束 → 收掉这个 session 名下的进程内 MCP 实例(浏览器标签页归属、
-      // CUA driver 会话随之释放)。放在 dispose 之前:dispose 会拆掉传输层。
+      // CUA driver 会话随之释放)以及用户自定义本机 MCP 的真实子进程。放在
+      // dispose 之前:dispose 会拆掉传输层。
       disposeDesktopMcpProxySession(sessionId);
+      disposeCustomMcpStreamSession(sessionId);
       return dispose();
     },
   }) as unknown;
