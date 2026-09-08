@@ -225,6 +225,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 
 历史包袱要知道：fork 时 Codex 被摘掉过，此后很长一段时间只给 Claude 做 AWB/SSH 适配，Codex 才装回来。所以本仓里**引擎中立的公共层被写死成 Claude** 是一类反复出现的缺陷，不是偶然。
 
+- **加功能 / 修 bug 必须两个引擎一起改**，不接受「先给 Claude 做，Codex 以后补」。只在 Claude 上做完不算做完；Codex 侧确实不适用，要在方案里写清为什么
 - 判据函数、RPC、数据表、配置目录、文案，凡是名字里不带引擎的，就该真的对两个引擎成立。写死 `agent: 'claude-code'`、`engine='claude'`、`agentKind: 'cc'`、只扫 `.claude/`、只 unset `ANTHROPIC_*`，都是同一个形状
 - **缺省成 claude 比报错更危险**：`?? 'claude-code'` 这类兜底不会让任何测试变红，只会让下一个漏传参数的调用点静默把 codex 记成 Claude。参数该必填就必填
 - 反向也要查：Codex 侧有几处比 Claude 做得更细（出口 proxy per-operator、桥上行工作目录越界校验）。那些是 Claude 侧的老账，同样算「不同形」
