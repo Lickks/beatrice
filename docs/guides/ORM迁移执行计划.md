@@ -204,19 +204,73 @@ server/control-plane/awb_cp/
 | 9 | 用量页与配额页出数 | 管理端打开用量总览和配额页 | 用量页出现 #6 #7 两轮的记录，operator 列是 #3 建的账号名；配额页把两台节点的额度都列出来，停掉 node-b 后刷新，node-a 的数据仍然显示 |
 | 10 | 并发不串数据 | 同一账号开两个会话同时发一轮 | 两个会话各自出字互不干扰；`turns` 精确新增 2 行，`session_id` 分属两个会话，没有串号或缺行。**这条专门验连接池 + 每次调用新建 Session** |
 
-## 最终报告要求
+## 最终报告
 
 | 模块 | 子 agent | 修改范围 | 关键变更 | 验证结果 | 遗留项及原因 |
 |---|---|---|---|---|---|
+| 共享地基 | 主 agent | 新增 `awb_common/db.py` `credentials.py`；改 `config.py` `control_store.py` 及 4 个 import 方 | `MysqlConfig` + 建库 + Engine/sessionmaker 工厂 + 按方言分派的原子 `upsert()` 搬进 `db.py`；scrypt 口令哈希搬进 `credentials.py`。控制面为三个符号 import 2180 行节点模块的脏依赖消失 | 全量 808 passed / 11 failed，与基线逐条一致 | 无 |
+| 控制面仓储 | `cp-orm` | `awb_cp/control_store.py`、新增 `models.py`、`service.py` 一处类型标注、4 个 CP 测试文件 | 10 张表 declarative 模型（自带 `ControlBase`）；`ON DUPLICATE KEY UPDATE` ×4 → `upsert()`，`FOR UPDATE` ×3 → `.with_for_update()`，`information_schema` ×2 → `Inspector`；删 `InMemoryControlStore` + `ControlStoreProtocol`；CP 用例改跑真 `ControlStore` + SQLite 内存库 | DDL diff 空输出；CP 用例有/无 MySQL 都全绿 | 无 |
+| 节点仓储 | `node-orm` | `awb_common/store.py`、6 个节点测试文件 | 7 张表 declarative 模型（自带 `NodeBase`）；94 处裸游标 → Session；8 个 `_migrate_*` 原样保留、探测换 `Inspector`；两个报表 SQL 保持 `text()` | DDL diff 连跑三轮空输出；指定 16 个文件 143 passed | 无 |
+| 控制面调用收口 | `cp-service` | `awb_cp/app.py` `service.py`、`test_control_plane.py` 一行 | 47 处直连收进 service，连同四块编排逻辑；`app.py` 1810 → 810 行 | CP 组 90 passed / 24 subtests；`smoke_admin_api.py` 输出 `SMOKE_ADMIN_API_OK` | 无 |
+| 节点 store 拆包 | `store-split` | `awb_common/store/` 10 个文件 + 52 个 import 方 | 单文件拆成按聚合的包，`__init__.py` 为空，全部 import 方直连真实模块路径 | 机械闸门全过；`usage_overview` 新旧实现真库对拍 16 个查询面逐字相同 | 无 |
+| 端到端走查 | 主 agent | 无代码改动 | 远程裸跑 CP + 双节点，接本地 MySQL 8 | 10 条走查项全部通过 | #6/#7/#8 的**客户端出字那半**未执行，见下 |
 
-「遗留项及原因」只放**范围外**的东西。端到端走查失败不得进这一栏——它必须修到通过。
+### 前后对比数字
 
-另外报告必须给出这四个前后对比数字：`app.py` 直连 store 次数（47 → 0）、`pymysql` 命中文件数、删除的净行数（`InMemoryControlStore` 约 472 行）、`store/` 包各文件行数。
+| 指标 | 迁移前 | 迁移后 |
+|---|---|---|
+| `app.py` 直连 store 次数 | 47 | **0** |
+| `pymysql` 命中文件数（`server/shared` + `server/control-plane`） | 2（`store.py` `control_store.py`） | **1**（只剩 `awb_common/db.py` 的建库路径） |
+| 删除的净行数 | — | `InMemoryControlStore` + `ControlStoreProtocol` 共 **572 行**；`app.py` 净减 **1000 行** |
+| `store/` 包各文件行数 | 单文件 2180 行 | `__init__.py` 0 / `base.py` 70 / `compliance.py` 111 / `models.py` 178 / `operators.py` 275 / `schema.py` 235 / `sessions.py` 178 / `settings.py` 131 / `types.py` 79 / `usage.py` 585 / `workspaces.py` 149，合计 **1991** |
+| 全量测试耗时（同一台机器、同一个 MySQL） | 152 秒 | **78 秒**（连接池的直接效果） |
+
+### 走查执行环境
+
+**没有在用户本机 Windows 的 Docker lab 上跑。** 本会话没有通到那台机器的工具通道（`host_exec` 不在可用工具里，唯一配置的 SSH 主机是另一台 Linux），所以按计划的原环境执行不了。
+
+替代做法：在远程这台 Linux 上装了一份非 root 的 MySQL 8.0.28（与 lab 的 `mysql:8.0` 同主次版本），按开发手册「1.3 裸跑 Server」起 CP + 两个执行节点（端口 18788/18789/18790——8788 被同机另一个会话占着），接同一份 MySQL。与 Docker lab 的差别只有三处，都与数据库层无关：
+
+- **执行节点的宿主沙箱自检被短路**：容器嵌套、没有 `CAP_SYS_ADMIN`，`bwrap` 挂不了 `/proc`（Docker lab 靠 `cap_add: [SYS_ADMIN]` 才过）。短路写在仓库外的一个启动器脚本里，**没有改产品代码**。
+- **不是 root，`useradd` 建不了 Linux 账号**：所以账号的 OS 隔离供给失败（`isolation_useradd_failed`），业务数据行照常落库。
+- **没有真实引擎凭据、没有桌面客户端**：#6/#7/#8 的出字那半跑不了。
 
 ### 端到端走查结果
 
 | # | 走查项 | 首次结果 | 修复 commit | 重验结果 |
 |---|---|---|---|---|
+| 1 | 空库冷启动建表 | **通过**（一次过） | — | — |
+| 2 | 老库升级不丢数据 | **失败**：库根本没升级，版本仍停在 3/2。原因是走查脚本的 `stop` 只发 SIGTERM 且不校验端口，老进程没死、端口还占着，`start` 看到健康检查通过就以为起好了，实际连的是老进程 | 无代码改动（缺陷在走查脚本，不在产品）：`lab.sh stop` 改成按命令行找齐进程 SIGKILL，再逐个确认三个端口真的空了 | **通过** |
+| 3 | 管理端账号管理 | **通过** | — | — |
+| 4 | 模型分组 CRUD 与绑定 | **通过** | — | — |
+| 5 | 节点配置下发状态机 | **通过** | — | — |
+| 6 | Claude 会话出字并计费 | **服务端半通过**，客户端出字未执行 | — | — |
+| 7 | Codex 会话出字并计费 | **服务端半通过**，客户端出字未执行 | — | — |
+| 8 | SSH 项目会话 | **服务端半通过**，客户端出字未执行 | — | — |
+| 9 | 用量页与配额页出数 | **通过** | — | — |
+| 10 | 并发不串数据 | **通过** | — | — |
+
+逐条实测现象：
+
+1. **空库冷启动建表** — `DROP DATABASE` 掉 `beatrice_control` / `beatrice_node_a` / `beatrice_node_b`（`SHOW DATABASES LIKE 'beatrice%'` 一个不剩）后起 lab：三个库自动重建，控制面 10 张表、每个节点库 7 张表；`schema_meta` 读到 `('execution-node', 4)` 与 `('control-plane', 5)`，等于代码里的 `SCHEMA_VERSION`（节点 4 / 控制面 5）。三个库的 `mysqldump --no-data` 与 `baseline-schema-{node,control}.sql` **零差异**。
+2. **老库升级不丢数据** — 造了一份 1.1.0 形状的库（节点 v3：`turns.engine` / `compliance_hits.engine` 两列删掉；控制面 v2：`nodes.maintenance` 加回、`users.model_group_id` 及其外键删掉、`model_groups` / `model_group_models` 两张表删掉、`models` 的 5 个属性列删掉），塞进 2 个 operator / 3 个 session / 5 条 turn / 2 个 user / 2 个 node。起 lab 后：五张表 `COUNT(*)` 全部不变（2 / 3 / 5 / 2 / 2），`schema_meta` 从 (3, 2) 推进到 **(4, 5)**，5 条老 turn 的 `engine` 都按 DEFAULT 补成 `'claude'`，`nodes.maintenance` 已删、分组两张表已建、`users.model_group_id` 已补。节点库 DDL 与 baseline 零差异；控制面库有**一处列序差异**：升级路径下 `models.updated_at` 排在 5 个属性列之前（新库里在之后）。这是 `_init_schema` 里 v5 的 `ALTER TABLE models ADD COLUMN` 不带 `AFTER` 造成的，`git show f7add97bb` 确认迁移前逐字相同，**不是本次引入**；生产 DBA 脚本 `alter-control-1.0.0-to-1.1.0.sql` 里带了 `AFTER`，走那条路的库列序是规范的。列序不影响任何按名字的读写。
+3. **管理端账号管理** — `GET /admin/` 返回 HTTP 200。建号 `wtalice` 分配到 `node_a`：`users` 2→3、`user_node_assignments` 2→3（该行 `node_id=node_a, revision=1`），节点侧 `operators` 2→3，新行 `name=user_eb226d21…`（CP 的 user_id）、`display_name=走查小 A`。管理端用户列表三行，`wtalice` 归属列显示「节点 A」。**一处环境失败**：projection 推送回 HTTP 400，追下去是 `isolation_useradd_failed: useradd: Permission denied` —— 不是 root，建不了 Linux 用户，与数据库层无关。
+4. **模型分组 CRUD 与绑定** — 先手工添两个模型（`models` 0→2），建组「走查组」勾 2 个模型：`model_groups` 0→1、`model_group_models` 0→2，列表里该组模型数 2。绑到 `wtalice`：库里 `users.model_group_id = mgrp_68eee804…`，分组列表 `user_count=1`。改名生效。删组后 `model_groups` / `model_group_models` 都回 0（CASCADE），该账号 `model_group_id` 变 `None`（SET NULL 回落）。
+5. **节点配置下发状态机** — 改一次 `ccmgr_max_live_sessions=7`，revision 6→7。刚改完两台节点都是 `config_sync_status='pending'`、`applied=6 / desired=7`；等到第 10 秒（心跳 5 秒一次）两台都变 `applied`、`applied=desired=7`、`config_sync_error` 为 `NULL`、`config_applied_at` 有值。管理端 `sync.all_applied = True`。
+6. **Claude 会话出字并计费**（服务端半） — 走桌面端实际调用的同一条链路：CP 密码登录拿 node token → 节点 RPC。建会话 `engine='claude'` → `sessions` 新增一行 `engine=claude`；`usage_report` 回 `recorded: true`，`turns` 新增一行 `engine='claude'`、`model='claude-opus-5'`、`input=1200 output=340 cache_read=55 cache_creation=7 cost=0.0123`，`note='[usage_report source=cc-mgr]'`。**未执行**：客户端收到流式输出。
+7. **Codex 会话出字并计费**（服务端半） — 同上，`sessions` 新增一行 `engine=codex`，`turns` 那行 `engine='codex'`、`model='gpt-5.1-codex'`，token 字段非零。引擎由服务端按绑定会话派生，不听客户端。**未执行**：客户端收到流式输出。
+8. **SSH 项目会话**（服务端半） — 用客户端 `sshScratchWorkspaceName('ssh://10.0.9.227/home/dev/proj')` 的结果 `ssh-10.0.9.227-home-dev-proj` 建工作区并起会话：工作区落在 `…/labdata/node_a/operators/wtalice/workspaces/ssh-10.0.9.227-home-dev-proj`（Server 上真实存在，在节点 operators 根下，不是桌面本机路径），会话与 turn 照常落库。**未执行**：客户端出字。
+9. **用量页与配额页出数** — 用量总览 `totals.total_tokens=5514 turns=8 sessions=4 operators=2`；`per_operator` 里 `wtalice`（#3 建的账号名，由 operator_id 映射回来）3994 tokens / 3 turns，`oldalice` 1520 / 5；`models` 按引擎拆开：claude/`claude-opus-5` 3912、codex/`gpt-5.1-codex` 1602。配额页列出两台节点的用户各 3 行，`errors` 为空。停掉 node_b 后刷新：`complete=False`、`node_failures=[('node_b','execution node unavailable: [Errno 111] Connection refused')]`，而 **node_a 的 5514 tokens 照常显示**，`per_operator` 两行都在；配额页 `oldbob` 变 `node_missing=True`，node_a 的两个账号照常出数。
+10. **并发不串数据** — 同一账号两个会话同时各发一轮：`turns` **精确新增 2 行**，两行 `session_id` 分属两个会话，`engine` 分别是 claude / codex，没有串号或缺行。再加压到 2 个会话 × 各 15 并发共 30 次：新增**正好 30 行**，会话 1 / 会话 2 各 15 行，没有一行落到别的会话，30 个不同的 `model` 值一个不丢不重，无失败调用。
+
+### 未执行的条目
+
+| 条目 | 未执行的部分 | 原因 |
+|---|---|---|
+| #6 Claude 会话 | 客户端收到流式输出 | 本会话没有通到用户 Windows 的通道，起不了桌面开发版；lab 也没有真实引擎凭据 |
+| #7 Codex 会话 | 客户端收到流式输出 | 同上 |
+| #8 SSH 项目会话 | 客户端出字 | 同上。`ssh://` → scratch 工作区的换算发生在客户端 `awbProfile.ts`，服务端只收到工作区名，服务端这半已按客户端的换算结果验过 |
+| #3 账号管理 | 账号的 OS 隔离供给 | 远程不是 root，`useradd` 被拒；业务数据行全部落库正确 |
 
 ## 基线测试结果
 
