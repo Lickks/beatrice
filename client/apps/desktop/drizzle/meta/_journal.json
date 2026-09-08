@@ -680,6 +680,13 @@
       "when": 1788496000000,
       "tag": "0096_add_session_codex_plan_json",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1788873140934,
+      "tag": "0097_illegal_bruce_banner",
+      "breakpoints": true
     }
   ]
 }
