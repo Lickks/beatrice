@@ -1,23 +1,18 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
-import secrets
-import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import pymysql
-from pymysql.cursors import DictCursor
-from pymysql.err import IntegrityError, OperationalError
+from pymysql.err import IntegrityError
 
+from awb_common.db import MysqlConfig, ensure_database
 from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
 
 # Product timezone for admin/ops display (China).
@@ -114,151 +109,6 @@ def new_id(prefix: str = "") -> str:
     return f"{prefix}{body}" if prefix else body
 
 
-# ── 账号密码（scrypt 哈希，绝不落明文） ─────────────────────────────────────
-
-_SCRYPT_N = 2 ** 14
-_SCRYPT_R = 8
-_SCRYPT_P = 1
-
-
-def hash_password(plaintext: str) -> str:
-    salt = secrets.token_bytes(16)
-    dk = hashlib.scrypt(
-        plaintext.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32
-    )
-    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${dk.hex()}"
-
-
-def verify_password_hash(stored: str, plaintext: str) -> bool:
-    try:
-        scheme, n_s, r_s, p_s, salt_hex, hash_hex = stored.split("$", 5)
-    except ValueError:
-        return False
-    if scheme != "scrypt":
-        return False
-    try:
-        n, r, p = int(n_s), int(r_s), int(p_s)
-        salt = bytes.fromhex(salt_hex)
-        expected = bytes.fromhex(hash_hex)
-    except ValueError:
-        return False
-    try:
-        dk = hashlib.scrypt(
-            plaintext.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected)
-        )
-    except (ValueError, TypeError):
-        return False
-    return hmac.compare_digest(dk, expected)
-
-
-def new_initial_password() -> str:
-    """建号/重置时系统生成的一次性初始密码（~16 字符，只展示一次）。"""
-    return secrets.token_urlsafe(12)
-
-
-@dataclass
-class MysqlConfig:
-    host: str = "127.0.0.1"
-    port: int = 3306
-    user: str = "awb"
-    password: str = "awbpass"
-    database: str = "awb"
-    charset: str = "utf8mb4"
-    create_database: bool = False
-    ssl_ca: str | None = None
-    ssl_cert: str | None = None
-    ssl_key: str | None = None
-    ssl_verify_identity: bool = False
-
-    @classmethod
-    def from_parts(
-        cls,
-        *,
-        host: str | None = None,
-        port: int | None = None,
-        user: str | None = None,
-        password: str | None = None,
-        database: str | None = None,
-        dsn: str | None = None,
-        create_database: bool = False,
-        ssl_ca: str | None = None,
-        ssl_cert: str | None = None,
-        ssl_key: str | None = None,
-        ssl_verify_identity: bool = False,
-    ) -> "MysqlConfig":
-        cfg = cls()
-        if dsn:
-            # mysql://user:pass@host:port/db  or mysql+pymysql://...
-            raw = dsn
-            if raw.startswith("mysql+pymysql://"):
-                raw = "mysql://" + raw[len("mysql+pymysql://") :]
-            elif raw.startswith("mysql://"):
-                pass
-            else:
-                raw = "mysql://" + raw
-            u = urlparse(raw)
-            if u.hostname:
-                cfg.host = u.hostname
-            if u.port:
-                cfg.port = int(u.port)
-            if u.username:
-                cfg.user = u.username
-            if u.password is not None:
-                cfg.password = u.password
-            if u.path and u.path.strip("/"):
-                cfg.database = u.path.strip("/").split("/")[0]
-        if host:
-            cfg.host = host
-        if port is not None:
-            cfg.port = int(port)
-        if user:
-            cfg.user = user
-        if password is not None:
-            cfg.password = password
-        if database:
-            cfg.database = database
-        cfg.create_database = create_database
-        cfg.ssl_ca = ssl_ca
-        cfg.ssl_cert = ssl_cert
-        cfg.ssl_key = ssl_key
-        cfg.ssl_verify_identity = ssl_verify_identity
-        cfg._validate_ssl()
-        return cfg
-
-    def _validate_ssl(self) -> None:
-        if bool(self.ssl_cert) != bool(self.ssl_key):
-            raise ValueError("AWB_MYSQL_SSL_CERT and AWB_MYSQL_SSL_KEY must be set together")
-        if self.ssl_verify_identity and not self.ssl_ca:
-            raise ValueError("AWB_MYSQL_SSL_VERIFY_IDENTITY requires AWB_MYSQL_SSL_CA")
-        for name, value in (
-            ("AWB_MYSQL_SSL_CA", self.ssl_ca),
-            ("AWB_MYSQL_SSL_CERT", self.ssl_cert),
-            ("AWB_MYSQL_SSL_KEY", self.ssl_key),
-        ):
-            if value and not Path(value).is_file():
-                raise ValueError(f"{name} file does not exist: {value}")
-
-    def connect_kwargs(self, *, database: str | None = None) -> dict[str, Any]:
-        kwargs: dict[str, Any] = {
-            "host": self.host,
-            "port": self.port,
-            "user": self.user,
-            "password": self.password,
-            "database": self.database if database is None else database,
-            "charset": self.charset,
-            "cursorclass": DictCursor,
-            "autocommit": False,
-        }
-        if self.ssl_ca:
-            kwargs["ssl_ca"] = self.ssl_ca
-        if self.ssl_cert:
-            kwargs["ssl_cert"] = self.ssl_cert
-            kwargs["ssl_key"] = self.ssl_key
-        if self.ssl_verify_identity:
-            kwargs["ssl_verify_identity"] = True
-        return kwargs
-
-
 @dataclass
 class Operator:
     id: str
@@ -314,26 +164,7 @@ class Store:
 
     def _ensure_database(self) -> None:
         """Create database if missing (connect without default schema)."""
-        kwargs = self.mysql.connect_kwargs(database="")
-        # empty database name: connect to server only
-        kwargs.pop("database", None)
-        for attempt in range(30):
-            try:
-                conn = pymysql.connect(**kwargs)
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"CREATE DATABASE IF NOT EXISTS `{self.mysql.database}` "
-                            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-                        )
-                    conn.commit()
-                finally:
-                    conn.close()
-                return
-            except OperationalError:
-                if attempt >= 29:
-                    raise
-                time.sleep(1.0)
+        ensure_database(self.mysql, retries=30)
 
     @contextmanager
     def _conn(self) -> Iterator[pymysql.Connection]:

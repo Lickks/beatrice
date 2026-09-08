@@ -14,7 +14,8 @@ from typing import Any, Iterator, Protocol
 import pymysql
 from pymysql.err import IntegrityError
 
-from awb_common.store import MysqlConfig, hash_password, verify_password_hash
+from awb_common.credentials import hash_password, verify_password_hash
+from awb_common.db import MysqlConfig, ensure_database
 
 SCHEMA_VERSION = 5
 
@@ -277,18 +278,7 @@ class ControlStore:
         self._init_schema()
 
     def _ensure_database(self) -> None:
-        kwargs = self.mysql.connect_kwargs(database="")
-        kwargs.pop("database", None)
-        conn = pymysql.connect(**kwargs)
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    f"CREATE DATABASE IF NOT EXISTS `{self.mysql.database}` "
-                    "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-                )
-            conn.commit()
-        finally:
-            conn.close()
+        ensure_database(self.mysql)
 
     @contextmanager
     def _conn(self) -> Iterator[pymysql.Connection]:

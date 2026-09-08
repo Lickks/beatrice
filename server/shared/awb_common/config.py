@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from awb_common.store import MysqlConfig
+from awb_common.db import MysqlConfig
 
 try:
     import tomllib  # py311+
