@@ -10,7 +10,7 @@ from awb_common.store.models import NODE_INDEXES, NodeBase, OperatorRow, SchemaM
 from awb_common.store.types import _now
 
 # Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class SchemaMixin:
@@ -23,6 +23,7 @@ class SchemaMixin:
         self._migrate_operator_isolation_columns()
         self._migrate_workspace_quota_column()
         self._migrate_compliance_engine_column()
+        self._migrate_turns_created_index()
         self._drop_operator_control_plane_columns()
         self._stamp_schema_version()
 
@@ -160,6 +161,22 @@ class SchemaMixin:
                     )
             except Exception:
                 pass
+
+    def _migrate_turns_created_index(self) -> None:
+        """给 turns 补 created_at 单列索引（v4 → v5）。
+
+        全局按时间窗口的报表走不进 ``idx_turn_op_created`` —— 那条的前导列是
+        operator_id。补这一条之后，窄窗口从「扫全表」变成「扫窗口」。
+
+        建索引会锁住写入一小会儿（36 万行实测 4.8 秒），所以放在启动路径里一次性
+        做掉，而不是等第一次查报表时才建。老库行数多的话这一下会比较久，DBA 想自己
+        控制时机就先跑 ``deploy/production/sql/alter-node-1.2.0-to-1.3.0.sql``，
+        这里检测到已存在会直接跳过。
+        """
+        if "idx_turn_created" in self._indexes("turns"):
+            return
+        with self._session() as s:
+            s.execute(text("CREATE INDEX idx_turn_created ON turns (created_at)"))
 
     def _migrate_operator_isolation_columns(self) -> None:
         """Add isolation/lifecycle columns on DBs created before OS isolation."""

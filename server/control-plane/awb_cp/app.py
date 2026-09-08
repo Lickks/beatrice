@@ -295,6 +295,12 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
             notify_node=lambda node_params: _operator_node_call(node_params, "user_lifecycle_set"),
         )
 
+    #: 报表类节点调用的超时。这几条要在节点上扫 turns 全表做多次 COUNT(DISTINCT)，
+    #: 耗时随累计用量线性涨：36 万条 turns 时，拉满窗口的用量总览已经要 7 秒多。
+    #: 用默认的 10 秒会把「查询没出错、只是慢」判成节点不可用，管理端显示成一台
+    #: 离线节点——排查方向直接被带偏。
+    AGGREGATE_TIMEOUT = 45.0
+
     def _node_admin_call(
         node_id: str,
         method: str,
@@ -491,7 +497,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         return service.usage_overview(
             params,
             lambda node_id, start_date, end_date: _node_admin_call(
-                node_id, "usage_overview", {"start_date": start_date, "end_date": end_date}
+                node_id,
+                "usage_overview",
+                {"start_date": start_date, "end_date": end_date},
+                timeout=AGGREGATE_TIMEOUT,
             ),
         )
 
@@ -566,7 +575,10 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         return service.compliance_overview(
             params,
             lambda node_id, days, limit: _node_admin_call(
-                node_id, "compliance_overview", {"days": days, "limit": limit}
+                node_id,
+                "compliance_overview",
+                {"days": days, "limit": limit},
+                timeout=AGGREGATE_TIMEOUT,
             ),
         )
 
@@ -617,7 +629,9 @@ def create_control_plane_app(settings: Settings) -> FastAPI:
         "admin_model_group_set_default": lambda p: service.set_default_model_group(p),
         "admin_usage_overview": _usage_overview,
         "admin_token_quota_list": lambda p: service.quota_overview(
-            lambda node_id: _node_admin_call(node_id, "user_quota_list", {})
+            lambda node_id: _node_admin_call(
+                node_id, "user_quota_list", {}, timeout=AGGREGATE_TIMEOUT
+            )
         ),
         "admin_compliance_overview": _compliance_overview,
         "admin_platform_settings_get": lambda p: _platform_settings_get(),

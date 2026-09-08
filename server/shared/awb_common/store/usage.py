@@ -137,9 +137,11 @@ _SQL_OP_RECENT = (
     "FROM turns WHERE operator_id = :op ORDER BY created_at DESC LIMIT :limit"
 )
 
+#: 这里**不**查 COUNT(DISTINCT operator_id)：账号数由下面按人×天分桶的结果
+#: 直接 len() 出来，值一样，但省掉一次全表去重（36 万条 turns 上约 250ms）。
+#: 控制面那侧本来也是这么算的，它会用自己的 len(operator_map) 覆盖掉节点回的值。
 _SQL_ALL_TOTALS = (
-    "SELECT " + _SUMS + _TURNS + ", " + _SESSIONS + ", "
-    "COUNT(DISTINCT operator_id) AS operators, " + _WITH_USAGE
+    "SELECT " + _SUMS + _TURNS + ", " + _SESSIONS + ", " + _WITH_USAGE
     + " FROM turns WHERE created_at >= :since AND created_at < :until"
 )
 
@@ -232,7 +234,7 @@ def _model_entry(head: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _totals_block(totals: dict[str, Any], *, operators: bool = False) -> dict[str, Any]:
+def _totals_block(totals: dict[str, Any]) -> dict[str, Any]:
     tin = _as_int(totals.get("input_tokens"))
     tout = _as_int(totals.get("output_tokens"))
     tread = _as_int(totals.get("cache_read_tokens"))
@@ -253,8 +255,6 @@ def _totals_block(totals: dict[str, Any], *, operators: bool = False) -> dict[st
         "turns_with_usage": _as_int(totals.get("turns_with_usage")),
         "sessions": _as_int(totals.get("sessions")),
     }
-    if operators:
-        out["operators"] = _as_int(totals.get("operators"))
     return out
 
 
@@ -576,7 +576,7 @@ class UsageMixin:
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
             "granularity": "hour" if hourly else "day",
-            "totals": _totals_block(totals, operators=True),
+            "totals": {**_totals_block(totals), "operators": len(op_map)},
             "daily": daily,
             # 按 (engine, model) 出：管理端要能说清「这笔钱烧在哪个引擎上」。模型 id
             # 不跨引擎，所以多这一维不会把同一个模型拆成两条。

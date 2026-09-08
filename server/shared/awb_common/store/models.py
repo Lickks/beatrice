@@ -163,6 +163,11 @@ NODE_INDEXES = (
     Index("idx_turn_sess", TurnRow.session_id),
     Index("idx_turn_op", TurnRow.operator_id),
     Index("idx_turn_op_created", TurnRow.operator_id, TurnRow.created_at),
+    # 全局按时间窗口的报表（usage_overview / admin_stats）用不上上面那个复合索引 ——
+    # 它的前导列是 operator_id，不带账号条件就走不进去。窗口越窄这条越值钱：36 万条
+    # turns 上，一天的窗口 275ms → 10.7ms、七天 306ms → 75ms。窗口宽到占全表两成
+    # 以上时优化器会自己放弃它改回扫描，那是对的，不用管。
+    Index("idx_turn_created", TurnRow.created_at),
     Index("idx_ch_op_created", ComplianceHitRow.operator_id, ComplianceHitRow.created_at),
 )
 

@@ -85,9 +85,10 @@ CREATE TABLE IF NOT EXISTS turns (
     KEY idx_turn_sess (session_id),
     KEY idx_turn_op (operator_id),
     KEY idx_turn_op_created (operator_id, created_at),
+    KEY idx_turn_created (created_at),
     CONSTRAINT fk_turn_sess FOREIGN KEY (session_id) REFERENCES sessions(id),
     CONSTRAINT fk_turn_op FOREIGN KEY (operator_id) REFERENCES operators(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按轮用量与费用；按人按日汇总走 idx_turn_op_created';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按轮用量与费用；按人按日汇总走 idx_turn_op_created，全局按时间窗口的报表走 idx_turn_created';
 
 CREATE TABLE IF NOT EXISTS compliance_hits (
     id VARCHAR(64) PRIMARY KEY COMMENT '命中记录 ID',
@@ -109,5 +110,5 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='节点本地设置';
 
 INSERT INTO schema_meta(component, version, updated_at)
-VALUES ('execution-node', 4, UTC_TIMESTAMP())
+VALUES ('execution-node', 5, UTC_TIMESTAMP())
 ON DUPLICATE KEY UPDATE version = VALUES(version), updated_at = VALUES(updated_at);

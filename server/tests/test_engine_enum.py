@@ -22,7 +22,7 @@ from awb_common.engine import (  # noqa: E402
     VALID_ENGINES,
 )
 from awb_common.store.base import Store  # noqa: E402
-from awb_common.store.models import TurnRow  # noqa: E402
+from awb_common.store.models import NODE_INDEXES, TurnRow  # noqa: E402
 from awb_common.store.schema import SCHEMA_VERSION  # noqa: E402
 from awb_common.store.types import AuthContext, Operator, Workspace  # noqa: E402
 
@@ -90,7 +90,7 @@ def test_turns_engine_column_declared_migrated_and_written() -> None:
     assert "engine=engine," in record, "INSERT 要带 engine"
 
     # schema 版本跟着表结构走，DBA 靠它判断某个库到第几版。
-    assert SCHEMA_VERSION == 4
+    assert SCHEMA_VERSION == 5
 
 
 def test_production_sql_matches_python_schema() -> None:
@@ -100,13 +100,24 @@ def test_production_sql_matches_python_schema() -> None:
     assert init_node.count("engine VARCHAR(64) NOT NULL DEFAULT 'claude'") == 2, (
         "sessions 与 turns 两张表都要有 engine 列"
     )
-    assert "'execution-node', 4," in init_node
+    # 版本号不再各写各的：直接和 Python 常量对拍，漏改一边就红。
+    assert f"'execution-node', {SCHEMA_VERSION}," in init_node
 
     alter = sql_dir / "alter-node-1.1.0-to-1.2.0.sql"
     assert alter.is_file(), "新增列必须配一份 ALTER 脚本"
     alter_text = alter.read_text(encoding="utf-8")
     assert "ALTER TABLE turns ADD COLUMN engine" in alter_text
-    assert "'execution-node', 4," in alter_text
+    assert "'execution-node', 4," in alter_text, "这份 ALTER 定格在它当时的版本"
+
+    # v5 的索引：Python 里声明了，建库脚本和 ALTER 脚本就都得有。少任何一处的
+    # 失败方式都不是报错 —— 新库有索引老库没有，报表在老库上悄悄慢十几倍。
+    assert "idx_turn_created" in {index.name for index in NODE_INDEXES}
+    assert "KEY idx_turn_created (created_at)" in init_node
+    alter_v5 = sql_dir / "alter-node-1.2.0-to-1.3.0.sql"
+    assert alter_v5.is_file(), "新增索引必须配一份 ALTER 脚本"
+    alter_v5_text = alter_v5.read_text(encoding="utf-8")
+    assert "CREATE INDEX idx_turn_created ON turns (created_at)" in alter_v5_text
+    assert f"'execution-node', {SCHEMA_VERSION}," in alter_v5_text
 
 
 class _StubStore:
