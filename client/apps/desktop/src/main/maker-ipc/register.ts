@@ -8545,6 +8545,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           model: sessions.model,
           status: sessions.status,
           remoteHostId: sessions.remoteHostId,
+          // AWB / ssh:// 项目判据(isAwbBackedSession)要用,不能只看 remoteHostId。
+          workingDir: sessions.workingDir,
           orcaRole: sessions.orcaRole,
           sdkSessionId: sessions.sdkSessionId,
           source: sessions.source,

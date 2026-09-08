@@ -37,6 +37,7 @@ import {
 } from './agentHandoff.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { dbToMakerAgentKind, makerToDbAgentKind, normalizeDbAgentKind } from '../../shared/agentKindConversion.js';
+import { isAwbBackedSession } from '../../shared/awbProfile.js';
 
 function throwIfAgentSwitchAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
@@ -97,6 +98,8 @@ export interface AgentSwitchSessionRow {
   model: string | null;
   status: string;
   remoteHostId: string | null;
+  /** AWB / SSH 项目判据要用(isAwbBackedSession);与 SSH 真远端会话共用 remoteHostId 字段,单看它分不出来。 */
+  workingDir?: string | null;
   orcaRole: string | null;
   sdkSessionId: string | null;
   source?: string | null;
@@ -393,8 +396,11 @@ export async function performSessionAgentSwitch(
   if (row.source === 'review') {
     throwIpcError('UNSUPPORTED_CAPABILITY', 'Review task settings are fixed to the source task');
   }
-  if (row.remoteHostId) {
-    // SSH 远程会话:agent 进程在远端机器,cc-manager 链路仅覆盖 Claude,v1 不支持切换。
+  if (row.remoteHostId && !isAwbBackedSession(row.workingDir, row.remoteHostId)) {
+    // 真·SSH 远程会话(remoteHostId 不是 'awb' 也不是 ssh:// 项目):agent 进程在远端
+    // 机器,cc-manager 链路仅覆盖 Claude,v1 不支持切换。AWB 工作区与 ssh:// 项目的
+    // 两个引擎都跑在同一台 Beatrice Server 上,不受此限——按字面 remoteHostId 一刀切
+    // 会把它们跟真远端一起连坐掉(与 renderer 侧 isAwbSession 放行入口同一条判据)。
     throwIpcError('UNSUPPORTED_CAPABILITY', 'agent switch is not supported for remote sessions');
   }
   if (row.orcaRole) {
