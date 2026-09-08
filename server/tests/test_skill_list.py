@@ -16,14 +16,18 @@ from awb_node.workspace.fs import (
     install_claude_plugin_package,
     install_claude_skill,
     install_claude_skill_package,
+    install_codex_plugin_package,
     list_claude_plugins,
     list_agent_skills,
+    list_codex_plugins,
     list_personal_skill_dir,
     parse_plugin_manifest,
     read_personal_skill_file,
     set_claude_plugin_enabled,
+    set_codex_plugin_enabled,
     uninstall_claude_plugin,
     uninstall_claude_skill,
+    uninstall_codex_plugin,
 )
 
 
@@ -717,3 +721,137 @@ def test_install_skill_package_rejects_duplicate(tmp_path: Path) -> None:
     with pytest.raises(FsError) as ei:
         install_claude_skill_package(archive=blob, personal_root=personal, home_dir=home)
     assert ei.value.code == "package_exists"
+
+
+def _codex_plugin_zip(name: str, description: str = "Demo") -> bytes:
+    return _zip_bytes(
+        {
+            f"{name}/.codex-plugin/plugin.json": json.dumps(
+                {"name": name, "description": description}
+            ),
+            f"{name}/skills/demo/SKILL.md": "---\nname: demo\ndescription: d\n---\n\nx\n",
+        }
+    )
+
+
+def test_install_codex_plugin_package_and_list(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    out = install_codex_plugin_package(archive=_codex_plugin_zip("demo-plugin"), personal_root=personal, home_dir=home)
+    assert out["name"] == "demo-plugin"
+    dest = home / ".codex" / "plugins" / "cache" / "beatrice-local" / "demo-plugin" / "local"
+    assert (dest / ".codex-plugin" / "plugin.json").is_file()
+    assert (dest / "skills" / "demo" / "SKILL.md").is_file()
+
+    # 装完立刻可加载:config.toml 写了 enabled = true(codex 只认这一条判活)。
+    config_text = (home / ".codex" / "config.toml").read_text(encoding="utf-8")
+    assert '[plugins."demo-plugin@beatrice-local"]' in config_text
+    assert "enabled = true" in config_text
+
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    assert len(listed["plugins"]) == 1
+    plugin = listed["plugins"][0]
+    assert plugin["name"] == "demo-plugin"
+    assert plugin["enabled"] is True
+    assert plugin["marketplace"] == "beatrice-local"
+    assert plugin["version"] == "local"
+    # Codex 插件没有 Claude 那种自定义 slash 命令。
+    assert listed["commands"] == []
+
+
+def test_codex_plugin_without_config_entry_is_not_enabled(tmp_path: Path) -> None:
+    """光有缓存目录、没有 config.toml 条目时 codex 不会加载它——不是 Claude 那种
+    默认启用,列表要如实标 enabled=False。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    version_dir = home / ".codex" / "plugins" / "cache" / "beatrice-local" / "orphan" / "local"
+    (version_dir / ".codex-plugin").mkdir(parents=True)
+    (version_dir / ".codex-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "orphan", "description": "d"}), encoding="utf-8"
+    )
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    assert listed["plugins"][0]["enabled"] is False
+
+
+def test_install_codex_plugin_rejects_name_mismatch(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    blob = _zip_bytes(
+        {
+            "other/.codex-plugin/plugin.json": json.dumps(
+                {"name": "demo-plugin", "description": "Demo"}
+            )
+        }
+    )
+    with pytest.raises(FsError) as ei:
+        install_codex_plugin_package(archive=blob, personal_root=personal, home_dir=home)
+    assert ei.value.code == "plugin_name_mismatch"
+
+
+def test_set_codex_plugin_enabled_toggles_config_toml(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    install_codex_plugin_package(archive=_codex_plugin_zip("toggle-me"), personal_root=personal, home_dir=home)
+
+    set_codex_plugin_enabled(name="toggle-me", enabled=False, personal_root=personal, home_dir=home)
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    assert listed["plugins"][0]["enabled"] is False
+
+    set_codex_plugin_enabled(name="toggle-me", enabled=True, personal_root=personal, home_dir=home)
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    assert listed["plugins"][0]["enabled"] is True
+
+
+def test_codex_plugin_config_toml_preserves_unrelated_content(tmp_path: Path) -> None:
+    """config.toml 同时被这个 operator 正在跑的 codex 会话读写(trust 条目等)。
+    装/启停/卸载插件必须只动自己那一块,不能把其它内容一起冲掉。"""
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    config_path = home / ".codex" / "config.toml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        '[history]\npersistence = "save-all"\n\n[projects."/some/path"]\ntrusted = true\n',
+        encoding="utf-8",
+    )
+
+    install_codex_plugin_package(archive=_codex_plugin_zip("plugin-a"), personal_root=personal, home_dir=home)
+    install_codex_plugin_package(archive=_codex_plugin_zip("plugin-b"), personal_root=personal, home_dir=home)
+    set_codex_plugin_enabled(name="plugin-a", enabled=False, personal_root=personal, home_dir=home)
+
+    text = config_path.read_text(encoding="utf-8")
+    assert 'persistence = "save-all"' in text
+    assert '[projects."/some/path"]' in text
+    assert "trusted = true" in text
+    assert '[plugins."plugin-a@beatrice-local"]' in text
+    assert '[plugins."plugin-b@beatrice-local"]' in text
+
+    uninstall_codex_plugin(name="plugin-a", personal_root=personal, home_dir=home)
+    text = config_path.read_text(encoding="utf-8")
+    assert '[plugins."plugin-a@beatrice-local"]' not in text
+    assert '[plugins."plugin-b@beatrice-local"]' in text
+    assert 'persistence = "save-all"' in text
+    assert "trusted = true" in text
+    listed = list_codex_plugins(personal_root=personal, home_dir=home)
+    assert {p["name"] for p in listed["plugins"]} == {"plugin-b"}
+
+
+def test_uninstall_codex_plugin_removes_cache_and_config(tmp_path: Path) -> None:
+    personal = tmp_path / "op"
+    home = personal / "home"
+    home.mkdir(parents=True)
+    install_codex_plugin_package(archive=_codex_plugin_zip("gone-soon"), personal_root=personal, home_dir=home)
+    dest = home / ".codex" / "plugins" / "cache" / "beatrice-local" / "gone-soon"
+    assert dest.is_dir()
+
+    out = uninstall_codex_plugin(name="gone-soon", personal_root=personal, home_dir=home)
+    assert out["uninstalled"] is True
+    assert not dest.exists()
+    assert list_codex_plugins(personal_root=personal, home_dir=home)["plugins"] == []
+
+    with pytest.raises(FsError) as ei:
+        uninstall_codex_plugin(name="gone-soon", personal_root=personal, home_dir=home)
+    assert ei.value.code == "plugin_not_found"

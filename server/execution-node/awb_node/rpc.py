@@ -1266,6 +1266,16 @@ class RpcRouter:
             "owner_gid": gid,
         }
 
+    def _resolve_plugin_agent(self, params: dict[str, Any]) -> str:
+        """插件接口的 agent 参数。**兼容旧客户端**——升级前的桌面从不传这个
+        参数，一律按 Claude 插件处理；缺省成 claude-code 只在这里允许，新代码
+        一律显式传 agent。传了就必须是已知引擎，不静默纠正成 claude-code。
+        """
+        agent = str(params.get("agent") or "").strip() or "claude-code"
+        if agent not in AGENT_KINDS:
+            raise RpcError(f"agent must be one of {AGENT_KINDS}", "bad_params")
+        return agent
+
     def skill_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         """Install a zip skill package into operator personal HOME."""
         require_operator(ctx)
@@ -1304,9 +1314,20 @@ class RpcRouter:
             raise RpcError(e.message, e.code) from e
 
     def plugin_list(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
+        """List plugins for one engine.
+
+        params:
+          - agent?: ``claude-code``(默认，兼容旧客户端) | ``codex``。
+        """
         require_operator(ctx)
         assert ctx.operator is not None
+        agent = self._resolve_plugin_agent(params)
         try:
+            if agent == "codex":
+                return fsmod.list_codex_plugins(
+                    personal_root=Path(ctx.operator.personal_root),
+                    home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                )
             return fsmod.list_claude_plugins(
                 personal_root=Path(ctx.operator.personal_root),
                 home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
@@ -1317,14 +1338,18 @@ class RpcRouter:
     def plugin_install_package(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
+        agent = self._resolve_plugin_agent(params)
         archive = params.get("archive_base64") or params.get("archive")
         if not archive:
             raise RpcError("archive_base64 required", "bad_params")
         name = params.get("name")
         overwrite = bool(params.get("overwrite") or False)
         self._quota_check(ctx, self._payload_delta(archive))
+        installer = (
+            fsmod.install_codex_plugin_package if agent == "codex" else fsmod.install_claude_plugin_package
+        )
         try:
-            result = fsmod.install_claude_plugin_package(
+            result = installer(
                 archive=archive if isinstance(archive, (bytes, str)) else str(archive),
                 name=str(name).strip() if name else None,
                 overwrite=overwrite,
@@ -1338,10 +1363,17 @@ class RpcRouter:
     def plugin_uninstall(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
+        agent = self._resolve_plugin_agent(params)
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
         try:
+            if agent == "codex":
+                return fsmod.uninstall_codex_plugin(
+                    name=name,
+                    personal_root=Path(ctx.operator.personal_root),
+                    home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                )
             return fsmod.uninstall_claude_plugin(
                 name=name,
                 personal_root=Path(ctx.operator.personal_root),
@@ -1729,15 +1761,16 @@ class RpcRouter:
     def plugin_set_enabled(self, ctx: AuthContext, params: dict[str, Any]) -> Any:
         require_operator(ctx)
         assert ctx.operator is not None
+        agent = self._resolve_plugin_agent(params)
         name = str(params.get("name") or "").strip()
         if not name:
             raise RpcError("name required", "bad_params")
+        setter = fsmod.set_codex_plugin_enabled if agent == "codex" else fsmod.set_claude_plugin_enabled
         try:
-            return fsmod.set_claude_plugin_enabled(
+            return setter(
                 name=name,
                 enabled=bool(params.get("enabled")),
-                personal_root=Path(ctx.operator.personal_root),
-                home_dir=Path(ctx.operator.home_dir) if ctx.operator.home_dir else None,
+                **self._personal_home_kwargs(ctx),
             )
         except fsmod.FsError as e:
             raise RpcError(e.message, e.code) from e

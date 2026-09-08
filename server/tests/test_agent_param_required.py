@@ -10,6 +10,7 @@ codex 那边不存在的模型。所以缺省值本身就是 bug，这组用例�
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -65,3 +66,74 @@ def test_skill_list_and_transcript_list_accept_both_agents(
     (tmp_path / "home").mkdir()
     assert router.skill_list(_ctx(tmp_path), {"agent": agent})["skills"] == []
     assert router.transcript_list(_ctx(tmp_path), {"agent": agent})["files"] == []
+
+
+# ── 插件接口：agent 与上面三个 RPC 刻意不同 ─────────────────────────────────
+#
+# skill_list / transcript_list / agent_capabilities 缺省成 claude-code 是 bug
+# （见文件顶部 docstring），因为它们从一开始就是双引擎接口。plugin_* 相反：升级
+# 前的桌面客户端从不传 agent，一直只装/管 Claude 插件；给这组接口的 agent 参数
+# 定默认值不是漏改，是保旧版客户端的线上行为不碎——新代码路径必须显式传 agent，
+# 缺省只兜旧客户端这一种情况。
+
+
+@pytest.mark.parametrize("params", [{}, {"agent": ""}])
+def test_plugin_list_defaults_missing_agent_to_claude(
+    router: RpcRouter, params: dict, tmp_path: Path
+) -> None:
+    (tmp_path / "home").mkdir()
+    out = router.plugin_list(_ctx(tmp_path), dict(params))
+    assert out == {"plugins": [], "commands": [], "default_scope": "user"}
+
+
+@pytest.mark.parametrize("method", ["plugin_uninstall", "plugin_set_enabled"])
+@pytest.mark.parametrize("params", [{}, {"agent": ""}])
+def test_plugin_mutators_default_missing_agent_to_claude(
+    router: RpcRouter, method: str, params: dict, tmp_path: Path
+) -> None:
+    (tmp_path / "home").mkdir()
+    call_params = {**params, "name": "does-not-exist"}
+    with pytest.raises(RpcError) as ei:
+        getattr(router, method)(_ctx(tmp_path), call_params)
+    # 走到了 Claude 的实现(plugin_not_found),而不是在这里就因为"没给 agent"报错。
+    assert ei.value.code == "plugin_not_found"
+
+
+@pytest.mark.parametrize("method", ["plugin_list", "plugin_uninstall", "plugin_set_enabled"])
+def test_plugin_rpcs_reject_unknown_agent(router: RpcRouter, method: str, tmp_path: Path) -> None:
+    (tmp_path / "home").mkdir()
+    params: dict = {"agent": "pi"}
+    if method != "plugin_list":
+        params["name"] = "whatever"
+    with pytest.raises(RpcError) as ei:
+        getattr(router, method)(_ctx(tmp_path), params)
+    assert ei.value.code == "bad_params"
+
+
+def test_plugin_list_dispatches_to_the_matching_engine(router: RpcRouter, tmp_path: Path) -> None:
+    """agent 必须真的路由到对应引擎的落盘位置，不能读错目录——这是这组接口
+    唯一带引擎分叉的地方，其余装/卸载/启停逻辑已经在 fs 层测过。"""
+    home = tmp_path / "home"
+    claude_plugin = home / ".claude" / "plugins" / "claude-only"
+    claude_plugin.mkdir(parents=True)
+    (claude_plugin / "plugin.json").write_text(
+        json.dumps({"name": "claude-only", "description": "d"}), encoding="utf-8"
+    )
+    codex_version_dir = (
+        home / ".codex" / "plugins" / "cache" / "beatrice-local" / "codex-only" / "local"
+    )
+    (codex_version_dir / ".codex-plugin").mkdir(parents=True)
+    (codex_version_dir / ".codex-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "codex-only", "description": "d"}), encoding="utf-8"
+    )
+
+    claude_names = {
+        p["name"] for p in router.plugin_list(_ctx(tmp_path), {"agent": "claude-code"})["plugins"]
+    }
+    default_names = {p["name"] for p in router.plugin_list(_ctx(tmp_path), {})["plugins"]}
+    codex_names = {
+        p["name"] for p in router.plugin_list(_ctx(tmp_path), {"agent": "codex"})["plugins"]
+    }
+    assert claude_names == {"claude-only"}
+    assert default_names == {"claude-only"}  # 缺省=claude-code，兼容旧客户端
+    assert codex_names == {"codex-only"}
