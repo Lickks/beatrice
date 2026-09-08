@@ -139,30 +139,30 @@ describe('PluginRegistry — scoped priority', () => {
   // ── 第 2 层：项目设置 ──────────────────────────────────────────────────
 
   it('project override sets enabled to false', () => {
-    writeProjectSettings(workingDir, { ssh: false });
+    writeProjectSettings(workingDir, { docs: false });
     registry = createRegistry(workingDir);
 
-    expect(registry.isEnabled('ssh', workingDir)).toBe(false);
+    expect(registry.isEnabled('docs', workingDir)).toBe(false);
     expect(registry.isEnabled('feishu_bot', workingDir)).toBe(true); // 未设置
   });
 
   it('project override: explicit true', () => {
-    writeProjectSettings(workingDir, { ssh: true });
+    writeProjectSettings(workingDir, { docs: true });
     registry = createRegistry(workingDir);
 
-    expect(registry.isEnabled('ssh', workingDir)).toBe(true);
+    expect(registry.isEnabled('docs', workingDir)).toBe(true);
   });
 
   it('uses a user default across projects and no-project conversations', async () => {
     const otherWorkingDir = tmpDir();
     try {
-      await registry.setEnabled('ssh', false);
+      await registry.setEnabled('docs', false);
       registry = createRegistry(workingDir);
 
-      expect(registry.isEnabled('ssh')).toBe(false);
-      expect(registry.isEnabled('ssh', workingDir)).toBe(false);
-      expect(registry.isEnabled('ssh', otherWorkingDir)).toBe(false);
-      await expect(registry.getEnableState('ssh', workingDir)).resolves.toMatchObject({
+      expect(registry.isEnabled('docs')).toBe(false);
+      expect(registry.isEnabled('docs', workingDir)).toBe(false);
+      expect(registry.isEnabled('docs', otherWorkingDir)).toBe(false);
+      await expect(registry.getEnableState('docs', workingDir)).resolves.toMatchObject({
         effectiveEnabled: false,
         userOverride: { enabled: false },
         projectOverride: null,
@@ -360,9 +360,9 @@ describe('PluginRegistry — scoped priority', () => {
   // ── setProjectEnabled ─────────────────────────────────────────────────
 
   it('setProjectEnabled persists and returns true for non-essential plugins', async () => {
-    const ok = await registry.setProjectEnabled('ssh', workingDir, false);
+    const ok = await registry.setProjectEnabled('docs', workingDir, false);
     expect(ok).toBe(true);
-    expect(registry.isEnabled('ssh', workingDir)).toBe(false);
+    expect(registry.isEnabled('docs', workingDir)).toBe(false);
   });
 
   // ── listPlugins ───────────────────────────────────────────────────────
@@ -414,23 +414,23 @@ describe('PluginRegistry — scoped priority', () => {
 
   it('listPlugins: non-essential defaults to true', async () => {
     const list = await registry.listPlugins();
-    const ssh = list.find((p) => p.id === 'ssh');
-    if (!ssh) throw new Error('Expected ssh plugin to be listed');
+    const docs = list.find((p) => p.id === 'docs');
+    if (!docs) throw new Error('Expected docs plugin to be listed');
 
-    expect(ssh.effectiveEnabled).toBe(true);
-    expect(ssh.projectOverride).toBeUndefined();
+    expect(docs.effectiveEnabled).toBe(true);
+    expect(docs.projectOverride).toBeUndefined();
   });
 
   it('listPlugins: project override reflected when workingDir provided', async () => {
-    writeProjectSettings(workingDir, { ssh: false });
+    writeProjectSettings(workingDir, { docs: false });
     registry = createRegistry();
 
     const list = await registry.listPlugins(workingDir);
-    const ssh = list.find((p) => p.id === 'ssh');
-    if (!ssh) throw new Error('Expected ssh plugin to be listed');
+    const docs = list.find((p) => p.id === 'docs');
+    if (!docs) throw new Error('Expected docs plugin to be listed');
 
-    expect(ssh.effectiveEnabled).toBe(false);
-    expect(ssh.projectOverride).toEqual({ enabled: false, workingDir });
+    expect(docs.effectiveEnabled).toBe(false);
+    expect(docs.projectOverride).toEqual({ enabled: false, workingDir });
   });
 
   // ── getEnableState ────────────────────────────────────────────────────
@@ -508,11 +508,14 @@ describe('isEnabled wrap integration (provider → registry gate)', () => {
     return registry.isEnabled(pluginId, workingDir);
   }
 
-  it('provider cindy_ssh disabled via project override → isEnabled false', () => {
-    writeProjectSettings(workingDir, { ssh: false });
+  it('provider beatrice_docs disabled via project override → isEnabled false', () => {
+    // 不用 cindy_ssh 举例:'ssh' 现在是 AWB_HIDDEN_PLUGIN_IDS 成员,isEnabled 对
+    // 隐藏 plugin id 走 fail-open(见 plugin-registry.ts 的「Tier 0 — unknown
+    // plugin」),关掉的项目设置永远读不到——这不是本测试想验证的东西。
+    writeProjectSettings(workingDir, { docs: false });
     registry = createRegistry();
 
-    expect(wrapIsEnabled('cindy_ssh', workingDir)).toBe(false);
+    expect(wrapIsEnabled('beatrice_docs', workingDir)).toBe(false);
   });
 
   it('does not map a custom MCP id that matches a built-in plugin id', () => {

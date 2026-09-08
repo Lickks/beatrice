@@ -60,7 +60,8 @@ describe('desktop Claude read-only allowlist', () => {
       'mcp__beatrice_scheduler__list_tools',
       'mcp__cindy_ssh__list_tools',
       'mcp__beatrice_issue__list_tools',
-      'mcp__beatrice_ssh__list_tools',
+      'mcp__beatrice_ssh__ssh_list_hosts',
+      'mcp__beatrice_ssh__ssh_host_status',
       'mcp__beatrice_docs__read_sheet',
       'mcp__beatrice_docs__inspect_pdf',
       'mcp__beatrice_memory__list_tools',
@@ -391,48 +392,37 @@ describe('desktop MCP approval policy', () => {
   });
 
   it('auto-approves beatrice_ssh read-only discovery but prompts before ssh_exec', () => {
-    // list_tools + 只读发现/状态工具免批。
-    expect(
-      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh', toolName: 'list_tools' }),
-    ).toBe('auto-approve');
-    for (const name of ['ssh_list_hosts', 'ssh_host_status']) {
-      expect(
-        getDesktopMcpToolApprovalPolicy({
-          serverName: 'beatrice_ssh',
-          toolName: 'call_tool',
-          toolParams: { name, args: {} },
-        }),
-      ).toBe('auto-approve');
+    // beatrice_ssh 十一个工具各自顶层暴露，不是 list_tools/call_tool 外壳——
+    // 只读发现/状态两个免批。
+    for (const toolName of ['ssh_list_hosts', 'ssh_host_status']) {
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh', toolName })).toBe(
+        'auto-approve',
+      );
     }
     // 在已配置主机上执行任意命令 = 执行任意远端代码，必须逐次确认。
     expect(
       getDesktopMcpToolApprovalPolicy({
         serverName: 'beatrice_ssh',
-        toolName: 'call_tool',
-        toolParams: { name: 'ssh_exec', args: { host: 'web-1', command: 'rm -rf /' } },
+        toolName: 'ssh_exec',
+        toolParams: { host: 'web-1', command: 'rm -rf /' },
       }),
-    ).toBe('prompt-each-time');
+    ).toBe('prompt');
     // 文件传输（下载到工作区 / 上传到远端）都是数据移动，必须逐次确认。
     expect(
       getDesktopMcpToolApprovalPolicy({
         serverName: 'beatrice_ssh',
-        toolName: 'call_tool',
-        toolParams: { name: 'ssh_download', args: { host: 'web-1', remotePath: '/etc/passwd', localPath: 'x' } },
+        toolName: 'ssh_download',
+        toolParams: { host: 'web-1', remotePath: '/etc/passwd', localPath: 'x' },
       }),
-    ).toBe('prompt-each-time');
+    ).toBe('prompt');
     expect(
       getDesktopMcpToolApprovalPolicy({
         serverName: 'beatrice_ssh',
-        toolName: 'call_tool',
-        toolParams: { name: 'ssh_upload', args: { host: 'web-1', localPath: 'x', remotePath: '/etc/y' } },
+        toolName: 'ssh_upload',
+        toolParams: { host: 'web-1', localPath: 'x', remotePath: '/etc/y' },
       }),
-    ).toBe('prompt-each-time');
-    // 读不出内层动作（未知/空）时回落 server 级判定（beatrice_ssh 不在
-    // TRUSTED_MCP_SERVERS），逐次确认。
-    expect(
-      getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh', toolName: 'call_tool' }),
     ).toBe('prompt');
-    // 整体 server 不在 TRUSTED 表内，保持逐次确认。
+    // 整体 server 不在 TRUSTED 表内，未知/缺失工具名回落逐次确认。
     expect(getDesktopMcpToolApprovalPolicy({ serverName: 'beatrice_ssh' })).toBe('prompt');
   });
 

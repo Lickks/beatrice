@@ -58,7 +58,12 @@ const READ_ONLY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'beatrice_scheduler::list_tools',
   'cindy_ssh::list_tools',
   'beatrice_issue::list_tools',
-  'beatrice_ssh::list_tools',
+  // beatrice_ssh 十一个工具顶层暴露(非 list_tools/call_tool 外壳,见
+  // maker-beatrice-ssh/src/mcp.ts)。只读发现/状态两个免审批:不连接任何主机、
+  // 不改变任何状态。ssh_exec / ssh_download / ssh_upload(在已配置主机上跑
+  // 命令、搬文件)不在此表,回落逐次确认。
+  'beatrice_ssh::ssh_list_hosts',
+  'beatrice_ssh::ssh_host_status',
   // beatrice_docs 六个工具顶层暴露(2026-08-21)。两个只读工具免审批:路径由
   // cindy-docs/_paths.ts 钳制在会话 workingDir 内,不写盘、不出境。inspect_pdf
   // 尤其要免审批 —— 它是「出完 PDF 回读自检」闭环的一步,卡审批模型就会跳过自检
@@ -177,17 +182,18 @@ function readProgressiveInnerToolName(
  * 各渐进式 server 的免批内层动作。**只列纯只读**，其余一律逐次确认——包括没在
  * 表里的新工具，加工具默认落进"要审"那一侧。
  *
- *   beatrice_ssh       只读发现 / 状态；ssh_exec（在已配置主机上跑任意命令）、
- *                      ssh_download / ssh_upload 都要审。
  *   beatrice_scheduler create / update / delete / pause / resume / run_now /
  *                      set_pre_run_hook 会改变任务状态，进而在用户不在场时反复
  *                      自动执行并持续烧 token，不该由模型静默拍板。
  *
  * beatrice_helper 不在这里:它整站可信(见 TRUSTED_MCP_SERVERS),不需要按内层
- * 动作分档。
+ * 动作分档。beatrice_ssh 也不在这里——它早已不是 list_tools/call_tool 外壳,
+ * 十一个工具各自顶层暴露,按工具名分档的免批表在上面的 READ_ONLY_MCP_TOOLS 里,
+ * 不走这张"内层动作"表(历史上这里错把它当渐进式 server 处理,导致
+ * ssh_list_hosts / ssh_host_status 这两个本该免批的只读探测永远命中不到、
+ * 每次都弹窗——2026-09 修正)。
  */
 const PROGRESSIVE_READ_ONLY_INNER_TOOLS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['beatrice_ssh', new Set(['ssh_list_hosts', 'ssh_host_status'])],
   ['beatrice_scheduler', new Set(['schedule_list', 'schedule_get', 'schedule_list_runs'])],
 ]);
 
