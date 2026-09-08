@@ -498,6 +498,12 @@ function donutSlice(
   ].join(' ');
 }
 
+/** 环形图半径/间隙比例照抄 ZCode(innerRadius 56% · outerRadius 86% · paddingAngle 2deg),viewBox 半边长 60。 */
+const DONUT_INNER_R = 60 * 0.56;
+const DONUT_OUTER_R = 60 * 0.86;
+const DONUT_GAP_DEG = 2;
+const DONUT_STROKE = 'var(--surface-elevated)';
+
 function Donut({
   models,
   total,
@@ -510,7 +516,7 @@ function Donut({
   const { t } = useTranslation();
   const [hoverModel, setHoverModel] = useState<string | null>(null);
   const hovered = models.find((m) => m.model === hoverModel) ?? null;
-  const gap = models.length > 1 ? 3.2 : 0;
+  const gap = models.length > 1 ? DONUT_GAP_DEG : 0;
   const usable = Math.max(0, 360 - gap * models.length);
   let cursor = 0;
   return (
@@ -519,10 +525,13 @@ function Donut({
         {t('awbUsage.models.title')}
       </h3>
       <div className="mt-3 flex flex-col gap-5 sm:flex-row sm:items-center">
-        <div className="relative mx-auto h-[168px] w-[168px] shrink-0 overflow-visible">
+        <div className="relative mx-auto h-56 w-56 shrink-0 overflow-visible md:h-64 md:w-64">
           <svg viewBox="0 0 120 120" className="h-full w-full overflow-visible">
             {models.length === 0 ? (
-              <path d={donutSlice(60, 60, 34, 50, 0, 359.9)} fill="var(--surface-chip)" />
+              <path
+                d={donutSlice(60, 60, DONUT_INNER_R, DONUT_OUTER_R, 0, 359.9)}
+                fill="var(--surface-chip)"
+              />
             ) : null}
             {models.map((m) => {
               const share = total > 0 ? m.tokens / total : 0;
@@ -533,8 +542,10 @@ function Donut({
               return (
                 <path
                   key={m.model}
-                  d={donutSlice(60, 60, 34, 50, start, end)}
+                  d={donutSlice(60, 60, DONUT_INNER_R, DONUT_OUTER_R, start, end)}
                   fill={m.color}
+                  stroke={DONUT_STROKE}
+                  strokeWidth={1.5}
                   className="cursor-pointer"
                   onMouseEnter={() => setHoverModel(m.model)}
                   onMouseLeave={() => setHoverModel(null)}
