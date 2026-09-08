@@ -44,6 +44,7 @@ vi.mock('../awb-cc.js', () => ({
     'beatrice_scheduler',
     'beatrice_helper',
     'beatrice_docs',
+    'beatrice_mcp',
   ],
   listAwbCustomStdioMcpIds: listCustomStdioMcpIdsMock,
   requireAwbClient: () => ({ rpc: rpcMock }),
@@ -101,6 +102,7 @@ const ALL_CALLBACK_SERVERS = [
   'beatrice_scheduler',
   'beatrice_helper',
   'beatrice_docs',
+  'beatrice_mcp',
 ];
 
 describe('buildAwbCodexMcpServersConfig', () => {
@@ -124,7 +126,7 @@ describe('buildAwbCodexMcpServersConfig', () => {
     ]);
   });
 
-  it('回连可用时把 beatrice_issue 与七个桌面能力代理一起下发', async () => {
+  it('回连可用时把 beatrice_issue 与八个桌面能力代理一起下发', async () => {
     const { buildAwbCodexMcpServersConfig } = await import('../codex-cc.js');
     const out = buildAwbCodexMcpServersConfig({ ...base, callbackEnv: CALLBACK_ENV });
     const servers = serversOf(out);

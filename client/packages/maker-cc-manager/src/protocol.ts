@@ -78,6 +78,12 @@
  * Server。旧 daemon 仍按老的精确匹配走,不认新名字,新名字的 bundle 会因为
  * 拿不到回连坐标而 exit(1)——同 0.0.24 的降级方式,所以照旧必须 bump 让桌面
  * 触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
+ *
+ * 0.0.28: CALLBACK_MCP_SERVERS 增加 beatrice_mcp —— agent 能直接增删改用户的
+ * 自定义 MCP 配置(设置页 McpServerDialog 之外的第二个入口),透传回桌面执行:
+ * 底层数据(custom_mcp_servers 表)只存在桌面本地 SQLite,执行节点摸不到。
+ * 早于本版的 daemon 不认这个名字、不给它注入回连坐标,节点上起的是只会失败的
+ * 空壳,所以必须 bump 让桌面触发远端升级。加法变更,不 bump PROTOCOL_VERSION。
  */
 export const PROTOCOL_VERSION = 5 as const;
 
@@ -88,7 +94,7 @@ export const PROTOCOL_VERSION = 5 as const;
  * 无关依赖变化而变。desktop 用这个（而非 bundle sha256）判断远端 daemon
  * 是否需要 upgrade,避免无关的 pnpm install 触发全量远端重装。
  */
-export const CC_MGR_BUNDLE_VERSION = '0.0.27' as const;
+export const CC_MGR_BUNDLE_VERSION = '0.0.28' as const;
 
 /**
  * 桌面能力 MCP 回连超时。listTools 是每轮开始必做的握手,桌面一抖不能把
@@ -662,6 +668,13 @@ export const BEATRICE_HELPER_MCP_SERVER = 'beatrice_helper';
 export const BEATRICE_DOCS_MCP_SERVER = 'beatrice_docs';
 
 /**
+ * 自定义 MCP 管理的 MCP server 名。让 agent 能直接增删改用户的自定义 MCP 配置
+ * (设置页 McpServerDialog 之外的第二个入口)。底层数据(custom_mcp_servers 表)
+ * 只在桌面本地 SQLite,节点上没有,只能透传回桌面执行。
+ */
+export const BEATRICE_MCP_MANAGEMENT_MCP_SERVER = 'beatrice_mcp';
+
+/**
  * 回连型 bundle 的 MCP server 名集合。daemon 按这个名单注入回连坐标 env
  * (socket + sessionId), desktop 按同一名单注入 stdio 配置。加新能力只改这里。
  */
@@ -674,6 +687,7 @@ export const CALLBACK_MCP_SERVERS: readonly string[] = [
   BEATRICE_SCHEDULER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
+  BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
 ];
 
 /**

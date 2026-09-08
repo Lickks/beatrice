@@ -2,6 +2,7 @@ import { join as pathJoin } from 'node:path';
 
 import {
   createBeatriceIssueMcpServer,
+  createBeatriceMcpManagementMcpServer,
   createLiziMcpProviders,
   resolveLiziMcpSessionContext,
   type IOSSimulatorMcpAccessDecision,
@@ -89,6 +90,16 @@ import { readSystemContacts, writeSystemContacts } from '../maker-host/system-co
 import { BUILTIN_LIZI_MCP_IDS, pluginIdForProviderName } from '../maker-host/plugins/builtin-plugins.js';
 import { GLOBAL_PLUGIN_IDS } from '../maker-host/plugins/types.js';
 import { createHostExecMcpServer } from './host-exec.js';
+import {
+  createCustomMcpServer,
+  customMcpServerExists,
+  deleteCustomMcpServer,
+  getCustomMcpServer,
+  listCustomMcpServers,
+  updateCustomMcpServer,
+  validateCustomMcpConfig,
+} from '../maker-host/custom-mcp-store.js';
+import { getBuiltinMcpServerNames, refreshCustomMcpProviders } from './custom-mcp-registry.js';
 import {
   readChatHistoryMessages,
   type ChatHistoryReaderDeps,
@@ -598,6 +609,37 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           return { ...resolved, agentKind: narrowIssueAgentKind(resolved.agentKind) };
         },
         submit: (req) => submitGithubIssueForSession(req),
+      }),
+    }),
+  });
+
+  // beatrice_mcp:让 agent 能在对话里直接增删改用户的自定义 MCP 配置(设置页
+  // McpServerDialog 之外的第二个入口)。不进 createLiziMcpProviders —— 它不是
+  // lizi 内置能力,而是桌面这一侧独有的东西(直接包一层 custom-mcp-store.ts 的
+  // 既有 CRUD/校验,不重新实现任何逻辑),所以跟 beatrice_host 一样自己直接查
+  // registry 而不套 provider-name → plugin-id 映射。这套 CRUD 本来就没有独立
+  // 开关(配了就生效),跟 beatrice_issue 一样恒开。
+  //
+  // AWB 会话不走这个 in-process 实例 —— 底层数据(custom_mcp_servers 表)只存在
+  // 桌面本地 SQLite,执行节点摸不到,由 desktopMcpProxy 透传回桌面执行(见
+  // maker-cc-manager 的 CALLBACK_MCP_SERVERS / awb-cc.ts 的
+  // PROXIED_DESKTOP_CAPABILITIES)。
+  gated.push({
+    name: 'beatrice_mcp',
+    isEnabled: () => true,
+    toClaudeSdkConfig: () => ({
+      type: 'sdk',
+      name: 'beatrice_mcp',
+      instance: createBeatriceMcpManagementMcpServer({
+        list: listCustomMcpServers,
+        get: getCustomMcpServer,
+        exists: customMcpServerExists,
+        validate: validateCustomMcpConfig,
+        reservedIds: getBuiltinMcpServerNames,
+        create: createCustomMcpServer,
+        update: updateCustomMcpServer,
+        remove: deleteCustomMcpServer,
+        afterMutate: refreshCustomMcpProviders,
       }),
     }),
   });

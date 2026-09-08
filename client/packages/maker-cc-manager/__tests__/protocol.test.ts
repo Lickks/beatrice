@@ -42,7 +42,7 @@ describe('protocol constants', () => {
    * 改完记得把这里的期望值也跟上(0.0.23 那次就漏了,红了一段时间没人管)。
    */
   it('bumps the daemon bundle when the wire contract changes', () => {
-    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.27');
+    expect(CC_MGR_BUNDLE_VERSION).toBe('0.0.28');
   });
 
   /**
@@ -58,6 +58,7 @@ describe('protocol constants', () => {
       'beatrice_helper',
       'beatrice_host',
       'beatrice_issue',
+      'beatrice_mcp',
       'beatrice_memory',
       'beatrice_scheduler',
     ]);

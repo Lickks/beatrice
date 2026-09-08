@@ -301,6 +301,56 @@ export interface LspMcpDeps {
   logger?: LiziMcpLogger;
 }
 
+/**
+ * 结构等价于 apps/desktop `shared/customMcp.ts` 的 `CustomMcpConfig` —— 不直接
+ * import 那份类型(会形成 @cindy/mcps → apps/desktop 的反向依赖,违反既有包依赖
+ * 方向),这里在 @cindy/mcps 一侧单独声明一份同构类型,与 SshHostSnapshotLike 等
+ * 结构化鸭子类型同一种处理方式。
+ */
+export interface CustomMcpConfigLike {
+  /** MCP id slug(/^[a-z0-9_-]+$/,= agent 侧 mcpServers[name]);同账号唯一。 */
+  id: string;
+  /** 展示名。 */
+  name: string;
+  /** transport 类型:'http' | 'sse' | 'stdio'。 */
+  transport: 'http' | 'sse' | 'stdio';
+  /** 远程 MCP 端点 URL(http(s))。仅 http/sse 使用。 */
+  url?: string;
+  /** 额外请求头(不含鉴权 token)。仅 http/sse 使用。 */
+  headers?: Record<string, string>;
+  /** 本机命令。仅 stdio 使用。 */
+  command?: string;
+  /** 命令参数。仅 stdio 使用。 */
+  args?: string[];
+  /** 命令的额外环境变量。仅 stdio 使用。 */
+  env?: Record<string, string>;
+}
+
+/**
+ * beatrice_mcp(自定义 MCP 管理)MCP server 工厂参数。让 agent 能在对话里直接
+ * 增删改用户的自定义 MCP 配置 —— 设置页 McpServerDialog 之外的第二个入口。
+ *
+ * 真正的 CRUD 与校验实现在 apps/desktop 的 maker-host/custom-mcp-store.ts,本包
+ * 只声明这层 deps 接口、不重新实现任何校验逻辑,由 host 侧原样包一层注入进来,
+ * 与 MemoryMcpDeps.getManager 同一种解耦方式(@cindy/mcps 不 import apps/desktop)。
+ */
+export interface CustomMcpManagementDeps {
+  list: () => Promise<CustomMcpConfigLike[]>;
+  get: (id: string) => Promise<CustomMcpConfigLike | null>;
+  exists: (id: string) => Promise<boolean>;
+  /** 纯函数校验,reservedIds 由调用方(apps/desktop 那侧)传入。 */
+  validate: (
+    config: unknown,
+    reservedIds: readonly string[],
+  ) => { ok: true } | { ok: false; message: string };
+  reservedIds: () => string[];
+  create: (config: CustomMcpConfigLike) => Promise<CustomMcpConfigLike>;
+  update: (id: string, config: CustomMcpConfigLike) => Promise<CustomMcpConfigLike | null>;
+  remove: (id: string) => Promise<void>;
+  /** 增删改之后调用,让新会话立刻看到最新配置(进行中的会话不受影响)。 */
+  afterMutate: () => void | Promise<void>;
+}
+
 // ── cindy_ssh MCP deps ───────────────────────────────────────────────────────
 //
 // 结构化鸭子类型镜像 @cindy/maker-remote-ssh 的 HostSnapshot / RemoteHost /

@@ -26,6 +26,7 @@ import {
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_ISSUE_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_PROXY_BUNDLE_PATH,
   BEATRICE_SCHEDULER_MCP_SERVER,
@@ -116,6 +117,7 @@ export const PROXIED_DESKTOP_CAPABILITIES: readonly string[] = [
   BEATRICE_SCHEDULER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
+  BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
 ];
 
 let getAwbCustomStdioMcpIds: () => readonly string[] = () => [];
@@ -492,10 +494,10 @@ export async function openAwbCcQueryFactory(opts: {
     command: BEATRICE_HELPER_NODE_BIN,
     args: [BEATRICE_HELPER_BUNDLE_PATH],
   });
-  // 桌面能力(浏览器/电脑/本机命令/记忆/Scheduler/Helper/文档工具):只在用户
-  // 开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
+  // 桌面能力(浏览器/电脑/本机命令/记忆/Scheduler/Helper/文档工具/自定义 MCP
+  // 管理):只在用户开着对应开关时注入。关着时整个不出现 —— 让模型看见一个只会回
   // CAPABILITY_DISABLED 的工具面毫无意义。电脑自动化默认就是关的,所以多数
-  // 会话不会看到全部七个。
+  // 会话不会看到全部八个。
   const injectedCapabilities: string[] = [];
   for (const capability of PROXIED_DESKTOP_CAPABILITIES) {
     // beatrice_memory 多一道 per-session 闸门:提示词侧按 maker-core 归一后的
@@ -530,7 +532,7 @@ export async function openAwbCcQueryFactory(opts: {
   // 已经把它们的原始配置(真实 command/args/env)写进了 incomingMcp——那条配置
   // 假设"运行在跟目标应用同一台机器上",原样交给执行节点会在容器里 spawn 一个
   // 连不到用户任何东西的空进程。这里按 id 覆写成回连型代理 bundle 调用,和内置
-  // 七个能力走同一条通道,只是"配了就生效",不需要额外开关。
+  // 八个能力走同一条通道,只是"配了就生效",不需要额外开关。
   for (const id of getAwbCustomStdioMcpIds()) {
     incomingMcp[id] = {
       type: 'stdio',

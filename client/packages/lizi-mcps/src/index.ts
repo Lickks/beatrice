@@ -30,6 +30,7 @@ export * from './ssh/index.js';
 
 export * from './lizi_xdtHelperMcpServer.js';
 export * from './beatrice_issueMcpServer.js';
+export * from './beatrice_mcpMcpServer.js';
 export * from './lizi_xdtHelperToolRegistry.js';
 export * from './xdt-helper/index.js';
 

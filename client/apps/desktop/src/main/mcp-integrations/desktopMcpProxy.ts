@@ -23,6 +23,7 @@ import {
   BEATRICE_DOCS_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_HOST_MCP_SERVER,
+  BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
   BEATRICE_MEMORY_MCP_SERVER,
   BEATRICE_SCHEDULER_MCP_SERVER,
   MCP_PROXY_LIST_TOOLS_TIMEOUT_MS,
@@ -51,6 +52,7 @@ const PROXYABLE_SERVERS: ReadonlySet<string> = new Set([
   BEATRICE_SCHEDULER_MCP_SERVER,
   BEATRICE_HELPER_MCP_SERVER,
   BEATRICE_DOCS_MCP_SERVER,
+  BEATRICE_MCP_MANAGEMENT_MCP_SERVER,
 ]);
 
 /**
@@ -96,6 +98,11 @@ const DISABLED_HINTS: Record<string, string> = {
     '会话查询能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
   [BEATRICE_DOCS_MCP_SERVER]:
     '用户当前关闭了文档工坊(设置 →「内置工具」→「文档工坊」)。请如实转告用户,不要重试。',
+  // 自定义 MCP 管理跟 scheduler / xdt_helper 一样是 essential(这套 CRUD 本来就没有
+  // 独立开关,配了就生效),用户没有关它的开关 —— 这条正常打不到,只在 registry
+  // 异常时兜底,同样不能写成「去设置里打开」。
+  [BEATRICE_MCP_MANAGEMENT_MCP_SERVER]:
+    '自定义 MCP 管理能力当前不可用(桌面端未就绪)。请如实转告用户,不要重试。',
 };
 
 export type McpProxyProviderResolver = (name: string) => LiziMcpProvider | undefined;
