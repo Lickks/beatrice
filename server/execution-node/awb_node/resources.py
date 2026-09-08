@@ -13,7 +13,8 @@ from awb_common.quota import disk as quota
 from awb_node.session.ccmgr import CcMgrHost
 from awb_node.session.codex_host import CodexHost
 from awb_common.config import Settings
-from awb_common.store import Operator, Store
+from awb_common.store.base import Store
+from awb_common.store.types import Operator
 
 _CACHE_TTL_SEC = 2.0
 _SESSION_TIMEOUT_SEC = 0.8

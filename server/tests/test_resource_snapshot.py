@@ -13,7 +13,7 @@ from awb_node.session.ccmgr import CcMgrHost
 from awb_common.config import Settings
 from awb_node.resources import ResourceSnapshotService, _PAGE_SIZE, _proc_cpu_total
 from awb_node.rpc import RpcRouter
-from awb_common.store import AuthContext, Operator, Workspace
+from awb_common.store.types import AuthContext, Operator, Workspace
 
 
 class FakeProc:

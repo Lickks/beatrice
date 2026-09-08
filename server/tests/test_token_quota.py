@@ -14,7 +14,7 @@ import pytest
 from awb_common.admin import platform_settings as platset
 from awb_common.quota import token as token_quota
 from awb_node.session.ccmgr import _TOKEN_GATED_METHODS
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 
 
 @pytest.fixture(autouse=True)

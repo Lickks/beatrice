@@ -9,7 +9,8 @@ from typing import Any
 
 from awb_common.admin.admin_service import AdminService
 from awb_common.isolation import sanitize_unix_user
-from awb_common.store import UNCHANGED, Operator, Store
+from awb_common.store.base import Store
+from awb_common.store.types import UNCHANGED, Operator
 
 log = logging.getLogger("awb.node-ops")
 

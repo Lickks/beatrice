@@ -8,7 +8,8 @@ from typing import Callable
 from fastapi import Header, HTTPException, Request
 
 from awb_common.node_tokens import NodeTokenError, NodeTokenVerifier
-from awb_common.store import AuthContext, Store
+from awb_common.store.base import Store
+from awb_common.store.types import AuthContext
 
 
 @dataclass

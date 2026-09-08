@@ -26,7 +26,7 @@ from awb_common.isolation import (  # noqa: E402
     codex_home_links,
     doctor_operator,
 )
-from awb_common.store import Operator  # noqa: E402
+from awb_common.store.types import Operator  # noqa: E402
 
 _CODEX_DIR_CHECKS = (
     "dir_home_codex",

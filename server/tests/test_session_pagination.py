@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from awb_common.node_ops import NodeOperations
-from awb_common.store import Store
+from awb_common.store.base import Store
 
 
 class _FakeResult:

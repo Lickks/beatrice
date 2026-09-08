@@ -39,7 +39,7 @@ from awb_common.engine.gateway_proxy import (  # noqa: E402
     _upstream_request_body,
     stop_all_codex_proxies,
 )
-from awb_common.store import Operator  # noqa: E402
+from awb_common.store.types import Operator  # noqa: E402
 
 
 def make_settings(**kwargs) -> Settings:
@@ -1548,7 +1548,7 @@ def test_sandbox_tmp_is_world_writable_for_nested_sandboxes() -> None:
 def _operator_for_tmp_perms_test():
     import tempfile
 
-    from awb_common.store import Operator
+    from awb_common.store.types import Operator
 
     root = tempfile.mkdtemp(prefix="awb-tmp-perms-")
     (Path(root) / "home").mkdir(parents=True, exist_ok=True)

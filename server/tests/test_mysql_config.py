@@ -6,7 +6,7 @@ import pytest
 from awb_common.config import load_settings
 from awb_cp.control_store import ControlStore
 from awb_common.db import MysqlConfig
-from awb_common.store import Store
+from awb_common.store.base import Store
 
 
 def test_create_database_defaults_false(monkeypatch: pytest.MonkeyPatch) -> None:

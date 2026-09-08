@@ -54,6 +54,7 @@ class ControlPlaneServiceTests(unittest.TestCase):
         self.service = ControlPlaneService(
             self.store,
             self.signer,
+            Settings(),
             control_session_ttl_seconds=3600,
             node_access_ttl_seconds=600,
             node_admin_ttl_seconds=120,

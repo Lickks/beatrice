@@ -17,7 +17,7 @@ if str(_SERVER) not in sys.path:
 from awb_node.session.ccmgr import CcMgrError, CcMgrHost, scrub_ndjson_block  # noqa: E402
 from awb_common.config import Settings  # noqa: E402
 from awb_node.app import _safe_ccmgr_close_reason  # noqa: E402
-from awb_common.store import Operator  # noqa: E402
+from awb_common.store.types import Operator  # noqa: E402
 
 
 def make_host(data_dir: Path, *, bundle: Path | None = None, enabled: bool = True) -> CcMgrHost:

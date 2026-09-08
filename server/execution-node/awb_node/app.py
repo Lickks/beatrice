@@ -30,7 +30,7 @@ from awb_node.session.process_registry import ProcessRegistry
 from awb_node.resources import ResourceSnapshotService
 from awb_node.rpc import RpcError, RpcRouter
 from awb_node.secret_filter import redact_text
-from awb_common.store import Store
+from awb_common.store.base import Store
 from awb_node.session.term import TermError, TermHost
 
 

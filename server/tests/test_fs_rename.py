@@ -8,7 +8,8 @@ from fastapi import HTTPException
 
 from awb_node.workspace import fs as fsmod
 from awb_node.rpc import RpcError, RpcRouter
-from awb_common.store import AuthContext, Store
+from awb_common.store.base import Store
+from awb_common.store.types import AuthContext
 from test_mysql_util import store_for_test
 
 

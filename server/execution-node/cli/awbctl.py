@@ -26,7 +26,7 @@ from awb_common.isolation import (  # noqa: E402
     ensure_os_tree,
     ensure_unix_user,
 )
-from awb_common.store import Store  # noqa: E402
+from awb_common.store.base import Store  # noqa: E402
 
 
 EXIT_OK = 0

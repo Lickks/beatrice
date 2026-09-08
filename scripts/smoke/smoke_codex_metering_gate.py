@@ -26,7 +26,7 @@ sys.path.insert(0, "/opt/awb/server")
 from awb_common.config import load_settings  # noqa: E402
 from awb_common.engine import codex_auth  # noqa: E402
 from awb_common.isolation import build_bwrap_command, operator_identity  # noqa: E402
-from awb_common.store import Operator  # noqa: E402
+from awb_common.store.types import Operator  # noqa: E402
 
 FAILURES: list[str] = []
 

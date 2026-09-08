@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from awb_common.store import Store
+from awb_common.store.base import Store
 
 
 class _FakeResult:

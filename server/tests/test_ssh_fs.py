@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 
 from awb_node.rpc import RpcError, RpcRouter
-from awb_common.store import AuthContext
+from awb_common.store.types import AuthContext
 
 
 class SshFsForwardingTests(unittest.TestCase):

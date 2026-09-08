@@ -370,7 +370,7 @@ def test_rpc_rejects_workspace_pointing_at_state() -> None:
     import tempfile
 
     from awb_node.rpc import RpcError, RpcRouter
-    from awb_common.store import AuthContext, Operator, Workspace
+    from awb_common.store.types import AuthContext, Operator, Workspace
 
     with tempfile.TemporaryDirectory() as td:
         personal = Path(td) / "alice"

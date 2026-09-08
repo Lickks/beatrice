@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import quote
 
 from awb_common.admin import platform_settings as platset
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 
 
 def _rpc_error(message: str, code: str, http_status: int = 400):

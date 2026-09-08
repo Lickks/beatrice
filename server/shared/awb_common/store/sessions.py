@@ -1,0 +1,178 @@
+"""sessions 表：会话行的建、查、改，以及按账号整片清空。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import delete, func, select, update
+
+from awb_common.engine import DEFAULT_ENGINE, VALID_ENGINES
+from awb_common.store.models import OperatorRow, SessionRow, TurnRow, WorkspaceRow, _row_dict
+from awb_common.store.types import Operator, Workspace, _now, new_id
+
+
+class SessionMixin:
+    #: ``s.*`` 之外补的两列，管理端和桌面都直接读这两个键名。
+    _SESSION_WS_COLS = (
+        WorkspaceRow.name.label("workspace_name"),
+        WorkspaceRow.path.label("workspace_path"),
+    )
+
+    def find_session_by_desktop_id(
+        self, operator: Operator, desktop_session_id: str
+    ) -> dict[str, Any] | None:
+        """桌面会话 id → 它绑定的会话行。
+
+        桌面侧 attach 时把自己的 session id 写进 `title`（建行时截到 48 字符），
+        这是两边唯一的关联键。记账挑桶和引擎派生都要认同一条行，所以解析只留这
+        一份实现。
+        """
+        wanted = desktop_session_id[:48]
+        for s in self.list_sessions(operator):
+            title = str(s.get("title") or "")
+            if title == wanted or title == desktop_session_id:
+                return s
+        return None
+
+    def create_session(
+        self,
+        operator: Operator,
+        workspace: Workspace,
+        title: str = "",
+        engine: str = DEFAULT_ENGINE,
+    ) -> dict[str, Any]:
+        if workspace.operator_id != operator.id:
+            raise ValueError("workspace not owned by operator")
+        # engine 不做枚举校验的话，"cODEX" 这种写法会原样落库，之后每一处按
+        # `engine == "codex"` 分流的判断都静默走进 claude 分支——不报错，只是全程
+        # 用错引擎。取值来自客户端，必须在写库前挡住。
+        if engine not in VALID_ENGINES:
+            raise ValueError(f"unknown engine: {engine!r}; expected one of {VALID_ENGINES}")
+        sid = new_id("sess_")
+        now = _now()
+        with self._session() as s:
+            s.add(
+                SessionRow(
+                    id=sid,
+                    operator_id=operator.id,
+                    workspace_id=workspace.id,
+                    title=title or "",
+                    engine=engine,
+                    resume_id=None,
+                    status="idle",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        return self.get_session(operator, sid)  # type: ignore[return-value]
+
+    def list_sessions(self, operator: Operator) -> list[dict[str, Any]]:
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS)
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .where(SessionRow.operator_id == operator.id)
+            .order_by(SessionRow.updated_at.desc())
+        )
+        with self._session() as s:
+            return [
+                {**_row_dict(sess), "workspace_name": ws_name, "workspace_path": ws_path}
+                for sess, ws_name, ws_path in s.execute(stmt).all()
+            ]
+
+    def list_sessions_all(
+        self,
+        operator_name: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS, OperatorRow.name.label("operator"))
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .join(OperatorRow, OperatorRow.id == SessionRow.operator_id)
+            .order_by(SessionRow.updated_at.desc())
+        )
+        if operator_name:
+            stmt = stmt.where(OperatorRow.name == operator_name)
+        if limit is not None:
+            stmt = stmt.limit(limit).offset(offset)
+        with self._session() as s:
+            return [
+                {
+                    **_row_dict(sess),
+                    "workspace_name": ws_name,
+                    "workspace_path": ws_path,
+                    "operator": op_name,
+                }
+                for sess, ws_name, ws_path, op_name in s.execute(stmt).all()
+            ]
+
+    def count_sessions_all(self, operator_name: str | None = None) -> int:
+        stmt = (
+            select(func.count())
+            .select_from(SessionRow)
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .join(OperatorRow, OperatorRow.id == SessionRow.operator_id)
+        )
+        if operator_name:
+            stmt = stmt.where(OperatorRow.name == operator_name)
+        with self._session() as s:
+            return int(s.scalar(stmt) or 0)
+
+    def get_session(self, operator: Operator, session_id: str) -> dict[str, Any] | None:
+        stmt = (
+            select(SessionRow, *self._SESSION_WS_COLS)
+            .join(WorkspaceRow, WorkspaceRow.id == SessionRow.workspace_id)
+            .where(SessionRow.operator_id == operator.id, SessionRow.id == session_id)
+        )
+        with self._session() as s:
+            row = s.execute(stmt).first()
+            if not row:
+                return None
+            sess, ws_name, ws_path = row
+            return {**_row_dict(sess), "workspace_name": ws_name, "workspace_path": ws_path}
+
+    def update_session(
+        self,
+        session_id: str,
+        *,
+        resume_id: str | None = None,
+        clear_resume_id: bool = False,
+        status: str | None = None,
+        title: str | None = None,
+        operator_id: str | None = None,
+    ) -> None:
+        """Update a session row. Pass ``operator_id`` to scope the update to one
+        operator (defense-in-depth: a bare session_id must never mutate another
+        tenant's session even if a caller forgets an ownership check).
+
+        ``resume_id`` sets the column (only when not None); ``clear_resume_id``
+        explicitly sets it to NULL — used by desktop ``/clear`` so the next
+        message starts a fresh Claude session instead of resuming a stale uuid."""
+        fields: dict[str, Any] = {"updated_at": _now()}
+        if clear_resume_id:
+            fields["resume_id"] = None
+        elif resume_id is not None:
+            fields["resume_id"] = resume_id
+        if status is not None:
+            fields["status"] = status
+        if title is not None:
+            fields["title"] = title
+        stmt = update(SessionRow).where(SessionRow.id == session_id).values(**fields)
+        if operator_id is not None:
+            stmt = stmt.where(SessionRow.operator_id == operator_id)
+        with self._session() as s:
+            s.execute(stmt)
+
+    def clear_operator_sessions(self, operator: Operator) -> dict[str, int]:
+        """Delete one operator's turns and sessions, preserving workspaces."""
+        with self._session() as s:
+            session_ids = s.scalars(
+                select(SessionRow.id).where(SessionRow.operator_id == operator.id)
+            ).all()
+            if not session_ids:
+                return {"turns": 0, "sessions": 0}
+            turns = s.execute(delete(TurnRow).where(TurnRow.session_id.in_(session_ids))).rowcount
+            sessions = s.execute(
+                delete(SessionRow).where(SessionRow.id.in_(session_ids))
+            ).rowcount
+        return {"turns": turns, "sessions": sessions}

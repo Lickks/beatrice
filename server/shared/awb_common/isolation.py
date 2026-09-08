@@ -29,7 +29,7 @@ if sys.platform != "win32":
     import pwd  # noqa: F401  (POSIX only)
 
 from awb_common.config import Settings
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 
 # Keys that always go through to operator children, plus per-key overrides.
 # Everything else in the server env is dropped. AWB control-plane secrets

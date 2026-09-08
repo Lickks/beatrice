@@ -1,0 +1,178 @@
+"""执行节点库的 7 张表。
+
+节点库和控制面库是两套东西——``schema_meta`` / ``platform_settings`` 在两边是名字
+相同、结构不同的表，所以节点有自己的 :class:`NodeBase`，不和控制面共用模型类。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Double,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+_MYSQL_TABLE_ARGS = {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"}
+
+
+class NodeBase(DeclarativeBase):
+    """执行节点库的 MetaData。控制面有自己的一份，两边不共用模型类。"""
+
+
+class SchemaMetaRow(NodeBase):
+    __tablename__ = "schema_meta"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    component: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class OperatorRow(NodeBase):
+    __tablename__ = "operators"
+    __table_args__ = (UniqueConstraint("name", name="uq_operators_name"), _MYSQL_TABLE_ARGS)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    personal_root: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("1"))
+    unix_user: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    unix_uid: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    unix_gid: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    home_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credential_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default="inherit"
+    )
+    lifecycle: Mapped[str] = mapped_column(String(32), nullable=False, server_default="active")
+    created_unix: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"))
+    workspace_quota_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    token_quota_5h: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # 建表里有、:class:`Operator` 里没有：只给运维看「这行什么时候被改过」。
+    updated_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class WorkspaceRow(NodeBase):
+    __tablename__ = "workspaces"
+    __table_args__ = (
+        UniqueConstraint("operator_id", "name", name="uq_ws_op_name"),
+        _MYSQL_TABLE_ARGS,
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("operators.id", name="fk_ws_op"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class SessionRow(NodeBase):
+    __tablename__ = "sessions"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("operators.id", name="fk_sess_op"), nullable=False
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("workspaces.id", name="fk_sess_ws"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(512), nullable=False, server_default="")
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
+    resume_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="idle")
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class TurnRow(NodeBase):
+    __tablename__ = "turns"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("sessions.id", name="fk_turn_sess"), nullable=False
+    )
+    operator_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("operators.id", name="fk_turn_op"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cache_creation_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # DOUBLE 不能写成 Float——MySQL 上 Float 渲染成 FLOAT，单精度存不下分币级的成本。
+    total_cost_usd: Mapped[float | None] = mapped_column(Double, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # 一轮里每个模型一行，同轮共用这个值；NULL 的老行按行本身算一轮。
+    turn_group: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="claude")
+
+
+class ComplianceHitRow(NodeBase):
+    __tablename__ = "compliance_hits"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    engine: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class PlatformSettingRow(NodeBase):
+    __tablename__ = "platform_settings"
+    __table_args__ = _MYSQL_TABLE_ARGS
+
+    setting_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value_json: Mapped[str] = mapped_column(
+        Text().with_variant(MEDIUMTEXT, "mysql"), nullable=False
+    )
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+#: 索引按这个顺序建，别改顺序。MySQL 把索引顺序写进表定义，DDL 比对逐字节；而
+#: ``create_all`` 迭代的 ``Table.indexes`` 是 set，同一份模型两次运行给出的
+#: ``CREATE INDEX`` 顺序都可能不一样。
+NODE_INDEXES = (
+    Index("idx_ws_op", WorkspaceRow.operator_id),
+    Index("idx_sess_op", SessionRow.operator_id),
+    Index("idx_sess_ws", SessionRow.workspace_id),
+    Index("idx_turn_sess", TurnRow.session_id),
+    Index("idx_turn_op", TurnRow.operator_id),
+    Index("idx_turn_op_created", TurnRow.operator_id, TurnRow.created_at),
+    Index("idx_ch_op_created", ComplianceHitRow.operator_id, ComplianceHitRow.created_at),
+)
+
+# 建表不走 create_all，所以漏进这个元组的索引根本不会被建出来，而且不会报错——
+# 只会在某天有人抱怨查询变慢时才被发现。开进程时就当场炸掉。
+assert {i.name for t in NodeBase.metadata.tables.values() for i in t.indexes} == {
+    i.name for i in NODE_INDEXES
+}, "NODE_INDEXES 和模型上声明的索引对不上"
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
+    """ORM 行 → 普通 dict。模型实例不出方法边界，返回值一律是 dict/dataclass。"""
+    return {c.name: getattr(row, c.name) for c in row.__table__.columns}

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from awb_common.store import Operator
+    from awb_common.store.types import Operator
 
 from awb_common.admin import platform_settings as platset
 

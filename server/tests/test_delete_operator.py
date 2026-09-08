@@ -9,7 +9,7 @@ import pytest
 
 from awb_common.admin.admin_service import AdminService
 from awb_common.isolation import remove_unix_user
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 
 
 def _op(root: Path, *, unix_user: str | None = None) -> Operator:

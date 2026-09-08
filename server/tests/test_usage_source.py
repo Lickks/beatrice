@@ -12,12 +12,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from awb_common.store import (
+from awb_common.store.types import _days_ago_iso
+from awb_common.store.usage import (
     INTERNAL_ONESHOT_SOURCE,
     USER_TURN_NOTE_LIKE,
     USER_TURN_SOURCE,
     _USER_TURNS_ONLY,
-    _days_ago_iso,
     usage_note,
 )
 

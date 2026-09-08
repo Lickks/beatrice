@@ -33,7 +33,7 @@ echo "== 4. spawn_as_operator drops uid + stamps HOME =="
 PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
 from awb_common.isolation import spawn_as_operator, build_child_env
 from awb_common.config import Settings
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 from pathlib import Path
 import os
 
@@ -71,7 +71,7 @@ echo "== 6. doctor_operator on real provisioned identity =="
 PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
 from awb_common.isolation import doctor_operator
 from awb_common.config import Settings
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 from pathlib import Path
 s = Settings(data_dir=Path("/data"))
 op_a = Operator("op_alice","alice","Alice","/data/isolation/operators/alice","2026-01-01",
@@ -90,7 +90,7 @@ fi
 PYTHONPATH=/opt/awb/server/shared:/opt/awb/server/execution-node python - <<'EOF'
 from awb_common.isolation import spawn_as_operator, build_child_env
 from awb_common.config import Settings
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 from pathlib import Path
 import os, subprocess
 

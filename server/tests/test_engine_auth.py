@@ -1065,7 +1065,7 @@ class StopOperatorRuntimeStopsBothEngines(unittest.TestCase):
     def test_stops_ccmgr_codex_daemon_and_codex_proxy(self) -> None:
         from awb_common.admin.admin_service import AdminService
         from awb_common.engine import gateway_proxy as gp
-        from awb_common.store import Operator
+        from awb_common.store.types import Operator
 
         op = Operator(
             id="op_suspend_1",
@@ -1098,7 +1098,7 @@ class StopOperatorRuntimeStopsBothEngines(unittest.TestCase):
 
     def test_no_codex_host_configured_is_a_noop_not_an_error(self) -> None:
         from awb_common.admin.admin_service import AdminService
-        from awb_common.store import Operator
+        from awb_common.store.types import Operator
 
         op = Operator(
             id="op_suspend_2",

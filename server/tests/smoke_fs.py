@@ -17,7 +17,7 @@ for _p in (_SERVER / "shared", _SERVER / "control-plane", _SERVER / "execution-n
         sys.path.insert(0, str(_p))
 
 from awb_common.cli import create_app
-from awb_common.store import Store
+from awb_common.store.base import Store
 from test_mysql_util import settings_and_signer_for_test
 
 

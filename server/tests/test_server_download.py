@@ -13,7 +13,7 @@ from awb_common.config import load_settings
 from awb_common.cli import create_app
 from awb_common.node_ops import NodeOpsError, UserProjectionStore
 from awb_common.node_tokens import NodeTokenSigner
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 from test_mysql_util import settings_for_test
 
 

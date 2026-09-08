@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from awb_common.config import Settings
 from awb_common.isolation import build_child_env, ensure_os_tree, operator_identity, spawn_as_operator
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 from awb_node.session.workdir_guard import WorkdirEscape, check_workdir_frame
 
 if TYPE_CHECKING:

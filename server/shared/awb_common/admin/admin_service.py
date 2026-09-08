@@ -11,7 +11,8 @@ from awb_common.isolation import (
     is_posix,
     repair_os_tree,
 )
-from awb_common.store import UNCHANGED, Operator, Store
+from awb_common.store.base import Store
+from awb_common.store.types import UNCHANGED, Operator
 
 
 class AdminService:

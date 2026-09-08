@@ -9,7 +9,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any
 
-from awb_common.store import Operator, Store
+from awb_common.store.base import Store
+from awb_common.store.types import Operator
 
 
 class _FakeSession:

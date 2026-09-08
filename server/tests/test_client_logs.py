@@ -113,7 +113,7 @@ class RpcIntegrationTest(unittest.TestCase):
         from unittest.mock import MagicMock
         from awb_common.config import Settings
         from awb_node.rpc import RpcRouter
-        from awb_common.store import AuthContext, Operator
+        from awb_common.store.types import AuthContext, Operator
 
         self.tmp = tempfile.TemporaryDirectory()
         self.router = RpcRouter(
@@ -147,7 +147,7 @@ class RpcIntegrationTest(unittest.TestCase):
         # 上报是 operator 行为；admin token 不该能借这条路径往磁盘写。
         # require_operator 抛 HTTPException(403),与其它 operator 方法一致。
         from fastapi import HTTPException
-        from awb_common.store import AuthContext
+        from awb_common.store.types import AuthContext
 
         with self.assertRaises(HTTPException):
             self.router.dispatch(

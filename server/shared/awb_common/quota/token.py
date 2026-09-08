@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
-    from awb_common.store import Operator, Store
+    from awb_common.store.base import Store
+    from awb_common.store.types import Operator
 
 from awb_common.admin import platform_settings as platset
 

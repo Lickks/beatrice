@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from awb_common.config import Settings
 from awb_common.node_tokens import NodeTokenSigner
 from awb_common.db import MysqlConfig
-from awb_common.store import Store
+from awb_common.store.base import Store
 
 _lock = threading.Lock()
 

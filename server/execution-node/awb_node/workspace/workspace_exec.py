@@ -15,7 +15,7 @@ from typing import Any
 from awb_node.workspace import fs as fsmod
 from awb_common.config import Settings
 from awb_common.isolation import IsolationError, operator_identity, spawn_as_operator
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 from awb_node.session.term import (
     build_term_env,
     discover_term_hide_paths,

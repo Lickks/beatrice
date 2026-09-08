@@ -15,14 +15,16 @@ _SERVER = Path(__file__).resolve().parents[1]
 if str(_SERVER) not in sys.path:
     sys.path.insert(0, str(_SERVER))
 
-from awb_common import store as store_mod  # noqa: E402
 from awb_common.engine import (  # noqa: E402
     DEFAULT_ENGINE,
     ENGINE_CLAUDE,
     ENGINE_CODEX,
     VALID_ENGINES,
 )
-from awb_common.store import AuthContext, Operator, Store, Workspace  # noqa: E402
+from awb_common.store.base import Store  # noqa: E402
+from awb_common.store.models import TurnRow  # noqa: E402
+from awb_common.store.schema import SCHEMA_VERSION  # noqa: E402
+from awb_common.store.types import AuthContext, Operator, Workspace  # noqa: E402
 
 
 def _operator_and_workspace() -> tuple[Operator, Workspace]:
@@ -76,7 +78,7 @@ def test_turns_engine_column_declared_migrated_and_written() -> None:
     少任何一处的失败方式都不是报错：新库有列但从不写值，或老库升级后 INSERT 报
     unknown column。
     """
-    column = store_mod.TurnRow.__table__.c.engine
+    column = TurnRow.__table__.c.engine
     assert column.type.length == 64, "turns.engine 是 VARCHAR(64)"
     assert column.nullable is False
     assert column.server_default.arg == "claude", "turns 建表要带 engine 默认值"
@@ -88,7 +90,7 @@ def test_turns_engine_column_declared_migrated_and_written() -> None:
     assert "engine=engine," in record, "INSERT 要带 engine"
 
     # schema 版本跟着表结构走，DBA 靠它判断某个库到第几版。
-    assert store_mod.SCHEMA_VERSION == 4
+    assert SCHEMA_VERSION == 4
 
 
 def test_production_sql_matches_python_schema() -> None:

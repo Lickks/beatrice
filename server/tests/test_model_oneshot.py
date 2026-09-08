@@ -8,7 +8,7 @@ import pytest
 
 from awb_node import model_oneshot
 from awb_node.model_oneshot import OneShotError, resolve_model_candidates, run_oneshot
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 
 CATALOG = {
     "models": [

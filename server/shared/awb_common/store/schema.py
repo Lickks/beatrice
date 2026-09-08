@@ -1,0 +1,235 @@
+"""建表、就地迁移、schema 版本戳。"""
+
+from __future__ import annotations
+
+from sqlalchemy import func, inspect, select, text
+from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable
+
+from awb_common.db import upsert
+from awb_common.store.models import NODE_INDEXES, NodeBase, OperatorRow, SchemaMetaRow
+from awb_common.store.types import _now
+
+# Execution Node 表结构版本，写进 schema_meta，供 DBA 判断某个库到第几版。
+SCHEMA_VERSION = 4
+
+
+class SchemaMixin:
+    def _init_schema(self) -> None:
+        self._drop_legacy_auth_tables()
+        self._create_tables()
+        self._drop_approvals_table()
+        self._migrate_turns_usage_columns()
+        self._migrate_turns_text_columns()
+        self._migrate_operator_isolation_columns()
+        self._migrate_workspace_quota_column()
+        self._migrate_compliance_engine_column()
+        self._drop_operator_control_plane_columns()
+        self._stamp_schema_version()
+
+    def _create_tables(self) -> None:
+        """建表。索引在建表之后、外键之前发，顺序按 :data:`NODE_INDEXES`。
+
+        外键必须挂在索引之后：InnoDB 在 ADD CONSTRAINT 时找不到可用索引，会自己补一个
+        以约束名命名的冗余索引，表定义就和现有库对不上了。
+        """
+        existing = set(inspect(self.engine).get_table_names())
+        with self.engine.begin() as conn:
+            for table in NodeBase.metadata.sorted_tables:
+                if table.name in existing:
+                    continue
+                conn.execute(CreateTable(table, include_foreign_key_constraints=[]))
+                for index in NODE_INDEXES:
+                    if index.table is table:
+                        conn.execute(CreateIndex(index))
+                for fkc in sorted(table.foreign_key_constraints, key=lambda c: c.name or ""):
+                    conn.execute(AddConstraint(fkc))
+
+    def _stamp_schema_version(self) -> None:
+        with self._session() as s:
+            upsert(
+                s,
+                SchemaMetaRow,
+                [
+                    {
+                        "component": "execution-node",
+                        "version": SCHEMA_VERSION,
+                        "updated_at": _now(),
+                    }
+                ],
+                ("version", "updated_at"),
+            )
+
+    def ping(self) -> bool:
+        with self._session() as s:
+            row = s.execute(text("SELECT 1")).scalar()
+        return bool(row)
+
+    def _drop_approvals_table(self) -> None:
+        with self._session() as s:
+            s.execute(text("DROP TABLE IF EXISTS approvals"))
+
+    def _migrate_turns_text_columns(self) -> None:
+        """turns 只记用量，不落对话正文。
+
+        老库里 input_text 存的是 `[usage_report source=…]` 备注、output_text 恒为
+        空串、error 恒 NULL，改名并删掉后两列。
+        """
+        existing = self._columns("turns")
+        with self._session() as s:
+            if "input_text" in existing and "note" not in existing:
+                s.execute(text("ALTER TABLE turns CHANGE COLUMN input_text note TEXT NULL"))
+            elif "input_text" in existing:
+                s.execute(text("ALTER TABLE turns DROP COLUMN input_text"))
+            for column in ("output_text", "error"):
+                if column in existing:
+                    s.execute(text(f"ALTER TABLE turns DROP COLUMN {column}"))
+
+    def _migrate_workspace_quota_column(self) -> None:
+        """Add per-operator quota override columns on DBs created before quotas."""
+        existing = self._columns("operators")
+        with self._session() as s:
+            for column in ("workspace_quota_bytes", "token_quota_5h"):
+                if column not in existing:
+                    s.execute(text(f"ALTER TABLE operators ADD COLUMN {column} BIGINT NULL"))
+
+    def _migrate_compliance_engine_column(self) -> None:
+        """给 compliance_hits 补 engine 列。
+
+        两个引擎的拒答语义完全不同：Claude 那侧 ``category`` 是 Anthropic 官方
+        安全分类器的原始值（cyber / bio / …），codex 那侧是 app-server 回的
+        结构化错误标识，而且协议里根本不带模型名。混在一张表里而不标引擎的话，
+        管理端既解释不了空白的模型列，也说不清一条命中该按谁的口径追。
+
+        老行没有引擎信息，留空串（不是 ``claude``）——1.1.0 起这张表就同时收
+        两种来源，把历史行一律记成 claude 是编数据。
+        """
+        if "engine" in self._columns("compliance_hits"):
+            return
+        with self._session() as s:
+            s.execute(
+                text(
+                    "ALTER TABLE compliance_hits "
+                    "ADD COLUMN engine VARCHAR(64) NOT NULL DEFAULT '' AFTER session_id"
+                )
+            )
+
+    def _drop_operator_control_plane_columns(self) -> None:
+        """Remove account and mode fields that belong to the Control Plane."""
+        existing = self._columns("operators")
+        with self._session() as s:
+            for column in ("password_hash", "isolation_mode"):
+                if column in existing:
+                    s.execute(text(f"ALTER TABLE operators DROP COLUMN {column}"))
+
+    def _drop_legacy_auth_tables(self) -> None:
+        """Physically remove legacy connection-pack secrets before schema migration."""
+        with self._session() as s:
+            s.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            try:
+                s.execute(text("DROP TABLE IF EXISTS claims"))
+                s.execute(text("DROP TABLE IF EXISTS tokens"))
+            finally:
+                s.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+
+    def _migrate_turns_usage_columns(self) -> None:
+        """Add usage columns on existing DBs created before usage tracking."""
+        cols = {
+            "input_tokens": "BIGINT NULL",
+            "output_tokens": "BIGINT NULL",
+            "cache_read_tokens": "BIGINT NULL",
+            "cache_creation_tokens": "BIGINT NULL",
+            "total_cost_usd": "DOUBLE NULL",
+            "model": "VARCHAR(128) NULL",
+            # 一轮里每个模型一行，同轮共用这个值；NULL 的老行按行本身算一轮。
+            "turn_group": "VARCHAR(64) NULL",
+            # 这一轮烧在哪个引擎上。没有这列的话管理端拆不出 token 归属，只能 join
+            # sessions 或去解析 note 文本。老行没有引擎信息，按 claude 记。
+            "engine": "VARCHAR(64) NOT NULL DEFAULT 'claude'",
+        }
+        existing = self._columns("turns")
+        with self._session() as s:
+            for name, decl in cols.items():
+                if name not in existing:
+                    s.execute(text(f"ALTER TABLE turns ADD COLUMN {name} {decl}"))
+        # index for per-operator day aggregates (ignore if exists)
+        if "idx_turn_op_created" not in self._indexes("turns"):
+            try:
+                with self._session() as s:
+                    s.execute(
+                        text("CREATE INDEX idx_turn_op_created ON turns (operator_id, created_at)")
+                    )
+            except Exception:
+                pass
+
+    def _migrate_operator_isolation_columns(self) -> None:
+        """Add isolation/lifecycle columns on DBs created before OS isolation."""
+        cols = {
+            "unix_user": "VARCHAR(128) NULL",
+            "unix_uid": "BIGINT NULL",
+            "unix_gid": "BIGINT NULL",
+            "home_dir": "TEXT NULL",
+            "credential_mode": "VARCHAR(32) NOT NULL DEFAULT 'inherit'",
+            "lifecycle": "VARCHAR(32) NOT NULL DEFAULT 'active'",
+            "created_unix": "TINYINT(1) NOT NULL DEFAULT 0",
+            "updated_at": "VARCHAR(32) NULL",
+            "model_group_id": "VARCHAR(64) NULL",
+        }
+        existing = self._columns("operators")
+        with self._session() as s:
+            for name, decl in cols.items():
+                if name not in existing:
+                    s.execute(text(f"ALTER TABLE operators ADD COLUMN {name} {decl}"))
+        self._migrate_operator_unix_uid_unique()
+
+    def _migrate_operator_unix_uid_unique(self) -> None:
+        """Unique unix_uid among rows that still have a binding.
+
+        MySQL unique indexes allow multiple NULLs, so isolation-off / archived
+        rows that cleared the binding do not collide. Duplicate non-NULL values
+        (legacy collisions) skip the index until repaired.
+        """
+        if "uq_operators_unix_uid" in self._indexes("operators"):
+            return
+        with self._session() as s:
+            dupes = s.execute(
+                select(OperatorRow.unix_uid)
+                .where(OperatorRow.unix_uid.is_not(None))
+                .group_by(OperatorRow.unix_uid)
+                .having(func.count() > 1)
+            ).first()
+        if dupes:
+            return
+        try:
+            with self._session() as s:
+                s.execute(
+                    text("CREATE UNIQUE INDEX uq_operators_unix_uid ON operators (unix_uid)")
+                )
+        except Exception:
+            pass
+
+    def ensure_unix_uid_unique_index(self) -> None:
+        """Retry unique-index creation after collisions have been repaired."""
+        self._migrate_operator_unix_uid_unique()
+
+    def drop_unix_uid_unique_index(self) -> None:
+        """Test helper: allow inserting a legacy colliding unix_uid."""
+        try:
+            with self._session() as s:
+                s.execute(text("DROP INDEX uq_operators_unix_uid ON operators"))
+        except Exception:
+            pass
+
+    def wipe_all_tables(self) -> None:
+        """Test helper: truncate all app tables."""
+        tables = [
+            "turns",
+            "sessions",
+            "workspaces",
+            "operators",
+            "platform_settings",
+        ]
+        with self._session() as s:
+            s.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            for t in tables:
+                s.execute(text(f"TRUNCATE TABLE `{t}`"))
+            s.execute(text("SET FOREIGN_KEY_CHECKS=1"))

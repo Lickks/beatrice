@@ -15,7 +15,7 @@ from awb_node.app import _engine_readiness, _execution_node_readiness
 from awb_cp.app import _control_plane_readiness, normalize_role, route_available
 from awb_node.agent import NodeAgent
 from awb_common.node_tokens import NodeTokenSigner, NodeTokenVerifier
-from awb_common.store import Operator
+from awb_common.store.types import Operator
 
 
 class ReadinessTests(unittest.TestCase):

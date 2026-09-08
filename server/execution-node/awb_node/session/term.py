@@ -48,7 +48,8 @@ from awb_common.isolation import (
     operator_identity,
     spawn_as_operator,
 )
-from awb_common.store import Operator, Store
+from awb_common.store.base import Store
+from awb_common.store.types import Operator
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket

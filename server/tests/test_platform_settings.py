@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 from awb_common.admin import platform_settings as ps
 from awb_common.config import Settings
 from awb_node.rpc import RpcError, RpcRouter
-from awb_common.store import AuthContext, Operator
+from awb_common.store.types import AuthContext, Operator
 
 
 class PlatformSettingsTests(unittest.TestCase):

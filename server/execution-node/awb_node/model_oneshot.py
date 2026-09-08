@@ -30,7 +30,9 @@ from typing import Any
 from awb_common.engine import engine_auth
 from awb_common.engine import models as modelsmod
 from awb_common.admin import platform_settings as platset
-from awb_common.store import INTERNAL_ONESHOT_SOURCE, Operator, Store
+from awb_common.store.base import Store
+from awb_common.store.types import Operator
+from awb_common.store.usage import INTERNAL_ONESHOT_SOURCE
 
 log = logging.getLogger("awb.oneshot")
 
