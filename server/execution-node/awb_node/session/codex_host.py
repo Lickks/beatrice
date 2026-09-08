@@ -610,7 +610,18 @@ class CodexHost:
             # 它既不回 101 也不回错误，直接把连接关掉，客户端只看到
             # "did not receive a valid HTTP response"。实测：同一个 socket 手写
             # 不带扩展的 Upgrade 报文会正常回 101 Switching Protocols。
-            inner = await unix_connect(str(sock), uri="ws://localhost/", compression=None)
+            #
+            # ping_interval=None 同样是必须的。这条连接走的是本机 unix socket，
+            # 不是要防连接假死的公网链路——daemon 真断了这里会直接 EOF/
+            # ConnectionClosed，不需要应用层心跳去探活。默认值(20s/20s)在
+            # 会话空闲超过 40s、且 codex 的 WS server 没按预期应答 ping 时，
+            # 会被 `websockets` 库自己判定"连接已死"主动断开，这段 finally
+            # 会把这次误判断连原样转成桌面看到的
+            # "peer closed ws (code=1000)"——会话本身没有任何问题，纯属
+            # 心跳空转触发的假故障。
+            inner = await unix_connect(
+                str(sock), uri="ws://localhost/", compression=None, ping_interval=None
+            )
         except Exception as e:  # noqa: BLE001 — surfaced as CodexError; caller (app.py) closes the WS
             raise CodexError(f"failed to connect to codex control socket: {e}", "codex_socket_unavailable") from e
 
