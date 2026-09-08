@@ -27,7 +27,9 @@ export interface ComputerMcpServerOptions {
 const DESCRIPTION_LIST =
   'Discover local desktop computer-use tools. These tools operate on the user desktop through the installed driver. ' +
   "For iOS work, cindy_ios_simulator is the default embedded-simulator route; use this server for macOS Simulator.app only after the user explicitly requests an external window. " +
-  'Use read-only status/get_accessibility_tree/list_apps/list_windows/get_window_state before click/type_text/press_key/hotkey.';
+  'Use read-only status/get_accessibility_tree/list_apps/list_windows/get_window_state before click/type_text/press_key/hotkey. ' +
+  'For shell commands, files, or processes on the same machine, use beatrice_host instead. ' +
+  'For interacting with web page DOM/JS/site content, use beatrice_browser instead — this server is for OS-level GUI (launching apps, clicking/typing on windows, screenshots).';
 
 const DESCRIPTION_CALL =
   'Invoke a local desktop computer-use tool. Arguments are validated before dispatching to the host driver.';

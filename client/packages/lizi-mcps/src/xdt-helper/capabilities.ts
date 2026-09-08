@@ -189,6 +189,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
       '【落回本机】beatrice_browser(浏览器自动化)、beatrice_computer(桌面 GUI 操作)、beatrice_host(在用户本机执行命令)这三类工具, 调用会从 Server 透传回用户正在用的那台桌面机器执行。所以它们看到的路径是用户本机的路径(通常是 Windows), 和你自己的工作区路径完全不通: 不要把 awb:// 或 Server 上的绝对路径当成它们的参数。',
       '【方向相反】beatrice_ssh 是 Server 主动出站去连一台目标机器; 桌面透传是 Server 回连用户本机。两者是两个不同的机器, 别混用: 要看用户电脑上的东西用 host/computer/browser, 要动 SSH 项目对应的服务器用 beatrice_ssh。',
       '【怎么讲给用户】用户问"你能不能操作我的电脑"答桌面透传这一类; 问"你能不能连服务器"答 beatrice_ssh。执行前先说清将要在哪台机器上做什么。',
+      '【三选一怎么选】纯命令行 / 文件 / 进程用 beatrice_host; 要看/点屏幕上的原生窗口或应用(启动程序、点按钮、截图)用 beatrice_computer; 要跟网页的 DOM/JS/站点登录态打交道用 beatrice_browser——它驱动的是独立 profile 的真实 Chrome, 不共享用户日常浏览器的登录态。',
     ].join(' '),
   },
   {

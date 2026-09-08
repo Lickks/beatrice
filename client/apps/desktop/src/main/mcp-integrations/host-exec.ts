@@ -505,7 +505,9 @@ const DESCRIPTION =
   '用 host_read 看日志、`Get-Process -Id <pid> -ErrorAction SilentlyContinue` 判是否还在跑、' +
   '`taskkill /PID <pid> /T /F` 停(要连子进程一起杀,所以用 taskkill 而不是 Stop-Process;' +
   '非 Windows 对应 `ps -p` / `kill`)。' +
-  'host_read 不展开 $env:TEMP 这类变量,所以日志路径要写死。';
+  'host_read 不展开 $env:TEMP 这类变量,所以日志路径要写死。' +
+  '启动或操作 GUI 应用(打开一个程序、点它的界面、截图)用 beatrice_computer 的 ' +
+  'launch_app/click 等工具,不要在这里猜可执行文件路径拼命令。';
 
 export function createHostExecMcpServer(): McpServer {
   const server = new McpServer(
