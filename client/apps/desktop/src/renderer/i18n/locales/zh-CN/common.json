@@ -9984,7 +9984,8 @@
     },
     "models": {
       "title": "模型用量",
-      "tip": "{{tokens}} tokens　{{pct}}%"
+      "tip": "{{tokens}} tokens　{{pct}}%",
+      "other": "其他"
     }
   },
   "awbOffline": {

@@ -25,6 +25,9 @@ const HEATMAP_DAYS = 280;
 const HEAT_WEEKS = 40;
 const HEAT_GAP = 4;
 const MODEL_COLORS = ['#4C8DFF', '#3DDC97', '#A78BFA', '#F87171', '#FBBF24', '#22D3EE', '#FB7185'];
+/** 环形图/堆叠柱最多摆几个独立模型，多出来的合并成一份「其他」，避免配色撞色和环上出现一堆几乎不可见的窄缝。 */
+const MODEL_SLOTS = 5;
+const OTHER_MODEL_COLOR = '#6B7280';
 /** 空格走 --surface-chip，亮色浅灰 / 暗色深灰，禁止再写死暗色空格。 */
 const HEAT_INK = '#5B8FC4';
 const HEAT_MIX = [0.28, 0.48, 0.7, 1];
@@ -382,7 +385,7 @@ function StackedBars({
             const leftover =
               total - segs.reduce((sum, s) => sum + s.tokens, 0);
             if (leftover > 0) {
-              segs.push({ model: 'other', color: '#6B7280', tokens: leftover });
+              segs.push({ model: t('awbUsage.models.other'), color: OTHER_MODEL_COLOR, tokens: leftover });
             }
             const height = Math.max(total > 0 ? 6 : 0, Math.round((total / max) * 160));
             return (
@@ -619,13 +622,21 @@ export function AwbUsageSection() {
       const name = displayModel(row.model);
       modelMap.set(name, (modelMap.get(name) ?? 0) + row.total_tokens);
     }
-    const ranked = [...modelMap.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([model, tokens], i) => ({
-        model,
-        tokens,
-        color: MODEL_COLORS[i % MODEL_COLORS.length],
-      }));
+    const sorted = [...modelMap.entries()]
+      .filter(([, tokens]) => tokens > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const kept = sorted.length > MODEL_SLOTS ? sorted.slice(0, MODEL_SLOTS - 1) : sorted;
+    const otherTokens = sorted
+      .slice(kept.length)
+      .reduce((sum, [, tokens]) => sum + tokens, 0);
+    const ranked = kept.map(([model, tokens], i) => ({
+      model,
+      tokens,
+      color: MODEL_COLORS[i % MODEL_COLORS.length],
+    }));
+    if (otherTokens > 0) {
+      ranked.push({ model: t('awbUsage.models.other'), tokens: otherTokens, color: OTHER_MODEL_COLOR });
+    }
     const totalTokens = series.reduce((sum, p) => sum + tokensOf(p), 0);
     const modelTokens = ranked.reduce((sum, m) => sum + m.tokens, 0);
     const shareTotal = modelTokens > 0 ? modelTokens : totalTokens;
@@ -646,7 +657,7 @@ export function AwbUsageSection() {
       active: activeDays(series),
       streak: currentStreak(view.series),
     };
-  }, [view, range]);
+  }, [view, range, t]);
 
   if (status === 'loading' && !data) {
     return (

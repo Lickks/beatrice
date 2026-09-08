@@ -9994,7 +9994,8 @@
     },
     "models": {
       "title": "Model usage",
-      "tip": "{{tokens}} tokens  {{pct}}%"
+      "tip": "{{tokens}} tokens  {{pct}}%",
+      "other": "Other"
     }
   },
   "awbOffline": {
