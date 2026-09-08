@@ -1,6 +1,6 @@
 #!/bin/bash
 # DDL 一致性闸门：用当前代码在空库上建一次表，mysqldump --no-data，与
-# docs/guides/orm迁移/baseline-schema-{node,control}.sql 逐行 diff。
+# scripts/smoke/ddl-baseline/baseline-schema-{node,control}.sql 逐行 diff。
 #
 #   scripts/smoke/ddl_gate.sh node
 #   scripts/smoke/ddl_gate.sh control
@@ -21,7 +21,7 @@ export AWB_DDLGATE_REPO="$REPO"
 gate_one() {
   local role="$1"
   local db="ddlgate_$role"
-  local baseline="$REPO/docs/guides/orm迁移/baseline-schema-$role.sql"
+  local baseline="$REPO/scripts/smoke/ddl-baseline/baseline-schema-$role.sql"
   local actual
   actual="$(mktemp)"
 
