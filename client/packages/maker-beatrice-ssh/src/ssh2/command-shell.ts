@@ -35,6 +35,9 @@ import { shellQuote } from '../target.js';
 /** Close a shell nobody has used for this long; the pool can then reap too. */
 export const SHELL_IDLE_MS = 5 * 60_000;
 
+/** Priming timeout when the caller gave none — kept only as a fallback. */
+const DEFAULT_OPEN_TIMEOUT_MS = 20_000;
+
 const MAX_OUTPUT_BYTES = 512 * 1024;
 
 function marker(): string {
@@ -64,6 +67,8 @@ export class CommandShell {
   private baseCwd: string | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  /** Set whenever opening (or re-opening) the shell itself failed. */
+  private openFailed = false;
 
   constructor(private readonly client: Client) {}
 
@@ -72,7 +77,18 @@ export class CommandShell {
     return this.pending !== null;
   }
 
-  private open(): Promise<ClientChannel> {
+  /**
+   * True once the handshake itself has failed — as opposed to a command that
+   * merely ran long on an otherwise-healthy shell. The pool uses this to tell
+   * "this one command timed out" (shell state resets, connection is fine)
+   * apart from "this connection can no longer open a session channel at all"
+   * (the whole connection is worth replacing, not just the shell).
+   */
+  get brokenOpen(): boolean {
+    return this.openFailed;
+  }
+
+  private open(timeoutMs?: number): Promise<ClientChannel> {
     if (this.stream) return Promise.resolve(this.stream);
     if (this.opening) return this.opening;
     this.opening = new Promise<ClientChannel>((resolve, reject) => {
@@ -80,6 +96,7 @@ export class CommandShell {
       // wraps output in prompts and control sequences we would have to strip.
       this.client.shell(false, (err, stream) => {
         if (err) {
+          this.openFailed = true;
           reject(new SshDiagError('SSH_CONNECT_FAILED', String(err?.message ?? err)));
           return;
         }
@@ -104,10 +121,22 @@ export class CommandShell {
         this.stream = stream;
         // sshd starts this as a login shell, so the profile runs and prints
         // its MOTD / banner before we ask for anything. Burn it here, or it
-        // would be handed back as the first command's stdout.
-        this.dispatch(stream, ':', { discard: true, timeoutMs: 20_000 }).then(
-          () => resolve(stream),
-          reject,
+        // would be handed back as the first command's stdout. Bounded by the
+        // caller's own timeout, not a fixed guess: a slow-loading rc (module
+        // loads, a heavy profile script) is a real scenario, not just a hung
+        // connection, and the caller is who knows how long that host needs.
+        this.dispatch(stream, ':', {
+          discard: true,
+          timeoutMs: timeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS,
+        }).then(
+          () => {
+            this.openFailed = false;
+            resolve(stream);
+          },
+          (e: unknown) => {
+            this.openFailed = true;
+            reject(e);
+          },
         );
       });
     }).finally(() => {
@@ -129,7 +158,7 @@ export class CommandShell {
     if (this.pending) {
       throw new SshDiagError('INTERNAL', 'shell is busy; the pool serializes calls');
     }
-    const stream = await this.open();
+    const stream = await this.open(opts.timeoutMs);
     return this.dispatch(stream, command, opts);
   }
 
@@ -160,10 +189,15 @@ export class CommandShell {
           // No pty means no ^C. Tear the shell down; the next call reopens it.
           this.dropShell();
           this.failPending(
-            new SshDiagError(
-              'EXEC_TIMEOUT',
-              `command exceeded ${opts.timeoutMs}ms on the remote host (the shell was reset, so its working directory and exported variables are gone)`,
-            ),
+            opts.discard
+              ? new SshDiagError(
+                  'SSH_HANDSHAKE_TIMEOUT',
+                  `remote login shell did not finish starting within ${opts.timeoutMs}ms (profile/rc still running) — this is a handshake timeout, no command of yours ran yet`,
+                )
+              : new SshDiagError(
+                  'EXEC_TIMEOUT',
+                  `command exceeded ${opts.timeoutMs}ms on the remote host (the shell was reset, so its working directory and exported variables are gone)`,
+                ),
           );
         }, opts.timeoutMs);
         pending.timer.unref?.();

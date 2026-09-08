@@ -29,6 +29,9 @@ export function registerExecTool(registry: ToolRegistry, ctx: ToolContext): void
       '同一主机的命令按调用顺序串行执行（和本机 Bash 工具一样）。' +
       `默认超时 ${DEFAULT_TIMEOUT_MS / 1000}s（可调，上限 ${MAX_TIMEOUT_MS / 1000}s）；` +
       '超时会重置该主机的 shell（工作目录和已导出变量随之丢失）。' +
+      '这台主机首次连接时，`timeoutMs` 同时也是登录 shell 自身启动的等待上限——' +
+      'profile/rc 很重（大量 module load 之类）的主机可能需要调大它，' +
+      '否则会先收到 `SSH_HANDSHAKE_TIMEOUT`（shell 还没起来，不是你的命令超时）。' +
       '长任务不要靠调大 timeoutMs 硬等，直接后台跑：`<cmd> >/tmp/<name>.log 2>&1 & echo $!` ' +
       '拿到 pid（shell 常驻，后台任务不会随命令返回而被杀），' +
       '之后用 ssh_read 看日志、`kill -0 <pid>` 判是否还在跑、`kill <pid>` 停。' +

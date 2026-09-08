@@ -23,6 +23,7 @@ export type SshDiagErrorCode =
   | 'SSH_CONNECT_FAILED'
   | 'SSH_SECRET_NOT_FOUND'
   | 'EXEC_TIMEOUT'
+  | 'SSH_HANDSHAKE_TIMEOUT'
   | 'HOST_KEY_UNVERIFIED'
   | 'INTERNAL';
 

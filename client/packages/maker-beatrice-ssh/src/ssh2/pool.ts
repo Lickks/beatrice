@@ -302,6 +302,14 @@ export class SshPool {
           input: opts.input,
           timeoutMs: opts.timeoutMs,
         });
+      } catch (err) {
+        // The shell failing to open at all means this connection can no
+        // longer hand out a session channel — retrying the same shell on it
+        // would just fail again. Replace the whole connection so the next
+        // call gets a clean one. A command that merely ran long leaves
+        // `brokenOpen` false: that shell is fine, only this command timed out.
+        if (shell.brokenOpen) this.evict(host.id, entry);
+        throw err;
       } finally {
         entry.inFlight -= 1;
         entry.lastUsed = this.opts.now();

@@ -51,7 +51,9 @@ class FakeShellStream extends EventEmitter {
   end(): void {}
   destroy(): void {
     this.destroyed = true;
-    this.emit('close');
+    // Real ssh2 I/O is async; a synchronous emit here would race the timeout
+    // handler's own rejection instead of losing to it, like the real thing does.
+    queueMicrotask(() => this.emit('close'));
   }
 }
 
@@ -137,6 +139,44 @@ describe('CommandShell', () => {
     // A later call must open a fresh shell rather than stay broken.
     const res = await shell.run('echo alive');
     expect(res.stdout).toBe('alive\n');
+    shell.close();
+  });
+
+  it('bounds the priming handshake by the caller timeoutMs, not a hardcoded 20s', async () => {
+    const stream = new FakeShellStream();
+    stream.write = () => {}; // never answers — priming hangs until the timeout fires
+    const shell = shellFor(stream);
+
+    await expect(shell.run('echo hi', { timeoutMs: 20 })).rejects.toMatchObject({
+      code: 'SSH_HANDSHAKE_TIMEOUT',
+      message: expect.stringContaining('20ms'),
+    });
+    shell.close();
+  });
+
+  it('reports a handshake timeout distinctly from a command timeout', async () => {
+    const stream = new FakeShellStream();
+    stream.write = () => {};
+    const shell = shellFor(stream);
+
+    await expect(shell.run('echo hi', { timeoutMs: 20 })).rejects.toThrow(
+      /handshake timeout, no command of yours ran yet/,
+    );
+    shell.close();
+  });
+
+  it('flags brokenOpen after a failed handshake, and clears it on the next successful open', async () => {
+    const failing = new FakeShellStream();
+    failing.write = () => {};
+    const recovering = new FakeShellStream();
+    const shell = shellFor(failing, recovering);
+
+    await expect(shell.run('echo hi', { timeoutMs: 10 })).rejects.toThrow();
+    expect(shell.brokenOpen).toBe(true);
+
+    const res = await shell.run('echo hi');
+    expect(res.exitCode).toBe(0);
+    expect(shell.brokenOpen).toBe(false);
     shell.close();
   });
 });

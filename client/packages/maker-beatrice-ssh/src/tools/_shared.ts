@@ -14,6 +14,7 @@ export type SshErrorCode =
   | 'SSH_CONNECT_FAILED'
   | 'HOST_KEY_UNVERIFIED'
   | 'EXEC_TIMEOUT'
+  | 'SSH_HANDSHAKE_TIMEOUT'
   | 'INTERNAL';
 
 /** Tool payload helpers (mirror cindy_ssh / xdt-helper shape). */
@@ -47,6 +48,11 @@ export function mapSshError(err: unknown): ToolResult {
       return errorPayload('HOST_KEY_UNVERIFIED', `主机密钥校验失败，拒绝连接（可能被篡改）：${message}`);
     case 'EXEC_TIMEOUT':
       return errorPayload('EXEC_TIMEOUT', `命令超时：${message}`);
+    case 'SSH_HANDSHAKE_TIMEOUT':
+      return errorPayload(
+        'SSH_HANDSHAKE_TIMEOUT',
+        `远端登录 shell 未能在规定时间内就绪（握手超时，你的命令还没开始跑，不是命令本身超时）：${message}`,
+      );
     case 'SSH_CONNECT_FAILED':
     default:
       return errorPayload('SSH_CONNECT_FAILED', `连接/执行失败：${message}`);

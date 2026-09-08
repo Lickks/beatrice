@@ -34,9 +34,12 @@ class HangingStream extends EventEmitter {
 class FakeClient extends EventEmitter {
   ended = false;
   execCalls = 0;
+  shellCalls = 0;
   lastStream: HangingStream | null = null;
   /** Set to hand `exec` a channel; default is a command that never returns. */
   onExec: ((command: string) => HangingStream | Error) | null = null;
+  /** Set to hand `shell` a channel or fail the open; default: hangs. */
+  onShell: (() => HangingStream | Error) | null = null;
   end(): void {
     this.ended = true;
     this.emit('close');
@@ -53,6 +56,15 @@ class FakeClient extends EventEmitter {
       return;
     }
     this.lastStream = result;
+    cb(null, result);
+  }
+  shell(_pty: unknown, cb: (err: Error | null, stream?: unknown) => void): void {
+    this.shellCalls += 1;
+    const result = this.onShell ? this.onShell() : new HangingStream();
+    if (result instanceof Error) {
+      cb(result);
+      return;
+    }
     cb(null, result);
   }
 }
@@ -195,6 +207,21 @@ describe('SshPool', () => {
     // A full channel table is not a broken connection — it must survive.
     expect(pool.size()).toBe(1);
     expect(clients).toHaveLength(1);
+    pool.closeAll();
+  });
+
+  it('evicts the whole connection when the persistent shell fails to open', async () => {
+    const { pool, clients } = makePool();
+    await pool.withClient(HOST, async () => 'warm'); // connection is live
+
+    clients[0].onShell = () => new Error('(SSH) Channel open failure: administratively prohibited');
+
+    await expect(pool.run(HOST, 'echo hi')).rejects.toThrow(/administratively prohibited/);
+
+    // A shell that never opened means this connection can't hand out session
+    // channels any more — replace it, don't leave the dead shell cached on it.
+    expect(pool.size()).toBe(0);
+    expect(clients[0].ended).toBe(true);
     pool.closeAll();
   });
 
