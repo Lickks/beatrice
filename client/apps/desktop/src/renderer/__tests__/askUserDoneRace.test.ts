@@ -212,12 +212,47 @@ describe('ask_user 与 done 的时序', () => {
     expect(makerChatStore.getSnapshot(SESSION_ID).agentStatus.isRunning).toBe(false);
   });
 
-  // 「codex:done 的 Host 快照重放保留答题状态及 questions 引用」用例未接入:它验证的
-  // `keepAskProgress`(同 requestId 且深度相等的 questions 重放时保留 pendingAskUser /
-  // askUserDraft / askUserViewerState 引用)不是本提交(d432f6808)自己的改动——它在
-  // d432f6808^ 就已存在于 makerChatStore.ts 的 `case 'ask_user_question'` 分支,本仓从未
-  // 接入那条更早的上游修复,当前 reducer 每次都会重建 pendingAskUser。这里不越权补那条
-  // 缺失的上游能力,只接 d432f6808 本身的确认请求串线/提交丢失/提前完成修复。
+  it('codex:done 的 Host 快照重放保留答题状态及 questions 引用', async () => {
+    makerChatStore.setSessionRuntime(SESSION_ID, { agentKind: 'codex' });
+    emitAskUserRequest('ask-replay', [{
+      question: 'Pick details',
+      header: 'Details',
+      multiSelect: true,
+      options: [{ label: 'A', description: 'First option' }],
+    }]);
+    makerChatStore.setAskUserDraft(SESSION_ID, {
+      requestId: 'ask-replay', currentIndex: 0, answers: {},
+    });
+    makerChatStore.setAskUserViewerState(SESSION_ID, 'minimized');
+    const before = makerChatStore.getSnapshot(SESSION_ID);
+    // A fresh IPC payload, including different object key order, is still the same question.
+    const questions: AskUserQuestionItem[] = [{
+      options: [{ description: 'First option', label: 'A' }],
+      multiSelect: true,
+      header: 'Details',
+      question: 'Pick details',
+    }];
+    getPendingInteractions.mockResolvedValue([{
+      request: { kind: 'ask_user_question', requestId: 'ask-replay', questions },
+      persistId: 'persist-ask-replay',
+    }]);
+
+    emitDone('codex');
+
+    // Wait for the actual async snapshot replay, not just the synchronous done reducer.
+    await vi.waitFor(() => {
+      expect(makerChatStore.getSnapshot(SESSION_ID).messages.find(
+        (m) => m.askUserRequestId === 'ask-replay',
+      )?.askUserQuestions).toBe(questions);
+    });
+    const after = makerChatStore.getSnapshot(SESSION_ID);
+    // The prompt restores local unsubmitted text/checkboxes whenever questions changes identity.
+    expect(after.pendingAskUser).toBe(before.pendingAskUser);
+    expect(after.askUserDraft).toBe(before.askUserDraft);
+    expect(after.askUserViewerState).toBe('minimized');
+    expect(pendingAskStatuses()).toEqual(['pending']);
+  });
+
   it.each([
     ['new request', 'ask-new', [{ question: 'Pick', options: [{ label: 'A' }] }]],
     ['changed question', 'ask-edit', [{ question: 'Different', options: [{ label: 'A' }] }]],
